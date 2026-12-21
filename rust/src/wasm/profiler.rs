@@ -48,3 +48,58 @@ pub extern "C" fn profile_snapshot(now: u64) -> usize {
         })
     })
 }
+
+#[no_mangle]
+pub extern "C" fn profile_cursor(
+    parent: usize,
+    depth: usize,
+    index: usize,
+    op: u32,
+    arg: usize,
+) -> usize {
+    TREE.with_borrow(|tree| {
+        let Some(mut cursor) = crate::profiler::ProfileCursor::restore(tree, parent, depth, index)
+        else {
+            return 0;
+        };
+        match op {
+            0 => {}
+            1 => cursor.first(),
+            2 => cursor.advance(),
+            3 => {
+                cursor.enter_child(arg);
+            }
+            4 => cursor.enter_parent(),
+            _ => return 0,
+        }
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend(cursor.indices().map(|i| i as f64));
+            for entry in [Some(cursor.parent()), cursor.current()]
+                .into_iter()
+                .flatten()
+            {
+                out.extend([
+                    entry.calls as f64,
+                    entry.milliseconds as f64,
+                    entry.name.len() as f64,
+                ]);
+                out.extend(entry.name.bytes().map(f64::from));
+            }
+            out.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn profile_dump(parent: usize, depth: usize, spacing: usize, now: u64) -> i32 {
+    let report = TREE.with_borrow(|tree| {
+        crate::profiler::ProfileCursor::restore(tree, parent, depth, 0)?.dump(now, spacing)
+    });
+    let Some(report) = report else {
+        return -1;
+    };
+    let n = report.len();
+    INPUT.with(|p| p.replace(report.into_bytes()));
+    n as i32
+}

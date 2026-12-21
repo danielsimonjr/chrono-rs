@@ -4,6 +4,8 @@ use super::{Frame, MeshBuffers, VisualModel};
 use crate::math::Vec3;
 use std::collections::BTreeMap;
 
+mod camera;
+pub use camera::{Perspective, RenderedFrame};
 mod preview;
 
 /// One local buffer set per (mesh, dynamic) combination.
@@ -22,6 +24,7 @@ pub struct Draw {
     pub buffer: usize,
     pub tag: i32,
     pub matrix: [f32; 16],
+    frame: Frame,
     pub visible: bool,
     enabled: bool,
     shape_visible: bool,
@@ -33,7 +36,7 @@ pub struct Scene {
     draws: Vec<Draw>,
 }
 
-fn matrix(frame: Frame) -> Option<[f32; 16]> {
+fn matrix64(frame: Frame) -> [f64; 16] {
     let mut m = [0.; 16];
     for (i, p) in [Vec3::X, Vec3::Y, Vec3::Z]
         .into_iter()
@@ -41,9 +44,14 @@ fn matrix(frame: Frame) -> Option<[f32; 16]> {
         .chain([frame.position])
         .enumerate()
     {
-        m[i * 4..i * 4 + 3].copy_from_slice(&[p.x as f32, p.y as f32, p.z as f32]);
+        m[i * 4..i * 4 + 3].copy_from_slice(&[p.x, p.y, p.z]);
     }
     m[15] = 1.;
+    m
+}
+
+fn matrix(frame: Frame) -> Option<[f32; 16]> {
+    let m = matrix64(frame).map(|x| x as f32);
     m.iter().all(|v| v.is_finite()).then_some(m)
 }
 
@@ -161,6 +169,7 @@ impl Scene {
                 buffer,
                 tag,
                 matrix: matrix(item.frame)?,
+                frame: item.frame,
                 visible,
                 enabled: true,
                 shape_visible: visible,
@@ -213,6 +222,7 @@ impl Scene {
         }
         for ((draw, pose), item) in self.draws.iter_mut().zip(poses).zip(snapshot.instances) {
             draw.matrix = pose;
+            draw.frame = item.frame;
             draw.shape_visible = item.visible;
             draw.visible = draw.enabled && item.visible;
         }

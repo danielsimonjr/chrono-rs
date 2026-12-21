@@ -50,3 +50,54 @@ assert.equal(p.snapshot().entries[1].milliseconds,1);
 const isolated = await createProfiler(source);
 assert.equal(isolated.snapshot().entries.length,1);
 console.log("Matched 34 Chrono profile entries across seven snapshots");
+
+tick = 104100;
+const r = await createProfiler(source, () => tick);
+assert.equal(r.dump(), "");
+tick = 104120;
+r.sample("Step", () => {
+    tick = 104140;
+    r.sample("Contact", () => { tick = 104210; });
+    tick = 104270;
+    r.sample("Solver", () => {
+        tick = 104300;
+        r.sample("Solver", () => {
+            tick = 104320;
+            r.sample("Jacobian", () => { tick = 104395; });
+            tick = 104410;
+        });
+        tick = 104520;
+    });
+    tick = 104620;
+});
+tick = 104670;
+assert.equal(r.sample("Export", () => { tick = 104810; return 42; }), 42);
+r.incrementFrame();
+r.incrementFrame();
+tick = 105100;
+const c = r.cursor(), independent = r.cursor();
+const commands = [c.state, c.first, c.next, c.enterChild, c.enterParent];
+const cursorRows = await readFile(new URL("profile-cursor.csv", import.meta.url), "utf8");
+for (const line of cursorRows.trim().split("\n")) {
+    const [op, arg, root, done, parentID, calls, ms, id, count, total] = line.split(",").map(Number);
+    const {parent, current} = commands[op](arg);
+    assert.equal(parent.depth === 0, Boolean(root));
+    assert.equal(current === null, Boolean(done));
+    assert.deepEqual([parent.name, parent.calls, parent.milliseconds], [names[parentID], calls, ms]);
+    if (current) assert.deepEqual(current,
+        {name: names[id], depth: parent.depth + 1, calls: count, milliseconds: total});
+}
+assert.equal(independent.state().current.name, "Export");
+assert.throws(() => c.enterChild(-1));
+assert.throws(() => c.dump(4097));
+let report = r.dump() + c.dump(2);
+tick = 105110;
+r.reset();
+tick = 105150;
+r.sample("Export", () => { tick = 105210; });
+report += r.dump();
+assert.equal(report, await readFile(new URL("profile-report.txt", import.meta.url), "utf8"));
+assert.throws(() => c.next());
+assert.throws(() => r.sample("Trial", () => { throw new Error("early exit"); }), /early exit/);
+r.clearNodes();
+assert.equal(r.dump(), "");

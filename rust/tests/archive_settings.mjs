@@ -51,3 +51,5 @@ const plain = await load(await read("core-archive-3.json"));
 assert.equal(plain.timestepperJson(), null);
 await loadSystemArchive(source, plain.toJson());
 await assert.rejects(load(await read("core-resume-3.json")));
+// Reject malformed UTF-16 before TextEncoder can silently insert U+FFFD.
+await assert.rejects(load(plain.toJson().replace("_obj_1", "\ud800")));

@@ -2,10 +2,11 @@
 use super::chassis::read_parts;
 use super::geometry::{fields, DATA, INPUT};
 use crate::math::Vec3;
-use crate::mbs_yaml::Model;
+use crate::mbs_yaml::{cable::Motion, Model};
 use std::cell::RefCell;
 
 thread_local! {
+    static MOTION: RefCell<Option<Motion>> = const { RefCell::new(None) };
     static MODEL: RefCell<Option<Model>> = const { RefCell::new(None) };
 }
 
@@ -132,7 +133,7 @@ pub extern "C" fn mbs_yaml_step() -> usize {
     snapshot(true).unwrap_or_default()
 }
 
-fn cable() -> Option<usize> {
+fn cable(install: bool) -> Option<usize> {
     let model = INPUT.with_borrow(|input| {
         if input.len() > 4 * 1024 * 1024 {
             return None;
@@ -145,6 +146,10 @@ fn cable() -> Option<usize> {
         }
         crate::mbs_yaml::cable::Model::parse(scene, &parts)
     })?;
+    if install {
+        let motion = Motion::from_model(model.clone())?;
+        MOTION.with_borrow_mut(|slot| *slot = Some(motion));
+    }
     let mut names = model.name;
     let mut data = vec![
         model.bodies.len() as f64,
@@ -197,5 +202,63 @@ fn cable() -> Option<usize> {
 /// connectivity and gravity response from the first linearized implicit step.
 #[no_mangle]
 pub extern "C" fn parse_cable_yaml() -> usize {
-    cable().unwrap_or_default()
+    cable(false).unwrap_or_default()
+}
+
+#[no_mangle]
+pub extern "C" fn cable_yaml_init() -> usize {
+    cable(true).unwrap_or_default()
+}
+
+#[no_mangle]
+pub extern "C" fn cable_yaml_step() -> bool {
+    MOTION.with_borrow_mut(|slot| {
+        let Some(motion) = slot else { return false };
+        DATA.with_borrow(|data| {
+            let (rows, []) = data.as_chunks::<3>() else {
+                return false;
+            };
+            if !rows.is_empty() && rows.len() != motion.nodes().len() {
+                return false;
+            }
+            let forces = rows
+                .iter()
+                .map(|&[x, y, z]| Vec3::new(x, y, z))
+                .collect::<Vec<_>>();
+            motion.step(&forces).is_some()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn cable_yaml_state() -> usize {
+    MOTION.with_borrow(|slot| {
+        let Some(motion) = slot else { return 0 };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.push(motion.time());
+            for body in motion.bodies() {
+                data.extend(xyz(body.position));
+                let q = body.rotation;
+                data.extend([q.w, q.x, q.y, q.z]);
+                data.extend(xyz(body.velocity));
+                data.push(body.omega_y);
+            }
+            for (node, r) in motion.nodes().iter().zip(motion.reactions()) {
+                for v in [
+                    node.position,
+                    node.slope,
+                    node.velocity,
+                    node.slope_rate,
+                    node.reaction,
+                    node.slope_reaction,
+                    r.local_force,
+                ] {
+                    data.extend(xyz(v));
+                }
+                data.push(r.torque_y);
+            }
+            data.len()
+        })
+    })
 }

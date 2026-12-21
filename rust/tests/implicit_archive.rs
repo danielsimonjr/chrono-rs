@@ -9,7 +9,7 @@ use chrono_rs::{
     linear::LinearError,
 };
 
-const RECORDS: [&str; 8] = [
+const RECORDS: [&str; 14] = [
     include_str!("implicit-archive-0.json"),
     include_str!("implicit-archive-1.json"),
     include_str!("implicit-archive-2.json"),
@@ -18,6 +18,12 @@ const RECORDS: [&str; 8] = [
     include_str!("implicit-archive-5.json"),
     include_str!("implicit-archive-6.json"),
     include_str!("implicit-archive-7.json"),
+    include_str!("implicit-archive-8.json"),
+    include_str!("implicit-archive-9.json"),
+    include_str!("implicit-archive-10.json"),
+    include_str!("implicit-archive-11.json"),
+    include_str!("implicit-archive-12.json"),
+    include_str!("implicit-archive-13.json"),
 ];
 
 fn record(id: usize) -> ImplicitArchive {
@@ -47,8 +53,10 @@ fn implicit_settings_reload() {
             [
                 "EULER_IMPLICIT",
                 "EULER_IMPLICIT_LINEARIZED",
-                "EULER_IMPLICIT_PROJECTED"
-            ][if id >= 6 { id - 6 } else { id / 2 }]
+                "EULER_IMPLICIT_PROJECTED",
+                "TRAPEZOIDAL",
+                "TRAPEZOIDAL_LINEARIZED",
+            ][[0, 0, 1, 1, 2, 2, 0, 1, 3, 3, 4, 4, 3, 3][id]]
         );
         assert!(HhtArchive::from_json(text).is_none());
         let json = a.to_json().unwrap();
@@ -84,7 +92,7 @@ fn implicit_settings_reload() {
 #[test]
 fn full_constrained_steps_with_distinct_projection_multipliers() {
     let mut rows = include_str!("implicit-archive.csv").lines();
-    for id in 0..8 {
+    for id in 0..RECORDS.len() {
         let a = record(id);
         let clamp = if id == 7 { 1e-6 } else { 0.6 };
         let settings = ImplicitSettings {
@@ -270,4 +278,60 @@ fn equilibrated_predictor_skips_setup() {
     assert_eq!(report.counts, Default::default());
     assert!(!report.terminated);
     assert_eq!(state.time, 0.01);
+}
+
+#[test]
+fn trapezoidal_corrections_have_distinct_iteration_policies() {
+    let model = SliderPendulum {
+        gravity: 0.,
+        ..Default::default()
+    };
+    let mut state = model.initial(0., 0.).unwrap();
+    let settings = ImplicitSettings {
+        max_iterations: 1,
+        accept_terminated: false,
+        ..Default::default()
+    };
+    let nonlinear = ImplicitMethod::Trapezoidal;
+    let linear = ImplicitMethod::TrapezoidalLinearized;
+    let a = state
+        .step_implicit(&model, 0.01, nonlinear, settings)
+        .unwrap();
+    assert_eq!(a.counts.iterations, 0);
+    let b = state.step_implicit(&model, 0.01, linear, settings).unwrap();
+    assert_eq!(b.counts.iterations, 1);
+    assert!(!b.terminated);
+    // Trapezoidal uses C at the predictor, with a correction of C/h.
+    // A single iteration closes half the gap on this moving guide.
+    let initial = State {
+        time: 0.,
+        position: [0.],
+        velocity: [0.],
+        acceleration: [0.],
+        multipliers: [700.],
+    };
+    let mut state = initial;
+    assert_eq!(
+        state.step_implicit(&MovingGuide, 0.125, nonlinear, settings),
+        Err(LinearError::NoConvergence)
+    );
+    assert_eq!(state, initial);
+    let b = state
+        .step_implicit(&MovingGuide, 0.125, linear, settings)
+        .unwrap();
+    assert_eq!(state.velocity, [2.]);
+    assert_eq!(state.position, [0.125]);
+    assert_eq!(b.multipliers, [16.]);
+    assert_eq!(state.multipliers, b.multipliers);
+    let mut state = initial;
+    let settings = ImplicitSettings {
+        max_iterations: 64,
+        ..settings
+    };
+    let a = state
+        .step_implicit(&MovingGuide, 0.125, nonlinear, settings)
+        .unwrap();
+    assert!(a.counts.iterations > 1 && !a.terminated);
+    assert!((state.position[0] - 0.25).abs() < 1e-10);
+    assert!((a.multipliers[0] - 32.).abs() < 2e-8);
 }

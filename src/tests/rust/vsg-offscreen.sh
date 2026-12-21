@@ -5,6 +5,7 @@
 # glslangValidator and a graphics queue. Can use Mesa lavapipe via VK_ICD_FILENAMES.
 # Outputs use packed little-endian RGBA8 for every pixel (32 x 16).
 # cpp.csv: frame, three visibility flags, pixels. wave.csv: time, visible, pixels.
+# perspective.csv: frame, visibility flags, pixels, then 512 D32 depth samples.
 # buffers.csv: frame, draw, corner, index, position, normal, UV, RGBA.
 set -euo pipefail
 build=$(realpath "${1:?Chrono build directory}")
@@ -50,7 +51,7 @@ layout(push_constant) uniform Transform { mat4 model; };
 layout(location=0) in vec3 position;
 layout(location=1) in vec4 color;
 layout(location=0) out vec4 rgba;
-void main() { gl_Position = vec4((model*vec4(position,1)).xy,0,1); rgba = color; }
+void main() { gl_Position = model*vec4(position,1); rgba = color; }
 GLSL
 cat > "$out/flat.frag" <<'GLSL'
 #version 450

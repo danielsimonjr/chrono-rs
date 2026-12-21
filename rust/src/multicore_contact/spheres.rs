@@ -3,7 +3,7 @@
 //! and a cold, fixed-budget ChSolverMulticoreJacobi normal solve. No spin,
 //! damping, restitution, adhesion, compliance, or continuous collision.
 use super::{Contact, ContactBatch, Mode};
-use crate::math::Vec3;
+use crate::math::{Quat, Vec3};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sphere {
@@ -59,7 +59,12 @@ impl Default for Settings {
 
 type Pair = (usize, Partner);
 
-fn candidates(balls: &[Sphere], walls: &[FixedBox], padding: f64) -> Option<Vec<Pair>> {
+fn candidates(
+    balls: &[Sphere],
+    walls: &[FixedBox],
+    rotations: &[Quat],
+    padding: f64,
+) -> Option<Vec<Pair>> {
     let mut events = Vec::with_capacity(balls.len());
     let mut pairs = Vec::new();
     for b in walls {
@@ -90,6 +95,9 @@ fn candidates(balls: &[Sphere], walls: &[FixedBox], padding: f64) -> Option<Vec<
         events.push((s.position.x - s.radius, i));
         for (k, b) in walls.iter().enumerate() {
             let delta = s.position - b.center;
+            let delta = rotations
+                .get(k)
+                .map_or(delta, |q| q.conjugate().rotate(delta));
             if delta.x.abs() <= r + b.half.x
                 && delta.y.abs() <= r + b.half.y
                 && delta.z.abs() <= r + b.half.z
@@ -122,13 +130,20 @@ fn candidates(balls: &[Sphere], walls: &[FixedBox], padding: f64) -> Option<Vec<
     Some(pairs)
 }
 
-fn detect(pair: Pair, balls: &[Sphere], walls: &[FixedBox], padding: f64) -> Option<Hit> {
+fn detect(
+    pair: Pair,
+    balls: &[Sphere],
+    walls: &[FixedBox],
+    rotations: &[Quat],
+    padding: f64,
+) -> Option<Hit> {
     let (sphere, partner) = pair;
     let s = balls[sphere];
     let (delta, r) = match partner {
         Partner::Box(i) => {
             let b = walls[i];
             let d = s.position - b.center;
+            let d = rotations.get(i).map_or(d, |q| q.conjugate().rotate(d));
             let h = b.half;
             let snapped = Vec3::new(
                 d.x.clamp(-h.x, h.x),
@@ -154,7 +169,10 @@ fn detect(pair: Pair, balls: &[Sphere], walls: &[FixedBox], padding: f64) -> Opt
     Some(Hit {
         sphere,
         partner,
-        normal: delta / distance,
+        normal: match partner {
+            Partner::Box(i) if !rotations.is_empty() => rotations[i].rotate(delta / distance),
+            _ => delta / distance,
+        },
         gap: distance - r,
         impulse: 0.,
     })
@@ -164,6 +182,7 @@ fn assemble(
     pairs: &[Pair],
     balls: &[Sphere],
     walls: &[FixedBox],
+    rotations: &[Quat],
     padding: f64,
     workers: usize,
 ) -> Option<Vec<Hit>> {
@@ -174,7 +193,7 @@ fn assemble(
     let workers = rows.len().min(workers);
     let run = |start: usize, out: &mut [Option<Hit>]| {
         for (cell, &pair) in out.iter_mut().zip(&pairs[start..]) {
-            *cell = detect(pair, balls, walls, padding);
+            *cell = detect(pair, balls, walls, rotations, padding);
         }
     };
     let boundary = |k: usize| pairs.len() * k / workers;
@@ -201,6 +220,34 @@ fn assemble(
 }
 
 impl Settings {
+    // Sliding APGD shares the same sweep, PRIMS tests and canonical
+    // partition order. An empty rotation slice means axis-aligned walls.
+    pub(super) fn contacts(
+        self,
+        balls: &[Sphere],
+        walls: &[FixedBox],
+        rotations: &[Quat],
+        dt: f64,
+        workers: usize,
+    ) -> Option<Vec<Hit>> {
+        if !dt.is_finite()
+            || dt <= 0.
+            || !self.recovery_speed.is_finite()
+            || !(1..=4096).contains(&balls.len())
+            || walls.len() > 64
+            || !(1..=8).contains(&workers)
+            || !(1..=1024).contains(&self.iterations)
+            || self.envelope < 0.
+            || (!rotations.is_empty() && rotations.len() != walls.len())
+            || !self.gravity.is_finite()
+        {
+            return None;
+        }
+        let padding = 2. * self.envelope;
+        let pairs = candidates(balls, walls, rotations, padding)?;
+        assemble(&pairs, balls, walls, rotations, padding, workers)
+    }
+
     /// Advance up to 4096 spheres in place, returning contacts in sphere,
     /// then box / lower sphere index order. Up to 64 boxes, 262144 candidates,
     /// 65536 contacts, 1024 iterations and 1–8 contact assembly workers.
@@ -214,21 +261,7 @@ impl Settings {
         dt: f64,
         workers: usize,
     ) -> Option<Vec<Hit>> {
-        if !dt.is_finite()
-            || dt <= 0.
-            || !self.recovery_speed.is_finite()
-            || !(1..=4096).contains(&balls.len())
-            || walls.len() > 64
-            || !(1..=8).contains(&workers)
-            || !(1..=1024).contains(&self.iterations)
-            || self.envelope < 0.
-            || !self.gravity.is_finite()
-        {
-            return None;
-        }
-        let padding = 2. * self.envelope;
-        let pairs = candidates(balls, walls, padding)?;
-        let mut hits = assemble(&pairs, balls, walls, padding, workers)?;
+        let mut hits = self.contacts(balls, walls, &[], dt, workers)?;
         let contacts = hits
             .iter()
             .map(|h| Contact {

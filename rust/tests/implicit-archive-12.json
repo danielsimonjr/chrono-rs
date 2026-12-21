@@ -1,0 +1,11 @@
+{
+	"timestepper"	:
+	{
+		"_version_ChTimestepperTrapezoidal"	: 0,
+		"_version"	: 1,
+		"max_iters"	: 28,
+		"reltol"	: 1e-05,
+		"abstolS"	: 1e-08,
+		"abstolL"	: 2e-08
+	}
+}

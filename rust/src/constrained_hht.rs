@@ -1,4 +1,4 @@
-//! Implicit Euler, Newmark and Hilber–Hughes–Taylor integration of small constrained systems.
+//! Implicit Euler, trapezoidal, Newmark and Hilber–Hughes–Taylor integration of small constrained systems.
 //!
 //! Like Chrono's ChTimestepperHHT, the correction solves for accelerations
 //! and constraint multipliers at the end of the step. Coordinates here are

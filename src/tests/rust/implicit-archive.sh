@@ -69,8 +69,8 @@ void run(int id, int method, int argc, char** argv) {
         throw std::runtime_error("Unexpected assembly rank");
     system->SetSolver(std::make_shared<ChSolverSparseLU>());
     auto original = std::make_shared<T>(system.get());
-    if (id%2 || id>=6) {
-        original->SetMaxIters(id==6 ? 1 : 8);
+    if (id%2 || id==6 || id==12) {
+        original->SetMaxIters(id==6 || id==13 ? 1 : (id==12 ? 28 : 8));
         original->SetRelTolerance(1e-5);
         original->SetAbsTolerances(1e-8,2e-8);
         original->SetJacobianUpdateMethod(ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION);
@@ -92,7 +92,8 @@ void run(int id, int method, int argc, char** argv) {
         timestepper=std::make_shared<T>();
         archive >> CHNVP(*timestepper,"timestepper");
     }
-    const char* names[]={"EULER_IMPLICIT","EULER_IMPLICIT_LINEARIZED","EULER_IMPLICIT_PROJECTED"};
+    const char* names[]={"EULER_IMPLICIT","EULER_IMPLICIT_LINEARIZED","EULER_IMPLICIT_PROJECTED",
+                         "TRAPEZOIDAL","TRAPEZOIDAL_LINEARIZED"};
     if (!timestepper || timestepper->GetTypeAsString()!=names[method] || timestepper->GetTime()!=0 ||
         timestepper->GetIntegrable() || timestepper->GetNumIterations() ||
         timestepper->GetJacobianUpdateMethod()!=ChTimestepperImplicit::JacobianUpdate::EVERY_STEP)
@@ -139,6 +140,12 @@ int main(int argc,char** argv) {
     run<ChronoModelM,ChTimestepperEulerImplicitProjected>(5,2,argc,argv);
     run<ChronoModelL,ChTimestepperEulerImplicit>(6,0,argc,argv);
     run<ChronoModelM,ChTimestepperEulerImplicitLinearized>(7,1,argc,argv);
+    run<ChronoModelL,ChTimestepperTrapezoidal>(8,3,argc,argv);
+    run<ChronoModelM,ChTimestepperTrapezoidal>(9,3,argc,argv);
+    run<ChronoModelL,ChTimestepperTrapezoidalLinearized>(10,4,argc,argv);
+    run<ChronoModelM,ChTimestepperTrapezoidalLinearized>(11,4,argc,argv);
+    run<ChronoModelL,ChTimestepperTrapezoidal>(12,3,argc,argv);
+    run<ChronoModelM,ChTimestepperTrapezoidal>(13,3,argc,argv);
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$build" -isystem "$eigen" \

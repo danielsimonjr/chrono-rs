@@ -1,18 +1,18 @@
-//! ChLinkMateGeneric and ChLinkMotorRotation rows for displaced markers and Jacobi sweeps.
+//! ChLinkMateGeneric and ChLinkMotorRotation rows for displaced markers and archived solvers.
 //! Each moving body has one motor to a fixed support, so every six-row
 //! block is independent even when several motors share a support.
 
-use super::Motor;
+use super::{Motor, SystemSolver};
 use crate::{
     math::{Frame, Quat, Vec3},
     physics::Body,
-    solver::{ChronoPsor, Constraint, PJacobi},
+    solver::Constraint,
 };
 
 #[derive(Clone, Debug)]
 pub(super) struct Anchor {
     motor: Motor,
-    jacobi: Option<PJacobi>,
+    solver: SystemSolver,
     reactions: [f64; 6],
     pub(super) phase: f64,
     pub torque: f64,
@@ -81,10 +81,10 @@ impl Motor {
 }
 
 impl Anchor {
-    pub fn new(motor: Motor, jacobi: Option<PJacobi>) -> Self {
+    pub fn new(motor: Motor, solver: SystemSolver) -> Self {
         Self {
             motor,
-            jacobi,
+            solver,
             reactions: [0.; 6],
             phase: 0.,
             torque: 0.,
@@ -126,6 +126,65 @@ impl Anchor {
         let b = bodies[m.second].frame() * m.local[1];
         let q = b.rotation.conjugate() * (a.rotation * Quat::from_axis_angle(Vec3::Z, -target));
         (a, b, q)
+    }
+
+    // EulerImplicitLinearized gathers the last constraint force multiplied by
+    // the incoming dt. ArchiveIn resets these values. ADMM also needs the
+    // incoming descriptor velocity for its first dual residual.
+    fn solve(
+        &mut self,
+        inv: &[f64],
+        free: &[f64],
+        previous: &[f64],
+        rows: &mut [Constraint],
+        dt: f64,
+    ) -> Option<Vec<f64>> {
+        let warm = match self.solver {
+            SystemSolver::Admm(s) => s.warm_start,
+            SystemSolver::Bb(s) => s.solver.warm_start,
+            SystemSolver::Apgd(s) => s.solver.warm_start,
+            SystemSolver::Psor(s) => s.solver.warm_start,
+            SystemSolver::PJacobi(s) => s.solver.warm_start,
+        };
+        if warm {
+            for (row, force) in rows.iter_mut().zip(self.reactions) {
+                row.lambda = dt * force;
+            }
+        }
+        let velocity = match self.solver {
+            SystemSolver::Psor(s) => s.solver.solve(inv, free, rows).ok()?.velocity,
+            SystemSolver::PJacobi(s) => s.solver.solve(inv, free, rows).ok()?.velocity,
+            SystemSolver::Bb(s) => {
+                let (solver, options) = s.configuration()?;
+                solver
+                    .solve_chrono(inv, free, rows, &[], options)
+                    .ok()?
+                    .0
+                    .velocity
+            }
+            SystemSolver::Apgd(s) => {
+                s.solver
+                    .solve_rigid(inv, free, rows, rows.len(), &[])
+                    .ok()?
+                    .velocity
+            }
+            SystemSolver::Admm(s) => {
+                let (solver, options, steps) = s.configuration(warm.then_some(previous))?;
+                solver
+                    .solve_with_steps(inv, free, rows, &[], options, steps)
+                    .ok()?
+                    .velocity
+            }
+        };
+        if warm {
+            for (row, force) in rows.iter().zip(&mut self.reactions) {
+                *force = row.lambda * dt.recip();
+                if !force.is_finite() {
+                    return None;
+                }
+            }
+        }
+        Some(velocity)
     }
 
     pub fn step(
@@ -182,30 +241,15 @@ impl Anchor {
         let gyro = old.cross(Vec3::new(i.x * old.x, i.y * old.y, i.z * old.z));
         let w = old - Vec3::new(gyro.x / i.x, gyro.y / i.y, gyro.z / i.z) * dt;
         let free = [v.x, v.y, v.z, w.x, w.y, w.z];
-        let solution = if let Some(jacobi) = self.jacobi {
-            // EulerImplicitLinearized gathers reaction forces and scales
-            // by the *incoming* dt. The Jacobi solver then applies only
-            // multiplier changes to the velocity. ArchiveIn resets the
-            // reactions because ChLinkMateGeneric does not write them.
-            if jacobi.warm_start {
-                for (row, force) in rows.iter_mut().zip(self.reactions) {
-                    row.lambda = dt * force;
-                }
-            }
-            let solution = jacobi.solve(&inv, &free, &mut rows).ok()?;
-            if jacobi.warm_start {
-                for (row, force) in rows.iter().zip(&mut self.reactions) {
-                    *force = row.lambda * dt.recip();
-                    if !force.is_finite() {
-                        return None;
-                    }
-                }
-            }
-            solution
-        } else {
-            ChronoPsor::default().solve(&inv, &free, &mut rows).ok()?
-        };
-        let u = &solution.velocity;
+        let previous = [
+            rotor.velocity.x,
+            rotor.velocity.y,
+            rotor.velocity.z,
+            old.x,
+            old.y,
+            old.z,
+        ];
+        let u = self.solve(&inv, &free, &previous, &mut rows, dt)?;
         let velocity = Vec3::new(u[0], u[1], u[2]);
         let spin = Vec3::new(u[3], u[4], u[5]);
         let delta = Quat::from_axis_angle(spin, dt * spin.norm());

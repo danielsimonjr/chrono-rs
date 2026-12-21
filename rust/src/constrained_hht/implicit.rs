@@ -8,16 +8,28 @@ pub enum ImplicitMethod {
     Euler,
     EulerLinearized,
     EulerProjected,
+    /// Chrono's modified trapezoidal rule with first-order reactions.
+    Trapezoidal,
+    /// One trapezoidal correction at the Euler predictor.
+    TrapezoidalLinearized,
 }
 
 impl ImplicitMethod {
-    pub(crate) const ALL: [Self; 3] = [Self::Euler, Self::EulerLinearized, Self::EulerProjected];
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Euler,
+        Self::EulerLinearized,
+        Self::EulerProjected,
+        Self::Trapezoidal,
+        Self::TrapezoidalLinearized,
+    ];
 
     pub const fn name(self) -> &'static str {
         match self {
             Self::Euler => "EULER_IMPLICIT",
             Self::EulerLinearized => "EULER_IMPLICIT_LINEARIZED",
             Self::EulerProjected => "EULER_IMPLICIT_PROJECTED",
+            Self::Trapezoidal => "TRAPEZOIDAL",
+            Self::TrapezoidalLinearized => "TRAPEZOIDAL_LINEARIZED",
         }
     }
 
@@ -26,11 +38,13 @@ impl ImplicitMethod {
             Self::Euler => "ChTimestepperEulerImplicit",
             Self::EulerLinearized => "ChTimestepperEulerImplicitLinearized",
             Self::EulerProjected => "ChTimestepperEulerImplicitProjected",
+            Self::Trapezoidal => "ChTimestepperTrapezoidal",
+            Self::TrapezoidalLinearized => "ChTimestepperTrapezoidalLinearized",
         }
     }
 }
 
-/// The nonlinear variant uses the absolute state tolerance for both
+/// The nonlinear variants use the absolute state tolerance for both
 /// residuals. The other tolerances are carried for ChArchiveJSON.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ImplicitSettings {
@@ -124,9 +138,23 @@ impl<const N: usize, const M: usize> State<N, M> {
         let mut scatter = next;
         let mut terminated = false;
         let mut projection = None;
+        let mut acceleration_update = None;
         let mut counts = HhtCounts::default();
         match method {
-            ImplicitMethod::Euler => {
+            ImplicitMethod::Euler
+            | ImplicitMethod::Trapezoidal
+            | ImplicitMethod::TrapezoidalLinearized => {
+                let trapezoidal = method != ImplicitMethod::Euler;
+                let single = method == ImplicitMethod::TrapezoidalLinearized;
+                let weight = if trapezoidal { 0.5 * dt } else { dt };
+                // The modified DAE rule averages force samples but omits
+                // old reactions. Work with twice the physical multiplier
+                // during Newton corrections and halve it before scatter.
+                let old_force = if trapezoidal {
+                    model.forces(self.time, &self.position, &self.velocity)
+                } else {
+                    [0.; N]
+                };
                 next.position = std::array::from_fn(|i| self.position[i] + dt * self.velocity[i]);
                 let mut converged = false;
                 for _ in 0..settings.max_iterations {
@@ -147,13 +175,15 @@ impl<const N: usize, const M: usize> State<N, M> {
                         },
                     );
                     let residual = std::array::from_fn(|i| {
-                        dt * force[i] + mass[i] * (self.velocity[i] - next.velocity[i])
+                        weight * (old_force[i] + force[i])
+                            + mass[i] * (self.velocity[i] - next.velocity[i])
                     });
                     if residual.iter().any(|x| !x.is_finite()) {
                         return Err(LinearError::NumericalBreakdown);
                     }
                     rows = current;
-                    if residual.iter().all(|x| x.abs() < settings.state_tolerance)
+                    if !single
+                        && residual.iter().all(|x| x.abs() < settings.state_tolerance)
                         && rows
                             .iter()
                             .all(|row| row.value.abs() < settings.state_tolerance)
@@ -166,13 +196,30 @@ impl<const N: usize, const M: usize> State<N, M> {
                         correction(&inv, &rows, &factor, residual, rows.map(|r| r.value / dt))?;
                     counts.iterations += 1;
                     for (l, dl) in next.multipliers.iter_mut().zip(impulse) {
-                        *l += dl / dt;
+                        *l += dl / weight;
                     }
                     for (v, dv) in next.velocity.iter_mut().zip(dv) {
                         *v += dv;
                     }
-                    next.position =
-                        std::array::from_fn(|i| self.position[i] + dt * next.velocity[i]);
+                    next.position = std::array::from_fn(|i| {
+                        let velocity = if trapezoidal {
+                            next.velocity[i] + self.velocity[i]
+                        } else {
+                            next.velocity[i]
+                        };
+                        self.position[i] + weight * velocity
+                    });
+                    if single {
+                        // Linearized trapezoidal scatters acceleration after
+                        // updating position and uses the correction directly.
+                        scatter = next;
+                        acceleration_update = Some(dv);
+                        converged = true;
+                        break;
+                    }
+                }
+                if trapezoidal {
+                    next.multipliers = next.multipliers.map(|x| 0.5 * x);
                 }
                 if !converged && !settings.accept_terminated {
                     return Err(LinearError::NoConvergence);
@@ -224,7 +271,9 @@ impl<const N: usize, const M: usize> State<N, M> {
                 }
             }
         }
-        let acceleration = std::array::from_fn(|i| (next.velocity[i] - self.velocity[i]) / dt);
+        let delta = acceleration_update
+            .unwrap_or_else(|| std::array::from_fn(|i| next.velocity[i] - self.velocity[i]));
+        let acceleration = delta.map(|v| v / dt);
         next.acceleration = model.gather_acceleration(&scatter, &next, acceleration);
         if !next.finite() || !valid(&model.constraints(time, &next.position)) {
             return Err(LinearError::NumericalBreakdown);

@@ -1484,10 +1484,17 @@ after reload.
   The software pass draws opaque 5 × 5 markers. It covers the marker
   layer of the paths demo, including X11 input and frame comparisons.
 
-### Implicit Euler and flexible cables
+The simulator also accepts BB, BASIC ADMM and APGD settings for one
+motor on one grounded rotor. Six [reference restarts](tests/archive_orbit.rs)
+resume in C++ after Rust and Wasm export. Two displaced APGD examples
+fail to converge sufficiently in C++ and both ports. Their live motion
+can be inspected, but the inconsistent checkpoints are rejected.
+
+### Implicit methods and flexible cables
 
 On either slider model call `stepImplicit(dt, method, options)` with
-`EULER_IMPLICIT`, `EULER_IMPLICIT_LINEARIZED` or `EULER_IMPLICIT_PROJECTED`.
+`EULER_IMPLICIT`, `EULER_IMPLICIT_LINEARIZED`, `EULER_IMPLICIT_PROJECTED`,
+`TRAPEZOIDAL` or `TRAPEZOIDAL_LINEARIZED`.
 Projected Euler reports the correction multipliers separately from
 the physical reactions in the state. Use `readImplicitArchive` and
 `writeImplicitArchive` for the standalone Chrono timestepper settings.
@@ -1500,6 +1507,25 @@ or one force per node. The returned node states include support forces
 and reactions conjugate to slope. The [reference](tests/ancf_cable.rs)
 checks two 96-step trajectories. The largest sampled position error was
 5.25 × 10⁻¹⁰ m and the largest support force error was 1.53 × 10⁻⁵ N.
+
+`createCableYamlMotion(module, scene, catalog)` advances the two cables
+and moving supports in the YAML example. Use `state()` and `step(forces)`.
+Loads are optional and last one step. Supply one `[fx, 0, fz]` triple per
+node. The solver uses sparse LU for the planar system. It does not
+reproduce C++ MINRES iteration counts.
+
+### Frictional bins
+
+`createMulticoreSliding(module, {spheres, boxes, friction, partitions})`
+uses a normal pass followed by sliding APGD. Supply a position, mass
+and radius per sphere, with optional velocity and angular velocity.
+Boxes take `center` and `half` triples plus optional scalar-first
+orientation and constant velocity. `step(dt)` returns the updated state,
+contacts, iteration counts and residual. Rust assembles contacts in
+up to eight workers. Wasm processes the same partitions serially.
+The [C++ comparison](tests/multicore_bin.rs) matches 271 contact counts
+with peak force error 6.16 × 10⁻⁴ N. The solver uses one friction
+coefficient and fixed wall orientations.
 
 ### Rectangular matrices and mesh previews
 
@@ -1514,7 +1540,10 @@ checks two 96-step trajectories. The largest sampled position error was
   geometry or pose. Toggle a tag with `setVsgVisible(7, false)` and
   read RGBA bytes with `renderVsg(width, height, halfExtent)`. This
   unlit preview uses world X and Y, with negative Y at the top. Rebind
-  after adding instances or editing UVs. It omits depth and textures.
+  after adding instances or editing UVs. For reversed depth and clipping
+  call `renderVsgPerspective(width, height, camera)`. Supply `eye`, `target`
+  and `up` triples together with `fovYDeg`, `near` and `far`. The result
+  contains `rgba` and `depth` arrays. Both modes omit lighting and textures.
 
 ### Checkpoints, co-simulation and tracked motion
 
@@ -1578,6 +1607,18 @@ samples in depth-first order, newest sibling first. Recursive entries
 count each call and time the outermost one. `reset()` keeps the tree and
 clears its counters. `clearNodes()` frees child records. Both operations
 require all scopes to be closed.
+
+Use `profiler.sample("solve", callback)` for a synchronous JavaScript
+scope. In Rust keep the `ProfileSample` guard returned by
+`profiler.sample("solve", &mut clock)` alive during the operation.
+`cursor()` selects the root and its newest child. In JavaScript,
+`state()`, `next()`, `first()`, `enterChild(index)` and `enterParent()`
+return `{parent, current}` with a null current at the end of a list.
+An invalid child index exhausts the list without changing parents.
+Create a new cursor after starting another sample or clearing nodes.
+`dump()` returns the text report and `cursor.dump(spacing)` restricts it
+to the selected subtree. Output is limited to 16 MiB and indentation
+to 4,096 characters.
 
 An explicit `policy` on `stepControlled` sets the adaptive factors, the
 successful step threshold and how fixed steps handle nonconvergence.

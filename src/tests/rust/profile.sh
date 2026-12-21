@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Replay the original profiler with deterministic microsecond timestamps.
 # bash src/tests/rust/profile.sh BUILD OUT
+# cpp.csv (profile.csv), profile-cursor.csv and profile-report.txt
 set -euo pipefail
 build=$(realpath "${1:?Provide a Chrono build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -27,6 +28,8 @@ cat > "$out/profile.cpp" <<'CPP'
 #include "chrono/utils/ChProfiler.cpp"
 #include <iomanip>
 #include <iostream>
+#include <fstream>
+#include <string_view>
 using namespace chrono::utils;
 using Manager=ChProfileManager;
 static const char* names[]={"Root","Step","Contact","Solver","Jacobian","Export"};
@@ -56,8 +59,60 @@ void snapshot(int phase, unsigned long t) {
 }
 void begin(int name,unsigned long t) {chrono::ticks=t; Manager::Start_Profile(names[name]);}
 void end(unsigned long t) {chrono::ticks=t; Manager::Stop_Profile();}
-int main() {
+void cursor_report() {
+    chrono::ticks=104100;
+    Manager::Reset();
+    chrono::ticks=104120;
+    {
+        ChProfileSample step(names[1]);
+        begin(2,104140); end(104210);
+        begin(3,104270);
+        begin(3,104300); begin(4,104320); end(104395); end(104410); end(104520);
+        chrono::ticks=104620;
+    }
+    begin(5,104670); end(104810);
+    Manager::Increment_Frame_Counter();
+    Manager::Increment_Frame_Counter();
+    chrono::ticks=105100;
+    auto it=Manager::Get_Iterator();
+    std::ofstream rows("profile-cursor.csv");
+    rows << std::setprecision(17);
+    auto id=[](std::string_view name) {
+        for(int i=0;i<6;i++) if(names[i]==name) return i;
+        throw 1;
+    };
+    auto record=[&](int op,int arg=0) {
+        const bool done=it->Is_Done();
+        rows << op << ',' << arg << ',' << it->Is_Root() << ',' << done
+             << ',' << id(it->Get_Current_Parent_Name()) << ',' << it->Get_Current_Parent_Total_Calls()
+             << ',' << it->Get_Current_Parent_Total_Time() << ',' << (done?-1:id(it->Get_Current_Name()))
+             << ',' << (done?0:it->Get_Current_Total_Calls()) << ',' << (done?0:it->Get_Current_Total_Time()) << '\n';
+    };
+    record(0);
+    it->Next(); record(2);
+    it->Enter_Child(1); record(3,1);
+    it->Next(); record(2);
+    it->Next(); record(2);
+    it->First(); record(1);
+    it->Enter_Child(0); record(3,0);
+    it->Enter_Child(0); record(3,0);
+    it->Enter_Parent(); record(4);
+    it->Enter_Parent(); record(4);
+    it->Enter_Child(5); record(3,5);
+    it->Enter_Parent(); record(4);
+    it->Enter_Parent(); record(4);
+    it->Enter_Child(1); record(3,1);
+    Manager::dumpAll();
+    Manager::dumpRecursive(it,2);
+    Manager::Release_Iterator(it);
+    chrono::ticks=105110;
+    Manager::Reset();
+    begin(5,105150); end(105210);
+    Manager::dumpAll();
+}
+int main(int argc, char**) {
     std::cout << std::setprecision(17);
+    if (argc>1) {cursor_report(); return 0;}
     chrono::ticks=100;
     Manager::Reset();
     snapshot(0,100);
@@ -81,3 +136,4 @@ int main() {
 CPP
 "${CXX:-$compiler}" -std=c++17 -I"$out" -I"$root/src" -I"$build" "$out/profile.cpp" -o "$out/profile"
 "$out/profile" >"$out/cpp.csv"
+(cd "$out" && ./profile cursor >profile-report.txt)

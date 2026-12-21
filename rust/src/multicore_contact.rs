@@ -4,6 +4,7 @@
 //! The impulse vector starts with all N normals, then N pairs (U,V) where
 //! present, then N torque triples (spin, roll-U, roll-V) where present.
 
+pub mod sliding;
 pub mod spheres;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

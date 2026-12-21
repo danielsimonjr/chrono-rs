@@ -490,7 +490,7 @@ pub struct SystemArchive {
     ids: Vec<u32>,
     motors: Vec<Motor>,
     functions: Functions,
-    jacobi: Option<crate::solver::PJacobi>,
+    solver: SystemSolver,
 }
 
 impl SystemArchive {
@@ -498,6 +498,9 @@ impl SystemArchive {
     /// duplicate identities and unresolved references are errors.
     /// Includes default PSOR and fixed-sweep PJacobi. PJacobi supports
     /// centered speed motors with up to 100,000 motor sweeps per step.
+    /// BB, ADMM and APGD accept a single angle or speed motor, including
+    /// displaced markers. Their budgets are limited to 10,000 iterations
+    /// and BB has a maximum Armijo window of 1,000.
     pub fn parse(text: &str) -> Option<Self> {
         if text.len() > MAX_BYTES {
             return None;
@@ -509,7 +512,7 @@ impl SystemArchive {
     /// Recover each speed motor's missing drift angle from its signed
     /// rotation. Angle motors retain their original command offset.
     /// A checkpoint cannot be edited. Reactions start at zero until a step
-    /// computes them from the restored velocities. PJacobi warm multipliers
+    /// computes them from the restored velocities. Warm multipliers
     /// are absent from Chrono JSON, so they reset to zero on every reload.
     pub fn from_checkpoint(text: &str) -> Option<Self> {
         if text.len() > MAX_BYTES {
@@ -519,54 +522,33 @@ impl SystemArchive {
     }
 
     fn read(source: Object, checkpoint: bool) -> Option<Self> {
-        let solver = source.object("sys")?.object("solver")?;
-        if solver.string("_type")? == "ChSolverPJacobi" {
-            let standalone = Object::archive_record([("solver", solver.clone())]);
-            let jacobi = PJacobiArchive::from_json(&standalone.to_archive()?)?.solver;
-            let mut model = Self::read_model(source, checkpoint)?;
-            // Independent blocks are equivalent to a global Jacobi sweep
-            // only when no block can terminate early on its own tolerance.
-            if jacobi.tolerance != 0.
-                || jacobi.max_iterations.checked_mul(model.motors.len())? > 100_000
-                || model
-                    .motors
-                    .iter()
-                    .any(|m| m.angle.is_some() || Motor::displaced(&m.local))
-            {
-                return None;
+        let solver = SystemSolver::nested(source.object("sys")?.object("solver")?)?;
+        let model = Self::read_model(source, checkpoint, solver)?;
+        // Independent blocks are equivalent to a global Jacobi sweep
+        // only when no block can terminate early on its own tolerance.
+        // BB and APGD use one global line search, and ADMM uses one
+        // global residual and penalty update. Restrict them to one motor.
+        let count = model.motors.len();
+        let supported = match solver {
+            SystemSolver::Psor(s) => !s.verbose && s.solver == crate::solver::ChronoPsor::default(),
+            SystemSolver::PJacobi(s) => {
+                s.solver.tolerance == 0.
+                    && s.solver.max_iterations.checked_mul(count)? <= 100_000
+                    && model
+                        .motors
+                        .iter()
+                        .all(|m| m.angle.is_none() && !Motor::displaced(&m.local))
             }
-            model.jacobi = Some(jacobi);
-            return Some(model);
-        }
-        if !fields(
-            solver,
-            &[
-                "_object_ID",
-                "_type",
-                "solver_type",
-                "verbose",
-                "m_max_iterations",
-                "m_warm_start",
-                "m_tolerance",
-                "m_omega",
-                "m_shlambda",
-            ],
-        ) || solver.string("_type")? != "ChSolverPSOR"
-            || solver.string("solver_type")? != "PSOR"
-            || solver.boolean("verbose")?
-            || solver.boolean("m_warm_start")?
-            || solver.id("m_max_iterations")? != 50
-            || solver.number("m_tolerance")? != 0.
-            || solver.number("m_omega")? != 1.
-            || solver.number("m_shlambda")? != 1.
-        {
-            return None;
-        }
-        Self::read_model(source, checkpoint)
+            SystemSolver::Admm(s) => count == 1 && s.max_iterations <= 10_000,
+            SystemSolver::Bb(s) => {
+                count == 1 && s.solver.max_iterations <= 10_000 && s.armijo_window <= 1_000
+            }
+            SystemSolver::Apgd(s) => count == 1 && s.solver.max_iterations <= 10_000,
+        };
+        supported.then_some(model)
     }
 
-    // Called only after the selected reader has checked the entire solver payload.
-    fn read_model(mut source: Object, checkpoint: bool) -> Option<Self> {
+    fn read_model(mut source: Object, checkpoint: bool, solver: SystemSolver) -> Option<Self> {
         if !source.only_keys(&["sys"]) {
             return None;
         }
@@ -636,7 +618,7 @@ impl SystemArchive {
             ids,
             motors,
             functions,
-            jacobi: None,
+            solver,
         })
     }
 
@@ -794,7 +776,7 @@ impl SystemArchive {
             self.gravity,
             &self.motors,
             self.functions.clone(),
-            self.jacobi,
+            self.solver,
         )?;
         sim.at_time(self.time)?.with_archive(self.source.clone())
     }
