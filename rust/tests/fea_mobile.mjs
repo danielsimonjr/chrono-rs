@@ -243,3 +243,32 @@ const triangle = control.stepRigidTriangle(dt, retry.body, faces, radii, 0, enve
 assert.deepEqual(single.body, { ...triangle.body, faces });
 assert.deepEqual(single.contacts, triangle.contacts.map(hit => ({ ...hit, rigidFace: 0 })));
 for (const i of faces[0]) assert.deepEqual(mesh.node(i), control.node(i));
+
+// A large floor reaches all 11,112 disjoint faces. Its 33,336 actual
+// contacts exceed the solver's 100,000 rows. The small floor reaches
+// just the original patch, despite the identical candidate count.
+{
+    const specimen = await truss();
+    const patches = [...faces];
+    for (let i = 0; i < 11111; i++) {
+        const x = 4 + (i % 128) / 8, y = Math.floor(i / 128) / 8;
+        patches.push([[x, y], [x + 1 / 16, y], [x, y + 1 / 16]].map(([u, v]) =>
+            specimen.addNode([u, v, 1 / 8], true)));
+    }
+    const small = { ...initial, position: [0, 0, 1 / 1024] };
+    const large = { ...small, vertices: initial.vertices.map(p => p.map(x => x * 32)) };
+    const snapshot = () => [specimen.time, ...faces[0].map(i => specimen.node(i)), specimen.bar(0)];
+    const saved = snapshot();
+    for (const [method, floor] of [
+        ["stepRigidTriangle", large],
+        ["stepRigidMeshTracked", { ...large, faces }],
+    ]) {
+        assert.throws(() => specimen[method](dt, floor, patches, radii, 0, options), RangeError);
+        assert.deepEqual(snapshot(), saved);
+    }
+    const expected = await truss();
+    const result = specimen.stepRigidTriangle(dt, small, patches, radii, 0, options);
+    assert.equal(result.contacts.length, 3);
+    assert.deepEqual(result, expected.stepRigidTriangle(dt, small, faces, radii, 0, options));
+    for (const id of faces[0]) assert.deepEqual(specimen.node(id), expected.node(id));
+}

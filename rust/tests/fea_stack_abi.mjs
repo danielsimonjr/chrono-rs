@@ -976,44 +976,69 @@ setup();
 const narrow = distinct.with(5, 1 / 128);
 assert.deepEqual(stepMargins(withMargins(input, narrow)).slice(start, start + 3), [0, 3, 3]);
 
-// The solver allows 100,000 rows and 100,000,000 row iterations. Reserve
-// four witnesses of three rows each for every unordered triangle pair.
-function separated(count, faceIds = []) {
-    const bodies = Array.from({ length: count }, (_, i) => body(1, i + 1)).flat();
-    return [...bodies, ...faceIds, ...Array(2 * (count + 1)).fill(0)];
+// Empty and sparse scenes still enforce the raw count and iteration
+// limits, but potential contact pairs incur no solver work.
+const max = 256, width = body(1, 0).length;
+const bodies = Array.from({ length: max }, (_, i) => body(1, i + 1)).flat();
+const packet = [...bodies, ...Array(2 * (max + 1)).fill(0)];
+setup([]);
+for (const iterations of [0, 100001, 0xffffffff]) {
+    assert.equal(step(packet, max, 0, iterations), -1);
 }
-const max = 129, budget = Math.floor(1e8 / (12 * max * (max - 1) / 2));
-// Replacing two supports with two skin faces has the same work bound.
-const combined = separated(max - 2, tail.slice(0, 6));
-const prior = snapshot();
-assert.equal(step(combined, max - 2, 2, budget + 1), -1);
-assert.deepEqual(snapshot(), prior);
-assert.ok(step(combined, max - 2, 2, budget).length > 0);
-
-assert.ok(wasm.mesh_reset(0, 0, 0));
-const packet = separated(max), width = body(1, 0).length;
-assert.equal(step(separated(max + 1), max + 1, 0, 1), -1);
-assert.equal(step(packet, max, 0, budget + 1), -1);
+assert.equal(step([...body(1, -1), ...packet, 0, 0], max + 1, 0), -1);
+for (const count of [65537, 0x55555556, 0xaaaaaaab, 0xffffffff]) {
+    assert.equal(step(packet, max, count), -1);
+}
 assert.equal(wasm.mesh_time(), 0);
-assert.deepEqual(step(packet, max, 0, budget), [...packet.slice(0, max * width), 0, 0, 0]);
+assert.deepEqual(step(packet, max, 0, 100000), [...bodies, 0, 0, 0]);
 assert.equal(wasm.mesh_time(), dt);
+setup();
+const combined = step([...bodies, ...tail.slice(0, 6), ...Array(2 * (max + 1)).fill(0)], max, 2);
+assert.equal(combined.length, bodies.length + 3 + 3 * 20);
+assert.deepEqual(combined.slice(bodies.length, bodies.length + 3), [0, 3, 0]);
 
-// The work and output limits still apply when all masks are zero.
-function disabled(count, iterations) {
-    const bodies = separated(count).slice(0, count * width);
-    const margins = Array(count + 1).fill([1 / 32, 0]).flat();
-    const zeros = Array(2 * (count + 1)).fill(0);
-    return stepFiltered([...bodies, ...margins, ...zeros], zeros, count, 0, iterations);
+// Two families of coincident triangles allow only cross-family contacts.
+// Every enabled top touches 101 supports at three vertices apiece. Sliding
+// witnesses consume 3 rows and spinning witnesses 6. The iteration guard
+// must use the requested budget even though the scene settles immediately.
+{
+    const supports = 101, count = supports + 111;
+    const records = [...Array(supports).fill(body(2, -3 / 16)), ...Array(count - supports).fill(upper)].flat();
+    const margins = Array(count).fill([3 / 32, 1 / 64]).flat();
+    const flags = Array(count).fill(0);
+    function dense(sliding, spinning, iterations) {
+        const materials = [], filters = [];
+        for (let i = 0; i < count; i++) {
+            materials.push(0, 0, 0, 0, 0, 0, 0, i < supports + spinning ? 0.25 : 0, 0, 0);
+            if (i < supports) filters.push(0, 2);
+            else filters.push(1, i < supports + spinning + sliding ? 1 : 0);
+        }
+        return invoke([...records, ...margins, ...materials, ...filters, ...flags],
+            wasm.mesh_step_rigid_stack_resistance, dt, count, 0, 0, 1, 0, iterations, 1, 1, 1e-6);
+    }
+    setup();
+    // 110 sliding or 54 spinning and 2 sliding tops each give 99,990
+    // rows, just under 100,000 rows and 100,000,000 row iterations.
+    for (const [sliding, spinning] of [[110, 0], [2, 54]]) {
+        const saved = snapshot();
+        assert.equal(dense(sliding + 1, spinning, 1), -1);
+        assert.equal(dense(sliding, spinning, 1001), -1);
+        assert.deepEqual(snapshot(), saved);
+        const out = dense(sliding, spinning, 1000);
+        const hits = 3 * supports * (sliding + spinning);
+        assert.equal(out.length, records.length + 3 + 20 * hits);
+        assert.deepEqual(out.slice(records.length, records.length + 3), [0, 0, hits]);
+        assert.deepEqual(out.slice(0, records.length), records);
+        assert.equal(wasm.mesh_time(), saved[0] + dt);
+    }
+    // The same dense geometry with every interface vetoed costs zero rows.
+    assert.deepEqual(dense(0, 0, 100000), [...records, 0, 0, 0]);
 }
-assert.equal(disabled(max + 1, 1), -1);
-assert.equal(disabled(max, budget + 1), -1);
-assert.equal(wasm.mesh_time(), dt);
-assert.deepEqual(disabled(max, budget), [...packet.slice(0, max * width), 0, 0, 0]);
-assert.equal(wasm.mesh_time(), 2 * dt);
 
 // Even an empty skin has its own margin. A zero rigid radius is valid
 // when the skin radius is positive.
-const three = separated(3).slice(0, 3 * width);
+setup([]);
+const three = bodies.slice(0, 3 * width);
 const margins = [0, 1 / 64, 1 / 16, 0, 1 / 8, 0, 1 / 32, 0];
 const empty = [...three, ...margins, ...Array(8).fill(0)];
 assert.deepEqual(stepMargins(empty, 3, 0), [...three, 0, 0, 0]);
@@ -1069,8 +1094,7 @@ for (const bodies of [[base, quad], [base, body(1, 4), quad]]) {
     checkSquareContacts(out, offset, bodies.length - 1);
 }
 
-// A compound's own faces never test against each other. With two other
-// triangles, n compound faces contribute 2*n + 1 pairs in any body order.
+// Build a connected panel with one or two triangular faces per cell.
 function panel(n, z = 3) {
     const columns = Math.min(128, Math.ceil(n / 2));
     const rows = Math.ceil(n / (2 * columns));
@@ -1085,40 +1109,17 @@ function panel(n, z = 3) {
     }
     return [vertices.length / 3, n, ...vertices, ...indices, ...body(1, z).slice(-17)];
 }
-const panelLimit = 4166; // 8,333 pairs need 99,996 rows.
-const limit = Math.floor(1e8 / (12 * (2 * panelLimit + 1)));
-const fits = panel(panelLimit), exceeds = panel(panelLimit + 1);
-function checkPanel(slot, skin = []) {
-    const parts = skin.length ? [body(1, 1)] : [body(1, 1), body(1, 2)];
-    const count = parts.length + 1;
-    function records(compound) {
-        return [...parts.slice(0, slot), compound, ...parts.slice(slot)].flat();
-    }
-    const suffix = [...skin, ...Array(2 * (count + 1)).fill(0)];
-    const run = (mesh, iterations) => step([...records(mesh), ...suffix], count, skin.length / 3, iterations);
-    const time = wasm.mesh_time();
-    assert.equal(run(exceeds, 1), -1);
-    assert.equal(run(fits, limit + 1), -1);
-    assert.equal(wasm.mesh_time(), time);
-    assert.deepEqual(run(fits, limit), [...records(fits), 0, 0, 0]);
-    assert.equal(wasm.mesh_time(), time + dt);
+// Separated panels have no solver rows even when multiplying their
+// face counts by four witnesses would overflow a 32-bit register.
+setup([]);
+for (const sizes of [[18, 463], [32768, 32768], [16384, 16384, 24576]]) {
+    const records = sizes.flatMap((n, i) => panel(n, i + 1));
+    const input = [...records, ...Array(2 * (sizes.length + 1)).fill(0)];
+    const out = step(input, sizes.length, 0, 100000);
+    assert.equal(out.length, records.length + 3);
+    assert.deepEqual(out, [...records, 0, 0, 0]);
 }
-for (const slot of [0, 1, 2]) checkPanel(slot);
-assert.ok(wasm.mesh_reset(0, 0, 0));
-nodes.slice(0, 3).forEach((p, i) => assert.equal(wasm.mesh_node(...p, 1), i));
-checkPanel(0, [0, 1, 2]);
-
-// Only cross-body products contribute. The last two inputs each need 2^32
-// witnesses, overflowing wasm32 on multiplication and addition respectively.
-function panels(sizes, iterations) {
-    const records = sizes.flatMap((count, i) => panel(count, i + 1));
-    return step([...records, ...Array(2 * (sizes.length + 1)).fill(0)], sizes.length, 0, iterations);
-}
+// The cumulative geometry cap remains 65,536 faces even without hits.
 const time = wasm.mesh_time();
-assert.equal(panels([18, 463], 1), -1); // 8,334 pairs.
-assert.equal(panels([13, 641], limit + 1), -1);
-assert.equal(panels([32768, 32768], 1), -1);
-assert.equal(panels([16384, 16384, 24576], 1), -1);
+assert.equal(step([...panel(32768), ...panel(32769, 1), ...Array(6).fill(0)], 2, 0), -1);
 assert.equal(wasm.mesh_time(), time);
-assert.deepEqual(panels([13, 641], limit), [...panel(13, 1), ...panel(641, 2), 0, 0, 0]); // 8,333 pairs.
-assert.equal(wasm.mesh_time(), time + dt);
