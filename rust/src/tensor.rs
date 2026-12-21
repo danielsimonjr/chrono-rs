@@ -5,7 +5,7 @@ use crate::eigen3::symmetric_eigen;
 
 /// Physical normal and shear components in `[xx, yy, zz, yz, xz, xy]` order.
 /// Engineering strain uses twice the physical off-diagonal entries.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Tensor([f64; 6]);
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -29,7 +29,35 @@ impl Tensor {
         if m[0][1] != m[1][0] || m[0][2] != m[2][0] || m[1][2] != m[2][1] {
             return None;
         }
-        Self::from_voigt([m[0][0], m[1][1], m[2][2], m[1][2], m[0][2], m[0][1]])
+        Self::from_upper_triangle(m)
+    }
+
+    /// Use the diagonal and upper triangle of a finite matrix, mirroring
+    /// `ChVoigtTensor::ConvertFromMatrix`. The lower half need not match.
+    pub fn from_upper_triangle(m: [[f64; 3]; 3]) -> Option<Self> {
+        if !m.as_flattened().iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        Some(Self([m[0][0], m[1][1], m[2][2], m[1][2], m[0][2], m[0][1]]))
+    }
+
+    // Voigt order xx, yy, zz, yz, xz, xy, symmetric about the diagonal.
+    fn index(row: usize, column: usize) -> Option<usize> {
+        const SLOTS: [[usize; 3]; 3] = [[0, 5, 4], [5, 1, 3], [4, 3, 2]];
+        SLOTS.get(row)?.get(column).copied()
+    }
+
+    /// Physical component at zero-based (row, column), including for a
+    /// strain constructed from doubled engineering shear entries.
+    pub fn component(self, row: usize, column: usize) -> Option<f64> {
+        Some(self.0[Self::index(row, column)?])
+    }
+
+    /// Replace a physical component and its symmetric counterpart.
+    /// For engineering strain use `engineering()` to recover doubled shear.
+    pub fn with_component(mut self, row: usize, column: usize, value: f64) -> Option<Self> {
+        self.0[Self::index(row, column)?] = value;
+        Self::from_voigt(self.0)
     }
 
     pub fn voigt(self) -> [f64; 6] {
@@ -123,8 +151,22 @@ impl Tensor {
             .sqrt()
     }
 
+    /// Normal component on an octahedral plane (the hydrostatic mean).
+    pub fn octahedral_normal(self) -> f64 {
+        self.mean()
+    }
+
     pub fn octahedral_shear(self) -> f64 {
         (2. / 3. * self.deviatoric_invariants()[1]).sqrt()
+    }
+
+    /// Principal stresses or strains in Chrono's values-only order
+    /// `[largest, smallest, middle]`. Uses the symmetric eigensolver so that
+    /// isotropic tensors have three equal values even when the C++ closed
+    /// form divides by zero. For paired axes and values use [Self::principal].
+    pub fn principal_values(self) -> Option<[f64; 3]> {
+        let ([low, middle, high], _) = self.principal()?;
+        Some([high, low, middle])
     }
 
     /// Ascending values and their axes as columns. Direction signs are arbitrary.

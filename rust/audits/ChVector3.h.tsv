@@ -95,6 +95,6 @@ VangleYZplane(const ChVector3<RealA>& va)	436	rust/src/math/vector.rs Vec3::angl
 VangleYZplaneNorm(const ChVector3<RealA>& va)	442	rust/src/math/vector.rs Vec3::polar_angle	createVector3Math.unitAngles.polar	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
 VangleRX(const ChVector3<RealA>& va)	449	rust/src/math/vector.rs Vec3::angle_rx	createVector3Math.unitAngles.rx	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — JS requires a unit direction. The returned angle is unsigned.
 VfromPolar(double norm_angle, double pol_angle)	464	rust/src/math/vector.rs Vec3::from_polar	createVector3Math.fromPolar	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
-operator<<(std::ostream& out, const ChVector3<Real>& v)	478	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
+operator<<(std::ostream& out, const ChVector3<Real>& v)	478	rust/src/math/stream.rs Display	formatMathValue	rust/tests/core_stream.rs + rust/tests/core_stream.mjs — Classic locale, defaultfloat, variable precision.
 operator*(typename std::common_type<Real>::type s, const ChVector3<Real>& V)	1063	rust/src/math.rs Vec3::Mul<f64>	createVector3Math.scale	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
 operator*(double s, const ChVector3<Real>& V)	1070	missing	missing	missing — No mixed-precision scalar overload.

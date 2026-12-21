@@ -13,8 +13,10 @@ impl Link {
     /// shafts A, B and C, in that order. Returns None for other link types,
     /// invalid coefficients or nonfinite torques.
     pub fn planetary_torques(self, reaction: f64) -> Option<[f64; 3]> {
-        let Self::Planetary { a, b, c, ratios } = self else {
-            return None;
+        let ([a, b, c], ratios) = match self {
+            Self::Planetary { a, b, c, ratios } => ([a, b, c], ratios),
+            Self::PhasedPlanetary(p) => (p.shafts, p.ratios),
+            _ => return None,
         };
         if !valid_planetary(a, b, c, ratios, usize::MAX) || !reaction.is_finite() {
             return None;

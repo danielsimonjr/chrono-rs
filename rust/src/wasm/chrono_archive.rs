@@ -2,8 +2,8 @@
 //! independent, lazily constructed simulation starting at its saved time.
 use super::geometry::{index, DATA, INPUT};
 use super::projected::admm_policy;
-use crate::chrono_archive::{AdmmArchive, MotorKind, Simulation, SystemArchive};
-use crate::solver::AdmmSteps;
+use crate::chrono_archive::{AdmmArchive, BbArchive, MotorKind, Simulation, SystemArchive};
+use crate::solver::{AdmmSteps, Bb};
 use std::cell::RefCell;
 
 struct Loaded {
@@ -531,18 +531,22 @@ pub extern "C" fn admm_archive_read() -> usize {
     })
 }
 
-fn admm_settings(bytes: &[u8]) -> Option<AdmmArchive> {
+fn settings_words<const N: usize>(bytes: &[u8]) -> Option<[f64; N]> {
     let (words, tail) = bytes.as_chunks::<8>();
-    let words: &[[u8; 8]; 17] = words.try_into().ok()?;
-    if !tail.is_empty() {
-        return None;
-    }
-    let v = words.map(f64::from_le_bytes);
-    let flag = |x| match x {
+    let words: &[[u8; 8]; N] = words.try_into().ok()?;
+    tail.is_empty().then(|| words.map(f64::from_le_bytes))
+}
+
+fn flag(x: f64) -> Option<bool> {
+    match x {
         0. => Some(false),
         1. => Some(true),
         _ => None,
-    };
+    }
+}
+
+fn admm_settings(bytes: &[u8]) -> Option<AdmmArchive> {
+    let v = settings_words::<17>(bytes)?;
     let id = index(v[0])? as u32;
     Some(AdmmArchive {
         object_id: (id != 0).then_some(id),
@@ -572,4 +576,79 @@ fn admm_settings(bytes: &[u8]) -> Option<AdmmArchive> {
 #[no_mangle]
 pub extern "C" fn admm_archive_write() -> usize {
     write_json(INPUT.with_borrow(|bytes| admm_settings(bytes)?.to_json()))
+}
+
+/// Standalone UTF-8 ChSolverBB record to 10 settings. The first eight fields
+/// have the same layout as admm_archive_read, followed by the Armijo controls.
+#[no_mangle]
+pub extern "C" fn bb_archive_read() -> usize {
+    let Some(a) = INPUT.with_borrow(|bytes| BbArchive::from_json(std::str::from_utf8(bytes).ok()?))
+    else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([
+            f64::from(a.object_id.unwrap_or(0)),
+            f64::from(a.verbose),
+            f64::from(a.solver.warm_start),
+            a.solver.tolerance,
+            a.omega,
+            a.sharpness_lambda,
+            a.solver.max_iterations as f64,
+            f64::from(a.solver.precondition),
+            a.armijo_window as f64,
+            a.armijo_backtrace as f64,
+        ]);
+        data.len()
+    })
+}
+
+fn bb_settings(bytes: &[u8]) -> Option<BbArchive> {
+    let v = settings_words::<10>(bytes)?;
+    let id = index(v[0])? as u32;
+    Some(BbArchive {
+        object_id: (id != 0).then_some(id),
+        verbose: flag(v[1])?,
+        omega: v[4],
+        sharpness_lambda: v[5],
+        solver: Bb {
+            warm_start: flag(v[2])?,
+            tolerance: v[3],
+            max_iterations: index(v[6])?,
+            precondition: flag(v[7])?,
+        },
+        armijo_window: index(v[8])?,
+        armijo_backtrace: index(v[9])?,
+    })
+}
+
+/// Convert bb_archive_read's ten little-endian doubles into UTF-8 JSON in INPUT.
+#[no_mangle]
+pub extern "C" fn bb_archive_write() -> usize {
+    write_json(INPUT.with_borrow(|bytes| bb_settings(bytes)?.to_json()))
+}
+
+/// Format the same component layouts as math_archive_write, except moving
+/// frames. The returned UTF-8 in INPUT has no trailing newline.
+#[no_mangle]
+pub extern "C" fn math_format(precision: usize) -> usize {
+    use crate::chrono_archive::MathValue;
+    if precision > 1075 {
+        return 0;
+    }
+    let text = DATA.with_borrow(|data| {
+        if data.iter().any(|v| !v.is_finite()) {
+            return None;
+        }
+        Some(match math_value(data)? {
+            MathValue::Vector2(v) => format!("{v:.precision$}"),
+            MathValue::Vector(v) => format!("{v:.precision$}"),
+            MathValue::Quaternion(q) => format!("{q:.precision$}"),
+            MathValue::Coordsys(c) => format!("{c:.precision$}"),
+            MathValue::Frame(f) => format!("{f:.precision$}"),
+            MathValue::MovingFrame { .. } => return None,
+        })
+    });
+    write_json(text)
 }

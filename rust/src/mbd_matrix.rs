@@ -13,6 +13,8 @@ pub struct Matrix<const R: usize, const C: usize>(pub [[f64; C]; R]);
 
 pub type Matrix33 = Matrix<3, 3>;
 pub type Matrix34 = Matrix<3, 4>;
+/// Logical rows of Chrono's `ChMatrix43`. Its native Eigen memory layout
+/// is column-major. See `Matrix43::from_column_major` for buffer exchange.
 pub type Matrix43 = Matrix<4, 3>;
 pub type Matrix44 = Matrix<4, 4>;
 
@@ -110,6 +112,21 @@ impl Mul<Quat> for Matrix34 {
     }
 }
 
+impl Matrix43 {
+    /// Read twelve values from `ChMatrix43::data()`, one column at a time.
+    /// Unlike its 3×4 and 4×4 counterparts, this alias uses Eigen::ColMajor.
+    pub fn from_column_major(data: [f64; 12]) -> Self {
+        Matrix(std::array::from_fn(|i| {
+            std::array::from_fn(|j| data[4 * j + i])
+        }))
+    }
+
+    /// Write the same coefficient order as `ChMatrix43::data()`.
+    pub fn to_column_major(self) -> [f64; 12] {
+        std::array::from_fn(|k| self.0[k % 4][k / 4])
+    }
+}
+
 impl Mul<Vec3> for Matrix43 {
     type Output = Quat;
 
@@ -155,12 +172,26 @@ pub fn gw(q: Quat) -> Matrix34 {
 
 /// Apply Gl without constructing its matrix.
 pub fn gl_times_q(q: Quat, rate: Quat) -> Vec3 {
-    (twice(q.conjugate()) * rate).vector()
+    // Match ChGlMatrix34's left-to-right accumulation. A Hamilton product
+    // groups the last two terms, which can lose a residual on cancellation.
+    let [w, x, y, z] = twice(q).components();
+    let [a, b, c, d] = rate.components();
+    Vec3::new(
+        -x * a + w * b + z * c - y * d,
+        -y * a - z * b + w * c + x * d,
+        -z * a + y * b - x * c + w * d,
+    )
 }
 
 /// Apply the transpose of Gl without constructing its matrix.
 pub fn gl_t_times_v(q: Quat, v: Vec3) -> Quat {
-    twice(q) * Quat::new(0., v.x, v.y, v.z)
+    let [w, x, y, z] = twice(q).components();
+    Quat::new(
+        -x * v.x - y * v.y - z * v.z,
+        w * v.x - z * v.y + y * v.z,
+        z * v.x + w * v.y - x * v.z,
+        -y * v.x + x * v.y + w * v.z,
+    )
 }
 
 /// Cross-product matrix satisfying `star33(a) * b == a.cross(b)`.
@@ -170,7 +201,13 @@ pub fn star33(Vec3 { x, y, z }: Vec3) -> Matrix33 {
 
 /// Matrix mapping c to a × (b × c).
 pub fn double_star33(a: Vec3, b: Vec3) -> Matrix33 {
-    star33(a) * star33(b)
+    // ChStarMatrix33(a,b) omits the structural zero products. Expanding
+    // the full matrix product would change signs on some zero entries.
+    Matrix([
+        [-a.y * b.y - a.z * b.z, a.y * b.x, a.z * b.x],
+        [a.x * b.y, -a.z * b.z - a.x * b.x, a.z * b.y],
+        [a.x * b.z, a.y * b.z, -a.x * b.x - a.y * b.y],
+    ])
 }
 
 /// Left quaternion multiplication, with scalar component first.

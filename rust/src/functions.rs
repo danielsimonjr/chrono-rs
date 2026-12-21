@@ -17,21 +17,109 @@ pub fn forward_derivative(f: impl Fn(f64) -> f64, x: f64) -> f64 {
     (4.0 * (f(x + h) - y) - (f(x + 2.0 * h) - y)) / (2.0 * h)
 }
 
+/// Dimensionless acceleration and speed factors for motion profiles.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MotionCoefficients {
+    pub positive_acceleration: f64,
+    pub negative_acceleration: f64,
+    pub velocity: f64,
+}
+
+impl MotionCoefficients {
+    pub const POLY23: Self = Self {
+        positive_acceleration: 6.,
+        negative_acceleration: 6.,
+        velocity: 1.5,
+    };
+    pub const POLY345: Self = Self {
+        positive_acceleration: 5.8,
+        negative_acceleration: 5.8,
+        velocity: 1.9,
+    };
+
+    /// Both acceleration ramps must have nonzero duration for finite coefficients.
+    pub fn const_acc(accel_end: f64, decel_start: f64, duration: f64) -> Option<Self> {
+        if !(0. < accel_end && accel_end <= decel_start && decel_start < 1. && duration > 0.) {
+            return None;
+        }
+        let a = accel_end * duration;
+        let b = decel_start * duration;
+        let span = duration - a + b;
+        let scale = 2. * (duration * duration);
+        let positive_acceleration = scale / (a * span);
+        let negative_acceleration = scale / ((duration - b) * span);
+        let velocity = 2. * duration / span;
+        [positive_acceleration, negative_acceleration, velocity]
+            .into_iter()
+            .all(f64::is_finite)
+            .then_some(Self {
+                positive_acceleration,
+                negative_acceleration,
+                velocity,
+            })
+    }
+}
+
+/// ChFunction's common callback interface. Override any known derivatives.
+/// Each missing derivative differences the preceding one, including overrides.
+pub trait ScalarFunction {
+    fn value(&self, x: f64) -> f64;
+
+    fn first(&self, x: f64) -> f64 {
+        forward_derivative(|t| self.value(t), x)
+    }
+
+    fn second(&self, x: f64) -> f64 {
+        forward_derivative(|t| self.first(t), x)
+    }
+
+    fn third(&self, x: f64) -> f64 {
+        forward_derivative(|t| self.second(t), x)
+    }
+
+    /// GetDerN selects the value for orders outside `1..=3`.
+    fn derivative(&self, x: f64, order: i32) -> f64 {
+        if !x.is_finite() {
+            return f64::NAN;
+        }
+        match order {
+            1 => self.first(x),
+            2 => self.second(x),
+            3 => self.third(x),
+            _ => self.value(x),
+        }
+    }
+
+    fn sample(&self, x: f64) -> Sample {
+        if !x.is_finite() {
+            return INVALID;
+        }
+        [self.value(x), self.first(x), self.second(x), self.third(x)]
+    }
+
+    fn weight(&self, _x: f64) -> f64 {
+        1.
+    }
+    fn update(&mut self, _x: f64) {}
+    fn coefficients(&self) -> MotionCoefficients {
+        MotionCoefficients::default()
+    }
+}
+
+impl<F: Fn(f64) -> f64 + ?Sized> ScalarFunction for F {
+    fn value(&self, x: f64) -> f64 {
+        self(x)
+    }
+}
+
 /// Sample a scalar closure as a ChFunctionLambda. The first three derivatives
 /// are nested forward differences. Prefer analytic derivatives when available.
 pub fn sample(f: impl Fn(f64) -> f64, x: f64) -> Sample {
-    if !x.is_finite() {
-        return INVALID;
-    }
-    std::array::from_fn(|order| difference(&f, x, order))
+    f.sample(x)
 }
 
 pub(crate) fn difference(f: &dyn Fn(f64) -> f64, x: f64, order: usize) -> f64 {
-    if order == 0 {
-        f(x)
-    } else {
-        forward_derivative(|t| difference(f, t, order - 1), x)
-    }
+    f.derivative(x, order as i32)
 }
 
 pub fn constant(value: f64) -> Sample {

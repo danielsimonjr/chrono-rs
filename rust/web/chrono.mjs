@@ -4518,6 +4518,14 @@ function shaftApi(wasm, coupled) {
         index(c, counts.shafts);
         check(c !== a && c !== b);
     }
+    function planetaryWeights(ratios) {
+        const weights = Number.isFinite(ratios) ? [1 - ratios, ratios, -1] : vector(ratios);
+        check(weights.filter(x => x !== 0).length >= 2);
+        return weights;
+    }
+    function toothMode(id, mode, x = 0, y = 0) {
+        check(Number.isFinite(x) && Number.isFinite(y) && wasm.phased_gear_mode(index(id, counts.links), mode, x, y));
+    }
     function writeMaps(first, second, valid) {
         check(Array.isArray(first) && first.length > 0 && Array.isArray(second));
         const put = doubleWriter(wasm, 2 * (first.length + second.length));
@@ -4602,10 +4610,71 @@ function shaftApi(wasm, coupled) {
         // An ordinary ratio t gives speedC - speedA = t * (speedB - speedA).
         addPlanetary(a, b, c, ratios) {
             threeShafts(a, b, c);
-            const weights = Number.isFinite(ratios) ? [1 - ratios, ratios, -1] : vector(ratios);
-            check(weights.filter(x => x !== 0).length >= 2);
-            check(wasm.shaft_planetary(a, b, c, ...weights) === counts.links);
+            check(wasm.shaft_planetary(a, b, c, ...planetaryWeights(ratios)) === counts.links);
             return counts.links++;
+        },
+        // Capture shaft angles once at attachment. Ratio edits keep these
+        // origins and can induce up to 0.6 rad/s of phase recovery.
+        addPhasedGear(a, b, ratio = 1) {
+            endpoints(a, b);
+            check(Number.isFinite(ratio) && wasm.phased_gear_add(a, b, ratio) === counts.links);
+            return counts.links++;
+        },
+        addPhasedPlanetary(a, b, c, ratios = [1, 1, 1]) {
+            threeShafts(a, b, c);
+            check(wasm.phased_planetary_add(a, b, c, ...planetaryWeights(ratios)) === counts.links);
+            return counts.links++;
+        },
+        setPhaseCorrection(id, enabled) {
+            check(typeof enabled === "boolean" && wasm.shaft_phase_correction(index(id, counts.links), +enabled));
+        },
+        setGearRatio(id, ratio) {
+            check(Number.isFinite(ratio) && wasm.phased_gear_ratio(index(id, counts.links), ratio));
+        },
+        setGearRigid(id) { toothMode(id, 0); },
+        setGearCompliant(id, enabled, stiffness = 1e4, damping = 1) {
+            check(typeof enabled === "boolean");
+            toothMode(id, enabled ? 1 : 2, stiffness, damping);
+        },
+        setGearStiffness(id, stiffness) { toothMode(id, 3, stiffness); },
+        setGearDamping(id, damping) {
+            check(Number.isFinite(damping));
+            toothMode(id, 4, damping);
+        },
+        setGearTeethStiffness(id, tangential, radius) {
+            toothMode(id, 5, tangential, radius);
+        },
+        gearTangentialForce(id, radius) {
+            check(Number.isFinite(radius));
+            const force = wasm.phased_gear_force(index(id, counts.links), radius);
+            check(Number.isFinite(force));
+            return force;
+        },
+        setPlanetaryRatios(id, ratios) {
+            check(wasm.phased_planetary_ratios(index(id, counts.links), ...planetaryWeights(ratios)));
+        },
+        setPlanetaryDisabled(id, disabled) {
+            check(typeof disabled === "boolean" && wasm.phased_planetary_disabled(index(id, counts.links), +disabled));
+        },
+        // The two solver reactions exclude the explicit tooth loads. Add
+        // both contributions when checking the change of angular momentum.
+        phasedGearState(id) {
+            const size = wasm.phased_gear_state(index(id, counts.links));
+            check(size === 14);
+            const [a, b, ratio, correction, compliant, stiffness, damping, violation, rate, ta, tb, fa, fb, bilateralConstraints] =
+                geometryResult(wasm, size);
+            return { shafts: [a, b], ratio, avoidPhaseDrift: !!correction, compliant: !!compliant,
+                stiffness, damping, violation, rate, reactions: [ta, tb], loads: [fa, fb], bilateralConstraints };
+        },
+        // Disabled planetary getters retain the previous multiplier. Use
+        // planetaryTorques(id) for the transmitted torques at the last solve.
+        phasedPlanetaryState(id) {
+            const size = wasm.phased_planetary_state(index(id, counts.links));
+            check(size === 16 || size === 17);
+            const d = Array.from(geometryResult(wasm, size));
+            return { shafts: d.slice(0, 3), ratios: d.slice(3, 6), speeds: d.slice(6, 9),
+                reactions: d.slice(9, 12), avoidPhaseDrift: !!d[12], disabled: !!d[13],
+                violation: d[14], rate: d[15], ordinary: d[16] ?? null };
         },
         // Watts at the carrier and left/right half-shafts, plus locking loss.
         // Read after stepping, before changing speeds or link topology.
@@ -7437,28 +7506,57 @@ export async function writeChronoCheckpoint(source, state) {
 
 // Sample the callback at Chrono's two endpoints per interval before
 // transferring them together to the Wasm trapezoidal integrator.
-export async function createIntegral(source, integrand, { start = 0, end = 1, samples = 2000, offset = 0 } = {}) {
-    check(typeof integrand === "function" && Number.isInteger(samples) && samples >= 2 && samples <= 1_000_000);
-    check([start, end, offset].every(Number.isFinite));
-    const step = (end - start) / (samples - 1);
-    check(Number.isFinite(step) && step > 0 && start + step !== start && end - step !== end);
+export async function createIntegral(source, integrand, { start = 0, end = 1, samples = 2000, offset = 0, order = 1 } = {}) {
     const wasm = await instantiate(source);
-    const values = new Float64Array(2 * (samples - 1));
-    for (let i = 1; i < samples; i++) {
-        const b = start + i * step, a = b - step;
-        check(Number.isFinite(b) && Number.isFinite(a));
-        const left = integrand(a), right = integrand(b);
-        check(Number.isFinite(left) && Number.isFinite(right));
-        values[2 * i - 2] = left;
-        values[2 * i - 1] = right;
+    const extended = typeof wasm.integral_setup === "function";
+    let current = { start, end, samples, offset, order };
+    let building = false;
+    function setup(options = {}) {
+        check(!building && Object.prototype.toString.call(options) === "[object Object]");
+        building = true;
+        try {
+            const { integrand: fn = integrand, start = current.start, end = current.end, samples = current.samples,
+                offset = current.offset, order = current.order, ...extra } = options;
+            check(Object.keys(extra).length === 0);
+            check(typeof fn === "function" && Number.isInteger(samples) && samples >= 2 && samples <= 1_000_000);
+            check([start, end, offset].every(Number.isFinite));
+            check(Number.isInteger(order) && order >= -2147483648 && order <= 2147483647 && (extended || order === 1));
+            const step = (end - start) / (samples - 1);
+            check(Number.isFinite(step) && step > 0 && start + step !== start && end - step !== end);
+            const values = new Float64Array(2 * (samples - 1));
+            for (let i = 1; i < samples; i++) {
+                const b = start + i * step, a = b - step;
+                check(Number.isFinite(b) && Number.isFinite(a));
+                const left = fn(a), right = fn(b);
+                check(Number.isFinite(left) && Number.isFinite(right));
+                values[2 * i - 2] = left;
+                values[2 * i - 1] = right;
+            }
+            writeVectors(wasm, wasm.mesh_values, values);
+            check(extended ? wasm.integral_setup(start, end, samples, offset, order) :
+                wasm.integral_init(start, end, samples, offset));
+            current = { start, end, samples, offset, order };
+            integrand = fn;
+        } finally {
+            building = false;
+        }
     }
-    writeVectors(wasm, wasm.mesh_values, values);
-    check(wasm.integral_init(start, end, samples, offset));
+    setup();
     function read(x, onlyValue) {
         check(Number.isFinite(x));
         return geometryResult(wasm, wasm.integral_sample(x, onlyValue));
     }
-    return { value: x => read(x, true)[0], sample: x => Array.from(read(x, false)) };
+    return {
+        value: x => read(x, true)[0],
+        sample: x => Array.from(read(x, false)),
+        setup,
+        // Chrono records order but always performs one integration pass.
+        settings() {
+            if (!extended) return { ...current };
+            const [start, end, samples, offset, order] = geometryResult(wasm, wasm.integral_settings());
+            return { start, end, samples, offset, order };
+        },
+    };
 }
 
 // Both profiles return [value, velocity, acceleration, jerk].
@@ -7778,12 +7876,37 @@ export async function createFunctionAnalysis(source) {
         check(size > 0);
         return size === 1 ? [] : geometryResult(wasm, size - 1);
     }
-    function sampleAt(f, x) {
-        const values = f(x);
+    function sampleValues(values) {
         check((Array.isArray(values) || ArrayBuffer.isView(values)) && values.length === 4);
         return values;
     }
     return {
+        // OutputToASCIIFile accepts a sample count. Include both ends by
+        // repeated addition, and preserve Chrono's eight significant digits.
+        outputAscii(f, xmin, xmax, samples, delimiter = ",") {
+            check(typeof wasm.analysis_ascii_grid === "function" && typeof f === "function");
+            check([xmin, xmax].every(Number.isFinite) && Number.isInteger(samples) && samples >= 2 && samples <= 1_000_000);
+            check(typeof delimiter === "string" && delimiter.length === 1 && /[\t -~]/.test(delimiter));
+            const values = geometryResult(wasm, wasm.analysis_ascii_grid(xmin, xmax, samples));
+            for (let i = 0; i < values.length; ++i) {
+                const v = f(values[i]);
+                const y = typeof v === "number" ? v : sampleValues(v)[0];
+                check(Number.isFinite(y));
+                values[i] = y;
+            }
+            writeVectors(wasm, wasm.mesh_values, values);
+            const size = wasm.analysis_ascii(xmin, xmax, delimiter.charCodeAt(0));
+            check(size > 0);
+            return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+        },
+        coefficients(kind = "default", ...args) {
+            const code = ["default", "poly23", "poly345", "constAcc"].indexOf(kind);
+            check(typeof wasm.analysis_coefficients === "function" && code >= 0);
+            check(args.length === (code === 3 ? 3 : 0) && args.every(Number.isFinite));
+            const [positiveAcceleration, negativeAcceleration, velocity] = geometryResult(wasm,
+                wasm.analysis_coefficients(code, ...args));
+            return { positiveAcceleration, negativeAcceleration, velocity };
+        },
         // Chrono seeds max with 2^-1022, even for all-negative data.
         // squaredMean is RMS. Integral includes only complete trapezoids.
         analyze(f, xmin, xmax, step, derivative = 0) {
@@ -7791,7 +7914,7 @@ export async function createFunctionAnalysis(source) {
             const index = derivative >= 1 && derivative <= 3 ? derivative : 0;
             const values = grid(f, xmin, xmax, step, 0);
             for (let i = 0; i < values.length; ++i) {
-                const value = sampleAt(f, values[i])[index];
+                const value = sampleValues(f(values[i]))[index];
                 check(Number.isFinite(value));
                 values[i] = value;
             }
@@ -7804,7 +7927,7 @@ export async function createFunctionAnalysis(source) {
         sampleUpTo(f, xmin, xmax, step, order = 0) {
             check(Number.isInteger(order) && order >= 0 && order <= 3);
             return Array.from(grid(f, xmin, xmax, step, 1), x => {
-                const row = Array.from(sampleAt(f, x)).slice(0, order + 1);
+                const row = Array.from(sampleValues(f(x))).slice(0, order + 1);
                 check(row.every(Number.isFinite));
                 return [x, ...row];
             });
@@ -8001,17 +8124,36 @@ function scalarDifferences(wasm) {
         writeVectors(wasm, wasm.mesh_values, values);
         return finite(wasm.operator_difference(x, order));
     }
-    function wrap(value) {
-        value.sample = x => [value(x), ...[1, 2, 3].map(order => difference(value, x, order))];
+    function wrap(value, { first, second, third } = {}) {
+        const methods = [value, first, second, third];
+        function derivative(x, order = 1) {
+            finite(x);
+            check(Number.isInteger(order) && order >= -2147483648 && order <= 2147483647);
+            if (order < 1 || order > 3) return value(x);
+            let base = order;
+            while (methods[base] === undefined) --base;
+            const callback = methods[base];
+            return base === order ? finite(callback(x)) : difference(callback, x, order - base);
+        }
+        value.derivative = derivative;
+        value.sample = x => [value(x), derivative(x, 1), derivative(x, 2), derivative(x, 3)];
         return value;
     }
     return { finite, difference, wrap };
 }
 
-export async function createFunctionLambda(source, f) {
-    check(typeof f === "function");
+// Custom ChFunction overrides are optional. Missing derivatives difference
+// the nearest lower callback, matching the virtual GetDer/GetDer2 calls.
+export async function createFunctionLambda(source, f, overrides = {}) {
+    check(typeof f === "function" && Object.prototype.toString.call(overrides) === "[object Object]");
+    const { first, second, third, weight = () => 1, update = () => {}, ...extra } = overrides;
+    check(!Object.keys(extra).length && typeof weight === "function" && typeof update === "function");
+    check([first, second, third].every(v => v === undefined || typeof v === "function"));
     const { finite, wrap } = scalarDifferences(await instantiate(source));
-    return wrap(x => finite(f(finite(x))));
+    const value = wrap(x => finite(f(finite(x))), { first, second, third });
+    value.weight = x => finite(weight(finite(x)));
+    value.update = x => { update(finite(x)); };
+    return value;
 }
 
 function packArmPose(frame) {
@@ -8413,6 +8555,9 @@ export async function createMbdMatrices(source) {
         semiNegate: m => operator(8, 4, 4, ...matrix(m, 4, 4)),
         glTimesQ: (q, rate) => operator(9, 3, 1, tuple(q, 4), tuple(rate, 4)),
         glTTimesV: (q, v) => operator(10, 4, 1, tuple(q, 4), tuple(v, 3)),
+        // ChMatrix43::data() is column-major. Matrices in JS always use logical rows.
+        fromColumnMajor43: data => operator(17, 4, 3, tuple(data, 12)),
+        toColumnMajor43: m => operator(18, 12, 1, ...matrix(m, 4, 3)),
         // Row-major ChMatrix33 constructors. Off-diagonal entries are XY, XZ, YZ.
         scale: value => operator(11, 3, 3, [value]),
         diagonal: diag => operator(12, 3, 3, tuple(diag, 3)),
@@ -8574,7 +8719,8 @@ export async function createTensorTools(source) {
                 voigt: v.slice(0, 6), engineering: v.slice(6, 12), matrix: rows(12),
                 deviator: v.slice(21, 27), invariants: v.slice(27, 30),
                 deviatoricInvariants: v.slice(30, 33), vonMises: v[33], mean: v[34],
-                octahedralShear: v[35], principal: v.slice(36, 39), directions: rows(39),
+                trace: v[27], octahedralNormal: v[34], octahedralShear: v[35],
+                principal: v.slice(36, 39), directions: rows(39),
             };
         },
         rotate(values, rotation, engineering = false) {
@@ -8583,6 +8729,29 @@ export async function createTensorTools(source) {
         },
         fromMatrix(m, engineering = false) {
             return query(2, engineering, ...matrix(m));
+        },
+        fromUpperTriangle(m, engineering = false) {
+            return query(4, engineering, ...matrix(m));
+        },
+        // Row and column are zero-based. The component is always physical.
+        component(values, row, column, engineering = false) {
+            check(vector(values, 6));
+            return query(5, engineering, values, [row, column])[0];
+        },
+        withComponent(values, row, column, value, engineering = false) {
+            check(vector(values, 6));
+            return query(6, engineering, values, [row, column, value]);
+        },
+        // Largest, smallest, middle, as in Chrono's values-only methods.
+        // analyze().principal stays in ascending order paired with directions.
+        principalValues(values, engineering = false) {
+            check(vector(values, 6));
+            return query(7, engineering, values);
+        },
+        // Preserve the input convention, including doubled engineering shear.
+        deviator(values, engineering = false) {
+            check(vector(values, 6));
+            return query(8, engineering, values);
         },
         work(stress, engineeringStrain) {
             check(vector(stress, 6) && vector(engineeringStrain, 6));
@@ -8804,10 +8973,7 @@ export async function loadMathArchive(source, text) {
     };
 }
 
-// Moving frames may supply parent-axis angularVelocity and angularAcceleration
-// in place of rotationDt and rotationDt2. These representations cannot be mixed.
-export async function writeMathArchive(source, name, kind, value) {
-    check(typeof name === "string" && name.length <= 1024 && !/[\uD800-\uDFFF]/u.test(name));
+function mathFields(kind, value) {
     function tuple(v, n) {
         check((Array.isArray(v) || ArrayBuffer.isView(v)) && v.length === n);
         const out = Array.from(v);
@@ -8834,6 +9000,26 @@ export async function writeMathArchive(source, name, kind, value) {
                 tuple(motion.acceleration, 3), tuple(derivatives ? motion.rotationDt2 : motion.angularAcceleration, width));
         }
     }
+    return fields;
+}
+
+// Classic-locale component text, with C++ defaultfloat significant digits.
+export async function formatMathValue(source, kind, value, precision = 6) {
+    check(Number.isInteger(precision) && precision >= 0 && precision <= 1075);
+    check(kind !== "movingFrame");
+    const fields = mathFields(kind, value);
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, ...fields);
+    const size = wasm.math_format(precision);
+    check(size > 0);
+    return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+}
+
+// Moving frames may supply parent-axis angularVelocity and angularAcceleration
+// in place of rotationDt and rotationDt2. These representations cannot be mixed.
+export async function writeMathArchive(source, name, kind, value) {
+    check(typeof name === "string" && name.length <= 1024 && !/[\uD800-\uDFFF]/u.test(name));
+    const fields = mathFields(kind, value);
     const wasm = await geometryInput(source, name);
     check(typeof wasm.math_archive_write === "function");
     writeVectors(wasm, wasm.mesh_values, ...fields);
@@ -9746,17 +9932,59 @@ export async function parseStep(source, text) {
 
 const admmPolicies = ["none", "balanced-unscaled", "balanced-fast", "balanced-range"];
 
+function isArchiveRecord(value) {
+    return Object.prototype.toString.call(value) === "[object Object]";
+}
+
+async function readViArchive(source, text, reader, width) {
+    check(typeof text === "string" && text.length <= 4 * 1024 * 1024 && !/[\uD800-\uDFFF]/u.test(text));
+    const wasm = await geometryInput(source, text);
+    const count = wasm[reader]();
+    check(count === width);
+    return geometryResult(wasm, count);
+}
+
+async function writeViArchive(source, values, writer) {
+    const wasm = await instantiate(source);
+    values.forEach(doubleWriter(wasm, values.length));
+    const size = wasm[writer]();
+    check(size > 0);
+    return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+}
+
+// Read a standalone ChSolverBB record named "solver". Pass its options to
+// solveBb, supplying warm row impulses separately when warmStart is true.
+export async function readBbArchive(source, text) {
+    const [id, verbose, warmStart, tolerance, omega, sharpnessLambda, maxIterations, precondition,
+        armijoWindow, armijoBacktrace] = await readViArchive(source, text, "bb_archive_read", 10);
+    return {
+        solverType: "BARZILAIBORWEIN", objectId: id || null, verbose: !!verbose, omega, sharpnessLambda,
+        options: { maxIterations, warmStart: !!warmStart, tolerance, precondition: !!precondition,
+            armijoWindow, armijoBacktrace },
+    };
+}
+
+// Serialize edited BB settings. The latest error and recording state are transient.
+export async function writeBbArchive(source, settings) {
+    check(isArchiveRecord(settings));
+    const { solverType, objectId, verbose, omega, sharpnessLambda, options, ...extra } = settings;
+    check(solverType === "BARZILAIBORWEIN" && isArchiveRecord(options) && Object.keys(extra).length === 0);
+    check(objectId === null || (Number.isInteger(objectId) && objectId > 0));
+    const { maxIterations, warmStart, tolerance, precondition, armijoWindow, armijoBacktrace, ...unknown } = options;
+    check(Object.keys(unknown).length === 0);
+    check([verbose, warmStart, precondition].every(value => typeof value === "boolean"));
+    const values = [objectId ?? 0, +verbose, +warmStart, tolerance, omega, sharpnessLambda,
+        maxIterations, +precondition, armijoWindow, armijoBacktrace];
+    return writeViArchive(source, values, "bb_archive_write");
+}
+
 // Load a standalone ChSolverADMM JSON record named "solver". Pass options to
 // solveAdmmContacts or solveAdmmBlocks. When warmStart is true, supply the
 // previous warmVelocity and row lambdas from the separately stored descriptor.
 export async function readAdmmArchive(source, text) {
-    check(typeof text === "string" && text.length <= 4 * 1024 * 1024 && !/[\uD800-\uDFFF]/u.test(text));
-    const wasm = await geometryInput(source, text);
-    const count = wasm.admm_archive_read();
-    check(count === 17);
     const [id, verbose, warmStart, tolerance, omega, sharpnessLambda, maxIterations, precondition,
         rho, rhoBilaterals, sigma, primalTolerance, dualTolerance, policy, each, threshold, maxFactor] =
-        geometryResult(wasm, count);
+        await readViArchive(source, text, "admm_archive_read", 17);
     return {
         solverType: "ADMM", objectId: id || null, verbose: !!verbose, warmStart: !!warmStart,
         tolerance, omega, sharpnessLambda,
@@ -9770,25 +9998,20 @@ export async function readAdmmArchive(source, text) {
 // Write edited settings from readAdmmArchive. Set objectId to null for a
 // by-value record. Chrono omits acceleration, solver history and warm state.
 export async function writeAdmmArchive(source, settings) {
-    const record = value => Object.prototype.toString.call(value) === "[object Object]";
-    check(record(settings));
+    check(isArchiveRecord(settings));
     const { solverType, objectId, verbose, warmStart, tolerance, omega, sharpnessLambda, options, ...extra } = settings;
-    check(solverType === "ADMM" && record(options) && Object.keys(extra).length === 0);
+    check(solverType === "ADMM" && isArchiveRecord(options) && Object.keys(extra).length === 0);
     check(objectId === null || (Number.isInteger(objectId) && objectId > 0));
     const { maxIterations, precondition, rho, rhoBilaterals, sigma, primalTolerance, dualTolerance,
         stepAdjustment, ...unknown } = options;
-    check(record(stepAdjustment) && Object.keys(unknown).length === 0);
+    check(isArchiveRecord(stepAdjustment) && Object.keys(unknown).length === 0);
     check([verbose, warmStart, precondition].every(value => typeof value === "boolean"));
     const { policy, each, threshold, maxFactor, ...other } = stepAdjustment;
     check(Object.keys(other).length === 0);
     const values = [objectId ?? 0, +verbose, +warmStart, tolerance, omega, sharpnessLambda, maxIterations,
         +precondition, rho, rhoBilaterals, sigma, primalTolerance, dualTolerance,
         admmPolicies.indexOf(policy), each, threshold, maxFactor];
-    const wasm = await instantiate(source);
-    values.forEach(doubleWriter(wasm, values.length));
-    const size = wasm.admm_archive_write();
-    check(size > 0);
-    return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+    return writeViArchive(source, values, "admm_archive_write");
 }
 
 // BASIC or NESTEROV ADMM for up to 256 rows. Unbounded
@@ -10314,4 +10537,110 @@ export async function meshMassProperties(source, mesh, bodyCoordinates = true, s
     const data = geometryResult(wasm, wasm.surface_mass_properties(nv, nt, bodyCoordinates, scale));
     const triple = i => Array.from(data.subarray(i, i+3));
     return { mass: data[0], center: triple(1), inertia: [triple(4), triple(7), triple(10)] };
+}
+
+// Matrix rows act on local vertices before adding the displacement.
+// Geometry-only mesh edits preserve winding order, even for reflections.
+export async function transformMesh(source, mesh, displacement, matrix) {
+    const { nv, nt, data } = indexedMesh(mesh, 1 << 16);
+    check(Array.isArray(matrix) && matrix.length === 3);
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, ...data, vector(displacement), ...matrix.map(vector));
+    return surfaceData(geometryResult(wasm, wasm.surface_transform(nv, nt)));
+}
+
+export async function mergeMeshes(source, meshes) {
+    check(Array.isArray(meshes) && meshes.length > 0 && meshes.length <= Math.floor(65536/3));
+    let vertices = 0, faces = 0;
+    const blocks = [];
+    for (const mesh of meshes) {
+        const { nv, nt, data } = indexedMesh(mesh, 1 << 16);
+        vertices += nv;
+        faces += nt;
+        check(vertices <= 65536 && faces <= 65536);
+        blocks.push([nv,nt], ...data);
+    }
+    const wasm = await instantiate(source);
+    const packed = new Float64Array(2*meshes.length + 3*(vertices+faces));
+    let offset = 0;
+    for (const block of blocks) {
+        for (let i=0; i<block.length; ++i) check(Number.isFinite(block[i]));
+        packed.set(block, offset);
+        offset += block.length;
+    }
+    writeVectors(wasm, wasm.mesh_values, packed);
+    return surfaceData(geometryResult(wasm, wasm.surface_merge(meshes.length)));
+}
+
+// Input is an array of three-point triangles. No welding.
+export async function meshFromTriangles(source, triangles) {
+    check(Array.isArray(triangles) && triangles.length > 0 && triangles.length <= Math.floor(65536/3));
+    const positions = [];
+    for (const face of triangles) {
+        check(Array.isArray(face) && face.length === 3);
+        for (const p of face) positions.push(...vector(p));
+    }
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, positions);
+    return surfaceData(geometryResult(wasm, wasm.surface_triangles()));
+}
+
+// Expanded positions and face normals. Edges refer to original vertex IDs.
+export async function meshFaces(source, mesh, canonical = false) {
+    check(typeof canonical === "boolean");
+    const { wasm, nv, nt } = await connectedInput(source, mesh);
+    const data = geometryResult(wasm, wasm.surface_faces(nv, nt, canonical));
+    const vectorAt = i => Array.from(data.subarray(i,i+3));
+    return { bounds: { min: vectorAt(0), max: vectorAt(3) },
+        positions: data.subarray(6,6+9*nt), normals: data.subarray(6+9*nt,6+18*nt),
+        edges: Uint32Array.from(data.subarray(6+18*nt)) };
+}
+
+// Split AB (0), BC (1) or CA (2) and any adjacent triangle. Optional
+// fields are {kind,data} records. Vectors use flat XYZ triples.
+export async function splitMeshEdge(source, mesh, face, edge, fields = []) {
+    const { nv, nt, data } = indexedMesh(mesh, 1 << 16);
+    index(face,nt);
+    index(edge,3);
+    check(Array.isArray(fields) && fields.length <= 32);
+    const channels = fields.map(field => {
+        const kind = field?.kind;
+        const type = ["scalar","vector","integer","flag"].indexOf(kind);
+        const size = type === 1 ? 3 : 1;
+        check(type >= 0 && field.data?.length === nv*size);
+        const values = Array.from(field.data);
+        if (type === 3) check(values.every(x => typeof x === "boolean"));
+        return { kind, type, size, values };
+    });
+    const wasm = await instantiate(source);
+    const payload = channels.flatMap(({ type,values }) => [[type], type === 3 ? values.map(Number) : values]);
+    writeVectors(wasm, wasm.mesh_values, ...data, ...payload);
+    const out = geometryResult(wasm, wasm.surface_split(nv,nt,face,edge));
+    const k = 5 + 6*out[0] + 3*out[1];
+    const pair = i => [out[i],out[i+1]];
+    let start = k+6;
+    const updated = channels.map(({ kind, type, size, values }) => {
+        for (let i=0; i<size; ++i) {
+            const x = out[start++];
+            values.push(type === 3 ? Boolean(x) : x);
+        }
+        return { kind, data: values };
+    });
+    return { mesh: surfaceData(out), vertex: nv, edge: pair(k), first: pair(k+2),
+        second: out[k+4] === -1 ? null : pair(k+4), fields: updated };
+}
+
+async function exportedSurface(source, mesh, binary) {
+    const { wasm, nv, nt } = await connectedInput(source, mesh);
+    const size = wasm.surface_export(nv,nt,binary);
+    check(size > 0);
+    return new Uint8Array(wasm.memory.buffer, wasm.surface_bytes() >>> 0, size).slice();
+}
+
+export async function writeObj(source, mesh) {
+    return new TextDecoder().decode(await exportedSurface(source,mesh,false));
+}
+
+export function writeStl(source, mesh) {
+    return exportedSurface(source,mesh,true);
 }

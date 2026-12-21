@@ -72,5 +72,5 @@ Vnorm(const ChVector2<RealA>& va)	277	rust/src/math/planar.rs Vec2::normalized	c
 Vequal(const ChVector2<RealA>& va, const ChVector2<RealB>& vb)	282	rust/src/math/planar.rs Vec2::PartialEq	createPlanarMath.compare.equal	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
 Vnotnull(const ChVector2<RealA>& va)	287	rust/src/math/planar.rs Vec2::ZERO and PartialEq	createPlanarMath.compare.equal against zero (negate)	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
 Vrot(const ChVector2<RealA>& v, RealB angle)	292	rust/src/math/planar.rs Vec2::rotated	createPlanarMath.rotate	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
-operator<<(std::ostream& out, const ChVector2<Real>& v)	300	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
+operator<<(std::ostream& out, const ChVector2<Real>& v)	300	rust/src/math/stream.rs Display	formatMathValue	rust/tests/core_stream.rs + rust/tests/core_stream.mjs — Classic locale, defaultfloat, variable precision.
 operator*(const Real s, const ChVector2<Real>& V)	720	rust/src/math/planar.rs Vec2::Mul<f64>	createPlanarMath.scale	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.

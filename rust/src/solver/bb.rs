@@ -10,7 +10,7 @@ pub use chrono::{BbHistory, BbOptions};
 
 /// Projected Barzilai-Borwein iteration with alternating BB1/BB2 spectral
 /// steps, nonmonotone Armijo search and best-iterate recovery.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bb {
     pub max_iterations: usize,
     /// Absolute maximum projected violation for [Self::solve], or relative

@@ -2,6 +2,11 @@
 # Usage: bash solver-archive.sh BUILD OUT [REWRITTEN_DIR]
 # A rewrite directory contains solver-archive-0.json through solver-archive-4.json.
 set -euo pipefail
+case "${SOLVER_ARCHIVE:-ADMM}" in
+    ADMM) bb=0; prefix=solver-archive ;;
+    BB) bb=1; prefix=solver-bb-archive ;;
+    *) echo "Expected ADMM or BB" >&2; exit 1 ;;
+esac
 build=$(realpath "${1:?Chrono_core build directory}")
 mkdir -p "${2:?output directory}"
 out=$(realpath "$2")
@@ -14,6 +19,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 cat > "$tmp/solver.cpp" <<'CPP'
 #include "chrono/solver/ChSolverADMM.h"
+#include "chrono/solver/ChSolverBB.h"
 #include "chrono/solver/ChConstraintContactNormal.h"
 #include "chrono/solver/ChConstraintTwoGeneric.h"
 #include "chrono/solver/ChSystemDescriptor.h"
@@ -28,6 +34,12 @@ cat > "$tmp/solver.cpp" <<'CPP'
 #include <string>
 using namespace chrono;
 
+#if BB_ARCHIVE
+using Solver = ChSolverBB;
+#else
+using Solver = ChSolverADMM;
+#endif
+
 template<class T>
 std::string save(T& solver) {
     std::ostringstream out;
@@ -38,7 +50,7 @@ std::string save(T& solver) {
     return out.str();
 }
 
-void configure(ChSolverADMM& solver, int id) {
+void configure(Solver& solver, int id) {
     if (!id)
         return;
     solver.SetVerbose(id % 2);
@@ -47,6 +59,11 @@ void configure(ChSolverADMM& solver, int id) {
     solver.SetTolerance(.00025 * id);
     solver.SetOmega(.5 + id / 8.);
     solver.SetSharpnessLambda(.5 + id / 16.);
+#if BB_ARCHIVE
+    solver.EnableDiagonalPreconditioner(id % 2 == 0);
+    solver.SetMaxStepsArmijoLineSearch(id - 1);
+    solver.SetMaxStepsArmijoBacktrace(4 - id);
+#else
     solver.SetDiagonalPreconditioner(id != 3);
     solver.SetRho(.125 * id);
     solver.SetRhoBilaterals(.0005 * id);
@@ -59,11 +76,12 @@ void configure(ChSolverADMM& solver, int id) {
     solver.SetStepAdjustPolicy(static_cast<ChSolverADMM::AdmmStepType>(id - 1));
     // Neither acceleration nor the recording switch is serialized.
     solver.SetAcceleration(ChSolverADMM::NESTEROV);
+#endif
     solver.SetRecordViolation(true);
 }
 
 // Supply the descriptor separately after a fresh load, including warm state.
-void solve(ChSolverADMM& s) {
+void solve(Solver& s) {
     ChVariablesGeneric a(3), b(3);
     ChConstraintTwoGeneric joint(&a, &b);
     ChConstraintContactNormal normal;
@@ -109,7 +127,11 @@ void solve(ChSolverADMM& s) {
     s.Solve(sys);
     if (!s.GetViolationHistory().empty() || !s.GetDeltalambdaHistory().empty())
         throw std::runtime_error("Unexpected violation recording after load");
+#if BB_ARCHIVE
+    std::cout << ',' << s.GetIterations() << ',' << s.GetError();
+#else
     std::cout << ',' << s.GetErrorPrimal() << ',' << s.GetErrorDual();
+#endif
     for (auto var : {&a, &b})
         for (int k = 0; k < 3; ++k)
             std::cout << ',' << var->State()(k);
@@ -122,44 +144,54 @@ int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
     for (int id = 0; id < 5; ++id) {
         bool pointer = id % 2;
-        auto original = std::make_shared<ChSolverADMM>();
+        auto original = std::make_shared<Solver>();
         configure(*original, id);
         auto json = pointer ? save(original) : save(*original);
-        auto name = "/solver-archive-" + std::to_string(id) + ".json";
+        auto name = std::string("/") + ARCHIVE_PREFIX + "-" + std::to_string(id) + ".json";
         if (argc == 2)
             std::ofstream(std::string(argv[1]) + name) << json;
         std::ifstream in(std::string(argv[argc-1]) + name);
         if (!in)
             throw std::runtime_error("Missing archive " + name);
         ChArchiveInJSON archive(in);
-        std::shared_ptr<ChSolverADMM> solver;
+        std::shared_ptr<Solver> solver;
         if (pointer) {
             archive >> CHNVP(solver);
         } else {
-            solver = std::make_shared<ChSolverADMM>();
+            solver = std::make_shared<Solver>();
             archive >> CHNVP(*solver, "solver");
         }
+#if BB_ARCHIVE
+        if (!solver || solver->GetTypeAsString() != "BARZILAIBORWEIN" || solver->GetError() != 1e30)
+#else
         if (!solver || solver->GetTypeAsString() != "ADMM" || solver->GetAcceleration() != ChSolverADMM::BASIC)
+#endif
             throw std::runtime_error("Incorrect restored solver " + name);
         auto round_trip = pointer ? save(solver) : save(*solver);
         if (round_trip != json)
             throw std::runtime_error("Changed fields in " + name);
         auto& s = *solver;
         std::cout << id << ',' << pointer << ',' << s.GetMaxIterations() << ',' << s.GetTolerance()
-                  << ',' << s.GetOmega() << ',' << s.GetSharpnessLambda() << ',' << s.GetDiagonalPreconditioner()
+                  << ',' << s.GetOmega() << ',' << s.GetSharpnessLambda()
+#if BB_ARCHIVE
+                  << ',' << s.GetMaxStepsArmijoLineSearch() << ',' << s.GetMaxStepsArmijoBacktrace();
+#else
+                  << ',' << s.GetDiagonalPreconditioner()
                   << ',' << s.GetRho() << ',' << s.GetRhoBilaterals() << ',' << s.GetSigma()
                   << ',' << s.GetStepAdjustEach() << ',' << s.GetStepAdjustThreshold()
                   << ',' << s.GetStepAdjustMaxfactor() << ',' << s.GetTolerancePrimal() << ',' << s.GetToleranceDual()
                   << ',' << s.GetStepAdjustPolicy() << ',' << s.GetAcceleration();
+#endif
         solve(s);
     }
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
+    -DBB_ARCHIVE="$bb" -DARCHIVE_PREFIX=\"$prefix\" \
     -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build" -isystem "$eigen" "$tmp/solver.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/solver"
 "$tmp/solver" "$out" "${@:3}" > "$out/cpp.csv"
 if [[ $# == 2 ]]; then
     # Remove trailing whitespace from Chrono's pretty-printed JSON fixtures.
-    sed -i 's/[[:blank:]]*$//' "$out"/solver-archive-*.json
+    sed -i 's/[[:blank:]]*$//' "$out"/"$prefix"-*.json
 fi
