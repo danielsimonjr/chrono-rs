@@ -10,6 +10,9 @@
 # With a third argument, also load independently rewritten archives using
 # ChArchiveInJSON and compare OUT/roundtrip.csv (initial, exact) and
 # OUT/resume.csv (steps 5..8 after rot_offset = mrot, absolute tolerance 1e-10).
+# Live exports also yield live.csv (steps 5..8), again.csv (7..8) and turns.csv
+# (case 0, steps 773..776) next to the uninterrupted reference turns-cpp.csv.
+# Older JSON directories containing only initial and resume archives still work.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -148,7 +151,7 @@ void raw_restart(const char* checkpoint) {
               << rotor->GetRot().e3() << '\n';
 }
 
-void load(const Scene& scene, const char* path, int completed, const char* checkpoint) {
+void load(const Scene& scene, const char* path, int completed, int last, const char* checkpoint) {
     ChSystemNSC sys;
     read_system(sys, path);
     const auto& bodies = sys.GetBodies();
@@ -156,6 +159,10 @@ void load(const Scene& scene, const char* path, int completed, const char* check
     require(bodies.size() == scene.count() && links.size() + 1 == scene.count(), "assembly size");
     require(sys.GetChTime() == completed * dt && (sys.GetGravitationalAcceleration() - ChVector3d(0., -9.8, 0.)).Length() < 1e-14,
             "clock or gravity");
+    // Check the accumulated angle itself. A quaternion alone cannot distinguish
+    // poses separated by full revolutions. The motor samples each left endpoint.
+    double angle = 0.;
+    for (int i = 0; i < completed; ++i) angle += scene.command(i * dt) * dt;
     for (size_t i = 0; i < bodies.size(); ++i) {
         auto& body = bodies[i];
         require(body && body->IsFixed() == (i == scene.fixed()), "fixed body");
@@ -163,9 +170,17 @@ void load(const Scene& scene, const char* path, int completed, const char* check
                 body->GetInertiaXY().Length() == 0., "mass or inertia");
         require((body->GetPos() - scene.origin()).Length() < 1e-14 &&
                 body->GetPosDt().Length() < 1e-14, "anchored center");
-        if (completed == 0 || body->IsFixed())
+        require(body->GetChTime() == sys.GetChTime(), "body clock");
+        if (completed == 0 || body->IsFixed()) {
             require((body->GetRot() - scene.rotation()).Length() < 1e-14 &&
                     body->GetAngVelParent().Length() == 0., "initial or fixed body state");
+        } else {
+            double sign = i == 0 ? 1. : -1.;
+            auto expected = scene.rotation() * QuatFromAngleZ(sign * angle);
+            auto spin = scene.rotation().Rotate(VECT_Z) * (sign * scene.command((completed - 1) * dt));
+            require((body->GetRot() - expected).Length() < 1e-10 &&
+                    (body->GetAngVelParent() - spin).Length() < 1e-10, "saved rotor motion");
+        }
     }
     std::vector<std::shared_ptr<Motor>> motors;
     for (size_t i = 0; i < links.size(); ++i) {
@@ -176,10 +191,12 @@ void load(const Scene& scene, const char* path, int completed, const char* check
         // On reload Chrono initializes the unarchived auxiliary integral to
         // zero. Verify the external writer supplied the correction, without
         // modifying the reloaded motor or changing the C++ stepping path.
+        require(m->GetChTime() == sys.GetChTime(), "motor clock");
         require(m->GetAngleOffset() == m->GetMotorAngle(), "rotation offset must equal mrot");
+        require(std::abs(m->GetMotorAngle() - angle) < 1e-10, "saved motor turns");
         auto speed = m->GetSpeedFunction();
         require(speed && speed->GetType() == scene.function()->GetType(), "motor function type");
-        for (int step = 0; step <= 8; ++step) {
+        for (int step = 0; step <= last; ++step) {
             double time = step * dt;
             require(std::abs(speed->GetVal(time) - scene.command(time)) < 1e-14, "motor command");
         }
@@ -194,15 +211,19 @@ void load(const Scene& scene, const char* path, int completed, const char* check
         std::cout << ',' << value;
     };
     auto vector = [&](const ChVector3d& v) { field(v.x()); field(v.y()); field(v.z()); };
-    for (int step = completed + 1; step <= 8; ++step) {
+    for (int step = completed + 1; step <= last; ++step) {
         // The rotation-speed constraint samples the incoming time.
         double command = scene.command(sys.GetChTime());
         require(sys.DoStepDynamics(dt) && sys.GetChTime() == step * dt, "integration failed");
+        angle += command * dt;
+        for (const auto& m : motors)
+            require(std::abs(m->GetMotorAngle() - angle) < 1e-10, "continued motor turns");
         if (checkpoint && step == 4) write_system(sys, checkpoint);
         for (size_t i = 1; i < bodies.size(); ++i) {
             auto relative = bodies[0]->GetAngVelParent() - bodies[i]->GetAngVelParent();
             require((relative - scene.rotation().Rotate(VECT_Z) * command).Length() < 1e-12, "relative speed");
         }
+        if (last == 776 && step <= 772) continue;  // Only compare the four steps after the long checkpoint.
         for (size_t i = 0; i < bodies.size(); ++i) {
             auto& body = bodies[i];
             std::cout << scene.id << ',' << step << ',' << i;
@@ -228,7 +249,12 @@ int main(int argc, char** argv) {
     std::string mode(argv[1]);
     Scene scene{std::stoi(argv[2]), mode == "edited-save" || mode == "edited-load"};
     if (mode == "save" || mode == "edited-save") save(scene, argv[3]);
-    else load(scene, argv[3], mode == "resume" ? 4 : 0, argc == 5 ? argv[4] : nullptr);
+    else if (mode == "turns" || mode == "turns-cpp")
+        load(scene, argv[3], mode == "turns" ? 772 : 0, 776, nullptr);
+    else {
+        int completed = mode == "resume" || mode == "live" ? 4 : mode == "again" ? 6 : 0;
+        load(scene, argv[3], completed, 8, argc == 5 ? argv[4] : nullptr);
+    }
 }
 CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
@@ -250,6 +276,46 @@ cp "$out/core-resume-3.json" "$out/midrun.json"
     "$tmp/reference" restart "$out/midrun.json"
 } > "$out/restart.csv"
 
+# Report torque separately. Roundoff in relative speed is amplified by
+# division by dt, particularly after resuming a multi-turn motor.
+compare_steps() {
+    awk -F, -v label="$1" -v start="$2" -v rows="$3" '
+        NF != 19 { exit 1 }
+        NR == FNR {
+            if ($2 > start) {
+                ++n
+                for (i = 1; i <= NF; ++i) reference[n,i] = $i
+            }
+            next
+        }
+        {
+            for (i = 1; i <= NF; ++i) {
+                delta = $i - reference[FNR,i]
+                if (delta < 0) delta = -delta
+                if (i <= 17 && delta > state) state = delta
+                if (i > 17 && delta > torque) torque = delta
+                if (delta > 1e-10) {
+                    print "C++ " label " mismatch at row " FNR ", field " i ": " $i " vs " reference[FNR,i]
+                    failed = 1
+                }
+            }
+        }
+        END {
+            if (n != rows || FNR != n) exit 1
+            printf "%s maximum state error %.8g, maximum torque error %.8g N m\n", label, state, torque
+            if (failed) exit 1
+        }
+    ' "$4" "$out/$1.csv"
+}
+
+verify_six() {
+    local id
+    for id in {0..5}; do
+        "$tmp/reference" "$1" "$id" "$rewritten/core-$1-$id.json"
+    done > "$out/$1.csv"
+    compare_steps "$1" "$2" "$((14 * (8 - $2)))" "$out/cpp.csv"
+}
+
 if [[ -n ${3:-} ]]; then
     if [[ -d $3 ]]; then
         rewritten=$(realpath "$3")
@@ -262,29 +328,20 @@ if [[ -n ${3:-} ]]; then
         "$tmp/reference" load "$id" "$rewritten/core-archive-$id.json"
     done > "$out/roundtrip.csv"
     cmp "$out/cpp.csv" "$out/roundtrip.csv"
-    for id in {0..5}; do
-        "$tmp/reference" resume "$id" "$rewritten/core-resume-$id.json"
-    done > "$out/resume.csv"
-    awk -F, '
-        NF != 19 { exit 1 }
-        NR == FNR {
-            if ($2 > 4) {
-                ++n
-                for (i = 1; i <= NF; ++i) reference[n,i] = $i
-            }
-            next
-        }
-        {
-            for (i = 1; i <= NF; ++i) {
-                delta = $i - reference[FNR,i]
-                if (delta < -1e-10 || delta > 1e-10) {
-                    print "C++ resume mismatch at row " FNR ", field " i ": " $i " vs " reference[FNR,i]
-                    exit 1
-                }
-            }
-        }
-        END { if (n != 56 || FNR != n) exit 1 }
-    ' "$out/cpp.csv" "$out/resume.csv"
+    verify_six resume 4
+    # Preserve old directory-mode calls. Any new live export requests all
+    # three comparisons, preventing a partially written set from passing.
+    live=("$rewritten"/core-{live,again}-*.json "$rewritten/core-turns.json")
+    for file in "${live[@]}"; do
+        if [[ ! -d $3 || -e $file ]]; then
+            verify_six live 4
+            verify_six again 6
+            "$tmp/reference" turns-cpp 0 "$out/core-archive-0.json" > "$out/turns-cpp.csv"
+            "$tmp/reference" turns 0 "$rewritten/core-turns.json" > "$out/turns.csv"
+            compare_steps turns 772 8 "$out/turns-cpp.csv"
+            break
+        fi
+    done
     # Verify an edited shared function against a fresh, independent C++ model.
     if [[ ! -d $3 || -f "$rewritten/edited.json" ]]; then
         "$tmp/reference" edited-save 2 "$tmp/edited.json"

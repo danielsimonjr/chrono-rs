@@ -3,8 +3,8 @@
 //!
 //! Read initial assemblies or resume centered rotors from a completed step.
 //! Object identities and shared speed commands survive export. A simulation
-//! is independent of the saved assembly. Export writes that assembly with
-//! any function edits or recovered motor offsets.
+//! is independent of the saved assembly. Use [SystemArchive::to_json] to
+//! export that assembly or [Simulation::checkpoint_json] to save a new step.
 
 mod body;
 mod functions;
@@ -289,6 +289,33 @@ struct Motor {
 }
 
 impl Motor {
+    fn endpoints(
+        o: &Object,
+        indices: &BTreeMap<u32, usize>,
+        bodies: &[Body],
+    ) -> Option<[(usize, Frame); 2]> {
+        // ChLinkMate stores joint frames relative to each body. Only centered
+        // rotors about local Z with coincident reference frames are supported.
+        let endpoint = |body_key: &str, frame_key: &str| {
+            let index = *indices.get(&o.object(body_key)?.id("_reference_ID")?)?;
+            let record = o.object(frame_key)?;
+            if !record.only_keys(&["m_csys"]) {
+                return None;
+            }
+            let local = frame(record.object("m_csys")?)?;
+            if local.position.norm() > 1e-12
+                || (local.rotation.rotate(Vec3::Z) - Vec3::Z).norm() > 1e-12
+            {
+                return None;
+            }
+            Some((index, bodies[index].frame() * local))
+        };
+        Some([
+            endpoint("m_body1", "m_frame1")?,
+            endpoint("m_body2", "m_frame2")?,
+        ])
+    }
+
     fn read(
         o: &Object,
         indices: &BTreeMap<u32, usize>,
@@ -341,24 +368,7 @@ impl Motor {
         {
             return None;
         }
-        // ChLinkMate stores joint frames relative to each body. Only centered
-        // rotors about local Z with coincident reference frames are supported.
-        let endpoint = |body_key: &str, frame_key: &str| {
-            let index = *indices.get(&o.object(body_key)?.id("_reference_ID")?)?;
-            let record = o.object(frame_key)?;
-            if !record.only_keys(&["m_csys"]) {
-                return None;
-            }
-            let local = frame(record.object("m_csys")?)?;
-            if local.position.norm() > 1e-12
-                || (local.rotation.rotate(Vec3::Z) - Vec3::Z).norm() > 1e-12
-            {
-                return None;
-            }
-            Some((index, bodies[index].frame() * local))
-        };
-        let (first, a) = endpoint("m_body1", "m_frame1")?;
-        let (second, b) = endpoint("m_body2", "m_frame2")?;
+        let [(first, a), (second, b)] = Self::endpoints(o, indices, bodies)?;
         // ChLinkMotorRotationSpeed forms its Jacobian from the signed
         // relative quaternion. Antipodal frames reverse that Jacobian but
         // leave the commanded velocity term unchanged.
@@ -437,14 +447,10 @@ impl SystemArchive {
             indices.insert(id, bodies.len());
             ids.push(id);
             let body = body(record, time, gravity)?;
-            if checkpoint {
-                let expected = if body.fixed { 0 } else { offset };
-                if record.object("variables")?.id("offset")? != expected {
-                    return None;
-                }
-                if !body.fixed {
-                    offset += 6;
-                }
+            if checkpoint
+                && record.object("variables")?.id("offset")? != velocity_offset(&body, &mut offset)
+            {
+                return None;
             }
             bodies.push(body);
         }
@@ -556,10 +562,67 @@ impl SystemArchive {
             &self.motors,
             self.functions.clone(),
         )?;
-        if self.time == 0. {
-            Some(sim)
-        } else {
-            sim.at_time(self.time)
-        }
+        sim.at_time(self.time)?.with_archive(self.source.clone())
     }
+}
+
+// Chrono assigns six velocity variables per free body in assembly order.
+// The 4 MiB document limit bounds the number of bodies well below u32::MAX / 6.
+fn velocity_offset(body: &Body, next: &mut u32) -> u32 {
+    if body.fixed {
+        return 0;
+    }
+    let start = *next;
+    *next += 6;
+    start
+}
+
+// Start with the exact document used to instantiate this simulation. In
+// particular a later edit to the original archive cannot change its commands.
+fn checkpoint(
+    source: &Object,
+    bodies: &[Body],
+    time: f64,
+    dt: f64,
+    steps: u32,
+    angles: &[f64],
+) -> Option<String> {
+    let mut document = source.clone();
+    let sys = document.object_mut("sys")?;
+    let gravity = vector(sys.object("G_acc")?)?;
+    sys.set_number("ch_time", time)?;
+    sys.set_number("step", dt)?;
+    sys.set_number("stepcount", f64::from(steps))?;
+    let assembly = sys.object_mut("assembly")?;
+    assembly.set_number("ChTime", time)?;
+    let records = assembly.objects_mut("bodies")?;
+    if records.len() != bodies.len() {
+        return None;
+    }
+    let mut offset = 0;
+    let mut indices = BTreeMap::new();
+    for (index, (record, b)) in records.iter_mut().zip(bodies).enumerate() {
+        indices.insert(record.id("_object_ID")?, index);
+        body::save_motion(record, b, time, gravity, velocity_offset(b, &mut offset))?;
+    }
+    let links = assembly.objects_mut("links")?;
+    if links.len() != angles.len() {
+        return None;
+    }
+    for (link, &integral) in links.iter_mut().zip(angles) {
+        // As in ChLinkMotorRotation::Update, take the phase from the
+        // marker frames. The speed integral identifies the number of turns.
+        // Writing the integral alone lets accumulated roundoff drive a
+        // spurious constraint torque when C++ restarts the assembly.
+        let [(_, a), (_, b)] = Motor::endpoints(link, &indices, bodies)?;
+        let relative = b.rotation.conjugate() * a.rotation;
+        let residual = relative * Quat::from_axis_angle(Vec3::Z, -integral);
+        let angle = integral + 2. * residual.z.atan2(residual.w);
+        link.set_number("ChTime", time)?;
+        link.set_number("mrot", angle)?;
+        link.set_number("rot_offset", angle)?;
+    }
+    // Apply the same consistency and size checks as an imported checkpoint.
+    // Decline an unsupported state without affecting the simulation.
+    SystemArchive::read(document, true)?.to_json()
 }

@@ -797,7 +797,8 @@ import { loadSystemCheckpoint } from "./chrono.mjs";
 const resumed = await loadSystemCheckpoint(source, text);
 const restored = resumed.state();
 const next = resumed.step(1 / 128);
-const forChrono = resumed.toJson();
+const forChrono = resumed.checkpointJson();
+const continued = await loadSystemCheckpoint(source, forChrono);
 ```
 
 The restored state includes the clock and velocities. Torques start at
@@ -805,11 +806,25 @@ zero until the next successful solve. `reset()` returns to the saved
 state. Checkpoints reject command edits. `toJson()` writes the loaded
 checkpoint with the signed angle in each motor's `rot_offset` field for
 the [C++ restart](PARITY.md#system-archive-exchange). Steps taken after
-loading do not change the exported state. To make the same correction
-from the command line, run
+loading leave that document unchanged.
+
+Use `Simulation::checkpoint_json()` in Rust or `checkpointJson()` in
+JavaScript to save the **current** state. Each successful step updates
+the clock, last time step, step count and signed angle of every motor,
+including complete turns. Save after at least one successful step since
+loading, resetting or editing. A failed step leaves the last successful
+state available. The writer validates the new checkpoint before returning
+it. It returns `None` in Rust or throws `RangeError` in JavaScript if
+the state cannot be saved. The document limit is 4 MiB and the largest
+step count is 4,294,967,295.
+
+The example accepts `--save STEPS DT` with `DT` in seconds. These commands
+save the ramp after four steps, then continue for two more and save again.
+Use `--resume` alone to correct a checkpoint without stepping.
 
 ```sh
-cargo run --offline --locked --example system_archive -- --resume < rust/tests/core-resume-3.json > resumed.json
+cargo run --offline --locked --example system_archive -- --save 4 0.0078125 < rust/tests/core-archive-3.json > step4.json
+cargo run --offline --locked --example system_archive -- --resume --save 2 0.0078125 < step4.json > step6.json
 ```
 
 ### Industrial robots
@@ -5793,7 +5808,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | --- | --- | --- |
 | core, functions | Vectors, quaternions, [frames, tensors and sampling](#frames-tensors-and-random-samples), [function composition](#composing-motion-functions), [motion profiles and paths](#motion-profiles-and-paths), [splines, rotations and quadrature](#core-numerics) | Double precision. Polynomial jerk defaults to the analytic formula. Compatibility mode uses forward differences. |
 | chrono_models/robot | [Industrial robots](#industrial-robots), joint and tool trajectories, kinematics, gravity loads | Prescribed configurations. Transient motor loads, CAD models and controllers remain open. |
-| input_output, serialization | [ASCII component checkpoints](#curves-elements-and-component-state) and [JSON motor archives](#json-motor-archives) | ASCII covers ordered bodies and shafts without joints. JSON loads initial assemblies and resumes centered flywheels with shared speed functions. |
+| input_output, serialization | [ASCII component checkpoints](#curves-elements-and-component-state) and [JSON motor archives](#json-motor-archives) | ASCII covers ordered bodies and shafts without joints. JSON loads, saves and resumes centered flywheels with shared speed functions. |
 | geometry, collision | Primitive properties and queries, planar cams, spline curves and rational surface patches, two-sided triangle surfaces against all four primitives | Linear penalty, smooth Hooke, Hertz, Plain Coulomb or non-smooth impulses with Coulomb friction. Mesh pairs use swept, oriented triangles and discrete contact tests. Dense overlaps may require quadratic storage. |
 | particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes, capsules and cylinders with a fixed source pose. Up to 2,048 active particles. |
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors, gears and rack-and-pinion drives | Standalone rigid bodies use diagonal local inertia. Coupled mesh bodies support full tensors. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |

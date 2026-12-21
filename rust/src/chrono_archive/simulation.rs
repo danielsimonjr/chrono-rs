@@ -6,7 +6,18 @@ use crate::{
     joints::Joint,
     math::Vec3,
     physics::{Body, System},
+    vehicle_json::Object,
 };
+
+/// The live state supplies bodies and time. Preserve the original object
+/// identities, functions and frames in an independent archive template.
+#[derive(Clone, Debug)]
+struct SaveState {
+    source: Object,
+    steps: u64,
+    last_dt: Option<f64>,
+    angles: Vec<f64>,
+}
 
 /// Contact-free rotors advanced with the native rigid system's default solver.
 #[derive(Clone, Debug)]
@@ -15,6 +26,7 @@ pub struct Simulation {
     drives: Vec<usize>,
     functions: Functions,
     commands: Vec<u32>,
+    archive: Option<SaveState>,
 }
 
 impl Simulation {
@@ -87,6 +99,7 @@ impl Simulation {
             drives,
             functions,
             commands: motors.iter().map(|m| m.function).collect(),
+            archive: None,
         })
     }
 
@@ -97,6 +110,42 @@ impl Simulation {
         Some(self)
     }
 
+    /// Attach the validated source once, after restoring the clock.
+    pub(super) fn with_archive(mut self, source: Object) -> Option<Self> {
+        let sys = source.object("sys")?;
+        let steps = u64::from(sys.id("stepcount")?);
+        let links = sys.object("assembly")?.objects("links")?;
+        if links.len() != self.drives.len() {
+            return None;
+        }
+        let angles = links
+            .iter()
+            .map(|link| link.number("mrot").filter(|x| x.is_finite()))
+            .collect::<Option<Vec<_>>>()?;
+        self.archive = Some(SaveState {
+            source,
+            steps,
+            last_dt: None,
+            angles,
+        });
+        Some(self)
+    }
+
+    /// Serialize the latest accepted state. Requires a successful step since
+    /// loading, including when the source was itself a checkpoint. An archive
+    /// format limit can prevent export without interrupting the simulation.
+    pub fn checkpoint_json(&self) -> Option<String> {
+        let save = self.archive.as_ref()?;
+        super::checkpoint(
+            &save.source,
+            self.bodies(),
+            self.time(),
+            save.last_dt?,
+            save.steps.try_into().ok()?,
+            &save.angles,
+        )
+    }
+
     /// Advance the entire system. Failed steps leave time and reactions unchanged.
     pub fn step(&mut self, dt: f64) -> Option<()> {
         // EulerImplicitLinearized loads both Ct and the auxiliary angle
@@ -104,7 +153,7 @@ impl Simulation {
         // the auxiliary angle and the hinge advance by the same dt * speed.
         let speeds = self.functions.commands(&self.commands, self.time())?;
         let mut updates = Vec::with_capacity(self.drives.len());
-        for (&id, speed) in self.drives.iter().zip(speeds) {
+        for (&id, &speed) in self.drives.iter().zip(&speeds) {
             let Joint::Drive(mut drive) = self.system.joints[id] else {
                 return None;
             };
@@ -124,6 +173,15 @@ impl Simulation {
         if self.system.step(dt).is_err() {
             swap(&mut self.system, &mut updates);
             return None;
+        }
+        if let Some(save) = &mut self.archive {
+            // Quaternion orientation alone cannot distinguish complete turns.
+            // Integrate the same signed relative speed loaded by the drive.
+            for (angle, speed) in save.angles.iter_mut().zip(speeds) {
+                *angle += dt * speed;
+            }
+            save.steps = save.steps.saturating_add(1);
+            save.last_dt = Some(dt);
         }
         Some(())
     }
@@ -150,8 +208,8 @@ impl Simulation {
 mod tests {
     use super::*;
     use crate::{
+        chrono_archive::SystemArchive,
         math::{Frame, Quat},
-        vehicle_json::Object,
     };
     use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -187,6 +245,60 @@ mod tests {
             graph.read(&Object::parse_archive(record).unwrap()).unwrap();
         }
         graph
+    }
+
+    #[test]
+    fn live_checkpoint_counts_only_accepted_steps_and_retains_turns() {
+        let model =
+            SystemArchive::from_checkpoint(include_str!("../../tests/core-resume-2.json")).unwrap();
+        let mut sim = model.simulation().unwrap();
+        assert!(sim.step(-1.).is_none());
+        assert!(sim.checkpoint_json().is_none());
+        for _ in 0..10 {
+            sim.step(0.25).unwrap();
+            sim.step(0.375).unwrap();
+        }
+        let saved = sim.checkpoint_json().unwrap();
+        assert!(sim.step(f64::NAN).is_none());
+        assert_eq!(sim.checkpoint_json().unwrap(), saved);
+        let restored = SystemArchive::from_checkpoint(&saved)
+            .unwrap()
+            .simulation()
+            .unwrap();
+        assert_eq!(restored.time(), sim.time());
+        assert!(restored.checkpoint_json().is_none());
+        let parsed = Object::parse_archive(&saved).unwrap();
+        let sys = parsed.object("sys").unwrap();
+        assert_eq!(sys.id("stepcount"), Some(24));
+        assert_eq!(sys.number("step"), Some(0.375));
+        for link in sys.object("assembly").unwrap().objects("links").unwrap() {
+            let angle = link.number("mrot").unwrap();
+            assert!(angle > 4. * PI);
+            assert!((angle - 2.25 * sim.time()).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn export_counter_overflow_does_not_block_dynamics() {
+        let (bodies, motors) = fixture();
+        let functions = graph(
+            r#"{"_type":"ChFunctionConst","_object_ID":3,"m_constant":1}"#,
+            r#"{"_type":"ChFunctionConst","_object_ID":4,"m_constant":-2}"#,
+        );
+        let source = Object::parse_archive(
+            r#"{"sys":{"stepcount":4294967295,"assembly":{"links":[{"mrot":2},{"mrot":-4}]}}}"#,
+        )
+        .unwrap();
+        let mut sim = Simulation::new(bodies, Vec3::ZERO, &motors, functions)
+            .unwrap()
+            .at_time(2.)
+            .unwrap()
+            .with_archive(source)
+            .unwrap();
+        sim.step(0.125).unwrap();
+        assert_eq!(sim.time(), 2.125);
+        assert_eq!(sim.archive.as_ref().unwrap().angles, [2.125, -4.25]);
+        assert!(sim.checkpoint_json().is_none());
     }
 
     #[test]

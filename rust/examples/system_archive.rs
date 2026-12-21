@@ -1,31 +1,45 @@
-//! Read an initial ChSystemNSC flywheel archive on standard input, optionally
-//! change a constant by object ID, and write ChArchiveInJSON-compatible JSON.
-//! Use `--resume` alone to restore the motor offsets in a mid-run checkpoint.
+//! Read a ChSystemNSC flywheel archive on standard input and write ChArchiveInJSON-compatible JSON.
+//! An initial model accepts a constant function ID and replacement speed.
+//! Use `--resume` for a mid-run checkpoint and `--save STEPS DT` after either
+//! input mode to advance the simulation and write its new checkpoint.
 use chrono_rs::chrono_archive::SystemArchive;
 use std::io::{self, Read};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut input = String::new();
     io::stdin().take((4 << 20) + 1).read_to_string(&mut input)?;
-    let mut args = std::env::args().skip(1);
-    let first = args.next();
-    let model = if first.as_deref() == Some("--resume") {
-        if args.next().is_some() {
-            return Err("--resume does not accept speed edits".into());
-        }
+    let mut args = std::env::args().skip(1).peekable();
+    let resume = args.next_if(|arg| arg == "--resume").is_some();
+    let mut model = if resume {
         SystemArchive::from_checkpoint(&input).ok_or("unsupported Chrono checkpoint")?
     } else {
-        let mut model = SystemArchive::parse(&input).ok_or("unsupported Chrono archive")?;
-        if let Some(id) = first {
-            let value = args
-                .next()
-                .ok_or("expected a function ID and a speed in radians per second")?;
-            if args.next().is_some() || !model.set_constant(id.parse()?, value.parse()?) {
+        SystemArchive::parse(&input).ok_or("unsupported Chrono archive")?
+    };
+    let args = args.collect::<Vec<_>>();
+    let json = match args.as_slice() {
+        [flag, steps, dt] if flag == "--save" => {
+            let steps = steps.parse::<std::num::NonZeroU32>()?;
+            let dt = dt.parse::<f64>()?;
+            if !dt.is_finite() || dt <= 0. {
+                return Err("expected a positive finite timestep".into());
+            }
+            let mut simulation = model.simulation().ok_or("unsupported simulation")?;
+            for _ in 0..steps.get() {
+                simulation.step(dt).ok_or("simulation step failed")?;
+            }
+            simulation
+                .checkpoint_json()
+                .ok_or("failed to encode checkpoint")?
+        }
+        [] => model.to_json().ok_or("failed to encode archive")?,
+        [id, speed] if !resume && id != "--save" => {
+            if !model.set_constant(id.parse()?, speed.parse()?) {
                 return Err("expected a constant motor function ID and a finite speed".into());
             }
+            model.to_json().ok_or("failed to encode archive")?
         }
-        model
+        _ => return Err("expected [--resume] [--save STEPS DT] or ID SPEED".into()),
     };
-    println!("{}", model.to_json().ok_or("failed to encode archive")?);
+    println!("{json}");
     Ok(())
 }

@@ -55,15 +55,24 @@ pub extern "C" fn chrono_archive_read_checkpoint() -> usize {
     load(SystemArchive::from_checkpoint).unwrap_or(0)
 }
 
-/// Serialize the loaded document, independently of the simulation clock.
-#[no_mangle]
-pub extern "C" fn chrono_archive_json() -> usize {
-    let Some(json) = LOADED.with_borrow(|slot| slot.as_ref()?.archive.to_json()) else {
-        return 0;
-    };
+fn write_json(json: Option<String>) -> usize {
+    let Some(json) = json else { return 0 };
     let len = json.len();
     INPUT.with(|slot| slot.replace(json.into_bytes()));
     len
+}
+
+/// Serialize the loaded document, independently of the simulation clock.
+#[no_mangle]
+pub extern "C" fn chrono_archive_json() -> usize {
+    write_json(LOADED.with_borrow(|slot| slot.as_ref()?.archive.to_json()))
+}
+
+/// Save the last accepted simulation state, requiring a successful step
+/// since the most recent load, reset or edit.
+#[no_mangle]
+pub extern "C" fn chrono_archive_checkpoint_json() -> usize {
+    write_json(LOADED.with_borrow(|slot| slot.as_ref()?.simulation.as_ref()?.checkpoint_json()))
 }
 
 #[no_mangle]

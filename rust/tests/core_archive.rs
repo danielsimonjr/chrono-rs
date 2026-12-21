@@ -145,9 +145,8 @@ fn cpp_system_after_json_roundtrip() {
     assert_eq!(rows.next(), None);
 }
 
-// The writer emits compact JSON. These two scalar fields occur once per
-// motor in link order and keep their numeric values across serialization.
-fn angles(json: &str, key: &str) -> Vec<f64> {
+// Read numeric fields in the compact writer output, preserving array order.
+fn scalars(json: &str, key: &str) -> Vec<f64> {
     json.split(&format!(r#""{key}":"#))
         .skip(1)
         .map(|tail| tail.split([',', '}']).next().unwrap().parse().unwrap())
@@ -163,10 +162,10 @@ fn resume_cpp_checkpoints_with_corrected_motor_offsets() {
         let mut checkpoint =
             SystemArchive::from_checkpoint(src).unwrap_or_else(|| panic!("checkpoint {case}"));
         let json = checkpoint.to_json().unwrap();
-        let saved_angles = angles(&src.split_whitespace().collect::<String>(), "mrot");
+        let saved_angles = scalars(&src.split_whitespace().collect::<String>(), "mrot");
         assert_eq!(saved_angles.len(), original.motor_count());
-        assert_eq!(angles(&json, "mrot"), saved_angles);
-        assert_eq!(angles(&json, "rot_offset"), saved_angles);
+        assert_eq!(scalars(&json, "mrot"), saved_angles);
+        assert_eq!(scalars(&json, "rot_offset"), saved_angles);
         assert!(SystemArchive::parse(&json).is_none());
         let corrected = SystemArchive::from_checkpoint(&json).unwrap();
         assert_eq!(corrected.to_json().unwrap(), json);
@@ -199,6 +198,100 @@ fn resume_cpp_checkpoints_with_corrected_motor_offsets() {
         }
     }
     assert_eq!(rows.next(), None);
+}
+
+#[test]
+fn save_restore_twice_against_uninterrupted_cpp_motion() {
+    let mut rows = include_str!("core-archive.csv").lines();
+    for (case, src) in ARCHIVES.into_iter().enumerate() {
+        let model = SystemArchive::parse(src).unwrap();
+        let initial = model.to_json().unwrap();
+        let mut sim = model.simulation().unwrap();
+        assert!(sim.checkpoint_json().is_none());
+        for step in 1..=8 {
+            sim.step(DT).unwrap();
+            let restart = matches!(step, 4 | 6);
+            if restart {
+                check_state(&sim, case, step, &mut rows.clone(), false);
+                let saved = sim.checkpoint_json().unwrap();
+                assert_eq!(scalars(&saved, "stepcount"), [f64::from(step)]);
+                assert_eq!(scalars(&saved, "step"), [DT]);
+                assert_eq!(scalars(&saved, "rot_offset"), scalars(&saved, "mrot"));
+                assert!(SystemArchive::parse(&saved).is_none());
+                let restored = SystemArchive::from_checkpoint(&saved).unwrap();
+                assert_eq!(restored.body_ids(), model.body_ids());
+                assert_eq!(restored.motor_count(), model.motor_count());
+                for i in 0..model.motor_count() {
+                    assert_eq!(restored.motor_ids(i), model.motor_ids(i));
+                }
+                sim = restored.simulation().unwrap();
+                assert!(sim.checkpoint_json().is_none());
+                assert!(sim.step(0.).is_none());
+                assert!(sim.checkpoint_json().is_none());
+            }
+            check_state(&sim, case, step, &mut rows, restart);
+        }
+        assert_eq!(model.to_json().unwrap(), initial);
+    }
+    assert_eq!(rows.next(), None);
+}
+
+#[test]
+fn save_tracks_last_timestep_and_signed_turns_independently_of_edits() {
+    let mut model = SystemArchive::parse(ARCHIVES[0]).unwrap();
+    let id = model.motor_ids(0).unwrap()[3];
+    let positive = model.simulation().unwrap();
+    assert!(model.set_constant(id, -PI));
+    let negative = model.simulation().unwrap();
+    for (mut sim, speed) in [(positive, PI), (negative, -PI)] {
+        for _ in 0..772 {
+            sim.step(DT).unwrap();
+        }
+        let saved = sim.checkpoint_json().unwrap();
+        let angle = speed * 772. * DT;
+        let written = scalars(&saved, "mrot")[0];
+        assert!((written - angle).abs() < 1e-10);
+        // A drift correction on reload magnifies the phase error by 1/dt².
+        let rotor = sim.bodies()[1].orientation;
+        let (s, c) = (written / 2.).sin_cos();
+        assert!((rotor.z * c + rotor.w * s).abs() < 5e-15);
+        let restored = SystemArchive::from_checkpoint(&saved).unwrap();
+        assert_eq!(restored.sample(id, 0.).unwrap()[0], speed);
+        let mut resumed = restored.simulation().unwrap();
+        resumed.step(DT / 2.).unwrap();
+        let next = resumed.checkpoint_json().unwrap();
+        assert_eq!(scalars(&next, "stepcount"), [773.]);
+        assert_eq!(scalars(&next, "ch_time"), [772.5 * DT]);
+        assert_eq!(scalars(&next, "step"), [DT / 2.]);
+        assert!((scalars(&next, "mrot")[0] - speed * 772.5 * DT).abs() < 1e-10);
+        assert!(SystemArchive::from_checkpoint(&next).is_some());
+    }
+}
+
+#[test]
+fn variable_step_checkpoint_preserves_incoming_ramp_speed() {
+    let mut sim = SystemArchive::parse(ARCHIVES[3])
+        .unwrap()
+        .simulation()
+        .unwrap();
+    sim.step(DT).unwrap();
+    sim.step(2. * DT).unwrap();
+    let saved = sim.checkpoint_json().unwrap();
+    assert_eq!(scalars(&saved, "stepcount"), [2.]);
+    assert_eq!(scalars(&saved, "step"), [2. * DT]);
+    let mut resumed = SystemArchive::from_checkpoint(&saved)
+        .unwrap()
+        .simulation()
+        .unwrap();
+    assert_eq!(resumed.time(), 3. * DT);
+    // The previous command was sampled at DT. The following command
+    // samples 3*DT regardless of the new step size.
+    for speed in [0.75, 0.25] {
+        for rotor in &resumed.bodies()[1..] {
+            assert!((rotor.angular_velocity.z + speed).abs() < 1e-10);
+        }
+        resumed.step(DT / 2.).unwrap();
+    }
 }
 
 #[test]
@@ -272,7 +365,9 @@ fn singular_second_motor_preserves_the_last_successful_step() {
         .collect();
     let torques = [0, 1].map(|i| system.torque(i).unwrap());
     assert!(torques.iter().all(|t| t.abs() > 1.));
+    let saved = system.checkpoint_json().unwrap();
     assert!(system.step(DT).is_none());
+    assert_eq!(system.checkpoint_json().unwrap(), saved);
     assert_eq!(system.time(), DT);
     assert_eq!(system.bodies().len(), frames.len());
     for (body, frame) in system.bodies().iter().zip(frames) {
