@@ -31,6 +31,16 @@ fn support(scale: f64, z: f64, mass: f64, moment: f64) -> RigidMesh {
     }
 }
 
+fn square(body: &mut RigidMesh) {
+    body.vertices = vec![
+        Vec3::new(-3., -3., 0.),
+        Vec3::new(3., -3., 0.),
+        Vec3::new(-3., 3., 0.),
+        Vec3::new(3., 3., 0.),
+    ];
+    body.faces = vec![[0, 1, 2], [1, 3, 2]];
+}
+
 fn scene() -> (Mesh, [RigidMesh; 2]) {
     suspended_patches(false)
 }
@@ -104,23 +114,40 @@ fn advance_faces(
     )
 }
 
+enum Case {
+    Pair,
+    Three,
+    Stacked,
+    Compound,
+}
+
 #[test]
 fn support_stack_matches_chrono_motion_order_and_reactions() {
-    replay(include_str!("fea-bullet-stack.csv"), 2, &FACES);
+    replay(include_str!("fea-bullet-stack.csv"), Case::Pair);
 }
 
 #[test]
 fn three_supports_match_chrono_motion_order_and_reactions() {
-    replay(include_str!("fea-bullet-stack-three.csv"), 3, &FACES);
+    replay(include_str!("fea-bullet-stack-three.csv"), Case::Three);
 }
 
 #[test]
 fn rigid_and_internal_contacts_match_chrono_in_one_solve() {
-    replay(include_str!("fea-bullet-stack-self.csv"), 2, &PATCHES);
+    replay(include_str!("fea-bullet-stack-self.csv"), Case::Stacked);
 }
 
-fn replay(csv: &str, size: usize, faces: &[[usize; 3]]) {
-    let stacked = faces.len() == 2;
+#[test]
+fn compound_support_matches_chrono_child_contacts_and_reactions() {
+    replay(
+        include_str!("fea-bullet-stack-compound.csv"),
+        Case::Compound,
+    );
+}
+
+fn replay(csv: &str, case: Case) {
+    let stacked = matches!(case, Case::Stacked);
+    let compound = matches!(case, Case::Compound);
+    let faces: &[[usize; 3]] = if stacked { &PATCHES } else { &FACES };
     let nodes = 3 * faces.len();
     let start = 4 + 6 * nodes;
     let stride = if stacked { 15 } else { 14 };
@@ -128,9 +155,12 @@ fn replay(csv: &str, size: usize, faces: &[[usize; 3]]) {
     for mu in [0., 0.5] {
         let (mut mesh, upper) = suspended_patches(stacked);
         let mut bodies = upper.to_vec();
-        if size == 3 {
+        if matches!(case, Case::Three) {
             bodies.insert(0, support(3., -3. / 8., 16., 8.));
+        } else if compound {
+            square(&mut bodies[0]);
         }
+        let size = bodies.len();
         let laws = vec![material(mu, 0.); size + 1];
         let mut history = RigidTriangleHistory::default();
         let mut contacts = vec![0; size + faces.len()];
@@ -166,12 +196,10 @@ fn replay(csv: &str, size: usize, faces: &[[usize; 3]]) {
             let result = advance_faces(&mut mesh, &mut bodies, faces, &laws, &mut history).unwrap();
             assert_eq!(mesh.time(), row[2]);
             assert_eq!(result.pairs.len(), 3 * (size - 1));
-            let last_lower = if stacked {
-                42
-            } else if size == 2 {
-                44
-            } else {
-                45
+            let last_lower = match case {
+                Case::Stacked => 42,
+                Case::Pair | Case::Compound => 44,
+                Case::Three => 45,
             };
             let lower_hits = if step <= last_lower { 3 } else { 0 };
             if stacked {
@@ -219,7 +247,17 @@ fn replay(csv: &str, size: usize, faces: &[[usize; 3]]) {
                     let hit = pair.next().unwrap();
                     let [lower, upper] = hit.bodies;
                     assert_eq!(upper, lower + 1);
-                    assert_eq!(hit.faces, [0, 0]);
+                    if compound {
+                        // Infer the child ID from Chrono's reported witness.
+                        // In the incoming square's frame the seam is x+y=0.
+                        let floor = &incoming[lower];
+                        let witness = Vec3::new(row[base + 8], row[base + 9], row[base + 10]);
+                        let local = floor.rotation.conjugate().rotate(witness - floor.position);
+                        assert_eq!(hit.faces, [usize::from(local.x + local.y > 0.), 0]);
+                        assert_eq!(hit.faces[0], [1, 1, 0][i]);
+                    } else {
+                        assert_eq!(hit.faces, [0, 0]);
+                    }
                     apply(lower, hit.point_a, -hit.force);
                     apply(upper, hit.point_b, hit.force);
                     (
@@ -325,7 +363,13 @@ fn replay(csv: &str, size: usize, faces: &[[usize; 3]]) {
             );
         } else if size == 2 {
             assert_eq!(contacts, [0, 132, 192]);
-            assert_eq!(loaded, [0, 96, if mu == 0. { 160 } else { 102 }]);
+            let pair_loads = match (compound, mu == 0.) {
+                (false, true) => 160,
+                (false, false) => 102,
+                (true, true) => 169,
+                (true, false) => 105,
+            };
+            assert_eq!(loaded, [0, 96, pair_loads]);
         } else {
             assert_eq!(contacts, [0, 135, 192, 192]);
             assert_eq!(
@@ -474,11 +518,18 @@ fn invalid_stack_inputs_preserve_every_participant() {
         let mut invalid = bodies.to_vec();
         invalid[i].inertia.y = 0.;
         reject(invalid, &laws);
-        let mut compound = bodies.to_vec();
-        compound[i].vertices.push(Vec3::new(4., 4., 0.));
-        compound[i].faces.push([1, 3, 2]);
-        reject(compound, &laws);
+        let mut empty = bodies.to_vec();
+        empty[i].faces.clear();
+        reject(empty, &laws);
+        let mut duplicate = bodies.to_vec();
+        duplicate[i].faces.push([2, 1, 0]);
+        reject(duplicate, &laws);
     }
+    let mut both = bodies.to_vec();
+    for body in &mut both {
+        square(body);
+    }
+    reject(both, &laws);
 }
 
 #[test]

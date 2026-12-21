@@ -83,9 +83,11 @@ impl Dispatch {
         self,
         next: &mut super::RigidTriangleHistory,
         hits: &mut super::BodyHits,
+        bodies: &mut super::RigidPairHits,
         split: usize,
     ) {
         hits.sort_by_key(|&([id, i, j], _)| self.positions[&(id, split + j, i)]);
+        bodies.sort_by_key(|&([a, b, i, j], _)| self.positions[&(a, b, i.max(j))]);
         next.order = self.slots;
         next.proxies = self.proxies;
     }

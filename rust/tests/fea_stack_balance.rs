@@ -112,3 +112,86 @@ fn stacked_impact_balances_linear_and_angular_momentum() {
     assert_eq!(impact(0.25, 0.25), settled);
     assert!(impact(0.25, 0.249) < settled - 1e-3);
 }
+
+#[test]
+fn reversing_compound_slot_swaps_witnesses_and_reactions_in_registration_order() {
+    let mut lower = plate(2., 0., 8.);
+    lower.position = Vec3::new(1., -2., 0.);
+    lower.rotation = Quat::new(0., 0., 0., 1.);
+    lower.velocity = Vec3::Z;
+    // Child 0 lies across the diagonal from the entire upper triangle.
+    lower.vertices.push(Vec3::new(4., 4., 0.));
+    lower.faces.insert(0, [1, 3, 2]);
+    let mut upper = plate(0.25, 11. / 64., 12.);
+    upper.position += lower.position;
+    let dt = 1. / 128.;
+    let solve = |mut bodies: [RigidMesh; 2]| {
+        // Keep the required XYZ surface well outside this pair's swept radii.
+        let mut mesh = Mesh::new(Vec3::ZERO);
+        for p in [Vec3::ZERO, Vec3::X, Vec3::Y] {
+            mesh.add_node(p + Vec3::Z * 8., false).unwrap();
+        }
+        for id in [1, 2] {
+            mesh.add_bar(0, id, 1., 1., 1., 0.).unwrap();
+        }
+        let contacts = mesh
+            .step_rigid_stack(
+                dt,
+                &mut bodies,
+                &[[0, 1, 2]],
+                [3. / 32., 1. / 32.],
+                [1. / 64., 1. / 128.],
+                &[SurfaceMaterial {
+                    friction: 0.,
+                    restitution: 0.,
+                }; 3],
+                0.01,
+                Projection {
+                    solver: ChronoPsor {
+                        max_iterations: 4,
+                        ..ChronoPsor::default()
+                    },
+                    ..Projection::default()
+                },
+                &mut RigidTriangleHistory::default(),
+            )
+            .unwrap();
+        assert!(contacts.surface.rigid.is_empty());
+        assert_eq!(contacts.pairs.len(), 3);
+        (bodies, contacts.pairs)
+    };
+    let (ab, forward) = solve([lower.clone(), upper.clone()]);
+    let (ba, reverse) = solve([upper.clone(), lower.clone()]);
+    let mut impulse = Vec3::ZERO;
+    let mut angular = Vec3::ZERO;
+    let mut visited = [false; 3];
+    for (a, b) in forward.iter().zip(&reverse) {
+        assert_eq!(a.bodies, [0, 1]);
+        assert_eq!(b.bodies, [0, 1]);
+        assert_eq!(a.faces, [1, 0]);
+        assert_eq!(b.faces, [0, 1]);
+        assert!((a.normal - Vec3::Z).norm() < 1e-12);
+        assert!((b.normal + a.normal).norm() < 1e-12);
+        assert!((a.distance + 1. / 64.).abs() < 1e-12);
+        assert!((b.distance - a.distance).abs() < 1e-12);
+        assert!((a.point_a - b.point_b).norm() < 1e-12);
+        assert!((a.point_b - b.point_a).norm() < 1e-12);
+        assert!((a.point_b - a.point_a - a.normal * a.distance).norm() < 1e-12);
+        let vertex = upper
+            .vertices
+            .iter()
+            .position(|&v| (upper.position + v - Vec3::Z * (3. / 32.) - a.point_b).norm() < 1e-12)
+            .unwrap();
+        visited[vertex] = true;
+        assert!(a.force.z > 0.);
+        assert!((a.force + b.force).norm() < 1e-10);
+        impulse += a.force * dt;
+        angular += (a.point_b - upper.position).cross(a.force * dt);
+    }
+    assert!(visited.into_iter().all(|v| v));
+    for (bottom, top) in [(&ab[0], &ab[1]), (&ba[1], &ba[0])] {
+        assert!((top.velocity * upper.mass - impulse).norm() < 1e-11);
+        assert!(((bottom.velocity - lower.velocity) * lower.mass + impulse).norm() < 1e-11);
+        assert!((top.angular_velocity * upper.inertia.x - angular).norm() < 1e-11);
+    }
+}

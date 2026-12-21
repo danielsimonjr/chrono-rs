@@ -3050,7 +3050,7 @@ Across 64 steps at each of friction 0 and 0.5, the C++ reference records
 compare node and body motion, contacts and reactions. The supports
 exclude one another and share one contact law with the deformable faces.
 The next test varies the materials. The stack cases below add rigid-to-rigid
-contact for single-face bodies.
+contact for single-face bodies and a split plate.
 
 ### Different contact materials on moving supports
 
@@ -3098,8 +3098,7 @@ contacts across both runs, including 879 carrying load.
 The stack API accepts 2–256 single-face rigid bodies in native Rust.
 Sparse tests exercise nonconsecutive body IDs and independent pair
 materials. Wasm also budgets all possible pairs and solver iterations.
-The C++ comparison covers two and three bodies. The stack API still
-requires one face per rigid body.
+The C++ comparison covers two and three bodies.
 
 ### Rigid contact and deformable self-contact in the same stack
 
@@ -3117,6 +3116,21 @@ in a free impact and the strict restitution threshold.
 `fea_stack_abi.mjs` exercises the raw Wasm interface, including malformed
 packets, work limits and rollback. Geometry tests cover separation and
 reentry in both body registration orders.
+
+### Moving rigid triangle on a connected plate
+
+Compare `OUT/compound.csv` from `fea-bullet-stack.sh` with
+`rust/tests/fea-bullet-stack-compound.csv`. The lower rigid body is a
+6 m square split along x + y = 0 in its local frame. The upper rigid
+triangle carries the deformable face. Chrono visits upper corners 1,
+2 and 0 in that order, corresponding to lower faces 1, 1 and 0.
+The C++ callback reports witnesses, so the replay can check the
+reported triangle indices against the geometry.
+
+Each 64-step run includes 192 rigid pair contacts and 132 contacts
+with the deformable surface. At friction 0 and 0.5, respectively,
+265 and 201 contacts carry load. The stack accepts one multi-face body.
+Contact between two multi-face bodies in this solve remains open.
 
 ### Crossing a deforming seam
 

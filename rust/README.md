@@ -2609,23 +2609,30 @@ The plates exclude each other.
 
 Use `Mesh::step_rigid_stack` or `mesh.stepRigidStack` to include collisions
 between rigid bodies in the deformable solve. The arguments match
-`stepRigidMeshesWithMaterials`. Supply 2–256 indexed bodies with one
-face each. The first radius and envelope apply to all rigid bodies.
+`stepRigidMeshesWithMaterials`. Supply 2–256 indexed bodies. One
+body may have multiple triangular faces and can occupy any position in
+the array. Each other body must have one triangular face. The first
+radius and envelope apply to all rigid bodies.
 The second radius and envelope apply to the deformable faces. Provide
 one material per body in registration order and the deformable material
 last. Each rigid pair uses the smaller friction and restitution of its
 own two materials, independently of the deformable material.
 
-WebAssembly budgets four contact points per possible pair across all
-bodies and deformable faces. For a combined count of N, the maximum is
-2 × N × (N − 1) points. The 33,333-point budget allows at most 129
-bodies and faces combined. The iteration budget may lower this limit.
+WebAssembly budgets four contact points for each possible face pair,
+excluding pairs on the same rigid body. For example, a two-face plate,
+a rigid triangle and a deformable triangle have five possible face
+pairs and reserve 20 points. When every rigid body has one face, the
+33,333-point budget allows up to 129 rigid and deformable triangles
+combined. The iteration budget may lower this limit.
 A rejected step leaves the state unchanged.
 
 Rust returns `StackContacts` with the usual `MultipleContacts` in
 `surface` and the rigid pair records in `pairs`. JavaScript adds `pairs`
 to the usual `{ bodies, contacts, selfContacts }` result. For each pair,
 `bodies` and `faces` identify the two participants in registration order.
+Each face index is local to its body. For example, in JavaScript,
+`step.bodies[hit.bodies[1]].faces[hit.faces[1]]` identifies the triangle
+on body B for a record from `step.pairs`.
 The normal points from A to B. Apply the reported world force to B at
 `pointB` and its negative to A at `pointA` when calculating net loads.
 Both impulses are already included in the updated motion.

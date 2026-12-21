@@ -12,6 +12,7 @@
 # OUT/self.csv adds three free nodes on a second patch above two rigid
 # bodies. The patch ID follows each pair ID (zero for rigid contact).
 # Pair 3 now denotes patch 0 acting on patch 1.
+# OUT/compound.csv uses the two-body format with a split lower quad.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -93,7 +94,7 @@ struct Report : ChContactContainer::ReportContactCallback {
 };
 
 template<int n>
-void run(double mu, int count) {
+void run(double mu, int count, bool compound = false) {
     constexpr bool self = n == 6;
     constexpr double rigid_envelope = 1./64.;
     constexpr double node_envelope = 1./128.;
@@ -122,8 +123,14 @@ void run(double mu, int count) {
     std::vector<std::shared_ptr<ChBody>> supports;
     for (int level = count-1; level >= 0; --level) {
         auto ground = std::make_shared<ChTriangleMeshConnected>();
-        const double r = level + 1.;
-        ground->AddTriangle({-r,-r,0.}, {2*r,-r,0.}, {-r,2*r,0.});
+        if (compound && level == 1) {
+            // The diagonal x+y=0 separates corner 0 from corners 1 and 2.
+            ground->GetCoordsVertices() = {{-3.,-3.,0.}, {3.,-3.,0.}, {-3.,3.,0.}, {3.,3.,0.}};
+            ground->GetIndicesVertices() = {{0,1,2}, {1,3,2}};
+        } else {
+            const double r = level + 1.;
+            ground->AddTriangle({-r,-r,0.}, {2*r,-r,0.}, {-r,2*r,0.});
+        }
         auto body = std::make_shared<ChBody>();
         body->SetMass(mass[level]);
         body->SetInertiaXX({inertia[level], inertia[level], inertia[level]});
@@ -259,6 +266,13 @@ void run(double mu, int count) {
                     (hit.pair == 1 && step > 32 && hit.fn != 0.))
                     throw std::runtime_error("Unexpected pair order or loading");
             }
+            if (compound && hit.pair == 2) {
+                // Bullet visits child 1 first, giving upper corners 1, 2, 0.
+                const auto local = rotation[1].RotateBack(hit.high - center[1]);
+                const int corner = local.x() > 0. ? 1 : local.y() > 0. ? 2 : 0;
+                if (corner != (k + 1) % 3)
+                    throw std::runtime_error("Unexpected compound corner order");
+            }
             if (self && hit.pair == 3) {
                 distribute(0, hit.low, -hit.force);
                 distribute(1, hit.high, hit.force);
@@ -327,7 +341,7 @@ int main(int argc, char** argv) {
         if (mode == "--self")
             run<6>(mu, 2);
         else
-            run<3>(mu, mode == "--three" ? 3 : 2);
+            run<3>(mu, mode == "--three" ? 3 : 2, mode == "--compound");
     }
 }
 CPP
@@ -337,3 +351,4 @@ CPP
 "$out/stack" > "$out/cpp.csv"
 "$out/stack" --three > "$out/three.csv"
 "$out/stack" --self > "$out/self.csv"
+"$out/stack" --compound > "$out/compound.csv"

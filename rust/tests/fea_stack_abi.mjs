@@ -108,12 +108,14 @@ for (let i = 0; i < next.length; i++) {
     reject(next.with(i, NaN));
 }
 reject([...next, 0]);
-// Supply complete records with an invalid body count or face count.
+// Supply complete records with too few bodies or two compound bodies.
 reject([...upper, ...tail.slice(0, 6), ...tail.slice(8)], 1);
 const quad = body(1, 0, [2, 2, 0]);
 quad[1] = 2;
 quad.splice(17, 0, 1, 3, 2);
-reject([...lower, ...quad, ...tail]);
+const other = quad.with(quad.length - 11, 4);
+reject([...quad, ...other, ...tail]);
+reject([...quad, ...lower, ...other, ...tail, 0, 0], 3);
 for (const n of [0, 1, 3, 257, 0xffffffff]) reject(next, n);
 for (const n of [0, 1, 3, 0xffffffff]) reject(next, 2, n);
 for (const i of [0, 1, lower.length, lower.length + 1]) {
@@ -151,3 +153,37 @@ assert.equal(step(packet, max, 0, budget + 1), -1);
 assert.equal(wasm.mesh_time(), 0);
 assert.deepEqual(step(packet, max, 0, budget), [...packet.slice(0, max * width), 0, 0, 0]);
 assert.equal(wasm.mesh_time(), dt);
+
+// A compound's own faces never test against each other. With two other
+// triangles, n compound faces contribute 2*n + 1 pairs in any body order.
+function panel(n) {
+    const vertices = [], indices = [];
+    for (let i = 0; i < n; i++) {
+        const x = 2 * (i % 64), y = 2 * Math.floor(i / 64);
+        vertices.push(x, y, 0, x + 1, y, 0, x, y + 1, 0);
+        indices.push(3 * i, 3 * i + 1, 3 * i + 2);
+    }
+    return [3 * n, n, ...vertices, ...indices, ...body(1, 3).slice(-17)];
+}
+const panelLimit = 4166; // 8,333 pairs need 99,996 rows.
+const limit = Math.floor(1e8 / (12 * (2 * panelLimit + 1)));
+const fits = panel(panelLimit), exceeds = panel(panelLimit + 1);
+function checkPanel(slot, skin = []) {
+    const parts = skin.length ? [body(1, 1)] : [body(1, 1), body(1, 2)];
+    const count = parts.length + 1;
+    function records(compound) {
+        return [...parts.slice(0, slot), compound, ...parts.slice(slot)].flat();
+    }
+    const suffix = [...skin, ...Array(2 * (count + 1)).fill(0)];
+    const run = (mesh, iterations) => step([...records(mesh), ...suffix], count, skin.length / 3, iterations);
+    const time = wasm.mesh_time();
+    assert.equal(run(exceeds, 1), -1);
+    assert.equal(run(fits, limit + 1), -1);
+    assert.equal(wasm.mesh_time(), time);
+    assert.deepEqual(run(fits, limit), [...records(fits), 0, 0, 0]);
+    assert.equal(wasm.mesh_time(), time + dt);
+}
+for (const slot of [0, 1, 2]) checkPanel(slot);
+assert.ok(wasm.mesh_reset(0, 0, 0));
+nodes.slice(0, 3).forEach((p, i) => assert.equal(wasm.mesh_node(...p, 1), i));
+checkPanel(0, [0, 1, 2]);

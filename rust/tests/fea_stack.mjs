@@ -21,6 +21,11 @@ const three = [
     ...two,
 ];
 
+const compound = [
+    { ...two[0], vertices: [[-3, -3, 0], [3, -3, 0], [-3, 3, 0], [3, 3, 0]], faces: [[0, 1, 2], [1, 3, 2]] },
+    two[1],
+];
+
 async function truss(self = false) {
     const mesh = await createMesh(module);
     const points = [[0, 0, 1 / 8], [1 / 4, 0, 1 / 8], [0, 1 / 4, 1 / 8]];
@@ -41,7 +46,8 @@ function checkRollback(mesh, bodies, materials, faces) {
     const before = structuredClone(snapshot());
     for (const args of [
         [dt, [upper], faces, radii, materials.slice(-2)],
-        [dt, [...lower, quad], faces, radii, materials],
+        [dt, [compound[0], ...lower.slice(1), quad], faces, radii, materials],
+        [dt, [...lower, { ...quad, faces: [[0, 1, 2], [2, 1, 0]] }], faces, radii, materials],
         [dt, [...lower, { ...upper, mass: 0 }], faces, radii, materials],
         [dt, bodies, faces, radii, materials.slice(1)],
         [dt, bodies, faces, radii, materials, { restitution: 0 }],
@@ -72,6 +78,7 @@ function wrench(index, center, contacts, pairs) {
 
 async function replay(rows, initial, trial, self) {
     const friction = trial / 2, n = initial.length;
+    const split = initial[0].faces.length > 1;
     const mesh = await truss(self);
     const patches = self ? [...faces, [3, 4, 5]] : faces;
     const ids = patches.flat();
@@ -99,6 +106,7 @@ async function replay(rows, initial, trial, self) {
         assert.equal(mesh.time, row[2]);
         assert.equal(next.length, n);
         if (!self) assert.deepEqual(selfContacts, []);
+        if (split) assert.deepEqual(pairs.map(p => p.faces[0]), [1, 1, 0], label);
         assert.equal(contacts.length + pairs.length + selfContacts.length, row[start - 1], label);
         for (const i of ids) {
             const node = mesh.node(i);
@@ -119,7 +127,11 @@ async function replay(rows, initial, trial, self) {
                 assert.equal(patch, 0, label);
                 // The reference numbers interfaces from the top down.
                 assert.deepEqual(hit.bodies, [n - code, n - code + 1], label);
-                assert.deepEqual(hit.faces, [0, 0], label);
+                // The C++ callback omits child IDs. On the split lower
+                // support each corner stays well away from x + y = 0.
+                const side = row[offset + 7] + row[offset + 8];
+                if (split) assert.ok(Math.abs(side) > 0.5, label);
+                assert.deepEqual(hit.faces, [Number(split && side > 0), 0], label);
             } else {
                 assert.equal(code, 1, label);
                 assert.equal(hit.bodyIndex, n - 1, label);
@@ -148,6 +160,9 @@ async function replay(rows, initial, trial, self) {
     if (self) {
         assert.deepEqual(counts, [0, 178, 192, 64]);
         assert.deepEqual(loaded, trial === 0 ? [0, 102, 142, 32] : [0, 103, 105, 33]);
+    } else if (split) {
+        assert.deepEqual(counts, [0, 132, 192]);
+        assert.deepEqual(loaded, [0, 96, trial === 0 ? 169 : 105]);
     } else if (n === 2) {
         assert.deepEqual(counts, [0, 132, 192]);
         assert.deepEqual(loaded, [0, 96, trial === 0 ? 160 : 102]);
@@ -161,6 +176,7 @@ for (const [file, initial, self = false] of [
     ["fea-bullet-stack.csv", two],
     ["fea-bullet-stack-three.csv", three],
     ["fea-bullet-stack-self.csv", two, true],
+    ["fea-bullet-stack-compound.csv", compound],
 ]) {
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
@@ -183,3 +199,24 @@ assert.equal(largest.bodies.length, 128);
 assert.deepEqual(largest.pairs.map(p => p.bodies), [[0, 127], [0, 127], [0, 127]]);
 assert.deepEqual(largest.contacts.map(c => c.bodyIndex), [127, 127, 127]);
 assert.equal(mesh.time, dt);
+
+// Repeat the first impact with the compound below a lower-index body.
+// A distant body makes the compound's index independent of the contact.
+for (const slot of [1, 2]) {
+    const stack = await truss();
+    for (const id of faces[0]) stack.setLoad(id, [1, 0, -8]);
+    const bodies = [compound[1], separated[0], separated[1]];
+    bodies[slot] = compound[0];
+    const result = stack.stepRigidStack(dt, bodies, faces, radii, Array(4).fill(material), settings);
+    assert.deepEqual(result.contacts.map(hit => hit.bodyIndex), [0, 0, 0]);
+    assert.equal(result.pairs.length, 3);
+    for (const hit of result.pairs) {
+        assert.deepEqual(hit.bodies, [0, slot]);
+        assert.deepEqual(hit.faces, [0, Number(hit.pointB[0] + hit.pointB[1] > 0)]);
+        assert.ok(hit.normal[2] < 0 && hit.force[2] < 0);
+    }
+    const impulse = dt * result.pairs.reduce((sum, hit) => sum + hit.force[2], 0);
+    const bottom = result.bodies[slot];
+    assert.ok(Math.abs(bottom.mass * bottom.velocity[2] - impulse) < 1e-13);
+    assert.deepEqual(result.bodies[3 - slot].velocity, [0, 0, 0]);
+}

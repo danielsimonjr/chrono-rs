@@ -890,6 +890,8 @@ fn step_rigid_batch(
         let mut ends = Vec::with_capacity(body_count);
         let mut vertices = 0;
         let mut rigid_faces = 0;
+        let mut has_compound = false;
+        let mut max_pair_hits = 0;
         for _ in 0..body_count {
             let counts = if indexed {
                 let (counts, rest) = input.split_at_checked(2)?;
@@ -899,23 +901,25 @@ fn step_rigid_batch(
                 None
             };
             let (nv, nf) = counts.unwrap_or((3, 1));
-            if (stack && nf != 1)
-                || nv > CollisionMesh::MAX_ELEMENTS - vertices
+            if nv > CollisionMesh::MAX_ELEMENTS - vertices
                 || nf > CollisionMesh::MAX_ELEMENTS - rigid_faces
             {
                 return None;
+            }
+            if stack {
+                if has_compound && nf > 1 {
+                    return None;
+                }
+                has_compound |= nf > 1;
+                // Only pair these faces with earlier bodies. At least one
+                // side of every pair has just one face.
+                max_pair_hits += 4 * nf * rigid_faces;
             }
             vertices += nv;
             rigid_faces += nf;
             bodies.push(read_rigid_body(&mut input, counts)?);
             ends.push(data.len() - input.len());
         }
-        // Each unordered pair of single-face bodies can add four witnesses.
-        let max_pair_hits = if stack {
-            2 * body_count * (body_count - 1)
-        } else {
-            0
-        };
         let extra = rigid_output_space(
             rigid_faces,
             face_count,

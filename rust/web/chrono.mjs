@@ -1629,11 +1629,16 @@ function meshApi(wasm, gravity) {
         const bodyCount = multiple ? body.length : 1, faceCount = faces.length;
         if (stack) check(bodyCount >= 2);
         const records = [], layouts = [];
-        let vertices = 0, rigidFaces = 0, bodyWidth = 0;
+        let vertices = 0, rigidFaces = 0, bodyWidth = 0, maxPairHits = 0, hasCompound = false;
         for (let i = 0; i < bodyCount; i++) {
             const input = multiple ? body[i] : body;
             const { record, vertexCount, rigidCount } =
-                rigidBodyInput(input, indexed, 65536 - vertices, stack ? 1 : 65536 - rigidFaces);
+                rigidBodyInput(input, indexed, 65536 - vertices, 65536 - rigidFaces);
+            if (stack) {
+                check(!hasCompound || rigidCount === 1);
+                hasCompound ||= rigidCount > 1;
+                maxPairHits += 4 * rigidCount * rigidFaces;
+            }
             vertices += vertexCount;
             rigidFaces += rigidCount;
             if (multiple && indexed) {
@@ -1647,7 +1652,6 @@ function meshApi(wasm, gravity) {
         }
         const maxHits = 4 * rigidFaces * faceCount;
         const maxSelfHits = combined ? 2 * faceCount * (faceCount - 1) : 0;
-        const maxPairHits = stack ? 2 * bodyCount * (bodyCount - 1) : 0;
         const { code, settings } = projectionOptions(dt, maxHits + maxSelfHits + maxPairHits, projection);
         check(explicitMethods[code] === "explicit");
         const [rigidRadius, meshRadius] = edgeRadii(undefined, radii);
@@ -1869,7 +1873,7 @@ function meshApi(wasm, gravity) {
         stepRigidMeshesWithMaterials(dt, bodies, faces, radii, materials, options = {}) {
             return stepRigid(dt, bodies, faces, radii, materials, options, "materialMeshes");
         },
-        // Include direct contact between all pairs of one-face rigid bodies.
+        // Include direct contact between bodies. One body may have multiple faces.
         stepRigidStack(dt, bodies, faces, radii, materials, options = {}) {
             return stepRigid(dt, bodies, faces, radii, materials, options, "stack");
         },
