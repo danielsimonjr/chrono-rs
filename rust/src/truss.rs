@@ -1,4 +1,4 @@
-//! Static and linearized implicit analysis of mixed bar and linear solid meshes.
+//! Static and linearized implicit analysis of mixed bar and tetrahedral meshes.
 use crate::{
     fea::{Error, Mesh, Node},
     linear::{CsrMatrix, LinearError},
@@ -123,10 +123,24 @@ impl Mesh {
             }
         }
         for solid in &self.solids {
+            let frozen;
+            let mut stiffness = solid.element.stiffness();
             if let Some(dt) = step {
-                let forces = solid
-                    .element
-                    .internal_forces(solid.displacement(&self.nodes));
+                let forces = if self.corotated() {
+                    let positions = solid.ids.map(|i| self.nodes[i].position);
+                    let reference = solid.ids.map(|i| self.nodes[i].reference);
+                    let (state, matrix) = solid
+                        .element
+                        .frozen_response(positions, reference)
+                        .map_err(|_| Error::InvalidTetra)?;
+                    frozen = matrix;
+                    stiffness = &frozen;
+                    state.forces
+                } else {
+                    solid
+                        .element
+                        .internal_forces(solid.displacement(&self.nodes))
+                };
                 for (id, force) in solid.ids.into_iter().zip(forces) {
                     if let Some(base) = bases[id] {
                         for (j, v) in [force.x, force.y, force.z].into_iter().enumerate() {
@@ -140,7 +154,7 @@ impl Mesh {
                 &mut entries,
                 &bases,
                 &solid.ids,
-                solid.element.stiffness(),
+                stiffness,
                 scale,
                 supports,
                 &mut rhs,
@@ -214,6 +228,9 @@ impl Mesh {
         }
         for bar in &self.bars {
             bar.evaluate(&next)?;
+        }
+        if step.is_some() {
+            self.validate_corotated(&next)?;
         }
         self.nodes = next;
         Ok(())

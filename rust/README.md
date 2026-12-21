@@ -1965,8 +1965,14 @@ preserves the setting. Pass `false` to return to linear forces.
 
 An invalid rotation at a trial stage or after contact projection rejects
 the step and preserves the accepted state. Position edits remain available
-to repair invalid geometry. Static and linearized implicit solves continue
-to use linear tetrahedra regardless of this explicit setting.
+to repair invalid geometry.
+
+The same setting applies to `implicit` and `chronoImplicit` steps. Both
+evaluate the incoming elastic forces and hold the polar rotation fixed
+while assembling and solving for the new velocity. They reject an
+inverted result before updating time or nodes. The two methods differ
+in how they treat incoming bar damping. Static solves still use linear
+tetrahedra.
 
 Set a free node's current world velocity in m/s with
 `mesh.setVelocity(id, [vx, vy, vz])` or Rust `Mesh::set_velocity`.
