@@ -40,7 +40,7 @@ fn all_chrono_angle_sequences_and_rodrigues() {
         near(&vector(r), &row[8..11], i);
         near(&vector(rodrigues_from_quat(q).unwrap()), &row[11..14], i);
         near(&quat(quat_from_rodrigues(r).unwrap()), &row[14..18], i);
-        for (to, expected) in SEQUENCES.into_iter().zip(row[18..].chunks_exact(9)) {
+        for (to, expected) in SEQUENCES.into_iter().zip(row[18..].as_chunks::<9>().0) {
             near(
                 &vector(convert_angles(from, angles, to).unwrap()),
                 &expected[..3],
