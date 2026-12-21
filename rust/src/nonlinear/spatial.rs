@@ -13,7 +13,7 @@ pub(super) struct SpatialMesh {
     nodes: Vec<Node>,
     bars: Vec<Bar>,
     solids: Vec<(Solid, Rayleigh)>,
-    gravity: Vec3,
+    weights: Vec<Vec3>,
     // First translation index of each free node. Supports have no equations.
     offsets: Vec<Option<usize>>,
     dofs: usize,
@@ -64,7 +64,9 @@ impl SpatialMesh {
             nodes: mesh.nodes.clone(),
             bars: mesh.bars.clone(),
             solids,
-            gravity: mesh.gravity,
+            weights: (0..mesh.nodes.len())
+                .map(|id| mesh.gravity_force(id))
+                .collect(),
             offsets,
             dofs,
         })
@@ -204,11 +206,11 @@ impl SpatialMesh {
         let nodes = self.configuration(x, v)?;
         let mut force = load.to_vec();
         let mut tangent = vec![0.; n * n];
-        for (node, &offset) in nodes.iter().zip(&self.offsets) {
+        for ((node, &offset), &weight) in nodes.iter().zip(&self.offsets).zip(&self.weights) {
             let Some(i) = offset else {
                 continue;
             };
-            let applied = node.load + node.mass * self.gravity;
+            let applied = node.load + weight;
             for (j, value) in xyz(applied).into_iter().enumerate() {
                 force[i + j] += value;
                 tangent[(i + j) * n + i + j] = node.mass;
@@ -422,6 +424,14 @@ mod tests {
             .evaluate(&[0.; 6], &[0.; 6], &[1.; 6], 0., 0.)
             .unwrap();
         assert_eq!(force, [3., 1., -19., 1., -4., -29.]);
+        mesh.set_automatic_gravity(true);
+        let automatic = SpatialMesh::new(&mesh).unwrap();
+        mesh.use_lumped_gravity();
+        let (force, inertia) = automatic
+            .evaluate(&[0.; 6], &[0.; 6], &[1.; 6], 0., 0.)
+            .unwrap();
+        assert_eq!(force, [3., 1., 1., 1., -4., 1.]);
+        assert_eq!(inertia, mass);
         for (i, &entry) in mass.iter().enumerate() {
             let expected = if i % 7 != 0 {
                 0.

@@ -1967,6 +1967,15 @@ function meshApi(wasm, gravity) {
             check(fixed === 0 || fixed === 1);
             return fixed === 1;
         },
+        setAutomaticGravity(enabled) {
+            check(typeof enabled === "boolean");
+            wasm.mesh_set_automatic_gravity(enabled);
+        },
+        useLumpedGravity() { wasm.mesh_use_lumped_gravity(); },
+        automaticGravity() {
+            const mode = wasm.mesh_automatic_gravity();
+            return mode === -1 ? null : Boolean(mode);
+        },
         setCorotated(enabled) {
             check(typeof enabled === "boolean");
             wasm.mesh_set_corotated(enabled);

@@ -101,6 +101,22 @@ pub extern "C" fn mesh_is_fixed(i: usize) -> i32 {
 }
 
 #[no_mangle]
+pub extern "C" fn mesh_set_automatic_gravity(enabled: bool) {
+    MESH.with_borrow_mut(|m| m.set_automatic_gravity(enabled));
+}
+
+#[no_mangle]
+pub extern "C" fn mesh_use_lumped_gravity() {
+    MESH.with_borrow_mut(Mesh::use_lumped_gravity);
+}
+
+/// -1 for lumped mass, 0 for disabled, 1 for Chrono automatic gravity.
+#[no_mangle]
+pub extern "C" fn mesh_automatic_gravity() -> i32 {
+    MESH.with_borrow(|m| m.automatic_gravity().map_or(-1, i32::from))
+}
+
+#[no_mangle]
 pub extern "C" fn mesh_set_corotated(enabled: bool) {
     MESH.with_borrow_mut(|m| m.set_corotated(enabled));
 }

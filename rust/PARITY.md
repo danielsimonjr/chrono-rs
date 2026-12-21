@@ -3317,10 +3317,19 @@ and yz inertia entries. The Rust and WebAssembly tests replay 32 steps,
 including both body states, all six tip motions and local and world
 reactions. Separate tests check tensor validation and angular momentum.
 
-Gravity is zero in this comparison. Rust applies gravity to lumped bar
-mass. Chrono's ChElementBar inherits a zero element gravity contribution
-and ChMesh applies nodal gravity to point mass. Automatic gravity for
-these bars remains a parity gap.
+Gravity is zero in this comparison. The following test isolates gravity.
+
+### Automatic mesh gravity
+
+Run `bash src/tests/rust/fea-gravity.sh BUILD OUT` and compare
+`OUT/cpp.csv` with `rust/tests/fea-gravity.csv`. Both targets replay
+32 implicit steps each with mesh gravity enabled and disabled. In
+Chrono mode a free tetrahedron accelerates at g. A separate bar with
+unequal endpoint point masses accelerates at g/2 at its center of mass
+because only half the system's inertial mass contributes weight.
+Disabling mesh gravity leaves all six nodes stationary in this test.
+The compatibility default still applies gravity to all lumped mass.
+Select automatic gravity explicitly to reproduce ChMesh.
 
 ### Moving a skin node out of contact and back
 
