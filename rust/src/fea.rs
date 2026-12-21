@@ -218,9 +218,19 @@ pub enum ExplicitMethod {
 struct MassParts {
     point: f64,
     elements: f64,
+    // Accumulate separately so a large bar cannot erase a small solid.
+    solids: f64,
 }
 
 impl MassParts {
+    fn gravity_mass(self, automatic: Option<bool>) -> f64 {
+        match automatic {
+            None => self.point + self.elements,
+            Some(true) => self.point + self.solids,
+            Some(false) => 0.,
+        }
+    }
+
     fn total(self) -> Result<f64, Error> {
         let total = self.point + self.elements;
         total.is_finite().then_some(total).ok_or(Error::NonFinite)
@@ -236,6 +246,7 @@ pub struct Mesh {
     pub(crate) bars: Vec<Bar>,
     pub(crate) time: f64,
     corotated: bool,
+    automatic_gravity: Option<bool>,
     forces: Vec<Vec3>,
     next: Vec<Node>,
     weighted: Vec<(Vec3, Vec3)>,
@@ -247,6 +258,27 @@ impl Mesh {
             gravity,
             ..Self::default()
         }
+    }
+
+    /// Select ChMesh automatic gravity. When enabled, point masses and
+    /// tetrahedra contribute weight. Bar mass contributes only inertia.
+    /// Disabling this leaves gravity on coupled rigid bodies unchanged.
+    pub fn set_automatic_gravity(&mut self, enabled: bool) {
+        self.automatic_gravity = Some(enabled);
+    }
+
+    /// Restore the default of applying gravity to all lumped mass.
+    pub fn use_lumped_gravity(&mut self) {
+        self.automatic_gravity = None;
+    }
+
+    /// The ChMesh setting, or None for the default lumped gravity model.
+    pub fn automatic_gravity(&self) -> Option<bool> {
+        self.automatic_gravity
+    }
+
+    pub(crate) fn gravity_force(&self, id: usize) -> Vec3 {
+        self.gravity * self.masses[id].gravity_mass(self.automatic_gravity)
     }
 
     pub fn time(&self) -> f64 {
@@ -280,6 +312,7 @@ impl Mesh {
         self.masses.push(MassParts {
             point: mass,
             elements: 0.,
+            solids: 0.,
         });
         self.nodes.push(Node {
             reference: position,
@@ -320,10 +353,14 @@ impl Mesh {
         &mut self,
         ids: [usize; N],
         share: f64,
+        contributes_weight: bool,
     ) -> Result<(), Error> {
         let mut updated = ids.map(|id| self.masses[id]);
         for parts in &mut updated {
             parts.elements += share;
+            if contributes_weight {
+                parts.solids += share;
+            }
             parts.total()?;
         }
         for (id, parts) in ids.into_iter().zip(updated) {
@@ -372,7 +409,7 @@ impl Mesh {
             damping: viscous,
         };
         bar.evaluate(&self.nodes)?;
-        self.add_element_mass([a, b], mass * 0.5)?;
+        self.add_element_mass([a, b], mass * 0.5, false)?;
         let id = self.bars.len();
         self.bars.push(bar);
         Ok(id)
@@ -396,7 +433,7 @@ impl Mesh {
             poisson,
         )
         .map_err(|_| Error::InvalidTetra)?;
-        self.add_element_mass(ids, element.nodal_mass())?;
+        self.add_element_mass(ids, element.nodal_mass(), true)?;
         let id = self.solids.len();
         self.solids.push(Solid {
             ids,
@@ -688,7 +725,9 @@ impl Mesh {
                     return Err(Error::MasslessNode);
                 }
                 let mut dx = node.velocity;
-                let mut dv = self.gravity + self.forces[i] / start.mass;
+                let fraction_mass =
+                    self.masses[i].gravity_mass(self.automatic_gravity) / start.mass;
+                let mut dv = self.gravity * fraction_mass + self.forces[i] / start.mass;
                 if stages.len() > 1 {
                     let sum = &mut self.weighted[i];
                     sum.0 += dx * weight;

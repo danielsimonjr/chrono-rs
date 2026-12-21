@@ -454,7 +454,7 @@ impl Mesh {
             }
         };
         for (i, node) in self.nodes.iter().enumerate() {
-            add(residual, i, node.load + self.gravity * node.mass);
+            add(residual, i, node.load + self.gravity_force(i));
         }
         // Supports stay at their current positions and have zero correction.
         for (id, bar) in self.bars.iter().enumerate() {

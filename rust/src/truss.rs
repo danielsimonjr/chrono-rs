@@ -135,7 +135,7 @@ impl Mesh {
         }
         let mut rhs = Vec::new();
         let mut bases = Vec::new();
-        for n in &self.nodes {
+        for (id, n) in self.nodes.iter().enumerate() {
             if n.fixed {
                 bases.push(None);
                 continue;
@@ -144,7 +144,7 @@ impl Mesh {
                 return Err(Error::MasslessNode.into());
             }
             bases.push(Some(rhs.len()));
-            let f = n.load + self.gravity * n.mass;
+            let f = n.load + self.gravity_force(id);
             let r = step.map_or(f, |dt| n.velocity * n.mass + f * dt);
             rhs.extend([r.x, r.y, r.z]);
         }
@@ -159,7 +159,13 @@ impl Mesh {
                 }
             }
         }
-        let mut tolerance = 1e-11;
+        // Unequal gravitational and inertial masses can accumulate impulse
+        // error over repeated steps even in free fall.
+        let mut tolerance = if step.is_some() && self.automatic_gravity() == Some(true) {
+            1e-13
+        } else {
+            1e-11
+        };
         for solid in &self.solids {
             let frozen;
             let mut stiffness = solid.element.stiffness();
