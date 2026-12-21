@@ -2020,6 +2020,16 @@ function meshApi(wasm, gravity) {
             check(count >= 0);
             return count;
         },
+        stepChronoLinks(dt, links) {
+            check(Number.isFinite(dt) && dt > 0 && Array.isArray(links) && links.length <= nodes);
+            const pairs = new Float64Array(2 * links.length);
+            for (let i = 0; i < links.length; i++) pairs.set(edgeIds(links[i]), 2 * i);
+            writeVectors(wasm, wasm.mesh_values, pairs);
+            check(wasm.mesh_step_chrono_links(dt, links.length) === links.length);
+            if (!links.length) return [];
+            const data = geometryResult(wasm, 3 * links.length);
+            return links.map((_, i) => Array.from(data.subarray(3 * i, 3 * i + 3)));
+        },
         solveStaticLinks(links, maxIterations = 50, tolerance = 1e-10) {
             return meshConstraints(links, maxIterations, tolerance, "links");
         },

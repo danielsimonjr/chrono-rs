@@ -3293,6 +3293,16 @@ extra correction in each case. Tests require 1e-10 N component balance
 in the final pose and compare reactions to Chrono within 3e-9 N
 (peak C++ imbalance 2.68e-9 N). Time integration is outside this test.
 
+### Implicit node-to-node links between deformable elements
+
+Run `bash src/tests/rust/fea-dynamic-links.sh BUILD OUT` and compare
+`OUT/cpp.csv` with `rust/tests/fea-dynamic-links.csv`. A ChLinkNodeNode
+keeps two tetrahedral tips coincident under a load on one tip. Rust
+and WebAssembly replay 32 linearized implicit Euler steps in both
+endpoint orders. Compare tip positions and velocities, incoming element
+forces and the link reaction. This comparison isolates bilateral links
+without simultaneous contact or friction.
+
 ### Implicit motion of a body on deformable supports
 
 Run `bash src/tests/rust/fea-dynamic-body.sh BUILD OUT` and compare

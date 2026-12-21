@@ -168,7 +168,7 @@ impl Mesh {
 
     // All fixed supports have zero correction. Treat them as one vertex
     // so a second support in a connected component also closes a cycle.
-    fn check_independent_links(&self, links: &[[usize; 2]]) -> Result<(), Error> {
+    pub(super) fn check_independent_links(&self, links: &[[usize; 2]]) -> Result<(), Error> {
         fn root(parent: &mut [usize], mut i: usize) -> usize {
             while parent[i] != i {
                 parent[i] = parent[parent[i]];
