@@ -4,6 +4,7 @@ use crate::{
     chrono_checkpoint::BodyState,
     math::{Frame, Quat, Vec3},
     physics::Body,
+    quaternion_rate::QuaternionRate,
     vehicle_json::Object,
 };
 
@@ -41,6 +42,57 @@ fn coordinates(o: &Object) -> Option<(Vec3, Quat)> {
 pub(super) fn frame(o: &Object) -> Option<Frame> {
     let (p, q) = coordinates(o)?;
     ((q.norm() - 1.).abs() <= 1e-12).then(|| Frame::new(p, q))
+}
+
+fn save_vector(o: &mut Object, v: Vec3) -> Option<()> {
+    o.set_number("x", v.x)?;
+    o.set_number("y", v.y)?;
+    o.set_number("z", v.z)
+}
+
+fn save_coordinates(o: &mut Object, v: Vec3, q: Quat) -> Option<()> {
+    save_vector(o.object_mut("pos")?, v)?;
+    let rotation = o.object_mut("rot")?;
+    rotation.set_number("e0", q.w)?;
+    rotation.set_number("e1", q.x)?;
+    rotation.set_number("e2", q.y)?;
+    rotation.set_number("e3", q.z)
+}
+
+/// Update only numeric leaves of the staged archive. Even the nested vectors
+/// and quaternions can carry class versions used by later body records.
+pub(super) fn save_motion(
+    o: &mut Object,
+    body: &Body,
+    time: f64,
+    gravity: Vec3,
+    offset: u32,
+) -> Option<()> {
+    let rotation = QuaternionRate::from_parent(
+        body.orientation,
+        body.angular_velocity,
+        body.angular_acceleration,
+    )?;
+    // The initial archive precedes ChBody::UpdateForces. Subsequent steps
+    // include the weight of each body, including the fixed support.
+    let force = if time == 0. {
+        Vec3::ZERO
+    } else {
+        gravity * body.mass()
+    };
+    o.set_number("ChTime", time)?;
+    save_coordinates(o.object_mut("m_csys")?, body.position, rotation.rotation())?;
+    save_coordinates(o.object_mut("m_csys_dt")?, body.velocity, rotation.dt())?;
+    save_coordinates(
+        o.object_mut("m_csys_dtdt")?,
+        body.acceleration,
+        rotation.dt2(),
+    )?;
+    save_vector(o.object_mut("Xforce")?, force)?;
+    save_vector(o.object_mut("Xtorque")?, Vec3::ZERO)?;
+    save_vector(o.object_mut("gyro")?, Vec3::ZERO)?;
+    o.object_mut("variables")?
+        .set_number("offset", f64::from(offset))
 }
 
 // Derivative records contain quaternion derivatives, not rotations. A
@@ -230,4 +282,39 @@ pub(super) fn body(o: &Object, time: f64, gravity: Vec3) -> Option<Body> {
     }
     body.validate().ok()?;
     Some(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tilted_rotor_preserves_world_rates_and_nested_versions() {
+        let doc = Object::parse_archive(include_str!("../../tests/core-archive-1.json")).unwrap();
+        let assembly = doc.object("sys").unwrap().object("assembly").unwrap();
+        let mut record = assembly.objects("bodies").unwrap()[0].clone();
+        let gravity = -9.8 * Vec3::Y;
+        let mut rotor = body(&record, 0., gravity).unwrap();
+        // The fixture's local Z axis points along world X.
+        rotor.angular_velocity = 2. * Vec3::X;
+        rotor.angular_acceleration = -4. * Vec3::X;
+        save_motion(&mut record, &rotor, 0.25, gravity, 6).unwrap();
+        let text = record.to_archive().unwrap();
+        let saved = Object::parse_archive(&text).unwrap();
+        let pose = saved.object("m_csys").unwrap();
+        assert_eq!(
+            pose.object("rot")
+                .unwrap()
+                .id("_version_N6chrono12ChQuaternionIdEE"),
+            Some(0)
+        );
+        assert_eq!(saved.object("variables").unwrap().id("offset"), Some(6));
+        let restored = body(&saved, 0.25, gravity).unwrap();
+        assert_eq!(
+            coordinates(pose).unwrap(),
+            (rotor.position, rotor.orientation)
+        );
+        assert!((restored.angular_velocity - rotor.angular_velocity).norm() < 1e-14);
+        assert!((restored.angular_acceleration - rotor.angular_acceleration).norm() < 1e-14);
+    }
 }

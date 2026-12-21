@@ -7465,13 +7465,18 @@ async function systemArchive(source, text, checkpoint) {
         });
         return { time: data[0], bodies, torques: row(1 + 13 * n, m) };
     }
+    function json(write) {
+        check(typeof write === "function");
+        const length = write();
+        check(length > 0);
+        return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, length));
+    }
     return {
         bodyIds, motors,
-        toJson() {
-            const length = wasm.chrono_archive_json();
-            check(length > 0);
-            return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, length));
-        },
+        toJson: () => json(wasm.chrono_archive_json),
+        // Save the live clock and motion after a successful step. Loading,
+        // resetting or editing the model requires another step before saving.
+        checkpointJson: () => json(wasm.chrono_archive_checkpoint_json),
         sample(id, time) {
             check(Number.isFinite(time));
             const count = wasm.chrono_archive_sample(functionId(id), time);

@@ -129,7 +129,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [core-tensor](tests/core-tensor.csv) | 8 × 52 | Stress and engineering strain, invariants, principal stresses, rotation and work | [Rust](tests/core_tensor.rs) · [Wasm](tests/core_tensor.mjs) | [#162](https://github.com/danielsimonjr/chrono_rs/pull/162) |
 | [core-random](tests/core-random.csv) | 84 × 13 | Four seeds, seven distribution types and cumulative probabilities | [Rust](tests/core_random.rs) · [Wasm](tests/core_random.mjs) | [#162](https://github.com/danielsimonjr/chrono_rs/pull/162) |
 | [core-edits](tests/core-edits.csv) | 132 × 16 | Composite path edits, projection, convergence and reconstructed schedules | [Rust](tests/core_edits.rs) · [Wasm](tests/core_edits.mjs) | [#162](https://github.com/danielsimonjr/chrono_rs/pull/162) |
-| [core-archive](tests/core-archive.csv) | 112 × 19 | JSON assembly identity, changing flywheel speeds and signed torques | [Rust](tests/core_archive.rs) · [Wasm](tests/core_archive.mjs) | [#163](https://github.com/danielsimonjr/chrono_rs/pull/163) · [Generator](../src/tests/rust/core-archive.sh) |
+| [core-archive](tests/core-archive.csv) | 112 × 19 | JSON assembly identity, changing flywheel speeds and signed torques | [Rust](tests/core_archive.rs) · [Wasm](tests/core_archive.mjs) | [#163](https://github.com/danielsimonjr/chrono_rs/pull/163) · [#165](https://github.com/danielsimonjr/chrono_rs/pull/165) · [Generator](../src/tests/rust/core-archive.sh) |
 
 ## P0 verification
 
@@ -160,7 +160,7 @@ Each row refers to a directory under `src/chrono`. Cross-cutting areas have mult
 | collision, physics contact | Partial P0 | Geometry | [Mesh pairs](#mesh-pair-reference-check), `fea_smc`, `fea_smc_laws`, `mesh_contact.rs`, `nsc.rs` | Compare the same sliding and separating geometry across smooth and non-smooth contact. Track sensitivity to query order, sweep radius and timestep. |
 | solver | Partial P0 | Solvers | `solver`, `linear`, `sparsity` with `core_sparsity.rs`, sparse LU and QR, [PSOR stacks](#sequential-projected-sor-in-a-spinning-mesh-stack), [Jacobi](#projected-jacobi-with-a-spinning-mesh-stack), [APGD](#sequential-apgd-rigid-contacts) | Compare constrained residuals and friction-cone violations across solvers on a common stack. Verify iteration exhaustion and transpose solves separately. |
 | timestepper | Partial P0 | Solvers | Standalone `physics::System` uses semi-implicit Euler. The mesh solver supports linearized implicit Euler with node, face and rigid body constraints. See `fea_dynamic_bodies`, `fea_dynamic_face`, `hht.rs` and `transient_accuracy.rs`. | Check convergence order, energy drift and constraint error on a stiff linkage under timestep refinement. |
-| input_output, serialization | Partial P0 | Exchange | [JSON motor archives and restarts](#system-archive-exchange), [ASCII component exchange](#component-checkpoint-exchange), `archive`, `checkpoint.rs` example, `checkpoint.mjs`, `grains.mjs` | Export a new checkpoint from a running Rust system after several revolutions. Compare the next C++ angle, spin and signed torque. More joint types, collision shapes and other archive formats remain open. |
+| input_output, serialization | Partial P0 | Exchange | [JSON motor archives and restarts](#system-archive-exchange), [ASCII component exchange](#component-checkpoint-exchange), `archive`, `checkpoint.rs` example, `checkpoint.mjs`, `grains.mjs` | Exchange an angle-controlled motor with a nonzero initial phase. Compare displacement, speed and torque during reversal. More joint types, collision shapes and other archive formats remain open. |
 | physics, shafts and hydraulics | Partial P1 | Core | `shaft`, `coupled`, `hydraulic`, `gearbox.rs`, `hydraulic.rs` C++ comparisons for two- and three-volume actuators | Compare `utest_CH_gears.cpp` ratios, compliant deflection and reactions through reversal. Compare actuator pressure, stroke and work at both end stops under a reversed valve command. |
 | geometry | Partial P1 | Geometry | `geometry`, `curve`, `mesh_inertia.rs`, [splines and surfaces](#core-source-map) with `core_line.rs`, `core_nurbs.rs`, `core_surface.rs`, `core_path.rs`, `core_edits.rs` and `core_cam.rs` | Compare projection and curvature across a rational curve join. Check spline trimming and the distance between two paths. |
 | fea, structures | Partial P1 | Continuum | `gauss_rule` and `core_gauss.rs`, `beam`, `shell`, `tetra`, `tetra10`, `truss`, `fea_static_bodies`, `fea_dynamic_bodies`, `fea_gravity` and [triangle contact loads](#triangle-contact-loads) | Compare beam reactions and deflections against `utest_FEA_beams_static.cpp`. ANCF and IGA elements remain missing. Check refinement and rigid-motion invariance on `utest_FEA_ANCFCable.cpp` and `utest_FEA_IGABeam.cpp`. |
@@ -423,14 +423,17 @@ cargo build --locked --offline --example system_archive
 for i in 0 1 2 3 4 5; do
     target/debug/examples/system_archive < "rust/tests/core-archive-$i.json" > "$out/native/core-archive-$i.json"
     target/debug/examples/system_archive --resume < "rust/tests/core-resume-$i.json" > "$out/native/core-resume-$i.json"
+    target/debug/examples/system_archive --save 4 0.0078125 < "rust/tests/core-archive-$i.json" > "$out/native/core-live-$i.json"
+    target/debug/examples/system_archive --resume --save 2 0.0078125 < "$out/native/core-live-$i.json" > "$out/native/core-again-$i.json"
 done
+target/debug/examples/system_archive --save 772 0.0078125 < rust/tests/core-archive-0.json > "$out/native/core-turns.json"
 target/debug/examples/system_archive 1000000005 -3 < rust/tests/core-archive-2.json > "$out/native/edited.json"
 bash src/tests/rust/core-archive.sh "$build" "$out/native-check" "$out/native"
 bash src/tests/rust/core-archive.sh "$build" "$out/wasm-check" dist-runtime/chrono_rs.wasm
 ```
 
-Each invocation runs C++ again on the rewritten JSON and compares its
-output with the original C++ trajectory byte for byte. It also compares
+Each invocation runs C++ again on the rewritten initial JSON and compares
+its output with the original C++ trajectory byte for byte. It also compares
 the edited shared command with a fresh C++ model set to −3 rad/s.
 CI can replay the stored cases without compiling Chrono.
 
@@ -456,13 +459,31 @@ uninterrupted reference. The generator also loads each corrected file
 into C++ and checks the resulting `resume.csv` against these 56 records.
 They are a subset of the 112 rows above. In the local C++ run, the largest
 absolute difference after loading either the Rust or the Wasm rewrites
-was 1.365 × 10⁻¹². Saving a new checkpoint from the live Rust simulation
-remains open.
+was 1.365 × 10⁻¹².
 
-**Longer runs.** A separate development check moved the save from step
-four to step 772 at the same 128 Hz and compared the next four steps.
-With the constant π rad/s drive, the signed torque in C++ after reloading
-the corrected JSON differed from uninterrupted C++ by 1.174 × 10⁻¹⁰ N·m
+**Saving a running system.** Both targets also write new checkpoints
+at step four. Each one resumes from its own output and saves again at
+step six. The C++ reader checks the motor angles, offsets, clocks and
+body states before continuing. Compare `live.csv` (56 body records) and
+`again.csv` (28 records) with the corresponding rows of `cpp.csv`.
+The writer integrates the commanded speed over accepted steps to track
+complete turns. It takes the final phase from the relative joint frames,
+so accumulated rounding error does not introduce a false angle correction
+on restart.
+
+**Three complete turns.** In the constant π rad/s case, the generator
+checks the live checkpoint at step 772 against uninterrupted C++. It
+compares the eight body records at steps 773–776 in `turns.csv` with
+`turns-cpp.csv` using the same 1e-10 limit. For checkpoints created by
+either native Rust or Wasm, the largest C++ torque differences were
+4.274 × 10⁻¹² N·m after the first save, 2.054 × 10⁻¹² N·m after saving
+again and 8.402 × 10⁻¹¹ N·m after three turns. The native and Wasm tests
+also run the motor in reverse.
+
+**Limits of the C++ input.** A separate development check used the
+original C++ writer to save at step 772. With the constant π rad/s drive,
+the signed torque in C++ after reloading the corrected C++ checkpoint
+differed from uninterrupted C++ by 1.174 × 10⁻¹⁰ N·m
 on step 774. This exceeds the short test's tolerance. Resuming directly
 in Wasm kept the torque difference below 2.65 × 10⁻¹¹ N·m for this case.
 In the ramp case both C++ rotor centers had already left their anchors by
