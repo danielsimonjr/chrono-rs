@@ -286,6 +286,7 @@ pub enum Solver {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct SolverSettings {
+    pub recovery_speed: Option<f64>,
     pub bb_iterations: Option<usize>,
     pub jacobi: crate::solver::PJacobi,
     pub chrono_psor: crate::solver::ChronoPsor,
@@ -546,6 +547,7 @@ pub(crate) fn project(
     let mut universals = Vec::new();
     let mut distances = Vec::new();
     for (index, &joint) in joints.iter().enumerate() {
+        let start = constraints.len();
         match joint {
             Joint::Distance { a, b, length, mode }
             | Joint::DistanceAt {
@@ -654,15 +656,27 @@ pub(crate) fn project(
                 rev_sph::append(joint, previous, dt, &mut constraints)?
             }
             Joint::Drive(drive) => {
-                let start = constraints.len();
                 // The last successful step selects the loaded flank on angled
                 // racks. Newly added drives have no reaction history yet.
                 let prior = previous_reactions.get(index).copied().unwrap_or_default();
-                drive.append(previous, prior, dt, &mut constraints)?;
+                drive.append(
+                    previous,
+                    prior,
+                    dt,
+                    settings.recovery_speed,
+                    &mut constraints,
+                )?;
                 if constraints.len() != start + 1 {
                     return Err(());
                 }
                 drives.push((index, start));
+                // The drive has already limited its position error. Its
+                // prescribed velocity (Ct) and friction bounds are separate.
+                continue;
+            }
+            Joint::Prismatic { .. } if settings.recovery_speed.is_some() => {
+                let (basis, marker) = prismatic::append(joint, previous, dt, &mut constraints)?;
+                sliders.push((index, start, basis, Some(marker)));
             }
             Joint::Prismatic {
                 a,
@@ -685,7 +699,7 @@ pub(crate) fn project(
                 let reference = local_a - relative.rotate(local_b);
                 let displacement = arm - qa.rotate(reference);
                 let basis = perpendiculars(axis);
-                sliders.push((index, constraints.len(), basis));
+                sliders.push((index, start, basis, None));
                 for n in basis {
                     // Differentiating the rotating transverse directions gives
                     // n · (vB - vA - omegaA x (pB - pA)), including slider travel.
@@ -711,6 +725,24 @@ pub(crate) fn project(
                 for n in perpendiculars(axis) {
                     constraints.push(Constraint::bilateral(row(body, n), offset.dot(n) / dt));
                 }
+            }
+        }
+        if let Some(limit) = settings.recovery_speed {
+            // ChLink::IntLoadConstraint_C limits each C/dt independently.
+            // A unilateral row must retain positive slack even at limit 0.
+            let upper = match joint {
+                Joint::Distance { mode, .. } | Joint::DistanceAt { mode, .. }
+                    if mode != Mode::Rod =>
+                {
+                    f64::INFINITY
+                }
+                _ => limit,
+            };
+            for row in &mut constraints[start..] {
+                if !row.bias.is_finite() {
+                    return Err(());
+                }
+                row.bias = row.bias.clamp(-limit, upper);
             }
         }
     }
@@ -914,29 +946,37 @@ pub(crate) fn project(
             .distances
             .push((index, DistanceSample::new(joints[index], bodies, tension)));
     }
-    for (index, start, [u, v]) in sliders {
+    for (index, start, [u, v], marker) in sliders {
         let Joint::Prismatic {
             a,
             b,
             local_a,
             local_b,
+            relative,
             ..
         } = joints[index]
         else {
             unreachable!()
         };
         let rows = &constraints[start..start + 5];
-        // ChLinkLock expresses its multipliers in the guide frame. The
-        // eliminated rows here act at B's center in world coordinates at
-        // solve time. Transport them with the guide to the reported pose.
+        // Transport the incoming row directions with the guide to the
+        // reported pose. The marker formulation applies force at B's
+        // marker, whereas the eliminated rows act at its mass center.
         let rotation = bodies[a].frame().rotation * previous[a].frame().rotation.conjugate();
         let force = rotation.rotate(-(rows[0].lambda * u + rows[1].lambda * v) / dt);
-        let couple =
-            rotation.rotate(-Vec3::new(rows[2].lambda, rows[3].lambda, rows[4].lambda) / dt);
         let pa = bodies[a].point_to_world(local_a);
         let pb = bodies[b].point_to_world(local_b);
-        // Shift opposite wrenches from B's mass center to each marker.
-        let at = |point: Vec3| couple + (bodies[b].position - point).cross(force);
+        let lambda = Vec3::new(rows[2].lambda, rows[3].lambda, rows[4].lambda);
+        let (couple, origin) = match marker {
+            Some(marker) => {
+                let basis = bodies[a].frame().rotation * marker;
+                let q = basis.conjugate()
+                    * (bodies[b].frame().rotation * (relative.normalized().conjugate() * marker));
+                (-prismatic::moment(basis, q, lambda) / dt, pb)
+            }
+            None => (rotation.rotate(-lambda / dt), bodies[b].position),
+        };
+        let at = |point: Vec3| couple + (origin - point).cross(force);
         result.sliders.push((
             index,
             [
@@ -975,6 +1015,7 @@ mod checkpoint;
 mod contact;
 #[cfg(test)]
 mod distance_tests;
+mod prismatic;
 mod rev_sph;
 mod screw;
 mod slide;

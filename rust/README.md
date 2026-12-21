@@ -545,6 +545,16 @@ transformed edge lengths or `maxSplits` to limit work.
 
 ### Groups of swept meshes
 
+Use `world.stepLoadedMeshGroup(dt, maxContactStep, maxSteps)` for two
+to sixteen swept meshes under applied forces and torques. Select scalar
+mesh contact and `bb-contact` first. This advances discrete substeps
+without a free-flight shortcut. It checks surface travel before and
+after impulses and rolls back on budget exhaustion. Grazing collisions
+can still be missed. Sample changing loads at each outer call. On a mesh
+body, `inertiaXY: [xy, xz, yz]` supplies signed off-diagonal entries
+alongside the local `inertia` diagonal at the center of mass. Read the
+original axes with `referenceFrame` after principal-axis conversion.
+
 Use `world.stepMeshGroup(dt, maxContactStep, maxSteps)` or Rust
 `System::step_mesh_group` for two to sixteen bodies subject to the pair
 restrictions below. Among eligible pairs the earliest upper time wins,
@@ -912,7 +922,16 @@ Rust uses `chrono_archive::MathArchive`. Standalone quaternions may have arbitra
 finite components. Frames need unit rotations. Moving frames can preserve raw
 quaternion derivatives or be written with parent-axis angular rates.
 The reader supports version-zero double-precision Chrono JSON records in the
-tested GCC and Clang spelling. Pointer tracking and mixed records remain open.
+tested GCC and Clang spelling.
+
+Use `loadFrameArchive(source, text, ["links", "anchors"])` to read
+multiple named arrays of shared moving frames in Chrono extraction order.
+Each result has a `name` and a `frames` array with nullable entries.
+References point to the same JavaScript object across arrays. Pass the
+array of groups to `writeFrameArchive(source, groups)`. Rust uses
+`chrono_archive::FrameArchive` and zero-based indices into `frames`.
+The writer allocates new Chrono IDs in first-use order. Forward references,
+external IDs and heterogeneous arrays are unsupported.
 
 ### JSON motor archives
 
@@ -1442,12 +1461,30 @@ step requests.
   longitudinal slip. `createM113Track` simulates either the left or right
   full single-pin chain on a fixed chassis without terrain or gravity.
 
+### Sparse solves, vehicle drivers and broadcasts
+
+- `createDirectSolver` accepts `symmetricLower: true` to mirror lower
+  triangle entries. An optional `permutation` gives the new zero-based
+  position of each original variable for both rows and columns.
+  After factorization, `factorInfo()` gives numerical pivot rows,
+  determinant sign and the natural logarithm of its absolute value.
+- `createClosedLoopDriver(source, path, {targetSpeed})` uses a Bezier
+  path and the full chassis reference motion. Call `reset(frame)`,
+  then `advance(frame, time, dt)` for steering, throttle and braking.
+  Save the driver separately when checkpointing the vehicle.
+- `createWheeledReceiver(source, {rank, ranks})` exchanges size-prefixed
+  SynFlatBuffers packets for wheeled state and quit. Call `exchange`
+  with a packet from each rank in rank order. The host supplies transport.
+  A malformed batch leaves the previous remote state intact.
+
 ### Controlled motion and vehicle interfaces
 
 - `addTrackedLinearMotor` follows a commanded speed between two anchors.
   Use a prismatic guide separately. `linearMotorTarget` reports the integrated
-  command, including after restart. The recovery limit bounds this motor’s
-  correction. It does not apply to the other joints.
+  command, including after restart. The motor’s own recovery limit
+  bounds its correction. Use `world.setMaxPenetrationRecoverySpeed(speed)`
+  to opt into the global Euler recovery clamp. Pass `null` to restore
+  the previous per-joint behavior.
 - `convergence()` reports the final accepted Newton trial. Inspect residual
   and weighted update checks independently. An undefined rate is `null`.
 - `world.m113Components({chassis, left, right})` gives world hardpoints,

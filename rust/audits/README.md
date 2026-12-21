@@ -80,12 +80,14 @@ test evidence can still have an implementation.
 | [ChTimestepperHHT.h](ChTimestepperHHT.h.tsv) | 13 | 1 | 1 | 1 |
 | [ChTimestepperImplicit.h](ChTimestepperImplicit.h.tsv) | 81 | 36 | 36 | 36 |
 | [ChProfiler.h](ChProfiler.h.tsv) | 40 | 18 | 18 | 18 |
+| [ChMumpsEngine.h](ChMumpsEngine.h.tsv) | 20 | 12 | 12 | 12 |
+| [ChSolverMumps.h](ChSolverMumps.h.tsv) | 9 | 4 | 4 | 4 |
 | [ChParserMbsYAML.h](ChParserMbsYAML.h.tsv) | 79 | 46 | 46 | 46 |
 | [ChBlender.h](ChBlender.h.tsv) | 50 | 33 | 33 | 33 |
 | [ChSystem.i](ChSystem.i.tsv) | 22 | 16 | 16 | 16 |
 | [FMU_WheeledVehicle.h](FMU_WheeledVehicle.h.tsv) | 14 | 4 | 4 | 4 |
 | [ChSpindle.h](ChSpindle.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 2215 | 513 | 523 | 518 |
+| **All reviewed declarations** | 2244 | 529 | 539 | 534 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

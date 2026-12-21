@@ -11,18 +11,36 @@ thread_local! {
 /// Analyze zero-based row-column writes in their original order.
 #[no_mangle]
 pub extern "C" fn direct_analyze(n: usize, count: usize, limit: usize) -> i32 {
-    if !valid_size(n, count) || !(1..=1_000_000).contains(&limit) {
+    direct_analyze_ordered(n, count, limit, 0)
+}
+
+/// Flag bit 0 selects symmetric lower writes. Bit 1 appends n positions
+/// (original index -> new index) after the coordinate pairs.
+#[no_mangle]
+pub extern "C" fn direct_analyze_ordered(n: usize, count: usize, limit: usize, flags: u32) -> i32 {
+    if !valid_size(n, count) || !(1..=1_000_000).contains(&limit) || flags > 3 {
         return -1;
     }
     let analyze = || {
-        let coords = rhs_input(2 * count)?;
+        let input = rhs_input(2 * count + if flags & 2 != 0 { n } else { 0 })?;
+        let (coords, positions) = input.split_at(2 * count);
         let pattern = coords
             .as_chunks::<2>()
             .0
             .iter()
             .map(|&[r, c]| Ok([index(r, n)?, index(c, n)?]))
             .collect::<Result<Vec<_>, LinearError>>()?;
-        DIRECT.set(Some(DirectSolver::analyze(n, &pattern, limit)?));
+        let order = positions
+            .iter()
+            .map(|&k| index(k, n))
+            .collect::<Result<Vec<_>, _>>()?;
+        DIRECT.set(Some(DirectSolver::analyze_ordered(
+            n,
+            &pattern,
+            limit,
+            flags & 1 != 0,
+            (!order.is_empty()).then_some(order.as_slice()),
+        )?));
         Ok(1)
     };
     analyze().unwrap_or_else(error_code)
@@ -91,4 +109,22 @@ pub extern "C" fn direct_errors(transpose: u32) -> i32 {
             Ok(2)
         })
         .unwrap_or_else(error_code)
+}
+
+/// Return determinant sign, log absolute determinant and original pivot rows.
+#[no_mangle]
+pub extern "C" fn direct_factor_info() -> i32 {
+    DIRECT
+        .with_borrow(|slot| {
+            let solver = slot.as_ref()?;
+            let (sign, log_abs) = solver.signed_log_determinant()?;
+            let rows = solver.pivot_rows()?;
+            DATA.with_borrow_mut(|out| {
+                out.clear();
+                out.extend([f64::from(sign), log_abs]);
+                out.extend(rows.into_iter().map(|i| i as f64));
+                Some(out.len() as i32)
+            })
+        })
+        .unwrap_or(-1)
 }

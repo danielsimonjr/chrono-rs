@@ -777,18 +777,14 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             },
             // Impulses on the higher body ID, ordered by substep then IDs.
             stepMeshGroup(dt, maxContactStep, maxSteps) {
-                const size = meshStepSize(wasm.mesh_group_step, dt, maxContactStep, maxSteps);
-                const data = geometryResult(wasm, size);
-                const count = data[1], start = size - 6 * count;
-                check(start === 2 || start === 22 || start === 35);
-                const first = start === 2 ? null : { bodies: [data[2], data[3]],
-                    ...meshImpactRecord(Array.from(data.subarray(4, start))) };
-                const impulses = Array.from({ length: count }, (_, i) => {
-                    const k = start + 6*i;
-                    return { bodies: [data[k], data[k+1]], time: data[k+2],
-                        impulse: [data[k+3], data[k+4], data[k+5]] };
-                });
-                return { steps: data[0], first, impulses };
+                return advanceMeshGroup(wasm, wasm.mesh_group_step, dt, maxContactStep, maxSteps);
+            },
+            // Hold the applied world loads through all discrete substeps.
+            // Accelerated motion has no uniform-velocity impact prediction.
+            stepLoadedMeshGroup(dt, maxContactStep, maxSteps) {
+                const { steps, impulses } = advanceMeshGroup(wasm, wasm.loaded_mesh_group_step,
+                    dt, maxContactStep, maxSteps);
+                return { steps, impulses };
             },
             checkpoint: () => saveCheckpoint(wasm, 0),
             restore(bytes) {
@@ -892,9 +888,13 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // or the centers of the two hemispheres of a capsule.
         // Explicit principal moments override any shape defaults. Mesh
         // vertices are local to the body and default to unit moments.
+        // For a mesh with inertiaXY = [xy,xz,yz], inertia is the diagonal
+        // in the supplied reference axes. Entries use their actual matrix
+        // signs. state() returns the principal pose, referenceFrame() the mesh.
         // A positive mesh.sweepRadius enables contact with other meshes.
         addBody({ mass = 1, position = [0, 0, 0], fixed = false, radius = 0,
-            box, capsule, cylinder, mesh, inertia } = {}) {
+            box, capsule, cylinder, mesh, inertia, inertiaXY } = {}) {
+            if (inertiaXY !== undefined) check(mesh !== undefined && inertia !== undefined);
             check(Number.isFinite(mass) && Number.isFinite(1 / mass) && Number.isFinite(radius) && typeof fixed === "boolean");
             const p = vector(position);
             const moments = inertia === undefined ? undefined : vector(inertia);
@@ -906,10 +906,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 const { nv, nt, data } = indexedMesh(mesh, 2 ** 16);
                 const { sweepRadius = 0 } = mesh;
                 check(Number.isFinite(sweepRadius) && sweepRadius >= 0);
-                const add = sweepRadius === 0 ? wasm.add_mesh_body : wasm.add_mesh_body_with_sweep;
+                const add = inertiaXY !== undefined ? wasm.add_mesh_body_tensor
+                    : sweepRadius === 0 ? wasm.add_mesh_body : wasm.add_mesh_body_with_sweep;
                 check(typeof add === "function");
                 const args = [mass, ...p, fixed, ...meshMoments, nv, nt];
-                if (sweepRadius > 0) args.push(sweepRadius);
+                if (inertiaXY !== undefined) args.push(sweepRadius, ...vector(inertiaXY));
+                else if (sweepRadius > 0) args.push(sweepRadius);
                 writeVectors(wasm, wasm.mesh_values, ...data);
                 i = add(...args);
             } else if (capsule !== undefined || cylinder !== undefined) {
@@ -1440,6 +1442,16 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         contacts() { return readContacts(wasm.contact_geometry(), 13); },
         // World force and direct rolling/spinning couple on B at the last accepted step.
         contactReports() { return readContacts(wasm.contact_reports(), 19); },
+        // Limit joint and NSC position recovery per row. Null restores
+        // the previous local settings. Prescribed rates remain independent.
+        setMaxPenetrationRecoverySpeed(speed) {
+            check((speed === null || Number.isFinite(speed)) &&
+                wasm.set_max_penetration_recovery_speed(speed !== null, speed ?? 0));
+        },
+        maxPenetrationRecoverySpeed() {
+            const speed = wasm.max_penetration_recovery_speed();
+            return speed < 0 ? null : speed;
+        },
         setNsc(material = {}) {
             if (material === null) {
                 check(wasm.set_nsc(false, 0, 0, 0, 0, 0));
@@ -10023,6 +10035,67 @@ export async function createQuaternionRates(source) {
     };
 }
 
+function frameNames(names) {
+    check(Array.isArray(names) && names.length > 0 && names.length <= 256);
+    for (const name of names) {
+        check(typeof name === "string" && name.length > 0 && name.length <= 1024 &&
+            !/[\0\uD800-\uDFFF]/u.test(name));
+    }
+    check(new Set(names).size === names.length);
+    return names.join("\0");
+}
+
+// Supply roots in Chrono extraction order. Repeated pointers return the
+// same JS object, including references from a different root.
+export async function loadFrameArchive(source, text, names) {
+    check(typeof text === "string" && text.length <= 4 * 1024 * 1024 && !/[\0\uD800-\uDFFF]/u.test(text));
+    const header = frameNames(names);
+    const order = names.slice();
+    const wasm = await geometryInput(source, header + "\0" + text);
+    const data = geometryResult(wasm, wasm.frame_archive_read());
+    let offset = 1;
+    const next = n => Array.from(data.subarray(offset, offset += n));
+    const frames = Array.from({length:data[0]}, () => ({
+        position:next(3), rotation:next(4), velocity:next(3), rotationDt:next(4),
+        acceleration:next(3), rotationDt2:next(4)
+    }));
+    return order.map(name => {
+        const count = data[offset++];
+        return {name, frames:next(count).map(id => id === 0 ? null : frames[id-1])};
+    });
+}
+
+// Assign object IDs by identity. Equal-valued copies stay independent.
+export async function writeFrameArchive(source, groups) {
+    check(Array.isArray(groups) && groups.length <= 256);
+    const header = frameNames(groups.map(group => group?.name));
+    const ids = new Map(), values = [], slots = [];
+    let total = 0;
+    for (const {frames} of groups) {
+        check(Array.isArray(frames));
+        total += frames.length;
+        check(total <= 65536);
+        slots.push(frames.length);
+        for (const item of frames) {
+            if (item === null) {
+                slots.push(0);
+                continue;
+            }
+            if (!ids.has(item)) {
+                const fields = mathFields("movingFrame", item).flat();
+                ids.set(item, ids.size + 1);
+                values.push(fields.length, ...fields);
+            }
+            slots.push(ids.get(item));
+        }
+    }
+    const wasm = await geometryInput(source, header);
+    writeVectors(wasm, wasm.mesh_values, [ids.size], values, slots);
+    const size = wasm.frame_archive_write();
+    check(size > 0);
+    return matrixText(wasm, size);
+}
+
 // Read one named ChVector2d, ChVector3d, ChQuaterniond, ChCoordsys, ChFrame or ChFrameMoving.
 // Moving values preserve both raw quaternion derivatives. Additional
 // parent and local angular rates are derived from them, in rad/s and rad/s².
@@ -10803,13 +10876,24 @@ export async function loadSequenceArchive(source, text) {
 
 // Analyze [row, column] writes once, then refactor with new scalar values
 // in that order. Portable partial-pivot LU, independent of vendor libraries.
-export async function createDirectSolver(source, { size, pattern, maxEntries = 1000000 } = {}) {
+// symmetricLower mirrors off-diagonal lower entries. permutation[i] gives
+// the new position of variable i for both dimensions. All user vectors,
+// pivot rows and null columns are in the original coordinate system.
+export async function createDirectSolver(source, {
+    size, pattern, maxEntries = 1000000, symmetricLower = false, permutation,
+} = {}) {
     check(Number.isInteger(size) && size > 0 && size <= 100000);
     check(Number.isInteger(maxEntries) && maxEntries > 0 && maxEntries <= 1000000);
     check(Array.isArray(pattern) && pattern.length <= 1000000);
     const count = pattern.length;
-    // Snapshot both coordinates before yielding to module compilation.
-    const coordinates = new Uint32Array(2 * count);
+    check(typeof symmetricLower === "boolean");
+    const ordered = permutation !== undefined;
+    // Snapshot writes and order before yielding to module compilation.
+    const coordinates = new Uint32Array(2 * count + (ordered ? size : 0));
+    if (ordered) {
+        check((Array.isArray(permutation) || ArrayBuffer.isView(permutation)) && permutation.length === size);
+        for (let i = 0; i < size; ++i) coordinates[2 * count + i] = index(permutation[i], size);
+    }
     for (let i = 0; i < count; i++) {
         const pair = pattern[i];
         check(pair?.length === 2);
@@ -10819,7 +10903,10 @@ export async function createDirectSolver(source, { size, pattern, maxEntries = 1
     const wasm = await instantiate(source);
     const put = doubleWriter(wasm, coordinates.length);
     for (const value of coordinates) put(value);
-    check(sparseCount(wasm.direct_analyze(size, count, maxEntries)) === 1);
+    const flags = Number(symmetricLower) + 2 * Number(ordered);
+    const status = flags ? wasm.direct_analyze_ordered(size, count, maxEntries, flags)
+        : wasm.direct_analyze(size, count, maxEntries);
+    check(sparseCount(status) === 1);
     function solveMany(vectors, transpose = false) {
         check(typeof transpose === "boolean" && Array.isArray(vectors));
         check(vectors.length >= 1 && vectors.length <= 64 && size * vectors.length <= 2000000);
@@ -10840,6 +10927,11 @@ export async function createDirectSolver(source, { size, pattern, maxEntries = 1
             const result = geometryResult(wasm, sparseCount(wasm.direct_factor(count, pivotTolerance)));
             return { storedEntries: result[0], nullPivots: Array.from(result.subarray(1)) };
         },
+        factorInfo() {
+            const data = geometryResult(wasm, sparseCount(wasm.direct_factor_info()));
+            check(data.length === size + 2);
+            return { determinantSign: data[0], logAbsDeterminant: data[1], pivotRows: Array.from(data.subarray(2)) };
+        },
         solve: (rhs, transpose = false) => solveMany([rhs], transpose)[0],
         solveMany,
         errors(x, rhs, transpose = false) {
@@ -10853,16 +10945,35 @@ export async function createDirectSolver(source, { size, pattern, maxEntries = 1
     };
 }
 
+function synAgent(pair) {
+    check((Array.isArray(pair) || ArrayBuffer.isView(pair)) && pair.length === 2);
+    const ids = Array.from(pair);
+    check(ids.every(i => Number.isInteger(i) && i >= 0 && i <= 0x7fffffff));
+    return ids;
+}
+
+function synFrame(data, i, motion) {
+    const pose = { position: data.slice(i, i + 3), orientation: data.slice(i + 3, i + 7) };
+    if (!motion) return pose;
+    return {
+        ...pose, velocity: data.slice(i + 7, i + 10), rotationDt: data.slice(i + 10, i + 14),
+        acceleration: data.slice(i + 14, i + 17), rotationDt2: data.slice(i + 17, i + 21),
+        angularVelocity: data.slice(i + 21, i + 24), angularAcceleration: data.slice(i + 24, i + 27),
+    };
+}
+
+function synWriteFrames(data, state) {
+    for (const f of [state.chassis, ...state.wheels]) {
+        check(f?.orientation?.length === 4 && Array.from(f.orientation).every(Number.isFinite));
+        data.push(...vector(f.position), ...Array.from(f.orientation), ...vector(f.velocity),
+            ...vector(f.angularVelocity), ...vector(f.acceleration), ...vector(f.angularAcceleration));
+    }
+}
+
 // One in-process SynChrono-style channel per remote vehicle. Input frames
 // match system.movingFrame(). The receiver holds snapshots between heartbeats.
 export async function createWheeledChannel(source, { key, wheelCount, heartbeat = .01 }) {
-    function agent(pair) {
-        check((Array.isArray(pair) || ArrayBuffer.isView(pair)) && pair.length === 2);
-        const ids = Array.from(pair);
-        check(ids.every(i => Number.isInteger(i) && i >= 0 && i <= 0x7fffffff));
-        return ids;
-    }
-    const owner = agent(key);
+    const owner = synAgent(key);
     check(Number.isInteger(wheelCount) && wheelCount >= 1 && wheelCount <= 256 && Number.isFinite(heartbeat));
     const wasm = await instantiate(source);
     check(wasm.syn_wheeled_init?.(...owner, wheelCount, heartbeat));
@@ -10870,29 +10981,16 @@ export async function createWheeledChannel(source, { key, wheelCount, heartbeat 
     function read(size, motion) {
         if (size === 0) return null;
         const data = Array.from(geometryResult(wasm, size));
-        const frame = index => {
-            const i = motion ? 1 + index * 27 : index * 7;
-            const pose = { position: data.slice(i, i + 3), orientation: data.slice(i + 3, i + 7) };
-            if (!motion) return pose;
-            return {
-                ...pose, velocity: data.slice(i + 7, i + 10), rotationDt: data.slice(i + 10, i + 14),
-                acceleration: data.slice(i + 14, i + 17), rotationDt2: data.slice(i + 17, i + 21),
-                angularVelocity: data.slice(i + 21, i + 24), angularAcceleration: data.slice(i + 24, i + 27),
-            };
-        };
+        const frame = index => synFrame(data, motion ? 1 + index * 27 : index * 7, motion);
         const poses = { chassis: frame(0), wheels: Array.from({ length: wheelCount }, (_, i) => frame(i + 1)) };
         return motion ? { source: owner.slice(), time: data[0], ...poses } : poses;
     }
     return {
         synchronize(state) {
-            const ids = agent(state?.source);
+            const ids = synAgent(state?.source);
             check(Number.isFinite(state.time) && Array.isArray(state.wheels) && state.wheels.length === wheelCount);
             const data = [];
-            for (const f of [state.chassis, ...state.wheels]) {
-                check(f?.orientation?.length === 4 && Array.from(f.orientation).every(Number.isFinite));
-                data.push(...vector(f.position), ...Array.from(f.orientation), ...vector(f.velocity),
-                    ...vector(f.angularVelocity), ...vector(f.acceleration), ...vector(f.angularAcceleration));
-            }
+            synWriteFrames(data, state);
             writeVectors(wasm, wasm.mesh_values, data);
             const status = wasm.syn_wheeled_update(...ids, state.time);
             check(status >= 0);
@@ -10909,6 +11007,84 @@ export async function createWheeledChannel(source, { key, wheelCount, heartbeat 
         },
         disconnect: () => wasm.syn_wheeled_disconnect(),
         reset: () => wasm.syn_wheeled_reset(),
+    };
+}
+
+// Size-prefixed SynFlatBuffers state and quit broadcasts. Each exchange
+// takes a complete packet list in rank order, including the local packet.
+export async function createWheeledReceiver(source, { rank, ranks } = {}) {
+    check(Number.isInteger(ranks) && ranks >= 1 && ranks <= 256);
+    check(Number.isInteger(rank) && rank >= 0 && rank < ranks);
+    const wasm = await instantiate(source);
+    check(wasm.syn_receiver_init(rank, ranks));
+
+    function unpack(data, at) {
+        const [node, agent, time, count] = data.slice(at, at + 4);
+        if (node === -1) return { quit: true };
+        const chassis = synFrame(data, at + 4, true);
+        const wheels = Array.from({ length: count }, (_, i) => synFrame(data, at + 4 + 27 * (i + 1), true));
+        return { source: [node, agent], time, chassis, wheels };
+    }
+
+    function receive(packets, exchange) {
+        check(Array.isArray(packets) && packets.length === (exchange ? ranks : 1));
+        let bytes = 0;
+        for (const p of packets) {
+            check(p instanceof Uint8Array && p.length >= 8 && p.length <= 2 * 1024 * 1024);
+            check(new DataView(p.buffer, p.byteOffset, 4).getUint32(0, true) === p.length - 4);
+            bytes += p.length;
+        }
+        check(bytes <= 16 * 1024 * 1024);
+        let offset = wasm.input_buffer(bytes) >>> 0;
+        check(offset !== 0);
+        for (const p of packets) {
+            new Uint8Array(wasm.memory.buffer, offset, p.length).set(p);
+            offset += p.length;
+        }
+        const data = Array.from(geometryResult(wasm, wasm.syn_receive(exchange)));
+        const result = [];
+        let at = 1;
+        for (let i = 0; i < data[0]; ++i) {
+            const state = unpack(data, at);
+            result.push(state);
+            at += 4 + (state.quit ? 0 : 27 * (1 + state.wheels.length));
+        }
+        return result;
+    }
+
+    return {
+        encode(messages) {
+            check(Array.isArray(messages) && messages.length <= 512);
+            let frames = 0;
+            const data = [];
+            for (const state of messages) {
+                if (state?.quit === true) {
+                    check(Object.keys(state).length === 1);
+                    data.push(-1, -1, 0, 0);
+                    continue;
+                }
+                check(state?.quit === undefined && Number.isFinite(state?.time) &&
+                    Array.isArray(state.wheels) && state.wheels.length >= 1 && state.wheels.length <= 256);
+                frames += 1 + state.wheels.length;
+                check(frames <= 4096);
+                data.push(...synAgent(state.source), state.time, state.wheels.length);
+                synWriteFrames(data, state);
+            }
+            writeVectors(wasm, wasm.mesh_values, data);
+            const count = wasm.syn_encode();
+            check(count > 0);
+            return new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, count).slice();
+        },
+        decode: packet => receive([packet], false),
+        exchange: packets => receive(packets, true),
+        latest(key) {
+            const count = wasm.syn_replica(...synAgent(key));
+            if (!count) return null;
+            return unpack(Array.from(geometryResult(wasm, count)), 0);
+        },
+        connected: () => Boolean(wasm.syn_receiver_control(0)),
+        disconnect() { check(wasm.syn_receiver_control(1)); },
+        reset() { check(wasm.syn_receiver_control(2)); },
     };
 }
 
@@ -11927,6 +12103,22 @@ export async function rotatingTriangleSweep(source, first, second, travel, spin,
     return { lower, upper };
 }
 
+function advanceMeshGroup(wasm, advance, dt, maxContactStep, maxSteps) {
+    check(typeof advance === "function");
+    const size = meshStepSize(advance, dt, maxContactStep, maxSteps);
+    const data = geometryResult(wasm, size);
+    const count = data[1], start = size - 6 * count;
+    check(start === 2 || start === 22 || start === 35);
+    const first = start === 2 ? null : { bodies: [data[2], data[3]],
+        ...meshImpactRecord(Array.from(data.subarray(4, start))) };
+    const impulses = Array.from({ length: count }, (_, i) => {
+        const k = start + 6*i;
+        return { bodies: [data[k], data[k+1]], time: data[k+2],
+            impulse: [data[k+3], data[k+4], data[k+5]] };
+    });
+    return { steps: data[0], first, impulses };
+}
+
 function meshStepSize(advance, dt, maxContactStep, maxSteps) {
     check(Number.isFinite(dt) && Number.isFinite(maxContactStep)
         && Number.isInteger(maxSteps) && maxSteps >= 1 && maxSteps <= 4096);
@@ -12835,5 +13027,48 @@ export async function createRosVehicle(source, {
             return { inputs: {steering, throttle, brake}, driverTicks, scanTicks, published: !!published };
         },
         shutdown() { wasm.ros_vehicle_shutdown(); },
+    };
+}
+
+// Chrono full-frame path driver. Use world.referenceFrame(chassis.body)
+// before each mechanical step. Hold and ramp follow absolute simulation time.
+export async function createClosedLoopDriver(source, path, options = {}) {
+    check(options && typeof options === "object" && !Array.isArray(options) &&
+        Object.keys(options).every(k => ["closed", "rear", "lookahead", "steeringGains",
+            "speedGains", "targetSpeed", "hold", "ramp"].includes(k)));
+    const { closed = false, rear = false, lookahead = 5, targetSpeed,
+        steeringGains = [0.5, 0, 0], speedGains = [0.4, 0, 0], hold = 0, ramp = 0 } = options;
+    check(typeof closed === "boolean" && typeof rear === "boolean");
+    check([lookahead, targetSpeed, hold, ramp].every(Number.isFinite));
+    const wasm = await geometryInput(source, path);
+    check(wasm.path_steering_init(closed, rear, lookahead, ...vector(steeringGains)));
+    check(wasm.closed_loop_init(targetSpeed, ...vector(speedGains), hold, ramp));
+    function referencePose(frame) {
+        check(frame && typeof frame === "object" && !("rotation" in frame && "orientation" in frame));
+        const q = vehicleRotation(frame.orientation ?? frame.rotation);
+        check(Math.abs(Math.hypot(...q) - 1) <= 1e-9);
+        return [...vector(frame.position), ...q];
+    }
+    return {
+        setTargetSpeed(speed) {
+            check(Number.isFinite(speed) && wasm.closed_loop_target(speed));
+        },
+        reset(frame) {
+            writeVectors(wasm, wasm.mesh_values, referencePose(frame));
+            check(wasm.closed_loop_reset());
+        },
+        advance(frame, time, dt) {
+            check(Number.isFinite(time) && Number.isFinite(dt));
+            writeVectors(wasm, wasm.mesh_values, referencePose(frame), vector(frame.velocity));
+            const n = wasm.closed_loop_advance(time, dt);
+            check(n === 4 || n === 13);
+            const d = Array.from(geometryResult(wasm, n));
+            return {
+                inputs: {steering: d[0], throttle: d[1], brake: d[2]}, forwardSpeed: d[3],
+                tracking: n === 4 ? null : {
+                    sentinel: d.slice(4, 7), target: d.slice(7, 10), error: d[10], raw: d[11], steering: d[12],
+                },
+            };
+        },
     };
 }

@@ -444,6 +444,7 @@ impl Drive {
         previous: &[Body],
         previous_force: f64,
         dt: f64,
+        global_limit: Option<f64>,
         constraints: &mut Vec<Constraint>,
     ) -> Result<(), ()> {
         let (first, second) = frames(self.a, self.b, previous).ok_or(())?;
@@ -462,7 +463,8 @@ impl Drive {
             // Use the incoming target in C(q); the current prescribed rate
             // enters separately through the time derivative of C.
             let error = (b - a).dot(n) - target;
-            let speed = self.speed - (error / dt).clamp(-recovery_speed, recovery_speed);
+            let limit = global_limit.unwrap_or(recovery_speed);
+            let speed = self.speed - (error / dt).clamp(-limit, limit);
             if !error.is_finite() || !speed.is_finite() || !(target + self.speed * dt).is_finite() {
                 return Err(());
             }
@@ -476,6 +478,7 @@ impl Drive {
             if !speed.is_finite() {
                 return Err(());
             }
+            let speed = global_limit.map_or(speed, |limit| speed.clamp(-limit, limit));
             match self.kind {
                 Kind::Steering {
                     speed_limit: Some(limit),

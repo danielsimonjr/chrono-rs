@@ -257,6 +257,8 @@ for (const path of [
     "src/chrono_postprocess/ChBlender.h",
     "src/chrono/utils/ChProfiler.h",
     "src/chrono_swig/interface/core/ChSystem.i",
+    "src/chrono_mumps/ChMumpsEngine.h",
+    "src/chrono_mumps/ChSolverMumps.h",
     "src/chrono_vehicle/wheeled_vehicle/ChSpindle.h",
     "src/chrono_vehicle/fmi/cosim/fmu2_wheeled_vehicle/FMU_WheeledVehicle.h",
 ]) {

@@ -67,6 +67,7 @@ const MESH_BINDING_TAG: [u8; 4] = *b"MB01";
 const DIRECT_PAIR_TAG: [u8; 4] = *b"PD01";
 const APGD_TAG: [u8; 4] = *b"AP01";
 const PJACOBI_TAG: [u8; 4] = *b"PJ01";
+const RECOVERY_TAG: [u8; 4] = *b"RC01";
 const CHRONO_PSOR_TAG: [u8; 4] = *b"PS01";
 
 fn write_sweep<const SEQUENTIAL: bool>(
@@ -1882,6 +1883,12 @@ impl System {
             w.f64(apgd.tolerance)?;
         }
         write_sweep(&mut w, CHRONO_PSOR_TAG, self.chrono_psor_settings())?;
+        if let Some(speed) = self.max_penetration_recovery_speed() {
+            for byte in RECOVERY_TAG {
+                w.u8(byte)?;
+            }
+            w.f64(speed)?;
+        }
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -1991,6 +1998,7 @@ impl System {
             PJACOBI_TAG,
             APGD_TAG,
             CHRONO_PSOR_TAG,
+            RECOVERY_TAG,
         ]
         .into_iter();
         let mut pending_fixed = std::collections::BTreeSet::new();
@@ -2290,6 +2298,11 @@ impl System {
                 }
                 PJACOBI_TAG => {
                     if !system.set_jacobi_settings(read_sweep(&mut r)?) {
+                        return None;
+                    }
+                }
+                RECOVERY_TAG => {
+                    if !system.set_max_penetration_recovery_speed(Some(r.f64()?)) {
                         return None;
                     }
                 }
@@ -2612,6 +2625,25 @@ mod tests {
             }
             System::from_checkpoint(&w.finish())
         };
+        let recovery = |speed: f64| {
+            let mut bytes = RECOVERY_TAG.to_vec();
+            bytes.extend(speed.to_le_bytes());
+            bytes
+        };
+        let zero = recovery(0.);
+        assert_eq!(
+            read(&zero).unwrap().max_penetration_recovery_speed(),
+            Some(0.)
+        );
+        for invalid in [
+            recovery(-1.),
+            recovery(f64::INFINITY),
+            recovery(f64::NAN),
+            zero.repeat(2),
+            zero[..11].to_vec(),
+        ] {
+            assert!(read(&invalid).is_none());
+        }
         let apgd = |iterations: u32, tolerance: f64| {
             let mut bytes = APGD_TAG.to_vec();
             bytes.extend(iterations.to_le_bytes());

@@ -1,9 +1,14 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
-//! Chrono vehicle inputs and planar path following, ported from
+//! Chrono vehicle inputs and path following, ported from
 //! `src/chrono_vehicle/driver/{ChDataDriver,ChPathFollowerDriver}.cpp` and
 //! `src/chrono_vehicle/utils/{ChSpeedController,ChSteeringController}.cpp`.
 
-use crate::{curve::BezierCurve, math::Vec3};
+use crate::{
+    controller::{PathSteering, SteeringSample},
+    curve::BezierCurve,
+    kinematics::MovingFrame,
+    math::{Frame, Vec3},
+};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -245,27 +250,173 @@ impl PathFollower {
             .speed
             .advance(self.target_speed - forward_speed, dt, self.speed_gains)?;
 
-        // ChClosedLoopDriver first reduces throttle when the previous command
-        // exceeded 0.2. Only the next low-throttle step can engage the brakes.
-        let (throttle, brake) = if self.target_speed * speed > 0. {
-            (speed.abs(), 0.)
-        } else if next.throttle > 0.2 {
-            (1.0 - speed.abs(), 0.)
-        } else {
-            (0., speed.abs())
-        };
-        let alpha = if self.ramp > 0. {
-            ((time - self.hold) / self.ramp).min(1.)
-        } else {
-            1.
-        };
-        next.throttle = throttle * alpha;
+        let inputs = pedals(
+            self.target_speed,
+            next.throttle,
+            speed,
+            steering,
+            startup(time, self.hold, self.ramp),
+        );
+        next.throttle = inputs.throttle;
         self.state = next;
-        Some(DriverInputs {
-            steering: steering * alpha,
-            throttle: next.throttle,
-            brake,
-            clutch: 0.,
+        Some(inputs)
+    }
+}
+
+fn startup(time: f64, hold: f64, ramp: f64) -> f64 {
+    if ramp > 0. {
+        ((time - hold) / ramp).min(1.)
+    } else {
+        1.
+    }
+}
+
+fn pedals(
+    target_speed: f64,
+    previous_throttle: f64,
+    speed: f64,
+    steering: f64,
+    alpha: f64,
+) -> DriverInputs {
+    // ChClosedLoopDriver first reduces throttle when the previous command
+    // exceeded 0.2. Only the next low-throttle step can engage the brakes.
+    let (throttle, brake) = if target_speed * speed > 0. {
+        (speed.abs(), 0.)
+    } else if previous_throttle > 0.2 {
+        (1.0 - speed.abs(), 0.)
+    } else {
+        (0., speed.abs())
+    };
+    DriverInputs {
+        steering: steering * alpha,
+        throttle: throttle * alpha,
+        brake,
+        clutch: 0.,
+    }
+}
+
+/// Feedback computed from the incoming chassis reference frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DriverFeedback {
+    pub inputs: DriverInputs,
+    /// Velocity of the reference point along the vehicle's local +X (m/s).
+    pub forward_speed: f64,
+    /// Pre-ramp steering diagnostics, absent during the initial brake hold.
+    pub tracking: Option<SteeringSample>,
+}
+
+/// Full-frame ChClosedLoopDriver with ChSpeedControllerPID and
+/// ChPathSteeringControllerPID. The caller supplies absolute simulation
+/// time and a moving chassis reference frame, e.g. via
+/// [crate::chassis::Chassis::reference_moving_frame]. Keep the controller
+/// alongside the simulation when restoring a vehicle checkpoint.
+#[derive(Clone, Debug)]
+pub struct ClosedLoopDriver {
+    steering: PathSteering,
+    speed: Pid,
+    speed_gains: [f64; 3],
+    target_speed: f64,
+    throttle: f64,
+    hold: f64,
+    ramp: f64,
+}
+
+impl ClosedLoopDriver {
+    /// Specify target speed in m/s, P/I/D gains and hold/ramp times in seconds.
+    pub fn new(
+        steering: PathSteering,
+        target_speed: f64,
+        speed_gains: [f64; 3],
+        hold: f64,
+        ramp: f64,
+    ) -> Option<Self> {
+        if !target_speed.is_finite()
+            || !speed_gains.into_iter().all(f64::is_finite)
+            || hold < 0.
+            || ramp < 0.
+            || !(hold + ramp).is_finite()
+        {
+            return None;
+        }
+        Some(Self {
+            steering,
+            speed: Pid::default(),
+            speed_gains,
+            target_speed,
+            throttle: 0.,
+            hold,
+            ramp,
+        })
+    }
+
+    pub fn set_target_speed(&mut self, target_speed: f64) -> bool {
+        if !target_speed.is_finite() {
+            return false;
+        }
+        self.target_speed = target_speed;
+        true
+    }
+
+    /// Reseed the path tracker and both PID histories. Chrono retains the
+    /// previous pedal command and uses the vehicle clock for startup timing.
+    pub fn reset(&mut self, reference: Frame) -> Option<()> {
+        if (reference.rotation.norm() - 1.).abs() > 1e-9 {
+            return None;
+        }
+        self.steering.reset(reference)?;
+        self.speed = Pid::default();
+        Some(())
+    }
+
+    /// Evaluate one control step. Use the reference-origin velocity in world
+    /// axes, including rotation about the center of mass. Rejected samples
+    /// leave both control loops unchanged.
+    pub fn advance(
+        &mut self,
+        reference: MovingFrame,
+        time: f64,
+        dt: f64,
+    ) -> Option<DriverFeedback> {
+        let q = reference.frame.rotation;
+        if !reference.is_finite()
+            || (q.norm() - 1.).abs() > 1e-9
+            || time < 0.
+            || dt <= 0.
+            || !(time + dt).is_finite()
+        {
+            return None;
+        }
+        let forward_speed = reference.velocity.dot(q.normalized().rotate(Vec3::X));
+        if !forward_speed.is_finite() {
+            return None;
+        }
+        if time < self.hold {
+            self.throttle = 0.;
+            return Some(DriverFeedback {
+                forward_speed,
+                inputs: DriverInputs {
+                    brake: 1.,
+                    ..DriverInputs::default()
+                },
+                tracking: None,
+            });
+        }
+        let mut speed = self.speed;
+        let command = speed.advance(self.target_speed - forward_speed, dt, self.speed_gains)?;
+        let tracking = self.steering.advance(reference.frame, dt)?;
+        let inputs = pedals(
+            self.target_speed,
+            self.throttle,
+            command,
+            tracking.steering,
+            startup(time, self.hold, self.ramp),
+        );
+        self.speed = speed;
+        self.throttle = inputs.throttle;
+        Some(DriverFeedback {
+            inputs,
+            forward_speed,
+            tracking: Some(tracking),
         })
     }
 }

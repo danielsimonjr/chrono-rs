@@ -1,8 +1,11 @@
 //! A free HMMWV chassis carries both reduced wishbones with bare rims or HMMWV Fiala tires.
 //! Compare pre-step tire loads and post-step motion on a split-friction road.
 use chrono_rs::{
+    controller::PathSteering,
     coupled::Couplings,
+    curve::BezierCurve,
     driveline::{differential_power, ShaftSpec},
+    driver::ClosedLoopDriver,
     math::{Frame, Quat, Vec3},
     physics::System,
     steering::{set_rack_speed_limit, set_steering, steering_state},
@@ -57,11 +60,55 @@ fn locking_differential_captures_and_releases_under_load() {
     );
 }
 
+const PATH: &str = "3 9
+0 0.6 0 0 0.6 0 1 0.6 0
+5.125 0.025 0 4.125 0.525 0 6.125 -0.475 0
+10 -0.7 0 9 -0.7 0 10 -0.7 0";
+
+fn controller() -> ClosedLoopDriver {
+    let path = BezierCurve::parse(PATH, false).unwrap();
+    let steering = PathSteering::new(path, 5., [0.5, 0.025, 0.001], false).unwrap();
+    ClosedLoopDriver::new(steering, 4.5, [0.4, 0.125, 0.00005], 0.002, 0.03).unwrap()
+}
+
+#[test]
+fn closed_loop_reference_feedback_on_split_friction() {
+    sweep(0., None, Drive::Driver, include_str!("vehicle-driver.csv"));
+}
+
+#[test]
+fn failed_feedback_preserves_pedals_tracker_and_pid_history() {
+    let mut driver = controller();
+    let mut frame = chrono_rs::kinematics::MovingFrame {
+        velocity: Vec3::X * 3.,
+        ..Default::default()
+    };
+    driver.reset(frame.frame).unwrap();
+    driver.advance(frame, 1., DT).unwrap();
+    let mut copy = driver.clone();
+    assert!(!driver.set_target_speed(f64::NAN));
+    assert!(driver.advance(frame, f64::INFINITY, DT).is_none());
+    assert!(driver.advance(frame, 1., 0.).is_none());
+    let mut bad = frame;
+    bad.frame.rotation = Quat::new(2., 0., 0., 0.);
+    assert!(driver.reset(bad.frame).is_none());
+    assert!(driver.advance(bad, 1., DT).is_none());
+    bad = frame;
+    bad.frame.position.x = f64::MAX;
+    assert!(driver.advance(bad, 1., DT).is_none());
+    frame.velocity = Vec3::X * 4.;
+    assert_eq!(
+        driver.advance(frame, 1. + DT, DT).unwrap(),
+        copy.advance(frame, 1. + DT, DT).unwrap()
+    );
+}
+
 enum Drive {
     Bare,
     Tires,
     Rear,
     Locking,
+    Driver,
 }
 
 fn sweep(amplitude: f64, limit: Option<f64>, drive: Drive, csv: &str) {
@@ -75,7 +122,12 @@ fn sweep(amplitude: f64, limit: Option<f64>, drive: Drive, csv: &str) {
         corners,
     } = vehicle_bench(road);
     let locking = matches!(drive, Drive::Locking);
-    let line = matches!(drive, Drive::Rear | Drive::Locking).then(|| {
+    let mut driver = matches!(drive, Drive::Driver).then(controller);
+    if let Some(d) = &mut driver {
+        d.reset(world.body(base).unwrap().reference_moving_frame().frame)
+            .unwrap();
+    }
+    let line = matches!(drive, Drive::Rear | Drive::Locking | Drive::Driver).then(|| {
         ShaftSpec::from_json(DRIVE)
             .unwrap()
             .install(
@@ -112,7 +164,31 @@ fn sweep(amplitude: f64, limit: Option<f64>, drive: Drive, csv: &str) {
     let mut rows = csv.lines();
     for step in 1..=160 {
         let u = (std::f64::consts::TAU * f64::from(step) / 160.).sin();
-        let input = amplitude * u * u * u;
+        let desired = match step {
+            1..=80 => 4.5,
+            81..=120 => 0.5,
+            _ => 3.75,
+        };
+        let feedback = driver.as_mut().map(|d| {
+            assert!(d.set_target_speed(desired));
+            let s = d
+                .advance(
+                    world.body(base).unwrap().reference_moving_frame(),
+                    world.time(),
+                    DT,
+                )
+                .unwrap();
+            match step {
+                1..=4 => assert!(s.tracking.is_none() && s.inputs.brake == 1.),
+                80 => assert!(s.inputs.throttle > 0.6 && s.inputs.steering > 0.),
+                81 => assert!(s.inputs.throttle == 0. && s.inputs.brake == 0.),
+                82 => assert!(s.inputs.brake > 0.99),
+                121 => assert!(s.inputs.throttle > 0.6 && s.inputs.steering < 0.),
+                _ => {}
+            }
+            s
+        });
+        let input = feedback.map_or(amplitude * u * u * u, |s| s.inputs.steering);
         assert!(set_steering(&mut world, rack.actuator, input));
         let torques = if step <= 80 {
             [-30., -50., -40., -45.]
@@ -149,12 +225,19 @@ fn sweep(amplitude: f64, limit: Option<f64>, drive: Drive, csv: &str) {
             if locking {
                 assert!(train.set_modulation(line.locks[0], modulation));
             }
-            train.shafts[line.drive].torque = if step <= 80 { 350. } else { -250. };
+            train.shafts[line.drive].torque = feedback
+                .map_or(if step <= 80 { 350. } else { -250. }, |s| {
+                    500. * s.inputs.throttle - 250. * s.inputs.brake
+                });
         }
         let old = momentum(&world);
         couplings.step(&mut world, &mut train, DT).unwrap();
         assert!((momentum(&world) - old - applied * DT).norm() < 1e-8);
-        if !locking && step != 1 && step % 8 != 0 {
+        if !locking
+            && step != 1
+            && step % 8 != 0
+            && !(feedback.is_some() && matches!(step, 2..=6 | 81 | 82 | 121))
+        {
             continue;
         }
         let motion = steering_state(&world, rack.actuator).unwrap();
@@ -211,7 +294,12 @@ fn sweep(amplitude: f64, limit: Option<f64>, drive: Drive, csv: &str) {
                     assert!((power.outputs[0] - power.outputs[1]).abs() > 20.);
                 }
             }
-            assert_eq!(power.input.signum(), shaft.torque.signum());
+            if feedback.is_some() && step == 6 {
+                // The coasting differential still returns power at throttle pickup.
+                assert!(power.input < 0. && shaft.torque > 0.);
+            } else if shaft.torque != 0. {
+                assert_eq!(power.input.signum(), shaft.torque.signum());
+            }
             assert!(
                 (power.input - power.outputs.iter().sum::<f64>() - power.lock_loss).abs() < 1e-7
             );
@@ -242,6 +330,11 @@ fn sweep(amplitude: f64, limit: Option<f64>, drive: Drive, csv: &str) {
                 ]);
             }
         }
+        if let Some(s) = feedback {
+            values.extend([desired, s.forward_speed, s.inputs.throttle, s.inputs.brake]);
+            values.extend(xyz(s.tracking.map_or(Vec3::ZERO, |x| x.sentinel)));
+            values.extend(xyz(s.tracking.map_or(Vec3::ZERO, |x| x.target)));
+        }
         let expected: Vec<f64> = rows
             .next()
             .unwrap()
@@ -251,11 +344,11 @@ fn sweep(amplitude: f64, limit: Option<f64>, drive: Drive, csv: &str) {
         assert_eq!(values.len(), expected.len());
         for (i, (x, y)) in values.into_iter().zip(expected).enumerate() {
             let tolerance = match i.checked_sub(17).map(|k| k % if road { 25 } else { 13 }) {
-                _ if i >= 131 && i != 135 => 1e-9, // locking state except torque
-                _ if i >= 117 => 1e-6,             // powered driveline
-                Some(9) => 1e-4,                   // shock force
-                Some(10) => 1e-3,                  // tie force
-                Some(12) => 1e-7,                  // shaft torque
+                _ if i >= 131 && (!locking || i != 135) => 1e-9, // locking state except torque
+                _ if i >= 117 => 1e-6,                           // powered driveline
+                Some(9) => 1e-4,                                 // shock force
+                Some(10) => 1e-3,                                // tie force
+                Some(12) => 1e-7,                                // shaft torque
                 Some(19..=24) => 1e-4,
                 _ => 1e-9,
             };

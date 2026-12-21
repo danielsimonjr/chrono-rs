@@ -1,0 +1,190 @@
+{
+	"links"	:
+	[
+		{
+			"_reference_ID"	: 0
+		},
+		{
+			"_object_ID"	: 1000000001,
+			"_version_N6chrono13ChFrameMovingIdEE"	: 0,
+			"_version_N6chrono7ChFrameIdEE"	: 0,
+			"m_csys"	:
+			{
+				"_version_N6chrono10ChCoordsysIdEE"	: 0,
+				"pos"	:
+				{
+					"_version_N6chrono9ChVector3IdEE"	: 0,
+					"x"	: 1,
+					"y"	: 2,
+					"z"	: 3
+				},
+				"rot"	:
+				{
+					"_version_N6chrono12ChQuaternionIdEE"	: 0,
+					"e0"	: -0.5,
+					"e1"	: 0.5,
+					"e2"	: 0.5,
+					"e3"	: 0.5
+				}
+			},
+			"m_csys_dt"	:
+			{
+				"pos"	:
+				{
+					"x"	: -1,
+					"y"	: 0.5,
+					"z"	: 0.25
+				},
+				"rot"	:
+				{
+					"e0"	: -0.5,
+					"e1"	: -1.5,
+					"e2"	: 1,
+					"e3"	: 0
+				}
+			},
+			"m_csys_dtdt"	:
+			{
+				"pos"	:
+				{
+					"x"	: 4,
+					"y"	: 5,
+					"z"	: -2
+				},
+				"rot"	:
+				{
+					"e0"	: 1.375,
+					"e1"	: -1.125,
+					"e2"	: -1.875,
+					"e3"	: -2.625
+				}
+			}
+		},
+		{
+			"_object_ID"	: 1000000002,
+			"m_csys"	:
+			{
+				"pos"	:
+				{
+					"x"	: -4,
+					"y"	: 2,
+					"z"	: 3
+				},
+				"rot"	:
+				{
+					"e0"	: 1,
+					"e1"	: 0,
+					"e2"	: 0,
+					"e3"	: 0
+				}
+			},
+			"m_csys_dt"	:
+			{
+				"pos"	:
+				{
+					"x"	: 0,
+					"y"	: 0,
+					"z"	: 0
+				},
+				"rot"	:
+				{
+					"e0"	: 0,
+					"e1"	: 0,
+					"e2"	: 0,
+					"e3"	: 0
+				}
+			},
+			"m_csys_dtdt"	:
+			{
+				"pos"	:
+				{
+					"x"	: 0,
+					"y"	: 0,
+					"z"	: 0
+				},
+				"rot"	:
+				{
+					"e0"	: 0,
+					"e1"	: 0,
+					"e2"	: 0,
+					"e3"	: 0
+				}
+			}
+		},
+		{
+			"_reference_ID"	: 1000000001
+		},
+		{
+			"_reference_ID"	: 0
+		},
+		{
+			"_object_ID"	: 1000000003,
+			"m_csys"	:
+			{
+				"pos"	:
+				{
+					"x"	: 1,
+					"y"	: 2,
+					"z"	: 3
+				},
+				"rot"	:
+				{
+					"e0"	: -0.5,
+					"e1"	: 0.5,
+					"e2"	: 0.5,
+					"e3"	: 0.5
+				}
+			},
+			"m_csys_dt"	:
+			{
+				"pos"	:
+				{
+					"x"	: -1,
+					"y"	: 0.5,
+					"z"	: 0.25
+				},
+				"rot"	:
+				{
+					"e0"	: -0.5,
+					"e1"	: -1.5,
+					"e2"	: 1,
+					"e3"	: 0
+				}
+			},
+			"m_csys_dtdt"	:
+			{
+				"pos"	:
+				{
+					"x"	: 4,
+					"y"	: 5,
+					"z"	: -2
+				},
+				"rot"	:
+				{
+					"e0"	: 1.375,
+					"e1"	: -1.125,
+					"e2"	: -1.875,
+					"e3"	: -2.625
+				}
+			}
+		}
+	],
+	"anchors"	:
+	[
+		{
+			"_reference_ID"	: 1000000003
+		},
+		{
+			"_reference_ID"	: 1000000002
+		},
+		{
+			"_reference_ID"	: 1000000002
+		},
+		{
+			"_reference_ID"	: 0
+		},
+		{
+			"_reference_ID"	: 1000000001
+		}
+	]
+}

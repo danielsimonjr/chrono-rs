@@ -706,6 +706,15 @@ fn step_error(error: crate::physics::MeshStepError) -> i32 {
 
 #[no_mangle]
 pub extern "C" fn mesh_group_step(dt: f64, cap: f64, budget: usize) -> i32 {
+    group_step(dt, cap, budget, false)
+}
+
+#[no_mangle]
+pub extern "C" fn loaded_mesh_group_step(dt: f64, cap: f64, budget: usize) -> i32 {
+    group_step(dt, cap, budget, true)
+}
+
+fn group_step(dt: f64, cap: f64, budget: usize, loaded: bool) -> i32 {
     DATA.with_borrow_mut(|out| {
         super::WORLD.with_borrow_mut(|world| {
             use crate::physics::MeshGroupStep;
@@ -723,7 +732,18 @@ pub extern "C" fn mesh_group_step(dt: f64, cap: f64, budget: usize) -> i32 {
             if out.try_reserve(35 + 6 * slots).is_err() {
                 return -3;
             }
-            let report = match world.step_mesh_group(dt, cap, budget) {
+            let result = if loaded {
+                world
+                    .step_loaded_mesh_group(dt, cap, budget)
+                    .map(|s| MeshGroupStep {
+                        first: None,
+                        steps: s.steps,
+                        impulses: s.impulses,
+                    })
+            } else {
+                world.step_mesh_group(dt, cap, budget)
+            };
+            let report = match result {
                 Ok(report) => report,
                 Err(error) => return step_error(error),
             };

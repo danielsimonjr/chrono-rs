@@ -1,12 +1,15 @@
-use super::geometry::DATA;
+use super::geometry::{DATA, INPUT};
 use crate::{
     kinematics::MovingFrame,
     math::{Frame, Quat, Vec3},
-    synchrono::{VehicleState, WheeledChannel},
+    synchrono::{
+        decode_messages, encode_messages, Message, VehicleState, WheeledChannel, WheeledReceiver,
+    },
 };
 use std::cell::RefCell;
 
 thread_local! {
+    static RECEIVER: RefCell<Option<WheeledReceiver>> = const { RefCell::new(None) };
     static CHANNEL: RefCell<Option<WheeledChannel>> = const { RefCell::new(None) };
 }
 
@@ -22,29 +25,7 @@ pub extern "C" fn syn_wheeled_init(node: u32, agent: u32, wheels: usize, heartbe
 #[no_mangle]
 pub extern "C" fn syn_wheeled_update(node: u32, agent: u32, time: f64) -> i32 {
     DATA.with_borrow(|data| {
-        let (frames, rest) = data.as_chunks::<19>();
-        if !rest.is_empty() || !(2..=257).contains(&frames.len()) {
-            return None;
-        }
-        let mut frames = frames.iter().map(|r| {
-            let v = |i: usize| Vec3::new(r[i], r[i + 1], r[i + 2]);
-            MovingFrame {
-                frame: Frame {
-                    position: v(0),
-                    rotation: Quat::new(r[3], r[4], r[5], r[6]),
-                },
-                velocity: v(7),
-                angular_velocity: v(10),
-                acceleration: v(13),
-                angular_acceleration: v(16),
-            }
-        });
-        let state = VehicleState {
-            source: [node, agent],
-            time,
-            chassis: frames.next()?,
-            wheels: frames.collect(),
-        };
+        let state = read_state(data, [node, agent], time)?;
         CHANNEL.with_borrow_mut(|slot| slot.as_mut()?.synchronize(state))
     })
     .map_or(-1, i32::from)
@@ -64,16 +45,7 @@ pub extern "C" fn syn_wheeled_latest() -> usize {
             DATA.with_borrow_mut(|data| {
                 data.clear();
                 data.push(state.time);
-                for m in std::iter::once(&state.chassis).chain(&state.wheels) {
-                    pose(data, m.frame);
-                    let rate = m.quaternion_rate()?;
-                    for (v, q) in [(m.velocity, rate.dt()), (m.acceleration, rate.dt2())] {
-                        data.extend([v.x, v.y, v.z, q.w, q.x, q.y, q.z]);
-                    }
-                    for v in [m.angular_velocity, m.angular_acceleration] {
-                        data.extend([v.x, v.y, v.z]);
-                    }
-                }
+                write_motion(data, state)?;
                 Some(data.len())
             })
         })
@@ -120,4 +92,169 @@ pub extern "C" fn syn_wheeled_reset() {
             channel.reset();
         }
     });
+}
+
+fn read_state(data: &[f64], source: [u32; 2], time: f64) -> Option<VehicleState> {
+    let (frames, rest) = data.as_chunks::<19>();
+    if !rest.is_empty() || !(2..=257).contains(&frames.len()) {
+        return None;
+    }
+    let mut frames = frames.iter().map(|r| {
+        let v = |i: usize| Vec3::new(r[i], r[i + 1], r[i + 2]);
+        MovingFrame {
+            frame: Frame {
+                position: v(0),
+                rotation: Quat::new(r[3], r[4], r[5], r[6]),
+            },
+            velocity: v(7),
+            angular_velocity: v(10),
+            acceleration: v(13),
+            angular_acceleration: v(16),
+        }
+    });
+    let state = VehicleState {
+        source,
+        time,
+        chassis: frames.next()?,
+        wheels: frames.collect(),
+    };
+    Some(state)
+}
+fn write_motion(data: &mut Vec<f64>, state: &VehicleState) -> Option<()> {
+    for m in std::iter::once(&state.chassis).chain(&state.wheels) {
+        pose(data, m.frame);
+        let rate = m.quaternion_rate()?;
+        for (v, q) in [(m.velocity, rate.dt()), (m.acceleration, rate.dt2())] {
+            data.extend([v.x, v.y, v.z, q.w, q.x, q.y, q.z]);
+        }
+        for v in [m.angular_velocity, m.angular_acceleration] {
+            data.extend([v.x, v.y, v.z]);
+        }
+    }
+
+    Some(())
+}
+
+#[no_mangle]
+pub extern "C" fn syn_receiver_init(rank: usize, ranks: usize) -> bool {
+    let Some(receiver) = WheeledReceiver::new(rank, ranks) else {
+        return false;
+    };
+    RECEIVER.with(|slot| slot.replace(Some(receiver)));
+    true
+}
+
+fn read_messages(mut data: &[f64]) -> Option<Vec<Message>> {
+    let mut list = Vec::new();
+    if data.len() > 4 * 512 + 19 * 4096 {
+        return None;
+    }
+    while !data.is_empty() {
+        let (&[n, a, t, w], rest) = data.split_first_chunk::<4>()?;
+        data = rest;
+        if n == -1. && a == -1. && t == 0. && w == 0. {
+            list.push(Message::Quit);
+        } else {
+            let source = [n as u32, a as u32];
+            let wheels = w as usize;
+            if source.map(f64::from) != [n, a] || wheels as f64 != w || !(1..=256).contains(&wheels)
+            {
+                return None;
+            }
+            let (frames, rest) = data.split_at_checked((wheels + 1) * 19)?;
+            list.push(Message::Wheeled(read_state(frames, source, t)?));
+            data = rest;
+        }
+        if list.len() > 512 {
+            return None;
+        }
+    }
+    Some(list)
+}
+
+#[no_mangle]
+pub extern "C" fn syn_encode() -> usize {
+    let Some(bytes) = DATA.with_borrow(|data| encode_messages(&read_messages(data)?)) else {
+        return 0;
+    };
+    let n = bytes.len();
+    INPUT.with(|slot| slot.replace(bytes));
+    n
+}
+
+#[no_mangle]
+pub extern "C" fn syn_bytes() -> *const u8 {
+    INPUT.with_borrow(|data| data.as_ptr())
+}
+
+fn write_state(data: &mut Vec<f64>, state: &VehicleState) -> Option<()> {
+    data.extend(state.source.map(f64::from));
+    data.extend([state.time, state.wheels.len() as f64]);
+    write_motion(data, state)
+}
+
+#[no_mangle]
+pub extern "C" fn syn_receive(exchange: bool) -> usize {
+    let Some(messages) = INPUT.with_borrow(|bytes| {
+        if !exchange {
+            return decode_messages(bytes);
+        }
+        let mut packets = Vec::new();
+        let mut rest = bytes.as_slice();
+        while !rest.is_empty() {
+            let (&prefix, _) = rest.split_first_chunk::<4>()?;
+            let n = (u32::from_le_bytes(prefix) as usize).checked_add(4)?;
+            let (packet, tail) = rest.split_at_checked(n)?;
+            packets.push(packet);
+            if packets.len() > 256 {
+                return None;
+            }
+            rest = tail;
+        }
+        RECEIVER.with_borrow_mut(|slot| slot.as_mut()?.exchange(&packets))
+    }) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.push(messages.len() as f64);
+        for message in &messages {
+            match message {
+                Message::Wheeled(state) => write_state(data, state)?,
+                Message::Quit => data.extend([-1., -1., 0., 0.]),
+            }
+        }
+        Some(data.len())
+    })
+    .unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn syn_replica(node: u32, agent: u32) -> usize {
+    RECEIVER
+        .with_borrow(|slot| {
+            let state = slot.as_ref()?.latest([node, agent])?;
+            DATA.with_borrow_mut(|data| {
+                data.clear();
+                write_state(data, state)?;
+                Some(data.len())
+            })
+        })
+        .unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn syn_receiver_control(action: u32) -> bool {
+    RECEIVER.with_borrow_mut(|slot| {
+        let Some(receiver) = slot.as_mut() else {
+            return false;
+        };
+        match action {
+            0 => return receiver.connected(),
+            1 => receiver.disconnect(),
+            2 => receiver.reset(),
+            _ => return false,
+        }
+        true
+    })
 }

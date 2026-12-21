@@ -406,13 +406,54 @@ pub extern "C" fn add_mesh_body_with_sweep(
     let Ok(mut body) = Body::new(mass, Vec3::new(x, y, z)) else {
         return -1;
     };
+    body.inertia = Vec3::new(ix, iy, iz);
+    install_mesh_body(body, fixed, nv, nt, sweep_radius)
+}
+
+/// The local mesh axes define the reference frame, centered at the COM.
+/// Off-diagonal entries use the ChBody::SetInertiaXY sign convention.
+#[no_mangle]
+pub extern "C" fn add_mesh_body_tensor(
+    mass: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+    fixed: u32,
+    ix: f64,
+    iy: f64,
+    iz: f64,
+    nv: usize,
+    nt: usize,
+    sweep_radius: f64,
+    xy: f64,
+    xz: f64,
+    yz: f64,
+) -> i32 {
+    let reference = crate::math::Frame {
+        position: Vec3::new(x, y, z),
+        ..crate::math::Frame::IDENTITY
+    };
+    let Ok(body) = Body::from_local_inertia(
+        mass,
+        reference,
+        Vec3::new(ix, iy, iz),
+        Vec3::new(xy, xz, yz),
+    ) else {
+        return -1;
+    };
+    if fixed > 1 {
+        return -1;
+    }
+    install_mesh_body(body, fixed != 0, nv, nt, sweep_radius)
+}
+
+fn install_mesh_body(mut body: Body, fixed: bool, nv: usize, nt: usize, sweep_radius: f64) -> i32 {
     let Some(mesh) = read_collision_mesh(nv, nt) else {
         return -1;
     };
     body.mesh = Some(mesh);
     body.mesh_sweep_radius = sweep_radius;
     body.fixed = fixed;
-    body.inertia = Vec3::new(ix, iy, iz);
     if body.validate().is_err() {
         return -1;
     }

@@ -1,6 +1,9 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
 //! One named ChArchiveOutJSON value, stored by value without pointer tracking.
 
+mod frames;
+pub use frames::{FrameArchive, FrameGroup};
+
 use super::{body, Object, MAX_BYTES};
 use crate::{
     kinematics::MovingFrame,
