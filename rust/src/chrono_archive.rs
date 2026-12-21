@@ -1,10 +1,10 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
-//! Initial ChSystemNSC JSON archives following demo_CH_archive.cpp.
+//! ChSystemNSC JSON motor assemblies following demo_CH_archive.cpp.
 //!
-//! Read an assembly of stationary, collision-free rigid bodies and rotational
-//! speed motors. Preserve object identities and shared functions on export.
-//! A simulation is independent of the input archive. Writing the archive
-//! again saves the initial conditions, including any function edits.
+//! Read initial assemblies or resume centered rotors from a completed step.
+//! Object identities and shared speed commands survive export. A simulation
+//! is independent of the saved assembly. Export writes that assembly with
+//! any function edits or recovered motor offsets.
 
 mod body;
 mod functions;
@@ -13,10 +13,9 @@ mod simulation;
 use self::{
     body::{body, frame, vector},
     functions::Functions,
-    simulation::MotorSpec,
 };
 use crate::{
-    math::{Frame, Vec3},
+    math::{Frame, Quat, Vec3},
     physics::Body,
     vehicle_json::Object,
 };
@@ -180,16 +179,29 @@ fn fields(o: &Object, allowed: &[&str]) -> bool {
         .all(|k| k.starts_with("_version_") || allowed.contains(&k))
 }
 
-fn initial_item(o: &Object) -> Option<()> {
+fn check_item(o: &Object, time: f64) -> Option<()> {
     o.string("m_name")?;
     o.signed("m_tag")?;
-    (o.number("ChTime")? == 0.
+    (o.number("ChTime")? == time
         && o.object("visual_model")?.id("_reference_ID")? == 0
         && o.empty_array("cameras"))
     .then_some(())
 }
 
-fn check_system(sys: &Object) -> Option<()> {
+fn check_system(sys: &Object, checkpoint: bool) -> Option<f64> {
+    let time = sys.number("ch_time")?;
+    let dt = sys.number("step")?;
+    let steps = sys.id("stepcount")?;
+    if !time.is_finite() || !(dt.is_finite() && dt > 0.) {
+        return None;
+    }
+    if checkpoint {
+        if steps == 0 || time < dt || (steps == 1) != (time == dt) {
+            return None;
+        }
+    } else if time != 0. || steps != 0 {
+        return None;
+    }
     if !fields(
         sys,
         &[
@@ -205,10 +217,7 @@ fn check_system(sys: &Object) -> Option<()> {
             "max_penetration_recovery_speed",
             "composition_strategy",
         ],
-    ) || sys.number("ch_time")? != 0.
-        || sys.number("step")? <= 0.
-        || sys.id("stepcount")? != 0
-        || sys.boolean("write_matrix")?
+    ) || sys.boolean("write_matrix")?
         || sys.boolean("use_sleeping")?
         || sys.number("max_penetration_recovery_speed")? < 0.
         || !sys.object("composition_strategy")?.only_keys(&[])
@@ -249,7 +258,7 @@ fn check_system(sys: &Object) -> Option<()> {
         return None;
     }
     let a = sys.object("assembly")?;
-    initial_item(a)?;
+    check_item(a, time)?;
     (fields(
         a,
         &[
@@ -267,9 +276,10 @@ fn check_system(sys: &Object) -> Option<()> {
     ) && a.empty_array("shafts")
         && a.empty_array("meshes")
         && a.empty_array("other_physics_items"))
-    .then_some(())
+    .then_some(time)
 }
 
+#[derive(Clone, Copy)]
 struct Motor {
     id: u32,
     first: usize,
@@ -284,8 +294,11 @@ impl Motor {
         indices: &BTreeMap<u32, usize>,
         bodies: &[Body],
         functions: &mut Functions,
+        time: f64,
     ) -> Option<Self> {
-        initial_item(o)?;
+        check_item(o, time)?;
+        let angle = o.number("mrot")?;
+        let offset = o.number("rot_offset")?;
         if !fields(
             o,
             &[
@@ -318,8 +331,9 @@ impl Motor {
             || o.boolean("disabled")?
             || !o.boolean("valid")?
             || o.boolean("broken")?
-            || o.number("mrot")? != 0.
-            || o.number("rot_offset")? != 0.
+            || !angle.is_finite()
+            || (time == 0. && angle != 0.)
+            || (offset != 0. && offset != angle)
             || !o.boolean("avoid_angle_drift")?
             || !["c_x", "c_y", "c_z", "c_rx", "c_ry", "c_rz"]
                 .iter()
@@ -345,9 +359,15 @@ impl Motor {
         };
         let (first, a) = endpoint("m_body1", "m_frame1")?;
         let (second, b) = endpoint("m_body2", "m_frame2")?;
+        // ChLinkMotorRotationSpeed forms its Jacobian from the signed
+        // relative quaternion. Antipodal frames reverse that Jacobian but
+        // leave the commanded velocity term unchanged.
+        let relative = b.rotation.conjugate() * a.rotation;
+        let residual = relative * Quat::from_axis_angle(Vec3::Z, -angle);
         if first == second
             || (a.position - b.position).norm() > 1e-12
-            || (a.rotation.conjugate() * b.rotation).vector().norm() > 1e-12
+            || residual.w < 0.
+            || residual.vector().norm() > 1e-12
         {
             return None;
         }
@@ -361,9 +381,10 @@ impl Motor {
     }
 }
 
-/// A validated initial assembly with the archive's original object IDs.
+/// A validated assembly with the archive's original object IDs.
 pub struct SystemArchive {
     source: Object,
+    time: f64,
     gravity: Vec3,
     bodies: Vec<Body>,
     ids: Vec<u32>,
@@ -372,22 +393,34 @@ pub struct SystemArchive {
 }
 
 impl SystemArchive {
-    /// Read the versioned JSON object named `sys`. Unsupported records,
+    /// Read an initial JSON object named `sys`. Unsupported records,
     /// duplicate identities and unresolved references are errors.
     pub fn parse(text: &str) -> Option<Self> {
         if text.len() > MAX_BYTES {
             return None;
         }
-        Self::read(Object::parse_archive(text)?)
+        Self::read(Object::parse_archive(text)?, false)
     }
 
-    fn read(source: Object) -> Option<Self> {
+    /// Resume a saved, unforced assembly of axially driven rotors.
+    /// Recover the missing drift angle from the signed motor rotation.
+    /// Exporting sets each motor offset to that rotation for ChArchiveInJSON.
+    /// A checkpoint cannot be edited. Reactions start at zero until a step
+    /// computes them from the restored velocities.
+    pub fn from_checkpoint(text: &str) -> Option<Self> {
+        if text.len() > MAX_BYTES {
+            return None;
+        }
+        Self::read(Object::parse_archive(text)?, true)
+    }
+
+    fn read(mut source: Object, checkpoint: bool) -> Option<Self> {
         if !source.only_keys(&["sys"]) {
             return None;
         }
         Metadata::validate(&source)?;
         let sys = source.object("sys")?;
-        check_system(sys)?;
+        let time = check_system(sys, checkpoint)?;
         let gravity = vector(sys.object("G_acc")?)?;
         let assembly = sys.object("assembly")?;
         let records = assembly.objects("bodies")?;
@@ -398,17 +431,51 @@ impl SystemArchive {
         let mut indices = BTreeMap::new();
         let mut ids = Vec::new();
         let mut bodies = Vec::new();
+        let mut offset = 0;
         for record in records {
             let id = record.id("_object_ID")?;
             indices.insert(id, bodies.len());
             ids.push(id);
-            bodies.push(body(record)?);
+            let body = body(record, time, gravity)?;
+            if checkpoint {
+                let expected = if body.fixed { 0 } else { offset };
+                if record.object("variables")?.id("offset")? != expected {
+                    return None;
+                }
+                if !body.fixed {
+                    offset += 6;
+                }
+            }
+            bodies.push(body);
         }
         let mut functions = Functions::default();
         let motors = links
             .iter()
-            .map(|o| Motor::read(o, &indices, &bodies, &mut functions))
+            .map(|o| Motor::read(o, &indices, &bodies, &mut functions, time))
             .collect::<Option<Vec<_>>>()?;
+        if checkpoint {
+            Simulation::check_rotors(&bodies, &motors)?;
+            // A saved velocity belongs to the preceding left endpoint.
+            // Do not replace it with the next command before the torque solve.
+            let ids: Vec<_> = motors.iter().map(|m| m.function).collect();
+            let speeds = functions.commands(&ids, time - sys.number("step")?)?;
+            for (m, speed) in motors.iter().zip(speeds) {
+                let spin = bodies[m.first].angular_velocity - bodies[m.second].angular_velocity;
+                let axis = m.frame.rotation.rotate(Vec3::Z);
+                if (spin - axis * speed).norm() > 1e-10 * speed.abs().max(1.) {
+                    return None;
+                }
+            }
+            // Chrono initializes aux_dt to zero on load. Rebase its offset
+            // once, even when reading a checkpoint we already corrected.
+            for link in source
+                .object_mut("sys")?
+                .object_mut("assembly")?
+                .objects_mut("links")?
+            {
+                link.set_number("rot_offset", link.number("mrot")?)?;
+            }
+        }
         // Numeric tokens and escaped strings may expand during a rewrite.
         // Keep every accepted archive and every successful edit exportable.
         if source.to_archive()?.len() > MAX_BYTES {
@@ -416,6 +483,7 @@ impl SystemArchive {
         }
         Some(Self {
             source,
+            time,
             gravity,
             bodies,
             ids,
@@ -424,7 +492,7 @@ impl SystemArchive {
         })
     }
 
-    /// Serialize the initial model for ChArchiveInJSON. Field order can change.
+    /// Serialize the saved assembly for ChArchiveInJSON. Field order can change.
     pub fn to_json(&self) -> Option<String> {
         let json = self.source.to_archive()?;
         (json.len() <= MAX_BYTES).then_some(json)
@@ -458,7 +526,7 @@ impl SystemArchive {
             })
         }
 
-        if self.functions.constant(id).is_none() || !value.is_finite() {
+        if self.time != 0. || self.functions.constant(id).is_none() || !value.is_finite() {
             return false;
         }
         let mut updated = self.source.clone();
@@ -470,7 +538,7 @@ impl SystemArchive {
             for motor in links {
                 let f = motor.object_mut("m_func")?;
                 if update(f, id, value) {
-                    return Self::read(updated);
+                    return Self::read(updated, false);
                 }
             }
             None
@@ -479,21 +547,19 @@ impl SystemArchive {
         *self = next;
         true
     }
-    /// Instantiate centered flywheels with constant speed drives. Time-varying
-    /// commands can be sampled separately but need position drift correction.
+    /// Instantiate independent centered flywheels. Each step samples the
+    /// speed graph at the current time, before advancing the clock.
     pub fn simulation(&self) -> Option<Simulation> {
-        let specs = self
-            .motors
-            .iter()
-            .map(|m| {
-                Some(MotorSpec {
-                    first: m.first,
-                    second: m.second,
-                    frame: m.frame,
-                    speed: self.functions.constant(m.function)?,
-                })
-            })
-            .collect::<Option<Vec<_>>>()?;
-        Simulation::new(self.bodies.clone(), self.gravity, &specs)
+        let sim = Simulation::new(
+            self.bodies.clone(),
+            self.gravity,
+            &self.motors,
+            self.functions.clone(),
+        )?;
+        if self.time == 0. {
+            Some(sim)
+        } else {
+            sim.at_time(self.time)
+        }
     }
 }

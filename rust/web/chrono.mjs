@@ -7419,6 +7419,17 @@ export async function createQuaternionRates(source) {
 // Load a ChArchiveJSON document. Edits affect its initial conditions and
 // invalidate the running simulation. Reading or writing JSON never steps it.
 export async function loadSystemArchive(source, text) {
+    return systemArchive(source, text, false);
+}
+
+// Restart a saved ChArchiveJSON motor system. reset() restores the saved
+// clock and motion with zero torque until the next step. Motor edits are
+// disabled. toJson() writes the saved angle as each motor's restart offset.
+export async function loadSystemCheckpoint(source, text) {
+    return systemArchive(source, text, true);
+}
+
+async function systemArchive(source, text, checkpoint) {
     const limit = 4 * 1024 * 1024;
     check(typeof text === "string" && text.length > 0 && text.length <= limit);
     // Reject unpaired UTF-16 surrogates before TextEncoder replaces them.
@@ -7426,9 +7437,10 @@ export async function loadSystemArchive(source, text) {
     const bytes = new TextEncoder().encode(text);
     check(bytes.length <= limit);
     const wasm = await instantiate(source);
-    check(typeof wasm.chrono_archive_read === "function");
+    const read = checkpoint ? wasm.chrono_archive_read_checkpoint : wasm.chrono_archive_read;
+    check(typeof read === "function");
     writeBytes(wasm, bytes);
-    const ids = geometryResult(wasm, wasm.chrono_archive_read());
+    const ids = geometryResult(wasm, read());
     const [n, m] = ids;
     check(Number.isInteger(n) && n >= 0 && Number.isInteger(m) && m >= 0 && ids.length === 2 + n + 4 * m);
     const bodyIds = Array.from(ids.subarray(2, 2 + n));

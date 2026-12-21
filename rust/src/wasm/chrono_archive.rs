@@ -1,5 +1,5 @@
-//! Each Wasm instance owns one editable ChArchiveJSON document and an
-//! independent, lazily constructed simulation of its initial conditions.
+//! Each Wasm instance owns a ChArchiveJSON model or checkpoint and an
+//! independent, lazily constructed simulation starting at its saved time.
 use super::geometry::{DATA, INPUT};
 use crate::chrono_archive::{Simulation, SystemArchive};
 use std::cell::RefCell;
@@ -13,12 +13,12 @@ thread_local! {
     static LOADED: RefCell<Option<Loaded>> = const { RefCell::new(None) };
 }
 
-fn load() -> Option<usize> {
+fn load(parse: fn(&str) -> Option<SystemArchive>) -> Option<usize> {
     let archive = INPUT.with_borrow(|bytes| {
         if bytes.len() > 4 * 1024 * 1024 {
             return None;
         }
-        SystemArchive::parse(std::str::from_utf8(bytes).ok()?)
+        parse(std::str::from_utf8(bytes).ok()?)
     })?;
     let n = archive.body_ids().len();
     let m = archive.motor_count();
@@ -46,10 +46,16 @@ fn load() -> Option<usize> {
 /// (motor ID, body 1 ID, body 2 ID, function ID) per motor.
 #[no_mangle]
 pub extern "C" fn chrono_archive_read() -> usize {
-    load().unwrap_or(0)
+    load(SystemArchive::parse).unwrap_or(0)
 }
 
-/// Serialize the editable document, independently of the simulation clock.
+/// Load a running system with motor history. Output matches chrono_archive_read.
+#[no_mangle]
+pub extern "C" fn chrono_archive_read_checkpoint() -> usize {
+    load(SystemArchive::from_checkpoint).unwrap_or(0)
+}
+
+/// Serialize the loaded document, independently of the simulation clock.
 #[no_mangle]
 pub extern "C" fn chrono_archive_json() -> usize {
     let Some(json) = LOADED.with_borrow(|slot| slot.as_ref()?.archive.to_json()) else {

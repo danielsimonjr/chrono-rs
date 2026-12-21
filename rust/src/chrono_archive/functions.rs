@@ -161,6 +161,18 @@ impl Functions {
         }
     }
 
+    /// GetVal at a single simulation time, in motor order. Share the work
+    /// limit and memoized subexpressions across all roots in this step.
+    pub(super) fn commands(&self, ids: &[u32], t: f64) -> Option<Vec<f64>> {
+        if !t.is_finite() || ids.len() > MAX_VALUES {
+            return None;
+        }
+        let mut cache = BTreeMap::new();
+        ids.iter()
+            .map(|&id| self.value(id, t, &mut cache))
+            .collect()
+    }
+
     pub(super) fn sample(&self, id: u32, t: f64) -> Option<Sample> {
         if !t.is_finite() {
             return None;
@@ -200,7 +212,14 @@ impl Functions {
                 let first = self.value(a, op.argument(t, second), cache)?;
                 op.combine(first, second)
             }
-            leaf => leaf.analytic(t)?[0],
+            Law::Constant(c) => c,
+            Law::Ramp { intercept, slope } => intercept + slope * t,
+            Law::Sine {
+                amplitude,
+                rate,
+                phase,
+                shift,
+            } => amplitude * (rate * t + phase).sin() + shift,
         };
         if !v.is_finite() || cache.len() >= MAX_VALUES {
             return None;
@@ -271,6 +290,54 @@ mod tests {
         for (a, b) in graph.sample(sine, 0.125).unwrap().into_iter().zip(expected) {
             assert!((a - b).abs() < 1e-12);
         }
+    }
+
+    #[test]
+    fn commands_follow_motor_order_and_shared_arguments() {
+        let mut graph = Functions::default();
+        let sum = read(&mut graph, PRODUCT_SUM).unwrap();
+        let ramp = 1_000_000_003;
+        let sine = read(
+            &mut graph,
+            r#"{"_type":"ChFunctionSine","_object_ID":5,
+            "m_ampl":2,"m_phase":0.25,"m_shift":1,"m_angular_rate":-3}"#,
+        )
+        .unwrap();
+        let nested = read(
+            &mut graph,
+            r#"{"_type":"ChFunctionOperator","_object_ID":6,
+            "m_first_fun":{"_type":"ChFunctionSine","_reference_ID":5},
+            "m_second_fun":{"_type":"ChFunctionRamp","_reference_ID":1000000003},
+            "operation_type":"FUNCT"}"#,
+        )
+        .unwrap();
+        for t in [0.125, 0.5, 1.] {
+            let x = -1. + 2. * t;
+            let f = |v: f64| 2. * (-3. * v + 0.25).sin() + 1.;
+            let ids = [sum, ramp, sine, sum, nested, 1_000_000_004];
+            assert_eq!(
+                graph.commands(&ids, t),
+                Some(vec![6.5 * x, x, f(t), 6.5 * x, f(x), 3.25])
+            );
+        }
+        assert_eq!(graph.commands(&[], 0.), Some(vec![]));
+        assert!(graph.commands(&[sum, 0], 0.).is_none());
+        assert!(graph.commands(&[sum], f64::NAN).is_none());
+        assert!(graph.commands(&vec![sum; MAX_VALUES + 1], 0.).is_none());
+    }
+
+    #[test]
+    fn commands_require_only_the_current_value() {
+        let mut graph = Functions::default();
+        // The derivative stencil would evaluate the pole one step ahead.
+        let id = read(&mut graph, r#"{"_type":"ChFunctionOperator","_object_ID":1,
+            "m_first_fun":{"_type":"ChFunctionConst","_object_ID":2,"m_constant":1},
+            "m_second_fun":{"_type":"ChFunctionRamp","_object_ID":3,"m_y0":-0.000004,"m_ang_coeff":1},
+            "operation_type":"DIV"}"#).unwrap();
+        assert!(graph.sample(id, 0.).is_none());
+        assert_eq!(graph.commands(&[id], 0.), Some(vec![-250000.]));
+        assert!(graph.commands(&[2, id], 4e-6).is_none());
+        assert_eq!(graph.commands(&[id], 8e-6), Some(vec![250000.]));
     }
 
     #[test]

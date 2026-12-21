@@ -733,8 +733,9 @@ Rust provides `System::add_hydraulic`, `set_hydraulic_command` and `hydraulic_st
 
 `chrono_archive::SystemArchive` reads initial `ChSystemNSC` JSON documents
 following the flywheel example in `demo_CH_archive.cpp`. Pass the JSON
-text to the Wasm wrapper. Find the speed function by object ID so an edit
-also reaches any other motor referring to the same function.
+text to the Wasm wrapper. In this example the motor uses a constant speed.
+Find the speed function by object ID so an edit also reaches any other
+motor referring to the same function.
 
 ```js
 import { loadSystemArchive } from "./chrono.mjs";
@@ -771,13 +772,45 @@ cargo run --locked --offline --example system_archive < rust/tests/core-archive-
   versions and unknown fields. Object key order can change on export.
 - The supported assembly starts at rest. Bodies have positive mass and
   diagonal inertia. Joints are centered, aligned with local Z and use
-  the demo's default settings. Collisions, external loads, visual models,
+  the demo's default settings. The two joint frames must agree in both
+  orientation and quaternion sign. Collisions, external loads, visual models,
   shafts and meshes are excluded.
-- `sample(id, time)` returns value and three derivatives for constants,
-  ramps, sines and operator graphs. Simulation supports constant speed
-  commands on independent rotors attached to fixed bodies. A command
-  that varies with time can be inspected and edited. Starting a simulation
-  with it fails explicitly.
+- `sample(id, time)` returns the value and three derivatives for constants,
+  ramps, sines and operator graphs. For independent rotors attached to
+  fixed bodies, `step(dt)` evaluates each speed command at the start of
+  the step. Only the current value is needed. If any command is undefined,
+  the step fails and leaves the time, motion and torques unchanged.
+  `setConstant` accepts a constant command or a constant operand in a graph.
+
+#### Resuming a motor checkpoint
+
+Use `SystemArchive::from_checkpoint(text)` in Rust or
+`loadSystemCheckpoint(source, text)` in JavaScript for a C++ JSON
+checkpoint saved after a completed step. The same restrictions on the
+assembly apply. The reader checks the saved angle against the joint
+frames and the spin against the command at the start of the last step.
+The [shared ramp checkpoint](tests/core-resume-3.json) is an example.
+
+```js
+import { loadSystemCheckpoint } from "./chrono.mjs";
+
+const resumed = await loadSystemCheckpoint(source, text);
+const restored = resumed.state();
+const next = resumed.step(1 / 128);
+const forChrono = resumed.toJson();
+```
+
+The restored state includes the clock and velocities. Torques start at
+zero until the next successful solve. `reset()` returns to the saved
+state. Checkpoints reject command edits. `toJson()` writes the loaded
+checkpoint with the signed angle in each motor's `rot_offset` field for
+the [C++ restart](PARITY.md#system-archive-exchange). Steps taken after
+loading do not change the exported state. To make the same correction
+from the command line, run
+
+```sh
+cargo run --offline --locked --example system_archive -- --resume < rust/tests/core-resume-3.json > resumed.json
+```
 
 ### Industrial robots
 
@@ -5760,7 +5793,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | --- | --- | --- |
 | core, functions | Vectors, quaternions, [frames, tensors and sampling](#frames-tensors-and-random-samples), [function composition](#composing-motion-functions), [motion profiles and paths](#motion-profiles-and-paths), [splines, rotations and quadrature](#core-numerics) | Double precision. Polynomial jerk defaults to the analytic formula. Compatibility mode uses forward differences. |
 | chrono_models/robot | [Industrial robots](#industrial-robots), joint and tool trajectories, kinematics, gravity loads | Prescribed configurations. Transient motor loads, CAD models and controllers remain open. |
-| input_output, serialization | [ASCII component checkpoints](#curves-elements-and-component-state) and [JSON motor archives](#json-motor-archives) | ASCII covers ordered bodies and shafts without joints. JSON supports initial flywheel assemblies with shared speed functions. |
+| input_output, serialization | [ASCII component checkpoints](#curves-elements-and-component-state) and [JSON motor archives](#json-motor-archives) | ASCII covers ordered bodies and shafts without joints. JSON loads initial assemblies and resumes centered flywheels with shared speed functions. |
 | geometry, collision | Primitive properties and queries, planar cams, spline curves and rational surface patches, two-sided triangle surfaces against all four primitives | Linear penalty, smooth Hooke, Hertz, Plain Coulomb or non-smooth impulses with Coulomb friction. Mesh pairs use swept, oriented triangles and discrete contact tests. Dense overlaps may require quadratic storage. |
 | particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes, capsules and cylinders with a fixed source pose. Up to 2,048 active particles. |
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors, gears and rack-and-pinion drives | Standalone rigid bodies use diagonal local inertia. Coupled mesh bodies support full tensors. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
