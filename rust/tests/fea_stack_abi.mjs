@@ -31,9 +31,9 @@ function stepMargins(packet, bodies = 2, faces = 2) {
         1 / 256, 0.75, 1 / 256, 4, 1, 1, 0);
 }
 
-function stepFiltered(packet, filters, bodies = 2, faces = 2, iterations = 4) {
+function stepFiltered(packet, filters, bodies = 2, faces = 2, iterations = 4, omega = 1) {
     return invoke([...packet, ...filters], wasm.mesh_step_rigid_stack_filtered, dt, bodies, faces,
-        1 / 256, 0.75, 1 / 256, iterations, 1, 1, 0);
+        1 / 256, 0.75, 1 / 256, iterations, omega, 1, 0);
 }
 
 // An unused vertex makes the two body records different lengths.
@@ -204,6 +204,55 @@ for (const [filters, counts] of [
     assert.equal(out.length, start + 3 + counts[0] * 18 + counts[1] * 20 + counts[2] * 17);
 }
 
+// The upper square's first face owns the vertices of the shared diagonal.
+function checkSquareContacts(out, offset, upperId) {
+    const children = [];
+    for (let j = offset; j < out.length; j += 17) {
+        assert.deepEqual(out.slice(j, j + 3), [0, upperId, 0]);
+        children.push(out[j + 3]);
+    }
+    assert.deepEqual(children.sort(), [0, 0, 0, 1]);
+}
+
+// Feed each new pose back into the next step without clearing contact
+// history. Remove and restore individual interfaces, then the whole stack.
+const transitions = [
+    [open, [3, 3, 4]],
+    [open.with(1, all ^ 2), [3, 3, 0]],
+    [open.with(5, all ^ (1 << 14)), [3, 0, 4]],
+    [open.with(3, all ^ (1 << 14)), [0, 3, 4]],
+    [[0, 0, 1, 0, 14, 0], [0, 0, 0]],
+    [open, [3, 3, 4]],
+    [open, [3, 3, 4]],
+];
+function replayMasks(interrupt) {
+    setup();
+    let records = [...base, ...quad];
+    const n = records.length;
+    return transitions.map(([filters, counts], i) => {
+        const packet = withMargins([...records, ...tail], shared);
+        if (interrupt && i > 0) {
+            const saved = snapshot();
+            // First fail at decoding, then pass valid filters and fail
+            // projection with an invalid relaxation factor.
+            assert.equal(stepFiltered(packet, filters.with(5, 0x8000)), -1);
+            assert.deepEqual(snapshot(), saved);
+            assert.equal(stepFiltered(packet, open.with(5, 0), 2, 2, 4, 0), -1);
+            assert.deepEqual(snapshot(), saved);
+        }
+        const out = stepFiltered(packet, filters);
+        assert.equal(wasm.mesh_time(), (i + 1) * dt);
+        assert.deepEqual(out.slice(n, n + 3), counts);
+        const offset = n + 3 + counts[0] * 18 + counts[1] * 20;
+        assert.equal(out.length, offset + counts[2] * 17);
+        if (counts[2]) checkSquareContacts(out, offset, 1);
+        records = out.slice(0, n);
+        return [out, snapshot()];
+    });
+}
+const uninterrupted = replayMasks(false);
+assert.deepEqual(replayMasks(true), uninterrupted);
+
 // Shift the touching rigid surfaces to z = -1/16. The upper body's
 // physical gap to the skin is 1/32, within the two envelopes combined.
 setup();
@@ -276,12 +325,7 @@ for (const bodies of [[base, quad], [base, body(1, 4), quad]]) {
     assert.deepEqual(out.slice(records.length, records.length + 3), [3, 3, 4]);
     const offset = records.length + 3 + 3 * (18 + 20);
     assert.equal(out.length, offset + 4 * 17);
-    const children = new Set();
-    for (let i = offset; i < out.length; i += 17) {
-        assert.deepEqual(out.slice(i, i + 3), [0, bodies.length - 1, 0]);
-        children.add(out[i + 3]);
-    }
-    assert.deepEqual(children, new Set([0, 1]));
+    checkSquareContacts(out, offset, bodies.length - 1);
 }
 
 // A compound's own faces never test against each other. With two other

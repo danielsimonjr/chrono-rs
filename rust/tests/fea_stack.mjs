@@ -45,6 +45,11 @@ const uniformMargins = count => [
 // Only the bottom support masks out the middle support's family.
 const stackFilters = [[1, 0x7ffb], new Uint16Array([2, 0x7fff]), [0, 0x7fff], [0, 0x7fff]];
 
+function liveFilters(step) {
+    const blocked = (step >= 9 && step < 13) || (step >= 25 && step < 29);
+    return blocked ? stackFilters : [[1, 0x7fff], ...stackFilters.slice(1)];
+}
+
 async function truss(self = false) {
     const mesh = await createMesh(module);
     const points = [[0, 0, 1 / 8], [1 / 4, 0, 1 / 8], [0, 1 / 4, 1 / 8]];
@@ -141,7 +146,7 @@ async function replay(rows, initial, trial, { self = false, margins, filters }) 
     const mesh = await truss(self);
     const advance = filters ? mesh.stepRigidStackFiltered
         : margins ? mesh.stepRigidStackWithMargins : mesh.stepRigidStack;
-    const options = filters ? [filters, projection] : [margins ? projection : settings];
+    const live = typeof filters === "function";
     const patches = self ? [...faces, [3, 4, 5]] : faces;
     const ids = patches.flat();
     const start = self ? 40 : 22, stride = self ? 15 : 14;
@@ -160,14 +165,25 @@ async function replay(rows, initial, trial, { self = false, margins, filters }) 
             });
         }
         for (const id of ids) mesh.setLoad(id, step <= 32 ? [1, 0, id < 3 ? -8 : -16] : [0, 0, 8]);
-        if (step === 20) checkRollback(mesh, bodies, materials, patches, margins, filters);
+        const masks = live ? filters(step) : filters;
+        const options = masks ? [masks, projection] : [margins ? projection : settings];
+        if (step === 20) checkRollback(mesh, bodies, materials, patches, margins, masks);
         const before = structuredClone(bodies);
         const { bodies: next, contacts, selfContacts, pairs } =
             advance(dt, bodies, patches, margins ?? radii, materials, ...options);
         assert.deepEqual(bodies, before);
         assert.equal(mesh.time, row[2]);
         assert.equal(next.length, n);
-        if (filters) {
+        if (live) {
+            const blocked = (masks[0][1] & (1 << masks[1][0])) === 0;
+            const bottom = pairs.filter(hit => hit.bodies[0] === 0);
+            if (blocked) {
+                assert.equal(bottom.length, 0, label);
+                assert.deepEqual(next[0].velocity, before[0].velocity);
+            } else if (step === 13 || step === 29) {
+                assert.ok(bottom.length > 0, label);
+            }
+        } else if (filters) {
             assert.deepEqual(next[0].position, initial[0].position);
             assert.deepEqual(next[0].rotation, [1, 0, 0, 0]);
             assert.deepEqual(next[0].velocity, [0, 0, 0]);
@@ -236,6 +252,9 @@ async function replay(rows, initial, trial, { self = false, margins, filters }) 
     if (self) {
         assert.deepEqual(counts, [0, 178, 192, 64]);
         assert.deepEqual(loaded, trial === 0 ? [0, 102, 142, 32] : [0, 103, 105, 33]);
+    } else if (live) {
+        assert.deepEqual(counts, [0, 135, 192, 168]);
+        assert.deepEqual(loaded, trial === 0 ? [0, 96, 174, 167] : [0, 96, 151, 139]);
     } else if (filters) {
         assert.deepEqual(counts, [0, 132, 192, 0]);
         assert.deepEqual(loaded, [0, 96, trial === 0 ? 160 : 102, 0]);
@@ -265,11 +284,38 @@ for (const [file, initial, scene = {}] of [
     ["fea-bullet-stack-compounds.csv", compounds],
     ["fea-bullet-stack-margins.csv", offsetSupports, { margins: distinctMargins }],
     ["fea-bullet-stack-filtered.csv", three, { margins: uniformMargins(3), filters: stackFilters }],
+    ["fea-bullet-stack-live.csv", three, { margins: uniformMargins(3), filters: liveFilters }],
 ]) {
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
     assert.equal(rows.length, 128);
     for (const trial of [0, 1]) await replay(rows, initial, trial, scene);
+}
+
+// At step 45 the upper support and patch still have three cached
+// contacts but would generate none in a fresh query. Changing either
+// endpoint must invalidate them, even if eligibility stays the same.
+// Changes to the bottom support must leave those contacts untouched.
+for (const index of [0, 1, 2]) {
+    for (const changeFamily of [false, true]) {
+        const mesh = await truss();
+        let bodies = structuredClone(compounds);
+        const materials = Array(3).fill({ friction: 0.5, restitution: 0 });
+        const masks = [[0, 0x7fff], [1, 0x7fff], [14, 0x7fff]];
+        const margins = uniformMargins(2);
+        for (let step = 1; step <= 45; step++) {
+            for (const id of faces[0]) mesh.setLoad(id, step <= 32 ? [1, 0, -8] : [0, 0, 8]);
+            if (step === 45) {
+                masks[index] = changeFamily ? [3, 0x7fff] : [masks[index][0], 0x7ff7];
+            }
+            const result = mesh.stepRigidStackFiltered(dt, bodies, faces, margins, materials, masks, projection);
+            if (step === 45) {
+                assert.equal(result.contacts.length, index === 0 ? 3 : 0);
+                assert.equal(result.pairs.length, 4);
+            }
+            bodies = result.bodies;
+        }
+    }
 }
 
 // Changing only the skin mask suppresses rigid and self contacts, then

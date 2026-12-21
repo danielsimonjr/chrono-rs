@@ -18,6 +18,8 @@
 # radius and collision envelope while keeping both interfaces tangent.
 # OUT/filtered.csv uses the three-body format. Only the bottom body
 # excludes the middle body, so the other interfaces should match cpp.csv.
+# OUT/live.csv changes that mask before steps 9, 13, 25 and 29.
+# Pair order follows the solver, with normals always oriented upwards.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -65,21 +67,26 @@ struct Report : ChContactContainer::ReportContactCallback {
     ChContactTriangleXYZ* upper[2]{};
     std::vector<ChBody*> lower;
     std::vector<Hit> hits;
+    bool reverse_bottom = false;
     bool OnReportContact(const ChVector3d& a, const ChVector3d& b, const ChMatrix33<>& plane,
                          double distance, double, const ChVector3d& reaction, const ChVector3d&,
                          ChContactable* first, ChContactable* second, int offset) override {
         if (offset != 3 * static_cast<int>(hits.size()))
             throw std::runtime_error("Unexpected solver order");
         Hit hit;
+        bool reverse = false;
         if (first == upper[0] && second == upper[1]) {
             hit.pair = 3;
             hit.patch = 1;
         } else if (first == lower.back() && (second == upper[0] || second == upper[1])) {
             hit.pair = 1;
             hit.patch = second == upper[0] ? 0 : 1;
+        } else if (reverse_bottom && first == lower[1] && second == lower[0]) {
+            hit.pair = 3;
+            reverse = true;
         } else {
             for (size_t j = 0; j + 1 < lower.size(); ++j)
-                if (first == lower[j] && second == lower[j+1])
+                if ((!reverse_bottom || j != 0) && first == lower[j] && second == lower[j+1])
                     hit.pair = lower.size() - j;
         }
         if (hit.pair == 0)
@@ -91,7 +98,13 @@ struct Report : ChContactContainer::ReportContactCallback {
         hit.high = b;
         hit.normal = plane.GetAxisX();
         hit.force = plane * reaction;
-        if (!(hit.normal.z() > 0. && std::abs(Vdot(b-a, hit.normal) - distance) < 1e-8))
+        if (reverse) {
+            hit.low = b;
+            hit.high = a;
+            hit.normal = -hit.normal;
+            hit.force = -hit.force;
+        }
+        if (!(hit.normal.z() > 0. && std::abs(Vdot(hit.high-hit.low, hit.normal) - distance) < 1e-8))
             throw std::runtime_error("Unexpected normal gap");
         hits.push_back(hit);
         return true;
@@ -104,7 +117,8 @@ template<int n>
 void run(double mu, const std::string& mode) {
     constexpr bool self = n == 6;
     const bool filtered = mode == "--filtered";
-    const int count = mode == "--three" || filtered ? 3 : 2;
+    const bool live = mode == "--live";
+    const int count = mode == "--three" || filtered || live ? 3 : 2;
     const int active = filtered ? 2 : count;
     const bool margins = mode == "--margins";
     const Split split = mode == "--compound" ? Split::Lower :
@@ -159,10 +173,11 @@ void run(double mu, const std::string& mode) {
         for (int i = 1; i <= level; ++i)
             z -= rigid_sweep[i-1] + rigid_sweep[i];
         body->SetPos({0., 0., z});
-        if (filtered && level == 2) {
+        if ((filtered || live) && level == 2) {
             body->GetCollisionModel()->SetFamily(1);
-            body->GetCollisionModel()->DisallowCollisionsWith(2);
-        } else if (filtered && level == 1) {
+            if (filtered)
+                body->GetCollisionModel()->DisallowCollisionsWith(2);
+        } else if ((filtered || live) && level == 1) {
             body->GetCollisionModel()->SetFamily(2);
         }
         body->EnableCollision(true);
@@ -211,6 +226,11 @@ void run(double mu, const std::string& mode) {
 
     bool tangential = false;
     for (int step = 1; step <= 64; ++step) {
+        const bool excluded = filtered || (live && ((step >= 9 && step < 13) || (step >= 25 && step < 29)));
+        if (live && (step == 9 || step == 25))
+            supports[0]->GetCollisionModel()->SetFamilyMask(0x7ffb);
+        if (live && (step == 13 || step == 29))
+            supports[0]->GetCollisionModel()->SetFamilyMask(0x7fff);
         for (int i = 0; i < n; ++i)
             nodes[i]->SetForce(step <= 32 ? ChVector3d(1., 0., i < 3 ? -8. : -16.) : ChVector3d(0., 0., 8.));
         std::array<ChVector3d, n> position, velocity, applied;
@@ -244,18 +264,22 @@ void run(double mu, const std::string& mode) {
             if (supports[j]->GetCollisionModel()->GetEnvelope() != rigid_envelope[count-1-j])
                 throw std::runtime_error("Unexpected collision envelope");
         }
-        if (filtered) {
+        if (filtered || live) {
             auto bottom = supports[0]->GetCollisionModel();
             auto middle = supports[1]->GetCollisionModel();
             if (bottom->GetFamily() != 1 || middle->GetFamily() != 2 ||
-                bottom->CollidesWith(2) || !middle->CollidesWith(1) ||
+                bottom->CollidesWith(2) == excluded || !middle->CollidesWith(1) ||
                 !bottom->CollidesWith(0) || !middle->CollidesWith(0))
                 throw std::runtime_error("Unexpected collision families");
+        }
+        if (filtered) {
             const auto& free = supports[0];
             if (free->GetPos() != ChVector3d(0., 0., -3./8.) || free->GetPosDt() != VNULL ||
                 free->GetRot() != QUNIT || free->GetAngVelLocal() != VNULL)
                 throw std::runtime_error("Filtered body moved");
         }
+        // Rebinding the bottom proxy swaps the pair orientation in Bullet.
+        report->reverse_bottom = live && step >= 13;
         sys.GetContactContainer()->ReportAllContacts(report);
         const auto& hits = report->hits;
         if (sys.GetNumContacts() != hits.size() || solver->GetIterations() != 4)
@@ -281,6 +305,14 @@ void run(double mu, const std::string& mode) {
             const int xyz = step <= last_full ? 3 : (lone_corner ? 1 : 0);
             if (hits.size() != 4 + xyz)
                 throw std::runtime_error("Unexpected two-quad contact timing");
+        } else if (live) {
+            std::string order;
+            for (const auto& hit : hits)
+                order += char('0' + hit.pair);
+            const std::string expected = step <= 8 ? "333222111" : excluded ? "111222" :
+                                         step <= 45 ? "111222333" : "222333";
+            if (order != expected)
+                throw std::runtime_error("Unexpected order after mask change");
         } else {
             const int last_node_hit = active == 2 ? 44 : 45;
             if (hits.size() != 3 * (active - 1) + (step <= last_node_hit ? 3 : 0))
@@ -306,7 +338,7 @@ void run(double mu, const std::string& mode) {
         };
         for (size_t k = 0; k < hits.size(); ++k) {
             const auto& hit = hits[k];
-            if (!self) {
+            if (!self && !live) {
                 const int expected_pair = split == Split::Both ? (k < 4 ? 2 : 1) : active - int(k / 3);
                 // Four sweeps leave the first corner unloaded in the taller stack.
                 const bool initial_slack = active == 3 && step == 1 && k == 0;
@@ -416,3 +448,4 @@ CPP
 # Removing only the excluded body's 19 columns must recover the original trajectory.
 awk -F, 'BEGIN {OFS=","} {for(i=NF-56; i<=NF-19; i++) $i=$(i+19); NF-=19; print}' \
     "$out/filtered.csv" | cmp - "$out/cpp.csv"
+"$out/stack" --live > "$out/live.csv"

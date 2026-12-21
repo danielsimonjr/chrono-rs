@@ -42,6 +42,7 @@ type RigidPairHits = Vec<([usize; 4], Contact)>;
 /// meshes retain child manifolds between collision passes.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RigidTriangleHistory {
+    filters: Vec<(u8, u16)>,
     proxies: crate::broadphase::TriangleProxies,
     order: Vec<(usize, usize, u64)>,
     paired: std::collections::BTreeMap<(usize, usize), CompoundSlots>,
