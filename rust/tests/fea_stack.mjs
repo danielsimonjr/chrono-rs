@@ -588,15 +588,19 @@ assert.deepEqual(withinBudget.contacts, []);
 
 // The incoming arm has zero X component. Translation moves the center
 // by dt before restitution samples the speed at that same world point.
-async function twistImpact(spin, reverse, options) {
+async function twistImpact(spin, reverse, options, compliant = false) {
     const mesh = await createMesh(module);
     const floor = { vertices: two[1].vertices, faces, mass: 8, inertia: [2, 3, 4],
         velocity: [1, 0, 1 / 4], angularVelocity: [0, spin, 0] };
     const tip = { vertices: [[0, 0, 0], [1, 0, 1], [0, 1, 1]], faces,
-        mass: 8, inertia: [2, 3, 4], position: [0, 0, 1 / 8] };
-    return mesh.stepRigidStackKinematic(
+        mass: 8, inertia: [2, 3, 4], position: [0, 0, 1 / 8 - (compliant ? 1 / 1024 : 0)] };
+    const law = compliant
+        ? { friction: 0.5, restitution: 0, normal: 1 / 32768, tangent: 1 / 65536, damping: 1 / 64 }
+        : { friction: 0, restitution: 0.5 };
+    const step = compliant ? mesh.stepRigidStackCompliant : mesh.stepRigidStackKinematic;
+    return step(
         dt, reverse ? [tip, floor] : [floor, tip], [], Array(2).fill([1 / 16, 1 / 128]),
-        Array(2).fill({ friction: 0, restitution: 0.5 }), Array(2).fill([0, 0x7fff]),
+        Array(2).fill(law), Array(2).fill([0, 0x7fff]),
         [!reverse, reverse], { ...options, bounceThreshold: 0 });
 }
 
@@ -608,26 +612,29 @@ for (const spin of [-1, 1]) {
 }
 
 // Compare the four-sweep C++ result in both insertion orders.
-const twist = await readFile(new URL("fea-bullet-twist.csv", import.meta.url), "utf8");
-const trials = twist.trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(trials.length, 4);
-for (const [i, row] of trials.entries()) {
-    const [spin, reverse, count] = row;
-    assert.deepEqual([spin, reverse, count], [i < 2 ? -1 : 1, i % 2, 1]);
-    const { bodies, pairs, contacts, selfContacts } = await twistImpact(spin, Boolean(reverse), projection);
-    assert.deepEqual([pairs.length, contacts.length, selfContacts.length], [count, 0, 0]);
-    const [pair] = pairs;
-    assert.deepEqual(pair.bodies, [0, 1]);
-    const oriented = v => reverse ? v.map(x => -x) : v;
-    const points = [pair.pointA, pair.pointB];
-    const actual = [...oriented(pair.force), pair.distance, ...oriented(pair.normal),
-        ...points[reverse], ...points[1 - reverse]];
-    for (const id of [reverse, 1 - reverse]) {
-        const body = bodies[id];
-        actual.push(...wrench(id, body.position, contacts, pairs), ...body.position,
-            ...body.rotation, ...body.velocity, ...body.angularVelocity);
+for (const [filename, compliant] of [["fea-bullet-twist.csv", false], ["fea-bullet-compliant.csv", true]]) {
+    const csv = await readFile(new URL(filename, import.meta.url), "utf8");
+    const trials = csv.trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(trials.length, 4);
+    for (const [i, row] of trials.entries()) {
+        const [spin, reverse, count] = row;
+        assert.deepEqual([spin, reverse, count], [i < 2 ? -1 : 1, i % 2, 1]);
+        const impact = await twistImpact(spin, Boolean(reverse), projection, compliant);
+        const { bodies, pairs, contacts, selfContacts } = impact;
+        assert.deepEqual([pairs.length, contacts.length, selfContacts.length], [count, 0, 0]);
+        const [pair] = pairs;
+        assert.deepEqual(pair.bodies, [0, 1]);
+        const oriented = v => reverse ? v.map(x => -x) : v;
+        const points = [pair.pointA, pair.pointB];
+        const actual = [...oriented(pair.force), pair.distance, ...oriented(pair.normal),
+            ...points[reverse], ...points[1 - reverse]];
+        for (const id of [reverse, 1 - reverse]) {
+            const body = bodies[id];
+            actual.push(...wrench(id, body.position, contacts, pairs), ...body.position,
+                ...body.rotation, ...body.velocity, ...body.angularVelocity);
+        }
+        assert.equal(row.length, 3 + actual.length);
+        actual.forEach((value, j) => assert.ok(Math.abs(value - row[j + 3]) < 2e-12,
+            `${filename} spin ${spin}, reverse ${reverse}, field ${j + 3}: ${value} vs ${row[j + 3]}`));
     }
-    assert.equal(row.length, 3 + actual.length);
-    actual.forEach((value, j) => assert.ok(Math.abs(value - row[j + 3]) < 2e-12,
-        `spin ${spin}, reverse ${reverse}, field ${j + 3}: ${value} vs ${row[j + 3]}`));
 }

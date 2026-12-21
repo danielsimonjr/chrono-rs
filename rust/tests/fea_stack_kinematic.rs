@@ -1,7 +1,8 @@
 //! Prescribed support motion in coupled rigid and XYZ contact.
 use chrono_rs::{
     fea::{
-        Error, Mesh, Projection, RigidMesh, RigidTriangleHistory, StackContacts, SurfaceMaterial,
+        Error, Mesh, Projection, RigidMesh, RigidTriangleHistory, StackContacts, SurfaceCompliance,
+        SurfaceMaterial,
     },
     math::{Quat, Vec3},
 };
@@ -256,11 +257,41 @@ fn rotating_translation_uses_predicted_center_only_for_rebound() {
 
 #[test]
 fn translating_and_rotating_support_matches_chrono_in_both_orders() {
-    let mut rows = include_str!("fea-bullet-twist.csv").lines();
-    let law = SurfaceMaterial {
-        friction: 0.,
-        restitution: 0.5,
-    };
+    replay_support(
+        include_str!("fea-bullet-twist.csv"),
+        0.,
+        SurfaceMaterial {
+            friction: 0.,
+            restitution: 0.5,
+        },
+        None,
+    );
+}
+
+#[test]
+fn compliant_sliding_support_matches_chrono_in_both_orders() {
+    replay_support(
+        include_str!("fea-bullet-compliant.csv"),
+        1. / 1024.,
+        SurfaceMaterial {
+            friction: 0.5,
+            restitution: 0.,
+        },
+        Some(SurfaceCompliance {
+            normal: 1. / 32768.,
+            tangent: 1. / 65536.,
+            damping: 1. / 64.,
+        }),
+    );
+}
+
+fn replay_support(
+    csv: &str,
+    penetration: f64,
+    law: SurfaceMaterial,
+    compliance: Option<SurfaceCompliance>,
+) {
+    let mut rows = csv.lines();
     let settings = Projection {
         stabilization: 0.75,
         max_recovery_speed: 1. / 256.,
@@ -286,21 +317,40 @@ fn translating_and_rotating_support_matches_chrono_in_both_orders() {
             let mut bodies = Scene::new().bodies;
             bodies[0].velocity += Vec3::X;
             bodies[0].angular_velocity = Vec3::Y * spin;
+            bodies[1].position.z -= penetration;
             bodies.swap(0, floor);
-            let result = Mesh::new(Vec3::ZERO)
-                .step_rigid_stack_kinematic(
+            let mut mesh = Mesh::new(Vec3::ZERO);
+            let mut history = RigidTriangleHistory::default();
+            let prescribed = [floor == 0, floor == 1];
+            let result = if let Some(value) = compliance {
+                mesh.step_rigid_stack_compliant(
+                    DT,
+                    &mut bodies,
+                    &[],
+                    &[[R, R / 8.]; 2],
+                    &[law; 2],
+                    &[value; 2],
+                    &[(0, 0x7fff); 2],
+                    &prescribed,
+                    0.,
+                    settings,
+                    &mut history,
+                )
+            } else {
+                mesh.step_rigid_stack_kinematic(
                     DT,
                     &mut bodies,
                     &[],
                     &[[R, R / 8.]; 2],
                     &[law; 2],
                     &[(0, 0x7fff); 2],
-                    &[floor == 0, floor == 1],
+                    &prescribed,
                     0.,
                     settings,
-                    &mut RigidTriangleHistory::default(),
+                    &mut history,
                 )
-                .unwrap();
+            }
+            .unwrap();
             assert_eq!(result.pairs.len(), 1);
             let hit = result.pairs[0];
             assert_eq!(hit.bodies, [0, 1]);
@@ -313,6 +363,21 @@ fn translating_and_rotating_support_matches_chrono_in_both_orders() {
             near(hit.normal * sign, xyz(7));
             near(points[floor], xyz(10));
             near(points[1 - floor], xyz(13));
+            let tip = &bodies[1 - floor];
+            let impulse = hit.force * (sign * DT);
+            near(tip.velocity * tip.mass, impulse);
+            assert!((impulse.x - law.friction * impulse.z).abs() < 1e-13);
+            // The tip starts at rest with its witness R below the center.
+            let inertia = tip.inertia;
+            let omega = tip.angular_velocity;
+            near(
+                Vec3::new(
+                    inertia.x * omega.x,
+                    inertia.y * omega.y,
+                    inertia.z * omega.z,
+                ),
+                (-R * Vec3::Z).cross(impulse),
+            );
 
             for (slot, id) in [floor, 1 - floor].into_iter().enumerate() {
                 let base = 16 + 19 * slot;
@@ -361,6 +426,62 @@ fn combined_motion_requires_rebound_strictly_above_threshold() {
                 )
                 .unwrap();
             near(scene.bodies[1].velocity, Vec3::Z * speed);
+        }
+    }
+}
+
+#[test]
+fn skin_compliance_uses_face_properties_and_skips_rebound() {
+    use chrono_rs::fea::SurfaceCompliance;
+    for restitution in [0., 0.5] {
+        let mut scene = Scene::new();
+        scene.bodies[1].position = 8. * Vec3::X;
+        let law = SurfaceMaterial {
+            friction: 0.,
+            restitution,
+        };
+        let floor = SurfaceCompliance {
+            damping: DT,
+            ..Default::default()
+        };
+        let face = SurfaceCompliance {
+            normal: DT * DT,
+            tangent: DT * DT,
+            damping: 2. * DT,
+        };
+        let result = scene
+            .mesh
+            .step_rigid_stack_compliant(
+                DT,
+                &mut scene.bodies,
+                &[[0, 1, 2]],
+                &[[R, R / 8.]; 3],
+                &[law; 3],
+                &[floor, SurfaceCompliance::default(), face],
+                &[(0, 0x7fff); 3],
+                &[true, true],
+                0.,
+                Projection {
+                    stabilization: 1.,
+                    ..Default::default()
+                },
+                &mut scene.history,
+            )
+            .unwrap();
+        // Each node weighs 2 kg. At rest the face adds DT²/(DT*(DT+DT))
+        // to the inverse mass. A bouncing row instead uses the bare mass.
+        let cfm = if restitution == 0. { 0.5 } else { 0. };
+        let impulse = (1. + restitution) * (V + G * DT) / (0.5 + cfm);
+        assert_eq!(result.surface.rigid.len(), 3);
+        for (id, hit) in result.surface.rigid {
+            assert_eq!(id, 0);
+            near(hit.force, Vec3::Z * (impulse / DT));
+        }
+        for i in 0..3 {
+            near(
+                scene.mesh.node(i).unwrap().velocity,
+                Vec3::Z * (impulse / 2. - G * DT),
+            );
         }
     }
 }
