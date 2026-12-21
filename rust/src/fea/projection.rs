@@ -589,6 +589,17 @@ impl Target for NodeFace {
 const NO_EDGES: &[EdgePair] = &[];
 
 impl Mesh {
+    pub(crate) fn validate_links(&self, links: &[[usize; 2]]) -> Result<(), Error> {
+        for &[a, b] in links {
+            let first = self.node(a).ok_or(Error::InvalidNode)?;
+            let second = self.node(b).ok_or(Error::InvalidNode)?;
+            if a == b || (first.fixed && second.fixed) {
+                return Err(Error::InvalidProjection);
+            }
+        }
+        Ok(())
+    }
+
     /// Advance with coincidence links supplied as ordered node pairs.
     /// Returns the reaction force on the first node of each pair, in world axes.
     /// The second receives the opposite force. At most one endpoint can be fixed.
@@ -817,13 +828,7 @@ impl Mesh {
         {
             return Err(Error::InvalidProjection);
         }
-        for &[a, b] in links {
-            let first = self.node(a).ok_or(Error::InvalidNode)?;
-            let second = self.node(b).ok_or(Error::InvalidNode)?;
-            if a == b || (first.fixed && second.fixed) {
-                return Err(Error::InvalidProjection);
-            }
-        }
+        self.validate_links(links)?;
         let mut contacts = Vec::new();
         let pair_count = targets.len() + edges.len();
         // ChContactContainerNSC injects constraints in callback order.
