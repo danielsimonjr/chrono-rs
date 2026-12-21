@@ -2909,6 +2909,44 @@ Cohesion acts only on contacts reported by collision detection. For
 pure normal separation, a demand above the limit releases the bond
 for that solve. The solver evaluates contact again on the next step.
 
+#### Rolling and spinning resistance in mesh stacks
+
+Use `stepRigidStackResistance` with the same arguments as
+`stepRigidStackCohesive`. Add `rolling` and `spinning` lengths in metres
+to each material. The smaller length on the two contacting bodies
+sets each torque limit relative to the normal force. The optional
+`rollingCompliance` and `spinningCompliance` values in rad/(N·m) add
+across the pair. All four fields default to zero.
+
+```js
+const surfaces = bonded.map(material => ({
+    ...material, rolling: 1 / 32, spinning: 1 / 64,
+}));
+const resisted = mesh.stepRigidStackResistance(
+    dt, plates, [[0, 1, 2], [3, 4, 5]], faceMargins, surfaces,
+    surfaces.map(() => [0, 0x7fff]), [true, false],
+);
+plates = resisted.bodies;
+```
+
+Rust `Mesh::step_rigid_stack_resistance` takes a slice of
+`SurfaceResistance` after the cohesion impulses. Include one entry
+per body and deformable face. XYZ faces have no rotational degrees
+of freedom, so only rigid pairs can apply a direct torque.
+
+Each rigid pair reports `torque` in world coordinates on body B.
+Body A receives the opposite torque. To get the total moment on B,
+add the cross product of its contact arm and `force`. The earlier
+JavaScript methods retain their original output format. Rust callers
+constructing `RigidPairContact` literals must now supply `torque`.
+
+Chrono processes pairs with either resistance length positive after
+ordinary contacts. Both angular constraints are then active. A zero
+rolling length clears the rolling torque. With rolling enabled and
+zero spinning length, Chrono skips the spin limit and the spin row
+can still transmit torque. Set both lengths to zero to disable the
+angular rows entirely.
+
 ### Tracking contact order across frames
 
 For a pair of deforming surfaces that separate and return, keep one

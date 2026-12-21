@@ -190,19 +190,64 @@ impl From<SurfaceCompliance> for ContactCompliance {
     }
 }
 
+/// Direct torque resistance between rigid surfaces. XYZ faces have no spin DOFs.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SurfaceResistance {
+    /// Rolling torque limit divided by normal force, in metres.
+    pub rolling: f64,
+    /// Spinning torque limit divided by normal force, in metres.
+    pub spinning: f64,
+    /// Tangential angular displacement per unit torque, rad/(N m).
+    pub rolling_compliance: f64,
+    /// Normal angular displacement per unit torque, rad/(N m).
+    pub spinning_compliance: f64,
+}
+
+impl SurfaceResistance {
+    pub(super) fn active(self) -> bool {
+        self.rolling > 0. || self.spinning > 0.
+    }
+
+    fn valid(self) -> bool {
+        [
+            self.rolling,
+            self.spinning,
+            self.rolling_compliance,
+            self.spinning_compliance,
+        ]
+        .into_iter()
+        .all(crate::physics::valid_nsc_coefficient)
+    }
+
+    fn combine(self, other: Self) -> Result<Self, Error> {
+        let sum = |a: f64, b: f64| f64::from(a as f32 + b as f32);
+        let law = Self {
+            rolling: f64::from(self.rolling.min(other.rolling) as f32),
+            spinning: f64::from(self.spinning.min(other.spinning) as f32),
+            rolling_compliance: sum(self.rolling_compliance, other.rolling_compliance),
+            spinning_compliance: sum(self.spinning_compliance, other.spinning_compliance),
+        };
+        law.valid().then_some(law).ok_or(Error::InvalidProjection)
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct SurfaceProperties<'a> {
     compliance: Option<&'a [SurfaceCompliance]>,
     cohesion: Option<&'a [f64]>,
+    resistance: Option<&'a [SurfaceResistance]>,
 }
 
 impl SurfaceProperties<'_> {
     fn valid(self, count: usize) -> bool {
         self.compliance.is_none_or(|c| {
             c.len() == count && c.iter().all(|&law| ContactCompliance::from(law).valid())
-        }) && self.cohesion.is_none_or(|c| {
-            c.len() == count && c.iter().copied().all(crate::physics::valid_nsc_coefficient)
-        })
+        }) && self
+            .resistance
+            .is_none_or(|r| r.len() == count && r.iter().copied().all(SurfaceResistance::valid))
+            && self.cohesion.is_none_or(|c| {
+                c.len() == count && c.iter().copied().all(crate::physics::valid_nsc_coefficient)
+            })
     }
 
     fn combine(self, a: usize, b: usize) -> Result<Interface, Error> {
@@ -216,6 +261,7 @@ impl SurfaceProperties<'_> {
             .cohesion
             .map_or(0., |c| f64::from(c[a].min(c[b]) as f32));
         Ok(Interface {
+            resistance: SurfaceResistance::default(),
             compliance,
             cohesion,
         })
@@ -764,6 +810,10 @@ impl Mesh {
                         continue;
                     }
                     let materials = stack_materials.ok_or(Error::InvalidProjection)?;
+                    let mut law = properties.combine(a, b)?;
+                    if let Some(r) = properties.resistance {
+                        law.resistance = r[a].combine(r[b])?;
+                    }
                     pairs.push(ConstraintPair::Bodies(
                         RigidPairContact {
                             bodies: [a, b],
@@ -772,12 +822,13 @@ impl Mesh {
                             point_b: hit.point_b,
                             normal: hit.normal,
                             distance: hit.depth,
+                            torque: Vec3::ZERO,
                             force: Vec3::ZERO,
                         },
                         [frame(a), frame(b)],
                         materials.materials[a].compose(materials.materials[b]),
                         bounce_threshold,
-                        properties.combine(a, b)?,
+                        law,
                     ));
                 }
                 SurfacePair::Rigid(body_index, rigid_face, id) => {
