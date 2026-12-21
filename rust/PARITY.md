@@ -33,9 +33,9 @@ covers full local inertia tensors and load transfer through a bar.
 These checks cover specific setups. They leave other collision, solver
 and finite element configurations open.
 
-**Next checks.** Combine smooth contact with implicit node and face
-constraints. Compare contact and attachment impulses separately on
-both sides, then test a moving rigid load. Outside mesh contact,
+**Next checks.** [Linked smooth contact](#smooth-contact-with-attached-point-masses)
+now covers node and face constraints. Next, check rigid loads during
+sliding and separation. Outside mesh contact,
 priority gaps include general C++ archive interchange, joint drift in
 rotated scenes and full vehicle maneuvers. The [core](#core-library),
 [simulation](#simulation-modules-and-models) and [integration](#backends-tools-and-external-integrations)
@@ -58,7 +58,9 @@ verify hardware GPU results or establish convergence across all systems.
 | [fea-dynamic-links](tests/fea-dynamic-links.csv) | 32 × 23 | Coincident nodes in both endpoint orders | [Rust](tests/fea_dynamic_links.rs) · [Wasm](tests/fea_dynamic_links.mjs) | [#152](https://github.com/danielsimonjr/chrono_rs/pull/152) |
 | [fea-dynamic-face](tests/fea-dynamic-face.csv) | 32 × 26 | Offset attachment and rotating face normal | [Rust](tests/fea_dynamic_face.rs) · [Wasm](tests/fea_dynamic_face.mjs) | [#153](https://github.com/danielsimonjr/chrono_rs/pull/153) |
 | [fea-smc](tests/fea-smc.csv) | 64 × 52 | Hooke sliding and separation | [Rust](tests/fea_smc.rs) · [Wasm](tests/fea_smc.mjs) | [#154](https://github.com/danielsimonjr/chrono_rs/pull/154) |
-| [fea-smc-laws](tests/fea-smc-laws.csv) | 192 × 53 | Six smooth contact configurations with distinct materials | [Rust](tests/fea_smc_laws.rs) · [Wasm](tests/fea_smc_laws.mjs) | Current change |
+| [fea-smc-laws](tests/fea-smc-laws.csv) | 192 × 53 | Six smooth contact configurations with distinct materials | [Rust](tests/fea_smc_laws.rs) · [Wasm](tests/fea_smc_laws.mjs) | [#155](https://github.com/danielsimonjr/chrono_rs/pull/155) |
+| [fea-smc-linked](tests/fea-smc-linked.csv) | 32 × 61 | Contact with a mass linked to the moving tip | [Rust](tests/fea_smc_linked.rs) · [Wasm](tests/fea_smc_linked.mjs) | [Generator](../src/tests/rust/fea-smc-linked.sh) |
+| [fea-smc-face](tests/fea-smc-face.csv) | 32 × 61 | Contact with a mass offset from a moving face | [Rust](tests/fea_smc_face.rs) · [Wasm](tests/fea_smc_face.mjs) | [Generator](../src/tests/rust/fea-smc-face.sh) |
 
 ## P0 verification
 
@@ -2797,6 +2799,25 @@ check all six nodes, witnesses, normal, gap and force. The impulse checks
 use the actual nodal masses. The contact law uses two 1 kg proxies.
 Chrono's Flores option currently runs Hooke. This comparison does not
 establish an independent Flores model or a multi-step tangential history.
+
+### Smooth contact with attached point masses
+
+Run `bash src/tests/rust/fea-smc-linked.sh BUILD OUT` and
+`bash src/tests/rust/fea-smc-face.sh BUILD OUT` with separate output
+directories. Compare each `cpp.csv` to the corresponding reference above.
+A 1 kg point travels with the upper triangle. A node link at its tip
+keeps contact active through step 10. An interior attachment 1/16 m
+along the rotating normal keeps contact active through step 9. Both
+tests continue for 32 steps to check the attachment after separation.
+
+The contact force in the CSV acts on the upper triangle. The returned
+force acts on the lower one. For the node link, the final columns give
+the force on the upper tip. For the face link they give the force on
+the attached point. Rust and Wasm compare geometry, all seven node states
+and both forces, then check the impulse of each side and the attached
+mass independently. Simultaneous contact and both link types have an
+analytical test with a fixed support, including rollback of a dependent
+constraint. A rigid load in the same solve remains unverified.
 
 ### Two deforming triangle surfaces
 

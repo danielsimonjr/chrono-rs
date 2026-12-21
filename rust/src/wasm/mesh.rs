@@ -11,7 +11,7 @@ use crate::{
     math::{Frame, Quat, Vec3},
     physics::{HertzMaterial, SmcMaterial},
     solver::ChronoPsor,
-    truss::{DynamicBody, FrameLink, SmcSurface, StaticBody},
+    truss::{DynamicBody, FaceLink, FrameLink, SmcForces, SmcSurface, StaticBody},
 };
 use std::cell::RefCell;
 
@@ -1756,8 +1756,12 @@ pub extern "C" fn mesh_step_smc_contacts(
         adhesion,
         adhesion_dmt: 0.,
     };
-    mesh_smc_step(count, 0, |mesh, contacts, _| {
+    mesh_smc_step(count, 0, 0, |mesh, contacts, _| {
         mesh.step_smc_contacts(dt, contacts, material)
+            .map(|contacts| SmcForces {
+                contacts,
+                ..Default::default()
+            })
     })
 }
 
@@ -1774,6 +1778,37 @@ pub extern "C" fn mesh_step_smc_pair(
     impact_velocity: f64,
     effective_radius: f64,
 ) -> i32 {
+    mesh_step_smc_linked(
+        dt,
+        count,
+        model,
+        properties,
+        one_step,
+        adhesion,
+        slip_threshold,
+        impact_velocity,
+        effective_radius,
+        0,
+        0,
+    )
+}
+
+/// Two material records, node pairs, face attachments, then contacts.
+/// Return force triples in contact, node pair and face order.
+#[no_mangle]
+pub extern "C" fn mesh_step_smc_linked(
+    dt: f64,
+    count: usize,
+    model: u32,
+    properties: u32,
+    one_step: u32,
+    adhesion: u32,
+    slip_threshold: f64,
+    impact_velocity: f64,
+    effective_radius: f64,
+    link_count: usize,
+    face_count: usize,
+) -> i32 {
     let Ok(Some(settings)) = super::assembly::decode_smc(
         model,
         properties,
@@ -1785,8 +1820,17 @@ pub extern "C" fn mesh_step_smc_pair(
     ) else {
         return -1;
     };
-    mesh_smc_step(count, 18, |mesh, contacts, header| {
-        let surfaces = header.as_chunks::<9>().0;
+    let Some(link_end) = link_count.checked_mul(2).and_then(|n| n.checked_add(18)) else {
+        return -1;
+    };
+    let Some(header_len) = face_count
+        .checked_mul(7)
+        .and_then(|n| n.checked_add(link_end))
+    else {
+        return -1;
+    };
+    mesh_smc_step(count, header_len, link_count, |mesh, contacts, header| {
+        let surfaces = header[..18].as_chunks::<9>().0;
         let pair = [surfaces[0], surfaces[1]].map(
             |[restitution, kn, kt, gn, gt, adhesion, adhesion_dmt, young, poisson]| SmcSurface {
                 restitution,
@@ -1801,26 +1845,37 @@ pub extern "C" fn mesh_step_smc_pair(
                 elasticity: HertzMaterial { young, poisson },
             },
         );
-        mesh.step_smc_pair(dt, contacts, settings, pair)
+        let links =
+            read_node_links(&header[18..link_end]).ok_or(crate::fea::Error::InvalidProjection)?;
+        let faces =
+            read_face_links(&header[link_end..]).ok_or(crate::fea::Error::InvalidProjection)?;
+        mesh.step_smc_linked(dt, contacts, settings, pair, &links, &faces)
     })
 }
 
 fn mesh_smc_step(
     count: usize,
     header_len: usize,
+    link_count: usize,
     step: impl FnOnce(
         &mut Mesh,
         &[TriangleContact],
         &[f64],
-    ) -> Result<Vec<Vec3>, crate::truss::AnalysisError>,
+    ) -> Result<SmcForces, crate::truss::AnalysisError>,
 ) -> i32 {
     DATA.with_borrow_mut(|data| {
-        let Some((header, records)) = data.split_at_checked(header_len) else {
-            return -1;
-        };
-        if count.checked_mul(TRIANGLE_CONTACT_WIDTH) != Some(records.len()) {
+        if count
+            .checked_mul(TRIANGLE_CONTACT_WIDTH)
+            .and_then(|n| header_len.checked_add(n))
+            != Some(data.len())
+        {
             return -1;
         }
+        // Only node pairs require more output than their input records.
+        if data.try_reserve_exact(link_count).is_err() {
+            return -1;
+        }
+        let (header, records) = data.split_at(header_len);
         let mut contacts = Vec::with_capacity(count);
         for record in records.as_chunks::<TRIANGLE_CONTACT_WIDTH>().0 {
             let Some(hit) = triangle_impact(record) else {
@@ -1832,10 +1887,15 @@ fn mesh_smc_step(
             return -1;
         };
         data.clear();
-        for f in forces {
+        for f in forces
+            .contacts
+            .into_iter()
+            .chain(forces.links)
+            .chain(forces.faces)
+        {
             data.extend([f.x, f.y, f.z]);
         }
-        count as i32
+        (data.len() / 3) as i32
     })
 }
 
@@ -2296,6 +2356,30 @@ pub extern "C" fn mesh_step_chrono_faces(dt: f64, count: usize) -> i32 {
     })
 }
 
+// The callers have already checked the record counts and lengths.
+fn read_node_links(data: &[f64]) -> Option<Vec<[usize; 2]>> {
+    data.as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[a, b]| Some([index(a)?, index(b)?]))
+        .collect()
+}
+
+fn read_face_links(data: &[f64]) -> Option<Vec<FaceLink>> {
+    data.as_chunks::<7>()
+        .0
+        .iter()
+        .map(|&[point, a, b, c, s2, s3, offset]| {
+            Some(FaceLink {
+                node: index(point)?,
+                face: [index(a)?, index(b)?, index(c)?],
+                area: [s2, s3],
+                offset,
+            })
+        })
+        .collect()
+}
+
 fn mesh_face_links(
     count: usize,
     solve: impl FnOnce(
@@ -2307,18 +2391,9 @@ fn mesh_face_links(
         if count.checked_mul(7) != Some(data.len()) {
             return -1;
         }
-        let mut faces = Vec::with_capacity(count);
-        for &[point, a, b, c, s2, s3, offset] in data.as_chunks::<7>().0 {
-            let [Some(node), Some(a), Some(b), Some(c)] = [point, a, b, c].map(index) else {
-                return -1;
-            };
-            faces.push(crate::truss::FaceLink {
-                node,
-                face: [a, b, c],
-                area: [s2, s3],
-                offset,
-            });
-        }
+        let Some(faces) = read_face_links(data) else {
+            return -1;
+        };
         let result = MESH.with_borrow_mut(|m| solve(m, &faces));
         let Ok((iterations, forces)) = result else {
             return -1;
@@ -2362,13 +2437,9 @@ fn mesh_node_links(
         if count.checked_mul(2) != Some(data.len()) || data.try_reserve_exact(count).is_err() {
             return -1;
         }
-        let mut links = Vec::with_capacity(count);
-        for &[a, b] in data.as_chunks::<2>().0 {
-            let (Some(a), Some(b)) = (index(a), index(b)) else {
-                return -1;
-            };
-            links.push([a, b]);
-        }
+        let Some(links) = read_node_links(data) else {
+            return -1;
+        };
         let result = MESH.with_borrow_mut(|m| solve(m, &links));
         let Ok((iterations, forces)) = result else {
             return -1;

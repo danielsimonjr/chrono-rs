@@ -4,7 +4,7 @@ pub use body::StaticBody;
 mod dynamics;
 mod smooth;
 pub use dynamics::DynamicBody;
-pub use smooth::SmcSurface;
+pub use smooth::{SmcForces, SmcSurface};
 mod equilibrium;
 mod face;
 mod frame;
@@ -119,19 +119,10 @@ impl Mesh {
     ) -> Result<(), AnalysisError> {
         let Assembly {
             bases,
-            mut rhs,
+            rhs,
             entries,
             tolerance,
-        } = self.assemble_system(step, supports, incoming_damping)?;
-        if let Some(dt) = step {
-            for (base, load) in bases.iter().zip(loads) {
-                if let Some(i) = *base {
-                    rhs[i] += dt * load.x;
-                    rhs[i + 1] += dt * load.y;
-                    rhs[i + 2] += dt * load.z;
-                }
-            }
-        }
+        } = self.assemble_system(step, supports, incoming_damping, loads)?;
         let x = if rhs.is_empty() && !self.nodes.is_empty() {
             Vec::new()
         } else {
@@ -146,6 +137,7 @@ impl Mesh {
         step: Option<f64>,
         supports: &[Node],
         incoming_damping: bool,
+        loads: &[Vec3],
     ) -> Result<Assembly, AnalysisError> {
         if !self.gravity.is_finite() {
             return Err(Error::NonFinite.into());
@@ -282,6 +274,15 @@ impl Mesh {
                 supports,
                 &mut rhs,
             );
+        }
+        if let Some(dt) = step {
+            for (base, load) in bases.iter().zip(loads) {
+                if let Some(i) = *base {
+                    rhs[i] += dt * load.x;
+                    rhs[i + 1] += dt * load.y;
+                    rhs[i + 2] += dt * load.z;
+                }
+            }
         }
         Ok(Assembly {
             bases,

@@ -1,5 +1,5 @@
 //! Incoming smooth contact forces on deforming XYZ triangles.
-use super::{AnalysisError, Error, Mesh, Vec3};
+use super::{AnalysisError, Error, FaceLink, Mesh, Vec3};
 use crate::{
     fea::TriangleContact,
     geometry::Contact,
@@ -50,6 +50,17 @@ impl SmcSurface {
     }
 }
 
+/// World forces in newtons, in the order of each input list.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SmcForces {
+    /// Smooth force on each second triangle.
+    pub contacts: Vec<Vec3>,
+    /// Reaction on the first node in each coincidence pair.
+    pub links: Vec<Vec3>,
+    /// Reaction on each node attached to a face.
+    pub faces: Vec<Vec3>,
+}
+
 impl Mesh {
     /// Advance with ChSystemSMC Hooke coefficients, single-step tangential
     /// displacement and constant adhesion. Supply fresh triangle witnesses
@@ -87,6 +98,23 @@ impl Mesh {
         settings: Smc,
         surfaces: [SmcSurface; 2],
     ) -> Result<Vec<Vec3>, AnalysisError> {
+        Ok(self
+            .step_smc_linked(dt, contacts, settings, surfaces, &[], &[])?
+            .contacts)
+    }
+
+    /// Advance with smooth contact loads and bilateral node and face links.
+    /// The incoming forces and constraint impulses enter one linearized
+    /// implicit Euler solve. Failed steps do not change the mesh or time.
+    pub fn step_smc_linked(
+        &mut self,
+        dt: f64,
+        contacts: &[TriangleContact],
+        settings: Smc,
+        surfaces: [SmcSurface; 2],
+        links: &[[usize; 2]],
+        faces: &[FaceLink],
+    ) -> Result<SmcForces, AnalysisError> {
         if !settings.valid() {
             return Err(Error::InvalidProjection.into());
         }
@@ -95,11 +123,11 @@ impl Mesh {
         if !dt.is_finite() || dt <= 0. {
             return Err(Error::InvalidStep.into());
         }
-        if contacts.is_empty() {
-            self.step_chrono_implicit(dt)?;
-            return Ok(Vec::new());
-        }
-        let mut loads = vec![Vec3::ZERO; self.nodes.len()];
+        let mut loads = if contacts.is_empty() {
+            Vec::new()
+        } else {
+            vec![Vec3::ZERO; self.nodes.len()]
+        };
         let mut forces = Vec::with_capacity(contacts.len());
         for hit in contacts {
             let weights = hit.signed_weights(self)?;
@@ -134,7 +162,12 @@ impl Mesh {
             }
             forces.push(force);
         }
-        self.implicit_step(dt, true, &loads)?;
-        Ok(forces)
+        let mut reactions = self.step_node_constraints(dt, links, faces, &loads)?;
+        let face_forces = reactions.split_off(links.len());
+        Ok(SmcForces {
+            contacts: forces,
+            links: reactions,
+            faces: face_forces,
+        })
     }
 }

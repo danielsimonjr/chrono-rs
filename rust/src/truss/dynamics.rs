@@ -34,7 +34,7 @@ impl Mesh {
         dt: f64,
         links: &[[usize; 2]],
     ) -> Result<Vec<Vec3>, AnalysisError> {
-        self.step_node_constraints(dt, links, &[])
+        self.step_node_constraints(dt, links, &[], &[])
     }
 
     /// Advance one linearized implicit Euler step with node-to-face constraints.
@@ -45,17 +45,18 @@ impl Mesh {
         dt: f64,
         faces: &[FaceLink],
     ) -> Result<Vec<Vec3>, AnalysisError> {
-        self.step_node_constraints(dt, &[], faces)
+        self.step_node_constraints(dt, &[], faces, &[])
     }
 
-    fn step_node_constraints(
+    pub(super) fn step_node_constraints(
         &mut self,
         dt: f64,
         links: &[[usize; 2]],
         faces: &[FaceLink],
+        loads: &[Vec3],
     ) -> Result<Vec<Vec3>, AnalysisError> {
         if links.is_empty() && faces.is_empty() {
-            self.step_chrono_implicit(dt)?;
+            self.implicit_step(dt, true, loads)?;
             return Ok(Vec::new());
         }
         let time = self.time + dt;
@@ -74,7 +75,7 @@ impl Mesh {
             mut rhs,
             mut entries,
             ..
-        } = self.assemble_system(Some(dt), &[], true)?;
+        } = self.assemble_system(Some(dt), &[], true, loads)?;
         let impulses = rhs.len();
         for &[a, b] in links {
             let gap = self.nodes[b].position - self.nodes[a].position;
@@ -175,7 +176,7 @@ impl Mesh {
             mut rhs,
             mut entries,
             ..
-        } = self.assemble_system(Some(dt), &[], true)?;
+        } = self.assemble_system(Some(dt), &[], true, &[])?;
         let start = rhs.len();
         let mut trial = bodies.to_vec();
         for (id, state) in trial.iter_mut().enumerate() {
