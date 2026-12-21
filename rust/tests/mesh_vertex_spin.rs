@@ -4,14 +4,14 @@ use chrono_rs::{
     geometry::CollisionMesh,
     joints::Solver,
     math::Vec3,
-    physics::{Body, MeshContactMode, Nsc, System},
+    physics::{Body, ContactResistance, MeshContactMode, Nsc, System},
     surface::TriangleMesh,
 };
 
 const DT: f64 = 1. / 1024.;
 const SWEEP: f64 = 1. / 32.;
 
-fn scene(nsc: bool, reverse: bool, flat: bool) -> (System, [usize; 2]) {
+fn scene(nsc: bool, reverse: bool, flat: bool, resistance: bool) -> (System, [usize; 2]) {
     let mut world = System::new(Vec3::ZERO);
     world.mesh_contact_mode = MeshContactMode::Scalar;
     if nsc {
@@ -60,6 +60,12 @@ fn scene(nsc: bool, reverse: bool, flat: bool) -> (System, [usize; 2]) {
         .unwrap();
         body.mesh = Some(CollisionMesh::new(mesh).unwrap());
         body.mesh_sweep_radius = SWEEP;
+        if resistance {
+            body.resistance = ContactResistance {
+                rolling: 1. / 32.,
+                spinning: 1. / 64.,
+            };
+        }
         world.add_body(body);
     }
     (world, if reverse { [0, 1] } else { [1, 0] })
@@ -71,19 +77,27 @@ fn xyz(v: Vec3) -> [f64; 3] {
 
 #[test]
 fn spinning_tip_in_a_three_face_socket() {
-    replay(include_str!("mesh-vertex-spin.csv"), false);
+    replay(include_str!("mesh-vertex-spin.csv"), false, false);
 }
 
 #[test]
 fn three_distinct_reaction_slots_for_one_flat_vertex() {
-    replay(include_str!("mesh-vertex-flat.csv"), true);
+    replay(include_str!("mesh-vertex-flat.csv"), true, false);
 }
 
-fn replay(csv: &str, flat: bool) {
+#[test]
+fn direct_couples_on_both_shared_vertex_profiles() {
+    replay(include_str!("mesh-vertex-resistance.csv"), false, true);
+    replay(include_str!("mesh-vertex-flat-resistance.csv"), true, true);
+}
+
+fn replay(csv: &str, flat: bool, resistance: bool) {
     let mut rows = csv.lines();
-    for nsc in [false, true] {
+    let modes: &[bool] = if resistance { &[true] } else { &[false, true] };
+    for &nsc in modes {
         for reverse in [false, true] {
-            let (mut world, ids) = scene(nsc, reverse, flat);
+            let (mut world, ids) = scene(nsc, reverse, flat, resistance);
+            let mut counts = [0usize; 3];
             let [tip, plate] = ids;
             for step in 1..=32 {
                 let force = Vec3::Z * if step <= 12 { 64. } else { -512. };
@@ -103,6 +117,10 @@ fn replay(csv: &str, flat: bool) {
                 assert_eq!(hits.len(), preview.len());
                 let mut geometry = Vec::new();
                 let mut total = Vec3::ZERO;
+                let tip_center = world.body(tip).unwrap().position;
+                let plate_center = world.body(plate).unwrap().position;
+                let mut tip_torque = Vec3::ZERO;
+                let mut plate_torque = Vec3::ZERO;
                 for (r, expected) in hits.iter().zip(preview) {
                     assert_eq!(r.hit, expected);
                     let c = r.hit.contact;
@@ -119,6 +137,13 @@ fn replay(csv: &str, flat: bool) {
                     geometry.extend(xyz(f));
                     geometry.extend(xyz(t));
                     total += f;
+                    // The CSV adds signed ReportAllContacts couples to Chrono's
+                    // force moments. Reconstruct both totals independently.
+                    tip_torque += (q - tip_center).cross(f) + t;
+                    plate_torque -= (p - plate_center).cross(f) + t;
+                    counts[0] += 1;
+                    counts[1] += usize::from(t.dot(n).abs() > 1e-12);
+                    counts[2] += usize::from(t.cross(n).norm() > 1e-12);
                 }
                 assert!((total - world.contact_load(tip).unwrap().force).norm() < 1e-12);
                 if flat && step == 1 {
@@ -142,6 +167,8 @@ fn replay(csv: &str, flat: bool) {
                     actual.extend(xyz(body.angular_velocity));
                     actual.extend(xyz(load.force));
                     actual.extend(xyz(load.torque));
+                    let summed = if id == tip { tip_torque } else { plate_torque };
+                    assert!((load.torque - summed).norm() < 1e-12);
 
                     // The applied load is central. Angular impulse uses the
                     // starting COM and unit isotropic inertia, unlike the CSV.
@@ -184,6 +211,9 @@ fn replay(csv: &str, flat: bool) {
                     );
                 }
             }
+            if resistance {
+                assert_eq!(counts, if flat { [23, 16, 16] } else { [61, 29, 29] });
+            }
         }
     }
     assert!(rows.next().is_none());
@@ -191,7 +221,7 @@ fn replay(csv: &str, flat: bool) {
 
 #[test]
 fn rejected_step_preserves_last_reports() {
-    let (mut world, [tip, _]) = scene(false, false, false);
+    let (mut world, [tip, _]) = scene(false, false, false, false);
     world.step(DT).unwrap();
     let reports = world.contact_reports().to_vec();
     assert_eq!(reports.len(), 3);

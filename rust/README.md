@@ -441,6 +441,16 @@ Both NSC solvers combine coefficients in single precision as Chrono does. For ti
 
 Run `node incline.mjs > incline.csv` to compare 15° and 35° inclines with friction coefficient 0.5. The first block should stick. The second should accelerate downhill at about 1.609 m/s². The example starts with a 10 µm overlap and disables recovery to isolate friction.
 
+### Continuous translation of a triangle pair
+
+Use `geometry::triangle_sweep(first, second, travel, radii)` or
+`await triangleSweep(source, first, second, travel, radii)`. Give each
+triangle as three world points and `travel` as two world displacement
+vectors over the step. Use nonnegative sweep radii with a positive sum.
+A hit returns the first time fraction from 0 to 1. A miss returns
+`Ok(None)` or `null`. The query treats both faces as two-sided and
+keeps orientations fixed. It leaves the simulation unchanged.
+
 ### Surface materials and collision filters
 
 Run `node materials.mjs > materials.csv` to slide three blocks over a common floor with friction coefficients 0.1, 0.3 and 0.6. The example compares each speed and stopping distance to the constant-deceleration solution.
@@ -772,9 +782,11 @@ cargo run --locked --offline --example system_archive < rust/tests/core-archive-
   It rejects duplicate IDs, unresolved or mistyped references, unsupported
   versions and unknown fields. Object key order can change on export.
 - The supported assembly starts at rest. Bodies have positive mass and
-  diagonal inertia. Joints are centered, aligned with local Z and use
-  the demo's default settings. The two joint frames must agree in both
-  orientation and quaternion sign. Collisions, external loads, visual models,
+  diagonal inertia. Each rotor has one fully constrained speed or angle
+  motor on a fixed support. Local markers may be displaced. Their world
+  positions, orientations and quaternion signs must agree at setup, and
+  the motor axes must follow local Z. Live checkpoint import and export
+  still require centered rotors. Collisions, external loads, visual models,
   shafts and meshes are excluded.
 - `sample(id, time)` returns the value and three derivatives for constants,
   ramps, sines and operator graphs. For independent rotors attached to
@@ -1307,7 +1319,27 @@ about its joint anchor. Use the ID returned by `addUniversal`.
 `System::distance_reaction(id)` and `world.distanceReaction(id)` return
 signed tension in N. Compression is negative and an inactive limit
 reports zero. Use the handle returned by `addDistance` or `addDistanceAt`.
+Use `System::distance_reactions(id)` or `world.distanceReactions(id)`
+for both endpoint loads. Positive tension pulls the anchors toward each
+other along their updated line. Each result stores the world anchor,
+force, zero moment at the anchor, mass center and moment about that
+center. As with `universalReactions`, the poses come from the last
+accepted step. Read loads before changing the joint order.
 These reactions are unavailable immediately after a restore.
+
+For constrained adaptive HHT use `constrained_hht::State::step_controlled`.
+In JS, pass the result back on the next call to keep the accepted step
+size and convergence history. Each result contains the accepted substeps
+and retry counts. The controller measures Newton convergence. Check
+motion accuracy separately by reducing the outer step.
+
+```js
+const slider = await createSliderPendulum(source, { alpha: -0.2 });
+const previous = slider.stepControlled(1 / 32, {
+    relativeTolerance: 1e-5, stateTolerance: 1e-8, multiplierTolerance: 1e-8,
+});
+const stiff = slider.stepControlled(1 / 32, { ...previous, stiffness: 8000 });
+```
 
 ### Motors and sliders
 
@@ -1568,6 +1600,18 @@ const { input, target, displacement, velocity } = world.steeringState(rack.actua
 - In Rust call `steering::RackSpec::from_json`, then `spec.install(&mut world, chassis, frame)`. Pass `Some(rack.link)` when installing the front axle. Use `steering::set_steering` and `steering::steering_state` with the actuator ID. Checkpoints preserve the neutral position and any pending command.
 
 Run `node steering.mjs chrono_rs.wasm steering.bin > steering.csv` with a new checkpoint filename. The test sweeps the rack in both directions and records the two spindle headings. Run `cargo run --locked --example steering -- path/to/steering.bin path/to/steering.csv` from the repository root to check the last 61 samples against native Rust.
+
+### Moving chassis measurements
+
+Use `System::wheel_alignment(wheel, mount_body)` or
+`world.wheelAlignment(wheel, mountBody)` to read the wheel center and
+velocity relative to the rotating mount reference frame. The angles are
+in radians. Yaw uses the mount frame and camber uses the world frame.
+
+Use `world.setRackSpeedLimit(actuator, 0.6)` to limit rack position
+correction to 0.6 m/s, or pass `null` to remove the limit. The Rust
+equivalent is `steering::set_rack_speed_limit(&mut world, actuator, Some(0.6))`.
+The limit survives checkpoints. Without a limit the old format is retained.
 
 ### Pitman arm steering
 
@@ -5134,8 +5178,9 @@ const drumCount = drums.step(dt, [options], [false]);
 ### Exchange and solver APIs
 
 - `chrono_archive::SequenceArchive::from_json` and `loadSequenceArchive(source, text)` load standalone sequences of ramps, sines, constants and nested operations. `rampIds` includes shared operands inside expressions. Direct `ChFunctionFillet3` segments retain their endpoint data until `setup()` refits them. Nested sequences and fillets inside operators remain unsupported. `setRampSlope(id, slope)` changes every alias. Call `setup()` to recompute continuity corrections before calling `toJson()`.
+- A `commands` array can store 1–4,096 rotation axes sharing one angle sequence. Read `axes` and sample `rotations(t)` for WXYZ quaternions and local angular rates and accelerations. `eventTimes()` lists the start and segment ends. `setDuration(index, seconds)` changes one segment and recomputes the joins. Rust callers use `axes()`, `rotations(t)`, `event_times()` and `set_duration`.
 - `adams::Model::parse(text)` followed by `model.system()`, or `await parseAdams(source, text)`, loads the supported Adams parts and revolute, translational, cylindrical, spherical and Hooke joints. The JS result contains `name`, `gravity`, `parts`, `joints` and an independent `world`.
-- `solver::Admm` and `solveAdmmContacts(source, inverseMass, freeVelocity, rows, { friction, acceleration: "basic", adaptive: true })` solve up to 85 normal/U/V triples from a cold start. Set `acceleration` to `"nesterov"` or call `solve_nesterov_contacts` for momentum and restart. Check `converged` before using the returned velocity and impulses. Exhausted solves can violate the friction cone. The primal and dual residuals describe the last trial before extrapolation.
+- `solver::Admm` and `solveAdmmContacts(source, inverseMass, freeVelocity, rows, { friction, acceleration: "basic", adaptive: true })` solve up to 256 rows. Put unbounded bilateral rows first, followed by one normal/U/V triple per friction coefficient. Use `rhoBilaterals` to set the fixed bilateral penalty (default 1e-9). For a repeated solve, preserve row and coordinate order, copy the previous impulses into each row’s `lambda` and pass the previous velocity as `warmVelocity`. In Rust use `solve_warm` or `solve_nesterov_warm`. Set `acceleration` to `"nesterov"` or call `solve_nesterov_contacts` for momentum and restart. Check `converged` before using the returned velocity and impulses. Exhausted solves can violate the friction cone. The primal and dual residuals describe the last trial before extrapolation.
 - `plasticity::VonMises` and `createVonMises` accept engineering strain increments through `trial_increment` and `update_increment` in Rust or `trialIncrement` and `updateIncrement` in JS. Order the components xx, yy, zz, xy, yz, xz. Applying increments directly to elastic strain preserves tiny reversals that can disappear when accumulating total strain.
 - `linear::DirectSolver::analyze` and `await createDirectSolver(source, { size, pattern })` retain a list of zero-based row and column pairs. Call `factor(values, pivotTolerance)` with numerical entries in the same order, then `solve(rhs, transpose)` or `solveMany(vectors, transpose)`. Use `errors(x, rhs, transpose)` to check the residual and backward error. The backend is portable sparse LU.
 - `multicore_contact::ContactBatch` and `createContactProjector` evaluate supplied rigid contact bias, diagonal compliance and impulse projections. Native batches accept one to eight workers. Wasm uses one.
@@ -5202,6 +5247,15 @@ are negative for penetration. The two world points use the pre-step
 geometry. Force and direct couple act on B in world axes. The direct
 couple excludes the moment of the contact force. A concurrent step
 invalidates a read in progress. Retry the whole read in that case.
+
+Call `rotation(body)` or `GetRotation(id)` to read a WXYZ orientation
+and world angular velocity in rad/s. With NSC use
+`set_contact_resistance(body, rolling, spinning)` or
+`SetContactResistance(id, rolling, spinning)` on **both** bodies.
+These lengths in metres bound each direct couple relative to the
+normal force. The smaller length on the two bodies applies for each
+component. A zero disables that component. The net contact moment
+already includes direct couples.
 
 ```sh
 python3 -B rust/bindings/test_mesh.py "$PWD/target/debug/libchrono_rs.so" rust/tests

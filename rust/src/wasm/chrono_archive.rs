@@ -247,3 +247,49 @@ pub extern "C" fn sequence_archive_weight(x: f64) -> f64 {
         .with_borrow(|s| s.as_ref()?.weight(x))
         .unwrap_or(f64::NAN)
 }
+
+#[no_mangle]
+pub extern "C" fn sequence_archive_duration(index: usize, duration: f64) -> bool {
+    SEQUENCE.with_borrow_mut(|s| s.as_mut().is_some_and(|s| s.set_duration(index, duration)))
+}
+
+#[no_mangle]
+pub extern "C" fn sequence_archive_times() -> usize {
+    SEQUENCE.with_borrow(|s| {
+        let Some(seq) = s else { return 0 };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend_from_slice(seq.event_times());
+            data.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn sequence_archive_axes() -> usize {
+    SEQUENCE.with_borrow(|s| {
+        let Some(seq) = s else { return 0 };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend(seq.axes().iter().flat_map(|a| [a.x, a.y, a.z]));
+            data.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn sequence_archive_rotations(t: f64) -> usize {
+    let Some(samples) = SEQUENCE.with_borrow(|s| s.as_ref()?.rotations(t)) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        for sample in samples {
+            let q = sample.rotation;
+            let v = sample.angular_velocity;
+            let a = sample.angular_acceleration;
+            data.extend([q.w, q.x, q.y, q.z, v.x, v.y, v.z, a.x, a.y, a.z]);
+        }
+        data.len()
+    })
+}

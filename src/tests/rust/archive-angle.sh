@@ -66,10 +66,11 @@ void save_json(ChSystemNSC& sys, const char* path) {
     archive << CHNVP(sys);
 }
 
-void save(int id, const char* path) {
+void save(int id, const char* path, bool anchors) {
     ChSystemNSC sys;
     sys.SetGravityY();
     if (id == 1) sys.SetMaxPenetrationRecoverySpeed(.375);
+    if (anchors && id == 2) sys.SetMaxPenetrationRecoverySpeed(.01);
     const ChFramed pivot = id == 1 ? ChFramed({.25, -.5, .75}, {.5, .5, .5, .5}) : ChFramed();
     int count = id < 2 ? 2 : 3;
     for (int i = 0; i < count; ++i) {
@@ -77,14 +78,23 @@ void save(int id, const char* path) {
         body->SetPos(pivot.GetPos());
         body->SetRot(pivot.GetRot());
         body->SetFixed(i == (id == 1 ? 1 : 0));
+        if (anchors) {
+            // Nonzero local markers on the support and the driven bodies.
+            ChVector3d arm = body->IsFixed() ? ChVector3d(-.375,.125,.25)
+                             : i == 2 ? ChVector3d(-.125,.375,.0625)
+                                      : ChVector3d(.25,-.125,0.);
+            body->SetPos(pivot.TransformPointLocalToParent(arm));
+            body->SetMass(i == 2 ? 1.5 : 2.);
+        }
         body->SetInertiaXX({.5, .625, i == 2 ? 1.5 : .75});
         sys.AddBody(body);
     }
     auto f = command(id);
+    if (anchors && id == 1) f = chrono_types::make_shared<ChFunctionRamp>(1.5,-32.);
     const double offsets[] = {.125, .0625, .00390625, -.125};
     for (int i = 1; i < count; ++i) {
         std::shared_ptr<ChLinkMotorRotation> motor;
-        if (id == 2 && i == 2) {
+        if ((id == 2 && i == 2) || (anchors && id == 1)) {
             auto speed = chrono_types::make_shared<ChLinkMotorRotationSpeed>();
             speed->SetSpeedFunction(f);
             motor = speed;
@@ -151,7 +161,8 @@ void run(int id, const char* path, const std::string& mode, const char* checkpoi
 int main(int argc, char** argv) {
     if (argc != 4 && argc != 5) return 1;
     int id = std::stoi(argv[2]);
-    if (std::string(argv[1]) == "save") save(id, argv[3]);
+    if (std::string(argv[1]) == "save") save(id, argv[3], false);
+    else if (std::string(argv[1]) == "anchor") save(id, argv[3], true);
     else run(id, argv[3], argv[1], argc == 5 ? argv[4] : nullptr);
 }
 CPP

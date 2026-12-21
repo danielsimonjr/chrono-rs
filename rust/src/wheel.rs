@@ -57,6 +57,19 @@ pub struct WheelState {
     pub moment: Vec3,
 }
 
+/// Wheel center motion relative to a mount, with ChWheelTestRig angle conventions.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WheelAlignment {
+    /// Wheel center in the mount's reference frame, in metres.
+    pub position: Vec3,
+    /// Rate of change of this position in the rotating mount, in m/s.
+    pub velocity: Vec3,
+    /// Hub yaw about the mount's reference Z axis, in radians, including static toe.
+    pub yaw: f64,
+    /// World camber in radians, atan(-axle.z) as in ChWheelTestRig::GetCamberAngle.
+    pub camber: f64,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Wheel {
     spindle: usize,
@@ -395,6 +408,44 @@ impl System {
         }
         wheel.road = None;
         true
+    }
+
+    /// Measure the wheel center and heading against the reference frame of a
+    /// chassis or other mounting body, independently of wheel spin or tire forces.
+    /// An axle parallel to the reference Z axis has no defined heading.
+    pub fn wheel_alignment(&self, id: usize, mount: usize) -> Option<WheelAlignment> {
+        let wheel = self.wheels.get(id)?;
+        let spindle = self.body(wheel.spindle)?;
+        let base = self.body(mount)?;
+        spindle.validate().ok()?;
+        base.validate().ok()?;
+        let frame = base.collision_frame();
+        let local = frame.rotation.conjugate();
+        let center = spindle.point_to_world(Vec3::Y * wheel.offset);
+        let speed = |body: &Body| {
+            if body.fixed {
+                Vec3::ZERO
+            } else {
+                body.velocity_at(center)
+            }
+        };
+        let position = frame.inverse_transform_point(center);
+        let velocity = local.rotate(speed(spindle) - speed(base));
+        let axle = spindle.frame().rotation.rotate(Vec3::Y);
+        let dir = local.rotate(axle);
+        if !position.is_finite()
+            || !velocity.is_finite()
+            || !dir.is_finite()
+            || dir.x.hypot(dir.y) <= 1e-14
+        {
+            return None;
+        }
+        Some(WheelAlignment {
+            position,
+            velocity,
+            yaw: (-dir.x).atan2(dir.y),
+            camber: (-axle.z).atan(),
+        })
     }
 
     /// Evaluate the current state without accumulating loads or advancing time.

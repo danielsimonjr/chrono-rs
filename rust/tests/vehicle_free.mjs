@@ -1,0 +1,105 @@
+// Both reduced HMMWV axles, a freely moving chassis and world-vertical wheel loads.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createShaftCoupledSystem, createSystem } from "../web/chrono.mjs";
+
+const module = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const read = file => readFile(new URL("../../data/vehicle/hmmwv/" + file, import.meta.url), "utf8");
+const [body, steering, front, rear, rim] = await Promise.all([
+    read("chassis/HMMWV_Chassis.json"),
+    read("steering/HMMWV_RackPinion.json"),
+    read("suspension/HMMWV_DoubleWishboneReducedFront.json"),
+    read("suspension/HMMWV_DoubleWishboneReducedRear.json"),
+    read("wheel/HMMWV_Wheel.json"),
+]);
+const dt = 0.0005;
+for (const [fixture, amplitude, limit] of [["vehicle-free.csv", 0.05, null], ["vehicle-limited.csv", 0.08, 0.6]]) {
+    const rows = (await readFile(new URL(fixture, import.meta.url), "utf8"))
+        .trim().split("\n").map(line => line.split(",").map(Number));
+    const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    const { world, train } = system;
+    world.setJointSolver("bb");
+    const { body: base, reference } = world.addChassis(body, { speed: 3 });
+    const mount = (x, z = 0) => reference.position.map((v, i) => v + [x, 0, z][i]);
+    const rack = world.addSteering(base, steering, mount(1.688965 - 0.25, 0.054));
+    const corners = [];
+    for (const [source, x, link] of [[front, 1.688965, rack.link], [rear, -1.688965, undefined]]) {
+        const axle = system.addReducedAxle(base, source, mount(x), [0, 0], link);
+        axle.spindles.forEach((spindle, i) => {
+            corners.push({ wheel: world.addWheel(spindle, rim), spindle, shock: axle.shocks[i],
+                tie: axle.rods[i][4], shaft: axle.shafts[i], coupling: axle.couplings[i] });
+        });
+    }
+    const loads = [6200, 5500, 5200, 5900];
+    let row = 0;
+    const original = system.checkpoint();
+    world.setRackSpeedLimit(rack.actuator, 0.6);
+    const limited = system.checkpoint();
+    assert.equal(limited.length, original.length + 8);
+    for (const value of [0, -1, Infinity, NaN, undefined]) {
+        assert.throws(() => world.setRackSpeedLimit(rack.actuator, value), RangeError);
+    }
+    assert.throws(() => world.setRackSpeedLimit(rack.guide, 1), RangeError);
+    assert.deepEqual(system.checkpoint(), limited);
+    world.setRackSpeedLimit(rack.actuator, null);
+    assert.deepEqual(system.checkpoint(), original);
+    world.setRackSpeedLimit(rack.actuator, limit);
+    for (let step = 1; step <= 160; step++) {
+        const u = Math.sin(2 * Math.PI * step / 160);
+        const input = amplitude * u * u * u;
+        world.setSteering(rack.actuator, input);
+        const torques = step <= 80 ? [-30, -50, -40, -45] : [10, 20, 15, 12];
+        corners.forEach(({ spindle, shaft }, i) => {
+            world.applyForce(spindle, [0, 0, loads[i]]);
+            train.setTorque(shaft, torques[i]);
+        });
+        system.step(dt);
+        if (step !== 1 && step % 8 !== 0) continue;
+        const motion = world.steeringState(rack.actuator);
+        if ([24, 56, 104, 136].includes(step)) {
+            assert.equal(Math.abs(motion.target - motion.displacement) > 1e-5, limit !== null);
+        }
+        const pose = world.state(base);
+        const values = [step, world.time, input, motion.displacement,
+            ...pose.position, ...pose.orientation, ...pose.velocity, ...pose.angularVelocity];
+        for (const { wheel, shock, tie, shaft, coupling } of corners) {
+            const state = world.wheelAlignment(wheel, base);
+            const spring = world.springState(shock);
+            values.push(...state.position, ...state.velocity, state.yaw, state.camber, spring.length, spring.force,
+                world.distanceReaction(tie), train.state(shaft).speed, -system.reaction(coupling));
+        }
+        const expected = rows[row++];
+        assert.equal(values.length, expected.length);
+        values.forEach((v, i) => {
+            const field = (i - 17) % 13;
+            const tolerance = field === 9 ? 1e-4 : field === 10 ? 1e-3 : field === 12 ? 1e-7 : 1e-9;
+            assert.ok(Math.abs(v - expected[i]) < tolerance,
+                `${fixture} step ${step}, field ${i}: ${v} vs ${expected[i]}`);
+        });
+        if (step === 80) {
+            system.restore(system.checkpoint());
+            assert.throws(() => world.distanceReaction(corners[0].tie), RangeError);
+        }
+    }
+    assert.equal(row, rows.length);
+    assert.throws(() => world.wheelAlignment(4, base), RangeError);
+    assert.throws(() => world.wheelAlignment(0, 999), RangeError);
+}
+
+// A spinning rim with an offset on a rotating mount. The wheel's spin
+// does not affect the center velocity or heading.
+const scene = await createSystem(module);
+const mount = scene.addBody({});
+scene.setReferenceToCom(mount, { position: [1, 0, 0], rotation: [Math.SQRT1_2, 0, 0, Math.SQRT1_2] });
+scene.setAngularVelocity(mount, [0, 0, 1]);
+const hub = scene.addBody({ position: [1, 0, 0] });
+scene.setAngularVelocity(hub, [0, 5, 2]);
+scene.setVelocity(hub, [0, 1, 0]);
+const wheel = scene.addWheel(hub, rim, undefined, 0.25);
+const aligned = scene.wheelAlignment(wheel, mount);
+const expected = [0.25, 0, 0, 0, 0.25, 0, -Math.PI / 2, 0];
+[...aligned.position, ...aligned.velocity, aligned.yaw, aligned.camber].forEach((value, i) =>
+    assert.ok(Math.abs(value - expected[i]) < 1e-12));
+scene.setOrientation(hub, [Math.SQRT1_2, Math.SQRT1_2, 0, 0]);
+assert.throws(() => scene.wheelAlignment(wheel, mount), RangeError);

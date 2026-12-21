@@ -42,11 +42,17 @@ impl Drive {
                 neutral,
                 travel,
                 input,
+                speed_limit,
             } => {
-                w.u8(6)?;
+                // Unbounded racks retain the original archive tag and size.
+                w.u8(if speed_limit.is_some() { 8 } else { 6 })?;
                 w.vec3(neutral)?;
                 w.f64(travel)?;
-                w.f64(input)
+                w.f64(input)?;
+                if let Some(limit) = speed_limit {
+                    w.f64(limit)?;
+                }
+                Some(())
             }
             Kind::AngularSteering {
                 neutral,
@@ -145,14 +151,24 @@ impl Drive {
                     can_lock: r.bool()?,
                 }
             }
-            6 if speed == 0. && limit.is_none() => {
+            tag @ (6 | 8) if speed == 0. && limit.is_none() => {
                 let neutral = r.vec3()?;
                 let travel = r.f64()?;
                 let input = r.f64()?;
                 if travel == 0. || !(-1.0..=1.).contains(&input) {
                     return None;
                 }
+                let speed_limit = if tag == 8 {
+                    let rate = r.f64()?;
+                    if rate <= 0. {
+                        return None;
+                    }
+                    Some(rate)
+                } else {
+                    None
+                };
                 Kind::Steering {
+                    speed_limit,
                     neutral,
                     travel,
                     input,
@@ -363,7 +379,22 @@ mod tests {
         let state = copy.steering_state(&bodies).unwrap();
         assert_eq!(state.target, 0.25);
         assert_eq!(state.displacement, 0.125);
+        let mut limited = drive;
+        assert!(limited.set_rack_speed_limit(Some(0.6)));
+        assert_eq!(restore(limited, &bodies), Some(limited));
+        for bad in [-1., 0.] {
+            let mut invalid = limited;
+            if let Kind::Steering {
+                ref mut speed_limit,
+                ..
+            } = invalid.kind
+            {
+                *speed_limit = Some(bad);
+            }
+            assert_eq!(restore(invalid, &bodies), None);
+        }
         let kind = |travel, input| Kind::Steering {
+            speed_limit: None,
             neutral: Vec3::X,
             travel,
             input,

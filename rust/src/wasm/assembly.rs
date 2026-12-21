@@ -69,25 +69,32 @@ pub extern "C" fn universal_reaction(id: usize) -> usize {
 /// World-space reactions on the two bodies of a universal joint, A first.
 #[no_mangle]
 pub extern "C" fn universal_reactions(id: usize) -> usize {
-    WORLD.with_borrow(|world| {
-        let Some(loads) = world.universal_reactions(id) else {
-            return 0;
-        };
-        DATA.with_borrow_mut(|out| {
-            out.clear();
-            for load in loads {
-                for v in [
-                    load.anchor,
-                    load.force,
-                    load.torque,
-                    load.center,
-                    load.center_torque,
-                ] {
-                    out.extend([v.x, v.y, v.z]);
-                }
+    WORLD.with_borrow(|world| write_anchors(world.universal_reactions(id)))
+}
+
+#[no_mangle]
+pub extern "C" fn distance_reactions(id: usize) -> usize {
+    WORLD.with_borrow(|world| write_anchors(world.distance_reactions(id)))
+}
+
+fn write_anchors(loads: Option<[crate::joints::AnchorReaction; 2]>) -> usize {
+    let Some(loads) = loads else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        for load in loads {
+            for v in [
+                load.anchor,
+                load.force,
+                load.torque,
+                load.center,
+                load.center_torque,
+            ] {
+                out.extend([v.x, v.y, v.z]);
             }
-            out.len()
-        })
+        }
+        out.len()
     })
 }
 

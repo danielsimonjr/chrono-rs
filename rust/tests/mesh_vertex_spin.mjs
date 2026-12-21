@@ -6,13 +6,18 @@ import { createSystem } from "../web/chrono.mjs";
 const world = await createSystem(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const dt = 1 / 1024, sweepRadius = 1 / 32;
-for (const flat of [false, true]) {
-    const file = flat ? "mesh-vertex-flat.csv" : "mesh-vertex-spin.csv";
+for (const [file, flat, resistance] of [
+    ["mesh-vertex-spin.csv", false, false],
+    ["mesh-vertex-flat.csv", true, false],
+    ["mesh-vertex-resistance.csv", false, true],
+    ["mesh-vertex-flat-resistance.csv", true, true],
+]) {
     const rows = (await readFile(new URL(file, import.meta.url), "utf8"))
         .trim().split("\n").map(row => row.split(",").map(Number));
 
     let index = 0;
-    for (const nsc of [0, 1]) for (const reverse of [0, 1]) {
+    for (const nsc of resistance ? [1] : [0, 1]) for (const reverse of [0, 1]) {
+        let contacts = 0, couples = 0;
         world.reset([0, 0, 0]);
         world.setMeshContactMode("scalar");
         if (nsc) {
@@ -30,6 +35,7 @@ for (const flat of [false, true]) {
                 mesh: { vertices, triangles: lower ? [[0,1,2], [0,2,3], [0,3,1]] : [[0,1,2], [1,3,2]], sweepRadius },
             });
             world.setCollisionEnvelope(id, 0);
+            if (resistance) world.setContactResistance(id, { rolling: 1/32, spinning: 1/64 });
             world.setVelocity(id, lower ? [-0.25, 0.125, 0] : [1.25, -0.25, -0.125]);
             world.setAngularVelocity(id, lower ? [-0.125, 0.25, -0.5] : [0.5, 1, 2]);
             return id;
@@ -51,6 +57,8 @@ for (const flat of [false, true]) {
             for (const [i, { force, torque, ...hit }] of hits.entries()) {
                 assert.deepEqual(hit, preview[i]);
                 const { a, depth, normal, pointA, pointB, effectiveRadius } = hit;
+                ++contacts;
+                if (Math.hypot(...torque) > 1e-12) ++couples;
                 const onTip = v => a === plate ? v : v.map(x => -x);
                 geometry.push(depth, ...onTip(normal), ...(a === plate ? pointA : pointB),
                     ...(a === plate ? pointB : pointA), effectiveRadius, ...onTip(force), ...onTip(torque));
@@ -81,6 +89,7 @@ for (const flat of [false, true]) {
                     `row ${index} field ${k}: ${actual[k]} vs ${row[k]}`);
             }
         }
+        if (resistance) assert.deepEqual([contacts, couples], flat ? [23, 16] : [61, 29]);
     }
     assert.equal(index, rows.length);
 }

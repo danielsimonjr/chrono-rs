@@ -1,0 +1,209 @@
+//! A free HMMWV chassis carries both reduced wishbones and four bare rims.
+//! The same wheel-center forces act in the world vertical in both solvers.
+use chrono_rs::{
+    axle::ReducedSpec,
+    chassis::ChassisSpec,
+    coupled::Couplings,
+    joints::Solver,
+    math::{Frame, Quat, Vec3},
+    physics::System,
+    shaft::checkpoint::Train,
+    steering::{set_rack_speed_limit, set_steering, steering_state, RackSpec},
+    wheel::WheelSpec,
+};
+
+const DT: f64 = 0.0005;
+const CHASSIS: &str = include_str!("../../data/vehicle/hmmwv/chassis/HMMWV_Chassis.json");
+const RACK: &str = include_str!("../../data/vehicle/hmmwv/steering/HMMWV_RackPinion.json");
+const FRONT: &str =
+    include_str!("../../data/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json");
+const REAR: &str =
+    include_str!("../../data/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneReducedRear.json");
+const RIM: &str = include_str!("../../data/vehicle/hmmwv/wheel/HMMWV_Wheel.json");
+
+fn xyz(v: Vec3) -> [f64; 3] {
+    [v.x, v.y, v.z]
+}
+fn momentum(world: &System) -> Vec3 {
+    world
+        .bodies()
+        .iter()
+        .fold(Vec3::ZERO, |p, b| p + b.velocity * b.mass())
+}
+
+#[test]
+fn free_chassis_and_both_axles() {
+    sweep(0.05, None, include_str!("vehicle-free.csv"));
+    sweep(0.08, Some(0.6), include_str!("vehicle-limited.csv"));
+}
+
+fn sweep(amplitude: f64, limit: Option<f64>, csv: &str) {
+    let mut world = System::new(-9.81 * Vec3::Z);
+    world.joint_solver = Solver::BarzilaiBorwein;
+    let mut train = Train::default();
+    let mut couplings = Couplings::default();
+    let chassis = ChassisSpec::from_json(CHASSIS)
+        .unwrap()
+        .install(&mut world, Frame::IDENTITY, 3., false)
+        .unwrap();
+    let base = chassis.body;
+    let mount =
+        chassis.reference * Frame::new(Vec3::new(1.688965 - 0.25, 0., 0.054), Quat::IDENTITY);
+    let rack = RackSpec::from_json(RACK)
+        .unwrap()
+        .install(&mut world, base, mount)
+        .unwrap();
+    let rim = WheelSpec::from_json(RIM).unwrap();
+    let mut corners = Vec::new();
+    for (source, offset, steering) in [(FRONT, 1.688965, Some(rack.link)), (REAR, -1.688965, None)]
+    {
+        let axle = ReducedSpec::from_json(source)
+            .unwrap()
+            .install(
+                &mut world,
+                &mut train,
+                &mut couplings,
+                base,
+                chassis.reference.transform_point(Vec3::X * offset),
+                [0.; 2],
+                steering,
+            )
+            .unwrap();
+        for i in 0..2 {
+            let spindle = axle.spindles[i];
+            let wheel = world.add_wheel(spindle, rim, 0., None).unwrap();
+            corners.push((
+                wheel,
+                spindle,
+                axle.shocks[i],
+                axle.rods[i][4],
+                axle.shafts[i],
+                axle.couplings[i],
+            ));
+        }
+    }
+    let loads = [6200., 5500., 5200., 5900.];
+    let mass = world.bodies().iter().map(|b| b.mass()).sum::<f64>();
+    let impulse = (loads.iter().sum::<f64>() - 9.81 * mass) * DT * Vec3::Z;
+    // Explicit removal restores the original unbounded drive archive.
+    let original = couplings.checkpoint(&world, &train).unwrap();
+    assert!(set_rack_speed_limit(&mut world, rack.actuator, Some(0.6)));
+    let limited = couplings.checkpoint(&world, &train).unwrap();
+    assert_eq!(limited.len(), original.len() + 8);
+    for bad in [0., -1., f64::INFINITY, f64::NAN] {
+        assert!(!set_rack_speed_limit(&mut world, rack.actuator, Some(bad)));
+    }
+    assert!(!set_rack_speed_limit(&mut world, rack.guide, Some(1.)));
+    assert_eq!(limited, couplings.checkpoint(&world, &train).unwrap());
+    assert!(set_rack_speed_limit(&mut world, rack.actuator, None));
+    assert_eq!(original, couplings.checkpoint(&world, &train).unwrap());
+    assert!(set_rack_speed_limit(&mut world, rack.actuator, limit));
+    let mut rows = csv.lines();
+    for step in 1..=160 {
+        let u = (std::f64::consts::TAU * f64::from(step) / 160.).sin();
+        let input = amplitude * u * u * u;
+        assert!(set_steering(&mut world, rack.actuator, input));
+        let torques = if step <= 80 {
+            [-30., -50., -40., -45.]
+        } else {
+            [10., 20., 15., 12.]
+        };
+        for (i, &(_, spindle, _, _, shaft, _)) in corners.iter().enumerate() {
+            world
+                .body_mut(spindle)
+                .unwrap()
+                .apply_force(Vec3::Z * loads[i]);
+            train.shafts[shaft].torque = torques[i];
+        }
+        let old = momentum(&world);
+        couplings.step(&mut world, &mut train, DT).unwrap();
+        assert!((momentum(&world) - old - impulse).norm() < 1e-8);
+        if step != 1 && step % 8 != 0 {
+            continue;
+        }
+        let motion = steering_state(&world, rack.actuator).unwrap();
+        let rack_y = motion.displacement;
+        if [24, 56, 104, 136].contains(&step) {
+            assert_eq!((rack_y - motion.target).abs() > 1e-5, limit.is_some());
+        }
+        let mut values = vec![f64::from(step), world.time(), input, rack_y];
+        let body = world.body(base).unwrap();
+        let q = body.orientation;
+        values.extend(xyz(body.position));
+        values.extend([q.w, q.x, q.y, q.z]);
+        values.extend(xyz(body.velocity));
+        values.extend(xyz(body.angular_velocity));
+        for &(wheel, _, shock, tie, shaft, coupling) in &corners {
+            let state = world.wheel_alignment(wheel, base).unwrap();
+            let link = world.spring_state(shock).unwrap();
+            values.extend(xyz(state.position));
+            values.extend(xyz(state.velocity));
+            values.extend([
+                state.yaw,
+                state.camber,
+                link.length,
+                link.force,
+                world.distance_reaction(tie).unwrap(),
+                train.shafts[shaft].speed,
+                -couplings.reactions[coupling],
+            ]);
+        }
+        let expected: Vec<f64> = rows
+            .next()
+            .unwrap()
+            .split(',')
+            .map(|x| x.parse().unwrap())
+            .collect();
+        assert_eq!(values.len(), expected.len());
+        for (i, (x, y)) in values.into_iter().zip(expected).enumerate() {
+            let tolerance = match i.checked_sub(17).map(|k| k % 13) {
+                Some(9) => 1e-4,  // shock force
+                Some(10) => 1e-3, // tie force
+                Some(12) => 1e-7, // shaft torque
+                _ => 1e-9,
+            };
+            assert!(
+                (x - y).abs() < tolerance,
+                "sweep {amplitude} step {step}, field {i}: {x} vs {y}"
+            );
+        }
+        if step == 80 {
+            let bytes = couplings.checkpoint(&world, &train).unwrap();
+            (couplings, world, train) = Couplings::restore(&bytes).unwrap();
+            assert!(world.distance_reaction(corners[0].3).is_none());
+        }
+    }
+
+    assert!(rows.next().is_none());
+}
+
+#[test]
+fn offset_rim_and_rotating_reference() {
+    use chrono_rs::physics::Body;
+    let mut world = System::new(Vec3::ZERO);
+    let mut base = Body::new(10., Vec3::ZERO).unwrap();
+    base.angular_velocity = Vec3::Z;
+    base.set_reference_to_com(Frame::new(
+        Vec3::X,
+        Quat::from_axis_angle(Vec3::Z, core::f64::consts::FRAC_PI_2),
+    ))
+    .unwrap();
+    let mount = world.add_body(base);
+    let mut hub = Body::new(1., Vec3::X).unwrap();
+    hub.angular_velocity = 2. * Vec3::Z + 5. * Vec3::Y;
+    hub.velocity = Vec3::Y;
+    let spindle = world.add_body(hub);
+    let wheel = world
+        .add_wheel(spindle, WheelSpec::from_json(RIM).unwrap(), 0.25, None)
+        .unwrap();
+    let state = world.wheel_alignment(wheel, mount).unwrap();
+    assert!((state.position - Vec3::X * 0.25).norm() < 1e-12);
+    assert!((state.velocity - Vec3::Y * 0.25).norm() < 1e-12);
+    assert!((state.yaw + core::f64::consts::FRAC_PI_2).abs() < 1e-12);
+    assert_eq!(state.camber, 0.);
+    assert!(world.wheel_alignment(wheel, usize::MAX).is_none());
+    assert!(world.wheel_alignment(usize::MAX, mount).is_none());
+    world.body_mut(spindle).unwrap().orientation =
+        Quat::from_axis_angle(Vec3::X, core::f64::consts::FRAC_PI_2);
+    assert!(world.wheel_alignment(wheel, mount).is_none());
+}

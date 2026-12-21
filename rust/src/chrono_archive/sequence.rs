@@ -1,9 +1,10 @@
-//! Standalone ChFunctionSequence archives. Shared child functions are keyed
+//! ChFunctionSequence and shared ChFunctionRotationAxis archives. Shared child functions are keyed
 //! by Chrono object ID, independently of their position in the sequence.
-use super::{Functions, Metadata, Object, MAX_BYTES};
+use super::{vector, Functions, Metadata, Object, Vec3, MAX_BYTES};
 use crate::{
     functions::Sample,
     motion_profile::fillet3,
+    rotation_law::{RotationAxis, RotationSample},
     sequence::{Segment, Sequence},
 };
 use std::collections::BTreeMap;
@@ -69,8 +70,65 @@ fn sampler<'a>(
     }
 }
 
+// In an archive of rotation commands the first angle owns the sequence.
+// Keep references in the original document so edits are visible on every axis.
+fn definition(root: &Object) -> Option<(&Object, Vec<Vec3>)> {
+    if root.only_keys(&["sequence"]) {
+        let seq = root.object("sequence")?;
+        return (!seq.contains("_object_ID") && !seq.contains("_type"))
+            .then_some((seq, Vec::new()));
+    }
+    let commands = root.objects("commands")?;
+    if !root.only_keys(&["commands"]) || commands.len() > 4096 {
+        return None;
+    }
+    let seq = commands.first()?.object("fangle")?;
+    let id = seq.id("_object_ID")?;
+    let mut axes = Vec::with_capacity(commands.len());
+    for (i, command) in commands.iter().enumerate() {
+        command.id("_object_ID")?;
+        let axis = command.object("axis")?;
+        let angle = command.object("fangle")?;
+        if command.string("_type")? != "ChFunctionRotationAxis"
+            || !command.only_keys(&[
+                "_type",
+                "_object_ID",
+                "_version_ChFunctionRotationAxis",
+                "_version_N6chrono18ChFunctionRotationE",
+                "fangle",
+                "axis",
+            ])
+            || command.contains("_version_N6chrono18ChFunctionRotationE") != (i == 0)
+            || !axis.only_keys(&["_version_N6chrono9ChVector3IdEE", "x", "y", "z"])
+            || axis.contains("_version_N6chrono9ChVector3IdEE") != (i == 0)
+            || angle.string("_type")? != "ChFunctionSequence"
+            || (i != 0 && angle.id("_reference_ID")? != id)
+        {
+            return None;
+        }
+        let v = vector(axis)?;
+        if (v.norm() - 1.).abs() > 1e-10 {
+            return None;
+        }
+        axes.push(v);
+    }
+    Some((seq, axes))
+}
+
+fn definition_mut(root: &mut Object) -> Option<&mut Object> {
+    if root.contains("sequence") {
+        root.object_mut("sequence")
+    } else {
+        root.objects_mut("commands")?
+            .first_mut()?
+            .object_mut("fangle")
+    }
+}
+
 /// A nonempty `{"sequence": ...}` ChArchiveJSON document with constant,
 /// ramp, sine, nested operator or automatic cubic fillet segments.
+/// Alternatively, `{"commands": [...]}` can contain up to 4096 distinct
+/// ChFunctionRotationAxis objects sharing the same sequence by reference.
 /// Fillets are supported as direct sequence children, including aliases.
 /// Their saved width and endpoints are used until setup refits the joins.
 /// Operator graphs have at most
@@ -81,13 +139,15 @@ fn sampler<'a>(
 pub struct SequenceArchive {
     root: Object,
     sequence: Sequence,
+    axes: Vec<Vec3>,
+    times: Vec<f64>,
     ids: Vec<u32>,
     functions: Functions,
     fillets: BTreeMap<u32, Fillet>,
 }
 
 impl SequenceArchive {
-    /// Restore a standalone sequence of at most 4 MiB.
+    /// Restore a sequence or command archive of at most 4 MiB.
     pub fn from_json(text: &str) -> Option<Self> {
         if text.len() > MAX_BYTES {
             return None;
@@ -98,19 +158,20 @@ impl SequenceArchive {
     }
 
     fn read(mut root: Object, setup: bool) -> Option<Self> {
-        let seq = root.object("sequence")?;
+        let (seq, axes) = definition(&root)?;
         let mut time = seq.number("m_start")?;
         let start = time;
+        let mut times = vec![start];
         let clamped = seq.boolean("m_clamped")?;
-        if !root.only_keys(&["sequence"])
-            || !seq.only_keys(&[
-                "_version_ChFunctionSequence",
-                "_version_N6chrono10ChFunctionE",
-                "m_start",
-                "m_clamped",
-                "m_functions",
-            ])
-            || seq.id("_version_ChFunctionSequence")? != 0
+        if !seq.only_keys(&[
+            "_type",
+            "_object_ID",
+            "_version_ChFunctionSequence",
+            "_version_N6chrono10ChFunctionE",
+            "m_start",
+            "m_clamped",
+            "m_functions",
+        ]) || seq.id("_version_ChFunctionSequence")? != 0
             || seq.id("_version_N6chrono10ChFunctionE")? != 0
         {
             return None;
@@ -135,7 +196,7 @@ impl SequenceArchive {
                 "ydt_cont",
                 "ydtdt_cont",
             ]) || node.contains("_version_N6chrono10ChFseqNodeE") != ids.is_empty()
-                || node.number("t_start")? != time
+                || (!setup && node.number("t_start")? != time)
             {
                 return None;
             }
@@ -155,7 +216,8 @@ impl SequenceArchive {
                 fillet: setup && fillet,
             };
             time += segment.duration;
-            if node.number("t_end")? != time {
+            times.push(time);
+            if !setup && node.number("t_end")? != time {
                 return None;
             }
             segments.push(segment);
@@ -192,9 +254,11 @@ impl SequenceArchive {
                     );
                     Some(to)
                 })?;
-            let nodes = root.object_mut("sequence")?.objects_mut("m_functions")?;
+            let nodes = definition_mut(&mut root)?.objects_mut("m_functions")?;
             for (i, node) in nodes.iter_mut().enumerate() {
                 let [y, v, a] = sequence.offsets(i)?;
+                node.set_number("t_start", times[i])?;
+                node.set_number("t_end", times[i + 1])?;
                 node.set_number("Iy", y)?;
                 node.set_number("Iydt", v)?;
                 node.set_number("Iydtdt", a)?;
@@ -222,6 +286,8 @@ impl SequenceArchive {
         let archive = Self {
             root,
             sequence,
+            axes,
+            times,
             ids,
             functions,
             fillets,
@@ -281,8 +347,7 @@ impl SequenceArchive {
             })
         }
         let mut root = self.root.clone();
-        let edited = root
-            .object_mut("sequence")
+        let edited = definition_mut(&mut root)
             .and_then(|seq| seq.objects_mut("m_functions"))
             .is_some_and(|nodes| {
                 nodes
@@ -293,6 +358,38 @@ impl SequenceArchive {
             return false;
         }
         self.replace(root, false)
+    }
+
+    /// Sequence start followed by the end of each segment.
+    pub fn event_times(&self) -> &[f64] {
+        &self.times
+    }
+
+    /// Unit axes in command order. Empty for standalone sequences.
+    pub fn axes(&self) -> &[Vec3] {
+        &self.axes
+    }
+
+    /// Evaluate the shared angle once and apply it to each rotation command.
+    pub fn rotations(&self, t: f64) -> Option<Vec<RotationSample>> {
+        let angle = self.sample(t)?;
+        self.axes
+            .iter()
+            .map(|&axis| RotationAxis::new(axis, |_| angle)?.evaluate(t))
+            .collect()
+    }
+
+    /// Set the zero-based segment duration and run Setup as one atomic edit.
+    pub fn set_duration(&mut self, index: usize, duration: f64) -> bool {
+        if index >= self.ids.len() || !duration.is_finite() || duration <= 0. {
+            return false;
+        }
+        let mut root = self.root.clone();
+        let changed = definition_mut(&mut root)
+            .and_then(|seq| seq.objects_mut("m_functions"))
+            .and_then(|nodes| nodes.get_mut(index))
+            .and_then(|node| node.set_number("duration", duration));
+        changed.is_some() && self.replace(root, true)
     }
 
     /// Refresh all segment corrections using current child functions.

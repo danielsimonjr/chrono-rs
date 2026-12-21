@@ -151,3 +151,13 @@ pub extern "C" fn steering_read(actuator: usize) -> usize {
         data.len()
     })
 }
+
+#[no_mangle]
+pub extern "C" fn steering_rack_limit(actuator: usize, enabled: u32, speed: f64) -> bool {
+    let limit = match enabled {
+        0 if speed == 0. => None,
+        1 => Some(speed),
+        _ => return false,
+    };
+    WORLD.with_borrow_mut(|world| crate::steering::set_rack_speed_limit(world, actuator, limit))
+}

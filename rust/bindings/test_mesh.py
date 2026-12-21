@@ -1,4 +1,4 @@
-"""Compare scalar mesh contact against the two C++ spinning-tip traces."""
+"""Compare scalar mesh contact against C++ spinning-tip traces with and without resistance."""
 import csv
 from pathlib import Path
 import sys
@@ -44,12 +44,12 @@ def compare_reports(reports, row, plate, tip):
                 raise AssertionError((row[:5], column, actual, row[column]))
 
 
-def replay(library, table, flat):
+def replay(library, table, flat, resistance=False):
     with table.open(newline="", encoding="ascii") as data:
         rows = [list(map(float, row)) for row in csv.reader(data)]
-    if len(rows) != 128:
+    if len(rows) != (64 if resistance else 128):
         raise AssertionError((table, len(rows)))
-    for nsc in (0, 1):
+    for nsc in range(int(resistance), 2):
         for reverse in (0, 1):
             with World(library, gravity=(0, 0, 0)) as world:
                 if nsc:
@@ -62,10 +62,13 @@ def replay(library, table, flat):
                 else:
                     plate = add_mesh(world, True, flat)
                     tip = add_mesh(world, False, flat)
+                if resistance:
+                    for body in (plate, tip):
+                        world.set_contact_resistance(body, rolling=1 / 32, spinning=1 / 64)
                 check = TestCase()
                 check.assertEqual(world.contact_reports(), [])
                 for step in range(1, 33):
-                    index = 64 * nsc + 32 * reverse + step - 1
+                    index = 64 * (nsc - int(resistance)) + 32 * reverse + step - 1
                     row = rows[index]
                     if row[:4] != [nsc, reverse, step, step * DT] or len(row) != 43 + 17 * row[4]:
                         raise AssertionError((table, index, row[:5]))
@@ -83,12 +86,16 @@ def replay(library, table, flat):
                     # Both files store the tip first regardless of insertion order.
                     for body, offset in ((tip, 5), (plate, 24)):
                         motion = world.motion(body)
+                        rotation = world.rotation(body)
+                        check.assertEqual(rotation.time, row[3])
                         load = world.contact_load(body)
                         if motion.time != row[3] or load.time != row[3]:
                             raise AssertionError((table, index, motion.time, load.time))
                         for start, vector, tol in (
                             (offset, motion.position, 1e-12),
+                            (offset + 3, rotation.orientation, 1e-12),
                             (offset + 7, motion.velocity, 1e-12),
+                            (offset + 10, rotation.angular_velocity, 1e-12),
                             (offset + 13, load.force, 1e-10),
                             (offset + 16, load.torque, 1e-10),
                         ):
@@ -115,6 +122,9 @@ def validation(library):
         check.assertRaises(ValueError, world.attach_mesh, body, vertices, faces, -1)
         check.assertRaises(ValueError, world.attach_mesh, body, [(0, 1, float("nan"))], faces)
         check.assertRaises(ValueError, world.set_mesh_nsc, -1)
+        check.assertRaises(ValueError, world.set_contact_resistance, body, -1)
+        check.assertRaises(ValueError, world.set_contact_resistance, body, 0, float("nan"))
+        check.assertRaises(IndexError, world.rotation, other + 1)
         check.assertRaises(ValueError, world.set_mesh_nsc, .5, float("inf"))
         check.assertRaises(ValueError, world.set_velocity, body, (1, 2))
         check.assertRaises(ValueError, world.apply_force, body, (float("inf"), 0, 0))
@@ -136,3 +146,5 @@ if __name__ == "__main__":
     validation(library)
     replay(library, Path(directory) / "mesh-vertex-spin.csv", False)
     replay(library, Path(directory) / "mesh-vertex-flat.csv", True)
+    replay(library, Path(directory) / "mesh-vertex-resistance.csv", False, True)
+    replay(library, Path(directory) / "mesh-vertex-flat-resistance.csv", True, True)

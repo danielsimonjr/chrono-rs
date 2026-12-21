@@ -595,7 +595,7 @@ pub struct System {
     solver_settings: crate::joints::SolverSettings,
     pub joints: Vec<crate::joints::Joint>,
     reactions: Vec<f64>,
-    distance_reactions: Vec<(usize, f64)>,
+    distance_reactions: Vec<(usize, crate::joints::DistanceSample)>,
     prismatic_reactions: Vec<(usize, crate::joints::JointReaction)>,
     universal_reactions: Vec<(usize, [crate::joints::UniversalReaction; 2])>,
     /// Normal Hooke penalty coefficients in N/m and N s/m.
@@ -822,6 +822,20 @@ impl System {
     /// Tension is positive, compression negative and inactive limits give zero.
     /// Unavailable before stepping or immediately after a restore.
     pub fn distance_reaction(&self, id: usize) -> Option<f64> {
+        Some(self.distance_sample(id)?.tension)
+    }
+
+    /// Reactions at the two rod or distance-limit endpoints in body order.
+    /// As in ChLinkDistance, the signed tension uses the line of centers
+    /// between the updated anchors. Torques about the anchors are zero.
+    /// Slack limits give zero force even at coincident endpoints. Indices
+    /// refer to the last accepted step. Read reactions before changing
+    /// joint order. Unrepresentable loads return None.
+    pub fn distance_reactions(&self, id: usize) -> Option<[crate::joints::AnchorReaction; 2]> {
+        self.distance_sample(id)?.loads()
+    }
+
+    fn distance_sample(&self, id: usize) -> Option<&crate::joints::DistanceSample> {
         use crate::joints::Joint;
         if !matches!(
             self.joints.get(id)?,
@@ -833,7 +847,7 @@ impl System {
             .distance_reactions
             .binary_search_by_key(&id, |entry| entry.0)
             .ok()?;
-        Some(self.distance_reactions[slot].1)
+        Some(&self.distance_reactions[slot].1)
     }
 
     /// Motor effort, gear torque or rack force on body B at the last successful
@@ -1202,8 +1216,10 @@ impl System {
     }
 
     /// Express the last successful step's [contact load](Self::contact_load)
-    /// about a fixed world point. Pass the updated center of mass to match
-    /// Chrono's post-step contact report. Editing the body pose does not move
+    /// about a fixed world point. Pass the updated center of mass for the
+    /// post-step moment arm. This includes the direct rolling and spinning
+    /// couples, which Chrono reports separately from the force moments
+    /// returned by `GetContactTorque()`. Editing the body pose does not move
     /// the original contact witnesses. Unknown bodies, non-finite points and
     /// unrepresentable moments return `None`.
     pub fn contact_load_at(&self, id: usize, point: Vec3) -> Option<ContactLoad> {

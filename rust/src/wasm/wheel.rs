@@ -173,6 +173,22 @@ pub extern "C" fn wheel_terrain_sample(x: f64, y: f64) -> usize {
     WORLD.with_borrow(|world| sample_terrain(world.wheel_terrain(), x, y))
 }
 
+#[no_mangle]
+pub extern "C" fn wheel_alignment(id: usize, mount: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(state) = world.wheel_alignment(id, mount) else {
+            return 0;
+        };
+        let p = state.position;
+        let v = state.velocity;
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend([p.x, p.y, p.z, v.x, v.y, v.z, state.yaw, state.camber]);
+            data.len()
+        })
+    })
+}
+
 /// Pack position, WXYZ rotation, linear and angular velocity, spin, depth,
 /// force and moment. Return the number of doubles, or zero on failure.
 #[no_mangle]

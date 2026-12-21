@@ -69,6 +69,11 @@ fn witness_copies_are_bound_to_one_accepted_step() {
         assert_eq!(chrono_rs_mesh_attach(world, i as u32, triangle(), 0.01), 1);
     }
     assert_eq!(chrono_rs_contact_count(world).count, 0);
+    assert_eq!(chrono_rs_contact_resistance(world, 0, 0.25, 0.125), 1);
+    assert_eq!(chrono_rs_contact_resistance(world, 1, -1., 0.), 0);
+    assert_eq!(chrono_rs_contact_resistance(world, 2, 0., 0.), 0);
+    let rotation = chrono_rs_rotation(world, 0);
+    assert_eq!([rotation.time, rotation.w, rotation.wx], [0., 1., 0.]);
     assert_eq!(chrono_rs_step(world, 1e-5), 1);
     let batch = chrono_rs_contact_count(world);
     assert!(batch.count > 0);
@@ -93,5 +98,7 @@ fn witness_copies_are_bound_to_one_accepted_step() {
     assert!(chrono_rs_contact_report(world, batch.time, 0).time.is_nan());
     assert_eq!(chrono_rs_destroy(world), 1);
     assert_eq!(chrono_rs_contact_count(world).count, -1);
+    assert!(chrono_rs_rotation(world, 0).time.is_nan());
+    assert_eq!(chrono_rs_contact_resistance(world, 1, 0., 0.), 0);
     assert!(chrono_rs_contact_report(world, batch.time, 0).time.is_nan());
 }

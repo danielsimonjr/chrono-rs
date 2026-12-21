@@ -1,6 +1,10 @@
 //! Owned mesh construction and force queries for the native adapters.
 use super::{with_world, Nsc, Solver, Vec3, REGISTRY};
-use crate::{geometry::CollisionMesh, physics::MeshContactMode, surface::TriangleMesh};
+use crate::{
+    geometry::CollisionMesh,
+    physics::{ContactResistance, MeshContactMode},
+    surface::TriangleMesh,
+};
 
 const LIMIT: usize = 65_536;
 
@@ -147,6 +151,26 @@ pub extern "C" fn chrono_rs_mesh_contact(
             world.joint_solver = Solver::BarzilaiBorweinContact;
         }
         world.mesh_contact_mode = MeshContactMode::Scalar;
+        Some(1)
+    })
+    .unwrap_or(0)
+}
+
+/// Set per-body NSC rolling and spinning lengths in metres. Each pair
+/// uses the smaller value for each direction. Zero disables that component.
+#[no_mangle]
+pub extern "C" fn chrono_rs_contact_resistance(
+    handle: u32,
+    id: u32,
+    rolling: f64,
+    spinning: f64,
+) -> i32 {
+    let resistance = ContactResistance { rolling, spinning };
+    if !resistance.valid() {
+        return 0;
+    }
+    with_world(handle, |world| {
+        world.body_mut(id as usize)?.resistance = resistance;
         Some(1)
     })
     .unwrap_or(0)
