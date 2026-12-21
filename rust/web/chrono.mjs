@@ -1832,6 +1832,16 @@ function meshApi(wasm, gravity) {
             check(wasm.mesh_tetra(...corners(ids, nodes), density, young, poisson) === solids);
             return solids++;
         },
+        setTetraDamping(i, damping) {
+            const { alpha, beta } = damping ?? {};
+            check(Number.isFinite(alpha) && Number.isFinite(beta));
+            check(wasm.mesh_set_tetra_damping(index(i, solids), alpha, beta));
+        },
+        tetraDampingForces(i) {
+            const size = wasm.mesh_tetra_damping_forces(index(i, solids));
+            check(size === 12);
+            return forceRows(geometryResult(wasm, size));
+        },
         tetraCorotated(i) {
             const size = wasm.mesh_tetra_corotated(index(i, solids));
             check(size === 24);

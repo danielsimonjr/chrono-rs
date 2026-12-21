@@ -194,3 +194,18 @@ fn invalid_coefficients_lengths_and_element_indices_are_rejected() {
     let model = make(&[DAMPING]).unwrap();
     assert!(model.solid_damping_forces(1).is_err());
 }
+
+#[test]
+fn mesh_snapshot_retains_damping_and_allows_explicit_override() {
+    let mut mesh = tetrahedron(true);
+    mesh.set_corotated(true);
+    mesh.set_velocity(3, Vec3::Z).unwrap();
+    mesh.set_tetra_damping(0, DAMPING).unwrap();
+    let expected = mesh.tetra_damping_forces(0).unwrap();
+    assert!(expected[3].z < 0.);
+    let snapshot = Network::from_mesh(&mesh, Options::default()).unwrap();
+    let undamped = Network::from_damped_mesh(&mesh, Options::default(), &[]).unwrap();
+    mesh.set_tetra_damping(0, Rayleigh::default()).unwrap();
+    assert_eq!(snapshot.solid_damping_forces(0).unwrap(), expected);
+    assert_eq!(undamped.solid_damping_forces(0).unwrap(), [Vec3::ZERO; 4]);
+}

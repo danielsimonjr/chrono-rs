@@ -138,7 +138,8 @@ impl Network {
     /// order. The loads passed to initialize and step are additional forces.
     /// Fixed nodes remain at their reference positions.
     pub fn from_mesh(mesh: &Mesh, options: Options) -> Result<Self, LinearError> {
-        Self::from_damped_mesh(mesh, options, &[])
+        let damping: Vec<_> = mesh.solids.iter().map(|s| s.damping).collect();
+        Self::from_damped_mesh(mesh, options, &damping)
     }
 
     /// Like [Self::from_mesh], with one pair of Rayleigh damping coefficients

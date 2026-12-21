@@ -214,6 +214,24 @@ pub extern "C" fn network_bar(i: usize) -> i32 {
     })
 }
 
+#[no_mangle]
+pub extern "C" fn mesh_set_tetra_damping(i: usize, alpha: f64, beta: f64) -> bool {
+    MESH.with_borrow_mut(|m| m.set_tetra_damping(i, Rayleigh { alpha, beta }).is_ok())
+}
+
+fn write_forces(forces: [Vec3; 4]) -> i32 {
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        append_forces(out, forces);
+        out.len() as i32
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mesh_tetra_damping_forces(i: usize) -> i32 {
+    MESH.with_borrow(|m| m.tetra_damping_forces(i).map_or(-1, write_forces))
+}
+
 fn write_solid(solid: crate::tetra::Corotated) -> i32 {
     DATA.with_borrow_mut(|out| {
         out.clear();
@@ -272,11 +290,7 @@ pub extern "C" fn network_damping(i: usize) -> i32 {
             return -1;
         };
         match model.solid_damping_forces(i) {
-            Ok(forces) => DATA.with_borrow_mut(|out| {
-                out.clear();
-                append_forces(out, forces);
-                out.len() as i32
-            }),
+            Ok(forces) => write_forces(forces),
             Err(error) => error_code(error),
         }
     })
