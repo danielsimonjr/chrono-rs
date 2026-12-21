@@ -3303,6 +3303,17 @@ endpoint orders. Compare tip positions and velocities, incoming element
 forces and the link reaction. This comparison isolates bilateral links
 without simultaneous contact or friction.
 
+### Implicit motion of an offset node on a tetrahedral face
+
+Run `bash src/tests/rust/fea-dynamic-face.sh BUILD OUT` and compare
+`OUT/cpp.csv` with `rust/tests/fea-dynamic-face.csv`. A 2 kg point
+follows a triangle with two moving corners at a 0.125 m normal offset.
+Rust and WebAssembly compare 32 steps of positions, velocities and
+reactions. The point momentum check confirms that the physical force
+is the negative of this checkout's `GetReactionOnNode()`. The JavaScript
+replay also reverses winding and offset together. This is a bilateral
+attachment without separation, sliding friction or contact detection.
+
 ### Implicit motion of a body on deformable supports
 
 Run `bash src/tests/rust/fea-dynamic-body.sh BUILD OUT` and compare

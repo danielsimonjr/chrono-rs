@@ -121,7 +121,7 @@ impl Mesh {
             let matrix = CsrMatrix::from_triplets(rhs.len(), entries)?;
             matrix.solve(&rhs, tolerance, 2 * rhs.len() + 10)?
         };
-        self.accept_solution(step, supports, bases, &x)
+        self.accept_solution(step, supports, bases, &x, &[])
     }
 
     fn assemble_system(
@@ -280,6 +280,7 @@ impl Mesh {
         supports: &[Node],
         bases: Vec<Option<usize>>,
         x: &[f64],
+        faces: &[FaceLink],
     ) -> Result<(), AnalysisError> {
         let mut next = self.nodes.clone();
         for (id, (n, base)) in next.iter_mut().zip(bases).enumerate() {
@@ -305,6 +306,9 @@ impl Mesh {
         }
         if step.is_some() {
             self.validate_corotated(&next)?;
+        }
+        for face in faces {
+            face.evaluate_nodes(&next)?;
         }
         self.nodes = next;
         Ok(())

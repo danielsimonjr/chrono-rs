@@ -1345,7 +1345,8 @@ function meshApi(wasm, gravity) {
         if (multiple) check(Array.isArray(body) && body.length > 0);
         const bodies = multiple ? body : movable ? [body] : [];
         check(Array.isArray(links) && links.length <= nodes * Math.max(1, bodies.length));
-        if (dynamic) {
+        const stepFaces = kind === "stepFaces";
+        if (dynamic || stepFaces) {
             check(Number.isFinite(dt) && dt > 0);
         } else {
             check(links.length >= 2 * bodies.length);
@@ -1353,7 +1354,7 @@ function meshApi(wasm, gravity) {
             check(Number.isFinite(tolerance) && tolerance > 0);
         }
         const frameLinks = kind === "frames" || movable;
-        const stride = multiple ? 10 : frameLinks ? 9 : kind === "faces" ? 7 : 2;
+        const stride = multiple ? 10 : frameLinks ? 9 : (stepFaces || kind === "faces") ? 7 : 2;
         const records = new Float64Array(stride * links.length);
         for (let i = 0; i < links.length; i++) {
             if (kind === "links") {
@@ -1402,6 +1403,12 @@ function meshApi(wasm, gravity) {
             header.set([...vector(position), ...rotation, mass, ...vector(force), ...vector(torque)], width * i);
         }
         writeVectors(wasm, wasm.mesh_values, header, records);
+        if (stepFaces) {
+            check(wasm.mesh_step_chrono_faces(dt, links.length) === links.length);
+            if (!links.length) return [];
+            const data = geometryResult(wasm, 3 * links.length);
+            return links.map((_, i) => Array.from(data.subarray(3 * i, 3 * i + 3)));
+        }
         if (dynamic) {
             const start = 13 * bodies.length;
             const size = start + 3 * links.length;
@@ -2032,6 +2039,9 @@ function meshApi(wasm, gravity) {
         },
         solveStaticLinks(links, maxIterations = 50, tolerance = 1e-10) {
             return meshConstraints(links, maxIterations, tolerance, "links");
+        },
+        stepChronoFaces(dt, links) {
+            return meshConstraints(links, undefined, undefined, "stepFaces", undefined, dt);
         },
         solveStaticFaces(links, maxIterations = 50, tolerance = 1e-10) {
             return meshConstraints(links, maxIterations, tolerance, "faces");
