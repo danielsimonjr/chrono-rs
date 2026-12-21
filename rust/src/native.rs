@@ -13,13 +13,18 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+mod mesh;
+pub use mesh::*;
+
 struct Registry {
     last: u32,
+    drafts: BTreeMap<u32, mesh::Draft>,
     worlds: BTreeMap<u32, Arc<Mutex<System>>>,
 }
 
 static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
     last: 0,
+    drafts: BTreeMap::new(),
     worlds: BTreeMap::new(),
 });
 

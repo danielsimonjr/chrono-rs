@@ -60,10 +60,35 @@ pub extern "C" fn prismatic_reaction(id: usize) -> usize {
     WORLD.with_borrow(|world| write_reaction(world.prismatic_reaction(id)))
 }
 
-/// World wrench on A at the universal joint, in force then torque order.
+/// World wrench on A about B's anchor, in force then torque order.
 #[no_mangle]
 pub extern "C" fn universal_reaction(id: usize) -> usize {
     WORLD.with_borrow(|world| write_reaction(world.universal_reaction(id)))
+}
+
+/// World-space reactions on the two bodies of a universal joint, A first.
+#[no_mangle]
+pub extern "C" fn universal_reactions(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(loads) = world.universal_reactions(id) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            for load in loads {
+                for v in [
+                    load.anchor,
+                    load.force,
+                    load.torque,
+                    load.center,
+                    load.center_torque,
+                ] {
+                    out.extend([v.x, v.y, v.z]);
+                }
+            }
+            out.len()
+        })
+    })
 }
 
 fn write_reaction(reaction: Option<crate::joints::JointReaction>) -> usize {
@@ -1148,33 +1173,53 @@ pub extern "C" fn contact_solve_stats() -> usize {
     })
 }
 
+fn contact_data<T>(rows: &[T], width: usize, write: impl Fn(&mut Vec<f64>, &T)) -> i32 {
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        let Some(len) = rows
+            .len()
+            .checked_mul(width)
+            .filter(|n| *n <= i32::MAX as usize)
+        else {
+            return -1;
+        };
+        if out.try_reserve(len).is_err() {
+            return -1;
+        }
+        for row in rows {
+            write(out, row);
+        }
+        len as i32
+    })
+}
+
+fn write_hit(out: &mut Vec<f64>, hit: &crate::physics::Hit) {
+    let c = hit.contact;
+    out.extend([hit.a as f64, hit.b as f64, c.depth, c.effective_radius]);
+    for v in [c.normal, c.point_a, c.point_b] {
+        out.extend([v.x, v.y, v.z]);
+    }
+}
+
 /// Return 13 scalars per active witness, zero for no contact and -1 on error.
 #[no_mangle]
 pub extern "C" fn contact_geometry() -> i32 {
     WORLD.with_borrow_mut(|system| {
-        let Ok(hits) = system.contacts() else {
-            return -1;
-        };
-        DATA.with_borrow_mut(|out| {
-            out.clear();
-            let Some(len) = hits
-                .len()
-                .checked_mul(13)
-                .filter(|n| *n <= i32::MAX as usize)
-            else {
-                return -1;
-            };
-            if out.try_reserve(len).is_err() {
-                return -1;
+        system
+            .contacts()
+            .map_or(-1, |hits| contact_data(hits, 13, write_hit))
+    })
+}
+
+/// Last accepted step's geometry plus world force and direct couple on B.
+#[no_mangle]
+pub extern "C" fn contact_reports() -> i32 {
+    WORLD.with_borrow(|system| {
+        contact_data(system.contact_reports(), 19, |out, row| {
+            write_hit(out, &row.hit);
+            for v in [row.force, row.torque] {
+                out.extend([v.x, v.y, v.z]);
             }
-            for hit in hits {
-                let c = hit.contact;
-                out.extend([hit.a as f64, hit.b as f64, c.depth, c.effective_radius]);
-                for v in [c.normal, c.point_a, c.point_b] {
-                    out.extend([v.x, v.y, v.z]);
-                }
-            }
-            len as i32
         })
     })
 }

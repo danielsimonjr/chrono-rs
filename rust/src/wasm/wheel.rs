@@ -1,4 +1,4 @@
-//! Wheel and optional Fiala tire assembly for a rigid spindle.
+//! Wheel and optional Fiala or TMeasy tire assembly for a rigid spindle.
 use super::{
     driving::{add_grid, sample_terrain},
     geometry::{DATA, INPUT},
@@ -6,8 +6,8 @@ use super::{
 };
 use crate::{
     math::{Frame, Quat, Vec3},
-    terrain::Terrain,
-    wheel::{FialaTire, WheelSpec},
+    terrain::{DiscMethod, Terrain},
+    wheel::{FialaTire, TMeasyTire, WheelSpec},
 };
 use std::cell::RefCell;
 
@@ -15,7 +15,7 @@ thread_local! {
     static WHEEL: RefCell<Option<WheelSpec>> = const { RefCell::new(None) };
 }
 
-fn parse_input<T>(parse: fn(&str) -> Option<T>) -> Option<T> {
+fn parse_input<T>(parse: impl FnOnce(&str) -> Option<T>) -> Option<T> {
     let bytes = INPUT.take();
     parse(std::str::from_utf8(&bytes).ok()?)
 }
@@ -35,22 +35,40 @@ pub extern "C" fn wheel_add(spindle: usize, offset: f64, has_tire: u32) -> i32 {
     let Some(spec) = WHEEL.take() else {
         return -1;
     };
-    let tire = match has_tire {
-        0 => None,
-        1 => {
-            let Some(tire) = parse_input(FialaTire::from_json) else {
-                return -1;
-            };
-            Some(tire)
-        }
-        _ => return -1,
-    };
     WORLD.with_borrow_mut(|world| {
-        world
-            .add_wheel(spindle, spec, offset, tire)
-            .and_then(|id| i32::try_from(id).ok())
-            .unwrap_or(-1)
+        let id = match has_tire {
+            0 => world.add_wheel(spindle, spec, offset, None),
+            1 => parse_input(|text| {
+                if let Some(tire) = FialaTire::from_json(text) {
+                    world.add_wheel(spindle, spec, offset, Some(tire))
+                } else {
+                    world.add_tmeasy_wheel(spindle, spec, offset, TMeasyTire::from_json(text)?)
+                }
+            }),
+            _ => None,
+        };
+        id.and_then(|id| i32::try_from(id).ok()).unwrap_or(-1)
     })
+}
+
+#[no_mangle]
+pub extern "C" fn wheel_fit_tmeasy(id: usize) -> bool {
+    let Some(tire) = parse_input(TMeasyTire::from_json) else {
+        return false;
+    };
+    WORLD.with_borrow_mut(|world| world.fit_tmeasy(id, tire).is_some())
+}
+
+#[no_mangle]
+pub extern "C" fn wheel_tmeasy_bristles(id: usize) -> usize {
+    let Some(b) = WORLD.with_borrow(|world| world.tmeasy_bristles(id)) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend(b);
+    });
+    b.len()
 }
 
 #[no_mangle]
@@ -203,6 +221,33 @@ pub extern "C" fn wheel_state(id: usize) -> usize {
     })
 }
 
+fn disc_method(value: u32) -> Option<DiscMethod> {
+    match value {
+        0 => Some(DiscMethod::Single),
+        1 => Some(DiscMethod::FourPoints),
+        2 => Some(DiscMethod::Envelope),
+        _ => None,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn wheel_set_disc_method(id: usize, value: u32) -> bool {
+    let Some(method) = disc_method(value) else {
+        return false;
+    };
+    WORLD.with_borrow_mut(|world| world.set_wheel_disc_method(id, method))
+}
+
+#[no_mangle]
+pub extern "C" fn wheel_disc_method(id: usize) -> i32 {
+    WORLD.with_borrow(|world| match world.wheel_disc_method(id) {
+        Some(DiscMethod::Single) => 0,
+        Some(DiscMethod::FourPoints) => 1,
+        Some(DiscMethod::Envelope) => 2,
+        None => -1,
+    })
+}
+
 /// Return 11 patch values, zero on a miss, or -1 on invalid input.
 #[no_mangle]
 pub extern "C" fn disc_terrain_contact(
@@ -216,12 +261,8 @@ pub extern "C" fn disc_terrain_contact(
     width: f64,
     method: u32,
 ) -> i32 {
-    use crate::terrain::DiscMethod;
-    let method = match method {
-        0 => DiscMethod::Single,
-        1 => DiscMethod::FourPoints,
-        2 => DiscMethod::Envelope,
-        _ => return -1,
+    let Some(method) = disc_method(method) else {
+        return -1;
     };
     WORLD.with_borrow(|world| {
         let patch = match world.wheel_terrain().disc_contact(

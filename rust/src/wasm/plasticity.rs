@@ -53,6 +53,16 @@ fn read_strain() -> Option<[f64; 6]> {
 /// does not advance the material's committed strain or plastic work.
 #[no_mangle]
 pub extern "C" fn plastic_update(commit: bool) -> i32 {
+    evaluate(commit, false)
+}
+
+/// Same layout as `plastic_update` with an incremental strain input.
+#[no_mangle]
+pub extern "C" fn plastic_increment(commit: bool) -> i32 {
+    evaluate(commit, true)
+}
+
+fn evaluate(commit: bool, increment: bool) -> i32 {
     let Some(strain) = read_strain() else {
         return -1;
     };
@@ -60,10 +70,11 @@ pub extern "C" fn plastic_update(commit: bool) -> i32 {
         let Some(model) = slot else {
             return -1;
         };
-        let response = if commit {
-            model.update(strain)
-        } else {
-            model.trial(strain)
+        let response = match (commit, increment) {
+            (false, false) => model.trial(strain),
+            (true, false) => model.update(strain),
+            (false, true) => model.trial_increment(strain),
+            (true, true) => model.update_increment(strain),
         };
         match response {
             Ok(state) => output(&state),

@@ -1,12 +1,12 @@
-//! Projected Jacobi, Chrono PSOR, APGD and BB. INPUT holds little-endian f64 values:
+//! Projected Jacobi, Chrono PSOR, APGD, ADMM and BB. INPUT holds little-endian f64 values:
 //! inverse masses and free velocities (masses and RHS for lumped solves),
 //! then each row's flags, lower, upper, bias,
 //! compliance, initial impulse, entry count and (index, coefficient) pairs.
 //! Contact solves append (slide, roll, spin) triples. The sliding-only
-//! Jacobi and BB entry points take one coefficient per contact.
+//! Jacobi, ADMM and BB entry points take one coefficient per contact.
 
 use super::geometry::{index, DATA, INPUT};
-use crate::solver::{Apgd, Bb, ChronoPsor, Constraint, JacobiSolution, PJacobi, SolveError};
+use crate::solver::{Admm, Apgd, Bb, ChronoPsor, Constraint, JacobiSolution, PJacobi, SolveError};
 
 enum Method {
     PJacobi(PJacobi),
@@ -14,6 +14,7 @@ enum Method {
     LumpedPsor(ChronoPsor),
     Apgd(Apgd),
     Bb(Bb),
+    Admm(Admm, bool),
 }
 
 fn values(input: &[u8]) -> impl Iterator<Item = f64> + '_ {
@@ -165,6 +166,61 @@ pub extern "C" fn solve_bb_contacts(
     )
 }
 
+macro_rules! admm_export {
+    ($name:ident, $fast:literal) => {
+        /// Cold-start ADMM, sliding triples. DATA holds completed solves, primal
+        /// and dual infinity norms, convergence flag, velocities and KKT impulses.
+        #[no_mangle]
+        pub extern "C" fn $name(
+            n: usize,
+            rows: usize,
+            entries: usize,
+            contacts: usize,
+            max_iterations: usize,
+            primal_tolerance: f64,
+            dual_tolerance: f64,
+            rho: f64,
+            sigma: f64,
+            adaptive: u32,
+        ) -> i32 {
+            if adaptive > 1
+                || contacts.checked_mul(3) != Some(rows)
+                || rows > crate::dense::MAX_DOF
+                || entries > 1_000_000
+                || max_iterations > 100_000
+            {
+                return -1;
+            }
+            // Bound assembly, triangular solves and worst-case refactorizations.
+            let m = rows as u64;
+            let it = max_iterations as u64;
+            let factors = if adaptive == 1 { 1 + it.div_ceil(5) } else { 1 };
+            if m * (entries as u64) + it * m * m + factors * m * m * m / 6 > 100_000_000 {
+                return -1;
+            }
+            let solver = Admm {
+                max_iterations,
+                primal_tolerance,
+                dual_tolerance,
+                rho,
+                sigma,
+                adaptive: adaptive != 0,
+            };
+            run(
+                n,
+                rows,
+                entries,
+                contacts,
+                1,
+                0,
+                Method::Admm(solver, $fast),
+            )
+        }
+    };
+}
+admm_export!(solve_admm_contacts, false);
+admm_export!(solve_admm_nesterov, true);
+
 fn run(
     n: usize,
     rows: usize,
@@ -179,6 +235,7 @@ fn run(
         Method::PJacobi(s) => (s.max_iterations, 0),
         Method::ChronoPsor(s) | Method::LumpedPsor(s) => (s.max_iterations, 0),
         Method::Apgd(s) => (s.max_iterations, n),
+        Method::Admm(s, _) => (s.max_iterations, 0),
         Method::Bb(s) => (s.max_iterations, n),
     };
     if !(1..=100_000).contains(&n)
@@ -272,6 +329,23 @@ fn solve(
         Method::LumpedPsor(solver) => solver
             .solve_lumped_resistance(&diagonal, &vector, &mut constraints, joint_rows, &friction)
             .map(|s| sweep_output(s, &constraints)),
+        Method::Admm(solver, fast) => {
+            let mu: Vec<_> = friction.iter().map(|v| v[0]).collect();
+            let solve = if fast {
+                Admm::solve_nesterov_contacts
+            } else {
+                Admm::solve_contacts
+            };
+            solve(&solver, &diagonal, &vector, &mut constraints, &mu).map(|s| {
+                let header = [
+                    s.iterations as f64,
+                    s.primal,
+                    s.dual,
+                    f64::from(s.converged),
+                ];
+                output(&header, s.velocity, &constraints)
+            })
+        }
         Method::Bb(solver) => {
             let mu: Vec<_> = friction.iter().map(|v| v[0]).collect();
             solver

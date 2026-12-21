@@ -29,6 +29,7 @@ pub struct DiscContact {
     pub forward: Vec3,
     /// Positive penetration in metres.
     pub depth: f64,
+    /// Road coefficient after Chrono’s float terrain query, before tire limits.
     pub friction: f64,
 }
 
@@ -128,7 +129,13 @@ impl Terrain {
                 for i in 0..=100 {
                     let x = -radius + f64::from(i) * step;
                     let a = center + x * horizontal;
-                    let rim = a.z - (radius * radius - x * x).max(0.).sqrt();
+                    let radicand = radius * radius - x * x;
+                    // The last x can round just beyond the disc. Chrono's
+                    // sqrt then gives NaN and the depth > 0 test skips it.
+                    if radicand < 0. {
+                        continue;
+                    }
+                    let rim = a.z - radicand.sqrt();
                     let overlap = self.at_disc(a)?.height - rim;
                     if !overlap.is_finite() {
                         return Err(DiscError::InvalidSample);
@@ -158,12 +165,18 @@ impl Terrain {
         if forward.norm() <= 1e-12 {
             return Ok(None);
         }
+        // ChTerrain::GetProperties writes mu through a float reference.
+        // Keep the original terrain and its checkpoint at full precision.
+        let friction = f64::from(patch.friction as f32);
+        if !friction.is_finite() {
+            return Err(DiscError::InvalidSample);
+        }
         Ok(Some(DiscContact {
             point: patch.point,
             normal: patch.normal,
             forward: forward.normalized(),
             depth,
-            friction: patch.friction,
+            friction,
         }))
     }
 

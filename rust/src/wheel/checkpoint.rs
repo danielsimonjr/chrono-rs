@@ -1,6 +1,6 @@
 //! Wheel mass properties are already part of the serialized spindle.
 //! Recreate only the mounts and tire parameters on restore.
-use super::{FialaTire, Terrain, Wheel};
+use super::{DiscMethod, FialaTire, TMeasyTire, Terrain, Tire, Wheel};
 use crate::{
     archive::{Reader, Writer},
     physics::Body,
@@ -13,12 +13,45 @@ impl Wheel {
     pub(crate) fn write(&self, w: &mut Writer) -> Option<()> {
         w.usize(self.spindle)?;
         w.f64(self.offset)?;
-        w.bool(self.tire.is_some())?;
-        if let Some(t) = &self.tire {
+        // Bits 0..1 identify the tire, bits 2..3 its geometry sampler.
+        // Legacy single-point records keep tags 0, 1 and 2 byte for byte.
+        let kind = match &self.tire {
+            None => 0,
+            Some(Tire::Fiala(_)) => 1,
+            Some(Tire::TMeasy(..)) => 2,
+        };
+        let method = match self.method {
+            DiscMethod::Single => 0,
+            DiscMethod::FourPoints => 1,
+            DiscMethod::Envelope => 2,
+        };
+        w.u8(kind | (method << 2))?;
+        if let Some(tire) = &self.tire {
             w.bool(self.road.is_some())?;
             if let Some(road) = &self.road {
                 road.write(w)?;
             }
+            let t = match tire {
+                Tire::Fiala(t) => t,
+                Tire::TMeasy(t, b) => {
+                    w.f64(t.mass)?;
+                    w.vec3(t.inertia)?;
+                    for x in [
+                        t.radius,
+                        t.width,
+                        t.rim_radius,
+                        t.nominal_load,
+                        t.stiffness,
+                        t.rolling_resistance,
+                        t.friction,
+                    ] {
+                        w.f64(x)?;
+                    }
+                    w.bool(t.passenger)?;
+                    w.f64(b[0])?;
+                    return w.f64(b[1]);
+                }
+            };
             w.f64(t.mass)?;
             w.vec3(t.inertia)?;
             for value in [
@@ -48,15 +81,46 @@ impl Wheel {
         let spindle = r.usize()?;
         bodies.get(spindle)?;
         let offset = r.f64()?;
+        let tag = r.u8()?;
+        let method = match tag >> 2 {
+            0 => DiscMethod::Single,
+            1 => DiscMethod::FourPoints,
+            2 => DiscMethod::Envelope,
+            _ => return None,
+        };
         let mut wheel = Self {
+            method,
             spindle,
             offset,
             road: None,
             tire: None,
         };
-        if r.bool()? {
+        if tag != 0 {
+            let tag = tag & 3;
+            if tag != 1 && tag != 2 {
+                return None;
+            }
             if r.bool()? {
                 wheel.road = Some(Terrain::read(r)?);
+            }
+            if tag == 2 {
+                let t = TMeasyTire {
+                    mass: r.f64()?,
+                    inertia: r.vec3()?,
+                    radius: r.f64()?,
+                    width: r.f64()?,
+                    rim_radius: r.f64()?,
+                    nominal_load: r.f64()?,
+                    stiffness: r.f64()?,
+                    rolling_resistance: r.f64()?,
+                    friction: r.f64()?,
+                    passenger: r.bool()?,
+                };
+                if !t.valid() {
+                    return None;
+                }
+                wheel.tire = Some(Tire::TMeasy(t, [r.f64()?, r.f64()?]));
+                return Some(wheel);
             }
             let mut tire = FialaTire {
                 mass: r.f64()?,
@@ -83,7 +147,7 @@ impl Wheel {
             if !tire.valid() {
                 return None;
             }
-            wheel.tire = Some(tire);
+            wheel.tire = Some(Tire::Fiala(tire));
         }
         Some(wheel)
     }
@@ -115,7 +179,10 @@ mod tests {
         copy.wheels[0].spindle = id + 1;
         assert!(copy.checkpoint().is_none());
         copy.wheels[0].spindle = id;
-        copy.wheels[0].tire.as_mut().unwrap().curve[1][0] = 0.;
+        let Some(Tire::Fiala(tire)) = &mut copy.wheels[0].tire else {
+            panic!()
+        };
+        tire.curve[1][0] = 0.;
         assert!(copy.checkpoint().is_none());
     }
 }

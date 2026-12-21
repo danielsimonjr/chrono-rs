@@ -79,3 +79,19 @@ const large = await pending;
 assert.equal(large.factor([1e308, 1e308, 1e308]).storedEntries, 3);
 assert.deepEqual([...large.solve([1e308, 0]).x], [1, 0]);
 assert.equal(large.errors([1, 0], [0, 0]).backwardError, .5);
+
+// Compare the MUMPS engine outputs using a reused portable LU analysis.
+const mumps = await readFile(new URL("mumps-engine.csv", import.meta.url), "utf8");
+const reuse = await createDirectSolver(module, { size: 3, pattern: [[0,0],[1,1],[2,2]] });
+for (const line of mumps.trim().split("\n")) {
+    const r = line.split(",").map(Number);
+    const report = reuse.factor(r.slice(0, 3));
+    const expected = r.slice(6, 9), rhs = [2, 1, 3];
+    assert.equal(r[3], 0);
+    assert.deepEqual(report.nullPivots, r[4] === 0 ? [] : [r[5]]);
+    if (!r[4]) assert.deepEqual([...reuse.solve(rhs).x], expected);
+    else assert.throws(() => reuse.solve(rhs));
+    const metrics = reuse.errors(expected, rhs);
+    assert.equal(metrics.residualInf, r[9]);
+    assert.ok(Math.abs(metrics.backwardError - r[10]) < 1e-15);
+}

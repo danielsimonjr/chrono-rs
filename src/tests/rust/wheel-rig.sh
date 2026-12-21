@@ -67,7 +67,8 @@ class Track : public ChTerrain {
         return p.x()<0 ? 0 : p.x()<=.25 ? 1./256 : -.02;
     }
     ChVector3d GetPoint(const ChVector3d& p) const override { return {p.x(),p.y(),GetHeight(p)}; }
-    float GetCoefficientFriction(const ChVector3d& p) const override { return p.x()<0 ? .5f : .75f; }
+    // Exercise both the minimum grip clamp and a nonbinary road coefficient.
+    float GetCoefficientFriction(const ChVector3d& p) const override { return p.x()<0 ? .08f : .8f; }
 };
 
 void run(int scenario) {

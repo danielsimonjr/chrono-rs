@@ -1,7 +1,7 @@
 mod parts;
 use super::geometry::DATA;
 use crate::{
-    beam::{self, Beam, Displacement, Node},
+    beam::{self, Beam, Displacement, Node, Reaction, Section},
     math::Vec3,
     modal::{self, Mode},
     newmark::Newmark,
@@ -14,7 +14,9 @@ use std::cell::RefCell;
 struct Frame {
     nodes: Vec<Node>,
     beams: Vec<Beam>,
+    sections: Vec<Section>,
     solution: Vec<Displacement>,
+    reactions: Vec<Reaction>,
     elements: Vec<Element>,
     quadratic: Vec<crate::tetra10::Element>,
     stiffness: Vec<f64>,
@@ -42,6 +44,7 @@ pub extern "C" fn frame_node(
 ) {
     FRAME.with_borrow_mut(|f| {
         f.solution.clear();
+        f.reactions.clear();
         f.nodes.push(Node {
             position: Vec3::new(x, y, z),
             fixed,
@@ -65,6 +68,8 @@ pub extern "C" fn frame_beam(
 ) {
     FRAME.with_borrow_mut(|f| {
         f.solution.clear();
+        f.reactions.clear();
+        f.sections.push(Section::default());
         f.beams.push(Beam {
             a,
             b,
@@ -77,13 +82,52 @@ pub extern "C" fn frame_beam(
     });
 }
 
+/// Set the section placement of the last added beam for static analysis.
 #[no_mangle]
-pub extern "C" fn frame_solve() -> bool {
+pub extern "C" fn frame_section(cy: f64, cz: f64, sy: f64, sz: f64, rotation: f64) -> bool {
     FRAME.with_borrow_mut(|f| {
-        let Ok(solution) = beam::solve(&f.nodes, &f.beams) else {
+        let Some(section) = f.sections.last_mut() else {
             return false;
         };
-        f.solution = solution;
+        if ![cy, cz, sy, sz, rotation].into_iter().all(f64::is_finite) {
+            return false;
+        }
+        *section = Section {
+            centroid: [cy, cz],
+            shear_center: [sy, sz],
+            rotation,
+        };
+        f.solution.clear();
+        f.reactions.clear();
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn frame_solve() -> bool {
+    solve(false)
+}
+
+#[no_mangle]
+pub extern "C" fn frame_solve_sections() -> bool {
+    solve(true)
+}
+
+fn solve(reactions: bool) -> bool {
+    FRAME.with_borrow_mut(|f| {
+        if reactions || f.sections.iter().any(|s| *s != Section::default()) {
+            let Ok(result) = beam::solve_sections(&f.nodes, &f.beams, &f.sections) else {
+                return false;
+            };
+            f.solution = result.displacements;
+            f.reactions = result.reactions;
+        } else {
+            let Ok(solution) = beam::solve(&f.nodes, &f.beams) else {
+                return false;
+            };
+            f.solution = solution;
+            f.reactions.clear();
+        }
         true
     })
 }
@@ -95,6 +139,20 @@ pub extern "C" fn frame_read(id: usize, i: usize) -> f64 {
             return f64::NAN;
         };
         let (p, r) = (d.translation, d.rotation);
+        [p.x, p.y, p.z, r.x, r.y, r.z]
+            .get(i)
+            .copied()
+            .unwrap_or(f64::NAN)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn frame_reaction(id: usize, i: usize) -> f64 {
+    FRAME.with_borrow(|f| {
+        let Some(d) = f.reactions.get(id) else {
+            return f64::NAN;
+        };
+        let (p, r) = (d.force, d.torque);
         [p.x, p.y, p.z, r.x, r.y, r.z]
             .get(i)
             .copied()
@@ -158,7 +216,9 @@ pub extern "C" fn motion_assemble(solid: bool, count: usize) -> usize {
             }
         } else {
             DATA.with_borrow(|data| {
-                if data.len() != 2 * f.beams.len() {
+                if data.len() != 2 * f.beams.len()
+                    || f.sections.iter().any(|s| *s != Section::default())
+                {
                     return None;
                 }
                 let (mass, polar) = data.split_at(f.beams.len());

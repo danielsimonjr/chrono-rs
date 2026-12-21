@@ -364,3 +364,41 @@ pub extern "C" fn network_ramp(dt: f64, max_halvings: usize) -> i32 {
         count as i32
     }
 }
+
+/// Read one load vector and return reusable control state and step diagnostics.
+#[no_mangle]
+pub extern "C" fn network_controlled(
+    dt: f64,
+    step_size: f64,
+    successful_steps: u32,
+    min_step: f64,
+    relative_tolerance: f64,
+    max_attempts: usize,
+) -> i32 {
+    let mut control = crate::nonlinear::StepControl {
+        step_size,
+        successful_steps,
+        min_step,
+        relative_tolerance,
+        max_attempts,
+    };
+    let mut report = crate::nonlinear::StepReport::default();
+    let result = update(1, |network, load| {
+        report = network.step_controlled(dt, load, &mut control)?;
+        Ok(())
+    });
+    if result < 0 {
+        return result;
+    }
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([
+            control.step_size,
+            f64::from(control.successful_steps),
+            report.accepted as f64,
+            report.rejected as f64,
+            report.iterations as f64,
+        ]);
+    });
+    5
+}

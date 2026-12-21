@@ -55,7 +55,14 @@ fn replay(json: &str, csv: &str, middle: u32, ramp: u32) {
             let sample = sequence.sample(x).unwrap();
             assert_eq!(copy.sample(x), Some(sample));
             for (i, v) in sample.into_iter().enumerate() {
-                let tol = if i == 3 { 1e-8 } else { 1e-13 };
+                // Chrono solves the cubic by QR. Its rounding error is
+                // amplified in the forward difference across the join.
+                let tol = match (json == FILLET, i) {
+                    (true, 3) => 1e-6,
+                    (true, _) => 2e-12,
+                    (false, 3) => 1e-8,
+                    _ => 1e-13,
+                };
                 assert!(
                     (v - r[i + 2]).abs() < tol,
                     "phase {phase}, x={x}, d{i}: {v} vs {}",
@@ -99,4 +106,39 @@ fn non_ramp_and_singular_operator_edits_roll_back() {
     assert!(!sequence.set_ramp_slope(1000000001, 0.));
     assert!(!sequence.set_ramp_slope(1000000003, -1.25));
     assert_eq!(sequence.to_json(), before);
+}
+
+const FILLET: &str = include_str!("sequence-fillet.json");
+
+#[test]
+fn shared_operator_and_cubic_join_match_cpp() {
+    replay(
+        FILLET,
+        include_str!("sequence-fillet.csv"),
+        1000000005,
+        1000000003,
+    );
+}
+
+#[test]
+fn fillet_retains_stored_parameters_until_setup() {
+    let mut seq = SequenceArchive::from_json(FILLET).unwrap();
+    let original = seq.sample(0.75).unwrap();
+    assert!(!seq.set_ramp_slope(1000000005, 5.));
+    assert!(seq.set_ramp_slope(1000000003, 3.25));
+    assert_eq!(seq.sample(0.75), Some(original));
+    assert!(seq.setup());
+    assert_ne!(seq.sample(0.75), Some(original));
+    let after = seq.to_json();
+    assert!(seq.setup());
+    assert_eq!(seq.to_json(), after);
+    for field in [
+        "m_width",
+        "m_val_start",
+        "m_val_end",
+        "m_der_start",
+        "m_der_end",
+    ] {
+        assert!(SequenceArchive::from_json(&FILLET.replace(field, "unknown")).is_none());
+    }
 }

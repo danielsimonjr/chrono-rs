@@ -1,0 +1,287 @@
+//! Cold-start BASIC and NESTEROV iterations from ChSolverADMM.cpp (Alessandro Tasora,
+//! Project Chrono, BSD-3-Clause). Eliminate diagonal mass analytically and
+//! factor the regularized contact Schur matrix instead of the full KKT matrix.
+use super::{cone, finite, prepare_rows, Constraint, SolveError};
+use crate::dense::{Cholesky, MAX_DOF};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Admm {
+    pub max_iterations: usize,
+    pub primal_tolerance: f64,
+    pub dual_tolerance: f64,
+    pub rho: f64,
+    pub sigma: f64,
+    /// BALANCED_FAST with the Chrono defaults. False holds rho fixed.
+    pub adaptive: bool,
+}
+
+impl Default for Admm {
+    fn default() -> Self {
+        Self {
+            max_iterations: 50,
+            primal_tolerance: 1e-6,
+            dual_tolerance: 1e-6,
+            rho: 0.1,
+            sigma: 1e-6,
+            adaptive: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct AdmmSolution {
+    pub velocity: Vec<f64>,
+    /// Number of completed KKT solves, including the converged trial.
+    pub iterations: usize,
+    /// Infinity norm of the difference between projected and KKT impulses.
+    pub primal: f64,
+    /// Infinity norm of the impulse change times rho. This uses projected
+    /// impulses in BASIC and pre-extrapolation KKT impulses in NESTEROV.
+    pub dual: f64,
+    pub converged: bool,
+}
+
+fn inf(v: &[f64]) -> f64 {
+    v.iter().fold(0_f64, |m, a| m.max(a.abs()))
+}
+
+fn factor(matrix: &[f64], n: usize, shift: f64) -> Result<Cholesky, SolveError> {
+    let mut a = matrix.to_vec();
+    for i in 0..n {
+        a[i * n + i] += shift;
+    }
+    Cholesky::new(&a).map_err(|_| SolveError::NumericalOverflow)
+}
+
+// ChSolverADMM::_SolveFast uses the initial penalty (even when rho
+// adapts) to measure progress, and restarts when it stops decreasing.
+struct Momentum {
+    alpha: f64,
+    previous: f64,
+}
+
+impl Momentum {
+    fn weight(&mut self, rho: f64, dl: &[f64], dy: &[f64]) -> Result<f64, SolveError> {
+        const ETA: f64 = 0.9999;
+        let norm = |x: &[f64]| {
+            let squared = super::dot(x, x);
+            if squared.is_normal() {
+                squared.sqrt()
+            } else {
+                x.iter().fold(0_f64, |m, &v| m.hypot(v))
+            }
+        };
+        let current = finite(norm(dy) / rho + rho * norm(dl))?;
+        if current < ETA * self.previous {
+            let next = (1. + (1. + 4. * self.alpha * self.alpha).sqrt()) * 0.5;
+            let weight = (self.alpha - 1.) / next;
+            self.alpha = next;
+            self.previous = current;
+            Ok(weight)
+        } else {
+            self.alpha = 1.;
+            self.previous = finite(current / ETA)?;
+            Ok(0.)
+        }
+    }
+}
+
+impl Admm {
+    /// Up to 85 normal/U/V triples. Each row contributes its own diagonal
+    /// compliance. As in Chrono, even an exhausted solve returns the KKT
+    /// impulses in rows, which may still violate the cone. On errors the
+    /// caller's multipliers are unchanged.
+    pub fn solve_contacts(
+        &self,
+        inv: &[f64],
+        free: &[f64],
+        rows: &mut [Constraint],
+        friction: &[f64],
+    ) -> Result<AdmmSolution, SolveError> {
+        self.iterate(inv, free, rows, friction, false)
+    }
+
+    /// Chrono NESTEROV with the same data layout as [Self::solve_contacts].
+    /// Projection precedes the KKT solve. On exhaustion the returned impulses
+    /// and velocities include the final extrapolation. Residuals measure the
+    /// last solver trial before extrapolation.
+    pub fn solve_nesterov_contacts(
+        &self,
+        inv: &[f64],
+        free: &[f64],
+        rows: &mut [Constraint],
+        friction: &[f64],
+    ) -> Result<AdmmSolution, SolveError> {
+        self.iterate(inv, free, rows, friction, true)
+    }
+
+    fn iterate(
+        &self,
+        inv: &[f64],
+        free: &[f64],
+        rows: &mut [Constraint],
+        friction: &[f64],
+        fast: bool,
+    ) -> Result<AdmmSolution, SolveError> {
+        let n = rows.len();
+        if n > MAX_DOF
+            || friction.len().checked_mul(3) != Some(n)
+            || self.max_iterations == 0
+            || self.rho <= 0.
+            || [
+                self.primal_tolerance,
+                self.dual_tolerance,
+                self.rho,
+                self.sigma,
+            ]
+            .iter()
+            .any(|v| !v.is_finite() || *v < 0.)
+        {
+            return Err(SolveError::InvalidSettings);
+        }
+        let mu: Vec<_> = friction.iter().map(|&v| [v, 0., 0.]).collect();
+        cone::validate_layout(rows, 0, &mu)?;
+        let mut velocity = prepare_rows(inv, free, rows, false, 0)?.velocity;
+        let mut s = AdmmSolution {
+            velocity: Vec::new(),
+            iterations: 0,
+            primal: 0.,
+            dual: 0.,
+            converged: n == 0,
+        };
+        if n == 0 {
+            s.velocity = velocity;
+            return Ok(s);
+        }
+
+        // Build N=J M^-1 J^T + CFM using a single scratch velocity.
+        let mut scratch = vec![0.; inv.len()];
+        let mut matrix = vec![0.; n * n];
+        let mut load = Vec::with_capacity(n);
+        for (i, c) in rows.iter().enumerate() {
+            load.push(-c.residual(free, 0.)?);
+            c.increment(&mut scratch, inv, 1.)?;
+            for (j, d) in rows[..=i].iter().enumerate() {
+                let v: f64 = d.jacobian.iter().map(|&(k, x)| x * scratch[k]).sum();
+                matrix[i * n + j] = v;
+                matrix[j * n + i] = v;
+            }
+            matrix[i * n + i] += c.compliance;
+            for &(k, _) in &c.jacobian {
+                scratch[k] = 0.;
+            }
+        }
+        let mut rho = self.rho;
+        let mut system = factor(&matrix, n, rho + self.sigma)?;
+        let mut z = vec![0.; n];
+        let mut y = vec![0.; n];
+        let mut rhs = vec![0.; n];
+        let mut lambda = vec![0.; n];
+        let mut dl = vec![0.; n];
+        let mut dy = vec![0.; n];
+        let mut momentum = Momentum {
+            alpha: 1.,
+            previous: 1e10,
+        };
+        let project = |out: &mut [f64], l: &[f64], y: &[f64], rho: f64| {
+            for i in 0..n {
+                out[i] = l[i] + y[i] / rho;
+            }
+            cone::project(out, &mu, |i| -rows[i].lower)
+        };
+        for iter in 0..self.max_iterations {
+            if fast {
+                project(&mut z, &lambda, &y, rho)?;
+            }
+            for i in 0..n {
+                rhs[i] = load[i] + (rho + self.sigma) * z[i] - y[i];
+            }
+            let trial = system
+                .solve(&rhs)
+                .map_err(|_| SolveError::NumericalOverflow)?;
+            if !fast {
+                project(&mut rhs, &trial, &y, rho)?;
+                // Keep old z in rhs for the BASIC dual residual.
+                std::mem::swap(&mut rhs, &mut z);
+            }
+            s.iterations = iter + 1;
+            s.primal = 0.;
+            s.dual = 0.;
+            for i in 0..n {
+                let diff = finite(trial[i] - z[i])?;
+                let old = y[i];
+                y[i] = finite(old + rho * diff)?;
+                let change = if fast {
+                    dy[i] = y[i] - old;
+                    dl[i] = trial[i] - lambda[i];
+                    dl[i]
+                } else {
+                    z[i] - rhs[i]
+                };
+                s.primal = s.primal.max(diff.abs());
+                s.dual = s.dual.max(finite(rho * change)?.abs());
+            }
+            lambda = trial;
+            if s.primal < self.primal_tolerance && s.dual < self.dual_tolerance {
+                s.converged = true;
+                break;
+            }
+            if fast && iter > 1 {
+                let weight = momentum.weight(self.rho, &dl, &dy)?;
+                for i in 0..n {
+                    lambda[i] = finite(lambda[i] + weight * dl[i])?;
+                    y[i] = finite(y[i] + weight * dy[i])?;
+                }
+            }
+            if self.adaptive && iter % 5 == 0 && iter + 1 < self.max_iterations {
+                // There is no imbalance to correct at equilibrium. In a
+                // fixed-iteration run repeated shrinking would underflow rho.
+                if s.primal == 0. && s.dual == 0. {
+                    continue;
+                }
+                let primal = finite(s.primal / (inf(&lambda).max(inf(&z)) + 1e-10))?;
+                // Overflow of the normalized dual residual (e.g. y=0)
+                // makes this ratio zero and selects the lower scale bound.
+                let dual = s.dual / (inf(&y) + 1e-10);
+                let scale = (primal / (dual + 1e-10)).sqrt().clamp(1. / 50., 50.);
+                if !(1. / 1.5..=1.5).contains(&scale) {
+                    rho = finite(rho * scale)?;
+                    if rho == 0. {
+                        return Err(SolveError::NumericalOverflow);
+                    }
+                    system = factor(&matrix, n, rho + self.sigma)?;
+                }
+            }
+        }
+        // Velocity is affine in lambda. Reconstruct it once using the
+        // extrapolated impulses instead of storing every velocity iterate.
+        for (row, &impulse) in rows.iter().zip(&lambda) {
+            row.increment(&mut velocity, inv, impulse)?;
+        }
+        for (row, impulse) in rows.iter_mut().zip(lambda) {
+            row.lambda = impulse;
+        }
+        s.velocity = velocity;
+        Ok(s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Momentum;
+
+    #[test]
+    fn acceleration_restarts_on_stalled_progress() {
+        let mut m = Momentum {
+            alpha: 1.,
+            previous: 1e10,
+        };
+        // At rho=2, the progress measure is 2 |dl| + |dy| / 2.
+        assert_eq!(m.weight(2., &[3.], &[0.]).unwrap(), 0.);
+        assert!(m.weight(2., &[1.], &[0.]).unwrap() > 0.);
+        assert_eq!(m.weight(2., &[0.], &[4.]).unwrap(), 0.);
+        assert_eq!(m.alpha, 1.);
+        assert_eq!(m.weight(2., &[0.], &[2.]).unwrap(), 0.);
+        assert!(m.weight(2., &[0.], &[1.]).unwrap() > 0.);
+    }
+}

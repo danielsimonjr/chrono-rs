@@ -24,20 +24,37 @@ pub(super) fn clear() {
 
 #[no_mangle]
 pub extern "C" fn mesh_flux(flux: f64) -> i32 {
+    surface_flux(|mesh, data| {
+        if mesh.quadratic.is_empty() {
+            mesh.surface_flux(&read_faces(data)?, flux)
+        } else {
+            mesh.quadratic_surface_flux(&read_faces(data)?, flux)
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mesh_directional_flux(x: f64, y: f64, z: f64) -> i32 {
+    let flux = crate::math::Vec3::new(x, y, z);
+    surface_flux(|mesh, data| {
+        if mesh.quadratic.is_empty() {
+            mesh.directional_flux(&read_faces(data)?, flux)
+        } else {
+            mesh.quadratic_directional_flux(&read_faces(data)?, flux)
+        }
+    })
+}
+
+fn surface_flux(
+    assemble: impl FnOnce(&super::MeshData, &[f64]) -> Result<Vec<f64>, super::Error>,
+) -> i32 {
     MODEL.with_borrow(|mesh| {
-        DATA.with_borrow_mut(|data| {
-            let result = if mesh.quadratic.is_empty() {
-                read_faces(data).and_then(|faces| mesh.surface_flux(&faces, flux))
-            } else {
-                read_faces(data).and_then(|faces| mesh.quadratic_surface_flux(&faces, flux))
-            };
-            match result {
-                Ok(load) => {
-                    *data = load;
-                    data.len() as i32
-                }
-                Err(e) => -text(e.to_string()),
+        DATA.with_borrow_mut(|data| match assemble(mesh, data) {
+            Ok(load) => {
+                *data = load;
+                data.len() as i32
             }
+            Err(e) => -text(e.to_string()),
         })
     })
 }

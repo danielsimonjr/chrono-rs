@@ -78,6 +78,10 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
         world.setContactResistance(b, resistance);
         world.setAngularVelocity(b, omega);
         sim.step(dt);
+        const reports = world.contactReports();
+        assert.equal(reports.length, 1);
+        near3(reports[0].force, world.contactLoad(reports[0].b).force);
+        near3(reports[0].torque, world.contactLoad(reports[0].b).torque);
         near3(world.contactLoad(b).force, [0, 0, 20]);
         near3(world.contactLoad(b).torque, torque);
         near3(world.contactLoad(a).torque, torque.map(x => -x));
@@ -87,6 +91,7 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
         const copy = await create(module);
         copy.restore(sim.checkpoint());
         const replay = copy.world ?? copy;
+        assert.deepEqual(replay.contactReports(), []);
         assert.deepEqual(replay.contactResistance(a), world.contactResistance(a));
         assert.deepEqual(replay.contactResistance(b), world.contactResistance(b));
         sim.step(dt);
@@ -176,4 +181,30 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
     world.setCollisionFilter(ball, 0, 0);
     world.step(0.001);
     assert.deepEqual(world.contactSolveStats(), { iterations: 1, relativeResidual: 0, converged: true });
+}
+
+// A coefficient that rounds to zero in Chrono's float contact rows must
+// not turn a weak spin limit into a bilateral lock. The f64 disk solver
+// can still use the same material, including after checkpoint restore.
+for (const key of ["rolling", "spinning"]) {
+    const world = await createSystem(module, [0, 0, 0]);
+    world.setNsc({ friction: 0, recovery: 0 });
+    const a = world.addBody({ fixed: true, radius: 0.5 });
+    const b = world.addBody({ mass: 2, radius: 0.5, position: [0, 0, 0.99] });
+    world.setInertia(b, [0.2, 0.2, 0.2]);
+    world.setVelocity(b, [0, 0, -1]);
+    world.setAngularVelocity(b, [0, 0, 3]);
+    for (const id of [a, b]) world.setContactResistance(id, { [key]: 1e-60 });
+    for (const solver of ["bb-contact", "chrono-psor", "pjacobi", "apgd"]) {
+        world.setJointSolver(solver);
+        const saved = world.checkpoint();
+        assert.throws(() => world.step(dt), RangeError);
+        assert.deepEqual(world.checkpoint(), saved);
+        assert.deepEqual(world.contactReports(), []);
+        world.restore(saved);
+    }
+    world.setJointSolver("psor");
+    world.step(dt);
+    near3(world.state(b).angularVelocity, [0, 0, 3]);
+    near3(world.contactLoad(b).torque, [0, 0, 0]);
 }

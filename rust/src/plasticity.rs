@@ -1,6 +1,7 @@
 //! Small-strain von Mises and Drucker–Prager plasticity for isotropic materials.
 //!
-//! Supply total strain in xx, yy, zz, xy, yz, xz order. Shear strains
+//! Supply total strain (or increments for the von Mises increment methods)
+//! in xx, yy, zz, xy, yz, xz order. Shear strains
 //! are engineering values, twice the off-diagonal tensor entries. Stress
 //! components use Pa. The material has no hardening or fracture criterion.
 
@@ -109,11 +110,31 @@ impl VonMises {
 
     /// Evaluate a candidate endpoint without committing its plastic flow.
     pub fn trial(&self, strain: [f64; 6]) -> Result<State, Error> {
+        let trial = std::array::from_fn(|i| strain[i] - self.state.plastic[i]);
+        self.response(strain, trial)
+    }
+
+    /// Preview an engineering strain increment from the committed state.
+    /// Like `ChContinuumPlasticVonMises::ComputeReturnMapping`, this adds the
+    /// increment directly to the last elastic strain. This retains small
+    /// elastic reversals even when the accumulated total rounds to the same
+    /// value. The returned strain and plastic work are still cumulative.
+    pub fn trial_increment(&self, increment: [f64; 6]) -> Result<State, Error> {
+        let strain = std::array::from_fn(|i| self.state.strain[i] + increment[i]);
+        let trial = std::array::from_fn(|i| self.state.elastic[i] + increment[i]);
+        self.response(strain, trial)
+    }
+
+    /// Commit an engineering strain increment. Failed trials leave history unchanged.
+    pub fn update_increment(&mut self, increment: [f64; 6]) -> Result<State, Error> {
+        self.state = self.trial_increment(increment)?;
+        Ok(self.state)
+    }
+
+    fn response(&self, strain: [f64; 6], trial: [f64; 6]) -> Result<State, Error> {
         if !strain.iter().all(|v| v.is_finite()) {
             return Err(Error::NumericalFailure);
         }
-        // Equivalent to adding the total increment to the previous elastic strain.
-        let trial = std::array::from_fn(|i| strain[i] - self.state.plastic[i]);
         let projection = project(self, trial)?;
         let elastic = projection.elastic;
         let plastic: [f64; 6] = std::array::from_fn(|i| self.state.plastic[i] + projection.flow[i]);

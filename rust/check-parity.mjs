@@ -68,9 +68,14 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
         assert.ok(fields.every(x => x.trim() && Number.isFinite(Number(x))), `Invalid data in ${name}`);
     }
     assert.equal([...widths].sort((a, b) => a - b).join("/"), columns, `Column counts for ${name}`);
-    if (full) assert.ok(existsSync(file(`src/tests/rust/${name}.sh`)), `Missing generator for ${name}`);
+    // Multiple traces can share one C++ generator and replay pair.
+    const [, generator] = /\[Generator\]\(\.\.\/src\/tests\/rust\/([a-z0-9-]+)\.sh\)/.exec(line) ?? [];
+    if (line.includes("[Generator]")) assert.ok(generator, `Invalid generator link for ${name}`);
+    if (full) assert.ok(existsSync(file(`src/tests/rust/${generator ?? name}.sh`)), `Missing generator for ${name}`);
+    const [, native] = /\[Rust\]\(tests\/([a-z0-9_]+)\.rs\)/.exec(line) ?? [];
+    assert.ok(native, `Missing native replay for ${name}`);
     for (const ext of ["rs", "mjs"]) {
-        const test = `tests/${name.replaceAll("-", "_")}.${ext}`;
+        const test = `tests/${native}.${ext}`;
         assert.ok(line.includes(`(${test})`) && read(`rust/${test}`).includes(`${name}.csv`),
             `Missing replay link or CSV reference in ${test}`);
     }

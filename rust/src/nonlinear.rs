@@ -13,9 +13,11 @@ use crate::{
     tetra::Rayleigh,
 };
 
+mod control;
 mod newton;
 mod spatial;
 mod spring;
+pub use control::{StepControl, StepReport};
 pub use spring::Spring;
 
 /// Integration and nonlinear convergence settings.

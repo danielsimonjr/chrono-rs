@@ -84,7 +84,14 @@ impl Sequence {
         segments: &[Segment],
         sample: impl Fn(usize, f64) -> Sample,
     ) -> Option<Self> {
-        Self::prepare(start, clamped, segments, sample, None)
+        Self::prepare(start, clamped, segments, &sample, None, |i, _| {
+            if segments.get(i + 1).is_some_and(|next| !next.fillet) {
+                let [y, v, ..] = checked(sample(i + 1, 0.))?;
+                Some([y, v])
+            } else {
+                Some([0.; 2])
+            }
+        })
     }
 
     // ArchiveIn restores the stored continuity offsets. Setup recomputes
@@ -95,6 +102,7 @@ impl Sequence {
         segments: &[Segment],
         sample: impl Fn(usize, f64) -> Sample,
         offsets: Option<&[[f64; 3]]>,
+        mut connect: impl FnMut(usize, [f64; 2]) -> Option<[f64; 2]>,
     ) -> Option<Self> {
         if segments.is_empty() || !start.is_finite() {
             return None;
@@ -113,15 +121,10 @@ impl Sequence {
                 }
                 Law::Offset(*offsets.get(i)?)
             } else if s.fillet {
-                let to = if segments.get(i + 1).is_some_and(|next| !next.fillet) {
-                    let [y, v, ..] = checked(sample(i + 1, 0.))?;
-                    [y, v]
-                } else {
-                    [0.; 2]
-                };
+                let from = [last[0], last[1]];
                 Law::Fillet {
-                    from: [last[0], last[1]],
-                    to,
+                    from,
+                    to: connect(i, from)?,
                 }
             } else {
                 let first = checked(sample(i, 0.))?;
@@ -151,10 +154,20 @@ impl Sequence {
         })
     }
 
+    // After archive Setup the callback owns the shared cubic definitions.
+    // The last segment always sees its final fit, so the tail is unchanged.
+    pub(crate) fn use_archived_fillets(&mut self) {
+        for node in &mut self.nodes {
+            if matches!(node.law, Law::Fillet { .. }) {
+                node.law = Law::Offset([0.; 3]);
+            }
+        }
+    }
+
     pub(crate) fn offsets(&self, index: usize) -> Option<[f64; 3]> {
         match self.nodes.get(index)?.law {
             Law::Offset(values) => Some(values),
-            Law::Fillet { .. } => None,
+            Law::Fillet { .. } => Some([0.; 3]),
         }
     }
 

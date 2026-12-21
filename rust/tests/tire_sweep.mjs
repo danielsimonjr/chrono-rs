@@ -36,3 +36,20 @@ for (const args of [
     assert.throws(() => world.discTerrainContact(center, ...args), RangeError);
 }
 assert.deepEqual(world.checkpoint(), original);
+
+// At i=100 the rounded offset lies beyond the 0.221 m disc, whereas the
+// 0.25 m disc ends exactly on its rim and includes the narrow raised patch.
+const edges = (await readFile(new URL("tire-edge.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+assert.deepEqual(edges.map(row => row[2]), [0, 1]);
+world.resetWheelTerrain(-1, 0.8);
+world.addWheelPatch([0.221, 0, 0.22], 0.001, 1, 0.8);
+for (const [x, radius, hit, depth, friction] of edges) {
+    const patch = world.discTerrainContact([x, 0, 0.21], axis, radius, 0.1, "envelope");
+    assert.equal(patch !== null, !!hit);
+    if (hit) {
+        assert.ok(Math.abs(patch.depth - depth) < 1e-14);
+        assert.equal(patch.friction, friction);
+    }
+}
+assert.equal(world.wheelTerrain(0, 0).friction, 0.8);

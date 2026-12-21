@@ -1,0 +1,133 @@
+//! One self-contained MBS wrapper per Wasm instance.
+use super::chassis::read_parts;
+use super::geometry::{fields, DATA, INPUT};
+use crate::math::Vec3;
+use crate::mbs_yaml::Model;
+use std::cell::RefCell;
+
+thread_local! {
+    static MODEL: RefCell<Option<Model>> = const { RefCell::new(None) };
+}
+
+fn xyz(v: Vec3) -> [f64; 3] {
+    [v.x, v.y, v.z]
+}
+
+fn load() -> Option<usize> {
+    let model = INPUT.with_borrow(|input| {
+        if input.len() > 4 * 1024 * 1024 {
+            return None;
+        }
+        let mut fields = std::str::from_utf8(input).ok()?.split('\0');
+        let scene = fields.next()?;
+        let parts = read_parts(fields.take(5))?;
+        if parts.len() != 2 {
+            return None;
+        }
+        Model::parse(scene, &parts)
+    })?;
+    let n = model.body_names.len();
+    let m = model.joints.len();
+    let mut names = model.name.clone();
+    let mut out = vec![
+        n as f64,
+        m as f64,
+        0.,
+        model.timestep(),
+        model.end_time(),
+        model.max_iterations() as f64,
+    ];
+    out.extend(xyz(model.system().gravity));
+    for (name, b) in model.body_names.iter().zip(model.system().bodies()) {
+        names.push('\n');
+        names.push_str(name);
+        out.extend([b.fixed as u8 as f64, b.mass()]);
+        out.extend(xyz(b.inertia));
+        out.extend(xyz(b.position));
+        out.push(b.radius);
+        out.extend(xyz(b.cuboid.map_or(Vec3::ZERO, |c| c.lengths())));
+        out.extend([
+            b.material.friction.unwrap_or(-1.),
+            b.material.restitution.unwrap_or(-1.),
+        ]);
+    }
+    for link in model.joints.iter().chain(std::iter::once(model.motor())) {
+        names.push('\n');
+        names.push_str(&link.name);
+        out.extend([
+            link.kind as u8 as f64,
+            link.first as f64,
+            link.second as f64,
+        ]);
+        out.extend(xyz(link.location));
+        out.extend(xyz(link.axis));
+        out.extend(xyz(link.axis2));
+    }
+    let s = &model.spring;
+    names.push('\n');
+    names.push_str(&model.spring_name);
+    out.extend([
+        s.a as f64,
+        s.b as f64,
+        s.rest_length,
+        s.stiffness,
+        s.damping,
+    ]);
+    out.extend(xyz(s.local_a));
+    out.extend(xyz(s.local_b));
+    out[2] = names.len() as f64;
+    let size = out.len();
+    DATA.with(|slot| slot.replace(out));
+    INPUT.with(|slot| slot.replace(names.into_bytes()));
+    MODEL.with(|slot| slot.replace(Some(model)));
+    Some(size)
+}
+
+/// On success INPUT contains newline-separated names and DATA the model report.
+#[no_mangle]
+pub extern "C" fn parse_mbs_yaml() -> usize {
+    load().unwrap_or_default()
+}
+
+#[no_mangle]
+pub extern "C" fn mbs_yaml_speed(t: f64) -> f64 {
+    MODEL
+        .with_borrow(|slot| slot.as_ref()?.speed(t))
+        .unwrap_or(f64::NAN)
+}
+
+fn snapshot(step: bool) -> Option<usize> {
+    MODEL.with_borrow_mut(|slot| {
+        let model = slot.as_mut()?;
+        let size = 4 + 13 * model.system().bodies().len();
+        let mut out = Vec::new();
+        out.try_reserve_exact(size).ok()?;
+        if step {
+            model.step()?;
+        }
+        let system = model.system();
+        out.extend([
+            system.time(),
+            model.motor_speed(),
+            model.motor_torque(),
+            system.spring_state(0)?.length,
+        ]);
+        for b in system.bodies() {
+            out.extend(fields(b.frame()));
+            out.extend(xyz(b.velocity));
+            out.extend(xyz(b.angular_velocity));
+        }
+        DATA.with(|slot| slot.replace(out));
+        Some(size)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mbs_yaml_state() -> usize {
+    snapshot(false).unwrap_or_default()
+}
+
+#[no_mangle]
+pub extern "C" fn mbs_yaml_step() -> usize {
+    snapshot(true).unwrap_or_default()
+}

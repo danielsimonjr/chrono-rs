@@ -129,3 +129,28 @@ fn overflowing_row_norm_preserves_solutions_and_errors() {
         assert_eq!(error, 0.5);
     }
 }
+
+#[test]
+fn compare_mumps_null_pivots_and_backward_errors() {
+    let mut solver = DirectSolver::analyze(3, &[[0, 0], [1, 1], [2, 2]], 9).unwrap();
+    let rhs = [2., 1., 3.];
+    for (i, line) in include_str!("mumps-engine.csv").lines().enumerate() {
+        let r: Vec<f64> = line.split(',').map(|s| s.parse().unwrap()).collect();
+        assert_eq!(r.len(), 11);
+        assert_eq!([r[3], r[4]], [0., i as f64]);
+        let report = solver.factor(&r[..3], 0.).unwrap();
+        if i == 0 {
+            assert!(report.null_pivots.is_empty());
+            let result = solver.solve(&rhs, false).unwrap();
+            assert_eq!(result.x, &r[6..9]);
+        } else {
+            assert_eq!(report.null_pivots, [r[5] as usize]);
+            assert!(solver.solve(&rhs, false).is_err());
+        }
+        // MUMPS fixes the null pivot for its inconsistent final RHS.
+        // Evaluate the supplied iterate without accepting it as a solution.
+        let (residual, error) = solver.errors(&r[6..9], &rhs, false).unwrap();
+        assert_eq!(residual, r[9]);
+        assert!((error - r[10]).abs() < 1e-15);
+    }
+}

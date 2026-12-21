@@ -27,7 +27,8 @@ async function replay(file, middle, ramp) {
             assert.deepEqual(copy.sample(x), actual);
             assert.equal(copy.weight(x), weight);
             [y, v, a, jerk].forEach((expected, i) => {
-                assert.ok(Math.abs(actual[i] - expected) < (i === 3 ? 1e-8 : 1e-13),
+                const tol = file === "sequence-fillet.csv" ? (i === 3 ? 1e-6 : 2e-12) : (i === 3 ? 1e-8 : 1e-13);
+                assert.ok(Math.abs(actual[i] - expected) < tol,
                     `stage ${stage} at ${x}, derivative ${i}: ${actual[i]} vs ${expected}`);
             });
         }
@@ -72,3 +73,33 @@ for (const edit of [
     edit(doc.sequence.m_functions);
     await assert.rejects(loadSequenceArchive(module, JSON.stringify(doc)), RangeError);
 }
+
+const fillet = await replay("sequence-fillet.csv", 1000000005, 1000000003);
+const archived = JSON.parse(fillet.json);
+const joins = archived.sequence.m_functions;
+for (const width of [0, -1, "1", null]) {
+    joins[1].fx.m_width = width;
+    await assert.rejects(loadSequenceArchive(module, JSON.stringify(archived)), RangeError);
+}
+// Stored width can differ from the segment duration until the next Setup.
+joins[1].fx.m_width = .125;
+const narrow = await loadSequenceArchive(module, JSON.stringify(archived));
+assert.deepEqual(narrow.sample(.75).slice(0, 3), [2.03125, 0, 0]);
+narrow.setup();
+assert.equal(JSON.parse(narrow.toJson()).sequence.m_functions[1].fx.m_width, .5);
+
+// A later occurrence refits the shared object. Both positions must see
+// the final width and endpoint, including after the next JSON round trip.
+joins[2].fx = { _type: "ChFunctionFillet3", _reference_ID: 1000000005 };
+const repeated = await loadSequenceArchive(module, JSON.stringify(archived));
+repeated.setup();
+const updated = JSON.parse(repeated.toJson()).sequence.m_functions;
+assert.equal(updated[1].fx.m_width, 1);
+assert.equal(updated[1].fx.m_val_start, .28125);
+assert.equal(updated[1].fx.m_val_end, 0);
+assert.deepEqual(updated[2].fx, joins[2].fx);
+const left = repeated.sample(.75), right = repeated.sample(1.25);
+assert.deepEqual(left.slice(0, 3), right.slice(0, 3));
+// The third derivative uses an absolute-time stencil rounded at each x.
+assert.ok(Math.abs(left[3] - right[3]) < 1e-9);
+assert.deepEqual((await loadSequenceArchive(module, repeated.toJson())).sample(.75), repeated.sample(.75));

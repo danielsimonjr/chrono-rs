@@ -3,11 +3,77 @@
 use super::{Functions, Metadata, Object, MAX_BYTES};
 use crate::{
     functions::Sample,
+    motion_profile::fillet3,
     sequence::{Segment, Sequence},
 };
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug)]
+struct Fillet {
+    width: f64,
+    from: [f64; 2],
+    to: [f64; 2],
+}
+
+impl Fillet {
+    fn read(fx: &Object, saved: &mut BTreeMap<u32, Self>) -> Option<u32> {
+        if let Some(id) = fx.id("_reference_ID") {
+            return (fx.only_keys(&["_type", "_reference_ID"]) && saved.contains_key(&id))
+                .then_some(id);
+        }
+        let id = fx.id("_object_ID")?;
+        let width = fx.number("m_width")?;
+        if width <= 0.
+            || !fx.only_keys(&[
+                "_type",
+                "_object_ID",
+                "_version_ChFunctionFillet3",
+                "m_width",
+                "m_val_start",
+                "m_val_end",
+                "m_der_start",
+                "m_der_end",
+            ])
+        {
+            return None;
+        }
+        saved.insert(
+            id,
+            Self {
+                width,
+                from: [fx.number("m_val_start")?, fx.number("m_der_start")?],
+                to: [fx.number("m_val_end")?, fx.number("m_der_end")?],
+            },
+        );
+        Some(id)
+    }
+
+    fn write(self, fx: &mut Object) -> Option<()> {
+        fx.set_number("m_width", self.width)?;
+        fx.set_number("m_val_start", self.from[0])?;
+        fx.set_number("m_der_start", self.from[1])?;
+        fx.set_number("m_val_end", self.to[0])?;
+        fx.set_number("m_der_end", self.to[1])
+    }
+}
+
+fn sampler<'a>(
+    functions: &'a Functions,
+    ids: &'a [u32],
+    fillets: &'a BTreeMap<u32, Fillet>,
+) -> impl Fn(usize, f64) -> Sample + 'a {
+    let sample = functions.sequence_sampler(ids);
+    move |i, t| match fillets.get(&ids[i]) {
+        Some(f) => fillet3(t, f.width, f.from[0], f.to[0], f.from[1], f.to[1]),
+        None => sample(i, t),
+    }
+}
 
 /// A nonempty `{"sequence": ...}` ChArchiveJSON document with constant,
-/// ramp, sine or nested operator segments. Operator graphs have at most
+/// ramp, sine, nested operator or automatic cubic fillet segments.
+/// Fillets are supported as direct sequence children, including aliases.
+/// Their saved width and endpoints are used until setup refits the joins.
+/// Operator graphs have at most
 /// 32 levels and 65,536 cached (function, argument) values per call.
 /// Stored C0/C1/C2 corrections survive a round trip,
 /// including between [Self::set_ramp_slope] and [Self::setup].
@@ -17,6 +83,7 @@ pub struct SequenceArchive {
     sequence: Sequence,
     ids: Vec<u32>,
     functions: Functions,
+    fillets: BTreeMap<u32, Fillet>,
 }
 
 impl SequenceArchive {
@@ -50,6 +117,7 @@ impl SequenceArchive {
         }
         let mut functions = Functions::default();
         let mut ids = Vec::new();
+        let mut fillets = BTreeMap::new();
         let mut segments = Vec::new();
         let mut offsets = Vec::new();
         for node in seq.objects("m_functions")? {
@@ -71,14 +139,20 @@ impl SequenceArchive {
             {
                 return None;
             }
-            ids.push(functions.read(node.object("fx")?)?);
+            let fx = node.object("fx")?;
+            let fillet = fx.string("_type")? == "ChFunctionFillet3";
+            ids.push(if fillet {
+                Fillet::read(fx, &mut fillets)?
+            } else {
+                functions.read(fx)?
+            });
             let segment = Segment {
                 duration: node.number("duration")?,
                 weight: node.number("weight")?,
                 c0: node.boolean("y_cont")?,
                 c1: node.boolean("ydt_cont")?,
                 c2: node.boolean("ydtdt_cont")?,
-                fillet: false,
+                fillet: setup && fillet,
             };
             time += segment.duration;
             if node.number("t_end")? != time {
@@ -91,27 +165,66 @@ impl SequenceArchive {
                 node.number("Iydtdt")?,
             ]);
         }
-        let sequence = Sequence::prepare(
-            start,
-            clamped,
-            &segments,
-            functions.sequence_sampler(&ids),
-            (!setup).then_some(&offsets),
-        )?;
-        if setup {
+        let sequence = if setup {
+            let sample = functions.sequence_sampler(&ids);
+            let mut sequence =
+                Sequence::prepare(start, clamped, &segments, &sample, None, |i, from| {
+                    // Setup updates the start before asking the next function for
+                    // its raw start. Adjacent segments can alias the same cubic.
+                    let to = match ids.get(i + 1) {
+                        None => [0.; 2],
+                        Some(next) if *next == ids[i] => [from[0], 0.],
+                        Some(next) => match fillets.get(next) {
+                            Some(f) => [f.from[0], 0.],
+                            None => {
+                                let [y, v, ..] = sample(i + 1, 0.);
+                                [y, v]
+                            }
+                        },
+                    };
+                    fillets.insert(
+                        ids[i],
+                        Fillet {
+                            width: segments[i].duration,
+                            from,
+                            to,
+                        },
+                    );
+                    Some(to)
+                })?;
             let nodes = root.object_mut("sequence")?.objects_mut("m_functions")?;
             for (i, node) in nodes.iter_mut().enumerate() {
                 let [y, v, a] = sequence.offsets(i)?;
                 node.set_number("Iy", y)?;
                 node.set_number("Iydt", v)?;
                 node.set_number("Iydtdt", a)?;
+                if let Some(f) = fillets.get(&ids[i]) {
+                    let fx = node.object_mut("fx")?;
+                    if fx.contains("_object_ID") {
+                        f.write(fx)?;
+                    }
+                }
             }
-        }
+            // Later occurrences can overwrite a shared fillet. Bind every
+            // occurrence to its final definition, retaining each offset.
+            sequence.use_archived_fillets();
+            sequence
+        } else {
+            Sequence::prepare(
+                start,
+                clamped,
+                &segments,
+                sampler(&functions, &ids, &fillets),
+                Some(&offsets),
+                |_, _| None,
+            )?
+        };
         let archive = Self {
             root,
             sequence,
             ids,
             functions,
+            fillets,
         };
         archive.to_json()?;
         Some(archive)
@@ -146,7 +259,7 @@ impl SequenceArchive {
     }
     pub fn sample(&self, x: f64) -> Option<Sample> {
         self.sequence
-            .sample(x, self.functions.sequence_sampler(&self.ids))
+            .sample(x, sampler(&self.functions, &self.ids, &self.fillets))
     }
 
     /// Edit the ramp definition and all references immediately, retaining the
