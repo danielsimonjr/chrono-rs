@@ -308,14 +308,25 @@ async function replay(rows, initial, trial, scene) {
                     `${label}, field ${column + i}: ${value} vs ${expected}`);
             });
         }
-        if (scene.velocities?.[step]) {
-            const [id, velocity] = scene.velocities[step];
+        const edit = scene.positions?.[step] ?? scene.velocities?.[step];
+        if (edit) {
+            const [id, value] = edit;
+            const field = scene.positions ? "position" : "velocity";
+            const update = scene.positions ? mesh.setPosition : mesh.setVelocity;
             const previous = mesh.node(id);
-            assert.throws(() => mesh.setVelocity(id, [NaN, 0, 0]), RangeError);
+            assert.throws(() => update(id, [NaN, 0, 0]), RangeError);
             assert.deepEqual(mesh.node(id), previous);
-            mesh.setVelocity(id, velocity);
-            assert.deepEqual(mesh.node(id), { ...previous, velocity });
+            update(id, value);
+            assert.deepEqual(mesh.node(id), { ...previous, [field]: value });
             assert.equal(mesh.time, (step - 1) * dt);
+            if (scene.positions) {
+                // The fixed anchor stays at z = 9/8. Moving the free
+                // endpoint changes the current length but not its reference.
+                const bar = mesh.bar(id);
+                assert.equal(bar.restLength, 1);
+                assert.equal(bar.length, 9 / 8 - value[2]);
+                assert.equal(bar.strain, bar.length - 1);
+            }
         }
         if (scene.pin && (step === 9 || step === 25)) {
             const pin = step === 9;
@@ -383,6 +394,10 @@ async function replay(rows, initial, trial, scene) {
         assert.deepEqual(bodies, before);
         assert.equal(mesh.time, row[2]);
         assert.equal(next.length, n);
+        if (scene.positions && step >= 8 && step <= 13) {
+            const atMovedCorner = contacts.some(hit => hit.pointB[0] > 0.2);
+            assert.equal(atMovedCorner, step === 8 || step === 13, label);
+        }
         if (scene.cohesion) {
             // The skin stays in tension for the weak lift. Stronger loading
             // breaks the bond seven steps before the witnesses disappear.
@@ -581,6 +596,9 @@ async function replay(rows, initial, trial, scene) {
     } else if (scene.pin) {
         assert.deepEqual(counts, [0, scene.pin === "retain" ? 131 : 129, 192]);
         assert.deepEqual(loaded, [0, 72, trial === 0 ? 163 : 102]);
+    } else if (scene.positions) {
+        assert.deepEqual(counts, [0, 133, 192]);
+        assert.deepEqual(loaded, trial === 0 ? [0, 89, 153] : [0, 90, 102]);
     } else if (scene.velocities) {
         assert.deepEqual(counts, [0, 136, 192]);
         assert.deepEqual(loaded, [0, 86, trial === 0 ? 160 : 102]);
@@ -618,6 +636,10 @@ for (const [file, initial, scene = {}] of [
         1: [6, [1 / 64, 0, -1 / 64]],
         9: [6, [0, 1 / 64, -1 / 64]],
         25: [0, [1 / 64, 0, -1 / 64]],
+    } }],
+    ["fea-bullet-stack-position.csv", two, { linked: true, pointMass: 2, positions: {
+        9: [1, [1 / 4, 0, 1 / 4]],
+        13: [1, [1 / 4, 0, 1 / 8]],
     } }],
     ["fea-bullet-stack-pin.csv", two, { linked: true, pointMass: 2, pin: "stop" }],
     ["fea-bullet-stack-retain.csv", two, { linked: true, pointMass: 2, pin: "retain" }],

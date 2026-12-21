@@ -380,6 +380,61 @@ impl Mesh {
         Ok(())
     }
 
+    /// Move a free or fixed node in world coordinates without changing its
+    /// reference position, velocity, load or mass.
+    pub fn set_position(&mut self, id: usize, position: Vec3) -> Result<(), Error> {
+        self.set_positions(&[(id, position)])
+    }
+
+    /// Apply a batch of distinct node positions atomically. Only the final
+    /// configuration is checked, so connected nodes can be moved together.
+    pub fn set_positions(&mut self, edits: &[(usize, Vec3)]) -> Result<(), Error> {
+        if edits.is_empty() {
+            return Ok(());
+        }
+        if edits.len() > self.nodes.len() {
+            return Err(Error::InvalidNode);
+        }
+        self.next.clone_from(&self.nodes);
+        let mut changed = vec![false; self.nodes.len()];
+        for &(id, position) in edits {
+            let node = self.next.get_mut(id).ok_or(Error::InvalidNode)?;
+            if changed[id] {
+                return Err(Error::InvalidNode);
+            }
+            if !position.is_finite() || !(position - node.reference).is_finite() {
+                return Err(Error::NonFinite);
+            }
+            node.position = position;
+            changed[id] = true;
+        }
+        for bar in &self.bars {
+            if changed[bar.a] || changed[bar.b] {
+                bar.evaluate(&self.next)?;
+            }
+        }
+        for solid in &self.solids {
+            if solid.ids.iter().any(|&id| changed[id]) {
+                let displacement = solid.displacement(&self.next);
+                if !solid
+                    .element
+                    .stress(displacement)
+                    .iter()
+                    .all(|v| v.is_finite())
+                    || !solid
+                        .element
+                        .internal_forces(displacement)
+                        .iter()
+                        .all(|v| v.is_finite())
+                {
+                    return Err(Error::NonFinite);
+                }
+            }
+        }
+        std::mem::swap(&mut self.nodes, &mut self.next);
+        Ok(())
+    }
+
     /// Set the current world velocity in m/s without advancing time.
     /// The new velocity enters damping and contact calculations immediately.
     /// Fixed nodes accept only zero velocity.

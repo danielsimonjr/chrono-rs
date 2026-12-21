@@ -20,13 +20,19 @@ enum Case {
     Velocity,
     Pin,
     Retain,
+    Position,
 }
 
 impl Case {
     fn has_point_mass(self) -> bool {
         matches!(
             self,
-            Self::PointMass | Self::LiveMass | Self::Velocity | Self::Pin | Self::Retain
+            Self::PointMass
+                | Self::LiveMass
+                | Self::Velocity
+                | Self::Pin
+                | Self::Retain
+                | Self::Position
         )
     }
 }
@@ -117,6 +123,14 @@ fn retained_velocity_survives_pinning_and_release_in_linked_contact() {
     replay(include_str!("fea-bullet-stack-retain.csv"), Case::Retain);
 }
 
+#[test]
+fn repositioning_a_skin_node_during_linked_contact_matches_chrono() {
+    replay(
+        include_str!("fea-bullet-stack-position.csv"),
+        Case::Position,
+    );
+}
+
 fn edit_velocity(mesh: &mut Mesh, step: usize) {
     let (id, direction) = match step {
         1 => (6, Vec3::X),
@@ -196,6 +210,19 @@ fn replay(csv: &str, case: Case) {
             }
             if case == Case::Velocity {
                 edit_velocity(&mut mesh, step);
+            }
+            if case == Case::Position && matches!(step, 9 | 13) {
+                // Lift one corner of the skin clear, then return it to its reference pose.
+                let before = *mesh.node(1).unwrap();
+                let z = if step == 9 { 0.25 } else { 0.125 };
+                let target = Vec3::new(0.25, 0., z);
+                mesh.set_position(1, target).unwrap();
+                let after = mesh.node(1).unwrap();
+                assert_eq!(after.position, target);
+                assert_eq!(after.reference, before.reference);
+                assert_eq!(after.velocity, before.velocity);
+                assert_eq!(after.load, before.load);
+                assert_eq!(after.mass, before.mass);
             }
             let pin_trial = matches!(case, Case::Pin | Case::Retain);
             let pinned = pin_trial && (9..25).contains(&step);

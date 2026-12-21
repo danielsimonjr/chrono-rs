@@ -53,6 +53,8 @@
 # before step 9 and releases it before step 25.
 # OUT/retain.csv fixes and releases the same point mass without clearing
 # the velocity at the end of step 8.
+# OUT/position.csv lifts node 1 before step 9 and returns it to its
+# original position before step 13, keeping its velocity and bar rest length.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -174,7 +176,8 @@ void run(double mu, const std::string& mode) {
     const bool set_velocity = mode == "--velocity";
     const bool retain = mode == "--retain";
     const bool pin = retain || mode == "--pin";
-    const bool point_mass = pin || set_velocity || live_mass || mode == "--point-mass";
+    const bool set_position = mode == "--position";
+    const bool point_mass = set_position || pin || set_velocity || live_mass || mode == "--point-mass";
     const bool linked = point_mass || mode == "--linked" || mode == "--resistance-linked";
     const bool resistance = mode == "--resistance" || mode == "--resistance-linked";
     const bool fixed = mode == "--fixed" || compliant || cohesive || resistance;
@@ -376,6 +379,11 @@ void run(double mu, const std::string& mode) {
     bool saturated[2]{};
     bool above_low_limit = false;
     for (int step = 1; step <= 64; ++step) {
+        if (set_position && (step == 9 || step == 13)) {
+            nodes[1]->SetPos({.25, 0., step == 9 ? .25 : .125});
+            if (nodes[1]->GetX0() != initial[1])
+                throw std::runtime_error("Position edit changed the reference state");
+        }
         if (set_velocity) {
             if (step == 1)
                 extra->SetPosDt({1./64., 0., -1./64.});
@@ -550,7 +558,8 @@ void run(double mu, const std::string& mode) {
             const int last_tied_hit = resistance ? 53 : set_velocity ? 48 :
                                       point_mass && !live_mass ? 49 : 47;
             const int last_full = retain ? 43 : 41;
-            const int remaining = pin ? (step <= last_full ? 3 : step <= 44 ? 2 : 0) :
+            const bool lifted = set_position && step >= 9 && step < 13;
+            const int remaining = lifted ? 2 : pin ? (step <= last_full ? 3 : step <= 44 ? 2 : 0) :
                                   step <= last_node_hit ? 3 : (linked && step <= last_tied_hit ? 1 : 0);
             if (hits.size() != 3 * (active - 1) + remaining)
                 throw std::runtime_error("Unexpected contact timing");
@@ -591,8 +600,11 @@ void run(double mu, const std::string& mode) {
                 // Resetting either endpoint's velocity unloads the tied corner.
                 const bool slack = k == 3 && ((pin && step >= 9) ||
                                                (set_velocity && (step == 9 || step == 10 || step >= 25)));
+                // The lifted corner reenters unloaded. The tied corner briefly loses load.
+                const bool reentry = set_position && ((k == 4 && step == 13) ||
+                    (k == 3 && (step == 15 || (step == 14 && mu == 0.))));
                 if (hit.pair != expected_pair || (compliant && hit.pair == 2 && hit.fn <= 0.) ||
-                    (!transient && step <= 32 && (hit.fn > 0.) == (initial_slack || slack)) ||
+                    (!transient && step <= 32 && (hit.fn > 0.) == (initial_slack || slack || reentry)) ||
                     (cohesive && step > 32 && step <= 48 && hit.fn >= 0.) ||
                     (hit.pair == 1 && step > (cohesive ? 48 : 32) && hit.fn != 0.))
                     throw std::runtime_error("Unexpected pair order or loading");
@@ -783,3 +795,4 @@ awk -F, 'BEGIN {OFS=","} {for(i=NF-56; i<=NF-19; i++) $i=$(i+19); NF-=19; print}
 "$out/stack" --velocity > "$out/velocity.csv"
 "$out/stack" --pin > "$out/pin.csv"
 "$out/stack" --retain > "$out/retain.csv"
+"$out/stack" --position > "$out/position.csv"
