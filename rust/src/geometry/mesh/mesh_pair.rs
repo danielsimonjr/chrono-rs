@@ -1457,7 +1457,7 @@ mod tests {
         ] {
             let (hits, next) = mixed_stack(&history, z, false);
             assert_eq!(hits.len(), 3 * expected.len());
-            for (triplet, kind) in hits.chunks_exact(3).zip(expected) {
+            for (triplet, kind) in hits.as_chunks::<3>().0.iter().zip(expected) {
                 let s = if kind == &pair {
                     3.
                 } else if kind == &external {
@@ -1485,7 +1485,7 @@ mod tests {
         // the upper skin panel before the neighboring rigid body.
         let (hits, _) = mixed_stack(&RigidTriangleHistory::default(), 0., true);
         assert_eq!(hits.len(), 9);
-        for (triplet, (kind, normal)) in hits.chunks_exact(3).zip([
+        for (triplet, (kind, normal)) in hits.as_chunks::<3>().0.iter().zip([
             (Bodies(0, 1, 0, 0), -Vec3::Z),
             (Internal(0, 1), -Vec3::Z),
             (Rigid(0, 0, 1), Vec3::Z),
