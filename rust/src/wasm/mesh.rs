@@ -1953,6 +1953,36 @@ fn project(
     })
 }
 
+/// Read pairs from DATA, replace with XYZ reactions and return correction count.
+#[no_mangle]
+pub extern "C" fn mesh_static_links(count: usize, max_iterations: i32, tolerance: f64) -> i32 {
+    DATA.with_borrow_mut(|data| {
+        if max_iterations <= 0
+            || count.checked_mul(2) != Some(data.len())
+            || data.try_reserve_exact(count).is_err()
+        {
+            return -1;
+        }
+        let mut links = Vec::with_capacity(count);
+        for &[a, b] in data.as_chunks::<2>().0 {
+            let (Some(a), Some(b)) = (index(a), index(b)) else {
+                return -1;
+            };
+            links.push([a, b]);
+        }
+        let result = MESH
+            .with_borrow_mut(|m| m.solve_static_links(&links, max_iterations as usize, tolerance));
+        let Ok((iterations, forces)) = result else {
+            return -1;
+        };
+        data.clear();
+        for f in forces {
+            data.extend([f.x, f.y, f.z]);
+        }
+        iterations as i32
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn mesh_static_nonlinear(max_iterations: i32, tolerance: f64) -> i32 {
     if max_iterations <= 0 {

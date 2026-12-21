@@ -3226,7 +3226,18 @@ uses the updated world positions and all three components per free
 node. Both targets check the eight resulting states and Chrono's
 correction counts (2, 3, 4, 4, 5, 5, 5, 5). The largest absolute
 free force component at termination is about 2.22e-6 N.
-General constraint multipliers are outside this comparison.
+
+### Nonlinear statics with node-to-node multipliers
+
+Run `bash src/tests/rust/fea-static-links.sh BUILD OUT` and compare
+`OUT/cpp.csv` with `rust/tests/fea-static-links.csv`. A
+`ChLinkNodeNode` connects the tetrahedron tip to a point mass.
+Eight successive equilibrium cases check coincident positions, internal
+forces, strains, stresses, link reactions and solver correction counts.
+The Rust and WebAssembly residual solver adds three multiplier unknowns
+per link and reports the world force on the first node in each pair.
+Additional tests cover chains, initial gaps and redundant constraints.
+This comparison excludes node-to-face and node-to-frame links.
 
 ### Moving a skin node out of contact and back
 

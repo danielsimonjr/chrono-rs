@@ -2032,6 +2032,20 @@ Every free force component must be below tolerance. A failed solve
 preserves the original state, including velocities. Apply large loads
 in smaller increments if a full correction would invert a solid.
 
+To hold two nodes at the same position during equilibrium, call
+`mesh.solveStaticLinks([[a, b]], 50, 1e-10)` or Rust
+`mesh.solve_static_links(&[[a, b]], 50, 1e-10)?`. The links apply only
+to this solve. JavaScript returns `{ corrections, forces }` and Rust
+returns `(corrections, forces)`. Each world XYZ force (N) acts on the
+first node of its pair. The second node receives its opposite.
+The residual tolerance applies to individual force components (N)
+and position differences (m). Initial gaps are allowed.
+
+Link pairs must form a forest with at most one fixed node per connected
+component. Duplicate links, cycles and multiple fixed anchors would
+make the reactions indeterminate. An empty list is equivalent to
+the free-node residual solve and returns no reactions.
+
 To use Chrono's default correction test, call
 `mesh.solveStaticCorrection()` or Rust
 `mesh.solve_static_correction(20, 1e-4, 1e-8)?`. The arguments are the

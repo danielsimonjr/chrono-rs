@@ -1914,6 +1914,19 @@ function meshApi(wasm, gravity) {
             check(count >= 0);
             return count;
         },
+        solveStaticLinks(links, maxIterations = 50, tolerance = 1e-10) {
+            check(Array.isArray(links) && links.length <= nodes);
+            check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 2147483647);
+            check(Number.isFinite(tolerance) && tolerance > 0);
+            const pairs = new Float64Array(2 * links.length);
+            for (let i = 0; i < links.length; i++) pairs.set(edgeIds(links[i]), 2 * i);
+            writeVectors(wasm, wasm.mesh_values, pairs);
+            const corrections = wasm.mesh_static_links(links.length, maxIterations, tolerance);
+            check(corrections >= 0);
+            const data = links.length ? geometryResult(wasm, 3 * links.length) : [];
+            const forces = Array.from({ length: links.length }, (_, i) => Array.from(data.subarray(3 * i, 3 * i + 3)));
+            return { corrections, forces };
+        },
         solveStaticNonlinear(maxIterations = 50, tolerance = 1e-10) {
             check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 2147483647);
             check(Number.isFinite(tolerance) && tolerance > 0);

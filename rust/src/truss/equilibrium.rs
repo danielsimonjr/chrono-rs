@@ -1,4 +1,4 @@
-//! ChStaticNonLinearAnalysis for unconstrained XYZ nodes
+//! ChStaticNonLinearAnalysis for linked XYZ nodes
 //! and fixed supports. Each correction freezes the current polar frames.
 use super::{assemble, AnalysisError, CsrMatrix, Error, LinearError, Mesh, Vec3};
 
@@ -19,10 +19,27 @@ impl Mesh {
         max_iterations: usize,
         tolerance: f64,
     ) -> Result<usize, AnalysisError> {
+        self.solve_static_links(&[], max_iterations, tolerance)
+            .map(|(count, _)| count)
+    }
+
+    /// Enforce coincidence of each pair of nodes during nonlinear equilibrium.
+    /// Return the correction count and world forces on the first nodes (N).
+    /// The tolerance bounds both free force components (N) and link gaps (m).
+    pub fn solve_static_links(
+        &mut self,
+        links: &[[usize; 2]],
+        max_iterations: usize,
+        tolerance: f64,
+    ) -> Result<(usize, Vec<Vec3>), AnalysisError> {
         if !tolerance.is_finite() || tolerance <= 0. {
             return Err(LinearError::InvalidInput.into());
         }
-        self.equilibrate(max_iterations, Convergence::Residual(tolerance))
+        self.validate_links(links)?;
+        if !links.is_empty() {
+            self.check_independent_links(links)?;
+        }
+        self.equilibrate(max_iterations, Convergence::Residual(tolerance), links)
     }
 
     /// Stop when the weighted RMS of the applied position correction is
@@ -41,14 +58,45 @@ impl Mesh {
         self.equilibrate(
             max_iterations,
             Convergence::Correction { relative, absolute },
+            &[],
         )
+        .map(|(count, _)| count)
+    }
+
+    // All fixed supports have zero correction. Treat them as one vertex
+    // so a second support in a connected component also closes a cycle.
+    fn check_independent_links(&self, links: &[[usize; 2]]) -> Result<(), Error> {
+        fn root(parent: &mut [usize], mut i: usize) -> usize {
+            while parent[i] != i {
+                parent[i] = parent[parent[i]];
+                i = parent[i];
+            }
+            i
+        }
+        let ground = self.nodes.len();
+        let mut parent: Vec<_> = (0..=ground).collect();
+        for (i, node) in self.nodes.iter().enumerate() {
+            if node.fixed {
+                parent[i] = ground;
+            }
+        }
+        for &[a, b] in links {
+            let a = root(&mut parent, a);
+            let b = root(&mut parent, b);
+            if a == b {
+                return Err(Error::InvalidProjection);
+            }
+            parent[a] = b;
+        }
+        Ok(())
     }
 
     fn equilibrate(
         &mut self,
         max_iterations: usize,
         test: Convergence,
-    ) -> Result<usize, AnalysisError> {
+        links: &[[usize; 2]],
+    ) -> Result<(usize, Vec<Vec3>), AnalysisError> {
         if self.nodes.is_empty() || max_iterations == 0 {
             return Err(LinearError::InvalidInput.into());
         }
@@ -74,13 +122,30 @@ impl Mesh {
                 }
             })
             .collect();
-        let mut residual = vec![0.; size];
+        let mut reactions = vec![Vec3::ZERO; links.len()];
+        let mut residual = vec![0.; size + 3 * links.len()];
         let mut entries = Vec::new();
         let mut correction_passed = false;
         for count in 0..=max_iterations {
             entries.clear();
             residual.fill(0.);
             trial.assemble_equilibrium(&bases, &mut residual, &mut entries)?;
+            // [K Jᵀ; J 0] [dx; -dλ] = [F + Jᵀλ; -gap].
+            for (i, &[a, b]) in links.iter().enumerate() {
+                let row = size + 3 * i;
+                let gap = trial.nodes[a].position - trial.nodes[b].position;
+                residual[row..row + 3].copy_from_slice(&[-gap.x, -gap.y, -gap.z]);
+                let f = reactions[i];
+                for (id, sign) in [(a, 1.), (b, -1.)] {
+                    if let Some(base) = bases[id] {
+                        for (j, force) in [f.x, f.y, f.z].into_iter().enumerate() {
+                            residual[base + j] += sign * force;
+                            entries.push((base + j, row + j, sign));
+                            entries.push((row + j, base + j, sign));
+                        }
+                    }
+                }
+            }
             if !residual.iter().all(|v| v.is_finite()) {
                 return Err(Error::NonFinite.into());
             }
@@ -91,15 +156,21 @@ impl Mesh {
             };
             if converged {
                 self.nodes = trial.nodes;
-                return Ok(count);
+                return Ok((count, reactions));
             }
             if count == max_iterations {
                 break;
             }
             // Compression can give a bar negative transverse stiffness.
-            let dx = CsrMatrix::from_triplets(size, std::mem::take(&mut entries))?
+            let dx = CsrMatrix::from_triplets(residual.len(), std::mem::take(&mut entries))?
                 .factor_lu()?
                 .solve(&residual)?;
+            for (force, &[x, y, z]) in reactions.iter_mut().zip(dx[size..].as_chunks::<3>().0) {
+                *force -= Vec3::new(x, y, z);
+                if !force.is_finite() {
+                    return Err(Error::NonFinite.into());
+                }
+            }
             let mut squared = 0.;
             for (node, base) in trial.nodes.iter_mut().zip(&bases) {
                 if let Some(i) = *base {
