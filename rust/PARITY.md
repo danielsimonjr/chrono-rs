@@ -325,6 +325,12 @@ verify hardware GPU results or establish convergence across all systems.
 | [step-control-policy](tests/step-control-policy.csv) | 40 × 9 | Spring network with adaptive growth, retry factors and fixed-step termination | [Rust](tests/step_policy.rs) · [Wasm](tests/step_policy.mjs) | [Generator](../src/tests/rust/step-control.sh) |
 | [slider-control-policy](tests/slider-control-policy.csv) | 137 × 26 | Reduced slider with adaptive growth, retry factors and fixed-step termination | [Rust](tests/step_policy.rs) · [Wasm](tests/step_policy.mjs) | [Generator](../src/tests/rust/slider-control.sh) |
 | [slider-assembly-policy](tests/slider-assembly-policy.csv) | 132 × 64 | Full slider assembly with adaptive growth, retry factors and fixed-step termination | [Rust](tests/step_policy.rs) · [Wasm](tests/step_policy.mjs) | [Generator](../src/tests/rust/slider-assembly.sh) |
+| [track-drive](tests/track-drive.csv) | 48 × 44 | M113 single-pin chains, analytic sprocket engagement, bearing reactions and link tension | [Rust](tests/track_drive.rs) · [Wasm](tests/track_drive.mjs) | [Generator](../src/tests/rust/track-drive.sh) |
+| [wheel-carrier](tests/wheel-carrier.csv) | 192 × 17 | Imposed slip with free heave, shaft loads, driver clocks, lift-off and recontact | [Rust](tests/wheel_carrier.rs) · [Wasm](tests/wheel_carrier.mjs) | [Generator](../src/tests/rust/wheel-rig.sh) |
+| [hht-checkpoint](tests/hht-checkpoint.csv) | 96 × 64 | LinkLock and LinkMate replay from six Chrono ASCII checkpoints with adaptive timestep state | [Rust](tests/hht_checkpoint.rs) · [Wasm](tests/hht_checkpoint.mjs) | [Generator](../src/tests/rust/slider-assembly.sh) |
+| [coupling-implicit](tests/coupling-implicit.csv) | 270 × 20 | Solid-first implicit drop, participant clocks, relaxation and rollback over 32 accepted windows | [Rust](tests/coupling_implicit.rs) · [Wasm](tests/coupling_implicit.mjs) | [Generator](../src/tests/rust/coupling-buoyancy.sh) |
+| [coupling-map](tests/coupling-map.csv) | 4 × 88 | Nearest-neighbor kinematics and conservative loads at four body poses | [Rust](tests/coupling_implicit.rs) · [Wasm](tests/coupling_implicit.mjs) | [Generator](../src/tests/rust/coupling-buoyancy.sh) |
+| [multicore-balls](tests/multicore-balls.csv) | 768 × 22 | Sphere contact, impulses and box boundaries on one and eight partitions | [Rust](tests/multicore_balls.rs) · [Wasm](tests/multicore_balls.mjs) | [Generator](../src/tests/rust/multicore-balls.sh) |
 
 ## P0 verification
 
@@ -354,7 +360,7 @@ Each row refers to a directory under `src/chrono`. Cross-cutting areas have mult
 | physics, bodies and joints | Partial P0 | Dynamics | `physics`, `joints`, `loads`, [revolute comparisons](#direct-and-lock-revolute-joints), `joint_prismatic.rs`, `joint_universal.rs`, `universal_swing.rs`, `vehicle_steering.rs`, `joint_loop.rs` | Compare redundant constraints and prescribed support motion in mixed closed chains. |
 | collision, physics contact | Partial P0 | Geometry | [Mesh pairs](#mesh-pair-reference-check), [sliding and release](#rigid-mesh-slide-and-release), [free meshes](#moving-meshes-at-a-shared-edge), `fea_smc`, `fea_smc_laws`, `mesh_contact.rs`, `nsc.rs`, [rotating impact](#impact-at-a-shared-vertex), `triangle_sweep.rs`, `mesh_sweep.rs`, `rotating_sweep.rs`, `rotating_mesh_sweep.rs`, `mesh_impact.rs`, `mesh_response.rs`, `mesh_group.rs`, `mesh_connected.rs`, `mesh_edit.rs`, `mesh_refine.rs` | Compare anisotropic inertia and applied loads during mesh contact. Keep degenerate triangle handling explicit. |
 | solver | Partial P0 | Solvers | `solver`, `linear`, `solver_descriptor.rs`, `solver_schur.rs`, `solver_lumped_archive.rs`, `sparsity`, sparse LU and QR, [PSOR stacks](#sequential-projected-sor-in-a-spinning-mesh-stack), [Jacobi](#projected-jacobi-with-a-spinning-mesh-stack), [APGD](#sequential-apgd-rigid-contacts), `solver_stack.rs`, `solver_admm.rs`, `solver_mixed.rs`, `solver_precondition.rs`, `solver_blocks.rs`, `solver_steps.rs`, `solver_remap.rs`, `solver_history.rs`, `solver_archive.rs`, `solver_bb.rs`, `solver_bb_archive.rs`, `solver_apgd_archive.rs` | Check averaged friction triplets and mutable descriptor insertion with mixed constraints. |
-| timestepper | Partial P0 | Solvers | [Constrained HHT](#constrained-hht-refinement), `step_control.rs`, `slider_control.rs`, `slider_assembly.rs`, `newmark`, `hht.rs`, `transient_accuracy.rs` and implicit Euler for coupled mesh systems. Standalone `physics::System` uses semi-implicit Euler. | Compare state save and restore with the C++ checkpoint writer after repeated retries. |
+| timestepper | Partial P0 | Solvers | [Constrained HHT](#constrained-hht-refinement), `step_control.rs`, `slider_control.rs`, `slider_assembly.rs`, `newmark`, `hht.rs`, `transient_accuracy.rs` and implicit Euler for coupled mesh systems. Standalone `physics::System` uses semi-implicit Euler. | Compare convergence-rate estimates and per-correction residual reports. Check restarts of other assemblies. |
 | input_output, serialization | Partial P0 | Exchange | [JSON motor archives and restarts](#system-archive-exchange), [ASCII component exchange](#component-checkpoint-exchange), `archive`, `checkpoint.rs` example, `checkpoint.mjs`, `grains.mjs` and `archive_anchor.rs`, `archive_anchor_restart.rs`, `archive_profiles.rs`, `archive_math.rs` | Extend Chrono JSON object tracking to shared frames and nested solvers. |
 | physics, shafts and hydraulics | Partial P1 | Core | `shaft`, `coupled`, `hydraulic`, `shaft_chain.rs`, `shaft_drive.rs`, `shaft_body.rs`, `shaft_power.rs`, `shaft_branch.rs`, `shaft_clutch.rs`, `shaft_gearbox.rs`, `shaft_motion.rs`, `shaft_phase.rs`, `shaft_torque.rs`, `shaft_gear.rs`, `gearbox.rs`, `hydraulic.rs` | Test shaft and body reactions with angled gearboxes and simultaneous hydraulic loading. |
 | geometry | Partial P1 | Geometry | `geometry`, `curve`, `mesh_inertia.rs`, [splines and surfaces](#core-source-map), `nurbs_projection.rs` and `curve_distance.rs`, `nurbs_split.rs` | Compare trimming, periodic knots and tessellation of weighted surfaces. |
@@ -373,7 +379,7 @@ Paths in this and the following table are under `src`.
 | --- | --- | --- | --- | --- |
 | chrono_vehicle, wheeled assembly and driver | Partial P0 | Dynamics | `wheeled`, `axle`, `steering`, `vehicle_files.mjs`, `hmmwv_full.rs`, `vehicle_steering.rs` for a fixed front assembly and `vehicle_free.rs` for two moving axles, Fiala contact and a powered rear differential with a modulated lock | Extend the split-traction maneuver to closed-loop steering with a driver. |
 | chrono_vehicle, tires and terrain | Partial P1 | Dynamics | `wheel`, `tire`, `terrain`, `scm`, `tire_tmeasy.rs`, `tire_methods.rs`, `tire_sweep.rs`, `scm_frame.rs` | Check full-parameter tire files, soil settlement, terrain reactions and work balance over a driving cycle. |
-| chrono_vehicle, tracked assembly | Partial P1 | Dynamics | `driveline`, `track.rs`, `track_single_pin.rs` and `track_sprocket.rs` | Couple shoe constraints and analytic tooth contact loads to the chassis. Compare chain tension and speed under differential braking. |
+| chrono_vehicle, tracked assembly | Partial P1 | Dynamics | `driveline`, `track.rs`, `track_single_pin.rs` and `track_sprocket.rs` | Couple both chains to a moving chassis with gravity, rolling supports and terrain. |
 | chrono_models/vehicle | Partial P1 | Dynamics | `hmmwv`, `gator.rs`, `uaz.rs`, `walking_beam.rs` examples | Track each named vehicle and configuration separately. Match C++ hardpoints, mass and static wheel loads before comparing a driven maneuver. A parsed JSON file alone does not qualify a model. |
 | chrono_models/robot | Partial P1 | Dynamics | [Industrial robot comparisons](#industrial-robot-comparisons) cover trajectories, forward and inverse kinematics, SCARA gravity loads and six-axis torques under reversal and tool loading. Generic RoboSimian URDF tests use `robot_dynamics.rs`, `robot.mjs` and `landing.mjs`. | Compare loaded moving-base arms and extend beyond the industrial robot family. |
 | chrono_parsers | Partial P1 | Exchange | `mbs_yaml`, `opensim`, `adams`, `parser_yaml.rs`, `parser_opensim.rs`, `parser_adams.rs`, `urdf`, `xml`, `urdf_mesh.rs`, `robot_dynamics.rs` | Advance the YAML cable through nonlinear motion. Extend OpenSim actuators and Adams joints. |
@@ -390,7 +396,7 @@ These rows track the named C++ interface. A different solver or browser renderer
 
 | C++ area | Status | Track | Closest portable functionality | First acceptance check |
 | --- | --- | --- | --- | --- |
-| chrono_multicore | Partial P2 | Solvers | `multicore_contact`, `multicore_contact.rs` replay projection, bias and compliance for supplied rigid contacts. | Compare falling spheres on one and eight workers including broadphase, integration and contact assembly. |
+| chrono_multicore | Partial P2 | Solvers | `multicore_contact`, `multicore_contact.rs` replay projection, bias and compliance for supplied rigid contacts. | Compare the full tilted frictional bin and APGD solver. Test threaded broadphase scaling. |
 | chrono_mumps | Missing P2 | Solvers | [Portable direct diagnostics](#direct-solver-diagnostics) | Compare pivot permutations, multiple right-hand sides and symmetric indefinite systems with MUMPS. A native engine adapter remains open. |
 | chrono_pardisomkl | Missing P2 | Solvers | [Portable direct diagnostics](#direct-solver-diagnostics) | Compare symmetric and unsymmetric solves, transpose solves and refactorization after values change on a fixed sparsity pattern. |
 | chrono_cascade | Partial P2 | Geometry | `step::parse` and `cascade_step.rs` compare analytic solid measures and mapped placements. | Add trimmed spline faces and tessellate multi-part assemblies with shared edges. |
@@ -398,11 +404,11 @@ These rows track the named C++ interface. A different solver or browser renderer
 | chrono_vsg | Missing P2 | Geometry | `assets::VisualModel` and `vsg_wave.rs` compare CPU mesh data. | Exercise VSG uploads, instance transforms, visibility and rendered frame capture after reset. |
 | chrono_postprocess, importer_blender | Partial P2 | Exchange | `assets::BlenderExport`, `blender_export.rs` supply shared mesh and frame files for the existing Blender add-on. | Compare lights, cameras, contact geometry and additional exporters. Track the Blender importer separately. |
 | chrono_fmi, chrono_vehicle/fmi | Partial P2 | Exchange | `fmi2::VehicleDrive`, `fmi_drive.rs` and the [Linux FMU](fmi2/README.md) exchange shaft torque and speed. | Check an independent host and a full vehicle with suspension, moving chassis and wheel loads. FMI 3 and Model Exchange remain open. |
-| chrono_precice | Partial P2 | Continuum | `coupling::SphereDrop`, `coupling_buoyancy.rs` cover serial explicit participant exchange in process. External transport is missing. | Compare separate preCICE participants and implicit rollback across coupling windows. Add mesh mapping and external transport. |
-| chrono_vehicle/cosim | Partial P2 | Dynamics | `wheel::SlipRig` and `wheel_rig.rs` compare fixed-height imposed slip with an in-process tire and terrain exchange. | Add independent participant clocks, carrier dynamics and MPI transport. Check work balance with deformable terrain. |
+| chrono_precice | Partial P2 | Continuum | `coupling::SphereDrop`, `coupling_buoyancy.rs` cover serial explicit participant exchange in process. External transport is missing. | Run independently hosted preCICE participants and verify negotiated window limits and rollback. |
+| chrono_vehicle/cosim | Partial P2 | Dynamics | `wheel::SlipRig` and `wheel_rig.rs` compare fixed-height imposed slip with an in-process tire and terrain exchange. | Check MPI transport, transient tires and deformable terrain with independent clocks. |
 | chrono_ros | Partial P2 | Exchange | `ros::ImuHandler` and `ros_imu.rs` produce a scheduled ROS 2 Imu CDR payload. | Verify external publication and subscription, scan handling, QoS, steering command consumption and shutdown. |
 | chrono_synchrono | Partial P2 | Exchange | `synchrono::WheeledChannel` and `synchrono_wheeled.rs` exchange wheeled vehicle state on an in-process heartbeat. | Add the message transport and replay the MPI and DDS demos independently. Check late delivery and disconnect cleanup. |
-| chrono_swig | Partial P2 | Exchange | `native`, [Python](bindings/chrono_native.py), [C#](bindings/ChronoWorld.cs), `binding_pendulum.rs` and `binding_mesh.rs` cover direct rigid-body calls. | Compare checkpoint exchange between languages. Existing SWIG interfaces are separate. |
+| chrono_swig | Partial P2 | Exchange | `native`, [Python](bindings/chrono_native.py), [C#](bindings/ChronoWorld.cs), `binding_pendulum.rs` and `binding_mesh.rs` cover direct rigid-body calls. | Compare additional solver, constraint and archive bindings. Extend managed replay beyond rigid contacts. |
 | chrono_thirdparty | External | Exchange | No third-party Cargo dependencies. The geometry port includes libccd-derived code and ships `libccd-LICENSE`. | Track each vendored library through its consuming module. Verify the standalone archive builds offline without submodules. Recheck redistribution terms before bundling external assets or adapters. |
 
 ## Maintaining the inventory
@@ -621,6 +627,28 @@ used Blender 4.3.2 with Chrono’s 4.4 importer to check C++, Rust and Wasm
 exports for both UV layouts. [Fluid](tests/fluid_tank.rs) and
 [granular](tests/dem_mesh_seam.rs) comparisons use host-side calculations
 from Chrono kernels. They do not test GPU execution or CUDA scheduling.
+
+[Adaptive restart](tests/hht_checkpoint.rs) compares six ASCII checkpoints
+from the two slider assemblies. C++ replay after native and WebAssembly
+read and re-export matched the original 96 rows byte for byte. Independent
+exports from both builds matched the reference counters and time. The
+largest state difference after C++ restart was 3.42 × 10⁻¹⁰.
+
+The [managed checkpoint replay](bindings/checkpoint-exchange.sh) uses
+the Rust binary format. It starts 12 contact trajectories in Python, hands
+off to Wasm, and restores the results in Python and optionally C# or Rust.
+Each backend checks 384 steps against C++ motion and reaction data.
+SWIG declarations and remaining gaps are in the
+[interface review](audits/ChSystem.i.tsv).
+
+[Parallel sphere tests](tests/multicore_balls.rs) cover 768 steps in a
+frictionless bin. The C++ reference uses OpenMP, collision predicates and
+the Chrono Jacobi iteration in a dedicated harness. One and eight workers
+agree. Wasm processes both partition counts serially.
+[Implicit buoyancy](tests/coupling_implicit.rs) checks 270 attempts and 32
+accepted windows. The local harness controls the iteration and mapping.
+The preCICE runtime was unavailable. [Wheel carrier](tests/wheel_carrier.rs)
+uses separate chassis, tire and terrain clocks without MPI.
 
 The [descriptor comparison](tests/solver_descriptor.rs) covers six
 systems, including overlapping nonsymmetric blocks. The

@@ -414,3 +414,74 @@ pub extern "C" fn wheel_fiala_kinematics(id: usize) -> usize {
         })
     })
 }
+
+// Convert a fresh rig on the same Wasm instance, sharing the tire JSON parser.
+thread_local! {
+    static CARRIER: RefCell<Option<crate::wheel::CarrierRig>> = const { RefCell::new(None) };
+}
+
+#[no_mangle]
+pub extern "C" fn carrier_init(mass: f64, inertia: f64, gravity: f64) -> bool {
+    let Some(rig) =
+        RIG.with_borrow(|rig| crate::wheel::CarrierRig::new(rig.clone()?, mass, inertia, gravity))
+    else {
+        return false;
+    };
+    CARRIER.set(Some(rig));
+    RIG.set(None);
+    true
+}
+
+fn carrier_output(s: crate::wheel::CarrierState) -> usize {
+    rig_output(s.spindle, None);
+    DATA.with_borrow_mut(|out| {
+        let j = s.terrain_impulse;
+        out.extend([
+            s.speed,
+            s.vertical_speed,
+            s.omega,
+            s.drawbar_pull,
+            s.motor_torque,
+            s.tire_time,
+            s.terrain_time,
+            s.tire_work,
+            j.x,
+            j.y,
+            j.z,
+            s.deadline.unwrap_or(0.),
+        ]);
+        out.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn carrier_state() -> usize {
+    CARRIER.with_borrow(|rig| rig.as_ref().map_or(0, |r| carrier_output(r.state())))
+}
+
+#[no_mangle]
+pub extern "C" fn carrier_sync(interval: f64) -> usize {
+    WORLD.with_borrow(|world| {
+        CARRIER.with_borrow_mut(|rig| {
+            rig.as_mut()
+                .and_then(|r| r.synchronize(world.wheel_terrain(), interval))
+                .map_or(0, |s| rig_output(s.state, Some(s)))
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn carrier_advance(participant: u32, dt: f64) -> usize {
+    use crate::wheel::RigParticipant;
+    let node = match participant {
+        0 => RigParticipant::Chassis,
+        1 => RigParticipant::Tire,
+        2 => RigParticipant::Terrain,
+        _ => return 0,
+    };
+    CARRIER.with_borrow_mut(|rig| {
+        rig.as_mut()
+            .and_then(|r| r.advance(node, dt))
+            .map_or(0, carrier_output)
+    })
+}

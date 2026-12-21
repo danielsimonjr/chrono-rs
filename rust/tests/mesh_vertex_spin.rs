@@ -106,6 +106,27 @@ fn replay(csv: &str, flat: bool, resistance: bool) {
                     body.apply_force(if id == plate { force } else { -force });
                     (body.velocity, body.angular_velocity)
                 });
+                if step == 4 {
+                    let data = if let Some(dir) = std::env::var_os("CHRONO_RIGID_RESUME") {
+                        let shape = match (flat, resistance) {
+                            (false, false) => "spin",
+                            (true, false) => "flat",
+                            (false, true) => "resistance",
+                            (true, true) => "flat-resistance",
+                        };
+                        let file = format!(
+                            "mesh-vertex-{shape}.csv-{}-{}.wasm",
+                            u8::from(nsc),
+                            u8::from(reverse)
+                        );
+                        std::fs::read(std::path::PathBuf::from(dir).join(file)).unwrap()
+                    } else {
+                        world.checkpoint().unwrap()
+                    };
+                    world = System::from_checkpoint(&data).unwrap();
+                    assert_eq!(world.checkpoint().unwrap(), data);
+                    assert!(world.contact_reports().is_empty());
+                }
                 let previous = world.contact_reports().to_vec();
                 let preview = world.contacts().unwrap().to_vec();
                 assert_eq!(world.contact_reports(), previous);

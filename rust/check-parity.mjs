@@ -256,6 +256,7 @@ for (const path of [
     "src/chrono_parsers/yaml/ChParserMbsYAML.h",
     "src/chrono_postprocess/ChBlender.h",
     "src/chrono/utils/ChProfiler.h",
+    "src/chrono_swig/interface/core/ChSystem.i",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));

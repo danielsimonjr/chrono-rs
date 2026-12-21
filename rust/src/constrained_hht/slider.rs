@@ -1,11 +1,13 @@
 //! Planar specialization of the LinkLock and LinkMate slider assemblies in
 //! utest_CH_slider_pend.cpp. Retain the complete correction and multiplier
 //! vectors, including the out-of-plane zero entries used by the WRMS tests.
+mod checkpoint;
 use super::{
     AdaptiveHht, Constraint, ControlledStep, JacobianUpdate, Model, SliderPendulum, State,
     StepControl, StepPolicy,
 };
 use crate::linear::{LinearError, SparseQr};
+use crate::quaternion_rate::QuaternionRate;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SliderJoint {
@@ -33,6 +35,8 @@ pub struct SliderAssembly {
     last: HhtCounts,
     total: HhtCounts,
     terminated: u64,
+    // Preserve exact quaternion derivatives through load/save until a step commits.
+    restored_rotations: Option<[QuaternionRate; 2]>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -115,6 +119,7 @@ impl SliderAssembly {
             last: HhtCounts::default(),
             total: HhtCounts::default(),
             terminated: 0,
+            restored_rotations: None,
         })
     }
 
@@ -212,6 +217,7 @@ impl SliderAssembly {
         self.total.setup_calls = self.total.setup_calls.saturating_add(setup_calls);
         self.total.solve_calls = self.total.solve_calls.saturating_add(iterations);
         self.model = model;
+        self.restored_rotations = None;
         Ok(trace)
     }
 }

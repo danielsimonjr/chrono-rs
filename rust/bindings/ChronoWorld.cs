@@ -86,6 +86,64 @@ namespace ChronoRs {
         [DllImport(Lib, CallingConvention = C)]
         static extern ContactReport chrono_rs_contact_report(uint world, double expectedTime, uint index);
 
+        [DllImport(Lib, CallingConvention = C)]
+        static extern uint chrono_rs_checkpoint_save(uint world);
+        [DllImport(Lib, CallingConvention = C)]
+        static extern uint chrono_rs_checkpoint_begin(uint size);
+        [DllImport(Lib, CallingConvention = C)]
+        static extern uint chrono_rs_checkpoint_size(uint transfer);
+        [DllImport(Lib, CallingConvention = C)]
+        static extern ulong chrono_rs_checkpoint_word(uint transfer, uint offset);
+        [DllImport(Lib, CallingConvention = C)]
+        static extern int chrono_rs_checkpoint_push(uint transfer, uint offset, ulong word);
+        [DllImport(Lib, CallingConvention = C)]
+        static extern uint chrono_rs_checkpoint_restore(uint transfer);
+        [DllImport(Lib, CallingConvention = C)]
+        static extern void chrono_rs_checkpoint_drop(uint transfer);
+
+        /// Portable rigid-system snapshot excluding transient contact reports.
+        public byte[] Checkpoint() {
+            uint transfer = chrono_rs_checkpoint_save(handle);
+            GC.KeepAlive(this);
+            if (transfer == 0) throw new InvalidOperationException("Cannot save world checkpoint");
+            try {
+                var data = new byte[chrono_rs_checkpoint_size(transfer)];
+                for (int i = 0; i < data.Length; i += 8) {
+                    ulong word = chrono_rs_checkpoint_word(transfer, (uint)i);
+                    for (int j = 0; j < 8 && i+j < data.Length; ++j)
+                        data[i+j] = (byte)((word >> (8*j)) & 255);
+                }
+                return data;
+            } finally {
+                chrono_rs_checkpoint_drop(transfer);
+            }
+        }
+
+        /// Open an independent world from native or Wasm bytes (up to 64 MiB).
+        public static World FromCheckpoint(byte[] data) {
+            return new World(data);
+        }
+
+        private World(byte[] data) {
+            if (data == null || data.Length < 16 || data.Length > 64 * 1024 * 1024)
+                throw new ArgumentException("Invalid checkpoint size");
+            uint transfer = chrono_rs_checkpoint_begin((uint)data.Length);
+            if (transfer == 0) throw new InvalidOperationException("Cannot allocate checkpoint transfer");
+            try {
+                for (int i = 0; i < data.Length; i += 8) {
+                    ulong word = 0;
+                    for (int j = 0; j < 8 && i+j < data.Length; ++j)
+                        word |= ((ulong)data[i+j]) << (8*j);
+                    if (chrono_rs_checkpoint_push(transfer, (uint)i, word) != 1)
+                        throw new InvalidOperationException("Cannot upload checkpoint");
+                }
+                handle = chrono_rs_checkpoint_restore(transfer);
+                if (handle == 0) throw new ArgumentException("Invalid world checkpoint");
+            } finally {
+                chrono_rs_checkpoint_drop(transfer);
+            }
+        }
+
         public World(double gx = 0, double gy = 0, double gz = -9.81, uint iterations = 50, double tolerance = 0) {
             handle = chrono_rs_create(gx, gy, gz, iterations, tolerance);
             if (handle == 0) throw new ArgumentException("Invalid system configuration");

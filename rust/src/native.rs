@@ -13,18 +13,22 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+mod checkpoint;
 mod mesh;
+pub use checkpoint::*;
 pub use mesh::*;
 
 struct Registry {
     last: u32,
     drafts: BTreeMap<u32, mesh::Draft>,
+    transfers: BTreeMap<u32, checkpoint::Transfer>,
     worlds: BTreeMap<u32, Arc<Mutex<System>>>,
 }
 
 static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
     last: 0,
     drafts: BTreeMap::new(),
+    transfers: BTreeMap::new(),
     worlds: BTreeMap::new(),
 });
 
@@ -58,6 +62,10 @@ pub extern "C" fn chrono_rs_create(
     {
         return 0;
     }
+    register_world(system)
+}
+
+fn register_world(system: System) -> u32 {
     let Ok(mut registry) = REGISTRY.lock() else {
         return 0;
     };

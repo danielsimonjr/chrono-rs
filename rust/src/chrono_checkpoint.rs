@@ -124,7 +124,7 @@ pub struct ComponentCheckpoint {
     pub shafts: Vec<[f64; 2]>,
 }
 
-fn fields<const N: usize>(line: &str) -> Option<[f64; N]> {
+pub(crate) fn fields<const N: usize>(line: &str) -> Option<[f64; N]> {
     let mut tokens = line.split_ascii_whitespace();
     let mut values = [0.0_f64; N];
     for value in &mut values {

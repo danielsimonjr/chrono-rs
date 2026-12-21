@@ -7,9 +7,11 @@ use crate::{
     shaft::{checkpoint::Train, Link},
 };
 
+mod drive;
 mod json;
 mod simple;
 mod single_pin;
+pub use drive::{M113Track, ShoeState, TrackState};
 pub use simple::{brake_inputs, simple_split};
 pub use single_pin::{
     m113_sprocket_contacts, m113_sprocket_profile, SinglePinLayout, SinglePinSpec, SprocketHit,

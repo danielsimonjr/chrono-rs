@@ -23,6 +23,7 @@ export async function createSliderPendulum(source, {
             check(Number.isFinite(dt) && wasm.slider_hht_step(dt));
             return state();
         },
+        ...implicitCheckpoint(wasm),
         stepControlled: sliderControl(wasm, "slider_hht_controlled", decode, 17, stiffness),
     };
 }
@@ -68,9 +69,52 @@ export async function createSliderAssembly(source, {
     }
     return {
         removedConstraints, setJacobianUpdate, counts,
+        // Pass the last returned control to preserve the current step and streak.
+        // Restore into the same model and merge the returned fields with its options.
+        saveCheckpoint(control = {}) {
+            const size = wasm.slider_assembly_save_checkpoint(...internalValues(control));
+            check(size > 0);
+            return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+        },
+        loadCheckpoint(text) {
+            check(typeof text === "string" && text.length <= 8192 && !/[^\x00-\x7f]/.test(text));
+            writeText(wasm, text);
+            return restoredControl(wasm, wasm.slider_assembly_load_checkpoint());
+        },
         get numTerminated() { return wasm.slider_assembly_terminated(); },
         state: () => decode(geometryResult(wasm, wasm.slider_assembly_state())),
+        ...implicitCheckpoint(wasm),
         stepControlled: sliderControl(wasm, "slider_assembly_controlled", decode, 47, stiffness),
+    };
+}
+
+function internalValues(control) {
+    check(control !== null && typeof control === "object" && !Array.isArray(control));
+    const { stepSize = 0, successfulSteps = 0 } = control;
+    check(Number.isFinite(stepSize) && Number.isInteger(successfulSteps)
+        && successfulSteps >= 0 && successfulSteps < 2 ** 32);
+    return [stepSize, successfulSteps];
+}
+
+function restoredControl(wasm, count) {
+    check(count === 2);
+    const [stepSize, successfulSteps] = geometryResult(wasm, count);
+    return { stepSize, successfulSteps };
+}
+
+// The two numeric ChCheckpointWriter entries do not include model state,
+// settings or work counters. Merge the result into stepControlled options.
+function implicitCheckpoint(wasm) {
+    return {
+        saveInternalState(control = {}) {
+            return geometryResult(wasm, wasm.implicit_save_internal_state(...internalValues(control)));
+        },
+        loadInternalState(entries) {
+            check((Array.isArray(entries) || entries instanceof Float64Array) && entries.length === 2);
+            const step = entries[0], streak = entries[1];
+            check(Number.isFinite(step) && Number.isFinite(streak));
+            return restoredControl(wasm, wasm.implicit_load_internal_state(step, streak));
+        },
     };
 }
 
@@ -4006,6 +4050,7 @@ function spatialApi(wasm, { nodes, bars = [], gravity = [0, 0, 0], ...options },
 function networkApi(wasm, n) {
     const zero = new Float64Array(n);
     return {
+        ...implicitCheckpoint(wasm),
         initialize({ displacement = zero, velocity = zero, load = zero } = {}) {
             check([displacement, velocity, load].every(v => v?.length === n));
             writeVectors(wasm, wasm.mesh_values, displacement, velocity, load);
@@ -10509,11 +10554,13 @@ export async function createSphereDrop(source, options = {}) {
     writeVectors(wasm, wasm.mesh_values, Object.values({ ...defaults, ...config }));
     check(wasm.drop_init(windows));
     const state = ([window, time, height, velocity, acceleration]) => ({ window, time, height, velocity, acceleration });
-    function exchange(action, force = 0) {
-        check(Number.isFinite(force));
-        const data = geometryResult(wasm, wasm.drop_exchange(action, force));
+    function unpack(data) {
         const [substeps, depth, applied, solidImpulse, fluidImpulse] = data.subarray(10);
         return { start: state(data), end: state(data.subarray(5)), substeps, depth, force: applied, solidImpulse, fluidImpulse };
+    }
+    function exchange(action, force = 0) {
+        check(Number.isFinite(force));
+        return unpack(geometryResult(wasm, wasm.drop_exchange(action, force)));
     }
     return {
         state: () => state(geometryResult(wasm, wasm.drop_exchange(0, 0))),
@@ -10523,9 +10570,58 @@ export async function createSphereDrop(source, options = {}) {
             return { depth, buoyancy, drag, force };
         },
         trial: force => force === undefined ? exchange(1) : exchange(2, force),
+        // An unconverged trial leaves nothing pending. Accept or reject
+        // a converged window before requesting the next trial.
+        trialImplicit(options = {}) {
+            check(options && typeof options === "object" && !Array.isArray(options));
+            const { fluidStep = 0.01, tolerance = 1e-7, relaxation = 1, maxIterations = 50, ...other } = options;
+            check(Object.keys(other).length === 0 && [fluidStep, tolerance, relaxation].every(Number.isFinite));
+            check(Number.isInteger(maxIterations) && maxIterations >= 1 && maxIterations <= 1000);
+            const data = geometryResult(wasm, wasm.drop_implicit(fluidStep, tolerance, relaxation, maxIterations));
+            const [converged, solid, fluid] = data;
+            const solidSteps = Array.from(data.subarray(3, 3 + solid));
+            const fluidSteps = Array.from(data.subarray(3 + solid, 3 + solid + fluid));
+            const iterations = [];
+            for (let k = 3 + solid + fluid; k < data.length; k += 20) {
+                const [depth, buoyancy, drag, force, residual] = data.subarray(k + 15);
+                iterations.push({ exchange: unpack(data.subarray(k)), response: { depth, buoyancy, drag, force }, residual });
+            }
+            return { converged: Boolean(converged), solidSteps, fluidSteps, iterations };
+        },
         accept: () => exchange(3),
         reject() { check(wasm.drop_exchange(4, 0)); },
         step: () => exchange(5),
+    };
+}
+
+// Nearest reference vertices for consistent kinematics and conservative loads.
+export async function createInterfaceMap(source, solid, fluid) {
+    const count = points => Array.isArray(points) && points.length > 0 && points.length <= 100000;
+    check(count(solid) && count(fluid) && solid.length * fluid.length <= 16000000);
+    const ns = solid.length, nf = fluid.length;
+    function pack(points, expected) {
+        check(Array.isArray(points) && points.length === expected);
+        const data = new Float64Array(3 * expected);
+        for (let i = 0; i < expected; ++i) data.set(vector(points[i]), 3 * i);
+        return data;
+    }
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, pack(solid, ns), pack(fluid, nf));
+    const indices = Array.from(geometryResult(wasm, wasm.coupling_map_init(ns)));
+    function apply(values, conservative) {
+        writeVectors(wasm, wasm.mesh_values, pack(values, conservative ? nf : ns));
+        const data = geometryResult(wasm, wasm.coupling_map_apply(conservative));
+        return Array.from({ length: data.length / 3 }, (_, i) => Array.from(data.subarray(3 * i, 3 * i + 3)));
+    }
+    return {
+        indices,
+        consistent: values => apply(values, false),
+        conservative: loads => apply(loads, true),
+        resultant(loads, positions, center) {
+            writeVectors(wasm, wasm.mesh_values, pack(loads, nf), vector(center), pack(positions, ns));
+            const result = geometryResult(wasm, wasm.coupling_map_resultant());
+            return { force: Array.from(result.subarray(0, 3)), moment: Array.from(result.subarray(3)) };
+        },
     };
 }
 
@@ -10752,7 +10848,50 @@ export async function createWheeledChannel(source, { key, wheelCount, heartbeat 
 
 // Isolated in-process imposed-slip rig. Sample once, then advance the prescribed
 // +X spindle motion by dt seconds. Loads on the road are at the contact point.
-export async function createSlipRig(source, tireJSON,
+export async function createSlipRig(source, tireJSON, options) {
+    const {wasm, terrain, read, state, sample} = await wheelRig(source, tireJSON, options);
+    return {
+        terrain,
+        state() { return state(read(wasm.slip_rig_state(), 6)); },
+        synchronize() { return sample(wasm.slip_rig_sync()); },
+        advance(dt) {
+            check(Number.isFinite(dt));
+            return state(read(wasm.slip_rig_advance(dt), 6));
+        },
+    };
+}
+
+// Freely heaving spindle with separate chassis, tire and terrain clocks.
+// Each participant advances to the deadline before the next synchronize.
+export async function createCarrierRig(source, tireJSON, options = {}) {
+    const {supportedMass, spindleInertia, gravityZ = -9.81} = options;
+    check([supportedMass, spindleInertia, gravityZ].every(Number.isFinite));
+    const {wasm, terrain, read, state, sample} = await wheelRig(source, tireJSON, options);
+    check(wasm.carrier_init(supportedMass, spindleInertia, gravityZ));
+    function result(count) {
+        const d = read(count, 18);
+        return {
+            spindle: state(d), speed: d[6], verticalSpeed: d[7], omega: d[8],
+            drawbarPull: d[9], motorTorque: d[10], tireTime: d[11], terrainTime: d[12],
+            tireWork: d[13], terrainImpulse: d.slice(14, 17), deadline: d[17] || null,
+        };
+    }
+    return {
+        terrain,
+        state() { return result(wasm.carrier_state()); },
+        synchronize(interval) {
+            check(Number.isFinite(interval));
+            return sample(wasm.carrier_sync(interval));
+        },
+        advance(participant, dt) {
+            const node = ["chassis", "tire", "terrain"].indexOf(participant);
+            check(node >= 0 && Number.isFinite(dt));
+            return result(wasm.carrier_advance(node, dt));
+        },
+    };
+}
+
+async function wheelRig(source, tireJSON,
     {center, actuation, baseSpeed, slip, delay = 0.2, ramp = 0.5} = {}) {
     const mode = ["linear", "angular"].indexOf(actuation);
     check(mode >= 0 && [baseSpeed, slip, delay, ramp].every(Number.isFinite));
@@ -10768,25 +10907,19 @@ export async function createSlipRig(source, tireJSON,
     function state(d) {
         return {time: d[0], center: d.slice(1, 4), angle: d[4], work: d[5]};
     }
-    return {
-        terrain: {resetWheelTerrain, addWheelPlane, addWheelPatch, addWheelHeightfield, wheelTerrain},
-        state() { return state(read(wasm.slip_rig_state(), 6)); },
-        synchronize() {
-            const d = read(wasm.slip_rig_sync(), 34);
-            return {
-                state: state(d), speed: d[6], omega: d[7], slip: d[8],
-                contact: d[9] === 0 ? null : {depth: d[9], friction: d[10], point: d.slice(11, 14),
-                    normal: d.slice(14, 17), forward: d.slice(17, 20)},
-                force: d.slice(20, 23), moment: d.slice(23, 26),
-                terrainForce: d.slice(26, 29), terrainMoment: d.slice(29, 32),
-                power: d[32], patchPower: d[33],
-            };
-        },
-        advance(dt) {
-            check(Number.isFinite(dt));
-            return state(read(wasm.slip_rig_advance(dt), 6));
-        },
-    };
+    function sample(count) {
+        const d = read(count, 34);
+        return {
+            state: state(d), speed: d[6], omega: d[7], slip: d[8],
+            contact: d[9] === 0 ? null : {depth: d[9], friction: d[10], point: d.slice(11, 14),
+                normal: d.slice(14, 17), forward: d.slice(17, 20)},
+            force: d.slice(20, 23), moment: d.slice(23, 26),
+            terrainForce: d.slice(26, 29), terrainMoment: d.slice(29, 32),
+            power: d[32], patchPower: d[33],
+        };
+    }
+    const terrain = {resetWheelTerrain, addWheelPlane, addWheelPatch, addWheelHeightfield, wheelTerrain};
+    return {wasm, terrain, read, state, sample};
 }
 
 // Impulses, bias and diagonal use the multicore layout. Pack all normals
@@ -12415,6 +12548,92 @@ export async function createProfiler(source, now = () => Math.trunc(performance.
                 i += length;
             }
             return {elapsedMs:result[0],frames:result[1],entries};
+        },
+    };
+}
+
+// One M113 chain on a fixed chassis, without terrain, road wheels or gravity.
+// Angle and speed are about +Y. A positive shaft load acts about -Y.
+export async function createM113Track(source, options = {}) {
+    check(options && typeof options === "object" && !Array.isArray(options));
+    const { side = "left", angle = 0, speed = 0, ...unknown } = options;
+    check(!Object.keys(unknown).length && (side === "left" || side === "right")
+        && Number.isFinite(angle) && Number.isFinite(speed));
+    const wasm = await instantiate(source);
+    function reset() {
+        check(wasm.track_drive_init?.(side === "left", angle, speed));
+    }
+    function state() {
+        const data = geometryResult(wasm, wasm.track_drive_state());
+        const count = side === "left" ? 63 : 64;
+        check(data.length === 12 + count * 15);
+        const [time, angle, speed, shaftSpeed, contacts, gearTorque] = data;
+        const vec = (i, n = 3) => Array.from(data.subarray(i, i + n));
+        const shoes = Array.from({ length: count }, (_, i) => {
+            const j = 12 + i * 15;
+            return { position: vec(j), velocity: vec(j + 3), contactForce: vec(j + 6),
+                orientation: vec(j + 9, 4), speed: data[j + 13], tension: data[j + 14] };
+        });
+        return { time, angle, speed, shaftSpeed, contacts, gearTorque,
+            gearForce: vec(6), chassisForce: vec(9), shoes };
+    }
+    reset();
+    return {
+        state, reset,
+        step(dt, shaftLoad = 0) {
+            check(Number.isFinite(dt) && dt > 0 && Number.isFinite(shaftLoad)
+                && wasm.track_drive_step(dt, shaftLoad));
+            return state();
+        },
+    };
+}
+
+// Frictionless NSC spheres. Wasm runs contact partitions serially, with
+// the same canonical impulse accumulation order as native worker threads.
+export async function createMulticoreSpheres(source, {
+    spheres, boxes = [], gravity = [0, 0, -9.81], envelope = .01,
+    recoverySpeed = 10000, iterations = 64, partitions = 1,
+} = {}) {
+    check(Array.isArray(spheres) && spheres.length > 0 && spheres.length <= 4096);
+    check(Array.isArray(boxes) && boxes.length <= 64);
+    check(Number.isFinite(envelope) && envelope >= 0 && Number.isFinite(recoverySpeed));
+    check(Number.isInteger(iterations) && iterations > 0 && iterations <= 1024);
+    check(Number.isInteger(partitions) && partitions > 0 && partitions <= 8);
+    const count = spheres.length;
+    const data = new Float64Array(5 + count * 8 + boxes.length * 6);
+    data.set([...vector(gravity), envelope, recoverySpeed]);
+    for (let i = 0; i < count; ++i) {
+        const { position, velocity = [0, 0, 0], radius, mass } = spheres[i];
+        check([radius, mass].every(x => Number.isFinite(x) && x > 0));
+        data.set([...vector(position), ...vector(velocity), radius, mass], 5 + i * 8);
+    }
+    for (let i = 0; i < boxes.length; ++i) {
+        const { center, half } = boxes[i];
+        const h = vector(half);
+        check(h.every(x => x > 0));
+        data.set([...vector(center), ...h], 5 + count * 8 + i * 6);
+    }
+    const wasm = await instantiate(source);
+    const state = () => Array.from({ length: count }, (_, i) => {
+        const k = 5 + i * 8;
+        return { position: Array.from(data.subarray(k, k + 3)), velocity: Array.from(data.subarray(k + 3, k + 6)) };
+    });
+    return {
+        state,
+        step(dt) {
+            check(Number.isFinite(dt) && dt > 0);
+            writeVectors(wasm, wasm.mesh_values, data);
+            const out = geometryResult(wasm, wasm.multicore_spheres_step(count, dt, iterations, partitions));
+            const contacts = [];
+            for (let k = 6 * count; k < out.length; k += 7) {
+                const other = out[k + 1];
+                contacts.push({
+                    sphere: out[k], partner: other < 0 ? { box: -1 - other } : { sphere: other },
+                    normal: Array.from(out.subarray(k + 2, k + 5)), gap: out[k + 5], impulse: out[k + 6],
+                });
+            }
+            for (let i = 0; i < count; ++i) data.set(out.subarray(i * 6, i * 6 + 6), 5 + i * 8);
+            return { spheres: state(), contacts };
         },
     };
 }

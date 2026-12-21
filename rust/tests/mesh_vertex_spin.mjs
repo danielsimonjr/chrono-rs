@@ -1,6 +1,7 @@
 // Spinning tip and a moving flat or concave three-face fan. The C++ generator is src/tests/rust/mesh-vertex-spin.sh.
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { readFile, writeFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
 
 const world = await createSystem(await readFile(
@@ -47,6 +48,19 @@ for (const [file, flat, resistance] of [
             const push = step <= 12 ? 64 : -512;
             world.applyForce(plate, [0, 0, push]);
             world.applyForce(tip, [0, 0, -push]);
+            // Optional Python → Wasm → native handoff, including the pending loads.
+            const directory = process.env.CHRONO_RIGID_TRANSFER;
+            const name = `${file}-${nsc}-${reverse}`;
+            if (step === 2) {
+                const data = directory
+                    ? new Uint8Array(await readFile(join(directory, name + ".python")))
+                    : world.checkpoint();
+                world.restore(data);
+                assert.deepEqual(world.checkpoint(), data);
+                assert.deepEqual(world.contactReports(), []);
+            }
+            if (directory && step === 4)
+                await writeFile(join(directory, name + ".wasm"), world.checkpoint());
             const previous = world.contactReports();
             if (step === 1) assert.deepEqual(previous, []);
             const preview = world.contacts();
