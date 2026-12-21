@@ -781,3 +781,79 @@ fn xyz_contacts_ignore_resistance_but_validate_every_surface_before_advancing() 
         assert_eq!((a.position, a.velocity), (b.position, b.velocity));
     }
 }
+
+#[test]
+fn tilted_support_keeps_angular_compliance_during_rebound_and_zero_stabilization() {
+    use chrono_rs::fea::SurfaceCompliance;
+
+    // Cycle local X,Y,Z to world Y,Z,X. The support normal is now X.
+    let orientation = Quat::new(0.5, 0.5, 0.5, 0.5);
+    let local_spin = Vec3::new(0.125, 0., 0.25);
+    let r = 1. / 16.;
+    let compliance = SurfaceCompliance {
+        normal: DT * DT / 8.,
+        tangent: DT * DT / 8.,
+        damping: DT,
+    };
+    let resistance = SurfaceResistance {
+        rolling: 2.,
+        spinning: 2.,
+        rolling_compliance: DT * DT / 4.,
+        spinning_compliance: DT * DT / 2.,
+    };
+
+    // The tip approaches along X at 1/8 m/s. Its inverse mass is 1/8.
+    // Settling doubles the normal diagonal, zero stabilization clears
+    // that term, and rebound instead targets 1/16 m/s separation.
+    for (restitution, stabilization, normal_force) in [
+        (0., 1., 64.),
+        (0., 0., 128.),
+        (0.5, 1., 192.),
+        (0.5, 0., 192.),
+    ] {
+        let mut stack = Stack::new();
+        let [floor, tip] = &mut stack.bodies;
+        floor.position = Vec3::ZERO;
+        floor.rotation = orientation;
+        floor.angular_velocity = local_spin;
+        tip.vertices = vec![Vec3::ZERO, Vec3::X + Vec3::Y, Vec3::X + Vec3::Z];
+        tip.position = 2. * r * Vec3::X;
+        tip.velocity = -0.125 * Vec3::X;
+        let hits = stack
+            .mesh
+            .step_rigid_stack_resistance(
+                DT,
+                &mut stack.bodies,
+                &[],
+                &[[r, r / 8.]; 2],
+                &[SurfaceMaterial { restitution, ..LAW }; 2],
+                &[compliance; 2],
+                &[0.; 2],
+                &[resistance; 2],
+                &[(0, 1); 2],
+                &[true, false],
+                0.,
+                Projection {
+                    stabilization,
+                    ..Default::default()
+                },
+                &mut stack.history,
+            )
+            .unwrap();
+        assert_eq!(hits.pairs.len(), 1);
+        let hit = hits.pairs[0];
+        assert_eq!(hit.normal, Vec3::X);
+        assert!((hit.force - normal_force * Vec3::X).norm() < 1e-12);
+
+        // In world axes the driver spins at 1/4 about X and rolls at
+        // 1/8 about Y. The compliance terms 1/2 and 1/4 add to 1/I,
+        // using DT in both cases. The axial force has no moment.
+        let impulse = Vec3::new(0.25 / (0.5 + 0.5), 0.125 / (0.5 + 0.25), 0.);
+        assert!((hit.torque - impulse / DT).norm() < 1e-12);
+        let [floor, tip] = &stack.bodies;
+        assert!((tip.angular_velocity - impulse / 2.).norm() < 1e-12);
+        assert_eq!(floor.angular_velocity, local_spin);
+        let expected = orientation * Quat::from_axis_angle(local_spin, local_spin.norm() * DT);
+        assert!((floor.rotation.rotate(Vec3::Z) - expected.rotate(Vec3::Z)).norm() < 1e-12);
+    }
+}

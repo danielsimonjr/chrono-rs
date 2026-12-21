@@ -83,6 +83,7 @@ async function truss(self = false, height = 1 / 8, seam = false, cornerHeight = 
 }
 
 function prescribedStep(mesh, scene) {
+    if (scene.resistance) return mesh.stepRigidStackResistance;
     if (scene.cohesion) return mesh.stepRigidStackCohesive;
     if (scene.compliant) return mesh.stepRigidStackCompliant;
     return scene.kinematic ? mesh.stepRigidStackKinematic : mesh.stepRigidStackFixed;
@@ -105,7 +106,7 @@ function checkRollback(mesh, bodies, materials, faces, margins, filters, advance
         for (const flags of [undefined, null, true, [], [true], [true, false, false],
             [1, false], [true, 0], [false, "true"], [null, false]]) reject(flags);
         for (const key of ["velocity", "angularVelocity"]) {
-            if (kinematic || scene.compliant || scene.cohesion) {
+            if (kinematic || scene.compliant || scene.cohesion || scene.resistance) {
                 reject(kinematic ?? fixed, [{ ...bodies[0], [key]: [0, Infinity, 0] }, upper]);
                 continue;
             }
@@ -119,8 +120,9 @@ function checkRollback(mesh, bodies, materials, faces, margins, filters, advance
             assert.throws(() => advance(step, bodies, faces, margins, materials, values, options), RangeError);
             assert.deepEqual(snapshot(), before);
         };
-        if (scene.compliant || scene.cohesion) {
-            for (const key of scene.cohesion ? ["cohesion"] : Object.keys(compliance)) {
+        if (scene.compliant || scene.cohesion || scene.resistance) {
+            const keys = scene.cohesion ? ["cohesion"] : Object.keys(scene.resistance ?? compliance);
+            for (const key of keys) {
                 for (const i of materials.keys()) {
                     const invalid = materials.slice();
                     invalid[i] = { ...materials[i], [key]: -1 };
@@ -258,10 +260,12 @@ async function replay(rows, initial, trial, scene) {
     const live = typeof filters === "function";
     const patches = seam ? [...faces, [1, 3, 2]] : self ? [...faces, [3, 4, 5]] : faces;
     const ids = [...new Set(patches.flat())];
-    const start = 4 + 6 * ids.length, stride = patches.length === 2 ? 15 : 14;
+    const start = 4 + 6 * ids.length;
+    const header = patches.length === 2 ? 2 : 1;
+    const stride = header + 13 + (scene.resistance ? 3 : 0);
     const materials = laws ?? Array.from({ length: n + 1 }, () => ({
         friction, restitution: 0, ...(scene.compliant ? compliance : {}),
-        ...(scene.cohesion ? { cohesion: scene.cohesion } : {}),
+        ...(scene.cohesion ? { cohesion: scene.cohesion } : {}), ...scene.resistance,
     }));
     let bodies = structuredClone(initial);
     const counts = Array(n + patches.length).fill(0), loaded = counts.slice();
@@ -351,7 +355,7 @@ async function replay(rows, initial, trial, scene) {
         let rigid = 0, skin = 0, internal = 0;
         for (let base = start; base < end; base += stride) {
             const code = row[base], patch = patches.length === 2 ? row[base + 1] : 0;
-            const offset = base + stride - 13;
+            const offset = base + header;
             const hit = code > n ? selfContacts[internal++] : code >= 2 ? pairs[rigid++] : contacts[skin++];
             assert.ok(hit, label);
             if (code > n) {
@@ -389,6 +393,11 @@ async function replay(rows, initial, trial, scene) {
             }
             compare(offset, hit.force, 2e-12);
             compare(offset + 3, [hit.distance, ...hit.normal, ...hit.pointA, ...hit.pointB]);
+            if (scene.resistance) {
+                // Chrono reports XYZ contacts before the rigid resistance rows.
+                assert.equal(code, rigid === 0 ? 1 : 2, label);
+                compare(offset + 13, code === 1 ? [0, 0, 0] : hit.torque, 2e-12);
+            }
             counts[code]++;
             if (Math.hypot(...hit.force) > 0) loaded[code]++;
         }
@@ -409,7 +418,15 @@ async function replay(rows, initial, trial, scene) {
             }
             body.velocity.forEach((v, j) => {
                 const impulse = body.mass * (v - (bodies[i].velocity?.[j] ?? 0));
-                assert.ok(Math.abs(impulse - dt * load[j]) < 1e-13, label);
+                // The angular projection revises the reported normal multiplier
+                // after the linear impulse update. Compare that discrepancy to
+                // Chrono directly and keep the tangential balance checks.
+                if (scene.resistance && j === 2) {
+                    const vz = step === 1 ? 0 : rows[trial * 64 + step - 2].at(-4); // upper plate
+                    const residual = body.mass * (row[offset + 15] - vz) - dt * row[offset + 2];
+                    assert.ok(Math.abs(impulse - dt * load[j] - residual) < 1e-13, label);
+                    if (step === 1) assert.ok(residual < -1e-4, label);
+                } else assert.ok(Math.abs(impulse - dt * load[j]) < 1e-13, label);
             });
         }
         bodies = next;
@@ -441,6 +458,9 @@ async function replay(rows, initial, trial, scene) {
     } else if (kinematic) {
         assert.deepEqual(counts, [0, 138, 192]);
         assert.deepEqual(loaded, [0, 96, trial === 0 ? 123 : spin ? 137 : 109]);
+    } else if (scene.resistance) {
+        assert.deepEqual(counts, [0, 138, 192]);
+        assert.deepEqual(loaded, [0, 96, trial === 0 ? 111 : 161]);
     } else if (scene.cohesion) {
         assert.deepEqual(counts, [0, 165, 192]);
         assert.deepEqual(loaded, [0, 144, 192]);
@@ -484,6 +504,9 @@ for (const [file, initial, scene = {}] of [
     ["fea-bullet-stack-compound.csv", compound],
     ["fea-bullet-stack-fixed.csv", compound,
         { margins: uniformMargins(2), filters: Array(3).fill([0, 0x7fff]), fixed: [true, false] }],
+    ["fea-bullet-stack-resistance.csv", compound,
+        { margins: uniformMargins(2), filters: Array(3).fill([0, 0x7fff]), fixed: [true, false],
+            resistance: { rolling: 1 / 32, spinning: 1 / 64 } }],
     ["fea-bullet-stack-cohesion.csv", compound,
         { margins: uniformMargins(2), filters: Array(3).fill([0, 0x7fff]), fixed: [true, false], cohesion: 1 / 8 }],
     ["fea-bullet-stack-compliance.csv", compound,
@@ -775,7 +798,7 @@ for (const [i, row] of cohesiveRows.entries()) {
 const resistanceFile = "fea-bullet-resistance.csv";
 const resistanceCsv = await readFile(new URL(resistanceFile, import.meta.url), "utf8");
 const resistanceRows = resistanceCsv.trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(resistanceRows.length, 6);
+assert.equal(resistanceRows.length, 10);
 for (const [i, row] of resistanceRows.entries()) {
     const [trial, reverse, count] = row;
     assert.equal(row.length, 57);
@@ -786,7 +809,7 @@ for (const [i, row] of resistanceRows.entries()) {
         mass: 8, inertia: [2, 3, 4], position: [0, 0, 1 / 8 - 1 / 1024],
         velocity: [1 / 8, 0, -1 / 4], angularVelocity: trial === 2 ? [0.001, -0.002, 0.003] : [1, -2, 3] };
     const bodies = reverse ? [tip, floor] : [floor, tip];
-    const law = { friction: 0.5, restitution: 0, rolling: 1 / 32, spinning: 1 / 64,
+    const law = { friction: 0.5, restitution: 0, rolling: trial === 4 ? 0 : 1 / 32, spinning: trial === 3 ? 0 : 1 / 64,
         ...(trial === 1 ? { ...compliance, rollingCompliance: 1 / 131072, spinningCompliance: 1 / 262144 } : {}) };
     const step = materials => mesh.stepRigidStackResistance(
         dt, bodies, [], Array(2).fill([1 / 16, 1 / 128]), materials, Array(2).fill([0, 0x7fff]),

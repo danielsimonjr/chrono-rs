@@ -37,6 +37,8 @@
 # OUT/compliance.csv adds normal and tangential compliance to the fixed case.
 # OUT/cohesion.csv uses the fixed support and a tensile impulse limit
 # of 1/8 N s. The lift increases to 32 N per node after step 48.
+# OUT/resistance.csv appends the world couple on the higher object
+# to each fixed-case hit. Body torque records the force moment alone.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -76,7 +78,7 @@ using namespace chrono::fea;
 constexpr double dt = 1./128.;
 struct Hit {
     int pair = 0, patch = 0;
-    ChVector3d force = VNULL, normal = VNULL, low = VNULL, high = VNULL;
+    ChVector3d couple = VNULL, force = VNULL, normal = VNULL, low = VNULL, high = VNULL;
     double gap = 0.;
     double fn = 0., ft = 0.;
 };
@@ -85,11 +87,13 @@ struct Report : ChContactContainer::ReportContactCallback {
     ChContactTriangleXYZ* upper[2]{};
     std::vector<ChBody*> lower;
     std::vector<Hit> hits;
+    bool resistance = false;
+    int next_offset = 0;
     bool reverse_bottom = false;
     bool OnReportContact(const ChVector3d& a, const ChVector3d& b, const ChMatrix33<>& plane,
-                         double distance, double, const ChVector3d& reaction, const ChVector3d&,
+                         double distance, double, const ChVector3d& reaction, const ChVector3d& torque,
                          ChContactable* first, ChContactable* second, int offset) override {
-        if (offset != 3 * static_cast<int>(hits.size()))
+        if (offset != next_offset)
             throw std::runtime_error("Unexpected solver order");
         Hit hit;
         bool reverse = false;
@@ -109,6 +113,8 @@ struct Report : ChContactContainer::ReportContactCallback {
         }
         if (hit.pair == 0)
             throw std::runtime_error("Unexpected contact pair");
+        next_offset += resistance && hit.pair == 2 ? 6 : 3;
+        hit.couple = plane * torque;
         hit.fn = reaction.x();
         hit.ft = std::hypot(reaction.y(), reaction.z());
         hit.gap = distance;
@@ -121,6 +127,7 @@ struct Report : ChContactContainer::ReportContactCallback {
             hit.high = a;
             hit.normal = -hit.normal;
             hit.force = -hit.force;
+            hit.couple = -hit.couple;
         }
         if (!(hit.normal.z() > 0. && std::abs(Vdot(hit.high-hit.low, hit.normal) - distance) < 1e-8))
             throw std::runtime_error("Unexpected normal gap");
@@ -148,7 +155,8 @@ void run(double mu, const std::string& mode) {
     const bool margins = mode == "--margins";
     const bool compliant = mode == "--compliance";
     const bool cohesive = mode == "--cohesion";
-    const bool fixed = mode == "--fixed" || compliant || cohesive;
+    const bool resistance = mode == "--resistance";
+    const bool fixed = mode == "--fixed" || compliant || cohesive || resistance;
     const bool rotating = mode == "--rotating";
     const bool kinematic = rotating || mode == "--kinematic";
     const ChVector3d drift(rotating ? 0. : 1./8., 0., 0.);
@@ -178,6 +186,10 @@ void run(double mu, const std::string& mode) {
     material->SetFriction(mu);
     const double cohesion = cohesive ? 1./8. : 0.;
     material->SetCohesion(cohesion);
+    if (resistance) {
+        material->SetRollingFriction(1.f/32);
+        material->SetSpinningFriction(1.f/64);
+    }
     if (compliant) {
         material->SetCompliance(1.f/32768);
         material->SetComplianceT(1.f/65536);
@@ -374,6 +386,7 @@ void run(double mu, const std::string& mode) {
                 throw std::runtime_error("Filtered body moved");
         }
         // Rebinding the bottom proxy swaps the pair orientation in Bullet.
+        report->resistance = resistance;
         report->reverse_bottom = live && step >= 13;
         sys.GetContactContainer()->ReportAllContacts(report);
         const auto& hits = report->hits;
@@ -484,7 +497,13 @@ void run(double mu, const std::string& mode) {
         };
         for (size_t k = 0; k < hits.size(); ++k) {
             const auto& hit = hits[k];
-            if (patches == 1 && !live) {
+            if (resistance) {
+                if (hit.pair != (k + 3 < hits.size() ? 1 : 2) || (hit.pair == 1 && hit.couple != VNULL))
+                    throw std::runtime_error("Unexpected resistance contact order");
+                if (step <= 32 && (hit.fn <= 0. || (hit.pair == 2 && hit.couple == VNULL)))
+                    throw std::runtime_error("Missing loaded resistance contact");
+                incoming[1] += hit.couple;
+            } else if (patches == 1 && !live) {
                 const int expected_pair = split == Split::Both ? (k < 4 ? 2 : 1) : active - int(k / 3);
                 // Four sweeps leave the first corner unloaded in the taller stack.
                 const bool initial_slack = active == 3 && step == 1 && k == 0;
@@ -553,6 +572,8 @@ void run(double mu, const std::string& mode) {
             std::cout << ',' << hit.force.x() << ',' << hit.force.y() << ',' << hit.force.z() << ',' << hit.gap;
             for (const auto& v : {hit.normal, hit.low, hit.high})
                 std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
+            if (resistance)
+                std::cout << ',' << hit.couple.x() << ',' << hit.couple.y() << ',' << hit.couple.z();
         }
         sys.GetContactContainer()->ComputeContactForces();
         for (int j = 0; j < count; ++j) {
@@ -583,6 +604,16 @@ void run(double mu, const std::string& mode) {
                       (floor->GetRot() - expected_rotation).Length() < tolerance &&
                       (floor->GetAngVelLocal() - omega).Length() < tolerance))
                     throw std::runtime_error("Excessive support recoil");
+            } else if (resistance) {
+                const auto linear = dp - dt * force[j];
+                const auto angular = rotation[j].Rotate(dl) - dt * incoming[j];
+                // The last angular projection increases the reported normal
+                // without reapplying that increment to the body. The floor
+                // normal is vertical, so horizontal impulse and the moment
+                // about Z (including the direct couple) still balance.
+                if (!(std::hypot(linear.x(), linear.y()) < 1e-11 && std::abs(angular.z()) < 1e-11 &&
+                      linear.z() < 1e-11 && (step != 1 || linear.z() < -.006)))
+                    throw std::runtime_error("Unexpected resistance impulse");
             } else if (!((dp - dt * force[j]).Length() < 1e-11 && (dl - dt * rotation[j].RotateBack(incoming[j])).Length() < 1e-11))
                 throw std::runtime_error("Unexpected floor impulse");
             const auto p = floor->GetPos();
@@ -648,3 +679,4 @@ awk -F, 'BEGIN {OFS=","} {for(i=NF-56; i<=NF-19; i++) $i=$(i+19); NF-=19; print}
 "$out/stack" --rotating > "$out/rotating.csv"
 "$out/stack" --compliance > "$out/compliance.csv"
 "$out/stack" --cohesion > "$out/cohesion.csv"
+"$out/stack" --resistance > "$out/resistance.csv"

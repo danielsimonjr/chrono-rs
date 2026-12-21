@@ -3,7 +3,7 @@
 use chrono_rs::{
     fea::{
         Error, Mesh, Projection, RigidMesh, RigidTriangleHistory, StackContacts, SurfaceCompliance,
-        SurfaceMaterial,
+        SurfaceMaterial, SurfaceResistance,
     },
     math::{Quat, Vec3},
     solver::ChronoPsor,
@@ -16,6 +16,12 @@ const SEAM: [[usize; 3]; 2] = [FACES[0], [1, 3, 2]];
 const RADII: [f64; 2] = [3. / 32., 1. / 32.];
 const ENVELOPES: [f64; 2] = [1. / 64., 1. / 128.];
 const ALL_FAMILIES: u16 = 0x7fff;
+const RESISTANCE: SurfaceResistance = SurfaceResistance {
+    rolling: 1. / 32.,
+    spinning: 1. / 64.,
+    rolling_compliance: 0.,
+    spinning_compliance: 0.,
+};
 // [sweep radius, envelope] for the lower support, upper support and XYZ skin.
 const MARGINS: [[f64; 2]; 3] = [
     [1. / 8., 1. / 128.],
@@ -270,6 +276,7 @@ enum Case {
     Fixed,
     Compliance,
     Cohesion,
+    Resistance,
     Kinematic,
     Rotating,
     Compounds,
@@ -403,6 +410,14 @@ fn cohesive_rigid_and_deformable_interfaces_match_chrono_under_lift() {
 }
 
 #[test]
+fn rolling_and_spinning_supports_match_chrono_under_a_deformable_patch() {
+    replay(
+        include_str!("fea-bullet-stack-resistance.csv"),
+        Case::Resistance,
+    );
+}
+
+#[test]
 fn moving_compound_support_matches_chrono_with_large_mass_and_inertia() {
     replay(
         include_str!("fea-bullet-stack-kinematic.csv"),
@@ -431,6 +446,23 @@ fn per_body_sweep_radii_and_envelopes_match_chrono() {
     replay(include_str!("fea-bullet-stack-margins.csv"), Case::Margins);
 }
 
+// The angular constraint projection can increase the reported normal
+// multiplier after PSOR has already updated the velocity. On this horizontal
+// floor those revisions act along +Z. Resolve their total and moment back
+// onto the three contact arms to check each implied increment separately.
+fn check_normal_revisions([a, b, c]: [Vec3; 3], excess: Vec3, moment: Vec3) {
+    assert!(excess.x.hypot(excess.y) < 1e-13);
+    assert!(moment.z.abs() < 1e-13);
+    let weighted = Vec3::Z.cross(moment) - a * excess.z;
+    let area = (b - a).cross(c - a).z;
+    let at_b = weighted.cross(c - a).z / area;
+    let at_c = (b - a).cross(weighted).z / area;
+    let at_a = excess.z - at_b - at_c;
+    for increment in [at_a, at_b, at_c] {
+        assert!(increment >= -1e-13, "normal impulse increment {increment}");
+    }
+}
+
 fn replay(csv: &str, case: Case) {
     let seam_margins = matches!(case, Case::SeamMargins);
     let seam = matches!(case, Case::Seam) || seam_margins;
@@ -445,8 +477,9 @@ fn replay(csv: &str, case: Case) {
     let kinematic = matches!(case, Case::Kinematic) || rotating;
     let compliant = matches!(case, Case::Compliance);
     let cohesive = matches!(case, Case::Cohesion);
+    let resistant = matches!(case, Case::Resistance);
     let cohesion = if cohesive { 1. / 8. } else { 0. };
-    let prescribed = matches!(case, Case::Fixed) || compliant || cohesive || kinematic;
+    let prescribed = matches!(case, Case::Fixed) || compliant || cohesive || resistant || kinematic;
     let compound = matches!(case, Case::Compound) || prescribed;
     let compounds = matches!(case, Case::Compounds | Case::Margins);
     let margins = matches!(case, Case::Margins);
@@ -460,7 +493,7 @@ fn replay(csv: &str, case: Case) {
     let nodes = if seam { 4 } else { 3 * faces.len() };
     let start = 4 + 6 * nodes;
     let has_face_id = faces.len() == 2;
-    let stride = 14 + usize::from(has_face_id);
+    let stride = 14 + usize::from(has_face_id) + 3 * usize::from(resistant);
     let mut rows = csv.lines();
     let coefficients: &[f64] = if face_materials { &[0.35] } else { &[0., 0.5] };
     for &mu in coefficients {
@@ -518,6 +551,8 @@ fn replay(csv: &str, case: Case) {
         let mut history = RigidTriangleHistory::default();
         let mut contacts = vec![0; size + faces.len()];
         let mut loaded = vec![0; size + faces.len()];
+        let mut max_revision = 0_f64;
+        let mut spin_excess = 0_f64;
         for step in 1..=64 {
             let row: Vec<f64> = rows
                 .next()
@@ -551,7 +586,24 @@ fn replay(csv: &str, case: Case) {
             free.step(DT).unwrap();
             let exclude_bottom = filtered || (live && matches!(step, 9..=12 | 25..=28));
             let admit_upper = face_live && (17..=26).contains(&step);
-            let result = if cohesive {
+            let result = if resistant {
+                let rigid = [RADII[0], ENVELOPES[0]];
+                mesh.step_rigid_stack_resistance(
+                    DT,
+                    &mut bodies,
+                    faces,
+                    &[rigid, rigid, [RADII[1], ENVELOPES[1]]],
+                    &laws,
+                    &[SurfaceCompliance::default(); 3],
+                    &[0.; 3],
+                    &[RESISTANCE; 3],
+                    &[(0, ALL_FAMILIES); 3],
+                    &[true, false],
+                    1. / 256.,
+                    projection(),
+                    &mut history,
+                )
+            } else if cohesive {
                 let rigid = [RADII[0], ENVELOPES[0]];
                 mesh.step_rigid_stack_cohesive(
                     DT,
@@ -691,7 +743,7 @@ fn replay(csv: &str, case: Case) {
                 Case::FaceFiltered => 39,
                 Case::Pair | Case::Compound | Case::Filtered => 44,
                 Case::Three | Case::Live => 45,
-                Case::Fixed | Case::Kinematic | Case::Rotating => 46,
+                Case::Fixed | Case::Resistance | Case::Kinematic | Case::Rotating => 46,
                 Case::Compliance => 47,
                 Case::Cohesion => 55,
                 Case::Compounds => 51,
@@ -763,6 +815,8 @@ fn replay(csv: &str, case: Case) {
             let mut force = vec![Vec3::ZERO; size];
             let mut torque = vec![Vec3::ZERO; size];
             let mut incoming_torque = vec![Vec3::ZERO; size];
+            let mut arms = [Vec3::ZERO; 3];
+            let mut couple = Vec3::ZERO;
             // The velocity solve uses the incoming COM. Chrono reports
             // torque about the updated COM at the same witness.
             let mut apply = |id: usize, point: Vec3, load: Vec3| {
@@ -773,7 +827,13 @@ fn replay(csv: &str, case: Case) {
             // Removing the bottom pair at step 9 moves the skin contacts
             // ahead of the remaining rigid pair in Chrono's callback order.
             // A restored bottom pair is appended after the middle pair.
-            let pair_start = if live && step >= 9 { lower_hits } else { 0 };
+            // ChContactContainerNSC reports the sliding XYZ contacts before
+            // rigid pairs that carry rolling and spinning constraints.
+            let pair_start = if resistant || (live && step >= 9) {
+                lower_hits
+            } else {
+                0
+            };
             let pair_end = pair_start + result.pairs.len();
             // Rebinding the upper patch puts its support contacts ahead
             // of the self-contact block during steps 17 through 26.
@@ -790,6 +850,18 @@ fn replay(csv: &str, case: Case) {
                     let hit = pair.next().unwrap();
                     let [lower, upper] = hit.bodies;
                     assert_eq!(upper, lower + 1);
+                    if resistant {
+                        vector(base + 14, hit.torque, 2e-12);
+                        assert_eq!(hit.normal, Vec3::Z);
+                        let roll = hit.torque.x.hypot(hit.torque.y);
+                        assert!(roll <= RESISTANCE.rolling * hit.force.z + 1e-12);
+                        // Spin and roll each project using the original normal.
+                        // Roll can overwrite the normal assigned by spin.
+                        spin_excess =
+                            spin_excess.max(hit.torque.z.abs() - RESISTANCE.spinning * hit.force.z);
+                        arms[i - pair_start] = hit.point_b - incoming[upper].position;
+                        couple += hit.torque;
+                    }
                     if compound || compounds {
                         // Infer both child IDs from Chrono's incoming witnesses.
                         // The lower square's diagonal shifts between fixtures.
@@ -803,7 +875,7 @@ fn replay(csv: &str, case: Case) {
                             assert_eq!(hit.faces, [[1, 1], [1, 0], [1, 0], [0, 0]][i]);
                             usize::from(b.x < 0. && b.y > 0.)
                         } else {
-                            assert_eq!(lower_face, [1, 1, 0][i]);
+                            assert_eq!(lower_face, [1, 1, 0][i - pair_start]);
                             0
                         };
                         assert_eq!(hit.faces, [lower_face, upper_face]);
@@ -839,6 +911,10 @@ fn replay(csv: &str, case: Case) {
                 } else {
                     let (id, hit) = surface.next().unwrap();
                     assert_eq!(id, size - 1);
+                    if resistant {
+                        // XYZ nodes have no angular degrees of freedom.
+                        vector(base + 14, Vec3::ZERO, 1e-13);
+                    }
                     if compounds {
                         let local = local_witness(&incoming[id], &row[base + 8..]);
                         assert_eq!(hit.rigid_face, usize::from(local.x - local.y < 0.125));
@@ -964,8 +1040,20 @@ fn replay(csv: &str, case: Case) {
                     .rotation
                     .conjugate()
                     .rotate(incoming_torque[id]);
-                assert!((dp - force[id] * DT).norm() < 1e-13);
-                assert!((dl - local * DT).norm() < 1e-13);
+                if resistant {
+                    assert_eq!(id, 1);
+                    // GetContactTorque omits the direct couple. Include it
+                    // in the angular impulse about the incoming center.
+                    let excess = force[id] * DT - dp;
+                    let moment =
+                        (incoming_torque[id] + couple) * DT - incoming[id].rotation.rotate(dl);
+                    check_normal_revisions(arms, excess, moment);
+                    max_revision = max_revision.max(excess.z);
+                    impulse += Vec3::Z * excess.z;
+                } else {
+                    assert!((dp - force[id] * DT).norm() < 1e-13);
+                    assert!((dl - local * DT).norm() < 1e-13);
+                }
                 impulse += dp;
             }
             assert!(impulse.norm() < 1e-13);
@@ -1029,6 +1117,16 @@ fn replay(csv: &str, case: Case) {
                     [0, 96, 151, 139]
                 }
             );
+        } else if resistant {
+            assert_eq!(contacts, [0, 138, 192]);
+            assert_eq!(loaded, [0, 96, if mu == 0. { 111 } else { 161 }]);
+            let (revision, spin) = if mu == 0. {
+                (0.006990327408006848, 0.)
+            } else {
+                (0.0069846562198041615, 2.364826424219868e-5)
+            };
+            assert!((max_revision - revision).abs() < 1e-13);
+            assert!((spin_excess - spin).abs() < 1e-12);
         } else if cohesive {
             assert_eq!(contacts, [0, 165, 192]);
             assert_eq!(loaded, [0, 144, 192]);
