@@ -2,7 +2,7 @@
 use super::{
     bullet, CollisionMesh, ConstraintPair, Error, ExplicitMethod, Frame, Mesh, Motion, Projection,
     RigidContact, RigidMesh, RigidTriangle, StackLaws, SurfaceCompliance, SurfaceMaterial,
-    SurfaceProperties, TriangleContact, Vec3, NO_EDGES,
+    SurfaceProperties, SurfaceResistance, TriangleContact, Vec3, NO_EDGES,
 };
 use crate::geometry;
 use std::collections::BTreeSet;
@@ -27,6 +27,8 @@ pub struct RigidPairContact {
     pub distance: f64,
     /// World force on B at point_b. A receives the opposite force at point_a.
     pub force: Vec3,
+    /// Direct world torque on B, excluding the moment of the contact force.
+    pub torque: Vec3,
 }
 
 /// Contacts from one simultaneous rigid and deformable solve.
@@ -47,7 +49,7 @@ pub struct RigidTriangleHistory {
     margins: Vec<[f64; 2]>,
     proxies: geometry::RigidTriangleHistory,
     stack: bool,
-    slots: Vec<[f64; 2]>,
+    slots: super::super::ConstraintSlots,
 }
 
 impl RigidTriangleHistory {
@@ -567,6 +569,7 @@ impl Mesh {
             SurfaceProperties {
                 compliance: Some(compliance),
                 cohesion: None,
+                resistance: None,
             },
             filters,
             kinematic,
@@ -603,6 +606,46 @@ impl Mesh {
             SurfaceProperties {
                 compliance: Some(compliance),
                 cohesion: Some(cohesion),
+                resistance: None,
+            },
+            filters,
+            kinematic,
+            bounce_threshold,
+            settings,
+            history,
+        )
+    }
+
+    /// Like [Self::step_rigid_stack_cohesive] with one resistance per body
+    /// and face. Only rigid pairs use angular constraints. Chrono processes
+    /// these pairs after all contacts with sliding constraints alone.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_rigid_stack_resistance(
+        &mut self,
+        dt: f64,
+        bodies: &mut [RigidMesh],
+        faces: &[[usize; 3]],
+        margins: &[[f64; 2]],
+        materials: &[SurfaceMaterial],
+        compliance: &[SurfaceCompliance],
+        cohesion: &[f64],
+        resistance: &[SurfaceResistance],
+        filters: &[(u8, u16)],
+        kinematic: &[bool],
+        bounce_threshold: f64,
+        settings: Projection,
+        history: &mut RigidTriangleHistory,
+    ) -> Result<StackContacts, Error> {
+        self.step_prescribed(
+            dt,
+            bodies,
+            faces,
+            margins,
+            materials,
+            SurfaceProperties {
+                compliance: Some(compliance),
+                cohesion: Some(cohesion),
+                resistance: Some(resistance),
             },
             filters,
             kinematic,
@@ -845,7 +888,7 @@ impl Mesh {
                 .ok_or(Error::InvalidProjection)?;
             (hits, proxies, Vec::new())
         };
-        let pairs = self.surface_constraints(
+        let mut pairs = self.surface_constraints(
             &skin,
             faces,
             skin_margins,
@@ -860,8 +903,13 @@ impl Mesh {
             stack_materials,
             fixed,
         )?;
-        let mut fresh_slots = Vec::new();
-        let forces = self.project_coupled_fixed(
+        // ChContactContainerNSC has separate sliding and rolling lists.
+        // Preserve callback order within each list.
+        if stack_materials.is_some_and(|laws| laws.properties.resistance.is_some()) {
+            pairs.sort_by_key(|pair| matches!(pair, ConstraintPair::Bodies(_, _, _, _, law) if law.resistance.active()));
+        }
+        let mut fresh_slots = Default::default();
+        let (forces, torques) = self.project_coupled_fixed(
             dt,
             ExplicitMethod::SemiImplicit,
             &[],
@@ -893,11 +941,13 @@ impl Mesh {
         history.proxies = proxies;
         history.stack = stack_materials.is_some();
         let mut result = StackContacts::default();
-        for (pair, force) in pairs.into_iter().zip(forces) {
+        for (index, (pair, force)) in pairs.into_iter().zip(forces).enumerate() {
             match pair {
-                ConstraintPair::Bodies(hit, ..) => {
-                    result.pairs.push(RigidPairContact { force, ..hit })
-                }
+                ConstraintPair::Bodies(hit, ..) => result.pairs.push(RigidPairContact {
+                    force,
+                    torque: torques.get(index).copied().unwrap_or(Vec3::ZERO),
+                    ..hit
+                }),
                 ConstraintPair::Rigid(pair, _) => result
                     .surface
                     .rigid

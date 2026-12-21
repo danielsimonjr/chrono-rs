@@ -1570,21 +1570,22 @@ function meshApi(wasm, gravity) {
         const data = geometryResult(wasm, size);
         return Array.from({ length: count }, (_, i) => Array.from(data.subarray(3 * i, 3 * i + 3)));
     }
-    function surfaceMaterial(value, compliant, cohesive) {
+    const complianceFields = ["normal", "tangent", "damping"];
+    const cohesionFields = [...complianceFields, "cohesion"];
+    const resistanceFields = [...cohesionFields, "rolling", "spinning", "rollingCompliance", "spinningCompliance"];
+    function surfaceMaterial(value, fields) {
         check(Object.prototype.toString.call(value) === "[object Object]");
         const { friction, restitution, ...extra } = value;
         check(Number.isFinite(friction) && friction >= 0);
         check(Number.isFinite(restitution) && restitution >= 0 && restitution <= 1);
-        if (compliant) {
-            const { normal = 0, tangent = 0, damping = 0, cohesion = 0, ...unknown } = extra;
-            check(Object.keys(unknown).length === 0 && (cohesive || !Object.hasOwn(extra, "cohesion")));
-            check([normal, tangent, damping, cohesion].every(x => Number.isFinite(x) && x >= 0));
-            const record = [friction, restitution, normal, tangent, damping];
-            if (cohesive) record.push(cohesion);
-            return record;
+        check(Object.keys(extra).every(key => fields.includes(key)));
+        const record = [friction, restitution];
+        for (const key of fields) {
+            const coefficient = extra[key] === undefined ? 0 : extra[key];
+            check(Number.isFinite(coefficient) && coefficient >= 0);
+            record.push(coefficient);
         }
-        check(Object.keys(extra).length === 0);
-        return [friction, restitution];
+        return record;
     }
     function rigidBodyInput(body, indexed, remainingVertices, remainingFaces) {
         check(Object.prototype.toString.call(body) === "[object Object]");
@@ -1613,7 +1614,8 @@ function meshApi(wasm, gravity) {
     function stepRigid(dt, body, faces, radii, material, options, kind, filters, prescribed) {
         const fixedStack = kind === "stackFixed";
         const kinematic = kind === "stackKinematic";
-        const cohesive = kind === "stackCohesive";
+        const resistance = kind === "stackResistance";
+        const cohesive = resistance || kind === "stackCohesive";
         const compliant = cohesive || kind === "stackCompliant";
         const hasFlags = fixedStack || kinematic || compliant;
         const faceMargins = hasFlags || kind === "stackFaceMargins";
@@ -1634,7 +1636,8 @@ function meshApi(wasm, gravity) {
         const impact = indexed || multiple || restitution !== undefined || bounceThreshold !== undefined;
         const extended = impact || pair[0] > 0 || pair[1] > 0;
         let step;
-        if (cohesive) step = wasm.mesh_step_rigid_stack_cohesive;
+        if (resistance) step = wasm.mesh_step_rigid_stack_resistance;
+        else if (cohesive) step = wasm.mesh_step_rigid_stack_cohesive;
         else if (compliant) step = wasm.mesh_step_rigid_stack_compliant;
         else if (kinematic) step = wasm.mesh_step_rigid_stack_kinematic;
         else if (fixedStack) step = wasm.mesh_step_rigid_stack_fixed;
@@ -1687,7 +1690,8 @@ function meshApi(wasm, gravity) {
         }
         const maxHits = 4 * rigidFaces * faceCount;
         const maxSelfHits = combined ? 2 * faceCount * (faceCount - 1) : 0;
-        const { code, settings } = projectionOptions(dt, maxHits + maxSelfHits + maxPairHits, projection);
+        const pairGroups = resistance ? 2 : 1;
+        const { code, settings } = projectionOptions(dt, maxHits + maxSelfHits + pairGroups * maxPairHits, projection);
         check(explicitMethods[code] === "explicit");
         const contact = [], coefficients = [];
         if (perSurface) {
@@ -1712,7 +1716,8 @@ function meshApi(wasm, gravity) {
             // The single-body export takes two pairs inline. A batch passes
             // its variable-length list through the shared data buffer.
             const target = multiple ? coefficients : contact;
-            for (let i = 0; i < materialCount; i++) target.push(...surfaceMaterial(material[i], compliant, cohesive));
+            const fields = resistance ? resistanceFields : cohesive ? cohesionFields : compliant ? complianceFields : [];
+            for (let i = 0; i < materialCount; i++) target.push(...surfaceMaterial(material[i], fields));
             if (filtered) {
                 const filterCount = bodyCount + (faceFiltered ? faceCount : 1);
                 check(Array.isArray(filters) && filters.length === filterCount);
@@ -1735,7 +1740,7 @@ function meshApi(wasm, gravity) {
         const size = step(dt, ...counts, ...contact, ...settings);
         const stride = 16 + Number(indexed) + Number(multiple);
         const start = bodyWidth + (combined ? 2 : 0) + Number(stack);
-        const selfStride = meshContactWidth + 3, pairStride = 17;
+        const selfStride = meshContactWidth + 3, pairStride = resistance ? 20 : 17;
         check(size >= start && size <= start + stride * maxHits + selfStride * maxSelfHits + pairStride * maxPairHits);
         const data = geometryResult(wasm, size);
         const count = combined ? data[bodyWidth] : (size - start) / stride;
@@ -1779,8 +1784,10 @@ function meshApi(wasm, gravity) {
                 const bodies = [index(data[j], bodyCount), index(data[j + 1], bodyCount)];
                 check(bodies[0] !== bodies[1]);
                 const faces = bodies.map((id, k) => index(data[j + 2 + k], layouts[id].rigidCount));
-                return { bodies, faces, pointA: triple(j + 4), pointB: triple(j + 7), normal: triple(j + 10),
+                const hit = { bodies, faces, pointA: triple(j + 4), pointB: triple(j + 7), normal: triple(j + 10),
                     distance: data[j + 13], force: triple(j + 14) };
+                if (resistance) hit.torque = triple(j + 17);
+                return hit;
             });
         }
         return result;
@@ -1970,6 +1977,10 @@ function meshApi(wasm, gravity) {
         // Each compliant material can also specify a cohesion impulse, default zero.
         stepRigidStackCohesive(dt, bodies, faces, margins, materials, filters, prescribed, options = {}) {
             return stepRigid(dt, bodies, faces, margins, materials, options, "stackCohesive", filters, prescribed);
+        },
+        // Rigid pairs also report the contact torque from rolling and spinning resistance.
+        stepRigidStackResistance(dt, bodies, faces, margins, materials, filters, prescribed, options = {}) {
+            return stepRigid(dt, bodies, faces, margins, materials, options, "stackResistance", filters, prescribed);
         },
         stepRigidMesh(dt, body, faces, radii, friction, options = {}) {
             return stepRigid(dt, body, faces, radii, friction, options, "mesh");

@@ -2,7 +2,7 @@
 use chrono_rs::{
     fea::{
         Error, Mesh, Projection, RigidMesh, RigidPairContact, RigidTriangleHistory, StackContacts,
-        SurfaceCompliance, SurfaceMaterial,
+        SurfaceCompliance, SurfaceMaterial, SurfaceResistance,
     },
     math::{Quat, Vec3},
 };
@@ -366,7 +366,7 @@ fn cohesive_tension_and_bond_failure_match_chrono_in_both_orders() {
         settings.solver.tolerance = tolerance;
         for speed in [1. / 64., 1. / 16.] {
             for floor in 0..2 {
-                let row = support_row(rows.next().unwrap(), speed, floor);
+                let row = support_row::<54>(rows.next().unwrap(), speed, floor);
                 let incoming = Vec3::Z * speed;
                 let mut scene = Scene::with_mesh(Mesh::new(Vec3::ZERO));
                 scene.bodies[0].velocity = Vec3::ZERO;
@@ -395,7 +395,7 @@ fn cohesive_tension_and_bond_failure_match_chrono_in_both_orders() {
                 assert_eq!(hit.bodies, [0, 1]);
                 assert_eq!(hit.faces, [0, 0]);
                 assert_eq!(hit.distance, 1. / 1024.);
-                let impulse = check_support(&row, floor, &scene.bodies, hit, incoming);
+                let impulse = check_support(&row, floor, &scene.bodies, hit, incoming, Vec3::ZERO);
                 let tip = &scene.bodies[1 - floor];
                 // Cohesion is a raw impulse. Once separation requires more
                 // tension than the bond supports, Chrono releases it entirely.
@@ -418,6 +418,71 @@ fn cohesive_tension_and_bond_failure_match_chrono_in_both_orders() {
     assert!(rows.next().is_none());
 }
 
+#[test]
+fn rolling_and_spinning_resistance_match_chrono_in_both_orders() {
+    let mut rows = include_str!("fea-bullet-resistance.csv").lines();
+    for case in 0..3 {
+        let compliance = if case == 1 {
+            COMPLIANCE
+        } else {
+            SurfaceCompliance::default()
+        };
+        let resistance = SurfaceResistance {
+            rolling: 1. / 32.,
+            spinning: 1. / 64.,
+            rolling_compliance: if case == 1 { 1. / 131072. } else { 0. },
+            spinning_compliance: if case == 1 { 1. / 262144. } else { 0. },
+        };
+        let incoming = Vec3::new(0.125, 0., -0.25);
+        let spin = Vec3::new(1., -2., 3.) * if case == 2 { 0.001 } else { 1. };
+        for floor in 0..2 {
+            let row = support_row::<57>(rows.next().unwrap(), case as f64, floor);
+            let mut scene = Scene::with_mesh(Mesh::new(Vec3::ZERO));
+            scene.bodies[0].velocity = Vec3::ZERO;
+            scene.bodies[1].position.z -= 1. / 1024.;
+            scene.bodies[1].velocity = incoming;
+            scene.bodies[1].angular_velocity = spin;
+            scene.bodies.swap(0, floor);
+            let result = scene
+                .mesh
+                .step_rigid_stack_resistance(
+                    DT,
+                    &mut scene.bodies,
+                    &[],
+                    &[[R, R / 8.]; 2],
+                    &[SLIDING; 2],
+                    &[compliance; 2],
+                    &[0.; 2],
+                    &[resistance; 2],
+                    &[(0, 0x7fff); 2],
+                    &[floor == 0, floor == 1],
+                    0.,
+                    projection(),
+                    &mut scene.history,
+                )
+                .unwrap();
+            assert_eq!(result.pairs.len(), 1);
+            let hit = result.pairs[0];
+            assert_eq!(hit.bodies, [0, 1]);
+            assert_eq!(hit.faces, [0, 0]);
+            let impulse = check_support(&row, floor, &scene.bodies, hit, incoming, spin);
+            let tip = &scene.bodies[1 - floor];
+            let applied = (tip.velocity - incoming) * tip.mass;
+            let normal = impulse.z / DT;
+            let roll = hit.torque.x.hypot(hit.torque.y);
+            assert!(hit.torque.z.abs() <= resistance.spinning * normal);
+            if case == 2 {
+                assert!(roll < resistance.rolling * normal);
+                near(impulse, applied);
+            } else {
+                assert!((roll - resistance.rolling * normal).abs() < 1e-12);
+                assert!(impulse.z - applied.z > 0.6);
+            }
+        }
+    }
+    assert!(rows.next().is_none());
+}
+
 fn replay_support(
     csv: &str,
     penetration: f64,
@@ -427,23 +492,21 @@ fn replay_support(
     let mut rows = csv.lines();
     for spin in [-1., 1.] {
         for floor in 0..2 {
-            let row = support_row(rows.next().unwrap(), spin, floor);
+            let row = support_row::<54>(rows.next().unwrap(), spin, floor);
             let mut scene = Scene::twist(spin, floor, penetration);
             let hit = scene.twist_step(floor, law, compliance);
-            let impulse = check_support(&row, floor, &scene.bodies, hit, Vec3::ZERO);
+            let impulse = check_support(&row, floor, &scene.bodies, hit, Vec3::ZERO, Vec3::ZERO);
             assert!((impulse.x - law.friction * impulse.z).abs() < 1e-13);
         }
     }
     assert!(rows.next().is_none());
 }
 
-fn support_row(line: &str, initial_speed: f64, floor: usize) -> Vec<f64> {
-    let row: Vec<f64> = line
-        .split(',')
-        .map(|field| field.parse().unwrap())
-        .collect();
-    assert_eq!(row.len(), 54);
-    assert_eq!(row[..3], [initial_speed, floor as f64, 1.]);
+fn support_row<const N: usize>(line: &str, case: f64, floor: usize) -> [f64; N] {
+    let mut fields = line.split(',');
+    let row = std::array::from_fn(|_| fields.next().unwrap().parse().unwrap());
+    assert!(fields.next().is_none());
+    assert_eq!(row[..3], [case, floor as f64, 1.]);
     row
 }
 
@@ -453,6 +516,7 @@ fn check_support(
     bodies: &[RigidMesh; 2],
     hit: RigidPairContact,
     incoming: Vec3,
+    initial_spin: Vec3,
 ) -> Vec3 {
     let xyz = |i: usize| Vec3::new(row[i], row[i + 1], row[i + 2]);
 
@@ -466,24 +530,39 @@ fn check_support(
     near(points[1 - floor], xyz(13));
     let tip = &bodies[1 - floor];
     let impulse = hit.force * (sign * DT);
-    near((tip.velocity - incoming) * tip.mass, impulse);
-    // The tip starts without spin, with its witness R below the center.
+    let applied = (tip.velocity - incoming) * tip.mass;
+    let couple = hit.torque * sign;
+    if row.len() == 57 {
+        near(couple, xyz(54));
+        // Chrono's angular projection can revise the reported normal
+        // multiplier after the velocity increment has been applied.
+        near(impulse - applied, Vec3::Z * (impulse.z - applied.z));
+    } else {
+        assert_eq!(couple, Vec3::ZERO);
+        near(applied, impulse);
+    }
+    // The tip starts at identity with its witness R below the center.
+    // The unconstrained predictor also applies the gyroscopic torque.
     let inertia = tip.inertia;
-    let omega = tip.angular_velocity;
-    near(
+    let momentum = |omega: Vec3| {
         Vec3::new(
             inertia.x * omega.x,
             inertia.y * omega.y,
             inertia.z * omega.z,
-        ),
-        (-R * Vec3::Z).cross(impulse),
+        )
+    };
+    let initial = momentum(initial_spin);
+    near(
+        momentum(tip.angular_velocity) - initial,
+        (-R * Vec3::Z).cross(applied) + (couple - initial_spin.cross(initial)) * DT,
     );
 
     for (slot, id) in [floor, 1 - floor].into_iter().enumerate() {
         let base = 16 + 19 * slot;
         let body = &bodies[id];
         let force = if id == 0 { -hit.force } else { hit.force };
-        // GetContactTorque uses the updated center.
+        // GetContactTorque reports only the moment of the contact force
+        // about the updated center. The direct couple is checked above.
         let torque = (points[id] - body.position).cross(force);
         near(force, xyz(base));
         near(torque, xyz(base + 3));
@@ -635,5 +714,63 @@ fn skin_compliance_uses_face_properties_and_skips_rebound() {
                 Vec3::Z * (impulse / 2. - G * DT),
             );
         }
+    }
+}
+
+#[test]
+fn rolling_and_sliding_pairs_have_separate_compliance_slots() {
+    let [floor, tip] = Scene::new().bodies;
+    let mut history = RigidTriangleHistory::default();
+    let rolling = SurfaceResistance {
+        rolling: 0.1,
+        ..Default::default()
+    };
+    let plain = SurfaceResistance::default();
+    let soft = SurfaceCompliance {
+        normal: DT * DT / 8.,
+        tangent: DT * DT / 8.,
+        damping: 0.,
+    };
+    let hard = SurfaceCompliance::default();
+    let mut trial = |resistance, compliance| {
+        // Both tips touch the same prescribed floor. The masks exclude
+        // tip-to-tip contacts. Repeat the pose to isolate the slot state.
+        let mut bodies = [floor.clone(), tip.clone(), tip.clone()];
+        Mesh::new(Vec3::ZERO)
+            .step_rigid_stack_resistance(
+                DT,
+                &mut bodies,
+                &[],
+                &[[R, R / 8.]; 3],
+                &[SLIDING; 3],
+                &[hard, compliance, hard],
+                &[0.; 3],
+                &[rolling, resistance, plain],
+                &[(0, 2), (1, 1), (1, 1)],
+                &[true, false, false],
+                0.,
+                Projection {
+                    stabilization: 1.,
+                    ..Default::default()
+                },
+                &mut history,
+            )
+            .unwrap()
+            .pairs
+    };
+    let full = tip.mass * V / DT;
+    for law in [soft, hard] {
+        let pairs = trial(rolling, law);
+        assert_eq!(pairs.len(), 2);
+        assert_eq!(pairs[0].bodies, [0, 2]);
+        assert_eq!(pairs[1].bodies, [0, 1]);
+        assert!((pairs[0].force.z - full).abs() < 1e-9);
+        assert!((pairs[1].force.z - full / 2.).abs() < 1e-9);
+    }
+    // A step with no rolling contacts discards the rolling slot.
+    for law in [plain, rolling] {
+        let pairs = trial(law, hard);
+        assert_eq!(pairs.len(), 2);
+        assert!(pairs.iter().all(|p| (p.force.z - full).abs() < 1e-9));
     }
 }

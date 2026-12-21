@@ -71,6 +71,11 @@ function stepCohesive(packet, filters, prescribed) {
         1 / 256, 0.75, 1 / 256, 4, 1, 1, 0);
 }
 
+function stepResistance(packet, filters, prescribed, faces = 2) {
+    return invoke([...packet, ...filters, ...prescribed], wasm.mesh_step_rigid_stack_resistance, dt, 2, faces,
+        1 / 256, 0.75, 1 / 256, 4, 1, 1, 0);
+}
+
 // An unused vertex makes the two body records different lengths.
 const lower = body(2, -3 / 16, [0, 0, 0]), upper = body(1, 0);
 // The two deformable faces are followed by material pairs for both bodies and the skin.
@@ -367,6 +372,68 @@ assert.deepEqual(snapshot(), after);
     assert.deepEqual(snapshot(), before);
     assert.deepEqual(stepCohesive(resume, faceOpen, [0, 0]), continued);
     assert.deepEqual(snapshot(), after);
+}
+
+// Four angular coefficients follow cohesion for every body and face.
+// Even when resistance is absent, rigid pairs append a zero couple.
+{
+    const records = stack.slice(-8).flatMap((x, i) => i % 2 ? [x, ...Array(8).fill(0)] : [x]);
+    const packet = [...stack.slice(0, -8), ...records];
+    const run = data => stepResistance(data, faceOpen, [0, 0]);
+    setup();
+    const saved = snapshot();
+    for (const bad of [packet.slice(0, -1), [...packet, 0], packet.slice(0, -16)]) {
+        assert.equal(run(bad), -1);
+    }
+    for (let row = packet.length - 40; row < packet.length; row += 10) {
+        for (let field = row + 6; field < row + 10; field++) {
+            for (const bad of [-1, NaN, Infinity, Number.MIN_VALUE, Number.MAX_VALUE]) {
+                assert.equal(run(packet.with(field, bad)), -1);
+            }
+        }
+    }
+    assert.deepEqual(snapshot(), saved);
+    const out = run(packet);
+    const offset = start + 3 + 3 * (18 + 20);
+    assert.deepEqual(out.slice(0, offset), first.slice(0, offset));
+    assert.equal(out.length, offset + 3 * 20);
+    for (let i = 0; i < 3; i++) {
+        const j = offset + 17 * i, k = offset + 20 * i;
+        assert.deepEqual(out.slice(k, k + 17), first.slice(j, j + 17));
+        assert.ok(out.slice(k + 17, k + 20).every(x => x === 0));
+    }
+    assert.deepEqual(snapshot(), before);
+}
+
+// A rising, spinning prescribed floor touches a single tip on its axis.
+// With no sliding friction the tip's spin comes entirely from the couple.
+// Equal angular CFM on all three axes adds 1/2 to inverse inertia 1/2,
+// halving the tip's spin. The result is reported on body B in world axes.
+for (const reverse of [false, true]) {
+    for (const spin of [-0.25, 0.25]) {
+        for (const c of [0, dt * dt / 4]) {
+            setup();
+            const floor = body(1, 0).with(-4, 1).with(-1, spin);
+            const tip = [3, 1, 0, 0, 0, 1, 0, 1, 0, 1, 1, ...body(1, 1 / 8).slice(11)];
+            const law = [0, 0, 0, 0, 0, 0, 0.25, 0.25, c, c];
+            const packet = [...(reverse ? tip : floor), ...(reverse ? floor : tip),
+                1 / 16, 1 / 128, 1 / 16, 1 / 128, ...law, ...law];
+            const out = stepResistance(packet, open.slice(0, 4), reverse ? [0, 1] : [1, 0], 0);
+            const end = floor.length + tip.length;
+            assert.equal(out.length, end + 3 + 20);
+            assert.deepEqual(out.slice(end, end + 7), [0, 0, 1, 0, 1, 0, 0]);
+            const sign = reverse ? -1 : 1;
+            const omega = c ? spin / 2 : spin;
+            assert.equal(out[(reverse ? end : floor.length) - 1], spin);
+            assert.equal(out[(reverse ? tip.length : end) - 1], omega);
+            // PSOR averages the normal inverse mass and both tangent
+            // diagonals. The two 1/16 m arms leave 1/97 of the normal
+            // residual after each of the four sweeps.
+            const normal = 8 * (1 - (1 / 97) ** 4) / dt;
+            const loads = [0, 0, sign * normal, 0, 0, sign * 2 * omega / dt];
+            loads.forEach((v, i) => assert.ok(Math.abs(out[end + 17 + i] - v) < 1e-12));
+        }
+    }
 }
 
 // A prescribed support can lift the free body without losing its speed.

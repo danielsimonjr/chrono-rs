@@ -12,8 +12,8 @@ pub use projection::{
     triangle_reactions, BulletHistory, ContactSettings, CoupledContacts, EdgeContact, EdgePair,
     FaceContact, MixedContacts, MultipleContacts, NodeFace, NodePlane, NodeTriangle, PlaneContact,
     Projection, RigidContact, RigidHistory, RigidMesh, RigidPairContact, RigidTriangle,
-    RigidTriangleHistory, StackContacts, SurfaceCompliance, SurfaceMaterial, SweptEdgeContact,
-    SweptMixedContacts, TriangleContact, TriangleImpact,
+    RigidTriangleHistory, StackContacts, SurfaceCompliance, SurfaceMaterial, SurfaceResistance,
+    SweptEdgeContact, SweptMixedContacts, TriangleContact, TriangleImpact,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

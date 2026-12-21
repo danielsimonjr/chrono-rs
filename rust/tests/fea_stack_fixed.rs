@@ -2,6 +2,7 @@
 use chrono_rs::{
     fea::{
         Error, Mesh, Projection, RigidMesh, RigidTriangleHistory, StackContacts, SurfaceMaterial,
+        SurfaceResistance,
     },
     math::{Quat, Vec3},
 };
@@ -603,5 +604,180 @@ fn compliant_cohesion_closes_envelope_gaps_and_couples_skin_layers() {
             let reaction = -8. + weight * expected / 2.;
             assert!((contact.force - reaction * Vec3::Z).norm() < 1e-12);
         }
+    }
+}
+
+#[test]
+fn prescribed_rotation_drives_tip_through_direct_torque_in_both_body_orders() {
+    let r = 1. / 16.;
+    for floor in 0..2 {
+        let tip = 1 - floor;
+        let mut scene = Stack::new();
+        scene.bodies[0].position = Vec3::ZERO;
+        scene.bodies[1].vertices = vec![Vec3::ZERO, Vec3::X + Vec3::Z, Vec3::Y + Vec3::Z];
+        scene.bodies[1].position = 2. * r * Vec3::Z;
+        scene.bodies.swap(0, floor);
+        let run = |axis: Vec3, laws: [SurfaceResistance; 2], sweeps| {
+            let mut stack = scene.clone();
+            stack.bodies[floor].angular_velocity = 0.5 * axis;
+            let mut settings = Projection {
+                stabilization: 1.,
+                ..Default::default()
+            };
+            settings.solver.max_iterations = sweeps;
+            let hits = stack
+                .mesh
+                .step_rigid_stack_resistance(
+                    DT,
+                    &mut stack.bodies,
+                    &[],
+                    &[[r, r / 8.]; 2],
+                    &[LAW; 2],
+                    &[Default::default(); 2],
+                    &[0.; 2],
+                    &laws,
+                    &[(0, 1); 2],
+                    &[floor == 0, floor == 1],
+                    0.,
+                    settings,
+                    &mut stack.history,
+                )
+                .unwrap();
+            assert_eq!(hits.pairs.len(), 1);
+            let pair = hits.pairs[0];
+            assert_eq!(pair.bodies, [0, 1]);
+            let sign = if floor == 0 { 1. } else { -1. };
+            let torque = sign * pair.torque;
+            // Frictionless axial loading has no force moment. Only the
+            // reported couple can change the isotropic tip's angular speed.
+            assert_eq!(stack.bodies[floor].angular_velocity, 0.5 * axis);
+            assert!((stack.bodies[tip].angular_velocity - torque * (DT / 2.)).norm() < 1e-12);
+            torque
+        };
+
+        // Below the torque limit the sticking tip follows the floor.
+        // Angular compliance adds in series to the inverse inertia 1/2.
+        let spin = SurfaceResistance {
+            spinning: 4.,
+            ..Default::default()
+        };
+        assert_eq!(run(Vec3::Z, [spin, Default::default()], 50), Vec3::ZERO);
+        assert!((run(Vec3::Z, [spin; 2], 50) - Vec3::Z / DT).norm() < 1e-12);
+        let soft = |fraction| SurfaceResistance {
+            rolling: 4.,
+            spinning: 4.,
+            rolling_compliance: DT * DT * fraction,
+            spinning_compliance: DT * DT * fraction,
+        };
+        for axis in [Vec3::Z, -Vec3::X] {
+            let torque = run(axis, [soft(0.125), soft(0.375)], 50);
+            assert!((torque - axis * (0.5 / DT)).norm() < 1e-12);
+        }
+
+        // One PSOR sweep exposes the independent minima. The two
+        // tangential force rows add r²/I to the averaged force diagonal.
+        let a = SurfaceResistance {
+            rolling: 0.25,
+            spinning: 1.,
+            ..Default::default()
+        };
+        let b = SurfaceResistance {
+            rolling: 1.,
+            spinning: 0.5,
+            ..Default::default()
+        };
+        let normal = G * DT / (1. / 8. + 2. * r * r / (3. * 2.));
+        for laws in [[a, b], [b, a]] {
+            for (axis, mu) in [(Vec3::X, 0.25), (Vec3::Z, 0.5)] {
+                // The trial angular impulse is I * 0.5 = 1 N m s.
+                let projected = mu * (normal + mu) / (1. + mu * mu);
+                assert!((run(axis, laws, 1) - axis * (projected / DT)).norm() < 1e-12);
+            }
+        }
+    }
+}
+
+#[test]
+fn xyz_contacts_ignore_resistance_but_validate_every_surface_before_advancing() {
+    let mut stack = touching_skins();
+    stack.bodies[1].angular_velocity = Vec3::Z;
+    stack.mesh.set_load(6, -8. * Vec3::Z).unwrap();
+    let step = |s: &mut Stack, resistance: &[SurfaceResistance]| {
+        s.mesh.step_rigid_stack_resistance(
+            DT,
+            &mut s.bodies,
+            &[[0, 1, 2], [6, 7, 8]],
+            &[
+                [3. / 32., 1. / 64.],
+                [3. / 32., 1. / 64.],
+                [1. / 32., 1. / 128.],
+                [1. / 32., 1. / 128.],
+            ],
+            &[SurfaceMaterial {
+                friction: 0.5,
+                ..LAW
+            }; 4],
+            &[Default::default(); 4],
+            &[0.; 4],
+            resistance,
+            &[(0, 0x7fff); 4],
+            &[true; 2],
+            0.,
+            Projection::default(),
+            &mut s.history,
+        )
+    };
+    let law = SurfaceResistance {
+        rolling: 0.1,
+        spinning: 0.2,
+        rolling_compliance: DT * DT,
+        spinning_compliance: DT * DT,
+    };
+    let mut reference = stack.clone();
+    let hits = step(&mut stack, &[law; 4]).unwrap();
+    assert_eq!(hits.surface.rigid.len(), 3);
+    assert_eq!(hits.surface.internal.len(), 1);
+    assert!(hits.pairs.is_empty());
+    assert_eq!(
+        hits,
+        step(&mut reference, &[Default::default(); 4]).unwrap()
+    );
+    assert!(step(&mut stack, &[law; 3]).is_err());
+    assert!(step(&mut stack, &[law; 5]).is_err());
+    for i in 0..4 {
+        for bad in [-1., f64::NAN, f64::INFINITY, f64::MAX, f64::MIN_POSITIVE] {
+            for invalid in [
+                SurfaceResistance {
+                    rolling: bad,
+                    ..law
+                },
+                SurfaceResistance {
+                    spinning: bad,
+                    ..law
+                },
+                SurfaceResistance {
+                    rolling_compliance: bad,
+                    ..law
+                },
+                SurfaceResistance {
+                    spinning_compliance: bad,
+                    ..law
+                },
+            ] {
+                let mut records = [law; 4];
+                records[i] = invalid;
+                assert!(step(&mut stack, &records).is_err());
+            }
+        }
+    }
+    stack.assert_same_state(&reference);
+    assert_eq!(
+        step(&mut stack, &[law; 4]).unwrap(),
+        step(&mut reference, &[Default::default(); 4]).unwrap()
+    );
+    for i in 0..12 {
+        let a = stack.mesh.node(i).unwrap();
+        let b = reference.mesh.node(i).unwrap();
+        assert_eq!((a.position, a.velocity), (b.position, b.velocity));
     }
 }

@@ -4,8 +4,8 @@ use crate::{
     fea::{
         BulletHistory, ContactSettings, EdgeContact, EdgePair, ExplicitMethod, FaceContact, Mesh,
         NodeFace, NodePlane, NodeTriangle, PlaneContact, Projection, RigidContact, RigidHistory,
-        RigidMesh, RigidTriangleHistory, SurfaceCompliance, SurfaceMaterial, SweptEdgeContact,
-        TriangleContact, TriangleImpact,
+        RigidMesh, RigidTriangleHistory, SurfaceCompliance, SurfaceMaterial, SurfaceResistance,
+        SweptEdgeContact, TriangleContact, TriangleImpact,
     },
     geometry::CollisionMesh,
     math::{Quat, Vec3},
@@ -771,6 +771,7 @@ fn rigid_output_space(
     contact_width: usize,
     combined: bool,
     max_pair_hits: usize,
+    with_resistance: bool,
     max_iterations: usize,
 ) -> Option<usize> {
     // Reserve up to four witnesses per face pair before advancing the mesh.
@@ -785,9 +786,11 @@ fn rigid_output_space(
     } else {
         0
     };
+    // Rolling and spinning can add three more rows to each rigid pair.
+    let (pair_width, pair_groups) = if with_resistance { (20, 2) } else { (17, 1) };
     let total = max_hits
         .saturating_add(max_internal)
-        .saturating_add(max_pair_hits);
+        .saturating_add(max_pair_hits.saturating_mul(pair_groups));
     if !projection_budget(total, max_iterations) {
         return None;
     }
@@ -795,7 +798,7 @@ fn rigid_output_space(
         contact_width * max_hits
             + (TRIANGLE_CONTACT_WIDTH + 3) * max_internal
             + 2 * usize::from(combined)
-            + 17 * max_pair_hits
+            + pair_width * max_pair_hits
             + usize::from(max_pair_hits > 0)
             - 3 * face_count,
     )
@@ -820,6 +823,7 @@ enum BatchParameters {
     Kinematic,
     Compliant,
     Cohesive,
+    Resistance,
 }
 
 macro_rules! rigid_batch_export {
@@ -888,6 +892,8 @@ rigid_batch_export!(mesh_step_rigid_stack, Stack);
 // Fixed and Kinematic append a 0 or 1 per rigid body after the filters.
 // Compliant extends friction and restitution with normal compliance,
 // tangent compliance and damping. Cohesive adds a sixth value per material.
+// Resistance adds rolling, spinning and their respective compliances,
+// and appends the torque vector after the force of each rigid pair.
 macro_rules! rigid_stack_export {
     ($name:ident, $parameters:ident) => {
         #[no_mangle]
@@ -931,6 +937,7 @@ rigid_stack_export!(mesh_step_rigid_stack_fixed, Fixed);
 rigid_stack_export!(mesh_step_rigid_stack_kinematic, Kinematic);
 rigid_stack_export!(mesh_step_rigid_stack_compliant, Compliant);
 rigid_stack_export!(mesh_step_rigid_stack_cohesive, Cohesive);
+rigid_stack_export!(mesh_step_rigid_stack_resistance, Resistance);
 
 fn step_rigid_batch(
     dt: f64,
@@ -979,12 +986,14 @@ fn step_rigid_batch(
             bodies.push(read_rigid_body(&mut input, counts)?);
             ends.push(data.len() - input.len());
         }
+        let with_resistance = matches!(layout, BatchParameters::Resistance);
         let extra = rigid_output_space(
             rigid_faces,
             face_count,
             17 + usize::from(indexed),
             combined,
             max_pair_hits,
+            with_resistance,
             settings.solver.max_iterations,
         )?;
         let body_len = data.len() - input.len();
@@ -992,6 +1001,7 @@ fn step_rigid_batch(
         let per_surface = 2 * (body_count + 1);
         let per_face = 2 * (body_count + face_count);
         let material_width = match layout {
+            BatchParameters::Resistance => 10,
             BatchParameters::Cohesive => 6,
             BatchParameters::Compliant => 5,
             _ => 2,
@@ -1005,7 +1015,9 @@ fn step_rigid_batch(
             BatchParameters::FaceMargins | BatchParameters::Fixed | BatchParameters::Kinematic => {
                 (per_face, per_face, per_face)
             }
-            BatchParameters::Compliant | BatchParameters::Cohesive => (
+            BatchParameters::Compliant
+            | BatchParameters::Cohesive
+            | BatchParameters::Resistance => (
                 per_face,
                 material_width * (body_count + face_count),
                 per_face,
@@ -1014,7 +1026,7 @@ fn step_rigid_batch(
         let (margins, rest) = parameters.split_at_checked(margin_len)?;
         let (coefficients, rest) = rest.split_at_checked(material_len)?;
         let (filters, flags) = rest.split_at_checked(filter_len)?;
-        let cohesive = matches!(layout, BatchParameters::Cohesive);
+        let cohesive = with_resistance || matches!(layout, BatchParameters::Cohesive);
         let compliant = cohesive || matches!(layout, BatchParameters::Compliant);
         let has_flags =
             compliant || matches!(layout, BatchParameters::Fixed | BatchParameters::Kinematic);
@@ -1036,6 +1048,7 @@ fn step_rigid_batch(
         let mut materials = Vec::with_capacity(count);
         let mut compliance = Vec::with_capacity(if compliant { count } else { 0 });
         let mut cohesion = Vec::with_capacity(if cohesive { count } else { 0 });
+        let mut resistance = Vec::with_capacity(if with_resistance { count } else { 0 });
         for row in coefficients.chunks_exact(material_width) {
             materials.push(SurfaceMaterial {
                 friction: row[0],
@@ -1050,6 +1063,14 @@ fn step_rigid_batch(
             }
             if cohesive {
                 cohesion.push(row[5]);
+            }
+            if with_resistance {
+                resistance.push(SurfaceResistance {
+                    rolling: row[6],
+                    spinning: row[7],
+                    rolling_compliance: row[8],
+                    spinning_compliance: row[9],
+                });
             }
         }
         let filters = if matches!(layout, BatchParameters::Margins) {
@@ -1072,6 +1093,27 @@ fn step_rigid_batch(
             .with_borrow_mut(|mesh| {
                 TRIANGLE_HISTORY.with_borrow_mut(|history| {
                     let BatchParameters::Shared(radii, envelopes) = layout else {
+                        if with_resistance {
+                            return mesh
+                                .step_rigid_stack_resistance(
+                                    dt,
+                                    &mut bodies,
+                                    &faces,
+                                    &margins,
+                                    &materials,
+                                    &compliance,
+                                    &cohesion,
+                                    &resistance,
+                                    &filters,
+                                    &prescribed,
+                                    bounce_threshold,
+                                    settings,
+                                    history,
+                                )
+                                .map(|hits| {
+                                    (hits.surface.rigid, hits.surface.internal, hits.pairs)
+                                });
+                        }
                         if cohesive {
                             return mesh
                                 .step_rigid_stack_cohesive(
@@ -1247,6 +1289,9 @@ fn step_rigid_batch(
                 data.extend([v.x, v.y, v.z]);
             }
             data.extend([hit.distance, hit.force.x, hit.force.y, hit.force.z]);
+            if with_resistance {
+                data.extend([hit.torque.x, hit.torque.y, hit.torque.z]);
+            }
         }
         Some(data.len() as i32)
     })
@@ -1349,6 +1394,7 @@ fn step_rigid(
         contact_width,
         combined,
         0,
+        false,
         settings.solver.max_iterations,
     ) else {
         return -1;

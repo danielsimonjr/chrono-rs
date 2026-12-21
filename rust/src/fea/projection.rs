@@ -7,6 +7,7 @@ pub use bullet::{triangle_reactions, BulletHistory, TriangleContact, TriangleImp
 pub use mobile::{
     CoupledContacts, MultipleContacts, RigidContact, RigidHistory, RigidMesh, RigidPairContact,
     RigidTriangle, RigidTriangleHistory, StackContacts, SurfaceCompliance, SurfaceMaterial,
+    SurfaceResistance,
 };
 mod edge_selection;
 pub use edge_selection::SweptMixedContacts;
@@ -409,9 +410,13 @@ enum Participants {
 
 #[derive(Clone, Copy, Default)]
 struct Interface {
+    resistance: SurfaceResistance,
     compliance: crate::physics::ContactCompliance,
     cohesion: f64,
 }
+
+// Sliding and rolling contact lists retain independent normal/tangent terms.
+type ConstraintSlots = [Vec<[f64; 2]>; 2];
 
 struct Hit {
     interface: Interface,
@@ -783,8 +788,9 @@ impl Mesh {
             settings,
             rigid,
             &[],
-            &mut Vec::new(),
+            &mut Default::default(),
         )
+        .map(|(forces, _)| forces)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -797,8 +803,8 @@ impl Mesh {
         settings: Projection,
         rigid: &mut [mobile::Motion],
         fixed: &[bool],
-        slots: &mut Vec<[f64; 2]>,
-    ) -> Result<Vec<Vec3>, Error> {
+        slots: &mut ConstraintSlots,
+    ) -> Result<(Vec<Vec3>, Vec<Vec3>), Error> {
         if !fixed.is_empty() && fixed.len() != rigid.len() {
             return Err(Error::InvalidProjection);
         }
@@ -833,8 +839,8 @@ impl Mesh {
         }
         if links.is_empty() && contacts.is_empty() {
             self.step_with(dt, method)?;
-            slots.clear();
-            return Ok(vec![Vec3::ZERO; pair_count]);
+            *slots = Default::default();
+            return Ok((vec![Vec3::ZERO; pair_count], Vec::new()));
         }
         let time = self.predict(dt, method)?;
         let scale = settings.stabilization / dt;
@@ -885,7 +891,9 @@ impl Mesh {
         }
         let joint_rows = rows.len();
         let mut friction = Vec::with_capacity(contacts.len());
-        for (slot, (_, surface)) in contacts.iter().enumerate() {
+        let mut next_slots = ConstraintSlots::default();
+        let mut counts = [0usize; 2];
+        for (_, surface) in &contacts {
             let gap = surface.gap;
             let jacobian = |v: Vec3| {
                 let mut row = Vec::with_capacity(match surface.participants {
@@ -1060,11 +1068,15 @@ impl Mesh {
             let Interface {
                 compliance: law,
                 cohesion,
+                resistance,
             } = surface.interface;
             // ChContactContainerNSC reuses sliding constraints in callback
             // order. ChContactNSC only writes their diagonal terms when a
             // compliant contact settles, even with warm starting disabled.
-            let [mut normal, mut tangent] = slots.get(slot).copied().unwrap_or_default();
+            let list = usize::from(resistance.active());
+            let slot = counts[list];
+            counts[list] += 1;
+            let [mut normal, mut tangent] = slots[list].get(slot).copied().unwrap_or_default();
             let target = if rebound > surface.bounce_threshold && gap < rebound * dt {
                 rebound
             } else if law.normal > 0. {
@@ -1095,11 +1107,50 @@ impl Mesh {
                 row.compliance = tangent;
                 rows.push(row);
             }
-            friction.push(surface.friction);
+            if normal != 0. || tangent != 0. {
+                next_slots[list].resize(slot, [0.; 2]);
+                next_slots[list].push([normal, tangent]);
+            }
+            if resistance.active() {
+                let Participants::Bodies { bodies, frames, .. } = surface.participants else {
+                    return Err(Error::InvalidProjection);
+                };
+                // ChContactNSCrolling always uses the physical time step for
+                // angular compliance, including during restitution.
+                let factor = (dt * (dt + law.damping)).recip();
+                for (axis, compliance) in [
+                    (n, resistance.spinning_compliance),
+                    (u, resistance.rolling_compliance),
+                    (v, resistance.rolling_compliance),
+                ] {
+                    let mut angular = Vec::with_capacity(6);
+                    let mut bias = 0.;
+                    for (i, id) in bodies.into_iter().enumerate() {
+                        let local = frames[i].rotation.conjugate().rotate(if i == 0 {
+                            -axis
+                        } else {
+                            axis
+                        });
+                        if let Some(base) = body_offsets[id] {
+                            angular.extend([
+                                (base + 3, local.x),
+                                (base + 4, local.y),
+                                (base + 5, local.z),
+                            ]);
+                        } else {
+                            bias += local.dot(rigid[id].angular_velocity);
+                        }
+                    }
+                    let mut row = Constraint::bilateral(angular, bias);
+                    row.compliance = compliance * factor;
+                    rows.push(row);
+                }
+            }
+            friction.push([surface.friction, resistance.rolling, resistance.spinning]);
         }
         let solved = settings
             .solver
-            .solve_lumped_contacts(&mass, &rhs, &mut rows, joint_rows, &friction)
+            .solve_lumped_resistance(&mass, &rhs, &mut rows, joint_rows, &friction)
             .map_err(|e| match e {
                 SolveError::InvalidSettings => Error::InvalidProjection,
                 _ => Error::NonFinite,
@@ -1127,29 +1178,32 @@ impl Mesh {
         for (out, [x, y, z]) in reactions.iter_mut().zip(link_rows.as_chunks::<3>().0) {
             *out = Vec3::new(x.lambda, y.lambda, z.lambda) * dt.recip();
         }
-        for ((index, hit), [a, b, c]) in contacts.into_iter().zip(contact_rows.as_chunks::<3>().0) {
+        let mut torques = if counts[1] == 0 {
+            Vec::new()
+        } else {
+            vec![Vec3::ZERO; pair_count]
+        };
+        let mut triples = contact_rows.as_chunks::<3>().0.iter();
+        for (index, hit) in contacts {
             let [n, u, v] = hit.axes;
-            reactions[links.len() + index] =
-                (n * a.lambda + u * b.lambda + v * c.lambda) * dt.recip();
+            let mut reaction = || {
+                let [a, b, c] = triples.next().expect("one triple per contact block");
+                (n * a.lambda + u * b.lambda + v * c.lambda) * dt.recip()
+            };
+            reactions[links.len() + index] = reaction();
+            if hit.interface.resistance.active() {
+                torques[index] = reaction();
+            }
         }
-        if reactions.iter().any(|force| !force.is_finite()) {
+        if reactions
+            .iter()
+            .chain(&torques)
+            .any(|force| !force.is_finite())
+        {
             return Err(Error::NonFinite);
         }
         self.commit(time)?;
-        // Preserve the previous slots on any failure. Omit trailing zero
-        // entries so a rigid-only stack needs no extra allocation.
-        slots.clear();
-        let triples = contact_rows.as_chunks::<3>().0;
-        if let Some(last) = triples
-            .iter()
-            .rposition(|[n, u, _]| n.compliance != 0. || u.compliance != 0.)
-        {
-            slots.extend(
-                triples[..=last]
-                    .iter()
-                    .map(|[n, u, _]| [n.compliance, u.compliance]),
-            );
-        }
-        Ok(reactions)
+        *slots = next_slots;
+        Ok((reactions, torques))
     }
 }

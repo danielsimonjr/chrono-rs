@@ -672,6 +672,9 @@ function checkImpact(filename, row, impact) {
         actual.push(...wrench(id, body.position, contacts, pairs), ...body.position,
             ...body.rotation, ...body.velocity, ...body.angularVelocity);
     }
+    // ChContactContainer::SumAllContactForces reports only the force moment
+    // in each body wrench. Compare the direct couple separately.
+    if (row.length === 57) actual.push(...oriented(pair.torque));
     assert.equal(row.length, 3 + actual.length);
     actual.forEach((value, j) => assert.ok(Math.abs(value - row[j + 3]) < 2e-12,
         `${filename} input ${input}, reverse ${reverse}, field ${j + 3}: ${value} vs ${row[j + 3]}`));
@@ -765,4 +768,37 @@ for (const [i, row] of cohesiveRows.entries()) {
         assert.equal(Math.abs(tension), 0);
         assert.equal(impact.bodies[1 - reverse].velocity[2], speed);
     }
+}
+
+// Resistance adds a direct world-space couple on B, separate from the
+// moment of the force about the body's post-step center.
+const resistanceFile = "fea-bullet-resistance.csv";
+const resistanceCsv = await readFile(new URL(resistanceFile, import.meta.url), "utf8");
+const resistanceRows = resistanceCsv.trim().split("\n").map(line => line.split(",").map(Number));
+assert.equal(resistanceRows.length, 6);
+for (const [i, row] of resistanceRows.entries()) {
+    const [trial, reverse, count] = row;
+    assert.equal(row.length, 57);
+    assert.deepEqual([trial, reverse, count], [Math.floor(i / 2), i % 2, 1]);
+    const mesh = await createMesh(module);
+    const floor = { vertices: two[1].vertices, faces, mass: 8, inertia: [2, 3, 4] };
+    const tip = { vertices: [[0, 0, 0], [1, 0, 1], [0, 1, 1]], faces,
+        mass: 8, inertia: [2, 3, 4], position: [0, 0, 1 / 8 - 1 / 1024],
+        velocity: [1 / 8, 0, -1 / 4], angularVelocity: trial === 2 ? [0.001, -0.002, 0.003] : [1, -2, 3] };
+    const bodies = reverse ? [tip, floor] : [floor, tip];
+    const law = { friction: 0.5, restitution: 0, rolling: 1 / 32, spinning: 1 / 64,
+        ...(trial === 1 ? { ...compliance, rollingCompliance: 1 / 131072, spinningCompliance: 1 / 262144 } : {}) };
+    const step = materials => mesh.stepRigidStackResistance(
+        dt, bodies, [], Array(2).fill([1 / 16, 1 / 128]), materials, Array(2).fill([0, 0x7fff]),
+        [!reverse, Boolean(reverse)], { ...projection, bounceThreshold: 0, tolerance: 0 });
+    for (const key of ["rolling", "spinning", "rollingCompliance", "spinningCompliance"]) {
+        for (const value of [-1, NaN, Infinity, null, "0"]) {
+            const invalid = { ...law, [key]: value };
+            assert.throws(() => step([invalid, law]), RangeError);
+            assert.throws(() => step([law, invalid]), RangeError);
+        }
+    }
+    assert.equal(mesh.time, 0);
+    const impact = step([law, law]);
+    checkImpact(resistanceFile, row, impact);
 }

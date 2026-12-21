@@ -3404,6 +3404,25 @@ across these two runs and check the shifted friction cone. Separate
 analytical tests cover mixed compliance and cohesion, including
 internal contacts between deformable faces.
 
+### Rolling and spinning resistance in coupled mesh stacks
+
+Run `bash src/tests/rust/fea-bullet-resistance.sh BUILD OUT` against
+shared Chrono_core. Compare `OUT/cpp.csv` with
+`rust/tests/fea-bullet-resistance.csv`. Rust and Wasm replay six
+impacts against a fixed support. Both insertion orders cover fast
+rotation, fast rotation with compliance and slow rotation. Angular
+compliance uses the physical time step even when stabilization changes
+the effective step for the sliding constraints. Rolling contacts have
+their own compliance history and follow all ordinary contacts.
+
+The last three fields record the direct world torque on the tip.
+Chrono’s body contact torque reports only the force moment about the
+updated center. The angular momentum check includes the direct torque.
+During a PSOR sweep the angular projection can revise the reported
+normal impulse after the solver has already updated linear velocity.
+The fast rigid case shows a 0.752 N·s difference. The slow case shows
+none. Tests compare the reported reaction and body motion separately.
+
 ### Crossing a deforming seam
 
 Run `bash src/tests/rust/fea-seam.sh BUILD OUT` against the FEA build
