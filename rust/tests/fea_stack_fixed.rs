@@ -248,10 +248,7 @@ fn skin_rebound_samples_translating_spin_axis_at_predicted_center() {
     }
 }
 
-#[test]
-fn self_contact_combines_face_compliance_and_ignores_tangent_only() {
-    use chrono_rs::fea::SurfaceCompliance;
-
+fn touching_skins() -> Stack {
     // Translate a copy of the lower triangle so only its first vertex
     // touches the lower interior. The two fixed plates are masked out.
     let mut scene = Stack::new();
@@ -265,6 +262,13 @@ fn self_contact_combines_face_compliance_and_ignores_tangent_only() {
         let anchor = scene.mesh.add_node(p + Vec3::Z, true).unwrap();
         scene.mesh.add_bar(i, anchor, 0.25, 16., 400., 0.).unwrap();
     }
+    scene
+}
+
+#[test]
+fn self_contact_combines_face_compliance_and_ignores_tangent_only() {
+    use chrono_rs::fea::SurfaceCompliance;
+    let mut scene = touching_skins();
     let load = Vec3::new(2., 0., -8.);
     scene.mesh.set_load(6, load).unwrap();
     let weights = [0.75, 0.125, 0.125];
@@ -402,4 +406,106 @@ fn compliance_slots_follow_callback_order_and_only_truncate_on_success() {
     assert_eq!(solve(2, DT, soft, 1., false), [G; 3]);
     assert_eq!(solve(2, DT, soft, 0., false), [2. * G; 3]);
     assert_eq!(solve(2, DT, 0., 1., false), [2. * G; 3]);
+}
+
+#[test]
+fn skin_cohesion_uses_the_weaker_surface_and_releases_overloaded_corners() {
+    let mut scene = Stack::new();
+    // Each 2 kg node is pulled upward after compensating for gravity.
+    let pulls = [2., 4., 8.];
+    for (i, pull) in pulls.into_iter().enumerate() {
+        scene.mesh.set_load(i, (2. * G + pull) * Vec3::Z).unwrap();
+    }
+    let step = |stack: &mut Stack, cohesion: &[f64]| {
+        stack.mesh.step_rigid_stack_cohesive(
+            DT,
+            &mut stack.bodies,
+            &[[0, 1, 2]],
+            &[
+                [3. / 32., 1. / 64.],
+                [3. / 32., 1. / 64.],
+                [1. / 32., 1. / 128.],
+            ],
+            &[LAW; 3],
+            &[Default::default(); 3],
+            cohesion,
+            &[(0, 0x7fff); 3],
+            &[true; 2],
+            0.,
+            Projection::default(),
+            &mut stack.history,
+        )
+    };
+    let limit = 4. * DT;
+    let holding = [-2., -4., 0.];
+    for (a, b, forces) in [
+        (limit, 3. * limit, holding),
+        (3. * limit, limit, holding),
+        // Chrono rounds each capacity to f32 before mixing.
+        (limit - f64::EPSILON, 3. * limit, holding),
+        (0., limit, [0.; 3]),
+        (limit, 0., [0.; 3]),
+    ] {
+        let mut stack = scene.clone();
+        let hits = step(&mut stack, &[0., a, b]).unwrap();
+        assert_eq!(hits.surface.rigid.len(), 3);
+        for (i, (body, hit)) in hits.surface.rigid.into_iter().enumerate() {
+            assert_eq!(body, 1);
+            let force = forces[i];
+            assert_eq!(hit.force, force * Vec3::Z);
+            let velocity = (pulls[i] + force) * (DT / 2.);
+            assert_eq!(stack.mesh.node(i).unwrap().velocity, velocity * Vec3::Z);
+        }
+    }
+
+    let valid = [0., limit, limit];
+    step(&mut scene, &valid).unwrap();
+    let mut reference = scene.clone();
+    assert!(step(&mut scene, &valid[..2]).is_err());
+    assert!(step(&mut scene, &[limit; 4]).is_err());
+    for i in 0..3 {
+        for invalid in [-1., f64::NAN, f64::INFINITY, f64::MAX, f64::MIN_POSITIVE] {
+            let mut values = valid;
+            values[i] = invalid;
+            assert!(step(&mut scene, &values).is_err());
+            scene.assert_same_state(&reference);
+        }
+    }
+    assert_eq!(
+        step(&mut scene, &valid).unwrap(),
+        step(&mut reference, &valid).unwrap()
+    );
+    scene.assert_same_state(&reference);
+}
+
+#[test]
+fn self_contact_cohesion_uses_both_faces_independently_of_the_rigid_bodies() {
+    let mut scene = touching_skins();
+    // Relative inverse mass = (1 + 0.75² + 2 * 0.125²) / 2 = 51/64.
+    // Pulling the upper vertex by 51/8 N thus needs 4 N of tension.
+    scene.mesh.set_load(6, (51. / 8.) * Vec3::Z).unwrap();
+    for (lo, hi, tension) in [(5., 6., 4.), (3., 6., 0.), (5., 3., 0.)] {
+        let mut stack = scene.clone();
+        let hits = stack
+            .mesh
+            .step_rigid_stack_cohesive(
+                DT,
+                &mut stack.bodies,
+                &[[0, 1, 2], [6, 7, 8]],
+                &[[1. / 32., 1. / 128.]; 4],
+                &[LAW; 4],
+                &[Default::default(); 4],
+                &[0., 0., lo * DT, hi * DT],
+                &[(0, 0), (0, 0), (0, 1), (0, 1)],
+                &[true; 2],
+                0.,
+                Projection::default(),
+                &mut stack.history,
+            )
+            .unwrap();
+        assert_eq!(hits.surface.internal.len(), 1);
+        let (hit, force) = hits.surface.internal[0];
+        let on_upper = if hit.first[0] == 0 { force } else { -force };
+        assert!((on_upper + tension * Vec3::Z).norm() < 1e-12);
+    }
 }

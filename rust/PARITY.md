@@ -3372,6 +3372,23 @@ compliance the corresponding forces are 727.80 N and 1906.71 N.
 The fixture uses one rigid pair. Separate mesh tests exercise callback
 reassignment through filtering, truncation and rollback.
 
+### Cohesion in coupled mesh stacks
+
+Run `bash src/tests/rust/fea-bullet-cohesive.sh BUILD OUT` against
+shared Chrono_core and compare `OUT/cpp.csv` with
+`rust/tests/fea-bullet-cohesive.csv`. An 8 kg tip separates from a
+support across a 1/1024 m gap inside the collision envelope. For zero
+normal compliance the cohesive recovery bias suppresses artificial
+gap closure. The solver shifts the friction cone by the smaller
+material impulse after single-precision conversion.
+
+At 1/128 s per step and 0.25 N·s cohesion, the 1/64 m/s trial holds
+with approximately −16 N on the tip. At 1/16 m/s the required impulse
+is 0.5 N·s and the tip separates with zero reaction. Rust and Wasm
+replay both insertion orders. The C++ reference uses a massive
+support to approximate a stationary prescribed body. Deformable
+surface tension and release are checked analytically.
+
 ### Crossing a deforming seam
 
 Run `bash src/tests/rust/fea-seam.sh BUILD OUT` against the FEA build

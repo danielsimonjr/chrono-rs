@@ -1,7 +1,7 @@
 //! Joint velocity projection of a free rigid mesh and an XYZ surface.
 use super::{
-    bullet, face_weights, Error, ExplicitMethod, Hit, Mesh, Participants, Projection, Target,
-    TriangleContact, TriangleImpact, Vec3, NO_EDGES,
+    bullet, face_weights, Error, ExplicitMethod, Hit, Interface, Mesh, Participants, Projection,
+    Target, TriangleContact, TriangleImpact, Vec3, NO_EDGES,
 };
 use crate::{
     geometry::{CollisionMesh, RigidXyzHistory, SurfacePair},
@@ -190,10 +190,42 @@ impl From<SurfaceCompliance> for ContactCompliance {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct SurfaceProperties<'a> {
+    compliance: Option<&'a [SurfaceCompliance]>,
+    cohesion: Option<&'a [f64]>,
+}
+
+impl SurfaceProperties<'_> {
+    fn valid(self, count: usize) -> bool {
+        self.compliance.is_none_or(|c| {
+            c.len() == count && c.iter().all(|&law| ContactCompliance::from(law).valid())
+        }) && self.cohesion.is_none_or(|c| {
+            c.len() == count && c.iter().copied().all(crate::physics::valid_nsc_coefficient)
+        })
+    }
+
+    fn combine(self, a: usize, b: usize) -> Result<Interface, Error> {
+        let compliance = match self.compliance {
+            Some(c) => ContactCompliance::from(c[a])
+                .combine(c[b].into())
+                .ok_or(Error::InvalidProjection)?,
+            None => ContactCompliance::default(),
+        };
+        let cohesion = self
+            .cohesion
+            .map_or(0., |c| f64::from(c[a].min(c[b]) as f32));
+        Ok(Interface {
+            compliance,
+            cohesion,
+        })
+    }
+}
+
 #[derive(Clone, Copy)]
 struct StackLaws<'a> {
     materials: &'a [SurfaceMaterial],
-    compliance: &'a [SurfaceCompliance],
+    properties: SurfaceProperties<'a>,
 }
 
 enum ConstraintPair {
@@ -202,17 +234,17 @@ enum ConstraintPair {
         [Frame; 2],
         SurfaceMaterial,
         f64,
-        ContactCompliance,
+        Interface,
     ),
-    Rigid(Pair, ContactCompliance),
-    Internal(TriangleImpact, ContactCompliance),
+    Rigid(Pair, Interface),
+    Internal(TriangleImpact, Interface),
 }
 
 impl Target for ConstraintPair {
     fn contact(&self, mesh: &Mesh) -> Result<Option<Hit>, Error> {
         match self {
-            Self::Bodies(hit, frames, law, threshold, compliance) => Ok(Some(Hit {
-                compliance: *compliance,
+            Self::Bodies(hit, frames, law, threshold, interface) => Ok(Some(Hit {
+                interface: *interface,
                 participants: Participants::Bodies {
                     bodies: hit.bodies,
                     witnesses: [hit.point_a, hit.point_b],
@@ -225,12 +257,12 @@ impl Target for ConstraintPair {
                 restitution: law.restitution,
                 bounce_threshold: *threshold,
             })),
-            Self::Rigid(pair, compliance) => Ok(pair.contact(mesh)?.map(|hit| Hit {
-                compliance: *compliance,
+            Self::Rigid(pair, interface) => Ok(pair.contact(mesh)?.map(|hit| Hit {
+                interface: *interface,
                 ..hit
             })),
-            Self::Internal(pair, compliance) => Ok(pair.contact(mesh)?.map(|hit| Hit {
-                compliance: *compliance,
+            Self::Internal(pair, interface) => Ok(pair.contact(mesh)?.map(|hit| Hit {
+                interface: *interface,
                 ..hit
             })),
         }
@@ -253,7 +285,7 @@ impl Target for Pair {
         let [a, b, c] = h.face;
         let [x, y, z] = weights;
         Ok(Some(Hit {
-            compliance: Default::default(),
+            interface: Default::default(),
             participants: Participants::Rigid {
                 body_index: self.body_index,
                 witnesses: [h.point_a, h.point_b],
@@ -723,14 +755,7 @@ impl Mesh {
             } else {
                 Vec::new()
             };
-        let compliance = |a: usize, b: usize| {
-            let Some(laws) = stack_materials.filter(|s| !s.compliance.is_empty()) else {
-                return Ok(ContactCompliance::default());
-            };
-            ContactCompliance::from(laws.compliance[a])
-                .combine(laws.compliance[b].into())
-                .ok_or(Error::InvalidProjection)
-        };
+        let properties = stack_materials.map(|s| s.properties).unwrap_or_default();
         let mut pairs = Vec::with_capacity(hits.len() + internal.len() + body_hits.len());
         for (pair, hit) in children.ordered_contacts(hits, internal, split, body_hits) {
             match pair {
@@ -752,7 +777,7 @@ impl Mesh {
                         [frame(a), frame(b)],
                         materials.materials[a].compose(materials.materials[b]),
                         bounce_threshold,
-                        compliance(a, b)?,
+                        properties.combine(a, b)?,
                     ));
                 }
                 SurfacePair::Rigid(body_index, rigid_face, id) => {
@@ -798,7 +823,7 @@ impl Mesh {
                                 force: Vec3::ZERO,
                             },
                         },
-                        compliance(body_index, split + id)?,
+                        properties.combine(body_index, split + id)?,
                     ))
                 }
                 SurfacePair::Internal(i, j) => {
@@ -823,7 +848,7 @@ impl Mesh {
                                 restitution,
                                 bounce_threshold,
                             },
-                            compliance(split + i, split + j)?,
+                            properties.combine(split + i, split + j)?,
                         ));
                     }
                 }

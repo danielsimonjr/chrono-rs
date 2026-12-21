@@ -66,6 +66,11 @@ function stepCompliant(packet, filters, prescribed, faces = 2, stabilization = 0
         1 / 256, stabilization, 1 / 256, iterations, 1, 1, 0);
 }
 
+function stepCohesive(packet, filters, prescribed) {
+    return invoke([...packet, ...filters, ...prescribed], wasm.mesh_step_rigid_stack_cohesive, dt, 2, 2,
+        1 / 256, 0.75, 1 / 256, 4, 1, 1, 0);
+}
+
 // An unused vertex makes the two body records different lengths.
 const lower = body(2, -3 / 16, [0, 0, 0]), upper = body(1, 0);
 // The two deformable faces are followed by material pairs for both bodies and the skin.
@@ -338,6 +343,32 @@ assert.deepEqual(snapshot(), before);
 assert.deepEqual(stepCompliant(resumeSoft, faceOpen, [0, 0]), continued);
 assert.deepEqual(snapshot(), after);
 
+// A sixth field per material holds the cohesion impulse. Zero must
+// preserve the original trajectory, even across rejected resume packets.
+{
+    function zeroCohesion(packet) {
+        const laws = packet.slice(-20).flatMap((x, i) => i % 5 === 4 ? [x, 0] : [x]);
+        return [...packet.slice(0, -20), ...laws];
+    }
+    setup();
+    assert.deepEqual(stepCohesive(zeroCohesion(widened(stack)), faceOpen, [0, 0]), first);
+    const resume = zeroCohesion(resumeSoft);
+    for (const bad of [resumeSoft, resume.slice(0, -1), [...resume, 0]]) {
+        assert.equal(stepCohesive(bad, faceOpen, [0, 0]), -1);
+    }
+    for (let field = resume.length - 19; field < resume.length; field += 6) {
+        for (const bad of [-1, NaN, Infinity, Number.MAX_VALUE, Number.MIN_VALUE]) {
+            assert.equal(stepCohesive(resume.with(field, bad), faceOpen, [0, 0]), -1);
+        }
+    }
+    assert.equal(stepCohesive(resume, faceOpen.with(-1, 0x8000), [0, 0]), -1);
+    assert.equal(stepCohesive(resume, faceOpen, [0, 0.5]), -1);
+    assert.equal(stepCompliant(resume, faceOpen, [0, 0]), -1);
+    assert.deepEqual(snapshot(), before);
+    assert.deepEqual(stepCohesive(resume, faceOpen, [0, 0]), continued);
+    assert.deepEqual(snapshot(), after);
+}
+
 // A prescribed support can lift the free body without losing its speed.
 // At rest its result matches a fixed body. All false restores dynamic motion.
 setup();
@@ -409,6 +440,31 @@ for (const [a, b] of [[dt, 3 * dt], [3 * dt, dt], [5 * dt, 3 * dt]]) {
                 assert.ok(Math.abs(2 * wasm.mesh_read_node(i, 3 + axis) + dt * force) < 1e-13);
                 assert.ok(Math.abs(2 * wasm.mesh_read_node(i + 3, 3 + axis) - dt * (load[axis] + force)) < 1e-13);
             }
+        }
+    }
+}
+
+// Pull the aligned triangles apart. With equal nodal masses a bond
+// needs -4 N normal and -1 N shear to share the upper node's load.
+// Shifting the cone by 8*dt admits that impulse. Either face limiting
+// cohesion to 2*dt puts it in the polar region and breaks the bond.
+for (const [a, b] of [[8, 16], [2, 16], [16, 2]]) {
+    setup([...skin, ...skin.map(([x, y]) => [x, y, 3 / 16])]);
+    const load = [2, 0, 8];
+    for (let i = 3; i < 6; i++) assert.ok(wasm.mesh_load(i, ...load));
+    const law = strength => [0.5, 0, 0, 0, 0, strength * dt];
+    const packet = [...lower, ...upper, ...tail.slice(0, 6), ...repeated,
+        ...law(0), ...law(0), ...law(a), ...law(b)];
+    const out = stepCohesive(packet, faceOpen.with(1, 0).with(3, 0), [1, 1]);
+    assert.deepEqual(out.slice(start, start + 3), [0, 3, 0]);
+    const expected = Math.min(a, b) === 8 ? [-1, 0, -4] : [0, 0, 0];
+    for (let i = 0; i < 3; i++) {
+        const j = start + 3 + 20 * i;
+        assert.deepEqual(out.slice(j, j + 6), [0, 1, 2, 3, 4, 5]);
+        for (const [axis, force] of expected.entries()) {
+            assert.ok(Math.abs(out[j + 17 + axis] - force) < 1e-13);
+            assert.ok(Math.abs(2 * wasm.mesh_read_node(i, 3 + axis) + dt * force) < 1e-13);
+            assert.ok(Math.abs(2 * wasm.mesh_read_node(i + 3, 3 + axis) - dt * (load[axis] + force)) < 1e-13);
         }
     }
 }

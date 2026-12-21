@@ -634,6 +634,26 @@ for (const spin of [-1, 1]) {
     assert.ok(Math.abs(impact.bodies[1].velocity[2] - expected) < 1e-12);
 }
 
+function checkImpact(filename, row, impact) {
+    const [input, reverse, count] = row;
+    const { bodies, pairs, contacts, selfContacts } = impact;
+    assert.deepEqual([pairs.length, contacts.length, selfContacts.length], [count, 0, 0]);
+    const [pair] = pairs;
+    assert.deepEqual(pair.bodies, [0, 1]);
+    const oriented = v => reverse ? v.map(x => -x) : v;
+    const points = [pair.pointA, pair.pointB];
+    const actual = [...oriented(pair.force), pair.distance, ...oriented(pair.normal),
+        ...points[reverse], ...points[1 - reverse]];
+    for (const id of [reverse, 1 - reverse]) {
+        const body = bodies[id];
+        actual.push(...wrench(id, body.position, contacts, pairs), ...body.position,
+            ...body.rotation, ...body.velocity, ...body.angularVelocity);
+    }
+    assert.equal(row.length, 3 + actual.length);
+    actual.forEach((value, j) => assert.ok(Math.abs(value - row[j + 3]) < 2e-12,
+        `${filename} input ${input}, reverse ${reverse}, field ${j + 3}: ${value} vs ${row[j + 3]}`));
+}
+
 // Compare the four-sweep C++ result in both insertion orders.
 for (const [filename, compliant] of [["fea-bullet-twist.csv", false], ["fea-bullet-compliant.csv", true]]) {
     const csv = await readFile(new URL(filename, import.meta.url), "utf8");
@@ -643,22 +663,7 @@ for (const [filename, compliant] of [["fea-bullet-twist.csv", false], ["fea-bull
         const [spin, reverse, count] = row;
         assert.deepEqual([spin, reverse, count], [i < 2 ? -1 : 1, i % 2, 1]);
         const impact = twistImpact(await createMesh(module), spin, Boolean(reverse), projection, compliant);
-        const { bodies, pairs, contacts, selfContacts } = impact;
-        assert.deepEqual([pairs.length, contacts.length, selfContacts.length], [count, 0, 0]);
-        const [pair] = pairs;
-        assert.deepEqual(pair.bodies, [0, 1]);
-        const oriented = v => reverse ? v.map(x => -x) : v;
-        const points = [pair.pointA, pair.pointB];
-        const actual = [...oriented(pair.force), pair.distance, ...oriented(pair.normal),
-            ...points[reverse], ...points[1 - reverse]];
-        for (const id of [reverse, 1 - reverse]) {
-            const body = bodies[id];
-            actual.push(...wrench(id, body.position, contacts, pairs), ...body.position,
-                ...body.rotation, ...body.velocity, ...body.angularVelocity);
-        }
-        assert.equal(row.length, 3 + actual.length);
-        actual.forEach((value, j) => assert.ok(Math.abs(value - row[j + 3]) < 2e-12,
-            `${filename} spin ${spin}, reverse ${reverse}, field ${j + 3}: ${value} vs ${row[j + 3]}`));
+        checkImpact(filename, row, impact);
     }
 }
 
@@ -697,4 +702,43 @@ for (const [i, row] of reuseRows.entries()) {
     assert.ok(Math.abs(second.pairs[0].distance - row[10]) < 1e-13);
     forces.forEach((value, j) => assert.ok(Math.abs(value - row[j + 11]) < 2e-12,
         `reuse trial ${i}, field ${j + 11}: ${value} vs ${row[j + 11]}`));
+}
+
+// A positive gap inside the collision envelope can still carry tension.
+// At the higher separation speed the bond breaks and transmits no force.
+const cohesiveFile = "fea-bullet-cohesive.csv";
+const cohesiveCsv = await readFile(new URL(cohesiveFile, import.meta.url), "utf8");
+const cohesiveRows = cohesiveCsv.trim().split("\n").map(line => line.split(",").map(Number));
+assert.equal(cohesiveRows.length, 4);
+for (const [i, row] of cohesiveRows.entries()) {
+    const [speed, reverse, count] = row;
+    assert.deepEqual([speed, reverse, count], [i < 2 ? 1 / 64 : 1 / 16, i % 2, 1]);
+    const mesh = await createMesh(module);
+    const floor = { vertices: two[1].vertices, faces, mass: 1e24, inertia: [1e24, 1e24, 1e24] };
+    const tip = { vertices: [[0, 0, 0], [1, 0, 1], [0, 1, 1]], faces,
+        mass: 8, inertia: [2, 3, 4], position: [0, 0, 1 / 8 + 1 / 1024], velocity: [0, 0, speed] };
+    const bodies = reverse ? [tip, floor] : [floor, tip];
+    const law = { friction: 0.5, restitution: 0, cohesion: 0.25 };
+    const step = materials => mesh.stepRigidStackCohesive(
+        dt, bodies, [], Array(2).fill([1 / 16, 1 / 128]), materials, Array(2).fill([0, 0x7fff]),
+        [!reverse, Boolean(reverse)], { ...projection, bounceThreshold: 0 });
+    const before = structuredClone(bodies);
+    for (const cohesion of [-0.01, NaN, Infinity, null, "0.25"]) {
+        const invalid = { ...law, cohesion };
+        assert.throws(() => step([invalid, law]), RangeError);
+        assert.throws(() => step([law, invalid]), RangeError);
+    }
+    assert.equal(mesh.time, 0);
+    assert.deepEqual(bodies, before);
+    const impact = step([law, law]);
+    checkImpact(cohesiveFile, row, impact);
+    const [pair] = impact.pairs;
+    assert.equal(pair.distance, 1 / 1024);
+    const tension = (reverse ? 1 : -1) * pair.force[2] * dt;
+    if (speed === 1 / 64) {
+        assert.ok(tension > 0 && tension < law.cohesion);
+    } else {
+        assert.equal(Math.abs(tension), 0);
+        assert.equal(impact.bodies[1 - reverse].velocity[2], speed);
+    }
 }

@@ -87,14 +87,7 @@ impl Scene {
         law: SurfaceMaterial,
         compliance: Option<SurfaceCompliance>,
     ) -> RigidPairContact {
-        let settings = Projection {
-            stabilization: 0.75,
-            max_recovery_speed: 1. / 256.,
-            solver: chrono_rs::solver::ChronoPsor {
-                max_iterations: 4,
-                ..Default::default()
-            },
-        };
+        let settings = projection();
         let prescribed = [floor == 0, floor == 1];
         let result = if let Some(value) = compliance {
             self.mesh.step_rigid_stack_compliant(
@@ -155,6 +148,17 @@ impl Scene {
             Projection::default(),
             &mut self.history,
         )
+    }
+}
+
+fn projection() -> Projection {
+    Projection {
+        stabilization: 0.75,
+        max_recovery_speed: 1. / 256.,
+        solver: chrono_rs::solver::ChronoPsor {
+            max_iterations: 4,
+            ..Default::default()
+        },
     }
 }
 
@@ -353,6 +357,57 @@ fn compliant_sliding_support_matches_chrono_in_both_orders() {
     );
 }
 
+#[test]
+fn cohesive_tension_and_bond_failure_match_chrono_in_both_orders() {
+    let mut rows = include_str!("fea-bullet-cohesive.csv").lines();
+    let cohesion = 0.25;
+    for speed in [1. / 64., 1. / 16.] {
+        for floor in 0..2 {
+            let row = support_row(rows.next().unwrap(), speed, floor);
+            let incoming = Vec3::Z * speed;
+            let mut scene = Scene::with_mesh(Mesh::new(Vec3::ZERO));
+            scene.bodies[0].velocity = Vec3::ZERO;
+            scene.bodies[1].position.z += 1. / 1024.;
+            scene.bodies[1].velocity = incoming;
+            scene.bodies.swap(0, floor);
+            let result = scene
+                .mesh
+                .step_rigid_stack_cohesive(
+                    DT,
+                    &mut scene.bodies,
+                    &[],
+                    &[[R, R / 8.]; 2],
+                    &[SLIDING; 2],
+                    &[SurfaceCompliance::default(); 2],
+                    &[cohesion; 2],
+                    &[(0, 0x7fff); 2],
+                    &[floor == 0, floor == 1],
+                    0.,
+                    projection(),
+                    &mut scene.history,
+                )
+                .unwrap();
+            assert_eq!(result.pairs.len(), 1);
+            let hit = result.pairs[0];
+            assert_eq!(hit.bodies, [0, 1]);
+            assert_eq!(hit.faces, [0, 0]);
+            assert_eq!(hit.distance, 1. / 1024.);
+            let impulse = check_support(&row, floor, &scene.bodies, hit, incoming);
+            let tip = &scene.bodies[1 - floor];
+            // Cohesion is a raw impulse. Once separation requires more
+            // tension than the bond supports, Chrono releases it entirely.
+            if speed * tip.mass < cohesion {
+                assert!(impulse.z < 0. && impulse.z > -cohesion);
+                assert!(tip.velocity.z.abs() < 1e-9);
+            } else {
+                assert_eq!(impulse, Vec3::ZERO);
+                assert_eq!(tip.velocity, incoming);
+            }
+        }
+    }
+    assert!(rows.next().is_none());
+}
+
 fn replay_support(
     csv: &str,
     penetration: f64,
@@ -362,60 +417,73 @@ fn replay_support(
     let mut rows = csv.lines();
     for spin in [-1., 1.] {
         for floor in 0..2 {
-            let row: Vec<f64> = rows
-                .next()
-                .unwrap()
-                .split(',')
-                .map(|field| field.parse().unwrap())
-                .collect();
-            assert_eq!(row.len(), 54);
-            assert_eq!(row[..3], [spin, floor as f64, 1.]);
-            let xyz = |i: usize| Vec3::new(row[i], row[i + 1], row[i + 2]);
-
+            let row = support_row(rows.next().unwrap(), spin, floor);
             let mut scene = Scene::twist(spin, floor, penetration);
             let hit = scene.twist_step(floor, law, compliance);
-            let bodies = &scene.bodies;
-            // CSV reports floor to tip even when the tip was inserted first.
-            let points = [hit.point_a, hit.point_b];
-            let sign = if floor == 0 { 1. } else { -1. };
-            near(hit.force * sign, xyz(3));
-            assert!((hit.distance - row[6]).abs() < 1e-13);
-            near(hit.normal * sign, xyz(7));
-            near(points[floor], xyz(10));
-            near(points[1 - floor], xyz(13));
-            let tip = &bodies[1 - floor];
-            let impulse = hit.force * (sign * DT);
-            near(tip.velocity * tip.mass, impulse);
+            let impulse = check_support(&row, floor, &scene.bodies, hit, Vec3::ZERO);
             assert!((impulse.x - law.friction * impulse.z).abs() < 1e-13);
-            // The tip starts at rest with its witness R below the center.
-            let inertia = tip.inertia;
-            let omega = tip.angular_velocity;
-            near(
-                Vec3::new(
-                    inertia.x * omega.x,
-                    inertia.y * omega.y,
-                    inertia.z * omega.z,
-                ),
-                (-R * Vec3::Z).cross(impulse),
-            );
-
-            for (slot, id) in [floor, 1 - floor].into_iter().enumerate() {
-                let base = 16 + 19 * slot;
-                let body = &bodies[id];
-                let force = if id == 0 { -hit.force } else { hit.force };
-                // GetContactTorque uses the updated center.
-                let torque = (points[id] - body.position).cross(force);
-                near(force, xyz(base));
-                near(torque, xyz(base + 3));
-                near(body.position, xyz(base + 6));
-                assert!((body.rotation.w - row[base + 9]).abs() < 1e-13);
-                near(body.rotation.vector(), xyz(base + 10));
-                near(body.velocity, xyz(base + 13));
-                near(body.angular_velocity, xyz(base + 16));
-            }
         }
     }
     assert!(rows.next().is_none());
+}
+
+fn support_row(line: &str, initial_speed: f64, floor: usize) -> Vec<f64> {
+    let row: Vec<f64> = line
+        .split(',')
+        .map(|field| field.parse().unwrap())
+        .collect();
+    assert_eq!(row.len(), 54);
+    assert_eq!(row[..3], [initial_speed, floor as f64, 1.]);
+    row
+}
+
+fn check_support(
+    row: &[f64],
+    floor: usize,
+    bodies: &[RigidMesh; 2],
+    hit: RigidPairContact,
+    incoming: Vec3,
+) -> Vec3 {
+    let xyz = |i: usize| Vec3::new(row[i], row[i + 1], row[i + 2]);
+
+    // CSV reports floor to tip even when the tip was inserted first.
+    let points = [hit.point_a, hit.point_b];
+    let sign = if floor == 0 { 1. } else { -1. };
+    near(hit.force * sign, xyz(3));
+    assert!((hit.distance - row[6]).abs() < 1e-13);
+    near(hit.normal * sign, xyz(7));
+    near(points[floor], xyz(10));
+    near(points[1 - floor], xyz(13));
+    let tip = &bodies[1 - floor];
+    let impulse = hit.force * (sign * DT);
+    near((tip.velocity - incoming) * tip.mass, impulse);
+    // The tip starts without spin, with its witness R below the center.
+    let inertia = tip.inertia;
+    let omega = tip.angular_velocity;
+    near(
+        Vec3::new(
+            inertia.x * omega.x,
+            inertia.y * omega.y,
+            inertia.z * omega.z,
+        ),
+        (-R * Vec3::Z).cross(impulse),
+    );
+
+    for (slot, id) in [floor, 1 - floor].into_iter().enumerate() {
+        let base = 16 + 19 * slot;
+        let body = &bodies[id];
+        let force = if id == 0 { -hit.force } else { hit.force };
+        // GetContactTorque uses the updated center.
+        let torque = (points[id] - body.position).cross(force);
+        near(force, xyz(base));
+        near(torque, xyz(base + 3));
+        near(body.position, xyz(base + 6));
+        assert!((body.rotation.w - row[base + 9]).abs() < 1e-13);
+        near(body.rotation.vector(), xyz(base + 10));
+        near(body.velocity, xyz(base + 13));
+        near(body.angular_velocity, xyz(base + 16));
+    }
+    impulse
 }
 
 #[test]
