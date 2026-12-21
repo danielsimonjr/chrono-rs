@@ -1380,6 +1380,20 @@ must fit the learned pattern. For a growing matrix use
 column. Structural zeros survive clearing and JSON exchange. Use
 `to_fixed()` for a snapshot of a real matrix.
 
+### Paths and linked functions
+
+`data_path::DataPaths` and `await createDataPaths(source, {readText,
+createDirectory})` keep paths local to the caller. `getDataFile(name)`
+concatenates the configured prefix exactly. Use `resource(name)` for
+portable relative names. The JavaScript host supplies file contents with
+`readText` and handles directory creation with a synchronous callback.
+`loadPath` and `loadObj` parse these contents inside Wasm.
+
+Link `createDerivative` and `createIntegral` with a callable operand.
+The derivative exposes `setOrder` and `setOperand` for live edits.
+Use Rust `function_operator::Derivative` and `integral::LinkedIntegral`
+for the corresponding operations.
+
 ### Timers and deadlines
 
 `timer::Timer` takes explicit nanosecond readings. `WallTimer::realtime()`
@@ -1411,6 +1425,24 @@ step requests.
   change at each sweep.
 - `createArchiveRegistry` looks up known Chrono tags and versions. Its
   immutable metadata does not provide dynamic C++ registration or casting.
+
+### Assembly and attached mesh data
+
+`createDescriptor` takes a snapshot of variable blocks, KRM blocks
+and scalar constraints with zero-based indices. Rebuild the descriptor
+to change its topology. The mass factor scales the mass contribution.
+Choose `readLumpedArchive` or `readLumpedPsorArchive` explicitly for
+standalone by-value JSON. Both Chrono solvers report `CUSTOM`.
+
+`transformConnectedMesh` transforms the authored normals with the input
+matrix and normalizes them, following Chrono. `mergeConnectedMeshes` offsets
+the independent index channels. C++ drops material IDs and user properties
+during a merge. Rust keeps IDs in a shared material namespace and requires
+the same ordered property schema across parts.
+
+Use `setCapacityCurve` and `setTorqueRatioCurve` to adjust the converter
+during motion. `setTorqueCurve`, `setLossCurve` and `setThrottle` control
+the thermal engine.
 
 ### Editing a live motion sequence
 

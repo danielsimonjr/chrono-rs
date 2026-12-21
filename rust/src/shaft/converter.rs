@@ -31,7 +31,41 @@ pub(crate) fn valid_map(map: &[[f64; 2]], positive: bool) -> bool {
         && map.windows(2).all(|w| w[0][0] < w[1][0])
 }
 
+impl ConverterState {
+    /// One minus the raw speed ratio, before reflection or clamping.
+    pub fn slippage(self) -> f64 {
+        1. - self.speed_ratio
+    }
+}
+
 impl Converter {
+    /// ChShaftsTorqueConverter defaults: two constant 0.9 functions.
+    pub fn new(shafts: [usize; 3]) -> Self {
+        Self {
+            shafts,
+            capacity: vec![[0., 0.9]],
+            torque_ratio: vec![[0., 0.9]],
+        }
+    }
+
+    /// Replace the capacity map. Invalid input leaves the old map intact.
+    pub fn set_capacity_curve(&mut self, curve: Vec<[f64; 2]>) -> bool {
+        if !valid_map(&curve, true) {
+            return false;
+        }
+        self.capacity = curve;
+        true
+    }
+
+    /// Replace the torque ratio map independently of the capacity factor.
+    pub fn set_torque_ratio_curve(&mut self, curve: Vec<[f64; 2]>) -> bool {
+        if !valid_map(&curve, false) {
+            return false;
+        }
+        self.torque_ratio = curve;
+        true
+    }
+
     /// Validate the indices against a shaft count and both map domains.
     pub fn valid(&self, count: usize) -> bool {
         let [a, b, c] = self.shafts;

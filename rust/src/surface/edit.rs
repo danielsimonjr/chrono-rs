@@ -89,8 +89,18 @@ impl TriangleMesh {
 
     /// Includes unreferenced vertices.
     pub fn bounds(&self) -> Aabb {
+        Self::bounds_of(&self.vertices)
+    }
+
+    /// Bounding box of a nonempty finite point cloud, even without triangles.
+    pub fn point_bounds(points: &[Vec3]) -> Option<Aabb> {
+        (!points.is_empty() && points.iter().all(|p| p.is_finite()))
+            .then(|| Self::bounds_of(points))
+    }
+
+    fn bounds_of(points: &[Vec3]) -> Aabb {
         let mut bounds = Aabb::default();
-        for &p in &self.vertices {
+        for &p in points {
             bounds.include(p);
         }
         bounds
@@ -109,6 +119,10 @@ impl TriangleMesh {
 
     /// Concatenate in input order. Coincident positions remain independent.
     pub fn merge(meshes: &[Self]) -> Option<Self> {
+        Self::merge_refs(meshes.iter())
+    }
+
+    pub(super) fn merge_refs<'a>(meshes: impl Iterator<Item = &'a Self>) -> Option<Self> {
         let mut vertices = Vec::new();
         let mut faces = Vec::new();
         for mesh in meshes {

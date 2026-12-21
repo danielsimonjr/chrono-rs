@@ -67,6 +67,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
     for (const row of csv) {
         const fields = row.split(",");
         widths.add(fields.length);
+        if (name === "core-data-path") {
+            const [prefix, file, fullPath, output, test] = fields;
+            assert.ok(fullPath === prefix + file && output && test && !row.includes("\0"),
+                "Invalid Chrono data path concatenation");
+            continue;
+        }
         if (name === "core-factory") {
             const [tag, version, ...traits] = fields;
             assert.ok(/^Ch[A-Za-z0-9_]+$/.test(tag) && /^\d+$/.test(version) &&
@@ -219,6 +225,15 @@ for (const path of [
     "src/chrono/solver/ChVariablesGenericDiagonalMass.h",
     "src/chrono/core/ChTimer.h",
     "src/chrono/core/ChRealtimeStep.h",
+    "src/chrono/physics/ChShaftsTorqueConverter.h",
+    "src/chrono/physics/ChShaftsThermalEngine.h",
+    "src/chrono/core/ChDataPath.h",
+    "src/chrono/functions/ChFunctionDerivative.h",
+    "src/chrono/functions/ChFunctionIntegral.h",
+    "src/chrono/solver/ChSystemDescriptor.h",
+    "src/chrono/solver/ChKRMBlock.h",
+    "src/chrono/solver/ChSolverLumped.h",
+    "src/chrono/solver/ChSolverLumpedPSOR.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));

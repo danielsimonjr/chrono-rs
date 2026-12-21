@@ -1,6 +1,6 @@
 //! Scalar callback composition following ChFunctionOperator, ChFunctionMirror,
 //! ChFunctionRepeat and ChFunctionDerivative.
-use crate::functions::{forward_derivative, Sample};
+use crate::functions::{forward_derivative, Sample, ScalarFunction};
 
 /// Binary operands are evaluated at the same x except for [Self::Compose].
 /// Mirror, Repeat and Abs use the first operand alone. Derivative accepts
@@ -129,5 +129,46 @@ impl Operator {
         second: Option<&dyn Fn(f64) -> f64>,
     ) -> Sample {
         crate::functions::sample(|t| self.value(t, first, second), x)
+    }
+}
+
+/// Linked ChFunctionDerivative. GetVal always calls the operand's first
+/// derivative, even after changing the stored order. Higher derivatives
+/// of this wrapper use ChFunction's numerical stencils.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Derivative<F> {
+    operand: F,
+    order: i32,
+}
+
+impl<F: ScalarFunction> Derivative<F> {
+    pub fn new(operand: F) -> Self {
+        Self { operand, order: 1 }
+    }
+
+    pub fn operand(&self) -> &F {
+        &self.operand
+    }
+
+    pub fn operand_mut(&mut self) -> &mut F {
+        &mut self.operand
+    }
+
+    pub fn set_operand(&mut self, operand: F) {
+        self.operand = operand;
+    }
+
+    pub fn order(&self) -> i32 {
+        self.order
+    }
+
+    pub fn set_order(&mut self, order: i32) {
+        self.order = order;
+    }
+}
+
+impl<F: ScalarFunction> ScalarFunction for Derivative<F> {
+    fn value(&self, x: f64) -> f64 {
+        self.operand.derivative(x, 1)
     }
 }

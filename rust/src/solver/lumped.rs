@@ -1,6 +1,35 @@
 //! Diagonal mass solves following ChSolverLumped and ChSolverLumpedPSOR
 //! (Project Chrono, Alessandro Tasora, BSD-3-Clause).
-use super::{assemble_rows, finite, ChronoPsor, Constraint, JacobiSolution, SolveError};
+use super::{
+    assemble_rows, finite, ChronoPsor, Constraint, JacobiSolution, SolveError, SweepHistory,
+};
+
+/// Chrono class selection for diagonal mass solves. Both report CUSTOM.
+/// ChSolverLumped performs component-wise division and is not a direct
+/// sparse matrix solver according to ChSolver::IsDirect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LumpedSolver {
+    Explicit,
+    Psor,
+}
+
+impl LumpedSolver {
+    pub const fn solver_type(self) -> &'static str {
+        "CUSTOM"
+    }
+
+    pub const fn is_iterative(self) -> bool {
+        matches!(self, Self::Psor)
+    }
+
+    pub const fn is_direct(self) -> bool {
+        false
+    }
+
+    pub const fn solve_requires_matrix(self) -> bool {
+        matches!(self, Self::Psor)
+    }
+}
 
 fn validate(mass: &[f64], rhs: &[f64]) -> Result<(), SolveError> {
     if mass.len() != rhs.len()
@@ -57,6 +86,40 @@ impl ChronoPsor {
         joint_rows: usize,
         friction: &[[f64; 3]],
     ) -> Result<JacobiSolution, SolveError> {
+        self.solve_lumped_impl(mass, rhs, constraints, joint_rows, friction, None)
+    }
+
+    /// As [Self::solve_lumped_resistance] with the ChIterativeSolverVI
+    /// histories enabled. Recording is limited to 100,000 entries per vector.
+    pub fn solve_lumped_recorded(
+        &self,
+        mass: &[f64],
+        rhs: &[f64],
+        constraints: &mut [Constraint],
+        joint_rows: usize,
+        friction: &[[f64; 3]],
+    ) -> Result<(JacobiSolution, SweepHistory), SolveError> {
+        let mut history = self.new_history()?;
+        let result = self.solve_lumped_impl(
+            mass,
+            rhs,
+            constraints,
+            joint_rows,
+            friction,
+            Some(&mut history),
+        )?;
+        Ok((result, history))
+    }
+
+    fn solve_lumped_impl(
+        &self,
+        mass: &[f64],
+        rhs: &[f64],
+        constraints: &mut [Constraint],
+        joint_rows: usize,
+        friction: &[[f64; 3]],
+        history: Option<&mut SweepHistory>,
+    ) -> Result<JacobiSolution, SolveError> {
         super::cone::validate_layout(constraints, joint_rows, friction)?;
         if !self.valid() {
             return Err(SolveError::InvalidSettings);
@@ -84,7 +147,7 @@ impl ChronoPsor {
             &mut sorted
         };
         let state = assemble_rows::<true>(&inverse, velocity, rows, self.warm_start, joint_rows)?;
-        let solution = self.sweep(&inverse, rows, joint_rows, friction, state, None)?;
+        let solution = self.sweep(&inverse, rows, joint_rows, friction, state, history)?;
         for (dest, src) in constraints.iter_mut().zip(sorted) {
             dest.lambda = src.lambda;
         }

@@ -33,7 +33,52 @@ fn valid_map(map: &[[f64; 2]]) -> bool {
     map.iter().flatten().all(|x| x.is_finite()) && map.windows(2).all(|w| w[0][0] < w[1][0])
 }
 
+impl EngineState {
+    /// Current reactions on the crank and block, including braking losses.
+    pub fn reactions(self) -> [f64; 2] {
+        [self.torque, -self.torque]
+    }
+}
+
 impl Engine {
+    /// ChShaftsThermalEngine defaults: zero torque curve, full throttle.
+    pub fn new(shafts: [usize; 2]) -> Self {
+        Self {
+            shafts,
+            torque: vec![[0., 0.]],
+            losses: Vec::new(),
+            throttle: 1.,
+        }
+    }
+
+    /// Replace the drive curve without changing throttle or the loss curve.
+    /// Returns false and leaves the curve unchanged on invalid input.
+    pub fn set_torque_curve(&mut self, curve: Vec<[f64; 2]>) -> bool {
+        if curve.is_empty() || !valid_map(&curve) {
+            return false;
+        }
+        self.torque = curve;
+        true
+    }
+
+    /// Empty disables the unthrottled second engine used for braking.
+    pub fn set_loss_curve(&mut self, curve: Vec<[f64; 2]>) -> bool {
+        if !valid_map(&curve) {
+            return false;
+        }
+        self.losses = curve;
+        true
+    }
+
+    /// Accept a finite throttle fraction in the documented `[0, 1]` range.
+    pub fn set_throttle(&mut self, value: f64) -> bool {
+        if !(0.0..=1.0).contains(&value) {
+            return false;
+        }
+        self.throttle = value;
+        true
+    }
+
     pub fn valid(&self, count: usize) -> bool {
         let [crank, block] = self.shafts;
         crank < count

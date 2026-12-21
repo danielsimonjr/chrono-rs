@@ -1,7 +1,9 @@
 //! Diagonal mass solves against ChSolverLumped and ChSolverLumpedPSOR.
 #[path = "common/projected.rs"]
 mod projected;
-use chrono_rs::solver::{lumped_acceleration, ChronoPsor, Constraint, SolveError};
+use chrono_rs::solver::{
+    lumped_acceleration, ChronoPsor, Constraint, JacobiSolution, SolveError, SweepHistory,
+};
 
 #[test]
 fn direct_solve_matches_chrono_componentwise_division() {
@@ -44,17 +46,61 @@ fn seeded(mut row: Constraint, compliance: f64, seed: f64) -> Constraint {
     row
 }
 
+fn check_history(index: usize, budget: usize, solution: &JacobiSolution, history: SweepHistory) {
+    let records = include_str!("lumped-history.csv");
+    assert_eq!(records.lines().count(), 58);
+    let row: Vec<f64> = records
+        .lines()
+        .nth(index)
+        .unwrap()
+        .split(',')
+        .map(|v| v.parse().unwrap())
+        .collect();
+    assert_eq!(row.len(), 2 + 2 * budget);
+    assert_eq!(row[0], budget as f64);
+    assert_eq!(row[1], solution.iterations as f64);
+    assert_eq!(history.violation.len(), budget);
+    assert_eq!(history.delta_lambda.len(), budget);
+    assert_eq!(
+        history.violation[solution.iterations - 1],
+        solution.max_violation
+    );
+    assert_eq!(
+        history.delta_lambda[solution.iterations - 1],
+        solution.max_delta
+    );
+    for (x, target) in history
+        .violation
+        .into_iter()
+        .chain(history.delta_lambda)
+        .zip(&row[2..])
+    {
+        assert!(
+            (x - target).abs() < 1e-13,
+            "history case {index}, {x} vs {target}"
+        );
+    }
+}
+
 #[test]
 fn scalar_rows_match_chrono_with_warm_and_cold_starts() {
     let mass = [1.5, 3., 5.];
     let rhs = [-3., 2., 5.];
-    for (solver, case) in projected::cases::<true>(include_str!("lumped-scalar.csv"), 18, 14) {
+    for (index, (solver, case)) in
+        projected::cases::<true>(include_str!("lumped-scalar.csv"), 18, 14).enumerate()
+    {
         let pair = |i, j| vec![(i, 1.), (j, -1.)];
         let mut rows = [
             seeded(Constraint::bilateral(pair(0, 1), 0.25), 0.125, -0.25),
             seeded(Constraint::unilateral(pair(0, 2), 2.5), 0.25, 0.125),
             seeded(Constraint::unilateral(pair(1, 2), -0.75), 0.125, 0.5),
         ];
+        let mut recorded = rows.clone();
+        let (solved, history) = solver
+            .solve_lumped_recorded(&mass, &rhs, &mut recorded, 3, &[])
+            .unwrap();
+        projected::compare(&case, 5, &solved, &recorded);
+        check_history(index, solver.max_iterations, &solved, history);
         let result = solver.solve_lumped(&mass, &rhs, &mut rows).unwrap();
         projected::compare(&case, 5, &result, &rows);
     }
@@ -82,7 +128,9 @@ fn sparse_rows_use_column_order_and_commit_only_the_multiplier() {
 fn joint_and_sliding_impulses_balance_the_rhs() {
     let mass = [1.5, 3., 5., 2.5, 6., 7.];
     let rhs = [-3., 2., -2.5, 1.25, -5., 1.75];
-    for (solver, case) in projected::cases::<true>(include_str!("lumped-psor.csv"), 40, 21) {
+    for (index, (solver, case)) in
+        projected::cases::<true>(include_str!("lumped-psor.csv"), 40, 21).enumerate()
+    {
         let pair = |i| vec![(i, 1.), (i + 3, -1.)];
         let normal = if case[6] == 0. {
             Constraint::unilateral(pair(0), case[7])
@@ -99,6 +147,12 @@ fn joint_and_sliding_impulses_balance_the_rhs() {
             seeded(Constraint::bilateral(pair(1), 0.), 0.25, -0.125),
             seeded(Constraint::bilateral(pair(2), 0.), 0.0625, 0.0625),
         ];
+        let mut recorded = rows.clone();
+        let (solved, history) = solver
+            .solve_lumped_recorded(&mass, &rhs, &mut recorded, 1, &[[case[5], 0., 0.]])
+            .unwrap();
+        projected::compare(&case, 8, &solved, &recorded);
+        check_history(18 + index, solver.max_iterations, &solved, history);
         let result = solver
             .solve_lumped_contacts(&mass, &rhs, &mut rows, 1, &[case[5]])
             .unwrap();
@@ -163,6 +217,9 @@ fn reject_sweeps(mass: &[f64], rhs: &[f64], error: SolveError) {
     let sliding = solver.solve_lumped_contacts(mass, rhs, &mut rows[..3], 0, &[0.5]);
     assert_eq!(sliding.unwrap_err(), error);
     assert_eq!(rows.each_ref().map(|r| r.lambda), seeds);
+    let recorded = solver.solve_lumped_recorded(mass, rhs, &mut rows, 0, &[[0.5, 0.5, 0.25]]);
+    assert_eq!(recorded.unwrap_err(), error);
+    assert_eq!(rows.each_ref().map(|r| r.lambda), seeds);
     let rolling = solver.solve_lumped_resistance(mass, rhs, &mut rows, 0, &[[0.5, 0.5, 0.25]]);
     assert_eq!(rolling.unwrap_err(), error);
     assert_eq!(rows.map(|r| r.lambda), seeds);
@@ -193,6 +250,15 @@ fn invalid_diagonals_rhs_and_overflow_preserve_all_seeds() {
     // Only the constrained path needs a representable reciprocal.
     mass[11] = f64::from_bits(1);
     reject_sweeps(&mass, &[0.; 12], NumericalOverflow);
+
+    let mut seeds = resistance_rows();
+    let limit = ChronoPsor {
+        max_iterations: 100_001,
+        ..ChronoPsor::default()
+    };
+    let result = limit.solve_lumped_recorded(&MASS, &RHS, &mut seeds, 0, &[[0.5, 0.5, 0.25]]);
+    assert_eq!(result.unwrap_err(), SolveError::InvalidSettings);
+    assert_eq!(seeds.map(|r| r.lambda), resistance_rows().map(|r| r.lambda));
 
     // Lumped PSOR squares the Jacobian entry before scaling by inverse mass.
     let mut rows = [seeded(Constraint::bilateral(vec![(0, 1e200)], 0.), 0., 3.)];

@@ -14,7 +14,7 @@ mod bb;
 mod cone;
 mod descriptor;
 mod lumped;
-pub use lumped::lumped_acceleration;
+pub use lumped::{lumped_acceleration, LumpedSolver};
 mod pjacobi;
 mod refine;
 pub use pjacobi::{ChronoPsor, JacobiSolution, PJacobi, ProjectedSweep, SweepHistory};

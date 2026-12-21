@@ -1,7 +1,7 @@
 // Compare both recorded histories and verify compatibility with the existing entry points.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { solvePJacobi, solveChronoPsor, solveLumpedPsor } from "../web/chrono.mjs";
+import { solvePJacobi, solveChronoPsor } from "../web/chrono.mjs";
 
 const source = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -63,5 +63,4 @@ for (const solve of [solvePJacobi, solveChronoPsor]) {
     await assert.rejects(solve(source, inverse, free.map(() => Number.MAX_VALUE), rows,
         { friction, recordViolation: true }), /overflow/);
 }
-await assert.rejects(solveLumpedPsor(source, inverse, free, rows, { friction, recordViolation: true }), RangeError);
 assert.deepEqual(rows, before);

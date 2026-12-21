@@ -1,0 +1,52 @@
+name	line	rust	js	evidence
+ChSystemDescriptor()	74	missing	missing	missing — No empty default. Positive active DOF required.
+virtual ~ChSystemDescriptor()	75	missing	missing	missing — Managed through Rust ownership or Wasm instance lifetime.
+std::vector<ChConstraint*>& GetConstraints()	78	missing	missing	missing — Rust constraints() provides a read-only slice. JS has no full row getter.
+std::vector<ChVariables*>& GetVariables()	81	missing	missing	missing — Rust variables() provides a read-only slice. JS exposes only active vectors and assigned offsets.
+virtual void BeginInsertion()	84	missing	missing	missing — No separate mutable insertion phase. Supply all data on creation.
+virtual void InsertConstraint(ChConstraint* mc)	87	rust/src/descriptor.rs SystemDescriptor::new	createDescriptor	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Immutable snapshot, indexed variables and rows in insertion order.
+virtual void InsertVariables(ChVariables* mv)	90	rust/src/descriptor.rs SystemDescriptor::new	createDescriptor	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Immutable snapshot, indexed variables and rows in insertion order.
+virtual void InsertKRMBlock(ChKRMBlock* mk)	93	rust/src/descriptor.rs SystemDescriptor::new	createDescriptor	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Immutable snapshot, indexed variables and rows in insertion order.
+virtual void EndInsertion()	97	rust/src/descriptor.rs SystemDescriptor::new	createDescriptor	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Immutable snapshot, indexed variables and rows in insertion order.
+virtual unsigned int CountActiveVariables() const	105	rust/src/descriptor.rs SystemDescriptor::active_dofs	activeDofs	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Sum of active variable dimensions.
+virtual unsigned int CountActiveConstraints() const	110	rust/src/descriptor.rs SystemDescriptor::active_constraints	activeConstraints	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Enabled scalar constraint count.
+virtual void UpdateCountsAndOffsets()	113	rust/src/descriptor.rs SystemDescriptor::new	createDescriptor.offsets	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Rebuild to repack. Disabled variables retain prior offsets.
+virtual void SetMassFactor(const double mc_a)	117	rust/src/descriptor.rs SystemDescriptor::set_mass_factor	setMassFactor	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Only variable masses receive this coefficient.
+virtual double GetMassFactor()	120	rust/src/descriptor.rs SystemDescriptor::mass_factor	massFactor	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — One initially.
+virtual unsigned int BuildFbVector(...)	124	rust/src/descriptor.rs SystemDescriptor::forces	forces	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Active variable forces from offset zero.
+virtual unsigned int BuildBiVector(...)	130	rust/src/descriptor.rs SystemDescriptor::biases	biases	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Active scalar constraints from offset zero.
+virtual unsigned int BuildDiVector(ChVectorDynamic<>& d, double scale_factor = 1) const	137	rust/src/descriptor.rs SystemDescriptor::rhs	rhs	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Scaled forces followed by unscaled negative biases.
+virtual unsigned int BuildDiagonalVector(ChVectorDynamic<>& diagonal_vect) const	143	rust/src/descriptor.rs SystemDescriptor::diagonal	diagonal	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Variable mass, KRM and negative compliance.
+virtual unsigned int BuildDiagonalVectorUpper(ChVectorDynamic<>& diagonal_upper) const	147	rust/src/descriptor.rs SystemDescriptor::diagonal	diagonal().slice(0, activeDofs)	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Upper slice of complete result.
+virtual unsigned int BuildDiagonalVectorLower(ChVectorDynamic<>& diagonal_lower) const	151	rust/src/descriptor.rs SystemDescriptor::lower_diagonal	lowerDiagonal	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Positive compliance for isolated lower diagonal.
+virtual unsigned int FromVariablesToVector(...)	156	rust/src/descriptor.rs SystemDescriptor::state	state	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Gather active variables.
+virtual unsigned int FromVectorToVariables(const ChVectorDynamic<>& vector)	163	rust/src/descriptor.rs SystemDescriptor::set_state	setState	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Scatter active variables.
+virtual unsigned int FromConstraintsToVector(...)	168	rust/src/descriptor.rs SystemDescriptor::multipliers	multipliers	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Gather active scalar multipliers.
+virtual unsigned int FromVectorToConstraints(const ChVectorDynamic<>& vector)	175	rust/src/descriptor.rs SystemDescriptor::set_multipliers	setMultipliers	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Scatter active scalar multipliers.
+virtual unsigned int FromUnknownsToVector(...)	180	rust/src/descriptor.rs SystemDescriptor::unknowns	unknowns	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Pack state then negated multipliers.
+virtual unsigned int FromVectorToUnknowns(const ChVectorDynamic<>& vector, double scale_factor = 1)	188	rust/src/descriptor.rs SystemDescriptor::set_unknowns	setUnknowns	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Divide negated multipliers by nonzero assembly scale.
+bool HasKRMBlocks()	193	rust/src/descriptor.rs SystemDescriptor::blocks	blockCount	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Count includes empty blocks.
+bool SupportsSchurComplement()	199	rust/src/descriptor.rs SystemDescriptor::supports_schur	supportsSchur	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Eligibility only without an external mass inverse.
+void SetMassInverse(ChMatrixConstRef M_inverse)	208	missing	missing	missing — External inverse unsupported.
+bool HasMassInverse() const	211	missing	missing	missing — External inverse unsupported.
+void SchurComplementUpdateConstraints(bool average)	216	missing	missing	missing — Constraint auxiliary updates for Schur solves unavailable.
+void SchurComplementIncrementVariables(const ChVectorDynamic<>* Mif = nullptr)	225	missing	missing	missing — No Schur-based increment using Mif.
+void SchurComplementIncrementVariables(const ChVectorDynamic<>& lvector)	228	missing	missing	missing — No Schur-based increment using multipliers.
+virtual void SchurComplementProduct(...)	244	missing	missing	missing — No descriptor Schur product.
+void SchurComplementRHS(...)	255	missing	missing	missing — No descriptor Schur RHS.
+virtual void SystemProduct(ChVectorDynamic<>& result,  ///< result vector (multiplication of system matrix by x)	264	rust/src/descriptor.rs SystemDescriptor::product	product	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Unscaled full matrix-free operator.
+void SystemProductUpper(...)	275	rust/src/descriptor.rs SystemDescriptor::product_parts	productParts.upper	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Optional sign inversion of multipliers.
+void SystemProductLower(...)	288	rust/src/descriptor.rs SystemDescriptor::product_parts	productParts.lower	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Optional sign inversion of multipliers.
+virtual void ConstraintsProject(...)	302	rust/src/descriptor.rs SystemDescriptor::project	projectMultipliers	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Store and return projected scalar multipliers. Unilateral and bilateral rows.
+virtual void UnknownsProject(...)	311	rust/src/descriptor.rs SystemDescriptor::project	projectUnknowns	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Packed negative multipliers projected with matching sign.
+virtual void ComputeFeasibilityViolation(...)	318	missing	missing	missing — No descriptor feasibility utility.
+void PasteMassKRMMatrixInto(...)	330	rust/src/descriptor.rs SystemDescriptor::paste_into	pasteInto part massKrm	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Overwrite masses then add scaled KRM blocks.
+unsigned int PasteConstraintsJacobianMatrixInto(...)	340	rust/src/descriptor.rs SystemDescriptor::paste_into	pasteInto part jacobian	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Compact when requesting only bilateral rows.
+unsigned int PasteConstraintsJacobianMatrixTransposedInto(...)	350	rust/src/descriptor.rs SystemDescriptor::paste_into	pasteInto part transpose	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Compact when requesting only bilateral columns.
+void PasteComplianceMatrixInto(...)	360	rust/src/descriptor.rs SystemDescriptor::paste_into	pasteInto part compliance	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — Negative compliance divided by nonzero assembly scale.
+virtual void BuildSystemMatrix(...)	367	rust/src/descriptor.rs SystemDescriptor::matrix + rhs	assemble	rust/tests/solver_descriptor.rs + rust/tests/solver_descriptor.mjs — New sparse matrix and RHS, including explicit zeros. No reuse of previous sparse pattern.
+virtual void WriteMatrixBlocks(const std::string& path, const std::string& prefix, bool one_indexed = true)	381	missing	missing	missing — No Matrix Market or COO filesystem export.
+virtual void WriteMatrix(const std::string& path, const std::string& prefix, bool one_indexed = true)	389	missing	missing	missing — No filesystem writer.
+virtual void WriteMatrixSpmv(const std::string& path, const std::string& prefix, bool one_indexed = true)	397	missing	missing	missing — No basis-column filesystem writer.
+virtual void ArchiveOut(ChArchiveOut& archive_out)	400	missing	missing	missing — No version-only archive export.
+virtual void ArchiveIn(ChArchiveIn& archive_in)	408	missing	missing	missing — No version-only archive import.

@@ -1,5 +1,7 @@
 //! Indexed triangle geometry based on `src/chrono/geometry/ChTriangleMeshConnected.cpp`.
 //! Connectivity follows vertex indices. STL import welds coincident positions.
+mod channels;
+pub use channels::{MeshProperty, PropertyKind};
 mod collada;
 mod connected;
 pub use connected::{Connectivity, MeshMassProperties, WeldedMesh, WingedEdge};
@@ -74,12 +76,22 @@ impl TriangleMesh {
         Ok(mesh)
     }
 
-    // Exchange positions without copying the fixed topology. Preserve the
-    // last valid frame if an update collapses a triangle.
-    pub(crate) fn replace_vertices(&mut self, vertices: Vec<Vec3>) -> Result<Vec<Vec3>, Error> {
+    /// Exchange positions without copying the topology. Return previous
+    /// positions on success and leave the mesh unchanged on failure.
+    pub fn replace_vertices(&mut self, vertices: Vec<Vec3>) -> Result<Vec<Vec3>, Error> {
         let previous = std::mem::replace(&mut self.vertices, vertices);
         if let Err(err) = self.validate() {
             self.vertices = previous;
+            return Err(err);
+        }
+        Ok(previous)
+    }
+
+    /// Replace zero-based triangle indices atomically, returning the old faces.
+    pub fn replace_faces(&mut self, faces: Vec<[usize; 3]>) -> Result<Vec<[usize; 3]>, Error> {
+        let previous = std::mem::replace(&mut self.faces, faces);
+        if let Err(err) = self.validate() {
+            self.faces = previous;
             return Err(err);
         }
         Ok(previous)

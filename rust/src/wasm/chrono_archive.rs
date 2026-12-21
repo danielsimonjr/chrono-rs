@@ -2,10 +2,10 @@
 //! independent, lazily constructed simulation starting at its saved time.
 use super::geometry::{index, DATA, INPUT};
 use super::projected::admm_policy;
-use crate::chrono_archive::ProjectedSweepArchive;
 use crate::chrono_archive::{
     AdmmArchive, ApgdArchive, BbArchive, MotorKind, Simulation, SystemArchive,
 };
+use crate::chrono_archive::{LumpedArchive, LumpedPsorArchive, ProjectedSweepArchive};
 use crate::solver::{AdmmSteps, Apgd, Bb, ProjectedSweep};
 use std::cell::RefCell;
 
@@ -754,10 +754,10 @@ pub extern "C" fn archive_inspect() -> usize {
 }
 
 // Projected sweeps inherit the same seven JSON settings as APGD.
-fn read_sweep<const SEQUENTIAL: bool>() -> usize {
-    let Some(a) = INPUT.with_borrow(|bytes| {
-        ProjectedSweepArchive::<SEQUENTIAL>::from_json(std::str::from_utf8(bytes).ok()?)
-    }) else {
+fn read_sweep<const SEQUENTIAL: bool>(
+    decode: impl FnOnce(&str) -> Option<ProjectedSweepArchive<SEQUENTIAL>>,
+) -> usize {
+    let Some(a) = INPUT.with_borrow(|bytes| decode(std::str::from_utf8(bytes).ok()?)) else {
         return 0;
     };
     DATA.with_borrow_mut(|data| {
@@ -775,11 +775,13 @@ fn read_sweep<const SEQUENTIAL: bool>() -> usize {
     })
 }
 
-fn write_sweep<const SEQUENTIAL: bool>() -> usize {
+fn write_sweep<const SEQUENTIAL: bool>(
+    encode: impl FnOnce(&ProjectedSweepArchive<SEQUENTIAL>) -> Option<String>,
+) -> usize {
     write_json(INPUT.with_borrow(|bytes| {
         let v = settings_words::<7>(bytes)?;
         let id = index(v[0])? as u32;
-        ProjectedSweepArchive::<SEQUENTIAL> {
+        encode(&ProjectedSweepArchive::<SEQUENTIAL> {
             object_id: (id != 0).then_some(id),
             verbose: flag(v[1])?,
             solver: ProjectedSweep {
@@ -789,27 +791,78 @@ fn write_sweep<const SEQUENTIAL: bool>() -> usize {
                 sharpness: v[5],
                 max_iterations: index(v[6])?,
             },
+        })
+    }))
+}
+
+#[no_mangle]
+pub extern "C" fn pjacobi_archive_read() -> usize {
+    read_sweep(ProjectedSweepArchive::<false>::from_json)
+}
+
+#[no_mangle]
+pub extern "C" fn pjacobi_archive_write() -> usize {
+    write_sweep(ProjectedSweepArchive::<false>::to_json)
+}
+
+#[no_mangle]
+pub extern "C" fn psor_archive_read() -> usize {
+    read_sweep(ProjectedSweepArchive::<true>::from_json)
+}
+
+#[no_mangle]
+pub extern "C" fn psor_archive_write() -> usize {
+    write_sweep(ProjectedSweepArchive::<true>::to_json)
+}
+
+/// ChSolverLumped only stores object identity and verbosity.
+#[no_mangle]
+pub extern "C" fn lumped_archive_read() -> usize {
+    let Some(a) =
+        INPUT.with_borrow(|bytes| LumpedArchive::from_json(std::str::from_utf8(bytes).ok()?))
+    else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([f64::from(a.object_id.unwrap_or(0)), f64::from(a.verbose)]);
+        data.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn lumped_archive_write() -> usize {
+    write_json(INPUT.with_borrow(|bytes| {
+        let v = settings_words::<2>(bytes)?;
+        let id = index(v[0])? as u32;
+        LumpedArchive {
+            object_id: (id != 0).then_some(id),
+            verbose: flag(v[1])?,
         }
         .to_json()
     }))
 }
 
 #[no_mangle]
-pub extern "C" fn pjacobi_archive_read() -> usize {
-    read_sweep::<false>()
+pub extern "C" fn lumped_psor_archive_read() -> usize {
+    read_sweep(|text| {
+        let a = LumpedPsorArchive::from_json(text)?;
+        Some(ProjectedSweepArchive {
+            object_id: a.object_id,
+            verbose: a.verbose,
+            solver: a.options,
+        })
+    })
 }
 
 #[no_mangle]
-pub extern "C" fn pjacobi_archive_write() -> usize {
-    write_sweep::<false>()
-}
-
-#[no_mangle]
-pub extern "C" fn psor_archive_read() -> usize {
-    read_sweep::<true>()
-}
-
-#[no_mangle]
-pub extern "C" fn psor_archive_write() -> usize {
-    write_sweep::<true>()
+pub extern "C" fn lumped_psor_archive_write() -> usize {
+    write_sweep(|a| {
+        LumpedPsorArchive {
+            object_id: a.object_id,
+            verbose: a.verbose,
+            options: a.solver,
+        }
+        .to_json()
+    })
 }

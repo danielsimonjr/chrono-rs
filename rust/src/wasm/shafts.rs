@@ -224,6 +224,70 @@ fn read_tables(first: usize, second: usize) -> Option<(Table, Table)> {
     })
 }
 
+/// Replace one map. The first two slots address engine drive and brake,
+/// the last two converter capacity and torque ratio.
+#[no_mangle]
+pub extern "C" fn shaft_curve_set(id: usize, kind: u32, rows: usize) -> bool {
+    let Some((curve, _)) = read_tables(rows, 0) else {
+        return false;
+    };
+    TRAIN.with_borrow_mut(|t| match kind {
+        0 => t
+            .engines
+            .get_mut(id)
+            .is_some_and(|e| e.set_torque_curve(curve)),
+        1 => t
+            .engines
+            .get_mut(id)
+            .is_some_and(|e| e.set_loss_curve(curve)),
+        2 => t
+            .converters
+            .get_mut(id)
+            .is_some_and(|c| c.set_capacity_curve(curve)),
+        3 => t
+            .converters
+            .get_mut(id)
+            .is_some_and(|c| c.set_torque_ratio_curve(curve)),
+        _ => false,
+    })
+}
+
+/// Copy shaft IDs, first map length, then both maps as (x,y) pairs.
+#[no_mangle]
+pub extern "C" fn shaft_curves(id: usize, converter: u32) -> usize {
+    TRAIN.with_borrow(|t| {
+        let (ids, a, b) = match converter {
+            0 => {
+                let Some(e) = t.engines.get(id) else {
+                    return 0;
+                };
+                (e.shafts.as_slice(), &e.torque, &e.losses)
+            }
+            1 => {
+                let Some(c) = t.converters.get(id) else {
+                    return 0;
+                };
+                (c.shafts.as_slice(), &c.capacity, &c.torque_ratio)
+            }
+            _ => return 0,
+        };
+        super::geometry::DATA.with_borrow_mut(|out| {
+            out.clear();
+            if out
+                .try_reserve_exact(ids.len() + 1 + 2 * (a.len() + b.len()))
+                .is_err()
+            {
+                return 0;
+            }
+            out.extend(ids.iter().map(|&i| i as f64));
+            out.push(a.len() as f64);
+            out.extend_from_slice(a.as_flattened());
+            out.extend_from_slice(b.as_flattened());
+            out.len()
+        })
+    })
+}
+
 /// Read consecutive capacity and torque-ratio tables of little-endian
 /// (speed ratio, value) pairs. Converter IDs are independent of link IDs.
 #[no_mangle]
@@ -266,6 +330,7 @@ pub extern "C" fn shaft_converter_read(id: usize, field: usize) -> f64 {
             1..=3 => state.torques[field - 1],
             4 => u8::from(state.reverse_flow) as f64,
             5 => u8::from(state.wrong_direction) as f64,
+            6 => state.slippage(),
             _ => f64::NAN,
         }
     })
@@ -313,6 +378,7 @@ pub extern "C" fn shaft_engine_read(id: usize, field: usize) -> f64 {
             3 => state.torque,
             4 => u8::from(state.backward) as f64,
             5 => engine.throttle,
+            6 | 7 => state.reactions()[field - 6],
             _ => f64::NAN,
         }
     })
@@ -324,11 +390,7 @@ pub extern "C" fn shaft_throttle(id: usize, value: f64) -> bool {
         let Some(engine) = train.engines.get_mut(id) else {
             return false;
         };
-        if !(0.0..=1.0).contains(&value) {
-            return false;
-        }
-        engine.throttle = value;
-        true
+        engine.set_throttle(value)
     })
 }
 

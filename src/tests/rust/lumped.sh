@@ -4,6 +4,7 @@
 # lumped.csv: mass[6], applied RHS[6], acceleration[6]
 # lumped-scalar.csv and lumped-psor.csv follow psor-scalar.csv and
 # psor-contact.csv respectively. Only the masses and applied RHS change.
+# lumped-history.csv: scalar then contact budgets, iterations and both histories.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -16,6 +17,7 @@ cat > "$out/lumped.cpp" <<'CPP'
 #include <string>
 #include <cmath>
 #include <iomanip>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -27,6 +29,7 @@ cat > "$out/lumped.cpp" <<'CPP'
 #include "chrono/solver/ChVariablesGeneric.h"
 
 using namespace chrono;
+std::ofstream history;
 
 // The variable mass blocks deliberately differ from the solver diagonal.
 void insert(ChSystemDescriptor& sys, ChVariablesGeneric& var) {
@@ -88,6 +91,12 @@ void solve(ChSystemDescriptor& sys, int budget, double omega, double sharpness, 
     if (n < 1 || n > budget || !std::isfinite(error) || error != solver.GetError() ||
         error != solver.GetViolationHistory().at(n-1))
         throw std::runtime_error("Unexpected lumped PSOR diagnostics");
+    history << budget << ',' << n;
+    for (double x : solver.GetViolationHistory())
+        history << ',' << x;
+    for (double x : solver.GetDeltalambdaHistory())
+        history << ',' << x;
+    history << '\n';
     std::cout << budget << ',' << omega << ',' << sharpness << ',' << warm << ',' << tolerance;
     if (test)
         std::cout << ',' << test->friction << ',' << test->cohesion << ',' << test->bias;
@@ -176,6 +185,10 @@ void contact(Case test, int budget, double omega, double sharpness, bool warm, d
 
 int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
+    if (argc > 2) {
+        history.open(argv[2], std::ios::app);
+        history << std::setprecision(17);
+    }
     if (argc == 1) {
         direct();
     } else if (std::string(argv[1]) == "--scalar") {
@@ -204,5 +217,6 @@ CPP
     -I"$root/src" -I"$build" -isystem "$eigen" "$out/lumped.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/lumped"
 "$out/lumped" > "$out/lumped.csv"
-"$out/lumped" --contact > "$out/lumped-psor.csv"
-"$out/lumped" --scalar > "$out/lumped-scalar.csv"
+: > "$out/lumped-history.csv"
+"$out/lumped" --scalar "$out/lumped-history.csv" > "$out/lumped-scalar.csv"
+"$out/lumped" --contact "$out/lumped-history.csv" > "$out/lumped-psor.csv"

@@ -29,30 +29,37 @@ impl<const SEQUENTIAL: bool> ProjectedSweepArchive<SEQUENTIAL> {
     /// Read a standalone version-zero JSON record named `solver`. The
     /// settings must be valid for [ProjectedSweep] on the Rust and Wasm targets.
     pub fn from_json(text: &str) -> Option<Self> {
-        ViSettings::read(
+        Self::read_as(
             text,
             Self::CLASS,
             ProjectedSweep::<SEQUENTIAL>::default().solver_type(),
-            |vi, _| {
-                let solver = ProjectedSweep {
-                    max_iterations: vi.max_iterations,
-                    tolerance: vi.tolerance,
-                    warm_start: vi.warm_start,
-                    omega: vi.omega,
-                    sharpness: vi.sharpness_lambda,
-                };
-                solver.valid().then_some(Self {
-                    object_id: vi.object_id,
-                    verbose: vi.verbose,
-                    solver,
-                })
-            },
         )
+    }
+
+    pub(super) fn read_as(text: &str, class: ViClass, kind: &str) -> Option<Self> {
+        ViSettings::read(text, class, kind, |vi, _| {
+            let solver = ProjectedSweep {
+                max_iterations: vi.max_iterations,
+                tolerance: vi.tolerance,
+                warm_start: vi.warm_start,
+                omega: vi.omega,
+                sharpness: vi.sharpness_lambda,
+            };
+            solver.valid().then_some(Self {
+                object_id: vi.object_id,
+                verbose: vi.verbose,
+                solver,
+            })
+        })
     }
 
     /// Write exactly the inherited archive fields. Warm multipliers and
     /// diagnostic histories belong to the current solve and are omitted.
     pub fn to_json(&self) -> Option<String> {
+        self.write_as(Self::CLASS, self.solver.solver_type())
+    }
+
+    pub(super) fn write_as(&self, class: ViClass, kind: &str) -> Option<String> {
         if !self.solver.valid() {
             return None;
         }
@@ -65,6 +72,6 @@ impl<const SEQUENTIAL: bool> ProjectedSweepArchive<SEQUENTIAL> {
             sharpness_lambda: self.solver.sharpness,
             max_iterations: self.solver.max_iterations,
         }
-        .write(Self::CLASS, self.solver.solver_type(), |_| {})
+        .write(class, kind, |_| {})
     }
 }
