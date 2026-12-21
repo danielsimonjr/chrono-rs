@@ -4927,6 +4927,61 @@ console.log(arc.evaluate(0.5), arc.arcLength(), length);
   returns a quaternion. Chrono's principal angles can lose quadrant
   information on conversion back to angles.
 
+### Frames, tensors and random samples
+
+A basis stores its axes as three column vectors. Transpose that list
+for the row-major rotation used by matrix and tensor operations.
+
+```js
+import { createBasis, createMbdMatrices, createQuaternionRates, createTensorTools } from "./chrono.mjs";
+
+const basis = await createBasis(source, { axis: "x", direction: [1, -2, 3] });
+const matrix = await createMbdMatrices(source);
+const rates = await createQuaternionRates(source);
+const tensor = await createTensorTools(source);
+const q = basis.quaternion;
+const motion = rates.fromLocal(q, [2, -0.5, 1], [-1, 0.25, 2]);
+const omega = matrix.multiply(matrix.gw(q), motion.dt);
+const rotation = matrix.transpose(basis.axes);
+const stress = tensor.rotate([1, 2, 4, 0.5, 0.75, -0.125], rotation);
+const { principal, directions, vonMises } = tensor.analyze(stress);
+```
+
+- `basis::Basis3` constructs a frame along X, Y or Z. A `suggestion`
+  chooses the next cyclic axis. Chrono's fallback handles parallel inputs.
+  The port rejects axes with squared length error or pairwise dot product
+  magnitude above 1e-12. Use `transform(v)` and `inverseTransform(v)` to
+  change coordinates.
+- `quaternion_rate::QuaternionRate` relates angular velocity and
+  acceleration to first and second derivatives of a signed unit WXYZ
+  quaternion. Use `fromLocal`, `fromParent` or `fromDerivatives`.
+  `fromImaginary` recovers derivative scalar components from their
+  vector parts when the quaternion's scalar component is nonzero.
+- `mbd_matrix` supports fixed-size double precision matrices. The
+  JavaScript interface accepts 3 or 4 rows and columns. `gl` and `gw`
+  map quaternion derivatives to local and parent angular rates.
+  `fp`, `fm`, `star33`, `star44`, `semiTranspose` and `semiNegate`
+  preserve raw quaternion components, including non-unit inputs.
+- `tensor::Tensor` uses the order **xx, yy, zz, yz, xz, xy**. The last
+  three entries are doubled in engineering strain. Pass `true` after
+  the regular arguments of `analyze`, `rotate` or `fromMatrix` to use
+  engineering strain. `work(stress, engineeringStrain)` contracts all
+  components. Matrix input to `fromMatrix` must be symmetric.
+- `eigen3::symmetric_eigen` and `await symmetricEigen(source, matrix)`
+  decompose a symmetric 3×3 matrix. `values` ascend and `vectors` stores
+  a right-handed basis in its columns. Signs and bases for repeated
+  eigenvalues can vary. The solver checks symmetry within 1e-12 of
+  the largest absolute entry and uses the lower triangle.
+- `distribution::Random` and `await createRandom(source, seed)` use an
+  unsigned 32-bit seed. `get()` draws on `[0, 1)`. Use `constant(value)`,
+  `uniform(min, max)`, `normal(mean, stdDev)`, `weibull(shape, scale)`
+  or `zhang(average, minimum)` to sample directly. `continuum(points)`
+  and `discrete(points)` take pairs of coordinates and weights and
+  expose `x`, `cdf`, `sample()` and `quantile(p)`. Calls share an MT19937
+  stream and a cached standard normal until `reseed(seed)`. Use separate
+  instances to reproduce separate C++ streams. Reference draws use
+  Linux libstdc++ conventions. Particle and sensor generators are unchanged.
+
 ### Curves, elements and component state
 
 Use `createLineBSpline(source, { degree, points, knots, closed })` or
@@ -5019,11 +5074,22 @@ console.log(drive.evaluate(turn.duration / 2));
   unit quaternion controls with spherical quadrangles. Optional knots
   must increase strictly. Both support `orientation(t)` and `evaluate(t)`.
 - `line_path::LinePath` and `createLinePath(source, { pieces, closed })`
-  chain up to 100,000 timed segments and circular arcs. A segment has
+  chain up to 100,000 segments, arcs and B-splines. A segment has
   `type: "segment"`, `start` and `end`. An arc has `type: "arc"`, `center`,
   `rotation`, `radius`, `angle1`, `angle2` and `counterclockwise`.
-  Each duration defaults to one. `evaluate(t)` uses path time and the
+  A spline uses `type: "bspline"`, `degree`, `points`, optional `knots` and
+  optional `closed`. The Rust constructor for mixed paths is
+  `LinePath::from_elements`. Each duration defaults to one in JavaScript.
+  `evaluate(t)` uses path time and the
   earlier piece at a join. `setDuration(total)` scales all durations together.
+  `insert(index, piece)`, `erase(index)` and `setPieceDuration(index, dt)`
+  update a zero-based interval. Failed edits preserve the original path.
+  Read the schedule with `durations()`. The [C++ comparison](PARITY.md#core-math-and-sampling)
+  explains why Rust rebuilds cumulative times after edits.
+  `length(sampling = 1)` uses chords for splines.
+  `nearest(point, tolerance = 1e-4)` returns a parameter and convergence
+  flag. Chrono searches path times from zero to one. Set the total
+  duration to one to search the whole path.
 - `setpoint` and `createSetpoint(source, kind)` support `"scalar"`,
   `"position"` and `"rotation"`. Use `set(value, time)` to update history,
   `setWithDerivatives(value, velocity, acceleration)` to supply rates and
@@ -5642,7 +5708,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 
 | C++ area | Rust implementation | Current limits |
 | --- | --- | --- |
-| core, functions | Vectors, quaternions, frames, [function composition](#composing-motion-functions), [motion profiles and paths](#motion-profiles-and-paths), [splines, rotations and quadrature](#core-numerics) | Double precision. Polynomial jerk defaults to the analytic formula. Compatibility mode uses forward differences. |
+| core, functions | Vectors, quaternions, [frames, tensors and sampling](#frames-tensors-and-random-samples), [function composition](#composing-motion-functions), [motion profiles and paths](#motion-profiles-and-paths), [splines, rotations and quadrature](#core-numerics) | Double precision. Polynomial jerk defaults to the analytic formula. Compatibility mode uses forward differences. |
 | chrono_models/robot | [Industrial robots](#industrial-robots), joint and tool trajectories, kinematics, gravity loads | Prescribed configurations. Transient motor loads, CAD models and controllers remain open. |
 | input_output | [ASCII component checkpoint exchange](#curves-elements-and-component-state) | Ordered bodies and shafts with no joints. |
 | geometry, collision | Primitive properties and queries, planar cams, spline curves and rational surface patches, two-sided triangle surfaces against all four primitives | Linear penalty, smooth Hooke, Hertz, Plain Coulomb or non-smooth impulses with Coulomb friction. Mesh pairs use swept, oriented triangles and discrete contact tests. Dense overlaps may require quadratic storage. |

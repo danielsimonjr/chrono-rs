@@ -92,8 +92,8 @@ function checkMap(prefix, directory, sources) {
             assert.ok(path?.startsWith(directory) && (!full || existsSync(file(path))), `Invalid C++ source in ${line}`);
             cppFiles.add(path);
         }
-        const module = /\[([a-z_]+)\]\(src\/\1\.rs\)/.exec(rust)?.[1];
-        const name = /\[((?:core|robot)-[a-z-]+)\]\(tests\/\1\.csv\)/.exec(ref)?.[1];
+        const module = /\[([a-z_][a-z0-9_]*)\]\(src\/\1\.rs\)/.exec(rust)?.[1];
+        const name = /\[((?:core|robot)-[a-z0-9-]+)\]\(tests\/\1\.csv\)/.exec(ref)?.[1];
         assert.ok(module && existsSync(file(`rust/src/${module}.rs`)) && library.includes(`pub mod ${module};`),
             `Invalid public Rust module in ${line}`);
         for (const name of entry.split(" · ")) {

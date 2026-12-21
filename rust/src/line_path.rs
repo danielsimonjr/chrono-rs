@@ -1,7 +1,7 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
-//! Chrono ChLinePath with separately timed line segments and circular arcs.
+//! Chrono ChLinePath with separately timed segments, arcs and B-splines.
 use crate::{
-    line_spline::Line,
+    line_spline::{Line, LineBSpline},
     math::{Frame, Vec3},
 };
 use std::f64::consts::TAU;
@@ -88,9 +88,44 @@ impl Piece {
     }
 }
 
+/// Geometry of one timed interval. Keeping the primitive type separate
+/// preserves the copyable segment and arc API.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Element {
+    Primitive(Piece),
+    Spline(LineBSpline),
+}
+
+impl From<Piece> for Element {
+    fn from(piece: Piece) -> Self {
+        Self::Primitive(piece)
+    }
+}
+
+impl From<LineBSpline> for Element {
+    fn from(curve: LineBSpline) -> Self {
+        Self::Spline(curve)
+    }
+}
+
+impl Element {
+    fn evaluate(&self, u: f64) -> Option<Vec3> {
+        match self {
+            Self::Primitive(p) => Some(p.evaluate(u)),
+            Self::Spline(curve) => curve.evaluate(u),
+        }
+    }
+    fn length(&self, sampling: usize) -> Option<f64> {
+        match self {
+            Self::Primitive(p) => Some(p.length()),
+            Self::Spline(curve) => curve.sampled_length(sampling),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinePath {
-    pieces: Vec<(Piece, f64)>,
+    pieces: Vec<(Element, f64)>,
     ends: Vec<f64>,
     closed: bool,
     length: f64,
@@ -99,31 +134,42 @@ pub struct LinePath {
 
 impl LinePath {
     /// Accept up to 100,000 pieces with finite positive durations. Gaps are permitted.
-    pub fn new(mut pieces: Vec<(Piece, f64)>, closed: bool) -> Option<Self> {
+    pub fn new(pieces: Vec<(Piece, f64)>, closed: bool) -> Option<Self> {
+        Self::from_elements(
+            pieces.into_iter().map(|(p, t)| (p.into(), t)).collect(),
+            closed,
+        )
+    }
+
+    /// Combine primitive and B-spline intervals. The path clock is independent
+    /// of each curve's knot range. Each piece uses a local parameter in `[0,1]`.
+    pub fn from_elements(mut pieces: Vec<(Element, f64)>, closed: bool) -> Option<Self> {
         if !(1..=100_000).contains(&pieces.len()) {
             return None;
         }
+        let ends = Self::end_times(&pieces, 1.)?;
         let mut length = 0.;
         for (piece, _) in &mut pieces {
-            *piece = piece.checked()?;
-            length += piece.length();
+            if let Element::Primitive(p) = piece {
+                *p = p.checked()?;
+            }
+            length += piece.length(1)?;
         }
         if !length.is_finite() {
             return None;
         }
-        let ends = Self::end_times(&pieces, 1.)?;
         let mut gap = 0_f64;
-        let mut compare = |a: Piece, b: Piece| {
-            let d = (a.evaluate(1.) - b.evaluate(0.)).norm();
+        let mut compare = |a: &Element, b: &Element| {
+            let d = (a.evaluate(1.)? - b.evaluate(0.)?).norm();
             gap = gap.max(d);
             d.is_finite().then_some(())
         };
         for pair in pieces.windows(2) {
-            compare(pair[0].0, pair[1].0)?;
+            compare(&pair[0].0, &pair[1].0)?;
         }
         if closed {
             // GetContinuityMaxError uses first.end and last.start for this check.
-            compare(pieces[0].0, pieces.last()?.0)?;
+            compare(&pieces[0].0, &pieces.last()?.0)?;
         }
         Some(Self {
             pieces,
@@ -134,7 +180,55 @@ impl LinePath {
         })
     }
 
-    fn end_times(pieces: &[(Piece, f64)], scale: f64) -> Option<Vec<f64>> {
+    pub fn elements(&self) -> &[(Element, f64)] {
+        &self.pieces
+    }
+
+    // Edits rebuild the path with one duration per element, equivalent to
+    // adding the revised list in order. Reject invalid edits atomically.
+    fn replace(&mut self, pieces: Vec<(Element, f64)>) -> bool {
+        let Some(updated) = Self::from_elements(pieces, self.closed) else {
+            return false;
+        };
+        *self = updated;
+        true
+    }
+
+    /// Insert before an index, or append at the element count.
+    pub fn insert(&mut self, index: usize, element: impl Into<Element>, duration: f64) -> bool {
+        if index > self.pieces.len() || self.pieces.len() == 100_000 {
+            return false;
+        }
+        let mut pieces = self.pieces.clone();
+        pieces.insert(index, (element.into(), duration));
+        self.replace(pieces)
+    }
+
+    /// Remove one element. Paths must retain at least one interval.
+    pub fn erase(&mut self, index: usize) -> bool {
+        if index >= self.pieces.len() || self.pieces.len() == 1 {
+            return false;
+        }
+        let mut pieces = self.pieces.clone();
+        pieces.remove(index);
+        self.replace(pieces)
+    }
+
+    /// Change one duration while preserving all other intervals.
+    pub fn set_piece_duration(&mut self, index: usize, duration: f64) -> bool {
+        let Some((_, current)) = self.pieces.get_mut(index) else {
+            return false;
+        };
+        let old = std::mem::replace(current, duration);
+        let Some(ends) = Self::end_times(&self.pieces, 1.) else {
+            self.pieces[index].1 = old;
+            return false;
+        };
+        self.ends = ends;
+        true
+    }
+
+    fn end_times(pieces: &[(Element, f64)], scale: f64) -> Option<Vec<f64>> {
         let mut end = 0.;
         pieces
             .iter()
@@ -189,8 +283,8 @@ impl LinePath {
             .partition_point(|&end| end < u)
             .min(self.pieces.len() - 1);
         let start = if index == 0 { 0. } else { self.ends[index - 1] };
-        let (piece, duration) = self.pieces[index];
-        let p = piece.evaluate((u - start) / duration);
+        let (piece, duration) = &self.pieces[index];
+        let p = piece.evaluate((u - start) / duration)?;
         p.is_finite().then_some(p)
     }
 
@@ -213,7 +307,14 @@ impl Line for LinePath {
     fn is_closed(&self) -> bool {
         self.closed
     }
-    fn sampled_length(&self, _sampling: usize) -> Option<f64> {
-        Some(self.length())
+    fn sampled_length(&self, sampling: usize) -> Option<f64> {
+        if sampling == 1 {
+            return Some(self.length());
+        }
+        let mut total = 0.;
+        for (element, _) in &self.pieces {
+            total += element.length(sampling)?;
+        }
+        total.is_finite().then_some(total)
     }
 }

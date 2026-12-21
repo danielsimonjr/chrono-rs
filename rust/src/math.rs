@@ -203,7 +203,9 @@ impl Quat {
     /// Pivot on a large component so 180-degree rotations remain well conditioned.
     pub fn from_axes(x: Vec3, y: Vec3, z: Vec3) -> Self {
         let trace = x.x + y.y + z.z;
-        let q = if trace > 0. {
+        // At exactly zero trace Chrono pivots on the scalar component.
+        // This fixes the sign used by signed quaternion interpolation.
+        let q = if trace >= 0. {
             Self::new(1. + trace, y.z - z.y, z.x - x.z, x.y - y.x)
         } else if x.x >= y.y && x.x >= z.z {
             Self::new(y.z - z.y, 1. + x.x - y.y - z.z, x.y + y.x, x.z + z.x)

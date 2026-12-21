@@ -1,7 +1,8 @@
 //! One timed path per Wasm instance.
-use super::geometry::DATA;
+use super::geometry::{index, DATA};
 use crate::{
-    line_path::{LinePath, Piece},
+    line_path::{Element, LinePath, Piece},
+    line_spline::{Line, LineBSpline},
     math::{Frame, Quat, Vec3},
 };
 use std::cell::RefCell;
@@ -10,36 +11,116 @@ thread_local! {
     static PATH: RefCell<Option<LinePath>> = const {RefCell::new(None)};
 }
 
-// Each row starts with type and duration, followed by two endpoints (padded)
-// or center xyz, rotation wxyz, radius, two angles, and counterclockwise flag.
-fn decode(data: &[f64], closed: bool) -> Option<LinePath> {
-    let (rows, tail) = data.as_chunks::<13>();
-    if !tail.is_empty() || !(1..=100_000).contains(&rows.len()) {
-        return None;
-    }
-    let mut pieces = Vec::with_capacity(rows.len());
-    for &[kind, duration, x, y, z, a, b, c, d, radius, angle1, angle2, ccw] in rows {
-        let start = Vec3::new(x, y, z);
-        let piece = match kind {
-            0. => Piece::Segment {
-                start,
-                end: Vec3::new(a, b, c),
+// Retain the original fixed-width segment and arc encoding. Spline
+// headers give degree, control count, custom knots and closed flags.
+// XYZ controls and any knots immediately follow the header.
+fn element(input: &mut &[f64]) -> Option<(Element, f64)> {
+    let (&[kind, duration, x, y, z, a, b, c, d, radius, angle1, angle2, ccw], rest) =
+        input.split_first_chunk::<13>()?;
+    *input = rest;
+    let start = Vec3::new(x, y, z);
+    let piece = match kind {
+        0. => Piece::Segment {
+            start,
+            end: Vec3::new(a, b, c),
+        }
+        .into(),
+        1. if ccw == 0. || ccw == 1. => Piece::Arc {
+            origin: Frame {
+                position: start,
+                rotation: Quat::new(a, b, c, d),
             },
-            1. if ccw == 0. || ccw == 1. => Piece::Arc {
-                origin: Frame {
-                    position: start,
-                    rotation: Quat::new(a, b, c, d),
-                },
-                radius,
-                angle1,
-                angle2,
-                counterclockwise: ccw == 1.,
-            },
-            _ => return None,
-        };
-        pieces.push((piece, duration));
+            radius,
+            angle1,
+            angle2,
+            counterclockwise: ccw == 1.,
+        }
+        .into(),
+        2. if (z == 0. || z == 1.) && (a == 0. || a == 1.) => {
+            let degree = index(x)?;
+            let count = index(y)?;
+            if !(1..=128).contains(&degree) || !(degree + 1..=1_000_000).contains(&count) {
+                return None;
+            }
+            let (xyz, rest) = rest.split_at_checked(3 * count)?;
+            let (knots, tail) =
+                rest.split_at_checked(if z == 1. { count + degree + 1 } else { 0 })?;
+            *input = tail;
+            let points = xyz
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|&[x, y, z]| Vec3::new(x, y, z))
+                .collect();
+            LineBSpline::new(degree, points, (z == 1.).then(|| knots.to_vec()), a == 1.)?.into()
+        }
+        _ => return None,
+    };
+    Some((piece, duration))
+}
+
+fn decode(mut data: &[f64], closed: bool) -> Option<LinePath> {
+    let mut pieces = Vec::new();
+    while !data.is_empty() {
+        if pieces.len() >= 100_000 {
+            return None;
+        }
+        pieces.push(element(&mut data)?);
     }
-    LinePath::new(pieces, closed)
+    LinePath::from_elements(pieces, closed)
+}
+
+#[no_mangle]
+pub extern "C" fn line_path_insert(i: usize) -> bool {
+    let Some((piece, dt)) = DATA.with_borrow(|data| {
+        let mut input = data.as_slice();
+        let item = element(&mut input)?;
+        input.is_empty().then_some(item)
+    }) else {
+        return false;
+    };
+    PATH.with_borrow_mut(|path| path.as_mut().is_some_and(|p| p.insert(i, piece, dt)))
+}
+
+#[no_mangle]
+pub extern "C" fn line_path_erase(i: usize) -> bool {
+    PATH.with_borrow_mut(|path| path.as_mut().is_some_and(|p| p.erase(i)))
+}
+
+#[no_mangle]
+pub extern "C" fn line_path_retime(i: usize, dt: f64) -> bool {
+    PATH.with_borrow_mut(|path| path.as_mut().is_some_and(|p| p.set_piece_duration(i, dt)))
+}
+
+#[no_mangle]
+pub extern "C" fn line_path_durations() -> usize {
+    PATH.with_borrow(|path| {
+        let Some(path) = path else { return 0 };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend(path.elements().iter().map(|(_, duration)| duration));
+            data.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn line_path_length(sampling: usize) -> f64 {
+    PATH.with_borrow(|path| path.as_ref()?.sampled_length(sampling))
+        .unwrap_or(f64::NAN)
+}
+
+#[no_mangle]
+pub extern "C" fn line_path_nearest(x: f64, y: f64, z: f64, tolerance: f64) -> usize {
+    let Some(best) = PATH.with_borrow(|path| path.as_ref()?.nearest(Vec3::new(x, y, z), tolerance))
+    else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([best.parameter, f64::from(best.converged)]);
+        data.len()
+    })
 }
 
 #[no_mangle]

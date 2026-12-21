@@ -6525,14 +6525,27 @@ export async function createRotationAxis(source, options = {}) {
 export async function createLinePath(source, { pieces, closed = false }) {
     check(typeof closed === "boolean" && Array.isArray(pieces) &&
         pieces.length >= 1 && pieces.length <= 100_000);
-    const data = new Float64Array(13 * pieces.length);
-    for (let i = 0; i < pieces.length; i++) {
-        const piece = pieces[i];
+    function encode(piece) {
+        const data = new Float64Array(13);
         check(piece && typeof piece === "object");
         const { type, duration = 1 } = piece;
         check(Number.isFinite(duration) && duration > 0);
         if (type === "segment") {
-            data.set([0, duration, ...vector(piece.start), ...vector(piece.end)], 13 * i);
+            data.set([0, duration, ...vector(piece.start), ...vector(piece.end)]);
+        } else if (type === "bspline") {
+            const { degree, points, knots, closed = false } = piece;
+            check(Number.isInteger(degree) && degree >= 1 && degree <= 128 && typeof closed === "boolean");
+            check(Array.isArray(points) && points.length > degree && points.length <= 1_000_000);
+            const n = points.length;
+            check(knots === undefined || knots?.length === n + degree + 1);
+            const row = new Float64Array(13 + n * 3 + (knots?.length ?? 0));
+            row.set([2, duration, degree, n, Number(knots !== undefined), Number(closed)]);
+            for (let i = 0; i < n; i++) row.set(vector(points[i]), 13 + 3 * i);
+            if (knots !== undefined) {
+                check(Array.from(knots).every(Number.isFinite));
+                row.set(knots, 13 + 3 * n);
+            }
+            return row;
         } else {
             check(type === "arc");
             const { center = [0, 0, 0], rotation = [1, 0, 0, 0], radius = 1,
@@ -6540,9 +6553,18 @@ export async function createLinePath(source, { pieces, closed = false }) {
             check([radius, angle1, angle2].every(Number.isFinite) &&
                 radius > 0 && typeof counterclockwise === "boolean");
             data.set([1, duration, ...vector(center), ...vehicleRotation(rotation),
-                radius, angle1, angle2, Number(counterclockwise)], 13 * i);
+                radius, angle1, angle2, Number(counterclockwise)]);
         }
+        return data;
     }
+    const rows = Array.from(pieces, encode);
+    const data = new Float64Array(rows.reduce((sum, row) => sum + row.length, 0));
+    let offset = 0;
+    for (const row of rows) {
+        data.set(row, offset);
+        offset += row.length;
+    }
+    const validIndex = i => Number.isInteger(i) && i >= 0 && i < 100_000;
     const wasm = await instantiate(source);
     writeVectors(wasm, wasm.mesh_values, data);
     check(wasm.line_path_new(closed));
@@ -6554,7 +6576,29 @@ export async function createLinePath(source, { pieces, closed = false }) {
         evaluate: t => sample(t, false),
         tangent: t => sample(t, true),
         duration: () => wasm.line_path_info(0),
-        length: () => wasm.line_path_info(1),
+        length(sampling = 1) {
+            check(Number.isInteger(sampling) && sampling > 0 && sampling <= 1_000_000);
+            const length = wasm.line_path_length(sampling);
+            check(Number.isFinite(length));
+            return length;
+        },
+        nearest(point, tolerance = 1e-4) {
+            check(Number.isFinite(tolerance) && tolerance >= 0);
+            const [parameter, ok] = geometryResult(wasm, wasm.line_path_nearest(...vector(point), tolerance));
+            return { parameter, converged: Boolean(ok) };
+        },
+        durations: () => Array.from(geometryResult(wasm, wasm.line_path_durations())),
+        insert(i, piece) {
+            check(validIndex(i));
+            writeVectors(wasm, wasm.mesh_values, encode(piece));
+            check(wasm.line_path_insert(i));
+        },
+        erase(i) {
+            check(validIndex(i) && wasm.line_path_erase(i));
+        },
+        setPieceDuration(i, duration) {
+            check(validIndex(i) && Number.isFinite(duration) && wasm.line_path_retime(i, duration));
+        },
         continuityMaxError: () => wasm.line_path_info(2),
         setDuration(total) {
             check(Number.isFinite(total) && total > 0 && wasm.line_path_set_duration(total));
@@ -7156,5 +7200,218 @@ export async function createPoseTrajectory(source, options) {
             const pose = geometryResult(wasm, wasm.pose_trajectory_evaluate(time));
             return { position: Array.from(pose.subarray(0, 3)), rotation: Array.from(pose.subarray(3)) };
         },
+    };
+}
+
+// Right-handed columns [X,Y,Z]. The suggestion is for the next cyclic axis.
+export async function createBasis(source, { axis, direction, suggestion }) {
+    const index = ["x", "y", "z"].indexOf(axis);
+    check(index >= 0);
+    const primary = vector(direction);
+    const hint = suggestion === undefined ? [] : vector(suggestion);
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, primary, hint);
+    const values = Array.from(geometryResult(wasm, wasm.basis_new(index)));
+    function transform(v, inverse) {
+        return Array.from(geometryResult(wasm, wasm.basis_transform(...vector(v), inverse)));
+    }
+    return {
+        axes: [values.slice(0, 3), values.slice(3, 6), values.slice(6, 9)],
+        quaternion: values.slice(9),
+        transform: v => transform(v, false),
+        inverseTransform: v => transform(v, true),
+    };
+}
+
+// Fixed-size multibody matrices use rows of 3 or 4 numbers. Preserve WXYZ
+// coefficients, including zero and non-unit quaternions used for rates.
+export async function createMbdMatrices(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.mbd_operator === "function" && typeof wasm.mbd_product === "function");
+    const array = a => Array.isArray(a) || ArrayBuffer.isView(a);
+    const size = n => n === 3 || n === 4;
+    function tuple(a, n) {
+        check(array(a) && a.length === n);
+        return Array.from(a);
+    }
+    function matrix(a, rows = a?.length, cols = a?.[0]?.length) {
+        check(Array.isArray(a) && size(rows) && size(cols) && a.length === rows);
+        return Array.from(a, row => tuple(row, cols));
+    }
+    function read(count, rows, cols) {
+        check(count === rows * cols);
+        const data = Array.from(geometryResult(wasm, count));
+        return cols === 1 ? data : Array.from({ length: rows }, (_, i) => data.slice(i * cols, (i + 1) * cols));
+    }
+    function operator(mode, rows, cols, ...input) {
+        writeVectors(wasm, wasm.mesh_values, ...input);
+        return read(wasm.mbd_operator(mode), rows, cols);
+    }
+    return {
+        fp: q => operator(0, 3, 4, tuple(q, 4)),
+        fm: q => operator(1, 3, 4, tuple(q, 4)),
+        gl: q => operator(2, 3, 4, tuple(q, 4)),
+        gw: q => operator(3, 3, 4, tuple(q, 4)),
+        star33: (a, b) => b === undefined ? operator(4, 3, 3, tuple(a, 3))
+            : operator(5, 3, 3, tuple(a, 3), tuple(b, 3)),
+        star44: q => operator(6, 4, 4, tuple(q, 4)),
+        semiTranspose: m => operator(7, 4, 4, ...matrix(m, 4, 4)),
+        semiNegate: m => operator(8, 4, 4, ...matrix(m, 4, 4)),
+        glTimesQ: (q, rate) => operator(9, 3, 1, tuple(q, 4), tuple(rate, 4)),
+        glTTimesV: (q, v) => operator(10, 4, 1, tuple(q, 4), tuple(v, 3)),
+        transpose(a) {
+            const left = matrix(a);
+            const rows = left.length, cols = left[0].length;
+            writeVectors(wasm, wasm.mesh_values, ...left);
+            return read(wasm.mbd_product(rows, cols, 0), cols, rows);
+        },
+        multiply(a, b) {
+            const left = matrix(a);
+            const rows = left.length, cols = left[0].length;
+            const right = array(b?.[0]) ? matrix(b, cols) : [tuple(b, cols)];
+            const width = right.length === 1 ? 1 : right[0].length;
+            writeVectors(wasm, wasm.mesh_values, ...left, ...right);
+            return read(wasm.mbd_product(rows, cols, width), rows, width);
+        },
+    };
+}
+
+// All methods on one object share one MT19937 stream and a spare normal
+// variate. Create separate objects for independent seeded distributions.
+export async function createRandom(source, seed = 5489) {
+    const wasm = await instantiate(source);
+    function reseed(value) {
+        check(Number.isInteger(value) && value >= 0 && value <= 0xffffffff);
+        wasm.random_seed(value);
+    }
+    reseed(seed);
+    function scalar(kind, a, b) {
+        check(Number.isFinite(a) && Number.isFinite(b));
+        const value = wasm.random_scalar(kind, a, b);
+        check(Number.isFinite(value));
+        return value;
+    }
+    // Keep a private snapshot per object and one active table in Wasm.
+    // Repeated draws from the same table only need a binary search.
+    let active;
+    function table(points, continuous) {
+        check(Array.isArray(points) && points.length > 0 && points.length <= 1_000_000);
+        const n = points.length;
+        const data = new Float64Array(2 * n);
+        for (let i = 0; i < n; ++i) {
+            const pair = points[i];
+            check(pair?.length === 2 && Number.isFinite(pair[0]) && Number.isFinite(pair[1]));
+            data[2 * i] = pair[0];
+            data[2 * i + 1] = pair[1];
+        }
+        function activate() {
+            if (active === data) return;
+            writeVectors(wasm, wasm.mesh_values, data);
+            check(wasm.random_table(continuous) === 2 * n);
+            active = data;
+        }
+        activate();
+        const values = geometryResult(wasm, 2 * n);
+        function quantile(probability) {
+            check(Number.isFinite(probability));
+            activate();
+            const value = wasm.random_quantile(probability);
+            check(Number.isFinite(value));
+            return value;
+        }
+        return {
+            x: values.subarray(0, n), cdf: values.subarray(n), quantile,
+            sample: () => quantile(wasm.random_get()),
+        };
+    }
+    return {
+        reseed, get: () => wasm.random_get(),
+        constant: value => scalar(0, value, 0),
+        uniform: (min = 0, max = 1) => scalar(1, min, max),
+        normal: (mean = 0, stdDev = 1) => scalar(2, mean, stdDev),
+        weibull: (shape, scale) => scalar(3, shape, scale),
+        zhang: (average, minimum) => scalar(4, average, minimum),
+        continuum: points => table(points, true),
+        discrete: points => table(points, false),
+    };
+}
+
+// Symmetric 3x3 matrix, supplied by rows. The columns of vectors correspond
+// to the ascending eigenvalues. Repeated eigenvalues admit many valid bases.
+export async function symmetricEigen(source, matrix) {
+    check(Array.isArray(matrix) && matrix.length === 3);
+    const rows = Array.from(matrix, vector);
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, ...rows);
+    const data = Array.from(geometryResult(wasm, wasm.symmetric_eigen3()));
+    return { values: data.slice(0, 3), vectors: [3, 6, 9].map(i => data.slice(i, i + 3)) };
+}
+
+/** ChTensors.h order [xx, yy, zz, yz, xz, xy]. Engineering strains have doubled shear. */
+export async function createTensorTools(source) {
+    const wasm = await instantiate(source);
+    const vector = (v, n) => (Array.isArray(v) || ArrayBuffer.isView(v)) && v.length === n;
+    const matrix = m => {
+        check(Array.isArray(m) && m.length === 3 && [0, 1, 2].every(i => vector(m[i], 3)));
+        return m;
+    };
+    const query = (mode, engineering, ...data) => {
+        check(typeof engineering === "boolean");
+        writeVectors(wasm, wasm.mesh_values, ...data);
+        return Array.from(geometryResult(wasm, wasm.tensor_query(mode, Number(engineering))));
+    };
+    return {
+        analyze(values, engineering = false) {
+            check(vector(values, 6));
+            const v = query(0, engineering, values);
+            const rows = i => [0, 3, 6].map(j => v.slice(i + j, i + j + 3));
+            return {
+                voigt: v.slice(0, 6), engineering: v.slice(6, 12), matrix: rows(12),
+                deviator: v.slice(21, 27), invariants: v.slice(27, 30),
+                deviatoricInvariants: v.slice(30, 33), vonMises: v[33], mean: v[34],
+                octahedralShear: v[35], principal: v.slice(36, 39), directions: rows(39),
+            };
+        },
+        rotate(values, rotation, engineering = false) {
+            check(vector(values, 6));
+            return query(1, engineering, values, ...matrix(rotation));
+        },
+        fromMatrix(m, engineering = false) {
+            return query(2, engineering, ...matrix(m));
+        },
+        work(stress, engineeringStrain) {
+            check(vector(stress, 6) && vector(engineeringStrain, 6));
+            return query(3, false, stress, engineeringStrain)[0];
+        },
+    };
+}
+
+// Scalar-first quaternion derivatives. Velocity is in rad/s, acceleration in rad/s².
+export async function createQuaternionRates(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.quaternion_rate === "function");
+    function tuple(v, n) {
+        check((Array.isArray(v) || ArrayBuffer.isView(v)) && v.length === n);
+        return Array.from(v);
+    }
+    function convert(mode, rotation, first, second) {
+        const width = mode === 4 ? 4 : 3;
+        writeVectors(wasm, wasm.mesh_values, tuple(rotation, 4), tuple(first, width), tuple(second, width));
+        const values = Array.from(geometryResult(wasm, wasm.quaternion_rate(mode)));
+        const rates = i => ({ velocity: values.slice(i, i + 3), acceleration: values.slice(i + 3, i + 6) });
+        return {
+            rotation: values.slice(0, 4), dt: values.slice(4, 8), dt2: values.slice(8, 12),
+            parent: rates(12), local: rates(18),
+        };
+    }
+    return {
+        rotationFromImaginary(v) {
+            writeVectors(wasm, wasm.mesh_values, tuple(v, 3));
+            return Array.from(geometryResult(wasm, wasm.quaternion_rate(0)));
+        },
+        fromParent: (q, velocity, acceleration) => convert(1, q, velocity, acceleration),
+        fromLocal: (q, velocity, acceleration) => convert(2, q, velocity, acceleration),
+        fromImaginary: (q, first, second) => convert(3, q, first, second),
+        fromDerivatives: (q, dt, dt2) => convert(4, q, dt, dt2),
     };
 }
