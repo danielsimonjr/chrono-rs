@@ -1,8 +1,9 @@
 use super::{super::geometry::DATA, TRAIN};
-use crate::shaft::{GearChain, GearMesh, GearPair, GearState, Shaft};
+use crate::shaft::{GearChain, GearMesh, GearNetwork, GearPair, GearState, Shaft};
 use std::cell::RefCell;
 
 thread_local! {
+    static NETWORK: RefCell<Option<GearNetwork>> = const { RefCell::new(None) };
     static CHAIN:RefCell<Option<GearChain>> = const { RefCell::new(None) };
     static PAIR: RefCell<Option<GearPair>> = const { RefCell::new(None) };
 }
@@ -168,4 +169,93 @@ pub extern "C" fn gear_chain_state() -> usize {
             })
         })
         .unwrap_or(0)
+}
+
+/// Shaft tuples as for gear_chain_init, followed by gear tuples
+/// (shaft A, shaft B, ratio, stiffness, damping). Initial acceleration is zero.
+#[no_mangle]
+pub extern "C" fn gear_network_init(
+    n: usize,
+    a: usize,
+    b: usize,
+    capacity: f64,
+    alpha: f64,
+) -> bool {
+    let Some(network) = DATA.with_borrow(|v| {
+        if !(2..=256).contains(&n) || v.len() < 5 * n {
+            return None;
+        }
+        let (head, tail) = v.split_at(5 * n);
+        let shafts = head
+            .as_chunks::<5>()
+            .0
+            .iter()
+            .map(|s| if s[4] == 0. { shaft(s) } else { None })
+            .collect::<Option<Vec<_>>>()?;
+        let (rows, rest) = tail.as_chunks::<5>();
+        if !rest.is_empty() || rows.len() > 4096 {
+            return None;
+        }
+        let mut gears = Vec::with_capacity(rows.len());
+        for &[i, j, ratio, stiffness, damping] in rows {
+            if i as usize as f64 != i || j as usize as f64 != j {
+                return None;
+            }
+            gears.push((
+                i as usize,
+                j as usize,
+                GearMesh {
+                    ratio,
+                    stiffness,
+                    damping,
+                },
+            ));
+        }
+        GearNetwork::new(shafts, &gears, [a, b], capacity, alpha)
+    }) else {
+        return false;
+    };
+    NETWORK.with(|state| state.replace(Some(network)));
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn gear_network_step(dt: f64, modulation: f64) -> bool {
+    NETWORK.with_borrow_mut(|state| {
+        state
+            .as_mut()
+            .is_some_and(|network| DATA.with_borrow(|v| network.step(dt, v, modulation).is_some()))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn gear_network_state() -> usize {
+    NETWORK.with_borrow(|state| {
+        let Some(network) = state else { return 0 };
+        DATA.with_borrow_mut(|values| {
+            values.clear();
+            let r = network.report();
+            values.extend([
+                f64::from(r.slipping),
+                r.angle,
+                r.speed,
+                r.reactions[0],
+                r.reactions[1],
+                r.kinetic,
+                r.applied_work,
+                r.damping_loss,
+                r.clutch_work,
+            ]);
+            for (shaft, &acceleration) in network.shafts().iter().zip(network.acceleration()) {
+                values.extend([shaft.angle, shaft.speed, acceleration]);
+            }
+            let mut i = 0;
+            while let Some((mesh, reactions)) = network.gear(i) {
+                values.extend(fields(mesh));
+                values.extend(reactions);
+                i += 1;
+            }
+            values.len()
+        })
+    })
 }

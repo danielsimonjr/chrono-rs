@@ -121,7 +121,8 @@ fn positive_float(o: &Object, key: &str) -> Option<f32> {
     (value.is_finite() && value > 0.).then_some(value)
 }
 
-// A centered motor permits rotation about the body's local Z only.
+// Both centered and displaced motors rotate around the body's local Z.
+// The mate geometry determines whether the COM can have linear motion.
 // EulerImplicitLinearized scatters (v_new - v_old) / dt as acceleration.
 // ChFrameMoving::SetAngAccLocal writes the corresponding quaternion second
 // derivative, whose radial component is -|q'|² even at constant spin.
@@ -139,9 +140,7 @@ fn restore_motion(o: &Object, body: &mut Body, orientation: Quat) -> Option<()> 
     let local_second = orientation.conjugate() * second;
     let speed_sq = orientation_rate.norm().powi(2);
     let scale = 1.0_f64.max(second.norm()).max(speed_sq);
-    if velocity.norm() > 1e-12
-        || acceleration.norm() > 1e-10
-        || !scale.is_finite()
+    if !scale.is_finite()
         || !local_second.is_finite()
         || local_rate.x.hypot(local_rate.y) > 1e-12 * orientation_rate.norm().max(1.)
         || local_second.x.hypot(local_second.y) > 1e-10 * scale

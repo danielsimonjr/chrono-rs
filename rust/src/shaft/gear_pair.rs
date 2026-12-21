@@ -74,7 +74,7 @@ pub(super) struct HhtStep {
     dt: f64,
     beta: f64,
     gamma: f64,
-    dx: f64,
+    pub(super) dx: f64,
     dv: f64,
 }
 

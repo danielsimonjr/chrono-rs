@@ -405,3 +405,50 @@ pub extern "C" fn triangle_sweep(ra: f64, rb: f64) -> f64 {
         }
     })
 }
+
+#[no_mangle]
+pub extern "C" fn mesh_sweep(
+    nva: usize,
+    nta: usize,
+    nvb: usize,
+    ntb: usize,
+    ra: f64,
+    rb: f64,
+) -> i32 {
+    use crate::geometry::CollisionMesh;
+    DATA.with_borrow_mut(|data| {
+        let read = || {
+            let mut input = data.as_slice();
+            let a = CollisionMesh::new(read_surface(
+                &mut input,
+                nva,
+                nta,
+                CollisionMesh::MAX_ELEMENTS,
+            )?)?;
+            let b = CollisionMesh::new(read_surface(
+                &mut input,
+                nvb,
+                ntb,
+                CollisionMesh::MAX_ELEMENTS,
+            )?)?;
+            let (&[ax, ay, az, bx, by, bz], poses) = input.split_first_chunk::<6>()?;
+            let (fa, fb) = contact_poses(poses)?;
+            a.sweep_translation(
+                &b,
+                [fa, fb],
+                [Vec3::new(ax, ay, az), Vec3::new(bx, by, bz)],
+                [ra, rb],
+            )
+            .ok()
+        };
+        match read() {
+            Some(Some(hit)) => {
+                data.clear();
+                data.extend([hit.fraction, hit.faces[0] as f64, hit.faces[1] as f64]);
+                3
+            }
+            Some(None) => 0,
+            None => -1,
+        }
+    })
+}

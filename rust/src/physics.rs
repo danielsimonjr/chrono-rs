@@ -596,7 +596,7 @@ pub struct System {
     pub joints: Vec<crate::joints::Joint>,
     reactions: Vec<f64>,
     distance_reactions: Vec<(usize, crate::joints::DistanceSample)>,
-    prismatic_reactions: Vec<(usize, crate::joints::JointReaction)>,
+    prismatic_reactions: Vec<(usize, [crate::joints::AnchorReaction; 2])>,
     universal_reactions: Vec<(usize, [crate::joints::UniversalReaction; 2])>,
     /// Normal Hooke penalty coefficients in N/m and N s/m.
     pub contact_stiffness: f64,
@@ -780,6 +780,17 @@ impl System {
     /// about its joint anchor at the updated pose. Joint IDs use insertion order.
     /// These diagnostics are unavailable before stepping or just after a restore.
     pub fn prismatic_reaction(&self, id: usize) -> Option<crate::joints::JointReaction> {
+        let [a, _] = self.prismatic_reactions(id)?;
+        Some(crate::joints::JointReaction {
+            force: a.force,
+            torque: a.torque,
+        })
+    }
+
+    /// World loads on the guide (A) and slider (B), in that order. Each
+    /// moment is reported about both the updated anchor and mass center.
+    /// Available after a successful step, cleared on checkpoint restore.
+    pub fn prismatic_reactions(&self, id: usize) -> Option<[crate::joints::AnchorReaction; 2]> {
         let crate::joints::Joint::Prismatic { .. } = self.joints.get(id)? else {
             return None;
         };

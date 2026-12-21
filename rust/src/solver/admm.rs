@@ -87,10 +87,29 @@ impl Momentum {
     }
 }
 
-struct Mode<'a> {
-    fast: bool,
-    rho_bilaterals: f64,
-    warm: Option<&'a [f64]>,
+/// Per-solve ADMM choices. The default matches [Admm::solve_contacts].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AdmmOptions<'a> {
+    /// Use NESTEROV acceleration instead of BASIC.
+    pub nesterov: bool,
+    /// Use Chrono's diagonal Schur scaling, averaged per contact triple.
+    pub precondition: bool,
+    /// Penalty for all leading lock rows, independent of contact adaptation.
+    pub rho_bilaterals: f64,
+    /// Previous descriptor velocity. If present, seed the impulses from the
+    /// supplied rows. Keep DOF and row order consistent between calls.
+    pub warm_velocity: Option<&'a [f64]>,
+}
+
+impl Default for AdmmOptions<'_> {
+    fn default() -> Self {
+        Self {
+            nesterov: false,
+            precondition: false,
+            rho_bilaterals: Admm::DEFAULT_RHO_BILATERALS,
+            warm_velocity: None,
+        }
+    }
 }
 
 impl Admm {
@@ -137,15 +156,14 @@ impl Admm {
         friction: &[f64],
         rho_bilaterals: f64,
     ) -> Result<AdmmSolution, SolveError> {
-        self.iterate(
+        self.solve_with_options(
             inv,
             free,
             rows,
             friction,
-            Mode {
+            AdmmOptions {
                 rho_bilaterals,
-                fast: false,
-                warm: None,
+                ..Default::default()
             },
         )
     }
@@ -159,15 +177,15 @@ impl Admm {
         friction: &[f64],
         rho_bilaterals: f64,
     ) -> Result<AdmmSolution, SolveError> {
-        self.iterate(
+        self.solve_with_options(
             inv,
             free,
             rows,
             friction,
-            Mode {
+            AdmmOptions {
                 rho_bilaterals,
-                fast: true,
-                warm: None,
+                nesterov: true,
+                ..Default::default()
             },
         )
     }
@@ -184,15 +202,15 @@ impl Admm {
         rho_bilaterals: f64,
         previous: &[f64],
     ) -> Result<AdmmSolution, SolveError> {
-        self.iterate(
+        self.solve_with_options(
             inv,
             free,
             rows,
             friction,
-            Mode {
+            AdmmOptions {
                 rho_bilaterals,
-                fast: false,
-                warm: Some(previous),
+                warm_velocity: Some(previous),
+                ..Default::default()
             },
         )
     }
@@ -208,32 +226,37 @@ impl Admm {
         rho_bilaterals: f64,
         previous: &[f64],
     ) -> Result<AdmmSolution, SolveError> {
-        self.iterate(
+        self.solve_with_options(
             inv,
             free,
             rows,
             friction,
-            Mode {
+            AdmmOptions {
                 rho_bilaterals,
-                fast: true,
-                warm: Some(previous),
+                nesterov: true,
+                warm_velocity: Some(previous),
+                ..Default::default()
             },
         )
     }
 
-    fn iterate(
+    /// Solve with an optional diagonal preconditioner. Use the layout of
+    /// [Self::solve_contacts]. Velocities, multipliers and both termination
+    /// tolerances are always in the original coordinates.
+    pub fn solve_with_options(
         &self,
         inv: &[f64],
         free: &[f64],
         rows: &mut [Constraint],
         friction: &[f64],
-        mode: Mode<'_>,
+        options: AdmmOptions<'_>,
     ) -> Result<AdmmSolution, SolveError> {
-        let Mode {
+        let AdmmOptions {
             rho_bilaterals,
-            fast,
-            warm,
-        } = mode;
+            nesterov: fast,
+            warm_velocity: warm,
+            precondition,
+        } = options;
         if warm.is_some_and(|v| v.len() != free.len() || !v.iter().all(|x| x.is_finite())) {
             return Err(SolveError::InvalidState);
         }
@@ -263,7 +286,8 @@ impl Admm {
         }
         let mu: Vec<_> = friction.iter().map(|&v| [v, 0., 0.]).collect();
         cone::validate_layout(rows, joints, &mu)?;
-        let mut velocity = prepare_rows(inv, free, rows, false, joints)?.velocity;
+        let state = prepare_rows(inv, free, rows, false, joints)?;
+        let mut velocity = state.velocity;
         let mut s = AdmmSolution {
             velocity: Vec::new(),
             iterations: 0,
@@ -276,19 +300,31 @@ impl Admm {
             return Ok(s);
         }
 
-        // Build N=J M^-1 J^T + CFM using a single scratch velocity.
+        // ChSolverADMM scales the KKT system by diag(I, S) on both
+        // sides, before adding sigma and rho. A common scale per contact
+        // keeps the sliding cone circular.
+        let scale = if precondition {
+            let mut diagonals = state.rows;
+            super::average_contact_diagonals(&mut diagonals, joints)?;
+            diagonals.into_iter().map(|(d, _)| d.sqrt()).collect()
+        } else {
+            vec![1.; n]
+        };
+
+        // Build S (J M^-1 J^T + CFM) S using a single scratch velocity.
         let mut scratch = vec![0.; inv.len()];
         let mut matrix = vec![0.; n * n];
         let mut load = Vec::with_capacity(n);
         for (i, c) in rows.iter().enumerate() {
-            load.push(-c.residual(free, 0.)?);
+            load.push(finite(-c.residual(free, 0.)? * scale[i])?);
             c.increment(&mut scratch, inv, 1.)?;
             for (j, d) in rows[..=i].iter().enumerate() {
                 let v: f64 = d.jacobian.iter().map(|&(k, x)| x * scratch[k]).sum();
-                matrix[i * n + j] = v;
-                matrix[j * n + i] = v;
+                let entry = if i == j { v + c.compliance } else { v };
+                let scaled = finite(scale[i] * entry * scale[j])?;
+                matrix[i * n + j] = scaled;
+                matrix[j * n + i] = scaled;
             }
-            matrix[i * n + i] += c.compliance;
             for &(k, _) in &c.jacobian {
                 scratch[k] = 0.;
             }
@@ -306,9 +342,9 @@ impl Admm {
             // dual using the *previous* velocity and the current Jacobian,
             // bias and compliance. Chrono stores E = -diag(compliance).
             for (i, row) in rows.iter().enumerate() {
-                lambda[i] = finite(row.lambda)?;
-                z[i] = row.lambda;
-                y[i] = -row.residual(previous, row.lambda)?;
+                lambda[i] = finite(row.lambda / scale[i])?;
+                z[i] = lambda[i];
+                y[i] = finite(-row.residual(previous, row.lambda)? * scale[i])?;
             }
         }
         let mut dl = vec![0.; n];
@@ -341,6 +377,10 @@ impl Admm {
             s.iterations = iter + 1;
             s.primal = 0.;
             s.dual = 0.;
+            // BALANCED_FAST uses the internal residuals. Convergence and
+            // reported norms use the original impulse and dual coordinates.
+            let mut primal_pre = 0_f64;
+            let mut dual_pre = 0_f64;
             for i in 0..n {
                 let diff = finite(trial[i] - z[i])?;
                 let old = y[i];
@@ -352,8 +392,11 @@ impl Admm {
                 } else {
                     z[i] - rhs[i]
                 };
-                s.primal = s.primal.max(diff.abs());
-                s.dual = s.dual.max(finite(penalty[i] * change)?.abs());
+                let dual = finite(penalty[i] * change)?.abs();
+                primal_pre = primal_pre.max(diff.abs());
+                dual_pre = dual_pre.max(dual);
+                s.primal = s.primal.max(finite(diff.abs() * scale[i])?);
+                s.dual = s.dual.max(finite(dual / scale[i])?);
             }
             lambda = trial;
             if s.primal < self.primal_tolerance && s.dual < self.dual_tolerance {
@@ -370,13 +413,13 @@ impl Admm {
             if self.adaptive && joints < n && iter % 5 == 0 && iter + 1 < self.max_iterations {
                 // There is no imbalance to correct at equilibrium. In a
                 // fixed-iteration run repeated shrinking would underflow rho.
-                if s.primal == 0. && s.dual == 0. {
+                if primal_pre == 0. && dual_pre == 0. {
                     continue;
                 }
-                let primal = finite(s.primal / (inf(&lambda).max(inf(&z)) + 1e-10))?;
+                let primal = finite(primal_pre / (inf(&lambda).max(inf(&z)) + 1e-10))?;
                 // Overflow of the normalized dual residual (e.g. y=0)
                 // makes this ratio zero and selects the lower scale bound.
-                let dual = s.dual / (inf(&y) + 1e-10);
+                let dual = dual_pre / (inf(&y) + 1e-10);
                 let scale = (primal / (dual + 1e-10)).sqrt().clamp(1. / 50., 50.);
                 if !(1. / 1.5..=1.5).contains(&scale) {
                     rho = finite(rho * scale)?;
@@ -390,8 +433,9 @@ impl Admm {
         }
         // Velocity is affine in lambda. Reconstruct it once using the
         // extrapolated impulses instead of storing every velocity iterate.
-        for (row, &impulse) in rows.iter().zip(&lambda) {
-            row.increment(&mut velocity, inv, impulse)?;
+        for ((row, impulse), factor) in rows.iter().zip(&mut lambda).zip(scale) {
+            *impulse = finite(*impulse * factor)?;
+            row.increment(&mut velocity, inv, *impulse)?;
         }
         for (row, impulse) in rows.iter_mut().zip(lambda) {
             row.lambda = impulse;

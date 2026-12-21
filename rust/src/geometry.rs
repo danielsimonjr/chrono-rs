@@ -166,7 +166,7 @@ pub use mesh::CollisionMesh;
 pub(crate) use mesh::{triangle_projection, TriangleProjection};
 pub(crate) use pair::Primitive;
 pub use separated::{ScalarContact, TrianglePair};
-pub use sweep::{triangle_sweep, InvalidSweep};
+pub use sweep::{triangle_sweep, InvalidSweep, MeshImpact};
 
 /// Offsets for triangle contacts with boxes and cylinders. Only the envelope is nonphysical.
 #[derive(Default, Clone, Copy)]

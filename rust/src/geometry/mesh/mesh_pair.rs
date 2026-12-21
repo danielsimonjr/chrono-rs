@@ -14,6 +14,7 @@ mod compound;
 pub(super) use compound::{query_bounds, slots_for_bounds};
 mod dispatcher;
 mod local;
+mod translation;
 mod xyz_order;
 
 const EDGE_TOL: f64 = 1e-3;
@@ -460,17 +461,25 @@ struct Tree {
 
 impl Tree {
     fn build(faces: &[Face], remaining: &mut usize) -> Option<Self> {
+        Self::from_bounds(faces.len(), |i| faces[i].bounds, remaining)
+    }
+
+    fn from_bounds(
+        count: usize,
+        bounds_at: impl Fn(usize) -> Aabb + Copy,
+        remaining: &mut usize,
+    ) -> Option<Self> {
         let mut tree = Self {
             nodes: Vec::new(),
-            ids: (0..faces.len()).collect(),
+            ids: (0..count).collect(),
         };
-        tree.split(faces, 0..faces.len(), remaining)?;
+        tree.split(bounds_at, 0..count, remaining)?;
         Some(tree)
     }
 
     fn split(
         &mut self,
-        faces: &[Face],
+        bounds_at: impl Fn(usize) -> Aabb + Copy,
         range: std::ops::Range<usize>,
         remaining: &mut usize,
     ) -> Option<()> {
@@ -478,8 +487,8 @@ impl Tree {
         let mut bounds = Aabb::default();
         let mut centers = Aabb::default();
         for &id in &self.ids[range.clone()] {
-            bounds = bounds.union(faces[id].bounds);
-            centers.include(faces[id].bounds.center());
+            bounds = bounds.union(bounds_at(id));
+            centers.include(bounds_at(id).center());
         }
         let index = self.nodes.len();
         self.nodes.push(Node {
@@ -490,7 +499,7 @@ impl Tree {
         if range.len() > 8 {
             let spread = centers.size();
             let key = |id: usize| {
-                let c = faces[id].bounds.center();
+                let c = bounds_at(id).center();
                 if spread.x >= spread.y.max(spread.z) {
                     c.x
                 } else if spread.y >= spread.z {
@@ -503,8 +512,8 @@ impl Tree {
             self.ids[range.clone()]
                 .select_nth_unstable_by(half, |&a, &b| key(a).total_cmp(&key(b)).then(a.cmp(&b)));
             let mid = range.start + half;
-            self.split(faces, range.start..mid, remaining)?;
-            self.split(faces, mid..range.end, remaining)?;
+            self.split(bounds_at, range.start..mid, remaining)?;
+            self.split(bounds_at, mid..range.end, remaining)?;
             self.nodes[index].next = self.nodes.len();
         }
         Some(())

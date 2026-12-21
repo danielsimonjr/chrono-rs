@@ -12,7 +12,7 @@ use crate::{
 #[derive(Clone, Debug)]
 pub(super) struct Anchor {
     motor: Motor,
-    phase: f64,
+    pub(super) phase: f64,
     pub torque: f64,
 }
 
@@ -35,6 +35,49 @@ fn row(v: Vec3, w: Vec3, bias: f64) -> Constraint {
     Constraint::bilateral(jac, bias)
 }
 
+impl Motor {
+    // Invert EulerImplicitLinearized's pose increment using the archived
+    // *outgoing* rates. The mate constraint is imposed at the incoming
+    // pose, so a nonzero gap at the saved pose is expected.
+    pub(super) fn check_orbit(&self, bodies: &[Body], dt: f64, recovery: f64) -> Option<()> {
+        let first = &bodies[self.first];
+        let second = &bodies[self.second];
+        let previous = |body: &Body| {
+            let spin = body.orientation.conjugate().rotate(body.angular_velocity);
+            let undo = Quat::from_axis_angle(spin, -dt * spin.norm());
+            Frame::new(body.position - body.velocity * dt, body.orientation * undo)
+        };
+        let p = previous(first);
+        let q = previous(second);
+        let arm_a = p.rotation.rotate(self.local[0].position);
+        let arm_b = q.rotation.rotate(self.local[1].position);
+        let gap = (p.position + arm_a) - (q.position + arm_b);
+        // Differentiating the gap in marker 2's rotating axes adds
+        // omega_2 cross gap to the second marker's point velocity.
+        let v1 = first.velocity + first.angular_velocity.cross(arm_a);
+        let v2 = second.velocity + second.angular_velocity.cross(arm_b + gap);
+        let local = (q.rotation * self.local[1].rotation).conjugate();
+        let rate = local.rotate(v1 - v2);
+        let c = local.rotate(gap) / dt;
+        let scale = first.velocity.norm().max(second.velocity.norm()).max(1.);
+        if !rate.is_finite() || !c.is_finite() || !scale.is_finite() {
+            return None;
+        }
+        // The markers start coincident along the common fixed axis. A
+        // planar orbit never introduces axial motion or axial drift, even
+        // when the transverse recovery speed is saturated.
+        if rate.z.abs() > 1e-10 * scale || c.z.abs() > 1e-10 * scale {
+            return None;
+        }
+        for (v, bias) in [(rate.x, c.x), (rate.y, c.y)] {
+            if (v + bias.clamp(-recovery, recovery)).abs() > 1e-10 * scale {
+                return None;
+            }
+        }
+        Some(())
+    }
+}
+
 impl Anchor {
     pub fn new(motor: Motor) -> Self {
         Self {
@@ -42,6 +85,12 @@ impl Anchor {
             phase: 0.,
             torque: 0.,
         }
+    }
+
+    pub fn relative_speed(&self, bodies: &[Body]) -> f64 {
+        let m = &self.motor;
+        let spin = bodies[m.first].angular_velocity - bodies[m.second].angular_velocity;
+        spin.dot(m.frame.rotation.rotate(Vec3::Z))
     }
 
     pub fn command(

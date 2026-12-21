@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
-# Usage: bash solver-mixed.sh BUILD OUT
 set -euo pipefail
+# Usage: bash solver-mixed.sh BUILD OUT [--precondition]
+case "${3:-}" in
+    "") precondition=false ;;
+    --precondition) precondition=true ;;
+    *) echo "Expected --precondition" >&2; exit 1 ;;
+esac
 build=$(realpath "${1:?Chrono_core build directory}")
 mkdir -p "${2:?output directory}"
 out=$(realpath "$2")
@@ -32,14 +37,20 @@ void emit(const ChVectorDynamic<>& v) {
 class Capture : public ChSolverBB {
   public:
     int scene;
+    static constexpr bool precondition = PRECONDITION;
     double Solve(ChSystemDescriptor& d) override {
         int n = d.CountActiveVariables(), m = d.CountActiveConstraints();
-        int contacts = scene == 0 ? 0 : 1;
+        int contacts = scene == 0 ? 0 : (scene == 3 ? 2 : 1);
         if (n != 12 || m != 3 + 3 * contacts)
             throw std::runtime_error("Unexpected dimensions");
-        double penalty = scene == 2 ? .025 : 1e-9;
+        double penalty = scene >= 2 ? .025 : (precondition ? .001 : 1e-9);
         if (scene == 2)
             d.GetConstraints()[0]->SetComplianceTerm(.004);
+        if (scene == 3) {
+            // Different contact masses and CFM require distinct cone scales.
+            d.GetConstraints()[3]->SetComplianceTerm(.02);
+            d.GetConstraints()[7]->SetComplianceTerm(.09);
+        }
         ChSparseMatrix J(m,n);
         d.PasteConstraintsJacobianMatrixInto(J);
         ChVectorDynamic<> inv, free, b(m);
@@ -68,6 +79,7 @@ class Capture : public ChSolverBB {
             for (auto [limit,tol] : {std::pair<int,double>{1,0}, {6,0}, {250,1e-7}}) {
                 ChSolverADMM s;
                 s.EnableWarmStart(false);
+                s.SetDiagonalPreconditioner(precondition);
                 s.SetRhoBilaterals(penalty);
                 s.SetAcceleration(mode >= 2 ? ChSolverADMM::NESTEROV : ChSolverADMM::BASIC);
                 s.SetStepAdjustPolicy(mode % 2 ? ChSolverADMM::BALANCED_FAST : ChSolverADMM::NONE);
@@ -115,7 +127,7 @@ class Capture : public ChSolverBB {
 
 int main() {
     std::cout << std::setprecision(17);
-    for (int scene : {0,1,2}) {
+    for (int scene = 0; scene < (Capture::precondition ? 4 : 3); ++scene) {
         ChSystemNSC sys;
         sys.SetNumThreads(1,1,1);
         sys.SetGravityY();
@@ -127,9 +139,15 @@ int main() {
         sphere->SetPos({0.,.199,0.});
         sphere->SetPosDt({scene == 2 ? .02 : .8, -.5, .1});
         sys.Add(sphere);
-        auto partner = std::make_shared<ChBody>();
-        partner->SetMass(2.5);
-        partner->SetPos({.15,.6,.05});
+        std::shared_ptr<ChBody> partner;
+        if (scene == 3) {
+            partner = std::make_shared<ChBodyEasySphere>(.15, 250., false, true, mat);
+            partner->SetPos({.5,.149,.05});
+        } else {
+            partner = std::make_shared<ChBody>();
+            partner->SetMass(2.5);
+            partner->SetPos({.15,.6,.05});
+        }
         partner->SetPosDt({.1, .15, -.08});
         sys.Add(partner);
         auto joint = std::make_shared<ChLinkMateGeneric>(true,true,true,false,false,false);
@@ -148,7 +166,7 @@ int main() {
     }
 }
 CPP
-"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
+"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -DPRECONDITION="$precondition" \
     -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build" -isystem "$eigen" "$tmp/mixed.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/mixed"
 "$tmp/mixed" > "$out/cpp.csv"

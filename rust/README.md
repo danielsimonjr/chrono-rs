@@ -441,7 +441,7 @@ Both NSC solvers combine coefficients in single precision as Chrono does. For ti
 
 Run `node incline.mjs > incline.csv` to compare 15° and 35° inclines with friction coefficient 0.5. The first block should stick. The second should accelerate downhill at about 1.609 m/s². The example starts with a 10 µm overlap and disables recovery to isolate friction.
 
-### Continuous translation of a triangle pair
+### Continuous translation of triangles and meshes
 
 Use `geometry::triangle_sweep(first, second, travel, radii)` or
 `await triangleSweep(source, first, second, travel, radii)`. Give each
@@ -450,6 +450,15 @@ vectors over the step. Use nonnegative sweep radii with a positive sum.
 A hit returns the first time fraction from 0 to 1. A miss returns
 `Ok(None)` or `null`. The query treats both faces as two-sided and
 keeps orientations fixed. It leaves the simulation unchanged.
+
+For indexed meshes use `CollisionMesh::sweep_translation(&other, frames,
+travel, radii)` or `await meshSweep(source, first, second, travel, radii)`.
+Each JS mesh accepts `vertices` and `triangles`, or flat `positions` and
+`indices`, with optional initial `position` and `rotation` (WXYZ). A hit
+returns `{fraction, faces}` with zero-based face indices in input order.
+Exact ties select the lowest pair in lexicographic order. Invalid geometry
+or exceeding the traversal budget returns an error. A miss returns
+`Ok(None)` or `null`. Neither query applies an impulse.
 
 ### Surface materials and collision filters
 
@@ -785,8 +794,9 @@ cargo run --locked --offline --example system_archive < rust/tests/core-archive-
   diagonal inertia. Each rotor has one fully constrained speed or angle
   motor on a fixed support. Local markers may be displaced. Their world
   positions, orientations and quaternion signs must agree at setup, and
-  the motor axes must follow local Z. Live checkpoint import and export
-  still require centered rotors. Collisions, external loads, visual models,
+  the motor axes must follow local Z. Live checkpoints retain orbital
+  velocity and the actual separation of the markers. The reader checks
+  the previous step’s constraints, including clamped drift recovery. Collisions, external loads, visual models,
   shafts and meshes are excluded.
 - `sample(id, time)` returns the value and three derivatives for constants,
   ramps, sines and operator graphs. For independent rotors attached to
@@ -1349,7 +1359,7 @@ The initial pose sets zero travel and twist. A positive turn follows the right-h
 
 Run `node crank.mjs > crank.csv` in the package for one complete revolution of a slider crank. The crank starts from rest and an ideal motor immediately imposes π rad/s. The first torque sample therefore includes the startup impulse divided by the 1 ms step. The script compares the piston position and speed to an analytical solution throughout the cycle.
 
-- `addPrismatic(a, b, point, axis)` fixes relative orientation and allows sliding along an axis attached to A. Enter the point and axis in world coordinates at assembly. The returned joint ID selects `world.prismaticReaction(id)` or `System::prismatic_reaction(id)`. The reaction acts on guide A. Force and torque use world axes, with the moment taken about the updated guide anchor. It includes the lever arm to the slider center. Before a successful step or after restoring a checkpoint, Rust returns `None` and JS throws `RangeError`.
+- `addPrismatic(a, b, point, axis)` fixes relative orientation and allows sliding along an axis attached to A. Enter the point and axis in world coordinates at assembly. The returned joint ID selects `world.prismaticReaction(id)` or `System::prismatic_reaction(id)`. The reaction acts on guide A. Force and torque use world axes, with the moment taken about the updated guide anchor. It includes the lever arm to the slider center. Use `world.prismaticReactions(id)` or `System::prismatic_reactions(id)` for both anchors in guide, slider order, including moments about both mass centers. Loads rotate with the guide through the accepted step. Before a successful step or after restoring a checkpoint, Rust returns `None` and JS throws `RangeError`.
 - `addRotationMotor(a, b, axis, speed, maxTorque)` controls B relative to A in rad/s. Pair it with a revolute joint for a supported shaft. `addLinearMotor(a, b, point, axis, speed, maxForce)` sets the rate of separation along A’s axis in m/s. Pair it with a prismatic joint for a guided slide. Each motor enforces only one velocity component. Omit the final argument for unlimited effort. With a limit, the motor can fall short of its target.
 - `addGear(a, b, axisA, axisB, ratio)` on a rigid system constrains projected angular velocities to ωB = ratio × ωA. Use world axes at assembly. The signed ratio represents an ideal transmission with no tooth geometry or phase correction.
 - `addRackPinion(a, b, shaft, direction, radius, pressure = 0, helix = 0)` couples pinion A to rack B at the pitch point. Use the body origins for the pinion center and a point on the rack line. Supply world directions at assembly and a positive pitch radius in metres. With shaft +Z and rack direction +X, a rack below the pinion (−Y) moves at +radius × ω, while one above moves at −radius × ω. The rack direction must have a component perpendicular to the shaft and the rack must lie on a definite side of the shaft. Add a revolute bearing and prismatic guide separately. The ideal model enforces velocity only and reports tangential force on B in newtons. Run `node rack-pinion.mjs > rack-pinion.csv` to check a loaded drive through a reversal.
@@ -3822,7 +3832,7 @@ console.log(frame.state().displacement[1]);
 - `dofs` counts free coordinates, up to 256 for these dense solvers. Skip fixed nodes in every vector. Use input node order with XYZ translations and then XYZ rotations per beam node. Solids use XYZ only. Each mode has a frequency in Hz and a mass-normalized shape. Zero-frequency rigid modes count toward the requested total. Omit `modes` to skip the eigensolve.
 - `initialize({ dt, alpha, beta, hhtAlpha, displacement, velocity, load, retain })` starts at time zero with fixed step size in seconds. Initial displacement and velocity default to zero. Damping is αM + βK with α in 1/s and β in seconds, both zero by default. Set `retain` to a positive number of computed modes for modal superposition. The default uses the full system.
 - `step(load)` takes the force and moment vector at the end of the step. When omitted at initialization or stepping, loads come from the original node forces and torques. `state()` returns time, displacement, velocity and acceleration in full coordinates even when modes are truncated.
-- The model assumes small displacements, linear elasticity and constant matrices. It uses consistent mass matrices where the corresponding C++ elements use lumped mass. The beam model neglects transverse shear and transverse rotary inertia. Both time integrators reuse the factorization for each step.
+- The model assumes small displacements, linear elasticity and constant matrices. The default uses consistent mass and neglects transverse shear and transverse rotary inertia. Both time integrators reuse the factorization for each step.
 - In Rust, use `beam::assemble` or `solid_modes::assemble` to obtain row-major stiffness and mass matrices. Pass them to `modal::modes`, `reduction::Reduction` and `newmark::Newmark` as needed.
 
 ### High-frequency damping in transient analysis
@@ -5178,9 +5188,10 @@ const drumCount = drums.step(dt, [options], [false]);
 ### Exchange and solver APIs
 
 - `chrono_archive::SequenceArchive::from_json` and `loadSequenceArchive(source, text)` load standalone sequences of ramps, sines, constants and nested operations. `rampIds` includes shared operands inside expressions. Direct `ChFunctionFillet3` segments retain their endpoint data until `setup()` refits them. Nested sequences and fillets inside operators remain unsupported. `setRampSlope(id, slope)` changes every alias. Call `setup()` to recompute continuity corrections before calling `toJson()`.
+- Use `insert_shared` in Rust or `insertShared(index, id, duration, weight, [c0,c1,c2])` in JS to reuse an existing function at a zero-based index. The three continuity flags select value, slope and curvature. Inserting at the segment count appends. `remove(index)` must leave a nonempty sequence. Removing the first or last segment preserves remaining event times until the next setup. Interior changes recompute them immediately.
 - A `commands` array can store 1–4,096 rotation axes sharing one angle sequence. Read `axes` and sample `rotations(t)` for WXYZ quaternions and local angular rates and accelerations. `eventTimes()` lists the start and segment ends. `setDuration(index, seconds)` changes one segment and recomputes the joins. Rust callers use `axes()`, `rotations(t)`, `event_times()` and `set_duration`.
 - `adams::Model::parse(text)` followed by `model.system()`, or `await parseAdams(source, text)`, loads the supported Adams parts and revolute, translational, cylindrical, spherical and Hooke joints. The JS result contains `name`, `gravity`, `parts`, `joints` and an independent `world`.
-- `solver::Admm` and `solveAdmmContacts(source, inverseMass, freeVelocity, rows, { friction, acceleration: "basic", adaptive: true })` solve up to 256 rows. Put unbounded bilateral rows first, followed by one normal/U/V triple per friction coefficient. Use `rhoBilaterals` to set the fixed bilateral penalty (default 1e-9). For a repeated solve, preserve row and coordinate order, copy the previous impulses into each row’s `lambda` and pass the previous velocity as `warmVelocity`. In Rust use `solve_warm` or `solve_nesterov_warm`. Set `acceleration` to `"nesterov"` or call `solve_nesterov_contacts` for momentum and restart. Check `converged` before using the returned velocity and impulses. Exhausted solves can violate the friction cone. The primal and dual residuals describe the last trial before extrapolation.
+- `solver::Admm` and `solveAdmmContacts(source, inverseMass, freeVelocity, rows, { friction, acceleration: "basic", adaptive: true })` solve up to 256 rows. Put unbounded bilateral rows first, followed by one normal/U/V triple per friction coefficient. Use `rhoBilaterals` to set the fixed bilateral penalty (default 1e-9). For a repeated solve, preserve row and coordinate order, copy the previous impulses into each row’s `lambda` and pass the previous velocity as `warmVelocity`. In Rust use `solve_warm` or `solve_nesterov_warm`. Set `acceleration` to `"nesterov"` or call `solve_nesterov_contacts` for momentum and restart. Check `converged` before using the returned velocity and impulses. Exhausted solves can violate the friction cone. The primal and dual residuals describe the last trial before extrapolation. To enable Chrono diagonal scaling, pass `precondition: true` in JS or set the same field in `AdmmOptions` with `Admm::solve_with_options`. Warm velocities and impulses stay in physical units.
 - `plasticity::VonMises` and `createVonMises` accept engineering strain increments through `trial_increment` and `update_increment` in Rust or `trialIncrement` and `updateIncrement` in JS. Order the components xx, yy, zz, xy, yz, xz. Applying increments directly to elastic strain preserves tiny reversals that can disappear when accumulating total strain.
 - `linear::DirectSolver::analyze` and `await createDirectSolver(source, { size, pattern })` retain a list of zero-based row and column pairs. Call `factor(values, pivotTolerance)` with numerical entries in the same order, then `solve(rhs, transpose)` or `solveMany(vectors, transpose)`. Use `errors(x, rhs, transpose)` to check the residual and backward error. The backend is portable sparse LU.
 - `multicore_contact::ContactBatch` and `createContactProjector` evaluate supplied rigid contact bias, diagonal compliance and impulse projections. Native batches accept one to eight workers. Wasm uses one.
@@ -5273,8 +5284,9 @@ LD_LIBRARY_PATH="$PWD/target/debug" mono target/TestMesh.exe rust/tests
 
 ### Structural and mechanical models
 
-- `beam::solve_sections` and `solveFrameSections(source, nodes, beams)` return static displacements and support reactions. Supply local YZ `centroid` and `shearCenter` pairs and a `rotation` in radians under each JS beam’s `section`. Dynamic eccentric mass is unsupported.
+- `beam::solve_sections` and `solveFrameSections(source, nodes, beams)` return static displacements and support reactions. Supply local YZ `centroid` and `shearCenter` pairs and a `rotation` in radians under each JS beam’s `section`. For linear dynamics use `beam::assemble_lumped` and `beam::lumped_reactions` or set `beamMass: "lumped"` in `createDynamics`. Supply each beam’s section, `massPerLength`, `polarInertiaPerLength` and optional `massCenter: [My, Mz]` in the reference YZ plane. Inertias refer to the mass center. Set `transverseInertiaPerLength: [Jyy, Jzz, Jyz]` for Rayleigh sections with Jxx = Jyy + Jzz. Omit it for the Euler approximation. `reactions()` returns forces and torques at stationary supports after initialization.
 - `ffrf::Model::evaluate` and `createFfrf(source, model)` evaluate reduced floating-frame mass, forces and mean-axis constraints for a supplied state. Provide the boundary configuration and reduced matrices from a consistent offline reduction. See [the model layout](tests/modal_ffrf.mjs) for the flat row-major format.
+- `shaft::GearNetwork` and `createShaftGearNetwork(source, { shafts, gears, clutch, alpha: -0.2 })` allow branching. Each gear uses `{ a, b, ratio, stiffness, damping }` with shaft indices a and b. One clutch uses `{ a, b, capacity }`. Call `step(dt, torques, modulation)` with modulation from 0 to 1. This fixed-step HHT model follows Chrono’s direct solver. It can exceed the limit before two consecutive overloads trigger slip. Use the physical tooth torque for power calculations. The reported multiplier measures the HHT correction.
 - `shaft::GearChain` and `createShaftGearChain(source, { shafts, gears, alpha: -0.2 })` solve serial compliant gears with fixed-step HHT. Supply one signed ratio, stiffness and damping per adjacent pair, measured at shaft B. Call `step(dt, torques)` for the shaft and gear states.
 - `System::universal_reactions` and `world.universalReactions(id)` return both loads in A, B order. Each entry gives the world anchor, force, torque about that anchor, mass center and moment about the mass center. Reports are empty after restore until the next successful step.
 

@@ -1,7 +1,8 @@
 //! Small-displacement Euler–Bernoulli frames, based on
 //! `ChElementBeamEuler::ComputeStiffnessMatrix` in src/chrono/fea.
-//! Straight, prismatic beams with rigid nodal joints. Static analysis supports
-//! rotated and eccentric sections. Vibration assembly assumes centered sections.
+//! Straight, prismatic beams with rigid nodal joints. Static and lumped-mass
+//! analysis support rotated and eccentric sections. Consistent mass assumes
+//! centered sections.
 //! Neglects transverse shear deformation and geometric stiffness.
 
 use crate::{
@@ -42,7 +43,7 @@ pub struct Displacement {
     pub rotation: Vec3,
 }
 
-/// Static Euler section placement. Both offsets use the beam's reference
+/// Euler section placement. Both offsets use the beam's reference
 /// y,z axes before section rotation and are measured from the nodal line.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Section {
@@ -53,6 +54,23 @@ pub struct Section {
     /// Section angle in radians, as in `ChBeamSectionEulerAdvancedGeneric`.
     /// Positive angles turn the principal y axis toward positive reference z.
     pub rotation: f64,
+}
+
+/// Section mass properties per unit length. Inertias refer to the mass
+/// center and use the beam reference axes, independent of the elastic axes.
+#[derive(Clone, Copy, Debug)]
+pub struct SectionMass {
+    /// Mass in kg/m.
+    pub mass_per_length: f64,
+    /// Polar moment Jxx in kg m about the axis through the mass center.
+    pub polar_inertia_per_length: f64,
+    /// Y and Z offsets in metres from the nodal line.
+    pub mass_center: [f64; 2],
+    /// Optional Rayleigh beam moments `[Jyy, Jzz, Jyz]` in kg m, where the
+    /// signed off-diagonal inertia is −Jyz. A physical planar cross section
+    /// has Jxx = Jyy + Jzz. None uses the Euler section's artificial diagonal
+    /// moments (mass per length times 1/500 m²) to regularize bending.
+    pub transverse_inertia_per_length: Option<[f64; 3]>,
 }
 
 /// Clamp load on the structure in world axes, about the node position.
@@ -219,6 +237,61 @@ impl Basis {
     }
 }
 
+impl SectionMass {
+    // ChBeamSectionEulerAdvancedGeneric::ComputeInertiaMatrix, with
+    // optional transverse inertia as in ChBeamSectionRayleighAdvancedGeneric.
+    // Express both translations and rotations in world coordinates. Applying
+    // the kinetic energy of v + ω × r transports all COM moments together.
+    fn lumped(self, basis: Basis) -> Result<Matrix12, Error> {
+        let Basis { x, y, z, length } = basis;
+        let mu = self.mass_per_length;
+        let jxx = self.polar_inertia_per_length;
+        let [jyy, jzz, jyz] =
+            self.transverse_inertia_per_length
+                .unwrap_or([mu / 500., mu / 500., 0.]);
+        let [my, mz] = self.mass_center;
+        if ![mu, jxx, jyy, jzz]
+            .into_iter()
+            .all(|v| v.is_finite() && v > 0.)
+            || ![my, mz, jyz].into_iter().all(f64::is_finite)
+            || jyz.abs() / jyy.sqrt() >= jzz.sqrt()
+        {
+            return Err(Error::InvalidMassData);
+        }
+        let r = y * my + z * mz;
+        let axes = [Vec3::X, Vec3::Y, Vec3::Z];
+        let arms = axes.map(|axis| axis.cross(r));
+        let mut m = [[0.; 12]; 12];
+        let half = length * 0.5;
+        // Half the element length contributes to each end, with no
+        // coupling between ends (ChElementBeamEuler::ComputeKRMmatricesGlobal).
+        for (i, a) in axes.into_iter().enumerate() {
+            m[i][i] = half * mu;
+            for (j, b) in axes.into_iter().enumerate() {
+                m[i][3 + j] = half * mu * a.dot(arms[j]);
+                m[3 + j][i] = m[i][3 + j];
+                if j >= i {
+                    let angular = jxx * a.dot(x) * b.dot(x)
+                        + jyy * a.dot(y) * b.dot(y)
+                        + jzz * a.dot(z) * b.dot(z)
+                        - jyz * (a.dot(y) * b.dot(z) + a.dot(z) * b.dot(y));
+                    m[3 + i][3 + j] = half * (angular + mu * arms[i].dot(arms[j]));
+                    m[3 + j][3 + i] = m[3 + i][3 + j];
+                }
+            }
+        }
+        for i in 0..6 {
+            for j in 0..6 {
+                if !m[i][j].is_finite() {
+                    return Err(Error::InvalidMassData);
+                }
+                m[6 + i][6 + j] = m[i][j];
+            }
+        }
+        Ok(m)
+    }
+}
+
 /// Assemble dense row-major (stiffness, consistent mass) matrices for up to
 /// 256 free DOFs. Each unclamped node contributes world XYZ translations
 /// followed by world XYZ rotations in input order. Floating components retain
@@ -236,6 +309,42 @@ pub fn assemble(
     if beams.len() != mass_per_length.len() || beams.len() != polar_inertia_per_length.len() {
         return Err(Error::InvalidMassData);
     }
+    assemble_frame(nodes, beams, |index, basis| {
+        let density = mass_per_length[index];
+        let polar = polar_inertia_per_length[index];
+        if !density.is_finite() || density <= 0. || !polar.is_finite() || polar <= 0. {
+            return Err(Error::InvalidMassData);
+        }
+        Ok((Section::default(), basis.mass(density, polar)))
+    })
+}
+
+/// Assemble linearized stiffness and Chrono's nodally lumped inertia for
+/// modal or transient analysis. Matrix layout and free DOFs match [assemble].
+/// Each beam has its own elastic placement and independent mass properties.
+/// Use [crate::newmark::Newmark] for stepping and [lumped_reactions] for clamps.
+pub fn assemble_lumped(
+    nodes: &[Node],
+    beams: &[Beam],
+    sections: &[Section],
+    masses: &[SectionMass],
+) -> Result<(Vec<f64>, Vec<f64>), Error> {
+    if sections.len() != beams.len() {
+        return Err(Error::InvalidSectionCount);
+    }
+    if masses.len() != beams.len() {
+        return Err(Error::InvalidMassData);
+    }
+    assemble_frame(nodes, beams, |i, basis| {
+        Ok((sections[i], masses[i].lumped(basis)?))
+    })
+}
+
+fn assemble_frame(
+    nodes: &[Node],
+    beams: &[Beam],
+    properties: impl Fn(usize, Basis) -> Result<(Section, Matrix12), Error>,
+) -> Result<(Vec<f64>, Vec<f64>), Error> {
     let mut offsets = Vec::with_capacity(nodes.len());
     let mut n = 0;
     for (i, node) in nodes.iter().enumerate() {
@@ -254,13 +363,11 @@ pub fn assemble(
     let mut mass = vec![0.; n * n];
     for (index, beam) in beams.iter().enumerate() {
         let basis = beam.basis(nodes).ok_or(Error::InvalidBeam(index))?;
-        let density = mass_per_length[index];
-        let polar = polar_inertia_per_length[index];
-        if !density.is_finite() || density <= 0. || !polar.is_finite() || polar <= 0. {
-            return Err(Error::InvalidMassData);
+        let (section, m) = properties(index, basis)?;
+        let k = beam.stiffness(basis, section);
+        if !k.as_flattened().iter().all(|v| v.is_finite()) {
+            return Err(Error::InvalidBeam(index));
         }
-        let k = beam.stiffness(basis, Section::default());
-        let m = basis.mass(density, polar);
         let global =
             |i: usize| offsets[if i < 6 { beam.a } else { beam.b }].map(|base| base + i % 6);
         for i in 0..12 {
@@ -305,6 +412,68 @@ pub fn solve_sections(
         return Err(Error::InvalidSectionCount);
     }
     let displacements = static_displacements(nodes, beams, Some(sections))?;
+    let reactions = clamp_rows(nodes, beams, sections, &displacements)?;
+    Ok(FrameSolution {
+        displacements,
+        reactions,
+    })
+}
+
+/// Instantaneous world clamp reactions for [assemble_lumped]. Supply the
+/// free-DOF displacement and velocity and Rayleigh stiffness coefficient β.
+/// At stationary clamps the lumped mass and mass-proportional damping have
+/// no off-node terms, so the reaction is K(u + βv) minus the direct nodal
+/// load. Free nodes have zero reactions. No acceleration data is needed.
+pub fn lumped_reactions(
+    nodes: &[Node],
+    beams: &[Beam],
+    sections: &[Section],
+    displacement: &[f64],
+    velocity: &[f64],
+    beta: f64,
+) -> Result<Vec<Reaction>, Error> {
+    if sections.len() != beams.len() {
+        return Err(Error::InvalidSectionCount);
+    }
+    if !beta.is_finite()
+        || beta < 0.
+        || velocity.len() != displacement.len()
+        || displacement.len() != 6 * nodes.iter().filter(|n| !n.fixed).count()
+    {
+        return Err(Error::Solve(LinearError::InvalidInput));
+    }
+    let mut cursor = 0;
+    let mut values = Vec::with_capacity(nodes.len());
+    for (i, node) in nodes.iter().enumerate() {
+        if !node.position.is_finite() || !node.force.is_finite() || !node.torque.is_finite() {
+            return Err(Error::InvalidNode(i));
+        }
+        if node.fixed {
+            values.push(Displacement::default());
+        } else {
+            let value = |k: usize| displacement[k] + beta * velocity[k];
+            let triple = |k: usize| Vec3::new(value(k), value(k + 1), value(k + 2));
+            let translation = triple(cursor);
+            let rotation = triple(cursor + 3);
+            if !translation.is_finite() || !rotation.is_finite() {
+                return Err(Error::Solve(LinearError::InvalidInput));
+            }
+            values.push(Displacement {
+                translation,
+                rotation,
+            });
+            cursor += 6;
+        }
+    }
+    clamp_rows(nodes, beams, sections, &values)
+}
+
+fn clamp_rows(
+    nodes: &[Node],
+    beams: &[Beam],
+    sections: &[Section],
+    displacements: &[Displacement],
+) -> Result<Vec<Reaction>, Error> {
     let mut reactions: Vec<_> = nodes
         .iter()
         .map(|node| {
@@ -318,15 +487,14 @@ pub fn solve_sections(
             }
         })
         .collect();
-    // Recover eliminated clamp rows of K u − f. Only fixed/free elements
-    // contribute, including a clamp at the second end of an element.
+    // Only fixed/free elements contribute, including a clamp at the second end.
     for (index, beam) in beams.iter().enumerate() {
+        let k = beam.static_stiffness(nodes, sections[index], index)?;
         let (fixed, other, start) = match (nodes[beam.a].fixed, nodes[beam.b].fixed) {
             (true, false) => (beam.a, beam.b, 0),
             (false, true) => (beam.b, beam.a, 6),
             _ => continue,
         };
-        let k = beam.static_stiffness(nodes, sections[index], index)?;
         let d = displacements[other];
         let (p, r) = (d.translation, d.rotation);
         let u = [p.x, p.y, p.z, r.x, r.y, r.z];
@@ -344,10 +512,7 @@ pub fn solve_sections(
             return Err(Error::Solve(LinearError::NumericalBreakdown));
         }
     }
-    Ok(FrameSolution {
-        displacements,
-        reactions,
-    })
+    Ok(reactions)
 }
 
 fn static_displacements(

@@ -40,7 +40,9 @@ for (let id = 0; id < 4; ++id) {
     const current = scene.state();
     const moving = id === 1 ? 0 : 1;
     assert.notDeepEqual(current.bodies[moving].position, initial.bodies[moving].position);
-    assert.throws(() => scene.checkpointJson(), RangeError);
+    const saved = await loadSystemCheckpoint(source, scene.checkpointJson());
+    assert.deepEqual(saved.state().bodies[moving].position, current.bodies[moving].position);
+    assert.deepEqual(saved.state().bodies[moving].velocity, current.bodies[moving].velocity);
     assert.deepEqual(scene.state(), current);
     assert.equal(scene.toJson(), text);
     scene.reset();
