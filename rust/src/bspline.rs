@@ -1,0 +1,202 @@
+//! Local B-spline basis functions shared by scalar functions and geometry.
+//! See Chrono's `ChBasisToolsBSpline` in `chrono/geometry/ChBasisToolsBSpline.h`.
+
+/// Nondecreasing finite knots and the polynomial degree of a B-spline.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Basis {
+    degree: usize,
+    knots: Vec<f64>,
+}
+
+impl Basis {
+    /// Construct a basis for `count` control points. Without custom knots,
+    /// use open uniform knots with both endpoints repeated degree + 1 times.
+    /// Limits of 128 for the degree and one million controls bound workspace.
+    pub fn new(degree: usize, count: usize, knots: Option<Vec<f64>>) -> Option<Self> {
+        if degree > 128 || count <= degree || count > 1_000_000 {
+            return None;
+        }
+        let len = count + degree + 1;
+        let knots = match knots {
+            Some(knots) => {
+                if knots.len() != len
+                    || !knots.iter().all(|k| k.is_finite())
+                    || knots.windows(2).any(|w| w[0] > w[1])
+                    || knots[degree] >= knots[count]
+                    || (0..count).any(|i| knots[i] == knots[i + degree + 1])
+                {
+                    return None;
+                }
+                knots
+            }
+            None => {
+                let spans = count - degree;
+                (0..len)
+                    .map(|i| i.saturating_sub(degree).min(spans) as f64 / spans as f64)
+                    .collect()
+            }
+        };
+        Some(Self { degree, knots })
+    }
+
+    pub fn degree(&self) -> usize {
+        self.degree
+    }
+
+    pub fn knots(&self) -> &[f64] {
+        &self.knots
+    }
+
+    /// Natural parameter range, including the right endpoint.
+    pub fn domain(&self) -> [f64; 2] {
+        [
+            self.knots[self.degree],
+            self.knots[self.knots.len() - self.degree - 1],
+        ]
+    }
+
+    /// Return the first control index and rows of local weights for derivative
+    /// orders 0 through `derivatives` with respect to the knot parameter.
+    /// At repeated interior knots use the right-hand span. Outside the domain
+    /// extend the nearest polynomial, as Chrono's FindSpan does. Derivatives
+    /// above the degree vanish. Requests above order 1024 are rejected.
+    pub fn evaluate(&self, u: f64, derivatives: usize) -> Option<(usize, Vec<Vec<f64>>)> {
+        if !u.is_finite() || derivatives > 1024 {
+            return None;
+        }
+        let p = self.degree;
+        let [start, end] = self.domain();
+        let knots = &self.knots;
+        let span = if u >= end {
+            knots.partition_point(|&k| k < end) - 1
+        } else {
+            knots.partition_point(|&k| k <= u.max(start)) - 1
+        };
+
+        // The upper triangle holds basis values by degree. The lower triangle
+        // stores knot differences reused in the derivative recurrence.
+        let mut table = vec![vec![0.; p + 1]; p + 1];
+        table[0][0] = 1.;
+        for j in 1..=p {
+            let mut saved = 0.;
+            for r in 0..j {
+                let left = u - knots[span + 1 + r - j];
+                let right = knots[span + 1 + r] - u;
+                let mut width = right + left;
+                // Far outside the domain cancellation can erase the span.
+                if width <= 0. {
+                    width = knots[span + 1 + r] - knots[span + 1 + r - j];
+                }
+                if !width.is_finite() {
+                    return None;
+                }
+                table[j][r] = width;
+                let temp = table[r][j - 1] / width;
+                table[r][j] = saved + right * temp;
+                saved = left * temp;
+            }
+            table[j][j] = saved;
+        }
+
+        let mut rows = vec![vec![0.; p + 1]; derivatives + 1];
+        let mut prev = vec![0.; p + 1];
+        let mut next = vec![0.; p + 1];
+        for r in 0..=p {
+            rows[0][r] = table[r][p];
+            prev[0] = 1.;
+            let mut factor = 1.;
+            for (k, row) in rows.iter_mut().enumerate().take(p + 1).skip(1) {
+                // Only the entries whose lower-degree basis is active
+                // contribute. This also avoids division by zero at knots.
+                let mut value = 0.;
+                for j in k.saturating_sub(r)..=k.min(p - r) {
+                    let index = r + j - k;
+                    let difference = if j == 0 {
+                        prev[0]
+                    } else if j == k {
+                        -prev[j - 1]
+                    } else {
+                        prev[j] - prev[j - 1]
+                    };
+                    next[j] = difference / table[p - k + 1][index];
+                    value += next[j] * table[index][p - k];
+                }
+                factor *= (p + 1 - k) as f64;
+                row[r] = value * factor;
+                std::mem::swap(&mut prev, &mut next);
+            }
+        }
+        rows.iter()
+            .flatten()
+            .all(|v| v.is_finite())
+            .then_some((span - p, rows))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Basis;
+
+    #[test]
+    fn cubic_bernstein_and_higher_derivatives() {
+        let basis = Basis::new(3, 4, None).unwrap();
+        assert_eq!(basis.domain(), [0., 1.]);
+        let (first, rows) = basis.evaluate(0.5, 4).unwrap();
+        assert_eq!(first, 0);
+        assert_eq!(rows[0], [0.125, 0.375, 0.375, 0.125]);
+        assert_eq!(rows[1], [-0.75, -0.75, 0.75, 0.75]);
+        assert_eq!(rows[2], [3., -3., -3., 3.]);
+        assert_eq!(rows[3], [-6., 18., -18., 6.]);
+        assert_eq!(rows[4], [0.; 4]);
+    }
+
+    #[test]
+    fn spans_at_repeated_knots_and_endpoints() {
+        let basis = Basis::new(2, 5, Some(vec![1., 1., 1., 3., 3., 4., 4., 4.])).unwrap();
+        assert_eq!(basis.evaluate(1., 1).unwrap().1[1], [-1., 1., 0.]);
+        let (first, rows) = basis.evaluate(3., 2).unwrap();
+        assert_eq!(first, 2);
+        assert_eq!(rows[0], [1., 0., 0.]);
+        assert_eq!(rows[1], [-2., 2., 0.]);
+        assert_eq!(basis.evaluate(4., 1).unwrap().1[1], [0., -2., 2.]);
+        assert_eq!(basis.evaluate(5., 0).unwrap().1[0], [1., -4., 4.]);
+        let constant = Basis::new(0, 2, None).unwrap();
+        assert_eq!(
+            constant.evaluate(0.5, 1),
+            Some((1, vec![vec![1.], vec![0.]]))
+        );
+    }
+
+    #[test]
+    fn unclamped_knots_partition_unity() {
+        let basis = Basis::new(3, 5, Some(vec![0., 1., 2., 4., 5., 8., 9., 10., 11.])).unwrap();
+        assert_eq!(basis.domain(), [4., 8.]);
+        for u in [3., 4., 4.5, 5., 7., 8., 9.] {
+            let (first, rows) = basis.evaluate(u, 3).unwrap();
+            assert_eq!(first, usize::from(u >= 5.));
+            for (k, row) in rows.iter().enumerate() {
+                let expected = if k == 0 { 1. } else { 0. };
+                assert!((row.iter().sum::<f64>() - expected).abs() < 1e-14);
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_inputs_and_workspace_limits() {
+        for knots in [
+            vec![0., 1.],
+            vec![0., 2., 1., 3.],
+            vec![0., 0., 0., 1.],
+            vec![0., 0., 1., f64::NAN],
+        ] {
+            assert!(Basis::new(1, 2, Some(knots)).is_none());
+        }
+        assert!(Basis::new(3, 3, None).is_none());
+        assert!(Basis::new(usize::MAX, 1, None).is_none());
+        assert!(Basis::new(1, usize::MAX, None).is_none());
+        let basis = Basis::new(1, 3, None).unwrap();
+        assert_eq!(basis.knots(), &[0., 0., 0.5, 1., 1.]);
+        assert!(basis.evaluate(f64::NAN, 0).is_none());
+        assert!(basis.evaluate(0., usize::MAX).is_none());
+    }
+}

@@ -14,14 +14,23 @@ const section = (start, end) => {
     return report.slice(i, j);
 };
 const areas = new Set();
+const tracks = new Map();
+for (const line of section("### Work by dependency", "### Reference replays").split("\n")) {
+    if (!line.startsWith("| ") || line.startsWith("| Track") || line.startsWith("| ---")) continue;
+    const track = line.split("|")[1].trim();
+    assert.ok(track && !tracks.has(track), `Duplicate or empty track in ${line}`);
+    tracks.set(track, []);
+}
 const totals = ["P0", "P1", "P2", "All"].map(priority =>
     ({ priority, partial: 0, missing: 0, complete: 0 }));
 let external = 0;
 for (const row of section("## Core library", "## Maintaining the inventory").split("\n")) {
     if (!row.startsWith("| ") || row.startsWith("| ---") || row.startsWith("| C++ area")) continue;
-    const [, area, status] = row.split("|").map(x => x.trim());
+    const [, area, status, track, evidence, next] = row.split("|").map(x => x.trim());
     assert.ok(area && !areas.has(area), `Duplicate or blank area in ${row}`);
     areas.add(area);
+    assert.ok(tracks.has(track) && evidence && next, `Missing track, evidence or next check in ${row}`);
+    if (!status.startsWith("Complete ")) tracks.get(track).push({ area, status, next });
     if (status === "External") {
         external++;
         continue;
@@ -46,16 +55,18 @@ if (full) {
 const milestones = section("### Reference replays", "## P0 verification");
 const fixtures = new Set();
 for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))) {
-    const [, name, rows, columns] = /\[([a-z0-9-]+)\]\(tests\/\1\.csv\) \| (\d+) × (\d+) \|/.exec(line) ?? [];
+    const [, name, rows, columns] = /\[([a-z0-9-]+)\]\(tests\/\1\.csv\) \| (\d+) × (\d+(?:\/\d+)*) \|/.exec(line) ?? [];
     assert.ok(name && !fixtures.has(name), `Malformed or duplicate fixture entry in ${line}`);
     fixtures.add(name);
     const csv = read(`rust/tests/${name}.csv`).trimEnd().split("\n");
     assert.equal(csv.length, Number(rows), `Row count for ${name}`);
+    const widths = new Set();
     for (const row of csv) {
         const fields = row.split(",");
-        assert.equal(fields.length, Number(columns), `Column count for ${name}`);
+        widths.add(fields.length);
         assert.ok(fields.every(x => x.trim() && Number.isFinite(Number(x))), `Invalid data in ${name}`);
     }
+    assert.equal([...widths].sort((a, b) => a - b).join("/"), columns, `Column counts for ${name}`);
     if (full) assert.ok(existsSync(file(`src/tests/rust/${name}.sh`)), `Missing generator for ${name}`);
     for (const ext of ["rs", "mjs"]) {
         const test = `tests/${name.replaceAll("-", "_")}.${ext}`;
@@ -77,3 +88,11 @@ const current = section("<!-- inventory:start -->", "<!-- inventory:end -->");
 if (process.argv[2] === "--write") writeFileSync(file("rust/PARITY.md"), report.replace(current, summary));
 else assert.equal(current, summary, "Refresh the inventory with node rust/check-parity.mjs --write");
 console.log(`Checked ${areas.size} inventory rows and ${fixtures.size} paired reference fixtures.`);
+if (process.argv[2] === "--list") {
+    for (const [track, queue] of tracks) {
+        console.log(`\n${track} (${queue.length})`);
+        const rank = item => item.status.split(" ")[1] ?? "Z";
+        queue.sort((a, b) => rank(a).localeCompare(rank(b)));
+        for (const { area, status, next } of queue) console.log(`  [${status}] ${area} — ${next}`);
+    }
+}

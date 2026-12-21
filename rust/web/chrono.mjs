@@ -5922,3 +5922,204 @@ export async function createHydraulic(source, config = {}) {
         },
     };
 }
+
+// Evaluate local weights and derivatives with respect to the knot parameter.
+// The endpoint polynomials extend beyond the natural knot domain.
+export async function createBSplineBasis(source, { degree, count, knots } = {}) {
+    check(Number.isInteger(degree) && degree >= 0 && degree <= 128 &&
+        Number.isInteger(count) && count > degree && count <= 1000000);
+    if (knots !== undefined) {
+        check((Array.isArray(knots) || ArrayBuffer.isView(knots)) && knots.length === count + degree + 1);
+    }
+    const wasm = await instantiate(source);
+    if (knots !== undefined) writeVectors(wasm, wasm.mesh_values, knots);
+    check(wasm.bspline_basis_init(degree, count));
+    return {
+        evaluate(u, derivatives = 0) {
+            check(Number.isFinite(u) && Number.isInteger(derivatives) && derivatives >= 0 && derivatives <= 1024);
+            const result = geometryResult(wasm, wasm.bspline_basis_evaluate(u, derivatives));
+            const width = degree + 1;
+            const rows = Array.from({ length: derivatives + 1 }, (_, i) =>
+                Array.from(result.subarray(1 + i * width, 1 + (i + 1) * width)));
+            return { first: result[0], rows };
+        },
+    };
+}
+
+// Scalar Gauss quadrature. Copy each rule once so that callbacks can safely
+// evaluate nested integrals using the same WebAssembly instance.
+export async function createQuadrature(source) {
+    const wasm = await instantiate(source);
+    const rules = new Map();
+    function rule(kind, order) {
+        check(Number.isInteger(order) && order >= 1 && order <= (kind === 1 ? 64 : 5));
+        const key = kind * 100 + order;
+        if (!rules.has(key)) rules.set(key, geometryResult(wasm, wasm.quadrature_rule(kind, order)));
+        return rules.get(key);
+    }
+    function finite(value) {
+        check(Number.isFinite(value));
+        return value;
+    }
+    function box(order, bounds, f) {
+        const points = rule(1, order);
+        const intervals = bounds.map(pair => {
+            check(pair?.length === 2);
+            const a = finite(pair[0]), b = finite(pair[1]);
+            return [a / 2 + b / 2, b / 2 - a / 2];
+        });
+        const args = [];
+        function integrate(axis) {
+            const [mid, half] = intervals[axis];
+            let sum = 0;
+            for (let i = 0; i < points.length; i += 2) {
+                args[axis] = mid + half * points[i];
+                const value = axis + 1 === intervals.length ? finite(f(...args)) : integrate(axis + 1);
+                sum += points[i + 1] * value;
+            }
+            return finite(half * sum);
+        }
+        return integrate(0);
+    }
+    function simplex(dim, order, f) {
+        const points = rule(dim, order);
+        let sum = 0;
+        for (let i = 0; i < points.length; i += dim + 1) {
+            sum += points[i + dim] * finite(f(...points.subarray(i, i + dim)));
+        }
+        return finite(sum);
+    }
+    return {
+        integrate1D: (order, a, b, f) => box(order, [[a, b]], f),
+        integrate2D: (order, x, y, f) => box(order, [x, y], f),
+        integrate3D: (order, x, y, z, f) => box(order, [x, y, z], f),
+        triangle: (order, f) => simplex(2, order, f),
+        tetrahedron: (order, f) => simplex(3, order, f)
+    };
+}
+
+// ChCubicSpline uses the left parameter for a prescribed right second
+// derivative. Choose independent: true to use the right parameter instead.
+export async function createCubicSpline(source, knots, values, options = {}) {
+    const record = obj => obj !== null && typeof obj === "object" &&
+        [Object.prototype, null].includes(Object.getPrototypeOf(obj));
+    const boundary = side => {
+        if (side === undefined) return [0, 0];
+        check(record(side) && Object.keys(side).every(k => k === "type" || k === "value"));
+        if (side.type === "default" && side.value === undefined) return [0, 0];
+        check((side.type === "first" || side.type === "second") && Number.isFinite(side.value));
+        return [side.type === "first" ? 1 : 2, side.value];
+    };
+    check(record(options) && Object.keys(options).every(k => ["left", "right", "independent"].includes(k)));
+    const { left, right, independent = false } = options;
+    check(typeof independent === "boolean");
+    check([knots, values].every(v => Array.isArray(v) || ArrayBuffer.isView(v)));
+    const n = knots.length;
+    check(n >= 2 && n <= 100000 && values.length === n);
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, knots, values);
+    check(wasm.cubic_spline_new?.(n, ...boundary(left), ...boundary(right), independent));
+    return {
+        evaluate(t) {
+            check(Number.isFinite(t));
+            const size = wasm.cubic_spline_evaluate(t);
+            check(size === 3);
+            const [value, first, second] = geometryResult(wasm, size);
+            return { value, first, second };
+        },
+    };
+}
+
+// ChRotation angle sets in radians, scalar-first quaternions and Rodrigues parameters.
+export async function createRotation(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.rotation_convert === "function");
+    function sequence(name) {
+        const index = ["ZXZ", "ZXY", "ZYX", "XYZ"].indexOf(name);
+        check(index >= 0);
+        return index + 2;
+    }
+    function convert(from, input, to) {
+        check((Array.isArray(input) || ArrayBuffer.isView(input)) && input.length === (from === 0 ? 4 : 3));
+        writeVectors(wasm, wasm.mesh_values, Array.from(input));
+        return Array.from(geometryResult(wasm, wasm.rotation_convert(from, to)));
+    }
+    return {
+        quatFromAngles: (seq, angles) => convert(sequence(seq), angles, 0),
+        anglesFromQuat: (seq, q) => convert(0, q, sequence(seq)),
+        convertAngles: (from, angles, to) => convert(sequence(from), angles, sequence(to)),
+        anglesFromRodrigues: (seq, params) => convert(1, params, sequence(seq)),
+        rodriguesFromAngles: (seq, angles) => convert(sequence(seq), angles, 1),
+        quatFromRodrigues: params => convert(1, params, 0),
+        rodriguesFromQuat: q => convert(0, q, 1),
+    };
+}
+
+// ChLineNurbs uses normalized inputs, but its tangent is dP/du in knot coordinates.
+export async function createNurbs(source, { degree, points, knots, weights }) {
+    check(Number.isInteger(degree) && degree >= 1 && degree <= 128);
+    check(Array.isArray(points) && points.length > degree && points.length <= 1_000_000);
+    const count = points.length;
+    check(knots === undefined || knots?.length === count + degree + 1);
+    check(weights === undefined || weights?.length === count);
+    const xyz = new Float64Array(3 * count);
+    for (let i = 0; i < count; i++) xyz.set(vector(points[i]), 3 * i);
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, xyz, knots ?? [], weights ?? []);
+    check(wasm.nurbs_new(degree, count, knots !== undefined, weights !== undefined));
+    function sample(t, tangent) {
+        check(Number.isFinite(t) && t >= 0 && t <= 1);
+        return Array.from(geometryResult(wasm, wasm.nurbs_sample(t, tangent)));
+    }
+    return {
+        evaluate: t => sample(t, false),
+        tangent: t => sample(t, true),
+        arcLength() {
+            const length = wasm.nurbs_length();
+            check(Number.isFinite(length));
+            return length;
+        },
+    };
+}
+
+// Scalar motion spline. Supply either controlPoints or [x, derivative, value]
+// constraints. Returned arrays are snapshots of the independent Wasm instance.
+export async function createBSplineFunction(source, options) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const { degree, controlPoints, constraints, knots, ...unknown } = options;
+    const array = v => (Array.isArray(v) || ArrayBuffer.isView(v)) && Number.isInteger(v.length);
+    const interpolate = constraints !== undefined;
+    check(!Object.keys(unknown).length && Number.isInteger(degree) && degree >= 1 && degree <= 128 &&
+        (interpolate ? controlPoints === undefined && Array.isArray(constraints) : array(controlPoints)));
+    const count = interpolate ? constraints.length : controlPoints.length;
+    check(count > degree && count <= (interpolate ? 4096 : 1000000));
+    check(knots === undefined || (array(knots) && knots.length === count + degree + 1));
+    let data = controlPoints;
+    if (interpolate) {
+        data = [];
+        for (const row of constraints) {
+            check(array(row) && row.length === 3 && Number.isInteger(row[1]) && row[1] >= 0 && row[1] <= degree);
+            data.push(row[0], row[1], row[2]);
+        }
+    }
+    const wasm = await instantiate(source);
+    check(typeof wasm.spline_function_create === "function" && typeof wasm.spline_function_evaluate === "function");
+    writeVectors(wasm, wasm.mesh_values, data, knots ?? []);
+    const size = wasm.spline_function_create(degree, count, Number(interpolate));
+    check(size === 3 * count + degree + 1);
+    const values = geometryResult(wasm, size);
+    const knotValues = values.slice(2 * count);
+    return {
+        degree,
+        controlPoints: values.slice(0, count),
+        abscissae: values.slice(count, 2 * count),
+        knots: knotValues,
+        domain: [knotValues[degree], knotValues[count]],
+        evaluate(x, derivative = 0) {
+            check(Number.isFinite(x) && Number.isInteger(derivative) && derivative >= 0 && derivative <= 1024);
+            const result = wasm.spline_function_evaluate(x, derivative);
+            check(Number.isFinite(result));
+            return result;
+        },
+    };
+}
