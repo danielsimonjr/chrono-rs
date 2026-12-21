@@ -2,8 +2,10 @@
 # Usage: bash euler-beam.sh BUILD OUT (shared Chrono_core with FEA).
 # Each row is case, step, time, then four nodes (p,q,v,w_local),
 # and three elements with end forces in world and torques in material axes.
-# The offset variant also appends root force (world) and torque (node-local)
+# The offset and Rayleigh variants also append root force (world) and torque (node-local)
 # on the beam from ChLinkMateFix to ground.
+# Sections: case, step, element, eta, local displacement and rotation,
+# world point and quaternion, local elastic force and moment.
 set -euo pipefail
 build=$(realpath "${1:?Provide a shared Chrono_core build}")
 mkdir -p "${2:?Provide an output directory}"
@@ -21,6 +23,8 @@ cat > "$tmp/probe.cpp" <<'CPP'
 #include <memory>
 #include "chrono/fea/ChBuilderBeam.h"
 #include "chrono/fea/ChMesh.h"
+#include "chrono/fea/ChLoadsBeam.h"
+#include "chrono/physics/ChLoadContainer.h"
 #include "chrono/physics/ChLinkMate.h"
 #include "chrono/physics/ChSystemSMC.h"
 #include "chrono/solver/ChDirectSolverLS.h"
@@ -29,11 +33,12 @@ using namespace chrono;
 using namespace chrono::fea;
 
 int main(int argc, char** argv) {
-    if (argc!=2) return 1;
-    std::ofstream advanced(argv[1]);
-    if (!advanced) return 1;
-    for (int trial : {0, 1, 2, 3}) {
-        auto& out = trial<2 ? std::cout : advanced;
+    if (argc!=4) return 1;
+    std::ofstream advanced(argv[1]), transverse(argv[2]), sections(argv[3]);
+    sections << std::setprecision(17);
+    if (!advanced || !transverse || !sections) return 1;
+    for (int trial : {0, 1, 2, 3, 4}) {
+        auto& out = trial<2 ? std::cout : (trial==4 ? transverse : advanced);
         out << std::setprecision(17);
         auto xyz = [&](const ChVector3d& p) {
             out << ',' << p.x() << ',' << p.y() << ',' << p.z();
@@ -45,7 +50,14 @@ int main(int argc, char** argv) {
         sys.SetSolver(std::make_shared<ChSolverSparseQR>());
         auto mesh = std::make_shared<ChMesh>();
         std::shared_ptr<ChBeamSectionEuler> section;
-        if (trial == 3) {
+        if (trial == 4) {
+            const double mu=1.125, y=.007, z=-.004;
+            auto rayleigh = std::make_shared<ChBeamSectionRayleighAdvancedGeneric>(
+                18000.,1.2,1.35,2.5,.37,.004,-.007,-.01,.003,mu,
+                .0001+mu*z*z,.00015+mu*y*y,-.00003+mu*y*z,y,z);
+            rayleigh->SetArtificialJyyJzzFactor(0.);
+            section=rayleigh;
+        } else if (trial == 3) {
             auto generic = std::make_shared<ChBeamSectionEulerAdvancedGeneric>();
             generic->SetAxialRigidity(18000.);
             generic->SetBendingRigidityY(1.35);
@@ -96,6 +108,19 @@ int main(int argc, char** argv) {
             clamp->Initialize(nodes.front(),ground);
             sys.Add(clamp);
         }
+        if (trial==4) {
+            auto loads=std::make_shared<ChLoadContainer>();
+            auto point=std::make_shared<ChLoadBeamWrench>(builder.GetLastBeamElements()[1]);
+            point->GetLoader()->SetApplication(-.375);
+            point->GetLoader()->SetForce({-.75,.5,-1.25});
+            point->GetLoader()->SetTorque({.125,.25,-.0625});
+            loads->Add(point);
+            auto line=std::make_shared<ChLoadBeamWrenchDistributed>(builder.GetLastBeamElements()[2]);
+            line->GetLoader()->SetForcePerUnit({2.,-4.,.5});
+            line->GetLoader()->SetTorquePerUnit({-.25,.375,.125});
+            loads->Add(line);
+            sys.Add(loads);
+        }
         for (int step=0; step<=96; ++step) {
             if (!step) {
                 sys.Setup();
@@ -114,7 +139,24 @@ int main(int argc, char** argv) {
                 xyz(n->GetPosDt());
                 xyz(n->GetAngVelLocal());
             }
+            int index=0;
             for (auto& element : builder.GetLastBeamElements()) {
+                if (step%48==0) {
+                    for (double eta : {-1.,-.375,0.,.65,1.}) {
+                        ChVector3d u,r,p,force,moment;
+                        ChQuaternion<> q;
+                        element->EvaluateSectionDisplacement(eta,u,r);
+                        element->EvaluateSectionFrame(eta,p,q);
+                        element->EvaluateSectionForceTorque(eta,force,moment);
+                        sections << trial << ',' << step << ',' << index << ',' << eta;
+                        auto vec = [&](ChVector3d a){ sections << ',' << a.x() << ',' << a.y() << ',' << a.z(); };
+                        vec(u); vec(r); vec(p);
+                        sections << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3();
+                        vec(force); vec(moment);
+                        sections << '\n';
+                    }
+                }
+                ++index;
                 ChVectorDynamic<> f(12);
                 element->ComputeInternalForces(f);
                 for (int i=0; i<12; ++i) out << ',' << f(i);
@@ -132,6 +174,8 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/probe.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/probe"
-"$tmp/probe" "$out/euler-beam-offset.csv" > "$out/euler-beam.csv"
+"$tmp/probe" "$out/euler-beam-offset.csv" "$out/euler-beam-rayleigh.csv" "$out/euler-beam-sections.csv" > "$out/euler-beam.csv"
 awk -F, 'NF!=91 || /nan|inf/ {exit 1} END {if (NR!=30) exit 1}' "$out/euler-beam.csv"
 awk -F, 'NF!=97 || /nan|inf/ {exit 1} END {if (NR!=30) exit 1}' "$out/euler-beam-offset.csv"
+awk -F, 'NF!=97 || /nan|inf/ {exit 1} END {if (NR!=15) exit 1}' "$out/euler-beam-rayleigh.csv"
+awk -F, 'NF!=23 || /nan|inf/ {exit 1} END {if (NR!=225) exit 1}' "$out/euler-beam-sections.csv"

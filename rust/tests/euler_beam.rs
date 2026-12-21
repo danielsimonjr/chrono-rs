@@ -59,8 +59,10 @@ fn generic() -> GenericSection {
 fn builder_cantilevers() {
     let mut rows = include_str!("euler-beam.csv")
         .lines()
-        .chain(include_str!("euler-beam-offset.csv").lines());
-    for trial in 0..=3 {
+        .chain(include_str!("euler-beam-offset.csv").lines())
+        .chain(include_str!("euler-beam-rayleigh.csv").lines());
+    let mut stations = include_str!("euler-beam-sections.csv").lines();
+    for trial in 0..=4 {
         let (end, up) = if trial == 0 {
             (Vec3::X * 0.75, Vec3::Y)
         } else {
@@ -69,6 +71,11 @@ fn builder_cantilevers() {
         let mut motion = match trial {
             2 => Motion::with_placement(Vec3::ZERO, end, up, 3, section(true), placed(), &[0]),
             3 => Motion::new_generic(Vec3::ZERO, end, up, 3, generic(), &[0]),
+            4 => {
+                let mut rayleigh = generic();
+                rayleigh.mass.transverse_inertia_per_length = Some([0.0001, 0.00015, -0.00003]);
+                Motion::new_generic(Vec3::ZERO, end, up, 3, rayleigh, &[0])
+            }
             _ => Motion::new(Vec3::ZERO, end, up, 3, section(trial == 1), &[0]),
         }
         .unwrap();
@@ -86,8 +93,74 @@ fn builder_cantilevers() {
                     torque: Vec3::new(-0.125, 0.25, 0.),
                 }
             };
+            if trial == 4 {
+                let point = motion
+                    .point_load(
+                        1,
+                        -0.375,
+                        Load {
+                            force: Vec3::new(-0.75, 0.5, -1.25),
+                            torque: Vec3::new(0.125, 0.25, -0.0625),
+                        },
+                    )
+                    .unwrap();
+                let line = motion
+                    .distributed_load(
+                        2,
+                        Load {
+                            force: Vec3::new(2., -4., 0.5),
+                            torque: Vec3::new(-0.25, 0.375, 0.125),
+                        },
+                    )
+                    .unwrap();
+                for (i, ends) in [(1, point), (2, line)] {
+                    for (load, add) in loads[i..].iter_mut().zip(ends) {
+                        load.force += add.force;
+                        load.torque += add.torque;
+                    }
+                }
+            }
             if step != 0 {
                 motion.step(1. / 512., Vec3::Z * -9.81, &loads).unwrap();
+            }
+            if step % 48 == 0 {
+                for element in 0..3 {
+                    for eta in [-1., -0.375, 0., 0.65, 1.] {
+                        let row: Vec<f64> = stations
+                            .next()
+                            .unwrap()
+                            .split(',')
+                            .map(|field| field.parse().unwrap())
+                            .collect();
+                        assert_eq!(row.len(), 23);
+                        assert_eq!(row[..4], [trial as f64, step as f64, element as f64, eta]);
+                        let s = motion.station(element, eta).unwrap();
+                        let mut values = Vec::new();
+                        for v in [s.displacement, s.rotation_vector, s.position] {
+                            values.extend([v.x, v.y, v.z]);
+                        }
+                        let q = s.rotation;
+                        values.extend([q.w, q.x, q.y, q.z]);
+                        for v in [s.force, s.torque] {
+                            values.extend([v.x, v.y, v.z]);
+                        }
+                        for (i, x) in values.into_iter().enumerate() {
+                            let tol = if i < 13 {
+                                1e-12
+                            } else if i < 16 {
+                                3e-10
+                            } else {
+                                1e-11
+                            };
+                            assert!(
+                                (x - row[i + 4]).abs() < tol,
+                                "station {:?} value {i} {x} vs {}",
+                                &row[..4],
+                                row[i + 4]
+                            );
+                        }
+                    }
+                }
             }
             if !matches!(step, 1 | 49) && step % 8 != 0 {
                 continue;
@@ -153,6 +226,7 @@ fn builder_cantilevers() {
         }
     }
     assert!(rows.next().is_none());
+    assert!(stations.next().is_none());
 }
 
 #[test]
@@ -315,4 +389,40 @@ fn failed_load_preserves_inertial_tangent() {
         assert_eq!(m.nodes(), control.nodes());
         assert_eq!(m.time(), control.time());
     }
+}
+
+#[test]
+fn station_and_equivalent_loads() {
+    let m = Motion::new(Vec3::ZERO, 2. * Vec3::X, Vec3::Y, 1, section(true), &[0]).unwrap();
+    let load = Load {
+        force: Vec3::Y,
+        torque: Vec3::ZERO,
+    };
+    for (i, eta) in [-1., 1.].into_iter().enumerate() {
+        let ends = m.point_load(0, eta, load).unwrap();
+        assert_eq!(ends[i], load);
+        assert_eq!(ends[1 - i], Load::default());
+        assert_eq!(m.station(0, eta).unwrap().position, m.nodes()[i].position);
+    }
+    let [a, b] = m.distributed_load(0, load).unwrap();
+    assert_eq!(a.force, Vec3::Y);
+    assert_eq!(b.force, Vec3::Y);
+    // One Gauss point in ChLoaderBeamWrenchDistributed gives L²/8.
+    assert_eq!(a.torque, 0.5 * Vec3::Z);
+    assert_eq!(b.torque, -a.torque);
+    for u in [1.1, -1.1, f64::NAN] {
+        assert!(m.point_load(0, u, load).is_none());
+        assert!(m.station(0, u).is_none());
+    }
+    assert!(m.station(1, 0.).is_none());
+    assert!(m
+        .distributed_load(
+            0,
+            Load {
+                force: Vec3::Y * f64::INFINITY,
+                ..load
+            }
+        )
+        .is_none());
+    assert!(m.distributed_load(1, load).is_none());
 }

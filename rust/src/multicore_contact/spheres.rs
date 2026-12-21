@@ -187,19 +187,34 @@ fn assemble(
     workers: usize,
 ) -> Option<Vec<Hit>> {
     let mut rows = vec![None; pairs.len()];
-    if rows.is_empty() {
-        return Some(Vec::new());
+    partition(&mut rows, workers, |i| {
+        detect(pairs[i], balls, walls, rotations, padding)
+    })?;
+    let hits: Vec<_> = rows.into_iter().flatten().collect();
+    (hits.len() <= 65_536).then_some(hits)
+}
+
+// Stable output order across worker counts, with the same partition
+// boundaries in the single-threaded Wasm build.
+pub(super) fn partition<T: Send>(
+    rows: &mut [T],
+    workers: usize,
+    compute: impl Fn(usize) -> T + Sync,
+) -> Option<()> {
+    let len = rows.len();
+    if len == 0 {
+        return Some(());
     }
-    let workers = rows.len().min(workers);
-    let run = |start: usize, out: &mut [Option<Hit>]| {
-        for (cell, &pair) in out.iter_mut().zip(&pairs[start..]) {
-            *cell = detect(pair, balls, walls, rotations, padding);
+    let workers = len.min(workers);
+    let run = |start: usize, out: &mut [T]| {
+        for (i, cell) in out.iter_mut().enumerate() {
+            *cell = compute(start + i);
         }
     };
-    let boundary = |k: usize| pairs.len() * k / workers;
+    let boundary = |k: usize| len * k / workers;
     #[cfg(not(target_family = "wasm"))]
     std::thread::scope(|scope| {
-        let mut tail = rows.as_mut_slice();
+        let mut tail = rows;
         for k in 1..workers {
             let start = boundary(k - 1);
             let (out, rest) = tail.split_at_mut(boundary(k) - start);
@@ -215,8 +230,7 @@ fn assemble(
     for k in 0..workers {
         run(boundary(k), &mut rows[boundary(k)..boundary(k + 1)]);
     }
-    let hits: Vec<_> = rows.into_iter().flatten().collect();
-    (hits.len() <= 65_536).then_some(hits)
+    Some(())
 }
 
 impl Settings {
@@ -233,11 +247,12 @@ impl Settings {
         if !dt.is_finite()
             || dt <= 0.
             || !self.recovery_speed.is_finite()
-            || !(1..=4096).contains(&balls.len())
+            || balls.len() > 4096
             || walls.len() > 64
             || !(1..=8).contains(&workers)
             || !(1..=1024).contains(&self.iterations)
             || self.envelope < 0.
+            || !(2. * self.envelope).is_finite()
             || (!rotations.is_empty() && rotations.len() != walls.len())
             || !self.gravity.is_finite()
         {
@@ -261,6 +276,9 @@ impl Settings {
         dt: f64,
         workers: usize,
     ) -> Option<Vec<Hit>> {
+        if balls.is_empty() {
+            return None;
+        }
         let mut hits = self.contacts(balls, walls, &[], dt, workers)?;
         let contacts = hits
             .iter()

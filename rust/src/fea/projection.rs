@@ -15,29 +15,9 @@ mod selection;
 mod surface_pair;
 use super::{Error, ExplicitMethod, Mesh, Vec3};
 use crate::geometry::{triangle_projection, TriangleProjection};
-use crate::solver::{ChronoPsor, Constraint, SolveError};
+use crate::solver::{Constraint, SolveError};
+pub use crate::timestepper::Projection;
 pub use selection::{ContactSettings, MixedContacts};
-
-/// Velocity projection after an unconstrained explicit structural step.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Projection {
-    /// Fraction of the predicted separation to recover, in [0, 1].
-    pub stabilization: f64,
-    /// Absolute recovery limit on each axis (m/s). Zero disables gap recovery.
-    pub max_recovery_speed: f64,
-    /// Each step constructs new constraints with zero initial impulses.
-    pub solver: ChronoPsor,
-}
-
-impl Default for Projection {
-    fn default() -> Self {
-        Self {
-            stabilization: 0.8,
-            max_recovery_speed: 0.,
-            solver: ChronoPsor::default(),
-        }
-    }
-}
 
 /// A stationary plane acting on a free node. The allowed half-space is
 /// dot(unit normal, position) >= offset. Friction is the sliding coefficient.
@@ -820,12 +800,7 @@ impl Mesh {
             return Err(Error::InvalidProjection);
         }
         let limit = settings.max_recovery_speed;
-        if !limit.is_finite()
-            || limit < 0.
-            || !(0. ..=1.).contains(&settings.stabilization)
-            || settings.solver.warm_start
-            || !settings.solver.valid()
-        {
+        if !settings.valid() || settings.solver.warm_start {
             return Err(Error::InvalidProjection);
         }
         self.validate_links(links)?;

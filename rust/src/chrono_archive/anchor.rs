@@ -1,6 +1,7 @@
 //! ChLinkMateGeneric and ChLinkMotorRotation rows for displaced markers and archived solvers.
 //! Each moving body has one motor to a fixed support, so every six-row
-//! block is independent even when several motors share a support.
+//! block is mechanically independent. The iterative solver still needs a
+//! single global residual, line search, and convergence test.
 
 use super::{Motor, SystemSolver};
 use crate::{
@@ -29,10 +30,11 @@ fn project(q: Quat, v: Vec3) -> Vec3 {
     (v * q.w + q.vector().cross(v)) * 0.5
 }
 
-fn row(v: Vec3, w: Vec3, bias: f64) -> Constraint {
+fn row(offset: usize, v: Vec3, w: Vec3, bias: f64) -> Constraint {
     let jac = [v.x, v.y, v.z, w.x, w.y, w.z]
         .into_iter()
         .enumerate()
+        .map(|(i, value)| (offset + i, value))
         .collect();
     Constraint::bilateral(jac, bias)
 }
@@ -132,14 +134,15 @@ impl Anchor {
     // the incoming dt. ArchiveIn resets these values. ADMM also needs the
     // incoming descriptor velocity for its first dual residual.
     fn solve(
-        &mut self,
+        anchors: &mut [Self],
         inv: &[f64],
         free: &[f64],
         previous: &[f64],
         rows: &mut [Constraint],
         dt: f64,
     ) -> Option<Vec<f64>> {
-        let warm = match self.solver {
+        let solver = anchors.first()?.solver;
+        let warm = match solver {
             SystemSolver::Admm(s) => s.warm_start,
             SystemSolver::Bb(s) => s.solver.warm_start,
             SystemSolver::Apgd(s) => s.solver.warm_start,
@@ -147,11 +150,14 @@ impl Anchor {
             SystemSolver::PJacobi(s) => s.solver.warm_start,
         };
         if warm {
-            for (row, force) in rows.iter_mut().zip(self.reactions) {
+            for (row, force) in rows
+                .iter_mut()
+                .zip(anchors.iter().flat_map(|a| a.reactions))
+            {
                 row.lambda = dt * force;
             }
         }
-        let velocity = match self.solver {
+        let velocity = match solver {
             SystemSolver::Psor(s) => s.solver.solve(inv, free, rows).ok()?.velocity,
             SystemSolver::PJacobi(s) => s.solver.solve(inv, free, rows).ok()?.velocity,
             SystemSolver::Bb(s) => {
@@ -177,7 +183,10 @@ impl Anchor {
             }
         };
         if warm {
-            for (row, force) in rows.iter().zip(&mut self.reactions) {
+            for (row, force) in rows
+                .iter()
+                .zip(anchors.iter_mut().flat_map(|a| &mut a.reactions))
+            {
                 *force = row.lambda * dt.recip();
                 if !force.is_finite() {
                     return None;
@@ -187,11 +196,12 @@ impl Anchor {
         Some(velocity)
     }
 
-    pub fn step(
-        &mut self,
-        bodies: &mut [Body],
-        gravity: Vec3,
-        command: Command,
+    fn append(
+        &self,
+        bodies: &[Body],
+        offsets: &[usize],
+        rows: &mut Vec<Constraint>,
+        command: &Command,
         recovery: f64,
         dt: f64,
     ) -> Option<()> {
@@ -204,7 +214,7 @@ impl Anchor {
         } else {
             (self.motor.first, 1.)
         };
-        let rotor = &mut bodies[index];
+        let rotor = &bodies[index];
         let local = rotor.orientation.conjugate();
         let error = a.position - b.position;
         // Both derivatives use the first anchor. The second marker's axes
@@ -218,10 +228,11 @@ impl Anchor {
         };
         let axes = [Vec3::X, Vec3::Y, Vec3::Z];
         let correction = |c: f64| (c / dt).clamp(-recovery, recovery);
-        let mut rows = Vec::with_capacity(6);
+        let offset = offsets[index];
         for axis in axes {
             let n = b.rotation.rotate(axis);
             rows.push(row(
+                offset,
                 n * sign,
                 arm.cross(local.rotate(n * sign)),
                 correction(error.dot(n)),
@@ -230,37 +241,90 @@ impl Anchor {
         for axis in axes {
             let w = local.rotate(b.rotation.rotate(project(q, axis))) * sign;
             let bias = correction(q.vector().dot(axis)) - 0.5 * command.rate * axis.z;
-            rows.push(row(Vec3::ZERO, w, bias));
+            rows.push(row(offset, Vec3::ZERO, w, bias));
         }
 
-        let m = rotor.mass().recip();
-        let i = rotor.inertia;
-        let inv = [m, m, m, i.x.recip(), i.y.recip(), i.z.recip()];
-        let v = rotor.velocity + gravity * dt;
-        let old = local.rotate(rotor.angular_velocity);
-        let gyro = old.cross(Vec3::new(i.x * old.x, i.y * old.y, i.z * old.z));
-        let w = old - Vec3::new(gyro.x / i.x, gyro.y / i.y, gyro.z / i.z) * dt;
-        let free = [v.x, v.y, v.z, w.x, w.y, w.z];
-        let previous = [
-            rotor.velocity.x,
-            rotor.velocity.y,
-            rotor.velocity.z,
-            old.x,
-            old.y,
-            old.z,
-        ];
-        let u = self.solve(&inv, &free, &previous, &mut rows, dt)?;
-        let velocity = Vec3::new(u[0], u[1], u[2]);
-        let spin = Vec3::new(u[3], u[4], u[5]);
-        let delta = Quat::from_axis_angle(spin, dt * spin.norm());
-        rotor.orientation = (rotor.orientation * delta).normalized();
-        rotor.position += velocity * dt;
-        rotor.acceleration = (velocity - rotor.velocity) / dt;
-        rotor.angular_acceleration = rotor.orientation.rotate((spin - old) / dt);
-        rotor.velocity = velocity;
-        rotor.angular_velocity = rotor.orientation.rotate(spin);
-        rotor.validate().ok()?;
+        Some(())
+    }
 
+    /// Gather DOFs in body order and Jacobian rows in link order. The
+    /// caller checked that every dynamic body has exactly one motor.
+    pub fn step_all(
+        anchors: &mut [Self],
+        bodies: &mut [Body],
+        gravity: Vec3,
+        commands: Vec<Command>,
+        recovery: f64,
+        dt: f64,
+    ) -> Option<()> {
+        let size = 6 * anchors.len();
+        let mut offsets = Vec::with_capacity(bodies.len());
+        let mut inv = Vec::with_capacity(size);
+        let mut free = Vec::with_capacity(size);
+        let mut previous = Vec::with_capacity(size);
+        for rotor in bodies.iter() {
+            offsets.push(free.len());
+            if rotor.fixed {
+                continue;
+            }
+            let local = rotor.orientation.conjugate();
+            let m = rotor.mass().recip();
+            let i = rotor.inertia;
+            inv.extend([m, m, m, i.x.recip(), i.y.recip(), i.z.recip()]);
+            let v = rotor.velocity + gravity * dt;
+            let old = local.rotate(rotor.angular_velocity);
+            let gyro = old.cross(Vec3::new(i.x * old.x, i.y * old.y, i.z * old.z));
+            let w = old - Vec3::new(gyro.x / i.x, gyro.y / i.y, gyro.z / i.z) * dt;
+            free.extend([v.x, v.y, v.z, w.x, w.y, w.z]);
+            previous.extend([
+                rotor.velocity.x,
+                rotor.velocity.y,
+                rotor.velocity.z,
+                old.x,
+                old.y,
+                old.z,
+            ]);
+        }
+        let mut rows = Vec::with_capacity(size);
+        for (anchor, command) in anchors.iter().zip(&commands) {
+            anchor.append(bodies, &offsets, &mut rows, command, recovery, dt)?;
+        }
+        let solution = Self::solve(anchors, &inv, &free, &previous, &mut rows, dt)?;
+        for ((rotor, u), old) in bodies
+            .iter_mut()
+            .filter(|b| !b.fixed)
+            .zip(solution.as_chunks::<6>().0)
+            .zip(previous.as_chunks::<6>().0)
+        {
+            let old = Vec3::new(old[3], old[4], old[5]);
+            let velocity = Vec3::new(u[0], u[1], u[2]);
+            let spin = Vec3::new(u[3], u[4], u[5]);
+            let delta = Quat::from_axis_angle(spin, dt * spin.norm());
+            rotor.orientation = (rotor.orientation * delta).normalized();
+            rotor.position += velocity * dt;
+            rotor.acceleration = (velocity - rotor.velocity) / dt;
+            rotor.angular_acceleration = rotor.orientation.rotate((spin - old) / dt);
+            rotor.velocity = velocity;
+            rotor.angular_velocity = rotor.orientation.rotate(spin);
+            rotor.validate().ok()?;
+        }
+        for ((anchor, command), block) in anchors
+            .iter_mut()
+            .zip(commands)
+            .zip(rows.as_chunks::<6>().0)
+        {
+            anchor.scatter(bodies, command, block, dt)?;
+        }
+        Some(())
+    }
+
+    fn scatter(
+        &mut self,
+        bodies: &[Body],
+        command: Command,
+        rows: &[Constraint; 6],
+        dt: f64,
+    ) -> Option<()> {
         // ChLinkMate scatters its reaction in the updated second marker,
         // including the moment of the force due to the remaining gap.
         let (a, b, q) = self.markers(bodies, command.outgoing);

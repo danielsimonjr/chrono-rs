@@ -24,7 +24,13 @@ struct Scalar : ChIntegrand1D<>, ChIntegrand2D<>, ChIntegrand3D<> {
     }
 };
 
-int main() {
+int main(int argc, char**) {
+    if (argc>1) {
+        ChQuadrature::GetStaticTables()->PrintTables();
+        ChQuadratureTables(4,7).PrintTables();
+        ChQuadratureTables(12,16).PrintTables();
+        return 0;
+    }
     std::cerr << std::setprecision(17);
     Scalar f;
     double r = 0;
@@ -48,3 +54,14 @@ CPP
     -I"$root/src" -I"$build" -isystem "$eigen" "$out/quadrature.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/quadrature"
 "$out/quadrature" > "$out/tables.txt" 2> "$out/cpp.csv"
+# Preserve the exact C++ whitespace as unsigned bytes, one row per report.
+"$out/quadrature" tables > "$out/reports.txt"
+python3 - "$out" <<'PYTHON'
+import pathlib,sys
+folder=pathlib.Path(sys.argv[1])
+with (folder/"core-quadrature-report.csv").open("w") as f:
+    reports=(folder/"reports.txt").read_bytes().split(b"PrintTables: ")[1:]
+    assert len(reports)==3
+    for part in reports:
+        print(*(b"PrintTables: "+part),sep=",",file=f)
+PYTHON

@@ -227,6 +227,7 @@ impl Drive {
             speed,
             limit,
             kind,
+            work: None,
         })
     }
 }

@@ -1,5 +1,5 @@
 //! Return integration points for callbacks owned by the Wasm host.
-use super::geometry::DATA;
+use super::geometry::{DATA, INPUT};
 use crate::quadrature::{tetrahedron_rule, triangle_rule, GaussLegendre};
 
 /// Each row is one to three coordinates followed by the table weight.
@@ -47,5 +47,15 @@ pub extern "C" fn quadrature_rule(kind: u32, order: usize) -> usize {
             }
         });
     }
+    size
+}
+
+#[no_mangle]
+pub extern "C" fn quadrature_report(first: usize, last: usize) -> usize {
+    let Some(report) = GaussLegendre::print_tables(first, last) else {
+        return 0;
+    };
+    let size = report.len();
+    INPUT.with(|input| input.replace(report.into_bytes()));
     size
 }

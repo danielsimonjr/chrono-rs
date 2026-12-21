@@ -65,5 +65,5 @@ for (const id of [0, 1, 2]) {
     const { sys } = JSON.parse(await read(`archive-settings-${id}.json`));
     const text = JSON.stringify({ sys });
     await loadSystemSettingsArchive(source, text);
-    await assert.rejects(loadSystemArchive(source, text));
+    (await loadSystemArchive(source, text)).step(dt);
 }

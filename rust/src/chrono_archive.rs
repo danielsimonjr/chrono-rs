@@ -40,7 +40,7 @@ use crate::{
 pub use admm::AdmmArchive;
 pub use apgd::ApgdArchive;
 pub use bb::BbArchive;
-pub use explicit::ExplicitArchive;
+pub use explicit::{ExplicitArchive, ProjectedExplicitArchive};
 pub use factory::{archive_class, inspect_archive, ArchiveClass, ArchiveUse, ARCHIVE_CLASSES};
 pub use functions::FunctionLibrary;
 pub use hht::{HhtArchive, ImplicitArchive, NewmarkArchive};
@@ -500,9 +500,10 @@ impl SystemArchive {
     /// duplicate identities and unresolved references are errors.
     /// Includes default PSOR and fixed-sweep PJacobi. PJacobi supports
     /// centered speed motors with up to 100,000 motor sweeps per step.
-    /// BB, ADMM and APGD accept a single angle or speed motor, including
-    /// displaced markers. Their budgets are limited to 10,000 iterations
-    /// and BB has a maximum Armijo window of 1,000.
+    /// BB and APGD accept up to 128 grounded motors and 10,000 motor
+    /// iterations per step. BB's maximum Armijo window is 1,000. ADMM
+    /// accepts up to 16 motors, 10,000 iterations and a budget of 40,000
+    /// for iterations times motor count squared (dense Schur complement).
     pub fn parse(text: &str) -> Option<Self> {
         if text.len() > MAX_BYTES {
             return None;
@@ -526,10 +527,8 @@ impl SystemArchive {
     fn read(source: Object, checkpoint: bool) -> Option<Self> {
         let solver = SystemSolver::nested(source.object("sys")?.object("solver")?)?;
         let model = Self::read_model(source, checkpoint, solver)?;
-        // Independent blocks are equivalent to a global Jacobi sweep
-        // only when no block can terminate early on its own tolerance.
-        // BB and APGD use one global line search, and ADMM uses one
-        // global residual and penalty update. Restrict them to one motor.
+        // A global solve couples work budgets even for independent rotors.
+        // ADMM also constructs a dense block with six rows per motor.
         let count = model.motors.len();
         let supported = match solver {
             SystemSolver::Psor(s) => !s.verbose && s.solver == crate::solver::ChronoPsor::default(),
@@ -541,11 +540,19 @@ impl SystemArchive {
                         .iter()
                         .all(|m| m.angle.is_none() && !Motor::displaced(&m.local))
             }
-            SystemSolver::Admm(s) => count == 1 && s.max_iterations <= 10_000,
-            SystemSolver::Bb(s) => {
-                count == 1 && s.solver.max_iterations <= 10_000 && s.armijo_window <= 1_000
+            SystemSolver::Admm(s) => {
+                count <= 16
+                    && s.max_iterations <= 10_000
+                    && count * count * s.max_iterations <= 40_000
             }
-            SystemSolver::Apgd(s) => count == 1 && s.solver.max_iterations <= 10_000,
+            SystemSolver::Bb(s) => {
+                count <= 128
+                    && s.solver.max_iterations.checked_mul(count)? <= 10_000
+                    && s.armijo_window <= 1_000
+            }
+            SystemSolver::Apgd(s) => {
+                count <= 128 && s.solver.max_iterations.checked_mul(count)? <= 10_000
+            }
         };
         supported.then_some(model)
     }

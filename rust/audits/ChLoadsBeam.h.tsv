@@ -1,0 +1,20 @@
+name	line	rust	js	evidence
+ChLoaderBeamWrench(mloadable)	47	rust/src/beam/euler/recovery.rs Motion::point_load	beam.pointLoad	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Force and torque passed directly at query time. Returns both equivalent nodal loads for assembly by caller.
+ComputeF(U,F,state_x,state_w)	56	rust/src/beam/euler/recovery.rs Motion::point_load	beam.pointLoad	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Force and torque passed directly at query time. Returns both equivalent nodal loads for assembly by caller.
+SetForce(mf)	66	rust/src/beam/euler/recovery.rs Motion::point_load	beam.pointLoad	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Force and torque passed directly at query time. Returns both equivalent nodal loads for assembly by caller.
+GetForce()	67	missing	missing	missing — No persistent load or loader object.
+SetTorque(mt)	70	rust/src/beam/euler/recovery.rs Motion::point_load	beam.pointLoad	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Force and torque passed directly at query time. Returns both equivalent nodal loads for assembly by caller.
+GetTorque()	71	missing	missing	missing — No persistent load or loader object.
+ChLoadBeamWrench(loadable)	82	rust/src/beam/euler/recovery.rs Motion::point_load	beam.pointLoad	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Force and torque passed directly at query time. Returns both equivalent nodal loads for assembly by caller.
+Clone()	85	missing	missing	missing — No persistent load or loader object.
+GetLoader()	86	missing	missing	missing — No persistent load or loader object.
+ChLoaderBeamWrenchDistributed(mloadable)	104	rust/src/beam/euler/recovery.rs Motion::distributed_load	beam.distributedLoad	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Constant load per unit length with one Gauss point. Returns both equivalent nodal loads for assembly by caller.
+ComputeF(U,F,state_x,state_w)	113	rust/src/beam/euler/recovery.rs Motion::distributed_load	beam.distributedLoad	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Constant load per unit length with one Gauss point. Returns both equivalent nodal loads for assembly by caller.
+GetIntegrationPointsU()	122	rust/src/beam/euler/recovery.rs Motion::distributed_load	beam.distributedLoad	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Constant load per unit length with one Gauss point. Returns both equivalent nodal loads for assembly by caller.
+SetForcePerUnit(mf)	125	rust/src/beam/euler/recovery.rs Motion::distributed_load	beam.distributedLoad	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Constant load per unit length with one Gauss point. Returns both equivalent nodal loads for assembly by caller.
+GetForcePerUnit()	126	missing	missing	missing — No persistent load or loader object.
+SetTorquePerUnit(mt)	129	rust/src/beam/euler/recovery.rs Motion::distributed_load	beam.distributedLoad	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Constant load per unit length with one Gauss point. Returns both equivalent nodal loads for assembly by caller.
+GetTorquePerUnit()	130	missing	missing	missing — No persistent load or loader object.
+ChLoadBeamWrenchDistributed(loadable)	141	rust/src/beam/euler/recovery.rs Motion::distributed_load	beam.distributedLoad	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Constant load per unit length with one Gauss point. Returns both equivalent nodal loads for assembly by caller.
+Clone()	144	missing	missing	missing — No persistent load or loader object.
+GetLoader()	145	missing	missing	missing — No persistent load or loader object.

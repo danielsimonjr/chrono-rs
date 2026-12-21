@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { loadSystemArchive, loadSystemCheckpoint } from "../web/chrono.mjs";
+
+const source = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const read = file => readFile(new URL(file, import.meta.url), "utf8");
+const rows = (await read("archive-multi.csv")).trim().split("\n").map(row => row.split(",").map(Number));
+assert.equal(rows.length, 52);
+const dt = 1 / 128;
+function compare(state, id, restart, step) {
+    const row = rows[8 * id + 4 * Math.min(id, 3) + (restart ? 8 + step - 5 : step - 1)];
+    assert.equal(row.length, 32);
+    assert.deepEqual(row.slice(0, 4), [id, restart, step, state.time]);
+    for (const i of [0, 1]) {
+        const b = state.bodies[1 + i];
+        const data = [...b.position, ...b.rotation, ...b.velocity, ...b.angularVelocity, state.torques[i]];
+        assert.equal(data.length, 14);
+        data.forEach((x, k) => {
+            const reference = row[4 + 14 * i + k];
+            assert.ok(Math.abs(x - reference) < 1e-10,
+                `case ${id} restart ${restart} step ${step} rotor ${i} field ${k}: ${x} vs ${reference}`);
+        });
+    }
+}
+for (let id = 0; id < 5; id++) {
+    const text = await read(`archive-multi-${id}.json`);
+    const original = JSON.parse(text).sys.solver;
+    const file = `archive-multi-resume-${id}.json`;
+    const cpp = await read(file);
+    const live = await loadSystemArchive(source, text);
+    assert.deepEqual(JSON.parse(live.toJson()).sys.solver, original);
+    for (let step = 1; step <= 8; ++step) {
+        compare(live.step(dt), id, 0, step);
+        if (step !== 4) continue;
+        if (id >= 3) {
+            // Short BB and APGD solves leave excessive velocity and spin errors.
+            assert.throws(() => live.checkpointJson());
+            await assert.rejects(loadSystemCheckpoint(source, cpp));
+            continue;
+        }
+        const saved = live.checkpointJson();
+        if (process.argv[3]) await writeFile(join(process.argv[3], file), saved);
+        assert.deepEqual(JSON.parse(saved).sys.solver, original);
+        for (const checkpoint of [cpp, saved]) {
+            await assert.rejects(loadSystemArchive(source, checkpoint));
+            const restored = await loadSystemCheckpoint(source, checkpoint);
+            assert.equal(restored.state().time, 4 * dt);
+            assert.deepEqual(restored.state().torques, [0, 0]);
+            assert.throws(() => restored.checkpointJson());
+            for (let k = 5; k <= 8; ++k) compare(restored.step(dt), id, 1, k);
+            assert.deepEqual(JSON.parse(restored.checkpointJson()).sys.solver, original);
+            restored.reset();
+            compare(restored.step(dt), id, 1, 5);
+        }
+    }
+    live.reset();
+    compare(live.step(dt), id, 0, 1);
+}
+for (const id of [0, 2]) {
+    const obj = JSON.parse(await read(`archive-multi-${id}.json`));
+    obj.sys.solver.m_max_iterations = 5001;
+    await assert.rejects(loadSystemArchive(source, JSON.stringify(obj)));
+}
+
+// References identify rotors independently of the assembly variable order.
+{
+    const obj = JSON.parse(await read("archive-multi-0.json"));
+    const bodies = obj.sys.assembly.bodies;
+    [bodies[1], bodies[2]] = [bodies[2], bodies[1]];
+    const live = await loadSystemArchive(source, JSON.stringify(obj));
+    for (let step = 1; step <= 8; step++) {
+        const state = live.step(dt);
+        const [support, second, first] = state.bodies;
+        compare({ ...state, bodies: [support, first, second] }, 0, 0, step);
+    }
+}
+
+// A failure in the second motor cannot advance the first one.
+{
+    const obj = JSON.parse(await read("archive-multi-0.json"));
+    obj.sys.assembly.links[1].m_func.m_ang_coeff = Number.MAX_VALUE;
+    const live = await loadSystemArchive(source, JSON.stringify(obj));
+    live.step(2);
+    const before = live.state();
+    assert.throws(() => live.step(2));
+    assert.deepEqual(live.state(), before);
+}

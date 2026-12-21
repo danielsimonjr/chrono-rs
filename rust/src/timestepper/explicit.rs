@@ -2,6 +2,7 @@
 //! with first-order state use the pair (x,v) as the integrated variable.
 use super::{Method, SecondOrderMethod, State};
 use crate::linear::LinearError;
+use crate::solver::ChronoPsor;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ExplicitMethod {
@@ -189,5 +190,39 @@ impl ExplicitStepper {
         }
         self.penalty = penalty;
         Ok(next)
+    }
+}
+
+/// Velocity projection after an explicit step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Projection {
+    /// Fraction of the predicted separation to recover, in [0, 1].
+    pub stabilization: f64,
+    /// Absolute recovery limit on each axis (m/s). Zero disables gap recovery.
+    pub max_recovery_speed: f64,
+    /// Lumped PSOR parameters. Structural mesh projections use cold starts.
+    pub solver: ChronoPsor,
+}
+
+impl Default for Projection {
+    fn default() -> Self {
+        Self {
+            stabilization: 0.8,
+            max_recovery_speed: 0.,
+            solver: ChronoPsor::default(),
+        }
+    }
+}
+
+impl Projection {
+    pub const fn timestepper_type(&self) -> &'static str {
+        "CUSTOM"
+    }
+
+    pub(crate) fn valid(&self) -> bool {
+        self.max_recovery_speed.is_finite()
+            && self.max_recovery_speed >= 0.
+            && (0. ..=1.).contains(&self.stabilization)
+            && self.solver.valid()
     }
 }

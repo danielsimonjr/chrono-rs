@@ -1,4 +1,4 @@
-//! Implicit Euler, trapezoidal, Newmark and Hilber–Hughes–Taylor integration of small constrained systems.
+//! Explicit, projected explicit, implicit Euler, trapezoidal, Newmark and Hilber–Hughes–Taylor integration of small constrained systems.
 //!
 //! Like Chrono's ChTimestepperHHT, the correction solves for accelerations
 //! and constraint multipliers at the end of the step. Coordinates here are
@@ -16,7 +16,7 @@ use crate::{
     dense::{Cholesky, MAX_DOF},
     linear::LinearError,
 };
-pub use explicit::ExplicitReport;
+pub use explicit::{ExplicitReport, ProjectedReport};
 pub use implicit::{ImplicitMethod, ImplicitReport, ImplicitSettings};
 pub use slider::{HhtCounts, SliderAssembly, SliderJoint};
 

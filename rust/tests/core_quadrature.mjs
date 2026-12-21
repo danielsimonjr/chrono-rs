@@ -29,3 +29,10 @@ assert.throws(() => q.triangle(6, f));
 assert.throws(() => q.tetrahedron(4, () => NaN));
 assert.throws(() => q.integrate2D(3, [0], y, f));
 assert.throws(() => q.integrate1D(1, 0, Infinity, () => 1));
+
+const reports = (await readFile(new URL("core-quadrature-report.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => String.fromCharCode(...line.split(",").map(Number)));
+assert.deepEqual([q.printTables(), q.printTables(4,7), q.printTables(12,16)], reports);
+assert.throws(() => q.printTables(7,5));
+assert.throws(() => q.printTables(0,3));
+assert.throws(() => q.printTables(1,65));

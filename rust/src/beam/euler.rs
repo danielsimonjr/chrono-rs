@@ -11,6 +11,9 @@ use super::{
 use crate::math::{Quat, Vec3};
 use std::array::from_fn;
 
+mod recovery;
+pub use recovery::Station;
+
 const AXES: [Vec3; 3] = [Vec3::X, Vec3::Y, Vec3::Z];
 
 #[derive(Clone, Copy, Debug)]
@@ -33,7 +36,9 @@ pub struct Section {
 
 /// Direct rigidities and inertia for `ChBeamSectionEulerAdvancedGeneric`.
 /// The polar moment in `mass` is per unit length about the mass center.
-/// Use `None` for transverse inertia, as in the Euler section model.
+/// For Rayleigh beams provide the transverse inertias in mass-centered
+/// axes with `Jyy + Jzz = Jxx`. These correspond to
+/// `ChBeamSectionRayleighAdvancedGeneric` with artificial inertia disabled.
 #[derive(Clone, Copy, Debug)]
 pub struct GenericSection {
     pub ea: f64,
@@ -82,6 +87,7 @@ struct Response {
     // Four maps from element-local vectors into the mixed world and
     // material coordinates of the velocity unknowns.
     frames: [Quat; 4],
+    displacement: [Vec3; 4],
     internal: [Load; 2],
     tension: f64,
 }
@@ -277,6 +283,7 @@ impl Element {
         }
         Some(Response {
             frames,
+            displacement,
             internal,
             tension,
         })
@@ -465,7 +472,6 @@ impl Motion {
                 .into_iter()
                 .chain(p.shear_center)
                 .all(f64::is_finite)
-            || section.mass.transverse_inertia_per_length.is_some()
         {
             return None;
         }
