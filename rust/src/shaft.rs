@@ -42,6 +42,10 @@ impl Shaft {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Link {
+    /// Chrono implicit linearized Euler, with live phase and tooth controls.
+    PhasedGear(PhasedGear),
+    /// Three shafts with configurable phase recovery and disable state.
+    PhasedPlanetary(PhasedPlanetary),
     /// Prescribed relative motion or equal and opposite applied torques.
     /// Positive commands drive A relative to B. The optional torque limit
     /// is in N·m and applies to all three modes.
@@ -338,6 +342,8 @@ impl checkpoint::Train {
 #[derive(Default)]
 struct Updates {
     ratchets: Vec<(usize, f64)>,
+    gears: Vec<(usize, PhasedGear)>,
+    planetaries: Vec<usize>,
     clutches: Vec<(usize, ClutchControl)>,
 }
 
@@ -351,6 +357,14 @@ fn advance_train(
 ) -> Result<Vec<f64>, Error> {
     let mut updates = Updates::default();
     let reactions = solve(shafts, links, converters, engines, dt, &mut updates, driver)?;
+    for (id, gear) in updates.gears {
+        links[id] = Link::PhasedGear(gear);
+    }
+    for id in updates.planetaries {
+        if let Link::PhasedPlanetary(p) = &mut links[id] {
+            p.reaction = reactions[id];
+        }
+    }
     for (i, mut next) in updates.clutches {
         if let Link::ControlledClutch { control, .. } = &mut links[i] {
             // Disabling removes the applied torque, but the Chrono clutch
@@ -370,11 +384,12 @@ fn advance_train(
 }
 
 /// Advance coupled shafts by dt seconds without changing link history.
-/// Use [advance] for trains containing ratchets or linear clutches. Returns the reaction multiplier
+/// Use [advance] for trains containing phased links, ratchets or linear clutches. Returns the reaction multiplier
 /// per link in N·m. For two-shaft links, the torque on B is minus the
 /// multiplier and the torque on A is the multiplier times the gear ratio
 /// (one for all non-gear pairs). Use [Link::planetary_torques] for three-shaft links.
-/// Fully grounded links return zero. Errors leave all shafts unchanged.
+/// For phased compliant gears the multiplier excludes the explicit tooth
+/// loads. Fully grounded links return zero. Errors leave all shafts unchanged.
 pub fn step(shafts: &mut [Shaft], links: &[Link], dt: f64) -> Result<Vec<f64>, Error> {
     solve(shafts, links, &[], &[], dt, &mut Updates::default(), None)
 }
@@ -518,10 +533,43 @@ fn solve(
                 };
                 (a, b, row)
             }
-            Link::Planetary { a, b, c, ratios } => {
-                if !valid_planetary(a, b, c, ratios, shafts.len()) {
+            Link::PhasedGear(mut gear) => {
+                if !gear.valid(shafts.len()) {
                     return Err(Error::InvalidLink(i));
                 }
+                let row = gear.prepare(shafts, dt)?;
+                if !gear.valid(shafts.len()) {
+                    return Err(Error::Overflow);
+                }
+                let [a, b] = gear.shafts;
+                apply(a, gear.loads[0])?;
+                apply(b, gear.loads[1])?;
+                updates.gears.push((i, gear));
+                (a, b, row)
+            }
+            Link::PhasedPlanetary(_) | Link::Planetary { .. } => {
+                let ([a, b, c], ratios, bias) = match link {
+                    Link::PhasedPlanetary(p) => {
+                        if !p.valid(shafts.len()) {
+                            return Err(Error::InvalidLink(i));
+                        }
+                        if p.disabled {
+                            continue;
+                        }
+                        updates.planetaries.push(i);
+                        (
+                            p.shafts,
+                            p.ratios,
+                            p.bias(shafts, dt).ok_or(Error::Overflow)?,
+                        )
+                    }
+                    Link::Planetary { a, b, c, ratios }
+                        if valid_planetary(a, b, c, ratios, shafts.len()) =>
+                    {
+                        ([a, b, c], ratios, 0.)
+                    }
+                    _ => return Err(Error::InvalidLink(i)),
+                };
                 // Fixed shafts have zero velocity. Normalize the remaining
                 // row so changing the common ratio scale does not affect
                 // the solver tolerance or square extreme coefficients.
@@ -535,7 +583,7 @@ fn solve(
                     for (_, r) in &mut terms {
                         *r /= scale;
                     }
-                    rows.push(Constraint::bilateral(terms, 0.));
+                    rows.push(Constraint::bilateral(terms, bias / scale));
                     active.push((i, scale));
                 }
                 continue;
@@ -696,7 +744,8 @@ fn solve(
         reactions[i] = (row.lambda / dt) / scale;
         if !reactions[i].is_finite()
             || (row.lambda != 0. && reactions[i] == 0. && scale != 1.)
-            || (matches!(links[i], Link::Planetary { .. })
+            || matches!(links[i],Link::PhasedGear(g) if !(g.ratio*reactions[i]).is_finite())
+            || (matches!(links[i], Link::Planetary { .. } | Link::PhasedPlanetary(_))
                 && links[i].planetary_torques(reactions[i]).is_none())
         {
             return Err(Error::Overflow);
@@ -770,6 +819,8 @@ mod gear_pair;
 pub use gear_pair::{GearPair, GearState};
 mod motor;
 pub use motor::MotorMode;
+mod phase;
+pub use phase::{GearMode, PhasedGear, PhasedGearState, PhasedPlanetary, PhasedPlanetaryState};
 mod planetary;
 mod torsion;
 pub use torsion::TorsionState;

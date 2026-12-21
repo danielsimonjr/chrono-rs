@@ -50,6 +50,19 @@ impl Bb {
         "BARZILAIBORWEIN"
     }
 
+    pub(crate) fn validate_settings(&self, options: BbOptions) -> Result<(), SolveError> {
+        if self.max_iterations == 0
+            || !self.tolerance.is_finite()
+            || self.tolerance < 0.
+            || (options.record_violation && self.max_iterations > 100_000)
+            || options.armijo_window > i32::MAX as usize
+            || options.armijo_backtrace > 256
+        {
+            return Err(SolveError::InvalidSettings);
+        }
+        Ok(())
+    }
+
     /// Solve a Chrono descriptor with scalar constraints (locked, unilateral
     /// or boxed) followed by optional sliding friction triples. Use
     /// [Self::chrono_default] to reproduce C++ defaults. On success writes
@@ -62,14 +75,8 @@ impl Bb {
         friction: &[f64],
         options: BbOptions,
     ) -> Result<(BbContactSolution, Option<BbHistory>), SolveError> {
-        if self.max_iterations == 0
-            || !self.tolerance.is_finite()
-            || self.tolerance < 0.
-            || (options.record_violation && self.max_iterations > 100_000)
-            || options.armijo_window > i32::MAX as usize
-            || options.armijo_backtrace > 256
-            || friction.len() > constraints.len() / 3
-        {
+        self.validate_settings(options)?;
+        if friction.len() > constraints.len() / 3 {
             return Err(SolveError::InvalidSettings);
         }
         let count = constraints.len();

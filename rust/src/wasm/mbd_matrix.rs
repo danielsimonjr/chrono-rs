@@ -4,6 +4,7 @@ use crate::{
     math::{Quat, Vec3},
     mbd_matrix::{
         double_star33, fm, fp, gl, gl_t_times_v, gl_times_q, gw, star33, star44, Matrix, Matrix33,
+        Matrix43,
     },
 };
 
@@ -42,7 +43,8 @@ fn flat<const R: usize, const C: usize>(m: Matrix<R, C>) -> Vec<f64> {
 /// and double 3×3 stars, the 4×4 star and its two partial transforms.
 /// Modes 9 and 10 apply Gl or its transpose directly.
 /// Modes 11..16 construct scale, diagonal, symmetric, tensor product,
-/// column and angle-axis matrices. Modes 20..25 and 30..35 construct
+/// column and angle-axis matrices. Modes 17 and 18 import and export
+/// column-major ChMatrix43 buffers. Modes 20..25 and 30..35 construct
 /// and extract rotations using the codes of rotation_convert.
 /// Modes 40..42 build raw direction axes, 43 and 44 accept raw quaternion
 /// or angle-axis coefficients. 45 reads the lower self-adjoint triangle.
@@ -80,6 +82,8 @@ pub extern "C" fn mbd_operator(mode: u32) -> usize {
                 v(&data[6..]),
             )),
             (16, 4) => flat(Matrix33::from_angle_axis(data[0], v(&data[1..]))?),
+            (17, 12) => flat(Matrix43::from_column_major(data.try_into().ok()?)),
+            (18, 12) => read::<4, 3>(data)?.to_column_major().to_vec(),
             (20, 4) => flat(Matrix33::from_quaternion(q(data))?),
             (21, 3) => flat(Matrix33::from_rodrigues(v(data))?),
             (22..=25, 3) => flat(Matrix33::from_angles(sequence(mode - 20)?, v(data))?),

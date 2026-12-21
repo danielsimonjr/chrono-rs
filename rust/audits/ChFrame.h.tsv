@@ -63,4 +63,4 @@ operator*(const ChFrame<Real>& Fa, const ChQuaternion<Real>& qb)	482	rust/src/ma
 operator*(const ChQuaternion<Real>& qa, const ChFrame<Real>& Fb)	493	rust/src/math/frame.rs Quat * Frame	createFrameOps.rotated	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Supply frame first in JS.
 operator>>(const ChQuaternion<Real>& qa, const ChFrame<Real>& Fb)	505	rust/src/math/frame.rs Frame * Quat	createFrameOps.transformRotation	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Supply frame first.
 operator>>(const ChFrame<Real>& Fa, const ChQuaternion<Real>& qb)	516	rust/src/math/frame.rs Frame::rotated	createFrameOps.rotated	rust/tests/core_frame.rs + rust/tests/core_frame.mjs
-operator<<(std::ostream& out, const ChFrame<Real>& F)	525	missing	missing	missing — No stream insertion compatibility. Debug formatting differs.
+operator<<(std::ostream& out, const ChFrame<Real>& F)	525	rust/src/math/stream.rs Display	formatMathValue	rust/tests/core_stream.rs + rust/tests/core_stream.mjs — Classic locale, defaultfloat, variable precision.

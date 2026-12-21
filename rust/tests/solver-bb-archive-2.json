@@ -1,0 +1,18 @@
+{
+	"solver"	:
+	{
+		"_version_ChSolverBB"	: 0,
+		"_version_N6chrono19ChIterativeSolverVIE"	: 0,
+		"_version_N6chrono8ChSolverE"	: 0,
+		"solver_type"	: "BARZILAIBORWEIN",
+		"verbose"	: false,
+		"m_max_iterations"	: 31,
+		"m_warm_start"	: false,
+		"m_tolerance"	: 5e-04,
+		"m_omega"	: 0.75,
+		"m_shlambda"	: 0.625,
+		"n_armijo"	: 1,
+		"max_armijo_backtrace"	: 2,
+		"m_use_precond"	: true
+	}
+}

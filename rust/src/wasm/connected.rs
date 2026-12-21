@@ -4,7 +4,7 @@ use crate::surface::TriangleMesh;
 fn read(nv: usize, nf: usize) -> Option<TriangleMesh> {
     DATA.with_borrow(|data| {
         let mut src = data.as_slice();
-        let mesh = read_surface(&mut src, nv, nf, 1 << 16)?;
+        let mesh = read_surface(&mut src, nv, nf, LIMIT)?;
         src.is_empty().then_some(mesh)
     })
 }
@@ -74,4 +74,204 @@ pub extern "C" fn surface_mass_properties(
         out.extend(properties.inertia.into_iter().flatten());
         out.len()
     })
+}
+
+use super::geometry::{index, INPUT};
+use crate::{math::Vec3, mbd_matrix::Matrix, surface::EdgeSplit};
+const LIMIT: usize = 1 << 16;
+
+#[no_mangle]
+pub extern "C" fn surface_transform(nv: usize, nf: usize) -> usize {
+    let mesh = DATA.with_borrow(|data| {
+        let mut src = data.as_slice();
+        let mesh = read_surface(&mut src, nv, nf, LIMIT)?;
+        let &[x, y, z, a, b, c, d, e, f, g, h, i] = src else {
+            return None;
+        };
+        mesh.transformed(
+            Vec3::new(x, y, z),
+            Matrix([[a, b, c], [d, e, f], [g, h, i]]),
+        )
+    });
+    mesh.as_ref().map_or(0, surface_data)
+}
+
+#[no_mangle]
+pub extern "C" fn surface_merge(count: usize) -> usize {
+    let mesh = DATA.with_borrow(|data| {
+        let mut src = data.as_slice();
+        let (mut nv, mut nf) = (0usize, 0usize);
+        let mut meshes = Vec::new();
+        if count > LIMIT / 3 {
+            return None;
+        }
+        for _ in 0..count {
+            let (&[v, f], rest) = src.split_first_chunk()?;
+            let (v, f) = (index(v)?, index(f)?);
+            nv = nv.checked_add(v)?;
+            nf = nf.checked_add(f)?;
+            if nv > LIMIT || nf > LIMIT {
+                return None;
+            }
+            src = rest;
+            meshes.push(read_surface(&mut src, v, f, LIMIT)?);
+        }
+        if !src.is_empty() {
+            return None;
+        }
+        TriangleMesh::merge(&meshes)
+    });
+    mesh.as_ref().map_or(0, surface_data)
+}
+
+#[no_mangle]
+pub extern "C" fn surface_triangles() -> usize {
+    let mesh = DATA.with_borrow(|data| {
+        let (values, tail) = data.as_chunks::<9>();
+        if !tail.is_empty() || values.len() > LIMIT / 3 {
+            return None;
+        }
+        let triangles: Vec<_> = values
+            .iter()
+            .map(|&[a, b, c, d, e, f, g, h, i]| {
+                [Vec3::new(a, b, c), Vec3::new(d, e, f), Vec3::new(g, h, i)]
+            })
+            .collect();
+        TriangleMesh::from_triangles(&triangles)
+    });
+    mesh.as_ref().map_or(0, surface_data)
+}
+
+#[no_mangle]
+pub extern "C" fn surface_faces(nv: usize, nf: usize, canonical: bool) -> usize {
+    let Some(mesh) = read(nv, nf) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        let bbox = mesh.bounds();
+        for p in [bbox.min, bbox.max] {
+            out.extend([p.x, p.y, p.z]);
+        }
+        for p in mesh.face_vertices().flatten() {
+            out.extend([p.x, p.y, p.z]);
+        }
+        for n in mesh.face_normals() {
+            for _ in 0..3 {
+                out.extend([n.x, n.y, n.z]);
+            }
+        }
+        for i in 0..nf {
+            for k in 0..3 {
+                let Some([a, b]) = mesh.edge_indices(i, k, canonical) else {
+                    return 0;
+                };
+                out.extend([a as f64, b as f64]);
+            }
+        }
+        out.len()
+    })
+}
+
+fn samples(split: &EdgeSplit, mut data: &[f64]) -> Option<Vec<f64>> {
+    let mut added = Vec::new();
+    let nv = split.vertex;
+    for _ in 0..32 {
+        let Some((&kind, rest)) = data.split_first() else {
+            break;
+        };
+        let n = if kind == 1. { 3 * nv } else { nv };
+        let (field, tail) = rest.split_at_checked(n)?;
+        data = tail;
+        if !field.iter().all(|x| x.is_finite()) {
+            return None;
+        }
+        match index(kind)? {
+            0 => {
+                let mut v = field.to_vec();
+                split.interpolate(&mut v)?;
+                added.push(v[nv]);
+            }
+            1 => {
+                let mut v: Vec<_> = field
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|&[x, y, z]| Vec3::new(x, y, z))
+                    .collect();
+                split.interpolate(&mut v)?;
+                let p = v[nv];
+                added.extend([p.x, p.y, p.z]);
+            }
+            2 => {
+                let mut v = field
+                    .iter()
+                    .map(|&x| (x as i32 as f64 == x).then_some(x as i32))
+                    .collect::<Option<Vec<_>>>()?;
+                split.interpolate(&mut v)?;
+                added.push(v[nv] as f64);
+            }
+            3 => {
+                let mut v = field
+                    .iter()
+                    .map(|&x| match x {
+                        0. => Some(false),
+                        1. => Some(true),
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                split.interpolate(&mut v)?;
+                added.push(u8::from(v[nv]) as f64);
+            }
+            _ => return None,
+        }
+    }
+    data.is_empty().then_some(added)
+}
+
+#[no_mangle]
+pub extern "C" fn surface_split(nv: usize, nf: usize, face: usize, edge: usize) -> usize {
+    let result = DATA.with_borrow(|data| {
+        let mut src = data.as_slice();
+        let split = read_surface(&mut src, nv, nf, LIMIT)?.split_edge(face, edge)?;
+        if split.mesh.vertices().len() > LIMIT || split.mesh.faces().len() > LIMIT {
+            return None;
+        }
+        let fields = samples(&split, src)?;
+        Some((split, fields))
+    });
+    let Some((split, fields)) = result else {
+        return 0;
+    };
+    surface_data(&split.mesh);
+    DATA.with_borrow_mut(|out| {
+        out.extend(split.edge.map(|i| i as f64));
+        out.extend(split.first.map(|i| i as f64));
+        out.extend(split.second.map_or([-1., -1.], |row| row.map(|i| i as f64)));
+        out.extend(fields);
+        out.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn surface_export(nv: usize, nf: usize, binary: bool) -> usize {
+    let Some(mesh) = read(nv, nf) else {
+        return 0;
+    };
+    let bytes = if binary {
+        let Some(bytes) = mesh.to_stl() else {
+            return 0;
+        };
+        bytes
+    } else {
+        mesh.to_obj().into_bytes()
+    };
+    let size = bytes.len();
+    INPUT.with_borrow_mut(|out| *out = bytes);
+    size
+}
+
+#[no_mangle]
+pub extern "C" fn surface_bytes() -> *const u8 {
+    INPUT.with_borrow(|out| out.as_ptr())
 }

@@ -9,10 +9,11 @@ pub struct Integral {
     start: f64,
     end: f64,
     table: Vec<f64>,
+    order: i32,
 }
 
 impl Integral {
-    /// Build the immutable table once. For consistency with Chrono, evaluate
+    /// Build the initial table. For consistency with Chrono, evaluate
     /// both ends of each interval, including the repeated interior points.
     pub fn new(
         start: f64,
@@ -43,7 +44,48 @@ impl Integral {
             }
             table.push(sum);
         }
-        Some(Self { start, end, table })
+        Some(Self {
+            start,
+            end,
+            table,
+            order: 1,
+        })
+    }
+
+    /// Recompute all samples, preserving the current table on failure.
+    pub fn setup(
+        &mut self,
+        start: f64,
+        end: f64,
+        samples: usize,
+        offset: f64,
+        f: impl FnMut(f64) -> f64,
+    ) -> Option<()> {
+        let mut table = Self::new(start, end, samples, offset, f)?;
+        table.order = self.order;
+        *self = table;
+        Some(())
+    }
+
+    /// Chrono retains this metadata while Setup always integrates once.
+    pub fn set_order(&mut self, order: i32) {
+        self.order = order;
+    }
+
+    pub fn order(&self) -> i32 {
+        self.order
+    }
+    pub fn start(&self) -> f64 {
+        self.start
+    }
+    pub fn end(&self) -> f64 {
+        self.end
+    }
+    pub fn offset(&self) -> f64 {
+        self.table[0]
+    }
+    pub fn sample_count(&self) -> usize {
+        self.table.len()
     }
 
     /// Chrono returns zero outside the closed integration interval, even
@@ -69,5 +111,11 @@ impl Integral {
     /// At jumps the one-sided difference may be large or overflow.
     pub fn sample(&self, x: f64) -> Sample {
         functions::sample(|t| self.value(t), x)
+    }
+}
+
+impl functions::ScalarFunction for Integral {
+    fn value(&self, x: f64) -> f64 {
+        Integral::value(self, x)
     }
 }

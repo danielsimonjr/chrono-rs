@@ -129,3 +129,53 @@ pub fn sample_up_to(
         })
         .collect()
 }
+
+/// ChFunction::OutputToASCIIFile takes a sample count. Advance by repeated
+/// addition, including the final argument even if it rounds past xmax.
+pub(crate) fn ascii_grid(xmin: f64, xmax: f64, samples: usize) -> Option<Vec<f64>> {
+    if !(2..=LIMIT).contains(&samples) {
+        return None;
+    }
+    let step = (xmax - xmin) / (samples - 1) as f64;
+    if !step.is_finite() || step <= 0. {
+        return None;
+    }
+    let mut points = Vec::with_capacity(samples);
+    let mut x = xmin;
+    points.push(x);
+    for _ in 1..samples {
+        let next = x + step;
+        if !next.is_finite() || next <= x {
+            return None;
+        }
+        points.push(next);
+        x = next;
+    }
+    Some(points)
+}
+
+/// Return the X-Y records written by ChFunction::OutputToASCIIFile.
+/// Use a printable ASCII delimiter or tab and 2 to 1,000,000 samples.
+pub fn output_ascii(
+    mut f: impl FnMut(f64) -> f64,
+    xmin: f64,
+    xmax: f64,
+    samples: usize,
+    delimiter: char,
+) -> Option<String> {
+    if !matches!(delimiter, '\t' | ' '..='~') {
+        return None;
+    }
+    let mut out = String::new();
+    for x in ascii_grid(xmin, xmax, samples)? {
+        let y = f(x);
+        if !y.is_finite() {
+            return None;
+        }
+        crate::math::stream::write_number(&mut out, x, 8).ok()?;
+        out.push(delimiter);
+        crate::math::stream::write_number(&mut out, y, 8).ok()?;
+        out.push('\n');
+    }
+    Some(out)
+}

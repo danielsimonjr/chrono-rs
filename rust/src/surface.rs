@@ -3,6 +3,8 @@
 mod collada;
 mod connected;
 pub use connected::{Connectivity, MeshMassProperties, WeldedMesh, WingedEdge};
+mod edit;
+pub use edit::{EdgeSplit, SplitValue};
 mod stl;
 
 use crate::math::Vec3;

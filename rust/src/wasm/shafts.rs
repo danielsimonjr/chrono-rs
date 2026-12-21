@@ -561,6 +561,7 @@ pub extern "C" fn shaft_link_count() -> usize {
 }
 
 mod gear_pair;
+mod phase;
 
 #[no_mangle]
 pub extern "C" fn shaft_motion(id: usize) -> usize {

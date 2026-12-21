@@ -377,6 +377,14 @@ includes negative residuals for the normal and spin rows. With positive
 rolling resistance and zero spinning resistance, Chrono retains the
 trial spin impulse without projecting it.
 
+### BB solver archives
+
+`readBbArchive` and `writeBbArchive` use the same base solver fields as
+the ADMM archive and preserve the BB line search controls. In Rust use
+`chrono_archive::BbArchive`. The reader handles a single standalone
+by-value or shared-pointer root. Supply the descriptor and any warm
+start independently after reload.
+
 ### Mixed Barzilai–Borwein constraints
 
 Use `solveBb` for scalar constraints followed by sliding contact triples.
@@ -503,6 +511,20 @@ for a case where the vertex positions differ from C++.
 closed consistently wound surface. Set `bodyCoordinates` for inertia about
 the centroid. Scale applies to mass and inertia. Reversed winding produces
 negative signed mass. Rust exposes these operations on `surface::TriangleMesh`.
+
+### Splitting mesh edges and exporting geometry
+
+Use `transformMesh` for a full matrix and translation, and `mergeMeshes` to
+combine meshes while keeping their original vertices separate. In Rust these
+operations are `TriangleMesh::transformed` and `TriangleMesh::merge`.
+
+`splitMeshEdge(source, mesh, face, edge, fields)` numbers the local edges
+AB, BC and CA from zero. It inserts one midpoint and splits both incident
+faces at an interior edge. Nonmanifold splits are rejected. Scalar and vector
+attributes use the mean, integer attributes use the maximum and flags use
+logical OR. Recompute adjacency with `meshConnectivity`. `writeObj` and
+`writeStl` export geometry only. The latter rejects coordinates that
+overflow or collapse when converted to single precision.
 
 ### Groups of swept meshes
 
@@ -1323,6 +1345,30 @@ the archive omits it. Inspect the knots and both control handles with
 `seedSegment(point)` selects an initial segment. `trackSegment(i, point)`
 uses the local projection to follow the path. See the
 [C++ reader limitation](PARITY.md#core-numerics) before reloading a file.
+
+### Text output and function sampling
+
+Use `formatMathValue(source, kind, value, precision)` with `vector2`, `vector`,
+`quaternion`, `coordsys` or `frame`. Rust implements `Display` on the matching
+types. Output follows the classic C++ locale with six significant digits
+by default and two spaces between components. A frame splits the position
+and rotation across two lines. Use JSON to preserve full precision.
+
+`createFunctionLambda(source, f, overrides)` accepts analytic `first`,
+`second` and `third` derivatives. Missing orders difference the previous
+method. Rust exposes `functions::ScalarFunction`. Use `outputAscii` on
+`createFunctionAnalysis` for eight-digit tables. `createIntegral` supports
+changing the integrand and interval through `setup`. The stored order is
+metadata and the integration is performed once.
+
+### Tensor components and multibody matrix layout
+
+`createTensorTools` supports physical component edits and upper-triangle
+construction. `principalValues` follows the C++ values-only order of
+largest, smallest and middle. The direction-based result pairs axes with
+ascending eigenvalues. Rust uses `Tensor::principal_values` for the first
+convention. Use `fromColumnMajor43` and `toColumnMajor43` on
+`createMbdMatrices` to exchange 4-by-3 column-major data.
 
 ### Raw matrix operations, splines and distributions
 
@@ -5987,6 +6033,15 @@ Call `converterState(id)` with the converter ID, which is separate from gear and
 - Rust callers add `shaft::converter::Converter` values to `shaft::checkpoint::Train::converters` and use `Train::step`. Converter loads are evaluated at the start of each step before solving gear and clutch constraints. Use small steps for low inertias or large loads.
 
 Run `node converter.mjs chrono_rs.wasm converter.bin > converter.csv` in the package. The five-second launch uses the HMMWV first gear, shaft inertias and converter maps with 80 N·m of engine torque and a lumped 30 kg·m² load. Omit the checkpoint filename or choose a new one each time. From the repository root, run `cargo run --locked --example converter -- path/to/converter.bin path/to/converter.csv` to replay the initial checkpoint and compare all recorded samples.
+
+### Gear phase and compliance
+
+`train.addPhasedGear` and `train.addPhasedPlanetary` retain the initial
+angles and accumulated phase. Adjust `setPhaseCorrection` when changing
+ratios. Use `Train::step` or Rust `shaft::advance` to retain state.
+Check the getter and transmitted torques separately when a planetary
+link is disabled. Stored reactions can persist during disengagement.
+Ordinary velocity-only gears keep their previous behavior.
 
 ### Tracking shaft motion
 

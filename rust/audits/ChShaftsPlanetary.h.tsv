@@ -1,0 +1,41 @@
+name	line	rust	js	evidence
+ChShaftsPlanetary()	35	rust/src/shaft/phase.rs Train::add_phased_planetary	train.addPhasedPlanetary(a,b,c,ratios)	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Attach directly with original [1,1,1] default weights.
+ChShaftsPlanetary(const ChShaftsPlanetary& other)	36	rust/src/shaft.rs Link::clone	copy.restore(train.checkpoint())	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Copies link settings and history. No polymorphic copy or detachment. JS snapshots restore a complete train.
+~ChShaftsPlanetary()	37	missing	missing	missing — No per-link destructor. Lifetime follows the train.
+Clone() const	40	rust/src/shaft.rs Link::clone	copy.restore(train.checkpoint())	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Copies link settings and history. No polymorphic copy or detachment. JS snapshots restore a complete train.
+Initialize(...)	48	rust/src/shaft/phase.rs Train::add_phased_planetary	train.addPhasedPlanetary(a,b,c,ratios)	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Distinct shaft IDs and finite assembly angles required. Local to one train.
+SetDisabled(bool val)	54	rust/src/shaft/phase.rs Train::set_planetary_disabled	train.setPlanetaryDisabled(id,disabled)	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Skips constraint. Getters retain cached reaction, transmitted torque becomes zero.
+GetShaft1() const	57	rust/src/shaft/phase.rs Train::phased_planetary_state → shafts[0]	train.phasedPlanetaryState(id).shafts[0]	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Stable shaft ID instead of raw C++ pointer.
+GetShaft2() const	60	rust/src/shaft/phase.rs Train::phased_planetary_state → shafts[1]	train.phasedPlanetaryState(id).shafts[1]	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Stable shaft ID instead of raw C++ pointer.
+GetShaft3() const	63	rust/src/shaft/phase.rs Train::phased_planetary_state → shafts[2]	train.phasedPlanetaryState(id).shafts[2]	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Stable shaft ID instead of raw C++ pointer.
+GetSpeedShaft1() const	66	rust/src/shaft/phase.rs Train::phased_planetary_state → speeds[0]	train.phasedPlanetaryState(id).speeds[0]	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Stored shaft speed in rad/s.
+GetSpeedShaft2() const	69	rust/src/shaft/phase.rs Train::phased_planetary_state → speeds[1]	train.phasedPlanetaryState(id).speeds[1]	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Stored shaft speed in rad/s.
+GetSpeedShaft3() const	72	rust/src/shaft/phase.rs Train::phased_planetary_state → speeds[2]	train.phasedPlanetaryState(id).speeds[2]	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Stored shaft speed in rad/s.
+SetTransmissionRatios(double r1, double r2, double r3)	79	rust/src/shaft/phase.rs Train::set_planetary_ratios	train.setPlanetaryRatios(id,weights)	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Require three finite weights with at least two nonzero.
+SetTransmissionRatioOrdinary(double t0)	100	rust/src/shaft/phase.rs Train::set_planetary_ordinary	train.setPlanetaryRatios(id,t)	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Carrier-held ratio maps to [1-t,t,-1].
+GetTransmissionRatioOrdinary() const	108	rust/src/shaft/phase.rs Train::phased_planetary_state → ordinary	train.phasedPlanetaryState(id).ordinary	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Returns None/null for an undefined or overflowing quotient.
+GetTransmissionR1() const	111	rust/src/shaft/phase.rs Train::phased_planetary_state → ratios[0]	train.phasedPlanetaryState(id).ratios[0]	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Unscaled input coefficient.
+GetTransmissionR2() const	114	rust/src/shaft/phase.rs Train::phased_planetary_state → ratios[1]	train.phasedPlanetaryState(id).ratios[1]	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Unscaled input coefficient.
+GetTransmissionR3() const	117	rust/src/shaft/phase.rs Train::phased_planetary_state → ratios[2]	train.phasedPlanetaryState(id).ratios[2]	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Unscaled input coefficient.
+AvoidPhaseDrift(bool avoid)	122	rust/src/shaft/phase.rs Train::set_phase_correction	train.setPhaseCorrection(id,enabled)	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Toggle bounded correction at the original shaft angles. No change of reference on ratio edits.
+GetReaction1() const	125	rust/src/shaft/phase.rs Train::phased_planetary_state → reactions[0]	train.phasedPlanetaryState(id).reactions[0]	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Signed torque from current weights and last active multiplier.
+GetReaction2() const	128	rust/src/shaft/phase.rs Train::phased_planetary_state → reactions[1]	train.phasedPlanetaryState(id).reactions[1]	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Signed torque from current weights and last active multiplier.
+GetTorqueReactionOn3() const	131	rust/src/shaft/phase.rs Train::phased_planetary_state → reactions[2]	train.phasedPlanetaryState(id).reactions[2]	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Signed torque from current weights and last active multiplier.
+SupportsCheckpoint() const	134	rust/src/shaft/checkpoint.rs save_train and load	train.checkpoint() and restore(bytes)	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Preserves initial phase, weights, last reaction and enable flags. No C++ byte compatibility.
+ArchiveOut(ChArchiveOut& archive_out)	137	missing	missing	missing — No Chrono object archive mapping. Port uses separate train snapshots.
+ArchiveIn(ChArchiveIn& archive_in)	140	missing	missing	missing — No Chrono object archive mapping. Port uses separate train snapshots.
+GetNumAffectedCoords() const [private]	163	missing	missing	missing — Three shaft coordinates, no affected-size callback.
+GetNumConstraintsBilateral() [private]	166	missing	missing	missing — One bilateral row if enabled. No private nominal-count callback.
+Update(double time, UpdateFlags update_flags) [private]	169	missing	missing	missing — No ChPhysicsItem update flags. Upstream delegates to parent class.
+IntStateGatherReactions(...) [private]	171	missing	missing	missing — No external descriptor vector gather.
+IntStateScatterReactions(...) [private]	172	rust/src/shaft.rs advance_train	train.step(dt)	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Internal accepted-step reaction commit. No vector scatter interface.
+IntLoadResidual_CqL(...) [private]	173	rust/src/shaft.rs solve	train.step(dt)	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Internal impulse solve. Compared to signed angular momentum. No arbitrary external residual.
+IntLoadConstraint_C(...) [private]	174	rust/src/shaft/phase.rs correction	train.step(dt)	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Rigid phase residual divided by dt, clamped to ±0.6 rad/s. No arbitrary factor callback.
+IntToDescriptor(...) [private]	175	missing	missing	missing — No ChSystemDescriptor transfer API.
+IntFromDescriptor(...) [private]	181	missing	missing	missing — No ChSystemDescriptor transfer API.
+InjectConstraints(...) [private]	183	rust/src/shaft.rs solve	train.step(dt)	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Internal constraint row insertion. No descriptor callback.
+LoadConstraintJacobians() [private]	184	rust/src/shaft.rs solve	train.step(dt)	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Latest weights in internal velocity row. No explicit descriptor interface.
+ConstraintsBiReset() [private]	186	missing	missing	missing — No legacy reset API. Rows are rebuilt each step.
+ConstraintsBiLoad_C(...) [private]	187	missing	missing	missing — No legacy position callback. C++ legacy path adds zero.
+ConstraintsBiLoad_Ct(...) [private]	188	missing	missing	missing — Legacy no-op without a separate API.
+ConstraintsFetch_react(double factor = 1) [private]	189	rust/src/shaft.rs solve	train.step(dt)	rust/tests/shaft_phase.rs + rust/tests/shaft_phase.mjs — Recovers physical multiplier from impulses and timestep. No arbitrary scale callback.

@@ -1,13 +1,9 @@
 //! Standalone ChSolverADMM archives. Field names and version tags follow
 //! ChSolver, ChIterativeSolverVI and ChSolverADMM in Chrono (BSD-3-Clause).
-use super::{Object, MAX_BYTES, MAX_ID};
+use super::vi::ViSettings;
 use crate::solver::{Admm, AdmmOptions, AdmmStepPolicy, AdmmSteps};
 
-const VERSIONS: [&str; 3] = [
-    "_version_ChSolverADMM",
-    "_version_N6chrono19ChIterativeSolverVIE",
-    "_version_N6chrono8ChSolverE",
-];
+const CLASS: &str = "ChSolverADMM";
 
 const POLICIES: [(AdmmStepPolicy, &str); 4] = [
     (AdmmStepPolicy::None, "NONE"),
@@ -64,17 +60,20 @@ impl Default for AdmmArchive {
 }
 
 impl AdmmArchive {
-    fn checked_solver(&self) -> Option<Admm> {
-        if self.object_id.is_some_and(|id| !(1..=MAX_ID).contains(&id))
-            || self.max_iterations > i32::MAX as usize
-            || !self.tolerance.is_finite()
-            || self.tolerance < 0.
-            || [self.omega, self.sharpness_lambda]
-                .iter()
-                .any(|&v| !v.is_finite() || v <= 0.)
-        {
-            return None;
+    fn vi_settings(&self) -> ViSettings {
+        ViSettings {
+            object_id: self.object_id,
+            verbose: self.verbose,
+            warm_start: self.warm_start,
+            tolerance: self.tolerance,
+            omega: self.omega,
+            sharpness_lambda: self.sharpness_lambda,
+            max_iterations: self.max_iterations,
         }
+    }
+
+    fn checked_solver(&self) -> Option<Admm> {
+        self.vi_settings().validate()?;
         let solver = Admm {
             max_iterations: self.max_iterations,
             rho: self.rho,
@@ -108,52 +107,31 @@ impl AdmmArchive {
 
     /// Parse a version-zero solver. Reject unknown fields to prevent losing data on edits.
     pub fn from_json(text: &str) -> Option<Self> {
-        if text.len() > MAX_BYTES {
-            return None;
-        }
-        let root = Object::parse_archive(text)?;
-        let o = root.object("solver")?;
-        if !root.only_keys(&["solver"])
-            || o.string("solver_type")? != Admm::default().solver_type()
-            || VERSIONS.iter().any(|tag| o.id(tag) != Some(0))
-        {
-            return None;
-        }
-        let object_id = if o.contains("_type") {
-            if o.string("_type")? != "ChSolverADMM" {
-                return None;
-            }
-            Some(o.id("_object_ID")?)
-        } else {
-            None
-        };
-        // All twenty required fields are individually decoded, plus two pointer tags.
-        if o.keys().count() != if object_id.is_some() { 22 } else { 20 } {
-            return None;
-        }
-        let name = o.string("stepadjust_type")?;
-        let policy = POLICIES.iter().find(|(_, tag)| *tag == name)?.0;
-        let archive = Self {
-            object_id,
-            verbose: o.boolean("verbose")?,
-            warm_start: o.boolean("m_warm_start")?,
-            tolerance: o.number("m_tolerance")?,
-            omega: o.number("m_omega")?,
-            sharpness_lambda: o.number("m_shlambda")?,
-            max_iterations: o.id("m_max_iterations")? as usize,
-            precondition: o.boolean("precond")?,
-            rho: o.number("rho")?,
-            rho_bilaterals: o.number("rho_b")?,
-            sigma: o.number("sigma")?,
-            primal_tolerance: o.number("tol_prim")?,
-            dual_tolerance: o.number("tol_dual")?,
-            steps: AdmmSteps {
-                policy,
-                each: o.id("stepadjust_each")? as usize,
-                threshold: o.number("stepadjust_threshold")?,
-                max_factor: o.number("stepadjust_maxfactor")?,
-            },
-        };
+        let archive = ViSettings::read(text, CLASS, Admm::default().solver_type(), 10, |vi, o| {
+            let name = o.string("stepadjust_type")?;
+            let policy = POLICIES.iter().find(|(_, tag)| *tag == name)?.0;
+            Some(Self {
+                object_id: vi.object_id,
+                verbose: vi.verbose,
+                warm_start: vi.warm_start,
+                tolerance: vi.tolerance,
+                omega: vi.omega,
+                sharpness_lambda: vi.sharpness_lambda,
+                max_iterations: vi.max_iterations,
+                precondition: o.boolean("precond")?,
+                rho: o.number("rho")?,
+                rho_bilaterals: o.number("rho_b")?,
+                sigma: o.number("sigma")?,
+                primal_tolerance: o.number("tol_prim")?,
+                dual_tolerance: o.number("tol_dual")?,
+                steps: AdmmSteps {
+                    policy,
+                    each: o.id("stepadjust_each")? as usize,
+                    threshold: o.number("stepadjust_threshold")?,
+                    max_factor: o.number("stepadjust_maxfactor")?,
+                },
+            })
+        })?;
         archive.checked_solver()?;
         Some(archive)
     }
@@ -161,37 +139,21 @@ impl AdmmArchive {
     /// Write the exact set of fields persisted by ChSolverADMM::ArchiveOut.
     pub fn to_json(&self) -> Option<String> {
         let solver = self.checked_solver()?;
-        let mut o = Object::default();
-        if let Some(id) = self.object_id {
-            o.insert_text("_type", "ChSolverADMM");
-            o.insert_integer("_object_ID", id);
-        }
-        for tag in VERSIONS {
-            o.insert_integer(tag, 0);
-        }
-        o.insert_text("solver_type", solver.solver_type());
-        o.insert_boolean("verbose", self.verbose);
-        o.insert_boolean("m_warm_start", self.warm_start);
-        o.insert_integer("m_max_iterations", self.max_iterations as u32);
-        o.insert_number("m_tolerance", self.tolerance);
-        o.insert_number("m_omega", self.omega);
-        o.insert_number("m_shlambda", self.sharpness_lambda);
-        o.insert_boolean("precond", self.precondition);
-        o.insert_number("rho", self.rho);
-        o.insert_number("rho_b", self.rho_bilaterals);
-        o.insert_number("sigma", self.sigma);
-        o.insert_number("tol_prim", self.primal_tolerance);
-        o.insert_number("tol_dual", self.dual_tolerance);
-        o.insert_integer("stepadjust_each", self.steps.each as u32);
-        o.insert_number("stepadjust_threshold", self.steps.threshold);
-        o.insert_number("stepadjust_maxfactor", self.steps.max_factor);
         let name = POLICIES
             .iter()
             .find(|(policy, _)| *policy == self.steps.policy)?
             .1;
-        o.insert_text("stepadjust_type", name);
-        let mut root = Object::default();
-        root.insert_object("solver", o);
-        root.to_archive()
+        self.vi_settings().write(CLASS, solver.solver_type(), |o| {
+            o.insert_boolean("precond", self.precondition);
+            o.insert_number("rho", self.rho);
+            o.insert_number("rho_b", self.rho_bilaterals);
+            o.insert_number("sigma", self.sigma);
+            o.insert_number("tol_prim", self.primal_tolerance);
+            o.insert_number("tol_dual", self.dual_tolerance);
+            o.insert_integer("stepadjust_each", self.steps.each as u32);
+            o.insert_number("stepadjust_threshold", self.steps.threshold);
+            o.insert_number("stepadjust_maxfactor", self.steps.max_factor);
+            o.insert_text("stepadjust_type", name);
+        })
     }
 }

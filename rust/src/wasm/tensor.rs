@@ -1,4 +1,4 @@
-use super::geometry::DATA;
+use super::geometry::{index, DATA};
 use crate::tensor::Tensor;
 
 fn matrix(data: &[f64]) -> Option<[[f64; 3]; 3]> {
@@ -17,8 +17,14 @@ fn query(mode: u32, engineering: bool, data: &[f64]) -> Option<Vec<f64>> {
             t.voigt()
         }
     };
-    if mode == 2 {
-        return Some(encode(Tensor::from_matrix(matrix(data)?)?).to_vec());
+    if matches!(mode, 2 | 4) {
+        let m = matrix(data)?;
+        let t = if mode == 2 {
+            Tensor::from_matrix(m)?
+        } else {
+            Tensor::from_upper_triangle(m)?
+        };
+        return Some(encode(t).to_vec());
     }
     let (first, rest) = data.split_at_checked(6)?;
     let values = first.try_into().ok()?;
@@ -46,6 +52,16 @@ fn query(mode: u32, engineering: bool, data: &[f64]) -> Option<Vec<f64>> {
         3 if !engineering => Some(vec![
             t.work(Tensor::from_engineering(rest.try_into().ok()?)?)
         ]),
+        5 => {
+            let &[i, j] = rest else { return None };
+            Some(vec![t.component(index(i)?, index(j)?)?])
+        }
+        6 => {
+            let &[i, j, value] = rest else { return None };
+            Some(encode(t.with_component(index(i)?, index(j)?, value)?).to_vec())
+        }
+        7 if rest.is_empty() => Some(t.principal_values()?.to_vec()),
+        8 if rest.is_empty() => Some(encode(t.deviator()).to_vec()),
         _ => None,
     }
 }

@@ -27,6 +27,8 @@ pub struct Train {
 
 fn valid(link: Link, count: usize) -> bool {
     let (a, b, ok) = match link {
+        Link::PhasedGear(g) => return g.valid(count),
+        Link::PhasedPlanetary(p) => return p.valid(count),
         Link::Planetary { a, b, c, ratios } => return valid_planetary(a, b, c, ratios, count),
         Link::Motor {
             a,
@@ -206,6 +208,43 @@ fn write_train(
             return None;
         }
         match link {
+            Link::PhasedGear(g) => {
+                w.u8(9)?;
+                for id in g.shafts {
+                    w.usize(id)?;
+                }
+                for v in g.phases {
+                    w.f64(v)?;
+                }
+                w.f64(g.ratio)?;
+                w.bool(g.avoid)?;
+                w.bool(g.compliant)?;
+                w.f64(g.stiffness)?;
+                w.f64(g.damping)?;
+                w.bool(g.previous.is_some())?;
+                if let Some(previous) = g.previous {
+                    w.f64(previous)?;
+                }
+                w.f64(g.compliance)?;
+                for v in g.loads {
+                    w.f64(v)?;
+                }
+            }
+            Link::PhasedPlanetary(p) => {
+                w.u8(10)?;
+                for id in p.shafts {
+                    w.usize(id)?;
+                }
+                for v in p.phases {
+                    w.f64(v)?;
+                }
+                for v in p.ratios {
+                    w.f64(v)?;
+                }
+                w.bool(p.avoid)?;
+                w.bool(p.disabled)?;
+                w.f64(p.reaction)?;
+            }
             Link::Gear { a, b, ratio } => {
                 w.u8(0)?;
                 w.usize(a)?;
@@ -337,10 +376,19 @@ fn write_train(
         }
     }
     w.usize(reactions.len())?;
-    for &reaction in reactions {
-        w.f64(reaction)?;
+    for (&link, &reaction) in links.iter().zip(reactions) {
+        w.f64(checked_reaction(link, reaction)?)?;
     }
     Some(w)
+}
+
+fn checked_reaction(link: Link, multiplier: f64) -> Option<f64> {
+    let ok = match link {
+        Link::PhasedGear(g) => (g.ratio * multiplier).is_finite(),
+        Link::PhasedPlanetary(p) => p.ratios.iter().all(|r| (r * multiplier).is_finite()),
+        _ => true,
+    };
+    ok.then_some(multiplier)
 }
 
 fn read_curve(r: &mut Reader<'_>) -> Option<Vec<[f64; 2]>> {
@@ -378,6 +426,26 @@ pub fn load(bytes: &[u8]) -> Option<Train> {
         let a = r.usize()?;
         let b = r.usize()?;
         let link = match kind {
+            9 => Link::PhasedGear(super::PhasedGear {
+                shafts: [a, b],
+                phases: [r.f64()?, r.f64()?],
+                ratio: r.f64()?,
+                avoid: r.bool()?,
+                compliant: r.bool()?,
+                stiffness: r.f64()?,
+                damping: r.f64()?,
+                previous: if r.bool()? { Some(r.f64()?) } else { None },
+                compliance: r.f64()?,
+                loads: [r.f64()?, r.f64()?],
+            }),
+            10 => Link::PhasedPlanetary(super::PhasedPlanetary {
+                shafts: [a, b, r.usize()?],
+                phases: [r.f64()?, r.f64()?, r.f64()?],
+                ratios: [r.f64()?, r.f64()?, r.f64()?],
+                avoid: r.bool()?,
+                disabled: r.bool()?,
+                reaction: r.f64()?,
+            }),
             0 => Link::Gear {
                 a,
                 b,
@@ -464,8 +532,8 @@ pub fn load(bytes: &[u8]) -> Option<Train> {
     if count > train.links.len() {
         return None;
     }
-    for _ in 0..count {
-        train.reactions.push(r.f64()?);
+    for &link in &train.links[..count] {
+        train.reactions.push(checked_reaction(link, r.f64()?)?);
     }
     if tag != TAG {
         // Three shaft indices plus two curve lengths, before any samples.
