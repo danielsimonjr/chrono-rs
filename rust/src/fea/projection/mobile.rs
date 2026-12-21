@@ -647,7 +647,7 @@ impl Mesh {
         split: usize,
         frame: impl Fn(usize) -> Frame,
         body_hits: Vec<([usize; 4], crate::geometry::Contact)>,
-        body_material: Option<SurfaceMaterial>,
+        body_materials: Option<&[SurfaceMaterial]>,
     ) -> Result<Vec<ConstraintPair>, Error> {
         let internal = if skin_material.is_some() && radius > 0. && faces.len() > 1 {
             skin.indexed_xyz_contacts(None, [eb; 2], [radius; 2], None)
@@ -655,10 +655,11 @@ impl Mesh {
         } else {
             Vec::new()
         };
-        let mut pairs = Vec::with_capacity(hits.len() + internal.len());
+        let mut pairs = Vec::with_capacity(hits.len() + internal.len() + body_hits.len());
         for (pair, hit) in children.ordered_contacts(hits, internal, split, body_hits) {
             match pair {
                 SurfacePair::Bodies(a, b, i, j) => {
+                    let materials = body_materials.ok_or(Error::InvalidProjection)?;
                     pairs.push(ConstraintPair::Bodies(
                         RigidPairContact {
                             bodies: [a, b],
@@ -670,7 +671,7 @@ impl Mesh {
                             force: Vec3::ZERO,
                         },
                         [frame(a), frame(b)],
-                        body_material.ok_or(Error::InvalidProjection)?,
+                        materials[a].compose(materials[b]),
                         bounce_threshold,
                     ));
                 }

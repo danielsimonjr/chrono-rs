@@ -881,7 +881,7 @@ fn step_rigid_batch(
     let stack = matches!(mode, RigidBatch::Stack);
     let separate = stack || matches!(mode, RigidBatch::WithMaterials);
     let combined = separate || matches!(mode, RigidBatch::WithSelfContact(..));
-    if !(1..=256).contains(&body_count) || (stack && body_count != 2) {
+    if !(1..=256).contains(&body_count) || (stack && body_count < 2) {
         return -1;
     }
     DATA.with_borrow_mut(|data| {
@@ -910,12 +910,18 @@ fn step_rigid_batch(
             bodies.push(read_rigid_body(&mut input, counts)?);
             ends.push(data.len() - input.len());
         }
+        // Each unordered pair of single-face bodies can add four witnesses.
+        let max_pair_hits = if stack {
+            2 * body_count * (body_count - 1)
+        } else {
+            0
+        };
         let extra = rigid_output_space(
             rigid_faces,
             face_count,
             17 + usize::from(indexed),
             combined,
-            if stack { 4 } else { 0 },
+            max_pair_hits,
             settings.solver.max_iterations,
         )?;
         let body_len = data.len() - input.len();

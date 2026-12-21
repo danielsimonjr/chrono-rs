@@ -3049,8 +3049,8 @@ Across 64 steps at each of friction 0 and 0.5, the C++ reference records
 901 contacts, including 438 carrying load. The native and Wasm tests
 compare node and body motion, contacts and reactions. The supports
 exclude one another and share one contact law with the deformable faces.
-The next test varies the materials. The stack case below adds rigid-to-rigid
-contact for two single-face bodies.
+The next test varies the materials. The stack cases below add rigid-to-rigid
+contact for single-face bodies.
 
 ### Different contact materials on moving supports
 
@@ -3083,8 +3083,24 @@ The native and Wasm tests replay 64 steps each at friction 0 and 0.5
 with zero restitution. The upper-to-XYZ contacts disappear after step 44.
 All 384 rigid pair contacts and 264 surface contacts are checked, including
 454 carrying load. The tests compare incoming witnesses, forces, torques
-and motion. This case does not establish parity for more than two rigid
-bodies, multiple faces per rigid body or simultaneous self-contact.
+and motion.
+
+### Load transfer through three moving rigid triangles
+
+The same generator writes `OUT/three.csv` for
+`rust/tests/fea-bullet-stack-three.csv`. A 16 kg triangle sits below
+the original two supports. At both friction settings the dispatcher
+visits the lower pair, the upper pair and then the deformable face.
+Each interface reports three contacts until step 45. The last 19 steps
+retain only the two rigid pairs. The Rust and Wasm replays check 1,038
+contacts across both runs, including 879 carrying load.
+
+The stack API accepts 2–256 single-face rigid bodies in native Rust.
+Sparse tests exercise nonconsecutive body IDs and independent pair
+materials. Wasm also budgets all possible pairs and solver iterations.
+The C++ comparison covers two and three bodies. Multiple faces per
+rigid body and simultaneous deformable self-contact in a rigid stack
+remain unverified.
 
 ### Crossing a deforming seam
 

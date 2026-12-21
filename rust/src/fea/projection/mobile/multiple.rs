@@ -55,6 +55,25 @@ impl RigidTriangleHistory {
     }
 }
 
+// Validate every input before any minimum can mask an invalid coefficient.
+fn batch_materials(
+    materials: &[SurfaceMaterial],
+    count: usize,
+) -> Result<(Vec<SurfaceMaterial>, SurfaceMaterial), Error> {
+    let (skin, rigid) = materials.split_last().ok_or(Error::InvalidProjection)?;
+    if rigid.len() != count || !(1..=256).contains(&count) {
+        return Err(Error::InvalidProjection);
+    }
+    Ok((
+        rigid
+            .iter()
+            .copied()
+            .map(SurfaceMaterial::chrono)
+            .collect::<Result<_, _>>()?,
+        skin.chrono()?,
+    ))
+}
+
 impl Mesh {
     /// Project up to 256 moving triangles against a common XYZ surface.
     /// Each contact carries its body index and the world force on the mesh.
@@ -194,15 +213,7 @@ impl Mesh {
         settings: Projection,
         history: &mut RigidTriangleHistory,
     ) -> Result<MultipleContacts, Error> {
-        let (skin, rigid) = materials.split_last().ok_or(Error::InvalidProjection)?;
-        if rigid.len() != bodies.len() || !(1..=256).contains(&bodies.len()) {
-            return Err(Error::InvalidProjection);
-        }
-        let skin = skin.chrono()?;
-        let interfaces = rigid
-            .iter()
-            .map(|m| Ok(m.chrono()?.compose(skin)))
-            .collect::<Result<Vec<_>, Error>>()?;
+        let (rigid, skin) = batch_materials(materials, bodies.len())?;
         self.step_rigid_batch(
             dt,
             bodies,
@@ -210,7 +221,7 @@ impl Mesh {
             radii,
             envelopes,
             skin,
-            |i| interfaces[i],
+            |i| rigid[i].compose(skin),
             bounce_threshold,
             settings,
             history,
@@ -220,9 +231,9 @@ impl Mesh {
         .map(|result| result.surface)
     }
 
-    /// Couple two single-triangle rigid bodies with each other and an XYZ surface.
+    /// Couple 2–256 single-triangle rigid bodies with each other and an XYZ surface.
     /// Supply materials in body order followed by the deformable material.
-    /// Both rigid bodies use the first radius and envelope.
+    /// All rigid bodies use the first radius and envelope.
     #[allow(clippy::too_many_arguments)]
     pub fn step_rigid_stack(
         &mut self,
@@ -236,14 +247,10 @@ impl Mesh {
         settings: Projection,
         history: &mut RigidTriangleHistory,
     ) -> Result<StackContacts, Error> {
-        let [a, b, skin] = materials else {
-            return Err(Error::InvalidProjection);
-        };
-        if bodies.len() != 2 || bodies.iter().any(|m| m.faces.len() != 1) {
+        let (rigid, skin) = batch_materials(materials, bodies.len())?;
+        if bodies.len() < 2 || bodies.iter().any(|m| m.faces.len() != 1) {
             return Err(Error::InvalidProjection);
         }
-        let skin = skin.chrono()?;
-        let rigid = [a.chrono()?, b.chrono()?];
         self.step_rigid_batch(
             dt,
             bodies,
@@ -256,7 +263,7 @@ impl Mesh {
             settings,
             history,
             true,
-            Some(rigid[0].compose(rigid[1])),
+            Some(&rigid),
         )
     }
 
@@ -274,7 +281,7 @@ impl Mesh {
         settings: Projection,
         history: &mut RigidTriangleHistory,
         include_self: bool,
-        body_material: Option<SurfaceMaterial>,
+        body_materials: Option<&[SurfaceMaterial]>,
     ) -> Result<StackContacts, Error> {
         if !(1..=256).contains(&bodies.len()) {
             return Err(Error::InvalidProjection);
@@ -329,14 +336,15 @@ impl Mesh {
             && history.radii == radii
             && history.envelopes == envelopes
             && same_geometry
-            && history.stack == body_material.is_some();
+            && history.stack == body_materials.is_some();
         let prior = if reuse { &history.proxies } else { &empty };
         let [ea, eb] = envelopes.map(|e| f64::from(e as f32));
-        let (hits, proxies, body_hits) = if body_material.is_some() {
+        let (hits, proxies, body_hits) = if body_materials.is_some() {
             let (hits, proxies) = skin
                 .multiple_xyz_stack_contacts(&rigid, radii, [ea, eb], prior)
                 .ok_or(Error::InvalidProjection)?;
-            let body_hits = geometry::coupled_rigid_contacts(&rigid, radii[0], ea)
+            let body_hits = proxies
+                .coupled_rigid_contacts(&rigid, radii[0], ea)
                 .ok_or(Error::InvalidProjection)?;
             (hits, proxies, body_hits)
         } else {
@@ -358,7 +366,7 @@ impl Mesh {
             rigid.len(),
             |i| rigid[i].1,
             body_hits,
-            body_material,
+            body_materials,
         )?;
         let forces = self.project_coupled(
             dt,
@@ -382,7 +390,7 @@ impl Mesh {
         history.radii = radii;
         history.envelopes = envelopes;
         history.proxies = proxies;
-        history.stack = body_material.is_some();
+        history.stack = body_materials.is_some();
         let mut result = StackContacts::default();
         for (pair, force) in pairs.into_iter().zip(forces) {
             match pair {

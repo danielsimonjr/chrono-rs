@@ -1627,7 +1627,7 @@ function meshApi(wasm, gravity) {
         check(typeof step === "function");
         if (multiple) check(Array.isArray(body) && body.length >= 1 && body.length <= 256);
         const bodyCount = multiple ? body.length : 1, faceCount = faces.length;
-        if (stack) check(bodyCount === 2);
+        if (stack) check(bodyCount >= 2);
         const records = [], layouts = [];
         let vertices = 0, rigidFaces = 0, bodyWidth = 0;
         for (let i = 0; i < bodyCount; i++) {
@@ -1647,7 +1647,7 @@ function meshApi(wasm, gravity) {
         }
         const maxHits = 4 * rigidFaces * faceCount;
         const maxSelfHits = combined ? 2 * faceCount * (faceCount - 1) : 0;
-        const maxPairHits = stack ? 4 : 0;
+        const maxPairHits = stack ? 2 * bodyCount * (bodyCount - 1) : 0;
         const { code, settings } = projectionOptions(dt, maxHits + maxSelfHits + maxPairHits, projection);
         check(explicitMethods[code] === "explicit");
         const [rigidRadius, meshRadius] = edgeRadii(undefined, radii);
@@ -1869,7 +1869,7 @@ function meshApi(wasm, gravity) {
         stepRigidMeshesWithMaterials(dt, bodies, faces, radii, materials, options = {}) {
             return stepRigid(dt, bodies, faces, radii, materials, options, "materialMeshes");
         },
-        // Include direct contact between two one-face rigid bodies.
+        // Include direct contact between all pairs of one-face rigid bodies.
         stepRigidStack(dt, bodies, faces, radii, materials, options = {}) {
             return stepRigid(dt, bodies, faces, radii, materials, options, "stack");
         },

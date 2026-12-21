@@ -1,22 +1,24 @@
-// A three-bar XYZ patch loaded against two mutually contacting rigid triangles.
+// A three-bar XYZ patch loaded against a stack of contacting rigid triangles.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createMesh } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
-const csv = await readFile(new URL("fea-bullet-stack.csv", import.meta.url), "utf8");
-const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(rows.length, 128);
-
 const dt = 1 / 128, faces = [[0, 1, 2]], radii = [3 / 32, 1 / 32];
 const settings = {
     envelopes: [1 / 64, 1 / 128], stabilization: 0.75, maxRecoverySpeed: 1 / 256, maxIterations: 4, bounceThreshold: 1 / 256,
 };
-const initial = [
+const two = [
     { vertices: [[-2, -2, 0], [4, -2, 0], [-2, 4, 0]], faces,
         mass: 8, inertia: [2, 2, 2], position: [0, 0, -3 / 16] },
     { vertices: [[-1, -1, 0], [2, -1, 0], [-1, 2, 0]], faces, mass: 12, inertia: [4, 4, 4] },
+];
+
+const three = [
+    { vertices: [[-3, -3, 0], [6, -3, 0], [-3, 6, 0]], faces,
+        mass: 16, inertia: [8, 8, 8], position: [0, 0, -3 / 8] },
+    ...two,
 ];
 
 async function truss() {
@@ -31,15 +33,14 @@ async function truss() {
 }
 
 function checkRollback(mesh, bodies, materials) {
-    const [lower, upper] = bodies;
+    const upper = bodies.at(-1), lower = bodies.slice(0, -1);
     const quad = { ...upper, vertices: [...upper.vertices, [2, 2, 0]], faces: [[0, 1, 2], [1, 3, 2]] };
     const snapshot = () => [mesh.time, ...faces[0].map(i => mesh.node(i)), ...faces[0].map(i => mesh.bar(i)), bodies];
     const before = structuredClone(snapshot());
     for (const args of [
-        [dt, [lower], faces, radii, materials.slice(1)],
-        [dt, [lower, upper, upper], faces, radii, [...materials, materials[2]]],
-        [dt, [lower, quad], faces, radii, materials],
-        [dt, [lower, { ...upper, mass: 0 }], faces, radii, materials],
+        [dt, [upper], faces, radii, materials.slice(-2)],
+        [dt, [...lower, quad], faces, radii, materials],
+        [dt, [...lower, { ...upper, mass: 0 }], faces, radii, materials],
         [dt, bodies, faces, radii, materials.slice(1)],
         [dt, bodies, faces, radii, materials, { restitution: 0 }],
         [Number.MAX_VALUE, bodies, faces, radii, materials, settings],
@@ -62,20 +63,21 @@ function wrench(index, center, contacts, pairs) {
     for (const hit of contacts) if (hit.bodyIndex === index) add(hit.pointA, hit.force, -1);
     for (const hit of pairs) {
         if (hit.bodies[0] === index) add(hit.pointA, hit.force, -1);
-        else add(hit.pointB, hit.force, 1);
+        else if (hit.bodies[1] === index) add(hit.pointB, hit.force, 1);
     }
     return result;
 }
 
-for (const [trial, friction] of [0, 0.5].entries()) {
+async function replay(rows, initial, trial) {
+    const friction = trial / 2, n = initial.length;
     const mesh = await truss();
-    const materials = Array.from({ length: 3 }, () => ({ friction, restitution: 0 }));
+    const materials = Array.from({ length: n + 1 }, () => ({ friction, restitution: 0 }));
     let bodies = structuredClone(initial);
-    const counts = [0, 0, 0], loaded = [0, 0, 0];
+    const counts = Array(n + 1).fill(0), loaded = counts.slice();
     for (let step = 1; step <= 64; step++) {
         const row = rows[trial * 64 + step - 1], end = 22 + 14 * row[21];
-        const label = `mu=${friction}, step ${step}`;
-        assert.deepEqual([row.length, ...row.slice(0, 3)], [end + 38, friction, step, dt * step]);
+        const label = `${n} supports, mu=${friction}, step ${step}`;
+        assert.deepEqual([row.length, ...row.slice(0, 3)], [end + 19 * n, friction, step, dt * step]);
         function compare(column, values, tolerance = 1e-13) {
             values.forEach((value, i) => {
                 const expected = row[column + i];
@@ -90,7 +92,7 @@ for (const [trial, friction] of [0, 0.5].entries()) {
             mesh.stepRigidStack(dt, bodies, faces, radii, materials, settings);
         assert.deepEqual(bodies, before);
         assert.equal(mesh.time, row[2]);
-        assert.equal(next.length, 2);
+        assert.equal(next.length, n);
         assert.deepEqual(selfContacts, []);
         assert.equal(contacts.length + pairs.length, row[21], label);
         for (const i of faces[0]) {
@@ -100,13 +102,15 @@ for (const [trial, friction] of [0, 0.5].entries()) {
         let rigid = 0, skin = 0;
         for (let base = 22; base < end; base += 14) {
             const code = row[base];
-            const hit = code === 2 ? pairs[rigid++] : contacts[skin++];
+            const hit = code >= 2 ? pairs[rigid++] : contacts[skin++];
             assert.ok(hit, label);
-            if (code === 2) {
-                assert.deepEqual(hit.bodies, [0, 1], label);
+            if (code >= 2) {
+                // The reference numbers interfaces from the top down.
+                assert.deepEqual(hit.bodies, [n - code, n - code + 1], label);
                 assert.deepEqual(hit.faces, [0, 0], label);
             } else {
-                assert.equal(hit.bodyIndex, code, label);
+                assert.equal(code, 1, label);
+                assert.equal(hit.bodyIndex, n - 1, label);
                 assert.equal(hit.rigidFace, 0, label);
                 assert.deepEqual(hit.face, faces[0], label);
             }
@@ -129,6 +133,34 @@ for (const [trial, friction] of [0, 0.5].entries()) {
         }
         bodies = next;
     }
-    assert.deepEqual(counts, [0, 132, 192]);
-    assert.deepEqual(loaded, [0, 96, trial === 0 ? 160 : 102]);
+    if (n === 2) {
+        assert.deepEqual(counts, [0, 132, 192]);
+        assert.deepEqual(loaded, [0, 96, trial === 0 ? 160 : 102]);
+    } else {
+        assert.deepEqual(counts, [0, 135, 192, 192]);
+        assert.deepEqual(loaded, trial === 0 ? [0, 96, 170, 191] : [0, 96, 158, 168]);
+    }
 }
+
+for (const [file, initial] of [["fea-bullet-stack.csv", two], ["fea-bullet-stack-three.csv", three]]) {
+    const csv = await readFile(new URL(file, import.meta.url), "utf8");
+    const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(rows.length, 128);
+    for (const trial of [0, 1]) await replay(rows, initial, trial);
+}
+
+// Four witnesses per potential pair, including the skin, allow 129 total
+// triangles (8,256 pairs). Adding one triangle would require 8,385 pairs.
+const mesh = await truss();
+const material = { friction: 0, restitution: 0 };
+const separated = Array.from({ length: 127 }, (_, i) => ({ ...two[0], position: [0, 0, -2 - i] }));
+const run = bodies => mesh.stepRigidStack(dt, bodies, faces, radii, Array(bodies.length + 1).fill(material), settings);
+const state = () => [mesh.time, ...faces[0].map(i => mesh.node(i))];
+const before = state();
+assert.throws(() => run([two[0], ...separated, two[1]]), RangeError);
+assert.deepEqual(state(), before);
+const largest = run([two[0], ...separated.slice(1), two[1]]);
+assert.equal(largest.bodies.length, 128);
+assert.deepEqual(largest.pairs.map(p => p.bodies), [[0, 127], [0, 127], [0, 127]]);
+assert.deepEqual(largest.contacts.map(c => c.bodyIndex), [127, 127, 127]);
+assert.equal(mesh.time, dt);
