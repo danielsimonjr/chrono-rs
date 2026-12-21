@@ -1629,16 +1629,14 @@ function meshApi(wasm, gravity) {
         const bodyCount = multiple ? body.length : 1, faceCount = faces.length;
         if (stack) check(bodyCount >= 2);
         const records = [], layouts = [];
-        let vertices = 0, rigidFaces = 0, bodyWidth = 0, maxPairHits = 0, hasCompound = false;
+        let vertices = 0, rigidFaces = 0, bodyWidth = 0, maxPairHits = 0;
         for (let i = 0; i < bodyCount; i++) {
             const input = multiple ? body[i] : body;
             const { record, vertexCount, rigidCount } =
                 rigidBodyInput(input, indexed, 65536 - vertices, 65536 - rigidFaces);
-            if (stack) {
-                check(!hasCompound || rigidCount === 1);
-                hasCompound ||= rigidCount > 1;
-                maxPairHits += 4 * rigidCount * rigidFaces;
-            }
+            // Count only pairs with earlier bodies. The 65,536 total face
+            // limit keeps this product exact as a JavaScript number.
+            if (stack) maxPairHits += 4 * rigidCount * rigidFaces;
             vertices += vertexCount;
             rigidFaces += rigidCount;
             if (multiple && indexed) {
@@ -1873,7 +1871,7 @@ function meshApi(wasm, gravity) {
         stepRigidMeshesWithMaterials(dt, bodies, faces, radii, materials, options = {}) {
             return stepRigid(dt, bodies, faces, radii, materials, options, "materialMeshes");
         },
-        // Include direct contact between bodies. One body may have multiple faces.
+        // Include direct contact between all pairs of rigid meshes.
         stepRigidStack(dt, bodies, faces, radii, materials, options = {}) {
             return stepRigid(dt, bodies, faces, radii, materials, options, "stack");
         },

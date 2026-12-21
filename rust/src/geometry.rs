@@ -30,6 +30,12 @@ pub(crate) fn triangle_uv([a, b, c]: [Vec3; 3], p: Vec3) -> [f64; 2] {
     [u, v]
 }
 
+type CompoundSlots = Vec<((usize, usize), ContactManifold)>;
+
+fn child_key(i: usize, j: usize) -> u64 {
+    ((i as u64) << 32) | j as u64
+}
+
 type RigidPairHits = Vec<([usize; 4], Contact)>;
 
 /// One proxy per rigid mesh followed by the XYZ faces. Only compound
@@ -37,7 +43,8 @@ type RigidPairHits = Vec<([usize; 4], Contact)>;
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RigidTriangleHistory {
     proxies: crate::broadphase::TriangleProxies,
-    order: Vec<(usize, usize, usize)>,
+    order: Vec<(usize, usize, u64)>,
+    paired: std::collections::BTreeMap<(usize, usize), CompoundSlots>,
     slots: std::collections::BTreeMap<(usize, usize), Vec<(usize, ContactManifold)>>,
 }
 
@@ -80,7 +87,7 @@ impl RigidTriangleHistory {
             .chain(
                 bodies
                     .into_iter()
-                    .filter(|([a, b, i, j], _)| ranks.contains_key(&(*a, *b, *i.max(j))))
+                    .filter(|([a, b, i, j], _)| ranks.contains_key(&(*a, *b, child_key(*i, *j))))
                     .map(|([a, b, i, j], hit)| (SurfacePair::Bodies(a, b, i, j), hit)),
             )
             .chain(
@@ -92,9 +99,8 @@ impl RigidTriangleHistory {
             .collect();
         hits.sort_by_key(|(pair, _)| {
             ranks[&match pair {
-                // Only one rigid body can have a nonzero child ID.
-                SurfacePair::Bodies(a, b, i, j) => (*a, *b, *i.max(j)),
-                SurfacePair::Rigid(body, i, j) => (*body, j + split, *i),
+                SurfacePair::Bodies(a, b, i, j) => (*a, *b, child_key(*i, *j)),
+                SurfacePair::Rigid(body, i, j) => (*body, j + split, child_key(*i, 0)),
                 SurfacePair::Internal(i, j) => (i + split, j + split, 0),
             }]
         });
@@ -143,11 +149,7 @@ impl ChildHistory {
             .copied()
             .map(u64::from)
             .chain(self.single.iter().map(|(id, _)| *id as u64))
-            .chain(
-                self.multiple
-                    .iter()
-                    .map(|&((a, b), _)| ((a as u64) << 32) | b as u64),
-            )
+            .chain(self.multiple.iter().map(|&((a, b), _)| child_key(a, b)))
     }
 }
 mod mesh;

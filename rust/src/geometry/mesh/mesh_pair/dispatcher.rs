@@ -51,19 +51,30 @@ pub(super) fn slots(
     margins: [[f32; 2]; 2],
     previous: &[(Key, ContactManifold)],
     remaining: &mut usize,
+    mut dispatch: Option<(&mut super::xyz_order::Dispatch, Key)>,
 ) -> Option<Vec<Slot>> {
     charge(remaining, previous.len())?;
     let dispatched = compound::pairs(mesh, other, frames, margins, remaining)?;
+    if let Some((d, (a, b))) = &mut dispatch {
+        for &(i, j) in &dispatched {
+            d.insert((*a, *b, crate::geometry::child_key(i, j)))?;
+        }
+    }
     let a = Transform::new(frames[0])?;
     let b = Transform::new(frames[1])?;
     let result = reconcile(previous, dispatched, |(i, j)| {
-        if i >= mesh.faces().len() || j >= other.faces().len() {
-            return Some(false);
+        let valid = i < mesh.faces().len()
+            && j < other.faces().len()
+            && local::intersects(
+                face_bounds(mesh, i, &a, margins[0])?,
+                face_bounds(other, j, &b, margins[1])?,
+            );
+        if !valid {
+            if let Some((d, (left, right))) = &mut dispatch {
+                d.remove((*left, *right, crate::geometry::child_key(i, j)));
+            }
         }
-        Some(local::intersects(
-            face_bounds(mesh, i, &a, margins[0])?,
-            face_bounds(other, j, &b, margins[1])?,
-        ))
+        Some(valid)
     })?;
     if result.len() > CollisionMesh::MAX_ELEMENTS {
         *remaining = 0;

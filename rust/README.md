@@ -2605,23 +2605,25 @@ deformable surface. The second uses 0.35 and 0.25. Self-contact uses
 0.35 and 0.4. The result includes both `contacts` and `selfContacts`.
 The plates exclude each other.
 
-### Rigid triangles carrying a deformable surface
+### Rigid meshes carrying a deformable surface
 
 Use `Mesh::step_rigid_stack` or `mesh.stepRigidStack` to include collisions
 between rigid bodies in the deformable solve. The arguments match
-`stepRigidMeshesWithMaterials`. Supply 2–256 indexed bodies. One
-body may have multiple triangular faces and can occupy any position in
-the array. Each other body must have one triangular face. The first
-radius and envelope apply to all rigid bodies.
+`stepRigidMeshesWithMaterials`. Supply 2–256 indexed bodies, each with
+one or more triangular faces. Keep the same body and face order across
+steps to preserve contact history. Changing a mesh’s local vertices or
+face list starts a fresh collision pass. The first radius and envelope
+apply to all rigid bodies.
 The second radius and envelope apply to the deformable faces. Provide
 one material per body in registration order and the deformable material
 last. Each rigid pair uses the smaller friction and restitution of its
 own two materials, independently of the deformable material.
 
 WebAssembly budgets four contact points for each possible face pair,
-excluding pairs on the same rigid body. For example, a two-face plate,
-a rigid triangle and a deformable triangle have five possible face
-pairs and reserve 20 points. When every rigid body has one face, the
+excluding pairs on the same rigid body. For example, two plates with
+two faces each and one deformable triangle have eight possible face
+pairs. Four are between the plates and four involve the deformable
+triangle, so the call reserves 32 points. When every rigid body has one face, the
 33,333-point budget allows up to 129 rigid and deformable triangles
 combined. The iteration budget may lower this limit.
 A rejected step leaves the state unchanged.

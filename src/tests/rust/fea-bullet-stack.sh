@@ -13,6 +13,7 @@
 # bodies. The patch ID follows each pair ID (zero for rigid contact).
 # Pair 3 now denotes patch 0 acting on patch 1.
 # OUT/compound.csv uses the two-body format with a split lower quad.
+# OUT/compounds.csv splits both supports along opposite diagonals.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -93,8 +94,10 @@ struct Report : ChContactContainer::ReportContactCallback {
     }
 };
 
+enum class Split { None, Lower, Both };
+
 template<int n>
-void run(double mu, int count, bool compound = false) {
+void run(double mu, int count, Split split = Split::None) {
     constexpr bool self = n == 6;
     constexpr double rigid_envelope = 1./64.;
     constexpr double node_envelope = 1./128.;
@@ -123,10 +126,14 @@ void run(double mu, int count, bool compound = false) {
     std::vector<std::shared_ptr<ChBody>> supports;
     for (int level = count-1; level >= 0; --level) {
         auto ground = std::make_shared<ChTriangleMeshConnected>();
-        if (compound && level == 1) {
-            // The diagonal x+y=0 separates corner 0 from corners 1 and 2.
-            ground->GetCoordsVertices() = {{-3.,-3.,0.}, {3.,-3.,0.}, {-3.,3.,0.}, {3.,3.,0.}};
+        if (split != Split::None && level == 1) {
+            // Offset the lower seam to avoid passing through upper quad corners.
+            const double hi = split == Split::Both ? 2.5 : 3.;
+            ground->GetCoordsVertices() = {{-3.,-3.,0.}, {hi,-3.,0.}, {-3.,hi,0.}, {hi,hi,0.}};
             ground->GetIndicesVertices() = {{0,1,2}, {1,3,2}};
+        } else if (split == Split::Both) {
+            ground->GetCoordsVertices() = {{-1.,-1.125,0.}, {1.125,-1.125,0.}, {-1.,1.,0.}, {1.125,1.,0.}};
+            ground->GetIndicesVertices() = {{0,1,3}, {0,3,2}};
         } else {
             const double r = level + 1.;
             ground->AddTriangle({-r,-r,0.}, {2*r,-r,0.}, {-r,2*r,0.});
@@ -234,6 +241,11 @@ void run(double mu, int count, bool compound = false) {
                 expected += "1111";
             if (order != expected)
                 throw std::runtime_error("Unexpected stacked patch contact order");
+        } else if (split == Split::Both) {
+            // The last retained XYZ corner outlives the others by one step with friction.
+            const int xyz = step <= 51 ? 3 : (step == 52 && mu > 0. ? 1 : 0);
+            if (hits.size() != 4 + xyz)
+                throw std::runtime_error("Unexpected two-quad contact timing");
         } else {
             const int last_node_hit = count == 2 ? 44 : 45;
             if (hits.size() != 3 * (count - 1) + (step <= last_node_hit ? 3 : 0))
@@ -260,18 +272,27 @@ void run(double mu, int count, bool compound = false) {
         for (size_t k = 0; k < hits.size(); ++k) {
             const auto& hit = hits[k];
             if (!self) {
+                const int expected_pair = split == Split::Both ? (k < 4 ? 2 : 1) : count - int(k / 3);
                 // Four sweeps leave the first corner unloaded in the taller stack.
                 const bool initial_slack = count == 3 && step == 1 && k == 0;
-                if (hit.pair != count - int(k / 3) || (step <= 32 && (hit.fn > 0.) == initial_slack) ||
+                if (hit.pair != expected_pair || (step <= 32 && (hit.fn > 0.) == initial_slack) ||
                     (hit.pair == 1 && step > 32 && hit.fn != 0.))
                     throw std::runtime_error("Unexpected pair order or loading");
             }
-            if (compound && hit.pair == 2) {
+            if (split == Split::Lower && hit.pair == 2) {
                 // Bullet visits child 1 first, giving upper corners 1, 2, 0.
                 const auto local = rotation[1].RotateBack(hit.high - center[1]);
                 const int corner = local.x() > 0. ? 1 : local.y() > 0. ? 2 : 0;
                 if (corner != (k + 1) % 3)
                     throw std::runtime_error("Unexpected compound corner order");
+            }
+            if (split == Split::Both) {
+                constexpr int corners[] = {2, 1, 3, 0, 0, 2, 1};
+                const auto p = hit.pair == 2 ? rotation[1].RotateBack(hit.high - center[1]) : hit.high;
+                const double mid = hit.pair == 2 ? 0. : .125;
+                const int corner = (p.x() > mid ? 1 : 0) + (p.y() > mid ? 2 : 0);
+                if (corner != corners[k])
+                    throw std::runtime_error("Unexpected two-quad corner order");
             }
             if (self && hit.pair == 3) {
                 distribute(0, hit.low, -hit.force);
@@ -336,12 +357,13 @@ void run(double mu, int count, bool compound = false) {
 
 int main(int argc, char** argv) {
     const std::string mode = argc == 2 ? argv[1] : "";
+    const Split split = mode == "--compound" ? Split::Lower : mode == "--compounds" ? Split::Both : Split::None;
     std::cout << std::setprecision(17);
     for (double mu : {0., .5}) {
         if (mode == "--self")
             run<6>(mu, 2);
         else
-            run<3>(mu, mode == "--three" ? 3 : 2, mode == "--compound");
+            run<3>(mu, mode == "--three" ? 3 : 2, split);
     }
 }
 CPP
@@ -352,3 +374,4 @@ CPP
 "$out/stack" --three > "$out/three.csv"
 "$out/stack" --self > "$out/self.csv"
 "$out/stack" --compound > "$out/compound.csv"
+"$out/stack" --compounds > "$out/compounds.csv"

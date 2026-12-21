@@ -115,6 +115,26 @@ fn stacked_impact_balances_linear_and_angular_momentum() {
 
 #[test]
 fn reversing_compound_slot_swaps_witnesses_and_reactions_in_registration_order() {
+    check_compound_pair(plate(0.25, 11. / 64., 12.), 0);
+}
+
+#[test]
+fn reversing_two_compounds_preserves_off_center_impact_on_nonzero_children() {
+    let mut upper = plate(0.25, 11. / 64., 12.);
+    // An off-center impact gives the rotated lower plate a nonzero spin.
+    // Only child 2 can hit it. The other two form a distant square.
+    upper.position += Vec3::new(0.125, 0.125, 0.);
+    upper.vertices.extend([
+        Vec3::new(5., 5., 0.),
+        Vec3::new(6., 5., 0.),
+        Vec3::new(5., 6., 0.),
+        Vec3::new(6., 6., 0.),
+    ]);
+    upper.faces = vec![[3, 4, 5], [4, 6, 5], [0, 1, 2]];
+    check_compound_pair(upper, 2);
+}
+
+fn check_compound_pair(mut upper: RigidMesh, active: usize) {
     let mut lower = plate(2., 0., 8.);
     lower.position = Vec3::new(1., -2., 0.);
     lower.rotation = Quat::new(0., 0., 0., 1.);
@@ -122,7 +142,6 @@ fn reversing_compound_slot_swaps_witnesses_and_reactions_in_registration_order()
     // Child 0 lies across the diagonal from the entire upper triangle.
     lower.vertices.push(Vec3::new(4., 4., 0.));
     lower.faces.insert(0, [1, 3, 2]);
-    let mut upper = plate(0.25, 11. / 64., 12.);
     upper.position += lower.position;
     let dt = 1. / 128.;
     let solve = |mut bodies: [RigidMesh; 2]| {
@@ -168,8 +187,8 @@ fn reversing_compound_slot_swaps_witnesses_and_reactions_in_registration_order()
     for (a, b) in forward.iter().zip(&reverse) {
         assert_eq!(a.bodies, [0, 1]);
         assert_eq!(b.bodies, [0, 1]);
-        assert_eq!(a.faces, [1, 0]);
-        assert_eq!(b.faces, [0, 1]);
+        assert_eq!(a.faces, [1, active]);
+        assert_eq!(b.faces, [active, 1]);
         assert!((a.normal - Vec3::Z).norm() < 1e-12);
         assert!((b.normal + a.normal).norm() < 1e-12);
         assert!((a.distance + 1. / 64.).abs() < 1e-12);
@@ -193,5 +212,11 @@ fn reversing_compound_slot_swaps_witnesses_and_reactions_in_registration_order()
         assert!((top.velocity * upper.mass - impulse).norm() < 1e-11);
         assert!(((bottom.velocity - lower.velocity) * lower.mass + impulse).norm() < 1e-11);
         assert!((top.angular_velocity * upper.inertia.x - angular).norm() < 1e-11);
+        let lower_spin = lower.rotation.rotate(bottom.angular_velocity) * lower.inertia.x;
+        let orbital = (upper.position - lower.position).cross(impulse);
+        assert!((lower_spin + orbital + angular).norm() < 1e-11);
+        if active != 0 {
+            assert!(lower_spin.norm() > 1e-4);
+        }
     }
 }

@@ -108,14 +108,19 @@ for (let i = 0; i < next.length; i++) {
     reject(next.with(i, NaN));
 }
 reject([...next, 0]);
-// Supply complete records with too few bodies or two compound bodies.
+// Supply complete records with too few bodies or malformed compound faces.
 reject([...upper, ...tail.slice(0, 6), ...tail.slice(8)], 1);
-const quad = body(1, 0, [2, 2, 0]);
-quad[1] = 2;
-quad.splice(17, 0, 1, 3, 2);
-const other = quad.with(quad.length - 11, 4);
-reject([...quad, ...other, ...tail]);
-reject([...quad, ...lower, ...other, ...tail, 0, 0], 3);
+function square(size, z) {
+    const record = body(size, z, [2 * size, 2 * size, 0]);
+    record[1] = 2;
+    record.splice(17, 0, 1, 3, 2);
+    return record;
+}
+const base = square(8, -3 / 16), quad = square(1, 0);
+for (const value of [-1, 1.5, 4, NaN]) {
+    reject([...base.with(18, value), ...quad, ...tail]);
+    reject([...base, ...body(1, 4), ...quad.with(18, value), ...tail, 0, 0], 3);
+}
 for (const n of [0, 1, 3, 257, 0xffffffff]) reject(next, n);
 for (const n of [0, 1, 3, 0xffffffff]) reject(next, 2, n);
 for (const i of [0, 1, lower.length, lower.length + 1]) {
@@ -154,16 +159,40 @@ assert.equal(wasm.mesh_time(), 0);
 assert.deepEqual(step(packet, max, 0, budget), [...packet.slice(0, max * width), 0, 0, 0]);
 assert.equal(wasm.mesh_time(), dt);
 
+// Both triangles of the upper square rest on the first face of the base.
+// Inserting a distant body changes the IDs but leaves the geometry intact.
+for (const bodies of [[base, quad], [base, body(1, 4), quad]]) {
+    setup();
+    const records = bodies.flat();
+    const out = step([...records, ...tail.slice(0, 6), ...Array(2 * (bodies.length + 1)).fill(0)], bodies.length);
+    assert.equal(wasm.mesh_time(), dt);
+    assert.ok(out.every(Number.isFinite));
+    assert.deepEqual(out.slice(records.length, records.length + 3), [3, 3, 4]);
+    const offset = records.length + 3 + 3 * (18 + 20);
+    assert.equal(out.length, offset + 4 * 17);
+    const children = new Set();
+    for (let i = offset; i < out.length; i += 17) {
+        assert.deepEqual(out.slice(i, i + 3), [0, bodies.length - 1, 0]);
+        children.add(out[i + 3]);
+    }
+    assert.deepEqual(children, new Set([0, 1]));
+}
+
 // A compound's own faces never test against each other. With two other
 // triangles, n compound faces contribute 2*n + 1 pairs in any body order.
-function panel(n) {
+function panel(n, z = 3) {
+    const columns = Math.min(128, Math.ceil(n / 2));
+    const rows = Math.ceil(n / (2 * columns));
     const vertices = [], indices = [];
-    for (let i = 0; i < n; i++) {
-        const x = 2 * (i % 64), y = 2 * Math.floor(i / 64);
-        vertices.push(x, y, 0, x + 1, y, 0, x, y + 1, 0);
-        indices.push(3 * i, 3 * i + 1, 3 * i + 2);
+    for (let y = 0; y <= rows; y++) {
+        for (let x = 0; x <= columns; x++) vertices.push(x, y, 0);
     }
-    return [3 * n, n, ...vertices, ...indices, ...body(1, 3).slice(-17)];
+    for (let i = 0; i < n; i++) {
+        const cell = Math.floor(i / 2), a = cell + Math.floor(cell / columns);
+        if (i % 2) indices.push(a + 1, a + columns + 2, a + columns + 1);
+        else indices.push(a, a + 1, a + columns + 1);
+    }
+    return [vertices.length / 3, n, ...vertices, ...indices, ...body(1, z).slice(-17)];
 }
 const panelLimit = 4166; // 8,333 pairs need 99,996 rows.
 const limit = Math.floor(1e8 / (12 * (2 * panelLimit + 1)));
@@ -187,3 +216,18 @@ for (const slot of [0, 1, 2]) checkPanel(slot);
 assert.ok(wasm.mesh_reset(0, 0, 0));
 nodes.slice(0, 3).forEach((p, i) => assert.equal(wasm.mesh_node(...p, 1), i));
 checkPanel(0, [0, 1, 2]);
+
+// Only cross-body products contribute. The last two inputs each need 2^32
+// witnesses, overflowing wasm32 on multiplication and addition respectively.
+function panels(sizes, iterations) {
+    const records = sizes.flatMap((count, i) => panel(count, i + 1));
+    return step([...records, ...Array(2 * (sizes.length + 1)).fill(0)], sizes.length, 0, iterations);
+}
+const time = wasm.mesh_time();
+assert.equal(panels([18, 463], 1), -1); // 8,334 pairs.
+assert.equal(panels([13, 641], limit + 1), -1);
+assert.equal(panels([32768, 32768], 1), -1);
+assert.equal(panels([16384, 16384, 24576], 1), -1);
+assert.equal(wasm.mesh_time(), time);
+assert.deepEqual(panels([13, 641], limit), [...panel(13, 1), ...panel(641, 2), 0, 0, 0]); // 8,333 pairs.
+assert.equal(wasm.mesh_time(), time + dt);

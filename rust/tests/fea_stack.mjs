@@ -26,6 +26,12 @@ const compound = [
     two[1],
 ];
 
+const compounds = [
+    { ...compound[0], vertices: [[-3, -3, 0], [2.5, -3, 0], [-3, 2.5, 0], [2.5, 2.5, 0]] },
+    { ...two[1], vertices: [[-1, -1.125, 0], [1.125, -1.125, 0], [-1, 1, 0], [1.125, 1, 0]],
+        faces: [[0, 1, 3], [0, 3, 2]] },
+];
+
 async function truss(self = false) {
     const mesh = await createMesh(module);
     const points = [[0, 0, 1 / 8], [1 / 4, 0, 1 / 8], [0, 1 / 4, 1 / 8]];
@@ -40,13 +46,13 @@ async function truss(self = false) {
 
 function checkRollback(mesh, bodies, materials, faces) {
     const upper = bodies.at(-1), lower = bodies.slice(0, -1);
-    const quad = { ...upper, vertices: [...upper.vertices, [2, 2, 0]], faces: [[0, 1, 2], [1, 3, 2]] };
+    const quad = compounds[1];
     const ids = faces.flat();
     const snapshot = () => [mesh.time, ...ids.map(i => mesh.node(i)), ...ids.map(i => mesh.bar(i)), bodies];
     const before = structuredClone(snapshot());
     for (const args of [
         [dt, [upper], faces, radii, materials.slice(-2)],
-        [dt, [compound[0], ...lower.slice(1), quad], faces, radii, materials],
+        [dt, [compound[0], ...lower.slice(1), { ...quad, faces: [[0, 1, 3], [0, 3, 4]] }], faces, radii, materials],
         [dt, [...lower, { ...quad, faces: [[0, 1, 2], [2, 1, 0]] }], faces, radii, materials],
         [dt, [...lower, { ...upper, mass: 0 }], faces, radii, materials],
         [dt, bodies, faces, radii, materials.slice(1)],
@@ -78,7 +84,7 @@ function wrench(index, center, contacts, pairs) {
 
 async function replay(rows, initial, trial, self) {
     const friction = trial / 2, n = initial.length;
-    const split = initial[0].faces.length > 1;
+    const split = initial[0].faces.length > 1, splitTop = initial.at(-1).faces.length > 1;
     const mesh = await truss(self);
     const patches = self ? [...faces, [3, 4, 5]] : faces;
     const ids = patches.flat();
@@ -106,7 +112,10 @@ async function replay(rows, initial, trial, self) {
         assert.equal(mesh.time, row[2]);
         assert.equal(next.length, n);
         if (!self) assert.deepEqual(selfContacts, []);
-        if (split) assert.deepEqual(pairs.map(p => p.faces[0]), [1, 1, 0], label);
+        if (split) {
+            const order = splitTop ? [[1, 1], [1, 0], [1, 0], [0, 0]] : [[1, 0], [1, 0], [0, 0]];
+            assert.deepEqual(pairs.map(p => p.faces), order, label);
+        }
         assert.equal(contacts.length + pairs.length + selfContacts.length, row[start - 1], label);
         for (const i of ids) {
             const node = mesh.node(i);
@@ -127,15 +136,20 @@ async function replay(rows, initial, trial, self) {
                 assert.equal(patch, 0, label);
                 // The reference numbers interfaces from the top down.
                 assert.deepEqual(hit.bodies, [n - code, n - code + 1], label);
-                // The C++ callback omits child IDs. On the split lower
-                // support each corner stays well away from x + y = 0.
-                const side = row[offset + 7] + row[offset + 8];
-                if (split) assert.ok(Math.abs(side) > 0.5, label);
-                assert.deepEqual(hit.faces, [Number(split && side > 0), 0], label);
+                // Recover the lower face from the reference witness. The
+                // corners stay clear of its diagonal in both fixtures.
+                const side = row[offset + 7] + row[offset + 8] + (splitTop ? 0.5 : 0);
+                if (split) assert.ok(Math.abs(side) > 0.4, label);
+                // Upper face 013 owns both endpoints of its shared diagonal.
+                // Only corner 2 (negative X, positive Y) belongs to face 032.
+                const corner2 = row[offset + 10] < 0 && row[offset + 11] > 0;
+                assert.deepEqual(hit.faces, [Number(split && side > 0), Number(splitTop && corner2)], label);
             } else {
                 assert.equal(code, 1, label);
                 assert.equal(hit.bodyIndex, n - 1, label);
-                assert.equal(hit.rigidFace, 0, label);
+                const side = row[offset + 7] - row[offset + 8] - 1 / 8;
+                if (splitTop) assert.ok(Math.abs(side) > 0.05, label);
+                assert.equal(hit.rigidFace, Number(splitTop && side < 0), label);
                 assert.deepEqual(hit.face, patches[patch], label);
             }
             compare(offset, hit.force, 2e-12);
@@ -160,6 +174,9 @@ async function replay(rows, initial, trial, self) {
     if (self) {
         assert.deepEqual(counts, [0, 178, 192, 64]);
         assert.deepEqual(loaded, trial === 0 ? [0, 102, 142, 32] : [0, 103, 105, 33]);
+    } else if (splitTop) {
+        assert.deepEqual(counts, [0, trial === 0 ? 153 : 154, 256]);
+        assert.deepEqual(loaded, [0, 96, trial === 0 ? 179 : 133]);
     } else if (split) {
         assert.deepEqual(counts, [0, 132, 192]);
         assert.deepEqual(loaded, [0, 96, trial === 0 ? 169 : 105]);
@@ -177,6 +194,7 @@ for (const [file, initial, self = false] of [
     ["fea-bullet-stack-three.csv", three],
     ["fea-bullet-stack-self.csv", two, true],
     ["fea-bullet-stack-compound.csv", compound],
+    ["fea-bullet-stack-compounds.csv", compounds],
 ]) {
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
@@ -220,3 +238,14 @@ for (const slot of [1, 2]) {
     assert.ok(Math.abs(bottom.mass * bottom.velocity[2] - impulse) < 1e-13);
     assert.deepEqual(result.bodies[3 - slot].velocity, [0, 0, 0]);
 }
+
+// Each distinct pair of two-face bodies has four possible triangle pairs,
+// while each body has two pairs with the single deformable patch.
+const panels = separated.slice(0, 65).map(({ position }) => ({ ...compound[0], position }));
+const saved = state();
+assert.throws(() => run(panels), RangeError); // 8,450 pairs
+assert.deepEqual(state(), saved);
+const withinBudget = run(panels.slice(1)); // 8,192 pairs
+assert.equal(withinBudget.bodies.length, 64);
+assert.deepEqual(withinBudget.pairs, []);
+assert.deepEqual(withinBudget.contacts, []);
