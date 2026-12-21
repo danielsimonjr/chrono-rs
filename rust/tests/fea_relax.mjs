@@ -66,18 +66,56 @@ assert.equal(mesh.time, 2 * dt);
 assert.deepEqual(mesh.node(a).position, left);
 assert.deepEqual(mesh.node(b).velocity, [dt, -2 * dt, 3 * dt]);
 
-// A flat tetrahedron cannot become the reference shape. A failed relaxation
-// must also leave the adjacent bar and all stored velocities untouched.
+// A rigid quarter turn about Z and a translation produce no corotated strain.
 mesh.reset();
 const tetra = [zero, unit, [0, 1, 0], [0, 0, 1]];
 const ids = tetra.map(p => mesh.addNode(p));
 mesh.addBar(0, 1, bar);
 mesh.addTetra(ids, { density: 24, young: 256, poisson: 0 });
-mesh.setPositions([[1, [2, 0, 0]], [3, [0.25, 0.25, 0]]]);
 mesh.setVelocity(1, unit);
 const snapshot = () => [mesh.bar(0), mesh.stress(0),
     ...ids.map(i => [mesh.node(i), mesh.referencePosition(i)])];
+const rotated = tetra.map(([x, y, z]) => [3 - y, 4 + x, 5 + z]);
+const stretched = [[3, 4, 5], [3, 5.125, 5], [2.25, 4, 5], [3, 4, 6.0625]];
+// The local diagonal stress acts on the unit tetrahedron's faces. Forces
+// rotate into world space and the reference volume is 1/6.
+const expected = [0.125, -0.25, 0.0625, 0, 0, 0, 32, -64, 16, 0, 0, 0,
+    64 / 6, 32 / 6, 16 / 6, 0, -32 / 6, 0, -64 / 6, 0, 0, 0, 0, -16 / 6];
+function compare(actual, target) {
+    assert.equal(actual.length, target.length);
+    target.forEach((x, i) => assert.ok(Math.abs(actual[i] - x) < 1e-11,
+        `component ${i}: ${actual[i]} vs ${x}`));
+}
+function corotated() {
+    const { strain, stress, forces } = mesh.tetraCorotated(0);
+    assert.equal(strain.length, 6);
+    assert.equal(stress.length, 6);
+    assert.equal(forces.length, 4);
+    for (const f of forces) assert.equal(f.length, 3);
+    return [...strain, ...stress, ...forces.flat()];
+}
+mesh.setPositions(ids.map(i => [i, rotated[i]]));
+assert.notEqual(mesh.stress(0)[0], 0);
+compare(corotated(), Array(24).fill(0));
+mesh.setPositions(ids.map(i => [i, stretched[i]]));
+const loaded = snapshot();
+compare(corotated(), expected);
+for (const id of [-1, 0.5, 1, 2 ** 32, NaN]) {
+    assert.throws(() => mesh.tetraCorotated(id), RangeError);
+}
+assert.deepEqual(snapshot(), loaded);
+mesh.setPosition(3, [3, 4, 4]);
+const inverted = snapshot();
+assert.throws(() => mesh.tetraCorotated(0), RangeError);
+assert.deepEqual(snapshot(), inverted);
+mesh.setPosition(3, stretched[3]);
+compare(corotated(), expected);
+
+// A flat tetrahedron cannot become the reference shape. A failed relaxation
+// must also leave the adjacent bar and all stored velocities untouched.
+mesh.setPositions([[0, zero], [1, [2, 0, 0]], [2, tetra[2]], [3, [0.25, 0.25, 0]]]);
 const before = snapshot();
+assert.throws(() => mesh.tetraCorotated(0), RangeError);
 assert.throws(() => mesh.relax(), RangeError);
 assert.deepEqual(snapshot(), before);
 mesh.setPosition(3, [0, 0, 2]);
@@ -100,6 +138,20 @@ const reference = i => [0, 1, 2].map(axis => wasm.mesh_reference_position(i, axi
 for (const [id, axis] of [[4, 0], [0xffffffff, 1], [1, 3], [2, 0xffffffff]]) {
     assert.ok(Number.isNaN(wasm.mesh_reference_position(id, axis)));
 }
+const response = () => {
+    assert.equal(wasm.mesh_tetra_corotated(0), 24);
+    return new Float64Array(wasm.memory.buffer, wasm.output_buffer(), 24);
+};
+for (const id of [1, 0xffffffff]) assert.equal(wasm.mesh_tetra_corotated(id), -1);
+stretched.forEach((p, i) => assert.ok(wasm.mesh_set_position(i, ...p)));
+compare(response(), expected);
+assert.ok(wasm.mesh_set_position(3, 3, 4, 4));
+assert.equal(wasm.mesh_tetra_corotated(0), -1);
+assert.deepEqual(reference(3), tetra[3]);
+assert.equal(wasm.mesh_read_node(3, 2), 4);
+rotated.forEach((p, i) => assert.ok(wasm.mesh_set_position(i, ...p)));
+compare(response(), Array(24).fill(0));
+tetra.forEach((p, i) => assert.ok(wasm.mesh_set_position(i, ...p)));
 assert.ok(wasm.mesh_set_position(3, 1, 2, 0));
 assert.ok(wasm.mesh_set_velocity(3, 1, 2, 3));
 assert.equal(wasm.mesh_relax(), 0);

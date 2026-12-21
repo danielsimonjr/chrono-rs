@@ -129,6 +129,70 @@ fn a_flat_tetrahedron_rolls_back_the_entire_relaxation_before_retry() {
 }
 
 #[test]
+fn corotated_tetra_uses_the_relaxed_reference_and_original_shape_gradients() {
+    let mut mesh = Mesh::default();
+    // Element order differs from mesh order. Forces follow the element.
+    for p in [Vec3::X, Vec3::Z, Vec3::ZERO, Vec3::Y] {
+        mesh.add_node(p, false).unwrap();
+    }
+    let ids = [2, 0, 3, 1];
+    let id = mesh.add_tetra(ids, 24., 96., 0.).unwrap();
+    mesh.set_position(ids[1], Vec3::X * 2.).unwrap();
+    assert!((mesh.tetra_corotated(id).unwrap().stress[0] - 96.).abs() < 1e-12);
+    mesh.relax().unwrap();
+
+    // Rotate the relaxed shape 90 degrees around Z and translate it.
+    // Its 2 m X edge now lies along world Y.
+    let shift = Vec3::new(3., -5., 7.);
+    let rotated = ids.map(|i| {
+        let p = mesh.node(i).unwrap().reference;
+        (i, shift + Vec3::new(-p.y, p.x, p.z))
+    });
+    mesh.set_positions(&rotated).unwrap();
+    let relaxed = mesh.tetra_corotated(id).unwrap();
+    assert!(relaxed.strain.iter().all(|x| x.abs() < 1e-13));
+    assert!(relaxed.stress.iter().all(|x| x.abs() < 1e-12));
+    assert!(relaxed.forces.iter().all(|f| f.norm() < 1e-12));
+
+    // The additional 1/8 m acts through the setup gradient +X, giving
+    // 1/8 strain and 12 Pa. The setup volume 1/6 m³ gives 2 N per end.
+    mesh.set_position(ids[1], shift + Vec3::Y * 2.125).unwrap();
+    let state = mesh.tetra_corotated(id).unwrap();
+    assert!((state.strain[0] - 0.125).abs() < 1e-13);
+    assert!((state.stress[0] - 12.).abs() < 1e-12);
+    assert!(state.strain[1..].iter().all(|x| x.abs() < 1e-13));
+    assert!(state.stress[1..].iter().all(|x| x.abs() < 1e-12));
+    assert!((state.strain_energy_density() - 0.75).abs() < 1e-13);
+    let mut net = Vec3::ZERO;
+    let mut moment = Vec3::ZERO;
+    for ((node, force), y) in ids.into_iter().zip(state.forces).zip([2., -2., 0., 0.]) {
+        assert!((force - Vec3::Y * y).norm() < 1e-12);
+        net += force;
+        moment += mesh.node(node).unwrap().position.cross(force);
+    }
+    assert!(net.norm() < 1e-12);
+    assert!(moment.norm() < 1e-12);
+}
+
+#[test]
+fn corotated_query_rejects_unknown_flat_and_inverted_elements() {
+    let mut mesh = Mesh::default();
+    for p in [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z] {
+        mesh.add_node(p, false).unwrap();
+    }
+    mesh.add_tetra([0, 1, 2, 3], 24., 96., 0.).unwrap();
+    assert!(mesh.tetra_corotated(usize::MAX).is_err());
+    for position in [Vec3::new(0.25, 0.25, 0.), -Vec3::Z] {
+        mesh.set_position(3, position).unwrap();
+        assert!(mesh.tetra_corotated(0).is_err());
+        assert_eq!(mesh.node(3).unwrap().position, position);
+        assert_eq!(mesh.node(3).unwrap().reference, Vec3::Z);
+    }
+    mesh.set_position(3, Vec3::Z).unwrap();
+    assert_eq!(mesh.tetra_corotated(0).unwrap().forces, [Vec3::ZERO; 4]);
+}
+
+#[test]
 fn relaxed_bar_has_no_geometric_stiffness_or_initial_elastic_impulse() {
     let mut mesh = stretched_bar();
     mesh.relax().unwrap();

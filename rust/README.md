@@ -1948,6 +1948,15 @@ snapshot rebuilds tetrahedron gradients and stiffness from the new
 references and keeps the original mass and material constants. Existing
 network snapshots stay independent.
 
+Use `mesh.tetraCorotated(id)` or Rust `Mesh::tetra_corotated` to inspect
+a live tetrahedron without stepping. The result contains element-frame
+`strain` (engineering shear) and `stress` (Pa), both in xx, yy, zz, xy,
+yz, xz order, and four world-space elastic `forces` (N) in input node
+order. The rotation uses the original shape gradients even after
+`relax()`, so a relaxed rotation can leave residual stress. The query
+rejects collapsed or inverted elements. It leaves linear stress and
+the mesh stepping law unchanged.
+
 Set a free node's current world velocity in m/s with
 `mesh.setVelocity(id, [vx, vy, vz])` or Rust `Mesh::set_velocity`.
 You can do this before assembly or between steps. The edit preserves

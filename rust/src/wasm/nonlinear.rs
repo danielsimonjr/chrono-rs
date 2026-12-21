@@ -214,6 +214,22 @@ pub extern "C" fn network_bar(i: usize) -> i32 {
     })
 }
 
+fn write_solid(solid: crate::tetra::Corotated) -> i32 {
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend(solid.strain);
+        out.extend(solid.stress);
+        append_forces(out, solid.forces);
+        out.len() as i32
+    })
+}
+
+/// Write the live mesh response in the same layout as network_solid.
+#[no_mangle]
+pub extern "C" fn mesh_tetra_corotated(i: usize) -> i32 {
+    MESH.with_borrow(|m| m.tetra_corotated(i).map_or(-1, write_solid))
+}
+
 /// Write corotated strain and stress, then four world-space forces in
 /// tetrahedron node order. Each force occupies three consecutive XYZ slots.
 #[no_mangle]
@@ -223,13 +239,7 @@ pub extern "C" fn network_solid(i: usize) -> i32 {
             return -1;
         };
         match model.solid_state(i) {
-            Ok(solid) => DATA.with_borrow_mut(|out| {
-                out.clear();
-                out.extend(solid.strain);
-                out.extend(solid.stress);
-                append_forces(out, solid.forces);
-                out.len() as i32
-            }),
+            Ok(solid) => write_solid(solid),
             Err(error) => error_code(error),
         }
     })

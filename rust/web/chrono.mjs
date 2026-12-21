@@ -1318,6 +1318,10 @@ function barState(data) {
     return { length, restLength, force, strain, stress, mass };
 }
 
+function forceRows(values) {
+    return Array.from({ length: 4 }, (_, j) => Array.from(values.subarray(3 * j, 3 * j + 3)));
+}
+
 function meshApi(wasm, gravity) {
     let nodes, bars, solids;
     const explicitMethods = ["euler", "heun", "rk4", "explicit"];
@@ -1827,6 +1831,14 @@ function meshApi(wasm, gravity) {
             check([density, young, poisson].every(Number.isFinite));
             check(wasm.mesh_tetra(...corners(ids, nodes), density, young, poisson) === solids);
             return solids++;
+        },
+        tetraCorotated(i) {
+            const size = wasm.mesh_tetra_corotated(index(i, solids));
+            check(size === 24);
+            const data = geometryResult(wasm, size);
+            check(data.every(Number.isFinite));
+            return { strain: Array.from(data.subarray(0, 6)), stress: Array.from(data.subarray(6, 12)),
+                forces: forceRows(data.subarray(12)) };
         },
         stress(i) { return sample(wasm.mesh_stress, 6, index(i, solids)); },
         setPointMass(i, mass) {
@@ -2937,8 +2949,6 @@ export async function createSpatialNetwork(source, { tetrahedra = [], ...options
         return plastic.size ? wasm.network_spatial_plastic(...settings) : wasm.network_spatial_damped(...settings);
     });
     const count = tetrahedra.length;
-    const forceRows = values => Array.from({ length: 4 }, (_, j) =>
-        Array.from(values.subarray(3 * j, 3 * j + 3)));
     return {
         ...api,
         // Strain and stress are in the element frame, forces in world XYZ
