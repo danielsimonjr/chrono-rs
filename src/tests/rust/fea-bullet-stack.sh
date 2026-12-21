@@ -22,6 +22,7 @@
 # Pair order follows the solver, with normals always oriented upwards.
 # OUT/faces.csv uses the self layout but patch 1 excludes only the upper
 # rigid triangle. Contact with the other deformable patch stays enabled.
+# OUT/face-live.csv enables the excluded pair for steps 17 through 26.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -118,7 +119,8 @@ enum class Split { None, Lower, Both };
 template<int n>
 void run(double mu, const std::string& mode) {
     constexpr bool self = n == 6;
-    const bool faces = mode == "--faces";
+    const bool face_live = mode == "--face-live";
+    const bool faces = mode == "--faces" || face_live;
     const bool filtered = mode == "--filtered";
     const bool live = mode == "--live";
     const int count = mode == "--three" || filtered || live ? 3 : 2;
@@ -236,6 +238,8 @@ void run(double mu, const std::string& mode) {
 
     bool tangential = false;
     for (int step = 1; step <= 64; ++step) {
+        if (face_live && (step == 17 || step == 27))
+            triangles[1]->GetCollisionModel()->SetFamilyMask(step == 17 ? 0x7fff : 0x7ffd);
         const bool excluded = filtered || (live && ((step >= 9 && step < 13) || (step >= 25 && step < 29)));
         if (live && (step == 9 || step == 25))
             supports[0]->GetCollisionModel()->SetFamilyMask(0x7ffb);
@@ -295,31 +299,38 @@ void run(double mu, const std::string& mode) {
         if (sys.GetNumContacts() != hits.size() || solver->GetIterations() != 4)
             throw std::runtime_error("Unexpected contact or sweep count");
         if (faces) {
+            const bool enabled = face_live && step >= 17 && step < 27;
             auto top = supports[1]->GetCollisionModel();
             auto first = triangles[0]->GetCollisionModel();
             auto second = triangles[1]->GetCollisionModel();
             if (top->GetFamily() != 1 || first->GetFamily() != 0 || second->GetFamily() != 2 ||
-                !top->CollidesWith(2) || second->CollidesWith(1) ||
+                !top->CollidesWith(2) || second->CollidesWith(1) != enabled ||
                 !first->CollidesWith(2) || !second->CollidesWith(0))
                 throw std::runtime_error("Unexpected patch masks");
-            int rigid = 0, first_patch = 0, internal = 0;
+            std::string order;
             for (const auto& hit : hits) {
-                if (hit.pair == 2)
-                    ++rigid;
-                else if (hit.pair == 1 && hit.patch == 0)
-                    ++first_patch;
-                else if (hit.pair == 3)
-                    ++internal;
-                else
-                    throw std::runtime_error("Excluded rigid-patch contact");
-                if (step <= 20 && hit.fn <= 0.)
+                order += char('0' + hit.pair);
+                order += char('0' + hit.patch);
+                if (step <= (face_live ? 16 : 20) && hit.fn <= 0.)
                     throw std::runtime_error("Expected simultaneous loading");
             }
-            const int expected_first = mu == 0. ? (step <= 43 ? 3 : 0) :
-                                       step <= 39 ? 3 : step <= 42 ? 2 : 0;
-            const int expected_internal = mu > 0. && step >= 21 && step <= 53 ? 2 : 1;
-            if (rigid != 3 || first_patch != expected_first || internal != expected_internal)
-                throw std::runtime_error("Unexpected face-filter contact timing");
+            std::string expected = "202020";
+            if (face_live) {
+                if (step <= 42)
+                    expected += "101010";
+                // Rebinding puts the newly enabled pair before the self pair.
+                if (enabled)
+                    expected += "1111";
+                expected += mu > 0. && step >= 44 ? "3131" : "31";
+            } else {
+                if (step <= (mu == 0. ? 43 : 39))
+                    expected += "101010";
+                else if (step <= 42)
+                    expected += "1010";
+                expected += mu > 0. && step >= 21 && step <= 53 ? "3131" : "31";
+            }
+            if (order != expected)
+                throw std::runtime_error("Unexpected face-filter contact order");
         } else if (self) {
             // A later rigid contact with patch 1 follows the self pair.
             std::string order;
@@ -464,7 +475,7 @@ int main(int argc, char** argv) {
     const std::string mode = argc == 2 ? argv[1] : "";
     std::cout << std::setprecision(17);
     for (double mu : {0., .5}) {
-        if (mode == "--self" || mode == "--faces")
+        if (mode == "--self" || mode == "--faces" || mode == "--face-live")
             run<6>(mu, mode);
         else
             run<3>(mu, mode);
@@ -486,3 +497,4 @@ awk -F, 'BEGIN {OFS=","} {for(i=NF-56; i<=NF-19; i++) $i=$(i+19); NF-=19; print}
     "$out/filtered.csv" | cmp - "$out/cpp.csv"
 "$out/stack" --live > "$out/live.csv"
 "$out/stack" --faces > "$out/faces.csv"
+"$out/stack" --face-live > "$out/face-live.csv"

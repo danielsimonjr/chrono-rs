@@ -48,6 +48,10 @@ const stackFilters = [[1, 0x7ffb], new Uint16Array([2, 0x7fff]), [0, 0x7fff], [0
 // Patch 1 excludes only the upper support's family. It can still hit patch 0.
 const patchFilters = [[0, 0x7fff], [1, 0x7fff], [0, 0x7fff], new Uint16Array([2, 0x7ffd])];
 
+function livePatchFilters(step) {
+    return step >= 17 && step < 27 ? [...patchFilters.slice(0, 3), [2, 0x7fff]] : patchFilters;
+}
+
 function liveFilters(step) {
     const blocked = (step >= 9 && step < 13) || (step >= 25 && step < 29);
     return blocked ? stackFilters : [[1, 0x7fff], ...stackFilters.slice(1)];
@@ -181,7 +185,8 @@ async function replay(rows, initial, trial, { self = false, margins, filters, pe
         assert.equal(mesh.time, row[2]);
         assert.equal(next.length, n);
         if (perFace) {
-            for (const hit of contacts) assert.deepEqual(hit.face, patches[0], label);
+            const upperHits = contacts.filter(hit => hit.face[0] === patches[1][0]);
+            assert.equal(upperHits.length, live && step >= 17 && step < 27 ? 2 : 0, label);
         } else if (live) {
             const blocked = (masks[0][1] & (1 << masks[1][0])) === 0;
             const bottom = pairs.filter(hit => hit.bodies[0] === 0);
@@ -257,7 +262,10 @@ async function replay(rows, initial, trial, { self = false, margins, filters, pe
         }
         bodies = next;
     }
-    if (perFace) {
+    if (perFace && live) {
+        assert.deepEqual(counts, [0, 146, 192, trial === 0 ? 64 : 85]);
+        assert.deepEqual(loaded, trial === 0 ? [0, 90, 140, 32] : [0, 91, 105, 32]);
+    } else if (perFace) {
         assert.deepEqual(counts, trial === 0 ? [0, 129, 192, 64] : [0, 123, 192, 97]);
         assert.deepEqual(loaded, trial === 0 ? [0, 96, 147, 32] : [0, 84, 106, 49]);
     } else if (self) {
@@ -298,6 +306,8 @@ for (const [file, initial, scene = {}] of [
     ["fea-bullet-stack-live.csv", three, { margins: uniformMargins(3), filters: liveFilters }],
     ["fea-bullet-stack-faces.csv", two,
         { self: true, margins: uniformMargins(2), filters: patchFilters, perFace: true }],
+    ["fea-bullet-stack-face-live.csv", two,
+        { self: true, margins: uniformMargins(2), filters: livePatchFilters, perFace: true }],
 ]) {
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));

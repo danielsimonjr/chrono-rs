@@ -3202,9 +3202,16 @@ internal contacts coexist on steps 21–53.
 
 Native and Wasm replays check this fixed configuration. Separate tests
 change individual masks between steps and check that equivalent shared
-and per-face filters preserve proxy order. The C++ trace does not
-exercise live face edits. All XYZ faces still share a material, sweep
-radius and envelope.
+and per-face filters preserve proxy order.
+
+Compare `OUT/face-live.csv` with `rust/tests/fea-bullet-stack-face-live.csv`.
+Before step 17 the second face admits family 1. Before step 27 it
+excludes that family again. During the ten enabled steps the upper
+rigid triangle contributes two contacts with that face before the
+internal contact in the C++ solve. The two runs cover 825 contacts,
+including 490 carrying load. With friction 0.5, two internal contacts
+coexist on steps 44–64. This fixture changes only the last face’s mask.
+All XYZ faces still share a material, sweep radius and envelope.
 
 ### Crossing a deforming seam
 
