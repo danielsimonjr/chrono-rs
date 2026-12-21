@@ -41,6 +41,11 @@ function stepFaceFiltered(packet, filters, bodies = 2, faces = 2, iterations = 4
         1 / 256, 0.75, 1 / 256, iterations, omega, 1, 0);
 }
 
+function stepFaceMaterials(packet, filters, bodies = 2, faces = 2) {
+    return invoke([...packet, ...filters], wasm.mesh_step_rigid_stack_face_materials, dt, bodies, faces,
+        1 / 256, 0.75, 1 / 256, 4, 1, 1, 0);
+}
+
 // An unused vertex makes the two body records different lengths.
 const lower = body(2, -3 / 16, [0, 0, 0]), upper = body(1, 0);
 // The two deformable faces are followed by material pairs for both bodies and the skin.
@@ -205,6 +210,33 @@ assert.equal(stepFiltered(resume, faceOpen), -1);
 assert.deepEqual(snapshot(), before);
 assert.deepEqual(stepFaceFiltered(resume, faceOpen), continued);
 assert.deepEqual(snapshot(), after);
+
+// Each skin face now has a material followed, after all materials, by
+// its filter. Duplicating the shared material preserves both steps.
+const faceResume = [...resume, 0.35, 0];
+setup();
+assert.deepEqual(stepFaceMaterials([...filtered, 0.35, 0], faceOpen), first);
+for (const invalid of [
+    resume, [...resume, 0.35], [...faceResume, 0, 0],
+    faceResume.with(-2, -1), faceResume.with(-2, NaN), faceResume.with(-2, Number.MAX_VALUE),
+    faceResume.with(-1, -1), faceResume.with(-1, 1.01), faceResume.with(-1, Infinity),
+]) assert.equal(stepFaceMaterials(invalid, faceOpen), -1);
+assert.equal(stepFaceMaterials(faceResume, open), -1);
+assert.equal(stepFaceMaterials(faceResume, faceOpen.with(-1, 0x8000)), -1);
+assert.equal(stepFaceFiltered(faceResume, faceOpen), -1);
+assert.deepEqual(snapshot(), before);
+assert.deepEqual(stepFaceMaterials(faceResume, faceOpen), continued);
+assert.deepEqual(snapshot(), after);
+
+// Self-contact uses the smaller face friction, regardless of which face
+// supplies it. The rigid materials have larger coefficients.
+for (const [a, b] of [[0.35, 0.15], [0.15, 0.35]]) {
+    setup();
+    const out = stepFaceMaterials([...filtered.with(-2, a), b, 0], faceOpen);
+    assert.deepEqual(out.slice(start, start + 3), [3, 3, 3]);
+    const selfStart = start + 3 + 3 * 18;
+    for (let i = 0; i < 3; i++) assert.equal(out[selfStart + 20 * i + 16], Math.fround(0.15));
+}
 
 // A mask on either side can exclude a pair. The skin's own bit gates
 // self-contact independently of its contacts with the upper body.
@@ -374,6 +406,13 @@ assert.deepEqual(stepMargins(empty, 3, 0), [...three, 0, 0, 0]);
 // With no skin faces, only the rigid filters remain in the packet.
 assert.equal(stepFaceFiltered(empty, faceOpen, 3, 0), -1);
 assert.deepEqual(stepFaceFiltered(empty, open, 3, 0), [...three, 0, 0, 0]);
+
+// The per-face material layout keeps the skin margin even when neither
+// a skin material nor a skin filter is present.
+const emptyMaterials = empty.slice(0, -2);
+assert.equal(stepFaceMaterials(empty, open, 3, 0), -1);
+assert.equal(stepFaceMaterials(emptyMaterials, faceOpen, 3, 0), -1);
+assert.deepEqual(stepFaceMaterials(emptyMaterials, open, 3, 0), [...three, 0, 0, 0]);
 
 // Both triangles of the upper square rest on the first face of the base.
 // Inserting a distant body changes the IDs but leaves the geometry intact.

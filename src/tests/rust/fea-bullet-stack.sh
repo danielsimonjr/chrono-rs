@@ -23,6 +23,8 @@
 # OUT/faces.csv uses the self layout but patch 1 excludes only the upper
 # rigid triangle. Contact with the other deformable patch stays enabled.
 # OUT/face-live.csv enables the excluded pair for steps 17 through 26.
+# OUT/face-materials.csv assigns distinct materials to the two patches
+# on one skin. Column 0 records the nominal rigid friction.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -119,6 +121,7 @@ enum class Split { None, Lower, Both };
 template<int n>
 void run(double mu, const std::string& mode) {
     constexpr bool self = n == 6;
+    const bool materials = mode == "--face-materials";
     const bool face_live = mode == "--face-live";
     const bool faces = mode == "--faces" || face_live;
     const bool filtered = mode == "--filtered";
@@ -149,7 +152,9 @@ void run(double mu, const std::string& mode) {
 
     auto material = std::make_shared<ChContactMaterialNSC>();
     material->SetFriction(mu);
-    material->SetRestitution(0.f);
+    material->SetRestitution(materials ? .25f : 0.f);
+    if (materials)
+        sys.SetMinBounceSpeed(1./256.);
     // Index the dimensions from the top down, but register bottom first.
     constexpr double mass[] = {12., 8., 16.};
     constexpr double inertia[] = {4., 2., 8.};
@@ -219,14 +224,27 @@ void run(double mu, const std::string& mode) {
     }
     // Build collision connectivity from the live nodes without including
     // the temporary shell in the dynamic system. Only the bars carry mass.
-    ChMesh boundary;
-    for (int i = 0; i < n; i += 3) {
-        auto face = std::make_shared<ChElementShellBST>();
-        face->SetNodes(nodes[i], nodes[i+1], nodes[i+2], nullptr, nullptr, nullptr);
-        boundary.AddElement(face);
-    }
     auto skin = std::make_shared<ChContactSurfaceMesh>(material);
-    skin->AddFacesFromBoundary(boundary, node_sweep, true);
+    auto add_faces = [&](int start, int end) {
+        ChMesh boundary;
+        for (int i = start; i < end; i += 3) {
+            auto face = std::make_shared<ChElementShellBST>();
+            face->SetNodes(nodes[i], nodes[i+1], nodes[i+2], nullptr, nullptr, nullptr);
+            boundary.AddElement(face);
+        }
+        skin->AddFacesFromBoundary(boundary, node_sweep, true);
+    };
+    if (materials) {
+        for (int patch = 0; patch < 2; ++patch) {
+            auto local = std::make_shared<ChContactMaterialNSC>();
+            local->SetFriction(patch == 0 ? .05f : .5f);
+            local->SetRestitution(patch == 0 ? .6f : .1f);
+            skin->GetMaterialSurface() = local;
+            add_faces(3*patch, 3*patch+3);
+        }
+    } else {
+        add_faces(0, n);
+    }
     mesh->AddContactSurface(skin);
     const auto& triangles = skin->GetTrianglesXYZ();
     if (faces) {
@@ -237,6 +255,7 @@ void run(double mu, const std::string& mode) {
     sys.Add(mesh);
 
     bool tangential = false;
+    bool saturated[2]{};
     for (int step = 1; step <= 64; ++step) {
         if (face_live && (step == 17 || step == 27))
             triangles[1]->GetCollisionModel()->SetFamilyMask(step == 17 ? 0x7fff : 0x7ffd);
@@ -422,7 +441,11 @@ void run(double mu, const std::string& mode) {
                     distribute(hit.patch, hit.high, hit.force);
             }
             tangential |= hit.ft > 1e-8;
-            if (!(hit.fn >= 0. && hit.ft <= mu * hit.fn + 1e-12))
+            const bool low = hit.pair == 3 || (hit.pair == 1 && hit.patch == 0);
+            const double limit = materials && low ? .05f : float(mu);
+            if (materials && hit.pair == 1 && hit.fn > 1e-6 && std::abs(hit.ft - limit * hit.fn) < 1e-12)
+                saturated[hit.patch] = true;
+            if (!(hit.fn >= 0. && hit.ft <= limit * hit.fn + 1e-12))
                 throw std::runtime_error("Invalid contact cone");
         }
         std::cout << mu << ',' << step << ',' << sys.GetChTime();
@@ -467,6 +490,8 @@ void run(double mu, const std::string& mode) {
         }
         std::cout << '\n';
     }
+    if (materials && !(saturated[0] && saturated[1]))
+        throw std::runtime_error("Did not exercise both patch friction limits");
     if (tangential != (mu > 0.))
         throw std::runtime_error("Unexpected friction");
 }
@@ -474,6 +499,10 @@ void run(double mu, const std::string& mode) {
 int main(int argc, char** argv) {
     const std::string mode = argc == 2 ? argv[1] : "";
     std::cout << std::setprecision(17);
+    if (mode == "--face-materials") {
+        run<6>(.35, mode);
+        return 0;
+    }
     for (double mu : {0., .5}) {
         if (mode == "--self" || mode == "--faces" || mode == "--face-live")
             run<6>(mu, mode);
@@ -498,3 +527,4 @@ awk -F, 'BEGIN {OFS=","} {for(i=NF-56; i<=NF-19; i++) $i=$(i+19); NF-=19; print}
 "$out/stack" --live > "$out/live.csv"
 "$out/stack" --faces > "$out/faces.csv"
 "$out/stack" --face-live > "$out/face-live.csv"
+"$out/stack" --face-materials > "$out/face-materials.csv"

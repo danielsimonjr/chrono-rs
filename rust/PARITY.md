@@ -3211,7 +3211,22 @@ rigid triangle contributes two contacts with that face before the
 internal contact in the C++ solve. The two runs cover 825 contacts,
 including 490 carrying load. With friction 0.5, two internal contacts
 coexist on steps 44–64. This fixture changes only the last face’s mask.
-All XYZ faces still share a material, sweep radius and envelope.
+
+### Materials on individual XYZ faces
+
+Compare `OUT/face-materials.csv` from `fea-bullet-stack.sh` with
+`rust/tests/fea-bullet-stack-face-materials.csv`. Chrono captures the
+current surface material when adding each disconnected patch. Both
+rigid triangles have friction 0.35 and restitution 0.25. The lower and
+upper patches have friction 0.05 and 0.50 and restitution 0.60 and
+0.10, respectively. Both patches reach their distinct friction limits
+against the upper support. Internal contacts use friction 0.05 and
+restitution 0.10.
+
+Native and Wasm replays cover 434 contacts over 64 steps, including
+242 carrying load. Separate impact tests check each coefficient against
+precomposed controls. The reference uses disconnected patches. XYZ
+faces still share a sweep radius and envelope.
 
 ### Crossing a deforming seam
 

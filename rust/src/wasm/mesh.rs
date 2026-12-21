@@ -814,6 +814,7 @@ enum BatchParameters {
     Margins,
     Filtered,
     FaceFiltered,
+    FaceMaterials,
 }
 
 macro_rules! rigid_batch_export {
@@ -877,7 +878,8 @@ rigid_batch_export!(mesh_step_rigid_stack, Stack);
 // Insert (radius, envelope) pairs between the face triples and materials.
 // Filtered variants append (family, mask) pairs after all materials.
 // The rigid bodies come first, then the deformable surface. FaceFiltered
-// replaces only the surface filter with one pair per deformable face.
+// gives each deformable face a filter. FaceMaterials also gives each face
+// a material. Both keep one shared margin for the deformable surface.
 macro_rules! rigid_stack_export {
     ($name:ident, $parameters:ident) => {
         #[no_mangle]
@@ -915,6 +917,7 @@ macro_rules! rigid_stack_export {
 rigid_stack_export!(mesh_step_rigid_stack_with_margins, Margins);
 rigid_stack_export!(mesh_step_rigid_stack_filtered, Filtered);
 rigid_stack_export!(mesh_step_rigid_stack_face_filtered, FaceFiltered);
+rigid_stack_export!(mesh_step_rigid_stack_face_materials, FaceMaterials);
 
 fn step_rigid_batch(
     dt: f64,
@@ -973,12 +976,14 @@ fn step_rigid_batch(
         )?;
         let body_len = data.len() - input.len();
         let (ids, parameters) = input.split_at_checked(3 * face_count)?;
-        let material_len = if separate { 2 * (body_count + 1) } else { 0 };
-        let (margin_len, filter_len) = match layout {
-            BatchParameters::Shared(..) => (0, 0),
-            BatchParameters::Margins => (material_len, 0),
-            BatchParameters::Filtered => (material_len, material_len),
-            BatchParameters::FaceFiltered => (material_len, 2 * (body_count + face_count)),
+        let per_surface = 2 * (body_count + 1);
+        let per_face = 2 * (body_count + face_count);
+        let (margin_len, material_len, filter_len) = match layout {
+            BatchParameters::Shared(..) => (0, if separate { per_surface } else { 0 }, 0),
+            BatchParameters::Margins => (per_surface, per_surface, 0),
+            BatchParameters::Filtered => (per_surface, per_surface, per_surface),
+            BatchParameters::FaceFiltered => (per_surface, per_surface, per_face),
+            BatchParameters::FaceMaterials => (per_surface, per_face, per_face),
         };
         let (margins, rest) = parameters.split_at_checked(margin_len)?;
         let (coefficients, filters) = rest.split_at_checked(material_len)?;
@@ -1016,10 +1021,10 @@ fn step_rigid_batch(
             .with_borrow_mut(|mesh| {
                 TRIANGLE_HISTORY.with_borrow_mut(|history| {
                     let BatchParameters::Shared(radii, envelopes) = layout else {
-                        let solve = if matches!(layout, BatchParameters::FaceFiltered) {
-                            Mesh::step_rigid_stack_face_filtered
-                        } else {
-                            Mesh::step_rigid_stack_filtered
+                        let solve = match layout {
+                            BatchParameters::FaceMaterials => Mesh::step_rigid_stack_face_materials,
+                            BatchParameters::FaceFiltered => Mesh::step_rigid_stack_face_filtered,
+                            _ => Mesh::step_rigid_stack_filtered,
                         };
                         return solve(
                             mesh,

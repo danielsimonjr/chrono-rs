@@ -2722,6 +2722,31 @@ const result = mesh.stepRigidStackFaceFiltered(
 plates = result.bodies;
 ```
 
+For different friction or restitution on each face, use Rust
+`step_rigid_stack_face_materials` or JavaScript `stepRigidStackFaceMaterials`.
+Both the material and filter arrays list the rigid bodies first, then
+each triangle in input order. The margin array still ends with one
+shared entry for the deformable surface, even when it has no faces.
+
+```js
+const faceMaterials = [
+    { friction: 0.35, restitution: 0.25 },
+    { friction: 0.35, restitution: 0.25 },
+    { friction: 0.05, restitution: 0.60 },
+    { friction: 0.50, restitution: 0.10 },
+];
+const contacts = mesh.stepRigidStackFaceMaterials(
+    1 / 128, plates, [[0, 1, 2], [3, 4, 5]], margins, faceMaterials,
+    faceMaterials.map(() => [0, 0x7fff]),
+);
+plates = contacts.bodies;
+```
+
+Each pair uses the smaller friction and the smaller restitution
+independently. For contact between the two deformable triangles above,
+the first supplies friction 0.05 and the second supplies restitution 0.10.
+The solver rounds each coefficient to single precision as Chrono does.
+
 ### Tracking contact order across frames
 
 For a pair of deforming surfaces that separate and return, keep one

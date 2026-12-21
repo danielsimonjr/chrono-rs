@@ -48,6 +48,13 @@ const stackFilters = [[1, 0x7ffb], new Uint16Array([2, 0x7fff]), [0, 0x7fff], [0
 // Patch 1 excludes only the upper support's family. It can still hit patch 0.
 const patchFilters = [[0, 0x7fff], [1, 0x7fff], [0, 0x7fff], new Uint16Array([2, 0x7ffd])];
 
+const patchMaterials = [
+    { friction: 0.35, restitution: 0.25 },
+    { friction: 0.35, restitution: 0.25 },
+    { friction: 0.05, restitution: 0.6 },
+    { friction: 0.5, restitution: 0.1 },
+];
+
 function livePatchFilters(step) {
     return step >= 17 && step < 27 ? [...patchFilters.slice(0, 3), [2, 0x7fff]] : patchFilters;
 }
@@ -80,6 +87,26 @@ function checkRollback(mesh, bodies, materials, faces, margins, filters, advance
             assert.throws(() => advance(step, bodies, faces, margins, materials, values, options), RangeError);
             assert.deepEqual(snapshot(), before);
         };
+        if (advance === mesh.stepRigidStackFaceMaterials) {
+            const rejectMaterials = values => {
+                assert.throws(() => advance(dt, bodies, faces, margins, values, filters, projection), RangeError);
+                assert.deepEqual(snapshot(), before);
+            };
+            rejectMaterials(materials.slice(0, -1));
+            rejectMaterials([...materials, materials[0]]);
+            for (const invalid of [
+                null, { friction: 0.2 }, { restitution: 0.2 },
+                { friction: -1, restitution: 0 }, { friction: NaN, restitution: 0 },
+                { friction: 0, restitution: -1 }, { friction: 0, restitution: 1.1 },
+                { friction: 0, restitution: Infinity }, { friction: 0, restitution: 0, extra: true },
+            ]) {
+                for (const i of materials.keys()) {
+                    const changed = materials.slice();
+                    changed[i] = invalid;
+                    rejectMaterials(changed);
+                }
+            }
+        }
         for (const invalid of [undefined, filters.slice(1), [...filters, [0, 0]], [1, 2, 3, 4]]) reject(invalid);
         for (const pair of [
             null, [0], [0, 1, 2], [-1, 0], [15, 0], [0.5, 1], [NaN, 1],
@@ -149,18 +176,19 @@ function wrench(index, center, contacts, pairs) {
     return result;
 }
 
-async function replay(rows, initial, trial, { self = false, margins, filters, perFace = false }) {
-    const friction = trial / 2, n = initial.length;
+async function replay(rows, initial, trial, { self = false, margins, filters, perFace = false, laws }) {
+    const friction = laws ? laws[0].friction : trial / 2, n = initial.length;
     const split = initial[0].faces.length > 1, splitTop = initial.at(-1).faces.length > 1;
     const mesh = await truss(self);
-    const advance = perFace ? mesh.stepRigidStackFaceFiltered
+    const advance = laws ? mesh.stepRigidStackFaceMaterials
+        : perFace ? mesh.stepRigidStackFaceFiltered
         : filters ? mesh.stepRigidStackFiltered
         : margins ? mesh.stepRigidStackWithMargins : mesh.stepRigidStack;
     const live = typeof filters === "function";
     const patches = self ? [...faces, [3, 4, 5]] : faces;
     const ids = patches.flat();
     const start = self ? 40 : 22, stride = self ? 15 : 14;
-    const materials = Array.from({ length: n + 1 }, () => ({ friction, restitution: 0 }));
+    const materials = laws ?? Array.from({ length: n + 1 }, () => ({ friction, restitution: 0 }));
     let bodies = structuredClone(initial);
     const counts = Array(n + patches.length).fill(0), loaded = counts.slice();
     for (let step = 1; step <= 64; step++) {
@@ -196,7 +224,7 @@ async function replay(rows, initial, trial, { self = false, margins, filters, pe
             } else if (step === 13 || step === 29) {
                 assert.ok(bottom.length > 0, label);
             }
-        } else if (filters) {
+        } else if (filters && !laws) {
             assert.deepEqual(next[0].position, initial[0].position);
             assert.deepEqual(next[0].rotation, [1, 0, 0, 0]);
             assert.deepEqual(next[0].velocity, [0, 0, 0]);
@@ -222,7 +250,7 @@ async function replay(rows, initial, trial, { self = false, margins, filters, pe
             if (code > n) {
                 assert.equal(patch, 1, label);
                 assert.deepEqual([hit.first, hit.second], patches, label);
-                assert.equal(hit.friction, friction);
+                if (!laws) assert.equal(hit.friction, friction);
             } else if (code >= 2) {
                 assert.equal(patch, 0, label);
                 // The reference numbers interfaces from the top down.
@@ -243,6 +271,15 @@ async function replay(rows, initial, trial, { self = false, margins, filters, pe
                 assert.equal(hit.rigidFace, Number(splitTop && side < 0), label);
                 assert.deepEqual(hit.face, patches[patch], label);
             }
+            if (laws) {
+                // Chrono composes each interface from the lower float coefficient.
+                const [a, b] = code > n ? [n, n + 1] : code === 1 ? [n - 1, n + patch] : hit.bodies;
+                const mu = Math.fround(Math.min(laws[a].friction, laws[b].friction));
+                if (code > n) assert.equal(hit.friction, mu);
+                const normal = hit.force.reduce((v, f, i) => v + f * hit.normal[i], 0);
+                const tangent = Math.hypot(...hit.force.map((f, i) => f - normal * hit.normal[i]));
+                assert.ok(normal >= 0 && tangent <= mu * normal + 1e-12, label);
+            }
             compare(offset, hit.force, 2e-12);
             compare(offset + 3, [hit.distance, ...hit.normal, ...hit.pointA, ...hit.pointB]);
             counts[code]++;
@@ -262,7 +299,10 @@ async function replay(rows, initial, trial, { self = false, margins, filters, pe
         }
         bodies = next;
     }
-    if (perFace && live) {
+    if (laws) {
+        assert.deepEqual(counts, [0, 178, 192, 64]);
+        assert.deepEqual(loaded, [0, 105, 105, 32]);
+    } else if (perFace && live) {
         assert.deepEqual(counts, [0, 146, 192, trial === 0 ? 64 : 85]);
         assert.deepEqual(loaded, trial === 0 ? [0, 90, 140, 32] : [0, 91, 105, 32]);
     } else if (perFace) {
@@ -308,11 +348,13 @@ for (const [file, initial, scene = {}] of [
         { self: true, margins: uniformMargins(2), filters: patchFilters, perFace: true }],
     ["fea-bullet-stack-face-live.csv", two,
         { self: true, margins: uniformMargins(2), filters: livePatchFilters, perFace: true }],
+    ["fea-bullet-stack-face-materials.csv", two,
+        { self: true, margins: uniformMargins(2), filters: Array(4).fill([0, 0x7fff]), laws: patchMaterials }],
 ]) {
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
-    assert.equal(rows.length, 128);
-    for (const trial of [0, 1]) await replay(rows, initial, trial, scene);
+    assert.equal(rows.length, scene.laws ? 64 : 128);
+    for (let trial = 0; trial < rows.length / 64; trial++) await replay(rows, initial, trial, scene);
 }
 
 // Either side of a patch pair can suppress self-contact independently

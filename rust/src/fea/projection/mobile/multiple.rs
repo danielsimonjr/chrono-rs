@@ -327,7 +327,7 @@ impl Mesh {
         settings: Projection,
         history: &mut RigidTriangleHistory,
     ) -> Result<StackContacts, Error> {
-        if filters.len() != bodies.len() + 1 {
+        if materials.len() != bodies.len() + 1 || filters.len() != bodies.len() + 1 {
             return Err(Error::InvalidProjection);
         }
         self.filtered_batch(
@@ -360,7 +360,45 @@ impl Mesh {
         settings: Projection,
         history: &mut RigidTriangleHistory,
     ) -> Result<StackContacts, Error> {
-        if faces.len() > CollisionMesh::MAX_ELEMENTS || filters.len() != bodies.len() + faces.len()
+        if materials.len() != bodies.len() + 1
+            || faces.len() > CollisionMesh::MAX_ELEMENTS
+            || filters.len() != bodies.len() + faces.len()
+        {
+            return Err(Error::InvalidProjection);
+        }
+        self.filtered_batch(
+            dt,
+            bodies,
+            faces,
+            margins,
+            materials,
+            filters,
+            bounce_threshold,
+            settings,
+            history,
+        )
+    }
+
+    /// Supply one material and filter per rigid mesh, then one per XYZ
+    /// triangle in face order. Each contact uses the smaller friction and
+    /// restitution independently, including between two deformable faces.
+    /// Margins still have one shared entry for the entire XYZ surface.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_rigid_stack_face_materials(
+        &mut self,
+        dt: f64,
+        bodies: &mut [RigidMesh],
+        faces: &[[usize; 3]],
+        margins: &[[f64; 2]],
+        materials: &[SurfaceMaterial],
+        filters: &[(u8, u16)],
+        bounce_threshold: f64,
+        settings: Projection,
+        history: &mut RigidTriangleHistory,
+    ) -> Result<StackContacts, Error> {
+        if materials.len() != filters.len()
+            || faces.len() > CollisionMesh::MAX_ELEMENTS
+            || filters.len() != bodies.len() + faces.len()
         {
             return Err(Error::InvalidProjection);
         }
@@ -390,14 +428,21 @@ impl Mesh {
         settings: Projection,
         history: &mut RigidTriangleHistory,
     ) -> Result<StackContacts, Error> {
-        let (rigid, skin) = batch_materials(materials, bodies.len())?;
-        if bodies.len() < 2
+        if !(2..=256).contains(&bodies.len())
             || filters
                 .iter()
                 .any(|&(family, mask)| family >= 15 || mask > 0x7fff)
         {
             return Err(Error::InvalidProjection);
         }
+        let materials = materials
+            .iter()
+            .copied()
+            .map(SurfaceMaterial::chrono)
+            .collect::<Result<Vec<_>, _>>()?;
+        let (rigid, triangles) = materials.split_at(bodies.len());
+        // Empty surfaces still pass through the common margin validation.
+        let skin = triangles.first().copied().unwrap_or(rigid[0]);
         // Different XYZ families may allow each other while vetoing
         // their own family. The dispatcher checks both masks per pair.
         let include_self = match &filters[bodies.len()..] {
@@ -416,12 +461,12 @@ impl Mesh {
             faces,
             margins,
             skin,
-            |i| rigid[i].compose(skin),
+            |i| rigid[i],
             bounce_threshold,
             settings,
             history,
             include_self,
-            Some(&rigid),
+            Some(&materials),
             filters,
         )
     }
@@ -439,7 +484,7 @@ impl Mesh {
         settings: Projection,
         history: &mut RigidTriangleHistory,
         include_self: bool,
-        body_materials: Option<&[SurfaceMaterial]>,
+        stack_materials: Option<&[SurfaceMaterial]>,
         filters: &[(u8, u16)],
     ) -> Result<StackContacts, Error> {
         if !(1..=256).contains(&bodies.len()) || margins.len() != bodies.len() + 1 {
@@ -497,13 +542,13 @@ impl Mesh {
         let reuse = history.faces == faces
             && history.margins == margins
             && same_geometry
-            && history.stack == body_materials.is_some();
+            && history.stack == stack_materials.is_some();
         let prior = if reuse { &history.proxies } else { &empty };
         let eb = f64::from(envelope as f32);
         let (hits, proxies, body_hits) = if !filters.is_empty() {
             skin.multiple_xyz_stack_filtered(&rigid, margins, filters, prior)
                 .ok_or(Error::InvalidProjection)?
-        } else if body_materials.is_some() {
+        } else if stack_materials.is_some() {
             skin.multiple_xyz_stack_margins(&rigid, margins, prior)
                 .ok_or(Error::InvalidProjection)?
         } else {
@@ -525,7 +570,7 @@ impl Mesh {
             rigid.len(),
             |i| rigid[i].1,
             body_hits,
-            body_materials,
+            stack_materials,
         )?;
         let forces = self.project_coupled(
             dt,
@@ -548,7 +593,7 @@ impl Mesh {
         faces.clone_into(&mut history.faces);
         margins.clone_into(&mut history.margins);
         history.proxies = proxies;
-        history.stack = body_materials.is_some();
+        history.stack = stack_materials.is_some();
         let mut result = StackContacts::default();
         for (pair, force) in pairs.into_iter().zip(forces) {
             match pair {
