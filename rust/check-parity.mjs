@@ -75,6 +75,32 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
     }
 }
 assert.ok(fixtures.size > 0);
+
+// Every core replay has a source mapping in the developer guide. Check the
+// user-facing entry point as well as the Rust source in standalone archives.
+const mapped = new Set();
+const api = read("rust/web/chrono.mjs");
+const library = read("rust/src/lib.rs");
+const sources = section("### Core source map", "### Component checkpoint exchange");
+let samples = 0;
+for (const line of sources.split("\n").filter(line => line.startsWith("| ["))) {
+    const [, cpp, rust, entry, ref] = line.split("|").map(value => value.trim());
+    const path = /\(\.\.\/(src\/chrono\/[\w/]+\.(?:cpp|h))\)/.exec(cpp)?.[1];
+    const module = /\[([a-z_]+)\]\(src\/\1\.rs\)/.exec(rust)?.[1];
+    const name = /\[(core-[a-z-]+)\]\(tests\/\1\.csv\)/.exec(ref)?.[1];
+    const fn = /^`(\w+)`$/.exec(entry)?.[1];
+    assert.ok(path && (!full || existsSync(file(path))), `Invalid C++ source in ${line}`);
+    assert.ok(module && existsSync(file(`rust/src/${module}.rs`)) && library.includes(`pub mod ${module};`),
+        `Invalid public Rust module in ${line}`);
+    assert.ok(fn && api.includes(`export async function ${fn}(`), `Missing JavaScript function in ${line}`);
+    assert.ok(fixtures.has(name) && !mapped.has(name), `Missing or duplicate replay in ${line}`);
+    samples += read(`rust/tests/${name}.csv`).trimEnd().split("\n").length;
+    mapped.add(name);
+}
+assert.deepEqual(mapped, new Set([...fixtures].filter(name => name.startsWith("core-"))));
+assert.ok(report.includes(`[core reference tables](#reference-replays) contain ${samples} samples`),
+    `Update the core sample count to ${samples}`);
+
 const summary = [
     "<!-- inventory:start -->",
     "| Priority | Partial | Missing | Complete |",
@@ -87,7 +113,7 @@ const summary = [
 const current = section("<!-- inventory:start -->", "<!-- inventory:end -->");
 if (process.argv[2] === "--write") writeFileSync(file("rust/PARITY.md"), report.replace(current, summary));
 else assert.equal(current, summary, "Refresh the inventory with node rust/check-parity.mjs --write");
-console.log(`Checked ${areas.size} inventory rows and ${fixtures.size} paired reference fixtures.`);
+console.log(`Checked ${areas.size} inventory rows and ${fixtures.size} paired reference fixtures. Mapped ${mapped.size} core files with ${samples} samples.`);
 if (process.argv[2] === "--list") {
     for (const [track, queue] of tracks) {
         console.log(`\n${track} (${queue.length})`);

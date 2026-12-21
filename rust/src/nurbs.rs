@@ -158,3 +158,15 @@ fn refine(
             + refine(panel, mid, b, right, remaining, depth - 1)?,
     )
 }
+
+impl crate::line_spline::Line for Nurbs {
+    fn evaluate(&self, t: f64) -> Option<Vec3> {
+        self.evaluate(t)
+    }
+    fn complexity(&self) -> usize {
+        self.points.len()
+    }
+    fn is_closed(&self) -> bool {
+        false
+    }
+}

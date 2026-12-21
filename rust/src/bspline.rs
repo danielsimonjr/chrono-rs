@@ -133,6 +133,44 @@ impl Basis {
     }
 }
 
+impl Basis {
+    /// Construct the common control layout of ChLineBSpline and
+    /// ChFunctionRotationBSpline. Closing replaces any original knot spacing
+    /// and repeats the first p controls at the end.
+    pub(crate) fn for_curve<T: Copy>(
+        degree: usize,
+        controls: &mut Vec<T>,
+        knots: Option<Vec<f64>>,
+        closed: bool,
+    ) -> Option<Self> {
+        if degree == 0 {
+            return None;
+        }
+        let n = controls.len();
+        let open = Self::new(degree, n, knots)?;
+        if !closed {
+            let [a, b] = open.domain();
+            return (b - a).is_finite().then_some(open);
+        }
+        if n + degree > 1_000_000 {
+            return None;
+        }
+        let last = n + 2 * degree;
+        let uniform = (0..=last).map(|i| i as f64 / last as f64).collect();
+        let basis = Self::new(degree, n + degree, Some(uniform))?;
+        controls.extend_from_within(..degree);
+        Some(basis)
+    }
+
+    /// Preserve the signed remainder of C++ fmod for parameters before zero.
+    pub(crate) fn curve_parameter(&self, t: f64, closed: bool) -> Option<f64> {
+        let t = if closed { t % 1. } else { t };
+        let [a, b] = self.domain();
+        let u = t * (b - a) + a;
+        u.is_finite().then_some(u)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Basis;

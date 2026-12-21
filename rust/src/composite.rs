@@ -2,7 +2,7 @@
 //! Composite mass properties from `src/chrono/physics/ChMassProperties.cpp`.
 
 use crate::{
-    math::{Quat, Vec3},
+    math::{Frame, Quat, Vec3},
     physics::Body,
 };
 
@@ -17,6 +17,28 @@ pub struct MassProperties {
     pub inertia: Tensor,
 }
 
+/// One solid or void in the assembly reference frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Component {
+    /// The component's centroidal frame relative to the assembly.
+    pub frame: Frame,
+    /// Positive material mass, including for a void.
+    pub mass: f64,
+    /// Symmetric positive-definite tensor at the centroid in component axes.
+    /// Off-diagonal elements are signed matrix entries.
+    pub inertia: Tensor,
+    pub is_void: bool,
+}
+
+/// Combine rotated local tensors, subtracting components marked as voids.
+/// Rotations must be finite and nonzero and are normalized before use.
+/// Reject nonpositive net mass or a non-positive-definite resulting tensor.
+/// Geometric containment of voids is the caller's responsibility.
+pub fn from_components(components: &[Component]) -> Option<MassProperties> {
+    let properties = combine(components.iter().copied())?;
+    valid_inertia(&properties.inertia).then_some(properties)
+}
+
 /// Combine all bodies, including fixed ones, as a single rigid assembly.
 pub fn aggregate(bodies: &[Body]) -> Option<MassProperties> {
     with_voids(bodies, &[])
@@ -26,19 +48,60 @@ pub fn aggregate(bodies: &[Body]) -> Option<MassProperties> {
 /// Each void describes the material removed, including its positive mass.
 /// The caller is responsible for geometric containment and non-overlap.
 pub fn with_voids(solids: &[Body], voids: &[Body]) -> Option<MassProperties> {
-    let components = solids
-        .iter()
-        .map(|b| (b, 1.0))
-        .chain(voids.iter().map(|b| (b, -1.0)));
+    let component = |b: &Body, is_void| {
+        let Vec3 { x, y, z } = b.inertia;
+        Component {
+            frame: Frame {
+                position: b.position,
+                rotation: b.orientation,
+            },
+            mass: b.mass(),
+            inertia: [[x, 0., 0.], [0., y, 0.], [0., 0., z]],
+            is_void,
+        }
+    };
+    combine(
+        solids
+            .iter()
+            .map(|b| component(b, false))
+            .chain(voids.iter().map(|b| component(b, true))),
+    )
+}
+
+fn valid_inertia(a: &Tensor) -> bool {
+    if a[0][1] != a[1][0] || a[0][2] != a[2][0] || a[1][2] != a[2][1] {
+        return false;
+    }
+    if [a[0][1], a[0][2], a[1][2]] == [0.; 3] {
+        return (0..3).all(|i| a[i][i].is_finite() && a[i][i] > 0.);
+    }
+    crate::dense::Cholesky::new(a.as_flattened()).is_ok()
+}
+
+// Parallel-axis shift m (|d|² I - d dᵀ).
+fn shift(mass: f64, d: Vec3) -> Tensor {
+    let Vec3 { x, y, z } = d;
+    [
+        [y * y + z * z, -x * y, -x * z],
+        [-x * y, x * x + z * z, -y * z],
+        [-x * z, -y * z, x * x + y * y],
+    ]
+    .map(|row| row.map(|v| v * mass))
+}
+
+fn combine(components: impl Iterator<Item = Component> + Clone) -> Option<MassProperties> {
     // Compute offsets relative to the first component to preserve precision
     // when the assembly is far from the world origin.
-    let origin = solids.first()?.position;
+    let origin = components.clone().next()?.frame.position;
     let mut mass = 0.;
     let mut first_moment = Vec3::ZERO;
-    for (b, sign) in components.clone() {
-        let m = sign * b.mass();
+    for part in components.clone() {
+        if !part.mass.is_finite() || part.mass <= 0. {
+            return None;
+        }
+        let m = if part.is_void { -part.mass } else { part.mass };
         mass += m;
-        first_moment += (b.position - origin) * m;
+        first_moment += (part.frame.position - origin) * m;
     }
     if !mass.is_finite() || mass <= 0.0 {
         return None;
@@ -50,38 +113,39 @@ pub fn with_voids(solids: &[Body], voids: &[Body]) -> Option<MassProperties> {
     }
 
     let mut inertia = [[0.; 3]; 3];
-    for (b, sign) in components {
-        let local = b.inertia;
-        let length = b.orientation.norm();
-        if !local.is_finite()
-            || local.x <= 0.
-            || local.y <= 0.
-            || local.z <= 0.
-            || !length.is_finite()
-            || length < f64::MIN_POSITIVE
-        {
+    for part in components {
+        let local = part.inertia;
+        let length = part.frame.rotation.norm();
+        if !length.is_finite() || length < f64::MIN_POSITIVE || !valid_inertia(&local) {
             return None;
         }
-        let rotation = b.orientation.normalized();
-        let d = (b.position - origin) - offset;
-        let (x, y, z) = (d.x, d.y, d.z);
-        // Parallel-axis shift m (|d|² I - d dᵀ).
-        let shift = [
-            [y * y + z * z, -x * y, -x * z],
-            [-x * y, x * x + z * z, -y * z],
-            [-x * z, -y * z, x * x + y * y],
-        ];
-        // R diag(J) Rᵀ is a sum of weighted outer products of the local axes.
-        let mut tensor = shift.map(|row| row.map(|v| v * b.mass()));
-        for (axis, moment) in [(Vec3::X, local.x), (Vec3::Y, local.y), (Vec3::Z, local.z)] {
-            let u = rotation.rotate(axis);
-            let v = [u.x, u.y, u.z];
+        let rotation = part.frame.rotation.normalized();
+        let d = (part.frame.position - origin) - offset;
+        let mut tensor = shift(part.mass, d);
+        // Expand R J Rᵀ in outer products of the three rotated basis vectors.
+        // Keep the diagonal terms in their original accumulation order.
+        let axes = [Vec3::X, Vec3::Y, Vec3::Z].map(|axis| {
+            let v = rotation.rotate(axis);
+            [v.x, v.y, v.z]
+        });
+        for (k, u) in axes.iter().enumerate() {
             for i in 0..3 {
                 for j in 0..=i {
-                    tensor[i][j] += moment * (v[i] * v[j]);
+                    tensor[i][j] += local[k][k] * (u[i] * u[j]);
+                }
+            }
+            for (l, v) in axes[..k].iter().enumerate() {
+                let product = local[k][l];
+                if product != 0. {
+                    for i in 0..3 {
+                        for j in 0..=i {
+                            tensor[i][j] += product * (u[i] * v[j] + v[i] * u[j]);
+                        }
+                    }
                 }
             }
         }
+        let sign = if part.is_void { -1. } else { 1. };
         for i in 0..3 {
             for j in 0..=i {
                 inertia[i][j] += sign * tensor[i][j];
@@ -97,6 +161,26 @@ pub fn with_voids(solids: &[Body], voids: &[Body]) -> Option<MassProperties> {
 }
 
 impl MassProperties {
+    /// Inertia about a point in the same frame as the center of mass.
+    /// The origin gives CompositeInertia::GetInertiaReference.
+    pub fn inertia_about(&self, point: Vec3) -> Option<Tensor> {
+        if !self.mass.is_finite() || self.mass <= 0. || !valid_inertia(&self.inertia) {
+            return None;
+        }
+        let mut result = self.inertia;
+        for (entry, delta) in result
+            .iter_mut()
+            .flatten()
+            .zip(shift(self.mass, self.com - point).into_iter().flatten())
+        {
+            *entry += delta;
+            if !entry.is_finite() {
+                return None;
+            }
+        }
+        Some(result)
+    }
+
     /// Create a dynamic body at the center of mass, at rest. A diagonal
     /// tensor retains the supplied axis order. Otherwise the body's local
     /// axes are the principal directions in ascending order of inertia.
