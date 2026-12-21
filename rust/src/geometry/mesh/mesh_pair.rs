@@ -2606,6 +2606,94 @@ mod tests {
     }
 
     #[test]
+    fn xyz_diagonal_target_uses_each_incident_faces_own_margin() {
+        // The rigid tip projects exactly onto the shared diagonal. Face
+        // ownership restricts source edges and vertices, not target faces.
+        let skin = CollisionMesh::from_nodes(
+            vec![
+                Vec3::new(-1., -1., 0.),
+                Vec3::new(1., -1., 0.),
+                Vec3::new(-1., 1., 0.),
+                Vec3::new(1., 1., 0.),
+            ],
+            vec![[0, 1, 2], [1, 3, 2]],
+        )
+        .unwrap();
+        let rigid = [
+            (point(), Frame::new(D * Vec3::Z, Quat::IDENTITY)),
+            (point(), Frame::new(10. * Vec3::X, Quat::IDENTITY)),
+        ];
+        let mut margins = [[D / 2., 0.], [D, 0.], [D, D / 4.], [D / 2., D / 8.]];
+        let query = |m: &[[f64; 2]]| {
+            skin.multiple_xyz_stack_margins(&rigid, m, &RigidTriangleHistory::default())
+                .unwrap()
+                .0
+        };
+        for _ in 0..2 {
+            let mut hits = query(&margins);
+            hits.sort_by_key(|hit| hit.0);
+            assert_eq!(hits.len(), 2);
+            for (i, (ids, hit)) in hits.into_iter().enumerate() {
+                let [r, e] = margins[i + 2];
+                assert_eq!(ids, [0, 0, i]);
+                assert_eq!(hit.normal, -Vec3::Z);
+                assert_eq!(hit.point_a, D * 0.5 * Vec3::Z);
+                assert_eq!(hit.point_b, (r + e) * Vec3::Z);
+                assert_eq!(hit.depth, D / 2. - r - e);
+            }
+            margins.swap(2, 3);
+        }
+        // The second face is exactly tangent without its envelope.
+        margins[3][1] = 0.;
+        let hits = query(&margins);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].0, [0, 0, 0]);
+    }
+
+    #[test]
+    fn xyz_folded_diagonal_only_the_first_face_owns_the_edge() {
+        // A convex folded seam crosses the rigid edge at a right angle.
+        // Neither the neighbor's larger sweep nor filtering the owner
+        // should cause ownership to move to the second face.
+        let rigid = [
+            (
+                triangle([-Vec3::Y, Vec3::Y, Vec3::X + Vec3::Z]),
+                Frame::new(D * Vec3::Z, Quat::IDENTITY),
+            ),
+            (point(), Frame::new(10. * Vec3::X, Quat::IDENTITY)),
+        ];
+        let mut faces = [[0, 1, 2], [1, 0, 3]];
+        for _ in 0..2 {
+            let skin = CollisionMesh::from_nodes(
+                vec![-Vec3::X, Vec3::X, Vec3::Y - Vec3::Z, -Vec3::Y - Vec3::Z],
+                faces.to_vec(),
+            )
+            .unwrap();
+            let mut margins = [[D / 2., 0.], [D, 0.], [D / 2., D / 4.], [D, D / 2.]];
+            let mut filters = [(0, 0x7fff); 4];
+            let query = |m: &[[f64; 2]], f: &[(u8, u16)]| {
+                skin.multiple_xyz_stack_filtered(&rigid, m, f, &RigidTriangleHistory::default())
+                    .unwrap()
+                    .0
+            };
+            let hits = query(&margins, &filters);
+            assert_eq!(hits.len(), 1);
+            let (ids, hit) = hits[0];
+            assert_eq!(ids, [0, 0, 0]);
+            assert_eq!(hit.normal, -Vec3::Z);
+            assert_eq!(hit.point_a, D * 0.5 * Vec3::Z);
+            assert_eq!(hit.point_b, D * 0.75 * Vec3::Z);
+            assert_eq!(hit.depth, -D / 4.);
+            filters[2].1 = 0;
+            assert!(query(&margins, &filters).is_empty());
+            filters[2].1 = 0x7fff;
+            margins[2][1] = 0.;
+            assert!(query(&margins, &filters).is_empty());
+            faces.swap(0, 1);
+        }
+    }
+
+    #[test]
     fn shared_diagonal_has_separate_manifolds() {
         let floor = CollisionMesh::new(
             TriangleMesh::new(

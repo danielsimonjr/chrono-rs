@@ -65,9 +65,10 @@ function liveFilters(step) {
     return blocked ? stackFilters : [[1, 0x7fff], ...stackFilters.slice(1)];
 }
 
-async function truss(self = false, height = 1 / 8) {
+async function truss(self = false, height = 1 / 8, seam = false) {
     const mesh = await createMesh(module);
     const points = [[0, 0, height], [1 / 4, 0, height], [0, 1 / 4, height]];
+    if (seam) points.push([1 / 4, 1 / 4, height]);
     if (self) points.push(...points.map(([x, y, z]) => [x + 1 / 32, y + 1 / 32, z + 1 / 16]));
     points.forEach(p => mesh.addNode(p));
     points.forEach(([x, y, z], i) => {
@@ -80,7 +81,7 @@ async function truss(self = false, height = 1 / 8) {
 function checkRollback(mesh, bodies, materials, faces, margins, filters, advance) {
     const upper = bodies.at(-1), lower = bodies.slice(0, -1);
     const quad = compounds[1];
-    const ids = faces.flat();
+    const ids = [...new Set(faces.flat())];
     const snapshot = () => [mesh.time, ...ids.map(i => mesh.node(i)), ...ids.map(i => mesh.bar(i)), bodies];
     const before = structuredClone(snapshot());
     if (filters) {
@@ -195,11 +196,11 @@ function wrench(index, center, contacts, pairs) {
     return result;
 }
 
-async function replay(rows, initial, trial, { self = false, margins, filters, perFace = false, laws, faceMargins }) {
+async function replay(rows, initial, trial, { self = false, seam = false, margins, filters, perFace = false, laws, faceMargins }) {
     const friction = laws ? laws[0].friction : trial / 2, n = initial.length;
     const split = initial[0].faces.length > 1, splitTop = initial.at(-1).faces.length > 1;
     // Both patches start tangent. Their sweep radii still sum to 1/16.
-    const mesh = await truss(self, faceMargins ? 15 / 128 : 1 / 8);
+    const mesh = await truss(self, faceMargins ? 15 / 128 : 1 / 8, seam);
     let advance = mesh.stepRigidStack;
     if (faceMargins) advance = mesh.stepRigidStackFaceMargins;
     else if (laws) advance = mesh.stepRigidStackFaceMaterials;
@@ -207,9 +208,9 @@ async function replay(rows, initial, trial, { self = false, margins, filters, pe
     else if (filters) advance = mesh.stepRigidStackFiltered;
     else if (margins) advance = mesh.stepRigidStackWithMargins;
     const live = typeof filters === "function";
-    const patches = self ? [...faces, [3, 4, 5]] : faces;
-    const ids = patches.flat();
-    const start = self ? 40 : 22, stride = self ? 15 : 14;
+    const patches = seam ? [...faces, [1, 3, 2]] : self ? [...faces, [3, 4, 5]] : faces;
+    const ids = [...new Set(patches.flat())];
+    const start = 4 + 6 * ids.length, stride = patches.length === 2 ? 15 : 14;
     const materials = laws ?? Array.from({ length: n + 1 }, () => ({ friction, restitution: 0 }));
     let bodies = structuredClone(initial);
     const counts = Array(n + patches.length).fill(0), loaded = counts.slice();
@@ -224,7 +225,7 @@ async function replay(rows, initial, trial, { self = false, margins, filters, pe
                     `${label}, field ${column + i}: ${value} vs ${expected}`);
             });
         }
-        for (const id of ids) mesh.setLoad(id, step <= 32 ? [1, 0, id < 3 ? -8 : -16] : [0, 0, 8]);
+        for (const id of ids) mesh.setLoad(id, step <= 32 ? [1, 0, self && id >= 3 ? -16 : -8] : [0, 0, 8]);
         const masks = live ? filters(step) : filters;
         const options = masks ? [masks, projection] : [margins ? projection : settings];
         if (step === 20) checkRollback(mesh, bodies, materials, patches, margins, masks, advance);
@@ -253,6 +254,12 @@ async function replay(rows, initial, trial, { self = false, margins, filters, pe
             assert.deepEqual(next[0].angularVelocity, [0, 0, 0]);
         }
         if (!self) assert.deepEqual(selfContacts, []);
+        if (seam) {
+            // The first face owns both shared corners. After separation,
+            // only the frictional trajectory retains one more witness.
+            const owners = step <= 43 ? [0, 0, 0, 1] : step === 44 && friction > 0 ? [0] : [];
+            assert.deepEqual(contacts.map(hit => hit.face[0]), owners, label);
+        }
         if (split) {
             const order = splitTop ? [[1, 1], [1, 0], [1, 0], [0, 0]] : [[1, 0], [1, 0], [0, 0]];
             assert.deepEqual(pairs.map(p => p.faces), order, label);
@@ -265,7 +272,7 @@ async function replay(rows, initial, trial, { self = false, margins, filters, pe
         // Consume each list in the order reported by Chrono's shared solve.
         let rigid = 0, skin = 0, internal = 0;
         for (let base = start; base < end; base += stride) {
-            const code = row[base], patch = self ? row[base + 1] : 0;
+            const code = row[base], patch = patches.length === 2 ? row[base + 1] : 0;
             const offset = base + stride - 13;
             const hit = code > n ? selfContacts[internal++] : code >= 2 ? pairs[rigid++] : contacts[skin++];
             assert.ok(hit, label);
@@ -321,7 +328,10 @@ async function replay(rows, initial, trial, { self = false, margins, filters, pe
         }
         bodies = next;
     }
-    if (faceMargins) {
+    if (seam) {
+        assert.deepEqual(counts, [0, 172 + trial, 192, 0]);
+        assert.deepEqual(loaded, [0, 128, trial === 0 ? 172 : 101, 0]);
+    } else if (faceMargins) {
         assert.deepEqual(counts, [0, 183, 192, 64]);
         assert.deepEqual(loaded, [0, 109, 104, 32]);
     } else if (laws) {
@@ -364,6 +374,7 @@ for (const [file, initial, scene = {}] of [
     ["fea-bullet-stack.csv", two],
     ["fea-bullet-stack-three.csv", three],
     ["fea-bullet-stack-self.csv", two, { self: true }],
+    ["fea-bullet-stack-seam.csv", two, { seam: true }],
     ["fea-bullet-stack-compound.csv", compound],
     ["fea-bullet-stack-compounds.csv", compounds],
     ["fea-bullet-stack-margins.csv", offsetSupports, { margins: distinctMargins }],
