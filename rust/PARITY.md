@@ -26,7 +26,7 @@ measure inventory status and cannot be converted to a completion percentage.
 The inventory has 40 rows, including 1 external dependency group outside these totals.
 <!-- inventory:end -->
 
-**What runs today.** The [core numerics tests](#core-numerics) cover scalar motion laws, curve geometry, quadrature and rotations. The [mesh-pair comparison](#mesh-pair-reference-check)
+**What runs today.** The [core source map](#core-source-map) links tested operations in all 31 C++ function implementations. The [core numerics tests](#core-numerics) cover scalar motion laws, curve geometry, quadrature and rotations. The [mesh-pair comparison](#mesh-pair-reference-check)
 covers 31,782 ordered placements. The [smooth contact comparison](#sliding-and-separation-of-two-free-xyz-triangles-under-smooth-contact)
 checks sliding, the friction cap and separation. The [implicit two-body test](#two-moving-bodies-connected-through-a-bar)
 covers full local inertia tensors and load transfer through a bar.
@@ -94,13 +94,20 @@ verify hardware GPU results or establish convergence across all systems.
 | [core-sparsity](tests/core-sparsity.csv) | 6 × 24/26 | Fixed-pattern scatter, structural zeros and products | [Rust](tests/core_sparsity.rs) · [Wasm](tests/core_sparsity.mjs) | [#158](https://github.com/danielsimonjr/chrono_rs/pull/158) |
 | [core-inertia](tests/core-inertia.csv) | 48 × 39 | Three assemblies under an offset force | [Rust](tests/core_inertia.rs) · [Wasm](tests/core_inertia.mjs) | [#158](https://github.com/danielsimonjr/chrono_rs/pull/158) |
 | [core-checkpoint](tests/core-checkpoint.csv) | 4 × 21/23 | Four bodies and two shafts from an ASCII component checkpoint | [Rust](tests/core_checkpoint.rs) · [Wasm](tests/core_checkpoint.mjs) | [#158](https://github.com/danielsimonjr/chrono_rs/pull/158) |
-| [core-integral](tests/core-integral.csv) | 84 × 11 | Cumulative trapezoids, interpolation and three numerical derivatives | [Rust](tests/core_integral.rs) · [Wasm](tests/core_integral.mjs) | [Generator](../src/tests/rust/core-integral.sh) |
-| [core-profile](tests/core-profile.csv) | 60 × 11 | Fractional acceleration ramps and cubic fillets with zero-initialized Eigen matrices | [Rust](tests/core_profile.rs) · [Wasm](tests/core_profile.mjs) | [Generator](../src/tests/rust/core-profile.sh) |
-| [core-jerk](tests/core-jerk.csv) | 173 × 26 | Seven-phase motion, reached limits, end speeds and infeasibility | [Rust](tests/core_jerk.rs) · [Wasm](tests/core_jerk.mjs) | [Generator](../src/tests/rust/core-jerk.sh) |
-| [core-path](tests/core-path.csv) | 60 × 12 | Timed segments and arcs, closed paths and joins | [Rust](tests/core_path.rs) · [Wasm](tests/core_path.mjs) | [Generator](../src/tests/rust/core-path.sh) |
-| [core-squad](tests/core-squad.csv) | 60 × 12 | Signed quaternion interpolation, speed and acceleration | [Rust](tests/core_squad.rs) · [Wasm](tests/core_squad.mjs) | [Generator](../src/tests/rust/core-squad.sh) |
-| [core-angles](tests/core-angles.csv) | 96 × 12 | Driven rotations in four angle sequences and about a fixed axis | [Rust](tests/core_angles.rs) · [Wasm](tests/core_angles.mjs) | [Generator](../src/tests/rust/core-angles.sh) |
-| [core-setpoint](tests/core-setpoint.csv) | 70 × 25 | Scalar, position and rotation histories and override rates | [Rust](tests/core_setpoint.rs) · [Wasm](tests/core_setpoint.mjs) | [Generator](../src/tests/rust/core-setpoint.sh) |
+| [core-integral](tests/core-integral.csv) | 84 × 11 | Cumulative trapezoids, interpolation and three numerical derivatives | [Rust](tests/core_integral.rs) · [Wasm](tests/core_integral.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
+| [core-profile](tests/core-profile.csv) | 60 × 11 | Fractional acceleration ramps and cubic fillets with zero-initialized Eigen matrices | [Rust](tests/core_profile.rs) · [Wasm](tests/core_profile.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
+| [core-jerk](tests/core-jerk.csv) | 173 × 26 | Seven-phase motion, reached limits, end speeds and infeasibility | [Rust](tests/core_jerk.rs) · [Wasm](tests/core_jerk.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
+| [core-path](tests/core-path.csv) | 60 × 12 | Timed segments and arcs, closed paths and joins | [Rust](tests/core_path.rs) · [Wasm](tests/core_path.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
+| [core-squad](tests/core-squad.csv) | 60 × 12 | Signed quaternion interpolation, speed and acceleration | [Rust](tests/core_squad.rs) · [Wasm](tests/core_squad.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
+| [core-angles](tests/core-angles.csv) | 96 × 12 | Driven rotations in four angle sequences and about a fixed axis | [Rust](tests/core_angles.rs) · [Wasm](tests/core_angles.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
+| [core-setpoint](tests/core-setpoint.csv) | 70 × 25 | Scalar, position and rotation histories and override rates | [Rust](tests/core_setpoint.rs) · [Wasm](tests/core_setpoint.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
+| [core-scalar](tests/core-scalar.csv) | 149 × 6 | Nine scalar laws, including polynomial cancellation and table extrapolation | [Rust](tests/core_scalar.rs) · [Wasm](tests/core_scalar.mjs) | [Generator](../src/tests/rust/core-scalar.sh) |
+| [core-lambda](tests/core-lambda.csv) | 24 × 6 | User-defined values and nested forward differences | [Rust](tests/core_lambda.rs) · [Wasm](tests/core_lambda.mjs) | [Generator](../src/tests/rust/core-lambda.sh) |
+| [core-operator](tests/core-operator.csv) | 104 × 6 | Ten operators, repetition, reflection and differentiation | [Rust](tests/core_operator.rs) · [Wasm](tests/core_operator.mjs) | [Generator](../src/tests/rust/core-operator.sh) |
+| [core-analysis](tests/core-analysis.csv) | 36 × 10/20/25/30/50 | Statistics, integration and sampled derivative tables | [Rust](tests/core_analysis.rs) · [Wasm](tests/core_analysis.mjs) | [Generator](../src/tests/rust/core-analysis.sh) |
+| [core-sequence](tests/core-sequence.csv) | 90 × 7 | Weighted motion sequences, joins, clamping and automatic fillets | [Rust](tests/core_sequence.rs) · [Wasm](tests/core_sequence.mjs) | [Generator](../src/tests/rust/core-sequence.sh) |
+| [core-position](tests/core-position.csv) | 105 × 11 | Custom positions, XYZ functions and motion on a curve | [Rust](tests/core_position.rs) · [Wasm](tests/core_position.mjs) | [Generator](../src/tests/rust/core-position.sh) |
+| [core-cam](tests/core-cam.csv) | 288 × 10 | Five planar cam forms with pressure angle and curvature | [Rust](tests/core_cam.rs) · [Wasm](tests/core_cam.mjs) | [Generator](../src/tests/rust/core-cam.sh) |
 
 ## P0 verification
 
@@ -126,14 +133,14 @@ Each row refers to a directory under `src/chrono`. Cross-cutting areas have mult
 
 | C++ area | Status | Track | Existing Rust evidence | Next gap and acceptance check |
 | --- | --- | --- | --- | --- |
-| core, functions | Partial P0 | Core | `math`, `kinematics`, `functions`, `composite` and `core_inertia.rs` (rotated components with an offset force), [motion functions](#motion-functions), [core numerics](#core-numerics), [moving frames](#composition-of-moving-frames) and [auxiliary frames](#auxiliary-body-reference-frames) | Compare scalar function sequences at joins, including position, slope and acceleration continuity. Drive a translation and rotation together through a reversal. |
+| core, functions | Partial P0 | Core | `math`, `kinematics`, `functions`, `composite` and `core_inertia.rs` (rotated components with an offset force), [motion functions](#motion-functions), [core numerics](#core-numerics), [moving frames](#composition-of-moving-frames) and [auxiliary frames](#auxiliary-body-reference-frames) | Test live sequence edits and archive restoration with shared operands. Drive a translation and rotation together through a reversal. |
 | physics, bodies and joints | Partial P0 | Dynamics | `physics`, `joints`, `loads`, [revolute comparisons](#direct-and-lock-revolute-joints), `double_pendulum.rs`, `slider_crank.rs` | Compare joint drift, body poses and signed reactions for prismatic and universal joints. Repeat with the entire scene rotated. |
 | collision, physics contact | Partial P0 | Geometry | [Mesh pairs](#mesh-pair-reference-check), `fea_smc`, `fea_smc_laws`, `mesh_contact.rs`, `nsc.rs` | Compare the same sliding and separating geometry across smooth and non-smooth contact. Track sensitivity to query order, sweep radius and timestep. |
 | solver | Partial P0 | Solvers | `solver`, `linear`, `sparsity` with `core_sparsity.rs`, sparse LU and QR, [PSOR stacks](#sequential-projected-sor-in-a-spinning-mesh-stack), [Jacobi](#projected-jacobi-with-a-spinning-mesh-stack), [APGD](#sequential-apgd-rigid-contacts) | Compare constrained residuals and friction-cone violations across solvers on a common stack. Verify iteration exhaustion and transpose solves separately. |
 | timestepper | Partial P0 | Solvers | Standalone `physics::System` uses semi-implicit Euler. The mesh solver supports linearized implicit Euler with node, face and rigid body constraints. See `fea_dynamic_bodies`, `fea_dynamic_face`, `hht.rs` and `transient_accuracy.rs`. | Check convergence order, energy drift and constraint error on a stiff linkage under timestep refinement. |
 | input_output, serialization | Partial P0 | Exchange | [ASCII component exchange](#component-checkpoint-exchange), `archive`, `checkpoint.rs` example, `checkpoint.mjs`, `grains.mjs` | Rust snapshots cover selected systems. General C++ archive interchange is missing. Round-trip a C++ archive with shared body references, a motor and a time function, then compare the next step and reject unknown versions. |
 | physics, shafts and hydraulics | Partial P1 | Core | `shaft`, `coupled`, `hydraulic`, `gearbox.rs`, `hydraulic.rs` C++ comparisons for two- and three-volume actuators | Compare `utest_CH_gears.cpp` ratios, compliant deflection and reactions through reversal. Compare actuator pressure, stroke and work at both end stops under a reversed valve command. |
-| geometry | Partial P1 | Geometry | `geometry`, `curve`, `mesh_inertia.rs`, [splines and surfaces](#core-source-map) with `core_line.rs`, `core_nurbs.rs`, `core_surface.rs` and `core_path.rs` | Check cam profiles across segment boundaries and verify projection onto a composite path with a spline segment. |
+| geometry | Partial P1 | Geometry | `geometry`, `curve`, `mesh_inertia.rs`, [splines and surfaces](#core-source-map) with `core_line.rs`, `core_nurbs.rs`, `core_surface.rs`, `core_path.rs` and `core_cam.rs` | Verify projection onto a composite path with a spline segment and compare piece insertion, deletion and duration edits. |
 | fea, structures | Partial P1 | Continuum | `gauss_rule` and `core_gauss.rs`, `beam`, `shell`, `tetra`, `tetra10`, `truss`, `fea_static_bodies`, `fea_dynamic_bodies`, `fea_gravity` and [triangle contact loads](#triangle-contact-loads) | Compare beam reactions and deflections against `utest_FEA_beams_static.cpp`. ANCF and IGA elements remain missing. Check refinement and rigid-motion invariance on `utest_FEA_ANCFCable.cpp` and `utest_FEA_IGABeam.cpp`. |
 | fea, materials and fields | Partial P1 | Continuum | `plasticity`, `thermal`, `field`, `mesh_io`, `plastic_mesh.rs`, `fields.rs` | Compare a load-unload cycle including residual strain and dissipated work. For the electrostatic demo compare electrode charges, potential extrema and energy on identical connectivity. Test quadratic boundary orientation. |
 | particlefactory | Partial P1 | Core | `particle`, `emission.mjs` | Extend fixed-pose emission to moving sources. Verify inherited point velocity, mass budget and detector counts across a step spanning the detector. Compare distributions across seeds. |
@@ -194,7 +201,7 @@ The numerical comparisons run separately in Cargo and Node.js.
 
 ## Core numerics
 
-The [core reference tables](#reference-replays) contain 1445 samples from
+The [core reference tables](#reference-replays) contain 2241 samples from
 the repository C++ implementation. Each has a native Rust test and a
 JavaScript test using the compiled Wasm module. See the
 [public API](README.md#core-numerics) for limits. These checks cover
@@ -219,7 +226,7 @@ double precision on finite inputs.
 
 ### Core source map
 
-Each row connects a C++ implementation to a Rust module, its JavaScript
+Each row connects one or more C++ implementations to a Rust module, its JavaScript
 entry point and a paired reference table. A row covers the tested operations
 only. The standalone archive omits C++ sources. The inventory check verifies
 the C++ links when run in a full checkout.
@@ -233,7 +240,7 @@ the C++ links when run in a full checkout.
 | [ChRotation.cpp](../src/chrono/core/ChRotation.cpp) | [rotation](src/rotation.rs) | `createRotation` | [core-rotation](tests/core-rotation.csv) |
 | [ChLineNurbs.cpp](../src/chrono/geometry/ChLineNurbs.cpp) | [nurbs](src/nurbs.rs) | `createNurbs` | [core-nurbs](tests/core-nurbs.csv) |
 | [ChLineBSpline.cpp](../src/chrono/geometry/ChLineBSpline.cpp) | [line_spline](src/line_spline.rs) | `createLineBSpline` | [core-line](tests/core-line.csv) |
-| [ChFunctionRotationBSpline.cpp](../src/chrono/functions/ChFunctionRotationBSpline.cpp) | [rotation_spline](src/rotation_spline.rs) | `createRotationSpline` | [core-orientation](tests/core-orientation.csv) |
+| [ChFunctionRotation.cpp](../src/chrono/functions/ChFunctionRotation.cpp) · [ChFunctionRotationBSpline.cpp](../src/chrono/functions/ChFunctionRotationBSpline.cpp) | [rotation_spline](src/rotation_spline.rs) | `createRotationSpline` | [core-orientation](tests/core-orientation.csv) |
 | [ChSurfaceNurbs.cpp](../src/chrono/geometry/ChSurfaceNurbs.cpp) | [nurbs_surface](src/nurbs_surface.rs) | `createNurbsSurface` | [core-surface](tests/core-surface.csv) |
 | [ChGaussIntegrationRule.cpp](../src/chrono/fea/ChGaussIntegrationRule.cpp) | [gauss_rule](src/gauss_rule.rs) | `gaussPoints` | [core-gauss](tests/core-gauss.csv) |
 | [ChSparsityPatternLearner.h](../src/chrono/core/ChSparsityPatternLearner.h) | [sparsity](src/sparsity.rs) | `createSparsity` | [core-sparsity](tests/core-sparsity.csv) |
@@ -246,6 +253,13 @@ the C++ links when run in a full checkout.
 | [ChFunctionRotationSQUAD.cpp](../src/chrono/functions/ChFunctionRotationSQUAD.cpp) | [squad](src/squad.rs) | `createSquad` | [core-squad](tests/core-squad.csv) |
 | [ChFunctionRotationABCFunctions.cpp](../src/chrono/functions/ChFunctionRotationABCFunctions.cpp) · [ChFunctionRotationAxis.cpp](../src/chrono/functions/ChFunctionRotationAxis.cpp) | [rotation_law](src/rotation_law.rs) | `createRotationAngles` · `createRotationAxis` | [core-angles](tests/core-angles.csv) |
 | [ChFunctionSetpoint.cpp](../src/chrono/functions/ChFunctionSetpoint.cpp) · [ChFunctionPositionSetpoint.cpp](../src/chrono/functions/ChFunctionPositionSetpoint.cpp) · [ChFunctionRotationSetpoint.cpp](../src/chrono/functions/ChFunctionRotationSetpoint.cpp) | [setpoint](src/setpoint.rs) | `createSetpoint` | [core-setpoint](tests/core-setpoint.csv) |
+| [ChFunctionConst.cpp](../src/chrono/functions/ChFunctionConst.cpp) · [ChFunctionRamp.cpp](../src/chrono/functions/ChFunctionRamp.cpp) · [ChFunctionSine.cpp](../src/chrono/functions/ChFunctionSine.cpp) · [ChFunctionPoly.cpp](../src/chrono/functions/ChFunctionPoly.cpp) · [ChFunctionPoly23.cpp](../src/chrono/functions/ChFunctionPoly23.cpp) · [ChFunctionPoly345.cpp](../src/chrono/functions/ChFunctionPoly345.cpp) · [ChFunctionCycloidal.cpp](../src/chrono/functions/ChFunctionCycloidal.cpp) · [ChFunctionSineStep.cpp](../src/chrono/functions/ChFunctionSineStep.cpp) · [ChFunctionInterp.cpp](../src/chrono/functions/ChFunctionInterp.cpp) | [functions](src/functions.rs) | `createScalarFunctions` | [core-scalar](tests/core-scalar.csv) |
+| [ChFunctionLambda.h](../src/chrono/functions/ChFunctionLambda.h) | [functions](src/functions.rs) | `createFunctionLambda` | [core-lambda](tests/core-lambda.csv) |
+| [ChFunctionOperator.cpp](../src/chrono/functions/ChFunctionOperator.cpp) · [ChFunctionRepeat.cpp](../src/chrono/functions/ChFunctionRepeat.cpp) · [ChFunctionMirror.cpp](../src/chrono/functions/ChFunctionMirror.cpp) · [ChFunctionDerivative.cpp](../src/chrono/functions/ChFunctionDerivative.cpp) | [function_operator](src/function_operator.rs) | `createFunctionOperator` | [core-operator](tests/core-operator.csv) |
+| [ChFunctionBase.cpp](../src/chrono/functions/ChFunctionBase.cpp) | [function_analysis](src/function_analysis.rs) | `createFunctionAnalysis` | [core-analysis](tests/core-analysis.csv) |
+| [ChFunctionSequence.cpp](../src/chrono/functions/ChFunctionSequence.cpp) | [sequence](src/sequence.rs) | `createSequence` | [core-sequence](tests/core-sequence.csv) |
+| [ChFunctionPosition.cpp](../src/chrono/functions/ChFunctionPosition.cpp) · [ChFunctionPositionXYZFunctions.cpp](../src/chrono/functions/ChFunctionPositionXYZFunctions.cpp) · [ChFunctionPositionLine.cpp](../src/chrono/functions/ChFunctionPositionLine.cpp) | [position_law](src/position_law.rs) | `createPositionFunction` · `createPositionXYZ` · `createPositionLine` | [core-position](tests/core-position.csv) |
+| [ChLineCam.cpp](../src/chrono/geometry/ChLineCam.cpp) | [cam](src/cam.rs) | `createCam` | [core-cam](tests/core-cam.csv) |
 
 - The position and rotation splines use the same knot construction and
   signed remainder on closed paths. The position tests check projection
@@ -290,6 +304,30 @@ domain and forward differences through order three. Setpoint checks
 include repeated and reversed times, scalar callbacks and local angular
 rates. The path tests cover global rescaling and unequal joins. Insertion,
 deletion and individual duration edits remain open.
+
+### Function composition
+
+All 31 implementation files in `src/chrono/functions` have at least
+one operation represented in the source map. The base rotation entry
+refers to its finite-difference rates used by several derived functions.
+The header-only lambda wrapper also has a direct comparison. This
+measures the reach of the tests. Archive support, object identity,
+sequence editing and exhaustive input coverage remain open.
+
+- In the polynomial cancellation test, C++ reports zero for the third
+  derivative of x³ + 10¹²x². The three samples of the second derivative
+  round to the same number. `chrono_polynomial` reproduces the forward
+  difference. `polynomial` gives the analytic result of six.
+- The analysis comparison preserves C++'s positive initial maximum,
+  even for all-negative values. Statistics sample through the upper
+  endpoint when the step reaches it. The table API uses a truncated count.
+- Sequence tests cover automatic fillets with the same Eigen
+  initialization as the standalone profile test. They check the
+  right side of joins and the clamped final value.
+- For `ChFunctionPositionLine`, the space law affects position and
+  velocity. Chrono takes the acceleration difference directly on
+  the original line at the given time. Tests exercise this distinction.
+  Cam samples compare position, pressure angle and curvature radius.
 
 ### Component checkpoint exchange
 
