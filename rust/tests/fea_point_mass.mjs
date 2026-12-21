@@ -161,3 +161,17 @@ for (const create of [createTrussNetwork, createSpatialNetwork]) {
     await assert.rejects(create(module, { nodes: [{ position: start, mass: -1 }] }), RangeError);
     await assert.rejects(create(module, { nodes: [{ position: start }] }), RangeError);
 }
+
+// A network snapshots the initial velocity, including its damping force.
+for (const create of [createTrussNetwork, createSpatialNetwork]) {
+    const anchor = { position: [0, 0, 0], fixed: true };
+    const tip = { position: [1, 0, 0], velocity: [0.5, 0, 0] };
+    const bars = [{ a: 0, b: 1, area: 2, density: 1, young: 50, damping: 0.1 }];
+    const moving = await create(module, { nodes: [anchor, tip], bars });
+    assert.deepEqual([...moving.state().velocity], tip.velocity);
+    assert.equal(moving.bar(0).force, 5);
+    assert.equal(moving.state().acceleration[0], -5);
+    await assert.rejects(create(module, {
+        nodes: [{ ...anchor, velocity: [1, 0, 0] }, tip], bars,
+    }), RangeError);
+}

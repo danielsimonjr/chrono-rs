@@ -47,6 +47,8 @@
 # bar and anchor with a free 2 kg point mass on the same link.
 # OUT/live-mass.csv changes the same node to 4 kg before step 9 and
 # 1 kg before step 25, preserving the incoming velocity on each edit.
+# OUT/velocity.csv uses the point-mass case with imposed velocity changes
+# before steps 1 and 9 on the point mass and step 25 on the tied skin node.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -165,7 +167,8 @@ void run(double mu, const std::string& mode) {
     const bool compliant = mode == "--compliance";
     const bool cohesive = mode == "--cohesion";
     const bool live_mass = mode == "--live-mass";
-    const bool point_mass = live_mass || mode == "--point-mass";
+    const bool set_velocity = mode == "--velocity";
+    const bool point_mass = set_velocity || live_mass || mode == "--point-mass";
     const bool linked = point_mass || mode == "--linked" || mode == "--resistance-linked";
     const bool resistance = mode == "--resistance" || mode == "--resistance-linked";
     const bool fixed = mode == "--fixed" || compliant || cohesive || resistance;
@@ -367,6 +370,14 @@ void run(double mu, const std::string& mode) {
     bool saturated[2]{};
     bool above_low_limit = false;
     for (int step = 1; step <= 64; ++step) {
+        if (set_velocity) {
+            if (step == 1)
+                extra->SetPosDt({1./64., 0., -1./64.});
+            if (step == 9)
+                extra->SetPosDt({0., 1./64., -1./64.});
+            if (step == 25)
+                nodes[0]->SetPosDt({1./64., 0., -1./64.});
+        }
         const auto extra_velocity = linked ? extra->GetPosDt() : VNULL;
         const double extra_mass = live_mass && step >= 9 ? (step < 25 ? 4. : 1.) : 2.;
         if (live_mass && (step == 9 || step == 25))
@@ -520,7 +531,8 @@ void run(double mu, const std::string& mode) {
             const int last_node_hit = cohesive ? 55 : compliant ? 47 :
                                       fixed || kinematic ? 46 : active == 2 ? 44 : 45;
             // Only the tied corner remains in the envelope after the others leave.
-            const int last_tied_hit = resistance ? 53 : (point_mass && !live_mass ? 49 : 47);
+            const int last_tied_hit = resistance ? 53 : set_velocity ? 48 :
+                                      point_mass && !live_mass ? 49 : 47;
             const int remaining = step <= last_node_hit ? 3 : (linked && step <= last_tied_hit ? 1 : 0);
             if (hits.size() != 3 * (active - 1) + remaining)
                 throw std::runtime_error("Unexpected contact timing");
@@ -558,8 +570,10 @@ void run(double mu, const std::string& mode) {
                 // Friction transfers the initial floor velocity in a short
                 // transient, unloading some rigid contacts on steps 2–3 or 2–8.
                 const bool transient = kinematic && mu > 0. && hit.pair == 2 && step >= 2 && step <= (rotating ? 3 : 8);
+                // Resetting either endpoint's velocity unloads the tied corner.
+                const bool slack = set_velocity && k == 3 && (step == 9 || step == 10 || step >= 25);
                 if (hit.pair != expected_pair || (compliant && hit.pair == 2 && hit.fn <= 0.) ||
-                    (!transient && step <= 32 && (hit.fn > 0.) == initial_slack) ||
+                    (!transient && step <= 32 && (hit.fn > 0.) == (initial_slack || slack)) ||
                     (cohesive && step > 32 && step <= 48 && hit.fn >= 0.) ||
                     (hit.pair == 1 && step > (cohesive ? 48 : 32) && hit.fn != 0.))
                     throw std::runtime_error("Unexpected pair order or loading");
@@ -743,3 +757,4 @@ awk -F, 'BEGIN {OFS=","} {for(i=NF-56; i<=NF-19; i++) $i=$(i+19); NF-=19; print}
 "$out/stack" --resistance-linked > "$out/resistance-linked.csv"
 "$out/stack" --point-mass > "$out/point-mass.csv"
 "$out/stack" --live-mass > "$out/live-mass.csv"
+"$out/stack" --velocity > "$out/velocity.csv"
