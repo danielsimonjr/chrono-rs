@@ -2176,8 +2176,32 @@ pub extern "C" fn mesh_static_bodies(
 /// Read [point, a, b, c, s2, s3, offset] rows and replace with node forces.
 #[no_mangle]
 pub extern "C" fn mesh_static_faces(count: usize, max_iterations: i32, tolerance: f64) -> i32 {
+    if max_iterations <= 0 {
+        return -1;
+    }
+    mesh_face_links(count, |m, faces| {
+        m.solve_static_faces(faces, max_iterations as usize, tolerance)
+    })
+}
+
+/// Read the same rows as mesh_static_faces and return the force count.
+#[no_mangle]
+pub extern "C" fn mesh_step_chrono_faces(dt: f64, count: usize) -> i32 {
+    mesh_face_links(count, |m, faces| {
+        m.step_chrono_faces(dt, faces)
+            .map(|forces| (forces.len(), forces))
+    })
+}
+
+fn mesh_face_links(
+    count: usize,
+    solve: impl FnOnce(
+        &mut Mesh,
+        &[crate::truss::FaceLink],
+    ) -> Result<(usize, Vec<Vec3>), crate::truss::AnalysisError>,
+) -> i32 {
     DATA.with_borrow_mut(|data| {
-        if max_iterations <= 0 || count.checked_mul(7) != Some(data.len()) {
+        if count.checked_mul(7) != Some(data.len()) {
             return -1;
         }
         let mut faces = Vec::with_capacity(count);
@@ -2192,8 +2216,7 @@ pub extern "C" fn mesh_static_faces(count: usize, max_iterations: i32, tolerance
                 offset,
             });
         }
-        let result = MESH
-            .with_borrow_mut(|m| m.solve_static_faces(&faces, max_iterations as usize, tolerance));
+        let result = MESH.with_borrow_mut(|m| solve(m, &faces));
         let Ok((iterations, forces)) = result else {
             return -1;
         };

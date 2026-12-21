@@ -2081,6 +2081,14 @@ be distinct and the triangle must have nonzero area. The returned force
 acts on the attached node. It has the opposite sign to Chrono's
 `ChLinkNodeFace::GetReactionOnNode()` in the tested version.
 
+For one linearized implicit Euler step with these attachments, call
+`mesh.stepChronoFaces(dt, links)` or Rust `mesh.step_chrono_faces(dt, &links)?`.
+Supply the same face records each step. Both return world forces in
+newtons on the attached nodes in input order. The solver uses the
+incoming triangle and includes the change of its normal in the velocity
+constraint. Each coordinate corrects gaps at up to 0.6 m/s. A collapsed
+triangle or singular constraint system leaves the mesh and time unchanged.
+
 Use `mesh.solveStaticFrames([{ node, position, rotation, axes: [true, false, true] }])`
 to let a node slide along a fixed frame's local Y direction. The absolute
 attachment position is in metres. The optional WXYZ quaternion defaults

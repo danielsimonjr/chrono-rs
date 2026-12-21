@@ -22,6 +22,13 @@ impl FaceLink {
     /// Return the world gap and the XYZ columns of each face vertex's
     /// Jacobian block. The attached node's block is the identity.
     pub(crate) fn evaluate(&self, mesh: &Mesh) -> Result<(Vec3, [[Vec3; 3]; 3]), Error> {
+        self.evaluate_nodes(&mesh.nodes)
+    }
+
+    pub(super) fn evaluate_nodes(
+        &self,
+        nodes: &[crate::fea::Node],
+    ) -> Result<(Vec3, [[Vec3; 3]; 3]), Error> {
         let [i, j, k] = self.face;
         let [s2, s3] = self.area;
         if self.face.contains(&self.node)
@@ -34,7 +41,7 @@ impl FaceLink {
         {
             return Err(Error::InvalidProjection);
         }
-        let position = |id| mesh.node(id).map(|n| n.position).ok_or(Error::InvalidNode);
+        let position = |id: usize| nodes.get(id).map(|n| n.position).ok_or(Error::InvalidNode);
         let point = position(self.node)?;
         let (a, b, c) = (position(i)?, position(j)?, position(k)?);
         let u = b - a;

@@ -1,6 +1,7 @@
 //! Linearized implicit Euler for linked nodes and moving rigid frames.
 use super::{
-    frame::FrameRow, AnalysisError, Assembly, CsrMatrix, Error, FrameLink, Mesh, StaticBody, Vec3,
+    frame::FrameRow, AnalysisError, Assembly, CsrMatrix, Error, FaceLink, FrameLink, Mesh,
+    StaticBody, Vec3,
 };
 
 /// A rigid body with inertia expressed in its local frame.
@@ -33,7 +34,27 @@ impl Mesh {
         dt: f64,
         links: &[[usize; 2]],
     ) -> Result<Vec<Vec3>, AnalysisError> {
-        if links.is_empty() {
+        self.step_node_constraints(dt, links, &[])
+    }
+
+    /// Advance one linearized implicit Euler step with node-to-face constraints.
+    /// Each returned world force acts on the attached node. The face Jacobian
+    /// includes the rotation of the normal at nonzero offset.
+    pub fn step_chrono_faces(
+        &mut self,
+        dt: f64,
+        faces: &[FaceLink],
+    ) -> Result<Vec<Vec3>, AnalysisError> {
+        self.step_node_constraints(dt, &[], faces)
+    }
+
+    fn step_node_constraints(
+        &mut self,
+        dt: f64,
+        links: &[[usize; 2]],
+        faces: &[FaceLink],
+    ) -> Result<Vec<Vec3>, AnalysisError> {
+        if links.is_empty() && faces.is_empty() {
             self.step_chrono_implicit(dt)?;
             return Ok(Vec::new());
         }
@@ -42,7 +63,12 @@ impl Mesh {
             return Err(Error::InvalidStep.into());
         }
         self.validate_links(links)?;
-        self.check_independent_links(links)?;
+        if !links.is_empty() {
+            self.check_independent_links(links)?;
+        }
+        if faces.len() > self.nodes.len() {
+            return Err(Error::InvalidProjection.into());
+        }
         let Assembly {
             bases,
             mut rhs,
@@ -63,6 +89,25 @@ impl Mesh {
                 }
             }
         }
+        for link in faces {
+            let (gap, blocks) = link.evaluate(self)?;
+            let row = rhs.len();
+            for value in [gap.x, gap.y, gap.z] {
+                rhs.push(recovery(-value, dt)?);
+            }
+            let point = (link.node, [Vec3::X, Vec3::Y, Vec3::Z]);
+            for (id, columns) in std::iter::once(point).chain(link.face.into_iter().zip(blocks)) {
+                let Some(base) = bases[id] else { continue };
+                for (j, column) in columns.into_iter().enumerate() {
+                    for (k, value) in [column.x, column.y, column.z].into_iter().enumerate() {
+                        if value != 0. {
+                            entries.push((row + k, base + j, value));
+                            entries.push((base + j, row + k, value));
+                        }
+                    }
+                }
+            }
+        }
         let solution = CsrMatrix::from_triplets(rhs.len(), entries)?
             .factor_lu()?
             .solve(&rhs)?;
@@ -76,7 +121,7 @@ impl Mesh {
         if !forces.iter().all(|v| v.is_finite()) {
             return Err(Error::NonFinite.into());
         }
-        self.accept_solution(Some(dt), &[], bases, &solution)?;
+        self.accept_solution(Some(dt), &[], bases, &solution, faces)?;
         self.time = time;
         Ok(forces)
     }
@@ -220,7 +265,7 @@ impl Mesh {
             state.angular_velocity = Vec3::new(v[3], v[4], v[5]);
             state.body.increment(&v.map(|x| dt * x))?;
         }
-        self.accept_solution(Some(dt), &[], bases, &solution)?;
+        self.accept_solution(Some(dt), &[], bases, &solution, &[])?;
         bodies.copy_from_slice(&trial);
         self.time = time;
         Ok(forces)
