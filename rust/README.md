@@ -2087,6 +2087,18 @@ Rust `mesh.solve_static_body(&mut body, &links, 50, 1e-10)?` updates
 the `truss::StaticBody` and mesh together and returns the correction
 count and forces. Neither API advances time or commits a failed solve.
 
+For multiple bodies, call `mesh.solveStaticBodies(bodies, links, 50, 1e-10)`.
+Each link has a zero-based `body` index. The result includes `poses`
+in body order, `forces` in link order and a single `corrections` count.
+Each pose has a world `position` and WXYZ `rotation`. Links may be
+interleaved. Different bodies can share a node. Supply only one link
+per body-node pair.
+
+Rust `mesh.solve_static_bodies(&mut bodies, &links, 50, 1e-10)?`
+accepts `(usize, FrameLink)` pairs. The solver checks forces, moments
+and attachment gaps before committing. Failure preserves every pose
+and the mesh.
+
 To use Chrono's default correction test, call
 `mesh.solveStaticCorrection()` or Rust
 `mesh.solve_static_correction(20, 1e-4, 1e-8)?`. The arguments are the

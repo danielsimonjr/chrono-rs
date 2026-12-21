@@ -8,8 +8,9 @@ use crate::{
         SweptEdgeContact, TriangleContact, TriangleImpact,
     },
     geometry::CollisionMesh,
-    math::{Quat, Vec3},
+    math::{Frame, Quat, Vec3},
     solver::ChronoPsor,
+    truss::{FrameLink, StaticBody},
 };
 use std::cell::RefCell;
 
@@ -1966,45 +1967,64 @@ pub extern "C" fn mesh_static_body(count: usize, max_iterations: i32, tolerance:
     static_frames(count, max_iterations, tolerance, true)
 }
 
+fn static_frame(row: &[f64]) -> Option<FrameLink> {
+    let &[id, x, y, z, w, i, j, k, bits] = row else {
+        return None;
+    };
+    let mask @ 1..=7 = index(bits)? else {
+        return None;
+    };
+    Some(FrameLink {
+        node: index(id)?,
+        frame: Frame {
+            position: Vec3::new(x, y, z),
+            rotation: Quat::new(w, i, j, k),
+        },
+        axes: [1, 2, 4].map(|bit| mask & bit != 0),
+    })
+}
+
+fn static_body(row: &[f64; 14]) -> StaticBody {
+    let &[x, y, z, w, i, j, k, mass, fx, fy, fz, tx, ty, tz] = row;
+    StaticBody {
+        frame: Frame {
+            position: Vec3::new(x, y, z),
+            rotation: Quat::new(w, i, j, k),
+        },
+        mass,
+        force: Vec3::new(fx, fy, fz),
+        torque: Vec3::new(tx, ty, tz),
+    }
+}
+
+fn write_static_frames(data: &mut Vec<f64>, bodies: &[StaticBody], forces: Vec<Vec3>) {
+    data.clear();
+    for body in bodies {
+        let p = body.frame.position;
+        let q = body.frame.rotation;
+        data.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+    }
+    for f in forces {
+        data.extend([f.x, f.y, f.z]);
+    }
+}
+
 fn static_frames(count: usize, max_iterations: i32, tolerance: f64, movable: bool) -> i32 {
-    let header = if movable { 14 } else { 0 };
     DATA.with_borrow_mut(|data| {
-        if max_iterations <= 0
-            || count.checked_mul(9) != data.len().checked_sub(header)
-            || data.len() < header
-        {
+        let Some((header, records)) = data.split_at_checked(if movable { 14 } else { 0 }) else {
+            return -1;
+        };
+        if max_iterations <= 0 || count.checked_mul(9) != Some(records.len()) {
             return -1;
         }
         let mut frames = Vec::with_capacity(count);
-        for &[id, x, y, z, w, i, j, k, bits] in data[header..].as_chunks::<9>().0 {
-            let (Some(node), Some(mask @ 1..=7)) = (index(id), index(bits)) else {
+        for row in records.as_chunks::<9>().0 {
+            let Some(frame) = static_frame(row) else {
                 return -1;
             };
-            frames.push(crate::truss::FrameLink {
-                node,
-                frame: crate::math::Frame {
-                    position: Vec3::new(x, y, z),
-                    rotation: Quat::new(w, i, j, k),
-                },
-                axes: [1, 2, 4].map(|bit| mask & bit != 0),
-            });
+            frames.push(frame);
         }
-        let mut body = if movable {
-            let [x, y, z, w, i, j, k, mass, fx, fy, fz, tx, ty, tz] = data[..header] else {
-                return -1;
-            };
-            Some(crate::truss::StaticBody {
-                frame: crate::math::Frame {
-                    position: Vec3::new(x, y, z),
-                    rotation: Quat::new(w, i, j, k),
-                },
-                mass,
-                force: Vec3::new(fx, fy, fz),
-                torque: Vec3::new(tx, ty, tz),
-            })
-        } else {
-            None
-        };
+        let mut body = header.first_chunk::<14>().map(static_body);
         let result = MESH.with_borrow_mut(|m| match &mut body {
             Some(body) => m.solve_static_body(body, &frames, max_iterations as usize, tolerance),
             None => m.solve_static_frames(&frames, max_iterations as usize, tolerance),
@@ -2012,15 +2032,51 @@ fn static_frames(count: usize, max_iterations: i32, tolerance: f64, movable: boo
         let Ok((iterations, forces)) = result else {
             return -1;
         };
-        data.clear();
-        if let Some(body) = body {
-            let p = body.frame.position;
-            let q = body.frame.rotation;
-            data.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+        write_static_frames(data, body.as_slice(), forces);
+        iterations as i32
+    })
+}
+
+/// Body records as in mesh_static_body, then local frame rows prefixed by
+/// zero-based body indices. Return all XYZ/WXYZ poses before XYZ reactions.
+#[no_mangle]
+pub extern "C" fn mesh_static_bodies(
+    body_count: usize,
+    link_count: usize,
+    max_iterations: i32,
+    tolerance: f64,
+) -> i32 {
+    DATA.with_borrow_mut(|data| {
+        let Some((header, records)) = body_count
+            .checked_mul(14)
+            .and_then(|n| data.split_at_checked(n))
+        else {
+            return -1;
+        };
+        if body_count == 0
+            || max_iterations <= 0
+            || link_count.checked_mul(10) != Some(records.len())
+        {
+            return -1;
         }
-        for f in forces {
-            data.extend([f.x, f.y, f.z]);
+        let mut links = Vec::with_capacity(link_count);
+        for row in records.as_chunks::<10>().0 {
+            let (Some(body), Some(frame)) = (index(row[0]), static_frame(&row[1..])) else {
+                return -1;
+            };
+            if body >= body_count {
+                return -1;
+            }
+            links.push((body, frame));
         }
+        let mut bodies: Vec<_> = header.as_chunks::<14>().0.iter().map(static_body).collect();
+        let result = MESH.with_borrow_mut(|m| {
+            m.solve_static_bodies(&mut bodies, &links, max_iterations as usize, tolerance)
+        });
+        let Ok((iterations, forces)) = result else {
+            return -1;
+        };
+        write_static_frames(data, &bodies, forces);
         iterations as i32
     })
 }
