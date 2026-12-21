@@ -3,7 +3,7 @@
 //! vectors, including the out-of-plane zero entries used by the WRMS tests.
 use super::{
     AdaptiveHht, Constraint, ControlledStep, JacobianUpdate, Model, SliderPendulum, State,
-    StepControl,
+    StepControl, StepPolicy,
 };
 use crate::linear::{LinearError, SparseQr};
 
@@ -32,6 +32,7 @@ pub struct SliderAssembly {
     update: JacobianUpdate,
     last: HhtCounts,
     total: HhtCounts,
+    terminated: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -113,6 +114,7 @@ impl SliderAssembly {
             update: JacobianUpdate::default(),
             last: HhtCounts::default(),
             total: HhtCounts::default(),
+            terminated: 0,
         })
     }
 
@@ -147,6 +149,11 @@ impl SliderAssembly {
         self.total
     }
 
+    /// Total accepted fixed steps whose Newton solve failed to converge.
+    pub fn num_terminated(&self) -> u64 {
+        self.terminated
+    }
+
     /// The supplied spring stiffness applies to both ends of this interval.
     /// No accepted substep or change of controls survives a failed interval.
     pub fn step_controlled(
@@ -156,14 +163,41 @@ impl SliderAssembly {
         settings: AdaptiveHht,
         control: &mut StepControl,
     ) -> Result<ControlledStep<12, 10>, LinearError> {
+        self.controlled(dt, stiffness, settings, control, None)
+    }
+
+    /// Apply Chrono's step size and termination policy. Non-dividing
+    /// substeps may pass the requested endpoint.
+    pub fn step_with_policy(
+        &mut self,
+        dt: f64,
+        stiffness: f64,
+        settings: AdaptiveHht,
+        control: &mut StepControl,
+        policy: StepPolicy,
+    ) -> Result<ControlledStep<12, 10>, LinearError> {
+        self.controlled(dt, stiffness, settings, control, Some(policy))
+    }
+
+    fn controlled(
+        &mut self,
+        dt: f64,
+        stiffness: f64,
+        settings: AdaptiveHht,
+        control: &mut StepControl,
+        policy: Option<StepPolicy>,
+    ) -> Result<ControlledStep<12, 10>, LinearError> {
         if !stiffness.is_finite() || stiffness < 0. {
             return Err(LinearError::InvalidInput);
         }
         let mut model = self.model;
         model.slider.stiffness = stiffness;
-        let trace =
-            self.state
-                .step_controlled_with_jacobian(&model, dt, settings, control, self.update)?;
+        let trace = self
+            .state
+            .controlled(&model, dt, settings, control, self.update, policy)?;
+        self.terminated = self
+            .terminated
+            .saturating_add(trace.report.terminated as u64);
         let iterations = trace.report.iterations as u64;
         let setup_calls = match self.update {
             JacobianUpdate::EveryIteration => iterations,

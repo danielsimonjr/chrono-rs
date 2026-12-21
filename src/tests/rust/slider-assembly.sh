@@ -8,6 +8,8 @@
 # accelerations and all 10 multipliers in descriptor order.
 # The -step variant appends interval setup and solve counts, then cumulative
 # iteration, setup and solve counts. All include rejected attempts.
+# --policy as third argument emits the non-dividing growth/shrink and
+# disabled-control cases, with cumulative terminated solves as the last column.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -75,7 +77,7 @@ class Support : public ChBody {
 };
 
 template <class Model>
-void run(int kind, int frequency, double amplitude, bool redundant, bool reuse) {
+void run(int kind, int frequency, double amplitude, bool redundant, bool reuse, bool policy = false) {
     Model model;
     auto system = model.GetSystem();
     auto ground = system->GetBodies().at(0);
@@ -112,7 +114,17 @@ void run(int kind, int frequency, double amplitude, bool redundant, bool reuse) 
     hht->SetRelTolerance(1e-5);
     hht->SetAbsTolerances(1e-8);
     support->hht = hht.get();
-    for (int i = 1; i <= frequency; ++i) {
+    if (policy) {
+        hht->SetMaxItersSuccess(5);
+        hht->SetRequiredSuccessfulSteps(2);
+        hht->SetStepIncreaseFactor(1.5);
+        hht->SetStepDecreaseFactor(0.375);
+    }
+    for (int i = 1; i <= (policy ? 18 : frequency); ++i) {
+        if (policy) {
+            hht->SetStepControl(i > 4);
+            hht->SetMaxIters(i > 4 ? 6 : 2);
+        }
         double k = i > 6*frequency/32 && i <= 12*frequency/32 ? 8000 : 10;
         spring->SetSpringCoefficient(k);
         system->Update(UpdateFlags::UPDATE_ALL);
@@ -122,7 +134,7 @@ void run(int kind, int frequency, double amplitude, bool redundant, bool reuse) 
             throw std::runtime_error("HHT step failed");
         support->record();
         int count = static_cast<int>(support->accepted.size());
-        if (hht->time() != double(i)/frequency || count == 0 || support->attempts < count)
+        if ((!policy && hht->time() != double(i)/frequency) || count == 0 || support->attempts < count)
             throw std::runtime_error("Missing endpoints");
         for (const auto& s : support->accepted) {
             if (s.x.size() != 14 || s.v.size() != 12 || s.a.size() != 12 || s.multipliers.size() != 10)
@@ -142,6 +154,7 @@ void run(int kind, int frequency, double amplitude, bool redundant, bool reuse) 
                           << ',' << hht->GetNumIterations() << ',' << hht->GetNumSetupCalls()
                           << ',' << hht->GetNumSolveCalls();
             }
+            if (policy) std::cout << ',' << hht->GetNumTerminated();
             std::cout << '\n';
         }
     }
@@ -150,6 +163,11 @@ void run(int kind, int frequency, double amplitude, bool redundant, bool reuse) 
 int main(int argc, char** argv) {
     const bool reuse = argc > 1 && std::string(argv[1]) == "--every-step";
     std::cout << std::setprecision(17);
+    if (argc > 1 && std::string(argv[1]) == "--policy") {
+        run<ChronoModelL>(0, 32, .025, true, true, true);
+        run<ChronoModelM>(1, 32, .025, true, true, true);
+        return 0;
+    }
     for (int hz : {32,64}) {
         run<ChronoModelL>(0, hz, 0, false, reuse);
         run<ChronoModelM>(1, hz, 0, false, reuse);
@@ -160,5 +178,9 @@ int main(int argc, char** argv) {
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$build" -isystem "$eigen" \
     "$tmp/reference.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-"$tmp/reference" > "$out/slider-assembly.csv"
-"$tmp/reference" --every-step > "$out/slider-assembly-step.csv"
+if [[ ${3:-} == --policy ]]; then
+    "$tmp/reference" --policy > "$out/slider-assembly-policy.csv"
+else
+    "$tmp/reference" > "$out/slider-assembly.csv"
+    "$tmp/reference" --every-step > "$out/slider-assembly-step.csv"
+fi

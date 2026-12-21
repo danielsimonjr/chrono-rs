@@ -402,6 +402,31 @@ pub extern "C" fn dem_mesh_count() -> usize {
     SYSTEM.with_borrow(|slot| slot.as_ref().map_or(0, |sim| sim.meshes().len()))
 }
 
+#[no_mangle]
+pub extern "C" fn dem_kinetic_energy() -> f64 {
+    SYSTEM.with_borrow(|slot| {
+        slot.as_ref()
+            .and_then(Dem::particles_kinetic_energy)
+            .unwrap_or(f64::NAN)
+    })
+}
+
+// Return the number of eight-field contact records. Empty is valid.
+#[no_mangle]
+pub extern "C" fn dem_mesh_contacts(particle: usize, mesh: usize) -> i32 {
+    let Some(hits) = SYSTEM.with_borrow(|slot| slot.as_ref()?.mesh_contacts(particle, mesh)) else {
+        return -1;
+    };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        for hit in &hits {
+            let (p, n) = (hit.point, hit.normal);
+            out.extend([hit.face as f64, hit.overlap, p.x, p.y, p.z, n.x, n.y, n.z]);
+        }
+    });
+    hits.len() as i32
+}
+
 /// Mass, vertex and triangle counts, motion, force and moment about the frame origin.
 #[no_mangle]
 pub extern "C" fn dem_mesh(id: usize) -> usize {

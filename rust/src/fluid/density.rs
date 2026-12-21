@@ -320,3 +320,78 @@ impl Fluid {
         Ok(indices)
     }
 }
+
+/// Equal-width strips along world X, covering the full transverse width.
+/// Uses stored particle positions (no periodic copies). Each strip includes
+/// its lower bound and excludes its upper bound.
+#[derive(Clone, Copy, Debug)]
+pub struct SurfaceGrid {
+    pub x_min: f64,
+    pub width: f64,
+    pub bins: usize,
+    /// Nominal particle spacing, used to estimate particle volume.
+    pub spacing: f64,
+    /// Flag a particle if the position divergence is below this value.
+    pub threshold: f64,
+}
+
+/// Height is the highest free-surface particle center, without interpolation.
+/// Empty strips have no height. Counts only include flagged particles.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SurfaceBin {
+    pub count: usize,
+    pub height: Option<f64>,
+}
+
+impl SurfaceGrid {
+    pub const MAX_BINS: usize = 65536;
+
+    fn volume(self) -> Result<f64, Error> {
+        let v = self.spacing.powi(3);
+        let end = self.x_min + self.width * self.bins as f64;
+        if !self.x_min.is_finite()
+            || !end.is_finite()
+            || self.x_min + self.width <= self.x_min
+            || !v.is_finite()
+            || v <= 0.
+            || !self.threshold.is_finite()
+            || self.threshold < 0.
+            || !(1..=Self::MAX_BINS).contains(&self.bins)
+        {
+            return Err(Error::InvalidState);
+        }
+        Ok(v)
+    }
+}
+
+impl Fluid {
+    /// Sample the current free surface using the same position divergence
+    /// as [Self::diagnostics_with_markers], including all boundary markers.
+    pub fn surface_profile(
+        &mut self,
+        grid: SurfaceGrid,
+        markers: &[Marker],
+    ) -> Result<Vec<SurfaceBin>, Error> {
+        let volume = grid.volume()?;
+        self.workspace
+            .prepare_grid(self.model, &self.particles, markers, 0.)?;
+        self.workspace
+            .accumulate_density(self.model, &self.particles, Some(volume))?;
+        let mut bins = vec![SurfaceBin::default(); grid.bins];
+        for (p, s) in self.particles.iter().zip(&self.workspace.density_sums) {
+            if !s.divergence.is_finite() {
+                return Err(Error::InvalidState);
+            }
+            if s.divergence >= grid.threshold || p.position.x < grid.x_min {
+                continue;
+            }
+            let index = ((p.position.x - grid.x_min) / grid.width).floor() as usize;
+            if let Some(bin) = bins.get_mut(index) {
+                bin.count += 1;
+                let z = p.position.z;
+                bin.height = Some(bin.height.map_or(z, |h| h.max(z)));
+            }
+        }
+        Ok(bins)
+    }
+}

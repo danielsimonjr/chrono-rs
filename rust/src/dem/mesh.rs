@@ -37,7 +37,53 @@ fn motion(mut frame: Frame, velocity: Vec3, spin: Vec3) -> Option<Frame> {
     Some(frame)
 }
 
+/// Instantaneous sphere-triangle overlap. Both vectors use world coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeshContact {
+    /// Zero-based triangle index in this mesh.
+    pub face: usize,
+    /// Point on the triangle, including its edges and vertices.
+    pub point: Vec3,
+    /// Face normal for an interior witness, radial direction at the edges.
+    pub normal: Vec3,
+    /// Positive penetration using Chrono's signed face distance.
+    pub overlap: f64,
+}
+
 impl Dem {
+    /// Query contacts before the next step without advancing shear history.
+    /// In contrast, [Self::mesh_forces] are from the last completed step.
+    /// Multiple faces of the same family may overlap a grain simultaneously.
+    pub fn mesh_contacts(&self, particle: usize, mesh: usize) -> Option<Vec<MeshContact>> {
+        let grain = *self.particles.get(particle)?;
+        let boundary = self.meshes.get(mesh)?;
+        let mut hits = Vec::new();
+        boundary
+            .contacts(
+                &self.mesh_normals[mesh],
+                grain,
+                self.radius,
+                |face, geometry, witness| {
+                    let point = boundary.frame.position + witness;
+                    if !point.is_finite()
+                        || !geometry.overlap.is_finite()
+                        || !geometry.normal.is_finite()
+                    {
+                        return Err(Error::NonFinite);
+                    }
+                    hits.push(MeshContact {
+                        face,
+                        point,
+                        normal: geometry.normal,
+                        overlap: geometry.overlap,
+                    });
+                    Ok(())
+                },
+            )
+            .ok()?;
+        Some(hits)
+    }
+
     /// Add a prescribed mesh and return its zero-based mesh ID. All meshes
     /// together may have up to 12,288 vertices and 4,096 triangle faces.
     pub fn add_mesh(&mut self, mut mesh: Mesh) -> Option<usize> {
@@ -149,14 +195,14 @@ impl Mesh {
         normals: &[Vec3],
         grain: Particle,
         radius: f64,
-        mut visit: impl FnMut(ContactGeometry, Vec3) -> Result<(), Error>,
+        mut visit: impl FnMut(usize, ContactGeometry, Vec3) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let p = self.frame.inverse_transform_point(grain.position);
         if !p.is_finite() {
             return Err(Error::NonFinite);
         }
         let vertices = self.surface.vertices();
-        for (&indices, &face) in self.surface.faces().iter().zip(normals) {
+        for (id, (&indices, &face)) in self.surface.faces().iter().zip(normals).enumerate() {
             let [a, b, c] = indices.map(|i| vertices[i]);
             let outside = |x: f64, u: f64, v: f64, w: f64| {
                 x < u.min(v).min(w) - radius || x > u.max(v).max(w) + radius
@@ -200,6 +246,7 @@ impl Mesh {
             let surface_speed =
                 self.velocity + self.angular_velocity.cross(witness - normal * half_depth);
             visit(
+                id,
                 ContactGeometry {
                     normal,
                     overlap,

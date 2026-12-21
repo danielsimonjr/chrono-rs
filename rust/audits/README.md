@@ -77,10 +77,12 @@ test evidence can still have an implementation.
 | [ChVariables.h](ChVariables.h.tsv) | 19 | 2 | 2 | 2 |
 | [ChVariablesGeneric.h](ChVariablesGeneric.h.tsv) | 10 | 1 | 1 | 1 |
 | [ChVariablesGenericDiagonalMass.h](ChVariablesGenericDiagonalMass.h.tsv) | 9 | 1 | 1 | 1 |
-| [ChTimestepperHHT.h](ChTimestepperHHT.h.tsv) | 13 | 0 | 0 | 1 |
-| [ChTimestepperImplicit.h](ChTimestepperImplicit.h.tsv) | 42 | 13 | 13 | 13 |
+| [ChTimestepperHHT.h](ChTimestepperHHT.h.tsv) | 13 | 1 | 1 | 1 |
+| [ChTimestepperImplicit.h](ChTimestepperImplicit.h.tsv) | 42 | 5 | 5 | 5 |
+| [ChProfiler.h](ChProfiler.h.tsv) | 40 | 18 | 18 | 18 |
 | [ChParserMbsYAML.h](ChParserMbsYAML.h.tsv) | 79 | 46 | 46 | 46 |
-| **All reviewed declarations** | 2043 | 417 | 427 | 423 |
+| [ChBlender.h](ChBlender.h.tsv) | 50 | 33 | 33 | 33 |
+| **All reviewed declarations** | 2133 | 461 | 471 | 466 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

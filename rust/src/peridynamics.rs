@@ -54,7 +54,7 @@ pub struct Impact {
     pub normal: Vec3,
     /// Total normal and friction impulse applied to b (N s).
     pub impulse: Vec3,
-    /// Initial overlap in meters, negative for anticipated sphere impacts.
+    /// Initial overlap in meters, negative for anticipated impacts.
     pub penetration: f64,
 }
 
@@ -288,6 +288,7 @@ pub struct System {
     implicit: Option<Implicit>,
     contact: Option<Contact>,
     projectile_envelopes: Option<[f64; 2]>,
+    fragment_envelopes: Option<[f64; 3]>,
     impacts: Vec<Impact>,
     obstacles: Vec<Obstacle>,
 }
@@ -445,6 +446,7 @@ impl System {
             reference_family: None,
             contact: None,
             projectile_envelopes: None,
+            fragment_envelopes: None,
             impacts: Vec::new(),
             obstacles: Vec::new(),
             nodes,
@@ -529,6 +531,9 @@ impl System {
         }
         if let Some(envelopes) = self.projectile_envelopes {
             obstacle::validate_envelopes(envelopes, contact, &self.obstacles)?;
+        }
+        if let Some(envelopes) = self.fragment_envelopes {
+            obstacle::validate_fragments(envelopes, contact, &self.obstacles)?;
         }
         for (node, &flag) in self.nodes.iter_mut().zip(flags) {
             node.boundary = flag;

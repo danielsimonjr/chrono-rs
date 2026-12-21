@@ -1,0 +1,41 @@
+name	line	rust	js	evidence
+ChProfileNode(const char* name, ChProfileNode* parent)	45	missing	missing	missing — Node construction belongs to the owning tree.
+~ChProfileNode(void)	46	missing	missing	missing — Lifetime managed by ownership.
+ChProfileNode* Get_Sub_Node(const char* name)	48	rust/src/profiler.rs Profiler::start	start	rust/tests/profile.rs + rust/tests/profile.mjs — Same-name children are found by string value, not address.
+ChProfileNode* Get_Parent(void)	50	missing	missing	missing — Depth is available, no parent pointer.
+ChProfileNode* Get_Sibling(void)	51	missing	missing	missing — Depth-first iteration only.
+ChProfileNode* Get_Child(void)	52	missing	missing	missing — Depth-first iteration only.
+void CleanupMemory()	54	rust/src/profiler.rs Profiler::clear_nodes	clearNodes	rust/tests/profile.rs + rust/tests/profile.mjs — Whole tree only. Child records are owned.
+void Reset(void)	55	rust/src/profiler.rs Profiler::reset	reset	rust/tests/profile.rs + rust/tests/profile.mjs — All nodes from the root, after closing all scopes.
+void Call(void)	56	rust/src/profiler.rs Profiler::start	start	rust/tests/profile.rs + rust/tests/profile.mjs — Nested and recursive calls.
+bool Return(void)	57	rust/src/profiler.rs Profiler::stop	stop	rust/tests/profile.rs + rust/tests/profile.mjs — Recursive elapsed time belongs to the outermost scope.
+const char* Get_Name(void)	59	rust/src/profiler.rs Profiler::entries	snapshot.entries	rust/tests/profile.rs + rust/tests/profile.mjs — Read-only records with depth, name, call count and completed time.
+int Get_Total_Calls(void)	60	rust/src/profiler.rs Profiler::entries	snapshot.entries	rust/tests/profile.rs + rust/tests/profile.mjs — Read-only records with depth, name, call count and completed time.
+float Get_Total_Time(void)	61	rust/src/profiler.rs Profiler::entries	snapshot.entries	rust/tests/profile.rs + rust/tests/profile.mjs — Read-only records with depth, name, call count and completed time.
+void First(void)	79	rust/src/profiler.rs Profiler::entries	snapshot.entries	rust/tests/profile.rs + rust/tests/profile.mjs — Read-only records with depth, name, call count and completed time.
+void Next(void)	80	rust/src/profiler.rs Profiler::entries	snapshot.entries	rust/tests/profile.rs + rust/tests/profile.mjs — Read-only records with depth, name, call count and completed time.
+bool Is_Done(void)	81	rust/src/profiler.rs Profiler::entries	snapshot.entries	rust/tests/profile.rs + rust/tests/profile.mjs — Read-only records with depth, name, call count and completed time.
+bool Is_Root(void)	82	missing	missing	missing — Depth is available, no cursor.
+void Enter_Child(int index)	84	missing	missing	missing — No random-access child navigation.
+void Enter_Largest_Child(void)	85	missing	missing	missing — No implementation in the original source.
+void Enter_Parent(void)	86	missing	missing	missing — No cursor parent navigation.
+const char* Get_Current_Name(void)	89	rust/src/profiler.rs Profiler::entries	snapshot.entries	rust/tests/profile.rs + rust/tests/profile.mjs — Read-only records with depth, name, call count and completed time.
+int Get_Current_Total_Calls(void)	90	rust/src/profiler.rs Profiler::entries	snapshot.entries	rust/tests/profile.rs + rust/tests/profile.mjs — Read-only records with depth, name, call count and completed time.
+float Get_Current_Total_Time(void)	91	rust/src/profiler.rs Profiler::entries	snapshot.entries	rust/tests/profile.rs + rust/tests/profile.mjs — Read-only records with depth, name, call count and completed time.
+const char* Get_Current_Parent_Name(void)	94	missing	missing	missing — Use depth to identify the parent.
+int Get_Current_Parent_Total_Calls(void)	95	missing	missing	missing — Use depth to identify the parent.
+float Get_Current_Parent_Total_Time(void)	96	missing	missing	missing — Use depth to identify the parent.
+ChProfileIterator(ChProfileNode* start)	102	missing	missing	missing — No independent cursor object.
+static void Start_Profile(const char* name)	109	rust/src/profiler.rs Profiler::start	start	rust/tests/profile.rs + rust/tests/profile.mjs — Profile names compared by text.
+static void Stop_Profile(void)	110	rust/src/profiler.rs Profiler::stop	stop	rust/tests/profile.rs + rust/tests/profile.mjs — Reject an unmatched stop.
+static void CleanupMemory(void)	112	rust/src/profiler.rs Profiler::clear_nodes	clearNodes	rust/tests/profile.rs + rust/tests/profile.mjs — Free children, preserve frame and origin.
+static void Reset(void)	114	rust/src/profiler.rs Profiler::reset	reset	rust/tests/profile.rs + rust/tests/profile.mjs — Reuse nodes after reset. No open scopes allowed.
+static void Increment_Frame_Counter(void)	115	rust/src/profiler.rs Profiler::increment_frame	incrementFrame	rust/tests/profile.rs + rust/tests/profile.mjs — Two frames, then reset.
+static int Get_Frame_Count_Since_Reset(void)	116	rust/src/profiler.rs Profiler::frames	snapshot.frames	rust/tests/profile.rs + rust/tests/profile.mjs — Frame count across reset.
+static float Get_Time_Since_Reset(void)	117	rust/src/profiler.rs Profiler::elapsed_ms	snapshot.elapsedMs	rust/tests/profile.rs + rust/tests/profile.mjs — Single-precision milliseconds.
+static ChProfileIterator* Get_Iterator(void)	119	rust/src/profiler.rs Profiler::entries	snapshot.entries	rust/tests/profile.rs + rust/tests/profile.mjs — Read-only depth-first iteration.
+static void Release_Iterator(ChProfileIterator* iterator)	120	missing	missing	missing — Lifetime managed by ownership.
+static void dumpRecursive(ChProfileIterator* profileIterator, int spacing)	122	missing	missing	missing — No formatted console output.
+static void dumpAll()	124	missing	missing	missing — No formatted console output.
+ChProfileSample(const char* name)	136	missing	missing	missing — Manual start and stop only.
+~ChProfileSample(void)	138	missing	missing	missing — No scope destructor.

@@ -316,6 +316,15 @@ verify hardware GPU results or establish convergence across all systems.
 | [parser-cable](tests/parser-cable.csv) | 20 × 26 | ANCF cable topology, support constraints and vertical first-step response from the original YAML demo | [Rust](tests/parser_cable.rs) · [Wasm](tests/parser_cable.mjs) | [Generator](../src/tests/rust/parser-cable.sh) |
 | [robot-torque](tests/robot-torque.csv) | 128 × 57 | Closed-loop torque drive of six hinges with a welded offset payload | [Rust](tests/robot_torque.rs) · [Wasm](tests/robot_torque.mjs) | [Generator](../src/tests/rust/robot-torque.sh) |
 | [tdpf-rm3](tests/tdpf-rm3.csv) | 186 × 20 | Heave, relative stroke, bearing load, cross-radiation and power take-off forces in regular waves | [Rust](tests/tdpf_rm3.rs) · [Wasm](tests/tdpf_rm3.mjs) | [Generator](../src/tests/rust/tdpf-rm3.sh) |
+| [profile](tests/profile.csv) | 34 × 7 | Profile hierarchy, recursion, integer clock inputs and accumulated single-precision timing | [Rust](tests/profile.rs) · [Wasm](tests/profile.mjs) | [Generator](../src/tests/rust/profile.sh) |
+| [asset-tree](tests/asset-tree.csv) | 90 × 24 | Nested placements, UV and normal indices and texture references for three visual owners | [Rust](tests/asset_tree.rs) · [Wasm](tests/asset_tree.mjs) | [Generator](../src/tests/rust/asset-tree.sh) |
+| [blender-maps](tests/blender-maps.csv) | 4 × 26 | Indexed and per-vertex UVs and animated material settings in a shared Blender scene | [Rust](tests/blender_maps.rs) · [Wasm](tests/blender_maps.mjs) | [Generator](../src/tests/rust/blender-maps.sh) |
+| [peri-fragments](tests/peri-fragments.csv) | 195 × 17/26/29/47 | Bond failure, floor rebound and detached fragment impacts in three configurations | [Rust](tests/peri_fragments.rs) · [Wasm](tests/peri_fragments.mjs) | [Generator](../src/tests/rust/peri-fragments.sh) |
+| [fluid-tank](tests/fluid-tank.csv) | 73 × 23 | Oscillating piston, fixed wall loads and height bins from the serial SPH reference | [Rust](tests/fluid_tank.rs) · [Wasm](tests/fluid_tank.mjs) | [Generator](../src/tests/rust/fluid-piston.sh) |
+| [dem-mesh-seam](tests/dem-mesh-seam.csv) | 202 × 24/32/40 | Seam crossings and rolling decay on two facets in both input orders | [Rust](tests/dem_mesh_seam.rs) · [Wasm](tests/dem_mesh_seam.mjs) | [Generator](../src/tests/rust/dem-mesh-rolling.sh) |
+| [step-control-policy](tests/step-control-policy.csv) | 40 × 9 | Spring network with adaptive growth, retry factors and fixed-step termination | [Rust](tests/step_policy.rs) · [Wasm](tests/step_policy.mjs) | [Generator](../src/tests/rust/step-control.sh) |
+| [slider-control-policy](tests/slider-control-policy.csv) | 137 × 26 | Reduced slider with adaptive growth, retry factors and fixed-step termination | [Rust](tests/step_policy.rs) · [Wasm](tests/step_policy.mjs) | [Generator](../src/tests/rust/slider-control.sh) |
+| [slider-assembly-policy](tests/slider-assembly-policy.csv) | 132 × 64 | Full slider assembly with adaptive growth, retry factors and fixed-step termination | [Rust](tests/step_policy.rs) · [Wasm](tests/step_policy.mjs) | [Generator](../src/tests/rust/slider-assembly.sh) |
 
 ## P0 verification
 
@@ -345,15 +354,15 @@ Each row refers to a directory under `src/chrono`. Cross-cutting areas have mult
 | physics, bodies and joints | Partial P0 | Dynamics | `physics`, `joints`, `loads`, [revolute comparisons](#direct-and-lock-revolute-joints), `joint_prismatic.rs`, `joint_universal.rs`, `universal_swing.rs`, `vehicle_steering.rs`, `joint_loop.rs` | Compare redundant constraints and prescribed support motion in mixed closed chains. |
 | collision, physics contact | Partial P0 | Geometry | [Mesh pairs](#mesh-pair-reference-check), [sliding and release](#rigid-mesh-slide-and-release), [free meshes](#moving-meshes-at-a-shared-edge), `fea_smc`, `fea_smc_laws`, `mesh_contact.rs`, `nsc.rs`, [rotating impact](#impact-at-a-shared-vertex), `triangle_sweep.rs`, `mesh_sweep.rs`, `rotating_sweep.rs`, `rotating_mesh_sweep.rs`, `mesh_impact.rs`, `mesh_response.rs`, `mesh_group.rs`, `mesh_connected.rs`, `mesh_edit.rs`, `mesh_refine.rs` | Compare anisotropic inertia and applied loads during mesh contact. Keep degenerate triangle handling explicit. |
 | solver | Partial P0 | Solvers | `solver`, `linear`, `solver_descriptor.rs`, `solver_schur.rs`, `solver_lumped_archive.rs`, `sparsity`, sparse LU and QR, [PSOR stacks](#sequential-projected-sor-in-a-spinning-mesh-stack), [Jacobi](#projected-jacobi-with-a-spinning-mesh-stack), [APGD](#sequential-apgd-rigid-contacts), `solver_stack.rs`, `solver_admm.rs`, `solver_mixed.rs`, `solver_precondition.rs`, `solver_blocks.rs`, `solver_steps.rs`, `solver_remap.rs`, `solver_history.rs`, `solver_archive.rs`, `solver_bb.rs`, `solver_bb_archive.rs`, `solver_apgd_archive.rs` | Check averaged friction triplets and mutable descriptor insertion with mixed constraints. |
-| timestepper | Partial P0 | Solvers | [Constrained HHT](#constrained-hht-refinement), `step_control.rs`, `slider_control.rs`, `slider_assembly.rs`, `newmark`, `hht.rs`, `transient_accuracy.rs` and implicit Euler for coupled mesh systems. Standalone `physics::System` uses semi-implicit Euler. | Check configurable adaptive step factors, termination and binary checkpoint state. |
+| timestepper | Partial P0 | Solvers | [Constrained HHT](#constrained-hht-refinement), `step_control.rs`, `slider_control.rs`, `slider_assembly.rs`, `newmark`, `hht.rs`, `transient_accuracy.rs` and implicit Euler for coupled mesh systems. Standalone `physics::System` uses semi-implicit Euler. | Compare state save and restore with the C++ checkpoint writer after repeated retries. |
 | input_output, serialization | Partial P0 | Exchange | [JSON motor archives and restarts](#system-archive-exchange), [ASCII component exchange](#component-checkpoint-exchange), `archive`, `checkpoint.rs` example, `checkpoint.mjs`, `grains.mjs` and `archive_anchor.rs`, `archive_anchor_restart.rs`, `archive_profiles.rs`, `archive_math.rs` | Extend Chrono JSON object tracking to shared frames and nested solvers. |
 | physics, shafts and hydraulics | Partial P1 | Core | `shaft`, `coupled`, `hydraulic`, `shaft_chain.rs`, `shaft_drive.rs`, `shaft_body.rs`, `shaft_power.rs`, `shaft_branch.rs`, `shaft_clutch.rs`, `shaft_gearbox.rs`, `shaft_motion.rs`, `shaft_phase.rs`, `shaft_torque.rs`, `shaft_gear.rs`, `gearbox.rs`, `hydraulic.rs` | Test shaft and body reactions with angled gearboxes and simultaneous hydraulic loading. |
 | geometry | Partial P1 | Geometry | `geometry`, `curve`, `mesh_inertia.rs`, [splines and surfaces](#core-source-map), `nurbs_projection.rs` and `curve_distance.rs`, `nurbs_split.rs` | Compare trimming, periodic knots and tessellation of weighted surfaces. |
 | fea, structures | Partial P1 | Continuum | `gauss_rule` and `core_gauss.rs`, `beam`, `beam_sections.rs`, `beam_spin.rs`, `beam_transient.rs`, `shell`, `tetra`, `tetra10`, `truss`, `fea_static_bodies`, `fea_dynamic_bodies`, `fea_gravity` and [triangle contact loads](#triangle-contact-loads) | Check flexible nonlinear motion under spin. Compare ANCF cables and IGA elements. |
 | fea, materials and fields | Partial P1 | Continuum | `plasticity`, `field`, `mesh_io`, `field_thermal.rs`, `field_plasticity.rs`, `field_boundary.rs`, `field_curved.rs`, `thermal_prescribed.rs`, `thermal_implicit.rs`, `thermal_element.rs`, [electrode comparison](#electrode-comparison) | Extend thermal expansion to hexahedra and deformation-dependent heat flow. Check mesh plastic unloading. |
 | particlefactory | Partial P1 | Core | `particle`, `emission.mjs`, `moving_emitter.rs` and `mixed_emitter.rs` | Compare dense piles, persistent manifolds and recycling of mixed nonspherical families. |
-| utils | Partial P1 | Core | `controller`, `driver`, `sampling`, `driving.rs`, `controller_steering.rs` and `controller_loop.rs`, `vehicle_feedback.rs`, `core_planar.rs` | Extend the short feedback test to the full double lane change. Utility sockets, profiling and parallel helpers remain open. |
-| assets | Partial P2 | Geometry | `assets::VisualModel`, `asset_instances.rs`, `color`, `image`, `camera`, `viewer.cjs` | Compare textured meshes and independently animated parent frames. Material models and full visual trees remain open. |
+| utils | Partial P1 | Core | `controller`, `driver`, `sampling`, `driving.rs`, `controller_steering.rs` and `controller_loop.rs`, `vehicle_feedback.rs`, `core_planar.rs` | Compare profiler output formatting and parallel helpers. Extend closed-loop driving to a complete lane change. |
+| assets | Partial P2 | Geometry | `assets::VisualModel`, `asset_instances.rs`, `color`, `image`, `camera`, `viewer.cjs` | Load texture image data and verify full animated material and light trees. |
 | gpu, multicore_math | Partial P2 | Solvers | `multicore_math`, `multicore_matrix.rs`, `multicore_svd.rs` cover 27 CPU operations including signed SVD and polar factors. Optional WebGPU kernels are specific to grains. | Compare native and GPU execution for rectangular products and mixed-precision decompositions. GPU execution for the matrix library is missing. |
 
 ## Simulation modules and models
@@ -369,10 +378,10 @@ Paths in this and the following table are under `src`.
 | chrono_models/robot | Partial P1 | Dynamics | [Industrial robot comparisons](#industrial-robot-comparisons) cover trajectories, forward and inverse kinematics, SCARA gravity loads and six-axis torques under reversal and tool loading. Generic RoboSimian URDF tests use `robot_dynamics.rs`, `robot.mjs` and `landing.mjs`. | Compare loaded moving-base arms and extend beyond the industrial robot family. |
 | chrono_parsers | Partial P1 | Exchange | `mbs_yaml`, `opensim`, `adams`, `parser_yaml.rs`, `parser_opensim.rs`, `parser_adams.rs`, `urdf`, `xml`, `urdf_mesh.rs`, `robot_dynamics.rs` | Advance the YAML cable through nonlinear motion. Extend OpenSim actuators and Adams joints. |
 | chrono_modal | Partial P1 | Solvers | `modal`, `cms`, `ffrf`, `components.rs`, `modal_ffrf.rs` | Compare coupled reduced components with the full slewing beam. Check repeated-mode subspaces and offline reduction. |
-| chrono_fsi/sph | Partial P1 | Continuum | `fluid`, `fsi`, `flex`, `fluid_periodic.rs`, `fluid_piston.rs` | Compare free-surface propagation and impulse in the full wave tank. Verify rigid and flexible coupling. Incompressible and granular continuum solvers remain open. |
+| chrono_fsi/sph | Partial P1 | Continuum | `fluid`, `fsi`, `flex`, `fluid_periodic.rs`, `fluid_piston.rs` | Compare full-size waves and flexible coupling against CUDA. Check incompressible flow and impulse conservation. |
 | chrono_fsi/tdpf | Partial P2 | Continuum | `tdpf::Heave` and `tdpf_heave.rs` cover single-axis response with radiation memory. | Compare irregular waves, multiple headings and full six-axis motion. |
-| chrono_dem | Partial P1 | Continuum | `dem`, `dem_history.rs`, `dem_meshes.rs`, `dem_mesh_rolling.rs`, `webgpu.cjs` | Check multi-facet transitions, spin decay and user-unit conversion against the GPU implementation. |
-| chrono_peridynamics | Partial P1 | Continuum | `peridynamics`, `bond_energy.rs`, `peri_linear.rs`, `fragment_contact.rs` and `peri_fracture.rs` | Repeat the fracture demo at full resolution with the floor and fragment recollision. Verify force balance at material interfaces. |
+| chrono_dem | Partial P1 | Continuum | `dem`, `dem_history.rs`, `dem_meshes.rs`, `dem_mesh_rolling.rs`, `webgpu.cjs` | Compare mesh spin decay and unit conversion against a device run with multiple simultaneous contacts. |
+| chrono_peridynamics | Partial P1 | Continuum | `peridynamics`, `bond_energy.rs`, `peri_linear.rs`, `fragment_contact.rs` and `peri_fracture.rs` | Compare the full fracture demo with friction and persistent manifolds on a floor. |
 | chrono_sensor | Partial P1 | Geometry | `sensor`, `camera`, `lidar`, `radar`, `depth_camera.rs`, `radar_process.rs`, `lidar_window.rs` | Compare CPU occlusion and timing against OptiX with the same moving meshes and near clipping. |
 
 ## Backends, tools and external integrations
@@ -387,7 +396,7 @@ These rows track the named C++ interface. A different solver or browser renderer
 | chrono_cascade | Partial P2 | Geometry | `step::parse` and `cascade_step.rs` compare analytic solid measures and mapped placements. | Add trimmed spline faces and tessellate multi-part assemblies with shared edges. |
 | chrono_irrlicht | Missing P2 | Geometry | `path_view` and `irrlicht_paths.rs` exercise recorded poses and camera projection. | Validate an Irrlicht window, event delivery, rendered projection and disposal with a live linkage. |
 | chrono_vsg | Missing P2 | Geometry | `assets::VisualModel` and `vsg_wave.rs` compare CPU mesh data. | Exercise VSG uploads, instance transforms, visibility and rendered frame capture after reset. |
-| chrono_postprocess, importer_blender | Partial P2 | Exchange | `assets::BlenderExport`, `blender_export.rs` supply shared mesh and frame files for the existing Blender add-on. | Test animated materials and textures. Blender import code and additional exporters remain open. |
+| chrono_postprocess, importer_blender | Partial P2 | Exchange | `assets::BlenderExport`, `blender_export.rs` supply shared mesh and frame files for the existing Blender add-on. | Compare lights, cameras, contact geometry and additional exporters. Track the Blender importer separately. |
 | chrono_fmi, chrono_vehicle/fmi | Partial P2 | Exchange | `fmi2::VehicleDrive`, `fmi_drive.rs` and the [Linux FMU](fmi2/README.md) exchange shaft torque and speed. | Check an independent host and a full vehicle with suspension, moving chassis and wheel loads. FMI 3 and Model Exchange remain open. |
 | chrono_precice | Partial P2 | Continuum | `coupling::SphereDrop`, `coupling_buoyancy.rs` cover serial explicit participant exchange in process. External transport is missing. | Compare separate preCICE participants and implicit rollback across coupling windows. Add mesh mapping and external transport. |
 | chrono_vehicle/cosim | Partial P2 | Dynamics | `wheel::SlipRig` and `wheel_rig.rs` compare fixed-height imposed slip with an in-process tire and terrain exchange. | Add independent participant clocks, carrier dynamics and MPI transport. Check work balance with deformable terrain. |
@@ -590,6 +599,28 @@ Only vertical motion is retained.
 inertia and 11 OpenCascade line intersection references. At 128 segments
 per circle the two solid meshes have 2,548 and 12,816 triangles. The
 maximum relative volume error was below 2.4 × 10⁻⁴.
+
+A second [slewing beam](tests/modal_slew.rs) comparison used the original
+2 ms grid and default HHT settings. Across 12,501 samples the peak motion
+and rotation differences were below 6.33 × 10⁻¹⁰. The maximum absolute
+torque difference was 0.002033 N m, or 0.0298% of the transient peak.
+From 15 to 25 seconds, the difference reached 15.04% of the much smaller
+steady torque peak. This remains a numerical discrepancy. The committed
+10 ms fixture uses a different step and solver tolerances.
+
+[Profiling](tests/profile.rs) replays a deterministic microsecond clock
+through the original C++ profiler, with 34 entries over seven snapshots.
+Name comparison in Rust uses string content. Chrono compares pointers to
+static strings. [Step policy tests](tests/step_policy.rs) replay 309 rows
+including fixed-step failures and growth and reduction factors of 1.5
+and 0.375.
+
+[Asset hierarchy](tests/asset_tree.rs) covers independent parent motion
+and shared texture metadata. The [Blender comparison](tests/blender_maps.rs)
+used Blender 4.3.2 with Chrono’s 4.4 importer to check C++, Rust and Wasm
+exports for both UV layouts. [Fluid](tests/fluid_tank.rs) and
+[granular](tests/dem_mesh_seam.rs) comparisons use host-side calculations
+from Chrono kernels. They do not test GPU execution or CUDA scheduling.
 
 The [descriptor comparison](tests/solver_descriptor.rs) covers six
 systems, including overlapping nonsymmetric blocks. The

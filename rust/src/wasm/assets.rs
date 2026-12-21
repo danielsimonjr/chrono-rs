@@ -7,6 +7,7 @@ use crate::{
     math::{Frame, Quat, Vec3},
 };
 use std::cell::RefCell;
+mod tree;
 
 thread_local! {
     static MODEL: RefCell<VisualModel> = RefCell::new(VisualModel::default());
@@ -137,23 +138,104 @@ pub extern "C" fn visual_snapshot() -> usize {
     })
 }
 
-// DATA = instance owners followed by N frames of body poses xyz,wxyz.
-// INPUT = assets and one script per frame, with NUL separators.
+// DATA begins with owners then N frames of body poses xyz,wxyz.
+// INPUT receives the assets and one script per frame, with NUL separators.
 #[no_mangle]
 pub extern "C" fn visual_blender(owners: usize, bodies: usize, y_up: bool) -> usize {
+    export_blender(owners, bodies, y_up, None)
+}
+
+/// After poses: UV layer count, materials per frame, then for each UV layer
+/// [mesh,coord count,face count,uv...,ijk...], then nine PBR scalars per
+/// frame material. INPUT is a NUL-separated stream of four paths per record.
+#[no_mangle]
+pub extern "C" fn visual_blender_mapped(
+    owners: usize,
+    bodies: usize,
+    y_up: bool,
+    frames: usize,
+) -> usize {
+    export_blender(owners, bodies, y_up, Some(frames))
+}
+
+fn uv_maps(data: &mut &[f64], count: usize) -> Option<Vec<crate::assets::BlenderUv>> {
+    use super::geometry::index;
+    if count > VisualModel::MAX_ITEMS {
+        return None;
+    }
+    let mut maps = Vec::new();
+    for _ in 0..count {
+        let [mesh, m, n] = *data.split_off(..3)?.first_chunk::<3>()?;
+        let (m, n) = (index(m)?, index(n)?);
+        if m == 0 || m > 3 * VisualModel::MAX_FACES || n > VisualModel::MAX_FACES {
+            return None;
+        }
+        let coords = data.split_off(..m * 2)?.as_chunks::<2>().0.to_vec();
+        let indices = data
+            .split_off(..n * 3)?
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|&[i, j, k]| Some([index(i)?, index(j)?, index(k)?]))
+            .collect::<Option<Vec<_>>>()?;
+        maps.push(crate::assets::BlenderUv {
+            mesh: index(mesh)?,
+            coords,
+            indices,
+        });
+    }
+    Some(maps)
+}
+
+fn export_blender(owners: usize, bodies: usize, y_up: bool, frames: Option<usize>) -> usize {
     use super::geometry::{index, INPUT};
-    use crate::assets::BlenderExport;
+    use crate::assets::{BlenderExport, BlenderMaterial};
     DATA.with_borrow(|data| {
         if bodies == 0 || bodies > VisualModel::MAX_ITEMS || owners > VisualModel::MAX_ITEMS {
             return None;
         }
-        let (ids, poses) = data.split_at_checked(owners)?;
+        let (ids, mut poses) = data.split_at_checked(owners)?;
         let owners = ids.iter().copied().map(index).collect::<Option<Vec<_>>>()?;
-        let scene = MODEL.with_borrow(|model| BlenderExport::new(model, &owners, y_up))?;
         let width = bodies * 7;
+        let (layers, per_frame, params, paths) = if let Some(count) = frames {
+            let (rows, mut tail) = poses.split_at_checked(count.checked_mul(width)?)?;
+            poses = rows;
+            let layers = index(*tail.split_off_first()?)?;
+            let per = index(*tail.split_off_first()?)?;
+            let records = per.checked_mul(count)?;
+            if records > VisualModel::MAX_ITEMS
+                || tail.len()
+                    > 3 * VisualModel::MAX_ITEMS + 9 * VisualModel::MAX_FACES + records * 9
+            {
+                return None;
+            }
+            let layers = uv_maps(&mut tail, layers)?;
+            if tail.len() != records * 9 || tail.iter().any(|v| !(0.0..=1.0).contains(v)) {
+                return None;
+            }
+            let paths = INPUT.with_borrow(|bytes| {
+                if bytes.len() > 4 * 1024 * 1024 {
+                    return None;
+                }
+                Some(std::str::from_utf8(bytes).ok()?.to_owned())
+            })?;
+            if paths.bytes().filter(|&x| x == 0).count() != records * 4
+                || !paths.ends_with('\0') && !paths.is_empty()
+            {
+                return None;
+            }
+            (layers, per, tail, paths)
+        } else {
+            (Vec::new(), 0, &[][..], String::new())
+        };
         if poses.is_empty() || poses.len() > 7_000_000 || !poses.len().is_multiple_of(width) {
             return None;
         }
+        let scene =
+            MODEL.with_borrow(|model| BlenderExport::with_uvs(model, &owners, y_up, &layers))?;
+        let mut paths = paths.split_terminator('\0');
+        let mut path = || paths.next().filter(|s| !s.is_empty());
+        let mut values = params.as_chunks::<9>().0.iter();
         INPUT.with_borrow_mut(|out| {
             out.clear();
             out.extend_from_slice(scene.assets().as_bytes());
@@ -167,7 +249,27 @@ pub extern "C" fn visual_blender(owners: usize, bodies: usize, y_up: bool) -> us
                         rotation: Quat::new(w, i, j, k),
                     })
                     .collect();
-                let state = scene.frame(&frames)?;
+                let materials: Vec<_> = values
+                    .by_ref()
+                    .take(per_frame)
+                    .map(|v| {
+                        let [r, g, b, opacity, metallic, roughness, x, y, z] = v.map(|x| x as f32);
+                        BlenderMaterial {
+                            base: Material {
+                                diffuse: Color::new(r, g, b),
+                                opacity,
+                            },
+                            metallic,
+                            roughness,
+                            emissive: Color::new(x, y, z),
+                            diffuse_texture: path(),
+                            metallic_texture: path(),
+                            roughness_texture: path(),
+                            bump_map: path(),
+                        }
+                    })
+                    .collect();
+                let state = scene.frame_with_materials(&frames, &materials)?;
                 if out.len() + 1 + state.len() > BlenderExport::MAX_BYTES {
                     return None;
                 }

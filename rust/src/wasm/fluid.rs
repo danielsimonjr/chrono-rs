@@ -1,6 +1,8 @@
 use super::{geometry::DATA, WORLD};
 use crate::{
-    fluid::{DensityMethod, Diagnostic, Fluid, Integrator, Piston, Shifting, StepLimits},
+    fluid::{
+        DensityMethod, Diagnostic, Fluid, Integrator, Piston, Shifting, StepLimits, SurfaceGrid,
+    },
     fsi::Coupling,
     math::{Frame, Quat, Vec3},
     sph::{Eos, Kernel},
@@ -283,12 +285,72 @@ pub extern "C" fn fluid_step_piston(
     frequency: f64,
     moving: usize,
 ) -> usize {
+    run_piston(
+        dt,
+        Piston {
+            delay,
+            stroke,
+            frequency,
+        },
+        moving,
+        false,
+        None,
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn fluid_step_tank(
+    dt: f64,
+    delay: f64,
+    stroke: f64,
+    frequency: f64,
+    moving: usize,
+    x_min: f64,
+    width: f64,
+    bins: usize,
+    spacing: f64,
+    threshold: f64,
+) -> usize {
+    if bins > SurfaceGrid::MAX_BINS {
+        return 0;
+    }
+    let grid = (bins > 0).then_some(SurfaceGrid {
+        x_min,
+        width,
+        bins,
+        spacing,
+        threshold,
+    });
+    run_piston(
+        dt,
+        Piston {
+            delay,
+            stroke,
+            frequency,
+        },
+        moving,
+        true,
+        grid,
+    )
+}
+
+fn run_piston(
+    dt: f64,
+    piston: Piston,
+    moving: usize,
+    tank: bool,
+    grid: Option<SurfaceGrid>,
+) -> usize {
     DATA.with_borrow_mut(|data| {
         if moving == 0 || moving > data.len() / 3 || !data.len().is_multiple_of(3) {
             return 0;
         }
         let mut points = Vec::new();
-        if points.try_reserve_exact(data.len() / 3).is_err() || data.try_reserve(9).is_err() {
+        if points.try_reserve_exact(data.len() / 3).is_err()
+            || data
+                .try_reserve(15 + 2 * grid.map_or(0, |g| g.bins))
+                .is_err()
+        {
             return 0;
         }
         points.extend(
@@ -298,19 +360,16 @@ pub extern "C" fn fluid_step_piston(
                 .map(|&[x, y, z]| Vec3::new(x, y, z)),
         );
         let (moving, fixed) = points.split_at(moving);
-        let piston = Piston {
-            delay,
-            stroke,
-            frequency,
-        };
-        let Some(step) = FLUID
-            .with_borrow_mut(|slot| slot.as_mut()?.step_piston(dt, piston, moving, fixed).ok())
-        else {
+        let Some(step) = FLUID.with_borrow_mut(|slot| {
+            slot.as_mut()?
+                .step_wave_tank(dt, piston, moving, fixed, grid)
+                .ok()
+        }) else {
             return 0;
         };
-        let m = step.motion;
-        let f = step.force;
-        let j = step.impulse;
+        let m = step.piston.motion;
+        let f = step.piston.force;
+        let j = step.piston.impulse;
         data.clear();
         data.extend([
             m.position.x,
@@ -323,6 +382,14 @@ pub extern "C" fn fluid_step_piston(
             j.y,
             j.z,
         ]);
+        if tank {
+            let f = step.fixed_force;
+            let j = step.fixed_impulse;
+            data.extend([f.x, f.y, f.z, j.x, j.y, j.z]);
+            for bin in step.surface {
+                data.extend([bin.count as f64, bin.height.unwrap_or_default()]);
+            }
+        }
         data.len()
     })
 }

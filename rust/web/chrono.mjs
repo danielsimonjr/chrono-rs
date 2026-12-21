@@ -23,7 +23,7 @@ export async function createSliderPendulum(source, {
             check(Number.isFinite(dt) && wasm.slider_hht_step(dt));
             return state();
         },
-        stepControlled: sliderControl(wasm, wasm.slider_hht_controlled, decode, 17, stiffness),
+        stepControlled: sliderControl(wasm, "slider_hht_controlled", decode, 17, stiffness),
     };
 }
 
@@ -68,31 +68,57 @@ export async function createSliderAssembly(source, {
     }
     return {
         removedConstraints, setJacobianUpdate, counts,
+        get numTerminated() { return wasm.slider_assembly_terminated(); },
         state: () => decode(geometryResult(wasm, wasm.slider_assembly_state())),
-        stepControlled: sliderControl(wasm, wasm.slider_assembly_controlled, decode, 47, stiffness),
+        stepControlled: sliderControl(wasm, "slider_assembly_controlled", decode, 47, stiffness),
     };
+}
+
+// An explicit policy follows ChTimestepperImplicit up to the first internal
+// endpoint reaching or passing dt. Omit it to clip the last substep to dt.
+function stepPolicy(input) {
+    if (input === undefined) return undefined;
+    check(Object.prototype.toString.call(input) === "[object Object]");
+    const { enabled = true, acceptTerminated = true, maxSuccessIterations = 3,
+        requiredSuccessfulSteps = 5, increaseFactor = 2, decreaseFactor = 0.5, ...unknown } = input;
+    check(!Object.keys(unknown).length && typeof enabled === "boolean" && typeof acceptTerminated === "boolean");
+    check([maxSuccessIterations, requiredSuccessfulSteps]
+        .every(n => Number.isInteger(n) && n >= 0 && n < 2 ** 31) && requiredSuccessfulSteps > 0);
+    check([increaseFactor, decreaseFactor].every(Number.isFinite)
+        && increaseFactor > 1 && decreaseFactor > 0 && decreaseFactor < 1);
+    return { enabled, acceptTerminated, maxSuccessIterations, requiredSuccessfulSteps,
+        increaseFactor, decreaseFactor };
+}
+
+function controlledAdvance(wasm, name, policy, ...args) {
+    if (!policy) return wasm[name](...args);
+    return wasm[name + "_policy"](...args, +policy.enabled, +policy.acceptTerminated,
+        policy.maxSuccessIterations, policy.requiredSuccessfulSteps, policy.increaseFactor, policy.decreaseFactor);
 }
 
 // Pass the returned control object to the next call to retain the internal
 // step and success streak. A stiffness change applies to both ends of the interval.
-function sliderControl(wasm, advance, decode, width, stiffness) {
+function sliderControl(wasm, name, decode, width, stiffness) {
     return function stepControlled(dt, {
         stepSize = 0, successfulSteps = 0, minStep = 1e-10, relativeTolerance = 1e-4, maxAttempts = 256,
-        stateTolerance = 1e-10, multiplierTolerance = 1e-10, maxIterations = 6, stiffness: spring = stiffness,
+        stateTolerance = 1e-10, multiplierTolerance = 1e-10, maxIterations = 6, stiffness: spring = stiffness, policy: input,
     } = {}) {
         check([dt, spring, stepSize, minStep, relativeTolerance, stateTolerance, multiplierTolerance]
             .every(Number.isFinite));
         check(Number.isInteger(successfulSteps) && successfulSteps >= 0 && successfulSteps < 2 ** 32);
         check([maxAttempts, maxIterations].every(n => Number.isInteger(n) && n > 0 && n <= 256));
-        const data = geometryResult(wasm, advance(dt, spring, stepSize, successfulSteps,
+        const policy = stepPolicy(input);
+        const header = policy ? 6 : 5;
+        const data = geometryResult(wasm, controlledAdvance(wasm, name, policy, dt, spring, stepSize, successfulSteps,
             minStep, relativeTolerance, maxAttempts, stateTolerance, multiplierTolerance, maxIterations));
         const [h, streak, accepted, rejected, iterations] = data;
-        check(data.length === 5 + width * accepted);
+        check(data.length === header + width * accepted);
         stiffness = spring;
         const substeps = Array.from({ length: accepted }, (_, i) =>
-            decode(data.slice(5 + width * i, 5 + width * (i + 1))));
+            decode(data.slice(header + width * i, header + width * (i + 1))));
         return { stepSize: h, successfulSteps: streak, minStep, relativeTolerance, maxAttempts,
-            stateTolerance, multiplierTolerance, maxIterations, accepted, rejected, iterations, substeps };
+            stateTolerance, multiplierTolerance, maxIterations, accepted, rejected, iterations, substeps,
+            ...(policy && { policy, terminated: data[5] }) };
     };
 }
 
@@ -2755,6 +2781,40 @@ function meshApi(wasm, gravity) {
 
 export async function createFluid(source, options) {
     const wasm = await instantiate(source);
+    function piston(tank, dt, { moving, fixed = [], delay = 0.25, stroke = 0.2, frequency = 1, surface } = {}) {
+        check([dt, delay, stroke, frequency].every(Number.isFinite));
+        check(Array.isArray(moving) && moving.length > 0 && Array.isArray(fixed));
+        const points = new Float64Array(3 * (moving.length + fixed.length));
+        let offset = 0;
+        for (const group of [moving, fixed]) {
+            for (const point of group) {
+                points.set(vector(point), offset);
+                offset += 3;
+            }
+        }
+        writeVectors(wasm, wasm.mesh_values, points);
+        let params = [0, 0, 0, 0, 0];
+        if (tank && surface !== undefined) {
+            check(surface && typeof surface === "object" && !Array.isArray(surface));
+            const { xMin, width, bins, spacing, threshold = 2.4 } = surface;
+            check(Number.isInteger(bins) && bins > 0 && bins <= 65536);
+            params = [xMin, width, bins, spacing, threshold];
+            check(params.every(Number.isFinite));
+        }
+        const n = tank ? wasm.fluid_step_tank?.(dt, delay, stroke, frequency, moving.length, ...params)
+            : wasm.fluid_step_piston?.(dt, delay, stroke, frequency, moving.length);
+        check(n === (tank ? 15 + 2 * params[2] : 9));
+        const d = geometryResult(wasm, n);
+        const load = { displacement: d[0], velocity: d[1], acceleration: d[2],
+            force: Array.from(d.slice(3, 6)), impulse: Array.from(d.slice(6, 9)) };
+        if (!tank) return load;
+        const profile = [];
+        for (let k = 15; k < n; k += 2) {
+            profile.push({ count: d[k], height: d[k] ? d[k + 1] : null });
+        }
+        return { ...load, fixedForce: Array.from(d.slice(9, 12)),
+            fixedImpulse: Array.from(d.slice(12, 15)), surface: profile };
+    }
     return {
         get time() { return wasm.fluid_time(); },
         ...fluidApi(wasm, options, "fluid"),
@@ -2763,23 +2823,9 @@ export async function createFluid(source, options) {
             check(method === "symplectic" ? wasm.fluid_step_symplectic?.(dt) : wasm.fluid_step(dt, method === "euler"));
         },
         // Align a step boundary with the delay to resolve the initial acceleration jump.
-        stepPiston(dt, { moving, fixed = [], delay = 0.25, stroke = 0.2, frequency = 1 } = {}) {
-            check([dt, delay, stroke, frequency].every(Number.isFinite));
-            check(Array.isArray(moving) && moving.length > 0 && Array.isArray(fixed));
-            const points = new Float64Array(3 * (moving.length + fixed.length));
-            let offset = 0;
-            for (const group of [moving, fixed]) {
-                for (const point of group) {
-                    points.set(vector(point), offset);
-                    offset += 3;
-                }
-            }
-            writeVectors(wasm, wasm.mesh_values, points);
-            check(wasm.fluid_step_piston?.(dt, delay, stroke, frequency, moving.length) === 9);
-            const data = geometryResult(wasm, 9);
-            return { displacement: data[0], velocity: data[1], acceleration: data[2],
-                force: Array.from(data.slice(3, 6)), impulse: Array.from(data.slice(6)) };
-        },
+        stepPiston: (dt, wave) => piston(false, dt, wave),
+        // Optional X strips measure the highest free-surface Z after stepping.
+        stepWaveTank: (dt, wave) => piston(true, dt, wave),
         timeStepLimits() { return fluidLimits(wasm, wasm.fluid_time_step_limits); },
         stepAdaptive(maxDt, method = "midpoint") {
             if (method === "symplectic") return adaptiveFluidStep(wasm.fluid_step_symplectic_adaptive, maxDt);
@@ -3708,6 +3754,13 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
                 envelopes.every(v => Number.isFinite(v) && v >= 0));
             check(wasm.peri_projectile_envelopes?.(...envelopes) === 0);
         }
+        // Optional fragment contact uses [node envelope, box envelope, box safe margin].
+        const fragments = contact.fragmentEnvelopes;
+        if (fragments !== undefined) {
+            check(Array.isArray(fragments) && fragments.length === 3 &&
+                fragments.every(v => Number.isFinite(v) && v >= 0));
+            check(wasm.peri_fragment_envelopes?.(...fragments) === 0);
+        }
         if (obstacleCount) {
             writeVectors(wasm, wasm.mesh_values, obstacleData);
             check(wasm.peri_obstacles() === obstacleCount);
@@ -3964,17 +4017,19 @@ function networkApi(wasm, n) {
             networkStatus(wasm.network_step(dt));
         },
         stepControlled(dt, load = zero, {
-            stepSize = 0, successfulSteps = 0, minStep = 1e-10, relativeTolerance = 1e-4, maxAttempts = 256,
+            policy: input, stepSize = 0, successfulSteps = 0, minStep = 1e-10, relativeTolerance = 1e-4, maxAttempts = 256,
         } = {}) {
             check([dt, stepSize, minStep, relativeTolerance].every(Number.isFinite) && load?.length === n);
             check(Number.isInteger(successfulSteps) && successfulSteps >= 0 && successfulSteps < 2 ** 32);
             check(Number.isInteger(maxAttempts) && maxAttempts > 0 && maxAttempts <= 256);
+            const policy = stepPolicy(input);
+            const header = policy ? 6 : 5;
             writeVectors(wasm, wasm.mesh_values, load);
-            networkStatus(wasm.network_controlled(dt, stepSize, successfulSteps, minStep,
-                relativeTolerance, maxAttempts), 5);
-            const [h, streak, accepted, rejected, iterations] = geometryResult(wasm, 5);
+            networkStatus(controlledAdvance(wasm, "network_controlled", policy, dt, stepSize, successfulSteps,
+                minStep, relativeTolerance, maxAttempts), header);
+            const [h, streak, accepted, rejected, iterations, terminated] = geometryResult(wasm, header);
             return { stepSize: h, successfulSteps: streak, minStep, relativeTolerance, maxAttempts,
-                accepted, rejected, iterations };
+                accepted, rejected, iterations, ...(policy && { policy, terminated }) };
         },
         stepRamp(dt, load, maxHalvings = 6) {
             check(Number.isFinite(dt) && dt > 0 && load?.length === n);
@@ -6530,6 +6585,26 @@ function demApi(wasm, gpu, data) {
         particle(id) {
             const start = 6 * index(id, data.length / 6);
             return { position: Array.from(data.slice(start, start + 3)), velocity: Array.from(data.slice(start + 3, start + 6)) };
+        },
+        // Current CPU state, independent of the last completed step's mesh reactions.
+        meshContacts(particle, mesh) {
+            check(!gpu && !busy && !disposed);
+            const count = wasm.dem_mesh_contacts(index(particle, data.length / 6), index(mesh, meshCount));
+            check(count >= 0);
+            if (!count) return [];
+            const d = geometryResult(wasm, 8 * count);
+            const hits = [];
+            for (let i = 0; i < d.length; i += 8) {
+                hits.push({ face: d[i], overlap: d[i + 1], point: Array.from(d.subarray(i + 2, i + 5)),
+                    normal: Array.from(d.subarray(i + 5, i + 8)) });
+            }
+            return hits;
+        },
+        particlesKineticEnergy() {
+            check(!gpu && !busy && !disposed);
+            const energy = wasm.dem_kinetic_energy();
+            check(Number.isFinite(energy));
+            return energy;
         },
         angularVelocity(id) {
             index(id, data.length / 6);
@@ -10157,6 +10232,67 @@ export async function createVisualModel(source) {
         check((Array.isArray(data) || ArrayBuffer.isView(data)) &&
             Number.isInteger(data.length) && data.length <= limit);
     }
+    // Optional texture-coordinate seams and per-frame overrides for every
+    // material in model order. Image files must be accessible to Blender.
+    function mappedExport(owners, count, yUp, data, frames, maps, materials) {
+        check(typeof wasm.visual_blender_mapped === "function");
+        check(materials.length === 0 || Array.isArray(materials[0]));
+        const width = materials[0]?.length ?? 0;
+        check(materials.length === 0 || (materials.length === frames && width > 0 && frames * width <= 100_000));
+        let size = 0;
+        const layers = Array.from(maps, layer => {
+            check(layer && validId(layer.mesh) && Object.keys(layer).every(k => ["mesh", "coords", "indices"].includes(k)));
+            const { mesh, coords, indices = [] } = layer;
+            numericArray(coords, 6_000_000);
+            numericArray(indices, 3_000_000);
+            check(coords.length > 0 && coords.length % 2 === 0 && indices.length % 3 === 0);
+            size += 3 + coords.length + indices.length;
+            check(size <= 9_300_000);
+            return { mesh, coords, indices };
+        });
+        const uv = new Float64Array(size);
+        let offset = 0;
+        for (const { mesh, coords, indices } of layers) {
+            uv.set([mesh, coords.length / 2, indices.length / 3], offset);
+            offset += 3;
+            for (const values of [coords, indices]) {
+                for (const v of values) {
+                    check(Number.isFinite(v));
+                    uv[offset++] = v;
+                }
+            }
+        }
+        const textures = ["diffuseTexture", "metallicTexture", "roughnessTexture", "bumpMap"];
+        const keys = ["diffuse", "opacity", "metallic", "roughness", "emissive", ...textures];
+        const values = new Float64Array(9 * width * frames);
+        const paths = [];
+        let chars = 0;
+        offset = 0;
+        for (const frame of materials) {
+            check(Array.isArray(frame) && frame.length === width);
+            for (const mat of frame) {
+                check(mat && typeof mat === "object" && !Array.isArray(mat) && !ArrayBuffer.isView(mat) &&
+                    Object.keys(mat).every(k => keys.includes(k)));
+                const { diffuse = [1, 1, 1], opacity = 1, metallic = 0, roughness = 0, emissive = [0, 0, 0] } = mat;
+                const row = [...vector(diffuse), opacity, metallic, roughness, ...vector(emissive)];
+                check(row.every(x => Number.isFinite(x) && x >= 0 && x <= 1));
+                values.set(row, offset);
+                offset += 9;
+                for (const key of textures) {
+                    const path = mat[key];
+                    check(path === undefined || typeof path === "string" && path.length > 0 &&
+                        path.length <= 4096 && !path.includes("\0"));
+                    chars += (path?.length ?? 0) + 1;
+                    check(chars <= 4 * 1024 * 1024);
+                    paths.push(path ?? "");
+                }
+            }
+        }
+        paths.push("");
+        writeBytes(wasm, new TextEncoder().encode(paths.join("\0")));
+        writeVectors(wasm, wasm.mesh_values, owners, data, [layers.length, width], uv, values);
+        return wasm.visual_blender_mapped(owners.length, count, yUp, frames);
+    }
     function pose({ position = [0, 0, 0], rotation = [1, 0, 0, 0] } = {}) {
         writeVectors(wasm, wasm.mesh_values, vector(position), vehicleRotation(rotation));
     }
@@ -10215,10 +10351,87 @@ export async function createVisualModel(source) {
                 new Float32Array(wasm.memory.buffer, wasm.visual_buffer(slot) >>> 0, n * width).slice();
             return { positions: copy(0, 3), normals: copy(1, 3), colors: copy(2, 4) };
         },
-        addInstance(mesh, { wireframe = false, ...frame } = {}) {
-            check(validId(mesh) && typeof wireframe === "boolean");
+        // Texture paths are opaque UTF-8 metadata. No file is read.
+        setTexture(material, texture) {
+            check(validId(material));
+            if (texture === null) {
+                check(wasm.visual_set_texture(material, true, 1, 1));
+                return;
+            }
+            const { filename, scale = [1, 1] } = texture;
+            check(typeof filename === "string" && filename.length <= 4096 && !/[\uD800-\uDFFF]/u.test(filename));
+            check(scale?.length === 2 && Number.isFinite(scale[0]) && Number.isFinite(scale[1]));
+            writeText(wasm, filename);
+            check(wasm.visual_set_texture(material, false, scale[0], scale[1]));
+        },
+        texture(material) {
+            check(validId(material));
+            const count = wasm.visual_texture(material);
+            check(count >= 0);
+            if (!count) return null;
+            const values = geometryResult(wasm, count);
+            return { filename: new TextDecoder("utf-8", { ignoreBOM: true }).decode(Uint8Array.from(values.subarray(2))),
+                scale: Array.from(values.subarray(0, 2)) };
+        },
+        // Supply flat streams. Omit indices for UVs or normals per vertex.
+        setChannels(mesh, { uv = [], uvIndices = [], normals = [], normalIndices = [] }) {
+            check(validId(mesh));
+            numericArray(uv, 6_000_000);
+            check(uv.length % 2 === 0);
+            numericArray(normals, 9_000_000);
+            numericArray(uvIndices, 3_000_000);
+            numericArray(normalIndices, 3_000_000);
+            check([uvIndices, normals, normalIndices].every(v => v.length % 3 === 0));
+            writeVectors(wasm, wasm.mesh_values, uv, uvIndices, normals, normalIndices);
+            check(wasm.visual_set_channels(mesh, uv.length / 2, uvIndices.length / 3,
+                normals.length / 3, normalIndices.length / 3));
+        },
+        // Original local streams and seam indices, without material scaling.
+        channels(mesh) {
+            check(validId(mesh));
+            const d = geometryResult(wasm, wasm.visual_channels(mesh));
+            const a = 3 + 2*d[0], b = a + 3*d[1], c = b + 3*d[2];
+            return { uv: d.subarray(3, a), uvIndices: Uint32Array.from(d.subarray(a, b)),
+                normals: d.subarray(b, c), normalIndices: Uint32Array.from(d.subarray(c)) };
+        },
+        // Expanded world-space positions, normals and scaled UVs, in face order.
+        instanceCorners(id, parent) {
+            check(validId(id));
+            pose(parent);
+            const d = geometryResult(wasm, wasm.visual_corners(id));
+            const n = d[0] * 3;
+            return { positions: d.subarray(1, 1+n), normals: d.subarray(1+n, 1+2*n), uv: d.subarray(1+2*n) };
+        },
+        addNode({ parent = null, ...frame } = {}) {
+            check(parent === null || validId(parent));
             pose(frame);
-            const id = wasm.visual_add_instance(mesh, wireframe);
+            const id = wasm.visual_add_node(parent ?? -1);
+            check(id >= 0);
+            return id;
+        },
+        nodeFrame(id) {
+            check(validId(id));
+            const d = Array.from(geometryResult(wasm, wasm.visual_node_frame(id)));
+            return { position: d.slice(0, 3), rotation: d.slice(3) };
+        },
+        setNodeFrames(edits) {
+            check(Array.isArray(edits) && edits.length <= 100_000);
+            const poses = new Float64Array(8 * edits.length);
+            for (let i = 0; i < edits.length; i++) {
+                const { id, position = [0, 0, 0], rotation = [1, 0, 0, 0] } = edits[i];
+                check(validId(id));
+                poses[8*i] = id;
+                poses.set(vector(position), 8*i+1);
+                poses.set(vehicleRotation(rotation), 8*i+4);
+            }
+            writeVectors(wasm, wasm.mesh_values, poses);
+            check(wasm.visual_set_nodes());
+        },
+        addInstance(mesh, { wireframe = false, node = null, ...frame } = {}) {
+            check(validId(mesh) && typeof wireframe === "boolean" && (node === null || validId(node)));
+            pose(frame);
+            const id = node === null ? wasm.visual_add_instance(mesh, wireframe) :
+                wasm.visual_add_child(mesh, node, wireframe);
             check(id >= 0);
             return id;
         },
@@ -10232,7 +10445,8 @@ export async function createVisualModel(source) {
         },
         // Files for the Chrono Blender add-on. Each frame contains one world
         // pose per body. Owners map the model's instances to those body IDs.
-        exportBlender(frames, { owners = [], up = "Y", startFrame = 0 } = {}) {
+        exportBlender(frames, { owners = [], up = "Y", startFrame = 0, uvMaps = [], frameMaterials = [] } = {}) {
+            check(Array.isArray(uvMaps) && uvMaps.length <= 100_000 && Array.isArray(frameMaterials));
             check(Array.isArray(frames) && frames.length > 0 && Array.isArray(frames[0]));
             const count = frames[0].length;
             check(count > 0 && count <= 100_000 && frames.length * count <= 1_000_000);
@@ -10250,8 +10464,13 @@ export async function createVisualModel(source) {
                     i += 7;
                 }
             }
-            writeVectors(wasm, wasm.mesh_values, owners, data);
-            const n = wasm.visual_blender(owners.length, count, up === "Y");
+            let n;
+            if (uvMaps.length || frameMaterials.length) {
+                n = mappedExport(owners, count, up === "Y", data, frames.length, uvMaps, frameMaterials);
+            } else {
+                writeVectors(wasm, wasm.mesh_values, owners, data);
+                n = wasm.visual_blender(owners.length, count, up === "Y");
+            }
             check(n > 0);
             const bytes = new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, n);
             return new TextDecoder().decode(bytes).split("\0").map((text, j) => ({
@@ -12158,6 +12377,44 @@ export async function createRm3Heave(source, options = {}) {
                 hydrostatic: pair(d, 18), excitation: pair(d, 20),
                 radiation: pair(d, 22), crossRadiation: pair(d, 24), ptoForce: d[26],
             };
+        },
+    };
+}
+
+// ChProfileManager-style inclusive times. The optional monotonic clock
+// returns integer microseconds. Each instance has its own tree.
+export async function createProfiler(source, now = () => Math.trunc(performance.now()*1000)) {
+    check(typeof now === "function");
+    const wasm = await instantiate(source);
+    function clock() {
+        const tick = now();
+        check(Number.isSafeInteger(tick) && tick >= 0);
+        return BigInt(tick);
+    }
+    const reset = () => check(wasm.profile_update(0,clock()));
+    reset();
+    return {
+        reset,
+        start(name) {
+            const time = clock();
+            check(typeof name === "string" && name.length <= 4096);
+            writeText(wasm,name);
+            check(wasm.profile_update(1,time));
+        },
+        stop() { check(wasm.profile_update(2,clock())); },
+        incrementFrame() { check(wasm.profile_update(3,0n)); },
+        clearNodes() { check(wasm.profile_update(4,0n)); },
+        snapshot() {
+            const result = geometryResult(wasm,wasm.profile_snapshot(clock()));
+            const decode = new TextDecoder();
+            const entries = [];
+            for (let i = 2; i < result.length;) {
+                const depth = result[i++], calls = result[i++], milliseconds = result[i++], length = result[i++];
+                const name = decode.decode(Uint8Array.from(result.subarray(i,i+length)));
+                entries.push({name,depth,calls,milliseconds});
+                i += length;
+            }
+            return {elapsedMs:result[0],frames:result[1],entries};
         },
     };
 }

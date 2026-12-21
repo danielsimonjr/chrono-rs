@@ -15,21 +15,21 @@ GetEstimatedConvergenceRate() const	92	missing	missing	missing — Rate estimate
 GetNumIterations() const	95	rust/src/constrained_hht/slider.rs SliderAssembly::counts().iterations	counts().total.iterations	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — All 384 C++ interval and cumulative counters matched in default mode, including rejected attempts.
 GetNumSetupCalls() const	98	rust/src/constrained_hht/slider.rs SliderAssembly::counts().setup_calls	counts().total.setupCalls	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — All 384 C++ interval and cumulative counters matched in default mode, including rejected attempts.
 GetNumSolveCalls() const	101	rust/src/constrained_hht/slider.rs SliderAssembly::counts().solve_calls	counts().total.solveCalls	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — All 384 C++ interval and cumulative counters matched in default mode, including rejected attempts.
-AcceptTerminatedStep(bool accept)	106	missing	missing	missing — Adaptive mode rejects nonconvergence.
-GetNumTerminated() const	113	missing	missing	missing — Terminated fixed-step solves unavailable.
-SetStepControl(bool enable)	120	missing	missing	missing — Separate fixed and adaptive APIs. No in-place toggle.
+AcceptTerminatedStep(bool accept)	106	rust/src/nonlinear/control.rs StepPolicy.accept_terminated	policy.acceptTerminated	rust/tests/step_policy.rs + rust/tests/step_policy.mjs — When fixed stepping is enabled, a finite last iterate is accepted only when permitted. Rejection preserves state and control.
+GetNumTerminated() const	113	rust/src/constrained_hht/slider.rs SliderAssembly::num_terminated	createSliderAssembly.numTerminated	rust/tests/step_policy.rs + rust/tests/step_policy.mjs — Total terminated solves on both full assemblies. Per-interval terminated counts also available on the spring network and reduced slider.
+SetStepControl(bool enable)	120	rust/src/nonlinear/control.rs StepPolicy.enabled	policy.enabled	rust/tests/step_policy.rs + rust/tests/step_policy.mjs — Four fixed steps then adaptive mode with retained step and streak. Three models tested against C++.
 SetMinStepSize(double step)	125	rust/src/nonlinear/control.rs StepControl.min_step	minStep	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — Positive lower limit enforced on retries.
-SetMaxItersSuccess(int iters)	129	missing	missing	missing — Three corrections fixed.
-SetRequiredSuccessfulSteps(int num_steps)	134	missing	missing	missing — Five substeps fixed.
-SetStepIncreaseFactor(double factor)	138	missing	missing	missing — Doubles the step.
-SetStepDecreaseFactor(double factor)	142	missing	missing	missing — Halves the step.
+SetMaxItersSuccess(int iters)	129	rust/src/nonlinear/control.rs StepPolicy.max_success_iterations	policy.maxSuccessIterations	rust/tests/step_policy.rs + rust/tests/step_policy.mjs — Four corrections on the nonlinear spring, five on sliders.
+SetRequiredSuccessfulSteps(int num_steps)	134	rust/src/nonlinear/control.rs StepPolicy.required_successful_steps	policy.requiredSuccessfulSteps	rust/tests/step_policy.rs + rust/tests/step_policy.mjs — Two easy substeps trigger a possible increase on the next Advance.
+SetStepIncreaseFactor(double factor)	138	rust/src/nonlinear/control.rs StepPolicy.increase_factor	policy.increaseFactor	rust/tests/step_policy.rs + rust/tests/step_policy.mjs — Non-dividing increase by 1.5, including final time overshoot.
+SetStepDecreaseFactor(double factor)	142	rust/src/nonlinear/control.rs StepPolicy.decrease_factor	policy.decreaseFactor	rust/tests/step_policy.rs + rust/tests/step_policy.mjs — Non-dividing reduction by 0.375 following failed Newton trials.
 Advance(double dt) override final	147	rust/src/constrained_hht/slider.rs SliderAssembly::step_controlled	stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — Atomic interval commits. Counter updates on completed intervals only.
 SaveInternalState(ChCheckpointWriter& writer) const override	150	missing	missing	missing — Carry step size and streak between calls, no C++ binary checkpoint.
 LoadInternalState(ChCheckpointReader& reader) override	153	missing	missing	missing — No C++ binary restore.
 ArchiveOut(ChArchiveOut& archive) override	157	rust/src/chrono_archive/hht.rs HhtArchive::to_json	writeHhtArchive	rust/tests/hht_archive.rs + rust/tests/hht_archive.mjs — Version 0 HHT, version 1 unnamed implicit base. C++ reloaded six native and six Wasm exports.
 ArchiveIn(ChArchiveIn& archive) override	168	rust/src/chrono_archive/hht.rs HhtArchive::from_json and configuration	readHhtArchive	rust/tests/hht_archive.rs + rust/tests/hht_archive.mjs — Six standalone records. All 48 post-restore C++ solves matched with preserved Newton controls and default controller history.
 ChTimestepperImplicit()	179	rust/src/constrained_hht.rs AdaptiveHht::default	createSliderAssembly	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — Default adaptive settings in planar assembly.
-OnAdvance(double dt)	184	rust/src/nonlinear/control.rs StepControl::advance	stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — EVERY_STEP and EVERY_ITERATION. No automatic or never modes.
+OnAdvance(double dt)	184	rust/src/nonlinear/control.rs StepControl::advance	stepControlled	rust/tests/step_policy.rs + rust/tests/step_policy.mjs — Explicit policy follows C++ endpoint and acceptance rules, including overshoot. Omission retains exact interval clipping. EVERY_STEP and EVERY_ITERATION only.
 InitializeStep()	188	rust/src/constrained_hht.rs State::step_controlled_with_jacobian	stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — HHT specialization. See hht.tsv for scope.
 PrepareStep()	192	rust/src/constrained_hht.rs State::trial	stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — HHT specialization. See hht.tsv for scope.
 Increment()	196	rust/src/constrained_hht.rs State::trial	stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — HHT specialization. See hht.tsv for scope.
@@ -39,5 +39,5 @@ FinalizeStep()	208	rust/src/constrained_hht.rs State::step_controlled_with_jacob
 CheckConvergence(int iteration)	212	rust/src/constrained_hht.rs State::trial	stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — HHT specialization. See hht.tsv for scope.
 GetConvergenceReport() const	215	missing	missing	missing — No C++ formatted report.
 GetResidualTestReport() const	218	missing	missing	missing — No C++ formatted report.
-ProcessTerminatedSolve(const std::string& report)	223	missing	missing	missing — No acceptance of nonconverged fixed steps.
+ProcessTerminatedSolve(const std::string& report)	223	rust/src/nonlinear/control.rs StepPolicy.accept_terminated and StepReport.terminated	policy.acceptTerminated and terminated	rust/tests/step_policy.rs + rust/tests/step_policy.mjs — Steps exceeding the correction budget can be rejected or counted. No verbose report strings.
 CalcErrorWeights(const ChVectorDynamic<>& x, double rtol, double atol, ChVectorDynamic<>& ewt)	226	rust/src/constrained_hht.rs small_update	stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — Weighted RMS of correction using the previous state.

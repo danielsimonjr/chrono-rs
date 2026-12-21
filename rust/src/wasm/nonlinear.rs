@@ -1,6 +1,7 @@
 //! One nonlinear spring or spatial network per Wasm instance. DATA is a temporary
 //! buffer for construction, initial conditions, applied loads and state reads.
 use super::{
+    constrained_hht::{append_report, parse_policy},
     geometry::DATA,
     mesh::{bar_values, MESH},
 };
@@ -8,7 +9,7 @@ use crate::{
     fea::Mesh,
     linear::LinearError,
     math::Vec3,
-    nonlinear::{Network, Options, Spring},
+    nonlinear::{Network, Options, Spring, StepControl, StepPolicy, StepReport},
     plasticity::YieldLaw,
     tetra::Rayleigh,
 };
@@ -375,30 +376,71 @@ pub extern "C" fn network_controlled(
     relative_tolerance: f64,
     max_attempts: usize,
 ) -> i32 {
-    let mut control = crate::nonlinear::StepControl {
-        step_size,
-        successful_steps,
-        min_step,
-        relative_tolerance,
-        max_attempts,
+    run_network(
+        dt,
+        StepControl {
+            step_size,
+            successful_steps,
+            min_step,
+            relative_tolerance,
+            max_attempts,
+        },
+        None,
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn network_controlled_policy(
+    dt: f64,
+    step_size: f64,
+    successful_steps: u32,
+    min_step: f64,
+    relative_tolerance: f64,
+    max_attempts: usize,
+    enabled: u32,
+    accept_terminated: u32,
+    max_success_iterations: usize,
+    required_successful_steps: u32,
+    increase_factor: f64,
+    decrease_factor: f64,
+) -> i32 {
+    let Some(policy) = parse_policy(
+        enabled,
+        accept_terminated,
+        max_success_iterations,
+        required_successful_steps,
+        increase_factor,
+        decrease_factor,
+    ) else {
+        return -1;
     };
-    let mut report = crate::nonlinear::StepReport::default();
+    run_network(
+        dt,
+        StepControl {
+            step_size,
+            successful_steps,
+            min_step,
+            relative_tolerance,
+            max_attempts,
+        },
+        Some(policy),
+    )
+}
+
+fn run_network(dt: f64, mut control: StepControl, policy: Option<StepPolicy>) -> i32 {
+    let mut report = StepReport::default();
     let result = update(1, |network, load| {
-        report = network.step_controlled(dt, load, &mut control)?;
+        report = match policy {
+            Some(p) => network.step_with_policy(dt, load, &mut control, p)?,
+            None => network.step_controlled(dt, load, &mut control)?,
+        };
         Ok(())
     });
     if result < 0 {
         return result;
     }
     DATA.with_borrow_mut(|data| {
-        data.clear();
-        data.extend([
-            control.step_size,
-            f64::from(control.successful_steps),
-            report.accepted as f64,
-            report.rejected as f64,
-            report.iterations as f64,
-        ]);
-    });
-    5
+        append_report(data, control, report, policy.is_some());
+        data.len() as i32
+    })
 }

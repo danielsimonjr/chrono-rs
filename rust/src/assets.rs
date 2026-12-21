@@ -3,6 +3,9 @@
 
 use crate::{color::Color, geometry::Aabb, math::Frame, surface::TriangleMesh};
 
+mod tree;
+pub use tree::{InstanceCorners, Texture, VisualChannels};
+
 /// Shared subset of ChVisualMaterial. Components are in `[0,1]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Material {
@@ -21,6 +24,7 @@ impl Material {
 
 #[derive(Debug)]
 struct Shape {
+    channels: VisualChannels,
     mesh: TriangleMesh,
     bounds: Aabb,
     colors: Vec<Color>,
@@ -33,6 +37,9 @@ struct Shape {
 #[derive(Debug)]
 struct Instance {
     mesh: usize,
+    node: Option<usize>,
+    local: Frame,
+    // Flattened model-space frame used by bounds and snapshot consumers.
     frame: Frame,
     wireframe: bool,
 }
@@ -66,6 +73,9 @@ pub struct Snapshot {
 /// belong to each instance.
 #[derive(Default, Debug)]
 pub struct VisualModel {
+    nodes: Vec<tree::Node>,
+    textures: Vec<Option<Texture>>,
+    texture_bytes: usize,
     materials: Vec<Material>,
     shapes: Vec<Shape>,
     instances: Vec<Instance>,
@@ -94,6 +104,7 @@ impl VisualModel {
             return None;
         }
         self.materials.push(material);
+        self.textures.push(None);
         Some(id)
     }
 
@@ -132,6 +143,7 @@ impl VisualModel {
             bounds.include(v);
         }
         self.shapes.push(Shape {
+            channels: VisualChannels::default(),
             mesh,
             bounds,
             colors,
@@ -157,35 +169,8 @@ impl VisualModel {
         true
     }
 
-    fn local_frame(&self, mesh: usize, frame: Frame) -> Option<Frame> {
-        let frame = checked_frame(frame)?;
-        transformed(self.shapes.get(mesh)?.bounds, frame)?;
-        Some(frame)
-    }
-
     pub fn add_instance(&mut self, mesh: usize, frame: Frame, wireframe: bool) -> Option<usize> {
-        let id = self.instances.len();
-        if id >= Self::MAX_ITEMS {
-            return None;
-        }
-        let frame = self.local_frame(mesh, frame)?;
-        self.instances.push(Instance {
-            mesh,
-            frame,
-            wireframe,
-        });
-        Some(id)
-    }
-
-    pub fn set_frame(&mut self, instance: usize, frame: Frame) -> bool {
-        let Some(item) = self.instances.get(instance) else {
-            return false;
-        };
-        let Some(frame) = self.local_frame(item.mesh, frame) else {
-            return false;
-        };
-        self.instances[instance].frame = frame;
-        true
+        self.add_instance_on(mesh, None, frame, wireframe)
     }
 
     /// Compose each instance with the model's absolute frame. Transform the
@@ -228,7 +213,7 @@ impl VisualModel {
 }
 
 mod blender;
-pub use blender::BlenderExport;
+pub use blender::{BlenderExport, BlenderMaterial, BlenderUv};
 
 mod mutable;
 pub use mutable::MeshBuffers;

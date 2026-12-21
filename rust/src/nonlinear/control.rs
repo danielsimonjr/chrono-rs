@@ -1,5 +1,5 @@
 //! Step control for nonlinear and constrained HHT solvers, following
-//! ChTimestepperImplicit::OnAdvance with a Jacobian at every iteration.
+//! ChTimestepperImplicit::OnAdvance.
 use super::{newton, Network};
 use crate::linear::LinearError;
 
@@ -8,9 +8,9 @@ use crate::linear::LinearError;
 pub struct StepControl {
     /// Last internal step in seconds. Zero requests a fresh start at dt.
     pub step_size: f64,
-    /// Consecutive accepted substeps using at most three Newton corrections.
+    /// Consecutive accepted substeps within the easy-iteration limit.
     pub successful_steps: u32,
-    /// Smallest permitted step when halving a rejected trial.
+    /// Smallest permitted step when reducing a rejected trial.
     pub min_step: f64,
     /// Update tolerance relative to each previous acceleration or multiplier.
     pub relative_tolerance: f64,
@@ -30,10 +30,51 @@ impl Default for StepControl {
     }
 }
 
+/// ChTimestepperImplicit step adjustment and termination policy.
+/// Unlike the original exact-interval convenience methods, explicit policies
+/// follow Chrono through the first substep reaching or passing the endpoint.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StepPolicy {
+    /// False requests a single step with a zero endpoint acceleration guess.
+    pub enabled: bool,
+    /// Commit a finite nonconverged iterate only when stepping is fixed.
+    pub accept_terminated: bool,
+    pub max_success_iterations: usize,
+    pub required_successful_steps: u32,
+    pub increase_factor: f64,
+    pub decrease_factor: f64,
+}
+
+impl Default for StepPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            accept_terminated: true,
+            max_success_iterations: 3,
+            required_successful_steps: 5,
+            increase_factor: 2.,
+            decrease_factor: 0.5,
+        }
+    }
+}
+
+impl StepPolicy {
+    fn valid(self) -> bool {
+        self.max_success_iterations <= i32::MAX as usize
+            && (1..=i32::MAX as u32).contains(&self.required_successful_steps)
+            && self.increase_factor.is_finite()
+            && self.increase_factor > 1.
+            && self.decrease_factor > 0.
+            && self.decrease_factor < 1.
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StepReport {
     pub accepted: usize,
     pub rejected: usize,
+    /// Accepted nonconverged fixed steps (zero or one per interval).
+    pub terminated: usize,
     /// All Newton corrections, including those from rejected attempts.
     pub iterations: usize,
 }
@@ -52,6 +93,29 @@ impl Network {
         load: &[f64],
         control: &mut StepControl,
     ) -> Result<StepReport, LinearError> {
+        self.controlled(dt, load, control, None)
+    }
+
+    /// Apply Chrono step control. A final substep may overshoot dt when
+    /// the adjusted internal step does not divide the interval. The load
+    /// stays at the requested value beyond dt.
+    pub fn step_with_policy(
+        &mut self,
+        dt: f64,
+        load: &[f64],
+        control: &mut StepControl,
+        policy: StepPolicy,
+    ) -> Result<StepReport, LinearError> {
+        self.controlled(dt, load, control, Some(policy))
+    }
+
+    fn controlled(
+        &mut self,
+        dt: f64,
+        load: &[f64],
+        control: &mut StepControl,
+        policy: Option<StepPolicy>,
+    ) -> Result<StepReport, LinearError> {
         self.check(load)?;
         let end = self.state.time + dt;
         if !end.is_finite() || end <= self.state.time {
@@ -59,24 +123,47 @@ impl Network {
         }
         let relative_tolerance = control.relative_tolerance;
         let mut current = self.state.clone();
+        let mut next_control = *control;
         // The autonomous equations and interpolated loads use elapsed time.
         // Subtracting a large absolute time would round the integration
         // interval to a multiple of the local clock resolution.
         current.time = 0.;
         let mut forces = vec![0.; load.len()];
-        let report = control.advance(dt, self.options.max_iterations, |h, elapsed, last| {
-            if last {
-                forces.copy_from_slice(load);
-            } else {
-                let t = (elapsed / dt).clamp(0., 1.);
-                for ((f, start), target) in forces.iter_mut().zip(&self.state.load).zip(load) {
-                    *f = (1. - t) * start + t * target;
+        let report = next_control.advance(
+            dt,
+            self.options.max_iterations,
+            policy,
+            |h, elapsed, last| {
+                if last {
+                    forces.copy_from_slice(load);
+                } else {
+                    let t = (elapsed / dt).clamp(0., 1.);
+                    for ((f, start), target) in forces.iter_mut().zip(&self.state.load).zip(load) {
+                        *f = (1. - t) * start + t * target;
+                    }
                 }
-            }
-            current = newton::trial(self, &current, &forces, h, Some(relative_tolerance))?;
-            Ok(current.iterations)
-        })?;
-        current.time = end;
+                let (endpoint, terminated) = newton::trial(
+                    self,
+                    &current,
+                    &forces,
+                    h,
+                    Some(relative_tolerance),
+                    policy.unwrap_or_default(),
+                )?;
+                current = endpoint;
+                Ok((current.iterations, terminated))
+            },
+        )?;
+        current.time = if policy.is_none() || (current.time - dt).abs() < control.min_step.min(1e-6)
+        {
+            end
+        } else {
+            self.state.time + current.time
+        };
+        if !current.time.is_finite() {
+            return Err(LinearError::NumericalBreakdown);
+        }
+        *control = next_control;
         self.state = current;
         Ok(report)
     }
@@ -84,14 +171,17 @@ impl Network {
 
 impl StepControl {
     // Pass the proposed duration, elapsed endpoint and final-step flag.
-    // The callback updates a private trial state only after convergence.
+    // The callback updates private trial state only for accepted steps.
     // The caller commits that state only if the whole interval succeeds.
     pub(crate) fn advance(
         &mut self,
         dt: f64,
         max_iterations: usize,
-        mut trial: impl FnMut(f64, f64, bool) -> Result<usize, LinearError>,
+        policy: Option<StepPolicy>,
+        mut trial: impl FnMut(f64, f64, bool) -> Result<(usize, bool), LinearError>,
     ) -> Result<StepReport, LinearError> {
+        let clip = policy.is_none();
+        let policy = policy.unwrap_or_default();
         let StepControl {
             step_size,
             mut successful_steps,
@@ -99,7 +189,8 @@ impl StepControl {
             relative_tolerance,
             max_attempts,
         } = *self;
-        if !dt.is_finite()
+        if !policy.valid()
+            || !dt.is_finite()
             || dt <= 0.
             || max_iterations.checked_mul(max_attempts).is_none()
             || !step_size.is_finite()
@@ -113,33 +204,46 @@ impl StepControl {
             return Err(LinearError::InvalidInput);
         }
 
-        let mut step = if step_size == 0. {
+        let mut step = if step_size == 0. || !policy.enabled {
             dt
-        } else {
+        } else if clip {
             step_size.min(dt)
+        } else {
+            step_size
         };
-        if successful_steps >= 5 {
-            let larger = (step * 2.).min(dt);
+        if !policy.enabled {
+            successful_steps = 0;
+        } else if successful_steps >= policy.required_successful_steps {
+            let larger = (step * policy.increase_factor).min(dt);
             if larger > step + min_step {
                 step = larger;
                 successful_steps = 0;
             }
+        } else {
+            step = step.min(dt);
         }
         let mut report = StepReport::default();
         let mut elapsed = 0.;
         for _ in 0..max_attempts {
             let remaining = dt - elapsed;
-            let last = step >= remaining || remaining - step < min_step.min(1e-6).min(step * 1e-6);
-            let h = if last { remaining } else { step };
+            let margin = if clip {
+                min_step.min(1e-6).min(step * 1e-6)
+            } else {
+                min_step.min(1e-6)
+            };
+            let last = step >= remaining || remaining - step < margin;
+            let h = if last && clip { remaining } else { step };
             let target = elapsed + h;
             if !target.is_finite() || target <= elapsed {
                 return Err(LinearError::NumericalBreakdown);
             }
             match trial(h, target, last) {
-                Ok(iterations) => {
+                Ok((iterations, terminated)) => {
+                    report.terminated += usize::from(terminated);
                     report.accepted += 1;
                     report.iterations += iterations;
-                    successful_steps = if iterations <= 3 {
+                    successful_steps = if !terminated && iterations <= policy.max_success_iterations
+                    {
                         successful_steps.saturating_add(1)
                     } else {
                         0
@@ -151,11 +255,11 @@ impl StepControl {
                         return Ok(report);
                     }
                 }
-                Err(LinearError::NoConvergence) => {
+                Err(LinearError::NoConvergence) if policy.enabled => {
                     report.rejected += 1;
                     report.iterations += max_iterations;
                     successful_steps = 0;
-                    step = h / 2.;
+                    step = h * policy.decrease_factor;
                     if step < min_step {
                         break;
                     }

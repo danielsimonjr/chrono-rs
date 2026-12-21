@@ -4,6 +4,8 @@
 # streak, accepted/rejected counts and total Newton iterations, then endpoint
 # time, energy, drift, four coordinates, four velocities, four accelerations,
 # and the horizontal and vertical reaction multipliers on the pendulum.
+# --policy as third argument emits the non-dividing growth/shrink and
+# disabled-control cases, with cumulative terminated solves as the last column.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -111,7 +113,8 @@ class Slider : public ChIntegrableIIorder {
     }
 };
 
-int main() {
+int main(int argc, char** argv) {
+    const bool policy = argc > 1 && std::string(argv[1]) == "--policy";
     std::cout << std::setprecision(17);
     for (double alpha : {-0.2, -0.1}) {
         Slider model;
@@ -122,13 +125,23 @@ int main() {
         hht.SetMaxIters(6);
         hht.SetRelTolerance(1e-5);
         hht.SetAbsTolerances(1e-8);
-        for (int i = 1; i <= 32; ++i) {
+        if (policy) {
+            hht.SetMaxItersSuccess(5);
+            hht.SetRequiredSuccessfulSteps(2);
+            hht.SetStepIncreaseFactor(1.5);
+            hht.SetStepDecreaseFactor(0.375);
+        }
+        for (int i = 1; i <= (policy ? 18 : 32); ++i) {
+            if (policy) {
+                hht.SetStepControl(i > 4);
+                hht.SetMaxIters(i > 4 ? 6 : 2);
+            }
             model.spring = i >= 7 && i <= 12 ? 8000 : 10;
             model.accepted.clear();
             model.attempts = 0;
             hht.Advance(1./32);
             model.record();
-            if (model.time != i/32. || model.accepted.empty()) throw std::runtime_error("incomplete interval");
+            if ((!policy && model.time != i/32.) || model.accepted.empty()) throw std::runtime_error("incomplete interval");
             int count = static_cast<int>(model.accepted.size());
             for (const auto& s : model.accepted) {
                 std::cout << alpha << ',' << i << ',' << model.spring << ',' << hht.step() << ',' << hht.streak()
@@ -137,7 +150,9 @@ int main() {
                 for (int j = 0; j < 4; ++j) std::cout << ',' << s.q[j];
                 for (int j = 0; j < 4; ++j) std::cout << ',' << s.v[j];
                 for (int j = 0; j < 4; ++j) std::cout << ',' << s.a[j];
-                std::cout << ',' << s.lambda[0] << ',' << s.lambda[1] << '\n';
+                std::cout << ',' << s.lambda[0] << ',' << s.lambda[1];
+                if (policy) std::cout << ',' << hht.GetNumTerminated();
+                std::cout << '\n';
             }
         }
     }
@@ -145,4 +160,8 @@ int main() {
 CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$build" -isystem "$eigen" \
     "$tmp/reference.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-"$tmp/reference" > "$out/slider-control.csv"
+if [[ ${3:-} == --policy ]]; then
+    "$tmp/reference" --policy > "$out/slider-control-policy.csv"
+else
+    "$tmp/reference" > "$out/slider-control.csv"
+fi

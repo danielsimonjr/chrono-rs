@@ -1426,6 +1426,35 @@ step requests.
 - `createArchiveRegistry` looks up known Chrono tags and versions. Its
   immutable metadata does not provide dynamic C++ registration or casting.
 
+### Profiling and step policies
+
+`profiler::Profiler` takes monotonic microsecond timestamps. JavaScript
+`await createProfiler(source)` uses the host performance clock by default.
+Use `start(name)` and `stop()` around a scope. `snapshot()` lists nested
+samples in depth-first order, newest sibling first. Recursive entries
+count each call and time the outermost one. `reset()` keeps the tree and
+clears its counters. `clearNodes()` frees child records. Both operations
+require all scopes to be closed.
+
+An explicit `policy` on `stepControlled` sets the adaptive factors, the
+successful step threshold and how fixed steps handle nonconvergence.
+With non-dividing factors, Chrono can advance past the requested endpoint.
+Check the returned time. Calls without an explicit policy retain exact
+interval clipping.
+
+### Visual assets and contact queries
+
+Nested visual nodes accept caller-supplied poses. UVs and normals can have
+separate corner indices. Diffuse texture references store paths only.
+`BlenderExport::with_uvs` and `frame_with_materials` write texture references
+and animated material values for the host importer.
+
+`stepWaveTank` reports piston and fixed wall forces and optionally bins
+the free surface. `meshContacts` and `particlesKineticEnergy` expose DEM
+contact witnesses and grain energy in the Wasm backend. For peridynamics,
+`contact.fragmentEnvelopes` configures node and wall detection distances
+and a box safety margin. The reference uses frictionless scalar contacts.
+
 ### Matrix diagnostics and settings
 
 `SystemDescriptor::diagnostic` produces Chrono-compatible text. In

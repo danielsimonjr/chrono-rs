@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Reproduce the adaptive Newton iteration with Chrono_core. Based on
 # demo_POST_timestepping.cpp example 4, using a hardening cubic spring.
+# --policy as third argument emits the non-dividing growth/shrink and
+# disabled-control cases, with cumulative terminated solves as the last column.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -53,7 +55,8 @@ class Probe : public ChTimestepperHHT {
     unsigned int streak() const { return num_successful_steps; }
 };
 
-int main() {
+int main(int argc, char** argv) {
+    const bool policy = argc > 1 && std::string(argv[1]) == "--policy";
     std::cout << std::setprecision(17);
     for (double alpha : {0., -0.2}) {
         Oscillator model;
@@ -64,14 +67,40 @@ int main() {
         stepper.SetMaxIters(4);
         stepper.SetRelTolerance(1e-6);
         stepper.SetAbsTolerances(1e-10);
-        for (int i = 0; i < 64; ++i) {
+        if (policy) {
+            stepper.SetMaxItersSuccess(4);
+            stepper.SetRequiredSuccessfulSteps(2);
+            stepper.SetStepIncreaseFactor(1.5);
+            stepper.SetStepDecreaseFactor(0.375);
+        }
+        for (int i = 0; i < (policy ? 20 : 64); ++i) {
+            if (policy) stepper.SetStepControl(i >= 4);
             stepper.Advance(0.0625);
             std::cout << alpha << ',' << model.time << ',' << model.x << ',' << model.v << ',' << model.a << ','
-                      << stepper.step() << ',' << stepper.streak() << ',' << stepper.GetNumStepIterations() << '\n';
+                      << stepper.step() << ',' << stepper.streak() << ',' << stepper.GetNumStepIterations();
+            if (policy) std::cout << ',' << stepper.GetNumTerminated();
+            std::cout << '\n';
         }
+    }
+    if (policy) {
+        Oscillator osc;
+        Probe hht(&osc);
+        hht.SetStepControl(false);
+        hht.AcceptTerminatedStep(false);
+        hht.SetMaxIters(1);
+        try {
+            hht.Advance(0.0625);
+        } catch (const std::runtime_error&) {
+            return 0;
+        }
+        throw std::runtime_error("Expected failed fixed step");
     }
 }
 CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$build" -isystem "$eigen" \
     "$tmp/reference.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-"$tmp/reference" > "$out/step-control.csv"
+if [[ ${3:-} == --policy ]]; then
+    "$tmp/reference" --policy > "$out/step-control-policy.csv"
+else
+    "$tmp/reference" > "$out/step-control.csv"
+fi

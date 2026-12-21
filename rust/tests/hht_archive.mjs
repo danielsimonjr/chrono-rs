@@ -62,7 +62,8 @@ for (let id = 0; id < 6; id++) {
         { alpha: -0.3 }, { beta: 0.25 }, { gamma: 0.75 }])
         await assert.rejects(writeHhtArchive(source, { ...a, ...edit }), RangeError);
     for (const edit of [{ maxIterations: 0 }, { relativeTolerance: -1 }, { stateTolerance: NaN },
-        { multiplierTolerance: 0 }, { stepSize: 0.01 }, { jacobianUpdate: "EVERY_ITERATION" }])
+        { multiplierTolerance: 0 }, { stepSize: 0.01 }, { policy: { enabled: false } },
+        { jacobianUpdate: "EVERY_ITERATION" }])
         await assert.rejects(writeHhtArchive(source, { ...a, options: { ...a.options, ...edit } }), RangeError);
 }
 for (const invalid of [Infinity, -Infinity, NaN, "-0.2"])

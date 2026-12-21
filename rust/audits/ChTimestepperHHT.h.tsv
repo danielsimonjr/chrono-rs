@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ChTimestepperHHT(ChIntegrableIIorder* intgr = nullptr)	54	rust/src/constrained_hht.rs Hht::default and AdaptiveHht::default	createSliderAssembly defaults	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — Defaults α −0.2 and six adaptive Newton corrections. Model borrowed or owned, no nullable C++ identity.
 GetType() const	57	rust/src/constrained_hht.rs AdaptiveHht::timestepper_type	hhtParameters.timestepperType and readHhtArchive.timestepperType	rust/tests/hht_archive.rs + rust/tests/hht_archive.mjs — C++ HHT type spelling. No dynamic class registry.
-GetIntegrable() const	60	rust/src/constrained_hht.rs State::step_controlled model argument	createSliderAssembly owns model	missing — No raw integrable handle exposed.
+GetIntegrable() const	60	missing	missing	missing — No raw integrable handle exposed.
 SetAlpha(double val)	70	rust/src/constrained_hht.rs AdaptiveHht::set_alpha and coefficients	hhtParameters	rust/tests/hht_archive.rs + rust/tests/hht_archive.mjs — Finite coefficients clamp alpha to [−1/3,0] as in C++. Direct settings validate that range strictly.
 GetAlpha()	73	rust/src/constrained_hht.rs AdaptiveHht.alpha	hhtParameters.alpha and readHhtArchive.alpha	rust/tests/hht_archive.rs + rust/tests/hht_archive.mjs — Returns the effective alpha after clamping and archive import.
 ArchiveOut(ChArchiveOut& archive)	76	rust/src/chrono_archive/hht.rs HhtArchive::to_json	writeHhtArchive	rust/tests/hht_archive.rs + rust/tests/hht_archive.mjs — Version 0 HHT, version 1 unnamed implicit base. C++ reloaded six native and six Wasm exports.

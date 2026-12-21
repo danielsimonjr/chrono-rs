@@ -329,6 +329,19 @@ pub extern "C" fn peri_projectile_envelopes(node: f64, sphere: f64) -> i32 {
     })
 }
 
+/// Use scalar fragment and fixed-box contacts.
+#[no_mangle]
+pub extern "C" fn peri_fragment_envelopes(node: f64, floor: f64, margin: f64) -> i32 {
+    MODEL.with_borrow_mut(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        model
+            .set_fragment_envelopes([node, floor, margin])
+            .map_or(-1, |()| 0)
+    })
+}
+
 /// Replace all obstacles using 12 doubles per record. The first field
 /// selects a moving sphere (0) or a fixed oriented box (1).
 #[no_mangle]
