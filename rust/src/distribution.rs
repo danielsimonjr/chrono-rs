@@ -38,6 +38,17 @@ impl Random {
         *self = Self::new(seed);
     }
 
+    /// Match the double parameter of `ChRandom::SetSeed`, truncating its
+    /// fractional part. Accept only the portable range `[0, 2^32)`.
+    /// Invalid inputs preserve both the stream and the normal cache.
+    pub fn set_seed(&mut self, seed: f64) -> bool {
+        if !(0.0..4_294_967_296.).contains(&seed) {
+            return false;
+        }
+        self.reseed(seed as u32);
+        true
+    }
+
     // Advance one word of the MT19937 recurrence in a circular buffer.
     fn word(&mut self) -> u32 {
         let i = self.cursor;
@@ -93,6 +104,8 @@ enum Law {
     Weibull(f64, f64),
     Zhang(f64, f64),
     Table {
+        // The input ordinates cannot be recovered from the normalized CDF.
+        points: Vec<[f64; 2]>,
         x: Vec<f64>,
         cdf: Vec<f64>,
         // Only continuous tables have a lower interpolation endpoint.
@@ -123,8 +136,33 @@ impl Distribution {
     /// Modified exponential size distribution with `average > minimum >= 0`.
     pub fn zhang(average: f64, minimum: f64) -> Option<Self> {
         let rate = 1. / (average - minimum);
-        (minimum >= 0. && rate > 0. && rate.is_finite() && rate.recip().is_finite())
+        (minimum >= 0. && rate > 0. && rate.is_finite() && (minimum + rate.recip()).is_finite())
             .then_some(Self(Law::Zhang(minimum, rate)))
+    }
+
+    /// The normal law's mean and standard deviation.
+    pub fn normal_parameters(&self) -> Option<(f64, f64)> {
+        match self.0 {
+            Law::Normal(mean, deviation) => Some((mean, deviation)),
+            _ => None,
+        }
+    }
+
+    /// The Weibull law's shape and scale.
+    pub fn weibull_parameters(&self) -> Option<(f64, f64)> {
+        match self.0 {
+            Law::Weibull(shape, scale) => Some((shape, scale)),
+            _ => None,
+        }
+    }
+
+    /// The Zhang law's average and minimum size. Chrono recovers the
+    /// average from the stored rate, which can round differently from the input.
+    pub fn zhang_parameters(&self) -> Option<(f64, f64)> {
+        match self.0 {
+            Law::Zhang(minimum, rate) => Some((minimum + 1. / rate, minimum)),
+            _ => None,
+        }
     }
 
     /// Increasing abscissae and nonnegative probability densities. Chrono
@@ -185,10 +223,20 @@ impl Distribution {
             cdf[n - 1] = 1.;
         }
         Some(Self(Law::Table {
+            points: points.to_vec(),
             x,
             cdf,
             start: continuous.then_some(points[0][0]),
         }))
+    }
+
+    /// Original ordinate pairs before integration or normalization. For
+    /// discrete laws these are the values and their unnormalized weights.
+    pub fn probability_points(&self) -> Option<&[[f64; 2]]> {
+        match &self.0 {
+            Law::Table { points, .. } => Some(points),
+            _ => None,
+        }
     }
 
     /// Normalized CDF for tabulated laws, with midpoints followed by the last
@@ -203,7 +251,7 @@ impl Distribution {
     /// Invert a tabulated law using Chrono's left-open, right-closed bins.
     /// As in ChDiscreteDistribution, an exact zero draw returns zero.
     pub fn quantile(&self, probability: f64) -> Option<f64> {
-        let Law::Table { x, cdf, start } = &self.0 else {
+        let Law::Table { x, cdf, start, .. } = &self.0 else {
             return None;
         };
         if !(0.0..=1.0).contains(&probability) {

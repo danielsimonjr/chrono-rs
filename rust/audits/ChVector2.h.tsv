@@ -1,8 +1,8 @@
 name	line	rust	js	evidence
-ChVector2()	38	rust/src/math/planar.rs Vec2::ZERO	array	missing — Use a value or assignment. No separate setter required.
+ChVector2()	38	rust/src/math/planar.rs Vec2::ZERO	array	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
 ChVector2(Real x, Real y)	39	rust/src/math/planar.rs Vec2::new	array	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Use a value or assignment. No separate setter required.
-ChVector2(Real a)	40	rust/src/math/planar.rs Vec2::splat	Array.fill	missing — Use a value or assignment. No separate setter required.
-ChVector2(const ChVector2<Real>& other)	41	rust/src/math/planar.rs Vec2::Copy	slice	missing — Use a value or assignment. No separate setter required.
+ChVector2(Real a)	40	rust/src/math/planar.rs Vec2::splat	Array.fill	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
+ChVector2(const ChVector2<Real>& other)	41	rust/src/math/planar.rs Vec2: Copy	slice	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
 ChVector2(const ChVector2<RealB>& other)	45	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
 x()	48	rust/src/math/planar.rs Vec2::x	[0]	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Public field and component of a JS array.
 y()	49	rust/src/math/planar.rs Vec2::y	[1]	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Public field and component of a JS array.
@@ -10,9 +10,9 @@ x() const	50	rust/src/math/planar.rs Vec2::x	[0]	rust/tests/core_planar.rs + rus
 y() const	51	rust/src/math/planar.rs Vec2::y	[1]	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Public field and component of a JS array.
 data() const	54	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
 Set(Real x, Real y)	59	rust/src/math/planar.rs Vec2::new	array	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Use a value or assignment. No separate setter required.
-Set(const ChVector2<Real>& v)	62	rust/src/math/planar.rs Vec2::Copy	slice	missing — Use a value or assignment. No separate setter required.
-Set(Real s)	65	rust/src/math/planar.rs Vec2::splat	Array.fill	missing — Use a value or assignment. No separate setter required.
-SetNull()	68	rust/src/math/planar.rs Vec2::ZERO	array	missing — Use a value or assignment. No separate setter required.
+Set(const ChVector2<Real>& v)	62	rust/src/math/planar.rs Vec2: Copy	slice	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
+Set(Real s)	65	rust/src/math/planar.rs Vec2::splat	Array.fill	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
+SetNull()	68	rust/src/math/planar.rs Vec2::ZERO	array	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
 IsNull() const	71	rust/src/math/planar.rs Vec2::ZERO and PartialEq	createPlanarMath.compare.equal against zero	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
 Equals(const ChVector2<Real>& other) const	74	rust/src/math/planar.rs Vec2::PartialEq	createPlanarMath.compare.equal	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
 Equals(const ChVector2<Real>& other, Real tol) const	77	rust/src/math/planar.rs Vec2::equals_within	createPlanarMath.compare.within	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
@@ -21,9 +21,9 @@ Length2() const	85	rust/src/math/planar.rs Vec2::norm_squared	createPlanarMath.l
 LengthInf() const	89	rust/src/math/planar.rs Vec2::norm_inf	createPlanarMath.lengths.infinity	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
 operator[](unsigned index)	94	rust/src/math/planar.rs Vec2::Index / IndexMut	[index]	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
 operator[](unsigned index) const	95	rust/src/math/planar.rs Vec2::Index / IndexMut	[index]	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
-operator=(const ChVector2<Real>& other)	98	rust/src/math/planar.rs Vec2::Copy	slice	missing — Use a value or assignment. No separate setter required.
+operator=(const ChVector2<Real>& other)	98	rust/src/math/planar.rs Vec2: Copy	slice	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
 operator=(const ChVector2<RealB>& other)	102	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
-operator+() const	105	rust/src/math/planar.rs Vec2::Copy	slice	missing — Equivalent value operation for f64.
+operator+() const	105	rust/src/math/planar.rs Vec2: Copy	slice	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
 operator-() const	106	rust/src/math/planar.rs Vec2::Neg	createPlanarMath.negate	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
 operator+(const ChVector2<Real>& other) const	109	rust/src/math/planar.rs Vec2::Add	createPlanarMath.add	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
 operator+=(const ChVector2<Real>& other)	110	rust/src/math/planar.rs Vec2::Add	createPlanarMath.add	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Test covers the value, with assignment by the caller.

@@ -3166,7 +3166,7 @@ async function projectedInput(source, diagonal, vector, rows, friction, maxItera
 
     const wasm = instance ?? await instantiate(source);
     if (method === "admm") check(typeof wasm.solve_admm_contacts === "function" && !resistance);
-    if (method === "bb") check(typeof wasm.solve_bb_contacts === "function" && !resistance && size === contactRows);
+    if (method === "bb") check(typeof wasm.solve_bb_contacts === "function" && !resistance);
     if (method === "apgd") check(typeof wasm.solve_apgd === "function");
     if (method === "chrono-psor") check(typeof wasm.solve_chrono_psor === "function");
     if (method === "lumped-psor") check(typeof wasm.solve_lumped_psor === "function");
@@ -3267,22 +3267,46 @@ async function solveSweeps(method, source, diagonal, vector, rows, options) {
 // all six entries per body, including zero coefficients, in each Jacobian.
 // Tolerance applies to the relative norm. residual is the absolute norm.
 export async function solveBbContacts(source, inverseMass, freeVelocity, rows, options = {}) {
+    return bbSolve(source, inverseMass, freeVelocity, rows, options, true);
+}
+
+// Chrono BB with leading scalar rows and optional sliding contacts. Raw
+// history values use the best relative residual and maximum absolute change
+// in impulse for each iteration, with zeros after early convergence.
+export async function solveBb(source, inverseMass, freeVelocity, rows, options = {}) {
+    return bbSolve(source, inverseMass, freeVelocity, rows, options, false);
+}
+
+async function bbSolve(source, inverseMass, freeVelocity, rows, options, contactsOnly) {
     check(Object.prototype.toString.call(options) === "[object Object]");
     const { maxIterations = 50, tolerance = 0, warmStart = false, precondition = true,
-        friction = [], ...unknown } = options;
+        friction = [], armijoWindow = 10, armijoBacktrace = 3, recordViolation = false, ...unknown } = options;
     check(Object.keys(unknown).length === 0 && typeof warmStart === "boolean" && typeof precondition === "boolean");
+    check(Number.isInteger(armijoWindow) && armijoWindow >= 0 && armijoWindow <= 0x7fffffff);
+    check(Number.isInteger(armijoBacktrace) && armijoBacktrace >= 0 && armijoBacktrace <= 256);
+    check(typeof recordViolation === "boolean");
     checkProjectedSettings(maxIterations, tolerance);
     const { wasm, n, size, entries, contacts } =
         await projectedInput(source, inverseMass, freeVelocity, rows, friction, maxIterations, "bb");
-    const count = wasm.solve_bb_contacts(n, size, entries, maxIterations, tolerance, warmStart, contacts, precondition);
-    if (count === -2) throw new RangeError("Singular BB contact");
+    if (contactsOnly) check(size === 3 * contacts);
+    const args = [n, size, entries, maxIterations, tolerance, warmStart, contacts, precondition];
+    const count = contactsOnly && !recordViolation && armijoWindow === 10 && armijoBacktrace === 3
+        ? wasm.solve_bb_contacts(...args)
+        : wasm.solve_bb_configured(...args, armijoWindow, armijoBacktrace, recordViolation);
+    if (count === -2) throw new RangeError("Singular BB constraint");
     if (count === -3) throw new RangeError("BB numerical overflow");
-    check(count === 4 + n + size);
+    const start = 4 + n + size;
+    check(count === start + (recordViolation ? 2 * maxIterations : 0));
     const data = geometryResult(wasm, count);
-    return {
+    const result = {
         iterations: data[0], residual: data[1], relativeResidual: data[2], converged: Boolean(data[3]),
-        velocity: data.subarray(4, 4 + n), lambda: data.subarray(4 + n),
+        velocity: data.subarray(4, 4 + n), lambda: data.subarray(4 + n, start),
     };
+    if (recordViolation) {
+        result.violationHistory = data.subarray(start, start + maxIterations);
+        result.deltaLambdaHistory = data.subarray(start + maxIterations);
+    }
+    return result;
 }
 
 // APGD returns Chrono's best projected gradient norm and the zero-based
@@ -4512,6 +4536,17 @@ function shaftApi(wasm, coupled) {
     }
     const validThrottle = value => Number.isFinite(value) && value >= 0 && value <= 1;
     const motorModes = ["speed", "position", "torque"];
+    function shaftMotion(id) {
+        const size = wasm.shaft_motion(index(id, counts.shafts));
+        check(size === 14);
+        const [inertia, angle, speed, torque, fixed, acceleration, limitSpeed, maxSpeed, sleepingAllowed, sleeping,
+            sleepTime, sleepMinSpeed, sleepStart, tracked] = geometryResult(wasm, size);
+        return {
+            inertia, angle, speed, torque, fixed: !!fixed, acceleration: tracked ? acceleration : null,
+            limitSpeed: !!limitSpeed, maxSpeed, sleepingAllowed: !!sleepingAllowed, sleeping: !!sleeping,
+            sleepTime, sleepMinSpeed, sleepStart, active: !(fixed || sleeping),
+        };
+    }
     return {
         ...(coupled ? {} : {
             checkpoint: () => saveCheckpoint(wasm, 3),
@@ -4521,7 +4556,7 @@ function shaftApi(wasm, coupled) {
             },
             step(dt) { check(Number.isFinite(dt) && wasm.shaft_step(dt)); },
         }),
-        addShaft({ inertia, angle = 0, speed = 0, torque = 0, fixed = false }) {
+        addShaft({ inertia = 1, angle = 0, speed = 0, torque = 0, fixed = false } = {}) {
             check([inertia, angle, speed, torque].every(Number.isFinite) && inertia > 0 && typeof fixed === "boolean");
             wasm.shaft_add(inertia, angle, speed, torque, fixed);
             return counts.shafts++;
@@ -4687,6 +4722,30 @@ function shaftApi(wasm, coupled) {
         },
         setTorque(id, torque) {
             check(Number.isFinite(torque) && wasm.shaft_torque(index(id, counts.shafts), torque));
+        },
+        // Opt in with setShaftMotion(id). Untracked shafts have null acceleration.
+        // Slept or fixed shafts retain stored velocity. Torque is set via setTorque.
+        shaftMotion,
+        setShaftMotion(id, options = {}) {
+            const state = shaftMotion(id);
+            check(options !== null && typeof options === "object" && !Array.isArray(options));
+            const fields = ["inertia", "angle", "speed", "fixed", "acceleration", "limitSpeed",
+                "maxSpeed", "sleepingAllowed", "sleeping", "sleepTime", "sleepMinSpeed"];
+            check(Object.keys(options).every(k => fields.includes(k)));
+            const next = { ...state, acceleration: state.acceleration ?? 0, ...options };
+            for (const k of fields) {
+                check(typeof state[k] === "boolean" ? typeof next[k] === "boolean" : Number.isFinite(next[k]));
+            }
+            check(wasm.shaft_motion_set(id, ...fields.map(k => +next[k])));
+        },
+        forceToRest(id) { check(wasm.shaft_to_rest(index(id, counts.shafts))); },
+        clampSpeed(id) { check(wasm.shaft_clamp_speed(index(id, counts.shafts))); },
+        // Like ChShaft::TrySleeping, called explicitly with simulation time in seconds.
+        trySleeping(id, time) {
+            check(Number.isFinite(time));
+            const sleeping = wasm.shaft_try_sleeping(index(id, counts.shafts), time);
+            check(sleeping >= 0);
+            return sleeping === 1;
         },
         // ChShaftsClutch defaults to ±1 N·m, full modulation and bounded impulses.
         addControlledClutch(a, b) {
@@ -5445,16 +5504,78 @@ function surfaceData(data) {
 export async function parsePath(source, text, closed = false) {
     const wasm = await geometryInput(source, text);
     check(typeof closed === "boolean" && wasm.parse_path(closed));
-    function query(nearest, x, y, z) {
-        const data = geometryResult(wasm, wasm.path_query(nearest, x, y, z));
+    return pathApi(wasm, closed, "curve");
+}
+
+// The by-value JSON archive stores the full control polygon. ChBezierCurve
+// omits the closure flag, so it is supplied independently at load time.
+export async function loadBezierArchive(source, text, closed = false) {
+    check(typeof text === "string" && text.length <= 4 * 1024 * 1024 && !/[\uD800-\uDFFF]/u.test(text));
+    const wasm = await geometryInput(source, text);
+    check(typeof closed === "boolean" && typeof wasm.path_archive_load === "function");
+    const name = pathString(wasm, wasm.path_archive_load(closed));
+    return pathApi(wasm, closed, name);
+}
+
+function pathString(wasm, size) {
+    check(size > 0);
+    return new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+        new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+}
+
+function pathApi(wasm, closed, name) {
+    function read(size) {
+        const data = geometryResult(wasm, size);
         const [segment, t, curvature] = data;
-        return { segment, t, curvature: Number.isFinite(curvature) ? curvature : null,
-            position: Array.from(data.slice(3, 6)), derivative: Array.from(data.slice(6, 9)),
-            secondDerivative: Array.from(data.slice(9, 12)) };
+        const xyz = i => Array.from(data.slice(i, i + 3));
+        const sample = { segment, t, curvature: Number.isFinite(curvature) ? curvature : null,
+            position: xyz(3), derivative: xyz(6), secondDerivative: xyz(9) };
+        if (data.length > 12) {
+            sample.flag = data[12];
+            sample.axes = data.length === 22 ? [xyz(13), xyz(16), xyz(19)] : null;
+        }
+        return sample;
     }
+    const api = {
+        sample(t) { check(Number.isFinite(t) && t >= 0 && t <= 1); return read(wasm.path_query(false, t, 0, 0)); },
+        closestPoint(point) { return read(wasm.path_query(true, ...vector(point))); },
+    };
+    if (typeof wasm.path_segment !== "function") return api;
+    const segment = i => index(i, wasm.path_point_count() - 1);
     return {
-        sample(t) { check(Number.isFinite(t) && t >= 0 && t <= 1); return query(false, t, 0, 0); },
-        closestPoint(point) { return query(true, ...vector(point)); },
+        ...api, closed, name,
+        get pointCount() { return wasm.path_point_count(); },
+        get segmentCount() { return wasm.path_point_count() - 1; },
+        knots() {
+            const data = geometryResult(wasm, wasm.path_knots());
+            const xyz = i => Array.from(data.slice(i, i + 3));
+            return Array.from({ length: data.length / 9 }, (_, i) =>
+                [xyz(9 * i), xyz(9 * i + 3), xyz(9 * i + 6)]);
+        },
+        setPoints(knots) {
+            check(Array.isArray(knots) && knots.length >= 2 && knots.length <= 0x7fffffff / 72);
+            const values = new Float64Array(knots.length * 9);
+            for (let i = 0; i < knots.length; ++i) {
+                const row = knots[i];
+                check(Array.isArray(row) && row.length === 3);
+                for (let j = 0; j < 3; ++j) values.set(vector(row[j]), 9 * i + 3 * j);
+            }
+            writeVectors(wasm, wasm.mesh_values, values);
+            check(wasm.path_set_points());
+        },
+        toText() { return pathString(wasm, wasm.path_text(false)); },
+        toJson(label = name) {
+            check(typeof label === "string" && label.length <= 1024 && !/[\uD800-\uDFFF]/u.test(label));
+            writeText(wasm, label);
+            return pathString(wasm, wasm.path_text(true));
+        },
+        sampleSegment(i, t) {
+            check(Number.isFinite(t) && t >= 0 && t <= 1);
+            return read(wasm.path_segment(0, segment(i), t, 0, 0));
+        },
+        projectSegment(i, point) { return read(wasm.path_segment(1, segment(i), ...vector(point))); },
+        seedSegment(point) { return segment(wasm.path_seed_segment(...vector(point))); },
+        trackSegment(i, point) { return read(wasm.path_segment(2, segment(i), ...vector(point))); },
     };
 }
 
@@ -6810,10 +6931,15 @@ export async function createQuadrature(source) {
 export async function createCubicSpline(source, knots, values, options = {}) {
     const record = obj => obj !== null && typeof obj === "object" &&
         [Object.prototype, null].includes(Object.getPrototypeOf(obj));
-    const boundary = side => {
+    const boundary = (side, update = false) => {
         if (side === undefined) return [0, 0];
         check(record(side) && Object.keys(side).every(k => k === "type" || k === "value"));
-        if (side.type === "default" && side.value === undefined) return [0, 0];
+        if (side.type === "default") {
+            if (side.value === undefined) return [0, 0];
+            // SetLeftBC retains the numeric argument even for DEFAULT_BC.
+            check(update && Number.isFinite(side.value));
+            return [0, side.value];
+        }
         check((side.type === "first" || side.type === "second") && Number.isFinite(side.value));
         return [side.type === "first" ? 1 : 2, side.value];
     };
@@ -6827,6 +6953,12 @@ export async function createCubicSpline(source, knots, values, options = {}) {
     writeVectors(wasm, wasm.mesh_values, knots, values);
     check(wasm.cubic_spline_new?.(n, ...boundary(left), ...boundary(right), independent));
     return {
+        setLeftBC(condition) {
+            check(wasm.cubic_spline_set_bc?.(0, ...boundary(condition, true)));
+        },
+        setRightBC(condition) {
+            check(wasm.cubic_spline_set_bc?.(1, ...boundary(condition, true)));
+        },
         evaluate(t) {
             check(Number.isFinite(t));
             const size = wasm.cubic_spline_evaluate(t);
@@ -8295,6 +8427,24 @@ export async function createMbdMatrices(source) {
         quaternion: m => operator(30, 4, 1, ...matrix(m, 3, 3)),
         rodrigues: m => operator(31, 3, 1, ...matrix(m, 3, 3)),
         angles: (seq, m) => operator(30 + rotationSequence(seq), 3, 1, ...matrix(m, 3, 3)),
+        // Raw ChMatrix33 operators preserve non-unit coefficients. The
+        // result can be nonorthogonal and is not necessarily a rotation.
+        fromRawAxis(axis, direction, suggestion) {
+            const index = ["x", "y", "z"].indexOf(axis);
+            check(index >= 0);
+            return operator(40 + index, 3, 3, vector(direction),
+                suggestion === undefined ? [] : vector(suggestion));
+        },
+        fromRawQuaternion: q => operator(43, 3, 3, tuple(q, 4)),
+        fromRawAngleAxis: (angle, axis) => operator(44, 3, 3, [angle], tuple(axis, 3)),
+        rawQuaternion: m => operator(50, 4, 1, ...matrix(m, 3, 3)),
+        rawRodrigues: m => operator(51, 3, 1, ...matrix(m, 3, 3)),
+        rawAngles: (seq, m) => operator(50 + rotationSequence(seq), 3, 1, ...matrix(m, 3, 3)),
+        // Eigen's self-adjoint solver reads the lower triangle only.
+        selfAdjointEigen(m) {
+            const [values, ...vectors] = operator(45, 4, 3, ...matrix(m, 3, 3));
+            return { values, vectors };
+        },
         transpose(a) {
             const left = matrix(a);
             const rows = left.length, cols = left[0].length;
@@ -8327,6 +8477,13 @@ export async function createRandom(source, seed = 5489) {
         check(Number.isFinite(value));
         return value;
     }
+    // A reusable law draws on the same stream as the direct methods.
+    // Inspecting the parameters leaves both the stream and normal cache alone.
+    function law(kind, a, b, first, second) {
+        check(Number.isFinite(a) && Number.isFinite(b));
+        const [x, y] = geometryResult(wasm, wasm.random_parameters(kind, a, b));
+        return Object.freeze({ [first]: x, [second]: y, sample: () => scalar(kind, a, b) });
+    }
     // Keep a private snapshot per object and one active table in Wasm.
     // Repeated draws from the same table only need a binary search.
     let active;
@@ -8358,15 +8515,27 @@ export async function createRandom(source, seed = 5489) {
         return {
             x: values.subarray(0, n), cdf: values.subarray(n), quantile,
             sample: () => quantile(wasm.random_get()),
+            points() {
+                activate();
+                const pairs = geometryResult(wasm, wasm.random_points());
+                return Array.from({ length: n }, (_, i) => [pairs[2 * i], pairs[2 * i + 1]]);
+            },
         };
     }
     return {
         reseed, get: () => wasm.random_get(),
+        // ChRandom::SetSeed accepts a double. Keep reseed integer-only.
+        setSeed(value) {
+            check(Number.isFinite(value) && wasm.random_set_seed(value));
+        },
         constant: value => scalar(0, value, 0),
         uniform: (min = 0, max = 1) => scalar(1, min, max),
         normal: (mean = 0, stdDev = 1) => scalar(2, mean, stdDev),
         weibull: (shape, scale) => scalar(3, shape, scale),
         zhang: (average, minimum) => scalar(4, average, minimum),
+        normalDistribution: (mean = 0, stdDev = 1) => law(2, mean, stdDev, "mean", "stdDev"),
+        weibullDistribution: (shape, scale) => law(3, shape, scale, "shape", "scale"),
+        zhangDistribution: (average, minimum) => law(4, average, minimum, "average", "minimum"),
         continuum: points => table(points, true),
         discrete: points => table(points, false),
     };
@@ -10098,4 +10267,51 @@ export async function rotatingMeshSweep(source, first, second, travel, spin, rad
     if (size === 0) return null;
     const [lower, upper, i, j] = rotatingSweepResult(wasm, size, 4);
     return { lower, upper, faces: [i, j] };
+}
+
+// Connected-surface operations accept the same indexed geometry as rigid
+// meshes. They return fresh geometry without changing any active colliders.
+async function connectedInput(source, mesh) {
+    const { nv, nt, data } = indexedMesh(mesh, 1 << 16);
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, ...data);
+    return { wasm, nv, nt };
+}
+
+// Flat neighbor triples (edges AB, BC, CA) and wing quadruples
+// (ordered vertex pair, first two incident faces). Missing face = -1.
+export async function meshConnectivity(source, mesh, includeBoundary = true) {
+    check(typeof includeBoundary === "boolean");
+    const { wasm, nv, nt } = await connectedInput(source, mesh);
+    const data = geometryResult(wasm, wasm.surface_connectivity(nv, nt, includeBoundary));
+    const wingStart = 2 + 3*nt, normals = wingStart + 4*data[1];
+    return { edgeManifold: Boolean(data[0]), neighbors: Int32Array.from(data.subarray(2, wingStart)),
+        wings: Int32Array.from(data.subarray(wingStart, normals)),
+        faceNormals: data.subarray(normals, normals + 3*nt), normals: data.subarray(normals + 3*nt) };
+}
+
+// Keep the first retained vertex strictly within tolerance. The remap
+// gives one new ID per original vertex and is independent of face order.
+export async function weldMesh(source, mesh, tolerance) {
+    check(Number.isFinite(tolerance));
+    const { wasm, nv, nt } = await connectedInput(source, mesh);
+    const data = geometryResult(wasm, wasm.surface_weld(nv, nt, tolerance));
+    return { ...surfaceData(data), remap: Uint32Array.from(data.subarray(data.length - nv)), merged: nv - data[0] };
+}
+
+// Small signed normal offsets. There is no trimming of self-intersections.
+export async function offsetMesh(source, mesh, distance) {
+    check(Number.isFinite(distance));
+    const { wasm, nv, nt } = await connectedInput(source, mesh);
+    return surfaceData(geometryResult(wasm, wasm.surface_offset(nv, nt, distance)));
+}
+
+// Unit-density signed integrals on closed surfaces. Chrono scales mass
+// and inertia by scale^3 and scale^5 but reports the original center.
+export async function meshMassProperties(source, mesh, bodyCoordinates = true, scale = 1) {
+    check(typeof bodyCoordinates === "boolean" && Number.isFinite(scale) && scale > 0);
+    const { wasm, nv, nt } = await connectedInput(source, mesh);
+    const data = geometryResult(wasm, wasm.surface_mass_properties(nv, nt, bodyCoordinates, scale));
+    const triple = i => Array.from(data.subarray(i, i+3));
+    return { mass: data[0], center: triple(1), inertia: [triple(4), triple(7), triple(10)] };
 }

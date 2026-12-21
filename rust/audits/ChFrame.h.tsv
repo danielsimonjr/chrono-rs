@@ -4,9 +4,9 @@ ChFrame(const ChVector3<Real>& v, const ChQuaternion<Real>& q = ChQuaternion<Rea
 ChFrame(const ChVector3<Real>& v, const ChMatrix33<Real>& R)	51	rust/src/math/frame.rs Frame::from_rotation_matrix	createFrameOps.fromRotationMatrix	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Returns a new frame. No persistent rotation matrix cache.
 ChFrame(const ChVector3<Real>& v, const Real angle, const ChVector3<Real>& u)	54	rust/src/math/frame.rs Frame::from_angle_axis	createFrameOps.fromAngleAxis	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Axis must be unit. Angle in radians.
 ChFrame(const ChCoordsys<Real>& C)	59	rust/src/math.rs Frame { position, rotation }	{position,rotation}	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Same value layout as a pose. No distinct ChCoordsys wrapper.
-ChFrame(const ChFrame<Real>& other)	62	rust/src/math.rs Frame: Copy	structuredClone(frame)	missing — Copy by value. No dedicated JS copy method.
+ChFrame(const ChFrame<Real>& other)	62	rust/src/math.rs Frame: Copy	structuredClone(frame)	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
 ~ChFrame()	64	rust/src/math.rs Frame: Copy	JS object lifetime	missing — No owning resources, virtual destructor not applicable.
-operator=(const ChFrame<Real>& other)	69	rust/src/math.rs Frame: Copy	structuredClone(frame)	missing — Copy by value. No dedicated JS copy method.
+operator=(const ChFrame<Real>& other)	69	rust/src/math.rs Frame: Copy	structuredClone(frame)	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
 operator==(const ChFrame<Real>& other) const	78	rust/src/math.rs Frame: PartialEq	createFrameOps.equals	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Literal components, use negation for !=.
 operator!=(const ChFrame<Real>& other) const	81	rust/src/math.rs Frame: PartialEq	createFrameOps.equals	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Literal components, use negation for !=.
 operator*(const ChFrame<Real>& F) const	89	rust/src/math.rs Frame * Frame	createFrameOps.compose	rust/tests/core_frame.rs + rust/tests/core_frame.mjs
@@ -26,9 +26,9 @@ GetRotAxis() const	163	rust/src/quaternion_rate/ops.rs Frame.rotation.angle_axis
 GetRotAngle() const	171	rust/src/quaternion_rate/ops.rs Frame.rotation.angle_axis().0	createFrameOps.angleAxis(f).angle	rust/tests/core_frame.rs + rust/tests/core_frame.mjs
 SetCoordsys(const ChCoordsys<Real>& C)	180	rust/src/math.rs Frame { position, rotation }	{position,rotation}	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Same value layout as a pose. No distinct ChCoordsys wrapper.
 SetCoordsys(const ChVector3<Real>& v, const ChQuaternion<Real>& q)	187	rust/src/math.rs Frame::new	{position,rotation}	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Constructor normalizes. Inputs to C++ must already be unit.
-SetRot(const ChQuaternion<Real>& q)	195	rust/src/math.rs Frame::new(frame.position,q)	{...frame,rotation:q}	missing — Rebuild by value. No mutable rotation cache.
+SetRot(const ChQuaternion<Real>& q)	195	rust/src/math.rs Frame::new(frame.position,q)	{...frame,rotation:q}	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
 SetRot(const ChMatrix33<Real>& R)	202	rust/src/math/frame.rs Frame::from_rotation_matrix	createFrameOps.fromRotationMatrix	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Returns a new frame. No persistent rotation matrix cache.
-SetPos(const ChVector3<Real>& pos)	208	rust/src/math.rs Frame.position assignment	frame.position assignment	missing — Public field. No dedicated mutation test.
+SetPos(const ChVector3<Real>& pos)	208	rust/src/math.rs Frame.position assignment	frame.position assignment	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
 ConcatenatePreTransformation(const ChFrame<Real>& F)	217	rust/src/math/frame.rs Frame::then	createFrameOps.followedBy	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Reassign result for pre-multiplication.
 ConcatenatePostTransformation(const ChFrame<Real>& F)	226	rust/src/math.rs Frame * Frame	createFrameOps.compose	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Reassign result for post-multiplication.
 Move(const ChVector3<Real>& v)	232	rust/src/math/frame.rs Frame::translated	createFrameOps.translated	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Reassign result, offset in parent axes.

@@ -9,7 +9,7 @@ use crate::{
 };
 
 const PLANAR: &str = "_version_N6chrono9ChVector2IdEE";
-const VECTOR: &str = "_version_N6chrono9ChVector3IdEE";
+pub(super) const VECTOR: &str = "_version_N6chrono9ChVector3IdEE";
 const QUATERNION: &str = "_version_N6chrono12ChQuaternionIdEE";
 const COORDS: &str = "_version_N6chrono10ChCoordsysIdEE";
 const FRAME: &str = "_version_N6chrono7ChFrameIdEE";
@@ -228,7 +228,7 @@ fn derivative(o: &Object) -> Option<(Vec3, Quat)> {
     body::coordinates(o)
 }
 
-fn vector(v: Vec3, first: bool) -> Option<Object> {
+pub(super) fn vector(v: Vec3, first: bool) -> Option<Object> {
     let mut o = Object::archive_components([("x", v.x), ("y", v.y), ("z", v.z)]);
     if first {
         o.ensure_archive_version(VECTOR)?;

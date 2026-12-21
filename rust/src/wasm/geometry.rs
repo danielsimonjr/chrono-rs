@@ -313,7 +313,7 @@ pub extern "C" fn parse_collada() -> usize {
     })
 }
 
-fn surface_data(mesh: &TriangleMesh) -> usize {
+pub(super) fn surface_data(mesh: &TriangleMesh) -> usize {
     DATA.with_borrow_mut(|out| {
         out.clear();
         out.extend([
@@ -357,15 +357,113 @@ pub extern "C" fn path_query(nearest: bool, x: f64, y: f64, z: f64) -> usize {
             path.sample(x)
         };
         let Some(s) = result else { return 0 };
+        write_path_sample(s, None)
+    })
+}
+
+fn write_path_sample(s: crate::curve::CurveSample, endpoint: Option<i8>) -> usize {
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([s.segment as f64, s.t, s.curvature().unwrap_or(f64::NAN)]);
+        for v in [s.position, s.derivative, s.second_derivative] {
+            out.extend([v.x, v.y, v.z]);
+        }
+        if let Some(flag) = endpoint {
+            out.push(f64::from(flag));
+            if let Some(axes) = s.tracker_axes() {
+                for v in axes {
+                    out.extend([v.x, v.y, v.z]);
+                }
+            }
+        }
+        out.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn path_archive_load(closed: bool) -> usize {
+    let loaded =
+        INPUT.with_borrow(|bytes| BezierCurve::from_json(std::str::from_utf8(bytes).ok()?, closed));
+    let Some((name, path)) = loaded else { return 0 };
+    let n = name.len();
+    PATH.with(|p| p.replace(Some(path)));
+    INPUT.with(|p| p.replace(name.into_bytes()));
+    n
+}
+
+#[no_mangle]
+pub extern "C" fn path_text(archive: bool) -> usize {
+    let text = PATH.with_borrow(|path| {
+        let path = path.as_ref()?;
+        if archive {
+            INPUT.with_borrow(|bytes| path.to_json(std::str::from_utf8(bytes).ok()?))
+        } else {
+            Some(path.to_text())
+        }
+    });
+    let Some(text) = text else { return 0 };
+    let n = text.len();
+    INPUT.with(|p| p.replace(text.into_bytes()));
+    n
+}
+
+#[no_mangle]
+pub extern "C" fn path_point_count() -> usize {
+    PATH.with_borrow(|path| path.as_ref().map_or(0, |p| p.knots().len()))
+}
+
+#[no_mangle]
+pub extern "C" fn path_knots() -> usize {
+    PATH.with_borrow(|p| {
+        let Some(path) = p else { return 0 };
         DATA.with_borrow_mut(|out| {
             out.clear();
-            out.extend([s.segment as f64, s.t, s.curvature().unwrap_or(f64::NAN)]);
-            for v in [s.position, s.derivative, s.second_derivative] {
+            for v in path.knots().iter().flatten() {
                 out.extend([v.x, v.y, v.z]);
             }
             out.len()
         })
     })
+}
+
+#[no_mangle]
+pub extern "C" fn path_set_points() -> bool {
+    PATH.with_borrow_mut(|p| {
+        let Some(path) = p else { return false };
+        DATA.with_borrow(|values| {
+            let (rows, tail) = values.as_chunks::<9>();
+            tail.is_empty()
+                && path
+                    .set_points(rows.iter().map(|row| contact_vectors(row)).collect())
+                    .is_some()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn path_seed_segment(x: f64, y: f64, z: f64) -> i32 {
+    PATH.with_borrow(|p| p.as_ref()?.seed_segment(Vec3::new(x, y, z)))
+        .map_or(-1, |s| s as i32)
+}
+
+/// 0 evaluates at local parameter x. 1 projects onto one segment. 2
+/// tracks across one adjacent segment and appends the flag and TNB axes.
+#[no_mangle]
+pub extern "C" fn path_segment(mode: u32, i: usize, x: f64, y: f64, z: f64) -> usize {
+    PATH.with_borrow(|p| {
+        let path = p.as_ref()?;
+        let loc = Vec3::new(x, y, z);
+        Some(match mode {
+            0 => write_path_sample(path.sample_segment(i, x)?, None),
+            1 => write_path_sample(path.project_segment(i, loc)?, None),
+            2 => {
+                let (s, flag) = path.track_segment(i, loc)?;
+                write_path_sample(s, Some(flag))
+            }
+            _ => return None,
+        })
+    })
+    .unwrap_or(0)
 }
 
 /// Read diagnostics returned through the shared input byte buffer.

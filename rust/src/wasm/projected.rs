@@ -9,7 +9,7 @@
 use super::geometry::{index, DATA, INPUT};
 use crate::solver::{
     evaluate_descriptor, Admm, AdmmMass, AdmmOptions, AdmmStepPolicy, AdmmSteps, Apgd, Bb,
-    ChronoPsor, Constraint, JacobiSolution, PJacobi, SolveError,
+    BbOptions, ChronoPsor, Constraint, JacobiSolution, PJacobi, SolveError,
 };
 
 enum Method {
@@ -18,7 +18,7 @@ enum Method {
     ChronoPsor(ChronoPsor),
     LumpedPsor(ChronoPsor),
     Apgd(Apgd),
-    Bb(Bb),
+    Bb(Bb, BbOptions),
     Admm {
         solver: Admm,
         steps: AdmmSteps,
@@ -183,9 +183,61 @@ pub extern "C" fn solve_bb_contacts(
     contacts: usize,
     precondition: u32,
 ) -> i32 {
-    if precondition > 1 || contacts.checked_mul(3) != Some(rows) {
+    if contacts.checked_mul(3) != Some(rows) {
         return -1;
     }
+    let options = BbOptions::default();
+    solve_bb_configured(
+        n,
+        rows,
+        entries,
+        max_iterations,
+        tolerance,
+        warm_start,
+        contacts,
+        precondition,
+        options.armijo_window,
+        options.armijo_backtrace,
+        0,
+    )
+}
+
+/// Leading scalar rows, then sliding contacts as in solve_bb_contacts. If
+/// record is enabled, append violation and delta histories to the result.
+#[no_mangle]
+pub extern "C" fn solve_bb_configured(
+    n: usize,
+    rows: usize,
+    entries: usize,
+    max_iterations: usize,
+    tolerance: f64,
+    warm_start: u32,
+    contacts: usize,
+    precondition: u32,
+    armijo_window: usize,
+    armijo_backtrace: usize,
+    record: u32,
+) -> i32 {
+    // Bound extra retries for custom backtrace limits and scans of past
+    // objectives. Keep the original budget for calls with default settings.
+    if precondition > 1
+        || record > 1
+        || armijo_backtrace > 256
+        || armijo_window > i32::MAX as usize
+        || max_iterations > 100_000
+        || (armijo_window.min(max_iterations) as u64 * max_iterations as u64 > 100_000_000)
+        || ((n as u64 + rows as u64 + entries as u64)
+            * max_iterations as u64
+            * (1 + armijo_backtrace.saturating_sub(3)) as u64
+            > 100_000_000)
+    {
+        return -1;
+    }
+    let options = BbOptions {
+        armijo_window,
+        armijo_backtrace,
+        record_violation: record != 0,
+    };
     let solver = Bb {
         max_iterations,
         tolerance,
@@ -199,7 +251,7 @@ pub extern "C" fn solve_bb_contacts(
         contacts,
         1,
         warm_start,
-        Method::Bb(solver),
+        Method::Bb(solver, options),
     )
 }
 
@@ -559,7 +611,7 @@ fn run(
         Method::ChronoPsor(s) | Method::LumpedPsor(s) => (s.max_iterations, 0),
         Method::Apgd(s) => (s.max_iterations, n),
         Method::Admm { solver, .. } => (solver.max_iterations, 0),
-        Method::Bb(s) => (s.max_iterations, n),
+        Method::Bb(s, _) => (s.max_iterations, n),
     };
     if !(1..=100_000).contains(&n)
         || rows > 100_000
@@ -741,18 +793,27 @@ fn solve(
                 }
             })
         }
-        Method::Bb(solver) => {
+        Method::Bb(solver, options) => {
             let mu: Vec<_> = friction.iter().map(|v| v[0]).collect();
             solver
-                .solve_chrono_contacts(&mass, &vector, &mut constraints, &mu)
-                .map(|s| {
+                .solve_chrono(&mass, &vector, &mut constraints, &mu, options)
+                .map(|(s, history)| {
                     let header = [
                         s.iterations as f64,
                         s.residual,
                         s.relative_residual,
                         f64::from(s.converged),
                     ];
-                    output(&header, s.velocity, &constraints)
+                    let count = output(&header, s.velocity, &constraints);
+                    if let Some(history) = history {
+                        DATA.with_borrow_mut(|out| {
+                            out.extend(history.violation);
+                            out.extend(history.delta_lambda);
+                            out.len() as i32
+                        })
+                    } else {
+                        count
+                    }
                 })
         }
         Method::Apgd(solver) => solver

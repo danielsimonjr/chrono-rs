@@ -23,7 +23,7 @@ pub mod coulomb;
 pub use admm::{Admm, AdmmHistory, AdmmMass, AdmmOptions, AdmmSolution, AdmmStepPolicy, AdmmSteps};
 pub use admm_warm::{AdmmContactKey, AdmmRowKeys, AdmmWarmStart};
 pub use apgd::{Apgd, ApgdSolution};
-pub use bb::{Bb, BbContactSolution};
+pub use bb::{Bb, BbContactSolution, BbHistory, BbOptions};
 pub use descriptor::{evaluate_descriptor, DescriptorDiagnostics};
 
 /// A sparse row with residual `J * velocity + bias + compliance * lambda`.

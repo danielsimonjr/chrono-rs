@@ -18,6 +18,18 @@ pub struct Shaft {
     pub fixed: bool,
 }
 
+impl Default for Shaft {
+    fn default() -> Self {
+        Self {
+            inertia: 1.,
+            angle: 0.,
+            speed: 0.,
+            torque: 0.,
+            fixed: false,
+        }
+    }
+}
+
 impl Shaft {
     pub(crate) fn valid(&self) -> bool {
         self.inertia.is_finite()
@@ -254,6 +266,17 @@ impl checkpoint::Train {
         if !dt.is_finite() || dt <= 0. {
             return Err(Error::InvalidStep);
         }
+        if self.motion.is_empty() {
+            self.step_mechanical(dt, driver)
+        } else {
+            self.step_tracked(dt, driver)
+        }
+    }
+    fn step_mechanical(
+        &mut self,
+        dt: f64,
+        driver: Option<crate::coupled::Driver<'_>>,
+    ) -> Result<(), Error> {
         // Decide all shifts from the same initial state. A failed solve
         // must not advance any gearbox clock or change its selected gear.
         let mut shifts = Vec::with_capacity(self.transmissions.len());
@@ -730,6 +753,8 @@ fn solve(
     Ok(reactions)
 }
 
+mod motion;
+pub use motion::ShaftMotion;
 mod linear_clutch;
 pub use linear_clutch::{ClutchControl, ClutchState, LinearClutchState};
 pub mod automatic;

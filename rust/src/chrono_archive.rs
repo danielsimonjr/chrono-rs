@@ -11,6 +11,7 @@
 
 mod admm;
 mod anchor;
+mod bezier;
 mod body;
 mod functions;
 mod math_archive;

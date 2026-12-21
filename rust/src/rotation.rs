@@ -5,7 +5,8 @@
 //! angles of ZXZ, ZXY and ZYX are nonnegative, while XYZ uses three arcsines.
 //! Converting to angles and back can therefore lose quadrant information.
 //!
-//! Quaternion inputs are scalar-first and must be unit length within 1e-9.
+//! Quaternion inputs are scalar-first and must be unit length within 1e-9
+//! except in the explicitly raw matrix operations.
 //! Nonfinite values, overflowing Rodrigues norms and singular divisions
 //! return `None`.
 
@@ -161,15 +162,21 @@ fn rodrigues_matrix(r: Vec3) -> Option<Matrix> {
 }
 
 fn extract(sequence: AngleSequence, m: Matrix) -> Option<Vec3> {
+    extract_angles(sequence, m, true)
+}
+
+fn extract_angles(sequence: AngleSequence, m: Matrix, clamp_zxz: bool) -> Option<Vec3> {
     let asin = |x: f64| x.clamp(-1., 1.).asin();
     let acos = |x: f64| x.clamp(-1., 1.).acos();
     let angles = match sequence {
         AngleSequence::EulerZxz => {
+            // Preserve raw C++ domain errors except for checked rotations,
+            // which tolerate roundoff at the edge of acos.
+            let acos = |x: f64| if clamp_zxz { acos(x) } else { x.acos() };
             let y = acos(m[2][2]);
             if y == 0. {
                 return Some(Vec3::ZERO);
             }
-            // Also clamp ZXZ to absorb roundoff at the edge of acos.
             let s = y.sin();
             Vec3::new(acos(-m[1][2] / s), y, acos(m[2][1] / s))
         }
@@ -216,6 +223,45 @@ fn quaternion(m: Matrix) -> Quat {
 }
 
 impl Matrix33 {
+    /// ChMatrix33::SetFromQuaternion on arbitrary WXYZ coefficients.
+    /// No normalization. A zero quaternion yields minus the identity.
+    pub fn from_raw_quaternion(q: Quat) -> Option<Self> {
+        let m = raw_quat_matrix(q);
+        m.as_flattened()
+            .iter()
+            .all(|x| x.is_finite())
+            .then_some(Self(m))
+    }
+
+    /// Angle in radians and an arbitrary axis. Preserves Chrono's polynomial
+    /// result even when the input axis is zero or non-unit.
+    pub fn from_raw_angle_axis(angle: f64, axis: Vec3) -> Option<Self> {
+        let (s, c) = (angle * 0.5).sin_cos();
+        Self::from_raw_quaternion(Quat::from_scalar_vector(c, axis * s))
+    }
+
+    /// Apply Chrono's trace and largest-diagonal branches without requiring
+    /// a proper rotation. The result need not be unit length.
+    pub fn raw_quaternion(self) -> Option<Quat> {
+        let q = quaternion(self.0);
+        q.is_finite().then_some(q)
+    }
+
+    /// Rodrigues parameters of the raw quaternion. Undefined at zero W.
+    pub fn raw_rodrigues(self) -> Option<Vec3> {
+        rodrigues(self.raw_quaternion()?)
+    }
+
+    /// Extract angles without requiring orthogonal columns. Chrono clamps
+    /// Cardan arguments but not ZXZ. Undefined results return `None`.
+    pub fn raw_angles(self, sequence: AngleSequence) -> Option<Vec3> {
+        let m = self.0;
+        if !m.as_flattened().iter().all(|x| x.is_finite()) {
+            return None;
+        }
+        extract_angles(sequence, m, false)
+    }
+
     /// Rotation from a unit WXYZ quaternion. Preserve Chrono's coefficients
     /// without normalizing or changing the input.
     pub fn from_quaternion(q: Quat) -> Option<Self> {

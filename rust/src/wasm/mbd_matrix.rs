@@ -44,6 +44,9 @@ fn flat<const R: usize, const C: usize>(m: Matrix<R, C>) -> Vec<f64> {
 /// Modes 11..16 construct scale, diagonal, symmetric, tensor product,
 /// column and angle-axis matrices. Modes 20..25 and 30..35 construct
 /// and extract rotations using the codes of rotation_convert.
+/// Modes 40..42 build raw direction axes, 43 and 44 accept raw quaternion
+/// or angle-axis coefficients. 45 reads the lower self-adjoint triangle.
+/// Modes 50..55 extract raw rotation coefficients.
 #[no_mangle]
 pub extern "C" fn mbd_operator(mode: u32) -> usize {
     run(|data| {
@@ -80,16 +83,35 @@ pub extern "C" fn mbd_operator(mode: u32) -> usize {
             (20, 4) => flat(Matrix33::from_quaternion(q(data))?),
             (21, 3) => flat(Matrix33::from_rodrigues(v(data))?),
             (22..=25, 3) => flat(Matrix33::from_angles(sequence(mode - 20)?, v(data))?),
-            (30, 9) => {
-                let r = read::<3, 3>(data)?.quaternion()?;
-                vec![r.w, r.x, r.y, r.z]
+            (40..=42, 3 | 6) => flat(Matrix33::from_raw_axis(
+                (mode - 40) as usize,
+                v(data),
+                (data.len() == 6).then(|| v(&data[3..])),
+            )?),
+            (43, 4) => flat(Matrix33::from_raw_quaternion(q(data))?),
+            (44, 4) => flat(Matrix33::from_raw_angle_axis(data[0], v(&data[1..]))?),
+            (45, 9) => {
+                let (values, vectors) = read::<3, 3>(data)?.self_adjoint_eigen()?;
+                let mut result = values.to_vec();
+                result.extend(vectors.0.into_iter().flatten());
+                result
             }
-            (31..=35, 9) => {
+            (30 | 50, 9) => {
                 let m = read::<3, 3>(data)?;
-                let r = if mode == 31 {
-                    m.rodrigues()?
+                let q = if mode == 30 {
+                    m.quaternion()?
                 } else {
-                    m.angles(sequence(mode - 30)?)?
+                    m.raw_quaternion()?
+                };
+                q.components().to_vec()
+            }
+            (31..=35 | 51..=55, 9) => {
+                let m = read::<3, 3>(data)?;
+                let r = match mode {
+                    31 => m.rodrigues()?,
+                    51 => m.raw_rodrigues()?,
+                    32..=35 => m.angles(sequence(mode - 30)?)?,
+                    _ => m.raw_angles(sequence(mode - 50)?)?,
                 };
                 vec![r.x, r.y, r.z]
             }

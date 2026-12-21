@@ -54,3 +54,27 @@ pub extern "C" fn cubic_spline_evaluate(t: f64) -> usize {
         data.len()
     })
 }
+
+/// Update one endpoint, 0 for the left and 1 for the right. Only the
+/// default left condition can have an observable unused parameter.
+#[no_mangle]
+pub extern "C" fn cubic_spline_set_bc(side: u32, code: u32, value: f64) -> bool {
+    if !value.is_finite() {
+        return false;
+    }
+    SPLINE.with_borrow_mut(|slot| {
+        let Some(spline) = slot else { return false };
+        if side == 0 && code == 0 {
+            return spline.set_left_default(value).is_some();
+        }
+        let Some(condition) = boundary(code, if code == 0 { 0. } else { value }) else {
+            return false;
+        };
+        match side {
+            0 => spline.set_left_bc(condition),
+            1 => spline.set_right_bc(condition),
+            _ => None,
+        }
+        .is_some()
+    })
+}

@@ -1,0 +1,63 @@
+name	line	rust	js	evidence
+ChTriangleMeshConnected()	43	missing	missing	missing — Construction requires a valid nonempty indexed mesh.
+ChTriangleMeshConnected(const ChTriangleMeshConnected& source)	44	missing	missing	missing — Rust value clone covers geometry only, no arbitrary properties.
+~ChTriangleMeshConnected()	45	missing	missing	missing — Managed by Rust and JS lifetimes.
+Clone() const	48	missing	missing	missing — Geometry-only Rust clone, no polymorphic clone.
+GetType() const	53	missing	missing	missing — No ChGeometry enum identity.
+GetCoordsVertices()	56	missing	missing	missing — No mutable vertex slice.
+GetCoordsNormals()	57	missing	missing	missing — No authored attribute or arbitrary property channel.
+GetCoordsUV()	58	missing	missing	missing — No authored attribute or arbitrary property channel.
+GetCoordsColors()	59	missing	missing	missing — No authored attribute or arbitrary property channel.
+GetIndicesVertices()	60	missing	missing	missing — No mutable face slice.
+GetIndicesNormals()	61	missing	missing	missing — No authored attribute or arbitrary property channel.
+GetIndicesUV()	62	missing	missing	missing — No authored attribute or arbitrary property channel.
+GetIndicesColors()	63	missing	missing	missing — No authored attribute or arbitrary property channel.
+GetIndicesMaterials()	64	missing	missing	missing — No authored attribute or arbitrary property channel.
+GetPropertiesPerVertex()	65	missing	missing	missing — No authored attribute or arbitrary property channel.
+GetPropertiesPerFace()	66	missing	missing	missing — No authored attribute or arbitrary property channel.
+GetCoordsVertices() const	69	rust/src/surface.rs TriangleMesh::vertices	weldMesh.positions	rust/tests/mesh_connected.rs + rust/tests/mesh_connected.mjs — Immutable vertices or slice length.
+GetCoordsNormals() const	70	missing	missing	missing — No authored attribute or arbitrary property channel.
+GetCoordsUV() const	71	missing	missing	missing — No authored attribute or arbitrary property channel.
+GetCoordsColors() const	72	missing	missing	missing — No authored attribute or arbitrary property channel.
+GetIndicesVertices() const	73	rust/src/surface.rs TriangleMesh::faces	weldMesh.indices	rust/tests/mesh_connected.rs + rust/tests/mesh_connected.mjs — Immutable triples or slice length.
+GetIndicesNormals() const	74	missing	missing	missing — No authored attribute or arbitrary property channel.
+GetIndicesUV() const	75	missing	missing	missing — No authored attribute or arbitrary property channel.
+GetIndicesColors() const	76	missing	missing	missing — No authored attribute or arbitrary property channel.
+GetIndicesMaterials() const	77	missing	missing	missing — No authored attribute or arbitrary property channel.
+GetFaceVertices()	80	missing	missing	missing — No expanded face position buffer.
+GetFaceNormals()	81	rust/src/surface.rs TriangleMesh::face_normals	meshConnectivity.faceNormals	rust/tests/mesh_connected.rs + rust/tests/mesh_connected.mjs — One normal per triangle rather than three identical copies.
+GetFaceColors()	82	missing	missing	missing — No authored attribute or arbitrary property channel.
+GetAverageNormals()	83	rust/src/surface.rs TriangleMesh::vertex_normals	meshConnectivity.normals	rust/tests/mesh_connected.rs + rust/tests/mesh_connected.mjs — Unused vertices yield zero and buffers are fresh per query.
+GetNumVertices() const	86	rust/src/surface.rs TriangleMesh::vertices	weldMesh.positions	rust/tests/mesh_connected.rs + rust/tests/mesh_connected.mjs — Immutable vertices or slice length.
+GetNumNormals() const	89	missing	missing	missing — No authored normal channel.
+GetNumTriangles() const	92	rust/src/surface.rs TriangleMesh::faces	weldMesh.indices	rust/tests/mesh_connected.rs + rust/tests/mesh_connected.mjs — Immutable triples or slice length.
+GetTriangle(unsigned int index) const	96	missing	missing	missing — Index triples are exposed, no direct triangle access method.
+GetFileName() const	99	missing	missing	missing — No retained filename.
+GetBoundingBox() const	102	missing	missing	missing — CollisionMesh::bounds available only for prepared collision models.
+CalcBoundingBox(const std::vector<ChVector3d>& vertices)	105	missing	missing	missing — No public static point-set bounds.
+GetTriangleEdgeIndices(const ChVector3i& face_indices, int num_edge, bool unique )	109	missing	missing	missing — Canonical edges and local neighbors available, no directed lookup.
+AddTriangle(const ChVector3d& vertex0, const ChVector3d& vertex1, const ChVector3d& vertex2)	118	missing	missing	missing — No disconnected append.
+AddTriangle(const ChTriangle& triangle)	121	missing	missing	missing — No disconnected append.
+CreateFromWavefrontFile(const std::string& filename, bool load_normals = true, bool load_uv = false)	125	rust/src/surface.rs TriangleMesh::from_obj	parseObj	rust/tests/urdf_mesh.rs + rust/tests/dem_meshes.mjs — Geometry only from text. Ignores authored normal and UV channels.
+LoadWavefrontMesh(const std::string& filename, bool load_normals = true, bool load_uv = false)	129	rust/src/surface.rs TriangleMesh::from_obj	parseObj	rust/tests/urdf_mesh.rs + rust/tests/dem_meshes.mjs — Geometry only from text. Ignores authored normal and UV channels.
+WriteWavefront(const std::string& filename, const std::vector<ChTriangleMeshConnected>& meshes)	132	missing	missing	missing — No general Wavefront writer.
+CreateFromSTLFile(const std::string& filename, bool load_normals = true)	136	rust/src/surface/stl.rs TriangleMesh::from_stl	parseStl	rust/tests/urdf_mesh.rs + rust/tests/dem_meshes.mjs — From bytes. Coordinates welded and normals recomputed.
+LoadSTLMesh(const std::string& filename, bool load_normals = true)	140	rust/src/surface/stl.rs TriangleMesh::from_stl	parseStl	rust/tests/urdf_mesh.rs + rust/tests/dem_meshes.mjs — From bytes. Coordinates welded and normals recomputed.
+WriteSTL(const std::string& filename, const ChTriangleMeshConnected& trimesh)	143	missing	missing	missing — No STL writer.
+AddPropertyPerVertex(ChProperty& prop)	147	missing	missing	missing — No authored attribute or arbitrary property channel.
+AddPropertyPerFace(ChProperty& prop)	151	missing	missing	missing — No authored attribute or arbitrary property channel.
+Clear()	154	missing	missing	missing — No empty topology.
+Transform(const ChVector3d& displ, const ChMatrix33d& rotscale)	159	missing	missing	missing — No affine transform on TriangleMesh.
+Merge(std::vector<ChTriangleMeshConnected>& meshes)	162	missing	missing	missing — No indexed concatenation.
+ComputeMassProperties(bool body_coords, double& mass, ChVector3d& center, ChMatrix33d& inertia, double scale = 1.0) const	169	rust/src/surface/connected.rs TriangleMesh::mass_properties	meshMassProperties	rust/tests/mesh_connected.rs + rust/tests/mesh_connected.mjs — Closed mesh, signed mass, origin or centroid tensor, unscaled center. Positive scales only.
+ComputeMassProperties(bool body_coords, double scale = 1.0) const	176	rust/src/surface/connected.rs TriangleMesh::mass_properties	meshMassProperties	rust/tests/mesh_connected.rs + rust/tests/mesh_connected.mjs — Closed mesh, signed mass, origin or centroid tensor, unscaled center. Positive scales only.
+ComputeNeighbouringTriangleMap(std::vector<std::array<int, 4>>& tri_map) const	180	rust/src/surface/connected.rs TriangleMesh::connectivity	meshConnectivity	rust/tests/mesh_connected.rs + rust/tests/mesh_connected.mjs — Local edge order AB, BC, CA. Flag denotes at most two incident faces.
+ComputeWingedEdges(std::map<std::pair<int, int>, std::pair<int, int>>& winged_edges, bool allow_single_wing = true) const	186	rust/src/surface/connected.rs TriangleMesh::connectivity	meshConnectivity	rust/tests/mesh_connected.rs + rust/tests/mesh_connected.mjs — First two incident faces, optional single wings. Detects pathological edges via neighbor status.
+RepairDuplicateVertices(double tolerance)	194	rust/src/surface/connected.rs TriangleMesh::welded	weldMesh	rust/tests/mesh_connected.rs + rust/tests/mesh_connected.mjs — Strict first-match tolerance, new mesh plus remap. Rejects collapsed faces.
+MakeOffset(double offset)	200	rust/src/surface/connected.rs TriangleMesh::offset	offsetMesh	rust/tests/mesh_connected.rs + rust/tests/mesh_connected.mjs — Minimum-norm 3x3 least squares. Rank-deficient asymmetric case uses analytical residual tests.
+SplitEdge(int itA, int itB, int neA, int neB, int& itA_1, int& itA_2, int& itB_1, int& itB_2, std::vector<std::array<int, 4>>& tri_map, std::vector<std::vector<double>*>& aux_data_double, std::vector<std::vector<int>*>& aux_data_int, std::vector<std::vector<bool>*>& aux_data_bool, std::vector<std::vector<ChVector3d>*>& aux_data_vect )	206	missing	missing	missing — No bisection or channel interpolation.
+~ChRefineEdgeCriterion()	224	missing	missing	missing — No criterion callback interface.
+ComputeLength(const int vert_a, const int vert_b, ChTriangleMeshConnected* mesh)	227	missing	missing	missing — No edge-length callback.
+RefineMeshEdges(std::vector<int>& marked_tris, double edge_maxlen, ChRefineEdgeCriterion* criterion, std::vector<std::array<int, 4>>* atri_map, std::vector<std::vector<double>*>& aux_data_double, std::vector<std::vector<int>*>& aux_data_int, std::vector<std::vector<bool>*>& aux_data_bool, std::vector<std::vector<ChVector3d>*>& aux_data_vect )	237	missing	missing	missing — No conforming adaptive refinement.
+ArchiveOut(ChArchiveOut& archive_out)	248	missing	missing	missing — No ChTriangleMeshConnected archive writer.
+ArchiveIn(ChArchiveIn& archive_in)	251	missing	missing	missing — No ChTriangleMeshConnected archive reader.
