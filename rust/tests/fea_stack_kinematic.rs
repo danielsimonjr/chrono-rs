@@ -181,3 +181,75 @@ fn overflow_on_second_prescribed_body_rolls_back_first_body_skin_and_history() {
     assert_eq!(scene.step([true, true], true, 0.).unwrap(), expected);
     assert_eq!(scene.bodies, reference.bodies);
 }
+
+#[test]
+fn spinning_floor_transfers_signed_friction_and_torque_in_either_registration_order() {
+    let law = SurfaceMaterial {
+        friction: 0.5,
+        restitution: 0.,
+    };
+    for floor in 0..2 {
+        for spin in [-0.25, 0.25] {
+            let mut scene = Scene::new();
+            let x = 0.25;
+            scene.bodies[0].angular_velocity = spin * Vec3::Z;
+            scene.bodies[1].position.x = x;
+            scene.bodies.swap(0, floor);
+            let result = scene
+                .mesh
+                .step_rigid_stack_kinematic(
+                    DT,
+                    &mut scene.bodies,
+                    &[],
+                    &[[R, R / 8.]; 2],
+                    &[law; 2],
+                    &[(0, 0x7fff); 2],
+                    &[floor == 0, floor == 1],
+                    0.,
+                    Projection::default(),
+                    &mut scene.history,
+                )
+                .unwrap();
+            assert_eq!(result.pairs.len(), 1);
+            let pair = result.pairs[0];
+            let sign = if floor == 0 { 1. } else { -1. };
+            let force = sign * pair.force;
+            let tip = &scene.bodies[1 - floor];
+            // At x > 0 the plate moves along signed Y. The tip witness
+            // is R below its center, so sticking also induces X spin.
+            let impulse_y = spin * x / (tip.mass.recip() + R * R / tip.inertia.x);
+            let impulse_z = tip.mass * (V + G * DT);
+            assert!(impulse_y.abs() < law.friction * impulse_z);
+            near(force * DT, Vec3::new(0., impulse_y, impulse_z));
+            near(tip.velocity, Vec3::new(0., impulse_y / tip.mass, V));
+            near(
+                tip.angular_velocity,
+                Vec3::X * (R * impulse_y / tip.inertia.x),
+            );
+            near(scene.bodies[floor].angular_velocity, spin * Vec3::Z);
+            // The reaction torque on the driven shaft opposes its spin.
+            let point = if floor == 0 {
+                pair.point_a
+            } else {
+                pair.point_b
+            };
+            near(point, Vec3::new(x, 0., R));
+            assert!(point.cross(-force).z * spin < 0.);
+        }
+    }
+}
+
+#[test]
+fn rotating_translation_uses_predicted_center_only_for_rebound() {
+    for spin in [-1., 1.] {
+        let mut scene = Scene::new();
+        scene.bodies[0].velocity += Vec3::X;
+        scene.bodies[0].angular_velocity = Vec3::Y * spin;
+        let result = scene.step([true, false], false, 0.5).unwrap();
+        assert_eq!(result.pairs.len(), 1);
+        // The incoming contact is on the center line. At the predicted
+        // center its x arm is -DT, adding spin * DT to normal speed.
+        let outgoing = V + 0.5 * (V + spin * DT + G * DT);
+        near(scene.bodies[1].velocity, Vec3::Z * outgoing);
+    }
+}

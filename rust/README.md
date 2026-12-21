@@ -2830,6 +2830,18 @@ Use the returned poses for the next call and change velocities between
 steps to follow a piecewise constant command. Pairs of prescribed
 bodies generate no reaction. Positive mass and inertia remain required.
 
+To spin the support about its own Z axis instead, set `velocity` to
+`[0, 0, 0]` and `angularVelocity` to `[0, 0, 0.125]`. The orientation
+advances by 1/1024 rad per step. For an initially unrotated support,
+a point 1 m along positive X from its center starts moving along
+positive Y at 0.125 m/s. The opposite point moves along negative Y.
+For a tilted support, rotate the local angular velocity into world
+coordinates before computing the cross product with a world-space
+contact arm. For friction and the normal constraint, use
+the incoming pose. For restitution, use the same world contact point
+relative to the predicted center. The distinction matters when the
+support translates and rotates simultaneously.
+
 ### Tracking contact order across frames
 
 For a pair of deforming surfaces that separate and return, keep one

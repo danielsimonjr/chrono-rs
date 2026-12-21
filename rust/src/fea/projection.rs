@@ -946,9 +946,17 @@ impl Mesh {
                 row
             };
             let [n, u, v] = surface.axes;
-            let speed = |id: usize, p: Vec3| -> Result<Vec3, Error> {
+            let witness_speed = |id: usize, p: Vec3, predicted: bool| -> Result<Vec3, Error> {
                 let body = rigid.get(id).ok_or(Error::InvalidProjection)?;
-                let local = body.rotation.conjugate().rotate(p - body.position);
+                // Dynamic poses are already predicted. Prescribed poses
+                // remain at the start of the step for the Jacobian. Spin
+                // about a constant local axis leaves world omega unchanged.
+                let center = if predicted && body_offsets[id].is_none() {
+                    body.position + body.velocity * dt
+                } else {
+                    body.position
+                };
+                let local = body.rotation.conjugate().rotate(p - center);
                 Ok(body.velocity + body.rotation.rotate(body.angular_velocity.cross(local)))
             };
             // Rows measure B minus A. Move the omitted terms to the target
@@ -959,7 +967,7 @@ impl Mesh {
                     .ok_or(Error::InvalidProjection)?
                     .is_none()
                 {
-                    speed(id, p)
+                    witness_speed(id, p, false)
                 } else {
                     Ok(Vec3::ZERO)
                 }
@@ -985,6 +993,7 @@ impl Mesh {
             let rebound = if surface.restitution == 0. {
                 0.
             } else {
+                let speed = |id, point| witness_speed(id, point, true);
                 let relative = match surface.participants {
                     Participants::Bodies {
                         bodies: [a, b],

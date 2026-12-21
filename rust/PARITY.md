@@ -3304,8 +3304,22 @@ in each quantity’s native units.
 
 The two 64-step traces cover 660 contacts, 424 carrying load. Both
 friction cases retain deformable contacts through step 46. The
-comparison covers translation and reaction forces. It does not verify
-a rotating support against a C++ motion controller.
+comparison covers translation and reaction forces.
+
+Compare `OUT/rotating.csv` with `rust/tests/fea-bullet-stack-rotating.csv`.
+The same high-inertia C++ support spins at 1/8 rad/s about Z with
+no commanded translation. Both friction cases together cover 660
+contacts, 452 carrying load. The generator checks spin and orientation
+against the analytic rotation within 10⁻¹³. At friction 0.5 the first
+reaction torque about Z is approximately −58.113 N·m. Both C++ traces
+use free bodies with negligible recoil, without a motion controller.
+
+Separate analytic tests combine translation and rotation. Chrono builds
+contact Jacobians at the incoming pose and samples velocity for
+restitution after prediction at the original world witness. The change
+in point velocity for a constant twist is −Δt (ω × v) in world axes.
+The Rust and Wasm tests reverse the spin to check both signs. The
+combined-motion test has no C++ trajectory fixture.
 
 ### Crossing a deforming seam
 

@@ -25,6 +25,7 @@ const compound = [
     two[1],
 ];
 
+const rotatingFloor = [{ ...compound[0], angularVelocity: [0, 0, 1 / 8] }, compound[1]];
 const movingFloor = [{ ...compound[0], velocity: [1 / 8, 0, 0] }, compound[1]];
 
 const compounds = [
@@ -226,6 +227,7 @@ async function replay(rows, initial, trial, scene) {
     const mesh = await truss(self, faceMargins ? 15 / 128 : 1 / 8, seam, faceMargins ? 17 / 128 : 1 / 8);
     let advance = mesh.stepRigidStack;
     const prescribed = kinematic ?? fixed;
+    const spin = initial[0].angularVelocity;
     if (prescribed) {
         const operation = kinematic ? mesh.stepRigidStackKinematic : mesh.stepRigidStackFixed;
         advance = (step, input, skin, distances, surfaces, masks, options) =>
@@ -280,9 +282,15 @@ async function replay(rows, initial, trial, scene) {
             // translation uses exactly representable velocities and times.
             const v = initial[0].velocity ?? [0, 0, 0];
             assert.deepEqual(next[0].position, initial[0].position.map((p, j) => p + step * dt * v[j]));
-            assert.deepEqual(next[0].rotation, [1, 0, 0, 0]);
+            if (spin) {
+                const halfAngle = step * dt * spin[2] / 2;
+                const expected = [Math.cos(halfAngle), 0, 0, Math.sin(halfAngle)];
+                next[0].rotation.forEach((q, j) => assert.ok(Math.abs(q - expected[j]) < 1e-14, label));
+            } else {
+                assert.deepEqual(next[0].rotation, [1, 0, 0, 0]);
+            }
             assert.deepEqual(next[0].velocity, v);
-            assert.deepEqual(next[0].angularVelocity, [0, 0, 0]);
+            assert.deepEqual(next[0].angularVelocity, spin ?? [0, 0, 0]);
         }
         if (!self) assert.deepEqual(selfContacts, []);
         if (seam) {
@@ -357,7 +365,8 @@ async function replay(rows, initial, trial, scene) {
             // A prescribed support reports its load without gaining momentum.
             if (prescribed?.[i]) {
                 // With friction the moving support briefly unloads at step 3.
-                if (kinematic && friction > 0 && step === 3) assert.equal(Math.hypot(...load), 0, label);
+                if (spin && friction > 0 && step === 1) assert.ok(load[5] < 0, label);
+                if (kinematic && !spin && friction > 0 && step === 3) assert.equal(Math.hypot(...load), 0, label);
                 else if (step <= 32) assert.ok(load[2] < 0, label);
                 continue;
             }
@@ -394,7 +403,7 @@ async function replay(rows, initial, trial, scene) {
         assert.deepEqual(loaded, trial === 0 ? [0, 96, 174, 167] : [0, 96, 151, 139]);
     } else if (kinematic) {
         assert.deepEqual(counts, [0, 138, 192]);
-        assert.deepEqual(loaded, [0, 96, trial === 0 ? 123 : 109]);
+        assert.deepEqual(loaded, [0, 96, trial === 0 ? 123 : spin ? 137 : 109]);
     } else if (fixed) {
         assert.deepEqual(counts, [0, 138, 192]);
         assert.deepEqual(loaded, [0, 96, trial === 0 ? 123 : 132]);
@@ -433,6 +442,8 @@ for (const [file, initial, scene = {}] of [
     ["fea-bullet-stack-fixed.csv", compound,
         { margins: uniformMargins(2), filters: Array(3).fill([0, 0x7fff]), fixed: [true, false] }],
     ["fea-bullet-stack-kinematic.csv", movingFloor,
+        { margins: uniformMargins(2), filters: Array(3).fill([0, 0x7fff]), kinematic: [true, false] }],
+    ["fea-bullet-stack-rotating.csv", rotatingFloor,
         { margins: uniformMargins(2), filters: Array(3).fill([0, 0x7fff]), kinematic: [true, false] }],
     ["fea-bullet-stack-compounds.csv", compounds],
     ["fea-bullet-stack-margins.csv", offsetSupports, { margins: distinctMargins }],
@@ -574,3 +585,19 @@ const withinBudget = run(panels.slice(1)); // 8,192 pairs
 assert.equal(withinBudget.bodies.length, 64);
 assert.deepEqual(withinBudget.pairs, []);
 assert.deepEqual(withinBudget.contacts, []);
+
+// The incoming arm has zero X component. Translation moves the center
+// by dt before restitution samples the speed at that same world point.
+for (const spin of [-1, 1]) {
+    const stack = await truss();
+    const floor = { ...two[1], velocity: [1, 0, 0.25], angularVelocity: [0, spin, 0] };
+    const tip = { ...two[1], position: [0, 0, 1 / 8],
+        vertices: [[0, 0, 0], [1, 0, 1], [0, 1, 1]] };
+    const impact = stack.stepRigidStackKinematic(dt, [floor, tip], [],
+        Array(2).fill([1 / 16, 1 / 128]),
+        Array(2).fill({ friction: 0, restitution: 0.5 }),
+        Array(2).fill([0, 0x7fff]), [true, false], { bounceThreshold: 0 });
+    assert.equal(impact.pairs.length, 1);
+    const expected = 0.25 + 0.5 * (0.25 + spin * dt);
+    assert.ok(Math.abs(impact.bodies[1].velocity[2] - expected) < 1e-12);
+}

@@ -323,6 +323,36 @@ assert.deepEqual(lifted.slice(0, lower.length), lower.with(-11, -3 / 16 + dt / 8
 assert.ok(lifted[start - 4] > supported[start - 4]);
 assert.ok([0, 1, 2].some(i => lifted[pairStart + i * 17 + 16] > 0));
 
+// Drive one loaded triangle with a support rotating about Z. The vertex
+// on the axis stays at rest. At the two sliding corners the skin force
+// follows omega cross r, reversing with spin at unchanged normal load.
+for (const spin of [-1, 0, 1]) {
+    const skin = nodes.slice(0, 3);
+    setup(skin);
+    for (let i = 0; i < skin.length; i++) assert.ok(wasm.mesh_load(i, 0, 0, -8));
+    const packet = [...lower, ...upper.with(-1, spin), 0, 1, 2, ...shared, ...tail.slice(-6)];
+    const out = stepKinematic(packet, open, [1, 1], 2, 1);
+    assert.equal(out[start - 1], spin);
+    assert.deepEqual(out.slice(start, start + 3), [3, 0, 0]);
+    for (const [id, [x, y]] of skin.entries()) {
+        const j = start + 3 + 18 * id;
+        assert.deepEqual(out.slice(j, j + 8), [1, 0, 0, 1, 2, x, y, 3 / 32]);
+        // Each node moves independently. Project the trial force
+        // (8 N normal, m * speed / dt tangential) onto its friction cone.
+        const speed = Math.abs(spin) * Math.hypot(x, y);
+        const mass = wasm.mesh_read_node(id, 6);
+        const mu = Math.fround(0.35);
+        const normal = speed ? (8 + mu * mass * speed / dt) / (1 + mu * mu) : 8;
+        const scale = speed ? spin * mu * normal / speed : 0;
+        const force = [-y * scale, x * scale, normal];
+        for (let axis = 0; axis < 3; axis++) {
+            assert.ok(Math.abs(out[j + 15 + axis] - force[axis]) < 1e-13);
+            const impulse = dt * (force[axis] - (axis === 2 ? 8 : 0));
+            assert.ok(Math.abs(mass * wasm.mesh_read_node(id, 3 + axis) - impulse) < 1e-13);
+        }
+    }
+}
+
 // Reduce the upper face radius. Its envelope admits a 1/64 gap without
 // moving the physical witnesses. The lower support remains in contact.
 const asymmetric = repeated.with(-2, 1 / 64).with(-1, 1 / 32);
