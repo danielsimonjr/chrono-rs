@@ -7,7 +7,10 @@ use std::sync::Arc;
 
 mod checkpoint;
 mod disc;
+mod obstacle;
 pub use disc::{DiscContact, DiscError, DiscMethod};
+use obstacle::Obstacle;
+pub use obstacle::ObstacleDimensions;
 
 /// Vertical intersection and material at one horizontal location.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,6 +79,7 @@ enum Surface {
         half_width: f64,
     },
     Grid(Heightfield),
+    Obstacle(Obstacle),
 }
 
 impl Surface {
@@ -95,6 +99,7 @@ impl Surface {
                     .then_some((height, normal))
             }
             Self::Grid(grid) => grid.sample(x, y),
+            Self::Obstacle(p) => Some(p.sample(x, y)),
         }
     }
 }

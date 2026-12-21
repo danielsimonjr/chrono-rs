@@ -9,19 +9,21 @@ const lines=async file=>(await readFile(new URL(file,import.meta.url),"utf8")).t
 const rows=await lines("mesh-vehicle-impact.csv");
 const traversal=await lines("mesh-vehicle-edge.csv");
 assert.equal(traversal.length,276);
+const wedge=await lines("mesh-vehicle-wedge.csv");
+assert.equal(wedge.length,276);
 const paths=await lines("mesh-vehicles.txt");
 const world=await createSystem(source);
-const errors=[0,0,0,0];
-const hits=[0,0];
+const errors=[0,0,0,0,0];
+const hits=[0,0,0];
 assert.equal(rows.length,92);
 assert.equal(paths.length,23);
 for (const [i,path] of paths.entries()){
     const surface=await parseChronoObjSurface(source,await readFile(new URL("../../"+path,import.meta.url)),
         {loadNormals:false});
-    for(let k=0;k<5;k++){
-        const edge=k===4;
+    for(let k=0;k<6;k++){
+        const edge=k>=4, closed=k===5;
         const reverse=!edge && k>=2;
-        const trace=edge ? traversal.slice(i*12,i*12+12) : [rows[i*4+k]];
+        const trace=edge ? (closed ? wedge : traversal).slice(i*12,i*12+12) : [rows[i*4+k]];
         const row=trace[0].split(",").map(Number);
         assert.ok(surface.sourceFaces.includes(row[2]));
         const v=start=>row.slice(start,start+3);
@@ -32,6 +34,10 @@ for (const [i,path] of paths.entries()){
         world.setMaxPenetrationRecoverySpeed(.01);
         const plate={mass:2,fixed:true,mesh:{...surface.mesh,sweepRadius:row[3]}};
         const tip={mass:2,position:v(10),mesh:{vertices:[[0,0,0],v(4),v(7)],triangles:[[0,1,2]],sweepRadius:row[3]}};
+        if (closed) {
+            tip.mesh.vertices.push(v(19));
+            tip.mesh.triangles=[[0,2,1],[0,1,3],[0,3,2],[1,2,3]];
+        }
         const first=world.addBody(reverse ? tip : plate);
         const second=world.addBody(reverse ? plate : tip);
         const id=reverse ? first : second;
@@ -39,21 +45,24 @@ for (const [i,path] of paths.entries()){
         for(const [step,line] of trace.entries()){
             const record=line.split(",").map(Number);
             assert.deepEqual(record.slice(0,2),[i,edge ? step+1 : k]);
-            const expected=record.slice(edge ? 19 : 16);
-            assert.equal(expected.length,13);
+            const expected=record.slice(closed ? 22 : edge ? 19 : 16);
+            assert.equal(expected.length,closed ? 16 : 13);
             world.step(1/2048);
             const count=world.contactReports().length;
             const label=path+" case "+k+" step "+step;
             assert.equal(count,expected[0],label);
-            hits[Number(edge)]+=count;
+            hits[Number(edge)+Number(closed)]+=count;
             const {position,velocity,angularVelocity}=world.state(id);
-            [position,velocity,angularVelocity,world.contactWrench(id).force].forEach((value,j)=>{
+            const {force,torque}=world.contactWrench(id);
+            const values=[position,velocity,angularVelocity,force];
+            if (closed) values.push(torque);
+            values.forEach((value,j)=>{
                 const delta=Math.hypot(...value.map((x,t)=>x-expected[1+3*j+t]));
-                assert.ok(delta <= [1e-11,1e-9,1e-9,1e-6][j],label+" field "+j+" error "+delta);
+                assert.ok(delta <= [1e-11,1e-9,1e-9,1e-6,1e-8][j],label+" field "+j+" error "+delta);
                 errors[j]=Math.max(errors[j],delta);
             });
         }
     }
 }
-assert.deepEqual(hits,[49,124]);
+assert.deepEqual(hits,[49,124,234]);
 console.log("Vehicle mesh contacts", hits, "maximum errors",errors);

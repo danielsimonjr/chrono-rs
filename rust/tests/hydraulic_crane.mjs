@@ -104,6 +104,8 @@ for (const duplicate of [true, false]) {
     const before = world.checkpoint();
     assert.throws(() => world.stepImplicitHydraulics(dt, 50, 1e-4), RangeError);
     assert.deepEqual(world.checkpoint(), before);
+    assert.throws(() => world.stepLinearizedHydraulics(dt), RangeError);
+    assert.deepEqual(world.checkpoint(), before);
 }
 
 // 48 independent scalar rows, then an excessive iteration budget and a 49th row.
@@ -126,4 +128,116 @@ for (const duplicate of [true, false]) {
     const before = world.checkpoint();
     assert.throws(() => world.stepImplicitHydraulics(dt), RangeError);
     assert.deepEqual(world.checkpoint(), before);
+    assert.throws(() => world.stepLinearizedHydraulics(dt), RangeError);
+    assert.deepEqual(world.checkpoint(), before);
+}
+
+// The linearized solve uses incoming forces for momentum. The reported
+// actuator and body forces are resampled at the outgoing state.
+const linearCsv = await readFile(new URL("hydraulic-crane-linearized.csv", import.meta.url), "utf8");
+const linearRows = linearCsv.trim().split("\n").map(line => line.split(",").map(Number));
+assert.equal(linearRows.length, 120);
+
+function linearizedStep(world, row, replay) {
+    const localSide = [0, row[3], 0];
+    world.setHydraulicCommand(0, row[2]);
+    world.emptyAccumulator(2, 0);
+    world.accumulateForce(2, 0, localSide, zero, true);
+    const side = world.directionToWorld(2, localSide);
+    const line = world.state(1).position;
+    line[0] -= Math.sqrt(3) / 2;
+    const scale = world.hydraulicState(0).force / Math.hypot(...line);
+    const applied = line.map((v, i) => scale * v + side[i] - (i === 2 ? 600 * 9.8 : 0));
+
+    // Restore the pending command at the valve reversal and retry after
+    // an overflowing solve. Reactions survive failure but not a restore.
+    const before = replay ? world.checkpoint() : null;
+    world.stepLinearizedHydraulics(dt);
+    if (replay) {
+        const after = world.checkpoint(), values = measure(world);
+        assert.throws(() => world.stepLinearizedHydraulics(Number.MAX_VALUE), RangeError);
+        assert.deepEqual(world.checkpoint(), after);
+        assert.deepEqual(measure(world), values);
+        world.restore(before);
+        assert.throws(() => world.hydraulicJointReaction(1), RangeError);
+        world.stepLinearizedHydraulics(dt);
+        assert.deepEqual(world.checkpoint(), after);
+        assert.deepEqual(measure(world), values);
+    }
+    // The internal spherical force cancels in the total momentum balance.
+    const pin = world.hydraulicJointReaction(0).force;
+    const boom = world.acceleration(1), ball = world.acceleration(2);
+    applied.forEach((f, i) => {
+        const residual = f - pin[i] - 500 * boom[i] - 100 * ball[i];
+        assert.ok(Math.abs(residual * dt) < 1e-11);
+    });
+}
+
+function linearBound(i, coupled) {
+    // A different QR order affects the 1e-8 finite differences on an open
+    // valve. The closed-valve and pressure-supplied checks remain tight.
+    if (i === 5) return coupled ? 5e-9 : 1e-14;
+    if (i <= 7) return coupled ? 3.5e4 : 1e-4;
+    if (i === 8 || i >= 11 && i <= 17 || i >= 30 && i <= 36) return coupled ? 8e-6 : 1e-13;
+    if (i === 9 || i >= 18 && i <= 23 || i >= 37 && i <= 42) return coupled ? 3e-3 : 1e-10;
+    if (i <= 48) return coupled ? 250 : 5e-7;
+    if ((i - 49) % 6 < 3) return coupled ? 150 : 5e-6;
+    return coupled ? .015 : 2e-6;
+}
+
+for (const scatter of [false, true]) {
+    for (const scene of [0, 1, 2]) {
+        const world = await crane();
+        if (scene === 2) {
+            world.setReferenceToWorld(2, { position: [tip[0], .0001, tip[2] - .3] });
+            world.setMaxPenetrationRecoverySpeed(.125);
+        }
+        for (let step = 1; step <= 40; ++step) {
+            const row = linearRows[40 * scene + step - 1];
+            assert.equal(row.length, 61);
+            assert.deepEqual(row.slice(0, 2), [scene, step]);
+            assert.equal(row[4], 1);
+            linearizedStep(world, row, !scatter && step === 17);
+            if (scene === 2 && step === 1) {
+                const ball = world.state(2);
+                const vy = ball.velocity[1] - .3 * ball.angularVelocity[0];
+                assert.ok(Math.abs(vy + .125) < 1e-9);
+            }
+            // A second pass isolates the mechanical solve. Only spool and
+            // pressures are supplied, before requesting applied loads.
+            if (scatter) {
+                world.setHydraulicState(0, { spool: row[5], pressure: [row[6], row[7], 0] });
+            }
+            assert.ok(Math.abs(world.time - dt * step) < 1e-15);
+            const coupled = !scatter && scene !== 2 && step > 1;
+            measure(world).forEach((v, i) => {
+                const col = i + 5;
+                assert.ok(Math.abs(v - row[col]) <= linearBound(col, coupled),
+                    `scatter=${scatter} scene=${scene} step ${step} field ${col}: ${v} vs ${row[col]}`);
+            });
+        }
+    }
+}
+
+// Recovery limits apply independently in each row, with Chrono's 0.6
+// default. A zero override disables correction without removing the joint.
+for (const pin of [false, true]) {
+    const world = await createSystem(module, zero);
+    world.addBody({ fixed: true });
+    world.addBody({ mass: 500, position: [1, 0, 0] });
+    world.addHydraulic(0, 1);
+    if (pin) world.addRevolute(0, 1, [1, 0, 0], [0, 0, 1]);
+    else world.addSpherical(0, 1, [1, 0, 0]);
+    world.setReferenceToWorld(1, { position: [1, .001, -.001] });
+    const before = world.checkpoint();
+    for (const limit of [null, 0, .25]) {
+        world.restore(before);
+        world.setMaxPenetrationRecoverySpeed(limit);
+        world.stepLinearizedHydraulics(dt);
+        const speed = limit ?? .6;
+        // The spherical Jacobian includes the offset from B to A.
+        const { velocity: [x, y, z], angularVelocity: [wx, wy, wz] } = world.state(1);
+        const d = pin ? 0 : .001;
+        assert.ok(Math.hypot(x + d * (wy + wz), y - d * wx + speed, z - d * wx - speed) < 1e-12);
+    }
 }

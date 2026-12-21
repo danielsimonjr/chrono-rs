@@ -166,6 +166,8 @@ fn redundant_or_unsupported_joints_do_not_advance_the_circuit() {
         let saved = world.checkpoint().unwrap();
         assert!(world.step_implicit_hydraulics(DT, 50, 1e-4).is_err());
         assert_eq!(world.checkpoint().unwrap(), saved);
+        assert!(world.step_linearized_hydraulics(DT).is_err());
+        assert_eq!(world.checkpoint().unwrap(), saved);
         world.joints.pop();
     }
     world.step_implicit_hydraulics(DT, 50, 1e-4).unwrap();
@@ -209,6 +211,162 @@ fn a_sixteenth_spherical_anchor_fits_the_48_row_limit() {
     let before = world.checkpoint().unwrap();
     assert!(world.step_implicit_hydraulics(DT, 50, 1e-4).is_err());
     assert_eq!(before, world.checkpoint().unwrap());
+    assert!(world.step_linearized_hydraulics(DT).is_err());
+    assert_eq!(before, world.checkpoint().unwrap());
     world.joints.swap(0, 1);
     assert!(world.hydraulic_joint_reaction(0).is_none());
+}
+
+// Linearized Euler uses the incoming actuator load in the momentum solve.
+// Reporting occurs after advancing the poses, pressures and valve state.
+fn linearized_step(world: &mut System, row: &[f64], replay: bool) {
+    assert!(world.set_hydraulic_command(0, row[2]));
+    let ball = world.body_mut(2).unwrap();
+    assert!(ball.empty_accumulator(0));
+    assert!(ball.accumulate_force(0, Vec3::Y * row[3], Vec3::ZERO, true));
+    let side = ball.orientation.rotate(Vec3::Y * row[3]);
+    let boom = world.body(1).unwrap();
+    let line = boom.position - Vec3::X * (3f64.sqrt() / 2.);
+    let applied = line.normalized() * world.hydraulic_state(0).unwrap().3.force + side
+        - Vec3::Z * (600. * 9.8);
+
+    // Keep the pending command and previous hydraulic sample across a
+    // checkpoint just as the valve reverses. Reactions are transient.
+    let saved = replay.then(|| world.checkpoint().unwrap());
+    world.step_linearized_hydraulics(DT).unwrap();
+    if let Some(before) = saved {
+        let after = world.checkpoint().unwrap();
+        let values = measure(world);
+        assert!(world.step_linearized_hydraulics(f64::MAX).is_err());
+        assert_eq!(world.checkpoint().unwrap(), after);
+        assert_eq!(measure(world), values);
+        *world = System::from_checkpoint(&before).unwrap();
+        assert!(world.hydraulic_joint_reaction(1).is_none());
+        world.step_linearized_hydraulics(DT).unwrap();
+        assert_eq!(world.checkpoint().unwrap(), after);
+        assert_eq!(measure(world), values);
+    }
+
+    // The internal spherical reaction cancels. Only the force on the ground
+    // must be subtracted from the applied world force.
+    let net = applied - world.hydraulic_joint_reaction(0).unwrap().force;
+    let momentum_rate =
+        world.body(1).unwrap().acceleration * 500. + world.body(2).unwrap().acceleration * 100.;
+    assert!(((net - momentum_rate) * DT).norm() < 1e-11);
+}
+
+fn replay_linearized_crane(scatter: bool) {
+    let mut rows = include_str!("hydraulic-crane-linearized.csv").lines();
+    for scene in 0..3 {
+        let mut world = crane();
+        if scene == 2 {
+            world.body_mut(2).unwrap().position.y += 1e-4;
+            assert!(world.set_max_penetration_recovery_speed(Some(0.125)));
+        }
+        for step in 1..=40 {
+            let row: Vec<_> = rows
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|v| v.parse::<f64>().unwrap())
+                .collect();
+            assert_eq!(row.len(), 61);
+            assert_eq!(&row[..2], &[scene as f64, step as f64]);
+            assert_eq!(row[4], 1.);
+            linearized_step(&mut world, &row, step == 17 && !scatter);
+            if scene == 2 && step == 1 {
+                let ball = world.body(2).unwrap();
+                let vy = ball.velocity.y - 0.3 * ball.angular_velocity.x;
+                assert!((vy + 0.125).abs() < 1e-9);
+            }
+            if scatter {
+                // Isolate the mechanical solve. No pose, rate or joint
+                // reaction ever comes from the reference.
+                assert!(world.set_hydraulic_state(
+                    0,
+                    State {
+                        spool: row[5],
+                        pressure: [row[6], row[7], 0.]
+                    }
+                ));
+            }
+            assert!((world.time() - DT * step as f64).abs() < 1e-15);
+            // The sparse ordering of the full saddle-point matrix changes
+            // the 1e-8 pressure finite differences with an open valve.
+            let coupled = scene != 2 && !scatter && step > 1;
+            for (i, value) in (5..).zip(measure(&world)) {
+                let (tight, drift) = match i {
+                    5 => (1e-14, 5e-9),
+                    6 | 7 => (1e-4, 3.5e4),
+                    8 | 11..=17 | 30..=36 => (1e-13, 8e-6),
+                    9 | 18..=23 | 37..=42 => (1e-10, 3e-3),
+                    10 | 24..=29 | 43..=48 => (5e-7, 250.),
+                    49..=51 | 55..=57 => (5e-6, 150.),
+                    _ => (2e-6, 0.015),
+                };
+                let limit = if coupled { drift } else { tight };
+                assert!(
+                    (value - row[i]).abs() <= limit,
+                    "scatter={scatter} scene={scene} step {step} field {i}: {value} vs {}",
+                    row[i]
+                );
+            }
+        }
+    }
+    assert!(rows.next().is_none());
+}
+
+#[test]
+fn linearized_crane_evolves_chambers_and_joints() {
+    replay_linearized_crane(false);
+}
+
+#[test]
+fn linearized_crane_with_supplied_pressures_isolates_constraint_response() {
+    replay_linearized_crane(true);
+}
+
+#[test]
+fn linearized_recovery_speed_is_per_row_and_can_be_disabled() {
+    for pin in [false, true] {
+        let mut world = System::new(Vec3::ZERO);
+        let mut support = Body::new(1., Vec3::ZERO).unwrap();
+        support.fixed = true;
+        world.add_body(support);
+        world.add_body(Body::new(500., Vec3::X).unwrap());
+        world
+            .add_hydraulic(
+                0,
+                1,
+                Vec3::ZERO,
+                Vec3::ZERO,
+                Actuator::default(),
+                State::default(),
+            )
+            .unwrap();
+        let joint = if pin {
+            Joint::revolute(0, 1, Vec3::X, Vec3::Z, world.bodies())
+        } else {
+            Joint::spherical(0, 1, Vec3::X, world.bodies())
+        };
+        world.joints.push(joint.unwrap());
+        world.body_mut(1).unwrap().position += Vec3::new(0., 0.001, -0.001);
+        let saved = world.checkpoint().unwrap();
+        for limit in [None, Some(0.), Some(0.25)] {
+            let mut test = System::from_checkpoint(&saved).unwrap();
+            assert!(test.set_max_penetration_recovery_speed(limit));
+            test.step_linearized_hydraulics(DT).unwrap();
+            let speed = limit.unwrap_or(0.6);
+            // The spherical constraint projects the gap into B's frame,
+            // so its Jacobian includes the lever arm from B to A.
+            let body = test.body(1).unwrap();
+            let arm = if pin {
+                Vec3::ZERO
+            } else {
+                Vec3::new(0., -0.001, 0.001)
+            };
+            let velocity = body.velocity + body.angular_velocity.cross(arm);
+            assert!((velocity - Vec3::new(0., -speed, speed)).norm() < 1e-12);
+        }
+    }
 }

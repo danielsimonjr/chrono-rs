@@ -29,5 +29,6 @@ ChSolverPJacobi,0,1,1,0,0,1,0,1,0,0,0
 ChSolverPSOR,0,1,1,0,0,1,0,1,0,0,0
 ChSystemDescriptor,0,1,1,0,0,1,0,1,0,0,0
 ChSystemNSC,0,1,1,0,0,1,0,1,0,0,0
+ChSystemSMC,0,1,1,0,0,1,0,1,0,0,0
 ChTimestepperHHT,0,1,1,0,0,1,0,1,0,0,0
 ChVariablesBodyOwnMass,0,1,1,0,0,1,0,1,0,0,0

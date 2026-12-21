@@ -751,30 +751,32 @@ pub(super) fn decode_smc(
 /// Return the seven set_smc arguments in order, or zero values when disabled.
 #[no_mangle]
 pub extern "C" fn smc() -> usize {
-    WORLD.with_borrow(|world| {
-        let Some(s) = world.smc() else { return 0 };
-        DATA.with_borrow_mut(|out| {
-            out.clear();
-            out.extend([
-                match s.model {
-                    SmcModel::Hooke => 1.,
-                    SmcModel::Hertz => 2.,
-                    SmcModel::PlainCoulomb => 3.,
-                    SmcModel::Flores => 4.,
-                },
-                f64::from(s.use_material_properties),
-                f64::from(s.one_step),
-                match s.adhesion {
-                    SmcAdhesion::Constant => 0.,
-                    SmcAdhesion::Dmt => 1.,
-                    SmcAdhesion::Perko => 2.,
-                },
-                s.slip_threshold,
-                s.impact_velocity,
-                s.effective_radius.unwrap_or(0.),
-            ]);
-            out.len()
-        })
+    WORLD.with_borrow(|world| write_smc(world.smc()))
+}
+
+pub(super) fn write_smc(settings: Option<Smc>) -> usize {
+    let Some(s) = settings else { return 0 };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([
+            match s.model {
+                SmcModel::Hooke => 1.,
+                SmcModel::Hertz => 2.,
+                SmcModel::PlainCoulomb => 3.,
+                SmcModel::Flores => 4.,
+            },
+            f64::from(s.use_material_properties),
+            f64::from(s.one_step),
+            match s.adhesion {
+                SmcAdhesion::Constant => 0.,
+                SmcAdhesion::Dmt => 1.,
+                SmcAdhesion::Perko => 2.,
+            },
+            s.slip_threshold,
+            s.impact_velocity,
+            s.effective_radius.unwrap_or(0.),
+        ]);
+        out.len()
     })
 }
 

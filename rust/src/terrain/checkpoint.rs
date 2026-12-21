@@ -33,6 +33,13 @@ impl Terrain {
                     w.f64(*half_length)?;
                     w.f64(*half_width)?;
                 }
+                Surface::Obstacle(obs) => {
+                    w.u8(3)?;
+                    w.vec3(obs.origin)?;
+                    w.f64(obs.approach_degrees)?;
+                    w.f64(obs.length)?;
+                    w.f64(obs.relief)?;
+                }
                 Surface::Grid(grid) => {
                     w.u8(2)?;
                     w.vec3(grid.center)?;
@@ -99,6 +106,10 @@ impl Terrain {
                         heights.push(r.f64()?);
                     }
                     terrain.add_heightfield(position, length, width, cols, heights, friction)?;
+                    continue;
+                }
+                3 => {
+                    terrain.add_obstacle(position, r.f64()?, r.f64()?, r.f64()?, friction)?;
                     continue;
                 }
                 _ => return None,

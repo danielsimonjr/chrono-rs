@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 mod compound;
+pub(super) use compound::RayIndex;
 pub(super) use compound::{query_bounds, slots_for_bounds};
 mod dispatcher;
 mod local;
@@ -579,6 +580,9 @@ impl CollisionMesh {
         let transform = Transform::new(frame)?;
         if self.faces().len() == 1 {
             return face_bounds(self, 0, &transform, margins);
+        }
+        if let Some(bounds) = self.cached_ray_bounds(margins) {
+            return local::transformed_with_margin(bounds, &transform, envelope + sweep);
         }
         // Bullet rotates the compound's local bounding box as a unit.
         let identity = Transform::new(Frame::IDENTITY)?;

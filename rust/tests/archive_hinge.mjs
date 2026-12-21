@@ -1,12 +1,24 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { loadSystemArchive, loadSystemCheckpoint } from "../web/chrono.mjs";
+import { createSystem, loadSystemArchive, loadSystemCheckpoint, loadSystemSettingsArchive } from "../web/chrono.mjs";
 
 const source = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const read = file => readFile(new URL(file, import.meta.url), "utf8");
 const dt = 1 / 128;
+const probe = await createSystem(source);
+function sphereProbe(law, step) {
+    probe.reset([0, 0, 0]);
+    probe.setSmc(law);
+    const a = probe.addBody({ mass: 2, fixed: true, radius: 0.5 });
+    const b = probe.addBody({ mass: 6, radius: 0.5, position: [0, 0, 63 / 64] });
+    for (const body of [a, b]) probe.setSmcMaterial(body, { adhesion: 2, adhesionDmt: 3 });
+    probe.setVelocity(b, [0.125, step / 32, -0.25]);
+    probe.step(dt);
+    const { force, torque } = probe.contactLoad(b);
+    return [...force, ...torque];
+}
 const zero = { force: [0, 0, 0], torque: [0, 0, 0] };
 const torqueIndex = id => Number(id === 1);
 const reaction = (sim, name, id) => name === "torque"
@@ -26,11 +38,11 @@ function advance(live, id, restart, step, rows, name) {
     }
     assert.deepEqual(live.appliedLoad(0), zero);
     assert.throws(() => live.appliedLoad(bodies.length));
-    if (["loads", "spring", "torque", "tsda"].includes(name)) {
+    if (["loads", "spring", "torque", "tsda", "smc"].includes(name)) {
         const applied = live.appliedLoad(bodies.length - 1);
         actual.push(...applied.force, ...applied.torque);
     }
-    if (["spring", "torque", "tsda"].includes(name)) {
+    if (["spring", "torque", "tsda", "smc"].includes(name)) {
         const { angle, deformation, speed, torque } = live.springState(0);
         actual.push(angle, deformation, speed, torque);
     }
@@ -40,17 +52,22 @@ function advance(live, id, restart, step, rows, name) {
         assert.equal(torques[index], motor.torque);
         actual.push(motor.torque, motor.angle, motor.speed);
     }
-    if (name === "tsda") {
+    if (name === "tsda" || name === "smc") {
         const { length, deformation, speed, force, points } = live.linearSpringState(0);
         actual.push(length, deformation, speed, force, ...points[0], ...points[1]);
     }
-    assert.equal(row.length, {hinge: 37, tilted: 43, loads: 49, spring: 53, torque: 56, tsda: 63}[name]);
+    if (name === "smc") actual.push(...sphereProbe(live.smc(), step));
+    assert.equal(row.length, {hinge: 37, tilted: 43, loads: 49, spring: 53, torque: 56, tsda: 63, smc: 69}[name]);
     assert.equal(actual.length, row.length);
     actual.forEach((x, i) => assert.ok(Math.abs(x - row[i]) < 1e-10,
         `case ${id}, restart ${restart}, step ${step}, field ${i}: ${x} vs ${row[i]}`));
 }
-for (const [name, file] of [["hinge", "archive-hinge.csv"], ["tilted", "archive-tilted.csv"], ["loads", "archive-loads.csv"], ["spring", "archive-spring.csv"], ["torque", "archive-torque.csv"], ["tsda", "archive-tsda.csv"]]) {
-    const rows = (await read(file)).trim().split("\n").map(row => row.split(",").map(Number));
+for (const [name, csv] of [
+    ["hinge", "archive-hinge.csv"], ["tilted", "archive-tilted.csv"], ["loads", "archive-loads.csv"],
+    ["spring", "archive-spring.csv"], ["torque", "archive-torque.csv"], ["tsda", "archive-tsda.csv"],
+    ["smc", "archive-smc.csv"],
+]) {
+    const rows = (await read(csv)).trim().split("\n").map(row => row.split(",").map(Number));
     assert.equal(rows.length, 36);
     for (let id = 0; id < 3; ++id) {
         const text = await read(`archive-${name}-${id}.json`);
@@ -58,6 +75,32 @@ for (const [name, file] of [["hinge", "archive-hinge.csv"], ["tilted", "archive-
         const raw = JSON.parse(text).sys.assembly.links;
         const mate = raw.find(link => link._type === "ChLinkMateGeneric");
         const live = await loadSystemArchive(source, text);
+        if (name === "smc") {
+            const settings = await loadSystemSettingsArchive(source, text);
+            const law = live.smc();
+            assert.deepEqual(law, settings.smc());
+            assert.equal(law.model, ["hooke", "hertz", "plainCoulomb"][id]);
+            assert.equal(law.adhesion, ["dmt", "constant", "perko"][id]);
+            assert.equal(law.oneStep, id !== 2);
+            assert.equal(law.useMaterialProperties, id === 0);
+            assert.equal(law.impactVelocity, 1.5 + id);
+            assert.equal(law.slipThreshold, id === 1 ? 0.1875 : 0.03125);
+            const edited = {
+                ...law, model: "flores", impactVelocity: 2, slipThreshold: 1 / 16,
+                useMaterialProperties: !law.useMaterialProperties, oneStep: id !== 0,
+                adhesion: ["constant", "perko", "dmt"][id],
+            };
+            settings.setSmc(edited);
+            const saved = settings.toJson();
+            if (process.argv[3]) await writeFile(join(process.argv[3], `archive-smc-settings-${id}.json`), saved);
+            assert.equal(saved.includes("MultiStep"), id === 1);
+            const reloaded = await loadSystemArchive(source, saved);
+            assert.deepEqual(reloaded.smc(), edited);
+            assert.deepEqual(reloaded.bodyIds, live.bodyIds);
+            assert.throws(() => settings.setSmc({ effectiveRadius: 1 }));
+            assert.throws(() => settings.setSmc(null));
+            assert.equal(settings.toJson(), saved);
+        } else assert.equal(live.smc(), null);
         assert.deepEqual(live.hinges, name === "torque" ? [] : [{
             id: mate._object_ID, first: mate.m_body1._reference_ID, second: mate.m_body2._reference_ID,
         }]);
@@ -67,7 +110,7 @@ for (const [name, file] of [["hinge", "archive-hinge.csv"], ["tilted", "archive-
         })));
         assert.throws(() => live.linearSpringState(-1));
         assert.throws(() => live.linearSpringState(axial.length));
-        if (name === "tsda") assert.equal(live.linearSpringState(0).force > 0, id !== 2);
+        if (name === "tsda" || name === "smc") assert.equal(live.linearSpringState(0).force > 0, id !== 2);
         const springs = raw.filter(link => link._type === "ChLinkRSDA");
         assert.deepEqual(live.springs, springs.map(s => ({
             id: s._object_ID, first: s.m_body1._reference_ID, second: s.m_body2._reference_ID,
@@ -105,6 +148,7 @@ for (const [name, file] of [["hinge", "archive-hinge.csv"], ["tilted", "archive-
                 await assert.rejects(loadSystemArchive(source, checkpoint));
                 const restored = await loadSystemCheckpoint(source, checkpoint);
                 assert.deepEqual(restored.hinges, live.hinges);
+                assert.deepEqual(restored.smc(), live.smc());
                 if (name === "torque") assert.equal(restored.torqueMotorState(torqueIndex(id)).torque, -0.5);
                 assert.deepEqual(restored.springs, live.springs);
                 assert.deepEqual(restored.linearSprings, live.linearSprings);
@@ -275,3 +319,15 @@ for (const change of [
     assert.deepEqual(live.hingeReaction(0), zero);
     assert.throws(() => live.checkpointJson());
 }
+
+for (const patch of [{ _version_ChSystemNSC: 0 }, { m_use_mat_props: 1 }, { contact_model: "Unknown" },
+    { adhesion_model: "dmt" }, { tangential_model: "History" }, { m_minSlipVelocity: 0 },
+    { m_characteristicVelocity: -1 }, { m_stiff_contact: true }]) {
+    const obj = JSON.parse(await read("archive-smc-1.json"));
+    Object.assign(obj.sys, patch);
+    await assert.rejects(loadSystemArchive(source, JSON.stringify(obj)));
+    await assert.rejects(loadSystemSettingsArchive(source, JSON.stringify(obj)));
+}
+const nsc = await loadSystemSettingsArchive(source, await read("archive-hinge-1.json"));
+assert.equal(nsc.smc(), null);
+assert.throws(() => nsc.setSmc({ model: "flores" }));

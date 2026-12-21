@@ -157,7 +157,13 @@ fn linearized_history_is_validated_and_retryable() {
     world.step_linearized_hydraulics(DT).unwrap();
     clean.step_linearized_hydraulics(DT).unwrap();
     assert_eq!(world.checkpoint().unwrap(), clean.checkpoint().unwrap());
-    let joint = chrono_rs::joints::Joint::spherical(0, 1, Vec3::ZERO, world.bodies()).unwrap();
+    let joint = chrono_rs::joints::Joint::lock_revolute(
+        0,
+        1,
+        chrono_rs::math::Frame::IDENTITY,
+        world.bodies(),
+    )
+    .unwrap();
     world.joints.push(joint);
     let joined = world.checkpoint().unwrap();
     assert!(world.step_linearized_hydraulics(DT).is_err());

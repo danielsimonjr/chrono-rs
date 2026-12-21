@@ -16,7 +16,7 @@ Remove(model)	81	missing	missing	missing — No standalone collision engine inte
 PreProcess()	84	missing	missing	missing — No standalone collision engine interface.
 Run()	88	rust/src/physics.rs System::step	step	rust/tests/mesh_vehicle_impact.rs + rust/tests/mesh_vehicle_impact.mjs — Refresh contacts as part of stepping. No standalone detection pass here.
 PostProcess()	91	missing	missing	missing — No standalone collision engine interface.
-GetBoundingBox()	94	missing	missing	missing — No equivalent collision engine query or hook.
+GetBoundingBox()	94	rust/src/physics/collision_bounds.rs System::collision_bounds	collisionBounds	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Fresh bounds only. Retained proxy expansion is excluded.
 GetTimerCollisionBroad()	97	missing	missing	missing — No equivalent collision engine query or hook.
 GetTimerCollisionNarrow()	100	missing	missing	missing — No equivalent collision engine query or hook.
 ResetTimers()	103	missing	missing	missing — No equivalent collision engine query or hook.

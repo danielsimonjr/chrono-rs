@@ -1,6 +1,9 @@
 //! Passive revolute mates and a driven pendulum from archive-hinge.sh.
-use chrono_rs::chrono_archive::{inspect_archive, MotorKind, Simulation, SystemArchive};
-use chrono_rs::math::Wrench;
+use chrono_rs::chrono_archive::{
+    inspect_archive, MotorKind, Simulation, SystemArchive, SystemSettingsArchive,
+};
+use chrono_rs::math::{Vec3, Wrench};
+use chrono_rs::physics::{Body, ContactLoad, Smc, SmcAdhesion, SmcModel, System};
 
 const DT: f64 = 1. / 128.;
 const INITIAL: [&str; 3] = [
@@ -58,6 +61,17 @@ const TSDA_RESUME: [&str; 3] = [
     include_str!("archive-tsda-resume-2.json"),
 ];
 
+const SMC: [&str; 3] = [
+    include_str!("archive-smc-0.json"),
+    include_str!("archive-smc-1.json"),
+    include_str!("archive-smc-2.json"),
+];
+const SMC_RESUME: [&str; 3] = [
+    include_str!("archive-smc-resume-0.json"),
+    include_str!("archive-smc-resume-1.json"),
+    include_str!("archive-smc-resume-2.json"),
+];
+
 const TORQUE: [&str; 3] = [
     include_str!("archive-torque-0.json"),
     include_str!("archive-torque-1.json"),
@@ -79,7 +93,39 @@ fn reaction(sim: &Simulation, case: usize, name: &str) -> Wrench {
     }
 }
 
-fn compare(sim: &Simulation, case: usize, restart: bool, step: usize, data: &str, name: &str) {
+// Feed the effective archive law to a separate pair with known kinematics.
+// The C++ reference evaluates the original force algorithm on the loaded sys.
+fn sphere_probe(smc: Smc, step: usize) -> ContactLoad {
+    let mut world = System::new(Vec3::ZERO);
+    assert!(world.set_smc(Some(smc)));
+    for i in 0..2 {
+        let mut sphere = Body::new(
+            if i == 0 { 2. } else { 6. },
+            Vec3::Z * (i as f64 * 63. / 64.),
+        )
+        .unwrap();
+        sphere.radius = 0.5;
+        sphere.fixed = i == 0;
+        sphere.smc_material.adhesion = 2.;
+        sphere.smc_material.adhesion_dmt = 3.;
+        if i == 1 {
+            sphere.velocity = Vec3::new(0.125, step as f64 / 32., -0.25);
+        }
+        world.add_body(sphere);
+    }
+    world.step(DT).unwrap();
+    world.contact_load(1).unwrap()
+}
+
+fn compare(
+    sim: &Simulation,
+    case: usize,
+    restart: bool,
+    step: usize,
+    data: &str,
+    name: &str,
+    settings: Option<Smc>,
+) {
     let line = case * 12 + if restart { step + 3 } else { step - 1 };
     let row = data
         .lines()
@@ -97,6 +143,7 @@ fn compare(sim: &Simulation, case: usize, restart: bool, step: usize, data: &str
             "spring" => 53,
             "torque" => 56,
             "tsda" => 63,
+            "smc" => 69,
             _ => unreachable!(),
         }
     );
@@ -131,12 +178,12 @@ fn compare(sim: &Simulation, case: usize, restart: bool, step: usize, data: &str
     }
     assert_eq!(sim.applied_load(0), Some(Wrench::default()));
     assert!(sim.applied_load(sim.bodies().len()).is_none());
-    if matches!(name, "loads" | "spring" | "torque" | "tsda") {
+    if matches!(name, "loads" | "spring" | "torque" | "tsda" | "smc") {
         let load = sim.applied_load(sim.bodies().len() - 1).unwrap();
         let (f, t) = (load.force, load.torque);
         values.extend([f.x, f.y, f.z, t.x, t.y, t.z]);
     }
-    if matches!(name, "spring" | "torque" | "tsda") {
+    if matches!(name, "spring" | "torque" | "tsda" | "smc") {
         let s = sim.spring_state(0).unwrap();
         values.extend([s.angle, s.deformation, s.speed, s.torque]);
     }
@@ -146,12 +193,19 @@ fn compare(sim: &Simulation, case: usize, restart: bool, step: usize, data: &str
         assert_eq!(sim.torque(i), Some(motor.torque));
         values.extend([motor.torque, motor.angle, motor.speed]);
     }
-    if name == "tsda" {
+    if matches!(name, "tsda" | "smc") {
         let s = sim.linear_spring_state(0).unwrap();
         values.extend([s.length, s.deformation, s.speed, s.force]);
         for p in s.points {
             values.extend([p.x, p.y, p.z]);
         }
+    }
+    if let Some(settings) = settings {
+        let ContactLoad {
+            force: f,
+            torque: t,
+        } = sphere_probe(settings, step);
+        values.extend([f.x, f.y, f.z, t.x, t.y, t.z]);
     }
     assert_eq!(values.len(), row.len());
     for (field, (x, y)) in values.into_iter().zip(row).enumerate() {
@@ -322,10 +376,13 @@ fn replay(name: &str, initial: &[&str], snapshots: &[&str], data: &str) {
         assert_eq!(model.hinge_count(), usize::from(!torque));
         assert_eq!(
             model.spring_count(),
-            usize::from(matches!(name, "spring" | "torque" | "tsda"))
+            usize::from(matches!(name, "spring" | "torque" | "tsda" | "smc"))
         );
         assert!(model.spring_ids(model.spring_count()).is_none());
-        assert_eq!(model.linear_spring_count(), usize::from(name == "tsda"));
+        assert_eq!(
+            model.linear_spring_count(),
+            usize::from(matches!(name, "tsda" | "smc"))
+        );
         assert!(model
             .linear_spring_ids(model.linear_spring_count())
             .is_none());
@@ -367,7 +424,7 @@ fn replay(name: &str, initial: &[&str], snapshots: &[&str], data: &str) {
             .is_none());
         for step in 1..=8 {
             sim.step(DT).unwrap();
-            compare(&sim, case, false, step, data, name);
+            compare(&sim, case, false, step, data, name, model.smc());
             if step != 4 {
                 continue;
             }
@@ -384,6 +441,7 @@ fn replay(name: &str, initial: &[&str], snapshots: &[&str], data: &str) {
                 assert!(SystemArchive::parse(checkpoint).is_none());
                 let restored = SystemArchive::from_checkpoint(checkpoint).unwrap();
                 assert_eq!(endpoints(&restored), ids);
+                assert_eq!(restored.smc(), model.smc());
                 assert_eq!(restored.linear_spring_ids(0), model.linear_spring_ids(0));
                 let mut resumed = restored.simulation().unwrap();
                 assert_eq!(reaction(&resumed, case, name), Wrench::default());
@@ -392,7 +450,7 @@ fn replay(name: &str, initial: &[&str], snapshots: &[&str], data: &str) {
                 }
                 for k in 5..=8 {
                     resumed.step(DT).unwrap();
-                    compare(&resumed, case, true, k, data, name);
+                    compare(&resumed, case, true, k, data, name, restored.smc());
                 }
                 assert!(resumed.checkpoint_json().is_some());
             }
@@ -568,4 +626,79 @@ fn outgoing_axial_load_overflow_rolls_back_the_entire_step() {
     assert_eq!(sim.linear_spring_state(0), Some(initial));
     assert_eq!(sim.hinge_reaction(0), Some(Wrench::default()));
     assert!(sim.checkpoint_json().is_none());
+}
+
+#[test]
+fn smc_system_roundtrip_and_contact_force_probe() {
+    replay("smc", &SMC, &SMC_RESUME, include_str!("archive-smc.csv"));
+    for (id, text) in SMC.into_iter().enumerate() {
+        let source = SystemArchive::parse(text).unwrap();
+        let mut doc = SystemSettingsArchive::from_json(text).unwrap();
+        let law = source.smc().unwrap();
+        assert_eq!(Some(law), doc.smc());
+        assert_eq!(
+            law.model,
+            [SmcModel::Hooke, SmcModel::Hertz, SmcModel::PlainCoulomb][id]
+        );
+        assert_eq!(
+            law.adhesion,
+            [SmcAdhesion::Dmt, SmcAdhesion::Constant, SmcAdhesion::Perko][id]
+        );
+        assert_eq!(law.one_step, id != 2);
+        assert_eq!(law.use_material_properties, id == 0);
+        assert_eq!(law.impact_velocity, 1.5 + id as f64);
+        let edited = Smc {
+            model: SmcModel::Flores,
+            use_material_properties: !law.use_material_properties,
+            adhesion: [SmcAdhesion::Constant, SmcAdhesion::Perko, SmcAdhesion::Dmt][id],
+            one_step: id != 0,
+            slip_threshold: 1. / 16.,
+            impact_velocity: 2.,
+            effective_radius: None,
+        };
+        assert!(doc.set_smc(edited));
+        let saved = doc.to_json().unwrap();
+        if let Some(dir) = std::env::var_os("ARCHIVE_HINGE_OUT") {
+            std::fs::write(
+                std::path::PathBuf::from(dir).join(format!("archive-smc-settings-{id}.json")),
+                &saved,
+            )
+            .unwrap();
+        }
+        assert_eq!(saved.contains("MultiStep"), id == 1);
+        let reloaded = SystemArchive::parse(&saved).unwrap();
+        assert_eq!(reloaded.smc(), Some(edited));
+        assert_eq!(reloaded.body_ids(), source.body_ids());
+        assert!(!doc.set_smc(Smc {
+            effective_radius: Some(1.),
+            ..edited
+        }));
+        assert_eq!(doc.to_json().unwrap(), saved);
+    }
+    let mut nsc = SystemSettingsArchive::from_json(INITIAL[1]).unwrap();
+    assert_eq!(nsc.smc(), None);
+    assert!(!nsc.set_smc(Smc::default()));
+}
+
+#[test]
+fn reject_mixed_or_invalid_system_kinds() {
+    let raw = SMC[0].split_whitespace().collect::<String>();
+    for (old, new) in [
+        (
+            r#""_version_ChSystemSMC":0"#,
+            r#""_version_ChSystemSMC":0,"_version_ChSystemNSC":0"#,
+        ),
+        ("_version_ChSystemSMC", "_version_ChSystemNSC"),
+        ("Hooke", "Unknown"),
+        (
+            r#""m_minSlipVelocity":0.03125"#,
+            r#""m_minSlipVelocity":-1"#,
+        ),
+        (r#""m_use_mat_props":true,"#, ""),
+    ] {
+        let invalid = raw.replacen(old, new, 1);
+        assert_ne!(invalid, raw);
+        assert!(SystemArchive::parse(&invalid).is_none(), "{old}");
+        assert!(SystemSettingsArchive::from_json(&invalid).is_none());
+    }
 }

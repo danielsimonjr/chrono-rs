@@ -169,6 +169,18 @@ fn bristles_commit_together_and_invalid_mounts_are_rejected() {
         seal(&mut corrupt);
         assert!(System::from_checkpoint(&corrupt).is_none());
     }
+    // Malformed retained contact directions must not survive a restart.
+    for bad in [0., f64::NAN, f64::INFINITY, 1.1] {
+        let mut corrupt = bytes.clone();
+        corrupt[tag] |= 0x40;
+        let heading = radius + 8;
+        corrupt.splice(
+            heading..heading,
+            [bad, 0., 0.].into_iter().flat_map(f64::to_le_bytes),
+        );
+        seal(&mut corrupt);
+        assert!(System::from_checkpoint(&corrupt).is_none());
+    }
     let mut legacy = bytes.clone();
     legacy[tag] = 2;
     legacy.drain(radius..radius + 8);
@@ -217,4 +229,35 @@ fn nominal_slip_uses_committed_radius_and_resets_on_separation() {
         assert_eq!(system.tmeasy_kinematics(0).unwrap(), unloaded);
     }
     assert_eq!(world.checkpoint().unwrap(), copy.checkpoint().unwrap());
+}
+
+#[test]
+fn reported_slip_uses_last_accepted_contact_in_flight() {
+    let mut world = setup(false);
+    assert_eq!(world.tmeasy_reported_slip(1), None);
+    let body = world.body_mut(0).unwrap();
+    body.position = 0.45 * Vec3::Z;
+    body.orientation = Quat::from_axis_angle(Vec3::Z, std::f64::consts::FRAC_PI_2);
+    body.velocity = Vec3::Y;
+    // Previewing contact must not commit a new heading.
+    assert_eq!(world.tmeasy_reported_slip(0), Some(-1.));
+    world.body_mut(0).unwrap().position = Vec3::Z;
+    assert_eq!(world.tmeasy_reported_slip(0), Some(0.));
+    world.body_mut(0).unwrap().position = 0.45 * Vec3::Z;
+    world.step(0.001).unwrap();
+    let body = world.body_mut(0).unwrap();
+    body.position = Vec3::Z;
+    body.orientation = Quat::IDENTITY;
+    body.angular_velocity = Vec3::ZERO;
+    body.velocity = Vec3::Y;
+    assert_eq!(world.tmeasy_kinematics(0).unwrap().longitudinal_slip, 0.);
+    assert_eq!(world.tmeasy_reported_slip(0), Some(-1.));
+    world.step(0.001).unwrap();
+    // A failed contact at a different yaw must leave the stored axis alone.
+    world.body_mut(0).unwrap().position = 0.45 * Vec3::Z;
+    let before = world.checkpoint().unwrap();
+    assert!(world.step(f64::MAX).is_err());
+    assert_eq!(world.checkpoint().unwrap(), before);
+    world.body_mut(0).unwrap().position = Vec3::Z;
+    assert_eq!(world.tmeasy_reported_slip(0), Some(-1.));
 }

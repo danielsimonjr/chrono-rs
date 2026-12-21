@@ -162,6 +162,13 @@ pub extern "C" fn chrono_archive_set_height(id: u32, height: f64) -> bool {
 }
 
 #[no_mangle]
+pub extern "C" fn chrono_archive_smc() -> usize {
+    LOADED.with_borrow(|slot| {
+        super::assembly::write_smc(slot.as_ref().and_then(|loaded| loaded.archive.smc()))
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn chrono_archive_reset() -> bool {
     LOADED.with_borrow_mut(|slot| {
         let Some(loaded) = slot else { return false };
@@ -1277,6 +1284,37 @@ pub extern "C" fn system_settings_solver() -> usize {
 #[no_mangle]
 pub extern "C" fn system_settings_timestepper() -> usize {
     write_json(SETTINGS.with_borrow(|slot| slot.as_ref()?.timestepper()?.to_json()))
+}
+
+#[no_mangle]
+pub extern "C" fn system_settings_smc() -> usize {
+    SETTINGS.with_borrow(|slot| {
+        super::assembly::write_smc(slot.as_ref().and_then(SystemSettingsArchive::smc))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn system_settings_set_smc(
+    model: u32,
+    properties: u32,
+    one_step: u32,
+    adhesion: u32,
+    slip_threshold: f64,
+    impact_velocity: f64,
+    radius: f64,
+) -> bool {
+    let Ok(Some(s)) = super::assembly::decode_smc(
+        model,
+        properties,
+        one_step,
+        adhesion,
+        slip_threshold,
+        impact_velocity,
+        radius,
+    ) else {
+        return false;
+    };
+    SETTINGS.with_borrow_mut(|slot| slot.as_mut().is_some_and(|doc| doc.set_smc(s)))
 }
 
 #[no_mangle]

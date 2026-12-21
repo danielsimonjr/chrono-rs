@@ -58,10 +58,13 @@ for (const [pattern, json] of cases.entries()) {
         const saved = world.checkpoint();
         const k = world.tmeasyKinematics(wheel);
         const state = world.wheelState(wheel);
+        const reported = world.tmeasyReportedSlip(wheel);
+        assert.ok(Math.abs(reported - row[11]) < 1e-12);
         world.restore(saved);
         assert.deepEqual(world.tmeasyVertical(wheel), v);
         assert.deepEqual(world.tmeasyKinematics(wheel), k);
         assert.deepEqual(world.wheelState(wheel), state);
+        assert.equal(world.tmeasyReportedSlip(wheel), reported);
         assert.deepEqual(world.checkpoint(), saved);
         world.step(dt);
         const actual = [k.effectiveRadius, k.longitudinalSlip, k.internalSlip,
@@ -81,6 +84,7 @@ for (const [pattern, json] of cases.entries()) {
     }
 }
 const bare = world.addWheel(0, rim);
+assert.throws(() => world.tmeasyReportedSlip(bare), RangeError);
 const saved = world.checkpoint();
 for (const bad of [
     vertical({ "Tire Spring Curve Data": [[0, 0], [.03, 2900], [.03, 6000]] }),

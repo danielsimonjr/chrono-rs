@@ -177,3 +177,70 @@ fn closest_query_interleaves_meshes_and_moving_primitives() {
     assert_eq!(world.ray_hit(a, b, filter).unwrap().unwrap().body, 1);
     assert!(world.contact_reports().is_empty());
 }
+
+#[test]
+fn local_tree_is_independent_of_pose_sweep_and_shared_mesh_identity() {
+    let square = || {
+        body(
+            vec![Vec3::ZERO, Vec3::X, Vec3::X + Vec3::Y, Vec3::Y],
+            vec![[0, 1, 2], [0, 2, 3]],
+            0.,
+            0.,
+        )
+    };
+    let flat = square();
+    let fresh = square();
+    let mut raised = flat.clone();
+    raised.position = Vec3::Z;
+    raised.mesh_sweep_radius = 0.125;
+    let mut offset = flat.clone();
+    offset.position = Vec3::X * 3.;
+    let mut world = System::new(Vec3::ZERO);
+    world.add_body(flat);
+    world.add_body(raised);
+    world.add_body(offset);
+    let bounds = world.collision_bounds().unwrap();
+    let shoot = |id, x| {
+        let p = Vec3::new(x, 0.375, 0.);
+        world
+            .ray_hit(
+                p + Vec3::Z * 2.,
+                p - Vec3::Z,
+                RayFilter {
+                    body: Some(id),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+    };
+    for _ in 0..2 {
+        assert!(shoot(0, 0.5).unwrap().point.z.abs() < 1e-6);
+        assert!(shoot(1, 1.0625).unwrap().point.z > 1.);
+        assert!(shoot(0, 1.0625).is_none());
+        assert!(shoot(2, 3.5).is_some());
+        assert!(shoot(2, 0.5).is_none());
+        assert_eq!(world.collision_bounds().unwrap(), bounds);
+        assert_eq!(world.body(0).unwrap().mesh, fresh.mesh);
+    }
+}
+
+#[test]
+fn auxiliary_collision_frame_moves_the_ray_target_off_the_center_of_mass() {
+    let mut world = System::new(Vec3::ZERO);
+    let shift = chrono_rs::math::Frame::new(Vec3::X * 3., Quat::IDENTITY);
+    let mut plate = body(vec![Vec3::ZERO, Vec3::X, Vec3::Y], vec![[0, 1, 2]], 0., 0.);
+    plate.set_reference_to_com(shift).unwrap();
+    world.add_body(plate);
+    let mut sphere = Body::new(1., Vec3::Z).unwrap();
+    sphere.radius = 0.125;
+    sphere.set_reference_to_com(shift).unwrap();
+    world.add_body(sphere);
+    let q = |x, y, filter| {
+        world
+            .ray_hit(Vec3::new(x, y, 2.), Vec3::new(x, y, -1.), filter)
+            .unwrap()
+    };
+    assert!(q(0., 0., RayFilter::default()).is_none());
+    assert_eq!(q(3., 0., RayFilter::default()).unwrap().body, 1);
+    assert_eq!(q(3.25, 0.25, RayFilter::default()).unwrap().body, 0);
+}

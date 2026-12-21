@@ -3,6 +3,9 @@
 # TMeasyTire.cpp full parameters. Fields in full.csv: case, step, dt, center Z,
 # camber, Vx, Vy, Vz, spin, road friction, effective radius, nominal slip,
 # internal slip, load-bearing depth, force XYZ, wheel moment XYZ, bristles XY.
+# obstacle.csv: terrain, method, step, end X, effective length, center XYZ,
+# roll, yaw, velocity XYZ, spin, road height, friction, normal XYZ, radius,
+# raw ChTire and internal slip, loaded depth, force XYZ, moment XYZ, bristles XY.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -29,6 +32,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_vehicle/ChVehicleDataPath.cpp"
 #include "chrono_vehicle/ChWorldFrame.cpp"
 #include "chrono_vehicle/ChTerrain.cpp"
+#include "chrono_vehicle/terrain/ObsModTerrain.cpp"
 #include "chrono_vehicle/wheeled_vehicle/ChSpindle.cpp"
 #include "chrono_vehicle/wheeled_vehicle/ChWheel.cpp"
 #include "chrono_vehicle/wheeled_vehicle/ChTire.cpp"
@@ -57,7 +61,7 @@ struct Road : ChTerrain {
     float GetCoefficientFriction(const ChVector3d&) const override { return mu; }
 };
 
-static void run(int model, const char* path, std::ostream& out) {
+static std::shared_ptr<Probe> create_probe(int model, const char* path) {
     std::ifstream input(path);
     rapidjson::IStreamWrapper stream(input);
     rapidjson::Document doc;
@@ -83,12 +87,16 @@ static void run(int model, const char* path, std::ostream& out) {
         doc["Parameters"]["Aligning"]["Normalized Trail at Zero Slip sy"][0u].SetDouble(.165);
     }
 
+    return chrono_types::make_shared<Probe>(doc);
+}
+
+static void run(int model, const char* path, std::ostream& out) {
     ChSystemNSC sys;
     auto spindle=chrono_types::make_shared<ChSpindle>();
     sys.AddBody(spindle);
     auto rim=chrono_types::make_shared<Rim>();
     rim->Initialize(nullptr,spindle,LEFT);
-    auto probe=chrono_types::make_shared<Probe>(doc);
+    auto probe=create_probe(model,path);
     std::shared_ptr<ChTire> tire=probe;
     tire->Initialize(rim);
     Road road;
@@ -122,15 +130,66 @@ static void run(int model, const char* path, std::ostream& out) {
     }
 }
 
+// Sample across the tapered shoulders of a mound and a trench. The short
+// mound is automatically lengthened by ObsModTerrain. Vary wheel yaw even
+// during flight so the retained contact frame is observable.
+static void obstacle(int scene, int method, const char* path, std::ostream& out) {
+    ChSystemNSC sys;
+    const double angle[]={160,195,175}, length[]={.95,.145,.2}, relief[]={.1,.091,.038};
+    const double level=-.0375;
+    ObsModTerrain road(&sys,level,.6875f,angle[scene],length[scene],relief[scene]);
+    auto spindle=chrono_types::make_shared<ChSpindle>();
+    sys.AddBody(spindle);
+    auto rim=chrono_types::make_shared<Rim>();
+    rim->Initialize(nullptr,spindle,LEFT);
+    auto probe=create_probe(0,path);
+    std::shared_ptr<ChTire> tire=probe;
+    tire->SetCollisionType(static_cast<ChTire::CollisionType>(method));
+    tire->Initialize(rim);
+    constexpr double dt=.002;
+    tire->SetStepsize(dt);
+    for (int step=0;step<24;++step) {
+        ChVector3d p(-.131+.055*step, (scene==1 ? -1 : 1)*(2.71-.047*step),
+                     level+(scene==0 ? .404 : scene==1 ? .348 : .39));
+        const double roll=(step<17 ? .078 : -.085), yaw=-.15+.015*step;
+        ChVector3d velocity(4.35,.75,.15-.02*step);
+        const double spin=13.-.3*step;
+        spindle->SetPos(p);
+        spindle->SetRot(QuatFromAngleZ(yaw)*QuatFromAngleX(roll));
+        spindle->SetPosDt(velocity);
+        spindle->SetAngVelLocal({0,spin,0});
+        tire->Synchronize(dt*step,road);
+        tire->Advance(dt);
+        auto load=tire->ReportTireForce(&road);
+        auto b=probe->bristles();
+        auto vec=[&](ChVector3d v){out<<','<<v.x()<<','<<v.y()<<','<<v.z();};
+        out<<scene<<','<<method<<','<<step<<','<<road.GetXObstacleEnd()<<','<<road.GetEffLength();
+        vec(p);
+        out<<','<<roll<<','<<yaw;
+        vec(velocity);
+        out<<','<<spin<<','<<road.GetHeight(p)<<','<<road.GetCoefficientFriction(p);
+        vec(road.GetNormal(p));
+        out<<','<<tire->GetRadius()<<','<<tire->GetLongitudinalSlip()
+           <<','<<probe->GetLongitudinalSlip_internal()<<','<<(load.force.z()>0?tire->GetDeflection():0);
+        vec(load.force);
+        vec(load.moment);
+        out<<','<<b.x()<<','<<b.y()<<'\n';
+    }
+}
+
 int main(int, char** argv) {
     std::ofstream out(argv[2]);
     out<<std::setprecision(17);
     for (int model : {0,1,2}) run(model,argv[1],out);
     if (!out) throw std::runtime_error("cannot write full.csv");
+    std::ofstream obs(argv[3]);
+    obs<<std::setprecision(17);
+    for (int scene : {0,1,2}) for (int method : {0,1,2}) obstacle(scene,method,argv[1],obs);
+    if (!obs) throw std::runtime_error("cannot write obstacle.csv");
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -ffunction-sections -fdata-sections -Wl,--gc-sections \
     -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-"$tmp/reference" "$root/data/vehicle/VW_microbus/json/van_TMeasyTireFull.json" "$out/full.csv"
+"$tmp/reference" "$root/data/vehicle/VW_microbus/json/van_TMeasyTireFull.json" "$out/full.csv" "$out/obstacle.csv"

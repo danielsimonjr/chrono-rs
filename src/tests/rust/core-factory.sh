@@ -48,6 +48,7 @@ cat > "$tmp/probe.cpp" <<'CPP'
 #include "chrono/solver/ChSolverPSOR.h"
 #include "chrono/solver/ChSystemDescriptor.h"
 #include "chrono/physics/ChSystemNSC.h"
+#include "chrono/physics/ChSystemSMC.h"
 #include "chrono/solver/ChVariablesBodyOwnMass.h"
 #include "chrono/serialization/ChArchiveJSON.h"
 #include <fstream>
@@ -104,6 +105,7 @@ int main(int argc, char** argv) {
     probe<ChSolverPSOR>("ChSolverPSOR");
     probe<ChSystemDescriptor>("ChSystemDescriptor");
     probe<ChSystemNSC>("ChSystemNSC");
+    probe<ChSystemSMC>("ChSystemSMC");
     probe<ChTimestepperHHT>("ChTimestepperHHT");
     probe<ChVariablesBodyOwnMass>("ChVariablesBodyOwnMass");
     if (ChClassFactory::GetClass("ChFunction") || ChClassFactory::IsClassRegistered("chbody"))

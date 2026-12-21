@@ -131,17 +131,22 @@ impl Anchors {
         (self.rows.len() <= MAX_ROWS).then_some(())
     }
 
+    pub(super) fn refresh(&mut self, joints: &[Joint], bodies: &[Body]) -> Option<()> {
+        self.rows.clear();
+        for &joint in joints {
+            self.append(joint, bodies)?;
+        }
+        self.forces.resize(self.rows.len(), 0.);
+        Some(())
+    }
+
     pub(super) fn assemble(
         &mut self,
         joints: &[Joint],
         bodies: &[Body],
         load: &mut [Rates],
     ) -> Option<f64> {
-        self.rows.clear();
-        for &joint in joints {
-            self.append(joint, bodies)?;
-        }
-        self.forces.resize(self.rows.len(), 0.);
+        self.refresh(joints, bodies)?;
         load.fill(Rates::default());
         let mut gap = 0f64;
         for (row, &force) in self.rows.iter().zip(&self.forces) {
@@ -157,6 +162,7 @@ impl Anchors {
         dt: f64,
         correction: &mut [Rates],
         converged: bool,
+        max_recovery: f64,
     ) -> Option<()> {
         let n = self.rows.len();
         if n == 0 {
@@ -182,7 +188,7 @@ impl Anchors {
             let rhs: Vec<_> = self
                 .rows
                 .iter()
-                .map(|r| -r.gap / dt - r.apply(correction))
+                .map(|r| (-r.gap / dt).clamp(-max_recovery, max_recovery) - r.apply(correction))
                 .collect();
             let impulse = factor.solve(&rhs).ok()?;
             for ((row, force), increment) in self.rows.iter().zip(&mut self.forces).zip(impulse) {

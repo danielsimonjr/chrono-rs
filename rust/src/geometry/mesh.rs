@@ -4,7 +4,10 @@ use crate::{
     math::{Frame, Vec3},
     surface::TriangleMesh,
 };
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, OnceLock},
+};
 
 mod capsule;
 mod capsule_box;
@@ -50,11 +53,19 @@ pub(crate) fn triangle_projection(
     Some(TriangleProjection::Face(signed))
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 struct Data {
     vertices: Vec<Vec3>,
     faces: Vec<[usize; 3]>,
     vertex_faces: Vec<Vec<usize>>,
+    ray_index: OnceLock<mesh_pair::RayIndex>,
+}
+
+impl PartialEq for Data {
+    fn eq(&self, other: &Self) -> bool {
+        // Connectivity and the optional ray tree are derived data.
+        self.vertices == other.vertices && self.faces == other.faces
+    }
 }
 
 /// A rigid, zero-thickness triangle surface in body coordinates. Copies
@@ -128,6 +139,7 @@ impl CollisionMesh {
             vertices,
             faces,
             vertex_faces,
+            ray_index: OnceLock::new(),
         })))
     }
 
