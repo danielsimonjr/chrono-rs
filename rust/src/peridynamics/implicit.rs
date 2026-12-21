@@ -96,7 +96,12 @@ pub(super) fn advance(
     for (node, v) in next.iter_mut().zip(translations.as_chunks::<3>().0) {
         node.velocity = Vec3::new(v[0], v[1], v[2]);
         node.position += node.velocity * dt;
-        if !node.position.is_finite() {
+        // Do not accept a pose that the next scalar broadphase cannot read.
+        let p = node.position;
+        if !p.is_finite()
+            || (model.fragment_envelopes.is_some()
+                && [p.x, p.y, p.z].iter().any(|&v| !(v as f32).is_finite()))
+        {
             return Err(Error::NumericalFailure);
         }
     }

@@ -2,7 +2,7 @@
 use super::geometry::DATA;
 use crate::constrained_hht::{
     AdaptiveHht, Hht, JacobianUpdate, Model, SliderAssembly, SliderJoint, SliderPendulum, State,
-    StepControl, StepReport,
+    StepControl, StepPolicy, StepReport,
 };
 use std::cell::RefCell;
 
@@ -97,45 +97,155 @@ pub extern "C" fn slider_hht_state() -> usize {
     })
 }
 
-#[no_mangle]
-pub extern "C" fn slider_hht_controlled(
+pub(super) fn parse_policy(
+    enabled: u32,
+    accept_terminated: u32,
+    max_success_iterations: usize,
+    required_successful_steps: u32,
+    increase_factor: f64,
+    decrease_factor: f64,
+) -> Option<StepPolicy> {
+    (enabled <= 1 && accept_terminated <= 1).then_some(StepPolicy {
+        enabled: enabled == 1,
+        accept_terminated: accept_terminated == 1,
+        max_success_iterations,
+        required_successful_steps,
+        increase_factor,
+        decrease_factor,
+    })
+}
+
+// Maintain the original signatures and five-value header. The explicit
+// policy variants add a termination count ahead of the accepted states.
+macro_rules! slider_exports {
+    ($legacy:ident, $explicit:ident, $run:ident) => {
+        #[no_mangle]
+        pub extern "C" fn $legacy(
+            dt: f64,
+            stiffness: f64,
+            step_size: f64,
+            successful_steps: u32,
+            min_step: f64,
+            relative_tolerance: f64,
+            max_attempts: usize,
+            state_tolerance: f64,
+            multiplier_tolerance: f64,
+            max_iterations: usize,
+        ) -> usize {
+            $run(
+                dt,
+                stiffness,
+                StepControl {
+                    step_size,
+                    successful_steps,
+                    min_step,
+                    relative_tolerance,
+                    max_attempts,
+                },
+                AdaptiveHht {
+                    state_tolerance,
+                    multiplier_tolerance,
+                    max_iterations,
+                    ..Default::default()
+                },
+                None,
+            )
+        }
+
+        #[no_mangle]
+        pub extern "C" fn $explicit(
+            dt: f64,
+            stiffness: f64,
+            step_size: f64,
+            successful_steps: u32,
+            min_step: f64,
+            relative_tolerance: f64,
+            max_attempts: usize,
+            state_tolerance: f64,
+            multiplier_tolerance: f64,
+            max_iterations: usize,
+            enabled: u32,
+            accept_terminated: u32,
+            max_success_iterations: usize,
+            required_successful_steps: u32,
+            increase_factor: f64,
+            decrease_factor: f64,
+        ) -> usize {
+            let Some(policy) = parse_policy(
+                enabled,
+                accept_terminated,
+                max_success_iterations,
+                required_successful_steps,
+                increase_factor,
+                decrease_factor,
+            ) else {
+                return 0;
+            };
+            $run(
+                dt,
+                stiffness,
+                StepControl {
+                    step_size,
+                    successful_steps,
+                    min_step,
+                    relative_tolerance,
+                    max_attempts,
+                },
+                AdaptiveHht {
+                    state_tolerance,
+                    multiplier_tolerance,
+                    max_iterations,
+                    ..Default::default()
+                },
+                Some(policy),
+            )
+        }
+    };
+}
+
+slider_exports!(
+    slider_hht_controlled,
+    slider_hht_controlled_policy,
+    run_pendulum
+);
+slider_exports!(
+    slider_assembly_controlled,
+    slider_assembly_controlled_policy,
+    run_assembly
+);
+
+fn run_pendulum(
     dt: f64,
     stiffness: f64,
-    step_size: f64,
-    successful_steps: u32,
-    min_step: f64,
-    relative_tolerance: f64,
-    max_attempts: usize,
-    state_tolerance: f64,
-    multiplier_tolerance: f64,
-    max_iterations: usize,
+    mut control: StepControl,
+    mut settings: AdaptiveHht,
+    policy: Option<StepPolicy>,
 ) -> usize {
-    if !stiffness.is_finite() || stiffness < 0. || !(1..=256).contains(&max_iterations) {
+    if !stiffness.is_finite() || stiffness < 0. || !(1..=256).contains(&settings.max_iterations) {
         return 0;
     }
     PENDULUM.with_borrow_mut(|simulation| {
         let Some((mut model, hht, mut state)) = *simulation else {
             return 0;
         };
-        let mut control = StepControl {
-            step_size,
-            successful_steps,
-            min_step,
-            relative_tolerance,
-            max_attempts,
-        };
-        let settings = AdaptiveHht {
-            alpha: hht.alpha,
-            state_tolerance,
-            multiplier_tolerance,
-            max_iterations,
-        };
+        settings.alpha = hht.alpha;
         model.stiffness = stiffness;
-        let Ok(trace) = state.step_controlled(&model, dt, settings, &mut control) else {
+        let result = match policy {
+            Some(p) => state.step_with_policy(
+                &model,
+                dt,
+                settings,
+                &mut control,
+                JacobianUpdate::EveryIteration,
+                p,
+            ),
+            None => state.step_controlled(&model, dt, settings, &mut control),
+        };
+        let Ok(trace) = result else {
             return 0;
         };
         DATA.with_borrow_mut(|out| {
-            append_report(out, control, trace.report);
+            append_report(out, control, trace.report, policy.is_some());
             for endpoint in &trace.substeps {
                 append_state(out, &model, endpoint);
             }
@@ -148,7 +258,12 @@ pub extern "C" fn slider_hht_controlled(
     })
 }
 
-fn append_report(out: &mut Vec<f64>, control: StepControl, report: StepReport) {
+pub(super) fn append_report(
+    out: &mut Vec<f64>,
+    control: StepControl,
+    report: StepReport,
+    explicit: bool,
+) {
     out.clear();
     out.extend([
         control.step_size,
@@ -157,6 +272,9 @@ fn append_report(out: &mut Vec<f64>, control: StepControl, report: StepReport) {
         report.rejected as f64,
         report.iterations as f64,
     ]);
+    if explicit {
+        out.push(report.terminated as f64);
+    }
 }
 
 /// Return the number of removed constraints, or -1 for invalid parameters.
@@ -273,45 +391,39 @@ pub extern "C" fn slider_assembly_state() -> usize {
     })
 }
 
-/// Same five report fields as slider_hht_controlled, then all accepted states.
 #[no_mangle]
-pub extern "C" fn slider_assembly_controlled(
+pub extern "C" fn slider_assembly_terminated() -> f64 {
+    ASSEMBLY.with_borrow(|simulation| {
+        simulation
+            .as_ref()
+            .map_or(-1., |(assembly, _)| assembly.num_terminated() as f64)
+    })
+}
+
+fn run_assembly(
     dt: f64,
     stiffness: f64,
-    step_size: f64,
-    successful_steps: u32,
-    min_step: f64,
-    relative_tolerance: f64,
-    max_attempts: usize,
-    state_tolerance: f64,
-    multiplier_tolerance: f64,
-    max_iterations: usize,
+    mut control: StepControl,
+    mut settings: AdaptiveHht,
+    policy: Option<StepPolicy>,
 ) -> usize {
-    if !(1..=256).contains(&max_iterations) {
+    if !(1..=256).contains(&settings.max_iterations) {
         return 0;
     }
     ASSEMBLY.with_borrow_mut(|simulation| {
         let Some((assembly, alpha)) = simulation else {
             return 0;
         };
-        let mut control = StepControl {
-            step_size,
-            successful_steps,
-            min_step,
-            relative_tolerance,
-            max_attempts,
+        settings.alpha = *alpha;
+        let result = match policy {
+            Some(p) => assembly.step_with_policy(dt, stiffness, settings, &mut control, p),
+            None => assembly.step_controlled(dt, stiffness, settings, &mut control),
         };
-        let settings = AdaptiveHht {
-            alpha: *alpha,
-            state_tolerance,
-            multiplier_tolerance,
-            max_iterations,
-        };
-        let Ok(trace) = assembly.step_controlled(dt, stiffness, settings, &mut control) else {
+        let Ok(trace) = result else {
             return 0;
         };
         DATA.with_borrow_mut(|out| {
-            append_report(out, control, trace.report);
+            append_report(out, control, trace.report, policy.is_some());
             for endpoint in &trace.substeps {
                 append_assembly(out, endpoint);
             }

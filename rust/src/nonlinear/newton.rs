@@ -1,6 +1,6 @@
 //! Acceleration-based HHT step for a nonlinear network. The trial state
-//! stays local until the endpoint equilibrium satisfies the force tolerance.
-use super::{Network, State};
+//! stays local until convergence or explicit acceptance of a fixed step.
+use super::{Network, State, StepPolicy};
 use crate::{
     dense::Cholesky,
     linear::{CsrMatrix, LinearError},
@@ -35,7 +35,7 @@ pub(super) fn advance(
     load: &[f64],
     dt: f64,
 ) -> Result<State, LinearError> {
-    trial(model, state, load, dt, None)
+    trial(model, state, load, dt, None, StepPolicy::default()).map(|(s, _)| s)
 }
 
 pub(super) fn trial(
@@ -44,7 +44,8 @@ pub(super) fn trial(
     load: &[f64],
     dt: f64,
     relative_tolerance: Option<f64>,
-) -> Result<State, LinearError> {
+    policy: StepPolicy,
+) -> Result<(State, bool), LinearError> {
     let time = state.time + dt;
     if !time.is_finite() || time <= state.time {
         return Err(LinearError::NumericalBreakdown);
@@ -64,7 +65,7 @@ pub(super) fn trial(
     // As in ChTimestepperHHT::PrepareStep without step control, the first
     // iterate uses zero endpoint acceleration.
     let n = model.masses.len();
-    let mut acceleration = if relative_tolerance.is_some() {
+    let mut acceleration = if relative_tolerance.is_some() && policy.enabled {
         state.acceleration.clone()
     } else {
         vec![0.; n]
@@ -106,24 +107,34 @@ pub(super) fn trial(
             }
             residual = residual.max(rhs[i].abs());
         }
-        if converged || (relative_tolerance.is_none() && residual <= model.options.tolerance) {
+        let terminated = !converged
+            && !policy.enabled
+            && policy.accept_terminated
+            && iterations == model.options.max_iterations;
+        if converged
+            || terminated
+            || (relative_tolerance.is_none() && residual <= model.options.tolerance)
+        {
             // Store the actual endpoint force. The weighted force was used
             // only for this step's acceleration balance.
             // This history belongs to the candidate endpoint, so a failed
             // subsequent subdivision cannot alter the original interval.
             let mut history = state.history.clone();
             model.commit_material(&displacement, &velocity, &mut history)?;
-            return Ok(State {
-                history,
-                time,
-                displacement,
-                velocity,
-                acceleration,
-                force,
-                load: load.to_vec(),
-                iterations,
-                residual,
-            });
+            return Ok((
+                State {
+                    history,
+                    time,
+                    displacement,
+                    velocity,
+                    acceleration,
+                    force,
+                    load: load.to_vec(),
+                    iterations,
+                    residual,
+                },
+                terminated,
+            ));
         }
         // Count corrections, allowing the final one a residual evaluation.
         if iterations == model.options.max_iterations {

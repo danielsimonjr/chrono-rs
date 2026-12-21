@@ -19,7 +19,7 @@ pub use curved::{Cone, Cylinder};
 use integration::Acceleration;
 pub use integration::Integrator;
 pub use material::Material;
-pub use mesh::Mesh;
+pub use mesh::{Mesh, MeshContact};
 pub use plane::Plane;
 pub use sphere::Sphere;
 use std::collections::BTreeMap;
@@ -328,6 +328,21 @@ impl Dem {
         self.spins.get(id).copied()
     }
 
+    /// Total grain kinetic energy in user units (joules for SI inputs).
+    /// As in ChSystemDem_impl::ComputeTotalKE, include all prescribed
+    /// grain velocities but exclude moving boundaries and their inertia.
+    /// The rotational inertia is 2/5 m r² for each solid sphere.
+    pub fn particles_kinetic_energy(&self) -> Option<f64> {
+        let v2: f64 = self
+            .particles
+            .iter()
+            .map(|p| p.velocity.norm_squared())
+            .sum();
+        let w2: f64 = self.spins.iter().map(|w| w.norm_squared()).sum();
+        let ke = 0.5 * self.mass * v2 + 0.2 * self.mass * self.radius * self.radius * w2;
+        ke.is_finite().then_some(ke)
+    }
+
     pub fn particle(&self, id: usize) -> Option<&Particle> {
         self.particles.get(id)
     }
@@ -553,14 +568,19 @@ impl Dem {
                 }
             }
             for (id, mesh) in self.meshes.iter().enumerate() {
-                mesh.contacts(&self.mesh_normals[id], *p, radius, |geometry, witness| {
-                    let hit = solver.contact(Contact::Mesh(i, id), geometry)?;
-                    force += hit.force;
-                    self.trial_spins[i] += hit.shear_torque + hit.rolling_torque;
-                    mesh_forces[id] -= hit.force;
-                    mesh_torques[id] -= witness.cross(hit.force);
-                    Ok(())
-                })?;
+                mesh.contacts(
+                    &self.mesh_normals[id],
+                    *p,
+                    radius,
+                    |_, geometry, witness| {
+                        let hit = solver.contact(Contact::Mesh(i, id), geometry)?;
+                        force += hit.force;
+                        self.trial_spins[i] += hit.shear_torque + hit.rolling_torque;
+                        mesh_forces[id] -= hit.force;
+                        mesh_torques[id] -= witness.cross(hit.force);
+                        Ok(())
+                    },
+                )?;
             }
             let torque = self.trial_spins[i];
             if !force.is_finite() || !torque.is_finite() {

@@ -7,7 +7,7 @@
 //! Stiff or strongly nonlinear loads can require smaller steps.
 
 mod slider;
-pub use crate::nonlinear::{StepControl, StepReport};
+pub use crate::nonlinear::{StepControl, StepPolicy, StepReport};
 use crate::{
     dense::{Cholesky, MAX_DOF},
     linear::LinearError,
@@ -151,6 +151,13 @@ pub struct ControlledStep<const N: usize, const M: usize> {
     pub report: StepReport,
 }
 
+#[derive(Clone, Copy)]
+struct TrialControl {
+    relative: f64,
+    multiplier_tolerance: f64,
+    policy: StepPolicy,
+}
+
 fn small_update<const N: usize>(
     delta: &[f64],
     previous: &[f64; N],
@@ -210,7 +217,7 @@ impl<const N: usize, const M: usize> State<N, M> {
             None,
             JacobianUpdate::EveryIteration,
         )
-        .map(|(state, _)| state)
+        .map(|(state, _, _)| state)
     }
 
     /// Advance one requested interval, retrying nonconverged steps at half
@@ -249,6 +256,32 @@ impl<const N: usize, const M: usize> State<N, M> {
         control: &mut StepControl,
         update: JacobianUpdate,
     ) -> Result<ControlledStep<N, M>, LinearError> {
+        self.controlled(model, dt, settings, control, update, None)
+    }
+
+    /// Follow Chrono's exact internal step size and termination settings.
+    /// Non-dividing substeps can advance past the requested endpoint.
+    pub fn step_with_policy(
+        &mut self,
+        model: &impl Model<N, M>,
+        dt: f64,
+        settings: AdaptiveHht,
+        control: &mut StepControl,
+        update: JacobianUpdate,
+        policy: StepPolicy,
+    ) -> Result<ControlledStep<N, M>, LinearError> {
+        self.controlled(model, dt, settings, control, update, Some(policy))
+    }
+
+    fn controlled(
+        &mut self,
+        model: &impl Model<N, M>,
+        dt: f64,
+        settings: AdaptiveHht,
+        control: &mut StepControl,
+        update: JacobianUpdate,
+        policy: Option<StepPolicy>,
+    ) -> Result<ControlledStep<N, M>, LinearError> {
         let end = self.time + dt;
         if !end.is_finite()
             || end <= self.time
@@ -263,18 +296,33 @@ impl<const N: usize, const M: usize> State<N, M> {
             force_tolerance: settings.state_tolerance,
             constraint_tolerance: settings.state_tolerance,
         };
-        let tolerances = Some((control.relative_tolerance, settings.multiplier_tolerance));
+        let tolerances = Some(TrialControl {
+            relative: control.relative_tolerance,
+            multiplier_tolerance: settings.multiplier_tolerance,
+            policy: policy.unwrap_or_default(),
+        });
+        let margin = control.min_step.min(1e-6);
         let mut current = *self;
         let mut substeps = Vec::new();
-        let report = control.advance(dt, hht.max_iterations, |h, elapsed, last| {
-            let time = if last { end } else { self.time + elapsed };
-            if time > end {
+        let report = control.advance(dt, hht.max_iterations, policy, |h, elapsed, last| {
+            let time = if policy.is_some() {
+                current.time + h
+            } else if last {
+                end
+            } else {
+                self.time + elapsed
+            };
+            if policy.is_none() && time > end {
                 return Err(LinearError::NumericalBreakdown);
             }
-            let (next, iterations) = current.trial(model, h, time, hht, tolerances, update)?;
+            let (mut next, iterations, terminated) =
+                current.trial(model, h, time, hht, tolerances, update)?;
+            if last && (next.time - end).abs() < margin {
+                next.time = end;
+            }
             substeps.push(next);
             current = next;
-            Ok(iterations)
+            Ok((iterations, terminated))
         })?;
         *self = current;
         Ok(ControlledStep { report, substeps })
@@ -286,9 +334,9 @@ impl<const N: usize, const M: usize> State<N, M> {
         dt: f64,
         time: f64,
         settings: Hht,
-        adaptive: Option<(f64, f64)>,
+        adaptive: Option<TrialControl>,
         update: JacobianUpdate,
-    ) -> Result<(Self, usize), LinearError> {
+    ) -> Result<(Self, usize, bool), LinearError> {
         let Hht {
             alpha,
             force_tolerance,
@@ -323,6 +371,9 @@ impl<const N: usize, const M: usize> State<N, M> {
         let previous = self.net_force(model, &loaded);
         let inv = mass.map(|m| (1. + alpha) / m);
         let mut next = Self { time, ..*self };
+        if adaptive.is_some_and(|a| !a.policy.enabled) {
+            next.acceleration = [0.; N];
+        }
         let mut gram = vec![0.; M * M];
         let mut factor = None;
         let mut converged = false;
@@ -382,12 +433,16 @@ impl<const N: usize, const M: usize> State<N, M> {
             }
             let factor = factor.as_ref().ok_or(LinearError::NumericalBreakdown)?;
             // Validate even the final corrected state before committing.
+            let terminated = !converged
+                && iteration == max_iterations
+                && adaptive.is_some_and(|a| !a.policy.enabled && a.policy.accept_terminated);
             if converged
+                || terminated
                 || (adaptive.is_none()
                     && residual.iter().all(|r| r.abs() <= force_tolerance)
                     && rows.iter().all(|r| r.value.abs() <= constraint_tolerance))
             {
-                return Ok((next, iteration));
+                return Ok((next, iteration, terminated));
             }
             if iteration == max_iterations {
                 break;
@@ -410,7 +465,12 @@ impl<const N: usize, const M: usize> State<N, M> {
                 residual[i] *= inv[i];
                 next.acceleration[i] += residual[i];
             }
-            if let Some((relative, multiplier_tolerance)) = adaptive {
+            if let Some(TrialControl {
+                relative,
+                multiplier_tolerance,
+                ..
+            }) = adaptive
+            {
                 converged |=
                     small_update(&residual, &self.acceleration, relative, force_tolerance)?
                         && small_update(&dl, &self.multipliers, relative, multiplier_tolerance)?;

@@ -1,6 +1,10 @@
 //! Non-smooth contact of exposed particles and rigid obstacles.
 use super::*;
-use crate::solver::Constraint;
+use crate::{
+    geometry::{Primitive, Sphere},
+    math::{Frame, Quat},
+    solver::Constraint,
+};
 
 pub(super) struct Pair {
     a: usize,
@@ -26,7 +30,23 @@ pub(super) fn append(
             positions.push(node.position);
         }
     }
-    let diameter = 2. * contact.radius;
+    // Round centers before the grid test as Bullet does, so a translation
+    // large enough to change their scalar separation cannot hide a candidate.
+    let diameter = if let Some([node, ..]) = model.fragment_envelopes {
+        for p in &mut positions {
+            *p = Vec3::new(
+                f64::from(p.x as f32),
+                f64::from(p.y as f32),
+                f64::from(p.z as f32),
+            );
+        }
+        let radius = (contact.radius + f64::from(node as f32)) as f32;
+        // Include the scalar manifold breaking threshold (30% of the
+        // smaller margin). The sphere algorithm decides actual contact.
+        f64::from(radius * 2.3)
+    } else {
+        2. * contact.radius
+    };
     let limit = if cfg!(target_arch = "wasm32") {
         250_000
     } else {
@@ -52,6 +72,30 @@ pub(super) fn append(
             if !model.bonds[k].broken {
                 continue;
             }
+        }
+        if let Some([envelope, ..]) = model.fragment_envelopes {
+            let sphere =
+                Primitive::Sphere(Sphere::new(contact.radius).ok_or(Error::NumericalFailure)?);
+            let hits = sphere
+                .scalar_direct(
+                    sphere,
+                    [positions[i], positions[j]].map(|p| Frame::new(p, Quat::IDENTITY)),
+                    [envelope; 2],
+                    [0.; 2],
+                    &mut Default::default(),
+                )
+                .ok_or(Error::NumericalFailure)?;
+            if let Some(contact) = hits.first() {
+                let hit = obstacle::Hit {
+                    a,
+                    b,
+                    normal: contact.normal,
+                    penetration: -contact.depth,
+                    point: contact.point_a,
+                };
+                pairs.push(append_hit(model, hit, material, dt, rows)?);
+            }
+            continue;
         }
         let delta = right.position - left.position;
         let distance = delta.norm();
@@ -148,12 +192,21 @@ fn append_hit(
     let left = Endpoint::new(model, a, point);
     let right = Endpoint::new(model, b, point);
     let speed = normal.dot(right.velocity - left.velocity);
-    let target = if penetration < 0. {
+    if !speed.is_finite() || !penetration.is_finite() {
+        return Err(Error::NumericalFailure);
+    }
+    let n = model.nodes.len();
+    let fragment = model.fragment_envelopes.is_some()
+        && a < n
+        && (b < n || matches!(model.obstacles[b - n], Obstacle::Box { .. }));
+    let target = if penetration < 0. || fragment {
         // ChContactNSC tests the predicted rebound against both the
         // threshold and the positive gap, otherwise allowing closure.
         let rebound = -speed * material.restitution;
         if rebound > material.bounce_threshold && rebound * dt > -penetration {
             rebound
+        } else if penetration > 0. {
+            (material.recovery * penetration / dt).min(material.max_recovery_speed)
         } else {
             penetration / dt
         }

@@ -1,6 +1,6 @@
 //! Prescribed +X wave maker from demo_FSI-SPH_WaveTank.
 
-use super::{Error, Fluid, Marker, Vec3};
+use super::{Error, Fluid, Marker, SurfaceBin, SurfaceGrid, Vec3};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Piston {
@@ -20,6 +20,18 @@ pub struct PistonStep {
     pub force: Vec3,
     /// Fluid impulse on the piston over this step in N s.
     pub impulse: Vec3,
+}
+
+/// Fluid loads sampled at the midpoint and optional final-state gauges.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WaveTankStep {
+    pub piston: PistonStep,
+    /// Net force of fluid on all nonmoving markers (N).
+    pub fixed_force: Vec3,
+    /// Net impulse on the fixed walls (N s).
+    pub fixed_impulse: Vec3,
+    /// Empty if no gauges requested.
+    pub surface: Vec<SurfaceBin>,
 }
 
 impl Piston {
@@ -66,12 +78,27 @@ impl Fluid {
         moving: &[Vec3],
         fixed: &[Vec3],
     ) -> Result<PistonStep, Error> {
+        Ok(self.step_wave_tank(dt, piston, moving, fixed, None)?.piston)
+    }
+
+    /// As [Self::step_piston], including the reaction from all fixed walls
+    /// and an optional free-surface measurement at the end of the step.
+    /// The measurement uses the exact prescribed end position. Failed
+    /// measurements roll back the entire step, including density filters.
+    pub fn step_wave_tank(
+        &mut self,
+        dt: f64,
+        piston: Piston,
+        moving: &[Vec3],
+        fixed: &[Vec3],
+        grid: Option<SurfaceGrid>,
+    ) -> Result<WaveTankStep, Error> {
         if moving.is_empty() {
             return Err(Error::InvalidState);
         }
         let previous = self.time();
         let motion = piston.motion(previous)?;
-        let markers: Vec<_> = moving
+        let mut markers: Vec<_> = moving
             .iter()
             .map(|&origin| Marker {
                 position: self.marker_position(origin, motion.position),
@@ -87,14 +114,45 @@ impl Fluid {
             .iter()
             .fold(Vec3::ZERO, |a, &b| a + b);
         let impulse = force * dt;
-        if !force.is_finite() || !impulse.is_finite() {
+        let fixed_force = reactions[moving.len()..]
+            .iter()
+            .fold(Vec3::ZERO, |a, &b| a + b);
+        let fixed_impulse = fixed_force * dt;
+        if ![force, impulse, fixed_force, fixed_impulse]
+            .iter()
+            .all(|v| v.is_finite())
+        {
             self.undo_step(previous);
             return Err(Error::InvalidState);
         }
-        Ok(PistonStep {
-            motion,
-            force,
-            impulse,
+        let mut surface = Vec::new();
+        if let Some(grid) = grid {
+            let sample = piston.motion(self.time()).and_then(|end| {
+                for (marker, &origin) in markers.iter_mut().zip(moving) {
+                    *marker = Marker {
+                        position: self.marker_position(origin, end.position),
+                        ..end
+                    };
+                }
+                self.surface_profile(grid, &markers)
+            });
+            surface = match sample {
+                Ok(v) => v,
+                Err(e) => {
+                    self.undo_step(previous);
+                    return Err(e);
+                }
+            };
+        }
+        Ok(WaveTankStep {
+            piston: PistonStep {
+                motion,
+                force,
+                impulse,
+            },
+            fixed_force,
+            fixed_impulse,
+            surface,
         })
     }
 }

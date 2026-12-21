@@ -1,8 +1,17 @@
 #!/usr/bin/env bash
 # Host reference for utest_DEM_meshrolling. No CUDA compiler or device required.
-# Run: [CHRONO_ROOT=/path/to/chrono] dem-mesh-rolling.sh OUT
+# Run: [CHRONO_ROOT=/path/to/chrono] dem-mesh-rolling.sh OUT [--seam]
 # Rows: step,time,xyz,vxyz,omegaY,KE (unit test convention),normal load.
+# --seam uses two triangles sharing one friction history in both face orders.
+# Rows contain order, step, time, post-step position, velocity, spin, physical KE,
+# test KE, mesh force, mesh torque, grain torque, hit count, then per incoming
+# hit its face, overlap, world point and world normal into the grain.
 set -euo pipefail
+case "${2:-}" in
+    "") seam=0 ;;
+    --seam) seam=1 ;;
+    *) echo "unknown scenario" >&2; exit 1 ;;
+esac
 root=${CHRONO_ROOT:-$(cd "$(dirname "$0")/../../.." && pwd)}
 mkdir -p "${1:?Provide the output directory}"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/dem-mesh-rolling.XXXXXXXX")
@@ -62,6 +71,20 @@ namespace ChSystemDem_impl { using GranSphereDataPtr=Data*; using GranParamsPtr=
 #define ABORTABORTABORT(msg) throw std::runtime_error(msg)
 #include "helpers.inc"
 
+CPP
+if (( seam )); then
+    # Preserve user units in the CPU replay. The device contact routine
+    # normally receives an integer radius in internal simulation units.
+    sed -n '/double3 face_normal(/,/^}/p' "$src/ChDemGpuMathUtils.cuh" | host > "$tmp/collision.inc"
+    sed -n '/bool snap_to_face(/,/^}/p; /bool face_sphere_cd(/,/^}/p' "$src/ChDemCollision.cuh" | host |
+        sed 's/const int radius/const double radius/' >> "$tmp/collision.inc"
+    sed -n '/^float ChSystemDem_impl::ComputeTotalKE(/,/^}/ {
+        /return 0.5 \* m \* v2_UU/p
+    }' "$root/src/chrono_dem/physics/ChSystemDem_impl.cpp" > "$tmp/energy.inc"
+    test "$(wc -l < "$tmp/energy.inc")" -eq 1
+    cat "$(dirname "$0")/dem-mesh-seam.cpp" >> "$tmp/reference.cpp"
+else
+cat >> "$tmp/reference.cpp" <<'CPP'
 int main(int argc, char** argv) {
     // The fixture stays in the strict interior of the single horizontal
     // triangle, so its closest point is the vertical projection.
@@ -123,5 +146,6 @@ int main(int argc, char** argv) {
     return 4;
 }
 CPP
+fi
 "${CXX:-c++}" -std=c++17 -O0 -g0 "$tmp/reference.cpp" -o "$tmp/reference"
 "$tmp/reference" "$root/data/testing/dem/one_facet.obj" > "$1/cpp.csv"

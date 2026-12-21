@@ -1,9 +1,17 @@
 #!/usr/bin/env bash
-# bash fluid-piston.sh BUILD OUT
+# bash fluid-piston.sh BUILD OUT [--tank]
 # Host replay of the original demo's delayed wave and CfdCalcDvDt_D pair
 # force. The marker projection, kernel weights and RK2 loop are independent.
-# Four fluid samples between one piston and one fixed wall, no gravity.
+# Default: four fluid samples between one piston and one fixed wall, no gravity.
+# --tank: three-dimensional gravity tank and five free-surface gauges.
+# Each tank row contains step, piston force, fixed-wall force, piston impulse,
+# fixed-wall impulse (each XYZ), then five pairs of count and max height.
 set -euo pipefail
+case "${3:-}" in
+    "") name=fluid-piston; opt=-O0 ;;
+    --tank) name=fluid-tank; opt=-O2 ;;
+    *) echo "unknown scenario" >&2; exit 1 ;;
+esac
 build=$(realpath "${1:?Chrono_core build directory}")
 mkdir -p "${2:?output directory}"
 out=$(realpath "$2")
@@ -37,6 +45,7 @@ bool IsBceMarker(Real x){return x>=0;}
 bool IsFluidParticle(Real x){return x<0;}
 enum class ViscosityMethod {ARTIFICIAL_UNILATERAL, LAMINAR};
 struct {
+    Real volume0=0, free_surface_threshold=2.4;
     Real h=0.025, markerMass=0.015625, Cs=40, epsMinMarkersDis=0.01;
     Real density_delta=0.1, artificial_viscosity=0.02, mu0=1;
     bool use_delta_sph=true;
@@ -47,6 +56,27 @@ sed -n '/^class WaveFunction : public ChFunction {/,/^};/p' \
     "$root/src/demos/fsi/sph/demo_FSI-SPH_WaveTank.cpp" >> "$tmp/host.cpp"
 echo 'Real4' >> "$tmp/host.cpp"
 sed -n '/^CfdCalcDvDt_D(Real3/,/^}/p' "$root/src/chrono_fsi/sph/physics/SphForceWCSPH.cu" >> "$tmp/host.cpp"
+if [[ $name == fluid-tank ]]; then
+    rhs="$root/src/chrono_fsi/sph/physics/SphForceWCSPH.cu"
+    cat >> "$tmp/host.cpp" <<'CPP'
+Real3 operator-(Real3 v) { return {-v.x,-v.y,-v.z}; }
+void accumulate(Real& nabla_r, Real3 dist3, Real3 gradW) {
+CPP
+    sed -n '/^__global__ void CfdCalcRHS_D(/,/^}/ {
+        /nabla_r += paramsD.volume0/p
+    }' "$rhs" >> "$tmp/host.cpp"
+    cat >> "$tmp/host.cpp" <<'CPP'
+}
+bool is_surface(Real nabla_r) {
+    constexpr int index=0;
+    int sortedFreeSurfaceIdD[1];
+CPP
+    sed -n '/^__global__ void CfdCalcRHS_D(/,/^}/ {
+        /sortedFreeSurfaceIdD\[index\] = /p
+    }' "$rhs" >> "$tmp/host.cpp"
+    echo '    return sortedFreeSurfaceIdD[index] != 0; }' >> "$tmp/host.cpp"
+    cat "$(dirname "$0")/fluid-tank.cpp" >> "$tmp/host.cpp"
+else
 cat >> "$tmp/host.cpp" <<'CPP'
 constexpr double dt=1./4096, h=.025, stroke=.001, delay=.125, hz=2;
 struct State {double x,v,rho;};
@@ -136,7 +166,8 @@ int main() {
     }
 }
 CPP
-"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
+fi
+"${CXX:-$compiler}" -std=c++17 "$opt" -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/host.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/host"
-"$tmp/host" > "$out/fluid-piston.csv"
+"$tmp/host" > "$out/$name.csv"
