@@ -47,11 +47,14 @@ impl<'a> Metadata<'a> {
             }
             // Object keys are sorted. For operators the first operand is
             // visited before the second, matching ChFunctionOperator::ArchiveIn.
-            if class.starts_with("ChFunction")
-                && self.function_classes.insert(class)
-                && !o.contains(&format!("_version_{class}"))
-            {
-                return None;
+            // ChFunctionCycloidal only calls the base archive, without
+            // writing or consuming a version for its concrete class.
+            if class.starts_with("ChFunction") {
+                let needs_version =
+                    class != "ChFunctionCycloidal" && self.function_classes.insert(class);
+                if o.contains(&format!("_version_{class}")) != needs_version {
+                    return None;
+                }
             }
         }
         if o.contains("_reference_ID") {
@@ -583,19 +586,51 @@ impl SystemArchive {
     }
     /// Change a constant motor command or operand and all references to it atomically.
     pub fn set_constant(&mut self, id: u32, value: f64) -> bool {
-        // Visit the stored definitions only. Traversing references here could
-        // apply the same edit repeatedly on a shared function graph.
-        fn update(f: &mut Object, id: u32, value: f64) -> bool {
+        self.functions.constant(id).is_some()
+            && value.is_finite()
+            && self.edit_function(id, |node| node.set_number("m_constant", value))
+    }
+
+    /// Replace a shared ChFunctionPoly's coefficients in ascending power
+    /// order. Accepts `1..=64` finite entries. Checkpoints are read-only.
+    pub fn set_polynomial(&mut self, id: u32, coefficients: &[f64]) -> bool {
+        (1..=functions::MAX_COEFFICIENTS).contains(&coefficients.len())
+            && self.edit_function(id, |node| {
+                if node.string("_type")? != "ChFunctionPoly" {
+                    return None;
+                }
+                node.set_archive_numbers("m_coeffs", coefficients)
+            })
+    }
+
+    /// Set the signed rise of a shared Poly23, Poly345, Cycloidal or
+    /// ConstAcc profile. Durations, transition times and aliases are retained.
+    pub fn set_height(&mut self, id: u32, height: f64) -> bool {
+        height.is_finite()
+            && self.edit_function(id, |node| {
+                let field = match node.string("_type")? {
+                    "ChFunctionPoly23" => "m_ampl",
+                    "ChFunctionPoly345" | "ChFunctionCycloidal" => "m_height",
+                    "ChFunctionConstAcc" => "m_displacement",
+                    _ => return None,
+                };
+                node.set_number(field, height)
+            })
+    }
+
+    fn edit_function(&mut self, id: u32, edit: impl Fn(&mut Object) -> Option<()>) -> bool {
+        // Only definitions store command data. Editing an alias would
+        // duplicate an object and break shared identity on C++ reload.
+        fn update(f: &mut Object, id: u32, edit: &impl Fn(&mut Object) -> Option<()>) -> bool {
             if f.id("_object_ID") == Some(id) {
-                return f.set_number("m_constant", value).is_some();
+                return edit(f).is_some();
             }
             ["m_first_fun", "m_second_fun"].into_iter().any(|key| {
                 f.object_mut(key)
-                    .is_some_and(|child| update(child, id, value))
+                    .is_some_and(|child| update(child, id, edit))
             })
         }
-
-        if self.time != 0. || self.functions.constant(id).is_none() || !value.is_finite() {
+        if self.time != 0. {
             return false;
         }
         let mut updated = self.source.clone();
@@ -606,7 +641,7 @@ impl SystemArchive {
                 .objects_mut("links")?;
             for motor in links {
                 let f = motor.object_mut("m_func")?;
-                if update(f, id, value) {
+                if update(f, id, &edit) {
                     return Self::read(updated, false);
                 }
             }

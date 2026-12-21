@@ -214,3 +214,55 @@ pub extern "C" fn line_distance_pass(samples: usize, sum: f64, maximum: f64, pas
         data.len()
     })
 }
+
+// A self-contained reconstruction record. After degree and point count
+// the remaining values can be passed straight to nurbs_new with both
+// optional arrays enabled in another Wasm instance.
+fn pack_curve(data: &mut Vec<f64>, curve: &Nurbs) {
+    data.extend([curve.basis().degree() as f64, curve.points().len() as f64]);
+    data.extend(curve.points().iter().flat_map(|p| [p.x, p.y, p.z]));
+    data.extend_from_slice(curve.basis().knots());
+    data.extend_from_slice(curve.weights());
+}
+
+fn export_curves(write: impl FnOnce(&Nurbs, &mut Vec<f64>) -> Option<()>) -> usize {
+    CURVE.with_borrow(|curve| {
+        let Some(Curve::Rational(n)) = curve else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            if write(n, data).is_some() {
+                data.len()
+            } else {
+                0
+            }
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn nurbs_definition() -> usize {
+    export_curves(|n, data| {
+        pack_curve(data, n);
+        Some(())
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn nurbs_split(t: f64) -> usize {
+    export_curves(|n, data| {
+        let (left, right) = n.split(t)?;
+        pack_curve(data, &left);
+        pack_curve(data, &right);
+        Some(())
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn nurbs_trim(start: f64, end: f64) -> usize {
+    export_curves(|n, data| {
+        pack_curve(data, &n.trim(start, end)?);
+        Some(())
+    })
+}

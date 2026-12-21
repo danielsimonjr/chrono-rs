@@ -3,6 +3,8 @@
 
 use crate::{bspline::Basis, line_spline::Line, math::Vec3, quadrature::GaussLegendre};
 
+mod split;
+
 /// A bounded ChLine projection, including the estimated point even if the
 /// iteration limit was reached before the requested tolerance.
 #[derive(Clone, Copy, Debug, PartialEq)]

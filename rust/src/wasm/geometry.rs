@@ -452,3 +452,34 @@ pub extern "C" fn mesh_sweep(
         }
     })
 }
+
+#[no_mangle]
+pub extern "C" fn rotating_triangle_sweep(ra: f64, rb: f64, tolerance: f64) -> i32 {
+    use crate::geometry::{rotating_triangle_sweep, RotationSweepError};
+    DATA.with_borrow_mut(|data| {
+        let Some((vectors, poses)) = data.split_first_chunk::<30>() else {
+            return -1;
+        };
+        let Some((a, b)) = contact_poses(poses) else {
+            return -1;
+        };
+        let v = |i: usize| Vec3::new(vectors[i], vectors[i + 1], vectors[i + 2]);
+        match rotating_triangle_sweep(
+            [contact_vectors(vectors), contact_vectors(&vectors[9..])],
+            [a, b],
+            [v(18), v(21)],
+            [v(24), v(27)],
+            [ra, rb],
+            tolerance,
+        ) {
+            Ok(Some(interval)) => {
+                data.clear();
+                data.extend([interval.lower, interval.upper]);
+                2
+            }
+            Ok(None) => 0,
+            Err(RotationSweepError::InvalidInput) => -1,
+            Err(RotationSweepError::NonConvergence) => -2,
+        }
+    })
+}

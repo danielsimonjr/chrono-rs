@@ -1,0 +1,137 @@
+{
+	"sequence"	:
+	{
+		"_version_ChFunctionSequence"	: 0,
+		"_version_N6chrono10ChFunctionE"	: 0,
+		"m_start"	: 0,
+		"m_functions"	:
+		[
+			{
+				"_version_N6chrono10ChFseqNodeE"	: 0,
+				"fx"	:
+				{
+					"_type"	: "ChFunctionPoly",
+					"_object_ID"	: 1000000001,
+					"_version_ChFunctionPoly"	: 0,
+					"m_coeffs"	:
+					[
+						0,
+						-0.25,
+						4,
+						-8
+					]
+				},
+				"duration"	: 0.25,
+				"weight"	: 1,
+				"t_start"	: 0,
+				"t_end"	: 0.25,
+				"Iy"	: 0,
+				"Iydt"	: 0,
+				"Iydtdt"	: 0,
+				"y_cont"	: false,
+				"ydt_cont"	: false,
+				"ydtdt_cont"	: false
+			},
+			{
+				"fx"	:
+				{
+					"_type"	: "ChFunctionPoly23",
+					"_object_ID"	: 1000000002,
+					"_version_ChFunctionPoly23"	: 0,
+					"m_ampl"	: 0.0625,
+					"m_x_start"	: 0.015625,
+					"m_x_end"	: 0.109375
+				},
+				"duration"	: 0.25,
+				"weight"	: 1,
+				"t_start"	: 0.25,
+				"t_end"	: 0.5,
+				"Iy"	: 0,
+				"Iydt"	: 0,
+				"Iydtdt"	: 0,
+				"y_cont"	: false,
+				"ydt_cont"	: false,
+				"ydtdt_cont"	: false
+			},
+			{
+				"fx"	:
+				{
+					"_type"	: "ChFunctionPoly345",
+					"_object_ID"	: 1000000003,
+					"_version_ChFunctionPoly345"	: 0,
+					"m_height"	: 0.0625,
+					"m_width"	: 0.125
+				},
+				"duration"	: 0.25,
+				"weight"	: 1,
+				"t_start"	: 0.5,
+				"t_end"	: 0.75,
+				"Iy"	: 0,
+				"Iydt"	: 0,
+				"Iydtdt"	: 0,
+				"y_cont"	: false,
+				"ydt_cont"	: false,
+				"ydtdt_cont"	: false
+			},
+			{
+				"fx"	:
+				{
+					"_type"	: "ChFunctionCycloidal",
+					"_object_ID"	: 1000000004,
+					"m_height"	: 0.0625,
+					"m_width"	: 0.125
+				},
+				"duration"	: 0.25,
+				"weight"	: 1,
+				"t_start"	: 0.75,
+				"t_end"	: 1,
+				"Iy"	: 0,
+				"Iydt"	: 0,
+				"Iydtdt"	: 0,
+				"y_cont"	: false,
+				"ydt_cont"	: false,
+				"ydtdt_cont"	: false
+			},
+			{
+				"fx"	:
+				{
+					"_type"	: "ChFunctionConstAcc",
+					"_object_ID"	: 1000000005,
+					"_version_ChFunctionConstAcc"	: 0,
+					"m_displacement"	: 0.0625,
+					"m_duration"	: 0.125,
+					"m_accel2_start"	: 0.75,
+					"m_accel1_end"	: 0.25
+				},
+				"duration"	: 0.25,
+				"weight"	: 1,
+				"t_start"	: 1,
+				"t_end"	: 1.25,
+				"Iy"	: 0,
+				"Iydt"	: 0,
+				"Iydtdt"	: 0,
+				"y_cont"	: false,
+				"ydt_cont"	: false,
+				"ydtdt_cont"	: false
+			},
+			{
+				"fx"	:
+				{
+					"_type"	: "ChFunctionPoly",
+					"_reference_ID"	: 1000000001
+				},
+				"duration"	: 0.25,
+				"weight"	: 1,
+				"t_start"	: 1.25,
+				"t_end"	: 1.5,
+				"Iy"	: 0,
+				"Iydt"	: 0,
+				"Iydtdt"	: 0,
+				"y_cont"	: false,
+				"ydt_cont"	: false,
+				"ydtdt_cont"	: false
+			}
+		],
+		"m_clamped"	: false
+	}
+}

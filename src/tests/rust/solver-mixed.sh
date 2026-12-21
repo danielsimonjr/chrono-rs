@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Usage: bash solver-mixed.sh BUILD OUT [--precondition]
+# Usage: bash solver-mixed.sh BUILD OUT [--precondition|--blocks]
+blocks=false
 case "${3:-}" in
     "") precondition=false ;;
     --precondition) precondition=true ;;
-    *) echo "Expected --precondition" >&2; exit 1 ;;
+    --blocks) blocks=true; precondition=false ;;
+    *) echo "Expected --precondition or --blocks" >&2; exit 1 ;;
 esac
 build=$(realpath "${1:?Chrono_core build directory}")
 mkdir -p "${2:?output directory}"
@@ -18,6 +20,8 @@ trap 'rm -rf "$tmp"' EXIT
 # Output: case, nv, nc, contact count, friction, lock penalty, inverse
 # masses, free velocities, constraint rows and 12 cold solves. Each
 # cold solve is followed by a warm solve with a changed external impulse.
+# --blocks replaces the mass diagonal by two row-major 6-by-6 inverse mass
+# blocks. Cases 0..3 use no preconditioner, cases 4..7 enable it.
 cat > "$tmp/mixed.cpp" <<'CPP'
 #include "chrono/solver/ChSolverADMM.h"
 #include "chrono/solver/ChSolverBB.h"
@@ -37,13 +41,13 @@ void emit(const ChVectorDynamic<>& v) {
 class Capture : public ChSolverBB {
   public:
     int scene;
-    static constexpr bool precondition = PRECONDITION;
+    bool precondition;
     double Solve(ChSystemDescriptor& d) override {
         int n = d.CountActiveVariables(), m = d.CountActiveConstraints();
         int contacts = scene == 0 ? 0 : (scene == 3 ? 2 : 1);
         if (n != 12 || m != 3 + 3 * contacts)
             throw std::runtime_error("Unexpected dimensions");
-        double penalty = scene >= 2 ? .025 : (precondition ? .001 : 1e-9);
+        double penalty = scene >= 2 ? .025 : (precondition || MASS_BLOCKS ? .001 : 1e-9);
         if (scene == 2)
             d.GetConstraints()[0]->SetComplianceTerm(.004);
         if (scene == 3) {
@@ -63,8 +67,27 @@ class Capture : public ChSolverBB {
         d.FromVariablesToVector(inv);
         d.SchurComplementUpdateConstraints(true);
         d.SchurComplementRHS(b, &free);
-        std::cout << scene << ',' << n << ',' << m << ',' << contacts << ',' << double(.4f) << ',' << penalty;
-        emit(inv);
+        int id = scene + (MASS_BLOCKS && precondition ? 4 : 0);
+        std::cout << id << ',' << n << ',' << m << ',' << contacts << ',' << double(.4f) << ',' << penalty;
+        if (MASS_BLOCKS) {
+            for (auto* v : d.GetVariables()) {
+                if (!v->IsActive())
+                    continue;
+                if (v->GetDOF() != 6)
+                    throw std::runtime_error("Expected two rigid bodies");
+                ChMatrixDynamic<> block(6, 6);
+                for (int j = 0; j < 6; ++j) {
+                    ChVectorDynamic<> unit = ChVectorDynamic<>::Unit(6, j);
+                    ChVectorDynamic<> column(6);
+                    v->ComputeMassInverseTimesVector(column, unit);
+                    block.col(j) = column;
+                }
+                for (int i = 0; i < 6; ++i)
+                    emit(block.row(i).transpose());
+            }
+        } else {
+            emit(inv);
+        }
         emit(free);
         for (int i = 0; i < m; ++i) {
             auto* c = d.GetConstraints().at(i);
@@ -101,12 +124,14 @@ class Capture : public ChSolverBB {
                 emit(l);
 
                 // Keep the descriptor's previous velocity and multipliers.
-                // Change only the applied impulse on the first body's X DOF.
+                // Use an angular impulse to exercise off-diagonal coupling.
                 auto* first = d.GetVariables().front();
                 if (!first->IsActive() || first->GetOffset() != 0)
                     throw std::runtime_error("Expected active first body");
-                auto before = first->Force()[0];
-                first->Force()[0] += .125;
+                int axis = MASS_BLOCKS ? 3 : 0;
+                double impulse = MASS_BLOCKS ? .004 : .125;
+                auto before = first->Force()[axis];
+                first->Force()[axis] += impulse;
                 s.EnableWarmStart(true);
                 s.SetMaxIterations(6);
                 s.SetTolerancePrimal(0);
@@ -114,10 +139,10 @@ class Capture : public ChSolverBB {
                 s.Solve(d);
                 d.FromVariablesToVector(v);
                 d.FromConstraintsToVector(l);
-                std::cout << ',' << .125 << ',' << 6 << ',' << s.GetErrorPrimal() << ',' << s.GetErrorDual();
+                std::cout << ',' << impulse << ',' << 6 << ',' << s.GetErrorPrimal() << ',' << s.GetErrorDual();
                 emit(v);
                 emit(l);
-                first->Force()[0] = before;
+                first->Force()[axis] = before;
             }
         }
         std::cout << '\n';
@@ -127,7 +152,9 @@ class Capture : public ChSolverBB {
 
 int main() {
     std::cout << std::setprecision(17);
-    for (int scene = 0; scene < (Capture::precondition ? 4 : 3); ++scene) {
+    int count = MASS_BLOCKS ? 8 : (PRECONDITION ? 4 : 3);
+    for (int id = 0; id < count; ++id) {
+        int scene = id % 4;
         ChSystemNSC sys;
         sys.SetNumThreads(1,1,1);
         sys.SetGravityY();
@@ -138,6 +165,10 @@ int main() {
         auto sphere = std::make_shared<ChBodyEasySphere>(0.2, 60., false, true, mat);
         sphere->SetPos({0.,.199,0.});
         sphere->SetPosDt({scene == 2 ? .02 : .8, -.5, .1});
+        if (MASS_BLOCKS) {
+            sphere->SetInertiaXX({.034,.039,.033});
+            sphere->SetInertiaXY({.004,-.003,.006});
+        }
         sys.Add(sphere);
         std::shared_ptr<ChBody> partner;
         if (scene == 3) {
@@ -149,6 +180,10 @@ int main() {
             partner->SetPos({.15,.6,.05});
         }
         partner->SetPosDt({.1, .15, -.08});
+        if (MASS_BLOCKS) {
+            partner->SetInertiaXX({.045,.042,.049});
+            partner->SetInertiaXY({-.007,.005,.004});
+        }
         sys.Add(partner);
         auto joint = std::make_shared<ChLinkMateGeneric>(true,true,true,false,false,false);
         joint->Initialize(partner, sphere, ChFramed({.05,.4,.025}, QUNIT));
@@ -161,12 +196,13 @@ int main() {
         }
         auto solver = std::make_shared<Capture>();
         solver->scene = scene;
+        solver->precondition = PRECONDITION || id >= 4;
         sys.SetSolver(solver);
         sys.DoStepDynamics(.005);
     }
 }
 CPP
-"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -DPRECONDITION="$precondition" \
+"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -DPRECONDITION="$precondition" -DMASS_BLOCKS="$blocks" \
     -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build" -isystem "$eigen" "$tmp/mixed.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/mixed"
 "$tmp/mixed" > "$out/cpp.csv"

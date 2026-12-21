@@ -138,6 +138,18 @@ impl Object {
         Some(())
     }
 
+    /// Replace a populated numeric array in a staged archive.
+    pub(crate) fn set_archive_numbers(&mut self, key: &str, values: &[f64]) -> Option<()> {
+        let Value::VehicleNumbers(current) = self.0.get_mut(key)? else {
+            return None;
+        };
+        if values.is_empty() || !values.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        *current = values.to_vec();
+        Some(())
+    }
+
     pub(crate) fn empty_array(&self, key: &str) -> bool {
         matches!(self.0.get(key), Some(Value::EmptyArray))
     }

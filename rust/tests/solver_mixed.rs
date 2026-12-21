@@ -6,7 +6,7 @@ mod admm;
 
 #[test]
 fn mixed_cpp_reactions() {
-    admm::replay(include_str!("solver-mixed.csv"), false);
+    admm::replay(include_str!("solver-mixed.csv"), false, false);
 }
 
 #[test]

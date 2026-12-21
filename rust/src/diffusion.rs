@@ -179,6 +179,123 @@ pub fn gradient(
     }
 }
 
+/// Integrate a nodally interpolated source density over the mesh to obtain
+/// consistent nodal loads for [crate::field::Field::solve]. For heating,
+/// densities are in W/m³ and the returned entries are watts. Quadratic
+/// corner contributions can be negative even for positive density.
+pub fn volume_sources(mesh: &MeshData, density: &[f64]) -> Result<Vec<f64>, LinearError> {
+    validate_field(mesh, density)?;
+    let mut power = vec![0.; density.len()];
+    for &ids in &mesh.tetrahedra {
+        let (volume, _) =
+            shape_gradients(coordinates(mesh, ids)?).ok_or(LinearError::InvalidInput)?;
+        let sum = ids.into_iter().map(|i| density[i]).sum::<f64>();
+        for i in ids {
+            power[i] += volume * ((sum + density[i]) / 20.);
+        }
+    }
+    for &ids in &mesh.quadratic {
+        for s in quadratic::quadrature(&coordinates(mesh, ids)?)? {
+            let source = ids
+                .iter()
+                .zip(s.shape)
+                .map(|(&i, n)| density[i] * n)
+                .sum::<f64>();
+            for (i, shape) in ids.into_iter().zip(s.shape) {
+                power[i] += s.weight * shape * source;
+            }
+        }
+    }
+    if !power.iter().all(|q| q.is_finite()) {
+        return Err(LinearError::NumericalBreakdown);
+    }
+    Ok(power)
+}
+
+fn validate_field(mesh: &MeshData, values: &[f64]) -> Result<(), LinearError> {
+    if mesh.tetrahedra.is_empty() == mesh.quadratic.is_empty()
+        || values.len() != mesh.points.len()
+        || !values.iter().all(|v| v.is_finite())
+    {
+        return Err(LinearError::InvalidInput);
+    }
+    Ok(())
+}
+
+/// Integrate the outward Fourier heat flow in watts on each exterior face,
+/// using the temperature gradient of the adjacent tetrahedron. The order is
+/// that of [MeshData::boundary] or [MeshData::quadratic_boundary]. Conductivity
+/// is a positive scalar in W/(m K). This direct gradient estimate can differ from the
+/// discrete boundary load. Use [crate::field::Solution::reactions] for the
+/// discrete balance at prescribed nodes.
+pub fn boundary_heat_flow(
+    mesh: &MeshData,
+    temperature: &[f64],
+    conductivity: f64,
+) -> Result<Vec<f64>, LinearError> {
+    validate_field(mesh, temperature)?;
+    if !conductivity.is_finite() || conductivity <= 0. {
+        return Err(LinearError::InvalidInput);
+    }
+    // Boundary extraction checks cell and surface topology and orders the
+    // exterior by sorted corner triples. Find the owner without relying on
+    // local winding or coordinate proximity.
+    let faces = if mesh.quadratic.is_empty() {
+        mesh.boundary().map_err(|_| LinearError::InvalidEntry)?
+    } else {
+        mesh.quadratic_boundary()
+            .map_err(|_| LinearError::InvalidEntry)?
+            .into_iter()
+            .map(|f| [f[0], f[1], f[2]])
+            .collect()
+    };
+    let mut flow = vec![0.; faces.len()];
+    let keys: Vec<_> = faces
+        .iter()
+        .map(|&f| {
+            let mut key = f;
+            key.sort_unstable();
+            key
+        })
+        .collect();
+    let cells = mesh
+        .tetrahedra
+        .iter()
+        .copied()
+        .chain(mesh.quadratic.iter().map(|q| [q[0], q[1], q[2], q[3]]));
+    for (element, corners) in cells.enumerate() {
+        for opposite in 0..4 {
+            let mut key: [usize; 3] = std::array::from_fn(|j| corners[(opposite + j + 1) % 4]);
+            key.sort_unstable();
+            let Ok(face) = keys.binary_search(&key) else {
+                continue;
+            };
+            let integral = if mesh.quadratic.is_empty() {
+                let [a, b, c] = coordinates(mesh, faces[face])?;
+                let area = (b - a).cross(c - a) * 0.5;
+                gradient(mesh, temperature, element, [0.25; 4])?.dot(area)
+            } else {
+                let ids = mesh.quadratic[element];
+                let p = coordinates(mesh, ids)?;
+                let mut total = 0.;
+                for s in quadratic::face_quadrature(&p, opposite)? {
+                    let mut g = Vec3::ZERO;
+                    for (i, d) in ids.into_iter().zip(s.gradient) {
+                        g += d * (temperature[i] - temperature[ids[0]]);
+                    }
+                    total += g.dot(s.area);
+                }
+                total
+            };
+            flow[face] = -conductivity * integral;
+            if !flow[face].is_finite() {
+                return Err(LinearError::NumericalBreakdown);
+            }
+        }
+    }
+    Ok(flow)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
