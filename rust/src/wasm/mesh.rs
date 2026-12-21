@@ -819,6 +819,7 @@ enum BatchParameters {
     Fixed,
     Kinematic,
     Compliant,
+    Cohesive,
 }
 
 macro_rules! rigid_batch_export {
@@ -885,8 +886,8 @@ rigid_batch_export!(mesh_step_rigid_stack, Stack);
 // gives each deformable face a filter. FaceMaterials also gives each face
 // a material. FaceMargins uses the same per-face order for all three lists.
 // Fixed and Kinematic append a 0 or 1 per rigid body after the filters.
-// Compliant uses Kinematic's layout with five doubles per material:
-// friction, restitution, normal compliance, tangent compliance, damping.
+// Compliant extends friction and restitution with normal compliance,
+// tangent compliance and damping. Cohesive adds a sixth value per material.
 macro_rules! rigid_stack_export {
     ($name:ident, $parameters:ident) => {
         #[no_mangle]
@@ -929,6 +930,7 @@ rigid_stack_export!(mesh_step_rigid_stack_face_margins, FaceMargins);
 rigid_stack_export!(mesh_step_rigid_stack_fixed, Fixed);
 rigid_stack_export!(mesh_step_rigid_stack_kinematic, Kinematic);
 rigid_stack_export!(mesh_step_rigid_stack_compliant, Compliant);
+rigid_stack_export!(mesh_step_rigid_stack_cohesive, Cohesive);
 
 fn step_rigid_batch(
     dt: f64,
@@ -989,6 +991,11 @@ fn step_rigid_batch(
         let (ids, parameters) = input.split_at_checked(3 * face_count)?;
         let per_surface = 2 * (body_count + 1);
         let per_face = 2 * (body_count + face_count);
+        let material_width = match layout {
+            BatchParameters::Cohesive => 6,
+            BatchParameters::Compliant => 5,
+            _ => 2,
+        };
         let (margin_len, material_len, filter_len) = match layout {
             BatchParameters::Shared(..) => (0, if separate { per_surface } else { 0 }, 0),
             BatchParameters::Margins => (per_surface, per_surface, 0),
@@ -998,12 +1005,17 @@ fn step_rigid_batch(
             BatchParameters::FaceMargins | BatchParameters::Fixed | BatchParameters::Kinematic => {
                 (per_face, per_face, per_face)
             }
-            BatchParameters::Compliant => (per_face, 5 * (body_count + face_count), per_face),
+            BatchParameters::Compliant | BatchParameters::Cohesive => (
+                per_face,
+                material_width * (body_count + face_count),
+                per_face,
+            ),
         };
         let (margins, rest) = parameters.split_at_checked(margin_len)?;
         let (coefficients, rest) = rest.split_at_checked(material_len)?;
         let (filters, flags) = rest.split_at_checked(filter_len)?;
-        let compliant = matches!(layout, BatchParameters::Compliant);
+        let cohesive = matches!(layout, BatchParameters::Cohesive);
+        let compliant = cohesive || matches!(layout, BatchParameters::Compliant);
         let has_flags =
             compliant || matches!(layout, BatchParameters::Fixed | BatchParameters::Kinematic);
         let flag_count = if has_flags { body_count } else { 0 };
@@ -1020,37 +1032,26 @@ fn step_rigid_batch(
             .collect::<Option<Vec<_>>>()?;
         let faces = read_faces(ids)?;
         let margins = margins.as_chunks::<2>().0.to_vec();
-        let (materials, compliance): (Vec<_>, Vec<_>) = if compliant {
-            coefficients
-                .as_chunks::<5>()
-                .0
-                .iter()
-                .map(|&[friction, restitution, normal, tangent, damping]| {
-                    (
-                        SurfaceMaterial {
-                            friction,
-                            restitution,
-                        },
-                        SurfaceCompliance {
-                            normal,
-                            tangent,
-                            damping,
-                        },
-                    )
-                })
-                .unzip()
-        } else {
-            let materials = coefficients
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|&[friction, restitution]| SurfaceMaterial {
-                    friction,
-                    restitution,
-                })
-                .collect();
-            (materials, Vec::new())
-        };
+        let count = material_len / material_width;
+        let mut materials = Vec::with_capacity(count);
+        let mut compliance = Vec::with_capacity(if compliant { count } else { 0 });
+        let mut cohesion = Vec::with_capacity(if cohesive { count } else { 0 });
+        for row in coefficients.chunks_exact(material_width) {
+            materials.push(SurfaceMaterial {
+                friction: row[0],
+                restitution: row[1],
+            });
+            if compliant {
+                compliance.push(SurfaceCompliance {
+                    normal: row[2],
+                    tangent: row[3],
+                    damping: row[4],
+                });
+            }
+            if cohesive {
+                cohesion.push(row[5]);
+            }
+        }
         let filters = if matches!(layout, BatchParameters::Margins) {
             vec![(0, 0x7fff); body_count + 1]
         } else {
@@ -1071,6 +1072,26 @@ fn step_rigid_batch(
             .with_borrow_mut(|mesh| {
                 TRIANGLE_HISTORY.with_borrow_mut(|history| {
                     let BatchParameters::Shared(radii, envelopes) = layout else {
+                        if cohesive {
+                            return mesh
+                                .step_rigid_stack_cohesive(
+                                    dt,
+                                    &mut bodies,
+                                    &faces,
+                                    &margins,
+                                    &materials,
+                                    &compliance,
+                                    &cohesion,
+                                    &filters,
+                                    &prescribed,
+                                    bounce_threshold,
+                                    settings,
+                                    history,
+                                )
+                                .map(|hits| {
+                                    (hits.surface.rigid, hits.surface.internal, hits.pairs)
+                                });
+                        }
                         if compliant {
                             return mesh
                                 .step_rigid_stack_compliant(

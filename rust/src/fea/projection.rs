@@ -361,7 +361,7 @@ impl EdgePair {
             return Err(Error::InvalidProjection);
         }
         Ok(Some(Hit {
-            compliance: Default::default(),
+            interface: Default::default(),
             participants: Participants::Edges {
                 ids,
                 weights,
@@ -407,8 +407,14 @@ enum Participants {
     },
 }
 
-struct Hit {
+#[derive(Clone, Copy, Default)]
+struct Interface {
     compliance: crate::physics::ContactCompliance,
+    cohesion: f64,
+}
+
+struct Hit {
+    interface: Interface,
     participants: Participants,
     axes: [Vec3; 3],
     gap: f64,
@@ -452,7 +458,7 @@ impl Target for PlaneContact {
             return Err(Error::NonFinite);
         }
         Ok((gap <= 0.).then_some(Hit {
-            compliance: Default::default(),
+            interface: Default::default(),
             participants: Participants::Node(plane.node),
             axes,
             gap,
@@ -517,7 +523,7 @@ impl NodeTriangle {
         }
         Ok(Some(Witness {
             hit: Hit {
-                compliance: Default::default(),
+                interface: Default::default(),
                 participants: Participants::Node(self.node),
                 axes: crate::math::contact_axes(normal),
                 gap: distance - self.radius,
@@ -1051,7 +1057,10 @@ impl Mesh {
             if !rebound.is_finite() {
                 return Err(Error::NonFinite);
             }
-            let law = surface.compliance;
+            let Interface {
+                compliance: law,
+                cohesion,
+            } = surface.interface;
             // ChContactContainerNSC reuses sliding constraints in callback
             // order. ChContactNSC only writes their diagonal terms when a
             // compliant contact settles, even with warm starting disabled.
@@ -1065,10 +1074,20 @@ impl Mesh {
                 normal = law.normal * factor;
                 tangent = law.tangential * factor;
                 (-gap * (h + law.damping).recip()).min(limit)
+            } else if cohesion > 0. {
+                // A cohesive rigid contact can resist separation within
+                // the collision envelope without trying to close the gap.
+                (-gap * scale).clamp(0., limit)
             } else {
                 (-gap * scale).min(limit)
             };
-            let mut row = Constraint::unilateral(jacobian(n), -target - n.dot(support_velocity));
+            let bias = -target - n.dot(support_velocity);
+            let mut row = if cohesion > 0. {
+                // Chrono shifts the friction cone by an impulse, not a force.
+                Constraint::bounded(jacobian(n), bias, -cohesion, f64::INFINITY)
+            } else {
+                Constraint::unilateral(jacobian(n), bias)
+            };
             row.compliance = normal;
             rows.push(row);
             for axis in [u, v] {

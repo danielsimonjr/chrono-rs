@@ -2,7 +2,7 @@
 use super::{
     bullet, CollisionMesh, ConstraintPair, Error, ExplicitMethod, Frame, Mesh, Motion, Projection,
     RigidContact, RigidMesh, RigidTriangle, StackLaws, SurfaceCompliance, SurfaceMaterial,
-    TriangleContact, Vec3, NO_EDGES,
+    SurfaceProperties, TriangleContact, Vec3, NO_EDGES,
 };
 use crate::geometry;
 use std::collections::BTreeSet;
@@ -340,7 +340,7 @@ impl Mesh {
             return Err(Error::InvalidProjection);
         }
         self.filtered_batch(
-            &[],
+            SurfaceProperties::default(),
             dt,
             bodies,
             faces,
@@ -379,7 +379,7 @@ impl Mesh {
             return Err(Error::InvalidProjection);
         }
         self.filtered_batch(
-            &[],
+            SurfaceProperties::default(),
             dt,
             bodies,
             faces,
@@ -418,7 +418,7 @@ impl Mesh {
             return Err(Error::InvalidProjection);
         }
         self.filtered_batch(
-            &[],
+            SurfaceProperties::default(),
             dt,
             bodies,
             faces,
@@ -457,7 +457,7 @@ impl Mesh {
             return Err(Error::InvalidProjection);
         }
         self.filtered_batch(
-            &[],
+            SurfaceProperties::default(),
             dt,
             bodies,
             faces,
@@ -532,7 +532,7 @@ impl Mesh {
             faces,
             margins,
             materials,
-            None,
+            SurfaceProperties::default(),
             filters,
             kinematic,
             bounce_threshold,
@@ -564,7 +564,46 @@ impl Mesh {
             faces,
             margins,
             materials,
-            Some(compliance),
+            SurfaceProperties {
+                compliance: Some(compliance),
+                cohesion: None,
+            },
+            filters,
+            kinematic,
+            bounce_threshold,
+            settings,
+            history,
+        )
+    }
+
+    /// Like [Self::step_rigid_stack_compliant] with a cohesion impulse
+    /// (N s) per body and face. Each pair uses the smaller value.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_rigid_stack_cohesive(
+        &mut self,
+        dt: f64,
+        bodies: &mut [RigidMesh],
+        faces: &[[usize; 3]],
+        margins: &[[f64; 2]],
+        materials: &[SurfaceMaterial],
+        compliance: &[SurfaceCompliance],
+        cohesion: &[f64],
+        filters: &[(u8, u16)],
+        kinematic: &[bool],
+        bounce_threshold: f64,
+        settings: Projection,
+        history: &mut RigidTriangleHistory,
+    ) -> Result<StackContacts, Error> {
+        self.step_prescribed(
+            dt,
+            bodies,
+            faces,
+            margins,
+            materials,
+            SurfaceProperties {
+                compliance: Some(compliance),
+                cohesion: Some(cohesion),
+            },
             filters,
             kinematic,
             bounce_threshold,
@@ -581,18 +620,14 @@ impl Mesh {
         faces: &[[usize; 3]],
         margins: &[[f64; 2]],
         materials: &[SurfaceMaterial],
-        compliance: Option<&[SurfaceCompliance]>,
+        properties: SurfaceProperties<'_>,
         filters: &[(u8, u16)],
         kinematic: &[bool],
         bounce_threshold: f64,
         settings: Projection,
         history: &mut RigidTriangleHistory,
     ) -> Result<StackContacts, Error> {
-        if compliance.is_some_and(|c| {
-            c.len() != materials.len()
-                || c.iter()
-                    .any(|&law| !crate::physics::ContactCompliance::from(law).valid())
-        }) {
+        if !properties.valid(materials.len()) {
             return Err(Error::InvalidProjection);
         }
         if !(2..=256).contains(&bodies.len())
@@ -621,7 +656,7 @@ impl Mesh {
             }
         }
         let result = self.filtered_batch(
-            compliance.unwrap_or_default(),
+            properties,
             dt,
             bodies,
             faces,
@@ -643,7 +678,7 @@ impl Mesh {
     #[allow(clippy::too_many_arguments)]
     fn filtered_batch(
         &mut self,
-        compliance: &[SurfaceCompliance],
+        properties: SurfaceProperties<'_>,
         dt: f64,
         bodies: &mut [RigidMesh],
         faces: &[[usize; 3]],
@@ -695,7 +730,7 @@ impl Mesh {
             include_self,
             Some(StackLaws {
                 materials: &materials,
-                compliance,
+                properties,
             }),
             filters,
             fixed,

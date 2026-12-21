@@ -2882,6 +2882,33 @@ rigid geometry, deformable face indices, or collision margins also
 starts fresh. Switching between stack methods with the same geometry
 and margins preserves the slots.
 
+#### Cohesion in mesh contacts
+
+Use `stepRigidStackCohesive` with the same arguments as
+`stepRigidStackCompliant`. Each material accepts an optional
+`cohesion` impulse in N·s, defaulting to zero. Rust
+`Mesh::step_rigid_stack_cohesive` takes a slice of impulses immediately
+after the compliance records, in the same body and face order.
+
+The smaller impulse applies to each pair. Both sides must have
+positive cohesion for the contact to resist separation. To model a
+fixed tensile force limit, multiply it by the step duration. For
+example, at 128 steps per second, a 32 N limit gives 0.25 N·s.
+
+```js
+const dt = 1 / 128;
+const bonded = compliant.map(material => ({ ...material, cohesion: 32 * dt }));
+const result = mesh.stepRigidStackCohesive(
+    dt, plates, [[0, 1, 2], [3, 4, 5]], faceMargins, bonded,
+    bonded.map(() => [0, 0x7fff]), [true, false],
+);
+plates = result.bodies;
+```
+
+Cohesion acts only on contacts reported by collision detection. For
+pure normal separation, a demand above the limit releases the bond
+for that solve. The solver evaluates contact again on the next step.
+
 ### Tracking contact order across frames
 
 For a pair of deforming surfaces that separate and return, keep one
