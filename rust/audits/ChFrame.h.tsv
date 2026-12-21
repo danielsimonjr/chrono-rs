@@ -50,7 +50,7 @@ GetInverse() const	310	rust/src/math.rs Frame::inverse	createFrameOps.inverse	ru
 ArchiveOut(ChArchiveOut& archive)	317	rust/src/chrono_archive/math_archive.rs MathArchive::to_json	writeMathArchive	rust/tests/archive_math.rs + rust/tests/archive_math.mjs — Single named frame JSON by value. System archives also cover fields.
 ArchiveIn(ChArchiveIn& archive)	325	rust/src/chrono_archive/math_archive.rs MathArchive::parse	loadMathArchive	rust/tests/archive_math.rs + rust/tests/archive_math.mjs — Single named frame JSON by value. System archives also cover fields.
 ChFramed	357	rust/src/math.rs Frame (f64)	{position,rotation}	rust/tests/core_frame.rs + rust/tests/core_frame.mjs
-ChFramef	366	missing	missing	missing — No single precision specialization.
+ChFramef	366	rust/src/math/single.rs Framef	createSingleMath.compose	rust/tests/core_single_frames.rs + rust/tests/core_single_frames.mjs — Single-precision values without an implicit normalization or matrix cache.
 operator*(const ChFrame<Real>& Fa, const ChCoordsys<Real>& Cb)	380	rust/src/math.rs Frame * Frame	createFrameOps.compose	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Same pose type for ChFrame and ChCoordsys.
 operator*(const ChCoordsys<Real>& Ca, const ChFrame<Real>& Fb)	392	rust/src/math.rs Frame * Frame	createFrameOps.compose	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Same pose type for ChFrame and ChCoordsys.
 operator>>(const ChCoordsys<Real>& Ca, const ChFrame<Real>& Fb)	404	rust/src/math/frame.rs Frame::then	createFrameOps.followedBy	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Same pose type for ChFrame and ChCoordsys.

@@ -103,6 +103,39 @@ impl Couplings {
 
     /// Advance both systems atomically, including any rigid contact constraints.
     pub fn step(&mut self, world: &mut System, train: &mut Train, dt: f64) -> Result<(), Error> {
+        self.step_impl(world, train, dt, false)
+    }
+
+    /// Advance with the last shaft and housing reactions as warm guesses for
+    /// Chrono PSOR or projected Jacobi. The incoming timestep converts forces
+    /// to impulses. Keep link order stable. Other rigid rows start cold.
+    /// At least one shaft-to-body link is required. Automatic transmissions
+    /// and direct linear clutch rows have no persistent VI multiplier here.
+    pub fn step_warm(
+        &mut self,
+        world: &mut System,
+        train: &mut Train,
+        dt: f64,
+    ) -> Result<(), Error> {
+        use crate::{joints::Solver, solver::SolveError};
+        if self.links.is_empty()
+            || !matches!(world.joint_solver, Solver::ChronoPsor | Solver::PJacobi)
+        {
+            return Err(Error::Solve(SolveError::InvalidSettings));
+        }
+        if !train.transmissions.is_empty() {
+            return Err(Error::InvalidTransmission(0));
+        }
+        self.step_impl(world, train, dt, true)
+    }
+
+    fn step_impl(
+        &mut self,
+        world: &mut System,
+        train: &mut Train,
+        dt: f64,
+        warm: bool,
+    ) -> Result<(), Error> {
         // The shaft integrator can still reject an overflowing angle or a
         // freewheel history update after rigid integration has succeeded.
         let mut trial = world.clone();
@@ -117,6 +150,7 @@ impl Couplings {
                     world: &mut trial,
                     links: &self.links,
                     reactions: &mut reactions,
+                    previous: warm.then(|| (train.reactions.clone(), self.reactions.as_slice())),
                 }),
             )?;
         }
@@ -130,18 +164,40 @@ pub(crate) struct Driver<'a> {
     world: &'a mut System,
     links: &'a [Coupling],
     reactions: &'a mut Vec<f64>,
+    previous: Option<(Vec<f64>, &'a [f64])>,
 }
 
 impl Driver<'_> {
+    pub(crate) fn projected_sweep(&self) -> bool {
+        use crate::joints::Solver;
+        matches!(
+            self.world.joint_solver,
+            Solver::ChronoPsor | Solver::PJacobi
+        )
+    }
+
+    pub(crate) fn warm_start(&self) -> bool {
+        self.previous.is_some()
+    }
+
     pub(crate) fn solve(
         self,
         shafts: &[Shaft],
         inverse: &[f64],
         free: &[f64],
         rows: &mut [Constraint],
+        active: &[(usize, f64)],
         dt: f64,
     ) -> Result<Vec<f64>, Error> {
+        let normalize = !self.projected_sweep();
+        let previous = self.previous.map(|(shaft_reactions, coupling_reactions)| {
+            crate::shaft::seed_rows(rows, active, &shaft_reactions, dt);
+            coupling_reactions
+        });
         let mut extra = ShaftRows {
+            normalize,
+            previous,
+            dt,
             shafts,
             inverse,
             free,
@@ -169,9 +225,16 @@ pub(crate) struct ShaftRows<'a> {
     reactions: &'a mut Vec<f64>,
     velocity: Vec<f64>,
     scales: Vec<f64>,
+    normalize: bool,
+    previous: Option<&'a [f64]>,
+    dt: f64,
 }
 
 impl ShaftRows<'_> {
+    pub(crate) fn warm_start(&self) -> bool {
+        self.previous.is_some()
+    }
+
     pub(crate) fn append(
         &mut self,
         bodies: &[Body],
@@ -183,8 +246,15 @@ impl ShaftRows<'_> {
         inv.extend_from_slice(self.inverse);
         free.extend_from_slice(self.free);
         constraints.extend(self.rows.iter().map(|r| r.shifted(offset)));
-        for link in self.links {
-            let (row, scale) = link.row(bodies, self.shafts, offset).ok_or(())?;
+        for (index, link) in self.links.iter().enumerate() {
+            let (mut row, scale) = link
+                .row_scaled(bodies, self.shafts, offset, self.normalize)
+                .ok_or(())?;
+            // Undo the reaction conversion in finish, including the
+            // normalization of the currently mounted gearbox Jacobian.
+            if let Some(reaction) = self.previous.and_then(|v| v.get(index)) {
+                row.lambda = reaction * self.dt * scale;
+            }
             constraints.push(row);
             self.scales.push(scale);
         }

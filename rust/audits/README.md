@@ -16,10 +16,10 @@ test evidence can still have an implementation.
 | [ChBezierCurve.h](ChBezierCurve.h.tsv) | 25 | 0 | 0 | 0 |
 | [ChChrono.h](ChChrono.h.tsv) | 2 | 0 | 2 | 2 |
 | [ChClassFactory.h](ChClassFactory.h.tsv) | 116 | 41 | 41 | 41 |
-| [ChCoordsys.h](ChCoordsys.h.tsv) | 49 | 1 | 1 | 1 |
+| [ChCoordsys.h](ChCoordsys.h.tsv) | 49 | 0 | 0 | 0 |
 | [ChCubicSpline.h](ChCubicSpline.h.tsv) | 7 | 0 | 0 | 0 |
 | [ChDataPath.h](ChDataPath.h.tsv) | 9 | 0 | 0 | 0 |
-| [ChFrame.h](ChFrame.h.tsv) | 65 | 1 | 1 | 2 |
+| [ChFrame.h](ChFrame.h.tsv) | 65 | 0 | 0 | 1 |
 | [ChFrameMoving.h](ChFrameMoving.h.tsv) | 72 | 0 | 0 | 1 |
 | [ChMatrix.h](ChMatrix.h.tsv) | 37 | 9 | 9 | 9 |
 | [ChMatrix33.h](ChMatrix33.h.tsv) | 36 | 1 | 1 | 1 |
@@ -37,8 +37,9 @@ test evidence can still have an implementation.
 | [ChTensors.h](ChTensors.h.tsv) | 67 | 1 | 1 | 1 |
 | [ChTimer.h](ChTimer.h.tsv) | 8 | 0 | 0 | 0 |
 | [ChTypes.h](ChTypes.h.tsv) | 8 | 8 | 8 | 8 |
-| [ChVector2.h](ChVector2.h.tsv) | 75 | 6 | 6 | 6 |
-| [ChVector3.h](ChVector3.h.tsv) | 99 | 9 | 9 | 9 |
+| [ChVector2.h](ChVector2.h.tsv) | 75 | 1 | 1 | 1 |
+| [ChVector3.h](ChVector3.h.tsv) | 99 | 6 | 6 | 6 |
+| [ChElementBeamEuler.h](ChElementBeamEuler.h.tsv) | 51 | 31 | 31 | 31 |
 | [ChElementTetraCorot_4.h](ChElementTetraCorot_4.h.tsv) | 35 | 9 | 9 | 9 |
 | [ChFunctionBase.h](ChFunctionBase.h.tsv) | 26 | 5 | 5 | 5 |
 | [ChFunctionDerivative.h](ChFunctionDerivative.h.tsv) | 12 | 4 | 6 | 4 |
@@ -49,13 +50,13 @@ test evidence can still have an implementation.
 | [ChParticleProcessor.h](ChParticleProcessor.h.tsv) | 6 | 1 | 1 | 1 |
 | [ChParticleRemover.h](ChParticleRemover.h.tsv) | 5 | 1 | 1 | 1 |
 | [ChShaft.h](ChShaft.h.tsv) | 62 | 10 | 10 | 10 |
-| [ChShaftBodyConstraint.h](ChShaftBodyConstraint.h.tsv) | 62 | 14 | 14 | 14 |
+| [ChShaftBodyConstraint.h](ChShaftBodyConstraint.h.tsv) | 62 | 8 | 8 | 8 |
 | [ChShaftsAppliedTorque.h](ChShaftsAppliedTorque.h.tsv) | 9 | 3 | 3 | 3 |
 | [ChShaftsClutch.h](ChShaftsClutch.h.tsv) | 41 | 11 | 11 | 11 |
 | [ChShaftsCouple.h](ChShaftsCouple.h.tsv) | 16 | 4 | 4 | 4 |
 | [ChShaftsGear.h](ChShaftsGear.h.tsv) | 37 | 8 | 8 | 8 |
-| [ChShaftsGearbox.h](ChShaftsGearbox.h.tsv) | 32 | 11 | 11 | 11 |
-| [ChShaftsGearboxAngled.h](ChShaftsGearboxAngled.h.tsv) | 35 | 12 | 12 | 12 |
+| [ChShaftsGearbox.h](ChShaftsGearbox.h.tsv) | 32 | 8 | 8 | 8 |
+| [ChShaftsGearboxAngled.h](ChShaftsGearboxAngled.h.tsv) | 35 | 9 | 9 | 9 |
 | [ChShaftsMotor.h](ChShaftsMotor.h.tsv) | 13 | 4 | 4 | 4 |
 | [ChShaftsMotorLoad.h](ChShaftsMotorLoad.h.tsv) | 12 | 3 | 3 | 3 |
 | [ChShaftsMotorPosition.h](ChShaftsMotorPosition.h.tsv) | 28 | 8 | 8 | 8 |
@@ -86,11 +87,11 @@ test evidence can still have an implementation.
 | [ChSolverMumps.h](ChSolverMumps.h.tsv) | 9 | 4 | 4 | 4 |
 | [ChSolverPardisoMKL.h](ChSolverPardisoMKL.h.tsv) | 13 | 10 | 10 | 10 |
 | [ChParserMbsYAML.h](ChParserMbsYAML.h.tsv) | 79 | 46 | 46 | 46 |
-| [ChBlender.h](ChBlender.h.tsv) | 50 | 33 | 33 | 33 |
+| [ChBlender.h](ChBlender.h.tsv) | 50 | 25 | 25 | 25 |
 | [ChSystem.i](ChSystem.i.tsv) | 22 | 16 | 16 | 16 |
 | [FMU_WheeledVehicle.h](FMU_WheeledVehicle.h.tsv) | 14 | 4 | 4 | 4 |
 | [ChSpindle.h](ChSpindle.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 2314 | 480 | 490 | 485 |
+| **All reviewed declarations** | 2365 | 481 | 491 | 486 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -22,12 +22,12 @@ ArchiveIn(ChArchiveIn& archive_in)	106	missing	missing	missing — No Chrono obj
 GetNumAffectedCoords() const [private]	123	missing	missing	missing — No count query. Each link references two scalar shafts and a six-coordinate housing.
 GetNumConstraintsBilateral() [private]	126	missing	missing	missing — No count query. Each gearbox supplies one bilateral row.
 Update(double time, UpdateFlags update_flags) [private]	128	missing	missing	missing — No ChPhysicsItem clock or update flags. Upstream just inherits the parent update.
-IntStateGatherReactions(...) [private]	131	missing	missing	missing — No extraction into external descriptor vectors. Port starts cold.
+IntStateGatherReactions(...) [private]	131	rust/src/coupled.rs Couplings::step_warm	system.step(dt, {warmStart:true})	rust/tests/shaft_coupled_sweep.rs + rust/tests/shaft_coupled_sweep.mjs — Reuse prior signed force or torque across ratio edits and restores. Internal gather in link order.
 IntStateScatterReactions(...) [private]	132	rust/src/coupled.rs ShaftRows::finish	system.step(dt)	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Internal commit of solved reactions. No descriptor interface.
 IntLoadResidual_CqL(...) [private]	133	rust/src/coupled.rs ShaftRows::append	system.step(dt)	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Jacobian assembled for internal constraint impulses. Checked by shaft and housing momentum. No external residual interface.
 IntLoadConstraint_C(...) [private]	137	rust/src/coupled/row.rs Coupling::row	system.step(dt)	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Zero correction on velocity-only row, allowing angle drift per Chrono. No recovery or clamp callback.
-IntToDescriptor(...) [private]	143	missing	missing	missing — No external ChSystemDescriptor transfer.
-IntFromDescriptor(...) [private]	149	missing	missing	missing — No external ChSystemDescriptor transfer.
+IntToDescriptor(...) [private]	143	rust/src/coupled.rs ShaftRows::append	system.step(dt, {warmStart:true})	rust/tests/shaft_coupled_sweep.rs + rust/tests/shaft_coupled_sweep.mjs — Seed active shaft-body constraint impulses from forces times incoming dt. Preserves the row sign convention. Internal path.
+IntFromDescriptor(...) [private]	149	rust/src/coupled.rs ShaftRows::finish	system.step(dt, {warmStart:true})	rust/tests/shaft_coupled_sweep.rs + rust/tests/shaft_coupled_sweep.mjs — Read solved impulse from projected sweeps and recover signed reaction at the current timestep. Internal path.
 InjectConstraints(...) [private]	154	rust/src/coupled.rs ShaftRows::append	system.step(dt)	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Adds a scaled bilateral row to the internal solve.
 LoadConstraintJacobians() [private]	155	rust/src/coupled/row.rs Coupling::row	system.step(dt)	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Uses the live ratio and body-local directions.
 ConstraintsBiReset() [private]	157	missing	missing	missing — No legacy descriptor reset. Port assembles fresh rows each step.

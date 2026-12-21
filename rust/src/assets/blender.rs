@@ -4,6 +4,8 @@ use super::{checked_frame, VisualModel};
 use crate::math::{Frame, Quat, Vec3};
 use std::f64::consts::FRAC_1_SQRT_2 as S;
 use std::fmt::Write;
+mod scene;
+pub use scene::{BlenderCamera, BlenderLight, BlenderScene};
 
 /// Texture coordinates per vertex when indices is empty, otherwise independent
 /// triangle indices, permitting seams without duplicating geometry.
@@ -108,7 +110,10 @@ impl BlenderMaterial<'_> {
 pub struct BlenderExport {
     assets: String,
     children: Vec<String>,
+    mounts: Vec<Vec<scene::Mount>>,
+    base: Option<Frame>,
     y_up: bool,
+    wireframe_thickness: f64,
     material_count: usize,
 }
 
@@ -141,6 +146,17 @@ impl BlenderExport {
         y_up: bool,
         uv_maps: &[BlenderUv],
     ) -> Option<Self> {
+        Self::with_scene(model, owners, y_up, uv_maps, &BlenderScene::default())
+    }
+
+    /// Create a complete snapshot with fixed optics and optional body-local mounts.
+    pub fn with_scene(
+        model: &VisualModel,
+        owners: &[usize],
+        y_up: bool,
+        uv_maps: &[BlenderUv],
+        options: &BlenderScene,
+    ) -> Option<Self> {
         let mut mapped = vec![None; model.shapes.len()];
         for map in uv_maps {
             if mapped.get_mut(map.mesh)?.replace(map).is_some() {
@@ -152,7 +168,23 @@ impl BlenderExport {
             return None;
         }
         let mut children = vec![String::new(); owners.iter().copied().max().unwrap_or(0) + 1];
-        let mut assets = String::from("chrono_view_asset_csys = False\nchrono_view_item_csys = False\nchrono_view_link_csys = False\n");
+        // The importer executes assets inside a function. Set the module
+        // flags used by make_chrono_object_assetlist and reset on re-import.
+        let mut assets = String::from(
+            "global chrono_view_item_csys, chrono_view_item_csys_size, \
+             chrono_view_asset_csys, chrono_view_asset_csys_size\n\
+             chrono_view_asset_csys = False\nchrono_view_item_csys = False\nchrono_view_link_csys = False\n",
+        );
+        let base = match options.frame {
+            Some(frame) => checked_frame(frame)?,
+            None if y_up => Frame {
+                position: Vec3::ZERO,
+                rotation: Quat::new(S, S, 0., 0.),
+            },
+            None => Frame::IDENTITY,
+        };
+        let mut mounts: Vec<_> = (0..children.len()).map(|_| Vec::new()).collect();
+        options.write(&mut assets, base, &mut mounts)?;
         let mut meshes = vec![[false; 2]; model.shapes.len()];
         let mut materials = vec![false; model.materials.len()];
         for (i, instance) in model.instances.iter().enumerate() {
@@ -234,7 +266,11 @@ new_mesh.materials.append(None)"
                 )
                 .ok()?;
                 if !suffix.is_empty() {
-                    assets.push_str("new_object.modifiers.new(name='wireframe', type='WIREFRAME').thickness = 0.001\n");
+                    writeln!(
+                        assets,
+                        "new_object.modifiers.new(name='wireframe', type='WIREFRAME').thickness = {:?}",
+                        options.wireframe_thickness
+                    ).ok()?;
                 }
                 assets.push_str("chrono_assets.objects.link(new_object)\n");
             }
@@ -245,9 +281,16 @@ new_mesh.materials.append(None)"
         Some(Self {
             assets,
             children,
+            mounts,
+            base: options.frame.map(|_| base),
             y_up,
+            wireframe_thickness: options.wireframe_thickness,
             material_count: model.materials.len(),
         })
+    }
+
+    pub fn wireframe_thickness(&self) -> f64 {
+        self.wireframe_thickness
     }
 
     pub fn assets(&self) -> &str {
@@ -285,7 +328,12 @@ new_mesh.materials.append(None)"
         }
         for (id, (&frame, children)) in poses.iter().zip(&self.children).enumerate() {
             let mut f = checked_frame(frame)?;
-            if self.y_up {
+            if let Some(base) = self.base {
+                f = base * f;
+                if !scene::point_ok(f.position) {
+                    return None;
+                }
+            } else if self.y_up {
                 let p = f.position;
                 f.position = Vec3::new(p.x, -p.z, p.y);
                 f.rotation = Quat::new(S, S, 0., 0.) * f.rotation;
@@ -299,6 +347,9 @@ new_mesh.materials.append(None)"
                 text.push_str(&children.replace("['material_", "['frame_material_"));
             }
             text.push_str("])\n");
+            for mount in &self.mounts[id] {
+                mount.update(&mut text, f)?;
+            }
             if text.len() > Self::MAX_BYTES {
                 return None;
             }

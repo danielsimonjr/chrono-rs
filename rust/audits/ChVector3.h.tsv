@@ -73,8 +73,8 @@ ArchiveOut(ChArchiveOut& archive_out)	262	rust/src/chrono_archive/math_archive.r
 ArchiveIn(ChArchiveIn& archive_in)	265	rust/src/chrono_archive/math_archive.rs MathArchive::parse	loadMathArchive	rust/tests/archive_math.rs + rust/tests/archive_math.mjs — Single named by-value root in a versioned JSON stream.
 ChVector3d	288	rust/src/math.rs Vec3	XYZ	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
 ChVector3f	297	rust/src/math/single.rs Vec3f	createSingleMath.vector	rust/tests/core_single.rs + rust/tests/core_single.mjs — Cartesian f32 arithmetic, dot, cross and normalization.
-ChVector3i	306	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
-ChVector3b	315	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
+ChVector3i	306	rust/src/math/single.rs Vec3i	createSingleMath.scaleInteger	rust/tests/core_single_frames.rs + rust/tests/core_single_frames.mjs — Signed i32 components, boolean masks and f64 scaling of XYZ integers.
+ChVector3b	315	rust/src/math/single.rs Vec3b	createSingleMath.integerMask	rust/tests/core_single_frames.rs + rust/tests/core_single_frames.mjs — Signed i32 components, boolean masks and f64 scaling of XYZ integers.
 VNULL	336	rust/src/math.rs Vec3::ZERO	literal array	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
 VECT_X	337	rust/src/math.rs Vec3::X	literal array	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
 VECT_Y	338	rust/src/math.rs Vec3::Y	literal array	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
@@ -97,4 +97,4 @@ VangleRX(const ChVector3<RealA>& va)	449	rust/src/math/vector.rs Vec3::angle_rx	
 VfromPolar(double norm_angle, double pol_angle)	464	rust/src/math/vector.rs Vec3::from_polar	createVector3Math.fromPolar	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
 operator<<(std::ostream& out, const ChVector3<Real>& v)	478	rust/src/math/stream.rs Display	formatMathValue	rust/tests/core_stream.rs + rust/tests/core_stream.mjs — Classic locale, defaultfloat, variable precision.
 operator*(typename std::common_type<Real>::type s, const ChVector3<Real>& V)	1063	rust/src/math.rs Vec3::Mul<f64>	createVector3Math.scale	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
-operator*(double s, const ChVector3<Real>& V)	1070	missing	missing	missing — No mixed-precision scalar overload.
+operator*(double s, const ChVector3<Real>& V)	1070	rust/src/math/single.rs f64 * Vec3i	createSingleMath.scaleInteger	rust/tests/core_single_frames.rs + rust/tests/core_single_frames.mjs — Signed i32 components, boolean masks and f64 scaling of XYZ integers.

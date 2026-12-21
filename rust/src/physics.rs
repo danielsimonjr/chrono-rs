@@ -590,6 +590,25 @@ impl Nsc {
     }
 }
 
+/// Iteration budget and history collection for coupled BB contacts.
+/// Applies to every discrete solve, including loaded mesh substeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BbContactSettings {
+    /// One to 4,096 sweeps. The default is 300.
+    pub max_iterations: usize,
+    /// Keep the residual and impulse change of each sweep of the last solve.
+    pub record_violation: bool,
+}
+
+impl Default for BbContactSettings {
+    fn default() -> Self {
+        Self {
+            max_iterations: 300,
+            record_violation: false,
+        }
+    }
+}
+
 /// Diagnostics from the last coupled Barzilai–Borwein contact solve.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ContactSolveStats {
@@ -631,6 +650,7 @@ pub struct System {
     // Only accepted steps advance Bullet's compound child allocation order.
     child_pairs: contact::ChildPairs,
     contact_stats: Option<SolveStats>,
+    bb_trace: Option<crate::solver::BbContactTrace>,
     pub gravity: Vec3,
     pub mesh_contact_mode: MeshContactMode,
     pub joint_solver: crate::joints::Solver,
@@ -691,6 +711,7 @@ impl System {
             universal_reactions: Vec::new(),
             child_pairs: contact::ChildPairs::new(),
             contact_stats: None,
+            bb_trace: None,
             contact_stiffness: 1e4,
             contact_damping: 10.0,
             friction: 0.0,
@@ -1232,6 +1253,26 @@ impl System {
         Ok(&self.hits)
     }
 
+    /// Configure future coupled BB solves without changing the active solver.
+    /// Retains the relative tolerance of 1e-11 and the cold start.
+    pub fn set_bb_contact_settings(&mut self, settings: BbContactSettings) -> bool {
+        if !(1..=4096).contains(&settings.max_iterations) {
+            return false;
+        }
+        self.solver_settings.bb_contact = settings;
+        true
+    }
+
+    pub fn bb_contact_settings(&self) -> BbContactSettings {
+        self.solver_settings.bb_contact
+    }
+
+    /// Last coupled BB solve, when recording was enabled for that step.
+    /// Restoring a checkpoint clears this transient history.
+    pub fn contact_solve_trace(&self) -> Option<&crate::solver::BbContactTrace> {
+        self.bb_trace.as_ref()
+    }
+
     /// Coupled BB diagnostics for the last successful step, absent on
     /// other steps and after restoring a checkpoint.
     pub fn contact_solve_stats(&self) -> Option<ContactSolveStats> {
@@ -1617,8 +1658,16 @@ impl System {
                 }
                 _ => None,
             };
+            let bb_trace = (matches!(stats, Some(SolveStats::Bb(_)))
+                && self.solver_settings.bb_contact.record_violation)
+                .then(|| crate::solver::BbContactTrace {
+                    best_iteration: 1,
+                    relative_residuals: vec![0.],
+                    delta_lambda: vec![0.],
+                });
             crate::joints::Projection {
                 stats,
+                bb_trace,
                 ..Default::default()
             }
         };
@@ -1699,6 +1748,7 @@ impl System {
         self.child_pairs = child_pairs;
         self.sweep.commit_order();
         self.contact_stats = projection.stats;
+        self.bb_trace = projection.bb_trace;
         std::mem::swap(&mut self.hydraulics, &mut self.trial_hydraulics);
         for (mount, &plastic) in self.bushings.iter_mut().zip(&self.trial_plastic) {
             mount.plastic = plastic;

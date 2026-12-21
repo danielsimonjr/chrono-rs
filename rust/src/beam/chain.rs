@@ -1,0 +1,66 @@
+//! Assembly for consecutive two-node elements with six velocity DOFs per node.
+use crate::{linear::CsrMatrix, math::Vec3};
+
+pub(crate) struct Equation {
+    pub tangent: super::Matrix12,
+    pub rhs: [Vec3; 4],
+}
+
+/// Eliminate clamped DOFs and solve for free velocities. On return, rows
+/// of rhs for clamped DOFs hold the residual for reaction recovery.
+pub(super) fn solve(
+    active: &[Option<usize>],
+    dofs: usize,
+    rhs: &mut [Vec3],
+    equations: impl Iterator<Item = Option<Equation>>,
+) -> Option<Vec<f64>> {
+    let mut entries = Vec::new();
+    let mut constrained = Vec::new();
+    for (e, equation) in equations.enumerate() {
+        let Equation {
+            tangent,
+            rhs: local,
+        } = equation?;
+        for i in 0..4 {
+            rhs[2 * e + i] += local[i];
+        }
+        for (i, row) in tangent.iter().enumerate() {
+            for (j, &value) in row.iter().enumerate() {
+                if !value.is_finite() {
+                    return None;
+                }
+                if value == 0. {
+                    continue;
+                }
+                if let Some(col) = active[e + j / 6] {
+                    let c = col + j % 6;
+                    if let Some(r) = active[e + i / 6] {
+                        entries.push((r + i % 6, c, value));
+                    } else {
+                        constrained.push((6 * e + i, c, value));
+                    }
+                }
+            }
+        }
+    }
+    let mut velocity = vec![0.; dofs];
+    for (node, &offset) in active.iter().enumerate() {
+        if let Some(i) = offset {
+            for j in 0..6 {
+                velocity[i + j] = rhs[2 * node + j / 3][j % 3];
+            }
+        }
+    }
+    if dofs > 0 {
+        velocity = CsrMatrix::from_triplets(dofs, entries)
+            .ok()?
+            .factor_lu_with_limit(64 * dofs)
+            .ok()?
+            .solve(&velocity)
+            .ok()?;
+    }
+    for (row, col, value) in constrained {
+        rhs[row / 3][row % 3] -= value * velocity[col];
+    }
+    Some(velocity)
+}

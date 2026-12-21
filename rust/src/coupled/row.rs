@@ -48,6 +48,16 @@ impl Coupling {
         shafts: &[Shaft],
         offset: usize,
     ) -> Option<(Constraint, f64)> {
+        self.row_scaled(bodies, shafts, offset, true)
+    }
+
+    pub(super) fn row_scaled(
+        self,
+        bodies: &[Body],
+        shafts: &[Shaft],
+        offset: usize,
+        normalize: bool,
+    ) -> Option<(Constraint, f64)> {
         if offset != bodies.len().checked_mul(6)? {
             return None;
         }
@@ -69,6 +79,11 @@ impl Coupling {
                 let scale = terms.iter().map(|(_, v)| v.abs()).fold(0., f64::max);
                 if scale == 0. {
                     return None;
+                }
+                // Chrono projected sweeps measure raw constraint violations
+                // and changes in multipliers. Scaling changes the stopping test.
+                if !normalize {
+                    return Some((Constraint::bilateral(terms, 0.), 1.));
                 }
                 for (_, v) in &mut terms {
                     *v /= scale;

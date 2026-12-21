@@ -116,6 +116,15 @@ pub extern "C" fn shaft_coupled_step(dt: f64) -> bool {
 }
 
 #[no_mangle]
+pub extern "C" fn shaft_coupled_step_warm(dt: f64) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        TRAIN.with_borrow_mut(|train| {
+            COUPLINGS.with_borrow_mut(|couplings| couplings.step_warm(world, train, dt).is_ok())
+        })
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn gearbox_set_ratio(id: usize, ratio: f64) -> bool {
     WORLD.with_borrow(|w| {
         TRAIN.with_borrow(|t| COUPLINGS.with_borrow_mut(|c| c.set_gearbox_ratio(id, ratio, w, t)))
