@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+ChTimer()	26	rust/src/timer.rs Timer::default	createTimer	rust/tests/core_timer.rs + rust/tests/core_timer.mjs — Construct a stopped timer with an empty accumulator.
+start(bool reset_timer = false)	30	rust/src/timer.rs Timer::start_at	start	rust/tests/core_timer.rs + rust/tests/core_timer.mjs — Restart while running and optionally clear completed intervals.
+stop()	41	rust/src/timer.rs Timer::stop_at	stop	rust/tests/core_timer.rs + rust/tests/core_timer.mjs — Accumulate only once across repeated stops.
+reset()	49	rust/src/timer.rs Timer::reset	reset	rust/tests/core_timer.rs + rust/tests/core_timer.mjs — Reset between intervals and during an active interval.
+GetTimeMilliseconds()	54	rust/src/timer.rs Timer::read_at	read().milliseconds	rust/tests/core_timer.rs + rust/tests/core_timer.mjs — Truncate running and stopped values.
+GetTimeMicroseconds()	65	rust/src/timer.rs Timer::read_at	read().microseconds	rust/tests/core_timer.rs + rust/tests/core_timer.mjs — Check sub-microsecond boundaries.
+GetTimeSeconds()	76	rust/src/timer.rs Timer::read_at	read().seconds	rust/tests/core_timer.rs + rust/tests/core_timer.mjs — Running interval or accumulated seconds.
+operator()()	85	rust/src/timer.rs Timer::read_at	read().seconds	rust/tests/core_timer.rs + rust/tests/core_timer.mjs — Check operator values through the same seconds accessor.

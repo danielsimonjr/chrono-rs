@@ -1,0 +1,3 @@
+name	line	rust	js	evidence
+ChRealtimeStepTimer()	28	rust/src/timer.rs WallTimer::realtime	createTimer realtime	rust/tests/core_timer.rs + rust/tests/core_timer.mjs — Start immediately at construction.
+Spin(double step)	34	rust/src/timer.rs Timer::spin_with	spin	rust/tests/core_timer.rs + rust/tests/core_timer.mjs — Before and after the deadline and at zero duration. JS yields between polls.

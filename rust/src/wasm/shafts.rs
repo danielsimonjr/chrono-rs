@@ -560,6 +560,7 @@ pub extern "C" fn shaft_link_count() -> usize {
     TRAIN.with_borrow(|t| t.links.len())
 }
 
+mod drive;
 mod gear_pair;
 mod phase;
 

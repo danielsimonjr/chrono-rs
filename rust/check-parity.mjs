@@ -67,6 +67,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
     for (const row of csv) {
         const fields = row.split(",");
         widths.add(fields.length);
+        if (name === "core-factory") {
+            const [tag, version, ...traits] = fields;
+            assert.ok(/^Ch[A-Za-z0-9_]+$/.test(tag) && /^\d+$/.test(version) &&
+                traits.every(t => t === "0" || t === "1"), "Invalid Chrono class metadata");
+            continue;
+        }
         assert.ok(fields.every(x => x.trim() && Number.isFinite(Number(x))), `Invalid data in ${name}`);
     }
     assert.equal([...widths].sort((a, b) => a - b).join("/"), columns, `Column counts for ${name}`);
@@ -201,6 +207,18 @@ for (const path of [
     "src/chrono/physics/ChShaftsAppliedTorque.h",
     "src/chrono/solver/ChSolverAPGD.h",
     "src/chrono/functions/ChFunctionSequence.h",
+    "src/chrono/core/ChClassFactory.h",
+    "src/chrono/physics/ChShaftsMotor.h",
+    "src/chrono/physics/ChShaftsMotorLoad.h",
+    "src/chrono/physics/ChShaftsMotorPosition.h",
+    "src/chrono/physics/ChShaftsMotorSpeed.h",
+    "src/chrono/solver/ChSolverPJacobi.h",
+    "src/chrono/solver/ChSolverPSOR.h",
+    "src/chrono/solver/ChVariables.h",
+    "src/chrono/solver/ChVariablesGeneric.h",
+    "src/chrono/solver/ChVariablesGenericDiagonalMass.h",
+    "src/chrono/core/ChTimer.h",
+    "src/chrono/core/ChRealtimeStep.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));

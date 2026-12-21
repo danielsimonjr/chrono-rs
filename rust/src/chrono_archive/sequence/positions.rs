@@ -11,7 +11,7 @@ const COMPONENTS: [&str; 3] = ["px", "py", "pz"];
 // ChFunctionPositionXYZFunctions::ArchiveOut writes the base class version
 // twice, which ChArchiveOutJSON clusters into one entry. ArchiveIn reads
 // both *different* class tags. Supply only the missing concrete version.
-pub(super) fn repair_version(root: &mut Object) -> Option<()> {
+pub(in crate::chrono_archive) fn repair_version(root: &mut Object) -> Option<()> {
     if root.contains("positions") {
         let first = root.objects_mut("positions")?.first_mut()?;
         if first.string("_type")? != CLASS || first.id(BASE)? != 0 {

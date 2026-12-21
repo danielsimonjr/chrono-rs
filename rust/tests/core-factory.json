@@ -1,0 +1,50 @@
+{
+	"sequence"	:
+	{
+		"_version_ChFunctionSequence"	: 0,
+		"_version_N6chrono10ChFunctionE"	: 0,
+		"m_start"	: 0,
+		"m_functions"	:
+		[
+			{
+				"_version_N6chrono10ChFseqNodeE"	: 0,
+				"fx"	:
+				{
+					"_type"	: "ChFunctionRamp",
+					"_object_ID"	: 1000000001,
+					"_version_ChFunctionRamp"	: 0,
+					"m_y0"	: 2,
+					"m_ang_coeff"	: -0.5
+				},
+				"duration"	: 1,
+				"weight"	: 1,
+				"t_start"	: 0,
+				"t_end"	: 1,
+				"Iy"	: 0,
+				"Iydt"	: 0,
+				"Iydtdt"	: 0,
+				"y_cont"	: false,
+				"ydt_cont"	: false,
+				"ydtdt_cont"	: false
+			},
+			{
+				"fx"	:
+				{
+					"_type"	: "ChFunctionRamp",
+					"_reference_ID"	: 1000000001
+				},
+				"duration"	: 2,
+				"weight"	: 1,
+				"t_start"	: 1,
+				"t_end"	: 3,
+				"Iy"	: 0,
+				"Iydt"	: 0,
+				"Iydtdt"	: 0,
+				"y_cont"	: false,
+				"ydt_cont"	: false,
+				"ydtdt_cont"	: false
+			}
+		],
+		"m_clamped"	: false
+	}
+}

@@ -7,7 +7,7 @@ use crate::{functions::Sample, motion_profile::fillet3};
 
 /// Independent continuity flags apply at the start of this segment.
 /// The first segment's predecessor is the zero function.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Segment {
     pub duration: f64,
     pub weight: f64,
@@ -112,7 +112,7 @@ impl Sequence {
         if segments.iter().any(|s| s.duration <= 0.) {
             return None;
         }
-        Self::fit(start, clamped, segments, sample, &[])
+        Self::fit(start, clamped, segments, sample, |_| 0.)
     }
 
     fn fit(
@@ -120,7 +120,7 @@ impl Sequence {
         clamped: bool,
         segments: &[Segment],
         sample: impl Fn(usize, f64) -> Sample,
-        previous: &[Node],
+        previous_start: impl Fn(usize) -> f64,
     ) -> Option<Self> {
         Self::build(start, clamped, segments, &sample, None, |i, _| {
             let Some(next) = segments.get(i + 1) else {
@@ -132,11 +132,7 @@ impl Sequence {
             }
             // Setup traverses left to right. The following cubic still
             // has its old start value and GetDer(0) returns zero.
-            let y = match previous.get(i + 1).map(|n| &n.law) {
-                Some(Law::Fillet { from, .. }) => from[0],
-                _ => 0.,
-            };
-            Some([y, 0.])
+            Some([previous_start(i + 1), 0.])
         })
     }
 
@@ -158,7 +154,63 @@ impl Sequence {
         if segments.len() != self.nodes.len() {
             return None;
         }
-        *self = Self::fit(self.start, self.clamped, segments, sample, &self.nodes)?;
+        *self = Self::fit(self.start, self.clamped, segments, sample, |i| {
+            self.fillet_start(i)
+        })?;
+        Some(())
+    }
+
+    fn fillet_start(&self, index: usize) -> f64 {
+        match self.nodes[index].law {
+            Law::Fillet { from, .. } => from[0],
+            _ => 0.,
+        }
+    }
+
+    /// Insert before a zero-based index, or at the end for `nodes().len()`.
+    /// The new segment must have positive duration. The callback takes
+    /// indices **after** insertion. Setup and the edit commit together.
+    pub fn insert(
+        &mut self,
+        index: usize,
+        segment: Segment,
+        sample: impl Fn(usize, f64) -> Sample,
+    ) -> Option<()> {
+        if index > self.nodes.len() || segment.duration <= 0. {
+            return None;
+        }
+        let mut segments: Vec<_> = self.nodes.iter().map(|n| n.segment).collect();
+        segments.insert(index, segment);
+        *self = Self::fit(self.start, self.clamped, &segments, sample, |i| {
+            // An inserted cubic starts with its default value. The other
+            // cubics retain their old fit even when their indices move.
+            if i == index {
+                0.
+            } else {
+                self.fillet_start(if i < index { i } else { i - 1 })
+            }
+        })?;
+        Some(())
+    }
+
+    /// Remove a zero-based node, retaining at least one. As in Chrono's
+    /// `RemoveFunct(0)` and `RemoveFunct(-1)`, removing the first or last
+    /// leaves timings, offsets and cubic fits intact until [`Self::setup`].
+    /// An interior removal triggers Setup with **post-removal** indices.
+    pub fn remove(&mut self, index: usize, sample: impl Fn(usize, f64) -> Sample) -> Option<()> {
+        let count = self.nodes.len();
+        if index >= count || count == 1 {
+            return None;
+        }
+        if index == 0 || index == count - 1 {
+            self.nodes.remove(index);
+            return Some(());
+        }
+        let mut segments: Vec<_> = self.nodes.iter().map(|n| n.segment).collect();
+        segments.remove(index);
+        *self = Self::fit(self.start, self.clamped, &segments, sample, |i| {
+            self.fillet_start(if i < index { i } else { i + 1 })
+        })?;
         Some(())
     }
 

@@ -17,7 +17,7 @@ mod lumped;
 pub use lumped::lumped_acceleration;
 mod pjacobi;
 mod refine;
-pub use pjacobi::{ChronoPsor, JacobiSolution, PJacobi, ProjectedSweep};
+pub use pjacobi::{ChronoPsor, JacobiSolution, PJacobi, ProjectedSweep, SweepHistory};
 pub(crate) use refine::refine;
 pub mod coulomb;
 pub use admm::{Admm, AdmmHistory, AdmmMass, AdmmOptions, AdmmSolution, AdmmStepPolicy, AdmmSteps};

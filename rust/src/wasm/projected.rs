@@ -16,6 +16,8 @@ enum Method {
     Descriptor,
     PJacobi(PJacobi),
     ChronoPsor(ChronoPsor),
+    PJacobiRecorded(PJacobi),
+    ChronoPsorRecorded(ChronoPsor),
     LumpedPsor(ChronoPsor),
     Apgd(Apgd, bool),
     Bb(Bb, BbOptions),
@@ -141,6 +143,15 @@ contact_export!(solve_pjacobi_contacts, PJacobi, PJacobi, 1);
 contact_export!(solve_pjacobi_resistance, PJacobi, PJacobi, 3);
 contact_export!(solve_chrono_psor, ChronoPsor, ChronoPsor, 3);
 contact_export!(solve_lumped_psor, ChronoPsor, LumpedPsor, 3);
+// Both recording entry points take three coefficients per contact and append
+// violation and delta-lambda histories padded to max_iterations.
+contact_export!(solve_pjacobi_recorded, PJacobi, PJacobiRecorded, 3);
+contact_export!(
+    solve_chrono_psor_recorded,
+    ChronoPsor,
+    ChronoPsorRecorded,
+    3
+);
 
 /// Returns the number of output doubles: iteration index, residual, convergence
 /// flag, velocities and multipliers. Negative values signal a failed solve.
@@ -635,8 +646,10 @@ fn run(
     // APGD and BB matrix-free products also sweep the velocity vector each trial.
     let (iterations, extra) = match &method {
         Method::Descriptor => (1, 0),
-        Method::PJacobi(s) => (s.max_iterations, 0),
-        Method::ChronoPsor(s) | Method::LumpedPsor(s) => (s.max_iterations, 0),
+        Method::PJacobi(s) | Method::PJacobiRecorded(s) => (s.max_iterations, 0),
+        Method::ChronoPsor(s) | Method::ChronoPsorRecorded(s) | Method::LumpedPsor(s) => {
+            (s.max_iterations, 0)
+        }
         Method::Apgd(s, _) => (s.max_iterations, n),
         Method::Admm { solver, .. } => (solver.max_iterations, 0),
         Method::Bb(s, _) => (s.max_iterations, n),
@@ -740,6 +753,18 @@ fn solve(
         Method::ChronoPsor(solver) => solver
             .solve_resistance(&mass, &vector, &mut constraints, joint_rows, &friction)
             .map(|s| sweep_output(s, &constraints)),
+        Method::PJacobiRecorded(solver) => solver
+            .solve_recorded(&mass, &vector, &mut constraints, joint_rows, &friction)
+            .map(|(s, h)| {
+                sweep_output(s, &constraints);
+                append_history(None, h.violation, h.delta_lambda)
+            }),
+        Method::ChronoPsorRecorded(solver) => solver
+            .solve_recorded(&mass, &vector, &mut constraints, joint_rows, &friction)
+            .map(|(s, h)| {
+                sweep_output(s, &constraints);
+                append_history(None, h.violation, h.delta_lambda)
+            }),
         Method::LumpedPsor(solver) => solver
             .solve_lumped_resistance(&mass, &vector, &mut constraints, joint_rows, &friction)
             .map(|s| sweep_output(s, &constraints)),

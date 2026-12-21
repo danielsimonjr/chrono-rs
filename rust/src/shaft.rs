@@ -42,6 +42,8 @@ impl Shaft {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Link {
+    /// Time-dependent speed, position, or load command with a local clock.
+    DrivenMotor(DrivenMotor),
     /// Chrono implicit linearized Euler, with live phase and tooth controls.
     PhasedGear(PhasedGear),
     /// Three shafts with configurable phase recovery and disable state.
@@ -350,6 +352,7 @@ impl checkpoint::Train {
 struct Updates {
     ratchets: Vec<(usize, f64)>,
     gears: Vec<(usize, PhasedGear)>,
+    drives: Vec<(usize, DrivenMotor)>,
     planetaries: Vec<usize>,
     clutches: Vec<(usize, ClutchControl)>,
 }
@@ -364,6 +367,9 @@ fn advance_train(
 ) -> Result<Vec<f64>, Error> {
     let mut updates = Updates::default();
     let reactions = solve(shafts, links, converters, engines, dt, &mut updates, driver)?;
+    for (id, m) in updates.drives {
+        links[id] = Link::DrivenMotor(m);
+    }
     for (id, gear) in updates.gears {
         links[id] = Link::PhasedGear(gear);
     }
@@ -391,7 +397,7 @@ fn advance_train(
 }
 
 /// Advance coupled shafts by dt seconds without changing link history.
-/// Use [advance] for trains containing phased links, ratchets or linear clutches. Returns the reaction multiplier
+/// Use [advance] for trains containing driven motors, phased links, ratchets or linear clutches. Returns the reaction multiplier
 /// per link in N·m. For two-shaft links, the torque on B is minus the
 /// multiplier and the torque on A is the multiplier times the gear ratio
 /// (one for all non-gear pairs). Use [Link::planetary_torques] for three-shaft links.
@@ -484,6 +490,28 @@ fn solve(
     let mut active = Vec::new();
     for (i, &link) in links.iter().enumerate() {
         let (a, b, row) = match link {
+            Link::DrivenMotor(mut m) => {
+                if !m.valid(shafts.len()) {
+                    return Err(Error::InvalidLink(i));
+                }
+                let [a, b] = m.shafts;
+                let target = m.advance(shafts, dt).ok_or(Error::Overflow)?;
+                updates.drives.push((i, m));
+                if shafts[a].fixed && shafts[b].fixed {
+                    continue;
+                }
+                if m.mode == MotorMode::Torque {
+                    apply(a, target)?;
+                    apply(b, -target)?;
+                    reactions[i] = target;
+                    continue;
+                }
+                (
+                    a,
+                    b,
+                    motor::row(a, b, target, None, dt).ok_or(Error::Overflow)?,
+                )
+            }
             Link::Motor {
                 a,
                 b,
@@ -836,6 +864,8 @@ mod gear_chain;
 pub use gear_chain::{GearChain, GearMesh};
 mod gear_pair;
 pub use gear_pair::{GearPair, GearState};
+mod drive;
+pub use drive::{DrivenMotor, DrivenMotorState, MotorFunction};
 mod motor;
 pub use motor::MotorMode;
 mod phase;
