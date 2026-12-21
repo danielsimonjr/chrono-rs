@@ -6,6 +6,8 @@ use crate::math::{Frame, Vec3};
 use std::sync::Arc;
 
 mod checkpoint;
+mod disc;
+pub use disc::{DiscContact, DiscError, DiscMethod};
 
 /// Vertical intersection and material at one horizontal location.
 #[derive(Clone, Copy, Debug, PartialEq)]

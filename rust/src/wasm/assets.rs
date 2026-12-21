@@ -138,3 +138,46 @@ pub extern "C" fn visual_snapshot() -> usize {
         data.len()
     })
 }
+
+// DATA = instance owners followed by N frames of body poses xyz,wxyz.
+// INPUT = assets and one script per frame, with NUL separators.
+#[no_mangle]
+pub extern "C" fn visual_blender(owners: usize, bodies: usize, y_up: bool) -> usize {
+    use super::geometry::{index, INPUT};
+    use crate::assets::BlenderExport;
+    DATA.with_borrow(|data| {
+        if bodies == 0 || bodies > VisualModel::MAX_ITEMS || owners > VisualModel::MAX_ITEMS {
+            return None;
+        }
+        let (ids, poses) = data.split_at_checked(owners)?;
+        let owners = ids.iter().copied().map(index).collect::<Option<Vec<_>>>()?;
+        let scene = MODEL.with_borrow(|model| BlenderExport::new(model, &owners, y_up))?;
+        let width = bodies * 7;
+        if poses.is_empty() || poses.len() > 7_000_000 || !poses.len().is_multiple_of(width) {
+            return None;
+        }
+        INPUT.with_borrow_mut(|out| {
+            out.clear();
+            out.extend_from_slice(scene.assets().as_bytes());
+            for row in poses.chunks_exact(width) {
+                let frames: Vec<_> = row
+                    .as_chunks::<7>()
+                    .0
+                    .iter()
+                    .map(|&[x, y, z, w, i, j, k]| Frame {
+                        position: Vec3::new(x, y, z),
+                        rotation: Quat::new(w, i, j, k),
+                    })
+                    .collect();
+                let state = scene.frame(&frames)?;
+                if out.len() + 1 + state.len() > BlenderExport::MAX_BYTES {
+                    return None;
+                }
+                out.push(0);
+                out.extend_from_slice(state.as_bytes());
+            }
+            Some(out.len())
+        })
+    })
+    .unwrap_or(0)
+}

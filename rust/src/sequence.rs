@@ -84,6 +84,18 @@ impl Sequence {
         segments: &[Segment],
         sample: impl Fn(usize, f64) -> Sample,
     ) -> Option<Self> {
+        Self::prepare(start, clamped, segments, sample, None)
+    }
+
+    // ArchiveIn restores the stored continuity offsets. Setup recomputes
+    // them, which can change a sequence after editing a shared function.
+    pub(crate) fn prepare(
+        start: f64,
+        clamped: bool,
+        segments: &[Segment],
+        sample: impl Fn(usize, f64) -> Sample,
+        offsets: Option<&[[f64; 3]]>,
+    ) -> Option<Self> {
         if segments.is_empty() || !start.is_finite() {
             return None;
         }
@@ -95,7 +107,12 @@ impl Sequence {
             if !end.is_finite() || end <= time || !s.weight.is_finite() {
                 return None;
             }
-            let law = if s.fillet {
+            let law = if let Some(offsets) = offsets {
+                if s.fillet {
+                    return None;
+                }
+                Law::Offset(*offsets.get(i)?)
+            } else if s.fillet {
                 let to = if segments.get(i + 1).is_some_and(|next| !next.fillet) {
                     let [y, v, ..] = checked(sample(i + 1, 0.))?;
                     [y, v]
@@ -132,6 +149,13 @@ impl Sequence {
             end: time,
             tail: if clamped { last[0] } else { 0. },
         })
+    }
+
+    pub(crate) fn offsets(&self, index: usize) -> Option<[f64; 3]> {
+        match self.nodes.get(index)?.law {
+            Law::Offset(values) => Some(values),
+            Law::Fillet { .. } => None,
+        }
     }
 
     pub fn start(&self) -> f64 {

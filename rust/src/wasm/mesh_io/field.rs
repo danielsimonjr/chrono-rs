@@ -1,12 +1,16 @@
 //! One cached pair of material matrices per imported mesh. The caller owns
 //! the previous field, so it can branch or retry a failed transient step.
 use super::{read_faces, text, DATA, MODEL};
-use crate::{diffusion, field::Field};
+use crate::{
+    diffusion,
+    field::{CapacityMode, Field},
+};
 use std::cell::RefCell;
 
 struct Cache {
     coefficient: f64,
     capacity: f64,
+    mode: CapacityMode,
     field: Field,
 }
 
@@ -46,6 +50,37 @@ pub extern "C" fn field_solve(
     tolerance: f64,
     iterations: usize,
 ) -> i32 {
+    solve(coefficient, capacity, dt, tolerance, iterations, None)
+}
+
+/// Append stored heat to the original field_solve result. Keep the
+/// original output layout for existing raw ABI callers.
+#[no_mangle]
+pub extern "C" fn field_thermal(
+    coefficient: f64,
+    capacity: f64,
+    dt: f64,
+    tolerance: f64,
+    iterations: usize,
+    lumped: u32,
+) -> i32 {
+    let mode = match lumped {
+        0 => CapacityMode::Consistent,
+        1 => CapacityMode::Lumped,
+        _ => return -text("unknown capacity mode".into()),
+    };
+    solve(coefficient, capacity, dt, tolerance, iterations, Some(mode))
+}
+
+fn solve(
+    coefficient: f64,
+    capacity: f64,
+    dt: f64,
+    tolerance: f64,
+    iterations: usize,
+    thermal: Option<CapacityMode>,
+) -> i32 {
+    let mode = thermal.unwrap_or_default();
     MODEL.with_borrow(|mesh| {
         CACHE.with_borrow_mut(|cache| {
             DATA.with_borrow_mut(|data| {
@@ -53,17 +88,17 @@ pub extern "C" fn field_solve(
                 if n == 0 || data.len() != n * if dt == 0. { 3 } else { 4 } {
                     return -text("invalid field vector length".into());
                 }
-                if !cache
-                    .as_ref()
-                    .is_some_and(|c| c.coefficient == coefficient && c.capacity == capacity)
-                {
-                    let field = match Field::new(mesh, coefficient, capacity) {
+                if !cache.as_ref().is_some_and(|c| {
+                    c.coefficient == coefficient && c.capacity == capacity && c.mode == mode
+                }) {
+                    let field = match Field::with_capacity_mode(mesh, coefficient, capacity, mode) {
                         Ok(field) => field,
                         Err(e) => return -text(format!("field assembly failed: {e:?}")),
                     };
                     *cache = Some(Cache {
                         coefficient,
                         capacity,
+                        mode,
                         field,
                     });
                 }
@@ -76,19 +111,21 @@ pub extern "C" fn field_solve(
                     });
                 }
                 let previous = (dt != 0.).then_some((&data[3 * n..], dt));
-                let solved = cache.as_ref().unwrap().field.solve(
-                    &fixed,
-                    &data[2 * n..3 * n],
-                    previous,
-                    tolerance,
-                    iterations,
-                );
+                let field = &cache.as_ref().unwrap().field;
+                let solved =
+                    field.solve(&fixed, &data[2 * n..3 * n], previous, tolerance, iterations);
                 match solved {
                     Ok(solution) => {
                         data.clear();
                         data.push(solution.energy);
                         data.extend(solution.values);
                         data.extend(solution.reactions);
+                        if thermal.is_some() {
+                            match field.thermal_energy(&data[1..=n]) {
+                                Ok(heat) => data.push(heat),
+                                Err(e) => return -text(format!("thermal energy failed: {e:?}")),
+                            }
+                        }
                         data.len() as i32
                     }
                     Err(e) => -text(format!("field solve failed: {e:?}")),

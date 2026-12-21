@@ -1,0 +1,94 @@
+//! Direct solver lifecycle independent of the sparse_factor slot. All
+//! inputs are little-endian f64 in INPUT. Results are copied into DATA.
+use super::{error_code, index, rhs_input, valid_size, LinearError, DATA};
+use crate::linear::DirectSolver;
+use std::cell::RefCell;
+
+thread_local! {
+    static DIRECT: RefCell<Option<DirectSolver>> = const { RefCell::new(None) };
+}
+
+/// Analyze zero-based row-column writes in their original order.
+#[no_mangle]
+pub extern "C" fn direct_analyze(n: usize, count: usize, limit: usize) -> i32 {
+    if !valid_size(n, count) || !(1..=1_000_000).contains(&limit) {
+        return -1;
+    }
+    let analyze = || {
+        let coords = rhs_input(2 * count)?;
+        let pattern = coords
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[r, c]| Ok([index(r, n)?, index(c, n)?]))
+            .collect::<Result<Vec<_>, LinearError>>()?;
+        DIRECT.set(Some(DirectSolver::analyze(n, &pattern, limit)?));
+        Ok(1)
+    };
+    analyze().unwrap_or_else(error_code)
+}
+
+/// Read one scalar per write. Return packed LU entry count followed by
+/// zero-based null pivot columns. A singular factorization has no usable LU.
+#[no_mangle]
+pub extern "C" fn direct_factor(count: usize, tolerance: f64) -> i32 {
+    if count > 1_000_000 {
+        return -1;
+    }
+    DIRECT
+        .with_borrow_mut(|slot| {
+            let solver = slot.as_mut().ok_or(LinearError::InvalidInput)?;
+            let report = solver.factor(&rhs_input(count)?, tolerance)?;
+            DATA.with_borrow_mut(|out| {
+                out.clear();
+                out.push(report.stored_entries as f64);
+                out.extend(report.null_pivots.into_iter().map(|k| k as f64));
+                Ok(out.len() as i32)
+            })
+        })
+        .unwrap_or_else(error_code)
+}
+
+/// Read consecutive RHS vectors. Return residual, backward error and x per RHS.
+#[no_mangle]
+pub extern "C" fn direct_solve(count: usize, transpose: u32) -> i32 {
+    DIRECT
+        .with_borrow(|slot| {
+            let solver = slot.as_ref().ok_or(LinearError::InvalidInput)?;
+            if !(1..=64).contains(&count) || count * solver.size() > 2_000_000 || transpose > 1 {
+                return Err(LinearError::InvalidInput);
+            }
+            let rhs = rhs_input(count * solver.size())?;
+            let solutions = solver.solve_many(&rhs, transpose != 0)?;
+            DATA.with_borrow_mut(|out| {
+                out.clear();
+                for s in solutions {
+                    out.extend([s.residual_inf, s.backward_error]);
+                    out.extend(s.x);
+                }
+                Ok(out.len() as i32)
+            })
+        })
+        .unwrap_or_else(error_code)
+}
+
+/// Read x followed by b, return residual and backward error.
+#[no_mangle]
+pub extern "C" fn direct_errors(transpose: u32) -> i32 {
+    if transpose > 1 {
+        return -1;
+    }
+    DIRECT
+        .with_borrow(|slot| {
+            let solver = slot.as_ref().ok_or(LinearError::InvalidInput)?;
+            let vectors = rhs_input(2 * solver.size())?;
+            let (x, b) = vectors.split_at(solver.size());
+            let (r, e) = solver.errors(x, b, transpose != 0)?;
+            DATA.with_borrow_mut(|out| {
+                out.clear();
+                out.extend([r, e]);
+            });
+            Ok(2)
+        })
+        .unwrap_or_else(error_code)
+}

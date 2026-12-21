@@ -212,6 +212,7 @@ pub extern "C" fn sine(
         .unwrap_or(f64::NAN)
 }
 
+mod adams;
 mod antiroll;
 mod assembly;
 mod assets;
@@ -255,6 +256,7 @@ mod loads;
 mod mbd_matrix;
 mod mesh;
 mod motion_profile;
+mod multicore_contact;
 mod multicore_math;
 mod numerical_arm;
 mod nurbs;
@@ -263,6 +265,7 @@ mod pose_trajectory;
 mod position_law;
 mod quadrature;
 mod quaternion_rate;
+mod ros;
 mod rotation;
 mod rotation_law;
 mod rotation_spline;
@@ -275,6 +278,7 @@ mod sparsity;
 mod spherical_arm;
 mod spline_function;
 mod squad;
+mod synchrono;
 mod tensor;
 pub(crate) use mesh::projection_limit;
 mod mesh_io;

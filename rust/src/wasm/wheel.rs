@@ -202,3 +202,137 @@ pub extern "C" fn wheel_state(id: usize) -> usize {
         })
     })
 }
+
+/// Return 11 patch values, zero on a miss, or -1 on invalid input.
+#[no_mangle]
+pub extern "C" fn disc_terrain_contact(
+    x: f64,
+    y: f64,
+    z: f64,
+    ax: f64,
+    ay: f64,
+    az: f64,
+    radius: f64,
+    width: f64,
+    method: u32,
+) -> i32 {
+    use crate::terrain::DiscMethod;
+    let method = match method {
+        0 => DiscMethod::Single,
+        1 => DiscMethod::FourPoints,
+        2 => DiscMethod::Envelope,
+        _ => return -1,
+    };
+    WORLD.with_borrow(|world| {
+        let patch = match world.wheel_terrain().disc_contact(
+            Vec3::new(x, y, z),
+            Vec3::new(ax, ay, az),
+            radius,
+            width,
+            method,
+        ) {
+            Ok(Some(hit)) => hit,
+            Ok(None) => return 0,
+            Err(_) => return -1,
+        };
+        let (p, n, f) = (patch.point, patch.normal, patch.forward);
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([
+                patch.depth,
+                patch.friction,
+                p.x,
+                p.y,
+                p.z,
+                n.x,
+                n.y,
+                n.z,
+                f.x,
+                f.y,
+                f.z,
+            ]);
+            out.len() as i32
+        })
+    })
+}
+
+// A createSlipRig call owns an isolated Wasm instance and its wheel terrain.
+thread_local! {
+    static RIG: RefCell<Option<crate::wheel::SlipRig>> = const { RefCell::new(None) };
+}
+
+#[no_mangle]
+pub extern "C" fn slip_rig_init(
+    x: f64,
+    y: f64,
+    z: f64,
+    mode: u32,
+    base: f64,
+    slip: f64,
+    delay: f64,
+    ramp: f64,
+) -> bool {
+    use crate::wheel::{SlipActuation, SlipRig};
+    let Some(tire) = parse_input(FialaTire::from_json) else {
+        return false;
+    };
+    let actuation = match mode {
+        0 => SlipActuation::Linear(base),
+        1 => SlipActuation::Angular(base),
+        _ => return false,
+    };
+    let Some(rig) = SlipRig::new(tire, Vec3::new(x, y, z), actuation, slip, delay, ramp) else {
+        return false;
+    };
+    RIG.set(Some(rig));
+    true
+}
+
+fn rig_output(state: crate::wheel::RigState, exchange: Option<crate::wheel::RigExchange>) -> usize {
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        let p = state.center;
+        out.extend([state.time, p.x, p.y, p.z, state.angle, state.work]);
+        if let Some(s) = exchange {
+            out.extend([s.speed, s.omega, s.slip]);
+            if let Some(hit) = s.contact {
+                out.extend([hit.depth, hit.friction]);
+                for v in [hit.point, hit.normal, hit.forward] {
+                    out.extend([v.x, v.y, v.z]);
+                }
+            } else {
+                out.extend([0.; 11]);
+            }
+            for v in [s.force, s.moment, s.terrain_force, s.terrain_moment] {
+                out.extend([v.x, v.y, v.z]);
+            }
+            out.extend([s.power, s.patch_power]);
+        }
+        out.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn slip_rig_state() -> usize {
+    RIG.with_borrow(|rig| rig.as_ref().map_or(0, |r| rig_output(r.state(), None)))
+}
+
+#[no_mangle]
+pub extern "C" fn slip_rig_sync() -> usize {
+    WORLD.with_borrow(|world| {
+        RIG.with_borrow_mut(|rig| {
+            rig.as_mut()
+                .and_then(|r| r.synchronize(world.wheel_terrain()))
+                .map_or(0, |s| rig_output(s.state, Some(s)))
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn slip_rig_advance(dt: f64) -> usize {
+    RIG.with_borrow_mut(|rig| {
+        rig.as_mut()
+            .and_then(|r| r.advance(dt))
+            .map_or(0, |state| rig_output(state, None))
+    })
+}

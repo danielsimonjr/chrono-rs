@@ -9,6 +9,7 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+pub use crate::diffusion::CapacityMode;
 mod electrodes;
 pub use electrodes::{electrostatics, ElectrostaticSolution};
 
@@ -32,11 +33,46 @@ impl Field {
     /// Homogeneous material with positive diffusion coefficient and
     /// nonnegative volumetric capacity. Sources below are nodal totals.
     pub fn new(mesh: &MeshData, coefficient: f64, capacity: f64) -> Result<Self, LinearError> {
-        let rows = diffusion::assemble(mesh, coefficient, capacity)?;
+        Self::with_capacity_mode(mesh, coefficient, capacity, CapacityMode::Consistent)
+    }
+
+    /// Select either consistent storage or Chrono's diagonal linear-tetrahedron
+    /// capacity. For thermal fields, supply conductivity in W/(m K) and
+    /// volumetric heat capacity (density times specific heat) in J/(m³ K).
+    pub fn with_capacity_mode(
+        mesh: &MeshData,
+        coefficient: f64,
+        capacity: f64,
+        mode: CapacityMode,
+    ) -> Result<Self, LinearError> {
+        let rows = diffusion::assemble_with_capacity_mode(mesh, coefficient, capacity, mode)?;
         Ok(Self {
             rows,
             has_capacity: capacity > 0.0,
         })
+    }
+
+    /// Integrated heat content 1ᵀ C T in joules relative to zero temperature,
+    /// including prescribed nodes. Supply temperature differences instead to
+    /// measure heat gained from a reference state. [Solution::energy] is the
+    /// separate conductivity quadratic form.
+    pub fn thermal_energy(&self, temperature: &[f64]) -> Result<f64, LinearError> {
+        if !self.has_capacity
+            || temperature.len() != self.rows.len()
+            || temperature.iter().any(|t| !t.is_finite())
+        {
+            return Err(LinearError::InvalidInput);
+        }
+        // Symmetry lets us use the row sums as nodal integration weights.
+        let heat = self
+            .rows
+            .iter()
+            .zip(temperature)
+            .map(|(row, t)| t * row.values().map(|entry| entry[1]).sum::<f64>())
+            .sum::<f64>();
+        heat.is_finite()
+            .then_some(heat)
+            .ok_or(LinearError::NumericalBreakdown)
     }
 
     // A component without a Dirichlet value has a constant null mode,

@@ -14,7 +14,7 @@ mod lu;
 mod qr;
 pub use complex::ComplexLu;
 pub use krylov::{KrylovMethod, KrylovOptions, KrylovSolution};
-pub use lu::SparseLu;
+pub use lu::{DirectSolution, DirectSolver, FactorReport, SparseLu};
 pub use qr::{LeastSquares, SparseQr};
 
 fn norm(values: &[f64]) -> f64 {
