@@ -3340,11 +3340,26 @@ For positive stabilization, Chrono uses h = dt / stabilization.
 The normal and two sliding rows add the corresponding combined
 compliance divided by h(h + damping) to the solver diagonal. Recovery
 uses the gap divided by h + damping and respects the recovery clamp.
-At zero stabilization both contributions vanish. The analytical
-skin test checks the face contribution and restitution bypass.
-Direct C++ coverage here is limited to rigid pairs. Rust recomputes
-coefficients each step. Reuse of a C++ contact slot across changes
-between compliant, bouncing and rigid contacts remains unverified.
+At zero stabilization both contributions vanish. Analytical tests
+cover clamped and unclamped gap recovery, restitution bypass and
+self-contact between faces with different compliance and damping.
+
+Run `bash src/tests/rust/fea-bullet-stack.sh BUILD OUT` with FEA
+enabled and compare `OUT/compliance.csv` with
+`rust/tests/fea-bullet-stack-compliance.csv`. A deformable triangle
+presses on a free plate over a fixed split quad. Rust and Wasm replay
+64 steps each at friction 0 and 0.5, checking all 666 contacts,
+node and plate motion, reaction forces and torques. Of these contacts,
+576 carry load. After the load reverses on step 33 the skin contacts
+remain in the collision envelope through step 47. Without compliance
+they leave after step 46. At zero friction the first vertical floor
+reaction changes from −22.7500 N to −7.9588 N with compliance.
+
+Known difference for changing contact laws. Chrono reuses constraint
+slots in callback order. A previously compliant slot can retain its
+diagonal terms when the next contact bounces or has zero normal
+compliance. Rust currently recomputes them each step. The constant
+material trajectories above do not test that transition.
 
 ### Crossing a deforming seam
 

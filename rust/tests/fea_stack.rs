@@ -2,7 +2,8 @@
 //! Reference from src/tests/rust/fea-bullet-stack.sh.
 use chrono_rs::{
     fea::{
-        Error, Mesh, Projection, RigidMesh, RigidTriangleHistory, StackContacts, SurfaceMaterial,
+        Error, Mesh, Projection, RigidMesh, RigidTriangleHistory, StackContacts, SurfaceCompliance,
+        SurfaceMaterial,
     },
     math::{Quat, Vec3},
     solver::ChronoPsor,
@@ -267,6 +268,7 @@ enum Case {
     SeamMargins,
     Compound,
     Fixed,
+    Compliance,
     Kinematic,
     Rotating,
     Compounds,
@@ -384,6 +386,14 @@ fn fixed_compound_support_matches_chrono_motion_order_and_reactions() {
 }
 
 #[test]
+fn compliant_rigid_and_deformable_interfaces_match_chrono() {
+    replay(
+        include_str!("fea-bullet-stack-compliance.csv"),
+        Case::Compliance,
+    );
+}
+
+#[test]
 fn moving_compound_support_matches_chrono_with_large_mass_and_inertia() {
     replay(
         include_str!("fea-bullet-stack-kinematic.csv"),
@@ -424,7 +434,8 @@ fn replay(csv: &str, case: Case) {
     let live = matches!(case, Case::Live);
     let rotating = matches!(case, Case::Rotating);
     let kinematic = matches!(case, Case::Kinematic) || rotating;
-    let prescribed = matches!(case, Case::Fixed) || kinematic;
+    let compliant = matches!(case, Case::Compliance);
+    let prescribed = matches!(case, Case::Fixed) || compliant || kinematic;
     let compound = matches!(case, Case::Compound) || prescribed;
     let compounds = matches!(case, Case::Compounds | Case::Margins);
     let margins = matches!(case, Case::Margins);
@@ -528,7 +539,27 @@ fn replay(csv: &str, case: Case) {
             free.step(DT).unwrap();
             let exclude_bottom = filtered || (live && matches!(step, 9..=12 | 25..=28));
             let admit_upper = face_live && (17..=26).contains(&step);
-            let result = if prescribed {
+            let result = if compliant {
+                let rigid = [RADII[0], ENVELOPES[0]];
+                let compliance = SurfaceCompliance {
+                    normal: 1. / 32768.,
+                    tangent: 1. / 65536.,
+                    damping: 1. / 64.,
+                };
+                mesh.step_rigid_stack_compliant(
+                    DT,
+                    &mut bodies,
+                    faces,
+                    &[rigid, rigid, [RADII[1], ENVELOPES[1]]],
+                    &laws,
+                    &[compliance; 3],
+                    &[(0, ALL_FAMILIES); 3],
+                    &[true, false],
+                    1. / 256.,
+                    projection(),
+                    &mut history,
+                )
+            } else if prescribed {
                 let rigid = [RADII[0], ENVELOPES[0]];
                 let advance = if kinematic {
                     Mesh::step_rigid_stack_kinematic
@@ -633,6 +664,7 @@ fn replay(csv: &str, case: Case) {
                 Case::Pair | Case::Compound | Case::Filtered => 44,
                 Case::Three | Case::Live => 45,
                 Case::Fixed | Case::Kinematic | Case::Rotating => 46,
+                Case::Compliance => 47,
                 Case::Compounds => 51,
                 Case::Margins => 50 + usize::from(mu > 0.),
             };
@@ -824,6 +856,10 @@ fn replay(csv: &str, case: Case) {
                 if matches!(case, Case::Stacked) && (29..=32).contains(&step) {
                     assert!(n > 0.);
                 }
+                if compliant {
+                    // The rigid interface stays loaded after the patch lifts.
+                    assert_eq!(n > 0., id == 2 || step <= 32);
+                }
                 assert_eq!(n > 0., row[base + 1..base + 4].iter().any(|&v| v != 0.));
                 // The lower patch limits friction for its rigid contact and
                 // self-contact. Other pairs use the rigid coefficient.
@@ -947,6 +983,9 @@ fn replay(csv: &str, case: Case) {
                     [0, 96, 151, 139]
                 }
             );
+        } else if compliant {
+            assert_eq!(contacts, [0, 141, 192]);
+            assert_eq!(loaded, [0, 96, 192]);
         } else if prescribed {
             assert_eq!(contacts, [0, 138, 192]);
             let pair_loads = match (&case, mu == 0.) {

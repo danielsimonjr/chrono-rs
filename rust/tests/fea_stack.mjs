@@ -7,6 +7,7 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const dt = 1 / 128, faces = [[0, 1, 2]], radii = [3 / 32, 1 / 32];
 const projection = { stabilization: 0.75, maxRecoverySpeed: 1 / 256, maxIterations: 4, bounceThreshold: 1 / 256 };
+const compliance = { normal: 1 / 32768, tangent: 1 / 65536, damping: 1 / 64 };
 const settings = { ...projection, envelopes: [1 / 64, 1 / 128] };
 const two = [
     { vertices: [[-2, -2, 0], [4, -2, 0], [-2, 4, 0]], faces,
@@ -81,14 +82,20 @@ async function truss(self = false, height = 1 / 8, seam = false, cornerHeight = 
     return mesh;
 }
 
-function checkRollback(mesh, bodies, materials, faces, margins, filters, advance, { fixed, kinematic }) {
+function prescribedStep(mesh, scene) {
+    if (scene.compliant) return mesh.stepRigidStackCompliant;
+    return scene.kinematic ? mesh.stepRigidStackKinematic : mesh.stepRigidStackFixed;
+}
+
+function checkRollback(mesh, bodies, materials, faces, margins, filters, advance, scene) {
+    const { fixed, kinematic } = scene;
     const upper = bodies.at(-1), lower = bodies.slice(0, -1);
     const quad = compounds[1];
     const ids = [...new Set(faces.flat())];
     const snapshot = () => [mesh.time, ...ids.map(i => mesh.node(i)), ...ids.map(i => mesh.bar(i)), bodies];
     const before = structuredClone(snapshot());
     if (fixed || kinematic) {
-        const operation = kinematic ? mesh.stepRigidStackKinematic : mesh.stepRigidStackFixed;
+        const operation = prescribedStep(mesh, scene);
         const reject = (flags, input = bodies) => {
             assert.throws(() => operation(
                 dt, input, faces, margins, materials, filters, flags, projection), RangeError);
@@ -97,8 +104,8 @@ function checkRollback(mesh, bodies, materials, faces, margins, filters, advance
         for (const flags of [undefined, null, true, [], [true], [true, false, false],
             [1, false], [true, 0], [false, "true"], [null, false]]) reject(flags);
         for (const key of ["velocity", "angularVelocity"]) {
-            if (kinematic) {
-                reject(kinematic, [{ ...bodies[0], [key]: [0, Infinity, 0] }, upper]);
+            if (kinematic || scene.compliant) {
+                reject(kinematic ?? fixed, [{ ...bodies[0], [key]: [0, Infinity, 0] }, upper]);
                 continue;
             }
             reject(fixed, [{ ...bodies[0], [key]: [0, 0.01, 0] }, upper]);
@@ -111,6 +118,16 @@ function checkRollback(mesh, bodies, materials, faces, margins, filters, advance
             assert.throws(() => advance(step, bodies, faces, margins, materials, values, options), RangeError);
             assert.deepEqual(snapshot(), before);
         };
+        if (scene.compliant) {
+            for (const key of Object.keys(compliance)) {
+                for (const i of materials.keys()) {
+                    const invalid = materials.slice();
+                    invalid[i] = { ...materials[i], [key]: -1 };
+                    assert.throws(() => advance(dt, bodies, faces, margins, invalid, filters, projection), RangeError);
+                    assert.deepEqual(snapshot(), before);
+                }
+            }
+        }
         if (advance === mesh.stepRigidStackFaceMargins) {
             const rejectMargins = values => {
                 assert.throws(() => advance(dt, bodies, faces, values, materials, filters, projection), RangeError);
@@ -229,7 +246,7 @@ async function replay(rows, initial, trial, scene) {
     const prescribed = kinematic ?? fixed;
     const spin = initial[0].angularVelocity;
     if (prescribed) {
-        const operation = kinematic ? mesh.stepRigidStackKinematic : mesh.stepRigidStackFixed;
+        const operation = prescribedStep(mesh, scene);
         advance = (step, input, skin, distances, surfaces, masks, options) =>
             operation(step, input, skin, distances, surfaces, masks, prescribed, options);
     } else if (faceMargins) advance = mesh.stepRigidStackFaceMargins;
@@ -241,7 +258,9 @@ async function replay(rows, initial, trial, scene) {
     const patches = seam ? [...faces, [1, 3, 2]] : self ? [...faces, [3, 4, 5]] : faces;
     const ids = [...new Set(patches.flat())];
     const start = 4 + 6 * ids.length, stride = patches.length === 2 ? 15 : 14;
-    const materials = laws ?? Array.from({ length: n + 1 }, () => ({ friction, restitution: 0 }));
+    const materials = laws ?? Array.from({ length: n + 1 }, () => ({
+        friction, restitution: 0, ...(scene.compliant ? compliance : {}),
+    }));
     let bodies = structuredClone(initial);
     const counts = Array(n + patches.length).fill(0), loaded = counts.slice();
     for (let step = 1; step <= 64; step++) {
@@ -404,6 +423,9 @@ async function replay(rows, initial, trial, scene) {
     } else if (kinematic) {
         assert.deepEqual(counts, [0, 138, 192]);
         assert.deepEqual(loaded, [0, 96, trial === 0 ? 123 : spin ? 137 : 109]);
+    } else if (scene.compliant) {
+        assert.deepEqual(counts, [0, 141, 192]);
+        assert.deepEqual(loaded, [0, 96, 192]);
     } else if (fixed) {
         assert.deepEqual(counts, [0, 138, 192]);
         assert.deepEqual(loaded, [0, 96, trial === 0 ? 123 : 132]);
@@ -441,6 +463,8 @@ for (const [file, initial, scene = {}] of [
     ["fea-bullet-stack-compound.csv", compound],
     ["fea-bullet-stack-fixed.csv", compound,
         { margins: uniformMargins(2), filters: Array(3).fill([0, 0x7fff]), fixed: [true, false] }],
+    ["fea-bullet-stack-compliance.csv", compound,
+        { margins: uniformMargins(2), filters: Array(3).fill([0, 0x7fff]), fixed: [true, false], compliant: true }],
     ["fea-bullet-stack-kinematic.csv", movingFloor,
         { margins: uniformMargins(2), filters: Array(3).fill([0, 0x7fff]), kinematic: [true, false] }],
     ["fea-bullet-stack-rotating.csv", rotatingFloor,
@@ -595,7 +619,7 @@ async function twistImpact(spin, reverse, options, compliant = false) {
     const tip = { vertices: [[0, 0, 0], [1, 0, 1], [0, 1, 1]], faces,
         mass: 8, inertia: [2, 3, 4], position: [0, 0, 1 / 8 - (compliant ? 1 / 1024 : 0)] };
     const law = compliant
-        ? { friction: 0.5, restitution: 0, normal: 1 / 32768, tangent: 1 / 65536, damping: 1 / 64 }
+        ? { friction: 0.5, restitution: 0, ...compliance }
         : { friction: 0, restitution: 0.5 };
     const step = compliant ? mesh.stepRigidStackCompliant : mesh.stepRigidStackKinematic;
     return step(
