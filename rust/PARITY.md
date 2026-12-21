@@ -3154,9 +3154,26 @@ as the node references move to their current positions.
 Separate tests check the velocity-only reset, unchanged stiffness,
 tetrahedron stress and rollback if a tetrahedron has collapsed.
 These XYZ nodes store velocity but no independent acceleration state.
-The nonlinear snapshot rebuilds changed tetrahedral reference geometry
-for its rotation calculation. That choice is tested against a fresh Rust
-element. The C++ contact comparison above covers bars and point masses.
+The C++ contact comparison above covers bars and point masses.
+
+### Live corotated tetrahedron after relaxation
+
+Run `bash src/tests/rust/fea-tetra-relax.sh BUILD OUT` with a shared
+FEA build and compare `OUT/cpp.csv` with `rust/tests/fea-tetra-relax.csv`.
+Rust and WebAssembly replay five motions (stretch, quarter turn, shear,
+translation and a combination) before and after `ChMesh::Relax` and
+after a further displacement. Each of the 15 states checks six strain
+components, six stresses and twelve world force components against
+`ChElementTetraCorot_4` with absolute tolerance 1e-9.
+
+The live element keeps the setup gradients for polar rotation and
+subtracts the updated nodal references when computing displacement.
+After relaxation the quarter turn leaves 640 Pa in both xx and yy,
+while pure translation and axial stretch leave zero stress. This
+comparison covers undamped elastic response at prescribed positions
+with positive orientation. It does not cover corotated time integration.
+A fresh nonlinear network snapshot rebuilds the reference gradients
+and is checked separately against a fresh Rust element.
 
 ### Moving a skin node out of contact and back
 

@@ -40,7 +40,7 @@ impl Tetra {
     ) -> Result<(Corotated, [[f64; 12]; 12]), Error> {
         let gradient = self.gradient(positions);
         let rotation = polar_rotation(gradient)?;
-        let state = self.response(positions, rotation)?;
+        let state = self.response(positions, rotation, self.reference)?;
         let stretch = gradient.map(|v| to_local(rotation, v));
         let inverse = spin_inverse(stretch)?;
         let local = positions.map(|p| to_local(rotation, p - positions[0]));

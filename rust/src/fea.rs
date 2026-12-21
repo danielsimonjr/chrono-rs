@@ -362,6 +362,18 @@ impl Mesh {
         }
     }
 
+    /// Evaluate elastic strain and stress in the rotating frame and forces in world space.
+    /// Uses live nodal references after relaxation and the original setup gradients.
+    pub fn tetra_corotated(&self, id: usize) -> Result<crate::tetra::Corotated, Error> {
+        let solid = self.solids.get(id).ok_or(Error::InvalidTetra)?;
+        let positions = solid.ids.map(|i| self.nodes[i].position);
+        let references = solid.ids.map(|i| self.nodes[i].reference);
+        solid
+            .element
+            .corotated_with_reference(positions, references)
+            .map_err(|_| Error::InvalidTetra)
+    }
+
     /// Stop and pin a node at its current position, or release it.
     /// Pinning a moving node clears its velocity, equivalent to calling
     /// Chrono SetPosDt with zero before SetFixed. Loads and masses persist.

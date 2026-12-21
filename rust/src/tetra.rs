@@ -243,19 +243,34 @@ impl Tetra {
     /// The input is the current world position of each vertex. Small strains
     /// are assumed even when the rigid rotation is large.
     pub fn corotated(&self, positions: [Vec3; 4]) -> Result<Corotated, Error> {
-        let rotation = polar_rotation(self.gradient(positions))?;
-        self.response(positions, rotation)
+        self.corotated_with_reference(positions, self.reference)
     }
 
-    fn response(&self, positions: [Vec3; 4], rotation: [Vec3; 3]) -> Result<Corotated, Error> {
+    // Relax updates nodal references but preserves the setup gradient for rotation and strain.
+    pub(crate) fn corotated_with_reference(
+        &self,
+        positions: [Vec3; 4],
+        reference: [Vec3; 4],
+    ) -> Result<Corotated, Error> {
+        let rotation = polar_rotation(self.gradient(positions))?;
+        self.response(positions, rotation, reference)
+    }
+
+    fn response(
+        &self,
+        positions: [Vec3; 4],
+        rotation: [Vec3; 3],
+        reference: [Vec3; 4],
+    ) -> Result<Corotated, Error> {
         let u = std::array::from_fn(|i| {
-            to_local(rotation, positions[i] - positions[0])
-                - (self.reference[i] - self.reference[0])
+            to_local(rotation, positions[i] - positions[0]) - (reference[i] - reference[0])
         });
         let strain = self.strain(u);
         let stress = self.constitutive(strain);
         let forces = self.restoring(stress).map(|f| to_world(rotation, f));
-        if !forces.iter().all(|f| f.is_finite()) {
+        if !strain.iter().chain(&stress).all(|x| x.is_finite())
+            || !forces.iter().all(|f| f.is_finite())
+        {
             return Err(Error::NumericalFailure);
         }
         Ok(Corotated {
