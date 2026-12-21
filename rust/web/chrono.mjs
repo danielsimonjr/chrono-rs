@@ -1602,7 +1602,8 @@ function meshApi(wasm, gravity) {
         return { record, vertexCount, rigidCount };
     }
     function stepRigid(dt, body, faces, radii, material, options, kind, filters) {
-        const filtered = kind === "stackFiltered";
+        const faceFiltered = kind === "stackFaceFiltered";
+        const filtered = faceFiltered || kind === "stackFiltered";
         const perSurface = filtered || kind === "stackMargins";
         const stack = perSurface || kind === "stack";
         const multiple = stack || kind === "triangles" || kind === "meshes"
@@ -1617,7 +1618,8 @@ function meshApi(wasm, gravity) {
         const impact = indexed || multiple || restitution !== undefined || bounceThreshold !== undefined;
         const extended = impact || pair[0] > 0 || pair[1] > 0;
         let step;
-        if (filtered) step = wasm.mesh_step_rigid_stack_filtered;
+        if (faceFiltered) step = wasm.mesh_step_rigid_stack_face_filtered;
+        else if (filtered) step = wasm.mesh_step_rigid_stack_filtered;
         else if (perSurface) step = wasm.mesh_step_rigid_stack_with_margins;
         else if (stack) step = wasm.mesh_step_rigid_stack;
         else if (multiple && separate) step = wasm.mesh_step_rigid_meshes_with_materials;
@@ -1680,8 +1682,9 @@ function meshApi(wasm, gravity) {
             const target = multiple ? coefficients : contact;
             for (let i = 0; i <= bodyCount; i++) target.push(...surfaceMaterial(material[i]));
             if (filtered) {
-                check(Array.isArray(filters) && filters.length === bodyCount + 1);
-                for (let i = 0; i <= bodyCount; i++) {
+                const filterCount = bodyCount + (faceFiltered ? faceCount : 1);
+                check(Array.isArray(filters) && filters.length === filterCount);
+                for (let i = 0; i < filterCount; i++) {
                     const [family, mask] = nonnegativePair(filters[i]);
                     check(Number.isInteger(family) && family < 15 && Number.isInteger(mask) && mask <= 0x7fff);
                     coefficients.push(family, mask);
@@ -1907,6 +1910,10 @@ function meshApi(wasm, gravity) {
         // The [family, mask] entries use the same surface order as the margins.
         stepRigidStackFiltered(dt, bodies, faces, margins, materials, filters, options = {}) {
             return stepRigid(dt, bodies, faces, margins, materials, options, "stackFiltered", filters);
+        },
+        // One filter per rigid body followed by one per deformable face.
+        stepRigidStackFaceFiltered(dt, bodies, faces, margins, materials, filters, options = {}) {
+            return stepRigid(dt, bodies, faces, margins, materials, options, "stackFaceFiltered", filters);
         },
         stepRigidMesh(dt, body, faces, radii, friction, options = {}) {
             return stepRigid(dt, body, faces, radii, friction, options, "mesh");

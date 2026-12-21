@@ -3189,6 +3189,23 @@ cached witnesses. The snapshot cannot express repeated C++ setters
 with identical values, intermediate masks or arbitrary setter order.
 The live C++ reference changes one rigid mask at a time.
 
+### Collision filters on individual XYZ faces
+
+Compare `OUT/faces.csv` from `fea-bullet-stack.sh` with
+`rust/tests/fea-bullet-stack-faces.csv`. The second deformable triangle
+uses family 2 and mask 0x7ffd. It excludes the upper rigid triangle
+in family 1 while retaining contact with the first deformable triangle
+in family 0. The two runs cover 384 rigid pair contacts, 252 contacts
+between the upper support and the first face, and 161 contacts between
+faces. Of the 797 contacts, 514 carry load. With friction 0.5, two
+internal contacts coexist on steps 21–53.
+
+Native and Wasm replays check this fixed configuration. Separate tests
+change individual masks between steps and check that equivalent shared
+and per-face filters preserve proxy order. The C++ trace does not
+exercise live face edits. All XYZ faces still share a material, sweep
+radius and envelope.
+
 ### Crossing a deforming seam
 
 Run `bash src/tests/rust/fea-seam.sh BUILD OUT` against the FEA build

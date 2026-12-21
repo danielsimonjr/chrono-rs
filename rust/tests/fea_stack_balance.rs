@@ -478,3 +478,96 @@ fn unrelated_filter_rebind_preserves_a_history_only_compound_witness() {
         );
     }
 }
+
+#[test]
+fn per_face_vetoes_isolate_the_rigid_and_internal_interfaces_after_edits() {
+    const ALL: u16 = 0x7fff;
+    const FACES: [[usize; 3]; 2] = [[0, 1, 2], [3, 4, 5]];
+    let mut scene = layers();
+    for id in 3..6 {
+        scene.set_load(id, -Vec3::Z * 64.).unwrap();
+    }
+    // Only the lower skin face touches the moving rigid plate. Both
+    // interfaces are closing, so either one can independently carry load.
+    let mut plates = [plate(2., -4., 8.), plate(1., 0., 12.)];
+    plates[1].velocity = Vec3::Z;
+    let margins = [
+        [3. / 32., 1. / 64.],
+        [3. / 32., 1. / 64.],
+        [1. / 32., 1. / 128.],
+    ];
+    let laws = [SurfaceMaterial {
+        friction: 0.,
+        restitution: 0.,
+    }; 3];
+    let run = |filters: &[(u8, u16)], history: &mut RigidTriangleHistory| {
+        let mut mesh = scene.clone();
+        let mut bodies = plates.clone();
+        let step = if filters.len() == 3 {
+            Mesh::step_rigid_stack_filtered
+        } else {
+            Mesh::step_rigid_stack_face_filtered
+        };
+        let hits = step(
+            &mut mesh,
+            1. / 128.,
+            &mut bodies,
+            &FACES,
+            &margins,
+            &laws,
+            filters,
+            0.01,
+            Projection::default(),
+            history,
+        )
+        .unwrap();
+        let nodes = std::array::from_fn::<_, 6, _>(|i| {
+            let node = mesh.node(i).unwrap();
+            (node.position, node.velocity)
+        });
+        (hits, bodies, nodes)
+    };
+
+    // Reference trajectories use one common skin family. Exclude either
+    // that family itself, or the moving plate's family, from its mask.
+    let reference = |mask| {
+        run(
+            &[(0, ALL), (1, ALL), (14, mask)],
+            &mut RigidTriangleHistory::default(),
+        )
+    };
+    let rigid_only = reference(ALL & !(1 << 14));
+    let internal_only = reference(ALL & !(1 << 1));
+    assert!(rigid_only
+        .0
+        .surface
+        .rigid
+        .iter()
+        .any(|(_, h)| h.force.norm() > 0.));
+    assert!(rigid_only.0.surface.internal.is_empty());
+    assert!(internal_only
+        .0
+        .surface
+        .internal
+        .iter()
+        .any(|(_, f)| f.norm() > 0.));
+    assert!(internal_only.0.surface.rigid.is_empty());
+
+    // Reuse proxy history at the same input state while changing just
+    // masks. A veto by either participant must suffice, in either direction.
+    let mut history = RigidTriangleHistory::default();
+    for ([body, lower, upper], expected) in [
+        ([ALL, ALL & !(1 << 3), ALL], &rigid_only),
+        ([ALL & !(1 << 14), ALL, ALL], &internal_only),
+        ([ALL, ALL, ALL & !(1 << 14)], &rigid_only),
+        ([ALL, ALL & !(1 << 1), ALL], &internal_only),
+        ([ALL, ALL, 0], &rigid_only),
+    ] {
+        let filters = [(0, ALL), (1, body), (14, lower), (3, upper)];
+        assert_eq!(
+            &run(&filters, &mut history),
+            expected,
+            "filters {filters:?}"
+        );
+    }
+}
