@@ -1,21 +1,41 @@
 //! ChSolverADMM on two moving bodies with a spherical joint and optional floor.
 use chrono_rs::solver::{Admm, AdmmOptions, Constraint};
 
-pub fn replay(csv: &str, precondition: bool) {
+pub fn replay(csv: &str, precondition: bool, blocks: bool) {
     let cases = csv.lines();
-    assert_eq!(cases.clone().count(), if precondition { 4 } else { 3 });
-    let epsilon = if precondition { 1e-11 } else { 1e-9 };
+    assert_eq!(
+        cases.clone().count(),
+        if blocks {
+            8
+        } else if precondition {
+            4
+        } else {
+            3
+        }
+    );
+    let epsilon = if precondition || blocks { 1e-11 } else { 1e-9 };
     for (scene, line) in cases.enumerate() {
+        let precondition = precondition || scene >= 4;
         let mut values = line.split(',').map(|s| s.parse::<f64>().unwrap());
         let mut next = || values.next().unwrap();
         assert_eq!(next(), scene as f64);
         let (n, m, contacts) = (next() as usize, next() as usize, next() as usize);
         assert_eq!(n, 12);
-        assert_eq!(contacts, [0, 1, 1, 2][scene]);
+        assert_eq!(contacts, [0, 1, 1, 2][scene % 4]);
         assert_eq!(m, 3 + 3 * contacts);
         let friction = vec![next(); contacts];
         let rho_b = next();
-        let inverse: Vec<_> = (0..n).map(|_| next()).collect();
+        let mass_words = if blocks { 2 * 36 } else { n };
+        let inverse: Vec<_> = (0..mass_words).map(|_| next()).collect();
+        let matrices: Vec<_> = inverse
+            .as_chunks::<36>()
+            .0
+            .iter()
+            .map(|m| m.as_slice())
+            .collect();
+        if blocks {
+            assert!(matrices.iter().all(|m| m[3 * 6 + 4].abs() > 0.));
+        }
         let free: Vec<_> = (0..n).map(|_| next()).collect();
         let rows: Vec<_> = (0..m)
             .map(|i| {
@@ -50,7 +70,9 @@ pub fn replay(csv: &str, precondition: bool) {
                 rho_bilaterals: rho_b,
                 warm_velocity: None,
             };
-            let out = if precondition {
+            let out = if blocks {
+                solver.solve_blocks(&matrices, &free, &mut rows, &friction, options)
+            } else if precondition {
                 solver.solve_with_options(&inverse, &free, &mut rows, &friction, options)
             } else {
                 match (mode >= 2, scene) {
@@ -81,7 +103,15 @@ pub fn replay(csv: &str, precondition: bool) {
                 );
             }
             let mut changed = free.clone();
-            changed[0] += next() * inverse[0];
+            let impulse = next();
+            if blocks {
+                // The applied angular impulse affects all three rotation axes.
+                for (k, v) in changed[..6].iter_mut().enumerate() {
+                    *v += impulse * matrices[0][k * 6 + 3];
+                }
+            } else {
+                changed[0] += impulse * inverse[0];
+            }
             let warm = Admm {
                 max_iterations: next() as usize,
                 primal_tolerance: 0.,
@@ -107,17 +137,14 @@ pub fn replay(csv: &str, precondition: bool) {
                 } else {
                     &out.velocity
                 };
-                let repeated = if precondition {
-                    warm.solve_with_options(
-                        &inverse,
-                        &changed,
-                        &mut prior,
-                        &friction,
-                        AdmmOptions {
-                            warm_velocity: Some(velocity),
-                            ..options
-                        },
-                    )
+                let restart = AdmmOptions {
+                    warm_velocity: Some(velocity),
+                    ..options
+                };
+                let repeated = if blocks {
+                    warm.solve_blocks(&matrices, &changed, &mut prior, &friction, restart)
+                } else if precondition {
+                    warm.solve_with_options(&inverse, &changed, &mut prior, &friction, restart)
                 } else {
                     solve(
                         &warm, &inverse, &changed, &mut prior, &friction, rho_b, velocity,

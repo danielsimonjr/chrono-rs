@@ -142,6 +142,64 @@ pub fn quadrature(points: &[Vec3; 10]) -> Result<Vec<Sample>, LinearError> {
     Ok(samples)
 }
 
+/// One integration point on the face of a curved tetrahedron.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FaceSample {
+    /// Nodal interpolation weights in volume element order.
+    pub shape: [f64; 10],
+    /// Full spatial shape gradients, including normal derivatives.
+    pub gradient: [Vec3; 10],
+    /// Outward oriented area vector including the quadrature weight.
+    pub area: Vec3,
+}
+
+/// Integrate the face opposite the given local corner (0 through 3).
+/// A 5×5 Duffy rule follows the curved geometry. Either cell winding is
+/// valid. As for [evaluate], the Jacobian checks are pointwise.
+pub fn face_quadrature(
+    points: &[Vec3; 10],
+    opposite: usize,
+) -> Result<Vec<FaceSample>, LinearError> {
+    if opposite >= 4 {
+        return Err(LinearError::InvalidEntry);
+    }
+    let positive = orientation(points)?;
+    let mut result = Vec::with_capacity(25);
+    for (u, wu) in GAUSS5 {
+        for (v, wv) in GAUSS5 {
+            let mut bary = [0.; 4];
+            bary[(opposite + 1) % 4] = (1. - u) * (1. - v);
+            bary[(opposite + 2) % 4] = u;
+            bary[(opposite + 3) % 4] = (1. - u) * v;
+            let (s, sign) = sample(points, bary)?;
+            if sign != positive {
+                return Err(LinearError::InvalidInput);
+            }
+            // The opposite barycentric coordinate increases inward.
+            // Reconstruct its physical gradient from the P2 basis, using
+            // value 1 at the corner and 1/2 at each incident midside.
+            let mut inward = s.gradient[opposite];
+            for (i, (a, b)) in EDGES.into_iter().enumerate() {
+                if a == opposite || b == opposite {
+                    inward += s.gradient[4 + i] * 0.5;
+                }
+            }
+            // Cofactor transform of the reference area vector. The
+            // absolute determinant keeps the winding independent.
+            let area = -inward * (s.weight * wu * wv * (1. - u));
+            if !area.is_finite() || area == Vec3::ZERO {
+                return Err(LinearError::NumericalBreakdown);
+            }
+            result.push(FaceSample {
+                shape: s.shape,
+                gradient: s.gradient,
+                area,
+            });
+        }
+    }
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -57,6 +57,24 @@ pub struct WheelState {
     pub moment: Vec3,
 }
 
+/// Instantaneous mounted Fiala tire kinematics in the tire contact frame.
+/// Angles are in radians. When the tire is clear of the terrain, all values
+/// are zero and `in_contact` is false. Contact denotes geometric overlap.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FialaKinematics {
+    pub in_contact: bool,
+    /// ChTire longitudinal slip, based on the unloaded radius.
+    pub longitudinal_slip: f64,
+    /// ChTire slip angle, positive for a left turn.
+    pub slip_angle: f64,
+    /// Positive when the top of the wheel tips left relative to the road.
+    pub camber: f64,
+    /// Slip used by the force law, based on the compressed radius.
+    pub internal_slip: f64,
+    /// Fiala slip angle, including speeds below ChTire's reporting threshold.
+    pub internal_angle: f64,
+}
+
 /// Wheel center motion relative to a mount, with ChWheelTestRig angle conventions.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WheelAlignment {
@@ -86,12 +104,11 @@ enum Tire {
 }
 
 impl Wheel {
-    fn sample(
+    fn probe(
         &self,
         bodies: &[Body],
         terrain: &Terrain,
-        dt: f64,
-    ) -> Option<(WheelState, Option<[f64; 2]>)> {
+    ) -> Option<(WheelState, Option<DiscContact>)> {
         let body = bodies.get(self.spindle)?;
         body.validate().ok()?;
         let local = self.offset * Vec3::Y;
@@ -132,6 +149,20 @@ impl Wheel {
             .unwrap_or(terrain)
             .disc_contact(state.position, axle, radius, width, self.method)
             .ok()?;
+        Some((state, patch))
+    }
+
+    fn sample(
+        &self,
+        bodies: &[Body],
+        terrain: &Terrain,
+        dt: f64,
+    ) -> Option<(WheelState, Option<[f64; 2]>)> {
+        let (mut state, patch) = self.probe(bodies, terrain)?;
+        let Some(tire) = &self.tire else {
+            return Some((state, None));
+        };
+        let axle = state.orientation.rotate(Vec3::Y);
         let next = match (tire, patch) {
             (Tire::Fiala(tire), Some(patch)) => {
                 let (force, moment) = tire.patch_wrench(
@@ -445,6 +476,59 @@ impl System {
             velocity,
             yaw: (-dir.x).atan2(dir.y),
             camber: (-axle.z).atan(),
+        })
+    }
+
+    /// Compare ChTire::CalculateKinematics with the mounted Fiala force law.
+    /// The former suppresses slip at or below 0.1 mm/s. The latter uses the same
+    /// near-stationary tolerance as the spindle solver. Neither query advances
+    /// the system. Invalid handles, bare rims and other tire models return None.
+    pub fn fiala_kinematics(&self, id: usize) -> Option<FialaKinematics> {
+        let wheel = self.wheels.get(id)?;
+        let Tire::Fiala(tire) = wheel.tire.as_ref()? else {
+            return None;
+        };
+        let (s, patch) = wheel.probe(self.bodies(), &self.wheel_terrain)?;
+        let Some(hit) = patch else {
+            return Some(FialaKinematics::default());
+        };
+        let axle = s.orientation.rotate(Vec3::Y);
+        let [x, y, z] = contact_axes(axle, hit, wheel.method);
+        let vx = s.velocity.dot(x);
+        let vy = s.velocity.dot(y);
+        let speed = vx.abs();
+        let (longitudinal_slip, slip_angle) = if speed > 1e-4 {
+            ((s.omega * tire.radius - vx) / speed, (vy / speed).atan())
+        } else {
+            (0., 0.)
+        };
+        let camber = axle.dot(z).atan2(axle.dot(y));
+        let (internal_slip, internal_angle) = if speed > crate::joints::VELOCITY_TOLERANCE {
+            (
+                (s.omega * (tire.radius - hit.depth) - vx) / speed,
+                vy.atan2(speed),
+            )
+        } else {
+            (0., 0.)
+        };
+        [
+            vx,
+            vy,
+            longitudinal_slip,
+            slip_angle,
+            camber,
+            internal_slip,
+            internal_angle,
+        ]
+        .into_iter()
+        .all(f64::is_finite)
+        .then_some(FialaKinematics {
+            in_contact: true,
+            longitudinal_slip,
+            slip_angle,
+            camber,
+            internal_slip,
+            internal_angle,
         })
     }
 

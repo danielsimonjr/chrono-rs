@@ -60,6 +60,30 @@ fn surface_flux(
 }
 
 #[no_mangle]
+pub extern "C" fn field_volume_sources() -> i32 {
+    field_operator(diffusion::volume_sources)
+}
+
+#[no_mangle]
+pub extern "C" fn field_boundary_heat_flow(conductivity: f64) -> i32 {
+    field_operator(|mesh, values| diffusion::boundary_heat_flow(mesh, values, conductivity))
+}
+
+fn field_operator(
+    apply: impl FnOnce(&super::MeshData, &[f64]) -> Result<Vec<f64>, crate::linear::LinearError>,
+) -> i32 {
+    MODEL.with_borrow(|mesh| {
+        DATA.with_borrow_mut(|data| match apply(mesh, data) {
+            Ok(out) => {
+                *data = out;
+                data.len() as i32
+            }
+            Err(e) => -text(format!("field integration failed: {e:?}")),
+        })
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn field_solve(
     coefficient: f64,
     capacity: f64,

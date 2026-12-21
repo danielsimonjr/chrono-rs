@@ -2,6 +2,7 @@
 use crate::{
     function_operator::Operator,
     functions::{self, Sample},
+    motion_profile,
     vehicle_json::Object,
 };
 use std::{cell::RefCell, collections::BTreeMap};
@@ -11,7 +12,11 @@ use std::{cell::RefCell, collections::BTreeMap};
 const MAX_DEPTH: usize = 32;
 const MAX_VALUES: usize = 65_536;
 
-#[derive(Clone, Copy, Debug)]
+// A single shared polynomial may be evaluated at MAX_VALUES distinct
+// arguments in a composition. Keep the work per evaluation bounded too.
+pub(super) const MAX_COEFFICIENTS: usize = 64;
+
+#[derive(Clone, Debug)]
 enum Law {
     Constant(f64),
     Ramp {
@@ -24,21 +29,46 @@ enum Law {
         phase: f64,
         shift: f64,
     },
+    Polynomial(Box<[f64]>),
+    Poly23 {
+        amplitude: f64,
+        start: f64,
+        end: f64,
+    },
+    Poly345 {
+        height: f64,
+        width: f64,
+    },
+    Cycloidal {
+        height: f64,
+        width: f64,
+    },
+    ConstAcc {
+        displacement: f64,
+        duration: f64,
+        accel_end: f64,
+        decel_start: f64,
+    },
     Operation(Operator, u32, u32),
 }
 
 impl Law {
-    fn class(self) -> &'static str {
+    fn class(&self) -> &'static str {
         match self {
             Self::Constant(_) => "ChFunctionConst",
             Self::Ramp { .. } => "ChFunctionRamp",
             Self::Sine { .. } => "ChFunctionSine",
+            Self::Polynomial(_) => "ChFunctionPoly",
+            Self::Poly23 { .. } => "ChFunctionPoly23",
+            Self::Poly345 { .. } => "ChFunctionPoly345",
+            Self::Cycloidal { .. } => "ChFunctionCycloidal",
+            Self::ConstAcc { .. } => "ChFunctionConstAcc",
             Self::Operation(..) => "ChFunctionOperator",
         }
     }
 
-    fn analytic(self, t: f64) -> Option<Sample> {
-        match self {
+    fn analytic(&self, t: f64) -> Option<Sample> {
+        match *self {
             Self::Constant(c) => Some(functions::constant(c)),
             Self::Ramp { intercept, slope } => Some(functions::ramp(t, intercept, slope)),
             Self::Sine {
@@ -57,6 +87,28 @@ impl Law {
                     -rate * rate * rate * amplitude * c,
                 ])
             }
+            Self::Polynomial(ref coefficients) => {
+                Some(functions::chrono_polynomial(t, coefficients))
+            }
+            Self::Poly23 {
+                amplitude,
+                start,
+                end,
+            } => Some(functions::poly23(t, amplitude, start, end)),
+            Self::Poly345 { height, width } => Some(functions::poly345(t, height, width)),
+            Self::Cycloidal { height, width } => Some(functions::cycloidal(t, height, width)),
+            Self::ConstAcc {
+                displacement,
+                duration,
+                accel_end,
+                decel_start,
+            } => Some(motion_profile::const_acc(
+                t,
+                displacement,
+                accel_end,
+                decel_start,
+                duration,
+            )),
             Self::Operation(..) => None,
         }
     }
@@ -135,6 +187,59 @@ impl Functions {
                     rate: node.number("m_angular_rate")?,
                     phase: node.number("m_phase")?,
                     shift: node.number("m_shift")?,
+                }
+            }
+            "ChFunctionPoly" if keys(&["m_coeffs"]) => {
+                let values = node.numbers("m_coeffs")?;
+                if !(1..=MAX_COEFFICIENTS).contains(&values.len()) {
+                    return None;
+                }
+                Law::Polynomial(values.into())
+            }
+            "ChFunctionPoly23" if keys(&["m_ampl", "m_x_start", "m_x_end"]) => {
+                let start = node.number("m_x_start")?;
+                let end = node.number("m_x_end")?;
+                if start >= end || !(end - start).is_finite() {
+                    return None;
+                }
+                Law::Poly23 {
+                    amplitude: node.number("m_ampl")?,
+                    start,
+                    end,
+                }
+            }
+            "ChFunctionPoly345" | "ChFunctionCycloidal" if keys(&["m_height", "m_width"]) => {
+                let height = node.number("m_height")?;
+                let width = node.number("m_width").filter(|x| *x > 0.)?;
+                if class == "ChFunctionPoly345" {
+                    Law::Poly345 { height, width }
+                } else {
+                    Law::Cycloidal { height, width }
+                }
+            }
+            "ChFunctionConstAcc"
+                if keys(&[
+                    "m_displacement",
+                    "m_duration",
+                    "m_accel1_end",
+                    "m_accel2_start",
+                ]) =>
+            {
+                let duration = node.number("m_duration")?;
+                let accel_end = node.number("m_accel1_end")?;
+                let decel_start = node.number("m_accel2_start")?;
+                if duration <= 0.
+                    || accel_end * duration <= 0.
+                    || accel_end > decel_start
+                    || decel_start > 1.
+                {
+                    return None;
+                }
+                Law::ConstAcc {
+                    displacement: node.number("m_displacement")?,
+                    duration,
+                    accel_end,
+                    decel_start,
                 }
             }
             "ChFunctionOperator" if keys(&["m_first_fun", "m_second_fun", "operation_type"]) => {
@@ -238,7 +343,7 @@ impl Functions {
         let cache = RefCell::new(BTreeMap::new());
         move |index, t| {
             let id = ids[index];
-            let law = self.nodes[&id].0;
+            let law = &self.nodes[&id].0;
             if let Some([y, d, a, _]) = law.analytic(t) {
                 return [y, d, a, 0.];
             }
@@ -273,14 +378,7 @@ impl Functions {
                 let first = self.value(a, op.argument(t, second), cache)?;
                 op.combine(first, second)
             }
-            Law::Constant(c) => c,
-            Law::Ramp { intercept, slope } => intercept + slope * t,
-            Law::Sine {
-                amplitude,
-                rate,
-                phase,
-                shift,
-            } => amplitude * (rate * t + phase).sin() + shift,
+            ref law => law.analytic(t)?[0],
         };
         if !v.is_finite() || cache.len() >= MAX_VALUES {
             return None;

@@ -460,6 +460,16 @@ Exact ties select the lowest pair in lexicographic order. Invalid geometry
 or exceeding the traversal budget returns an error. A miss returns
 `Ok(None)` or `null`. Neither query applies an impulse.
 
+For rotating triangles call `geometry::rotating_triangle_sweep` or
+`await rotatingTriangleSweep(source, first, second, travel, spin, radii, tolerance)`.
+Each JS shape has three local `vertices` and optional initial `position`
+and WXYZ `rotation`. The two world rotation vectors in `spin` give total
+radians about the translating origins. A hit returns `{lower, upper}` in
+step fractions. The upper sample touches or overlaps. The JS default
+width tolerance is 1e-9. Unresolved grazing and exhausted subdivisions
+raise `RotationSweepError::NonConvergence` or a JS error with code
+`SWEEP_NON_CONVERGENCE`. A certified miss returns `Ok(None)` or `null`.
+
 ### Surface materials and collision filters
 
 Run `node materials.mjs > materials.csv` to slide three blocks over a common floor with friction coefficients 0.1, 0.3 and 0.6. The example compares each speed and stopping distance to the constant-deceleration solution.
@@ -799,7 +809,11 @@ cargo run --locked --offline --example system_archive < rust/tests/core-archive-
   the previous step’s constraints, including clamped drift recovery. Collisions, external loads, visual models,
   shafts and meshes are excluded.
 - `sample(id, time)` returns the value and three derivatives for constants,
-  ramps, sines and operator graphs. For independent rotors attached to
+  ramps, sines, polynomials, Poly23, Poly345, cycloidal, constant
+  acceleration and operator graphs. Use `set_polynomial` or `setPolynomial`
+  to supply 1–64 coefficients in ascending powers. Use `set_height` or
+  `setHeight` for the signed displacement of the other four new profiles.
+  Initial graph edits apply to every alias. For independent rotors attached to
   fixed bodies, `step(dt)` evaluates each speed command at the start of
   the step. Only the current value is needed. If any command is undefined,
   the step fails and leaves the time, motion and torques unchanged.
@@ -5187,11 +5201,12 @@ const drumCount = drums.step(dt, [options], [false]);
 
 ### Exchange and solver APIs
 
-- `chrono_archive::SequenceArchive::from_json` and `loadSequenceArchive(source, text)` load standalone sequences of ramps, sines, constants and nested operations. `rampIds` includes shared operands inside expressions. Direct `ChFunctionFillet3` segments retain their endpoint data until `setup()` refits them. Nested sequences and fillets inside operators remain unsupported. `setRampSlope(id, slope)` changes every alias. Call `setup()` to recompute continuity corrections before calling `toJson()`.
+- `chrono_archive::SequenceArchive::from_json` and `loadSequenceArchive(source, text)` load standalone sequences of ramps, sines, constants, polynomials, Poly23, Poly345, cycloidal, constant acceleration and nested operations. `rampIds` includes shared operands inside expressions. Direct `ChFunctionFillet3` segments retain their endpoint data until `setup()` refits them. Nested sequences and fillets inside operators remain unsupported. `setRampSlope(id, slope)` changes every alias. Call `setup()` to recompute continuity corrections before calling `toJson()`.
 - Use `insert_shared` in Rust or `insertShared(index, id, duration, weight, [c0,c1,c2])` in JS to reuse an existing function at a zero-based index. The three continuity flags select value, slope and curvature. Inserting at the segment count appends. `remove(index)` must leave a nonempty sequence. Removing the first or last segment preserves remaining event times until the next setup. Interior changes recompute them immediately.
 - A `commands` array can store 1–4,096 rotation axes sharing one angle sequence. Read `axes` and sample `rotations(t)` for WXYZ quaternions and local angular rates and accelerations. `eventTimes()` lists the start and segment ends. `setDuration(index, seconds)` changes one segment and recomputes the joins. Rust callers use `axes()`, `rotations(t)`, `event_times()` and `set_duration`.
 - `adams::Model::parse(text)` followed by `model.system()`, or `await parseAdams(source, text)`, loads the supported Adams parts and revolute, translational, cylindrical, spherical and Hooke joints. The JS result contains `name`, `gravity`, `parts`, `joints` and an independent `world`.
 - `solver::Admm` and `solveAdmmContacts(source, inverseMass, freeVelocity, rows, { friction, acceleration: "basic", adaptive: true })` solve up to 256 rows. Put unbounded bilateral rows first, followed by one normal/U/V triple per friction coefficient. Use `rhoBilaterals` to set the fixed bilateral penalty (default 1e-9). For a repeated solve, preserve row and coordinate order, copy the previous impulses into each row’s `lambda` and pass the previous velocity as `warmVelocity`. In Rust use `solve_warm` or `solve_nesterov_warm`. Set `acceleration` to `"nesterov"` or call `solve_nesterov_contacts` for momentum and restart. Check `converged` before using the returned velocity and impulses. Exhausted solves can violate the friction cone. The primal and dual residuals describe the last trial before extrapolation. To enable Chrono diagonal scaling, pass `precondition: true` in JS or set the same field in `AdmmOptions` with `Admm::solve_with_options`. Warm velocities and impulses stay in physical units.
+- For coupled inertia, use `Admm::solve_blocks` or `solveAdmmBlocks(source, blocks, freeVelocity, rows, options)`. Pass consecutive inverse mass blocks in velocity order, each a flat row-major symmetric positive definite matrix with up to 256 rows. The solve options and constraints are the same as for the diagonal API.
 - `plasticity::VonMises` and `createVonMises` accept engineering strain increments through `trial_increment` and `update_increment` in Rust or `trialIncrement` and `updateIncrement` in JS. Order the components xx, yy, zz, xy, yz, xz. Applying increments directly to elastic strain preserves tiny reversals that can disappear when accumulating total strain.
 - `linear::DirectSolver::analyze` and `await createDirectSolver(source, { size, pattern })` retain a list of zero-based row and column pairs. Call `factor(values, pivotTolerance)` with numerical entries in the same order, then `solve(rhs, transpose)` or `solveMany(vectors, transpose)`. Use `errors(x, rhs, transpose)` to check the residual and backward error. The backend is portable sparse LU.
 - `multicore_contact::ContactBatch` and `createContactProjector` evaluate supplied rigid contact bias, diagonal compliance and impulse projections. Native batches accept one to eight workers. Wasm uses one.
@@ -5286,6 +5301,8 @@ LD_LIBRARY_PATH="$PWD/target/debug" mono target/TestMesh.exe rust/tests
 
 - `beam::solve_sections` and `solveFrameSections(source, nodes, beams)` return static displacements and support reactions. Supply local YZ `centroid` and `shearCenter` pairs and a `rotation` in radians under each JS beam’s `section`. For linear dynamics use `beam::assemble_lumped` and `beam::lumped_reactions` or set `beamMass: "lumped"` in `createDynamics`. Supply each beam’s section, `massPerLength`, `polarInertiaPerLength` and optional `massCenter: [My, Mz]` in the reference YZ plane. Inertias refer to the mass center. Set `transverseInertiaPerLength: [Jyy, Jzz, Jyz]` for Rayleigh sections with Jxx = Jyy + Jzz. Omit it for the Euler approximation. `reactions()` returns forces and torques at stationary supports after initialization.
 - `ffrf::Model::evaluate` and `createFfrf(source, model)` evaluate reduced floating-frame mass, forces and mean-axis constraints for a supplied state. Provide the boundary configuration and reduced matrices from a consistent offline reduction. See [the model layout](tests/modal_ffrf.mjs) for the flat row-major format.
+- `System::fiala_kinematics(id)` and `world.fialaKinematics(id)` report the mounted Fiala tire’s contact flag, nominal longitudinal slip, slip angle, camber and the internal slip and angle used by its force law. Read the values before stepping to compare with the loads for that step. Clear wheels report zeros. Angles use radians.
+- `diffusion::volume_sources` and `mesh.volumeSources(density)` integrate nodal W/m³ values into nodal loads in watts, including on curved ten-node tetrahedra. `diffusion::boundary_heat_flow` and `mesh.boundaryHeatFlow(temperature, conductivity)` integrate outward power in boundary face order from the adjacent temperature gradient. Use prescribed-node reactions for the discrete heat balance.
 - `shaft::GearNetwork` and `createShaftGearNetwork(source, { shafts, gears, clutch, alpha: -0.2 })` allow branching. Each gear uses `{ a, b, ratio, stiffness, damping }` with shaft indices a and b. One clutch uses `{ a, b, capacity }`. Call `step(dt, torques, modulation)` with modulation from 0 to 1. This fixed-step HHT model follows Chrono’s direct solver. It can exceed the limit before two consecutive overloads trigger slip. Use the physical tooth torque for power calculations. The reported multiplier measures the HHT correction.
 - `shaft::GearChain` and `createShaftGearChain(source, { shafts, gears, alpha: -0.2 })` solve serial compliant gears with fixed-step HHT. Supply one signed ratio, stiffness and damping per adjacent pair, measured at shaft B. Call `step(dt, torques)` for the shaft and gear states.
 - `System::universal_reactions` and `world.universalReactions(id)` return both loads in A, B order. Each entry gives the world anchor, force, torque about that anchor, mass center and moment about the mass center. Reports are empty after restore until the next successful step.
@@ -5342,6 +5359,22 @@ the whole batch.
 
 ### Core numerics
 
+Use `math::Vec2` or `const plane = await createPlanarMath(source)` for
+planar vectors. For example, `plane.rotate([1, 0], Math.PI / 2)` turns
+positive X toward Y. `plane.normalize([0, 0])` returns
+`{valid: false, direction: [1, 0]}`. The norm uses a direct sum of
+squares as in ChVector2d. Extreme magnitudes can underflow or overflow.
+Comparisons use both coordinates and a strict tolerance.
+
+`math::PlanarHull::jarvis` and `plane.jarvis(points)` return
+`{points, perimeter, area}`. Supply one or more XY pairs. Up to three
+inputs keep their order. Larger traversals repeat the starting point
+and retain collinear points in input order. On a straight line, Chrono
+can close the traversal before reaching the farthest point. Use this
+routine to reproduce its ordering. JS accepts up to 65,536 points.
+The search budget is 2²⁴ visits.
+
+
 Use the same compiled module with each of these constructors. For example,
 the rational quadratic below traces the first quadrant of a unit circle.
 
@@ -5358,6 +5391,11 @@ const length = rule.integrate1D(16, 0, 1, t => Math.hypot(...arc.tangent(t)));
 console.log(arc.evaluate(0.5), arc.arcLength(), length);
 ```
 
+- Call `Nurbs::split(t)` or `await arc.split(t)` for two independent
+  curves. `Nurbs::trim(a, b)` and `await arc.trim(a, b)` keep a subinterval.
+  Use normalized parameters. Each piece retains the original knot
+  coordinates, with one-sided tangents at the cut. `arc.definition()`
+  returns a detached copy of the controls, weights and knots.
 - `nurbs::Nurbs` and `createNurbs` take degree 1 to 128, finite 3D
   controls and positive weights. Default weights are one. The public
   parameter runs from 0 to 1. As in Chrono, the tangent differentiates

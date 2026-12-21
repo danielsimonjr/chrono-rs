@@ -292,6 +292,7 @@ mod mesh_io;
 mod models;
 mod nonlinear;
 mod peridynamics;
+mod planar;
 mod plasticity;
 mod points;
 mod powertrain;

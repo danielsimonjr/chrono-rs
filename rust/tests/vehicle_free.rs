@@ -1,5 +1,5 @@
-//! A free HMMWV chassis carries both reduced wishbones and four bare rims.
-//! The same wheel-center forces act in the world vertical in both solvers.
+//! A free HMMWV chassis carries both reduced wishbones with bare rims or HMMWV Fiala tires.
+//! Compare pre-step tire loads and post-step motion on a split-friction road.
 use chrono_rs::{
     axle::ReducedSpec,
     chassis::ChassisSpec,
@@ -9,7 +9,8 @@ use chrono_rs::{
     physics::System,
     shaft::checkpoint::Train,
     steering::{set_rack_speed_limit, set_steering, steering_state, RackSpec},
-    wheel::WheelSpec,
+    terrain::Terrain,
+    wheel::{FialaTire, WheelSpec},
 };
 
 const DT: f64 = 0.0005;
@@ -19,6 +20,7 @@ const FRONT: &str =
     include_str!("../../data/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json");
 const REAR: &str =
     include_str!("../../data/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneReducedRear.json");
+const FIALA: &str = include_str!("../../data/vehicle/hmmwv/tire/HMMWV_FialaTire.json");
 const RIM: &str = include_str!("../../data/vehicle/hmmwv/wheel/HMMWV_Wheel.json");
 
 fn xyz(v: Vec3) -> [f64; 3] {
@@ -33,11 +35,16 @@ fn momentum(world: &System) -> Vec3 {
 
 #[test]
 fn free_chassis_and_both_axles() {
-    sweep(0.05, None, include_str!("vehicle-free.csv"));
-    sweep(0.08, Some(0.6), include_str!("vehicle-limited.csv"));
+    sweep(0.05, None, false, include_str!("vehicle-free.csv"));
+    sweep(0.08, Some(0.6), false, include_str!("vehicle-limited.csv"));
 }
 
-fn sweep(amplitude: f64, limit: Option<f64>, csv: &str) {
+#[test]
+fn split_friction_with_mounted_tires() {
+    sweep(0.05, None, true, include_str!("vehicle-road.csv"));
+}
+
+fn sweep(amplitude: f64, limit: Option<f64>, road: bool, csv: &str) {
     let mut world = System::new(-9.81 * Vec3::Z);
     world.joint_solver = Solver::BarzilaiBorwein;
     let mut train = Train::default();
@@ -55,6 +62,19 @@ fn sweep(amplitude: f64, limit: Option<f64>, csv: &str) {
         .unwrap();
     let rim = WheelSpec::from_json(RIM).unwrap();
     let mut corners = Vec::new();
+    let spin = if road { 6.8 } else { 0. };
+    if road {
+        *world.wheel_terrain_mut() = Terrain::flat(-0.466, 0.5).unwrap();
+        world
+            .wheel_terrain_mut()
+            .add_patch(
+                Frame::new(Vec3::new(0., 2., -0.466), Quat::IDENTITY),
+                10.,
+                4.,
+                0.75,
+            )
+            .unwrap();
+    }
     for (source, offset, steering) in [(FRONT, 1.688965, Some(rack.link)), (REAR, -1.688965, None)]
     {
         let axle = ReducedSpec::from_json(source)
@@ -65,13 +85,14 @@ fn sweep(amplitude: f64, limit: Option<f64>, csv: &str) {
                 &mut couplings,
                 base,
                 chassis.reference.transform_point(Vec3::X * offset),
-                [0.; 2],
+                [spin; 2],
                 steering,
             )
             .unwrap();
         for i in 0..2 {
             let spindle = axle.spindles[i];
-            let wheel = world.add_wheel(spindle, rim, 0., None).unwrap();
+            let tire = road.then(|| FialaTire::from_json(FIALA).unwrap());
+            let wheel = world.add_wheel(spindle, rim, 0., tire).unwrap();
             corners.push((
                 wheel,
                 spindle,
@@ -84,7 +105,7 @@ fn sweep(amplitude: f64, limit: Option<f64>, csv: &str) {
     }
     let loads = [6200., 5500., 5200., 5900.];
     let mass = world.bodies().iter().map(|b| b.mass()).sum::<f64>();
-    let impulse = (loads.iter().sum::<f64>() - 9.81 * mass) * DT * Vec3::Z;
+
     // Explicit removal restores the original unbounded drive archive.
     let original = couplings.checkpoint(&world, &train).unwrap();
     assert!(set_rack_speed_limit(&mut world, rack.actuator, Some(0.6)));
@@ -108,16 +129,28 @@ fn sweep(amplitude: f64, limit: Option<f64>, csv: &str) {
         } else {
             [10., 20., 15., 12.]
         };
-        for (i, &(_, spindle, _, _, shaft, _)) in corners.iter().enumerate() {
-            world
-                .body_mut(spindle)
-                .unwrap()
-                .apply_force(Vec3::Z * loads[i]);
+        let mut applied = -9.81 * mass * Vec3::Z;
+        let mut incoming = Vec::new();
+        for (i, &(wheel, spindle, _, _, shaft, _)) in corners.iter().enumerate() {
+            if road {
+                let k = world.fiala_kinematics(wheel).unwrap();
+                let s = world.wheel_state(wheel).unwrap();
+                assert!(k.in_contact);
+                if step == 1 {
+                    assert!(k.longitudinal_slip > 0. && k.internal_slip < 0.);
+                }
+                applied += s.force;
+                incoming.push((k, s));
+            } else {
+                let force = Vec3::Z * loads[i];
+                world.body_mut(spindle).unwrap().apply_force(force);
+                applied += force;
+            }
             train.shafts[shaft].torque = torques[i];
         }
         let old = momentum(&world);
         couplings.step(&mut world, &mut train, DT).unwrap();
-        assert!((momentum(&world) - old - impulse).norm() < 1e-8);
+        assert!((momentum(&world) - old - applied * DT).norm() < 1e-8);
         if step != 1 && step % 8 != 0 {
             continue;
         }
@@ -133,7 +166,7 @@ fn sweep(amplitude: f64, limit: Option<f64>, csv: &str) {
         values.extend([q.w, q.x, q.y, q.z]);
         values.extend(xyz(body.velocity));
         values.extend(xyz(body.angular_velocity));
-        for &(wheel, _, shock, tie, shaft, coupling) in &corners {
+        for (i, &(wheel, _, shock, tie, shaft, coupling)) in corners.iter().enumerate() {
             let state = world.wheel_alignment(wheel, base).unwrap();
             let link = world.spring_state(shock).unwrap();
             values.extend(xyz(state.position));
@@ -147,6 +180,19 @@ fn sweep(amplitude: f64, limit: Option<f64>, csv: &str) {
                 train.shafts[shaft].speed,
                 -couplings.reactions[coupling],
             ]);
+            if road {
+                let (k, s) = incoming[i];
+                values.extend([
+                    k.longitudinal_slip,
+                    k.slip_angle,
+                    k.camber,
+                    k.internal_slip,
+                    k.internal_angle,
+                    s.depth,
+                ]);
+                values.extend(xyz(s.force));
+                values.extend(xyz(s.moment));
+            }
         }
         let expected: Vec<f64> = rows
             .next()
@@ -156,10 +202,11 @@ fn sweep(amplitude: f64, limit: Option<f64>, csv: &str) {
             .collect();
         assert_eq!(values.len(), expected.len());
         for (i, (x, y)) in values.into_iter().zip(expected).enumerate() {
-            let tolerance = match i.checked_sub(17).map(|k| k % 13) {
+            let tolerance = match i.checked_sub(17).map(|k| k % if road { 25 } else { 13 }) {
                 Some(9) => 1e-4,  // shock force
                 Some(10) => 1e-3, // tie force
                 Some(12) => 1e-7, // shaft torque
+                Some(19..=24) => 1e-4,
                 _ => 1e-9,
             };
             assert!(
@@ -206,4 +253,30 @@ fn offset_rim_and_rotating_reference() {
     world.body_mut(spindle).unwrap().orientation =
         Quat::from_axis_angle(Vec3::X, core::f64::consts::FRAC_PI_2);
     assert!(world.wheel_alignment(wheel, mount).is_none());
+}
+
+#[test]
+fn nominal_and_patch_slip_use_different_speed_thresholds() {
+    use chrono_rs::physics::Body;
+    let mut world = System::new(Vec3::ZERO);
+    let spindle = world.add_body(Body::new(1., Vec3::Z).unwrap());
+    let rim = WheelSpec::from_json(RIM).unwrap();
+    let wheel = world
+        .add_wheel(spindle, rim, 0., Some(FialaTire::from_json(FIALA).unwrap()))
+        .unwrap();
+    assert!(world.fiala_kinematics(7).is_none());
+    assert_eq!(world.fiala_kinematics(wheel), Some(Default::default()));
+    let body = world.body_mut(spindle).unwrap();
+    body.position.z = 0.44;
+    body.velocity = Vec3::new(-0.0001, 0.0001, 0.);
+    let k = world.fiala_kinematics(wheel).unwrap();
+    assert!(k.in_contact);
+    assert_eq!([k.longitudinal_slip, k.slip_angle], [0.; 2]);
+    assert_eq!(k.internal_slip, 1.);
+    assert!((k.internal_angle - core::f64::consts::FRAC_PI_4).abs() < 1e-12);
+    world.body_mut(spindle).unwrap().velocity.x = 0.;
+    let k = world.fiala_kinematics(wheel).unwrap();
+    assert_eq!([k.internal_slip, k.internal_angle], [0.; 2]);
+    let bare = world.add_wheel(spindle, rim, 0., None).unwrap();
+    assert!(world.fiala_kinematics(bare).is_none());
 }

@@ -1,5 +1,7 @@
-//! Continuous translation of two triangles with spherical offsets.
+//! Continuous rigid motion of two triangles with spherical offsets.
 use super::Vec3;
+mod rotation;
+pub use rotation::{rotating_triangle_sweep, ImpactInterval, RotationSweepError};
 
 /// First contact on a pair of indexed surfaces under translation.
 #[derive(Clone, Copy, Debug, PartialEq)]

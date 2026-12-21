@@ -100,16 +100,31 @@ pub extern "C" fn chrono_archive_sample(id: u32, time: f64) -> usize {
     sample.len()
 }
 
-#[no_mangle]
-pub extern "C" fn chrono_archive_set_constant(id: u32, value: f64) -> bool {
+fn edit(change: impl FnOnce(&mut SystemArchive) -> bool) -> bool {
     LOADED.with_borrow_mut(|slot| {
         let Some(loaded) = slot else { return false };
-        if !value.is_finite() || !loaded.archive.set_constant(id, value) {
+        if !change(&mut loaded.archive) {
             return false;
         }
         loaded.simulation = None;
         true
     })
+}
+
+#[no_mangle]
+pub extern "C" fn chrono_archive_set_constant(id: u32, value: f64) -> bool {
+    edit(|archive| archive.set_constant(id, value))
+}
+
+/// DATA contains the complete replacement, constant term first.
+#[no_mangle]
+pub extern "C" fn chrono_archive_set_polynomial(id: u32) -> bool {
+    DATA.with_borrow(|values| edit(|archive| archive.set_polynomial(id, values)))
+}
+
+#[no_mangle]
+pub extern "C" fn chrono_archive_set_height(id: u32, height: f64) -> bool {
+    edit(|archive| archive.set_height(id, height))
 }
 
 #[no_mangle]

@@ -23,7 +23,17 @@ enum Method {
         precondition: bool,
         rho_bilaterals: f64,
         warm: bool,
+        block_words: usize,
     },
+}
+
+impl Method {
+    fn mass_words(&self, n: usize) -> usize {
+        match self {
+            Self::Admm { block_words, .. } if *block_words != 0 => *block_words,
+            _ => n,
+        }
+    }
 }
 
 fn values(input: &[u8]) -> impl Iterator<Item = f64> + '_ {
@@ -306,7 +316,48 @@ pub extern "C" fn solve_admm_configured(
     nesterov: u32,
     precondition: u32,
 ) -> i32 {
+    solve_admm_packed(
+        n,
+        rows,
+        entries,
+        contacts,
+        max_iterations,
+        primal_tolerance,
+        dual_tolerance,
+        rho,
+        sigma,
+        adaptive,
+        rho_bilaterals,
+        warm_start,
+        nesterov,
+        precondition,
+        0,
+    )
+}
+
+/// A nonzero block_words replaces the n inverse masses with that many
+/// f64 words, repeated (width, width * width row-major inverse mass entries).
+/// A zero count retains the diagonal input of solve_admm_configured.
+#[no_mangle]
+pub extern "C" fn solve_admm_packed(
+    n: usize,
+    rows: usize,
+    entries: usize,
+    contacts: usize,
+    max_iterations: usize,
+    primal_tolerance: f64,
+    dual_tolerance: f64,
+    rho: f64,
+    sigma: f64,
+    adaptive: u32,
+    rho_bilaterals: f64,
+    warm_start: u32,
+    nesterov: u32,
+    precondition: u32,
+    block_words: usize,
+) -> i32 {
     if adaptive > 1
+        || block_words > 1_000_000
         || nesterov > 1
         || precondition > 1
         || contacts > rows / 3
@@ -324,7 +375,10 @@ pub extern "C" fn solve_admm_configured(
     } else {
         1
     };
-    if m * (entries as u64) + it * m * m + factors * m * m * m / 6 > 100_000_000 {
+    // Each block contributes at most width^3/6 Cholesky terms and
+    // three width^2 passes per row (assemble, clear, reconstruct).
+    let block_work = block_words as u64 * (3 * m + (crate::dense::MAX_DOF as u64).div_ceil(6));
+    if block_work + m * (entries as u64) + it * m * m + factors * m * m * m / 6 > 100_000_000 {
         return -1;
     }
     let solver = Admm {
@@ -348,6 +402,7 @@ pub extern "C" fn solve_admm_configured(
             precondition: precondition != 0,
             rho_bilaterals,
             warm: warm_start != 0,
+            block_words,
         },
     )
 }
@@ -385,7 +440,9 @@ fn run(
         } else {
             0
         };
-        if input.len() != 8 * (2 * n + 7 * rows + 2 * entries + width * contacts + previous) {
+        if input.len()
+            != 8 * (method.mass_words(n) + n + 7 * rows + 2 * entries + width * contacts + previous)
+        {
             return -1;
         }
         solve(input, n, rows, entries, contacts, width, method).unwrap_or(-1)
@@ -402,7 +459,7 @@ fn solve(
     method: Method,
 ) -> Option<i32> {
     let mut values = values(input);
-    let diagonal: Vec<_> = values.by_ref().take(n).collect();
+    let mass: Vec<_> = values.by_ref().take(method.mass_words(n)).collect();
     let vector: Vec<_> = values.by_ref().take(n).collect();
     let mut constraints = Vec::with_capacity(rows);
     for _ in 0..rows {
@@ -457,13 +514,13 @@ fn solve(
     }
     let result = match method {
         Method::PJacobi(solver) => solver
-            .solve_resistance(&diagonal, &vector, &mut constraints, joint_rows, &friction)
+            .solve_resistance(&mass, &vector, &mut constraints, joint_rows, &friction)
             .map(|s| sweep_output(s, &constraints)),
         Method::ChronoPsor(solver) => solver
-            .solve_resistance(&diagonal, &vector, &mut constraints, joint_rows, &friction)
+            .solve_resistance(&mass, &vector, &mut constraints, joint_rows, &friction)
             .map(|s| sweep_output(s, &constraints)),
         Method::LumpedPsor(solver) => solver
-            .solve_lumped_resistance(&diagonal, &vector, &mut constraints, joint_rows, &friction)
+            .solve_lumped_resistance(&mass, &vector, &mut constraints, joint_rows, &friction)
             .map(|s| sweep_output(s, &constraints)),
         Method::Admm {
             solver,
@@ -471,36 +528,46 @@ fn solve(
             precondition,
             rho_bilaterals,
             warm,
+            block_words,
         } => {
             let mu: Vec<_> = friction.iter().map(|v| v[0]).collect();
             let previous = warm.then(|| values.collect::<Vec<_>>());
-            solver
-                .solve_with_options(
-                    &diagonal,
-                    &vector,
-                    &mut constraints,
-                    &mu,
-                    AdmmOptions {
-                        nesterov,
-                        precondition,
-                        rho_bilaterals,
-                        warm_velocity: previous.as_deref(),
-                    },
-                )
-                .map(|s| {
-                    let header = [
-                        s.iterations as f64,
-                        s.primal,
-                        s.dual,
-                        f64::from(s.converged),
-                    ];
-                    output(&header, s.velocity, &constraints)
-                })
+            let options = AdmmOptions {
+                nesterov,
+                precondition,
+                rho_bilaterals,
+                warm_velocity: previous.as_deref(),
+            };
+            if block_words == 0 {
+                solver.solve_with_options(&mass, &vector, &mut constraints, &mu, options)
+            } else {
+                let mut packed = mass.as_slice();
+                let mut blocks = Vec::new();
+                while let Some((&width, remaining)) = packed.split_first() {
+                    let width = index(width)?;
+                    if !(1..=crate::dense::MAX_DOF).contains(&width) || blocks.len() >= n {
+                        return None;
+                    }
+                    let (block, rest) = remaining.split_at_checked(width * width)?;
+                    blocks.push(block);
+                    packed = rest;
+                }
+                solver.solve_blocks(&blocks, &vector, &mut constraints, &mu, options)
+            }
+            .map(|s| {
+                let header = [
+                    s.iterations as f64,
+                    s.primal,
+                    s.dual,
+                    f64::from(s.converged),
+                ];
+                output(&header, s.velocity, &constraints)
+            })
         }
         Method::Bb(solver) => {
             let mu: Vec<_> = friction.iter().map(|v| v[0]).collect();
             solver
-                .solve_chrono_contacts(&diagonal, &vector, &mut constraints, &mu)
+                .solve_chrono_contacts(&mass, &vector, &mut constraints, &mu)
                 .map(|s| {
                     let header = [
                         s.iterations as f64,
@@ -512,7 +579,7 @@ fn solve(
                 })
         }
         Method::Apgd(solver) => solver
-            .solve_resistance(&diagonal, &vector, &mut constraints, joint_rows, &friction)
+            .solve_resistance(&mass, &vector, &mut constraints, joint_rows, &friction)
             .map(|s| {
                 let header = [s.iterations as f64, s.residual, f64::from(s.converged)];
                 output(&header, s.velocity, &constraints)

@@ -3,8 +3,9 @@
 //!
 //! Based on the bilateral and unilateral updates in `src/chrono/solver/ChSolverPSOR.cpp`
 //! (Alessandro Tasora and Radu Serban, Project Chrono, BSD-3-Clause).
-//! Inputs are free velocities and a diagonal inverse mass matrix. The
-//! coulomb module handles grouped contact rows with a friction disk.
+//! Inputs are free velocities and a diagonal inverse mass matrix. ADMM
+//! also supports dense inverse mass blocks. The coulomb module handles
+//! grouped contact rows with a friction disk.
 
 mod admm;
 mod apgd;
@@ -75,6 +76,28 @@ impl Constraint {
             upper,
             ..Self::bilateral(jacobian, bias)
         }
+    }
+
+    // Validate each sparse row once before using its DOF indices.
+    fn validate(&self, k: usize, seen: &mut [usize], warm_start: bool) -> Result<(), SolveError> {
+        let valid_bounds = self.lower <= self.upper
+            && self.lower < f64::INFINITY
+            && self.upper > f64::NEG_INFINITY;
+        if !valid_bounds
+            || !self.bias.is_finite()
+            || !self.compliance.is_finite()
+            || self.compliance < 0.0
+            || (warm_start && !self.lambda.is_finite())
+        {
+            return Err(SolveError::InvalidConstraint(k));
+        }
+        for &(i, j) in &self.jacobian {
+            if i >= seen.len() || seen[i] == k || !j.is_finite() {
+                return Err(SolveError::InvalidConstraint(k));
+            }
+            seen[i] = k;
+        }
+        Ok(())
     }
 
     fn project(&self, lambda: f64) -> f64 {
@@ -280,23 +303,10 @@ fn assemble_rows<const LUMPED: bool>(
     let mut rows = Vec::with_capacity(constraints.len());
     let mut seen = vec![usize::MAX; inverse_mass.len()];
     for (k, c) in constraints.iter().enumerate() {
-        let valid_bounds =
-            c.lower <= c.upper && c.lower < f64::INFINITY && c.upper > f64::NEG_INFINITY;
-        if !valid_bounds
-            || !c.bias.is_finite()
-            || !c.compliance.is_finite()
-            || c.compliance < 0.0
-            || (warm_start && !c.lambda.is_finite())
-        {
-            return Err(SolveError::InvalidConstraint(k));
-        }
+        c.validate(k, &mut seen, warm_start)?;
         // Schur diagonal J M^-1 J^T + compliance.
         let mut diagonal = c.compliance;
         for &(i, j) in &c.jacobian {
-            if i >= inverse_mass.len() || seen[i] == k || !j.is_finite() {
-                return Err(SolveError::InvalidConstraint(k));
-            }
-            seen[i] = k;
             // ChSolverLumpedPSOR squares each sparse entry before scaling.
             let term = if LUMPED {
                 j * j * inverse_mass[i]

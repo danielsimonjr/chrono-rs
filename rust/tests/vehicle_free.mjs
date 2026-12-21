@@ -1,4 +1,4 @@
-// Both reduced HMMWV axles, a freely moving chassis and world-vertical wheel loads.
+// Both reduced HMMWV axles, a freely moving chassis and prescribed loads or Fiala tires.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShaftCoupledSystem, createSystem } from "../web/chrono.mjs";
@@ -6,15 +6,20 @@ import { createShaftCoupledSystem, createSystem } from "../web/chrono.mjs";
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const read = file => readFile(new URL("../../data/vehicle/hmmwv/" + file, import.meta.url), "utf8");
-const [body, steering, front, rear, rim] = await Promise.all([
+const [body, steering, front, rear, rim, fiala] = await Promise.all([
     read("chassis/HMMWV_Chassis.json"),
     read("steering/HMMWV_RackPinion.json"),
     read("suspension/HMMWV_DoubleWishboneReducedFront.json"),
     read("suspension/HMMWV_DoubleWishboneReducedRear.json"),
     read("wheel/HMMWV_Wheel.json"),
+    read("tire/HMMWV_FialaTire.json"),
 ]);
 const dt = 0.0005;
-for (const [fixture, amplitude, limit] of [["vehicle-free.csv", 0.05, null], ["vehicle-limited.csv", 0.08, 0.6]]) {
+for (const [fixture, amplitude, limit, road] of [
+    ["vehicle-free.csv", 0.05, null, false],
+    ["vehicle-limited.csv", 0.08, 0.6, false],
+    ["vehicle-road.csv", 0.05, null, true],
+]) {
     const rows = (await readFile(new URL(fixture, import.meta.url), "utf8"))
         .trim().split("\n").map(line => line.split(",").map(Number));
     const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
@@ -24,10 +29,15 @@ for (const [fixture, amplitude, limit] of [["vehicle-free.csv", 0.05, null], ["v
     const mount = (x, z = 0) => reference.position.map((v, i) => v + [x, 0, z][i]);
     const rack = world.addSteering(base, steering, mount(1.688965 - 0.25, 0.054));
     const corners = [];
+    const spin = road ? 6.8 : 0;
+    if (road) {
+        world.resetWheelTerrain(-0.466, 0.5);
+        world.addWheelPatch([0, 2, -0.466], 10, 4, 0.75);
+    }
     for (const [source, x, link] of [[front, 1.688965, rack.link], [rear, -1.688965, undefined]]) {
-        const axle = system.addReducedAxle(base, source, mount(x), [0, 0], link);
+        const axle = system.addReducedAxle(base, source, mount(x), [spin, spin], link);
         axle.spindles.forEach((spindle, i) => {
-            corners.push({ wheel: world.addWheel(spindle, rim), spindle, shock: axle.shocks[i],
+            corners.push({ wheel: world.addWheel(spindle, rim, road ? fiala : undefined), spindle, shock: axle.shocks[i],
                 tie: axle.rods[i][4], shaft: axle.shafts[i], coupling: axle.couplings[i] });
         });
     }
@@ -50,8 +60,18 @@ for (const [fixture, amplitude, limit] of [["vehicle-free.csv", 0.05, null], ["v
         const input = amplitude * u * u * u;
         world.setSteering(rack.actuator, input);
         const torques = step <= 80 ? [-30, -50, -40, -45] : [10, 20, 15, 12];
-        corners.forEach(({ spindle, shaft }, i) => {
-            world.applyForce(spindle, [0, 0, loads[i]]);
+        const incoming = [];
+        corners.forEach(({ wheel, spindle, shaft }, i) => {
+            if (road) {
+                const k = world.fialaKinematics(wheel);
+                const s = world.wheelState(wheel);
+                assert.ok(k.inContact);
+                if (step === 1) assert.ok(k.longitudinalSlip > 0 && k.internalSlip < 0);
+                incoming.push(k.longitudinalSlip, k.slipAngle, k.camber, k.internalSlip,
+                    k.internalAngle, s.depth, ...s.force, ...s.moment);
+            } else {
+                world.applyForce(spindle, [0, 0, loads[i]]);
+            }
             train.setTorque(shaft, torques[i]);
         });
         system.step(dt);
@@ -68,12 +88,13 @@ for (const [fixture, amplitude, limit] of [["vehicle-free.csv", 0.05, null], ["v
             const spring = world.springState(shock);
             values.push(...state.position, ...state.velocity, state.yaw, state.camber, spring.length, spring.force,
                 world.distanceReaction(tie), train.state(shaft).speed, -system.reaction(coupling));
+            if (road) values.push(...incoming.splice(0, 12));
         }
         const expected = rows[row++];
         assert.equal(values.length, expected.length);
         values.forEach((v, i) => {
-            const field = (i - 17) % 13;
-            const tolerance = field === 9 ? 1e-4 : field === 10 ? 1e-3 : field === 12 ? 1e-7 : 1e-9;
+            const field = (i - 17) % (road ? 25 : 13);
+            const tolerance = field === 9 || field >= 19 ? 1e-4 : field === 10 ? 1e-3 : field === 12 ? 1e-7 : 1e-9;
             assert.ok(Math.abs(v - expected[i]) < tolerance,
                 `${fixture} step ${step}, field ${i}: ${v} vs ${expected[i]}`);
         });
@@ -103,3 +124,11 @@ const expected = [0.25, 0, 0, 0, 0.25, 0, -Math.PI / 2, 0];
     assert.ok(Math.abs(value - expected[i]) < 1e-12));
 scene.setOrientation(hub, [Math.SQRT1_2, Math.SQRT1_2, 0, 0]);
 assert.throws(() => scene.wheelAlignment(wheel, mount), RangeError);
+
+
+assert.throws(() => scene.fialaKinematics(wheel), RangeError);
+assert.throws(() => scene.fialaKinematics(999), RangeError);
+const tire = scene.addWheel(scene.addBody({position: [0, 0, 1]}), rim, fiala);
+assert.deepEqual(scene.fialaKinematics(tire), {
+    inContact: false, longitudinalSlip: 0, slipAngle: 0, camber: 0, internalSlip: 0, internalAngle: 0,
+});

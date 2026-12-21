@@ -1,7 +1,10 @@
-//! Double-precision geometry following ChVector3, ChQuaternion and ChFrame
+//! Double-precision geometry following ChVector2, ChVector3, ChQuaternion and ChFrame
 //! in src/chrono/core. Rotations are active, right-handed and in radians.
 
 use core::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
+
+mod planar;
+pub use planar::{PlanarHull, Vec2};
 
 // Platform hypot implementations can differ by one bit. That changes
 // normalized contact directions and can select a different BB iterate.

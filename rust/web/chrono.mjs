@@ -779,6 +779,16 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const data = Array.from(geometryResult(wasm, size));
             return { position: data.slice(0, 3), velocity: data.slice(3, 6), yaw: data[6], camber: data[7] };
         },
+        // Mounted Fiala kinematics. Longitudinal slip uses the unloaded radius,
+        // internal slip uses the loaded radius. Angles in radians. All values
+        // are zero when clear of the road. Invalid handles and models throw.
+        fialaKinematics(handle) {
+            const size = wasm.wheel_fiala_kinematics(index(handle, 2 ** 31));
+            check(size === 6);
+            const [hit, longitudinalSlip, slipAngle, camber, internalSlip, internalAngle] =
+                geometryResult(wasm, size);
+            return { inContact: hit === 1, longitudinalSlip, slipAngle, camber, internalSlip, internalAngle };
+        },
         // Instantaneous world-frame tire loads at the wheel center.
         wheelState(handle) {
             const size = wasm.wheel_state(index(handle, 2 ** 31));
@@ -2918,8 +2928,8 @@ export async function solveLumped(source, mass, rhs) {
 // unilateral: true or finite lower/upper bounds to project the impulse.
 // Friction groups trailing rows as N,U,V for a scalar or [slide,roll,spin].
 // Nonzero roll or spin adds spin, roll-U, roll-V to that contact.
-async function projectedInput(source, diagonal, vector, rows, friction, maxIterations, method, previous) {
-    const n = diagonalSize(diagonal, vector);
+async function projectedInput(source, diagonal, vector, rows, friction, maxIterations, method, previous, blocks = false) {
+    const n = diagonalSize(blocks ? vector : diagonal, vector);
     check(Array.isArray(rows) && rows.length <= 100000);
     const size = rows.length;
     check(Array.isArray(friction) && 3 * friction.length <= size);
@@ -2953,8 +2963,13 @@ async function projectedInput(source, diagonal, vector, rows, friction, maxItera
     // Preserve the original Jacobi scalar and sliding-only entry points.
     const width = (method === "pjacobi" || method === "bb" || method === "admm") && !resistance ? 1 : 3;
     if (previous !== undefined) check(method === "admm" && previous?.length === n);
-    const put = writeDiagonal(wasm, diagonal, vector, n,
-        7 * size + 2 * entries + width * contacts + (previous === undefined ? 0 : n));
+    const extra = 7 * size + 2 * entries + width * contacts + (previous === undefined ? 0 : n);
+    const put = blocks ? doubleWriter(wasm, diagonal.length + n + extra)
+        : writeDiagonal(wasm, diagonal, vector, n, extra);
+    if (blocks) {
+        for (const value of diagonal) put(value);
+        for (let i = 0; i < n; i++) put(vector[i]);
+    }
     for (const row of rows) {
         const { jacobian, unilateral = false, lower, upper, bias = 0, compliance = 0, lambda = 0, ...extra } = row;
         check(Object.keys(extra).length === 0 && typeof unilateral === "boolean");
@@ -5913,6 +5928,20 @@ export async function parseMesh(source, format, text, elements) {
             faceInput(faces);
             return result(wasm.mesh_directional_flux(...vector(flux)));
         },
+        // Integrate interpolated W/m³ to nodal watts for solveField.
+        volumeSources(density) {
+            check(nt > 0 && density?.length === n && typeof wasm.field_volume_sources === "function");
+            input(density);
+            return result(wasm.field_volume_sources());
+        },
+        // Outward watts from the physical temperature gradient in boundary()
+        // order. Use solveField reactions for exact discrete heat balance.
+        boundaryHeatFlow(temperature, conductivity) {
+            check(nt > 0 && temperature?.length === n && Number.isFinite(conductivity)
+                && conductivity > 0 && typeof wasm.field_boundary_heat_flow === "function");
+            input(temperature);
+            return result(wasm.field_boundary_heat_flow(conductivity));
+        },
         solveField({ coefficient, capacity = 0, capacityMode = "consistent", prescribed = new Map(), sources,
                      previous, dt, tolerance = 1e-9, maxIterations = 5000 }) {
             check(nt > 0 && [coefficient, capacity, tolerance].every(Number.isFinite));
@@ -6526,10 +6555,30 @@ async function buildSplineCurve(source, { degree, points, knots, weights, closed
     check(weights === undefined || (rational && weights?.length === count));
     const xyz = new Float64Array(3 * count);
     for (let i = 0; i < count; i++) xyz.set(vector(points[i]), 3 * i);
-    const wasm = await instantiate(source);
+    const module = source instanceof WebAssembly.Module ? source : await WebAssembly.compile(source);
+    const wasm = await instantiate(module);
     writeVectors(wasm, wasm.mesh_values, xyz, knots ?? [], weights ?? []);
     if (rational) check(wasm.nurbs_new(degree, count, knots !== undefined, weights !== undefined));
     else check(wasm.line_bspline_new(degree, count, knots !== undefined, closed));
+    return splineApi(wasm, module, rational);
+}
+
+// Read one exact control polygon from Rust. All views refer to an owned
+// snapshot so the parent curve remains usable while children instantiate.
+function packedNurbs(data) {
+    const [degree, count] = data;
+    const size = 3 + 5 * count + degree;
+    check(Number.isInteger(degree) && degree > 0 && Number.isInteger(count) && count > degree && size <= data.length);
+    return { degree, count, size, controls: data.subarray(2, size) };
+}
+
+function splineApi(wasm, module, rational) {
+    async function child({ degree, count, controls }) {
+        const instance = await instantiate(module);
+        writeVectors(instance, instance.mesh_values, controls);
+        check(instance.nurbs_new(degree, count, true, true));
+        return splineApi(instance, module, true);
+    }
     function sample(t, tangent) {
         check(Number.isFinite(t) && (!rational || (t >= 0 && t <= 1)));
         return Array.from(geometryResult(wasm, wasm.nurbs_sample(t, tangent)));
@@ -6550,6 +6599,29 @@ async function buildSplineCurve(source, { degree, points, knots, weights, closed
         }
     };
     if (rational) Object.assign(line, {
+        // Return a detached set of createNurbs options including all weights.
+        definition() {
+            check(typeof wasm.nurbs_definition === "function");
+            const { degree, count, controls } = packedNurbs(geometryResult(wasm, wasm.nurbs_definition()));
+            const points = Array.from({ length: count }, (_, i) => Array.from(controls.subarray(3 * i, 3 * i + 3)));
+            const weights = Array.from(controls.subarray(-count));
+            const knots = Array.from(controls.subarray(3 * count, -count));
+            return { degree, points, knots, weights };
+        },
+        // Parameters are normalized on the source. Each child's tangent
+        // remains dP/du on its original (unscaled) knot interval.
+        async split(t) {
+            check(typeof wasm.nurbs_split === "function" && Number.isFinite(t) && t > 0 && t < 1);
+            const data = geometryResult(wasm, wasm.nurbs_split(t));
+            const left = packedNurbs(data);
+            const right = packedNurbs(data.subarray(left.size));
+            return Promise.all([child(left), child(right)]);
+        },
+        async trim(start, end) {
+            check(typeof wasm.nurbs_trim === "function" && Number.isFinite(start) && Number.isFinite(end));
+            check(0 <= start && start < end && end <= 1);
+            return child(packedNurbs(geometryResult(wasm, wasm.nurbs_trim(start, end))));
+        },
         arcLength() {
             const length = wasm.nurbs_length();
             check(Number.isFinite(length));
@@ -7696,6 +7768,51 @@ export async function createPoseTrajectory(source, options) {
     };
 }
 
+// ChVector2d operations and ChConvexHull2D's Jarvis traversal.
+export async function createPlanarMath(source) {
+    const wasm = await instantiate(source);
+    const point = p => {
+        check((Array.isArray(p) || ArrayBuffer.isView(p)) && p.length === 2 &&
+            Number.isFinite(p[0]) && Number.isFinite(p[1]));
+        return [p[0], p[1]];
+    };
+    function operate(op, a, b, s) {
+        check(Number.isFinite(s));
+        return Array.from(geometryResult(wasm, wasm.planar_vector(op, ...point(a), ...point(b), s)));
+    }
+    const pair = op => (a, b) => operate(op, a, b, 0);
+    const scalar = op => (a, s) => operate(op, a, [0,0], s);
+    const unary = op => a => scalar(op)(a, 0);
+    return {
+        add: pair(0), subtract: pair(1), multiply: pair(2), divide: pair(3),
+        scale: scalar(4), divideScalar: scalar(5), negate: unary(6), abs: unary(7),
+        withLength: scalar(8), rotate: scalar(9), orthogonal: unary(10),
+        normalize(a) {
+            const [valid, x, y] = unary(11)(a);
+            return { valid: Boolean(valid), direction: [x,y] };
+        },
+        lengths(a) {
+            const [norm, squared, infinity, maxComponent] = unary(12)(a);
+            return { norm, squared, infinity, maxComponent };
+        },
+        compare(a, b, tolerance = 0) {
+            const [equal, within, lt, le, gt, ge] = operate(13, a, b, tolerance).map(Boolean);
+            return { equal, within, lt, le, gt, ge };
+        },
+        dot: (a,b) => pair(14)(a,b)[0],
+        jarvis(points) {
+            check(Array.isArray(points) && points.length > 0 && points.length <= 65536);
+            const data = new Float64Array(2 * points.length);
+            for (let i = 0; i < points.length; ++i) data.set(point(points[i]), 2*i);
+            writeVectors(wasm, wasm.mesh_values, data);
+            const result = geometryResult(wasm, wasm.planar_hull());
+            const hull = [];
+            for (let i = 2; i < result.length; i += 2) hull.push([result[i], result[i+1]]);
+            return { perimeter: result[0], area: result[1], points: hull };
+        },
+    };
+}
+
 // Right-handed columns [X,Y,Z]. The suggestion is for the next cyclic axis.
 export async function createBasis(source, { axis, direction, suggestion }) {
     const index = ["x", "y", "z"].indexOf(axis);
@@ -7988,6 +8105,20 @@ async function systemArchive(source, text, checkpoint) {
         },
         setConstant(id, value) {
             check(Number.isFinite(value) && wasm.chrono_archive_set_constant(functionId(id), value));
+        },
+        // Edits update the one definition shared by motor and operator
+        // references. Successful changes restart the simulation clock.
+        setPolynomial(id, coefficients) {
+            functionId(id);
+            check(typeof wasm.chrono_archive_set_polynomial === "function" &&
+                (Array.isArray(coefficients) || ArrayBuffer.isView(coefficients)) &&
+                coefficients.length >= 1 && coefficients.length <= 64);
+            writeVectors(wasm, wasm.mesh_values, coefficients);
+            check(wasm.chrono_archive_set_polynomial(id));
+        },
+        setHeight(id, height) {
+            check(Number.isFinite(height) && typeof wasm.chrono_archive_set_height === "function" &&
+                wasm.chrono_archive_set_height(functionId(id), height));
         },
         reset() {
             check(wasm.chrono_archive_reset());
@@ -8791,6 +8922,35 @@ export async function parseStep(source, text) {
 // exhaustion lambda can lie outside the cone. Nesterov residuals precede
 // extrapolation of the final impulses and velocities.
 export async function solveAdmmContacts(source, inverseMass, freeVelocity, rows, options = {}) {
+    return solveAdmm(source, inverseMass, freeVelocity, rows, options, false);
+}
+
+// Each inverse mass block is a flat, row-major, symmetric positive definite
+// matrix. Supply blocks in DOF order, for example one 6x6 per rigid body.
+// The constraint layout and solve options are the same as solveAdmmContacts.
+export async function solveAdmmBlocks(source, blocks, freeVelocity, rows, options = {}) {
+    check(Array.isArray(blocks) && blocks.length > 0 && blocks.length <= 100000);
+    let n = 0, words = 0;
+    for (const block of blocks) {
+        const width = Math.sqrt(block?.length);
+        check(Number.isInteger(width) && width >= 1 && width <= 256);
+        n += width;
+        words += 1 + width * width;
+    }
+    check(n <= 100000 && n === freeVelocity?.length && words <= 1000000);
+    const packed = new Float64Array(words);
+    let at = 0;
+    for (const block of blocks) {
+        packed[at++] = Math.sqrt(block.length);
+        for (let i = 0; i < block.length; i++) {
+            check(Number.isFinite(block[i]));
+            packed[at++] = block[i];
+        }
+    }
+    return solveAdmm(source, packed, freeVelocity, rows, options, true);
+}
+
+async function solveAdmm(source, inverseMass, freeVelocity, rows, options, blocks) {
     check(Object.prototype.toString.call(options) === "[object Object]");
     const { maxIterations = 50, primalTolerance = 1e-6, dualTolerance = 1e-6, rho = 0.1,
         sigma = 1e-6, rhoBilaterals = 1e-9, warmVelocity, adaptive = true, acceleration = "basic",
@@ -8801,12 +8961,13 @@ export async function solveAdmmContacts(source, inverseMass, freeVelocity, rows,
     check([dualTolerance, rho, sigma].every(v => Number.isFinite(v) && v >= 0) && rho > 0);
     check(rows?.length <= 256 && Number.isFinite(rhoBilaterals) && rhoBilaterals > 0);
     const { wasm, n, size, entries, contacts } =
-        await projectedInput(source, inverseMass, freeVelocity, rows, friction, maxIterations, "admm", warmVelocity);
+        await projectedInput(source, inverseMass, freeVelocity, rows, friction, maxIterations, "admm", warmVelocity, blocks);
     const args = [n, size, entries, contacts, maxIterations, primalTolerance, dualTolerance, rho, sigma, adaptive];
     let solve = acceleration === "basic" ? wasm.solve_admm_contacts : wasm.solve_admm_nesterov;
-    if (precondition) {
-        solve = wasm.solve_admm_configured;
+    if (precondition || blocks) {
+        solve = blocks ? wasm.solve_admm_packed : wasm.solve_admm_configured;
         args.push(rhoBilaterals, warmVelocity !== undefined, acceleration === "nesterov", precondition);
+        if (blocks) args.push(inverseMass.length);
     } else if (warmVelocity !== undefined) {
         solve = acceleration === "basic" ? wasm.solve_admm_warm : wasm.solve_admm_nesterov_warm;
         args.push(rhoBilaterals, 1);
@@ -8990,6 +9151,10 @@ export async function triangleSweep(source, first, second, travel, radii) {
     return fraction === -1 ? null : fraction;
 }
 
+function sweepPose({ position = [0, 0, 0], rotation = [1, 0, 0, 0] }) {
+    return [vector(position), vehicleRotation(rotation)];
+}
+
 // First two-sided contact during a translation of indexed meshes. The
 // optional initial position and wxyz rotation belong to each mesh.
 // Travel is a pair of world displacements. This does not step a world.
@@ -8998,11 +9163,9 @@ export async function meshSweep(source, first, second, travel, radii) {
     check(travel?.length === 2 && radii?.length === 2);
     const [ra, rb] = Array.from(radii);
     check(Number.isFinite(ra) && Number.isFinite(rb));
-    const pose = ({ position = [0, 0, 0], rotation = [1, 0, 0, 0] }) =>
-        [vector(position), vehicleRotation(rotation)];
     const wasm = await instantiate(source);
     writeVectors(wasm, wasm.mesh_values, ...a.data, ...b.data,
-        vector(travel[0]), vector(travel[1]), ...pose(first), ...pose(second));
+        vector(travel[0]), vector(travel[1]), ...sweepPose(first), ...sweepPose(second));
     const size = wasm.mesh_sweep(a.nv, a.nt, b.nv, b.nt, ra, rb);
     if (size === 0) return null;
     check(size === 3);
@@ -9054,4 +9217,28 @@ export async function createShaftGearNetwork(source, options) {
             return state();
         },
     };
+}
+
+// Each triangle has three local vertices and optional position and wxyz
+// rotation. Spin vectors give total world-axis rotations in radians.
+// A miss returns null. An unresolved interval rejects with a distinct code.
+export async function rotatingTriangleSweep(source, first, second, travel, spin, radii, tolerance = 1e-9) {
+    check(first?.vertices?.length === 3 && second?.vertices?.length === 3 &&
+        travel?.length === 2 && spin?.length === 2 && radii?.length === 2 && Number.isFinite(tolerance));
+    const [ra, rb] = Array.from(radii);
+    check(Number.isFinite(ra) && Number.isFinite(rb));
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, ...Array.from(first.vertices, vector), ...Array.from(second.vertices, vector),
+        vector(travel[0]), vector(travel[1]), vector(spin[0]), vector(spin[1]),
+        ...sweepPose(first), ...sweepPose(second));
+    const size = wasm.rotating_triangle_sweep(ra, rb, tolerance);
+    if (size === 0) return null;
+    if (size === -2) {
+        const error = new Error("Cannot resolve the first rotating triangle contact");
+        error.code = "SWEEP_NON_CONVERGENCE";
+        throw error;
+    }
+    check(size === 2);
+    const [lower, upper] = geometryResult(wasm, 2);
+    return { lower, upper };
 }

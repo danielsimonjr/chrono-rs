@@ -1,7 +1,7 @@
 //! BASIC and NESTEROV iterations from ChSolverADMM.cpp (Alessandro Tasora,
-//! Project Chrono, BSD-3-Clause). Eliminate diagonal mass analytically and
+//! Project Chrono, BSD-3-Clause). Eliminate block-diagonal mass analytically and
 //! factor the regularized constraint Schur matrix instead of the full KKT matrix.
-use super::{cone, finite, prepare_rows, Constraint, SolveError};
+use super::{cone, finite, Constraint, SolveError};
 use crate::dense::{Cholesky, MAX_DOF};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,8 +35,9 @@ pub struct AdmmSolution {
     pub iterations: usize,
     /// Infinity norm of the difference between projected and KKT impulses.
     pub primal: f64,
-    /// Infinity norm of the impulse change times rho. This uses projected
-    /// impulses in BASIC and pre-extrapolation KKT impulses in NESTEROV.
+    /// Infinity norm of the internal impulse change times rho divided by
+    /// the Schur scale. This uses projected impulses in BASIC and
+    /// pre-extrapolation KKT impulses in NESTEROV.
     pub dual: f64,
     pub converged: bool,
 }
@@ -109,6 +110,40 @@ impl Default for AdmmOptions<'_> {
             rho_bilaterals: Admm::DEFAULT_RHO_BILATERALS,
             warm_velocity: None,
         }
+    }
+}
+
+// Look up one sparse column of M^-1. The common diagonal path requires
+// no index table. Symmetry lets the block path borrow each column as a row.
+enum InverseMass<'a> {
+    Diagonal(&'a [f64]),
+    Blocks(Vec<(usize, &'a [f64])>),
+}
+
+impl InverseMass<'_> {
+    fn column(&self, k: usize) -> (usize, &[f64]) {
+        match self {
+            Self::Diagonal(diag) => (k, &diag[k..=k]),
+            Self::Blocks(columns) => columns[k],
+        }
+    }
+
+    fn increment(
+        &self,
+        row: &Constraint,
+        velocity: &mut [f64],
+        delta: f64,
+    ) -> Result<(), SolveError> {
+        if let Self::Diagonal(diag) = self {
+            return row.increment(velocity, diag, delta);
+        }
+        for &(k, j) in &row.jacobian {
+            let (start, column) = self.column(k);
+            for (v, &entry) in velocity[start..].iter_mut().zip(column) {
+                *v = finite(*v + entry * j * delta)?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -251,6 +286,62 @@ impl Admm {
         friction: &[f64],
         options: AdmmOptions<'_>,
     ) -> Result<AdmmSolution, SolveError> {
+        if inv.len() != free.len() || inv.iter().any(|&m| !m.is_finite() || m < 0.) {
+            return Err(SolveError::InvalidState);
+        }
+        self.iterate(InverseMass::Diagonal(inv), free, rows, friction, options)
+    }
+
+    /// Use consecutive dense inverse mass blocks in global DOF order. Each
+    /// flat row-major block must be positive definite with exactly matching
+    /// symmetric entries and size 1..=256. The block list must be nonempty
+    /// and the dimensions must sum to the length of `free`. For
+    /// example, supply one 6 × 6 block per rigid body with coupled inertia.
+    /// The layout and warm-start rules match [Self::solve_with_options].
+    pub fn solve_blocks(
+        &self,
+        blocks: &[&[f64]],
+        free: &[f64],
+        rows: &mut [Constraint],
+        friction: &[f64],
+        options: AdmmOptions<'_>,
+    ) -> Result<AdmmSolution, SolveError> {
+        if blocks.is_empty() {
+            return Err(SolveError::InvalidState);
+        }
+        let mut columns = Vec::with_capacity(free.len());
+        for &block in blocks {
+            let start = columns.len();
+            let width = block.len().isqrt();
+            if width == 0
+                || width > MAX_DOF
+                || width * width != block.len()
+                || width > free.len() - start
+            {
+                return Err(SolveError::InvalidState);
+            }
+            for (i, row) in block.chunks_exact(width).enumerate() {
+                if (0..i).any(|j| row[j] != block[j * width + i]) {
+                    return Err(SolveError::InvalidState);
+                }
+                columns.push((start, row));
+            }
+            Cholesky::new(block).map_err(|_| SolveError::InvalidState)?;
+        }
+        if columns.len() != free.len() {
+            return Err(SolveError::InvalidState);
+        }
+        self.iterate(InverseMass::Blocks(columns), free, rows, friction, options)
+    }
+
+    fn iterate(
+        &self,
+        inv: InverseMass<'_>,
+        free: &[f64],
+        rows: &mut [Constraint],
+        friction: &[f64],
+        options: AdmmOptions<'_>,
+    ) -> Result<AdmmSolution, SolveError> {
         let AdmmOptions {
             rho_bilaterals,
             nesterov: fast,
@@ -286,8 +377,14 @@ impl Admm {
         }
         let mu: Vec<_> = friction.iter().map(|&v| [v, 0., 0.]).collect();
         cone::validate_layout(rows, joints, &mu)?;
-        let state = prepare_rows(inv, free, rows, false, joints)?;
-        let mut velocity = state.velocity;
+        if free.iter().any(|v| !v.is_finite()) {
+            return Err(SolveError::InvalidState);
+        }
+        let mut seen = vec![usize::MAX; free.len()];
+        for (i, c) in rows.iter().enumerate() {
+            c.validate(i, &mut seen, false)?;
+        }
+        let mut velocity = free.to_vec();
         let mut s = AdmmSolution {
             velocity: Vec::new(),
             iterations: 0,
@@ -300,33 +397,43 @@ impl Admm {
             return Ok(s);
         }
 
-        // ChSolverADMM scales the KKT system by diag(I, S) on both
-        // sides, before adding sigma and rho. A common scale per contact
-        // keeps the sliding cone circular.
-        let scale = if precondition {
-            let mut diagonals = state.rows;
-            super::average_contact_diagonals(&mut diagonals, joints)?;
-            diagonals.into_iter().map(|(d, _)| d.sqrt()).collect()
-        } else {
-            vec![1.; n]
-        };
-
-        // Build S (J M^-1 J^T + CFM) S using a single scratch velocity.
-        let mut scratch = vec![0.; inv.len()];
+        // Build J M^-1 J^T + CFM using a single scratch velocity. Clear
+        // every affected column, including DOFs absent from the source row.
+        let mut scratch = vec![0.; free.len()];
         let mut matrix = vec![0.; n * n];
         let mut load = Vec::with_capacity(n);
         for (i, c) in rows.iter().enumerate() {
-            load.push(finite(-c.residual(free, 0.)? * scale[i])?);
-            c.increment(&mut scratch, inv, 1.)?;
+            load.push(-c.residual(free, 0.)?);
+            inv.increment(c, &mut scratch, 1.)?;
             for (j, d) in rows[..=i].iter().enumerate() {
                 let v: f64 = d.jacobian.iter().map(|&(k, x)| x * scratch[k]).sum();
-                let entry = if i == j { v + c.compliance } else { v };
-                let scaled = finite(scale[i] * entry * scale[j])?;
-                matrix[i * n + j] = scaled;
-                matrix[j * n + i] = scaled;
+                let entry = finite(if i == j { v + c.compliance } else { v })?;
+                if i == j && (entry < 0. || (i < joints && entry == 0.)) {
+                    return Err(SolveError::SingularConstraint(i));
+                }
+                matrix[i * n + j] = entry;
+                matrix[j * n + i] = entry;
             }
             for &(k, _) in &c.jacobian {
-                scratch[k] = 0.;
+                let (start, column) = inv.column(k);
+                scratch[start..start + column.len()].fill(0.);
+            }
+        }
+        // ChSolverADMM scales the KKT system by diag(I, S) on both
+        // sides, before adding sigma and rho. A common scale per contact
+        // keeps the sliding cone circular.
+        let mut scale = vec![1.; n];
+        if precondition {
+            let mut diagonals: Vec<_> = (0..n).map(|i| (matrix[i * n + i], 0.)).collect();
+            super::average_contact_diagonals(&mut diagonals, joints)?;
+            for (i, (d, _)) in diagonals.into_iter().enumerate() {
+                scale[i] = d.sqrt();
+                load[i] = finite(load[i] * scale[i])?;
+                for j in 0..=i {
+                    let entry = finite(scale[i] * matrix[i * n + j] * scale[j])?;
+                    matrix[i * n + j] = entry;
+                    matrix[j * n + i] = entry;
+                }
             }
         }
         let mut rho = self.rho;
@@ -435,7 +542,7 @@ impl Admm {
         // extrapolated impulses instead of storing every velocity iterate.
         for ((row, impulse), factor) in rows.iter().zip(&mut lambda).zip(scale) {
             *impulse = finite(*impulse * factor)?;
-            row.increment(&mut velocity, inv, *impulse)?;
+            inv.increment(row, &mut velocity, *impulse)?;
         }
         for (row, impulse) in rows.iter_mut().zip(lambda) {
             row.lambda = impulse;

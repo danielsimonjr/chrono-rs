@@ -393,3 +393,24 @@ pub extern "C" fn slip_rig_advance(dt: f64) -> usize {
             .map_or(0, |state| rig_output(state, None))
     })
 }
+
+#[no_mangle]
+pub extern "C" fn wheel_fiala_kinematics(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(state) = world.fiala_kinematics(id) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend([
+                f64::from(state.in_contact),
+                state.longitudinal_slip,
+                state.slip_angle,
+                state.camber,
+                state.internal_slip,
+                state.internal_angle,
+            ]);
+            data.len()
+        })
+    })
+}

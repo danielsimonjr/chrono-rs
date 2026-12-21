@@ -4,7 +4,7 @@ mod admm;
 
 #[test]
 fn preconditioned_cpp_reactions() {
-    admm::replay(include_str!("solver-precondition.csv"), true);
+    admm::replay(include_str!("solver-precondition.csv"), true, false);
 }
 
 use chrono_rs::solver::{Admm, AdmmOptions, Constraint, SolveError};
