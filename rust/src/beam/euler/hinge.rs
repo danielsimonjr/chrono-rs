@@ -1,5 +1,5 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
-//! Revolute releases at coincident beam ends, following ChLinkMateGeneric.
+//! Revolute releases at beam ends and offset pivots, following ChLinkMateGeneric.
 
 use super::{chain::Constraint, Frame, Member, Motion, Quat, State, Vec3, AXES};
 use std::f64::consts::TAU;
@@ -10,6 +10,37 @@ use std::f64::consts::TAU;
 pub struct Hinge {
     pub nodes: [usize; 2],
     pub rotation: Quat,
+}
+
+impl Hinge {
+    pub(crate) fn centered(self, nodes: &[Frame]) -> Option<OffsetHinge> {
+        let [a, b] = self.nodes;
+        let position = nodes.get(a)?.position;
+        (position == nodes.get(b)?.position).then_some(OffsetHinge {
+            nodes: self.nodes,
+            frame: Frame {
+                position,
+                rotation: self.rotation,
+            },
+        })
+    }
+}
+
+/// Two rigid arms from the member nodes to one initial world-space
+/// hinge frame. Relative rotation is free about the frame's Z axis.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OffsetHinge {
+    pub nodes: [usize; 2],
+    pub frame: Frame,
+}
+
+/// Current marker position, with the hinge wrench shifted to the
+/// corresponding **node origin**. All three vectors use world axes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HingeEnd {
+    pub position: Vec3,
+    pub force: Vec3,
+    pub torque: Vec3,
 }
 
 /// Relative motion of node A with respect to B, and the reaction
@@ -30,6 +61,7 @@ pub struct HingeState {
 pub(super) struct Joint {
     nodes: [usize; 2],
     local: [Quat; 2],
+    arms: [Vec3; 2],
     state: HingeState,
 }
 
@@ -40,11 +72,42 @@ fn project(q: Quat, v: Vec3) -> Vec3 {
 }
 
 impl Joint {
+    fn positions(&self, nodes: &[State]) -> [Vec3; 2] {
+        [0, 1].map(|i| {
+            let node = nodes[self.nodes[i]];
+            node.position + node.rotation.rotate(self.arms[i])
+        })
+    }
+
+    fn ends(&self, nodes: &[State]) -> Option<[HingeEnd; 2]> {
+        let positions = self.positions(nodes);
+        let reaction = self.state;
+        // GetReaction2 is reported at marker B. Use that point for both
+        // transfers so the wrenches balance even with a small solver gap.
+        let ends = [0, 1].map(|i| {
+            let arm = positions[1] - nodes[self.nodes[i]].position;
+            let sign = if i == 0 { -1. } else { 1. };
+            HingeEnd {
+                position: positions[i],
+                force: sign * reaction.force,
+                torque: sign * (reaction.torque + arm.cross(reaction.force)),
+            }
+        });
+        ends.iter()
+            .all(|end| end.position.is_finite() && end.torque.is_finite())
+            .then_some(ends)
+    }
+
     pub(super) fn rows(&self, nodes: &[State], dt: f64) -> [Constraint; 5] {
         let [a, b] = self.nodes.map(|i| nodes[i]);
         let base = b.rotation * self.local[1];
         let relative = base.conjugate() * (a.rotation * self.local[0]);
-        let delta = a.position - b.position;
+        let [p, q] = self.positions(nodes);
+        let delta = p - q;
+        // B's basis is moving. Differentiating the position error in
+        // that basis uses the vector from B's origin all the way to A's
+        // marker, including any residual separation between markers.
+        let arm_b = self.arms[1] + b.rotation.conjugate().rotate(delta);
         let zero = Vec3::ZERO;
         std::array::from_fn(|i| {
             let (jacobian, error) = if i < 3 {
@@ -52,9 +115,9 @@ impl Joint {
                 (
                     [
                         dir,
-                        zero,
+                        self.arms[0].cross(a.rotation.conjugate().rotate(dir)),
                         -dir,
-                        b.rotation.conjugate().rotate(dir.cross(delta)),
+                        b.rotation.conjugate().rotate(dir).cross(arm_b),
                     ],
                     dir.dot(delta),
                 )
@@ -99,8 +162,9 @@ impl Joint {
         let [x, y, z, rx, ry] = impulse;
         let force = base.rotate(Vec3::new(x, y, z) / dt);
         // Chrono scatters the multipliers after updating both frames.
-        let torque = (a.position - b.position).cross(force)
-            + base.rotate(project(relative, Vec3::new(rx, ry, 0.) / dt));
+        let [p, q] = self.positions(nodes);
+        let torque =
+            (p - q).cross(force) + base.rotate(project(relative, Vec3::new(rx, ry, 0.) / dt));
         let speed = axis.dot(omega);
         if !force.is_finite()
             || !torque.is_finite()
@@ -116,6 +180,7 @@ impl Joint {
             force,
             torque,
         };
+        self.ends(nodes)?;
         Some(())
     }
 }
@@ -131,19 +196,40 @@ impl Motion {
         fixed: &[usize],
         hinges: &[Hinge],
     ) -> Option<Self> {
+        if nodes.len() > Self::MAX_NODES || hinges.len() >= nodes.len() {
+            return None;
+        }
+        let joints = hinges
+            .iter()
+            .map(|h| h.centered(nodes))
+            .collect::<Option<Vec<_>>>()?;
+        Self::assemble_offset_hinged(nodes, members, fixed, &joints)
+    }
+
+    /// As [Self::assemble_hinged], with an explicit initial world pose
+    /// for each hinge. The node origins may differ from each other and
+    /// from the pivot. The same forest and clamp limits apply.
+    pub fn assemble_offset_hinged(
+        nodes: &[Frame],
+        members: &[Member],
+        fixed: &[usize],
+        hinges: &[OffsetHinge],
+    ) -> Option<Self> {
         if hinges.len() >= nodes.len() {
             return None;
         }
         let mut motion = Self::assemble(nodes, members, fixed)?;
         let mut groups = (0..nodes.len()).collect::<Vec<_>>();
         // Merge connected components, preserving the clamp as representative.
-        for &Hinge {
+        for &OffsetHinge {
             nodes: ids,
-            rotation,
+            frame: Frame { position, rotation },
         } in hinges
         {
             let [a, b] = ids;
-            if nodes.get(a)?.position != nodes.get(b)?.position
+            if a >= nodes.len()
+                || b >= nodes.len()
+                || !position.is_finite()
                 || !rotation.is_finite()
                 || (rotation.norm() - 1.).abs() > 1e-10
             {
@@ -161,13 +247,30 @@ impl Motion {
                     *id = u;
                 }
             }
-            motion.hinges.push(Joint {
+            let arms = ids.map(|i| {
+                motion.nodes[i]
+                    .rotation
+                    .conjugate()
+                    .rotate(position - motion.nodes[i].position)
+            });
+            if !arms.iter().all(|arm| arm.norm_squared().is_finite()) {
+                return None;
+            }
+            let joint = Joint {
                 nodes: ids,
+                arms,
                 local: ids.map(|i| motion.nodes[i].rotation.conjugate() * rotation.normalized()),
                 state: HingeState::default(),
-            });
+            };
+            joint.ends(&motion.nodes)?;
+            motion.hinges.push(joint);
         }
         Some(motion)
+    }
+
+    /// Attachment positions and nodal reactions, ordered A then B.
+    pub fn hinge_ends(&self, index: usize) -> Option<[HingeEnd; 2]> {
+        self.hinges.get(index)?.ends(&self.nodes)
     }
 
     /// Hinge state in input order. Reactions are zero before stepping.

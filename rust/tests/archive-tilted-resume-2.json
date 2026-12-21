@@ -1,0 +1,625 @@
+{
+	"sys"	:
+	{
+		"_version_ChSystemNSC"	: 0,
+		"_version_N6chrono8ChSystemE"	: 0,
+		"assembly"	:
+		{
+			"_version_ChAssembly"	: 0,
+			"_version_ChPhysicsItem"	: 0,
+			"_version_N6chrono5ChObjE"	: 0,
+			"m_name"	: "_obj_38",
+			"m_tag"	: -1,
+			"ChTime"	: 0.03125,
+			"visual_model"	:
+			{
+				"_reference_ID"	: 0
+			},
+			"cameras"	:
+			[
+			],
+			"bodies"	:
+			[
+				{
+					"_type"	: "ChBody",
+					"_object_ID"	: 1000000001,
+					"_version_ChBody"	: 0,
+					"m_name"	: "_obj_40",
+					"m_tag"	: -1,
+					"ChTime"	: 0.03125,
+					"visual_model"	:
+					{
+						"_reference_ID"	: 0
+					},
+					"cameras"	:
+					[
+					],
+					"_version_N6chrono11ChBodyFrameE"	: 0,
+					"_version_N6chrono13ChFrameMovingIdEE"	: 0,
+					"_version_N6chrono7ChFrameIdEE"	: 0,
+					"m_csys"	:
+					{
+						"_version_N6chrono10ChCoordsysIdEE"	: 0,
+						"pos"	:
+						{
+							"_version_N6chrono9ChVector3IdEE"	: 0,
+							"x"	: 0,
+							"y"	: 0,
+							"z"	: 0
+						},
+						"rot"	:
+						{
+							"_version_N6chrono12ChQuaternionIdEE"	: 0,
+							"e0"	: 1,
+							"e1"	: 0,
+							"e2"	: 0,
+							"e3"	: 0
+						}
+					},
+					"m_csys_dt"	:
+					{
+						"pos"	:
+						{
+							"x"	: 0,
+							"y"	: 0,
+							"z"	: 0
+						},
+						"rot"	:
+						{
+							"e0"	: 0,
+							"e1"	: 0,
+							"e2"	: 0,
+							"e3"	: 0
+						}
+					},
+					"m_csys_dtdt"	:
+					{
+						"pos"	:
+						{
+							"x"	: 0,
+							"y"	: 0,
+							"z"	: 0
+						},
+						"rot"	:
+						{
+							"e0"	: 0,
+							"e1"	: 0,
+							"e2"	: 0,
+							"e3"	: 0
+						}
+					},
+					"fixed"	: true,
+					"collide"	: false,
+					"limit_speed"	: false,
+					"disable_gyrotorque"	: false,
+					"is_sleeping"	: false,
+					"allow_sleeping"	: true,
+					"candidate_sleeping"	: false,
+					"markers"	:
+					[
+					],
+					"forces"	:
+					[
+					],
+					"collision_model"	:
+					{
+						"_reference_ID"	: 0
+					},
+					"gyro"	:
+					{
+						"x"	: 0,
+						"y"	: 0,
+						"z"	: 0
+					},
+					"Xforce"	:
+					{
+						"x"	: 0,
+						"y"	: -9.8,
+						"z"	: 0
+					},
+					"Xtorque"	:
+					{
+						"x"	: 0,
+						"y"	: 0,
+						"z"	: 0
+					},
+					"variables"	:
+					{
+						"_version_ChVariablesBodyOwnMass"	: 0,
+						"_version_N6chrono11ChVariablesE"	: 0,
+						"ndof"	: 6,
+						"disabled"	: true,
+						"offset"	: 0,
+						"mass"	: 1,
+						"inertia"	:
+						{
+							"_version_N6chrono26ChMatrix_dense_version_tagE"	: 1,
+							"rows"	: 3,
+							"columns"	: 3,
+							"data"	:
+							[
+								1,
+								0,
+								0,
+								0,
+								1,
+								0,
+								0,
+								0,
+								1
+							]
+						}
+					},
+					"max_speed"	: 0.5,
+					"max_wvel"	: 6.2831855,
+					"sleep_time"	: 0.6,
+					"sleep_minspeed"	: 0.1,
+					"sleep_minwvel"	: 0.04,
+					"sleep_starttime"	: 0
+				},
+				{
+					"_type"	: "ChBody",
+					"_object_ID"	: 1000000002,
+					"m_name"	: "_obj_42",
+					"m_tag"	: -1,
+					"ChTime"	: 0.03125,
+					"visual_model"	:
+					{
+						"_reference_ID"	: 0
+					},
+					"cameras"	:
+					[
+					],
+					"m_csys"	:
+					{
+						"pos"	:
+						{
+							"x"	: 5.3654057459552196e-21,
+							"y"	: -3.2479332357943e-20,
+							"z"	: 1.1052637066373362e-20
+						},
+						"rot"	:
+						{
+							"e0"	: 0.983122306215509,
+							"e1"	: 0.0019308165621893902,
+							"e2"	: -0.18292057220502334,
+							"e3"	: 0.002620540609987541
+						}
+					},
+					"m_csys_dt"	:
+					{
+						"pos"	:
+						{
+							"x"	: -3.020584492190209e-19,
+							"y"	: -3.8812756665138476e-19,
+							"z"	: -6.3688266127286545e-19
+						},
+						"rot"	:
+						{
+							"e0"	: -0.0016485785022332753,
+							"e1"	: -0.017653111252617835,
+							"e2"	: -0.00939000509655141,
+							"e3"	: -0.023959135132790146
+						}
+					},
+					"m_csys_dtdt"	:
+					{
+						"pos"	:
+						{
+							"x"	: -1.9730069586752862e-16,
+							"y"	: 9.136638116825591e-16,
+							"z"	: -3.767906256988521e-16
+						},
+						"rot"	:
+						{
+							"e0"	: -0.6340142252350771,
+							"e1"	: -6.778796606568967,
+							"e2"	: -3.605583323706251,
+							"e3"	: -9.200310450112461
+						}
+					},
+					"fixed"	: false,
+					"collide"	: false,
+					"limit_speed"	: false,
+					"disable_gyrotorque"	: false,
+					"is_sleeping"	: false,
+					"allow_sleeping"	: true,
+					"candidate_sleeping"	: false,
+					"markers"	:
+					[
+					],
+					"forces"	:
+					[
+					],
+					"collision_model"	:
+					{
+						"_reference_ID"	: 0
+					},
+					"gyro"	:
+					{
+						"x"	: -0.0001935520062002307,
+						"y"	: 0.0002208907132939461,
+						"z"	: 0.00010371617054472267
+					},
+					"Xforce"	:
+					{
+						"x"	: 0,
+						"y"	: -58.800000000000004,
+						"z"	: 0
+					},
+					"Xtorque"	:
+					{
+						"x"	: 0,
+						"y"	: 0,
+						"z"	: 0
+					},
+					"variables"	:
+					{
+						"ndof"	: 6,
+						"disabled"	: false,
+						"offset"	: 0,
+						"mass"	: 6,
+						"inertia"	:
+						{
+							"rows"	: 3,
+							"columns"	: 3,
+							"data"	:
+							[
+								1.5,
+								0,
+								0,
+								0,
+								1.625,
+								0,
+								0,
+								0,
+								1.375
+							]
+						}
+					},
+					"max_speed"	: 0.5,
+					"max_wvel"	: 6.2831855,
+					"sleep_time"	: 0.6,
+					"sleep_minspeed"	: 0.1,
+					"sleep_minwvel"	: 0.04,
+					"sleep_starttime"	: 0
+				},
+				{
+					"_type"	: "ChBody",
+					"_object_ID"	: 1000000003,
+					"m_name"	: "_obj_43",
+					"m_tag"	: -1,
+					"ChTime"	: 0.03125,
+					"visual_model"	:
+					{
+						"_reference_ID"	: 0
+					},
+					"cameras"	:
+					[
+					],
+					"m_csys"	:
+					{
+						"pos"	:
+						{
+							"x"	: 1.124978745628988,
+							"y"	: 0.0022322183763109587,
+							"z"	: -0.0007838284143393641
+						},
+						"rot"	:
+						{
+							"e0"	: 0.9910835955092481,
+							"e1"	: 0.13320622233257218,
+							"e2"	: -0.0014077053186726746,
+							"e3"	: -0.00272532751829705
+						}
+					},
+					"m_csys_dt"	:
+					{
+						"pos"	:
+						{
+							"x"	: -7.476956302617236e-05,
+							"y"	: -0.09189803639008981,
+							"z"	: 0.0327281756188672
+						},
+						"rot"	:
+						{
+							"e0"	: 0.004214423957605076,
+							"e1"	: -0.033041542923701796,
+							"e2"	: -0.03358678155730701,
+							"e3"	: -0.06502424819667546
+						}
+					},
+					"m_csys_dtdt"	:
+					{
+						"pos"	:
+						{
+							"x"	: 0.12331213053076985,
+							"y"	: -13.947958763836853,
+							"z"	: 4.902318296651804
+						},
+						"rot"	:
+						{
+							"e0"	: -0.1291267173198189,
+							"e1"	: 0.9612662203050185,
+							"e2"	: 0.9780132496487356,
+							"e3"	: 1.8934406137230602
+						}
+					},
+					"fixed"	: false,
+					"collide"	: false,
+					"limit_speed"	: false,
+					"disable_gyrotorque"	: false,
+					"is_sleeping"	: false,
+					"allow_sleeping"	: true,
+					"candidate_sleeping"	: false,
+					"markers"	:
+					[
+					],
+					"forces"	:
+					[
+					],
+					"collision_model"	:
+					{
+						"_reference_ID"	: 0
+					},
+					"gyro"	:
+					{
+						"x"	: -0.0005036611213536301,
+						"y"	: -0.0003991169214103197,
+						"z"	: 0.0005600202099659383
+					},
+					"Xforce"	:
+					{
+						"x"	: 0,
+						"y"	: -9.8,
+						"z"	: 0
+					},
+					"Xtorque"	:
+					{
+						"x"	: 0,
+						"y"	: 0,
+						"z"	: 0
+					},
+					"variables"	:
+					{
+						"ndof"	: 6,
+						"disabled"	: false,
+						"offset"	: 6,
+						"mass"	: 1,
+						"inertia"	:
+						{
+							"rows"	: 3,
+							"columns"	: 3,
+							"data"	:
+							[
+								0.35,
+								0,
+								0,
+								0,
+								0.45,
+								0,
+								0,
+								0,
+								0.4
+							]
+						}
+					},
+					"max_speed"	: 0.5,
+					"max_wvel"	: 6.2831855,
+					"sleep_time"	: 0.6,
+					"sleep_minspeed"	: 0.1,
+					"sleep_minwvel"	: 0.04,
+					"sleep_starttime"	: 0
+				}
+			],
+			"shafts"	:
+			[
+			],
+			"links"	:
+			[
+				{
+					"_type"	: "ChLinkMateGeneric",
+					"_object_ID"	: 1000000004,
+					"_version_ChLinkMateGeneric"	: 0,
+					"_version_ChLinkMate"	: 0,
+					"_version_N6chrono6ChLinkE"	: 0,
+					"_version_N6chrono10ChLinkBaseE"	: 0,
+					"m_name"	: "_obj_44",
+					"m_tag"	: -1,
+					"ChTime"	: 0.03125,
+					"visual_model"	:
+					{
+						"_reference_ID"	: 0
+					},
+					"cameras"	:
+					[
+					],
+					"disabled"	: false,
+					"valid"	: true,
+					"broken"	: false,
+					"m_body1"	:
+					{
+						"_type"	: "ChBody",
+						"_reference_ID"	: 1000000002
+					},
+					"m_body2"	:
+					{
+						"_type"	: "ChBody",
+						"_reference_ID"	: 1000000003
+					},
+					"m_frame1"	:
+					{
+						"m_csys"	:
+						{
+							"pos"	:
+							{
+								"x"	: 0.699245509204526,
+								"y"	: 0,
+								"z"	: -0.2712115739737215
+							},
+							"rot"	:
+							{
+								"e0"	: 0.9061259480559646,
+								"e1"	: -0.14158520368840263,
+								"e2"	: 0.3938306123227807,
+								"e3"	: 0.061537347632611164
+							}
+						}
+					},
+					"m_frame2"	:
+					{
+						"m_csys"	:
+						{
+							"pos"	:
+							{
+								"x"	: -0.375,
+								"y"	: 0,
+								"z"	: 0
+							},
+							"rot"	:
+							{
+								"e0"	: 0.9340904829846833,
+								"e1"	: -0.2787445439354456,
+								"e2"	: 0.223061742346675,
+								"e3"	: 0.0044618297734348444
+							}
+						}
+					},
+					"c_x"	: true,
+					"c_y"	: true,
+					"c_z"	: true,
+					"c_rx"	: true,
+					"c_ry"	: true,
+					"c_rz"	: false
+				},
+				{
+					"_type"	: "ChLinkMotorRotationSpeed",
+					"_object_ID"	: 1000000005,
+					"_version_ChLinkMotorRotationSpeed"	: 0,
+					"_version_N6chrono19ChLinkMotorRotationE"	: 0,
+					"_version_N6chrono11ChLinkMotorE"	: 0,
+					"m_name"	: "_obj_41",
+					"m_tag"	: -1,
+					"ChTime"	: 0.03125,
+					"visual_model"	:
+					{
+						"_reference_ID"	: 0
+					},
+					"cameras"	:
+					[
+					],
+					"disabled"	: false,
+					"valid"	: true,
+					"broken"	: false,
+					"m_body1"	:
+					{
+						"_type"	: "ChBody",
+						"_reference_ID"	: 1000000002
+					},
+					"m_body2"	:
+					{
+						"_type"	: "ChBody",
+						"_reference_ID"	: 1000000001
+					},
+					"m_frame1"	:
+					{
+						"m_csys"	:
+						{
+							"pos"	:
+							{
+								"x"	: 0,
+								"y"	: 0,
+								"z"	: 0
+							},
+							"rot"	:
+							{
+								"e0"	: 0.9061259480559646,
+								"e1"	: -0.14158520368840263,
+								"e2"	: 0.3938306123227807,
+								"e3"	: 0.061537347632611164
+							}
+						}
+					},
+					"m_frame2"	:
+					{
+						"m_csys"	:
+						{
+							"pos"	:
+							{
+								"x"	: 0,
+								"y"	: 0,
+								"z"	: 0
+							},
+							"rot"	:
+							{
+								"e0"	: 0.963107817914895,
+								"e1"	: -0.15048881103772493,
+								"e2"	: 0.22043165837525772,
+								"e3"	: 0.03444318233838466
+							}
+						}
+					},
+					"c_x"	: true,
+					"c_y"	: true,
+					"c_z"	: true,
+					"c_rx"	: true,
+					"c_ry"	: true,
+					"c_rz"	: true,
+					"m_func"	:
+					{
+						"_type"	: "ChFunctionRamp",
+						"_object_ID"	: 1000000006,
+						"_version_ChFunctionRamp"	: 0,
+						"_version_N6chrono10ChFunctionE"	: 0,
+						"m_y0"	: 0.5,
+						"m_ang_coeff"	: -24
+					},
+					"mrot"	: 0.006835937499999991,
+					"rot_offset"	: 0,
+					"avoid_angle_drift"	: true
+				}
+			],
+			"meshes"	:
+			[
+			],
+			"other_physics_items"	:
+			[
+			]
+		},
+		"G_acc"	:
+		{
+			"x"	: 0,
+			"y"	: -9.8,
+			"z"	: 0
+		},
+		"ch_time"	: 0.03125,
+		"step"	: 0.0078125,
+		"stepcount"	: 4,
+		"write_matrix"	: false,
+		"use_sleeping"	: false,
+		"descriptor"	:
+		{
+			"_type"	: "ChSystemDescriptor",
+			"_object_ID"	: 1000000007,
+			"_version_ChSystemDescriptor"	: 0
+		},
+		"solver"	:
+		{
+			"_type"	: "ChSolverPSOR",
+			"_object_ID"	: 1000000008,
+			"_version_N6chrono19ChIterativeSolverVIE"	: 0,
+			"_version_N6chrono8ChSolverE"	: 0,
+			"solver_type"	: "PSOR",
+			"verbose"	: false,
+			"m_max_iterations"	: 50,
+			"m_warm_start"	: false,
+			"m_tolerance"	: 0,
+			"m_omega"	: 1,
+			"m_shlambda"	: 1
+		},
+		"max_penetration_recovery_speed"	: 0.6,
+		"composition_strategy"	:
+		{
+		}
+	}
+}

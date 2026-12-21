@@ -5,7 +5,7 @@ import {createEulerFrame} from "../web/chrono.mjs";
 const source = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const rows = [];
-for (const file of ["euler-frame.csv", "euler-support.csv", "euler-hinge.csv"]) {
+for (const file of ["euler-frame.csv", "euler-support.csv", "euler-hinge.csv", "euler-pivot.csv"]) {
     const text = await readFile(new URL(file, import.meta.url), "utf8");
     rows.push(...text.trim().split("\n").map(line => line.split(",").map(Number)));
 }
@@ -29,17 +29,19 @@ const members = [
     {nodes: [2, 3], up: [0, 0, 1], section: round},
 ];
 
-for (const trial of [0, 1, 2, 3]) {
+for (const trial of [0, 1, 2, 3, 4]) {
     // First a branched cantilever, then close the loop and clamp node 3.
     // Finally drive the two clamps with linear and rotary speed motors.
     const driven = trial === 2;
     const axis = [-.96, .28, 0]; // global Y in node 3's local coordinates
     let work = 0;
-    const released = trial === 3;
+    const released = trial >= 3;
+    const offset = trial === 4;
+    const position = offset ? [.34375, .09375, .03125] : undefined;
     const options = released ? {
-        nodes: [...nodes, {...nodes[1], rotation: [.6, 0, .8, 0]}],
+        nodes: [...nodes, {position: offset ? [.4375, .0625, -.03125] : nodes[1].position, rotation: [.6, 0, .8, 0]}],
         members: [members[0], {...members[1], nodes: [4, 2]}, {...members[2], nodes: [3, 4]}, members[3]],
-        fixed: [0], hinges: [{nodes: [1, 4], rotation: [.8, .6, 0, 0]}],
+        fixed: [0], hinges: [{nodes: [1, 4], position, rotation: [.8, .6, 0, 0]}],
     } : {
         nodes, members: members.slice(0, trial ? 4 : 3), fixed: trial ? [0, 3] : [0],
     };
@@ -98,7 +100,15 @@ for (const trial of [0, 1, 2, 3]) {
             check(8, [joint.acceleration]);
             check(2, joint.force);
             check(3, joint.torque);
-            assert.ok(state.nodes[1].position.every((x, k) => Math.abs(x - state.nodes[4].position[k]) < 1e-13));
+            if (offset) {
+                for (const end of frame.hingeEnds(0)) {
+                    check(0, end.position);
+                    check(2, end.force);
+                    check(3, end.torque);
+                }
+            } else {
+                assert.ok(state.nodes[1].position.every((x, k) => Math.abs(x - state.nodes[4].position[k]) < 1e-13));
+            }
         }
         assert.equal(i, row.length);
     }
@@ -106,13 +116,17 @@ for (const trial of [0, 1, 2, 3]) {
     assert.ok(peak.every((x, i) => x < limits[i]), "peak errors " + peak);
     const last = frame.state();
     const hinge = released && frame.hinge(0);
+    const ends = released && frame.hingeEnds(0);
     if (released) assert.ok(hinge.angle < -.25);
     assert.throws(() => frame.hinge(released ? 1 : 0), RangeError);
     const axes = frame.memberFrames(2);
     assert.throws(() => frame.memberFrames(trial ? 4 : 3), RangeError);
     const overflow = last.nodes.map((_, i) => i === 2 ? {force: [Number.MAX_VALUE, 0, 0]} : {});
     assert.throws(() => frame.step(1/512, undefined, overflow), RangeError);
-    if (released) assert.deepEqual(frame.hinge(0), hinge);
+    if (released) {
+        assert.deepEqual(frame.hinge(0), hinge);
+        assert.deepEqual(frame.hingeEnds(0), ends);
+    }
     assert.deepEqual(frame.state(), last);
     assert.deepEqual(frame.memberFrames(2), axes);
 }
@@ -219,3 +233,27 @@ for (const hinges of [
 ]) {
     await assert.rejects(createEulerFrame(source, {...common, hinges}), RangeError);
 }
+
+// Move the last two beams sideways. The force from both left masses
+// acts through an offset pivot with a different moment at each origin.
+const remote = {nodes: [0, 2], position: [0, .375, 0]};
+const pivotModel = {
+    ...common,
+    nodes: common.nodes.map(({position: [x]}, i) => ({position: [x, i < 2 ? 0 : .25, 0]})),
+    hinges: [remote, common.hinges[1]],
+};
+const pivot = await createEulerFrame(source, pivotModel);
+const translated = pivot.stepWithSupports(1/128, supports, rest);
+const [a, b] = pivot.hingeEnds(0);
+assert.ok(Math.abs(b.force[2] - 128) < 1e-11);
+assert.ok(Math.abs(pivot.hinge(0).torque[0] + 16) < 1e-11);
+assert.ok(Math.hypot(...b.torque) < 1e-11);
+assert.ok(Math.abs(a.torque[0] + 32) < 1e-11);
+assert.ok(Math.abs(translated.nodes[0].reaction.torque[0] + a.torque[0]) < 1e-11);
+for (const id of [-1, .5, 2, 2**32]) assert.throws(() => pivot.hingeEnds(id), RangeError);
+for (const position of [undefined, null, [0, 1], [0, NaN, 0], [0, Number.MAX_VALUE, 0]]) {
+    await assert.rejects(createEulerFrame(source, {...pivotModel, hinges: [{...remote, position}]}), RangeError);
+}
+await assert.rejects(createEulerFrame(source, {...pivotModel, hinges: [
+    common.hinges[0], {...common.hinges[1], position: [0, .25, 0]},
+]}), RangeError);

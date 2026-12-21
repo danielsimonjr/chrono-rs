@@ -21,7 +21,9 @@ use crate::{
 pub use analysis::{AssemblyExit, AssemblyLevel, AssemblyReport, AssemblySettings};
 pub use explicit::{ExplicitReport, ProjectedReport};
 pub use implicit::{ImplicitMethod, ImplicitReport, ImplicitSettings};
-pub use slider::{DynamicsMethod, DynamicsReport, HhtCounts, SliderAssembly, SliderJoint};
+pub use slider::{
+    DynamicsMethod, DynamicsReport, HhtCounts, HhtFrameReport, SliderAssembly, SliderJoint,
+};
 pub use system_assembly::{
     KinematicsReport, SystemAssemblyModel, SystemAssemblyReport, SystemAssemblySettings,
 };

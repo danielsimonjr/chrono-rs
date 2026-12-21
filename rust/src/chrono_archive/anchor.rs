@@ -295,7 +295,7 @@ impl Anchor {
             inv.extend([m, m, m, i.x.recip(), i.y.recip(), i.z.recip()]);
             let v = rotor.velocity + gravity * dt;
             let old = local.rotate(rotor.angular_velocity);
-            let gyro = old.cross(Vec3::new(i.x * old.x, i.y * old.y, i.z * old.z));
+            let gyro = super::body::gyro(rotor);
             let w = old - Vec3::new(gyro.x / i.x, gyro.y / i.y, gyro.z / i.z) * dt;
             free.extend([v.x, v.y, v.z, w.x, w.y, w.z]);
             previous.extend([

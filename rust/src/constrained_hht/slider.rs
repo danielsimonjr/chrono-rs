@@ -13,7 +13,7 @@ use super::{KinematicsReport, SystemAssemblyModel, SystemAssemblyReport, SystemA
 use crate::linear::{LinearError, SparseQr};
 use crate::quaternion_rate::QuaternionRate;
 use crate::timestepper::{ExplicitStepper, Projection};
-pub use dynamics::{DynamicsMethod, DynamicsReport};
+pub use dynamics::{DynamicsMethod, DynamicsReport, HhtFrameReport};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SliderJoint {

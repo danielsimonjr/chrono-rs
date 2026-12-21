@@ -1,7 +1,8 @@
 use chrono_rs::{
     beam::{
         euler::{
-            GenericSection, Hinge, Load, Member, MemberSection, Motion, Section, Shape, Support,
+            GenericSection, Hinge, Load, Member, MemberSection, Motion, OffsetHinge, Section,
+            Shape, Support,
         },
         Section as Placement, SectionMass,
     },
@@ -74,29 +75,51 @@ fn assembled_frames() {
     let mut rows = include_str!("euler-frame.csv")
         .lines()
         .chain(include_str!("euler-support.csv").lines())
-        .chain(include_str!("euler-hinge.csv").lines());
-    for trial in 0..4 {
+        .chain(include_str!("euler-hinge.csv").lines())
+        .chain(include_str!("euler-pivot.csv").lines());
+    for trial in 0..5 {
         let braced = usize::from(trial != 0);
         let driven = trial == 2;
         let axis = nodes[3].rotation.conjugate().rotate(Vec3::Y);
         let mut work = 0.;
         let mut members = members;
-        let released = trial == 3;
+        let released = trial >= 3;
+        let offset = trial == 4;
         let mut m = if released {
             let mut ns = nodes.to_vec();
-            ns.push(Frame::new(nodes[1].position, Quat::new(0.6, 0., 0.8, 0.)));
+            let position = if offset {
+                Vec3::new(0.4375, 0.0625, -0.03125)
+            } else {
+                nodes[1].position
+            };
+            ns.push(Frame::new(position, Quat::new(0.6, 0., 0.8, 0.)));
             members[1].nodes[0] = 4;
             members[2].nodes[1] = 4;
-            Motion::assemble_hinged(
-                &ns,
-                &members,
-                &[0],
-                &[Hinge {
-                    nodes: [1, 4],
-                    rotation: Quat::new(0.8, 0.6, 0., 0.),
-                }],
-            )
-            .unwrap()
+            let rotation = Quat::new(0.8, 0.6, 0., 0.);
+            if offset {
+                let frame = Frame::new(Vec3::new(0.34375, 0.09375, 0.03125), rotation);
+                Motion::assemble_offset_hinged(
+                    &ns,
+                    &members,
+                    &[0],
+                    &[OffsetHinge {
+                        nodes: [1, 4],
+                        frame,
+                    }],
+                )
+                .unwrap()
+            } else {
+                Motion::assemble_hinged(
+                    &ns,
+                    &members,
+                    &[0],
+                    &[Hinge {
+                        nodes: [1, 4],
+                        rotation,
+                    }],
+                )
+                .unwrap()
+            }
         } else {
             Motion::assemble(&nodes, &members[..3 + braced], &[0, 3][..1 + braced]).unwrap()
         };
@@ -210,7 +233,18 @@ fn assembled_frames() {
                 check(8, &[joint.acceleration]);
                 check(2, &xyz(joint.force));
                 check(3, &xyz(joint.torque));
-                assert!((m.nodes()[1].position - m.nodes()[4].position).norm() < 1e-13);
+                if offset {
+                    let mut sum = Vec3::ZERO;
+                    for (end, node) in m.hinge_ends(0).unwrap().into_iter().zip([1, 4]) {
+                        check(0, &xyz(end.position));
+                        check(2, &xyz(end.force));
+                        check(3, &xyz(end.torque));
+                        sum += end.torque + m.nodes()[node].position.cross(end.force);
+                    }
+                    assert!(sum.norm() < 1e-12);
+                } else {
+                    assert!((m.nodes()[1].position - m.nodes()[4].position).norm() < 1e-13);
+                }
             }
             assert_eq!(i, row.len());
         }
@@ -379,8 +413,7 @@ fn prescribed_translation_of_both_ends() {
     assert_eq!(m.nodes(), before);
 }
 
-#[test]
-fn linked_supports_and_release() {
+fn parallel_beams() -> ([Frame; 6], [Member; 3], [usize; 4]) {
     let nodes = [0., 1., 0., 1., 0., 1.].map(|x| Frame::new(Vec3::X * x, Quat::IDENTITY));
     let section = Section {
         shape: Shape::Rectangular {
@@ -398,7 +431,12 @@ fn linked_supports_and_release() {
         up: Vec3::Y,
         section: MemberSection::Homogeneous(section, Placement::default()),
     });
-    let fixed = [0, 1, 3, 5];
+    (nodes, members, [0, 1, 3, 5])
+}
+
+#[test]
+fn linked_supports_and_release() {
+    let (nodes, members, fixed) = parallel_beams();
     let joint = |a, b| Hinge {
         nodes: [a, b],
         rotation: Quat::IDENTITY,
@@ -452,4 +490,42 @@ fn linked_supports_and_release() {
         assert_eq!(m.nodes(), before);
         assert_eq!(m.hinge(0), Some(h));
     }
+}
+
+#[test]
+fn offset_moments_and_validation() {
+    // Move beams 2 and 3 a quarter meter sideways. Accelerating both
+    // left half-masses through a remote pivot applies 128 N to node B.
+    let (mut nodes, members, fixed) = parallel_beams();
+    for n in &mut nodes[2..] {
+        n.position.y = 0.25;
+    }
+    let pivot = |ids, y| OffsetHinge {
+        nodes: ids,
+        frame: Frame::new(Vec3::Y * y, Quat::IDENTITY),
+    };
+    let build = |h: &[OffsetHinge]| Motion::assemble_offset_hinged(&nodes, &members, &fixed, h);
+    for bad in [
+        pivot([0, 2], f64::NAN),
+        pivot([0, 2], f64::MAX),
+        pivot([0, 6], 0.),
+        pivot([1, 3], 0.),
+    ] {
+        assert!(build(&[bad]).is_none());
+    }
+    let mut m = build(&[pivot([0, 2], 0.375), pivot([2, 4], 0.25)]).unwrap();
+    assert!(m.hinge_ends(2).is_none());
+    let supports = fixed.map(|node| Support {
+        node,
+        velocity: Vec3::Z,
+        spin: Vec3::ZERO,
+    });
+    m.step_with_supports(1. / 128., Vec3::ZERO, &[], &supports)
+        .unwrap();
+    let [a, b] = m.hinge_ends(0).unwrap();
+    assert!((b.force - 128. * Vec3::Z).norm() < 1e-11);
+    assert!((m.hinge(0).unwrap().torque + 16. * Vec3::X).norm() < 1e-11);
+    assert!(b.torque.norm() < 1e-11);
+    assert!((a.torque + 32. * Vec3::X).norm() < 1e-11);
+    assert!((m.nodes()[0].reaction.torque + a.torque).norm() < 1e-11);
 }

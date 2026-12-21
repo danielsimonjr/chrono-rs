@@ -14,16 +14,27 @@ const RESUME: [&str; 3] = [
     include_str!("archive-hinge-resume-2.json"),
 ];
 
-fn compare(sim: &Simulation, case: usize, restart: bool, step: usize) {
+const TILTED: [&str; 3] = [
+    include_str!("archive-tilted-0.json"),
+    include_str!("archive-tilted-1.json"),
+    include_str!("archive-tilted-2.json"),
+];
+const TILTED_RESUME: [&str; 3] = [
+    include_str!("archive-tilted-resume-0.json"),
+    include_str!("archive-tilted-resume-1.json"),
+    include_str!("archive-tilted-resume-2.json"),
+];
+
+fn compare(sim: &Simulation, case: usize, restart: bool, step: usize, data: &str, tilted: bool) {
     let line = case * 12 + if restart { step + 3 } else { step - 1 };
-    let row = include_str!("archive-hinge.csv")
+    let row = data
         .lines()
         .nth(line)
         .unwrap()
         .split(',')
         .map(|s| s.parse::<f64>().unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(row.len(), 37);
+    assert_eq!(row.len(), if tilted { 43 } else { 37 });
     let mut values = vec![case as f64, f64::from(restart), step as f64, sim.time()];
     for b in &sim.bodies()[usize::from(case != 0)..] {
         let (p, q, v, w) = (b.position, b.orientation, b.velocity, b.angular_velocity);
@@ -36,6 +47,17 @@ fn compare(sim: &Simulation, case: usize, restart: bool, step: usize) {
         torque: t,
     } = sim.hinge_reaction(0).unwrap();
     values.extend([sim.torque(0).unwrap_or(0.), f.x, f.y, f.z, t.x, t.y, t.z]);
+    if tilted {
+        for b in &sim.bodies()[usize::from(case != 0)..] {
+            let w = b.orientation.conjugate().rotate(b.angular_velocity);
+            let i = b.inertia;
+            values.extend([
+                (i.z - i.y) * w.y * w.z,
+                (i.x - i.z) * w.z * w.x,
+                (i.y - i.x) * w.x * w.y,
+            ]);
+        }
+    }
     assert_eq!(values.len(), row.len());
     for (field, (x, y)) in values.into_iter().zip(row).enumerate() {
         assert!(
@@ -47,8 +69,27 @@ fn compare(sim: &Simulation, case: usize, restart: bool, step: usize) {
 
 #[test]
 fn passive_hinge_trajectory_and_marker_reaction() {
-    assert_eq!(include_str!("archive-hinge.csv").lines().count(), 36);
-    for (case, text) in INITIAL.iter().enumerate() {
+    replay(
+        "hinge",
+        &INITIAL,
+        &RESUME,
+        include_str!("archive-hinge.csv"),
+    );
+}
+
+#[test]
+fn oblique_hinge_and_motor_with_gyroscopic_torques() {
+    replay(
+        "tilted",
+        &TILTED,
+        &TILTED_RESUME,
+        include_str!("archive-tilted.csv"),
+    );
+}
+
+fn replay(name: &str, initial: &[&str], snapshots: &[&str], data: &str) {
+    assert_eq!(data.lines().count(), 36);
+    for (case, text) in initial.iter().enumerate() {
         let model = SystemArchive::parse(text).unwrap();
         assert_eq!(model.motor_count(), usize::from(case != 0));
         assert_eq!(model.hinge_count(), 1);
@@ -68,19 +109,20 @@ fn passive_hinge_trajectory_and_marker_reaction() {
         assert!(sim.hinge_reaction(1).is_none());
         for step in 1..=8 {
             sim.step(DT).unwrap();
-            compare(&sim, case, false, step);
+            compare(&sim, case, false, step, data, name == "tilted");
             if step != 4 {
                 continue;
             }
             let saved = sim.checkpoint_json().unwrap();
             if let Some(dir) = std::env::var_os("ARCHIVE_HINGE_OUT") {
                 std::fs::write(
-                    std::path::PathBuf::from(dir).join(format!("archive-hinge-resume-{case}.json")),
+                    std::path::PathBuf::from(dir)
+                        .join(format!("archive-{name}-resume-{case}.json")),
                     &saved,
                 )
                 .unwrap();
             }
-            for checkpoint in [RESUME[case], &saved] {
+            for checkpoint in [snapshots[case], &saved] {
                 assert!(SystemArchive::parse(checkpoint).is_none());
                 let restored = SystemArchive::from_checkpoint(checkpoint).unwrap();
                 assert_eq!(restored.hinge_ids(0), Some(ids));
@@ -88,7 +130,7 @@ fn passive_hinge_trajectory_and_marker_reaction() {
                 assert_eq!(resumed.hinge_reaction(0), Some(Wrench::default()));
                 for k in 5..=8 {
                     resumed.step(DT).unwrap();
-                    compare(&resumed, case, true, k);
+                    compare(&resumed, case, true, k, data, name == "tilted");
                 }
                 assert!(resumed.checkpoint_json().is_some());
             }
@@ -156,4 +198,43 @@ fn edits_and_metadata_follow_the_correct_link() {
     let mut sim = doc.simulation().unwrap();
     sim.step(DT).unwrap();
     assert!((sim.bodies()[1].angular_velocity.z + 0.75).abs() < 1e-10);
+}
+
+#[test]
+fn stale_gyro_is_not_an_external_load() {
+    let text = TILTED_RESUME[0].split_whitespace().collect::<String>();
+    let (before, last) = text.rsplit_once(r#""gyro":{"#).unwrap();
+    let (_, after) = last.split_once('}').unwrap();
+    let stale = format!(r#"{before}"gyro":{{"x":0,"y":0,"z":0}}{after}"#);
+    assert_ne!(text, stale);
+    assert!(SystemArchive::from_checkpoint(&stale).is_none());
+}
+
+#[test]
+fn centered_oblique_motor_uses_projected_inertia() {
+    use std::f64::consts::PI;
+    let text = include_str!("core-archive-0.json")
+        .split_whitespace()
+        .collect::<String>()
+        .replace(
+            r#""inertia":{"rows":3,"columns":3,"data":[1,0,0,0,1,0,0,0,1]"#,
+            r#""inertia":{"rows":3,"columns":3,"data":[1,0,0,0,1.25,0,0,0,0.875]"#,
+        );
+    let (bodies, links) = text.split_once("\"links\":").unwrap();
+    let tilted = links.replace(r#""e0":1,"e1":0"#, r#""e0":0.8,"e1":0.6"#);
+    let text = format!("{bodies}\"links\":{tilted}");
+    let mut sim = SystemArchive::parse(&text).unwrap().simulation().unwrap();
+    sim.step(DT).unwrap();
+    let inertia = 1.25 * 0.96 * 0.96 + 0.875 * 0.28 * 0.28;
+    assert!((sim.torque(0).unwrap() - PI * inertia / DT).abs() < 1e-10);
+    let spin = sim.bodies()[1].angular_velocity;
+    assert!((spin.y - 0.96 * PI).abs() < 1e-12);
+    assert!((spin.z + 0.28 * PI).abs() < 1e-12);
+    let saved = sim.checkpoint_json().unwrap();
+    let mut resumed = SystemArchive::from_checkpoint(&saved)
+        .unwrap()
+        .simulation()
+        .unwrap();
+    resumed.step(DT).unwrap();
+    assert!(resumed.torque(0).unwrap().abs() < 1e-10);
 }

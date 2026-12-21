@@ -111,6 +111,23 @@ impl Simulation {
             .into_iter();
         let mut values = values.into_iter();
         for m in links {
+            // Check saved quaternion derivatives against each marker's
+            // spin axis, including the unconstrained speed of a passive mate.
+            for (id, marker) in [m.first, m.second].into_iter().zip(m.local) {
+                let body = &bodies[id];
+                let axis = (body.orientation * marker.rotation).rotate(Vec3::Z);
+                let w = body.angular_velocity;
+                let alpha = body.angular_acceleration;
+                let rate_scale = w.norm().max(2.);
+                let acceleration_scale = alpha.norm().max(2.).max(0.5 * w.dot(w));
+                if !rate_scale.is_finite()
+                    || !acceleration_scale.is_finite()
+                    || w.cross(axis).norm() > 1e-12 * rate_scale
+                    || alpha.cross(axis).norm() > 1e-10 * acceleration_scale
+                {
+                    return None;
+                }
+            }
             if Link::displaced(&m.local) {
                 m.check_orbit(bodies, dt, recovery_speed)?;
             } else {
@@ -186,6 +203,9 @@ impl Simulation {
             || links.iter().any(|m| {
                 m.function.is_none()
                     || Link::displaced(&m.local)
+                    || m.local
+                        .iter()
+                        .any(|f| (f.rotation.rotate(Vec3::Z) - Vec3::Z).norm() > 1e-12)
                     || (!system.bodies()[m.first].fixed && !system.bodies()[m.second].fixed)
             }))
         .then(|| links.iter().map(|&m| Anchor::new(m, solver)).collect());

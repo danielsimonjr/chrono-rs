@@ -2,7 +2,8 @@ use super::DATA;
 use crate::{
     beam::{
         euler::{
-            GenericSection, Hinge, Load, Member, MemberSection, Motion, Section, Shape, Support,
+            GenericSection, Hinge, Load, Member, MemberSection, Motion, OffsetHinge, Section,
+            Shape, Support,
         },
         Section as Placement, SectionMass,
     },
@@ -110,7 +111,13 @@ fn read_section(rest: &[f64], offset: bool) -> Option<(MemberSection, &[f64])> {
     ))
 }
 
-fn assemble(data: &[f64], count: usize, members: usize, hinges: usize) -> Option<Motion> {
+fn assemble(
+    data: &[f64],
+    count: usize,
+    members: usize,
+    hinges: usize,
+    offset: bool,
+) -> Option<Motion> {
     if hinges >= count
         || !(2..=Motion::MAX_NODES).contains(&count)
         || !(1..=Motion::MAX_MEMBERS).contains(&members)
@@ -138,19 +145,38 @@ fn assemble(data: &[f64], count: usize, members: usize, hinges: usize) -> Option
         });
         rest = next;
     }
-    let (joint_data, tail) = rest.split_at_checked(hinges * 6)?;
-    let joints = joint_data
-        .as_chunks::<6>()
-        .0
-        .iter()
-        .map(|&[a, b, w, i, j, k]| {
-            Some(Hinge {
-                nodes: [index(a)?, index(b)?],
-                rotation: Quat::new(w, i, j, k),
-            })
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Motion::assemble_hinged(&nodes, &elements, &clamps(count - 1, tail)?, &joints)
+    // The offset ABI appends a position flag and optional XYZ per
+    // hinge. Keep the original six-number centered encoding intact.
+    let mut joints = Vec::with_capacity(hinges);
+    for _ in 0..hinges {
+        let (&[a, b, w, i, j, k], tail) = rest.split_first_chunk::<6>()?;
+        let joint = Hinge {
+            nodes: [index(a)?, index(b)?],
+            rotation: Quat::new(w, i, j, k),
+        };
+        rest = tail;
+        if offset {
+            let (&flag, tail) = rest.split_first()?;
+            rest = tail;
+            if flag == 1. {
+                let (&[x, y, z], tail) = rest.split_first_chunk::<3>()?;
+                rest = tail;
+                joints.push(OffsetHinge {
+                    nodes: joint.nodes,
+                    frame: Frame {
+                        position: Vec3::new(x, y, z),
+                        rotation: joint.rotation,
+                    },
+                });
+                continue;
+            }
+            if flag != 0. {
+                return None;
+            }
+        }
+        joints.push(joint.centered(&nodes)?);
+    }
+    Motion::assemble_offset_hinged(&nodes, &elements, &clamps(count - 1, rest)?, &joints)
 }
 
 #[no_mangle]
@@ -160,7 +186,17 @@ pub extern "C" fn euler_frame_init(count: usize, members: usize) -> bool {
 
 #[no_mangle]
 pub extern "C" fn euler_frame_init_hinged(count: usize, members: usize, hinges: usize) -> bool {
-    let Some(motion) = DATA.with_borrow(|data| assemble(data, count, members, hinges)) else {
+    frame_init(count, members, hinges, false)
+}
+
+#[no_mangle]
+pub extern "C" fn euler_frame_init_offset(count: usize, members: usize, hinges: usize) -> bool {
+    frame_init(count, members, hinges, true)
+}
+
+fn frame_init(count: usize, members: usize, hinges: usize, offset: bool) -> bool {
+    let Some(motion) = DATA.with_borrow(|data| assemble(data, count, members, hinges, offset))
+    else {
         return false;
     };
     BEAM.with_borrow_mut(|slot| *slot = Some(motion));
@@ -178,6 +214,24 @@ pub extern "C" fn euler_hinge(id: usize) -> usize {
             data.extend([h.angle, h.speed, h.acceleration]);
             data.extend(xyz(h.force));
             data.extend(xyz(h.torque));
+            data.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn euler_hinge_ends(id: usize) -> usize {
+    BEAM.with_borrow(|slot| {
+        let Some(ends) = slot.as_ref().and_then(|m| m.hinge_ends(id)) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            for end in ends {
+                for v in [end.position, end.force, end.torque] {
+                    data.extend(xyz(v));
+                }
+            }
             data.len()
         })
     })

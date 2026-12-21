@@ -63,6 +63,14 @@ fn save_coordinates(o: &mut Object, v: Vec3, q: Quat) -> Option<()> {
     rotation.set_number("e3", q.z)
 }
 
+// ChBody::ComputeGyro stores omega × (I omega) in body axes. This
+// value is recomputed when advancing the body, never applied twice.
+pub(super) fn gyro(body: &Body) -> Vec3 {
+    let w = body.orientation.conjugate().rotate(body.angular_velocity);
+    let i = body.inertia;
+    w.cross(Vec3::new(i.x * w.x, i.y * w.y, i.z * w.z))
+}
+
 /// Update only numeric leaves of the staged archive. Even the nested vectors
 /// and quaternions can carry class versions used by later body records.
 pub(super) fn save_motion(
@@ -94,7 +102,7 @@ pub(super) fn save_motion(
     )?;
     save_vector(o.object_mut("Xforce")?, force)?;
     save_vector(o.object_mut("Xtorque")?, Vec3::ZERO)?;
-    save_vector(o.object_mut("gyro")?, Vec3::ZERO)?;
+    save_vector(o.object_mut("gyro")?, gyro(body))?;
     o.object_mut("variables")?
         .set_number("offset", f64::from(offset))
 }
@@ -125,8 +133,8 @@ fn positive_float(o: &Object, key: &str) -> Option<f32> {
     (value.is_finite() && value > 0.).then_some(value)
 }
 
-// Both centered and displaced motors rotate around the body's local Z.
-// The mate geometry determines whether the COM can have linear motion.
+// The mate geometry determines the allowed spin and translation. Check
+// those components once link records have been read.
 // EulerImplicitLinearized scatters (v_new - v_old) / dt as acceleration.
 // ChFrameMoving::SetAngAccLocal writes the corresponding quaternion second
 // derivative, whose radial component is -|q'|² even at constant spin.
@@ -140,14 +148,11 @@ fn restore_motion(o: &Object, body: &mut Body, orientation: Quat) -> Option<()> 
         orientation_rate,
     };
     state.apply(body)?;
-    let local_rate = orientation.conjugate() * orientation_rate;
     let local_second = orientation.conjugate() * second;
     let speed_sq = orientation_rate.norm().powi(2);
     let scale = 1.0_f64.max(second.norm()).max(speed_sq);
     if !scale.is_finite()
         || !local_second.is_finite()
-        || local_rate.x.hypot(local_rate.y) > 1e-12 * orientation_rate.norm().max(1.)
-        || local_second.x.hypot(local_second.y) > 1e-10 * scale
         || (local_second.w + speed_sq).abs() > 1e-10 * scale
     {
         return None;
@@ -264,21 +269,23 @@ pub(super) fn body(o: &Object, time: f64, gravity: Vec3) -> Option<Body> {
     body.max_linear_speed = positive_float(o, "max_speed")?;
     body.max_angular_speed = positive_float(o, "max_wvel")?;
     let force = vector(o.object("Xforce")?)?;
-    let gyro = vector(o.object("gyro")?)?;
+    let saved_gyro = vector(o.object("gyro")?)?;
     if vector(o.object("Xtorque")?)? != Vec3::ZERO {
         return None;
     }
     if time == 0. {
-        if force != Vec3::ZERO || gyro != Vec3::ZERO {
+        if force != Vec3::ZERO || saved_gyro != Vec3::ZERO {
             return None;
         }
     } else {
         // ChBody::UpdateForces includes gravity even on the fixed support.
         // The integrator adds gravity separately, so never copy Xforce.
         let expected = gravity * body.mass();
+        let expected_gyro = gyro(&body);
         if !expected.norm().is_finite()
+            || !expected_gyro.norm().is_finite()
             || (force - expected).norm() > 1e-12 * expected.norm().max(1.)
-            || gyro.norm() > 1e-12
+            || (saved_gyro - expected_gyro).norm() > 1e-12 * expected_gyro.norm().max(1.)
         {
             return None;
         }
