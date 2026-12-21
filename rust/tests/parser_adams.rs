@@ -167,3 +167,25 @@ fn resolve_forward_markers_in_lexical_part_order() {
     assert!(a.angular_velocity.y > 0.);
     assert!(b.angular_velocity.y < 0.);
 }
+
+#[test]
+fn absolute_initializers_copy_the_first_marker_sign() {
+    let text = input("test_Revolute_Case01").replacen("180D, 90D, 180D", "180D, 90D, -180D", 1);
+    for kind in ["REVOLUTE", "SPHERICAL"] {
+        let model = Model::parse(&text.replace("REVOLUTE", kind)).unwrap();
+        let [first, second] = model.joints[0].frames;
+        assert!(first.rotation.w > 0.);
+        assert_eq!(first, second);
+    }
+    // The two-frame cylindrical initializer retains the second marker sign.
+    let model = Model::parse(&text.replace("REVOLUTE", "CYLINDRICAL")).unwrap();
+    assert!(model.joints[0].frames[1].rotation.w < 0.);
+}
+
+#[test]
+fn reject_unrepresentable_mass_and_inertia_inverse() {
+    let text = input("test_Revolute_Case01");
+    let tiny = format!("0.{}1", "0".repeat(318));
+    assert!(Model::parse(&text.replace("MASS = 1", &format!("MASS = {tiny}"))).is_none());
+    assert!(Model::parse(&text.replace("IP = 0.04", &format!("IP = {tiny}"))).is_none());
+}

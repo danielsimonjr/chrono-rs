@@ -7,18 +7,12 @@ use chrono_rs::{
 };
 use std::f64::consts::FRAC_1_SQRT_2;
 
+fn segment(start: Vec3, end: Vec3) -> LinePath {
+    LinePath::new(vec![(Piece::Segment { start, end }, 1.)], false).unwrap()
+}
+
 fn straight(start: Vec3) -> LinePath {
-    LinePath::new(
-        vec![(
-            Piece::Segment {
-                start,
-                end: start + Vec3::X,
-            },
-            1.,
-        )],
-        false,
-    )
-    .unwrap()
+    segment(start, start + Vec3::X)
 }
 
 fn bent(closed: bool) -> LinePath {
@@ -45,8 +39,7 @@ fn bent(closed: bool) -> LinePath {
     .unwrap()
 }
 
-#[test]
-fn mixed_curves_replay_chrono() {
+fn curves() -> (LineBSpline, Nurbs) {
     let p = Vec3::new;
     let spline = LineBSpline::new(
         2,
@@ -67,6 +60,12 @@ fn mixed_curves_replay_chrono() {
         Some(vec![1., FRAC_1_SQRT_2, 1.]),
     )
     .unwrap();
+    (spline, arc)
+}
+
+#[test]
+fn mixed_curves_replay_chrono() {
+    let (spline, arc) = curves();
     let mut slow = bent(false);
     let mut closed = bent(true);
     assert!(slow.set_duration(2.) && closed.set_duration(2.));
@@ -122,5 +121,36 @@ fn count_and_roundoff_match_chrono() {
     assert!(extra.mean > extra.maximum);
     for invalid in [0, 100_000, usize::MAX] {
         assert!(a.curve_distance(&b, invalid).is_none());
+    }
+}
+
+#[test]
+fn directed_segments_replay_chrono() {
+    let unit = straight(Vec3::ZERO);
+    let part = segment(Vec3::X * 0.25, Vec3::X * 0.75);
+    let point = segment(Vec3::Y, Vec3::Y);
+    let (spline, arc) = curves();
+    let mut paths = [bent(false), bent(true)];
+    let mut count = 0;
+    for line in include_str!("curve-segment.csv").lines() {
+        let row: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
+        assert_eq!(row.len(), 7);
+        let path = &mut paths[row[3] as usize];
+        assert!(path.set_duration(row[2]));
+        let curves: [&dyn Line; 6] = [&unit, &part, &point, path, &spline, &arc];
+        let [target, source, n] = [row[0] as usize, row[1] as usize, row[4] as usize];
+        let d = curves[target].segment_distance(curves[source], n).unwrap();
+        assert!(
+            (d.mean - row[5]).abs() < 1e-12 && (d.maximum - row[6]).abs() < 1e-12,
+            "{row:?} vs {d:?}"
+        );
+        count += 1;
+    }
+    assert_eq!(count, 126);
+    assert_eq!(unit.segment_distance(&part, 8).unwrap().maximum, 0.);
+    assert_eq!(part.segment_distance(&unit, 8).unwrap().maximum, 0.25);
+    assert_eq!(point.segment_distance(&point, 8).unwrap().mean, 0.);
+    for invalid in [0, 100_000, usize::MAX] {
+        assert!(part.segment_distance(&unit, invalid).is_none());
     }
 }

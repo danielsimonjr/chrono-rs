@@ -3662,7 +3662,7 @@ const output = grid.vtk({ displacement });
 ### Heat flow and electrostatics
 
 Use `grid.solveField` on imported four- or ten-node tetrahedra.
-Thermal capacity defaults to the consistent matrix. For four-node cells
+Rust `Field::thermal_energy(&values)` and JS `thermalEnergy` report stored heat 1ᵀ C T including prescribed nodes. Thermal capacity defaults to the consistent matrix. For four-node cells
 select `capacityMode: "lumped"` in JavaScript or
 `Field::with_capacity_mode` with `CapacityMode::Lumped` in Rust.
 Each node receives one quarter of its cell’s heat capacity. Quadratic
@@ -5052,12 +5052,12 @@ const drumCount = drums.step(dt, [options], [false]);
 
 ### Exchange and solver APIs
 
-- `chrono_archive::SequenceArchive::from_json` and `loadSequenceArchive(source, text)` load standalone sequences of ramps, sines and constants. `setRampSlope(id, slope)` changes every alias. Call `setup()` to recompute continuity corrections before calling `toJson()`.
+- `chrono_archive::SequenceArchive::from_json` and `loadSequenceArchive(source, text)` load standalone sequences of ramps, sines, constants and nested operations. `rampIds` includes shared operands inside expressions. `setRampSlope(id, slope)` changes every alias. Call `setup()` to recompute continuity corrections before calling `toJson()`.
 - `adams::Model::parse(text)` followed by `model.system()`, or `await parseAdams(source, text)`, loads the supported Adams parts and revolute, translational, cylindrical, spherical and Hooke joints. The JS result contains `name`, `gravity`, `parts`, `joints` and an independent `world`.
 - `linear::DirectSolver::analyze` and `await createDirectSolver(source, { size, pattern })` retain a list of zero-based row and column pairs. Call `factor(values, pivotTolerance)` with numerical entries in the same order, then `solve(rhs, transpose)` or `solveMany(vectors, transpose)`. Use `errors(x, rhs, transpose)` to check the residual and backward error. The backend is portable sparse LU.
 - `multicore_contact::ContactBatch` and `createContactProjector` evaluate supplied rigid contact bias, diagonal compliance and impulse projections. Native batches accept one to eight workers. Wasm uses one.
 - `Terrain::disc_contact` and `world.discTerrainContact(center, axle, radius, width, method)` query a wheel disc without changing the system. JS methods are `"single"`, `"four-points"` and `"envelope"`. Mounted Fiala wheels still use the single-point model.
-- `wheel::SlipRig` and `createSlipRig(source, tireJSON, options)` support imposed linear or angular motion at fixed height. Call `synchronize()` and `advance(dt)` on the JS rig to exchange contact loads and integrate work.
+- `wheel::SlipRig` and `createSlipRig(source, tireJSON, { center, actuation: "linear", baseSpeed: 2.5, slip: 0.25, delay: 0.2, ramp: 0.5 })` support imposed motion at fixed height. Use m/s for linear actuation or rad/s for `"angular"`. Call `synchronize()` and `advance(dt)` on the JS rig to exchange contact loads and integrate work.
 - `synchrono::WheeledChannel` and `createWheeledChannel(source, { key: [0, 1], wheelCount: 4, heartbeat: 0.01 })` track one owner. Pass timestamped chassis and wheel frames to `synchronize` in order. This is an in-process vehicle replica.
 - `assets::BlenderExport` and `model.exportBlender(frames, { owners, up: "Y", startFrame: 0 })` produce shared meshes, materials and per-frame transforms. JS returns an array of `{ path, text }` records for the Chrono Blender add-on. Only run scripts generated from trusted input.
 
@@ -5077,6 +5077,48 @@ excess time and emits at most one packet per call. The latest sample’s
 deviation from the running mean gives Chrono’s covariance estimate.
 Orientation fields stay zero. The caller provides synchronized readings
 and handles transport.
+
+### Native language bindings
+
+The native library exports a small C interface for independent NSC
+systems, collision-free bodies, revolute joints, stepping and motion
+queries. Use [World](bindings/chrono_native.py) as a Python context
+manager and [ChronoRs.World](bindings/ChronoWorld.cs) in a C# `using`
+block. Each owns a handle. Body indices are local to that handle.
+Positions are in metres, principal moments in kg·m², rotations in WXYZ
+order and velocities in world coordinates. The adapters are independent
+of the existing SWIG modules.
+
+Run the comparisons from the repository root on Linux. The last two
+commands require Mono.
+
+```sh
+cargo build --locked --lib
+python3 -B rust/bindings/test_pendulum.py "$PWD/target/debug/libchrono_rs.so" rust/tests/binding-pendulum.csv
+mcs rust/bindings/ChronoWorld.cs rust/bindings/TestPendulum.cs -out:target/TestPendulum.exe
+LD_LIBRARY_PATH="$PWD/target/debug" mono target/TestPendulum.exe rust/tests/binding-pendulum.csv
+```
+
+In JS `world.addBody({ mass: 1, inertia: [0.04, 0.1, 0.1] })` accepts
+explicit principal moments for any shape. Omitting them retains the
+shape defaults. All three supplied moments must be positive and finite.
+
+### Model import and geometry
+
+- `opensim::Model::parse(xml)` and `await parseOpenSim(source, xml)` read parent-first OpenSim 30000 rigid trees in metres and newtons. The JS result includes `bodies`, `joints`, `gravity`, `ignoredCoordinateActuators` and a `world`. Pin, ball, universal and weld joints support initial offsets with zero initial speed. Moving bodies need diagonal positive inertia. Forces, active controls and additional constraints are outside this subset.
+- `step::parse(text)` and `await parseStep(source, text)` read bounded ASCII STEP files with rigid mapped occurrences. Each record gives the product path, parent index, world placement, volume in m³ and world center in metres. Assembly volumes sum the descendants, including repeated instances. Supported solids have planar line or circular edges, cylindrical sectors and full conical or toroidal bands. Unsupported geometry fails the import. This reader has no CAD kernel or tessellator.
+- `line.segmentDistance(other, samples)` returns `mean` and `maximum` for points sampled on the argument and projected onto the receiver. Rust calls this `segment_distance`. As in Chrono, the step is 1/N over the unit parameter interval. Repeated floating-point addition may produce an extra sample while the denominator remains N.
+
+### Co-simulation and waves
+
+- `fmi2::VehicleDrive::instantiate()` and `await createFmiDrive(source)` provide a fixed-housing driveline. Call `setupExperiment(0, stop)`, `enterInitializationMode()`, `setReal("step_size", 0.001)` and `exitInitializationMode()`. At each communication point set `driveshaft_torque`, call `doStep(t, 0.001)` and read `getReal("driveshaft_speed")`. The [optional Linux FMU](fmi2/README.md) documents all axial wheel signals and lifecycle calls.
+- `tdpf::Heave::new(HeaveModel::sphere_5m(), HeaveConfig::default())` and `await createHeave(source)` simulate a guided sphere in regular waves. `step(dt)` uses incoming hydrostatic, excitation, radiation and damper forces. JS defaults to 0.015 s. Use zero amplitude and damping for free decay. `regularResponse(dt)` estimates the periodic mean, amplitude and phase lag after transients decay. It assumes more than two samples per cycle and supports up to 100,000 retained velocity samples including the current one. It does not guarantee stability.
+- The built-in coefficients cover one heading. For a custom JS `model` pass `referenceZ`, `buoyancy`, `stiffness`, `addedMass`, `excitation` rows of angular frequency, magnitude and phase, and `radiation` rows of lag and kernel value. Use SI units and uniformly spaced frequencies. No HDF5 reader is required at runtime.
+
+### Playback and mutable meshes
+
+- `path_view::PathView` and `await createPathView(source, { frames, dt })` replay absolute poses in time-major order. Each frame contains bodies with `position` and `orientation`. Use `play()`, `tick()`, `pause()`, `singleStep()`, `reset()` and `track(body, localPoint)` for camera tracking. Projection uses top-left pixel coordinates. `dispose()` releases the JS instance.
+- On a visual model, `updateMesh(mesh, { heights, colors })` changes local Z and flat RGB for shared mesh vertices. `modulateHeights(mesh, factor)` scales the original heights and updates the color ramp. `meshBuffers(mesh)` returns triangle positions, normals and RGBA. `resetMesh(mesh)` restores the original data. These are CPU operations without a rendering backend.
 
 ### Portable library comparisons
 
@@ -5964,7 +6006,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history, Schwartz rolling resistance, cohesion and wall adhesion in Rust, Wasm and WebGPU | Four integration methods, fixed grains, six box walls and up to 64 planes, Z cylinders, Z cones, fixed or dynamic boundary spheres and prescribed meshes in total. Meshes share a 4,096-triangle limit. Twisting resistance remains unsupported. |
 | chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, MTV walking beams with a torsion-connected rear chassis, SAE leaf springs, generic suspension assemblies, the partial PRIMAXX model, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM soil nodes, bulldozing, spatial soil maps, terrain meshes, height maps and oriented deformable grids with rigid body coupling, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and Fiala tire coupling to deformable soil remain external. |
-| chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision supports primitive pairs and attached meshes against primitives. |
+| chrono_parsers | Adams and OpenSim rigid mechanisms with the limits described above. URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | URDF uses a single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision supports primitive pairs and attached meshes against primitives. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, diffuse color, depth, normal and segmentation cameras, portable image filters, noise and sampling delay | Collision geometry only. No scan motion distortion or full OptiX renderer. |
 
 JavaScript exposes the simulation operations listed above. Rust callers can also use the individual numerical modules. The inclined slider test adapts the setup in `src/tests/unit_tests/physics/utest_CH_prismatic_spring.cpp` and checks an independent scalar equation. The test suite does not establish full numerical equivalence with C++.

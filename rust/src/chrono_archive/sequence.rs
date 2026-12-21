@@ -7,7 +7,9 @@ use crate::{
 };
 
 /// A nonempty `{"sequence": ...}` ChArchiveJSON document with constant,
-/// ramp or sine segments. Stored C0/C1/C2 corrections survive a round trip,
+/// ramp, sine or nested operator segments. Operator graphs have at most
+/// 32 levels and 65,536 cached (function, argument) values per call.
+/// Stored C0/C1/C2 corrections survive a round trip,
 /// including between [Self::set_ramp_slope] and [Self::setup].
 #[derive(Clone, Debug)]
 pub struct SequenceArchive {
@@ -69,14 +71,7 @@ impl SequenceArchive {
             {
                 return None;
             }
-            let fx = node.object("fx")?;
-            if !matches!(
-                fx.string("_type")?,
-                "ChFunctionConst" | "ChFunctionRamp" | "ChFunctionSine"
-            ) {
-                return None;
-            }
-            ids.push(functions.read(fx)?);
+            ids.push(functions.read(node.object("fx")?)?);
             let segment = Segment {
                 duration: node.number("duration")?,
                 weight: node.number("weight")?,
@@ -100,7 +95,7 @@ impl SequenceArchive {
             start,
             clamped,
             &segments,
-            |i, t| functions.sample(ids[i], t).unwrap_or([f64::NAN; 4]),
+            functions.sequence_sampler(&ids),
             (!setup).then_some(&offsets),
         )?;
         if setup {
@@ -134,6 +129,12 @@ impl SequenceArchive {
         &self.ids
     }
 
+    /// Editable definitions in ascending object ID order, including
+    /// ramps that occur only as operands inside a nested operator.
+    pub fn ramp_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.functions.ramp_ids()
+    }
+
     pub fn start(&self) -> f64 {
         self.sequence.start()
     }
@@ -144,11 +145,8 @@ impl SequenceArchive {
         self.sequence.weight(x)
     }
     pub fn sample(&self, x: f64) -> Option<Sample> {
-        self.sequence.sample(x, |i, t| {
-            self.functions
-                .sample(self.ids[i], t)
-                .unwrap_or([f64::NAN; 4])
-        })
+        self.sequence
+            .sample(x, self.functions.sequence_sampler(&self.ids))
     }
 
     /// Edit the ramp definition and all references immediately, retaining the
@@ -158,20 +156,27 @@ impl SequenceArchive {
         if !slope.is_finite() {
             return false;
         }
+        // Walk serialized definitions only. References have no child
+        // fields, so aliases never multiply the work or get expanded.
+        fn edit(fx: &mut Object, id: u32, slope: f64) -> bool {
+            if fx.id("_object_ID") == Some(id) {
+                return fx.set_number("m_ang_coeff", slope).is_some();
+            }
+            ["m_first_fun", "m_second_fun"].into_iter().any(|key| {
+                fx.object_mut(key)
+                    .is_some_and(|child| edit(child, id, slope))
+            })
+        }
         let mut root = self.root.clone();
-        let node = root
+        let edited = root
             .object_mut("sequence")
             .and_then(|seq| seq.objects_mut("m_functions"))
-            .and_then(|nodes| {
+            .is_some_and(|nodes| {
                 nodes
                     .iter_mut()
-                    .filter_map(|n| n.object_mut("fx"))
-                    .find(|fx| fx.id("_object_ID") == Some(id))
+                    .any(|node| node.object_mut("fx").is_some_and(|fx| edit(fx, id, slope)))
             });
-        if node
-            .and_then(|fx| fx.set_number("m_ang_coeff", slope))
-            .is_none()
-        {
+        if !edited {
             return false;
         }
         self.replace(root, false)

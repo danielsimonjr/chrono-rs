@@ -199,6 +199,21 @@ pub extern "C" fn sequence_archive_read() -> usize {
     count
 }
 
+/// Return editable ramp IDs, including nested operands. Zero is valid.
+#[no_mangle]
+pub extern "C" fn sequence_archive_ramps() -> usize {
+    SEQUENCE.with_borrow(|slot| {
+        let Some(seq) = slot else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend(seq.ramp_ids().map(f64::from));
+            data.len()
+        })
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn sequence_archive_write() -> usize {
     write_json(SEQUENCE.with_borrow(|s| s.as_ref()?.to_json()))

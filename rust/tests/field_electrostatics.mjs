@@ -67,3 +67,46 @@ near(parallel.energy, 9, 1e-10);
 near(parallel.charges.get("TOP"), 6, 1e-10);
 near(parallel.charges.get("BASE"), -6, 1e-10);
 for (const [x, y, z] of parallel.electricField) near(Math.hypot(x, y, z + 3), 0, 1e-10);
+
+// Disconnected regions can have widely different reference potentials.
+const independent = `*Node
+1,0,0,0
+2,1,0,0
+3,0,1,0
+4,0,0,1
+5,3,0,0
+6,4,0,0
+7,3,1,0
+8,3,0,1
+*Element,type=DC3D4
+1,1,2,3,4
+2,5,6,7,8
+*Nset,nset=HIGH
+1,2,3,4
+*Nset,nset=ONE
+6
+*Nset,nset=GROUND
+7,8`;
+const separate = await parseMesh(source, "abaqus", independent);
+for (const entries of [
+    [["HIGH", 1e16], ["ONE", 1], ["GROUND", 0]],
+    [["GROUND", 0], ["ONE", 1], ["HIGH", 1e16]],
+]) {
+    const result = separate.solveElectrostatics({ permittivity: 6, electrodes: new Map(entries) });
+    near(result.values[4], 1 / 3, 1e-14);
+    near(result.energy, 1 / 3, 1e-14);
+    near(result.charges.get("ONE"), 2 / 3, 1e-14);
+    near(result.charges.get("GROUND"), -2 / 3, 1e-14);
+    assert.equal(result.charges.get("HIGH"), 0);
+}
+// TextEncoder must not silently bind a malformed name to a valid electrode.
+const unicode = await parseMesh(source, "abaqus", independent.replace("ONE", "\uFFFD"));
+assert.throws(() => unicode.solveElectrostatics({
+    permittivity: 6, electrodes: new Map([["HIGH", 0], ["\uD800", 1], ["GROUND", 0]]),
+}), RangeError);
+for (const bad of ["\uD800", "O\0NE"]) {
+    await assert.rejects(parseMesh(source, "abaqus", independent.replace("ONE", bad)), RangeError);
+}
+const distinct = await parseMesh(source, "abaqus", independent + "\n*Nset,nset=\uFEFFONE\n5");
+assert.deepEqual(distinct.sets.get("ONE"), [5]);
+assert.deepEqual(distinct.sets.get("\uFEFFONE"), [4]);

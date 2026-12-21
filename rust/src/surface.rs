@@ -57,23 +57,39 @@ fn vertex_index(token: &str, count: usize) -> Option<usize> {
 
 impl TriangleMesh {
     pub fn new(vertices: Vec<Vec3>, faces: Vec<[usize; 3]>) -> Result<Self, Error> {
-        if faces.is_empty() {
+        let mesh = Self { vertices, faces };
+        mesh.validate()?;
+        Ok(mesh)
+    }
+
+    // Exchange positions without copying the fixed topology. Preserve the
+    // last valid frame if an update collapses a triangle.
+    pub(crate) fn replace_vertices(&mut self, vertices: Vec<Vec3>) -> Result<Vec<Vec3>, Error> {
+        let previous = std::mem::replace(&mut self.vertices, vertices);
+        if let Err(err) = self.validate() {
+            self.vertices = previous;
+            return Err(err);
+        }
+        Ok(previous)
+    }
+
+    fn validate(&self) -> Result<(), Error> {
+        if self.faces.is_empty() {
             return Err(Error::Empty);
         }
-        if let Some(i) = vertices.iter().position(|p| !p.is_finite()) {
+        if let Some(i) = self.vertices.iter().position(|p| !p.is_finite()) {
             return Err(Error::InvalidVertex(i));
         }
-        let mesh = Self { vertices, faces };
-        for (i, &face) in mesh.faces.iter().enumerate() {
-            if face.iter().any(|&v| v >= mesh.vertices.len()) {
+        for (i, &face) in self.faces.iter().enumerate() {
+            if face.iter().any(|&v| v >= self.vertices.len()) {
                 return Err(Error::InvalidFace(i));
             }
-            let cross = mesh.cross(face);
+            let cross = self.cross(face);
             if !cross.is_finite() || cross.norm() < f64::MIN_POSITIVE {
                 return Err(Error::InvalidFace(i));
             }
         }
-        Ok(mesh)
+        Ok(())
     }
 
     /// Parse positions and triangles or convex polygons (fan triangulation).

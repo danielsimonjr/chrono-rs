@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OpenSimDocument Version="30000">
+  <Model name="offset_chain">
+    <length_units>meters</length_units>
+    <force_units>N</force_units>
+    <gravity>1 -4 2</gravity>
+    <BodySet><objects>
+      <Body name="ground">
+        <mass>0</mass><mass_center>0 0 0</mass_center>
+        <inertia_xx>0</inertia_xx><inertia_yy>0</inertia_yy><inertia_zz>0</inertia_zz>
+        <inertia_xy>0</inertia_xy><inertia_xz>0</inertia_xz><inertia_yz>0</inertia_yz>
+        <Joint/>
+      </Body>
+      <Body name="lever">
+        <mass>2</mass><mass_center>0.125 0 -0.25</mass_center>
+        <inertia_xx>1</inertia_xx><inertia_yy>1.5</inertia_yy><inertia_zz>2</inertia_zz>
+        <inertia_xy>0</inertia_xy><inertia_xz>0</inertia_xz><inertia_yz>0</inertia_yz>
+        <Joint>
+          <UniversalJoint name="cross">
+            <parent_body>ground</parent_body>
+            <location_in_parent>0.25 0.125 0</location_in_parent>
+            <orientation_in_parent>-0.3 0.2 -0.1</orientation_in_parent>
+            <location>0 0.25 0</location>
+            <orientation>0.2 0 0.1</orientation>
+            <CoordinateSet><objects>
+              <Coordinate name="a"><default_value>-0.5</default_value></Coordinate>
+              <Coordinate name="b"><default_value>0.75</default_value></Coordinate>
+            </objects></CoordinateSet>
+          </UniversalJoint>
+        </Joint>
+      </Body>
+      <Body name="weight">
+        <mass>1.5</mass><mass_center>0 0.25 0.125</mass_center>
+        <inertia_xx>2</inertia_xx><inertia_yy>2</inertia_yy><inertia_zz>1</inertia_zz>
+        <inertia_xy>0</inertia_xy><inertia_xz>0</inertia_xz><inertia_yz>0</inertia_yz>
+        <Joint>
+          <WeldJoint name="bond">
+            <parent_body>lever</parent_body>
+            <location_in_parent>0.5 0 0</location_in_parent>
+            <orientation_in_parent>0.125 -0.25 0.5</orientation_in_parent>
+            <location>0.25 0.125 0.375</location>
+            <orientation>-0.25 0.5 0</orientation>
+          </WeldJoint>
+        </Joint>
+      </Body>
+    </objects></BodySet>
+  </Model>
+</OpenSimDocument>

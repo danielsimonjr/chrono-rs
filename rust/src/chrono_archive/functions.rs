@@ -221,6 +221,40 @@ impl Functions {
         sample.into_iter().all(f64::is_finite).then_some(sample)
     }
 
+    pub(super) fn ramp_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.nodes
+            .iter()
+            .filter_map(|(&id, (law, _))| matches!(law, Law::Ramp { .. }).then_some(id))
+    }
+
+    /// One operator cache and evaluation budget for the entire sequence
+    /// setup or query, including repeated segments and shared operands.
+    /// GetDer3 differences the sequence's acceleration across joins, so
+    /// child laws only supply their first two derivatives.
+    pub(super) fn sequence_sampler<'a>(
+        &'a self,
+        ids: &'a [u32],
+    ) -> impl Fn(usize, f64) -> Sample + 'a {
+        let cache = RefCell::new(BTreeMap::new());
+        move |index, t| {
+            let id = ids[index];
+            let law = self.nodes[&id].0;
+            if let Some([y, d, a, _]) = law.analytic(t) {
+                return [y, d, a, 0.];
+            }
+            let value = |x| {
+                self.value(id, x, &mut cache.borrow_mut())
+                    .unwrap_or(f64::NAN)
+            };
+            [
+                value(t),
+                functions::difference(&value, t, 1),
+                functions::difference(&value, t, 2),
+                0.,
+            ]
+        }
+    }
+
     fn value(&self, id: u32, t: f64, cache: &mut BTreeMap<(u32, u64), f64>) -> Option<f64> {
         let key = (id, t.to_bits());
         if let Some(&v) = cache.get(&key) {

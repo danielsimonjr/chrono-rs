@@ -56,8 +56,12 @@ for (const [stem, count] of [
 }
 assert.equal(trial, 13);
 const example = await read("test_Revolute_Case01");
+const antipodal = await parseAdams(source, example.replace("180D, 90D, 180D", "180D, 90D, -180D"));
+assert.ok(antipodal.joints[0].firstFrame.rotation[0] > 0);
+assert.deepEqual(antipodal.joints[0].secondFrame, antipodal.joints[0].firstFrame);
 const dangling = example.replace("I = 0102", "I = 9999");
-for (const invalid of [null, "", dangling, example.replace("REVOLUTE", "RACKPIN"),
+const tiny = example.replace("MASS = 1", "MASS = 0." + "0".repeat(318) + "1");
+for (const invalid of [null, "", tiny, dangling, example.replace("REVOLUTE", "RACKPIN"),
     example.replace("MASS = 1", "MASS = -1"), example.repeat(2), "x".repeat(4 * 1024 * 1024 + 1)]) {
     await assert.rejects(parseAdams(source, invalid), RangeError);
 }
@@ -75,6 +79,7 @@ assert.equal(wasm.step(0.005), 1);
 const speed = wasm.state(1, 5);
 assert.ok(speed < 0);
 assert.equal(load(dangling), 0);
+assert.equal(load(tiny), 0);
 assert.equal(wasm.body_count(), 2);
 assert.equal(wasm.time(), 0.005);
 assert.equal(wasm.state(1, 5), speed);

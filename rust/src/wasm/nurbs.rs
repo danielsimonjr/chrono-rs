@@ -1,7 +1,7 @@
 //! One immutable parametric curve per Wasm instance.
 use super::geometry::DATA;
 use crate::{
-    line_spline::{distance_pass, distance_samples, Line, LineBSpline},
+    line_spline::{distance_pass, distance_samples, DistancePass, Line, LineBSpline},
     math::Vec3,
     nurbs::Nurbs,
 };
@@ -190,7 +190,14 @@ pub extern "C" fn line_distance_samples(samples: usize) -> usize {
 }
 
 #[no_mangle]
-pub extern "C" fn line_distance_pass(samples: usize, sum: f64, maximum: f64, last: bool) -> usize {
+pub extern "C" fn line_distance_pass(samples: usize, sum: f64, maximum: f64, pass: u32) -> usize {
+    // Preserve the two-pass ABI values 0 (running sum) and 1 (final mean).
+    let mode = match pass {
+        0 => DistancePass::Accumulate,
+        1 => DistancePass::Symmetric,
+        2 => DistancePass::Directed,
+        _ => return 0,
+    };
     DATA.with_borrow_mut(|data| {
         let (points, rest) = data.as_chunks::<3>();
         if !rest.is_empty() {
@@ -198,7 +205,7 @@ pub extern "C" fn line_distance_pass(samples: usize, sum: f64, maximum: f64, las
         }
         let xyz = points.iter().map(|&[x, y, z]| Vec3::new(x, y, z));
         let Some(totals) =
-            with_line(|line| distance_pass(line, samples, xyz, [sum, maximum], last))
+            with_line(|line| distance_pass(line, samples, xyz, [sum, maximum], mode))
         else {
             return 0;
         };

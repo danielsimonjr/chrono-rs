@@ -25,8 +25,8 @@ pub struct ElectrostaticSolution {
 /// Each electrode gives a nonempty node set name and its potential in volts.
 /// The sets must be disjoint and each connected component must have at least
 /// one prescribed node. Remaining boundary faces are insulated. The tolerance
-/// is relative to the free-node right-hand side after subtracting the first
-/// electrode potential. Use [Field::solve] for additional source terms.
+/// is relative to the free-node right-hand side after subtracting each
+/// component's first electrode potential. Use [Field::solve] for additional source terms.
 pub fn electrostatics(
     mesh: &MeshData,
     permittivity: f64,
@@ -34,26 +34,47 @@ pub fn electrostatics(
     tolerance: f64,
     max_iterations: usize,
 ) -> Result<ElectrostaticSolution, LinearError> {
-    let &(_, reference) = electrodes.first().ok_or(LinearError::InvalidInput)?;
-    if !(tolerance > 0. && tolerance < 1.) || max_iterations == 0 {
+    if electrodes.is_empty() || !(tolerance > 0. && tolerance < 1.) || max_iterations == 0 {
         return Err(LinearError::InvalidInput);
     }
-    // Solve for voltage differences so a large common potential cannot
-    // dominate the residual or the recovered electric field.
     let mut fixed = vec![None; mesh.points.len()];
     for &(name, voltage) in electrodes {
         let nodes = mesh.sets.get(name).ok_or(LinearError::InvalidInput)?;
-        if name.is_empty() || nodes.is_empty() || !voltage.is_finite() {
+        if name.is_empty() || name.contains('\0') || nodes.is_empty() || !voltage.is_finite() {
             return Err(LinearError::InvalidInput);
         }
         for &id in nodes {
             let value = fixed.get_mut(id).ok_or(LinearError::InvalidEntry)?;
-            if value.replace(voltage - reference).is_some() {
+            if value.replace(voltage).is_some() {
                 return Err(LinearError::InvalidInput);
             }
         }
     }
     let field = Field::new(mesh, permittivity, 0.)?;
+    // One reference per connected component. Subtracting a distant
+    // electrode's potential can round away every local voltage difference.
+    let mut references = vec![None; fixed.len()];
+    let mut stack = Vec::new();
+    for &(name, reference) in electrodes {
+        for &start in &mesh.sets[name] {
+            if references[start].is_some() {
+                continue;
+            }
+            references[start] = Some(reference);
+            stack.push(start);
+            while let Some(i) = stack.pop() {
+                if let Some(voltage) = &mut fixed[i] {
+                    *voltage -= reference;
+                }
+                for &j in field.rows[i].keys() {
+                    if references[j].is_none() {
+                        references[j] = Some(reference);
+                        stack.push(j);
+                    }
+                }
+            }
+        }
+    }
     let mut solution = field.solve(
         &fixed,
         &vec![0.; fixed.len()],
@@ -66,8 +87,8 @@ pub fn electrostatics(
     for i in 0..cells {
         electric_field.push(-diffusion::gradient(mesh, &solution.values, i, [0.25; 4])?);
     }
-    for value in &mut solution.values {
-        *value += reference;
+    for (value, reference) in solution.values.iter_mut().zip(references) {
+        *value += reference.ok_or(LinearError::NotPositiveDefinite)?;
         if !value.is_finite() {
             return Err(LinearError::NumericalBreakdown);
         }

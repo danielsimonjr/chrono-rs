@@ -8,13 +8,14 @@ git archive --format=tar.gz --prefix=chrono-rs/ HEAD -- \
     Cargo.toml Cargo.lock LICENSE README.md .gitignore .github/workflows/rust.yml rust \
     'data/robot/*.urdf' 'data/robot/r2d2/meshes/l_finger*.dae' \
     data/robot/robosimian/stl/robosim_sled_coll.stl \
+    data/opensim/double_pendulum.osim data/opensim/spherical_revolute.osim \
     'data/testing/joints/adams_models/test_Revolute_Case0[1-2].adm' \
     'data/testing/joints/adams_models/test_Spherical_Case0[1-2].adm' \
     'data/testing/joints/adams_models/test_Prismatic_Case0[1-3].adm' \
     'data/testing/joints/adams_models/test_Cylindrical_Case0[1-3].adm' \
     'data/testing/joints/adams_models/test_Universal_Case0[1-3].adm' \
     data/urdf/meshes/box.obj 'data/urdf/*.urdf' 'data/fea/beam.*' \
-    data/fea/electrostatics.INP 'data/fea/*.mesh' 'data/colormaps/*.csv' \
+    data/cascade/assembly.stp data/fea/electrostatics.INP 'data/fea/*.mesh' 'data/colormaps/*.csv' \
     data/models/cube.obj 'data/vehicle/*.json' 'data/vehicle/paths/*.txt' \
     data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp \
     data/vehicle/VW_microbus/van_chassis_col.obj data/vehicle/truck/truck_chassis_col.obj \

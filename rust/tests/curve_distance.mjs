@@ -48,3 +48,27 @@ for (const other of [null, {}, { evaluate: arc.evaluate }]) {
     assert.throws(() => arc.curveDistance(other), RangeError);
 }
 assert.deepEqual(base.evaluate(0.5), [0.5, 0, 0]);
+
+// ChLine::CurveSegmentDist samples the argument and projects onto the receiver.
+const segment = (start, end) => createLinePath(module, { pieces: [{ type: "segment", start, end }] });
+const part = await segment([0.25, 0, 0], [0.75, 0, 0]);
+const point = await segment([0, 1, 0], [0, 1, 0]);
+const directed = (await readFile(new URL("curve-segment.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(row => row.split(",").map(Number));
+assert.equal(directed.length, 126);
+for (const [i, j, duration, loop, n, mean, maximum] of directed) {
+    const path = loop ? closed : bent;
+    path.setDuration(duration);
+    const lines = [base, part, point, path, spline, arc];
+    const actual = lines[i].segmentDistance(lines[j], n);
+    assert.ok(Math.abs(actual.mean - mean) < 1e-12, `mean from ${j} to ${i} with ${n} samples`);
+    assert.ok(Math.abs(actual.maximum - maximum) < 1e-12, `max from ${j} to ${i} with ${n} samples`);
+    if (n === 32) assert.deepEqual(lines[i].segmentDistance(lines[j]), actual);
+}
+assert.deepEqual(base.segmentDistance(part, 8), { mean: 0, maximum: 0 });
+assert.deepEqual(part.segmentDistance(base, 8), { mean: 0.0625, maximum: 0.25 });
+assert.deepEqual(base.segmentDistance(point, 10), { mean: 1.1, maximum: 1 });
+for (const bad of [0, -1, 2.25, NaN, Infinity, 100_000, 2 ** 32 + 8, "8"]) {
+    assert.throws(() => point.segmentDistance(base, bad), RangeError);
+}
+assert.throws(() => part.segmentDistance({}), RangeError);

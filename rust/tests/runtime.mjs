@@ -9,6 +9,10 @@ assert.deepEqual((await readdir(dir)).sort(), [
     "LICENSE", "chrono.mjs", "chrono_rs.wasm", "dem-gpu.mjs", "dem-shader.mjs",
     "emitter.mjs", "image.mjs", "loads.mjs",
 ]);
+const notices = await readFile(join(dir, "LICENSE"), "utf8");
+assert.match(notices, /Project Chrono Development Team/);
+assert.match(notices, /libccd/);
+assert.match(notices, /Copyright \(c\) 2026 Simocean Ltd\. and The National Laboratory of the Rockies \(NLR\)/);
 const load = name => import(pathToFileURL(join(dir, name)));
 const { createSystem, createImageFilters, createEmitter } = await load("chrono.mjs");
 const module = await WebAssembly.compile(await readFile(join(dir, "chrono_rs.wasm")));
