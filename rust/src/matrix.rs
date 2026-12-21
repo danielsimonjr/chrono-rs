@@ -1,10 +1,13 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
-//! Dense f64 values corresponding to `ChMatrix.h` and Eigen extensions.
+//! Dense values corresponding to `ChMatrix.h` and Eigen extensions.
 //!
 //! Use [DenseMatrix] for dynamic dimensions or [crate::mbd_matrix::Matrix]
 //! for statically sized matrices. Both use logical rows internally. Select
 //! [StorageOrder] explicitly for flat data and standalone JSON exchange.
 //! Sparse blocks can be inserted with [crate::sparsity::FixedMatrix::paste_matrix].
+
+mod single;
+pub use single::Mat6f;
 
 use crate::{mbd_matrix::Matrix, vehicle_json::Object};
 use std::fmt::Write;

@@ -1,7 +1,7 @@
 use super::DATA;
 use crate::{
     beam::{
-        euler::{GenericSection, Load, Member, MemberSection, Motion, Section, Shape},
+        euler::{GenericSection, Load, Member, MemberSection, Motion, Section, Shape, Support},
         Section as Placement, SectionMass,
     },
     math::{Frame, Quat, Vec3},
@@ -185,19 +185,36 @@ pub extern "C" fn euler_beam_offset_init() -> bool {
 
 #[no_mangle]
 pub extern "C" fn euler_beam_step(dt: f64) -> bool {
+    euler_beam_step_supported(dt, 0)
+}
+
+#[no_mangle]
+pub extern "C" fn euler_beam_step_supported(dt: f64, count: usize) -> bool {
     BEAM.with_borrow_mut(|slot| {
-        let Some(motion) = slot else {
-            return false;
-        };
+        let motion = slot.as_mut()?;
+        if count > motion.nodes().len() {
+            return None;
+        }
         DATA.with_borrow(|data| {
-            let Some((&[x, y, z], rows)) = data.split_first_chunk::<3>() else {
-                return false;
-            };
-            let (rows, []) = rows.as_chunks::<6>() else {
-                return false;
+            let (&[x, y, z], rest) = data.split_first_chunk::<3>()?;
+            let (commands, rest) = rest.split_at_checked(7 * count)?;
+            let supports = commands
+                .as_chunks::<7>()
+                .0
+                .iter()
+                .map(|&[node, a, b, c, u, v, w]| {
+                    Some(Support {
+                        node: index(node)?,
+                        velocity: Vec3::new(a, b, c),
+                        spin: Vec3::new(u, v, w),
+                    })
+                })
+                .collect::<Option<Vec<_>>>()?;
+            let (rows, []) = rest.as_chunks::<6>() else {
+                return None;
             };
             if !rows.is_empty() && rows.len() != motion.nodes().len() {
-                return false;
+                return None;
             }
             let loads = rows
                 .iter()
@@ -206,8 +223,18 @@ pub extern "C" fn euler_beam_step(dt: f64) -> bool {
                     torque: Vec3::new(u, v, w),
                 })
                 .collect::<Vec<_>>();
-            motion.step(dt, Vec3::new(x, y, z), &loads).is_some()
+            motion.step_with_supports(dt, Vec3::new(x, y, z), &loads, &supports)
         })
+    })
+    .is_some()
+}
+
+#[no_mangle]
+pub extern "C" fn euler_support_power(node: usize) -> f64 {
+    BEAM.with_borrow(|slot| {
+        slot.as_ref()
+            .and_then(|m| m.nodes().get(node))
+            .map_or(f64::NAN, |n| n.support_power())
     })
 }
 

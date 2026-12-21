@@ -18,7 +18,7 @@ pub extern "C" fn visual_blender_contacts(
     if values < 11 {
         return 0;
     }
-    super::export_blender(owners, bodies, y_up, Some(frames), true, [values, 0, 0])
+    super::export_blender(owners, bodies, y_up, Some(frames), true, [values, 0, 0, 0])
 }
 
 pub(super) struct Frames<'a> {

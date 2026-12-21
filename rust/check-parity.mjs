@@ -277,6 +277,7 @@ for (const path of [
     "src/chrono/fea/ChLoadsBeam.h",
     "src/chrono/timestepper/ChAssemblyAnalysis.h",
     "src/chrono/fea/ChBuilderBeam.h",
+    "src/chrono/physics/ChSystem.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));

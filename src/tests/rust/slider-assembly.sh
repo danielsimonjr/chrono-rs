@@ -12,6 +12,15 @@
 # spring stiffness, time, solver call count, lumping error, both planar q/v/a
 # and all ten physical reactions. The bias table includes the final
 # centered and forward constraint bias vectors for each run.
+# --kinematics emits joint, scenario, index, operation (step 0, frame 1,
+# resumed dynamics 2), PSOR limit, target, requested step, exit flag,
+# final time and step size, last assembly solve count, acceleration error,
+# planar q/v/a and system reactions.
+# --system-assembly emits joint, scenario, action, PSOR limit (0 = direct),
+# accuracy tolerance, exit flag, time, solves, setups, model size, position
+# and velocity residuals, acceleration error, planar q/v/a and reactions.
+# The last field is the velocity residual restricted to the planar rows.
+# Normalization can magnify roundoff on discarded 3D quaternion rows.
 # --assembly emits joint, scenario, action, interval, controls, exit flag,
 # time, last iteration and norms, solve and setup counts, planar q/v/a,
 # system reactions and assembly's own last ten multipliers.
@@ -44,6 +53,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/timestepper/ChAssemblyAnalysis.h"
 #include "chrono/timestepper/ChTimestepperExplicit.h"
 #include "chrono/solver/ChSolverLumped.h"
+#include "chrono/solver/ChSolverPSOR.h"
 #include "chrono/solver/ChSolverLumpedPSOR.h"
 #include "chrono/serialization/ChArchiveJSON.h"
 #include <sstream>
@@ -247,8 +257,7 @@ void explicit_run(int kind, int method, bool penalty, std::ostream& bias,
 }
 
 template <class Model>
-void assemble(int kind, int scenario, int action) {
-    Model model;
+auto assembly_predictor(Model& model,int scenario) {
     auto [support, spring, removed] = prepare(model, .025, true);
     auto system = model.GetSystem();
     // A short penalty run generates drift for the assembly to remove.
@@ -261,6 +270,130 @@ void assemble(int kind, int scenario, int action) {
         if (!system->DoStepDynamics(1./128))
             throw std::runtime_error("Assembly predictor failed");
     }
+    return system;
+}
+
+void assembly_solver(std::shared_ptr<ChSystem> system,int limit) {
+    if (limit==0) {
+        system->SetSolver(std::make_shared<ChSolverSparseLU>());
+    } else {
+        auto solver=std::make_shared<ChSolverPSOR>();
+        solver->SetMaxIterations(limit);
+        solver->SetOmega(.95);
+        solver->SetSharpnessLambda(.9);
+        solver->SetTolerance(0.);
+        solver->EnableWarmStart(false);
+        system->SetSolver(solver);
+    }
+}
+
+template <class Model>
+void kinematics(int kind,int scenario) {
+    Model model;
+    auto system=assembly_predictor(model,2);
+    int limit=scenario==2 ? 2 : scenario==3 ? 7 : 0;
+    assembly_solver(system,limit);
+    auto record=[&](int index,int op,double target,double step,int status) {
+        ChState x(14,system.get());
+        ChStateDelta v(12,system.get()), a(12,system.get());
+        ChVectorDynamic<> l(10);
+        double t;
+        system->StateGather(x,v,t);
+        system->StateGatherAcceleration(a);
+        system->StateGatherReactions(l);
+        if (!x.allFinite() || !v.allFinite() || !a.allFinite() || !l.allFinite())
+            throw std::runtime_error("Unexpected kinematic result");
+        std::cout << kind << ',' << scenario << ',' << index << ',' << op << ',' << limit
+                  << ',' << target << ',' << step << ',' << status << ',' << t << ',' << system->GetStep()
+                  << ',' << system->GetSolverSolveCount() << ',' << system->GetAssemblyAccelerationError()
+                  << ',' << x[0] << ',' << x[1] << ',' << 2*std::atan2(x[6],x[3])
+                  << ',' << x[7] << ',' << x[8] << ',' << 2*std::atan2(x[13],x[10]);
+        for (int j : {0,1,5,6,7,11}) std::cout << ',' << v[j];
+        for (int j : {0,1,5,6,7,11}) std::cout << ',' << a[j];
+        for (int j=0;j<10;j++) std::cout << ',' << l[j];
+        std::cout << '\n';
+    };
+    int index=0;
+    if (scenario==0) {
+        for (double dt : {1./128,1./64,1./32,-1./64,1./128}) {
+            double target=system->GetChTime()+dt;
+            auto status=system->DoStepKinematics(dt);
+            record(index++,0,target,dt,int(status));
+        }
+    } else {
+        const double step=1./64;
+        for (double factor : {3.25,0.5,1.,1.25,1.5,2.5,5.25,0.,-0.25,1e-12}) {
+            double target=system->GetChTime()+factor*step;
+            auto status=system->DoFrameKinematics(target,step);
+            record(index++,1,target,step,int(status));
+        }
+    }
+    // A regular dynamics step integrates the assembled state. It must
+    // not inherit a kinematics bias interval or the previous frame step.
+    assembly_solver(system,0);
+    system->SetTimestepper(explicit_stepper(1,system.get()));
+    double dt=1./128;
+    double target=system->GetChTime()+dt;
+    if (!system->DoStepDynamics(dt)) throw std::runtime_error("Dynamics restart failed");
+    record(index,2,target,dt,-1);
+}
+
+template <class Model>
+void system_assembly(int kind, int scenario, int action) {
+    Model model;
+    auto system=assembly_predictor(model,scenario);
+    int limit=scenario>=3 ? (scenario==3 ? 2 : 7) : 0;
+    assembly_solver(system,limit);
+    if (scenario==4) system->SetAssemblyAccelerationTolerance(.01);
+    double saved=system->GetStep();
+    auto status=scenario==2 ? system->DoAssembly(action,1,1e-11,0.,0.) : system->DoAssembly(action);
+    if (system->GetStep()!=saved) throw std::runtime_error("Lost timestep");
+    ChState x(14,system.get());
+    ChStateDelta v(12,system.get()), a(12,system.get());
+    ChVectorDynamic<> l(10);
+    double t;
+    system->StateGather(x,v,t);
+    system->StateGatherAcceleration(a);
+    system->StateGatherReactions(l);
+    ChAABB box;
+    for (const auto& body : system->GetBodies())
+        if (!body->IsFixed()) box+=body->GetPos();
+    for (const auto& link : system->GetLinks()) {
+        box+=link->GetFrame1Abs().GetPos();
+        box+=link->GetFrame2Abs().GetPos();
+    }
+    if (!x.allFinite() || !v.allFinite() || !a.allFinite() || !l.allFinite())
+        throw std::runtime_error("Unexpected assembly result");
+    std::cout << kind << ',' << scenario << ',' << action << ',' << limit
+              << ',' << system->GetAssemblyAccelerationTolerance() << ',' << int(status) << ',' << t
+              << ',' << system->GetSolverSolveCount() << ',' << system->GetSolverSetupCount()
+              << ',' << box.Size().Length() << ',' << system->GetAssemblyPositionResidual()
+              << ',' << system->GetAssemblyVelocityResidual() << ',' << system->GetAssemblyAccelerationError()
+              << ',' << x[0] << ',' << x[1] << ',' << 2*std::atan2(x[6],x[3])
+              << ',' << x[7] << ',' << x[8] << ',' << 2*std::atan2(x[13],x[10]);
+    for (int j : {0,1,5,6,7,11}) std::cout << ',' << v[j];
+    for (int j : {0,1,5,6,7,11}) std::cout << ',' << a[j];
+    for (int j=0;j<10;j++) std::cout << ',' << l[j];
+    ChSparseMatrix J;
+    system->GetConstraintJacobianMatrix(J);
+    double planar=0.;
+    for (int i : {1,2,5,6}) {
+        double residual=0., scale=0.;
+        for (int j : {0,1,5,6,7,11}) {
+            double term=J.coeff(i,j)*v[j];
+            residual+=term;
+            scale+=std::abs(term);
+        }
+        if (scale>0.) planar=std::max(planar,std::abs(residual)/scale);
+    }
+    std::cout << ',' << planar;
+    std::cout << '\n';
+}
+
+template <class Model>
+void assemble(int kind, int scenario, int action) {
+    Model model;
+    auto system=assembly_predictor(model,scenario);
     system->SetSolver(std::make_shared<ChSolverSparseLU>());
     system->Setup();
     system->Update(UpdateFlags::UPDATE_ALL);
@@ -424,6 +557,22 @@ void run(int kind, int frequency, double amplitude, bool redundant, bool reuse, 
 
 int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
+    if (argc > 1 && std::string(argv[1]) == "--kinematics") {
+        for (int scenario=0;scenario<4;scenario++) {
+            kinematics<ChronoModelL>(0,scenario);
+            kinematics<ChronoModelM>(1,scenario);
+        }
+        return 0;
+    }
+    if (argc > 1 && std::string(argv[1]) == "--system-assembly") {
+        for (int scenario=0;scenario<5;scenario++) {
+            for (int action : {1,2,3,4,5,6,65535}) {
+                system_assembly<ChronoModelL>(0,scenario,action);
+                system_assembly<ChronoModelM>(1,scenario,action);
+            }
+        }
+        return 0;
+    }
     if (argc > 1 && std::string(argv[1]) == "--assembly") {
         for (int scenario=0;scenario<5;scenario++) {
             for (int action : {1,2,3,4,5,6,65535}) {
@@ -497,7 +646,11 @@ int main(int argc, char** argv) {
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$build" -isystem "$eigen" \
     "$tmp/reference.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-if [[ ${3:-} == --assembly ]]; then
+if [[ ${3:-} == --kinematics ]]; then
+    OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} "$tmp/reference" --kinematics > "$out/system-kinematics.csv"
+elif [[ ${3:-} == --system-assembly ]]; then
+    OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} "$tmp/reference" --system-assembly > "$out/system-assembly.csv"
+elif [[ ${3:-} == --assembly ]]; then
     OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} "$tmp/reference" --assembly > "$out/assembly-analysis.csv"
 elif [[ ${3:-} == --projected ]]; then
     OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} "$tmp/reference" --projected "$out" "${4:-}" > "$out/projected-slider.csv"

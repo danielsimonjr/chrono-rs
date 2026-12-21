@@ -73,7 +73,26 @@ pub struct State {
     /// Local angular velocity.
     pub spin: Vec3,
     /// Clamp load from the last implicit step. Zero at free nodes.
+    /// The torque uses the incoming local axes of the step.
     pub reaction: Load,
+}
+
+/// Prescribed end-step velocity of a clamped node.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Support {
+    pub node: usize,
+    /// World linear velocity.
+    pub velocity: Vec3,
+    /// Angular velocity in the incoming node frame.
+    pub spin: Vec3,
+}
+
+impl State {
+    /// Rate of work done by the moving clamp on this node, using the
+    /// reaction and velocities from the most recent velocity solve.
+    pub fn support_power(&self) -> f64 {
+        self.reaction.force.dot(self.velocity) + self.reaction.torque.dot(self.spin)
+    }
 }
 
 /// One member with an independent section, sharing all six velocity
@@ -685,6 +704,20 @@ impl Motion {
     /// One linearized implicit Euler step. Provide no loads or one per node.
     /// Reject degenerate frames and failed solves without altering state.
     pub fn step(&mut self, dt: f64, gravity: Vec3, loads: &[Load]) -> Option<()> {
+        self.step_with_supports(dt, gravity, loads, &[])
+    }
+
+    /// Advance with prescribed motion at any subset of the clamped nodes.
+    /// Each command applies for one step. Unlisted clamps, including on a
+    /// subsequent ordinary `step`, have zero end velocity at their current
+    /// pose. Incoming support momentum and damping remain in the equations.
+    pub fn step_with_supports(
+        &mut self,
+        dt: f64,
+        gravity: Vec3,
+        loads: &[Load],
+        supports: &[Support],
+    ) -> Option<()> {
         let time = self.time + dt;
         if !positive(dt)
             || !time.is_finite()
@@ -694,6 +727,25 @@ impl Motion {
             || !loads.iter().all(Load::finite)
         {
             return None;
+        }
+        if supports.len() > self.nodes.len() {
+            return None;
+        }
+        let mut prescribed = Vec::new();
+        if !supports.is_empty() {
+            prescribed.resize(self.nodes.len(), [Vec3::ZERO; 2]);
+            let mut used = [false; Self::MAX_NODES];
+            for cmd in supports {
+                if self.active.get(cmd.node)?.is_some()
+                    || used[cmd.node]
+                    || !cmd.velocity.is_finite()
+                    || !cmd.spin.is_finite()
+                {
+                    return None;
+                }
+                used[cmd.node] = true;
+                prescribed[cmd.node] = [cmd.velocity, cmd.spin];
+            }
         }
         let mut rhs = vec![Vec3::ZERO; 2 * self.nodes.len()];
         for (i, load) in loads.iter().enumerate() {
@@ -705,25 +757,28 @@ impl Motion {
             .iter()
             .zip(&self.responses)
             .map(|(e, r)| (e.ids, e.equation(&self.nodes, r, &self.accel, dt, gravity)));
-        let v = chain::solve_indexed(&self.active, self.dofs, &mut rhs, equations)?;
+        let v = chain::solve_indexed(&self.active, self.dofs, &mut rhs, &prescribed, equations)?;
         let mut next = self.nodes.clone();
         for (i, n) in next.iter_mut().enumerate() {
             if let Some(k) = self.active[i] {
                 n.velocity = Vec3::new(v[k], v[k + 1], v[k + 2]);
                 n.spin = Vec3::new(v[k + 3], v[k + 4], v[k + 5]);
-                n.position += dt * n.velocity;
-                n.rotation = (n.rotation * Quat::from_rotation_vector(dt * n.spin)?).normalized();
-                if !n.position.is_finite() {
-                    return None;
-                }
             } else {
+                [n.velocity, n.spin] = prescribed.get(i).copied().unwrap_or_default();
                 n.reaction = Load {
                     force: -rhs[2 * i] / dt,
                     torque: -rhs[2 * i + 1] / dt,
                 };
-                if !n.reaction.finite() {
+                if !n.reaction.finite() || !n.support_power().is_finite() {
                     return None;
                 }
+            }
+            n.position += dt * n.velocity;
+            if self.active[i].is_some() || n.spin != Vec3::ZERO {
+                n.rotation = (n.rotation * Quat::from_rotation_vector(dt * n.spin)?).normalized();
+            }
+            if !n.position.is_finite() {
+                return None;
             }
         }
         let accel = next

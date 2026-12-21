@@ -13,7 +13,7 @@ pub extern "C" fn visual_blender_scene(
     y_up: bool,
     frames: usize,
 ) -> usize {
-    super::export_blender(owners, bodies, y_up, Some(frames), true, [0; 3])
+    super::export_blender(owners, bodies, y_up, Some(frames), true, [0; 4])
 }
 
 pub(super) fn flag(x: f64) -> Option<bool> {

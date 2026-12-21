@@ -5,7 +5,8 @@
 //! store solver settings separately from simulation state. See also the HHT timestepper archive.
 //!
 //! Read initial angle or speed motor assemblies, including displaced
-//! anchors in grounded rotor trees. Resume these assemblies from a completed step.
+//! anchors and passive local-Z revolute mates in grounded rotor trees.
+//! Resume these assemblies from a completed step.
 //! Object identities and shared command functions survive export. A simulation
 //! is independent of the saved assembly. Use [SystemArchive::to_json] to
 //! export that assembly or [Simulation::checkpoint_json] to save a new step.
@@ -147,7 +148,7 @@ impl<'a> Metadata<'a> {
         let coordinates = body.object("m_csys")?;
         let variables = body.object("variables")?;
         let links = assembly.objects("links")?;
-        let motor = links.first()?;
+        let first = links.first()?;
         let mut require = |record: &Object, tags: &[&str]| {
             tags.iter()
                 .all(|&tag| record.contains(tag) && meta.versions.remove(tag))
@@ -202,17 +203,24 @@ impl<'a> Metadata<'a> {
             }
         }
         require(
-            motor,
+            first,
             &[
-                "_version_N6chrono19ChLinkMotorRotationE",
-                "_version_N6chrono11ChLinkMotorE",
                 "_version_ChLinkMateGeneric",
                 "_version_ChLinkMate",
                 "_version_N6chrono6ChLinkE",
                 "_version_N6chrono10ChLinkBaseE",
             ],
         )?;
-        require(motor.object("m_func")?, &["_version_N6chrono10ChFunctionE"])?;
+        if let Some(motor) = links.iter().find(|o| o.contains("m_func")) {
+            require(
+                motor,
+                &[
+                    "_version_N6chrono19ChLinkMotorRotationE",
+                    "_version_N6chrono11ChLinkMotorE",
+                ],
+            )?;
+            require(motor.object("m_func")?, &["_version_N6chrono10ChFunctionE"])?;
+        }
         require(sys.object("descriptor")?, &["_version_ChSystemDescriptor"])?;
         require(
             sys.object("solver")?,
@@ -335,17 +343,18 @@ struct AngleMotor {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Motor {
+struct Link {
     local: [Frame; 2],
     id: u32,
     first: usize,
     second: usize,
-    function: u32,
+    // Absent on a passive five-row revolute mate.
+    function: Option<u32>,
     frame: Frame,
     angle: Option<AngleMotor>,
 }
 
-impl Motor {
+impl Link {
     // Retain the original centering tolerance for checkpoint compatibility.
     fn displaced(markers: &[Frame; 2]) -> bool {
         markers.iter().any(|f| f.position.norm() > 1e-12)
@@ -388,8 +397,7 @@ impl Motor {
         time: f64,
     ) -> Option<Self> {
         check_item(o, time)?;
-        let angle = o.number("mrot")?;
-        let offset = o.number("rot_offset")?;
+        let hinge = o.string("_type")? == "ChLinkMateGeneric";
         if !fields(
             o,
             &[
@@ -421,16 +429,46 @@ impl Motor {
         ) || o.boolean("disabled")?
             || !o.boolean("valid")?
             || o.boolean("broken")?
-            || !angle.is_finite()
-            || (time == 0. && angle != 0.)
-            || !offset.is_finite()
-            || !["c_x", "c_y", "c_z", "c_rx", "c_ry", "c_rz"]
+            || o.boolean("c_rz")? == hinge
+            || !["c_x", "c_y", "c_z", "c_rx", "c_ry"]
                 .iter()
                 .all(|k| o.boolean(k) == Some(true))
         {
             return None;
         }
         let [(first, a, local_a), (second, b, local_b)] = Self::endpoints(o, indices, bodies)?;
+        if first == second
+            || ((time == 0. || !Self::displaced(&[local_a, local_b]))
+                && (a.position - b.position).norm() > 1e-12)
+        {
+            return None;
+        }
+        let relative = b.rotation.conjugate() * a.rotation;
+        if hinge {
+            // Only the axial DOF may be free. Neither the initial twist nor
+            // that at a checkpoint is prescribed by a passive attachment.
+            if ["m_func", "mrot", "rot_offset", "avoid_angle_drift"]
+                .iter()
+                .any(|key| o.contains(key))
+                || relative.x.hypot(relative.y) > 1e-12
+            {
+                return None;
+            }
+            return Some(Self {
+                id: o.id("_object_ID")?,
+                first,
+                second,
+                frame: a,
+                local: [local_a, local_b],
+                function: None,
+                angle: None,
+            });
+        }
+        let angle = o.number("mrot")?;
+        let offset = o.number("rot_offset")?;
+        if !angle.is_finite() || (time == 0. && angle != 0.) || !offset.is_finite() {
+            return None;
+        }
         let angle_motor = match o.string("_type")? {
             "ChLinkMotorRotationSpeed" => {
                 if (offset != 0. && offset != angle) || !o.boolean("avoid_angle_drift")? {
@@ -450,16 +488,8 @@ impl Motor {
         // ChLinkMotorRotation forms its Jacobian from the signed
         // relative quaternion. Antipodal frames reverse that Jacobian but
         // leave the commanded velocity term unchanged.
-        let relative = b.rotation.conjugate() * a.rotation;
         let residual = relative * Quat::from_axis_angle(Vec3::Z, -angle);
-        if first == second
-            // An orbiting COM advances along the tangent while the marker
-            // rotates along an arc. Check the saved gap with the mate rows.
-            || ((time == 0. || !Self::displaced(&[local_a, local_b]))
-                && (a.position - b.position).norm() > 1e-12)
-            || residual.w < 0.
-            || residual.vector().norm() > 1e-12
-        {
+        if residual.w < 0. || residual.vector().norm() > 1e-12 {
             return None;
         }
         Some(Self {
@@ -468,7 +498,7 @@ impl Motor {
             second,
             frame: a,
             local: [local_a, local_b],
-            function: functions.read(o.object("m_func")?)?,
+            function: Some(functions.read(o.object("m_func")?)?),
             angle: angle_motor,
         })
     }
@@ -490,7 +520,9 @@ pub struct SystemArchive {
     gravity: Vec3,
     bodies: Vec<Body>,
     ids: Vec<u32>,
-    motors: Vec<Motor>,
+    links: Vec<Link>,
+    motor_slots: Vec<usize>,
+    hinge_slots: Vec<usize>,
     functions: Functions,
     solver: SystemSolver,
 }
@@ -498,12 +530,12 @@ pub struct SystemArchive {
 impl SystemArchive {
     /// Read an initial JSON object named `sys`. Unsupported records,
     /// duplicate identities and unresolved references are errors.
-    /// Includes default PSOR and fixed-sweep PJacobi. PJacobi supports
+    /// Includes default PSOR and fixed-sweep PJacobi. PJacobi allows only
     /// centered speed motors with up to 100,000 motor sweeps per step.
-    /// BB and APGD accept up to 128 motors and 10,000 motor
+    /// BB and APGD accept up to 128 links and 10,000 link
     /// iterations per step. BB's maximum Armijo window is 1,000. ADMM
-    /// accepts up to 16 motors, 10,000 iterations and a budget of 40,000
-    /// for iterations times motor count squared (dense Schur complement).
+    /// accepts up to 16 links, 10,000 iterations and a budget of 40,000
+    /// for iterations times link count squared (dense Schur complement).
     pub fn parse(text: &str) -> Option<Self> {
         if text.len() > MAX_BYTES {
             return None;
@@ -529,16 +561,15 @@ impl SystemArchive {
         let model = Self::read_model(source, checkpoint, solver)?;
         // A global solve couples work budgets even for independent rotors.
         // ADMM also constructs a dense block with six rows per motor.
-        let count = model.motors.len();
+        let count = model.links.len();
         let supported = match solver {
             SystemSolver::Psor(s) => !s.verbose && s.solver == crate::solver::ChronoPsor::default(),
             SystemSolver::PJacobi(s) => {
                 s.solver.tolerance == 0.
                     && s.solver.max_iterations.checked_mul(count)? <= 100_000
-                    && model
-                        .motors
-                        .iter()
-                        .all(|m| m.angle.is_none() && !Motor::displaced(&m.local))
+                    && model.links.iter().all(|m| {
+                        m.function.is_some() && m.angle.is_none() && !Link::displaced(&m.local)
+                    })
             }
             SystemSolver::Admm(s) => {
                 count <= 16
@@ -588,15 +619,15 @@ impl SystemArchive {
             bodies.push(body);
         }
         let mut functions = Functions::default();
-        let motors = links
+        let links = links
             .iter()
-            .map(|o| Motor::read(o, &indices, &bodies, &mut functions, time))
+            .map(|o| Link::read(o, &indices, &bodies, &mut functions, time))
             .collect::<Option<Vec<_>>>()?;
         if checkpoint {
-            Simulation::check_rotors(&bodies, &motors)?;
+            Simulation::check_rotors(&bodies, &links)?;
             Simulation::check_spins(
                 &bodies,
-                &motors,
+                &links,
                 &functions,
                 time,
                 sys.number("step")?,
@@ -604,12 +635,12 @@ impl SystemArchive {
             )?;
             // Speed motors initialize aux_dt to zero on load. Rebase
             // that offset once, keeping the command offset of angle motors.
-            let links = source
+            let records = source
                 .object_mut("sys")?
                 .object_mut("assembly")?
                 .objects_mut("links")?;
-            for (link, motor) in links.iter_mut().zip(&motors) {
-                if motor.angle.is_none() {
+            for (link, motor) in records.iter_mut().zip(&links) {
+                if motor.function.is_some() && motor.angle.is_none() {
                     link.set_number("rot_offset", link.number("mrot")?)?;
                 }
             }
@@ -619,13 +650,17 @@ impl SystemArchive {
         if source.to_archive()?.len() > MAX_BYTES {
             return None;
         }
+        let (motor_slots, hinge_slots) =
+            (0..links.len()).partition(|&i| links[i].function.is_some());
         Some(Self {
             source,
             time,
             gravity,
             bodies,
             ids,
-            motors,
+            links,
+            motor_slots,
+            hinge_slots,
             functions,
             solver,
         })
@@ -640,29 +675,46 @@ impl SystemArchive {
         &self.ids
     }
     pub fn motor_count(&self) -> usize {
-        self.motors.len()
+        self.motor_slots.len()
     }
-    /// Return the command type in archive link order.
+    /// Return the command type in motor order, skipping passive mates.
     pub fn motor_kind(&self, index: usize) -> Option<MotorKind> {
-        Some(if self.motors.get(index)?.angle.is_some() {
-            MotorKind::Angle
-        } else {
-            MotorKind::Speed
-        })
+        Some(
+            if self
+                .links
+                .get(*self.motor_slots.get(index)?)?
+                .angle
+                .is_some()
+            {
+                MotorKind::Angle
+            } else {
+                MotorKind::Speed
+            },
+        )
     }
     /// Motor ID, first body ID, second body ID and command function ID.
     pub fn motor_ids(&self, index: usize) -> Option<[u32; 4]> {
-        let m = self.motors.get(index)?;
-        Some([m.id, self.ids[m.first], self.ids[m.second], m.function])
+        let m = self.links.get(*self.motor_slots.get(index)?)?;
+        Some([m.id, self.ids[m.first], self.ids[m.second], m.function?])
     }
+    /// Number of passive revolute mates, excluding all motors.
+    pub fn hinge_count(&self) -> usize {
+        self.hinge_slots.len()
+    }
+    /// Mate ID and the two body IDs in archive endpoint order.
+    pub fn hinge_ids(&self, index: usize) -> Option<[u32; 3]> {
+        let h = self.links.get(*self.hinge_slots.get(index)?)?;
+        Some([h.id, self.ids[h.first], self.ids[h.second]])
+    }
+
     fn item_slot(&self, id: u32) -> Option<(&'static str, usize)> {
         if let Some(i) = self.ids.iter().position(|&n| n == id) {
             return Some(("bodies", i));
         }
-        Some(("links", self.motors.iter().position(|m| m.id == id)?))
+        Some(("links", self.links.iter().position(|m| m.id == id)?))
     }
 
-    /// Read ArchiveContainerName and GetTag by body or motor archive ID.
+    /// Read ArchiveContainerName and GetTag by body or link archive ID.
     /// Commands, solvers and unresolved IDs return None.
     pub fn item(&self, id: u32) -> Option<ArchiveItem<'_>> {
         let (group, index) = self.item_slot(id)?;
@@ -683,7 +735,7 @@ impl SystemArchive {
         })
     }
 
-    /// Set the signed user tag of a body or motor without changing its name,
+    /// Set the signed user tag of a body or link without changing its name,
     /// identity, or references. Saved checkpoints are read-only.
     pub fn set_tag(&mut self, id: u32, tag: i32) -> bool {
         if self.time != 0. || !self.item(id).is_some_and(|item| item.class.set_tag) {
@@ -765,7 +817,9 @@ impl SystemArchive {
                 .object_mut("assembly")?
                 .objects_mut("links")?;
             for motor in links {
-                let f = motor.object_mut("m_func")?;
+                let Some(f) = motor.object_mut("m_func") else {
+                    continue;
+                };
                 if update(f, id, &edit) {
                     return Self::read(updated, false);
                 }
@@ -783,7 +837,7 @@ impl SystemArchive {
         let sim = Simulation::new(
             self.bodies.clone(),
             self.gravity,
-            &self.motors,
+            &self.links,
             self.functions.clone(),
             self.solver,
         )?;
@@ -831,15 +885,21 @@ fn checkpoint(
         body::save_motion(record, b, time, gravity, velocity_offset(b, &mut offset))?;
     }
     let links = assembly.objects_mut("links")?;
-    if links.len() != angles.len() {
+    if links.iter().filter(|l| l.contains("m_func")).count() != angles.len() {
         return None;
     }
-    for (link, &integral) in links.iter_mut().zip(angles) {
+    let mut angles = angles.iter();
+    for link in links.iter_mut() {
+        if !link.contains("m_func") {
+            link.set_number("ChTime", time)?;
+            continue;
+        }
+        let integral = *angles.next()?;
         // As in ChLinkMotorRotation::Update, take the phase from the
         // marker frames. The speed integral identifies the number of turns.
         // Writing the integral alone lets accumulated roundoff drive a
         // spurious constraint torque when C++ restarts the assembly.
-        let [(_, a, _), (_, b, _)] = Motor::endpoints(link, &indices, bodies)?;
+        let [(_, a, _), (_, b, _)] = Link::endpoints(link, &indices, bodies)?;
         let relative = b.rotation.conjugate() * a.rotation;
         let residual = relative * Quat::from_axis_angle(Vec3::Z, -integral);
         let angle = integral + 2. * residual.z.atan2(residual.w);

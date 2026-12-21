@@ -215,7 +215,7 @@ impl VisualModel {
 mod blender;
 pub use blender::{
     BlenderCamera, BlenderContact, BlenderContacts, BlenderExport, BlenderItems, BlenderLight,
-    BlenderMaterial, BlenderMesh, BlenderScene, BlenderUv, ContactGlyph, GlyphScale,
+    BlenderLink, BlenderMaterial, BlenderMesh, BlenderScene, BlenderUv, ContactGlyph, GlyphScale,
 };
 
 mod mutable;

@@ -169,6 +169,54 @@ pub extern "C" fn chrono_archive_reset() -> bool {
     })
 }
 
+// Keep the existing motor-only wire format. Passive mates have no command
+// function or motor torque and are reported separately in archive order.
+#[no_mangle]
+pub extern "C" fn chrono_archive_hinges() -> usize {
+    LOADED
+        .with_borrow(|slot| {
+            DATA.with_borrow_mut(|data| {
+                let archive = &slot.as_ref()?.archive;
+                let n = archive.hinge_count();
+                data.clear();
+                data.try_reserve_exact(1 + 3 * n).ok()?;
+                data.push(n as f64);
+                for i in 0..n {
+                    data.extend(archive.hinge_ids(i)?.map(f64::from));
+                }
+                Some(data.len())
+            })
+        })
+        .unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn chrono_archive_hinge_reaction(i: usize) -> usize {
+    LOADED
+        .with_borrow_mut(|slot| {
+            DATA.with_borrow_mut(|data| {
+                let loaded = slot.as_mut()?;
+                let sim = loaded.simulation()?;
+                let wrench = sim.hinge_reaction(i)?;
+                let f = wrench.force;
+                let t = wrench.torque;
+                data.clear();
+                data.extend([f.x, f.y, f.z, t.x, t.y, t.z]);
+                Some(data.len())
+            })
+        })
+        .unwrap_or(0)
+}
+
+impl Loaded {
+    fn simulation(&mut self) -> Option<&mut Simulation> {
+        if self.simulation.is_none() {
+            self.simulation = Some(self.archive.simulation()?);
+        }
+        self.simulation.as_mut()
+    }
+}
+
 // Reserve the entire state before advancing time. Body rows are XYZ, WXYZ,
 // world linear velocity, world angular velocity. Motor torques follow.
 fn state(loaded: &mut Loaded, dt: Option<f64>, data: &mut Vec<f64>) -> Option<usize> {
@@ -177,10 +225,7 @@ fn state(loaded: &mut Loaded, dt: Option<f64>, data: &mut Vec<f64>) -> Option<us
     let size = 1usize.checked_add(n.checked_mul(13)?)?.checked_add(m)?;
     data.clear();
     data.try_reserve_exact(size).ok()?;
-    if loaded.simulation.is_none() {
-        loaded.simulation = Some(loaded.archive.simulation()?);
-    }
-    let sim = loaded.simulation.as_mut()?;
+    let sim = loaded.simulation()?;
     if sim.bodies().len() != n {
         return None;
     }

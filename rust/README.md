@@ -545,6 +545,12 @@ transformed edge lengths or `maxSplits` to limit work.
 
 ### Contact power and work
 
+`world.contactWrench(id)` returns `force`, `torque` and `couple`.
+The torque is the moment of the contact forces about the accepted
+body center, as in `ChBody::GetContactTorque`. Direct rolling and
+spinning couples are separate. Add the two moments for the total.
+
+
 Call `world.setContactWorkEnabled()` before stepping. Read
 `world.contactWork(bodyId)` for power in watts and accumulated work
 in joules, separated into force and couple terms. `world.contactPowers()`
@@ -1015,7 +1021,8 @@ cargo run --locked --offline --example system_archive < rust/tests/core-archive-
   It rejects duplicate IDs, unresolved or mistyped references, unsupported
   versions and unknown fields. Object key order can change on export.
 - The supported assembly starts at rest. Bodies have positive mass and
-  diagonal inertia. Speed and angle motors form trees. Each rotor has
+  diagonal inertia. Speed and angle motors and passive Z hinges form
+  trees. Each rotor has
   exactly one path to a fixed support and can drive other rotors.
   Local markers may be displaced. Their world
   positions, orientations and quaternion signs must agree at setup, and
@@ -1523,6 +1530,14 @@ after reload.
   The software pass draws opaque 5 × 5 markers. It covers the marker
   layer of the paths demo, including X11 input and frame comparisons.
 
+A `ChLinkMateGeneric` with translation XYZ and rotation XY constrained
+acts as a passive Z hinge. Read `hinges` for link and body IDs, then
+`hingeReaction(index)` for force and moment on body 2, expressed in
+the second marker frame at its origin. Hinges have their own indices.
+Each uses five constraint rows and counts against the solver budgets.
+This reader does not accept other generic masks or a `ChLinkRevolute`
+record. PJacobi still requires centered speed motors.
+
 BB, BASIC ADMM and APGD solve the whole motor tree together. Every
 component has a common rotation axis direction. A loop, multiple paths
 to supports or a free-floating component prevents stepping or restarting.
@@ -1539,6 +1554,14 @@ velocity or acceleration correction. Use bits 1, 2 and 4 in combination.
 The report distinguishes the last zero-based iteration from the number
 of solves. The acceleration calculation uses a linearized velocity step
 if velocity projection is also requested.
+
+For system-level assembly use `doAssembly(level, options)`. Check the
+reported accuracy flag separately from the termination of the position
+iterations. For kinematics call `doStepKinematics(stepSize, options)`
+or `doFrameKinematics(frameTime, stepSize, options)`. Each increment
+advances time and assembles the constraints, leaving free coordinates
+unintegrated. When less than 1.3 nominal steps remain the frame call
+uses the remaining interval.
 
 ### Explicit integration and retained Jacobians
 
@@ -1626,6 +1649,13 @@ records load with zero rate.
 
 ### Three-dimensional Euler beams
 
+For one step of prescribed support motion, use
+`beam.stepWithSupports(dt, supports, gravity, loads)`. Each support
+specifies a fixed `node` and optional `velocity` in world coordinates
+and `spin` in the incoming local axes of that node. After the step
+`beam.supportPower(node)` returns its work rate.
+
+
 Use `createEulerFrame(module, {nodes, members, fixed})` for branches
 and closed frames. Give each node a world `position` and an optional
 WXYZ `rotation`. Each member supplies `nodes: [a,b]`, `up` and `section`.
@@ -1686,6 +1716,12 @@ In `boxContacts`, witness coordinates use incoming poses. Impulses
 act on the second listed box. The angular impulse excludes force arms.
 
 ### Blender scene options
+
+To show mate axes, provide `frameLinks` with a list for each frame.
+Each entry has two `bodies` and two local `anchors`. An anchor accepts
+`position` and WXYZ `rotation`. Set a positive `linkSize` to adjust
+the symbol size. The default is 0.04.
+
 
 Pass `frameBodies` to `exportBlender` to select owners at each frame.
 An empty selection hides every owner. Supply all poses, including those
@@ -6256,6 +6292,15 @@ the whole batch.
 
 ### Core numerics
 
+`matrix::Mat6f` holds 36 single-precision values in row-major order.
+With `createSingleMath` use `transpose6(a)`, `multiply6(a,b)` and
+`transform6(a,x)` on flat arrays. `readBlock6(data,rows,cols,r,c)`
+reads six rows and columns from zero-based position `(r,c)`.
+`writeBlock6(data,rows,cols,r,c,block)` returns a new Float32Array.
+Both block operations accept a final `true` for column-major outer
+storage. The block itself always uses row-major order.
+
+
 `Vec2::map`, `Vec3::map` and `Quat::map` take a mutable slice and a
 scalar offset. `data_mut()` updates that slice directly. `get()` reads
 a value and `set(value)` writes one. Quaternions use WXYZ order.
@@ -6819,6 +6864,13 @@ After stepping, `planetaryTorques(link)` returns the three torques in shaft orde
 Run `node differential.mjs > differential.csv` in the package to drive two unequally loaded wheels through an open differential. The carrier follows the mean wheel speed. A 6 N·m clutch engages at 1 s, locks the wheels together at 1.5 s and releases at 2 s. From the repository root, run `cargo run --locked --example differential -- path/to/differential.csv` to compare all 500 steps with the native model using t = −1.
 
 ### Driving a vehicle
+
+Call `world.tmeasyKinematics(wheel)` for the current overlap, loaded
+radius, wheel speed, slips and camber. Reading these values leaves the
+tire state unchanged. The reported longitudinal slip is the internal
+value used by the force law. Chrono also computes a nominal slip using
+the previous radius, which this API omits.
+
 
 The [lane change](tests/vehicle_lane.mjs) uses the reduced HMMWV
 two-axle model with a closed-loop driver, automatic transmission,

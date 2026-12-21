@@ -21,7 +21,7 @@ test evidence can still have an implementation.
 | [ChDataPath.h](ChDataPath.h.tsv) | 9 | 0 | 0 | 0 |
 | [ChFrame.h](ChFrame.h.tsv) | 65 | 0 | 0 | 1 |
 | [ChFrameMoving.h](ChFrameMoving.h.tsv) | 72 | 0 | 0 | 1 |
-| [ChMatrix.h](ChMatrix.h.tsv) | 37 | 9 | 9 | 9 |
+| [ChMatrix.h](ChMatrix.h.tsv) | 37 | 8 | 8 | 8 |
 | [ChMatrix33.h](ChMatrix33.h.tsv) | 36 | 1 | 1 | 1 |
 | [ChMatrixEigenExtensions.h](ChMatrixEigenExtensions.h.tsv) | 8 | 0 | 0 | 0 |
 | [ChMatrixMBD.h](ChMatrixMBD.h.tsv) | 31 | 0 | 0 | 0 |
@@ -69,6 +69,7 @@ test evidence can still have an implementation.
 | [ChShaftsTorque.h](ChShaftsTorque.h.tsv) | 12 | 5 | 5 | 5 |
 | [ChShaftsTorqueConverter.h](ChShaftsTorqueConverter.h.tsv) | 26 | 3 | 3 | 3 |
 | [ChShaftsTorsionSpring.h](ChShaftsTorsionSpring.h.tsv) | 11 | 3 | 3 | 3 |
+| [ChSystem.h](ChSystem.h.tsv) | 10 | 0 | 0 | 0 |
 | [ChKRMBlock.h](ChKRMBlock.h.tsv) | 14 | 1 | 1 | 1 |
 | [ChSolverADMM.h](ChSolverADMM.h.tsv) | 34 | 1 | 1 | 1 |
 | [ChSolverAPGD.h](ChSolverAPGD.h.tsv) | 5 | 0 | 0 | 0 |
@@ -92,11 +93,11 @@ test evidence can still have an implementation.
 | [ChSolverMumps.h](ChSolverMumps.h.tsv) | 9 | 4 | 4 | 4 |
 | [ChSolverPardisoMKL.h](ChSolverPardisoMKL.h.tsv) | 13 | 10 | 10 | 10 |
 | [ChParserMbsYAML.h](ChParserMbsYAML.h.tsv) | 79 | 46 | 46 | 46 |
-| [ChBlender.h](ChBlender.h.tsv) | 50 | 12 | 12 | 12 |
+| [ChBlender.h](ChBlender.h.tsv) | 50 | 11 | 11 | 11 |
 | [ChSystem.i](ChSystem.i.tsv) | 22 | 16 | 16 | 16 |
 | [FMU_WheeledVehicle.h](FMU_WheeledVehicle.h.tsv) | 14 | 4 | 4 | 4 |
 | [ChSpindle.h](ChSpindle.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 2512 | 457 | 467 | 462 |
+| **All reviewed declarations** | 2522 | 455 | 465 | 460 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

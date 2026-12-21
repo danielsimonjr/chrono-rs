@@ -4,6 +4,8 @@
 # local support torque), then one block per member in insertion order
 # (A and B reference quaternions, element rest and current quaternion,
 # 12 end-load components, midpoint world position and orientation).
+# The driven frame appends two speed commands, actuator force, torque,
+# total instantaneous power and cumulative end-step work.
 set -euo pipefail
 build=$(realpath "${1:?Provide a shared Chrono_core build}")
 mkdir -p "${2:?Provide an output directory}"
@@ -16,12 +18,16 @@ tmp=$(mktemp -d "$out/euler.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 cat > "$tmp/probe.cpp" <<'CPP'
 #include <array>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <memory>
 #include "chrono/fea/ChBuilderBeam.h"
 #include "chrono/fea/ChMesh.h"
+#include "chrono/functions/ChFunctionConst.h"
 #include "chrono/physics/ChLinkMate.h"
+#include "chrono/physics/ChLinkMotorLinearSpeed.h"
+#include "chrono/physics/ChLinkMotorRotationSpeed.h"
 #include "chrono/physics/ChSystemSMC.h"
 #include "chrono/solver/ChDirectSolverLS.h"
 #include "chrono/timestepper/ChTimestepperImplicit.h"
@@ -29,13 +35,17 @@ using namespace chrono;
 using namespace chrono::fea;
 
 
-int main() {
-    std::cout << std::setprecision(17);
-    auto xyz=[](const ChVector3d& p){std::cout << ',' << p.x() << ',' << p.y() << ',' << p.z();};
-    auto quat=[](const ChQuaternion<>& q){
-        std::cout << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3();
-    };
-    for (int trial : {0,1}) {
+int main(int argc, char** argv) {
+    if (argc!=2) return 1;
+    std::ofstream driven(argv[1]);
+    if (!driven) return 1;
+    for (int trial : {0,1,2}) {
+        std::ostream& out=trial==2 ? driven : std::cout;
+        out << std::setprecision(17);
+        auto xyz=[&](const ChVector3d& p){out << ',' << p.x() << ',' << p.y() << ',' << p.z();};
+        auto quat=[&](const ChQuaternion<>& q){
+            out << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3();
+        };
         ChSystemSMC sys;
         sys.SetNumThreads(1,1,1);
         sys.SetGravitationalAcceleration({0,0,-9.81});
@@ -86,15 +96,38 @@ int main() {
         auto ground=std::make_shared<ChBody>();
         ground->SetFixed(true);
         sys.Add(ground);
-        std::array<std::shared_ptr<ChLinkMateFix>,4> clamps;
-        for (int i : {0,3}) {
-            if (i && !trial) continue;
-            auto clamp=std::make_shared<ChLinkMateFix>();
-            clamp->Initialize(nodes[i],ground);
-            sys.Add(clamp);
-            clamps[i]=clamp;
+        std::array<std::shared_ptr<ChLink>,4> clamps;
+        auto linear=std::make_shared<ChLinkMotorLinearSpeed>();
+        auto rotary=std::make_shared<ChLinkMotorRotationSpeed>();
+        auto translation=std::make_shared<ChFunctionConst>(0.);
+        auto rotation=std::make_shared<ChFunctionConst>(0.);
+        if (trial==2) {
+            linear->SetSpeedFunction(translation);
+            linear->SetAvoidPositionDrift(false);
+            linear->Initialize(nodes[0],ground,ChFramed(nodes[0]->GetPos(),QUNIT));
+            rotary->SetSpeedFunction(rotation);
+            rotary->AvoidAngleDrift(false);
+            rotary->Initialize(nodes[3],ground,ChFramed(nodes[3]->GetPos(),QuatFromAngleX(-CH_PI_2)));
+            sys.Add(linear);
+            sys.Add(rotary);
+            clamps[0]=linear;
+            clamps[3]=rotary;
+        } else {
+            for (int i : {0,3}) {
+                if (i && !trial) continue;
+                auto clamp=std::make_shared<ChLinkMateFix>();
+                clamp->Initialize(nodes[i],ground);
+                sys.Add(clamp);
+                clamps[i]=clamp;
+            }
         }
+        double work=0.;
         for(int step=0;step<=64;++step) {
+            auto incoming=nodes[3]->GetRot();
+            const double v=step==0 ? 0. : step<=16 ? .125 : step<=32 ? -.25 : step<=48 ? 0. : .0625;
+            const double w=step==0 ? 0. : step<=24 ? .5 : step<=40 ? -.75 : step<=56 ? .25 : 0.;
+            translation->SetConstant(v);
+            rotation->SetConstant(w);
             if (!step) {
                 sys.Setup();
                 sys.Update();
@@ -103,8 +136,13 @@ int main() {
                 nodes[1]->SetTorque(step<=32 ? ChVector3d(.2,-.05,.125) : ChVector3d(-.125,.25,0));
                 sys.DoStepDynamics(1./512);
             }
-            if (step!=1 && step!=33 && step%8) continue;
-            std::cout << trial << ',' << step << ',' << sys.GetChTime();
+            double power=0.;
+            if (trial==2) {
+                power=linear->GetMotorForce()*linear->GetMotorPosDt()
+                      + rotary->GetMotorTorque()*rotary->GetMotorAngleDt();
+                work+=power/512;
+            } else if (step!=1 && step!=33 && step%8) continue;
+            out << trial << ',' << step << ',' << sys.GetChTime();
             for (size_t i=0;i<nodes.size();++i) {
                 auto n=nodes[i];
                 xyz(n->GetPos());
@@ -113,8 +151,17 @@ int main() {
                 xyz(n->GetAngVelLocal());
                 if (clamps[i]) {
                     auto reaction=clamps[i]->GetReaction1();
-                    xyz(n->GetRot().Rotate(reaction.force));
-                    xyz(reaction.torque);
+                    if (trial==2) {
+                        // GetReaction1 is at the current motor frame. The
+                        // velocity equation used the incoming nodal frame.
+                        auto q=clamps[i]->GetFrame1Abs().GetRot();
+                        xyz(q.Rotate(reaction.force));
+                        auto t=q.Rotate(reaction.torque);
+                        xyz(i==3 ? incoming.RotateBack(t) : t);
+                    } else {
+                        xyz(n->GetRot().Rotate(reaction.force));
+                        xyz(reaction.torque);
+                    }
                 } else {
                     xyz(VNULL);
                     xyz(VNULL);
@@ -127,14 +174,18 @@ int main() {
                 quat(e->GetAbsoluteRotation());
                 ChVectorDynamic<> f(12);
                 e->ComputeInternalForces(f);
-                for(int j=0;j<12;++j) std::cout << ',' << f(j);
+                for(int j=0;j<12;++j) out << ',' << f(j);
                 ChVector3d p;
                 ChQuaternion<> q;
                 e->EvaluateSectionFrame(0.,p,q);
                 xyz(p);
                 quat(q);
             }
-            std::cout << '\n';
+            if (trial==2) {
+                out << ',' << v << ',' << w << ',' << linear->GetMotorForce() << ','
+                    << rotary->GetMotorTorque() << ',' << power << ',' << work;
+            }
+            out << '\n';
         }
     }
 }
@@ -142,5 +193,6 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/probe.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/probe"
-"$tmp/probe" > "$out/euler-frame.csv"
+"$tmp/probe" "$out/euler-support.csv" > "$out/euler-frame.csv"
 awk -F, 'NF!=184+35*$1 || /nan|inf/ {exit 1} END {if (NR!=22) exit 1}' "$out/euler-frame.csv"
+awk -F, 'NF!=225 || /nan|inf/ {exit 1} END {if (NR!=65) exit 1}' "$out/euler-support.csv"

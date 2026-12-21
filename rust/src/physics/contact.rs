@@ -32,6 +32,66 @@ pub struct ContactLoad {
     pub torque: Vec3,
 }
 
+/// Accepted contact loads in world axes. Chrono reports the lever-arm
+/// moment separately from direct rolling and spinning torques.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ContactWrench {
+    /// Net force in N, corresponding to ChBody::GetContactForce().
+    pub force: Vec3,
+    /// Force moment in N·m about the updated center, as in ChBody::GetContactTorque().
+    pub torque: Vec3,
+    /// Direct couple in N·m from the contact callbacks.
+    pub couple: Vec3,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Moments {
+    pub(super) start: Vec3,
+    torque: Vec3,
+    couple: Vec3,
+}
+
+impl super::System {
+    // SumAllContactForces uses the accepted pose but the original physical
+    // witnesses. Accumulate the two moment terms independently, avoiding
+    // subtraction of a potentially much larger direct couple.
+    pub(super) fn store_contact_moments(&mut self) {
+        self.contact_moments.clear();
+        if self.contact_reports.is_empty() {
+            return;
+        }
+        self.contact_moments
+            .extend(self.bodies.iter().map(|body| Moments {
+                start: body.position,
+                ..Moments::default()
+            }));
+        for report in &self.contact_reports {
+            let Hit { a, b, contact } = report.hit;
+            self.contact_moments[a].torque -=
+                (contact.point_a - self.next[a].position).cross(report.force);
+            self.contact_moments[b].torque +=
+                (contact.point_b - self.next[b].position).cross(report.force);
+            self.contact_moments[a].couple -= report.torque;
+            self.contact_moments[b].couple += report.torque;
+        }
+    }
+
+    /// Forces, force moment about the end-of-step center and direct couple
+    /// from the last accepted rigid step. Later edits to the pose do not
+    /// move this origin. Zero before stepping, after restore or when clear
+    /// of contacts. Unknown bodies or unrepresentable moments return None.
+    /// For the combined moment about another point, use [Self::contact_load_at].
+    pub fn contact_wrench(&self, id: usize) -> Option<ContactWrench> {
+        let force = self.contact_load(id)?.force;
+        let m = self.contact_moments.get(id).copied().unwrap_or_default();
+        (m.torque.is_finite() && m.couple.is_finite()).then_some(ContactWrench {
+            force,
+            torque: m.torque,
+            couple: m.couple,
+        })
+    }
+}
+
 impl ContactLoad {
     pub(crate) fn add(&mut self, force: Vec3, arm: Vec3) {
         self.force += force;

@@ -2,6 +2,10 @@
 # Also produces methods.csv with mounted Fiala and TMeasy loads across a ramp.
 # Fields: tire, method, step, center X,Z, camber, vx,vy,vz, spin, depth, wheel
 # force XYZ, wheel moment XYZ, post-step bristles XY (zero for Fiala).
+# braking.csv: freely moving, braked TMeasy wheel on the same road. Columns:
+# method, step, brake torque, geometric overlap, depth, effective radius, tire
+# omega, internal slip and angle, slip angle and camber, force XYZ, moment XYZ,
+# bristles XY, post-step center XYZ, velocity XYZ, spindle and carrier spin XYZ.
 # Usage: bash tire-tmeasy.sh BUILD OUT
 # Chrono ChTMeasyTire on prescribed wheel states. Headerless cpp.csv columns:
 # pattern, step, h, height, camber, vx, vy, vz, spin, road mu, depth,
@@ -23,6 +27,9 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include <iostream>
 #include <stdexcept>
 #include "chrono/physics/ChSystemNSC.h"
+#include "chrono/physics/ChLinkRevolute.h"
+#include "chrono/physics/ChLinkLockBrake.h"
+#include "chrono/solver/ChDirectSolverLS.h"
 // Build the original vehicle components together on a core-only installation.
 #include "chrono_vehicle/ChPart.cpp"
 #include "chrono_vehicle/ChSubsysDefs.cpp"
@@ -185,6 +192,85 @@ void methods(std::ostream& out, int model, int method) {
     }
 }
 
+// HMMWV_Wheel.json, including unsprung mass. The wheel and carrier both
+// move freely under gravity and exchange an internal hub brake torque.
+class MountedRim : public Rim {
+  public:
+    double GetWheelMass() const override { return 18.8; }
+    const ChVector3d& GetWheelInertia() const override {
+        static ChVector3d inertia(.4634, .6243, .4634);
+        return inertia;
+    }
+};
+
+void braking(std::ostream& out, int method) {
+    ChSystemNSC sys;
+    sys.SetNumThreads(1);
+    sys.SetSolver(std::make_shared<ChSolverSparseQR>());
+    sys.SetGravitationalAcceleration({0,0,-9.81});
+    sys.SetTimestepperType(ChTimestepper::Type::EULER_IMPLICIT_LINEARIZED);
+    auto carrier=std::make_shared<ChBody>();
+    auto spindle=std::make_shared<ChSpindle>();
+    ChVector3d p(-.82,0,.455), speed(4.75,.2,0);
+    carrier->SetMass(325);
+    carrier->SetInertiaXX({200,200,200});
+    carrier->SetPos(p);
+    carrier->SetPosDt(speed);
+    sys.AddBody(carrier);
+    spindle->SetMass(10);
+    spindle->SetInertiaXX({1.5,1.5,1.5});
+    spindle->SetPos(p);
+    spindle->SetPosDt(speed);
+    spindle->SetAngVelLocal({0,14,0});
+    sys.AddBody(spindle);
+    auto rim=std::make_shared<MountedRim>();
+    rim->Initialize(nullptr,spindle,LEFT);
+    auto truck=std::make_shared<TestTire>(false);
+    std::shared_ptr<ChTire> tire=truck;
+    constexpr double dt=.001;
+    tire->SetCollisionType(static_cast<ChTire::CollisionType>(method));
+    tire->SetStepsize(dt);
+    tire->Initialize(rim);
+    ChFramed axis(p,QuatFromAngleX(CH_PI_2));
+    auto hub=std::make_shared<ChLinkRevolute>();
+    hub->Initialize(spindle,carrier,axis);
+    sys.AddLink(hub);
+    auto brake=std::make_shared<ChLinkLockBrake>();
+    brake->Initialize(spindle,carrier,axis);
+    sys.AddLink(brake);
+    Road road;
+    bool was_touching=false;
+    for(int step=1; step<=800; ++step) {
+        brake->SetBrakeTorque(step>50 && step<=220 ? 400 : 0);
+        spindle->EmptyTireAccumulator();
+        tire->Synchronize(sys.GetChTime(),road);
+        tire->Advance(dt);
+        auto load=tire->ReportTireForce(&road);
+        spindle->AccumulateTireForce(load);
+        auto b=truck->bristles();
+        bool touching=truck->GetRadius() < .4699;
+        sys.ForceUpdate();
+        if(!sys.DoStepDynamics(dt)) throw std::runtime_error("hub stepping failed");
+        bool sample=step==1 || step%10==0 || step==51 || step==221 || touching!=was_touching;
+        was_touching=touching;
+        if(!sample) continue;
+        auto vec=[&](ChVector3d a){out<<','<<a.x()<<','<<a.y()<<','<<a.z();};
+        out << method << ',' << step << ',' << brake->GetBrakeTorque() << ',' << touching
+            << ',' << (touching?tire->GetDeflection():0.) << ',' << truck->GetRadius()
+            << ',' << truck->GetTireOmega() << ',' << truck->GetLongitudinalSlip_internal()
+            << ',' << truck->GetSlipAngle_internal() << ',' << (touching?tire->GetSlipAngle():0.)
+            << ',' << (touching?tire->GetCamberAngle():0.);
+        vec(load.force);
+        vec(load.moment);
+        out << ',' << b.x() << ',' << b.y();
+        vec(spindle->GetPos());
+        vec(spindle->GetPosDt());
+        vec(spindle->GetAngVelParent());
+        vec(carrier->GetAngVelParent());
+        out << '\n';
+    }
+}
+
 int main(int, char** argv) {
     std::ofstream out(argv[1]);
     out<<std::setprecision(17);
@@ -194,10 +280,14 @@ int main(int, char** argv) {
     std::cout<<std::setprecision(17);
     run(0);
     run(1);
+    std::ofstream brake(argv[2]);
+    brake<<std::setprecision(17);
+    for (int method : {0,1,2}) braking(brake,method);
+    if (!brake) throw std::runtime_error("failed to write braking.csv");
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -ffunction-sections -fdata-sections -Wl,--gc-sections \
     -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-"$tmp/reference" "$out/methods.csv" > "$out/cpp.csv"
+"$tmp/reference" "$out/methods.csv" "$out/braking.csv" > "$out/cpp.csv"

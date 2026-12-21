@@ -17,7 +17,7 @@ pub use fiala::FialaTire;
 pub use rig::{
     CarrierRig, CarrierState, RigExchange, RigParticipant, RigState, SlipActuation, SlipRig,
 };
-pub use tmeasy::TMeasyTire;
+pub use tmeasy::{TMeasyKinematics, TMeasyTire};
 
 /// Rim properties from a Chrono Wheel file. The dimensions are for display
 /// only and are both zero when the file omits visualization.
@@ -479,6 +479,24 @@ impl System {
             yaw: (-dir.x).atan2(dir.y),
             camber: (-axle.z).atan(),
         })
+    }
+
+    /// Sample current TMeasy slip without changing tread deflection.
+    /// Returns None for an invalid handle, bare wheel or different tire model.
+    pub fn tmeasy_kinematics(&self, id: usize) -> Option<TMeasyKinematics> {
+        let wheel = self.wheels.get(id)?;
+        let Tire::TMeasy(tire, _) = wheel.tire.as_ref()? else {
+            return None;
+        };
+        let (state, patch) = wheel.probe(self.bodies(), &self.wheel_terrain)?;
+        let Some(hit) = patch else {
+            return Some(TMeasyKinematics {
+                effective_radius: tire.radius,
+                ..Default::default()
+            });
+        };
+        let axes = contact_axes(state.orientation.rotate(Vec3::Y), hit, wheel.method);
+        tire.kinematics(&state, hit, axes)
     }
 
     /// Compare ChTire::CalculateKinematics with the mounted Fiala force law.

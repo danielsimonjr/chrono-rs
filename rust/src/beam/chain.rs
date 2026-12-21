@@ -18,6 +18,7 @@ pub(super) fn solve(
         active,
         dofs,
         rhs,
+        &[],
         equations.enumerate().map(|(e, eq)| ([e, e + 1], eq)),
     )
 }
@@ -28,6 +29,7 @@ pub(super) fn solve_indexed(
     active: &[Option<usize>],
     dofs: usize,
     rhs: &mut [Vec3],
+    prescribed: &[[Vec3; 2]],
     equations: impl Iterator<Item = ([usize; 2], Option<Equation>)>,
 ) -> Option<Vec<f64>> {
     let mut entries = Vec::new();
@@ -55,6 +57,11 @@ pub(super) fn solve_indexed(
                     } else {
                         constrained.push((6 * ends[i / 6] + i % 6, c, value));
                     }
+                } else if !prescribed.is_empty() {
+                    // Eliminate known end velocities from every equation,
+                    // including supported rows used for reaction recovery.
+                    rhs[2 * ends[i / 6] + (i % 6) / 3][i % 3] -=
+                        value * prescribed[ends[j / 6]][(j % 6) / 3][j % 3];
                 }
             }
         }

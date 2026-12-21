@@ -2,8 +2,9 @@
 use super::geometry::{DATA, INPUT};
 use crate::constrained_hht::{
     AdaptiveHht, AssemblyLevel, AssemblyReport, AssemblySettings, Convergence, Hht, ImplicitMethod,
-    ImplicitReport, ImplicitSettings, JacobianUpdate, Model, NewmarkSettings, SliderAssembly,
-    SliderJoint, SliderPendulum, State, StepControl, StepPolicy, StepReport,
+    ImplicitReport, ImplicitSettings, JacobianUpdate, KinematicsReport, Model, NewmarkSettings,
+    SliderAssembly, SliderJoint, SliderPendulum, State, StepControl, StepPolicy, StepReport,
+    SystemAssemblyReport, SystemAssemblySettings,
 };
 use crate::solver::ChronoPsor;
 use crate::timestepper::{ExplicitMethod, ExplicitStepper, Projection};
@@ -926,6 +927,169 @@ pub extern "C" fn slider_assemble(
                 .assemble(level, settings)
                 .ok()
                 .map(append_assembly_report)
+        }),
+        _ => None,
+    }
+    .unwrap_or(0)
+}
+
+fn system_assembly_data(report: SystemAssemblyReport) -> [f64; 7] {
+    [
+        report.exit_flag as usize as f64,
+        report.position_solves as f64,
+        report.solve_calls as f64,
+        report.model_size,
+        report.position_residual,
+        report.velocity_residual,
+        report.acceleration_error,
+    ]
+}
+
+fn append_system_assembly(report: SystemAssemblyReport) -> usize {
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend(system_assembly_data(report));
+        out.len()
+    })
+}
+
+/// ChSystem::DoAssembly. A zero sweep limit selects direct elimination.
+#[no_mangle]
+pub extern "C" fn slider_do_assembly(
+    kind: u32,
+    action: u32,
+    max_iterations: usize,
+    relative_tolerance_update: f64,
+    absolute_tolerance_update: f64,
+    absolute_tolerance_residual: f64,
+    acceleration_tolerance: f64,
+    sweeps: usize,
+    tolerance: f64,
+    omega: f64,
+    sharpness: f64,
+) -> usize {
+    let Some(level) = AssemblyLevel::from_mask(action) else {
+        return 0;
+    };
+    let settings = SystemAssemblySettings {
+        max_iterations,
+        relative_tolerance_update,
+        absolute_tolerance_update,
+        absolute_tolerance_residual,
+        acceleration_tolerance,
+        solver: (sweeps != 0).then_some(ChronoPsor {
+            max_iterations: sweeps,
+            tolerance,
+            omega,
+            sharpness,
+            warm_start: false,
+        }),
+    };
+    match kind {
+        0 => PENDULUM.with_borrow_mut(|simulation| {
+            let (model, hht, mut state, _) = (*simulation)?;
+            let report = state.do_assembly(&model, level, settings).ok()?;
+            if !model.energy(&state).is_finite() {
+                return None;
+            }
+            *simulation = Some((model, hht, state, None));
+            Some(append_system_assembly(report))
+        }),
+        1 => ASSEMBLY.with_borrow_mut(|simulation| {
+            let (assembly, _) = simulation.as_mut()?;
+            assembly
+                .do_assembly(level, settings)
+                .ok()
+                .map(append_system_assembly)
+        }),
+        _ => None,
+    }
+    .unwrap_or(0)
+}
+
+fn append_kinematics(report: KinematicsReport) -> usize {
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([
+            report.exit_flag as usize as f64,
+            report.steps as f64,
+            report.last_step,
+            report.position_solves as f64,
+            report.solve_calls as f64,
+        ]);
+        if let Some(last) = report.last {
+            out.extend(system_assembly_data(last));
+        }
+        out.len()
+    })
+}
+
+/// One signed kinematic step (0) or repeated positive frame steps (1).
+#[no_mangle]
+pub extern "C" fn slider_kinematics(
+    kind: u32,
+    frame: u32,
+    target: f64,
+    step: f64,
+    acceleration_tolerance: f64,
+    sweeps: usize,
+    tolerance: f64,
+    omega: f64,
+    sharpness: f64,
+) -> usize {
+    if frame > 1 || !target.is_finite() {
+        return 0;
+    }
+    let settings = SystemAssemblySettings {
+        acceleration_tolerance,
+        solver: (sweeps != 0).then_some(ChronoPsor {
+            max_iterations: sweeps,
+            tolerance,
+            omega,
+            sharpness,
+            warm_start: false,
+        }),
+        ..Default::default()
+    };
+    let within_budget = |time: f64| {
+        // Bound nested PSOR work before attempting a multi-step frame.
+        frame == 0
+            || target <= time
+            || sweeps == 0
+            || ((target - time) / step).ceil() * (sweeps as f64) <= 1_000_000.
+    };
+    match kind {
+        0 => PENDULUM.with_borrow_mut(|simulation| {
+            let (model, hht, mut state, _) = (*simulation)?;
+            if !within_budget(state.time) {
+                return None;
+            }
+            let report = if frame == 0 {
+                state.do_step_kinematics(&model, step, settings)
+            } else {
+                state.do_frame_kinematics(&model, target, step, settings)
+            }
+            .ok()?;
+            if !model.energy(&state).is_finite() {
+                return None;
+            }
+            if report.steps != 0 {
+                *simulation = Some((model, hht, state, None));
+            }
+            Some(append_kinematics(report))
+        }),
+        1 => ASSEMBLY.with_borrow_mut(|simulation| {
+            let (assembly, _) = simulation.as_mut()?;
+            if !within_budget(assembly.state().time) {
+                return None;
+            }
+            let report = if frame == 0 {
+                assembly.do_step_kinematics(step, settings)
+            } else {
+                assembly.do_frame_kinematics(target, step, settings)
+            }
+            .ok()?;
+            Some(append_kinematics(report))
         }),
         _ => None,
     }

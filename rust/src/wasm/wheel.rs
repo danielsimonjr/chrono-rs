@@ -395,6 +395,29 @@ pub extern "C" fn slip_rig_advance(dt: f64) -> usize {
 }
 
 #[no_mangle]
+pub extern "C" fn wheel_tmeasy_kinematics(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(s) = world.tmeasy_kinematics(id) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend([
+                f64::from(s.in_contact),
+                s.depth,
+                s.effective_radius,
+                s.omega,
+                s.internal_slip,
+                s.internal_angle,
+                s.slip_angle,
+                s.camber,
+            ]);
+            data.len()
+        })
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn wheel_fiala_kinematics(id: usize) -> usize {
     WORLD.with_borrow(|world| {
         let Some(state) = world.fiala_kinematics(id) else {

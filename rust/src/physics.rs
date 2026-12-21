@@ -25,7 +25,7 @@ use crate::loads::{BodyLoad, Bushing};
 use crate::math::{Frame, Quat, Vec3};
 use crate::solver::{Apgd, ChronoPsor, PJacobi};
 use crate::tsda::ForceLaw;
-pub use contact::{ContactLoad, ContactReport, Hit, MeshContactMode};
+pub use contact::{ContactLoad, ContactReport, ContactWrench, Hit, MeshContactMode};
 pub use contact_work::{ContactPower, ContactWork};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -685,7 +685,7 @@ pub struct System {
     sweep: Sweep,
     hits: Vec<Hit>,
     contact_loads: Vec<ContactLoad>,
-    contact_centers: Vec<Vec3>,
+    contact_moments: Vec<contact::Moments>,
     trial_contact_loads: Vec<ContactLoad>,
     trial_contact_reactions: Vec<ContactLoad>,
     contact_reports: Vec<ContactReport>,
@@ -735,7 +735,7 @@ impl System {
             sweep: Sweep::default(),
             hits: Vec::new(),
             contact_loads: Vec::new(),
-            contact_centers: Vec::new(),
+            contact_moments: Vec::new(),
             trial_contact_loads: Vec::new(),
             trial_contact_reactions: Vec::new(),
             contact_reports: Vec::new(),
@@ -1345,7 +1345,7 @@ impl System {
         }
         let mut load = self.contact_load(id)?;
         if load.force != Vec3::ZERO {
-            load.torque += (*self.contact_centers.get(id)? - point).cross(load.force);
+            load.torque += (self.contact_moments.get(id)?.start - point).cross(load.force);
         }
         load.torque.is_finite().then_some(load)
     }
@@ -1569,6 +1569,9 @@ impl System {
         self.trial_contact_reactions
             .resize(count, ContactLoad::default());
         if !self.hits.is_empty() {
+            self.contact_moments
+                .try_reserve(self.bodies.len().saturating_sub(self.contact_moments.len()))
+                .map_err(|_| Error::InvalidBody)?;
             self.trial_contact_loads
                 .resize(self.bodies.len(), ContactLoad::default());
         }
@@ -1728,13 +1731,6 @@ impl System {
         if let (Some(grid), Some(trial)) = (&mut self.scm, soil) {
             grid.commit(trial);
         }
-        // Keep the moment origins with the committed loads. The next step
-        // reuses the trial bodies even if that step ultimately fails.
-        self.contact_centers.clear();
-        if !self.trial_contact_loads.is_empty() {
-            self.contact_centers
-                .extend(self.bodies.iter().map(|b| b.position));
-        }
         self.contact_reports.clear();
         self.contact_reports
             .extend(
@@ -1747,6 +1743,7 @@ impl System {
                         torque: r.torque,
                     }),
             );
+        self.store_contact_moments();
         std::mem::swap(&mut self.contact_loads, &mut self.trial_contact_loads);
         for joint in &mut self.joints {
             if let crate::joints::Joint::Drive(drive) = joint {

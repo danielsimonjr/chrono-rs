@@ -1,21 +1,22 @@
 //! ChLinkMateGeneric and ChLinkMotorRotation rows for displaced markers and archived solvers.
-//! Each motor contributes six rows. A moving carrier contributes to every
-//! incident link, so its reaction changes the velocity seen by the next link.
+//! Motors contribute six rows and passive revolute mates contribute five.
+//! A moving carrier contributes to every incident link, so its reaction
+//! changes the velocity seen by the next link.
 
-use super::{Motor, SystemSolver};
+use super::{Link, SystemSolver};
 use crate::{
-    math::{Frame, Quat, Vec3},
+    math::{Frame, Quat, Vec3, Wrench},
     physics::Body,
     solver::Constraint,
 };
 
 #[derive(Clone, Debug)]
 pub(super) struct Anchor {
-    motor: Motor,
+    link: Link,
     solver: SystemSolver,
     reactions: [f64; 6],
     pub(super) phase: f64,
-    pub torque: f64,
+    pub reaction: Wrench,
 }
 
 pub(super) struct Command {
@@ -38,7 +39,7 @@ fn append_block(jac: &mut Vec<(usize, f64)>, offset: usize, v: Vec3, w: Vec3) {
     );
 }
 
-impl Motor {
+impl Link {
     // Invert EulerImplicitLinearized's pose increment using the archived
     // *outgoing* rates. The mate constraint is imposed at the incoming
     // pose, so a nonzero gap at the saved pose is expected.
@@ -82,18 +83,30 @@ impl Motor {
 }
 
 impl Anchor {
-    pub fn new(motor: Motor, solver: SystemSolver) -> Self {
+    pub fn new(link: Link, solver: SystemSolver) -> Self {
         Self {
-            motor,
+            link,
             solver,
             reactions: [0.; 6],
             phase: 0.,
-            torque: 0.,
+            reaction: Wrench::default(),
+        }
+    }
+
+    pub fn driven(&self) -> bool {
+        self.link.function.is_some()
+    }
+
+    fn width(&self) -> usize {
+        if self.driven() {
+            6
+        } else {
+            5
         }
     }
 
     pub fn relative_speed(&self, bodies: &[Body]) -> f64 {
-        let m = &self.motor;
+        let m = &self.link;
         let spin = bodies[m.first].angular_velocity - bodies[m.second].angular_velocity;
         spin.dot(m.frame.rotation.rotate(Vec3::Z))
     }
@@ -104,7 +117,7 @@ impl Anchor {
         targets: &mut impl Iterator<Item = (f64, f64)>,
         dt: f64,
     ) -> Option<Command> {
-        let command = if let Some(angle) = self.motor.angle {
+        let command = if let Some(angle) = self.link.angle {
             let (rate, end) = targets.next()?;
             Command {
                 incoming: value + angle.offset,
@@ -122,7 +135,7 @@ impl Anchor {
     }
 
     fn markers(&self, bodies: &[Body], target: f64) -> (Frame, Frame, Quat) {
-        let m = &self.motor;
+        let m = &self.link;
         let a = bodies[m.first].frame() * m.local[0];
         let b = bodies[m.second].frame() * m.local[1];
         let q = b.rotation.conjugate() * (a.rotation * Quat::from_axis_angle(Vec3::Z, -target));
@@ -149,10 +162,11 @@ impl Anchor {
             SystemSolver::PJacobi(s) => s.solver.warm_start,
         };
         if warm {
-            for (row, force) in rows
-                .iter_mut()
-                .zip(anchors.iter().flat_map(|a| a.reactions))
-            {
+            for (row, force) in rows.iter_mut().zip(
+                anchors
+                    .iter()
+                    .flat_map(|a| a.reactions.into_iter().take(a.width())),
+            ) {
                 row.lambda = dt * force;
             }
         }
@@ -182,10 +196,10 @@ impl Anchor {
             }
         };
         if warm {
-            for (row, force) in rows
-                .iter()
-                .zip(anchors.iter_mut().flat_map(|a| &mut a.reactions))
-            {
+            for (row, force) in rows.iter().zip(anchors.iter_mut().flat_map(|a| {
+                let width = a.width();
+                &mut a.reactions[..width]
+            })) {
                 *force = row.lambda * dt.recip();
                 if !force.is_finite() {
                     return None;
@@ -205,17 +219,17 @@ impl Anchor {
         dt: f64,
     ) -> Option<()> {
         let (a, b, q) = self.markers(bodies, command.incoming);
-        if q.w.abs() <= 1e-12 {
+        if self.driven() && q.w.abs() <= 1e-12 {
             return None;
         }
-        let [first, second] = [self.motor.first, self.motor.second];
+        let [first, second] = [self.link.first, self.link.second];
         let error = a.position - b.position;
         // Both derivatives use the first anchor. The second marker's axes
         // rotate with body 2, adding the separation to its moment arm.
         let local_a = bodies[first].orientation.conjugate();
         let local_b = bodies[second].orientation.conjugate();
-        let arm_a = self.motor.local[0].position;
-        let arm_b = self.motor.local[1].position + local_b.rotate(error);
+        let arm_a = self.link.local[0].position;
+        let arm_b = self.link.local[1].position + local_b.rotate(error);
         let axes = [Vec3::X, Vec3::Y, Vec3::Z];
         let correction = |c: f64| (c / dt).clamp(-recovery, recovery);
         let capacity = if bodies[first].fixed || bodies[second].fixed {
@@ -239,7 +253,7 @@ impl Anchor {
             }
             rows.push(Constraint::bilateral(jac, correction(error.dot(n))));
         }
-        for axis in axes {
+        for &axis in &axes[..self.width() - 3] {
             let w = b.rotation.rotate(project(q, axis));
             let mut jac = Vec::with_capacity(capacity);
             if !bodies[first].fixed {
@@ -256,7 +270,7 @@ impl Anchor {
     }
 
     /// Gather DOFs in body order and Jacobian rows in link order. The
-    /// caller checked that each tree has one motor per free body.
+    /// caller checked that each tree has one link per free body.
     pub fn step_all(
         anchors: &mut [Self],
         bodies: &mut [Body],
@@ -316,12 +330,11 @@ impl Anchor {
             rotor.angular_velocity = rotor.orientation.rotate(spin);
             rotor.validate().ok()?;
         }
-        for ((anchor, command), block) in anchors
-            .iter_mut()
-            .zip(commands)
-            .zip(rows.as_chunks::<6>().0)
-        {
+        let mut remaining = rows.as_slice();
+        for (anchor, command) in anchors.iter_mut().zip(commands) {
+            let (block, rest) = remaining.split_at(anchor.width());
             anchor.scatter(bodies, command, block, dt)?;
+            remaining = rest;
         }
         Some(())
     }
@@ -330,16 +343,25 @@ impl Anchor {
         &mut self,
         bodies: &[Body],
         command: Command,
-        rows: &[Constraint; 6],
+        rows: &[Constraint],
         dt: f64,
     ) -> Option<()> {
         // ChLinkMate scatters its reaction in the updated second marker,
         // including the moment of the force due to the remaining gap.
         let (a, b, q) = self.markers(bodies, command.outgoing);
         let gap = b.rotation.conjugate().rotate(a.position - b.position);
-        let impulse = |i: usize| Vec3::new(rows[i].lambda, rows[i + 1].lambda, rows[i + 2].lambda);
-        self.torque = (gap.cross(impulse(0)) + project(q, impulse(3))).z / dt;
+        // GetReaction2 uses minus the multipliers, including the moment
+        // arm caused by a residual gap. Passive mates omit the Rz row.
+        let linear = -Vec3::new(rows[0].lambda, rows[1].lambda, rows[2].lambda);
+        let couple = -Vec3::new(
+            rows[3].lambda,
+            rows[4].lambda,
+            rows.get(5).map_or(0., |r| r.lambda),
+        );
+        let force = linear / dt;
+        let torque = (gap.cross(linear) + project(q, couple)) / dt;
+        self.reaction = Wrench { force, torque };
         self.phase = command.outgoing;
-        self.torque.is_finite().then_some(())
+        (force.is_finite() && torque.is_finite()).then_some(())
     }
 }

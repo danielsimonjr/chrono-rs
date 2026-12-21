@@ -275,11 +275,17 @@ function sliderControl(wasm, name, decode, width, stiffness) {
 
     // ChAssemblyAnalysis. Masks combine 1 (position), 2 (velocity)
     // and 4 (acceleration). The analysis leaves simulation time fixed.
-    function assemble(level = "FULL", options = {}) {
+    const assemblyFlags = ["NOT_CONVERGED", "SUCCESS", "ABSTOL_RESIDUAL", "RELTOL_UPDATE",
+        "ABSTOL_UPDATE", "ACCELERATION_INACCURATE"];
+    function assemblyAction(level) {
         const levels = ["POSITION", "VELOCITY", "POSITION_VELOCITY", "ACCELERATION",
             "POSITION_ACCELERATION", "VELOCITY_ACCELERATION", "FULL"];
         const action = typeof level === "string" ? levels.indexOf(level) + 1 : level;
         check(Number.isInteger(action) && ((action > 0 && action <= 7) || action === 65535));
+        return action;
+    }
+    function assemble(level = "FULL", options = {}) {
+        const action = assemblyAction(level);
         check(isArchiveRecord(options));
         const { dt = 1e-7, maxIterations = 10, relativeToleranceUpdate = 1e-6,
             absoluteToleranceUpdate = 1e-6, absoluteToleranceResidual = 1e-10, biasInterval = 0,
@@ -293,11 +299,65 @@ function sliderControl(wasm, name, decode, width, stiffness) {
         check(count === (full ? 16 : 8));
         const data = geometryResult(wasm, count);
         const [flag, lastIterations, positionSolves, solveCalls, lastResidualNorm, lastUpdateNorm] = data;
-        const exitFlag = ["NOT_CONVERGED", "SUCCESS", "ABSTOL_RESIDUAL", "RELTOL_UPDATE", "ABSTOL_UPDATE"][flag];
+        const exitFlag = assemblyFlags[flag];
         // Chrono's last norm getters retain their initial values.
         return { exitFlag, lastIterations, positionSolves, solveCalls, lastResidualNorm, lastUpdateNorm,
             multipliers: data.slice(6), settings: { dt, maxIterations, relativeToleranceUpdate,
                 absoluteToleranceUpdate, absoluteToleranceResidual, biasInterval } };
+    }
+
+    function assemblySolver(solver) {
+        check(solver === null || isArchiveRecord(solver));
+        const { maxIterations: sweeps = 50, tolerance = 0, omega = 1, sharpness = 1, ...unknown } = solver ?? {};
+        check(!Object.keys(unknown).length);
+        checkSweepSettings(sweeps, omega, sharpness, tolerance);
+        return [solver === null ? 0 : sweeps, tolerance, omega, sharpness];
+    }
+    function assemblyResult(data, accelerationTolerance) {
+        const [flag, positionSolves, solveCalls, modelSize, positionResidual, velocityResidual, accelerationError] = data;
+        return { exitFlag: assemblyFlags[flag], positionSolves, solveCalls, modelSize, positionResidual,
+            velocityResidual, accelerationError, accelerationTolerance };
+    }
+
+    // ChSystem::DoAssembly solves bilateral accelerations separately.
+    // A null solver selects direct elimination, an object selects PSOR.
+    function doAssembly(level = "FULL", options = {}) {
+        const action = assemblyAction(level);
+        check(isArchiveRecord(options));
+        const { maxIterations = 6, relativeToleranceUpdate = 1e-6, absoluteToleranceUpdate = 1e-6,
+            absoluteToleranceResidual = 1e-10, accelerationTolerance = 1e-4, solver = null, ...extra } = options;
+        check(!Object.keys(extra).length && Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 256);
+        check([relativeToleranceUpdate, absoluteToleranceUpdate, absoluteToleranceResidual, accelerationTolerance]
+            .every(Number.isFinite));
+        const full = name === "slider_assembly_controlled";
+        const count = wasm.slider_do_assembly(+full, action, maxIterations, relativeToleranceUpdate,
+            absoluteToleranceUpdate, absoluteToleranceResidual, accelerationTolerance,
+            ...assemblySolver(solver));
+        check(count === 7);
+        return assemblyResult(geometryResult(wasm, count), accelerationTolerance);
+    }
+
+    // Kinematics changes time and assembles the constraints. It leaves
+    // unconstrained coordinates unintegrated. A no-op frame has no last
+    // assembly and preserves the model's prior work counters.
+    function kinematics(frame, target, stepSize, options) {
+        check(isArchiveRecord(options) && [target, stepSize].every(Number.isFinite));
+        const { accelerationTolerance = 1e-4, solver = null, ...extra } = options;
+        check(!Object.keys(extra).length && Number.isFinite(accelerationTolerance));
+        const full = name === "slider_assembly_controlled";
+        const count = wasm.slider_kinematics(+full, +frame, target, stepSize, accelerationTolerance,
+            ...assemblySolver(solver));
+        check(count === 5 || count === 12);
+        const data = geometryResult(wasm, count);
+        const [flag, steps, lastStep, positionSolves, solveCalls] = data;
+        const last = steps ? assemblyResult(data.slice(5), accelerationTolerance) : null;
+        return { exitFlag: assemblyFlags[flag], steps, lastStep, positionSolves, solveCalls, last };
+    }
+    function doStepKinematics(stepSize, options = {}) {
+        return kinematics(false, 0, stepSize, options);
+    }
+    function doFrameKinematics(frameTime, stepSize, options = {}) {
+        return kinematics(true, frameTime, stepSize, options);
     }
 
     function constraintBias(interval = 0, lookAhead = false) {
@@ -307,7 +367,8 @@ function sliderControl(wasm, name, decode, width, stiffness) {
         check(count === (full ? 10 : 2));
         return geometryResult(wasm, count);
     }
-    return { stepControlled, stepNewmark, stepImplicit, stepExplicit, stepProjected, assemble, constraintBias };
+    return { stepControlled, stepNewmark, stepImplicit, stepExplicit, stepProjected, assemble, doAssembly,
+        doStepKinematics, doFrameKinematics, constraintBias };
 }
 
 // Emit a serialized sensor_msgs/msg/Imu packet on each scheduled tick.
@@ -1146,6 +1207,15 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const data = Array.from(geometryResult(wasm, size));
             return { position: data.slice(0, 3), velocity: data.slice(3, 6), yaw: data[6], camber: data[7] };
         },
+        // Current TMeasy rolling slip and geometry without advancing bristles.
+        // Geometric overlap may have zero damped force. Angles in radians.
+        tmeasyKinematics(handle) {
+            const size = wasm.wheel_tmeasy_kinematics(index(handle, 2 ** 31));
+            check(size === 8);
+            const [hit, depth, effectiveRadius, omega, internalSlip, internalAngle, slipAngle, camber] =
+                geometryResult(wasm, size);
+            return { inContact: hit === 1, depth, effectiveRadius, omega, internalSlip, internalAngle, slipAngle, camber };
+        },
         // Mounted Fiala kinematics. Longitudinal slip uses the unloaded radius,
         // internal slip uses the loaded radius. Angles in radians. All values
         // are zero when clear of the road. Invalid handles and models throw.
@@ -1425,6 +1495,13 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         // Last successful step's world load about the starting COM or a chosen world point.
         contactLoad: body => bodyLoad(wasm.body_contact_load, body),
+        // Chrono's force moment about the accepted center excludes the
+        // direct rolling and spinning couple, reported separately here.
+        contactWrench(body) {
+            check(wasm.body_contact_wrench?.(id(body)) === 9);
+            const data = Array.from(geometryResult(wasm, 9));
+            return { force: data.slice(0, 3), torque: data.slice(3, 6), couple: data.slice(6) };
+        },
         contactLoadAt: (body, point) => bodyLoad(wasm.body_contact_load_at, body, ...vector(point)),
         solveContactRows: (inverseMass, freeVelocity, rows, friction, options = {}) =>
             solveContactRows(wasm, inverseMass, freeVelocity, rows, friction, options),
@@ -10577,10 +10654,12 @@ export async function writeMathArchive(source, name, kind, value) {
 // invalidate the running simulation. Reading or writing JSON never steps it.
 // Default PSOR and fixed-sweep PJacobi are supported. PJacobi requires
 // centered speed motors and at most 100,000 motor sweeps per step.
-// Motor trees must have one path from each rotor to a fixed support.
-// BB and APGD allow 128 motors and 10,000 motor iterations per step,
-// with BB Armijo window at most 1,000. ADMM allows 16 motors, 10,000
-// iterations and iterations × motor count squared at most 40,000.
+// Motors and passive revolute mates must form trees with one path from
+// each rotor to ground. Passive ChLinkMateGeneric records constrain XYZ,
+// RX and RY, with free local Z rotation. PJacobi requires motors only.
+// BB and APGD allow 128 links and 10,000 link iterations per step,
+// with BB Armijo window at most 1,000. ADMM allows 16 links, 10,000
+// iterations and iterations × link count squared at most 40,000.
 // Excessive pose or rate error prevents export as a checkpoint.
 export async function loadSystemArchive(source, text) {
     return systemArchive(source, text, false);
@@ -10625,6 +10704,14 @@ async function systemArchive(source, text, checkpoint) {
         check(Number.isInteger(id) && id > 0 && id <= 0x7fffffff);
         return id;
     }
+    const hingeIds = wasm.chrono_archive_hinges
+        ? geometryResult(wasm, wasm.chrono_archive_hinges()) : [0];
+    const h = hingeIds[0];
+    check(Number.isInteger(h) && h >= 0 && hingeIds.length === 1 + 3 * h);
+    const hinges = Array.from({ length: h }, (_, i) => {
+        const j = 1 + 3 * i;
+        return { id: hingeIds[j], first: hingeIds[j + 1], second: hingeIds[j + 2] };
+    });
     function snapshot(count) {
         check(count === 1 + 13 * n + m);
         const data = geometryResult(wasm, count);
@@ -10645,7 +10732,15 @@ async function systemArchive(source, text, checkpoint) {
         return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, length));
     }
     return {
-        bodyIds, motors,
+        bodyIds, motors, hinges,
+        // GetReaction2 force and moment about the second mate marker in
+        // that marker's axes. Passive and driven links have separate indices.
+        hingeReaction(index) {
+            check(Number.isInteger(index) && index >= 0 && index < h);
+            const row = geometryResult(wasm, wasm.chrono_archive_hinge_reaction(index));
+            check(row.length === 6);
+            return { force: Array.from(row.subarray(0, 3)), torque: Array.from(row.subarray(3)) };
+        },
         motorKind(index) {
             check(Number.isInteger(index) && index >= 0 && index < m);
             // Earlier readers accepted only rotation speed motors.
@@ -11050,7 +11145,41 @@ export async function createVisualModel(source) {
         }
         return data;
     }
-    function mappedExport(owners, count, yUp, data, frames, maps, materials, scene, glyphs, geometry, items) {
+    // Each link uses two owner-local frames. Its membership is independent
+    // of the bodies currently selected for display.
+    function blenderLinks(frames, count, rows, size = .04) {
+        check(Array.isArray(rows) && rows.length === frames && count > 0 && Number.isFinite(size) && size > 0);
+        let total = 0;
+        for (const row of rows) {
+            check(Array.isArray(row));
+            total += row.length;
+            check(total <= 100_000);
+        }
+        const packet = new Float64Array(1 + frames + total * 16);
+        packet[0] = size;
+        let offset = 1;
+        for (const row of rows) {
+            packet[offset++] = row.length;
+            for (const link of row) {
+                check(link && Object.keys(link).every(k => k === "bodies" || k === "anchors"));
+                const { bodies, anchors } = link;
+                check(Array.isArray(bodies) && bodies.length === 2 && Array.isArray(anchors) && anchors.length === 2);
+                for (const owner of bodies) {
+                    check(validId(owner) && owner < count);
+                    packet[offset++] = owner;
+                }
+                for (const anchor of anchors) {
+                    check(anchor && typeof anchor === "object" && !Array.isArray(anchor) && !ArrayBuffer.isView(anchor)
+                        && Object.keys(anchor).every(k => k === "position" || k === "rotation"));
+                    packet.set(vector(anchor.position ?? [0,0,0]), offset);
+                    packet.set(vehicleRotation(anchor.rotation ?? [1,0,0,0]), offset + 3);
+                    offset += 7;
+                }
+            }
+        }
+        return packet;
+    }
+    function mappedExport(owners, count, yUp, data, frames, maps, materials, scene, glyphs, geometry, items, links) {
         check(typeof wasm.visual_blender_mapped === "function");
         check(materials.length === 0 || Array.isArray(materials[0]));
         const width = materials[0]?.length ?? 0;
@@ -11106,8 +11235,10 @@ export async function createVisualModel(source) {
         }
         paths.push("");
         writeBytes(wasm, new TextEncoder().encode(paths.join("\0")));
-        const header = scene === undefined && !glyphs && !geometry && !items ? [] : blenderScene(scene === undefined ? {} : scene);
-        writeVectors(wasm, wasm.mesh_values, items ?? [], geometry ?? [], glyphs ?? [], header, owners, data, [layers.length, width], uv, values);
+        const header = scene === undefined && !glyphs && !geometry && !items && !links ? [] : blenderScene(scene === undefined ? {} : scene);
+        writeVectors(wasm, wasm.mesh_values, links ?? [], items ?? [], geometry ?? [], glyphs ?? [], header, owners, data, [layers.length, width], uv, values);
+        if (links) return wasm.visual_blender_links(owners.length, count, yUp, frames, glyphs?.length ?? 0,
+            geometry?.length ?? 0, items?.length ?? 0, links.length);
         if (items) return wasm.visual_blender_list(owners.length, count, yUp, frames, glyphs?.length ?? 0,
             geometry?.length ?? 0, items.length);
         if (geometry) return wasm.visual_blender_dynamic(owners.length, count, yUp, frames, glyphs?.length ?? 0, geometry.length);
@@ -11325,13 +11456,16 @@ export async function createVisualModel(source) {
         // pose per body. Owners map the model's instances to those body IDs.
         // frameContacts[i] accepts the result of world.contactReports().
         exportBlender(frames, { owners = [], up = "Y", startFrame = 0, uvMaps = [], frameMaterials = [],
-            scene, frameContacts, contactStyle, frameMeshes, frameBodies, rank = -1, bodyTags, visibleOnly = false } = {}) {
+            scene, frameContacts, contactStyle, frameMeshes, frameBodies, rank = -1, bodyTags, visibleOnly = false,
+            frameLinks, linkSize } = {}) {
             check(Array.isArray(uvMaps) && uvMaps.length <= 100_000 && Array.isArray(frameMaterials));
             check(Array.isArray(frames) && frames.length > 0 && Array.isArray(frames[0]));
             const count = frames[0].length;
             check((count > 0 || frameContacts !== undefined) && count <= 100_000 &&
                 frames.length * Math.max(1, count) <= 1_000_000);
             check(frameContacts !== undefined || contactStyle === undefined);
+            check(frameLinks !== undefined || linkSize === undefined);
+            const links = frameLinks === undefined ? null : blenderLinks(frames.length, count, frameLinks, linkSize);
             const items = blenderItems(frames.length, count, rank, visibleOnly, bodyTags, frameBodies);
             const geometry = frameMeshes === undefined ? null : blenderMeshes(frames.length, frameMeshes);
             const glyphs = frameContacts === undefined ? null : blenderContacts(frames.length, frameContacts, contactStyle);
@@ -11350,8 +11484,8 @@ export async function createVisualModel(source) {
                 }
             }
             let n;
-            if (uvMaps.length || frameMaterials.length || scene !== undefined || glyphs || geometry || items) {
-                n = mappedExport(owners, count, up === "Y", data, frames.length, uvMaps, frameMaterials, scene, glyphs, geometry, items);
+            if (uvMaps.length || frameMaterials.length || scene !== undefined || glyphs || geometry || items || links) {
+                n = mappedExport(owners, count, up === "Y", data, frames.length, uvMaps, frameMaterials, scene, glyphs, geometry, items, links);
             } else {
                 writeVectors(wasm, wasm.mesh_values, owners, data);
                 n = wasm.visual_blender(owners.length, count, up === "Y");
@@ -14258,8 +14392,24 @@ export async function createSingleMath(source) {
         const result = geometryResult(wasm, wasm.single_math(op));
         return op === 32 ? result.slice() : Float32Array.from(result);
     };
+    function matrix6(op, data, b = [], rows = 6, cols = 6, row = 0, col = 0, columnMajor = false) {
+        check([rows, cols, row, col].every(n => Number.isSafeInteger(n) && n >= 0));
+        check(rows * cols <= 262144 && row + 6 <= rows && col + 6 <= cols &&
+            typeof columnMajor === "boolean" && data?.length === rows * cols);
+        check(b?.length === ([0,36,0,36,6][op]));
+        writeVectors(wasm, wasm.mesh_values, data, b);
+        return Float32Array.from(geometryResult(wasm,
+            wasm.single_matrix6(op, rows, cols, row, col, columnMajor)));
+    }
     const normalized = values => ({ok: Boolean(values[0]), value: values.slice(1)});
     return {
+        readBlock6: (data, rows, cols, row, col, columnMajor = false) =>
+            matrix6(0,data,[],rows,cols,row,col,columnMajor),
+        writeBlock6: (data, rows, cols, row, col, block, columnMajor = false) =>
+            matrix6(1,data,block,rows,cols,row,col,columnMajor),
+        transpose6: a => matrix6(2,a),
+        multiply6: (a,b) => matrix6(3,a,b),
+        transform6: (a,v) => matrix6(4,a,v),
         vector: a => call(0,a,3),
         quaternion: q => call(1,q,4),
         add: (a,b) => call(2,a,3,b,3),
@@ -14598,6 +14748,27 @@ function eulerMotion(wasm, count, elements) {
             force: Array.from(data.subarray(i, i+3)), torque: Array.from(data.subarray(i+3, i+6)),
         }));
     }
+    function advance(dt, supports, gravity, loads) {
+        check(Number.isFinite(dt) && Array.isArray(loads));
+        check(loads.length === 0 || loads.length === count);
+        check(Array.isArray(supports) && supports.length <= count);
+        const input = vector(gravity);
+        for (const motion of supports) {
+            check(motion && typeof motion === "object" && !Array.isArray(motion));
+            const {node, velocity = [0, 0, 0], spin = [0, 0, 0], ...rest} = motion;
+            check(Object.keys(rest).length === 0);
+            input.push(node, ...vector(velocity), ...vector(spin));
+        }
+        for (const load of loads) input.push(...wrench(load));
+        writeVectors(wasm, wasm.mesh_values, input);
+        if (supports.length) {
+            check(typeof wasm.euler_beam_step_supported === "function");
+            check(wasm.euler_beam_step_supported(dt, supports.length));
+        } else {
+            check(wasm.euler_beam_step(dt));
+        }
+        return state();
+    }
     return {
         state,
         memberFrames(element) {
@@ -14623,13 +14794,19 @@ function eulerMotion(wasm, count, elements) {
         pointLoad(element, eta, load) { return project(element, eta, load, 0); },
         distributedLoad(element, perUnitLength) { return project(element, 0, perUnitLength, 1); },
         step(dt, gravity = [0, 0, -9.81], loads = []) {
-            check(Number.isFinite(dt) && Array.isArray(loads));
-            check(loads.length === 0 || loads.length === count);
-            const input = vector(gravity);
-            for (const load of loads) input.push(...wrench(load));
-            writeVectors(wasm, wasm.mesh_values, input);
-            check(wasm.euler_beam_step(dt));
-            return state();
+            return advance(dt, [], gravity, loads);
+        },
+        // One step of prescribed world velocity and local spin. A clamp
+        // omitted from the command list stops at its current position.
+        stepWithSupports(dt, supports, gravity = [0, 0, -9.81], loads = []) {
+            return advance(dt, supports, gravity, loads);
+        },
+        supportPower(node) {
+            check(Number.isInteger(node) && node >= 0 && node < count);
+            check(typeof wasm.euler_support_power === "function");
+            const power = wasm.euler_support_power(node);
+            check(Number.isFinite(power));
+            return power;
         },
     };
 }
