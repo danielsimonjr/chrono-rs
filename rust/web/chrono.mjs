@@ -1907,6 +1907,13 @@ function meshApi(wasm, gravity) {
             return barState(Array.from({ length: 6 }, (_, j) => wasm.mesh_read_bar(i, j)));
         },
         solveStatic() { check(wasm.mesh_static()); },
+        solveStaticCorrection(maxIterations = 20, relative = 1e-4, absolute = 1e-8) {
+            check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 2147483647);
+            check(Number.isFinite(relative) && relative >= 0 && Number.isFinite(absolute) && absolute > 0);
+            const count = wasm.mesh_static_correction(maxIterations, relative, absolute);
+            check(count >= 0);
+            return count;
+        },
         solveStaticNonlinear(maxIterations = 50, tolerance = 1e-10) {
             check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 2147483647);
             check(Number.isFinite(tolerance) && tolerance > 0);
