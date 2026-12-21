@@ -57,6 +57,27 @@ mesh.step(dt);
 assert.deepEqual(mesh.node(0).velocity, [dt, -2 * dt, 2 * dt]);
 assert.equal(mesh.time, dt);
 
+// Changing mass must preserve the moving node's pose, rates and load.
+// A massless free node is legal until the next attempted step.
+const moving = snapshot();
+for (const id of [-1, 0.5, 3, 2 ** 32, NaN]) {
+    assert.throws(() => mesh.pointMass(id), RangeError);
+    assert.throws(() => mesh.setPointMass(id, 1), RangeError);
+}
+for (const mass of [-1, NaN, Infinity, -Infinity, null, false, "1", undefined]) {
+    assert.throws(() => mesh.setPointMass(0, mass), RangeError);
+}
+assert.deepEqual(snapshot(), moving);
+assert.deepEqual([0, 1, 2].map(i => mesh.pointMass(i)), [2, 0, 0]);
+mesh.setPointMass(0, 0);
+assert.equal(mesh.pointMass(0), 0);
+assert.throws(() => mesh.step(dt), RangeError);
+assert.deepEqual(snapshot(), [dt, { ...moving[1], mass: 0 }, moving[2], moving[3]]);
+mesh.setPointMass(0, 4);
+mesh.step(dt);
+assert.equal(mesh.time, 2 * dt);
+assert.deepEqual(mesh.node(0).velocity, [1.5 * dt, -3 * dt, 3 * dt]);
+
 // A unit-length bar contributes 2 kg to each endpoint. The tetrahedron
 // has volume 1/6 and contributes another 1 kg to all four corners.
 mesh.reset();
@@ -68,6 +89,17 @@ assert.deepEqual(masses(), [2.5, 3.5, 2.5, 3.5]);
 assert.equal(mesh.bar(0).mass, 4);
 mesh.addTetra(ids, { density: 24, young: 6000, poisson: 0 });
 assert.deepEqual(masses(), [3.5, 4.5, 3.5, 4.5]);
+assert.deepEqual(ids.map(i => mesh.pointMass(i)), [0.5, 1.5, 2.5, 3.5]);
+// None of the 3 kg from the elements can be represented alongside this
+// point mass. Removing it must recover both element contributions.
+mesh.setPointMass(0, 2 ** 60);
+assert.equal(mesh.node(0).mass, 2 ** 60);
+mesh.setPointMass(0, 0);
+mesh.setPointMass(1, 0);
+assert.deepEqual(masses(), [3, 3, 3.5, 4.5]);
+mesh.setPointMass(0, 0.5);
+assert.equal(mesh.pointMass(0), 0.5);
+assert.equal(mesh.node(0).mass, 3.5);
 mesh.setLoad(0, [3.5, -3.5, 7]);
 mesh.step(dt);
 assert.deepEqual(mesh.node(0).velocity, [dt, -dt, 2 * dt]);
@@ -92,6 +124,31 @@ assert.ok(wasm.mesh_load(0, ...load));
 assert.ok(wasm.mesh_step(dt, 0));
 assert.deepEqual([3, 4, 5].map(j => wasm.mesh_read_node(0, j)), acceleration.map(a => a * dt));
 assert.equal(wasm.mesh_read_node(1, 5), 0);
+
+// Check both directions of precision loss at the raw ABI. A huge point
+// mass can hide a bar, and a huge bar can hide a small point mass.
+for (const id of [4, 0xffffffff]) {
+    assert.ok(Number.isNaN(wasm.mesh_point_mass(id)));
+    assert.equal(wasm.mesh_set_point_mass(id, 2), 0);
+}
+for (const bad of [-1, NaN, Infinity, -Infinity]) {
+    assert.equal(wasm.mesh_set_point_mass(0, bad), 0);
+}
+assert.equal(wasm.mesh_point_mass(0), 2);
+assert.equal(wasm.mesh_read_node(0, 6), 2);
+assert.equal(wasm.mesh_time(), dt);
+assert.ok(wasm.mesh_set_point_mass(1, 2 ** 60));
+assert.equal(wasm.mesh_bar(1, 2, bar.area, bar.density, bar.young, 0), 0);
+assert.ok(wasm.mesh_set_point_mass(1, 0));
+assert.equal(wasm.mesh_point_mass(1), 0);
+assert.equal(wasm.mesh_read_node(1, 6), 2);
+assert.equal(wasm.mesh_bar(1, 3, 1, Number.MAX_VALUE, bar.young, 0), 1);
+assert.ok(wasm.mesh_set_point_mass(3, 7));
+// Finite inputs can still overflow when added. Reject without losing
+// the previously stored point mass or changing the assembled total.
+assert.equal(wasm.mesh_set_point_mass(3, Number.MAX_VALUE), 0);
+assert.equal(wasm.mesh_point_mass(3), 7);
+assert.equal(wasm.mesh_read_node(3, 6), Number.MAX_VALUE / 2);
 
 // Nonlinear networks snapshot the same mass, including isolated free nodes.
 for (const create of [createTrussNetwork, createSpatialNetwork]) {

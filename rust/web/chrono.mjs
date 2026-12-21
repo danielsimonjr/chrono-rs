@@ -1829,6 +1829,14 @@ function meshApi(wasm, gravity) {
             return solids++;
         },
         stress(i) { return sample(wasm.mesh_stress, 6, index(i, solids)); },
+        setPointMass(i, mass) {
+            check(Number.isFinite(mass) && mass >= 0 && wasm.mesh_set_point_mass(index(i, nodes), mass));
+        },
+        pointMass(i) {
+            const mass = wasm.mesh_point_mass(index(i, nodes));
+            check(Number.isFinite(mass));
+            return mass;
+        },
         setLoad(i, load) { check(wasm.mesh_load(index(i, nodes), ...vector(load))); },
         node(i) {
             index(i, nodes);

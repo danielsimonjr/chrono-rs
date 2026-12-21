@@ -160,10 +160,26 @@ pub enum ExplicitMethod {
     RungeKutta,
 }
 
+// Keep both contributions independent. Subtracting a large point mass
+// from the rounded total can erase the entire element contribution.
+#[derive(Clone, Copy, Debug)]
+struct MassParts {
+    point: f64,
+    elements: f64,
+}
+
+impl MassParts {
+    fn total(self) -> Result<f64, Error> {
+        let total = self.point + self.elements;
+        total.is_finite().then_some(total).ok_or(Error::NonFinite)
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Mesh {
     pub gravity: Vec3,
     pub(crate) nodes: Vec<Node>,
+    masses: Vec<MassParts>,
     pub(crate) solids: Vec<Solid>,
     pub(crate) bars: Vec<Bar>,
     pub(crate) time: f64,
@@ -208,6 +224,10 @@ impl Mesh {
             return Err(Error::NonFinite);
         }
         let id = self.nodes.len();
+        self.masses.push(MassParts {
+            point: mass,
+            elements: 0.,
+        });
         self.nodes.push(Node {
             reference: position,
             position,
@@ -217,6 +237,47 @@ impl Mesh {
             mass,
         });
         Ok(id)
+    }
+
+    /// Concentrated mass in kg, excluding the contributions of attached elements.
+    pub fn point_mass(&self, id: usize) -> Option<f64> {
+        self.masses.get(id).map(|m| m.point)
+    }
+
+    /// Replace the point mass without changing velocity, loads or element mass.
+    /// A zero total is allowed during assembly, but a free node needs positive
+    /// total mass before the next step.
+    pub fn set_point_mass(&mut self, id: usize, mass: f64) -> Result<(), Error> {
+        let parts = self.masses.get_mut(id).ok_or(Error::InvalidNode)?;
+        if !mass.is_finite() || mass < 0. {
+            return Err(Error::InvalidMass);
+        }
+        let next = MassParts {
+            point: mass,
+            ..*parts
+        };
+        self.nodes[id].mass = next.total()?;
+        *parts = next;
+        Ok(())
+    }
+
+    // Element validation guarantees distinct endpoints. Check every total
+    // before committing any of them so a failed assembly leaves no residue.
+    fn add_element_mass<const N: usize>(
+        &mut self,
+        ids: [usize; N],
+        share: f64,
+    ) -> Result<(), Error> {
+        let mut updated = ids.map(|id| self.masses[id]);
+        for parts in &mut updated {
+            parts.elements += share;
+            parts.total()?;
+        }
+        for (id, parts) in ids.into_iter().zip(updated) {
+            self.masses[id] = parts;
+            self.nodes[id].mass = parts.point + parts.elements;
+        }
+        Ok(())
     }
 
     /// Add a bar in the reference configuration. The Rayleigh damping
@@ -247,9 +308,6 @@ impl Mesh {
         {
             return Err(Error::InvalidBar);
         }
-        if !(na.mass + mass * 0.5).is_finite() || !(nb.mass + mass * 0.5).is_finite() {
-            return Err(Error::NonFinite);
-        }
         let bar = Bar {
             a,
             b,
@@ -260,10 +318,9 @@ impl Mesh {
             damping: viscous,
         };
         bar.evaluate(&self.nodes)?;
+        self.add_element_mass([a, b], mass * 0.5)?;
         let id = self.bars.len();
         self.bars.push(bar);
-        self.nodes[a].mass += mass * 0.5;
-        self.nodes[b].mass += mass * 0.5;
         Ok(id)
     }
 
@@ -285,16 +342,7 @@ impl Mesh {
             poisson,
         )
         .map_err(|_| Error::InvalidTetra)?;
-        let mass = element.nodal_mass();
-        if ids
-            .iter()
-            .any(|&i| !(self.nodes[i].mass + mass).is_finite())
-        {
-            return Err(Error::NonFinite);
-        }
-        for i in ids {
-            self.nodes[i].mass += mass;
-        }
+        self.add_element_mass(ids, element.nodal_mass())?;
         let id = self.solids.len();
         self.solids.push(Solid { ids, element });
         Ok(id)

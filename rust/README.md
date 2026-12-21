@@ -1906,6 +1906,14 @@ or using Rust `add_node` starts the node at zero mass. Bars and
 tetrahedra add their lumped contributions. The reported node mass
 includes both the point mass and element contributions.
 
+Read or replace the concentrated part with `mesh.pointMass(id)` and
+`mesh.setPointMass(id, kg)` in JavaScript or `Mesh::point_mass` and
+`Mesh::set_point_mass` in Rust. The new value takes effect immediately.
+Position, velocity and applied loads stay unchanged. Changing mass at
+nonzero velocity therefore changes momentum. Setting the point mass
+to zero leaves all element contributions intact. Nonlinear networks
+already created from the mesh retain their own snapshots.
+
 Free nodes need positive total mass to advance. An isolated point
 mass can move under gravity, loads or link reactions. Static analysis
 still requires enough constraints to resist the applied forces.

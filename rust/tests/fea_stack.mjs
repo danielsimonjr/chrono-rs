@@ -294,6 +294,7 @@ async function replay(rows, initial, trial, scene) {
         ...(scene.cohesion ? { cohesion: scene.cohesion } : {}), ...scene.resistance,
     }));
     let bodies = structuredClone(initial);
+    let pointMass = scene.pointMass;
     const counts = Array(n + patches.length).fill(0), loaded = counts.slice();
     for (let step = 1; step <= 64; step++) {
         const row = rows[trial * 64 + step - 1], end = start + stride * row[start - 1];
@@ -305,6 +306,17 @@ async function replay(rows, initial, trial, scene) {
                 assert.ok(Math.abs(value - expected) < tolerance,
                     `${label}, field ${column + i}: ${value} vs ${expected}`);
             });
+        }
+        if (scene.liveMass?.[step] !== undefined) {
+            // Changing inertia between solves preserves the incoming state.
+            const previous = mesh.node(6);
+            assert.throws(() => mesh.setPointMass(6, -1), RangeError);
+            assert.deepEqual(mesh.node(6), previous);
+            assert.equal(mesh.pointMass(6), pointMass);
+            pointMass = scene.liveMass[step];
+            mesh.setPointMass(6, pointMass);
+            assert.deepEqual(mesh.node(6), { ...previous, mass: pointMass });
+            assert.equal(mesh.time, (step - 1) * dt);
         }
         const lift = scene.cohesion && step > 48 ? 32 : 8;
         for (const id of ids) mesh.setLoad(id, step <= 32 ? [1, 0, self && id >= 3 ? -16 : -8] : [0, 0, lift]);
@@ -324,10 +336,12 @@ async function replay(rows, initial, trial, scene) {
             compare(offset, [...duplicate.position, ...duplicate.velocity]);
             compare(offset + 6, linkForces[0], (scene.resistance || scene.pointMass) ? 5e-12 : 3e-12);
             if (scene.pointMass) {
+                assert.equal(mesh.pointMass(6), pointMass);
+                assert.equal(duplicate.mass, pointMass);
                 // With no bar or applied force, the only impulse on the
                 // standalone mass is the opposite link reaction.
                 duplicate.velocity.forEach((v, i) => {
-                    const impulse = scene.pointMass * (v - pointVelocity[i]);
+                    const impulse = pointMass * (v - pointVelocity[i]);
                     assert.ok(Math.abs(impulse + dt * linkForces[0][i]) < 1e-13, label);
                 });
             }
@@ -530,6 +544,9 @@ async function replay(rows, initial, trial, scene) {
     } else if (split) {
         assert.deepEqual(counts, [0, 132, 192]);
         assert.deepEqual(loaded, [0, 96, trial === 0 ? 169 : 105]);
+    } else if (scene.liveMass) {
+        assert.deepEqual(counts, [0, 135, 192]);
+        assert.deepEqual(loaded, [0, 96, trial === 0 ? 135 : 103]);
     } else if (scene.pointMass) {
         assert.deepEqual(counts, [0, 137, 192]);
         assert.deepEqual(loaded, [0, 96, trial === 0 ? 140 : 102]);
@@ -556,6 +573,7 @@ for (const [file, initial, scene = {}] of [
     ["fea-bullet-stack.csv", two],
     ["fea-bullet-stack-linked.csv", two, { linked: true }],
     ["fea-bullet-stack-point-mass.csv", two, { linked: true, pointMass: 2 }],
+    ["fea-bullet-stack-live-mass.csv", two, { linked: true, pointMass: 2, liveMass: { 9: 4, 25: 1 } }],
     ["fea-bullet-stack-three.csv", three],
     ["fea-bullet-stack-self.csv", two, { self: true }],
     ["fea-bullet-stack-seam.csv", two, { seam: true }],

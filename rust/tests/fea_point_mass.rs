@@ -62,6 +62,10 @@ fn point_bar_and_tetra_masses_enter_gravity_and_inertia_once() {
     // The bar adds 2 kg per endpoint and the unit tetrahedron 1 kg per corner.
     let masses = [0, 1, 2, 3].map(|i| mesh.node(i).unwrap().mass);
     assert_eq!(masses, [10., 8., 1., 1.]);
+    assert_eq!(
+        [0, 1, 2, 3].map(|i| mesh.point_mass(i).unwrap()),
+        [7., 5., 0., 0.]
+    );
     assert_eq!(mesh.bar_state(0).unwrap().mass, 4.);
     let bar_mass = mesh.krm(0, 0., 0., 1.).unwrap();
     for (i, row) in bar_mass.iter().enumerate() {
@@ -83,6 +87,85 @@ fn point_bar_and_tetra_masses_enter_gravity_and_inertia_once() {
     assert_eq!(tip.velocity, Vec3::ZERO);
     assert_eq!(tip.mass, 8.);
     assert_eq!(mesh.time(), 0.25);
+}
+
+#[test]
+fn replacing_a_huge_point_mass_recovers_bar_and_tetra_contributions() {
+    let mut mesh = Mesh::default();
+    mesh.add_node_with_mass(Vec3::ZERO, true, f64::MAX).unwrap();
+    mesh.add_node_with_mass(Vec3::X, false, f64::MAX).unwrap();
+    mesh.add_node(Vec3::Y, true).unwrap();
+    mesh.add_node(Vec3::Z, true).unwrap();
+    mesh.add_bar(0, 1, 1., 4., 16., 0.).unwrap();
+    mesh.add_tetra([0, 1, 2, 3], 24., 96., 0.).unwrap();
+
+    // Both 2 kg and 1 kg contributions disappear when rounded into
+    // the total. Subtracting the old point mass would lose them.
+    for id in [0, 1] {
+        assert_eq!(mesh.node(id).unwrap().mass, f64::MAX);
+        for point in [0., 5., f64::MAX, 1.] {
+            mesh.set_point_mass(id, point).unwrap();
+            assert_eq!(mesh.point_mass(id), Some(point));
+            assert_eq!(mesh.node(id).unwrap().mass, 3. + point);
+        }
+    }
+    mesh.set_load(1, Vec3::X * 8.).unwrap();
+    mesh.step(0.125).unwrap();
+    near(mesh.node(1).unwrap().velocity, Vec3::X * 0.25);
+    assert_eq!(mesh.point_mass(1), Some(1.));
+}
+
+#[test]
+fn replacing_a_point_mass_preserves_motion_and_changes_the_next_acceleration() {
+    let mut mesh = Mesh::new(Vec3::Z * -2.);
+    let id = mesh.add_node(Vec3::ZERO, false).unwrap();
+    let load = Vec3::X * 8.;
+    mesh.set_point_mass(id, 2.).unwrap();
+    mesh.set_load(id, load).unwrap();
+    mesh.step(0.5).unwrap();
+
+    mesh.set_point_mass(id, 8.).unwrap();
+    let n = mesh.node(id).unwrap();
+    assert_eq!(mesh.time(), 0.5);
+    assert_eq!((n.reference, n.load, n.mass), (Vec3::ZERO, load, 8.));
+    near(n.velocity, Vec3::new(2., 0., -1.));
+    near(n.position, Vec3::new(1., 0., -0.5));
+    mesh.step_implicit(0.5).unwrap();
+    near(mesh.node(id).unwrap().velocity, Vec3::new(2.5, 0., -2.));
+    near(mesh.node(id).unwrap().position, Vec3::new(2.25, 0., -1.5));
+    assert_eq!(mesh.point_mass(id), Some(8.));
+
+    mesh.set_point_mass(id, 0.).unwrap();
+    assert!(mesh.step(0.5).is_err());
+    assert_eq!(mesh.time(), 1.);
+    assert_eq!(mesh.node(id).unwrap().mass, 0.);
+    near(mesh.node(id).unwrap().velocity, Vec3::new(2.5, 0., -2.));
+}
+
+#[test]
+fn invalid_replacements_preserve_point_mass_even_when_the_element_dominates() {
+    let mut mesh = Mesh::default();
+    mesh.add_node(Vec3::ZERO, true).unwrap();
+    mesh.add_node_with_mass(Vec3::X, false, 2.).unwrap();
+    mesh.add_bar(0, 1, 1., f64::MAX, 1., 0.).unwrap();
+    let share = f64::MAX * 0.5;
+    assert_eq!(mesh.point_mass(1), Some(2.));
+    mesh.set_point_mass(1, 8.).unwrap();
+    assert_eq!(mesh.node(1).unwrap().mass, share);
+    for id in [2, usize::MAX] {
+        assert_eq!(mesh.point_mass(id), None);
+        assert!(mesh.set_point_mass(id, 1.).is_err());
+    }
+    // MAX is a valid point mass alone but overflows with this bar.
+    for bad in [-1., f64::INFINITY, f64::NEG_INFINITY, f64::NAN, f64::MAX] {
+        assert!(mesh.set_point_mass(1, bad).is_err());
+        assert_eq!(mesh.point_mass(1), Some(8.));
+        assert_eq!(mesh.node(1).unwrap().mass, share);
+    }
+    mesh.set_point_mass(1, share).unwrap();
+    assert_eq!(mesh.point_mass(1), Some(share));
+    assert_eq!(mesh.node(1).unwrap().mass, f64::MAX);
+    assert_eq!(mesh.node(0).unwrap().mass, share);
 }
 
 #[test]
@@ -165,4 +248,6 @@ fn element_mass_overflow_leaves_all_node_masses_and_element_ids_unchanged() {
     assert_eq!(masses, [1., 1., 1., f64::MAX]);
     assert!(mesh.bar_state(0).is_err());
     assert!(mesh.tetra_stress(0).is_err());
+    mesh.set_point_mass(3, 1.).unwrap();
+    assert_eq!(mesh.node(3).unwrap().mass, 1.);
 }
