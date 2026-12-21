@@ -45,8 +45,16 @@ pub extern "C" fn mesh_clear_bullet_history() {
 
 #[no_mangle]
 pub extern "C" fn mesh_node(x: f64, y: f64, z: f64, fixed: bool) -> i32 {
+    mesh_node_with_mass(x, y, z, u32::from(fixed), 0.)
+}
+
+#[no_mangle]
+pub extern "C" fn mesh_node_with_mass(x: f64, y: f64, z: f64, fixed: u32, mass: f64) -> i32 {
+    if fixed > 1 {
+        return -1;
+    }
     MESH.with_borrow_mut(|m| {
-        m.add_node(Vec3::new(x, y, z), fixed)
+        m.add_node_with_mass(Vec3::new(x, y, z), fixed == 1, mass)
             .map_or(-1, |i| i as i32)
     })
 }

@@ -43,6 +43,8 @@
 # ChLinkNodeNode reaction force on the first skin node to the cpp layout.
 # OUT/resistance-linked.csv adds the same nine trailing link fields
 # to resistance.csv, retaining its fixed support and 17 fields per hit.
+# OUT/point-mass.csv uses the linked layout but replaces the duplicate
+# bar and anchor with a free 2 kg point mass on the same link.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -160,7 +162,8 @@ void run(double mu, const std::string& mode) {
     const bool margins = mode == "--margins";
     const bool compliant = mode == "--compliance";
     const bool cohesive = mode == "--cohesion";
-    const bool linked = mode == "--linked" || mode == "--resistance-linked";
+    const bool point_mass = mode == "--point-mass";
+    const bool linked = point_mass || mode == "--linked" || mode == "--resistance-linked";
     const bool resistance = mode == "--resistance" || mode == "--resistance-linked";
     const bool fixed = mode == "--fixed" || compliant || cohesive || resistance;
     const bool rotating = mode == "--rotating";
@@ -337,15 +340,17 @@ void run(double mu, const std::string& mode) {
     std::shared_ptr<ChElementBar> extra_bar;
     std::shared_ptr<ChLinkNodeNode> link;
     if (linked) {
-        // Duplicate the first bar, but only node 0 carries the applied load.
+        // Both variants have the same free mass. Only node 0 carries the applied load.
         extra = std::make_shared<ChNodeFEAxyz>(initial[0]);
-        anchor = std::make_shared<ChNodeFEAxyz>(nodes[n]->GetPos());
-        extra->SetMass(0.);
-        anchor->SetMass(0.);
-        anchor->SetFixed(true);
+        extra->SetMass(point_mass ? 2. : 0.);
         mesh->AddNode(extra);
-        mesh->AddNode(anchor);
-        extra_bar = add_bar(2*n, 2*n+1);
+        if (!point_mass) {
+            anchor = std::make_shared<ChNodeFEAxyz>(nodes[n]->GetPos());
+            anchor->SetMass(0.);
+            anchor->SetFixed(true);
+            mesh->AddNode(anchor);
+            extra_bar = add_bar(2*n, 2*n+1);
+        }
     }
     sys.Add(mesh);
     if (linked) {
@@ -385,7 +390,7 @@ void run(double mu, const std::string& mode) {
             rotation[j] = supports[j]->GetRot();
         }
         const auto extra_velocity = linked ? extra->GetPosDt() : VNULL;
-        const auto extra_load = linked && step > 1 ?
+        const auto extra_load = extra_bar && step > 1 ?
             (anchor->GetPos() - extra->GetPos()).GetNormalized() * extra_bar->GetCurrentForce() : VNULL;
         if (!sys.DoStepDynamics(dt))
             throw std::runtime_error("Step failed");
@@ -509,7 +514,7 @@ void run(double mu, const std::string& mode) {
             const int last_node_hit = cohesive ? 55 : compliant ? 47 :
                                       fixed || kinematic ? 46 : active == 2 ? 44 : 45;
             // Only the tied corner remains in the envelope after the others leave.
-            const int last_tied_hit = resistance ? 53 : 47;
+            const int last_tied_hit = resistance ? 53 : point_mass ? 49 : 47;
             const int remaining = step <= last_node_hit ? 3 : (linked && step <= last_tied_hit ? 1 : 0);
             if (hits.size() != 3 * (active - 1) + remaining)
                 throw std::runtime_error("Unexpected contact timing");
@@ -730,3 +735,4 @@ awk -F, 'BEGIN {OFS=","} {for(i=NF-56; i<=NF-19; i++) $i=$(i+19); NF-=19; print}
 "$out/stack" --resistance > "$out/resistance.csv"
 "$out/stack" --linked > "$out/linked.csv"
 "$out/stack" --resistance-linked > "$out/resistance-linked.csv"
+"$out/stack" --point-mass > "$out/point-mass.csv"

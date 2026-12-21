@@ -1897,6 +1897,19 @@ mesh.solveStatic();
 console.log(mesh.node(joint).position); // [0.0001, 0.0002, 0.0003] m
 ```
 
+Give an XYZ node its own mass in kilograms with
+`mesh.addNode(position, fixed, mass)` or Rust
+`Mesh::add_node_with_mass(position, fixed, mass)`. For example,
+`mesh.addNode([0, 0, 1], false, 2)` creates a free 2 kg point mass.
+The mass must be finite and nonnegative. Omitting it in JavaScript
+or using Rust `add_node` starts the node at zero mass. Bars and
+tetrahedra add their lumped contributions. The reported node mass
+includes both the point mass and element contributions.
+
+Free nodes need positive total mass to advance. An isolated point
+mass can move under gravity, loads or link reactions. Static analysis
+still requires enough constraints to resist the applied forces.
+
 Use SI units. Optional bar `damping` is the stiffness-proportional coefficient in seconds. Loads persist until replaced. `bar(i)` reports length, restLength, force, strain, stress and mass. Force includes damping and is positive in tension. Stress is elastic.
 
 `solveStatic()` computes linear displacements from the reference shape and zeros velocities. Restrain all mechanisms before solving. For dynamics, choose a method from the table below. The sparse solver requires a symmetric positive definite matrix. Buckling or insufficient supports can cause failure. Failed solves preserve the mesh state. Each mesh has its own clock and gravity, with no automatic rigid-body coupling.
@@ -3200,6 +3213,7 @@ console.log(truss.bar(0).force, truss.state().displacement);
 ```
 
 - Use the same integration settings, state and stepping methods as the scalar spring network. Pack displacement, velocity and additional load as flat XYZ triples for free nodes in input order. Displacement is relative to the original node position. Optional `gravity` and each node’s `load` persist across steps and resets.
+- Both `createTrussNetwork` and `createSpatialNetwork` accept an optional `mass` in kilograms on each node. You can omit elements when all free nodes carry their own positive mass.
 - Each bar distributes half its mass to each end. Axial force uses the current direction and engineering strain. Optional `damping` in seconds multiplies the axial stiffness to give a viscous coefficient. `bar(i)` returns length, restLength, force (positive in tension), strain, elastic stress and mass.
 - The solver recomputes the force derivative during each Newton iteration and uses pivoted LU for the resulting system. The derivative includes changes in the direction of the damping force. The model permits large rotations with linear axial elasticity. It omits bending, plasticity and contact. Coincident endpoints are invalid.
 - Wasm accepts up to 4,096 nodes and 4,096 bars, with 1 to 85 free nodes. Each free node needs positive mass. In Rust, `nonlinear::Network::from_truss(&mesh, options)` snapshots a bar-only `fea::Mesh` including its current motion, starts a new clock at zero and leaves the original mesh independent. Use `truss_bar(i)` for the updated element state.

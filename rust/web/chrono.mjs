@@ -1813,9 +1813,9 @@ function meshApi(wasm, gravity) {
     return {
         reset,
         get time() { return wasm.mesh_time(); },
-        addNode(position, fixed = false) {
-            check(typeof fixed === "boolean");
-            check(wasm.mesh_node(...vector(position), fixed) === nodes);
+        addNode(position, fixed = false, mass = 0) {
+            check(typeof fixed === "boolean" && Number.isFinite(mass) && mass >= 0);
+            check(wasm.mesh_node_with_mass(...vector(position), fixed, mass) === nodes);
             return nodes++;
         },
         addBar(a, b, { area, density, young, damping = 0 }) {
@@ -2929,13 +2929,13 @@ function spatialApi(wasm, { nodes, bars = [], gravity = [0, 0, 0], ...options },
     check(Array.isArray(nodes) && nodes.length > 0 && nodes.length <= 4096);
     check(Array.isArray(bars) && Array.isArray(tetrahedra));
     const elements = bars.length + tetrahedra.length;
-    check(elements > 0 && elements <= 4096);
+    check(elements <= 4096);
     const mesh = meshApi(wasm, gravity);
     let free = 0;
     for (const node of nodes) {
         check(node && typeof node === "object");
-        const { position, fixed = false, load = [0, 0, 0] } = node;
-        const id = mesh.addNode(position, fixed);
+        const { position, fixed = false, mass = 0, load = [0, 0, 0] } = node;
+        const id = mesh.addNode(position, fixed, mass);
         mesh.setLoad(id, load);
         if (!fixed) free++;
     }
