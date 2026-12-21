@@ -9,6 +9,26 @@ const solve = (...args) => solveApgd(module, ...args);
 const pair = (a, b) => [[a, 1], [b, -1]];
 const axis = i => ({ jacobian: [[i, 1]] });
 
+const histories = (await readFile(new URL("apgd-history.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+assert.equal(histories.length, 72);
+
+async function checkHistory(inverse, free, rows, options) {
+    const [n, m, budget, warm, tolerance, iterations, ...expected] = histories.shift();
+    assert.deepEqual([free.length, rows.length, options.maxIterations, +(options.warmStart ?? false),
+        options.tolerance ?? 0], [n, m, budget, warm, tolerance]);
+    const s = await solve(inverse, free, rows, { ...options, recordViolation: true });
+    assert.equal(s.iterations, iterations);
+    assert.equal(s.converged, m === 0 || s.residual < tolerance);
+    for (const h of [s.violationHistory, s.deltaLambdaHistory]) {
+        assert.equal(h.length, budget);
+        assert.ok(h.subarray(iterations).every(x => x === 0));
+    }
+    const actual = [s.residual, s.error, ...s.violationHistory, ...s.deltaLambdaHistory, ...s.velocity, ...s.lambda];
+    assert.equal(actual.length, expected.length);
+    actual.forEach((x, i) => assert.ok(Math.abs(x - expected[i]) <= 1e-12 * Math.max(1, Math.abs(expected[i]))));
+}
+
 async function replay(file, count, inverse, free, problem) {
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const lines = csv.trim().split("\n");
@@ -22,6 +42,8 @@ async function replay(file, count, inverse, free, problem) {
         const options = { maxIterations, warmStart: Boolean(warm), tolerance, friction };
         const saved = structuredClone([inverse, free, rows, options]);
         const result = await solve(inverse, free, rows, options);
+        assert.equal(result.violationHistory, undefined);
+        await checkHistory(inverse, free, rows, options);
         assert.deepEqual([inverse, free, rows, options], saved);
         assert.ok(result.velocity instanceof Float64Array && result.lambda instanceof Float64Array);
         assert.equal(result.velocity.length, free.length);
@@ -98,7 +120,7 @@ await replay("apgd-contact.csv", 56, [1, 0.5, 0.25, 0.5, 0.25, 1],
 }
 
 for (const options of [
-    null, [], { omega: 1 }, { sharpness: 1 }, { warmStart: 1 }, { maxIterations: 0 },
+    null, [], { recordViolation: 1 }, { recordViolation: null }, { omega: 1 }, { sharpness: 1 }, { warmStart: 1 }, { maxIterations: 0 },
     { maxIterations: 1.5 }, { maxIterations: 100001 }, { tolerance: -1 }, { tolerance: Infinity },
     { friction: [0.5] }, { friction: null },
 ]) {
@@ -121,3 +143,17 @@ await assert.rejects(solve([1], [], []), RangeError);
 await assert.rejects(solve(Array(1000).fill(1), Array(1000).fill(0), [axis(0)], { maxIterations: 100000 }), RangeError);
 await assert.rejects(solve([1], [Number.MAX_VALUE], [axis(0)]), RangeError);
 await assert.rejects(solve([0], [0], [axis(0)]), RangeError);
+
+// With no rows, GetError retains 1e31 even though Solve returns zero.
+// The final high-scale probe retains the all-ones initial rollback candidate.
+await checkHistory([1, 2], [-1, 0.5], [], { maxIterations: 1 });
+await checkHistory([1, 2], [1e34, 1e34], [axis(0), axis(1)], { maxIterations: 1 });
+assert.equal(histories.length, 0);
+
+{
+    const { exports: wasm } = await WebAssembly.instantiate(module);
+    const offset = wasm.input_buffer(16);
+    new DataView(wasm.memory.buffer, offset, 16).setFloat64(0, 1, true);
+    assert.equal(wasm.solve_apgd_diagnostics(1, 0, 0, 2, 0, 0, 0, 2), -1);
+    assert.equal(wasm.solve_apgd_diagnostics(1, 0, 0, 2, 0, 0, 0, 1), 9);
+}

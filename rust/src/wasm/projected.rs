@@ -17,7 +17,7 @@ enum Method {
     PJacobi(PJacobi),
     ChronoPsor(ChronoPsor),
     LumpedPsor(ChronoPsor),
-    Apgd(Apgd),
+    Apgd(Apgd, bool),
     Bb(Bb, BbOptions),
     Admm {
         solver: Admm,
@@ -154,6 +154,34 @@ pub extern "C" fn solve_apgd(
     warm_start: u32,
     contacts: usize,
 ) -> i32 {
+    solve_apgd_diagnostics(
+        n,
+        rows,
+        entries,
+        max_iterations,
+        tolerance,
+        warm_start,
+        contacts,
+        0,
+    )
+}
+
+/// Same input and output as solve_apgd. With record=1, append GetError
+/// followed by violation and delta-lambda histories of max_iterations each.
+#[no_mangle]
+pub extern "C" fn solve_apgd_diagnostics(
+    n: usize,
+    rows: usize,
+    entries: usize,
+    max_iterations: usize,
+    tolerance: f64,
+    warm_start: u32,
+    contacts: usize,
+    record: u32,
+) -> i32 {
+    if record > 1 {
+        return -1;
+    }
     let solver = Apgd {
         max_iterations,
         tolerance,
@@ -166,7 +194,7 @@ pub extern "C" fn solve_apgd(
         contacts,
         3,
         warm_start,
-        Method::Apgd(solver),
+        Method::Apgd(solver, record != 0),
     )
 }
 
@@ -609,7 +637,7 @@ fn run(
         Method::Descriptor => (1, 0),
         Method::PJacobi(s) => (s.max_iterations, 0),
         Method::ChronoPsor(s) | Method::LumpedPsor(s) => (s.max_iterations, 0),
-        Method::Apgd(s) => (s.max_iterations, n),
+        Method::Apgd(s, _) => (s.max_iterations, n),
         Method::Admm { solver, .. } => (solver.max_iterations, 0),
         Method::Bb(s, _) => (s.max_iterations, n),
     };
@@ -782,15 +810,7 @@ fn solve(
                     f64::from(s.converged),
                 ];
                 let count = output(&header, s.velocity, &constraints);
-                if let Some(history) = history {
-                    DATA.with_borrow_mut(|out| {
-                        out.extend(history.violation);
-                        out.extend(history.delta_lambda);
-                        out.len() as i32
-                    })
-                } else {
-                    count
-                }
+                history.map_or(count, |h| append_history(None, h.violation, h.delta_lambda))
             })
         }
         Method::Bb(solver, options) => {
@@ -805,23 +825,25 @@ fn solve(
                         f64::from(s.converged),
                     ];
                     let count = output(&header, s.velocity, &constraints);
-                    if let Some(history) = history {
-                        DATA.with_borrow_mut(|out| {
-                            out.extend(history.violation);
-                            out.extend(history.delta_lambda);
-                            out.len() as i32
-                        })
-                    } else {
-                        count
-                    }
+                    history.map_or(count, |h| append_history(None, h.violation, h.delta_lambda))
                 })
         }
-        Method::Apgd(solver) => solver
-            .solve_resistance(&mass, &vector, &mut constraints, joint_rows, &friction)
-            .map(|s| {
-                let header = [s.iterations as f64, s.residual, f64::from(s.converged)];
-                output(&header, s.velocity, &constraints)
-            }),
+        Method::Apgd(solver, record) => if record {
+            solver
+                .solve_recorded(&mass, &vector, &mut constraints, joint_rows, &friction)
+                .map(|(s, h)| (s, Some(h)))
+        } else {
+            solver
+                .solve_resistance(&mass, &vector, &mut constraints, joint_rows, &friction)
+                .map(|s| (s, None))
+        }
+        .map(|(s, history)| {
+            let header = [s.iterations as f64, s.residual, f64::from(s.converged)];
+            let count = output(&header, s.velocity, &constraints);
+            history.map_or(count, |h| {
+                append_history(Some(h.error), h.violation, h.delta_lambda)
+            })
+        }),
     };
     match result {
         Ok(count) => Some(count),
@@ -829,6 +851,15 @@ fn solve(
         Err(SolveError::NumericalOverflow) => Some(-3),
         Err(_) => None,
     }
+}
+
+fn append_history(error: Option<f64>, violation: Vec<f64>, delta_lambda: Vec<f64>) -> i32 {
+    DATA.with_borrow_mut(|out| {
+        out.extend(error);
+        out.extend(violation);
+        out.extend(delta_lambda);
+        out.len() as i32
+    })
 }
 
 fn sweep_output(solution: JacobiSolution, constraints: &[Constraint]) -> i32 {

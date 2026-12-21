@@ -1,0 +1,47 @@
+{
+	"myMat"	:
+	{
+		"rows"	: 5,
+		"cols"	: 4,
+		"reserve_sizes"	:
+		[
+			1,
+			2,
+			0,
+			1
+		],
+		"rowIndex"	:
+		[
+			3,
+			2,
+			4,
+			0
+		],
+		"colIndex"	:
+		[
+			0,
+			1,
+			1,
+			3
+		],
+		"values"	:
+		[
+			{
+				"real"	: 0,
+				"imag"	: 0
+			},
+			{
+				"real"	: 0,
+				"imag"	: 0
+			},
+			{
+				"real"	: 0,
+				"imag"	: 0
+			},
+			{
+				"real"	: 0,
+				"imag"	: 0
+			}
+		]
+	}
+}

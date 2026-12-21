@@ -6,6 +6,14 @@ const PARENT_VERSIONS: [&str; 2] = [
     "_version_N6chrono8ChSolverE",
 ];
 
+#[derive(Clone, Copy)]
+pub(super) struct ViClass {
+    pub name: &'static str,
+    /// None when ChIterativeSolverVI supplies the entire archive, with no
+    /// version tag or fields of the derived class.
+    pub own_fields: Option<usize>,
+}
+
 pub(super) struct ViSettings {
     pub object_id: Option<u32>,
     pub verbose: bool,
@@ -31,13 +39,12 @@ impl ViSettings {
         Some(())
     }
 
-    /// Decode all ten common fields and the optional shared_ptr pair.
-    /// The caller must decode exactly extra_fields additional required keys.
+    /// Decode nine inherited fields and the optional shared_ptr pair.
+    /// The caller must decode exactly the class-specific fields declared above.
     pub fn read<T>(
         text: &str,
-        class: &str,
+        class: ViClass,
         solver_type: &str,
-        extra_fields: usize,
         decode: impl FnOnce(Self, &Object) -> Option<T>,
     ) -> Option<T> {
         if text.len() > MAX_BYTES {
@@ -47,20 +54,26 @@ impl ViSettings {
         let o = root.object("solver")?;
         if !root.only_keys(&["solver"])
             || o.string("solver_type")? != solver_type
-            || o.id(&format!("_version_{class}"))? != 0
             || PARENT_VERSIONS.iter().any(|tag| o.id(tag) != Some(0))
         {
             return None;
         }
         let object_id = if o.contains("_type") {
-            if o.string("_type")? != class {
+            if o.string("_type")? != class.name {
                 return None;
             }
             Some(o.id("_object_ID")?)
         } else {
             None
         };
-        if o.keys().count() != extra_fields + if object_id.is_some() { 12 } else { 10 } {
+        let mut count = if object_id.is_some() { 11 } else { 9 };
+        if let Some(fields) = class.own_fields {
+            if o.id(&format!("_version_{}", class.name))? != 0 {
+                return None;
+            }
+            count += fields + 1;
+        }
+        if o.keys().count() != count {
             return None;
         }
         let vi = Self {
@@ -78,17 +91,19 @@ impl ViSettings {
 
     pub fn write(
         &self,
-        class: &str,
+        class: ViClass,
         solver_type: &str,
         encode: impl FnOnce(&mut Object),
     ) -> Option<String> {
         self.validate()?;
         let mut o = Object::default();
         if let Some(id) = self.object_id {
-            o.insert_text("_type", class);
+            o.insert_text("_type", class.name);
             o.insert_integer("_object_ID", id);
         }
-        o.insert_integer(&format!("_version_{class}"), 0);
+        if class.own_fields.is_some() {
+            o.insert_integer(&format!("_version_{}", class.name), 0);
+        }
         for tag in PARENT_VERSIONS {
             o.insert_integer(tag, 0);
         }

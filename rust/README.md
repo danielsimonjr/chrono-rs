@@ -377,6 +377,14 @@ includes negative residuals for the normal and spin rows. With positive
 rolling resistance and zero spinning resistance, Chrono retains the
 trial spin impulse without projecting it.
 
+### Projected gradient diagnostics
+
+Set `recordViolation` on `solveApgd` to obtain the per-trial histories
+and solver error. In Rust use `Apgd::solve_recorded`. The converged trial
+does not enter the original history. On an empty descriptor the solve
+returns zero and the stored error remains at its initial 1e31.
+`readApgdArchive` and `writeApgdArchive` preserve inherited settings.
+
 ### BB solver archives
 
 `readBbArchive` and `writeBbArchive` use the same base solver fields as
@@ -525,6 +533,15 @@ attributes use the mean, integer attributes use the maximum and flags use
 logical OR. Recompute adjacency with `meshConnectivity`. `writeObj` and
 `writeStl` export geometry only. The latter rejects coordinates that
 overflow or collapse when converted to single precision.
+
+### Refining selected faces
+
+`refineMeshEdges(source, mesh, marked, maxLength, options)` runs one
+conforming pass. Rust provides `TriangleMesh::refine_edges` and
+`refine_edges_by`. Feed the returned mesh, marked faces and interpolated
+fields into the next pass. A marked face can cause a longer edge of
+an unmarked neighbor to split. Supply a row-major `metric` to measure
+transformed edge lengths or `maxSplits` to limit work.
 
 ### Groups of swept meshes
 
@@ -1345,6 +1362,33 @@ the archive omits it. Inspect the knots and both control handles with
 `seedSegment(point)` selects an initial segment. `trackSegment(i, point)`
 uses the local projection to follow the path. See the
 [C++ reader limitation](PARITY.md#core-numerics) before reloading a file.
+
+### Dense and sparse matrices
+
+`createDenseMatrices(source)` takes matrices as `{rows, columns, data}`
+with flat logical rows. `fromColumnMajor` and `toColumnMajor` convert
+storage. When reading a dense Chrono archive, supply the original storage
+order because the JSON omits it. Rust `matrix::DenseMatrix` accepts
+up to 262,144 elements. `streamOut(matrix, precision)` uses six significant
+digits by default. Sparse `streamOut(oneIndexed, precision)` emits COO
+triplets. JavaScript accepts precisions from 0 through 17.
+
+For a fixed pattern use `createSparsity` and `pasteMatrix`. The whole block
+must fit the learned pattern. For a growing matrix use
+`createSparseMatrix(source, {rows, columns, complex})`. Rust
+`sparsity::SparseMatrix` sorts real values by row and complex values by
+column. Structural zeros survive clearing and JSON exchange. Use
+`to_fixed()` for a snapshot of a real matrix.
+
+### Editing a live motion sequence
+
+On `createSequence`, inspect `node(i)` with zero-based indices. Each node
+reports the interval, weight, continuity flags and offsets. `setStart` changes
+the declared start. Call `setup()` to recompute node timing and continuity.
+A changed callback affects the clamped tail immediately using the previous
+offsets. `setNode(i, patch)` and Rust `Sequence::configure` update the
+sequence and recompute offsets together. Editing a regular node can reduce
+its duration to zero. Automatic fillets still require positive durations.
 
 ### Text output and function sampling
 
@@ -6033,6 +6077,15 @@ Call `converterState(id)` with the converter ID, which is separate from gear and
 - Rust callers add `shaft::converter::Converter` values to `shaft::checkpoint::Train::converters` and use `Train::step`. Converter loads are evaluated at the start of each step before solving gear and clutch constraints. Use small steps for low inertias or large loads.
 
 Run `node converter.mjs chrono_rs.wasm converter.bin > converter.csv` in the package. The five-second launch uses the HMMWV first gear, shaft inertias and converter maps with 80 N·m of engine torque and a lumped 30 kg·m² load. Omit the checkpoint filename or choose a new one each time. From the repository root, run `cargo run --locked --example converter -- path/to/converter.bin path/to/converter.csv` to replay the initial checkpoint and compare all recorded samples.
+
+### Explicit torsion loads
+
+`train.addTorsionLoad(a, b, stiffness, damping)` evaluates angle and speed
+differences on entry to the step with a zero rest angle. Use
+`setTorsionCoefficients` to change either coefficient and `torqueState`
+to inspect reactions. Rust provides `Link::torsion_load` and
+`Train::torque_state`. Existing `addTorsion` keeps its implicit update
+and configurable rest angle.
 
 ### Gear phase and compliance
 

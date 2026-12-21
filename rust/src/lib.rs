@@ -64,6 +64,7 @@ pub mod linear;
 pub mod links;
 pub mod loads;
 pub mod math;
+pub mod matrix;
 pub mod mbd_matrix;
 pub mod mbs_yaml;
 pub mod mesh_io;

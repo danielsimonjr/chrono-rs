@@ -3,6 +3,9 @@
 use crate::linear::{CsrMatrix, LinearError};
 use std::sync::Arc;
 
+mod dynamic;
+pub use dynamic::SparseMatrix;
+
 #[derive(Debug)]
 struct Structure {
     columns: usize,
@@ -134,6 +137,78 @@ impl FixedMatrix {
             .binary_search(&column)
             .map_err(|_| LinearError::InvalidEntry)?;
         write(&mut self.values[start + pos], value, overwrite)
+    }
+
+    /// Chrono PasteMatrix into a prelearned pattern. Every destination,
+    /// including entries with zero coefficients, must exist. A failed
+    /// overwrite or accumulation leaves this matrix unchanged.
+    pub fn paste_matrix(
+        &mut self,
+        block: &crate::matrix::DenseMatrix,
+        row: usize,
+        column: usize,
+        overwrite: bool,
+    ) -> Result<(), LinearError> {
+        let pattern = &self.pattern;
+        if row > pattern.rows()
+            || column > pattern.columns()
+            || block.rows() > pattern.rows() - row
+            || block.columns() > pattern.columns() - column
+        {
+            return Err(LinearError::InvalidEntry);
+        }
+        if block.values().is_empty() {
+            return Ok(());
+        }
+        self.scratch.clone_from(&self.values);
+        for (i, values) in block.values().chunks_exact(block.columns()).enumerate() {
+            let start = pattern.offsets()[row + i];
+            let columns = &pattern.indices()[start..pattern.offsets()[row + i + 1]];
+            let offset = columns
+                .binary_search(&column)
+                .map_err(|_| LinearError::InvalidEntry)?;
+            // Sorted unique indices imply a contiguous block between the endpoints.
+            if columns.get(offset + values.len() - 1) != Some(&(column + values.len() - 1)) {
+                return Err(LinearError::InvalidEntry);
+            }
+            for (slot, &value) in self.scratch[start + offset..].iter_mut().zip(values) {
+                write(slot, value, overwrite)?;
+            }
+        }
+        std::mem::swap(&mut self.values, &mut self.scratch);
+        Ok(())
+    }
+
+    /// Chrono StreamOut COO layout. Suppress zero entries. Add an extent
+    /// record if the pattern misses the last row or the last column.
+    pub fn stream_out(&self, one_indexed: bool) -> String {
+        self.stream_with_precision(one_indexed, 6)
+    }
+
+    /// As stream_out, with C++ defaultfloat significant digits for nonzero values.
+    pub fn stream_with_precision(&self, one_indexed: bool, precision: usize) -> String {
+        use std::fmt::Write;
+        let mut out = String::new();
+        let offset = usize::from(one_indexed);
+        let p = &self.pattern;
+        let last = (p.rows() - 1, p.columns() - 1);
+        let mut seen = (false, false);
+        for (i, span) in p.offsets().windows(2).enumerate() {
+            let range = span[0]..span[1];
+            for (&j, &value) in p.indices()[range.clone()].iter().zip(&self.values[range]) {
+                seen.0 |= i == last.0;
+                seen.1 |= j == last.1;
+                if value != 0. {
+                    write!(out, "{} {} ", i + offset, j + offset).unwrap();
+                    crate::math::stream::write_number(&mut out, value, precision).unwrap();
+                    out.push('\n');
+                }
+            }
+        }
+        if !seen.0 || !seen.1 {
+            writeln!(out, "{} {} 0", last.0 + offset, last.1 + offset).unwrap();
+        }
+        out
     }
 
     /// Multiply a rectangular matrix by a dense column vector.

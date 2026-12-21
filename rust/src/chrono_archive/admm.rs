@@ -1,9 +1,12 @@
 //! Standalone ChSolverADMM archives. Field names and version tags follow
 //! ChSolver, ChIterativeSolverVI and ChSolverADMM in Chrono (BSD-3-Clause).
-use super::vi::ViSettings;
+use super::vi::{ViClass, ViSettings};
 use crate::solver::{Admm, AdmmOptions, AdmmStepPolicy, AdmmSteps};
 
-const CLASS: &str = "ChSolverADMM";
+const CLASS: ViClass = ViClass {
+    name: "ChSolverADMM",
+    own_fields: Some(10),
+};
 
 const POLICIES: [(AdmmStepPolicy, &str); 4] = [
     (AdmmStepPolicy::None, "NONE"),
@@ -107,7 +110,7 @@ impl AdmmArchive {
 
     /// Parse a version-zero solver. Reject unknown fields to prevent losing data on edits.
     pub fn from_json(text: &str) -> Option<Self> {
-        let archive = ViSettings::read(text, CLASS, Admm::default().solver_type(), 10, |vi, o| {
+        let archive = ViSettings::read(text, CLASS, Admm::default().solver_type(), |vi, o| {
             let name = o.string("stepadjust_type")?;
             let policy = POLICIES.iter().find(|(_, tag)| *tag == name)?.0;
             Some(Self {

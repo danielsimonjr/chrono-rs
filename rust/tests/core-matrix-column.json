@@ -1,0 +1,23 @@
+{
+	"matrix"	:
+	{
+		"_version_N6chrono26ChMatrix_dense_version_tagE"	: 1,
+		"rows"	: 3,
+		"columns"	: 4,
+		"data"	:
+		[
+			1,
+			4,
+			-0.5,
+			-2,
+			1.5,
+			0.75,
+			0,
+			-3,
+			2,
+			0.25,
+			8,
+			-1
+		]
+	}
+}

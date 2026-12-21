@@ -117,7 +117,7 @@ impl Matrix43 {
     /// Unlike its 3×4 and 4×4 counterparts, this alias uses Eigen::ColMajor.
     pub fn from_column_major(data: [f64; 12]) -> Self {
         Matrix(std::array::from_fn(|i| {
-            std::array::from_fn(|j| data[4 * j + i])
+            std::array::from_fn(|j| data[crate::matrix::column_index(i, j, 4)])
         }))
     }
 

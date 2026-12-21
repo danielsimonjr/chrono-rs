@@ -1,5 +1,6 @@
-use super::geometry::{read_surface, surface_data, DATA};
+use super::geometry::{index, read_surface, surface_data, DATA, INPUT};
 use crate::surface::TriangleMesh;
+use crate::{math::Vec3, mbd_matrix::Matrix, surface::refine::interpolate};
 
 fn read(nv: usize, nf: usize) -> Option<TriangleMesh> {
     DATA.with_borrow(|data| {
@@ -76,8 +77,6 @@ pub extern "C" fn surface_mass_properties(
     })
 }
 
-use super::geometry::{index, INPUT};
-use crate::{math::Vec3, mbd_matrix::Matrix, surface::EdgeSplit};
 const LIMIT: usize = 1 << 16;
 
 #[no_mangle]
@@ -173,9 +172,8 @@ pub extern "C" fn surface_faces(nv: usize, nf: usize, canonical: bool) -> usize 
     })
 }
 
-fn samples(split: &EdgeSplit, mut data: &[f64]) -> Option<Vec<f64>> {
+fn samples(nv: usize, edges: &[[usize; 2]], mut data: &[f64]) -> Option<Vec<f64>> {
     let mut added = Vec::new();
-    let nv = split.vertex;
     for _ in 0..32 {
         let Some((&kind, rest)) = data.split_first() else {
             break;
@@ -189,8 +187,8 @@ fn samples(split: &EdgeSplit, mut data: &[f64]) -> Option<Vec<f64>> {
         match index(kind)? {
             0 => {
                 let mut v = field.to_vec();
-                split.interpolate(&mut v)?;
-                added.push(v[nv]);
+                interpolate(nv, edges, &mut v)?;
+                added.extend_from_slice(&v[nv..]);
             }
             1 => {
                 let mut v: Vec<_> = field
@@ -199,17 +197,18 @@ fn samples(split: &EdgeSplit, mut data: &[f64]) -> Option<Vec<f64>> {
                     .iter()
                     .map(|&[x, y, z]| Vec3::new(x, y, z))
                     .collect();
-                split.interpolate(&mut v)?;
-                let p = v[nv];
-                added.extend([p.x, p.y, p.z]);
+                interpolate(nv, edges, &mut v)?;
+                for p in &v[nv..] {
+                    added.extend([p.x, p.y, p.z]);
+                }
             }
             2 => {
                 let mut v = field
                     .iter()
                     .map(|&x| (x as i32 as f64 == x).then_some(x as i32))
                     .collect::<Option<Vec<_>>>()?;
-                split.interpolate(&mut v)?;
-                added.push(v[nv] as f64);
+                interpolate(nv, edges, &mut v)?;
+                added.extend(v[nv..].iter().map(|&x| x as f64));
             }
             3 => {
                 let mut v = field
@@ -220,8 +219,8 @@ fn samples(split: &EdgeSplit, mut data: &[f64]) -> Option<Vec<f64>> {
                         _ => None,
                     })
                     .collect::<Option<Vec<_>>>()?;
-                split.interpolate(&mut v)?;
-                added.push(u8::from(v[nv]) as f64);
+                interpolate(nv, edges, &mut v)?;
+                added.extend(v[nv..].iter().map(|&x| u8::from(x) as f64));
             }
             _ => return None,
         }
@@ -237,7 +236,7 @@ pub extern "C" fn surface_split(nv: usize, nf: usize, face: usize, edge: usize) 
         if split.mesh.vertices().len() > LIMIT || split.mesh.faces().len() > LIMIT {
             return None;
         }
-        let fields = samples(&split, src)?;
+        let fields = samples(nv, &[split.edge], src)?;
         Some((split, fields))
     });
     let Some((split, fields)) = result else {
@@ -274,4 +273,60 @@ pub extern "C" fn surface_export(nv: usize, nf: usize, binary: bool) -> usize {
 #[no_mangle]
 pub extern "C" fn surface_bytes() -> *const u8 {
     INPUT.with_borrow(|out| out.as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn surface_refine(
+    nv: usize,
+    nf: usize,
+    count: usize,
+    threshold: f64,
+    limit: usize,
+    custom: bool,
+) -> usize {
+    let result = DATA.with_borrow(|data| {
+        if count > 4 * LIMIT || limit > LIMIT {
+            return None;
+        }
+        let mut src = data.as_slice();
+        let mesh = read_surface(&mut src, nv, nf, LIMIT)?;
+        let (ids, mut fields) = src.split_at_checked(count)?;
+        let ids = ids
+            .iter()
+            .map(|&id| index(id))
+            .collect::<Option<Vec<_>>>()?;
+        let refined = if custom {
+            let (&[a, b, c, d, e, f, g, h, i], rest) = fields.split_first_chunk::<9>()?;
+            if !fields[..9].iter().all(|x| x.is_finite()) {
+                return None;
+            }
+            fields = rest;
+            let map = Matrix([[a, b, c], [d, e, f], [g, h, i]]);
+            mesh.refine_edges_by(&ids, threshold, limit, |a, b, m| {
+                (map * (m.vertices()[b] - m.vertices()[a]))
+                    .norm_squared()
+                    .sqrt()
+            })?
+        } else {
+            mesh.refine_edges(&ids, threshold, limit)?
+        };
+        if refined.mesh.vertices().len() > LIMIT || refined.mesh.faces().len() > LIMIT {
+            return None;
+        }
+        let added = samples(nv, refined.splits(), fields)?;
+        Some((refined, added))
+    });
+    let Some((refined, added)) = result else {
+        return 0;
+    };
+    surface_data(&refined.mesh);
+    DATA.with_borrow_mut(|out| {
+        out.push(refined.marked.len() as f64);
+        out.extend(refined.marked.iter().map(|&i| i as f64));
+        for edge in refined.splits() {
+            out.extend(edge.map(|i| i as f64));
+        }
+        out.extend(added);
+        out.len()
+    })
 }

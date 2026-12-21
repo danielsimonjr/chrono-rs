@@ -90,3 +90,41 @@ pub extern "C" fn sparsity_multiply() -> usize {
         })
     })
 }
+
+#[no_mangle]
+pub extern "C" fn sparsity_paste(
+    row: usize,
+    column: usize,
+    rows: usize,
+    columns: usize,
+    overwrite: u32,
+) -> bool {
+    if overwrite > 1 {
+        return false;
+    }
+    let Some(block) = super::matrix::read(rows, columns) else {
+        return false;
+    };
+    MATRIX.with_borrow_mut(|matrix| {
+        matrix
+            .as_mut()
+            .is_some_and(|m| m.paste_matrix(&block, row, column, overwrite != 0).is_ok())
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn sparsity_stream(one_indexed: u32) -> i32 {
+    sparsity_stream_precision(one_indexed, 6)
+}
+
+#[no_mangle]
+pub extern "C" fn sparsity_stream_precision(one_indexed: u32, precision: usize) -> i32 {
+    if one_indexed > 1 || precision > 17 {
+        return -1;
+    }
+    MATRIX.with_borrow(|matrix| {
+        matrix.as_ref().map_or(-1, |m| {
+            super::matrix::text(m.stream_with_precision(one_indexed != 0, precision)) as i32
+        })
+    })
+}

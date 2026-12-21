@@ -47,21 +47,35 @@ impl Link {
 
     /// Evaluate the instantaneous loads at the supplied shaft state.
     pub fn torsion_state(self, shafts: &[Shaft]) -> Option<TorsionState> {
-        let Self::Torsion {
-            a,
-            b,
-            stiffness,
-            damping,
-            rest,
-        } = self
-        else {
-            return None;
+        let (a, b, stiffness, damping, rest) = match self {
+            Self::Torsion {
+                a,
+                b,
+                stiffness,
+                damping,
+                rest,
+            } => (a, b, stiffness, damping, rest),
+            Self::TorsionLoad {
+                a,
+                b,
+                stiffness,
+                damping,
+            } => (a, b, stiffness, damping, 0.),
+            _ => return None,
         };
         if a == b || !valid(stiffness, damping, rest) {
             return None;
         }
         let (first, second) = (shafts.get(a)?, shafts.get(b)?);
-        let speed = |s: &Shaft| if s.fixed { 0. } else { s.speed };
+        // GetRelativePosDt reads stored values, including a tracked shaft
+        // that retained velocity when fixed. Only active shafts take loads.
+        let speed = |s: &Shaft| {
+            if s.fixed && matches!(self, Self::Torsion { .. }) {
+                0.
+            } else {
+                s.speed
+            }
+        };
         let twist = first.angle - second.angle - rest;
         let rate = speed(first) - speed(second);
         let spring = stiffness * twist;
@@ -79,6 +93,118 @@ impl Link {
                 energy,
                 loss_power,
             })
+    }
+}
+
+/// Two-port ChShaftsTorque state for an explicit torsion load or a torque motor.
+/// Angles, speeds and accelerations use A minus B, in radians and seconds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TorqueState {
+    pub shafts: [usize; 2],
+    pub angle: f64,
+    pub speed: f64,
+    /// Present when both shafts have acceleration tracking enabled.
+    pub acceleration: Option<f64>,
+    /// Signed instantaneous torques on A and B. Train::reactions holds the
+    /// beginning-of-step torque on A used to update angular momentum.
+    pub reactions: [f64; 2],
+    /// Torsional stiffness and damping, or None for an applied torque.
+    pub spring: Option<[f64; 2]>,
+}
+
+impl TorqueState {
+    pub const BILATERAL_CONSTRAINTS: usize = 0;
+}
+
+impl Link {
+    /// ChShaftsTorsionSpring samples torque from the incoming shaft state.
+    /// The unloaded angle is zero. Use torsion for an implicit spring.
+    pub fn torsion_load(
+        a: usize,
+        b: usize,
+        stiffness: f64,
+        damping: f64,
+        shafts: &[Shaft],
+    ) -> Option<Self> {
+        let link = Self::TorsionLoad {
+            a,
+            b,
+            stiffness,
+            damping,
+        };
+        link.torsion_state(shafts)?;
+        Some(link)
+    }
+
+    /// Set N·m/rad and N·m·s/rad together without changing integration mode.
+    pub fn set_torsion_coefficients(&mut self, k: f64, c: f64) -> bool {
+        if !valid(k, c, 0.) {
+            return false;
+        }
+        match self {
+            Self::TorsionLoad {
+                stiffness, damping, ..
+            }
+            | Self::Torsion {
+                stiffness, damping, ..
+            } => {
+                *stiffness = k;
+                *damping = c;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+impl super::checkpoint::Train {
+    /// Evaluate the current torque law, including any user-set motor limit.
+    pub fn torque_state(&self, id: usize) -> Option<TorqueState> {
+        let link = *self.links.get(id)?;
+        let (a, b, torque, spring) = match link {
+            Link::TorsionLoad {
+                a,
+                b,
+                stiffness,
+                damping,
+            } => (
+                a,
+                b,
+                link.torsion_state(&self.shafts)?.torque,
+                Some([stiffness, damping]),
+            ),
+            Link::Motor {
+                a,
+                b,
+                mode: super::MotorMode::Torque,
+                target,
+                limit,
+            } if a != b && super::motor::valid(target, limit) => {
+                (a, b, limit.map_or(target, |v| target.clamp(-v, v)), None)
+            }
+            _ => return None,
+        };
+        let first = self.shafts.get(a)?;
+        let second = self.shafts.get(b)?;
+        let angle = first.angle - second.angle;
+        let speed = first.speed - second.speed;
+        let acceleration = self
+            .motion
+            .get(&a)
+            .zip(self.motion.get(&b))
+            .map(|(x, y)| x.acceleration - y.acceleration);
+        if !angle.is_finite() || !speed.is_finite() || acceleration.is_some_and(|v| !v.is_finite())
+        {
+            return None;
+        }
+        Some(TorqueState {
+            shafts: [a, b],
+            angle,
+            speed,
+            acceleration,
+            reactions: [torque, -torque],
+            spring,
+        })
     }
 }
 

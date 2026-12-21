@@ -37,6 +37,12 @@ fn valid(link: Link, count: usize) -> bool {
             limit,
             ..
         } => (a, b, super::motor::valid(target, limit)),
+        Link::TorsionLoad {
+            a,
+            b,
+            stiffness,
+            damping,
+        } => (a, b, super::torsion::valid(stiffness, damping, 0.)),
         Link::Torsion {
             a,
             b,
@@ -359,6 +365,18 @@ fn write_train(
                     w.f64(value)?;
                 }
             }
+            Link::TorsionLoad {
+                a,
+                b,
+                stiffness,
+                damping,
+            } => {
+                w.u8(11)?;
+                w.usize(a)?;
+                w.usize(b)?;
+                w.f64(stiffness)?;
+                w.f64(damping)?;
+            }
             Link::Torsion {
                 a,
                 b,
@@ -513,6 +531,12 @@ pub fn load(bytes: &[u8]) -> Option<Train> {
                 },
                 target: r.f64()?,
                 limit: if r.bool()? { Some(r.f64()?) } else { None },
+            },
+            11 => Link::TorsionLoad {
+                a,
+                b,
+                stiffness: r.f64()?,
+                damping: r.f64()?,
             },
             6 => Link::Torsion {
                 a,

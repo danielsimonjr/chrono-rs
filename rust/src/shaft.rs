@@ -66,6 +66,13 @@ pub enum Link {
         c: usize,
         ratios: [f64; 3],
     },
+    /// ChShaftsTorsionSpring sampled as an applied torque at step start.
+    TorsionLoad {
+        a: usize,
+        b: usize,
+        stiffness: f64,
+        damping: f64,
+    },
     /// Torsion spring and viscous damper. The unloaded angle of A minus B
     /// is `rest` radians. Twist is unwrapped across multiple revolutions.
     Torsion {
@@ -598,6 +605,18 @@ fn solve(
                     Constraint::bilateral(vec![(a, ratio), (b, -1.0)], 0.0),
                 )
             }
+            Link::TorsionLoad { a, b, .. } => {
+                let torque = link
+                    .torsion_state(shafts)
+                    .ok_or(Error::InvalidLink(i))?
+                    .torque;
+                apply(a, torque)?;
+                apply(b, -torque)?;
+                if !shafts[a].fixed || !shafts[b].fixed {
+                    reactions[i] = torque;
+                }
+                continue;
+            }
             Link::Torsion {
                 a,
                 b,
@@ -823,7 +842,7 @@ mod phase;
 pub use phase::{GearMode, PhasedGear, PhasedGearState, PhasedPlanetary, PhasedPlanetaryState};
 mod planetary;
 mod torsion;
-pub use torsion::TorsionState;
+pub use torsion::{TorqueState, TorsionState};
 
 #[cfg(test)]
 mod tests {

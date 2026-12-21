@@ -191,6 +191,16 @@ for (const path of [
     "src/chrono/physics/ChShaftsGear.h",
     "src/chrono/physics/ChShaftsPlanetary.h",
     "src/chrono/functions/ChFunctionBase.h",
+    "src/chrono/core/ChMatrix.h",
+    "src/chrono/core/ChMatrixEigenExtensions.h",
+    "src/chrono/core/ChSparsityPatternLearner.h",
+    "src/chrono/core/ChSparseMatrixEigenExtensions.h",
+    "src/chrono/physics/ChShaftsCouple.h",
+    "src/chrono/physics/ChShaftsTorsionSpring.h",
+    "src/chrono/physics/ChShaftsTorque.h",
+    "src/chrono/physics/ChShaftsAppliedTorque.h",
+    "src/chrono/solver/ChSolverAPGD.h",
+    "src/chrono/functions/ChFunctionSequence.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));

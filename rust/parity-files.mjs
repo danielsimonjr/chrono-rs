@@ -75,6 +75,7 @@ export function declarationRows(text, header, exists) {
         const fields = row.split("\t");
         const [name, line, rust, , evidence] = fields;
         assert.ok(fields.length === 5 && fields.every(s => s.trim()), `Incomplete entry ${row}`);
+        assert.ok(/[A-Za-z_]/.test(name), `Expected a named declaration in ${row}`);
         assert.ok(/^[1-9]\d*$/.test(line) && !seen.has(line), `Invalid or repeated declaration line ${line}`);
         seen.add(line);
         declarations.push(fields);

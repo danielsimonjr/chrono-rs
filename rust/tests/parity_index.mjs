@@ -64,3 +64,4 @@ const entry = declarationRows(audit, undefined, () => true);
 const summary = reviewSummary(new Map([[path, { file: "rust/audits/a.tsv", rows: entry }]]));
 assert.ok(summary.includes("| [ChValue.h](a.tsv) | 1 | 0 | 0 | 1 |"));
 assert.ok(summary.includes("| **All reviewed declarations** | 1 | 0 | 0 | 1 |"));
+assert.throws(() => declarationRows(audit.replace("angle()", "}"), "};", () => true), /named declaration/);

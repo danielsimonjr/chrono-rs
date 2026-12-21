@@ -1,0 +1,10 @@
+name	line	rust	js	evidence
+ChShaftsAppliedTorque()	30	rust/src/shaft/motor.rs Link::motor MotorMode::Torque	train.addMotor(a,b,"torque",0)	rust/tests/shaft_torque.rs + rust/tests/shaft_torque.mjs — Unlimited torque command starts at zero.
+ChShaftsAppliedTorque(const ChShaftsAppliedTorque& other)	31	rust/src/shaft.rs Link::clone	copy.restore(train.checkpoint())	rust/tests/shaft_torque.rs + rust/tests/shaft_torque.mjs — Rust value copy with IDs. JS copies a full train through a snapshot. No C++ polymorphic cloning.
+~ChShaftsAppliedTorque()	32	missing	missing	missing — Lifetime follows the train. No public per-link destructor.
+Clone() const	35	rust/src/shaft.rs Link::clone	copy.restore(train.checkpoint())	rust/tests/shaft_torque.rs + rust/tests/shaft_torque.mjs — Rust value copy with IDs. JS copies a full train through a snapshot. No C++ polymorphic cloning.
+SetTorque(double mt)	38	rust/src/shaft/motor.rs Link::set_motor_target	train.setMotorTarget(id,torque)	rust/tests/shaft_torque.rs + rust/tests/shaft_torque.mjs — Signed torque on shaft A with opposite torque on B.
+GetTorque() const	41	rust/src/shaft.rs Link::Motor.target	train.motorState(id).target	rust/tests/shaft_torque.rs + rust/tests/shaft_torque.mjs — Direct signed command.
+ArchiveOut(ChArchiveOut& archive_out)	44	missing	missing	missing — No Chrono object archive mapping. Separate train snapshot available.
+ArchiveIn(ChArchiveIn& archive_in)	47	missing	missing	missing — No Chrono object archive mapping. Separate train snapshot available.
+ComputeTorque() [private]	51	rust/src/shaft.rs Link::Motor.target	train.motorState(id).target	rust/tests/shaft_torque.rs + rust/tests/shaft_torque.mjs — User-set signed torque. No limit on an applied torque link.

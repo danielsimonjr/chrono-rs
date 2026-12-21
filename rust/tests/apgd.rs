@@ -220,3 +220,99 @@ fn invalid_data_and_numerical_failures_preserve_seeds() {
         assert_eq!(rows.each_ref().map(|r| r.lambda), seeds);
     }
 }
+
+#[test]
+fn recorded_trials_match_cpp_early_exit_and_rollback() {
+    let csv = include_str!("apgd-history.csv");
+    assert_eq!(csv.lines().count(), 72);
+    let mut contacts = fixtures(include_str!("apgd-contact.csv"), 56, 18);
+    let mut early = 0;
+    for (case, line) in csv.lines().enumerate() {
+        let data: Vec<_> = line.split(',').map(|s| s.parse::<f64>().unwrap()).collect();
+        let solver = Apgd {
+            max_iterations: data[2] as usize,
+            warm_start: data[3] != 0.,
+            tolerance: data[4],
+        };
+        let (inverse, free, mut rows, joints, friction) = match case {
+            0..=13 => (
+                INV.to_vec(),
+                FREE.to_vec(),
+                scalar_rows().to_vec(),
+                3,
+                vec![],
+            ),
+            14..=69 => {
+                let (expected, row) = contacts.next().unwrap();
+                assert_eq!(solver, expected);
+                (
+                    CONTACT_INV.to_vec(),
+                    CONTACT_FREE.to_vec(),
+                    contact_rows(row[4], row[5]).to_vec(),
+                    1,
+                    vec![[row[3], 0., 0.]],
+                )
+            }
+            70 => (vec![1., 2.], vec![-1., 0.5], vec![], 0, vec![]),
+            _ => (
+                vec![1., 2.],
+                vec![1e34; 2],
+                vec![
+                    Constraint::bilateral(vec![(0, 1.)], 0.),
+                    Constraint::bilateral(vec![(1, 1.)], 0.),
+                ],
+                2,
+                vec![],
+            ),
+        };
+        assert_eq!(data[..2], [free.len() as f64, rows.len() as f64]);
+        let (s, d) = solver
+            .solve_recorded(&inverse, &free, &mut rows, joints, &friction)
+            .unwrap();
+        assert_eq!(s.iterations, data[5] as usize);
+        assert_eq!(
+            s.converged,
+            rows.is_empty() || s.residual < solver.tolerance
+        );
+        if s.converged && !rows.is_empty() {
+            early += 1;
+        }
+        assert!(d.violation[s.iterations..].iter().all(|&x| x == 0.));
+        assert!(d.delta_lambda[s.iterations..].iter().all(|&x| x == 0.));
+        let actual: Vec<_> = [s.residual, d.error]
+            .into_iter()
+            .chain(d.violation)
+            .chain(d.delta_lambda)
+            .chain(s.velocity)
+            .chain(rows.iter().map(|r| r.lambda))
+            .collect();
+        assert_eq!(actual.len(), data.len() - 6);
+        for (i, (&x, &y)) in actual.iter().zip(&data[6..]).enumerate() {
+            assert!(
+                (x - y).abs() <= 1e-12 * y.abs().max(1.),
+                "case {case}, field {i}: {x} vs {y}"
+            );
+        }
+    }
+    assert!(early > 0);
+    assert!(contacts.next().is_none());
+}
+
+#[test]
+fn recording_limits_and_failed_solve_preserve_seeds() {
+    let mut rows = scalar_rows();
+    let original = rows.clone().map(|r| r.lambda);
+    let invalid = Apgd {
+        max_iterations: 100_001,
+        ..Apgd::default()
+    };
+    assert!(matches!(
+        invalid.solve_recorded(&INV, &FREE, &mut rows, 3, &[]),
+        Err(SolveError::InvalidSettings)
+    ));
+    assert!(matches!(
+        Apgd::default().solve_recorded(&INV, &FREE, &mut rows, 0, &[[-1., 0., 0.]]),
+        Err(SolveError::InvalidSettings)
+    ));
+    assert_eq!(rows.map(|r| r.lambda), original);
+}

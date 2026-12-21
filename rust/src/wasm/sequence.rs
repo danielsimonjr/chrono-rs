@@ -9,13 +9,21 @@ thread_local! {
 // Each row is duration, weight, flags, initial sample, final sample.
 #[no_mangle]
 pub extern "C" fn sequence_new(start: f64, clamped: u32) -> f64 {
-    let seq = DATA.with_borrow(|data| {
+    match clamped {
+        0 | 1 => prepare(Some((start, clamped != 0))),
+        _ => f64::NAN,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn sequence_setup() -> f64 {
+    prepare(None)
+}
+
+fn prepare(initial: Option<(f64, bool)>) -> f64 {
+    DATA.with_borrow(|data| {
         let (rows, tail) = data.as_chunks::<11>();
-        if clamped > 1
-            || !tail.is_empty()
-            || rows.len() > 100_000
-            || !data.iter().all(|x| x.is_finite())
-        {
+        if !tail.is_empty() || rows.len() > 100_000 || !data.iter().all(|x| x.is_finite()) {
             return None;
         }
         let mut segments = Vec::with_capacity(rows.len());
@@ -33,15 +41,55 @@ pub extern "C" fn sequence_new(start: f64, clamped: u32) -> f64 {
                 fillet: flags & 8 != 0,
             });
         }
-        Sequence::new(start, clamped != 0, &segments, |i, t| {
+        let sample = |i: usize, t: f64| {
             let p = if t == 0. { 3 } else { 7 };
             std::array::from_fn(|j| rows[i][p + j])
+        };
+        SEQUENCE.with_borrow_mut(|slot| {
+            if let Some((start, clamped)) = initial {
+                *slot = Some(Sequence::new(start, clamped, &segments, sample)?);
+            } else {
+                slot.as_mut()?.configure(&segments, sample)?;
+            }
+            Some(slot.as_ref()?.end())
         })
-    });
-    let Some(seq) = seq else { return f64::NAN };
-    let end = seq.end();
-    SEQUENCE.with(|slot| slot.replace(Some(seq)));
-    end
+    })
+    .unwrap_or(f64::NAN)
+}
+
+#[no_mangle]
+pub extern "C" fn sequence_set_start(start: f64) -> bool {
+    SEQUENCE.with_borrow_mut(|s| s.as_mut().and_then(|s| s.set_start(start)).is_some())
+}
+
+#[no_mangle]
+pub extern "C" fn sequence_set_clamped(clamped: u32) -> bool {
+    SEQUENCE.with_borrow_mut(|s| {
+        let Some(s) = s.as_mut() else { return false };
+        if clamped > 1 {
+            return false;
+        }
+        s.set_clamped(clamped != 0);
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn sequence_node(index: usize) -> usize {
+    SEQUENCE.with_borrow(|s| {
+        let Some(n) = s.as_ref().and_then(|s| s.nodes().get(index)) else {
+            return 0;
+        };
+        let seg = n.segment;
+        let flags =
+            (seg.c0 as u8) | (seg.c1 as u8) << 1 | (seg.c2 as u8) << 2 | (seg.fillet as u8) << 3;
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend([n.start, n.end, seg.duration, seg.weight, f64::from(flags)]);
+            data.extend(n.offsets());
+            data.len()
+        })
+    })
 }
 
 #[no_mangle]

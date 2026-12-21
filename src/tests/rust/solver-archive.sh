@@ -3,9 +3,10 @@
 # A rewrite directory contains solver-archive-0.json through solver-archive-4.json.
 set -euo pipefail
 case "${SOLVER_ARCHIVE:-ADMM}" in
-    ADMM) bb=0; prefix=solver-archive ;;
-    BB) bb=1; prefix=solver-bb-archive ;;
-    *) echo "Expected ADMM or BB" >&2; exit 1 ;;
+    ADMM) prefix=solver-archive ;;
+    BB) prefix=solver-bb-archive ;;
+    APGD) prefix=solver-apgd-archive ;;
+    *) echo "Expected ADMM, BB or APGD" >&2; exit 1 ;;
 esac
 build=$(realpath "${1:?Chrono_core build directory}")
 mkdir -p "${2:?output directory}"
@@ -20,6 +21,7 @@ trap 'rm -rf "$tmp"' EXIT
 cat > "$tmp/solver.cpp" <<'CPP'
 #include "chrono/solver/ChSolverADMM.h"
 #include "chrono/solver/ChSolverBB.h"
+#include "chrono/solver/ChSolverAPGD.h"
 #include "chrono/solver/ChConstraintContactNormal.h"
 #include "chrono/solver/ChConstraintTwoGeneric.h"
 #include "chrono/solver/ChSystemDescriptor.h"
@@ -34,7 +36,9 @@ cat > "$tmp/solver.cpp" <<'CPP'
 #include <string>
 using namespace chrono;
 
-#if BB_ARCHIVE
+#if APGD_ARCHIVE
+using Solver = ChSolverAPGD;
+#elif BB_ARCHIVE
 using Solver = ChSolverBB;
 #else
 using Solver = ChSolverADMM;
@@ -59,7 +63,10 @@ void configure(Solver& solver, int id) {
     solver.SetTolerance(.00025 * id);
     solver.SetOmega(.5 + id / 8.);
     solver.SetSharpnessLambda(.5 + id / 16.);
-#if BB_ARCHIVE
+#if APGD_ARCHIVE
+    // This inherited setting is omitted by ChIterativeSolverVI::ArchiveOut.
+    solver.EnableDiagonalPreconditioner(false);
+#elif BB_ARCHIVE
     solver.EnableDiagonalPreconditioner(id % 2 == 0);
     solver.SetMaxStepsArmijoLineSearch(id - 1);
     solver.SetMaxStepsArmijoBacktrace(4 - id);
@@ -127,7 +134,7 @@ void solve(Solver& s) {
     s.Solve(sys);
     if (!s.GetViolationHistory().empty() || !s.GetDeltalambdaHistory().empty())
         throw std::runtime_error("Unexpected violation recording after load");
-#if BB_ARCHIVE
+#if BB_ARCHIVE || APGD_ARCHIVE
     std::cout << ',' << s.GetIterations() << ',' << s.GetError();
 #else
     std::cout << ',' << s.GetErrorPrimal() << ',' << s.GetErrorDual();
@@ -161,7 +168,9 @@ int main(int argc, char** argv) {
             solver = std::make_shared<Solver>();
             archive >> CHNVP(*solver, "solver");
         }
-#if BB_ARCHIVE
+#if APGD_ARCHIVE
+        if (!solver || solver->GetTypeAsString() != "APGD" || solver->GetError() != 0.)
+#elif BB_ARCHIVE
         if (!solver || solver->GetTypeAsString() != "BARZILAIBORWEIN" || solver->GetError() != 1e30)
 #else
         if (!solver || solver->GetTypeAsString() != "ADMM" || solver->GetAcceleration() != ChSolverADMM::BASIC)
@@ -172,11 +181,11 @@ int main(int argc, char** argv) {
             throw std::runtime_error("Changed fields in " + name);
         auto& s = *solver;
         std::cout << id << ',' << pointer << ',' << s.GetMaxIterations() << ',' << s.GetTolerance()
-                  << ',' << s.GetOmega() << ',' << s.GetSharpnessLambda()
+                  << ',' << s.GetOmega() << ',' << s.GetSharpnessLambda();
 #if BB_ARCHIVE
-                  << ',' << s.GetMaxStepsArmijoLineSearch() << ',' << s.GetMaxStepsArmijoBacktrace();
-#else
-                  << ',' << s.GetDiagonalPreconditioner()
+        std::cout << ',' << s.GetMaxStepsArmijoLineSearch() << ',' << s.GetMaxStepsArmijoBacktrace();
+#elif ADMM_ARCHIVE
+        std::cout << ',' << s.GetDiagonalPreconditioner()
                   << ',' << s.GetRho() << ',' << s.GetRhoBilaterals() << ',' << s.GetSigma()
                   << ',' << s.GetStepAdjustEach() << ',' << s.GetStepAdjustThreshold()
                   << ',' << s.GetStepAdjustMaxfactor() << ',' << s.GetTolerancePrimal() << ',' << s.GetToleranceDual()
@@ -187,7 +196,7 @@ int main(int argc, char** argv) {
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
-    -DBB_ARCHIVE="$bb" -DARCHIVE_PREFIX=\"$prefix\" \
+    -D"${SOLVER_ARCHIVE:-ADMM}_ARCHIVE"=1 -DARCHIVE_PREFIX=\"$prefix\" \
     -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build" -isystem "$eigen" "$tmp/solver.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/solver"
 "$tmp/solver" "$out" "${@:3}" > "$out/cpp.csv"

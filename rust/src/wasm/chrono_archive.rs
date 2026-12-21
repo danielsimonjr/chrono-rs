@@ -2,8 +2,10 @@
 //! independent, lazily constructed simulation starting at its saved time.
 use super::geometry::{index, DATA, INPUT};
 use super::projected::admm_policy;
-use crate::chrono_archive::{AdmmArchive, BbArchive, MotorKind, Simulation, SystemArchive};
-use crate::solver::{AdmmSteps, Bb};
+use crate::chrono_archive::{
+    AdmmArchive, ApgdArchive, BbArchive, MotorKind, Simulation, SystemArchive,
+};
+use crate::solver::{AdmmSteps, Apgd, Bb};
 use std::cell::RefCell;
 
 struct Loaded {
@@ -651,4 +653,48 @@ pub extern "C" fn math_format(precision: usize) -> usize {
         })
     });
     write_json(text)
+}
+
+/// ChSolverAPGD inherits the first seven settings of admm_archive_read.
+#[no_mangle]
+pub extern "C" fn apgd_archive_read() -> usize {
+    let Some(a) =
+        INPUT.with_borrow(|bytes| ApgdArchive::from_json(std::str::from_utf8(bytes).ok()?))
+    else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([
+            f64::from(a.object_id.unwrap_or(0)),
+            f64::from(a.verbose),
+            f64::from(a.solver.warm_start),
+            a.solver.tolerance,
+            a.omega,
+            a.sharpness_lambda,
+            a.solver.max_iterations as f64,
+        ]);
+        data.len()
+    })
+}
+
+/// Convert apgd_archive_read's seven little-endian doubles into UTF-8 JSON.
+#[no_mangle]
+pub extern "C" fn apgd_archive_write() -> usize {
+    write_json(INPUT.with_borrow(|bytes| {
+        let v = settings_words::<7>(bytes)?;
+        let id = index(v[0])? as u32;
+        ApgdArchive {
+            object_id: (id != 0).then_some(id),
+            verbose: flag(v[1])?,
+            omega: v[4],
+            sharpness_lambda: v[5],
+            solver: Apgd {
+                warm_start: flag(v[2])?,
+                tolerance: v[3],
+                max_iterations: index(v[6])?,
+            },
+        }
+        .to_json()
+    }))
 }
