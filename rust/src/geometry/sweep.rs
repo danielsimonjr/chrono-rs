@@ -1,7 +1,16 @@
 //! Continuous translation of two triangles with spherical offsets.
 use super::Vec3;
 
-/// Nonfinite geometry, degenerate faces or invalid sweep radii.
+/// First contact on a pair of indexed surfaces under translation.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeshImpact {
+    /// Fraction of the supplied displacements in `[0, 1]`.
+    pub fraction: f64,
+    /// Original zero-based face indices in query order.
+    pub faces: [usize; 2],
+}
+
+/// Invalid geometry or sweep parameters, or an exhausted mesh query budget.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InvalidSweep;
 

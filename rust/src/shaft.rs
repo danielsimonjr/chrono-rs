@@ -633,6 +633,8 @@ pub mod checkpoint;
 pub mod converter;
 pub mod engine;
 mod freewheel;
+mod gear_network;
+pub use gear_network::{GearNetwork, NetworkReport};
 mod gear_chain;
 pub use gear_chain::{GearChain, GearMesh};
 mod gear_pair;

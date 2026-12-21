@@ -293,3 +293,43 @@ pub extern "C" fn sequence_archive_rotations(t: f64) -> usize {
         data.len()
     })
 }
+
+/// Insert a reference to an existing function. Flags select C0, C1, C2.
+#[no_mangle]
+pub extern "C" fn sequence_archive_insert(
+    index: usize,
+    id: u32,
+    duration: f64,
+    weight: f64,
+    flags: u32,
+) -> bool {
+    flags < 8
+        && SEQUENCE.with_borrow_mut(|s| {
+            s.as_mut().is_some_and(|s| {
+                s.insert_shared(
+                    index,
+                    id,
+                    duration,
+                    weight,
+                    [1, 2, 4].map(|bit| flags & bit != 0),
+                )
+            })
+        })
+}
+
+#[no_mangle]
+pub extern "C" fn sequence_archive_remove(index: usize) -> bool {
+    SEQUENCE.with_borrow_mut(|s| s.as_mut().is_some_and(|s| s.remove(index)))
+}
+
+#[no_mangle]
+pub extern "C" fn sequence_archive_ids() -> usize {
+    SEQUENCE.with_borrow(|slot| {
+        let Some(seq) = slot else { return 0 };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend(seq.function_ids().iter().copied().map(f64::from));
+            data.len()
+        })
+    })
+}

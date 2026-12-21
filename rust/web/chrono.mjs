@@ -1338,6 +1338,9 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         prismaticReaction(handle) {
             return jointReaction(wasm.prismatic_reaction, handle);
         },
+        prismaticReactions(handle) {
+            return anchorReactions(wasm.prismatic_reactions, handle);
+        },
         // Chassis-local mounting frame. The rack translates along its local Y axis.
         addSteering(chassis, json, location = [0, 0, 0], rotation = [1, 0, 0, 0]) {
             return rackHandles(installSteering(chassis, json, location, rotation, "rack"));
@@ -2806,11 +2809,14 @@ export async function solveFrameSections(source, nodes, beams) {
     const wasm = await instantiate(source);
     buildFrame(wasm, nodes, beams, true);
     check(typeof wasm.frame_solve_sections === "function" && wasm.frame_solve_sections());
-    const reactions = nodes.map((_, i) => {
+    return { displacements: frameDisplacements(wasm, nodes), reactions: frameReactions(wasm, nodes.length) };
+}
+
+function frameReactions(wasm, count) {
+    return Array.from({ length: count }, (_, i) => {
         const data = sample(wasm.frame_reaction, 6, i);
         return { force: data.slice(0, 3), torque: data.slice(3) };
     });
-    return { displacements: frameDisplacements(wasm, nodes), reactions };
 }
 
 function frameDisplacements(wasm, nodes) {
@@ -3625,10 +3631,21 @@ function networkApi(wasm, n) {
     };
 }
 
+// beamMass: "lumped" uses the Chrono Euler nodal model and accepts the same
+// section as solveFrameSections. Per-beam massCenter: [My,Mz] uses reference
+// y,z axes. All inertia inputs are about the COM. Supply transverseInertiaPerLength:
+// [Jyy,Jzz,Jyz] for Rayleigh rotary inertia or omit for the Euler regularizer.
 export async function createDynamics(source, { modes = 0, ...definition }) {
     const wasm = await instantiate(source);
     const { dofs, loads } = buildDynamics(wasm, definition, modes);
     const api = dynamicsApi(wasm, dofs, modes, loads);
+    if (definition.beamMass === "lumped") {
+        const count = definition.nodes.length;
+        api.reactions = () => {
+            check(wasm.motion_lumped_reactions());
+            return frameReactions(wasm, count);
+        };
+    }
     if (definition.tetrahedra) {
         const count = definition.tetrahedra.length;
         api.stress = (element, displacement, bary = [0.25, 0.25, 0.25, 0.25]) => {
@@ -3640,13 +3657,15 @@ export async function createDynamics(source, { modes = 0, ...definition }) {
     return api;
 }
 
-function buildDynamics(wasm, { nodes, beams, tetrahedra }, modes) {
+function buildDynamics(wasm, { nodes, beams, tetrahedra, beamMass }, modes) {
     check(Array.isArray(nodes) && (Array.isArray(beams) !== Array.isArray(tetrahedra)));
     const solid = Array.isArray(tetrahedra);
     const stride = solid ? 3 : 6;
     const dofs = stride * nodes.filter(node => !node.fixed).length;
     check(dofs > 0 && dofs <= 256 && Number.isInteger(modes) && modes >= 0 && modes <= dofs);
-    buildFrame(wasm, nodes, solid ? [] : beams);
+    const lumped = beamMass === "lumped";
+    check(beamMass === undefined || (!solid && (lumped || beamMass === "consistent")));
+    buildFrame(wasm, nodes, solid ? [] : beams, lumped);
     if (solid) {
         const width = tetrahedra[0]?.ids?.length;
         check(width === 4 || width === 10);
@@ -3660,11 +3679,21 @@ function buildDynamics(wasm, { nodes, beams, tetrahedra }, modes) {
                 wasm.motion_tetra(...corners(ids, nodes.length), young, poisson, density);
             }
         }
+    } else if (lumped) {
+        check(beams.length > 0 && typeof wasm.motion_assemble_lumped === "function");
+        motionInput(wasm, beams.flatMap(({ massPerLength, polarInertiaPerLength,
+            massCenter = [0, 0], transverseInertiaPerLength }) => {
+            check(massCenter?.length === 2);
+            const custom = transverseInertiaPerLength !== undefined;
+            const j = custom ? vector(transverseInertiaPerLength) : [0, 0, 0];
+            return [massPerLength, polarInertiaPerLength, massCenter[0], massCenter[1], +custom, ...j];
+        }));
     } else {
-        check(beams.length > 0);
+        check(beams.length > 0 && beams.every(b =>
+            b.massCenter === undefined && b.transverseInertiaPerLength === undefined));
         motionInput(wasm, beams.map(b => b.massPerLength), beams.map(b => b.polarInertiaPerLength));
     }
-    check(wasm.motion_assemble(solid, modes) === dofs);
+    check((lumped ? wasm.motion_assemble_lumped(modes) : wasm.motion_assemble(solid, modes)) === dofs);
     const loads = [];
     for (const { fixed, force = [0, 0, 0], torque = [0, 0, 0] } of nodes) {
         if (solid) check(vector(torque).every(x => x === 0));
@@ -7889,7 +7918,8 @@ export async function loadSystemArchive(source, text) {
 // Restart a saved ChArchiveJSON motor system. reset() restores the saved
 // clock and motion with zero torque until the next step. Motor edits are
 // disabled. toJson() recovers the speed motors' omitted drift angle and
-// preserves the command offset of each angle motor.
+// preserves the command offset of each angle motor. Displaced rotor
+// markers keep their orbital velocity and accumulated separation.
 export async function loadSystemCheckpoint(source, text) {
     return systemArchive(source, text, true);
 }
@@ -8248,8 +8278,12 @@ export async function loadSequenceArchive(source, text) {
     const wasm = await geometryInput(source, text);
     check(typeof wasm.sequence_archive_read === "function");
     const info = geometryResult(wasm, wasm.sequence_archive_read());
-    const ramps = wasm.sequence_archive_ramps();
-    const rampIds = ramps ? Array.from(geometryResult(wasm, ramps)) : [];
+    function readRamps() {
+        const count = wasm.sequence_archive_ramps();
+        return count ? Array.from(geometryResult(wasm, count)) : [];
+    }
+    let rampIds = readRamps();
+    let functionIds = Array.from(info.subarray(2));
     const width = wasm.sequence_archive_axes?.() ?? 0;
     const axes = width ? Array.from(geometryResult(wasm, width)) : [];
     let end = info[1];
@@ -8257,9 +8291,16 @@ export async function loadSequenceArchive(source, text) {
         check(typeof wasm.sequence_archive_times === "function");
         return Array.from(geometryResult(wasm, wasm.sequence_archive_times()));
     }
+    function refresh() {
+        functionIds = Array.from(geometryResult(wasm, wasm.sequence_archive_ids()));
+        rampIds = readRamps();
+        end = eventTimes().at(-1);
+    }
     return {
-        rampIds, eventTimes,
-        start: info[0], get end() { return end; }, functionIds: Array.from(info.subarray(2)),
+        eventTimes,
+        get rampIds() { return rampIds.slice(); },
+        get functionIds() { return functionIds.slice(); },
+        start: info[0], get end() { return end; },
         axes: Array.from({ length: width / 3 }, (_, i) => axes.slice(3 * i, 3 * i + 3)),
         rotations(t) {
             check(Number.isFinite(t));
@@ -8271,8 +8312,30 @@ export async function loadSequenceArchive(source, text) {
                     angularAcceleration: values.slice(n + 7, n + 10) };
             });
         },
+        // Alias a reachable function. Insertion always refits the sequence.
+        insertShared(i, id, duration, weight = 1, continuity = [false, false, false]) {
+            index(i, functionIds.length + 1);
+            check(Number.isInteger(id) && id > 0 && id <= 0x7fffffff);
+            check(Number.isFinite(duration) && duration > 0 && Number.isFinite(weight));
+            check(Array.isArray(continuity) && continuity.length === 3);
+            let flags = 0;
+            for (let j = 0; j < 3; j++) {
+                const enabled = continuity[j];
+                check(typeof enabled === "boolean");
+                if (enabled) flags |= 1 << j;
+            }
+            check(typeof wasm.sequence_archive_insert === "function");
+            check(wasm.sequence_archive_insert(i, id, duration, weight, flags));
+            refresh();
+        },
+        // Removing the first or last segment preserves timing until setup().
+        remove(i) {
+            index(i, functionIds.length);
+            check(typeof wasm.sequence_archive_remove === "function" && wasm.sequence_archive_remove(i));
+            refresh();
+        },
         setDuration(i, duration) {
-            index(i, info.length - 2);
+            index(i, functionIds.length);
             check(Number.isFinite(duration) && duration > 0 && typeof wasm.sequence_archive_duration === "function");
             check(wasm.sequence_archive_duration(i, duration));
             end = eventTimes().at(-1);
@@ -8283,6 +8346,7 @@ export async function loadSequenceArchive(source, text) {
         },
         setup() {
             check(wasm.sequence_archive_setup());
+            if (wasm.sequence_archive_times) end = eventTimes().at(-1);
         },
         sample(x) {
             check(Number.isFinite(x));
@@ -8721,14 +8785,17 @@ export async function parseStep(source, text) {
 // BASIC or NESTEROV ADMM for up to 256 rows. Unbounded
 // bilateral rows precede one N,U,V triple per friction coefficient.
 // Supply warmVelocity and the previous lambda on every row to restart.
+// Set precondition to scale by the square root of the Schur diagonal,
+// averaging each contact's diagonal entries before taking the square root.
 // rhoBilaterals stays fixed even when the contact penalty adapts. On
 // exhaustion lambda can lie outside the cone. Nesterov residuals precede
 // extrapolation of the final impulses and velocities.
 export async function solveAdmmContacts(source, inverseMass, freeVelocity, rows, options = {}) {
     check(Object.prototype.toString.call(options) === "[object Object]");
     const { maxIterations = 50, primalTolerance = 1e-6, dualTolerance = 1e-6, rho = 0.1,
-        sigma = 1e-6, rhoBilaterals = 1e-9, warmVelocity, adaptive = true, acceleration = "basic", friction = [], ...unknown } = options;
-    check(Object.keys(unknown).length === 0 && typeof adaptive === "boolean");
+        sigma = 1e-6, rhoBilaterals = 1e-9, warmVelocity, adaptive = true, acceleration = "basic",
+        precondition = false, friction = [], ...unknown } = options;
+    check(Object.keys(unknown).length === 0 && typeof adaptive === "boolean" && typeof precondition === "boolean");
     check(acceleration === "basic" || acceleration === "nesterov");
     checkProjectedSettings(maxIterations, primalTolerance);
     check([dualTolerance, rho, sigma].every(v => Number.isFinite(v) && v >= 0) && rho > 0);
@@ -8737,7 +8804,10 @@ export async function solveAdmmContacts(source, inverseMass, freeVelocity, rows,
         await projectedInput(source, inverseMass, freeVelocity, rows, friction, maxIterations, "admm", warmVelocity);
     const args = [n, size, entries, contacts, maxIterations, primalTolerance, dualTolerance, rho, sigma, adaptive];
     let solve = acceleration === "basic" ? wasm.solve_admm_contacts : wasm.solve_admm_nesterov;
-    if (warmVelocity !== undefined) {
+    if (precondition) {
+        solve = wasm.solve_admm_configured;
+        args.push(rhoBilaterals, warmVelocity !== undefined, acceleration === "nesterov", precondition);
+    } else if (warmVelocity !== undefined) {
         solve = acceleration === "basic" ? wasm.solve_admm_warm : wasm.solve_admm_nesterov_warm;
         args.push(rhoBilaterals, 1);
     } else if (rhoBilaterals !== 1e-9) {
@@ -8918,4 +8988,70 @@ export async function triangleSweep(source, first, second, travel, radii) {
     const fraction = wasm.triangle_sweep(ra, rb);
     check(Number.isFinite(fraction));
     return fraction === -1 ? null : fraction;
+}
+
+// First two-sided contact during a translation of indexed meshes. The
+// optional initial position and wxyz rotation belong to each mesh.
+// Travel is a pair of world displacements. This does not step a world.
+export async function meshSweep(source, first, second, travel, radii) {
+    const a = indexedMesh(first, 2 ** 16), b = indexedMesh(second, 2 ** 16);
+    check(travel?.length === 2 && radii?.length === 2);
+    const [ra, rb] = Array.from(radii);
+    check(Number.isFinite(ra) && Number.isFinite(rb));
+    const pose = ({ position = [0, 0, 0], rotation = [1, 0, 0, 0] }) =>
+        [vector(position), vehicleRotation(rotation)];
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, ...a.data, ...b.data,
+        vector(travel[0]), vector(travel[1]), ...pose(first), ...pose(second));
+    const size = wasm.mesh_sweep(a.nv, a.nt, b.nv, b.nt, ra, rb);
+    if (size === 0) return null;
+    check(size === 3);
+    const [fraction, i, j] = geometryResult(wasm, size);
+    return { fraction, faces: [i, j] };
+}
+
+// HHT gear graph with one symmetric direct-solver clutch. Gear endpoints and
+// clutch endpoints are zero-based shaft IDs. Initial accelerations are zero.
+export async function createShaftGearNetwork(source, options) {
+    check(options && typeof options === "object");
+    const { shafts, gears, clutch, alpha = -0.2 } = options;
+    check(Array.isArray(shafts) && shafts.length >= 2 && shafts.length <= 256 &&
+        Array.isArray(gears) && gears.length <= 4096 && Number.isFinite(alpha) &&
+        Number.isFinite(clutch?.capacity));
+    const n = shafts.length, m = gears.length;
+    const a = index(clutch.a, n), b = index(clutch.b, n), capacity = clutch.capacity;
+    const input = gearShaftInput(shafts);
+    for (const gear of gears) {
+        check(gear && typeof gear === "object");
+        input.push(index(gear.a, n), index(gear.b, n), gear.ratio, gear.stiffness,
+            gear.damping === undefined ? 0 : gear.damping);
+    }
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, input);
+    check(wasm.gear_network_init && wasm.gear_network_init(n, a, b, capacity, alpha));
+    const state = () => {
+        const v = geometryResult(wasm, wasm.gear_network_state());
+        check(v.length === 9 + 3 * n + 9 * m);
+        return {
+            clutch: { slipping: v[0] === 1, angle: v[1], speed: v[2], reactions: [v[3], v[4]] },
+            kinetic: v[5], appliedWork: v[6], dampingLoss: v[7], clutchWork: v[8],
+            shafts: Array.from({ length: n }, (_, i) => ({
+                angle: v[9 + 3*i], speed: v[10 + 3*i], acceleration: v[11 + 3*i],
+            })),
+            gears: Array.from({ length: m }, (_, i) => {
+                const j = 9 + 3*n + 9*i;
+                return { ...compliantGearFields(v.subarray(j, j+7)), reactions: [v[j+7], v[j+8]] };
+            }),
+        };
+    };
+    return {
+        state,
+        step(dt, torques, modulation = 1) {
+            check(Number.isFinite(dt) && Number.isFinite(modulation) &&
+                (Array.isArray(torques) || ArrayBuffer.isView(torques)) && torques.length === n);
+            writeVectors(wasm, wasm.mesh_values, torques);
+            check(wasm.gear_network_step(dt, modulation));
+            return state();
+        },
+    };
 }

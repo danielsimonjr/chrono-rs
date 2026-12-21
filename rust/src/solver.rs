@@ -17,7 +17,7 @@ mod refine;
 pub use pjacobi::{ChronoPsor, JacobiSolution, PJacobi, ProjectedSweep};
 pub(crate) use refine::refine;
 pub mod coulomb;
-pub use admm::{Admm, AdmmSolution};
+pub use admm::{Admm, AdmmOptions, AdmmSolution};
 pub use apgd::{Apgd, ApgdSolution};
 pub use bb::{Bb, BbContactSolution};
 
@@ -203,6 +203,27 @@ struct InitialState {
     velocity: Vec<f64>,
     // Schur diagonal and initial impulse for each row.
     rows: Vec<(f64, f64)>,
+}
+
+fn average_contact_diagonals(rows: &mut [(f64, f64)], joint_rows: usize) -> Result<(), SolveError> {
+    // Chrono averages the three Schur entries including compliance in
+    // SchurComplementUpdateConstraints(true). An individual tangent may have zero inverse mass.
+    for (group, block) in rows[joint_rows..]
+        .as_chunks_mut::<3>()
+        .0
+        .iter_mut()
+        .enumerate()
+    {
+        let start = joint_rows + 3 * group;
+        let average = finite((block[0].0 + block[1].0 + block[2].0) * (1. / 3.))?;
+        if average == 0. {
+            return Err(SolveError::SingularConstraint(start));
+        }
+        for (diagonal, _) in block {
+            *diagonal = average;
+        }
+    }
+    Ok(())
 }
 
 fn initialize(

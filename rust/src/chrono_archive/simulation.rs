@@ -99,12 +99,19 @@ impl Simulation {
             .angle_commands(angle_ids, time - dt, time)?
             .into_iter();
         for (m, command) in motors.iter().zip(values) {
+            if Motor::displaced(&m.local) {
+                m.check_orbit(bodies, dt, recovery_speed)?;
+            } else if [m.first, m.second].iter().any(|&i| {
+                bodies[i].velocity.norm() > 1e-12 || bodies[i].acceleration.norm() > 1e-10
+            }) {
+                return None;
+            }
             let spin = bodies[m.first].angular_velocity - bodies[m.second].angular_velocity;
             let axis = m.frame.rotation.rotate(Vec3::Z);
             let speed = if let Some(angle) = m.angle {
                 let (slope, end_target) = targets.next()?;
                 angle.residual(bodies, end_target)?;
-                // Centered markers rotate about the same axis. Unwind the
+                // Both markers rotate about the same axis. Unwind the
                 // actual relative increment, including any clamped recovery,
                 // before imposing the incoming command and signed Jacobian.
                 let delta = spin.dot(axis) * dt;
@@ -206,19 +213,23 @@ impl Simulation {
         if self.anchors.is_some() || !self.angle_drives.is_empty() {
             self.recovery_speed = sys.number("max_penetration_recovery_speed")?;
         }
-        // The checkpoint reader currently supports centered rotors only.
-        if self.anchors.is_some() {
-            return Some(self);
-        }
         let steps = u64::from(sys.id("stepcount")?);
         let links = sys.object("assembly")?.objects("links")?;
-        if links.len() != self.drives.len() {
+        if links.len() != self.commands.len() {
             return None;
         }
         let angles = links
             .iter()
             .map(|link| link.number("mrot").filter(|x| x.is_finite()))
             .collect::<Option<Vec<_>>>()?;
+        if let Some(anchors) = &mut self.anchors {
+            // The speed integrator starts at zero on C++ reload. Its
+            // corrected offset is the saved signed turn count. An angle
+            // motor always gets its target from its own command instead.
+            for (anchor, &angle) in anchors.iter_mut().zip(&angles) {
+                anchor.phase = angle;
+            }
+        }
         self.archive = Some(SaveState {
             source,
             steps,
@@ -228,8 +239,8 @@ impl Simulation {
         Some(self)
     }
 
-    /// Serialize the latest accepted state of a centered assembly. Displaced
-    /// anchors cannot be checkpointed. Requires a successful step since
+    /// Serialize the latest accepted state, including the current gap and
+    /// velocity of each displaced marker. Requires a successful step since
     /// loading, including when the source was itself a checkpoint. An archive
     /// format limit can prevent export without interrupting the simulation.
     /// In particular, moving an angle motor by at least half a turn in one
@@ -285,8 +296,8 @@ impl Simulation {
             let mut targets = self.functions.angle_commands(ids, t, end)?.into_iter();
             let mut trial = anchors.clone();
             let mut bodies = self.bodies().to_vec();
-            for (motor, speed) in trial.iter_mut().zip(speeds) {
-                let target = motor.command(speed, &mut targets, dt)?;
+            for (motor, speed) in trial.iter_mut().zip(&mut speeds) {
+                let target = motor.command(*speed, &mut targets, dt)?;
                 motor.step(
                     &mut bodies,
                     self.system.gravity,
@@ -294,6 +305,7 @@ impl Simulation {
                     self.recovery_speed,
                     dt,
                 )?;
+                *speed = motor.relative_speed(&bodies);
             }
             let mut system = System::new(self.system.gravity);
             system.initialize_time(end)?;
@@ -302,9 +314,7 @@ impl Simulation {
             }
             self.anchors = Some(trial);
             self.system = system;
-            return Some(());
-        }
-        if self.angle_drives.is_empty() {
+        } else if self.angle_drives.is_empty() {
             Self::advance(&mut self.system, &self.drives, &speeds, dt)?;
         } else {
             let ids = self.angle_drives.iter().map(|&(i, _)| self.commands[i]);

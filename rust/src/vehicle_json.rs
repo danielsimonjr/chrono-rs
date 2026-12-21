@@ -92,6 +92,39 @@ impl Object {
         }
     }
 
+    /// Resize an existing nonempty array of archive objects.
+    pub(crate) fn object_list_mut(&mut self, key: &str) -> Option<&mut Vec<Object>> {
+        match self.0.get_mut(key)? {
+            Value::Objects(nodes) => Some(nodes),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn archive_reference(class: &str, id: u32) -> Self {
+        Self(BTreeMap::from([
+            ("_type".into(), Value::Text(class.to_owned())),
+            ("_reference_ID".into(), Value::Integer(id.to_string())),
+        ]))
+    }
+
+    /// Chrono writes version zero on the first use of each sequence type.
+    pub(crate) fn archive_version_zero(&mut self, class: &str, first: bool) {
+        let key = format!("_version_{class}");
+        if first {
+            self.0.insert(key, Value::Integer("0".into()));
+        } else {
+            self.0.remove(&key);
+        }
+    }
+
+    pub(crate) fn set_boolean(&mut self, key: &str, value: bool) -> Option<()> {
+        let Value::Boolean(v) = self.0.get_mut(key)? else {
+            return None;
+        };
+        *v = value;
+        Some(())
+    }
+
     pub(crate) fn set_number(&mut self, key: &str, value: f64) -> Option<()> {
         if !value.is_finite() {
             return None;

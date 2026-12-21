@@ -9,6 +9,8 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+mod splice;
+
 #[derive(Clone, Copy, Debug)]
 struct Fillet {
     width: f64,
@@ -139,6 +141,7 @@ fn definition_mut(root: &mut Object) -> Option<&mut Object> {
 pub struct SequenceArchive {
     root: Object,
     sequence: Sequence,
+    declared_start: f64,
     axes: Vec<Vec3>,
     times: Vec<f64>,
     ids: Vec<u32>,
@@ -159,8 +162,18 @@ impl SequenceArchive {
 
     fn read(mut root: Object, setup: bool) -> Option<Self> {
         let (seq, axes) = definition(&root)?;
-        let mut time = seq.number("m_start")?;
-        let start = time;
+        let declared_start = seq.number("m_start")?;
+        // RemoveFunct(0) drops the first node without running Setup. The
+        // remaining nodes retain their stored start times until the next fit.
+        let start = if setup {
+            declared_start
+        } else {
+            seq.objects("m_functions")?.first()?.number("t_start")?
+        };
+        if start < declared_start {
+            return None;
+        }
+        let mut time = start;
         let mut times = vec![start];
         let clamped = seq.boolean("m_clamped")?;
         if !seq.only_keys(&[
@@ -286,6 +299,7 @@ impl SequenceArchive {
         let archive = Self {
             root,
             sequence,
+            declared_start,
             axes,
             times,
             ids,
@@ -314,8 +328,10 @@ impl SequenceArchive {
         self.functions.ramp_ids()
     }
 
+    /// Declared start argument. After a front removal this may be earlier
+    /// than the first remaining node until Setup runs again.
     pub fn start(&self) -> f64 {
-        self.sequence.start()
+        self.declared_start
     }
     pub fn end(&self) -> f64 {
         self.sequence.end()
@@ -360,7 +376,7 @@ impl SequenceArchive {
         self.replace(root, false)
     }
 
-    /// Sequence start followed by the end of each segment.
+    /// Active first segment start followed by the end of each segment.
     pub fn event_times(&self) -> &[f64] {
         &self.times
     }

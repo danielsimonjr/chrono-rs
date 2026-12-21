@@ -176,23 +176,7 @@ impl<const SEQUENTIAL: bool> ProjectedSweep<SEQUENTIAL> {
                 converged: self.tolerance > 0.,
             });
         }
-        // Chrono averages the three Schur entries including compliance before
-        // the first sweep. An individual tangent may have zero inverse mass.
-        for (group, block) in rows[joint_rows..]
-            .as_chunks_mut::<3>()
-            .0
-            .iter_mut()
-            .enumerate()
-        {
-            let start = joint_rows + 3 * group;
-            let average = finite((block[0].0 + block[1].0 + block[2].0) * (1. / 3.))?;
-            if average == 0. {
-                return Err(SolveError::SingularConstraint(start));
-            }
-            for (diagonal, _) in block {
-                *diagonal = average;
-            }
-        }
+        super::average_contact_diagonals(&mut rows, joint_rows)?;
         if SEQUENTIAL && self.warm_start {
             // Chrono applies the original guesses before the first projection.
             for (row, &(_, lambda)) in constraints.iter().zip(&rows) {

@@ -2,7 +2,7 @@
 //! ChSystemNSC JSON motor assemblies following demo_CH_archive.cpp.
 //!
 //! Read initial angle or speed motor assemblies, including displaced
-//! anchors on grounded rotors. Resume centered rotors from a completed step.
+//! anchors on grounded rotors. Resume these assemblies from a completed step.
 //! Object identities and shared command functions survive export. A simulation
 //! is independent of the saved assembly. Use [SystemArchive::to_json] to
 //! export that assembly or [Simulation::checkpoint_json] to save a new step.
@@ -426,8 +426,10 @@ impl Motor {
         let relative = b.rotation.conjugate() * a.rotation;
         let residual = relative * Quat::from_axis_angle(Vec3::Z, -angle);
         if first == second
-            || (time > 0. && Self::displaced(&[local_a, local_b]))
-            || (a.position - b.position).norm() > 1e-12
+            // An orbiting COM advances along the tangent while the marker
+            // rotates along an arc. Check the saved gap with the mate rows.
+            || ((time == 0. || !Self::displaced(&[local_a, local_b]))
+                && (a.position - b.position).norm() > 1e-12)
             || residual.w < 0.
             || residual.vector().norm() > 1e-12
         {

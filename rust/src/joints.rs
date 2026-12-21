@@ -489,7 +489,7 @@ impl DistanceSample {
 #[derive(Default)]
 pub(crate) struct Projection {
     pub drives: Vec<f64>,
-    pub sliders: Vec<(usize, JointReaction)>,
+    pub sliders: Vec<(usize, [AnchorReaction; 2])>,
     pub universals: Vec<(usize, [UniversalReaction; 2])>,
     pub distances: Vec<(usize, DistanceSample)>,
     pub stats: Option<SolveStats>,
@@ -915,22 +915,35 @@ pub(crate) fn project(
             .push((index, DistanceSample::new(joints[index], bodies, tension)));
     }
     for (index, start, [u, v]) in sliders {
-        let Joint::Prismatic { a, b, local_a, .. } = joints[index] else {
+        let Joint::Prismatic {
+            a,
+            b,
+            local_a,
+            local_b,
+            ..
+        } = joints[index]
+        else {
             unreachable!()
         };
         let rows = &constraints[start..start + 5];
-        // The two transverse and three angular rows apply positive impulses
-        // at B's COM. Shift the opposite wrench to A's moving guide anchor.
-        let force = -(rows[0].lambda * u + rows[1].lambda * v) / dt;
-        let couple = -Vec3::new(rows[2].lambda, rows[3].lambda, rows[4].lambda) / dt;
-        let arm = bodies[b].position - bodies[a].frame().transform_point(local_a);
-        let torque = couple + arm.cross(force);
-        if !force.is_finite() || !torque.is_finite() {
-            return Err(());
-        }
-        result
-            .sliders
-            .push((index, JointReaction { force, torque }));
+        // ChLinkLock expresses its multipliers in the guide frame. The
+        // eliminated rows here act at B's center in world coordinates at
+        // solve time. Transport them with the guide to the reported pose.
+        let rotation = bodies[a].frame().rotation * previous[a].frame().rotation.conjugate();
+        let force = rotation.rotate(-(rows[0].lambda * u + rows[1].lambda * v) / dt);
+        let couple =
+            rotation.rotate(-Vec3::new(rows[2].lambda, rows[3].lambda, rows[4].lambda) / dt);
+        let pa = bodies[a].point_to_world(local_a);
+        let pb = bodies[b].point_to_world(local_b);
+        // Shift opposite wrenches from B's mass center to each marker.
+        let at = |point: Vec3| couple + (bodies[b].position - point).cross(force);
+        result.sliders.push((
+            index,
+            [
+                AnchorReaction::new(pa, bodies[a].position, force, at(pa))?,
+                AnchorReaction::new(pb, bodies[b].position, -force, -at(pb))?,
+            ],
+        ));
     }
     for (index, start) in universals {
         let loads =

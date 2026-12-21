@@ -208,6 +208,13 @@ verify hardware GPU results or establish convergence across all systems.
 | [solver-mixed](tests/solver-mixed.csv) | 3 × 552/666 | Cold and warm ADMM on bilateral rows with and without frictional contact | [Rust](tests/solver_mixed.rs) · [Wasm](tests/solver_mixed.mjs) | [Generator](../src/tests/rust/solver-mixed.sh) |
 | [vehicle-free](tests/vehicle-free.csv) | 21 × 69 | Two moving axles, steering, suspension, wheel loads and reversing shaft torques | [Rust](tests/vehicle_free.rs) · [Wasm](tests/vehicle_free.mjs) | [Generator](../src/tests/rust/vehicle-steering.sh) |
 | [vehicle-limited](tests/vehicle-limited.csv) | 21 × 69 | Moving chassis with a 0.6 m/s rack correction limit | [Rust](tests/vehicle_free.rs) · [Wasm](tests/vehicle_free.mjs) | [Generator](../src/tests/rust/vehicle-steering.sh) |
+| [mesh-sweep](tests/mesh-sweep.csv) | 96 × 35 | First contact fraction and face indices for 96 translating mesh pairs in both orders | [Rust](tests/mesh_sweep.rs) · [Wasm](tests/mesh_sweep.mjs) | [Generator](../src/tests/rust/mesh-sweep.sh) |
+| [joint-slider-loop](tests/joint-slider-loop.csv) | 36 × 60 | Moving prismatic guide, universal joint and rod with endpoint loads and accumulated guide work | [Rust](tests/joint_loop.rs) · [Wasm](tests/joint_loop.mjs) | [Generator](../src/tests/rust/joint-loop.sh) |
+| [solver-precondition](tests/solver-precondition.csv) | 4 × 552/666/780 | Preconditioned ADMM with zero to two contacts, 48 cold starts and 48 warm starts | [Rust](tests/solver_precondition.rs) · [Wasm](tests/solver_precondition.mjs) | [Generator](../src/tests/rust/solver-precondition.sh) |
+| [sequence-splice](tests/sequence-splice.csv) | 168 × 41 | Twelve shared sequence edits and reloads with two rotation commands | [Rust](tests/sequence_splice.rs) · [Wasm](tests/sequence_splice.mjs) | [Generator](../src/tests/rust/sequence-splice.sh) |
+| [archive-anchor-restart](tests/archive-anchor-restart.csv) | 120 × 19 | Offset speed and angle motor restarts, steps 113–124 of four assemblies | [Rust](tests/archive_anchor_restart.rs) · [Wasm](tests/archive_anchor_restart.mjs) | [Generator](../src/tests/rust/archive-anchor-restart.sh) |
+| [shaft-branch](tests/shaft-branch.csv) | 128 × 37 | Branched compliant gears with a modulated clutch, slip, re-engagement and work | [Rust](tests/shaft_branch.rs) · [Wasm](tests/shaft_branch.mjs) | [Generator](../src/tests/rust/shaft-branch.sh) |
+| [beam-transient](tests/beam-transient.csv) | 192 × 33 | Three transient cantilevers with Euler or Rayleigh inertia, clamp loads and eccentric mass | [Rust](tests/beam_transient.rs) · [Wasm](tests/beam_transient.mjs) | [Generator](../src/tests/rust/beam-transient.sh) |
 
 ## P0 verification
 
@@ -233,15 +240,15 @@ Each row refers to a directory under `src/chrono`. Cross-cutting areas have mult
 
 | C++ area | Status | Track | Existing Rust evidence | Next gap and acceptance check |
 | --- | --- | --- | --- | --- |
-| core, functions | Partial P0 | Core | `math`, `kinematics`, `functions`, `composite`, [core math and sampling](#core-math-and-sampling) and `core_inertia.rs` (rotated components with an offset force), [motion functions](#motion-functions), [core numerics](#core-numerics), [moving frames](#composition-of-moving-frames) and [auxiliary frames](#auxiliary-body-reference-frames), `sequence_edit.rs`, `sequence_motion.rs` | Exercise insertion and deletion in shared archived sequences and mixed translation and rotation commands. |
-| physics, bodies and joints | Partial P0 | Dynamics | `physics`, `joints`, `loads`, [revolute comparisons](#direct-and-lock-revolute-joints), `joint_prismatic.rs`, `joint_universal.rs`, `universal_swing.rs`, `vehicle_steering.rs` | Compare mixed closed chains with actuated supports and redundant constraints under load. |
-| collision, physics contact | Partial P0 | Geometry | [Mesh pairs](#mesh-pair-reference-check), [sliding and release](#rigid-mesh-slide-and-release), [free meshes](#moving-meshes-at-a-shared-edge), `fea_smc`, `fea_smc_laws`, `mesh_contact.rs`, `nsc.rs`, [rotating impact](#impact-at-a-shared-vertex), `triangle_sweep.rs` | Extend translational sweeps to rotating meshes and integrate time-of-impact handling with contact response. |
-| solver | Partial P0 | Solvers | `solver`, `linear`, `sparsity`, sparse LU and QR, [PSOR stacks](#sequential-projected-sor-in-a-spinning-mesh-stack), [Jacobi](#projected-jacobi-with-a-spinning-mesh-stack), [APGD](#sequential-apgd-rigid-contacts), `solver_stack.rs`, `solver_admm.rs`, `solver_mixed.rs` | Check mixed ADMM with preconditioning and non-diagonal mass blocks. Compare whole-system contact detection and warm starts. |
+| core, functions | Partial P0 | Core | `math`, `kinematics`, `functions`, `composite`, [core math and sampling](#core-math-and-sampling) and `core_inertia.rs` (rotated components with an offset force), [motion functions](#motion-functions), [core numerics](#core-numerics), [moving frames](#composition-of-moving-frames) and [auxiliary frames](#auxiliary-body-reference-frames), `sequence_edit.rs`, `sequence_motion.rs`, `sequence_splice.rs` | Combine translation and rotation commands that use the same sequence. Extend archived scalar law coverage. |
+| physics, bodies and joints | Partial P0 | Dynamics | `physics`, `joints`, `loads`, [revolute comparisons](#direct-and-lock-revolute-joints), `joint_prismatic.rs`, `joint_universal.rs`, `universal_swing.rs`, `vehicle_steering.rs`, `joint_loop.rs` | Compare redundant constraints and prescribed support motion in mixed closed chains. |
+| collision, physics contact | Partial P0 | Geometry | [Mesh pairs](#mesh-pair-reference-check), [sliding and release](#rigid-mesh-slide-and-release), [free meshes](#moving-meshes-at-a-shared-edge), `fea_smc`, `fea_smc_laws`, `mesh_contact.rs`, `nsc.rs`, [rotating impact](#impact-at-a-shared-vertex), `triangle_sweep.rs`, `mesh_sweep.rs` | Compare rotating sweeps and integrate first contact with time stepping and impact response. |
+| solver | Partial P0 | Solvers | `solver`, `linear`, `sparsity`, sparse LU and QR, [PSOR stacks](#sequential-projected-sor-in-a-spinning-mesh-stack), [Jacobi](#projected-jacobi-with-a-spinning-mesh-stack), [APGD](#sequential-apgd-rigid-contacts), `solver_stack.rs`, `solver_admm.rs`, `solver_mixed.rs`, `solver_precondition.rs` | Test preconditioned ADMM with non-diagonal masses and changing contact sets. |
 | timestepper | Partial P0 | Solvers | [Constrained HHT](#constrained-hht-refinement), `step_control.rs`, `slider_control.rs`, `newmark`, `hht.rs`, `transient_accuracy.rs` and implicit Euler for coupled mesh systems. Standalone `physics::System` uses semi-implicit Euler. | Compare adaptive HHT in the full LinkLock and LinkMate assemblies. Measure motion and reaction error under step refinement. |
-| input_output, serialization | Partial P0 | Exchange | [JSON motor archives and restarts](#system-archive-exchange), [ASCII component exchange](#component-checkpoint-exchange), `archive`, `checkpoint.rs` example, `checkpoint.mjs`, `grains.mjs` and `archive_anchor.rs` | Restore displaced rotors in motion, preserving orbital velocity and marker drift. Extend shape, link and archive format coverage. |
-| physics, shafts and hydraulics | Partial P1 | Core | `shaft`, `coupled`, `hydraulic`, `shaft_chain.rs`, `shaft_gear.rs`, `gearbox.rs`, `hydraulic.rs` | Compare branched gear networks and clutch engagement under load. Check pressure, stroke and work at hydraulic end stops. |
+| input_output, serialization | Partial P0 | Exchange | [JSON motor archives and restarts](#system-archive-exchange), [ASCII component exchange](#component-checkpoint-exchange), `archive`, `checkpoint.rs` example, `checkpoint.mjs`, `grains.mjs` and `archive_anchor.rs`, `archive_anchor_restart.rs` | Extend command classes and archive exchange for shapes and links. |
+| physics, shafts and hydraulics | Partial P1 | Core | `shaft`, `coupled`, `hydraulic`, `shaft_chain.rs`, `shaft_branch.rs`, `shaft_gear.rs`, `gearbox.rs`, `hydraulic.rs` | Check multiple clutches and gear branch losses. Compare end-stop work in hydraulics. |
 | geometry | Partial P1 | Geometry | `geometry`, `curve`, `mesh_inertia.rs`, [splines and surfaces](#core-source-map), `nurbs_projection.rs` and `curve_distance.rs` | Compare splitting and trimming weighted splines including repeated knots and nonunit duration. |
-| fea, structures | Partial P1 | Continuum | `gauss_rule` and `core_gauss.rs`, `beam`, `beam_sections.rs`, `shell`, `tetra`, `tetra10`, `truss`, `fea_static_bodies`, `fea_dynamic_bodies`, `fea_gravity` and [triangle contact loads](#triangle-contact-loads) | Add ANCF and IGA elements. Compare dynamic inertia and reactions of eccentric sections under refinement. |
+| fea, structures | Partial P1 | Continuum | `gauss_rule` and `core_gauss.rs`, `beam`, `beam_sections.rs`, `beam_transient.rs`, `shell`, `tetra`, `tetra10`, `truss`, `fea_static_bodies`, `fea_dynamic_bodies`, `fea_gravity` and [triangle contact loads](#triangle-contact-loads) | Compare nonlinear beam inertia, support work and frequencies. Add ANCF and IGA elements. |
 | fea, materials and fields | Partial P1 | Continuum | `plasticity`, `field`, `mesh_io`, `field_thermal.rs`, `field_plasticity.rs`, `field_boundary.rs`, [electrode comparison](#electrode-comparison) | Compare mesh-level residual displacement after plastic unloading and solve curved quadratic thermal cells. |
 | particlefactory | Partial P1 | Core | `particle`, `emission.mjs`, `moving_emitter.rs` and `mixed_emitter.rs` | Test mixed creators with a colliding pile, recycling and independent random distributions. |
 | utils | Partial P1 | Core | `controller`, `driver`, `sampling`, `driving.rs`, `controller_steering.rs` and `controller_loop.rs` | Check closed-loop steering on a moving vehicle. Utility sockets, profiling and parallel helpers remain separate gaps. |
@@ -4834,7 +4841,12 @@ Run `bash src/tests/rust/auxref.sh build out/auxref dist-runtime` with Chrono_co
 - `joint-loop.sh` runs two universal joints and an offset distance rod
   between three moving bodies. At 68 times through loading, reversal and
   release the tests compare kinetic energy, length, signed tension and
-  six endpoint reactions. Rust also restarts at step 512 of 1,024.
+  six endpoint reactions. A second run replaces the first universal joint
+  with a prismatic guide and reverses an oblique load twice. Both targets
+  restart halfway through both runs. The slider test uses 300 PSOR
+  iterations because eliminating the slider arm changes convergence.
+  It integrates work from the mass-center loads and compares it with
+  C++ work at the two moving markers to 1e-12 J over 512 steps.
 - `slider-control.sh` drives Chrono HHT through a stiffness jump from
   10 to 8,000 N/m in a reduced planar model. With both alpha values,
   three rejected trials cut the step from 1/32 to 1/256 s. Tests match
@@ -4848,13 +4860,40 @@ Run `bash src/tests/rust/auxref.sh build out/auxref dist-runtime` with Chrono_co
 - `sequence-motion.sh` checks shared angular commands before and after an
   edit and a duration change. Chrono reproduced the last 16 samples after
   reading the Wasm export. `archive-anchor.sh` checks four initial system
-  assemblies with displaced local motor anchors. Checkpoint exchange
-  still requires centered rotors.
+  assemblies with displaced local motor anchors.
+- `archive-anchor-restart.sh BUILD OUT WASM` saves the displaced assemblies
+  at step 112. On the tilted speed motor, restarting without recovering
+  the phase changed the first torque by 1,985 N·m. Correcting the speed
+  offset reduced the peak C++ restart difference below 3e-13. Resuming
+  two generations of Wasm exports in C++ kept errors below 2e-11.
+- `sequence-splice.sh BUILD OUT WASM` checks moved definitions, shared
+  references, weights, timing, jerk and rotation through twelve edits and
+  reloads. C++ reproduced the 168 samples from Wasm exports byte for byte.
+- `solver-precondition.sh` repeats mixed solves with diagonal scaling,
+  averaging the three entries in each sliding contact before taking the
+  square root. Tests require matching iteration counts and compare physical
+  residuals, velocities and impulses within 1e-11.
+- `shaft-branch.sh` uses SparseQR and fixed-step HHT. The clutch locks at
+  step 20, slips in the opposite direction at 62 and locks again at 102.
+  The peak reaction difference was below 4.5e-11 N·m.
+- `beam-transient.sh` uses ChElementBeamEuler matrices at rest and advances
+  the linearized system with ChTimestepperNewmark. Three 64-step runs
+  check eccentricity, transverse inertia and damping under load reversal
+  and release. Large rotation and gyroscopic terms remain untested.
 - Run `vehicle-steering.sh BUILD OUT --free` for the two HMMWV sweeps.
   Both use a free chassis at 3 m/s, two reduced wishbone axles with four
   rims and reversing shaft torques. Each runs 160 steps at 0.5 ms with
   restart at step 80. The larger steering command reaches the 0.6 m/s
   rack recovery limit. Wheel-center forces are prescribed.
+
+## Translating indexed meshes
+
+`mesh-sweep.sh` uses Chrono closest-feature distances and an independent
+time search over every face pair. Rust prunes the index by overlapping
+time intervals before testing triangles. Across both input orders the
+tests agree on 140 hits, 52 misses and every face pair. The maximum
+time fraction error was 1.12e-16 or less. These are geometric queries.
+Bullet's discrete manifold and the simulation step are unchanged.
 
 ## Particles, motion and contact
 

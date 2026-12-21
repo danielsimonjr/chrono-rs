@@ -30,7 +30,17 @@ fn displaced_rotors_follow_chrono_with_both_body_orders() {
             check_step(&sim, case, step, &mut rows);
         }
         assert!((sim.bodies()[rotor].position - start).norm() > 1e-4);
-        assert!(sim.checkpoint_json().is_none());
+        let saved = SystemArchive::from_checkpoint(&sim.checkpoint_json().unwrap()).unwrap();
+        let resumed = saved.simulation().unwrap();
+        assert_eq!(resumed.time(), sim.time());
+        assert_eq!(
+            resumed.bodies()[rotor].position,
+            sim.bodies()[rotor].position
+        );
+        assert_eq!(
+            resumed.bodies()[rotor].velocity,
+            sim.bodies()[rotor].velocity
+        );
         assert_eq!(assembly.to_json().unwrap(), rewritten);
     }
     assert!(rows.next().is_none());

@@ -73,6 +73,11 @@ pub extern "C" fn universal_reactions(id: usize) -> usize {
 }
 
 #[no_mangle]
+pub extern "C" fn prismatic_reactions(id: usize) -> usize {
+    WORLD.with_borrow(|world| write_anchors(world.prismatic_reactions(id)))
+}
+
+#[no_mangle]
 pub extern "C" fn distance_reactions(id: usize) -> usize {
     WORLD.with_borrow(|world| write_anchors(world.distance_reactions(id)))
 }

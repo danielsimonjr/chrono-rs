@@ -23,6 +23,7 @@ struct Frame {
     mass: Vec<f64>,
     modes: Vec<Mode>,
     motion: Option<Motion>,
+    lumped: bool,
 }
 
 thread_local! {
@@ -82,7 +83,7 @@ pub extern "C" fn frame_beam(
     });
 }
 
-/// Set the section placement of the last added beam for static analysis.
+/// Set the section placement of the last added beam for static or lumped-mass analysis.
 #[no_mangle]
 pub extern "C" fn frame_section(cy: f64, cz: f64, sy: f64, sz: f64, rotation: f64) -> bool {
     FRAME.with_borrow_mut(|f| {
@@ -163,6 +164,7 @@ pub extern "C" fn frame_reaction(id: usize, i: usize) -> f64 {
 struct Motion {
     integrator: Newmark,
     basis: Option<Reduction>,
+    beta: f64,
 }
 
 // Reuse the aligned output buffer for the next call's numeric input. At
@@ -170,7 +172,7 @@ struct Motion {
 #[no_mangle]
 pub extern "C" fn motion_input(len: usize) -> *mut f64 {
     if len > 3 * crate::dense::MAX_DOF
-        && len > 2 * FRAME.with_borrow(|f| f.beams.len())
+        && len > 8 * FRAME.with_borrow(|f| f.beams.len())
         && len > parts::input_size()
     {
         return std::ptr::null_mut();
@@ -230,6 +232,66 @@ pub extern "C" fn motion_assemble(solid: bool, count: usize) -> usize {
     })
 }
 
+#[no_mangle]
+pub extern "C" fn motion_assemble_lumped(count: usize) -> usize {
+    FRAME.with_borrow_mut(|f| {
+        let matrices = DATA.with_borrow(|data| {
+            if data.len() != 8 * f.beams.len() {
+                return None;
+            }
+            let mut masses = Vec::with_capacity(f.beams.len());
+            for &[mu, polar, my, mz, custom, jyy, jzz, jyz] in data.as_chunks::<8>().0 {
+                masses.push(beam::SectionMass {
+                    mass_per_length: mu,
+                    polar_inertia_per_length: polar,
+                    mass_center: [my, mz],
+                    transverse_inertia_per_length: match custom {
+                        0. => None,
+                        1. => Some([jyy, jzz, jyz]),
+                        _ => return None,
+                    },
+                });
+            }
+            beam::assemble_lumped(&f.nodes, &f.beams, &f.sections, &masses).ok()
+        });
+        let Some((k, m)) = matrices else { return 0 };
+        let n = set_matrices(f, k, m, count);
+        if n > 0 {
+            f.lumped = true;
+        }
+        n
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn motion_lumped_reactions() -> bool {
+    FRAME.with_borrow_mut(|f| {
+        let Some(motion) = &f.motion else {
+            return false;
+        };
+        if !f.lumped {
+            return false;
+        }
+        let sim = &motion.integrator;
+        let reactions = |u: &[f64], v: &[f64]| {
+            beam::lumped_reactions(&f.nodes, &f.beams, &f.sections, u, v, motion.beta)
+        };
+        let result = match &motion.basis {
+            None => reactions(sim.displacement(), sim.velocity()),
+            Some(b) => {
+                let (Ok(u), Ok(v)) = (b.expand(sim.displacement()), b.expand(sim.velocity()))
+                else {
+                    return false;
+                };
+                reactions(&u, &v)
+            }
+        };
+        let Ok(values) = result else { return false };
+        f.reactions = values;
+        true
+    })
+}
+
 fn set_matrices(f: &mut Frame, k: Vec<f64>, m: Vec<f64>, count: usize) -> usize {
     let n = m.len().isqrt();
     if n == 0 || count > n {
@@ -244,6 +306,7 @@ fn set_matrices(f: &mut Frame, k: Vec<f64>, m: Vec<f64>, count: usize) -> usize 
         modes
     };
     f.motion = None;
+    f.lumped = false;
     f.stiffness = k;
     f.mass = m;
     DATA.with_borrow_mut(|out| {
@@ -310,7 +373,11 @@ fn start(
                 )
                 .ok()?,
         }
-        Some(Motion { integrator, basis })
+        Some(Motion {
+            integrator,
+            basis,
+            beta,
+        })
     })
 }
 
