@@ -1630,6 +1630,7 @@ function meshApi(wasm, gravity) {
         const separate = stack || kind === "materials" || kind === "materialMeshes";
         const combined = kind === "combined" || kind === "combinedMeshes" || separate;
         check(Object.prototype.toString.call(options) === "[object Object]" && Array.isArray(faces));
+        check(faces.length <= 65536);
         if (perSurface) check(!("envelopes" in options));
         const { envelopes = [0, 0], restitution, bounceThreshold, ...projection } = options;
         const pair = nonnegativePair(envelopes);
@@ -1689,8 +1690,9 @@ function meshApi(wasm, gravity) {
         }
         const maxHits = 4 * rigidFaces * faceCount;
         const maxSelfHits = combined ? 2 * faceCount * (faceCount - 1) : 0;
-        const pairGroups = resistance ? 2 : 1;
-        const { code, settings } = projectionOptions(dt, maxHits + maxSelfHits + pairGroups * maxPairHits, projection);
+        // Rust charges actual solver rows after collision filtering.
+        const { code, settings } = projectionOptions(dt, 0, projection);
+        const limit = Math.floor(Math.min(100000, 100000000 / settings[2]) / 3);
         check(explicitMethods[code] === "explicit");
         const contact = [], coefficients = [];
         if (perSurface) {
@@ -1740,7 +1742,7 @@ function meshApi(wasm, gravity) {
         const stride = 16 + Number(indexed) + Number(multiple);
         const start = bodyWidth + (combined ? 2 : 0) + Number(stack);
         const selfStride = meshContactWidth + 3, pairStride = resistance ? 20 : 17;
-        check(size >= start && size <= start + stride * maxHits + selfStride * maxSelfHits + pairStride * maxPairHits);
+        check(size >= start && size <= start + Math.min(20 * limit, stride * maxHits + selfStride * maxSelfHits + pairStride * maxPairHits));
         const data = geometryResult(wasm, size);
         const count = combined ? data[bodyWidth] : (size - start) / stride;
         const selfCount = combined ? data[bodyWidth + 1] : 0;
@@ -1748,6 +1750,7 @@ function meshApi(wasm, gravity) {
         check(Number.isInteger(count) && count >= 0 && count <= maxHits);
         check(Number.isInteger(selfCount) && selfCount >= 0 && selfCount <= maxSelfHits);
         check(Number.isInteger(pairCount) && pairCount >= 0 && pairCount <= maxPairHits);
+        check(count + selfCount + pairCount <= limit);
         const selfStart = start + stride * count, pairStart = selfStart + selfStride * selfCount;
         check(size === pairStart + pairStride * pairCount);
         const triple = i => [data[i], data[i + 1], data[i + 2]];

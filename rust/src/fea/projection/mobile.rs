@@ -705,6 +705,7 @@ impl Mesh {
             .map(|([i, j], hit)| ([0, i, j], hit))
             .collect();
         let pairs = self.surface_constraints(
+            settings.solver.max_iterations,
             &skin,
             faces,
             &[[radii[1], eb]],
@@ -757,6 +758,7 @@ impl Mesh {
     #[allow(clippy::too_many_arguments)]
     fn surface_constraints(
         &self,
+        _max_iterations: usize,
         skin: &CollisionMesh,
         faces: &[[usize; 3]],
         skin_margins: &[[f64; 2]],
@@ -802,7 +804,24 @@ impl Mesh {
                 Vec::new()
             };
         let properties = stack_materials.map(|s| s.properties).unwrap_or_default();
-        let mut pairs = Vec::with_capacity(hits.len() + internal.len() + body_hits.len());
+        #[cfg(target_arch = "wasm32")]
+        let limit =
+            crate::wasm::projection_limit(_max_iterations).ok_or(Error::InvalidProjection)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let limit = usize::MAX;
+        let mut remaining = limit;
+        let mut pairs =
+            Vec::with_capacity((hits.len() + internal.len() + body_hits.len()).min(limit));
+        // Charge only active contacts, after filtering and fixed-body checks.
+        let mut add = |pair| {
+            let angular =
+                matches!(&pair, ConstraintPair::Bodies(_, _, _, _, law) if law.resistance.active());
+            remaining = remaining
+                .checked_sub(1 + usize::from(angular))
+                .ok_or(Error::InvalidProjection)?;
+            pairs.push(pair);
+            Ok::<_, Error>(())
+        };
         for (pair, hit) in children.ordered_contacts(hits, internal, split, body_hits) {
             match pair {
                 SurfacePair::Bodies(a, b, i, j) => {
@@ -814,7 +833,7 @@ impl Mesh {
                     if let Some(r) = properties.resistance {
                         law.resistance = r[a].combine(r[b])?;
                     }
-                    pairs.push(ConstraintPair::Bodies(
+                    add(ConstraintPair::Bodies(
                         RigidPairContact {
                             bodies: [a, b],
                             faces: [i, j],
@@ -829,7 +848,7 @@ impl Mesh {
                         materials.materials[a].compose(materials.materials[b]),
                         bounce_threshold,
                         law,
-                    ));
+                    ))?;
                 }
                 SurfacePair::Rigid(body_index, rigid_face, id) => {
                     let (base, ea) = interface(body_index);
@@ -857,7 +876,7 @@ impl Mesh {
                             continue;
                         }
                     }
-                    pairs.push(ConstraintPair::Rigid(
+                    add(ConstraintPair::Rigid(
                         Pair {
                             body_index,
                             frame: frame(body_index),
@@ -875,7 +894,7 @@ impl Mesh {
                             },
                         },
                         properties.combine(body_index, split + id)?,
-                    ))
+                    ))?
                 }
                 SurfacePair::Internal(i, j) => {
                     let SurfaceMaterial {
@@ -893,14 +912,14 @@ impl Mesh {
                         friction,
                     };
                     if contact.contact(self)?.is_some() {
-                        pairs.push(ConstraintPair::Internal(
+                        add(ConstraintPair::Internal(
                             TriangleImpact {
                                 contact,
                                 restitution,
                                 bounce_threshold,
                             },
                             properties.combine(split + i, split + j)?,
-                        ));
+                        ))?;
                     }
                 }
             }

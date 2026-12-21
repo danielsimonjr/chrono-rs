@@ -590,9 +590,14 @@ fn projection_settings(
 }
 
 fn projection_budget(count: usize, max_iterations: usize) -> bool {
-    count <= MAX_PROJECTED_CONTACTS
-        && (1..=100_000).contains(&max_iterations)
-        && 3 * count <= 100_000_000 / max_iterations
+    projection_limit(max_iterations).is_some_and(|limit| count <= limit)
+}
+
+/// Available groups of three solver rows, including the full sweep allowance.
+pub(crate) fn projection_limit(max_iterations: usize) -> Option<usize> {
+    (1..=100_000)
+        .contains(&max_iterations)
+        .then(|| MAX_PROJECTED_CONTACTS.min(100_000_000 / max_iterations / 3))
 }
 
 /// DATA starts with local vertices, mass, inertia, position, rotation
@@ -774,36 +779,30 @@ fn rigid_output_space(
     with_resistance: bool,
     max_iterations: usize,
 ) -> Option<usize> {
-    // Reserve up to four witnesses per face pair before advancing the mesh.
+    if face_count > CollisionMesh::MAX_ELEMENTS {
+        return None;
+    }
+    // Each emitted witness consumes at least one group. Bound the reservation
+    // by both geometry and the shared solver limit before mutating state.
+    let limit = projection_limit(max_iterations)?;
     let max_hits = face_count
         .saturating_mul(rigid_face_count)
-        .saturating_mul(4);
+        .saturating_mul(4)
+        .min(limit);
     let max_internal = if combined {
-        // Four witnesses for each of n * (n - 1) / 2 unordered pairs.
         face_count
             .saturating_mul(face_count.saturating_sub(1))
             .saturating_mul(2)
+            .min(limit)
     } else {
         0
     };
-    // Even a single-body stack emits a third count for its empty pair list.
-    let max_pair_hits = stack_pair_hits.unwrap_or_default();
-    // Rolling and spinning can add three more rows to each rigid pair.
-    let (pair_width, pair_groups) = if with_resistance { (20, 2) } else { (17, 1) };
-    let total = max_hits
-        .saturating_add(max_internal)
-        .saturating_add(max_pair_hits.saturating_mul(pair_groups));
-    if !projection_budget(total, max_iterations) {
-        return None;
-    }
-    Some(
-        contact_width * max_hits
-            + (TRIANGLE_CONTACT_WIDTH + 3) * max_internal
-            + 2 * usize::from(combined)
-            + pair_width * max_pair_hits
-            + usize::from(stack_pair_hits.is_some())
-            - 3 * face_count,
-    )
+    let pair_width = if with_resistance { 20 } else { 17 };
+    let width = contact_width * max_hits
+        + (TRIANGLE_CONTACT_WIDTH + 3) * max_internal
+        + pair_width * stack_pair_hits.unwrap_or_default().min(limit);
+    let header = 2 * usize::from(combined) + usize::from(stack_pair_hits.is_some());
+    Some((header + width.min(20 * limit)).saturating_sub(3 * face_count))
 }
 
 enum RigidBatch {
@@ -980,8 +979,8 @@ fn step_rigid_batch(
             if stack {
                 // Four witnesses per pair of faces on distinct bodies.
                 // Even two legal 32,768-face meshes would overflow wasm32.
-                let added = nf.checked_mul(rigid_faces)?.checked_mul(4)?;
-                max_pair_hits = max_pair_hits.checked_add(added)?;
+                let added = nf.saturating_mul(rigid_faces).saturating_mul(4);
+                max_pair_hits = max_pair_hits.saturating_add(added);
             }
             vertices += nv;
             rigid_faces += nf;

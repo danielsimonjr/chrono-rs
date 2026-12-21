@@ -2403,8 +2403,9 @@ defaults to 0.1 m/s. Rebound requires a speed above the threshold and a
 signed gap smaller than the rebound speed times the step duration.
 The solver includes the body's rotation when evaluating point velocity.
 
-This step accepts no additional body loads or links. WebAssembly accepts up to 8,333
-deformable faces subject to the solver iteration limit.
+This step accepts no additional body loads or links. WebAssembly allows
+up to 65,536 deformable faces. The coupled steps below share a solver
+limit based on active contacts, described under rigid stacks.
 
 ### Several independently moving triangles
 
@@ -2438,8 +2439,7 @@ the last successful contact history.
 
 Use 1–256 bodies with one triangle each and shared contact settings.
 Only contacts between the supports and the deformable mesh are solved.
-The Wasm limit is 8,333 body and face combinations, subject to the
-iteration budget. For several faces on a single body, use the connected
+For several faces on a single body, use the connected
 mesh API below.
 
 ### Coupling a connected rigid mesh
@@ -2471,8 +2471,7 @@ in Rust or `rigidFace` in JavaScript) and the deformable node triple
 The same envelope, friction and restitution settings apply to every face.
 This method recomputes contacts each step. Bullet can retain unloaded
 contact points after separation, so reported contact counts may differ.
-WebAssembly allows up to 8,333 rigid and deformable face pairs per step,
-subject to the solver iteration limit.
+The Wasm solver limit applies to the resulting contacts.
 
 To keep compound contact points through separation, replace
 `stepRigidMesh` with `stepRigidMeshTracked` on every step, including steps
@@ -2524,8 +2523,7 @@ envelopes starts fresh contact tracking.
 
 Each of the 1–256 bodies can have one or more triangles. The batch
 accepts up to 65,536 rigid vertices and 65,536 rigid faces in total.
-WebAssembly also limits the product of total rigid faces and deformable
-faces to 8,333, subject to the iteration budget. All bodies share
+All bodies share
 contact settings. Rigid bodies exclude one another.
 The default batch method skips self-contact.
 
@@ -2535,7 +2533,7 @@ include contacts between deformable faces in the same velocity solve.
 Rust returns `fea::MultipleContacts` with body-indexed `rigid` entries and
 an `internal` list. JavaScript returns `{ bodies, contacts, selfContacts }`.
 Internal contacts follow the same force convention and count toward
-the same Wasm pair budget described below.
+the same Wasm solver budget described below.
 
 ### Solving rigid contact and self-contact together
 
@@ -2552,8 +2550,7 @@ In Rust, `CoupledContacts::rigid` contains rigid contact records and
 returns `{ body, contacts, selfContacts }`. Each internal force acts on
 the second face, with an equal and opposite force on the first. Use
 only the rigid records to calculate the load on the rigid body.
-The Wasm pair budget includes each unordered pair of deformable faces
-as well as every rigid and deformable face combination.
+Internal and rigid contacts share one Wasm solver budget.
 
 ### Separate rigid and deformable materials
 
@@ -2636,13 +2633,14 @@ const step = mesh.stepRigidStackKinematic(
 plate = step.bodies[0];
 ```
 
-WebAssembly budgets four contact points for each possible face pair,
-excluding pairs on the same rigid body. For example, two plates with
-two faces each and one deformable triangle have eight possible face
-pairs. Four are between the plates and four involve the deformable
-triangle, so the call reserves 32 points. When every rigid body has one face, the
-33,333-point budget allows up to 129 rigid and deformable triangles
-combined. The iteration budget may lower this limit.
+For all coupled rigid and deformable steps, WebAssembly allows up to
+100,000 solver rows and 100,000,000 rows multiplied by the configured
+maximum iteration count. Each active contact uses three rows. A rigid
+pair with active rolling or spinning resistance uses six per contact.
+At 1,000 iterations this allows 33,333 ordinary contacts or 16,666
+contacts with resistance. Early convergence does not raise the limit.
+Separated, filtered and fully fixed pairs consume no solver rows.
+Geometry traversal and contact cache limits still apply.
 A rejected step leaves the state unchanged.
 
 Rust returns `StackContacts` with the usual `MultipleContacts` in
@@ -2715,8 +2713,8 @@ the next successful step. Changing the shared skin filter does the
 same for every skin face. Other contacts retain their history but can
 move in the reporting order. The solver compares consecutive filter
 arrays and applies changes in body order, then skin face order. All
-`[0, 0x7fff]` entries give the default unfiltered behavior. The Wasm
-budget still counts possible face pairs before filtering.
+`[0, 0x7fff]` entries give the default unfiltered behavior. Filtered pairs
+consume no Wasm solver rows.
 
 Use Rust `step_rigid_stack_face_filtered` or JavaScript
 `stepRigidStackFaceFiltered` to assign different filters to individual

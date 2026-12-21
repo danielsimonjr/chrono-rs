@@ -233,6 +233,7 @@ mod independent;
 mod linear;
 mod loads;
 mod mesh;
+pub(crate) use mesh::projection_limit;
 mod mesh_io;
 mod models;
 mod nonlinear;

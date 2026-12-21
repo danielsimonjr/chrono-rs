@@ -646,20 +646,20 @@ for (const margins of [[[0, 0], [0, 0], [1 / 32, 0]], [[1 / 32, 0], [1 / 32, 0],
     assert.equal(free.time, dt);
 }
 
-// Four witnesses per potential pair, including the skin, allow 129 total
-// triangles (8,256 pairs). Adding one triangle would require 8,385 pairs.
+// A full 256-body scene has 32,640 possible rigid pairs, but only the
+// two nearby plates touch. The middle bodies do not consume solver rows.
 const mesh = await truss();
 const material = { friction: 0, restitution: 0 };
-const separated = Array.from({ length: 127 }, (_, i) => ({ ...two[0], position: [0, 0, -2 - i] }));
+const separated = Array.from({ length: 254 }, (_, i) => ({ ...two[0], position: [0, 0, -2 - i] }));
 const run = bodies => mesh.stepRigidStack(dt, bodies, faces, radii, Array(bodies.length + 1).fill(material), settings);
 const state = () => [mesh.time, ...faces[0].map(i => mesh.node(i))];
 const before = state();
-assert.throws(() => run([two[0], ...separated, two[1]]), RangeError);
+assert.throws(() => run([two[0], ...separated, separated[0], two[1]]), RangeError);
 assert.deepEqual(state(), before);
-const largest = run([two[0], ...separated.slice(1), two[1]]);
-assert.equal(largest.bodies.length, 128);
-assert.deepEqual(largest.pairs.map(p => p.bodies), [[0, 127], [0, 127], [0, 127]]);
-assert.deepEqual(largest.contacts.map(c => c.bodyIndex), [127, 127, 127]);
+const largest = run([two[0], ...separated, two[1]]);
+assert.equal(largest.bodies.length, 256);
+assert.deepEqual(largest.pairs.map(p => p.bodies), [[0, 255], [0, 255], [0, 255]]);
+assert.deepEqual(largest.contacts.map(c => c.bodyIndex), [255, 255, 255]);
 assert.equal(mesh.time, dt);
 
 // Repeat the first impact with the compound below a lower-index body.
@@ -683,16 +683,44 @@ for (const slot of [1, 2]) {
     assert.deepEqual(result.bodies[3 - slot].velocity, [0, 0, 0]);
 }
 
-// Each distinct pair of two-face bodies has four possible triangle pairs,
-// while each body has two pairs with the single deformable patch.
-const panels = separated.slice(0, 65).map(({ position }) => ({ ...compound[0], position }));
+// Each layer is a disconnected triangle. The smaller panel is wholly
+// inside the larger one's projection, giving exactly three points per
+// layer pair when the panels are close. Neither panel touches the skin.
+function layeredPanel(template, count, z) {
+    const vertices = [], triangles = [];
+    for (let i = 0; i < count; i++) {
+        const base = vertices.length;
+        triangles.push([base, base + 1, base + 2]);
+        for (const [x, y] of template.vertices) vertices.push([x, y, i / 32768]);
+    }
+    return { ...template, vertices, faces: triangles, position: [0, 0, z] };
+}
+const layeredPair = count => [layeredPanel(two[0], count, -4), layeredPanel(two[1], count, -4 + 1 / 8)];
+const dense = layeredPair(106);
+const apart = run([dense[0], { ...dense[1], position: [0, 0, -2] }]);
+assert.deepEqual([apart.pairs, apart.contacts], [[], []]);
+const filtered = mesh.stepRigidStackFiltered(dt, dense, faces, uniformMargins(2), Array(3).fill(material),
+    [[1, 0x7fff], [2, 0x7ffd], [0, 0x7fff]], projection);
+assert.deepEqual([filtered.pairs, filtered.contacts], [[], []]);
+
+// 106² × 3 points × 3 rows = 101,124 rows. Without the family veto,
+// the very same geometry must fail atomically.
 const saved = state();
-assert.throws(() => run(panels), RangeError); // 8,450 pairs
+assert.throws(() => run(dense), RangeError);
 assert.deepEqual(state(), saved);
-const withinBudget = run(panels.slice(1)); // 8,192 pairs
-assert.equal(withinBudget.bodies.length, 64);
-assert.deepEqual(withinBudget.pairs, []);
+
+// 75² × 3 points need 50,625 sliding rows or 101,250 resistance rows.
+// Calling the resistance API with zero coefficients keeps sliding triples.
+const panels = layeredPair(75);
+const withRolling = rolling => mesh.stepRigidStackResistance(
+    dt, panels, faces, uniformMargins(2), Array(3).fill({ ...material, rolling }),
+    Array(3).fill([0, 0x7fff]), [false, false], { maxIterations: 1 });
+assert.throws(() => withRolling(1 / 32), RangeError);
+assert.deepEqual(state(), saved);
+const withinBudget = withRolling(0);
+assert.equal(withinBudget.pairs.length, 75 * 75 * 3);
 assert.deepEqual(withinBudget.contacts, []);
+assert.equal(mesh.time, saved[0] + dt);
 
 // The incoming arm has zero X component. Translation moves the center
 // by dt before restitution samples the speed at that same world point.

@@ -3097,7 +3097,10 @@ contacts across both runs, including 879 carrying load.
 
 The stack API accepts 1–256 indexed rigid bodies in native Rust.
 Sparse tests exercise nonconsecutive body IDs and independent pair
-materials. Wasm also budgets all possible pairs and solver iterations.
+materials. Wasm limits active solver rows and their product with the
+configured iteration count. Sparse 256-body tests, dense rollback
+and retry cases, and zero versus active resistance exercise these
+resource limits independently of C++ numerical comparisons.
 The C++ comparisons above cover two and three bodies.
 
 ### Single rigid mesh with a deformable surface

@@ -890,6 +890,7 @@ impl Mesh {
             (hits, proxies, Vec::new())
         };
         let mut pairs = self.surface_constraints(
+            settings.solver.max_iterations,
             &skin,
             faces,
             skin_margins,

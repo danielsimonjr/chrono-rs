@@ -234,3 +234,37 @@ for (const [i, body] of result.bodies.entries()) {
     assert.deepEqual(body.vertices, supports[i].vertices);
     assert.deepEqual(body.faces, supports[i].faces);
 }
+
+// The 100 supports and 112 disjoint skin triangles can generate 33,600
+// contacts. Moving 99 supports away leaves 336 hits (1,008 solver rows).
+// Exercise the iteration budget on that actual count, including a retry.
+{
+    const mesh = await truss();
+    const patches = [...faces];
+    for (let i = 0; i < 111; i++) {
+        const x = 1 + (i % 12) / 4, y = Math.floor(i / 12) / 4;
+        patches.push([[x, y], [x + 1 / 16, y], [x, y + 1 / 16]].map(([u, v]) =>
+            mesh.addNode([u, v, 1 / 8], true)));
+    }
+    const active = { ...initial[0], vertices: [[-8, -8, 0], [16, -8, 0], [-8, 16, 0]],
+        position: [0, 0, 1 / 1024] };
+    const dense = Array(100).fill(active);
+    const sparse = dense.map((body, i) => i === 99 ? body : { ...body, position: [0, 0, -1 - i] });
+    const indexed = bodies => bodies.map(body => ({ ...body, faces }));
+    const snapshot = () => [mesh.time, ...faces[0].map(i => mesh.node(i)), mesh.bar(0)];
+    const before = snapshot();
+    const limit = Math.floor(100000000 / (9 * patches.length));
+    const budget = { maxIterations: limit, tolerance: 1 };
+    for (const [method, bodies, options] of [
+        ["stepRigidTriangles", dense, settings],
+        ["stepRigidMeshes", indexed(dense), settings],
+        ["stepRigidMeshes", indexed(sparse), { ...budget, maxIterations: limit + 1 }],
+    ]) {
+        assert.throws(() => mesh[method](dt, bodies, patches, radii, 0, options), RangeError);
+        assert.deepEqual(snapshot(), before);
+    }
+    const result = mesh.stepRigidMeshes(dt, indexed(sparse), patches, radii, 0, budget);
+    assert.equal(mesh.time, dt);
+    assert.equal(result.contacts.length, 3 * patches.length);
+    assert.ok(result.contacts.every(hit => hit.bodyIndex === 99 && hit.rigidFace === 0));
+}

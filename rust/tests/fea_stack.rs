@@ -1183,6 +1183,73 @@ fn assert_same_mesh(actual: &Mesh, expected: &Mesh) {
 }
 
 #[test]
+fn sparse_compounds_keep_the_single_centered_impact() {
+    let radius = 1. / 16.;
+    let floor = support(1., 0., 8., 2.);
+    let tip = RigidMesh {
+        vertices: vec![Vec3::ZERO, Vec3::X + Vec3::Z, Vec3::Y + Vec3::Z],
+        position: Vec3::Z * (2. * radius),
+        velocity: Vec3::Z * -0.25,
+        ..floor.clone()
+    };
+    let impact = |bodies: &mut [RigidMesh; 2]| {
+        let contacts = Mesh::new(Vec3::ZERO)
+            .step_rigid_stack(
+                DT,
+                bodies,
+                &[],
+                [radius; 2],
+                [1. / 128.; 2],
+                &[material(0., 0.); 3],
+                0.,
+                Projection::default(),
+                &mut RigidTriangleHistory::default(),
+            )
+            .unwrap();
+        assert!(contacts.surface.rigid.is_empty());
+        assert!(contacts.surface.internal.is_empty());
+        assert_eq!(contacts.pairs.len(), 1);
+        contacts.pairs[0]
+    };
+
+    let mut simple = [floor, tip];
+    let mut sparse = simple.clone();
+    // Only one of 128 × 128 candidate face pairs can meet. Put the
+    // two active triangles at distinct high indices in their meshes.
+    let faces = [109, 127];
+    for (id, body) in sparse.iter_mut().enumerate() {
+        let side = if id == 0 { -1. } else { 1. };
+        for i in 1..128 {
+            let x = Vec3::X * (side * (4. + 4. * f64::from(i)));
+            let first = body.vertices.len();
+            body.vertices.extend([x, x + Vec3::X, x + Vec3::Y]);
+            body.faces.push([first, first + 1, first + 2]);
+        }
+        body.faces.swap(0, faces[id]);
+    }
+
+    // The two equal masses leave this inelastic collision at their mean
+    // velocity. Each changes momentum by 8 kg × 0.125 m/s along Z.
+    let mut expected = impact(&mut simple);
+    assert_eq!(expected.bodies, [0, 1]);
+    assert_eq!(expected.faces, [0, 0]);
+    assert_eq!(expected.point_a, Vec3::Z * radius);
+    assert_eq!(expected.point_b, expected.point_a);
+    assert_eq!(expected.distance, 0.);
+    assert_eq!(expected.normal, Vec3::Z);
+    assert!((expected.force * DT - Vec3::Z).norm() < 1e-13);
+    expected.faces = faces;
+    assert_eq!(impact(&mut sparse), expected);
+    for (actual, reference) in sparse.iter().zip(&simple) {
+        assert!((actual.velocity + Vec3::Z * 0.125).norm() < 1e-13);
+        assert_eq!(actual.velocity, reference.velocity);
+        assert_eq!(actual.position, reference.position);
+        assert_eq!(actual.angular_velocity, Vec3::ZERO);
+        assert_eq!(actual.rotation, Quat::IDENTITY);
+    }
+}
+
+#[test]
 fn sparse_stack_composes_materials_independently_at_high_body_indices() {
     let (mut mesh, [mut lower, mut upper]) = scene();
     let mut bodies = vec![upper.clone(); 256];

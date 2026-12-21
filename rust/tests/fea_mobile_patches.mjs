@@ -72,8 +72,7 @@ function singleBodyStack(mesh, delta, body, triangles, sweeps, input, options) {
     return { ...result, body: result.bodies[0] };
 }
 
-async function replay(file, origins, friction, rows, materials, stack) {
-    const self = origins === stacked;
+async function makePatches(origins) {
     const points = origins.flatMap(([x, y, z]) => [[x, y, z], [x + 1 / 4, y, z], [x, y + 1 / 4, z]]);
     const mesh = await createMesh(module);
     points.forEach(p => mesh.addNode(p));
@@ -81,6 +80,12 @@ async function replay(file, origins, friction, rows, materials, stack) {
         const anchor = mesh.addNode([x, y, z + 1], true);
         mesh.addBar(i, anchor, { area: 0.25, density: 16, young: 400, damping: 1 / 64 });
     });
+    return { mesh, points };
+}
+
+async function replay(file, origins, friction, rows, materials, stack) {
+    const self = origins === stacked;
+    const { mesh, points } = await makePatches(origins);
     let body = structuredClone(initial);
     const advance = stack ? singleBodyStack.bind(null, mesh) : materials ? mesh.stepRigidMeshWithMaterials :
         self ? mesh.stepRigidMeshWithSelfContact : mesh.stepRigidMeshTracked;
@@ -208,4 +213,20 @@ for (const [file, origins, materials] of [
             await replay(file, origins, friction, rows.slice(64 * i, 64 * (i + 1)), materials, stack);
         }
     }
+}
+
+// 129 skin faces plus two floor faces exceed 8,333 possible pairs, but
+// the separated patches must not consume any projected solver rows.
+for (const stack of [false, true]) {
+    const { mesh } = await makePatches(stacked);
+    const patches = [...faces];
+    for (let i = 2; i < 129; i++) {
+        patches.push([[i, 0, 0], [i + 0.25, 0, 0], [i, 0.25, 0]].map(p => mesh.addNode(p, true)));
+    }
+    const advance = stack ? singleBodyStack.bind(null, mesh) : mesh.stepRigidMeshWithSelfContact;
+    const { contacts, selfContacts } = advance(dt, initial, patches, radii, 0, settings);
+    assert.equal(contacts.length, 3);
+    assert.ok(contacts.every(hit => hit.face[0] === 0));
+    assert.equal(selfContacts.length, 1);
+    assert.deepEqual([selfContacts[0].first, selfContacts[0].second], faces);
 }
