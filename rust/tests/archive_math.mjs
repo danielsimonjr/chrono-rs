@@ -11,7 +11,7 @@ const [input, output] = process.argv.slice(3);
 const read = name => readFile(input ? join(input, name) : new URL(name, import.meta.url), "utf8");
 const csv = await read(input ? "cpp.csv" : "archive-math.csv");
 const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(rows.length, 10);
+assert.equal(rows.length, 12);
 let peak = 0;
 function close(values, expected) {
     assert.equal(values.length, expected.length);
@@ -30,7 +30,7 @@ for (const [i, row] of rows.entries()) {
     const record = await loadMathArchive(module, text);
     const { name, kind, value, parent, local } = record;
     assert.deepEqual(Object.keys(JSON.parse(text)), [name]);
-    assert.equal(kind, ["vector", "quaternion", "frame", "movingFrame", "vector2"][row[1]]);
+    assert.equal(kind, ["vector", "quaternion", "frame", "movingFrame", "vector2", "coordsys"][row[1]]);
     if (kind === "vector2") {
         assert.deepEqual(value, row.slice(2, 4));
         const planar = JSON.parse(text);
@@ -41,6 +41,10 @@ for (const [i, row] of rows.entries()) {
     else {
         const { position, rotation } = value;
         assert.deepEqual([...position, ...rotation], row.slice(2, 9));
+        if (kind === "coordsys") {
+            await assert.rejects(writeMathArchive(module, name, "frame", value), RangeError);
+            await assert.rejects(loadMathArchive(module, text.replace("ChVector3IdEE", "ChVector3IfEE")), RangeError);
+        }
         if (kind === "movingFrame") {
             const { velocity, rotationDt, acceleration, rotationDt2 } = value;
             assert.deepEqual([...velocity, ...rotationDt, ...acceleration, ...rotationDt2], row.slice(9, 23));
@@ -95,4 +99,4 @@ for (const args of [
 ]) {
     await assert.rejects(writeMathArchive(module, ...args), RangeError);
 }
-console.log(`Math archives: 10 C++ records, maximum angular or derivative error ${peak}`);
+console.log(`Math archives: 12 C++ records, maximum angular or derivative error ${peak}`);

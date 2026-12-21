@@ -8,7 +8,7 @@ mod contact;
 mod impact;
 mod mesh_step;
 pub use impact::{ImpactWitness, MeshImpactPrediction};
-pub use mesh_step::{MeshPairStep, MeshStepError};
+pub use mesh_step::{MeshGroupImpact, MeshGroupStep, MeshPairStep, MeshStepError, MeshStepImpulse};
 pub(crate) mod smc;
 pub use smc::{HertzMaterial, Smc, SmcAdhesion, SmcMaterial, SmcModel};
 mod material;

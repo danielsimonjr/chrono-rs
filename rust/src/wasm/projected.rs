@@ -446,6 +446,16 @@ pub extern "C" fn solve_admm_adjusted(
     )
 }
 
+pub(super) fn admm_policy(code: u32) -> Option<AdmmStepPolicy> {
+    match code {
+        0 => Some(AdmmStepPolicy::None),
+        1 => Some(AdmmStepPolicy::BalancedUnscaled),
+        2 => Some(AdmmStepPolicy::BalancedFast),
+        3 => Some(AdmmStepPolicy::BalancedRange),
+        _ => None,
+    }
+}
+
 /// Same input as solve_admm_adjusted. If record=1, DATA appends Chrono's
 /// violation and delta-lambda vectors, each padded to max_iterations.
 #[no_mangle]
@@ -470,12 +480,8 @@ pub extern "C" fn solve_admm_diagnostics(
     max_factor: f64,
     record: u32,
 ) -> i32 {
-    let policy = match policy {
-        0 => AdmmStepPolicy::None,
-        1 => AdmmStepPolicy::BalancedUnscaled,
-        2 => AdmmStepPolicy::BalancedFast,
-        3 => AdmmStepPolicy::BalancedRange,
-        _ => return -1,
+    let Some(policy) = admm_policy(policy) else {
+        return -1;
     };
     let steps = AdmmSteps {
         policy,

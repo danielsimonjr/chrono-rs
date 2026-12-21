@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# Usage: bash solver-archive.sh BUILD OUT [REWRITTEN_DIR]
+# A rewrite directory contains solver-archive-0.json through solver-archive-4.json.
+set -euo pipefail
+build=$(realpath "${1:?Chrono_core build directory}")
+mkdir -p "${2:?output directory}"
+out=$(realpath "$2")
+setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
+root=$(setting CMAKE_HOME_DIRECTORY)
+compiler=$(setting CMAKE_CXX_COMPILER)
+eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+cat > "$tmp/solver.cpp" <<'CPP'
+#include "chrono/solver/ChSolverADMM.h"
+#include "chrono/solver/ChConstraintContactNormal.h"
+#include "chrono/solver/ChConstraintTwoGeneric.h"
+#include "chrono/solver/ChSystemDescriptor.h"
+#include "chrono/solver/ChVariablesGeneric.h"
+#include "chrono/serialization/ChArchiveJSON.h"
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <memory>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+using namespace chrono;
+
+template<class T>
+std::string save(T& solver) {
+    std::ostringstream out;
+    {
+        ChArchiveOutJSON archive(out);
+        archive << CHNVP(solver);
+    }
+    return out.str();
+}
+
+void configure(ChSolverADMM& solver, int id) {
+    if (!id)
+        return;
+    solver.SetVerbose(id % 2);
+    solver.SetMaxIterations(17 + 7*id);
+    solver.EnableWarmStart(id > 2);
+    solver.SetTolerance(.00025 * id);
+    solver.SetOmega(.5 + id / 8.);
+    solver.SetSharpnessLambda(.5 + id / 16.);
+    solver.SetDiagonalPreconditioner(id != 3);
+    solver.SetRho(.125 * id);
+    solver.SetRhoBilaterals(.0005 * id);
+    solver.SetSigma(.000125 * id);
+    solver.SetStepAdjustEach(1 + id);
+    solver.SetStepAdjustThreshold(1. + id / 8.);
+    solver.SetStepAdjustMaxfactor(5. + id);
+    solver.SetTolerancePrimal(.0001 * id);
+    solver.SetToleranceDual(.0002 * id);
+    solver.SetStepAdjustPolicy(static_cast<ChSolverADMM::AdmmStepType>(id - 1));
+    // Neither acceleration nor the recording switch is serialized.
+    solver.SetAcceleration(ChSolverADMM::NESTEROV);
+    solver.SetRecordViolation(true);
+}
+
+// Supply the descriptor separately after a fresh load, including warm state.
+void solve(ChSolverADMM& s) {
+    ChVariablesGeneric a(3), b(3);
+    ChConstraintTwoGeneric joint(&a, &b);
+    ChConstraintContactNormal normal;
+    ChConstraintContactTangential u, v;
+    ChSystemDescriptor sys;
+    sys.BeginInsertion();
+    a.GetMass().setIdentity();
+    a.GetInvMass().setIdentity();
+    b.GetMass().setIdentity();
+    b.GetMass() *= 2.;
+    b.GetInvMass().setIdentity();
+    b.GetInvMass() *= .5;
+    a.Force() << -2., 1., -.5;
+    b.Force() << 1., -2., .5;
+    a.State() << -.25, .5, -.125;
+    b.State() << .75, -.25, 0.;
+    sys.InsertVariables(&a);
+    sys.InsertVariables(&b);
+    joint.SetMode(ChConstraint::Mode::LOCK);
+    joint.Get_Cq_a() << 1., 0., 0.;
+    joint.Get_Cq_b() << 0., 1., 0.;
+    joint.SetRightHandSide(.25);
+    joint.SetLagrangeMultiplier(-.25);
+    sys.InsertConstraint(&joint);
+    normal.SetTangentialConstraintU(&u);
+    normal.SetTangentialConstraintV(&v);
+    normal.SetFrictionCoefficient(.5);
+    auto row = [&](ChConstraintTwoTuples& r, int k, double seed) {
+        auto left = std::make_unique<ChConstraintTuple_1vars<3>>(&a);
+        auto right = std::make_unique<ChConstraintTuple_1vars<3>>(&b);
+        left->Cq1()(k) = 1.;
+        right->Cq1()(k) = -1.;
+        r.SetTuples(left.release(), right.release());
+        r.SetLagrangeMultiplier(seed);
+        r.SetValid(true);
+        sys.InsertConstraint(&r);
+    };
+    row(normal, 0, .5);
+    row(u, 1, -.125);
+    row(v, 2, .0625);
+    sys.EndInsertion();
+    s.SetVerbose(false);
+    s.Solve(sys);
+    if (!s.GetViolationHistory().empty() || !s.GetDeltalambdaHistory().empty())
+        throw std::runtime_error("Unexpected violation recording after load");
+    std::cout << ',' << s.GetErrorPrimal() << ',' << s.GetErrorDual();
+    for (auto var : {&a, &b})
+        for (int k = 0; k < 3; ++k)
+            std::cout << ',' << var->State()(k);
+    for (auto c : sys.GetConstraints())
+        std::cout << ',' << c->GetLagrangeMultiplier();
+    std::cout << '\n';
+}
+
+int main(int argc, char** argv) {
+    std::cout << std::setprecision(17);
+    for (int id = 0; id < 5; ++id) {
+        bool pointer = id % 2;
+        auto original = std::make_shared<ChSolverADMM>();
+        configure(*original, id);
+        auto json = pointer ? save(original) : save(*original);
+        auto name = "/solver-archive-" + std::to_string(id) + ".json";
+        if (argc == 2)
+            std::ofstream(std::string(argv[1]) + name) << json;
+        std::ifstream in(std::string(argv[argc-1]) + name);
+        if (!in)
+            throw std::runtime_error("Missing archive " + name);
+        ChArchiveInJSON archive(in);
+        std::shared_ptr<ChSolverADMM> solver;
+        if (pointer) {
+            archive >> CHNVP(solver);
+        } else {
+            solver = std::make_shared<ChSolverADMM>();
+            archive >> CHNVP(*solver, "solver");
+        }
+        if (!solver || solver->GetTypeAsString() != "ADMM" || solver->GetAcceleration() != ChSolverADMM::BASIC)
+            throw std::runtime_error("Incorrect restored solver " + name);
+        auto round_trip = pointer ? save(solver) : save(*solver);
+        if (round_trip != json)
+            throw std::runtime_error("Changed fields in " + name);
+        auto& s = *solver;
+        std::cout << id << ',' << pointer << ',' << s.GetMaxIterations() << ',' << s.GetTolerance()
+                  << ',' << s.GetOmega() << ',' << s.GetSharpnessLambda() << ',' << s.GetDiagonalPreconditioner()
+                  << ',' << s.GetRho() << ',' << s.GetRhoBilaterals() << ',' << s.GetSigma()
+                  << ',' << s.GetStepAdjustEach() << ',' << s.GetStepAdjustThreshold()
+                  << ',' << s.GetStepAdjustMaxfactor() << ',' << s.GetTolerancePrimal() << ',' << s.GetToleranceDual()
+                  << ',' << s.GetStepAdjustPolicy() << ',' << s.GetAcceleration();
+        solve(s);
+    }
+}
+CPP
+"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
+    -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build" -isystem "$eigen" "$tmp/solver.cpp" \
+    -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/solver"
+"$tmp/solver" "$out" "${@:3}" > "$out/cpp.csv"
+if [[ $# == 2 ]]; then
+    # Remove trailing whitespace from Chrono's pretty-printed JSON fixtures.
+    sed -i 's/[[:blank:]]*$//' "$out"/solver-archive-*.json
+fi

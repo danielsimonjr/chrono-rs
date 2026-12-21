@@ -570,7 +570,6 @@ fn append_impact(out: &mut Vec<f64>, hit: crate::physics::MeshImpactPrediction) 
 
 #[no_mangle]
 pub extern "C" fn mesh_pair_step(dt: f64, cap: f64, budget: usize) -> i32 {
-    use crate::{geometry::RotationSweepError, physics::MeshStepError::*};
     DATA.with_borrow_mut(|out| {
         out.clear();
         if out.try_reserve(36).is_err() {
@@ -578,12 +577,7 @@ pub extern "C" fn mesh_pair_step(dt: f64, cap: f64, budget: usize) -> i32 {
         }
         let report = match super::WORLD.with_borrow_mut(|w| w.step_mesh_pair(dt, cap, budget)) {
             Ok(report) => report,
-            Err(InvalidInput | Prediction(RotationSweepError::InvalidInput)) => return -1,
-            Err(Prediction(RotationSweepError::NonConvergence)) => return -2,
-            Err(BudgetExceeded) => return -3,
-            Err(UnsupportedScene) => return -4,
-            Err(TravelLimit) => return -5,
-            Err(Dynamics(_)) => return -6,
+            Err(error) => return step_error(error),
         };
         let j = report.impulse;
         out.extend([
@@ -597,5 +591,55 @@ pub extern "C" fn mesh_pair_step(dt: f64, cap: f64, budget: usize) -> i32 {
             append_impact(out, hit);
         }
         out.len() as i32
+    })
+}
+
+fn step_error(error: crate::physics::MeshStepError) -> i32 {
+    use crate::{geometry::RotationSweepError, physics::MeshStepError::*};
+    match error {
+        InvalidInput | Prediction(RotationSweepError::InvalidInput) => -1,
+        Prediction(RotationSweepError::NonConvergence) => -2,
+        BudgetExceeded => -3,
+        UnsupportedScene => -4,
+        TravelLimit => -5,
+        Dynamics(_) => -6,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn mesh_group_step(dt: f64, cap: f64, budget: usize) -> i32 {
+    DATA.with_borrow_mut(|out| {
+        super::WORLD.with_borrow_mut(|world| {
+            use crate::physics::MeshGroupStep;
+            let n = world.bodies().len();
+            if !(2..=16).contains(&n) {
+                return -4;
+            }
+            if !(1..=4096).contains(&budget) {
+                return -1;
+            }
+            // Reserve before advancing the world. One six-value record per
+            // nonzero pair impulse, plus an optional prediction and its IDs.
+            let slots = (budget * (n * (n - 1) / 2)).min(MeshGroupStep::MAX_IMPULSES);
+            out.clear();
+            if out.try_reserve(35 + 6 * slots).is_err() {
+                return -3;
+            }
+            let report = match world.step_mesh_group(dt, cap, budget) {
+                Ok(report) => report,
+                Err(error) => return step_error(error),
+            };
+            out.extend([report.steps as f64, report.impulses.len() as f64]);
+            if let Some(first) = report.first {
+                out.extend(first.bodies.map(|id| id as f64));
+                append_impact(out, first.prediction);
+            }
+            for entry in report.impulses {
+                out.extend(entry.bodies.map(|id| id as f64));
+                let j = entry.impulse;
+                out.extend([entry.time, j.x, j.y, j.z]);
+            }
+            out.len() as i32
+        })
     })
 }

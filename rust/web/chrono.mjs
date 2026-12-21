@@ -631,19 +631,25 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             // Exactly two unloaded swept meshes in zero gravity with scalar
             // BB NSC. Contact reports cover the final discrete substep only.
             stepMeshPair(dt, maxContactStep, maxSteps) {
-                check(Number.isFinite(dt) && Number.isFinite(maxContactStep)
-                    && Number.isInteger(maxSteps) && maxSteps >= 1 && maxSteps <= 4096);
-                const size = wasm.mesh_pair_step(dt, maxContactStep, maxSteps);
-                if (size <= -3) {
-                    const codes = ["MESH_STEP_BUDGET", "MESH_STEP_UNSUPPORTED",
-                        "MESH_STEP_TRAVEL", "MESH_STEP_DYNAMICS"];
-                    const error = new RangeError("Could not advance the mesh pair");
-                    error.code = codes[-size - 3];
-                    throw error;
-                }
+                const size = meshStepSize(wasm.mesh_pair_step, dt, maxContactStep, maxSteps);
                 const data = Array.from(rotatingSweepResult(wasm, size, size === 5 || size === 23 ? size : 36));
                 return { steps: data[0], loadedSteps: data[1], impulse: data.slice(2, 5),
                     first: size === 5 ? null : meshImpactRecord(data.slice(5)) };
+            },
+            // Impulses on the higher body ID, ordered by substep then IDs.
+            stepMeshGroup(dt, maxContactStep, maxSteps) {
+                const size = meshStepSize(wasm.mesh_group_step, dt, maxContactStep, maxSteps);
+                const data = geometryResult(wasm, size);
+                const count = data[1], start = size - 6 * count;
+                check(start === 2 || start === 22 || start === 35);
+                const first = start === 2 ? null : { bodies: [data[2], data[3]],
+                    ...meshImpactRecord(Array.from(data.subarray(4, start))) };
+                const impulses = Array.from({ length: count }, (_, i) => {
+                    const k = start + 6*i;
+                    return { bodies: [data[k], data[k+1]], time: data[k+2],
+                        impulse: [data[k+3], data[k+4], data[k+5]] };
+                });
+                return { steps: data[0], first, impulses };
             },
             checkpoint: () => saveCheckpoint(wasm, 0),
             restore(bytes) {
@@ -5120,7 +5126,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         coupleRotation: (shaft, body, axis) => couple(0, shaft, body, axis, [0, 0, 0]),
         coupleTranslation: (shaft, body, axis, point) => couple(1, shaft, body, axis, point),
         // Axes and housing reaction torque are expressed in the body's local frame.
-        addGearbox(a, b, body, ratio, axis, outputAxis) {
+        addGearbox(a, b, body, ratio, axis = [1, 0, 0], outputAxis) {
+            if (ratio === undefined) ratio = outputAxis === undefined ? 0.5 : 1;
             check(a !== b && Number.isFinite(ratio) && ratio !== 0);
             const angled = outputAxis !== undefined;
             const id = wasm.gearbox_add(index(a, counts.shafts), index(b, counts.shafts),
@@ -5128,6 +5135,23 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 ...(angled ? vector(outputAxis) : [0, 0, 0]));
             check(id >= 0);
             return id;
+        },
+        setGearboxRatio(id, ratio) {
+            check(Number.isFinite(ratio) && wasm.gearbox_set_ratio(index(id, 2 ** 31), ratio));
+        },
+        setGearboxAxis(id, axis, output = false) {
+            check(typeof output === "boolean" && wasm.gearbox_set_axis(index(id, 2 ** 31), ...vector(axis), output));
+        },
+        // Speeds in rad/s, spin in housing axes. Read powers in W just after
+        // stepping, before changing the geometry used with the last multiplier.
+        gearboxState(id) {
+            const d = geometryResult(wasm, wasm.gearbox_state(index(id, 2 ** 31)));
+            const vec = i => Array.from(d.subarray(i, i + 3));
+            return {
+                a: d[0], b: d[1], body: d[2], ratio: d[3], axis: vec(4), outputAxis: d[7] ? vec(8) : null,
+                speeds: [d[11], d[12]], spin: vec(13), residual: d[16],
+                power: d.length === 17 ? null : { input: d[17], output: d[18], housing: d[19] },
+            };
         },
         gearboxReactions(id) {
             const [input, output, ...housing] = sample(wasm.gearbox_read, 5, index(id, 2 ** 31));
@@ -6676,20 +6700,66 @@ export async function createBSplineBasis(source, { degree, count, knots } = {}) 
     };
 }
 
-// Scalar Gauss quadrature. Copy each rule once so that callbacks can safely
-// evaluate nested integrals using the same WebAssembly instance.
+// Gauss quadrature for finite scalars, vectors and rectangular matrices.
+// Copy each rule once so callbacks can safely evaluate nested integrals.
+// The table methods return fresh rows. Simplex weights sum to one in these
+// tables, with the reference area or volume applied during integration.
 export async function createQuadrature(source) {
     const wasm = await instantiate(source);
     const rules = new Map();
     function rule(kind, order) {
         check(Number.isInteger(order) && order >= 1 && order <= (kind === 1 ? 64 : 5));
         const key = kind * 100 + order;
-        if (!rules.has(key)) rules.set(key, geometryResult(wasm, wasm.quadrature_rule(kind, order)));
+        if (!rules.has(key)) {
+            const read = wasm.quadrature_table ?? wasm.quadrature_rule;
+            const data = geometryResult(wasm, read(kind, order));
+            // Earlier Wasm modules return simplex weights including area or volume.
+            if (!wasm.quadrature_table && kind !== 1)
+                for (let i = kind; i < data.length; i += kind + 1) data[i] *= kind === 2 ? 2 : 6;
+            rules.set(key, data);
+        }
         return rules.get(key);
+    }
+    function table(kind, order) {
+        const data = rule(kind, order);
+        const rows = [];
+        for (let i = 0; i < data.length; i += kind + 1) {
+            rows.push(Array.from(data.subarray(i, i + kind + 1)));
+        }
+        return rows;
     }
     function finite(value) {
         check(Number.isFinite(value));
         return value;
+    }
+    function size(value) {
+        check((Array.isArray(value) || ArrayBuffer.isView(value)) && value.length > 0);
+        return value.length;
+    }
+    // Own the accumulator, so an integrand can reuse its output buffer.
+    function add(sum, value, weight) {
+        if (typeof value === "number") {
+            check(sum === undefined || typeof sum === "number");
+            return finite((sum ?? 0) + weight * value);
+        }
+        const n = size(value);
+        const matrix = typeof value[0] !== "number";
+        const m = matrix ? size(value[0]) : 0;
+        const first = sum === undefined;
+        if (first) sum = [];
+        else check(sum.length === n && Array.isArray(sum[0]) === matrix);
+        for (let i = 0; i < n; ++i) {
+            const sample = value[i];
+            if (!matrix) sum[i] = finite((sum[i] ?? 0) + weight * finite(sample));
+            else {
+                check(size(sample) === m);
+                const row = sum[i] ??= [];
+                check(first || row.length === m);
+                for (let j = 0; j < m; ++j)
+                    row[j] = finite((row[j] ?? 0) + weight * finite(sample[j]));
+            }
+        }
+        return sum;
     }
     function box(order, bounds, f) {
         const points = rule(1, order);
@@ -6701,25 +6771,32 @@ export async function createQuadrature(source) {
         const args = [];
         function integrate(axis) {
             const [mid, half] = intervals[axis];
-            let sum = 0;
+            let sum;
             for (let i = 0; i < points.length; i += 2) {
                 args[axis] = mid + half * points[i];
-                const value = axis + 1 === intervals.length ? finite(f(...args)) : integrate(axis + 1);
-                sum += points[i + 1] * value;
+                const value = axis + 1 === intervals.length ? f(...args) : integrate(axis + 1);
+                sum = add(sum, value, points[i + 1]);
             }
-            return finite(half * sum);
+            return add(undefined, sum, half);
         }
         return integrate(0);
     }
     function simplex(dim, order, f) {
         const points = rule(dim, order);
-        let sum = 0;
+        let sum;
         for (let i = 0; i < points.length; i += dim + 1) {
-            sum += points[i + dim] * finite(f(...points.subarray(i, i + dim)));
+            sum = add(sum, f(...points.subarray(i, i + dim)), points[i + dim] / (dim === 2 ? 2 : 6));
         }
-        return finite(sum);
+        return sum;
     }
     return {
+        lineRules(first = 1, last = 10) {
+            check(Number.isInteger(first) && Number.isInteger(last) && first >= 1 && first <= last && last <= 64);
+            return Array.from({ length: last - first + 1 }, (_, i) => table(1, first + i));
+        },
+        lineRule: order => table(1, order),
+        triangleRule: order => table(2, order),
+        tetrahedronRule: order => table(3, order),
         integrate1D: (order, a, b, f) => box(order, [[a, b]], f),
         integrate2D: (order, x, y, f) => box(order, [x, y], f),
         integrate3D: (order, x, y, z, f) => box(order, [x, y, z], f),
@@ -6783,6 +6860,45 @@ export async function createRotation(source) {
         rodriguesFromAngles: (seq, angles) => convert(rotationSequence(seq), angles, 1),
         quatFromRodrigues: params => convert(1, params, 0),
         rodriguesFromQuat: q => convert(0, q, 1),
+        ...rotationOperations(wasm),
+    };
+}
+
+// ChRotation.cpp uses a full-turn angle with a cutoff at the scalar poles.
+// Its finite differences preserve the signs selected by ChMatrix33, and
+// even the centered second difference is divided by h (1e-4), not h².
+function rotationOperations(wasm) {
+    function quaternion(input) {
+        check((Array.isArray(input) || ArrayBuffer.isView(input)) && input.length === 4);
+        const values = Array.from(input);
+        check(values.length === 4);
+        return values;
+    }
+    function evaluate(kind, seq, ...fields) {
+        check(typeof wasm.rotation_operation === "function");
+        writeVectors(wasm, wasm.mesh_values, ...fields);
+        return Array.from(geometryResult(wasm, wasm.rotation_operation(kind, seq)));
+    }
+    const quatFromAngleAxis = (angle, axis) => evaluate(1, 0, [angle], vector(axis));
+    return {
+        angleAxisFromQuat(q) {
+            const [angle, ...axis] = evaluate(0, 0, quaternion(q));
+            return { angle, axis };
+        },
+        quatFromAngleAxis,
+        quatFromAngleX: angle => quatFromAngleAxis(angle, [1, 0, 0]),
+        quatFromAngleY: angle => quatFromAngleAxis(angle, [0, 1, 0]),
+        quatFromAngleZ: angle => quatFromAngleAxis(angle, [0, 0, 1]),
+        quatDtFromAngleAxis: (q, speed, axis) => evaluate(2, 0, quaternion(q), [speed], vector(axis)),
+        quatDt2FromAngleAxis: (acceleration, axis, q, dt) =>
+            evaluate(3, 0, [acceleration], vector(axis), quaternion(q), quaternion(dt)),
+        quatFromRotVec: v => evaluate(4, 0, vector(v)),
+        rotVecFromQuat: q => evaluate(5, 0, quaternion(q)),
+        quatFromVec2Vec: (start, end) => evaluate(6, 0, vector(start), vector(end)),
+        quatDtFromRodrigues: (rates, q) => evaluate(7, 1, vector(rates), quaternion(q)),
+        quatDt2FromRodrigues: (rates, q) => evaluate(8, 1, vector(rates), quaternion(q)),
+        quatDtFromAngles: (seq, rates, q) => evaluate(7, rotationSequence(seq), vector(rates), quaternion(q)),
+        quatDt2FromAngles: (seq, rates, q) => evaluate(8, rotationSequence(seq), vector(rates), quaternion(q)),
     };
 }
 
@@ -8317,8 +8433,20 @@ function quaternionTuple(v, n) {
 // orientation as an alternative input spelling. Wrenches include the
 // total moment about the origin of the frame expressing the load.
 export async function createFrameOps(source) {
+    return poseOperators(source, false);
+}
+
+// ChCoordsys stores raw coefficients including zero and non-unit WXYZ.
+// force2D drops Z position and X,Y quaternion components without normalizing.
+// Inverse transforms use the transpose, valid as inverses for unit inputs.
+export async function createCoordsysOps(source) {
+    return poseOperators(source, true);
+}
+
+async function poseOperators(source, raw) {
     const wasm = await instantiate(source);
-    check(typeof wasm.frame_op === "function");
+    const operation = raw ? wasm.coordsys_op : wasm.frame_op;
+    check(typeof operation === "function");
     const q = rotation => quaternionTuple(rotation, 4);
     function pose(frame) {
         check(Object.prototype.toString.call(frame) === "[object Object]");
@@ -8329,7 +8457,7 @@ export async function createFrameOps(source) {
     }
     function run(mode, ...input) {
         writeVectors(wasm, wasm.mesh_values, ...input);
-        return Array.from(geometryResult(wasm, wasm.frame_op(mode)));
+        return Array.from(geometryResult(wasm, operation(mode)));
     }
     function wrench(mode, frame, value) {
         check(Object.prototype.toString.call(value) === "[object Object]");
@@ -8338,21 +8466,8 @@ export async function createFrameOps(source) {
         const out = run(mode, pose(frame), vector(force), vector(torque));
         return { force: out.slice(0, 3), torque: out.slice(3) };
     }
-    return {
-        normalized: f => armPose(run(0, pose(f))),
-        fromRotationMatrix(position, rows) {
-            check(Array.isArray(rows) && rows.length === 3);
-            return armPose(run(1, vector(position), vector(rows[0]), vector(rows[1]), vector(rows[2])));
-        },
+    const common = {
         fromAngleAxis: (position, angle, axis) => armPose(run(2, vector(position), [angle], vector(axis))),
-        rotationMatrix(frame) {
-            const m = run(3, pose(frame));
-            return [m.slice(0, 3), m.slice(3, 6), m.slice(6)];
-        },
-        angleAxis(frame) {
-            const [angle, ...axis] = run(4, pose(frame));
-            return { angle, axis };
-        },
         transformPoint: (f, p) => run(5, pose(f), vector(p)),
         inverseTransformPoint: (f, p) => run(6, pose(f), vector(p)),
         transformDirection: (f, v) => run(7, pose(f), vector(v)),
@@ -8361,13 +8476,40 @@ export async function createFrameOps(source) {
         inverseTransformWrench: (f, w) => wrench(10, f, w),
         compose: (outer, local) => armPose(run(11, pose(outer), pose(local))),
         followedBy: (local, outer) => armPose(run(12, pose(local), pose(outer))),
-        inverseTransformFrame: (f, parent) => armPose(run(13, pose(f), pose(parent))),
-        inverse: f => armPose(run(14, pose(f))),
         translated: (f, offset) => armPose(run(15, pose(f), vector(offset))),
         rotated: (f, rotation) => armPose(run(16, pose(f), q(rotation))),
         transformRotation: (f, rotation) => run(17, pose(f), q(rotation)),
         equals: (a, b) => Boolean(run(18, pose(a), pose(b))[0]),
         equalsWithin: (a, b, tolerance) => Boolean(run(19, pose(a), pose(b), [tolerance])[0]),
+    };
+    if (raw) return {
+        ...common,
+        components: c => run(0, pose(c)),
+        fromComponents: values => armPose(run(0, quaternionTuple(values, 7))),
+        force2D: c => armPose(run(1, pose(c))),
+        inverseTransformCoordsys: (c, parent) => armPose(run(13, pose(c), pose(parent))),
+        allLessEqual: (a, b) => Boolean(run(20, pose(a), pose(b))[0]),
+        toFrame: c => armPose(run(21, pose(c))),
+        transformFrame: (c, localFrame) => armPose(run(22, pose(c), pose(localFrame))),
+        inFrame: (frame, local) => armPose(run(23, pose(frame), pose(local))),
+    };
+    return {
+        ...common,
+        normalized: f => armPose(run(0, pose(f))),
+        fromRotationMatrix(position, rows) {
+            check(Array.isArray(rows) && rows.length === 3);
+            return armPose(run(1, vector(position), vector(rows[0]), vector(rows[1]), vector(rows[2])));
+        },
+        rotationMatrix(frame) {
+            const m = run(3, pose(frame));
+            return [m.slice(0, 3), m.slice(3, 6), m.slice(6)];
+        },
+        angleAxis(frame) {
+            const [angle, ...axis] = run(4, pose(frame));
+            return { angle, axis };
+        },
+        inverseTransformFrame: (f, parent) => armPose(run(13, pose(f), pose(parent))),
+        inverse: f => armPose(run(14, pose(f))),
     };
 }
 
@@ -8461,7 +8603,7 @@ export async function createQuaternionRates(source) {
     };
 }
 
-// Read one named ChVector2d, ChVector3d, ChQuaterniond, ChFrame or ChFrameMoving.
+// Read one named ChVector2d, ChVector3d, ChQuaterniond, ChCoordsys, ChFrame or ChFrameMoving.
 // Moving values preserve both raw quaternion derivatives. Additional
 // parent and local angular rates are derived from them, in rad/s and rad/s².
 export async function loadMathArchive(source, text) {
@@ -8475,6 +8617,10 @@ export async function loadMathArchive(source, text) {
     if (data.length === 2) return { name, kind: "vector2", value: data };
     if (data.length === 3) return { name, kind: "vector", value: data };
     if (data.length === 4) return { name, kind: "quaternion", value: data };
+    if (data.length === 8) {
+        check(data[0] === 0);
+        return { name, kind: "coordsys", value: { position: data.slice(1, 4), rotation: data.slice(4, 8) } };
+    }
     const pose = { position: data.slice(0, 3), rotation: data.slice(3, 7) };
     if (data.length === 7) return { name, kind: "frame", value: pose };
     check(data.length === 33);
@@ -8505,11 +8651,12 @@ export async function writeMathArchive(source, name, kind, value) {
     } else if (kind === "vector" || kind === "quaternion") {
         fields = [tuple(value, kind === "vector" ? 3 : 4)];
     } else {
-        check((kind === "frame" || kind === "movingFrame") && value && typeof value === "object");
+        check((kind === "frame" || kind === "coordsys" || kind === "movingFrame") && value && typeof value === "object");
         const { position, rotation, ...motion } = value;
         fields = [tuple(position, 3), tuple(rotation, 4)];
-        if (kind === "frame") {
+        if (kind !== "movingFrame") {
             check(Object.keys(motion).length === 0);
+            if (kind === "coordsys") fields.unshift([0]);
         } else {
             const derivatives = Object.hasOwn(motion, "rotationDt");
             const width = derivatives ? 4 : 3;
@@ -9428,6 +9575,53 @@ export async function parseStep(source, text) {
     return shapes;
 }
 
+const admmPolicies = ["none", "balanced-unscaled", "balanced-fast", "balanced-range"];
+
+// Load a standalone ChSolverADMM JSON record named "solver". Pass options to
+// solveAdmmContacts or solveAdmmBlocks. When warmStart is true, supply the
+// previous warmVelocity and row lambdas from the separately stored descriptor.
+export async function readAdmmArchive(source, text) {
+    check(typeof text === "string" && text.length <= 4 * 1024 * 1024 && !/[\uD800-\uDFFF]/u.test(text));
+    const wasm = await geometryInput(source, text);
+    const count = wasm.admm_archive_read();
+    check(count === 17);
+    const [id, verbose, warmStart, tolerance, omega, sharpnessLambda, maxIterations, precondition,
+        rho, rhoBilaterals, sigma, primalTolerance, dualTolerance, policy, each, threshold, maxFactor] =
+        geometryResult(wasm, count);
+    return {
+        solverType: "ADMM", objectId: id || null, verbose: !!verbose, warmStart: !!warmStart,
+        tolerance, omega, sharpnessLambda,
+        options: {
+            maxIterations, precondition: !!precondition, rho, rhoBilaterals, sigma, primalTolerance, dualTolerance,
+            stepAdjustment: { policy: admmPolicies[policy], each, threshold, maxFactor },
+        },
+    };
+}
+
+// Write edited settings from readAdmmArchive. Set objectId to null for a
+// by-value record. Chrono omits acceleration, solver history and warm state.
+export async function writeAdmmArchive(source, settings) {
+    const record = value => Object.prototype.toString.call(value) === "[object Object]";
+    check(record(settings));
+    const { solverType, objectId, verbose, warmStart, tolerance, omega, sharpnessLambda, options, ...extra } = settings;
+    check(solverType === "ADMM" && record(options) && Object.keys(extra).length === 0);
+    check(objectId === null || (Number.isInteger(objectId) && objectId > 0));
+    const { maxIterations, precondition, rho, rhoBilaterals, sigma, primalTolerance, dualTolerance,
+        stepAdjustment, ...unknown } = options;
+    check(record(stepAdjustment) && Object.keys(unknown).length === 0);
+    check([verbose, warmStart, precondition].every(value => typeof value === "boolean"));
+    const { policy, each, threshold, maxFactor, ...other } = stepAdjustment;
+    check(Object.keys(other).length === 0);
+    const values = [objectId ?? 0, +verbose, +warmStart, tolerance, omega, sharpnessLambda, maxIterations,
+        +precondition, rho, rhoBilaterals, sigma, primalTolerance, dualTolerance,
+        admmPolicies.indexOf(policy), each, threshold, maxFactor];
+    const wasm = await instantiate(source);
+    values.forEach(doubleWriter(wasm, values.length));
+    const size = wasm.admm_archive_write();
+    check(size > 0);
+    return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+}
+
 // BASIC or NESTEROV ADMM for up to 256 rows. Unbounded
 // bilateral rows precede one N,U,V triple per friction coefficient.
 // Supply warmVelocity and the previous lambda on every row to restart.
@@ -9489,7 +9683,7 @@ async function solveAdmm(source, inverseMass, freeVelocity, rows, options, block
     if (stepAdjustment !== undefined) {
         check(options.adaptive === undefined && Object.prototype.toString.call(stepAdjustment) === "[object Object]");
         const { policy: name = "balanced-fast", each = 5, threshold = 1.5, maxFactor = 50, ...other } = stepAdjustment;
-        policy = ["none", "balanced-unscaled", "balanced-fast", "balanced-range"].indexOf(name);
+        policy = admmPolicies.indexOf(name);
         check(policy >= 0 && Object.keys(other).length === 0);
         check(Number.isInteger(each) && each > 0 && each <= 0x7fffffff);
         check([threshold, maxFactor].every(value => Number.isFinite(value) && value >= 1));
@@ -9850,6 +10044,21 @@ export async function rotatingTriangleSweep(source, first, second, travel, spin,
     return { lower, upper };
 }
 
+function meshStepSize(advance, dt, maxContactStep, maxSteps) {
+    check(Number.isFinite(dt) && Number.isFinite(maxContactStep)
+        && Number.isInteger(maxSteps) && maxSteps >= 1 && maxSteps <= 4096);
+    const size = advance(dt, maxContactStep, maxSteps);
+    if (size <= -3) {
+        const codes = ["MESH_STEP_BUDGET", "MESH_STEP_UNSUPPORTED",
+            "MESH_STEP_TRAVEL", "MESH_STEP_DYNAMICS"];
+        const error = new RangeError("Could not advance the swept meshes");
+        error.code = codes[-size - 3];
+        throw error;
+    }
+    checkSweepSize(size);
+    return size;
+}
+
 function meshImpactRecord(data) {
     const xyz = i => data.slice(i, i + 3);
     const frames = [4, 11].map(i => ({ position: xyz(i), orientation: data.slice(i + 3, i + 7) }));
@@ -9859,12 +10068,17 @@ function meshImpactRecord(data) {
     return { lower: data[0], upper: data[1], faces: data.slice(2, 4), frames, witness };
 }
 
-function rotatingSweepResult(wasm, size, expected) {
+function checkSweepSize(size) {
     if (size === -2) {
         const error = new Error("Cannot resolve the first rotating surface contact");
         error.code = "SWEEP_NON_CONVERGENCE";
         throw error;
     }
+    check(size > 0);
+}
+
+function rotatingSweepResult(wasm, size, expected) {
+    checkSweepSize(size);
     check(size === expected);
     return geometryResult(wasm, size);
 }

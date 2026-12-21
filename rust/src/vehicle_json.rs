@@ -34,7 +34,7 @@ enum Value {
     Table(Vec<Vec<f64>>),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Object(BTreeMap<String, Value>);
 
 impl Object {
@@ -91,6 +91,27 @@ impl Object {
                 .map(|(k, v)| (k.to_owned(), Value::Number(v)))
                 .collect(),
         )
+    }
+
+    /// Build standalone archive records using the same typed values as the reader.
+    pub(crate) fn insert_object(&mut self, key: &str, object: Object) {
+        self.0.insert(key.into(), Value::Object(object));
+    }
+
+    pub(crate) fn insert_text(&mut self, key: &str, text: &str) {
+        self.0.insert(key.into(), Value::Text(text.into()));
+    }
+
+    pub(crate) fn insert_boolean(&mut self, key: &str, value: bool) {
+        self.0.insert(key.into(), Value::Boolean(value));
+    }
+
+    pub(crate) fn insert_integer(&mut self, key: &str, value: u32) {
+        self.0.insert(key.into(), Value::Integer(value.to_string()));
+    }
+
+    pub(crate) fn insert_number(&mut self, key: &str, value: f64) {
+        self.0.insert(key.into(), Value::Number(value));
     }
 
     pub(crate) fn keys(&self) -> impl Iterator<Item = &str> {

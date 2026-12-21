@@ -12,6 +12,17 @@ pub struct Wrench {
     pub torque: Vec3,
 }
 
+impl Wrench {
+    // The arm must be expressed in the destination axes.
+    pub(super) fn transformed(self, arm: Vec3, rotate: impl Fn(Vec3) -> Vec3) -> Self {
+        let force = rotate(self.force);
+        Self {
+            force,
+            torque: arm.cross(force) + rotate(self.torque),
+        }
+    }
+}
+
 impl Frame {
     /// Construct from a position and a proper rotation matrix, using
     /// ChMatrix33's signed quaternion convention.
@@ -49,22 +60,14 @@ impl Frame {
 
     /// Rotate the force and shift the moment from the local to the parent origin.
     pub fn transform_wrench(self, local: Wrench) -> Wrench {
-        let force = self.transform_direction(local.force);
-        Wrench {
-            force,
-            torque: self.position.cross(force) + self.transform_direction(local.torque),
-        }
+        local.transformed(self.position, |v| self.transform_direction(v))
     }
 
     /// Shift a parent-origin moment to the local origin and express both
     /// vectors in local axes. The lever arm points from local to parent.
     pub fn inverse_transform_wrench(self, parent: Wrench) -> Wrench {
-        let force = self.inverse_transform_direction(parent.force);
         let arm = self.inverse_transform_direction(-self.position);
-        Wrench {
-            force,
-            torque: arm.cross(force) + self.inverse_transform_direction(parent.torque),
-        }
+        parent.transformed(arm, |v| self.inverse_transform_direction(v))
     }
 
     /// Express another pose relative to this one. Subtract origins before

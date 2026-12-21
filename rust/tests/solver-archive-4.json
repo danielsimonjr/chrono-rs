@@ -1,0 +1,25 @@
+{
+	"solver"	:
+	{
+		"_version_ChSolverADMM"	: 0,
+		"_version_N6chrono19ChIterativeSolverVIE"	: 0,
+		"_version_N6chrono8ChSolverE"	: 0,
+		"solver_type"	: "ADMM",
+		"verbose"	: false,
+		"m_max_iterations"	: 45,
+		"m_warm_start"	: true,
+		"m_tolerance"	: 0.001,
+		"m_omega"	: 1,
+		"m_shlambda"	: 0.75,
+		"precond"	: true,
+		"rho"	: 0.5,
+		"rho_b"	: 0.002,
+		"sigma"	: 5e-04,
+		"stepadjust_each"	: 5,
+		"stepadjust_threshold"	: 1.5,
+		"stepadjust_maxfactor"	: 9,
+		"tol_prim"	: 4e-04,
+		"tol_dual"	: 8e-04,
+		"stepadjust_type"	: "BALANCED_RANGE"
+	}
+}

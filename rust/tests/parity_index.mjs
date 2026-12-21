@@ -1,6 +1,6 @@
 // Exercise the inventory checker without depending on a full C++ checkout.
 import assert from "node:assert/strict";
-import { declarationRows, fileRows, sourceArea } from "../parity-files.mjs";
+import { declarationRows, fileRows, reviewSummary, sourceArea } from "../parity-files.mjs";
 import { csv, sourceIndex } from "../parity-index.mjs";
 
 const inventory = new Map([
@@ -59,3 +59,8 @@ assert.deepEqual(declarationRows(audit, undefined, () => true)[0],
     ["angle()", "1", "rust/src/function.rs", "angle", "missing"]);
 assert.throws(() => declarationRows(audit + audit.split("\n")[1], undefined, () => true), /repeated declaration/);
 assert.throws(() => declarationRows(audit.replace("angle()", ""), undefined, () => true), /Incomplete/);
+
+const entry = declarationRows(audit, undefined, () => true);
+const summary = reviewSummary(new Map([[path, { file: "rust/audits/a.tsv", rows: entry }]]));
+assert.ok(summary.includes("| [ChValue.h](a.tsv) | 1 | 0 | 0 | 1 |"));
+assert.ok(summary.includes("| **All reviewed declarations** | 1 | 0 | 0 | 1 |"));

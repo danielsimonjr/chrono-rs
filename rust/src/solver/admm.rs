@@ -126,7 +126,7 @@ impl Default for AdmmSteps {
 }
 
 impl AdmmSteps {
-    fn validate(self, solver: &Admm) -> Result<(), SolveError> {
+    pub(crate) fn validate(self, solver: &Admm) -> Result<(), SolveError> {
         if self.each == 0
             || self.each > i32::MAX as usize
             || !self.threshold.is_finite()
@@ -513,6 +513,30 @@ impl Admm {
         Ok((solution, history))
     }
 
+    /// Archive spelling of ChSolver::Type::ADMM.
+    pub const fn solver_type(&self) -> &'static str {
+        "ADMM"
+    }
+
+    pub(crate) fn validate_settings(&self, rho_bilaterals: f64) -> Result<(), SolveError> {
+        if !rho_bilaterals.is_finite()
+            || rho_bilaterals <= 0.
+            || self.max_iterations == 0
+            || self.rho <= 0.
+            || [
+                self.primal_tolerance,
+                self.dual_tolerance,
+                self.rho,
+                self.sigma,
+            ]
+            .iter()
+            .any(|v| !v.is_finite() || *v < 0.)
+        {
+            return Err(SolveError::InvalidSettings);
+        }
+        Ok(())
+    }
+
     fn iterate(
         &self,
         mass: AdmmMass<'_>,
@@ -535,23 +559,10 @@ impl Admm {
             return Err(SolveError::InvalidState);
         }
         let n = rows.len();
-        if n > MAX_DOF
-            || friction.len() > n / 3
-            || !rho_bilaterals.is_finite()
-            || rho_bilaterals <= 0.
-            || self.max_iterations == 0
-            || self.rho <= 0.
-            || [
-                self.primal_tolerance,
-                self.dual_tolerance,
-                self.rho,
-                self.sigma,
-            ]
-            .iter()
-            .any(|v| !v.is_finite() || *v < 0.)
-        {
+        if n > MAX_DOF || friction.len() > n / 3 {
             return Err(SolveError::InvalidSettings);
         }
+        self.validate_settings(rho_bilaterals)?;
         let joints = n - 3 * friction.len();
         for (i, c) in rows[..joints].iter().enumerate() {
             if c.lower != f64::NEG_INFINITY || c.upper != f64::INFINITY {

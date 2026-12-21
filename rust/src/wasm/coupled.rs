@@ -114,3 +114,54 @@ pub extern "C" fn shaft_coupled_step(dt: f64) -> bool {
         })
     })
 }
+
+#[no_mangle]
+pub extern "C" fn gearbox_set_ratio(id: usize, ratio: f64) -> bool {
+    WORLD.with_borrow(|w| {
+        TRAIN.with_borrow(|t| COUPLINGS.with_borrow_mut(|c| c.set_gearbox_ratio(id, ratio, w, t)))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn gearbox_set_axis(id: usize, x: f64, y: f64, z: f64, output: u32) -> bool {
+    output <= 1
+        && WORLD.with_borrow(|w| {
+            TRAIN.with_borrow(|t| {
+                COUPLINGS.with_borrow_mut(|c| {
+                    c.set_gearbox_axis(id, Vec3::new(x, y, z), output == 1, w, t)
+                })
+            })
+        })
+}
+
+#[no_mangle]
+pub extern "C" fn gearbox_state(id: usize) -> usize {
+    let Some(s) = WORLD.with_borrow(|w| {
+        TRAIN.with_borrow(|t| COUPLINGS.with_borrow(|c| c.gearbox_state(id, w, t)))
+    }) else {
+        return 0;
+    };
+    super::geometry::DATA.with_borrow_mut(|data| {
+        let out = s.output_axis.unwrap_or(Vec3::ZERO);
+        data.clear();
+        data.extend([
+            s.a as f64,
+            s.b as f64,
+            s.body as f64,
+            s.ratio,
+            s.axis.x,
+            s.axis.y,
+            s.axis.z,
+            f64::from(s.output_axis.is_some()),
+            out.x,
+            out.y,
+            out.z,
+        ]);
+        data.extend(s.speeds);
+        data.extend([s.spin.x, s.spin.y, s.spin.z, s.residual]);
+        if let Some(p) = s.power {
+            data.extend([p.input, p.output, p.housing]);
+        }
+        data.len()
+    })
+}

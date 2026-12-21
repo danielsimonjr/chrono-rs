@@ -7,7 +7,9 @@ mod planar;
 mod vector;
 pub use planar::{PlanarHull, Vec2};
 
+mod coordsys;
 mod frame;
+pub use coordsys::Coordsys;
 pub use frame::Wrench;
 
 // Platform hypot implementations can differ by one bit. That changes

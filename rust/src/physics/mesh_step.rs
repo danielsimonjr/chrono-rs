@@ -27,6 +27,41 @@ pub struct MeshPairStep {
     pub impulse: Vec3,
 }
 
+/// The earliest confirmed geometry. IDs are ascending and the prediction
+/// uses that order. Its lower bound encloses the earliest possible hit
+/// across the whole group, even for overlapping uncertainty intervals.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeshGroupImpact {
+    pub bodies: [usize; 2],
+    pub prediction: MeshImpactPrediction,
+}
+
+/// Net contact impulse on a single pair during a single discrete step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeshStepImpulse {
+    /// Ascending body IDs.
+    pub bodies: [usize; 2],
+    /// Elapsed seconds at the *start* of the solving substep.
+    pub time: f64,
+    /// World impulse (N s) on the higher ID. The other sees its opposite.
+    pub impulse: Vec3,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeshGroupStep {
+    pub first: Option<MeshGroupImpact>,
+    pub steps: usize,
+    /// Nonzero net impulses in time order, then lexicographic ID order.
+    /// A pair can appear repeatedly. The first predicted geometry may
+    /// never appear here if the solver applies no impulse.
+    pub impulses: Vec<MeshStepImpulse>,
+}
+
+impl MeshGroupStep {
+    pub const MAX_IMPULSES: usize = 1 << 16;
+}
+
+use std::collections::BTreeMap;
 use MeshStepError::*;
 
 fn extent(body: &Body) -> Result<f64, MeshStepError> {
@@ -59,7 +94,7 @@ fn extent(body: &Body) -> Result<f64, MeshStepError> {
     Ok(radius)
 }
 
-fn surface_speed(world: &System, extents: [f64; 2]) -> Result<f64, MeshStepError> {
+fn surface_speed(world: &System, extents: &[f64], ids: [usize; 2]) -> Result<f64, MeshStepError> {
     let motion = |i: usize| {
         let b = &world.bodies[i];
         if b.fixed {
@@ -69,10 +104,174 @@ fn surface_speed(world: &System, extents: [f64; 2]) -> Result<f64, MeshStepError
             (v, extents[i] * w.norm())
         }
     };
-    let (a, spin_a) = motion(0);
-    let (b, spin_b) = motion(1);
+    let (a, spin_a) = motion(ids[0]);
+    let (b, spin_b) = motion(ids[1]);
     let bound = (b - a).norm() + spin_a + spin_b;
     bound.is_finite().then_some(bound).ok_or(InvalidInput)
+}
+
+struct Pair {
+    radius: f64,
+    incoming: f64,
+    net: Vec3,
+    sum: Vec3,
+}
+
+struct Candidates {
+    extents: Vec<f64>,
+    pairs: BTreeMap<[usize; 2], Pair>,
+    budget: usize,
+}
+
+impl Candidates {
+    fn new(world: &System, max_steps: usize) -> Result<Self, MeshStepError> {
+        let extents = world
+            .bodies
+            .iter()
+            .map(extent)
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut work = 0usize;
+        let mut pairs = BTreeMap::new();
+        for (i, a) in world.bodies.iter().enumerate() {
+            let ma = a.mesh.as_ref().ok_or(UnsupportedScene)?;
+            work = work.saturating_add(ma.vertices().len());
+            for (j, b) in world.bodies.iter().enumerate().skip(i + 1) {
+                if (a.fixed && b.fixed)
+                    || a.mask & (1 << b.family) == 0
+                    || b.mask & (1 << a.family) == 0
+                {
+                    continue;
+                }
+                let mb = b.mesh.as_ref().ok_or(UnsupportedScene)?;
+                work = work.saturating_add(ma.faces().len().saturating_mul(mb.faces().len()));
+                let radius = a.mesh_sweep_radius + b.mesh_sweep_radius;
+                if !(radius as f32).is_normal() {
+                    return Err(InvalidInput);
+                }
+                pairs.insert(
+                    [i, j],
+                    Pair {
+                        radius,
+                        incoming: 0.,
+                        net: Vec3::ZERO,
+                        sum: Vec3::ZERO,
+                    },
+                );
+            }
+        }
+        let budget = max_steps.min((1 << 24) / work.max(1));
+        if budget == 0 {
+            return Err(BudgetExceeded);
+        }
+        Ok(Self {
+            extents,
+            pairs,
+            budget,
+        })
+    }
+
+    fn first(&self, world: &System, dt: f64) -> Result<Option<MeshGroupImpact>, MeshStepError> {
+        let mut best: Option<MeshGroupImpact> = None;
+        let mut lower = dt;
+        for (&ids, pair) in &self.pairs {
+            let speed = surface_speed(world, &self.extents, ids)?;
+            let tolerance = if speed > 0. {
+                (pair.radius / 8. / speed / dt).min(1e-10)
+            } else {
+                1e-10
+            };
+            let Some(prediction) = world
+                .mesh_impact(ids[0], ids[1], dt, tolerance)
+                .map_err(Prediction)?
+            else {
+                continue;
+            };
+            lower = lower.min(prediction.lower);
+            // BTreeMap visits candidates in ascending ID order.
+            if best.is_none_or(|hit| prediction.upper < hit.prediction.upper) {
+                best = Some(MeshGroupImpact {
+                    bodies: ids,
+                    prediction,
+                });
+                if prediction.upper == 0. {
+                    break;
+                }
+            }
+        }
+        if let Some(hit) = &mut best {
+            hit.prediction.lower = lower;
+        }
+        Ok(best)
+    }
+
+    fn limit(&mut self, world: &System, mut h: f64) -> Result<f64, MeshStepError> {
+        for (&ids, pair) in &mut self.pairs {
+            pair.incoming = surface_speed(world, &self.extents, ids)?;
+            if pair.incoming > 0. {
+                h = h.min(pair.radius / 8. / pair.incoming);
+            }
+        }
+        Ok(h)
+    }
+
+    fn observe(
+        &mut self,
+        world: &System,
+        time: f64,
+        h: f64,
+        impulses: &mut Vec<MeshStepImpulse>,
+    ) -> Result<(), MeshStepError> {
+        for r in world.contact_reports() {
+            let (a, b) = (r.hit.a, r.hit.b);
+            let (ids, force) = if a < b {
+                ([a, b], r.force)
+            } else {
+                ([b, a], -r.force)
+            };
+            let pair = self.pairs.get_mut(&ids).ok_or(UnsupportedScene)?;
+            pair.net += force;
+        }
+        for (&ids, pair) in &mut self.pairs {
+            // Scatter moves bodies before applying speed caps. Pre-cap
+            // acceleration provides a conservative bound when caps are on.
+            let outgoing = if ids
+                .iter()
+                .any(|&i| world.bodies[i].limit_speed && !world.bodies[i].fixed)
+            {
+                let mut bound = pair.incoming;
+                for i in ids {
+                    let b = &world.bodies[i];
+                    bound += h
+                        * (b.acceleration.norm() + self.extents[i] * b.angular_acceleration.norm());
+                }
+                bound
+            } else {
+                surface_speed(world, &self.extents, ids)?
+            };
+            if !outgoing.is_finite() || h * outgoing > pair.radius / 4. {
+                return Err(TravelLimit);
+            }
+            let impulse = h * pair.net;
+            pair.net = Vec3::ZERO;
+            if impulse == Vec3::ZERO {
+                continue;
+            }
+            pair.sum += impulse;
+            if !pair.sum.is_finite() {
+                return Err(InvalidInput);
+            }
+            if impulses.len() >= MeshGroupStep::MAX_IMPULSES {
+                return Err(BudgetExceeded);
+            }
+            impulses.try_reserve(1).map_err(|_| BudgetExceeded)?;
+            impulses.push(MeshStepImpulse {
+                bodies: ids,
+                time,
+                impulse,
+            });
+        }
+        Ok(())
+    }
 }
 
 impl System {
@@ -99,6 +298,37 @@ impl System {
         max_contact_step: f64,
         max_steps: usize,
     ) -> Result<MeshPairStep, MeshStepError> {
+        if self.bodies.len() != 2 {
+            return Err(UnsupportedScene);
+        }
+        let group = self.step_mesh_group(dt, max_contact_step, max_steps)?;
+        let impulse = group
+            .impulses
+            .iter()
+            .fold(Vec3::ZERO, |sum, s| sum + s.impulse);
+        Ok(MeshPairStep {
+            first: group.first.map(|hit| hit.prediction),
+            steps: group.steps,
+            loaded_steps: group.impulses.len(),
+            impulse,
+        })
+    }
+
+    /// Like [Self::step_mesh_pair] for 2 to 16 swept meshes. Only pairs
+    /// admitted by both masks and with at least one moving body participate.
+    /// Compare upper times, breaking exact ties by ascending body IDs.
+    /// After the first split every substep uses the strictest surface speed
+    /// bound across *all* eligible pairs, including initially stationary ones.
+    /// Later strikes are sampled by the existing discrete solver, without
+    /// extrapolating stale free-flight velocities. A single solve includes
+    /// simultaneous contacts. At most 65,536 pair impulses are recorded.
+    /// Work per step counts all vertices plus each eligible face product.
+    pub fn step_mesh_group(
+        &mut self,
+        dt: f64,
+        max_contact_step: f64,
+        max_steps: usize,
+    ) -> Result<MeshGroupStep, MeshStepError> {
         let end = self.time + dt;
         if !end.is_finite()
             || end <= self.time
@@ -108,7 +338,7 @@ impl System {
         {
             return Err(InvalidInput);
         }
-        if self.bodies.len() != 2
+        if !(2..=16).contains(&self.bodies.len())
             || self.bodies.iter().all(|b| b.fixed)
             || self.mesh_contact_mode != MeshContactMode::Scalar
             || self.joint_solver != Solver::BarzilaiBorweinContact
@@ -125,36 +355,14 @@ impl System {
         {
             return Err(UnsupportedScene);
         }
-        let (a, b) = (&self.bodies[0], &self.bodies[1]);
-        let extents = [extent(a)?, extent(b)?];
-        let radius = a.mesh_sweep_radius + b.mesh_sweep_radius;
-        if !radius.is_finite() || !(radius as f32).is_normal() {
-            return Err(InvalidInput);
-        }
-        let (ma, mb) = (a.mesh.as_ref().unwrap(), b.mesh.as_ref().unwrap());
-        let work = ma
-            .faces()
-            .len()
-            .saturating_mul(mb.faces().len())
-            .saturating_add(ma.vertices().len() + mb.vertices().len());
-        let budget = max_steps.min((1 << 24) / work.max(1));
-        if budget == 0 {
-            return Err(BudgetExceeded);
-        }
-        let speed = surface_speed(self, extents)?;
-        let tolerance = if speed > 0. {
-            (radius / 8. / speed / dt).min(1e-10)
-        } else {
-            1e-10
-        };
-        let first = self.mesh_impact(0, 1, dt, tolerance).map_err(Prediction)?;
-        let mut elapsed = first.map_or(dt, |hit| hit.upper);
+        let mut candidates = Candidates::new(self, max_steps)?;
+        let first = candidates.first(self, dt)?;
+        let mut elapsed = first.map_or(dt, |hit| hit.prediction.upper);
         let mut trial = self.clone();
-        let mut report = MeshPairStep {
+        let mut report = MeshGroupStep {
             first,
             steps: 0,
-            loaded_steps: 0,
-            impulse: Vec3::ZERO,
+            impulses: Vec::new(),
         };
         if elapsed > 0. {
             trial.step(elapsed).map_err(Dynamics)?;
@@ -173,15 +381,11 @@ impl System {
         // from requiring a spurious final solve just to spend roundoff.
         let mut lost = 0.;
         while elapsed < dt {
-            if report.steps >= budget {
+            if report.steps >= candidates.budget {
                 return Err(BudgetExceeded);
             }
-            let speed = surface_speed(&trial, extents)?;
             let remaining = (dt - elapsed) + lost;
-            let mut h = remaining.min(max_contact_step);
-            if speed > 0. {
-                h = h.min(radius / 8. / speed);
-            }
+            let h = candidates.limit(&trial, remaining.min(max_contact_step))?;
             let corrected = h - lost;
             let next = if h == remaining {
                 dt
@@ -192,28 +396,8 @@ impl System {
                 return Err(InvalidInput);
             }
             trial.step(h).map_err(Dynamics)?;
-            // ChBody caps stored rates *after* moving. The acceleration
-            // stores the pre-cap rate change, so a speed limit cannot
-            // conceal an excessive displacement during recovery.
-            let outgoing = if trial.bodies.iter().any(|b| b.limit_speed && !b.fixed) {
-                let mut bound = speed;
-                for (body, r) in trial.bodies.iter().zip(extents) {
-                    bound += h * (body.acceleration.norm() + r * body.angular_acceleration.norm());
-                }
-                bound
-            } else {
-                surface_speed(&trial, extents)?
-            };
-            if !outgoing.is_finite() || h * outgoing > radius / 4. {
-                return Err(TravelLimit);
-            }
-            let impulse = h * trial.contact_load(1).unwrap().force;
+            candidates.observe(&trial, elapsed, h, &mut report.impulses)?;
             report.steps += 1;
-            report.loaded_steps += usize::from(impulse != Vec3::ZERO);
-            report.impulse += impulse;
-            if !report.impulse.is_finite() {
-                return Err(InvalidInput);
-            }
             lost = (next - elapsed) - corrected;
             elapsed = next;
         }

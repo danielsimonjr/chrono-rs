@@ -1,6 +1,7 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
 //! Chrono JSON archives of math values, commands and ChSystemNSC motor assemblies.
 //! See [MathArchive] for by-value data and [SequenceArchive] for shared motion laws.
+//! [AdmmArchive] stores the solver settings independently of a simulation.
 //!
 //! Read initial angle or speed motor assemblies, including displaced
 //! anchors on grounded rotors. Resume these assemblies from a completed step.
@@ -8,6 +9,7 @@
 //! is independent of the saved assembly. Use [SystemArchive::to_json] to
 //! export that assembly or [Simulation::checkpoint_json] to save a new step.
 
+mod admm;
 mod anchor;
 mod body;
 mod functions;
@@ -24,6 +26,7 @@ use crate::{
     physics::Body,
     vehicle_json::Object,
 };
+pub use admm::AdmmArchive;
 pub use math_archive::{MathArchive, MathValue};
 pub use sequence::SequenceArchive;
 pub use simulation::Simulation;

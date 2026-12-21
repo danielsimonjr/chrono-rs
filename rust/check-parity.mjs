@@ -2,7 +2,7 @@
 // Run with --write to refresh the counts and index, or --csv to export the index.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { declarationRows, fileRows } from "./parity-files.mjs";
+import { declarationRows, fileRows, reviewSummary } from "./parity-files.mjs";
 import { csv, sourceIndex } from "./parity-index.mjs";
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 
@@ -174,14 +174,29 @@ for (const path of [
     "src/chrono/solver/ChSolverADMM.h",
     "src/chrono/physics/ChShaftsClutch.h",
     "src/chrono/fea/ChElementTetraCorot_4.h",
+    "src/chrono/core/ChCoordsys.h",
+    "src/chrono/physics/ChShaftsGearbox.h",
+    "src/chrono/physics/ChShaftsGearboxAngled.h",
+    "src/chrono/core/ChQuadrature.h",
+    "src/chrono/core/ChRotation.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));
     assert.ok(!audits.has(path), `Repeated audit for ${path}`);
-    audits.set(path, { file: audit, count: rows.length });
+    audits.set(path, { file: audit, count: rows.length, rows });
     for (const [name, line, rust, js, evidence] of rows) {
         declarations.push([path, line, name, rust, js, evidence]);
     }
+}
+const auditIndex = "rust/audits/README.md";
+assert.deepEqual([...audits.values()].map(a => a.file).sort(),
+    readdirSync(file("rust/audits")).filter(f => f.endsWith(".tsv")).map(f => "rust/audits/" + f).sort(),
+    "Register every declaration audit");
+const reviews = reviewSummary(audits);
+if (process.argv[2] === "--write") {
+    writeFileSync(file(auditIndex), reviews);
+} else {
+    assert.equal(read(auditIndex), reviews, "Refresh the declaration reviews with node rust/check-parity.mjs --write");
 }
 const checkout = full && existsSync(file(".git"));
 if (process.argv[2] === "--files") assert.ok(checkout, "--files requires a full Git checkout");

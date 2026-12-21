@@ -4,7 +4,7 @@ use chrono_rs::{
     math::{Frame, Quat, Vec2, Vec3},
 };
 
-const EXAMPLES: [(&str, &str); 10] = [
+const EXAMPLES: [(&str, &str); 12] = [
     ("m_vect", include_str!("archive-math-0.json")),
     ("m_quat", include_str!("archive-math-1.json")),
     ("derivative", include_str!("archive-math-2.json")),
@@ -15,6 +15,8 @@ const EXAMPLES: [(&str, &str); 10] = [
     ("motion", include_str!("archive-math-7.json")),
     ("motion", include_str!("archive-math-8.json")),
     ("planar", include_str!("archive-math-9.json")),
+    ("coords", include_str!("archive-math-10.json")),
+    ("coords", include_str!("archive-math-11.json")),
 ];
 
 #[test]
@@ -51,6 +53,18 @@ fn by_value_roundtrip_preserves_pose_and_derivative_components() {
             MathValue::Quaternion(q) => {
                 assert_eq!(row[1], 1.);
                 assert_eq!(wxyz(q), row[5..9]);
+            }
+            MathValue::Coordsys(c) => {
+                assert_eq!(row[1], 5.);
+                assert_eq!(xyz(c.position), row[2..5]);
+                assert_eq!(wxyz(c.rotation), row[5..9]);
+                let frame = Frame {
+                    position: c.position,
+                    rotation: c.rotation,
+                };
+                assert!(MathArchive::new(name, MathValue::Frame(frame)).is_none());
+                let bad = document.replace("ChCoordsysIdEE", "ChCoordsysIfEE");
+                assert!(MathArchive::parse(&bad).is_none());
             }
             MathValue::Frame(f) => {
                 assert_eq!(row[1], 2.);

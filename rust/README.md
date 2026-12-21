@@ -377,6 +377,15 @@ includes negative residuals for the normal and spin rows. With positive
 rolling resistance and zero spinning resistance, Chrono retains the
 trial spin impulse without projecting it.
 
+### Exchanging ADMM solver settings
+
+Rust `chrono_archive::AdmmArchive` and JavaScript `readAdmmArchive` and
+`writeAdmmArchive` exchange a single version-zero Chrono solver root.
+Both by-value and shared-pointer roots are supported. Loading starts in
+BASIC mode with history recording off, as in a fresh C++ solver.
+Supply warm velocities and multiplier seeds separately. A nested system
+or an object graph with aliases still needs an application-specific loader.
+
 ### Inspecting ADMM convergence
 
 Set `recordViolation` to obtain `violationHistory` and `deltaLambdaHistory`.
@@ -471,6 +480,20 @@ face indices and both center-of-mass poses at `upper`. Where the closest
 points define a normal, the witness gives surface points, a normal from A to B,
 depth and the velocity of B relative to A. The query respects collision filters
 and speed limits. It ignores changes from forces and leaves the world untouched.
+
+### Groups of swept meshes
+
+Use `world.stepMeshGroup(dt, maxContactStep, maxSteps)` or Rust
+`System::step_mesh_group` for two to sixteen bodies subject to the pair
+restrictions below. Among eligible pairs the earliest upper time wins,
+with exact ties broken by ascending body IDs. Later steps bound surface
+travel across every eligible pair. Simultaneous contacts share one solve.
+
+The result includes `first`, `steps` and chronological `impulses`. Each
+entry gives `bodies` in ascending order, the substep start `time` relative
+to the call and the world `impulse` on the higher ID. A pair can recur.
+The call rolls back on failure, including exhaustion of the 4096 step or
+65,536 impulse limits.
 
 ### Stepping an isolated mesh pair
 
@@ -1267,6 +1290,31 @@ console.log(world.pointToWorld(arm, [0.5, 0, 0]));
 - `pointVelocity(id, localPoint)` and `pointAcceleration(id, localPoint)` return world vectors for a point fixed on the body. `velocityAt(id, worldPoint)` and `accelerationAt(id, worldPoint)` take a world position instead.
 - For a moving point use `velocityToWorld(id, p, v)` and `accelerationToWorld(id, p, v, a)` with local position, velocity and acceleration. The inverse methods `velocityToLocal` and `accelerationToLocal` take all inputs in world coordinates. Acceleration includes the tangential, centripetal and Coriolis terms. The equivalent Rust methods on `Body` use snake case.
 - Checkpoints include nonzero accelerations in an optional `AA01` section. Earlier checkpoints load with zero acceleration until the next step. Older runtimes cannot read the new section.
+
+### Coordinate systems and rotation rates
+
+`createCoordsysOps(source)` works on raw XYZ positions and WXYZ rotations.
+Rust `math::Coordsys::NULL` has a zero quaternion. The planar projection
+sets position Z and quaternion X and Y to zero and preserves the remaining
+coefficients. Inverse operations use transpose and conjugation, so they
+give true inverses only for unit rotations. A named `coordsys` archive
+preserves raw coefficients, including a null or projected rotation.
+
+`createRotation(source)` includes `angleAxisFromQuat` with a full-turn
+angle range, `quatFromVec2Vec` and quaternion derivatives from axis,
+Rodrigues or angle rates. The finite differences follow the signed C++
+branches and their original step scaling. A sign jump at a chart boundary
+can dominate those differences.
+
+### Integrating multiple components
+
+Functions returned by `createQuadrature(source)` accept scalar, vector and
+rectangular matrix samples of consistent shape. Use `lineRules(first,last)`
+or `lineRule(n)` to inspect the one-dimensional nodes. `triangleRule(n)` and
+`tetrahedronRule(n)` expose weights normalized to sum to one. Integration
+includes the reference area or volume. Rust `QuadratureValue` also supports
+fixed-size arrays, including arrays of arrays, and `Vec3`. See the
+[high-order comparison](PARITY.md#core-numerics) for accuracy limits.
 
 ### Static frame and wrench operations
 
@@ -5892,6 +5940,15 @@ Call `converterState(id)` with the converter ID, which is separate from gear and
 - Rust callers add `shaft::converter::Converter` values to `shaft::checkpoint::Train::converters` and use `Train::step`. Converter loads are evaluated at the start of each step before solving gear and clutch constraints. Use small steps for low inertias or large loads.
 
 Run `node converter.mjs chrono_rs.wasm converter.bin > converter.csv` in the package. The five-second launch uses the HMMWV first gear, shaft inertias and converter maps with 80 N·m of engine torque and a lumped 30 kg·m² load. Omit the checkpoint filename or choose a new one each time. From the repository root, run `cargo run --locked --example converter -- path/to/converter.bin path/to/converter.csv` to replay the initial checkpoint and compare all recorded samples.
+
+### Editing a gearbox
+
+On `createShaftCoupledSystem`, `setGearboxRatio` accepts a signed nonzero
+ratio. Use `setGearboxAxis(id, axis, output)` to change a shaft direction
+in the housing axes. Read `gearboxState(id)` immediately after stepping
+to compare input, output and housing power. Instantaneous changes of ratio
+are excluded from that balance. Rust provides the same operations on
+`Couplings`.
 
 ### Asymmetric and disabled clutches
 

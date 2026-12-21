@@ -34,8 +34,8 @@ JavaScript sources.
 
 | Area | Implementation | Regressions | Next comparison |
 | --- | --- | --- | --- |
-| core, functions<br>Partial P0 | [ChFrameMoving.h](../src/chrono/core/ChFrameMoving.h)<br>[moving.rs](src/kinematics/moving.rs) | [Native](tests/core_moving.rs)<br>[Wasm](tests/core_moving.mjs) | [ChCoordsys.h](../src/chrono/core/ChCoordsys.h)<br>Check transform products with raw coordinates. Compare one-sided rotation rates near a chart boundary. |
-| physics, shafts and hydraulics<br>Partial P1 | [ChShaftsClutch.cpp](../src/chrono/physics/ChShaftsClutch.cpp)<br>[linear_clutch.rs](src/shaft/linear_clutch.rs) | [Native](tests/shaft_clutch.rs)<br>[Wasm](tests/shaft_clutch.mjs) | [ChShaftsGearbox.cpp](../src/chrono/physics/ChShaftsGearbox.cpp)<br>Change shaft directions and ratios under load and compare housing torque and work. |
+| core, functions<br>Partial P0 | [ChRotation.cpp](../src/chrono/core/ChRotation.cpp)<br>[rotation.rs](src/rotation.rs) | [Native](tests/core_rotation_rates.rs)<br>[Wasm](tests/core_rotation_rates.mjs) | [ChMatrix33.h](../src/chrono/core/ChMatrix33.h)<br>Compare singular matrix branches and non-unit coefficients with ChMatrix33. |
+| physics, shafts and hydraulics<br>Partial P1 | [ChShaftsGearbox.cpp](../src/chrono/physics/ChShaftsGearbox.cpp)<br>[gearbox.rs](src/coupled/gearbox.rs) | [Native](tests/shaft_gearbox.rs)<br>[Wasm](tests/shaft_gearbox.mjs) | [ChShaft.cpp](../src/chrono/physics/ChShaft.cpp)<br>Apply speed limits to a shaft before and after changing its inertia. Compare velocity, acceleration and position. |
 | particlefactory<br>Partial P1 | [ChParticleEmitter.h](../src/chrono/particlefactory/ChParticleEmitter.h)<br>[particle.rs](src/particle.rs) | [Native](tests/mixed_emitter.rs)<br>[Wasm](tests/mixed_emitter.mjs) | [demo_MBS_emit_processor.cpp](../src/demos/mbs/demo_MBS_emit_processor.cpp)<br>Compare the active mass, detector traffic and family proportions when emitted bodies collide with a moving collector. |
 | utils<br>Partial P1 | [ChControllers.cpp](../src/chrono/utils/ChControllers.cpp)<br>[steering.rs](src/controller/steering.rs) | [Native](tests/controller_loop.rs)<br>[Wasm](tests/controller_loop.mjs) | [demo_VEH_Controller_DLC.cpp](../src/demos/vehicle/controllers/demo_VEH_Controller_DLC.cpp)<br>Compare steering filtering, lateral error and controller derivatives through steering reversals in a double lane change. |
 
@@ -43,7 +43,7 @@ JavaScript sources.
 
 | Area | Implementation | Regressions | Next comparison |
 | --- | --- | --- | --- |
-| collision, physics contact<br>Partial P0 | [ChSystemNSC.cpp](../src/chrono/physics/ChSystemNSC.cpp)<br>[mesh_step.rs](src/physics/mesh_step.rs) | [Native](tests/mesh_response.rs)<br>[Wasm](tests/mesh_response.mjs) | [demo_MBS_collision_trimesh.cpp](../src/demos/mbs/demo_MBS_collision_trimesh.cpp)<br>Compare ricochets, tied first impacts and the impulses of every pair after contact order changes. |
+| collision, physics contact<br>Partial P0 | [ChSystemNSC.cpp](../src/chrono/physics/ChSystemNSC.cpp)<br>[mesh_step.rs](src/physics/mesh_step.rs) | [Native](tests/mesh_group.rs)<br>[Wasm](tests/mesh_group.mjs) | [ChTriangleMeshConnected.cpp](../src/chrono/geometry/ChTriangleMeshConnected.cpp)<br>Compare an indexed mesh before and after duplicate-vertex removal. Verify face adjacency and inertia as well as the contact response. |
 | geometry<br>Partial P1 | [ChLineNurbs.cpp](../src/chrono/geometry/ChLineNurbs.cpp)<br>[split.rs](src/nurbs/split.rs) | [Native](tests/nurbs_split.rs)<br>[Wasm](tests/nurbs_split.mjs) | [ChLine.cpp](../src/chrono/geometry/ChLine.cpp)<br>Elevate a weighted arc with unequal spans and compare points and two derivatives in original knot coordinates. |
 | chrono_sensor<br>Partial P1 | [ChLidarSensor.cpp](../src/chrono_sensor/sensors/ChLidarSensor.cpp)<br>[window.rs](src/lidar/window.rs) | [Native](tests/lidar_window.rs)<br>[Wasm](tests/lidar_window.mjs) | [demo_SEN_lidar.cpp](../src/demos/sensor/demo_SEN_lidar.cpp)<br>Repeat the moving-wall experiment with OptiX and compare per-column timestamps, intensity, range and object labels. |
 | assets<br>Partial P2 | [ChVisualModel.cpp](../src/chrono/assets/ChVisualModel.cpp)<br>[assets.rs](src/assets.rs) | [Native](tests/asset_instances.rs)<br>[Wasm](tests/asset_instances.mjs) | [demo_IRR_assets.cpp](../src/demos/irrlicht/demo_IRR_assets.cpp)<br>Verify texture coordinates, normal transforms and nested parent motion on a shared visual mesh. |
@@ -55,7 +55,7 @@ JavaScript sources.
 
 | Area | Implementation | Regressions | Next comparison |
 | --- | --- | --- | --- |
-| solver<br>Partial P0 | [ChSolverADMM.cpp](../src/chrono/solver/ChSolverADMM.cpp)<br>[admm.rs](src/solver/admm.rs) | [Native](tests/solver_history.rs)<br>[Wasm](tests/solver_history.mjs) | [demo_MBS_convergence.cpp](../src/demos/mbs/demo_MBS_convergence.cpp)<br>Round-trip a configured solver and replay the first solve after reload. |
+| solver<br>Partial P0 | [ChSolverADMM.cpp](../src/chrono/solver/ChSolverADMM.cpp)<br>[admm.rs](src/chrono_archive/admm.rs) | [Native](tests/solver_archive.rs)<br>[Wasm](tests/solver_archive.mjs) | [ChSolverBB.cpp](../src/chrono/solver/ChSolverBB.cpp)<br>Record projected multiplier updates and objective windows during backtracking. |
 | timestepper<br>Partial P0 | [ChTimestepperHHT.cpp](../src/chrono/timestepper/ChTimestepperHHT.cpp)<br>[constrained_hht.rs](src/constrained_hht.rs) | [Native](tests/slider_control.rs)<br>[Wasm](tests/slider_control.mjs) | [utest_CH_slider_pend.cpp](../src/tests/unit_tests/physics/utest_CH_slider_pend.cpp)<br>Retain the full multiplier basis and compare LinkMate and LinkLock retry decisions at the slider stiffness transition. |
 | chrono_modal<br>Partial P1 | [ChFfrfBody.cpp](../src/chrono/fea/ChFfrfBody.cpp)<br>[ffrf.rs](src/ffrf.rs) | [Native](tests/modal_ffrf.rs)<br>[Wasm](tests/modal_ffrf.mjs) | [utest_MOD_slewing_beam.cpp](../src/tests/unit_tests/modal/utest_MOD_slewing_beam.cpp)<br>Couple all eight components and compare tip deflection and motor torque during spin-up and after 15 seconds. |
 | gpu, multicore_math<br>Partial P2 | [matrix.cpp](../src/chrono/multicore_math/matrix.cpp)<br>[multicore_math.rs](src/multicore_math.rs) | [Native](tests/multicore_svd.rs)<br>[Wasm](tests/multicore_svd.mjs) | [utest_MCORE_svd.cpp](../src/tests/unit_tests/multicore/utest_MCORE_svd.cpp)<br>Run the original CUDA SVD when its missing header is available. Compare signed reconstruction on extreme scales and degenerate inputs. |
@@ -116,7 +116,8 @@ This export also works in the portable archive. The scalar thermal audit covers
 the public declarations of `ChElementTetraCorot_4_P` only. Its header also
 contains a mechanical element.
 
-The [audit directory](audits) contains tab-separated lists of reviewed declarations.
+The [declaration summary](audits/README.md) separates Rust and JavaScript gaps
+from missing evidence. The [audit directory](audits) contains tab-separated lists of reviewed declarations.
 Each row gives a name, a one-based header line, the Rust and JavaScript equivalents
 and the evidence or limitation. A missing binding, storage interface or overload
 still counts as reviewed. Zero reviewed entries means the file awaits an audit.

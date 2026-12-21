@@ -91,3 +91,35 @@ export function declarationRows(text, header, exists) {
     assert.ok(seen.size, "Empty declaration audit");
     return declarations;
 }
+
+// An implementation may share a value representation with another overload.
+// Count gaps and missing evidence explicitly, without scoring parity.
+export function reviewSummary(audits) {
+    const lines = [
+        "# C++ declaration reviews",
+        "",
+        "These counts cover only the entries in the linked audits. A header may",
+        "declare more than one class. The thermal review covers the scalar element",
+        "ChElementTetraCorot_4_P. A shared operation or a partial counterpart may",
+        "stand in for several overloads. Read the evidence column for limitations.",
+        "",
+        "Each gap column counts entries marked `missing` in that field. They overlap.",
+        "A gap can describe a C++ storage or lifetime interface. An entry without",
+        "test evidence can still have an implementation.",
+        "",
+        "| Header | Reviewed | Rust gaps | JavaScript gaps | No test evidence |",
+        "| --- | ---: | ---: | ---: | ---: |",
+    ];
+    const total = [0, 0, 0, 0];
+    for (const [path, { file, rows }] of [...audits].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
+        const counts = [rows.length, ...[2, 3, 4].map(i => rows.filter(r => r[i].startsWith("missing")).length)];
+        counts.forEach((n, i) => total[i] += n);
+        lines.push(`| [${path.split("/").at(-1)}](${file.split("/").at(-1)}) | ${counts.join(" | ")} |`);
+    }
+    lines.push(`| **All reviewed declarations** | ${total.join(" | ")} |`, "",
+        "Run `node rust/check-parity.mjs --declarations > declarations.csv` to",
+        "export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`",
+        "to regenerate this report. See the [source inventory](../PARITY_SOURCES.md#files-and-declarations)",
+        "for the file and area tracking rules.", "");
+    return lines.join("\n");
+}

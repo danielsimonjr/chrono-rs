@@ -1,0 +1,21 @@
+{
+	"coords"	:
+	{
+		"_version_N6chrono10ChCoordsysIdEE"	: 0,
+		"pos"	:
+		{
+			"_version_N6chrono9ChVector3IdEE"	: 0,
+			"x"	: 0,
+			"y"	: 0,
+			"z"	: 0
+		},
+		"rot"	:
+		{
+			"_version_N6chrono12ChQuaternionIdEE"	: 0,
+			"e0"	: 0,
+			"e1"	: 0,
+			"e2"	: 0,
+			"e3"	: 0
+		}
+	}
+}
