@@ -6371,3 +6371,239 @@ export async function writeChronoCheckpoint(source, state) {
     check(length > 0);
     return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, length));
 }
+
+// Sample the callback at Chrono's two endpoints per interval before
+// transferring them together to the Wasm trapezoidal integrator.
+export async function createIntegral(source, integrand, { start = 0, end = 1, samples = 2000, offset = 0 } = {}) {
+    check(typeof integrand === "function" && Number.isInteger(samples) && samples >= 2 && samples <= 1_000_000);
+    check([start, end, offset].every(Number.isFinite));
+    const step = (end - start) / (samples - 1);
+    check(Number.isFinite(step) && step > 0 && start + step !== start && end - step !== end);
+    const wasm = await instantiate(source);
+    const values = new Float64Array(2 * (samples - 1));
+    for (let i = 1; i < samples; i++) {
+        const b = start + i * step, a = b - step;
+        check(Number.isFinite(b) && Number.isFinite(a));
+        const left = integrand(a), right = integrand(b);
+        check(Number.isFinite(left) && Number.isFinite(right));
+        values[2 * i - 2] = left;
+        values[2 * i - 1] = right;
+    }
+    writeVectors(wasm, wasm.mesh_values, values);
+    check(wasm.integral_init(start, end, samples, offset));
+    function read(x, onlyValue) {
+        check(Number.isFinite(x));
+        return geometryResult(wasm, wasm.integral_sample(x, onlyValue));
+    }
+    return { value: x => read(x, true)[0], sample: x => Array.from(read(x, false)) };
+}
+
+// Both profiles return [value, velocity, acceleration, jerk].
+export async function createMotionProfiles(source) {
+    const wasm = await instantiate(source);
+    function evaluate(kind, ...args) {
+        check(args.every(Number.isFinite));
+        return Array.from(geometryResult(wasm, wasm.motion_profile_sample(kind, ...args)));
+    }
+    return {
+        constAcc(x, displacement, accelEnd, decelStart, duration) {
+            return evaluate(0, x, displacement, accelEnd, decelStart, duration, 0);
+        },
+        fillet3(x, width, start, end, startDer, endDer) {
+            return evaluate(1, x, width, start, end, startDer, endDer);
+        },
+    };
+}
+
+// Choose symmetric [duration, acceleration time, jerk time] or positive
+// [maximum speed, acceleration, jerk]. Samples follow ChFunctionConstJerk,
+// including its final-state fallback for negative times.
+export async function createConstantJerk(source, { q0, q1, v0 = 0, v1 = 0, times, limits } = {}) {
+    check([q0, q1, v0, v1].every(Number.isFinite));
+    check((times === undefined) !== (limits === undefined));
+    const params = vector(times === undefined ? limits : times);
+    const wasm = await instantiate(source);
+    const count = wasm.constant_jerk_setup(Number(times === undefined), q0, q1, v0, v1, ...params);
+    const data = geometryResult(wasm, count);
+    return {
+        duration: data[0],
+        times: Array.from(data.subarray(0, 6)),
+        limits: Array.from(data.subarray(6, 9)),
+        reached: Array.from(data.subarray(9)),
+        sample(t) {
+            check(Number.isFinite(t));
+            return Array.from(geometryResult(wasm, wasm.constant_jerk_sample(t)));
+        }
+    };
+}
+
+// ChFunctionRotationSQUAD interpolates signed WXYZ controls at the knots.
+export async function createSquad(source, options) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const { rotations, knots, closed = false, ...unknown } = options;
+    check(!Object.keys(unknown).length && typeof closed === "boolean");
+    check(Array.isArray(rotations) && rotations.length >= 2 &&
+        rotations.length + (closed ? 1 : 0) <= 1_000_000);
+    const count = rotations.length;
+    const array = a => Array.isArray(a) || ArrayBuffer.isView(a);
+    check(knots === undefined || (array(knots) && knots.length === count));
+    const controls = new Float64Array(4 * count);
+    for (let i = 0; i < count; i++) {
+        const q = rotations[i];
+        check(array(q) && q.length === 4 && Array.from(q).every(Number.isFinite));
+        controls.set(q, 4 * i);
+    }
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, controls, knots ?? []);
+    check(wasm.squad_new?.(count, Number(closed)));
+    return {
+        orientation(s) {
+            check(Number.isFinite(s));
+            return Array.from(geometryResult(wasm, wasm.squad_sample(s, 0, 0, 0)));
+        },
+        evaluate(t, space = x => x) {
+            check(Number.isFinite(t) && typeof space === "function");
+            const before = space(t - 1e-4), s = space(t), after = space(t + 1e-4);
+            check([before, s, after].every(Number.isFinite));
+            const size = wasm.squad_sample(s, before, after, 1);
+            check(size === 10);
+            const values = Array.from(geometryResult(wasm, size));
+            return { rotation: values.slice(0, 4), angularVelocity: values.slice(4, 7),
+                angularAcceleration: values.slice(7) };
+        },
+    };
+}
+
+async function rotationLaw(source, mode, inputs) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.rotation_law_sample === "function");
+    function sample(t, rates) {
+        check(Number.isFinite(t));
+        writeVectors(wasm, wasm.mesh_values, ...inputs(t, rates));
+        const size = wasm.rotation_law_sample(mode, Number(rates));
+        check(size === (rates ? 10 : 4));
+        return Array.from(geometryResult(wasm, size));
+    }
+    return {
+        orientation: t => sample(t, false),
+        evaluate(t) {
+            const values = sample(t, true);
+            return { rotation: values.slice(0, 4), angularVelocity: values.slice(4, 7),
+                angularAcceleration: values.slice(7) };
+        },
+    };
+}
+
+// Each scalar function supplies radians. Like ChFunctionRotation, evaluate
+// samples neighboring times even when t lies at an endpoint of the motion.
+export async function createRotationAngles(source, options = {}) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const zero = () => 0;
+    const { sequence = "XYZ", a = zero, b = zero, c = zero, ...unknown } = options;
+    const index = ["ZXZ", "ZXY", "ZYX", "XYZ"].indexOf(sequence);
+    check(index >= 0 && !Object.keys(unknown).length && [a, b, c].every(f => typeof f === "function"));
+    const angles = t => [a(t), b(t), c(t)];
+    return rotationLaw(source, index + 2, (t, rates) => rates
+        ? [angles(t - 1e-4), angles(t), angles(t + 1e-4)] : [angles(t)]);
+}
+
+// angle(t) supplies [angle, speed, acceleration] in radians. Four-entry
+// Chrono scalar samples are also accepted. The third derivative is unused.
+export async function createRotationAxis(source, options = {}) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const { axis = [0, 0, 1], angle = () => [0, 0, 0], ...unknown } = options;
+    const unit = vector(axis);
+    check(!Object.keys(unknown).length && typeof angle === "function" && Math.abs(Math.hypot(...unit) - 1) <= 1e-10);
+    return rotationLaw(source, 1, t => {
+        const sample = angle(t);
+        check((Array.isArray(sample) || ArrayBuffer.isView(sample)) && (sample.length === 3 || sample.length === 4));
+        return [unit, [sample[0], sample[1], sample[2]]];
+    });
+}
+
+// ChLinePath times use the sum of the piece durations. Arc angles are radians.
+export async function createLinePath(source, { pieces, closed = false }) {
+    check(typeof closed === "boolean" && Array.isArray(pieces) &&
+        pieces.length >= 1 && pieces.length <= 100_000);
+    const data = new Float64Array(13 * pieces.length);
+    for (let i = 0; i < pieces.length; i++) {
+        const piece = pieces[i];
+        check(piece && typeof piece === "object");
+        const { type, duration = 1 } = piece;
+        check(Number.isFinite(duration) && duration > 0);
+        if (type === "segment") {
+            data.set([0, duration, ...vector(piece.start), ...vector(piece.end)], 13 * i);
+        } else {
+            check(type === "arc");
+            const { center = [0, 0, 0], rotation = [1, 0, 0, 0], radius = 1,
+                angle1 = 2 * Math.PI, angle2 = 0, counterclockwise = false } = piece;
+            check([radius, angle1, angle2].every(Number.isFinite) &&
+                radius > 0 && typeof counterclockwise === "boolean");
+            data.set([1, duration, ...vector(center), ...vehicleRotation(rotation),
+                radius, angle1, angle2, Number(counterclockwise)], 13 * i);
+        }
+    }
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, data);
+    check(wasm.line_path_new(closed));
+    function sample(t, tangent) {
+        check(Number.isFinite(t));
+        return Array.from(geometryResult(wasm, wasm.line_path_sample(t, tangent)));
+    }
+    return {
+        evaluate: t => sample(t, false),
+        tangent: t => sample(t, true),
+        duration: () => wasm.line_path_info(0),
+        length: () => wasm.line_path_info(1),
+        continuityMaxError: () => wasm.line_path_info(2),
+        setDuration(total) {
+            check(Number.isFinite(total) && total > 0 && wasm.line_path_set_duration(total));
+        },
+    };
+}
+
+// Mutable motion sample with its own backward-difference history. Rotation
+// samples use wxyz quaternions and local angular velocity and acceleration.
+export async function createSetpoint(source, kind = "scalar") {
+    const code = ["scalar", "position", "rotation"].indexOf(kind);
+    const modes = ["zero", "first", "second", "override"];
+    check(code >= 0);
+    const wasm = await instantiate(source);
+    check(typeof wasm.setpoint_set === "function" && typeof wasm.setpoint_sample === "function" &&
+        typeof wasm.setpoint_reset === "function" && typeof wasm.setpoint_mode === "function" &&
+        typeof wasm.setpoint_set_mode === "function");
+    const ordinate = value => code === 0 ? [value] : code === 1 ? vector(value) : vehicleRotation(value);
+    const rate = value => code === 0 ? [value] : vector(value);
+    function set(value, x) {
+        check(Number.isFinite(x));
+        writeVectors(wasm, wasm.mesh_values, ordinate(value));
+        check(wasm.setpoint_set(code, x));
+    }
+    return {
+        set,
+        setWithDerivatives(value, velocity, acceleration) {
+            writeVectors(wasm, wasm.mesh_values, ordinate(value), rate(velocity), rate(acceleration));
+            check(wasm.setpoint_set(code, 0));
+        },
+        sample(x) {
+            check(Number.isFinite(x));
+            const count = wasm.setpoint_sample(code, x);
+            check(count === [3, 9, 10][code]);
+            const row = Array.from(geometryResult(wasm, count));
+            if (code === 0) return { value: row[0], velocity: row[1], acceleration: row[2] };
+            return { value: row.slice(0, -6), velocity: row.slice(-6, -3), acceleration: row.slice(-3) };
+        },
+        reset(x = 0) { check(Number.isFinite(x) && wasm.setpoint_reset(code, x)); },
+        mode() { return modes[wasm.setpoint_mode(code)]; },
+        setMode(mode) {
+            const index = modes.indexOf(mode);
+            check(index >= 0 && wasm.setpoint_set_mode(code, index));
+        },
+        ...(code === 0 ? {
+            update(x, callback) {
+                check(Number.isFinite(x) && typeof callback === "function");
+                set(callback(x), x);
+            },
+        } : {}),
+    };
+}

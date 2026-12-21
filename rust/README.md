@@ -4905,6 +4905,60 @@ The normal is undefined for degenerate patches.
   Files are limited to 64 MiB and 100,000 bodies and shafts combined.
   System archives, contacts and solver history are outside this format.
 
+### Motion profiles and paths
+
+Compose a constant-jerk profile with a fixed-axis rotation using the same
+compiled module. Angles are in radians. The returned angular velocity
+and acceleration are in the moving frame.
+
+```js
+import { createConstantJerk, createRotationAxis } from "./chrono.mjs";
+const source = await WebAssembly.compileStreaming(fetch("./chrono_rs.wasm"));
+const turn = await createConstantJerk(source, {
+    q0: 0, q1: Math.PI / 2, limits: [2, 4, 16]
+});
+const drive = await createRotationAxis(source, {
+    axis: [0, 0, 1], angle: t => turn.sample(t)
+});
+console.log(drive.evaluate(turn.duration / 2));
+```
+
+- `constant_jerk::ConstantJerk` accepts prescribed times or speed,
+  acceleration and jerk limits. In JavaScript use `times: [T, Ta, Tj]`
+  or `limits: [vmax, amax, jmax]`. Optional endpoint speeds `v0` and
+  `v1` default to zero. Infeasible and overlapping phases are rejected.
+  Chrono returns the **end** state at negative times. Prescribed times
+  with nonzero endpoint speeds can produce discontinuities.
+- `motion_profile` and `createMotionProfiles(source)` expose
+  `constAcc(t, displacement, accelEnd, decelStart, duration)` with
+  fractional ramp boundaries, and `fillet3(t, width, start, end, startDer, endDer)`
+  for cubic Hermite interpolation. Both return the value and first three
+  derivatives. At the fillet endpoints the derivatives are zero.
+- `integral::Integral` and `createIntegral(source, integrand, options)`
+  build a cumulative trapezoidal table with linear interpolation.
+  Defaults are `{ start: 0, end: 1, samples: 2000, offset: 0 }`.
+  Use 2 to 1,000,000 samples. The callback runs twice per interval
+  during setup. `value(x)` returns zero outside the interval. `sample(x)`
+  includes the first three forward differences, which can amplify
+  roundoff and jumps at the boundaries.
+- `rotation_law` supports the fixed-axis example and
+  `createRotationAngles(source, { sequence, a, b, c })` for three scalar
+  angle functions. `squad::Squad` and
+  `createSquad(source, { rotations, knots, closed })` interpolate signed
+  unit quaternion controls with spherical quadrangles. Optional knots
+  must increase strictly. Both support `orientation(t)` and `evaluate(t)`.
+- `line_path::LinePath` and `createLinePath(source, { pieces, closed })`
+  chain up to 100,000 timed segments and circular arcs. A segment has
+  `type: "segment"`, `start` and `end`. An arc has `type: "arc"`, `center`,
+  `rotation`, `radius`, `angle1`, `angle2` and `counterclockwise`.
+  Each duration defaults to one. `evaluate(t)` uses path time and the
+  earlier piece at a join. `setDuration(total)` scales all durations together.
+- `setpoint` and `createSetpoint(source, kind)` support `"scalar"`,
+  `"position"` and `"rotation"`. Use `set(value, time)` to update history,
+  `setWithDerivatives(value, velocity, acceleration)` to supply rates and
+  `sample(time)` to read the resulting state. The rotation mode does
+  not support second-order hold.
+
 ### Geometry, colors and rotating shafts
 
 - `await parseCollada(source, asset)` accepts static indexed triangle scenes as text or bytes and returns the same fields as `parseObj` in Z-up metres.
@@ -5454,7 +5508,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 
 | C++ area | Rust implementation | Current limits |
 | --- | --- | --- |
-| core, functions | Vectors, quaternions, frames, scalar time laws, [splines, rotations and quadrature](#core-numerics) | Double precision. Polynomial third derivatives use the analytic formula. |
+| core, functions | Vectors, quaternions, frames, [motion profiles and paths](#motion-profiles-and-paths), [splines, rotations and quadrature](#core-numerics) | Double precision. Polynomial third derivatives use the analytic formula. |
 | input_output | [ASCII component checkpoint exchange](#curves-elements-and-component-state) | Ordered bodies and shafts with no joints. |
 | geometry, collision | Primitive properties and queries, spline curves and rational surface patches, two-sided triangle surfaces against all four primitives | Linear penalty, smooth Hooke, Hertz, Plain Coulomb or non-smooth impulses with Coulomb friction. Mesh pairs use swept, oriented triangles and discrete contact tests. Dense overlaps may require quadratic storage. |
 | particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes, capsules and cylinders with a fixed source pose. Up to 2,048 active particles. |

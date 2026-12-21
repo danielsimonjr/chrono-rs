@@ -21,7 +21,7 @@ pub struct RotationSpline {
 
 // ChQuaternion::GetRotVec preserves the signed path, including rotations
 // longer than pi. At either scalar pole Chrono uses the small-vector branch.
-fn power(q: Quat, weight: f64) -> Quat {
+pub(crate) fn rot_vec(q: Quat) -> Vec3 {
     let v = q.vector();
     let s2 = v.norm_squared();
     let k = if s2 > 1e-30 {
@@ -30,7 +30,10 @@ fn power(q: Quat, weight: f64) -> Quat {
     } else {
         2.
     };
-    let axis = v * k * weight;
+    v * k
+}
+
+pub(crate) fn from_rot_vec(axis: Vec3) -> Quat {
     let theta2 = axis.norm_squared();
     let (w, scale) = if theta2 > 1e-30 {
         let theta = theta2.sqrt();
@@ -43,9 +46,11 @@ fn power(q: Quat, weight: f64) -> Quat {
     Quat::new(w, a.x, a.y, a.z)
 }
 
-impl RotationSpline {
-    const H: f64 = 1e-4;
+fn power(q: Quat, weight: f64) -> Quat {
+    from_rot_vec(rot_vec(q) * weight)
+}
 
+impl RotationSpline {
     /// Use degree 1–128 and unit control rotations (norm tolerance 1e-10).
     /// Signs matter. Closing replaces valid input knots with uniform knots
     /// and wraps the first degree controls. At most one million controls
@@ -101,13 +106,26 @@ impl RotationSpline {
         if !t.is_finite() {
             return None;
         }
-        self.sample(space(t - Self::H), space(t), space(t + Self::H))
+        self.sample(
+            space(t - RotationSample::H),
+            space(t),
+            space(t + RotationSample::H),
+        )
     }
 
     pub(crate) fn sample(&self, before: f64, now: f64, after: f64) -> Option<RotationSample> {
         let a = self.orientation(before)?;
         let q = self.orientation(now)?;
         let b = self.orientation(after)?;
+        RotationSample::from_neighbors(a, q, b)
+    }
+}
+
+impl RotationSample {
+    pub(crate) const H: f64 = 1e-4;
+
+    /// ChFunctionRotation finite differences for samples at t−H, t, t+H.
+    pub(crate) fn from_neighbors(a: Quat, q: Quat, b: Quat) -> Option<Self> {
         let sign = if q.w * b.w + q.vector().dot(b.vector()) < 0. {
             -1.
         } else {
