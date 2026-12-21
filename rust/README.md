@@ -479,7 +479,7 @@ console.log(force, torque);
 
 - `System::contact_load(id)` returns `Option<physics::ContactLoad>` in Rust. JavaScript's `world.contactLoad(id)` returns two three-component arrays and throws a `RangeError` for an unknown body.
 - Both vectors use world axes. Torque is about the body's center of mass at the start of the step. Results sum rigid contacts, including friction. They exclude gravity, joints, applied loads and tire forces.
-- For a moving rigid body, Chrono’s `GetContactTorque()` after a smooth-contact step uses the updated center. To compare with Rust, add `(positionAfter - positionBefore) × force` to that C++ torque. Use world coordinates for all three vectors.
+- Use `System::contact_load_at(id, point)` or `world.contactLoadAt(id, point)` to take the moment about any world point. For Chrono’s post-step `GetContactTorque()` on the [sliding mesh](PARITY.md#rigid-mesh-slide-and-release), pass `world.state(id).position`. The shift adds `(startingCenter - point) × force` even if the body has since moved. Invalid points and overflowing moments return `None` or throw `RangeError`.
 - The penalty model reports the forces applied at each body's surface point. NSC divides impulses by the step duration. The default solver uses the midpoint between witnesses. The coupled solver uses each body's surface point for both the contact Jacobian and the force moment, matching Chrono. Compare total torque with the C++ contact callback, including its direct torque.
 - The last successful step determines the reading. A failed step or a fresh `contacts()` query leaves it intact. A step without contact resets it to zero. The reading is diagnostic and omitted from checkpoints. New and restored bodies start with zero readings.
 
@@ -781,6 +781,20 @@ cargo run --locked --offline --example system_archive < rust/tests/core-archive-
   the step. Only the current value is needed. If any command is undefined,
   the step fails and leaves the time, motion and torques unchanged.
   `setConstant` accepts a constant command or a constant operand in a graph.
+
+#### Angle commands
+
+Initial systems can mix `ChLinkMotorRotationAngle` and
+`ChLinkMotorRotationSpeed` and share a command between them. In link
+order, `SystemArchive::motor_kind(index)` returns `Some(MotorKind::Angle)`
+or `Some(MotorKind::Speed)`. The corresponding JS method
+`motorKind(index)` returns `"angle"` or `"speed"`. For an angle motor,
+`sample` gives radians before addition of `rot_offset`. Keep the initial
+`mrot` zero. The signed quaternion error matters, so adding a full turn
+to the command can change the Jacobian. The step rejects a singular
+error quaternion (absolute scalar component at most 1e−12) without
+advancing. JSON export preserves the original phase and shared references.
+Live checkpoint exchange requires speed motors only.
 
 #### Resuming a motor checkpoint
 
@@ -1216,7 +1230,9 @@ const snapshot = emitter.step(0.001);
 
 The first argument accepts Wasm bytes or a compiled module. Each instance has a separate random stream and rigid-body system. Use SI units, full side lengths and quaternions in `[w,x,y,z]` order.
 
-- `source.shape` accepts `point` (default), `rectangle` (XY size), `disk` (XY radius) and `box` (XYZ size). The source pose stays fixed at `position` and `rotation`. Gravity defaults to `[0,0,-9.81]`.
+- `source.shape` accepts `point` (default), `rectangle` (XY size), `disk` (XY radius) and `box` (XYZ size). With `step(dt)`, the source stays at its configured `position` and `rotation`. Gravity defaults to `[0,0,-9.81]`.
+- For a moving outlet, call `emitter.step(dt, { position, rotation, velocity, angularVelocity, inheritSpeed: true })` with the owner’s world pose and velocities at the start of each step. The configured outlet pose is local to that owner. In Rust use `Emitter::step_moving(dt, SourceMotion)`. A `MovingFrame` converts using `.into()`. Velocity inheritance adds the owner’s point velocity at birth and its spin. Turning it off keeps the motion term in birth jitter. Existing particles continue independently.
+- Set `chronoFlow: true` or construct `particle::flow::Flow::chrono` for Chrono’s inclusive quota. An exact tie emits one more particle if reservoirs permit, even on the first step at zero rate. The next step accounts for the excess. Fractional credits remain the default.
 - Supply a local velocity vector, a direction and speed interval, or just a speed interval for isotropic motion. Local `angularVelocity` is in rad/s. Particles inherit world `ownerVelocity` and `ownerAngularVelocity` at birth. Set `uniformRotation` for random alignment or `jitter` for a randomized offset along the velocity during emission.
 - Set `rateMode` to `count` (particles/s) or `mass` (kg/s). Optional `countLimit` and `massLimit` stop emission when either is reached. One whole particle can overshoot the mass limit. A step permits up to 2,048 active bodies before removal.
 - Supply one to four families with nonnegative selection weights, density in kg/m³ and optional uniform `scale: [min, max]`. For capsules use `{ shape: "capsule", radius, height }`. Flat-ended cylinders use `{ shape: "cylinder", radius, height }` with positive height. Their axis follows local Z. Chrono’s C++ particle generator uses local Y. Scaling multiplies both dimensions. The default family is a 0.01 m radius sphere of density 1,000 kg/m³.
@@ -1233,7 +1249,7 @@ The initial pose sets zero travel and twist. A positive turn follows the right-h
 
 Run `node crank.mjs > crank.csv` in the package for one complete revolution of a slider crank. The crank starts from rest and an ideal motor immediately imposes π rad/s. The first torque sample therefore includes the startup impulse divided by the 1 ms step. The script compares the piston position and speed to an analytical solution throughout the cycle.
 
-- `addPrismatic(a, b, point, axis)` fixes relative orientation and allows sliding along an axis attached to A. Enter the point and axis in world coordinates at assembly.
+- `addPrismatic(a, b, point, axis)` fixes relative orientation and allows sliding along an axis attached to A. Enter the point and axis in world coordinates at assembly. The returned joint ID selects `world.prismaticReaction(id)` or `System::prismatic_reaction(id)`. The reaction acts on guide A. Force and torque use world axes, with the moment taken about the updated guide anchor. It includes the lever arm to the slider center. Before a successful step or after restoring a checkpoint, Rust returns `None` and JS throws `RangeError`.
 - `addRotationMotor(a, b, axis, speed, maxTorque)` controls B relative to A in rad/s. Pair it with a revolute joint for a supported shaft. `addLinearMotor(a, b, point, axis, speed, maxForce)` sets the rate of separation along A’s axis in m/s. Pair it with a prismatic joint for a guided slide. Each motor enforces only one velocity component. Omit the final argument for unlimited effort. With a limit, the motor can fall short of its target.
 - `addGear(a, b, axisA, axisB, ratio)` on a rigid system constrains projected angular velocities to ωB = ratio × ωA. Use world axes at assembly. The signed ratio represents an ideal transmission with no tooth geometry or phase correction.
 - `addRackPinion(a, b, shaft, direction, radius, pressure = 0, helix = 0)` couples pinion A to rack B at the pitch point. Use the body origins for the pinion center and a point on the rack line. Supply world directions at assembly and a positive pitch radius in metres. With shaft +Z and rack direction +X, a rack below the pinion (−Y) moves at +radius × ω, while one above moves at −radius × ω. The rack direction must have a component perpendicular to the shaft and the rack must lie on a definite side of the shaft. Add a revolute bearing and prismatic guide separately. The ideal model enforces velocity only and reports tangential force on B in newtons. Run `node rack-pinion.mjs > rack-pinion.csv` to check a loaded drive through a reversal.
@@ -3610,6 +3626,25 @@ const output = grid.vtk({ displacement });
 
 Use `grid.solveField` on imported four- or ten-node tetrahedra. Supply materials and loads explicitly. The importer ignores Abaqus step and material definitions. The separate `createThermalMesh` API still uses four-node cells.
 
+For a homogeneous dielectric without volume charge, use
+`field::electrostatics(&mesh, 1., &[("IMPV1", 0.), ("IMPV2", 21.)], 1e-12, 5000)`
+or call the following method on a mesh returned by `parseMesh`.
+
+```js
+const result = grid.solveElectrostatics({
+    permittivity: 1, electrodes: new Map([["IMPV1", 0], ["IMPV2", 21]]),
+    tolerance: 1e-12, maxIterations: 5000,
+});
+```
+
+Use disjoint, nonempty sets and constrain each connected component.
+Remaining boundaries are insulated. The returned potentials (`values`, V),
+nodal `reactions` (C), per-electrode `charges` (C) and `energy` (J)
+use absolute permittivity in F/m. The negative potential gradient
+(`electricField` in JS, `electric_field` in Rust) is constant in each linear
+tetrahedron and sampled at the reference centroid in quadratic elements.
+See the [line ending and electrode check](PARITY.md#electrode-comparison).
+
 - Run `node electrostatics.mjs > electrostatics.vtk` to reproduce the geometry and boundary conditions in Chrono’s electrostatics demo. It uses the corner nodes of the DC3D10 mesh, unit permittivity and electrodes at 0 and 21 V. The script checks charge balance and compares field energy with half the product of voltage and electrode charge. Use `node electrostatics.mjs --quadratic > quadratic-field.vtk` to retain all 34,147 nodes and compare the effect of element order.
 - Run `node heating.mjs > heating.vtk` to heat a quadratic unit cube from 300 K with an inward flux of 4 W/m² at the top and a fixed base at 300 K. After 150 backward Euler steps the script checks the temperature against the steady solution 300 + 2z K.
 
@@ -4972,6 +5007,25 @@ const drumCount = drums.step(dt, [options], [false]);
 
 `await createFlexibleSystem(source, options)` combines the shell and fluid APIs in one instance, with the same options as `createFluid`. After adding nodes and triangles, call `attachMarker(triangleId, [a,b,c])` to place a fluid boundary marker on the shell midsurface. Barycentric weights are nonnegative and sum to one. Place shared-edge markers only once. Each `step(dt)` advances both systems or rolls both back. Read the latest world forces in newtons with `markerForce(markerId)` and `fluidLoad(nodeId)`. The same weights interpolate motion and distribute reactions. This explicit model assumes zero thickness for marker placement. The rigid and flexible coupling factories operate independently.
 
+### Batched 3×3 matrices
+
+Use `multicore_math::Operation::Multiply.apply(&a, &b)` or
+`const matrices = await createMatrixBatch(source)` and
+`matrices.multiply(a, b)`. Each matrix occupies nine consecutive doubles
+in column order, with no padding. Vectors occupy three in XYZ order.
+For example, `matrices.multiplyVector([1,2,4,5,6,7,8,9,10], [1,2,3])`
+returns a `Float64Array` containing 35, 41 and 48. Binary inputs need
+equal record counts. Rust unary operations take `&[]` on the right.
+Use `Operation::ALL` and `widths()` to inspect record sizes.
+
+Native batches of at least 2,048 records may use up to eight threads.
+`apply_serial` and Wasm use the caller thread. Wasm accepts at most
+65,536 records per input. Empty batches are valid. Chrono’s `inverse`
+and `inverseTranspose` return zero for nonpositive determinants, even
+for reflections. `normalEquations` packs AᵀA as 11, 21, 31, 22, 32, 33.
+Invalid lengths, nonfinite results and undefined normalizations fail
+the whole batch.
+
 ### Core numerics
 
 Use the same compiled module with each of these constructors. For example,
@@ -4996,6 +5050,8 @@ console.log(arc.evaluate(0.5), arc.arcLength(), length);
   with respect to the original knot coordinate. Multiply by the knot
   domain width when integrating over normalized coordinates. Arc length
   excludes jumps and can fail if adaptive quadrature exhausts its budget.
+- `second_derivative(t)` in Rust and `secondDerivative(t)` in JS use the same knot units. `curvature(t)` is unsigned and uses inverse model length. The right span applies at a join and the left span at the last endpoint. Zero speed gives `None` or `null`. `project(point, tolerance)` returns the nearest parameter estimate, convergence flag, point, distance and optional curvature. JS defaults to 1e−4. Chrono’s local refinement can miss the global minimum. Check `converged` before relying on the estimate.
+- `Line::curve_distance(&other, samples)` and JS `curveDistance(other, samples = 32)` return `mean` and `maximum` over both directions between paths, B-splines and NURBS. Chrono samples the unit interval even for nonunit path duration, projects with tolerance 2e−5 and divides the sum by twice the requested count. Floating-point increments can add a sample, so the reported mean can exceed the maximum. Each direction allows up to a million projection evaluations.
 - `bspline::Basis` and `createBSplineBasis(source, { degree, count, knots })`
   also support degree zero. `evaluate(u, order)` returns the first active
   control index and local weight rows from order zero through the requested
@@ -5808,11 +5864,12 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | --- | --- | --- |
 | core, functions | Vectors, quaternions, [frames, tensors and sampling](#frames-tensors-and-random-samples), [function composition](#composing-motion-functions), [motion profiles and paths](#motion-profiles-and-paths), [splines, rotations and quadrature](#core-numerics) | Double precision. Polynomial jerk defaults to the analytic formula. Compatibility mode uses forward differences. |
 | chrono_models/robot | [Industrial robots](#industrial-robots), joint and tool trajectories, kinematics, gravity loads | Prescribed configurations. Transient motor loads, CAD models and controllers remain open. |
-| input_output, serialization | [ASCII component checkpoints](#curves-elements-and-component-state) and [JSON motor archives](#json-motor-archives) | ASCII covers ordered bodies and shafts without joints. JSON loads, saves and resumes centered flywheels with shared speed functions. |
+| input_output, serialization | [ASCII component checkpoints](#curves-elements-and-component-state) and [JSON motor archives](#json-motor-archives) | ASCII covers ordered bodies and shafts without joints. JSON supports centered flywheels with shared angle and speed commands. Live checkpoints support speed motors. |
 | geometry, collision | Primitive properties and queries, planar cams, spline curves and rational surface patches, two-sided triangle surfaces against all four primitives | Linear penalty, smooth Hooke, Hertz, Plain Coulomb or non-smooth impulses with Coulomb friction. Mesh pairs use swept, oriented triangles and discrete contact tests. Dense overlaps may require quadratic storage. |
-| particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes, capsules and cylinders with a fixed source pose. Up to 2,048 active particles. |
+| particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes, capsules and cylinders from fixed or moving sources. Up to 2,048 active particles. |
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors, gears and rack-and-pinion drives | Standalone rigid bodies use diagonal local inertia. Coupled mesh bodies support full tensors. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | hydraulics | Two- and three-volume actuators, directional valve, throttle and cylinder end stops | Prescribed motion, one translating load or two rigid-body anchors. Explicit coupling requires small steps. |
+| gpu, multicore_math | [Double-precision Mat33 batches](#batched-33-matrices), serial and threaded CPU execution | No general GPU runtime or multicore dynamics solver. |
 | solver | Projected SOR, projected Jacobi, APGD, Coulomb contact, projected Barzilai–Borwein, MINRES, restarted GMRES, BiCGSTAB, real and complex sparse LU, sparse QR, reusable sparsity patterns | Rigid solvers use diagonal inverse mass. MINRES requires a symmetric matrix. |
 | timestepper | Explicit integrators and implicit Newmark and HHT for linear structures, cubic spring networks, 3D trusses and corotational solids | Standalone rigid bodies use semi-implicit Euler. XYZ meshes can use linearized implicit Euler with node, face or rigid-body links. |
 | fea, XYZ contact | [Smooth contact](#smooth-contact-between-deforming-triangles) and projected contact on swept triangles | The smooth solver accepts one material pair per step. No multi-step slip history. |

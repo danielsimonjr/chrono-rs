@@ -9,6 +9,9 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+mod electrodes;
+pub use electrodes::{electrostatics, ElectrostaticSolution};
+
 #[derive(Clone, Debug)]
 pub struct Field {
     // Sorted sparse rows with coincident stiffness and capacity entries.

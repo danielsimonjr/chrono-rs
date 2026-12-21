@@ -1,8 +1,9 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
 //! ChSystemNSC JSON motor assemblies following demo_CH_archive.cpp.
 //!
-//! Read initial assemblies or resume centered rotors from a completed step.
-//! Object identities and shared speed commands survive export. A simulation
+//! Read initial angle or speed motor assemblies. Speed-only assemblies
+//! also support resuming centered rotors from a completed step.
+//! Object identities and shared command functions survive export. A simulation
 //! is independent of the saved assembly. Use [SystemArchive::to_json] to
 //! export that assembly or [Simulation::checkpoint_json] to save a new step.
 
@@ -91,7 +92,8 @@ impl<'a> Metadata<'a> {
         let body = assembly.objects("bodies")?.first()?;
         let coordinates = body.object("m_csys")?;
         let variables = body.object("variables")?;
-        let motor = assembly.objects("links")?.first()?;
+        let links = assembly.objects("links")?;
+        let motor = links.first()?;
         let mut require = |record: &Object, tags: &[&str]| {
             tags.iter()
                 .all(|&tag| record.contains(tag) && meta.versions.remove(tag))
@@ -138,10 +140,16 @@ impl<'a> Metadata<'a> {
             variables.object("inertia")?,
             &["_version_N6chrono26ChMatrix_dense_version_tagE"],
         )?;
+        // Speed and angle motors share the base classes, but Chrono writes
+        // each concrete version at the first instance of that type.
+        for class in ["ChLinkMotorRotationSpeed", "ChLinkMotorRotationAngle"] {
+            if let Some(link) = links.iter().find(|o| o.string("_type") == Some(class)) {
+                require(link, &[&format!("_version_{class}")])?;
+            }
+        }
         require(
             motor,
             &[
-                "_version_ChLinkMotorRotationSpeed",
                 "_version_N6chrono19ChLinkMotorRotationE",
                 "_version_N6chrono11ChLinkMotorE",
                 "_version_ChLinkMateGeneric",
@@ -192,7 +200,7 @@ fn check_system(sys: &Object, checkpoint: bool) -> Option<f64> {
     let time = sys.number("ch_time")?;
     let dt = sys.number("step")?;
     let steps = sys.id("stepcount")?;
-    if !time.is_finite() || !(dt.is_finite() && dt > 0.) {
+    if !(time.is_finite() && dt.is_finite() && dt > 0.) {
         return None;
     }
     if checkpoint {
@@ -279,6 +287,23 @@ fn check_system(sys: &Object, checkpoint: bool) -> Option<f64> {
     .then_some(time)
 }
 
+/// Units of a motor's command function, independent of its function class.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MotorKind {
+    /// Relative angular velocity in radians per second.
+    Speed,
+    /// Relative angle in radians, before adding the archived offset.
+    Angle,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct AngleMotor {
+    first: usize,
+    second: usize,
+    markers: [Quat; 2],
+    offset: f64,
+}
+
 #[derive(Clone, Copy)]
 struct Motor {
     id: u32,
@@ -286,6 +311,7 @@ struct Motor {
     second: usize,
     function: u32,
     frame: Frame,
+    angle: Option<AngleMotor>,
 }
 
 impl Motor {
@@ -293,7 +319,7 @@ impl Motor {
         o: &Object,
         indices: &BTreeMap<u32, usize>,
         bodies: &[Body],
-    ) -> Option<[(usize, Frame); 2]> {
+    ) -> Option<[(usize, Frame, Quat); 2]> {
         // ChLinkMate stores joint frames relative to each body. Only centered
         // rotors about local Z with coincident reference frames are supported.
         let endpoint = |body_key: &str, frame_key: &str| {
@@ -308,7 +334,7 @@ impl Motor {
             {
                 return None;
             }
-            Some((index, bodies[index].frame() * local))
+            Some((index, bodies[index].frame() * local, local.rotation))
         };
         Some([
             endpoint("m_body1", "m_frame1")?,
@@ -354,22 +380,39 @@ impl Motor {
                 "rot_offset",
                 "avoid_angle_drift",
             ],
-        ) || o.string("_type")? != "ChLinkMotorRotationSpeed"
-            || o.boolean("disabled")?
+        ) || o.boolean("disabled")?
             || !o.boolean("valid")?
             || o.boolean("broken")?
             || !angle.is_finite()
             || (time == 0. && angle != 0.)
-            || (offset != 0. && offset != angle)
-            || !o.boolean("avoid_angle_drift")?
+            || !offset.is_finite()
             || !["c_x", "c_y", "c_z", "c_rx", "c_ry", "c_rz"]
                 .iter()
                 .all(|k| o.boolean(k) == Some(true))
         {
             return None;
         }
-        let [(first, a), (second, b)] = Self::endpoints(o, indices, bodies)?;
-        // ChLinkMotorRotationSpeed forms its Jacobian from the signed
+        let [(first, a, local_a), (second, b, local_b)] = Self::endpoints(o, indices, bodies)?;
+        let angle_motor = match o.string("_type")? {
+            "ChLinkMotorRotationSpeed" => {
+                if (offset != 0. && offset != angle) || !o.boolean("avoid_angle_drift")? {
+                    return None;
+                }
+                None
+            }
+            // Angle motors store a command offset, never a drift correction.
+            // Keep the speed-only checkpoint reader from rebasing this field.
+            "ChLinkMotorRotationAngle" if time == 0. && !o.contains("avoid_angle_drift") => {
+                Some(AngleMotor {
+                    first,
+                    second,
+                    markers: [local_a, local_b],
+                    offset,
+                })
+            }
+            _ => return None,
+        };
+        // ChLinkMotorRotation forms its Jacobian from the signed
         // relative quaternion. Antipodal frames reverse that Jacobian but
         // leave the commanded velocity term unchanged.
         let relative = b.rotation.conjugate() * a.rotation;
@@ -387,6 +430,7 @@ impl Motor {
             second,
             frame: a,
             function: functions.read(o.object("m_func")?)?,
+            angle: angle_motor,
         })
     }
 }
@@ -412,7 +456,7 @@ impl SystemArchive {
         Self::read(Object::parse_archive(text)?, false)
     }
 
-    /// Resume a saved, unforced assembly of axially driven rotors.
+    /// Resume a saved, unforced assembly of speed-driven rotors.
     /// Recover the missing drift angle from the signed motor rotation.
     /// Exporting sets each motor offset to that rotation for ChArchiveInJSON.
     /// A checkpoint cannot be edited. Reactions start at zero until a step
@@ -509,7 +553,15 @@ impl SystemArchive {
     pub fn motor_count(&self) -> usize {
         self.motors.len()
     }
-    /// Motor ID, first body ID, second body ID and speed function ID.
+    /// Return the command type in archive link order.
+    pub fn motor_kind(&self, index: usize) -> Option<MotorKind> {
+        Some(if self.motors.get(index)?.angle.is_some() {
+            MotorKind::Angle
+        } else {
+            MotorKind::Speed
+        })
+    }
+    /// Motor ID, first body ID, second body ID and command function ID.
     pub fn motor_ids(&self, index: usize) -> Option<[u32; 4]> {
         let m = self.motors.get(index)?;
         Some([m.id, self.ids[m.first], self.ids[m.second], m.function])
@@ -554,7 +606,8 @@ impl SystemArchive {
         true
     }
     /// Instantiate independent centered flywheels. Each step samples the
-    /// speed graph at the current time, before advancing the clock.
+    /// command graph at the current time. Angle motor reactions also use
+    /// the outgoing target after the clock advances.
     pub fn simulation(&self) -> Option<Simulation> {
         let sim = Simulation::new(
             self.bodies.clone(),
@@ -614,7 +667,7 @@ fn checkpoint(
         // marker frames. The speed integral identifies the number of turns.
         // Writing the integral alone lets accumulated roundoff drive a
         // spurious constraint torque when C++ restarts the assembly.
-        let [(_, a), (_, b)] = Motor::endpoints(link, &indices, bodies)?;
+        let [(_, a, _), (_, b, _)] = Motor::endpoints(link, &indices, bodies)?;
         let relative = b.rotation.conjugate() * a.rotation;
         let residual = relative * Quat::from_axis_angle(Vec3::Z, -integral);
         let angle = integral + 2. * residual.z.atan2(residual.w);

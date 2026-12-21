@@ -1,5 +1,5 @@
 //! Particle scheduling and finite reservoirs following ChParticleEmitter.
-//! Count flow waits for a whole particle. Mass flow can overshoot its target
+//! By default count flow waits for a whole particle. Mass flow can overshoot its target
 //! by the last particle and carries that excess into subsequent steps.
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -37,6 +37,14 @@ fn below(value: f64, target: f64) -> bool {
     target - value > 4.0 * f64::EPSILON * target
 }
 
+// C++ compares the current step's quota with the preceding excess plus
+// particles already created this step. Preserve subtraction order at ties.
+#[derive(Clone, Debug)]
+struct ChronoBudget {
+    done: f64,
+    quota: Option<f64>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Flow {
     rate: Rate,
@@ -45,6 +53,7 @@ pub struct Flow {
     target: Total,
     emitted: u32,
     mass: Total,
+    chrono: Option<ChronoBudget>,
 }
 
 impl Flow {
@@ -65,7 +74,24 @@ impl Flow {
             target: Total::default(),
             emitted: 0,
             mass: Total::default(),
+            chrono: None,
         })
+    }
+
+    /// Use ChParticleEmitter's inclusive step quota. With a nonempty
+    /// reservoir an exact tie emits one more particle, even on the first
+    /// step at zero rate. Any excess is charged to the next step.
+    pub fn chrono(
+        rate: Rate,
+        particle_limit: Option<u32>,
+        mass_limit: Option<f64>,
+    ) -> Option<Self> {
+        let mut flow = Self::new(rate, particle_limit, mass_limit)?;
+        flow.chrono = Some(ChronoBudget {
+            done: 0.,
+            quota: None,
+        });
+        Some(flow)
     }
 
     /// Accrue credit for a positive interval in seconds. Pending emissions
@@ -75,15 +101,32 @@ impl Flow {
             return None;
         }
         let (Rate::Count(rate) | Rate::Mass(rate)) = self.rate;
+        if let Some(budget) = &mut self.chrono {
+            let quota = rate * dt;
+            let carried = budget.done - budget.quota.unwrap_or(0.);
+            if !quota.is_finite() || !carried.is_finite() {
+                return None;
+            }
+            budget.done = carried;
+            budget.quota = Some(quota);
+            return Some(());
+        }
         self.target.add(rate * dt)
     }
 
     /// True when the flow target and both reservoirs permit one more particle.
     pub fn due(&self) -> bool {
-        if self.emitted >= self.particle_limit
-            || self
-                .mass_limit
-                .is_some_and(|limit| !below(self.mass.sum, limit))
+        if self.emitted >= self.particle_limit {
+            return false;
+        }
+        if let Some(budget) = &self.chrono {
+            // Chrono decrements the remaining reservoir after each birth.
+            return self.mass_limit.is_none_or(|remaining| remaining > 0.)
+                && budget.quota.is_some_and(|quota| budget.done <= quota);
+        }
+        if self
+            .mass_limit
+            .is_some_and(|limit| !below(self.mass.sum, limit))
         {
             return false;
         }
@@ -99,7 +142,24 @@ impl Flow {
         if !mass.is_finite() || mass <= 0.0 || !self.due() {
             return None;
         }
-        self.mass.add(mass)?;
+        if let Some(budget) = &mut self.chrono {
+            let done = budget.done
+                + match self.rate {
+                    Rate::Count(_) => 1.,
+                    Rate::Mass(_) => mass,
+                };
+            let total = self.mass.sum + mass;
+            if !done.is_finite() || !total.is_finite() {
+                return None;
+            }
+            budget.done = done;
+            self.mass.sum = total;
+            if let Some(remaining) = &mut self.mass_limit {
+                *remaining -= mass;
+            }
+        } else {
+            self.mass.add(mass)?;
+        }
         self.emitted += 1;
         Some(())
     }

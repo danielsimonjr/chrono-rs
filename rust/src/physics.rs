@@ -585,6 +585,7 @@ pub struct System {
     solver_settings: crate::joints::SolverSettings,
     pub joints: Vec<crate::joints::Joint>,
     reactions: Vec<f64>,
+    prismatic_reactions: Vec<(usize, crate::joints::JointReaction)>,
     /// Normal Hooke penalty coefficients in N/m and N s/m.
     pub contact_stiffness: f64,
     pub contact_damping: f64,
@@ -608,6 +609,7 @@ pub struct System {
     sweep: Sweep,
     hits: Vec<Hit>,
     contact_loads: Vec<ContactLoad>,
+    contact_centers: Vec<Vec3>,
     trial_contact_loads: Vec<ContactLoad>,
     pub(crate) nsc: Option<Nsc>,
     smc: Option<Smc>,
@@ -628,6 +630,7 @@ impl System {
             solver_settings: Default::default(),
             joints: Vec::new(),
             reactions: Vec::new(),
+            prismatic_reactions: Vec::new(),
             child_pairs: contact::ChildPairs::new(),
             contact_stats: None,
             contact_stiffness: 1e4,
@@ -650,6 +653,7 @@ impl System {
             sweep: Sweep::default(),
             hits: Vec::new(),
             contact_loads: Vec::new(),
+            contact_centers: Vec::new(),
             trial_contact_loads: Vec::new(),
             nsc: None,
             smc: None,
@@ -752,6 +756,20 @@ impl System {
         self.friction = coefficient;
         self.slip_speed = slip_speed;
         true
+    }
+
+    /// Last successful step's world force and moment on the guide (body A),
+    /// about its joint anchor at the updated pose. Joint IDs use insertion order.
+    /// These diagnostics are unavailable before stepping or just after a restore.
+    pub fn prismatic_reaction(&self, id: usize) -> Option<crate::joints::JointReaction> {
+        let crate::joints::Joint::Prismatic { .. } = self.joints.get(id)? else {
+            return None;
+        };
+        let slot = self
+            .prismatic_reactions
+            .binary_search_by_key(&id, |entry| entry.0)
+            .ok()?;
+        Some(self.prismatic_reactions[slot].1)
     }
 
     /// Motor effort, gear torque or rack force on body B at the last successful
@@ -1101,13 +1119,30 @@ impl System {
     }
 
     /// Net rigid contact force and torque on a body, including fixed supports,
-    /// during the last successful step. NSC impulses are divided by the step
+    /// during the last successful step. Torque is about the start-of-step
+    /// center of mass in world axes. NSC impulses are divided by the step
     /// duration. Penalty contacts use the forces applied at the two witnesses.
     /// A newly added or restored body reports zero until it takes a step.
     /// Returns `None` for an unknown body. Calling [Self::contacts] has no effect.
     pub fn contact_load(&self, id: usize) -> Option<ContactLoad> {
         self.bodies.get(id)?;
         Some(self.contact_loads.get(id).copied().unwrap_or_default())
+    }
+
+    /// Express the last successful step's [contact load](Self::contact_load)
+    /// about a fixed world point. Pass the updated center of mass to match
+    /// Chrono's post-step contact report. Editing the body pose does not move
+    /// the original contact witnesses. Unknown bodies, non-finite points and
+    /// unrepresentable moments return `None`.
+    pub fn contact_load_at(&self, id: usize, point: Vec3) -> Option<ContactLoad> {
+        if !point.is_finite() {
+            return None;
+        }
+        let mut load = self.contact_load(id)?;
+        if load.force != Vec3::ZERO {
+            load.torque += (*self.contact_centers.get(id)? - point).cross(load.force);
+        }
+        load.torque.is_finite().then_some(load)
     }
 
     /// Install a deformable soil grid, or pass `None` to remove it. The grid
@@ -1328,10 +1363,7 @@ impl System {
             loads: &mut self.trial_contact_loads,
             local_spins: &local_spins,
         });
-        let (reactions, contact_stats) = if !self.joints.is_empty()
-            || contacts.is_some()
-            || shafts.is_some()
-        {
+        let projection = if !self.joints.is_empty() || contacts.is_some() || shafts.is_some() {
             let reactions = crate::joints::project(
                 (self.joint_solver, self.solver_settings),
                 (&self.joints, &self.reactions),
@@ -1393,7 +1425,10 @@ impl System {
                 }
                 _ => None,
             };
-            (Vec::new(), stats)
+            crate::joints::Projection {
+                stats,
+                ..Default::default()
+            }
         };
         // ChBody::IntStateScatter updates the pose before ClampSpeed.
         // Keep solved displacements and impulses, then cap the stored rates.
@@ -1436,11 +1471,19 @@ impl System {
         if let (Some(grid), Some(trial)) = (&mut self.scm, soil) {
             grid.commit(trial);
         }
+        // Keep the moment origins with the committed loads. The next step
+        // reuses the trial bodies even if that step ultimately fails.
+        self.contact_centers.clear();
+        if !self.trial_contact_loads.is_empty() {
+            self.contact_centers
+                .extend(self.bodies.iter().map(|b| b.position));
+        }
         std::mem::swap(&mut self.contact_loads, &mut self.trial_contact_loads);
-        self.reactions = reactions;
+        self.reactions = projection.drives;
+        self.prismatic_reactions = projection.sliders;
         self.child_pairs = child_pairs;
         self.sweep.commit_order();
-        self.contact_stats = contact_stats;
+        self.contact_stats = projection.stats;
         std::mem::swap(&mut self.hydraulics, &mut self.trial_hydraulics);
         for (mount, &plastic) in self.bushings.iter_mut().zip(&self.trial_plastic) {
             mount.plastic = plastic;

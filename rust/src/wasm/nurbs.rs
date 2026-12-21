@@ -1,7 +1,7 @@
 //! One immutable parametric curve per Wasm instance.
 use super::geometry::DATA;
 use crate::{
-    line_spline::{Line, LineBSpline},
+    line_spline::{distance_pass, distance_samples, Line, LineBSpline},
     math::Vec3,
     nurbs::Nurbs,
 };
@@ -78,12 +78,59 @@ pub extern "C" fn nurbs_sample(t: f64, tangent: bool) -> usize {
             Curve::Polynomial(p) => p.tangent(t),
         }
     });
+    write_vector(value)
+}
+
+#[no_mangle]
+pub extern "C" fn nurbs_second_derivative(t: f64) -> usize {
+    write_vector(CURVE.with_borrow(|curve| match curve.as_ref()? {
+        Curve::Rational(n) => n.second_derivative(t),
+        Curve::Polynomial(_) => None,
+    }))
+}
+
+fn write_vector(value: Option<Vec3>) -> usize {
     let Some(v) = value else {
         return 0;
     };
     DATA.with_borrow_mut(|data| {
         data.clear();
         data.extend([v.x, v.y, v.z]);
+        data.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn nurbs_curvature(t: f64) -> f64 {
+    CURVE
+        .with_borrow(|curve| match curve.as_ref()? {
+            Curve::Rational(n) => n.curvature(t),
+            Curve::Polynomial(_) => None,
+        })
+        .unwrap_or(f64::NAN)
+}
+
+#[no_mangle]
+pub extern "C" fn nurbs_project(x: f64, y: f64, z: f64, tolerance: f64) -> usize {
+    let result = CURVE.with_borrow(|curve| match curve.as_ref()? {
+        Curve::Rational(n) => n.project(Vec3::new(x, y, z), tolerance),
+        Curve::Polynomial(_) => None,
+    });
+    let Some(best) = result else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        let Vec3 { x, y, z } = best.point;
+        data.extend([
+            best.parameter,
+            f64::from(best.converged),
+            x,
+            y,
+            z,
+            best.distance,
+            best.curvature.unwrap_or(f64::NAN),
+        ]);
         data.len()
     })
 }
@@ -119,6 +166,44 @@ pub extern "C" fn line_nearest(x: f64, y: f64, z: f64, tolerance: f64) -> usize 
     DATA.with_borrow_mut(|data| {
         data.clear();
         data.extend([best.parameter, f64::from(best.converged)]);
+        data.len()
+    })
+}
+
+fn with_line<T>(f: impl FnOnce(&dyn Line) -> Option<T>) -> Option<T> {
+    CURVE.with_borrow(|curve| match curve {
+        Some(curve) => f(curve.line()),
+        None => super::line_path::PATH.with_borrow(|path| f(path.as_ref()?)),
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn line_distance_samples(samples: usize) -> usize {
+    let Some(points) = with_line(|line| distance_samples(line, samples)) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend(points.into_iter().flat_map(|p| [p.x, p.y, p.z]));
+        data.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn line_distance_pass(samples: usize, sum: f64, maximum: f64, last: bool) -> usize {
+    DATA.with_borrow_mut(|data| {
+        let (points, rest) = data.as_chunks::<3>();
+        if !rest.is_empty() {
+            return 0;
+        }
+        let xyz = points.iter().map(|&[x, y, z]| Vec3::new(x, y, z));
+        let Some(totals) =
+            with_line(|line| distance_pass(line, samples, xyz, [sum, maximum], last))
+        else {
+            return 0;
+        };
+        data.clear();
+        data.extend(totals);
         data.len()
     })
 }

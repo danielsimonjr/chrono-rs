@@ -20,8 +20,8 @@ measure inventory status and cannot be converted to a completion percentage.
 | --- | ---: | ---: | ---: |
 | P0 | 7 | 0 | 0 |
 | P1 | 16 | 0 | 0 |
-| P2 | 1 | 15 | 0 |
-| All | 24 | 15 | 0 |
+| P2 | 2 | 14 | 0 |
+| All | 25 | 14 | 0 |
 
 The inventory has 40 rows, including 1 external dependency group outside these totals.
 <!-- inventory:end -->
@@ -41,8 +41,9 @@ These checks cover specific setups. They leave other collision, solver
 and finite element configurations open.
 
 **Next checks.** [Linked smooth contact](#smooth-contact-with-attached-point-masses)
-now covers node and face constraints. Next, check rigid loads during
-sliding and separation. Outside mesh contact,
+covers node and face constraints. [Rigid mesh loads](#rigid-mesh-slide-and-release)
+now cover sliding and separation against a fixed support. Next, test
+two moving meshes across a shared edge. Outside mesh contact,
 priority gaps include general C++ archive interchange, joint drift in
 rotated scenes and full vehicle maneuvers. The [core](#core-library),
 [simulation](#simulation-modules-and-models) and [integration](#backends-tools-and-external-integrations)
@@ -130,6 +131,14 @@ verify hardware GPU results or establish convergence across all systems.
 | [core-random](tests/core-random.csv) | 84 × 13 | Four seeds, seven distribution types and cumulative probabilities | [Rust](tests/core_random.rs) · [Wasm](tests/core_random.mjs) | [#162](https://github.com/danielsimonjr/chrono_rs/pull/162) |
 | [core-edits](tests/core-edits.csv) | 132 × 16 | Composite path edits, projection, convergence and reconstructed schedules | [Rust](tests/core_edits.rs) · [Wasm](tests/core_edits.mjs) | [#162](https://github.com/danielsimonjr/chrono_rs/pull/162) |
 | [core-archive](tests/core-archive.csv) | 112 × 19 | JSON assembly identity, changing flywheel speeds and signed torques | [Rust](tests/core_archive.rs) · [Wasm](tests/core_archive.mjs) | [#163](https://github.com/danielsimonjr/chrono_rs/pull/163) · [#165](https://github.com/danielsimonjr/chrono_rs/pull/165) · [Generator](../src/tests/rust/core-archive.sh) |
+| [mesh-slide-release](tests/mesh-slide-release.csv) | 128 × 32 | Sliding rigid mesh tip, release, impulses and contact moments under SMC and NSC | [Rust](tests/mesh_slide_release.rs) · [Wasm](tests/mesh_slide_release.mjs) | [Generator](../src/tests/rust/mesh-slide-release.sh) |
+| [moving-emitter](tests/moving-emitter.csv) | 80 × 31/44/57/70/83/96 | Moving outlet, inherited spin, count and mass quotas and rectangle crossings | [Rust](tests/moving_emitter.rs) · [Wasm](tests/moving_emitter.mjs) | [Generator](../src/tests/rust/moving-emitter.sh) |
+| [nurbs-projection](tests/nurbs-projection.csv) | 44 × 17 | Weighted spline projection and curvature on either side of a knot | [Rust](tests/nurbs_projection.rs) · [Wasm](tests/nurbs_projection.mjs) | [Generator](../src/tests/rust/nurbs-projection.sh) |
+| [curve-distance](tests/curve-distance.csv) | 48 × 5 | Bidirectional mean and maximum distance between paths and splines | [Rust](tests/curve_distance.rs) · [Wasm](tests/curve_distance.mjs) | [Generator](../src/tests/rust/curve-distance.sh) |
+| [multicore-matrix](tests/multicore-matrix.csv) | 13 × 187 | 25 double-precision Mat33 operations against scalar and AVX C++ | [Rust](tests/multicore_matrix.rs) · [Wasm](tests/multicore_matrix.mjs) | [Generator](../src/tests/rust/multicore-matrix.sh) |
+| [joint-prismatic](tests/joint-prismatic.csv) | 102 × 22 | Inclined slider, transverse drift and guide reaction after a global rotation | [Rust](tests/joint_prismatic.rs) · [Wasm](tests/joint_prismatic.mjs) | [Generator](../src/tests/rust/joint-prismatic.sh) |
+| [field-electrostatics](tests/field-electrostatics.csv) | 28318 × 3/4/7 | Electrode charges, potentials, cell connectivity, sampled field and energy | [Rust](tests/field_electrostatics.rs) · [Wasm](tests/field_electrostatics.mjs) | [Generator](../src/tests/rust/field-electrostatics.sh) |
+| [archive-angle](tests/archive-angle.csv) | 120 × 19 | Signed angle constraints, mixed motor commands, flywheel motion and torque | [Rust](tests/archive_angle.rs) · [Wasm](tests/archive_angle.mjs) | [Generator](../src/tests/rust/archive-angle.sh) |
 
 ## P0 verification
 
@@ -156,19 +165,19 @@ Each row refers to a directory under `src/chrono`. Cross-cutting areas have mult
 | C++ area | Status | Track | Existing Rust evidence | Next gap and acceptance check |
 | --- | --- | --- | --- | --- |
 | core, functions | Partial P0 | Core | `math`, `kinematics`, `functions`, `composite`, [core math and sampling](#core-math-and-sampling) and `core_inertia.rs` (rotated components with an offset force), [motion functions](#motion-functions), [core numerics](#core-numerics), [moving frames](#composition-of-moving-frames) and [auxiliary frames](#auxiliary-body-reference-frames) | Check live sequence edits and archive restoration with shared segment functions. Drive a translation and rotation together through a reversal. |
-| physics, bodies and joints | Partial P0 | Dynamics | `physics`, `joints`, `loads`, [revolute comparisons](#direct-and-lock-revolute-joints), `double_pendulum.rs`, `slider_crank.rs` | Compare joint drift, body poses and signed reactions for prismatic and universal joints. Repeat with the entire scene rotated. |
-| collision, physics contact | Partial P0 | Geometry | [Mesh pairs](#mesh-pair-reference-check), `fea_smc`, `fea_smc_laws`, `mesh_contact.rs`, `nsc.rs` | Compare the same sliding and separating geometry across smooth and non-smooth contact. Track sensitivity to query order, sweep radius and timestep. |
+| physics, bodies and joints | Partial P0 | Dynamics | `physics`, `joints`, `loads`, [revolute comparisons](#direct-and-lock-revolute-joints), `double_pendulum.rs`, `slider_crank.rs`, `joint_prismatic.rs` | Compare drift and signed reactions at a universal joint with two free axes. Rotate the entire loaded scene. |
+| collision, physics contact | Partial P0 | Geometry | [Mesh pairs](#mesh-pair-reference-check), [sliding and release](#rigid-mesh-slide-and-release), `fea_smc`, `fea_smc_laws`, `mesh_contact.rs`, `nsc.rs` | Repeat the sliding and release comparison with two free bodies, multiple simultaneous witnesses and a shared edge. |
 | solver | Partial P0 | Solvers | `solver`, `linear`, `sparsity` with `core_sparsity.rs`, sparse LU and QR, [PSOR stacks](#sequential-projected-sor-in-a-spinning-mesh-stack), [Jacobi](#projected-jacobi-with-a-spinning-mesh-stack), [APGD](#sequential-apgd-rigid-contacts) | Compare constrained residuals and friction-cone violations across solvers on a common stack. Verify iteration exhaustion and transpose solves separately. |
 | timestepper | Partial P0 | Solvers | Standalone `physics::System` uses semi-implicit Euler. The mesh solver supports linearized implicit Euler with node, face and rigid body constraints. See `fea_dynamic_bodies`, `fea_dynamic_face`, `hht.rs` and `transient_accuracy.rs`. | Check convergence order, energy drift and constraint error on a stiff linkage under timestep refinement. |
-| input_output, serialization | Partial P0 | Exchange | [JSON motor archives and restarts](#system-archive-exchange), [ASCII component exchange](#component-checkpoint-exchange), `archive`, `checkpoint.rs` example, `checkpoint.mjs`, `grains.mjs` | Exchange an angle-controlled motor with a nonzero initial phase. Compare displacement, speed and torque during reversal. More joint types, collision shapes and other archive formats remain open. |
+| input_output, serialization | Partial P0 | Exchange | [JSON motor archives and restarts](#system-archive-exchange), [ASCII component exchange](#component-checkpoint-exchange), `archive`, `checkpoint.rs` example, `checkpoint.mjs`, `grains.mjs` | Resume mixed angle and speed motor checkpoints in both directions and confirm the command offset, pose and reaction through a reversal. Other joint types, shapes and archive formats remain open. |
 | physics, shafts and hydraulics | Partial P1 | Core | `shaft`, `coupled`, `hydraulic`, `gearbox.rs`, `hydraulic.rs` C++ comparisons for two- and three-volume actuators | Compare `utest_CH_gears.cpp` ratios, compliant deflection and reactions through reversal. Compare actuator pressure, stroke and work at both end stops under a reversed valve command. |
-| geometry | Partial P1 | Geometry | `geometry`, `curve`, `mesh_inertia.rs`, [splines and surfaces](#core-source-map) with `core_line.rs`, `core_nurbs.rs`, `core_surface.rs`, `core_path.rs`, `core_edits.rs` and `core_cam.rs` | Compare projection and curvature across a rational curve join. Check spline trimming and the distance between two paths. |
+| geometry | Partial P1 | Geometry | `geometry`, `curve`, `mesh_inertia.rs`, [splines and surfaces](#core-source-map), `nurbs_projection.rs` and `curve_distance.rs` | Compare spline trimming and one-way segment distances with repeated knots and nonunit duration. |
 | fea, structures | Partial P1 | Continuum | `gauss_rule` and `core_gauss.rs`, `beam`, `shell`, `tetra`, `tetra10`, `truss`, `fea_static_bodies`, `fea_dynamic_bodies`, `fea_gravity` and [triangle contact loads](#triangle-contact-loads) | Compare beam reactions and deflections against `utest_FEA_beams_static.cpp`. ANCF and IGA elements remain missing. Check refinement and rigid-motion invariance on `utest_FEA_ANCFCable.cpp` and `utest_FEA_IGABeam.cpp`. |
-| fea, materials and fields | Partial P1 | Continuum | `plasticity`, `thermal`, `field`, `mesh_io`, `plastic_mesh.rs`, `fields.rs` | Compare a load-unload cycle including residual strain and dissipated work. For the electrostatic demo compare electrode charges, potential extrema and energy on identical connectivity. Test quadratic boundary orientation. |
-| particlefactory | Partial P1 | Core | `particle`, `emission.mjs` | Extend fixed-pose emission to moving sources. Verify inherited point velocity, mass budget and detector counts across a step spanning the detector. Compare distributions across seeds. |
+| fea, materials and fields | Partial P1 | Continuum | `plasticity`, `thermal`, `field`, `mesh_io`, `plastic_mesh.rs`, `fields.rs`, [electrode comparison](#electrode-comparison) | Compare a load-unload cycle including residual strain and dissipated work. Check lumped and consistent heat capacity and quadratic boundary orientation. |
+| particlefactory | Partial P1 | Core | `particle`, `emission.mjs`, `moving_emitter.rs` | Check jitter and mixed particle families on moving outlets, including the seeded draw order and mass histograms. |
 | utils | Partial P1 | Core | `controller`, `driver`, `sampling`, `driving.rs` | Check controller saturation, reset and path projection against a sampled maneuver. Utility sockets, profiling and OpenMP helpers require separate host decisions. |
 | assets | Partial P2 | Geometry | `color`, `image`, `camera`, `viewer.cjs` | General visual asset trees and materials are missing. Render two instances of a mesh with separate local transforms and verify visible bounds and material IDs independently of collision shapes. |
-| gpu, multicore_math | Missing P2 | Solvers | Optional DEM WebGPU kernels are specific to grains | For any new parallel backend compare vector reductions, matrix products and empty or non-aligned batches against scalar double precision. Verify fallback without a device. |
+| gpu, multicore_math | Partial P2 | Solvers | `multicore_math` and `multicore_matrix.rs` cover batched Mat33 operations on CPU. Optional WebGPU kernels are specific to grains. | Compare singular values and reconstruction on rank-deficient and reflected matrices. General GPU execution remains open. |
 
 ## Simulation modules and models
 
@@ -389,6 +398,16 @@ sequence editing and exhaustive input coverage remain open.
 
 ### System archive exchange
 
+For angle commands, run `bash src/tests/rust/archive-angle.sh BUILD OUT [WASM]`.
+The four initial systems cover a constant with a phase offset, a tilted
+rotor with a ramp shifted by 2π, a reversing sine shared by angle and
+speed motors, and two offset angles sharing an operator. At each of 12
+steps of 1/128 s the native and Wasm tests compare poses, velocities
+and signed torque within 1e−10. The optional Wasm argument checks that
+C++ produces identical trajectories after reading the rewritten archives.
+
+#### Speed command reference
+
 The [motor archive API](README.md#json-motor-archives) implements a subset
 of [the C++ demo](../src/demos/core/demo_CH_archive.cpp). The reference
 generator serializes six initial systems and reloads them in C++ before
@@ -537,6 +556,21 @@ trajectory into both the six-axis model and its kinematics solver.
   and an empty output directory. It compiles the corresponding model
   sources and writes `cpp.csv`. The Rust and Wasm builds need no C++ library.
 
+### Electrode comparison
+
+`bash src/tests/rust/field-electrostatics.sh BUILD OUT [WASM]` uses the
+complete electrostatics demo. Both replays compare all 4,572 active
+corner nodes, the connectivity of all 23,745 tetrahedra, electric field
+samples in 93 elements, net charges and total energy. With unit
+permittivity and 0 and 21 V electrodes, C++ gives ±3.91345120694 C and
+41.0912376728 J.
+
+The C++ generator converts CRLF to LF in a temporary input copy. On
+Linux the original loader skips node-set tokens ending in CR. This
+loses 50 active electrode nodes (628 and 139 instead of 669 and 148)
+and gives 40.9417181731 J. Rust accepts either form. The tests compare
+the node sets to guard against platform-dependent boundary conditions.
+
 ## Mesh-pair reference check
 
 From the full checkout, build the runtime with `sh rust/package.sh --runtime`, then run `bash src/tests/rust/mesh-pair.sh dist-runtime` with Python 3, Node.js 20+, a C++17 compiler and Eigen 3 headers. Set `EIGEN_INCLUDE_DIR` if they are outside `/usr/include/eigen3`. These tools are only needed to compare with the original sources.
@@ -544,6 +578,23 @@ From the full checkout, build the runtime with `sh rust/package.sh --runtime`, t
 The reference extracts the connected triangle algorithm from Chrono's Bullet backend in double precision with a zero envelope. It checks both body orders, strict distance cutoffs, winding, edge ownership and shared features. Compare the reduced contacts per triangle pair, including distinct seam contacts. Track solver impulses and multi-step trajectories separately.
 
 In 31,782 ordered placements, 39,490 candidates produced 34,874 retained contacts after 1,540 proximity merges and 3,076 slot replacements. The maximum depth difference was below 1.6 × 10⁻¹⁵ m. At a positive cache tolerance the reference includes the Bullet refresh. At zero tolerance it measures before refresh. When one sweep is zero, even floating-point roundoff in the transformed tangential displacement can make Bullet discard a valid contact during refresh. This happened to 4,547 contacts in 2,932 placements. The double-precision Rust query retains those contacts. Use positive sweep radii on both surfaces when comparing trajectories.
+
+### Rigid mesh slide and release
+
+Run `bash src/tests/rust/mesh-slide-release.sh BUILD OUT` against a shared
+Chrono_core build with float Bullet. A tip displaced from the center of a
+3 kg triangle slides on a fixed triangle with no gravity. At step five
+replace the vertical speed with 1 m/s. The sixteen runs vary body order,
+both sweep radii together (1/64 or 1/32 m), step size (1/512 or 1/1024 s)
+and law (default Hertz or NSC with Barzilai–Borwein and friction 0.25).
+The Rust replays use scalar mesh contact.
+
+Compare contact counts exactly, including contacts with zero force during
+release. Compare positions, orientations, velocities, spins and linear
+impulses to 1e−12 and forces and moments on both bodies to 1e−10 in SI
+units. The C++ report uses each updated center of mass. The tests query
+`contact_load_at` at that position. The offset tip and tangential speed
+make the starting and ending moments measurably different.
 
 ### Self-contact within one surface
 
@@ -4541,6 +4592,17 @@ Run `bash src/tests/rust/auxref.sh build out/auxref dist-runtime` with Chrono_co
 - Maximum component errors against C++ were below 5.4 × 10⁻¹³ m in position, 4.1 × 10⁻¹² m/s in velocity and 2.15 × 10⁻¹¹ m/s² in acceleration. Native and Wasm replay agreed within 4.5 × 10⁻¹³ across compared fields. The fixture exercises two Wasm checkpoint restores and an independent native midpoint replay.
 - The optional RF01 section stores each nonidentity REF pose in COM axes. Legacy chassis checkpoints retain their COM-local meshes. New chassis installs store the mesh in REF. Collision bounds, primitives, mesh pairs, sensor targets and default SCM geometry follow REF. Native tests check torque about COM for offset frictionless spheres with penalty contact, PSOR and coupled BB.
 - Outstanding work includes raw quaternion derivative compatibility and automatic rebasing of attached markers.
+
+## Inclined prismatic joint
+
+`bash src/tests/rust/joint-prismatic.sh BUILD OUT` repeats Case 02 of
+`utest_JOINT_prismatic.cpp` and then rotates the whole scene. Over
+1,000 steps per orientation the Rust transverse drift stays below
+1e−11 m. At step one C++ retains a force error of
+(9.80665 / √2)(40/41)³⁰⁰ N after 300 PSOR sweeps. Rust eliminates
+the coupling algebraically. Both replays account for this first-step
+residual and compare subsequent moments and forces to 2e−7 N·m and
+1e−7 N respectively. The largest allowed position error is 1.1e−9 m.
 
 ## Direct and Lock revolute joints
 

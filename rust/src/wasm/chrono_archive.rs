@@ -1,7 +1,7 @@
 //! Each Wasm instance owns a ChArchiveJSON model or checkpoint and an
 //! independent, lazily constructed simulation starting at its saved time.
 use super::geometry::{DATA, INPUT};
-use crate::chrono_archive::{Simulation, SystemArchive};
+use crate::chrono_archive::{MotorKind, Simulation, SystemArchive};
 use std::cell::RefCell;
 
 struct Loaded {
@@ -53,6 +53,16 @@ pub extern "C" fn chrono_archive_read() -> usize {
 #[no_mangle]
 pub extern "C" fn chrono_archive_read_checkpoint() -> usize {
     load(SystemArchive::from_checkpoint).unwrap_or(0)
+}
+
+/// Command kind by link index. Preserve the four-ID archive record layout.
+#[no_mangle]
+pub extern "C" fn chrono_archive_motor_kind(index: usize) -> i32 {
+    match LOADED.with_borrow(|slot| slot.as_ref()?.archive.motor_kind(index)) {
+        Some(MotorKind::Speed) => 0,
+        Some(MotorKind::Angle) => 1,
+        None => -1,
+    }
 }
 
 fn write_json(json: Option<String>) -> usize {

@@ -1,7 +1,19 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
 //! Rational spline curves following ChLineNurbs and ChBasisToolsNurbs.
 
-use crate::{bspline::Basis, math::Vec3, quadrature::GaussLegendre};
+use crate::{bspline::Basis, line_spline::Line, math::Vec3, quadrature::GaussLegendre};
+
+/// A bounded ChLine projection, including the estimated point even if the
+/// iteration limit was reached before the requested tolerance.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Projection {
+    pub parameter: f64,
+    pub converged: bool,
+    pub point: Vec3,
+    pub distance: f64,
+    /// Unsigned inverse radius at the estimated parameter, if defined.
+    pub curvature: Option<f64>,
+}
 
 /// A 3D NURBS curve with positive weights. Public parameters run from 0 to 1.
 #[derive(Clone, Debug, PartialEq)]
@@ -52,17 +64,56 @@ impl Nurbs {
 
     /// World position at a normalized parameter, including both endpoints.
     pub fn evaluate(&self, t: f64) -> Option<Vec3> {
-        self.sample(self.knot(t)?, false)
+        Some(self.sample(self.knot(t)?, 0)?[0])
     }
 
     /// As in ChLineNurbs::GetTangent, return dP/du with respect to the actual
     /// knot coordinate u. This is neither unit length nor scaled by domain width.
     pub fn tangent(&self, t: f64) -> Option<Vec3> {
-        self.sample(self.knot(t)?, true)
+        Some(self.sample(self.knot(t)?, 1)?[1])
     }
 
-    fn sample(&self, u: f64, derivative: bool) -> Option<Vec3> {
-        let (first, rows) = self.basis.evaluate(u, usize::from(derivative))?;
+    /// Second derivative in knot coordinates. Like GetTangent, this uses the
+    /// right span at an interior knot and the left span at the final endpoint.
+    pub fn second_derivative(&self, t: f64) -> Option<Vec3> {
+        Some(self.sample(self.knot(t)?, 2)?[2])
+    }
+
+    /// Unsigned 3D curvature. At a join this is the one-sided span value.
+    /// Returns None for stationary points or unrepresentable derivatives.
+    pub fn curvature(&self, t: f64) -> Option<f64> {
+        let [_, tangent, second] = self.sample(self.knot(t)?, 2)?;
+        let speed = tangent.norm();
+        if speed == 0. || !speed.is_finite() {
+            return None;
+        }
+        if self.basis.degree() == 1 {
+            return Some(0.);
+        }
+        // Scale before taking the cross product to avoid cubing the speed.
+        let k = (tangent / speed).cross(second / speed).norm() / speed;
+        k.is_finite().then_some(k)
+    }
+
+    /// Project with the same bounded search as ChLine::FindNearestLinePoint.
+    /// This is an estimate, not a guarantee of a global minimum.
+    pub fn project(&self, target: Vec3, tolerance: f64) -> Option<Projection> {
+        let best = self.nearest(target, tolerance)?;
+        let point = self.evaluate(best.parameter)?;
+        let distance = (point - target).norm();
+        distance.is_finite().then(|| Projection {
+            parameter: best.parameter,
+            converged: best.converged,
+            point,
+            distance,
+            curvature: self.curvature(best.parameter),
+        })
+    }
+
+    // Rational derivatives through order two. Compute only the requested
+    // rows so a large higher derivative cannot invalidate a lower one.
+    fn sample(&self, u: f64, order: usize) -> Option<[Vec3; 3]> {
+        let (first, rows) = self.basis.evaluate(u, order)?;
         let end = first + rows[0].len();
         let points = &self.points[first..end];
         let weights = &self.weights[first..end];
@@ -76,7 +127,12 @@ impl Nurbs {
             .fold(0., f64::max);
         let mut sum = 0.;
         let mut numerator = Vec3::ZERO;
-        let origin = if derivative { points[0] } else { Vec3::ZERO };
+        let origin = if order == 0 {
+            Vec3::ZERO
+        } else {
+            // Anchor at an active control, including the final endpoint.
+            points[rows[0].iter().position(|&n| n != 0.)?]
+        };
         for ((&p, &w), &n) in points.iter().zip(weights).zip(&rows[0]) {
             if n == 0. {
                 continue;
@@ -89,20 +145,30 @@ impl Nurbs {
             return None;
         }
         let delta = numerator / sum;
-        let result = if derivative {
-            // Quotient rule, translated to the first active point to avoid
-            // injecting the absolute position into the derivative.
-            let mut tangent = Vec3::ZERO;
+        let mut result = [origin + delta, Vec3::ZERO, Vec3::ZERO];
+        if order > 0 {
+            // Differentiate W P = sum_i N_i w_i p_i. Subtract the translated
+            // curve point inside each sum to suppress translation error.
+            let mut d_weight = 0.;
             for ((&p, &w), &dn) in points.iter().zip(weights).zip(&rows[1]) {
                 if dn != 0. {
-                    tangent += ((p - origin) - delta) * (dn * (w / scale));
+                    let factor = dn * (w / scale);
+                    result[1] += ((p - origin) - delta) * factor;
+                    d_weight += factor;
                 }
             }
-            tangent / sum
-        } else {
-            delta
-        };
-        result.is_finite().then_some(result)
+            result[1] /= sum;
+            if order == 2 {
+                let mut second = Vec3::ZERO;
+                for ((&p, &w), &ddn) in points.iter().zip(weights).zip(&rows[2]) {
+                    if ddn != 0. {
+                        second += ((p - origin) - delta) * (ddn * (w / scale));
+                    }
+                }
+                result[2] = (second - result[1] * (2. * d_weight)) / sum;
+            }
+        }
+        result[order].is_finite().then_some(result)
     }
 
     /// Arc length summed over nonempty knot spans (jumps are excluded).
@@ -123,7 +189,9 @@ impl Nurbs {
                 (self.points[i] - self.points[i - 1]).norm()
             } else {
                 let panel = |x, y| {
-                    rule.integrate(x, y, |u| self.sample(u, true).map_or(f64::NAN, Vec3::norm))
+                    rule.integrate(x, y, |u| {
+                        self.sample(u, 1).map_or(f64::NAN, |v| v[1].norm())
+                    })
                 };
                 panels = panels.checked_sub(1)?;
                 let first = panel(a, b)?;

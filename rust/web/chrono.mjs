@@ -826,8 +826,9 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             });
             return { family, mask, material };
         },
-        // World-space contact force and torque about the body center from the last successful step.
+        // Last successful step's world load about the starting COM or a chosen world point.
         contactLoad: body => bodyLoad(wasm.body_contact_load, body),
+        contactLoadAt: (body, point) => bodyLoad(wasm.body_contact_load_at, body, ...vector(point)),
         solveContactRows: (inverseMass, freeVelocity, rows, friction, options = {}) =>
             solveContactRows(wasm, inverseMass, freeVelocity, rows, friction, options),
         apgdSolveStats() {
@@ -1109,6 +1110,14 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         addPrismatic(a, b, point, axis) {
             check(wasm.anchored_joint(3, id(a), id(b), ...vector(point), ...vector(axis)));
+            return wasm.joint_count() - 1;
+        },
+        // Last step's world force and torque on A about its updated guide anchor.
+        prismaticReaction(handle) {
+            const count = wasm.prismatic_reaction(index(handle, wasm.joint_count()));
+            check(count === 6);
+            const values = Array.from(geometryResult(wasm, count));
+            return { force: values.slice(0, 3), torque: values.slice(3) };
         },
         // Chassis-local mounting frame. The rack translates along its local Y axis.
         addSteering(chassis, json, location = [0, 0, 0], rotation = [1, 0, 0, 0]) {
@@ -5538,6 +5547,25 @@ export async function parseMesh(source, format, text, elements) {
             const solved = result(wasm.field_solve(coefficient, capacity, dt ?? 0, tolerance, maxIterations));
             return { energy: solved[0], values: solved.subarray(1, n + 1), reactions: solved.subarray(n + 1) };
         },
+        solveElectrostatics({ permittivity, electrodes, tolerance = 1e-9, maxIterations = 5000 } = {}) {
+            check(nt > 0 && Number.isFinite(permittivity) && permittivity > 0);
+            check(Number.isFinite(tolerance) && tolerance > 0 && tolerance < 1);
+            check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 0xffffffff);
+            check(electrodes instanceof Map && electrodes.size > 0);
+            const names = Array.from(electrodes.keys());
+            check(names.every(name => typeof name === "string" && name.length && !name.includes("\0")));
+            writeText(wasm, names.join("\0"));
+            input(Array.from(electrodes.values()));
+            const solved = result(wasm.field_electrostatics(permittivity, tolerance, maxIterations));
+            const start = 1 + names.length;
+            const charges = new Map(names.map((name, i) => [name, solved[i + 1]]));
+            return {
+                values: solved.subarray(start, start + n),
+                reactions: solved.subarray(start + n, start + 2 * n),
+                charges, energy: solved[0],
+                electricField: rows(solved.subarray(start + 2 * n), 3),
+            };
+        },
         gradients(values, bary = [0.25, 0.25, 0.25, 0.25]) {
             check(nt > 0 && values?.length === n && bary?.length === 4 && Array.from(bary).every(Number.isFinite));
             input(values);
@@ -6055,6 +6083,26 @@ export async function createRotation(source) {
     };
 }
 
+// Each live path or spline has its own Wasm memory. Copy only the sample
+// coordinates between instances so edits and retiming are always visible.
+const curveInstances = new WeakMap();
+function registerCurve(wasm, line) {
+    curveInstances.set(line, wasm);
+    line.curveDistance = (other, samples = 32) => {
+        const peer = curveInstances.get(other);
+        check(peer && Number.isInteger(samples) && samples > 0 && samples <= 1_000_000);
+        function pass(source, target, sum, maximum, last) {
+            const xyz = geometryResult(source, source.line_distance_samples(samples));
+            writeVectors(target, target.mesh_values, xyz);
+            return geometryResult(target, target.line_distance_pass(samples, sum, maximum, last));
+        }
+        const totals = pass(peer, wasm, 0, 0, false);
+        const [mean, maximum] = pass(wasm, peer, ...totals, true);
+        return { mean, maximum };
+    };
+    return line;
+}
+
 // The public input is normalized. GetTangent returns dP/du in knot coordinates.
 export async function createNurbs(source, options) {
     return buildSplineCurve(source, options, true);
@@ -6096,12 +6144,30 @@ async function buildSplineCurve(source, { degree, points, knots, weights, closed
             return { parameter, converged: Boolean(ok) };
         }
     };
-    if (rational) line.arcLength = () => {
-        const length = wasm.nurbs_length();
-        check(Number.isFinite(length));
-        return length;
-    };
-    return line;
+    if (rational) Object.assign(line, {
+        arcLength() {
+            const length = wasm.nurbs_length();
+            check(Number.isFinite(length));
+            return length;
+        },
+        secondDerivative(t) {
+            check(Number.isFinite(t) && t >= 0 && t <= 1);
+            return Array.from(geometryResult(wasm, wasm.nurbs_second_derivative(t)));
+        },
+        curvature(t) {
+            check(Number.isFinite(t) && t >= 0 && t <= 1);
+            const k = wasm.nurbs_curvature(t);
+            return Number.isFinite(k) ? k : null;
+        },
+        project(target, tolerance = 1e-4) {
+            check(Number.isFinite(tolerance) && tolerance >= 0);
+            const [parameter, ok, x, y, z, distance, k] =
+                geometryResult(wasm, wasm.nurbs_project(...vector(target), tolerance));
+            return { parameter, converged: Boolean(ok), point: [x, y, z], distance,
+                curvature: Number.isFinite(k) ? k : null };
+        },
+    });
+    return registerCurve(wasm, line);
 }
 
 // Scalar motion spline. Supply either controlPoints or [x, derivative, value]
@@ -6572,7 +6638,7 @@ export async function createLinePath(source, { pieces, closed = false }) {
         check(Number.isFinite(t));
         return Array.from(geometryResult(wasm, wasm.line_path_sample(t, tangent)));
     }
-    return {
+    return registerCurve(wasm, {
         evaluate: t => sample(t, false),
         tangent: t => sample(t, true),
         duration: () => wasm.line_path_info(0),
@@ -6603,7 +6669,7 @@ export async function createLinePath(source, { pieces, closed = false }) {
         setDuration(total) {
             check(Number.isFinite(total) && total > 0 && wasm.line_path_set_duration(total));
         },
-    };
+    });
 }
 
 // Mutable motion sample with its own backward-difference history. Rotation
@@ -7422,7 +7488,7 @@ export async function loadSystemArchive(source, text) {
     return systemArchive(source, text, false);
 }
 
-// Restart a saved ChArchiveJSON motor system. reset() restores the saved
+// Restart a saved ChArchiveJSON speed motor system. reset() restores the saved
 // clock and motion with zero torque until the next step. Motor edits are
 // disabled. toJson() writes the saved angle as each motor's restart offset.
 export async function loadSystemCheckpoint(source, text) {
@@ -7473,8 +7539,15 @@ async function systemArchive(source, text, checkpoint) {
     }
     return {
         bodyIds, motors,
+        motorKind(index) {
+            check(Number.isInteger(index) && index >= 0 && index < m);
+            // Earlier readers accepted only rotation speed motors.
+            const kind = wasm.chrono_archive_motor_kind?.(index) ?? 0;
+            check(kind === 0 || kind === 1);
+            return kind === 0 ? "speed" : "angle";
+        },
         toJson: () => json(wasm.chrono_archive_json),
-        // Save the live clock and motion after a successful step. Loading,
+        // Save a speed-only system after a successful step. Loading,
         // resetting or editing the model requires another step before saving.
         checkpointJson: () => json(wasm.chrono_archive_checkpoint_json),
         sample(id, time) {
@@ -7495,4 +7568,30 @@ async function systemArchive(source, text, checkpoint) {
             return snapshot(wasm.chrono_archive_step(dt));
         },
     };
+}
+
+// Compact column-major Mat33 batches, with no SIMD padding. Each method
+// returns a flat Float64Array. normalEquations returns 11,21,31,22,32,33.
+// Chrono's inverse and inverseTranspose return zero for determinant <= 0.
+export async function createMatrixBatch(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.multicore_matrix === "function");
+    const methods = [
+        "multiply", "transposeMultiply", "multiplyTranspose", "multiplyVector",
+        "transpose", "normalEquations", "outerProduct", "skewSymmetric",
+        "add", "subtract", "scale", "abs", "determinant", "trace", "adjoint",
+        "adjointTranspose", "inverse", "inverseTranspose", "norm", "normSquared",
+        "innerProduct", "doubleDot", "largestColumnNormalized", "skewSymmetricAlt",
+        "diagonalMultiply",
+    ];
+    function batch(code, left, right = []) {
+        for (const v of [left, right]) {
+            check((Array.isArray(v) || ArrayBuffer.isView(v)) && v.length <= 9 * 65536);
+        }
+        writeVectors(wasm, wasm.mesh_values, left, right);
+        const size = wasm.multicore_matrix(code, left.length);
+        check(size >= 0);
+        return size ? geometryResult(wasm, size) : new Float64Array();
+    }
+    return Object.fromEntries(methods.map((name, code) => [name, (a, b) => batch(code, a, b)]));
 }

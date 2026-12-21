@@ -7,8 +7,10 @@ function requireValue(ok, name) {
 }
 
 function vector(value, name, size = 3) {
-    requireValue(value?.length === size && Array.from(value).every(Number.isFinite), name);
-    return Array.from(value);
+    requireValue(value?.length === size, name);
+    const result = Array.from(value);
+    requireValue(result.length === size && result.every(Number.isFinite), name);
+    return result;
 }
 
 function dimensions(value, size) {
@@ -104,18 +106,37 @@ function configure({
 }
 
 export async function createEmitter(source, config = {}) {
-    const { seed = 1 } = config;
+    const { seed = 1, chronoFlow = false } = config;
+    flag(chronoFlow, "chronoFlow");
     requireValue(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff, "seed");
     const data = configure(config);
     const result = await WebAssembly.instantiate(source);
     const wasm = (result.instance ?? result).exports;
     const buffer = wasm.emitter_buffer() >>> 0;
     new Float64Array(wasm.memory.buffer, buffer, data.length).set(data);
-    requireValue(wasm.emitter_init(seed) === 1, "configuration");
+    const init = chronoFlow ? wasm.emitter_init_chrono : wasm.emitter_init;
+    requireValue(init && init(seed) === 1, "configuration");
     return {
-        step(dt) {
+        // With an owner, config.position and config.rotation are local
+        // outlet coordinates. The caller supplies the absolute state each step.
+        step(dt, owner) {
             requireValue(Number.isFinite(dt) && dt > 0, "time step");
-            const count = wasm.emitter_step(dt);
+            let count;
+            if (owner === undefined) {
+                count = wasm.emitter_step(dt);
+            } else {
+                requireValue(wasm.emitter_step_moving && owner && typeof owner === "object" &&
+                    !Array.isArray(owner) && !ArrayBuffer.isView(owner) &&
+                    Object.keys(owner).every(key => ["position", "rotation", "velocity",
+                        "angularVelocity", "inheritSpeed"].includes(key)), "owner");
+                const { position = zero, rotation: q = identity, velocity = zero,
+                    angularVelocity = zero, inheritSpeed = true } = owner;
+                const state = [...vector(position, "owner position"), ...rotation(q),
+                    ...vector(velocity, "owner velocity"), ...vector(angularVelocity, "owner angular velocity"),
+                    flag(inheritSpeed, "inheritSpeed")];
+                new Float64Array(wasm.memory.buffer, buffer, 14).set(state);
+                count = wasm.emitter_step_moving(dt);
+            }
             if (count < 0) throw new RangeError("Emitter step failed");
             const offset = wasm.emitter_data() >>> 0;
             if (!offset) throw new RangeError("Emitter snapshot allocation failed");

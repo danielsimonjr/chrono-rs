@@ -398,6 +398,22 @@ pub(crate) struct ContactStep<'a> {
     pub local_spins: &'a [Vec3],
 }
 
+/// World-space reaction on joint body A.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct JointReaction {
+    /// Force in newtons.
+    pub force: Vec3,
+    /// Moment in newton-metres about the joint anchor at the end of the step.
+    pub torque: Vec3,
+}
+
+#[derive(Default)]
+pub(crate) struct Projection {
+    pub drives: Vec<f64>,
+    pub sliders: Vec<(usize, JointReaction)>,
+    pub stats: Option<SolveStats>,
+}
+
 // Solve J*v + C(q)/dt = 0 (or >= 0 for limits), then correct the trial drift.
 pub(crate) fn project(
     (solver, settings): (Solver, SolverSettings),
@@ -407,10 +423,13 @@ pub(crate) fn project(
     previous: &[Body],
     bodies: &mut [Body],
     dt: f64,
-) -> Result<(Vec<f64>, Option<SolveStats>), ()> {
-    let mut reactions = vec![0.; joints.len()];
+) -> Result<Projection, ()> {
+    let mut result = Projection {
+        drives: vec![0.; joints.len()],
+        ..Projection::default()
+    };
     if joints.is_empty() && contacts.is_none() && shafts.is_none() {
-        return Ok((reactions, None));
+        return Ok(result);
     }
     let mut inv = Vec::with_capacity(6 * bodies.len());
     let coupled = contacts.is_some() && solver.coupled_contacts();
@@ -442,6 +461,7 @@ pub(crate) fn project(
     }
     let mut constraints = Vec::new();
     let mut drives = Vec::new();
+    let mut sliders = Vec::new();
     for (index, &joint) in joints.iter().enumerate() {
         match joint {
             Joint::Distance { a, b, length, mode }
@@ -576,7 +596,9 @@ pub(crate) fn project(
                 // rotation lets us eliminate B's anchor lever from these rows.
                 let reference = local_a - relative.rotate(local_b);
                 let displacement = arm - qa.rotate(reference);
-                for n in perpendiculars(axis) {
+                let basis = perpendiculars(axis);
+                sliders.push((index, constraints.len(), basis));
+                for n in basis {
                     // Differentiating the rotating transverse directions gives
                     // n · (vB - vA - omegaA x (pB - pA)), including slider travel.
                     let mut jac = row(a, -n);
@@ -629,7 +651,7 @@ pub(crate) fn project(
         }
     }
     if constraints.is_empty() {
-        return Ok((reactions, None));
+        return Ok(result);
     }
     let (velocity, stats) = if solver == Solver::Apgd {
         let result = settings
@@ -781,7 +803,25 @@ pub(crate) fn project(
         if !effort.is_finite() {
             return Err(());
         }
-        reactions[index] = effort;
+        result.drives[index] = effort;
+    }
+    for (index, start, [u, v]) in sliders {
+        let Joint::Prismatic { a, b, local_a, .. } = joints[index] else {
+            unreachable!()
+        };
+        let rows = &constraints[start..start + 5];
+        // The two transverse and three angular rows apply positive impulses
+        // at B's COM. Shift the opposite wrench to A's moving guide anchor.
+        let force = -(rows[0].lambda * u + rows[1].lambda * v) / dt;
+        let couple = -Vec3::new(rows[2].lambda, rows[3].lambda, rows[4].lambda) / dt;
+        let arm = bodies[b].position - bodies[a].frame().transform_point(local_a);
+        let torque = couple + arm.cross(force);
+        if !force.is_finite() || !torque.is_finite() {
+            return Err(());
+        }
+        result
+            .sliders
+            .push((index, JointReaction { force, torque }));
     }
     if let Some(ContactStep { hits, loads, .. }) = contacts {
         contact::accumulate(
@@ -794,7 +834,8 @@ pub(crate) fn project(
             coupled,
         )?;
     }
-    Ok((reactions, stats))
+    result.stats = stats;
+    Ok(result)
 }
 
 mod checkpoint;

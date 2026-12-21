@@ -1,10 +1,10 @@
 //! Native dynamics for archived rotation motors.
 
-use super::{functions::Functions, Motor};
+use super::{functions::Functions, AngleMotor, Motor};
 use crate::{
     drive::Drive,
     joints::Joint,
-    math::Vec3,
+    math::{Quat, Vec3},
     physics::{Body, System},
     vehicle_json::Object,
 };
@@ -26,7 +26,25 @@ pub struct Simulation {
     drives: Vec<usize>,
     functions: Functions,
     commands: Vec<u32>,
+    angle_drives: Vec<(usize, AngleMotor)>,
+    recovery_speed: f64,
+    torque_scales: Vec<f64>,
     archive: Option<SaveState>,
+}
+
+impl AngleMotor {
+    // ChLinkMotorRotationAngle::Update adds a shadow frame on the first
+    // marker. Keep the sign even when the target changes by a whole turn.
+    fn residual(&self, bodies: &[Body], command: f64) -> Option<Quat> {
+        let target = command + self.offset;
+        if !target.is_finite() {
+            return None;
+        }
+        let a = bodies[self.first].orientation * self.markers[0];
+        let b = bodies[self.second].orientation * self.markers[1];
+        let q = b.conjugate() * (a * Quat::from_axis_angle(Vec3::Z, -target));
+        (q.x.abs() <= 1e-10 && q.y.abs() <= 1e-10).then_some(q)
+    }
 }
 
 impl Simulation {
@@ -99,6 +117,13 @@ impl Simulation {
             drives,
             functions,
             commands: motors.iter().map(|m| m.function).collect(),
+            angle_drives: motors
+                .iter()
+                .enumerate()
+                .filter_map(|(i, m)| m.angle.map(|motor| (i, motor)))
+                .collect(),
+            recovery_speed: 0.6,
+            torque_scales: vec![1.; motors.len()],
             archive: None,
         })
     }
@@ -113,6 +138,11 @@ impl Simulation {
     /// Attach the validated source once, after restoring the clock.
     pub(super) fn with_archive(mut self, source: Object) -> Option<Self> {
         let sys = source.object("sys")?;
+        if !self.angle_drives.is_empty() {
+            self.recovery_speed = sys.number("max_penetration_recovery_speed")?;
+            // The live checkpoint writer currently reconstructs speed motors only.
+            return Some(self);
+        }
         let steps = u64::from(sys.id("stepcount")?);
         let links = sys.object("assembly")?.objects("links")?;
         if links.len() != self.drives.len() {
@@ -131,7 +161,7 @@ impl Simulation {
         Some(self)
     }
 
-    /// Serialize the latest accepted state. Requires a successful step since
+    /// Serialize the latest accepted speed-only state. Requires a successful step since
     /// loading, including when the source was itself a checkpoint. An archive
     /// format limit can prevent export without interrupting the simulation.
     pub fn checkpoint_json(&self) -> Option<String> {
@@ -146,15 +176,10 @@ impl Simulation {
         )
     }
 
-    /// Advance the entire system. Failed steps leave time and reactions unchanged.
-    pub fn step(&mut self, dt: f64) -> Option<()> {
-        // EulerImplicitLinearized loads both Ct and the auxiliary angle
-        // derivative before scattering the new time. For a centered rotor
-        // the auxiliary angle and the hinge advance by the same dt * speed.
-        let speeds = self.functions.commands(&self.commands, self.time())?;
-        let mut updates = Vec::with_capacity(self.drives.len());
-        for (&id, &speed) in self.drives.iter().zip(&speeds) {
-            let Joint::Drive(mut drive) = self.system.joints[id] else {
+    fn advance(system: &mut System, drives: &[usize], speeds: &[f64], dt: f64) -> Option<()> {
+        let mut updates = Vec::with_capacity(drives.len());
+        for (&id, &speed) in drives.iter().zip(speeds) {
+            let Joint::Drive(mut drive) = system.joints[id] else {
                 return None;
             };
             if !drive.set_speed(speed) {
@@ -165,14 +190,58 @@ impl Simulation {
         // The solver rolls back motion and reactions on failure. Restore the
         // old motor targets too, without cloning bodies or the command graph.
         let swap = |system: &mut System, updates: &mut [Joint]| {
-            for (&id, joint) in self.drives.iter().zip(updates) {
+            for (&id, joint) in drives.iter().zip(updates) {
                 std::mem::swap(&mut system.joints[id], joint);
             }
         };
-        swap(&mut self.system, &mut updates);
-        if self.system.step(dt).is_err() {
-            swap(&mut self.system, &mut updates);
+        swap(system, &mut updates);
+        if system.step(dt).is_err() {
+            swap(system, &mut updates);
             return None;
+        }
+        Some(())
+    }
+
+    /// Advance the entire system. Failed steps leave time and reactions unchanged.
+    pub fn step(&mut self, dt: f64) -> Option<()> {
+        let t = self.time();
+        let end = t + dt;
+        if !end.is_finite() || end <= t {
+            return None;
+        }
+        let mut speeds = self.functions.commands(&self.commands, t)?;
+        if self.angle_drives.is_empty() {
+            Self::advance(&mut self.system, &self.drives, &speeds, dt)?;
+        } else {
+            let ids = self.angle_drives.iter().map(|&(i, _)| self.commands[i]);
+            let targets = self.functions.angle_commands(ids, t, end)?;
+            let mut scales = vec![1.; self.drives.len()];
+            for (&(i, motor), &(slope, _)) in self.angle_drives.iter().zip(&targets) {
+                let q = motor.residual(self.bodies(), speeds[i])?;
+                // Along the common Z axis, Cq = q.w / 2 and Ct = -slope / 2.
+                // Only C/dt is clamped. Reject the singular half-turn row.
+                if q.w.abs() <= 1e-12 {
+                    return None;
+                }
+                let correction = (q.z / dt).clamp(-self.recovery_speed, self.recovery_speed);
+                speeds[i] = (slope - 2. * correction) / q.w;
+                scales[i] = q.w;
+            }
+            // Chrono scatters reactions after updating the marker frames.
+            // Stage this solve so a bad outgoing projection cannot commit a
+            // partial state. A unit-speed row already includes the incoming
+            // projection, so replace it with the outgoing one in the torque.
+            let mut trial = self.system.clone();
+            Self::advance(&mut trial, &self.drives, &speeds, dt)?;
+            for (&(i, motor), (_, target)) in self.angle_drives.iter().zip(targets) {
+                let outgoing = motor.residual(trial.bodies(), target)?;
+                scales[i] = outgoing.w / scales[i];
+                if !(trial.drive_reaction(self.drives[i])? * scales[i]).is_finite() {
+                    return None;
+                }
+            }
+            self.torque_scales = scales;
+            self.system = trial;
         }
         if let Some(save) = &mut self.archive {
             // Quaternion orientation alone cannot distinguish complete turns.
@@ -200,7 +269,7 @@ impl Simulation {
         let joint = *self.drives.get(index)?;
         // The archive clock may already be positive when this simulation
         // starts. No solved reaction exists until its first successful step.
-        Some(self.system.drive_reaction(joint).unwrap_or_default())
+        Some(self.system.drive_reaction(joint).unwrap_or_default() * self.torque_scales[index])
     }
 }
 
@@ -227,6 +296,7 @@ mod tests {
                 frame: Frame::IDENTITY,
                 id: 1,
                 function: 3,
+                angle: None,
             },
             Motor {
                 first: 2,
@@ -234,6 +304,7 @@ mod tests {
                 frame: Frame::new(tilted.position, tilted.orientation),
                 id: 2,
                 function: 4,
+                angle: None,
             },
         ];
         (vec![ground, rotor, tilted], motors)

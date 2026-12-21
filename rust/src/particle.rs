@@ -6,6 +6,7 @@ pub mod random;
 pub mod shape;
 
 use crate::{
+    kinematics::MovingFrame,
     math::{Frame, Vec3},
     physics::{Body, System},
 };
@@ -35,18 +36,53 @@ pub struct Config {
     pub owner_angular_velocity: Vec3,
 }
 
+/// Prescribed owner state at the start of an emission interval.
+/// Velocities are in world axes, measured at the origin of `frame`.
+#[derive(Clone, Copy, Debug)]
+pub struct SourceMotion {
+    pub frame: Frame,
+    pub velocity: Vec3,
+    pub angular_velocity: Vec3,
+    pub inherit_speed: bool,
+}
+
+impl From<MovingFrame> for SourceMotion {
+    /// Attach the outlet to a moving frame, inheriting its point velocity.
+    fn from(owner: MovingFrame) -> Self {
+        Self {
+            frame: owner.frame,
+            velocity: owner.velocity,
+            angular_velocity: owner.angular_velocity,
+            inherit_speed: true,
+        }
+    }
+}
+
 impl Config {
-    fn generate(&self, rng: &mut Rng, dt: f64) -> Option<Body> {
-        let q = self.frame.rotation;
+    fn stationary_outlet(&self) -> SourceMotion {
+        SourceMotion {
+            frame: self.frame,
+            velocity: self.owner_velocity,
+            angular_velocity: self.owner_angular_velocity,
+            inherit_speed: true,
+        }
+    }
+
+    fn generate(&self, rng: &mut Rng, dt: f64, source: SourceMotion) -> Option<Body> {
+        let q = source.frame.rotation;
         let offset = q.rotate(self.position.sample(rng)?);
         let orientation = q * self.alignment.sample(rng)?;
         let mut body = shape::sample(&self.families, rng)?;
         body.orientation = orientation;
-        body.position = self.frame.position + offset;
-        let owner = self.owner_velocity + self.owner_angular_velocity.cross(offset);
-        body.velocity = owner + q.rotate(self.velocity.sample(rng)?);
-        body.angular_velocity =
-            self.owner_angular_velocity + q.rotate(self.angular_velocity.sample(rng)?);
+        body.position = source.frame.position + offset;
+        let owner = source.velocity + source.angular_velocity.cross(offset);
+        body.velocity = q.rotate(self.velocity.sample(rng)?);
+        body.angular_velocity = q.rotate(self.angular_velocity.sample(rng)?);
+        if source.inherit_speed {
+            body.velocity += owner;
+            body.angular_velocity += source.angular_velocity;
+        }
+        // C++ subtracts the owner jitter even when inheritance is off.
         if self.jitter {
             body.position += body.velocity * (rng.uniform() * dt) - owner * (rng.uniform() * dt);
         }
@@ -81,7 +117,7 @@ impl Emitter {
             trigger.matches(Vec3::ZERO, Vec3::ZERO)?;
         }
         // Check material bounds and all distributions without consuming a draw.
-        config.generate(&mut Rng::new(seed), 0.)?;
+        config.generate(&mut Rng::new(seed), 0., config.stationary_outlet())?;
         Some(Self {
             config,
             rng: Rng::new(seed),
@@ -107,6 +143,36 @@ impl Emitter {
     /// Advance the complete batch or leave particles, counters, time and
     /// random stream unchanged. The active limit applies before removals.
     pub fn step(&mut self, dt: f64) -> Option<()> {
+        self.advance(dt, self.config.stationary_outlet())
+    }
+
+    /// Advance with a ChParticleEmitter-style owner pre-transform. The
+    /// configured outlet frame is local to this owner. This call replaces
+    /// the configured owner speeds only for this step. Existing particles
+    /// continue their own trajectories. On failure the entire step rolls back.
+    pub fn step_moving(&mut self, dt: f64, mut owner: SourceMotion) -> Option<()> {
+        let norm = owner.frame.rotation.norm();
+        if !norm.is_finite()
+            || norm < f64::MIN_POSITIVE
+            || !owner.frame.position.is_finite()
+            || !owner.velocity.is_finite()
+            || !owner.angular_velocity.is_finite()
+        {
+            return None;
+        }
+        owner.frame.rotation = owner.frame.rotation.normalized();
+        // Transport the reference speed to the outlet origin first. Each
+        // sampled particle then contributes its own additional moment arm.
+        let arm = owner.frame.rotation.rotate(self.config.frame.position);
+        owner.velocity += owner.angular_velocity.cross(arm);
+        owner.frame = owner.frame * self.config.frame;
+        if !owner.frame.position.is_finite() || !owner.velocity.is_finite() {
+            return None;
+        }
+        self.advance(dt, owner)
+    }
+
+    fn advance(&mut self, dt: f64, source: SourceMotion) -> Option<()> {
         let time = self.time + dt;
         if !time.is_finite() || time <= self.time {
             return None;
@@ -122,7 +188,7 @@ impl Emitter {
             if trial.bodies().len() >= MAX_ACTIVE {
                 return None;
             }
-            let body = self.config.generate(&mut rng, dt)?;
+            let body = self.config.generate(&mut rng, dt, source)?;
             flow.record(body.mass())?;
             trial.add_body(body);
         }
