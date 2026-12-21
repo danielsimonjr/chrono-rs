@@ -1736,6 +1736,48 @@ projection_export!(mesh_step_projected_mixed, Mixed, edge_count);
 projection_export!(mesh_step_projected_mixed_impacts, MixedImpacts, edge_count);
 projection_export!(mesh_step_projected_swept_mixed, SweptMixed, edge_count);
 
+/// Read triangle contact records and replace them with XYZ forces on side B.
+#[no_mangle]
+pub extern "C" fn mesh_step_smc_contacts(
+    dt: f64,
+    count: usize,
+    kn: f64,
+    kt: f64,
+    gn: f64,
+    gt: f64,
+    adhesion: f64,
+) -> i32 {
+    DATA.with_borrow_mut(|data| {
+        if count.checked_mul(TRIANGLE_CONTACT_WIDTH) != Some(data.len()) {
+            return -1;
+        }
+        let mut contacts = Vec::with_capacity(count);
+        for record in data.as_chunks::<TRIANGLE_CONTACT_WIDTH>().0 {
+            let Some(hit) = triangle_impact(record) else {
+                return -1;
+            };
+            contacts.push(hit.contact);
+        }
+        let material = crate::physics::SmcMaterial {
+            kn,
+            kt,
+            gn,
+            gt,
+            adhesion,
+            adhesion_dmt: 0.,
+        };
+        let Ok(forces) = MESH.with_borrow_mut(|m| m.step_smc_contacts(dt, &contacts, material))
+        else {
+            return -1;
+        };
+        data.clear();
+        for f in forces {
+            data.extend([f.x, f.y, f.z]);
+        }
+        count as i32
+    })
+}
+
 fn triangle_impact(record: &[f64]) -> Option<TriangleImpact> {
     let contact = TriangleContact {
         first: [index(record[0])?, index(record[1])?, index(record[2])?],
