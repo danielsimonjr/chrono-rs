@@ -1,8 +1,8 @@
 //! Slider-pendulum application of the constrained HHT integrator.
 use super::geometry::{DATA, INPUT};
 use crate::constrained_hht::{
-    AdaptiveHht, Convergence, Hht, JacobianUpdate, Model, SliderAssembly, SliderJoint,
-    SliderPendulum, State, StepControl, StepPolicy, StepReport,
+    AdaptiveHht, Convergence, Hht, JacobianUpdate, Model, NewmarkSettings, SliderAssembly,
+    SliderJoint, SliderPendulum, State, StepControl, StepPolicy, StepReport,
 };
 use std::cell::RefCell;
 
@@ -553,5 +553,75 @@ pub extern "C" fn slider_assembly_convergence(format: u32) -> usize {
                 .and_then(|(assembly, _)| assembly.convergence()),
             format,
         )
+    })
+}
+
+/// 0 and 1 select reduced EVERY_STEP and EVERY_ITERATION. The full
+/// assembly (2) reuses the update policy configured by its setter.
+#[no_mangle]
+pub extern "C" fn slider_newmark(
+    kind: u32,
+    dt: f64,
+    stiffness: f64,
+    gamma: f64,
+    beta: f64,
+    max_iterations: usize,
+    relative_tolerance: f64,
+    state_tolerance: f64,
+    multiplier_tolerance: f64,
+    accept_terminated: u32,
+) -> usize {
+    if !stiffness.is_finite()
+        || stiffness < 0.
+        || !(1..=256).contains(&max_iterations)
+        || accept_terminated > 1
+    {
+        return 0;
+    }
+    let settings = NewmarkSettings {
+        gamma,
+        beta,
+        max_iterations,
+        relative_tolerance,
+        state_tolerance,
+        multiplier_tolerance,
+        accept_terminated: accept_terminated == 1,
+    };
+    let result = match kind {
+        0 | 1 => PENDULUM.with_borrow_mut(|simulation| {
+            let (mut model, hht, mut state, _) = (*simulation)?;
+            let update = if kind == 0 {
+                JacobianUpdate::EveryStep
+            } else {
+                JacobianUpdate::EveryIteration
+            };
+            model.stiffness = stiffness;
+            let report = state.step_newmark(&model, dt, settings, update).ok()?;
+            if !model.energy(&state).is_finite() {
+                return None;
+            }
+            *simulation = Some((model, hht, state, None));
+            Some(report)
+        }),
+        2 => ASSEMBLY.with_borrow_mut(|simulation| {
+            let (assembly, _) = simulation.as_mut()?;
+            assembly.step_newmark(dt, stiffness, settings).ok()
+        }),
+        _ => None,
+    };
+    let Some(report) = result else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([
+            report.counts.iterations as f64,
+            report.counts.setup_calls as f64,
+            report.counts.solve_calls as f64,
+            f64::from(report.terminated),
+            report.dynamics_residual,
+            report.constraint_violation,
+        ]);
+        data.len()
     })
 }

@@ -1,7 +1,7 @@
 //! One descriptor snapshot per Wasm instance.
 use super::geometry::{index, DATA, INPUT};
 use crate::{
-    descriptor::{DescriptorRow, KrmBlock, MatrixPart, SystemDescriptor},
+    descriptor::{DescriptorRow, KrmBlock, MatrixPart, ProjectionRule, SystemDescriptor},
     sparsity::SparseMatrix,
     variables::Variables,
 };
@@ -28,6 +28,35 @@ impl<'a> Reader<'a> {
             1 => Some(true),
             _ => None,
         }
+    }
+
+    fn rules(&mut self) -> Option<Vec<ProjectionRule>> {
+        let mut rules = vec![];
+        while !self.0.is_empty() {
+            if rules.len() >= 4096 {
+                return None;
+            }
+            let row = self.id()?;
+            let rule = if self.flag()? {
+                let &[friction, rolling, spinning, cohesion] = self.take(4)? else {
+                    return None;
+                };
+                ProjectionRule::Contact {
+                    row,
+                    friction,
+                    rolling,
+                    spinning,
+                    cohesion,
+                }
+            } else {
+                let &[lower, upper] = self.take(2)? else {
+                    return None;
+                };
+                ProjectionRule::Boxed { row, lower, upper }
+            };
+            rules.push(rule);
+        }
+        Some(rules)
     }
 
     fn parse(&mut self, nv: usize, nb: usize, nc: usize) -> Option<SystemDescriptor> {
@@ -182,6 +211,11 @@ pub extern "C" fn descriptor_vector(kind: u32, scale: f64, index: usize, split: 
                     d.block_add(index, y, (kind == 11).then_some(x)).ok()?
                 }
                 13 | 14 => d.project(data, kind == 14).ok()?,
+                22 | 23 => {
+                    let (values, rules) = data.split_at_checked(split)?;
+                    d.project_mixed(values, kind == 23, &Reader(rules).rules()?)
+                        .ok()?
+                }
                 15 => {
                     let b = d.blocks().get(index)?;
                     let mut out = vec![u8::from(b.has_kr) as f64, b.variables.len() as f64];

@@ -7,6 +7,9 @@ use crate::{
 };
 use std::{cell::RefCell, collections::BTreeMap};
 
+mod library;
+pub use library::FunctionLibrary;
+
 // References can extend a path beyond the JSON parser's own depth limit.
 // FUNCT can visit one operand with many distinct arguments, even in a DAG.
 const MAX_DEPTH: usize = 32;
@@ -114,20 +117,24 @@ impl Law {
     }
 }
 
+const OPERATORS: &[(&str, Operator)] = &[
+    ("ADD", Operator::Add),
+    ("SUB", Operator::Sub),
+    ("MUL", Operator::Mul),
+    ("DIV", Operator::Div),
+    ("POW", Operator::Pow),
+    ("MAX", Operator::Max),
+    ("MIN", Operator::Min),
+    ("MODULO", Operator::Modulo),
+    ("FABS", Operator::Abs),
+    ("FUNCT", Operator::Compose),
+];
+
 fn operator(name: &str) -> Option<Operator> {
-    Some(match name {
-        "ADD" => Operator::Add,
-        "SUB" => Operator::Sub,
-        "MUL" => Operator::Mul,
-        "DIV" => Operator::Div,
-        "POW" => Operator::Pow,
-        "MAX" => Operator::Max,
-        "MIN" => Operator::Min,
-        "MODULO" => Operator::Modulo,
-        "FABS" => Operator::Abs,
-        "FUNCT" => Operator::Compose,
-        _ => return None,
-    })
+    OPERATORS
+        .iter()
+        .find(|(tag, _)| *tag == name)
+        .map(|&(_, op)| op)
 }
 
 #[derive(Clone, Debug, Default)]

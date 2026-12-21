@@ -80,6 +80,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 isTag(initial) && isTag(edited), "Invalid archive item");
             continue;
         }
+        if (name === "core-rebind-defaults") {
+            const [tag, ...numbers] = fields;
+            assert.ok(/^ChFunction[A-Za-z0-9_]+$/.test(tag) && numbers.length === 3 &&
+                numbers.every(x => x.trim() && Number.isFinite(Number(x))), "Invalid scalar constructor sample");
+            continue;
+        }
         if (name === "core-factory") {
             const [tag, version, ...traits] = fields;
             assert.ok(/^Ch[A-Za-z0-9_]+$/.test(tag) && /^\d+$/.test(version) &&
@@ -258,6 +264,7 @@ for (const path of [
     "src/chrono/utils/ChProfiler.h",
     "src/chrono_swig/interface/core/ChSystem.i",
     "src/chrono_mumps/ChMumpsEngine.h",
+    "src/chrono_pardisomkl/ChSolverPardisoMKL.h",
     "src/chrono_mumps/ChSolverMumps.h",
     "src/chrono_vehicle/wheeled_vehicle/ChSpindle.h",
     "src/chrono_vehicle/fmi/cosim/fmu2_wheeled_vehicle/FMU_WheeledVehicle.h",

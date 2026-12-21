@@ -128,3 +128,25 @@ pub extern "C" fn direct_factor_info() -> i32 {
         })
         .unwrap_or(-1)
 }
+
+/// Return accepted updates, residual infinity norm, backward error and x.
+#[no_mangle]
+pub extern "C" fn direct_refine(transpose: u32, max_refinements: usize, tolerance: f64) -> i32 {
+    if transpose > 1 {
+        return -1;
+    }
+    DIRECT
+        .with_borrow(|slot| {
+            let solver = slot.as_ref().ok_or(LinearError::InvalidInput)?;
+            let rhs = rhs_input(solver.size())?;
+            let (result, count) =
+                solver.solve_refined(&rhs, transpose != 0, max_refinements, tolerance)?;
+            DATA.with_borrow_mut(|out| {
+                out.clear();
+                out.extend([count as f64, result.residual_inf, result.backward_error]);
+                out.extend(result.x);
+                Ok(out.len() as i32)
+            })
+        })
+        .unwrap_or_else(error_code)
+}

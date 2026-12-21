@@ -22,6 +22,7 @@ mod hht;
 mod lumped;
 mod math_archive;
 mod sequence;
+mod settings;
 mod simulation;
 mod sweep;
 mod vi;
@@ -39,10 +40,12 @@ pub use admm::AdmmArchive;
 pub use apgd::ApgdArchive;
 pub use bb::BbArchive;
 pub use factory::{archive_class, inspect_archive, ArchiveClass, ArchiveUse, ARCHIVE_CLASSES};
-pub use hht::HhtArchive;
+pub use functions::FunctionLibrary;
+pub use hht::{HhtArchive, NewmarkArchive};
 pub use lumped::{LumpedArchive, LumpedPsorArchive};
 pub use math_archive::{FrameArchive, FrameGroup, MathArchive, MathValue};
 pub use sequence::SequenceArchive;
+pub use settings::{SystemSettingsArchive, SystemSolver};
 pub use simulation::Simulation;
 use std::collections::{BTreeMap, BTreeSet};
 pub use sweep::{ChronoPsorArchive, PJacobiArchive, ProjectedSweepArchive};
@@ -216,6 +219,11 @@ impl<'a> Metadata<'a> {
                 "_version_N6chrono8ChSolverE",
             ],
         )?;
+        let solver = sys.object("solver")?;
+        let class = archive_class(solver.string("_type")?, None)?;
+        if class.writes_version() {
+            require(solver, &[&format!("_version_{}", class.name)])?;
+        }
         for class in meta.function_classes {
             meta.versions.remove(format!("_version_{class}").as_str());
         }
@@ -285,30 +293,6 @@ fn check_system(sys: &Object, checkpoint: bool) -> Option<f64> {
     descriptor.id("_object_ID")?;
     let solver = sys.object("solver")?;
     solver.id("_object_ID")?;
-    if !fields(
-        solver,
-        &[
-            "_object_ID",
-            "_type",
-            "solver_type",
-            "verbose",
-            "m_max_iterations",
-            "m_warm_start",
-            "m_tolerance",
-            "m_omega",
-            "m_shlambda",
-        ],
-    ) || solver.string("_type")? != "ChSolverPSOR"
-        || solver.string("solver_type")? != "PSOR"
-        || solver.boolean("verbose")?
-        || solver.boolean("m_warm_start")?
-        || solver.id("m_max_iterations")? != 50
-        || solver.number("m_tolerance")? != 0.
-        || solver.number("m_omega")? != 1.
-        || solver.number("m_shlambda")? != 1.
-    {
-        return None;
-    }
     let a = sys.object("assembly")?;
     check_item(a, time)?;
     (fields(
@@ -530,7 +514,38 @@ impl SystemArchive {
         Self::read(Object::parse_archive(text)?, true)
     }
 
-    fn read(mut source: Object, checkpoint: bool) -> Option<Self> {
+    fn read(source: Object, checkpoint: bool) -> Option<Self> {
+        // Only the default solver can enter the motor simulator.
+        let solver = source.object("sys")?.object("solver")?;
+        if !fields(
+            solver,
+            &[
+                "_object_ID",
+                "_type",
+                "solver_type",
+                "verbose",
+                "m_max_iterations",
+                "m_warm_start",
+                "m_tolerance",
+                "m_omega",
+                "m_shlambda",
+            ],
+        ) || solver.string("_type")? != "ChSolverPSOR"
+            || solver.string("solver_type")? != "PSOR"
+            || solver.boolean("verbose")?
+            || solver.boolean("m_warm_start")?
+            || solver.id("m_max_iterations")? != 50
+            || solver.number("m_tolerance")? != 0.
+            || solver.number("m_omega")? != 1.
+            || solver.number("m_shlambda")? != 1.
+        {
+            return None;
+        }
+        Self::read_model(source, checkpoint)
+    }
+
+    // Called only after the selected reader has checked the entire solver payload.
+    fn read_model(mut source: Object, checkpoint: bool) -> Option<Self> {
         if !source.only_keys(&["sys"]) {
             return None;
         }

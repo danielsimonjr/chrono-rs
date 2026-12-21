@@ -50,7 +50,10 @@ impl ArchiveClass {
 
     // These classes serialize only base class versions.
     pub(super) fn writes_version(&self) -> bool {
-        !matches!(self.name, "ChFunctionCycloidal" | "ChSolverPSOR")
+        !matches!(
+            self.name,
+            "ChFunctionCycloidal" | "ChSolverAPGD" | "ChSolverPJacobi" | "ChSolverPSOR"
+        )
     }
 }
 
@@ -81,9 +84,13 @@ pub const ARCHIVE_CLASSES: &[ArchiveClass] = &[
     ArchiveClass::tagged("ChLinkMotorRotationSpeed"),
     ArchiveClass::tagged("ChPhysicsItem"),
     ArchiveClass::new("ChSolverADMM"),
+    ArchiveClass::new("ChSolverAPGD"),
+    ArchiveClass::new("ChSolverBB"),
+    ArchiveClass::new("ChSolverPJacobi"),
     ArchiveClass::new("ChSolverPSOR"),
     ArchiveClass::new("ChSystemDescriptor"),
     ArchiveClass::new("ChSystemNSC"),
+    ArchiveClass::new("ChTimestepperHHT"),
     ArchiveClass::new("ChVariablesBodyOwnMass"),
 ];
 

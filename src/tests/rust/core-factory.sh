@@ -37,6 +37,10 @@ cat > "$tmp/probe.cpp" <<'CPP'
 #include "chrono/physics/ChLinkMotorRotationSpeed.h"
 #include "chrono/physics/ChPhysicsItem.h"
 #include "chrono/solver/ChSolverADMM.h"
+#include "chrono/solver/ChSolverAPGD.h"
+#include "chrono/solver/ChSolverBB.h"
+#include "chrono/solver/ChSolverPJacobi.h"
+#include "chrono/timestepper/ChTimestepperHHT.h"
 #include "chrono/solver/ChSolverPSOR.h"
 #include "chrono/solver/ChSystemDescriptor.h"
 #include "chrono/physics/ChSystemNSC.h"
@@ -86,9 +90,13 @@ int main(int argc, char** argv) {
     probe<ChLinkMotorRotationSpeed>("ChLinkMotorRotationSpeed");
     probe<ChPhysicsItem>("ChPhysicsItem");
     probe<ChSolverADMM>("ChSolverADMM");
+    probe<ChSolverAPGD>("ChSolverAPGD");
+    probe<ChSolverBB>("ChSolverBB");
+    probe<ChSolverPJacobi>("ChSolverPJacobi");
     probe<ChSolverPSOR>("ChSolverPSOR");
     probe<ChSystemDescriptor>("ChSystemDescriptor");
     probe<ChSystemNSC>("ChSystemNSC");
+    probe<ChTimestepperHHT>("ChTimestepperHHT");
     probe<ChVariablesBodyOwnMass>("ChVariablesBodyOwnMass");
     if (ChClassFactory::GetClass("ChFunction") || ChClassFactory::IsClassRegistered("chbody"))
         return 1;

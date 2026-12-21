@@ -122,6 +122,9 @@ fn every_supported_tag_appears_in_a_real_document() {
         include_str!("sequence-edit.json"),
         include_str!("sequence-fillet.json"),
         include_str!("solver-archive-1.json"),
+        include_str!("archive-settings-1.json"),
+        include_str!("archive-settings-2.json"),
+        include_str!("archive-settings-3.json"),
     ]
     .into_iter()
     .flat_map(|json| inspect_archive(json).unwrap())

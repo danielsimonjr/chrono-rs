@@ -160,7 +160,7 @@ pub(super) fn resistance(
 /// Project contact rows only, ordered N,U,V then optional spin,roll-U,roll-V.
 /// Coefficients are sliding, rolling and spinning in that order.
 /// The callback returns the cohesion impulse at a normal row offset.
-pub(super) fn project(
+pub(crate) fn project(
     mut impulses: &mut [f64],
     friction: &[[f64; 3]],
     cohesion: impl Fn(usize) -> f64,

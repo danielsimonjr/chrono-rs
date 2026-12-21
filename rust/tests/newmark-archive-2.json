@@ -1,0 +1,13 @@
+{
+	"timestepper"	:
+	{
+		"_version_ChTimestepperNewmark"	: 0,
+		"_version"	: 1,
+		"max_iters"	: 9,
+		"reltol"	: 1e-05,
+		"abstolS"	: 1e-08,
+		"abstolL"	: 2e-08,
+		"beta"	: 0.16666666666666666,
+		"gamma"	: 0.5
+	}
+}

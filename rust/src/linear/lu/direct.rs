@@ -226,6 +226,57 @@ impl DirectSolver {
 
     /// Solve with the current factors, optionally for the transposed matrix.
     pub fn solve(&self, rhs: &[f64], transpose: bool) -> Result<DirectSolution, LinearError> {
+        self.solve_refined(rhs, transpose, 0, 0.)
+            .map(|(result, _)| result)
+    }
+
+    /// Iterative refinement using the same LU for residual corrections.
+    /// Returns the solution and accepted correction count. Stop once the
+    /// normwise backward error reaches `tolerance`, or if a correction
+    /// fails to decrease the residual or increases backward error.
+    /// The budget may be zero (plain solve) through 100 corrections.
+    pub fn solve_refined(
+        &self,
+        rhs: &[f64],
+        transpose: bool,
+        max_refinements: usize,
+        tolerance: f64,
+    ) -> Result<(DirectSolution, usize), LinearError> {
+        if max_refinements > 100 || !tolerance.is_finite() || tolerance < 0. {
+            return Err(LinearError::InvalidInput);
+        }
+        let x = self.substitute(rhs, transpose)?;
+        let (mut residual, residual_inf, backward_error) = self.residual(&x, rhs, transpose)?;
+        let mut best = DirectSolution {
+            x,
+            residual_inf,
+            backward_error,
+        };
+        let mut accepted = 0;
+        while accepted < max_refinements && best.backward_error > tolerance {
+            let mut candidate = self.substitute(&residual, transpose)?;
+            for (v, &x) in candidate.iter_mut().zip(&best.x) {
+                *v += x;
+                if !v.is_finite() {
+                    return Err(LinearError::NumericalBreakdown);
+                }
+            }
+            let (next, residual_inf, backward_error) = self.residual(&candidate, rhs, transpose)?;
+            if residual_inf >= best.residual_inf || backward_error > best.backward_error {
+                break;
+            }
+            best = DirectSolution {
+                x: candidate,
+                residual_inf,
+                backward_error,
+            };
+            residual = next;
+            accepted += 1;
+        }
+        Ok((best, accepted))
+    }
+
+    fn substitute(&self, rhs: &[f64], transpose: bool) -> Result<Vec<f64>, LinearError> {
         let lu = self.factors.as_ref().ok_or(LinearError::InvalidInput)?;
         let solve = |v: &[f64]| {
             if transpose {
@@ -234,7 +285,7 @@ impl DirectSolver {
                 lu.solve(v)
             }
         };
-        let x = if let Some(ids) = &self.original {
+        if let Some(ids) = &self.original {
             if rhs.len() != self.size() {
                 return Err(LinearError::InvalidInput);
             }
@@ -243,16 +294,10 @@ impl DirectSolver {
             for (&i, value) in ids.iter().zip(result) {
                 reordered[i] = value;
             }
-            reordered
+            Ok(reordered)
         } else {
-            solve(rhs)?
-        };
-        let (residual_inf, backward_error) = self.errors(&x, rhs, transpose)?;
-        Ok(DirectSolution {
-            x,
-            residual_inf,
-            backward_error,
-        })
+            solve(rhs)
+        }
     }
 
     /// Accept consecutive dense right-hand sides, one complete vector at a time.
@@ -277,6 +322,16 @@ impl DirectSolver {
         rhs: &[f64],
         transpose: bool,
     ) -> Result<(f64, f64), LinearError> {
+        let (_, residual, error) = self.residual(x, rhs, transpose)?;
+        Ok((residual, error))
+    }
+
+    fn residual(
+        &self,
+        x: &[f64],
+        rhs: &[f64],
+        transpose: bool,
+    ) -> Result<(Vec<f64>, f64, f64), LinearError> {
         let n = self.size();
         if !self.assembled
             || x.len() != n
@@ -306,7 +361,7 @@ impl DirectSolver {
         }
         let residual = infinity(&product);
         if residual == 0. {
-            return Ok((0., 0.));
+            return Ok((product, 0., 0.));
         }
         // A finite matrix and product can have a row norm larger than
         // f64::MAX. In that case express the norm as MAX times a small
@@ -334,6 +389,6 @@ impl DirectSolver {
             let m = a.max(x).max(b);
             (residual / m / multiplier) / ((a / m) * x + b / m / multiplier)
         };
-        Ok((residual, error))
+        Ok((product, residual, error))
     }
 }

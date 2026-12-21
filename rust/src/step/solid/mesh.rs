@@ -3,7 +3,6 @@
 use super::{Edge, Vec3, EPS, TAU};
 use crate::surface::TriangleMesh;
 use std::collections::BTreeMap;
-mod planar;
 
 const LIMIT: usize = 65_536;
 struct Trim {
@@ -126,7 +125,13 @@ impl Builder {
                         .collect()
                 })
                 .collect();
-            return self.plane(rings, n * sense);
+            return crate::surface::planar::triangulate(
+                &self.vertices,
+                rings,
+                n * sense,
+                &mut self.faces,
+                &mut self.budget,
+            );
         }
         // A band has two rings or one closed boundary with two straight
         // generators. Adjacent arcs may subdivide only one side.

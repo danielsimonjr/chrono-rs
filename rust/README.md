@@ -1445,6 +1445,41 @@ step requests.
 - `createArchiveRegistry` looks up known Chrono tags and versions. Its
   immutable metadata does not provide dynamic C++ registration or casting.
 
+### Shared functions and solver settings
+
+`createFunctionLibrary(source)` manages names, aliases and constructors
+for nine scalar classes. Use `registerClass` to introduce a local alias
+and `cast` to check scalar or concrete type identity. Load a document
+with `library.load(name, json, bindings)`. Each binding is a pair of
+the external Chrono ID and a name already present in this library.
+Passing the same bindings to `toJson` preserves those links. Omitting
+bindings exports a self-contained graph. Cycles are unsupported.
+
+`loadSystemSettingsArchive` reads a shared PSOR, PJacobi, BB, APGD or
+ADMM solver inside an initial NSC motor assembly. A sibling HHT record
+is optional. Use `solverJson` and `setSolver` to change settings while
+retaining aliases. The C++ reader requires explicit `CH_UPCASTING`
+registrations for the four non-PSOR classes, as shown in the
+[generator](../src/tests/rust/archive-settings.sh). Editing settings
+does not enable new solvers in the system archive simulator.
+
+### Newmark, trimmed surfaces and window input
+
+- `newmarkParameters` clamps finite gamma and beta. The Chrono defaults
+  are 0.6 and 0.3. Existing linear models initialized without explicit
+  weights still use average acceleration. Use `stepNewmark` for a fixed
+  step on a slider pendulum or assembly. The constrained solver needs
+  positive beta. Use `readNewmarkArchive` and `writeNewmarkArchive` for
+  the matching Chrono settings.
+- On a NURBS surface, `tessellate({loops, levels, reverse})` accepts
+  an outer polygon and optional holes in normalized UV coordinates.
+  Omit the closing vertex. Empty loops select the full patch. Curved
+  boundaries must be sampled before calling this method.
+- `createPathView` exposes `renderMarkers` and `bindCanvas`. Space
+  pauses, N advances one step, R resets and Escape releases the binding.
+  The software pass draws opaque 5 × 5 markers. It covers the marker
+  layer of the paths demo, including X11 input and frame comparisons.
+
 ### Checkpoints, co-simulation and tracked motion
 
 - `saveInternalState` and `loadInternalState` exchange the implicit step
@@ -1640,6 +1675,19 @@ the mass factor and clears the supplied inverse and any friction groups.
 1–3 and 5–7. Each group must have three active rows on the same pair of
 variables. Use `[]` to disable averaging. Only the local inverse uses this
 preconditioner. The product and scalar projection rules stay unchanged.
+
+Pass an ordered list of rules to `projectMultipliers(values, rules)`
+or `projectUnknowns(values, rules)` to override scalar projection.
+`{row: 2, lower: -0.5, upper: 0.25}` sets an interval.
+`{row: 3, friction: 0.5, cohesion: 0.125}` groups a normal and two
+tangents. A positive `rolling` or `spinning` coefficient adds three rows
+for spin and both rolling directions. Index rules by stored row. Values
+use active order. Invalid groups leave the multipliers unchanged.
+
+A direct solver also exposes `solveRefined(rhs, options)`. Options
+include `transpose`, `maxRefinements` (default 2, maximum 100) and
+`tolerance` for backward error. Corrections reuse the current factors
+and must reduce the residual without increasing backward error.
 
 Choose `readLumpedArchive` or `readLumpedPsorArchive` explicitly for
 standalone by-value JSON. Both Chrono solvers report `CUSTOM`.

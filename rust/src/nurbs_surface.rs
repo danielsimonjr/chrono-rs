@@ -3,6 +3,9 @@
 
 use crate::{bspline::Basis, math::Vec3, nurbs::Nurbs};
 
+mod trim;
+pub use trim::SurfaceMesh;
+
 /// Parameter axis of a tensor-product spline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Axis {
@@ -183,6 +186,10 @@ impl NurbsSurface {
     /// Unit normal along du cross dv, undefined when the patch is singular.
     pub fn normal(&self, u: f64, v: f64) -> Option<Vec3> {
         let [_, du, dv, ..] = self.sample(u, v, 1)?;
+        Self::unit_normal(du, dv)
+    }
+
+    fn unit_normal(du: Vec3, dv: Vec3) -> Option<Vec3> {
         let unit = |x: Vec3| {
             let scale = x.x.abs().max(x.y.abs()).max(x.z.abs());
             (scale > 0.).then(|| (x / scale).normalized())

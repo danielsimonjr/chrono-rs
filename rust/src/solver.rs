@@ -12,6 +12,7 @@ mod admm_warm;
 mod apgd;
 mod bb;
 mod cone;
+pub(crate) use cone::project as project_cones;
 mod descriptor;
 mod lumped;
 pub use lumped::{lumped_acceleration, LumpedSolver};

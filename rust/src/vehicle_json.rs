@@ -181,6 +181,11 @@ impl Object {
         Some(())
     }
 
+    pub(crate) fn insert_archive_numbers(&mut self, key: &str, values: &[f64]) {
+        self.0
+            .insert(key.to_owned(), Value::VehicleNumbers(values.to_vec()));
+    }
+
     pub(crate) fn add_archive_objects(&mut self, key: &str, objects: Vec<Self>) {
         self.0.insert(key.to_owned(), Value::Objects(objects));
     }

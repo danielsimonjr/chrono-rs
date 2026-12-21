@@ -1,11 +1,11 @@
-//! ChTimestepperHHT v0 and ChTimestepperImplicit v1 JSON. The implicit
+//! ChTimestepperHHT and ChTimestepperNewmark v0 JSON. The implicit v1
 //! base writes an unnamed version and four Newton controls directly,
 //! skipping ChTimestepper's verbosity and type fields.
 use super::{Object, MAX_BYTES, MAX_ID};
-use crate::constrained_hht::{AdaptiveHht, StepControl};
+use crate::constrained_hht::{AdaptiveHht, NewmarkSettings, StepControl};
 
 const CLASS: &str = "ChTimestepperHHT";
-const VERSION: &str = "_version_ChTimestepperHHT";
+const NEWMARK: &str = "ChTimestepperNewmark";
 
 /// Standalone HHT settings. A restored timestepper starts a fresh
 /// integration with default step control and Jacobian update strategy.
@@ -55,25 +55,7 @@ impl HhtArchive {
     /// Read a standalone record named timestepper. The stored beta and
     /// gamma must agree with the HHT coefficients for the given alpha.
     pub fn from_json(text: &str) -> Option<Self> {
-        if text.len() > MAX_BYTES {
-            return None;
-        }
-        let root = Object::parse_archive(text)?;
-        let o = root.object("timestepper")?;
-        if !root.only_keys(&["timestepper"]) || o.id(VERSION)? != 0 || o.id("_version")? != 1 {
-            return None;
-        }
-        let object_id = if o.contains("_type") {
-            if o.string("_type")? != CLASS {
-                return None;
-            }
-            Some(o.id("_object_ID")?)
-        } else {
-            None
-        };
-        if o.keys().count() != if object_id.is_some() { 11 } else { 9 } {
-            return None;
-        }
+        let (o, object_id) = record(text, CLASS, 9)?;
         let archive = Self {
             object_id,
             relative_tolerance: o.number("reltol")?,
@@ -92,23 +74,121 @@ impl HhtArchive {
     /// Export the inherited Newton fields and all three HHT parameters.
     pub fn to_json(&self) -> Option<String> {
         let (a, _) = self.configuration()?;
-        let mut o = Object::default();
-        if let Some(id) = self.object_id {
-            o.insert_text("_type", CLASS);
-            o.insert_integer("_object_ID", id);
-        }
-        o.insert_integer(VERSION, 0);
-        o.insert_integer("_version", 1);
-        o.insert_integer("max_iters", a.max_iterations as u32);
-        o.insert_number("reltol", self.relative_tolerance);
-        o.insert_number("abstolS", a.state_tolerance);
-        o.insert_number("abstolL", a.multiplier_tolerance);
+        let mut o = implicit(
+            CLASS,
+            self.object_id,
+            a.max_iterations,
+            self.relative_tolerance,
+            a.state_tolerance,
+            a.multiplier_tolerance,
+        );
         let (beta, gamma) = a.coefficients();
         o.insert_number("alpha", a.alpha);
         o.insert_number("beta", beta);
         o.insert_number("gamma", gamma);
-        let mut root = Object::default();
-        root.insert_object("timestepper", o);
-        root.to_archive()
+        encode(o)
     }
+}
+
+/// A standalone ChTimestepperNewmark record. Acceptance of a terminated
+/// solve and the Jacobian update method are not archived by Chrono.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NewmarkArchive {
+    pub object_id: Option<u32>,
+    pub settings: NewmarkSettings,
+}
+
+impl NewmarkArchive {
+    pub fn from_json(text: &str) -> Option<Self> {
+        let (o, object_id) = record(text, NEWMARK, 8)?;
+        let settings = NewmarkSettings {
+            gamma: o.number("gamma")?,
+            beta: o.number("beta")?,
+            max_iterations: o.id("max_iters")? as usize,
+            relative_tolerance: o.number("reltol")?,
+            state_tolerance: o.number("abstolS")?,
+            multiplier_tolerance: o.number("abstolL")?,
+            ..Default::default()
+        };
+        settings.valid().then_some(Self {
+            object_id,
+            settings,
+        })
+    }
+
+    pub fn to_json(&self) -> Option<String> {
+        let a = self.settings;
+        if !a.valid() || self.object_id.is_some_and(|id| !(1..=MAX_ID).contains(&id)) {
+            return None;
+        }
+        let mut o = implicit(
+            NEWMARK,
+            self.object_id,
+            a.max_iterations,
+            a.relative_tolerance,
+            a.state_tolerance,
+            a.multiplier_tolerance,
+        );
+        o.insert_number("beta", a.beta);
+        o.insert_number("gamma", a.gamma);
+        encode(o)
+    }
+}
+
+fn record(text: &str, class: &str, count: usize) -> Option<(Object, Option<u32>)> {
+    if text.len() > MAX_BYTES {
+        return None;
+    }
+    let root = Object::parse_archive(text)?;
+    let o = root.object("timestepper")?;
+    if !root.only_keys(&["timestepper"])
+        || o.id(&format!("_version_{class}"))? != 0
+        || o.id("_version")? != 1
+    {
+        return None;
+    }
+    let id = if o.contains("_type") {
+        if o.string("_type")? != class {
+            return None;
+        }
+        let value = o.id("_object_ID")?;
+        if !(1..=MAX_ID).contains(&value) {
+            return None;
+        }
+        Some(value)
+    } else {
+        None
+    };
+    if o.keys().count() != count + 2 * usize::from(id.is_some()) {
+        return None;
+    }
+    Some((o.clone(), id))
+}
+
+fn implicit(
+    class: &str,
+    object_id: Option<u32>,
+    limit: usize,
+    relative: f64,
+    state: f64,
+    multipliers: f64,
+) -> Object {
+    let mut o = Object::default();
+    if let Some(id) = object_id {
+        o.insert_text("_type", class);
+        o.insert_integer("_object_ID", id);
+    }
+    o.insert_integer(&format!("_version_{class}"), 0);
+    o.insert_integer("_version", 1);
+    o.insert_integer("max_iters", limit as u32);
+    o.insert_number("reltol", relative);
+    o.insert_number("abstolS", state);
+    o.insert_number("abstolL", multipliers);
+    o
+}
+
+fn encode(o: Object) -> Option<String> {
+    let mut root = Object::default();
+    root.insert_object("timestepper", o);
+    root.to_archive()
 }
