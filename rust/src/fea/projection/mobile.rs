@@ -650,8 +650,12 @@ impl Mesh {
         body_materials: Option<&[SurfaceMaterial]>,
     ) -> Result<Vec<ConstraintPair>, Error> {
         let internal = if skin_material.is_some() && radius > 0. && faces.len() > 1 {
-            skin.indexed_xyz_contacts(None, [eb; 2], [radius; 2], None)
-                .ok_or(Error::InvalidProjection)?
+            if body_materials.is_some() {
+                skin.stack_self_contacts(children, split, radius, eb)
+            } else {
+                skin.indexed_xyz_contacts(None, [eb; 2], [radius; 2], None)
+            }
+            .ok_or(Error::InvalidProjection)?
         } else {
             Vec::new()
         };

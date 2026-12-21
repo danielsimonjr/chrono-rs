@@ -821,7 +821,8 @@ impl CollisionMesh {
         self.stack_query(rigid, margins, &[], history)
     }
 
-    /// Each (family, mask) entry corresponds to the same entry in margins.
+    /// One (family, mask) per rigid body, followed by a shared XYZ filter
+    /// or one filter per XYZ face. Margins remain shared across skin faces.
     pub(crate) fn multiple_xyz_stack_filtered(
         &self,
         rigid: &[(CollisionMesh, Frame)],
@@ -829,7 +830,7 @@ impl CollisionMesh {
         filters: &[(u8, u16)],
         history: &RigidTriangleHistory,
     ) -> Option<(BodyHits, RigidTriangleHistory, RigidPairHits)> {
-        if filters.len() != rigid.len() + 1
+        if (filters.len() != rigid.len() + 1 && filters.len() != rigid.len() + self.faces().len())
             || filters
                 .iter()
                 .any(|&(family, mask)| family >= 15 || mask > 0x7fff)
@@ -897,8 +898,11 @@ impl CollisionMesh {
         xyz_order::append_xyz(&mut bounds, self, margins[split])?;
         let mut next = RigidTriangleHistory::default();
         if let Some(filters) = stack_filters {
-            next.filters.extend_from_slice(filters);
-            next.filters.resize(split + 1, (0, 0x7fff));
+            if filters.is_empty() {
+                next.filters.resize(split + 1, (0, 0x7fff));
+            } else {
+                next.filters.extend_from_slice(filters);
+            }
         }
         let (mut dispatch, pairs) = if let Some(h) = history {
             let excluded = if stack_filters.is_some() { 0 } else { split };
@@ -1063,6 +1067,65 @@ impl CollisionMesh {
             d.finish_multiple(&mut next, &mut hits, &mut bodies, split);
         }
         Some((hits, next, bodies))
+    }
+
+    /// The mixed dispatcher already selected the skin pairs. Running a
+    /// second unfiltered search could exhaust the hit budget on vetoed
+    /// pairs, and would lose the registration order after a face rebind.
+    pub(crate) fn stack_self_contacts(
+        &self,
+        history: &RigidTriangleHistory,
+        split: usize,
+        radius: f64,
+        envelope: f64,
+    ) -> Option<IndexedHits> {
+        let mut hits = Vec::new();
+        let mut slots = history
+            .order
+            .iter()
+            .filter(|&&(a, _, _)| a >= split)
+            .peekable();
+        if slots.peek().is_none() {
+            return Some(hits);
+        }
+        let mut remaining = 1 << 24;
+        charge(&mut remaining, self.vertices().len() + self.faces().len())?;
+        let faces = world_faces(self, Frame::IDENTITY)?;
+        let sweep = radius + envelope;
+        let mut pair = Contacts::new(sweep, sweep);
+        pair.scalar = Some(ScalarPair::new(
+            [Frame::IDENTITY; 2],
+            sweep,
+            2. * f64::from(radius as f32),
+        )?);
+        let mut local = Vec::with_capacity(4);
+        for &(a, b, _) in slots {
+            charge(&mut remaining, 1)?;
+            let (i, j) = (a - split, b - split);
+            if self.faces()[i].iter().any(|v| self.faces()[j].contains(v)) {
+                continue;
+            }
+            let forward = history.proxies.proxy_precedes(a, b);
+            let (left, right) = if forward { (i, j) } else { (j, i) };
+            pair.process(
+                &faces[left],
+                &faces[right],
+                Frame::IDENTITY,
+                &mut remaining,
+                &mut local,
+            )?;
+            if hits.len() + local.len() > Self::MAX_ELEMENTS {
+                return None;
+            }
+            for mut hit in local.drain(..) {
+                if !forward {
+                    std::mem::swap(&mut hit.point_a, &mut hit.point_b);
+                    hit.normal = -hit.normal;
+                }
+                hits.push(([i, j], hit));
+            }
+        }
+        Some(hits)
     }
 
     /// XYZ contacts use a positive safe margin. A strictly penetrating
@@ -1716,6 +1779,84 @@ mod tests {
             assert!(!valid(&[bad, (0, 0), (0, 0)]));
             assert!(!valid(&[(0, 0), (0, 0), bad]));
         }
+    }
+
+    #[test]
+    fn equivalent_skin_filter_layouts_preserve_live_proxy_order() {
+        let (_, initial) = mixed_stack(&RigidTriangleHistory::default(), 0., false, None);
+        let all = (0, 0x7fff);
+        let edited = (1, 0x7fff);
+        // Rebind the upper body after both skin triangles. Any redundant
+        // skin rebind would move the corresponding leaf past body 1.
+        let shared = [all, edited, all];
+        let expanded = [all, edited, all, all];
+        let (expected, mut history) = mixed_stack(&initial, 0., false, Some(&shared));
+        assert_eq!(expected.len(), 9);
+        for filters in [&expanded[..], &shared[..]] {
+            let (hits, next) = mixed_stack(&history, 0., false, Some(filters));
+            assert_eq!(hits, expected);
+            assert_eq!(next.order, history.order);
+            assert!(next.proxies.proxy_precedes(2, 1));
+            assert!(next.proxies.proxy_precedes(3, 1));
+            history = next;
+        }
+    }
+
+    #[test]
+    fn changing_one_skin_filter_rebinds_only_its_own_triangle() {
+        use crate::geometry::SurfacePair::{Bodies, Internal, Rigid};
+        let all = (0, 0x7fff);
+        let edited = (1, 0x7fff);
+        let shared = [all, edited, all];
+        let (_, initial) = mixed_stack(&RigidTriangleHistory::default(), 0., false, None);
+        let (expected, prior) = mixed_stack(&initial, 0., false, Some(&shared));
+        for (id, untouched) in [(2, 3), (3, 2)] {
+            let mut filters = [all, edited, all, all];
+            filters[id] = (0, 0);
+            let (hits, next) = mixed_stack(&prior, 0., false, Some(&filters));
+            assert_eq!(hits.len(), if id == 2 { 3 } else { 6 });
+            assert!(hits
+                .iter()
+                .all(|(kind, _)| matches!(kind, Bodies(0, 1, 0, 0) | Rigid(1, 0, 0))));
+            assert!(next.proxies.proxy_precedes(1, id));
+            assert!(next.proxies.proxy_precedes(untouched, 1));
+            // Compacting restores the masked face, leaving the other
+            // triangle and its relative registration rank untouched.
+            let (restored, after) = mixed_stack(&next, 0., false, Some(&shared));
+            assert_eq!(restored.len(), expected.len());
+            assert!(after.proxies.proxy_precedes(1, id));
+            assert!(after.proxies.proxy_precedes(untouched, 1));
+            for kind in [Bodies(0, 1, 0, 0), Rigid(1, 0, 0), Internal(0, 1)] {
+                assert_eq!(restored.iter().filter(|(k, _)| *k == kind).count(), 3);
+            }
+        }
+    }
+
+    #[test]
+    fn expanded_skin_filters_reject_partial_and_invalid_final_entries() {
+        let panel = point();
+        let rigid = [(panel.clone(), I), (panel.clone(), I)];
+        let skin = CollisionMesh::from_nodes(
+            panel.vertices().repeat(3),
+            vec![[0, 1, 2], [3, 4, 5], [6, 7, 8]],
+        )
+        .unwrap();
+        let valid = |filters: &[(u8, u16)]| {
+            skin.multiple_xyz_stack_filtered(
+                &rigid,
+                &[[D, 0.]; 3],
+                filters,
+                &RigidTriangleHistory::default(),
+            )
+            .is_some()
+        };
+        let all = (0, 0x7fff);
+        assert!(valid(&[all; 3]));
+        assert!(valid(&[all; 5]));
+        assert!(!valid(&[all; 4]));
+        assert!(!valid(&[all; 6]));
+        assert!(!valid(&[all, all, all, all, (15, 1)]));
+        assert!(!valid(&[all, all, all, all, (0, 0x8000)]));
     }
 
     #[test]

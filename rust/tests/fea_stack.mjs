@@ -45,6 +45,9 @@ const uniformMargins = count => [
 // Only the bottom support masks out the middle support's family.
 const stackFilters = [[1, 0x7ffb], new Uint16Array([2, 0x7fff]), [0, 0x7fff], [0, 0x7fff]];
 
+// Patch 1 excludes only the upper support's family. It can still hit patch 0.
+const patchFilters = [[0, 0x7fff], [1, 0x7fff], [0, 0x7fff], new Uint16Array([2, 0x7ffd])];
+
 function liveFilters(step) {
     const blocked = (step >= 9 && step < 13) || (step >= 25 && step < 29);
     return blocked ? stackFilters : [[1, 0x7fff], ...stackFilters.slice(1)];
@@ -62,7 +65,7 @@ async function truss(self = false) {
     return mesh;
 }
 
-function checkRollback(mesh, bodies, materials, faces, margins, filters) {
+function checkRollback(mesh, bodies, materials, faces, margins, filters, advance) {
     const upper = bodies.at(-1), lower = bodies.slice(0, -1);
     const quad = compounds[1];
     const ids = faces.flat();
@@ -70,8 +73,7 @@ function checkRollback(mesh, bodies, materials, faces, margins, filters) {
     const before = structuredClone(snapshot());
     if (filters) {
         const reject = (values, options = projection, step = dt) => {
-            assert.throws(() => mesh.stepRigidStackFiltered(
-                step, bodies, faces, margins, materials, values, options), RangeError);
+            assert.throws(() => advance(step, bodies, faces, margins, materials, values, options), RangeError);
             assert.deepEqual(snapshot(), before);
         };
         for (const invalid of [undefined, filters.slice(1), [...filters, [0, 0]], [1, 2, 3, 4]]) reject(invalid);
@@ -79,8 +81,11 @@ function checkRollback(mesh, bodies, materials, faces, margins, filters) {
             null, [0], [0, 1, 2], [-1, 0], [15, 0], [0.5, 1], [NaN, 1],
             [0, -1], [0, 32768], [0, 0.5], [0, Infinity], [0, "1"],
         ]) {
-            reject([pair, ...filters.slice(1)]);
-            reject([...filters.slice(0, -1), pair]);
+            for (let index = 0; index < filters.length; index++) {
+                const changed = filters.slice();
+                changed[index] = pair;
+                reject(changed);
+            }
         }
         for (const conflict of [{ envelopes: [0, 0] }, { envelopes: undefined }, { restitution: 0 }]) {
             reject(filters, conflict);
@@ -140,11 +145,12 @@ function wrench(index, center, contacts, pairs) {
     return result;
 }
 
-async function replay(rows, initial, trial, { self = false, margins, filters }) {
+async function replay(rows, initial, trial, { self = false, margins, filters, perFace = false }) {
     const friction = trial / 2, n = initial.length;
     const split = initial[0].faces.length > 1, splitTop = initial.at(-1).faces.length > 1;
     const mesh = await truss(self);
-    const advance = filters ? mesh.stepRigidStackFiltered
+    const advance = perFace ? mesh.stepRigidStackFaceFiltered
+        : filters ? mesh.stepRigidStackFiltered
         : margins ? mesh.stepRigidStackWithMargins : mesh.stepRigidStack;
     const live = typeof filters === "function";
     const patches = self ? [...faces, [3, 4, 5]] : faces;
@@ -167,14 +173,16 @@ async function replay(rows, initial, trial, { self = false, margins, filters }) 
         for (const id of ids) mesh.setLoad(id, step <= 32 ? [1, 0, id < 3 ? -8 : -16] : [0, 0, 8]);
         const masks = live ? filters(step) : filters;
         const options = masks ? [masks, projection] : [margins ? projection : settings];
-        if (step === 20) checkRollback(mesh, bodies, materials, patches, margins, masks);
+        if (step === 20) checkRollback(mesh, bodies, materials, patches, margins, masks, advance);
         const before = structuredClone(bodies);
         const { bodies: next, contacts, selfContacts, pairs } =
             advance(dt, bodies, patches, margins ?? radii, materials, ...options);
         assert.deepEqual(bodies, before);
         assert.equal(mesh.time, row[2]);
         assert.equal(next.length, n);
-        if (live) {
+        if (perFace) {
+            for (const hit of contacts) assert.deepEqual(hit.face, patches[0], label);
+        } else if (live) {
             const blocked = (masks[0][1] & (1 << masks[1][0])) === 0;
             const bottom = pairs.filter(hit => hit.bodies[0] === 0);
             if (blocked) {
@@ -249,7 +257,10 @@ async function replay(rows, initial, trial, { self = false, margins, filters }) 
         }
         bodies = next;
     }
-    if (self) {
+    if (perFace) {
+        assert.deepEqual(counts, trial === 0 ? [0, 129, 192, 64] : [0, 123, 192, 97]);
+        assert.deepEqual(loaded, trial === 0 ? [0, 96, 147, 32] : [0, 84, 106, 49]);
+    } else if (self) {
         assert.deepEqual(counts, [0, 178, 192, 64]);
         assert.deepEqual(loaded, trial === 0 ? [0, 102, 142, 32] : [0, 103, 105, 33]);
     } else if (live) {
@@ -285,11 +296,31 @@ for (const [file, initial, scene = {}] of [
     ["fea-bullet-stack-margins.csv", offsetSupports, { margins: distinctMargins }],
     ["fea-bullet-stack-filtered.csv", three, { margins: uniformMargins(3), filters: stackFilters }],
     ["fea-bullet-stack-live.csv", three, { margins: uniformMargins(3), filters: liveFilters }],
+    ["fea-bullet-stack-faces.csv", two,
+        { self: true, margins: uniformMargins(2), filters: patchFilters, perFace: true }],
 ]) {
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
     assert.equal(rows.length, 128);
     for (const trial of [0, 1]) await replay(rows, initial, trial, scene);
+}
+
+// Either side of a patch pair can suppress self-contact independently
+// of the lower patch's contacts with the upper support.
+for (const excluded of [0, 1]) {
+    const mesh = await truss(true);
+    const patches = [...faces, [3, 4, 5]];
+    const materials = Array(3).fill({ friction: 0, restitution: 0 });
+    const masks = patchFilters.map(pair => Array.from(pair));
+    masks[2 + excluded][1] &= ~(1 << masks[3 - excluded][0]);
+    const step = (bodies, filters) =>
+        mesh.stepRigidStackFaceFiltered(dt, bodies, patches, uniformMargins(2), materials, filters, projection);
+    const blocked = step(two, masks);
+    assert.deepEqual(blocked.selfContacts, []);
+    assert.equal(blocked.contacts.length, 3);
+    const restored = step(blocked.bodies, patchFilters);
+    assert.equal(restored.selfContacts.length, 1);
+    assert.equal(restored.contacts.length, 3);
 }
 
 // At step 45 the upper support and patch still have three cached

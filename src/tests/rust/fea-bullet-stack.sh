@@ -20,6 +20,8 @@
 # excludes the middle body, so the other interfaces should match cpp.csv.
 # OUT/live.csv changes that mask before steps 9, 13, 25 and 29.
 # Pair order follows the solver, with normals always oriented upwards.
+# OUT/faces.csv uses the self layout but patch 1 excludes only the upper
+# rigid triangle. Contact with the other deformable patch stays enabled.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -116,6 +118,7 @@ enum class Split { None, Lower, Both };
 template<int n>
 void run(double mu, const std::string& mode) {
     constexpr bool self = n == 6;
+    const bool faces = mode == "--faces";
     const bool filtered = mode == "--filtered";
     const bool live = mode == "--live";
     const int count = mode == "--three" || filtered || live ? 3 : 2;
@@ -173,7 +176,9 @@ void run(double mu, const std::string& mode) {
         for (int i = 1; i <= level; ++i)
             z -= rigid_sweep[i-1] + rigid_sweep[i];
         body->SetPos({0., 0., z});
-        if ((filtered || live) && level == 2) {
+        if (faces && level == 0) {
+            body->GetCollisionModel()->SetFamily(1);
+        } else if ((filtered || live) && level == 2) {
             body->GetCollisionModel()->SetFamily(1);
             if (filtered)
                 body->GetCollisionModel()->DisallowCollisionsWith(2);
@@ -222,6 +227,11 @@ void run(double mu, const std::string& mode) {
     skin->AddFacesFromBoundary(boundary, node_sweep, true);
     mesh->AddContactSurface(skin);
     const auto& triangles = skin->GetTrianglesXYZ();
+    if (faces) {
+        auto model = triangles.at(1)->GetCollisionModel();
+        model->SetFamily(2);
+        model->DisallowCollisionsWith(1);
+    }
     sys.Add(mesh);
 
     bool tangential = false;
@@ -284,7 +294,33 @@ void run(double mu, const std::string& mode) {
         const auto& hits = report->hits;
         if (sys.GetNumContacts() != hits.size() || solver->GetIterations() != 4)
             throw std::runtime_error("Unexpected contact or sweep count");
-        if (self) {
+        if (faces) {
+            auto top = supports[1]->GetCollisionModel();
+            auto first = triangles[0]->GetCollisionModel();
+            auto second = triangles[1]->GetCollisionModel();
+            if (top->GetFamily() != 1 || first->GetFamily() != 0 || second->GetFamily() != 2 ||
+                !top->CollidesWith(2) || second->CollidesWith(1) ||
+                !first->CollidesWith(2) || !second->CollidesWith(0))
+                throw std::runtime_error("Unexpected patch masks");
+            int rigid = 0, first_patch = 0, internal = 0;
+            for (const auto& hit : hits) {
+                if (hit.pair == 2)
+                    ++rigid;
+                else if (hit.pair == 1 && hit.patch == 0)
+                    ++first_patch;
+                else if (hit.pair == 3)
+                    ++internal;
+                else
+                    throw std::runtime_error("Excluded rigid-patch contact");
+                if (step <= 20 && hit.fn <= 0.)
+                    throw std::runtime_error("Expected simultaneous loading");
+            }
+            const int expected_first = mu == 0. ? (step <= 43 ? 3 : 0) :
+                                       step <= 39 ? 3 : step <= 42 ? 2 : 0;
+            const int expected_internal = mu > 0. && step >= 21 && step <= 53 ? 2 : 1;
+            if (rigid != 3 || first_patch != expected_first || internal != expected_internal)
+                throw std::runtime_error("Unexpected face-filter contact timing");
+        } else if (self) {
             // A later rigid contact with patch 1 follows the self pair.
             std::string order;
             for (const auto& hit : hits) {
@@ -428,7 +464,7 @@ int main(int argc, char** argv) {
     const std::string mode = argc == 2 ? argv[1] : "";
     std::cout << std::setprecision(17);
     for (double mu : {0., .5}) {
-        if (mode == "--self")
+        if (mode == "--self" || mode == "--faces")
             run<6>(mu, mode);
         else
             run<3>(mu, mode);
@@ -449,3 +485,4 @@ CPP
 awk -F, 'BEGIN {OFS=","} {for(i=NF-56; i<=NF-19; i++) $i=$(i+19); NF-=19; print}' \
     "$out/filtered.csv" | cmp - "$out/cpp.csv"
 "$out/stack" --live > "$out/live.csv"
+"$out/stack" --faces > "$out/faces.csv"

@@ -48,17 +48,15 @@ impl Dispatch {
     ) -> Option<(Self, Vec<(usize, usize)>)> {
         let mut proxies = previous.proxies.clone();
         let order = &previous.order;
-        // Filters are snapshots. Rebind changed proxies in input order,
-        // expanding a changed skin filter to all its triangle proxies.
+        // Resolve each snapshot independently: changing between a shared
+        // filter and equivalent per-face entries must not rebind a proxy.
         let edits = if previous.filters.is_empty() || previous.filters == filters {
             Vec::new()
         } else {
+            let previous_last = previous.filters.len() - 1;
             let last = filters.len().checked_sub(1)?;
             (0..bounds.len())
-                .filter(|&id| {
-                    let index = id.min(last);
-                    previous.filters.get(index) != Some(&filters[index])
-                })
+                .filter(|&id| previous.filters[id.min(previous_last)] != filters[id.min(last)])
                 .collect()
         };
         let mut dispatch = Self {
@@ -74,8 +72,8 @@ impl Dispatch {
         };
         // Broadphase cleanup destroys entire child algorithms before new
         // pairs are processed. A compound releases children by shape index.
-        // All XYZ leaves share the last filter. The caller has already
-        // checked that family numbers fit the 15-bit collision mask.
+        // In the compact representation all XYZ leaves use the last
+        // entry. Family numbers have already been checked against the mask.
         let allowed = |a: usize, b: usize| {
             if filters.is_empty() {
                 return true;

@@ -327,17 +327,83 @@ impl Mesh {
         settings: Projection,
         history: &mut RigidTriangleHistory,
     ) -> Result<StackContacts, Error> {
+        if filters.len() != bodies.len() + 1 {
+            return Err(Error::InvalidProjection);
+        }
+        self.filtered_batch(
+            dt,
+            bodies,
+            faces,
+            margins,
+            materials,
+            filters,
+            bounce_threshold,
+            settings,
+            history,
+        )
+    }
+
+    /// As in [Self::step_rigid_stack_filtered], with one filter for each
+    /// rigid body followed by one for each XYZ face in input order. The
+    /// surface still shares a single material and margin. Changing a face
+    /// filter rebinds only that face and preserves unrelated contacts.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_rigid_stack_face_filtered(
+        &mut self,
+        dt: f64,
+        bodies: &mut [RigidMesh],
+        faces: &[[usize; 3]],
+        margins: &[[f64; 2]],
+        materials: &[SurfaceMaterial],
+        filters: &[(u8, u16)],
+        bounce_threshold: f64,
+        settings: Projection,
+        history: &mut RigidTriangleHistory,
+    ) -> Result<StackContacts, Error> {
+        if faces.len() > CollisionMesh::MAX_ELEMENTS || filters.len() != bodies.len() + faces.len()
+        {
+            return Err(Error::InvalidProjection);
+        }
+        self.filtered_batch(
+            dt,
+            bodies,
+            faces,
+            margins,
+            materials,
+            filters,
+            bounce_threshold,
+            settings,
+            history,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn filtered_batch(
+        &mut self,
+        dt: f64,
+        bodies: &mut [RigidMesh],
+        faces: &[[usize; 3]],
+        margins: &[[f64; 2]],
+        materials: &[SurfaceMaterial],
+        filters: &[(u8, u16)],
+        bounce_threshold: f64,
+        settings: Projection,
+        history: &mut RigidTriangleHistory,
+    ) -> Result<StackContacts, Error> {
         let (rigid, skin) = batch_materials(materials, bodies.len())?;
         if bodies.len() < 2
-            || filters.len() != materials.len()
             || filters
                 .iter()
                 .any(|&(family, mask)| family >= 15 || mask > 0x7fff)
         {
             return Err(Error::InvalidProjection);
         }
-        let (family, mask) = filters[bodies.len()];
-        let include_self = mask & (1 << family) != 0;
+        // Different XYZ families may allow each other while vetoing
+        // their own family. The dispatcher checks both masks per pair.
+        let include_self = match &filters[bodies.len()..] {
+            &[(family, mask)] => mask & (1 << family) != 0,
+            _ => true,
+        };
         // Preserve history across the default and explicit all-colliding APIs.
         let filters = if filters.iter().all(|&f| f == (0, 0x7fff)) {
             &[][..]

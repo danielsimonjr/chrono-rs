@@ -2701,6 +2701,27 @@ arrays and applies changes in body order, then skin face order. All
 `[0, 0x7fff]` entries give the default unfiltered behavior. The Wasm
 budget still counts possible face pairs before filtering.
 
+Use Rust `step_rigid_stack_face_filtered` or JavaScript
+`stepRigidStackFaceFiltered` to assign different filters to individual
+deformable triangles. Supply one filter per rigid body followed by one
+per face in input order. Materials and margins still have a single
+shared entry for the deformable surface. Switching between equivalent
+shared and per-face filters preserves contact history.
+
+In this two-plate example, only the second face excludes the upper
+plate. The two faces can still collide with each other.
+
+```js
+const faceFilters = [
+    [0, 0x7fff], [1, 0x7fff], // plates
+    [0, 0x7fff], [2, 0x7ffd], // deformable triangles
+];
+const result = mesh.stepRigidStackFaceFiltered(
+    1 / 128, plates, [[0, 1, 2], [3, 4, 5]], margins, surfaces, faceFilters,
+);
+plates = result.bodies;
+```
+
 ### Tracking contact order across frames
 
 For a pair of deforming surfaces that separate and return, keep one

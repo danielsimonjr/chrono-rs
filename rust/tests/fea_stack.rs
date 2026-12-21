@@ -192,12 +192,34 @@ fn advance_filtered(
     )
 }
 
+fn advance_face_filtered(
+    mesh: &mut Mesh,
+    bodies: &mut [RigidMesh],
+    materials: &[SurfaceMaterial],
+    filters: &[(u8, u16)],
+    history: &mut RigidTriangleHistory,
+) -> Result<StackContacts, Error> {
+    let rigid = [RADII[0], ENVELOPES[0]];
+    mesh.step_rigid_stack_face_filtered(
+        DT,
+        bodies,
+        &PATCHES,
+        &[rigid, rigid, [RADII[1], ENVELOPES[1]]],
+        materials,
+        filters,
+        1. / 256.,
+        projection(),
+        history,
+    )
+}
+
 enum Case {
     Pair,
     Three,
     Filtered,
     Live,
     Stacked,
+    FaceFiltered,
     Compound,
     Compounds,
     Margins,
@@ -232,6 +254,14 @@ fn rigid_and_internal_contacts_match_chrono_in_one_solve() {
 }
 
 #[test]
+fn per_face_exclusions_match_chrono_motion_order_and_reactions() {
+    replay(
+        include_str!("fea-bullet-stack-faces.csv"),
+        Case::FaceFiltered,
+    );
+}
+
+#[test]
 fn compound_support_matches_chrono_child_contacts_and_reactions() {
     replay(
         include_str!("fea-bullet-stack-compound.csv"),
@@ -253,7 +283,8 @@ fn per_body_sweep_radii_and_envelopes_match_chrono() {
 }
 
 fn replay(csv: &str, case: Case) {
-    let stacked = matches!(case, Case::Stacked);
+    let stacked = matches!(case, Case::Stacked | Case::FaceFiltered);
+    let face_filtered = matches!(case, Case::FaceFiltered);
     let filtered = matches!(case, Case::Filtered);
     let live = matches!(case, Case::Live);
     let compound = matches!(case, Case::Compound);
@@ -308,7 +339,17 @@ fn replay(csv: &str, case: Case) {
             let mut free = mesh.clone();
             free.step(DT).unwrap();
             let exclude_bottom = filtered || (live && matches!(step, 9..=12 | 25..=28));
-            let result = if filtered || live {
+            let result = if face_filtered {
+                // The upper patch rejects the top rigid support but still
+                // contacts the lower patch, which belongs to family zero.
+                let filters = [
+                    (0, ALL_FAMILIES),
+                    (1, ALL_FAMILIES),
+                    (0, ALL_FAMILIES),
+                    (2, ALL_FAMILIES & !(1 << 1)),
+                ];
+                advance_face_filtered(&mut mesh, &mut bodies, &laws, &filters, &mut history)
+            } else if filtered || live {
                 // Only the bottom support toggles the middle one's family.
                 let bottom_mask = if exclude_bottom {
                     ALL_FAMILIES & !(1 << 2)
@@ -347,22 +388,38 @@ fn replay(csv: &str, case: Case) {
                     if compounds { 4 } else { 3 * (size - 1) }
                 );
             }
-            let last_lower = match case {
+            let last_full_lower = match case {
                 Case::Stacked => 42,
+                Case::FaceFiltered if mu == 0. => 43,
+                Case::FaceFiltered => 39,
                 Case::Pair | Case::Compound | Case::Filtered => 44,
                 Case::Three | Case::Live => 45,
                 Case::Compounds => 51,
                 Case::Margins => 50 + usize::from(mu > 0.),
             };
-            let lower_hits = if step <= last_lower {
+            let lower_hits = if step <= last_full_lower {
                 3
+            } else if face_filtered && step <= 42 {
+                2
             } else {
                 usize::from(matches!(case, Case::Compounds) && step == 52 && mu > 0.)
             };
             if stacked {
-                let upper_hits = if (16..=41).contains(&step) { 2 } else { 0 };
+                let upper_hits = if !face_filtered && (16..=41).contains(&step) {
+                    2
+                } else {
+                    0
+                };
                 assert_eq!(result.surface.rigid.len(), lower_hits + upper_hits);
-                assert_eq!(result.surface.internal.len(), 1);
+                let double = face_filtered && mu > 0. && (21..=53).contains(&step);
+                assert_eq!(result.surface.internal.len(), if double { 2 } else { 1 });
+                if face_filtered {
+                    assert!(result
+                        .surface
+                        .rigid
+                        .iter()
+                        .all(|(_, hit)| hit.face == PATCHES[0]));
+                }
             } else {
                 assert!(result.surface.internal.is_empty());
                 assert_eq!(result.surface.rigid.len(), lower_hits);
@@ -395,6 +452,8 @@ fn replay(csv: &str, case: Case) {
             // A restored bottom pair is appended after the middle pair.
             let pair_start = if live && step >= 9 { lower_hits } else { 0 };
             let pair_end = pair_start + result.pairs.len();
+            let internal_start = pair_end + lower_hits;
+            let internal_end = internal_start + result.surface.internal.len();
             let mut pair = result.pairs.into_iter();
             let mut surface = result.surface.rigid.into_iter();
             let mut internal = result.surface.internal.into_iter();
@@ -439,7 +498,7 @@ fn replay(csv: &str, case: Case) {
                         hit.point_a,
                         hit.point_b,
                     )
-                } else if stacked && i == pair_end + lower_hits {
+                } else if (internal_start..internal_end).contains(&i) {
                     let (hit, load) = internal.next().unwrap();
                     assert_eq!([hit.first, hit.second], PATCHES);
                     assert_eq!(hit.friction, mu);
@@ -500,7 +559,7 @@ fn replay(csv: &str, case: Case) {
                 vector(base + 11, b, 1e-13);
                 let n = load.dot(normal);
                 assert!(n >= 0.);
-                if stacked && (29..=32).contains(&step) {
+                if matches!(case, Case::Stacked) && (29..=32).contains(&step) {
                     assert!(n > 0.);
                 }
                 assert_eq!(n > 0., row[base + 1..base + 4].iter().any(|&v| v != 0.));
@@ -533,7 +592,15 @@ fn replay(csv: &str, case: Case) {
             }
             assert!(impulse.norm() < 1e-13);
         }
-        if stacked {
+        if face_filtered {
+            if mu == 0. {
+                assert_eq!(contacts, [0, 129, 192, 64]);
+                assert_eq!(loaded, [0, 96, 147, 32]);
+            } else {
+                assert_eq!(contacts, [0, 123, 192, 97]);
+                assert_eq!(loaded, [0, 84, 106, 49]);
+            }
+        } else if stacked {
             assert_eq!(contacts, [0, 178, 192, 64]);
             assert_eq!(
                 loaded,
@@ -772,6 +839,47 @@ fn either_side_can_exclude_a_family_including_the_skin_itself() {
             "masks {lower:x}, {upper:x}, {skin:x}"
         );
     }
+}
+
+#[test]
+fn face_filters_require_one_valid_entry_per_body_and_face() {
+    let (mut mesh, mut bodies) = suspended_patches(true);
+    let mut reference_mesh = mesh.clone();
+    let mut reference_bodies = bodies.clone();
+    let laws = [material(0.5, 0.); 3];
+    let mut history = RigidTriangleHistory::default();
+    let all = (0, ALL_FAMILIES);
+    let mut reject = |filters: &[(u8, u16)]| {
+        assert!(matches!(
+            advance_face_filtered(&mut mesh, &mut bodies, &laws, filters, &mut history),
+            Err(Error::InvalidProjection)
+        ));
+        assert_same_mesh(&mesh, &reference_mesh);
+        assert_eq!(bodies, reference_bodies);
+    };
+    reject(&[]);
+    reject(&[all; 3]);
+    reject(&[all; 5]);
+    for i in 0..4 {
+        for bad in [(15, ALL_FAMILIES), (0, 0x8000)] {
+            let mut invalid = [all; 4];
+            invalid[i] = bad;
+            reject(&invalid);
+        }
+    }
+    let actual =
+        advance_face_filtered(&mut mesh, &mut bodies, &laws, &[all; 4], &mut history).unwrap();
+    let expected = advance_faces(
+        &mut reference_mesh,
+        &mut reference_bodies,
+        &PATCHES,
+        &laws,
+        &mut RigidTriangleHistory::default(),
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+    assert_same_mesh(&mesh, &reference_mesh);
+    assert_eq!(bodies, reference_bodies);
 }
 
 #[test]

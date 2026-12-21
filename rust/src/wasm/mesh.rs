@@ -813,6 +813,7 @@ enum BatchParameters {
     Shared([f64; 2], [f64; 2]),
     Margins,
     Filtered,
+    FaceFiltered,
 }
 
 macro_rules! rigid_batch_export {
@@ -874,8 +875,9 @@ rigid_batch_export!(mesh_step_rigid_meshes_with_materials, WithMaterials);
 rigid_batch_export!(mesh_step_rigid_stack, Stack);
 
 // Insert (radius, envelope) pairs between the face triples and materials.
-// The filtered variant appends (family, mask) pairs after all materials.
-// Each array lists the rigid bodies in order, then the deformable surface.
+// Filtered variants append (family, mask) pairs after all materials.
+// The rigid bodies come first, then the deformable surface. FaceFiltered
+// replaces only the surface filter with one pair per deformable face.
 macro_rules! rigid_stack_export {
     ($name:ident, $parameters:ident) => {
         #[no_mangle]
@@ -912,6 +914,7 @@ macro_rules! rigid_stack_export {
 
 rigid_stack_export!(mesh_step_rigid_stack_with_margins, Margins);
 rigid_stack_export!(mesh_step_rigid_stack_filtered, Filtered);
+rigid_stack_export!(mesh_step_rigid_stack_face_filtered, FaceFiltered);
 
 fn step_rigid_batch(
     dt: f64,
@@ -975,6 +978,7 @@ fn step_rigid_batch(
             BatchParameters::Shared(..) => (0, 0),
             BatchParameters::Margins => (material_len, 0),
             BatchParameters::Filtered => (material_len, material_len),
+            BatchParameters::FaceFiltered => (material_len, 2 * (body_count + face_count)),
         };
         let (margins, rest) = parameters.split_at_checked(margin_len)?;
         let (coefficients, filters) = rest.split_at_checked(material_len)?;
@@ -1012,19 +1016,24 @@ fn step_rigid_batch(
             .with_borrow_mut(|mesh| {
                 TRIANGLE_HISTORY.with_borrow_mut(|history| {
                     let BatchParameters::Shared(radii, envelopes) = layout else {
-                        return mesh
-                            .step_rigid_stack_filtered(
-                                dt,
-                                &mut bodies,
-                                &faces,
-                                &margins,
-                                &materials,
-                                &filters,
-                                bounce_threshold,
-                                settings,
-                                history,
-                            )
-                            .map(|hits| (hits.surface.rigid, hits.surface.internal, hits.pairs));
+                        let solve = if matches!(layout, BatchParameters::FaceFiltered) {
+                            Mesh::step_rigid_stack_face_filtered
+                        } else {
+                            Mesh::step_rigid_stack_filtered
+                        };
+                        return solve(
+                            mesh,
+                            dt,
+                            &mut bodies,
+                            &faces,
+                            &margins,
+                            &materials,
+                            &filters,
+                            bounce_threshold,
+                            settings,
+                            history,
+                        )
+                        .map(|hits| (hits.surface.rigid, hits.surface.internal, hits.pairs));
                     };
                     let hits = match mode {
                         RigidBatch::Stack => {

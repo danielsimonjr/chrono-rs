@@ -36,6 +36,11 @@ function stepFiltered(packet, filters, bodies = 2, faces = 2, iterations = 4, om
         1 / 256, 0.75, 1 / 256, iterations, omega, 1, 0);
 }
 
+function stepFaceFiltered(packet, filters, bodies = 2, faces = 2, iterations = 4, omega = 1) {
+    return invoke([...packet, ...filters], wasm.mesh_step_rigid_stack_face_filtered, dt, bodies, faces,
+        1 / 256, 0.75, 1 / 256, iterations, omega, 1, 0);
+}
+
 // An unused vertex makes the two body records different lengths.
 const lower = body(2, -3 / 16, [0, 0, 0]), upper = body(1, 0);
 // The two deformable faces are followed by material pairs for both bodies and the skin.
@@ -188,6 +193,19 @@ assert.deepEqual(snapshot(), before);
 assert.deepEqual(stepFiltered(resume, open), continued);
 assert.deepEqual(snapshot(), after);
 
+// Two independent face filters share the existing skin margin and material.
+const faceOpen = [...open, 13, all];
+setup();
+assert.deepEqual(stepFaceFiltered(filtered, faceOpen), first);
+for (const invalid of [
+    open, faceOpen.slice(0, -1), [...faceOpen, 0, all],
+    faceOpen.with(6, 15), faceOpen.with(6, 0.5), faceOpen.with(7, NaN), faceOpen.with(7, 0x8000),
+]) assert.equal(stepFaceFiltered(resume, invalid), -1);
+assert.equal(stepFiltered(resume, faceOpen), -1);
+assert.deepEqual(snapshot(), before);
+assert.deepEqual(stepFaceFiltered(resume, faceOpen), continued);
+assert.deepEqual(snapshot(), after);
+
 // A mask on either side can exclude a pair. The skin's own bit gates
 // self-contact independently of its contacts with the upper body.
 for (const [filters, counts] of [
@@ -225,22 +243,23 @@ const transitions = [
     [open, [3, 3, 4]],
     [open, [3, 3, 4]],
 ];
-function replayMasks(interrupt) {
+function replayMasks(advance, sequence, interrupt) {
     setup();
     let records = [...base, ...quad];
     const n = records.length;
-    return transitions.map(([filters, counts], i) => {
+    const [[initialFilters]] = sequence;
+    return sequence.map(([filters, counts], i) => {
         const packet = withMargins([...records, ...tail], shared);
         if (interrupt && i > 0) {
             const saved = snapshot();
             // First fail at decoding, then pass valid filters and fail
             // projection with an invalid relaxation factor.
-            assert.equal(stepFiltered(packet, filters.with(5, 0x8000)), -1);
+            assert.equal(advance(packet, filters.with(-1, 0x8000)), -1);
             assert.deepEqual(snapshot(), saved);
-            assert.equal(stepFiltered(packet, open.with(5, 0), 2, 2, 4, 0), -1);
+            assert.equal(advance(packet, initialFilters.with(-1, 0), 2, 2, 4, 0), -1);
             assert.deepEqual(snapshot(), saved);
         }
-        const out = stepFiltered(packet, filters);
+        const out = advance(packet, filters);
         assert.equal(wasm.mesh_time(), (i + 1) * dt);
         assert.deepEqual(out.slice(n, n + 3), counts);
         const offset = n + 3 + counts[0] * 18 + counts[1] * 20;
@@ -250,8 +269,21 @@ function replayMasks(interrupt) {
         return [out, snapshot()];
     });
 }
-const uninterrupted = replayMasks(false);
-assert.deepEqual(replayMasks(true), uninterrupted);
+// Only the lower deformable face (family 14) touches rigid body 1.
+// Both face masks must admit each other for a self-contact to survive.
+const faceTransitions = [
+    [faceOpen, [3, 3, 4]],
+    [faceOpen.with(7, all ^ 2), [3, 3, 4]],
+    [faceOpen.with(5, all ^ 2), [0, 3, 4]],
+    [faceOpen.with(5, all ^ (1 << 13)), [3, 0, 4]],
+    [faceOpen.with(7, all ^ (1 << 14)), [3, 0, 4]],
+    [faceOpen.with(5, 0), [0, 0, 4]],
+    [faceOpen, [3, 3, 4]],
+];
+for (const [advance, sequence] of [[stepFiltered, transitions], [stepFaceFiltered, faceTransitions]]) {
+    const uninterrupted = replayMasks(advance, sequence, false);
+    assert.deepEqual(replayMasks(advance, sequence, true), uninterrupted);
+}
 
 // Shift the touching rigid surfaces to z = -1/16. The upper body's
 // physical gap to the skin is 1/32, within the two envelopes combined.
@@ -312,7 +344,12 @@ assert.equal(wasm.mesh_time(), 2 * dt);
 // when the skin radius is positive.
 const three = separated(3).slice(0, 3 * width);
 const margins = [0, 1 / 64, 1 / 16, 0, 1 / 8, 0, 1 / 32, 0];
-assert.deepEqual(stepMargins([...three, ...margins, ...Array(8).fill(0)], 3, 0), [...three, 0, 0, 0]);
+const empty = [...three, ...margins, ...Array(8).fill(0)];
+assert.deepEqual(stepMargins(empty, 3, 0), [...three, 0, 0, 0]);
+
+// With no skin faces, only the rigid filters remain in the packet.
+assert.equal(stepFaceFiltered(empty, faceOpen, 3, 0), -1);
+assert.deepEqual(stepFaceFiltered(empty, open, 3, 0), [...three, 0, 0, 0]);
 
 // Both triangles of the upper square rest on the first face of the base.
 // Inserting a distant body changes the IDs but leaves the geometry intact.
