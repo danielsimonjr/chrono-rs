@@ -12,7 +12,28 @@ use crate::{
     dense::{Cholesky, MAX_DOF},
     linear::LinearError,
 };
-pub use slider::{SliderAssembly, SliderJoint};
+pub use slider::{HhtCounts, SliderAssembly, SliderJoint};
+
+/// Newton matrix setup policy. Reusing a factorization never carries it
+/// across a rejection, retry or accepted substep.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum JacobianUpdate {
+    /// Factor the predictor's correction matrix for each trial (Chrono default).
+    #[default]
+    EveryStep,
+    /// Refresh the matrix for every Newton correction.
+    EveryIteration,
+}
+
+impl JacobianUpdate {
+    /// Spelling from ChTimestepperImplicit::GetJacobianUpdateMethodAsString.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::EveryStep => "EVERY_STEP",
+            Self::EveryIteration => "EVERY_ITERATION",
+        }
+    }
+}
 
 /// Position constraint C(q,t) = 0 and its row of partial derivatives dC/dq.
 /// The reaction applied to the coordinates is the row times its multiplier.
@@ -28,7 +49,7 @@ pub struct Constraint<const N: usize> {
 pub trait Model<const N: usize, const M: usize> {
     /// ChLinkLock copies its Jacobian into the constraint rows during
     /// StateSolveCorrection, after loading the reaction residual. Use
-    /// the preceding iterate only for that residual. ChLinkMate writes
+    /// the most recent setup rows only for that residual. ChLinkMate writes
     /// its Jacobian during the state update and uses the current rows.
     fn lagged_reactions(&self) -> bool {
         false
@@ -155,8 +176,15 @@ impl<const N: usize, const M: usize> State<N, M> {
         dt: f64,
         settings: Hht,
     ) -> Result<Self, LinearError> {
-        self.trial(model, dt, self.time + dt, settings, None)
-            .map(|(state, _)| state)
+        self.trial(
+            model,
+            dt,
+            self.time + dt,
+            settings,
+            None,
+            JacobianUpdate::EveryIteration,
+        )
+        .map(|(state, _)| state)
     }
 
     /// Advance one requested interval, retrying nonconverged steps at half
@@ -172,6 +200,28 @@ impl<const N: usize, const M: usize> State<N, M> {
         dt: f64,
         settings: AdaptiveHht,
         control: &mut StepControl,
+    ) -> Result<ControlledStep<N, M>, LinearError> {
+        self.step_controlled_with_jacobian(
+            model,
+            dt,
+            settings,
+            control,
+            JacobianUpdate::EveryIteration,
+        )
+    }
+
+    /// As [Self::step_controlled] with explicit control of factor reuse.
+    /// EveryStep keeps the first Jacobian for each trial, including retries.
+    /// The geometric violation and applied loads are always re-evaluated.
+    /// With EveryStep, independence is required at the predictor, where
+    /// the solver matrix is assembled.
+    pub fn step_controlled_with_jacobian(
+        &mut self,
+        model: &impl Model<N, M>,
+        dt: f64,
+        settings: AdaptiveHht,
+        control: &mut StepControl,
+        update: JacobianUpdate,
     ) -> Result<ControlledStep<N, M>, LinearError> {
         let end = self.time + dt;
         if !end.is_finite()
@@ -195,7 +245,7 @@ impl<const N: usize, const M: usize> State<N, M> {
             if time > end {
                 return Err(LinearError::NumericalBreakdown);
             }
-            let (next, iterations) = current.trial(model, h, time, hht, tolerances)?;
+            let (next, iterations) = current.trial(model, h, time, hht, tolerances, update)?;
             substeps.push(next);
             current = next;
             Ok(iterations)
@@ -211,6 +261,7 @@ impl<const N: usize, const M: usize> State<N, M> {
         time: f64,
         settings: Hht,
         adaptive: Option<(f64, f64)>,
+        update: JacobianUpdate,
     ) -> Result<(Self, usize), LinearError> {
         let Hht {
             alpha,
@@ -240,14 +291,15 @@ impl<const N: usize, const M: usize> State<N, M> {
         if scale <= 0. || !scale.is_finite() {
             return Err(LinearError::InvalidInput);
         }
-        let mut old = model.constraints(self.time, &self.position);
-        if old.iter().any(|r| !r.value.is_finite()) {
+        let mut loaded = model.constraints(self.time, &self.position);
+        if loaded.iter().any(|r| !r.value.is_finite()) {
             return Err(LinearError::NumericalBreakdown);
         }
-        let previous = self.net_force(model, &old);
+        let previous = self.net_force(model, &loaded);
         let inv = mass.map(|m| (1. + alpha) / m);
         let mut next = Self { time, ..*self };
         let mut gram = vec![0.; M * M];
+        let mut factor = None;
         let mut converged = false;
         for iteration in 0..=max_iterations {
             for i in 0..N {
@@ -264,9 +316,7 @@ impl<const N: usize, const M: usize> State<N, M> {
             }
             let rows = model.constraints(time, &next.position);
             let mut residual = if model.lagged_reactions() {
-                let force = next.net_force(model, &old);
-                old = rows;
-                force
+                next.net_force(model, &loaded)
             } else {
                 next.net_force(model, &rows)
             };
@@ -274,23 +324,38 @@ impl<const N: usize, const M: usize> State<N, M> {
                 residual[i] -=
                     (mass[i] * next.acceleration[i] + alpha * previous[i]) / (1. + alpha);
             }
-            if residual.iter().any(|x| !x.is_finite()) || rows.iter().any(|r| !r.value.is_finite())
+            if residual.iter().any(|x| !x.is_finite())
+                || rows
+                    .iter()
+                    .any(|r| !r.value.is_finite() || !r.jacobian.iter().all(|x| x.is_finite()))
             {
                 return Err(LinearError::NumericalBreakdown);
             }
             // Eliminate acceleration from the saddle point system. Solve
             // J W Jᵀ Δλ = −C/(β h²) − J W R, W = (1+α) M⁻¹.
+            // A direct solve without Setup does not reload LinkLock
+            // Jacobians. The same rows are needed for both elimination
+            // and back-substitution even when the residual uses fresh rows.
+            let setup = factor.is_none() || update == JacobianUpdate::EveryIteration;
+            if setup {
+                loaded = rows;
+            }
             let mut rhs = [0.; M];
-            for (i, row) in rows.iter().enumerate() {
+            for (i, row) in loaded.iter().enumerate() {
                 let jw = std::array::from_fn(|k| row.jacobian[k] * inv[k]);
-                rhs[i] = -row.value / scale - dot(&jw, &residual);
-                for (j, column) in rows[..=i].iter().enumerate() {
-                    let value = dot(&jw, &column.jacobian);
-                    gram[i * M + j] = value;
-                    gram[j * M + i] = value;
+                rhs[i] = -rows[i].value / scale - dot(&jw, &residual);
+                if setup {
+                    for (j, column) in loaded[..=i].iter().enumerate() {
+                        let value = dot(&jw, &column.jacobian);
+                        gram[i * M + j] = value;
+                        gram[j * M + i] = value;
+                    }
                 }
             }
-            let factor = Cholesky::new(&gram)?;
+            if setup {
+                factor = Some(Cholesky::new(&gram)?);
+            }
+            let factor = factor.as_ref().ok_or(LinearError::NumericalBreakdown)?;
             // Validate even the final corrected state before committing.
             if converged
                 || (adaptive.is_none()
@@ -310,7 +375,7 @@ impl<const N: usize, const M: usize> State<N, M> {
                 let violation = rows.iter().fold(0_f64, |r, row| r.hypot(row.value));
                 converged = force_norm < force_tolerance && violation < constraint_tolerance;
             }
-            for (i, row) in rows.iter().enumerate() {
+            for (i, row) in loaded.iter().enumerate() {
                 next.multipliers[i] += dl[i];
                 for (r, j) in residual.iter_mut().zip(row.jacobian) {
                     *r += j * dl[i];

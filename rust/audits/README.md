@@ -45,6 +45,9 @@ test evidence can still have an implementation.
 | [ChFunctionIntegral.h](ChFunctionIntegral.h.tsv) | 22 | 4 | 6 | 4 |
 | [ChFunctionSequence.h](ChFunctionSequence.h.tsv) | 41 | 3 | 7 | 4 |
 | [ChTriangleMeshConnected.h](ChTriangleMeshConnected.h.tsv) | 62 | 5 | 5 | 5 |
+| [ChParticleEmitter.h](ChParticleEmitter.h.tsv) | 22 | 2 | 2 | 2 |
+| [ChParticleProcessor.h](ChParticleProcessor.h.tsv) | 6 | 1 | 1 | 1 |
+| [ChParticleRemover.h](ChParticleRemover.h.tsv) | 5 | 1 | 1 | 1 |
 | [ChShaft.h](ChShaft.h.tsv) | 62 | 20 | 20 | 20 |
 | [ChShaftBodyConstraint.h](ChShaftBodyConstraint.h.tsv) | 62 | 14 | 14 | 14 |
 | [ChShaftsAppliedTorque.h](ChShaftsAppliedTorque.h.tsv) | 9 | 3 | 3 | 3 |
@@ -70,12 +73,13 @@ test evidence can still have an implementation.
 | [ChSolverLumpedPSOR.h](ChSolverLumpedPSOR.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChSolverPJacobi.h](ChSolverPJacobi.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChSolverPSOR.h](ChSolverPSOR.h.tsv) | 5 | 0 | 0 | 0 |
-| [ChSystemDescriptor.h](ChSystemDescriptor.h.tsv) | 51 | 18 | 18 | 18 |
+| [ChSystemDescriptor.h](ChSystemDescriptor.h.tsv) | 51 | 10 | 10 | 10 |
 | [ChVariables.h](ChVariables.h.tsv) | 19 | 2 | 2 | 2 |
 | [ChVariablesGeneric.h](ChVariablesGeneric.h.tsv) | 10 | 1 | 1 | 1 |
 | [ChVariablesGenericDiagonalMass.h](ChVariablesGenericDiagonalMass.h.tsv) | 9 | 1 | 1 | 1 |
 | [ChTimestepperHHT.h](ChTimestepperHHT.h.tsv) | 13 | 3 | 3 | 5 |
-| **All reviewed declarations** | 1889 | 370 | 380 | 377 |
+| [ChTimestepperImplicit.h](ChTimestepperImplicit.h.tsv) | 42 | 15 | 15 | 15 |
+| **All reviewed declarations** | 1964 | 381 | 391 | 388 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

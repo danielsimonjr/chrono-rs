@@ -126,6 +126,10 @@ pub extern "C" fn descriptor_set(kind: u32, scale: f64) -> bool {
                 1 => d.set_state(data),
                 2 => d.set_multipliers(data),
                 3 => d.set_unknowns(data, scale),
+                4 => d.set_mass_inverse(data),
+                5 => d.schur_increment(None),
+                6 => d.schur_increment(Some(data)),
+                7 => d.schur_increment_by(data),
                 _ => return false,
             }
             .is_ok()
@@ -174,6 +178,20 @@ pub extern "C" fn descriptor_vector(kind: u32, scale: f64, index: usize, split: 
                     out.extend(b.variables.iter().map(|&i| i as f64));
                     out.extend_from_slice(&b.matrix);
                     out
+                }
+                16 => vec![u8::from(d.has_mass_inverse()) as f64],
+                17 => {
+                    let (violation, complementarity) = d.feasibility().ok()?;
+                    vec![violation, complementarity]
+                }
+                18 => d.schur_diagonal().ok()?,
+                19 => d.schur_rhs().ok()?,
+                20 | 21 => {
+                    let (mut values, diag) = d.schur_product(data, kind == 21).ok()?;
+                    if let Some(diag) = diag {
+                        values.extend(diag);
+                    }
+                    values
                 }
                 _ => return None,
             })

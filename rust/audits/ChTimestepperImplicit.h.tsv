@@ -1,0 +1,43 @@
+name	line	rust	js	evidence
+~ChTimestepperImplicit()	43	rust/src/constrained_hht/slider.rs SliderAssembly::value lifetime	Wasm instance lifetime	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — No explicit destructor or identity.
+SetMaxIters(int iters)	46	rust/src/constrained_hht.rs AdaptiveHht.max_iterations	maxIterations	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — Six correction budget. Wasm accepts 1 through 256.
+SetRelTolerance(double rel_tol)	51	rust/src/nonlinear/control.rs StepControl.relative_tolerance	relativeTolerance	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — Relative weight for acceleration and reaction updates.
+SetAbsTolerances(double abs_tolS, double abs_tolL)	56	rust/src/constrained_hht.rs AdaptiveHht.state_tolerance, multiplier_tolerance	stateTolerance, multiplierTolerance	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — Supply identical values to set a common tolerance.
+SetAbsTolerances(double abs_tol)	63	rust/src/constrained_hht.rs AdaptiveHht.state_tolerance, multiplier_tolerance	stateTolerance, multiplierTolerance	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — Supply identical values to set a common tolerance.
+SetJacobianUpdateMethod(JacobianUpdate method)	69	rust/src/constrained_hht/slider.rs SliderAssembly::set_jacobian_update	setJacobianUpdate	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — EVERY_STEP and EVERY_ITERATION only. Switches between intervals.
+GetMaxIters() const	72	rust/src/constrained_hht.rs AdaptiveHht.max_iterations	stepControlled maxIterations	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — Read from settings, no standalone integrator handle.
+GetJacobianUpdateMethod() const	75	rust/src/constrained_hht/slider.rs SliderAssembly::jacobian_update	counts().jacobianUpdate	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — Default EVERY_STEP.
+GetJacobianUpdateMethodAsString(JacobianUpdate jacobian_update)	78	rust/src/constrained_hht.rs JacobianUpdate::name	counts().jacobianUpdate	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — C++ spellings for both supported methods.
+GetNumStepIterations() const	81	rust/src/constrained_hht/slider.rs SliderAssembly::step_counts().iterations	counts().step.iterations	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — All 384 C++ interval and cumulative counters matched in default mode, including rejected attempts.
+GetNumStepSetupCalls() const	84	rust/src/constrained_hht/slider.rs SliderAssembly::step_counts().setup_calls	counts().step.setupCalls	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — All 384 C++ interval and cumulative counters matched in default mode, including rejected attempts.
+GetNumStepSolveCalls() const	87	rust/src/constrained_hht/slider.rs SliderAssembly::step_counts().solve_calls	counts().step.solveCalls	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — All 384 C++ interval and cumulative counters matched in default mode, including rejected attempts.
+GetEstimatedConvergenceRate() const	92	missing	missing	missing — Rate estimate unavailable.
+GetNumIterations() const	95	rust/src/constrained_hht/slider.rs SliderAssembly::counts().iterations	counts().total.iterations	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — All 384 C++ interval and cumulative counters matched in default mode, including rejected attempts.
+GetNumSetupCalls() const	98	rust/src/constrained_hht/slider.rs SliderAssembly::counts().setup_calls	counts().total.setupCalls	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — All 384 C++ interval and cumulative counters matched in default mode, including rejected attempts.
+GetNumSolveCalls() const	101	rust/src/constrained_hht/slider.rs SliderAssembly::counts().solve_calls	counts().total.solveCalls	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — All 384 C++ interval and cumulative counters matched in default mode, including rejected attempts.
+AcceptTerminatedStep(bool accept)	106	missing	missing	missing — Adaptive mode rejects nonconvergence.
+GetNumTerminated() const	113	missing	missing	missing — Terminated fixed-step solves unavailable.
+SetStepControl(bool enable)	120	missing	missing	missing — Separate fixed and adaptive APIs. No in-place toggle.
+SetMinStepSize(double step)	125	rust/src/nonlinear/control.rs StepControl.min_step	minStep	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — Positive lower limit enforced on retries.
+SetMaxItersSuccess(int iters)	129	missing	missing	missing — Three corrections fixed.
+SetRequiredSuccessfulSteps(int num_steps)	134	missing	missing	missing — Five substeps fixed.
+SetStepIncreaseFactor(double factor)	138	missing	missing	missing — Doubles the step.
+SetStepDecreaseFactor(double factor)	142	missing	missing	missing — Halves the step.
+Advance(double dt) override final	147	rust/src/constrained_hht/slider.rs SliderAssembly::step_controlled	stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — Atomic interval commits. Counter updates on completed intervals only.
+SaveInternalState(ChCheckpointWriter& writer) const override	150	missing	missing	missing — Carry step size and streak between calls, no C++ binary checkpoint.
+LoadInternalState(ChCheckpointReader& reader) override	153	missing	missing	missing — No C++ binary restore.
+ArchiveOut(ChArchiveOut& archive) override	157	missing	missing	missing — No settings archive yet.
+ArchiveIn(ChArchiveIn& archive) override	168	missing	missing	missing — No settings archive yet.
+ChTimestepperImplicit()	179	rust/src/constrained_hht.rs AdaptiveHht::default	createSliderAssembly	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — Default adaptive settings in planar assembly.
+OnAdvance(double dt)	184	rust/src/nonlinear/control.rs StepControl::advance	stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — EVERY_STEP and EVERY_ITERATION. No automatic or never modes.
+InitializeStep()	188	rust/src/constrained_hht.rs State::step_controlled_with_jacobian	stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — HHT specialization. See hht.tsv for scope.
+PrepareStep()	192	rust/src/constrained_hht.rs State::trial	stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — HHT specialization. See hht.tsv for scope.
+Increment()	196	rust/src/constrained_hht.rs State::trial	stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — HHT specialization. See hht.tsv for scope.
+ResetStep()	200	rust/src/constrained_hht.rs State::step_controlled_with_jacobian	stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — HHT specialization. See hht.tsv for scope.
+AcceptStep()	204	rust/src/constrained_hht.rs State::step_controlled_with_jacobian	stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — HHT specialization. See hht.tsv for scope.
+FinalizeStep()	208	rust/src/constrained_hht.rs State::step_controlled_with_jacobian	stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — HHT specialization. See hht.tsv for scope.
+CheckConvergence(int iteration)	212	rust/src/constrained_hht.rs State::trial	stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — HHT specialization. See hht.tsv for scope.
+GetConvergenceReport() const	215	missing	missing	missing — No C++ formatted report.
+GetResidualTestReport() const	218	missing	missing	missing — No C++ formatted report.
+ProcessTerminatedSolve(const std::string& report)	223	missing	missing	missing — No acceptance of nonconverged fixed steps.
+CalcErrorWeights(const ChVectorDynamic<>& x, double rtol, double atol, ChVectorDynamic<>& ewt)	226	rust/src/constrained_hht.rs small_update	stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — Weighted RMS of correction using the previous state.

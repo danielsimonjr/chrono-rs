@@ -1,7 +1,14 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
 //! Tensor-product rational patches following Chrono's ChSurfaceNurbs.
 
-use crate::{bspline::Basis, math::Vec3};
+use crate::{bspline::Basis, math::Vec3, nurbs::Nurbs};
+
+/// Parameter axis of a tensor-product spline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Axis {
+    U,
+    V,
+}
 
 /// A rectangular grid of weighted control points, with V varying fastest.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,6 +64,100 @@ impl NurbsSurface {
             u,
             v,
             columns: size[1],
+            points,
+            weights,
+        })
+    }
+
+    /// Grid dimensions in U,V order.
+    pub fn size(&self) -> [usize; 2] {
+        [self.points.len() / self.columns, self.columns]
+    }
+
+    /// Basis and knot coordinates for one parameter direction.
+    pub fn basis(&self, axis: Axis) -> &Basis {
+        match axis {
+            Axis::U => &self.u,
+            Axis::V => &self.v,
+        }
+    }
+
+    /// Control points with V varying fastest.
+    pub fn points(&self) -> &[Vec3] {
+        &self.points
+    }
+
+    /// Unscaled weights with V varying fastest.
+    pub fn weights(&self) -> &[f64] {
+        &self.weights
+    }
+
+    /// Elevate a clamped direction by one degree. The work budget of
+    /// [Nurbs::elevate_degree] applies across the whole control net.
+    pub fn elevate_degree(&self, axis: Axis) -> Option<Self> {
+        self.edit(axis, |curve, lanes| curve.elevate_for_grid(lanes))
+    }
+
+    /// Remove an exact interior knot in original knot coordinates, only
+    /// when all affected control polygons pass [Nurbs::remove_knot].
+    pub fn remove_knot(&self, axis: Axis, knot: f64) -> Option<Self> {
+        self.edit(axis, |curve, _| curve.remove_knot(knot))
+    }
+
+    // Edit entire rows or columns of the control net, never sampled
+    // isoparametric curves. All lanes must produce the same new knot vector.
+    fn edit(&self, axis: Axis, op: impl Fn(&Nurbs, usize) -> Option<Nurbs>) -> Option<Self> {
+        let [nu, nv] = self.size();
+        let (n, lanes) = match axis {
+            Axis::U => (nu, nv),
+            Axis::V => (nv, nu),
+        };
+        let index = |lane: usize, i: usize, len: usize| match axis {
+            Axis::U => i * lanes + lane,
+            Axis::V => lane * len + i,
+        };
+        let basis = self.basis(axis);
+        let transform = |lane| {
+            let source = (0..n).map(|i| index(lane, i, n));
+            let curve = Nurbs::new(
+                basis.degree(),
+                source.clone().map(|i| self.points[i]).collect(),
+                Some(basis.knots().to_vec()),
+                Some(source.map(|i| self.weights[i]).collect()),
+            )?;
+            op(&curve, lanes)
+        };
+        let first = transform(0)?;
+        let width = first.points().len();
+        let count = width.checked_mul(lanes)?;
+        if count > 1_000_000 {
+            return None;
+        }
+        let mut points = vec![Vec3::ZERO; count];
+        let mut weights = vec![0.; count];
+        let changed = first.basis().clone();
+        for (lane, curve) in std::iter::once(Some(first))
+            .chain((1..lanes).map(transform))
+            .enumerate()
+        {
+            let curve = curve?;
+            if curve.basis() != &changed {
+                return None;
+            }
+            for i in 0..width {
+                let k = index(lane, i, width);
+                points[k] = curve.points()[i];
+                weights[k] = curve.weights()[i];
+            }
+        }
+        let (u, v, columns) = match axis {
+            Axis::U => (changed, self.v.clone(), nv),
+            Axis::V => (self.u.clone(), changed, width),
+        };
+        Some(Self {
+            u,
+            v,
+            columns,
             points,
             weights,
         })

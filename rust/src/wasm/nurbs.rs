@@ -266,3 +266,19 @@ pub extern "C" fn nurbs_trim(start: f64, end: f64) -> usize {
         Some(())
     })
 }
+
+#[no_mangle]
+pub extern "C" fn nurbs_elevate_degree() -> usize {
+    export_curves(|n, data| {
+        pack_curve(data, &n.elevate_degree()?);
+        Some(())
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn nurbs_remove_knot(u: f64) -> usize {
+    export_curves(|n, data| {
+        pack_curve(data, &n.remove_knot(u)?);
+        Some(())
+    })
+}

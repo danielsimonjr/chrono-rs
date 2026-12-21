@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # bash slider-assembly.sh BUILD OUT
 # Full ChSystemNSC slider, including arm and guide constraints. Adaptive HHT
-# with sparse LU, Jacobian updates every iteration and a moving spring anchor.
+# with sparse LU, both per-step and per-iteration factorization, and a moving spring anchor.
 # Columns: joint (Lock 0, Mate 1), frequency, amplitude, removed rows,
 # frame, stiffness, final h, streak, accepted, rejected, Newton iterations,
 # endpoint time, 12 positions (rotation vectors), 12 velocities, 12
 # accelerations and all 10 multipliers in descriptor order.
+# The -step variant appends interval setup and solve counts, then cumulative
+# iteration, setup and solve counts. All include rejected attempts.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -73,7 +75,7 @@ class Support : public ChBody {
 };
 
 template <class Model>
-void run(int kind, int frequency, double amplitude, bool redundant) {
+void run(int kind, int frequency, double amplitude, bool redundant, bool reuse) {
     Model model;
     auto system = model.GetSystem();
     auto ground = system->GetBodies().at(0);
@@ -101,7 +103,11 @@ void run(int kind, int frequency, double amplitude, bool redundant) {
     system->SetTimestepper(hht);
     hht->SetAlpha(-0.2);
     hht->SetStepControl(true);
-    hht->SetJacobianUpdateMethod(ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION);
+    if (!reuse)
+        hht->SetJacobianUpdateMethod(ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION);
+    if (hht->GetJacobianUpdateMethodAsString(hht->GetJacobianUpdateMethod()) !=
+        (reuse ? "EVERY_STEP" : "EVERY_ITERATION"))
+        throw std::runtime_error("Unexpected Jacobian policy");
     hht->SetMaxIters(6);
     hht->SetRelTolerance(1e-5);
     hht->SetAbsTolerances(1e-8);
@@ -131,21 +137,28 @@ void run(int kind, int frequency, double amplitude, bool redundant) {
             }
             for (const auto* values : {&s.v, &s.a, &s.multipliers})
                 for (int j = 0; j < values->size(); ++j) std::cout << ',' << (*values)[j];
+            if (reuse) {
+                std::cout << ',' << hht->GetNumStepSetupCalls() << ',' << hht->GetNumStepSolveCalls()
+                          << ',' << hht->GetNumIterations() << ',' << hht->GetNumSetupCalls()
+                          << ',' << hht->GetNumSolveCalls();
+            }
             std::cout << '\n';
         }
     }
 }
 
-int main() {
+int main(int argc, char** argv) {
+    const bool reuse = argc > 1 && std::string(argv[1]) == "--every-step";
     std::cout << std::setprecision(17);
     for (int hz : {32,64}) {
-        run<ChronoModelL>(0, hz, 0, false);
-        run<ChronoModelM>(1, hz, 0, false);
-        run<ChronoModelL>(0, hz, .025, true);
-        run<ChronoModelM>(1, hz, .025, true);
+        run<ChronoModelL>(0, hz, 0, false, reuse);
+        run<ChronoModelM>(1, hz, 0, false, reuse);
+        run<ChronoModelL>(0, hz, .025, true, reuse);
+        run<ChronoModelM>(1, hz, .025, true, reuse);
     }
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$build" -isystem "$eigen" \
     "$tmp/reference.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
 "$tmp/reference" > "$out/slider-assembly.csv"
+"$tmp/reference" --every-step > "$out/slider-assembly-step.csv"

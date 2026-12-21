@@ -315,13 +315,79 @@ fn snapshot(model: &Emitter, data: &mut Vec<f64>) -> Option<*const f64> {
     Some(data.as_ptr())
 }
 
-/// Snapshot memory remains valid until the next emitter_data call.
+/// Snapshot memory remains valid until the next emitter snapshot.
 #[no_mangle]
 pub extern "C" fn emitter_data() -> *const f64 {
     EMITTER
         .with_borrow(|state| {
             let model = state.as_ref()?;
             DATA.with_borrow_mut(|data| snapshot(model, data))
+        })
+        .unwrap_or(std::ptr::null())
+}
+
+/// Configure the free collection box before the first step.
+#[no_mangle]
+pub extern "C" fn emitter_set_collector() -> bool {
+    use crate::physics::{Body, Nsc};
+    CONFIG.with_borrow(|a| {
+        let vector = |i: usize| Vec3::new(a[i], a[i + 1], a[i + 2]);
+        let Ok(mut body) = Body::cuboid(a[0], vector(4), vector(1)) else {
+            return false;
+        };
+        body.orientation = Quat::new(a[7], a[8], a[9], a[10]);
+        body.velocity = vector(11);
+        body.angular_velocity = vector(14);
+        body.mesh_box_margin = a[17];
+        let material = Nsc {
+            friction: a[18],
+            restitution: a[19],
+            bounce_threshold: a[20],
+            max_recovery_speed: a[21],
+            recovery: a[22],
+        };
+        EMITTER.with_borrow_mut(|state| {
+            state
+                .as_mut()
+                .is_some_and(|model| model.set_collector(body, material))
+        })
+    })
+}
+
+/// World state, contact wrench, family aggregates and surviving family IDs.
+/// Shares storage with emitter_data. Copy either snapshot before reading the other.
+#[no_mangle]
+pub extern "C" fn emitter_collector_data() -> *const f64 {
+    EMITTER
+        .with_borrow(|state| {
+            let model = state.as_ref()?;
+            let (body, load) = model.collector()?;
+            DATA.with_borrow_mut(|data| {
+                data.clear();
+                data.try_reserve(19 + 4 * model.family_stats().len() + model.family_ids().len())
+                    .ok()?;
+                for v in [
+                    body.position,
+                    body.velocity,
+                    body.angular_velocity,
+                    load.force,
+                    load.torque,
+                ] {
+                    data.extend([v.x, v.y, v.z]);
+                }
+                let q = body.orientation;
+                data.extend([q.w, q.x, q.y, q.z]);
+                for family in model.family_stats() {
+                    data.extend([
+                        f64::from(family.emitted.count),
+                        family.emitted.mass,
+                        f64::from(family.active.count),
+                        family.active.mass,
+                    ]);
+                }
+                data.extend(model.family_ids().iter().map(|&i| i as f64));
+                Some(data.as_ptr())
+            })
         })
         .unwrap_or(std::ptr::null())
 }

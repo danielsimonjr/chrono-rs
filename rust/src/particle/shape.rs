@@ -105,7 +105,7 @@ impl Balance {
         })
     }
 
-    pub(super) fn sample(&mut self, families: &[Family], rng: &mut Rng) -> Option<Body> {
+    pub(super) fn sample(&mut self, families: &[Family], rng: &mut Rng) -> Option<(usize, Body)> {
         let total: f64 = self.emitted.iter().sum();
         if !total.is_finite() {
             return None;
@@ -130,7 +130,7 @@ impl Balance {
             FamilyMode::Count => 1.,
             FamilyMode::Mass => body.mass(),
         };
-        self.emitted[index].is_finite().then_some(body)
+        self.emitted[index].is_finite().then_some((index, body))
     }
 }
 
@@ -166,22 +166,26 @@ fn validate(families: &[Family]) -> Option<f64> {
 /// Empty mixtures, all-zero weights, invalid families and unrepresentable
 /// mass or inertia at either scale bound are rejected before drawing.
 pub fn sample(families: &[Family], rng: &mut Rng) -> Option<Body> {
+    Some(sample_indexed(families, rng)?.1)
+}
+
+pub(super) fn sample_indexed(families: &[Family], rng: &mut Rng) -> Option<(usize, Body)> {
     let largest = validate(families)?;
     // Scaling by the largest weight prevents overflow when summing.
     let total: f64 = families.iter().map(|f| f.weight / largest).sum();
     let target = rng.uniform() * total;
     let mut cumulative = 0.0;
     let mut selected = None;
-    for family in families.iter().filter(|f| f.weight > 0.0) {
-        selected = Some(family);
+    for (i, family) in families.iter().enumerate().filter(|(_, f)| f.weight > 0.0) {
+        selected = Some((i, family));
         cumulative += family.weight / largest;
         if target < cumulative {
             break;
         }
     }
-    let family = selected?;
+    let (i, family) = selected?;
     let scale = family.min_scale + rng.uniform() * (family.max_scale - family.min_scale);
-    family.body(scale.min(family.max_scale))
+    Some((i, family.body(scale.min(family.max_scale))?))
 }
 
 #[cfg(test)]

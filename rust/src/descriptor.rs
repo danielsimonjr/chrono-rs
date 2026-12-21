@@ -3,6 +3,7 @@
 //! The descriptor owns a snapshot. Variables and blocks are in insertion
 //! order. Rebuild after changing the layout, disabling a variable or editing a
 //! Jacobian. Only active variables and constraints occupy global vector slots.
+mod schur;
 use crate::{linear::LinearError, sparsity::SparseMatrix, variables::Variables};
 use LinearError::{InvalidInput, NumericalBreakdown};
 
@@ -67,6 +68,7 @@ pub struct SystemDescriptor {
     n: usize,
     k: usize,
     mass_factor: f64,
+    inverse_mass: Option<Vec<f64>>,
 }
 
 fn finite(x: &[f64]) -> bool {
@@ -137,6 +139,7 @@ impl SystemDescriptor {
             n,
             k,
             mass_factor: 1.,
+            inverse_mass: None,
         })
     }
     pub fn variables(&self) -> &[Variables] {
@@ -164,9 +167,9 @@ impl SystemDescriptor {
         self.mass_factor = value;
         Ok(())
     }
-    /// Block-diagonal inverse eligibility without an externally supplied inverse.
+    /// Mass-only systems with extra blocks require an explicit active inverse.
     pub fn supports_schur(&self) -> bool {
-        self.blocks.is_empty()
+        self.blocks.is_empty() || (self.has_mass_inverse() && self.blocks.iter().all(|b| !b.has_kr))
     }
     fn active(&self) -> impl Iterator<Item = &Variables> {
         self.variables.iter().filter(|v| v.is_active())

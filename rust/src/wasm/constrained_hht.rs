@@ -1,8 +1,8 @@
 //! Slider-pendulum application of the constrained HHT integrator.
 use super::geometry::DATA;
 use crate::constrained_hht::{
-    AdaptiveHht, Hht, Model, SliderAssembly, SliderJoint, SliderPendulum, State, StepControl,
-    StepReport,
+    AdaptiveHht, Hht, JacobianUpdate, Model, SliderAssembly, SliderJoint, SliderPendulum, State,
+    StepControl, StepReport,
 };
 use std::cell::RefCell;
 
@@ -206,6 +206,48 @@ pub extern "C" fn slider_assembly_init(
     let removed = assembly.removed_constraints();
     ASSEMBLY.set(Some((assembly, alpha)));
     removed as i32
+}
+
+/// 0 selects EVERY_ITERATION, 1 selects EVERY_STEP (Chrono default).
+#[no_mangle]
+pub extern "C" fn slider_assembly_set_jacobian(method: u32) -> bool {
+    let update = match method {
+        0 => JacobianUpdate::EveryIteration,
+        1 => JacobianUpdate::EveryStep,
+        _ => return false,
+    };
+    ASSEMBLY.with_borrow_mut(|simulation| {
+        let Some((assembly, _)) = simulation else {
+            return false;
+        };
+        assembly.set_jacobian_update(update);
+        true
+    })
+}
+
+/// Jacobian strategy, then the last interval and cumulative work, each
+/// in the order Newton iterations, matrix setups and linear solves.
+#[no_mangle]
+pub extern "C" fn slider_assembly_counts() -> usize {
+    ASSEMBLY.with_borrow(|simulation| {
+        let Some((assembly, _)) = simulation else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.push(f64::from(
+                assembly.jacobian_update() == JacobianUpdate::EveryStep,
+            ));
+            for counts in [assembly.step_counts(), assembly.counts()] {
+                out.extend([
+                    counts.iterations as f64,
+                    counts.setup_calls as f64,
+                    counts.solve_calls as f64,
+                ]);
+            }
+            out.len()
+        })
+    })
 }
 
 fn append_assembly(out: &mut Vec<f64>, state: &State<12, 10>) {

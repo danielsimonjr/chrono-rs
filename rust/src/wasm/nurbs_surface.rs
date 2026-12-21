@@ -92,3 +92,45 @@ pub extern "C" fn nurbs_surface_query(u: f64, v: f64, kind: u32) -> usize {
         })
         .unwrap_or(0)
 }
+
+// Write a detached child using the same ordering accepted by decode,
+// prefixed with both degrees and control grid dimensions.
+fn export_surface(edit: impl FnOnce(&NurbsSurface) -> Option<NurbsSurface>) -> usize {
+    use crate::nurbs_surface::Axis;
+    PATCH.with_borrow(|patch| {
+        let Some(s) = patch.as_ref().and_then(edit) else {
+            return 0;
+        };
+        let u = s.basis(Axis::U);
+        let v = s.basis(Axis::V);
+        let [nu, nv] = s.size();
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend([u.degree() as f64, v.degree() as f64, nu as f64, nv as f64]);
+            data.extend(s.points().iter().flat_map(|p| [p.x, p.y, p.z]));
+            data.extend_from_slice(u.knots());
+            data.extend_from_slice(v.knots());
+            data.extend_from_slice(s.weights());
+            data.len()
+        })
+    })
+}
+
+fn axis(id: u32) -> Option<crate::nurbs_surface::Axis> {
+    use crate::nurbs_surface::Axis;
+    match id {
+        0 => Some(Axis::U),
+        1 => Some(Axis::V),
+        _ => None,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn nurbs_surface_elevate_degree(id: u32) -> usize {
+    export_surface(|s| s.elevate_degree(axis(id)?))
+}
+
+#[no_mangle]
+pub extern "C" fn nurbs_surface_remove_knot(id: u32, knot: f64) -> usize {
+    export_surface(|s| s.remove_knot(axis(id)?, knot))
+}

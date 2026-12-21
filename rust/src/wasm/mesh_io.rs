@@ -1,6 +1,7 @@
 //! Each loader owns its compact mesh. Numeric arrays cross the Wasm boundary
 //! in bulk. The shared byte buffer carries source text, diagnostics and VTK.
 mod field;
+mod thermoelastic;
 use super::geometry::{DATA, INPUT};
 use crate::{
     math::Vec3,
