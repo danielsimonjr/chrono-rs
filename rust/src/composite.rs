@@ -206,62 +206,12 @@ impl MassProperties {
     /// whose columns are their directions. Repeated moments admit many bases.
     /// Uses symmetric Jacobi rotations in place of Eigen's self-adjoint solver.
     pub fn principal(&self) -> Option<(Vec3, Tensor)> {
-        let mut a = self.inertia;
-        if !a.iter().flatten().all(|x| x.is_finite())
-            || a[0][1] != a[1][0]
-            || a[0][2] != a[2][0]
-            || a[1][2] != a[2][1]
-        {
+        let a = self.inertia;
+        if a[0][1] != a[1][0] || a[0][2] != a[2][0] || a[1][2] != a[2][1] {
             return None;
         }
-        let mut axes = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
-        let scale = a.iter().flatten().fold(0_f64, |s, x| s.max(x.abs()));
-        if scale == 0. {
-            return Some((Vec3::ZERO, axes));
-        }
-        a = a.map(|row| row.map(|x| x / scale));
-        for _ in 0..32 {
-            let mut pair = (0, 1);
-            for (i, j) in [(0, 2), (1, 2)] {
-                if a[i][j].abs() > a[pair.0][pair.1].abs() {
-                    pair = (i, j);
-                }
-            }
-            let (p, q) = pair;
-            if a[p][q].abs() <= 4.0 * f64::EPSILON {
-                break;
-            }
-            let (s, c) = (0.5 * (2.0 * a[p][q]).atan2(a[q][q] - a[p][p])).sin_cos();
-            // Form Gᵀ A G and accumulate the same rotation in the basis.
-            let rotate = |v: &mut [f64; 3]| {
-                let (x, y) = (v[p], v[q]);
-                v[p] = c * x - s * y;
-                v[q] = s * x + c * y;
-            };
-            for row in a.iter_mut().chain(&mut axes) {
-                rotate(row);
-            }
-            for i in 0..3 {
-                let (x, y) = (a[p][i], a[q][i]);
-                a[p][i] = c * x - s * y;
-                a[q][i] = s * x + c * y;
-            }
-            a[p][q] = 0.;
-            a[q][p] = 0.;
-        }
-        // Sort by moments. Negate one column after each swap to preserve handedness.
-        let mut moments = [a[0][0], a[1][1], a[2][2]];
-        for (i, j) in [(0, 1), (1, 2), (0, 1)] {
-            if moments[i] > moments[j] {
-                moments.swap(i, j);
-                for row in &mut axes {
-                    row.swap(i, j);
-                    row[i] = -row[i];
-                }
-            }
-        }
-        let values = Vec3::new(moments[0], moments[1], moments[2]) * scale;
-        values.is_finite().then_some((values, axes))
+        let ([x, y, z], axes) = crate::eigen3::symmetric_eigen(a)?;
+        Some((Vec3::new(x, y, z), axes))
     }
 }
 
