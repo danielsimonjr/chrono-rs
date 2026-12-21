@@ -1,7 +1,11 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
 //! Time-based PID controller from `src/chrono/utils/ChControllers.cpp`.
 //! The input is the signed tracking error. The caller supplies absolute
-//! simulation time in seconds and applies any actuator limits.
+//! simulation time in seconds. Path steering follows Chrono::Vehicle's
+//! step-based controller with an independent tracking history.
+
+mod steering;
+pub use steering::{PathSteering, SteeringSample};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Pid {
@@ -57,6 +61,15 @@ impl Pid {
 
     pub fn output(&self) -> f64 {
         self.terms.iter().sum()
+    }
+
+    /// Apply finite actuator limits after the PID update. Saturation
+    /// leaves the raw output, derivative and integral history intact.
+    pub fn update_limited(&mut self, error: f64, time: f64, lower: f64, upper: f64) -> Option<f64> {
+        if !lower.is_finite() || !upper.is_finite() || lower > upper {
+            return None;
+        }
+        Some(self.update(error, time)?.clamp(lower, upper))
     }
 
     /// Advance to an absolute timestamp using trapezoidal integration and a

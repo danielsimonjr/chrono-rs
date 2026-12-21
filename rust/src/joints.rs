@@ -398,7 +398,7 @@ pub(crate) struct ContactStep<'a> {
     pub local_spins: &'a [Vec3],
 }
 
-/// World-space reaction on joint body A.
+/// World-space reaction on body A at its joint anchor.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct JointReaction {
     /// Force in newtons.
@@ -411,6 +411,8 @@ pub struct JointReaction {
 pub(crate) struct Projection {
     pub drives: Vec<f64>,
     pub sliders: Vec<(usize, JointReaction)>,
+    pub universals: Vec<(usize, JointReaction)>,
+    pub distances: Vec<(usize, f64)>,
     pub stats: Option<SolveStats>,
 }
 
@@ -462,6 +464,8 @@ pub(crate) fn project(
     let mut constraints = Vec::new();
     let mut drives = Vec::new();
     let mut sliders = Vec::new();
+    let mut universals = Vec::new();
+    let mut distances = Vec::new();
     for (index, &joint) in joints.iter().enumerate() {
         match joint {
             Joint::Distance { a, b, length, mode }
@@ -494,6 +498,7 @@ pub(crate) fn project(
                             bodies[a].direction_to_world(ra) - bodies[b].direction_to_world(rb);
                     }
                     if trial.norm() <= length {
+                        distances.push((index, None));
                         continue;
                     }
                     trial.normalized() * sign
@@ -510,6 +515,7 @@ pub(crate) fn project(
                     jac.extend(components(6 * a + 3, ja));
                     jac.extend(components(6 * b + 3, jb));
                 }
+                distances.push((index, Some((constraints.len(), sign))));
                 let bias = sign * (d - length) / dt;
                 constraints.push(if mode == Mode::Rod {
                     Constraint::bilateral(jac, bias)
@@ -530,6 +536,9 @@ pub(crate) fn project(
                 let ra = qa.rotate(local_a);
                 let rb = qb.rotate(local_b);
                 let error = (first.position - second.position) + (ra - rb);
+                if let Rotation::Universal { axis_a, axis_b } = rotation {
+                    universals.push((index, constraints.len(), a, b, axis_a, axis_b));
+                }
                 let axes = [Vec3::X, Vec3::Y, Vec3::Z];
                 let (axes, arm_b) = if let Rotation::LockRevolute { marker_a, marker_b } = rotation
                 {
@@ -651,6 +660,9 @@ pub(crate) fn project(
         }
     }
     if constraints.is_empty() {
+        result
+            .distances
+            .extend(distances.into_iter().map(|(id, _)| (id, 0.)));
         return Ok(result);
     }
     let (velocity, stats) = if solver == Solver::Apgd {
@@ -805,6 +817,15 @@ pub(crate) fn project(
         }
         result.drives[index] = effort;
     }
+    // ChLinkDistance::GetReaction2().force.x() is positive in tension.
+    // A coincident, slack maximum-distance pair contributes no solver row.
+    for (index, row) in distances {
+        let tension = row.map_or(0., |(start, sign)| -sign * constraints[start].lambda / dt);
+        if !tension.is_finite() {
+            return Err(());
+        }
+        result.distances.push((index, tension));
+    }
     for (index, start, [u, v]) in sliders {
         let Joint::Prismatic { a, b, local_a, .. } = joints[index] else {
             unreachable!()
@@ -821,6 +842,22 @@ pub(crate) fn project(
         }
         result
             .sliders
+            .push((index, JointReaction { force, torque }));
+    }
+    for (index, start, a, b, axis_a, axis_b) in universals {
+        // Our point rows use A - B, so positive impulses act directly on A.
+        // ChLinkUniversal::IntStateScatterReactions resolves the dot constraint
+        // couple using the updated axes. Its magnitude includes sin(angle).
+        let rows = &constraints[start..start + 4];
+        let force = Vec3::new(rows[0].lambda, rows[1].lambda, rows[2].lambda) / dt;
+        let x = bodies[a].direction_to_world(axis_a.normalized());
+        let y = bodies[b].direction_to_world(axis_b.normalized());
+        let torque = x.cross(y) * (rows[3].lambda / dt);
+        if !force.is_finite() || !torque.is_finite() {
+            return Err(());
+        }
+        result
+            .universals
             .push((index, JointReaction { force, torque }));
     }
     if let Some(ContactStep { hits, loads, .. }) = contacts {

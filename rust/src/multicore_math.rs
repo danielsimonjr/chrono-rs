@@ -6,6 +6,8 @@
 //! records from a flat left input and (for binary operations) a flat right
 //! input. Output order is stable across worker counts. No device is required.
 
+mod decomposition;
+
 type Matrix = [f64; 9];
 type Vector = [f64; 3];
 
@@ -47,10 +49,17 @@ pub enum Operation {
     SkewSymmetricAlt,
     /// Left vector supplies the diagonal of the left matrix.
     DiagonalMultiply,
+    /// A = U diag(sigma) Vᵀ. Returns U, sigma, V in 9 + 3 + 9 doubles.
+    /// Both frames are proper rotations. Singular values descend by magnitude,
+    /// with the last signed for reflections. Tied subspaces are nonunique.
+    Svd,
+    /// A = R S. Returns 9 + 9 doubles, a proper rotation and a symmetric
+    /// stretch. Reflections give a negative stretch along the last SVD axis.
+    Polar,
 }
 
 impl Operation {
-    pub const ALL: [Self; 25] = {
+    pub const ALL: [Self; 27] = {
         use Operation::*;
         [
             Multiply,
@@ -78,6 +87,8 @@ impl Operation {
             LargestColumnNormalized,
             SkewSymmetricAlt,
             DiagonalMultiply,
+            Svd,
+            Polar,
         ]
     };
 
@@ -97,6 +108,8 @@ impl Operation {
             InnerProduct | DoubleDot => (9, 9, 1),
             LargestColumnNormalized => (9, 0, 3),
             DiagonalMultiply => (3, 9, 9),
+            Svd => (9, 0, 21),
+            Polar => (9, 0, 18),
         }
     }
 
@@ -217,6 +230,8 @@ impl Operation {
             }),
             LargestColumnNormalized => unary(x, out, largest),
             SkewSymmetricAlt => unary(x, out, |&[x, y, z]| [0., z, y, z, 0., x, y, x, 0.]),
+            Svd => unary(x, out, decomposition::svd),
+            Polar => unary(x, out, decomposition::polar),
             DiagonalMultiply => binary(x, y, out, |a: &Vector, b: &Matrix| {
                 matrix(|i| a[i % 3] * b[i])
             }),

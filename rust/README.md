@@ -794,7 +794,12 @@ or `Some(MotorKind::Speed)`. The corresponding JS method
 to the command can change the Jacobian. The step rejects a singular
 error quaternion (absolute scalar component at most 1e−12) without
 advancing. JSON export preserves the original phase and shared references.
-Live checkpoint exchange requires speed motors only.
+Both motor kinds support live checkpoints, including mixed systems.
+The reader validates the last angle step by unwinding its rotation.
+A single increment of at least half a turn makes the turn count
+ambiguous. Such a last step fails import. During a live run it disables
+further checkpoint export until reset. Many smaller steps may accumulate
+multiple turns.
 
 #### Resuming a motor checkpoint
 
@@ -818,7 +823,8 @@ const continued = await loadSystemCheckpoint(source, forChrono);
 The restored state includes the clock and velocities. Torques start at
 zero until the next successful solve. `reset()` returns to the saved
 state. Checkpoints reject command edits. `toJson()` writes the loaded
-checkpoint with the signed angle in each motor's `rot_offset` field for
+checkpoint with the signed angle in each speed motor’s `rot_offset` field and
+unchanged angle command offsets for
 the [C++ restart](PARITY.md#system-archive-exchange). Steps taken after
 loading leave that document unchanged.
 
@@ -1240,6 +1246,37 @@ The first argument accepts Wasm bytes or a compiled module. Each instance has a 
 - `step(dt)` returns `time`, cumulative `totalCount`, `totalMass`, `eventCount`, `eventMass`, and a copied array of active `particles`. Each particle has `mass`, `position`, `velocity`, `orientation`, `angularVelocity`, `shape` and `radius` for spheres, `size` for boxes or `radius` and `height` for capsules and cylinders.
 
 Native Rust exposes `particle::Emitter`, `Config` and a separate `event::MassDistribution` histogram for rectangular detectors. Seeded sampling uses SplitMix64 and uniform orientations. Results are repeatable within a build but differ from Chrono’s C++ random sequence. Use a small time step for the explicit penalty contacts, particularly with light particles. An oversized batch fails without advancing time or consuming random samples.
+
+### Constrained HHT and joint reactions
+
+For small constrained systems implement `constrained_hht::Model<N, M>`
+with constant positive diagonal inertia, forces and independent position
+constraints. Supply each constraint value and Jacobian row. Call
+`state.step(&model, dt, settings)` to get the next `State<N, M>` on
+convergence. The fixed-step iteration updates forces and Jacobians
+without their derivatives. Reduce the step for stiff loads. Limits are
+256 scalar coordinates and at least one bilateral constraint.
+
+```js
+const pendulum = await createSliderPendulum(source, { stiffness: 1000, alpha: -0.2 });
+const next = pendulum.step(1 / 512);
+const [cartX, bobX, bobY, angle] = next.position;
+```
+
+The native example is `constrained_hht::SliderPendulum`. Use
+`model.initial(cart_x, angle)` for a cold start. The four coordinates
+use meters and radians (counterclockwise from +X). The returned
+`velocity`, `acceleration`, `multipliers`, `energy` and pivot `drift`
+use SI units. A failed step preserves the current state. See the
+[LinkMate and LinkLock comparison](PARITY.md#constrained-hht-refinement).
+
+After a successful rigid step, `System::universal_reaction(id)` and
+`world.universalReaction(id)` return the world force and moment on A
+about its joint anchor. Use the ID returned by `addUniversal`.
+`System::distance_reaction(id)` and `world.distanceReaction(id)` return
+signed tension in N. Compression is negative and an inactive limit
+reports zero. Use the handle returned by `addDistance` or `addDistanceAt`.
+These reactions are unavailable immediately after a restore.
 
 ### Motors and sliders
 
@@ -5007,6 +5044,14 @@ const drumCount = drums.step(dt, [options], [false]);
 
 `await createFlexibleSystem(source, options)` combines the shell and fluid APIs in one instance, with the same options as `createFluid`. After adding nodes and triangles, call `attachMarker(triangleId, [a,b,c])` to place a fluid boundary marker on the shell midsurface. Barycentric weights are nonnegative and sum to one. Place shared-edge markers only once. Each `step(dt)` advances both systems or rolls both back. Read the latest world forces in newtons with `markerForce(markerId)` and `fluidLoad(nodeId)`. The same weights interpolate motion and distribute reactions. This explicit model assumes zero thickness for marker placement. The rigid and flexible coupling factories operate independently.
 
+### Portable library comparisons
+
+- `solver::Bb::solve_chrono_contacts` and `solveBbContacts` solve sliding contact triples in six-coordinate body order. Inspect `iterations`, `residual` and `converged` when comparing solver limits. See the [stack comparison](PARITY.md#contact-stack-and-front-suspension).
+- `controller::PathSteering` and `await createPathSteering(source, pathText, { lookahead: 5, gains: [0.5, 0, 0] })` follow a Bézier path. Reset with the initial frame, then call `advance(frame, dt)` to read the sentinel, projected target, signed error, raw output and clipped steering. Set `rear: true` for rear steering. `Pid::update_limited` and JS `updateLimited(error, time, lower, upper)` preserve the integral and raw `output()`.
+- `shaft::GearPair` and `createShaftGear` integrate an isolated compliant gear pair with HHT. Supply both torques on each step. Use `Link::compliant_gear_state` or `train.compliantGearState(id)` for slip, rate, tooth torque, stored energy and power loss in an existing train. The physical tooth torque can differ from the HHT correction multiplier.
+- `assets::VisualModel` and `await createVisualModel(source)` share mesh and material IDs across local instances. Add a material, assign it with `addMesh({ positions, indices }, material)`, then call `addInstance(mesh, { position, rotation })` for each pose. `snapshot(parent)` supplies world transforms and conservative bounds. `bounds` includes hidden shapes and `visibleBounds` excludes them.
+- `coupling::SphereDrop` and `await createSphereDrop(source)` run the sphere and buoyancy participants in one process. `step()` advances one window. Use `trial()`, then `accept()` or `reject()` to control whether the state advances. The fluid supplies a constant force over the solid substeps. Network transport and implicit iteration remain open.
+
 ### Batched 3×3 matrices
 
 Use `multicore_math::Operation::Multiply.apply(&a, &b)` or
@@ -5017,6 +5062,12 @@ For example, `matrices.multiplyVector([1,2,4,5,6,7,8,9,10], [1,2,3])`
 returns a `Float64Array` containing 35, 41 and 48. Binary inputs need
 equal record counts. Rust unary operations take `&[]` on the right.
 Use `Operation::ALL` and `widths()` to inspect record sizes.
+
+`svd(a)` returns U (9), σ (3) and V (9) per matrix, with A = U diag(σ) Vᵀ.
+`polar(a)` returns R (9) and S (9), with A = RS. U, V and R are proper
+rotations. Singular values descend by magnitude. A reflection gives a
+negative last singular value and signed stretch. Rust exposes
+`Operation::Svd` and `Operation::Polar`.
 
 Native batches of at least 2,048 records may use up to eight threads.
 `apply_serial` and Wasm use the caller thread. Wasm accepts at most
@@ -5864,7 +5915,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | --- | --- | --- |
 | core, functions | Vectors, quaternions, [frames, tensors and sampling](#frames-tensors-and-random-samples), [function composition](#composing-motion-functions), [motion profiles and paths](#motion-profiles-and-paths), [splines, rotations and quadrature](#core-numerics) | Double precision. Polynomial jerk defaults to the analytic formula. Compatibility mode uses forward differences. |
 | chrono_models/robot | [Industrial robots](#industrial-robots), joint and tool trajectories, kinematics, gravity loads | Prescribed configurations. Transient motor loads, CAD models and controllers remain open. |
-| input_output, serialization | [ASCII component checkpoints](#curves-elements-and-component-state) and [JSON motor archives](#json-motor-archives) | ASCII covers ordered bodies and shafts without joints. JSON supports centered flywheels with shared angle and speed commands. Live checkpoints support speed motors. |
+| input_output, serialization | [ASCII component checkpoints](#curves-elements-and-component-state) and [JSON motor archives](#json-motor-archives) | ASCII covers ordered bodies and shafts without joints. JSON supports centered flywheels with shared angle and speed commands. Live checkpoints preserve shared commands and accumulated turns. |
 | geometry, collision | Primitive properties and queries, planar cams, spline curves and rational surface patches, two-sided triangle surfaces against all four primitives | Linear penalty, smooth Hooke, Hertz, Plain Coulomb or non-smooth impulses with Coulomb friction. Mesh pairs use swept, oriented triangles and discrete contact tests. Dense overlaps may require quadratic storage. |
 | particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes, capsules and cylinders from fixed or moving sources. Up to 2,048 active particles. |
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors, gears and rack-and-pinion drives | Standalone rigid bodies use diagonal local inertia. Coupled mesh bodies support full tensors. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |

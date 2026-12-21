@@ -585,7 +585,9 @@ pub struct System {
     solver_settings: crate::joints::SolverSettings,
     pub joints: Vec<crate::joints::Joint>,
     reactions: Vec<f64>,
+    distance_reactions: Vec<(usize, f64)>,
     prismatic_reactions: Vec<(usize, crate::joints::JointReaction)>,
+    universal_reactions: Vec<(usize, crate::joints::JointReaction)>,
     /// Normal Hooke penalty coefficients in N/m and N s/m.
     pub contact_stiffness: f64,
     pub contact_damping: f64,
@@ -630,7 +632,9 @@ impl System {
             solver_settings: Default::default(),
             joints: Vec::new(),
             reactions: Vec::new(),
+            distance_reactions: Vec::new(),
             prismatic_reactions: Vec::new(),
+            universal_reactions: Vec::new(),
             child_pairs: contact::ChildPairs::new(),
             contact_stats: None,
             contact_stiffness: 1e4,
@@ -770,6 +774,42 @@ impl System {
             .binary_search_by_key(&id, |entry| entry.0)
             .ok()?;
         Some(self.prismatic_reactions[slot].1)
+    }
+
+    /// Last successful step's world force and moment on body A of a universal
+    /// joint, about its anchor. The couple uses the updated joint axes.
+    /// Unavailable before the first step or immediately after a restore.
+    pub fn universal_reaction(&self, id: usize) -> Option<crate::joints::JointReaction> {
+        let crate::joints::Joint::Anchored {
+            rotation: crate::joints::Rotation::Universal { .. },
+            ..
+        } = self.joints.get(id)?
+        else {
+            return None;
+        };
+        let slot = self
+            .universal_reactions
+            .binary_search_by_key(&id, |entry| entry.0)
+            .ok()?;
+        Some(self.universal_reactions[slot].1)
+    }
+
+    /// Signed force (N) in a distance constraint during the last successful step.
+    /// Tension is positive, compression negative and inactive limits give zero.
+    /// Unavailable before stepping or immediately after a restore.
+    pub fn distance_reaction(&self, id: usize) -> Option<f64> {
+        use crate::joints::Joint;
+        if !matches!(
+            self.joints.get(id)?,
+            Joint::Distance { .. } | Joint::DistanceAt { .. }
+        ) {
+            return None;
+        }
+        let slot = self
+            .distance_reactions
+            .binary_search_by_key(&id, |entry| entry.0)
+            .ok()?;
+        Some(self.distance_reactions[slot].1)
     }
 
     /// Motor effort, gear torque or rack force on body B at the last successful
@@ -1481,6 +1521,8 @@ impl System {
         std::mem::swap(&mut self.contact_loads, &mut self.trial_contact_loads);
         self.reactions = projection.drives;
         self.prismatic_reactions = projection.sliders;
+        self.distance_reactions = projection.distances;
+        self.universal_reactions = projection.universals;
         self.child_pairs = child_pairs;
         self.sweep.commit_order();
         self.contact_stats = projection.stats;

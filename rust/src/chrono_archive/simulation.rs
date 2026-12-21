@@ -45,6 +45,17 @@ impl AngleMotor {
         let q = b.conjugate() * (a * Quat::from_axis_angle(Vec3::Z, -target));
         (q.x.abs() <= 1e-10 && q.y.abs() <= 1e-10).then_some(q)
     }
+
+    // Along the common Z axis, Cq = q.w / 2 and Ct = -slope / 2.
+    // Only C/dt is clamped. Reject the singular half-turn row.
+    fn speed(q: Quat, slope: f64, dt: f64, recovery_speed: f64) -> Option<f64> {
+        if q.w.abs() <= 1e-12 {
+            return None;
+        }
+        let correction = (q.z / dt).clamp(-recovery_speed, recovery_speed);
+        let speed = (slope - 2. * correction) / q.w;
+        speed.is_finite().then_some(speed)
+    }
 }
 
 impl Simulation {
@@ -65,6 +76,51 @@ impl Simulation {
             constrained[rotor] = true;
         }
         constrained.into_iter().all(|x| x).then_some(())
+    }
+
+    /// Check the saved velocity against the last completed constraint
+    /// solve. Its input time and rotor pose belong to the previous step.
+    pub(super) fn check_spins(
+        bodies: &[Body],
+        motors: &[Motor],
+        functions: &Functions,
+        time: f64,
+        dt: f64,
+        recovery_speed: f64,
+    ) -> Option<()> {
+        let ids: Vec<_> = motors.iter().map(|m| m.function).collect();
+        let values = functions.commands(&ids, time - dt)?;
+        let angle_ids = motors
+            .iter()
+            .filter(|m| m.angle.is_some())
+            .map(|m| m.function);
+        let mut targets = functions
+            .angle_commands(angle_ids, time - dt, time)?
+            .into_iter();
+        for (m, command) in motors.iter().zip(values) {
+            let spin = bodies[m.first].angular_velocity - bodies[m.second].angular_velocity;
+            let axis = m.frame.rotation.rotate(Vec3::Z);
+            let speed = if let Some(angle) = m.angle {
+                let (slope, end_target) = targets.next()?;
+                angle.residual(bodies, end_target)?;
+                // Centered markers rotate about the same axis. Unwind the
+                // actual relative increment, including any clamped recovery,
+                // before imposing the incoming command and signed Jacobian.
+                let delta = spin.dot(axis) * dt;
+                if delta.abs() >= std::f64::consts::PI {
+                    return None;
+                }
+                let incoming =
+                    angle.residual(bodies, command)? * Quat::from_axis_angle(Vec3::Z, -delta);
+                AngleMotor::speed(incoming, slope, dt, recovery_speed)?
+            } else {
+                command
+            };
+            if (spin - axis * speed).norm() > 1e-10 * speed.abs().max(1.) {
+                return None;
+            }
+        }
+        Some(())
     }
 
     pub(super) fn new(
@@ -140,8 +196,6 @@ impl Simulation {
         let sys = source.object("sys")?;
         if !self.angle_drives.is_empty() {
             self.recovery_speed = sys.number("max_penetration_recovery_speed")?;
-            // The live checkpoint writer currently reconstructs speed motors only.
-            return Some(self);
         }
         let steps = u64::from(sys.id("stepcount")?);
         let links = sys.object("assembly")?.objects("links")?;
@@ -161,9 +215,11 @@ impl Simulation {
         Some(self)
     }
 
-    /// Serialize the latest accepted speed-only state. Requires a successful step since
+    /// Serialize the latest accepted state. Requires a successful step since
     /// loading, including when the source was itself a checkpoint. An archive
     /// format limit can prevent export without interrupting the simulation.
+    /// In particular, moving an angle motor by at least half a turn in one
+    /// step makes the turn count ambiguous for all later exports of this run.
     pub fn checkpoint_json(&self) -> Option<String> {
         let save = self.archive.as_ref()?;
         super::checkpoint(
@@ -218,13 +274,7 @@ impl Simulation {
             let mut scales = vec![1.; self.drives.len()];
             for (&(i, motor), &(slope, _)) in self.angle_drives.iter().zip(&targets) {
                 let q = motor.residual(self.bodies(), speeds[i])?;
-                // Along the common Z axis, Cq = q.w / 2 and Ct = -slope / 2.
-                // Only C/dt is clamped. Reject the singular half-turn row.
-                if q.w.abs() <= 1e-12 {
-                    return None;
-                }
-                let correction = (q.z / dt).clamp(-self.recovery_speed, self.recovery_speed);
-                speeds[i] = (slope - 2. * correction) / q.w;
+                speeds[i] = AngleMotor::speed(q, slope, dt, self.recovery_speed)?;
                 scales[i] = q.w;
             }
             // Chrono scatters reactions after updating the marker frames.
@@ -242,6 +292,15 @@ impl Simulation {
             }
             self.torque_scales = scales;
             self.system = trial;
+        }
+        // ChLinkMotorRotation tracks the nearest turn. A single step
+        // spanning half a revolution or more makes that count ambiguous.
+        if self
+            .angle_drives
+            .iter()
+            .any(|&(i, _)| (dt * speeds[i]).abs() >= std::f64::consts::PI)
+        {
+            self.archive = None;
         }
         if let Some(save) = &mut self.archive {
             // Quaternion orientation alone cannot distinguish complete turns.

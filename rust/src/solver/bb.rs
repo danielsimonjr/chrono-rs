@@ -14,8 +14,21 @@ pub struct Bb {
     /// projected gradient tolerance for [Self::solve_contacts] with contacts.
     pub tolerance: f64,
     pub warm_start: bool,
-    /// Scale each gradient entry by the inverse Schur diagonal.
+    /// Scale by the inverse Schur diagonal, averaged in triples for
+    /// [Self::solve_chrono_contacts]. Ignored by [Self::solve_contacts].
     pub precondition: bool,
+}
+
+/// Diagnostics for the best iterate selected by Chrono's contact solver.
+#[derive(Clone, Debug)]
+pub struct BbContactSolution {
+    pub velocity: Vec<f64>,
+    pub iterations: usize,
+    /// Absolute projected gradient norm returned by `ChSolverBB::GetError`.
+    pub residual: f64,
+    /// Absolute norm divided by the larger of 1e-10 and the initial gradient norm.
+    pub relative_residual: f64,
+    pub converged: bool,
 }
 
 impl Default for Bb {
@@ -40,7 +53,8 @@ impl Bb {
         constraints: &mut [Constraint],
     ) -> Result<Solution, SolveError> {
         let count = constraints.len();
-        self.iterate(inverse_mass, free_velocity, constraints, count, None)
+        self.iterate(inverse_mass, free_velocity, constraints, count, None, false)
+            .map(|(s, _)| s)
     }
 
     /// Solve joint rows followed by coupled friction cones.
@@ -85,13 +99,48 @@ impl Bb {
             precondition: false,
             ..*self
         };
-        solver.iterate(
+        solver
+            .iterate(
+                inverse_mass,
+                free_velocity,
+                constraints,
+                joint_rows,
+                Some(friction),
+                false,
+            )
+            .map(|(s, _)| s)
+    }
+
+    /// Chrono's sliding-contact BB with optional diagonal preconditioning.
+    /// Supply one friction coefficient per normal, U, V row triple. Preserve
+    /// all six Jacobian coefficients per rigid body for the C++ reduction order.
+    /// The preconditioner averages each triple to preserve the friction cone.
+    /// Unlike [Self::solve_contacts], this always takes at least one iteration
+    /// and uses strict relative convergence. Zero tolerance spends the full budget.
+    pub fn solve_chrono_contacts(
+        &self,
+        inverse_mass: &[f64],
+        free_velocity: &[f64],
+        constraints: &mut [Constraint],
+        friction: &[f64],
+    ) -> Result<BbContactSolution, SolveError> {
+        let contacts: Vec<_> = friction.iter().map(|&mu| [mu, 0., 0.]).collect();
+        super::cone::validate_layout(constraints, 0, &contacts)?;
+        let (s, residual) = self.iterate(
             inverse_mass,
             free_velocity,
             constraints,
-            joint_rows,
-            Some(friction),
-        )
+            0,
+            Some(&contacts),
+            true,
+        )?;
+        Ok(BbContactSolution {
+            velocity: s.velocity,
+            iterations: s.iterations,
+            residual,
+            relative_residual: s.max_violation,
+            converged: s.converged,
+        })
     }
 
     fn iterate(
@@ -101,7 +150,8 @@ impl Bb {
         constraints: &mut [Constraint],
         joint_rows: usize,
         contacts: Option<&[[f64; 3]]>,
-    ) -> Result<Solution, SolveError> {
+        chrono: bool,
+    ) -> Result<(Solution, f64), SolveError> {
         if self.max_iterations == 0 || !self.tolerance.is_finite() || self.tolerance < 0.0 {
             return Err(SolveError::InvalidSettings);
         }
@@ -110,9 +160,33 @@ impl Bb {
         // Joint-only problems keep the scalar convergence criterion.
         let friction = contacts.unwrap_or_default();
         let coupled = !friction.is_empty() || (contacts.is_some() && constraints.is_empty());
-        let InitialState { mut velocity, rows } =
-            initialize(inverse_mass, free_velocity, constraints, self.warm_start)?;
+        let InitialState { mut velocity, rows } = if chrono {
+            super::prepare_rows(inverse_mass, free_velocity, constraints, self.warm_start, 0)?
+        } else {
+            initialize(inverse_mass, free_velocity, constraints, self.warm_start)?
+        };
         let (diagonal, mut lambda): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
+        let mut inverse_diagonal = Vec::new();
+        if chrono && self.precondition {
+            // ChConstraintTwoTuples adds compliance after both body products.
+            for (group, rows) in constraints.as_chunks::<3>().0.iter().enumerate() {
+                let d = rows.each_ref().map(|row| {
+                    super::rigid_sum(row, |(i, j)| j * (inverse_mass[i] * j)) + row.compliance
+                });
+                let average = finite((d[0] + d[1] + d[2]) * (1. / 3.))?;
+                if average == 0. {
+                    return Err(SolveError::SingularConstraint(3 * group));
+                }
+                inverse_diagonal.extend([finite(1. / average)?; 3]);
+            }
+        }
+        let converged = |error: f64| {
+            if chrono {
+                error < self.tolerance
+            } else {
+                error <= self.tolerance
+            }
+        };
         let project_contacts = |values: &mut [f64]| {
             if !friction.is_empty() {
                 super::cone::project(&mut values[joint_rows..], friction, |offset| {
@@ -128,7 +202,11 @@ impl Bb {
                 *x = c.lambda;
             }
             project_contacts(&mut lambda)?;
-            velocity.copy_from_slice(free_velocity);
+            if chrono {
+                velocity.fill(0.);
+            } else {
+                velocity.copy_from_slice(free_velocity);
+            }
             for (c, &impulse) in constraints.iter().zip(&lambda) {
                 c.increment(&mut velocity, inverse_mass, impulse)?;
             }
@@ -171,12 +249,18 @@ impl Bb {
                 free_gradient.push(finite(rigid_product(c, free_velocity) + c.bias)?);
             }
         }
+        let mut weighted = vec![0.; inverse_diagonal.len()];
         let mut initial_norm = 1.0;
         loop {
             let mut violation = 0.0_f64;
             if !difference_gradients || iterations == 0 {
                 for (i, c) in constraints.iter().enumerate() {
-                    gradient[i] = if split && !self.warm_start {
+                    gradient[i] = if chrono && self.warm_start {
+                        finite(
+                            (rigid_product(c, &velocity) + c.compliance * lambda[i])
+                                + free_gradient[i],
+                        )?
+                    } else if split && !self.warm_start {
                         free_gradient[i]
                     } else {
                         c.residual(&velocity, lambda[i])?
@@ -211,12 +295,13 @@ impl Bb {
             }
             // ChSolverBB selects the rollback candidate before normalization.
             // Distinct projected norms can round to the same relative residual.
-            if (!coupled || iterations > 0 || self.warm_start) && violation < best_norm {
+            if (!coupled || iterations > 0 || (self.warm_start && !chrono)) && violation < best_norm
+            {
                 best_norm = violation;
                 max_violation = finite(best_norm / initial_norm)?;
                 best.copy_from_slice(&lambda);
             }
-            if max_violation <= self.tolerance || iterations == self.max_iterations {
+            if converged(max_violation) || iterations == self.max_iterations {
                 break;
             }
 
@@ -225,7 +310,12 @@ impl Bb {
             let mut slope = 0.0;
             let mut d_metric_d = 0.0;
             for (i, c) in constraints.iter().enumerate() {
-                let trial = finite(lambda[i] - alpha * gradient[i] / metric(i))?;
+                let step = if chrono && self.precondition {
+                    alpha * (gradient[i] * inverse_diagonal[i])
+                } else {
+                    alpha * gradient[i] / metric(i)
+                };
+                let trial = finite(lambda[i] - step)?;
                 direction[i] = if i < joint_rows {
                     c.project(trial)
                 } else {
@@ -238,7 +328,9 @@ impl Bb {
                 direction[i] = d;
                 c.increment(&mut delta_v, inverse_mass, d)?;
                 slope += d * gradient[i];
-                d_metric_d += d * metric(i) * d;
+                if !difference_gradients {
+                    d_metric_d += d * metric(i) * d;
+                }
             }
             // y = (J M^-1 J' + compliance) d. The line search factor
             // cancels in both spectral ratios, so use d and y unscaled.
@@ -248,7 +340,9 @@ impl Bb {
                 let y = c.jacobian.iter().map(|&(j, k)| k * delta_v[j]).sum::<f64>()
                     + c.compliance * direction[i];
                 curvature += direction[i] * y;
-                y_inverse_metric_y += y * y / metric(i);
+                if !difference_gradients {
+                    y_inverse_metric_y += y * y / metric(i);
+                }
             }
             finite(slope)?;
             finite(curvature)?;
@@ -303,9 +397,24 @@ impl Bb {
                     gradient[i] = next;
                     change[i] = y;
                 }
-                d_metric_d = dot(&direction, &direction);
                 curvature = dot(&direction, &change);
-                y_inverse_metric_y = dot(&change, &change);
+                if chrono && self.precondition {
+                    // BB1 uses the metric, BB2 its inverse.
+                    if iterations % 2 == 0 {
+                        for i in 0..direction.len() {
+                            weighted[i] = direction[i] / inverse_diagonal[i];
+                        }
+                        d_metric_d = dot(&direction, &weighted);
+                    } else {
+                        for i in 0..change.len() {
+                            weighted[i] = change[i] * inverse_diagonal[i];
+                        }
+                        y_inverse_metric_y = dot(&change, &weighted);
+                    }
+                } else {
+                    d_metric_d = dot(&direction, &direction);
+                    y_inverse_metric_y = dot(&change, &change);
+                }
                 finite(curvature)?;
             }
             alpha = if iterations % 2 == 0 {
@@ -329,12 +438,15 @@ impl Bb {
         for (c, impulse) in constraints.iter_mut().zip(best) {
             c.lambda = impulse;
         }
-        Ok(Solution {
-            velocity,
-            iterations,
-            max_violation,
-            converged: max_violation <= self.tolerance,
-        })
+        Ok((
+            Solution {
+                velocity,
+                iterations,
+                max_violation,
+                converged: converged(max_violation),
+            },
+            best_norm,
+        ))
     }
 }
 

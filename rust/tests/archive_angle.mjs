@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { checkStep, dt } from "./common/archive_angle.mjs";
 import { loadSystemArchive, loadSystemCheckpoint } from "../web/chrono.mjs";
 
 const source = await WebAssembly.compile(await readFile(
@@ -10,7 +11,6 @@ const [input, output] = process.argv.slice(3);
 const csv = await readFile(input ? join(input, "cpp.csv") : new URL("archive-angle.csv", import.meta.url), "utf8");
 const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
 assert.equal(rows.length, 120);
-const dt = 1 / 128;
 let line = 0;
 const documents = [];
 for (let id = 0; id < 4; ++id) {
@@ -37,24 +37,11 @@ for (let id = 0; id < 4; ++id) {
     assert.deepEqual(initial.torques, Array(count).fill(0));
     for (let step = 1; step <= 12; ++step) {
         const state = scene.step(dt);
-        assert.equal(state.time, step * dt);
-        assert.equal(state.torques.length, count);
-        for (const [index, body] of state.bodies.entries()) {
-            const row = rows[line++];
-            assert.equal(row.length, 19);
-            assert.deepEqual(row.slice(0, 4), [id, step, index, state.time]);
-            const values = [...body.position, ...body.rotation, ...body.velocity, ...body.angularVelocity,
-                state.torques[0], state.torques[1] ?? 0];
-            for (const [field, value] of values.entries()) {
-                const expected = row[4 + field];
-                assert.ok(Math.abs(value - expected) < 1e-10,
-                    "row " + line + ", column " + (4 + field) + " got " + value + " expected " + expected);
-            }
-        }
+        line = checkStep(rows, line, id, step, state);
     }
-    // A speed-only checkpoint would overwrite the command offset on reload.
     const current = scene.state();
-    assert.throws(() => scene.checkpointJson(), RangeError);
+    const restored = await loadSystemCheckpoint(source, scene.checkpointJson());
+    assert.equal(restored.state().time, current.time);
     assert.deepEqual(scene.state(), current);
     assert.equal(scene.toJson(), text);
     scene.reset();

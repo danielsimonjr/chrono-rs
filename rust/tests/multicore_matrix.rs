@@ -22,6 +22,9 @@ fn original_chrono_products_norms_and_inverses() {
     };
     let mut col = 25;
     for op in Operation::ALL {
+        if matches!(op, Svd | Polar) {
+            continue; // Separate multicore-svd.csv fixture.
+        }
         let (a, b, c) = op.widths();
         let (x, y) = match op {
             MultiplyVector => (0, 18),

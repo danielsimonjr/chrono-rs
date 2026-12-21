@@ -1,8 +1,8 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
 //! ChSystemNSC JSON motor assemblies following demo_CH_archive.cpp.
 //!
-//! Read initial angle or speed motor assemblies. Speed-only assemblies
-//! also support resuming centered rotors from a completed step.
+//! Read initial angle or speed motor assemblies and resume centered rotors
+//! from a completed step.
 //! Object identities and shared command functions survive export. A simulation
 //! is independent of the saved assembly. Use [SystemArchive::to_json] to
 //! export that assembly or [Simulation::checkpoint_json] to save a new step.
@@ -401,15 +401,12 @@ impl Motor {
                 None
             }
             // Angle motors store a command offset, never a drift correction.
-            // Keep the speed-only checkpoint reader from rebasing this field.
-            "ChLinkMotorRotationAngle" if time == 0. && !o.contains("avoid_angle_drift") => {
-                Some(AngleMotor {
-                    first,
-                    second,
-                    markers: [local_a, local_b],
-                    offset,
-                })
-            }
+            "ChLinkMotorRotationAngle" if !o.contains("avoid_angle_drift") => Some(AngleMotor {
+                first,
+                second,
+                markers: [local_a, local_b],
+                offset,
+            }),
             _ => return None,
         };
         // ChLinkMotorRotation forms its Jacobian from the signed
@@ -456,9 +453,9 @@ impl SystemArchive {
         Self::read(Object::parse_archive(text)?, false)
     }
 
-    /// Resume a saved, unforced assembly of speed-driven rotors.
-    /// Recover the missing drift angle from the signed motor rotation.
-    /// Exporting sets each motor offset to that rotation for ChArchiveInJSON.
+    /// Resume a saved, unforced assembly of axially driven rotors.
+    /// Recover each speed motor's missing drift angle from its signed
+    /// rotation. Angle motors retain their original command offset.
     /// A checkpoint cannot be edited. Reactions start at zero until a step
     /// computes them from the restored velocities.
     pub fn from_checkpoint(text: &str) -> Option<Self> {
@@ -505,25 +502,24 @@ impl SystemArchive {
             .collect::<Option<Vec<_>>>()?;
         if checkpoint {
             Simulation::check_rotors(&bodies, &motors)?;
-            // A saved velocity belongs to the preceding left endpoint.
-            // Do not replace it with the next command before the torque solve.
-            let ids: Vec<_> = motors.iter().map(|m| m.function).collect();
-            let speeds = functions.commands(&ids, time - sys.number("step")?)?;
-            for (m, speed) in motors.iter().zip(speeds) {
-                let spin = bodies[m.first].angular_velocity - bodies[m.second].angular_velocity;
-                let axis = m.frame.rotation.rotate(Vec3::Z);
-                if (spin - axis * speed).norm() > 1e-10 * speed.abs().max(1.) {
-                    return None;
-                }
-            }
-            // Chrono initializes aux_dt to zero on load. Rebase its offset
-            // once, even when reading a checkpoint we already corrected.
-            for link in source
+            Simulation::check_spins(
+                &bodies,
+                &motors,
+                &functions,
+                time,
+                sys.number("step")?,
+                sys.number("max_penetration_recovery_speed")?,
+            )?;
+            // Speed motors initialize aux_dt to zero on load. Rebase
+            // that offset once, keeping the command offset of angle motors.
+            let links = source
                 .object_mut("sys")?
                 .object_mut("assembly")?
-                .objects_mut("links")?
-            {
-                link.set_number("rot_offset", link.number("mrot")?)?;
+                .objects_mut("links")?;
+            for (link, motor) in links.iter_mut().zip(&motors) {
+                if motor.angle.is_none() {
+                    link.set_number("rot_offset", link.number("mrot")?)?;
+                }
             }
         }
         // Numeric tokens and escaped strings may expand during a rewrite.
@@ -673,7 +669,9 @@ fn checkpoint(
         let angle = integral + 2. * residual.z.atan2(residual.w);
         link.set_number("ChTime", time)?;
         link.set_number("mrot", angle)?;
-        link.set_number("rot_offset", angle)?;
+        if link.string("_type")? == "ChLinkMotorRotationSpeed" {
+            link.set_number("rot_offset", angle)?;
+        }
     }
     // Apply the same consistency and size checks as an imported checkpoint.
     // Decline an unsupported state without affecting the simulation.

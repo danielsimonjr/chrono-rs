@@ -2,6 +2,7 @@
 pub mod antiroll;
 mod archive;
 pub mod assembly;
+pub mod assets;
 pub mod axle;
 pub mod basis;
 pub mod bce;
@@ -18,8 +19,10 @@ pub mod cms;
 pub mod color;
 pub mod composite;
 pub mod constant_jerk;
+pub mod constrained_hht;
 pub mod controller;
 pub mod coupled;
+pub mod coupling;
 pub mod cubic_spline;
 pub mod curve;
 pub mod dem;
