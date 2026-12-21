@@ -56,8 +56,8 @@ SetLength(Real s)	175	rust/src/math/planar.rs Vec2::with_length	createPlanarMath
 Rotate(Real angle)	178	rust/src/math/planar.rs Vec2::rotated	createPlanarMath.rotate	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
 GetMaxComponent() const	181	rust/src/math/planar.rs Vec2::max_component	createPlanarMath.lengths.maxComponent	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
 GetOrthogonalVector() const	184	rust/src/math/planar.rs Vec2::orthogonal	createPlanarMath.orthogonal	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
-ArchiveOut(ChArchiveOut& archive_out)	187	missing	missing	missing — Standalone ChVector2d archives remain open.
-ArchiveIn(ChArchiveIn& archive_in)	190	missing	missing	missing — Standalone ChVector2d archives remain open.
+ArchiveOut(ChArchiveOut& archive_out)	187	rust/src/chrono_archive/math_archive.rs MathArchive::to_json	writeMathArchive	rust/tests/archive_math.rs + rust/tests/archive_math.mjs — Single named by-value root in a versioned JSON stream.
+ArchiveIn(ChArchiveIn& archive_in)	190	rust/src/chrono_archive/math_archive.rs MathArchive::parse	loadMathArchive	rust/tests/archive_math.rs + rust/tests/archive_math.mjs — Single named by-value root in a versioned JSON stream.
 ChVector2d	213	rust/src/math/planar.rs Vec2	XY	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
 ChVector2f	222	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
 ChVector2i	231	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.

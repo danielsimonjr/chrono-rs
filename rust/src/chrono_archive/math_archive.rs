@@ -4,21 +4,23 @@
 use super::{body, Object, MAX_BYTES};
 use crate::{
     kinematics::MovingFrame,
-    math::{Frame, Quat, Vec3},
+    math::{Frame, Quat, Vec2, Vec3},
     quaternion_rate::QuaternionRate,
 };
 
+const PLANAR: &str = "_version_N6chrono9ChVector2IdEE";
 const VECTOR: &str = "_version_N6chrono9ChVector3IdEE";
 const QUATERNION: &str = "_version_N6chrono12ChQuaternionIdEE";
 const COORDS: &str = "_version_N6chrono10ChCoordsysIdEE";
 const FRAME: &str = "_version_N6chrono7ChFrameIdEE";
 const MOVING: &str = "_version_N6chrono13ChFrameMovingIdEE";
 
-/// ChVector3d, ChQuaterniond, ChFrame or ChFrameMoving in a JSON archive.
+/// ChVector2d, ChVector3d, ChQuaterniond, ChFrame or ChFrameMoving in a JSON archive.
 /// A standalone quaternion can have arbitrary finite components. A frame
 /// has a signed unit rotation. Neither of its derivatives is a rotation.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MathValue {
+    Vector2(Vec2),
     Vector(Vec3),
     Quaternion(Quat),
     Frame(Frame),
@@ -68,6 +70,7 @@ impl MathValue {
 
     fn valid(self) -> bool {
         match self {
+            Self::Vector2(v) => v.is_finite(),
             Self::Vector(v) => v.is_finite(),
             Self::Quaternion(q) => q.is_finite(),
             Self::Frame(f) => f.position.is_finite() && (f.rotation.norm() - 1.).abs() <= 1e-10,
@@ -112,7 +115,11 @@ impl MathArchive {
             return None;
         }
         let record = root.object(name)?;
-        let value = if record.contains(VECTOR) {
+        let value = if record.contains(PLANAR) {
+            version(record, PLANAR)?;
+            record.only_keys(&[PLANAR, "x", "y"]).then_some(())?;
+            MathValue::Vector2(Vec2::new(record.number("x")?, record.number("y")?))
+        } else if record.contains(VECTOR) {
             version(record, VECTOR)?;
             MathValue::Vector(body::vector(record)?)
         } else if record.contains(QUATERNION) {
@@ -159,6 +166,11 @@ impl MathArchive {
     /// first instance of each class includes its version.
     pub fn to_json(&self) -> Option<String> {
         let mut record = match self.value {
+            MathValue::Vector2(v) => {
+                let mut record = Object::archive_components([("x", v.x), ("y", v.y)]);
+                record.ensure_archive_version(PLANAR)?;
+                record
+            }
             MathValue::Vector(v) => vector(v, true)?,
             MathValue::Quaternion(q) => quaternion(q, true)?,
             MathValue::Frame(f) => {

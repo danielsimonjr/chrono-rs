@@ -1,6 +1,8 @@
 //! ChFrameMoving and ChBody helpers for rigid-body kinematics and dynamics.
 //! Local coordinates are relative to the center of mass in principal axes.
 
+mod moving;
+
 use crate::{
     math::{Frame, Vec3},
     physics::{Body, Error},
@@ -191,7 +193,7 @@ impl Body {
 
     /// World velocity of a material point given its body-local coordinates.
     pub fn point_velocity(&self, local: Vec3) -> Vec3 {
-        self.velocity + self.angular_velocity.cross(self.direction_to_world(local))
+        self.moving_frame().point_velocity(local)
     }
 
     /// Velocity of the body at a given world point, in world axes.
@@ -201,18 +203,19 @@ impl Body {
 
     /// Convert a moving point's local velocity into world velocity.
     pub fn velocity_to_world(&self, local_point: Vec3, local_velocity: Vec3) -> Vec3 {
-        self.point_velocity(local_point) + self.direction_to_world(local_velocity)
+        self.moving_frame()
+            .velocity_to_world(local_point, local_velocity)
     }
 
     /// Velocity relative to this body, expressed in its local axes.
     pub fn velocity_to_local(&self, world_point: Vec3, world_velocity: Vec3) -> Vec3 {
-        self.direction_to_local(world_velocity - self.velocity_at(world_point))
+        self.moving_frame()
+            .velocity_to_local(world_point, world_velocity)
     }
 
     /// World acceleration of a body-fixed point given its local coordinates.
     pub fn point_acceleration(&self, local: Vec3) -> Vec3 {
-        self.moving_frame()
-            .acceleration_at_offset(self.direction_to_world(local))
+        self.moving_frame().point_acceleration(local)
     }
 
     /// World acceleration of the material point at a world position.
@@ -221,33 +224,14 @@ impl Body {
             .acceleration_at_offset(world - self.position)
     }
 
-    /// World acceleration of a point moving relative to the body. All inputs
-    /// are local. The Coriolis term uses the point's relative velocity.
-    pub fn acceleration_to_world(
-        &self,
-        local_point: Vec3,
-        local_velocity: Vec3,
-        local_acceleration: Vec3,
-    ) -> Vec3 {
-        let relative = self.direction_to_world(local_velocity);
-        self.point_acceleration(local_point)
-            + 2. * self.angular_velocity.cross(relative)
-            + self.direction_to_world(local_acceleration)
+    /// World acceleration of a point moving relative to the body. All inputs are local.
+    pub fn acceleration_to_world(&self, p: Vec3, v: Vec3, a: Vec3) -> Vec3 {
+        self.moving_frame().acceleration_to_world(p, v, a)
     }
 
     /// Acceleration relative to this body in local axes. All inputs are world vectors.
-    pub fn acceleration_to_local(
-        &self,
-        world_point: Vec3,
-        world_velocity: Vec3,
-        world_acceleration: Vec3,
-    ) -> Vec3 {
-        let relative = world_velocity - self.velocity_at(world_point);
-        self.direction_to_local(
-            world_acceleration
-                - self.acceleration_at(world_point)
-                - 2. * self.angular_velocity.cross(relative),
-        )
+    pub fn acceleration_to_local(&self, p: Vec3, v: Vec3, a: Vec3) -> Vec3 {
+        self.moving_frame().acceleration_to_local(p, v, a)
     }
 
     pub fn linear_momentum(&self) -> Vec3 {

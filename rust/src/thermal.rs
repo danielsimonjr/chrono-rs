@@ -4,6 +4,8 @@
 //! capacity and temperature-dependent conductivity.
 //! Exterior surfaces are insulated unless loaded or held at temperature.
 
+mod element;
+pub use element::{ThermalElement, ThermalLoad};
 mod implicit;
 pub use implicit::ImplicitHeatStep;
 
@@ -17,6 +19,8 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     InvalidNode,
+    InvalidElement,
+    InvalidCoordinate,
     InvalidMaterial,
     DegenerateTetra,
     InvalidStep,
@@ -29,6 +33,7 @@ pub enum Error {
 struct Node {
     position: Vec3,
     temperature: f64,
+    rate: f64,
     fixed: bool,
     power: f64,
 }
@@ -38,6 +43,8 @@ struct Element {
     nodes: [usize; 4],
     gradients: [Vec3; 4],
     conductivity: f64,
+    density: f64,
+    specific_heat: f64,
     curve: Option<Interpolator>,
     volume: f64,
     nodal_capacity: f64,
@@ -72,6 +79,7 @@ pub struct HeatBalance {
 pub struct ThermalMesh {
     nodes: Vec<Node>,
     elements: Vec<Element>,
+    offsets: std::sync::OnceLock<Vec<usize>>,
     // Restricted K + C/dt depends on topology, fixed DOFs, material and dt.
     direct: Option<(f64, SparseLu)>,
 }
@@ -88,9 +96,11 @@ impl ThermalMesh {
             return Err(Error::NonFinite);
         }
         self.direct = None;
+        self.offsets.take();
         self.nodes.push(Node {
             position,
             temperature,
+            rate: 0.,
             fixed,
             power: 0.,
         });
@@ -108,23 +118,16 @@ impl ThermalMesh {
         if nodes.iter().any(|&id| id >= self.nodes.len()) {
             return Err(Error::InvalidNode);
         }
-        if [conductivity, density, specific_heat]
-            .iter()
-            .any(|&v| !v.is_finite() || v <= 0.)
-        {
-            return Err(Error::InvalidMaterial);
-        }
         let (volume, gradients) = shape_gradients(nodes.map(|id| self.nodes[id].position))
             .ok_or(Error::DegenerateTetra)?;
-        let nodal_capacity = volume * density * specific_heat / 4.;
-        if !nodal_capacity.is_finite() || nodal_capacity <= 0. {
-            return Err(Error::InvalidMaterial);
-        }
+        let nodal_capacity = element::capacity(volume, conductivity, density, specific_heat)?;
         self.direct = None;
         self.elements.push(Element {
             nodes,
             gradients,
             conductivity,
+            density,
+            specific_heat,
             curve: None,
             volume,
             nodal_capacity,
@@ -152,6 +155,7 @@ impl ThermalMesh {
         if n.fixed != fixed {
             n.fixed = fixed;
             self.direct = None;
+            self.offsets.take();
         }
         Ok(())
     }
@@ -271,7 +275,7 @@ impl ThermalMesh {
             .zip(&self.nodes)
             .map(|(&t, n)| t - n.temperature)
             .collect();
-        let factors = self.solve_into(Some(dt), direct, &mut next, Some(&mut rates))?;
+        let factors = self.solve_into(Some(dt), direct, &mut next, &mut rates)?;
         for rate in &mut rates {
             *rate /= dt;
         }
@@ -286,7 +290,7 @@ impl ThermalMesh {
             return Err(Error::NonFinite);
         }
         let thermal_energy = self.heat_content(|i| next[i])?;
-        self.commit(next, factors);
+        self.commit(next, &rates, factors);
         Ok(HeatBalance {
             rates,
             reactions,
@@ -296,17 +300,31 @@ impl ThermalMesh {
 
     fn solve(&mut self, dt: Option<f64>, direct: bool) -> Result<(), Error> {
         let mut next: Vec<_> = self.nodes.iter().map(|n| n.temperature).collect();
-        let factors = self.solve_into(dt, direct, &mut next, None)?;
-        self.commit(next, factors);
+        let mut rates = vec![0.; self.nodes.len()];
+        let factors = self.solve_into(dt, direct, &mut next, &mut rates)?;
+        if let Some(dt) = dt {
+            for v in &mut rates {
+                *v /= dt;
+                if !v.is_finite() {
+                    return Err(Error::NonFinite);
+                }
+            }
+        } else {
+            rates.fill(0.);
+        }
+        self.commit(next, &rates, factors);
         Ok(())
     }
 
-    fn commit(&mut self, temperatures: Vec<f64>, factors: Option<(f64, SparseLu)>) {
+    fn commit(&mut self, temperatures: Vec<f64>, rates: &[f64], factors: Option<(f64, SparseLu)>) {
         if factors.is_some() {
             self.direct = factors;
         }
-        for (node, temp) in self.nodes.iter_mut().zip(temperatures) {
+        for ((node, temp), &rate) in self.nodes.iter_mut().zip(temperatures).zip(rates) {
             node.temperature = temp;
+            if !node.fixed {
+                node.rate = rate;
+            }
         }
     }
 
@@ -315,7 +333,7 @@ impl ThermalMesh {
         dt: Option<f64>,
         direct: bool,
         temperatures: &mut [f64],
-        mut increments: Option<&mut [f64]>,
+        increments: &mut [f64],
     ) -> Result<Option<(f64, SparseLu)>, Error> {
         if dt.is_some_and(|h| !h.is_finite() || h <= 0.) {
             return Err(Error::InvalidStep);
@@ -380,9 +398,7 @@ impl ThermalMesh {
         .map_err(Error::Solve)?;
         for (node, index) in row.into_iter().enumerate() {
             if let Some(i) = index {
-                if let Some(values) = increments.as_deref_mut() {
-                    values[node] = delta[i];
-                }
+                increments[node] = delta[i];
                 let temp = &mut temperatures[node];
                 *temp += delta[i];
                 if !temp.is_finite() {

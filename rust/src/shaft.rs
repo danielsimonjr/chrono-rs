@@ -82,8 +82,10 @@ pub enum Link {
         /// Highest (lowest when backward) relative angle reached, in radians.
         record: Option<f64>,
     },
-    /// Direct-solver clutch with a stick/slip decision at the start of each step.
-    /// Enable with [checkpoint::Train::set_linear_clutch].
+    /// Clutch with optional asymmetric limits and linear-solver history.
+    /// `capacity` is the unmodulated forward limit. Install with
+    /// [checkpoint::Train::add_controlled_clutch] or enable direct-solver
+    /// mode on an existing clutch with [checkpoint::Train::set_linear_clutch].
     ControlledClutch {
         a: usize,
         b: usize,
@@ -328,7 +330,11 @@ fn advance_train(
     let reactions = solve(shafts, links, converters, engines, dt, &mut updates, driver)?;
     for (i, mut next) in updates.clutches {
         if let Link::ControlledClutch { control, .. } = &mut links[i] {
-            next.reaction = reactions[i];
+            // Disabling removes the applied torque, but the Chrono clutch
+            // getters keep their last observed values until re-enabled.
+            if !next.settings.is_some_and(|s| s.disabled) {
+                next.reaction = reactions[i];
+            }
             *control = next;
         }
     }
@@ -584,13 +590,29 @@ fn solve(
                 }
                 let (angle, speed) =
                     linear_clutch::relative(shafts[a], shafts[b]).ok_or(Error::Overflow)?;
-                let limit = capacity * modulation;
-                control.decide(limit, angle, speed);
+                let low = control.settings.map_or(-capacity, |s| s.backward) * modulation;
+                let high = capacity * modulation;
+                let linear = control.settings.is_none_or(|s| s.linear);
+                let disabled = control.settings.is_some_and(|s| s.disabled);
+                if disabled || !linear {
+                    control.reset_decision();
+                } else {
+                    control.decide([low, high], angle, speed);
+                }
                 updates.clutches.push((i, control));
-                if shafts[a].fixed && shafts[b].fixed {
+                if disabled || (shafts[a].fixed && shafts[b].fixed) {
                     continue;
                 }
-                if let Some(held) = control.lock {
+                if !linear {
+                    if !(low * dt).is_finite() || !(high * dt).is_finite() {
+                        return Err(Error::Overflow);
+                    }
+                    (
+                        a,
+                        b,
+                        Constraint::bounded(vec![(a, 1.), (b, -1.)], 0., low * dt, high * dt),
+                    )
+                } else if let Some(held) = control.lock {
                     // ChShaftsClutch::LoadConstraintJacobians regularizes a
                     // stuck direct-solver row in proportion to inverse inertia.
                     let bias = ((angle - held) / dt).clamp(-0.6, 0.6);
@@ -598,7 +620,7 @@ fn solve(
                     row.compliance = 1e-8 * (inverse[a] + inverse[b]);
                     (a, b, row)
                 } else {
-                    let torque = -f64::from(control.direction) * limit;
+                    let torque = if control.direction > 0 { low } else { high };
                     apply(a, torque)?;
                     apply(b, -torque)?;
                     reactions[i] = torque;
@@ -664,6 +686,25 @@ fn solve(
     {
         return Err(Error::Overflow);
     }
+    for (i, control) in &mut updates.clutches {
+        if let Some(settings) = &mut control.settings {
+            let Link::ControlledClutch { a, b, .. } = links[*i] else {
+                return Err(Error::InvalidLink(*i));
+            };
+            let acceleration = |k: usize| {
+                if shafts[k].fixed {
+                    0.
+                } else {
+                    (velocity[k] - shafts[k].speed) / dt
+                }
+            };
+            let delta = acceleration(a) - acceleration(b);
+            if !delta.is_finite() {
+                return Err(Error::Overflow);
+            }
+            settings.acceleration = Some(delta);
+        }
+    }
     // Include both endpoints even when a single step crosses many teeth.
     // Check the trial state before committing any shaft or link changes.
     for (index, extreme) in &mut updates.ratchets {
@@ -690,7 +731,7 @@ fn solve(
 }
 
 mod linear_clutch;
-pub use linear_clutch::{ClutchControl, LinearClutchState};
+pub use linear_clutch::{ClutchControl, ClutchState, LinearClutchState};
 pub mod automatic;
 pub mod checkpoint;
 pub mod converter;

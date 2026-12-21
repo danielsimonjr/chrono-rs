@@ -153,7 +153,7 @@ impl GearNetwork {
         let mut next = self.clone();
         let limit = modulation * self.capacity;
         next.control
-            .decide(limit, self.report.angle, self.report.speed);
+            .decide([-limit, limit], self.report.angle, self.report.speed);
         let n = self.shafts.len();
         let mut rhs = torques.to_vec();
         let mut matrix = vec![0.; n * n];

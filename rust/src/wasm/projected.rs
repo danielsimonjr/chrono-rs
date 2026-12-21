@@ -8,11 +8,12 @@
 
 use super::geometry::{index, DATA, INPUT};
 use crate::solver::{
-    Admm, AdmmOptions, AdmmStepPolicy, AdmmSteps, Apgd, Bb, ChronoPsor, Constraint, JacobiSolution,
-    PJacobi, SolveError,
+    evaluate_descriptor, Admm, AdmmMass, AdmmOptions, AdmmStepPolicy, AdmmSteps, Apgd, Bb,
+    ChronoPsor, Constraint, JacobiSolution, PJacobi, SolveError,
 };
 
 enum Method {
+    Descriptor,
     PJacobi(PJacobi),
     ChronoPsor(ChronoPsor),
     LumpedPsor(ChronoPsor),
@@ -26,12 +27,14 @@ enum Method {
         rho_bilaterals: f64,
         warm: bool,
         block_words: usize,
+        record: bool,
     },
 }
 
 impl Method {
     fn mass_words(&self, n: usize) -> usize {
         match self {
+            Self::Descriptor => 0,
             Self::Admm { block_words, .. } if *block_words != 0 => *block_words,
             _ => n,
         }
@@ -44,6 +47,19 @@ fn values(input: &[u8]) -> impl Iterator<Item = f64> + '_ {
         .0
         .iter()
         .map(|v| f64::from_le_bytes(*v))
+}
+
+/// INPUT contains velocity and sparse rows including impulses. There is no
+/// mass vector or friction array. DATA holds maximum violation, maximum
+/// scalar complementarity error, then one physical residual per row.
+#[no_mangle]
+pub extern "C" fn descriptor_diagnostics(
+    n: usize,
+    rows: usize,
+    entries: usize,
+    contacts: usize,
+) -> i32 {
+    run(n, rows, entries, contacts, 0, 0, Method::Descriptor)
 }
 
 /// Read mass and RHS from INPUT, returning n accelerations in DATA.
@@ -407,6 +423,53 @@ pub extern "C" fn solve_admm_adjusted(
     threshold: f64,
     max_factor: f64,
 ) -> i32 {
+    solve_admm_diagnostics(
+        n,
+        rows,
+        entries,
+        contacts,
+        max_iterations,
+        primal_tolerance,
+        dual_tolerance,
+        rho,
+        sigma,
+        policy,
+        rho_bilaterals,
+        warm_start,
+        nesterov,
+        precondition,
+        block_words,
+        each,
+        threshold,
+        max_factor,
+        0,
+    )
+}
+
+/// Same input as solve_admm_adjusted. If record=1, DATA appends Chrono's
+/// violation and delta-lambda vectors, each padded to max_iterations.
+#[no_mangle]
+pub extern "C" fn solve_admm_diagnostics(
+    n: usize,
+    rows: usize,
+    entries: usize,
+    contacts: usize,
+    max_iterations: usize,
+    primal_tolerance: f64,
+    dual_tolerance: f64,
+    rho: f64,
+    sigma: f64,
+    policy: u32,
+    rho_bilaterals: f64,
+    warm_start: u32,
+    nesterov: u32,
+    precondition: u32,
+    block_words: usize,
+    each: usize,
+    threshold: f64,
+    max_factor: f64,
+    record: u32,
+) -> i32 {
     let policy = match policy {
         0 => AdmmStepPolicy::None,
         1 => AdmmStepPolicy::BalancedUnscaled,
@@ -421,6 +484,7 @@ pub extern "C" fn solve_admm_adjusted(
         max_factor,
     };
     if each == 0
+        || record > 1
         || block_words > 1_000_000
         || nesterov > 1
         || precondition > 1
@@ -468,6 +532,7 @@ pub extern "C" fn solve_admm_adjusted(
             rho_bilaterals,
             warm: warm_start != 0,
             block_words,
+            record: record != 0,
         },
     )
 }
@@ -483,6 +548,7 @@ fn run(
 ) -> i32 {
     // APGD and BB matrix-free products also sweep the velocity vector each trial.
     let (iterations, extra) = match &method {
+        Method::Descriptor => (1, 0),
         Method::PJacobi(s) => (s.max_iterations, 0),
         Method::ChronoPsor(s) | Method::LumpedPsor(s) => (s.max_iterations, 0),
         Method::Apgd(s) => (s.max_iterations, n),
@@ -569,7 +635,9 @@ fn solve(
     let mut joint_rows = rows;
     let mut friction = Vec::with_capacity(contacts);
     for _ in 0..contacts {
-        let mu = if width == 3 {
+        let mu = if width == 0 {
+            [0.; 3]
+        } else if width == 3 {
             [values.next()?, values.next()?, values.next()?]
         } else {
             [values.next()?, 0., 0.]
@@ -578,6 +646,8 @@ fn solve(
         friction.push(mu);
     }
     let result = match method {
+        Method::Descriptor => evaluate_descriptor(&vector, &constraints, contacts)
+            .map(|d| output(&[d.max_violation, d.max_feasibility], d.residuals, &[])),
         Method::PJacobi(solver) => solver
             .solve_resistance(&mass, &vector, &mut constraints, joint_rows, &friction)
             .map(|s| sweep_output(s, &constraints)),
@@ -595,6 +665,7 @@ fn solve(
             rho_bilaterals,
             warm,
             block_words,
+            record,
         } => {
             let mu: Vec<_> = friction.iter().map(|v| v[0]).collect();
             let previous = warm.then(|| values.collect::<Vec<_>>());
@@ -604,11 +675,11 @@ fn solve(
                 rho_bilaterals,
                 warm_velocity: previous.as_deref(),
             };
-            if block_words == 0 {
-                solver.solve_with_steps(&mass, &vector, &mut constraints, &mu, options, steps)
+            let mut blocks = Vec::new();
+            let inverse = if block_words == 0 {
+                AdmmMass::Diagonal(&mass)
             } else {
                 let mut packed = mass.as_slice();
-                let mut blocks = Vec::new();
                 while let Some((&width, remaining)) = packed.split_first() {
                     let width = index(width)?;
                     if !(1..=crate::dense::MAX_DOF).contains(&width) || blocks.len() >= n {
@@ -618,23 +689,50 @@ fn solve(
                     blocks.push(block);
                     packed = rest;
                 }
-                solver.solve_blocks_with_steps(
-                    &blocks,
-                    &vector,
-                    &mut constraints,
-                    &mu,
-                    options,
-                    steps,
-                )
+                AdmmMass::Blocks(&blocks)
+            };
+            if record {
+                solver
+                    .solve_recorded(inverse, &vector, &mut constraints, &mu, options, steps)
+                    .map(|(s, history)| (s, Some(history)))
+            } else {
+                match inverse {
+                    AdmmMass::Diagonal(diag) => solver.solve_with_steps(
+                        diag,
+                        &vector,
+                        &mut constraints,
+                        &mu,
+                        options,
+                        steps,
+                    ),
+                    AdmmMass::Blocks(blocks) => solver.solve_blocks_with_steps(
+                        blocks,
+                        &vector,
+                        &mut constraints,
+                        &mu,
+                        options,
+                        steps,
+                    ),
+                }
+                .map(|s| (s, None))
             }
-            .map(|s| {
+            .map(|(s, history)| {
                 let header = [
                     s.iterations as f64,
                     s.primal,
                     s.dual,
                     f64::from(s.converged),
                 ];
-                output(&header, s.velocity, &constraints)
+                let count = output(&header, s.velocity, &constraints);
+                if let Some(history) = history {
+                    DATA.with_borrow_mut(|out| {
+                        out.extend(history.violation);
+                        out.extend(history.delta_lambda);
+                        out.len() as i32
+                    })
+                } else {
+                    count
+                }
             })
         }
         Method::Bb(solver) => {

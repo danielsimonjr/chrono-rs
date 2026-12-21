@@ -12,6 +12,7 @@ mod admm_warm;
 mod apgd;
 mod bb;
 mod cone;
+mod descriptor;
 mod lumped;
 pub use lumped::lumped_acceleration;
 mod pjacobi;
@@ -19,10 +20,11 @@ mod refine;
 pub use pjacobi::{ChronoPsor, JacobiSolution, PJacobi, ProjectedSweep};
 pub(crate) use refine::refine;
 pub mod coulomb;
-pub use admm::{Admm, AdmmOptions, AdmmSolution, AdmmStepPolicy, AdmmSteps};
+pub use admm::{Admm, AdmmHistory, AdmmMass, AdmmOptions, AdmmSolution, AdmmStepPolicy, AdmmSteps};
 pub use admm_warm::{AdmmContactKey, AdmmRowKeys, AdmmWarmStart};
 pub use apgd::{Apgd, ApgdSolution};
 pub use bb::{Bb, BbContactSolution};
+pub use descriptor::{evaluate_descriptor, DescriptorDiagnostics};
 
 /// A sparse row with residual `J * velocity + bias + compliance * lambda`.
 #[derive(Clone, Debug)]

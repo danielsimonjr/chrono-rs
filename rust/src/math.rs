@@ -7,6 +7,9 @@ mod planar;
 mod vector;
 pub use planar::{PlanarHull, Vec2};
 
+mod frame;
+pub use frame::Wrench;
+
 // Platform hypot implementations can differ by one bit. That changes
 // normalized contact directions and can select a different BB iterate.
 // Use Borges' corrected hypotenuse algorithm with the same operation order

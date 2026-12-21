@@ -182,7 +182,7 @@ impl ThermalMesh {
                     return Err(Error::NonFinite);
                 }
                 let thermal_energy = self.heat_content(|i| next[i])?;
-                self.commit(next, None);
+                self.commit(next, &rates, None);
                 return Ok(ImplicitHeatStep {
                     iterations,
                     residual,

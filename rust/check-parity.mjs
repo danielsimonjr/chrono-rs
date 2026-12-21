@@ -2,7 +2,7 @@
 // Run with --write to refresh the counts and index, or --csv to export the index.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { declarationCount, fileRows } from "./parity-files.mjs";
+import { declarationRows, fileRows } from "./parity-files.mjs";
 import { csv, sourceIndex } from "./parity-index.mjs";
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 
@@ -164,29 +164,46 @@ if (process.argv[2] === "--write") {
     assert.ok(original === index.text, update);
 }
 const audits = new Map();
+const declarations = [];
 for (const path of [
     "src/chrono/core/ChQuaternion.h",
     "src/chrono/core/ChVector2.h",
     "src/chrono/core/ChVector3.h",
+    "src/chrono/core/ChFrame.h",
+    "src/chrono/core/ChFrameMoving.h",
+    "src/chrono/solver/ChSolverADMM.h",
+    "src/chrono/physics/ChShaftsClutch.h",
+    "src/chrono/fea/ChElementTetraCorot_4.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
-    const count = declarationCount(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));
-    audits.set(path, { file: audit, count });
+    const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));
+    assert.ok(!audits.has(path), `Repeated audit for ${path}`);
+    audits.set(path, { file: audit, count: rows.length });
+    for (const [name, line, rust, js, evidence] of rows) {
+        declarations.push([path, line, name, rust, js, evidence]);
+    }
 }
-if (process.argv[2] === "--files") {
-    assert.ok(full && existsSync(file(".git")), "--files requires a full Git checkout");
+const checkout = full && existsSync(file(".git"));
+if (process.argv[2] === "--files") assert.ok(checkout, "--files requires a full Git checkout");
+let files;
+if (checkout) {
     const paths = execFileSync("git", ["ls-files", "-z", "--", "src/chrono*/**"], {
         cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
     }).split("\0");
-    const files = fileRows(paths, inventory, maps, audits);
+    files = fileRows(paths, inventory, maps, audits);
+}
+if (process.argv[2] === "--files") {
     process.stdout.write(csv(files, ["Source", "Priority", "Area status", "Track", "Work queue",
         "Mapped Rust modules", "Core and robot replays", "Declaration audit", "Reviewed declarations"]));
+} else if (process.argv[2] === "--declarations") {
+    process.stdout.write(csv(declarations, ["Source", "Line", "Declaration", "Rust", "JavaScript", "Evidence"]));
 } else if (process.argv[2] === "--csv") {
     process.stdout.write(csv(index.rows));
 } else {
     console.log(`Checked ${inventory.size} indexed areas and ${fixtures.size} paired reference fixtures. ` +
         `Mapped ${cppFiles.size} core files with ${samples} samples and ${robots.cppFiles.size} ` +
-        `industrial robot files with ${robots.samples} samples.`);
+        `industrial robot files with ${robots.samples} samples. ` +
+        `Checked ${declarations.length} declaration entries in ${audits.size} headers.`);
 }
 if (process.argv[2] === "--list") {
     for (const [track, queue] of tracks) {

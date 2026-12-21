@@ -399,6 +399,7 @@ fn emit_math_archive(archive: crate::chrono_archive::MathArchive) -> i32 {
         out.clear();
         out.push(len as f64);
         match archive.value() {
+            MathValue::Vector2(v) => out.extend([v.x, v.y]),
             MathValue::Vector(v) => out.extend(xyz(v)),
             MathValue::Quaternion(q) => out.extend(wxyz(q)),
             MathValue::Frame(f) => {
@@ -428,7 +429,7 @@ fn emit_math_archive(archive: crate::chrono_archive::MathArchive) -> i32 {
 }
 
 /// Read a UTF-8 document from INPUT. Return the UTF-8 name in INPUT and
-/// its byte length followed by 3, 4, 7 or 33 doubles in DATA.
+/// its byte length followed by 2, 3, 4, 7 or 33 doubles in DATA.
 #[no_mangle]
 pub extern "C" fn math_archive_read() -> i32 {
     INPUT
@@ -452,6 +453,7 @@ fn math_value(data: &[f64]) -> Option<crate::chrono_archive::MathValue> {
         rotation: q(3),
     };
     Some(match data.len() {
+        2 => MathValue::Vector2(crate::math::Vec2::new(data[0], data[1])),
         3 => MathValue::Vector(v(0)),
         4 => MathValue::Quaternion(q(0)),
         7 => MathValue::Frame(frame()),

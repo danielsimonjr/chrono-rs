@@ -1,10 +1,10 @@
 //! Standalone by-value streams emitted and read back by ChArchiveJSON.
 use chrono_rs::{
     chrono_archive::{MathArchive, MathValue},
-    math::{Frame, Quat, Vec3},
+    math::{Frame, Quat, Vec2, Vec3},
 };
 
-const EXAMPLES: [(&str, &str); 9] = [
+const EXAMPLES: [(&str, &str); 10] = [
     ("m_vect", include_str!("archive-math-0.json")),
     ("m_quat", include_str!("archive-math-1.json")),
     ("derivative", include_str!("archive-math-2.json")),
@@ -14,6 +14,7 @@ const EXAMPLES: [(&str, &str); 9] = [
     ("motion", include_str!("archive-math-6.json")),
     ("motion", include_str!("archive-math-7.json")),
     ("motion", include_str!("archive-math-8.json")),
+    ("planar", include_str!("archive-math-9.json")),
 ];
 
 #[test]
@@ -39,6 +40,10 @@ fn by_value_roundtrip_preserves_pose_and_derivative_components() {
         assert_eq!(copy, MathArchive::new(name, archive.value()).unwrap());
 
         match copy.value() {
+            MathValue::Vector2(v) => {
+                assert_eq!(row[1], 4.);
+                assert_eq!([v.x, v.y], row[2..4]);
+            }
             MathValue::Vector(v) => {
                 assert_eq!(row[1], 0.);
                 assert_eq!(xyz(v), row[2..5]);
@@ -135,6 +140,7 @@ fn constructing_named_values_checks_units_and_keeps_numeric_precision() {
         assert!(MathArchive::new(invalid, raw).is_none());
     }
     for invalid in [
+        MathValue::Vector2(Vec2::new(f64::NAN, 1.)),
         MathValue::Vector(Vec3::new(0., 1., f64::INFINITY)),
         MathValue::Quaternion(Quat::new(f64::NAN, 1., 2., 3.)),
         MathValue::Frame(Frame {

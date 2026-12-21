@@ -42,6 +42,15 @@ pub struct AdmmSolution {
     pub converged: bool,
 }
 
+fn norm(x: &[f64]) -> f64 {
+    let squared = super::dot(x, x);
+    if squared.is_normal() {
+        squared.sqrt()
+    } else {
+        x.iter().fold(0_f64, |m, &v| m.hypot(v))
+    }
+}
+
 fn inf(v: &[f64]) -> f64 {
     v.iter().fold(0_f64, |m, a| m.max(a.abs()))
 }
@@ -65,14 +74,6 @@ struct Momentum {
 impl Momentum {
     fn weight(&mut self, rho: f64, dl: &[f64], dy: &[f64]) -> Result<f64, SolveError> {
         const ETA: f64 = 0.9999;
-        let norm = |x: &[f64]| {
-            let squared = super::dot(x, x);
-            if squared.is_normal() {
-                squared.sqrt()
-            } else {
-                x.iter().fold(0_f64, |m, &v| m.hypot(v))
-            }
-        };
         let current = finite(norm(dy) / rho + rho * norm(dl))?;
         if current < ETA * self.previous {
             let next = (1. + (1. + 4. * self.alpha * self.alpha).sqrt()) * 0.5;
@@ -164,6 +165,67 @@ impl Default for AdmmOptions<'_> {
             warm_velocity: None,
         }
     }
+}
+
+/// Inverse mass layout for [Admm::solve_recorded].
+#[derive(Clone, Copy, Debug)]
+pub enum AdmmMass<'a> {
+    /// One diagonal entry per DOF, with zero for a fixed DOF.
+    Diagonal(&'a [f64]),
+    /// Dense positive definite blocks as in [Admm::solve_blocks].
+    Blocks(&'a [&'a [f64]]),
+}
+
+impl<'a> AdmmMass<'a> {
+    fn prepare(self, dofs: usize) -> Result<InverseMass<'a>, SolveError> {
+        let blocks = match self {
+            Self::Diagonal(inv) => {
+                if inv.len() != dofs || inv.iter().any(|&m| !m.is_finite() || m < 0.) {
+                    return Err(SolveError::InvalidState);
+                }
+                return Ok(InverseMass::Diagonal(inv));
+            }
+            Self::Blocks(blocks) => blocks,
+        };
+        if blocks.is_empty() {
+            return Err(SolveError::InvalidState);
+        }
+        let mut columns = Vec::with_capacity(dofs);
+        for &block in blocks {
+            let start = columns.len();
+            let width = block.len().isqrt();
+            if width == 0 || width > MAX_DOF || width * width != block.len() || width > dofs - start
+            {
+                return Err(SolveError::InvalidState);
+            }
+            for (i, row) in block.chunks_exact(width).enumerate() {
+                if (0..i).any(|j| row[j] != block[j * width + i]) {
+                    return Err(SolveError::InvalidState);
+                }
+                columns.push((start, row));
+            }
+            Cholesky::new(block).map_err(|_| SolveError::InvalidState)?;
+        }
+        if columns.len() != dofs {
+            return Err(SolveError::InvalidState);
+        }
+        Ok(InverseMass::Blocks(columns))
+    }
+}
+
+/// Chrono's two violation recording vectors. Both contain one entry per
+/// allowed iteration, including zeros after early termination.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AdmmHistory {
+    /// Combined physical discrepancy in BASIC or restart measure in NESTEROV.
+    pub violation: Vec<f64>,
+    /// L2 norm of the pre-extrapolation impulse change in solver coordinates.
+    pub delta_lambda: Vec<f64>,
+}
+
+struct Run<'a> {
+    steps: AdmmSteps,
+    history: Option<&'a mut AdmmHistory>,
 }
 
 // Look up one sparse column of M^-1. The common diagonal path requires
@@ -362,16 +424,16 @@ impl Admm {
         options: AdmmOptions<'_>,
         steps: AdmmSteps,
     ) -> Result<AdmmSolution, SolveError> {
-        if inv.len() != free.len() || inv.iter().any(|&m| !m.is_finite() || m < 0.) {
-            return Err(SolveError::InvalidState);
-        }
         self.iterate(
-            InverseMass::Diagonal(inv),
+            AdmmMass::Diagonal(inv),
             free,
             rows,
             friction,
             options,
-            steps,
+            Run {
+                steps,
+                history: None,
+            },
         )
     }
 
@@ -404,50 +466,64 @@ impl Admm {
         options: AdmmOptions<'_>,
         steps: AdmmSteps,
     ) -> Result<AdmmSolution, SolveError> {
-        if blocks.is_empty() {
-            return Err(SolveError::InvalidState);
-        }
-        let mut columns = Vec::with_capacity(free.len());
-        for &block in blocks {
-            let start = columns.len();
-            let width = block.len().isqrt();
-            if width == 0
-                || width > MAX_DOF
-                || width * width != block.len()
-                || width > free.len() - start
-            {
-                return Err(SolveError::InvalidState);
-            }
-            for (i, row) in block.chunks_exact(width).enumerate() {
-                if (0..i).any(|j| row[j] != block[j * width + i]) {
-                    return Err(SolveError::InvalidState);
-                }
-                columns.push((start, row));
-            }
-            Cholesky::new(block).map_err(|_| SolveError::InvalidState)?;
-        }
-        if columns.len() != free.len() {
-            return Err(SolveError::InvalidState);
-        }
         self.iterate(
-            InverseMass::Blocks(columns),
+            AdmmMass::Blocks(blocks),
             free,
             rows,
             friction,
             options,
-            steps,
+            Run {
+                steps,
+                history: None,
+            },
         )
     }
 
-    fn iterate(
+    /// Solve with ChIterativeSolverVI violation recording enabled. The
+    /// histories use the same max_iterations length as Chrono, capped at
+    /// 100,000 entries per vector. Use the solution's iteration count to
+    /// distinguish completed zero-error trials from the padding.
+    pub fn solve_recorded(
         &self,
-        inv: InverseMass<'_>,
+        mass: AdmmMass<'_>,
         free: &[f64],
         rows: &mut [Constraint],
         friction: &[f64],
         options: AdmmOptions<'_>,
         steps: AdmmSteps,
+    ) -> Result<(AdmmSolution, AdmmHistory), SolveError> {
+        if !(1..=100_000).contains(&self.max_iterations) {
+            return Err(SolveError::InvalidSettings);
+        }
+        let mut history = AdmmHistory {
+            violation: vec![0.; self.max_iterations],
+            delta_lambda: vec![0.; self.max_iterations],
+        };
+        let solution = self.iterate(
+            mass,
+            free,
+            rows,
+            friction,
+            options,
+            Run {
+                steps,
+                history: Some(&mut history),
+            },
+        )?;
+        Ok((solution, history))
+    }
+
+    fn iterate(
+        &self,
+        mass: AdmmMass<'_>,
+        free: &[f64],
+        rows: &mut [Constraint],
+        friction: &[f64],
+        options: AdmmOptions<'_>,
+        run: Run<'_>,
     ) -> Result<AdmmSolution, SolveError> {
+        let Run { steps, mut history } = run;
+        let inv = mass.prepare(free.len())?;
         steps.validate(self)?;
         let AdmmOptions {
             rho_bilaterals,
@@ -604,13 +680,31 @@ impl Admm {
                     dl[i] = trial[i] - lambda[i];
                     dl[i]
                 } else {
-                    z[i] - rhs[i]
+                    let change = z[i] - rhs[i];
+                    if history.is_some() {
+                        // Reuse scratch space after consuming the previous z.
+                        dl[i] = trial[i] - lambda[i];
+                        dy[i] = diff * scale[i];
+                        rhs[i] = change / scale[i];
+                    }
+                    change
                 };
                 let dual = finite(penalty[i] * change)?.abs();
                 primal_pre = primal_pre.max(diff.abs());
                 dual_pre = dual_pre.max(dual);
                 s.primal = s.primal.max(finite(diff.abs() * scale[i])?);
                 s.dual = s.dual.max(finite(dual / scale[i])?);
+            }
+            if let Some(record) = history.as_deref_mut() {
+                let delta = finite(norm(&dl))?;
+                record.delta_lambda[iter] = delta;
+                record.violation[iter] = finite(if fast {
+                    // The acceleration measure uses the initial contact
+                    // penalty even after a step adjustment.
+                    self.rho.recip() * norm(&dy) + self.rho * delta
+                } else {
+                    norm(&dy) + norm(&rhs)
+                })?;
             }
             lambda = trial;
             if s.primal < self.primal_tolerance && s.dual < self.dual_tolerance {

@@ -7,6 +7,8 @@ use crate::{
     },
 };
 
+mod frame;
+
 fn run(operation: impl FnOnce(&[f64]) -> Option<Vec<f64>>) -> usize {
     DATA.with_borrow_mut(|data| {
         if data.len() > 32 || !data.iter().all(|v| v.is_finite()) {

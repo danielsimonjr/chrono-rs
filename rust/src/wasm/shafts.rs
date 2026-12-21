@@ -422,6 +422,60 @@ pub extern "C" fn shaft_modulation(id: usize, value: f64) -> bool {
 }
 
 #[no_mangle]
+pub extern "C" fn shaft_clutch_add(a: usize, b: usize) -> i32 {
+    TRAIN.with_borrow_mut(|train| {
+        let Ok(id) = i32::try_from(train.links.len()) else {
+            return -1;
+        };
+        train.add_controlled_clutch(a, b).map_or(-1, |_| id)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn shaft_clutch_limits(id: usize, low: f64, high: f64) -> bool {
+    TRAIN.with_borrow_mut(|train| train.set_clutch_torque_limits(id, low, high))
+}
+
+#[no_mangle]
+pub extern "C" fn shaft_clutch_limit(id: usize, limit: f64) -> bool {
+    TRAIN.with_borrow_mut(|train| train.set_clutch_torque_limit(id, limit))
+}
+
+#[no_mangle]
+pub extern "C" fn shaft_clutch_disabled(id: usize, disabled: u32) -> bool {
+    disabled <= 1 && TRAIN.with_borrow_mut(|train| train.set_clutch_disabled(id, disabled == 1))
+}
+
+#[no_mangle]
+pub extern "C" fn shaft_clutch_modulation(id: usize, value: f64) -> bool {
+    TRAIN.with_borrow_mut(|train| train.set_clutch_modulation(id, value))
+}
+
+#[no_mangle]
+pub extern "C" fn shaft_clutch_state(id: usize) -> usize {
+    let Some(c) = TRAIN.with_borrow(|train| train.clutch_state(id)) else {
+        return 0;
+    };
+    super::geometry::DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend(c.limits);
+        data.extend([
+            c.modulation,
+            f64::from(c.linear),
+            f64::from(c.disabled),
+            f64::from(c.slipping),
+            c.angle,
+            c.speed,
+            f64::from(c.acceleration.is_some()),
+            c.acceleration.unwrap_or_default(),
+        ]);
+        data.extend(c.reactions);
+        data.push(shaft::ClutchState::BILATERAL_CONSTRAINTS as f64);
+        data.len()
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn shaft_linear_clutch(id: usize, enabled: u32) -> bool {
     enabled <= 1 && TRAIN.with_borrow_mut(|t| t.set_linear_clutch(id, enabled == 1))
 }
