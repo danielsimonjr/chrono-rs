@@ -11,6 +11,7 @@ use chrono_rs::{
 const DT: f64 = 1. / 128.;
 const FACES: [[usize; 3]; 1] = [[0, 1, 2]];
 const PATCHES: [[usize; 3]; 2] = [FACES[0], [3, 4, 5]];
+const SEAM: [[usize; 3]; 2] = [FACES[0], [1, 3, 2]];
 const RADII: [f64; 2] = [3. / 32., 1. / 32.];
 const ENVELOPES: [f64; 2] = [1. / 64., 1. / 128.];
 const ALL_FAMILIES: u16 = 0x7fff;
@@ -88,24 +89,32 @@ fn suspended_patches(stacked: bool) -> (Mesh, [RigidMesh; 2]) {
 }
 
 fn suspended_patches_at(stacked: bool, z: f64) -> (Mesh, [RigidMesh; 2]) {
-    let mut mesh = Mesh::new(Vec3::ZERO);
     let tips = [
         Vec3::new(0., 0., z),
         Vec3::new(0.25, 0., z),
         Vec3::new(0., 0.25, z),
     ];
-    let count = if stacked { 6 } else { 3 };
-    let offset = Vec3::new(1. / 32., 1. / 32., 1. / 16.);
-    for id in 0..count {
-        let point = tips[id % 3] + if id < 3 { Vec3::ZERO } else { offset };
+    let mut points = tips.to_vec();
+    if stacked {
+        let offset = Vec3::new(1. / 32., 1. / 32., 1. / 16.);
+        points.extend(tips.map(|point| point + offset));
+    }
+    suspended_nodes(&points, tips.len())
+}
+
+fn suspended_nodes(points: &[Vec3], lower_count: usize) -> (Mesh, [RigidMesh; 2]) {
+    let mut mesh = Mesh::new(Vec3::ZERO);
+    for &point in points {
         mesh.add_node(point, false).unwrap();
     }
-    for id in 0..count {
-        let point = mesh.node(id).unwrap().position;
+    for (id, &point) in points.iter().enumerate() {
         let fixed = mesh.add_node(point + Vec3::Z, true).unwrap();
         mesh.add_bar(id, fixed, 0.25, 16., 400., 1. / 64.).unwrap();
-        mesh.set_load(id, Vec3::new(1., 0., if id < 3 { -8. } else { -16. }))
-            .unwrap();
+        mesh.set_load(
+            id,
+            Vec3::new(1., 0., if id < lower_count { -8. } else { -16. }),
+        )
+        .unwrap();
     }
     (
         mesh,
@@ -253,6 +262,7 @@ enum Case {
     FaceLive,
     FaceMaterials,
     FaceMargins,
+    Seam,
     Compound,
     Compounds,
     Margins,
@@ -319,6 +329,35 @@ fn separate_patch_margins_match_chrono_motion_order_and_reactions() {
 }
 
 #[test]
+fn shared_edge_contacts_match_chrono_motion_order_and_reactions() {
+    replay(include_str!("fea-bullet-stack-seam.csv"), Case::Seam);
+}
+
+// Project each witness by signed area in the incoming face. Contributions
+// from both triangles accumulate on the two nodes along the shared edge.
+fn check_seam_impulses(points: [Vec3; 4], result: &StackContacts, free: &Mesh, mesh: &Mesh) {
+    let mut forces = [Vec3::ZERO; 4];
+    for (_, hit) in &result.surface.rigid {
+        let [a, b, c] = hit.face.map(|id| points[id]);
+        let area = (b - a).cross(c - a);
+        let p = hit.point_b;
+        let parts = [
+            (b - p).cross(c - p),
+            (c - p).cross(a - p),
+            (a - p).cross(b - p),
+        ];
+        for (id, part) in hit.face.into_iter().zip(parts) {
+            forces[id] += hit.force * (area.dot(part) / area.norm_squared());
+        }
+    }
+    for (id, force) in forces.into_iter().enumerate() {
+        let node = mesh.node(id).unwrap();
+        let impulse = (node.velocity - free.node(id).unwrap().velocity) * node.mass;
+        assert!((impulse - force * DT).norm() < 1e-13, "node {id}");
+    }
+}
+
+#[test]
 fn compound_support_matches_chrono_child_contacts_and_reactions() {
     replay(
         include_str!("fea-bullet-stack-compound.csv"),
@@ -340,6 +379,7 @@ fn per_body_sweep_radii_and_envelopes_match_chrono() {
 }
 
 fn replay(csv: &str, case: Case) {
+    let seam = matches!(case, Case::Seam);
     let face_live = matches!(case, Case::FaceLive);
     let face_filtered = matches!(case, Case::FaceFiltered) || face_live;
     let face_margins = matches!(case, Case::FaceMargins);
@@ -350,14 +390,29 @@ fn replay(csv: &str, case: Case) {
     let compound = matches!(case, Case::Compound);
     let compounds = matches!(case, Case::Compounds | Case::Margins);
     let margins = matches!(case, Case::Margins);
-    let faces: &[[usize; 3]] = if stacked { &PATCHES } else { &FACES };
-    let nodes = 3 * faces.len();
+    let faces: &[[usize; 3]] = if seam {
+        &SEAM
+    } else if stacked {
+        &PATCHES
+    } else {
+        &FACES
+    };
+    let nodes = if seam { 4 } else { 3 * faces.len() };
     let start = 4 + 6 * nodes;
-    let stride = if stacked { 15 } else { 14 };
+    let has_face_id = faces.len() == 2;
+    let stride = 14 + usize::from(has_face_id);
     let mut rows = csv.lines();
     let coefficients: &[f64] = if face_materials { &[0.35] } else { &[0., 0.5] };
     for &mu in coefficients {
-        let (mut mesh, upper) = if face_margins {
+        let (mut mesh, upper) = if seam {
+            let points = [
+                Vec3::new(0., 0., 0.125),
+                Vec3::new(0.25, 0., 0.125),
+                Vec3::new(0., 0.25, 0.125),
+                Vec3::new(0.25, 0.25, 0.125),
+            ];
+            suspended_nodes(&points, points.len())
+        } else if face_margins {
             // Unequal patch radii still add to the 1/16 vertical spacing.
             // Shift both patches and their anchors to keep initial tangency.
             suspended_patches_at(true, 15. / 128.)
@@ -413,6 +468,8 @@ fn replay(csv: &str, case: Case) {
                 }
             }
             let incoming = bodies.clone();
+            let seam_points =
+                seam.then(|| std::array::from_fn(|id| mesh.node(id).unwrap().position));
             let mut free = mesh.clone();
             free.step(DT).unwrap();
             let exclude_bottom = filtered || (live && matches!(step, 9..=12 | 25..=28));
@@ -489,6 +546,7 @@ fn replay(csv: &str, case: Case) {
             let last_full_lower = match case {
                 Case::Stacked | Case::FaceLive | Case::FaceMaterials => 42,
                 Case::FaceMargins => 41,
+                Case::Seam => 43,
                 Case::FaceFiltered if mu == 0. => 43,
                 Case::FaceFiltered => 39,
                 Case::Pair | Case::Compound | Case::Filtered => 44,
@@ -497,7 +555,13 @@ fn replay(csv: &str, case: Case) {
                 Case::Margins => 50 + usize::from(mu > 0.),
             };
             let lower_hits = if step <= last_full_lower {
-                3
+                if seam {
+                    4
+                } else {
+                    3
+                }
+            } else if seam {
+                usize::from(step == 44 && mu > 0.)
             } else if face_filtered && step <= 42 {
                 2
             } else {
@@ -529,6 +593,9 @@ fn replay(csv: &str, case: Case) {
                 assert!(result.surface.internal.is_empty());
                 assert_eq!(result.surface.rigid.len(), lower_hits);
             }
+            if let Some(points) = seam_points {
+                check_seam_impulses(points, &result, &free, &mesh);
+            }
             let count =
                 result.pairs.len() + result.surface.rigid.len() + result.surface.internal.len();
             assert_eq!(count as f64, row[start - 1], "friction {mu}, step {step}");
@@ -539,7 +606,8 @@ fn replay(csv: &str, case: Case) {
                 let node = mesh.node(id).unwrap();
                 vector(3 + 6 * id, node.position, 1e-13);
                 vector(6 + 6 * id, node.velocity, 1e-13);
-                patch_impulse[id / 3] +=
+                let group = if seam { 0 } else { id / 3 };
+                patch_impulse[group] +=
                     (node.velocity - free.node(id).unwrap().velocity) * node.mass;
             }
             let mut force = vec![Vec3::ZERO; size];
@@ -567,7 +635,7 @@ fn replay(csv: &str, case: Case) {
             let mut patch_force = [Vec3::ZERO; 2];
             for i in 0..count {
                 let record = start + stride * i;
-                let base = record + usize::from(stacked);
+                let base = record + usize::from(has_face_id);
                 let (id, patch, load, gap, normal, a, b) = if (pair_start..pair_end).contains(&i) {
                     let hit = pair.next().unwrap();
                     let [lower, upper] = hit.bodies;
@@ -576,8 +644,8 @@ fn replay(csv: &str, case: Case) {
                         // Infer both child IDs from Chrono's incoming witnesses.
                         // The lower square's diagonal shifts between fixtures.
                         let a = local_witness(&incoming[lower], &row[base + 8..]);
-                        let seam = if compounds { -0.5 } else { 0. };
-                        let lower_face = usize::from(a.x + a.y > seam);
+                        let diagonal = if compounds { -0.5 } else { 0. };
+                        let lower_face = usize::from(a.x + a.y > diagonal);
                         let upper_face = if compounds {
                             // Face 013 owns both vertices on the diagonal.
                             // Only vertex 2 is first visited by face 032.
@@ -636,7 +704,7 @@ fn replay(csv: &str, case: Case) {
                     }
                     let patch = faces.iter().position(|&f| f == hit.face).unwrap();
                     apply(id, hit.point_a, -hit.force);
-                    patch_force[patch] += hit.force;
+                    patch_force[if seam { 0 } else { patch }] += hit.force;
                     (
                         1,
                         patch,
@@ -651,7 +719,7 @@ fn replay(csv: &str, case: Case) {
                     id as f64, row[record],
                     "friction {mu}, step {step}, hit {i}"
                 );
-                if stacked {
+                if has_face_id {
                     assert_eq!(
                         patch as f64, row[base],
                         "friction {mu}, step {step}, hit {i}"
@@ -704,7 +772,10 @@ fn replay(csv: &str, case: Case) {
             }
             assert!(impulse.norm() < 1e-13);
         }
-        if face_margins {
+        if seam {
+            assert_eq!(contacts, [0, if mu == 0. { 172 } else { 173 }, 192, 0]);
+            assert_eq!(loaded, [0, 128, if mu == 0. { 172 } else { 101 }, 0]);
+        } else if face_margins {
             assert_eq!(contacts, [0, 183, 192, 64]);
             assert_eq!(loaded, [0, 109, 104, 32]);
         } else if face_materials {

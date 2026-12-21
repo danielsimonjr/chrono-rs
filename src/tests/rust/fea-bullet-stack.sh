@@ -26,6 +26,8 @@
 # OUT/face-materials.csv assigns distinct materials to the two patches
 # on one skin. Column 0 records the nominal rigid friction.
 # OUT/face-margins.csv also sets a sweep radius and envelope per patch.
+# OUT/seam.csv uses the self format with four free nodes. Patches 012
+# and 132 share an edge on one contact surface.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -121,7 +123,10 @@ enum class Split { None, Lower, Both };
 
 template<int n>
 void run(double mu, const std::string& mode) {
+    constexpr bool seam = n == 4;
     constexpr bool self = n == 6;
+    constexpr int patches = n == 3 ? 1 : 2;
+    constexpr int ids[2][3] = {{0, 1, 2}, {seam ? 1 : 3, seam ? 3 : 4, seam ? 2 : 5}};
     const bool face_margins = mode == "--face-margins";
     const bool materials = mode == "--face-materials" || face_margins;
     const bool face_live = mode == "--face-live";
@@ -205,7 +210,7 @@ void run(double mu, const std::string& mode) {
                                    {1./32., 1./32., .1875}, {9./32., 1./32., .1875}, {1./32., 9./32., .1875}};
     std::array<std::shared_ptr<ChNodeFEAxyz>, 2*n> nodes;
     for (int i = 0; i < 2*n; ++i) {
-        auto position = initial[i % n];
+        auto position = seam && i % n == 3 ? ChVector3d(.25, .25, .125) : initial[i % n];
         // Preserve tangency to the rigid support and between the two patches.
         if (face_margins)
             position.z() -= 1./128.;
@@ -232,9 +237,10 @@ void run(double mu, const std::string& mode) {
     auto skin = std::make_shared<ChContactSurfaceMesh>(material);
     auto add_faces = [&](int start, int end, double sweep) {
         ChMesh boundary;
-        for (int i = start; i < end; i += 3) {
+        for (int i = start; i < end; ++i) {
+            const auto& tri = ids[i];
             auto face = std::make_shared<ChElementShellBST>();
-            face->SetNodes(nodes[i], nodes[i+1], nodes[i+2], nullptr, nullptr, nullptr);
+            face->SetNodes(nodes[tri[0]], nodes[tri[1]], nodes[tri[2]], nullptr, nullptr, nullptr);
             boundary.AddElement(face);
         }
         skin->AddFacesFromBoundary(boundary, sweep, true);
@@ -247,10 +253,10 @@ void run(double mu, const std::string& mode) {
             skin->GetMaterialSurface() = local;
             ChCollisionModel::SetDefaultSuggestedEnvelope(node_envelope[patch]);
             const double sweep = face_margins ? (patch == 0 ? 3./128. : 5./128.) : node_sweep;
-            add_faces(3*patch, 3*patch+3, sweep);
+            add_faces(patch, patch+1, sweep);
         }
     } else {
-        add_faces(0, n, node_sweep);
+        add_faces(0, patches, node_sweep);
     }
     mesh->AddContactSurface(skin);
     const auto& triangles = skin->GetTrianglesXYZ();
@@ -273,7 +279,7 @@ void run(double mu, const std::string& mode) {
         if (live && (step == 13 || step == 29))
             supports[0]->GetCollisionModel()->SetFamilyMask(0x7fff);
         for (int i = 0; i < n; ++i)
-            nodes[i]->SetForce(step <= 32 ? ChVector3d(1., 0., i < 3 ? -8. : -16.) : ChVector3d(0., 0., 8.));
+            nodes[i]->SetForce(step <= 32 ? ChVector3d(1., 0., self && i >= 3 ? -16. : -8.) : ChVector3d(0., 0., 8.));
         std::array<ChVector3d, n> position, velocity, applied;
         for (int i = 0; i < n; ++i) {
             position[i] = nodes[i]->GetPos();
@@ -292,12 +298,12 @@ void run(double mu, const std::string& mode) {
         if (!sys.DoStepDynamics(dt))
             throw std::runtime_error("Step failed");
         auto report = std::make_shared<Report>();
-        for (int i = 0; i < n/3; ++i) {
+        for (int i = 0; i < patches; ++i) {
             report->upper[i] = triangles.at(i).get();
             if (report->upper[i]->GetCollisionModel()->GetEnvelope() != node_envelope[i])
                 throw std::runtime_error("Unexpected nodal envelope");
             for (int k = 0; k < 3; ++k)
-                if (report->upper[i]->GetNode(k) != nodes[3*i+k])
+                if (report->upper[i]->GetNode(k) != nodes[ids[i][k]])
                     throw std::runtime_error("Unexpected patch order");
         }
         for (int j = 0; j < count; ++j) {
@@ -358,6 +364,20 @@ void run(double mu, const std::string& mode) {
             }
             if (order != expected)
                 throw std::runtime_error("Unexpected face-filter contact order");
+        } else if (seam) {
+            // Only the first patch owns corners 1 and 2 on the shared edge.
+            const int corners = step <= 43 ? 4 : (mu > 0. && step == 44 ? 1 : 0);
+            if (hits.size() != 3 + corners)
+                throw std::runtime_error("Unexpected seam contact timing");
+            for (int k = 0; k < 3; ++k)
+                if (hits[k].pair != 2)
+                    throw std::runtime_error("Unexpected seam support order");
+            for (int k = 0; k < corners; ++k) {
+                const auto& hit = hits[3+k];
+                const int corner = (hit.high.x() > .125 ? 1 : 0) + (hit.high.y() > .125 ? 2 : 0);
+                if (hit.pair != 1 || hit.patch != (k == 3) || corner != k || (hit.fn > 0.) != (step <= 32))
+                    throw std::runtime_error("Unexpected seam corner ownership or load");
+            }
         } else if (self) {
             // A later rigid contact with patch 1 follows the self pair.
             std::string order;
@@ -400,19 +420,19 @@ void run(double mu, const std::string& mode) {
             incoming[j] += Vcross(point - center[j], load);
         };
         auto distribute = [&](int patch, const ChVector3d& point, const ChVector3d& load) {
-            const int base = 3 * patch;
+            const auto& tri = ids[patch];
             double u, v;
             bool inside;
             ChVector3d projected;
-            utils::PointTrianglePlaneDistance(point, position[base], position[base+1], position[base+2],
+            utils::PointTrianglePlaneDistance(point, position[tri[0]], position[tri[1]], position[tri[2]],
                                               u, v, inside, projected);
-            loads[base] += (1. - u - v) * load;
-            loads[base+1] += u * load;
-            loads[base+2] += v * load;
+            loads[tri[0]] += (1. - u - v) * load;
+            loads[tri[1]] += u * load;
+            loads[tri[2]] += v * load;
         };
         for (size_t k = 0; k < hits.size(); ++k) {
             const auto& hit = hits[k];
-            if (!self && !live) {
+            if (patches == 1 && !live) {
                 const int expected_pair = split == Split::Both ? (k < 4 ? 2 : 1) : active - int(k / 3);
                 // Four sweeps leave the first corner unloaded in the taller stack.
                 const bool initial_slack = active == 3 && step == 1 && k == 0;
@@ -470,7 +490,7 @@ void run(double mu, const std::string& mode) {
         std::cout << ',' << hits.size();
         for (const auto& hit : hits) {
             std::cout << ',' << hit.pair;
-            if (self)
+            if (patches == 2)
                 std::cout << ',' << hit.patch;
             std::cout << ',' << hit.force.x() << ',' << hit.force.y() << ',' << hit.force.z() << ',' << hit.gap;
             for (const auto& v : {hit.normal, hit.low, hit.high})
@@ -516,7 +536,9 @@ int main(int argc, char** argv) {
         return 0;
     }
     for (double mu : {0., .5}) {
-        if (mode == "--self" || mode == "--faces" || mode == "--face-live")
+        if (mode == "--seam")
+            run<4>(mu, mode);
+        else if (mode == "--self" || mode == "--faces" || mode == "--face-live")
             run<6>(mu, mode);
         else
             run<3>(mu, mode);
@@ -541,3 +563,4 @@ awk -F, 'BEGIN {OFS=","} {for(i=NF-56; i<=NF-19; i++) $i=$(i+19); NF-=19; print}
 "$out/stack" --face-live > "$out/face-live.csv"
 "$out/stack" --face-materials > "$out/face-materials.csv"
 "$out/stack" --face-margins > "$out/face-margins.csv"
+"$out/stack" --seam > "$out/seam.csv"

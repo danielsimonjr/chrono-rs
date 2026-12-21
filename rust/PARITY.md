@@ -3241,6 +3241,24 @@ per step on steps 12–41. The lower patch leaves the support after
 step 41. Internal contact continues throughout the run. The reference
 does not cover neighboring triangles with a shared edge.
 
+### Adjacent deformable faces on moving rigid supports
+
+Compare `OUT/seam.csv` from `fea-bullet-stack.sh` with
+`rust/tests/fea-bullet-stack-seam.csv`. The four corners of a 0.25 m
+square form triangles (0, 1, 2) and (1, 3, 2). Adding both triangles
+in one boundary operation gives the first triangle ownership of the
+two shared vertices. Each corner generates one contact with the upper
+rigid support. The adjacent triangles generate no internal contacts.
+
+In both 64-step runs the first face contributes three contacts and
+the second contributes one through step 43. At friction 0.5 a single
+contact on the first face persists through step 44. The two rigid
+supports contribute three contacts throughout. Native and Wasm tests
+replay 729 contacts, of which 529 carry load. Separate tests reverse
+the face order and mask one face. Filtering the owner does not transfer
+its shared vertices to the other triangle. The C++ square uses uniform
+sweep radii, envelopes and materials.
+
 ### Crossing a deforming seam
 
 Run `bash src/tests/rust/fea-seam.sh BUILD OUT` against the FEA build

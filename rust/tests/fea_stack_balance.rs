@@ -741,3 +741,69 @@ fn face_margins_follow_the_triangle_across_reversed_registration() {
         }
     }
 }
+
+#[test]
+fn adjacent_skin_faces_share_edge_reactions_without_self_contact() {
+    let dt = 1. / 128.;
+    let points =
+        [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::X + Vec3::Y].map(|v| v * 0.25 + Vec3::Z * 0.125);
+    for faces in [[[0, 1, 2], [1, 3, 2]], [[1, 3, 2], [0, 1, 2]]] {
+        let mut mesh = Mesh::new(Vec3::ZERO);
+        for p in points {
+            mesh.add_node(p, false).unwrap();
+        }
+        for (a, b) in [(0, 1), (1, 3), (3, 2), (2, 0), (1, 2)] {
+            mesh.add_bar(a, b, 0.25, 16., 400., 0.).unwrap();
+        }
+        let mut bodies = [plate(1., 0., 12.), plate(1., -4., 8.)];
+        bodies[0].velocity = Vec3::Z;
+        let hits = mesh
+            .step_rigid_stack_face_margins(
+                dt,
+                &mut bodies,
+                &faces,
+                &[
+                    [3. / 32., 1. / 64.],
+                    [3. / 32., 1. / 64.],
+                    [1. / 32., 1. / 128.],
+                    [1. / 32., 1. / 128.],
+                ],
+                &[SurfaceMaterial {
+                    friction: 0.,
+                    restitution: 0.,
+                }; 4],
+                &[(0, 0x7fff); 4],
+                0.01,
+                Projection::default(),
+                &mut RigidTriangleHistory::default(),
+            )
+            .unwrap();
+        assert!(hits.pairs.is_empty());
+        assert!(hits.surface.internal.is_empty());
+        // The first registered triangle owns both shared endpoints. The
+        // second adds only its opposite corner, even after swapping order.
+        assert_eq!(hits.surface.rigid.len(), 4);
+        let mut seen = [false; 4];
+        let mut impulse = Vec3::ZERO;
+        let mut moment = Vec3::ZERO;
+        for (body, hit) in hits.surface.rigid {
+            assert_eq!(body, 0);
+            let id = points
+                .iter()
+                .position(|&p| (p - Vec3::Z * (1. / 32.) - hit.point_b).norm() < 1e-12)
+                .unwrap();
+            assert!(!seen[id]);
+            seen[id] = true;
+            assert_eq!(&hit.face, faces.iter().find(|f| f.contains(&id)).unwrap());
+            assert!(hit.force.z > 0.);
+            let node = mesh.node(id).unwrap();
+            let delta = hit.force * dt;
+            assert!((node.velocity * node.mass - delta).norm() < 1e-11);
+            impulse += delta;
+            moment += hit.point_a.cross(delta);
+        }
+        let plate = &bodies[0];
+        assert!(((plate.velocity - Vec3::Z) * plate.mass + impulse).norm() < 1e-11);
+        assert!((plate.angular_velocity * plate.inertia.x + moment).norm() < 1e-11);
+    }
+}

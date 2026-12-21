@@ -274,6 +274,47 @@ setup();
 const outside = stepFaceMargins(facePacket(input, asymmetric.with(-1, 0)), faceOpen);
 assert.deepEqual(outside.slice(start, start + 3), [3, 0, 3]);
 
+// The first XYZ face owns both vertices along the shared edge 1–2.
+// A masked owner never transfers its vertices to the neighboring face.
+const patch = [...nodes.slice(0, 3), [1 / 4, 1 / 4, 1 / 8]];
+for (const [owner, neighbor, tip] of [
+    [[0, 1, 2], [1, 3, 2], 3],
+    [[1, 3, 2], [0, 1, 2], 0],
+]) {
+    const packet = facePacket([...lower, ...upper, ...owner, ...neighbor, ...tail.slice(-6)], repeated);
+    for (const [filters, vertices] of [
+        [faceOpen, [...owner, tip]],
+        [faceOpen.with(5, all ^ 2), [tip]],
+        [faceOpen.with(7, all ^ 2), owner],
+        [faceOpen.with(3, all ^ (1 << 14)), [tip]],
+        [faceOpen.with(3, all ^ (1 << 13)), owner],
+        [faceOpen.with(5, 0).with(7, 0), []],
+    ]) {
+        setup(patch);
+        // setup already loads node 3. Apply the same load to nodes 0–2.
+        for (let i = 0; i < 3; i++) assert.ok(wasm.mesh_load(i, 0, 0, -8));
+        const out = stepFaceMargins(packet, filters);
+        assert.deepEqual(out.slice(start, start + 3), [vertices.length, 0, 3]);
+        const forces = patch.map(() => [0, 0, 0]);
+        for (const [hit, id] of vertices.entries()) {
+            const j = start + 3 + 18 * hit;
+            const face = id === tip ? neighbor : owner;
+            const point = [patch[id][0], patch[id][1], 3 / 32];
+            assert.deepEqual(out.slice(j, j + 11), [1, 0, ...face, ...point, ...point]);
+            forces[id] = out.slice(j + 15, j + 18);
+            assert.ok(forces[id][2] > 0);
+        }
+        // Each corner carries only its own reaction and the applied load.
+        for (const [id, force] of forces.entries()) {
+            const mass = wasm.mesh_read_node(id, 6);
+            for (let axis = 0; axis < 3; axis++) {
+                const impulse = dt * (force[axis] - (axis === 2 ? 8 : 0));
+                assert.ok(Math.abs(mass * wasm.mesh_read_node(id, 3 + axis) - impulse) < 1e-13);
+            }
+        }
+    }
+}
+
 // A mask on either side can exclude a pair. The skin's own bit gates
 // self-contact independently of its contacts with the upper body.
 for (const [filters, counts] of [
