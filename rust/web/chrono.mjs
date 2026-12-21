@@ -2503,6 +2503,24 @@ export async function createFluid(source, options) {
             check(Number.isFinite(dt) && ["midpoint", "euler", "symplectic"].includes(method));
             check(method === "symplectic" ? wasm.fluid_step_symplectic?.(dt) : wasm.fluid_step(dt, method === "euler"));
         },
+        // Align a step boundary with the delay to resolve the initial acceleration jump.
+        stepPiston(dt, { moving, fixed = [], delay = 0.25, stroke = 0.2, frequency = 1 } = {}) {
+            check([dt, delay, stroke, frequency].every(Number.isFinite));
+            check(Array.isArray(moving) && moving.length > 0 && Array.isArray(fixed));
+            const points = new Float64Array(3 * (moving.length + fixed.length));
+            let offset = 0;
+            for (const group of [moving, fixed]) {
+                for (const point of group) {
+                    points.set(vector(point), offset);
+                    offset += 3;
+                }
+            }
+            writeVectors(wasm, wasm.mesh_values, points);
+            check(wasm.fluid_step_piston?.(dt, delay, stroke, frequency, moving.length) === 9);
+            const data = geometryResult(wasm, 9);
+            return { displacement: data[0], velocity: data[1], acceleration: data[2],
+                force: Array.from(data.slice(3, 6)), impulse: Array.from(data.slice(6)) };
+        },
         timeStepLimits() { return fluidLimits(wasm, wasm.fluid_time_step_limits); },
         stepAdaptive(maxDt, method = "midpoint") {
             if (method === "symplectic") return adaptiveFluidStep(wasm.fluid_step_symplectic_adaptive, maxDt);

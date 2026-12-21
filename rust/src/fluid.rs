@@ -14,9 +14,11 @@
 
 mod consistency;
 mod density;
+mod piston;
 mod shifting;
 mod timestep;
 pub use density::{DensityMethod, Diagnostic};
+pub use piston::{Piston, PistonStep};
 use shifting::ShiftSum;
 pub use shifting::Shifting;
 pub use timestep::StepLimits;
@@ -230,11 +232,9 @@ impl Workspace {
             self.walls.push(wall);
         }
         let radius = model.kernel.support_radius(model.h);
-        match model.domain {
-            Some(domain) => self.grid.periodic_pairs(&self.positions, radius, domain),
-            None => self.grid.pairs(&self.positions, radius),
-        }
-        .ok_or(Error::InvalidGrid)?;
+        self.grid
+            .fluid_pairs(&self.positions, particles.len(), radius, model.domain)
+            .ok_or(Error::InvalidGrid)?;
         Ok(())
     }
 

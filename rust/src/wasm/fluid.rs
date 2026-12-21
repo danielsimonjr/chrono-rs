@@ -1,6 +1,6 @@
 use super::{geometry::DATA, WORLD};
 use crate::{
-    fluid::{DensityMethod, Diagnostic, Fluid, Integrator, Shifting, StepLimits},
+    fluid::{DensityMethod, Diagnostic, Fluid, Integrator, Piston, Shifting, StepLimits},
     fsi::Coupling,
     math::{Frame, Quat, Vec3},
     sph::{Eos, Kernel},
@@ -272,6 +272,59 @@ fn integrator(euler: bool) -> Integrator {
 #[no_mangle]
 pub extern "C" fn fluid_step(dt: f64, euler: bool) -> bool {
     fixed_step(|fluid| fluid.step_with(dt, integrator(euler)))
+}
+
+// Input triples are rest points on the piston followed by fixed wall points.
+#[no_mangle]
+pub extern "C" fn fluid_step_piston(
+    dt: f64,
+    delay: f64,
+    stroke: f64,
+    frequency: f64,
+    moving: usize,
+) -> usize {
+    DATA.with_borrow_mut(|data| {
+        if moving == 0 || moving > data.len() / 3 || !data.len().is_multiple_of(3) {
+            return 0;
+        }
+        let mut points = Vec::new();
+        if points.try_reserve_exact(data.len() / 3).is_err() || data.try_reserve(9).is_err() {
+            return 0;
+        }
+        points.extend(
+            data.as_chunks::<3>()
+                .0
+                .iter()
+                .map(|&[x, y, z]| Vec3::new(x, y, z)),
+        );
+        let (moving, fixed) = points.split_at(moving);
+        let piston = Piston {
+            delay,
+            stroke,
+            frequency,
+        };
+        let Some(step) = FLUID
+            .with_borrow_mut(|slot| slot.as_mut()?.step_piston(dt, piston, moving, fixed).ok())
+        else {
+            return 0;
+        };
+        let m = step.motion;
+        let f = step.force;
+        let j = step.impulse;
+        data.clear();
+        data.extend([
+            m.position.x,
+            m.velocity.x,
+            m.acceleration.x,
+            f.x,
+            f.y,
+            f.z,
+            j.x,
+            j.y,
+            j.z,
+        ]);
+        data.len()
+    })
 }
 
 #[no_mangle]
