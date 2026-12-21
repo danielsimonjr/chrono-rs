@@ -9,8 +9,8 @@ mod impact;
 mod mesh_step;
 pub use impact::{ImpactWitness, MeshImpactPrediction};
 pub use mesh_step::{
-    LoadedMeshGroupStep, MeshGroupImpact, MeshGroupStep, MeshPairStep, MeshStepError,
-    MeshStepImpulse,
+    LoadedMeshBalance, LoadedMeshGroupStep, MeshBodyImpulse, MeshGroupImpact, MeshGroupStep,
+    MeshPairStep, MeshStepError, MeshStepImpulse,
 };
 pub(crate) mod smc;
 pub use smc::{HertzMaterial, Smc, SmcAdhesion, SmcMaterial, SmcModel};

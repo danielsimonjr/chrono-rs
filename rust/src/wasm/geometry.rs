@@ -710,15 +710,28 @@ fn step_error(error: crate::physics::MeshStepError) -> i32 {
 
 #[no_mangle]
 pub extern "C" fn mesh_group_step(dt: f64, cap: f64, budget: usize) -> i32 {
-    group_step(dt, cap, budget, false)
+    group_step(dt, cap, budget, GroupMode::Free)
 }
 
 #[no_mangle]
 pub extern "C" fn loaded_mesh_group_step(dt: f64, cap: f64, budget: usize) -> i32 {
-    group_step(dt, cap, budget, true)
+    group_step(dt, cap, budget, GroupMode::Loaded)
 }
 
-fn group_step(dt: f64, cap: f64, budget: usize, loaded: bool) -> i32 {
+// Header: steps, pair record count, body count. Six doubles per body
+// (integrated contact force and torque), followed by the usual pair records.
+#[no_mangle]
+pub extern "C" fn loaded_mesh_group_balance_step(dt: f64, cap: f64, budget: usize) -> i32 {
+    group_step(dt, cap, budget, GroupMode::Balance)
+}
+
+enum GroupMode {
+    Free,
+    Loaded,
+    Balance,
+}
+
+fn group_step(dt: f64, cap: f64, budget: usize, mode: GroupMode) -> i32 {
     DATA.with_borrow_mut(|out| {
         super::WORLD.with_borrow_mut(|world| {
             use crate::physics::MeshGroupStep;
@@ -730,28 +743,49 @@ fn group_step(dt: f64, cap: f64, budget: usize, loaded: bool) -> i32 {
                 return -1;
             }
             // Reserve before advancing the world. One six-value record per
-            // nonzero pair impulse, plus an optional prediction and its IDs.
+            // nonzero pair impulse, plus either a prediction or six values
+            // per body in the optional impulse balance.
             let slots = (budget * (n * (n - 1) / 2)).min(MeshGroupStep::MAX_IMPULSES);
             out.clear();
-            if out.try_reserve(35 + 6 * slots).is_err() {
+            if out.try_reserve(35 + 6 * (slots + n)).is_err() {
                 return -3;
             }
-            let result = if loaded {
-                world
-                    .step_loaded_mesh_group(dt, cap, budget)
-                    .map(|s| MeshGroupStep {
-                        first: None,
-                        steps: s.steps,
-                        impulses: s.impulses,
-                    })
-            } else {
-                world.step_mesh_group(dt, cap, budget)
+            let mut totals = None;
+            let result = match mode {
+                GroupMode::Free => world.step_mesh_group(dt, cap, budget),
+                GroupMode::Loaded => {
+                    world
+                        .step_loaded_mesh_group(dt, cap, budget)
+                        .map(|s| MeshGroupStep {
+                            first: None,
+                            steps: s.steps,
+                            impulses: s.impulses,
+                        })
+                }
+                GroupMode::Balance => world
+                    .step_loaded_mesh_group_with_balance(dt, cap, budget)
+                    .map(|s| {
+                        totals = Some(s.body_impulses);
+                        MeshGroupStep {
+                            first: None,
+                            steps: s.steps,
+                            impulses: s.impulses,
+                        }
+                    }),
             };
             let report = match result {
                 Ok(report) => report,
                 Err(error) => return step_error(error),
             };
             out.extend([report.steps as f64, report.impulses.len() as f64]);
+            if let Some(totals) = totals {
+                out.push(n as f64);
+                for total in totals {
+                    for v in [total.linear, total.angular] {
+                        out.extend([v.x, v.y, v.z]);
+                    }
+                }
+            }
             if let Some(first) = report.first {
                 out.extend(first.bodies.map(|id| id as f64));
                 append_impact(out, first.prediction);

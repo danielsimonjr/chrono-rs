@@ -549,13 +549,23 @@ Use `world.stepLoadedMeshGroup(dt, maxContactStep, maxSteps)` for two
 to sixteen swept meshes under applied forces and torques. Select scalar
 mesh contact and `bb-contact` first. This advances discrete substeps
 without a free-flight shortcut. It checks surface travel before and
-after impulses and rolls back on budget exhaustion. For faces that start and end a trial separated, a swept interior
+after impulses and rolls back on budget exhaustion. For faces that
+start and end a trial separated, a swept interior
 crossing triggers a retry with half the interval. Only the discrete solver
 applies impulses. Tangencies, winding and contacts at a step boundary
 still depend on the discrete collision rules. Sample changing loads at each outer call. On a mesh
 body, `inertiaXY: [xy, xz, yz]` supplies signed off-diagonal entries
 alongside the local `inertia` diagonal at the center of mass. Read the
 original axes with `referenceFrame` after principal-axis conversion.
+
+Loaded groups accept rolling and spinning resistance. Call
+`world.stepLoadedMeshGroupWithBalance(dt, maxContactStep, maxSteps)`
+to include `bodyImpulses` in body order. Entries contain `linear` and
+`angular` contact impulses in world coordinates summed over accepted
+substeps. Moments use each pre-step center of mass and include contact
+couples. Fixed supports receive reactions. Applied forces and gravity
+are excluded. See the [16-step comparison](PARITY.md#mesh-pair-reference-check)
+for the effect of exhausting the BB iteration budget on longer runs.
 
 Use `world.stepMeshGroup(dt, maxContactStep, maxSteps)` or Rust
 `System::step_mesh_group` for two to sixteen bodies subject to the pair
@@ -1490,6 +1500,22 @@ resume in C++ after Rust and Wasm export. Two displaced APGD examples
 fail to converge sufficiently in C++ and both ports. Their live motion
 can be inspected, but the inconsistent checkpoints are rejected.
 
+### Explicit integration and retained Jacobians
+
+`createExplicitStepper(module, {position, velocity, acceleration, timestepperType})`
+accepts `EULER_EXPLICIT_I`, `EULER_EXPLICIT_II`, `EULER_SEMI_IMPLICIT`,
+`RUNGE_KUTTA`, `HEUN` and `LEAPFROG`. Provide the initial acceleration
+for leapfrog. Use `step(dt, accelerationCallback)` with a synchronous
+function of time, position, velocity and optional penalty data.
+`setConstraintsAsPenalty({stiffness, damping})` supplies the coefficients.
+The callback computes forces and may set the penalty error. The integrator
+can restore its own state on failure. External callback side effects persist.
+Use `readExplicitArchive` and `writeExplicitArchive` to exchange settings.
+
+Slider assemblies can select `NEVER` or `AUTOMATIC` using
+`setJacobianUpdate`. Use `forceSetup()` to request a new factorization.
+After restoring a checkpoint the next step rebuilds the factors.
+
 ### Implicit methods and flexible cables
 
 On either slider model call `stepImplicit(dt, method, options)` with
@@ -1514,6 +1540,23 @@ Loads are optional and last one step. Supply one `[fx, 0, fz]` triple per
 node. The solver uses sparse LU for the planar system. It does not
 reproduce C++ MINRES iteration counts.
 
+For spatial loads use `createSpatialCableYamlMotion(module, scene, catalog)`.
+It accepts oblique cables, XYZ forces and moving supports with offset
+centers of mass. Initial support inertia axes must align with world axes.
+The [96-step comparison](tests/parser_cable_spatial.rs) raised the
+C++ MINRES limit from 200 to 2,000 and tightened its tolerance to 10⁻¹³.
+The previous limit left about 5.5 × 10⁻⁶ m difference from sparse LU.
+With the tighter solve the largest node position error was below
+5 × 10⁻¹² m. A C++ sparse QR solve independently confirmed the motion.
+
+### Shaft solver sweeps
+
+`createShaftSystem` provides `stepSweep(dt, options)` with `solver` set
+to `"psor"` or `"pjacobi"`. Use `warmStart` to seed multipliers from
+the last reactions. `variables` contains active shafts in descriptor
+order and omits fixed or sleeping shafts. A zero tolerance uses the
+full iteration count and reports `converged: false`.
+
 ### Frictional bins
 
 `createMulticoreSliding(module, {spheres, boxes, friction, partitions})`
@@ -1525,7 +1568,24 @@ contacts, iteration counts and residual. Rust assembles contacts in
 up to eight workers. Wasm processes the same partitions serially.
 The [C++ comparison](tests/multicore_bin.rs) matches 271 contact counts
 with peak force error 6.16 × 10⁻⁴ N. The solver uses one friction
-coefficient and fixed wall orientations.
+coefficient. Optional `angularVelocity` rotates each box about its
+translating center. Add `resistance: {rolling, spinning, iterations}`
+for a third APGD pass. `angularImpulse` is the direct contact couple
+on a sphere and excludes the moment of the force. Omit `resistance`
+to disable these couples. In Chrono's spinning mode a zero spinning
+coefficient leaves the twist impulse unclamped.
+
+### Native thread limits
+
+`parallel::ThreadTeam::default()` uses up to eight native threads.
+`set_num_threads(n)` changes that team's default. `map(Some(n), run)`
+overrides it for one call. Each worker supplies its index, count and
+a disjoint range via `partition(len)`. Use `Operation::apply_with_team`
+for matrix batches. `ThreadTeam::serial()` and the Wasm build reproduce
+the non-OpenMP path. `createMatrixBatch(module).threadInfo` is available
+after awaiting the batch constructor and reports one Wasm worker.
+The [comparison](tests/thread_team.rs) compiles the original queries
+with and without OpenMP. Host processor counts are machine dependent.
 
 ### Rectangular matrices and mesh previews
 

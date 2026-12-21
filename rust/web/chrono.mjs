@@ -34,7 +34,10 @@ export async function createSliderPendulum(source, {
 // five use the revolute frame fixed to the pendulum. The anchor's prescribed
 // horizontal position is amplitude * (1 - cos(angularFrequency * time)).
 // EVERY_STEP reuses the predictor matrix within one attempted substep.
-// EVERY_ITERATION reloads it on every correction. Counts include retries.
+// EVERY_ITERATION reloads it on every correction. NEVER reuses it across
+// intervals until forceSetup(), a controller reduction, or reinitialization.
+// AUTOMATIC also retries a failed stale solve at unchanged step size.
+// Counts include all retries.
 export async function createSliderAssembly(source, {
     cartMass = 1, pendulumMass = 1, inertia = 1, arm = 0.5, stiffness = 10, gravity = 10,
     cartX = 0, angle = 0, alpha = -0.2, joint = "mate", amplitude = 0, angularFrequency = 0,
@@ -48,7 +51,7 @@ export async function createSliderAssembly(source, {
     const wasm = await instantiate(source);
     const removedConstraints = wasm.slider_assembly_init(...input);
     check(removedConstraints >= 0);
-    const updates = ["EVERY_ITERATION", "EVERY_STEP"];
+    const updates = ["EVERY_ITERATION", "EVERY_STEP", "NEVER", "AUTOMATIC"];
     function setJacobianUpdate(method) {
         const id = updates.indexOf(method);
         check(id >= 0 && wasm.slider_assembly_set_jacobian(id));
@@ -69,6 +72,7 @@ export async function createSliderAssembly(source, {
     }
     return {
         removedConstraints, setJacobianUpdate, counts,
+        forceSetup() { check(wasm.slider_assembly_force_setup()); },
         // Pass the last returned control to preserve the current step and streak.
         // Restore into the same model and merge the returned fields with its options.
         saveCheckpoint(control = {}) {
@@ -195,8 +199,9 @@ function sliderControl(wasm, name, decode, width, stiffness) {
         check([dt, spring, gamma, beta, relativeTolerance, stateTolerance, multiplierTolerance].every(Number.isFinite));
         check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 256);
         const full = name === "slider_assembly_controlled";
-        check(jacobianUpdate === undefined || (!full && ["EVERY_STEP", "EVERY_ITERATION"].includes(jacobianUpdate)));
-        const kind = full ? 2 : +(jacobianUpdate === "EVERY_ITERATION");
+        const modes = ["EVERY_STEP", "EVERY_ITERATION", undefined, "NEVER", "AUTOMATIC"];
+        check(jacobianUpdate === undefined || (!full && modes.includes(jacobianUpdate)));
+        const kind = full ? 2 : modes.indexOf(jacobianUpdate ?? "EVERY_STEP");
         const count = wasm.slider_newmark(kind, dt, spring, gamma, beta, maxIterations,
             relativeTolerance, stateTolerance, multiplierTolerance, +acceptTerminated);
         check(count === 6);
@@ -831,6 +836,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 const { steps, impulses } = advanceMeshGroup(wasm, wasm.loaded_mesh_group_step,
                     dt, maxContactStep, maxSteps);
                 return { steps, impulses };
+            },
+            // Sum contact impulses per body in world coordinates, including
+            // lever arms about each substep's COM and direct contact couples.
+            stepLoadedMeshGroupWithBalance(dt, maxContactStep, maxSteps) {
+                return advanceMeshGroup(wasm, wasm.loaded_mesh_group_balance_step,
+                    dt, maxContactStep, maxSteps, true);
             },
             checkpoint: () => saveCheckpoint(wasm, 0),
             restore(bytes) {
@@ -4921,6 +4932,28 @@ function shaftApi(wasm, coupled) {
                 counts.links = wasm.shaft_link_count();
             },
             step(dt) { check(Number.isFinite(dt) && wasm.shaft_step(dt)); },
+            // ChSystemNSC linearized Euler. The final sweep is applied even at the iteration cap.
+            // Blocks use active shaft order. Keep link order stable when reusing warm reactions.
+            stepSweep(dt, { solver = "psor", maxIterations = 50, tolerance = 0, warmStart = false,
+                omega = solver === "psor" ? 1 : 0.2, sharpness = 1 } = {}) {
+                check(["psor", "pjacobi"].includes(solver) && typeof warmStart === "boolean");
+                check([dt, tolerance, omega, sharpness].every(Number.isFinite));
+                check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 100000);
+                const data = geometryResult(wasm, wasm.shaft_step_sweep(dt, solver === "psor",
+                    maxIterations, tolerance, omega, sharpness, warmStart));
+                const [iterations, maxViolation, maxDelta, converged] = data;
+                const variables = [];
+                for (let i = 4; i < data.length; i += 6) {
+                    const [shaft, inertia, angle, speed, rhs, solvedSpeed] = data.subarray(i, i + 6);
+                    variables.push({ shaft, offset: variables.length, inertia, angle, speed, rhs, solvedSpeed,
+                        increment(delta) {
+                            check(Number.isFinite(delta) && Number.isFinite(angle + delta));
+                            return angle + delta;
+                        },
+                    });
+                }
+                return { iterations, maxViolation, maxDelta, converged: !!converged, variables };
+            },
         }),
         addShaft({ inertia = 1, angle = 0, speed = 0, torque = 0, fixed = false } = {}) {
             check([inertia, angle, speed, torque].every(Number.isFinite) && inertia > 0 && typeof fixed === "boolean");
@@ -10441,6 +10474,14 @@ export async function createMatrixBatch(source) {
     }
     return {
         ...Object.fromEntries(methods.map((name, code) => [name, (a, b) => batch(code, a, b)])),
+        threadInfo(length, requested = 1, override) {
+            const valid = n => Number.isInteger(n) && n >= 1 && n <= 8;
+            check(Number.isInteger(length) && length >= 0 && length <= 0xffffffff);
+            check(valid(requested) && (override === undefined || valid(override)));
+            const [numProcs, maxThreads, numThreads, threadNum, start, end] =
+                geometryResult(wasm, wasm.thread_team(requested, override ?? 0, length));
+            return {numProcs, maxThreads, numThreads, threadNum, start, end};
+        },
         mixedSvd: input => mixed(input, false),
         mixedPolar: input => mixed(input, true),
     };
@@ -11811,6 +11852,107 @@ async function writeSettingsArchive(source, values, writer) {
     return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
 }
 
+const explicitMethods = ["EULER_EXPLICIT_I", "EULER_EXPLICIT_II", "EULER_SEMI_IMPLICIT",
+    "RUNGE_KUTTA", "HEUN", "LEAPFROG"];
+
+function explicitPenalty(input) {
+    if (input === null) return null;
+    check(isArchiveRecord(input));
+    const { stiffness = 1000, damping = 0, ...extra } = input;
+    check(!Object.keys(extra).length && [stiffness, damping].every(v => Number.isFinite(v) && v >= 0));
+    return { stiffness, damping };
+}
+
+export async function readExplicitArchive(source, text) {
+    const [id, method, pid, stiffness, damping] =
+        await readSettingsArchive(source, text, "explicit_archive_read", 5);
+    return {
+        objectId: id || null, timestepperType: explicitMethods[method], penaltyId: pid || null,
+        options: { penalty: pid ? { stiffness, damping } : null },
+    };
+}
+
+export async function writeExplicitArchive(source, settings) {
+    check(isArchiveRecord(settings));
+    const { objectId, timestepperType, penaltyId, options, ...extra } = settings;
+    const method = explicitMethods.indexOf(timestepperType);
+    check(method >= 0 && isArchiveRecord(options) && !Object.keys(extra).length);
+    check([objectId, penaltyId].every(v => v === null || (Number.isInteger(v) && v > 0)));
+    const { penalty: input, ...unknown } = options;
+    check(!Object.keys(unknown).length && (penaltyId === null) === (input === null));
+    const penalty = explicitPenalty(input);
+    return writeSettingsArchive(source, [objectId ?? 0, method, penaltyId ?? 0,
+        penalty?.stiffness ?? 0, penalty?.damping ?? 0], "explicit_archive_write");
+}
+
+// Additive second-order state with 1 to 128 coordinates. Pass a synchronous
+// acceleration(time, position, velocity, penalty) to step. Each callback
+// sees a copy of its stage state. It may update penalty.error, which is
+// carried forward only when all stages succeed. Leapfrog needs the current
+// acceleration at initialization.
+export async function createExplicitStepper(source, {
+    timestepperType = "EULER_EXPLICIT_II", time = 0, position, velocity, acceleration, penalty: initial = null,
+    ...extra
+} = {}) {
+    const method = explicitMethods.indexOf(timestepperType);
+    check(method >= 0 && Number.isFinite(time) && !Object.keys(extra).length);
+    const n = position?.length;
+    check(Number.isInteger(n) && n >= 1 && n <= 128);
+    function vector(values) {
+        check((Array.isArray(values) || ArrayBuffer.isView(values)) && values.length === n);
+        const result = Array.from(values);
+        check(result.every(Number.isFinite));
+        return result;
+    }
+    let x = vector(position), v = vector(velocity);
+    let a = acceleration === undefined ? Array(n).fill(0) : vector(acceleration);
+    let penalty = explicitPenalty(initial), error = 0, busy = false;
+    const wasm = await instantiate(source);
+    const state = () => ({ time, position: Float64Array.from(x), velocity: Float64Array.from(v),
+        acceleration: Float64Array.from(a) });
+    return {
+        timestepperType, state,
+        get penalty() { return penalty && { ...penalty }; },
+        get lumpingError() { return error; },
+        resetLumpingError() { check(!busy); error = 0; },
+        setConstraintsAsPenalty(input = {}) {
+            check(!busy);
+            penalty = explicitPenalty(input);
+            error = 0;
+        },
+        step(dt, evaluate) {
+            check(!busy && Number.isFinite(dt) && dt > 0 && typeof evaluate === "function");
+            busy = true;
+            try {
+                const data = [penalty?.stiffness ?? -1, penalty?.damping ?? 0, error, ...x, ...v, ...a];
+                for (let samples = 0; samples <= 4; samples++) {
+                    data.forEach(doubleWriter(wasm, data.length));
+                    const result = geometryResult(wasm, wasm.explicit_stage(method, n, time, dt, samples));
+                    const [done, t, stageError] = result;
+                    check(result.length === 3 + (done ? 3 : 2) * n);
+                    const q = result.slice(3, 3 + n), speed = result.slice(3 + n, 3 + 2 * n);
+                    if (done) {
+                        time = t;
+                        x = q;
+                        v = speed;
+                        a = result.slice(3 + 2 * n);
+                        error = stageError;
+                        return state();
+                    }
+                    const p = penalty && { ...penalty, error: stageError };
+                    const force = vector(evaluate(t, q, speed, p));
+                    check(p === null || (p.stiffness === penalty.stiffness && p.damping === penalty.damping
+                        && Number.isFinite(p.error)));
+                    data.push(p?.error ?? 0, ...force);
+                }
+                throw new RangeError("Too many explicit stages");
+            } finally {
+                busy = false;
+            }
+        },
+    };
+}
+
 // Clamp integration weights using ChTimestepperNewmark::SetGammaBeta.
 export async function newmarkParameters(source, gamma = 0.6, beta = 0.3) {
     check(Number.isFinite(gamma) && Number.isFinite(beta));
@@ -12470,19 +12612,30 @@ export async function rotatingTriangleSweep(source, first, second, travel, spin,
     return { lower, upper };
 }
 
-function advanceMeshGroup(wasm, advance, dt, maxContactStep, maxSteps) {
+function advanceMeshGroup(wasm, advance, dt, maxContactStep, maxSteps, balance = false) {
     check(typeof advance === "function");
     const size = meshStepSize(advance, dt, maxContactStep, maxSteps);
     const data = geometryResult(wasm, size);
     const count = data[1], start = size - 6 * count;
-    check(start === 2 || start === 22 || start === 35);
-    const first = start === 2 ? null : { bodies: [data[2], data[3]],
-        ...meshImpactRecord(Array.from(data.subarray(4, start))) };
+    if (balance) {
+        check(Number.isInteger(data[2]) && data[2] >= 2 && data[2] <= 16 && start === 3 + 6*data[2]);
+    } else {
+        check(start === 2 || start === 22 || start === 35);
+    }
     const impulses = Array.from({ length: count }, (_, i) => {
         const k = start + 6*i;
         return { bodies: [data[k], data[k+1]], time: data[k+2],
             impulse: [data[k+3], data[k+4], data[k+5]] };
     });
+    if (balance) {
+        const bodyImpulses = Array.from({ length: data[2] }, (_, id) => {
+            const k = 3 + 6*id;
+            return { linear: Array.from(data.subarray(k, k+3)), angular: Array.from(data.subarray(k+3, k+6)) };
+        });
+        return { steps: data[0], impulses, bodyImpulses };
+    }
+    const first = start === 2 ? null : { bodies: [data[2], data[3]],
+        ...meshImpactRecord(Array.from(data.subarray(4, start))) };
     return { steps: data[0], first, impulses };
 }
 
@@ -13100,62 +13253,75 @@ export async function parseCableYaml(source, scene, catalog) {
     return (await cableYaml(source, scene, catalog, false)).model;
 }
 
-async function cableYaml(source, scene, catalog, install) {
+async function cableYaml(source, scene, catalog, install, spatial = false) {
     const bounded = text => typeof text === "string" && text.length <= 1024 * 1024;
     check(bounded(scene) && catalog && typeof catalog === "object" && !Array.isArray(catalog));
     const parts = Object.entries(catalog);
     check(parts.length === 2 && parts.every(([name, text]) => bounded(name) && bounded(text)));
     const wasm = await instantiate(source);
-    const decode = install ? wasm.cable_yaml_init : wasm.parse_cable_yaml;
+    const decode = spatial ? wasm.spatial_cable_yaml_init : install ? wasm.cable_yaml_init : wasm.parse_cable_yaml;
     check(typeof decode === "function");
     writePartCatalog(wasm, scene, Object.fromEntries(parts));
     const data = geometryResult(wasm, decode());
-    const [n, m, count, length, timeStep, gravityZ] = data;
-    check(data.length === 6 + 8 * n + 5 * m + 7 * count);
+    const [n, m, count, length, timeStep] = data;
+    check(data.length === 6 + 8 * n + 5 * m + 7 * count + (spatial ? 2 + count : 0));
     const [name, ...names] = new TextDecoder().decode(
         new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, length)).split("\n");
     check(names.length === n + m);
-    let offset = 6;
+    let offset = 5;
     const read = () => data[offset++];
     const xyz = () => [read(), read(), read()];
+    const acceleration = spatial ? {gravity: xyz()} : {gravityZ: read()};
     const bodyId = index => index < 0 ? null : index;
     const bodies = Array.from({ length: n }, (_, i) => ({
-        name: names[i], position: xyz(), fixed: !!read(), mass: read(), inertiaY: read(),
-        velocityZ: read(), omegaY: read(),
+        name: names[i], position: xyz(), fixed: !!read(), mass: read(),
+        ...(spatial ? {inertia: xyz()} : {inertiaY: read(), velocityZ: read(), omegaY: read()}),
     }));
     const cables = Array.from({ length: m }, (_, i) => ({
         name: names[n + i], firstNode: read(), elements: read(),
         diameter: read(), young: read(), density: read(),
     }));
     const nodes = Array.from({ length: count }, () => ({
-        position: xyz(), slope: [1, 0, 0], positionBody: bodyId(read()), slopeBody: bodyId(read()),
-        velocityZ: read(), slopeRateZ: read(),
+        position: xyz(), positionBody: bodyId(read()), slopeBody: bodyId(read()),
+        ...(spatial ? {slope: xyz()} : {slope: [1, 0, 0], velocityZ: read(), slopeRateZ: read()}),
     }));
-    return { wasm, model: { name, timeStep, gravityZ, bodies, cables, nodes } };
+    return { wasm, model: { name, timeStep, ...acceleration, bodies, cables, nodes } };
 }
 
 // Start the YAML cables at rest. model describes the initial-response
 // query above. state() and step() return the live positions and velocities.
 export async function createCableYamlMotion(source, scene, catalog) {
-    const {wasm, model} = await cableYaml(source, scene, catalog, true);
+    return cableMotion(source, scene, catalog, false);
+}
+
+// Three-dimensional ANCF dynamics. Support positions refer to their centers of
+// mass. Angular velocities are world vectors and torques use the slope frame.
+export async function createSpatialCableYamlMotion(source, scene, catalog) {
+    return cableMotion(source, scene, catalog, true);
+}
+
+async function cableMotion(source, scene, catalog, spatial) {
+    const {wasm, model} = await cableYaml(source, scene, catalog, true, spatial);
     const n = model.bodies.length, count = model.nodes.length;
     function state() {
-        const data = geometryResult(wasm, wasm.cable_yaml_state());
-        check(data.length === 1 + 11*n + 22*count);
+        const data = geometryResult(wasm, spatial ? wasm.spatial_cable_yaml_state() : wasm.cable_yaml_state());
+        check(data.length === 1 + 11*n + 22*count + (spatial ? 2*(n + count) : 0));
         let i = 1;
         const xyz = () => [data[i++], data[i++], data[i++]];
         const bodies = Array.from({length: n}, () => ({
-            position: xyz(), rotation: [data[i++], ...xyz()], velocity: xyz(), omegaY: data[i++],
+            position: xyz(), rotation: [data[i++], ...xyz()], velocity: xyz(),
+            ...(spatial ? {angularVelocity: xyz()} : {omegaY: data[i++]}),
         }));
         const nodes = Array.from({length: count}, () => ({
             position: xyz(), slope: xyz(), velocity: xyz(), slopeRate: xyz(),
-            reaction: xyz(), slopeReaction: xyz(), localForce: xyz(), torqueY: data[i++],
+            reaction: xyz(), slopeReaction: xyz(), localForce: xyz(),
+            ...(spatial ? {localTorque: xyz()} : {torqueY: data[i++]}),
         }));
         return {time: data[0], bodies, nodes};
     }
     return {
         model, state,
-        // One world XZ force per node in model order, or no external loads.
+        // One world force per node in model order, or no external loads.
         step(forces = []) {
             check(Array.isArray(forces) && (!forces.length || forces.length === count));
             const data = [];
@@ -13701,11 +13867,14 @@ export async function createAncfCable(source, options) {
     };
 }
 
-// Solid spheres with Coulomb sliding and prescribed translating boxes.
+// Solid spheres with Coulomb sliding and prescribed box motion.
+// Angular velocities are world vectors about the translating center.
+// Omit resistance to disable direct torques. With resistance enabled,
+// Chrono's zero spinning coefficient leaves the twist impulse unclamped.
 // Contacts use the incoming pose. Box orientation maps local axes to world.
 export async function createMulticoreSliding(source, {
     spheres, boxes = [], gravity = [0, 0, -9.81], envelope = .01, recoverySpeed = 10000,
-    friction = .4, tolerance = .001, normalIterations = 100, iterations = 100, partitions = 1,
+    friction = .4, tolerance = .001, normalIterations = 100, iterations = 100, partitions = 1, resistance,
 } = {}) {
     check(Array.isArray(spheres) && spheres.length > 0 && spheres.length <= 4096);
     check(Array.isArray(boxes) && boxes.length <= 64);
@@ -13715,9 +13884,19 @@ export async function createMulticoreSliding(source, {
     check(Number.isInteger(normalIterations) && normalIterations >= 0 && normalIterations <= 1024);
     check(Number.isInteger(iterations) && iterations > 0 && iterations <= 1024);
     check(Number.isInteger(partitions) && partitions > 0 && partitions <= 8);
-    const count = spheres.length, wallCount = boxes.length, base = 7 + count * 11;
+    const count = spheres.length, wallCount = boxes.length, spin = 7 + count * 11;
+    const base = spin + 2 + 3 * wallCount;
     const data = new Float64Array(base + wallCount * 13);
     data.set([...vector(gravity), envelope, recoverySpeed, friction, tolerance]);
+    let spinIterations = 0;
+    if (resistance !== undefined) {
+        check(resistance !== null && typeof resistance === "object");
+        const { rolling, spinning, iterations: passes = 100 } = resistance;
+        check([rolling, spinning].every(x => Number.isFinite(x) && x >= 0 && Number.isFinite(Math.fround(x))));
+        check(Number.isInteger(passes) && passes >= 1 && passes <= 1024);
+        data.set([rolling, spinning], spin);
+        spinIterations = passes;
+    }
     for (let i = 0; i < count; ++i) {
         check(spheres[i] != null);
         const { position, velocity = [0, 0, 0], angularVelocity = [0, 0, 0], radius, mass } = spheres[i];
@@ -13726,7 +13905,8 @@ export async function createMulticoreSliding(source, {
     }
     for (let i = 0; i < wallCount; ++i) {
         check(boxes[i] != null);
-        const { center, half, orientation = [1, 0, 0, 0], velocity = [0, 0, 0] } = boxes[i];
+        const { center, half, orientation = [1, 0, 0, 0], velocity = [0, 0, 0], angularVelocity = [0, 0, 0] } = boxes[i];
+        data.set(vector(angularVelocity), spin + 2 + i * 3);
         const h = vector(half), q = quaternionTuple(orientation, 4);
         check(h.every(x => x > 0) && q.every(Number.isFinite) && Math.hypot(...q) >= 2 ** -1022);
         data.set([...vector(center), ...h, ...q, ...vector(velocity)], base + i * 13);
@@ -13738,28 +13918,36 @@ export async function createMulticoreSliding(source, {
             const k = 7 + i * 11;
             return { position: xyz(data, k), velocity: xyz(data, k + 3), angularVelocity: xyz(data, k + 6) };
         }),
-        boxes: Array.from({ length: wallCount }, (_, i) => ({ center: xyz(data, base + i * 13) })),
+        boxes: Array.from({ length: wallCount }, (_, i) => {
+            const k = base + i * 13;
+            return { center: xyz(data, k), orientation: Array.from(data.subarray(k + 6, k + 10)) };
+        }),
     });
     return {
         state,
         step(dt) {
             check(Number.isFinite(dt) && dt > 0);
             writeVectors(wasm, wasm.mesh_values, data);
-            const out = geometryResult(wasm, wasm.multicore_sliding_step(count, dt, normalIterations, iterations, partitions));
-            const start = 3 + count * 9;
+            const out = geometryResult(wasm, wasm.multicore_rotating_step(
+                count, dt, normalIterations, iterations, spinIterations, partitions));
+            const start = 4 + count * 9;
             const contacts = [];
-            for (let k = start + 3 * wallCount; k < out.length; k += 10) {
+            for (let k = start + 7 * wallCount; k < out.length; k += 13) {
                 const other = out[k + 1];
                 contacts.push({
                     sphere: out[k], partner: other < 0 ? { box: -1 - other } : { sphere: other },
                     normal: xyz(out, k + 2), gap: out[k + 5], normalImpulse: out[k + 6], impulse: xyz(out, k + 7),
+                    angularImpulse: xyz(out, k + 10),
                 });
             }
             for (let i = 0; i < count; ++i)
-                data.set(out.subarray(3 + 9 * i, 12 + 9 * i), 7 + 11 * i);
-            for (let i = 0; i < wallCount; ++i)
-                data.set(out.subarray(start + 3 * i, start + 3 * i + 3), base + 13 * i);
-            return { ...state(), contacts, iterations: [out[0], out[1]], residual: out[2] };
+                data.set(out.subarray(4 + 9 * i, 13 + 9 * i), 7 + 11 * i);
+            for (let i = 0; i < wallCount; ++i) {
+                const k = start + i * 7;
+                data.set(out.subarray(k, k + 3), base + 13 * i);
+                data.set(out.subarray(k + 3, k + 7), base + 13 * i + 6);
+            }
+            return { ...state(), contacts, iterations: [out[0], out[1]], residual: out[2], spinningIterations: out[3] };
         },
     };
 }

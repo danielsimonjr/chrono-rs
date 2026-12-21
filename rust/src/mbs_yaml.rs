@@ -154,8 +154,14 @@ fn contact(body: &mut Body, c: &Object) -> Option<()> {
 }
 
 fn body(o: &Object) -> Option<Body> {
+    body_with_com(o, false)
+}
+
+// Cable attachments use COM-relative arms, computed after the REF
+// location is translated to the center of mass.
+fn body_with_com(o: &Object, translate: bool) -> Option<Body> {
     let fixed = o.contains("fixed") && o.boolean("fixed")?;
-    let p = o.vector("location")?;
+    let mut p = o.vector("location")?;
     let mut body = if fixed {
         if !o.only_keys(&["name", "location", "fixed", "visualization"]) {
             return None;
@@ -168,10 +174,16 @@ fn body(o: &Object) -> Option<Body> {
         if o.contains("com") {
             let com = o.object("com")?;
             if !com.only_keys(&["location", "orientation"])
-                || (com.contains("location") && com.vector("location")? != Vec3::ZERO)
                 || (com.contains("orientation") && com.vector("orientation")? != Vec3::ZERO)
             {
                 return None;
+            }
+            if com.contains("location") {
+                let offset = com.vector("location")?;
+                if !translate && offset != Vec3::ZERO {
+                    return None;
+                }
+                p += offset;
             }
         }
         let inertia = o.object("inertia")?;

@@ -241,6 +241,7 @@ mod distribution;
 mod double;
 mod eigen3;
 mod emitter;
+mod explicit;
 mod ffrf;
 mod fluid;
 mod fmi2;

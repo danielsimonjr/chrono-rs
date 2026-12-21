@@ -133,8 +133,8 @@ pub extern "C" fn mbs_yaml_step() -> usize {
     snapshot(true).unwrap_or_default()
 }
 
-fn cable(install: bool) -> Option<usize> {
-    let model = INPUT.with_borrow(|input| {
+fn cable(install: bool, spatial: bool) -> Option<usize> {
+    let (model, geometry) = INPUT.with_borrow(|input| {
         if input.len() > 4 * 1024 * 1024 {
             return None;
         }
@@ -144,34 +144,33 @@ fn cable(install: bool) -> Option<usize> {
         if parts.len() != 2 {
             return None;
         }
-        crate::mbs_yaml::cable::Model::parse(scene, &parts)
+        crate::mbs_yaml::cable::Model::read(scene, &parts, spatial)
     })?;
-    if install {
-        let motion = Motion::from_model(model.clone())?;
-        MOTION.with_borrow_mut(|slot| *slot = Some(motion));
-    }
-    let mut names = model.name;
+    let mut names = model.name.clone();
     let mut data = vec![
         model.bodies.len() as f64,
         model.cables.len() as f64,
         model.nodes.len() as f64,
         0.,
         model.timestep,
-        model.gravity_z,
     ];
-    for b in model.bodies {
+    if spatial {
+        data.extend(xyz(geometry.gravity));
+    } else {
+        data.push(model.gravity_z);
+    }
+    for (i, b) in model.bodies.iter().enumerate() {
         names.push('\n');
         names.push_str(&b.name);
         data.extend(xyz(b.position));
-        data.extend([
-            b.fixed as u8 as f64,
-            b.mass,
-            b.inertia_y,
-            b.velocity_z,
-            b.omega_y,
-        ]);
+        data.extend([b.fixed as u8 as f64, b.mass]);
+        if spatial {
+            data.extend(xyz(geometry.inertia[i]));
+        } else {
+            data.extend([b.inertia_y, b.velocity_z, b.omega_y]);
+        }
     }
-    for c in model.cables {
+    for c in &model.cables {
         names.push('\n');
         names.push_str(&c.name);
         data.extend([
@@ -182,14 +181,21 @@ fn cable(install: bool) -> Option<usize> {
             c.density,
         ]);
     }
-    for n in model.nodes {
+    for (i, n) in model.nodes.iter().enumerate() {
         data.extend(xyz(n.position));
         data.extend([
             n.position_body.map_or(-1., |i| i as f64),
             n.slope_body.map_or(-1., |i| i as f64),
-            n.velocity_z,
-            n.slope_rate_z,
         ]);
+        if spatial {
+            data.extend(xyz(geometry.slopes[i]));
+        } else {
+            data.extend([n.velocity_z, n.slope_rate_z]);
+        }
+    }
+    if install {
+        let motion = Motion::from_model(model, geometry)?;
+        MOTION.with_borrow_mut(|slot| *slot = Some(motion));
     }
     data[3] = names.len() as f64;
     let len = data.len();
@@ -202,12 +208,17 @@ fn cable(install: bool) -> Option<usize> {
 /// connectivity and gravity response from the first linearized implicit step.
 #[no_mangle]
 pub extern "C" fn parse_cable_yaml() -> usize {
-    cable(false).unwrap_or_default()
+    cable(false, false).unwrap_or_default()
 }
 
 #[no_mangle]
 pub extern "C" fn cable_yaml_init() -> usize {
-    cable(true).unwrap_or_default()
+    cable(true, false).unwrap_or_default()
+}
+
+#[no_mangle]
+pub extern "C" fn spatial_cable_yaml_init() -> usize {
+    cable(true, true).unwrap_or_default()
 }
 
 #[no_mangle]
@@ -232,19 +243,37 @@ pub extern "C" fn cable_yaml_step() -> bool {
 
 #[no_mangle]
 pub extern "C" fn cable_yaml_state() -> usize {
+    motion_state(false)
+}
+
+#[no_mangle]
+pub extern "C" fn spatial_cable_yaml_state() -> usize {
+    motion_state(true)
+}
+
+fn motion_state(spatial: bool) -> usize {
     MOTION.with_borrow(|slot| {
         let Some(motion) = slot else { return 0 };
         DATA.with_borrow_mut(|data| {
             data.clear();
             data.push(motion.time());
-            for body in motion.bodies() {
+            for (body, &spin) in motion.bodies().iter().zip(motion.local_spin()) {
                 data.extend(xyz(body.position));
                 let q = body.rotation;
                 data.extend([q.w, q.x, q.y, q.z]);
                 data.extend(xyz(body.velocity));
-                data.push(body.omega_y);
+                if spatial {
+                    data.extend(xyz(body.rotation.rotate(spin)));
+                } else {
+                    data.push(body.omega_y);
+                }
             }
-            for (node, r) in motion.nodes().iter().zip(motion.reactions()) {
+            for ((node, r), &torque) in motion
+                .nodes()
+                .iter()
+                .zip(motion.reactions())
+                .zip(motion.local_torques())
+            {
                 for v in [
                     node.position,
                     node.slope,
@@ -256,7 +285,11 @@ pub extern "C" fn cable_yaml_state() -> usize {
                 ] {
                     data.extend(xyz(v));
                 }
-                data.push(r.torque_y);
+                if spatial {
+                    data.extend(xyz(torque));
+                } else {
+                    data.push(r.torque_y);
+                }
             }
             data.len()
         })

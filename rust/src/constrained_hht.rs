@@ -18,8 +18,8 @@ use crate::{
 pub use implicit::{ImplicitMethod, ImplicitReport, ImplicitSettings};
 pub use slider::{HhtCounts, SliderAssembly, SliderJoint};
 
-/// Newton matrix setup policy. Reusing a factorization never carries it
-/// across a rejection, retry or accepted substep.
+/// Newton matrix setup policy. SliderAssembly can reuse its factors
+/// across calls. A standalone State retains them only within one interval.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum JacobianUpdate {
     /// Factor the predictor's correction matrix for each trial (Chrono default).
@@ -27,6 +27,10 @@ pub enum JacobianUpdate {
     EveryStep,
     /// Refresh the matrix for every Newton correction.
     EveryIteration,
+    /// Reuse until a forced setup, including on step-size reduction.
+    Never,
+    /// Also refresh a stale matrix on Newton failure and retry at the same h.
+    Automatic,
 }
 
 impl JacobianUpdate {
@@ -34,8 +38,53 @@ impl JacobianUpdate {
     pub const fn name(self) -> &'static str {
         match self {
             Self::EveryStep => "EVERY_STEP",
+            Self::Never => "NEVER",
+            Self::Automatic => "AUTOMATIC",
             Self::EveryIteration => "EVERY_ITERATION",
         }
+    }
+}
+
+// Preserve both the direct solver matrix and the rows used to build it.
+// HHT reloads the reaction residual rows at PrepareStep, even if no
+// matrix setup is requested. The two sets of rows can therefore differ.
+#[derive(Clone, Debug)]
+struct NewtonSolver<const N: usize, const M: usize> {
+    update: JacobianUpdate,
+    matrix: Option<NewtonMatrix<N, M>>,
+    setups: u64,
+}
+
+#[derive(Clone, Debug)]
+struct NewtonMatrix<const N: usize, const M: usize> {
+    inverse: [f64; N],
+    rows: [Constraint<N>; M],
+    factor: Cholesky,
+}
+
+impl<const N: usize, const M: usize> NewtonSolver<N, M> {
+    fn new(update: JacobianUpdate) -> Self {
+        Self {
+            update,
+            matrix: None,
+            setups: 0,
+        }
+    }
+
+    fn setup(
+        &mut self,
+        inverse: [f64; N],
+        rows: [Constraint<N>; M],
+        gram: &mut [f64],
+    ) -> Result<(), LinearError> {
+        let factor = schur_factor(&inverse, &rows, gram)?;
+        self.matrix = Some(NewtonMatrix {
+            inverse,
+            rows,
+            factor,
+        });
+        self.setups += 1;
+        Ok(())
     }
 }
 
@@ -293,7 +342,7 @@ impl<const N: usize, const M: usize> State<N, M> {
             self.time + dt,
             settings,
             TrialMethod::Fixed,
-            JacobianUpdate::EveryIteration,
+            &mut NewtonSolver::new(JacobianUpdate::EveryIteration),
         )
         .map(|result| result.state)
     }
@@ -317,19 +366,19 @@ impl<const N: usize, const M: usize> State<N, M> {
             constraint_tolerance: settings.state_tolerance,
             max_iterations: settings.max_iterations,
         };
+        // Newmark resets call_setup on every Advance, even for NEVER
+        // and AUTOMATIC. Only EVERY_ITERATION reloads within that step.
+        let mut solver = NewtonSolver::new(update);
         let result = self.trial(
             model,
             dt,
             self.time + dt,
             equations,
             TrialMethod::Newmark(settings),
-            update,
+            &mut solver,
         )?;
         let iterations = result.iterations as u64;
-        let setup_calls = match update {
-            JacobianUpdate::EveryIteration => iterations,
-            JacobianUpdate::EveryStep => u64::from(iterations > 0),
-        };
+        let setup_calls = solver.setups;
         *self = result.state;
         Ok(NewmarkReport {
             counts: HhtCounts {
@@ -379,7 +428,14 @@ impl<const N: usize, const M: usize> State<N, M> {
         control: &mut StepControl,
         update: JacobianUpdate,
     ) -> Result<ControlledStep<N, M>, LinearError> {
-        self.controlled(model, dt, settings, control, update, None)
+        self.controlled(
+            model,
+            dt,
+            settings,
+            control,
+            &mut NewtonSolver::new(update),
+            None,
+        )
     }
 
     /// Follow Chrono's exact internal step size and termination settings.
@@ -393,7 +449,14 @@ impl<const N: usize, const M: usize> State<N, M> {
         update: JacobianUpdate,
         policy: StepPolicy,
     ) -> Result<ControlledStep<N, M>, LinearError> {
-        self.controlled(model, dt, settings, control, update, Some(policy))
+        self.controlled(
+            model,
+            dt,
+            settings,
+            control,
+            &mut NewtonSolver::new(update),
+            Some(policy),
+        )
     }
 
     fn controlled(
@@ -402,7 +465,7 @@ impl<const N: usize, const M: usize> State<N, M> {
         dt: f64,
         settings: AdaptiveHht,
         control: &mut StepControl,
-        update: JacobianUpdate,
+        solver: &mut NewtonSolver<N, M>,
         policy: Option<StepPolicy>,
     ) -> Result<ControlledStep<N, M>, LinearError> {
         let end = self.time + dt;
@@ -439,7 +502,23 @@ impl<const N: usize, const M: usize> State<N, M> {
             if policy.is_none() && time > end {
                 return Err(LinearError::NumericalBreakdown);
             }
-            let result = current.trial(model, h, time, hht, tolerances, update)?;
+            let prior_setups = solver.setups;
+            let trial = current.trial(model, h, time, hht, tolerances, solver);
+            let failed = match &trial {
+                Ok(solved) => solved.terminated,
+                Err(LinearError::NoConvergence) => true,
+                Err(_) => false,
+            };
+            if failed && prior_setups == solver.setups && solver.update == JacobianUpdate::Automatic
+            {
+                solver.matrix = None;
+                return Ok(None);
+            }
+            if failed && policy.is_none_or(|p| p.enabled) {
+                // A reduced retry forces Setup even under NEVER.
+                solver.matrix = None;
+            }
+            let result = trial?;
             let mut next = result.state;
             if last && (next.time - end).abs() < margin {
                 next.time = end;
@@ -447,7 +526,7 @@ impl<const N: usize, const M: usize> State<N, M> {
             convergence = result.convergence;
             substeps.push(next);
             current = next;
-            Ok((result.iterations, result.terminated))
+            Ok(Some((result.iterations, result.terminated)))
         })?;
         // Each controlled trial performs at least one Newton correction.
         let convergence = convergence.ok_or(LinearError::NumericalBreakdown)?;
@@ -466,7 +545,7 @@ impl<const N: usize, const M: usize> State<N, M> {
         time: f64,
         settings: Hht,
         method: TrialMethod,
-        update: JacobianUpdate,
+        solver: &mut NewtonSolver<N, M>,
     ) -> Result<TrialResult<N, M>, LinearError> {
         let (adaptive, newmark) = match method {
             TrialMethod::Fixed => (None, None),
@@ -519,7 +598,11 @@ impl<const N: usize, const M: usize> State<N, M> {
         }
         let mut newmark_residuals = [0.; 2];
         let mut gram = vec![0.; M * M];
-        let mut factor = None;
+        if solver.update == JacobianUpdate::EveryStep
+            || solver.matrix.as_ref().is_some_and(|m| m.inverse != inv)
+        {
+            solver.matrix = None;
+        }
         let mut converged = false;
         let mut checks = ConvergenceHistory::default();
         for iteration in 0..=max_iterations {
@@ -580,16 +663,6 @@ impl<const N: usize, const M: usize> State<N, M> {
                     });
                 }
             }
-            // Eliminate acceleration from the saddle point system. Solve
-            // J W Jᵀ Δλ = −C/(β h²) − J W R, W = (1+α) M⁻¹.
-            // A direct solve without Setup does not reload LinkLock
-            // Jacobians. The same rows are needed for both elimination
-            // and back-substitution even when the residual uses fresh rows.
-            if factor.is_none() || update == JacobianUpdate::EveryIteration {
-                loaded = rows;
-                factor = Some(schur_factor(&inv, &loaded, &mut gram)?);
-            }
-            let factor = factor.as_ref().ok_or(LinearError::NumericalBreakdown)?;
             // Validate even the final corrected state before committing.
             let terminated = !converged
                 && iteration == max_iterations
@@ -600,6 +673,12 @@ impl<const N: usize, const M: usize> State<N, M> {
                     && residual.iter().all(|r| r.abs() <= force_tolerance)
                     && rows.iter().all(|r| r.value.abs() <= constraint_tolerance))
             {
+                if solver.update == JacobianUpdate::EveryIteration {
+                    // Full Newton also requires independent rows at the
+                    // corrected endpoint. This validation must not replace
+                    // the factor of the last actual linear solve.
+                    schur_factor(&inv, &rows, &mut gram)?;
+                }
                 return Ok(TrialResult {
                     state: next,
                     iterations: iteration,
@@ -611,10 +690,23 @@ impl<const N: usize, const M: usize> State<N, M> {
             if iteration == max_iterations {
                 break;
             }
+            // Eliminate acceleration from the saddle point system. Solve
+            // J W Jᵀ Δλ = −C/(β h²) − J W R, W = (1+α) M⁻¹.
+            // A direct solve without Setup does not reload LinkLock
+            // Jacobians. The same rows are needed for both elimination
+            // and back-substitution even when the residual uses fresh rows.
+            if solver.matrix.is_none() || solver.update == JacobianUpdate::EveryIteration {
+                solver.setup(inv, rows, &mut gram)?;
+                loaded = rows;
+            }
+            let matrix = solver
+                .matrix
+                .as_ref()
+                .ok_or(LinearError::NumericalBreakdown)?;
             let (da, dl) = correction(
                 &inv,
-                &loaded,
-                factor,
+                &matrix.rows,
+                &matrix.factor,
                 residual,
                 rows.map(|r| r.value / scale),
             )?;

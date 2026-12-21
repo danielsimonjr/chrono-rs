@@ -1,12 +1,13 @@
-//! Chrono 11 YAML ANCF cables along +X. Import topology and solve the first
-//! linearized implicit Euler gravity step from rest in the vertical plane.
+//! Chrono 11 YAML ANCF cables. For cables along +X, [Model::parse] solves
+//! the first linearized implicit Euler gravity step in the vertical plane.
 //! Translational and slope constraints are eliminated in the consistent
 //! mass and tangent matrices. A dense Cholesky solve replaces MINRES.
 //! Use [Model] for this initial-response query, or [Motion] to advance
-//! nonlinear cable dynamics with linked rigid bodies.
+//! nonlinear cable dynamics with linked rigid bodies. For full XYZ use
+//! [Motion::parse_spatial], which skips the planar initial-response query.
 
 mod motion;
-use super::{body, syntax};
+use super::{body_with_com, syntax};
 use crate::{
     dense::{Cholesky, MAX_DOF},
     math::Vec3,
@@ -54,8 +55,9 @@ pub struct Model {
     pub gravity_z: f64,
     pub bodies: Vec<Support>,
     pub cables: Vec<Cable>,
-    /// Cable order, then local node order. Initial slopes are +X.
-    /// Add timestep times the returned rates for first-step displacement.
+    /// Cable order, then local node order. In [Model::parse], initial slopes
+    /// are +X and rates times the timestep give first-step displacements.
+    /// For spatial profiles, [Motion::nodes] provides the full XYZ state.
     pub nodes: Vec<Node>,
 }
 
@@ -64,7 +66,7 @@ fn positive(o: &Object, key: &str) -> Option<f64> {
     (n > 0. && n.is_normal()).then_some(n)
 }
 
-fn settings(wrapper: &Object, solver: &Object) -> Option<(f64, f64)> {
+fn settings(wrapper: &Object, solver: &Object) -> Option<(f64, Vec3)> {
     let sim = wrapper.object("simulation")?;
     let g = if sim.contains("gravity") {
         sim.vector("gravity")?
@@ -83,8 +85,6 @@ fn settings(wrapper: &Object, solver: &Object) -> Option<(f64, f64)> {
         "output",
     ]) || wrapper.string("type")? != "MBS"
         || !sim.only_keys(&["end_time", "gravity", "enforce_realtime"])
-        || g.x != 0.
-        || g.y != 0.
         || !solver.only_keys(&["chrono-version", "contact_method", "integrator", "solver"])
         || solver.string("contact_method")? != "SMC"
         || !int.only_keys(&["type", "time_step"])
@@ -111,7 +111,15 @@ fn settings(wrapper: &Object, solver: &Object) -> Option<(f64, f64)> {
     if sim.contains("enforce_realtime") {
         sim.boolean("enforce_realtime")?;
     }
-    Some((positive(int, "time_step")?, g.z))
+    Some((positive(int, "time_step")?, g))
+}
+
+pub(crate) struct Geometry {
+    pub spatial: bool,
+    pub gravity: Vec3,
+    pub inertia: Vec<Vec3>,
+    pub slopes: Vec<Vec3>,
+    pub axes: Vec<[Vec3; 3]>,
 }
 
 impl Model {
@@ -120,6 +128,14 @@ impl Model {
     /// on their axis. Up to 128 total nodes plus bodies. Rendering and output
     /// metadata do not affect the solve. Each YAML index starts at one.
     pub fn parse(scene: &str, catalog: &BTreeMap<&str, &str>) -> Option<Self> {
+        Some(Self::read(scene, catalog, false)?.0)
+    }
+
+    pub(crate) fn read(
+        scene: &str,
+        catalog: &BTreeMap<&str, &str>,
+        spatial: bool,
+    ) -> Option<(Self, Geometry)> {
         let wrapper = syntax::parse(scene)?;
         let part = |key| {
             let path = wrapper.string(key)?;
@@ -128,7 +144,17 @@ impl Model {
             }
             syntax::parse(catalog.get(path)?)
         };
-        let (timestep, gravity_z) = settings(&wrapper, &part("solver")?)?;
+        let (timestep, gravity) = settings(&wrapper, &part("solver")?)?;
+        if !spatial && (gravity.x != 0. || gravity.y != 0.) {
+            return None;
+        }
+        let mut geometry = Geometry {
+            spatial,
+            gravity,
+            inertia: vec![],
+            slopes: vec![],
+            axes: vec![],
+        };
         let file = part("model")?;
         let model = file.object("model")?;
         let fea = model.object("FEA")?;
@@ -142,7 +168,7 @@ impl Model {
         let mut result = Self {
             name: model.string("name")?.into(),
             timestep,
-            gravity_z,
+            gravity_z: gravity.z,
             bodies: vec![],
             cables: vec![],
             nodes: vec![],
@@ -157,7 +183,8 @@ impl Model {
             {
                 return None;
             }
-            let b = body(o)?;
+            let b = body_with_com(o, spatial)?;
+            geometry.inertia.push(b.inertia);
             result.bodies.push(Support {
                 name: name.into(),
                 position: b.position,
@@ -215,10 +242,8 @@ impl Model {
                     "visualization",
                 ])
                 || beam.string("type")? != "ANCF_CABLE"
-                || delta.x <= 0.
-                || delta.y != 0.
-                || delta.z != 0.
-                || !delta.is_finite()
+                || (!spatial && (delta.x <= 0. || delta.y != 0. || delta.z != 0.))
+                || !delta.norm_squared().is_normal()
                 || count > (MAX_DOF / 2) as f64
                 || meshes.insert(name, result.cables.len()).is_some()
             {
@@ -229,7 +254,14 @@ impl Model {
             if first_node + elements + 1 + ids.len() > MAX_DOF / 2 {
                 return None;
             }
+            let slope = if spatial {
+                delta * delta.norm_squared().sqrt().recip()
+            } else {
+                Vec3::X
+            };
             for i in 0..=elements {
+                geometry.slopes.push(slope);
+                geometry.axes.push([Vec3::X, Vec3::Y, Vec3::Z]);
                 result.nodes.push(Node {
                     position: start + delta * (i as f64 / count),
                     position_body: None,
@@ -262,18 +294,31 @@ impl Model {
             {
                 return None;
             }
-            let node = &mut result.nodes[beam.first_node + local as usize - 1];
+            let index = beam.first_node + local as usize - 1;
+            let node = &mut result.nodes[index];
             let slot = match link.string("type")? {
                 "NODE_FRAME" if !link.contains("body_direction") => {
                     let b = &result.bodies[id];
-                    if !b.fixed
+                    if !spatial
+                        && !b.fixed
                         && (node.position.y != b.position.y || node.position.z != b.position.z)
                     {
                         return None;
                     }
                     &mut node.position_body
                 }
-                "NODESLOPE_FRAME" if link.vector("body_direction")? == Vec3::X => {
+                "NODESLOPE_FRAME" => {
+                    let dir = link.vector("body_direction")?;
+                    if (!spatial && dir != Vec3::X) || !dir.norm_squared().is_normal() {
+                        return None;
+                    }
+                    let axes = dir.direction_axes_as_x(None)?;
+                    // Start from compatible attachments, without an
+                    // artificial projection impulse on the first frame.
+                    if (axes[0] - geometry.slopes[index]).norm_inf() > 1e-10 {
+                        return None;
+                    }
+                    geometry.axes[index] = axes;
                     &mut node.slope_body
                 }
                 _ => return None,
@@ -285,8 +330,10 @@ impl Model {
         if result.cables.is_empty() {
             return None;
         }
-        result.solve()?;
-        Some(result)
+        if !spatial {
+            result.solve()?;
+        }
+        Some((result, geometry))
     }
 
     fn solve(&mut self) -> Option<()> {
