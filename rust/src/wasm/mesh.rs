@@ -1953,6 +1953,40 @@ fn project(
     })
 }
 
+/// Input rows contain node ID, position XYZ, orientation WXYZ and lock mask.
+#[no_mangle]
+pub extern "C" fn mesh_static_frames(count: usize, max_iterations: i32, tolerance: f64) -> i32 {
+    DATA.with_borrow_mut(|data| {
+        if max_iterations <= 0 || count.checked_mul(9) != Some(data.len()) {
+            return -1;
+        }
+        let mut frames = Vec::with_capacity(count);
+        for &[id, x, y, z, w, i, j, k, bits] in data.as_chunks::<9>().0 {
+            let (Some(node), Some(mask @ 1..=7)) = (index(id), index(bits)) else {
+                return -1;
+            };
+            frames.push(crate::truss::FrameLink {
+                node,
+                frame: crate::math::Frame {
+                    position: Vec3::new(x, y, z),
+                    rotation: Quat::new(w, i, j, k),
+                },
+                axes: [1, 2, 4].map(|bit| mask & bit != 0),
+            });
+        }
+        let Ok((iterations, forces)) = MESH.with_borrow_mut(|m| {
+            m.solve_static_frames(&frames, max_iterations as usize, tolerance)
+        }) else {
+            return -1;
+        };
+        data.clear();
+        for f in forces {
+            data.extend([f.x, f.y, f.z]);
+        }
+        iterations as i32
+    })
+}
+
 /// Read [point, a, b, c, s2, s3, offset] rows and replace with node forces.
 #[no_mangle]
 pub extern "C" fn mesh_static_faces(count: usize, max_iterations: i32, tolerance: f64) -> i32 {

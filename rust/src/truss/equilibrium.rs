@@ -1,6 +1,9 @@
 //! ChStaticNonLinearAnalysis for linked XYZ nodes
 //! and fixed supports. Each correction freezes the current polar frames.
-use super::{assemble, AnalysisError, CsrMatrix, Error, FaceLink, LinearError, Mesh, Vec3};
+use super::{
+    assemble, frame::FrameRow, AnalysisError, CsrMatrix, Error, FaceLink, FrameLink, LinearError,
+    Mesh, Vec3,
+};
 
 #[derive(Clone, Copy)]
 enum Convergence {
@@ -39,7 +42,13 @@ impl Mesh {
         if !links.is_empty() {
             self.check_independent_links(links)?;
         }
-        self.equilibrate(max_iterations, Convergence::Residual(tolerance), links, &[])
+        self.equilibrate(
+            max_iterations,
+            Convergence::Residual(tolerance),
+            links,
+            &[],
+            &[],
+        )
     }
 
     /// Constrain nodes to moving triangle points during nonlinear equilibrium.
@@ -53,7 +62,33 @@ impl Mesh {
         if !tolerance.is_finite() || tolerance <= 0. || faces.len() > self.nodes.len() {
             return Err(LinearError::InvalidInput.into());
         }
-        self.equilibrate(max_iterations, Convergence::Residual(tolerance), &[], faces)
+        self.equilibrate(
+            max_iterations,
+            Convergence::Residual(tolerance),
+            &[],
+            faces,
+            &[],
+        )
+    }
+
+    /// Lock selected coordinates in prescribed attachment frames.
+    /// Returns corrections and world forces on the nodes in link order.
+    pub fn solve_static_frames(
+        &mut self,
+        frames: &[FrameLink],
+        max_iterations: usize,
+        tolerance: f64,
+    ) -> Result<(usize, Vec<Vec3>), AnalysisError> {
+        if !tolerance.is_finite() || tolerance <= 0. {
+            return Err(LinearError::InvalidInput.into());
+        }
+        self.equilibrate(
+            max_iterations,
+            Convergence::Residual(tolerance),
+            &[],
+            &[],
+            frames,
+        )
     }
 
     /// Stop when the weighted RMS of the applied position correction is
@@ -72,6 +107,7 @@ impl Mesh {
         self.equilibrate(
             max_iterations,
             Convergence::Correction { relative, absolute },
+            &[],
             &[],
             &[],
         )
@@ -112,6 +148,7 @@ impl Mesh {
         test: Convergence,
         links: &[[usize; 2]],
         faces: &[FaceLink],
+        frames: &[FrameLink],
     ) -> Result<(usize, Vec<Vec3>), AnalysisError> {
         if self.nodes.is_empty() || max_iterations == 0 {
             return Err(LinearError::InvalidInput.into());
@@ -142,7 +179,9 @@ impl Mesh {
         if reactions.len() > size / 3 {
             return Err(Error::InvalidProjection.into());
         }
-        let mut residual = vec![0.; size + 3 * reactions.len()];
+        let mut frame_rows = FrameRow::build(self, frames)?;
+        let frame_start = size + 3 * reactions.len();
+        let mut residual = vec![0.; frame_start + frame_rows.len()];
         let mut entries = Vec::new();
         let mut current = Vec::new();
         let mut previous_blocks = vec![None; faces.len()];
@@ -164,6 +203,18 @@ impl Mesh {
                             entries.push((base + j, row + j, sign));
                             entries.push((row + j, base + j, sign));
                         }
+                    }
+                }
+            }
+            for (row, constraint) in (frame_start..).zip(&frame_rows) {
+                let base = bases[constraint.node].ok_or(Error::InvalidProjection)?;
+                let axis = constraint.axis;
+                residual[row] = axis.dot(constraint.origin - trial.nodes[constraint.node].position);
+                for (j, value) in [axis.x, axis.y, axis.z].into_iter().enumerate() {
+                    residual[base + j] += value * constraint.multiplier;
+                    if value != 0. {
+                        entries.push((row, base + j, value));
+                        entries.push((base + j, row, value));
                     }
                 }
             }
@@ -219,6 +270,14 @@ impl Mesh {
                 if count == 0 && !faces.is_empty() {
                     CsrMatrix::from_triplets(residual.len(), entries)?.factor_lu()?;
                 }
+                let start = reactions.len();
+                reactions.resize(start + frames.len(), Vec3::ZERO);
+                for constraint in &frame_rows {
+                    reactions[start + constraint.link] += constraint.axis * constraint.multiplier;
+                }
+                if !reactions.iter().all(|force| force.is_finite()) {
+                    return Err(Error::NonFinite.into());
+                }
                 self.nodes = trial.nodes;
                 return Ok((count, reactions));
             }
@@ -229,11 +288,17 @@ impl Mesh {
             let dx = CsrMatrix::from_triplets(residual.len(), std::mem::take(&mut entries))?
                 .factor_lu()?
                 .solve(&residual)?;
-            for (force, &[x, y, z]) in reactions.iter_mut().zip(dx[size..].as_chunks::<3>().0) {
+            for (force, &[x, y, z]) in reactions
+                .iter_mut()
+                .zip(dx[size..frame_start].as_chunks::<3>().0)
+            {
                 *force -= Vec3::new(x, y, z);
                 if !force.is_finite() {
                     return Err(Error::NonFinite.into());
                 }
+            }
+            for (constraint, delta) in frame_rows.iter_mut().zip(&dx[frame_start..]) {
+                constraint.multiplier -= delta;
             }
             let mut squared = 0.;
             for (node, base) in trial.nodes.iter_mut().zip(&bases) {

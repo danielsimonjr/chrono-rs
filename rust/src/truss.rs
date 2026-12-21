@@ -1,12 +1,14 @@
 //! Static and linearized implicit analysis of mixed bar and tetrahedral meshes.
 mod equilibrium;
 mod face;
+mod frame;
 use crate::{
     fea::{Error, Mesh, Node},
     linear::{CsrMatrix, LinearError},
     math::Vec3,
 };
 pub use face::FaceLink;
+pub use frame::FrameLink;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnalysisError {

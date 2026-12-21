@@ -1,0 +1,60 @@
+//! Static ChLinkNodeFrameGeneric constraints on prescribed frames.
+use crate::{
+    fea::{Error, Mesh},
+    math::{Frame, Vec3},
+};
+
+/// Attach a free XYZ node to selected axes of a fixed world frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrameLink {
+    pub node: usize,
+    /// Absolute attachment point and orientation of the constraint axes.
+    pub frame: Frame,
+    /// True locks the corresponding local X, Y or Z coordinate.
+    pub axes: [bool; 3],
+}
+
+pub(super) struct FrameRow {
+    pub link: usize,
+    pub node: usize,
+    pub origin: Vec3,
+    pub axis: Vec3,
+    pub multiplier: f64,
+}
+
+impl FrameRow {
+    pub fn build(mesh: &Mesh, frames: &[FrameLink]) -> Result<Vec<Self>, Error> {
+        if frames.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut used = vec![false; mesh.nodes.len()];
+        let mut rows = Vec::new();
+        for (link, f) in frames.iter().enumerate() {
+            let node = mesh.node(f.node).ok_or(Error::InvalidNode)?;
+            let q = f.frame.rotation;
+            if node.fixed
+                || used[f.node]
+                || !f.axes.contains(&true)
+                || !f.frame.position.is_finite()
+                || !q.is_finite()
+                || q.norm() < f64::MIN_POSITIVE
+            {
+                return Err(Error::InvalidProjection);
+            }
+            used[f.node] = true;
+            let rotation = q.normalized();
+            for (enabled, axis) in f.axes.into_iter().zip([Vec3::X, Vec3::Y, Vec3::Z]) {
+                if enabled {
+                    rows.push(Self {
+                        link,
+                        node: f.node,
+                        origin: f.frame.position,
+                        axis: rotation.rotate(axis),
+                        multiplier: 0.,
+                    });
+                }
+            }
+        }
+        Ok(rows)
+    }
+}

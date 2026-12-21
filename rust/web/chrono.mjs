@@ -1338,17 +1338,28 @@ function meshApi(wasm, gravity) {
         check(a !== b && b !== c && a !== c);
         return [a, b, c];
     }
-    function staticConstraints(links, maxIterations, tolerance, faces) {
+    function staticConstraints(links, maxIterations, tolerance, kind) {
         check(Array.isArray(links) && links.length <= nodes);
         check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 2147483647);
         check(Number.isFinite(tolerance) && tolerance > 0);
-        const records = new Float64Array((faces ? 7 : 2) * links.length);
+        const stride = kind === "frames" ? 9 : kind === "faces" ? 7 : 2;
+        const records = new Float64Array(stride * links.length);
         for (let i = 0; i < links.length; i++) {
-            if (!faces) {
+            if (kind === "links") {
                 records.set(edgeIds(links[i]), 2 * i);
                 continue;
             }
             check(Object.prototype.toString.call(links[i]) === "[object Object]");
+            if (kind === "frames") {
+                const { node, position, rotation = [1, 0, 0, 0], axes = [true, true, true], ...extra } = links[i];
+                check(Object.keys(extra).length === 0 && Array.isArray(axes) && axes.length === 3);
+                check(Array.from(axes).every(v => typeof v === "boolean") && axes.some(Boolean));
+                check((Array.isArray(rotation) || ArrayBuffer.isView(rotation)) && rotation.length === 4);
+                check(Array.from(rotation).every(Number.isFinite));
+                const mask = Number(axes[0]) + 2 * axes[1] + 4 * axes[2];
+                records.set([index(node, nodes), ...vector(position), ...rotation, mask], stride * i);
+                continue;
+            }
             const { node, face, area, offset = 0, ...extra } = links[i];
             check(Object.keys(extra).length === 0 && Number.isFinite(offset));
             check((Array.isArray(area) || ArrayBuffer.isView(area)) && area.length === 2);
@@ -1356,7 +1367,8 @@ function meshApi(wasm, gravity) {
             records.set([index(node, nodes), ...faceIds(face), area[0], area[1], offset], 7 * i);
         }
         writeVectors(wasm, wasm.mesh_values, records);
-        const solve = faces ? wasm.mesh_static_faces : wasm.mesh_static_links;
+        const solve = kind === "frames" ? wasm.mesh_static_frames
+            : kind === "faces" ? wasm.mesh_static_faces : wasm.mesh_static_links;
         const corrections = solve(links.length, maxIterations, tolerance);
         check(corrections >= 0);
         const data = links.length ? geometryResult(wasm, 3 * links.length) : [];
@@ -1940,10 +1952,13 @@ function meshApi(wasm, gravity) {
             return count;
         },
         solveStaticLinks(links, maxIterations = 50, tolerance = 1e-10) {
-            return staticConstraints(links, maxIterations, tolerance, false);
+            return staticConstraints(links, maxIterations, tolerance, "links");
         },
         solveStaticFaces(links, maxIterations = 50, tolerance = 1e-10) {
-            return staticConstraints(links, maxIterations, tolerance, true);
+            return staticConstraints(links, maxIterations, tolerance, "faces");
+        },
+        solveStaticFrames(links, maxIterations = 50, tolerance = 1e-10) {
+            return staticConstraints(links, maxIterations, tolerance, "frames");
         },
         solveStaticNonlinear(maxIterations = 50, tolerance = 1e-10) {
             check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 2147483647);

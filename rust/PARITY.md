@@ -3252,7 +3252,20 @@ the preceding Jacobian as in Chrono. Rust additionally verifies balance
 with the current Jacobian before accepting a result. This can require
 an extra correction when a fixed point drives a moving triangle.
 These tests cover XYZ nodes with prescribed
-area coordinates. Node-to-frame links are outside this comparison.
+area coordinates.
+
+### Static node constraints in prescribed frames
+
+Run `bash src/tests/rust/fea-static-frame.sh BUILD OUT` and compare
+`OUT/cpp.csv` to `rust/tests/fea-static-frame.csv`. The C++ fixture
+uses `ChLinkNodeFrameGeneric` with a rotated fixed attachment. Eight
+loads each lock local X, local Y and Z together, or all three axes.
+Native Rust and Wasm compare 24 equilibria, correction counts, and
+the node reaction transformed from the link frame to world XYZ.
+
+Only enabled axes contribute multiplier rows. The API takes one
+nonempty mask per free node. It does not solve for a movable body's
+translation or rotation.
 
 ### Moving a skin node out of contact and back
 
