@@ -28,6 +28,8 @@
 # OUT/face-margins.csv also sets a sweep radius and envelope per patch.
 # OUT/seam.csv uses the self format with four free nodes. Patches 012
 # and 132 share an edge on one contact surface.
+# OUT/seam-margins.csv combines the shared edge with the face-margins
+# materials and sweeps. Node heights give tangency at each owned vertex.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -46,6 +48,7 @@ cat > "$out/stack.cpp" <<'CPP'
 #include <string>
 #include <vector>
 
+#include "chrono/collision/ChCollisionShapeConnectedTriangle.h"
 #include "chrono/collision/ChCollisionShapeTriangleMesh.h"
 #include "chrono/geometry/ChTriangleMeshConnected.h"
 #include "chrono/physics/ChBody.h"
@@ -127,7 +130,7 @@ void run(double mu, const std::string& mode) {
     constexpr bool self = n == 6;
     constexpr int patches = n == 3 ? 1 : 2;
     constexpr int ids[2][3] = {{0, 1, 2}, {seam ? 1 : 3, seam ? 3 : 4, seam ? 2 : 5}};
-    const bool face_margins = mode == "--face-margins";
+    const bool face_margins = mode == "--face-margins" || mode == "--seam-margins";
     const bool materials = mode == "--face-materials" || face_margins;
     const bool face_live = mode == "--face-live";
     const bool faces = mode == "--faces" || face_live;
@@ -213,7 +216,7 @@ void run(double mu, const std::string& mode) {
         auto position = seam && i % n == 3 ? ChVector3d(.25, .25, .125) : initial[i % n];
         // Preserve tangency to the rigid support and between the two patches.
         if (face_margins)
-            position.z() -= 1./128.;
+            position.z() += seam && i % n == 3 ? 1./128. : -1./128.;
         if (i >= n)
             position.z() += 1.;
         nodes[i] = std::make_shared<ChNodeFEAxyz>(position);
@@ -246,6 +249,8 @@ void run(double mu, const std::string& mode) {
         skin->AddFacesFromBoundary(boundary, sweep, true);
     };
     if (materials) {
+        if (seam)
+            add_faces(0, patches, node_sweep);
         for (int patch = 0; patch < 2; ++patch) {
             auto local = std::make_shared<ChContactMaterialNSC>();
             local->SetFriction(patch == 0 ? .05f : .5f);
@@ -253,7 +258,22 @@ void run(double mu, const std::string& mode) {
             skin->GetMaterialSurface() = local;
             ChCollisionModel::SetDefaultSuggestedEnvelope(node_envelope[patch]);
             const double sweep = face_margins ? (patch == 0 ? 3./128. : 5./128.) : node_sweep;
-            add_faces(patch, patch+1, sweep);
+            if (seam) {
+                // Preserve the original live node pointers, wing vertices and
+                // ownership computed over both faces before registering them.
+                auto model = skin->GetTrianglesXYZ().at(patch)->GetCollisionModel();
+                auto old = std::dynamic_pointer_cast<ChCollisionShapeConnectedTriangle>(
+                    model->GetShapeInstance(0).shape);
+                if (!old)
+                    throw std::runtime_error("Missing connected triangle");
+                model->Clear();
+                model->SetEnvelope(node_envelope[patch]);
+                model->AddShape(std::make_shared<ChCollisionShapeConnectedTriangle>(
+                    local, old->V1, old->V2, old->V3, old->eP1, old->eP2, old->eP3,
+                    old->ownsV1, old->ownsV2, old->ownsV3, old->ownsE1, old->ownsE2, old->ownsE3, sweep));
+            } else {
+                add_faces(patch, patch+1, sweep);
+            }
         }
     } else {
         add_faces(0, patches, node_sweep);
@@ -366,7 +386,8 @@ void run(double mu, const std::string& mode) {
                 throw std::runtime_error("Unexpected face-filter contact order");
         } else if (seam) {
             // Only the first patch owns corners 1 and 2 on the shared edge.
-            const int corners = step <= 43 ? 4 : (mu > 0. && step == 44 ? 1 : 0);
+            const int corners = face_margins ? (step <= 42 ? 4 : step == 43 ? 2 : 0) :
+                                step <= 43 ? 4 : (mu > 0. && step == 44 ? 1 : 0);
             if (hits.size() != 3 + corners)
                 throw std::runtime_error("Unexpected seam contact timing");
             for (int k = 0; k < 3; ++k)
@@ -375,7 +396,9 @@ void run(double mu, const std::string& mode) {
             for (int k = 0; k < corners; ++k) {
                 const auto& hit = hits[3+k];
                 const int corner = (hit.high.x() > .125 ? 1 : 0) + (hit.high.y() > .125 ? 2 : 0);
-                if (hit.pair != 1 || hit.patch != (k == 3) || corner != k || (hit.fn > 0.) != (step <= 32))
+                const int owner = corners == 2 && k == 1 ? 3 : k;
+                if (hit.pair != 1 || hit.patch != (owner == 3) || corner != owner ||
+                    (!materials && (hit.fn > 0.) != (step <= 32)))
                     throw std::runtime_error("Unexpected seam corner ownership or load");
             }
         } else if (self) {
@@ -531,6 +554,10 @@ void run(double mu, const std::string& mode) {
 int main(int argc, char** argv) {
     const std::string mode = argc == 2 ? argv[1] : "";
     std::cout << std::setprecision(17);
+    if (mode == "--seam-margins") {
+        run<4>(.35, mode);
+        return 0;
+    }
     if (mode == "--face-materials" || mode == "--face-margins") {
         run<6>(.35, mode);
         return 0;
@@ -564,3 +591,4 @@ awk -F, 'BEGIN {OFS=","} {for(i=NF-56; i<=NF-19; i++) $i=$(i+19); NF-=19; print}
 "$out/stack" --face-materials > "$out/face-materials.csv"
 "$out/stack" --face-margins > "$out/face-margins.csv"
 "$out/stack" --seam > "$out/seam.csv"
+"$out/stack" --seam-margins > "$out/seam-margins.csv"

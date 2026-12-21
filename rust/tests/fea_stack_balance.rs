@@ -744,6 +744,15 @@ fn face_margins_follow_the_triangle_across_reversed_registration() {
 
 #[test]
 fn adjacent_skin_faces_share_edge_reactions_without_self_contact() {
+    check_adjacent_reactions(0.);
+}
+
+#[test]
+fn shared_vertices_rebound_with_the_owning_face_material() {
+    check_adjacent_reactions(0.5);
+}
+
+fn check_adjacent_reactions(plate_restitution: f64) {
     let dt = 1. / 128.;
     let points =
         [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::X + Vec3::Y].map(|v| v * 0.25 + Vec3::Z * 0.125);
@@ -757,6 +766,13 @@ fn adjacent_skin_faces_share_edge_reactions_without_self_contact() {
         }
         let mut bodies = [plate(1., 0., 12.), plate(1., -4., 8.)];
         bodies[0].velocity = Vec3::Z;
+        // Materials stay attached to geometry as registration order changes.
+        // Plate restitution clips only the triangle containing vertex 3.
+        let material = |restitution| SurfaceMaterial {
+            friction: 0.,
+            restitution,
+        };
+        let [a, b] = faces.map(|f| material(if f.contains(&0) { 0.25 } else { 0.75 }));
         let hits = mesh
             .step_rigid_stack_face_margins(
                 dt,
@@ -768,10 +784,7 @@ fn adjacent_skin_faces_share_edge_reactions_without_self_contact() {
                     [1. / 32., 1. / 128.],
                     [1. / 32., 1. / 128.],
                 ],
-                &[SurfaceMaterial {
-                    friction: 0.,
-                    restitution: 0.,
-                }; 4],
+                &[material(plate_restitution), material(0.), a, b],
                 &[(0, 0x7fff); 4],
                 0.01,
                 Projection::default(),
@@ -797,6 +810,18 @@ fn adjacent_skin_faces_share_edge_reactions_without_self_contact() {
             assert_eq!(&hit.face, faces.iter().find(|f| f.contains(&id)).unwrap());
             assert!(hit.force.z > 0.);
             let node = mesh.node(id).unwrap();
+            // Closing speed is 1 m/s. At the seam, rebound follows the
+            // first face, while each outer corner retains its own material.
+            let lower_restitution = match id {
+                0 => true,
+                3 => false,
+                _ => faces[0].contains(&0),
+            };
+            let expected = plate_restitution.min(if lower_restitution { 0.25 } else { 0.75 });
+            let plate = &bodies[0];
+            let surface_velocity = plate.velocity + plate.angular_velocity.cross(hit.point_a);
+            let rebound = (node.velocity - surface_velocity).z;
+            assert!((rebound - expected).abs() < 1e-10, "node {id}: {rebound}");
             let delta = hit.force * dt;
             assert!((node.velocity * node.mass - delta).norm() < 1e-11);
             impulse += delta;

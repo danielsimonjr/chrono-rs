@@ -281,7 +281,40 @@ for (const [owner, neighbor, tip] of [
     [[0, 1, 2], [1, 3, 2], 3],
     [[1, 3, 2], [0, 1, 2], 0],
 ]) {
-    const packet = facePacket([...lower, ...upper, ...owner, ...neighbor, ...tail.slice(-6)], repeated);
+    const clearance = 1 / 16384;
+    function checkPatch(packet, filters, vertices, sliding = false) {
+        setup(patch);
+        const load = [sliding ? 32 : 0, 0, -8];
+        for (let i = 0; i < patch.length; i++) assert.ok(wasm.mesh_load(i, ...load));
+        const out = stepFaceMargins(packet, filters);
+        assert.deepEqual(out.slice(start, start + 3), [vertices.length, 0, 3]);
+        const forces = patch.map(() => [0, 0, 0]);
+        for (const [hit, id] of vertices.entries()) {
+            const j = start + 3 + 18 * hit;
+            const face = id === tip ? neighbor : owner;
+            const [x, y] = patch[id];
+            const distance = sliding && face[0] === 1 ? clearance : 0;
+            assert.deepEqual(out.slice(j, j + 11), [1, 0, ...face, x, y, 3 / 32, x, y, 3 / 32 + distance]);
+            assert.equal(out[j + 14], distance);
+            forces[id] = out.slice(j + 15, j + 18);
+            assert.ok(forces[id][2] > 0);
+            if (sliding) {
+                const [fx, fy, fz] = forces[id];
+                const friction = face[0] === 0 ? Math.fround(0.2) : 0.5;
+                assert.ok(fx < 0 && Math.abs(Math.hypot(fx, fy) - friction * fz) < 1e-13);
+            }
+        }
+        // Each corner carries only its own reaction and the applied load.
+        for (const [id, force] of forces.entries()) {
+            const mass = wasm.mesh_read_node(id, 6);
+            for (let axis = 0; axis < 3; axis++) {
+                const impulse = dt * (force[axis] + load[axis]);
+                assert.ok(Math.abs(mass * wasm.mesh_read_node(id, 3 + axis) - impulse) < 1e-13);
+            }
+        }
+    }
+    const geometry = [...lower, ...upper, ...owner, ...neighbor];
+    const packet = facePacket([...geometry, ...tail.slice(-6)], repeated);
     for (const [filters, vertices] of [
         [faceOpen, [...owner, tip]],
         [faceOpen.with(5, all ^ 2), [tip]],
@@ -289,28 +322,22 @@ for (const [owner, neighbor, tip] of [
         [faceOpen.with(3, all ^ (1 << 14)), [tip]],
         [faceOpen.with(3, all ^ (1 << 13)), owner],
         [faceOpen.with(5, 0).with(7, 0), []],
-    ]) {
-        setup(patch);
-        // setup already loads node 3. Apply the same load to nodes 0–2.
-        for (let i = 0; i < 3; i++) assert.ok(wasm.mesh_load(i, 0, 0, -8));
-        const out = stepFaceMargins(packet, filters);
-        assert.deepEqual(out.slice(start, start + 3), [vertices.length, 0, 3]);
-        const forces = patch.map(() => [0, 0, 0]);
-        for (const [hit, id] of vertices.entries()) {
-            const j = start + 3 + 18 * hit;
-            const face = id === tip ? neighbor : owner;
-            const point = [patch[id][0], patch[id][1], 3 / 32];
-            assert.deepEqual(out.slice(j, j + 11), [1, 0, ...face, ...point, ...point]);
-            forces[id] = out.slice(j + 15, j + 18);
-            assert.ok(forces[id][2] > 0);
-        }
-        // Each corner carries only its own reaction and the applied load.
-        for (const [id, force] of forces.entries()) {
-            const mass = wasm.mesh_read_node(id, 6);
-            for (let axis = 0; axis < 3; axis++) {
-                const impulse = dt * (force[axis] - (axis === 2 ? 8 : 0));
-                assert.ok(Math.abs(mass * wasm.mesh_read_node(id, 3 + axis) - impulse) < 1e-13);
-            }
+    ]) checkPatch(packet, filters, vertices);
+
+    // Face 012 touches and slides at friction 0.2. Face 132 has a small
+    // gap and its friction 0.7 is capped by the support at 0.5. Reverse
+    // the parameter records with the geometry so edge vertices switch laws.
+    const faces = [owner, neighbor];
+    const materials = faces.flatMap(face => [face[0] === 0 ? 0.2 : 0.7, 0]);
+    for (const envelope of [2 * clearance, 0]) {
+        const margins = faces.flatMap(face => face[0] === 0 ? [1 / 32, 0] : [1 / 32 - clearance, envelope]);
+        const sliding = [...geometry, 3 / 32, 1 / 64, 3 / 32, clearance / 4, ...margins,
+            ...tail.slice(-6, -2), ...materials];
+        if (envelope) {
+            checkPatch(sliding, faceOpen, [...owner, tip], true);
+            checkPatch(sliding, faceOpen.with(5, all ^ 2), [tip], true);
+        } else {
+            checkPatch(sliding, faceOpen, owner[0] === 0 ? owner : [tip], true);
         }
     }
 }
