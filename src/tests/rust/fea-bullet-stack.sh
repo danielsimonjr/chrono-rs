@@ -31,6 +31,8 @@
 # OUT/seam-margins.csv combines the shared edge with the face-margins
 # materials and sweeps. Node heights give tangency at each owned vertex.
 # OUT/fixed.csv uses the compound layout but fixes the lower split quad.
+# OUT/kinematic.csv approximates a prescribed 1/8 m/s translation by giving
+# the free split quad mass and principal inertias of 1e24 to suppress recoil.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -141,7 +143,9 @@ void run(double mu, const std::string& mode) {
     const int active = filtered ? 2 : count;
     const bool margins = mode == "--margins";
     const bool fixed = mode == "--fixed";
-    const Split split = fixed || mode == "--compound" ? Split::Lower :
+    const bool kinematic = mode == "--kinematic";
+    const ChVector3d drift(1./8., 0., 0.);
+    const Split split = fixed || kinematic || mode == "--compound" ? Split::Lower :
                         (mode == "--compounds" || margins) ? Split::Both : Split::None;
     const double rigid_envelope[] = {1./64., margins ? 1./128. : 1./64., 1./64.};
     const double rigid_sweep[] = {margins ? 1./16. : 3./32., margins ? 1./8. : 3./32., 3./32.};
@@ -168,8 +172,8 @@ void run(double mu, const std::string& mode) {
     if (materials)
         sys.SetMinBounceSpeed(1./256.);
     // Index the dimensions from the top down, but register bottom first.
-    constexpr double mass[] = {12., 8., 16.};
-    constexpr double inertia[] = {4., 2., 8.};
+    const double mass[] = {12., kinematic ? 1e24 : 8., 16.};
+    const double inertia[] = {4., kinematic ? 1e24 : 2., 8.};
     std::vector<std::shared_ptr<ChBody>> supports;
     for (int level = count-1; level >= 0; --level) {
         auto ground = std::make_shared<ChTriangleMeshConnected>();
@@ -189,6 +193,8 @@ void run(double mu, const std::string& mode) {
         auto body = std::make_shared<ChBody>();
         if (fixed && level == 1)
             body->SetFixed(true);
+        if (kinematic && level == 1)
+            body->SetPosDt(drift);
         body->SetMass(mass[level]);
         body->SetInertiaXX({inertia[level], inertia[level], inertia[level]});
         body->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(material, ground, false, false,
@@ -435,7 +441,7 @@ void run(double mu, const std::string& mode) {
             if (order != expected)
                 throw std::runtime_error("Unexpected order after mask change");
         } else {
-            const int last_node_hit = fixed ? 46 : active == 2 ? 44 : 45;
+            const int last_node_hit = fixed || kinematic ? 46 : active == 2 ? 44 : 45;
             if (hits.size() != 3 * (active - 1) + (step <= last_node_hit ? 3 : 0))
                 throw std::runtime_error("Unexpected contact timing");
         }
@@ -463,7 +469,10 @@ void run(double mu, const std::string& mode) {
                 const int expected_pair = split == Split::Both ? (k < 4 ? 2 : 1) : active - int(k / 3);
                 // Four sweeps leave the first corner unloaded in the taller stack.
                 const bool initial_slack = active == 3 && step == 1 && k == 0;
-                if (hit.pair != expected_pair || (step <= 32 && (hit.fn > 0.) == initial_slack) ||
+                // Friction transfers the initial floor velocity in a short
+                // transient, unloading some rigid contacts on steps 2–8.
+                const bool transient = kinematic && mu > 0. && hit.pair == 2 && step >= 2 && step <= 8;
+                if (hit.pair != expected_pair || (!transient && step <= 32 && (hit.fn > 0.) == initial_slack) ||
                     (hit.pair == 1 && step > 32 && hit.fn != 0.))
                     throw std::runtime_error("Unexpected pair order or loading");
             }
@@ -542,6 +551,13 @@ void run(double mu, const std::string& mode) {
                     throw std::runtime_error("Fixed support moved");
                 if (step <= 32 && !(floor_force.z() < 0.))
                     throw std::runtime_error("Missing support reaction");
+            } else if (kinematic && j == 0) {
+                const auto target = ChVector3d(0., 0., -3./16.) + step * dt * drift;
+                if (!((floor->GetPos() - target).Length() < 1e-22 &&
+                      (floor->GetPosDt() - drift).Length() < 1e-22 &&
+                      (floor->GetRot() - QUNIT).Length() < 1e-22 &&
+                      floor->GetAngVelLocal().Length() < 1e-22))
+                    throw std::runtime_error("Excessive support recoil");
             } else if (!((dp - dt * force[j]).Length() < 1e-11 && (dl - dt * rotation[j].RotateBack(incoming[j])).Length() < 1e-11))
                 throw std::runtime_error("Unexpected floor impulse");
             const auto p = floor->GetPos();
@@ -603,3 +619,4 @@ awk -F, 'BEGIN {OFS=","} {for(i=NF-56; i<=NF-19; i++) $i=$(i+19); NF-=19; print}
 "$out/stack" --seam > "$out/seam.csv"
 "$out/stack" --seam-margins > "$out/seam-margins.csv"
 "$out/stack" --fixed > "$out/fixed.csv"
+"$out/stack" --kinematic > "$out/kinematic.csv"

@@ -1,0 +1,183 @@
+//! Prescribed support motion in coupled rigid and XYZ contact.
+use chrono_rs::{
+    fea::{
+        Error, Mesh, Projection, RigidMesh, RigidTriangleHistory, StackContacts, SurfaceMaterial,
+    },
+    math::{Quat, Vec3},
+};
+
+const DT: f64 = 1. / 128.;
+const G: f64 = 8.;
+const R: f64 = 1. / 16.;
+const V: f64 = 0.25;
+
+#[derive(Clone)]
+struct Scene {
+    mesh: Mesh,
+    bodies: [RigidMesh; 2],
+    history: RigidTriangleHistory,
+}
+
+impl Scene {
+    fn new() -> Self {
+        let mut mesh = Mesh::new(-G * Vec3::Z);
+        for offset in [Vec3::ZERO, Vec3::X * 0.25, Vec3::Y * 0.25] {
+            mesh.add_node(offset + Vec3::Z * (2. * R), false).unwrap();
+        }
+        for i in 0..3 {
+            let p = mesh.node(i).unwrap().position;
+            let anchor = mesh.add_node(p + Vec3::Z, true).unwrap();
+            mesh.add_bar(i, anchor, 0.25, 16., 400., 0.).unwrap();
+        }
+        let floor = RigidMesh {
+            vertices: vec![
+                Vec3::new(-1., -1., 0.),
+                Vec3::new(2., -1., 0.),
+                Vec3::new(-1., 2., 0.),
+            ],
+            faces: vec![[0, 1, 2]],
+            mass: 8.,
+            inertia: Vec3::new(2., 3., 4.),
+            position: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+            velocity: Vec3::Z * V,
+            angular_velocity: Vec3::ZERO,
+        };
+        let tip = RigidMesh {
+            vertices: vec![Vec3::ZERO, Vec3::X + Vec3::Z, Vec3::Y + Vec3::Z],
+            position: Vec3::Z * (2. * R),
+            velocity: Vec3::ZERO,
+            ..floor.clone()
+        };
+        Self {
+            mesh,
+            bodies: [floor, tip],
+            history: RigidTriangleHistory::default(),
+        }
+    }
+
+    fn step(
+        &mut self,
+        prescribed: [bool; 2],
+        skin: bool,
+        restitution: f64,
+    ) -> Result<StackContacts, Error> {
+        let law = SurfaceMaterial {
+            friction: 0.,
+            restitution,
+        };
+        let n = 2 + usize::from(skin);
+        self.mesh.step_rigid_stack_kinematic(
+            DT,
+            &mut self.bodies,
+            if skin { &[[0, 1, 2]] } else { &[] },
+            &[[R, R / 8.]; 3][..n],
+            &[law; 3][..n],
+            &[(0, 0x7fff); 3][..n],
+            &prescribed,
+            0.,
+            Projection::default(),
+            &mut self.history,
+        )
+    }
+}
+
+fn near(actual: Vec3, expected: Vec3) {
+    assert!(
+        (actual - expected).norm() < 1e-12,
+        "{actual:?} versus {expected:?}"
+    );
+}
+
+#[test]
+fn restitution_uses_relative_velocity_in_either_registration_order() {
+    for floor in 0..2 {
+        let mut scene = Scene::new();
+        scene.bodies.swap(0, floor);
+        let result = scene.step([floor == 0, floor == 1], false, 0.5).unwrap();
+        let support = &scene.bodies[floor];
+        let tip = &scene.bodies[1 - floor];
+        // The sole normal impulse acts on the tip's center line.
+        let incoming = -G * DT;
+        let outgoing = V + 0.5 * (V - incoming);
+        near(tip.velocity, Vec3::Z * outgoing);
+        near(tip.angular_velocity, Vec3::ZERO);
+        near(tip.position, Vec3::Z * (2. * R + DT * outgoing));
+        near(support.velocity, Vec3::Z * V);
+        near(support.position, Vec3::Z * (V * DT));
+        assert_eq!(result.pairs.len(), 1);
+        let pair = result.pairs[0];
+        assert_eq!(pair.bodies, [0, 1]);
+        let normal = if floor == 0 { Vec3::Z } else { -Vec3::Z };
+        near(pair.normal, normal);
+        near(pair.force, normal * (tip.mass * (outgoing - incoming) / DT));
+    }
+}
+
+#[test]
+fn translating_and_tilting_plate_drives_each_skin_corner_at_its_witness() {
+    let mut scene = Scene::new();
+    scene.bodies[0].angular_velocity = Vec3::X;
+    scene.bodies[1].position = 8. * Vec3::X;
+    let result = scene.step([true, true], true, 0.).unwrap();
+    assert_eq!(result.surface.rigid.len(), 3);
+    for (id, hit) in result.surface.rigid {
+        assert_eq!(id, 0);
+        let speed = V + hit.point_a.y;
+        near(hit.force, Vec3::Z * (2. * (speed / DT + G)));
+    }
+    for i in 0..3 {
+        let node = scene.mesh.node(i).unwrap();
+        let velocity = Vec3::Z * (V + node.reference.y);
+        near(node.velocity, velocity);
+        near(node.position, node.reference + velocity * DT);
+    }
+    near(scene.bodies[0].velocity, V * Vec3::Z);
+    near(scene.bodies[0].angular_velocity, Vec3::X);
+}
+
+#[test]
+fn prescribed_spin_is_body_local_and_ignores_gravity_and_gyroscopic_torque() {
+    let mut scene = Scene::new();
+    let body = &mut scene.bodies[1];
+    body.position = 8. * Vec3::X;
+    body.rotation = Quat::from_axis_angle(Vec3::Z, 0.7);
+    body.angular_velocity = Vec3::new(1., -2., 0.5);
+    body.velocity = Vec3::new(-0.25, 0.5, 1.);
+    let start = body.clone();
+    let omega = start.angular_velocity;
+    for step in 1..=8 {
+        scene.step([true, true], false, 0.).unwrap();
+        let t = f64::from(step) * DT;
+        let actual = &scene.bodies[1];
+        let rotation = start.rotation * Quat::from_axis_angle(omega, omega.norm() * t);
+        for axis in [Vec3::X, Vec3::Y] {
+            near(actual.rotation.rotate(axis), rotation.rotate(axis));
+        }
+        near(actual.position, start.position + start.velocity * t);
+        assert_eq!(actual.velocity, start.velocity);
+        assert_eq!(actual.angular_velocity, omega);
+    }
+}
+
+#[test]
+fn overflow_on_second_prescribed_body_rolls_back_first_body_skin_and_history() {
+    let mut scene = Scene::new();
+    scene.bodies[1].position = 8. * Vec3::X;
+    scene.step([true, true], true, 0.).unwrap();
+    let mut reference = scene.clone();
+    scene.bodies[1].angular_velocity = Vec3::X * f64::MAX;
+    let incoming = scene.bodies.clone();
+    assert!(scene.step([true, true], true, 0.).is_err());
+    assert_eq!(scene.bodies, incoming);
+    assert_eq!(scene.mesh.time(), reference.mesh.time());
+    for i in 0..6 {
+        let a = scene.mesh.node(i).unwrap();
+        let b = reference.mesh.node(i).unwrap();
+        assert_eq!((a.position, a.velocity), (b.position, b.velocity));
+    }
+    scene.bodies[1].angular_velocity = Vec3::ZERO;
+    let expected = reference.step([true, true], true, 0.).unwrap();
+    assert_eq!(scene.step([true, true], true, 0.).unwrap(), expected);
+    assert_eq!(scene.bodies, reference.bodies);
+}

@@ -2806,6 +2806,30 @@ negate each pair force and use the first witness to compute the moment
 about its center. For direct contact with the deformable surface,
 negate the force reported on the surface to obtain the support reaction.
 
+### Moving a rigid support at a prescribed velocity
+
+Use Rust `Mesh::step_rigid_stack_kinematic` or JavaScript
+`stepRigidStackKinematic` with the same arguments as the fixed-support
+API. A true flag now holds the body’s world linear velocity and local
+angular velocity constant for the step. A zero velocity in both fields
+keeps that support stationary. False flags leave bodies dynamic.
+
+```js
+plates[0] = { ...plates[0], velocity: [0.125, 0, 0], angularVelocity: [0, 0, 0] };
+const driven = mesh.stepRigidStackKinematic(
+    1 / 128, plates, [[0, 1, 2], [3, 4, 5]], faceMargins, faceMaterials,
+    faceMaterials.map(() => [0, 0x7fff]), [true, false],
+);
+plates = driven.bodies;
+```
+
+The first plate advances 1/1024 m along world X per step. The solver
+uses the support’s velocity at each contact point for friction and
+rebound. Gravity and reaction forces do not change its commanded speed.
+Use the returned poses for the next call and change velocities between
+steps to follow a piecewise constant command. Pairs of prescribed
+bodies generate no reaction. Positive mass and inertia remain required.
+
 ### Tracking contact order across frames
 
 For a pair of deforming surfaces that separate and return, keep one

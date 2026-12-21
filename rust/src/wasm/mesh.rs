@@ -817,6 +817,7 @@ enum BatchParameters {
     FaceMaterials,
     FaceMargins,
     Fixed,
+    Kinematic,
 }
 
 macro_rules! rigid_batch_export {
@@ -882,7 +883,7 @@ rigid_batch_export!(mesh_step_rigid_stack, Stack);
 // The rigid bodies come first, then the deformable surface. FaceFiltered
 // gives each deformable face a filter. FaceMaterials also gives each face
 // a material. FaceMargins uses the same per-face order for all three lists.
-// Fixed appends a 0 or 1 per rigid body after the FaceMargins filters.
+// Fixed and Kinematic append a 0 or 1 per rigid body after the filters.
 macro_rules! rigid_stack_export {
     ($name:ident, $parameters:ident) => {
         #[no_mangle]
@@ -923,6 +924,7 @@ rigid_stack_export!(mesh_step_rigid_stack_face_filtered, FaceFiltered);
 rigid_stack_export!(mesh_step_rigid_stack_face_materials, FaceMaterials);
 rigid_stack_export!(mesh_step_rigid_stack_face_margins, FaceMargins);
 rigid_stack_export!(mesh_step_rigid_stack_fixed, Fixed);
+rigid_stack_export!(mesh_step_rigid_stack_kinematic, Kinematic);
 
 fn step_rigid_batch(
     dt: f64,
@@ -989,20 +991,19 @@ fn step_rigid_batch(
             BatchParameters::Filtered => (per_surface, per_surface, per_surface),
             BatchParameters::FaceFiltered => (per_surface, per_surface, per_face),
             BatchParameters::FaceMaterials => (per_surface, per_face, per_face),
-            BatchParameters::FaceMargins | BatchParameters::Fixed => (per_face, per_face, per_face),
+            BatchParameters::FaceMargins | BatchParameters::Fixed | BatchParameters::Kinematic => {
+                (per_face, per_face, per_face)
+            }
         };
         let (margins, rest) = parameters.split_at_checked(margin_len)?;
         let (coefficients, rest) = rest.split_at_checked(material_len)?;
         let (filters, flags) = rest.split_at_checked(filter_len)?;
-        let fixed_len = if matches!(layout, BatchParameters::Fixed) {
-            body_count
-        } else {
-            0
-        };
-        if flags.len() != fixed_len {
+        let has_flags = matches!(layout, BatchParameters::Fixed | BatchParameters::Kinematic);
+        let flag_count = if has_flags { body_count } else { 0 };
+        if flags.len() != flag_count {
             return None;
         }
-        let fixed = flags
+        let prescribed = flags
             .iter()
             .map(|&flag| match flag {
                 0.0 => Some(false),
@@ -1041,23 +1042,26 @@ fn step_rigid_batch(
             .with_borrow_mut(|mesh| {
                 TRIANGLE_HISTORY.with_borrow_mut(|history| {
                     let BatchParameters::Shared(radii, envelopes) = layout else {
-                        if matches!(layout, BatchParameters::Fixed) {
-                            return mesh
-                                .step_rigid_stack_fixed(
-                                    dt,
-                                    &mut bodies,
-                                    &faces,
-                                    &margins,
-                                    &materials,
-                                    &filters,
-                                    &fixed,
-                                    bounce_threshold,
-                                    settings,
-                                    history,
-                                )
-                                .map(|hits| {
-                                    (hits.surface.rigid, hits.surface.internal, hits.pairs)
-                                });
+                        if has_flags {
+                            let solve = if matches!(layout, BatchParameters::Kinematic) {
+                                Mesh::step_rigid_stack_kinematic
+                            } else {
+                                Mesh::step_rigid_stack_fixed
+                            };
+                            return solve(
+                                mesh,
+                                dt,
+                                &mut bodies,
+                                &faces,
+                                &margins,
+                                &materials,
+                                &filters,
+                                &prescribed,
+                                bounce_threshold,
+                                settings,
+                                history,
+                            )
+                            .map(|hits| (hits.surface.rigid, hits.surface.internal, hits.pairs));
                         }
                         let solve = match layout {
                             BatchParameters::FaceMargins => Mesh::step_rigid_stack_face_margins,

@@ -825,7 +825,7 @@ impl Mesh {
         let mut offsets = vec![None; self.next.len()];
         let mut mass = Vec::new();
         let mut rhs = Vec::new();
-        // Contact IDs retain registration order even when a stationary
+        // Contact IDs retain registration order even when a prescribed
         // support between two moving bodies contributes no solver variables.
         let mut body_offsets = vec![None; rigid.len()];
         for (id, body) in rigid.iter().enumerate() {
@@ -946,19 +946,45 @@ impl Mesh {
                 row
             };
             let [n, u, v] = surface.axes;
+            let speed = |id: usize, p: Vec3| -> Result<Vec3, Error> {
+                let body = rigid.get(id).ok_or(Error::InvalidProjection)?;
+                let local = body.rotation.conjugate().rotate(p - body.position);
+                Ok(body.velocity + body.rotation.rotate(body.angular_velocity.cross(local)))
+            };
+            // Rows measure B minus A. Move the omitted terms to the target
+            // with opposite signs, using the same witnesses for all axes.
+            let prescribed = |id: usize, p: Vec3| {
+                if body_offsets
+                    .get(id)
+                    .ok_or(Error::InvalidProjection)?
+                    .is_none()
+                {
+                    speed(id, p)
+                } else {
+                    Ok(Vec3::ZERO)
+                }
+            };
+            let support_velocity = match surface.participants {
+                Participants::Bodies {
+                    bodies: [a, b],
+                    witnesses: [p, q],
+                    ..
+                } => prescribed(a, p)? - prescribed(b, q)?,
+                Participants::Rigid {
+                    body_index,
+                    witnesses: [p, _],
+                    ..
+                } => prescribed(body_index, p)?,
+                _ => surface.velocity,
+            };
+            if !support_velocity.is_finite() {
+                return Err(Error::NonFinite);
+            }
             // Restitution uses predicted velocities at the incoming witness.
             // The impulse Jacobian retains the incoming weights.
             let rebound = if surface.restitution == 0. {
                 0.
             } else {
-                let speed = |id: usize, p: Vec3| -> Result<Vec3, Error> {
-                    let body = rigid.get(id).ok_or(Error::InvalidProjection)?;
-                    if body_offsets[id].is_none() {
-                        return Ok(Vec3::ZERO);
-                    }
-                    let local = body.rotation.conjugate().rotate(p - body.position);
-                    Ok(body.velocity + body.rotation.rotate(body.angular_velocity.cross(local)))
-                };
                 let relative = match surface.participants {
                     Participants::Bodies {
                         bodies: [a, b],
@@ -1008,12 +1034,12 @@ impl Mesh {
             };
             rows.push(Constraint::unilateral(
                 jacobian(n),
-                -target - n.dot(surface.velocity),
+                -target - n.dot(support_velocity),
             ));
             for tangent in [u, v] {
                 rows.push(Constraint::bilateral(
                     jacobian(tangent),
-                    -tangent.dot(surface.velocity),
+                    -tangent.dot(support_velocity),
                 ));
             }
             friction.push(surface.friction);
