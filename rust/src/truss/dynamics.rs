@@ -1,0 +1,120 @@
+//! Linearized implicit Euler for meshes coupled to moving rigid frames.
+use super::{
+    frame::FrameRow, AnalysisError, Assembly, CsrMatrix, Error, FrameLink, Mesh, StaticBody, Vec3,
+};
+
+/// A rigid body with diagonal inertia in its local frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DynamicBody {
+    /// Centre of mass pose, mass, world force and moment.
+    pub body: StaticBody,
+    /// Principal moments of inertia (kg m²).
+    pub inertia: Vec3,
+    /// World velocity of the centre of mass (m/s).
+    pub velocity: Vec3,
+    /// Angular velocity in body coordinates (rad/s).
+    pub angular_velocity: Vec3,
+}
+
+impl Mesh {
+    /// Advance mesh nodes and rigid bodies together by one Chrono linearized
+    /// implicit Euler step. Return world forces on nodes in attachment order,
+    /// using the incoming orientation for consistency with the solved impulses.
+    /// Error leaves the mesh, clock and all bodies unchanged.
+    pub fn step_chrono_bodies(
+        &mut self,
+        dt: f64,
+        bodies: &mut [DynamicBody],
+        links: &[(usize, FrameLink)],
+    ) -> Result<Vec<Vec3>, AnalysisError> {
+        let time = self.time + dt;
+        if !time.is_finite() || time <= self.time || !dt.recip().is_finite() {
+            return Err(Error::InvalidStep.into());
+        }
+        if bodies.is_empty() {
+            return Err(Error::InvalidProjection.into());
+        }
+        let rows = FrameRow::build(self, links, bodies.len(), false)?;
+        let Assembly {
+            bases,
+            mut rhs,
+            mut entries,
+            ..
+        } = self.assemble_system(Some(dt), &[], true)?;
+        let start = rhs.len();
+        let mut trial = bodies.to_vec();
+        for state in &mut trial {
+            state.body.validate()?;
+            let b = state.body;
+            let i = state.inertia;
+            if !i.is_finite() || i.x <= 0. || i.y <= 0. || i.z <= 0. {
+                return Err(Error::InvalidMass.into());
+            }
+            let w = state.angular_velocity;
+            let momentum = Vec3::new(i.x * w.x, i.y * w.y, i.z * w.z);
+            let torque = b.frame.rotation.conjugate().rotate(b.torque) - w.cross(momentum);
+            let angular = momentum + torque * dt;
+            let linear = state.velocity * b.mass + (self.gravity * b.mass + b.force) * dt;
+            let base = rhs.len();
+            for (j, m) in [b.mass, b.mass, b.mass, i.x, i.y, i.z]
+                .into_iter()
+                .enumerate()
+            {
+                entries.push((base + j, base + j, m));
+            }
+            rhs.extend([
+                linear.x, linear.y, linear.z, angular.x, angular.y, angular.z,
+            ]);
+        }
+        let impulses = rhs.len();
+        for link in &rows {
+            let b = trial[link.body].body;
+            let point = self.nodes[link.node].position;
+            let (axis, spin) = b.jacobian(point, link.axis);
+            let gap = axis.dot(b.frame.transform_point(link.origin) - point);
+            if !gap.is_finite() {
+                return Err(Error::NonFinite.into());
+            }
+            let row = rhs.len();
+            // ChSystem clamps bilateral position recovery in each link coordinate.
+            rhs.push((gap / dt).clamp(-0.6, 0.6));
+            let mut block = |base: usize, v: Vec3| {
+                for (j, value) in [v.x, v.y, v.z].into_iter().enumerate() {
+                    if value != 0. {
+                        entries.push((row, base + j, value));
+                        entries.push((base + j, row, value));
+                    }
+                }
+            };
+            if let Some(base) = bases[link.node] {
+                block(base, axis);
+            }
+            let base = start + 6 * link.body;
+            block(base, -axis);
+            block(base + 3, spin);
+        }
+        let solution = CsrMatrix::from_triplets(rhs.len(), entries)?
+            .factor_lu()?
+            .solve(&rhs)?;
+        let mut forces = vec![Vec3::ZERO; links.len()];
+        for (link, &negative_impulse) in rows.iter().zip(&solution[impulses..]) {
+            let axis = trial[link.body].body.frame.rotation.rotate(link.axis);
+            forces[link.link] -= axis * (negative_impulse / dt);
+        }
+        if !forces.iter().all(|v| v.is_finite()) {
+            return Err(Error::NonFinite.into());
+        }
+        for (state, &v) in trial
+            .iter_mut()
+            .zip(solution[start..impulses].as_chunks::<6>().0)
+        {
+            state.velocity = Vec3::new(v[0], v[1], v[2]);
+            state.angular_velocity = Vec3::new(v[3], v[4], v[5]);
+            state.body.increment(&v.map(|x| dt * x))?;
+        }
+        self.accept_solution(Some(dt), &[], bases, &solution)?;
+        bodies.copy_from_slice(&trial);
+        self.time = time;
+        Ok(forces)
+    }
+}

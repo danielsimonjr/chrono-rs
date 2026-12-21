@@ -1338,15 +1338,20 @@ function meshApi(wasm, gravity) {
         check(a !== b && b !== c && a !== c);
         return [a, b, c];
     }
-    function staticConstraints(links, maxIterations, tolerance, kind, body) {
-        const multiple = kind === "bodies";
+    function meshConstraints(links, maxIterations, tolerance, kind, body, dt) {
+        const dynamic = kind === "dynamic";
+        const multiple = dynamic || kind === "bodies";
         const movable = multiple || kind === "body";
         if (multiple) check(Array.isArray(body) && body.length > 0);
         const bodies = multiple ? body : movable ? [body] : [];
         check(Array.isArray(links) && links.length <= nodes * Math.max(1, bodies.length));
-        check(links.length >= 2 * bodies.length);
-        check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 2147483647);
-        check(Number.isFinite(tolerance) && tolerance > 0);
+        if (dynamic) {
+            check(Number.isFinite(dt) && dt > 0);
+        } else {
+            check(links.length >= 2 * bodies.length);
+            check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 2147483647);
+            check(Number.isFinite(tolerance) && tolerance > 0);
+        }
         const frameLinks = kind === "frames" || movable;
         const stride = multiple ? 10 : frameLinks ? 9 : kind === "faces" ? 7 : 2;
         const records = new Float64Array(stride * links.length);
@@ -1376,16 +1381,40 @@ function meshApi(wasm, gravity) {
             check(Number.isFinite(area[0]) && Number.isFinite(area[1]));
             records.set([index(node, nodes), ...faceIds(face), area[0], area[1], offset], 7 * i);
         }
-        const header = new Float64Array(14 * bodies.length);
+        const width = dynamic ? 23 : 14;
+        const header = new Float64Array(width * bodies.length);
         for (let i = 0; i < bodies.length; i++) {
             check(Object.prototype.toString.call(bodies[i]) === "[object Object]");
             const { position, rotation = [1, 0, 0, 0], mass, force = [0, 0, 0], torque = [0, 0, 0], ...extra } = bodies[i];
+            if (dynamic) {
+                const { inertia, velocity = [0, 0, 0], angularVelocity = [0, 0, 0] } = extra;
+                const moments = vector(inertia);
+                check(moments.every(x => x > 0));
+                header.set([...moments, ...vector(velocity), ...vector(angularVelocity)], width * i + 14);
+                delete extra.inertia;
+                delete extra.velocity;
+                delete extra.angularVelocity;
+            }
             check(Object.keys(extra).length === 0 && Number.isFinite(mass) && mass > 0);
             check((Array.isArray(rotation) || ArrayBuffer.isView(rotation)) && rotation.length === 4);
             check(Array.from(rotation).every(Number.isFinite));
-            header.set([...vector(position), ...rotation, mass, ...vector(force), ...vector(torque)], 14 * i);
+            header.set([...vector(position), ...rotation, mass, ...vector(force), ...vector(torque)], width * i);
         }
         writeVectors(wasm, wasm.mesh_values, header, records);
+        if (dynamic) {
+            const start = 13 * bodies.length;
+            const size = start + 3 * links.length;
+            check(wasm.mesh_step_chrono_bodies(dt, bodies.length, links.length) === size);
+            const data = geometryResult(wasm, size);
+            const read = (offset, count = 3) => Array.from(data.subarray(offset, offset + count));
+            const states = bodies.map((_, i) => ({
+                position: read(13 * i),
+                rotation: read(13 * i + 3, 4),
+                velocity: read(13 * i + 7),
+                angularVelocity: read(13 * i + 10),
+            }));
+            return { states, forces: links.map((_, i) => read(start + 3 * i)) };
+        }
         const solve = movable ? wasm.mesh_static_body : kind === "frames" ? wasm.mesh_static_frames
             : kind === "faces" ? wasm.mesh_static_faces : wasm.mesh_static_links;
         const corrections = multiple
@@ -1982,19 +2011,22 @@ function meshApi(wasm, gravity) {
             return count;
         },
         solveStaticLinks(links, maxIterations = 50, tolerance = 1e-10) {
-            return staticConstraints(links, maxIterations, tolerance, "links");
+            return meshConstraints(links, maxIterations, tolerance, "links");
         },
         solveStaticFaces(links, maxIterations = 50, tolerance = 1e-10) {
-            return staticConstraints(links, maxIterations, tolerance, "faces");
+            return meshConstraints(links, maxIterations, tolerance, "faces");
+        },
+        stepChronoBodies(dt, bodies, links) {
+            return meshConstraints(links, undefined, undefined, "dynamic", bodies, dt);
         },
         solveStaticBodies(bodies, links, maxIterations = 50, tolerance = 1e-10) {
-            return staticConstraints(links, maxIterations, tolerance, "bodies", bodies);
+            return meshConstraints(links, maxIterations, tolerance, "bodies", bodies);
         },
         solveStaticBody(body, links, maxIterations = 50, tolerance = 1e-10) {
-            return staticConstraints(links, maxIterations, tolerance, "body", body);
+            return meshConstraints(links, maxIterations, tolerance, "body", body);
         },
         solveStaticFrames(links, maxIterations = 50, tolerance = 1e-10) {
-            return staticConstraints(links, maxIterations, tolerance, "frames");
+            return meshConstraints(links, maxIterations, tolerance, "frames");
         },
         solveStaticNonlinear(maxIterations = 50, tolerance = 1e-10) {
             check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 2147483647);

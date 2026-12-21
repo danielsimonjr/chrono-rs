@@ -28,6 +28,7 @@ impl FrameRow {
         mesh: &Mesh,
         frames: &[(usize, FrameLink)],
         body_count: usize,
+        require_support: bool,
     ) -> Result<Vec<Self>, Error> {
         if frames.is_empty() && body_count == 0 {
             return Ok(Vec::new());
@@ -66,7 +67,7 @@ impl FrameRow {
                 }
             }
         }
-        if counts.iter().any(|&n| n < 6) {
+        if require_support && counts.iter().any(|&n| n < 6) {
             return Err(Error::InvalidProjection);
         }
         Ok(rows)

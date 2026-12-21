@@ -1,6 +1,8 @@
 //! Static and linearized implicit analysis of mixed bar and tetrahedral meshes.
 mod body;
 pub use body::StaticBody;
+mod dynamics;
+pub use dynamics::DynamicBody;
 mod equilibrium;
 mod face;
 mod frame;
@@ -57,6 +59,13 @@ fn assemble<const N: usize>(
     }
 }
 
+struct Assembly {
+    bases: Vec<Option<usize>>,
+    rhs: Vec<f64>,
+    entries: Vec<(usize, usize, f64)>,
+    tolerance: f64,
+}
+
 impl Mesh {
     /// Linear small-displacement solve from the reference geometry. The supports
     /// must remove all rigid and mechanism modes. Fixed nodes retain their
@@ -100,6 +109,27 @@ impl Mesh {
         supports: &[Node],
         incoming_damping: bool,
     ) -> Result<(), AnalysisError> {
+        let Assembly {
+            bases,
+            rhs,
+            entries,
+            tolerance,
+        } = self.assemble_system(step, supports, incoming_damping)?;
+        let x = if rhs.is_empty() && !self.nodes.is_empty() {
+            Vec::new()
+        } else {
+            let matrix = CsrMatrix::from_triplets(rhs.len(), entries)?;
+            matrix.solve(&rhs, tolerance, 2 * rhs.len() + 10)?
+        };
+        self.accept_solution(step, supports, bases, &x)
+    }
+
+    fn assemble_system(
+        &self,
+        step: Option<f64>,
+        supports: &[Node],
+        incoming_damping: bool,
+    ) -> Result<Assembly, AnalysisError> {
         if !self.gravity.is_finite() {
             return Err(Error::NonFinite.into());
         }
@@ -230,12 +260,21 @@ impl Mesh {
                 &mut rhs,
             );
         }
-        let x = if rhs.is_empty() && !self.nodes.is_empty() {
-            Vec::new()
-        } else {
-            let matrix = CsrMatrix::from_triplets(rhs.len(), entries)?;
-            matrix.solve(&rhs, tolerance, 2 * rhs.len() + 10)?
-        };
+        Ok(Assembly {
+            bases,
+            rhs,
+            entries,
+            tolerance,
+        })
+    }
+
+    fn accept_solution(
+        &mut self,
+        step: Option<f64>,
+        supports: &[Node],
+        bases: Vec<Option<usize>>,
+        x: &[f64],
+    ) -> Result<(), AnalysisError> {
         let mut next = self.nodes.clone();
         for (id, (n, base)) in next.iter_mut().zip(bases).enumerate() {
             let Some(i) = base else {

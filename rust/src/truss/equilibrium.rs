@@ -232,7 +232,7 @@ impl Mesh {
         if reactions.len() > size / 3 {
             return Err(Error::InvalidProjection.into());
         }
-        let mut frame_rows = FrameRow::build(self, frames, bodies.len())?;
+        let mut frame_rows = FrameRow::build(self, frames, bodies.len(), true)?;
         let body_start = size;
         size += 6 * bodies.len();
         let mut previous_frame = vec![None; frame_rows.len()];
