@@ -1,8 +1,8 @@
 name	line	rust	js	evidence
-ChSystemDescriptor()	74	missing	missing	missing — No empty default. Positive active DOF required.
+ChSystemDescriptor()	74	rust/src/descriptor.rs SystemDescriptor::default	createDescriptor	rust/tests/solver_edit.rs + rust/tests/solver_edit.mjs — Empty descriptor before the first insertion.
 virtual ~ChSystemDescriptor()	75	missing	missing	missing — Managed through Rust ownership or Wasm instance lifetime.
-std::vector<ChConstraint*>& GetConstraints()	78	missing	missing	missing — Rust constraints() provides a read-only slice. JS has no full row getter.
-std::vector<ChVariables*>& GetVariables()	81	missing	missing	missing — Rust variables() provides a read-only slice. JS exposes only active vectors and assigned offsets.
+std::vector<ChConstraint*>& GetConstraints()	78	rust/src/descriptor.rs DescriptorInsertion::constraints_mut	beginEdit().constraints	rust/tests/solver_edit.rs + rust/tests/solver_edit.mjs — All rows including disabled constraints. Commit after validation.
+std::vector<ChVariables*>& GetVariables()	81	rust/src/descriptor.rs DescriptorInsertion::variables_mut	beginEdit().variables	rust/tests/solver_edit.rs + rust/tests/solver_edit.mjs — All variable blocks including disabled entries. Commit after validation.
 virtual void BeginInsertion()	84	rust/src/descriptor.rs SystemDescriptor::begin_insertion	beginInsertion	rust/tests/solver_insertion.rs + rust/tests/solver_insertion.mjs — Stage an owned replacement. The prior layout remains valid until commit.
 virtual void InsertConstraint(ChConstraint* mc)	87	rust/src/descriptor.rs DescriptorInsertion::insert_constraint	insertConstraint	rust/tests/solver_insertion.rs + rust/tests/solver_insertion.mjs — Insert a scalar row. Indices refer to variables in this batch.
 virtual void InsertVariables(ChVariables* mv)	90	rust/src/descriptor.rs DescriptorInsertion::insert_variables	insertVariables	rust/tests/solver_insertion.rs + rust/tests/solver_insertion.mjs — Variable snapshot in insertion order. JS reads the source at commit.

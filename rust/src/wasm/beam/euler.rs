@@ -1,6 +1,9 @@
 use super::DATA;
 use crate::{
-    beam::euler::{Load, Motion, Section, Shape},
+    beam::{
+        euler::{GenericSection, Load, Motion, Section, Shape},
+        Section as Placement, SectionMass,
+    },
     math::Vec3,
 };
 use std::cell::RefCell;
@@ -13,15 +16,63 @@ fn index(x: f64) -> Option<usize> {
     (x >= 0. && x < Motion::MAX_NODES as f64 && x.fract() == 0.).then_some(x as usize)
 }
 
-fn create(data: &[f64]) -> Option<Motion> {
-    let (
-        &[ax, ay, az, bx, by, bz, x, y, z, count, kind, width, height, density, young, shear, alpha, beta],
-        tail,
-    ) = data.split_first_chunk::<18>()?;
-    let n = index(count)?;
+fn clamps(n: usize, tail: &[f64]) -> Option<Vec<usize>> {
     if tail.len() > n + 1 {
         return None;
     }
+    tail.iter().copied().map(index).collect()
+}
+
+fn create(data: &[f64], offset: bool) -> Option<Motion> {
+    let (&[ax, ay, az, bx, by, bz, x, y, z, count], rest) = data.split_first_chunk::<10>()?;
+    let (start, end, up, n) = (
+        Vec3::new(ax, ay, az),
+        Vec3::new(bx, by, bz),
+        Vec3::new(x, y, z),
+        index(count)?,
+    );
+    let (placement, rest) = if offset {
+        let (&[rotation, cy, cz, sy, sz], tail) = rest.split_first_chunk::<5>()?;
+        (
+            Placement {
+                rotation,
+                centroid: [cy, cz],
+                shear_center: [sy, sz],
+            },
+            tail,
+        )
+    } else {
+        (Placement::default(), rest)
+    };
+    if offset && rest.first() == Some(&2.) {
+        let (&[_, ea, gj, eiy, eiz, mu, polar, my, mz, alpha, beta], tail) =
+            rest.split_first_chunk::<11>()?;
+        let mass = SectionMass {
+            mass_per_length: mu,
+            polar_inertia_per_length: polar,
+            mass_center: [my, mz],
+            transverse_inertia_per_length: None,
+        };
+        return Motion::new_generic(
+            start,
+            end,
+            up,
+            n,
+            GenericSection {
+                ea,
+                gj,
+                eiy,
+                eiz,
+                placement,
+                mass,
+                alpha,
+                beta,
+            },
+            &clamps(n, tail)?,
+        );
+    }
+    let (&[kind, width, height, density, young, shear, alpha, beta], tail) =
+        rest.split_first_chunk::<8>()?;
     let shape = match kind {
         0. if height == 0. => Shape::Circular { diameter: width },
         1. => Shape::Rectangular {
@@ -30,15 +81,10 @@ fn create(data: &[f64]) -> Option<Motion> {
         },
         _ => return None,
     };
-    let fixed = tail
-        .iter()
-        .copied()
-        .map(index)
-        .collect::<Option<Vec<_>>>()?;
-    Motion::new(
-        Vec3::new(ax, ay, az),
-        Vec3::new(bx, by, bz),
-        Vec3::new(x, y, z),
+    Motion::with_placement(
+        start,
+        end,
+        up,
         n,
         Section {
             shape,
@@ -48,17 +94,27 @@ fn create(data: &[f64]) -> Option<Motion> {
             alpha,
             beta,
         },
-        &fixed,
+        placement,
+        &clamps(n, tail)?,
     )
 }
 
-#[no_mangle]
-pub extern "C" fn euler_beam_init() -> bool {
-    let Some(motion) = DATA.with_borrow(|data| create(data)) else {
+fn init(offset: bool) -> bool {
+    let Some(motion) = DATA.with_borrow(|data| create(data, offset)) else {
         return false;
     };
     BEAM.with_borrow_mut(|slot| *slot = Some(motion));
     true
+}
+
+#[no_mangle]
+pub extern "C" fn euler_beam_init() -> bool {
+    init(false)
+}
+
+#[no_mangle]
+pub extern "C" fn euler_beam_offset_init() -> bool {
+    init(true)
 }
 
 #[no_mangle]

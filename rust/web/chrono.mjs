@@ -232,7 +232,32 @@ function sliderControl(wasm, name, decode, width, stiffness) {
         const [iterations, setupCalls, solveCalls, terminated] = data;
         return { iterations, setupCalls, solveCalls, terminated: !!terminated, multipliers: data.slice(4) };
     }
-    return { stepControlled, stepNewmark, stepImplicit };
+
+    // Use acceleration-level bilateral constraints by default. Penalty
+    // coefficients select ChSolverLumped. Chrono's current StateSolveA
+    // applies the stiffness term and leaves damping unused.
+    function stepExplicit(dt, timestepperType = "EULER_EXPLICIT_II", {
+        stiffness: spring = stiffness, penalty: input = null, ...extra
+    } = {}) {
+        const method = explicitMethods.indexOf(timestepperType);
+        check(method >= 0 && !Object.keys(extra).length && [dt, spring].every(Number.isFinite));
+        const p = explicitPenalty(input);
+        const count = wasm.slider_explicit(+(name === "slider_assembly_controlled"), dt, spring, method,
+            p?.stiffness ?? -1, p?.damping ?? 0);
+        check(count === 2);
+        stiffness = spring;
+        const [solveCalls, lumpingError] = geometryResult(wasm, count);
+        return { solveCalls, lumpingError };
+    }
+
+    function constraintBias(interval = 0, lookAhead = false) {
+        check(Number.isFinite(interval) && typeof lookAhead === "boolean");
+        const full = name === "slider_assembly_controlled";
+        const count = wasm.slider_bias(+full, interval, +lookAhead);
+        check(count === (full ? 10 : 2));
+        return geometryResult(wasm, count);
+    }
+    return { stepControlled, stepNewmark, stepImplicit, stepExplicit, constraintBias };
 }
 
 // Emit a serialized sensor_msgs/msg/Imu packet on each scheduled tick.
@@ -5019,6 +5044,19 @@ function shaftApi(wasm, coupled) {
         setMotorAvoidDrift(id, enabled) {
             check(typeof enabled === "boolean" && wasm.shaft_drive_drift(index(id, counts.links), enabled));
         },
+        // Speed motors integrate a separate unit-mass reference. Preview
+        // the current phase (rad), its rate (rad/s) and the next Euler solve.
+        motorReference(id, dt) {
+            check(Number.isFinite(dt) && dt > 0);
+            const [phase, rate, command, mass, increment, nextPhase, nextRate, correction, target] =
+                geometryResult(wasm, wasm.shaft_drive_reference(index(id, counts.links), dt));
+            return { phase, rate, command, mass, increment, nextPhase, nextRate, correction, target };
+        },
+        // Keep the command clock, last reactions and actual shaft motion.
+        setMotorReference(id, phase, rate) {
+            check(Number.isFinite(phase) && Number.isFinite(rate) &&
+                wasm.shaft_drive_reference_set(index(id, counts.links), phase, rate));
+        },
         drivenMotorState(id) {
             const size = wasm.shaft_drive_state(index(id, counts.links));
             check(size === 24);
@@ -8153,7 +8191,7 @@ export async function createVariables(source, options = {}) {
 
 // Snapshot createVariables instances in insertion order, with optional local
 // KRM blocks and scalar two-variable Jacobians. Input objects stay independent.
-function loadDescriptor(wasm, options) {
+function loadDescriptor(wasm, options, editing = false) {
     const record = o => Object.prototype.toString.call(o) === "[object Object]";
     check(record(options));
     const { variables, blocks = [], constraints = [], massFactor = 1, ...unknown } = options;
@@ -8171,6 +8209,19 @@ function loadDescriptor(wasm, options) {
     };
     const valid = i => Number.isInteger(i) && i >= 0 && i < variables.length;
     for (const v of variables) {
+        if (editing && !variableInstances.has(v)) {
+            check(record(v));
+            const {dof, diagonal, offset, disabled, state, force, mass, inverseMass, ...extra} = v;
+            check(!Object.keys(extra).length && Number.isInteger(dof) && dof > 0 &&
+                Number.isInteger(offset) && offset >= 0 && offset <= 0xffffffff &&
+                typeof diagonal === "boolean" && typeof disabled === "boolean");
+            check(state?.length === dof && force?.length === dof &&
+                mass?.length === (diagonal ? dof : dof*dof));
+            check(diagonal ? inverseMass === null : inverseMass?.length === dof*dof);
+            append([dof, Number(diagonal), offset, Number(disabled)], state, force, mass);
+            if (!diagonal) append(inverseMass);
+            continue;
+        }
         check(variableInstances.has(v));
         append([v.dof, Number(v.diagonal), v.offset(), Number(v.disabled())], v.state(), v.force(), v.mass());
         if (!v.diagonal) append(v.inverseMass());
@@ -8202,17 +8253,23 @@ function loadDescriptor(wasm, options) {
 
 export async function createDescriptor(source, options) {
     const wasm = await instantiate(source);
-    let blockCount = loadDescriptor(wasm, options);
+    let blockCount = 0;
+    let revision = 0;
+    if (options === undefined) wasm.descriptor_default();
+    else blockCount = loadDescriptor(wasm, options);
     const integer = i => Number.isInteger(i) && i >= 0 && i <= 250000;
     const query = (kind, a = [], b = [], index = 0, scale = 1) => {
         check(integer(a?.length) && integer(b?.length) && integer(index) && Number.isFinite(scale));
         if ((kind >= 9 && kind <= 14) || (kind >= 20 && kind <= 23)) writeVectors(wasm, wasm.mesh_values, a, b);
-        return geometryResult(wasm, wasm.descriptor_vector(kind, scale, index, a.length)).subarray(1);
+        const values = geometryResult(wasm, wasm.descriptor_vector(kind, scale, index, a.length)).subarray(1);
+        if ([13, 14, 22, 23].includes(kind)) revision++;
+        return values;
     };
     const set = (kind, v, scale = 1) => {
         check(integer(v?.length) && Number.isFinite(scale));
         writeVectors(wasm, wasm.mesh_values, v);
         check(wasm.descriptor_set(kind, scale));
+        revision++;
     };
     // Return the file contents to the host. No ambient filesystem access.
     const diagnostic = (field, oneIndexed) => {
@@ -8238,12 +8295,49 @@ export async function createDescriptor(source, options) {
         }
         return query(packed ? 23 : 22, values, data);
     };
+    function variables() {
+        return Array.from({length: meta.length-4}, (_, i) => {
+            const v = query(24, [], [], i), dof = v[0], diagonal = Boolean(v[1]);
+            const start = 4 + 2*dof;
+            const end = start + (diagonal ? dof : dof*dof);
+            return {dof, diagonal, offset: v[2], disabled: Boolean(v[3]),
+                state: v.subarray(4, 4+dof), force: v.subarray(4+dof, start),
+                mass: v.subarray(start, end), inverseMass: diagonal ? null : v.subarray(end)};
+        });
+    }
+    function constraints() {
+        return Array.from({length: query(26)[0]}, (_, i) => {
+            const r = query(25, [], [], i);
+            return {variables: [r[0],r[1]], bias: r[2], compliance: r[3], lambda: r[4],
+                disabled: Boolean(r[5]), unilateral: Boolean(r[6]),
+                jacobian: [r.subarray(8, 8+r[7]), r.subarray(8+r[7])]};
+        });
+    }
     let meta = query(0);
     let generation = 0;
     return {
         get activeDofs() { return meta[0]; },
         get activeConstraints() { return meta[1]; },
         get offsets() { return Array.from(meta.subarray(4)); },
+        variables,
+        constraints,
+        beginEdit() {
+            const version = revision;
+            const draft = {
+                variables: variables(),
+                constraints: constraints(),
+                blocks: Array.from({length: blockCount}, (_, i) => this.block(i)),
+                endInsertion() {
+                    check(version === revision);
+                    const {variables, constraints, blocks} = draft;
+                    blockCount = loadDescriptor(wasm, {variables, constraints, blocks, massFactor: query(0)[2]}, true);
+                    meta = query(0);
+                    generation++;
+                    revision++;
+                }
+            };
+            return draft;
+        },
         // Collect references, then snapshot all of them at endInsertion.
         // Reject a stale writer after a competing submission succeeds.
         beginInsertion() {
@@ -8262,6 +8356,7 @@ export async function createDescriptor(source, options) {
                     blockCount = loadDescriptor(wasm, {variables, constraints, blocks, massFactor:query(0)[2]});
                     meta = query(0);
                     generation++;
+                    revision++;
                 }
             };
         },
@@ -8278,6 +8373,7 @@ export async function createDescriptor(source, options) {
             check(typeof text === "string" && text.length <= 4096);
             writeText(wasm, text);
             check(wasm.descriptor_read_metadata());
+            revision++;
         },
         get supportsSchur() { return Boolean(query(0)[3]); },
         get hasMassInverse() { return Boolean(query(16)[0]); },
@@ -10687,9 +10783,49 @@ export async function createVisualModel(source) {
         check(values.every(Number.isFinite));
         return values;
     }
+    // Contact reports are in Chrono world coordinates, before the exporter
+    // applies the scene frame. One immutable style per animation.
+    function blenderContacts(frames, contacts, style = {}) {
+        check(Array.isArray(contacts) && contacts.length === frames);
+        check(style && typeof style === "object" && !Array.isArray(style) && !ArrayBuffer.isView(style));
+        const { type = "arrow", color = [1, 0, 0], range = [0, 10] } = style;
+        const kind = ["bar", "arrow", "sphere"].indexOf(type);
+        const dimensions = kind === 2 ? ["size"] : ["length", "width"];
+        check(kind >= 0 && Object.keys(style).every(k => ["type", "color", "range", ...dimensions].includes(k)));
+        check(Array.isArray(range) && range.length === 2 && range.every(Number.isFinite));
+        const scale = value => {
+            if (Number.isFinite(value)) return [0, value];
+            check(value && typeof value === "object" && Object.keys(value).length === 1 &&
+                Object.hasOwn(value, "perNewton") && Number.isFinite(value.perNewton));
+            return [1, value.perNewton];
+        };
+        const length = kind === 2 ? [0, 0] : scale(style.length === undefined ? { perNewton: .1 } : style.length);
+        const width = kind === 2 ? scale(style.size === undefined ? .01 : style.size) :
+            scale(style.width === undefined ? .001 : style.width);
+        const rgb = color === "force" ? [0,0,0] : vector(color);
+        let count = 0;
+        for (const row of contacts) {
+            check(Array.isArray(row));
+            count += row.length;
+            check(count <= 100_000);
+        }
+        const packet = new Float64Array(11 + frames + 9 * count);
+        packet.set([kind, ...length, ...width, Number(color !== "force"), ...rgb, ...range]);
+        let i = 11;
+        for (const row of contacts) {
+            packet[i++] = row.length;
+            for (const { pointA, normal, force } of row) {
+                packet.set(vector(pointA), i);
+                packet.set(vector(normal), i + 3);
+                packet.set(vector(force), i + 6);
+                i += 9;
+            }
+        }
+        return packet;
+    }
     // Optional texture-coordinate seams and per-frame overrides for every
     // material in model order. Image files must be accessible to Blender.
-    function mappedExport(owners, count, yUp, data, frames, maps, materials, scene) {
+    function mappedExport(owners, count, yUp, data, frames, maps, materials, scene, glyphs) {
         check(typeof wasm.visual_blender_mapped === "function");
         check(materials.length === 0 || Array.isArray(materials[0]));
         const width = materials[0]?.length ?? 0;
@@ -10745,8 +10881,9 @@ export async function createVisualModel(source) {
         }
         paths.push("");
         writeBytes(wasm, new TextEncoder().encode(paths.join("\0")));
-        const header = scene === undefined ? [] : blenderScene(scene);
-        writeVectors(wasm, wasm.mesh_values, header, owners, data, [layers.length, width], uv, values);
+        const header = scene === undefined && !glyphs ? [] : blenderScene(scene === undefined ? {} : scene);
+        writeVectors(wasm, wasm.mesh_values, glyphs ?? [], header, owners, data, [layers.length, width], uv, values);
+        if (glyphs) return wasm.visual_blender_contacts(owners.length, count, yUp, frames, glyphs.length);
         if (header.length) return wasm.visual_blender_scene(owners.length, count, yUp, frames);
         return wasm.visual_blender_mapped(owners.length, count, yUp, frames);
     }
@@ -10958,11 +11095,16 @@ export async function createVisualModel(source) {
         },
         // Files for the Chrono Blender add-on. Each frame contains one world
         // pose per body. Owners map the model's instances to those body IDs.
-        exportBlender(frames, { owners = [], up = "Y", startFrame = 0, uvMaps = [], frameMaterials = [], scene } = {}) {
+        // frameContacts[i] accepts the result of world.contactReports().
+        exportBlender(frames, { owners = [], up = "Y", startFrame = 0, uvMaps = [], frameMaterials = [],
+            scene, frameContacts, contactStyle } = {}) {
             check(Array.isArray(uvMaps) && uvMaps.length <= 100_000 && Array.isArray(frameMaterials));
             check(Array.isArray(frames) && frames.length > 0 && Array.isArray(frames[0]));
             const count = frames[0].length;
-            check(count > 0 && count <= 100_000 && frames.length * count <= 1_000_000);
+            check((count > 0 || frameContacts !== undefined) && count <= 100_000 &&
+                frames.length * Math.max(1, count) <= 1_000_000);
+            check(frameContacts !== undefined || contactStyle === undefined);
+            const glyphs = frameContacts === undefined ? null : blenderContacts(frames.length, frameContacts, contactStyle);
             check(Number.isInteger(startFrame) && startFrame >= 0 &&
                 startFrame + frames.length <= 0x100000000 && (up === "Y" || up === "Z"));
             check(Array.isArray(owners) && owners.length <= 100_000 && owners.every(validId));
@@ -10978,8 +11120,8 @@ export async function createVisualModel(source) {
                 }
             }
             let n;
-            if (uvMaps.length || frameMaterials.length || scene !== undefined) {
-                n = mappedExport(owners, count, up === "Y", data, frames.length, uvMaps, frameMaterials, scene);
+            if (uvMaps.length || frameMaterials.length || scene !== undefined || glyphs) {
+                n = mappedExport(owners, count, up === "Y", data, frames.length, uvMaps, frameMaterials, scene, glyphs);
             } else {
                 writeVectors(wasm, wasm.mesh_values, owners, data);
                 n = wasm.visual_blender(owners.length, count, up === "Y");
@@ -14064,21 +14206,48 @@ export async function createMulticoreSliding(source, {
 // Positions, velocities and forces are in world coordinates. Spin and torque
 // use each node's local material frame. Clamps are zero-based node indices.
 export async function createEulerBeam(source, options) {
+    return eulerBeam(source, options, false);
+}
+
+// Direct axial, torsion and bending rigidities plus mass properties.
+// polarInertiaPerLength refers to the mass center. Offsets are [y,z]
+// in beam axes and rotation is about the beam's X axis, in radians.
+export async function createGenericEulerBeam(source, options) {
+    return eulerBeam(source, options, true);
+}
+
+async function eulerBeam(source, options, generic) {
     check(options && typeof options === "object");
-    const {start, end, up, elements, fixed = [], diameter, widthY, widthZ,
-        young, shear, density, alpha = 0, beta = .01, ...other} = options;
-    check(Object.keys(other).length === 0);
+    const {start, end, up, elements, fixed = [], alpha = 0, beta = .01,
+        rotation = 0, centroid = [0, 0], shearCenter = [0, 0], ...section} = options;
     check(Number.isInteger(elements) && elements > 0 && elements <= 511);
     const count = elements + 1;
     check(Array.isArray(fixed) && fixed.length <= count);
-    const circle = diameter !== undefined;
-    check(!circle || (widthY === undefined && widthZ === undefined));
-    const shape = circle ? [0, diameter, 0] : [1, widthY, widthZ];
+    function yz(p) {
+        check((Array.isArray(p) || ArrayBuffer.isView(p)) && p.length === 2);
+        return [p[0], p[1]];
+    }
+    const offsets = [rotation, ...yz(centroid), ...yz(shearCenter)];
+    const advanced = generic || offsets.some(x => x !== 0);
+    let params;
+    if (generic) {
+        const {ea, gj, eiy, eiz, massPerLength, polarInertiaPerLength, massCenter = [0, 0], ...other} = section;
+        check(Object.keys(other).length === 0);
+        params = [2, ea, gj, eiy, eiz, massPerLength, polarInertiaPerLength, ...yz(massCenter)];
+    } else {
+        const {diameter, widthY, widthZ, young, shear, density, ...other} = section;
+        check(Object.keys(other).length === 0);
+        const circle = diameter !== undefined;
+        check(!circle || (widthY === undefined && widthZ === undefined));
+        const shape = circle ? [0, diameter, 0] : [1, widthY, widthZ];
+        params = [...shape, density, young, shear];
+    }
     const wasm = await instantiate(source);
-    check(typeof wasm.euler_beam_init === "function");
+    const init = advanced ? wasm.euler_beam_offset_init : wasm.euler_beam_init;
+    check(typeof init === "function");
     writeVectors(wasm, wasm.mesh_values, vector(start), vector(end), vector(up),
-        [elements, ...shape, density, young, shear, alpha, beta], fixed);
-    check(wasm.euler_beam_init());
+        [elements], advanced ? offsets : [], params, [alpha, beta], fixed);
+    check(init());
     function state() {
         const data = geometryResult(wasm, wasm.euler_beam_state());
         check(data.length === 1 + 19 * count + 12 * elements);

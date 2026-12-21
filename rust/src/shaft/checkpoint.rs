@@ -216,7 +216,9 @@ fn write_train(
         }
         match link {
             Link::DrivenMotor(m) => {
-                w.u8(12)?;
+                // The original record carries phase only. Keep that encoding
+                // for zero rate and for position and load motors.
+                w.u8(if m.phase_rate == 0. { 12 } else { 13 })?;
                 for i in m.shafts {
                     w.usize(i)?;
                 }
@@ -234,6 +236,9 @@ fn write_train(
                 w.f64(m.offset)?;
                 w.f64(m.integrated)?;
                 w.bool(m.avoid)?;
+                if m.phase_rate != 0. {
+                    w.f64(m.phase_rate)?;
+                }
             }
             Link::PhasedGear(g) => {
                 w.u8(9)?;
@@ -465,7 +470,7 @@ pub fn load(bytes: &[u8]) -> Option<Train> {
         let a = r.usize()?;
         let b = r.usize()?;
         let link = match kind {
-            12 => Link::DrivenMotor(super::DrivenMotor {
+            12 | 13 => Link::DrivenMotor(super::DrivenMotor {
                 shafts: [a, b],
                 mode: match r.u8()? {
                     0 => MotorMode::Speed,
@@ -481,6 +486,11 @@ pub fn load(bytes: &[u8]) -> Option<Train> {
                 offset: r.f64()?,
                 integrated: r.f64()?,
                 avoid: r.bool()?,
+                phase_rate: if kind == 13 {
+                    r.f64().filter(|v| *v != 0.)?
+                } else {
+                    0.
+                },
             }),
             9 => Link::PhasedGear(super::PhasedGear {
                 shafts: [a, b],

@@ -6,7 +6,7 @@
 
 use super::{
     chain::{self, Equation},
-    Basis, Beam, Matrix12, SectionMass,
+    Basis, Beam, Matrix12, Section as Placement, SectionMass,
 };
 use crate::math::{Quat, Vec3};
 use std::array::from_fn;
@@ -27,6 +27,21 @@ pub struct Section {
     pub density: f64,
     pub young: f64,
     pub shear: f64,
+    pub alpha: f64,
+    pub beta: f64,
+}
+
+/// Direct rigidities and inertia for `ChBeamSectionEulerAdvancedGeneric`.
+/// The polar moment in `mass` is per unit length about the mass center.
+/// Use `None` for transverse inertia, as in the Euler section model.
+#[derive(Clone, Copy, Debug)]
+pub struct GenericSection {
+    pub ea: f64,
+    pub gj: f64,
+    pub eiy: f64,
+    pub eiz: f64,
+    pub placement: Placement,
+    pub mass: SectionMass,
     pub alpha: f64,
     pub beta: f64,
 }
@@ -61,7 +76,7 @@ struct Element {
     k: Matrix12,
     geometric: Matrix12,
     length: f64,
-    mass: [f64; 6],
+    mass: [[f64; 6]; 6],
 }
 struct Response {
     // Four maps from element-local vectors into the mixed world and
@@ -76,13 +91,10 @@ fn positive(x: f64) -> bool {
 }
 
 impl Section {
-    fn properties(self) -> Option<(Beam, SectionMass)> {
+    fn properties(self, placement: Placement) -> Option<GenericSection> {
         if ![self.young, self.shear, self.density]
             .into_iter()
             .all(positive)
-            || ![self.alpha, self.beta]
-                .into_iter()
-                .all(|x| x >= 0. && x.is_finite())
         {
             return None;
         }
@@ -104,32 +116,26 @@ impl Section {
             }
             _ => return None,
         };
-        let beam = Beam {
-            a: 0,
-            b: 1,
-            up: Vec3::Y,
-            ea: area * self.young,
-            gj: j * self.shear,
-            eiy: iy * self.young,
-            eiz: iz * self.young,
-        };
-        if ![beam.ea, beam.gj, beam.eiy, beam.eiz]
-            .into_iter()
-            .all(positive)
-        {
-            return None;
-        }
         let mass = SectionMass {
             mass_per_length: area * self.density,
             polar_inertia_per_length: (iy + iz) * self.density,
             mass_center: [0.; 2],
             transverse_inertia_per_length: None,
         };
-        Some((beam, mass))
+        Some(GenericSection {
+            ea: area * self.young,
+            gj: j * self.shear,
+            eiy: iy * self.young,
+            eiz: iz * self.young,
+            mass,
+            placement,
+            alpha: self.alpha,
+            beta: self.beta,
+        })
     }
 }
 
-fn geometric(l: f64) -> Matrix12 {
+fn geometric(l: f64, [sy, sz]: [f64; 2]) -> Matrix12 {
     // ChElementBeamEuler::ComputeGeometricStiffnessMatrix per unit
     // tension. The two bending planes use opposite rotation signs.
     let mut k = [[0.; 12]; 12];
@@ -140,6 +146,19 @@ fn geometric(l: f64) -> Matrix12 {
             for (j, col) in indices.into_iter().enumerate() {
                 k[r][col] = plane[i][j];
             }
+        }
+    }
+    // The transverse planes have equal coefficients. A section twist
+    // leaves Kg unchanged and the axial rows are zero. Apply the shear
+    // center transform on both sides, including its torsional diagonal.
+    for j in 0..12 {
+        for i in [0, 6] {
+            k[i + 3][j] += sy * k[i + 2][j] - sz * k[i + 1][j];
+        }
+    }
+    for row in &mut k {
+        for i in [0, 6] {
+            row[i + 3] += sy * row[i + 2] - sz * row[i + 1];
         }
     }
     k
@@ -164,7 +183,7 @@ fn mul(row: &[f64; 12], x: &[Vec3; 4]) -> f64 {
 }
 
 impl Element {
-    fn new(nodes: &[State], beam: Beam, mass: SectionMass) -> Option<Self> {
+    fn new(nodes: &[State], beam: Beam, section: &GenericSection) -> Option<Self> {
         let length = (nodes[1].position - nodes[0].position).norm();
         if !positive(length) {
             return None;
@@ -178,12 +197,11 @@ impl Element {
                 y: Vec3::Y,
                 z: Vec3::Z,
             },
-            Default::default(),
+            section.placement,
         );
-        let geometric = geometric(length);
-        let m = mass.sectional_mass(AXES, length / 2.).ok()?;
-        let mass = from_fn(|i| m[i][i]);
-        if !mass.into_iter().all(positive)
+        let geometric = geometric(length, section.placement.shear_center);
+        let mass = section.mass.sectional_mass(AXES, length / 2.).ok()?;
+        if !(0..6).all(|i| positive(mass[i][i]))
             || !k.iter().chain(&geometric).flatten().all(|x| x.is_finite())
         {
             return None;
@@ -197,7 +215,12 @@ impl Element {
         })
     }
 
-    fn response(&self, nodes: &[State], section: Section) -> Option<Response> {
+    fn response(
+        &self,
+        nodes: &[State],
+        section: &GenericSection,
+        generic: bool,
+    ) -> Option<Response> {
         let q = frame(
             nodes[1].position - nodes[0].position,
             nodes[0].rotation.rotate(Vec3::Y) + nodes[1].rotation.rotate(Vec3::Y),
@@ -215,12 +238,15 @@ impl Element {
             speed[2 * i + 1] = delta.rotate(n.spin);
         }
         let tension = -mul(&self.k[0], &displacement);
-        // The simple section has zero quadratic torques, even when its
-        // analytic inertial damping matrix contributes to the tangent.
         let component = |i: usize| {
             -mul(&self.k[i], &displacement)
                 - section.beta * mul(&self.k[i], &speed)
-                - section.alpha * self.mass[i % 6] * speed[i / 3][i % 3]
+                - section.alpha
+                    * self.mass[i % 6]
+                        .iter()
+                        .enumerate()
+                        .map(|(j, m)| m * speed[2 * (i / 6) + j / 3][j % 3])
+                        .sum::<f64>()
         };
         let field = |i: usize| {
             frames[i].rotate(Vec3::new(
@@ -229,10 +255,23 @@ impl Element {
                 component(3 * i + 2),
             ))
         };
-        let internal = from_fn(|i| Load {
+        let mut internal = from_fn(|i| Load {
             force: field(i * 2),
             torque: field(i * 2 + 1),
         });
+        // Only the generic section includes quadratic terms. The simple
+        // and advanced homogeneous sections have zero gyro torque.
+        if generic {
+            for (load, n) in internal.iter_mut().zip(nodes) {
+                let q = section
+                    .mass
+                    .inertia(n.spin, Vec3::ZERO, Vec3::ZERO)
+                    .ok()?
+                    .quadratic;
+                load.force -= n.rotation.rotate(q.force) * (0.5 * self.length);
+                load.torque -= q.torque * (0.5 * self.length);
+            }
+        }
         if !tension.is_finite() || !internal.iter().all(Load::finite) {
             return None;
         }
@@ -247,11 +286,12 @@ impl Element {
         &self,
         nodes: &[State],
         r: &Response,
-        motion: &Motion,
+        section: &GenericSection,
+        accel: &[(Vec3, Vec3)],
         dt: f64,
         g: Vec3,
     ) -> Option<Equation> {
-        let s = motion.section;
+        let s = section;
         let mut tangent = [[0.; 12]; 12];
         // C H C^T with three by three rotation blocks. Apply C^T to
         // each column, then rotate the four resulting vectors with C.
@@ -277,22 +317,52 @@ impl Element {
                     tangent[3 * k + a][j] = v[a];
                 }
             }
-            tangent[j][j] += self.mass[j % 6] * (1. + dt * s.alpha);
         }
         let mut rhs = [Vec3::ZERO; 4];
-        // Chrono's KRi_loc is accumulated over both ends: the second
-        // diagonal block includes the first node's Ri as well.
-        let mut ri = [[0.; 3]; 3];
+        // Chrono accumulates the inertial tangents over both ends, so
+        // the second diagonal block includes the first node's terms.
+        let mut kr = [[0.; 3]; 6];
         for (i, n) in nodes.iter().enumerate() {
-            let inertia = motion.mass.inertia(n.spin, Vec3::ZERO, Vec3::ZERO).ok()?;
-            for a in 0..3 {
-                for b in 0..3 {
-                    ri[a][b] += 0.5 * self.length * dt * inertia.damping[a + 3][b + 3];
-                    tangent[6 * i + a + 3][6 * i + b + 3] += ri[a][b];
+            let (linear, angular) = accel[i];
+            let inertia = s
+                .mass
+                .inertia(n.spin, angular, n.rotation.conjugate().rotate(linear))
+                .ok()?;
+            let k = 6 * i;
+            for (a, row) in kr.iter_mut().enumerate() {
+                for (b, entry) in row.iter_mut().enumerate() {
+                    *entry += 0.5
+                        * self.length
+                        * dt
+                        * (inertia.damping[a][3 + b] + dt * inertia.stiffness[a][3 + b]);
                 }
-                rhs[i * 2][a] =
-                    self.mass[a] * (n.velocity[a] + dt * g[a]) + dt * r.internal[i].force[a];
-                rhs[i * 2 + 1][a] = self.mass[a + 3] * n.spin[a] + dt * r.internal[i].torque[a];
+            }
+            let mut mass = self.mass;
+            // Only translations are world vectors. Rotate the mass coupling
+            // into the mixed frame and retain the transpose in the lower block.
+            for b in 0..3 {
+                let rotate =
+                    |m: &[[f64; 3]; 6]| n.rotation.rotate(Vec3::new(m[0][b], m[1][b], m[2][b]));
+                let translation = rotate(&kr);
+                let m =
+                    n.rotation
+                        .rotate(Vec3::new(mass[0][b + 3], mass[1][b + 3], mass[2][b + 3]));
+                for a in 0..3 {
+                    mass[a][3 + b] = m[a];
+                    mass[3 + b][a] = m[a];
+                    tangent[k + a][k + 3 + b] += translation[a];
+                    tangent[k + 3 + a][k + 3 + b] += kr[a + 3][b];
+                }
+            }
+            let velocity = [n.velocity + dt * g, n.spin];
+            let loads = [r.internal[i].force, r.internal[i].torque];
+            for (a, row) in mass.iter().enumerate() {
+                let mut momentum = 0.;
+                for (b, m) in row.iter().enumerate() {
+                    tangent[k + a][k + b] += m * (1. + dt * s.alpha);
+                    momentum += m * velocity[b / 3][b % 3];
+                }
+                rhs[2 * i + a / 3][a % 3] = momentum + dt * loads[a / 3][a % 3];
             }
         }
         Some(Equation { tangent, rhs })
@@ -304,8 +374,9 @@ pub struct Motion {
     nodes: Vec<State>,
     elements: Vec<Element>,
     responses: Vec<Response>,
-    section: Section,
-    mass: SectionMass,
+    section: GenericSection,
+    generic: bool,
+    accel: Vec<(Vec3, Vec3)>,
     active: Vec<Option<usize>>,
     dofs: usize,
     time: f64,
@@ -323,11 +394,90 @@ impl Motion {
         section: Section,
         fixed: &[usize],
     ) -> Option<Self> {
+        Self::with_placement(
+            start,
+            end,
+            up,
+            elements,
+            section,
+            Placement::default(),
+            fixed,
+        )
+    }
+
+    /// `ChBeamSectionEulerAdvanced` with independent elastic and shear
+    /// centers. The line of mass is still centered on the nodal line.
+    pub fn with_placement(
+        start: Vec3,
+        end: Vec3,
+        up: Vec3,
+        elements: usize,
+        section: Section,
+        placement: Placement,
+        fixed: &[usize],
+    ) -> Option<Self> {
+        Self::build(
+            start,
+            end,
+            up,
+            elements,
+            section.properties(placement)?,
+            fixed,
+            false,
+        )
+    }
+
+    /// Build with independent mass distribution and sectional rigidities.
+    pub fn new_generic(
+        start: Vec3,
+        end: Vec3,
+        up: Vec3,
+        elements: usize,
+        section: GenericSection,
+        fixed: &[usize],
+    ) -> Option<Self> {
+        Self::build(start, end, up, elements, section, fixed, true)
+    }
+
+    fn build(
+        start: Vec3,
+        end: Vec3,
+        up: Vec3,
+        elements: usize,
+        section: GenericSection,
+        fixed: &[usize],
+        generic: bool,
+    ) -> Option<Self> {
         if !(1..Self::MAX_NODES).contains(&elements) || fixed.len() > elements + 1 {
             return None;
         }
         let rotation = frame(end - start, up)?;
-        let (beam, mass) = section.properties()?;
+        let p = section.placement;
+        if ![section.ea, section.eiy, section.eiz, section.gj]
+            .into_iter()
+            .all(positive)
+            || ![section.alpha, section.beta]
+                .into_iter()
+                .all(|x| x >= 0. && x.is_finite())
+            || !p.rotation.is_finite()
+            || !p
+                .centroid
+                .into_iter()
+                .chain(p.shear_center)
+                .all(f64::is_finite)
+            || section.mass.transverse_inertia_per_length.is_some()
+        {
+            return None;
+        }
+        let beam = Beam {
+            a: 0,
+            b: 1,
+            up,
+            ea: section.ea,
+            gj: section.gj,
+            eiy: section.eiy,
+            eiz: section.eiz,
+        };
         let nodes: Vec<_> = (0..=elements)
             .map(|i| State {
                 position: start + (end - start) * (i as f64 / elements as f64),
@@ -357,19 +507,20 @@ impl Motion {
             .collect();
         let elements: Vec<_> = nodes
             .windows(2)
-            .map(|p| Element::new(p, beam, mass))
+            .map(|p| Element::new(p, beam, &section))
             .collect::<Option<_>>()?;
         let responses = elements
             .iter()
             .zip(nodes.windows(2))
-            .map(|(e, p)| e.response(p, section))
+            .map(|(e, p)| e.response(p, &section, generic))
             .collect::<Option<_>>()?;
         Some(Self {
             nodes,
-            elements,
             responses,
             section,
-            mass,
+            generic,
+            accel: vec![(Vec3::ZERO, Vec3::ZERO); elements.len() + 1],
+            elements,
             active,
             dofs,
             time: 0.,
@@ -381,7 +532,7 @@ impl Motion {
     pub fn nodes(&self) -> &[State] {
         &self.nodes
     }
-    /// Elastic plus Rayleigh loads on each element's two nodes, in chain order.
+    /// Elastic, damping and quadratic inertial loads on each element's two nodes, in chain order.
     pub fn internal_forces(&self) -> impl Iterator<Item = [Load; 2]> + '_ {
         self.responses.iter().map(|r| r.internal)
     }
@@ -409,7 +560,8 @@ impl Motion {
             .iter()
             .zip(&self.responses)
             .zip(self.nodes.windows(2))
-            .map(|((e, r), p)| e.equation(p, r, self, dt, gravity));
+            .enumerate()
+            .map(|(i, ((e, r), p))| e.equation(p, r, &self.section, &self.accel[i..], dt, gravity));
         let v = chain::solve(&self.active, self.dofs, &mut rhs, equations)?;
         let mut next = self.nodes.clone();
         for (i, n) in next.iter_mut().enumerate() {
@@ -431,12 +583,21 @@ impl Motion {
                 }
             }
         }
+        let accel = next
+            .iter()
+            .zip(&self.nodes)
+            .map(|(n, old)| ((n.velocity - old.velocity) / dt, (n.spin - old.spin) / dt))
+            .collect::<Vec<_>>();
+        if !accel.iter().all(|(v, w)| v.is_finite() && w.is_finite()) {
+            return None;
+        }
         self.responses = self
             .elements
             .iter()
             .zip(next.windows(2))
-            .map(|(e, p)| e.response(p, self.section))
+            .map(|(e, p)| e.response(p, &self.section, self.generic))
             .collect::<Option<_>>()?;
+        self.accel = accel;
         self.nodes = next;
         self.time = time;
         Some(())

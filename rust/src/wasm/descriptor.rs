@@ -131,6 +131,11 @@ impl<'a> Reader<'a> {
 }
 
 #[no_mangle]
+pub extern "C" fn descriptor_default() {
+    DESCRIPTOR.set(Some(SystemDescriptor::default()));
+}
+
+#[no_mangle]
 pub extern "C" fn descriptor_new(nv: usize, nb: usize, nc: usize, factor: f64) -> bool {
     if nv > 4096 || nb > 4096 || nc > 4096 {
         return false;
@@ -223,6 +228,39 @@ pub extern "C" fn descriptor_vector(kind: u32, scale: f64, index: usize, split: 
                     out.extend_from_slice(&b.matrix);
                     out
                 }
+                24 => {
+                    let v = d.variables().get(index)?;
+                    let mut out = vec![
+                        v.dof() as f64,
+                        u8::from(v.is_diagonal()) as f64,
+                        v.offset() as f64,
+                        u8::from(v.is_disabled()) as f64,
+                    ];
+                    out.extend_from_slice(v.state());
+                    out.extend_from_slice(v.force());
+                    out.extend_from_slice(v.mass());
+                    if let Some(inverse) = v.inverse_mass() {
+                        out.extend_from_slice(inverse);
+                    }
+                    out
+                }
+                25 => {
+                    let r = d.constraints().get(index)?;
+                    let mut out = vec![
+                        r.variables[0] as f64,
+                        r.variables[1] as f64,
+                        r.bias,
+                        r.compliance,
+                        r.lambda,
+                        u8::from(r.disabled) as f64,
+                        u8::from(r.unilateral) as f64,
+                        r.jacobian[0].len() as f64,
+                    ];
+                    out.extend_from_slice(&r.jacobian[0]);
+                    out.extend_from_slice(&r.jacobian[1]);
+                    out
+                }
+                26 => vec![d.constraints().len() as f64],
                 16 => vec![u8::from(d.has_mass_inverse()) as f64],
                 17 => {
                     let (violation, complementarity) = d.feasibility().ok()?;

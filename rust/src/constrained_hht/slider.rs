@@ -2,6 +2,7 @@
 //! utest_CH_slider_pend.cpp. Retain the complete correction and multiplier
 //! vectors, including the out-of-plane zero entries used by the WRMS tests.
 mod checkpoint;
+use super::ExplicitReport;
 use super::{
     AdaptiveHht, Constraint, ControlledStep, Convergence, ImplicitMethod, ImplicitReport,
     ImplicitSettings, JacobianUpdate, Model, NewmarkReport, NewmarkSettings, NewtonSolver,
@@ -9,6 +10,7 @@ use super::{
 };
 use crate::linear::{LinearError, SparseQr};
 use crate::quaternion_rate::QuaternionRate;
+use crate::timestepper::ExplicitStepper;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SliderJoint {
@@ -33,6 +35,7 @@ pub struct SliderAssembly {
     state: State<12, 10>,
     removed: usize,
     solver: NewtonSolver<12, 10>,
+    explicit_rows: Option<[Constraint<12>; 10]>,
     last: HhtCounts,
     total: HhtCounts,
     terminated: u64,
@@ -118,6 +121,7 @@ impl SliderAssembly {
             state,
             removed,
             solver: NewtonSolver::new(JacobianUpdate::default()),
+            explicit_rows: None,
             last: HhtCounts::default(),
             total: HhtCounts::default(),
             terminated: 0,
@@ -154,6 +158,7 @@ impl SliderAssembly {
     /// The next HHT correction must refresh the solver matrix.
     pub fn force_setup(&mut self) {
         self.solver.matrix = None;
+        self.explicit_rows = None;
     }
 
     /// Counts over the most recent completed interval.
@@ -199,6 +204,45 @@ impl SliderAssembly {
         policy: StepPolicy,
     ) -> Result<ControlledStep<12, 10>, LinearError> {
         self.controlled(dt, stiffness, settings, control, Some(policy))
+    }
+
+    /// Return acceleration bias for all ten bilateral rows.
+    pub fn constraint_bias(
+        &self,
+        interval: f64,
+        look_ahead: bool,
+    ) -> Result<[f64; 10], LinearError> {
+        self.state
+            .constraint_bias(&self.model, interval, look_ahead)
+    }
+
+    /// One explicit step using direct acceleration constraints or a
+    /// penalty spring with diagonal mass. Preserve the last loaded rows
+    /// across intervals for ChLinkLock penalty forces.
+    pub fn step_explicit(
+        &mut self,
+        dt: f64,
+        stiffness: f64,
+        stepper: ExplicitStepper,
+    ) -> Result<ExplicitReport, LinearError> {
+        if !stiffness.is_finite() || stiffness < 0. {
+            return Err(LinearError::InvalidInput);
+        }
+        let mut model = self.model;
+        model.slider.stiffness = stiffness;
+        let mut loaded = self.explicit_rows;
+        let report = self
+            .state
+            .explicit_trial(&model, dt, stepper, &mut loaded)?;
+        self.force_setup();
+        let counts = HhtCounts {
+            iterations: 0,
+            setup_calls: report.solve_calls,
+            solve_calls: report.solve_calls,
+        };
+        self.record_work(model, counts, 0, None);
+        self.explicit_rows = loaded;
+        Ok(report)
     }
 
     /// Perform a fixed implicit velocity step. Each correction uses fresh
@@ -291,6 +335,7 @@ impl SliderAssembly {
         self.total.setup_calls = self.total.setup_calls.saturating_add(counts.setup_calls);
         self.total.solve_calls = self.total.solve_calls.saturating_add(counts.solve_calls);
         self.model = model;
+        self.explicit_rows = None;
         self.restored_rotations = None;
         self.convergence = convergence;
     }
@@ -326,7 +371,9 @@ impl Model<12, 10> for AssemblyModel {
         let mut f = [0.; 12];
         let support = self.amplitude * (1. - (self.angular_frequency * time).cos());
         f[0] = self.slider.stiffness * (support - q[0]);
-        f[1] = -self.slider.cart_mass * self.slider.gravity;
+        // With a compliant guide the cart can move vertically. The
+        // zero-rest-length spring still pulls towards the support in Y.
+        f[1] = -self.slider.cart_mass * self.slider.gravity - self.slider.stiffness * q[1];
         f[7] = -self.slider.pendulum_mass * self.slider.gravity;
         f
     }
@@ -342,11 +389,16 @@ impl Model<12, 10> for AssemblyModel {
         rows[0].value = q[2];
         rows[0].jacobian[2] = 1.;
         rows[0].jacobian[4] = q[0];
-        rows[1].value = -q[1];
-        rows[1].jacobian[1] = -1.;
-        rows[1].jacobian[5] = q[0];
-        rows[2].value = 0.5 * q[5];
-        rows[2].jacobian[5] = 0.5;
+        // Evaluate the gap in the cart frame. Penalty forces can let
+        // the cart rotate about the world Z axis.
+        let (s, c) = q[5].sin_cos();
+        rows[1].value = s * q[0] - c * q[1];
+        rows[1].jacobian[0] = s;
+        rows[1].jacobian[1] = -c;
+        rows[1].jacobian[5] = c * q[0] + s * q[1];
+        let (s, c) = (0.5 * q[5]).sin_cos();
+        rows[2].value = s;
+        rows[2].jacobian[5] = 0.5 * c;
         rows[3].value = -0.5 * q[4];
         rows[3].jacobian[4] = -0.5;
         rows[4].value = -0.5 * q[3];
@@ -378,7 +430,7 @@ impl Model<12, 10> for AssemblyModel {
         rows[7].jacobian[9] = -ry;
         rows[7].jacobian[10] = rx;
 
-        let (s, c) = (-0.5 * q[11]).sin_cos();
+        let (s, c) = (0.5 * (q[5] - q[11])).sin_cos();
         rows[8].jacobian[3] = 0.5 * c;
         rows[8].jacobian[4] = -0.5 * s;
         rows[8].jacobian[9] = -0.5 * c;

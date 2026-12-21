@@ -1524,6 +1524,14 @@ Slider assemblies can select `NEVER` or `AUTOMATIC` using
 `setJacobianUpdate`. Use `forceSetup()` to request a new factorization.
 After restoring a checkpoint the next step rebuilds the factors.
 
+On slider models `constraintBias(interval, lookAhead)` evaluates the
+acceleration bias. `stepExplicit(dt, timestepperType, options)` accepts
+optional `stiffness` and `penalty`. Omit the penalty for a direct
+constrained solve. With a penalty the original diagonal acceleration
+path uses stiffness alone, even if a damping coefficient was supplied.
+The full assembly retains the previous constraint rows when evaluating
+LinkLock reactions at consecutive explicit stages.
+
 ### Implicit methods and flexible cables
 
 On either slider model call `stepImplicit(dt, method, options)` with
@@ -1572,6 +1580,12 @@ cold. Automatic transmissions and active direct-linear clutches cannot
 use this mode. The coupled solver keeps raw gearbox coefficients to
 preserve Chrono's absolute stopping criterion.
 
+For a speed motor, `train.motorReference(id, dt)` previews the auxiliary
+phase, rate and incoming speed correction. `train.setMotorReference(id,
+phase, rate)` changes the two auxiliary values without moving the shaft.
+A nonzero auxiliary rate uses train checkpoint tag 13. Existing tag 12
+records load with zero rate.
+
 ### Three-dimensional Euler beams
 
 `createEulerBeam(module, {start, end, up, elements, fixed, diameter, density, young, shear})`
@@ -1581,6 +1595,12 @@ list. Force is in world coordinates. Torque and spin use local node axes.
 The [regression](tests/euler_beam.rs) includes a damped rectangular
 section and reversing loads. Use the beam constructor directly.
 The original YAML parser throws for `EULER_SIMPLE`.
+
+Optional `rotation`, `centroid` and `shearCenter` select a rotated or
+offset section. `createGenericEulerBeam` takes explicit `ea`, `gj`,
+`eiy` and `eiz` rigidities, `massPerLength`, `polarInertiaPerLength`
+and an optional `massCenter`. The transverse coordinates are local Y
+and Z. These cases use zero transverse mass moments.
 
 ### Frictional bins
 
@@ -1614,6 +1634,12 @@ uses `position`, `aim` and `angleDeg`. Each point light uses `position`
 and `energy` in watts. Add `body` to either to follow a visual owner.
 Use `itemAxes` and `assetAxes` for axis lengths. Only import trusted
 export scripts into Blender.
+
+Pass `frameContacts` containing `world.contactReports()` from each frame.
+Set `contactStyle.type` to `"arrow"`, `"bar"` or `"sphere"`. Use lengths
+in metres or `{perNewton: factor}`. Contact force glyphs omit pure couples.
+Enable the add-on's contact display. Sphere output intentionally fixes
+the original exporter setting that produces arrows.
 
 ### Native thread limits
 
@@ -1839,6 +1865,17 @@ follow the double lane change example. On a coupled shaft system,
 applied to the body.
 
 ### Assembly and attached mesh data
+
+Use `await createDescriptor(module)` or `SystemDescriptor::default()`
+for an empty descriptor. This allows inspection and insertion before
+any variables exist. Assembly and explicit layouts still need active
+degrees of freedom. `variables()` and `constraints()` return independent
+copies of all entries, including disabled ones. Call `beginEdit()` to
+stage changes to the current `variables`, `blocks` and `constraints`
+arrays. Apply them with `endInsertion()`. The commit validates dimensions
+and references, repacks active offsets and drops stale inverse masses and
+friction groups. A failed edit leaves the old descriptor intact.
+Rust exposes `begin_edit()` with mutable slices on the transaction.
 
 `createDescriptor` takes a snapshot of variable blocks, KRM blocks
 and scalar constraints with zero-based indices. To replace the layout,

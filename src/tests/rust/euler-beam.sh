@@ -2,6 +2,8 @@
 # Usage: bash euler-beam.sh BUILD OUT (shared Chrono_core with FEA).
 # Each row is case, step, time, then four nodes (p,q,v,w_local),
 # and three elements with end forces in world and torques in material axes.
+# The offset variant also appends root force (world) and torque (node-local)
+# on the beam from ChLinkMateFix to ground.
 set -euo pipefail
 build=$(realpath "${1:?Provide a shared Chrono_core build}")
 mkdir -p "${2:?Provide an output directory}"
@@ -13,47 +15,87 @@ eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 tmp=$(mktemp -d "$out/euler.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 cat > "$tmp/probe.cpp" <<'CPP'
-#include <array>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <memory>
 #include "chrono/fea/ChBuilderBeam.h"
 #include "chrono/fea/ChMesh.h"
+#include "chrono/physics/ChLinkMate.h"
 #include "chrono/physics/ChSystemSMC.h"
 #include "chrono/solver/ChDirectSolverLS.h"
 #include "chrono/timestepper/ChTimestepperImplicit.h"
 using namespace chrono;
 using namespace chrono::fea;
 
-void xyz(ChVector3d p) {
-    std::cout << ',' << p.x() << ',' << p.y() << ',' << p.z();
-}
-
-int main() {
-    std::cout << std::setprecision(17);
-    for (int trial : {0, 1}) {
+int main(int argc, char** argv) {
+    if (argc!=2) return 1;
+    std::ofstream advanced(argv[1]);
+    if (!advanced) return 1;
+    for (int trial : {0, 1, 2, 3}) {
+        auto& out = trial<2 ? std::cout : advanced;
+        out << std::setprecision(17);
+        auto xyz = [&](const ChVector3d& p) {
+            out << ',' << p.x() << ',' << p.y() << ',' << p.z();
+        };
         ChSystemSMC sys;
         sys.SetNumThreads(1, 1, 1);
         sys.SetGravitationalAcceleration({0, 0, -9.81});
         sys.SetTimestepper(std::make_shared<ChTimestepperEulerImplicitLinearized>(&sys));
         sys.SetSolver(std::make_shared<ChSolverSparseQR>());
         auto mesh = std::make_shared<ChMesh>();
-        auto section = std::make_shared<ChBeamSectionEulerSimple>();
-        if (trial)
-            section->SetAsRectangularSection(.04, .025);
-        else
-            section->SetAsCircularSection(.035);
-        section->SetDensity(1000.);
-        section->SetYoungModulus(2e7);
-        section->SetShearModulus(8e6);
+        std::shared_ptr<ChBeamSectionEuler> section;
+        if (trial == 3) {
+            auto generic = std::make_shared<ChBeamSectionEulerAdvancedGeneric>();
+            generic->SetAxialRigidity(18000.);
+            generic->SetBendingRigidityY(1.35);
+            generic->SetBendingRigidityZ(2.5);
+            generic->SetTorsionRigidityX(1.2);
+            generic->SetSectionRotation(.37);
+            generic->SetCentroidY(.004);
+            generic->SetCentroidZ(-.007);
+            generic->SetShearCenterY(-.01);
+            generic->SetShearCenterZ(.003);
+            generic->SetMassPerUnitLength(1.125);
+            generic->SetCenterOfMass(.007, -.004);
+            generic->SetInertiaJxxPerUnitLengthInMassReference(.00025);
+            section = generic;
+        } else {
+            std::shared_ptr<ChBeamSectionEulerSimple> simple;
+            if (trial == 2) {
+                auto offset = std::make_shared<ChBeamSectionEulerAdvanced>();
+                offset->SetSectionRotation(.37);
+                offset->SetCentroid(.004,-.007);
+                offset->SetShearCenter(-.01,.003);
+                simple = offset;
+            } else {
+                simple = std::make_shared<ChBeamSectionEulerSimple>();
+            }
+            if (trial)
+                simple->SetAsRectangularSection(.04, .025);
+            else
+                simple->SetAsCircularSection(.035);
+            simple->SetDensity(1000.);
+            simple->SetYoungModulus(2e7);
+            simple->SetShearModulus(8e6);
+            section = simple;
+        }
         section->SetRayleighDamping(trial ? .004 : 0., trial ? .5 : 0.);
         ChBuilderBeamEuler builder;
         builder.BuildBeam(mesh, section, 3, VNULL,
                           trial ? ChVector3d(.5,.25,-.25) : ChVector3d(.75,0,0),
                           trial ? VECT_Z : VECT_Y);
         auto& nodes = builder.GetLastBeamNodes();
-        nodes.front()->SetFixed(true);
+        if (trial<2) nodes.front()->SetFixed(true);
         sys.Add(mesh);
+        auto clamp = std::make_shared<ChLinkMateFix>();
+        if (trial>=2) {
+            auto ground = std::make_shared<ChBody>();
+            ground->SetFixed(true);
+            sys.Add(ground);
+            clamp->Initialize(nodes.front(),ground);
+            sys.Add(clamp);
+        }
         for (int step=0; step<=96; ++step) {
             if (!step) {
                 sys.Setup();
@@ -64,20 +106,25 @@ int main() {
                 sys.DoStepDynamics(1./512);
             }
             if (step != 1 && step != 49 && step % 8) continue;
-            std::cout << trial << ',' << step << ',' << sys.GetChTime();
+            out << trial << ',' << step << ',' << sys.GetChTime();
             for (auto& n : nodes) {
                 xyz(n->GetPos());
                 auto q=n->GetRot();
-                std::cout << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3();
+                out << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3();
                 xyz(n->GetPosDt());
                 xyz(n->GetAngVelLocal());
             }
             for (auto& element : builder.GetLastBeamElements()) {
                 ChVectorDynamic<> f(12);
                 element->ComputeInternalForces(f);
-                for (int i=0; i<12; ++i) std::cout << ',' << f(i);
+                for (int i=0; i<12; ++i) out << ',' << f(i);
             }
-            std::cout << '\n';
+            if (trial>=2) {
+                auto wrench=clamp->GetReaction1();
+                xyz(nodes.front()->GetRot().Rotate(wrench.force));
+                xyz(wrench.torque);
+            }
+            out << '\n';
         }
     }
 }
@@ -85,5 +132,6 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/probe.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/probe"
-"$tmp/probe" > "$out/euler-beam.csv"
+"$tmp/probe" "$out/euler-beam-offset.csv" > "$out/euler-beam.csv"
 awk -F, 'NF!=91 || /nan|inf/ {exit 1} END {if (NR!=30) exit 1}' "$out/euler-beam.csv"
+awk -F, 'NF!=97 || /nan|inf/ {exit 1} END {if (NR!=30) exit 1}' "$out/euler-beam-offset.csv"

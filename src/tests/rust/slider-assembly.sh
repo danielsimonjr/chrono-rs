@@ -8,6 +8,10 @@
 # accelerations and all 10 multipliers in descriptor order.
 # The -step variant appends interval setup and solve counts, then cumulative
 # iteration, setup and solve counts. All include rejected attempts.
+# --explicit emits joint, method, penalty stiffness and damping, frame,
+# spring stiffness, time, solver call count, lumping error, both planar q/v/a
+# and all ten physical reactions. The bias table includes the final
+# centered and forward constraint bias vectors for each run.
 # --jacobian exercises AUTOMATIC, NEVER, policy changes and forced system
 # updates. It appends case, Jacobian mode, step control, iteration limit,
 # ForceUpdate flag and cumulative terminations to the -step format.
@@ -31,8 +35,12 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/physics/ChLinkTSDA.h"
 #include "chrono/input_output/ChCheckpointASCII.h"
 #include "chrono/timestepper/ChTimestepperHHT.h"
+#include "chrono/timestepper/ChTimestepperExplicit.h"
+#include "chrono/solver/ChSolverLumped.h"
+#include <tuple>
 #include "chrono/solver/ChDirectSolverLS.h"
 #include <cassert>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
@@ -91,9 +99,7 @@ class Support : public ChBody {
 };
 
 template <class Model>
-void run(int kind, int frequency, double amplitude, bool redundant, bool reuse, bool policy = false,
-         int restart = -1, const std::string& out = "", const std::string& input = "", int diagnostics = 0, int strategy = 0) {
-    Model model;
+auto prepare(Model& model, double amplitude, bool redundant) {
     auto system = model.GetSystem();
     auto ground = system->GetBodies().at(0);
     auto cart = system->GetBodies().at(1);
@@ -115,6 +121,75 @@ void run(int kind, int frequency, double amplitude, bool redundant, bool reuse, 
         removed = system->RemoveRedundantConstraints(false, 1e-10, false);
         if (removed != 1) throw std::runtime_error("Unexpected rank " + std::to_string(removed));
     }
+    return std::make_tuple(support, spring, removed);
+}
+
+std::shared_ptr<ChTimestepperExplicit> explicit_stepper(int method, ChIntegrableIIorder* model) {
+    switch(method) {
+        case 0: return std::make_shared<ChTimestepperEulerExplicitIorder>(model);
+        case 1: return std::make_shared<ChTimestepperEulerExplicitIIorder>(model);
+        case 2: return std::make_shared<ChTimestepperEulerSemiImplicit>(model);
+        case 3: return std::make_shared<ChTimestepperRungeKutta>(model);
+        case 4: return std::make_shared<ChTimestepperHeun>(model);
+        default: return std::make_shared<ChTimestepperLeapfrog>(model);
+    }
+}
+
+template <class Model>
+void explicit_run(int kind, int method, bool penalty, std::ostream& bias) {
+    Model model;
+    auto [support, spring, removed] = prepare(model, .025, true);
+    auto system = model.GetSystem();
+    auto stepper = explicit_stepper(method, system.get());
+    if (penalty) {
+        system->SetSolver(std::make_shared<ChSolverLumped>());
+        stepper->SetConstraintsAsPenaltyON(1000., 3.5);
+    } else {
+        system->SetSolver(std::make_shared<ChSolverSparseLU>());
+    }
+    system->SetTimestepper(stepper);
+    for (int frame=1; frame<=12; frame++) {
+        double k = frame>=5 && frame<=8 ? 400. : 10.;
+        spring->SetSpringCoefficient(k);
+        system->Update(UpdateFlags::UPDATE_ALL);
+        if (!system->DoStepDynamics(1./128))
+            throw std::runtime_error("Explicit step failed");
+        ChState x(14,system.get());
+        ChStateDelta v(12,system.get()), a(12,system.get());
+        ChVectorDynamic<> l(10);
+        double t;
+        system->StateGather(x,v,t);
+        system->StateGatherAcceleration(a);
+        system->StateGatherReactions(l);
+        if (!x.allFinite() || !v.allFinite() || !a.allFinite() || !l.allFinite())
+            throw std::runtime_error("Nonfinite state");
+        std::cout << kind << ',' << method << ',' << (penalty ? 1000 : 0) << ',' << (penalty ? 3.5 : 0)
+                  << ',' << frame << ',' << k << ',' << t << ',' << system->GetSolverSolveCount()
+                  << ',' << stepper->GetLumpingError() << ',' << x[0] << ',' << x[1]
+                  << ',' << 2*std::atan2(x[6],x[3]) << ',' << x[7] << ',' << x[8]
+                  << ',' << 2*std::atan2(x[13],x[10]);
+        for (int j : {0,1,5,6,7,11}) std::cout << ',' << v[j];
+        for (int j : {0,1,5,6,7,11}) std::cout << ',' << a[j];
+        for (int j=0; j<10; j++) std::cout << ',' << l[j];
+        std::cout << '\n';
+        if (frame == 12) {
+            bias << kind << ',' << method << ',' << penalty;
+            for (bool forward : {false,true}) {
+                ChVectorDynamic<> qc = ChVectorDynamic<>::Zero(10);
+                system->LoadConstraint_Bias(qc,x,v,t,1.,1./12800,forward,UpdateFlags::UPDATE_ALL_NO_VISUAL);
+                for (int j=0;j<10;j++) bias << ',' << qc(j);
+            }
+            bias << '\n';
+        }
+    }
+}
+
+template <class Model>
+void run(int kind, int frequency, double amplitude, bool redundant, bool reuse, bool policy = false,
+         int restart = -1, const std::string& out = "", const std::string& input = "", int diagnostics = 0, int strategy = 0) {
+    Model model;
+    auto [support,spring,removed] = prepare(model, amplitude, redundant);
+    auto system = model.GetSystem();
     system->SetSolver(std::make_shared<ChSolverSparseLU>());
     auto hht = std::make_shared<Probe>(system.get());
     system->SetTimestepper(hht);
@@ -228,6 +303,17 @@ void run(int kind, int frequency, double amplitude, bool redundant, bool reuse, 
 
 int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
+    if (argc > 2 && std::string(argv[1]) == "--explicit") {
+        std::ofstream bias(argv[2]);
+        bias << std::setprecision(17);
+        for (bool penalty : {false,true}) {
+            for (int method=0;method<6;method++) {
+                explicit_run<ChronoModelL>(0,method,penalty,bias);
+                explicit_run<ChronoModelM>(1,method,penalty,bias);
+            }
+        }
+        return 0;
+    }
     if (argc > 1 && std::string(argv[1]) == "--jacobian") {
         for (int strategy = 1; strategy <= 5; strategy++) {
             run<ChronoModelL>(0, 64, .025, true, true, false, -1, "", "", 0, strategy);
@@ -270,7 +356,9 @@ int main(int argc, char** argv) {
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$build" -isystem "$eigen" \
     "$tmp/reference.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-if [[ ${3:-} == --jacobian ]]; then
+if [[ ${3:-} == --explicit ]]; then
+    OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} "$tmp/reference" --explicit "$out/explicit-slider-bias.csv" > "$out/explicit-slider.csv"
+elif [[ ${3:-} == --jacobian ]]; then
     OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} "$tmp/reference" --jacobian > "$out/slider-assembly-jacobian.csv"
 elif [[ ${3:-} == --convergence ]]; then
     "$tmp/reference" --convergence > "$out/slider-assembly-convergence.txt"
