@@ -14,10 +14,12 @@ use crate::{
 };
 
 mod control;
+pub(crate) mod convergence;
 mod newton;
 mod spatial;
 mod spring;
 pub use control::{StepControl, StepPolicy, StepReport};
+pub use convergence::Convergence;
 pub use spring::Spring;
 
 /// Integration and nonlinear convergence settings.
@@ -57,6 +59,8 @@ pub struct State {
     pub iterations: usize,
     /// Infinity norm of the weighted equilibrium residual in newtons.
     pub residual: f64,
+    /// Final Newton check from step_controlled or step_with_policy.
+    pub convergence: Option<Convergence>,
     // Unweighted endpoint force, including the applied load.
     force: Vec<f64>,
     load: Vec<f64>,
@@ -113,6 +117,7 @@ impl Network {
             history: Vec::new(),
             iterations: 0,
             residual: 0.,
+            convergence: None,
         };
         Ok(Self {
             masses,
@@ -357,6 +362,7 @@ impl Network {
             history,
             iterations: 0,
             residual: 0.,
+            convergence: None,
         };
         Ok(())
     }

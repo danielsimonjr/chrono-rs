@@ -7,7 +7,8 @@
 //! Stiff or strongly nonlinear loads can require smaller steps.
 
 mod slider;
-pub use crate::nonlinear::{StepControl, StepPolicy, StepReport};
+use crate::nonlinear::convergence::{ConvergenceHistory, Update};
+pub use crate::nonlinear::{Convergence, StepControl, StepPolicy, StepReport};
 use crate::{
     dense::{Cholesky, MAX_DOF},
     linear::LinearError,
@@ -149,6 +150,8 @@ impl AdaptiveHht {
 pub struct ControlledStep<const N: usize, const M: usize> {
     pub substeps: Vec<State<N, M>>,
     pub report: StepReport,
+    /// Final correction of the last accepted substep.
+    pub convergence: Convergence,
 }
 
 #[derive(Clone, Copy)]
@@ -156,23 +159,6 @@ struct TrialControl {
     relative: f64,
     multiplier_tolerance: f64,
     policy: StepPolicy,
-}
-
-fn small_update<const N: usize>(
-    delta: &[f64],
-    previous: &[f64; N],
-    relative: f64,
-    absolute: f64,
-) -> Result<bool, LinearError> {
-    let mut norm = 0_f64;
-    for (d, x) in delta.iter().zip(previous) {
-        let weight = relative * x.abs() + absolute;
-        if !weight.is_finite() {
-            return Err(LinearError::NumericalBreakdown);
-        }
-        norm = norm.hypot(d / weight);
-    }
-    Ok(norm < (N as f64).sqrt())
 }
 
 fn dot<const N: usize>(a: &[f64; N], b: &[f64; N]) -> f64 {
@@ -217,7 +203,7 @@ impl<const N: usize, const M: usize> State<N, M> {
             None,
             JacobianUpdate::EveryIteration,
         )
-        .map(|(state, _, _)| state)
+        .map(|(state, _, _, _)| state)
     }
 
     /// Advance one requested interval, retrying nonconverged steps at half
@@ -304,6 +290,7 @@ impl<const N: usize, const M: usize> State<N, M> {
         let margin = control.min_step.min(1e-6);
         let mut current = *self;
         let mut substeps = Vec::new();
+        let mut convergence = None;
         let report = control.advance(dt, hht.max_iterations, policy, |h, elapsed, last| {
             let time = if policy.is_some() {
                 current.time + h
@@ -315,17 +302,24 @@ impl<const N: usize, const M: usize> State<N, M> {
             if policy.is_none() && time > end {
                 return Err(LinearError::NumericalBreakdown);
             }
-            let (mut next, iterations, terminated) =
+            let (mut next, iterations, terminated, check) =
                 current.trial(model, h, time, hht, tolerances, update)?;
             if last && (next.time - end).abs() < margin {
                 next.time = end;
             }
+            convergence = check;
             substeps.push(next);
             current = next;
             Ok((iterations, terminated))
         })?;
+        // Each controlled trial performs at least one Newton correction.
+        let convergence = convergence.ok_or(LinearError::NumericalBreakdown)?;
         *self = current;
-        Ok(ControlledStep { report, substeps })
+        Ok(ControlledStep {
+            report,
+            substeps,
+            convergence,
+        })
     }
 
     fn trial(
@@ -336,7 +330,7 @@ impl<const N: usize, const M: usize> State<N, M> {
         settings: Hht,
         adaptive: Option<TrialControl>,
         update: JacobianUpdate,
-    ) -> Result<(Self, usize, bool), LinearError> {
+    ) -> Result<(Self, usize, bool, Option<Convergence>), LinearError> {
         let Hht {
             alpha,
             force_tolerance,
@@ -377,6 +371,7 @@ impl<const N: usize, const M: usize> State<N, M> {
         let mut gram = vec![0.; M * M];
         let mut factor = None;
         let mut converged = false;
+        let mut checks = ConvergenceHistory::default();
         for iteration in 0..=max_iterations {
             for i in 0..N {
                 let a = self.acceleration[i];
@@ -442,7 +437,7 @@ impl<const N: usize, const M: usize> State<N, M> {
                     && residual.iter().all(|r| r.abs() <= force_tolerance)
                     && rows.iter().all(|r| r.value.abs() <= constraint_tolerance))
             {
-                return Ok((next, iteration, terminated));
+                return Ok((next, iteration, terminated, checks.last));
             }
             if iteration == max_iterations {
                 break;
@@ -450,11 +445,11 @@ impl<const N: usize, const M: usize> State<N, M> {
             let dl = factor.solve(&rhs)?;
             // Chrono checks pre-correction residuals but always applies
             // this iteration's update, including on the last allowed try.
-            if adaptive.is_some() {
-                let force_norm = residual.iter().fold(0_f64, |r, &x| r.hypot(x));
+            let residual_norms = adaptive.map(|settings| {
+                let dynamics = residual.iter().fold(0_f64, |r, &x| r.hypot(x));
                 let violation = rows.iter().fold(0_f64, |r, row| r.hypot(row.value));
-                converged = force_norm < force_tolerance && violation < constraint_tolerance;
-            }
+                (settings, dynamics, violation)
+            });
             for (i, row) in loaded.iter().enumerate() {
                 next.multipliers[i] += dl[i];
                 for (r, j) in residual.iter_mut().zip(row.jacobian) {
@@ -465,15 +460,22 @@ impl<const N: usize, const M: usize> State<N, M> {
                 residual[i] *= inv[i];
                 next.acceleration[i] += residual[i];
             }
-            if let Some(TrialControl {
-                relative,
-                multiplier_tolerance,
-                ..
-            }) = adaptive
-            {
-                converged |=
-                    small_update(&residual, &self.acceleration, relative, force_tolerance)?
-                        && small_update(&dl, &self.multipliers, relative, multiplier_tolerance)?;
+            if let Some((settings, dynamics, violation)) = residual_norms {
+                converged = checks.check(
+                    dynamics,
+                    violation,
+                    settings.relative,
+                    Update {
+                        delta: &residual,
+                        previous: &self.acceleration,
+                        absolute: force_tolerance,
+                    },
+                    Update {
+                        delta: &dl,
+                        previous: &self.multipliers,
+                        absolute: settings.multiplier_tolerance,
+                    },
+                )?;
             }
         }
         Err(LinearError::NoConvergence)

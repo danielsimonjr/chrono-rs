@@ -11,7 +11,7 @@ GetJacobianUpdateMethodAsString(JacobianUpdate jacobian_update)	78	rust/src/cons
 GetNumStepIterations() const	81	rust/src/constrained_hht/slider.rs SliderAssembly::step_counts().iterations	counts().step.iterations	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — All 384 C++ interval and cumulative counters matched in default mode, including rejected attempts.
 GetNumStepSetupCalls() const	84	rust/src/constrained_hht/slider.rs SliderAssembly::step_counts().setup_calls	counts().step.setupCalls	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — All 384 C++ interval and cumulative counters matched in default mode, including rejected attempts.
 GetNumStepSolveCalls() const	87	rust/src/constrained_hht/slider.rs SliderAssembly::step_counts().solve_calls	counts().step.solveCalls	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — All 384 C++ interval and cumulative counters matched in default mode, including rejected attempts.
-GetEstimatedConvergenceRate() const	92	missing	missing	missing — Rate estimate unavailable.
+GetEstimatedConvergenceRate() const	92	rust/src/nonlinear/convergence.rs Convergence.estimated_rate	convergence().estimatedRate	rust/tests/hht_convergence.rs + rust/tests/hht_convergence.mjs — First two corrections yield one. Later estimates use the last three unweighted state correction norms. Undefined ratios map to None or null.
 GetNumIterations() const	95	rust/src/constrained_hht/slider.rs SliderAssembly::counts().iterations	counts().total.iterations	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — All 384 C++ interval and cumulative counters matched in default mode, including rejected attempts.
 GetNumSetupCalls() const	98	rust/src/constrained_hht/slider.rs SliderAssembly::counts().setup_calls	counts().total.setupCalls	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — All 384 C++ interval and cumulative counters matched in default mode, including rejected attempts.
 GetNumSolveCalls() const	101	rust/src/constrained_hht/slider.rs SliderAssembly::counts().solve_calls	counts().total.solveCalls	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — All 384 C++ interval and cumulative counters matched in default mode, including rejected attempts.
@@ -36,8 +36,47 @@ Increment()	196	rust/src/constrained_hht.rs State::trial	stepControlled	rust/tes
 ResetStep()	200	rust/src/constrained_hht.rs State::step_controlled_with_jacobian	stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — HHT specialization. See hht.tsv for scope.
 AcceptStep()	204	rust/src/constrained_hht.rs State::step_controlled_with_jacobian	stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — HHT specialization. See hht.tsv for scope.
 FinalizeStep()	208	rust/src/constrained_hht.rs State::step_controlled_with_jacobian	stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — HHT specialization. See hht.tsv for scope.
-CheckConvergence(int iteration)	212	rust/src/constrained_hht.rs State::trial	stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — HHT specialization. See hht.tsv for scope.
-GetConvergenceReport() const	215	missing	missing	missing — No C++ formatted report.
-GetResidualTestReport() const	218	missing	missing	missing — No C++ formatted report.
-ProcessTerminatedSolve(const std::string& report)	223	rust/src/nonlinear/control.rs StepPolicy.accept_terminated and StepReport.terminated	policy.acceptTerminated and terminated	rust/tests/step_policy.rs + rust/tests/step_policy.mjs — Steps exceeding the correction budget can be rejected or counted. No verbose report strings.
-CalcErrorWeights(const ChVectorDynamic<>& x, double rtol, double atol, ChVectorDynamic<>& ewt)	226	rust/src/constrained_hht.rs small_update	stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — Weighted RMS of correction using the previous state.
+CheckConvergence(int iteration)	212	rust/src/nonlinear/convergence.rs ConvergenceHistory::check	convergence().converged, residualPassed, updatePassed	rust/tests/hht_convergence.rs + rust/tests/hht_convergence.mjs — Pre-correction residual and state and reaction weighted RMS tested on all three model interfaces.
+GetConvergenceReport() const	215	rust/src/nonlinear/convergence.rs Convergence::convergence_report	convergence().convergenceReport	rust/tests/hht_convergence.rs + rust/tests/hht_convergence.mjs — C++ default precision and comparison signs verified in 60 cases. Values at roundoff can differ.
+GetResidualTestReport() const	218	rust/src/nonlinear/convergence.rs Convergence::residual_test_report	convergence().residualTestReport	rust/tests/hht_convergence.rs + rust/tests/hht_convergence.mjs — Both residuals use the state tolerance. Constraint norm at roundoff differs in two live reports.
+ProcessTerminatedSolve(const std::string& report)	223	rust/src/nonlinear/control.rs StepPolicy.accept_terminated and StepReport.terminated	policy.acceptTerminated and terminated	rust/tests/step_policy.rs + rust/tests/step_policy.mjs — Steps exceeding the correction budget can be rejected or counted. Reports available on accepted steps without stderr or verbose logging.
+CalcErrorWeights(const ChVectorDynamic<>& x, double rtol, double atol, ChVectorDynamic<>& ewt)	226	rust/src/nonlinear/convergence.rs Update::wrms	convergence().stateWrms and multiplierWrms	rust/tests/hht_convergence.rs + rust/tests/hht_convergence.mjs — Uses relative tolerance against the previous state and separate absolute weights for acceleration and reaction.
+ChTimestepperEulerImplicit(ChIntegrableIIorder* intgr = nullptr)	293	missing	missing	missing — No dedicated concrete integrator port.
+GetType() const override	295	missing	missing	missing — No type query for this concrete timestepper.
+GetIntegrable() const override	298	missing	missing	missing — No raw integrable handle exposed.
+OnAdvance(double dt) override	301	missing	missing	missing — No dedicated concrete integrator port.
+ArchiveOut(ChArchiveOut& archive) override	304	missing	missing	missing — No standalone archive for this concrete timestepper.
+ArchiveIn(ChArchiveIn& archive) override	307	missing	missing	missing — No standalone archive for this concrete timestepper.
+ChTimestepperEulerImplicitLinearized(ChIntegrableIIorder* intgr = nullptr)	319	missing	missing	missing — No dedicated concrete integrator port.
+GetType() const override	321	missing	missing	missing — No type query for this concrete timestepper.
+GetIntegrable() const override	324	missing	missing	missing — No raw integrable handle exposed.
+OnAdvance(double dt) override	327	rust/src/truss.rs Mesh::step_chrono_implicit	createMesh.step(dt, "chronoImplicit")	rust/tests/fea_tetra_implicit.rs + rust/tests/fea_tetra_implicit.mjs — Linearized corotational tetrahedron with prescribed nodes and SparseQR C++ references.
+ArchiveOut(ChArchiveOut& archive) override	330	missing	missing	missing — No standalone archive for this concrete timestepper.
+ArchiveIn(ChArchiveIn& archive) override	333	missing	missing	missing — No standalone archive for this concrete timestepper.
+ChTimestepperEulerImplicitProjected(ChIntegrableIIorder* intgr = nullptr)	345	missing	missing	missing — No dedicated concrete integrator port.
+GetType() const override	347	missing	missing	missing — No type query for this concrete timestepper.
+GetIntegrable() const override	350	missing	missing	missing — No raw integrable handle exposed.
+OnAdvance(double dt) override	353	missing	missing	missing — No dedicated concrete integrator port.
+ArchiveOut(ChArchiveOut& archive) override	356	missing	missing	missing — No standalone archive for this concrete timestepper.
+ArchiveIn(ChArchiveIn& archive) override	359	missing	missing	missing — No standalone archive for this concrete timestepper.
+ChTimestepperTrapezoidal(ChIntegrableIIorder* intgr = nullptr)	381	missing	missing	missing — No dedicated concrete integrator port.
+GetType() const override	383	missing	missing	missing — No type query for this concrete timestepper.
+GetIntegrable() const override	386	missing	missing	missing — No raw integrable handle exposed.
+OnAdvance(double dt) override	389	missing	missing	missing — No dedicated concrete integrator port.
+ArchiveOut(ChArchiveOut& archive) override	392	missing	missing	missing — No standalone archive for this concrete timestepper.
+ArchiveIn(ChArchiveIn& archive) override	395	missing	missing	missing — No standalone archive for this concrete timestepper.
+ChTimestepperTrapezoidalLinearized(ChIntegrableIIorder* intgr = nullptr)	406	missing	missing	missing — No dedicated concrete integrator port.
+GetType() const override	408	missing	missing	missing — No type query for this concrete timestepper.
+GetIntegrable() const override	411	missing	missing	missing — No raw integrable handle exposed.
+OnAdvance(double dt) override	414	missing	missing	missing — No dedicated concrete integrator port.
+ArchiveOut(ChArchiveOut& archive) override	417	missing	missing	missing — No standalone archive for this concrete timestepper.
+ArchiveIn(ChArchiveIn& archive) override	420	missing	missing	missing — No standalone archive for this concrete timestepper.
+ChTimestepperNewmark(ChIntegrableIIorder* intgr = nullptr)	441	rust/src/newmark.rs Newmark::new	createDynamics.initialize	rust/tests/beam_transient.rs + rust/tests/beam_transient.mjs — Average acceleration for a linear system with prescribed degrees eliminated.
+GetType() const override	443	missing	missing	missing — No type query for this concrete timestepper.
+GetIntegrable() const override	446	missing	missing	missing — No raw integrable handle exposed.
+SetGammaBeta(double gamma_val, double beta_val)	456	missing	missing	missing — General Newmark coefficients unavailable.
+GetGamma() const	458	missing	missing	missing — General Newmark coefficients unavailable.
+GetBeta() const	460	missing	missing	missing — General Newmark coefficients unavailable.
+OnAdvance(double dt) override	463	rust/src/newmark.rs Newmark::step	createDynamics.step	rust/tests/beam_transient.rs + rust/tests/beam_transient.mjs — Average acceleration for a linear system with prescribed degrees eliminated.
+ArchiveOut(ChArchiveOut& archive) override	466	missing	missing	missing — No standalone archive for this concrete timestepper.
+ArchiveIn(ChArchiveIn& archive) override	469	missing	missing	missing — No standalone archive for this concrete timestepper.

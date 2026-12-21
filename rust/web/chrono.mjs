@@ -23,7 +23,7 @@ export async function createSliderPendulum(source, {
             check(Number.isFinite(dt) && wasm.slider_hht_step(dt));
             return state();
         },
-        ...implicitCheckpoint(wasm),
+        ...implicitControl(wasm, wasm.slider_hht_convergence),
         stepControlled: sliderControl(wasm, "slider_hht_controlled", decode, 17, stiffness),
     };
 }
@@ -83,7 +83,7 @@ export async function createSliderAssembly(source, {
         },
         get numTerminated() { return wasm.slider_assembly_terminated(); },
         state: () => decode(geometryResult(wasm, wasm.slider_assembly_state())),
-        ...implicitCheckpoint(wasm),
+        ...implicitControl(wasm, wasm.slider_assembly_convergence),
         stepControlled: sliderControl(wasm, "slider_assembly_controlled", decode, 47, stiffness),
     };
 }
@@ -104,8 +104,26 @@ function restoredControl(wasm, count) {
 
 // The two numeric ChCheckpointWriter entries do not include model state,
 // settings or work counters. Merge the result into stepControlled options.
-function implicitCheckpoint(wasm) {
+function implicitControl(wasm, readConvergence) {
     return {
+        // Final correction of the last accepted controlled step. An undefined
+        // logarithmic rate estimate is reported as null.
+        convergence() {
+            const count = readConvergence(0);
+            if (!count) return null;
+            check(count === 9);
+            const [dynamicsResidual, constraintViolation, stateWrms, multiplierWrms,
+                absoluteTolerance, rate, defined, residual, update] = geometryResult(wasm, count);
+            function report(kind) {
+                const size = readConvergence(kind);
+                check(size > 0);
+                return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+            }
+            return { dynamicsResidual, constraintViolation, stateWrms, multiplierWrms,
+                absoluteTolerance, estimatedRate: defined ? rate : null,
+                residualPassed: !!residual, updatePassed: !!update, converged: !!(residual || update),
+                residualTestReport: report(1), convergenceReport: report(2) };
+        },
         saveInternalState(control = {}) {
             return geometryResult(wasm, wasm.implicit_save_internal_state(...internalValues(control)));
         },
@@ -814,6 +832,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const data = Array.from(geometryResult(wasm, size));
             counts.bodies++;
             return rearChassisHandles(data);
+        },
+        // Read-only single-pin M113. Travel deflects the arms and idler,
+        // leaving the shoe chains at their assembled chassis-relative poses.
+        m113Components(options = {}) {
+            return m113Components(wasm, options);
         },
         // Read-only static track layout. "left" and "right" select M113 presets.
         // A positive missingDistance signals an open, undersized chain.
@@ -1601,6 +1624,15 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             drive(0, a, b, axis, [0, 0, 0], speed, maxTorque),
         addLinearMotor: (a, b, point, axis, speed, maxForce) =>
             drive(1, a, b, point, axis, speed, maxForce),
+        // Integrate speed and correct displacement drift. recoverySpeed
+        // limits only the correction, with no bound on the motor force.
+        addTrackedLinearMotor: (a, b, point, axis, speed, recoverySpeed = .6) =>
+            drive(4, a, b, point, axis, speed, recoverySpeed),
+        linearMotorTarget(handle) {
+            const value = wasm.linear_motor_target(index(handle, 2 ** 31));
+            check(Number.isFinite(value));
+            return value;
+        },
         addGear: (a, b, axisA, axisB, ratio) => drive(2, a, b, axisA, axisB, ratio),
         // World directions for the pinion shaft and rack travel. Radius in metres, angles in radians.
         addRackPinion(a, b, shaft, direction, radius, pressure = 0, helix = 0) {
@@ -4050,7 +4082,7 @@ function spatialApi(wasm, { nodes, bars = [], gravity = [0, 0, 0], ...options },
 function networkApi(wasm, n) {
     const zero = new Float64Array(n);
     return {
-        ...implicitCheckpoint(wasm),
+        ...implicitControl(wasm, wasm.network_convergence),
         initialize({ displacement = zero, velocity = zero, load = zero } = {}) {
             check([displacement, velocity, load].every(v => v?.length === n));
             writeVectors(wasm, wasm.mesh_values, displacement, velocity, load);
@@ -7993,7 +8025,7 @@ export async function createVariables(source, options = {}) {
 
 // Snapshot createVariables instances in insertion order, with optional local
 // KRM blocks and scalar two-variable Jacobians. Input objects stay independent.
-export async function createDescriptor(source, options) {
+function loadDescriptor(wasm, options) {
     const record = o => Object.prototype.toString.call(o) === "[object Object]";
     check(record(options));
     const { variables, blocks = [], constraints = [], massFactor = 1, ...unknown } = options;
@@ -8035,9 +8067,14 @@ export async function createDescriptor(source, options) {
         append([ids[0], ids[1], bias, compliance, lambda, Number(disabled), Number(unilateral)],
             jacobian[0], jacobian[1]);
     }
-    const wasm = await instantiate(source);
     writeVectors(wasm, wasm.mesh_values, ...parts);
     check(wasm.descriptor_new(variables.length, blocks.length, constraints.length, massFactor));
+    return blocks.length;
+}
+
+export async function createDescriptor(source, options) {
+    const wasm = await instantiate(source);
+    let blockCount = loadDescriptor(wasm, options);
     const integer = i => Number.isInteger(i) && i >= 0 && i <= 250000;
     const query = (kind, a = [], b = [], index = 0, scale = 1) => {
         check(integer(a?.length) && integer(b?.length) && integer(index) && Number.isFinite(scale));
@@ -8054,9 +8091,34 @@ export async function createDescriptor(source, options) {
         check(typeof oneIndexed === "boolean");
         return matrixText(wasm, wasm.descriptor_diagnostic(field, oneIndexed));
     };
-    const meta = query(0);
+    const record = o => Object.prototype.toString.call(o) === "[object Object]";
+    let meta = query(0);
+    let generation = 0;
     return {
-        activeDofs: meta[0], activeConstraints: meta[1], offsets: Array.from(meta.subarray(4)),
+        get activeDofs() { return meta[0]; },
+        get activeConstraints() { return meta[1]; },
+        get offsets() { return Array.from(meta.subarray(4)); },
+        // Collect references, then snapshot all of them at endInsertion.
+        // Reject a stale writer after a competing submission succeeds.
+        beginInsertion() {
+            const version = generation;
+            const variables = [], constraints = [], blocks = [];
+            const insert = list => value => {
+                check(version === generation && list.length < 4096);
+                return list.push(value) - 1;
+            };
+            return {
+                insertVariables: insert(variables),
+                insertConstraint: insert(constraints),
+                insertKrmBlock: insert(blocks),
+                endInsertion() {
+                    check(version === generation);
+                    blockCount = loadDescriptor(wasm, {variables, constraints, blocks, massFactor:query(0)[2]});
+                    meta = query(0);
+                    generation++;
+                }
+            };
+        },
         matrixBlocks(oneIndexed = true) {
             return {H: diagnostic(0,oneIndexed), Cq: diagnostic(1,oneIndexed), E: diagnostic(2,oneIndexed),
                 f: diagnostic(3,oneIndexed), b: diagnostic(4,oneIndexed)};
@@ -8073,11 +8135,15 @@ export async function createDescriptor(source, options) {
         },
         get supportsSchur() { return Boolean(query(0)[3]); },
         get hasMassInverse() { return Boolean(query(16)[0]); },
-        blockCount: blocks.length,
+        get blockCount() { return blockCount; },
         setMassInverse: values => set(4, values),
         feasibility() {
             const [violation, complementarity] = query(17);
             return {violation, complementarity};
+        },
+        setFrictionAveraging(starts) {
+            check(Array.isArray(starts) && starts.length <= meta[1] / 3 && starts.every(integer));
+            set(8, starts);
         },
         schurDiagonal: () => query(18),
         schurRhs: () => query(19),
@@ -11138,6 +11204,31 @@ export async function createFmiDrive(source) {
     const variables = Object.freeze(["step_size", "driveshaft_torque", "wheel_FL.moment.y",
         "wheel_FR.moment.y", "wheel_RL.moment.y", "wheel_RR.moment.y", "driveshaft_speed",
         "wheel_FL.ang_vel.y", "wheel_FR.ang_vel.y", "wheel_RL.ang_vel.y", "wheel_RR.ang_vel.y"]);
+    return fmiComponent(wasm, variables);
+}
+
+// Free chassis with HMMWV shaft ratios and spinning spindles. The steering
+// signal commands normalized kingpin torque. Wheel loads use world axes.
+export async function createFmiVehicle(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.fmi_vehicle_instantiate === "function");
+    wasm.fmi_vehicle_instantiate();
+    const wheels = ["wheel_FL", "wheel_FR", "wheel_RL", "wheel_RR"];
+    const names = ["step_size", "driveshaft_torque", "steering"];
+    function add(part, signals) {
+        for (const signal of signals) {
+            const suffixes = signal.startsWith("rot") ? ["e0", "e1", "e2", "e3"] : ["x", "y", "z"];
+            for (const axis of suffixes) names.push(`${part}.${signal}.${axis}`);
+        }
+    }
+    for (const wheel of wheels) add(wheel, ["point", "force", "moment"]);
+    names.push("driveshaft_speed");
+    add("ref_frame", ["pos", "rot", "pos_dt", "rot_dt"]);
+    for (const wheel of wheels) add(wheel, ["pos", "rot", "lin_vel", "ang_vel"]);
+    return fmiComponent(wasm, Object.freeze(names));
+}
+
+function fmiComponent(wasm, variables) {
     function reference(name) {
         const id = variables.indexOf(name);
         check(id >= 0);
@@ -12635,5 +12726,114 @@ export async function createMulticoreSpheres(source, {
             for (let i = 0; i < count; ++i) data.set(out.subarray(i * 6, i * 6 + 6), 5 + i * 8);
             return { spheres: state(), contacts };
         },
+    };
+}
+
+function m113Components(wasm, options) {
+    const record = x => Object.prototype.toString.call(x) === "[object Object]";
+    check(record(options) && typeof wasm.track_m113_components === "function");
+    const { chassis = {}, left, right, ...unknown } = options;
+    const { p, q, rest } = poseFields(chassis);
+    check(!Object.keys(unknown).length && !Object.keys(rest).length);
+    function travel(side = {}) {
+        check(record(side));
+        const zero = [0, 0, 0, 0, 0];
+        const { angles = zero, speeds = zero, idlerPosition = 0, idlerSpeed = 0, ...extra } = side;
+        check(!Object.keys(extra).length);
+        for (const v of [angles, speeds]) {
+            check((Array.isArray(v) || ArrayBuffer.isView(v)) && v.length === 5);
+        }
+        return [angles, speeds, [idlerPosition, idlerSpeed]];
+    }
+    writeVectors(wasm, wasm.mesh_values, p, q, ...travel(left), ...travel(right));
+    const data = geometryResult(wasm, wasm.track_m113_components());
+    let i = 0;
+    const read = () => data[i++];
+    const xyz = () => [read(), read(), read()];
+    const frame = () => ({ position: xyz(), rotation: [read(), read(), read(), read()] });
+    const body = () => ({ ...frame(), mass: read(), inertia: xyz() });
+    const axial = () => ({ length: read(), velocity: read(), force: read() });
+    function properties() {
+        const mass = read(), com = xyz(), [x, y, z] = xyz(), [xy, xz, yz] = xyz();
+        return { mass, com, inertia: [[x, xy, xz], [xy, y, yz], [xz, yz, z]] };
+    }
+    function station() {
+        const arm = body(), wheel = body(), armChassis = xyz(), armWheel = xyz();
+        const shockC = xyz(), shockA = xyz(), angle = read(), speed = read(), springTorque = read();
+        const shock = axial();
+        return { arm, wheel, armChassis, armWheel, shockC, shockA, angle, speed,
+            springTorque, shock: shock.length === 0 ? null : shock };
+    }
+    function side(count) {
+        const sprocket = body();
+        const idler = { carrier: body(), wheel: body(), carrierChassis: xyz(),
+            tsdaChassis: xyz(), tsdaCarrier: xyz(), tensioner: axial() };
+        const suspensions = Array.from({ length: 5 }, station);
+        check(read() === count);
+        const shoes = Array.from({ length: count }, body);
+        return { sprocket, idler, suspensions, shoes, properties: properties() };
+    }
+    const model = { chassis: body(), driver: frame(), left: side(63), right: side(64), properties: properties() };
+    check(i === data.length);
+    return model;
+}
+
+// Local subscriptions with ROS 2 LaserScan CDR packets. The caller owns any
+// external transport and supplies decoded driver fields before update().
+export async function createRosVehicle(source, {
+    frameId = "lidar", width, fov, far, sensorRate, publishRate = sensorRate, driverRate = 0,
+} = {}) {
+    check(typeof frameId === "string" && frameId.length <= 4096 && !/[\uD800-\uDFFF]/u.test(frameId));
+    check(Number.isInteger(width) && width > 0 && width <= 65536);
+    check([fov, far, sensorRate, publishRate, driverRate].every(Number.isFinite));
+    const wasm = await instantiate(source);
+    writeText(wasm, frameId);
+    check(wasm.ros_vehicle_init(width, fov, far, sensorRate, publishRate, driverRate));
+    function subscription(id) {
+        check(Number.isInteger(id) && id > 0 && id <= 0xffffffff);
+        return id;
+    }
+    return {
+        subscribe() {
+            const id = wasm.ros_vehicle_subscribe() >>> 0;
+            check(id !== 0);
+            return id;
+        },
+        unsubscribe(id) { check(wasm.ros_vehicle_unsubscribe(subscription(id))); },
+        receive(id) {
+            const n = wasm.ros_vehicle_receive(subscription(id));
+            check(n >= 0);
+            return n ? new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, n).slice() : null;
+        },
+        publishDriver({steering, throttle, braking}) {
+            check([steering, throttle, braking].every(Number.isFinite));
+            check(wasm.ros_vehicle_driver(steering, throttle, braking));
+        },
+        // Supply a single-return world.scan() frame, interleaved [range,
+        // intensity, ...] samples, or null for warm-up. Take only row zero.
+        update(time, dt, scan = null) {
+            check(Number.isFinite(time) && Number.isFinite(dt));
+            if (scan !== null) {
+                let pairs = scan;
+                if (scan.data !== undefined) {
+                    check(scan.returnsPerBeam === 1 && scan.width === width);
+                    check(Number.isInteger(scan.height) && scan.height > 0 && width * scan.height <= 2 ** 21 &&
+                        scan.data?.length === 6 * width * scan.height);
+                    pairs = new Float64Array(2 * width);
+                    for (let i = 0; i < width; ++i) {
+                        check(Number.isFinite(scan.data[6 * i]) && Number.isFinite(scan.data[6 * i + 1]));
+                        pairs[2 * i] = scan.data[6 * i];
+                        pairs[2 * i + 1] = scan.data[6 * i + 1];
+                    }
+                }
+                check(pairs.length === width * 2);
+                writeVectors(wasm, wasm.mesh_values, pairs);
+            }
+            const n = wasm.ros_vehicle_update(time, dt, scan === null ? 0 : width);
+            check(n === 6);
+            const [steering, throttle, brake, driverTicks, scanTicks, published] = geometryResult(wasm, n);
+            return { inputs: {steering, throttle, brake}, driverTicks, scanTicks, published: !!published };
+        },
+        shutdown() { wasm.ros_vehicle_shutdown(); },
     };
 }

@@ -7,10 +7,14 @@ use crate::{
     shaft::{checkpoint::Train, Link},
 };
 
+mod components;
 mod drive;
 mod json;
 mod simple;
 mod single_pin;
+pub use components::{
+    m113_components, AxialLoad, M113Components, M113Idler, M113Side, M113Suspension, M113Travel,
+};
 pub use drive::{M113Track, ShoeState, TrackState};
 pub use simple::{brake_inputs, simple_split};
 pub use single_pin::{

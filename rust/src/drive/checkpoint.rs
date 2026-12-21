@@ -38,6 +38,18 @@ impl Drive {
                 w.u8(1)?;
                 w.vec3(local_b)
             }
+            Kind::TrackedLinear {
+                local_a,
+                local_b,
+                target,
+                recovery_speed,
+            } => {
+                w.u8(9)?;
+                w.vec3(local_a)?;
+                w.vec3(local_b)?;
+                w.f64(target)?;
+                w.f64(recovery_speed)
+            }
             Kind::Steering {
                 neutral,
                 travel,
@@ -106,6 +118,21 @@ impl Drive {
         let kind = match r.u8()? {
             0 => Kind::Rotation,
             1 => Kind::Linear { local_b: r.vec3()? },
+            9 if limit.is_none() => {
+                let local_a = r.vec3()?;
+                let local_b = r.vec3()?;
+                let target = r.f64()?;
+                let recovery_speed = r.f64()?;
+                if recovery_speed < 0. {
+                    return None;
+                }
+                Kind::TrackedLinear {
+                    local_a,
+                    local_b,
+                    target,
+                    recovery_speed,
+                }
+            }
             2 if speed == 0.0 && limit.is_none() => {
                 let axis_b = unit_axis(r)?;
                 let ratio = r.f64()?;

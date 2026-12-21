@@ -381,3 +381,78 @@ pub extern "C" fn track_drive_state() -> usize {
         })
     })
 }
+
+/// M113 component geometry and loads for prescribed left and right travel.
+/// Input: chassis pose followed by five angles, five rates, idler position
+/// and speed for each side. Return the number of output doubles.
+#[no_mangle]
+pub extern "C" fn track_m113_components() -> usize {
+    use crate::composite::{Component, MassProperties};
+    fn travel(x: &[f64]) -> track::M113Travel {
+        track::M113Travel {
+            angles: std::array::from_fn(|i| x[i]),
+            speeds: std::array::from_fn(|i| x[5 + i]),
+            idler_position: x[10],
+            idler_speed: x[11],
+        }
+    }
+    fn body(data: &mut Vec<f64>, c: &Component) {
+        data.extend(super::geometry::fields(c.frame));
+        data.extend([c.mass, c.inertia[0][0], c.inertia[1][1], c.inertia[2][2]]);
+    }
+    fn properties(data: &mut Vec<f64>, p: MassProperties) {
+        let a = p.inertia;
+        data.extend([
+            p.mass, p.com.x, p.com.y, p.com.z, a[0][0], a[1][1], a[2][2], a[0][1], a[0][2], a[1][2],
+        ]);
+    }
+    fn axial(data: &mut Vec<f64>, load: Option<track::AxialLoad>) {
+        data.extend(load.map_or([0.; 3], |a| [a.length, a.velocity, a.force]));
+    }
+    DATA.with_borrow_mut(|data| {
+        let [x, y, z, w, i, j, k, input @ ..] = data.as_slice() else {
+            return 0;
+        };
+        if input.len() != 24 {
+            return 0;
+        }
+        let reference = super::geometry::pose([*x, *y, *z, *w, *i, *j, *k]);
+        let Some(model) = track::m113_components(reference, travel(input), travel(&input[12..]))
+        else {
+            return 0;
+        };
+        data.clear();
+        body(data, &model.chassis);
+        data.extend(super::geometry::fields(model.driver));
+        for side in [model.left, model.right] {
+            body(data, &side.sprocket);
+            let idler = side.idler;
+            body(data, &idler.carrier);
+            body(data, &idler.wheel);
+            for p in [
+                idler.carrier_chassis,
+                idler.tsda_chassis,
+                idler.tsda_carrier,
+            ] {
+                data.extend([p.x, p.y, p.z]);
+            }
+            axial(data, Some(idler.tensioner));
+            for s in side.suspensions {
+                body(data, &s.arm);
+                body(data, &s.wheel);
+                for p in [s.arm_chassis, s.arm_wheel, s.shock_c, s.shock_a] {
+                    data.extend([p.x, p.y, p.z]);
+                }
+                data.extend([s.angle, s.speed, s.spring_torque]);
+                axial(data, s.shock);
+            }
+            data.push(side.shoes.len() as f64);
+            for shoe in &side.shoes {
+                body(data, shoe);
+            }
+            properties(data, side.properties);
+        }
+        properties(data, model.properties);
+        data.len()
+    })
+}

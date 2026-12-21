@@ -11,6 +11,9 @@ type Handle = *mut c_void;
 type Status = i32;
 const OK: Status = 0;
 const ERROR: Status = 3;
+#[cfg(fmi_vehicle)]
+const GUID: &[u8] = b"{4b82659e-164d-4d2d-b72b-b71f8cebae1b}";
+#[cfg(not(fmi_vehicle))]
 const GUID: &[u8] = b"{1ae9590c-bc9c-45c5-b9fc-019749b33634}";
 
 #[no_mangle]
@@ -41,7 +44,12 @@ pub unsafe extern "C" fn fmi2Instantiate(
     {
         return null_mut();
     }
-    Box::into_raw(Box::new(VehicleDrive::instantiate())).cast()
+    let drive = if cfg!(fmi_vehicle) {
+        VehicleDrive::instantiate_vehicle()
+    } else {
+        VehicleDrive::instantiate()
+    };
+    Box::into_raw(Box::new(drive)).cast()
 }
 
 #[no_mangle]

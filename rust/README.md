@@ -1442,6 +1442,25 @@ step requests.
   longitudinal slip. `createM113Track` simulates either the left or right
   full single-pin chain on a fixed chassis without terrain or gravity.
 
+### Controlled motion and vehicle interfaces
+
+- `addTrackedLinearMotor` follows a commanded speed between two anchors.
+  Use a prismatic guide separately. `linearMotorTarget` reports the integrated
+  command, including after restart. The recovery limit bounds this motor’s
+  correction. It does not apply to the other joints.
+- `convergence()` reports the final accepted Newton trial. Inspect residual
+  and weighted update checks independently. An undefined rate is `null`.
+- `world.m113Components({chassis, left, right})` gives world hardpoints,
+  mass and inertia and suspension loads at prescribed travel. The shoes
+  retain the nominal layout under arm and idler motion.
+- `createRosVehicle` schedules decoded steering and pedal commands and
+  publishes single-return LaserScan packets to local subscribers. The
+  host handles discovery, transport and decoding of driver messages.
+- `createFmiVehicle` simulates a free chassis with four driven wheels,
+  direct steering torques and rigid mounts. Run the same model with
+  [FMI 2.0](fmi2/README.md) on Linux. The optional `--vehicle` argument
+  selects the model in the FMU packager and C++ reference generator.
+
 ### Profiling and step policies
 
 `profiler::Profiler` takes monotonic microsecond timestamps. JavaScript
@@ -1573,8 +1592,18 @@ applied to the body.
 ### Assembly and attached mesh data
 
 `createDescriptor` takes a snapshot of variable blocks, KRM blocks
-and scalar constraints with zero-based indices. Rebuild the descriptor
-to change its topology. The mass factor scales the mass contribution.
+and scalar constraints with zero-based indices. To replace the layout,
+call `beginInsertion()` on the descriptor. On the returned batch call
+`insertVariables`, `insertKrmBlock` and `insertConstraint`, then
+`endInsertion()`. Variable indices start at zero in each batch. Validation
+failure leaves the old system intact. A successful replacement retains
+the mass factor and clears the supplied inverse and any friction groups.
+
+`setFrictionAveraging([1, 5])` averages the Schur diagonal in stored rows
+1–3 and 5–7. Each group must have three active rows on the same pair of
+variables. Use `[]` to disable averaging. Only the local inverse uses this
+preconditioner. The product and scalar projection rules stay unchanged.
+
 Choose `readLumpedArchive` or `readLumpedPsorArchive` explicitly for
 standalone by-value JSON. Both Chrono solvers report `CUSTOM`.
 

@@ -1,8 +1,8 @@
 //! FMI 2.0 Co-Simulation subset of Chrono's FMU_WheeledVehicle.
 //!
-//! A fixed-housing HMMWV 4WD dynamometer, with a spinning spindle and rim
-//! on each half shaft. Only the axial wheel loads and speeds are exposed.
-//! The optional native adapter in `rust/fmi2` packages this same component.
+//! A fixed-housing HMMWV 4WD dynamometer or a free rolling rig with
+//! steering knuckles and full wheel loads. The optional native adapter in
+//! `rust/fmi2` packages either model.
 //! This module does not load third-party FMUs.
 use crate::{
     coupled::Couplings,
@@ -12,7 +12,11 @@ use crate::{
     shaft::{checkpoint::Train, Shaft},
 };
 
-/// Real value references are the zero-based indices into this table.
+mod vehicle;
+pub use vehicle::vehicle_variables;
+use vehicle::Rig;
+
+/// Dynamometer Real value references are the zero-based indices into this table.
 /// The first variable is a fixed parameter, the next five are inputs,
 /// and the final five are outputs. Units are s, N·m, and rad/s respectively.
 pub const VARIABLES: [&str; 11] = [
@@ -43,18 +47,24 @@ struct Assembly {
     train: Train,
     links: Couplings,
     drive: usize,
+    rig: Option<Rig>,
 }
 
 impl Assembly {
-    fn new() -> Option<Self> {
-        let mut system = System::new(Vec3::ZERO);
-        let mut body = Body::new(1., Vec3::ZERO).ok()?;
-        body.fixed = true;
+    fn new(mobile: bool) -> Option<Self> {
+        let mut system = System::new(if mobile { Vec3::Z * -9.81 } else { Vec3::ZERO });
+        let body = if mobile {
+            Rig::chassis()?
+        } else {
+            let mut body = Body::new(1., Vec3::ZERO).ok()?;
+            body.fixed = true;
+            body
+        };
         let housing = system.add_body(body);
         // Exact axial reduction of the fixed-housing HMMWV_Vehicle_4WD
         // suspension shafts, spindles and bare HMMWV_Wheel rims.
         let wheel = Shaft {
-            inertia: 0.4 + 0.07352 + 0.6243,
+            inertia: if mobile { 0.4 } else { 0.4 + 0.07352 + 0.6243 },
             angle: 0.,
             speed: 0.,
             torque: 0.,
@@ -65,6 +75,11 @@ impl Assembly {
             ..Train::default()
         };
         let mut links = Couplings::default();
+        let rig = if mobile {
+            Some(Rig::install(&mut system, &train, &mut links, housing)?)
+        } else {
+            None
+        };
         let drive =
             Driveline4WD::hmmwv(&system, &mut train, &mut links, housing, [0, 1, 2, 3])?.drive;
         Some(Self {
@@ -72,6 +87,7 @@ impl Assembly {
             train,
             links,
             drive,
+            rig,
         })
     }
 }
@@ -84,7 +100,8 @@ pub struct VehicleDrive {
     time: f64,
     stop: Option<f64>,
     configured: bool,
-    values: [f64; 6],
+    mobile: bool,
+    values: [f64; 39],
     assembly: Option<Assembly>,
 }
 
@@ -95,13 +112,29 @@ impl Default for VehicleDrive {
 }
 
 impl VehicleDrive {
+    /// Fixed dynamometer with references in [VARIABLES].
     pub fn instantiate() -> Self {
+        Self::new(false)
+    }
+
+    /// Free rolling 4WD rig with references in [vehicle_variables].
+    /// Steering in `[-1, 1]` commands ±40 N·m on each front kingpin.
+    /// The rigid bearing mounts have no suspension travel. Tires and road
+    /// are external, supplying world-space loads at communication points.
+    pub fn instantiate_vehicle() -> Self {
+        Self::new(true)
+    }
+
+    fn new(mobile: bool) -> Self {
+        let mut values = [0.; 39];
+        values[0] = 1e-3;
         Self {
             phase: Phase::Instantiated,
             time: 0.,
             stop: None,
             configured: false,
-            values: [1e-3, 0., 0., 0., 0., 0.],
+            mobile,
+            values,
             assembly: None,
         }
     }
@@ -136,12 +169,20 @@ impl VehicleDrive {
 
     pub fn exit_initialization_mode(&mut self) -> Option<()> {
         (self.phase == Phase::Initialization).then_some(())?;
-        self.assembly = Some(Assembly::new()?);
+        self.assembly = Some(Assembly::new(self.mobile)?);
         self.phase = Phase::Step;
         Some(())
     }
 
     pub fn get_real(&self, reference: u32) -> Option<f64> {
+        if self.mobile {
+            let index = reference as usize;
+            return self
+                .values
+                .get(index)
+                .copied()
+                .or_else(|| Rig::output(self.assembly.as_ref(), index));
+        }
         match reference {
             0..=5 => Some(self.values[reference as usize]),
             6..=10 => Some(self.assembly.as_ref().map_or(0., |a| {
@@ -163,7 +204,10 @@ impl VehicleDrive {
         }
         let mut values = self.values;
         for &(reference, value) in batch {
-            if !value.is_finite() || (reference == 0 && (value <= 0. || self.phase == Phase::Step))
+            if !value.is_finite()
+                || (!self.mobile && reference >= 6)
+                || (self.mobile && reference == 2 && value.abs() > 1.)
+                || (reference == 0 && (value <= 0. || self.phase == Phase::Step))
             {
                 return None;
             }
@@ -173,7 +217,7 @@ impl VehicleDrive {
         Some(())
     }
 
-    /// Hold the torques over a communication interval. The last internal step
+    /// Hold the inputs over a communication interval. The last internal step
     /// may be shorter than step_size. Limit each request to 4096 substeps.
     pub fn do_step(&mut self, current: f64, interval: f64) -> Option<()> {
         // Permit host clock rounding (e.g. i * dt versus repeated addition),
@@ -198,8 +242,12 @@ impl VehicleDrive {
         }
         let mut a = self.assembly.clone()?;
         a.train.shafts[a.drive].torque = self.values[1];
-        for (shaft, moment) in a.train.shafts[..4].iter_mut().zip(&self.values[2..]) {
-            shaft.torque = -moment;
+        if let Some(rig) = &a.rig {
+            rig.apply(&mut a.system, &self.values)?;
+        } else {
+            for (shaft, moment) in a.train.shafts[..4].iter_mut().zip(&self.values[2..]) {
+                shaft.torque = -moment;
+            }
         }
         for i in 0..4096 {
             let remaining = interval - i as f64 * self.values[0];
@@ -221,6 +269,6 @@ impl VehicleDrive {
     }
 
     pub fn reset(&mut self) {
-        *self = Self::instantiate();
+        *self = Self::new(self.mobile);
     }
 }
