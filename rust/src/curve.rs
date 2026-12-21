@@ -69,14 +69,17 @@ fn solve(rhs: &mut [Vec3], end_diagonal: f64) {
 
 impl BezierCurve {
     /// Natural cubic spline for an open path, periodic spline for a closed path.
-    /// The first point may be repeated at the end of a closed point list.
+    /// A closed list retains a final point within 1 mm of the first,
+    /// otherwise an extra segment returns to the first point.
     pub fn new(mut points: Vec<Vec3>, closed: bool) -> Option<Self> {
         if points.len() < 2 || !points.iter().all(|p| p.is_finite()) {
             return None;
         }
-        if closed && (points[0] - *points.last()?).norm_squared() <= 1e-6 {
-            points.pop();
-        }
+        let end = if closed && (points[0] - *points.last()?).norm_squared() <= 1e-6 {
+            points.pop()?
+        } else {
+            points[0]
+        };
         let n = points.len();
         if closed && n < 3 {
             return None;
@@ -88,8 +91,10 @@ impl BezierCurve {
             tangent[i] = (points[i + 1] - points[i - 1]) * 3.0;
         }
         if closed {
-            tangent[0] = (points[1] - points[n - 1]) * 3.0;
-            tangent[n - 1] = (points[0] - points[n - 2]) * 3.0;
+            // ChBezierCurve couples the end slopes even when the supplied
+            // final position differs slightly from the initial one.
+            tangent[0] = (points[1] - points[n - 1] + (end - points[0])) * 3.0;
+            tangent[n - 1] = (end - points[n - 2]) * 3.0;
             // The periodic matrix is the tridiagonal system plus u u^T,
             // u = [1,0,...,0,1]. Sherman-Morrison preserves linear cost.
             let mut u = vec![Vec3::ZERO; n];
@@ -106,32 +111,45 @@ impl BezierCurve {
             tangent[n - 1] = (points[n - 1] - points[n - 2]) * 3.0;
             solve(&mut tangent, 2.0);
         }
-        let knots = points
+        let mut knots: Vec<_> = points
             .into_iter()
             .zip(tangent)
             .map(|(p, v)| [p, p - v / 3.0, p + v / 3.0])
             .collect();
-        Self::with_controls(knots, closed)
+        if closed {
+            // Knot-only paths already have a closing endpoint. The explicit
+            // control polygon constructor uses a different cutoff at 1 mm.
+            knots.push([end, knots[0][1] + (end - knots[0][0]), end]);
+        }
+        Self::from_knots(knots, closed)
     }
 
     /// Each row gives the knot, its incoming handle and outgoing handle.
     pub fn with_controls(mut knots: Vec<[Vec3; 3]>, closed: bool) -> Option<Self> {
-        if knots.len() < 2 || !knots.iter().flatten().all(|p| p.is_finite()) {
+        if knots.len() < 2 {
             return None;
         }
         if closed {
             let first = knots[0];
-            let last = knots.last_mut()?;
-            if (first[0] - last[0]).norm_squared() <= 1e-6 {
-                if (first[1] - last[1]).norm_squared() > 1e-6
-                    || (first[2] - last[2]).norm_squared() > 1e-6
+            // ChBezierCurve keeps the supplied final knot and handles
+            // verbatim when the explicit control polygon is already closed.
+            let last = knots.last()?;
+            if (first[0] - last[0]).norm_squared() < 1e-6 {
+                if (first[1] - last[1]).norm_squared() >= 1e-6
+                    || (first[2] - last[2]).norm_squared() >= 1e-6
                 {
                     return None;
                 }
-                *last = first;
             } else {
                 knots.push(first);
             }
+        }
+        Self::from_knots(knots, closed)
+    }
+
+    fn from_knots(knots: Vec<[Vec3; 3]>, closed: bool) -> Option<Self> {
+        if !knots.iter().flatten().all(|p| p.is_finite()) {
+            return None;
         }
         let segments = knots
             .windows(2)

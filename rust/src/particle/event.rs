@@ -51,12 +51,17 @@ impl Trigger {
                 let inside = p.x.abs() < half.x && p.y.abs() < half.y && p.z.abs() < half.z;
                 Some(inside != outside)
             }
-            Self::Rectangle { .. } => Some(self.crossing(previous, current)?.is_some()),
+            Self::Rectangle { .. } => Some(self.crossing(previous, current, None)?.is_some()),
         }
     }
 
     // The inner option distinguishes a valid miss from an invalid query.
-    fn crossing(self, previous: Vec3, current: Vec3) -> Option<Option<[f64; 2]>> {
+    pub(super) fn crossing(
+        self,
+        previous: Vec3,
+        current: Vec3,
+        margin: Option<f64>,
+    ) -> Option<Option<[f64; 2]>> {
         let Self::Rectangle {
             frame,
             width,
@@ -73,14 +78,31 @@ impl Trigger {
         if a.z <= 0. || b.z > 0. {
             return Some(None);
         }
-        // Scale distances before computing interpolation weights so opposite
-        // large z coordinates cannot overflow the denominator.
-        let scale = a.z.max(-b.z);
-        let za = a.z / scale;
-        let zb = -b.z / scale;
-        let sum = za + zb;
-        let x = a.x * (zb / sum) + b.x * (za / sum);
-        let y = a.y * (zb / sum) + b.y * (za / sum);
+        // The demo's ChParticleEventFlowInRectangle caches an upper
+        // position only inside a strict margin, and tests the lower one too.
+        if let Some(m) = margin {
+            let near = |p: Vec3| {
+                p.z.abs() < m && p.x.abs() < width * 0.5 + m && p.y.abs() < height * 0.5 + m
+            };
+            if !near(a) || !near(b) {
+                return Some(None);
+            }
+        }
+        // Match Chrono's division order at the strict footprint edges.
+        // Keep the scaled full-segment calculation for uncached detectors
+        // and as a fallback if opposite heights overflow the denominator.
+        let distance = a.z - b.z;
+        let (ta, tb) = if margin.is_some() && distance.is_finite() {
+            (-b.z / distance, a.z / distance)
+        } else {
+            let scale = a.z.max(-b.z);
+            let za = a.z / scale;
+            let zb = -b.z / scale;
+            let sum = za + zb;
+            (zb / sum, za / sum)
+        };
+        let x = a.x * ta + b.x * tb;
+        let y = a.y * ta + b.y * tb;
         if x.abs() >= width * 0.5 || y.abs() >= height * 0.5 {
             return Some(None);
         }
@@ -145,7 +167,7 @@ impl MassDistribution {
         if !mass.is_finite() || mass <= 0. {
             return None;
         }
-        let Some([u, v]) = trigger.crossing(previous, current)? else {
+        let Some([u, v]) = trigger.crossing(previous, current, None)? else {
             return Some(false);
         };
         let bin = |fraction: f64, size: usize| ((fraction * size as f64) as usize).min(size - 1);
@@ -198,6 +220,18 @@ mod tests {
             r.matches(Vec3::Z * f64::MAX, -Vec3::Z * f64::MAX),
             Some(true)
         );
+    }
+
+    #[test]
+    fn cached_crossings_exclude_exact_edges_with_unequal_heights() {
+        // Direct weights are 0.9 and 0.1. Scaling by max(|z|) first
+        // would round their sum to the predecessor of one.
+        let r = gate(Frame::IDENTITY);
+        for edge in [Vec3::X, -Vec3::X, Vec3::Y * 2., Vec3::Y * -2.] {
+            let cross = |p| r.crossing(p + Vec3::Z / 128., p - Vec3::Z * (9. / 128.), Some(0.1));
+            assert_eq!(cross(edge), Some(None));
+            assert!(cross(edge * 0.999).unwrap().is_some());
+        }
     }
 
     #[test]

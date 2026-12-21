@@ -1,7 +1,10 @@
 //! External bodies used by demo_PERI_fracture. Contact includes exact
 //! touching and embedded sphere centers, including inside a fixed box.
 use super::*;
-use crate::{geometry::Cuboid, math::Quat};
+use crate::{
+    geometry::{Cuboid, Primitive, Sphere},
+    math::{Frame, Quat},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Obstacle {
@@ -21,11 +24,44 @@ pub enum Obstacle {
     },
 }
 
+// Match the radius conversion and squared detection limit of
+// Primitive::scalar_direct, even when users change the setup in stages.
+pub(super) fn validate_envelopes(
+    [node, sphere]: [f64; 2],
+    contact: Contact,
+    obstacles: &[Obstacle],
+) -> Result<(), Error> {
+    let narrow = |value: f64| {
+        let x = value as f32;
+        (x.is_finite() && (value == 0. || x > 0.))
+            .then_some(x)
+            .ok_or(Error::InvalidInput)
+    };
+    let a = (contact.radius + f64::from(narrow(node)?)) as f32;
+    let envelope = narrow(sphere)?;
+    let mut b = envelope;
+    for body in obstacles {
+        if let Obstacle::Sphere { radius, .. } = body {
+            let outer = (*radius + f64::from(envelope)) as f32;
+            if !outer.is_normal() {
+                return Err(Error::InvalidInput);
+            }
+            b = b.max(outer);
+        }
+    }
+    let limit = a + b + 0.3 * a.min(b);
+    if !a.is_normal() || !(limit * limit).is_finite() {
+        return Err(Error::InvalidInput);
+    }
+    Ok(())
+}
+
 impl System {
     /// Replace the external bodies before stepping. Configure contact first.
     /// Spheres share the cloud's gravity. Boxes are fixed supports.
     pub fn set_obstacles(&mut self, mut bodies: Vec<Obstacle>) -> Result<(), Error> {
-        if self.time != 0. || self.contact.is_none() || bodies.len() > 256 {
+        let contact = self.contact.ok_or(Error::InvalidInput)?;
+        if self.time != 0. || bodies.len() > 256 {
             return Err(Error::InvalidInput);
         }
         for body in &mut bodies {
@@ -64,7 +100,30 @@ impl System {
                 }
             }
         }
+        if let Some(envelopes) = self.projectile_envelopes {
+            validate_envelopes(envelopes, contact, &bodies)?;
+        }
         self.obstacles = bodies;
+        Ok(())
+    }
+
+    /// Use scalar Bullet sphere queries between exposed nodes and moving
+    /// spheres. Supply the node and projectile envelopes in meters before
+    /// stepping. A positive gap within the combined envelope permits approach
+    /// up to first touch within this step. Other pair types are unchanged.
+    /// Positive envelopes must remain positive in scalar precision, and
+    /// the squared collision search radius must be finite in that precision.
+    /// With no call the default stays exact geometric overlap in f64.
+    pub fn set_projectile_envelopes(&mut self, envelopes: [f64; 2]) -> Result<(), Error> {
+        if self.time != 0. {
+            return Err(Error::InvalidInput);
+        }
+        validate_envelopes(
+            envelopes,
+            self.contact.ok_or(Error::InvalidInput)?,
+            &self.obstacles,
+        )?;
+        self.projectile_envelopes = Some(envelopes);
         Ok(())
     }
 
@@ -130,6 +189,45 @@ pub(super) fn hits(model: &System, radius: f64) -> Result<Vec<Hit>, Error> {
     let n = model.nodes.len();
     let mut test =
         |a: usize, b: usize, center: Vec3, r: f64, body: Obstacle| -> Result<(), Error> {
+            if let (
+                true,
+                Some([node, sphere]),
+                Obstacle::Sphere {
+                    position, radius, ..
+                },
+            ) = (a < n, model.projectile_envelopes, body)
+            {
+                // The demo registers the projectile first. The dedicated
+                // Bullet sphere pair algorithm clears its cache on every query.
+                let shape = |r| {
+                    Sphere::new(r)
+                        .map(Primitive::Sphere)
+                        .ok_or(Error::NumericalFailure)
+                };
+                let frame = |p| Frame::new(p, Quat::IDENTITY);
+                let hits = shape(radius)?
+                    .scalar_direct(
+                        shape(r)?,
+                        [frame(position), frame(center)],
+                        [sphere, node],
+                        [0.; 2],
+                        &mut Default::default(),
+                    )
+                    .ok_or(Error::NumericalFailure)?;
+                if let Some(hit) = hits.first() {
+                    if cfg!(target_arch = "wasm32") && out.len() >= 250_000 {
+                        return Err(Error::NumericalFailure);
+                    }
+                    out.push(Hit {
+                        a,
+                        b,
+                        point: hit.point_a,
+                        normal: -hit.normal,
+                        penetration: -hit.depth,
+                    });
+                }
+                return Ok(());
+            }
             let (outward, distance) = surface(body, center);
             let penetration = r - distance;
             if !penetration.is_finite() {

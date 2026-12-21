@@ -50,6 +50,12 @@ impl PathSteering {
         })
     }
 
+    /// Zero-based search interval. It starts at zero, reset seeds it from
+    /// the nearest knot and each successful advance selects the target interval.
+    pub fn tracked_segment(&self) -> usize {
+        self.segment
+    }
+
     fn sentinel(&self, pose: Frame) -> Option<Vec3> {
         let norm = pose.rotation.norm();
         if !norm.is_finite() || norm < f64::MIN_POSITIVE {

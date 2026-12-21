@@ -878,6 +878,20 @@ of mass and the six motor torques in N·m needed to **hold** that
 configuration. Gravity defaults to `[0, -9.81, 0]` in m/s². The calculation
 excludes inertial loads, external forces and contact.
 
+To include inertia, use `IndustrialArm::inverse_dynamics` or
+`arm.inverseDynamics(q, rates, accelerations, gravity, wrench)`. The six
+angles use radians and derivatives use seconds. The optional wrench has
+world `force` in N, world `moment` in N·m and a tool-local `offset` in m
+from the tool center. In Rust use `inverse_dynamics_loaded` with
+`ToolWrench`. Motor torques are in shoulder-to-tool order. The fixed-base
+model uses unit isotropic central inertia for each arm link.
+
+Use `arm.with_payload(mass, offset, inertia)` or pass
+`payload: { mass: 2.75, offset: [-0.12, 0.08, 0.155], inertia: [0.04, 0.065, 0.085] }`
+to `createIndustrialArm`. Use a positive mass in kg and give the center of
+mass and diagonal central inertia in tool axes (m and kg·m²). Omitting
+inertia in JS gives a point payload.
+
 - `createScaraModel(source, { lengths, base, masses })` takes dimensions
   `[H, L1, L2, D, L3]`. It rotates the optional base from Z-up to Y-up.
   The five optional masses include the fixed base. Pass three angles and
@@ -1218,6 +1232,22 @@ Joint geometry uses world coordinates at assembly. Each point or direction then 
 Use distinct bodies and nonzero directions. Universal joint axes must start perpendicular. For a revolute-spherical joint, the initial pivot-to-ball vector must be nonzero and perpendicular to the pivot axis. When A rotates, the Rust implementation differentiates the moving axis in the plane constraint. Its angular Jacobian differs from the expression in `ChLinkRevoluteSpherical.cpp`, so moving-base results can differ. All six joints support rigid checkpoints. Older readers cannot load the new joint tags.
 
 ### Particle emission
+
+Use `Emitter::from_families` or set `familyMode` to `"count"` or `"mass"`
+to balance cumulative births. Use positive family weights. Independent
+sampling remains the default. `chronoFlow: true` separately selects the
+inclusive step quota. The seeded mixed-family replay uses the GCC draw
+order for constant creators. Other compilers and privately seeded
+distributions can produce different sequences.
+
+For separate removal and detection use `Emitter::set_box_remover` or
+combine `trigger: { shape: "rectangle", size: [5, 2], margin: 0.5 }` with
+`remover: { shape: "outsideBox", size: [6, 2, 3] }`. Existing particles
+are removed before checking crossings. A particle needs consecutive
+observations within the detector margin. New particles enter the detector
+on the next step. Read `eventCount`, `eventMass`, `removedCount` and
+`removedMass` from each result. Removal frees active slots and preserves
+the cumulative emission budget.
 
 Both packages include `emitter.mjs`. Run `node emission.mjs > emission.csv` from the full example package to drop a seeded mixture of spheres and boxes through a rectangular counter. The demo checks particle counts, masses and orientations.
 
@@ -1966,6 +1996,21 @@ node hmmwv-reduced.mjs chrono_rs.wasm hmmwv.bin > hmmwv.csv
 ```
 
 The driver accelerates into a turn, selects neutral at 0.6 s and applies all four brakes. The CSV reports chassis motion, Pitman angle or rack travel, front steering angle, tire loads and shock compression. From the repository root run `cargo run --locked --example hmmwv -- path/to/hmmwv.bin path/to/hmmwv.csv` to replay the final 100 ms in native Rust. Pass the corresponding pair of files for the full vehicle.
+
+### M113 single-pin track geometry
+
+Use `driveline::track::SinglePinSpec::m113(true).assemble()` for the
+left chain and `false` for the right. In JavaScript call
+`world.singlePinTrack("left")` or `world.singlePinTrack("right")`.
+Each shoe joins two consecutive `pins`. Check `missingDistance` and
+`closureError` before connecting the last shoe of a custom assembly.
+
+`world.m113SprocketProfile()` returns ten drawing sectors.
+`world.m113SprocketContacts(gear, shoe, lateral = true)` and Rust
+`m113_sprocket_contacts` take world poses and return ordered roller
+and optional guide contacts. Each record includes the normal and both
+world witnesses. Positive signed gaps within the roller envelopes can
+appear. These queries leave the simulation unchanged.
 
 ### Wheel and track hub brakes
 
@@ -3932,6 +3977,15 @@ const [leftReal, rightReal] = model.expand(response.real);
 
 ### Bond-based peridynamics
 
+For projectile impacts set `contact.projectileEnvelopes` to
+`[nodeEnvelope, sphereEnvelope]` in metres. In Rust call
+`System::set_projectile_envelopes` after setting contact and before
+stepping. This enables scalar Bullet sphere queries on exposed nodes.
+Approaching particles can receive impulses before overlap. Use
+`sim.damage()` for counts of intact, fractured and broken bonds and
+`firstFractureTime` and `firstBreakTime`. The fractured count includes
+broken bonds. Times refer to accepted step ends and start as `null`.
+
 Run `node fracture.mjs > fracture.csv` to compare two pairs of particles with different initial velocities. One pair oscillates for a full period and the other breaks in tension. The example checks the discrete analytical motion, force, recoverable energy and time of fracture.
 
 ```js
@@ -4328,6 +4382,7 @@ Run `node shear.mjs > shear.csv` to compare both friction laws after a small hor
 
 - Sliding is frictionless by default. To enable single-step friction, add `friction: { coefficient: 0.35, stiffness: 5000, damping: 30 }` to the solver options. These are the Coulomb coefficient, tangential stiffness in N/m and tangential damping rate in inverse seconds. All three must be finite and nonnegative.
 - Use `rollingResistance: { pair: 0.01, wall: 0.02 }` or Rust's `Dem::set_rolling_resistance(0.01, 0.02)` to apply Schwartz rolling resistance at sphere and wall contacts. Both dimensionless coefficients default to zero. The rolling torque opposes relative rotation in the contact plane. Its magnitude is the coefficient times the absolute normal load times the distance from the particle center to the contact. Twist about the normal is unaffected.
+- To override just the triangle mesh coefficient, supply a third key `mesh` in `rollingResistance` or use `Dem::set_mesh_rolling_resistance(Some(k))`. Zero disables mesh resistance. Omit the key or pass `None` in Rust to inherit the current wall value. The independent setting survives checkpoints. WebGPU requires positive coefficients to be representable as normal single-precision numbers.
 - As in `ChDemHelpers.cuh`, rolling resistance switches off below a rotational contact speed of 0.0001 m/s. Small time steps help avoid spin reversal near this cutoff. The Rust port also allows rolling resistance alone. Without sliding friction, the torque slows rotation but leaves the center velocity unchanged.
 - Set a particle's optional `angularVelocity` to a world-space XYZ vector in rad/s and read it with `grains.angularVelocity(id)`. The default is zero. In Rust use `Dem::set_friction` with `dem::Friction`, `set_angular_velocity` and `angular_velocity`.
 - Slip includes rotation at the midpoint of each pair or the projection of a center onto a wall. A single step uses slip times the step duration for tangential displacement, following the coefficient-based law in `ChDemHelpers.cuh`. The Hertz-scaled tangential spring and damper force is limited by the friction coefficient times the magnitude of the normal force, taken after adhesion for triangle meshes and before attraction otherwise. Both particles use solid-sphere inertia. The default `mode: "single"` discards spring displacement after each step.
@@ -4491,6 +4546,28 @@ const right = liquid.particle(1);
 ```
 
 Run `node fluid.mjs chrono_rs.wasm > fluid.csv` in the Wasm package for a multi-step comparison with both terms enabled and disabled. In this 64-particle example, the final density range at 10 ms falls from 15.68 to 7.92 kg/m³ with stabilization. Both runs conserve total momentum. From the source root run `cargo run --locked --example fluid -- path/to/fluid.csv` to compare the same samples in Rust.
+
+### Prescribed wave piston
+
+In a standalone fluid use `Fluid::step_piston` or call the following
+method after adding particles. Supply the same rest coordinates on every
+step. A delayed cosine translates the moving markers along world +X.
+Align a step boundary with the delay. Marker acceleration uses the
+right-hand limit there and stays constant during the midpoint prediction.
+
+```js
+const { displacement, velocity, acceleration, force, impulse } =
+    fluid.stepPiston(1 / 4096, {
+        moving: [[0, 0, 0]], fixed: [[0.125, 0, 0]],
+        delay: 0.125, stroke: 0.001, frequency: 2,
+    });
+```
+
+The three scalars describe the start of this step in SI units. The vectors
+are the midpoint fluid force and the impulse over this step on the moving
+markers. Wall reactions are excluded. Use a stroke in metres and a positive
+frequency in Hz. The defaults from the wave tank demo are 0.25 s, 0.2 m
+and 1 Hz.
 
 ### Fluid boundaries and rigid bodies
 
@@ -5119,6 +5196,13 @@ max_recovery_speed)` or `SetNsc` selects NSC with the BB solver. Use
 `contact_load(body)` or `GetContactLoad` for the net force and moment
 about the current body center in world axes.
 
+`contact_reports()` or `GetContactReports()` copies the last accepted step’s
+contacts in solver order. Normals point from A to B. Signed distances
+are negative for penetration. The two world points use the pre-step
+geometry. Force and direct couple act on B in world axes. The direct
+couple excludes the moment of the contact force. A concurrent step
+invalidates a read in progress. Retry the whole read in that case.
+
 ```sh
 python3 -B rust/bindings/test_mesh.py "$PWD/target/debug/libchrono_rs.so" rust/tests
 mcs rust/bindings/ChronoWorld.cs rust/bindings/TestMesh.cs -out:target/TestMesh.exe
@@ -5160,7 +5244,7 @@ before the end of the window. A reset or restore invalidates open scans.
 ### Portable library comparisons
 
 - `solver::Bb::solve_chrono_contacts` and `solveBbContacts` solve sliding contact triples in six-coordinate body order. Inspect `iterations`, `residual` and `converged` when comparing solver limits. See the [stack comparison](PARITY.md#contact-stack-and-front-suspension).
-- `controller::PathSteering` and `await createPathSteering(source, pathText, { lookahead: 5, gains: [0.5, 0, 0] })` follow a Bézier path. Reset with the initial frame, then call `advance(frame, dt)` to read the sentinel, projected target, signed error, raw output and clipped steering. Set `rear: true` for rear steering. `Pid::update_limited` and JS `updateLimited(error, time, lower, upper)` preserve the integral and raw `output()`.
+- `controller::PathSteering` and `await createPathSteering(source, pathText, { lookahead: 5, gains: [0.5, 0, 0] })` follow a Bézier path. Reset with the initial frame, then call `advance(frame, dt)` to read the sentinel, projected target, signed error, raw output and clipped steering. Call `trackedSegment()` or `PathSteering::tracked_segment()` for the zero-based interval after reset or advance. Set `rear: true` for rear steering. `Pid::update_limited` and JS `updateLimited(error, time, lower, upper)` preserve the integral and raw `output()`.
 - `shaft::GearPair` and `createShaftGear` integrate an isolated compliant gear pair with HHT. Supply both torques on each step. Use `Link::compliant_gear_state` or `train.compliantGearState(id)` for slip, rate, tooth torque, stored energy and power loss in an existing train. The physical tooth torque can differ from the HHT correction multiplier.
 - `assets::VisualModel` and `await createVisualModel(source)` share mesh and material IDs across local instances. Add a material, assign it with `addMesh({ positions, indices }, material)`, then call `addInstance(mesh, { position, rotation })` for each pose. `snapshot(parent)` supplies world transforms and conservative bounds. `bounds` includes hidden shapes and `visibleBounds` excludes them.
 - `coupling::SphereDrop` and `await createSphereDrop(source)` run the sphere and buoyancy participants in one process. `step()` advances one window. Use `trial()`, then `accept()` or `reject()` to control whether the state advances. The fluid supplies a constant force over the solid substeps. Network transport and implicit iteration remain open.

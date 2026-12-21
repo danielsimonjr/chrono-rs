@@ -89,6 +89,7 @@ pub struct Dem {
     effective: Option<[material::Effective; 2]>,
     friction: Option<Friction>,
     rolling: [f64; 2],
+    mesh_rolling: Option<f64>,
     attraction: [f64; 2],
     multi_step: bool,
     history: BTreeMap<Contact, Vec3>,
@@ -164,6 +165,7 @@ impl Dem {
             effective: None,
             friction: None,
             rolling: [0.; 2],
+            mesh_rolling: None,
             attraction: [0.; 2],
             multi_step: false,
             history: BTreeMap::new(),
@@ -280,6 +282,17 @@ impl Dem {
         true
     }
 
+    /// Override the dimensionless Schwartz coefficient for triangle meshes
+    /// (Chrono's SetRollingCoeff_SPH2MESH). None follows wall resistance.
+    /// Updating resistance leaves existing shear displacements intact.
+    pub fn set_mesh_rolling_resistance(&mut self, coefficient: Option<f64>) -> bool {
+        if coefficient.is_some_and(|v| !v.is_finite() || v < 0.) {
+            return false;
+        }
+        self.mesh_rolling = coefficient;
+        true
+    }
+
     /// Set dimensionless sphere cohesion and boundary adhesion ratios.
     /// Each overlapping contact attracts with the full particle weight
     /// (mass times gravity magnitude) multiplied by its ratio. Both default
@@ -392,6 +405,7 @@ impl Dem {
             friction: self.friction,
             multi_step: self.multi_step,
             rolling: self.rolling,
+            mesh_rolling: self.mesh_rolling.unwrap_or(self.rolling[1]),
             attraction: [cohesion, adhesion],
             materials: self
                 .effective

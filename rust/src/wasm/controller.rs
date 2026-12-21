@@ -60,6 +60,11 @@ pub extern "C" fn path_steering_init(
 }
 
 #[no_mangle]
+pub extern "C" fn path_steering_segment() -> i32 {
+    STEERING.with_borrow(|state| state.as_ref().map_or(-1, |s| s.tracked_segment() as i32))
+}
+
+#[no_mangle]
 pub extern "C" fn path_steering_reset() -> bool {
     STEERING.with_borrow_mut(|state| {
         DATA.with_borrow(|v| {

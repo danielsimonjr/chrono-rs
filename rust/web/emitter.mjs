@@ -106,7 +106,10 @@ function configure({
 }
 
 export async function createEmitter(source, config = {}) {
-    const { seed = 1, chronoFlow = false } = config;
+    // Family balancing uses a local ChRandom stream. It is independent
+    // of count vs mass scheduling and of Chrono's inclusive step quota.
+    const { seed = 1, chronoFlow = false, familyMode = "independent", remover, trigger } = config;
+    const mode = code(["independent", "count", "mass"], familyMode, "family mode");
     flag(chronoFlow, "chronoFlow");
     requireValue(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff, "seed");
     const data = configure(config);
@@ -114,8 +117,24 @@ export async function createEmitter(source, config = {}) {
     const wasm = (result.instance ?? result).exports;
     const buffer = wasm.emitter_buffer() >>> 0;
     new Float64Array(wasm.memory.buffer, buffer, data.length).set(data);
-    const init = chronoFlow ? wasm.emitter_init_chrono : wasm.emitter_init;
-    requireValue(init && init(seed) === 1, "configuration");
+    const initialized = mode === 0
+        ? (chronoFlow ? wasm.emitter_init_chrono : wasm.emitter_init)?.(seed)
+        : wasm.emitter_init_families?.(seed, Number(chronoFlow), mode - 1);
+    requireValue(initialized === 1, "configuration");
+    // Optional demo_MBS_emit_processor order: remove by box, count cached
+    // rectangle crossings, then integrate the survivors and pending births.
+    if (remover !== undefined) {
+        requireValue(trigger?.shape === "rectangle" && !trigger.remove &&
+            remover && Object.keys(remover).every(k => ["shape", "position", "rotation", "size"].includes(k)),
+            "processor");
+        const outside = code(["insideBox", "outsideBox"], remover.shape, "remover shape");
+        const margin = trigger.margin === undefined ? 0.1 * Math.min(data[37], data[38]) : trigger.margin;
+        requireValue(Number.isFinite(margin) && margin > 0, "detector margin");
+        const box = [...vector(remover.position ?? zero, "remover position"), ...rotation(remover.rotation ?? identity),
+            ...dimensions(remover.size, 3)];
+        new Float64Array(wasm.memory.buffer, buffer, box.length).set(box);
+        requireValue(wasm.emitter_removed_mass && wasm.emitter_set_box_remover?.(outside, margin), "box remover");
+    }
     return {
         // With an owner, config.position and config.rotation are local
         // outlet coordinates. The caller supplies the absolute state each step.
@@ -155,7 +174,12 @@ export async function createEmitter(source, config = {}) {
                         : radius > 0 ? { shape: "sphere", radius } : { shape: "box", size: read(k + 15) }),
                 };
             });
-            return { totalCount, totalMass, eventCount, eventMass, time, particles };
+            const result = { totalCount, totalMass, eventCount, eventMass, time, particles };
+            if (remover !== undefined) {
+                result.removedCount = totalCount - count;
+                result.removedMass = wasm.emitter_removed_mass();
+            }
+            return result;
         },
     };
 }

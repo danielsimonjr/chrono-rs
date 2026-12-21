@@ -62,7 +62,16 @@ impl System {
                 return Err(error);
             }
         };
+        if !response.fractures.is_empty() {
+            self.damage.first_fracture_time.get_or_insert(time);
+            self.damage.fractured += response.fractures.len();
+            self.damage.intact -= response.fractures.len();
+        }
         let count = response.breaks.len();
+        if count > 0 {
+            self.damage.first_break_time.get_or_insert(time);
+            self.damage.broken += count;
+        }
         self.obstacles = obstacles;
         self.impacts = impacts;
         self.response = endpoint;

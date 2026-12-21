@@ -102,9 +102,11 @@ export async function gpuSolver(options, initial, providedDevice) {
         throw new RangeError("Invalid DEM friction mode or tangential stiffness");
     }
     const multi = mode === "multi" && Math.fround(coefficient) > 0;
-    const { pair = 0, wall = 0 } = options.rollingResistance ?? {};
-    if (![pair, wall].every(x => Number.isFinite(x) && x >= 0)) {
-        throw new RangeError("Invalid DEM rolling resistance");
+    const { pair = 0, wall = 0, mesh: meshRolling = wall } = options.rollingResistance ?? {};
+    // WGSL permits flushing subnormal operands to zero. Only an explicit
+    // zero may disable the rolling term, including on mesh overrides.
+    if (![pair, wall, meshRolling].every(x => finite32(x) && (x === 0 || Math.fround(x) >= 2 ** -126))) {
+        throw new RangeError("Invalid float32 DEM rolling resistance");
     }
     const { cohesionRatio = 0, adhesionRatio = 0 } = options;
     if (![cohesionRatio, adhesionRatio].every(x => Number.isFinite(x) && x >= 0 && Number.isFinite(Math.fround(x)))) {
@@ -180,7 +182,7 @@ export async function gpuSolver(options, initial, providedDevice) {
     const meshCount = meshInputs.length;
     const soup = new Float32Array(faces * 12);
     const meshLoads = new Float64Array(meshCount * 6);
-    params.set([meshCount, faces], meshCounts);
+    params.set([meshCount, faces, meshRolling], meshCounts);
     function meshAt(id) {
         if (!Number.isInteger(id) || id < 0 || id >= meshCount) throw new RangeError("Invalid DEM mesh ID");
         return meshInputs[id];

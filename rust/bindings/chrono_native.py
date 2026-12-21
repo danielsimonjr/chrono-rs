@@ -29,6 +29,44 @@ class Wrench(Structure):
         return (self.tx, self.ty, self.tz)
 
 
+class _ContactCount(Structure):
+    _fields_ = [("time", c_double), ("count", c_int32), ("reserved", c_int32)]
+
+
+class ContactReport(Structure):
+    """Pre-step geometry in world coordinates and reaction on body b.
+
+    The normal points from a to b. Torque is the direct contact couple,
+    excluding the moment of the force. Time identifies the completed step.
+    """
+
+    _fields_ = [("time", c_double), ("a", c_uint32), ("b", c_uint32)] + [
+        (k, c_double) for k in ("depth", "nx", "ny", "nz", "ax", "ay", "az",
+                                "bx", "by", "bz", "radius", "fx", "fy", "fz",
+                                "tx", "ty", "tz")
+    ]
+
+    @property
+    def normal(self):
+        return (self.nx, self.ny, self.nz)
+
+    @property
+    def point_a(self):
+        return (self.ax, self.ay, self.az)
+
+    @property
+    def point_b(self):
+        return (self.bx, self.by, self.bz)
+
+    @property
+    def force(self):
+        return (self.fx, self.fy, self.fz)
+
+    @property
+    def torque(self):
+        return (self.tx, self.ty, self.tz)
+
+
 def _vector(values, n=3):
     v = tuple(values)
     if len(v) != n or not all(map(isfinite, v)):
@@ -78,6 +116,12 @@ class World:
         ]:
             func = getattr(lib, "chrono_rs_" + name)
             func.restype, func.argtypes = result, args
+        self._has_reports = hasattr(lib, "chrono_rs_contact_count") and hasattr(lib, "chrono_rs_contact_report")
+        if self._has_reports:
+            lib.chrono_rs_contact_count.restype = _ContactCount
+            lib.chrono_rs_contact_count.argtypes = [u]
+            lib.chrono_rs_contact_report.restype = ContactReport
+            lib.chrono_rs_contact_report.argtypes = [u, f, u]
         self._lib = lib
         self._id = lib.chrono_rs_create(*_vector(gravity), iterations, tolerance)
         if not self._id:
@@ -157,6 +201,21 @@ class World:
         if not isfinite(load.time):
             raise IndexError("Unknown body or closed world")
         return load
+
+    def contact_reports(self):
+        """Copy all witnesses from the last successful step in solver order."""
+        if not self._has_reports:
+            raise RuntimeError("Native library lacks per-contact reports")
+        header = self._lib.chrono_rs_contact_count(self._id)
+        if header.count < 0 or not isfinite(header.time):
+            raise RuntimeError("Cannot read contacts from a closed world")
+        reports = []
+        for i in range(header.count):
+            hit = self._lib.chrono_rs_contact_report(self._id, header.time, i)
+            if hit.time != header.time:
+                raise RuntimeError("World changed while reading contacts")
+            reports.append(hit)
+        return reports
 
     def add_revolute(self, a, b, pivot, rotation):
         joint = self._lib.chrono_rs_revolute(self._id, _index(a), _index(b),
