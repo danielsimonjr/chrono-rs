@@ -173,6 +173,33 @@ impl Functions {
             .collect()
     }
 
+    /// Angular motors use GetDer(t) in Ct and GetVal(end) when scattering
+    /// reactions. GetDer on an operator uses only the first stencil, even
+    /// if the higher derivatives of the same graph would be undefined.
+    pub(super) fn angle_commands(
+        &self,
+        ids: impl Iterator<Item = u32>,
+        t: f64,
+        end: f64,
+    ) -> Option<Vec<(f64, f64)>> {
+        let cache = RefCell::new(BTreeMap::new());
+        ids.map(|id| {
+            let slope = match self.nodes.get(&id)?.0.analytic(t) {
+                Some(sample) => sample[1],
+                None => functions::forward_derivative(
+                    |x| {
+                        self.value(id, x, &mut cache.borrow_mut())
+                            .unwrap_or(f64::NAN)
+                    },
+                    t,
+                ),
+            };
+            let target = self.value(id, end, &mut cache.borrow_mut())?;
+            slope.is_finite().then_some((slope, target))
+        })
+        .collect()
+    }
+
     pub(super) fn sample(&self, id: u32, t: f64) -> Option<Sample> {
         if !t.is_finite() {
             return None;

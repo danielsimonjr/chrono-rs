@@ -48,6 +48,22 @@ pub extern "C" fn anchored_joint(
     })
 }
 
+/// World wrench on guide A about its anchor, in force then torque order.
+#[no_mangle]
+pub extern "C" fn prismatic_reaction(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(load) = world.prismatic_reaction(id) else {
+            return 0;
+        };
+        let (f, t) = (load.force, load.torque);
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([f.x, f.y, f.z, t.x, t.y, t.z]);
+            out.len()
+        })
+    })
+}
+
 /// Lock-formulation hinge. The world frame's local Z is its free axis.
 #[no_mangle]
 pub extern "C" fn lock_revolute_joint(
@@ -1013,6 +1029,17 @@ pub extern "C" fn accumulator(id: usize, slot: usize) -> usize {
 pub extern "C" fn body_contact_load(id: usize) -> usize {
     WORLD.with_borrow(|world| {
         let Some(load) = world.contact_load(id) else {
+            return 0;
+        };
+        write_force_torque(load.force, load.torque)
+    })
+}
+
+/// Last contact load about a specified point in world coordinates.
+#[no_mangle]
+pub extern "C" fn body_contact_load_at(id: usize, x: f64, y: f64, z: f64) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(load) = world.contact_load_at(id, Vec3::new(x, y, z)) else {
             return 0;
         };
         write_force_torque(load.force, load.torque)

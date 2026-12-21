@@ -8,7 +8,7 @@ use crate::{
         flow::{Flow, Rate},
         random::{Alignment, Position, Velocity},
         shape::{Family, Shape},
-        Config, Emitter,
+        Config, Emitter, SourceMotion,
     },
 };
 use std::cell::RefCell;
@@ -41,7 +41,7 @@ fn flag(x: f64) -> Option<bool> {
     }
 }
 
-fn decode(a: &Input) -> Option<Config> {
+fn decode(a: &Input, chrono: bool) -> Option<Config> {
     if !a.iter().all(|x| x.is_finite()) {
         return None;
     }
@@ -89,7 +89,11 @@ fn decode(a: &Input) -> Option<Config> {
         Some(integer(a[27])?)
     };
     let mass_limit = (a[28] != -1.).then_some(a[28]);
-    let flow = Flow::new(rate, count_limit, mass_limit)?;
+    let flow = if chrono {
+        Flow::chrono(rate, count_limit, mass_limit)?
+    } else {
+        Flow::new(rate, count_limit, mass_limit)?
+    };
     let trigger = match integer(a[29])? {
         0 => None,
         1 => Some(Trigger::Rectangle {
@@ -151,8 +155,17 @@ fn decode(a: &Input) -> Option<Config> {
 /// Invalid configurations leave any running simulation intact.
 #[no_mangle]
 pub extern "C" fn emitter_init(seed: u32) -> i32 {
+    init(seed, false)
+}
+
+#[no_mangle]
+pub extern "C" fn emitter_init_chrono(seed: u32) -> i32 {
+    init(seed, true)
+}
+
+fn init(seed: u32, chrono: bool) -> i32 {
     let Some(emitter) = CONFIG
-        .with_borrow(decode)
+        .with_borrow(|a| decode(a, chrono))
         .and_then(|config| Emitter::new(config, seed))
     else {
         return 0;
@@ -163,13 +176,36 @@ pub extern "C" fn emitter_init(seed: u32) -> i32 {
 
 #[no_mangle]
 pub extern "C" fn emitter_step(dt: f64) -> i32 {
-    if !dt.is_finite() || dt <= 0.0 {
-        return -1;
-    }
+    advance(dt, None)
+}
+
+/// Read the first 14 entries of emitter_buffer: xyz, wxyz, world linear
+/// and angular velocities, then a 0/1 speed-inheritance flag.
+#[no_mangle]
+pub extern "C" fn emitter_step_moving(dt: f64) -> i32 {
+    let source = CONFIG.with_borrow(|a| {
+        let vector = |i: usize| Vec3::new(a[i], a[i + 1], a[i + 2]);
+        Some(SourceMotion {
+            frame: Frame {
+                position: vector(0),
+                rotation: Quat::new(a[3], a[4], a[5], a[6]),
+            },
+            velocity: vector(7),
+            angular_velocity: vector(10),
+            inherit_speed: flag(a[13])?,
+        })
+    });
+    source.map_or(-1, |owner| advance(dt, Some(owner)))
+}
+
+fn advance(dt: f64, owner: Option<SourceMotion>) -> i32 {
     EMITTER
         .with_borrow_mut(|state| {
             let model = state.as_mut()?;
-            model.step(dt)?;
+            match owner {
+                Some(source) => model.step_moving(dt, source)?,
+                None => model.step(dt)?,
+            }
             i32::try_from(model.bodies().len()).ok()
         })
         .unwrap_or(-1)

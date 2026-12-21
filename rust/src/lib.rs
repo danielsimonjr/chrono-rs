@@ -62,6 +62,7 @@ pub mod mbd_matrix;
 pub mod mesh_io;
 pub mod modal;
 pub mod motion_profile;
+pub mod multicore_math;
 pub mod neighbors;
 pub mod newmark;
 pub mod noise;

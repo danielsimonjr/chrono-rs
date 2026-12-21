@@ -63,11 +63,79 @@ pub struct Projection {
     pub converged: bool,
 }
 
+/// Chrono's two-way sampled distances. Both use the approximate ChLine
+/// projection and are sensitive to the parameterization of each curve.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CurveDistance {
+    pub mean: f64,
+    pub maximum: f64,
+}
+
+fn distance_budget(line: &(impl Line + ?Sized), samples: usize) -> Option<()> {
+    // Per projection: 4 * complexity intervals, both neighbors, up to
+    // twelve iterations, and the final witness. Allow one extra sample.
+    let cost = line.complexity().checked_mul(4)?.checked_add(16)?;
+    (samples > 0 && samples.checked_add(1)?.checked_mul(cost)? <= 1_000_000).then_some(())
+}
+
+// Keep Chrono's repeated floating-point addition. For some sample counts
+// (e.g. 10) the last value rounds just below 1 and contributes an extra point.
+pub(crate) fn distance_samples(line: &(impl Line + ?Sized), samples: usize) -> Option<Vec<Vec3>> {
+    distance_budget(line, samples)?;
+    let mut points = Vec::with_capacity(samples + 1);
+    let step = 1. / samples as f64;
+    let mut t = 0.;
+    while t < 1. {
+        points.push(line.evaluate(t)?);
+        t += step;
+    }
+    Some(points)
+}
+
+// Each Wasm curve owns a separate instance. Split the two directions at
+// the sample buffer so both passes can reuse the live native curve.
+pub(crate) fn distance_pass(
+    target: &(impl Line + ?Sized),
+    samples: usize,
+    points: impl ExactSizeIterator<Item = Vec3>,
+    mut totals: [f64; 2],
+    last: bool,
+) -> Option<[f64; 2]> {
+    distance_budget(target, samples)?;
+    if !(samples..=samples + 1).contains(&points.len())
+        || !totals.iter().all(|x| x.is_finite() && *x >= 0.)
+    {
+        return None;
+    }
+    for point in points {
+        let best = target.nearest(point, 2e-5)?;
+        let distance = (point - target.evaluate(best.parameter)?).norm();
+        totals[0] += distance;
+        totals[1] = totals[1].max(distance);
+    }
+    if last {
+        totals[0] /= (samples * 2) as f64;
+    }
+    totals[0].is_finite().then_some(totals)
+}
+
 /// Shared operations for ChLine-compatible curves.
 pub trait Line {
     fn evaluate(&self, t: f64) -> Option<Vec3>;
     fn complexity(&self) -> usize;
     fn is_closed(&self) -> bool;
+
+    /// Compute ChLine::CurveCurveDist and CurveCurveDistMax in one traversal.
+    /// Both curves are sampled over `[0,1)`, even paths with nonunit duration.
+    /// The mean divides by twice the requested count, including when rounding
+    /// adds a sample. Each direction allows one million projection evaluations.
+    fn curve_distance(&self, other: &dyn Line, samples: usize) -> Option<CurveDistance> {
+        let targets = distance_samples(other, samples)?;
+        let totals = distance_pass(self, samples, targets.into_iter(), [0.; 2], false)?;
+        let targets = distance_samples(self, samples)?;
+        let [mean, maximum] = distance_pass(other, samples, targets.into_iter(), totals, true)?;
+        Some(CurveDistance { mean, maximum })
+    }
 
     /// Sum chords using ChLine::Length's sample count. Small accumulated
     /// errors at the final endpoint are clamped to the valid interval.

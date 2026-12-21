@@ -252,6 +252,7 @@ mod loads;
 mod mbd_matrix;
 mod mesh;
 mod motion_profile;
+mod multicore_math;
 mod numerical_arm;
 mod nurbs;
 mod nurbs_surface;

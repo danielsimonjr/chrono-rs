@@ -8,7 +8,7 @@ use crate::{
 use std::cell::RefCell;
 
 thread_local! {
-    static PATH: RefCell<Option<LinePath>> = const {RefCell::new(None)};
+    pub(super) static PATH: RefCell<Option<LinePath>> = const {RefCell::new(None)};
 }
 
 // Retain the original fixed-width segment and arc encoding. Spline

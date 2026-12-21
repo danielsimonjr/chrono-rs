@@ -28,7 +28,7 @@ pub enum MeshContactMode {
 pub struct ContactLoad {
     /// Total force in newtons, including sliding or static friction.
     pub force: Vec3,
-    /// Moment in N·m about the center of mass at the start of the step.
+    /// Moment in N·m about the starting center of mass or the requested world point.
     pub torque: Vec3,
 }
 

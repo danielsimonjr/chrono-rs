@@ -136,3 +136,37 @@ pub extern "C" fn field_vtk(scale: f64) -> i32 {
         Err(e) => -text(e.to_string()),
     }
 }
+
+/// INPUT holds NUL-separated electrode names. DATA starts with one voltage
+/// per electrode and returns energy, charges in input order, nodal potential,
+/// nodal reaction, then electric field triples in element order.
+#[no_mangle]
+pub extern "C" fn field_electrostatics(
+    permittivity: f64,
+    tolerance: f64,
+    iterations: usize,
+) -> i32 {
+    use crate::{field::electrostatics, linear::LinearError};
+    let result = super::INPUT.with_borrow(|bytes| {
+        let names = std::str::from_utf8(bytes).map_err(|_| LinearError::InvalidInput)?;
+        DATA.with_borrow_mut(|data| {
+            if data.is_empty() || names.split('\0').count() != data.len() {
+                return Err(LinearError::InvalidInput);
+            }
+            let electrodes: Vec<_> = names.split('\0').zip(data.iter().copied()).collect();
+            let solution = MODEL.with_borrow(|mesh| {
+                electrostatics(mesh, permittivity, &electrodes, tolerance, iterations)
+            })?;
+            data.clear();
+            data.push(solution.energy);
+            data.extend(electrodes.iter().map(|&(name, _)| solution.charges[name]));
+            data.extend(solution.values);
+            data.extend(solution.reactions);
+            for e in solution.electric_field {
+                data.extend([e.x, e.y, e.z]);
+            }
+            Ok(data.len() as i32)
+        })
+    });
+    result.unwrap_or_else(|e| -text(format!("electrostatic solve failed: {e:?}")))
+}
