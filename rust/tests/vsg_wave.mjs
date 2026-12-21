@@ -95,3 +95,26 @@ model.updateMesh(triangle, { colors: [] });
 assert.equal(model.meshBuffers(triangle).colors[3], 0.75);
 model.resetMesh(triangle);
 assert.deepEqual(model.meshBuffers(triangle), original);
+
+// The reference renderer sends the complete grid through vsg::VertexIndexDraw.
+const preview = await createVisualModel(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const surface = preview.addMesh({positions, indices,
+    colors: new Float32Array(positions.length).fill(1)}, preview.addMaterial());
+preview.addInstance(surface);
+preview.bindVsg([{dynamic:true}]);
+const images = (await readFile(new URL("vsg-wave-pixels.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(row => row.split(",").map(Number));
+assert.equal(images.length,8);
+for (const [time,visible,...pixels] of images) {
+    assert.equal(visible,1);
+    if (time < 0) preview.resetMesh(surface);
+    else preview.modulateHeights(surface,Math.sin(tau * (time / 10)));
+    preview.updateVsg();
+    const image = preview.renderVsg(32,16,5);
+    assert.equal(image.length,pixels.length*4);
+    for (let i = 0; i < image.length; ++i) {
+        const expected = (pixels[i>>2] >>> (8*(i%4))) & 255;
+        assert.ok(Math.abs(image[i]-expected) <= (i%4 === 3 ? 0 : 1), [time,i,image[i],expected]);
+    }
+}

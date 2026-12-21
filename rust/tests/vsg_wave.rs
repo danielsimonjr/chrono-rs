@@ -136,3 +136,45 @@ fn edits_preserve_topology_and_reject_collapsed_faces_atomically() {
         .visible_bounds
         .is_none());
 }
+
+// Same grid and color ramp through actual VSG draws in vsg-offscreen.sh.
+#[test]
+fn wave_offscreen_readback() {
+    let mut m = VisualModel::default();
+    let mat = m.add_material(MATERIAL).unwrap();
+    let id = m
+        .add_colored_mesh(grid(51, 10.), mat, vec![Color::WHITE; 51 * 51])
+        .unwrap();
+    m.add_instance(id, Frame::IDENTITY, false).unwrap();
+    let mut scene = chrono_rs::assets::vsg::Scene::bind(&m, &[(0, true)]).unwrap();
+    let frames = include_str!("vsg-wave-pixels.csv").lines();
+    assert_eq!(frames.clone().count(), 8);
+    for (stage, line) in frames.enumerate() {
+        let mut columns = line.split(',');
+        let time = columns.next().unwrap().parse::<f64>().unwrap();
+        assert_eq!(columns.next(), Some("1"));
+        if time < 0. {
+            assert!(m.reset_mesh(id))
+        } else {
+            assert!(m.modulate_heights(id, (TAU * (time / 10.)).sin(), [-1., 1.], RAMP))
+        }
+        assert!(scene.update(&m, Frame::IDENTITY));
+        let image = scene.render(32, 16, 5.).unwrap();
+        for (i, actual) in image.as_chunks::<4>().0.iter().enumerate() {
+            let expected = columns
+                .next()
+                .unwrap()
+                .parse::<u32>()
+                .unwrap()
+                .to_le_bytes();
+            assert_eq!(actual[3], expected[3]);
+            for j in 0..3 {
+                assert!(
+                    actual[j].abs_diff(expected[j]) <= 1,
+                    "frame {stage} pixel {i}: {actual:?} {expected:?}"
+                );
+            }
+        }
+        assert_eq!(columns.next(), None);
+    }
+}

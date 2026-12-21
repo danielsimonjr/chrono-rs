@@ -3,8 +3,9 @@
 //! vectors, including the out-of-plane zero entries used by the WRMS tests.
 mod checkpoint;
 use super::{
-    AdaptiveHht, Constraint, ControlledStep, Convergence, JacobianUpdate, Model, NewmarkReport,
-    NewmarkSettings, SliderPendulum, State, StepControl, StepPolicy,
+    AdaptiveHht, Constraint, ControlledStep, Convergence, ImplicitMethod, ImplicitReport,
+    ImplicitSettings, JacobianUpdate, Model, NewmarkReport, NewmarkSettings, SliderPendulum, State,
+    StepControl, StepPolicy,
 };
 use crate::linear::{LinearError, SparseQr};
 use crate::quaternion_rate::QuaternionRate;
@@ -191,6 +192,25 @@ impl SliderAssembly {
         self.controlled(dt, stiffness, settings, control, Some(policy))
     }
 
+    /// Perform a fixed implicit velocity step. Each correction uses fresh
+    /// Jacobian rows regardless of the separately configured HHT policy.
+    pub fn step_implicit(
+        &mut self,
+        dt: f64,
+        stiffness: f64,
+        method: ImplicitMethod,
+        settings: ImplicitSettings,
+    ) -> Result<ImplicitReport<10>, LinearError> {
+        if !stiffness.is_finite() || stiffness < 0. {
+            return Err(LinearError::InvalidInput);
+        }
+        let mut model = self.model;
+        model.slider.stiffness = stiffness;
+        let report = self.state.step_implicit(&model, dt, method, settings)?;
+        self.record_work(model, report.counts, u64::from(report.terminated), None);
+        Ok(report)
+    }
+
     /// Advance one fixed Newmark step with the current Jacobian policy.
     pub fn step_newmark(
         &mut self,
@@ -264,6 +284,21 @@ impl SliderAssembly {
 impl Model<12, 10> for AssemblyModel {
     fn lagged_reactions(&self) -> bool {
         self.joint == SliderJoint::Lock
+    }
+
+    fn gather_acceleration(
+        &self,
+        scatter: &State<12, 10>,
+        completed: &State<12, 10>,
+        mut a: [f64; 12],
+    ) -> [f64; 12] {
+        // ChBody scatters q'' at the last trial orientation and reads it
+        // with the final Gl matrix. In a planar rotation about Z,
+        // q'' = q * (-omega²/4, 0, 0, alpha/2). The two frames differ
+        // after projection or termination on the last Newton correction.
+        let (s, c) = (0.5 * (completed.position[11] - scatter.position[11])).sin_cos();
+        a[11] = c * a[11] + 0.5 * s * scatter.velocity[11] * scatter.velocity[11];
+        a
     }
 
     fn inertia(&self) -> [f64; 12] {

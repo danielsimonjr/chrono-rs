@@ -1,4 +1,4 @@
-//! ChLinkMateGeneric and ChLinkMotorRotation rows for displaced markers.
+//! ChLinkMateGeneric and ChLinkMotorRotation rows for displaced markers and Jacobi sweeps.
 //! Each moving body has one motor to a fixed support, so every six-row
 //! block is independent even when several motors share a support.
 
@@ -6,12 +6,14 @@ use super::Motor;
 use crate::{
     math::{Frame, Quat, Vec3},
     physics::Body,
-    solver::{ChronoPsor, Constraint},
+    solver::{ChronoPsor, Constraint, PJacobi},
 };
 
 #[derive(Clone, Debug)]
 pub(super) struct Anchor {
     motor: Motor,
+    jacobi: Option<PJacobi>,
+    reactions: [f64; 6],
     pub(super) phase: f64,
     pub torque: f64,
 }
@@ -79,9 +81,11 @@ impl Motor {
 }
 
 impl Anchor {
-    pub fn new(motor: Motor) -> Self {
+    pub fn new(motor: Motor, jacobi: Option<PJacobi>) -> Self {
         Self {
             motor,
+            jacobi,
+            reactions: [0.; 6],
             phase: 0.,
             torque: 0.,
         }
@@ -178,7 +182,29 @@ impl Anchor {
         let gyro = old.cross(Vec3::new(i.x * old.x, i.y * old.y, i.z * old.z));
         let w = old - Vec3::new(gyro.x / i.x, gyro.y / i.y, gyro.z / i.z) * dt;
         let free = [v.x, v.y, v.z, w.x, w.y, w.z];
-        let solution = ChronoPsor::default().solve(&inv, &free, &mut rows).ok()?;
+        let solution = if let Some(jacobi) = self.jacobi {
+            // EulerImplicitLinearized gathers reaction forces and scales
+            // by the *incoming* dt. The Jacobi solver then applies only
+            // multiplier changes to the velocity. ArchiveIn resets the
+            // reactions because ChLinkMateGeneric does not write them.
+            if jacobi.warm_start {
+                for (row, force) in rows.iter_mut().zip(self.reactions) {
+                    row.lambda = dt * force;
+                }
+            }
+            let solution = jacobi.solve(&inv, &free, &mut rows).ok()?;
+            if jacobi.warm_start {
+                for (row, force) in rows.iter().zip(&mut self.reactions) {
+                    *force = row.lambda * dt.recip();
+                    if !force.is_finite() {
+                        return None;
+                    }
+                }
+            }
+            solution
+        } else {
+            ChronoPsor::default().solve(&inv, &free, &mut rows).ok()?
+        };
         let u = &solution.velocity;
         let velocity = Vec3::new(u[0], u[1], u[2]);
         let spin = Vec3::new(u[3], u[4], u[5]);

@@ -1,6 +1,9 @@
 //! Optional continuous free flight followed by bounded discrete NSC steps.
 use super::{Body, Error, MeshContactMode, MeshImpactPrediction, System, Vec3};
-use crate::{geometry::RotationSweepError, joints::Solver};
+use crate::{
+    geometry::{CollisionMesh, RotationSweepError},
+    joints::Solver,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MeshStepError {
@@ -157,6 +160,7 @@ struct Candidates {
     extents: Vec<f64>,
     pairs: BTreeMap<[usize; 2], Pair>,
     budget: usize,
+    work_steps: usize,
 }
 
 impl Candidates {
@@ -198,7 +202,8 @@ impl Candidates {
                 );
             }
         }
-        let budget = max_steps.min((1 << 24) / work.max(1));
+        let work_steps = (1 << 24) / work.max(1);
+        let budget = max_steps.min(work_steps);
         if budget == 0 {
             return Err(BudgetExceeded);
         }
@@ -206,6 +211,7 @@ impl Candidates {
             extents,
             pairs,
             budget,
+            work_steps,
         })
     }
 
@@ -268,24 +274,8 @@ impl Candidates {
         Ok(h)
     }
 
-    fn observe(
-        &mut self,
-        world: &System,
-        time: f64,
-        h: f64,
-        impulses: &mut Vec<MeshStepImpulse>,
-    ) -> Result<(), MeshStepError> {
-        for r in world.contact_reports() {
-            let (a, b) = (r.hit.a, r.hit.b);
-            let (ids, force) = if a < b {
-                ([a, b], r.force)
-            } else {
-                ([b, a], -r.force)
-            };
-            let pair = self.pairs.get_mut(&ids).ok_or(UnsupportedScene)?;
-            pair.net += force;
-        }
-        for (&ids, pair) in &mut self.pairs {
+    fn check_travel(&self, world: &System, h: f64) -> Result<(), MeshStepError> {
+        for (&ids, pair) in &self.pairs {
             // Scatter moves bodies before applying speed caps. Pre-cap
             // acceleration provides a conservative bound when caps are on.
             let outgoing = if ids
@@ -305,6 +295,28 @@ impl Candidates {
             if !outgoing.is_finite() || h * outgoing > pair.radius / 4. {
                 return Err(TravelLimit);
             }
+        }
+        Ok(())
+    }
+
+    fn observe(
+        &mut self,
+        world: &System,
+        time: f64,
+        h: f64,
+        impulses: &mut Vec<MeshStepImpulse>,
+    ) -> Result<(), MeshStepError> {
+        for r in world.contact_reports() {
+            let (a, b) = (r.hit.a, r.hit.b);
+            let (ids, force) = if a < b {
+                ([a, b], r.force)
+            } else {
+                ([b, a], -r.force)
+            };
+            let pair = self.pairs.get_mut(&ids).ok_or(UnsupportedScene)?;
+            pair.net += force;
+        }
+        for (&ids, pair) in &mut self.pairs {
             let impulse = h * pair.net;
             pair.net = Vec3::ZERO;
             if impulse == Vec3::ZERO {
@@ -325,6 +337,74 @@ impl Candidates {
             });
         }
         Ok(())
+    }
+}
+
+// A small travel bound alone cannot catch an arc dipping just inside the
+// swept surface and leaving again before the next discrete collision pass.
+struct CrossingGuard {
+    meshes: Vec<CollisionMesh>,
+    subdivisions: usize,
+}
+
+impl CrossingGuard {
+    fn new(world: &System) -> Result<Self, MeshStepError> {
+        let meshes = world
+            .bodies
+            .iter()
+            .map(super::impact::mesh_about_com)
+            .collect::<Result<_, _>>()
+            .map_err(Prediction)?;
+        Ok(Self {
+            meshes,
+            subdivisions: 1 << 18,
+        })
+    }
+
+    // Reconstruct the actual semi-implicit drift, including solver impulses,
+    // applied loads and the gyroscopic term. Scatter limits stored speeds
+    // *after* moving. Recover uncapped angular velocities in the old frame.
+    fn skipped(
+        &mut self,
+        pairs: &Candidates,
+        old: &System,
+        new: &System,
+        h: f64,
+    ) -> Result<bool, MeshStepError> {
+        let drift = |i: usize| {
+            let (a, b) = (&old.bodies[i], &new.bodies[i]);
+            if a.fixed {
+                return (Vec3::ZERO, Vec3::ZERO);
+            }
+            if !a.limit_speed {
+                return (h * b.velocity, h * b.angular_velocity);
+            }
+            let (v, w) = a.limited_velocities();
+            let alpha = a.direction_to_world(b.direction_to_local(b.angular_acceleration));
+            (h * (v + h * b.acceleration), h * (w + h * alpha))
+        };
+        for &[i, j] in pairs.pairs.keys() {
+            let (u, p) = drift(i);
+            let (v, q) = drift(j);
+            if p == Vec3::ZERO && q == Vec3::ZERO && u == v {
+                continue;
+            }
+            let (a, b) = (&old.bodies[i], &old.bodies[j]);
+            if self.meshes[i]
+                .transient_crossing(
+                    &self.meshes[j],
+                    [a.frame(), b.frame()],
+                    [u, v],
+                    [p, q],
+                    [a.mesh_sweep_radius, b.mesh_sweep_radius],
+                    &mut self.subdivisions,
+                )
+                .map_err(Prediction)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 
@@ -399,8 +479,13 @@ impl System {
     /// and one eighth of the summed radii in predicted relative surface
     /// travel, including applied and gyroscopic acceleration. Reject if
     /// post-impulse travel exceeds one quarter of the summed radii.
-    /// These are bounds on the discrete motion, not continuous collision
-    /// detection. Grazing and one-sided features can still be missed.
+    /// If a swept face pair touches during the solved drift but is separated
+    /// at both endpoints, retry with half the step. The solver still applies
+    /// impulses only at discrete samples under the usual winding and scalar
+    /// rules. An endpoint hit, tangency, or back face need not produce a load.
+    /// Up to 32 halvings per accepted step and 262,144 total rotation sweep
+    /// subdivisions. Rejected trials count towards the geometry work limit.
+    /// Unresolved crossings fail the whole call without advancing time.
     pub fn step_loaded_mesh_group(
         &mut self,
         dt: f64,
@@ -458,6 +543,7 @@ impl System {
         } else {
             first.map_or(dt, |hit| hit.prediction.upper)
         };
+        let mut guard = loaded.then(|| CrossingGuard::new(self)).transpose()?;
         let mut trial = self.clone();
         let mut report = MeshGroupStep {
             first,
@@ -493,7 +579,28 @@ impl System {
                 }
             }
             let remaining = (dt - elapsed) + lost;
-            let h = candidates.limit(&trial, remaining.min(max_contact_step), loaded)?;
+            let mut h = candidates.limit(&trial, remaining.min(max_contact_step), loaded)?;
+            if let Some(check) = &mut guard {
+                let mut halvings = 0;
+                loop {
+                    if candidates.work_steps == 0 || halvings > 32 {
+                        return Err(BudgetExceeded);
+                    }
+                    if h <= 0. || elapsed + (h - lost) <= elapsed {
+                        return Err(InvalidInput);
+                    }
+                    candidates.work_steps -= 1;
+                    let mut proposal = trial.clone();
+                    proposal.step(h).map_err(Dynamics)?;
+                    candidates.check_travel(&proposal, h)?;
+                    if !check.skipped(&candidates, &trial, &proposal, h)? {
+                        trial = proposal;
+                        break;
+                    }
+                    h *= 0.5;
+                    halvings += 1;
+                }
+            }
             let corrected = h - lost;
             let next = if h == remaining {
                 dt
@@ -503,7 +610,10 @@ impl System {
             if h <= 0. || next <= elapsed {
                 return Err(InvalidInput);
             }
-            trial.step(h).map_err(Dynamics)?;
+            if !loaded {
+                trial.step(h).map_err(Dynamics)?;
+                candidates.check_travel(&trial, h)?;
+            }
             candidates.observe(&trial, elapsed, h, &mut report.impulses)?;
             report.steps += 1;
             lost = (next - elapsed) - corrected;

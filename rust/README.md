@@ -45,7 +45,7 @@ sh rust/package.sh --runtime dist-runtime
 node rust/tests/runtime.mjs dist-runtime
 ```
 
-Deploy the eight files together. The entry point `chrono.mjs` imports `loads.mjs` and `image.mjs` at startup. Particle emission loads `emitter.mjs` on demand. Optional WebGPU acceleration uses `dem-gpu.mjs` and `dem-shader.mjs`. Keep `chrono_rs.wasm` and `LICENSE` alongside the modules. Provide your own input files for simulations that load models.
+Deploy the nine files together. The entry point `chrono.mjs` imports `loads.mjs` and `image.mjs` at startup. Particle emission loads `emitter.mjs` on demand. Optional WebGPU acceleration uses `dem-gpu.mjs` and `dem-shader.mjs` for grains and `matrix-gpu.mjs` for rectangular products. Keep `chrono_rs.wasm` and `LICENSE` alongside the modules. Provide your own input files for simulations that load models.
 
 With Playwright and Chromium installed, `node rust/tests/runtime-browser.cjs dist-runtime rust/README.md` runs the following browser example and checks the optional imports without a GPU. Set `CHROMIUM_PATH` to use a system Chromium.
 
@@ -549,8 +549,10 @@ Use `world.stepLoadedMeshGroup(dt, maxContactStep, maxSteps)` for two
 to sixteen swept meshes under applied forces and torques. Select scalar
 mesh contact and `bb-contact` first. This advances discrete substeps
 without a free-flight shortcut. It checks surface travel before and
-after impulses and rolls back on budget exhaustion. Grazing collisions
-can still be missed. Sample changing loads at each outer call. On a mesh
+after impulses and rolls back on budget exhaustion. For faces that start and end a trial separated, a swept interior
+crossing triggers a retry with half the interval. Only the discrete solver
+applies impulses. Tangencies, winding and contacts at a step boundary
+still depend on the discrete collision rules. Sample changing loads at each outer call. On a mesh
 body, `inertiaXY: [xy, xz, yz]` supplies signed off-diagonal entries
 alongside the local `inertia` diagonal at the center of mass. Read the
 original axes with `referenceFrame` after principal-axis conversion.
@@ -1460,8 +1462,10 @@ ADMM solver inside an initial NSC motor assembly. A sibling HHT record
 is optional. Use `solverJson` and `setSolver` to change settings while
 retaining aliases. The C++ reader requires explicit `CH_UPCASTING`
 registrations for the four non-PSOR classes, as shown in the
-[generator](../src/tests/rust/archive-settings.sh). Editing settings
-does not enable new solvers in the system archive simulator.
+[generator](../src/tests/rust/archive-settings.sh). The system archive simulator accepts projected Jacobi for independent
+centered speed motors with fixed sweeps and zero tolerance. Warm restart
+loses the stored multipliers as in Chrono, which changes the first torque
+after reload.
 
 ### Newmark, trimmed surfaces and window input
 
@@ -1479,6 +1483,38 @@ does not enable new solvers in the system archive simulator.
   pauses, N advances one step, R resets and Escape releases the binding.
   The software pass draws opaque 5 × 5 markers. It covers the marker
   layer of the paths demo, including X11 input and frame comparisons.
+
+### Implicit Euler and flexible cables
+
+On either slider model call `stepImplicit(dt, method, options)` with
+`EULER_IMPLICIT`, `EULER_IMPLICIT_LINEARIZED` or `EULER_IMPLICIT_PROJECTED`.
+Projected Euler reports the correction multipliers separately from
+the physical reactions in the state. Use `readImplicitArchive` and
+`writeImplicitArchive` for the standalone Chrono timestepper settings.
+
+`createAncfCable(module, {nodes, diameter, density, young, damping})`
+creates a uniform circular cable from 2 to 512 initially stationary
+nodes. Each node supplies `position` and `slope` as triples. Set `fixed`
+to hold both. Use `step(dt, gravity, forces)` with an empty force array
+or one force per node. The returned node states include support forces
+and reactions conjugate to slope. The [reference](tests/ancf_cable.rs)
+checks two 96-step trajectories. The largest sampled position error was
+5.25 × 10⁻¹⁰ m and the largest support force error was 1.53 × 10⁻⁵ N.
+
+### Rectangular matrices and mesh previews
+
+- `createRectangularBatch(module, {backend: "wasm", precision: "f64"})`
+  accepts up to 65,536 column-major 3 × 2 matrices. Use `multiplyVector`,
+  `symmetricMultiply`, `transposeProduct` or `conjugate`. For WebGPU use
+  `{backend: "webgpu", precision: "f32", device}`. Await all work before
+  `dispose()`. The ordinary matrix batch also provides `mixedSvd` and
+  `mixedPolar` with f32 storage and f64 arithmetic.
+- On a visual model call `bindVsg([{tag: 7, dynamic: true}])` with one
+  entry per mesh instance. Call `updateVsg(parent)` after changing the
+  geometry or pose. Toggle a tag with `setVsgVisible(7, false)` and
+  read RGBA bytes with `renderVsg(width, height, halfExtent)`. This
+  unlit preview uses world X and Y, with negative Y at the top. Rebind
+  after adding instances or editing UVs. It omits depth and textures.
 
 ### Checkpoints, co-simulation and tracked motion
 
@@ -5974,6 +6010,13 @@ Invalid lengths, nonfinite results and undefined normalizations fail
 the whole batch.
 
 ### Core numerics
+
+`createSingleMath(module)` uses f32 arithmetic through `Vec3f`, `Quatf`
+and `Mat3f`. Quaternions are scalar first and matrices are row major.
+`normalizeVector` and `normalizeQuaternion` return `{ok, value}`.
+If the length underflows, the result is the unit X axis or the identity
+rotation with `ok` false. Use unit quaternions for `rotate` and `rotateBack`.
+
 
 Use `math::Vec2` or `const plane = await createPlanarMath(source)` for
 planar vectors. For example, `plane.rotate([1, 0], Math.PI / 2)` turns

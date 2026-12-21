@@ -1,3 +1,5 @@
+//! For nonlinear cable dynamics, see [ancf].
+//!
 //! Small-displacement Euler–Bernoulli frames, based on
 //! `ChElementBeamEuler::ComputeStiffnessMatrix` in src/chrono/fea.
 //! Straight, prismatic beams with rigid nodal joints. Static and lumped-mass
@@ -5,6 +7,7 @@
 //! centered sections.
 //! Neglects transverse shear deformation and geometric stiffness.
 
+pub mod ancf;
 mod inertia;
 pub use inertia::{SectionInertia, SupportLoad};
 

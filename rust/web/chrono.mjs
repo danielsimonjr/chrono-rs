@@ -205,7 +205,29 @@ function sliderControl(wasm, name, decode, width, stiffness) {
             geometryResult(wasm, count);
         return { iterations, setupCalls, solveCalls, terminated: !!terminated, dynamicsResidual, constraintViolation };
     }
-    return { stepControlled, stepNewmark };
+
+    // Projected Euler returns position multipliers here. The physical
+    // reactions from the velocity solve remain in state().multipliers.
+    function stepImplicit(dt, timestepperType = "EULER_IMPLICIT", {
+        maxIterations = 6, relativeTolerance = 1e-4, stateTolerance = 1e-10,
+        multiplierTolerance = 1e-10, acceptTerminated = true, maxRecoverySpeed = 0.6,
+        stiffness: spring = stiffness, ...extra
+    } = {}) {
+        const method = implicitMethods.indexOf(timestepperType);
+        check(method >= 0 && !Object.keys(extra).length && typeof acceptTerminated === "boolean");
+        check([dt, spring, relativeTolerance, stateTolerance, multiplierTolerance].every(Number.isFinite));
+        check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 256);
+        check(maxRecoverySpeed === null || (Number.isFinite(maxRecoverySpeed) && maxRecoverySpeed >= 0));
+        const full = name === "slider_assembly_controlled";
+        const count = wasm.slider_implicit(+full, dt, spring, method, maxIterations, relativeTolerance,
+            stateTolerance, multiplierTolerance, +acceptTerminated, maxRecoverySpeed ?? -1);
+        check(count === (full ? 14 : 6));
+        stiffness = spring;
+        const data = geometryResult(wasm, count);
+        const [iterations, setupCalls, solveCalls, terminated] = data;
+        return { iterations, setupCalls, solveCalls, terminated: !!terminated, multipliers: data.slice(4) };
+    }
+    return { stepControlled, stepNewmark, stepImplicit };
 }
 
 // Emit a serialized sensor_msgs/msg/Imu packet on each scheduled tick.
@@ -10255,6 +10277,9 @@ export async function writeMathArchive(source, name, kind, value) {
 
 // Load a ChArchiveJSON document. Edits affect its initial conditions and
 // invalidate the running simulation. Reading or writing JSON never steps it.
+// Default PSOR and fixed-sweep PJacobi are supported. PJacobi requires
+// centered speed motors and at most 100,000 motor sweeps per step. A state
+// with excessive constraint error cannot be exported as a checkpoint.
 export async function loadSystemArchive(source, text) {
     return systemArchive(source, text, false);
 }
@@ -10264,6 +10289,8 @@ export async function loadSystemArchive(source, text) {
 // disabled. toJson() recovers the speed motors' omitted drift angle and
 // preserves the command offset of each angle motor. Displaced rotor
 // markers keep their orbital velocity and accumulated separation.
+// PJacobi restores the warm-start setting. Chrono omits the multipliers,
+// so live and restarted runs can report different torques at equal speed.
 export async function loadSystemCheckpoint(source, text) {
     return systemArchive(source, text, true);
 }
@@ -10395,7 +10422,69 @@ export async function createMatrixBatch(source) {
         check(size >= 0);
         return size ? geometryResult(wasm, size) : new Float64Array();
     }
-    return Object.fromEntries(methods.map((name, code) => [name, (a, b) => batch(code, a, b)]));
+    // Mixed operations store f32 matrices and factors. The Jacobi sweeps
+    // and right polar products run in f64 inside WebAssembly.
+    function mixed(input, polar) {
+        check((Array.isArray(input) || ArrayBuffer.isView(input)) &&
+            input.length <= 9 * 65536 && input.length % 9 === 0);
+        writeVectors(wasm, wasm.mesh_values, input);
+        const size = wasm.multicore_mixed(polar);
+        check(size >= 0);
+        return size ? new Float32Array(geometryResult(wasm, size)) : new Float32Array();
+    }
+    return {
+        ...Object.fromEntries(methods.map((name, code) => [name, (a, b) => batch(code, a, b)])),
+        mixedSvd: input => mixed(input, false),
+        mixedPolar: input => mixed(input, true),
+    };
+}
+
+// Compact 3×2 matrices have two XYZ columns. Symmetric 3×3 inputs use
+// 11,21,31,22,32,33 and symmetric 2×2 outputs use 11,21,22. Await products
+// on both backends. WebGPU executes f32 only and does not instantiate Wasm.
+export async function createRectangularBatch(source, {
+    backend = "wasm", precision = backend === "webgpu" ? "f32" : "f64", device,
+} = {}) {
+    check(backend === "wasm" || backend === "webgpu");
+    check(precision === "f32" || (backend === "wasm" && precision === "f64"));
+    const Typed = precision === "f32" ? Float32Array : Float64Array;
+    let gpu;
+    if (backend === "webgpu") {
+        const { rectangularGpu } = await import("./matrix-gpu.mjs");
+        gpu = await rectangularGpu(device);
+    }
+    const wasm = gpu ? null : await instantiate(source);
+    let disposed = false;
+    async function batch(code, left, right) {
+        check(!disposed);
+        for (const a of [left, right]) {
+            check((Array.isArray(a) || ArrayBuffer.isView(a)) && a.length <= 6 * 65536);
+            if (gpu) {
+                for (let i = 0; i < a.length; ++i) check(Number.isFinite(a[i]));
+            }
+        }
+        check(left.length % 6 === 0 && right.length === left.length / 6 * (code === 0 ? 2 : 6));
+        if (gpu) {
+            const a = new Float32Array(left), b = new Float32Array(right);
+            check(a.every(Number.isFinite) && b.every(Number.isFinite));
+            return gpu.run(code, a, b);
+        }
+        writeVectors(wasm, wasm.mesh_values, left, right);
+        const size = wasm.multicore_rectangular(code, left.length, precision === "f32");
+        check(size >= 0);
+        return size ? new Typed(geometryResult(wasm, size)) : new Typed();
+    }
+    return {
+        backend, precision,
+        multiplyVector: (a, v) => batch(0, a, v),
+        symmetricMultiply: (s, a) => batch(1, s, a),
+        transposeProduct: (a, b) => batch(2, a, b),
+        conjugate: (a, s) => batch(3, a, s),
+        dispose() {
+            if (!disposed) gpu?.dispose();
+            disposed = true;
+        },
+    };
 }
 
 // ChPathSteeringControllerPID on a Chrono 3-column or 9-column Bezier path.
@@ -10604,6 +10693,52 @@ export async function createVisualModel(source) {
             const copy = (slot, width) =>
                 new Float32Array(wasm.memory.buffer, wasm.visual_buffer(slot) >>> 0, n * width).slice();
             return { positions: copy(0, 3), normals: copy(1, 3), colors: copy(2, 4) };
+        },
+        // Bind a portable preview to the current instances. Rebinding resets masks.
+        bindVsg(bindings) {
+            check(Array.isArray(bindings) && bindings.length <= 100_000);
+            const values = new Float64Array(2 * bindings.length);
+            for (let i = 0; i < bindings.length; ++i) {
+                const { tag = 0, dynamic = false } = bindings[i];
+                check(tag === (tag | 0) && typeof dynamic === "boolean");
+                values[i*2] = tag;
+                values[i*2+1] = Number(dynamic);
+            }
+            writeVectors(wasm, wasm.mesh_values, values);
+            check(wasm.visual_vsg_bind());
+        },
+        updateVsg(parent) {
+            pose(parent);
+            check(wasm.visual_vsg_update());
+        },
+        setVsgVisible(tag, show) {
+            check(tag === (tag | 0) && typeof show === "boolean" && wasm.visual_vsg_visible(tag, show));
+        },
+        vsgDraws() {
+            const d = geometryResult(wasm, wasm.visual_vsg_draws());
+            return Array.from({ length: d[0] }, (_, i) => {
+                const k = 1 + 19*i;
+                return { buffer: d[k], tag: d[k+1], visible: Boolean(d[k+2]),
+                    matrix: Float32Array.from(d.subarray(k+3,k+19)) };
+            });
+        },
+        vsgBuffer(id) {
+            check(validId(id));
+            const [mesh, dynamic, n, count, p, normal, uv, rgba, index] =
+                geometryResult(wasm, wasm.visual_vsg_buffer(id));
+            const floats = (offset, width) => new Float32Array(wasm.memory.buffer, offset, n*width).slice();
+            return { mesh, dynamic: Boolean(dynamic), positions: floats(p,3), normals: floats(normal,3),
+                uv: floats(uv,2), colors: floats(rgba,4),
+                indices: new Uint32Array(wasm.memory.buffer, index, count).slice() };
+        },
+        // Unlit XY, positive-height viewport, no depth or blending. Top-left RGBA8.
+        renderVsg(width, height, halfExtent = 1) {
+            check(Number.isFinite(halfExtent) && halfExtent > 0);
+            check(Number.isInteger(width) && Number.isInteger(height) &&
+                width > 0 && height > 0 && width*height <= 4_000_000);
+            const p = wasm.visual_vsg_render(width, height, halfExtent) >>> 0;
+            check(p !== 0);
+            return new Uint8Array(wasm.memory.buffer, p, width*height*4).slice();
         },
         // Texture paths are opaque UTF-8 metadata. No file is read.
         setTexture(material, texture) {
@@ -11689,6 +11824,30 @@ export async function writeNewmarkArchive(source, settings) {
     check(!Object.keys(unknown).length);
     return writeSettingsArchive(source, [objectId ?? 0, gamma, beta, maxIterations,
         relativeTolerance, stateTolerance, multiplierTolerance], "newmark_archive_write");
+}
+
+const implicitMethods = ["EULER_IMPLICIT", "EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT_PROJECTED"];
+
+// Use stepImplicit(dt, timestepperType, options) on either slider model.
+export async function readImplicitArchive(source, text) {
+    const [id, method, maxIterations, relativeTolerance, stateTolerance, multiplierTolerance] =
+        await readSettingsArchive(source, text, "implicit_archive_read", 6);
+    return {
+        timestepperType: implicitMethods[method], objectId: id || null,
+        options: { maxIterations, relativeTolerance, stateTolerance, multiplierTolerance },
+    };
+}
+
+export async function writeImplicitArchive(source, settings) {
+    check(isArchiveRecord(settings));
+    const { timestepperType, objectId, options, ...extra } = settings;
+    const method = implicitMethods.indexOf(timestepperType);
+    check(method >= 0 && isArchiveRecord(options) && !Object.keys(extra).length);
+    check(objectId === null || (Number.isInteger(objectId) && objectId > 0));
+    const { maxIterations, relativeTolerance, stateTolerance, multiplierTolerance, ...unknown } = options;
+    check(!Object.keys(unknown).length);
+    return writeSettingsArchive(source, [objectId ?? 0, method, maxIterations,
+        relativeTolerance, stateTolerance, multiplierTolerance], "implicit_archive_write");
 }
 
 // ChTimestepperHHT::SetAlpha clamps finite inputs to [-1/3, 0].
@@ -13357,5 +13516,83 @@ export async function createFunctionLibrary(source) {
             return run(["load", name(key), json, ...bindings(external)], 0, 0);
         },
         toJson(key, external = []) { return text(["save", name(key), ...bindings(external)]); },
+    };
+}
+
+// ChVector3f, ChQuaternionf and row-major ChMatrix33f. Unit quaternion
+// rotations are caller-supplied. Each result owns its single-precision data.
+export async function createSingleMath(source) {
+    const wasm = await instantiate(source);
+    const call = (op, a, n, b = [], m = 0) => {
+        check(a?.length === n && b?.length === m);
+        writeVectors(wasm, wasm.mesh_values, a, b);
+        return Float32Array.from(geometryResult(wasm, wasm.single_math(op)));
+    };
+    const normalized = values => ({ok: Boolean(values[0]), value: values.slice(1)});
+    return {
+        vector: a => call(0,a,3),
+        quaternion: q => call(1,q,4),
+        add: (a,b) => call(2,a,3,b,3),
+        subtract: (a,b) => call(3,a,3,b,3),
+        cross: (a,b) => call(4,a,3,b,3),
+        dot: (a,b) => call(5,a,3,b,3)[0],
+        normalizeVector: a => normalized(call(6,a,3)),
+        normalizeQuaternion: q => normalized(call(7,q,4)),
+        multiply: (q,p) => call(8,q,4,p,4),
+        rotate: (q,v) => call(9,q,4,v,3),
+        rotateBack: (q,v) => call(10,q,4,v,3),
+        matrix: q => call(11,q,4),
+        transform: (matrix,v) => call(12,matrix,9,v,3)
+    };
+}
+
+// A uniform circular cable with consecutive ANCF elements, initially at rest.
+// Slopes are world derivatives with respect to material distance. A fixed
+// node holds both its position and its slope. All loads are in world axes.
+export async function createAncfCable(source, options) {
+    check(options && typeof options === "object");
+    const {nodes, diameter, density, young, damping = 0, ...unknown} = options;
+    check(Object.keys(unknown).length === 0);
+    check(Array.isArray(nodes) && nodes.length >= 2 && nodes.length <= 512);
+    const count = nodes.length;
+    const input = [diameter, density, young, damping];
+    for (let i = 0; i < count; ++i) {
+        const node = nodes[i];
+        check(node && typeof node === "object");
+        const {position, slope, fixed = false, ...other} = node;
+        check(Object.keys(other).length === 0 && typeof fixed === "boolean");
+        input.push(...vector(position), ...vector(slope), +fixed);
+    }
+    const wasm = await instantiate(source);
+    check(typeof wasm.ancf_cable_init === "function");
+    writeVectors(wasm, wasm.mesh_values, input);
+    check(wasm.ancf_cable_init());
+    function state() {
+        const data = geometryResult(wasm, wasm.ancf_cable_state());
+        check(data.length === 1 + 18 * count);
+        const xyz = start => Array.from(data.subarray(start, start + 3));
+        return {
+            time: data[0],
+            nodes: Array.from({length: count}, (_, i) => {
+                const k = 1 + i * 18;
+                return {
+                    position: xyz(k), slope: xyz(k + 3), velocity: xyz(k + 6),
+                    slopeRate: xyz(k + 9), reaction: xyz(k + 12), slopeReaction: xyz(k + 15),
+                };
+            }),
+        };
+    }
+    return {
+        state,
+        step(dt, gravity = [0, 0, -9.81], forces = []) {
+            check(Number.isFinite(dt) && Array.isArray(forces));
+            const n = forces.length;
+            check(n === 0 || n === count);
+            const data = vector(gravity);
+            for (let i = 0; i < n; ++i) data.push(...vector(forces[i]));
+            writeVectors(wasm, wasm.mesh_values, data);
+            check(wasm.ancf_cable_step(dt));
+            return state();
+        },
     };
 }

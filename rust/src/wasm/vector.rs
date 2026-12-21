@@ -83,3 +83,83 @@ pub extern "C" fn vector3_op(
         out.len()
     })
 }
+
+/// The ABI buffer uses f64, but conversion, arithmetic and normalization
+/// inside the operation are single precision.
+#[no_mangle]
+pub extern "C" fn single_math(op: u32) -> usize {
+    use crate::math::{Mat3f, Quatf, Vec3f};
+    DATA.with_borrow_mut(|data| {
+        let mut storage = [0f32; 12];
+        if data.len() > storage.len() {
+            return 0;
+        }
+        for (dst, &value) in storage.iter_mut().zip(data.iter()) {
+            *dst = value as f32;
+            if !dst.is_finite() {
+                return 0;
+            }
+        }
+        let input = &storage[..data.len()];
+        let put = |out: &mut Vec<f64>, values: &[f32]| {
+            if !values.iter().all(|v| v.is_finite()) {
+                return 0;
+            }
+            out.clear();
+            out.extend(values.iter().copied().map(f64::from));
+            out.len()
+        };
+        match (op, input) {
+            (0, [x, y, z]) => put(data, &[*x, *y, *z]),
+            (1, [w, x, y, z]) => put(data, &[*w, *x, *y, *z]),
+            (2..=5, &[x, y, z, a, b, c]) => {
+                let lhs = Vec3f([x, y, z]);
+                let rhs = Vec3f([a, b, c]);
+                let result = match op {
+                    2 => lhs + rhs,
+                    3 => lhs - rhs,
+                    4 => lhs.cross(rhs),
+                    _ => return put(data, &[lhs.dot(rhs)]),
+                };
+                put(data, &result.0)
+            }
+            (6, &[x, y, z]) => {
+                let mut v = Vec3f([x, y, z]);
+                if !v.norm().is_finite() {
+                    return 0;
+                }
+                let ok = v.normalize();
+                let [a, b, c] = v.0;
+                put(data, &[u8::from(ok) as f32, a, b, c])
+            }
+            (7, &[w, x, y, z]) => {
+                let mut q = Quatf([w, x, y, z]);
+                if !q.norm().is_finite() {
+                    return 0;
+                }
+                let ok = q.normalize();
+                let [s, a, b, c] = q.0;
+                put(data, &[u8::from(ok) as f32, s, a, b, c])
+            }
+            (8, &[w, x, y, z, s, a, b, c]) => {
+                put(data, &(Quatf([w, x, y, z]) * Quatf([s, a, b, c])).0)
+            }
+            (9 | 10, &[w, x, y, z, a, b, c]) => {
+                let q = Quatf([w, x, y, z]);
+                let v = Vec3f([a, b, c]);
+                let result = if op == 9 {
+                    q.rotate(v)
+                } else {
+                    q.rotate_back(v)
+                };
+                put(data, &result.0)
+            }
+            (11, &[w, x, y, z]) => put(data, Mat3f::from(Quatf([w, x, y, z])).0.as_flattened()),
+            (12, &[a, b, c, d, e, f, g, h, i, x, y, z]) => {
+                let m = Mat3f([[a, b, c], [d, e, f], [g, h, i]]);
+                put(data, &(m * Vec3f([x, y, z])).0)
+            }
+            _ => 0,
+        }
+    })
+}

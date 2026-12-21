@@ -3,7 +3,7 @@ ChQuaternion()	38	rust/src/quaternion_rate/ops.rs Quat::ZERO	[0,0,0,0]	rust/test
 ChQuaternion(Real e0, Real e1, Real e2, Real e3)	42	rust/src/math.rs Quat::new	[w,x,y,z]	rust/tests/core_quaternion.rs + rust/tests/core_quaternion.mjs — Value construction or replacement.
 ChQuaternion(Real s, const ChVector3<Real>& v)	45	rust/src/quaternion_rate/ops.rs Quat::from_scalar_vector	[s,...v]	rust/tests/core_quaternion_ops.rs + rust/tests/core_quaternion_ops.mjs — WXYZ input reconstruction.
 ChQuaternion(const ChQuaternion<Real>& other)	48	rust/src/math.rs Quat: Copy	array.slice()	rust/tests/core_quaternion_ops.rs indexed_components_use_scalar_first_order_and_copy_independently
-ChQuaternion(const ChQuaternion<RealB>& other)	52	missing	missing	missing — Only f64 coefficients. No mixed-precision conversion.
+ChQuaternion(const ChQuaternion<RealB>& other)	52	rust/src/math/single.rs Quatf::from	createSingleMath.quaternion	rust/tests/core_single.rs + rust/tests/core_single.mjs — Component conversion to and from Quat.
 e0()	55	rust/src/math.rs Quat.w	array[0]	rust/tests/core_quaternion_ops.rs + rust/tests/core_quaternion_ops.mjs — Read via WXYZ. No explicit mutable reference test.
 e1()	56	rust/src/math.rs Quat.x	array[1]	rust/tests/core_quaternion_ops.rs + rust/tests/core_quaternion_ops.mjs — Read via WXYZ. No explicit mutable reference test.
 e2()	57	rust/src/math.rs Quat.y	array[2]	rust/tests/core_quaternion_ops.rs + rust/tests/core_quaternion_ops.mjs — Read via WXYZ. No explicit mutable reference test.
@@ -99,7 +99,7 @@ SetDt2FromAngleAxis(const ChQuaternion<Real>& q, const ChQuaternion<Real>& q_dt,
 ArchiveOut(ChArchiveOut& archive_out)	387	rust/src/chrono_archive/math_archive.rs MathArchive::to_json	writeMathArchive	rust/tests/archive_math.rs + rust/tests/archive_math.mjs — Standalone named JSON value, double precision.
 ArchiveIn(ChArchiveIn& archive_in)	390	rust/src/chrono_archive/math_archive.rs MathArchive::parse	loadMathArchive	rust/tests/archive_math.rs + rust/tests/archive_math.mjs — Standalone named JSON value, double precision.
 ChQuaterniond	412	rust/src/math.rs Quat (f64)	WXYZ number array	rust/tests/core_quaternion_ops.rs + rust/tests/core_quaternion_ops.mjs
-ChQuaternionf	421	missing	missing	missing — No distinct public ChQuaternionf equivalent.
+ChQuaternionf	421	rust/src/math/single.rs Quatf	createSingleMath.quaternion	rust/tests/core_single.rs + rust/tests/core_single.mjs — WXYZ f32 normalization, products and both rotation directions.
 QNULL	427	rust/src/quaternion_rate/ops.rs Quat::ZERO	createQuaternionOps.constants.ZERO	rust/tests/core_quaternion_ops.rs + rust/tests/core_quaternion_ops.mjs — All four coefficients compared exactly.
 QUNIT	431	rust/src/math.rs Quat::IDENTITY	createQuaternionOps.constants.IDENTITY	rust/tests/core_quaternion_ops.rs + rust/tests/core_quaternion_ops.mjs — All four coefficients compared exactly.
 Q_ROTATE_Y_TO_X	434	rust/src/quaternion_rate/ops.rs Quat::ROTATE_Y_TO_X	createQuaternionOps.constants.ROTATE_Y_TO_X	rust/tests/core_quaternion_ops.rs + rust/tests/core_quaternion_ops.mjs — All four coefficients compared exactly.

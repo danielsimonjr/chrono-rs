@@ -7,6 +7,8 @@
 //! input. Output order is stable across worker counts. No device is required.
 
 mod decomposition;
+mod rectangular;
+pub use rectangular::{mixed_polar, mixed_svd, Rectangular};
 
 type Matrix = [f64; 9];
 type Vector = [f64; 3];

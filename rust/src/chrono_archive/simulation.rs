@@ -19,7 +19,7 @@ struct SaveState {
     angles: Vec<f64>,
 }
 
-/// Contact-free rotors advanced with the native rigid system's default solver.
+/// Contact-free rotors advanced with the archived solver settings.
 #[derive(Clone, Debug)]
 pub struct Simulation {
     system: System,
@@ -136,6 +136,7 @@ impl Simulation {
         gravity: Vec3,
         motors: &[Motor],
         functions: Functions,
+        jacobi: Option<crate::solver::PJacobi>,
     ) -> Option<Self> {
         if !gravity.is_finite() {
             return None;
@@ -157,12 +158,11 @@ impl Simulation {
             system.add_body(body);
         }
 
-        let anchors = motors
-            .iter()
-            .any(|m| Motor::displaced(&m.local))
-            .then(|| motors.iter().copied().map(Anchor::new).collect());
-        // Displaced markers require the full mate Jacobian in the second
-        // marker's moving frame. Centered systems can keep hinge/drive rows.
+        // Displaced markers and fixed Jacobi sweeps need the full six-row
+        // mate Jacobian, including the factor 1/2 on rotation and the
+        // second marker's motion when the rows have a residual gap.
+        let anchors = (jacobi.is_some() || motors.iter().any(|m| Motor::displaced(&m.local)))
+            .then(|| motors.iter().map(|&m| Anchor::new(m, jacobi)).collect());
         let centered = if anchors.is_some() { &[][..] } else { motors };
         let mut drives = Vec::with_capacity(centered.len());
         for &Motor {
@@ -245,6 +245,8 @@ impl Simulation {
     /// format limit can prevent export without interrupting the simulation.
     /// In particular, moving an angle motor by at least half a turn in one
     /// step makes the turn count ambiguous for all later exports of this run.
+    /// Unconverged PJacobi states outside the checkpoint marker, velocity or
+    /// acceleration tolerances cannot be exported.
     pub fn checkpoint_json(&self) -> Option<String> {
         let save = self.archive.as_ref()?;
         super::checkpoint(
@@ -472,7 +474,7 @@ mod tests {
             r#"{"sys":{"stepcount":4294967295,"assembly":{"links":[{"mrot":2},{"mrot":-4}]}}}"#,
         )
         .unwrap();
-        let mut sim = Simulation::new(bodies, Vec3::ZERO, &motors, functions)
+        let mut sim = Simulation::new(bodies, Vec3::ZERO, &motors, functions, None)
             .unwrap()
             .at_time(2.)
             .unwrap()
@@ -495,7 +497,8 @@ mod tests {
         bodies[1].angular_velocity = Vec3::Z * -1.5;
         bodies[2].orientation = bodies[2].orientation * Quat::from_axis_angle(Vec3::Z, 0.75);
         bodies[2].angular_velocity = Vec3::X * 0.5;
-        let initial = Simulation::new(bodies.clone(), Vec3::ZERO, &motors, functions).unwrap();
+        let initial =
+            Simulation::new(bodies.clone(), Vec3::ZERO, &motors, functions, None).unwrap();
         for bad in [-0.1, f64::NAN, f64::INFINITY] {
             assert!(initial.clone().at_time(bad).is_none());
         }
@@ -535,7 +538,7 @@ mod tests {
                 "m_first_fun":{"_type":"ChFunctionConst","_object_ID":5,"m_constant":2},
                 "m_second_fun":{"_type":"ChFunctionRamp","_object_ID":6,"m_y0":1,"m_ang_coeff":-4}}"#,
         );
-        let mut sim = Simulation::new(bodies, Vec3::ZERO, &motors, functions).unwrap();
+        let mut sim = Simulation::new(bodies, Vec3::ZERO, &motors, functions, None).unwrap();
         sim.step(0.125).unwrap();
         assert!((sim.bodies()[1].angular_velocity.z + 1.).abs() < 1e-12);
         // This sample changes both targets, but the system rejects the step.
@@ -565,7 +568,7 @@ mod tests {
             r#"{"_type":"ChFunctionConst","_object_ID":3,"m_constant":3.141592653589793}"#,
             r#"{"_type":"ChFunctionConst","_object_ID":4,"m_constant":-2}"#,
         );
-        let mut sim = Simulation::new(bodies, Vec3::Y * -9.81, &motors, functions).unwrap();
+        let mut sim = Simulation::new(bodies, Vec3::Y * -9.81, &motors, functions, None).unwrap();
         let dt = 1. / 128.;
         assert_eq!(sim.torque(0), Some(0.));
         assert_eq!(sim.torque(2), None);
@@ -602,10 +605,14 @@ mod tests {
                 },
             ],
         ] {
-            assert!(
-                Simulation::new(bodies.clone(), Vec3::ZERO, &motors, Functions::default())
-                    .is_none()
-            );
+            assert!(Simulation::new(
+                bodies.clone(),
+                Vec3::ZERO,
+                &motors,
+                Functions::default(),
+                None
+            )
+            .is_none());
         }
     }
 }

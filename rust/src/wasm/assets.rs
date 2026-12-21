@@ -379,3 +379,5 @@ pub extern "C" fn visual_buffer(which: u32) -> *const f32 {
         _ => std::ptr::null(),
     })
 }
+
+mod vsg;

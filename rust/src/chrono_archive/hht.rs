@@ -1,8 +1,10 @@
-//! ChTimestepperHHT and ChTimestepperNewmark v0 JSON. The implicit v1
+//! Implicit timestepper v0 JSON. The implicit v1
 //! base writes an unnamed version and four Newton controls directly,
 //! skipping ChTimestepper's verbosity and type fields.
 use super::{Object, MAX_BYTES, MAX_ID};
-use crate::constrained_hht::{AdaptiveHht, NewmarkSettings, StepControl};
+use crate::constrained_hht::{
+    AdaptiveHht, ImplicitMethod, ImplicitSettings, NewmarkSettings, StepControl,
+};
 
 const CLASS: &str = "ChTimestepperHHT";
 const NEWMARK: &str = "ChTimestepperNewmark";
@@ -55,7 +57,7 @@ impl HhtArchive {
     /// Read a standalone record named timestepper. The stored beta and
     /// gamma must agree with the HHT coefficients for the given alpha.
     pub fn from_json(text: &str) -> Option<Self> {
-        let (o, object_id) = record(text, CLASS, 9)?;
+        let (o, object_id, _) = record(text, &[CLASS], 9)?;
         let archive = Self {
             object_id,
             relative_tolerance: o.number("reltol")?,
@@ -100,7 +102,7 @@ pub struct NewmarkArchive {
 
 impl NewmarkArchive {
     pub fn from_json(text: &str) -> Option<Self> {
-        let (o, object_id) = record(text, NEWMARK, 8)?;
+        let (o, object_id, _) = record(text, &[NEWMARK], 8)?;
         let settings = NewmarkSettings {
             gamma: o.number("gamma")?,
             beta: o.number("beta")?,
@@ -135,12 +137,59 @@ impl NewmarkArchive {
     }
 }
 
-fn record(text: &str, class: &str, count: usize) -> Option<(Object, Option<u32>)> {
+/// Implicit methods that archive only the four inherited Newton controls.
+/// ChSystem recovery speed and acceptance of terminated solves are transient.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ImplicitArchive {
+    pub object_id: Option<u32>,
+    pub method: ImplicitMethod,
+    pub settings: ImplicitSettings,
+}
+
+impl ImplicitArchive {
+    pub fn from_json(text: &str) -> Option<Self> {
+        let classes = ImplicitMethod::ALL.map(ImplicitMethod::class);
+        let (o, object_id, kind) = record(text, &classes, 6)?;
+        let settings = ImplicitSettings {
+            max_iterations: o.id("max_iters")? as usize,
+            relative_tolerance: o.number("reltol")?,
+            state_tolerance: o.number("abstolS")?,
+            multiplier_tolerance: o.number("abstolL")?,
+            ..Default::default()
+        };
+        settings.valid().then_some(Self {
+            object_id,
+            method: ImplicitMethod::ALL[kind],
+            settings,
+        })
+    }
+
+    pub fn to_json(&self) -> Option<String> {
+        let a = self.settings;
+        if !a.valid() || self.object_id.is_some_and(|id| !(1..=MAX_ID).contains(&id)) {
+            return None;
+        }
+        encode(implicit(
+            self.method.class(),
+            self.object_id,
+            a.max_iterations,
+            a.relative_tolerance,
+            a.state_tolerance,
+            a.multiplier_tolerance,
+        ))
+    }
+}
+
+fn record(text: &str, classes: &[&str], count: usize) -> Option<(Object, Option<u32>, usize)> {
     if text.len() > MAX_BYTES {
         return None;
     }
     let root = Object::parse_archive(text)?;
     let o = root.object("timestepper")?;
+    let kind = classes
+        .iter()
+        .position(|name| o.contains(&format!("_version_{name}")))?;
+    let class = classes[kind];
     if !root.only_keys(&["timestepper"])
         || o.id(&format!("_version_{class}"))? != 0
         || o.id("_version")? != 1
@@ -162,7 +211,7 @@ fn record(text: &str, class: &str, count: usize) -> Option<(Object, Option<u32>)
     if o.keys().count() != count + 2 * usize::from(id.is_some()) {
         return None;
     }
-    Some((o.clone(), id))
+    Some((o.clone(), id, kind))
 }
 
 fn implicit(

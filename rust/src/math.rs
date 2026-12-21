@@ -4,6 +4,8 @@
 use core::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 
 mod planar;
+mod single;
+pub use single::{Mat3f, Quatf, Vec3f};
 pub(crate) mod stream;
 mod vector;
 pub use planar::{PlanarHull, Vec2};

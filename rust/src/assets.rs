@@ -217,3 +217,5 @@ pub use blender::{BlenderExport, BlenderMaterial, BlenderUv};
 
 mod mutable;
 pub use mutable::MeshBuffers;
+
+pub mod vsg;
