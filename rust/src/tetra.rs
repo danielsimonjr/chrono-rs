@@ -126,7 +126,7 @@ impl Tetra {
         if !mass.is_finite() || mass * 0.25 == 0.0 || mu == 0.0 {
             return Err(Error::NumericalFailure);
         }
-        let mut element = Self {
+        let element = Self {
             reference,
             gradients,
             volume,
@@ -135,23 +135,38 @@ impl Tetra {
             mu,
             stiffness: [[0.0; 12]; 12],
         };
+        element.with_stiffness()
+    }
+
+    /// Refresh a nonlinear snapshot's rest geometry while retaining the
+    /// original material constants and the mass already assigned to nodes.
+    pub(crate) fn rebased(mut self, reference: [Vec3; 4]) -> Result<Self, Error> {
+        if self.reference == reference {
+            return Ok(self);
+        }
+        (self.volume, self.gradients) = shape_gradients(reference).ok_or(Error::Degenerate)?;
+        self.reference = reference;
+        self.with_stiffness()
+    }
+
+    fn with_stiffness(mut self) -> Result<Self, Error> {
         // Assemble V B^T D B by applying the elastic operator to each unit
         // displacement. Mirror the lower triangle for exact symmetry.
         for col in 0..12 {
             let mut u = [Vec3::ZERO; 4];
             u[col / 3] = [Vec3::X, Vec3::Y, Vec3::Z][col % 3];
-            let forces = element.internal_forces(u);
+            let forces = self.internal_forces(u);
             for row in col..12 {
                 let f = forces[row / 3];
                 let entry = -[f.x, f.y, f.z][row % 3];
                 if !entry.is_finite() {
                     return Err(Error::NumericalFailure);
                 }
-                element.stiffness[row][col] = entry;
-                element.stiffness[col][row] = entry;
+                self.stiffness[row][col] = entry;
+                self.stiffness[col][row] = entry;
             }
         }
-        Ok(element)
+        Ok(self)
     }
 
     pub(crate) fn material_point(
@@ -295,6 +310,14 @@ mod tests {
     fn element() -> Tetra {
         // Lamé parameters lambda = mu = 40 Pa.
         Tetra::new(UNIT, 24.0, 100.0, 0.25).unwrap()
+    }
+
+    #[test]
+    fn rebase_rejects_collapsed_reference() {
+        assert!(matches!(
+            element().rebased([Vec3::ZERO; 4]),
+            Err(Error::Degenerate)
+        ));
     }
 
     #[test]

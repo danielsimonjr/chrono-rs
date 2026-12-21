@@ -308,6 +308,30 @@ async function replay(rows, initial, trial, scene) {
                     `${label}, field ${column + i}: ${value} vs ${expected}`);
             });
         }
+        if (step === scene.relaxAt) {
+            const nodes = Array.from({ length: 7 }, (_, i) => mesh.node(i));
+            const bars = ids.map(i => mesh.bar(i));
+            assert.notDeepEqual(mesh.referencePosition(0), nodes[0].position);
+            assert.notEqual(nodes[6].velocity[2], 0);
+            mesh.relax();
+            assert.equal(mesh.time, (step - 1) * dt);
+            nodes.forEach((node, i) => {
+                assert.deepEqual(mesh.referencePosition(i), node.position);
+                assert.deepEqual(mesh.node(i), { ...node, velocity: [0, 0, 0] });
+            });
+            // ChElementBar uses the new nodal references for force but the
+            // original setup length for mass, strain and stress reporting.
+            assert.notEqual(bars[0].length, 1);
+            bars.forEach(({ length }, i) => {
+                const bar = mesh.bar(i);
+                assert.equal(bar.length, length);
+                assert.equal(bar.restLength, 1);
+                assert.equal(bar.mass, 4);
+                assert.equal(bar.strain, length - 1);
+                assert.equal(bar.stress, 400 * bar.strain);
+                assert.ok(bar.force === 0);
+            });
+        }
         const edit = scene.positions?.[step] ?? scene.velocities?.[step];
         if (edit) {
             const [id, value] = edit;
@@ -605,6 +629,9 @@ async function replay(rows, initial, trial, scene) {
     } else if (scene.liveMass) {
         assert.deepEqual(counts, [0, 135, 192]);
         assert.deepEqual(loaded, [0, 96, trial === 0 ? 135 : 103]);
+    } else if (scene.relaxAt) {
+        assert.deepEqual(counts, [0, trial === 0 ? 139 : 140, 192]);
+        assert.deepEqual(loaded, [0, 72, trial === 0 ? 121 : 94]);
     } else if (scene.pointMass) {
         assert.deepEqual(counts, [0, 137, 192]);
         assert.deepEqual(loaded, [0, 96, trial === 0 ? 140 : 102]);
@@ -631,6 +658,7 @@ for (const [file, initial, scene = {}] of [
     ["fea-bullet-stack.csv", two],
     ["fea-bullet-stack-linked.csv", two, { linked: true }],
     ["fea-bullet-stack-point-mass.csv", two, { linked: true, pointMass: 2 }],
+    ["fea-bullet-stack-relax.csv", two, { linked: true, pointMass: 2, relaxAt: 17 }],
     ["fea-bullet-stack-live-mass.csv", two, { linked: true, pointMass: 2, liveMass: { 9: 4, 25: 1 } }],
     ["fea-bullet-stack-velocity.csv", two, { linked: true, pointMass: 2, velocities: {
         1: [6, [1 / 64, 0, -1 / 64]],

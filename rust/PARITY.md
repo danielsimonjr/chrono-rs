@@ -3141,6 +3141,23 @@ sign. Separate assembly tests verify that replacing a point mass
 preserves attached bar and tetrahedron contributions even when the
 rounded total no longer distinguishes them.
 
+### Relaxing a mesh during contact
+
+Compare `OUT/relax.csv` from `src/tests/rust/fea-bullet-stack.sh` with
+`rust/tests/fea-bullet-stack-relax.csv`. Chrono calls `ChMesh::Relax`
+before step 17. The skin and linked point mass stop while both rigid
+bodies keep moving. Skin contacts carry no load on steps 17–21.
+Rust and Wasm replay 663 contacts over two 64-step runs. Each bar
+retains its 4 kg mass and 1 m setup length. Its force drops to zero
+as the node references move to their current positions.
+
+Separate tests check the velocity-only reset, unchanged stiffness,
+tetrahedron stress and rollback if a tetrahedron has collapsed.
+These XYZ nodes store velocity but no independent acceleration state.
+The nonlinear snapshot rebuilds changed tetrahedral reference geometry
+for its rotation calculation. That choice is tested against a fresh Rust
+element. The C++ contact comparison above covers bars and point masses.
+
 ### Moving a skin node out of contact and back
 
 Compare `OUT/position.csv` from `src/tests/rust/fea-bullet-stack.sh` with

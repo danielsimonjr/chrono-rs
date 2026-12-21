@@ -21,6 +21,7 @@ enum Case {
     Pin,
     Retain,
     Position,
+    Relax,
 }
 
 impl Case {
@@ -33,6 +34,7 @@ impl Case {
                 | Self::Pin
                 | Self::Retain
                 | Self::Position
+                | Self::Relax
         )
     }
 }
@@ -131,6 +133,40 @@ fn repositioning_a_skin_node_during_linked_contact_matches_chrono() {
     );
 }
 
+#[test]
+fn relaxing_loaded_bars_and_linked_point_mass_matches_chrono() {
+    replay(include_str!("fea-bullet-stack-relax.csv"), Case::Relax);
+}
+
+fn relax_loaded_mesh(mesh: &mut Mesh) {
+    let before = mesh.clone();
+    assert_ne!(before.node(6).unwrap().velocity, Vec3::ZERO);
+    assert_ne!(before.bar_state(0).unwrap().strain, 0.);
+    mesh.relax().unwrap();
+    assert_eq!(mesh.time(), before.time());
+    for id in 0..7 {
+        let old = before.node(id).unwrap();
+        let node = mesh.node(id).unwrap();
+        assert_eq!(node.position, old.position);
+        assert_eq!(node.reference, old.position);
+        assert_eq!(node.velocity, Vec3::ZERO);
+        assert_eq!(node.fixed, old.fixed);
+        assert_eq!(node.mass, old.mass);
+        assert_eq!(node.load, old.load);
+    }
+    for id in 0..3 {
+        let old = before.bar_state(id).unwrap();
+        let bar = mesh.bar_state(id).unwrap();
+        // Chrono keeps setup-length diagnostics but computes force from the new X0.
+        assert_eq!(bar.rest_length, 1.);
+        assert_eq!(bar.length, old.length);
+        assert_eq!(bar.strain, bar.length - 1.);
+        assert_eq!(bar.stress, old.stress);
+        assert_eq!(bar.force, 0.);
+        assert_eq!(bar.mass, old.mass);
+    }
+}
+
 fn edit_velocity(mesh: &mut Mesh, step: usize) {
     let (id, direction) = match step {
         1 => (6, Vec3::X),
@@ -207,6 +243,9 @@ fn replay(csv: &str, case: Case) {
                     Vec3::Z * 8.
                 };
                 mesh.set_load(id, load).unwrap();
+            }
+            if case == Case::Relax && step == 17 {
+                relax_loaded_mesh(&mut mesh);
             }
             if case == Case::Velocity {
                 edit_velocity(&mut mesh, step);

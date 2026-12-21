@@ -163,7 +163,7 @@ impl Mesh {
                         }
                     };
                     let viscous = bar.damping * axis.dot(held(bar.b) - held(bar.a));
-                    axis * (dt * bar.stiffness * (state.length - bar.rest) + dt * viscous)
+                    axis * (dt * bar.stiffness * (state.length - bar.force_rest) + dt * viscous)
                 };
                 for (node, sign) in [(bar.a, 1.), (bar.b, -1.)] {
                     if let Some(base) = bases[node] {

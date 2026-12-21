@@ -76,6 +76,8 @@ pub(crate) struct Bar {
     pub(crate) a: usize,
     pub(crate) b: usize,
     pub(crate) rest: f64,
+    // Relax changes the force reference, while diagnostics use the setup length.
+    pub(crate) force_rest: f64,
     pub(crate) mass: f64,
     pub(crate) young: f64,
     pub(crate) stiffness: f64,
@@ -113,8 +115,8 @@ impl Bar {
         }
         let axis = direction(delta, length);
         let speed = axis.dot(b.velocity - a.velocity);
-        let extension = length - self.rest;
-        let strain = extension / self.rest;
+        let extension = length - self.force_rest;
+        let strain = (length - self.rest) / self.rest;
         let stress = self.young * strain;
         let force = self.stiffness * extension + self.damping * speed;
         if !force.is_finite() || !stress.is_finite() {
@@ -312,6 +314,7 @@ impl Mesh {
             a,
             b,
             rest,
+            force_rest: rest,
             mass,
             young,
             stiffness,
@@ -377,6 +380,34 @@ impl Mesh {
     /// stored velocity. Damping still uses that velocity.
     pub fn set_fixed_preserving_velocity(&mut self, id: usize, fixed: bool) -> Result<(), Error> {
         self.nodes.get_mut(id).ok_or(Error::InvalidNode)?.fixed = fixed;
+        Ok(())
+    }
+
+    /// Clear all nodal velocities, including speeds retained while fixed.
+    /// Positions, reference geometry, persistent loads and time are unchanged.
+    pub fn force_to_rest(&mut self) {
+        for node in &mut self.nodes {
+            node.velocity = Vec3::ZERO;
+        }
+    }
+
+    /// Adopt the current positions as nodal references and stop the mesh.
+    /// Like ChMesh::Relax, this preserves the original element masses,
+    /// stiffness matrices and bar lengths used for strain reporting.
+    pub fn relax(&mut self) -> Result<(), Error> {
+        // Validate first so a degenerate solid cannot partially reset a mesh.
+        for solid in &self.solids {
+            let positions = solid.ids.map(|id| self.nodes[id].position);
+            crate::tetra::shape_gradients(positions).ok_or(Error::InvalidTetra)?;
+        }
+        // The accepted state already has finite, nonzero bar lengths.
+        for bar in &mut self.bars {
+            bar.force_rest = chrono_length(self.nodes[bar.b].position - self.nodes[bar.a].position);
+        }
+        for node in &mut self.nodes {
+            node.reference = node.position;
+        }
+        self.force_to_rest();
         Ok(())
     }
 
@@ -470,7 +501,7 @@ impl Mesh {
         let (axis, state) = bar.evaluate(&self.nodes)?;
         let dir = [axis.x, axis.y, axis.z];
         let axial = k * bar.stiffness + r * bar.damping;
-        let transverse = k * bar.stiffness * (state.length - bar.rest) / state.length;
+        let transverse = k * bar.stiffness * (state.length - bar.force_rest) / state.length;
         let mut h = [[0.0; 6]; 6];
         for i in 0..3 {
             for j in 0..3 {

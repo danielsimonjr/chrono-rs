@@ -41,8 +41,14 @@ impl SpatialMesh {
             .iter()
             .cloned()
             .enumerate()
-            .map(|(i, solid)| (solid, damping.get(i).copied().unwrap_or_default()))
-            .collect();
+            .map(|(i, mut solid)| {
+                // Relaxation changes nodal references but leaves the linear
+                // mesh's cached element stiffness intact.
+                let reference = solid.ids.map(|id| mesh.nodes[id].reference);
+                solid.element = solid.element.rebased(reference).map_err(|_| InvalidInput)?;
+                Ok((solid, damping.get(i).copied().unwrap_or_default()))
+            })
+            .collect::<Result<Vec<_>, LinearError>>()?;
         let mut dofs = 0;
         let mut offsets = Vec::with_capacity(mesh.nodes.len());
         for node in &mesh.nodes {
@@ -336,6 +342,42 @@ fn bar_tangent(
 mod tests {
     use super::*;
     use crate::plasticity::{DruckerPrager, VonMises};
+
+    #[test]
+    fn relaxed_snapshot_uses_nodal_references_and_preserves_mass() {
+        let mut mesh = Mesh::default();
+        for point in [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z] {
+            mesh.add_node(point, false).unwrap();
+        }
+        mesh.add_tetra([0, 1, 2, 3], 24., 100., 0.25).unwrap();
+        let before = SpatialMesh::new(&mesh).unwrap();
+        let stretched = Vec3::new(2., 1., 0.);
+        mesh.set_position(1, stretched).unwrap();
+        mesh.relax().unwrap();
+        let relaxed = SpatialMesh::new(&mesh).unwrap();
+        let state = relaxed.solid(0, &[0.; 12], &[0.; 12]).unwrap();
+        assert!(state.stress.iter().all(|s| s.abs() < 1e-12));
+        assert!(state.forces.iter().all(|f| f.norm() < 1e-12));
+
+        // Twice the reference volume, same mass and elastic moduli.
+        let expected =
+            crate::tetra::Tetra::new([Vec3::ZERO, stretched, Vec3::Y, Vec3::Z], 12., 100., 0.25)
+                .unwrap();
+        let element = &relaxed.solids[0].0.element;
+        assert_eq!(element.mass(), expected.mass());
+        assert_eq!(element.volume(), expected.volume());
+        assert_eq!(element.stiffness(), expected.stiffness());
+        assert_ne!(element.stiffness(), before.solids[0].0.element.stiffness());
+        assert_eq!(
+            mesh.solids[0].element.stiffness(),
+            before.solids[0].0.element.stiffness()
+        );
+
+        // Subsequent motion is elastic until the next relaxation.
+        mesh.set_position(1, stretched + 0.125 * Vec3::X).unwrap();
+        let moved = crate::nonlinear::Network::from_mesh(&mesh, Default::default()).unwrap();
+        assert!(moved.solid_state(0).unwrap().stress[0] > 0.);
+    }
 
     #[test]
     fn rigid_rotation_preserves_length_and_creates_no_viscous_force() {

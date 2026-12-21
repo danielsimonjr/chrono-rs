@@ -1928,6 +1928,26 @@ whole batch. The small-strain tetrahedron model does not test for
 inversion of the deformed element. Position edits do not sweep the
 path between the old and new locations.
 
+To stop the mesh without changing its reference geometry, call
+`mesh.forceToRest()` or Rust `Mesh::force_to_rest`. To also adopt current
+positions as references, call `mesh.relax()` or Rust `Mesh::relax`.
+Both clear all nodal velocities, including speeds retained while fixed.
+They preserve time, applied loads, fixed flags and masses. Read a node's
+reference in JavaScript with `mesh.referencePosition(id)` or in Rust
+with `mesh.node(id).unwrap().reference`.
+
+Relaxation follows Chrono's distinction between the original setup and
+the current reference. A bar's elastic force uses the distance between
+the new reference positions. Its reported rest length, strain and stress
+still use the original setup length. For example, a 1 m bar relaxed at
+2 m reports zero force and strain 1. The stiffness and damping coefficients
+stay unchanged. A linear tetrahedron retains its original shape gradients
+and stiffness. A degenerate tetrahedron rejects the entire relaxation.
+When Rust creates a new nonlinear network from a relaxed mesh, the
+snapshot rebuilds tetrahedron gradients and stiffness from the new
+references and keeps the original mass and material constants. Existing
+network snapshots stay independent.
+
 Set a free node's current world velocity in m/s with
 `mesh.setVelocity(id, [vx, vy, vz])` or Rust `Mesh::set_velocity`.
 You can do this before assembly or between steps. The edit preserves
