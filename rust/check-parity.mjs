@@ -1,7 +1,8 @@
 // Keep the migration summary and its reference links in sync with the inventory.
-// Run with --write to regenerate the summary after editing PARITY.md.
+// Run with --write to refresh the counts and index, or --csv to export the index.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { csv, sourceIndex } from "./parity-index.mjs";
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 
 const root = new URL("../", import.meta.url);
 const file = path => new URL(path, root);
@@ -13,7 +14,7 @@ const section = (start, end) => {
     assert.ok(i >= 0 && j > i, `Missing section between ${start} and ${end}`);
     return report.slice(i, j);
 };
-const areas = new Set();
+const inventory = new Map();
 const tracks = new Map();
 for (const line of section("### Work by dependency", "### Reference replays").split("\n")) {
     if (!line.startsWith("| ") || line.startsWith("| Track") || line.startsWith("| ---")) continue;
@@ -27,8 +28,8 @@ let external = 0;
 for (const row of section("## Core library", "## Maintaining the inventory").split("\n")) {
     if (!row.startsWith("| ") || row.startsWith("| ---") || row.startsWith("| C++ area")) continue;
     const [, area, status, track, evidence, next] = row.split("|").map(x => x.trim());
-    assert.ok(area && !areas.has(area), `Duplicate or blank area in ${row}`);
-    areas.add(area);
+    assert.ok(area && !inventory.has(area), `Duplicate or blank area in ${row}`);
+    inventory.set(area, { status, track });
     assert.ok(tracks.has(track) && evidence && next, `Missing track, evidence or next check in ${row}`);
     if (!status.startsWith("Complete ")) tracks.get(track).push({ area, status, next });
     if (status === "External") {
@@ -41,9 +42,9 @@ for (const row of section("## Core library", "## Maintaining the inventory").spl
         if (group.priority === "All" || group.priority === match[2]) group[match[1].toLowerCase()]++;
     }
 }
-assert.ok(areas.size > 0);
+assert.ok(inventory.size > 0);
 if (full) {
-    const covered = new Set([...areas].flatMap(area => area.split(", ").map(s => s.split(/[ /]/)[0])));
+    const covered = new Set([...inventory.keys()].flatMap(area => area.split(", ").map(s => s.split(/[ /]/)[0])));
     for (const dir of ["src", "src/chrono"]) {
         for (const entry of readdirSync(file(dir), { withFileTypes: true })) {
             if (!entry.isDirectory() || (dir === "src" && !entry.name.startsWith("chrono_"))) continue;
@@ -132,13 +133,29 @@ const summary = [
     "| --- | ---: | ---: | ---: |",
     ...totals.map(t => `| ${t.priority} | ${t.partial} | ${t.missing} | ${t.complete} |`),
     "",
-    `The inventory has ${areas.size} rows, including ${external} external dependency group${external === 1 ? "" : "s"} outside these totals.`,
+    `The inventory has ${inventory.size} rows, including ${external} external dependency group${external === 1 ? "" : "s"} outside these totals.`,
     "",
 ].join("\n");
 const current = section("<!-- inventory:start -->", "<!-- inventory:end -->");
-if (process.argv[2] === "--write") writeFileSync(file("rust/PARITY.md"), report.replace(current, summary));
-else assert.equal(current, summary, "Refresh the inventory with node rust/check-parity.mjs --write");
-console.log(`Checked ${areas.size} inventory rows and ${fixtures.size} paired reference fixtures. Mapped ${cppFiles.size} core files with ${samples} samples and ${robots.cppFiles.size} industrial robot files with ${robots.samples} samples.`);
+const indexPath = "rust/PARITY_SOURCES.md";
+const original = read(indexPath);
+const index = sourceIndex(original, inventory, path =>
+    (!full && path.startsWith("src/")) || statSync(file(path), { throwIfNoEntry: false })?.isFile());
+if (process.argv[2] === "--write") {
+    writeFileSync(file("rust/PARITY.md"), report.replace(current, summary));
+    if (index.text !== original) writeFileSync(file(indexPath), index.text);
+} else {
+    const update = "Refresh the inventory with node rust/check-parity.mjs --write";
+    assert.equal(current, summary, update);
+    assert.ok(original === index.text, update);
+}
+if (process.argv[2] === "--csv") {
+    process.stdout.write(csv(index.rows));
+} else {
+    console.log(`Checked ${inventory.size} indexed areas and ${fixtures.size} paired reference fixtures. ` +
+        `Mapped ${cppFiles.size} core files with ${samples} samples and ${robots.cppFiles.size} ` +
+        `industrial robot files with ${robots.samples} samples.`);
+}
 if (process.argv[2] === "--list") {
     for (const [track, queue] of tracks) {
         console.log(`\n${track} (${queue.length})`);

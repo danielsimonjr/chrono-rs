@@ -2,7 +2,7 @@
 
 This experimental port runs the same Rust simulation on native platforms and in a browser or Node.js. It builds without third-party Rust dependencies, CUDA, CMake, a C++ compiler or a JavaScript build step. Existing CMake builds and bindings are unchanged.
 
-See [port progress](PARITY.md#port-progress) for the developer inventory, paired C++ reference data and outstanding comparisons.
+See [port progress](PARITY.md#port-progress) for the developer inventory, paired C++ reference data and outstanding comparisons. The [source and test index](PARITY_SOURCES.md) links the implementations and tests for each area.
 
 ## Build and verify
 
