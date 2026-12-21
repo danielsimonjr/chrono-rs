@@ -733,8 +733,9 @@ Rust provides `System::add_hydraulic`, `set_hydraulic_command` and `hydraulic_st
 
 `chrono_archive::SystemArchive` reads initial `ChSystemNSC` JSON documents
 following the flywheel example in `demo_CH_archive.cpp`. Pass the JSON
-text to the Wasm wrapper. Find the speed function by object ID so an edit
-also reaches any other motor referring to the same function.
+text to the Wasm wrapper. In this example the motor uses a constant speed.
+Find the speed function by object ID so an edit also reaches any other
+motor referring to the same function.
 
 ```js
 import { loadSystemArchive } from "./chrono.mjs";
@@ -771,13 +772,15 @@ cargo run --locked --offline --example system_archive < rust/tests/core-archive-
   versions and unknown fields. Object key order can change on export.
 - The supported assembly starts at rest. Bodies have positive mass and
   diagonal inertia. Joints are centered, aligned with local Z and use
-  the demo's default settings. Collisions, external loads, visual models,
+  the demo's default settings. The two joint frames must agree in both
+  orientation and quaternion sign. Collisions, external loads, visual models,
   shafts and meshes are excluded.
-- `sample(id, time)` returns value and three derivatives for constants,
-  ramps, sines and operator graphs. Simulation supports constant speed
-  commands on independent rotors attached to fixed bodies. A command
-  that varies with time can be inspected and edited. Starting a simulation
-  with it fails explicitly.
+- `sample(id, time)` returns the value and three derivatives for constants,
+  ramps, sines and operator graphs. For independent rotors attached to
+  fixed bodies, `step(dt)` evaluates each speed command at the start of
+  the step. Only the current value is needed. If any command is undefined,
+  the step fails and leaves the time, motion and torques unchanged.
+  `setConstant` accepts a constant command or a constant operand in a graph.
 
 ### Industrial robots
 

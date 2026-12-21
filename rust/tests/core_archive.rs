@@ -1,32 +1,73 @@
 //! Replay the JSON archives saved and loaded by the C++ archive demo.
-use chrono_rs::chrono_archive::SystemArchive;
-const ARCHIVES: [&str; 3] = [
+use chrono_rs::{chrono_archive::SystemArchive, math::Vec3};
+use std::f64::consts::PI;
+
+const DT: f64 = 1. / 128.;
+const ARCHIVES: [&str; 6] = [
     include_str!("core-archive-0.json"),
     include_str!("core-archive-1.json"),
     include_str!("core-archive-2.json"),
+    include_str!("core-archive-3.json"),
+    include_str!("core-archive-4.json"),
+    include_str!("core-archive-5.json"),
 ];
 
 #[test]
 fn cpp_system_after_json_roundtrip() {
-    let mut rows = include_str!("core-archive.csv").lines();
+    let csv = include_str!("core-archive.csv");
+    assert_eq!(csv.lines().count(), 112);
+    let mut rows = csv.lines();
     for (case, src) in ARCHIVES.into_iter().enumerate() {
         let model = SystemArchive::parse(src).unwrap_or_else(|| panic!("read {case}"));
         let json = model.to_json().unwrap();
         let restored = SystemArchive::parse(&json).unwrap();
         assert_eq!(restored.to_json().unwrap(), json);
         assert_eq!(restored.body_ids(), model.body_ids());
-        assert_eq!(model.motor_count(), if case == 2 { 2 } else { 1 });
+        let count = if matches!(case, 2 | 3) { 2 } else { 1 };
+        assert_eq!(model.motor_count(), count);
+        assert_eq!(restored.body_ids().len(), count + 1);
+        let law = restored.motor_ids(0).unwrap()[3];
         for i in 0..model.motor_count() {
             let ids = restored.motor_ids(i).unwrap();
             assert_eq!(model.motor_ids(i), Some(ids));
             assert_eq!(ids[1], model.body_ids()[0]);
             assert_eq!(ids[2], model.body_ids()[i + 1]);
-            let speed = [std::f64::consts::PI, -1.75, 2.25][case];
-            assert_eq!(restored.sample(ids[3], 0.5), Some([speed, 0., 0., 0.]));
+            assert_eq!(ids[3], law);
+        }
+        if case < 3 {
+            let speed = [PI, -1.75, 2.25][case];
+            assert_eq!(restored.sample(law, 0.5), Some([speed, 0., 0., 0.]));
         }
         let mut system = restored.simulation().unwrap();
         for step in 1..=8 {
-            system.step(1. / 128.).unwrap();
+            // ChLinkMotorRotationSpeed samples the command at the incoming
+            // clock. The shared ramp stops both rotors on step 5 and reverses.
+            let time = f64::from(step - 1) * DT;
+            assert_eq!(system.time(), time);
+            let command = match case {
+                0 => PI,
+                1 => -1.75,
+                2 => 2.25,
+                3 => 1. - 32. * time,
+                4 => 2. * (16. * PI * time - 0.25).sin() + 0.375,
+                5 => 4. - time,
+                _ => unreachable!(),
+            };
+            assert!((restored.sample(law, time).unwrap()[0] - command).abs() < 1e-12);
+            system.step(DT).unwrap();
+            assert_eq!(system.time(), time + DT);
+            let axis = if matches!(case, 1 | 4) {
+                Vec3::X
+            } else {
+                Vec3::Z
+            };
+            for rotor in &system.bodies()[1..] {
+                let relative = system.bodies()[0].angular_velocity - rotor.angular_velocity;
+                assert!(
+                    (relative - axis * command).norm() < 1e-10,
+                    "case {case} step {step}"
+                );
+            }
             for (j, body) in system.bodies().iter().enumerate() {
                 let row: Vec<f64> = rows
                     .next()
@@ -73,6 +114,44 @@ fn cpp_system_after_json_roundtrip() {
 }
 
 #[test]
+fn singular_second_motor_preserves_the_last_successful_step() {
+    // Replace only the second speed command by the shared constant divided
+    // by 1 - 128t. It starts finite and fails after the first loaded step.
+    let src = ARCHIVES[2].split_whitespace().collect::<String>();
+    let modified = src.replacen(
+        r#""m_func":{"_type":"ChFunctionConst","_reference_ID":1000000005}"#,
+        r#""m_func":{
+            "_type":"ChFunctionOperator","_object_ID":10,"_version_ChFunctionOperator":0,
+            "operation_type":"DIV",
+            "m_first_fun":{"_type":"ChFunctionConst","_reference_ID":1000000005},
+            "m_second_fun":{"_type":"ChFunctionRamp","_object_ID":11,
+                "_version_ChFunctionRamp":0,"m_y0":1,"m_ang_coeff":-128}
+        }"#,
+        1,
+    );
+    let model = SystemArchive::parse(&modified).unwrap();
+    assert_eq!(model.motor_ids(1).unwrap()[3], 10);
+    assert_eq!(model.sample(10, 0.).unwrap()[0], 2.25);
+    assert!(model.sample(10, DT).is_none());
+    let mut system = model.simulation().unwrap();
+    system.step(DT).unwrap();
+    let frames: Vec<_> = system
+        .bodies()
+        .iter()
+        .map(|body| body.moving_frame())
+        .collect();
+    let torques = [0, 1].map(|i| system.torque(i).unwrap());
+    assert!(torques.iter().all(|t| t.abs() > 1.));
+    assert!(system.step(DT).is_none());
+    assert_eq!(system.time(), DT);
+    assert_eq!(system.bodies().len(), frames.len());
+    for (body, frame) in system.bodies().iter().zip(frames) {
+        assert_eq!(body.moving_frame(), frame);
+    }
+    assert_eq!([0, 1].map(|i| system.torque(i).unwrap()), torques);
+}
+
+#[test]
 fn edits_are_shared_and_independent_of_live_simulation() {
     let mut model = SystemArchive::parse(ARCHIVES[2]).unwrap();
     let [motor, base, first, id] = model.motor_ids(0).unwrap();
@@ -93,6 +172,19 @@ fn edits_are_shared_and_independent_of_live_simulation() {
         assert!((original.bodies()[i].angular_velocity.z + 2.25).abs() < 1e-12);
         assert!((updated.bodies()[i].angular_velocity.z - 3.).abs() < 1e-12);
     }
+}
+
+#[test]
+fn marker_quaternions_must_agree_in_sign() {
+    let s = ARCHIVES[0].split_whitespace().collect::<String>();
+    let (before, second) = s.split_once(r#""m_frame2":"#).unwrap();
+    let flip = |frame: &str| frame.replacen(r#""e0":1,"#, r#""e0":-1,"#, 1);
+    let opposed = format!(r#"{before}"m_frame2":{}"#, flip(second));
+    // Chrono uses the signed relative quaternion for the motor Jacobian.
+    assert!(SystemArchive::parse(&opposed).is_none());
+    let (head, first) = opposed.split_once(r#""m_frame1":"#).unwrap();
+    let matching = format!(r#"{head}"m_frame1":{}"#, flip(first));
+    assert!(SystemArchive::parse(&matching).is_some());
 }
 
 #[test]

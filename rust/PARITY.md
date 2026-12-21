@@ -129,7 +129,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [core-tensor](tests/core-tensor.csv) | 8 × 52 | Stress and engineering strain, invariants, principal stresses, rotation and work | [Rust](tests/core_tensor.rs) · [Wasm](tests/core_tensor.mjs) | [#162](https://github.com/danielsimonjr/chrono_rs/pull/162) |
 | [core-random](tests/core-random.csv) | 84 × 13 | Four seeds, seven distribution types and cumulative probabilities | [Rust](tests/core_random.rs) · [Wasm](tests/core_random.mjs) | [#162](https://github.com/danielsimonjr/chrono_rs/pull/162) |
 | [core-edits](tests/core-edits.csv) | 132 × 16 | Composite path edits, projection, convergence and reconstructed schedules | [Rust](tests/core_edits.rs) · [Wasm](tests/core_edits.mjs) | [#162](https://github.com/danielsimonjr/chrono_rs/pull/162) |
-| [core-archive](tests/core-archive.csv) | 56 × 19 | JSON assembly identity, flywheel motion and signed torques | [Rust](tests/core_archive.rs) · [Wasm](tests/core_archive.mjs) | [#163](https://github.com/danielsimonjr/chrono_rs/pull/163) |
+| [core-archive](tests/core-archive.csv) | 112 × 19 | JSON assembly identity, changing flywheel speeds and signed torques | [Rust](tests/core_archive.rs) · [Wasm](tests/core_archive.mjs) | [#163](https://github.com/danielsimonjr/chrono_rs/pull/163) · [Generator](../src/tests/rust/core-archive.sh) |
 
 ## P0 verification
 
@@ -226,7 +226,7 @@ The numerical comparisons run separately in Cargo and Node.js.
 
 ## Core numerics
 
-The [core reference tables](#reference-replays) contain 2635 samples from
+The [core reference tables](#reference-replays) contain 2691 samples from
 the repository C++ implementation. Each has a native Rust test and a
 JavaScript test using the compiled Wasm module. See the
 [public API](README.md#core-numerics) for limits. These checks cover
@@ -391,19 +391,27 @@ sequence editing and exhaustive input coverage remain open.
 
 The [motor archive API](README.md#json-motor-archives) implements a subset
 of [the C++ demo](../src/demos/core/demo_CH_archive.cpp). The reference
-generator serializes three initial systems and reloads them in C++ before
+generator serializes six initial systems and reloads them in C++ before
 stepping. The [demo](tests/core-archive-0.json) fixes the first body.
 The [rotated case](tests/core-archive-1.json) fixes the second body and
 places the spin axis along world X. The [shared case](tests/core-archive-2.json)
 has two links to the same ground body and one constant command.
+The remaining systems reuse those layouts with time-varying commands.
+The [ramp](tests/core-archive-3.json) reverses two rotors together.
+The [shifted sine](tests/core-archive-4.json) drives the rotated assembly.
+The [product](tests/core-archive-5.json) multiplies a ramp by a constant.
 
 The tests compare eight steps of 1/128 second. Each row contains a body
 pose, world velocities and signed motor torques. The absolute tolerance
 is 1e-10 in SI units and for quaternion components. At the first step the
-shared motors produce 216 and 432 N·m with different rotor inertias.
-The edit test changes their one command and reloads the result. The parser
-rejects malformed identities and unsupported versions. These tests use
-initial conditions. They do not transfer mid-step solver state.
+shared constant-speed motors produce 216 and 432 N·m with different
+rotor inertias. The edit test changes their one command and reloads the
+result. The shared ramp starts at 1 rad/s and falls by 32 rad/s².
+With commands sampled at the start of each step, the rotors stop on step
+five and reverse on step six. After the first step the torques stay at
+−24 and −48 N·m. A separate pole in a division tests rollback when a
+command becomes undefined. The parser rejects malformed identities,
+unsupported versions and opposite signs for coincident joint quaternions.
 
 To verify both export paths with a shared Chrono core build, set `build`
 to its directory and `out` to a scratch directory. From the repository root
@@ -412,7 +420,7 @@ run the following commands after building `dist-runtime`.
 ```sh
 mkdir -p "$out/native"
 cargo build --locked --offline --example system_archive
-for i in 0 1 2; do
+for i in 0 1 2 3 4 5; do
     target/debug/examples/system_archive < "rust/tests/core-archive-$i.json" > "$out/native/core-archive-$i.json"
 done
 target/debug/examples/system_archive 1000000005 -3 < rust/tests/core-archive-2.json > "$out/native/edited.json"
@@ -423,8 +431,17 @@ bash src/tests/rust/core-archive.sh "$build" "$out/wasm-check" dist-runtime/chro
 Each invocation runs C++ again on the rewritten JSON and compares its
 output with the original C++ trajectory byte for byte. It also compares
 the edited shared command with a fresh C++ model set to −3 rad/s.
-CI can replay the
-stored cases without compiling Chrono.
+CI can replay the stored cases without compiling Chrono.
+
+**Mid-run restart remains open.** The generator also writes `midrun.json`
+after four ramp steps. Its `restart.csv` compares the fifth step in two
+C++ runs. The uninterrupted first rotor stops with −24 N·m of motor
+torque. After reloading the JSON, its speed is about 1.20006 rad/s and
+the torque is −139.21034 N·m. The
+[C++ motor serializer](../src/chrono/physics/ChLinkMotorRotationSpeed.cpp)
+omits the auxiliary angle used for drift correction. The Rust reader
+accepts only initial assemblies. Restoring the uninterrupted motion
+requires a way to recover that angle.
 
 ### Component checkpoint exchange
 

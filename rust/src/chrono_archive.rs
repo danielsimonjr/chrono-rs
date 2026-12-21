@@ -13,7 +13,6 @@ mod simulation;
 use self::{
     body::{body, frame, vector},
     functions::Functions,
-    simulation::MotorSpec,
 };
 use crate::{
     math::{Frame, Vec3},
@@ -270,6 +269,7 @@ fn check_system(sys: &Object) -> Option<()> {
     .then_some(())
 }
 
+#[derive(Clone, Copy)]
 struct Motor {
     id: u32,
     first: usize,
@@ -345,9 +345,14 @@ impl Motor {
         };
         let (first, a) = endpoint("m_body1", "m_frame1")?;
         let (second, b) = endpoint("m_body2", "m_frame2")?;
+        // ChLinkMotorRotationSpeed forms its Jacobian from the signed
+        // relative quaternion. Antipodal frames reverse that Jacobian but
+        // leave the commanded velocity term unchanged.
+        let relative = b.rotation.conjugate() * a.rotation;
         if first == second
             || (a.position - b.position).norm() > 1e-12
-            || (a.rotation.conjugate() * b.rotation).vector().norm() > 1e-12
+            || relative.w < 0.
+            || relative.vector().norm() > 1e-12
         {
             return None;
         }
@@ -479,21 +484,14 @@ impl SystemArchive {
         *self = next;
         true
     }
-    /// Instantiate centered flywheels with constant speed drives. Time-varying
-    /// commands can be sampled separately but need position drift correction.
+    /// Instantiate independent centered flywheels. Each step samples the
+    /// speed graph at the current time, before advancing the clock.
     pub fn simulation(&self) -> Option<Simulation> {
-        let specs = self
-            .motors
-            .iter()
-            .map(|m| {
-                Some(MotorSpec {
-                    first: m.first,
-                    second: m.second,
-                    frame: m.frame,
-                    speed: self.functions.constant(m.function)?,
-                })
-            })
-            .collect::<Option<Vec<_>>>()?;
-        Simulation::new(self.bodies.clone(), self.gravity, &specs)
+        Simulation::new(
+            self.bodies.clone(),
+            self.gravity,
+            &self.motors,
+            self.functions.clone(),
+        )
     }
 }
