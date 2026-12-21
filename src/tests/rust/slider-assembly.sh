@@ -12,6 +12,8 @@
 # disabled-control cases, with cumulative terminated solves as the last column.
 # --checkpoint [reload-dir] saves SYSTEM files at start and at two later
 # times and continues four frames from each saved (or rewritten) checkpoint.
+# --convergence emits one row per solve with the pre-correction norms,
+# final update norms and rate estimate and both C++ report strings.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -42,6 +44,12 @@ class Probe : public ChTimestepperHHT {
     double time() const { return T; }
     double step() const { return h; }
     unsigned int streak() const { return num_successful_steps; }
+    void report(double id, double dt) const {
+        std::cout << id << '\t' << dt << '\t' << max_iters << '\t' << step_control << '\t'
+                  << GetNumStepIterations() << '\t' << GetNumTerminated() << '\t' << R_nrm << '\t' << C_nrm
+                  << '\t' << Ds_nrm << '\t' << Dl_nrm << '\t' << GetEstimatedConvergenceRate()
+                  << '\t' << GetResidualTestReport() << '\t' << GetConvergenceReport() << '\n';
+    }
 };
 
 struct Sample {
@@ -81,7 +89,7 @@ class Support : public ChBody {
 
 template <class Model>
 void run(int kind, int frequency, double amplitude, bool redundant, bool reuse, bool policy = false,
-         int restart = -1, const std::string& out = "", const std::string& input = "") {
+         int restart = -1, const std::string& out = "", const std::string& input = "", int diagnostics = 0) {
     Model model;
     auto system = model.GetSystem();
     auto ground = system->GetBodies().at(0);
@@ -118,6 +126,14 @@ void run(int kind, int frequency, double amplitude, bool redundant, bool reuse, 
     hht->SetRelTolerance(1e-5);
     hht->SetAbsTolerances(1e-8);
     support->hht = hht.get();
+    if (diagnostics) {
+        hht->SetStepControl(false);
+        hht->SetMaxIters(diagnostics);
+        system->Update(UpdateFlags::UPDATE_ALL);
+        if (!system->DoStepDynamics(1./frequency)) throw std::runtime_error("HHT step failed");
+        hht->report(kind, 1./frequency);
+        return;
+    }
     if (policy) {
         hht->SetMaxItersSuccess(5);
         hht->SetRequiredSuccessfulSteps(2);
@@ -191,6 +207,13 @@ void run(int kind, int frequency, double amplitude, bool redundant, bool reuse, 
 
 int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
+    if (argc > 1 && std::string(argv[1]) == "--convergence") {
+        for (int limit : {1, 2, 3, 4}) {
+            run<ChronoModelL>(0, 8, .025, true, true, false, -1, "", "", limit);
+            run<ChronoModelM>(1, 8, .025, true, true, false, -1, "", "", limit);
+        }
+        return 0;
+    }
     if (argc >= 3 && std::string(argv[1]) == "--checkpoint") {
         if (argc == 3) {
             run<ChronoModelL>(0, 32, .025, true, true, false, -2, argv[2]);
@@ -219,7 +242,9 @@ int main(int argc, char** argv) {
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$build" -isystem "$eigen" \
     "$tmp/reference.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-if [[ ${3:-} == --checkpoint ]]; then
+if [[ ${3:-} == --convergence ]]; then
+    "$tmp/reference" --convergence > "$out/slider-assembly-convergence.txt"
+elif [[ ${3:-} == --checkpoint ]]; then
     if [[ -z ${4:-} ]]; then
         "$tmp/reference" --checkpoint "$out"
         sed -i 's/ *$//' "$out"/hht-{0,1}-{0,8,13}.txt

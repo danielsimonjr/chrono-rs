@@ -3,6 +3,8 @@
 # demo_POST_timestepping.cpp example 4, using a hardening cubic spring.
 # --policy as third argument emits the non-dividing growth/shrink and
 # disabled-control cases, with cumulative terminated solves as the last column.
+# --convergence emits one row per solve with the pre-correction norms,
+# final update norms and rate estimate and both C++ report strings.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -53,11 +55,36 @@ class Probe : public ChTimestepperHHT {
     using ChTimestepperHHT::ChTimestepperHHT;
     double step() const { return h; }
     unsigned int streak() const { return num_successful_steps; }
+    void report(double id, double dt) const {
+        std::cout << id << '\t' << dt << '\t' << max_iters << '\t' << step_control << '\t'
+                  << GetNumStepIterations() << '\t' << GetNumTerminated() << '\t' << R_nrm << '\t' << C_nrm
+                  << '\t' << Ds_nrm << '\t' << Dl_nrm << '\t' << GetEstimatedConvergenceRate()
+                  << '\t' << GetResidualTestReport() << '\t' << GetConvergenceReport() << '\n';
+    }
 };
 
 int main(int argc, char** argv) {
     const bool policy = argc > 1 && std::string(argv[1]) == "--policy";
     std::cout << std::setprecision(17);
+    if (argc > 1 && std::string(argv[1]) == "--convergence") {
+        for (double alpha : {0., -0.2}) {
+            for (double dt : {0.25, 0.125}) {
+                for (int limit : {1, 2, 3, 4, 5, 6, 7, 10, 11}) {
+                    Oscillator model;
+                    Probe hht(&model);
+                    hht.SetAlpha(alpha);
+                    hht.SetStepControl(limit >= 7);
+                    hht.SetJacobianUpdateMethod(ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION);
+                    hht.SetMaxIters(limit);
+                    hht.SetRelTolerance(limit == 11 ? 0.1 : 1e-5);
+                    hht.SetAbsTolerances(limit >= 7 ? 1e-3 : 1e-10);
+                    hht.Advance(dt);
+                    hht.report(alpha, dt);
+                }
+            }
+        }
+        return 0;
+    }
     for (double alpha : {0., -0.2}) {
         Oscillator model;
         Probe stepper(&model);
@@ -99,7 +126,9 @@ int main(int argc, char** argv) {
 CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$build" -isystem "$eigen" \
     "$tmp/reference.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-if [[ ${3:-} == --policy ]]; then
+if [[ ${3:-} == --convergence ]]; then
+    "$tmp/reference" --convergence > "$out/step-control-convergence.txt"
+elif [[ ${3:-} == --policy ]]; then
     "$tmp/reference" --policy > "$out/step-control-policy.csv"
 else
     "$tmp/reference" > "$out/step-control.csv"

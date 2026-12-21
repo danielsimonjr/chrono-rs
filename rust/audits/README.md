@@ -73,17 +73,19 @@ test evidence can still have an implementation.
 | [ChSolverLumpedPSOR.h](ChSolverLumpedPSOR.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChSolverPJacobi.h](ChSolverPJacobi.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChSolverPSOR.h](ChSolverPSOR.h.tsv) | 5 | 0 | 0 | 0 |
-| [ChSystemDescriptor.h](ChSystemDescriptor.h.tsv) | 51 | 5 | 5 | 5 |
+| [ChSystemDescriptor.h](ChSystemDescriptor.h.tsv) | 51 | 4 | 4 | 4 |
 | [ChVariables.h](ChVariables.h.tsv) | 19 | 2 | 2 | 2 |
 | [ChVariablesGeneric.h](ChVariablesGeneric.h.tsv) | 10 | 1 | 1 | 1 |
 | [ChVariablesGenericDiagonalMass.h](ChVariablesGenericDiagonalMass.h.tsv) | 9 | 1 | 1 | 1 |
 | [ChTimestepperHHT.h](ChTimestepperHHT.h.tsv) | 13 | 1 | 1 | 1 |
-| [ChTimestepperImplicit.h](ChTimestepperImplicit.h.tsv) | 42 | 3 | 3 | 3 |
+| [ChTimestepperImplicit.h](ChTimestepperImplicit.h.tsv) | 81 | 36 | 36 | 36 |
 | [ChProfiler.h](ChProfiler.h.tsv) | 40 | 18 | 18 | 18 |
 | [ChParserMbsYAML.h](ChParserMbsYAML.h.tsv) | 79 | 46 | 46 | 46 |
 | [ChBlender.h](ChBlender.h.tsv) | 50 | 33 | 33 | 33 |
 | [ChSystem.i](ChSystem.i.tsv) | 22 | 16 | 16 | 16 |
-| **All reviewed declarations** | 2155 | 475 | 485 | 480 |
+| [FMU_WheeledVehicle.h](FMU_WheeledVehicle.h.tsv) | 14 | 4 | 4 | 4 |
+| [ChSpindle.h](ChSpindle.h.tsv) | 7 | 2 | 2 | 2 |
+| **All reviewed declarations** | 2215 | 513 | 523 | 518 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

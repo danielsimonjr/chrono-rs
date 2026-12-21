@@ -130,6 +130,16 @@ pub extern "C" fn descriptor_set(kind: u32, scale: f64) -> bool {
                 5 => d.schur_increment(None),
                 6 => d.schur_increment(Some(data)),
                 7 => d.schur_increment_by(data),
+                8 => {
+                    if data.len() > d.active_constraints() / 3 {
+                        return false;
+                    }
+                    let Some(starts) = data.iter().copied().map(index).collect::<Option<Vec<_>>>()
+                    else {
+                        return false;
+                    };
+                    d.set_friction_averaging(&starts)
+                }
                 _ => return false,
             }
             .is_ok()

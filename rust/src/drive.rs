@@ -20,6 +20,12 @@ enum Kind {
     Linear {
         local_b: Vec3,
     },
+    TrackedLinear {
+        local_a: Vec3,
+        local_b: Vec3,
+        target: f64,
+        recovery_speed: f64,
+    },
     Steering {
         neutral: Vec3,
         speed_limit: Option<f64>,
@@ -67,7 +73,8 @@ pub struct SteeringState {
 }
 
 /// Motor axes follow body A. Gear axes follow their respective bodies.
-/// Speeds and impulse bounds are enforced at the velocity level only.
+/// Speeds and impulse bounds are enforced at the velocity level. A tracked
+/// linear motor also corrects the previous displacement error.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Drive {
     a: usize,
@@ -145,6 +152,54 @@ impl Drive {
         }
         drive.kind = Kind::Linear { local_b };
         Some(drive)
+    }
+
+    /// Linear speed motor with position drift correction. The two anchors
+    /// start at the same world point. The positive axis follows A. The
+    /// position target integrates the sampled command once per accepted
+    /// step. Only the corrective velocity is limited (m/s), matching
+    /// ChLinkMotorLinearSpeed with Euler implicit linearized clamping.
+    /// Add a separate prismatic guide to restrict the other five freedoms.
+    pub fn linear_tracked(
+        a: usize,
+        b: usize,
+        world_point: Vec3,
+        world_axis: Vec3,
+        speed: f64,
+        recovery_speed: f64,
+        bodies: &[Body],
+    ) -> Option<Self> {
+        if !recovery_speed.is_finite() || recovery_speed < 0. {
+            return None;
+        }
+        let mut drive = Self::rotation(a, b, world_axis, speed, None, bodies)?;
+        let local_a = bodies[a].point_to_local(world_point);
+        let local_b = bodies[b].point_to_local(world_point);
+        if !local_a.is_finite() || !local_b.is_finite() {
+            return None;
+        }
+        drive.kind = Kind::TrackedLinear {
+            local_a,
+            local_b,
+            target: 0.,
+            recovery_speed,
+        };
+        Some(drive)
+    }
+
+    /// Integrated displacement command in metres for a tracked linear motor.
+    pub fn linear_target(&self) -> Option<f64> {
+        match self.kind {
+            Kind::TrackedLinear { target, .. } => Some(target),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn advance_target(&mut self, dt: f64) {
+        if let Kind::TrackedLinear { target, .. } = &mut self.kind {
+            // Already checked for overflow during row assembly.
+            *target += self.speed * dt;
+        }
     }
 
     /// Position the centre of rack B relative to chassis A. The initial
@@ -372,7 +427,12 @@ impl Drive {
 
     /// Returns false without changing the drive for non-motors or nonfinite speeds.
     pub fn set_speed(&mut self, speed: f64) -> bool {
-        if !speed.is_finite() || !matches!(self.kind, Kind::Rotation | Kind::Linear { .. }) {
+        if !speed.is_finite()
+            || !matches!(
+                self.kind,
+                Kind::Rotation | Kind::Linear { .. } | Kind::TrackedLinear { .. }
+            )
+        {
             return false;
         }
         self.speed = speed;
@@ -390,7 +450,24 @@ impl Drive {
         let (a, b) = (6 * self.a, 6 * self.b);
         let n = first.rotation.rotate(self.axis_a);
         let mut jac = Vec::with_capacity(12);
-        let speed = if matches!(
+        let speed = if let Kind::TrackedLinear {
+            local_a,
+            local_b,
+            target,
+            recovery_speed,
+        } = self.kind
+        {
+            let a = first.transform_point(local_a);
+            let b = second.transform_point(local_b);
+            // Use the incoming target in C(q); the current prescribed rate
+            // enters separately through the time derivative of C.
+            let error = (b - a).dot(n) - target;
+            let speed = self.speed - (error / dt).clamp(-recovery_speed, recovery_speed);
+            if !error.is_finite() || !speed.is_finite() || !(target + self.speed * dt).is_finite() {
+                return Err(());
+            }
+            speed
+        } else if matches!(
             self.kind,
             Kind::Steering { .. } | Kind::AngularSteering { .. }
         ) {
@@ -435,11 +512,10 @@ impl Drive {
             Kind::Rotation | Kind::Brake { .. } | Kind::AngularSteering { .. } => {
                 (-self.axis_a, second.rotation.conjugate().rotate(n))
             }
-            Kind::Linear { .. } | Kind::Steering { .. } => {
-                let local_b = if let Kind::Linear { local_b } = self.kind {
-                    local_b
-                } else {
-                    Vec3::ZERO
+            Kind::Linear { .. } | Kind::TrackedLinear { .. } | Kind::Steering { .. } => {
+                let local_b = match self.kind {
+                    Kind::Linear { local_b } | Kind::TrackedLinear { local_b, .. } => local_b,
+                    _ => Vec3::ZERO,
                 };
                 jac.extend(components(a, -n));
                 jac.extend(components(b, n));

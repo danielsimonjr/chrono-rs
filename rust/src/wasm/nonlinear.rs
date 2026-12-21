@@ -1,7 +1,7 @@
 //! One nonlinear spring or spatial network per Wasm instance. DATA is a temporary
 //! buffer for construction, initial conditions, applied loads and state reads.
 use super::{
-    constrained_hht::{append_report, parse_policy},
+    constrained_hht::{append_report, parse_policy, write_convergence},
     geometry::DATA,
     mesh::{bar_values, MESH},
 };
@@ -442,5 +442,12 @@ fn run_network(dt: f64, mut control: StepControl, policy: Option<StepPolicy>) ->
     DATA.with_borrow_mut(|data| {
         append_report(data, control, report, policy.is_some());
         data.len() as i32
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn network_convergence(format: u32) -> usize {
+    NETWORK.with_borrow(|network| {
+        write_convergence(network.as_ref().and_then(|n| n.state().convergence), format)
     })
 }

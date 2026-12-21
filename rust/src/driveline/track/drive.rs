@@ -1,7 +1,10 @@
 //! M113 single-pin drive on a fixed chassis. Free chain, no ground,
 //! suspension, guide wheels, bending springs or gravity. Reflection symmetry
 //! about the shoe center plane leaves three degrees of freedom per shoe.
-use super::{m113_sprocket_contacts, SinglePinSpec};
+use super::{
+    components::{GEAR_MASS, GEAR_MOMENTS, SHOE_MASS, SHOE_MOMENTS},
+    m113_sprocket_contacts, SinglePinSpec,
+};
 use crate::{
     dense::Cholesky,
     math::{Frame, Quat, Vec3},
@@ -11,10 +14,9 @@ use crate::{
     },
 };
 
-const MASS: f64 = 18.02;
-const INERTIA: f64 = 0.04;
+const INERTIA: f64 = SHOE_MOMENTS.y;
 const HALF_PITCH: f64 = 0.077;
-const GEAR_INERTIA: f64 = 0.883;
+
 const SHAFT_INERTIA: f64 = 0.4;
 
 /// Position and rates after the step, with the loads used for that step.
@@ -123,8 +125,8 @@ impl M113Track {
             return None;
         }
         let gear = Frame::new(self.mount, Quat::from_axis_angle(Vec3::Y, state.angle));
-        let a = surface(27.68, 0.4);
-        let b = surface(MASS, 0.8);
+        let a = surface(GEAR_MASS, 0.4);
+        let b = surface(SHOE_MASS, 0.8);
         let mut gear_force = Vec3::ZERO;
         let mut gear_torque = 0.;
         let mut contacts = 0;
@@ -148,11 +150,12 @@ impl M113Track {
                 shoe.contact_force += force;
                 torque += r_b.cross(force).y;
             }
-            shoe.velocity += shoe.contact_force * (dt / MASS);
+            shoe.velocity += shoe.contact_force * (dt / SHOE_MASS);
             shoe.speed += torque * dt / INERTIA;
         }
         // Eliminate the shaft-body equality: the shaft spins about -Y.
-        let speed = state.speed + (gear_torque - shaft_load) * dt / (GEAR_INERTIA + SHAFT_INERTIA);
+        let speed =
+            state.speed + (gear_torque - shaft_load) * dt / (GEAR_MOMENTS.y + SHAFT_INERTIA);
         let angle = state.angle + speed * dt;
         if !angle.is_finite() || !gear_force.is_finite() {
             return None;
@@ -209,14 +212,14 @@ fn project(shoes: &mut [ShoeState], dt: f64) -> Option<()> {
         for &(i, axis, spin) in block {
             rhs[i] -= axis.dot(shoe.velocity) + spin * shoe.speed;
             for &(j, other, angular) in block {
-                gram[i * rows + j] += axis.dot(other) / MASS + spin * angular / INERTIA;
+                gram[i * rows + j] += axis.dot(other) / SHOE_MASS + spin * angular / INERTIA;
             }
         }
     }
     let impulses = Cholesky::new(&gram).ok()?.solve(&rhs).ok()?;
     for (i, (block, shoe)) in blocks.iter().zip(shoes).enumerate() {
         for &(j, axis, spin) in block {
-            shoe.velocity += axis * (impulses[j] / MASS);
+            shoe.velocity += axis * (impulses[j] / SHOE_MASS);
             shoe.speed += spin * impulses[j] / INERTIA;
         }
         shoe.tension = impulses[2 * i].hypot(impulses[2 * i + 1]) / dt;

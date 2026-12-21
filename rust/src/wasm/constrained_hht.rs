@@ -1,12 +1,12 @@
 //! Slider-pendulum application of the constrained HHT integrator.
 use super::geometry::{DATA, INPUT};
 use crate::constrained_hht::{
-    AdaptiveHht, Hht, JacobianUpdate, Model, SliderAssembly, SliderJoint, SliderPendulum, State,
-    StepControl, StepPolicy, StepReport,
+    AdaptiveHht, Convergence, Hht, JacobianUpdate, Model, SliderAssembly, SliderJoint,
+    SliderPendulum, State, StepControl, StepPolicy, StepReport,
 };
 use std::cell::RefCell;
 
-type Pendulum = (SliderPendulum, Hht, State<4, 2>);
+type Pendulum = (SliderPendulum, Hht, State<4, 2>, Option<Convergence>);
 
 thread_local! {
     static ASSEMBLY: RefCell<Option<(SliderAssembly, f64)>> = const { RefCell::new(None) };
@@ -49,6 +49,7 @@ pub extern "C" fn slider_hht_init(
             ..Hht::default()
         },
         state,
+        None,
     )));
     true
 }
@@ -56,7 +57,7 @@ pub extern "C" fn slider_hht_init(
 #[no_mangle]
 pub extern "C" fn slider_hht_step(dt: f64) -> bool {
     PENDULUM.with_borrow_mut(|simulation| {
-        let Some((model, hht, state)) = simulation else {
+        let Some((model, hht, state, check)) = simulation else {
             return false;
         };
         let Ok(next) = state.step(model, dt, *hht) else {
@@ -66,6 +67,7 @@ pub extern "C" fn slider_hht_step(dt: f64) -> bool {
             return false;
         }
         *state = next;
+        *check = None;
         true
     })
 }
@@ -86,7 +88,7 @@ fn append_state(out: &mut Vec<f64>, model: &SliderPendulum, state: &State<4, 2>)
 #[no_mangle]
 pub extern "C" fn slider_hht_state() -> usize {
     PENDULUM.with_borrow(|simulation| {
-        let Some((model, _, state)) = simulation else {
+        let Some((model, _, state, _)) = simulation else {
             return 0;
         };
         DATA.with_borrow_mut(|out| {
@@ -225,7 +227,7 @@ fn run_pendulum(
         return 0;
     }
     PENDULUM.with_borrow_mut(|simulation| {
-        let Some((mut model, hht, mut state)) = *simulation else {
+        let Some((mut model, hht, mut state, _)) = *simulation else {
             return 0;
         };
         settings.alpha = hht.alpha;
@@ -252,7 +254,7 @@ fn run_pendulum(
             if !out.iter().all(|x| x.is_finite()) {
                 return 0;
             }
-            *simulation = Some((model, hht, state));
+            *simulation = Some((model, hht, state, Some(trace.convergence)));
             out.len()
         })
     })
@@ -501,5 +503,55 @@ pub extern "C" fn slider_assembly_load_checkpoint() -> usize {
             return 0;
         }
         internal_entries([control.step_size, f64::from(control.successful_steps)])
+    })
+}
+
+pub(super) fn write_convergence(report: Option<Convergence>, format: u32) -> usize {
+    let Some(check) = report else {
+        return 0;
+    };
+    let text = match format {
+        0 => {
+            return DATA.with_borrow_mut(|out| {
+                out.clear();
+                out.extend([
+                    check.dynamics_residual,
+                    check.constraint_violation,
+                    check.state_wrms,
+                    check.multiplier_wrms,
+                    check.absolute_tolerance,
+                    check.estimated_rate.unwrap_or(0.),
+                    f64::from(check.estimated_rate.is_some()),
+                    f64::from(check.residual_passed()),
+                    f64::from(check.update_passed()),
+                ]);
+                out.len()
+            })
+        }
+        1 => check.residual_test_report(),
+        2 => check.convergence_report(),
+        _ => return 0,
+    };
+    let size = text.len();
+    INPUT.set(text.into_bytes());
+    size
+}
+
+#[no_mangle]
+pub extern "C" fn slider_hht_convergence(format: u32) -> usize {
+    PENDULUM.with_borrow(|simulation| {
+        write_convergence(simulation.as_ref().and_then(|entry| entry.3), format)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn slider_assembly_convergence(format: u32) -> usize {
+    ASSEMBLY.with_borrow(|simulation| {
+        write_convergence(
+            simulation
+                .as_ref()
+                .and_then(|(assembly, _)| assembly.convergence()),
+            format,
+        )
     })
 }

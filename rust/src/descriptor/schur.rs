@@ -83,8 +83,35 @@ impl SystemDescriptor {
         self.apply_inverse(&impulse)
     }
 
-    /// Diagonal of J M⁻¹ Jᵀ + compliance for independent scalar rows.
-    /// No friction triplets or averaging are implicit in a scalar descriptor.
+    /// Select consecutive normal and two tangential rows for Schur diagonal
+    /// averaging. Pass sorted, disjoint starts in **stored** constraint order.
+    /// Each triplet must be fully enabled and span the same pair of variables.
+    /// An empty list restores independent rows. The product itself and scalar
+    /// projection rules never change. As in Chrono, an explicit system-level
+    /// mass inverse bypasses the per-contact diagonal preconditioner.
+    pub fn set_friction_averaging(&mut self, starts: &[usize]) -> Result<()> {
+        let mut groups = Vec::with_capacity(starts.len().min(self.k / 3));
+        let mut cursor = 0;
+        let mut active = 0;
+        for &start in starts {
+            let gap = self.rows.get(cursor..start).ok_or(InvalidInput)?;
+            let group = self.rows[start..].get(..3).ok_or(InvalidInput)?;
+            if group
+                .iter()
+                .any(|r| r.disabled || r.variables != group[0].variables)
+            {
+                return Err(InvalidInput);
+            }
+            active += gap.iter().filter(|r| !r.disabled).count();
+            groups.push(active);
+            active += 3;
+            cursor = start + 3;
+        }
+        self.friction_starts = groups;
+        Ok(())
+    }
+
+    /// Diagonal of J M⁻¹ Jᵀ + compliance with any selected local averages.
     pub fn schur_diagonal(&self) -> Result<Vec<f64>> {
         if !self.supports_schur() {
             return Err(InvalidInput);
@@ -108,6 +135,13 @@ impl SystemDescriptor {
                 }
             }
             result.push(entry);
+        }
+        if self.inverse_mass.is_none() {
+            for &start in &self.friction_starts {
+                let triplet = &mut result[start..start + 3];
+                let average = triplet.iter().sum::<f64>() * (1. / 3.);
+                triplet.fill(average);
+            }
         }
         checked(result)
     }

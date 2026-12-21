@@ -564,9 +564,18 @@ pub extern "C" fn drive_add(
             1 => Drive::linear(a, b, first, second, target, cap, bodies),
             2 => Drive::gear(a, b, first, second, target, bodies),
             3 => Drive::rack_pinion(a, b, first, second, target, bodies),
+            4 => Drive::linear_tracked(a, b, first, second, target, limit, bodies),
             _ => None,
         };
         insert_drive(world, drive)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn linear_motor_target(id: usize) -> f64 {
+    WORLD.with_borrow(|world| match world.joints.get(id) {
+        Some(Joint::Drive(drive)) => drive.linear_target().unwrap_or(f64::NAN),
+        _ => f64::NAN,
     })
 }
 

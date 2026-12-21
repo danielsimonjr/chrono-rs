@@ -3,8 +3,8 @@
 //! vectors, including the out-of-plane zero entries used by the WRMS tests.
 mod checkpoint;
 use super::{
-    AdaptiveHht, Constraint, ControlledStep, JacobianUpdate, Model, SliderPendulum, State,
-    StepControl, StepPolicy,
+    AdaptiveHht, Constraint, ControlledStep, Convergence, JacobianUpdate, Model, SliderPendulum,
+    State, StepControl, StepPolicy,
 };
 use crate::linear::{LinearError, SparseQr};
 use crate::quaternion_rate::QuaternionRate;
@@ -35,6 +35,7 @@ pub struct SliderAssembly {
     last: HhtCounts,
     total: HhtCounts,
     terminated: u64,
+    convergence: Option<Convergence>,
     // Preserve exact quaternion derivatives through load/save until a step commits.
     restored_rotations: Option<[QuaternionRate; 2]>,
 }
@@ -119,6 +120,7 @@ impl SliderAssembly {
             last: HhtCounts::default(),
             total: HhtCounts::default(),
             terminated: 0,
+            convergence: None,
             restored_rotations: None,
         })
     }
@@ -152,6 +154,11 @@ impl SliderAssembly {
     /// Counts over all completed intervals.
     pub fn counts(&self) -> HhtCounts {
         self.total
+    }
+
+    /// Last committed Newton check. Failed steps preserve this report.
+    pub fn convergence(&self) -> Option<Convergence> {
+        self.convergence
     }
 
     /// Total accepted fixed steps whose Newton solve failed to converge.
@@ -218,6 +225,7 @@ impl SliderAssembly {
         self.total.solve_calls = self.total.solve_calls.saturating_add(iterations);
         self.model = model;
         self.restored_rotations = None;
+        self.convergence = Some(trace.convergence);
         Ok(trace)
     }
 }

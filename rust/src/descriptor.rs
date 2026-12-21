@@ -1,7 +1,7 @@
 //! Indexed solver blocks and the scalar-constraint part of ChSystemDescriptor.
 //!
 //! The descriptor owns a snapshot. Variables and blocks are in insertion
-//! order. Rebuild after changing the layout, disabling a variable or editing a
+//! order. Use [SystemDescriptor::begin_insertion] to change the layout or a
 //! Jacobian. Only active variables and constraints occupy global vector slots.
 mod output;
 pub use output::Diagnostic;
@@ -71,6 +71,7 @@ pub struct SystemDescriptor {
     k: usize,
     mass_factor: f64,
     inverse_mass: Option<Vec<f64>>,
+    friction_starts: Vec<usize>,
 }
 
 fn finite(x: &[f64]) -> bool {
@@ -88,7 +89,53 @@ fn range(v: &Variables) -> std::ops::Range<usize> {
     start..start + v.dof()
 }
 
+/// Owned equivalent of the ChSystemDescriptor insertion phase. Indices are
+/// local to this transaction. Dropping it leaves the previous system intact.
+pub struct DescriptorInsertion<'a> {
+    target: &'a mut SystemDescriptor,
+    variables: Vec<Variables>,
+    blocks: Vec<KrmBlock>,
+    rows: Vec<DescriptorRow>,
+}
+
+impl DescriptorInsertion<'_> {
+    pub fn insert_variables(&mut self, variables: Variables) -> usize {
+        self.variables.push(variables);
+        self.variables.len() - 1
+    }
+
+    pub fn insert_constraint(&mut self, row: DescriptorRow) -> usize {
+        self.rows.push(row);
+        self.rows.len() - 1
+    }
+
+    pub fn insert_krm_block(&mut self, block: KrmBlock) -> usize {
+        self.blocks.push(block);
+        self.blocks.len() - 1
+    }
+
+    /// Validate all references and repack active offsets before committing.
+    /// Inverses and friction groups from the old layout become invalid.
+    pub fn end_insertion(self) -> Result<()> {
+        let mut next = SystemDescriptor::new(self.variables, self.blocks, self.rows)?;
+        next.mass_factor = self.target.mass_factor;
+        *self.target = next;
+        Ok(())
+    }
+}
+
 impl SystemDescriptor {
+    /// Stage a replacement layout. Reads and writes on the descriptor resume
+    /// once the insertion is finished or dropped. The mass factor is retained.
+    pub fn begin_insertion(&mut self) -> DescriptorInsertion<'_> {
+        DescriptorInsertion {
+            target: self,
+            variables: vec![],
+            blocks: vec![],
+            rows: vec![],
+        }
+    }
+
     /// Validate all references and assign consecutive offsets to active blocks.
     /// At least one active variable is required. Repeated IDs within one
     /// block are rejected to keep assembled and matrix-free products equivalent.
@@ -142,6 +189,7 @@ impl SystemDescriptor {
             k,
             mass_factor: 1.,
             inverse_mass: None,
+            friction_starts: vec![],
         })
     }
     pub fn variables(&self) -> &[Variables] {

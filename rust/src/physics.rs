@@ -1627,6 +1627,11 @@ impl System {
                     }),
             );
         std::mem::swap(&mut self.contact_loads, &mut self.trial_contact_loads);
+        for joint in &mut self.joints {
+            if let crate::joints::Joint::Drive(drive) = joint {
+                drive.advance_target(dt);
+            }
+        }
         self.reactions = projection.drives;
         self.prismatic_reactions = projection.sliders;
         self.distance_reactions = projection.distances;

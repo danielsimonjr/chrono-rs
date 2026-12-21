@@ -1,6 +1,9 @@
 //! Acceleration-based HHT step for a nonlinear network. The trial state
 //! stays local until convergence or explicit acceptance of a fixed step.
-use super::{Network, State, StepPolicy};
+use super::{
+    convergence::{ConvergenceHistory, Update},
+    Network, State, StepPolicy,
+};
 use crate::{
     dense::Cholesky,
     linear::{CsrMatrix, LinearError},
@@ -71,6 +74,7 @@ pub(super) fn trial(
         vec![0.; n]
     };
     let mut converged = false;
+    let mut checks = ConvergenceHistory::default();
     let mut displacement = vec![0.; n];
     let mut velocity = vec![0.; n];
     let mut rhs = vec![0.; n];
@@ -132,6 +136,7 @@ pub(super) fn trial(
                     load: load.to_vec(),
                     iterations,
                     residual,
+                    convergence: checks.last,
                 },
                 terminated,
             ));
@@ -151,17 +156,22 @@ pub(super) fn trial(
             // Still apply the correction and re-evaluate the endpoint for
             // committed material history and diagnostics.
             let atol = model.options.tolerance;
-            let mut norm = 0_f64;
-            let mut wrms = 0_f64;
-            for ((r, da), a) in rhs.iter().zip(&correction).zip(&state.acceleration) {
-                let scale = rtol * a.abs() + atol;
-                if !scale.is_finite() {
-                    return Err(LinearError::NumericalBreakdown);
-                }
-                norm = norm.hypot(r / weight);
-                wrms = wrms.hypot(da / scale);
-            }
-            converged = norm < atol || wrms < (n as f64).sqrt();
+            let norm = rhs.iter().fold(0_f64, |r, &x| r.hypot(x / weight));
+            converged = checks.check(
+                norm,
+                0.,
+                rtol,
+                Update {
+                    delta: &correction,
+                    previous: &state.acceleration,
+                    absolute: atol,
+                },
+                Update {
+                    delta: &[],
+                    previous: &[],
+                    absolute: atol,
+                },
+            )?;
         }
         for (a, delta) in acceleration.iter_mut().zip(correction) {
             *a += delta;

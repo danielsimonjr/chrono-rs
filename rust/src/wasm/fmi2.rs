@@ -6,6 +6,12 @@ thread_local! {
     static DRIVE:RefCell<VehicleDrive>=RefCell::new(VehicleDrive::instantiate());
 }
 
+/// Select the free chassis component on a newly instantiated module.
+#[no_mangle]
+pub extern "C" fn fmi_vehicle_instantiate() {
+    DRIVE.with_borrow_mut(|drive| *drive = VehicleDrive::instantiate_vehicle());
+}
+
 #[no_mangle]
 pub extern "C" fn fmi_drive_setup(start: f64, stop: f64, defined: bool) -> bool {
     DRIVE.with_borrow_mut(|d| d.setup_experiment(start, defined.then_some(stop)).is_some())

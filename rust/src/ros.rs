@@ -1,4 +1,7 @@
-//! Middleware-independent, little-endian ROS 2 message output.
+//! Middleware-independent, little-endian ROS 2 messages.
+//!
+//! [VehicleBridge] publishes LaserScan packets locally and applies decoded
+//! driver commands. Each subscriber owns a separate bounded queue.
 //!
 //! Reproduce ChROSHandler's rate clock and ChROSIMUHandler's field layout
 //! from simultaneous accelerometer and gyroscope samples. The caller owns
@@ -6,6 +9,69 @@
 //! fields in sensor_msgs/msg/Imu.
 
 use crate::math::Vec3;
+
+mod vehicle;
+pub use vehicle::{BridgeError, BridgeUpdate, ScanConfig, VehicleBridge};
+
+fn valid_frame(frame: &str) -> bool {
+    !frame.is_empty() && frame.len() <= 4096 && !frame.contains('\0')
+}
+
+fn stamp(time: f64) -> Option<[u32; 2]> {
+    if !(0. ..i32::MAX as f64 + 1.).contains(&time) {
+        return None;
+    }
+    let nanos = (time.fract() * 1e9).round() as u32;
+    let sec = (time as i32).checked_add((nanos / 1_000_000_000) as i32)?;
+    Some([sec as u32, nanos % 1_000_000_000])
+}
+
+// Alignment is relative to the start of the payload after encapsulation.
+fn header(frame: &str, stamp: [u32; 2], alignment: usize, body_bytes: usize) -> Vec<u8> {
+    let padded = (12 + frame.len() + 1).next_multiple_of(alignment);
+    let mut out = Vec::with_capacity(4 + padded + body_bytes);
+    out.extend([0, 1, 0, 0]);
+    for value in [stamp[0], stamp[1], (frame.len() + 1) as u32] {
+        out.extend(value.to_le_bytes());
+    }
+    out.extend(frame.as_bytes());
+    out.resize(4 + padded, 0);
+    out
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Clock {
+    period: f64,
+    elapsed: f64,
+    ticks: u64,
+}
+
+impl Clock {
+    fn new(rate: f64) -> Option<Self> {
+        let period = if rate == 0. { 0. } else { 1. / rate };
+        (rate >= 0. && rate.is_finite() && period.is_finite()).then_some(Self {
+            period,
+            elapsed: 0.,
+            ticks: 0,
+        })
+    }
+
+    // ChROSHandler::Advance emits at most once and carries excess time.
+    fn advance(&mut self, dt: f64) -> Option<bool> {
+        if self.period > 0. {
+            self.elapsed += dt;
+        }
+        if !self.elapsed.is_finite() {
+            return None;
+        }
+        if self.elapsed < self.period {
+            return Some(false);
+        }
+        self.elapsed -= self.period;
+        self.ticks = self.ticks.checked_add(1)?;
+        Some(true)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImuError {
@@ -46,9 +112,7 @@ impl Reading {
 #[derive(Debug, Clone)]
 pub struct ImuHandler {
     frame_id: String,
-    period: f64,
-    elapsed: f64,
-    ticks: u64,
+    clock: Clock,
     acceleration: Reading,
     gyro: Reading,
 }
@@ -57,28 +121,19 @@ impl ImuHandler {
     /// Rate in Hz (zero for every step). Frame IDs are 1 to 4096 bytes of
     /// UTF-8 without NUL. Set the sensor sampling rate at least this high.
     pub fn new(rate: f64, frame_id: &str) -> Option<Self> {
-        let period = if rate == 0. { 0. } else { 1. / rate };
-        if !rate.is_finite()
-            || rate < 0.
-            || !period.is_finite()
-            || frame_id.is_empty()
-            || frame_id.len() > 4096
-            || frame_id.contains('\0')
-        {
+        if !valid_frame(frame_id) {
             return None;
         }
         Some(Self {
             frame_id: frame_id.to_owned(),
-            period,
-            elapsed: 0.,
-            ticks: 0,
+            clock: Clock::new(rate)?,
             acceleration: Reading::default(),
             gyro: Reading::default(),
         })
     }
 
     pub fn tick_count(&self) -> u64 {
-        self.ticks
+        self.clock.ticks
     }
 
     /// Supply simulation time and elapsed seconds, then sensor-frame
@@ -92,50 +147,26 @@ impl ImuHandler {
         acceleration: Vec3,
         gyro: Vec3,
     ) -> Result<Option<Vec<u8>>, ImuError> {
-        if !time.is_finite()
-            || time < 0.
-            || !dt.is_finite()
-            || dt < 0.
-            || time >= i32::MAX as f64 + 1.
-        {
+        let stamp = stamp(time).ok_or(ImuError::InvalidTime)?;
+        if !dt.is_finite() || dt < 0. {
             return Err(ImuError::InvalidTime);
         }
-        let nanos = (time.fract() * 1e9).round() as u32;
-        let sec = (time as i32)
-            .checked_add((nanos / 1_000_000_000) as i32)
-            .ok_or(ImuError::InvalidTime)?;
         if !acceleration.is_finite() || !gyro.is_finite() {
             return Err(ImuError::InvalidSample);
         }
-        let elapsed = if self.period == 0. {
-            0.
-        } else {
-            self.elapsed + dt
-        };
-        if !elapsed.is_finite() {
-            return Err(ImuError::Overflow);
-        }
-        if elapsed < self.period {
-            self.elapsed = elapsed;
+        let mut clock = self.clock;
+        if !clock.advance(dt).ok_or(ImuError::Overflow)? {
+            self.clock = clock;
             return Ok(None);
         }
-        let ticks = self.ticks.checked_add(1).ok_or(ImuError::Overflow)?;
-        // CDR alignment is relative to the first byte after encapsulation.
-        let padded = (12 + self.frame_id.len() + 1).next_multiple_of(8);
-        let mut out = Vec::with_capacity(4 + padded + 37 * 8);
-        out.extend([0, 1, 0, 0]);
-        out.extend(sec.to_le_bytes());
-        out.extend((nanos % 1_000_000_000).to_le_bytes());
-        out.extend(((self.frame_id.len() + 1) as u32).to_le_bytes());
-        out.extend(self.frame_id.as_bytes());
-        // String terminator, alignment, unset orientation and its covariance.
-        out.resize(4 + padded + 13 * 8, 0);
+        let mut out = header(&self.frame_id, stamp, 8, 37 * 8);
+        // Unset orientation and its covariance.
+        out.resize(out.len() + 13 * 8, 0);
         let mut g = self.gyro;
         let mut a = self.acceleration;
-        g.write(gyro, self.ticks, &mut out)?;
-        a.write(acceleration, self.ticks, &mut out)?;
-        self.elapsed = elapsed - self.period;
-        self.ticks = ticks;
+        g.write(gyro, self.clock.ticks, &mut out)?;
+        a.write(acceleration, self.clock.ticks, &mut out)?;
+        self.clock = clock;
         self.gyro = g;
         self.acceleration = a;
         Ok(Some(out))
