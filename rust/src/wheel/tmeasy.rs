@@ -19,6 +19,35 @@ pub struct TMeasyTire {
     pub passenger: bool,
 }
 
+/// Kinematics of a mounted TMeasy tire before the next force update.
+/// A geometric overlap can still have zero load during rapid unloading.
+/// In flight all entries are zero except the unloaded effective radius.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TMeasyKinematics {
+    pub in_contact: bool,
+    /// Geometric deflection in metres, including unloaded overlap.
+    pub depth: f64,
+    /// Effective rolling radius used to calculate slip, in metres.
+    pub effective_radius: f64,
+    /// Tire spin about local Y in rad/s. ChTMeasyTire resets it in flight.
+    pub omega: f64,
+    /// Longitudinal slip used by the force law, positive when driving.
+    pub internal_slip: f64,
+    /// Slip angle using rolling transport speed, in radians.
+    pub internal_angle: f64,
+    /// ChTire slip angle using absolute forward speed, in radians.
+    pub slip_angle: f64,
+    /// Inclination in the contact frame, in radians.
+    pub camber: f64,
+}
+
+struct RollingSlip {
+    radius: f64,
+    velocity: [f64; 2],
+    sx: f64,
+    sy: f64,
+}
+
 impl TMeasyTire {
     /// Read the load index or maximum bearing capacity form of TMeasyTire.
     /// A full measured parameter set needs a separate fit and is rejected.
@@ -91,6 +120,46 @@ impl TMeasyTire {
             && self.rolling_resistance >= 0.
     }
 
+    fn slip(&self, depth: f64, vx: f64, vy: f64, omega: f64) -> Option<RollingSlip> {
+        let radius = (2. * self.radius + (self.radius - depth)) * (1. / 3.);
+        let transport = radius * omega.abs() + 0.01;
+        let velocity = [vx - omega * radius, vy];
+        let sx = -velocity[0] / transport;
+        let sy = -velocity[1] / transport;
+        (transport.is_finite() && sx.is_finite() && sy.is_finite()).then_some(RollingSlip {
+            radius,
+            velocity,
+            sx,
+            sy,
+        })
+    }
+
+    pub(super) fn kinematics(
+        &self,
+        state: &WheelState,
+        patch: DiscContact,
+        [forward, lateral, normal]: [Vec3; 3],
+    ) -> Option<TMeasyKinematics> {
+        let axle = state.orientation.rotate(Vec3::Y);
+        let vx = state.velocity.dot(forward);
+        let vy = state.velocity.dot(lateral);
+        let slip = self.slip(patch.depth, vx, vy, state.omega)?;
+        Some(TMeasyKinematics {
+            in_contact: true,
+            depth: patch.depth,
+            effective_radius: slip.radius,
+            omega: state.omega,
+            internal_slip: slip.sx,
+            internal_angle: (-slip.sy).atan(),
+            slip_angle: if vx.abs() > 1e-4 {
+                (vy / vx.abs()).atan()
+            } else {
+                0.
+            },
+            camber: axle.dot(normal).atan2(axle.dot(lateral)),
+        })
+    }
+
     // Wheel-state queries use dt=0 and discard the trial bristles. Their
     // wrench is evaluated at the incoming state, exactly as for a step.
     pub(super) fn contact(
@@ -120,12 +189,10 @@ impl TMeasyTire {
         }
         let scale = patch.friction.clamp(f64::from(0.1_f32), 1.) / self.friction;
         let load = fz.min(3.5 * self.nominal_load);
-        let radius = (2. * self.radius + (self.radius - depth)) * (1. / 3.);
-        let transport = radius * state.omega.abs() + 0.01;
-        let slip = [vx - state.omega * radius, vy];
-        let (slow, next) = bristles(old, slip, load * scale, dt)?;
-        let sx = -slip[0] / transport;
-        let sy = -slip[1] / transport;
+        let RollingSlip {
+            velocity, sx, sy, ..
+        } = self.slip(depth, vx, vy, state.omega)?;
+        let (slow, next) = bristles(old, velocity, load * scale, dt)?;
         let q = load / self.nominal_load;
         let pattern = if self.passenger { &PASSENGER } else { &TRUCK };
         let (fast, trail) = pattern.response(sx, sy, q, self.nominal_load, scale);

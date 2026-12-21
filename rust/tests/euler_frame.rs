@@ -1,6 +1,6 @@
 use chrono_rs::{
     beam::{
-        euler::{GenericSection, Load, Member, MemberSection, Motion, Section, Shape},
+        euler::{GenericSection, Load, Member, MemberSection, Motion, Section, Shape, Support},
         Section as Placement, SectionMass,
     },
     math::{Frame, Quat, Vec3},
@@ -69,12 +69,31 @@ fn model() -> ([Frame; 4], [Member; 4]) {
 #[test]
 fn assembled_frames() {
     let (nodes, members) = model();
-    let mut rows = include_str!("euler-frame.csv").lines();
-    for trial in 0..2 {
-        let mut m = Motion::assemble(&nodes, &members[..3 + trial], &[0, 3][..1 + trial]).unwrap();
-        assert_eq!(m.member_count(), 3 + trial);
-        let mut peaks = [0f64; 6];
+    let mut rows = include_str!("euler-frame.csv")
+        .lines()
+        .chain(include_str!("euler-support.csv").lines());
+    for trial in 0..3 {
+        let braced = usize::from(trial != 0);
+        let driven = trial == 2;
+        let axis = nodes[3].rotation.conjugate().rotate(Vec3::Y);
+        let mut work = 0.;
+        let mut m =
+            Motion::assemble(&nodes, &members[..3 + braced], &[0, 3][..1 + braced]).unwrap();
+        assert_eq!(m.member_count(), 3 + braced);
+        let mut peaks = [0f64; 8];
         for step in 0..=64 {
+            let v = match step {
+                0 | 33..=48 => 0.,
+                1..=16 => 0.125,
+                17..=32 => -0.25,
+                _ => 0.0625,
+            };
+            let w = match step {
+                1..=24 => 0.5,
+                25..=40 => -0.75,
+                41..=56 => 0.25,
+                _ => 0.,
+            };
             if step > 0 {
                 let mut loads = [Load::default(); 4];
                 loads[2].force = if step <= 32 {
@@ -87,9 +106,26 @@ fn assembled_frames() {
                 } else {
                     Vec3::new(-0.125, 0.25, 0.)
                 };
-                m.step(1. / 512., -9.81 * Vec3::Z, &loads).unwrap();
+                if driven {
+                    let drives = [
+                        Support {
+                            node: 3,
+                            velocity: Vec3::ZERO,
+                            spin: w * axis,
+                        },
+                        Support {
+                            node: 0,
+                            velocity: v * Vec3::Z,
+                            spin: Vec3::ZERO,
+                        },
+                    ];
+                    m.step_with_supports(1. / 512., -9.81 * Vec3::Z, &loads, &drives)
+                        .unwrap();
+                } else {
+                    m.step(1. / 512., -9.81 * Vec3::Z, &loads).unwrap();
+                }
             }
-            if !matches!(step, 1 | 33) && step % 8 != 0 {
+            if !driven && !matches!(step, 1 | 33) && step % 8 != 0 {
                 continue;
             }
             let row = rows
@@ -132,11 +168,25 @@ fn assembled_frames() {
                 check(0, &xyz(s.position));
                 check(0, &quat(s.rotation));
             }
+            if driven {
+                let power = m.nodes()[0].support_power() + m.nodes()[3].support_power();
+                work += power / 512.;
+                check(
+                    6,
+                    &[
+                        v,
+                        w,
+                        m.nodes()[0].reaction.force.z,
+                        m.nodes()[3].reaction.torque.dot(axis),
+                    ],
+                );
+                check(7, &[power, work]);
+            }
             assert_eq!(i, row.len());
         }
         for (e, bound) in peaks
             .into_iter()
-            .zip([1e-12, 1e-11, 3e-10, 1e-11, 3e-10, 1e-11])
+            .zip([1e-12, 1e-11, 3e-10, 1e-11, 3e-10, 1e-11, 3e-10, 1e-11])
         {
             assert!(e < bound, "trial {trial}, errors {peaks:?}");
         }
@@ -191,4 +241,110 @@ fn parallel_setup_hint() {
     assert!((axes.reference.rotate(Vec3::Y) - Vec3::X).norm() < 1e-14);
     assert!((axes.current.rotate(Vec3::Y) - Vec3::Z).norm() < 1e-14);
     assert!((beam.station(0, 0.).unwrap().position - Vec3::Y * 0.5).norm() < 1e-14);
+}
+
+#[test]
+fn moving_support_rollback_and_braking() {
+    let (nodes, members) = model();
+    let assemble = || Motion::assemble(&nodes, &members, &[0, 3]).unwrap();
+    let mut m = assemble();
+    let mut control = assemble();
+    let dt = 1. / 512.;
+    let drive = Support {
+        node: 3,
+        velocity: Vec3::X * 0.25,
+        spin: Vec3::Y,
+    };
+    for beam in [&mut m, &mut control] {
+        beam.step_with_supports(dt, Vec3::ZERO, &[], &[drive])
+            .unwrap();
+    }
+    let stopped = m.nodes()[3];
+    assert_eq!(stopped.position, nodes[3].position + drive.velocity * dt);
+    assert_eq!(stopped.spin, drive.spin);
+    for invalid in [
+        vec![drive, drive],
+        vec![Support { node: 2, ..drive }],
+        vec![Support { node: 4, ..drive }],
+        vec![Support {
+            velocity: Vec3::new(f64::NAN, 0., 0.),
+            ..drive
+        }],
+        vec![Support {
+            spin: Vec3::new(0., 0., f64::INFINITY),
+            ..drive
+        }],
+        vec![Support {
+            spin: Vec3::Y * f64::MAX,
+            ..drive
+        }],
+    ] {
+        assert!(m
+            .step_with_supports(dt, Vec3::ZERO, &[], &invalid)
+            .is_none());
+        assert_eq!(m.time(), dt);
+        assert_eq!(m.nodes(), control.nodes());
+    }
+    m.step(dt, Vec3::ZERO, &[]).unwrap();
+    control
+        .step_with_supports(
+            dt,
+            Vec3::ZERO,
+            &[],
+            &[Support {
+                node: 3,
+                velocity: Vec3::ZERO,
+                spin: Vec3::ZERO,
+            }],
+        )
+        .unwrap();
+    assert_eq!(m.nodes(), control.nodes());
+    let end = m.nodes()[3];
+    assert_eq!(end.position, stopped.position);
+    assert_eq!(end.rotation, stopped.rotation);
+    assert_eq!(end.spin, Vec3::ZERO);
+    assert_eq!(end.velocity, Vec3::ZERO);
+    assert_eq!(end.support_power(), 0.);
+    assert!(end.reaction.force.x < -1.);
+}
+
+#[test]
+fn prescribed_translation_of_both_ends() {
+    // Both ends have a known velocity and the sparse system has no
+    // free rows. A rigid translation excites only the lumped masses.
+    let section = Section {
+        shape: Shape::Rectangular {
+            width_y: 0.25,
+            width_z: 0.125,
+        },
+        young: 1e5,
+        shear: 4e4,
+        density: 32.,
+        alpha: 0.,
+        beta: 0.,
+    };
+    let mut m = Motion::new(Vec3::ZERO, Vec3::X, Vec3::Y, 1, section, &[0, 1]).unwrap();
+    let dt = 1. / 128.;
+    let motion = [0, 1].map(|node| Support {
+        node,
+        velocity: Vec3::Z,
+        spin: Vec3::ZERO,
+    });
+    for (steps, fz) in [(&motion[..], 64.), (&motion[..], 0.), (&[][..], -64.)] {
+        m.step_with_supports(dt, Vec3::ZERO, &[], steps).unwrap();
+        for node in m.nodes() {
+            assert!((node.reaction.force - fz * Vec3::Z).norm() < 1e-12);
+            assert!(node.reaction.torque.norm() < 1e-12);
+        }
+    }
+    let before = m.nodes().to_vec();
+    let collapse = Support {
+        node: 1,
+        velocity: -128. * Vec3::X,
+        spin: Vec3::ZERO,
+    };
+    assert!(m
+        .step_with_supports(dt, Vec3::ZERO, &[], &[collapse])
+        .is_none());
+    assert_eq!(m.nodes(), before);
 }

@@ -1,10 +1,10 @@
 //! Native dynamics for archived rotation motors.
 
-use super::{anchor::Anchor, functions::Functions, AngleMotor, Motor, SystemSolver};
+use super::{anchor::Anchor, functions::Functions, AngleMotor, Link, SystemSolver};
 use crate::{
     drive::Drive,
     joints::Joint,
-    math::{Quat, Vec3},
+    math::{Quat, Vec3, Wrench},
     physics::{Body, System},
     vehicle_json::Object,
 };
@@ -25,6 +25,8 @@ pub struct Simulation {
     system: System,
     anchors: Option<Vec<Anchor>>,
     drives: Vec<usize>,
+    motor_slots: Vec<usize>,
+    hinge_slots: Vec<usize>,
     functions: Functions,
     commands: Vec<u32>,
     angle_drives: Vec<(usize, AngleMotor)>,
@@ -63,14 +65,14 @@ impl Simulation {
     // A forest anchored at fixed supports has one link per free rotor.
     // Under this count, reaching every body from ground rules out cycles,
     // duplicate links and paths connecting two supports.
-    pub(super) fn check_rotors(bodies: &[Body], motors: &[Motor]) -> Option<()> {
+    pub(super) fn check_rotors(bodies: &[Body], links: &[Link]) -> Option<()> {
         let mut reached: Vec<_> = bodies.iter().map(|body| body.fixed).collect();
         let mut pending: Vec<_> = (0..bodies.len()).filter(|&i| reached[i]).collect();
-        if motors.len() != bodies.len() - pending.len() {
+        if links.len() != bodies.len() - pending.len() {
             return None;
         }
         let mut neighbors = vec![Vec::new(); bodies.len()];
-        for motor in motors {
+        for motor in links {
             if !motor.frame.rotation.norm().is_normal() {
                 return None;
             }
@@ -92,23 +94,24 @@ impl Simulation {
     /// solve. Its input time and rotor pose belong to the previous step.
     pub(super) fn check_spins(
         bodies: &[Body],
-        motors: &[Motor],
+        links: &[Link],
         functions: &Functions,
         time: f64,
         dt: f64,
         recovery_speed: f64,
     ) -> Option<()> {
-        let ids: Vec<_> = motors.iter().map(|m| m.function).collect();
+        let ids: Vec<_> = links.iter().filter_map(|m| m.function).collect();
         let values = functions.commands(&ids, time - dt)?;
-        let angle_ids = motors
+        let angle_ids = links
             .iter()
             .filter(|m| m.angle.is_some())
-            .map(|m| m.function);
+            .filter_map(|m| m.function);
         let mut targets = functions
             .angle_commands(angle_ids, time - dt, time)?
             .into_iter();
-        for (m, command) in motors.iter().zip(values) {
-            if Motor::displaced(&m.local) {
+        let mut values = values.into_iter();
+        for m in links {
+            if Link::displaced(&m.local) {
                 m.check_orbit(bodies, dt, recovery_speed)?;
             } else {
                 // Centered links on a displaced carrier share its translation.
@@ -120,6 +123,10 @@ impl Simulation {
                     return None;
                 }
             }
+            if m.function.is_none() {
+                continue;
+            }
+            let command = values.next()?;
             let spin = bodies[m.first].angular_velocity - bodies[m.second].angular_velocity;
             let axis = m.frame.rotation.rotate(Vec3::Z);
             let speed = if let Some(angle) = m.angle {
@@ -148,14 +155,14 @@ impl Simulation {
     pub(super) fn new(
         bodies: Vec<Body>,
         gravity: Vec3,
-        motors: &[Motor],
+        links: &[Link],
         functions: Functions,
         solver: SystemSolver,
     ) -> Option<Self> {
         if !gravity.is_finite() {
             return None;
         }
-        Self::check_rotors(&bodies, motors)?;
+        Self::check_rotors(&bodies, links)?;
         let mut system = System::new(gravity);
         for mut body in bodies {
             body.validate().ok()?;
@@ -176,14 +183,15 @@ impl Simulation {
         // mate Jacobian, including the factor 1/2 on rotation and the
         // second marker's motion when the rows have a residual gap.
         let anchors = (!matches!(solver, SystemSolver::Psor(_))
-            || motors.iter().any(|m| {
-                Motor::displaced(&m.local)
+            || links.iter().any(|m| {
+                m.function.is_none()
+                    || Link::displaced(&m.local)
                     || (!system.bodies()[m.first].fixed && !system.bodies()[m.second].fixed)
             }))
-        .then(|| motors.iter().map(|&m| Anchor::new(m, solver)).collect());
-        let centered = if anchors.is_some() { &[][..] } else { motors };
+        .then(|| links.iter().map(|&m| Anchor::new(m, solver)).collect());
+        let centered = if anchors.is_some() { &[][..] } else { links };
         let mut drives = Vec::with_capacity(centered.len());
-        for &Motor {
+        for &Link {
             first,
             second,
             frame,
@@ -201,19 +209,24 @@ impl Simulation {
             drives.push(system.joints.len());
             system.joints.push(Joint::Drive(drive));
         }
+        let (motor_slots, hinge_slots) =
+            (0..links.len()).partition(|&i| links[i].function.is_some());
         Some(Self {
+            motor_slots,
+            hinge_slots,
             system,
             anchors,
             drives,
             functions,
-            commands: motors.iter().map(|m| m.function).collect(),
-            angle_drives: motors
+            commands: links.iter().filter_map(|m| m.function).collect(),
+            angle_drives: links
                 .iter()
+                .filter(|m| m.function.is_some())
                 .enumerate()
                 .filter_map(|(i, m)| m.angle.map(|motor| (i, motor)))
                 .collect(),
             recovery_speed: 0.6,
-            torque_scales: vec![1.; motors.len()],
+            torque_scales: vec![1.; links.len()],
             archive: None,
         })
     }
@@ -233,18 +246,20 @@ impl Simulation {
         }
         let steps = u64::from(sys.id("stepcount")?);
         let links = sys.object("assembly")?.objects("links")?;
-        if links.len() != self.commands.len() {
-            return None;
-        }
+
         let angles = links
             .iter()
+            .filter(|link| !matches!(link.string("_type"), Some("ChLinkMateGeneric")))
             .map(|link| link.number("mrot").filter(|x| x.is_finite()))
             .collect::<Option<Vec<_>>>()?;
+        if angles.len() != self.commands.len() {
+            return None;
+        }
         if let Some(anchors) = &mut self.anchors {
             // The speed integrator starts at zero on C++ reload. Its
             // corrected offset is the saved signed turn count. An angle
             // motor always gets its target from its own command instead.
-            for (anchor, &angle) in anchors.iter_mut().zip(&angles) {
+            for (anchor, &angle) in anchors.iter_mut().filter(|a| a.driven()).zip(&angles) {
                 anchor.phase = angle;
             }
         }
@@ -316,10 +331,13 @@ impl Simulation {
             let mut targets = self.functions.angle_commands(ids, t, end)?.into_iter();
             let mut trial = anchors.clone();
             let mut bodies = self.bodies().to_vec();
+            let mut values = speeds.iter();
             let commands = trial
                 .iter()
-                .zip(&speeds)
-                .map(|(motor, &speed)| motor.command(speed, &mut targets, dt))
+                .map(|anchor| {
+                    let speed = if anchor.driven() { *values.next()? } else { 0. };
+                    anchor.command(speed, &mut targets, dt)
+                })
                 .collect::<Option<Vec<_>>>()?;
             Anchor::step_all(
                 &mut trial,
@@ -329,7 +347,7 @@ impl Simulation {
                 self.recovery_speed,
                 dt,
             )?;
-            for (motor, speed) in trial.iter().zip(&mut speeds) {
+            for (motor, speed) in trial.iter().filter(|a| a.driven()).zip(&mut speeds) {
                 *speed = motor.relative_speed(&bodies);
             }
             let mut system = System::new(self.system.gravity);
@@ -395,11 +413,25 @@ impl Simulation {
         self.system.bodies()
     }
 
+    /// Passive mate force and moment on body 2 about its marker, in that
+    /// marker's axes. Indexed by passive link order, zero before a step.
+    pub fn hinge_reaction(&self, index: usize) -> Option<Wrench> {
+        Some(
+            self.anchors
+                .as_ref()?
+                .get(*self.hinge_slots.get(index)?)?
+                .reaction,
+        )
+    }
+
     /// Signed torque on the first body in N m, indexed by archive motor order.
     /// Zero before the first step.
     pub fn torque(&self, index: usize) -> Option<f64> {
         if let Some(anchors) = &self.anchors {
-            return Some(anchors.get(index)?.torque);
+            let mate = anchors.get(*self.motor_slots.get(index)?)?;
+            // Report the opposite reaction on body 1 while retaining +0
+            // on a fresh load or reset, also observable through WebAssembly.
+            return Some(0. - mate.reaction.torque.z);
         }
         let joint = *self.drives.get(index)?;
         // The archive clock may already be positive when this simulation
@@ -417,7 +449,7 @@ mod tests {
     };
     use std::f64::consts::{FRAC_PI_2, PI};
 
-    fn fixture() -> (Vec<Body>, [Motor; 2]) {
+    fn fixture() -> (Vec<Body>, [Link; 2]) {
         let rotor = Body::new(1., Vec3::ZERO).unwrap();
         let mut ground = rotor.clone();
         ground.fixed = true;
@@ -425,22 +457,22 @@ mod tests {
         tilted.orientation = Quat::from_axis_angle(Vec3::Y, FRAC_PI_2);
         tilted.inertia = Vec3::new(3., 4., 5.);
         let motors = [
-            Motor {
+            Link {
                 local: [Frame::IDENTITY; 2],
                 first: 0,
                 second: 1,
                 frame: Frame::IDENTITY,
                 id: 1,
-                function: 3,
+                function: Some(3),
                 angle: None,
             },
-            Motor {
+            Link {
                 local: [Frame::IDENTITY; 2],
                 first: 2,
                 second: 0,
                 frame: Frame::new(tilted.position, tilted.orientation),
                 id: 2,
-                function: 4,
+                function: Some(4),
                 angle: None,
             },
         ];
@@ -647,8 +679,8 @@ mod tests {
             vec![first],
             vec![first, second, first],
             vec![
-                Motor { first: 2, ..first },
-                Motor {
+                Link { first: 2, ..first },
+                Link {
                     second: 1,
                     ..second
                 },

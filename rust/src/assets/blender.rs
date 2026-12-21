@@ -4,6 +4,8 @@ use super::{checked_frame, VisualModel};
 use crate::math::{Frame, Quat, Vec3};
 use std::f64::consts::FRAC_1_SQRT_2 as S;
 use std::fmt::Write;
+mod links;
+pub use links::BlenderLink;
 mod items;
 pub use items::BlenderItems;
 mod dynamic;
@@ -128,6 +130,8 @@ struct Attachment {
 pub struct BlenderExport {
     assets: String,
     children: Vec<Vec<Attachment>>,
+    links: Vec<BlenderLink>,
+    link_size: f64,
     active: Vec<bool>,
     names: Vec<String>,
     namespace: String,
@@ -354,6 +358,8 @@ impl BlenderExport {
         Some(Self {
             assets,
             children,
+            links: vec![],
+            link_size: 0.04,
             active: vec![true; body_count],
             names,
             namespace,
@@ -448,17 +454,7 @@ impl BlenderExport {
             }
         }
         for (id, (&frame, children)) in poses.iter().zip(&self.children).enumerate() {
-            let mut f = checked_frame(frame)?;
-            if let Some(base) = self.base {
-                f = base * f;
-                if !scene::point_ok(f.position) {
-                    return None;
-                }
-            } else if self.y_up {
-                let p = f.position;
-                f.position = Vec3::new(p.x, -p.z, p.y);
-                f.rotation = Quat::new(S, S, 0., 0.) * f.rotation;
-            }
+            let f = self.body_pose(frame)?;
             if !self.active[id] {
                 continue;
             }
@@ -492,6 +488,21 @@ impl BlenderExport {
                 return None;
             }
         }
+        self.write_links(&mut text, poses)?;
         Some(text)
+    }
+    fn body_pose(&self, frame: Frame) -> Option<Frame> {
+        let mut f = checked_frame(frame)?;
+        if let Some(base) = self.base {
+            f = base * f;
+            if !scene::point_ok(f.position) {
+                return None;
+            }
+        } else if self.y_up {
+            let p = f.position;
+            f.position = Vec3::new(p.x, -p.z, p.y);
+            f.rotation = Quat::new(S, S, 0., 0.) * f.rotation;
+        }
+        Some(f)
     }
 }

@@ -309,3 +309,67 @@ pub extern "C" fn mapped_math(
         }
     })
 }
+
+/// Fixed single-precision matrix operations. The input buffer is row-major
+/// except for read/write block operations with column_major enabled.
+#[no_mangle]
+pub extern "C" fn single_matrix6(
+    op: u32,
+    rows: usize,
+    cols: usize,
+    row: usize,
+    col: usize,
+    column_major: bool,
+) -> usize {
+    use crate::matrix::{Mat6f, StorageOrder, MAX_ELEMENTS};
+    fn operation(
+        op: u32,
+        values: &[f32],
+        shape: [usize; 2],
+        origin: [usize; 2],
+        order: StorageOrder,
+    ) -> Option<Vec<f32>> {
+        let matrix = |data: &[f32]| Mat6f::read_block(data, [6, 6], [0, 0], StorageOrder::RowMajor);
+        let flatten = |m: Mat6f| m.0.as_flattened().to_vec();
+        match op {
+            0 => Some(flatten(Mat6f::read_block(values, shape, origin, order)?)),
+            1 => {
+                let (input, block) = values.split_at_checked(values.len().checked_sub(36)?)?;
+                let mut result = input.to_vec();
+                matrix(block)?.write_block(&mut result, shape, origin, order)?;
+                Some(result)
+            }
+            2 => Some(flatten(matrix(values)?.transpose())),
+            3 => {
+                let (a, b) = values.split_at_checked(36)?;
+                Some(flatten(matrix(a)? * matrix(b)?))
+            }
+            4 => {
+                let (a, b) = values.split_at_checked(36)?;
+                let x: [f32; 6] = b.try_into().ok()?;
+                Some((matrix(a)? * x).to_vec())
+            }
+            _ => None,
+        }
+    }
+    DATA.with_borrow_mut(|data| {
+        if data.len() > MAX_ELEMENTS + 36 || !data.iter().all(|v| (*v as f32).is_finite()) {
+            return 0;
+        }
+        let input: Vec<_> = data.iter().map(|x| *x as f32).collect();
+        let order = if column_major {
+            StorageOrder::ColumnMajor
+        } else {
+            StorageOrder::RowMajor
+        };
+        let Some(result) = operation(op, &input, [rows, cols], [row, col], order) else {
+            return 0;
+        };
+        if !result.iter().all(|x| x.is_finite()) {
+            return 0;
+        }
+        data.clear();
+        data.extend(result.into_iter().map(f64::from));
+        data.len()
+    })
+}

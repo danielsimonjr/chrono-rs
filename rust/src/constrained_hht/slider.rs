@@ -8,6 +8,7 @@ use super::{
     SliderPendulum, State, StepControl, StepPolicy,
 };
 use super::{AssemblyLevel, AssemblyReport, AssemblySettings, ExplicitReport, ProjectedReport};
+use super::{KinematicsReport, SystemAssemblyModel, SystemAssemblyReport, SystemAssemblySettings};
 use crate::linear::{LinearError, SparseQr};
 use crate::quaternion_rate::QuaternionRate;
 use crate::timestepper::{ExplicitStepper, Projection};
@@ -214,14 +215,60 @@ impl SliderAssembly {
         settings: AssemblySettings,
     ) -> Result<AssemblyReport<10>, LinearError> {
         let report = self.state.assemble(&self.model, level, settings)?;
+        self.record_assembly(report.position_solves, report.solve_calls);
+        Ok(report)
+    }
+
+    /// ChSystem::DoAssembly with a separate direct acceleration level
+    /// and dimensionless residuals evaluated after assembly.
+    pub fn do_assembly(
+        &mut self,
+        level: AssemblyLevel,
+        settings: SystemAssemblySettings,
+    ) -> Result<SystemAssemblyReport, LinearError> {
+        let report = self.state.do_assembly(&self.model, level, settings)?;
+        self.record_assembly(report.position_solves, report.solve_calls);
+        Ok(report)
+    }
+
+    /// Advance the clock once and assemble the current mechanism.
+    pub fn do_step_kinematics(
+        &mut self,
+        step_size: f64,
+        settings: SystemAssemblySettings,
+    ) -> Result<KinematicsReport, LinearError> {
+        let report = self
+            .state
+            .do_step_kinematics(&self.model, step_size, settings)?;
+        self.record_assembly(report.position_solves, report.solve_calls);
+        Ok(report)
+    }
+
+    /// Assemble at each kinematic substep. A no-op request preserves the
+    /// previous work counters, predictor history and HHT factorization.
+    pub fn do_frame_kinematics(
+        &mut self,
+        frame_time: f64,
+        step_size: f64,
+        settings: SystemAssemblySettings,
+    ) -> Result<KinematicsReport, LinearError> {
+        let report =
+            self.state
+                .do_frame_kinematics(&self.model, frame_time, step_size, settings)?;
+        if report.steps > 0 {
+            self.record_assembly(report.position_solves, report.solve_calls);
+        }
+        Ok(report)
+    }
+
+    fn record_assembly(&mut self, position_solves: usize, solve_calls: u64) {
         self.force_setup();
         let counts = HhtCounts {
-            iterations: report.position_solves as u64,
-            setup_calls: report.solve_calls,
-            solve_calls: report.solve_calls,
+            iterations: position_solves as u64,
+            setup_calls: solve_calls,
+            solve_calls,
         };
         self.record_work(self.model, counts, 0, None);
-        Ok(report)
     }
 
     /// Return acceleration bias for all ten bilateral rows.
@@ -493,5 +540,21 @@ impl Model<12, 10> for AssemblyModel {
         rows[9].jacobian[9] = 0.5 * s;
         rows[9].jacobian[10] = -0.5 * c;
         rows
+    }
+}
+
+impl SystemAssemblyModel<12, 10> for AssemblyModel {
+    fn variable_blocks(&self) -> &[(usize, usize)] {
+        &[(6, 3), (6, 3)]
+    }
+    fn model_size(&self, time: f64, q: &[f64; 12]) -> f64 {
+        let support = self.amplitude * (1. - (self.angular_frequency * time).cos());
+        super::system_assembly::slider_size(
+            [q[0], q[1]],
+            [q[6], q[7]],
+            q[11],
+            self.slider.arm,
+            support,
+        )
     }
 }

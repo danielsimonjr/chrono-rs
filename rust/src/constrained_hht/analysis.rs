@@ -1,6 +1,8 @@
 //! ChAssemblyAnalysis for independent bilateral position constraints.
 //! The requested levels are processed in order, without advancing time.
 use super::{correction, schur_factor, Constraint, LinearError, Model, State, MAX_DOF};
+use crate::linear::CsrMatrix;
+use crate::solver::{ChronoPsor, Constraint as SolverRow};
 
 /// Combinations of Chrono's POSITION (1), VELOCITY (2) and ACCELERATION (4).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -30,7 +32,7 @@ impl AssemblyLevel {
         }
     }
 
-    fn includes(self, level: Self) -> bool {
+    pub(super) fn includes(self, level: Self) -> bool {
         (self as u16 & level as u16) != 0
     }
 }
@@ -42,6 +44,7 @@ pub enum AssemblyExit {
     AbsTolResidual,
     RelTolUpdate,
     AbsTolUpdate,
+    AccelerationInaccurate,
 }
 
 impl AssemblyExit {
@@ -52,6 +55,7 @@ impl AssemblyExit {
             Self::AbsTolResidual => "ABSTOL_RESIDUAL",
             Self::RelTolUpdate => "RELTOL_UPDATE",
             Self::AbsTolUpdate => "ABSTOL_UPDATE",
+            Self::AccelerationInaccurate => "ACCELERATION_INACCURATE",
         }
     }
 }
@@ -82,7 +86,7 @@ impl Default for AssemblySettings {
 }
 
 impl AssemblySettings {
-    fn valid(self) -> bool {
+    pub(super) fn valid(self) -> bool {
         (1..=256).contains(&self.max_iterations)
             && self.dt.is_finite()
             && self.dt > 0.
@@ -121,6 +125,46 @@ impl<const M: usize> AssemblyReport<M> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum AssemblySolver {
+    Schur,
+    SparseLu,
+    Psor(ChronoPsor),
+}
+
+// Place multipliers before velocities in the sparse saddle system.
+// Eliminating the momentum variables first would compute some very
+// small constrained velocities by subtracting large terms. This can
+// destroy the relative accuracy of the velocity-level residual.
+fn sparse_correction<const N: usize, const M: usize>(
+    mass: &[f64; N],
+    rows: &[Constraint<N>; M],
+    rhs: [f64; N],
+    bias: [f64; M],
+) -> Result<([f64; N], [f64; M]), LinearError> {
+    let mut entries = Vec::new();
+    for (i, &m) in mass.iter().enumerate() {
+        entries.push((M + i, M + i, m));
+    }
+    for (k, row) in rows.iter().enumerate() {
+        for (i, &j) in row.jacobian.iter().enumerate() {
+            if j != 0. {
+                entries.push((k, M + i, j));
+                entries.push((M + i, k, j));
+            }
+        }
+    }
+    let matrix = CsrMatrix::from_triplets(M + N, entries)?;
+    let mut load = Vec::with_capacity(M + N);
+    load.extend(bias.map(|b| -b));
+    load.extend(rhs);
+    let x = matrix.factor_lu()?.solve(&load)?;
+    Ok((
+        std::array::from_fn(|i| x[M + i]),
+        std::array::from_fn(|i| -x[i]),
+    ))
+}
+
 fn norm(v: &[f64]) -> f64 {
     v.iter().fold(0f64, |m, x| m.max(x.abs()))
 }
@@ -136,6 +180,16 @@ impl<const N: usize, const M: usize> State<N, M> {
         level: AssemblyLevel,
         settings: AssemblySettings,
     ) -> Result<AssemblyReport<M>, LinearError> {
+        self.assemble_with(model, level, settings, AssemblySolver::Schur)
+    }
+
+    pub(super) fn assemble_with(
+        &mut self,
+        model: &impl Model<N, M>,
+        level: AssemblyLevel,
+        settings: AssemblySettings,
+        solver: AssemblySolver,
+    ) -> Result<AssemblyReport<M>, LinearError> {
         let mass = model.inertia();
         if N == 0
             || N > MAX_DOF
@@ -149,7 +203,11 @@ impl<const N: usize, const M: usize> State<N, M> {
             return Err(LinearError::InvalidInput);
         }
         let inverse = mass.map(f64::recip);
-        let mut gram = vec![0.; M * M];
+        let mut gram = if matches!(solver, AssemblySolver::Schur) {
+            vec![0.; M * M]
+        } else {
+            Vec::new()
+        };
         let mut next = *self;
         let mut report = AssemblyReport {
             exit_flag: AssemblyExit::Success,
@@ -174,6 +232,36 @@ impl<const N: usize, const M: usize> State<N, M> {
                 return Err(LinearError::NumericalBreakdown);
             }
             report.solve_calls += 1;
+            if matches!(solver, AssemblySolver::SparseLu) {
+                return sparse_correction(&mass, rows, rhs, bias);
+            }
+            if let AssemblySolver::Psor(psor) = solver {
+                let mut constraints: Vec<_> = rows
+                    .iter()
+                    .zip(bias)
+                    .map(|(row, b)| {
+                        SolverRow::bilateral(
+                            row.jacobian
+                                .iter()
+                                .copied()
+                                .enumerate()
+                                .filter(|&(_, v)| v != 0.)
+                                .collect(),
+                            b,
+                        )
+                    })
+                    .collect();
+                let free: [f64; N] = std::array::from_fn(|i| rhs[i] * inverse[i]);
+                let result = psor
+                    .solve(&inverse, &free, &mut constraints)
+                    .map_err(|_| LinearError::NumericalBreakdown)?;
+                let velocity = result
+                    .velocity
+                    .try_into()
+                    .map_err(|_| LinearError::NumericalBreakdown)?;
+                let multipliers = std::array::from_fn(|i| constraints[i].lambda);
+                return Ok((velocity, multipliers));
+            }
             if M == 0 {
                 return Ok((std::array::from_fn(|i| rhs[i] * inverse[i]), [0.; M]));
             }

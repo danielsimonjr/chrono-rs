@@ -4,8 +4,11 @@ import {createEulerFrame} from "../web/chrono.mjs";
 
 const source = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
-const rows = (await readFile(new URL("euler-frame.csv", import.meta.url), "utf8"))
-    .trim().split("\n").map(line => line.split(",").map(Number));
+const rows = [];
+for (const file of ["euler-frame.csv", "euler-support.csv"]) {
+    const text = await readFile(new URL(file, import.meta.url), "utf8");
+    rows.push(...text.trim().split("\n").map(line => line.split(",").map(Number)));
+}
 const nodes = [
     {position: [0, 0, 0]},
     {position: [.375, 0, .0625], rotation: [.8, 0, .6, 0]},
@@ -26,17 +29,27 @@ const members = [
     {nodes: [2, 3], up: [0, 0, 1], section: round},
 ];
 
-for (const trial of [0, 1]) {
-    // First a cantilever with a branch, then close the loop and clamp node 3.
+for (const trial of [0, 1, 2]) {
+    // First a branched cantilever, then close the loop and clamp node 3.
+    // Finally drive the two clamps with linear and rotary speed motors.
+    const driven = trial === 2;
+    const axis = [-.96, .28, 0]; // global Y in node 3's local coordinates
+    let work = 0;
     const frame = await createEulerFrame(source, {
-        nodes, members: members.slice(0, 3 + trial), fixed: trial ? [0, 3] : [0],
+        nodes, members: members.slice(0, trial ? 4 : 3), fixed: trial ? [0, 3] : [0],
     });
-    const peak = Array(6).fill(0);
+    const peak = Array(8).fill(0);
     for (let step = 0; step <= 64; ++step) {
         const force = step <= 32 ? [1, 2, -1] : [-2, -1, .25];
         const torque = step <= 32 ? [.2, -.05, .125] : [-.125, .25, 0];
-        const state = step ? frame.step(1/512, undefined, [{}, {torque}, {force}, {}]) : frame.state();
-        if (step !== 1 && step !== 33 && step % 8) continue;
+        const loads = [{}, {torque}, {force}, {}];
+        const v = !step ? 0 : step <= 16 ? .125 : step <= 32 ? -.25 : step <= 48 ? 0 : .0625;
+        const w = !step ? 0 : step <= 24 ? .5 : step <= 40 ? -.75 : step <= 56 ? .25 : 0;
+        const supports = [{node: 0, velocity: [0, 0, v]}, {node: 3, spin: axis.map(x => w*x)}];
+        const state = !step ? frame.state() : driven
+            ? frame.stepWithSupports(1/512, supports, undefined, loads)
+            : frame.step(1/512, undefined, loads);
+        if (!driven && step !== 1 && step !== 33 && step % 8) continue;
         const row = rows.shift();
         assert.deepEqual(row.slice(0, 3), [trial, step, state.time]);
         let i = 3;
@@ -63,13 +76,21 @@ for (const trial of [0, 1]) {
             check(0, mid.position);
             check(0, mid.rotation);
         }
+        if (driven) {
+            const reaction = state.nodes[3].reaction.torque;
+            const moment = axis.reduce((sum, x, i) => sum + x*reaction[i], 0);
+            const power = frame.supportPower(0) + frame.supportPower(3);
+            work += power / 512;
+            check(6, [v, w, state.nodes[0].reaction.force[2], moment]);
+            check(7, [power, work]);
+        }
         assert.equal(i, row.length);
     }
-    const limits = [1e-12, 1e-11, 3e-10, 1e-11, 3e-10, 1e-11];
+    const limits = [1e-12, 1e-11, 3e-10, 1e-11, 3e-10, 1e-11, 3e-10, 1e-11];
     assert.ok(peak.every((x, i) => x < limits[i]), "peak errors " + peak);
     const last = frame.state();
     const axes = frame.memberFrames(2);
-    assert.throws(() => frame.memberFrames(3 + trial), RangeError);
+    assert.throws(() => frame.memberFrames(trial ? 4 : 3), RangeError);
     assert.throws(() => frame.step(1/512, undefined,
         [{}, {}, {force: [Number.MAX_VALUE, 0, 0]}, {}]), RangeError);
     assert.deepEqual(frame.state(), last);
@@ -104,3 +125,50 @@ const alongY = await createEulerFrame(source, {
 const ref = alongY.memberFrames(0).reference;
 assert.ok(Math.abs(ref[1] - Math.SQRT1_2) < 1e-14 && Math.abs(ref[2] - Math.SQRT1_2) < 1e-14);
 assert.ok(Math.abs(alongY.station(0, 0).position[1] - .5) < 1e-14);
+
+
+// Prescriptions last for one velocity solve. The uncommanded clamp
+// brakes at the pose reached after its last successful step.
+const driven = await createEulerFrame(source, {nodes, members, fixed: [0, 3]});
+const command = {node: 3, velocity: [.25, 0, 0], spin: [0, 1, 0]};
+const rest = [0, 0, 0];
+const last = driven.stepWithSupports(1/512, [command], rest);
+const power = driven.supportPower(3);
+assert.notEqual(power, 0);
+assert.equal(driven.supportPower(2), 0);
+for (const bad of [null, command, [command, command], [null], [{}], [{node: 2}], [{node: 4}],
+    [{node: -1}], [{node: 3.5}], [{node: "3"}], [{node: 0, angularVelocity: rest}],
+    [{node: 0, velocity: [0, 0]}], [{node: 0, spin: [0, Infinity, 0]}],
+    [{node: 3, spin: [0, Number.MAX_VALUE, 0]}]]) {
+    assert.throws(() => driven.stepWithSupports(1/512, bad, rest), RangeError);
+    assert.equal(driven.supportPower(3), power);
+    assert.deepEqual(driven.state(), last);
+}
+for (const id of [-1, 2**32, 1.5, "0"]) assert.throws(() => driven.supportPower(id), RangeError);
+const stopped = driven.step(1/512, rest).nodes[3];
+assert.deepEqual(stopped.position, last.nodes[3].position);
+assert.deepEqual(stopped.rotation, last.nodes[3].rotation);
+assert.deepEqual(stopped.velocity, rest);
+assert.deepEqual(stopped.spin, rest);
+assert.equal(driven.supportPower(3), 0);
+assert.ok(stopped.reaction.force[0] < -1);
+
+// Prescribe both ends. With no free unknowns the two half-kilogram
+// nodal masses still produce acceleration and braking reactions.
+const both = await createEulerFrame(source, {
+    nodes: [nodes[0], {position: [1, 0, 0]}],
+    members: [{nodes: [0, 1], up: [0, 1, 0], section: {
+        widthY: .25, widthZ: .125, young: 1e5, shear: 4e4, density: 32, beta: 0,
+    }}],
+    fixed: [0, 1],
+});
+const commands = [0, 1].map(node => ({node, velocity: [0, 0, 1]}));
+for (const [supports, fz] of [[commands, 64], [commands, 0], [[], -64]]) {
+    for (const n of both.stepWithSupports(1/128, supports, rest).nodes) {
+        assert.ok(Math.abs(n.reaction.force[2] - fz) < 1e-12);
+        assert.ok(Math.hypot(...n.reaction.torque) < 1e-12);
+    }
+}
+const before = both.state();
+assert.throws(() => both.stepWithSupports(1/128, [{node: 1, velocity: [-128, 0, 0]}], rest), RangeError);
+assert.deepEqual(both.state(), before);

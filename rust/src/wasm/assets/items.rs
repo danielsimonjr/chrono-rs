@@ -22,7 +22,7 @@ pub extern "C" fn visual_blender_list(
         y_up,
         Some(frames),
         true,
-        [contacts, meshes, items],
+        [contacts, meshes, items, 0],
     )
 }
 

@@ -10,6 +10,7 @@ mod analysis;
 mod explicit;
 mod implicit;
 mod slider;
+mod system_assembly;
 pub use crate::newmark::NewmarkSettings;
 use crate::nonlinear::convergence::{ConvergenceHistory, Update};
 pub use crate::nonlinear::{Convergence, StepControl, StepPolicy, StepReport};
@@ -21,6 +22,9 @@ pub use analysis::{AssemblyExit, AssemblyLevel, AssemblyReport, AssemblySettings
 pub use explicit::{ExplicitReport, ProjectedReport};
 pub use implicit::{ImplicitMethod, ImplicitReport, ImplicitSettings};
 pub use slider::{HhtCounts, SliderAssembly, SliderJoint};
+pub use system_assembly::{
+    KinematicsReport, SystemAssemblyModel, SystemAssemblyReport, SystemAssemblySettings,
+};
 
 /// Newton matrix setup policy. SliderAssembly can reuse its factors
 /// across calls. A standalone State retains them only within one interval.

@@ -1133,6 +1133,17 @@ pub extern "C" fn body_contact_load(id: usize) -> usize {
     })
 }
 
+#[no_mangle]
+pub extern "C" fn body_contact_wrench(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(w) = world.contact_wrench(id) else {
+            return 0;
+        };
+        let (f, t, c) = (w.force, w.torque, w.couple);
+        write_solver_values([f.x, f.y, f.z, t.x, t.y, t.z, c.x, c.y, c.z])
+    })
+}
+
 /// Last contact load about a specified point in world coordinates.
 #[no_mangle]
 pub extern "C" fn body_contact_load_at(id: usize, x: f64, y: f64, z: f64) -> usize {

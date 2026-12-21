@@ -26,7 +26,7 @@ pub extern "C" fn visual_blender_dynamic(
         y_up,
         Some(frames),
         true,
-        [contacts, meshes, 0],
+        [contacts, meshes, 0, 0],
     )
 }
 

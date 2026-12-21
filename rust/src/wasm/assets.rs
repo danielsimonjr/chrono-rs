@@ -10,6 +10,7 @@ use std::cell::RefCell;
 mod contacts;
 mod dynamic;
 mod items;
+mod links;
 mod scene;
 mod tree;
 
@@ -146,7 +147,7 @@ pub extern "C" fn visual_snapshot() -> usize {
 // INPUT receives the assets and one script per frame, with NUL separators.
 #[no_mangle]
 pub extern "C" fn visual_blender(owners: usize, bodies: usize, y_up: bool) -> usize {
-    export_blender(owners, bodies, y_up, None, false, [0; 3])
+    export_blender(owners, bodies, y_up, None, false, [0; 4])
 }
 
 /// After poses: UV layer count, materials per frame, then for each UV layer
@@ -159,7 +160,7 @@ pub extern "C" fn visual_blender_mapped(
     y_up: bool,
     frames: usize,
 ) -> usize {
-    export_blender(owners, bodies, y_up, Some(frames), false, [0; 3])
+    export_blender(owners, bodies, y_up, Some(frames), false, [0; 4])
 }
 
 fn uv_maps(data: &mut &[f64], count: usize) -> Option<Vec<crate::assets::BlenderUv>> {
@@ -197,7 +198,7 @@ fn export_blender(
     y_up: bool,
     frames: Option<usize>,
     with_scene: bool,
-    [contact_values, mesh_values, item_values]: [usize; 3],
+    [contact_values, mesh_values, item_values, link_values]: [usize; 4],
 ) -> usize {
     use super::geometry::{index, INPUT};
     use crate::assets::{BlenderExport, BlenderMaterial};
@@ -209,6 +210,11 @@ fn export_blender(
             return None;
         }
         let mut data = data.as_slice();
+        let mut links = if link_values > 0 {
+            Some(links::Links::read(data.split_off(..link_values)?)?)
+        } else {
+            None
+        };
         let items = items::Items::read(
             data.split_off(..item_values)?,
             bodies,
@@ -293,6 +299,9 @@ fn export_blender(
             out.extend_from_slice(scene.assets().as_bytes());
             for i in 0..frame_count {
                 items.apply(&mut scene, i, bodies)?;
+                if let Some(links) = &mut links {
+                    links.apply(&mut scene)?;
+                }
                 let row = &poses[i * width..(i + 1) * width];
                 let frames: Vec<_> = row
                     .as_chunks::<7>()
@@ -343,7 +352,10 @@ fn export_blender(
                 out.push(0);
                 out.extend_from_slice(state.as_bytes());
             }
-            if !dynamic.finished() || glyphs.is_some_and(|g| !g.finished()) {
+            if links.is_some_and(|l| !l.finished())
+                || !dynamic.finished()
+                || glyphs.is_some_and(|g| !g.finished())
+            {
                 return None;
             }
             Some(out.len())

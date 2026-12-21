@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# bash archive-hinge.sh BUILD OUT [REWRITTEN_CHECKPOINT_DIR]
+# Passive XYZ + RX + RY ChLinkMateGeneric with both link orientations.
+# 0 pendulum, 1 driven carrier, 2 driven carrier with passive link added first.
+# Rows: case, restart flag, step, time, two bodies (pos, WXYZ, v, world spin),
+# driver torque (zero in case 0), GetReaction2 force and torque in marker 2.
+set -euo pipefail
+build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
+mkdir -p "${2:?Provide the output directory}"
+out=$(realpath "$2")
+if [[ -d ${3:-} && $3 -ef $out ]]; then
+    echo "The generated and rewritten JSON directories must differ" >&2
+    exit 1
+fi
+setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
+root=$(setting CMAKE_HOME_DIRECTORY)
+compiler=$(setting CMAKE_CXX_COMPILER)
+eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/core-archive.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+cat > "$tmp/reference.cpp" <<'CPP'
+#include "chrono/physics/ChSystemNSC.h"
+#include "chrono/physics/ChLinkMotorRotationSpeed.h"
+#include "chrono/serialization/ChArchiveJSON.h"
+#include "chrono/physics/ChLinkMate.h"
+#include "chrono/functions/ChFunctionRamp.h"
+#include "chrono/physics/ChBody.h"
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <stdexcept>
+
+using namespace chrono;
+constexpr double dt = 1. / 128.;
+
+
+void load(ChSystemNSC& sys, const std::string& path) {
+    sys.SetNumThreads(1);
+    std::ifstream file(path);
+    if (!file) throw std::runtime_error("missing input " + path);
+    ChArchiveInJSON archive(file);
+    archive >> CHNVP(sys);
+}
+
+void save(ChSystemNSC& sys, const std::string& path) {
+    std::ofstream file(path);
+    {
+        ChArchiveOutJSON archive(file);
+        archive << CHNVP(sys);
+    }
+    file.close();
+    if (!file) throw std::runtime_error("failed export");
+}
+
+void replay(int id, const std::string& path, const std::string& save_at, bool restart, bool rewritten) {
+    ChSystemNSC sys;
+    load(sys, path);
+    auto hinge = std::dynamic_pointer_cast<ChLinkMateGeneric>(sys.GetLinks().at(id == 1 ? 1 : 0));
+    if (!hinge || hinge->GetNumConstraints() != 5 || sys.GetChTime() != (restart ? 4 * dt : 0.))
+        throw std::runtime_error("hinge or clock not restored");
+    std::shared_ptr<ChLinkMotorRotationSpeed> motor;
+    if (id != 0) {
+        motor = std::dynamic_pointer_cast<ChLinkMotorRotationSpeed>(sys.GetLinks().at(id == 1 ? 0 : 1));
+        if (!motor) throw std::runtime_error("missing motor");
+        if (restart && !rewritten) motor->SetAngleOffset(motor->GetMotorAngle());
+        if (motor->GetAngleOffset() != motor->GetMotorAngle()) throw std::runtime_error("wrong angle offset");
+    }
+    auto field = [](double x) {
+        if (!std::isfinite(x)) throw std::runtime_error("nonfinite trajectory");
+        std::cout << ',' << x;
+    };
+    auto vec = [&](const ChVector3d& v) { field(v.x()); field(v.y()); field(v.z()); };
+    for (int step = restart ? 5 : 1; step <= 8; ++step) {
+        if (!sys.DoStepDynamics(dt)) throw std::runtime_error("integration failed");
+        if (!restart && step == 4) save(sys, save_at);
+        std::cout << id << ',' << restart << ',' << step;
+        field(sys.GetChTime());
+        for (int i=0; i<2; ++i) {
+            auto body = sys.GetBodies().at(i + (motor ? 1 : 0));
+            vec(body->GetPos());
+            auto q = body->GetRot();
+            field(q.e0()); field(q.e1()); field(q.e2()); field(q.e3());
+            vec(body->GetPosDt());
+            vec(body->GetAngVelParent());
+        }
+        field(motor ? motor->GetMotorTorque() : 0.);
+        auto wrench = hinge->GetReaction2();
+        vec(wrench.force);
+        vec(wrench.torque);
+        std::cout << '\n';
+    }
+}
+
+int main(int argc, char** argv) {
+    std::cout << std::setprecision(17);
+    for (int id = 0; id < 3; ++id) {
+        ChSystemNSC sys;
+        sys.SetGravityY();
+        auto ground = std::make_shared<ChBody>();
+        ground->SetFixed(true);
+        sys.AddBody(ground);
+        auto carrier = ground;
+        auto motor = std::make_shared<ChLinkMotorRotationSpeed>();
+        if (id) {
+            carrier = std::make_shared<ChBody>();
+            carrier->SetPos({.25,0.,0.});
+            carrier->SetMass(4.);
+            carrier->SetInertiaXX(ChVector3d(1.));
+            sys.AddBody(carrier);
+            motor->Initialize(carrier, ground, ChFrame<>());
+            motor->SetSpeedFunction(std::make_shared<ChFunctionRamp>(.5, -24.));
+        }
+        auto bob = std::make_shared<ChBody>();
+        const double pivot = id ? .75 : 0.;
+        bob->SetPos({pivot+.5,0.,0.});
+        bob->SetMass(1.);
+        bob->SetInertiaXX(ChVector3d(.25));
+        sys.AddBody(bob);
+        auto hinge = std::make_shared<ChLinkMateGeneric>(true,true,true,true,true,false);
+        hinge->Initialize(id == 2 ? carrier : bob, id == 2 ? bob : carrier, ChFrame<>(ChVector3d(pivot,0.,0.)));
+        if (id == 1) sys.AddLink(motor);
+        sys.AddLink(hinge);
+        if (id == 2) sys.AddLink(motor);
+        const auto suffix = std::to_string(id) + ".json";
+        const auto initial = argv[1] + ("/archive-hinge-" + suffix);
+        const auto checkpoint = "/archive-hinge-resume-" + suffix;
+        save(sys, initial);
+        replay(id, initial, argv[1] + checkpoint, false, false);
+        replay(id, argv[argc-1] + checkpoint, "", true, argc == 3);
+    }
+}
+CPP
+"$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
+    -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
+    -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
+"$tmp/reference" "$out" "${@:3}" > "$out/cpp.csv"
+sed -i 's/[[:space:]]*$//' "$out"/archive-hinge-{,resume-}{0..2}.json
