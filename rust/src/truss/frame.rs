@@ -4,11 +4,11 @@ use crate::{
     math::{Frame, Vec3},
 };
 
-/// Attach a free XYZ node to selected axes of a fixed world frame.
+/// Attach a free XYZ node to selected axes of an attachment frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameLink {
     pub node: usize,
-    /// Absolute attachment point and orientation of the constraint axes.
+    /// Absolute for prescribed frames, body-local for a movable body.
     pub frame: Frame,
     /// True locks the corresponding local X, Y or Z coordinate.
     pub axes: [bool; 3],
@@ -23,7 +23,7 @@ pub(super) struct FrameRow {
 }
 
 impl FrameRow {
-    pub fn build(mesh: &Mesh, frames: &[FrameLink]) -> Result<Vec<Self>, Error> {
+    pub fn build(mesh: &Mesh, frames: &[FrameLink], movable: bool) -> Result<Vec<Self>, Error> {
         if frames.is_empty() {
             return Ok(Vec::new());
         }
@@ -32,7 +32,7 @@ impl FrameRow {
         for (link, f) in frames.iter().enumerate() {
             let node = mesh.node(f.node).ok_or(Error::InvalidNode)?;
             let q = f.frame.rotation;
-            if node.fixed
+            if (node.fixed && !movable)
                 || used[f.node]
                 || !f.axes.contains(&true)
                 || !f.frame.position.is_finite()

@@ -3264,8 +3264,19 @@ Native Rust and Wasm compare 24 equilibria, correction counts, and
 the node reaction transformed from the link frame to world XYZ.
 
 Only enabled axes contribute multiplier rows. The API takes one
-nonempty mask per free node. It does not solve for a movable body's
-translation or rotation.
+nonempty mask per free node.
+
+### Static equilibrium with one movable rigid body
+
+Compare `OUT/cpp.csv` from `bash src/tests/rust/fea-static-body.sh BUILD OUT`
+with `rust/tests/fea-static-body.csv`. Three tetrahedral tips support one
+rigid body through three full attachments. Six successive loads exercise
+translation and rotation. Native and Wasm replays check the pose, tip
+positions, local and world reactions, correction counts and balance of
+forces and moments. World translation and body-local rotation increments
+are solved together with the free node coordinates and link multipliers.
+Analytical tests cover partially locked axes and applied torque.
+Multiple movable bodies and time integration are outside this comparison.
 
 ### Moving a skin node out of contact and back
 

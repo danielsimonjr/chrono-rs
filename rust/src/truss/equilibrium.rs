@@ -2,7 +2,7 @@
 //! and fixed supports. Each correction freezes the current polar frames.
 use super::{
     assemble, frame::FrameRow, AnalysisError, CsrMatrix, Error, FaceLink, FrameLink, LinearError,
-    Mesh, Vec3,
+    Mesh, StaticBody, Vec3,
 };
 
 #[derive(Clone, Copy)]
@@ -48,6 +48,7 @@ impl Mesh {
             links,
             &[],
             &[],
+            None,
         )
     }
 
@@ -68,6 +69,7 @@ impl Mesh {
             &[],
             faces,
             &[],
+            None,
         )
     }
 
@@ -88,7 +90,35 @@ impl Mesh {
             &[],
             &[],
             frames,
+            None,
         )
+    }
+
+    /// Solve one mobile body's pose and mesh equilibrium together.
+    /// Attachments are body-local. Forces on nodes are returned in world XYZ.
+    /// The mesh and body are both unchanged on failure.
+    pub fn solve_static_body(
+        &mut self,
+        body: &mut StaticBody,
+        frames: &[FrameLink],
+        max_iterations: usize,
+        tolerance: f64,
+    ) -> Result<(usize, Vec<Vec3>), AnalysisError> {
+        if !tolerance.is_finite() || tolerance <= 0. {
+            return Err(LinearError::InvalidInput.into());
+        }
+        let mut trial = *body;
+        trial.validate()?;
+        let result = self.equilibrate(
+            max_iterations,
+            Convergence::Residual(tolerance),
+            &[],
+            &[],
+            frames,
+            Some(&mut trial),
+        )?;
+        *body = trial;
+        Ok(result)
     }
 
     /// Stop when the weighted RMS of the applied position correction is
@@ -110,6 +140,7 @@ impl Mesh {
             &[],
             &[],
             &[],
+            None,
         )
         .map(|(count, _)| count)
     }
@@ -149,6 +180,7 @@ impl Mesh {
         links: &[[usize; 2]],
         faces: &[FaceLink],
         frames: &[FrameLink],
+        mut body: Option<&mut StaticBody>,
     ) -> Result<(usize, Vec<Vec3>), AnalysisError> {
         if self.nodes.is_empty() || max_iterations == 0 {
             return Err(LinearError::InvalidInput.into());
@@ -179,7 +211,15 @@ impl Mesh {
         if reactions.len() > size / 3 {
             return Err(Error::InvalidProjection.into());
         }
-        let mut frame_rows = FrameRow::build(self, frames)?;
+        let mut frame_rows = FrameRow::build(self, frames, body.is_some())?;
+        let body_start = size;
+        if body.is_some() {
+            if frame_rows.len() < 6 {
+                return Err(Error::InvalidProjection.into());
+            }
+            size += 6;
+        }
+        let mut previous_frame = vec![None; frame_rows.len()];
         let frame_start = size + 3 * reactions.len();
         let mut residual = vec![0.; frame_start + frame_rows.len()];
         let mut entries = Vec::new();
@@ -206,16 +246,50 @@ impl Mesh {
                     }
                 }
             }
-            for (row, constraint) in (frame_start..).zip(&frame_rows) {
-                let base = bases[constraint.node].ok_or(Error::InvalidProjection)?;
-                let axis = constraint.axis;
-                residual[row] = axis.dot(constraint.origin - trial.nodes[constraint.node].position);
-                for (j, value) in [axis.x, axis.y, axis.z].into_iter().enumerate() {
-                    residual[base + j] += value * constraint.multiplier;
-                    if value != 0. {
-                        entries.push((row, base + j, value));
-                        entries.push((base + j, row, value));
+            if let Some(rigid) = body.as_deref() {
+                let f = rigid.force + self.gravity * rigid.mass;
+                let t = rigid.frame.rotation.conjugate().rotate(rigid.torque);
+                residual[body_start..size].copy_from_slice(&[f.x, f.y, f.z, t.x, t.y, t.z]);
+                current.clear();
+                current.extend_from_slice(&residual[..size]);
+            }
+            for (i, constraint) in frame_rows.iter().enumerate() {
+                let row = frame_start + i;
+                let point = trial.nodes[constraint.node].position;
+                let (axis, spin, origin) = if let Some(rigid) = body.as_deref() {
+                    let (axis, spin) = rigid.jacobian(point, constraint.axis);
+                    (axis, spin, rigid.frame.transform_point(constraint.origin))
+                } else {
+                    (constraint.axis, Vec3::ZERO, constraint.origin)
+                };
+                residual[row] = axis.dot(origin - point);
+                // Chrono loads reactions with the previous Jacobian, then
+                // refreshes the local lever arm for the next correction.
+                let (prev_axis, prev_spin) = previous_frame[i]
+                    .replace((axis, spin))
+                    .unwrap_or((axis, spin));
+                let mut block = |base: usize, v: Vec3, old: Vec3| {
+                    for (j, (value, prior)) in [v.x, v.y, v.z]
+                        .into_iter()
+                        .zip([old.x, old.y, old.z])
+                        .enumerate()
+                    {
+                        residual[base + j] += prior * constraint.multiplier;
+                        if body.is_some() {
+                            current[base + j] += value * constraint.multiplier;
+                        }
+                        if value != 0. {
+                            entries.push((row, base + j, value));
+                            entries.push((base + j, row, value));
+                        }
                     }
+                };
+                if let Some(base) = bases[constraint.node] {
+                    block(base, axis, prev_axis);
+                }
+                if body.is_some() {
+                    block(body_start, -axis, -prev_axis);
+                    block(body_start + 3, spin, prev_spin);
                 }
             }
             if !faces.is_empty() {
@@ -267,13 +341,16 @@ impl Mesh {
             };
             if converged {
                 // Even a balanced initial state can hide dependent face constraints.
-                if count == 0 && !faces.is_empty() {
+                if count == 0 && (!faces.is_empty() || body.is_some()) {
                     CsrMatrix::from_triplets(residual.len(), entries)?.factor_lu()?;
                 }
                 let start = reactions.len();
                 reactions.resize(start + frames.len(), Vec3::ZERO);
                 for constraint in &frame_rows {
-                    reactions[start + constraint.link] += constraint.axis * constraint.multiplier;
+                    let axis = body.as_deref().map_or(constraint.axis, |rigid| {
+                        rigid.frame.rotation.rotate(constraint.axis)
+                    });
+                    reactions[start + constraint.link] += axis * constraint.multiplier;
                 }
                 if !reactions.iter().all(|force| force.is_finite()) {
                     return Err(Error::NonFinite.into());
@@ -299,6 +376,9 @@ impl Mesh {
             }
             for (constraint, delta) in frame_rows.iter_mut().zip(&dx[frame_start..]) {
                 constraint.multiplier -= delta;
+            }
+            if let Some(rigid) = body.as_deref_mut() {
+                rigid.increment(&dx[body_start..size])?;
             }
             let mut squared = 0.;
             for (node, base) in trial.nodes.iter_mut().zip(&bases) {

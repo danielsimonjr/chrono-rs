@@ -2072,6 +2072,21 @@ Rust accepts a slice of `chrono_rs::truss::FrameLink` through
 attachment. Both APIs use the same solver controls and world force
 output as the node-pair solve. The frame stays fixed during the solve.
 
+For a single movable rigid body, call
+`mesh.solveStaticBody(body, links, 50, 1e-10)`. Supply a positive
+`mass` (kg), centre of mass `position` (m), optional WXYZ `rotation`,
+and optional world `force` (N) and `torque` (N m) about the centre.
+The solver adds gravity. Attachment positions and rotations are
+**body-local** for this call. Each link constrains selected axes of
+one fixed or free node. The supports must restrain all six body modes.
+
+JavaScript updates the mesh and returns the new world `position` and
+`rotation` alongside `corrections` and world `forces` on the nodes.
+Use the returned pose to start the next solve. The input body is unchanged.
+Rust `mesh.solve_static_body(&mut body, &links, 50, 1e-10)?` updates
+the `truss::StaticBody` and mesh together and returns the correction
+count and forces. Neither API advances time or commits a failed solve.
+
 To use Chrono's default correction test, call
 `mesh.solveStaticCorrection()` or Rust
 `mesh.solve_static_correction(20, 1e-4, 1e-8)?`. The arguments are the
