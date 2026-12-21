@@ -3116,8 +3116,10 @@ each at friction 0 and 0.5. Both check the linked node motion and link
 reaction alongside the two moving supports and deformable contacts.
 The absolute tolerance on the link reaction is 3e-12 N. The native test
 also checks the impulse balance against a free prediction.
-This covers the shared-radius stack API. The per-face material, filter
-and prescribed motion variants do not yet accept node links.
+The shared-radius API and the full resistance API accept links. The
+latter also supports per-face margins, materials, collision filters and
+prescribed motion. The shorter convenience calls retain their original
+signatures.
 
 ### Single rigid mesh with a deformable surface
 
@@ -3479,6 +3481,22 @@ checks include the relevant force and torque components. Rolling
 projection can also revise the normal after spin projection. In
 the 0.5 friction run the largest excess over the spin limit computed
 from the final normal force was 2.365 × 10⁻⁵ N·m at step 15.
+
+### Rolling contacts with a linked deformable node
+
+Compare the same generator's `OUT/resistance-linked.csv` with
+`rust/tests/fea-bullet-stack-resistance-linked.csv`. The tied node and
+its anchor use the same bar as in the linked stack case. Three link
+rows precede the sliding contacts and the rigid resistance rows.
+Only the tied corner remains in contact with the moving plate on
+steps 47–53. The two 64-step runs contain 674 contacts, including
+272 with nonzero direct torque. The peak difference in link reaction
+between C++ and either port was 4.42e-12 N. The two replays allow
+5e-12 N for this reaction and keep the original contact tolerances.
+
+A separate native test alternates the collision masks of two tied
+patches on a translating, spinning support. It checks an 88 N contact
+force and the change in link reaction when the active patch changes.
 
 ### Crossing a deforming seam
 

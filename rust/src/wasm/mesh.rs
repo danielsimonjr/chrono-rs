@@ -901,11 +901,15 @@ rigid_batch_export!(mesh_step_rigid_stack_linked, Linked(link_count));
 // and appends the torque vector after the force of each rigid pair.
 macro_rules! rigid_stack_export {
     ($name:ident, $parameters:ident) => {
+        rigid_stack_export!($name, $parameters, Stack);
+    };
+    ($name:ident, $parameters:ident, $mode:ident $(($links:ident))?) => {
         #[no_mangle]
         pub extern "C" fn $name(
             dt: f64,
             body_count: usize,
             face_count: usize,
+            $($links: usize,)?
             bounce_threshold: f64,
             stabilization: f64,
             max_recovery_speed: f64,
@@ -917,7 +921,7 @@ macro_rules! rigid_stack_export {
             step_rigid_batch(
                 dt,
                 [body_count, face_count],
-                RigidBatch::Stack,
+                RigidBatch::$mode $(($links))?,
                 BatchParameters::$parameters,
                 bounce_threshold,
                 projection_settings(
@@ -943,6 +947,13 @@ rigid_stack_export!(mesh_step_rigid_stack_kinematic, Kinematic);
 rigid_stack_export!(mesh_step_rigid_stack_compliant, Compliant);
 rigid_stack_export!(mesh_step_rigid_stack_cohesive, Cohesive);
 rigid_stack_export!(mesh_step_rigid_stack_resistance, Resistance);
+
+// Link pairs follow body flags. Reactions follow all pair torque records.
+rigid_stack_export!(
+    mesh_step_rigid_stack_resistance_linked,
+    Resistance,
+    Linked(link_count)
+);
 
 fn step_rigid_batch(
     dt: f64,
@@ -1039,7 +1050,15 @@ fn step_rigid_batch(
         if link_count > projection_limit(settings.solver.max_iterations)? {
             return None;
         }
-        let (indices, flags) = rest.split_at_checked(2 * link_count)?;
+        let cohesive = with_resistance || matches!(layout, BatchParameters::Cohesive);
+        let compliant = cohesive || matches!(layout, BatchParameters::Compliant);
+        let has_flags =
+            compliant || matches!(layout, BatchParameters::Fixed | BatchParameters::Kinematic);
+        let flag_count = if has_flags { body_count } else { 0 };
+        let (flags, indices) = rest.split_at_checked(flag_count)?;
+        if indices.len() != 2 * link_count {
+            return None;
+        }
         let links = indices
             .as_chunks::<2>()
             .0
@@ -1047,14 +1066,6 @@ fn step_rigid_batch(
             .map(|&[a, b]| Some([index(a)?, index(b)?]))
             .collect::<Option<Vec<_>>>()?;
         let mut link_forces = Vec::new();
-        let cohesive = with_resistance || matches!(layout, BatchParameters::Cohesive);
-        let compliant = cohesive || matches!(layout, BatchParameters::Compliant);
-        let has_flags =
-            compliant || matches!(layout, BatchParameters::Fixed | BatchParameters::Kinematic);
-        let flag_count = if has_flags { body_count } else { 0 };
-        if flags.len() != flag_count {
-            return None;
-        }
         let prescribed = flags
             .iter()
             .map(|&flag| match flag {
@@ -1116,10 +1127,11 @@ fn step_rigid_batch(
                     let BatchParameters::Shared(radii, envelopes) = layout else {
                         if with_resistance {
                             return mesh
-                                .step_rigid_stack_resistance(
+                                .step_rigid_stack_resistance_linked(
                                     dt,
                                     &mut bodies,
                                     &faces,
+                                    &links,
                                     &margins,
                                     &materials,
                                     &compliance,
@@ -1131,7 +1143,8 @@ fn step_rigid_batch(
                                     settings,
                                     history,
                                 )
-                                .map(|hits| {
+                                .map(|(hits, reactions)| {
+                                    link_forces = reactions;
                                     (hits.surface.rigid, hits.surface.internal, hits.pairs)
                                 });
                         }

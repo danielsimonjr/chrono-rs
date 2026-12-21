@@ -1612,12 +1612,13 @@ function meshApi(wasm, gravity) {
         return { record, vertexCount, rigidCount };
     }
     function stepRigid(dt, body, faces, radii, material, options, kind, filters, prescribed, links) {
-        const linked = kind === "stackLinked";
+        const linkedResistance = kind === "stackResistanceLinked";
+        const linked = linkedResistance || kind === "stackLinked";
         if (linked) check(Array.isArray(links));
         const linkCount = linked ? links.length : 0;
         const fixedStack = kind === "stackFixed";
         const kinematic = kind === "stackKinematic";
-        const resistance = kind === "stackResistance";
+        const resistance = linkedResistance || kind === "stackResistance";
         const cohesive = resistance || kind === "stackCohesive";
         const compliant = cohesive || kind === "stackCompliant";
         const hasFlags = fixedStack || kinematic || compliant;
@@ -1640,7 +1641,8 @@ function meshApi(wasm, gravity) {
         const impact = indexed || multiple || restitution !== undefined || bounceThreshold !== undefined;
         const extended = impact || pair[0] > 0 || pair[1] > 0;
         let step;
-        if (resistance) step = wasm.mesh_step_rigid_stack_resistance;
+        if (linkedResistance) step = wasm.mesh_step_rigid_stack_resistance_linked;
+        else if (resistance) step = wasm.mesh_step_rigid_stack_resistance;
         else if (cohesive) step = wasm.mesh_step_rigid_stack_cohesive;
         else if (compliant) step = wasm.mesh_step_rigid_stack_compliant;
         else if (kinematic) step = wasm.mesh_step_rigid_stack_kinematic;
@@ -1740,8 +1742,9 @@ function meshApi(wasm, gravity) {
         }
         const ids = new Float64Array(3 * faceCount);
         for (let i = 0; i < faceCount; i++) ids.set(faceIds(faces[i]), 3 * i);
-        for (let i = 0; i < linkCount; i++) coefficients.push(...edgeIds(links[i]));
-        writeVectors(wasm, wasm.mesh_values, ...records, ids, coefficients, flags);
+        const linkIds = new Float64Array(2 * linkCount);
+        for (let i = 0; i < linkCount; i++) linkIds.set(edgeIds(links[i]), 2 * i);
+        writeVectors(wasm, wasm.mesh_values, ...records, ids, coefficients, flags, linkIds);
         const counts = multiple ? [bodyCount, faceCount] : indexed ? [vertices, rigidFaces, faceCount] : [faceCount];
         if (linked) counts.push(linkCount);
         const size = step(dt, ...counts, ...contact, ...settings);
@@ -1994,6 +1997,9 @@ function meshApi(wasm, gravity) {
         // Rigid pairs also report the contact torque from rolling and spinning resistance.
         stepRigidStackResistance(dt, bodies, faces, margins, materials, filters, prescribed, options = {}) {
             return stepRigid(dt, bodies, faces, margins, materials, options, "stackResistance", filters, prescribed);
+        },
+        stepRigidStackResistanceLinked(dt, bodies, faces, links, margins, materials, filters, prescribed, options = {}) {
+            return stepRigid(dt, bodies, faces, margins, materials, options, "stackResistanceLinked", filters, prescribed, links);
         },
         stepRigidMesh(dt, body, faces, radii, friction, options = {}) {
             return stepRigid(dt, body, faces, radii, friction, options, "mesh");
