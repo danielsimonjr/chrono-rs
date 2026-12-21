@@ -2099,6 +2099,21 @@ accepts `(usize, FrameLink)` pairs. The solver checks forces, moments
 and attachment gaps before committing. Failure preserves every pose
 and the mesh.
 
+For one linearized implicit Euler step, use
+`mesh.stepChronoBodies(dt, bodies, links)` with seconds and the same
+indexed links. Each body also requires positive local principal moments
+`inertia` (kg m²). Optional world `velocity` (m/s) and local
+`angularVelocity` (rad/s) default to zero. Force and torque are world
+vectors. An empty link list allows free flight.
+
+The mesh advances in place. Merge each entry in the returned `states`
+into its corresponding input body before the next step to carry forward
+position, WXYZ rotation and both velocities. The returned `forces` act
+on nodes in link order, in world coordinates at the start of the step.
+Rust `mesh.step_chrono_bodies(dt, &mut bodies, &links)?` updates the
+`DynamicBody` slice directly and returns those forces. A failed solve
+leaves the mesh, time and body states unchanged.
+
 To use Chrono's default correction test, call
 `mesh.solveStaticCorrection()` or Rust
 `mesh.solve_static_correction(20, 1e-4, 1e-8)?`. The arguments are the

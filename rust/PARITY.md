@@ -3293,6 +3293,20 @@ extra correction in each case. Tests require 1e-10 N component balance
 in the final pose and compare reactions to Chrono within 3e-9 N
 (peak C++ imbalance 2.68e-9 N). Time integration is outside this test.
 
+### Implicit motion of a body on deformable supports
+
+Run `bash src/tests/rust/fea-dynamic-body.sh BUILD OUT` and compare
+`OUT/cpp.csv` with `rust/tests/fea-dynamic-body.csv`. The native and
+WebAssembly replays compare 32 steps of a moving body on three
+tetrahedra, including pose, velocities, tip motion and link reactions.
+Impulse checks use the incoming orientation and actual tip positions.
+Analytical tests cover shared nodes, sliding constraints, per-axis
+recovery limited to 0.6 m/s, gyroscopic torque and rollback.
+
+This comparison covers linearized implicit Euler with diagonal local
+inertia. Multiple moving bodies sharing a point have analytical coverage
+only. The C++ trajectory does not exercise contact or joint limits.
+
 ### Moving a skin node out of contact and back
 
 Compare `OUT/position.csv` from `src/tests/rust/fea-bullet-stack.sh` with

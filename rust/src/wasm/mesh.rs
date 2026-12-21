@@ -10,7 +10,7 @@ use crate::{
     geometry::CollisionMesh,
     math::{Frame, Quat, Vec3},
     solver::ChronoPsor,
-    truss::{FrameLink, StaticBody},
+    truss::{DynamicBody, FrameLink, StaticBody},
 };
 use std::cell::RefCell;
 
@@ -2037,6 +2037,69 @@ fn static_frames(count: usize, max_iterations: i32, tolerance: f64, movable: boo
     })
 }
 
+fn indexed_frames(records: &[f64], body_count: usize) -> Option<Vec<(usize, FrameLink)>> {
+    records
+        .as_chunks::<10>()
+        .0
+        .iter()
+        .map(|row| {
+            let body = index(row[0])?;
+            (body < body_count).then_some((body, static_frame(&row[1..])?))
+        })
+        .collect()
+}
+
+/// Append principal inertia, world velocity and local angular velocity to each
+/// static body input. Return pose and both velocities per body, then forces.
+#[no_mangle]
+pub extern "C" fn mesh_step_chrono_bodies(dt: f64, body_count: usize, link_count: usize) -> i32 {
+    DATA.with_borrow_mut(|data| {
+        let Some((header, records)) = body_count
+            .checked_mul(23)
+            .and_then(|n| data.split_at_checked(n))
+        else {
+            return -1;
+        };
+        if body_count == 0 || link_count.checked_mul(10) != Some(records.len()) {
+            return -1;
+        }
+        let Some(links) = indexed_frames(records, body_count) else {
+            return -1;
+        };
+        let mut bodies: Vec<_> = header
+            .as_chunks::<23>()
+            .0
+            .iter()
+            .map(|row| DynamicBody {
+                body: static_body(row.first_chunk().unwrap()),
+                inertia: Vec3::new(row[14], row[15], row[16]),
+                velocity: Vec3::new(row[17], row[18], row[19]),
+                angular_velocity: Vec3::new(row[20], row[21], row[22]),
+            })
+            .collect();
+        let Ok(forces) = MESH.with_borrow_mut(|m| m.step_chrono_bodies(dt, &mut bodies, &links))
+        else {
+            return -1;
+        };
+        data.clear();
+        for b in bodies {
+            let Frame {
+                position: p,
+                rotation: q,
+            } = b.body.frame;
+            let v = b.velocity;
+            let w = b.angular_velocity;
+            data.extend([
+                p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, w.x, w.y, w.z,
+            ]);
+        }
+        for f in forces {
+            data.extend([f.x, f.y, f.z]);
+        }
+        data.len() as i32
+    })
+}
+
 /// Body records as in mesh_static_body, then local frame rows prefixed by
 /// zero-based body indices. Return all XYZ/WXYZ poses before XYZ reactions.
 #[no_mangle]
@@ -2059,16 +2122,9 @@ pub extern "C" fn mesh_static_bodies(
         {
             return -1;
         }
-        let mut links = Vec::with_capacity(link_count);
-        for row in records.as_chunks::<10>().0 {
-            let (Some(body), Some(frame)) = (index(row[0]), static_frame(&row[1..])) else {
-                return -1;
-            };
-            if body >= body_count {
-                return -1;
-            }
-            links.push((body, frame));
-        }
+        let Some(links) = indexed_frames(records, body_count) else {
+            return -1;
+        };
         let mut bodies: Vec<_> = header.as_chunks::<14>().0.iter().map(static_body).collect();
         let result = MESH.with_borrow_mut(|m| {
             m.solve_static_bodies(&mut bodies, &links, max_iterations as usize, tolerance)
