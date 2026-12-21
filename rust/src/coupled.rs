@@ -11,6 +11,8 @@ mod checkpoint;
 mod gearbox;
 pub use gearbox::{GearboxPower, GearboxState};
 mod row;
+mod shaft_body;
+pub use shaft_body::{ShaftBodyReaction, ShaftBodyState};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Coupling {
@@ -64,6 +66,31 @@ impl Couplings {
         let id = self.links.len();
         self.links.push(link);
         Some(id)
+    }
+
+    fn edit(
+        &mut self,
+        id: usize,
+        world: &System,
+        train: &Train,
+        edit: impl FnOnce(&mut Coupling) -> bool,
+    ) -> bool {
+        let Some(link) = self.links.get_mut(id) else {
+            return false;
+        };
+        let mut trial = *link;
+        if !edit(&mut trial)
+            || !trial.valid(world, train)
+            || (matches!(trial, Coupling::Gearbox { .. })
+                && self
+                    .reactions
+                    .get(id)
+                    .is_some_and(|&r| trial.gearbox_torques(r).is_none()))
+        {
+            return false;
+        }
+        *link = trial;
+        true
     }
 
     /// Torque on shaft A, torque on shaft B, and housing torque in body

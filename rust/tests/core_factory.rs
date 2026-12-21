@@ -22,6 +22,8 @@ fn registered_classes_and_traits_match_cpp() {
             class.archive_out_constructor,
             class.archive_out,
             class.get_tag,
+            class.set_tag,
+            class.archive_container_name,
         ];
         assert!(fields.eq(traits.map(|flag| if flag { "1" } else { "0" })));
     }

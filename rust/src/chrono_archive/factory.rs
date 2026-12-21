@@ -17,6 +17,8 @@ pub struct ArchiveClass {
     pub archive_out_constructor: bool,
     pub archive_out: bool,
     pub get_tag: bool,
+    pub set_tag: bool,
+    pub archive_container_name: bool,
 }
 
 impl ArchiveClass {
@@ -32,12 +34,16 @@ impl ArchiveClass {
             archive_out_constructor: false,
             archive_out: true,
             get_tag: false,
+            set_tag: false,
+            archive_container_name: false,
         }
     }
 
     const fn tagged(name: &'static str) -> Self {
         Self {
             get_tag: true,
+            set_tag: true,
+            archive_container_name: true,
             ..Self::new(name)
         }
     }

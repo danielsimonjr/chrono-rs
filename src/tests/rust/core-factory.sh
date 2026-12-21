@@ -60,7 +60,8 @@ void probe(const std::string& tag) {
         << ',' << cls->is_polymorphic() << ',' << cls->is_default_constructible()
         << ',' << cls->is_abstract() << ',' << cls->has_ArchiveInConstructor()
         << ',' << cls->has_ArchiveIn() << ',' << cls->has_ArchiveOutConstructor()
-        << ',' << cls->has_ArchiveOut() << ',' << cls->has_GetTag() << '\n';
+        << ',' << cls->has_ArchiveOut() << ',' << cls->has_GetTag()
+        << ',' << ChDetect_SetTag<T>::value << ',' << ChDetect_ArchiveContainerName<T>::value << '\n';
 }
 
 int main(int argc, char** argv) {

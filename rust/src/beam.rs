@@ -5,6 +5,9 @@
 //! centered sections.
 //! Neglects transverse shear deformation and geometric stiffness.
 
+mod inertia;
+pub use inertia::{SectionInertia, SupportLoad};
+
 use crate::{
     linear::{CsrMatrix, LinearError},
     math::Vec3,
@@ -242,8 +245,7 @@ impl SectionMass {
     // optional transverse inertia as in ChBeamSectionRayleighAdvancedGeneric.
     // Express both translations and rotations in world coordinates. Applying
     // the kinetic energy of v + ω × r transports all COM moments together.
-    fn lumped(self, basis: Basis) -> Result<Matrix12, Error> {
-        let Basis { x, y, z, length } = basis;
+    fn sectional_mass(self, [x, y, z]: [Vec3; 3], weight: f64) -> Result<[[f64; 6]; 6], Error> {
         let mu = self.mass_per_length;
         let jxx = self.polar_inertia_per_length;
         let [jyy, jzz, jyz] =
@@ -261,32 +263,37 @@ impl SectionMass {
         let r = y * my + z * mz;
         let axes = [Vec3::X, Vec3::Y, Vec3::Z];
         let arms = axes.map(|axis| axis.cross(r));
-        let mut m = [[0.; 12]; 12];
-        let half = length * 0.5;
-        // Half the element length contributes to each end, with no
-        // coupling between ends (ChElementBeamEuler::ComputeKRMmatricesGlobal).
+        let mut m = [[0.; 6]; 6];
         for (i, a) in axes.into_iter().enumerate() {
-            m[i][i] = half * mu;
+            m[i][i] = weight * mu;
             for (j, b) in axes.into_iter().enumerate() {
-                m[i][3 + j] = half * mu * a.dot(arms[j]);
+                m[i][3 + j] = weight * mu * a.dot(arms[j]);
                 m[3 + j][i] = m[i][3 + j];
                 if j >= i {
                     let angular = jxx * a.dot(x) * b.dot(x)
                         + jyy * a.dot(y) * b.dot(y)
                         + jzz * a.dot(z) * b.dot(z)
                         - jyz * (a.dot(y) * b.dot(z) + a.dot(z) * b.dot(y));
-                    m[3 + i][3 + j] = half * (angular + mu * arms[i].dot(arms[j]));
+                    m[3 + i][3 + j] = weight * (angular + mu * arms[i].dot(arms[j]));
                     m[3 + j][3 + i] = m[3 + i][3 + j];
                 }
             }
         }
-        for i in 0..6 {
-            for j in 0..6 {
-                if !m[i][j].is_finite() {
-                    return Err(Error::InvalidMassData);
-                }
-                m[6 + i][6 + j] = m[i][j];
-            }
+        if !m.iter().flatten().all(|x| x.is_finite()) {
+            return Err(Error::InvalidMassData);
+        }
+        Ok(m)
+    }
+
+    fn lumped(self, basis: Basis) -> Result<Matrix12, Error> {
+        let Basis { x, y, z, length } = basis;
+        // Half the element length contributes to each end, with no
+        // coupling between ends (ChElementBeamEuler::ComputeKRMmatricesGlobal).
+        let block = self.sectional_mass([x, y, z], length * 0.5)?;
+        let mut m = [[0.; 12]; 12];
+        for (i, row) in block.iter().enumerate() {
+            m[i][..6].copy_from_slice(row);
+            m[i + 6][6..].copy_from_slice(row);
         }
         Ok(m)
     }

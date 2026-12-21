@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+class class_has_custom_new_operator	29	missing	missing	missing — Compile-time test for a custom C++ operator new. No allocator ABI is exposed.
+static inline char test(decltype(C::operator new(sizeof(C))))	31	missing	missing	missing — Compile-time test for a custom C++ operator new. No allocator ABI is exposed.
+static inline long test(...)	33	missing	missing	missing — Compile-time test for a custom C++ operator new. No allocator ABI is exposed.
+enum { value = sizeof(test<T>(nullptr)) == sizeof(char) };	36	missing	missing	missing — Compile-time test for a custom C++ operator new. No allocator ABI is exposed.
+inline std::shared_ptr<T> make_shared(Args&&... args)	57	missing	missing	missing — Custom operator new branch of shared ownership. Rust uses typed storage with no Eigen pointer contract.
+inline std::shared_ptr<T> make_shared(Args&&... args)	65	missing	missing	missing — std::make_shared fallback. The C++ probe constructs ChFunctionRamp, without assuming a C++ allocator in Rust.
+inline std::unique_ptr<T> make_unique(Args&&... args)	75	missing	missing	missing — Custom operator new branch of unique ownership. No cross-language deleter.
+inline std::unique_ptr<T> make_unique(Args&&... args)	83	missing	missing	missing — std::make_unique fallback. The C++ probe constructs ChSystemNSC, without assuming a C++ allocator in Rust.

@@ -19,7 +19,8 @@ rows.forEach((row, i) => {
     assert.equal(entry.version, Number(version));
     assert.deepEqual([entry.polymorphic, entry.defaultConstructible, entry.isAbstract,
         entry.archiveInConstructor, entry.archiveIn, entry.archiveOutConstructor,
-        entry.archiveOut, entry.getTag], traits.map(t => t === "1"));
+        entry.archiveOut, entry.getTag, entry.setTag,
+        entry.archiveContainerName], traits.map(t => t === "1"));
 });
 for (const name of ["ChFunction", "chbody", "ChBody\0", "chrono::ChBody"]) {
     assert.equal(registry.get(name), null);

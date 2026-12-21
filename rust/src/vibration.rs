@@ -8,7 +8,7 @@ use std::f64::consts::{FRAC_1_SQRT_2, TAU};
 
 /// Direct-form IIR section, with feedback normalized by the first denominator coefficient.
 #[derive(Clone, Copy, Debug)]
-struct Section<const N: usize> {
+pub(crate) struct Section<const N: usize> {
     b: [f64; N],
     a: [f64; N],
     x: [f64; N],
@@ -16,7 +16,7 @@ struct Section<const N: usize> {
 }
 
 impl<const N: usize> Section<N> {
-    fn new(b: [f64; N], a: [f64; N]) -> Option<Self> {
+    pub(crate) fn new(b: [f64; N], a: [f64; N]) -> Option<Self> {
         if !b.iter().chain(&a).all(|v| v.is_finite()) || a[0] == 0.0 {
             return None;
         }
@@ -28,7 +28,7 @@ impl<const N: usize> Section<N> {
         })
     }
 
-    fn filter(&mut self, input: f64) -> f64 {
+    pub(crate) fn filter(&mut self, input: f64) -> f64 {
         self.x.rotate_right(1);
         self.y.rotate_right(1);
         self.x[0] = input;

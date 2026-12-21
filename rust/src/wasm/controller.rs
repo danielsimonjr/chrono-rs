@@ -103,3 +103,46 @@ pub extern "C" fn path_steering_advance(dt: f64) -> usize {
         })
         .unwrap_or(0)
 }
+
+use crate::controller::LaneChangeMonitor;
+thread_local! {
+    static LANE: RefCell<Option<LaneChangeMonitor>> = const { RefCell::new(None) };
+}
+
+#[no_mangle]
+pub extern "C" fn lane_monitor_init(dt: f64) -> bool {
+    let Some(monitor) = LaneChangeMonitor::new(dt) else {
+        return false;
+    };
+    LANE.set(Some(monitor));
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn lane_monitor_reset() -> bool {
+    LANE.with_borrow_mut(|state| {
+        let Some(monitor) = state else {
+            return false;
+        };
+        monitor.reset();
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn lane_monitor_advance(speed: f64, lateral: f64, steering: f64) -> usize {
+    let Some(s) = LANE.with_borrow_mut(|state| state.as_mut()?.advance(speed, lateral, steering))
+    else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|v| {
+        v.clear();
+        v.extend([
+            s.mean_speed,
+            s.lateral_acceleration,
+            s.steering_angle,
+            s.steering_rate,
+        ]);
+        v.len()
+    })
+}

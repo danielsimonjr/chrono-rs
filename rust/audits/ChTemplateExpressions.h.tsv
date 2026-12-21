@@ -1,0 +1,20 @@
+name	line	rust	js	evidence
+CH_CREATE_MEMBER_DETECTOR(X)	42	rust/src/chrono_archive/factory.rs ArchiveClass	createArchiveRegistry.get	rust/tests/core_factory.rs + rust/tests/core_factory.mjs — Only archive member traits on 25 registered types. No general detector macro.
+class ChDetect_##X	44	missing	missing	missing — C++ substitution and overload mechanism, no template ABI.
+class ChDetect_##X<T, typename std::enable_if<std::is_class<T>::value>::type>	46	rust/src/chrono_archive.rs SystemArchive::item / set_tag	loadSystemArchive.item / setTag	rust/tests/core_members.rs + rust/tests/core_members.mjs — Typed name and tag dispatch for registered bodies and motors.
+struct Fallback	47	missing	missing	missing — C++ substitution and overload mechanism, no template ABI.
+int X	48	missing	missing	missing — C++ substitution and overload mechanism, no template ABI.
+struct Derived : T, Fallback	50	missing	missing	missing — C++ substitution and overload mechanism, no template ABI.
+struct Check	53	missing	missing	missing — C++ substitution and overload mechanism, no template ABI.
+typedef char ArrayOfOne[1]	55	missing	missing	missing — C++ substitution and overload mechanism, no template ABI.
+typedef char ArrayOfTwo[2]	56	missing	missing	missing — C++ substitution and overload mechanism, no template ABI.
+static ArrayOfOne& func(Check<int Fallback::*, &U::X>*)	59	missing	missing	missing — C++ substitution and overload mechanism, no template ABI.
+static ArrayOfTwo& func(...)	61	missing	missing	missing — C++ substitution and overload mechanism, no template ABI.
+typedef ChDetect_##X type	64	missing	missing	missing — C++ substitution and overload mechanism, no template ABI.
+enum { value = sizeof(func<Derived>(0)) == 2 }	65	rust/src/chrono_archive/factory.rs ArchiveClass.get_tag / set_tag / archive_container_name	createArchiveRegistry.classes	rust/tests/core_factory.rs + rust/tests/core_factory.mjs — Actual member presence of these types, including inherited ChObject methods.
+class ChDetect_##X<T, typename std::enable_if<!std::is_class<T>::value>::type>	68	missing	missing	missing — C++ non-class detector fallback checked on int and double in the generator. No C++ type parameter in the Rust API.
+typedef ChDetect_##X type	70	missing	missing	missing — C++ substitution and overload mechanism, no template ABI.
+enum { value = 0 };	71	missing	missing	missing — C++ non-class detector fallback checked on int and double in the generator. No C++ type parameter in the Rust API.
+struct enable_if	75	missing	missing	missing — Conditional type alias for C++ substitution. Rust uses typed readers and checked capability dispatch.
+struct enable_if<true, T>	78	missing	missing	missing — Conditional type alias for C++ substitution. Rust uses typed readers and checked capability dispatch.
+typedef T type	79	missing	missing	missing — Conditional type alias for C++ substitution. Rust uses typed readers and checked capability dispatch.

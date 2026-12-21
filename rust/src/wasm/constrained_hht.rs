@@ -1,11 +1,15 @@
 //! Slider-pendulum application of the constrained HHT integrator.
 use super::geometry::DATA;
-use crate::constrained_hht::{AdaptiveHht, Hht, Model, SliderPendulum, State, StepControl};
+use crate::constrained_hht::{
+    AdaptiveHht, Hht, Model, SliderAssembly, SliderJoint, SliderPendulum, State, StepControl,
+    StepReport,
+};
 use std::cell::RefCell;
 
 type Pendulum = (SliderPendulum, Hht, State<4, 2>);
 
 thread_local! {
+    static ASSEMBLY: RefCell<Option<(SliderAssembly, f64)>> = const { RefCell::new(None) };
     static PENDULUM: RefCell<Option<Pendulum>> = const { RefCell::new(None) };
 }
 
@@ -131,14 +135,7 @@ pub extern "C" fn slider_hht_controlled(
             return 0;
         };
         DATA.with_borrow_mut(|out| {
-            out.clear();
-            out.extend([
-                control.step_size,
-                f64::from(control.successful_steps),
-                trace.report.accepted as f64,
-                trace.report.rejected as f64,
-                trace.report.iterations as f64,
-            ]);
+            append_report(out, control, trace.report);
             for endpoint in &trace.substeps {
                 append_state(out, &model, endpoint);
             }
@@ -146,6 +143,136 @@ pub extern "C" fn slider_hht_controlled(
                 return 0;
             }
             *simulation = Some((model, hht, state));
+            out.len()
+        })
+    })
+}
+
+fn append_report(out: &mut Vec<f64>, control: StepControl, report: StepReport) {
+    out.clear();
+    out.extend([
+        control.step_size,
+        f64::from(control.successful_steps),
+        report.accepted as f64,
+        report.rejected as f64,
+        report.iterations as f64,
+    ]);
+}
+
+/// Return the number of removed constraints, or -1 for invalid parameters.
+#[no_mangle]
+pub extern "C" fn slider_assembly_init(
+    cart_mass: f64,
+    pendulum_mass: f64,
+    inertia: f64,
+    arm: f64,
+    stiffness: f64,
+    gravity: f64,
+    cart_x: f64,
+    angle: f64,
+    alpha: f64,
+    joint: u32,
+    amplitude: f64,
+    angular_frequency: f64,
+    redundant_guide: u32,
+) -> i32 {
+    if !(-1. / 3.0..=0.).contains(&alpha) || redundant_guide > 1 {
+        return -1;
+    }
+    let joint = match joint {
+        0 => SliderJoint::Lock,
+        1 => SliderJoint::Mate,
+        _ => return -1,
+    };
+    let slider = SliderPendulum {
+        cart_mass,
+        pendulum_mass,
+        inertia,
+        arm,
+        stiffness,
+        gravity,
+    };
+    let Ok(assembly) = SliderAssembly::new(
+        slider,
+        joint,
+        cart_x,
+        angle,
+        amplitude,
+        angular_frequency,
+        redundant_guide == 1,
+    ) else {
+        return -1;
+    };
+    let removed = assembly.removed_constraints();
+    ASSEMBLY.set(Some((assembly, alpha)));
+    removed as i32
+}
+
+fn append_assembly(out: &mut Vec<f64>, state: &State<12, 10>) {
+    out.push(state.time);
+    out.extend(state.position);
+    out.extend(state.velocity);
+    out.extend(state.acceleration);
+    out.extend(state.multipliers);
+}
+
+/// Time, 12 coordinates, 12 speeds, 12 accelerations and ten multipliers.
+#[no_mangle]
+pub extern "C" fn slider_assembly_state() -> usize {
+    ASSEMBLY.with_borrow(|simulation| {
+        let Some((assembly, _)) = simulation else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            append_assembly(out, assembly.state());
+            out.len()
+        })
+    })
+}
+
+/// Same five report fields as slider_hht_controlled, then all accepted states.
+#[no_mangle]
+pub extern "C" fn slider_assembly_controlled(
+    dt: f64,
+    stiffness: f64,
+    step_size: f64,
+    successful_steps: u32,
+    min_step: f64,
+    relative_tolerance: f64,
+    max_attempts: usize,
+    state_tolerance: f64,
+    multiplier_tolerance: f64,
+    max_iterations: usize,
+) -> usize {
+    if !(1..=256).contains(&max_iterations) {
+        return 0;
+    }
+    ASSEMBLY.with_borrow_mut(|simulation| {
+        let Some((assembly, alpha)) = simulation else {
+            return 0;
+        };
+        let mut control = StepControl {
+            step_size,
+            successful_steps,
+            min_step,
+            relative_tolerance,
+            max_attempts,
+        };
+        let settings = AdaptiveHht {
+            alpha: *alpha,
+            state_tolerance,
+            multiplier_tolerance,
+            max_iterations,
+        };
+        let Ok(trace) = assembly.step_controlled(dt, stiffness, settings, &mut control) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            append_report(out, control, trace.report);
+            for endpoint in &trace.substeps {
+                append_assembly(out, endpoint);
+            }
             out.len()
         })
     })

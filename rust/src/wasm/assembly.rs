@@ -350,7 +350,7 @@ pub extern "C" fn body_motion(
     })
 }
 
-fn read_moving_frame(data: &[f64]) -> Option<MovingFrame> {
+pub(super) fn read_moving_frame(data: &[f64]) -> Option<MovingFrame> {
     let mut motion = frame_components(data)?;
     if !motion.frame.rotation.norm().is_normal() {
         return None;

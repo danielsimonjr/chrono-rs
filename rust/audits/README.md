@@ -11,8 +11,11 @@ test evidence can still have an implementation.
 
 | Header | Reviewed | Rust gaps | JavaScript gaps | No test evidence |
 | --- | ---: | ---: | ---: | ---: |
+| [ChAlignedAllocator.h](ChAlignedAllocator.h.tsv) | 39 | 39 | 39 | 39 |
+| [ChApiCE.h](ChApiCE.h.tsv) | 2 | 2 | 2 | 2 |
 | [ChBezierCurve.h](ChBezierCurve.h.tsv) | 25 | 0 | 0 | 0 |
-| [ChClassFactory.h](ChClassFactory.h.tsv) | 116 | 52 | 52 | 52 |
+| [ChChrono.h](ChChrono.h.tsv) | 2 | 0 | 2 | 2 |
+| [ChClassFactory.h](ChClassFactory.h.tsv) | 116 | 50 | 50 | 50 |
 | [ChCoordsys.h](ChCoordsys.h.tsv) | 49 | 1 | 1 | 1 |
 | [ChCubicSpline.h](ChCubicSpline.h.tsv) | 7 | 0 | 0 | 0 |
 | [ChDataPath.h](ChDataPath.h.tsv) | 9 | 0 | 0 | 0 |
@@ -22,6 +25,7 @@ test evidence can still have an implementation.
 | [ChMatrix33.h](ChMatrix33.h.tsv) | 36 | 2 | 2 | 2 |
 | [ChMatrixEigenExtensions.h](ChMatrixEigenExtensions.h.tsv) | 8 | 0 | 0 | 0 |
 | [ChMatrixMBD.h](ChMatrixMBD.h.tsv) | 31 | 0 | 0 | 0 |
+| [ChPlatform.h](ChPlatform.h.tsv) | 9 | 9 | 9 | 9 |
 | [ChQuadrature.h](ChQuadrature.h.tsv) | 27 | 4 | 4 | 4 |
 | [ChQuaternion.h](ChQuaternion.h.tsv) | 130 | 6 | 6 | 6 |
 | [ChRandom.h](ChRandom.h.tsv) | 36 | 6 | 6 | 6 |
@@ -29,8 +33,10 @@ test evidence can still have an implementation.
 | [ChRotation.h](ChRotation.h.tsv) | 25 | 0 | 0 | 0 |
 | [ChSparseMatrixEigenExtensions.h](ChSparseMatrixEigenExtensions.h.tsv) | 4 | 0 | 0 | 0 |
 | [ChSparsityPatternLearner.h](ChSparsityPatternLearner.h.tsv) | 4 | 1 | 1 | 1 |
+| [ChTemplateExpressions.h](ChTemplateExpressions.h.tsv) | 19 | 16 | 16 | 16 |
 | [ChTensors.h](ChTensors.h.tsv) | 67 | 1 | 1 | 1 |
 | [ChTimer.h](ChTimer.h.tsv) | 8 | 0 | 0 | 0 |
+| [ChTypes.h](ChTypes.h.tsv) | 8 | 8 | 8 | 8 |
 | [ChVector2.h](ChVector2.h.tsv) | 75 | 6 | 6 | 6 |
 | [ChVector3.h](ChVector3.h.tsv) | 99 | 12 | 12 | 12 |
 | [ChElementTetraCorot_4.h](ChElementTetraCorot_4.h.tsv) | 35 | 9 | 9 | 9 |
@@ -38,8 +44,9 @@ test evidence can still have an implementation.
 | [ChFunctionDerivative.h](ChFunctionDerivative.h.tsv) | 12 | 4 | 6 | 4 |
 | [ChFunctionIntegral.h](ChFunctionIntegral.h.tsv) | 22 | 4 | 6 | 4 |
 | [ChFunctionSequence.h](ChFunctionSequence.h.tsv) | 41 | 3 | 7 | 4 |
-| [ChTriangleMeshConnected.h](ChTriangleMeshConnected.h.tsv) | 62 | 8 | 8 | 8 |
+| [ChTriangleMeshConnected.h](ChTriangleMeshConnected.h.tsv) | 62 | 5 | 5 | 5 |
 | [ChShaft.h](ChShaft.h.tsv) | 62 | 20 | 20 | 20 |
+| [ChShaftBodyConstraint.h](ChShaftBodyConstraint.h.tsv) | 62 | 14 | 14 | 14 |
 | [ChShaftsAppliedTorque.h](ChShaftsAppliedTorque.h.tsv) | 9 | 3 | 3 | 3 |
 | [ChShaftsClutch.h](ChShaftsClutch.h.tsv) | 41 | 11 | 11 | 11 |
 | [ChShaftsCouple.h](ChShaftsCouple.h.tsv) | 16 | 4 | 4 | 4 |
@@ -67,7 +74,8 @@ test evidence can still have an implementation.
 | [ChVariables.h](ChVariables.h.tsv) | 19 | 2 | 2 | 2 |
 | [ChVariablesGeneric.h](ChVariablesGeneric.h.tsv) | 10 | 1 | 1 | 1 |
 | [ChVariablesGenericDiagonalMass.h](ChVariablesGenericDiagonalMass.h.tsv) | 9 | 1 | 1 | 1 |
-| **All reviewed declarations** | 1735 | 284 | 292 | 287 |
+| [ChTimestepperHHT.h](ChTimestepperHHT.h.tsv) | 13 | 3 | 3 | 5 |
+| **All reviewed declarations** | 1889 | 370 | 380 | 377 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

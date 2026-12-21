@@ -6,11 +6,13 @@
 //! constraint Jacobian each iteration without forming their derivatives.
 //! Stiff or strongly nonlinear loads can require smaller steps.
 
+mod slider;
 pub use crate::nonlinear::{StepControl, StepReport};
 use crate::{
     dense::{Cholesky, MAX_DOF},
     linear::LinearError,
 };
+pub use slider::{SliderAssembly, SliderJoint};
 
 /// Position constraint C(q,t) = 0 and its row of partial derivatives dC/dq.
 /// The reaction applied to the coordinates is the row times its multiplier.
@@ -24,6 +26,13 @@ pub struct Constraint<const N: usize> {
 /// bilateral constraints. Functions may be evaluated repeatedly during a
 /// trial step, including for states that are ultimately rejected.
 pub trait Model<const N: usize, const M: usize> {
+    /// ChLinkLock copies its Jacobian into the constraint rows during
+    /// StateSolveCorrection, after loading the reaction residual. Use
+    /// the preceding iterate only for that residual. ChLinkMate writes
+    /// its Jacobian during the state update and uses the current rows.
+    fn lagged_reactions(&self) -> bool {
+        false
+    }
     fn inertia(&self) -> [f64; N];
     fn forces(&self, time: f64, position: &[f64; N], velocity: &[f64; N]) -> [f64; N];
     fn constraints(&self, time: f64, position: &[f64; N]) -> [Constraint<N>; M];
@@ -231,7 +240,7 @@ impl<const N: usize, const M: usize> State<N, M> {
         if scale <= 0. || !scale.is_finite() {
             return Err(LinearError::InvalidInput);
         }
-        let old = model.constraints(self.time, &self.position);
+        let mut old = model.constraints(self.time, &self.position);
         if old.iter().any(|r| !r.value.is_finite()) {
             return Err(LinearError::NumericalBreakdown);
         }
@@ -254,7 +263,13 @@ impl<const N: usize, const M: usize> State<N, M> {
                 return Err(LinearError::NumericalBreakdown);
             }
             let rows = model.constraints(time, &next.position);
-            let mut residual = next.net_force(model, &rows);
+            let mut residual = if model.lagged_reactions() {
+                let force = next.net_force(model, &old);
+                old = rows;
+                force
+            } else {
+                next.net_force(model, &rows)
+            };
             for i in 0..N {
                 residual[i] -=
                     (mass[i] * next.acceleration[i] + alpha * previous[i]) / (1. + alpha);

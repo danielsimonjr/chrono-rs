@@ -116,6 +116,29 @@ fn edit(change: impl FnOnce(&mut SystemArchive) -> bool) -> bool {
     })
 }
 
+/// Return signed tag, ASCII class length and total bytes in DATA. INPUT
+/// contains the ASCII class tag immediately followed by the UTF-8 item name.
+#[no_mangle]
+pub extern "C" fn chrono_archive_item(id: u32) -> usize {
+    LOADED
+        .with_borrow(|slot| {
+            let item = slot.as_ref()?.archive.item(id)?;
+            let class = item.class.name;
+            let len = write_json(Some(format!("{class}{}", item.name)));
+            DATA.with_borrow_mut(|data| {
+                data.clear();
+                data.extend([f64::from(item.tag), class.len() as f64, len as f64]);
+            });
+            Some(3)
+        })
+        .unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn chrono_archive_set_tag(id: u32, tag: i32) -> bool {
+    edit(|archive| archive.set_tag(id, tag))
+}
+
 #[no_mangle]
 pub extern "C" fn chrono_archive_set_constant(id: u32, value: f64) -> bool {
     edit(|archive| archive.set_constant(id, value))
@@ -711,8 +734,11 @@ pub extern "C" fn archive_classes() -> usize {
         }
         write!(text, concat!(
             r#"{{"name":"{}","version":{},"polymorphic":{},"defaultConstructible":{},"isAbstract":{},"#,
-            r#""archiveInConstructor":{},"archiveIn":{},"archiveOutConstructor":{},"archiveOut":{},"getTag":{}}}"#
-        ), c.name,c.version,c.polymorphic,c.default_constructible,c.is_abstract,c.archive_in_constructor,c.archive_in,c.archive_out_constructor,c.archive_out,c.get_tag).unwrap();
+            r#""archiveInConstructor":{},"archiveIn":{},"archiveOutConstructor":{},"archiveOut":{},"#,
+            r#""getTag":{},"setTag":{},"archiveContainerName":{}}}"#
+        ), c.name, c.version, c.polymorphic, c.default_constructible, c.is_abstract,
+            c.archive_in_constructor, c.archive_in, c.archive_out_constructor, c.archive_out,
+            c.get_tag, c.set_tag, c.archive_container_name).unwrap();
     }
     text.push(']');
     write_json(Some(text))

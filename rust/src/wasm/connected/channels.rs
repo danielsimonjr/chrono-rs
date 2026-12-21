@@ -1,5 +1,6 @@
-//! Wire layout: a mesh, then length-prefixed attribute arrays. Property
-//! schemas are checked during the operation, so only values need copying back.
+//! A mesh followed by length-prefixed channels. Archive reads additionally
+//! return the filename and property schemas, which are otherwise known to JS.
+use super::INPUT;
 use super::{index, read_surface, surface_data, Matrix, Vec3, DATA, LIMIT};
 use crate::surface::{ConnectedAsset, MeshProperty, PropertyKind};
 
@@ -32,6 +33,15 @@ fn corners(src: &mut &[f64]) -> Option<Vec<[Option<usize>; 3]>> {
         .collect()
 }
 
+fn string(src: &mut &[f64]) -> Option<String> {
+    let n = count(src, 1024)?;
+    let bytes = take(src, n)?
+        .iter()
+        .map(|&x| (x as u8 as f64 == x).then_some(x as u8))
+        .collect::<Option<Vec<_>>>()?;
+    String::from_utf8(bytes).ok()
+}
+
 fn fields(src: &mut &[f64], size: usize) -> Option<Vec<MeshProperty>> {
     (0..count(src, 32)?)
         .map(|_| {
@@ -42,13 +52,8 @@ fn fields(src: &mut &[f64], size: usize) -> Option<Vec<MeshProperty>> {
                 _ => PropertyKind::Color,
             };
             let scale = take(src, 2)?;
-            let n = count(src, 1024)?;
-            let bytes = take(src, n)?
-                .iter()
-                .map(|&x| (x as u8 as f64 == x).then_some(x as u8))
-                .collect::<Option<Vec<_>>>()?;
             Some(MeshProperty {
-                name: String::from_utf8(bytes).ok()?,
+                name: string(src)?,
                 kind,
                 min: scale[0],
                 max: scale[1],
@@ -81,6 +86,7 @@ fn read(src: &mut &[f64]) -> Option<ConnectedAsset> {
         .collect::<Option<Vec<_>>>()?;
     Some(ConnectedAsset {
         mesh,
+        filename: String::new(),
         normals,
         normal_indices,
         uv,
@@ -93,7 +99,7 @@ fn read(src: &mut &[f64]) -> Option<ConnectedAsset> {
     })
 }
 
-fn write(asset: ConnectedAsset) -> Option<usize> {
+fn write(asset: ConnectedAsset, archive: bool) -> Option<usize> {
     let expanded = asset.face_colors()?;
     surface_data(&asset.mesh);
     Some(DATA.with_borrow_mut(|out| {
@@ -118,6 +124,26 @@ fn write(asset: ConnectedAsset) -> Option<usize> {
         out.extend(asset.color_indices.iter().flatten().map(ids));
         out.extend(asset.material_indices.into_iter().map(f64::from));
         out.extend(expanded.into_iter().flatten().map(f64::from));
+        if archive {
+            let string = |out: &mut Vec<f64>, text: &str| {
+                out.push(text.len() as f64);
+                out.extend(text.bytes().map(f64::from));
+            };
+            string(out, &asset.filename);
+            for props in [&asset.vertex_properties, &asset.face_properties] {
+                out.push(props.len() as f64);
+                for field in props {
+                    let id = match field.kind {
+                        PropertyKind::Scalar => 0.,
+                        PropertyKind::Vector => 1.,
+                        PropertyKind::Quaternion => 2.,
+                        PropertyKind::Color => 3.,
+                    };
+                    out.extend([id, field.min, field.max]);
+                    string(out, &field.name);
+                }
+            }
+        }
         for prop in asset
             .vertex_properties
             .into_iter()
@@ -172,7 +198,7 @@ pub extern "C" fn surface_channels(size: usize, transform: bool) -> usize {
         }
         ConnectedAsset::merge(&parts)
     })
-    .and_then(write)
+    .and_then(|asset| write(asset, false))
     .unwrap_or(0)
 }
 
@@ -193,4 +219,34 @@ pub extern "C" fn surface_point_bounds() -> usize {
         }
         data.len()
     })
+}
+
+#[no_mangle]
+pub extern "C" fn surface_archive_read() -> usize {
+    INPUT
+        .with_borrow(|text| ConnectedAsset::from_archive(std::str::from_utf8(text).ok()?))
+        .and_then(|asset| write(asset, true))
+        .unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn surface_archive_write() -> usize {
+    let json = DATA.with_borrow(|data| {
+        if data.len() > 1 << 22 {
+            return None;
+        }
+        let mut src = data.as_slice();
+        let mut asset = read(&mut src)?;
+        asset.filename = string(&mut src)?;
+        if !src.is_empty() {
+            return None;
+        }
+        asset.to_archive()
+    });
+    let Some(text) = json else {
+        return 0;
+    };
+    let n = text.len();
+    INPUT.with_borrow_mut(|out| *out = text.into_bytes());
+    n
 }
