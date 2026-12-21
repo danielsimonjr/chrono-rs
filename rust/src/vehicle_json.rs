@@ -1,7 +1,8 @@
-//! JSON subsets for Chrono vehicle descriptions. All modes reject
+//! JSON subsets for Chrono vehicle descriptions and archives. All modes reject
 //! repeated decoded keys and nonfinite numbers.
 use crate::math::Vec3;
 use std::collections::BTreeMap;
+use std::fmt::Write;
 
 const MAX_OBJECT_DEPTH: usize = 16;
 
@@ -12,13 +13,18 @@ enum Mode {
     Tabulated,
     Suspension,
     Vehicle,
+    Archive,
 }
 
+#[derive(Clone, Debug)]
 enum Value {
     Text(String),
     Strings([String; 2]),
     Boolean(bool),
     Number(f64),
+    // Archive integer fields must survive even outside f64's exact range.
+    Integer(String),
+    EmptyArray,
     Object(Object),
     Objects(Vec<Object>),
     VehicleNumbers(Vec<f64>),
@@ -28,6 +34,7 @@ enum Value {
     Table(Vec<Vec<f64>>),
 }
 
+#[derive(Clone, Debug)]
 pub(crate) struct Object(BTreeMap<String, Value>);
 
 impl Object {
@@ -60,9 +67,117 @@ impl Object {
         Self::document(text, Mode::Vehicle)
     }
 
+    /// Strict object archives have no comments, nulls or mixed arrays.
+    /// An empty array can be read as either a numeric or object slice.
+    pub(crate) fn parse_archive(text: &str) -> Option<Self> {
+        Self::document(text, Mode::Archive)
+    }
+
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(String::as_str)
+    }
+
+    pub(crate) fn object_mut(&mut self, key: &str) -> Option<&mut Object> {
+        match self.0.get_mut(key)? {
+            Value::Object(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn objects_mut(&mut self, key: &str) -> Option<&mut [Object]> {
+        match self.0.get_mut(key)? {
+            Value::Objects(v) => Some(v),
+            Value::EmptyArray => Some(&mut []),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn set_number(&mut self, key: &str, value: f64) -> Option<()> {
+        if !value.is_finite() {
+            return None;
+        }
+        let field = self.0.get_mut(key)?;
+        *field = match field {
+            Value::Integer(_) if value.fract() == 0. => Value::Integer(value.to_string()),
+            Value::Integer(_) | Value::Number(_) => Value::Number(value),
+            _ => return None,
+        };
+        Some(())
+    }
+
+    pub(crate) fn empty_array(&self, key: &str) -> bool {
+        matches!(self.0.get(key), Some(Value::EmptyArray))
+    }
+
+    /// Require an integer token, as in RapidJSON. A fractional token can
+    /// round to a valid ID when converted to f64.
+    pub(crate) fn id(&self, key: &str) -> Option<u32> {
+        match self.0.get(key)? {
+            Value::Integer(text) => text.parse().ok(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn signed(&self, key: &str) -> Option<i32> {
+        match self.0.get(key)? {
+            Value::Integer(text) => text.parse().ok(),
+            _ => None,
+        }
+    }
+
+    /// Serialize the archive subset deterministically, sorting keys at every level.
+    pub(crate) fn to_archive(&self) -> Option<String> {
+        let mut out = String::new();
+        self.write_archive(&mut out)?;
+        Some(out)
+    }
+
+    fn write_archive(&self, out: &mut String) -> Option<()> {
+        out.push('{');
+        for (i, (key, value)) in self.0.iter().enumerate() {
+            if i != 0 {
+                out.push(',');
+            }
+            archive_string(out, key)?;
+            out.push(':');
+            match value {
+                Value::Text(text) => archive_string(out, text)?,
+                Value::Boolean(v) => out.push_str(if *v { "true" } else { "false" }),
+                Value::Integer(text) => out.push_str(text),
+                Value::Number(v) => archive_number(out, *v)?,
+                Value::Object(object) => object.write_archive(out)?,
+                Value::Objects(objects) => {
+                    out.push('[');
+                    for (j, child) in objects.iter().enumerate() {
+                        if j != 0 {
+                            out.push(',');
+                        }
+                        child.write_archive(out)?;
+                    }
+                    out.push(']');
+                }
+                Value::VehicleNumbers(values) => {
+                    out.push('[');
+                    for (j, value) in values.iter().enumerate() {
+                        if j != 0 {
+                            out.push(',');
+                        }
+                        archive_number(out, *value)?;
+                    }
+                    out.push(']');
+                }
+                Value::EmptyArray => out.push_str("[]"),
+                _ => return None,
+            }
+        }
+        out.push('}');
+        Some(())
+    }
+
     pub(crate) fn objects(&self, key: &str) -> Option<&[Object]> {
         match self.0.get(key)? {
             Value::Objects(v) => Some(v),
+            Value::EmptyArray => Some(&[]),
             _ => None,
         }
     }
@@ -95,6 +210,7 @@ impl Object {
     pub(crate) fn numbers(&self, key: &str) -> Option<&[f64]> {
         match self.0.get(key)? {
             Value::Numbers(v) | Value::VehicleNumbers(v) => Some(v),
+            Value::EmptyArray => Some(&[]),
             _ => None,
         }
     }
@@ -158,6 +274,7 @@ impl Object {
     pub(crate) fn number(&self, key: &str) -> Option<f64> {
         match self.0.get(key)? {
             Value::Number(v) => Some(*v),
+            Value::Integer(text) => text.parse().ok(),
             _ => None,
         }
     }
@@ -170,6 +287,32 @@ impl Object {
             Some(default)
         }
     }
+}
+
+fn archive_string(out: &mut String, text: &str) -> Option<()> {
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '\0' => return None,
+            '"' | '\\' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            '\u{1}'..='\u{1f}' => write!(out, "\\u{:04x}", ch as u32).ok()?,
+            _ => out.push(ch),
+        }
+    }
+    out.push('"');
+    Some(())
+}
+
+fn archive_number(out: &mut String, value: f64) -> Option<()> {
+    if !value.is_finite() {
+        return None;
+    }
+    // Compact round-trip float output keeps the decimal point or exponent,
+    // so a real token cannot become an integer ID on a later read.
+    write!(out, "{value:?}").ok()
 }
 
 struct Input<'a> {
@@ -203,14 +346,26 @@ impl Input<'_> {
                 b'[' if matches!(self.mode, Mode::Tabulated | Mode::Suspension) => {
                     self.array(&key, depth + 1)?
                 }
-                b'[' if self.mode == Mode::Vehicle => self.vehicle_array(depth + 1)?,
-                b't' if matches!(self.mode, Mode::Suspension | Mode::Vehicle) => {
+                b'[' if matches!(self.mode, Mode::Vehicle | Mode::Archive) => {
+                    self.vehicle_array(depth + 1)?
+                }
+                b't' if matches!(self.mode, Mode::Suspension | Mode::Vehicle | Mode::Archive) => {
                     self.rest = self.rest.strip_prefix("true")?;
                     Value::Boolean(true)
                 }
-                b'f' if matches!(self.mode, Mode::Suspension | Mode::Vehicle) => {
+                b'f' if matches!(self.mode, Mode::Suspension | Mode::Vehicle | Mode::Archive) => {
                     self.rest = self.rest.strip_prefix("false")?;
                     Value::Boolean(false)
+                }
+                _ if self.mode == Mode::Archive => {
+                    let start = self.rest;
+                    let value = self.number()?;
+                    let token = &start[..start.len() - self.rest.len()];
+                    if token.contains(['.', 'E', 'e']) {
+                        Value::Number(value)
+                    } else {
+                        Value::Integer(token.to_owned())
+                    }
                 }
                 _ => Value::Number(self.number()?),
             };
@@ -253,6 +408,9 @@ impl Input<'_> {
         }
         self.take('[')?;
         self.space();
+        if self.mode == Mode::Archive && self.take(']').is_some() {
+            return Some(Value::EmptyArray);
+        }
         if self.rest.starts_with('{') {
             Some(Value::Objects(self.items(|input| input.object(depth + 1))?))
         } else {
@@ -382,7 +540,13 @@ impl Input<'_> {
         let mut value = String::new();
         loop {
             value.push(match self.next()? {
-                '"' => return Some(value),
+                '"' => {
+                    // ChArchiveInJSON consumes NUL-terminated RapidJSON strings.
+                    if self.mode == Mode::Archive && value.contains('\0') {
+                        return None;
+                    }
+                    return Some(value);
+                }
                 '\\' => match self.next()? {
                     ch @ ('"' | '\\' | '/') => ch,
                     'b' => '\u{8}',
@@ -429,6 +593,109 @@ impl Input<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archive_roundtrip_and_mutation() {
+        let input = r#"{"z":[],"a":{"bodies":[{"id":1000000001,"mass":2,"fixed":false},
+            {"id":4294967295,"mass":3.5,"fixed":true}],"values":[1,2e-30,-0.0]},
+            "name\"":"\ud83d\ude80\\\n\t\u001f"}"#;
+        let original = Object::parse_archive(input).unwrap();
+        assert_eq!(original.keys().collect::<Vec<_>>(), ["a", "name\"", "z"]);
+        assert_eq!(original.string("name\""), Some("🚀\\\n\t\u{1f}"));
+        assert!(original.empty_array("z"));
+        assert!(!original.empty_array("a") && !original.empty_array("missing"));
+        assert!(original.objects("z").unwrap().is_empty());
+        assert!(original.numbers("z").unwrap().is_empty());
+        let mut copy = original.clone();
+        assert!(copy.objects_mut("z").unwrap().is_empty());
+        let bodies = copy.object_mut("a").unwrap().objects_mut("bodies").unwrap();
+        assert_eq!(bodies[0].id("id"), Some(1000000001));
+        assert_eq!(bodies[1].id("id"), Some(u32::MAX));
+        assert!(bodies[0].set_number("fixed", 1.).is_none());
+        assert!(bodies[0].set_number("absent", 1.).is_none());
+        assert!(bodies[0].set_number("mass", f64::INFINITY).is_none());
+        assert_eq!(bodies[0].number("mass"), Some(2.));
+        bodies[0].set_number("mass", 1.25).unwrap();
+        bodies[1].set_number("mass", f64::MIN_POSITIVE).unwrap();
+        let exported = copy.to_archive().unwrap();
+        assert_ne!(original.to_archive().unwrap(), exported);
+        let parsed = Object::parse_archive(&exported).unwrap();
+        assert_eq!(parsed.to_archive().unwrap(), exported);
+        assert_eq!(parsed.string("name\""), original.string("name\""));
+        let a = parsed.object("a").unwrap();
+        assert_eq!(a.numbers("values").unwrap(), [1., 2e-30, -0.]);
+        let bodies = a.objects("bodies").unwrap();
+        assert_eq!(bodies[0].number("mass"), Some(1.25));
+        assert_eq!(bodies[1].number("mass"), Some(f64::MIN_POSITIVE));
+        assert_eq!(bodies[1].boolean("fixed"), Some(true));
+        assert_eq!(bodies[1].id("id"), Some(u32::MAX));
+    }
+
+    #[test]
+    fn archive_integer_identifiers_require_exact_tokens() {
+        for token in [
+            "-1",
+            "4294967296",
+            "1.0",
+            "1e0",
+            "1.00000000000000001",
+            "1e-400",
+            "true",
+            "[]",
+        ] {
+            let root = Object::parse_archive(&format!(r#"{{"id":{token}}}"#)).unwrap();
+            assert_eq!(root.id("id"), None);
+            assert_eq!(
+                Object::parse_archive(&root.to_archive().unwrap())
+                    .unwrap()
+                    .id("id"),
+                None
+            );
+        }
+        let tags =
+            Object::parse_archive(r#"{"tag":-1,"n":-2147483648,"overflow":2147483648,"real":3.0}"#)
+                .unwrap();
+        assert_eq!(tags.signed("tag"), Some(-1));
+        assert_eq!(tags.signed("n"), Some(i32::MIN));
+        assert_eq!(tags.signed("overflow"), None);
+        assert_eq!(tags.signed("real"), None);
+        let wide = r#"{"id":18446744073709551615,"version":0}"#;
+        let root = Object::parse_archive(wide).unwrap();
+        assert_eq!(root.id("version"), Some(0));
+        assert_eq!(root.to_archive().unwrap(), wide);
+    }
+
+    #[test]
+    fn archives_are_strict_and_depth_limited() {
+        assert!(Object::parse_vehicle(r#"{"x":[]}"#).is_none());
+        for input in [
+            "{}// comment",
+            r#"{"x":/* comment */0}"#,
+            r#"{"x":"\ud800"}"#,
+            r#"{"x":"\udc00"}"#,
+            r#"{"x\u0000":true}"#,
+            r#"{"x":"\u0000"}"#,
+            r#"{"x":[{"🚀":0,"\ud83d\ude80":1}]}"#,
+            r#"{"x":null}"#,
+            r#"{"x":01}"#,
+            r#"{"x":1e400}"#,
+            r#"{"x":[1e400]}"#,
+            r#"{"x":[1,{}]}"#,
+            r#"{"x":[{},1]}"#,
+            r#"{"x":[{} ,]}"#,
+            r#"{"x":[true]}"#,
+            r#"{"x":[[]]}"#,
+            r#"{"x":["text"]}"#,
+        ] {
+            assert!(Object::parse_archive(input).is_none(), "{input}");
+        }
+        let deep = format!(
+            "{}{{}}{}",
+            r#"{"a":["#.repeat(MAX_OBJECT_DEPTH / 2),
+            "]}".repeat(MAX_OBJECT_DEPTH / 2)
+        );
+        assert!(Object::parse_archive(&deep).is_none());
+    }
 
     #[test]
     fn vehicle_components_and_mounts() {
