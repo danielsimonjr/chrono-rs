@@ -41,7 +41,7 @@ pub use apgd::ApgdArchive;
 pub use bb::BbArchive;
 pub use factory::{archive_class, inspect_archive, ArchiveClass, ArchiveUse, ARCHIVE_CLASSES};
 pub use functions::FunctionLibrary;
-pub use hht::{HhtArchive, NewmarkArchive};
+pub use hht::{HhtArchive, ImplicitArchive, NewmarkArchive};
 pub use lumped::{LumpedArchive, LumpedPsorArchive};
 pub use math_archive::{FrameArchive, FrameGroup, MathArchive, MathValue};
 pub use sequence::SequenceArchive;
@@ -490,11 +490,14 @@ pub struct SystemArchive {
     ids: Vec<u32>,
     motors: Vec<Motor>,
     functions: Functions,
+    jacobi: Option<crate::solver::PJacobi>,
 }
 
 impl SystemArchive {
     /// Read an initial JSON object named `sys`. Unsupported records,
     /// duplicate identities and unresolved references are errors.
+    /// Includes default PSOR and fixed-sweep PJacobi. PJacobi supports
+    /// centered speed motors with up to 100,000 motor sweeps per step.
     pub fn parse(text: &str) -> Option<Self> {
         if text.len() > MAX_BYTES {
             return None;
@@ -506,7 +509,8 @@ impl SystemArchive {
     /// Recover each speed motor's missing drift angle from its signed
     /// rotation. Angle motors retain their original command offset.
     /// A checkpoint cannot be edited. Reactions start at zero until a step
-    /// computes them from the restored velocities.
+    /// computes them from the restored velocities. PJacobi warm multipliers
+    /// are absent from Chrono JSON, so they reset to zero on every reload.
     pub fn from_checkpoint(text: &str) -> Option<Self> {
         if text.len() > MAX_BYTES {
             return None;
@@ -515,8 +519,25 @@ impl SystemArchive {
     }
 
     fn read(source: Object, checkpoint: bool) -> Option<Self> {
-        // Only the default solver can enter the motor simulator.
         let solver = source.object("sys")?.object("solver")?;
+        if solver.string("_type")? == "ChSolverPJacobi" {
+            let standalone = Object::archive_record([("solver", solver.clone())]);
+            let jacobi = PJacobiArchive::from_json(&standalone.to_archive()?)?.solver;
+            let mut model = Self::read_model(source, checkpoint)?;
+            // Independent blocks are equivalent to a global Jacobi sweep
+            // only when no block can terminate early on its own tolerance.
+            if jacobi.tolerance != 0.
+                || jacobi.max_iterations.checked_mul(model.motors.len())? > 100_000
+                || model
+                    .motors
+                    .iter()
+                    .any(|m| m.angle.is_some() || Motor::displaced(&m.local))
+            {
+                return None;
+            }
+            model.jacobi = Some(jacobi);
+            return Some(model);
+        }
         if !fields(
             solver,
             &[
@@ -615,6 +636,7 @@ impl SystemArchive {
             ids,
             motors,
             functions,
+            jacobi: None,
         })
     }
 
@@ -772,6 +794,7 @@ impl SystemArchive {
             self.gravity,
             &self.motors,
             self.functions.clone(),
+            self.jacobi,
         )?;
         sim.at_time(self.time)?.with_archive(self.source.clone())
     }

@@ -6,7 +6,7 @@ const path = require("node:path");
 const { chromium } = require("playwright");
 
 const modules = ["chrono.mjs", "loads.mjs", "image.mjs", "chrono_rs.wasm"];
-const lazy = ["emitter.mjs", "dem-gpu.mjs", "dem-shader.mjs"];
+const lazy = ["emitter.mjs", "dem-gpu.mjs", "dem-shader.mjs", "matrix-gpu.mjs"];
 const files = new Set([...modules, ...lazy]);
 const base = "http://runtime.test/examples/spring/";
 
@@ -65,7 +65,7 @@ async function main(folder, readme) {
         assert.ok(Math.abs(position[1] - y) < 1e-12);
 
         const result = await page.evaluate(async () => {
-            const { createEmitter, createImageFilters, createDem } = await import("./chrono.mjs");
+            const { createEmitter, createImageFilters, createDem, createRectangularBatch } = await import("./chrono.mjs");
             const wasm = await WebAssembly.compileStreaming(fetch("./chrono_rs.wasm"));
             const filters = await createImageFilters(wasm);
             const gray = filters.grayscale(new Uint8Array([240, 120, 30, 255, 0, 0, 0, 255]));
@@ -85,12 +85,19 @@ async function main(folder, readme) {
             } catch (error) {
                 gpuError = error.message;
             }
-            return { gray: [...gray], totalCount, totalMass, particle: particles[0].position,
+            let matrixError;
+            try {
+                await createRectangularBatch(null, { backend: "webgpu" });
+            } catch (error) {
+                matrixError = error.message;
+            }
+            return { gray: [...gray], totalCount, totalMass, particle: particles[0].position, matrixError,
                 gpuError, webgpu: !!navigator.gpu, webgl: !!document.createElement("canvas").getContext("webgl2") };
         });
         assert.deepEqual(errors, []);
         assert.deepEqual(served, files);
         assert.deepEqual(result, { gray: [130, 0], totalCount: 1, totalMass: 3, particle: [0, 0.125, 0],
+            matrixError: "WebGPU unavailable. Provide a GPUDevice or select the wasm backend.",
             gpuError: "WebGPU unavailable. Use the wasm backend or provide a GPUDevice.", webgpu: false, webgl: false });
         console.log(JSON.stringify({ time, position, ...result, served: [...served].sort() }));
     } finally {

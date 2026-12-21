@@ -158,7 +158,7 @@ pub fn rotating_triangle_sweep(
         travel,
         spin,
         radii,
-        tolerance,
+        Some(tolerance),
         &mut budget,
     )
 }
@@ -169,9 +169,13 @@ pub(in crate::geometry) fn rotation_with_budget(
     travel: [Vec3; 2],
     spin: [Vec3; 2],
     radii: [f64; 2],
-    tolerance: f64,
+    tolerance: Option<f64>,
     budget: &mut usize,
 ) -> Result<Option<ImpactInterval>, RotationSweepError> {
+    // A transient crossing only needs a confirmed interior sample.
+    // Do not refine a face pair touching at either discrete endpoint.
+    let transient = tolerance.is_none();
+    let tolerance = tolerance.unwrap_or(1.);
     let radius = radii[0] + radii[1];
     if !(tolerance > 0. && tolerance <= 1.) {
         return Err(InvalidInput);
@@ -200,6 +204,9 @@ pub(in crate::geometry) fn rotation_with_budget(
         faces: [a.at(t), b.at(t).map(|p| p + offset + t * speed)],
     };
     let first = sample(0.);
+    if transient && (first.touching(radius)? || sample(1.).touching(radius)?) {
+        return Ok(None);
+    }
     if a.angle == 0. && b.angle == 0. {
         return triangle_sweep(
             first.faces[0],
@@ -210,14 +217,14 @@ pub(in crate::geometry) fn rotation_with_budget(
         .map_err(|_| InvalidInput)
         .map(|hit| hit.map(|t| ImpactInterval { lower: t, upper: t }));
     }
-    if first.touching(radius)? {
+    if !transient && first.touching(radius)? {
         return Ok(Some(ImpactInterval {
             lower: 0.,
             upper: 0.,
         }));
     }
     let last = sample(1.);
-    let mut upper = if last.touching(radius)? {
+    let mut upper = if !transient && last.touching(radius)? {
         1.
     } else {
         f64::INFINITY

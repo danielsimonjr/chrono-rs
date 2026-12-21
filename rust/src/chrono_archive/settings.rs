@@ -44,7 +44,7 @@ impl SystemSolver {
     }
 }
 
-/// Editable settings, independent of the default-PSOR [SystemArchive] simulator.
+/// Editable settings, independent of the more restricted [SystemArchive] simulator.
 /// Chrono omits the timestepper from `ChSystem::ArchiveOut`, so an optional
 /// shared HHT record lives alongside `sys`. Optional `solver_ref` and
 /// `timestepper_ref` entries must refer to those exact objects.

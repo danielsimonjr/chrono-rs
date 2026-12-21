@@ -86,27 +86,15 @@ impl CollisionMesh {
         if spin == [Vec3::ZERO; 2] {
             return self.translation_interval(other, frames, travel, radii);
         }
-        let radius = radii[0] + radii[1];
-        let v = travel[1] - travel[0];
-        if !radius.is_finite() || radius <= 0. || radii.iter().any(|r| *r < 0.) || !v.is_finite() {
-            return Err(InvalidInput);
-        }
-        let [mut fa, mut fb] = frames;
-        fb.position -= fa.position;
-        fa.position = Vec3::ZERO;
-        let a = bounds(self, fa, spin[0])?;
-        let b = bounds(other, fb, spin[1])?;
         let mut budget = 1 << 18;
-        let result = earliest(&a, &b, v, radius, |i, j| {
-            let first = self.faces()[i].map(|k| self.vertices()[k]);
-            let second = other.faces()[j].map(|k| other.vertices()[k]);
+        let result = self.moving_candidates(other, frames, travel, spin, radii, |triangles| {
             rotation_with_budget(
-                [first, second],
+                triangles,
                 frames,
                 travel,
                 spin,
                 radii,
-                tolerance,
+                Some(tolerance),
                 &mut budget,
             )
         });
@@ -121,5 +109,52 @@ impl CollisionMesh {
             }
         }
         result
+    }
+
+    // Look for *any* pair of faces separated at both endpoints but
+    // touching in between. An initially loaded face of the same collider
+    // must not hide a short-lived contact on a different face.
+    pub(crate) fn transient_crossing(
+        &self,
+        other: &Self,
+        frames: [Frame; 2],
+        travel: [Vec3; 2],
+        spin: [Vec3; 2],
+        radii: [f64; 2],
+        budget: &mut usize,
+    ) -> Result<bool, RotationSweepError> {
+        let hit = self.moving_candidates(other, frames, travel, spin, radii, |triangles| {
+            rotation_with_budget(triangles, frames, travel, spin, radii, None, budget)
+        })?;
+        Ok(hit.is_some())
+    }
+
+    fn moving_candidates(
+        &self,
+        other: &Self,
+        frames: [Frame; 2],
+        travel: [Vec3; 2],
+        spin: [Vec3; 2],
+        radii: [f64; 2],
+        mut test: impl FnMut(
+            [[Vec3; 3]; 2],
+        )
+            -> Result<Option<crate::geometry::ImpactInterval>, RotationSweepError>,
+    ) -> Result<Option<RotatingMeshImpact>, RotationSweepError> {
+        let radius = radii[0] + radii[1];
+        let v = travel[1] - travel[0];
+        if !radius.is_finite() || radius <= 0. || radii.iter().any(|r| *r < 0.) || !v.is_finite() {
+            return Err(InvalidInput);
+        }
+        let [mut fa, mut fb] = frames;
+        fb.position -= fa.position;
+        fa.position = Vec3::ZERO;
+        let a = bounds(self, fa, spin[0])?;
+        let b = bounds(other, fb, spin[1])?;
+        earliest(&a, &b, v, radius, |i, j| {
+            let first = self.faces()[i].map(|k| self.vertices()[k]);
+            let second = other.faces()[j].map(|k| other.vertices()[k]);
+            test([first, second])
+        })
     }
 }

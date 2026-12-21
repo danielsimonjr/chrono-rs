@@ -1,8 +1,9 @@
 //! Slider-pendulum application of the constrained HHT integrator.
 use super::geometry::{DATA, INPUT};
 use crate::constrained_hht::{
-    AdaptiveHht, Convergence, Hht, JacobianUpdate, Model, NewmarkSettings, SliderAssembly,
-    SliderJoint, SliderPendulum, State, StepControl, StepPolicy, StepReport,
+    AdaptiveHht, Convergence, Hht, ImplicitMethod, ImplicitReport, ImplicitSettings,
+    JacobianUpdate, Model, NewmarkSettings, SliderAssembly, SliderJoint, SliderPendulum, State,
+    StepControl, StepPolicy, StepReport,
 };
 use std::cell::RefCell;
 
@@ -624,4 +625,73 @@ pub extern "C" fn slider_newmark(
         ]);
         data.len()
     })
+}
+
+fn append_implicit<const M: usize>(report: ImplicitReport<M>) -> usize {
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([
+            report.counts.iterations as f64,
+            report.counts.setup_calls as f64,
+            report.counts.solve_calls as f64,
+            f64::from(report.terminated),
+        ]);
+        data.extend(report.multipliers);
+        data.len()
+    })
+}
+
+/// Reduced slider (0) or full assembly (1). Use -1 to disable recovery clamping.
+#[no_mangle]
+pub extern "C" fn slider_implicit(
+    kind: u32,
+    dt: f64,
+    stiffness: f64,
+    method: usize,
+    max_iterations: usize,
+    relative_tolerance: f64,
+    state_tolerance: f64,
+    multiplier_tolerance: f64,
+    accept_terminated: u32,
+    max_recovery_speed: f64,
+) -> usize {
+    let Some(&method) = ImplicitMethod::ALL.get(method) else {
+        return 0;
+    };
+    if !stiffness.is_finite()
+        || stiffness < 0.
+        || !(1..=256).contains(&max_iterations)
+        || accept_terminated > 1
+    {
+        return 0;
+    }
+    let settings = ImplicitSettings {
+        max_iterations,
+        relative_tolerance,
+        state_tolerance,
+        multiplier_tolerance,
+        accept_terminated: accept_terminated == 1,
+        max_recovery_speed: (max_recovery_speed != -1.).then_some(max_recovery_speed),
+    };
+    match kind {
+        0 => PENDULUM.with_borrow_mut(|simulation| {
+            let (mut model, hht, mut state, _) = (*simulation)?;
+            model.stiffness = stiffness;
+            let report = state.step_implicit(&model, dt, method, settings).ok()?;
+            if !model.energy(&state).is_finite() {
+                return None;
+            }
+            *simulation = Some((model, hht, state, None));
+            Some(append_implicit(report))
+        }),
+        1 => ASSEMBLY.with_borrow_mut(|simulation| {
+            let (assembly, _) = simulation.as_mut()?;
+            assembly
+                .step_implicit(dt, stiffness, method, settings)
+                .ok()
+                .map(append_implicit)
+        }),
+        _ => None,
+    }
+    .unwrap_or(0)
 }

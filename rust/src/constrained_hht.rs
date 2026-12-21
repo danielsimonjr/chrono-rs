@@ -1,4 +1,4 @@
-//! Fixed-step and adaptive Hilber–Hughes–Taylor integration of small, constrained systems.
+//! Implicit Euler, Newmark and Hilber–Hughes–Taylor integration of small constrained systems.
 //!
 //! Like Chrono's ChTimestepperHHT, the correction solves for accelerations
 //! and constraint multipliers at the end of the step. Coordinates here are
@@ -6,6 +6,7 @@
 //! constraint Jacobian each iteration without forming their derivatives.
 //! Stiff or strongly nonlinear loads can require smaller steps.
 
+mod implicit;
 mod slider;
 pub use crate::newmark::NewmarkSettings;
 use crate::nonlinear::convergence::{ConvergenceHistory, Update};
@@ -14,6 +15,7 @@ use crate::{
     dense::{Cholesky, MAX_DOF},
     linear::LinearError,
 };
+pub use implicit::{ImplicitMethod, ImplicitReport, ImplicitSettings};
 pub use slider::{HhtCounts, SliderAssembly, SliderJoint};
 
 /// Newton matrix setup policy. Reusing a factorization never carries it
@@ -55,6 +57,22 @@ pub trait Model<const N: usize, const M: usize> {
     /// its Jacobian during the state update and uses the current rows.
     fn lagged_reactions(&self) -> bool {
         false
+    }
+    /// Explicit partial derivative of each constraint with respect to time
+    /// at fixed position. Needed for linearized and projected Euler.
+    fn constraint_time_derivatives(&self, _time: f64, _position: &[f64; N]) -> [f64; M] {
+        [0.; M]
+    }
+    /// Convert an acceleration scattered before a final position update
+    /// into the value gathered at the completed step. Additive coordinates
+    /// need no conversion. A rigid body stores quaternion derivatives.
+    fn gather_acceleration(
+        &self,
+        _scatter: &State<N, M>,
+        _completed: &State<N, M>,
+        acceleration: [f64; N],
+    ) -> [f64; N] {
+        acceleration
     }
     fn inertia(&self) -> [f64; N];
     fn forces(&self, time: f64, position: &[f64; N], velocity: &[f64; N]) -> [f64; N];
@@ -188,6 +206,55 @@ struct TrialControl {
 
 fn dot<const N: usize>(a: &[f64; N], b: &[f64; N]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+
+// Shared elimination of diagonal inertia for acceleration, velocity and
+// position corrections. A caller may retain the factor and rows through
+// modified Newton iterations while supplying a fresh constraint error.
+fn schur_factor<const N: usize, const M: usize>(
+    inv: &[f64; N],
+    rows: &[Constraint<N>; M],
+    gram: &mut [f64],
+) -> Result<Cholesky, LinearError> {
+    for (i, row) in rows.iter().enumerate() {
+        let jw = std::array::from_fn(|k| row.jacobian[k] * inv[k]);
+        for (j, column) in rows[..=i].iter().enumerate() {
+            let value = dot(&jw, &column.jacobian);
+            gram[i * M + j] = value;
+            gram[j * M + i] = value;
+        }
+    }
+    Cholesky::new(gram)
+}
+
+fn correction<const N: usize, const M: usize>(
+    inv: &[f64; N],
+    rows: &[Constraint<N>; M],
+    factor: &Cholesky,
+    mut residual: [f64; N],
+    violation: [f64; M],
+) -> Result<([f64; N], [f64; M]), LinearError> {
+    let mut rhs = [0.; M];
+    for (i, row) in rows.iter().enumerate() {
+        let jw = std::array::from_fn(|k| row.jacobian[k] * inv[k]);
+        rhs[i] = -violation[i] - dot(&jw, &residual);
+    }
+    let dl: [f64; M] = factor
+        .solve(&rhs)?
+        .try_into()
+        .map_err(|_| LinearError::NumericalBreakdown)?;
+    for (row, lambda) in rows.iter().zip(dl) {
+        for (r, j) in residual.iter_mut().zip(row.jacobian) {
+            *r += j * lambda;
+        }
+    }
+    for i in 0..N {
+        residual[i] *= inv[i];
+    }
+    if !residual.iter().all(|x| x.is_finite()) {
+        return Err(LinearError::NumericalBreakdown);
+    }
+    Ok((residual, dl))
 }
 
 impl<const N: usize, const M: usize> State<N, M> {
@@ -518,24 +585,9 @@ impl<const N: usize, const M: usize> State<N, M> {
             // A direct solve without Setup does not reload LinkLock
             // Jacobians. The same rows are needed for both elimination
             // and back-substitution even when the residual uses fresh rows.
-            let setup = factor.is_none() || update == JacobianUpdate::EveryIteration;
-            if setup {
+            if factor.is_none() || update == JacobianUpdate::EveryIteration {
                 loaded = rows;
-            }
-            let mut rhs = [0.; M];
-            for (i, row) in loaded.iter().enumerate() {
-                let jw = std::array::from_fn(|k| row.jacobian[k] * inv[k]);
-                rhs[i] = -rows[i].value / scale - dot(&jw, &residual);
-                if setup {
-                    for (j, column) in loaded[..=i].iter().enumerate() {
-                        let value = dot(&jw, &column.jacobian);
-                        gram[i * M + j] = value;
-                        gram[j * M + i] = value;
-                    }
-                }
-            }
-            if setup {
-                factor = Some(Cholesky::new(&gram)?);
+                factor = Some(schur_factor(&inv, &loaded, &mut gram)?);
             }
             let factor = factor.as_ref().ok_or(LinearError::NumericalBreakdown)?;
             // Validate even the final corrected state before committing.
@@ -559,7 +611,13 @@ impl<const N: usize, const M: usize> State<N, M> {
             if iteration == max_iterations {
                 break;
             }
-            let dl = factor.solve(&rhs)?;
+            let (da, dl) = correction(
+                &inv,
+                &loaded,
+                factor,
+                residual,
+                rows.map(|r| r.value / scale),
+            )?;
             // Chrono checks pre-correction residuals but always applies
             // this iteration's update, including on the last allowed try.
             let residual_norms = adaptive.map(|settings| {
@@ -567,15 +625,11 @@ impl<const N: usize, const M: usize> State<N, M> {
                 let violation = rows.iter().fold(0_f64, |r, row| r.hypot(row.value));
                 (settings, dynamics, violation)
             });
-            for (i, row) in loaded.iter().enumerate() {
-                next.multipliers[i] += dl[i];
-                for (r, j) in residual.iter_mut().zip(row.jacobian) {
-                    *r += j * dl[i];
-                }
+            for (l, d) in next.multipliers.iter_mut().zip(dl) {
+                *l += d;
             }
-            for i in 0..N {
-                residual[i] *= inv[i];
-                next.acceleration[i] += residual[i];
+            for (a, d) in next.acceleration.iter_mut().zip(da) {
+                *a += d;
             }
             if let Some((settings, dynamics, violation)) = residual_norms {
                 converged = checks.check(
@@ -583,7 +637,7 @@ impl<const N: usize, const M: usize> State<N, M> {
                     violation,
                     settings.relative,
                     Update {
-                        delta: &residual,
+                        delta: &da,
                         previous: &self.acceleration,
                         absolute: force_tolerance,
                     },

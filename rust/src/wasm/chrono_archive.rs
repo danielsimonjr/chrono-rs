@@ -3,11 +3,11 @@
 use super::geometry::{index, DATA, INPUT};
 use super::projected::admm_policy;
 use crate::chrono_archive::{
-    AdmmArchive, ApgdArchive, BbArchive, HhtArchive, MotorKind, NewmarkArchive, Simulation,
-    SystemArchive,
+    AdmmArchive, ApgdArchive, BbArchive, HhtArchive, ImplicitArchive, MotorKind, NewmarkArchive,
+    Simulation, SystemArchive,
 };
 use crate::chrono_archive::{LumpedArchive, LumpedPsorArchive, ProjectedSweepArchive};
-use crate::constrained_hht::{AdaptiveHht, NewmarkSettings};
+use crate::constrained_hht::{AdaptiveHht, ImplicitMethod, ImplicitSettings, NewmarkSettings};
 use crate::solver::{AdmmSteps, Apgd, Bb, ProjectedSweep};
 use std::cell::RefCell;
 
@@ -1158,4 +1158,47 @@ pub extern "C" fn system_settings_set_timestepper() -> bool {
         return false;
     };
     SETTINGS.with_borrow_mut(|slot| slot.as_mut().is_some_and(|doc| doc.set_timestepper(hht)))
+}
+
+#[no_mangle]
+pub extern "C" fn implicit_archive_read() -> usize {
+    let Some(archive) =
+        INPUT.with_borrow(|bytes| ImplicitArchive::from_json(std::str::from_utf8(bytes).ok()?))
+    else {
+        return 0;
+    };
+    let s = archive.settings;
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([
+            f64::from(archive.object_id.unwrap_or(0)),
+            archive.method as usize as f64,
+            s.max_iterations as f64,
+            s.relative_tolerance,
+            s.state_tolerance,
+            s.multiplier_tolerance,
+        ]);
+        data.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn implicit_archive_write() -> usize {
+    write_json(INPUT.with_borrow(|bytes| {
+        let [id, method, max, relative_tolerance, state_tolerance, multiplier_tolerance] =
+            settings_words::<6>(bytes)?;
+        let id = index(id)? as u32;
+        ImplicitArchive {
+            object_id: (id != 0).then_some(id),
+            method: *ImplicitMethod::ALL.get(index(method)?)?,
+            settings: ImplicitSettings {
+                max_iterations: index(max)?,
+                relative_tolerance,
+                state_tolerance,
+                multiplier_tolerance,
+                ..Default::default()
+            },
+        }
+        .to_json()
+    }))
 }

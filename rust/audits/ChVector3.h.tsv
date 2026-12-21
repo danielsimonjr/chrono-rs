@@ -3,7 +3,7 @@ ChVector3()	41	rust/src/math.rs Vec3::ZERO	array	rust/tests/core_values.rs + rus
 ChVector3(Real x, Real y, Real z)	42	rust/src/math.rs Vec3::new	array	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Use a value or assignment. No separate setter required.
 ChVector3(Real a)	43	rust/src/math/vector.rs Vec3::splat	Array.fill	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
 ChVector3(const ChVector3<Real>& other)	44	rust/src/math.rs Vec3: Copy	slice	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
-ChVector3(const ChVector3<RealB>& other)	48	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
+ChVector3(const ChVector3<RealB>& other)	48	rust/src/math/single.rs Vec3f::from	createSingleMath.vector	rust/tests/core_single.rs + rust/tests/core_single.mjs — Component conversion to and from Vec3.
 x()	51	rust/src/math.rs Vec3::x	[0]	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Public field and component of a JS array.
 y()	52	rust/src/math.rs Vec3::y	[1]	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Public field and component of a JS array.
 z()	53	rust/src/math.rs Vec3::z	[2]	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Public field and component of a JS array.
@@ -29,7 +29,7 @@ LengthInf() const	121	rust/src/math/vector.rs Vec3::norm_inf	createVector3Math.l
 operator[](unsigned index)	131	rust/src/math/vector.rs Vec3::Index / IndexMut	[index]	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
 operator[](unsigned index) const	132	rust/src/math/vector.rs Vec3::Index / IndexMut	[index]	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
 operator=(const ChVector3<Real>& other)	135	rust/src/math.rs Vec3: Copy	slice	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
-operator=(const ChVector3<RealB>& other)	139	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
+operator=(const ChVector3<RealB>& other)	139	rust/src/math/single.rs Vec3f::from	createSingleMath.vector	rust/tests/core_single.rs + rust/tests/core_single.mjs — Replace a value with its converted copy.
 operator+() const	142	rust/src/math.rs Vec3: Copy	slice	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
 operator-() const	143	rust/src/math.rs Vec3::Neg	createVector3Math.negate	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
 operator+(const ChVector3<Real>& other) const	146	rust/src/math.rs Vec3::Add	createVector3Math.add	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
@@ -72,7 +72,7 @@ GetOrthogonalVector() const	259	rust/src/math/vector.rs Vec3::chrono_orthogonal	
 ArchiveOut(ChArchiveOut& archive_out)	262	rust/src/chrono_archive/math_archive.rs MathArchive::to_json	writeMathArchive	rust/tests/archive_math.rs + rust/tests/archive_math.mjs — Single named by-value root in a versioned JSON stream.
 ArchiveIn(ChArchiveIn& archive_in)	265	rust/src/chrono_archive/math_archive.rs MathArchive::parse	loadMathArchive	rust/tests/archive_math.rs + rust/tests/archive_math.mjs — Single named by-value root in a versioned JSON stream.
 ChVector3d	288	rust/src/math.rs Vec3	XYZ	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
-ChVector3f	297	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
+ChVector3f	297	rust/src/math/single.rs Vec3f	createSingleMath.vector	rust/tests/core_single.rs + rust/tests/core_single.mjs — Cartesian f32 arithmetic, dot, cross and normalization.
 ChVector3i	306	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
 ChVector3b	315	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
 VNULL	336	rust/src/math.rs Vec3::ZERO	literal array	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.

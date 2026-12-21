@@ -28,3 +28,50 @@ pub extern "C" fn multicore_matrix(code: usize, left_len: usize) -> i32 {
         data.len() as i32
     })
 }
+
+/// All left records followed by all right records. Flag 1 selects f32
+/// arithmetic, with the same f64 transport as the existing Mat33 API.
+#[no_mangle]
+pub extern "C" fn multicore_rectangular(code: usize, left_len: usize, single: u32) -> i32 {
+    use crate::multicore_math::Rectangular;
+    let Some(&op) = Rectangular::ALL.get(code) else {
+        return -1;
+    };
+    let (a, b, _) = op.widths();
+    DATA.with_borrow_mut(|data| {
+        if left_len > MAX_BATCH * a || data.len() > MAX_BATCH * (a + b) {
+            return None;
+        }
+        let (left, right) = data.split_at_checked(left_len)?;
+        *data = match single {
+            0 => op.apply(left, right)?,
+            1 => {
+                let input: Vec<_> = data.iter().map(|&x| x as f32).collect();
+                let (l, r) = input.split_at(left_len);
+                op.apply_f32(l, r)?.into_iter().map(f64::from).collect()
+            }
+            _ => return None,
+        };
+        Some(data.len() as i32)
+    })
+    .unwrap_or(-1)
+}
+
+#[no_mangle]
+pub extern "C" fn multicore_mixed(polar: bool) -> i32 {
+    use crate::multicore_math::{mixed_polar, mixed_svd};
+    DATA.with_borrow_mut(|data| {
+        if data.len() > MAX_BATCH * 9 {
+            return None;
+        }
+        let input: Vec<_> = data.iter().map(|&x| x as f32).collect();
+        let result = if polar {
+            mixed_polar(&input)
+        } else {
+            mixed_svd(&input)
+        }?;
+        *data = result.into_iter().map(f64::from).collect();
+        Some(data.len() as i32)
+    })
+    .unwrap_or(-1)
+}

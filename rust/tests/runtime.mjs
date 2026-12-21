@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 const dir = process.argv[2];
 assert.deepEqual((await readdir(dir)).sort(), [
     "LICENSE", "chrono.mjs", "chrono_rs.wasm", "dem-gpu.mjs", "dem-shader.mjs",
-    "emitter.mjs", "image.mjs", "loads.mjs",
+    "emitter.mjs", "image.mjs", "loads.mjs", "matrix-gpu.mjs",
 ]);
 const notices = await readFile(join(dir, "LICENSE"), "utf8");
 assert.match(notices, /Project Chrono Development Team/);
@@ -38,4 +38,5 @@ assert.equal(emitter.step(0.125).particles[0].mass, 1);
 
 // Loading the optional backend also resolves its shader without requiring an adapter.
 assert.equal(typeof (await load("dem-gpu.mjs")).gpuSolver, "function");
+assert.equal(typeof (await load("matrix-gpu.mjs")).rectangularGpu, "function");
 console.log("Standalone Wasm runtime passed.");

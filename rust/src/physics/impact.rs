@@ -38,25 +38,30 @@ struct Motion {
     omega: Vec3,
 }
 
+pub(super) fn mesh_about_com(body: &Body) -> Result<CollisionMesh, RotationSweepError> {
+    let mesh = body.mesh.as_ref().ok_or(InvalidInput)?;
+    // A displaced reference origin follows an arc, not a straight line.
+    // Bake its attachment into the vertices and turn about the COM.
+    let mesh = if body.reference_to_com == Frame::IDENTITY {
+        mesh.clone()
+    } else {
+        let points = mesh
+            .vertices()
+            .iter()
+            .map(|&p| body.reference_to_com.transform_point(p))
+            .collect();
+        CollisionMesh::from_nodes(points, mesh.faces().to_vec()).ok_or(InvalidInput)?
+    };
+    Ok(mesh)
+}
+
 impl Motion {
     fn new(body: &Body) -> Result<Self, RotationSweepError> {
-        let mesh = body.mesh.as_ref().ok_or(InvalidInput)?;
+        let mesh = mesh_about_com(body)?;
         let (velocity, omega) = if body.fixed {
             (Vec3::ZERO, Vec3::ZERO)
         } else {
             body.limited_velocities()
-        };
-        // A displaced reference origin follows an arc, not a straight line.
-        // Bake its attachment into the vertices and turn about the COM.
-        let mesh = if body.reference_to_com == Frame::IDENTITY {
-            mesh.clone()
-        } else {
-            let points = mesh
-                .vertices()
-                .iter()
-                .map(|&p| body.reference_to_com.transform_point(p))
-                .collect();
-            CollisionMesh::from_nodes(points, mesh.faces().to_vec()).ok_or(InvalidInput)?
         };
         Ok(Self {
             mesh,

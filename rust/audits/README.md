@@ -22,12 +22,12 @@ test evidence can still have an implementation.
 | [ChFrame.h](ChFrame.h.tsv) | 65 | 1 | 1 | 2 |
 | [ChFrameMoving.h](ChFrameMoving.h.tsv) | 72 | 0 | 0 | 1 |
 | [ChMatrix.h](ChMatrix.h.tsv) | 37 | 9 | 9 | 9 |
-| [ChMatrix33.h](ChMatrix33.h.tsv) | 36 | 2 | 2 | 2 |
+| [ChMatrix33.h](ChMatrix33.h.tsv) | 36 | 1 | 1 | 1 |
 | [ChMatrixEigenExtensions.h](ChMatrixEigenExtensions.h.tsv) | 8 | 0 | 0 | 0 |
 | [ChMatrixMBD.h](ChMatrixMBD.h.tsv) | 31 | 0 | 0 | 0 |
 | [ChPlatform.h](ChPlatform.h.tsv) | 9 | 9 | 9 | 9 |
 | [ChQuadrature.h](ChQuadrature.h.tsv) | 27 | 4 | 4 | 4 |
-| [ChQuaternion.h](ChQuaternion.h.tsv) | 130 | 6 | 6 | 6 |
+| [ChQuaternion.h](ChQuaternion.h.tsv) | 130 | 4 | 4 | 4 |
 | [ChRandom.h](ChRandom.h.tsv) | 36 | 6 | 6 | 6 |
 | [ChRealtimeStep.h](ChRealtimeStep.h.tsv) | 2 | 0 | 0 | 0 |
 | [ChRotation.h](ChRotation.h.tsv) | 25 | 0 | 0 | 0 |
@@ -38,7 +38,7 @@ test evidence can still have an implementation.
 | [ChTimer.h](ChTimer.h.tsv) | 8 | 0 | 0 | 0 |
 | [ChTypes.h](ChTypes.h.tsv) | 8 | 8 | 8 | 8 |
 | [ChVector2.h](ChVector2.h.tsv) | 75 | 6 | 6 | 6 |
-| [ChVector3.h](ChVector3.h.tsv) | 99 | 12 | 12 | 12 |
+| [ChVector3.h](ChVector3.h.tsv) | 99 | 9 | 9 | 9 |
 | [ChElementTetraCorot_4.h](ChElementTetraCorot_4.h.tsv) | 35 | 9 | 9 | 9 |
 | [ChFunctionBase.h](ChFunctionBase.h.tsv) | 26 | 5 | 5 | 5 |
 | [ChFunctionDerivative.h](ChFunctionDerivative.h.tsv) | 12 | 4 | 6 | 4 |
@@ -78,7 +78,7 @@ test evidence can still have an implementation.
 | [ChVariablesGeneric.h](ChVariablesGeneric.h.tsv) | 10 | 1 | 1 | 1 |
 | [ChVariablesGenericDiagonalMass.h](ChVariablesGenericDiagonalMass.h.tsv) | 9 | 1 | 1 | 1 |
 | [ChTimestepperHHT.h](ChTimestepperHHT.h.tsv) | 13 | 1 | 1 | 1 |
-| [ChTimestepperImplicit.h](ChTimestepperImplicit.h.tsv) | 81 | 30 | 30 | 30 |
+| [ChTimestepperImplicit.h](ChTimestepperImplicit.h.tsv) | 81 | 16 | 16 | 16 |
 | [ChProfiler.h](ChProfiler.h.tsv) | 40 | 18 | 18 | 18 |
 | [ChMumpsEngine.h](ChMumpsEngine.h.tsv) | 20 | 12 | 12 | 12 |
 | [ChSolverMumps.h](ChSolverMumps.h.tsv) | 9 | 4 | 4 | 4 |
@@ -88,7 +88,7 @@ test evidence can still have an implementation.
 | [ChSystem.i](ChSystem.i.tsv) | 22 | 16 | 16 | 16 |
 | [FMU_WheeledVehicle.h](FMU_WheeledVehicle.h.tsv) | 14 | 4 | 4 | 4 |
 | [ChSpindle.h](ChSpindle.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 2257 | 524 | 534 | 529 |
+| **All reviewed declarations** | 2257 | 504 | 514 | 509 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

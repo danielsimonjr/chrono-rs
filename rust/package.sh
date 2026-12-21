@@ -22,9 +22,10 @@ cat rust/libccd-LICENSE >> "$out/LICENSE"
 printf "\nSEA-Stack (vertical potential-flow calculations)\n\n" >> "$out/LICENSE"
 cat rust/seastack-LICENSE >> "$out/LICENSE"
 if [ "$runtime" = true ]; then
-    # Static imports, plus the lazy particle emitter and WebGPU solver.
+    # Static imports, plus the lazy particle emitter and WebGPU kernels.
     cp rust/web/chrono.mjs rust/web/loads.mjs rust/web/image.mjs \
-        rust/web/emitter.mjs rust/web/dem-gpu.mjs rust/web/dem-shader.mjs "$out/"
+        rust/web/emitter.mjs rust/web/dem-gpu.mjs rust/web/dem-shader.mjs \
+        rust/web/matrix-gpu.mjs "$out/"
     exit 0
 fi
 

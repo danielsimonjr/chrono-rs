@@ -21,11 +21,31 @@ const assert = require("node:assert/strict");
         });
         await page.goto("http://localhost/");
         const result = await page.evaluate(async () => {
-            const { createDem } = await import("./chrono.mjs");
+            const { createDem, createRectangularBatch } = await import("./chrono.mjs");
             const adapter = await navigator.gpu.requestAdapter();
             if (!adapter) throw new Error("No WebGPU adapter");
             const device = await adapter.requestDevice();
             const source = await WebAssembly.compileStreaming(fetch("./chrono_rs.wasm"));
+            // Check the packaged lazy matrix module independently of the particle
+            // kernels. Small dyadic inputs give exact products even with fused
+            // operations, and 67 records exercise a partial second workgroup.
+            const matrices = await createRectangularBatch(source, { precision: "f32" });
+            const shaders = await createRectangularBatch(null, { backend: "webgpu", device });
+            const packed = (width, stride) => Float32Array.from(
+                { length: 67 * width }, (_, i) => ((i * stride) % 23 - 11) / 8);
+            const a = packed(6, 5), b = packed(6, 7), s = packed(6, 3), v = packed(2, 13);
+            for (const [method, left, right] of [
+                ["multiplyVector", a, v], ["symmetricMultiply", s, a],
+                ["transposeProduct", a, b], ["conjugate", a, s],
+            ]) {
+                const expected = await matrices[method](left, right);
+                const actual = await shaders[method](left, right);
+                if (actual.length !== expected.length || actual.some((x, i) => x !== expected[i])) {
+                    throw new Error("WebGPU matrix mismatch in " + method);
+                }
+            }
+            matrices.dispose();
+            shaders.dispose(); // later particle checks reuse this device
             const options = {
                 radius: 0.125, mass: 0.5, stiffness: 2000, damping: 7,
                 min: [-2, -2, 0], max: [2, 2, 3],
