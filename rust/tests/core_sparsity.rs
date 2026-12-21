@@ -96,5 +96,7 @@ fn rejects_invalid_writes_without_losing_previous_values() {
     assert!(m.to_csr().is_err());
     assert!(m.multiply(&[0.; 2]).is_err());
     assert_eq!(m.values(), &[3.]);
-    assert_eq!(m.multiply(&[1., 2., 3.]).unwrap(), [6., 0.]);
+    let y = m.multiply(&[1., 2., 3.]).unwrap();
+    assert_eq!(y, [6., 0.]);
+    assert_eq!(y[1].to_bits(), 0);
 }

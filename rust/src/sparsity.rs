@@ -145,9 +145,11 @@ impl FixedMatrix {
             .offsets()
             .windows(2)
             .map(|span| {
-                let sum: f64 = (span[0]..span[1])
-                    .map(|k| self.values[k] * x[self.pattern.indices()[k]])
-                    .sum();
+                // Chrono starts each row at +0, including an empty row.
+                let mut sum = 0.;
+                for k in span[0]..span[1] {
+                    sum += self.values[k] * x[self.pattern.indices()[k]];
+                }
                 sum.is_finite()
                     .then_some(sum)
                     .ok_or(LinearError::NumericalBreakdown)
