@@ -78,6 +78,10 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
         world.setContactResistance(b, resistance);
         world.setAngularVelocity(b, omega);
         sim.step(dt);
+        const reports = world.contactReports();
+        assert.equal(reports.length, 1);
+        near3(reports[0].force, world.contactLoad(reports[0].b).force);
+        near3(reports[0].torque, world.contactLoad(reports[0].b).torque);
         near3(world.contactLoad(b).force, [0, 0, 20]);
         near3(world.contactLoad(b).torque, torque);
         near3(world.contactLoad(a).torque, torque.map(x => -x));
@@ -87,6 +91,7 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
         const copy = await create(module);
         copy.restore(sim.checkpoint());
         const replay = copy.world ?? copy;
+        assert.deepEqual(replay.contactReports(), []);
         assert.deepEqual(replay.contactResistance(a), world.contactResistance(a));
         assert.deepEqual(replay.contactResistance(b), world.contactResistance(b));
         sim.step(dt);

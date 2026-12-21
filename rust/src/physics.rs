@@ -17,7 +17,7 @@ use crate::loads::{BodyLoad, Bushing};
 use crate::math::{Frame, Quat, Vec3};
 use crate::solver::{Apgd, ChronoPsor, PJacobi};
 use crate::tsda::ForceLaw;
-pub use contact::{ContactLoad, Hit, MeshContactMode};
+pub use contact::{ContactLoad, ContactReport, Hit, MeshContactMode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -613,6 +613,8 @@ pub struct System {
     contact_loads: Vec<ContactLoad>,
     contact_centers: Vec<Vec3>,
     trial_contact_loads: Vec<ContactLoad>,
+    trial_contact_reactions: Vec<ContactLoad>,
+    contact_reports: Vec<ContactReport>,
     pub(crate) nsc: Option<Nsc>,
     smc: Option<Smc>,
 }
@@ -659,6 +661,8 @@ impl System {
             contact_loads: Vec::new(),
             contact_centers: Vec::new(),
             trial_contact_loads: Vec::new(),
+            trial_contact_reactions: Vec::new(),
+            contact_reports: Vec::new(),
             nsc: None,
             smc: None,
         }
@@ -1158,6 +1162,14 @@ impl System {
         }
     }
 
+    /// Individual witnesses and reactions in solver order, including unloaded
+    /// contacts. NSC reports impulses divided by step duration. Unlike
+    /// [Self::contacts], this returns the last successful step's snapshot.
+    /// Empty before stepping, after restore or after a contact-free step.
+    pub fn contact_reports(&self) -> &[ContactReport] {
+        &self.contact_reports
+    }
+
     /// Net rigid contact force and torque on a body, including fixed supports,
     /// during the last successful step. Torque is about the start-of-step
     /// center of mass in world axes. NSC impulses are divided by the step
@@ -1217,11 +1229,14 @@ impl System {
     }
 
     fn apply_contacts(&mut self, dt: f64) -> Result<(), Error> {
-        for &Hit {
-            a: i,
-            b: j,
-            contact: c,
-        } in &self.hits
+        for (
+            &Hit {
+                a: i,
+                b: j,
+                contact: c,
+            },
+            reaction,
+        ) in self.hits.iter().zip(&mut self.trial_contact_reactions)
         {
             let [a, b] = self
                 .next
@@ -1279,6 +1294,7 @@ impl System {
             a.torque -= ra.cross(force);
             b.force += force;
             b.torque += rb.cross(force);
+            reaction.force = force;
             self.trial_contact_loads[i].add(-force, ra);
             self.trial_contact_loads[j].add(force, rb);
         }
@@ -1332,10 +1348,14 @@ impl System {
             load.apply(&mut self.next, self.time)
                 .ok_or(Error::InvalidBody)?;
         }
-        for wheel in &self.wheels {
-            wheel
-                .apply(&mut self.next, &self.wheel_terrain)
-                .ok_or(Error::InvalidBody)?;
+        let mut bristles = Vec::new();
+        for (id, wheel) in self.wheels.iter().enumerate() {
+            if let Some(next) = wheel
+                .apply(&mut self.next, &self.wheel_terrain, dt)
+                .ok_or(Error::InvalidBody)?
+            {
+                bristles.push((id, next));
+            }
         }
         self.trial_hydraulics.clone_from(&self.hydraulics);
         for mount in &mut self.trial_hydraulics {
@@ -1375,6 +1395,16 @@ impl System {
         // Most mechanisms have no collision geometry. Use an empty load
         // buffer in contact-free steps, including the first after separation.
         self.trial_contact_loads.clear();
+        self.trial_contact_reactions.clear();
+        let count = self.hits.len();
+        self.trial_contact_reactions
+            .try_reserve(count)
+            .map_err(|_| Error::InvalidBody)?;
+        self.contact_reports
+            .try_reserve(count.saturating_sub(self.contact_reports.len()))
+            .map_err(|_| Error::InvalidBody)?;
+        self.trial_contact_reactions
+            .resize(count, ContactLoad::default());
         if !self.hits.is_empty() {
             self.trial_contact_loads
                 .resize(self.bodies.len(), ContactLoad::default());
@@ -1401,6 +1431,7 @@ impl System {
             material,
             hits: &self.hits,
             loads: &mut self.trial_contact_loads,
+            reactions: &mut self.trial_contact_reactions,
             local_spins: &local_spins,
         });
         let projection = if !self.joints.is_empty() || contacts.is_some() || shafts.is_some() {
@@ -1504,9 +1535,13 @@ impl System {
         if self
             .trial_contact_loads
             .iter()
+            .chain(&self.trial_contact_reactions)
             .any(|load| !load.force.is_finite() || !load.torque.is_finite())
         {
             return Err(Error::InvalidBody);
+        }
+        for (id, next) in bristles {
+            self.wheels[id].commit_bristles(next);
         }
         if let (Some(grid), Some(trial)) = (&mut self.scm, soil) {
             grid.commit(trial);
@@ -1518,6 +1553,18 @@ impl System {
             self.contact_centers
                 .extend(self.bodies.iter().map(|b| b.position));
         }
+        self.contact_reports.clear();
+        self.contact_reports
+            .extend(
+                self.hits
+                    .iter()
+                    .zip(&self.trial_contact_reactions)
+                    .map(|(&hit, r)| ContactReport {
+                        hit,
+                        force: r.force,
+                        torque: r.torque,
+                    }),
+            );
         std::mem::swap(&mut self.contact_loads, &mut self.trial_contact_loads);
         self.reactions = projection.drives;
         self.prismatic_reactions = projection.sliders;

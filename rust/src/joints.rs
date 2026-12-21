@@ -395,6 +395,7 @@ pub(crate) struct ContactStep<'a> {
     pub material: Nsc,
     pub hits: &'a [Hit],
     pub loads: &'a mut [ContactLoad],
+    pub reactions: &'a mut [ContactLoad],
     pub local_spins: &'a [Vec3],
 }
 
@@ -860,14 +861,20 @@ pub(crate) fn project(
             .universals
             .push((index, JointReaction { force, torque }));
     }
-    if let Some(ContactStep { hits, loads, .. }) = contacts {
+    if let Some(ContactStep {
+        hits,
+        loads,
+        reactions,
+        ..
+    }) = contacts
+    {
         contact::accumulate(
             hits,
             &friction,
             &constraints[contact_start..],
             previous,
             dt,
-            loads,
+            (loads, reactions),
             coupled,
         )?;
     }

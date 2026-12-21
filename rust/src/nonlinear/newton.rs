@@ -35,6 +35,16 @@ pub(super) fn advance(
     load: &[f64],
     dt: f64,
 ) -> Result<State, LinearError> {
+    trial(model, state, load, dt, None)
+}
+
+pub(super) fn trial(
+    model: &Network,
+    state: &State,
+    load: &[f64],
+    dt: f64,
+    relative_tolerance: Option<f64>,
+) -> Result<State, LinearError> {
     let time = state.time + dt;
     if !time.is_finite() || time <= state.time {
         return Err(LinearError::NumericalBreakdown);
@@ -54,7 +64,12 @@ pub(super) fn advance(
     // As in ChTimestepperHHT::PrepareStep without step control, the first
     // iterate uses zero endpoint acceleration.
     let n = model.masses.len();
-    let mut acceleration = vec![0.; n];
+    let mut acceleration = if relative_tolerance.is_some() {
+        state.acceleration.clone()
+    } else {
+        vec![0.; n]
+    };
+    let mut converged = false;
     let mut displacement = vec![0.; n];
     let mut velocity = vec![0.; n];
     let mut rhs = vec![0.; n];
@@ -91,7 +106,7 @@ pub(super) fn advance(
             }
             residual = residual.max(rhs[i].abs());
         }
-        if residual <= model.options.tolerance {
+        if converged || (relative_tolerance.is_none() && residual <= model.options.tolerance) {
             // Store the actual endpoint force. The weighted force was used
             // only for this step's acceleration balance.
             // This history belongs to the candidate endpoint, so a failed
@@ -119,6 +134,24 @@ pub(super) fn advance(
             &rhs,
             matches!(model.elements, super::Elements::Spatial(_)),
         )?;
+        if let Some(rtol) = relative_tolerance {
+            // ChTimestepperImplicit checks the residual before the current
+            // correction and the WRMS update against the previous step.
+            // Still apply the correction and re-evaluate the endpoint for
+            // committed material history and diagnostics.
+            let atol = model.options.tolerance;
+            let mut norm = 0_f64;
+            let mut wrms = 0_f64;
+            for ((r, da), a) in rhs.iter().zip(&correction).zip(&state.acceleration) {
+                let scale = rtol * a.abs() + atol;
+                if !scale.is_finite() {
+                    return Err(LinearError::NumericalBreakdown);
+                }
+                norm = norm.hypot(r / weight);
+                wrms = wrms.hypot(da / scale);
+            }
+            converged = norm < atol || wrms < (n as f64).sqrt();
+        }
         for (a, delta) in acceleration.iter_mut().zip(correction) {
             *a += delta;
             if !a.is_finite() {

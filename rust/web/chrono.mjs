@@ -431,6 +431,21 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             vector(acceleration), vector(angularAcceleration));
         return readFrame(body, kind);
     }
+    function readContacts(count, stride) {
+        if (!count) return [];
+        const data = geometryResult(wasm, count);
+        const xyz = start => Array.from(data.subarray(start, start + 3));
+        return Array.from({ length: count / stride }, (_, i) => {
+            const k = i * stride;
+            const hit = { a: data[k], b: data[k + 1], depth: data[k + 2], effectiveRadius: data[k + 3],
+                normal: xyz(k + 4), pointA: xyz(k + 7), pointB: xyz(k + 10) };
+            if (stride === 19) {
+                hit.force = xyz(k + 13);
+                hit.torque = xyz(k + 16);
+            }
+            return hit;
+        });
+    }
     function bodyLoad(read, body, ...args) {
         check(typeof read === "function" && read(id(body), ...args) === 6);
         const data = Array.from(geometryResult(wasm, 6));
@@ -589,6 +604,16 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const handle = wasm.wheel_add(spindle, offset, hasTire);
             check(handle >= 0);
             return handle;
+        },
+        // Add a TMeasy tire to a bare wheel, including a vehicle assembly rim.
+        fitTMeasy(handle, tireJSON) {
+            writeText(wasm, tireJSON);
+            check(wasm.wheel_fit_tmeasy(index(handle, 2 ** 31)));
+        },
+        // Committed longitudinal and lateral tread deflections in metres.
+        tmeasyBristles(handle) {
+            check(wasm.wheel_tmeasy_bristles(index(handle, 2 ** 31)) === 2);
+            return Array.from(geometryResult(wasm, 2));
         },
         setWheelRoad(handle, point = [0, 0, 0], normal = [0, 0, 1], friction = 0.8) {
             check(Number.isFinite(friction) && friction >= 0);
@@ -1032,17 +1057,9 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                     normal: xyz(k + 8), depth: values[k + 11] };
             });
         },
-        contacts() {
-            const count = wasm.contact_geometry();
-            if (!count) return [];
-            const data = geometryResult(wasm, count);
-            const xyz = start => Array.from(data.subarray(start, start + 3));
-            return Array.from({ length: count / 13 }, (_, i) => {
-                const k = i * 13;
-                return { a: data[k], b: data[k + 1], depth: data[k + 2], effectiveRadius: data[k + 3],
-                    normal: xyz(k + 4), pointA: xyz(k + 7), pointB: xyz(k + 10) };
-            });
-        },
+        contacts() { return readContacts(wasm.contact_geometry(), 13); },
+        // World force and direct rolling/spinning couple on B at the last accepted step.
+        contactReports() { return readContacts(wasm.contact_reports(), 19); },
         setNsc(material = {}) {
             if (material === null) {
                 check(wasm.set_nsc(false, 0, 0, 0, 0, 0));
@@ -2593,21 +2610,48 @@ export async function createThermalMesh(source) {
     };
 }
 
-function buildFrame(wasm, nodes, beams) {
+function buildFrame(wasm, nodes, beams, allowSections = false) {
     for (const { position, fixed = false, force = [0, 0, 0], torque = [0, 0, 0] } of nodes) {
         check(typeof fixed === "boolean");
         wasm.frame_node(...vector(position), fixed, ...vector(force), ...vector(torque));
     }
-    for (const { a, b, up, ea, gj, eiy, eiz } of beams) {
+    for (const { a, b, up, ea, gj, eiy, eiz, section } of beams) {
         check([ea, gj, eiy, eiz].every(Number.isFinite));
         wasm.frame_beam(index(a, nodes.length), index(b, nodes.length), ...vector(up), ea, gj, eiy, eiz);
+        if (section !== undefined) {
+            check(allowSections && typeof wasm.frame_section === "function");
+            check(section && typeof section === "object" && !Array.isArray(section)
+                && Object.keys(section).every(k => ["centroid", "shearCenter", "rotation"].includes(k)));
+            const { centroid = [0, 0], shearCenter = [0, 0], rotation = 0 } = section;
+            check(centroid?.length === 2 && shearCenter?.length === 2);
+            const values = [centroid[0], centroid[1], shearCenter[0], shearCenter[1], rotation];
+            check(values.every(Number.isFinite) && wasm.frame_section(...values));
+        }
     }
 }
 
 export async function solveFrame(source, nodes, beams) {
     const wasm = await instantiate(source);
-    buildFrame(wasm, nodes, beams);
+    buildFrame(wasm, nodes, beams, true);
     check(wasm.frame_solve());
+    return frameDisplacements(wasm, nodes);
+}
+
+// Optional per-beam section {centroid:[Cy,Cz], shearCenter:[Sy,Sz], rotation}
+// uses local y,z offsets in metres and Chrono's section rotation in radians.
+// Reactions are world forces and moments on the structure at each clamp.
+export async function solveFrameSections(source, nodes, beams) {
+    const wasm = await instantiate(source);
+    buildFrame(wasm, nodes, beams, true);
+    check(typeof wasm.frame_solve_sections === "function" && wasm.frame_solve_sections());
+    const reactions = nodes.map((_, i) => {
+        const data = sample(wasm.frame_reaction, 6, i);
+        return { force: data.slice(0, 3), torque: data.slice(3) };
+    });
+    return { displacements: frameDisplacements(wasm, nodes), reactions };
+}
+
+function frameDisplacements(wasm, nodes) {
     return nodes.map((_, i) => {
         const data = sample(wasm.frame_read, 6, i);
         return { translation: data.slice(0, 3), rotation: data.slice(3) };
@@ -2733,12 +2777,13 @@ async function projectedInput(source, diagonal, vector, rows, friction, maxItera
     check((size + entries + (method === "apgd" || method === "bb" ? n : 0)) * maxIterations <= 100000000);
 
     const wasm = await instantiate(source);
+    if (method === "admm") check(typeof wasm.solve_admm_contacts === "function" && !resistance && size === contactRows);
     if (method === "bb") check(typeof wasm.solve_bb_contacts === "function" && !resistance && size === contactRows);
     if (method === "apgd") check(typeof wasm.solve_apgd === "function");
     if (method === "chrono-psor") check(typeof wasm.solve_chrono_psor === "function");
     if (method === "lumped-psor") check(typeof wasm.solve_lumped_psor === "function");
     // Preserve the original Jacobi scalar and sliding-only entry points.
-    const width = (method === "pjacobi" || method === "bb") && !resistance ? 1 : 3;
+    const width = (method === "pjacobi" || method === "bb" || method === "admm") && !resistance ? 1 : 3;
     const put = writeDiagonal(wasm, diagonal, vector, n, 7 * size + 2 * entries + width * contacts);
     for (const row of rows) {
         const { jacobian, unilateral = false, lower, upper, bias = 0, compliance = 0, lambda = 0, ...extra } = row;
@@ -3367,6 +3412,19 @@ function networkApi(wasm, n) {
             check(Number.isFinite(dt) && dt > 0 && load?.length === n);
             writeVectors(wasm, wasm.mesh_values, load);
             networkStatus(wasm.network_step(dt));
+        },
+        stepControlled(dt, load = zero, {
+            stepSize = 0, successfulSteps = 0, minStep = 1e-10, relativeTolerance = 1e-4, maxAttempts = 256,
+        } = {}) {
+            check([dt, stepSize, minStep, relativeTolerance].every(Number.isFinite) && load?.length === n);
+            check(Number.isInteger(successfulSteps) && successfulSteps >= 0 && successfulSteps < 2 ** 32);
+            check(Number.isInteger(maxAttempts) && maxAttempts > 0 && maxAttempts <= 256);
+            writeVectors(wasm, wasm.mesh_values, load);
+            networkStatus(wasm.network_controlled(dt, stepSize, successfulSteps, minStep,
+                relativeTolerance, maxAttempts), 5);
+            const [h, streak, accepted, rejected, iterations] = geometryResult(wasm, 5);
+            return { stepSize: h, successfulSteps: streak, minStep, relativeTolerance, maxAttempts,
+                accepted, rejected, iterations };
         },
         stepRamp(dt, load, maxHalvings = 6) {
             check(Number.isFinite(dt) && dt > 0 && load?.length === n);
@@ -4999,22 +5057,28 @@ function plasticResponse(wasm, count, expected = 64) {
 
 // Total engineering strain in xx, yy, zz, xy, yz, xz order. The tangent is
 // the row-major 6x6 derivative of stress with respect to the supplied strain.
-function materialPoint(wasm, initialize, update, state, expected) {
+function materialPoint(wasm, initialize, update, state, expected, increment) {
     function reset() {
         check(initialize() === 1);
     }
-    function evaluate(strain, commit) {
+    function evaluate(strain, commit, apply) {
         check(strain?.length === 6);
         writeVectors(wasm, wasm.mesh_values, strain);
-        return plasticResponse(wasm, update(commit), expected);
+        return plasticResponse(wasm, apply(commit), expected);
     }
     reset();
-    return {
-        trial: strain => evaluate(strain, false),
-        update: strain => evaluate(strain, true),
+    const point = {
+        trial: strain => evaluate(strain, false, update),
+        update: strain => evaluate(strain, true, update),
         state: () => plasticResponse(wasm, state(), expected),
         reset,
     };
+    if (increment) {
+        // Add to the previous elastic strain. Results still report total strain and work.
+        point.trialIncrement = delta => evaluate(delta, false, increment);
+        point.updateIncrement = delta => evaluate(delta, true, increment);
+    }
+    return point;
 }
 
 export async function createVonMises(source, { young, poisson, elasticYield } = {}) {
@@ -5022,7 +5086,7 @@ export async function createVonMises(source, { young, poisson, elasticYield } = 
     check(young > 0 && poisson > -1 && poisson < 0.5 && elasticYield > 0);
     const wasm = await instantiate(source);
     return materialPoint(wasm, () => wasm.plastic_new(young, poisson, elasticYield),
-        wasm.plastic_update, wasm.plastic_state, 64);
+        wasm.plastic_update, wasm.plastic_state, 64, wasm.plastic_increment);
 }
 
 function checkCone(intercept, alpha, dilatancy) {
@@ -7754,12 +7818,7 @@ function compliantGearFields([slip, rate, toothTorque, a, b, energy, lossPower])
     return { slip, rate, toothTorque, torques: [a, b], energy, lossPower };
 }
 
-// Standalone compliant gear pair with Chrono's fixed-step HHT algorithm.
-export async function createShaftGear(source, options) {
-    check(options && typeof options === "object");
-    const { shafts, ratio, stiffness, damping = 0, alpha = -0.2, multiplier = 0 } = options;
-    check(Array.isArray(shafts) && shafts.length === 2 &&
-        [ratio, stiffness, damping, alpha, multiplier].every(Number.isFinite));
+function gearShaftInput(shafts) {
     const input = [];
     for (const shaft of shafts) {
         check(shaft && typeof shaft === "object");
@@ -7767,6 +7826,16 @@ export async function createShaftGear(source, options) {
         check(typeof fixed === "boolean");
         input.push(inertia, angle, speed, Number(fixed), acceleration);
     }
+    return input;
+}
+
+// Standalone compliant gear pair with Chrono's fixed-step HHT algorithm.
+export async function createShaftGear(source, options) {
+    check(options && typeof options === "object");
+    const { shafts, ratio, stiffness, damping = 0, alpha = -0.2, multiplier = 0 } = options;
+    check(Array.isArray(shafts) && shafts.length === 2 &&
+        [ratio, stiffness, damping, alpha, multiplier].every(Number.isFinite));
+    const input = gearShaftInput(shafts);
     const wasm = await instantiate(source);
     writeVectors(wasm, wasm.mesh_values, input);
     check(wasm.gear_pair_init && wasm.gear_pair_init(ratio, stiffness, damping, alpha, multiplier));
@@ -8405,4 +8474,120 @@ export async function parseStep(source, text) {
     });
     check(cursor === count);
     return shapes;
+}
+
+// Cold-start BASIC or NESTEROV ADMM for up to 85 sliding contacts. On
+// exhaustion lambda can lie outside the cone. Nesterov residuals precede
+// extrapolation of the final impulses and velocities.
+export async function solveAdmmContacts(source, inverseMass, freeVelocity, rows, options = {}) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const { maxIterations = 50, primalTolerance = 1e-6, dualTolerance = 1e-6, rho = 0.1,
+        sigma = 1e-6, adaptive = true, acceleration = "basic", friction = [], ...unknown } = options;
+    check(Object.keys(unknown).length === 0 && typeof adaptive === "boolean");
+    check(acceleration === "basic" || acceleration === "nesterov");
+    checkProjectedSettings(maxIterations, primalTolerance);
+    check([dualTolerance, rho, sigma].every(v => Number.isFinite(v) && v >= 0) && rho > 0);
+    check(rows?.length <= 255);
+    const { wasm, n, size, entries, contacts } =
+        await projectedInput(source, inverseMass, freeVelocity, rows, friction, maxIterations, "admm");
+    const solve = acceleration === "basic" ? wasm.solve_admm_contacts : wasm.solve_admm_nesterov;
+    check(typeof solve === "function");
+    const count = solve(n, size, entries, contacts, maxIterations,
+        primalTolerance, dualTolerance, rho, sigma, adaptive);
+    if (count === -3) throw new RangeError("ADMM numerical overflow");
+    check(count === 4 + n + size);
+    const data = geometryResult(wasm, count);
+    return {
+        iterations: data[0], primal: data[1], dual: data[2], converged: Boolean(data[3]),
+        velocity: data.subarray(4, 4 + n), lambda: data.subarray(4 + n),
+    };
+}
+
+// Evaluate a reduced floating-frame component. All matrices are flat and
+// row-major. The model uses ChFfrfReducedModel's Kbar, Rbar, Gamma, M0, C, H.
+// Boundary positions are arrays of xyz, rotations are optional wxyz arrays.
+export async function createFfrf(source, { boundary, rotations = [], stiffness, damping, gamma, m0, c, h }) {
+    const n = Math.sqrt(stiffness?.length);
+    check(Number.isInteger(n) && n >= 6 && n <= 85);
+    const d = n + 6, width = rotations?.length === 0 ? 3 : 6;
+    check(Array.isArray(boundary) && boundary.length >= 1 && boundary.length * width <= n);
+    const count = boundary.length;
+    check(Array.isArray(rotations) && (width === 3 || rotations.length === count));
+    const constants = [];
+    function append(values, length) {
+        check(values?.length === length);
+        for (let i = 0; i < length; ++i) {
+            const x = values[i];
+            check(Number.isFinite(x));
+            constants.push(x);
+        }
+    }
+    for (const point of boundary) append(point, 3);
+    for (const rotation of rotations) append(rotation, 4);
+    append(stiffness, n * n);
+    append(damping === undefined ? new Float64Array(n * n) : damping, n * n);
+    append(gamma, 6 * n);
+    append(m0, d * d);
+    append(c, 3 * n * d);
+    append(h, 9 * n * n);
+    const wasm = await instantiate(source);
+    return {
+        // Speed order is boundary nodes, frame, modal tail. Translations
+        // use world axes and angular velocities use the respective local axes.
+        evaluate({ rotation = [1, 0, 0, 0], gravity = [0, 0, 0], q, speed }) {
+            check(rotation?.length === 4 && gravity?.length === 3 && q?.length === n && speed?.length === d);
+            writeVectors(wasm, wasm.mesh_values, constants, rotation, gravity, q, speed);
+            const size = wasm.ffrf_evaluate(n, count, width);
+            check(size === n + 8 * d + 2 * d * d + 12);
+            const data = geometryResult(wasm, size);
+            let offset = 0;
+            const read = length => data.subarray(offset, offset += length);
+            return {
+                elasticRate: read(n), convective: read(d), localMass: read(d * d), mass: read(d * d),
+                force: read(d), constraint: read(6), constraintRate: read(6), jacobian: read(6 * d),
+            };
+        },
+    };
+}
+
+// Fixed-step HHT for a serial chain. Gear i connects shaft i to shaft i+1.
+// Each report separates physical tooth torques from the solver reactions.
+export async function createShaftGearChain(source, options) {
+    check(options && typeof options === "object");
+    const { shafts, gears, alpha = -.2 } = options;
+    check(Array.isArray(shafts) && shafts.length >= 2 && shafts.length <= 4096 &&
+        Array.isArray(gears) && gears.length === shafts.length - 1 && Number.isFinite(alpha));
+    const count = shafts.length;
+    const input = gearShaftInput(shafts);
+    for (const gear of gears) {
+        check(gear && typeof gear === "object");
+        const { ratio, stiffness, damping = 0, multiplier = 0 } = gear;
+        input.push(ratio, stiffness, damping, multiplier);
+    }
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, input);
+    check(wasm.gear_chain_init && wasm.gear_chain_init(count, alpha));
+    const state = () => {
+        const values = geometryResult(wasm, wasm.gear_chain_state());
+        return {
+            shafts: Array.from({ length: count }, (_, i) => ({
+                angle: values[3 * i], speed: values[3 * i + 1], acceleration: values[3 * i + 2],
+            })),
+            gears: Array.from({ length: count - 1 }, (_, i) => {
+                const j = 3 * count + 10 * i;
+                return { ...compliantGearFields(values.subarray(j, j + 7)),
+                    reactions: [values[j + 7], values[j + 8]], multiplier: values[j + 9] };
+            }),
+        };
+    };
+    return {
+        state,
+        step(dt, torques) {
+            check(Number.isFinite(dt) && (Array.isArray(torques) || ArrayBuffer.isView(torques)) &&
+                torques.length === count);
+            writeVectors(wasm, wasm.mesh_values, torques);
+            check(wasm.gear_chain_step(dt));
+            return state();
+        },
+    };
 }

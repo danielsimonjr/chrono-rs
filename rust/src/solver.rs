@@ -6,6 +6,7 @@
 //! Inputs are free velocities and a diagonal inverse mass matrix. The
 //! coulomb module handles grouped contact rows with a friction disk.
 
+mod admm;
 mod apgd;
 mod bb;
 mod cone;
@@ -16,6 +17,7 @@ mod refine;
 pub use pjacobi::{ChronoPsor, JacobiSolution, PJacobi, ProjectedSweep};
 pub(crate) use refine::refine;
 pub mod coulomb;
+pub use admm::{Admm, AdmmSolution};
 pub use apgd::{Apgd, ApgdSolution};
 pub use bb::{Bb, BbContactSolution};
 

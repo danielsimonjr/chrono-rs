@@ -1,5 +1,5 @@
 //! Wheels mounted on rigid spindle bodies, following ChWheel and ChForceElementTire.
-//! The spindle owns all mass and rotational inertia. A fitted Fiala tire samples
+//! The spindle owns all mass and rotational inertia. A fitted Fiala or TMeasy tire samples
 //! rigid terrain and contributes a force and moment before each step.
 
 use crate::{
@@ -12,8 +12,10 @@ mod checkpoint;
 mod fiala;
 mod json;
 mod rig;
+mod tmeasy;
 pub use fiala::FialaTire;
 pub use rig::{RigExchange, RigState, SlipActuation, SlipRig};
+pub use tmeasy::TMeasyTire;
 
 /// Rim properties from a Chrono Wheel file. The dimensions are for display
 /// only and are both zero when the file omits visualization.
@@ -60,11 +62,22 @@ pub(crate) struct Wheel {
     spindle: usize,
     offset: f64,
     road: Option<Terrain>,
-    tire: Option<FialaTire>,
+    tire: Option<Tire>,
+}
+
+#[derive(Clone, Debug)]
+enum Tire {
+    Fiala(FialaTire),
+    TMeasy(TMeasyTire, [f64; 2]),
 }
 
 impl Wheel {
-    fn state(&self, bodies: &[Body], terrain: &Terrain) -> Option<WheelState> {
+    fn sample(
+        &self,
+        bodies: &[Body],
+        terrain: &Terrain,
+        dt: f64,
+    ) -> Option<(WheelState, Option<[f64; 2]>)> {
         let body = bodies.get(self.spindle)?;
         body.validate().ok()?;
         let local = self.offset * Vec3::Y;
@@ -92,45 +105,64 @@ impl Wheel {
         if !state.position.is_finite() || !state.velocity.is_finite() || !state.omega.is_finite() {
             return None;
         }
-        if let Some(tire) = &self.tire {
-            state.contact(tire, axle, self.road.as_ref().unwrap_or(terrain))?;
-        }
-        Some(state)
-    }
-
-    pub(crate) fn apply(&self, bodies: &mut [Body], terrain: &Terrain) -> Option<()> {
-        if self.tire.is_some() {
-            let state = self.state(bodies, terrain)?;
-            let spindle = &mut bodies[self.spindle];
-            spindle.apply_force_at(state.force, state.position);
-            spindle.apply_torque(state.moment);
-            spindle.validate().ok()?;
-        }
-        Some(())
-    }
-}
-
-impl WheelState {
-    // ChTire::DiscTerrainCollision1pt first samples below the lowest disc
-    // point, then at the projection of the center onto the local road.
-    fn contact(&mut self, tire: &FialaTire, axle: Vec3, terrain: &Terrain) -> Option<()> {
-        let Some(patch) = terrain
+        let Some(tire) = &self.tire else {
+            return Some((state, None));
+        };
+        let (radius, width) = match tire {
+            Tire::Fiala(t) => (t.radius, t.patch.width),
+            Tire::TMeasy(t, _) => (t.radius, t.width),
+        };
+        let patch = self
+            .road
+            .as_ref()
+            .unwrap_or(terrain)
             .disc_contact(
-                self.position,
+                state.position,
                 axle,
-                tire.radius,
-                tire.patch.width,
+                radius,
+                width,
                 crate::terrain::DiscMethod::Single,
             )
-            .ok()?
-        else {
-            return Some(());
+            .ok()?;
+        let next = match (tire, patch) {
+            (Tire::Fiala(tire), Some(patch)) => {
+                let (force, moment) = tire.patch_wrench(patch, state.velocity, state.omega)?;
+                state.depth = patch.depth;
+                state.force = force;
+                state.moment = moment + (patch.point - state.position).cross(force);
+                state.moment.is_finite().then_some(())?;
+                None
+            }
+            (Tire::Fiala(_), None) => None,
+            (Tire::TMeasy(tire, old), Some(patch)) => {
+                Some(tire.contact(&mut state, patch, *old, dt)?)
+            }
+            (Tire::TMeasy(..), None) => Some([0.; 2]),
         };
-        let (force, moment) = tire.patch_wrench(patch, self.velocity, self.omega)?;
-        self.depth = patch.depth;
-        self.force = force;
-        self.moment = moment + (patch.point - self.position).cross(force);
-        self.moment.is_finite().then_some(())
+        Some((state, next))
+    }
+
+    pub(crate) fn apply(
+        &self,
+        bodies: &mut [Body],
+        terrain: &Terrain,
+        dt: f64,
+    ) -> Option<Option<[f64; 2]>> {
+        if self.tire.is_none() {
+            return Some(None);
+        }
+        let (state, next) = self.sample(bodies, terrain, dt)?;
+        let spindle = &mut bodies[self.spindle];
+        spindle.apply_force_at(state.force, state.position);
+        spindle.apply_torque(state.moment);
+        spindle.validate().ok()?;
+        Some(next)
+    }
+
+    pub(crate) fn commit_bristles(&mut self, next: [f64; 2]) {
+        if let Some(Tire::TMeasy(_, old)) = &mut self.tire {
+            *old = next
+        }
     }
 }
 
@@ -156,8 +188,9 @@ impl FialaTire {
         if velocity.x.abs() <= crate::joints::VELOCITY_TOLERANCE {
             velocity.x = 0.;
         }
-        let [fx, fy, fz, my, mz] =
-            self.contact_validated(depth, velocity, omega, patch.friction)?;
+        // ChFialaTire::Synchronize applies these limits in single precision.
+        let friction = patch.friction.clamp(f64::from(0.1_f32), 1.);
+        let [fx, fy, fz, my, mz] = self.contact_validated(depth, velocity, omega, friction)?;
         let force = forward * fx + lateral * fy + normal * fz;
         let moment = lateral * my + normal * mz;
         (force.is_finite() && moment.is_finite()).then_some((force, moment))
@@ -179,15 +212,64 @@ impl System {
         if !spec.valid() || !offset.is_finite() || tire.as_ref().is_some_and(|t| !t.valid()) {
             return None;
         }
+        self.mount(spindle, spec, offset, tire.map(Tire::Fiala))
+    }
+
+    /// Mount a load-estimated TMeasy tire with initially unstressed tread.
+    /// The bristle integration interval equals the accepted system step.
+    pub fn add_tmeasy_wheel(
+        &mut self,
+        spindle: usize,
+        spec: WheelSpec,
+        offset: f64,
+        tire: TMeasyTire,
+    ) -> Option<usize> {
+        if !spec.valid() || !offset.is_finite() || !tire.valid() {
+            return None;
+        }
+        self.mount(spindle, spec, offset, Some(Tire::TMeasy(tire, [0.; 2])))
+    }
+
+    /// Fit a bare rim, e.g. on a vehicle assembled from a manifest.
+    /// Adding tire inertia to an already fitted wheel is rejected.
+    pub fn fit_tmeasy(&mut self, id: usize, tire: TMeasyTire) -> Option<()> {
+        let mut wheel = self.wheels.get(id)?.clone();
+        if !tire.valid() || wheel.tire.is_some() {
+            return None;
+        }
+        wheel.tire = Some(Tire::TMeasy(tire, [0.; 2]));
+        wheel.sample(self.bodies(), &self.wheel_terrain, 0.)?;
+        self.body_mut(wheel.spindle)?
+            .add_mass_properties(tire.mass, tire.inertia)?;
+        self.wheels[id] = wheel;
+        Some(())
+    }
+
+    /// Committed longitudinal and lateral tread deflections, in metres.
+    pub fn tmeasy_bristles(&self, id: usize) -> Option<[f64; 2]> {
+        match &self.wheels.get(id)?.tire {
+            Some(Tire::TMeasy(_, b)) => Some(*b),
+            _ => None,
+        }
+    }
+
+    fn mount(
+        &mut self,
+        spindle: usize,
+        spec: WheelSpec,
+        offset: f64,
+        tire: Option<Tire>,
+    ) -> Option<usize> {
         let wheel = Wheel {
             spindle,
             offset,
             tire,
             road: None,
         };
-        wheel.state(self.bodies(), &self.wheel_terrain)?;
+        wheel.sample(self.bodies(), &self.wheel_terrain, 0.)?;
         let (mass, inertia) = match &wheel.tire {
-            Some(t) => (spec.mass + t.mass, spec.inertia + t.inertia),
+            Some(Tire::Fiala(t)) => (spec.mass + t.mass, spec.inertia + t.inertia),
+            Some(Tire::TMeasy(t, _)) => (spec.mass + t.mass, spec.inertia + t.inertia),
             None => (spec.mass, spec.inertia),
         };
         self.body_mut(spindle)?.add_mass_properties(mass, inertia)?;
@@ -233,8 +315,11 @@ impl System {
 
     /// Evaluate the current state without accumulating loads or advancing time.
     pub fn wheel_state(&self, id: usize) -> Option<WheelState> {
-        self.wheels
-            .get(id)?
-            .state(self.bodies(), &self.wheel_terrain)
+        Some(
+            self.wheels
+                .get(id)?
+                .sample(self.bodies(), &self.wheel_terrain, 0.)?
+                .0,
+        )
     }
 }

@@ -40,11 +40,23 @@ impl ContactLoad {
 }
 
 /// Body IDs are ordered to match the witness points and A-to-B normal.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hit {
     pub a: usize,
     pub b: usize,
     pub contact: Contact,
+}
+
+/// One rigid contact from the last accepted step. Both reactions act on
+/// body B in world coordinates. Body A receives their opposites.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContactReport {
+    /// Geometry used by the solver, before integrating the bodies.
+    pub hit: Hit,
+    /// Contact force in N, including friction.
+    pub force: Vec3,
+    /// Direct rolling/spinning couple in N·m, excluding the moment of the force.
+    pub torque: Vec3,
 }
 
 impl Body {

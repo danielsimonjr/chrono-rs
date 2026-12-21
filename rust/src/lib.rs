@@ -36,6 +36,7 @@ pub mod driver;
 pub mod driving;
 pub mod eigen3;
 pub mod fea;
+pub mod ffrf;
 pub mod field;
 pub mod flex;
 pub mod fluid;

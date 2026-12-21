@@ -238,6 +238,7 @@ mod distribution;
 mod double;
 mod eigen3;
 mod emitter;
+mod ffrf;
 mod fluid;
 mod fmi2;
 mod function_analysis;

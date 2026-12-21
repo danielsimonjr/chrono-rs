@@ -69,9 +69,54 @@ impl Link {
     }
 }
 
+// Both isolated pairs and serial trains use the HHT acceleration form.
+pub(super) struct HhtStep {
+    dt: f64,
+    beta: f64,
+    gamma: f64,
+    dx: f64,
+    dv: f64,
+}
+
+impl HhtStep {
+    pub(super) fn new(dt: f64, alpha: f64) -> Option<Self> {
+        if dt <= 0. || !dt.is_finite() {
+            return None;
+        }
+        let gamma = 0.5 - alpha;
+        let beta = (1. - alpha).powi(2) * 0.25;
+        Some(Self {
+            dt,
+            gamma,
+            beta,
+            dx: dt * dt * beta,
+            dv: dt * gamma,
+        })
+    }
+
+    pub(super) fn effective(&self, stiffness: f64, damping: f64) -> Option<f64> {
+        let k = stiffness * self.dx + damping * self.dv;
+        (k.is_finite() && k > 0.).then_some(k)
+    }
+
+    pub(super) fn predict(&self, s: &mut Shaft, torque: f64, a: f64) -> Option<()> {
+        s.torque = torque;
+        s.angle += self.dt * s.speed;
+        s.angle += self.dt * self.dt * (0.5 - self.beta) * a;
+        s.speed += self.dt * (1. - self.gamma) * a;
+        s.valid().then_some(())
+    }
+
+    pub(super) fn correct(&self, s: &mut Shaft, a: f64) -> Option<()> {
+        s.angle += self.dx * a;
+        s.speed += self.dv * a;
+        s.valid().then_some(())
+    }
+}
+
 /// Two shafts joined by compliant teeth. Uses the HHT acceleration equations
-/// with no adaptive step control. Existing multi-link trains use their own
-/// velocity solve. The initial shaft angles define zero elastic deflection.
+/// with no adaptive step control. See [super::GearChain] for serial trains.
+/// The initial shaft angles define zero elastic deflection.
 #[derive(Debug, Clone)]
 pub struct GearPair {
     shafts: [Shaft; 2],
@@ -158,9 +203,7 @@ impl GearPair {
     /// reversal before stepping affects both endpoint residuals. Failure
     /// leaves the angles, speeds and solver history untouched.
     pub fn step(&mut self, dt: f64, torques: [f64; 2]) -> Option<()> {
-        if dt <= 0. || !dt.is_finite() || !torques.into_iter().all(f64::is_finite) {
-            return None;
-        }
+        let step = HhtStep::new(dt, self.alpha)?;
         let Link::CompliantGear {
             ratio,
             stiffness,
@@ -171,20 +214,10 @@ impl GearPair {
             return None;
         };
         let weight = 1. + self.alpha;
-        let gamma = 0.5 - self.alpha;
-        let beta = (1. - self.alpha).powi(2) * 0.25;
-        let dx = dt * dt * beta;
-        let dv = dt * gamma;
-        let effective = stiffness * dx + damping * dv;
-        if !effective.is_finite() || effective <= 0. {
-            return None;
-        }
+        let effective = step.effective(stiffness, damping)?;
         let mut shafts = self.shafts;
         for (i, s) in shafts.iter_mut().enumerate() {
-            s.torque = torques[i];
-            s.angle += dt * s.speed;
-            s.angle += dt * dt * (0.5 - beta) * self.acceleration[i];
-            s.speed += dt * (1. - gamma) * self.acceleration[i];
+            step.predict(s, torques[i], self.acceleration[i])?;
         }
         let predicted = self.link.compliant_gear_state(&shafts)?;
         // The two-by-two matrix is diagonal inertia plus a rank-one
@@ -205,11 +238,7 @@ impl GearPair {
             ib * (torques[1] - torque),
         ];
         for (s, a) in shafts.iter_mut().zip(acceleration) {
-            s.angle += dx * a;
-            s.speed += dv * a;
-            if !s.valid() {
-                return None;
-            }
+            step.correct(s, a)?;
         }
         // Lnew starts at L. For these linear teeth the sum of all HHT
         // correction multipliers is -effective * J * (a_new - 0).

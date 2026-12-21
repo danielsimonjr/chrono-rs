@@ -1,0 +1,98 @@
+{
+	"sequence"	:
+	{
+		"_version_ChFunctionSequence"	: 0,
+		"_version_N6chrono10ChFunctionE"	: 0,
+		"m_start"	: -0.5,
+		"m_functions"	:
+		[
+			{
+				"_version_N6chrono10ChFseqNodeE"	: 0,
+				"fx"	:
+				{
+					"_type"	: "ChFunctionOperator",
+					"_object_ID"	: 1000000001,
+					"_version_ChFunctionOperator"	: 0,
+					"m_first_fun"	:
+					{
+						"_type"	: "ChFunctionOperator",
+						"_object_ID"	: 1000000002,
+						"m_first_fun"	:
+						{
+							"_type"	: "ChFunctionRamp",
+							"_object_ID"	: 1000000003,
+							"_version_ChFunctionRamp"	: 0,
+							"m_y0"	: 1.25,
+							"m_ang_coeff"	: -2
+						},
+						"m_second_fun"	:
+						{
+							"_type"	: "ChFunctionConst",
+							"_object_ID"	: 1000000004,
+							"_version_ChFunctionConst"	: 0,
+							"m_constant"	: 0.375
+						},
+						"operation_type"	: "ADD"
+					},
+					"m_second_fun"	:
+					{
+						"_type"	: "ChFunctionRamp",
+						"_reference_ID"	: 1000000003
+					},
+					"operation_type"	: "MUL"
+				},
+				"duration"	: 1,
+				"weight"	: 0.5,
+				"t_start"	: -0.5,
+				"t_end"	: 0.5,
+				"Iy"	: 0,
+				"Iydt"	: 0,
+				"Iydtdt"	: 0,
+				"y_cont"	: false,
+				"ydt_cont"	: false,
+				"ydtdt_cont"	: false
+			},
+			{
+				"fx"	:
+				{
+					"_type"	: "ChFunctionFillet3",
+					"_object_ID"	: 1000000005,
+					"_version_ChFunctionFillet3"	: 0,
+					"m_width"	: 0.5,
+					"m_val_start"	: 0.28125,
+					"m_val_end"	: 2.03125,
+					"m_der_start"	: 2.250000000013878,
+					"m_der_end"	: -5.750000000082078
+				},
+				"duration"	: 0.5,
+				"weight"	: 2,
+				"t_start"	: 0.5,
+				"t_end"	: 1,
+				"Iy"	: 0,
+				"Iydt"	: 0,
+				"Iydtdt"	: 0,
+				"y_cont"	: true,
+				"ydt_cont"	: true,
+				"ydtdt_cont"	: true
+			},
+			{
+				"fx"	:
+				{
+					"_type"	: "ChFunctionOperator",
+					"_reference_ID"	: 1000000001
+				},
+				"duration"	: 1,
+				"weight"	: -1,
+				"t_start"	: 1,
+				"t_end"	: 2,
+				"Iy"	: 0,
+				"Iydt"	: 5.750000000082078,
+				"Iydtdt"	: -8.000058948520739,
+				"y_cont"	: true,
+				"ydt_cont"	: true,
+				"ydtdt_cont"	: true
+			}
+		],
+		"m_clamped"	: true
+	}
+}

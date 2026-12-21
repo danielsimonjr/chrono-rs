@@ -12,8 +12,8 @@ const DT: f64 = 1. / 128.;
 fn imposed_slip_exchange_matches_chrono_and_mounted_wheel() {
     let mut road = Terrain::flat(-0.02, 0.75).unwrap();
     for (center, length, mu) in [
-        (Vec3::new(-0.5, 0., 0.), 1., 0.5),
-        (Vec3::new(0.125, 0., 1. / 256.), 0.25, 0.75),
+        (Vec3::new(-0.5, 0., 0.), 1., 0.08),
+        (Vec3::new(0.125, 0., 1. / 256.), 0.25, 0.8),
     ] {
         road.add_patch(Frame::new(center, Quat::IDENTITY), length, 2., mu)
             .unwrap();

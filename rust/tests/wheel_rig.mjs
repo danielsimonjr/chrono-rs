@@ -18,8 +18,8 @@ assert.equal(rows.length, 64);
 for (const [scenario, options] of modes.entries()) {
     const rig = await createSlipRig(module, tire, {...common, ...options});
     rig.terrain.resetWheelTerrain(-0.02, 0.75);
-    rig.terrain.addWheelPatch([-0.5, 0, 0], 1, 2, 0.5);
-    rig.terrain.addWheelPatch([0.125, 0, 1 / 256], 0.25, 2, 0.75);
+    rig.terrain.addWheelPatch([-0.5, 0, 0], 1, 2, 0.08);
+    rig.terrain.addWheelPatch([0.125, 0, 1 / 256], 0.25, 2, 0.8);
     for (let step = 0; step < 32; ++step) {
         assert.throws(() => rig.advance(dt), RangeError);
         const s = rig.synchronize();
@@ -44,7 +44,7 @@ for (const [scenario, options] of modes.entries()) {
         if (s.contact) {
             assert.deepEqual(s.contact.normal, [0, 0, 1]);
             assert.deepEqual(s.contact.forward, [1, 0, 0]);
-            assert.equal(s.contact.friction, s.state.center[0] < 0 ? 0.5 : 0.75);
+            assert.equal(s.contact.friction, Math.fround(s.state.center[0] < 0 ? 0.08 : 0.8));
         }
     }
 }

@@ -404,3 +404,46 @@ fn failed_install_does_not_append_parts_to_an_existing_vehicle() {
         .is_none());
     assert_eq!(before, links.checkpoint(&world, &train).unwrap());
 }
+
+#[test]
+fn mounted_tmeasy_wheels_retain_independent_tread_state_with_driveline() {
+    let spec = VehicleSpec::from_json(FOUR, &hmmwv()).unwrap();
+    let tire =
+        chrono_rs::wheel::TMeasyTire::from_json(vehicle!("hmmwv/tire/HMMWV_TMeasyTire")).unwrap();
+    let mut world = System::new(-9.81 * Vec3::Z);
+    world.joint_solver = Solver::BarzilaiBorwein;
+    let mut train = Train::default();
+    let mut links = Couplings::default();
+    let car = spec
+        .install(
+            &mut world,
+            &mut train,
+            &mut links,
+            Frame::new(0.476 * Vec3::Z, Quat::IDENTITY),
+            0.15,
+            [0.; 4],
+        )
+        .unwrap();
+    for id in car.wheels {
+        world.fit_tmeasy(id, tire).unwrap();
+        let wheel = world.wheel_state(id).unwrap();
+        close(wheel.depth, 0.0199);
+        close(wheel.force.z, 4685.555875576031);
+        close(wheel.force.x, -750.);
+    }
+    // Drop away the road beneath one tire before the first coupled step.
+    assert!(world.set_wheel_road(car.wheels[1], -Vec3::Z, Vec3::Z, 0.8));
+    links.step(&mut world, &mut train, 0.00005).unwrap();
+    assert_eq!(world.tmeasy_bristles(car.wheels[1]), Some([0.; 2]));
+    assert!(world.tmeasy_bristles(car.wheels[0]).unwrap()[0] > 0.);
+    let bytes = links.checkpoint(&world, &train).unwrap();
+    let (mut replay, mut bodies, mut shafts) = Couplings::restore(&bytes).unwrap();
+    for _ in 0..8 {
+        links.step(&mut world, &mut train, 0.00005).unwrap();
+        replay.step(&mut bodies, &mut shafts, 0.00005).unwrap();
+    }
+    assert_eq!(
+        links.checkpoint(&world, &train).unwrap(),
+        replay.checkpoint(&bodies, &shafts).unwrap()
+    );
+}

@@ -10,7 +10,13 @@ compiler=$(setting CMAKE_CXX_COMPILER)
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-cat > "$tmp/stack.cpp" <<'CPP'
+if [[ ${3:-} == admm ]]; then
+    echo '#define CHRONO_STACK_ADMM' > "$tmp/stack.cpp"
+fi
+cat >> "$tmp/stack.cpp" <<'CPP'
+#ifdef CHRONO_STACK_ADMM
+#include "chrono/solver/ChSolverADMM.h"
+#endif
 #include "chrono/solver/ChSolverAPGD.h"
 #include "chrono/solver/ChSolverBB.h"
 #include "chrono/physics/ChSystemNSC.h"
@@ -38,6 +44,14 @@ class Stack : public ChSolverBB {
             const int n = d.CountActiveVariables(), m = d.CountActiveConstraints();
             if (n != 96 || m != 45)
                 throw std::runtime_error("expected 15 contacts and 16 moving spheres");
+#ifdef CHRONO_STACK_ADMM
+            // Final snapshot only. Exercise sliding and nonzero compliance.
+            if (step == 4) {
+                d.GetConstraints()[1]->SetRightHandSide(.3);
+                d.GetConstraints()[2]->SetRightHandSide(-.4);
+                d.GetConstraints()[0]->SetComplianceTerm(.002);
+            }
+#endif
             ChSparseMatrix J(m, n);
             d.PasteConstraintsJacobianMatrixInto(J);
             ChVectorDynamic<> inv, free, b(m);
@@ -68,6 +82,33 @@ class Stack : public ChSolverBB {
                     if (active[j / 6])
                         std::cout << ',' << j << ',' << J.coeff(i,j);
             }
+#ifdef CHRONO_STACK_ADMM
+            for (int mode : {0,1,2,3}) {
+                for (auto [limit, tol] : {std::pair<int,double>{1,0}, {12,0}, {120,1e-6}, {120,.005}}) {
+                    ChSolverADMM s;
+                    s.EnableWarmStart(false);
+                    s.SetAcceleration(mode >= 2 ? ChSolverADMM::NESTEROV : ChSolverADMM::BASIC);
+                    s.SetStepAdjustPolicy(mode % 2 ? ChSolverADMM::BALANCED_FAST : ChSolverADMM::NONE);
+                    s.SetMaxIterations(limit);
+                    s.SetTolerancePrimal(tol);
+                    s.SetToleranceDual(tol);
+                    s.SetRecordViolation(true);
+                    s.Solve(d);
+                    ChVectorDynamic<> v,l;
+                    d.FromVariablesToVector(v);
+                    d.FromConstraintsToVector(l);
+                    // GetIterations is a zero-based index updated AFTER the
+                    // convergence break. Count actual completed trials instead.
+                    auto& history = s.GetViolationHistory();
+                    int iterations = limit;
+                    while (iterations && history[iterations-1] == 0) --iterations;
+                    std::cout << ',' << mode << ',' << limit << ',' << tol << ',' << iterations
+                              << ',' << s.GetErrorPrimal() << ',' << s.GetErrorDual();
+                    emit(v);
+                    emit(l);
+                }
+            }
+#else
             // Cold solves on exactly the same assembled descriptor. Method 0
             // APGD, 1 BB with the default preconditioner, 2 BB without it.
             for (int method : {0, 1, 2}) {
@@ -92,6 +133,7 @@ class Stack : public ChSolverBB {
                     emit(l);
                 }
             }
+#endif
             std::cout << '\n';
         }
         return ChSolverBB::Solve(d);

@@ -43,7 +43,7 @@ and finite element configurations open.
 **Next checks.** [Linked smooth contact](#smooth-contact-with-attached-point-masses)
 covers node and face constraints. [Rigid mesh loads](#rigid-mesh-slide-and-release)
 now cover sliding and separation against a fixed support. Next, test
-oblique impacts at a shared vertex of three moving faces. Outside mesh contact,
+combined rolling and spinning resistance at a [three-face seam](#impact-at-a-shared-vertex). Outside mesh contact,
 priority gaps include general C++ archive interchange, joint drift in
 rotated scenes and full vehicle maneuvers. The [core](#core-library),
 [simulation](#simulation-modules-and-models) and [integration](#backends-tools-and-external-integrations)
@@ -72,8 +72,9 @@ and its licensing before introducing a replacement.
 ### Reference replays
 
 Each row links the C++ output and both regressions. Sizes count samples
-and numeric fields per row. Slashes separate the different row widths in a variable-length table. In a full checkout the
-matching generator is `src/tests/rust/<fixture-name>.sh`. The Rust workflow
+and numeric fields per row. Slashes separate the different row widths in a variable-length table. Use the linked
+generator or `src/tests/rust/<fixture-name>.sh` in a full checkout.
+Some generators and test pairs cover several traces. The Rust workflow
 replays stored outputs, checks standalone builds, exercises the browser
 and exchanges selected checkpoints. It does not regenerate C++ data,
 verify hardware GPU results or establish convergence across all systems.
@@ -167,6 +168,16 @@ verify hardware GPU results or establish convergence across all systems.
 | [parser-opensim](tests/parser-opensim.csv) | 153 × 44 | Three OpenSim trees, reference frames, mass centers, joint poses and 16 steps | [Rust](tests/parser_opensim.rs) · [Wasm](tests/parser_opensim.mjs) | [Generator](../src/tests/rust/parser-opensim.sh) |
 | [tdpf-heave](tests/tdpf-heave.csv) | 307 × 11/14 | Guided sphere under regular waves, still-water decay and ramped forcing | [Rust](tests/tdpf_heave.rs) · [Wasm](tests/tdpf_heave.mjs) | [Generator](../src/tests/rust/tdpf-heave.sh) |
 | [vsg-wave](tests/vsg-wave.csv) | 112 × 18 | Eight frames of CPU vertex positions, normals and colors including reset | [Rust](tests/vsg_wave.rs) · [Wasm](tests/vsg_wave.mjs) | [Generator](../src/tests/rust/vsg-wave.sh) |
+| [step-control](tests/step-control.csv) | 128 × 8 | Adaptive HHT retries, step growth, nonlinear spring response and Newton counts | [Rust](tests/step_control.rs) · [Wasm](tests/step_control.mjs) | [Generator](../src/tests/rust/step-control.sh) |
+| [solver-admm](tests/solver-admm.csv) | 2 × 3727 | BASIC and Nesterov ADMM with fixed and adaptive penalties on two contact descriptors | [Rust](tests/solver_admm.rs) · [Wasm](tests/solver_admm.mjs) | [Generator](../src/tests/rust/solver-admm.sh) |
+| [field-plasticity](tests/field-plasticity.csv) | 144 × 35 | Axial, shear and mixed unloading cycles with residual strain and plastic work | [Rust](tests/field_plasticity.rs) · [Wasm](tests/field_plasticity.mjs) | [Generator](../src/tests/rust/field-plasticity.sh) |
+| [mesh-vertex-spin](tests/mesh-vertex-spin.csv) | 128 × 43/60/77/94 | Spinning free meshes with 192 contacts at a concave shared vertex | [Rust](tests/mesh_vertex_spin.rs) · [Wasm](tests/mesh_vertex_spin.mjs) | [Generator](../src/tests/rust/mesh-vertex-spin.sh) |
+| [mesh-vertex-flat](tests/mesh-vertex-flat.csv) | 128 × 43/60/94 | Flat three-way seam under rotating impact, 68 contacts | [Rust](tests/mesh_vertex_spin.rs) · [Wasm](tests/mesh_vertex_spin.mjs) | [Generator](../src/tests/rust/mesh-vertex-spin.sh) |
+| [mesh-free-seam](tests/mesh-free-seam.csv) | 128 × 43/53/63 | Exact shared-edge start for two translating meshes | [Rust](tests/mesh_free_slide.rs) · [Wasm](tests/mesh_free_slide.mjs) | [Generator](../src/tests/rust/mesh-free-slide.sh) |
+| [curve-segment](tests/curve-segment.csv) | 126 × 7 | One-way projected distances on paths and rational curves | [Rust](tests/curve_distance.rs) · [Wasm](tests/curve_distance.mjs) | [Generator](../src/tests/rust/curve-segment.sh) |
+| [sequence-operator](tests/sequence-operator.csv) | 51 × 7 | Repeated operator and editable ramp shared across segments | [Rust](tests/sequence_edit.rs) · [Wasm](tests/sequence_edit.mjs) | [Generator](../src/tests/rust/sequence-edit.sh) |
+| [sequence-fillet](tests/sequence-fillet.csv) | 51 × 7 | Recomputed cubic joins after a shared ramp edit | [Rust](tests/sequence_edit.rs) · [Wasm](tests/sequence_edit.mjs) | [Generator](../src/tests/rust/sequence-edit.sh) |
+| [tire-edge](tests/tire-edge.csv) | 2 × 5 | Disc endpoint rounding at a raised edge | [Rust](tests/tire_sweep.rs) · [Wasm](tests/tire_sweep.mjs) | [Generator](../src/tests/rust/tire-sweep.sh) |
 
 ## P0 verification
 
@@ -192,16 +203,16 @@ Each row refers to a directory under `src/chrono`. Cross-cutting areas have mult
 
 | C++ area | Status | Track | Existing Rust evidence | Next gap and acceptance check |
 | --- | --- | --- | --- | --- |
-| core, functions | Partial P0 | Core | `math`, `kinematics`, `functions`, `composite`, [core math and sampling](#core-math-and-sampling) and `core_inertia.rs` (rotated components with an offset force), [motion functions](#motion-functions), [core numerics](#core-numerics), [moving frames](#composition-of-moving-frames) and [auxiliary frames](#auxiliary-body-reference-frames), `sequence_edit.rs` | Drive translation and rotation together through a reversal. Check serialized fillet segments between shared operators. |
+| core, functions | Partial P0 | Core | `math`, `kinematics`, `functions`, `composite`, [core math and sampling](#core-math-and-sampling) and `core_inertia.rs` (rotated components with an offset force), [motion functions](#motion-functions), [core numerics](#core-numerics), [moving frames](#composition-of-moving-frames) and [auxiliary frames](#auxiliary-body-reference-frames), `sequence_edit.rs` | Drive a translation and rotation through a reversal with shared commands. Add nested sequence archives. |
 | physics, bodies and joints | Partial P0 | Dynamics | `physics`, `joints`, `loads`, [revolute comparisons](#direct-and-lock-revolute-joints), `joint_prismatic.rs`, `joint_universal.rs`, `vehicle_steering.rs` | Compare universal joint drift and reactions when both connected bodies move with offset mass centers. |
-| collision, physics contact | Partial P0 | Geometry | [Mesh pairs](#mesh-pair-reference-check), [sliding and release](#rigid-mesh-slide-and-release), [free meshes](#moving-meshes-at-a-shared-edge), `fea_smc`, `fea_smc_laws`, `mesh_contact.rs`, `nsc.rs` | Compare oblique impacts at a three-face vertex with rotating supports. Test discrete tunneling separately from continuous collision detection. |
-| solver | Partial P0 | Solvers | `solver`, `linear`, `sparsity`, sparse LU and QR, [PSOR stacks](#sequential-projected-sor-in-a-spinning-mesh-stack), [Jacobi](#projected-jacobi-with-a-spinning-mesh-stack), [APGD](#sequential-apgd-rigid-contacts), `solver_stack.rs` | Compare full collision pipeline and warm-start behavior with the same stack. Check cone violations on heterogeneous contacts. |
-| timestepper | Partial P0 | Solvers | [Constrained HHT](#constrained-hht-refinement), `newmark`, `hht.rs`, `transient_accuracy.rs` and implicit Euler for coupled mesh systems. Standalone `physics::System` uses semi-implicit Euler. | Compare adaptive step rejection, recovery and a nonlinear load Jacobian on a stiff mechanism. |
+| collision, physics contact | Partial P0 | Geometry | [Mesh pairs](#mesh-pair-reference-check), [sliding and release](#rigid-mesh-slide-and-release), [free meshes](#moving-meshes-at-a-shared-edge), `fea_smc`, `fea_smc_laws`, `mesh_contact.rs`, `nsc.rs`, [rotating impact](#impact-at-a-shared-vertex) | Compare direct rolling and spinning couples at a three-way seam. Test high-speed tunneling separately from continuous collision detection. |
+| solver | Partial P0 | Solvers | `solver`, `linear`, `sparsity`, sparse LU and QR, [PSOR stacks](#sequential-projected-sor-in-a-spinning-mesh-stack), [Jacobi](#projected-jacobi-with-a-spinning-mesh-stack), [APGD](#sequential-apgd-rigid-contacts), `solver_stack.rs`, `solver_admm.rs` | Compare the full collision pipeline and warm starts on the same stack. Add bilateral constraints to ADMM. |
+| timestepper | Partial P0 | Solvers | [Constrained HHT](#constrained-hht-refinement), `step_control.rs`, `newmark`, `hht.rs`, `transient_accuracy.rs` and implicit Euler for coupled mesh systems. Standalone `physics::System` uses semi-implicit Euler. | Extend step control from nonlinear networks to constrained mechanisms and compare multipliers on a stiff transition. |
 | input_output, serialization | Partial P0 | Exchange | [JSON motor archives and restarts](#system-archive-exchange), [ASCII component exchange](#component-checkpoint-exchange), `archive`, `checkpoint.rs` example, `checkpoint.mjs`, `grains.mjs` | Extend beyond aligned fixed-support rotors to a driven mechanism with offset anchors. Other joint types, shapes and archive formats remain open. |
 | physics, shafts and hydraulics | Partial P1 | Core | `shaft`, `coupled`, `hydraulic`, `shaft_gear.rs`, `gearbox.rs`, `hydraulic.rs` | Compare multi-stage compliant gear trains through reversal. Check actuator pressure, stroke and work at both end stops under a reversed valve command. |
 | geometry | Partial P1 | Geometry | `geometry`, `curve`, `mesh_inertia.rs`, [splines and surfaces](#core-source-map), `nurbs_projection.rs` and `curve_distance.rs` | Compare splitting and trimming weighted splines including repeated knots and nonunit duration. |
 | fea, structures | Partial P1 | Continuum | `gauss_rule` and `core_gauss.rs`, `beam`, `shell`, `tetra`, `tetra10`, `truss`, `fea_static_bodies`, `fea_dynamic_bodies`, `fea_gravity` and [triangle contact loads](#triangle-contact-loads) | Compare beam reactions and deflections against `utest_FEA_beams_static.cpp`. ANCF and IGA elements remain missing. Check refinement and rigid-motion invariance on `utest_FEA_ANCFCable.cpp` and `utest_FEA_IGABeam.cpp`. |
-| fea, materials and fields | Partial P1 | Continuum | `plasticity`, `thermal`, `field`, `mesh_io`, `plastic_mesh.rs`, `field_thermal.rs`, [electrode comparison](#electrode-comparison) | Compare a load-unload cycle including residual strain and dissipated work. Check quadratic thermal boundary orientation. |
+| fea, materials and fields | Partial P1 | Continuum | `plasticity`, `thermal`, `field`, `mesh_io`, `plastic_mesh.rs`, `field_thermal.rs`, `field_plasticity.rs`, [electrode comparison](#electrode-comparison) | Check quadratic thermal boundary orientation. Compare mesh-level residual displacement after plastic unloading. |
 | particlefactory | Partial P1 | Core | `particle`, `emission.mjs`, `moving_emitter.rs` | Check jitter and mixed particle families on moving outlets, including the seeded draw order and mass histograms. |
 | utils | Partial P1 | Core | `controller`, `driver`, `sampling`, `driving.rs`, `controller_steering.rs` | Test tracking at a closed-loop seam with reversed motion. Utility sockets, profiling and OpenMP helpers require separate host decisions. |
 | assets | Partial P2 | Geometry | `assets::VisualModel`, `asset_instances.rs`, `color`, `image`, `camera`, `viewer.cjs` | Compare textured meshes and independently animated parent frames. Material models and full visual trees remain open. |
@@ -658,6 +669,16 @@ both adjacent faces initially report the same witness. For this
 geometry the starting Hertz force doubles from about 5.492 to 10.984 N.
 The second step has one contact. The bodies then separate. This checks
 discrete steps, with no continuous collision detection.
+
+### Impact at a shared vertex
+
+The spinning tests place a two-face tip at the vertex of a three-face
+fan. Both meshes move. `mesh-vertex-spin.sh` uses Bullet and the Chrono
+contact callback, testing both insertion orders with Hertz and NSC.
+The concave fan initially produces three distinct witnesses, then two,
+then one. The flat fan initially reports the same witness three times.
+Across 256 steps the tests compare all 260 witnesses, including geometry,
+force, direct couple, net load and motion through separation.
 
 ### Self-contact within one surface
 
@@ -4704,6 +4725,25 @@ Run `bash src/tests/rust/auxref.sh build out/auxref dist-runtime` with Chrono_co
   `irrlicht-paths` compares 303 world markers and an analytic camera.
   `vsg-wave` compares selected corners and totals over 15,000 triangle
   corners at eight stages. Neither needs a window or a GPU.
+
+## Nonlinear stepping and contact solves
+
+- `step-control.sh` uses ChTimestepperHHT with a cubic spring, viscous
+  damping and a fresh Jacobian every Newton iteration. For two damping
+  parameters the 128 recorded intervals check positions, rates,
+  accelerations, internal step sizes, success counts and iteration totals.
+  The first 1/16 s request needs one rejection and two half steps.
+- `solver-admm.sh` runs 32 cold solves on two sliding-contact snapshots.
+  With a tolerance of 1e−6, adaptive BASIC converges in 7 and 20 trials,
+  adaptive Nesterov in 25 and 36. Both snapshots also test iteration
+  exhaustion. These are assembled constraints with diagonal mass.
+- `field-plasticity.sh` checks total and incremental material updates
+  against ChContinuumPlasticVonMises. Axial and shear paths retain a
+  permanent set on unloading. Reversal increases the cumulative work
+  from 30,000 to 90,000 J/m³. Mesh-level unloading remains open.
+- `sequence-edit.sh` adds a serialized cubic fillet. Eigen zero
+  initialization supplies unspecified entries in Chrono’s cubic system.
+  The C++ reader reloaded all three Wasm exports with matching traces.
 
 ## Direct solver diagnostics
 

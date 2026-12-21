@@ -390,13 +390,16 @@ pub(super) fn accumulate(
     mut constraints: &[Constraint],
     previous: &[Body],
     dt: f64,
-    loads: &mut [ContactLoad],
+    (loads, reactions): (&mut [ContactLoad], &mut [ContactLoad]),
     coupled: bool,
 ) -> Result<(), ()> {
-    if hits.len() != friction.len() || previous.len() != loads.len() {
+    if hits.len() != reactions.len()
+        || hits.len() != friction.len()
+        || previous.len() != loads.len()
+    {
         return Err(());
     }
-    for (hit, &coefficients) in hits.iter().zip(friction) {
+    for ((hit, &coefficients), reaction) in hits.iter().zip(friction).zip(reactions) {
         let [n, u, v] = axes(hit.contact.normal, coupled);
         let load = |[normal, first, second]: &[Constraint; 3]| {
             if coupled {
@@ -413,6 +416,7 @@ pub(super) fn accumulate(
         let (linear, rest) = constraints.split_first_chunk().ok_or(())?;
         constraints = rest;
         let force = load(linear);
+        reaction.force = force;
         let (ra, rb) = arms(hit, &previous[hit.a], &previous[hit.b], coupled);
         loads[hit.a].add(-force, ra);
         loads[hit.b].add(force, rb);
@@ -420,6 +424,7 @@ pub(super) fn accumulate(
             let (angular, rest) = constraints.split_first_chunk().ok_or(())?;
             constraints = rest;
             let torque = load(angular);
+            reaction.torque = torque;
             loads[hit.a].torque -= torque;
             loads[hit.b].torque += torque;
         }
@@ -618,6 +623,7 @@ mod tests {
                     material: material(),
                     hits: &[hit()],
                     loads: &mut loads,
+                    reactions: &mut [ContactLoad::default()],
                     local_spins: &[],
                 }),
                 &previous,
@@ -696,6 +702,7 @@ mod tests {
                 material: material(),
                 hits: &hits,
                 loads: &mut loads,
+                reactions: &mut [ContactLoad::default(); 2],
                 local_spins: &[],
             }),
             &previous,
@@ -770,6 +777,7 @@ mod tests {
                 material,
                 hits: &hits,
                 loads: &mut loads,
+                reactions: &mut vec![ContactLoad::default(); hits.len()],
                 local_spins: &[],
             }),
             &previous,
@@ -834,6 +842,7 @@ mod tests {
                 material,
                 hits: &[hit()],
                 loads: &mut loads,
+                reactions: &mut [ContactLoad::default()],
                 local_spins: &[],
             }),
             &previous,
@@ -872,6 +881,7 @@ mod tests {
                     material,
                     hits: &[hit()],
                     loads: &mut loads,
+                    reactions: &mut [ContactLoad::default()],
                     local_spins: &[],
                 }),
                 &previous,
@@ -957,10 +967,22 @@ mod tests {
             row.lambda = impulse;
         }
         let mut loads = [ContactLoad::default(); 2];
-        accumulate(&[hit()], &[mu], &rows, &previous, dt, &mut loads, true).unwrap();
+        let mut reactions = [ContactLoad::default()];
+        accumulate(
+            &[hit()],
+            &[mu],
+            &rows,
+            &previous,
+            dt,
+            (&mut loads, &mut reactions),
+            true,
+        )
+        .unwrap();
         // Both BB triples use ChContact's (X, Y, Z) contact plane.
         let impulse = Vec3::new(20., 3., -4.);
         let couple = Vec3::new(5., 6., 7.);
+        assert_eq!(reactions[0].force * dt, impulse);
+        assert_eq!(reactions[0].torque * dt, couple);
         assert_eq!(loads[0].force * dt, -impulse);
         assert_eq!(loads[1].force * dt, impulse);
         assert!((loads[0].torque * dt - (Vec3::X * 2.05).cross(-impulse) + couple).norm() < 1e-12);

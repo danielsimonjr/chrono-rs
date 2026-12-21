@@ -1,7 +1,8 @@
 //! Small-displacement Euler–Bernoulli frames, based on
 //! `ChElementBeamEuler::ComputeStiffnessMatrix` in src/chrono/fea.
-//! Straight, prismatic beams with centered sections and rigid nodal joints.
-//! Neglects transverse shear, geometric stiffness and section offsets.
+//! Straight, prismatic beams with rigid nodal joints. Static analysis supports
+//! rotated and eccentric sections. Vibration assembly assumes centered sections.
+//! Neglects transverse shear deformation and geometric stiffness.
 
 use crate::{
     linear::{CsrMatrix, LinearError},
@@ -18,7 +19,7 @@ pub struct Node {
 }
 
 /// The beam runs from node a to b along its local x axis. Projecting
-/// `up` onto the cross section defines the principal y axis.
+/// `up` onto the cross section defines the reference y axis.
 #[derive(Clone, Copy, Debug)]
 pub struct Beam {
     pub a: usize,
@@ -41,11 +42,40 @@ pub struct Displacement {
     pub rotation: Vec3,
 }
 
+/// Static Euler section placement. Both offsets use the beam's reference
+/// y,z axes before section rotation and are measured from the nodal line.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Section {
+    /// Elastic center coordinates `[Cy, Cz]` in metres.
+    pub centroid: [f64; 2],
+    /// Shear center coordinates `[Sy, Sz]` in metres.
+    pub shear_center: [f64; 2],
+    /// Section angle in radians, as in `ChBeamSectionEulerAdvancedGeneric`.
+    /// Positive angles turn the principal y axis toward positive reference z.
+    pub rotation: f64,
+}
+
+/// Clamp load on the structure in world axes, about the node position.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Reaction {
+    pub force: Vec3,
+    pub torque: Vec3,
+}
+
+/// One displacement and one reaction per input node, in input order.
+/// Clamped displacements and free-node reactions are zero.
+#[derive(Debug)]
+pub struct FrameSolution {
+    pub displacements: Vec<Displacement>,
+    pub reactions: Vec<Reaction>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     InvalidNode(usize),
     InvalidBeam(usize),
     InvalidMassData,
+    InvalidSectionCount,
     TooManyDofs,
     Unrestrained,
     Solve(LinearError),
@@ -84,7 +114,7 @@ impl Beam {
         Some(Basis { length, x, y, z })
     }
 
-    fn stiffness(&self, basis: Basis) -> Matrix12 {
+    fn stiffness(&self, basis: Basis, section: Section) -> Matrix12 {
         let Basis { length, x, y, z } = basis;
         let mut k = [[0.0; 12]; 12];
 
@@ -102,17 +132,47 @@ impl Beam {
             }
         };
         let zero = Vec3::ZERO;
-        add(self.ea / length, [-x, zero, x, zero]);
+        // Apply Chrono's centroid and shear-center transforms to the
+        // deformation modes before forming their outer products. The axial
+        // field sees u_x + Cz θ_y − Cy θ_z. Each transverse field sees
+        // the displacement of the shear center, projected on a principal axis.
+        let [cy, cz] = section.centroid;
+        let centroid = y * cz - z * cy;
+        add(self.ea / length, [-x, -centroid, x, centroid]);
         add(self.gj / length, [zero, -x, zero, x]);
-        for (axis, transverse, ei) in [(z, y, self.eiz), (-y, z, self.eiy)] {
+        let [sy, sz] = section.shear_center;
+        let (s, c) = section.rotation.sin_cos();
+        // Chrono uses SetFromCardanAnglesXYZ(-rotation, 0, 0). Its
+        // passive convention gives these principal axes as columns.
+        let py = y * c + z * s;
+        let pz = z * c - y * s;
+        for (axis, transverse, ei, arm) in [
+            (pz, py, self.eiz, -sz * c + sy * s),
+            (-py, pz, self.eiy, sz * s + sy * c),
+        ] {
             let half = axis * (-0.5 * length);
+            let twist = x * arm;
             add(
                 12.0 * ei / length.powi(3),
-                [-transverse, half, transverse, half],
+                [-transverse, half - twist, transverse, half + twist],
             );
             add(ei / length, [zero, -axis, zero, axis]);
         }
         k
+    }
+
+    fn static_stiffness(
+        &self,
+        nodes: &[Node],
+        section: Section,
+        index: usize,
+    ) -> Result<Matrix12, Error> {
+        let basis = self.basis(nodes).ok_or(Error::InvalidBeam(index))?;
+        let k = self.stiffness(basis, section);
+        if !k.as_flattened().iter().all(|x| x.is_finite()) {
+            return Err(Error::InvalidBeam(index));
+        }
+        Ok(k)
     }
 }
 
@@ -199,7 +259,7 @@ pub fn assemble(
         if !density.is_finite() || density <= 0. || !polar.is_finite() || polar <= 0. {
             return Err(Error::InvalidMassData);
         }
-        let k = beam.stiffness(basis);
+        let k = beam.stiffness(basis, Section::default());
         let m = basis.mass(density, polar);
         let global =
             |i: usize| offsets[if i < 6 { beam.a } else { beam.b }].map(|base| base + i % 6);
@@ -230,6 +290,71 @@ pub fn assemble(
 /// Assemble and solve K u = f, returning one displacement per input node.
 /// Every connected component must contain at least one clamped node.
 pub fn solve(nodes: &[Node], beams: &[Beam]) -> Result<Vec<Displacement>, Error> {
+    static_displacements(nodes, beams, None)
+}
+
+/// Solve a clamped frame with one section placement per beam. Reactions
+/// include the balancing force and moment for loads applied at fixed nodes.
+/// Use `Section::default()` for centered principal axes.
+pub fn solve_sections(
+    nodes: &[Node],
+    beams: &[Beam],
+    sections: &[Section],
+) -> Result<FrameSolution, Error> {
+    if sections.len() != beams.len() {
+        return Err(Error::InvalidSectionCount);
+    }
+    let displacements = static_displacements(nodes, beams, Some(sections))?;
+    let mut reactions: Vec<_> = nodes
+        .iter()
+        .map(|node| {
+            if node.fixed {
+                Reaction {
+                    force: -node.force,
+                    torque: -node.torque,
+                }
+            } else {
+                Reaction::default()
+            }
+        })
+        .collect();
+    // Recover eliminated clamp rows of K u − f. Only fixed/free elements
+    // contribute, including a clamp at the second end of an element.
+    for (index, beam) in beams.iter().enumerate() {
+        let (fixed, other, start) = match (nodes[beam.a].fixed, nodes[beam.b].fixed) {
+            (true, false) => (beam.a, beam.b, 0),
+            (false, true) => (beam.b, beam.a, 6),
+            _ => continue,
+        };
+        let k = beam.static_stiffness(nodes, sections[index], index)?;
+        let d = displacements[other];
+        let (p, r) = (d.translation, d.rotation);
+        let u = [p.x, p.y, p.z, r.x, r.y, r.z];
+        let row = |i: usize| {
+            k[start + i][6 - start..12 - start]
+                .iter()
+                .zip(u)
+                .map(|(a, b)| a * b)
+                .sum()
+        };
+        let support = &mut reactions[fixed];
+        support.force += Vec3::new(row(0), row(1), row(2));
+        support.torque += Vec3::new(row(3), row(4), row(5));
+        if !support.force.is_finite() || !support.torque.is_finite() {
+            return Err(Error::Solve(LinearError::NumericalBreakdown));
+        }
+    }
+    Ok(FrameSolution {
+        displacements,
+        reactions,
+    })
+}
+
+fn static_displacements(
+    nodes: &[Node],
+    beams: &[Beam],
+    sections: Option<&[Section]>,
+) -> Result<Vec<Displacement>, Error> {
     let mut offsets = Vec::with_capacity(nodes.len());
     let mut rhs = Vec::new();
     let mut stack = Vec::new();
@@ -251,7 +376,8 @@ pub fn solve(nodes: &[Node], beams: &[Beam]) -> Result<Vec<Displacement>, Error>
     let mut entries = Vec::new();
     let mut neighbors = vec![Vec::new(); nodes.len()];
     for (index, beam) in beams.iter().enumerate() {
-        let k = beam.stiffness(beam.basis(nodes).ok_or(Error::InvalidBeam(index))?);
+        let section = sections.map_or_else(Section::default, |values| values[index]);
+        let k = beam.static_stiffness(nodes, section, index)?;
         neighbors[beam.a].push(beam.b);
         neighbors[beam.b].push(beam.a);
         let global =
@@ -280,9 +406,15 @@ pub fn solve(nodes: &[Node], beams: &[Beam]) -> Result<Vec<Displacement>, Error>
     }
 
     let matrix = CsrMatrix::from_triplets(rhs.len(), entries).map_err(Error::Solve)?;
-    let u = matrix
-        .solve(&rhs, 1e-9, (rhs.len() * 10).max(50))
-        .map_err(Error::Solve)?;
+    // Eccentric axial loads can greatly exceed transverse loads. Use a
+    // direct solve for small sectioned systems so their cancellation does
+    // not depend on a residual tolerance scaled by the largest load.
+    let u = if sections.is_some() && (1..=crate::dense::MAX_DOF).contains(&rhs.len()) {
+        matrix.factor_lu().and_then(|lu| lu.solve(&rhs))
+    } else {
+        matrix.solve(&rhs, 1e-9, (rhs.len() * 10).max(50))
+    }
+    .map_err(Error::Solve)?;
     let triple = |i: usize| Vec3::new(u[i], u[i + 1], u[i + 2]);
     Ok(offsets
         .into_iter()

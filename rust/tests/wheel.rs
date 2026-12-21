@@ -160,7 +160,7 @@ fn bad_inputs_roll_back_and_checkpoint_replays_nondefault_road_and_pending_load(
     assert!(world.step(f64::MAX).is_err());
     assert_eq!(initial, world.checkpoint().unwrap());
     let mut replay = System::from_checkpoint(&initial).unwrap();
-    let limit = 0.5568 * 3477. * 0.31 / 0.8;
+    let limit = 0.5568 * 3477. * f64::from(0.31_f32) / 0.8;
     close(
         replay.wheel_state(id).unwrap().force.x,
         -limit + limit * limit / (4. * 193929.),
@@ -181,10 +181,11 @@ fn yawed_wheel_rotates_combined_slip_forces_and_aligning_moment_into_world() {
     spindle.angular_velocity = -11. * Vec3::X;
     assert!(world.set_wheel_road(id, Vec3::ZERO, Vec3::Z, 0.6));
     // ChFialaTire::FialaPatchForces at 4 kN, 10% slip and 0.05 rad side slip.
-    // The wheel rolls along +Y and has its axle along -X.
+    // The wheel rolls along +Y and has its axle along -X. The terrain
+    // supplies 0.6f before conversion to double in the Fiala model.
     let state = world.wheel_state(id).unwrap();
-    let force = Vec3::new(1832.3607734679767, 2705.7568878535612, 4000.);
-    let patch_moment = Vec3::new(60., 0., 92.111354278822);
+    let force = Vec3::new(1832.3607971553715, 2705.756991333471, 4000.);
+    let patch_moment = Vec3::new(60., 0., 92.11135891975005);
     near(state.force, force);
     near(state.moment, patch_moment + (-0.45 * Vec3::Z).cross(force));
 }
@@ -200,7 +201,7 @@ fn moving_wheel_crosses_friction_boundary_during_checkpoint_replay() {
     }
     world.body_mut(0).unwrap().velocity = 4. * Vec3::X;
     let before = world.wheel_state(id).unwrap();
-    let limit = 0.5568 * 3477. * 0.2 / 0.8;
+    let limit = 0.5568 * 3477. * f64::from(0.2_f32) / 0.8;
     close(before.force.x, -limit + limit * limit / (4. * 193929.));
     let mut restored = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
     for s in [&mut world, &mut restored] {
