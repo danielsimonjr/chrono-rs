@@ -1122,6 +1122,17 @@ pub extern "C" fn accumulator(id: usize, slot: usize) -> usize {
     })
 }
 
+/// Applied force in world axes and applied torque in body axes.
+#[no_mangle]
+pub extern "C" fn body_applied_load(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(load) = world.applied_load(id) else {
+            return 0;
+        };
+        write_force_torque(load.force, load.torque)
+    })
+}
+
 /// Net contact force and torque about the body center, both in world space.
 #[no_mangle]
 pub extern "C" fn body_contact_load(id: usize) -> usize {

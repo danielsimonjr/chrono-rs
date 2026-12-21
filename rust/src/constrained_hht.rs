@@ -21,7 +21,7 @@ use crate::{
 pub use analysis::{AssemblyExit, AssemblyLevel, AssemblyReport, AssemblySettings};
 pub use explicit::{ExplicitReport, ProjectedReport};
 pub use implicit::{ImplicitMethod, ImplicitReport, ImplicitSettings};
-pub use slider::{HhtCounts, SliderAssembly, SliderJoint};
+pub use slider::{DynamicsMethod, DynamicsReport, HhtCounts, SliderAssembly, SliderJoint};
 pub use system_assembly::{
     KinematicsReport, SystemAssemblyModel, SystemAssemblyReport, SystemAssemblySettings,
 };
@@ -856,4 +856,27 @@ impl SliderPendulum {
             .sum();
         0.5 * (twice_ke + self.stiffness * q[0] * q[0]) + self.pendulum_mass * self.gravity * q[2]
     }
+}
+
+// ChSystem::DoFrameDynamics and DoFrameKinematics share this rule.
+// The final step may grow by up to 30% to avoid a very short interval.
+fn frame_interval(
+    time: f64,
+    target: f64,
+    step_size: f64,
+    steps: usize,
+) -> Result<Option<f64>, LinearError> {
+    const MAX_STEPS: usize = 10_000;
+    let left = target - time;
+    if left < 1e-12 {
+        return Ok(None);
+    }
+    if left / step_size > MAX_STEPS as f64 + 0.3 || steps >= MAX_STEPS {
+        return Err(LinearError::InvalidInput);
+    }
+    Ok(Some(if left < 1.3 * step_size {
+        left
+    } else {
+        step_size
+    }))
 }

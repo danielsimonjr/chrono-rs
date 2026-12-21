@@ -1,6 +1,8 @@
 use chrono_rs::{
     beam::{
-        euler::{GenericSection, Load, Member, MemberSection, Motion, Section, Shape, Support},
+        euler::{
+            GenericSection, Hinge, Load, Member, MemberSection, Motion, Section, Shape, Support,
+        },
         Section as Placement, SectionMass,
     },
     math::{Frame, Quat, Vec3},
@@ -71,16 +73,35 @@ fn assembled_frames() {
     let (nodes, members) = model();
     let mut rows = include_str!("euler-frame.csv")
         .lines()
-        .chain(include_str!("euler-support.csv").lines());
-    for trial in 0..3 {
+        .chain(include_str!("euler-support.csv").lines())
+        .chain(include_str!("euler-hinge.csv").lines());
+    for trial in 0..4 {
         let braced = usize::from(trial != 0);
         let driven = trial == 2;
         let axis = nodes[3].rotation.conjugate().rotate(Vec3::Y);
         let mut work = 0.;
-        let mut m =
-            Motion::assemble(&nodes, &members[..3 + braced], &[0, 3][..1 + braced]).unwrap();
+        let mut members = members;
+        let released = trial == 3;
+        let mut m = if released {
+            let mut ns = nodes.to_vec();
+            ns.push(Frame::new(nodes[1].position, Quat::new(0.6, 0., 0.8, 0.)));
+            members[1].nodes[0] = 4;
+            members[2].nodes[1] = 4;
+            Motion::assemble_hinged(
+                &ns,
+                &members,
+                &[0],
+                &[Hinge {
+                    nodes: [1, 4],
+                    rotation: Quat::new(0.8, 0.6, 0., 0.),
+                }],
+            )
+            .unwrap()
+        } else {
+            Motion::assemble(&nodes, &members[..3 + braced], &[0, 3][..1 + braced]).unwrap()
+        };
         assert_eq!(m.member_count(), 3 + braced);
-        let mut peaks = [0f64; 8];
+        let mut peaks = [0f64; 9];
         for step in 0..=64 {
             let v = match step {
                 0 | 33..=48 => 0.,
@@ -95,7 +116,7 @@ fn assembled_frames() {
                 _ => 0.,
             };
             if step > 0 {
-                let mut loads = [Load::default(); 4];
+                let mut loads = vec![Load::default(); m.nodes().len()];
                 loads[2].force = if step <= 32 {
                     Vec3::new(1., 2., -1.)
                 } else {
@@ -125,7 +146,7 @@ fn assembled_frames() {
                     m.step(1. / 512., -9.81 * Vec3::Z, &loads).unwrap();
                 }
             }
-            if !driven && !matches!(step, 1 | 33) && step % 8 != 0 {
+            if !driven && !released && !matches!(step, 1 | 33) && step % 8 != 0 {
                 continue;
             }
             let row = rows
@@ -182,11 +203,20 @@ fn assembled_frames() {
                 );
                 check(7, &[power, work]);
             }
+            if released {
+                let joint = m.hinge(0).unwrap();
+                check(0, &[joint.angle]);
+                check(1, &[joint.speed]);
+                check(8, &[joint.acceleration]);
+                check(2, &xyz(joint.force));
+                check(3, &xyz(joint.torque));
+                assert!((m.nodes()[1].position - m.nodes()[4].position).norm() < 1e-13);
+            }
             assert_eq!(i, row.len());
         }
         for (e, bound) in peaks
             .into_iter()
-            .zip([1e-12, 1e-11, 3e-10, 1e-11, 3e-10, 1e-11, 3e-10, 1e-11])
+            .zip([1e-12, 1e-11, 3e-10, 1e-11, 3e-10, 1e-11, 3e-10, 1e-11, 1e-8])
         {
             assert!(e < bound, "trial {trial}, errors {peaks:?}");
         }
@@ -347,4 +377,79 @@ fn prescribed_translation_of_both_ends() {
         .step_with_supports(dt, Vec3::ZERO, &[], &[collapse])
         .is_none());
     assert_eq!(m.nodes(), before);
+}
+
+#[test]
+fn linked_supports_and_release() {
+    let nodes = [0., 1., 0., 1., 0., 1.].map(|x| Frame::new(Vec3::X * x, Quat::IDENTITY));
+    let section = Section {
+        shape: Shape::Rectangular {
+            width_y: 0.25,
+            width_z: 0.125,
+        },
+        young: 1e5,
+        shear: 4e4,
+        density: 32.,
+        alpha: 0.,
+        beta: 0.,
+    };
+    let members = [0, 2, 4].map(|i| Member {
+        nodes: [i, i + 1],
+        up: Vec3::Y,
+        section: MemberSection::Homogeneous(section, Placement::default()),
+    });
+    let fixed = [0, 1, 3, 5];
+    let joint = |a, b| Hinge {
+        nodes: [a, b],
+        rotation: Quat::IDENTITY,
+    };
+    let make = |h: &[Hinge]| Motion::assemble_hinged(&nodes, &members, &fixed, h);
+    for invalid in [
+        vec![joint(0, 0)],
+        vec![joint(0, 1)],
+        vec![joint(0, 6)],
+        vec![joint(1, 3)],
+        vec![joint(0, 2), joint(2, 4), joint(0, 4)],
+        vec![Hinge {
+            rotation: Quat::new(2., 0., 0., 0.),
+            ..joint(0, 2)
+        }],
+    ] {
+        assert!(make(&invalid).is_none());
+    }
+    let dt = 1. / 128.;
+    for reversed in [false, true] {
+        let joints = if reversed {
+            [joint(2, 0), joint(4, 2)]
+        } else {
+            [joint(0, 2), joint(2, 4)]
+        };
+        let mut m = make(&joints).unwrap();
+        assert!(m.hinge(2).is_none());
+        let sign = if reversed { -1. } else { 1. };
+        let mut drives = fixed.map(|node| Support {
+            node,
+            velocity: Vec3::Z,
+            spin: Vec3::ZERO,
+        });
+        m.step_with_supports(dt, Vec3::ZERO, &[], &drives).unwrap();
+        assert!((m.nodes()[0].reaction.force.z - 192.).abs() < 1e-11);
+        for (i, f) in [128., 64.].into_iter().enumerate() {
+            assert!((m.hinge(i).unwrap().force.z - sign * f).abs() < 1e-11);
+        }
+        // The other ends are stationary in rotation. Rotating support
+        // zero around the released Z axis transmits no torque to node 2.
+        drives[0].spin = Vec3::Z;
+        m.step_with_supports(dt, Vec3::ZERO, &[], &drives).unwrap();
+        let h = m.hinge(0).unwrap();
+        assert!((h.angle - sign * dt).abs() < 1e-12);
+        assert!((h.speed - sign).abs() < 1e-12);
+        assert!((h.acceleration - sign / dt).abs() < 1e-10);
+        assert!(h.torque.norm() < 1e-12);
+        let before = m.nodes().to_vec();
+        drives[1].velocity = -128. * Vec3::X + Vec3::Z;
+        assert!(m.step_with_supports(dt, Vec3::ZERO, &[], &drives).is_none());
+        assert_eq!(m.nodes(), before);
+        assert_eq!(m.hinge(0), Some(h));
+    }
 }

@@ -236,6 +236,7 @@ mod coupled;
 mod coupling;
 mod cubic_spline;
 mod data_path;
+mod delaunay;
 mod descriptor;
 mod distribution;
 mod double;

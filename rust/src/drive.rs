@@ -435,6 +435,10 @@ impl Drive {
         )
     }
 
+    pub(crate) fn brake_mount(&self) -> Option<(usize, usize, Vec3)> {
+        matches!(self.kind, Kind::Brake { .. }).then_some((self.a, self.b, self.axis_a))
+    }
+
     /// Returns false without changing the drive for non-motors or nonfinite speeds.
     pub fn set_speed(&mut self, speed: f64) -> bool {
         if !speed.is_finite() || !self.is_motor() {

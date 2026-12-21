@@ -3,6 +3,7 @@
 //! sliding friction. Quantities are in world coordinates unless noted.
 
 mod accumulator;
+mod applied;
 pub use accumulator::BodyAccumulator;
 mod contact;
 mod contact_work;
@@ -431,8 +432,7 @@ impl Body {
             let w = q.conjugate().rotate(self.angular_velocity);
             let i = self.inertia;
             if self.use_gyro_torque {
-                let momentum = Vec3::new(i.x * w.x, i.y * w.y, i.z * w.z);
-                torque -= w.cross(momentum);
+                torque -= self.gyro(w);
             }
             let alpha = Vec3::new(torque.x / i.x, torque.y / i.y, torque.z / i.z);
             self.angular_velocity += q.rotate(alpha) * dt;
@@ -690,6 +690,7 @@ pub struct System {
     trial_contact_reactions: Vec<ContactLoad>,
     contact_reports: Vec<ContactReport>,
     contact_meter: Option<contact_work::Meter>,
+    applied: Option<applied::Applied>,
     pub(crate) nsc: Option<Nsc>,
     smc: Option<Smc>,
 }
@@ -740,6 +741,7 @@ impl System {
             trial_contact_reactions: Vec::new(),
             contact_reports: Vec::new(),
             contact_meter: None,
+            applied: None,
             nsc: None,
             smc: None,
         }
@@ -1507,10 +1509,13 @@ impl System {
             }
         }
         apply(&mut self.next);
+        let mut applied = applied::Applied::start(&self.next, self.gravity, self.nsc.is_none());
         for load in &self.loads {
             load.apply(&mut self.next, self.time)
                 .ok_or(Error::InvalidBody)?;
         }
+        let uncoupled = (!self.wheels.is_empty() || !self.hydraulics.is_empty())
+            .then(|| self.next.iter().map(|b| (b.force, b.torque)).collect());
         let mut bristles = Vec::new();
         for (id, wheel) in self.wheels.iter().enumerate() {
             if let Some(next) = wheel
@@ -1525,6 +1530,9 @@ impl System {
             mount.state = mount
                 .apply(&mut self.next, dt)
                 .ok_or(Error::InvalidHydraulic)?;
+        }
+        if let Some(before) = uncoupled {
+            applied.capture_coupling(&self.next, before);
         }
         self.trial_plastic.clear();
         for mount in &self.bushings {
@@ -1724,6 +1732,7 @@ impl System {
             &projection.drives,
             dt,
         )?;
+        self.applied = Some(applied);
         self.contact_meter = contact_meter;
         for (id, next) in bristles {
             self.wheels[id].commit_bristles(next);

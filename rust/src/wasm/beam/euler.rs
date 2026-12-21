@@ -1,7 +1,9 @@
 use super::DATA;
 use crate::{
     beam::{
-        euler::{GenericSection, Load, Member, MemberSection, Motion, Section, Shape, Support},
+        euler::{
+            GenericSection, Hinge, Load, Member, MemberSection, Motion, Section, Shape, Support,
+        },
         Section as Placement, SectionMass,
     },
     math::{Frame, Quat, Vec3},
@@ -108,8 +110,11 @@ fn read_section(rest: &[f64], offset: bool) -> Option<(MemberSection, &[f64])> {
     ))
 }
 
-fn assemble(data: &[f64], count: usize, members: usize) -> Option<Motion> {
-    if !(2..=Motion::MAX_NODES).contains(&count) || !(1..=Motion::MAX_MEMBERS).contains(&members) {
+fn assemble(data: &[f64], count: usize, members: usize, hinges: usize) -> Option<Motion> {
+    if hinges >= count
+        || !(2..=Motion::MAX_NODES).contains(&count)
+        || !(1..=Motion::MAX_MEMBERS).contains(&members)
+    {
         return None;
     }
     let (frames, mut rest) = data.split_at_checked(7 * count)?;
@@ -133,16 +138,49 @@ fn assemble(data: &[f64], count: usize, members: usize) -> Option<Motion> {
         });
         rest = next;
     }
-    Motion::assemble(&nodes, &elements, &clamps(count - 1, rest)?)
+    let (joint_data, tail) = rest.split_at_checked(hinges * 6)?;
+    let joints = joint_data
+        .as_chunks::<6>()
+        .0
+        .iter()
+        .map(|&[a, b, w, i, j, k]| {
+            Some(Hinge {
+                nodes: [index(a)?, index(b)?],
+                rotation: Quat::new(w, i, j, k),
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Motion::assemble_hinged(&nodes, &elements, &clamps(count - 1, tail)?, &joints)
 }
 
 #[no_mangle]
 pub extern "C" fn euler_frame_init(count: usize, members: usize) -> bool {
-    let Some(motion) = DATA.with_borrow(|data| assemble(data, count, members)) else {
+    euler_frame_init_hinged(count, members, 0)
+}
+
+#[no_mangle]
+pub extern "C" fn euler_frame_init_hinged(count: usize, members: usize, hinges: usize) -> bool {
+    let Some(motion) = DATA.with_borrow(|data| assemble(data, count, members, hinges)) else {
         return false;
     };
     BEAM.with_borrow_mut(|slot| *slot = Some(motion));
     true
+}
+
+#[no_mangle]
+pub extern "C" fn euler_hinge(id: usize) -> usize {
+    BEAM.with_borrow(|slot| {
+        let Some(h) = slot.as_ref().and_then(|m| m.hinge(id)) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend([h.angle, h.speed, h.acceleration]);
+            data.extend(xyz(h.force));
+            data.extend(xyz(h.torque));
+            data.len()
+        })
+    })
 }
 
 #[no_mangle]

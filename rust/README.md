@@ -543,6 +543,15 @@ fields into the next pass. A marked face can cause a longer edge of
 an unmarked neighbor to split. Supply a row-major `metric` to measure
 transformed edge lengths or `maxSplits` to limit work.
 
+### Applied loads
+
+`world.appliedLoad(id)` returns generalized force in world axes and
+torque about the center of mass in body axes. The first read caches
+all bodies until the next successful step. Read before editing the model.
+The comparison covers gravity, accumulator loads, gyroscopic moments,
+springs and compliant contact. Constraint reactions are excluded.
+Independent checks of mounted wheels, terrain and hydraulics are pending.
+
 ### Contact power and work
 
 `world.contactWrench(id)` returns `force`, `torque` and `couple`.
@@ -1491,7 +1500,14 @@ step requests.
   accept `recordViolation: true` to return the violation and multiplier
   change at each sweep.
 - `createArchiveRegistry` looks up known Chrono tags and versions. Its
-  immutable metadata does not provide dynamic C++ registration or casting.
+  `casts` property resolves directed upcasts. Use `casts.path(from,to)`
+  to get an array of class names or `null`. Call `casts.register(from,to)`
+  to add an inheritance edge in this registry only. Cycles are rejected.
+  `casts.print()` lists direct edges in lexical order.
+  `casts.convert(from,to,value)` preserves the value and throws when the
+  requested tag has no path. The caller supplies the actual source tag.
+  This checks tag compatibility only. It cannot inspect C++ pointers or
+  install constructors. In Rust the equivalent is `chrono_archive::CastingMap`.
 
 ### Shared functions and solver settings
 
@@ -1562,6 +1578,12 @@ or `doFrameKinematics(frameTime, stepSize, options)`. Each increment
 advances time and assembles the constraints, leaving free coordinates
 unintegrated. When less than 1.3 nominal steps remain the frame call
 uses the remaining interval.
+
+The full slider assembly supports `doStepDynamics(dt, type, options)`
+and `doFrameDynamics(end, dt, type, options)`. The default is
+`EULER_IMPLICIT_LINEARIZED`. Use `stepSize` and `numSteps` to read
+the system counters, and `resetNumSteps()` to clear the count.
+A failed frame rolls back. Each frame is limited to 10,000 steps.
 
 ### Explicit integration and retained Jacobians
 
@@ -1648,6 +1670,13 @@ A nonzero auxiliary rate uses train checkpoint tag 13. Existing tag 12
 records load with zero rate.
 
 ### Three-dimensional Euler beams
+
+For a revolute release pass `hinges` to `createEulerFrame`. Each entry
+has `nodes: [a,b]` at distinct indices with coincident initial origins
+and an optional WXYZ `rotation` for the initial world joint frame.
+The joint permits rotation about local Z. Read angle, speed,
+acceleration, force and torque with `frame.hinge(i)`.
+
 
 For one step of prescribed support motion, use
 `beam.stepWithSupports(dt, supports, gravity, loads)`. Each support
@@ -6292,6 +6321,16 @@ the whole batch.
 
 ### Core numerics
 
+`bowyerWatson(module, positions)` triangulates at most 4,096 finite
+XYZ points in the Z = 0 plane. `delaunay2D(module, positions)` builds
+a connected mesh. The default follows Chrono insertion order and
+tolerance. Very thin or small input can leave holes or no faces.
+Option `{completeHull: true}` checks coverage and retries with normalized
+coordinates and wider enclosing triangles. This option uses numerical
+checks and can change the triangulation. Contour constraints and holes
+are unsupported.
+
+
 `matrix::Mat6f` holds 36 single-precision values in row-major order.
 With `createSingleMath` use `transpose6(a)`, `multiply6(a,b)` and
 `transform6(a,x)` on flat arrays. `readBlock6(data,rows,cols,r,c)`
@@ -6864,6 +6903,14 @@ After stepping, `planetaryTorques(link)` returns the three torques in shaft orde
 Run `node differential.mjs > differential.csv` in the package to drive two unequally loaded wheels through an open differential. The carrier follows the mean wheel speed. A 6 N·m clutch engages at 1 s, locks the wheels together at 1.5 s and releases at 2 s. From the repository root, run `cargo run --locked --example differential -- path/to/differential.csv` to compare all 500 steps with the native model using t = −1.
 
 ### Driving a vehicle
+
+`world.brakeSpeed(id)` reports relative angular speed in rad/s.
+For a unique matching lock-revolute hub, `world.setBraking` resets
+the mating marker to the current pose on engagement and release.
+Brakes without these markers retain the velocity constraint only.
+The [locking replay](tests/tire_locking.rs) changes road friction
+and restarts at all four lock transitions.
+
 
 Call `world.tmeasyKinematics(wheel)` for the current overlap, loaded
 radius, wheel speed, slips and camber. Reading these values leaves the

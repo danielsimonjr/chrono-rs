@@ -12,6 +12,9 @@
 # spring stiffness, time, solver call count, lumping error, both planar q/v/a
 # and all ten physical reactions. The bias table includes the final
 # centered and forward constraint bias vectors for each run.
+# --dynamics emits joint, method, request, frame flag, target, requested dt,
+# spring stiffness, time, last step, dynamic step count, solves and setups
+# in the last step, planar q/v/a and ten system reactions.
 # --kinematics emits joint, scenario, index, operation (step 0, frame 1,
 # resumed dynamics 2), PSOR limit, target, requested step, exit flag,
 # final time and step size, last assembly solve count, acceleration error,
@@ -52,6 +55,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/timestepper/ChTimestepperHHT.h"
 #include "chrono/timestepper/ChAssemblyAnalysis.h"
 #include "chrono/timestepper/ChTimestepperExplicit.h"
+#include "chrono/timestepper/ChTimestepperImplicit.h"
 #include "chrono/solver/ChSolverLumped.h"
 #include "chrono/solver/ChSolverPSOR.h"
 #include "chrono/solver/ChSolverLumpedPSOR.h"
@@ -284,6 +288,86 @@ void assembly_solver(std::shared_ptr<ChSystem> system,int limit) {
         solver->SetTolerance(0.);
         solver->EnableWarmStart(false);
         system->SetSolver(solver);
+    }
+}
+
+template <class Model>
+void dynamics(int kind, int method) {
+    Model model;
+    auto [support,spring,removed]=prepare(model,.025,true);
+    auto system=model.GetSystem();
+    assembly_solver(system,0);
+    if (method<6) {
+        system->SetTimestepper(explicit_stepper(method,system.get()));
+    } else if (method<12) {
+        std::shared_ptr<ChTimestepperImplicit> stepper;
+        switch(method) {
+            case 6: stepper=std::make_shared<ChTimestepperEulerImplicit>(system.get()); break;
+            case 7: stepper=std::make_shared<ChTimestepperEulerImplicitLinearized>(system.get()); break;
+            case 8: stepper=std::make_shared<ChTimestepperEulerImplicitProjected>(system.get()); break;
+            case 9: stepper=std::make_shared<ChTimestepperTrapezoidal>(system.get()); break;
+            case 10: stepper=std::make_shared<ChTimestepperTrapezoidalLinearized>(system.get()); break;
+            default: {
+                auto nm=std::make_shared<ChTimestepperNewmark>(system.get());
+                nm->SetGammaBeta(.55,.275);
+                stepper=nm;
+                break;
+            }
+        }
+        stepper->SetMaxIters(8);
+        stepper->SetAbsTolerances(1e-8,2e-8);
+        stepper->SetRelTolerance(1e-5);
+        stepper->SetStepControl(false);
+        system->SetTimestepper(stepper);
+    } else if (method==12) {
+        auto heun=explicit_stepper(4,system.get());
+        heun->SetConstraintsAsPenaltyON(1000.,3.5);
+        system->SetSolver(std::make_shared<ChSolverLumped>());
+        system->SetTimestepper(heun);
+    } else {
+        auto solver=std::make_shared<ChSolverLumpedPSOR>();
+        solver->SetMaxIterations(6);
+        solver->SetTolerance(0.);
+        solver->EnableWarmStart(false);
+        system->SetSolver(solver);
+        auto rk=explicit_stepper(3,system.get());
+        auto projected=std::make_shared<ChTimestepperExplicitProjected>(system.get(),rk);
+        projected->SetStabilizationFactor(.75);
+        projected->SetMaxPenetrationRecoverySpeed(.5);
+        system->SetTimestepper(projected);
+    }
+    if (system->GetNumSteps()!=0 || system->GetStep()!=.04) throw std::runtime_error("Initial counters");
+    int index=0;
+    for (double factor : {1.,3.25,.5,1.25,1.5,2.5,0.,-.25,1e-12,1.,4.25}) {
+        const double dt=index>=5 ? 1./256 : 1./128;
+        const double target=system->GetChTime()+factor*dt;
+        const bool frame=index!=0 && index!=9;
+        const double k=index>=3 && index<=5 ? 400 : 10;
+        if (index==4) system->ResetNumSteps();
+        spring->SetSpringCoefficient(k);
+        system->Update(UpdateFlags::UPDATE_ALL);
+        bool success=frame ? system->DoFrameDynamics(target,dt) : system->DoStepDynamics(dt);
+        if (!success) throw std::runtime_error("Dynamics request failed");
+        ChState x(14,system.get());
+        ChStateDelta v(12,system.get()), a(12,system.get());
+        ChVectorDynamic<> l(10);
+        double t;
+        system->StateGather(x,v,t);
+        system->StateGatherAcceleration(a);
+        system->StateGatherReactions(l);
+        if (!x.allFinite() || !v.allFinite() || !a.allFinite() || !l.allFinite())
+            throw std::runtime_error("Nonfinite dynamics state");
+        std::cout << kind << ',' << method << ',' << index << ',' << frame << ',' << target
+                  << ',' << dt << ',' << k << ',' << t << ',' << system->GetStep()
+                  << ',' << system->GetNumSteps() << ',' << system->GetSolverSolveCount()
+                  << ',' << system->GetSolverSetupCount()
+                  << ',' << x[0] << ',' << x[1] << ',' << 2*std::atan2(x[6],x[3])
+                  << ',' << x[7] << ',' << x[8] << ',' << 2*std::atan2(x[13],x[10]);
+        for (int j : {0,1,5,6,7,11}) std::cout << ',' << v[j];
+        for (int j : {0,1,5,6,7,11}) std::cout << ',' << a[j];
+        for (int j=0;j<10;j++) std::cout << ',' << l[j];
+        std::cout << '\n';
+        ++index;
     }
 }
 
@@ -557,6 +641,13 @@ void run(int kind, int frequency, double amplitude, bool redundant, bool reuse, 
 
 int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
+    if (argc > 1 && std::string(argv[1]) == "--dynamics") {
+        for (int method=0;method<14;method++) {
+            dynamics<ChronoModelL>(0,method);
+            dynamics<ChronoModelM>(1,method);
+        }
+        return 0;
+    }
     if (argc > 1 && std::string(argv[1]) == "--kinematics") {
         for (int scenario=0;scenario<4;scenario++) {
             kinematics<ChronoModelL>(0,scenario);
@@ -646,7 +737,9 @@ int main(int argc, char** argv) {
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$build" -isystem "$eigen" \
     "$tmp/reference.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-if [[ ${3:-} == --kinematics ]]; then
+if [[ ${3:-} == --dynamics ]]; then
+    OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} "$tmp/reference" --dynamics > "$out/system-dynamics.csv"
+elif [[ ${3:-} == --kinematics ]]; then
     OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} "$tmp/reference" --kinematics > "$out/system-kinematics.csv"
 elif [[ ${3:-} == --system-assembly ]]; then
     OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} "$tmp/reference" --system-assembly > "$out/system-assembly.csv"

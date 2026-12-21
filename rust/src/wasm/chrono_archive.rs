@@ -607,13 +607,13 @@ pub extern "C" fn admm_archive_read() -> usize {
     })
 }
 
-fn settings_words<const N: usize>(bytes: &[u8]) -> Option<[f64; N]> {
+pub(super) fn settings_words<const N: usize>(bytes: &[u8]) -> Option<[f64; N]> {
     let (words, tail) = bytes.as_chunks::<8>();
     let words: &[[u8; 8]; N] = words.try_into().ok()?;
     tail.is_empty().then(|| words.map(f64::from_le_bytes))
 }
 
-fn flag(x: f64) -> Option<bool> {
+pub(super) fn flag(x: f64) -> Option<bool> {
     match x {
         0. => Some(false),
         1. => Some(true),
@@ -1331,4 +1331,39 @@ pub extern "C" fn projected_explicit_archive_write() -> usize {
         }
         .to_json()
     }))
+}
+
+thread_local! {
+    static CASTS: RefCell<crate::chrono_archive::CastingMap> = RefCell::new(Default::default());
+}
+
+/// Registry-level upcasts use tag names, never addresses from the guest.
+#[no_mangle]
+pub extern "C" fn archive_cast(op: u32) -> usize {
+    if op == 0 {
+        let text = CASTS.with_borrow(|map| {
+            let mut s = String::new();
+            for (a, b) in map.entries() {
+                s.push_str(a);
+                s.push_str(" -> ");
+                s.push_str(b);
+                s.push('\n');
+            }
+            s
+        });
+        return write_json(Some(text));
+    }
+    let result = INPUT.with_borrow(|bytes| {
+        let (from, to) = std::str::from_utf8(bytes).ok()?.split_once('\0')?;
+        match op {
+            1 => CASTS
+                .with_borrow_mut(|map| map.register(from, to))
+                .map(|()| String::from("1")),
+            2 => CASTS
+                .with_borrow(|map| map.path(from, to))
+                .map(|path| path.join("\n")),
+            _ => None,
+        }
+    });
+    write_json(result)
 }

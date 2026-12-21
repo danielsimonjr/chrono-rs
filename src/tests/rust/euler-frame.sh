@@ -6,6 +6,8 @@
 # 12 end-load components, midpoint world position and orientation).
 # The driven frame appends two speed commands, actuator force, torque,
 # total instantaneous power and cumulative end-step work.
+# The hinged frame has five nodes and appends relative angle, speed, acceleration
+# then the reaction on the second hinge node in world coordinates.
 set -euo pipefail
 build=$(realpath "${1:?Provide a shared Chrono_core build}")
 mkdir -p "${2:?Provide an output directory}"
@@ -36,11 +38,11 @@ using namespace chrono::fea;
 
 
 int main(int argc, char** argv) {
-    if (argc!=2) return 1;
-    std::ofstream driven(argv[1]);
-    if (!driven) return 1;
-    for (int trial : {0,1,2}) {
-        std::ostream& out=trial==2 ? driven : std::cout;
+    if (argc!=3) return 1;
+    std::ofstream driven(argv[1]), released(argv[2]);
+    if (!driven || !released) return 1;
+    for (int trial : {0,1,2,3}) {
+        std::ostream& out=trial==3 ? released : trial==2 ? driven : std::cout;
         out << std::setprecision(17);
         auto xyz=[&](const ChVector3d& p){out << ',' << p.x() << ',' << p.y() << ',' << p.z();};
         auto quat=[&](const ChQuaternion<>& q){
@@ -58,11 +60,12 @@ int main(int argc, char** argv) {
             mesh->AddNode(n);
             return n;
         };
-        std::array<Node,4> nodes{
+        std::vector<Node> nodes{
             node(VNULL,QUNIT),
             node({.375,0,.0625},{.8,0,.6,0}),
             node({.5,.25,-.25},{.8,.6,0,0}),
             node({.25,-.25,-.125},{.8,0,0,-.6})};
+        if (trial==3) nodes.push_back(node(nodes[1]->GetPos(),{.6,0,.8,0}));
         auto round=std::make_shared<ChBeamSectionEulerSimple>();
         round->SetAsCircularSection(.035);
         round->SetDensity(1000.);
@@ -89,14 +92,19 @@ int main(int argc, char** argv) {
             members.push_back(builder.GetLastBeamElements()[0]);
         };
         add(round,0,1,VECT_Y);
-        add(offset,1,2,VECT_Z);
-        add(direct,3,1,VECT_X);
+        add(offset,trial==3 ? 4 : 1,2,VECT_Z);
+        add(direct,3,trial==3 ? 4 : 1,VECT_X);
         if (trial) add(round,2,3,VECT_Z);
         sys.Add(mesh);
         auto ground=std::make_shared<ChBody>();
         ground->SetFixed(true);
         sys.Add(ground);
-        std::array<std::shared_ptr<ChLink>,4> clamps;
+        std::vector<std::shared_ptr<ChLink>> clamps(nodes.size());
+        auto hinge=std::make_shared<ChLinkMateRevolute>();
+        if (trial==3) {
+            hinge->Initialize(nodes[1],nodes[4],ChFramed(nodes[1]->GetPos(),{.8,.6,0,0}));
+            sys.Add(hinge);
+        }
         auto linear=std::make_shared<ChLinkMotorLinearSpeed>();
         auto rotary=std::make_shared<ChLinkMotorRotationSpeed>();
         auto translation=std::make_shared<ChFunctionConst>(0.);
@@ -114,7 +122,7 @@ int main(int argc, char** argv) {
             clamps[3]=rotary;
         } else {
             for (int i : {0,3}) {
-                if (i && !trial) continue;
+                if (i && (!trial || trial==3)) continue;
                 auto clamp=std::make_shared<ChLinkMateFix>();
                 clamp->Initialize(nodes[i],ground);
                 sys.Add(clamp);
@@ -141,7 +149,7 @@ int main(int argc, char** argv) {
                 power=linear->GetMotorForce()*linear->GetMotorPosDt()
                       + rotary->GetMotorTorque()*rotary->GetMotorAngleDt();
                 work+=power/512;
-            } else if (step!=1 && step!=33 && step%8) continue;
+            } else if (trial!=3 && step!=1 && step!=33 && step%8) continue;
             out << trial << ',' << step << ',' << sys.GetChTime();
             for (size_t i=0;i<nodes.size();++i) {
                 auto n=nodes[i];
@@ -185,6 +193,13 @@ int main(int argc, char** argv) {
                 out << ',' << v << ',' << w << ',' << linear->GetMotorForce() << ','
                     << rotary->GetMotorTorque() << ',' << power << ',' << work;
             }
+            if (trial==3) {
+                auto reaction=hinge->GetReaction2();
+                auto q=hinge->GetFrame2Abs().GetRot();
+                out << ',' << hinge->GetRelativeAngle() << ',' << hinge->GetRelativeAngleDt() << ',' << hinge->GetRelativeAngleDt2();
+                xyz(q.Rotate(reaction.force));
+                xyz(q.Rotate(reaction.torque));
+            }
             out << '\n';
         }
     }
@@ -193,6 +208,7 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/probe.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/probe"
-"$tmp/probe" "$out/euler-support.csv" > "$out/euler-frame.csv"
+"$tmp/probe" "$out/euler-support.csv" "$out/euler-hinge.csv" > "$out/euler-frame.csv"
 awk -F, 'NF!=184+35*$1 || /nan|inf/ {exit 1} END {if (NR!=22) exit 1}' "$out/euler-frame.csv"
 awk -F, 'NF!=225 || /nan|inf/ {exit 1} END {if (NR!=65) exit 1}' "$out/euler-support.csv"
+awk -F, 'NF!=247 || /nan|inf/ {exit 1} END {if (NR!=65) exit 1}' "$out/euler-hinge.csv"

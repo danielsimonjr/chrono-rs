@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+Initialize(body1,body2,absframe)	89	rust/src/beam/euler/hinge.rs Motion::assemble_hinged	createEulerFrame with hinges	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Beam-specific inherited overload with common world quaternion and two coincident origins. Independently rotated nodes.
+ChLinkMateRevolute()	328	rust/src/beam/euler/hinge.rs Hinge, Joint::rows + rust/src/beam/chain.rs solve_indexed	createEulerFrame with hinges	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Beam release only. Solve three translations and two relative quaternion constraints, recover post-step reaction on B.
+ChLinkMateRevolute(other)	329	missing	missing	missing — No public copy of an active beam joint and solver state.
+Clone()	333	missing	missing	missing — No polymorphic hinge object.
+SetFlipped(bool)	336	missing	missing	missing — Beam end hinge initialized from one common absolute frame.
+IsFlipped()	337	missing	missing	missing — No axis flip flag.
+Initialize(body1,body2,relative,points,directions)	344	missing	missing	missing — No specialized two-origin two-direction beam hinge constructor.
+GetRelativeAngle()	354	rust/src/beam/euler/hinge.rs Motion::hinge, HingeState::angle	frame.hinge(i).angle	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Relative rotation vector Z component wrapped to a signed turn.
+GetRelativeAngleDt()	357	rust/src/beam/euler/hinge.rs Motion::hinge, HingeState::speed	frame.hinge(i).speed	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Relative spin projected onto A's current hinge axis.
+GetRelativeAngleDt2()	360	rust/src/beam/euler/hinge.rs Motion::hinge, HingeState::acceleration	frame.hinge(i).acceleration	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Relative acceleration in B's rotating frame projected onto A's hinge axis.
+ArchiveOut(archive)	363	missing	missing	missing — No beam hinge checkpoint export.
+ArchiveIn(archive)	366	missing	missing	missing — No beam hinge checkpoint import.

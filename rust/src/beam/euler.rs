@@ -11,6 +11,8 @@ use super::{
 use crate::math::{Frame, Quat, Vec3};
 use std::array::from_fn;
 
+mod hinge;
+pub use hinge::{Hinge, HingeState};
 mod recovery;
 pub use recovery::Station;
 
@@ -493,6 +495,7 @@ pub struct Motion {
     accel: Vec<(Vec3, Vec3)>,
     active: Vec<Option<usize>>,
     dofs: usize,
+    hinges: Vec<hinge::Joint>,
     time: f64,
 }
 
@@ -687,6 +690,7 @@ impl Motion {
             elements,
             active,
             dofs,
+            hinges: Vec::new(),
             time: 0.,
         })
     }
@@ -757,7 +761,19 @@ impl Motion {
             .iter()
             .zip(&self.responses)
             .map(|(e, r)| (e.ids, e.equation(&self.nodes, r, &self.accel, dt, gravity)));
-        let v = chain::solve_indexed(&self.active, self.dofs, &mut rhs, &prescribed, equations)?;
+        let rows = self
+            .hinges
+            .iter()
+            .flat_map(|h| h.rows(&self.nodes, dt))
+            .collect::<Vec<_>>();
+        let v = chain::solve_indexed(
+            &self.active,
+            self.dofs,
+            &mut rhs,
+            &prescribed,
+            &rows,
+            equations,
+        )?;
         let mut next = self.nodes.clone();
         for (i, n) in next.iter_mut().enumerate() {
             if let Some(k) = self.active[i] {
@@ -789,11 +805,16 @@ impl Motion {
         if !accel.iter().all(|(v, w)| v.is_finite() && w.is_finite()) {
             return None;
         }
+        let mut hinges = self.hinges.clone();
+        for (joint, impulse) in hinges.iter_mut().zip(v[self.dofs..].as_chunks::<5>().0) {
+            joint.update(&next, &accel, *impulse, dt)?;
+        }
         self.responses = self
             .elements
             .iter()
             .map(|e| e.response(&next))
             .collect::<Option<_>>()?;
+        self.hinges = hinges;
         self.accel = accel;
         self.nodes = next;
         self.time = time;

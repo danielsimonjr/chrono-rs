@@ -1,10 +1,11 @@
 //! Slider-pendulum application of the constrained HHT integrator.
-use super::geometry::{DATA, INPUT};
+use super::chrono_archive::{flag, settings_words};
+use super::geometry::{index, DATA, INPUT};
 use crate::constrained_hht::{
-    AdaptiveHht, AssemblyLevel, AssemblyReport, AssemblySettings, Convergence, Hht, ImplicitMethod,
-    ImplicitReport, ImplicitSettings, JacobianUpdate, KinematicsReport, Model, NewmarkSettings,
-    SliderAssembly, SliderJoint, SliderPendulum, State, StepControl, StepPolicy, StepReport,
-    SystemAssemblyReport, SystemAssemblySettings,
+    AdaptiveHht, AssemblyLevel, AssemblyReport, AssemblySettings, Convergence, DynamicsMethod, Hht,
+    ImplicitMethod, ImplicitReport, ImplicitSettings, JacobianUpdate, KinematicsReport, Model,
+    NewmarkSettings, SliderAssembly, SliderJoint, SliderPendulum, State, StepControl, StepPolicy,
+    StepReport, SystemAssemblyReport, SystemAssemblySettings,
 };
 use crate::solver::ChronoPsor;
 use crate::timestepper::{ExplicitMethod, ExplicitStepper, Projection};
@@ -1094,4 +1095,124 @@ pub extern "C" fn slider_kinematics(
         _ => None,
     }
     .unwrap_or(0)
+}
+
+fn dynamics_method(method: usize, input: &[u8]) -> Option<DynamicsMethod> {
+    match method {
+        0..=5 => {
+            let [ck, cr] = settings_words::<2>(input)?;
+            Some(DynamicsMethod::Explicit(explicit_stepper(method, ck, cr)?))
+        }
+        6..=10 => {
+            let [max, relative_tolerance, state_tolerance, multiplier_tolerance, accept, speed] =
+                settings_words::<6>(input)?;
+            Some(DynamicsMethod::Implicit(
+                *ImplicitMethod::ALL.get(method - 6)?,
+                ImplicitSettings {
+                    max_iterations: index(max)?,
+                    relative_tolerance,
+                    state_tolerance,
+                    multiplier_tolerance,
+                    accept_terminated: flag(accept)?,
+                    max_recovery_speed: (speed != -1.).then_some(speed),
+                },
+            ))
+        }
+        11 => {
+            let [gamma, beta, max, relative_tolerance, state_tolerance, multiplier_tolerance, accept] =
+                settings_words::<7>(input)?;
+            Some(DynamicsMethod::Newmark(NewmarkSettings {
+                gamma,
+                beta,
+                max_iterations: index(max)?,
+                relative_tolerance,
+                state_tolerance,
+                multiplier_tolerance,
+                accept_terminated: flag(accept)?,
+            }))
+        }
+        12..=17 => {
+            let [ck, cr, stabilization, max_recovery_speed, sweeps, tolerance, omega, sharpness, warm] =
+                settings_words::<9>(input)?;
+            Some(DynamicsMethod::Projected(
+                explicit_stepper(method - 12, ck, cr)?,
+                Projection {
+                    stabilization,
+                    max_recovery_speed,
+                    solver: ChronoPsor {
+                        max_iterations: index(sweeps)?,
+                        tolerance,
+                        omega,
+                        sharpness,
+                        warm_start: flag(warm)?,
+                    },
+                },
+            ))
+        }
+        _ => None,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn slider_dynamics(
+    frame: u32,
+    target: f64,
+    step: f64,
+    stiffness: f64,
+    method: usize,
+) -> usize {
+    if frame > 1 || !target.is_finite() {
+        return 0;
+    }
+    let Some(method) = INPUT.with_borrow(|input| dynamics_method(method, input)) else {
+        return 0;
+    };
+    let Some(report) = ASSEMBLY.with_borrow_mut(|simulation| {
+        let (assembly, _) = simulation.as_mut()?;
+        if frame == 0 {
+            assembly.do_step_dynamics(step, stiffness, method)
+        } else {
+            assembly.do_frame_dynamics(target, step, stiffness, method)
+        }
+        .ok()
+    }) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([
+            report.steps as f64,
+            report.last_step,
+            report.counts.iterations as f64,
+            report.counts.setup_calls as f64,
+            report.counts.solve_calls as f64,
+            report.terminated as f64,
+        ]);
+        out.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn slider_num_steps() -> f64 {
+    ASSEMBLY.with_borrow(|simulation| {
+        simulation
+            .as_ref()
+            .map_or(f64::NAN, |(a, _)| a.num_steps() as f64)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn slider_reset_num_steps() -> bool {
+    ASSEMBLY.with_borrow_mut(|simulation| {
+        let Some((assembly, _)) = simulation.as_mut() else {
+            return false;
+        };
+        assembly.reset_num_steps();
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn slider_step_size() -> f64 {
+    ASSEMBLY.with_borrow(|simulation| simulation.as_ref().map_or(f64::NAN, |(a, _)| a.step_size()))
 }
