@@ -13,10 +13,10 @@ pub extern "C" fn visual_blender_scene(
     y_up: bool,
     frames: usize,
 ) -> usize {
-    super::export_blender(owners, bodies, y_up, Some(frames), true)
+    super::export_blender(owners, bodies, y_up, Some(frames), true, 0)
 }
 
-fn flag(x: f64) -> Option<bool> {
+pub(super) fn flag(x: f64) -> Option<bool> {
     match x {
         0. => Some(false),
         1. => Some(true),

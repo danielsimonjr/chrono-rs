@@ -73,6 +73,7 @@ pub struct DrivenMotor {
     pub(super) time: f64,
     pub(super) offset: f64,
     pub(super) integrated: f64,
+    pub(super) phase_rate: f64,
     pub(super) avoid: bool,
 }
 
@@ -104,7 +105,60 @@ pub struct DrivenMotorState {
     pub violation: Option<f64>,
 }
 
+/// Unit-mass auxiliary variable used by ChShaftsMotorSpeed. Its velocity
+/// coordinate stores integrated commanded phase (rad), and its acceleration
+/// stores phase rate (rad/s). These can differ from measured shaft motion.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpeedReference {
+    pub phase: f64,
+    pub rate: f64,
+    /// Prescribed speed sampled at the start of this step.
+    pub command: f64,
+    /// Step contribution to the auxiliary right-hand side, dt times command.
+    pub increment: f64,
+    /// The assembled right-hand side is also the solved unit-mass coordinate.
+    pub next_phase: f64,
+    pub next_rate: f64,
+    /// Signed velocity bias for phase recovery, limited to 0.6 rad/s.
+    pub correction: f64,
+    /// Relative speed requested by the constraint (command minus correction).
+    pub target: f64,
+}
+
+impl SpeedReference {
+    pub const MASS: f64 = 1.;
+}
+
 impl DrivenMotor {
+    fn reference(self, angle: f64, command: f64, dt: f64) -> Option<SpeedReference> {
+        if self.mode != MotorMode::Speed || !dt.is_finite() || dt <= 0. {
+            return None;
+        }
+        let error = angle - self.integrated - self.offset;
+        let correction = if self.avoid {
+            (error / dt).clamp(-0.6, 0.6)
+        } else {
+            0.
+        };
+        let increment = dt * command;
+        let next_phase = self.integrated + increment;
+        let next_rate = (next_phase - self.integrated) / dt;
+        let target = command - correction;
+        [error, increment, next_phase, next_rate, target]
+            .iter()
+            .all(|n| n.is_finite())
+            .then_some(SpeedReference {
+                phase: self.integrated,
+                rate: self.phase_rate,
+                command,
+                increment,
+                next_phase,
+                next_rate,
+                correction,
+                target,
+            })
+    }
+
     pub(super) fn valid(self, count: usize) -> bool {
         let [a, b] = self.shafts;
         a < count
@@ -114,6 +168,8 @@ impl DrivenMotor {
             && self.function.sample(self.time).is_some()
             && self.offset.is_finite()
             && self.integrated.is_finite()
+            && self.phase_rate.is_finite()
+            && (self.mode == MotorMode::Speed || self.phase_rate == 0.)
             && (self.mode != MotorMode::Torque || self.offset == 0.)
             && (self.mode == MotorMode::Speed || self.integrated == 0.)
             && (self.mode != MotorMode::Position || self.avoid)
@@ -126,26 +182,18 @@ impl DrivenMotor {
         let [value, derivative] = self.function.sample(self.time)?;
         let target = match self.mode {
             MotorMode::Torque => value,
-            MotorMode::Position | MotorMode::Speed => {
-                let (phase, speed) = if self.mode == MotorMode::Speed {
-                    // The independent auxiliary variable has unit mass. It
-                    // integrates prescribed speed, not measured relative speed.
-                    let old = self.integrated;
-                    self.integrated += dt * value;
-                    (old, value)
-                } else {
-                    (value, derivative)
-                };
-                let error = angle - phase - self.offset;
+            MotorMode::Speed => {
+                let reference = self.reference(angle, value, dt)?;
+                self.integrated = reference.next_phase;
+                self.phase_rate = reference.next_rate;
+                reference.target
+            }
+            MotorMode::Position => {
+                let error = angle - value - self.offset;
                 if !error.is_finite() {
                     return None;
                 }
-                speed
-                    - if self.avoid {
-                        (error / dt).clamp(-0.6, 0.6)
-                    } else {
-                        0.
-                    }
+                derivative - (error / dt).clamp(-0.6, 0.6)
             }
         };
         let time = self.time + dt;
@@ -172,6 +220,7 @@ impl Train {
             time: 0.,
             offset: 0.,
             integrated: 0.,
+            phase_rate: 0.,
             avoid: mode != MotorMode::Torque,
         };
         if !motor.valid(self.shafts.len()) {
@@ -210,6 +259,36 @@ impl Train {
             return false;
         }
         m.avoid = enabled;
+        true
+    }
+    /// Gather the speed motor's auxiliary state and preview its next
+    /// implicit Euler variable and constraint target without advancing time.
+    pub fn motor_reference(&self, id: usize, dt: f64) -> Option<SpeedReference> {
+        let Link::DrivenMotor(m) = *self.links.get(id)? else {
+            return None;
+        };
+        if !m.valid(self.shafts.len()) || m.time + dt <= m.time {
+            return None;
+        }
+        let [a, b] = m.shafts;
+        m.function.sample(m.time + dt)?;
+        m.reference(
+            self.shafts[a].angle - self.shafts[b].angle,
+            m.function.sample(m.time)?[0],
+            dt,
+        )
+    }
+    /// Scatter phase (rad) and phase rate (rad/s) without resetting the
+    /// command clock, the physical shaft state, or the last solved reaction.
+    pub fn set_motor_reference(&mut self, id: usize, phase: f64, rate: f64) -> bool {
+        let Some(Link::DrivenMotor(m)) = self.links.get_mut(id) else {
+            return false;
+        };
+        if m.mode != MotorMode::Speed || !phase.is_finite() || !rate.is_finite() {
+            return false;
+        }
+        m.integrated = phase;
+        m.phase_rate = rate;
         true
     }
     pub fn driven_motor_state(&self, id: usize) -> Option<DrivenMotorState> {

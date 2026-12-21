@@ -1,5 +1,8 @@
 use chrono_rs::{
-    beam::euler::{Load, Motion, Section, Shape},
+    beam::{
+        euler::{GenericSection, Load, Motion, Section, Shape},
+        Section as Placement, SectionMass,
+    },
     math::Vec3,
 };
 
@@ -26,17 +29,50 @@ fn section(rect: bool) -> Section {
     }
 }
 
+fn placed() -> Placement {
+    Placement {
+        rotation: 0.37,
+        centroid: [0.004, -0.007],
+        shear_center: [-0.01, 0.003],
+    }
+}
+
+fn generic() -> GenericSection {
+    GenericSection {
+        ea: 18000.,
+        gj: 1.2,
+        eiy: 1.35,
+        eiz: 2.5,
+        placement: placed(),
+        mass: SectionMass {
+            mass_per_length: 1.125,
+            polar_inertia_per_length: 0.00025,
+            mass_center: [0.007, -0.004],
+            transverse_inertia_per_length: None,
+        },
+        alpha: 0.5,
+        beta: 0.004,
+    }
+}
+
 #[test]
 fn builder_cantilevers() {
-    let mut rows = include_str!("euler-beam.csv").lines();
-    for trial in 0..=1 {
+    let mut rows = include_str!("euler-beam.csv")
+        .lines()
+        .chain(include_str!("euler-beam-offset.csv").lines());
+    for trial in 0..=3 {
         let (end, up) = if trial == 0 {
             (Vec3::X * 0.75, Vec3::Y)
         } else {
             (Vec3::new(0.5, 0.25, -0.25), Vec3::Z)
         };
-        let mut motion = Motion::new(Vec3::ZERO, end, up, 3, section(trial == 1), &[0]).unwrap();
-        let mut peaks = [0_f64; 6];
+        let mut motion = match trial {
+            2 => Motion::with_placement(Vec3::ZERO, end, up, 3, section(true), placed(), &[0]),
+            3 => Motion::new_generic(Vec3::ZERO, end, up, 3, generic(), &[0]),
+            _ => Motion::new(Vec3::ZERO, end, up, 3, section(trial == 1), &[0]),
+        }
+        .unwrap();
+        let mut peaks = [0_f64; 8];
         for step in 0..=96 {
             let mut loads = [Load::default(); 4];
             loads[3] = if step <= 48 {
@@ -62,7 +98,7 @@ fn builder_cantilevers() {
                 .split(',')
                 .map(|s| s.parse::<f64>().unwrap())
                 .collect::<Vec<_>>();
-            assert_eq!(row.len(), 91);
+            assert_eq!(row.len(), if trial < 2 { 91 } else { 97 });
             assert_eq!(row[..3], [trial as f64, step as f64, motion.time()]);
             let mut i = 3;
             let mut check = |field: usize, x: f64| {
@@ -96,12 +132,22 @@ fn builder_cantilevers() {
                     }
                 }
             }
+            if trial >= 2 {
+                let r = motion.nodes()[0].reaction;
+                for j in 0..3 {
+                    check(6, r.force[j]);
+                }
+                for j in 0..3 {
+                    check(7, r.torque[j]);
+                }
+            }
             assert_eq!(i, row.len());
         }
-        // Position, quaternion, velocity, spin, force and torque.
+        // Position, quaternion, velocity, spin, element force and torque,
+        // then (offset cases) root clamp force and torque from ChLinkMateFix.
         for (error, limit) in peaks
             .into_iter()
-            .zip([1e-13, 1e-13, 2e-12, 1e-11, 3e-10, 1e-12])
+            .zip([1e-13, 1e-13, 2e-12, 1e-11, 3e-10, 1e-12, 3e-10, 1e-11])
         {
             assert!(error < limit, "case {trial}, peaks {peaks:?}");
         }
@@ -191,4 +237,82 @@ fn invalid_geometry_and_atomic_step() {
     assert_eq!(beam.nodes(), before);
     assert_eq!(beam.internal_forces().collect::<Vec<_>>(), internal);
     beam.step(dt, -Vec3::Z, &[]).unwrap();
+}
+
+#[test]
+fn eccentric_gravity_and_invalid_properties() {
+    let build = |s| Motion::new_generic(Vec3::ZERO, Vec3::X, Vec3::Y, 1, s, &[0, 1]);
+    let mut beam = build(generic()).unwrap();
+    let g = Vec3::new(1., 2., -8.);
+    beam.step(1. / 512., g, &[]).unwrap();
+    let half = generic().mass.mass_per_length / 2.;
+    let c = Vec3::new(0., 0.007, -0.004);
+    for n in beam.nodes() {
+        assert!((n.reaction.force + g * half).norm() < 1e-12);
+        assert!((n.reaction.torque + c.cross(g) * half).norm() < 1e-12);
+    }
+    let s = generic();
+    for invalid in [
+        GenericSection { ea: 0., ..s },
+        GenericSection { gj: -1., ..s },
+        GenericSection { beta: -1., ..s },
+        GenericSection {
+            placement: Placement {
+                rotation: f64::INFINITY,
+                ..s.placement
+            },
+            ..s
+        },
+        GenericSection {
+            placement: Placement {
+                shear_center: [f64::NAN, 0.],
+                ..s.placement
+            },
+            ..s
+        },
+        GenericSection {
+            mass: SectionMass {
+                mass_per_length: 0.,
+                ..s.mass
+            },
+            ..s
+        },
+        GenericSection {
+            mass: SectionMass {
+                mass_center: [0., f64::MAX],
+                ..s.mass
+            },
+            ..s
+        },
+        GenericSection {
+            mass: SectionMass {
+                transverse_inertia_per_length: Some([0.001, 0.001, 0.]),
+                ..s.mass
+            },
+            ..s
+        },
+    ] {
+        assert!(build(invalid).is_none());
+    }
+}
+
+#[test]
+fn failed_load_preserves_inertial_tangent() {
+    let build = || Motion::new_generic(Vec3::ZERO, Vec3::X, Vec3::Y, 2, generic(), &[0]).unwrap();
+    let mut m = build();
+    let mut control = build();
+    for step in 0..4 {
+        if step == 2 {
+            let load = Load {
+                force: Vec3::Z * f64::MAX,
+                torque: Vec3::Y * f64::MAX,
+            };
+            assert!(m.step(1. / 512., -Vec3::Z, &[load; 3]).is_none());
+        }
+        for beam in [&mut m, &mut control] {
+            beam.step(1. / 512., -Vec3::Z, &[]).unwrap();
+        }
+        assert_eq!(m.nodes(), control.nodes());
+        assert_eq!(m.time(), control.time());
+    }
 }

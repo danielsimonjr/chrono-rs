@@ -12,7 +12,7 @@ impl SystemDescriptor {
     /// Supply the inverse mass in row-major active DOF order, including
     /// additional pure-mass blocks. Its numerical correctness is up to the caller.
     pub fn set_mass_inverse(&mut self, values: &[f64]) -> Result<()> {
-        if self.n.checked_mul(self.n) != Some(values.len()) || !finite(values) {
+        if self.n == 0 || self.n.checked_mul(self.n) != Some(values.len()) || !finite(values) {
             return Err(InvalidInput);
         }
         self.inverse_mass = Some(values.to_vec());

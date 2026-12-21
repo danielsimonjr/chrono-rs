@@ -5,6 +5,7 @@ use crate::constrained_hht::{
     JacobianUpdate, Model, NewmarkSettings, SliderAssembly, SliderJoint, SliderPendulum, State,
     StepControl, StepPolicy, StepReport,
 };
+use crate::timestepper::{ExplicitMethod, ExplicitStepper};
 use std::cell::RefCell;
 
 type Pendulum = (SliderPendulum, Hht, State<4, 2>, Option<Convergence>);
@@ -711,4 +712,89 @@ pub extern "C" fn slider_implicit(
         _ => None,
     }
     .unwrap_or(0)
+}
+
+/// Reduced slider (0) or full assembly (1). Penalty stiffness -1 selects
+/// direct acceleration constraints with centered finite differences.
+#[no_mangle]
+pub extern "C" fn slider_explicit(
+    kind: u32,
+    dt: f64,
+    stiffness: f64,
+    method: usize,
+    ck: f64,
+    cr: f64,
+) -> usize {
+    let Some(&method) = ExplicitMethod::ALL.get(method) else {
+        return 0;
+    };
+    if !stiffness.is_finite() || stiffness < 0. {
+        return 0;
+    }
+    let mut stepper = ExplicitStepper {
+        method,
+        ..Default::default()
+    };
+    if (ck, cr) != (-1., 0.) && stepper.set_constraints_as_penalty(Some((ck, cr))).is_err() {
+        return 0;
+    }
+    let report = match kind {
+        0 => PENDULUM.with_borrow_mut(|simulation| {
+            let (mut model, hht, mut state, _) = (*simulation)?;
+            model.stiffness = stiffness;
+            let report = state.step_explicit(&model, dt, stepper).ok()?;
+            if !model.energy(&state).is_finite() {
+                return None;
+            }
+            *simulation = Some((model, hht, state, None));
+            Some(report)
+        }),
+        1 => ASSEMBLY.with_borrow_mut(|simulation| {
+            let (assembly, _) = simulation.as_mut()?;
+            assembly.step_explicit(dt, stiffness, stepper).ok()
+        }),
+        _ => None,
+    };
+    let Some(report) = report else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([report.solve_calls as f64, report.lumping_error]);
+        out.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn slider_bias(kind: u32, interval: f64, forward: u32) -> usize {
+    if forward > 1 {
+        return 0;
+    }
+    let values = match kind {
+        0 => PENDULUM.with_borrow(|simulation| {
+            let (model, _, state, _) = simulation.as_ref()?;
+            Some(
+                state
+                    .constraint_bias(model, interval, forward == 1)
+                    .ok()?
+                    .to_vec(),
+            )
+        }),
+        1 => ASSEMBLY.with_borrow(|simulation| {
+            let (assembly, _) = simulation.as_ref()?;
+            Some(
+                assembly
+                    .constraint_bias(interval, forward == 1)
+                    .ok()?
+                    .to_vec(),
+            )
+        }),
+        _ => None,
+    };
+    let Some(values) = values else {
+        return 0;
+    };
+    let count = values.len();
+    DATA.set(values);
+    count
 }

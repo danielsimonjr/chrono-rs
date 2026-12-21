@@ -900,7 +900,7 @@ pub use gear_chain::{GearChain, GearMesh};
 mod gear_pair;
 pub use gear_pair::{GearPair, GearState};
 mod drive;
-pub use drive::{DrivenMotor, DrivenMotorState, MotorFunction};
+pub use drive::{DrivenMotor, DrivenMotorState, MotorFunction, SpeedReference};
 mod motor;
 pub use motor::MotorMode;
 mod phase;

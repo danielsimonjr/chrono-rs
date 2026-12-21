@@ -100,7 +100,35 @@ pub struct DescriptorInsertion<'a> {
     rows: Vec<DescriptorRow>,
 }
 
+impl Default for SystemDescriptor {
+    fn default() -> Self {
+        Self {
+            variables: Vec::new(),
+            rows: Vec::new(),
+            blocks: Vec::new(),
+            n: 0,
+            k: 0,
+            mass_factor: 1.,
+            inverse_mass: None,
+            friction_starts: Vec::new(),
+        }
+    }
+}
+
 impl DescriptorInsertion<'_> {
+    /// Edit variables before validating and repacking active offsets.
+    pub fn variables_mut(&mut self) -> &mut [Variables] {
+        &mut self.variables
+    }
+    /// Edit stored constraint rows, including the currently disabled ones.
+    pub fn constraints_mut(&mut self) -> &mut [DescriptorRow] {
+        &mut self.rows
+    }
+    /// Edit the local matrix blocks before validating their dimensions.
+    pub fn blocks_mut(&mut self) -> &mut [KrmBlock] {
+        &mut self.blocks
+    }
+
     pub fn insert_variables(&mut self, variables: Variables) -> usize {
         self.variables.push(variables);
         self.variables.len() - 1
@@ -135,6 +163,19 @@ impl SystemDescriptor {
             variables: vec![],
             blocks: vec![],
             rows: vec![],
+        }
+    }
+
+    /// Stage changes to a copy of the full descriptor, including disabled
+    /// entries. Validation, offset assignment and cache invalidation occur
+    /// together in [DescriptorInsertion::end_insertion]. A failed edit or
+    /// abandoned transaction leaves the current system intact.
+    pub fn begin_edit(&mut self) -> DescriptorInsertion<'_> {
+        DescriptorInsertion {
+            variables: self.variables.clone(),
+            blocks: self.blocks.clone(),
+            rows: self.rows.clone(),
+            target: self,
         }
     }
 
@@ -189,9 +230,7 @@ impl SystemDescriptor {
             rows,
             n,
             k,
-            mass_factor: 1.,
-            inverse_mass: None,
-            friction_starts: vec![],
+            ..Self::default()
         })
     }
     pub fn variables(&self) -> &[Variables] {

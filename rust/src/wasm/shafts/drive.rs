@@ -94,3 +94,30 @@ pub extern "C" fn shaft_drive_state(id: usize) -> usize {
         d.len()
     })
 }
+
+#[no_mangle]
+pub extern "C" fn shaft_drive_reference(id: usize, dt: f64) -> usize {
+    let Some(v) = TRAIN.with_borrow(|t| t.motor_reference(id, dt)) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|d| {
+        d.clear();
+        d.extend([
+            v.phase,
+            v.rate,
+            v.command,
+            crate::shaft::SpeedReference::MASS,
+            v.increment,
+            v.next_phase,
+            v.next_rate,
+            v.correction,
+            v.target,
+        ]);
+        d.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn shaft_drive_reference_set(id: usize, phase: f64, rate: f64) -> bool {
+    TRAIN.with_borrow_mut(|t| t.set_motor_reference(id, phase, rate))
+}

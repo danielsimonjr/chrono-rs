@@ -4,6 +4,8 @@ use super::{checked_frame, VisualModel};
 use crate::math::{Frame, Quat, Vec3};
 use std::f64::consts::FRAC_1_SQRT_2 as S;
 use std::fmt::Write;
+mod contacts;
+pub use contacts::{BlenderContact, BlenderContacts, ContactGlyph, GlyphScale};
 mod scene;
 pub use scene::{BlenderCamera, BlenderLight, BlenderScene};
 
@@ -150,6 +152,8 @@ impl BlenderExport {
     }
 
     /// Create a complete snapshot with fixed optics and optional body-local mounts.
+    /// With a world camera, an empty model permits contact-only animations
+    /// with no body poses. Owners and UV layers must then be empty.
     pub fn with_scene(
         model: &VisualModel,
         owners: &[usize],
@@ -164,10 +168,18 @@ impl BlenderExport {
             }
         }
         let n = model.instances.len();
-        if n == 0 || (!owners.is_empty() && owners.len() != n) || owners.iter().any(|&i| i >= n) {
+        if (n == 0 && options.cameras.is_empty())
+            || (!owners.is_empty() && owners.len() != n)
+            || owners.iter().any(|&i| i >= n)
+        {
             return None;
         }
-        let mut children = vec![String::new(); owners.iter().copied().max().unwrap_or(0) + 1];
+        let body_count = owners
+            .iter()
+            .copied()
+            .max()
+            .map_or(usize::from(n > 0), |i| i + 1);
+        let mut children = vec![String::new(); body_count];
         // The importer executes assets inside a function. Set the module
         // flags used by make_chrono_object_assetlist and reset on re-import.
         let mut assets = String::from(

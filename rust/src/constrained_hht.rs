@@ -6,6 +6,7 @@
 //! constraint Jacobian each iteration without forming their derivatives.
 //! Stiff or strongly nonlinear loads can require smaller steps.
 
+mod explicit;
 mod implicit;
 mod slider;
 pub use crate::newmark::NewmarkSettings;
@@ -15,6 +16,7 @@ use crate::{
     dense::{Cholesky, MAX_DOF},
     linear::LinearError,
 };
+pub use explicit::ExplicitReport;
 pub use implicit::{ImplicitMethod, ImplicitReport, ImplicitSettings};
 pub use slider::{HhtCounts, SliderAssembly, SliderJoint};
 

@@ -7,6 +7,7 @@ use crate::{
     math::{Frame, Quat, Vec3},
 };
 use std::cell::RefCell;
+mod contacts;
 mod scene;
 mod tree;
 
@@ -143,7 +144,7 @@ pub extern "C" fn visual_snapshot() -> usize {
 // INPUT receives the assets and one script per frame, with NUL separators.
 #[no_mangle]
 pub extern "C" fn visual_blender(owners: usize, bodies: usize, y_up: bool) -> usize {
-    export_blender(owners, bodies, y_up, None, false)
+    export_blender(owners, bodies, y_up, None, false, 0)
 }
 
 /// After poses: UV layer count, materials per frame, then for each UV layer
@@ -156,7 +157,7 @@ pub extern "C" fn visual_blender_mapped(
     y_up: bool,
     frames: usize,
 ) -> usize {
-    export_blender(owners, bodies, y_up, Some(frames), false)
+    export_blender(owners, bodies, y_up, Some(frames), false, 0)
 }
 
 fn uv_maps(data: &mut &[f64], count: usize) -> Option<Vec<crate::assets::BlenderUv>> {
@@ -194,14 +195,26 @@ fn export_blender(
     y_up: bool,
     frames: Option<usize>,
     with_scene: bool,
+    contact_values: usize,
 ) -> usize {
     use super::geometry::{index, INPUT};
     use crate::assets::{BlenderExport, BlenderMaterial};
     DATA.with_borrow(|data| {
-        if bodies == 0 || bodies > VisualModel::MAX_ITEMS || owners > VisualModel::MAX_ITEMS {
+        if (bodies == 0 && contact_values == 0)
+            || bodies > VisualModel::MAX_ITEMS
+            || owners > VisualModel::MAX_ITEMS
+        {
             return None;
         }
         let mut data = data.as_slice();
+        let mut glyphs = if contact_values == 0 {
+            None
+        } else {
+            Some(contacts::Frames::read(
+                data.split_off(..contact_values)?,
+                frames?,
+            )?)
+        };
         let options = if with_scene {
             scene::read(&mut data)?
         } else {
@@ -241,7 +254,15 @@ fn export_blender(
         } else {
             (Vec::new(), 0, &[][..], String::new())
         };
-        if poses.is_empty() || poses.len() > 7_000_000 || !poses.len().is_multiple_of(width) {
+        let frame_count = if width == 0 {
+            frames?
+        } else {
+            if poses.len() > 7_000_000 || !poses.len().is_multiple_of(width) {
+                return None;
+            }
+            poses.len() / width
+        };
+        if !(1..=1_000_000).contains(&frame_count) {
             return None;
         }
         let scene = MODEL.with_borrow(|model| {
@@ -253,7 +274,8 @@ fn export_blender(
         INPUT.with_borrow_mut(|out| {
             out.clear();
             out.extend_from_slice(scene.assets().as_bytes());
-            for row in poses.chunks_exact(width) {
+            for i in 0..frame_count {
+                let row = &poses[i * width..(i + 1) * width];
                 let frames: Vec<_> = row
                     .as_chunks::<7>()
                     .0
@@ -283,12 +305,20 @@ fn export_blender(
                         }
                     })
                     .collect();
-                let state = scene.frame_with_materials(&frames, &materials)?;
+                let state = if let Some(glyphs) = &mut glyphs {
+                    let contacts = glyphs.next()?;
+                    scene.frame_with_contacts(&frames, &materials, &contacts, glyphs.style)?
+                } else {
+                    scene.frame_with_materials(&frames, &materials)?
+                };
                 if out.len() + 1 + state.len() > BlenderExport::MAX_BYTES {
                     return None;
                 }
                 out.push(0);
                 out.extend_from_slice(state.as_bytes());
+            }
+            if glyphs.is_some_and(|g| !g.finished()) {
+                return None;
             }
             Some(out.len())
         })
