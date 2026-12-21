@@ -12,6 +12,7 @@ pub mod bspline;
 pub mod cam;
 pub mod camera;
 pub mod chassis;
+pub mod chrono_archive;
 pub mod chrono_checkpoint;
 pub mod cms;
 pub mod color;

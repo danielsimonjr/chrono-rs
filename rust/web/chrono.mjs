@@ -7415,3 +7415,67 @@ export async function createQuaternionRates(source) {
         fromDerivatives: (q, dt, dt2) => convert(4, q, dt, dt2),
     };
 }
+
+// Load a ChArchiveJSON document. Edits affect its initial conditions and
+// invalidate the running simulation. Reading or writing JSON never steps it.
+export async function loadSystemArchive(source, text) {
+    const limit = 4 * 1024 * 1024;
+    check(typeof text === "string" && text.length > 0 && text.length <= limit);
+    // Reject unpaired UTF-16 surrogates before TextEncoder replaces them.
+    check(!/[\uD800-\uDFFF]/u.test(text));
+    const bytes = new TextEncoder().encode(text);
+    check(bytes.length <= limit);
+    const wasm = await instantiate(source);
+    check(typeof wasm.chrono_archive_read === "function");
+    writeBytes(wasm, bytes);
+    const ids = geometryResult(wasm, wasm.chrono_archive_read());
+    const [n, m] = ids;
+    check(Number.isInteger(n) && n >= 0 && Number.isInteger(m) && m >= 0 && ids.length === 2 + n + 4 * m);
+    const bodyIds = Array.from(ids.subarray(2, 2 + n));
+    const motors = Array.from({ length: m }, (_, i) => {
+        const j = 2 + n + 4 * i;
+        return { id: ids[j], first: ids[j + 1], second: ids[j + 2], functionId: ids[j + 3] };
+    });
+    function functionId(id) {
+        check(Number.isInteger(id) && id > 0 && id <= 0x7fffffff);
+        return id;
+    }
+    function snapshot(count) {
+        check(count === 1 + 13 * n + m);
+        const data = geometryResult(wasm, count);
+        const row = (start, size) => Array.from(data.subarray(start, start + size));
+        const bodies = Array.from({ length: n }, (_, i) => {
+            const j = 1 + 13 * i;
+            return {
+                position: row(j, 3), rotation: row(j + 3, 4),
+                velocity: row(j + 7, 3), angularVelocity: row(j + 10, 3),
+            };
+        });
+        return { time: data[0], bodies, torques: row(1 + 13 * n, m) };
+    }
+    return {
+        bodyIds, motors,
+        toJson() {
+            const length = wasm.chrono_archive_json();
+            check(length > 0);
+            return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, length));
+        },
+        sample(id, time) {
+            check(Number.isFinite(time));
+            const count = wasm.chrono_archive_sample(functionId(id), time);
+            check(count === 4);
+            return Array.from(geometryResult(wasm, count));
+        },
+        setConstant(id, value) {
+            check(Number.isFinite(value) && wasm.chrono_archive_set_constant(functionId(id), value));
+        },
+        reset() {
+            check(wasm.chrono_archive_reset());
+        },
+        state: () => snapshot(wasm.chrono_archive_state()),
+        step(dt) {
+            check(Number.isFinite(dt) && dt > 0);
+            return snapshot(wasm.chrono_archive_step(dt));
+        },
+    };
+}

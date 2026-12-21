@@ -729,6 +729,56 @@ Each anchor is a local offset in metres from its body's center of mass. Defaults
 Rust provides `System::add_hydraulic`, `set_hydraulic_command` and `hydraulic_state`. Each step applies equal and opposite forces at the anchors using the initial pressure and speed, including the moments about both centers of mass. The circuit advances by RK4 at that speed while the rigid solver handles gravity, contacts and joints. This explicit coupling is first-order overall. Halve the time step to check convergence. A failed step preserves the previous state, including when the resulting pose would empty a chamber. Standalone rigid checkpoints preserve the anchor geometry, reference length, circuit, command and fluid state. Older readers cannot load checkpoints containing hydraulic mounts.
 
 
+### JSON motor archives
+
+`chrono_archive::SystemArchive` reads initial `ChSystemNSC` JSON documents
+following the flywheel example in `demo_CH_archive.cpp`. Pass the JSON
+text to the Wasm wrapper. Find the speed function by object ID so an edit
+also reaches any other motor referring to the same function.
+
+```js
+import { loadSystemArchive } from "./chrono.mjs";
+
+const model = await loadSystemArchive(source, text);
+const { functionId } = model.motors[0];
+const [speed] = model.sample(functionId, 0);
+model.setConstant(functionId, -speed);
+const edited = model.toJson();
+const { time, bodies, torques } = model.step(1 / 128);
+```
+
+`bodyIds` follows assembly order. Each motor has `id`, `first`, `second`
+and `functionId`. `state()` returns time, world body positions, WXYZ rotations,
+linear and angular velocities and motor torques in link order. Positive
+speed rotates the first body relative to the second around joint Z.
+`reset()` and successful constant edits restart at time zero. `toJson()`
+always writes the initial assembly including edits. The simulation clock
+and the current body state stay out of that document.
+
+In Rust, call `SystemArchive::parse(text)`, then `simulation()` to obtain
+an independent rigid system. Earlier simulation instances retain their
+commands when the archive changes. This example writes JSON suitable for
+`ChArchiveInJSON`. Append a constant function ID and speed after `--`
+to update a command before export.
+
+```sh
+cargo run --locked --offline --example system_archive < rust/tests/core-archive-0.json > flywheel.json
+```
+
+- The reader accepts up to 4 MiB of UTF-8, with positive signed 32-bit
+  object IDs and the version tags in the [Linux C++ fixtures](PARITY.md#system-archive-exchange).
+  It rejects duplicate IDs, unresolved or mistyped references, unsupported
+  versions and unknown fields. Object key order can change on export.
+- The supported assembly starts at rest. Bodies have positive mass and
+  diagonal inertia. Joints are centered, aligned with local Z and use
+  the demo's default settings. Collisions, external loads, visual models,
+  shafts and meshes are excluded.
+- `sample(id, time)` returns value and three derivatives for constants,
+  ramps, sines and operator graphs. Simulation supports constant speed
+  commands on independent rotors attached to fixed bodies. A command
+  that varies with time can be inspected and edited. Starting a simulation
+  with it fails explicitly.
+
 ### Industrial robots
 
 Use a joint trajectory to sample a six-axis arm halfway through a move.
@@ -5710,7 +5760,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | --- | --- | --- |
 | core, functions | Vectors, quaternions, [frames, tensors and sampling](#frames-tensors-and-random-samples), [function composition](#composing-motion-functions), [motion profiles and paths](#motion-profiles-and-paths), [splines, rotations and quadrature](#core-numerics) | Double precision. Polynomial jerk defaults to the analytic formula. Compatibility mode uses forward differences. |
 | chrono_models/robot | [Industrial robots](#industrial-robots), joint and tool trajectories, kinematics, gravity loads | Prescribed configurations. Transient motor loads, CAD models and controllers remain open. |
-| input_output | [ASCII component checkpoint exchange](#curves-elements-and-component-state) | Ordered bodies and shafts with no joints. |
+| input_output, serialization | [ASCII component checkpoints](#curves-elements-and-component-state) and [JSON motor archives](#json-motor-archives) | ASCII covers ordered bodies and shafts without joints. JSON supports initial flywheel assemblies with shared speed functions. |
 | geometry, collision | Primitive properties and queries, planar cams, spline curves and rational surface patches, two-sided triangle surfaces against all four primitives | Linear penalty, smooth Hooke, Hertz, Plain Coulomb or non-smooth impulses with Coulomb friction. Mesh pairs use swept, oriented triangles and discrete contact tests. Dense overlaps may require quadratic storage. |
 | particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes, capsules and cylinders with a fixed source pose. Up to 2,048 active particles. |
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors, gears and rack-and-pinion drives | Standalone rigid bodies use diagonal local inertia. Coupled mesh bodies support full tensors. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |

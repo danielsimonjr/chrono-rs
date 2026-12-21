@@ -222,6 +222,7 @@ mod bspline;
 mod cam;
 mod chassis;
 mod checkpoint;
+mod chrono_archive;
 mod chrono_checkpoint;
 mod composite;
 mod constant_jerk;
