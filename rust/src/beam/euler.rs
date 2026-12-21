@@ -177,15 +177,10 @@ fn positive(x: f64) -> bool {
     x > 0. && x.is_normal()
 }
 
-impl Section {
-    fn properties(self, placement: Placement) -> Option<GenericSection> {
-        if ![self.young, self.shear, self.density]
-            .into_iter()
-            .all(positive)
-        {
-            return None;
-        }
-        let (area, iy, iz, j) = match self.shape {
+impl Shape {
+    /// Area, principal second moments and torsion constant.
+    pub(super) fn moments(self) -> Option<(f64, f64, f64, f64)> {
+        Some(match self {
             Shape::Circular { diameter } if positive(diameter) => {
                 let r = diameter / 2.;
                 let i = std::f64::consts::FRAC_PI_4 * r.powi(4);
@@ -202,7 +197,19 @@ impl Section {
                 (y * z, y * z.powi(3) / 12., z * y.powi(3) / 12., j)
             }
             _ => return None,
-        };
+        })
+    }
+}
+
+impl Section {
+    fn properties(self, placement: Placement) -> Option<GenericSection> {
+        if ![self.young, self.shear, self.density]
+            .into_iter()
+            .all(positive)
+        {
+            return None;
+        }
+        let (area, iy, iz, j) = self.shape.moments()?;
         let mass = SectionMass {
             mass_per_length: area * self.density,
             polar_inertia_per_length: (iy + iz) * self.density,

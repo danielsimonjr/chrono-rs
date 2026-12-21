@@ -1,7 +1,46 @@
-//! Chrono's load-estimated ChTMeasyTire (Rainer Gericke, Project Chrono,
+//! Chrono's estimated and fully parameterized ChTMeasyTire (Rainer Gericke, Project Chrono,
 //! BSD-3-Clause). Includes the default trapezoidal Dahl bristle integrator.
 use super::{TMeasyState, WheelState};
 use crate::{math::Vec3, terrain::DiscContact, vehicle_json::Object};
+
+mod full;
+
+/// A load-estimated tire or the complete set of TMeasy handling curves.
+/// Convert an existing [TMeasyTire] with `into()`, or parse either JSON form
+/// with [TMeasyModel::from_json]. Bristle and rolling history belong to the mount.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TMeasyModel {
+    pub(super) design: TMeasyTire,
+    parameters: Option<Box<Parameters>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Parameters {
+    vertical: TMeasyVertical,
+    pattern: Pattern,
+}
+
+/// Vertical tire characteristics in SI units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TMeasyVertical {
+    pub nominal_load: f64,
+    /// Limits the handling curves only. The vertical force is not saturated.
+    pub maximum_load: f64,
+    /// Coefficients `[d1, d2]` in F = d1 × depth + d2 × depth².
+    pub stiffness: [f64; 2],
+    pub damping: f64,
+    pub bottom_radius: f64,
+    pub bottom_stiffness: f64,
+}
+
+impl From<TMeasyTire> for TMeasyModel {
+    fn from(design: TMeasyTire) -> Self {
+        Self {
+            design,
+            parameters: None,
+        }
+    }
+}
 
 /// Estimated truck or passenger tire. The evolving bristles belong to each
 /// mount, so the same specification can be used for independent wheels.
@@ -53,9 +92,12 @@ struct RollingSlip {
 
 impl TMeasyTire {
     /// Read the load index or maximum bearing capacity form of TMeasyTire.
-    /// A full measured parameter set needs a separate fit and is rejected.
+    /// For full parameter sets use [TMeasyModel::from_json].
     pub fn from_json(text: &str) -> Option<Self> {
-        let p = Object::parse_tabulated(text)?;
+        Self::from_load(&Object::parse_tabulated(text)?)
+    }
+
+    fn from_load(p: &Object) -> Option<Self> {
         if p.part()? != ("Tire", "TMeasyTire") || p.contains("Parameters") {
             return None;
         }
@@ -176,7 +218,9 @@ impl TMeasyTire {
             camber: axle.dot(normal).atan2(axle.dot(lateral)),
         })
     }
+}
 
+impl TMeasyModel {
     // Wheel-state queries use dt=0 and discard the trial bristles. Their
     // wrench is evaluated at the incoming state, exactly as for a step.
     pub(super) fn contact(
@@ -187,15 +231,18 @@ impl TMeasyTire {
         old: [f64; 2],
         dt: f64,
     ) -> Option<TMeasyState> {
+        let tire = &self.design;
         let depth = patch.depth;
         let axle = state.orientation.rotate(Vec3::Y);
         let [forward, lateral, normal] = axes;
         let vx = state.velocity.dot(forward);
         let vy = state.velocity.dot(lateral);
         let vz = state.velocity.dot(normal);
-        let bottom = (depth - (self.radius - (self.rim_radius + 0.01))).max(0.);
-        let fz = depth * self.stiffness + bottom * (5. * self.stiffness)
-            - (self.mass * self.stiffness).sqrt() * vz;
+        let vertical = self.vertical();
+        let [d1, d2] = vertical.stiffness;
+        let bottom = (depth - (tire.radius - vertical.bottom_radius)).max(0.);
+        let fz = depth * d1 + depth * depth * d2 + bottom * vertical.bottom_stiffness
+            - vertical.damping * vz;
         if !fz.is_finite() {
             return None;
         }
@@ -204,7 +251,7 @@ impl TMeasyTire {
             velocity,
             sx,
             sy,
-        } = self.slip(depth, vx, vy, state.omega)?;
+        } = tire.slip(depth, vx, vy, state.omega)?;
         // A negative damped load while still touching advances R_eff
         // and keeps the old bristles. Separation resets both in Wheel.
         if fz <= 0. {
@@ -213,12 +260,16 @@ impl TMeasyTire {
                 radius,
             });
         }
-        let scale = patch.friction.clamp(f64::from(0.1_f32), 1.) / self.friction;
-        let load = fz.min(3.5 * self.nominal_load);
+        let scale = patch.friction.clamp(f64::from(0.1_f32), 1.) / tire.friction;
+        let load = fz.min(vertical.maximum_load);
         let (slow, next) = bristles(old, velocity, load * scale, dt)?;
-        let q = load / self.nominal_load;
-        let pattern = if self.passenger { &PASSENGER } else { &TRUCK };
-        let (fast, trail) = pattern.response(sx, sy, q, self.nominal_load, scale);
+        let q = load / tire.nominal_load;
+        let (pattern, normalized_by) = match &self.parameters {
+            Some(full) => (&full.pattern, None),
+            None if tire.passenger => (&PASSENGER, Some(tire.nominal_load)),
+            None => (&TRUCK, Some(tire.nominal_load)),
+        };
+        let (fast, trail) = pattern.response(sx, sy, q, normalized_by, scale);
         // ChFunctionSineStep blends on signed forward speed.
         let u = ((vx - 1.) / 2.).clamp(0., 1.);
         let tau = std::f64::consts::TAU;
@@ -226,10 +277,10 @@ impl TMeasyTire {
         let fx = (1. - blend) * slow[0] + blend * fast[0];
         let fy = (1. - blend) * slow[1] + blend * fast[1];
         let gamma = axle.dot(normal).atan2(axle.dot(lateral));
-        let mx = -(self.width * self.width * self.stiffness / 12.) * gamma;
-        let my = -self.rolling_resistance * fz * self.radius * state.omega.tanh();
+        let mx = -(tire.width * tire.width * (d1 + 2. * d2 * depth) / 12.) * gamma;
+        let my = -tire.rolling_resistance * fz * tire.radius * state.omega.tanh();
         let mz = if vx >= 1. {
-            -fy * (2. * (self.radius * depth).sqrt()) * trail
+            -fy * (2. * (tire.radius * depth).sqrt()) * trail
         } else {
             0.
         };
@@ -274,8 +325,9 @@ fn bristles(old: [f64; 2], slip: [f64; 2], limit: f64, dt: f64) -> Option<([f64;
     Some((force, next))
 }
 
-// Pairs are measured at one and two nominal loads. Slope, peak and
-// sliding force are normalized by their corresponding vertical load.
+// Pairs are measured at one and two nominal loads. Estimated patterns use
+// normalized slopes and loads. Full JSON tables already supply values in N.
+#[derive(Clone, Debug, PartialEq)]
 struct Axis {
     slope: [f64; 2],
     peak: [f64; 2],
@@ -283,6 +335,7 @@ struct Axis {
     peak_slip: [f64; 2],
     sliding_slip: [f64; 2],
 }
+#[derive(Clone, Debug, PartialEq)]
 struct Pattern {
     x: Axis,
     y: Axis,
@@ -329,15 +382,21 @@ const PASSENGER: Pattern = Pattern {
     end: [0.96524, 1.0714],
 };
 impl Pattern {
-    fn response(&self, sx: f64, sy: f64, q: f64, pn: f64, scale: f64) -> ([f64; 2], f64) {
+    fn response(
+        &self,
+        sx: f64,
+        sy: f64,
+        q: f64,
+        normalized_by: Option<f64>,
+        scale: f64,
+    ) -> ([f64; 2], f64) {
         let s = sx.hypot(sy);
         if s == 0. {
             return ([0.; 2], 0.);
         }
         let lin = |[a, b]: [f64; 2]| a + (b - a) * (q - 1.);
         let quad = |[a, b]: [f64; 2]| {
-            let x = a * pn;
-            let y = b * 2. * pn;
+            let (x, y) = normalized_by.map_or((a, b), |pn| (a * pn, b * 2. * pn));
             q * (2. * x - 0.5 * y - (x - 0.5 * y) * q)
         };
         let (c, d) = (sx / s, sy / s);

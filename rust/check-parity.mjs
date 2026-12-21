@@ -294,6 +294,11 @@ for (const path of [
     "src/chrono/physics/ChLinkRSDA.h",
     "src/chrono/timestepper/ChStaticAnalysis.h",
     "src/chrono/collision/ChCollisionShapeConvexHull.h",
+    "src/chrono/physics/ChLinkMotorRotationTorque.h",
+    "src/chrono/fea/ChBeamSectionCosserat.h",
+    "src/chrono/physics/ChLinkTSDA.h",
+    "src/chrono/collision/bullet/ChCollisionUtilsBullet.h",
+    "src/chrono/collision/ChCollisionSystem.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));

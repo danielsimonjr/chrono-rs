@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bash archive-hinge.sh [--tilted|--loads|--spring] BUILD OUT [REWRITTEN_CHECKPOINT_DIR]
+# bash archive-hinge.sh [--tilted|--loads|--spring|--torque|--tsda] BUILD OUT [REWRITTEN_CHECKPOINT_DIR]
 # Passive XYZ + RX + RY ChLinkMateGeneric with both link orientations.
 # 0 pendulum, 1 driven carrier, 2 driven carrier with passive link added first.
 # --tilted uses a common oblique marker axis, unequal principal inertias and
@@ -8,11 +8,15 @@
 # body-local torque about the bob's center, without weight.
 # --spring adds one nonstiff ChLinkRSDA to --loads with spring angle,
 # deformation, relative speed and torque on the second body.
+# --tsda adds an off-center nonstiff ChLinkTSDA to --spring, appending
+# length, deformation, length rate, signed force and both world endpoints.
+# --torque drives the former passive hinge with ChLinkMotorRotationTorque.
+# It appends GetMotorTorque (at the outgoing time), angle and angular speed.
 # Rows: case, restart flag, step, time, two bodies (pos, WXYZ, v, world spin),
 # driver torque (zero in case 0), GetReaction2 force and torque in marker 2.
 set -euo pipefail
 mode=hinge
-if [[ ${1:-} == --tilted || ${1:-} == --loads || ${1:-} == --spring ]]; then
+if [[ ${1:-} == --tilted || ${1:-} == --loads || ${1:-} == --spring || ${1:-} == --torque || ${1:-} == --tsda ]]; then
     mode=${1#--}
     shift
 fi
@@ -32,12 +36,14 @@ trap 'rm -rf -- "$tmp"' EXIT
 cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/physics/ChSystemNSC.h"
 #include "chrono/physics/ChLinkMotorRotationSpeed.h"
+#include "chrono/physics/ChLinkMotorRotationTorque.h"
 #include "chrono/serialization/ChArchiveJSON.h"
 #include "chrono/physics/ChLinkMate.h"
 #include "chrono/functions/ChFunctionRamp.h"
 #include "chrono/physics/ChBody.h"
 #include "chrono/physics/ChForce.h"
 #include "chrono/physics/ChLinkRSDA.h"
+#include "chrono/physics/ChLinkTSDA.h"
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -71,10 +77,12 @@ void replay(int id, const std::string& path, const std::string& save_at, bool re
     std::shared_ptr<ChLinkMateGeneric> hinge;
     std::shared_ptr<ChLinkMotorRotationSpeed> motor;
     std::shared_ptr<ChLinkRSDA> spring;
+    std::shared_ptr<ChLinkTSDA> tsda;
     for (const auto& link : sys.GetLinks()) {
         if (auto m = std::dynamic_pointer_cast<ChLinkMotorRotationSpeed>(link)) motor = m;
         else if (auto h = std::dynamic_pointer_cast<ChLinkMateGeneric>(link)) hinge = h;
         else if (auto r = std::dynamic_pointer_cast<ChLinkRSDA>(link)) spring = r;
+        else if (auto t = std::dynamic_pointer_cast<ChLinkTSDA>(link)) tsda = t;
     }
     if (!hinge || hinge->GetNumConstraints() != 5 || sys.GetChTime() != (restart ? 4 * dt : 0.))
         throw std::runtime_error("hinge or clock not restored");
@@ -129,6 +137,19 @@ void replay(int id, const std::string& path, const std::string& save_at, bool re
             field(spring->GetVelocity());
             field(spring->GetTorque());
         }
+        if (tsda) {
+            field(tsda->GetLength());
+            field(tsda->GetDeformation());
+            field(tsda->GetVelocity());
+            field(tsda->GetForce());
+            vec(tsda->GetPoint1Abs());
+            vec(tsda->GetPoint2Abs());
+        }
+        if (auto torque = std::dynamic_pointer_cast<ChLinkMotorRotationTorque>(hinge)) {
+            field(torque->GetMotorTorque());
+            field(torque->GetMotorAngle());
+            field(torque->GetMotorAngleDt());
+        }
         std::cout << '\n';
     }
 }
@@ -169,7 +190,7 @@ int main(int argc, char** argv) {
             bob->SetInertiaXX({.35,.45,.4});
         }
         sys.AddBody(bob);
-        if (mode == "loads" || mode == "spring") {
+        if (mode == "loads" || mode == "tsda" || mode == "spring" || mode == "torque") {
             auto load = std::make_shared<ChForce>();
             bob->AddForce(load);
             load->SetFrame(id == 1 ? ChForce::WORLD : ChForce::BODY);
@@ -189,10 +210,17 @@ int main(int argc, char** argv) {
                 torque->SetForceMagnitude(-.75);
             }
         }
-        auto hinge = std::make_shared<ChLinkMateGeneric>(true,true,true,true,true,false);
+        std::shared_ptr<ChLinkMateGeneric> hinge;
+        if (mode == "torque") {
+            auto torque = std::make_shared<ChLinkMotorRotationTorque>();
+            torque->SetTorqueFunction(std::make_shared<ChFunctionRamp>(1.5, -64.));
+            hinge = torque;
+        } else {
+            hinge = std::make_shared<ChLinkMateGeneric>(true,true,true,true,true,false);
+        }
         hinge->Initialize(id == 2 ? carrier : bob, id == 2 ? bob : carrier, ChFrame<>(ChVector3d(pivot,0.,0.), axes));
         std::shared_ptr<ChLinkRSDA> spring;
-        if (mode == "spring") {
+        if (mode == "tsda" || mode == "spring" || mode == "torque") {
             spring = std::make_shared<ChLinkRSDA>();
             if (id == 2) spring->Initialize(ground, carrier, ChFrame<>(VNULL, axes));
             else spring->Initialize(id ? bob : carrier, id ? carrier : bob,
@@ -203,11 +231,25 @@ int main(int argc, char** argv) {
             if (id) spring->SetRestAngle(-.125);
             if (id == 2) spring->SetNumInitRevolutions(-1);
         }
+        std::shared_ptr<ChLinkTSDA> tsda;
+        if (mode == "tsda") {
+            tsda = std::make_shared<ChLinkTSDA>();
+            const ChVector3d a(-.125,.25,.125), b(.125,-.25,.0625);
+            if (id == 1) tsda->Initialize(bob, carrier, true, b, a);
+            else tsda->Initialize(ground, bob, true, a, b);
+            tsda->SetSpringCoefficient(24.);
+            tsda->SetDampingCoefficient(2.);
+            tsda->SetActuatorForce(1.5);
+            if (id) tsda->SetRestLength(id == 1 ? 1.5 : 1.25);
+        }
+        if (tsda && !id) sys.AddLink(tsda);
         if (id == 1) sys.AddLink(motor);
+        if (tsda && id == 1) sys.AddLink(tsda);
         if (spring && id == 0) sys.AddLink(spring);
         sys.AddLink(hinge);
         if (spring && id != 0) sys.AddLink(spring);
         if (id == 2) sys.AddLink(motor);
+        if (tsda && id == 2) sys.AddLink(tsda);
         const auto suffix = std::to_string(id) + ".json";
         const auto initial = argv[1] + ("/archive-" + mode + "-" + suffix);
         const auto checkpoint = "/archive-" + mode + "-resume-" + suffix;

@@ -244,3 +244,9 @@ pub extern "C" fn hydraulic_step_implicit(dt: f64, iterations: usize, tolerance:
             .map_or(-1, |k| k as i32)
     })
 }
+
+/// Linearized implicit Euler using the actuator's most recent ODE sample.
+#[no_mangle]
+pub extern "C" fn hydraulic_step_linearized(dt: f64) -> bool {
+    WORLD.with_borrow_mut(|world| world.step_linearized_hydraulics(dt).is_ok())
+}

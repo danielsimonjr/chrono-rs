@@ -79,7 +79,11 @@ impl Core {
 }
 
 impl Primitive {
-    fn scalar_core(self, envelope: f32, rounding: f32) -> Option<(Core, f32)> {
+    pub(in crate::geometry) fn scalar_core(
+        self,
+        envelope: f32,
+        rounding: f32,
+    ) -> Option<(Core, f32)> {
         let margin = rounding + envelope;
         let half = match self {
             Self::Cuboid(shape) => shape.lengths() * 0.5,

@@ -7,6 +7,10 @@ pub use dynamics::DynamicBody;
 pub use smooth::{SmcForces, SmcSurface};
 mod equilibrium;
 mod incremental;
+mod rheonomic;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use rheonomic::RheonomicRun;
+pub use rheonomic::{AutomaticReport, NodeMotion, RheonomicReport, RheonomicSettings};
 mod static_analysis;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use incremental::IncrementalRun;

@@ -190,10 +190,17 @@ impl ConvexHull {
 
     /// Centroidal inertia in the input axes and original center of mass.
     pub fn mass_properties(&self, density: f64) -> Option<MeshMassProperties> {
+        self.mesh.solid_properties(density)
+    }
+}
+
+impl TriangleMesh {
+    /// Scale positive, closed unit-density geometry to a physical density.
+    pub(crate) fn solid_properties(&self, density: f64) -> Option<MeshMassProperties> {
         if !density.is_finite() || density <= 0. {
             return None;
         }
-        let mut props = self.mesh.mass_properties(true, 1.)?;
+        let mut props = self.mass_properties(true, 1.)?;
         props.mass *= density;
         if !props.mass.is_normal() || props.mass < 0. {
             return None;

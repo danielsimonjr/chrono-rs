@@ -1,5 +1,5 @@
 //! Passive revolute mates and a driven pendulum from archive-hinge.sh.
-use chrono_rs::chrono_archive::{inspect_archive, Simulation, SystemArchive};
+use chrono_rs::chrono_archive::{inspect_archive, MotorKind, Simulation, SystemArchive};
 use chrono_rs::math::Wrench;
 
 const DT: f64 = 1. / 128.;
@@ -47,6 +47,38 @@ const SPRING_RESUME: [&str; 3] = [
     include_str!("archive-spring-resume-2.json"),
 ];
 
+const TSDA: [&str; 3] = [
+    include_str!("archive-tsda-0.json"),
+    include_str!("archive-tsda-1.json"),
+    include_str!("archive-tsda-2.json"),
+];
+const TSDA_RESUME: [&str; 3] = [
+    include_str!("archive-tsda-resume-0.json"),
+    include_str!("archive-tsda-resume-1.json"),
+    include_str!("archive-tsda-resume-2.json"),
+];
+
+const TORQUE: [&str; 3] = [
+    include_str!("archive-torque-0.json"),
+    include_str!("archive-torque-1.json"),
+    include_str!("archive-torque-2.json"),
+];
+const TORQUE_RESUME: [&str; 3] = [
+    include_str!("archive-torque-resume-0.json"),
+    include_str!("archive-torque-resume-1.json"),
+    include_str!("archive-torque-resume-2.json"),
+];
+
+fn reaction(sim: &Simulation, case: usize, name: &str) -> Wrench {
+    if name == "torque" {
+        sim.torque_motor_state(usize::from(case == 1))
+            .unwrap()
+            .reaction
+    } else {
+        sim.hinge_reaction(0).unwrap()
+    }
+}
+
 fn compare(sim: &Simulation, case: usize, restart: bool, step: usize, data: &str, name: &str) {
     let line = case * 12 + if restart { step + 3 } else { step - 1 };
     let row = data
@@ -63,6 +95,8 @@ fn compare(sim: &Simulation, case: usize, restart: bool, step: usize, data: &str
             "tilted" => 43,
             "loads" => 49,
             "spring" => 53,
+            "torque" => 56,
+            "tsda" => 63,
             _ => unreachable!(),
         }
     );
@@ -76,8 +110,14 @@ fn compare(sim: &Simulation, case: usize, restart: bool, step: usize, data: &str
     let Wrench {
         force: f,
         torque: t,
-    } = sim.hinge_reaction(0).unwrap();
-    values.extend([sim.torque(0).unwrap_or(0.), f.x, f.y, f.z, t.x, t.y, t.z]);
+    } = reaction(sim, case, name);
+    let speed_motor = usize::from(case == 2 && name == "torque");
+    let drive = if case == 0 {
+        0.
+    } else {
+        sim.torque(speed_motor).unwrap()
+    };
+    values.extend([drive, f.x, f.y, f.z, t.x, t.y, t.z]);
     if name != "hinge" {
         for b in &sim.bodies()[usize::from(case != 0)..] {
             let w = b.orientation.conjugate().rotate(b.angular_velocity);
@@ -91,14 +131,27 @@ fn compare(sim: &Simulation, case: usize, restart: bool, step: usize, data: &str
     }
     assert_eq!(sim.applied_load(0), Some(Wrench::default()));
     assert!(sim.applied_load(sim.bodies().len()).is_none());
-    if matches!(name, "loads" | "spring") {
+    if matches!(name, "loads" | "spring" | "torque" | "tsda") {
         let load = sim.applied_load(sim.bodies().len() - 1).unwrap();
         let (f, t) = (load.force, load.torque);
         values.extend([f.x, f.y, f.z, t.x, t.y, t.z]);
     }
-    if name == "spring" {
+    if matches!(name, "spring" | "torque" | "tsda") {
         let s = sim.spring_state(0).unwrap();
         values.extend([s.angle, s.deformation, s.speed, s.torque]);
+    }
+    if name == "torque" {
+        let i = usize::from(case == 1);
+        let motor = sim.torque_motor_state(i).unwrap();
+        assert_eq!(sim.torque(i), Some(motor.torque));
+        values.extend([motor.torque, motor.angle, motor.speed]);
+    }
+    if name == "tsda" {
+        let s = sim.linear_spring_state(0).unwrap();
+        values.extend([s.length, s.deformation, s.speed, s.force]);
+        for p in s.points {
+            values.extend([p.x, p.y, p.z]);
+        }
     }
     assert_eq!(values.len(), row.len());
     for (field, (x, y)) in values.into_iter().zip(row).enumerate() {
@@ -230,15 +283,62 @@ fn failed_outgoing_load_is_atomic() {
     assert!(sim.checkpoint_json().is_none());
 }
 
+#[test]
+fn torque_drive_spindle_and_outgoing_command() {
+    replay(
+        "torque",
+        &TORQUE,
+        &TORQUE_RESUME,
+        include_str!("archive-torque.csv"),
+    );
+}
+
+#[test]
+fn reject_inconsistent_torque_motor_records() {
+    let raw = TORQUE[0].split_whitespace().collect::<String>();
+    for (old, new) in [
+        (r#""c_rz":false"#, r#""c_rz":true"#),
+        (r#""c_z":true"#, r#""c_z":false"#),
+        (r#""mrot":0"#, r#""rot_offset":0,"mrot":0"#),
+        (r#""mrot":0"#, r#""avoid_angle_drift":false,"mrot":0"#),
+        (r#""_version_ChLinkMotorRotationTorque":0,"#, ""),
+    ] {
+        let invalid = raw.replacen(old, new, 1);
+        assert_ne!(invalid, raw);
+        assert!(SystemArchive::parse(&invalid).is_none(), "{old}");
+    }
+}
+
 fn replay(name: &str, initial: &[&str], snapshots: &[&str], data: &str) {
     assert_eq!(data.lines().count(), 36);
     for (case, text) in initial.iter().enumerate() {
         let model = SystemArchive::parse(text).unwrap();
-        assert_eq!(model.motor_count(), usize::from(case != 0));
-        assert_eq!(model.hinge_count(), 1);
-        assert_eq!(model.spring_count(), usize::from(name == "spring"));
+        let torque = name == "torque";
+        let index = usize::from(case == 1);
+        assert_eq!(
+            model.motor_count(),
+            usize::from(case != 0) + usize::from(torque)
+        );
+        assert_eq!(model.hinge_count(), usize::from(!torque));
+        assert_eq!(
+            model.spring_count(),
+            usize::from(matches!(name, "spring" | "torque" | "tsda"))
+        );
         assert!(model.spring_ids(model.spring_count()).is_none());
-        let ids = model.hinge_ids(0).unwrap();
+        assert_eq!(model.linear_spring_count(), usize::from(name == "tsda"));
+        assert!(model
+            .linear_spring_ids(model.linear_spring_count())
+            .is_none());
+        let endpoints = |m: &SystemArchive| {
+            if torque {
+                assert_eq!(m.motor_kind(index), Some(MotorKind::Torque));
+                let [id, a, b, _] = m.motor_ids(index).unwrap();
+                [id, a, b]
+            } else {
+                m.hinge_ids(0).unwrap()
+            }
+        };
+        let ids = endpoints(&model);
         let bodies = model.body_ids();
         let order = if case == 2 {
             [1, 2]
@@ -250,9 +350,21 @@ fn replay(name: &str, initial: &[&str], snapshots: &[&str], data: &str) {
         assert_eq!(ids[1..], order.map(|i| bodies[i]));
         assert!(model.hinge_ids(1).is_none());
         let mut sim = model.simulation().unwrap();
-        assert_eq!(sim.hinge_reaction(0), Some(Wrench::default()));
+        assert_eq!(reaction(&sim, case, name), Wrench::default());
+        if torque {
+            assert_eq!(sim.torque(index), Some(1.5));
+            assert!(sim.hinge_reaction(0).is_none());
+        }
+        if case != 0 {
+            assert!(sim
+                .torque_motor_state(usize::from(torque && case == 2))
+                .is_none());
+        }
         assert!(sim.hinge_reaction(1).is_none());
         assert!(sim.spring_state(model.spring_count()).is_none());
+        assert!(sim
+            .linear_spring_state(model.linear_spring_count())
+            .is_none());
         for step in 1..=8 {
             sim.step(DT).unwrap();
             compare(&sim, case, false, step, data, name);
@@ -271,18 +383,22 @@ fn replay(name: &str, initial: &[&str], snapshots: &[&str], data: &str) {
             for checkpoint in [snapshots[case], &saved] {
                 assert!(SystemArchive::parse(checkpoint).is_none());
                 let restored = SystemArchive::from_checkpoint(checkpoint).unwrap();
-                assert_eq!(restored.hinge_ids(0), Some(ids));
+                assert_eq!(endpoints(&restored), ids);
+                assert_eq!(restored.linear_spring_ids(0), model.linear_spring_ids(0));
                 let mut resumed = restored.simulation().unwrap();
-                assert_eq!(resumed.hinge_reaction(0), Some(Wrench::default()));
+                assert_eq!(reaction(&resumed, case, name), Wrench::default());
+                if torque {
+                    assert_eq!(resumed.torque(index), Some(-0.5));
+                }
                 for k in 5..=8 {
                     resumed.step(DT).unwrap();
                     compare(&resumed, case, true, k, data, name);
                 }
                 assert!(resumed.checkpoint_json().is_some());
             }
-            let previous = sim.hinge_reaction(0);
+            let previous = reaction(&sim, case, name);
             assert!(sim.step(-DT).is_none());
-            assert_eq!(sim.hinge_reaction(0), previous);
+            assert_eq!(reaction(&sim, case, name), previous);
             assert_eq!(sim.checkpoint_json().unwrap(), saved);
         }
     }
@@ -383,4 +499,73 @@ fn centered_oblique_motor_uses_projected_inertia() {
         .unwrap();
     resumed.step(DT).unwrap();
     assert!(resumed.torque(0).unwrap().abs() < 1e-10);
+}
+
+#[test]
+fn off_center_axial_loads_preserve_endpoints_and_rest_lengths() {
+    replay(
+        "tsda",
+        &TSDA,
+        &TSDA_RESUME,
+        include_str!("archive-tsda.csv"),
+    );
+    for (case, text) in TSDA.into_iter().enumerate() {
+        let model = SystemArchive::parse(text).unwrap();
+        let [link, a, b] = model.linear_spring_ids(0).unwrap();
+        let bodies = model.body_ids();
+        let order = [[0, 1], [2, 1], [0, 2]][case];
+        assert_eq!([a, b], order.map(|i| bodies[i]));
+        assert_eq!(model.item(link).unwrap().class.name, "ChLinkTSDA");
+        let mut sim = model.simulation().unwrap();
+        let initial = sim.linear_spring_state(0).unwrap();
+        if case == 0 {
+            assert!(initial.deformation.abs() < 1e-14);
+        }
+        assert_eq!(initial.force > 0., case != 2);
+        sim.step(DT).unwrap();
+        let s = sim.linear_spring_state(0).unwrap();
+        assert!((s.length - s.deformation - (initial.length - initial.deformation)).abs() < 1e-14);
+        assert!((s.force - (1.5 - 24. * s.deformation - 2. * s.speed)).abs() < 1e-14);
+        assert!(sim.step(-DT).is_none());
+        assert_eq!(sim.linear_spring_state(0), Some(s));
+    }
+}
+
+#[test]
+fn reject_stiff_and_inconsistent_translational_springs() {
+    let raw = TSDA[0].split_whitespace().collect::<String>();
+    for (old, new) in [
+        (r#""m_stiff":false"#, r#""m_stiff":true"#),
+        (r#""m_length_dt":0"#, r#""m_length_dt":1"#),
+        (r#""m_k":24"#, r#""m_k":-24"#),
+        (r#""m_aloc1":{"x":-0.125"#, r#""m_aloc1":{"x":1"#),
+        (r#""_version_ChLinkTSDA":0,"#, ""),
+    ] {
+        let invalid = raw.replacen(old, new, 1);
+        assert_ne!(invalid, raw);
+        assert!(SystemArchive::parse(&invalid).is_none(), "{old}");
+    }
+}
+
+#[test]
+fn outgoing_axial_load_overflow_rolls_back_the_entire_step() {
+    let raw = TSDA[0].split_whitespace().collect::<String>().replacen(
+        r#""m_f":1.5"#,
+        r#""m_f":32000"#,
+        1,
+    );
+    let simulation = |text| SystemArchive::parse(text).unwrap().simulation().unwrap();
+    let mut reference = simulation(&raw);
+    reference.step(DT).unwrap();
+    assert!(reference.linear_spring_state(0).unwrap().speed > 2.);
+    // Incoming length rate is zero, so the same trial velocity is reached.
+    // Only the subsequent damping force overflows.
+    let mut sim = simulation(&raw.replacen(r#""m_r":2"#, r#""m_r":1.79e308"#, 1));
+    let initial = sim.linear_spring_state(0).unwrap();
+    assert_eq!(initial.speed, 0.);
+    assert!(sim.step(DT).is_none());
+    assert_eq!(sim.time(), 0.);
+    assert_eq!(sim.linear_spring_state(0), Some(initial));
+    assert_eq!(sim.hinge_reaction(0), Some(Wrench::default()));
+    assert!(sim.checkpoint_json().is_none());
 }

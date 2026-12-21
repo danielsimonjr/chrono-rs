@@ -1,0 +1,65 @@
+name	line	rust	js	evidence
+ChLinkTSDA()	41	rust/src/chrono_archive/tsda.rs LinearSpring::read	loadSystemArchive, loadSystemCheckpoint	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Import initialized body-local anchors and the stored rest length of nonstiff links.
+ChLinkTSDA(const ChLinkTSDA&)	42	missing	missing	missing — Rust owns the archive and simulation, no standalone virtual clone or destructor.
+~ChLinkTSDA()	43	missing	missing	missing — Rust owns the archive and simulation, no standalone virtual clone or destructor.
+Clone()	46	missing	missing	missing — Rust owns the archive and simulation, no standalone virtual clone or destructor.
+SetRestLength()	50	missing	missing	missing — No independent setter or getter, coefficients and local mount points survive JSON round trips.
+SetSpringCoefficient()	54	missing	missing	missing — No independent setter or getter, coefficients and local mount points survive JSON round trips.
+SetDampingCoefficient()	58	missing	missing	missing — No independent setter or getter, coefficients and local mount points survive JSON round trips.
+SetActuatorForce()	62	missing	missing	missing — No independent setter or getter, coefficients and local mount points survive JSON round trips.
+IsStiff()	66	missing	missing	missing — Stiff links rejected. No implicit stiffness or damping Jacobian.
+GetStates()	69	missing	missing	missing — User callback and ODE state are not serialized by Chrono ArchiveOut.
+SetStates()	72	missing	missing	missing — User callback and ODE state are not serialized by Chrono ArchiveOut.
+GetRestLength()	75	missing	missing	missing — No independent setter or getter, coefficients and local mount points survive JSON round trips.
+GetLength()	78	rust/src/chrono_archive/tsda.rs LinearSpring::state	linearSpringState	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Built-in nonstiff axial law, signed endpoint speeds and off-center moments.
+GetDeformation()	81	rust/src/chrono_archive/tsda.rs LinearSpring::state	linearSpringState	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Built-in nonstiff axial law, signed endpoint speeds and off-center moments.
+GetVelocity()	84	rust/src/chrono_archive/tsda.rs LinearSpring::state	linearSpringState	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Built-in nonstiff axial law, signed endpoint speeds and off-center moments.
+GetForce()	87	rust/src/chrono_archive/tsda.rs LinearSpring::state	linearSpringState	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Built-in nonstiff axial law, signed endpoint speeds and off-center moments.
+GetPoint1Rel()	90	missing	missing	missing — No independent setter or getter, coefficients and local mount points survive JSON round trips.
+GetPoint1Abs()	93	rust/src/chrono_archive/tsda.rs LinearSpring::state	linearSpringState	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Built-in nonstiff axial law, signed endpoint speeds and off-center moments.
+GetPoint2Rel()	96	missing	missing	missing — No independent setter or getter, coefficients and local mount points survive JSON round trips.
+GetPoint2Abs()	99	rust/src/chrono_archive/tsda.rs LinearSpring::state	linearSpringState	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Built-in nonstiff axial law, signed endpoint speeds and off-center moments.
+GetFrame1Rel()	102	missing	missing	missing — No independent setter or getter, coefficients and local mount points survive JSON round trips.
+GetFrame2Rel()	105	missing	missing	missing — No independent setter or getter, coefficients and local mount points survive JSON round trips.
+GetSpringCoefficient()	109	missing	missing	missing — No independent setter or getter, coefficients and local mount points survive JSON round trips.
+GetDampingCoefficient()	113	missing	missing	missing — No independent setter or getter, coefficients and local mount points survive JSON round trips.
+GetActuatorForce()	117	missing	missing	missing — No independent setter or getter, coefficients and local mount points survive JSON round trips.
+~ForceFunctor()	122	missing	missing	missing — User callback and ODE state are not serialized by Chrono ArchiveOut.
+evaluate()	126	missing	missing	missing — User callback and ODE state are not serialized by Chrono ArchiveOut.
+exportJSON()	135	missing	missing	missing — User callback and ODE state are not serialized by Chrono ArchiveOut.
+RegisterForceFunctor()	140	missing	missing	missing — User callback and ODE state are not serialized by Chrono ArchiveOut.
+GetForceFunctor()	143	missing	missing	missing — User callback and ODE state are not serialized by Chrono ArchiveOut.
+~ODE()	148	missing	missing	missing — User callback and ODE state are not serialized by Chrono ArchiveOut.
+GetNumStates()	151	missing	missing	missing — User callback and ODE state are not serialized by Chrono ArchiveOut.
+SetInitialConditions()	155	missing	missing	missing — User callback and ODE state are not serialized by Chrono ArchiveOut.
+CalculateRHS()	161	missing	missing	missing — User callback and ODE state are not serialized by Chrono ArchiveOut.
+CalculateJac()	170	missing	missing	missing — User callback and ODE state are not serialized by Chrono ArchiveOut.
+RegisterODE()	181	missing	missing	missing — User callback and ODE state are not serialized by Chrono ArchiveOut.
+Initialize()	185	rust/src/chrono_archive/tsda.rs LinearSpring::read	loadSystemArchive, loadSystemCheckpoint	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Import initialized body-local anchors and the stored rest length of nonstiff links.
+ArchiveOut()	194	rust/src/chrono_archive/tsda.rs LinearSpring::save	checkpointJson	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Refresh world anchors, length and length rate before C++ reload.
+ArchiveIn()	197	rust/src/chrono_archive/tsda.rs LinearSpring::read	loadSystemArchive, loadSystemCheckpoint	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Import initialized body-local anchors and the stored rest length of nonstiff links.
+Update()	200	rust/src/chrono_archive/tsda.rs LinearSpring::state	linearSpringState	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Built-in nonstiff axial law, signed endpoint speeds and off-center moments.
+GetNumCoordsPosLevel()	202	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
+Variables()	205	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
+InjectVariables()	206	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
+InjectKRMMatrices()	207	missing	missing	missing — Stiff links rejected. No implicit stiffness or damping Jacobian.
+IntStateGather()	209	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
+IntStateScatter()	210	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
+IntStateGatherAcceleration()	211	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
+IntStateScatterAcceleration()	212	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
+IntLoadResidual_F()	213	rust/src/chrono_archive/tsda.rs LinearSpring::add	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Built-in nonstiff axial law, signed endpoint speeds and off-center moments.
+IntLoadResidual_Mv()	214	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
+IntLoadLumpedMass_Md()	215	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
+IntToDescriptor()	216	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
+IntFromDescriptor()	222	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
+LoadKRMMatrices()	224	missing	missing	missing — Stiff links rejected. No implicit stiffness or damping Jacobian.
+VariablesFbReset()	227	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
+VariablesFbLoadForces()	228	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
+VariablesQbLoadSpeed()	229	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
+VariablesQbSetSpeed()	230	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
+VariablesFbIncrementMq()	231	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
+VariablesQbIncrementPosition()	232	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
+ConstraintsFbLoadForces()	233	missing	missing	missing — No independent ODE variables or public descriptor hooks in this archive subset.
+ComputeQ()	251	rust/src/chrono_archive/tsda.rs LinearSpring::add	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Built-in nonstiff axial law, signed endpoint speeds and off-center moments.
+CreateJacobianMatrices()	258	missing	missing	missing — Stiff links rejected. No implicit stiffness or damping Jacobian.
+ComputeJacobians()	262	missing	missing	missing — Stiff links rejected. No implicit stiffness or damping Jacobian.

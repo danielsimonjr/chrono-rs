@@ -1,9 +1,19 @@
 //! ChStaticNonLinearAnalysis for linked XYZ nodes
 //! and fixed supports. Each correction freezes the current polar frames.
 use super::{
-    assemble, frame::FrameRow, incremental::Finish, AnalysisError, CsrMatrix, Error, FaceLink,
-    FrameLink, LinearError, Mesh, StaticAnalysis, StaticBody, StaticTolerance, Vec3,
+    assemble, frame::FrameRow, incremental::LineSearch, AnalysisError, CsrMatrix, Error, FaceLink,
+    FrameLink, LinearError, Mesh, NodeMotion, StaticAnalysis, StaticBody, StaticTolerance, Vec3,
 };
+
+pub(super) enum Finish<'a, 'b> {
+    Rheonomic {
+        initial: &'a [Vec3],
+        motion: &'a [NodeMotion],
+    },
+    Strict,
+    Retain,
+    Increment(&'a mut LineSearch<'b>),
+}
 
 impl Mesh {
     /// Solve for equilibrium from the current positions with corotated solids.
@@ -229,26 +239,17 @@ impl Mesh {
             return Err(Error::NonFinite.into());
         }
         let mut trial = self.clone();
-        for node in &mut trial.nodes {
-            if !node.fixed {
-                node.velocity = Vec3::ZERO;
+        if !matches!(finish, Finish::Rheonomic { .. }) {
+            for node in &mut trial.nodes {
+                if !node.fixed {
+                    node.velocity = Vec3::ZERO;
+                }
             }
         }
-        let mut size = 0;
-        let bases: Vec<_> = trial
-            .nodes
-            .iter()
-            .map(|n| {
-                if n.fixed {
-                    None
-                } else {
-                    size += 3;
-                    Some(size - 3)
-                }
-            })
-            .collect();
+        let (mut size, bases) = trial.equilibrium_bases();
         let mut reactions = match &finish {
             Finish::Increment(search) => search.initial.to_vec(),
+            Finish::Rheonomic { initial, .. } => initial.to_vec(),
             _ => vec![Vec3::ZERO; links.len() + faces.len()],
         };
         if reactions.len() > size / 3 {
@@ -268,22 +269,7 @@ impl Mesh {
             entries.clear();
             residual.fill(0.);
             trial.assemble_equilibrium(&bases, &mut residual, &mut entries)?;
-            // [K Jᵀ; J 0] [dx; -dλ] = [F + Jᵀλ; -gap].
-            for (i, &[a, b]) in links.iter().enumerate() {
-                let row = size + 3 * i;
-                let gap = trial.nodes[a].position - trial.nodes[b].position;
-                residual[row..row + 3].copy_from_slice(&[-gap.x, -gap.y, -gap.z]);
-                let f = reactions[i];
-                for (id, sign) in [(a, 1.), (b, -1.)] {
-                    if let Some(base) = bases[id] {
-                        for (j, force) in [f.x, f.y, f.z].into_iter().enumerate() {
-                            residual[base + j] += sign * force;
-                            entries.push((base + j, row + j, sign));
-                            entries.push((row + j, base + j, sign));
-                        }
-                    }
-                }
-            }
+            trial.assemble_ties(&bases, links, &reactions, size, &mut residual, &mut entries);
             for (rigid, rhs) in bodies
                 .iter()
                 .zip(residual[body_start..size].as_chunks_mut::<6>().0)
@@ -364,6 +350,9 @@ impl Mesh {
                         }
                     }
                 }
+            }
+            if let Finish::Rheonomic { motion, .. } = &finish {
+                trial.subtract_inertia(motion, &mut residual[..size]);
             }
             if !residual.iter().chain(&current).all(|v| v.is_finite()) {
                 return Err(Error::NonFinite.into());
@@ -480,7 +469,69 @@ impl Mesh {
         Err(LinearError::NoConvergence.into())
     }
 
-    fn assemble_equilibrium(
+    pub(super) fn equilibrium_bases(&self) -> (usize, Vec<Option<usize>>) {
+        let mut size = 0;
+        let bases: Vec<_> = self
+            .nodes
+            .iter()
+            .map(|n| {
+                if n.fixed {
+                    None
+                } else {
+                    size += 3;
+                    Some(size - 3)
+                }
+            })
+            .collect();
+        (size, bases)
+    }
+
+    pub(super) fn assemble_ties(
+        &self,
+        bases: &[Option<usize>],
+        links: &[[usize; 2]],
+        reactions: &[Vec3],
+        size: usize,
+        residual: &mut [f64],
+        entries: &mut Vec<(usize, usize, f64)>,
+    ) {
+        // [K Jᵀ; J 0] [dx; -dλ] = [F + Jᵀλ; -gap].
+        for (i, &[a, b]) in links.iter().enumerate() {
+            let row = size + 3 * i;
+            let gap = self.nodes[a].position - self.nodes[b].position;
+            residual[row..row + 3].copy_from_slice(&[-gap.x, -gap.y, -gap.z]);
+            let f = reactions[i];
+            for (id, sign) in [(a, 1.), (b, -1.)] {
+                if let Some(base) = bases[id] {
+                    for (j, force) in [f.x, f.y, f.z].into_iter().enumerate() {
+                        residual[base + j] += sign * force;
+                        entries.push((base + j, row + j, sign));
+                        entries.push((row + j, base + j, sign));
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn subtract_inertia(&self, motion: &[NodeMotion], residual: &mut [f64]) {
+        // StateSetup packs active XYZ nodes in mesh order. Bars,
+        // solids and point masses all contribute to the diagonal.
+        let active = self.nodes.iter().filter(|n| !n.fixed);
+        for ((r, node), rates) in residual
+            .as_chunks_mut::<3>()
+            .0
+            .iter_mut()
+            .zip(active)
+            .zip(motion)
+        {
+            let f = rates.acceleration * node.mass;
+            r[0] -= f.x;
+            r[1] -= f.y;
+            r[2] -= f.z;
+        }
+    }
+
+    pub(super) fn assemble_equilibrium(
         &self,
         bases: &[Option<usize>],
         residual: &mut [f64],
@@ -521,7 +572,7 @@ impl Mesh {
                 .map_err(|_| Error::InvalidTetra)?;
             let mut forces = state.forces;
             if solid.damping != crate::tetra::Rayleigh::default() {
-                let drag = solid.damping_forces(&self.nodes, true, true)?;
+                let drag = solid.damping_forces(&self.nodes, true, false)?;
                 for (force, viscous) in forces.iter_mut().zip(drag) {
                     *force += viscous;
                 }

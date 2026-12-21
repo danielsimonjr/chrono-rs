@@ -6,6 +6,9 @@
 # Optional --incremental emits tied, case, load increment, scale, maximum
 # Newton iterations and increments, solves, setups, halvings, convergence,
 # both load vectors, positions and reaction. Absent point fields are zero.
+# Optional --rheonomic emits tied, case, iteration, end flag, iteration
+# limit, cumulative solves, setups, convergence, angular speed, both positions,
+# velocities, accelerations and the tip reaction at each callback and exit.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -81,7 +84,49 @@ struct Loads : Incremental::LoadIncrementCallback {
     }
 };
 
-void run(bool tied, int method, bool incremental=false) {
+using Rheonomic = ChStaticNonLinearRheonomicAnalysis;
+
+struct Rotation : Rheonomic::IterationCallback {
+    ChSystemSMC* sys;
+    std::shared_ptr<ChNodeFEAxyz> tip, point;
+    int scenario;
+    double omega;
+    int calls=0;
+    int limit=0;
+    ChVector3d reaction=VNULL;
+    std::ostringstream rows;
+
+    void record(int i, bool final, bool converged) {
+        rows << std::setprecision(17) << bool(point) << ',' << scenario << ',' << i << ',' << final
+             << ',' << limit << ',' << sys->GetSolverSolveCount() << ',' << sys->GetSolverSetupCount()
+             << ',' << converged << ',' << omega;
+        auto xyz=[&](const ChVector3d& v){ rows << ',' << v.x() << ',' << v.y() << ',' << v.z(); };
+        xyz(tip->GetPos()); xyz(point?point->GetPos():VNULL);
+        xyz(tip->GetPosDt()); xyz(point?point->GetPosDt():VNULL);
+        xyz(tip->GetPosDt2()); xyz(point?point->GetPosDt2():VNULL);
+        xyz(reaction);
+        rows << '\n';
+    }
+
+    void OnIterationBegin(const int i, Rheonomic* analysis) override {
+        if (i!=calls++) throw std::runtime_error("Unexpected iteration");
+        limit=analysis->GetMaxIterations();
+        const auto& x=analysis->GetStatePos();
+        const auto& l=analysis->GetLagrangeMultipliers();
+        if (!x.allFinite() || !l.allFinite() || x.size()!=(point?6:3) || l.size()!=(point?3:0))
+            throw std::runtime_error("Invalid rheonomic state");
+        for (auto node : {tip,point}) {
+            if (!node) continue;
+            const auto& p=node->GetPos();
+            node->SetPosDt({omega*p.z(),0.,-omega*p.x()});
+            node->SetPosDt2({-omega*omega*p.x(),0.,-omega*omega*p.z()});
+        }
+        if (point) reaction={l[0],l[1],l[2]};
+        record(i,false,false);
+    }
+};
+
+void run(bool tied, int method, bool incremental=false, bool rheonomic=false) {
     ChSystemSMC sys;
     sys.SetGravitationalAcceleration(VNULL);
     sys.SetNumThreads(1, 1, 1);
@@ -118,6 +163,48 @@ void run(bool tied, int method, bool incremental=false) {
     nodes[2]->SetPos({-.6,.8,0.});
     nodes[3]->SetPos({.035,-.025,.95});
     if (tied) nodes[4]->SetPos({-.01,.01,1.02});
+    if (rheonomic) {
+        auto callback=std::make_shared<Rotation>();
+        callback->sys=&sys;
+        callback->tip=nodes[3];
+        callback->point=nodes[4];
+        callback->scenario=method;
+        callback->omega=method==6?0.:method<=1?.5:1.2;
+        nodes[3]->SetPosDt({.5,-1.,.25});
+        if (tied) nodes[4]->SetPosDt({-.5,.2,1.});
+        if (method==6) {
+            nodes[3]->SetPos(VECT_Z);
+            if (tied) nodes[4]->SetPos(VECT_Z);
+        } else {
+            nodes[3]->SetForce({1.,-1.,.25});
+            if (tied) nodes[4]->SetForce({.5,1.,-.25});
+        }
+        if (method==5) {
+            material->SetRayleighDampingAlpha(.3);
+            material->SetRayleighDampingBeta(.015);
+        }
+        Rheonomic analysis;
+        analysis.SetCallbackIterationBegin(callback);
+        analysis.SetVerbose(true);
+        if (method==2) {
+            analysis.SetMaxIterations(35);
+            analysis.SetResidualTolerance(1e-9);
+        } else if (method==3) {
+            analysis.SetMaxIterations(2);
+        } else if (method==4) {
+            analysis.SetCorrectionTolerance(1e-7,1e-10);
+        }
+        std::ostringstream log;
+        auto out=std::cout.rdbuf(log.rdbuf());
+        bool success=method==0 ? sys.DoStaticNonlinearRheonomic(10,true,callback)
+                               : sys.DoStaticAnalysis(analysis);
+        std::cout.rdbuf(out);
+        if (!success) throw std::runtime_error("Rheonomic analysis failed");
+        if (tied) callback->reaction=link->GetReactionOnNode1();
+        callback->record(callback->calls,true,log.str().find("Newton procedure converged")!=std::string::npos);
+        std::cout << callback->rows.str();
+        return;
+    }
     if (incremental) {
         Incremental analysis;
         auto callback = std::make_shared<Loads>();
@@ -225,16 +312,19 @@ void run(bool tied, int method, bool incremental=false) {
     }
 }
 
-int main(int argc, char**) {
+int main(int argc, char** argv) {
+    bool rheonomic=argc>1 && std::string(argv[1])=="--rheonomic";
     std::cout << std::setprecision(17);
     for (bool tied : {false,true})
-        for (int method=0;method<=(argc>1?6:8);method++) run(tied,method,argc>1);
+        for (int method=0;method<=(argc>1?6:8);method++) run(tied,method,argc>1 && !rheonomic,rheonomic);
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$out/tetra.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/tetra"
-if [[ ${3:-} == --incremental ]]; then
+if [[ ${3:-} == --rheonomic ]]; then
+    "$out/tetra" --rheonomic > "$out/rheonomic-static.csv"
+elif [[ ${3:-} == --incremental ]]; then
     "$out/tetra" --incremental > "$out/incremental-static.csv"
 else
     "$out/tetra" > "$out/static-analysis.csv"

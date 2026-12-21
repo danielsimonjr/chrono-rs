@@ -221,6 +221,7 @@ mod basis;
 mod beam;
 mod brake;
 mod bspline;
+mod bullet_queries;
 mod cam;
 mod chassis;
 mod checkpoint;

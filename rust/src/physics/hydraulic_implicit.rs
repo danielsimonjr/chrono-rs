@@ -2,6 +2,7 @@
 //! ChHydraulicActuatorBase contributes a Jacobian only for its ODE states.
 //! Body and hydraulic correction blocks can therefore be solved separately.
 mod anchors;
+mod linearized;
 use super::{applied::Applied, Body, Error, Mount, Quat, State, System, Vec3};
 
 fn components(state: State) -> [f64; 4] {
@@ -170,6 +171,33 @@ impl Rates {
 }
 
 impl System {
+    fn validate_hydraulic_assembly(&self) -> Result<(), Error> {
+        if self.hydraulics.is_empty()
+            || self.scm.is_some()
+            || !self.gravity.is_finite()
+            || !self.wheels.is_empty()
+            || !self.loads.is_empty()
+            || !self.springs.is_empty()
+            || !self.torsion.is_empty()
+            || !self.bushings.is_empty()
+        {
+            return Err(Error::InvalidEnvironment);
+        }
+        for b in &self.bodies {
+            b.validate()?;
+            if b.limit_speed
+                || b.radius != 0.
+                || b.mesh.is_some()
+                || b.cuboid.is_some()
+                || b.capsule.is_some()
+                || b.cylinder.is_some()
+            {
+                return Err(Error::InvalidEnvironment);
+            }
+        }
+        Ok(())
+    }
+
     /// World reaction on body A about its joint anchor, indexed by the
     /// zero-based position in [Self::joints]. Available only after a successful
     /// [Self::step_implicit_hydraulics] until another step or checkpoint restore.
@@ -204,29 +232,7 @@ impl System {
         {
             return Err(Error::InvalidStep);
         }
-        if self.hydraulics.is_empty()
-            || self.scm.is_some()
-            || !self.gravity.is_finite()
-            || !self.wheels.is_empty()
-            || !self.loads.is_empty()
-            || !self.springs.is_empty()
-            || !self.torsion.is_empty()
-            || !self.bushings.is_empty()
-        {
-            return Err(Error::InvalidEnvironment);
-        }
-        for b in &self.bodies {
-            b.validate()?;
-            if b.limit_speed
-                || b.radius != 0.
-                || b.mesh.is_some()
-                || b.cuboid.is_some()
-                || b.capsule.is_some()
-                || b.cylinder.is_some()
-            {
-                return Err(Error::InvalidEnvironment);
-            }
-        }
+        self.validate_hydraulic_assembly()?;
         let mut anchor = self
             .hydraulics
             .iter()
@@ -292,6 +298,7 @@ impl System {
                     .reactions(&self.joints, &self.next)
                     .ok_or(Error::ConstraintFailure)?;
                 self.commit_hydraulic_step(time, dt)?;
+                self.hydraulic_samples.clear();
                 self.hydraulic_reactions = reactions;
                 return Ok(iteration);
             }

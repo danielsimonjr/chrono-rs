@@ -1161,6 +1161,44 @@ pub extern "C" fn body_contact_wrench(id: usize) -> usize {
     })
 }
 
+/// Use -1 for all rigid shapes. Return -1 on invalid input, 0 for a miss
+/// or 8 output values (body, fraction, point XYZ, normal XYZ).
+#[no_mangle]
+pub extern "C" fn ray_hit(
+    ax: f64,
+    ay: f64,
+    az: f64,
+    bx: f64,
+    by: f64,
+    bz: f64,
+    body: i32,
+    group: u32,
+    mask: u32,
+) -> i32 {
+    let (Ok(group), Ok(mask)) = (u16::try_from(group), u16::try_from(mask)) else {
+        return -1;
+    };
+    if body < -1 {
+        return -1;
+    }
+    let filter = crate::physics::RayFilter {
+        body: usize::try_from(body).ok(),
+        group,
+        mask,
+    };
+    WORLD.with_borrow(|world| {
+        match world.ray_hit(Vec3::new(ax, ay, az), Vec3::new(bx, by, bz), filter) {
+            Ok(Some(hit)) => {
+                let (p, n) = (hit.point, hit.normal);
+                write_solver_values([hit.body as f64, hit.fraction, p.x, p.y, p.z, n.x, n.y, n.z])
+                    as i32
+            }
+            Ok(None) => 0,
+            Err(_) => -1,
+        }
+    })
+}
+
 /// Last contact load about a specified point in world coordinates.
 #[no_mangle]
 pub extern "C" fn body_contact_load_at(id: usize, x: f64, y: f64, z: f64) -> usize {

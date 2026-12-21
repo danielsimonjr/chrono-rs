@@ -1,0 +1,285 @@
+//! ChTimestepperEulerImplicitLinearized solves for the next absolute state.
+//! The 1e-8 finite differences in the chamber equations see pressures of
+//! several MPa. Preserve both evaluation and factorization order here.
+use super::{components, state, Body, Error, Mount, Quat, Rates, State, System, Vec3};
+use crate::{
+    joints::contact::{local_spin, rotation, scatter},
+    rotation::raw_quat_matrix,
+};
+
+// Householder QR in circuit order, as in ChSolverSparseQR for these dense
+// 3- and 4-state KRM blocks. The last column is the right hand side.
+fn solve(matrix: &mut [[f64; 5]; 4], n: usize) -> Option<()> {
+    for i in 0..n {
+        let head = matrix[i][i];
+        let mut tail = 0.;
+        for row in &matrix[i + 1..n] {
+            tail += row[i] * row[i];
+        }
+        if tail == 0. {
+            continue;
+        }
+        let diag = -(head * head + tail).sqrt().copysign(head);
+        let scale = (diag - head) / diag;
+        let mut v = [0.; 4];
+        v[i] = 1.;
+        for k in i + 1..n {
+            v[k] = matrix[k][i] / (head - diag);
+        }
+        matrix[i][i] = diag;
+        for col in i + 1..=4 {
+            let mut value = 0.;
+            for k in i..n {
+                value += v[k] * matrix[k][col];
+            }
+            let factor = scale * value;
+            for k in i..n {
+                matrix[k][col] -= factor * v[k];
+            }
+        }
+    }
+    for i in (0..n).rev() {
+        if !matrix[i][i].is_normal() {
+            return None;
+        }
+        let x = matrix[i][4] / matrix[i][i];
+        if !x.is_finite() {
+            return None;
+        }
+        matrix[i][4] = x;
+        for row in &mut matrix[..i] {
+            row[4] -= x * row[i];
+        }
+    }
+    Some(())
+}
+
+fn circuit(mount: &Mount, [stroke, speed, command]: [f64; 3], dt: f64) -> Option<State> {
+    let a = &mount.actuator;
+    let volume = a.cylinder.volumes(stroke).ok()?;
+    let area = a.cylinder.areas().ok()?;
+    // Respect ChHydraulicActuator2/3::EvaluatePressureRates arithmetic.
+    // Regrouping the reciprocal bulk modulus into a compliance changes
+    // the pressure Jacobian before it is multiplied by the old pressures.
+    let bulk = |i: usize| {
+        let v = volume[i] + a.hoses[i];
+        (a.oil_bulk.recip()
+            + volume[i] / v * a.cylinder_bulk.recip()
+            + a.hoses[i] / v * a.hose_bulk.recip())
+        .recip()
+            / v
+    };
+    let rate = |y| {
+        let State {
+            spool,
+            pressure: [p, q, t],
+        } = state(y);
+        let [left, right] = a
+            .valve
+            .linearized_flows(spool, [p, q], a.pump, a.tank)
+            .ok()?;
+        let third = if let Some(throttle) = a.throttle {
+            (a.oil_bulk.recip() + a.hose_bulk.recip()).recip() / a.hoses[2]
+                * (left - throttle.linearized_flow(t, p).ok()?)
+        } else {
+            0.
+        };
+        Some([
+            (command.clamp(-1., 1.) - spool) / (core::f64::consts::TAU * a.valve.frequency).recip(),
+            bulk(0) * (left - area[0] * speed),
+            bulk(1) * (area[1] * speed - right),
+            third,
+        ])
+    };
+    let mut y = components(mount.state);
+    let rhs = rate(y)?;
+    let mut matrix = [[0.; 5]; 4];
+    let n = if a.throttle.is_some() { 4 } else { 3 };
+    for i in 0..4 {
+        matrix[i][4] = y[i] + dt * rhs[i];
+    }
+    for j in 0..n {
+        y[j] += 1e-8;
+        let shifted = rate(y)?;
+        y[j] -= 1e-8;
+        for i in 0..n {
+            matrix[i][j] = (i == j) as u8 as f64 - dt * ((shifted[i] - rhs[i]) * 1e8);
+        }
+    }
+    solve(&mut matrix, n)?;
+    Some(state(matrix.map(|r| r[4])))
+}
+
+// Keep the order in ChQuaternion::Cross for attachment point velocities.
+fn product(a: Quat, b: Quat) -> Quat {
+    Quat::new(
+        a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+        a.w * b.x + a.x * b.w - a.z * b.y + a.y * b.z,
+        a.w * b.y + a.y * b.w + a.z * b.x - a.x * b.z,
+        a.w * b.z + a.z * b.w - a.y * b.x + a.x * b.y,
+    )
+}
+
+fn transform(q: Quat, v: Vec3) -> Vec3 {
+    let [x, y, z] = raw_quat_matrix(q).map(|[a, b, c]| a * v.x + b * v.y + c * v.z);
+    Vec3::new(x, y, z)
+}
+
+fn point(body: &Body, anchor: Vec3) -> (Vec3, Vec3) {
+    let q = rotation(body);
+    let p = body.position + transform(q, anchor);
+    if body.fixed {
+        return (p, Vec3::ZERO);
+    }
+    let derivative = body
+        .rotation_state()
+        .map(|(_, d)| d)
+        .unwrap_or_else(|| product(Quat::from_scalar_vector(0., body.angular_velocity), q) * 0.5);
+    let speed = product(
+        product(derivative, Quat::from_scalar_vector(0., anchor)),
+        q.conjugate(),
+    );
+    (p, body.velocity + speed.vector() * 2.)
+}
+
+fn transfer(m: &Mount, bodies: &[Body], loads: &mut [Rates], dt: f64) -> Option<[f64; 3]> {
+    let a = bodies.get(m.a)?;
+    let b = bodies.get(m.b)?;
+    let (pa, va) = point(a, m.anchor_a);
+    let (pb, vb) = point(b, m.anchor_b);
+    let d = pa - pb;
+    let length = d.norm_squared().sqrt();
+    if !length.is_normal() {
+        return None;
+    }
+    let dir = d * length.recip();
+    let speed = dir.dot(va - vb);
+    let stroke = length - m.initial_length;
+    let f = dir
+        * m.actuator
+            .cylinder
+            .force([m.state.pressure[0], m.state.pressure[1]], stroke, speed)
+            .ok()?;
+    for (id, p, force) in [(m.a, pa, f), (m.b, pb, -f)] {
+        let body = &bodies[id];
+        let moment = (p - body.position).cross(force);
+        let torque = transform(rotation(body).conjugate(), moment);
+        loads[id].linear += force * dt;
+        loads[id].spin += torque * dt;
+    }
+    Some([stroke, speed, m.command])
+}
+
+// ChSolverSparseQR on a set of free bodies orders the scalar translations
+// first and the three-column inertia blocks next. For principal inertias,
+// each Householder reflector is a signed swap of two rows. Keep its actual
+// additions and subtractions. Even a one-ULP change of angular momentum can
+// select a different 1e-8 pressure difference at the next ODE evaluation.
+// The three coordinate permutations are identical, so process XYZ at once.
+fn body_momenta(bodies: &[Body], loads: &mut [Rates]) {
+    let mut rows = Vec::new();
+    let mut active = Vec::new();
+    for (id, (b, load)) in bodies.iter().zip(loads.iter()).enumerate() {
+        if b.fixed {
+            continue;
+        }
+        active.push(id);
+        let w = local_spin(b, b.angular_velocity);
+        let i = b.inertia;
+        let linear = load.linear + b.velocity * b.mass;
+        let angular = load.spin + Vec3::new(i.x * w.x, i.y * w.y, i.z * w.z);
+        rows.push((rows.len(), linear, 1.));
+        rows.push((rows.len(), angular, 1.));
+    }
+    let n = rows.len() / 2;
+    let mut position: Vec<_> = (0..rows.len()).collect();
+    for k in 0..rows.len() {
+        let col = if k < n { 2 * k } else { 2 * (k - n) + 1 };
+        let j = position[col];
+        if j != k {
+            let (old, top, sign) = rows[k];
+            let (_, bottom, s) = rows[j];
+            let projection = top + bottom * s;
+            rows[k] = (col, top - projection, -1.);
+            rows[j] = (old, bottom - projection * s, -sign * s);
+            position[old] = j;
+        }
+    }
+    for (col, value, sign) in rows {
+        let i = active[col / 2];
+        if col % 2 == 0 {
+            loads[i].linear = value * sign;
+        } else {
+            loads[i].spin = value * sign;
+        }
+    }
+}
+
+impl System {
+    /// One linearized implicit Euler step for free or fixed rigid bodies with
+    /// mounted hydraulic actuators. As in ChSystem, the ODE uses the command
+    /// and attachment kinematics latched by the previous step. The first
+    /// solve uses the current command and zero stroke and extension speed.
+    pub fn step_linearized_hydraulics(&mut self, dt: f64) -> Result<(), Error> {
+        let time = self.time + dt;
+        if !time.is_finite() || time <= self.time {
+            return Err(Error::InvalidStep);
+        }
+        self.validate_hydraulic_assembly()?;
+        if !self.joints.is_empty() {
+            return Err(Error::InvalidEnvironment);
+        }
+        let mut loads = Vec::with_capacity(self.bodies.len());
+        for b in &self.bodies {
+            let mut force = b.force + self.gravity * b.mass;
+            let mut torque = transform(rotation(b).conjugate(), b.torque);
+            for a in &b.accumulators {
+                force += a.force;
+                torque += a.torque;
+            }
+            if b.use_gyro_torque {
+                torque -= b.gyro(local_spin(b, b.angular_velocity));
+            }
+            loads.push(Rates {
+                linear: force * dt,
+                spin: torque * dt,
+            });
+        }
+        self.trial_hydraulics.clone_from(&self.hydraulics);
+        let mut samples = Vec::with_capacity(self.hydraulics.len());
+        for (i, m) in self.trial_hydraulics.iter_mut().enumerate() {
+            let sample =
+                transfer(m, &self.bodies, &mut loads, dt).ok_or(Error::InvalidHydraulic)?;
+            samples.push(sample);
+            let previous = self
+                .hydraulic_samples
+                .get(i)
+                .copied()
+                .unwrap_or([0., 0., m.command]);
+            m.state = circuit(m, previous, dt).ok_or(Error::InvalidHydraulic)?;
+        }
+        body_momenta(&self.bodies, &mut loads);
+        self.next.clone_from(&self.bodies);
+        for ((old, body), load) in self.bodies.iter().zip(&mut self.next).zip(loads) {
+            if old.fixed {
+                body.velocity = Vec3::ZERO;
+                body.angular_velocity = Vec3::ZERO;
+                body.rotation_state = None;
+                continue;
+            }
+            let rates = load.inv_mass(body);
+            let solved = rates.spin;
+            body.velocity = rates.linear;
+            body.position += body.velocity * dt;
+            scatter(body, rotation(old), solved, dt);
+            body.validate()?;
+        }
+        for m in &self.trial_hydraulics {
+            m.sample(&self.next).ok_or(Error::InvalidHydraulic)?;
+        }
+        self.commit_hydraulic_step(time, dt)?;
+        self.hydraulic_reactions.clear();
+        self.hydraulic_samples = samples;
+        Ok(())
+    }
+}

@@ -38,9 +38,8 @@ pub extern "C" fn surface_read_hulls() -> usize {
     })
 }
 
-#[no_mangle]
-pub extern "C" fn surface_hull(density: f64) -> usize {
-    let Some(cloud) = DATA.with_borrow(|data| {
+fn input_cloud() -> Option<HullPoints> {
+    DATA.with_borrow(|data| {
         let (rows, []) = data.as_chunks::<3>() else {
             return None;
         };
@@ -48,7 +47,26 @@ pub extern "C" fn surface_hull(density: f64) -> usize {
             return None;
         }
         HullPoints::new(rows.iter().map(|&[x, y, z]| Vec3::new(x, y, z)).collect())
-    }) else {
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn surface_bullet_hull(density: f64) -> usize {
+    let Some((mesh, props)) = input_cloud().and_then(|cloud| cloud.bullet_solid(density)) else {
+        return 0;
+    };
+    surface_data(&mesh);
+    DATA.with_borrow_mut(|out| {
+        out.push(props.mass);
+        out.extend(xyz(props.center));
+        out.extend(props.inertia.into_iter().flatten());
+        out.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn surface_hull(density: f64) -> usize {
+    let Some(cloud) = input_cloud() else {
         return 0;
     };
     let Some(hull) = cloud.triangulate() else {

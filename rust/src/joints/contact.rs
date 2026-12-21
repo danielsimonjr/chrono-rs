@@ -10,7 +10,7 @@ use crate::{
 
 // Preserve a unit quaternion supplied by the caller. Normalizing it
 // twice can change the contact rows even at an identical restart pose.
-pub(super) fn rotation(body: &Body) -> Quat {
+pub(crate) fn rotation(body: &Body) -> Quat {
     if let Some((q, _)) = body.rotation_state() {
         return q;
     }
@@ -25,7 +25,7 @@ pub(super) fn rotation(body: &Body) -> Quat {
 // ChFrameMoving::SetAngVelParent forms the quaternion derivative before
 // GetAngVelLocal applies Gl. Keep the order of ChQuaternion::Cross and
 // the sequential Gl reduction, since BB can change iterates on a one-ulp shift.
-pub(super) fn local_spin(body: &Body, spin: Vec3) -> Vec3 {
+pub(crate) fn local_spin(body: &Body, spin: Vec3) -> Vec3 {
     if spin == body.angular_velocity {
         if let Some((q, derivative)) = body.rotation_state() {
             return local_rate(q, derivative);
@@ -59,7 +59,7 @@ fn local_rate(q: Quat, derivative: Quat) -> Vec3 {
 // IntStateIncrement then IntStateScatter. Form the rotation increment
 // from a local rotation vector. Scatter angular velocity at the updated
 // attitude via SetAngVelLocal and GetAngVelParent.
-pub(super) fn scatter(body: &mut Body, q: Quat, omega: Vec3, dt: f64) {
+pub(crate) fn scatter(body: &mut Body, q: Quat, omega: Vec3, dt: f64) {
     let v = omega * dt;
     let theta2 = v.norm_squared();
     let (r, k) = if theta2 > 1e-30 {

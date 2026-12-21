@@ -120,6 +120,8 @@ fn every_supported_tag_appears_in_a_real_document() {
         include_str!("archive-profiles-5.json"),
         include_str!("archive-loads-1.json"),
         include_str!("archive-spring-2.json"),
+        include_str!("archive-tsda-1.json"),
+        include_str!("archive-torque-1.json"),
         include_str!("sequence-xyz.json"),
         include_str!("sequence-edit.json"),
         include_str!("sequence-fillet.json"),

@@ -1,4 +1,5 @@
 mod ancf;
+mod cosserat;
 mod euler;
 mod parts;
 use super::geometry::DATA;

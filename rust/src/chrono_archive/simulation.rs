@@ -24,6 +24,20 @@ struct SaveState {
     angles: Vec<f64>,
 }
 
+/// ChLinkMotorRotationTorque with its five-row revolute spindle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TorqueMotorState {
+    /// Angle of marker 1 relative to marker 2, in radians.
+    pub angle: f64,
+    /// Relative angular speed in rad/s.
+    pub speed: f64,
+    /// Current torque command on body 1, in N m.
+    pub torque: f64,
+    /// GetReaction2 at the second marker in its local axes. This excludes
+    /// the commanded couple and starts at zero on load.
+    pub reaction: Wrench,
+}
+
 /// Contact-free rotors advanced with the archived solver settings.
 #[derive(Clone, Debug)]
 pub struct Simulation {
@@ -151,6 +165,10 @@ impl Simulation {
                 continue;
             }
             let command = values.next()?;
+            if m.torque_drive {
+                // The free spindle speed is an output, not a constraint.
+                continue;
+            }
             let spin = bodies[m.first].angular_velocity - bodies[m.second].angular_velocity;
             let axis = m.frame.rotation.rotate(Vec3::Z);
             let speed = if let Some(angle) = m.angle {
@@ -211,6 +229,7 @@ impl Simulation {
             || !matches!(solver, SystemSolver::Psor(_))
             || links.iter().any(|m| {
                 m.function.is_none()
+                    || m.torque_drive
                     || Link::displaced(&m.local)
                     || m.local
                         .iter()
@@ -262,10 +281,26 @@ impl Simulation {
         })
     }
 
+    fn update_torques(anchors: &mut [Anchor], functions: &Functions, time: f64) -> Option<()> {
+        let ids: Vec<_> = anchors.iter().filter_map(Anchor::torque_function).collect();
+        let values = functions.commands(&ids, time)?;
+        for (anchor, value) in anchors
+            .iter_mut()
+            .filter(|a| a.torque_function().is_some())
+            .zip(values)
+        {
+            anchor.applied_torque = Some(value);
+        }
+        Some(())
+    }
+
     /// Start an imported rotor state on its saved clock. System::step then
     /// adds each accepted dt directly to that time, as in Chrono.
     pub(super) fn at_time(mut self, time: f64) -> Option<Self> {
         self.system.initialize_time(time)?;
+        if let Some(anchors) = &mut self.anchors {
+            Self::update_torques(anchors, &self.functions, time)?;
+        }
         self.applied = self.loads.evaluate(self.bodies(), &self.functions, time)?;
         Some(self)
     }
@@ -321,7 +356,7 @@ impl Simulation {
             save.last_dt?,
             save.steps.try_into().ok()?,
             &save.angles,
-            (&self.applied, &self.loads.springs),
+            (&self.applied, &self.loads),
         )
     }
 
@@ -372,12 +407,21 @@ impl Simulation {
                     anchor.command(speed, &mut targets, dt)
                 })
                 .collect::<Option<Vec<_>>>()?;
-            // A spring applies opposite torques without adding solver rows
+            // Springs apply internal loads without adding solver rows
             // or altering the body force list archived by ChBody.
             let mut loads = self.applied.iter().map(|a| a.load).collect::<Vec<_>>();
             for spring in &self.loads.springs {
                 spring.add(&bodies, &mut loads)?;
             }
+            for spring in &self.loads.linear_springs {
+                spring.add(&bodies, &mut loads)?;
+            }
+            for anchor in &trial {
+                anchor.apply_torque(&bodies, &mut loads)?;
+            }
+            // GetMotorTorque reports the command at the outgoing clock,
+            // while the velocity update uses the incoming load.
+            Self::update_torques(&mut trial, &self.functions, end)?;
             Anchor::step_all(
                 &mut trial,
                 &mut bodies,
@@ -393,6 +437,9 @@ impl Simulation {
             let mut springs = self.loads.springs.clone();
             for spring in &mut springs {
                 spring.advance(&bodies, dt)?;
+            }
+            for spring in &self.loads.linear_springs {
+                spring.state(&bodies)?;
             }
             let applied = self.loads.evaluate(&bodies, &self.functions, end)?;
             let mut system = System::new(self.system.gravity);
@@ -465,6 +512,11 @@ impl Simulation {
         self.loads.springs.get(index)?.state()
     }
 
+    /// Current ChLinkTSDA readings, in translational spring order.
+    pub fn linear_spring_state(&self, index: usize) -> Option<super::LinearSpringState> {
+        self.loads.linear_springs.get(index)?.state(self.bodies())
+    }
+
     /// Sum of attached ChForce loads at the current pose and time, indexed in
     /// body order. As in GetBodyForceTorque, force is world XYZ and torque is
     /// body XYZ about the center of mass. Excludes gravity and joint reactions.
@@ -483,11 +535,27 @@ impl Simulation {
         )
     }
 
+    /// Torque motor motion and spindle reaction, indexed by motor order.
+    /// Other motor kinds return None.
+    pub fn torque_motor_state(&self, index: usize) -> Option<TorqueMotorState> {
+        let motor = self.anchors.as_ref()?.get(*self.motor_slots.get(index)?)?;
+        Some(TorqueMotorState {
+            torque: motor.applied_torque?,
+            angle: motor.phase,
+            speed: motor.relative_speed(self.bodies()),
+            reaction: motor.reaction,
+        })
+    }
+
     /// Signed torque on the first body in N m, indexed by archive motor order.
-    /// Zero before the first step.
+    /// Torque drives report their current command. Speed and angle drives
+    /// report a solved reaction, initially zero until a step is taken.
     pub fn torque(&self, index: usize) -> Option<f64> {
         if let Some(anchors) = &self.anchors {
             let mate = anchors.get(*self.motor_slots.get(index)?)?;
+            if let Some(value) = mate.applied_torque {
+                return Some(value);
+            }
             // Report the opposite reaction on body 1 while retaining +0
             // on a fresh load or reset, also observable through WebAssembly.
             return Some(0. - mate.reaction.torque.z);
@@ -524,6 +592,7 @@ mod tests {
                 id: 1,
                 function: Some(3),
                 angle: None,
+                torque_drive: false,
             },
             Link {
                 local: [Frame::IDENTITY; 2],
@@ -533,6 +602,7 @@ mod tests {
                 id: 2,
                 function: Some(4),
                 angle: None,
+                torque_drive: false,
             },
         ];
         (vec![ground, rotor, tilted], motors)

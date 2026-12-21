@@ -552,6 +552,14 @@ The comparison covers gravity, accumulator loads, gyroscopic moments,
 springs and compliant contact. Constraint reactions are excluded.
 Independent checks of mounted wheels and terrain are pending.
 
+Use `world.stepLinearizedHydraulics(dt)` for linearized implicit
+Euler on free and fixed bodies with diagonal inertia and no contacts
+or joints. Each circuit uses the previous incoming command, stroke and
+stroke rate after initialization. The optional HY02 checkpoint block
+preserves these values across restarts. Adding a mount, setting pressures
+externally or switching integrators successfully clears that history.
+Older readers cannot restore HY02 records.
+
 For hydraulic actuators on free or fixed bodies, call
 `world.stepImplicitHydraulics(dt, maxIterations = 50, tolerance = 1e-8)`.
 This advances both the mechanical state and the valve and pressure
@@ -1058,7 +1066,10 @@ cargo run --locked --offline --example system_archive < rust/tests/core-archive-
   reactions. For a nonstiff `ChLinkRSDA` aligned with a supported motor
   or passive hinge, `springState(index)` returns the unwrapped angle,
   deformation, speed and torque. Relative increments must stay below
-  half a turn. Custom torque functions, collisions, visual models,
+  half a turn. For a torque motor use `torqueMotorState(index)` to
+  read the command and spindle reaction separately. `linearSpringState(index)`
+  reads a nonstiff `ChLinkTSDA` between distinct attachment points.
+  Custom torque functions, collisions, visual models,
   shafts and meshes are excluded.
 - `sample(id, time)` returns the value and three derivatives for constants,
   ramps, sines, polynomials, Poly23, Poly345, cycloidal, constant
@@ -1626,6 +1637,11 @@ returning nodal loads. These methods retain the final finite iterate
 on exhaustion. A callback error or singular solve leaves the original
 state intact. See the [incremental example](tests/incremental_static.mjs).
 
+For equilibrium with imposed motion, `doRheonomicStatic` accepts
+a callback for nodal velocities and accelerations. Alternatively use
+`doAutomaticRheonomic` with constant `constraintTimeDerivatives` for
+node links. The result includes accelerations, velocities and reactions.
+
 ### Explicit integration and retained Jacobians
 
 `createExplicitStepper(module, {position, velocity, acceleration, timestepperType})`
@@ -1709,6 +1725,15 @@ phase, rate and incoming speed correction. `train.setMotorReference(id,
 phase, rate)` changes the two auxiliary values without moving the shaft.
 A nonzero auxiliary rate uses train checkpoint tag 13. Existing tag 12
 records load with zero rate.
+
+### Cosserat sections
+
+`createCosseratSection(module, options)` returns a linear section
+law with `evaluate(strain, rate)`, stiffness and damping. A mesh
+section uses Y/Z vertices, triangle indices and either one material
+or one per vertex. `vertexStresses(strain)` returns elastic xx, xy
+and xz stresses in pascals. Overlapping triangles contribute repeatedly.
+See the [section examples](tests/cosserat_section.mjs).
 
 ### Three-dimensional Euler beams
 
@@ -2024,7 +2049,31 @@ The edit algorithms are Rust extensions.
 - `createEmitter` accepts a moving box `collector` and reports the reaction
   and family counts. Dense packing with persistent contact is unverified.
 
+### Casting a segment through rigid bodies
+
+`world.rayHit(from, to, {body, group, mask})` finds the nearest
+entry along a world-space segment. The optional filter defaults to
+all bodies, group 1 and mask 65535. In Rust call `System::ray_hit`
+with `RayFilter::default()`. Meshes, boxes, spheres, capsules and
+cylinders participate. The query returns `null` on a miss in JS and
+`Ok(None)` in Rust. It rejects invalid IDs and endpoints that collapse
+at scalar precision.
+
+The result contains `body`, `point`, `normal` and `fraction`. The
+fraction measures distance to the envelope as a proportion of segment
+length. The world point is shifted inward along the normal by the
+envelope width. The ray excludes the far endpoint and ignores entry
+into a layer containing the start. Body insertion order breaks ties
+between models. This query builds fresh bounds without advancing time.
+
 ### Inspecting collision assets
+
+For Bullet-compatible approximate hull triangulation use
+`bulletConvexHull(module, positions, {density: 1})` or Rust
+`HullPoints::bullet_solid`. Degenerate data can produce a fallback box.
+`createBulletQueries(module)` provides `projectLine`, `pointBox`,
+`linePlane`, `segmentBox` and `segmentCylinder`.
+
 
 Use `parseConvexHulls(module, text)` for a vehicle `.chulls` file.
 Pass a group's flat positions to `createConvexHull(module, positions,
@@ -6245,7 +6294,7 @@ const drumCount = drums.step(dt, [options], [false]);
 - `linear::DirectSolver::analyze` and `await createDirectSolver(source, { size, pattern })` retain a list of zero-based row and column pairs. Call `factor(values, pivotTolerance)` with numerical entries in the same order, then `solve(rhs, transpose)` or `solveMany(vectors, transpose)`. Use `errors(x, rhs, transpose)` to check the residual and backward error. The backend is portable sparse LU.
 - `multicore_contact::ContactBatch` and `createContactProjector` evaluate supplied rigid contact bias, diagonal compliance and impulse projections. Native batches accept one to eight workers. Wasm uses one.
 - `Terrain::disc_contact` and `world.discTerrainContact(center, axle, radius, width, method)` query a wheel disc without changing the system. JS methods are `"single"`, `"four-points"` and `"envelope"`. Mounted Fiala and TMeasy tires default to `"single"`. Use `world.setWheelDiscMethod(id, "four-points")` or `"envelope"` to change a sampler. Both methods persist across checkpoints.
-- `wheel::TMeasyTire::from_json` and JS `world.addWheel(spindle, wheelJSON, tireJSON, offset)` support load-estimated truck and passenger tires. On a bare rim use `world.fitTMeasy(id, tireJSON)`. Read tread deflection in metres with `world.tmeasyBristles(id)`. Only an accepted step advances history. Geometric separation clears it. Measured coefficient files and alternate bristle integrators remain open.
+- `wheel::TMeasyModel::from_json` and JS `world.addWheel(spindle, wheelJSON, tireJSON, offset)` support load-estimated and full-parameter tires. `TMeasyTire::from_json` retains the load-estimated interface. On a bare rim use `world.fitTMeasy(id, tireJSON)`. Read tread deflection in metres with `world.tmeasyBristles(id)`. Only an accepted step advances history. Geometric separation clears it. `world.tmeasyVertical(id)` returns the fitted vertical spring coefficients and load limits. WH01 flag `0x20` stores full tire parameters. This extension requires an updated reader. Alternate bristle integrators remain open.
 - `wheel::SlipRig` and `createSlipRig(source, tireJSON, { center, actuation: "linear", baseSpeed: 2.5, slip: 0.25, delay: 0.2, ramp: 0.5 })` support imposed motion at fixed height. Use m/s for linear actuation or rad/s for `"angular"`. Call `synchronize()` and `advance(dt)` on the JS rig to exchange contact loads and integrate work.
 - `synchrono::WheeledChannel` and `createWheeledChannel(source, { key: [0, 1], wheelCount: 4, heartbeat: 0.01 })` track one owner. Pass timestamped chassis and wheel frames to `synchronize` in order. This is an in-process vehicle replica.
 - `assets::BlenderExport` and `model.exportBlender(frames, { owners, up: "Y", startFrame: 0 })` produce shared meshes, materials and per-frame transforms. JS returns an array of `{ path, text }` records for the Chrono Blender add-on. Only run scripts generated from trusted input.

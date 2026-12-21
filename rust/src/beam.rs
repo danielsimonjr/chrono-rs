@@ -9,6 +9,7 @@
 
 pub mod ancf;
 mod chain;
+pub mod cosserat;
 pub mod euler;
 mod inertia;
 pub use inertia::{SectionInertia, SupportLoad};
