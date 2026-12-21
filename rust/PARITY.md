@@ -3276,7 +3276,22 @@ positions, local and world reactions, correction counts and balance of
 forces and moments. World translation and body-local rotation increments
 are solved together with the free node coordinates and link multipliers.
 Analytical tests cover partially locked axes and applied torque.
-Multiple movable bodies and time integration are outside this comparison.
+
+### Static equilibrium with multiple movable bodies
+
+Run `bash src/tests/rust/fea-static-bodies.sh BUILD OUT` and compare
+`OUT/cpp.csv` with `rust/tests/fea-static-bodies.csv`. Two bodies each
+rest on three deformable tetrahedral supports. An axial bar joins two
+support tips. Six loads applied to the first body transfer through the
+bar to the second body. Both targets compare body poses, tip positions
+and local and world reactions. Separate tests cover shared nodes,
+interleaved attachments and rollback across bodies.
+
+In cases 2 and 5 Chrono stops with a world force component above the
+1e-10 N target after the final rotation. Rust and WebAssembly take one
+extra correction in each case. Tests require 1e-10 N component balance
+in the final pose and compare reactions to Chrono within 3e-9 N
+(peak C++ imbalance 2.68e-9 N). Time integration is outside this test.
 
 ### Moving a skin node out of contact and back
 
