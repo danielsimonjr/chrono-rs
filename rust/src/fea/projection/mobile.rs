@@ -647,10 +647,23 @@ impl Mesh {
         split: usize,
         frame: impl Fn(usize) -> Frame,
         body_hits: Vec<([usize; 4], crate::geometry::Contact)>,
-        body_materials: Option<&[SurfaceMaterial]>,
+        stack_materials: Option<&[SurfaceMaterial]>,
     ) -> Result<Vec<ConstraintPair>, Error> {
+        // A stack stores rigid materials first, followed by one shared
+        // surface material or a material per face. Other APIs supply
+        // their own precomposed rigid interface.
+        let face_material = |id: usize| -> Result<SurfaceMaterial, Error> {
+            if let Some(materials) = stack_materials {
+                let skin = &materials[split..];
+                return skin
+                    .get(if skin.len() == 1 { 0 } else { id })
+                    .copied()
+                    .ok_or(Error::InvalidProjection);
+            }
+            skin_material.ok_or(Error::InvalidProjection)
+        };
         let internal = if skin_material.is_some() && radius > 0. && faces.len() > 1 {
-            if body_materials.is_some() {
+            if stack_materials.is_some() {
                 skin.stack_self_contacts(children, split, radius, eb)
             } else {
                 skin.indexed_xyz_contacts(None, [eb; 2], [radius; 2], None)
@@ -663,7 +676,7 @@ impl Mesh {
         for (pair, hit) in children.ordered_contacts(hits, internal, split, body_hits) {
             match pair {
                 SurfacePair::Bodies(a, b, i, j) => {
-                    let materials = body_materials.ok_or(Error::InvalidProjection)?;
+                    let materials = stack_materials.ok_or(Error::InvalidProjection)?;
                     pairs.push(ConstraintPair::Bodies(
                         RigidPairContact {
                             bodies: [a, b],
@@ -680,13 +693,14 @@ impl Mesh {
                     ));
                 }
                 SurfacePair::Rigid(body_index, rigid_face, id) => {
-                    let (
-                        SurfaceMaterial {
-                            friction,
-                            restitution,
-                        },
-                        ea,
-                    ) = interface(body_index);
+                    let (base, ea) = interface(body_index);
+                    let SurfaceMaterial {
+                        friction,
+                        restitution,
+                    } = match stack_materials {
+                        Some(_) => base.compose(face_material(id)?),
+                        None => base,
+                    };
                     pairs.push(ConstraintPair::Rigid(Pair {
                         body_index,
                         frame: frame(body_index),
@@ -708,7 +722,7 @@ impl Mesh {
                     let SurfaceMaterial {
                         friction,
                         restitution,
-                    } = skin_material.ok_or(Error::InvalidProjection)?;
+                    } = face_material(i)?.compose(face_material(j)?);
                     let contact = TriangleContact {
                         first: faces[i],
                         second: faces[j],

@@ -571,3 +571,74 @@ fn per_face_vetoes_isolate_the_rigid_and_internal_interfaces_after_edits() {
         );
     }
 }
+
+#[test]
+fn face_materials_mix_friction_and_restitution_independently() {
+    let dt = 1. / 128.;
+    let mut scene = layers();
+    // Both interfaces have normal approach and tangential slip. Give the
+    // upper face a uniform predicted velocity despite its unequal nodal masses.
+    for id in 3..6 {
+        let mass = scene.node(id).unwrap().mass;
+        scene
+            .set_load(id, Vec3::new(4., 0., -1.) * (mass / dt))
+            .unwrap();
+    }
+    let mut plates = [plate(2., -4., 8.), plate(1., 0., 12.)];
+    plates[1].velocity = Vec3::new(-4., 0., 1.);
+    let material = |friction, restitution| SurfaceMaterial {
+        friction,
+        restitution,
+    };
+    let margins = [
+        [3. / 32., 1. / 64.],
+        [3. / 32., 1. / 64.],
+        [1. / 32., 1. / 128.],
+    ];
+
+    // Veto either the moving plate or the upper face. In each case the
+    // coefficient of the inactive partner must not enter the minimum.
+    for (first, second, hidden) in [(1, 2, 3), (2, 3, 1)] {
+        let mut filters = [(0, 0x7fff); 4];
+        filters[hidden].1 = 0;
+        let run = |laws: &[SurfaceMaterial]| {
+            let mut mesh = scene.clone();
+            let mut bodies = plates.clone();
+            let step = if laws.len() == 3 {
+                Mesh::step_rigid_stack_face_filtered
+            } else {
+                Mesh::step_rigid_stack_face_materials
+            };
+            let hits = step(
+                &mut mesh,
+                dt,
+                &mut bodies,
+                &[[0, 1, 2], [3, 4, 5]],
+                &margins,
+                laws,
+                &filters,
+                0.01,
+                Projection::default(),
+                &mut RigidTriangleHistory::default(),
+            )
+            .unwrap();
+            let velocities = std::array::from_fn::<_, 6, _>(|i| mesh.node(i).unwrap().velocity);
+            (hits, bodies, velocities)
+        };
+        // Compare with the existing shared-skin API using the precomposed law.
+        // Both coefficients independently affect the motion in this fixture.
+        let expected = run(&[material(0.2, 0.35); 3]);
+        assert_ne!(expected.2, run(&[material(0., 0.35); 3]).2);
+        assert_ne!(expected.2, run(&[material(0.2, 0.); 3]).2);
+        for (a, b) in [(first, second), (second, first)] {
+            let mut laws = [material(0., 0.); 4];
+            laws[a] = material(0.2, 0.8);
+            laws[b] = material(0.6, 0.35);
+            assert_eq!(
+                run(&laws),
+                expected,
+                "friction from {a}, restitution from {b}"
+            );
+        }
+    }
+}

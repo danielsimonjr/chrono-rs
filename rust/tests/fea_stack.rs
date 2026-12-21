@@ -221,6 +221,7 @@ enum Case {
     Stacked,
     FaceFiltered,
     FaceLive,
+    FaceMaterials,
     Compound,
     Compounds,
     Margins,
@@ -271,6 +272,14 @@ fn changing_the_upper_patch_mask_matches_chrono_motion_order_and_reactions() {
 }
 
 #[test]
+fn separate_patch_materials_match_chrono_motion_order_and_reactions() {
+    replay(
+        include_str!("fea-bullet-stack-face-materials.csv"),
+        Case::FaceMaterials,
+    );
+}
+
+#[test]
 fn compound_support_matches_chrono_child_contacts_and_reactions() {
     replay(
         include_str!("fea-bullet-stack-compound.csv"),
@@ -294,7 +303,8 @@ fn per_body_sweep_radii_and_envelopes_match_chrono() {
 fn replay(csv: &str, case: Case) {
     let face_live = matches!(case, Case::FaceLive);
     let face_filtered = matches!(case, Case::FaceFiltered) || face_live;
-    let stacked = matches!(case, Case::Stacked) || face_filtered;
+    let face_materials = matches!(case, Case::FaceMaterials);
+    let stacked = matches!(case, Case::Stacked) || face_filtered || face_materials;
     let filtered = matches!(case, Case::Filtered);
     let live = matches!(case, Case::Live);
     let compound = matches!(case, Case::Compound);
@@ -305,7 +315,8 @@ fn replay(csv: &str, case: Case) {
     let start = 4 + 6 * nodes;
     let stride = if stacked { 15 } else { 14 };
     let mut rows = csv.lines();
-    for mu in [0., 0.5] {
+    let coefficients: &[f64] = if face_materials { &[0.35] } else { &[0., 0.5] };
+    for &mu in coefficients {
         let (mut mesh, upper) = suspended_patches(stacked);
         let mut bodies = upper.to_vec();
         if matches!(case, Case::Three | Case::Filtered | Case::Live) {
@@ -316,7 +327,17 @@ fn replay(csv: &str, case: Case) {
             configure_compounds(&mut bodies, margins);
         }
         let size = bodies.len();
-        let laws = vec![material(mu, 0.); size + 1];
+        let laws = if face_materials {
+            vec![
+                material(mu, 0.25),
+                material(mu, 0.25),
+                material(0.05, 0.6),
+                material(0.5, 0.1),
+            ]
+        } else {
+            vec![material(mu, 0.); size + 1]
+        };
+        let lower_friction = f64::from(laws[size].friction as f32);
         let mut history = RigidTriangleHistory::default();
         let mut contacts = vec![0; size + faces.len()];
         let mut loaded = vec![0; size + faces.len()];
@@ -350,7 +371,20 @@ fn replay(csv: &str, case: Case) {
             free.step(DT).unwrap();
             let exclude_bottom = filtered || (live && matches!(step, 9..=12 | 25..=28));
             let admit_upper = face_live && (17..=26).contains(&step);
-            let result = if face_filtered {
+            let result = if face_materials {
+                let rigid = [RADII[0], ENVELOPES[0]];
+                mesh.step_rigid_stack_face_materials(
+                    DT,
+                    &mut bodies,
+                    faces,
+                    &[rigid, rigid, [RADII[1], ENVELOPES[1]]],
+                    &laws,
+                    &[(0, ALL_FAMILIES); 4],
+                    1. / 256.,
+                    projection(),
+                    &mut history,
+                )
+            } else if face_filtered {
                 // Change only the upper patch's admission of the top rigid
                 // support. Contact between the two patches remains enabled.
                 let upper_mask = if admit_upper {
@@ -405,7 +439,7 @@ fn replay(csv: &str, case: Case) {
                 );
             }
             let last_full_lower = match case {
-                Case::Stacked | Case::FaceLive => 42,
+                Case::Stacked | Case::FaceLive | Case::FaceMaterials => 42,
                 Case::FaceFiltered if mu == 0. => 43,
                 Case::FaceFiltered => 39,
                 Case::Pair | Case::Compound | Case::Filtered => 44,
@@ -421,7 +455,7 @@ fn replay(csv: &str, case: Case) {
                 usize::from(matches!(case, Case::Compounds) && step == 52 && mu > 0.)
             };
             let upper_hits = match case {
-                Case::Stacked if (16..=41).contains(&step) => 2,
+                Case::Stacked | Case::FaceMaterials if (16..=41).contains(&step) => 2,
                 Case::FaceLive if admit_upper => 2,
                 _ => 0,
             };
@@ -522,7 +556,7 @@ fn replay(csv: &str, case: Case) {
                 } else if (internal_start..internal_end).contains(&i) {
                     let (hit, load) = internal.next().unwrap();
                     assert_eq!([hit.first, hit.second], PATCHES);
-                    assert_eq!(hit.friction, mu);
+                    assert_eq!(hit.friction, lower_friction);
                     patch_force[0] -= load;
                     patch_force[1] += load;
                     (
@@ -584,7 +618,14 @@ fn replay(csv: &str, case: Case) {
                     assert!(n > 0.);
                 }
                 assert_eq!(n > 0., row[base + 1..base + 4].iter().any(|&v| v != 0.));
-                assert!((load - normal * n).norm() <= mu * n + 1e-12);
+                // The lower patch limits friction for its rigid contact and
+                // self-contact. Other pairs use the rigid coefficient.
+                let friction = if face_materials && (id == 3 || (id == 1 && patch == 0)) {
+                    lower_friction
+                } else {
+                    f64::from(mu as f32)
+                };
+                assert!((load - normal * n).norm() <= friction * n + 1e-12);
                 contacts[id] += 1;
                 loaded[id] += usize::from(n > 0.);
             }
@@ -613,7 +654,10 @@ fn replay(csv: &str, case: Case) {
             }
             assert!(impulse.norm() < 1e-13);
         }
-        if face_live {
+        if face_materials {
+            assert_eq!(contacts, [0, 178, 192, 64]);
+            assert_eq!(loaded, [0, 105, 105, 32]);
+        } else if face_live {
             if mu == 0. {
                 assert_eq!(contacts, [0, 146, 192, 64]);
                 assert_eq!(loaded, [0, 90, 140, 32]);
