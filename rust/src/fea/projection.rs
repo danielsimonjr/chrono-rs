@@ -769,7 +769,16 @@ impl Mesh {
         settings: Projection,
         rigid: &mut [mobile::Motion],
     ) -> Result<Vec<Vec3>, Error> {
-        self.project_coupled_fixed(dt, method, links, targets, settings, rigid, &[])
+        self.project_coupled_fixed(
+            dt,
+            method,
+            links,
+            targets,
+            settings,
+            rigid,
+            &[],
+            &mut Vec::new(),
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -782,6 +791,7 @@ impl Mesh {
         settings: Projection,
         rigid: &mut [mobile::Motion],
         fixed: &[bool],
+        slots: &mut Vec<[f64; 2]>,
     ) -> Result<Vec<Vec3>, Error> {
         if !fixed.is_empty() && fixed.len() != rigid.len() {
             return Err(Error::InvalidProjection);
@@ -817,6 +827,7 @@ impl Mesh {
         }
         if links.is_empty() && contacts.is_empty() {
             self.step_with(dt, method)?;
+            slots.clear();
             return Ok(vec![Vec3::ZERO; pair_count]);
         }
         let time = self.predict(dt, method)?;
@@ -868,7 +879,7 @@ impl Mesh {
         }
         let joint_rows = rows.len();
         let mut friction = Vec::with_capacity(contacts.len());
-        for (_, surface) in &contacts {
+        for (slot, (_, surface)) in contacts.iter().enumerate() {
             let gap = surface.gap;
             let jacobian = |v: Vec3| {
                 let mut row = Vec::with_capacity(match surface.participants {
@@ -1041,21 +1052,22 @@ impl Mesh {
                 return Err(Error::NonFinite);
             }
             let law = surface.compliance;
-            let (target, normal, tangent) =
-                if rebound > surface.bounce_threshold && gap < rebound * dt {
-                    (rebound, 0., 0.)
-                } else if law.normal > 0. && scale > 0. {
-                    // ChContactNSC uses the inverse constraint loading factor as h.
-                    let h = scale.recip();
-                    let factor = (h * (h + law.damping)).recip();
-                    (
-                        (-gap * (h + law.damping).recip()).min(limit),
-                        law.normal * factor,
-                        law.tangential * factor,
-                    )
-                } else {
-                    ((-gap * scale).min(limit), 0., 0.)
-                };
+            // ChContactContainerNSC reuses sliding constraints in callback
+            // order. ChContactNSC only writes their diagonal terms when a
+            // compliant contact settles, even with warm starting disabled.
+            let [mut normal, mut tangent] = slots.get(slot).copied().unwrap_or_default();
+            let target = if rebound > surface.bounce_threshold && gap < rebound * dt {
+                rebound
+            } else if law.normal > 0. {
+                // Zero stabilization gives infinite h and clears both terms.
+                let h = scale.recip();
+                let factor = (h * (h + law.damping)).recip();
+                normal = law.normal * factor;
+                tangent = law.tangential * factor;
+                (-gap * (h + law.damping).recip()).min(limit)
+            } else {
+                (-gap * scale).min(limit)
+            };
             let mut row = Constraint::unilateral(jacobian(n), -target - n.dot(support_velocity));
             row.compliance = normal;
             rows.push(row);
@@ -1105,6 +1117,20 @@ impl Mesh {
             return Err(Error::NonFinite);
         }
         self.commit(time)?;
+        // Preserve the previous slots on any failure. Omit trailing zero
+        // entries so a rigid-only stack needs no extra allocation.
+        slots.clear();
+        let triples = contact_rows.as_chunks::<3>().0;
+        if let Some(last) = triples
+            .iter()
+            .rposition(|[n, u, _]| n.compliance != 0. || u.compliance != 0.)
+        {
+            slots.extend(
+                triples[..=last]
+                    .iter()
+                    .map(|[n, u, _]| [n.compliance, u.compliance]),
+            );
+        }
         Ok(reactions)
     }
 }

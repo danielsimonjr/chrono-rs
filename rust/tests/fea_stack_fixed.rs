@@ -326,3 +326,80 @@ fn self_contact_combines_face_compliance_and_ignores_tangent_only() {
         }
     }
 }
+
+#[test]
+fn compliance_slots_follow_callback_order_and_only_truncate_on_success() {
+    use chrono_rs::fea::SurfaceCompliance;
+    let mut scene = Stack::new();
+    // Support 0 reaches only corner 1. Support 1 reaches all three.
+    // Keep geometry constant and switch supports with the skin mask.
+    for v in &mut scene.bodies[0].vertices {
+        *v *= 1. / 32.;
+    }
+    scene.bodies[0].position = 0.25 * Vec3::X;
+    let mut history = RigidTriangleHistory::default();
+    let mut solve = |mask, dt, normal, stabilization, fail| {
+        // Repeat the identical initial state so only history can change
+        // the load on each independent 2 kg node.
+        let mut stack = scene.clone();
+        let mut projection = Projection {
+            stabilization,
+            ..Default::default()
+        };
+        if fail {
+            projection.solver.omega = f64::NAN;
+        }
+        let mut laws = [SurfaceCompliance::default(); 3];
+        laws[2].normal = normal;
+        laws[2].tangent = normal;
+        let result = stack.mesh.step_rigid_stack_compliant(
+            dt,
+            &mut stack.bodies,
+            &[[0, 1, 2]],
+            &[
+                [3. / 32., 1. / 64.],
+                [3. / 32., 1. / 64.],
+                [1. / 32., 1. / 128.],
+            ],
+            &[LAW; 3],
+            &laws,
+            &[(0, 4), (1, 4), (2, mask)],
+            &[true; 2],
+            0.,
+            projection,
+            &mut history,
+        );
+        if fail {
+            assert!(result.is_err());
+            stack.assert_same_state(&scene);
+            return Vec::new();
+        }
+        let hits = result.unwrap().surface.rigid;
+        hits.into_iter()
+            .map(|(body, hit)| {
+                assert_eq!(body, usize::from(mask == 2));
+                if mask == 1 {
+                    assert_eq!(hit.point_a.x, 0.25);
+                }
+                hit.force.z
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // CFM = normal/DT² = 1/2 doubles the inverse mass and halves
+    // the support force. Stored terms remain scaled even if dt changes.
+    let soft = DT * DT / 2.;
+    assert_eq!(solve(2, DT, soft, 1., false), [G; 3]);
+    assert!(solve(1, DT, 2. * soft, 1., true).is_empty());
+    assert_eq!(solve(2, DT / 2., 0., 1., false), [G; 3]);
+    // A new body and corner consume slot zero. The shorter successful
+    // call drops slots one and two, which then restart rigid.
+    assert_eq!(solve(1, DT, 0., 1., false), [G]);
+    assert_eq!(solve(2, DT, 0., 1., false), [G, 2. * G, 2. * G]);
+    assert!(solve(0, DT, 0., 1., false).is_empty());
+    assert_eq!(solve(2, DT, 0., 1., false), [2. * G; 3]);
+    // A settling compliant contact at zero stabilization writes zeros.
+    assert_eq!(solve(2, DT, soft, 1., false), [G; 3]);
+    assert_eq!(solve(2, DT, soft, 0., false), [2. * G; 3]);
+    assert_eq!(solve(2, DT, 0., 1., false), [2. * G; 3]);
+}

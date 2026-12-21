@@ -36,7 +36,9 @@ pub struct StackContacts {
     pub pairs: Vec<RigidPairContact>,
 }
 
-/// Proxy order for a fixed sequence of rigid meshes and deformable faces.
+/// Proxy order and NSC constraint slots for a sequence of meshes and faces.
+/// Slots retain scaled compliance in callback order across material and filter
+/// changes. Clear the history to start with fresh constraints.
 /// Keep the same body indices across steps, including during free flight.
 #[derive(Clone, Debug, Default)]
 pub struct RigidTriangleHistory {
@@ -45,6 +47,7 @@ pub struct RigidTriangleHistory {
     margins: Vec<[f64; 2]>,
     proxies: geometry::RigidTriangleHistory,
     stack: bool,
+    slots: Vec<[f64; 2]>,
 }
 
 impl RigidTriangleHistory {
@@ -822,6 +825,7 @@ impl Mesh {
             stack_materials,
             fixed,
         )?;
+        let mut fresh_slots = Vec::new();
         let forces = self.project_coupled_fixed(
             dt,
             ExplicitMethod::SemiImplicit,
@@ -830,7 +834,15 @@ impl Mesh {
             settings,
             &mut next,
             fixed,
+            if reuse {
+                &mut history.slots
+            } else {
+                &mut fresh_slots
+            },
         )?;
+        if !reuse {
+            history.slots = fresh_slots;
+        }
         // No visible changes to the caller's bodies or history until the mesh commits.
         for (body, state) in bodies.iter_mut().zip(next) {
             body.position = state.position;

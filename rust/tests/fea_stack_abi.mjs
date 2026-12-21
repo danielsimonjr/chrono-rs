@@ -645,6 +645,55 @@ for (const [i, [out]] of live.entries()) {
     }
 }
 
+// Chrono reuses compliance by callback slot. Unloaded faces 012 and 345
+// populate slots 0–2 and 3–5 with diagonal additions 1/2 and 3/2. When
+// only 345 remains and the law becomes rigid, it inherits slots 0–2.
+function replayCompliance(clear, interrupt) {
+    sideBySide();
+    const load = (x, z) => {
+        for (let i = 0; i < 6; i++) assert.ok(wasm.mesh_load(i, x, 0, z));
+    };
+    load(0, 0);
+    const c = dt * dt / 2;
+    const law = value => [0.5, 0, value, value, 0];
+    const packet = (a, b) => [...lower, ...upper, ...tail.slice(0, 6), ...repeated,
+        ...law(0), ...law(0), ...law(a), ...law(b)];
+    const flags = [1, 1], blocked = faceOpen.with(5, 0).with(7, 0);
+    const initial = stepCompliant(packet(c, 3 * c), faceOpen, flags, 2, 1);
+    assert.deepEqual(initial.slice(start, start + 3), [6, 0, 0]);
+    for (let i = 0; i < 6; i++) assert.equal(initial[start + 5 + 18 * i], i < 3 ? 0 : 3);
+    const zero = packet(0, 0);
+    if (clear) {
+        const empty = stepCompliant(zero, blocked, flags, 2, 1);
+        assert.deepEqual(empty.slice(start), [0, 0, 0]);
+    }
+    if (interrupt) {
+        const saved = snapshot();
+        // A rejected empty step must not truncate slots. A failed solve
+        // with different coefficients must not overwrite them either.
+        assert.equal(stepCompliant(zero, blocked, [1, 0.5], 2, 1), -1);
+        assert.equal(stepCompliant(zero, blocked, flags, 2, NaN), -1);
+        const overflow = packet(3 * c, 3 * c).with(start - 4, Number.MAX_VALUE);
+        assert.equal(stepCompliant(overflow, faceOpen, flags, 2, 1), -1);
+        assert.deepEqual(snapshot(), saved);
+    }
+    load(2, -8);
+    const out = stepCompliant(zero, faceOpen.with(5, 0), flags, 2, 1);
+    assert.deepEqual(out.slice(start, start + 3), [3, 0, 0]);
+    // The retained addition equals the inverse nodal mass, halving the
+    // reaction. A successful contact-free step restores the full reaction.
+    for (let i = 0; i < 3; i++) {
+        const j = start + 3 + 18 * i;
+        assert.deepEqual(out.slice(j, j + 5), [1, 0, 3, 4, 5]);
+        assert.deepEqual(out.slice(j + 15, j + 18), clear ? [-2, 0, 8] : [-1, 0, 4]);
+    }
+    return [out, snapshot()];
+}
+for (const clear of [true, false]) {
+    const uninterrupted = replayCompliance(clear, false);
+    assert.deepEqual(replayCompliance(clear, true), uninterrupted);
+}
+
 // Shift the touching rigid surfaces to z = -1/16. The upper body's
 // physical gap to the skin is 1/32, within the two envelopes combined.
 setup();

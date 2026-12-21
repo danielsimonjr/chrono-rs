@@ -2865,9 +2865,22 @@ Rust `Mesh::step_rigid_stack_compliant` takes an additional
 `&[SurfaceCompliance]` immediately after the materials, ordered by
 body then deformable face. Use finite nonnegative coefficients that
 fit in a Chrono float. The solver adds each pair of compliances and
-uses the smaller damping time. A zero combined normal compliance
-disables tangential compliance and damping. A bouncing contact skips
-compliance for that step.
+uses the smaller damping time. When a contact settles with positive
+normal compliance, Chrono writes the scaled normal and tangent terms
+into a constraint slot. A fresh slot starts with zero terms.
+
+**Changing materials during a run** can leave residual compliance.
+A bounce or a zero normal compliance leaves the previous terms in the
+slot. Slots follow callback order, so changing collision filters can
+transfer those terms to another pair. Changing the time step alone
+does not rescale retained terms. A shorter contact list drops unused
+slots after a successful step. A failed step preserves them.
+
+Call `history.clear()` in Rust or `mesh.clearRigidHistory()` in JavaScript
+to discard both the slots and the collision proxy order. Changing the
+rigid geometry, deformable face indices, or collision margins also
+starts fresh. Switching between stack methods with the same geometry
+and margins preserves the slots.
 
 ### Tracking contact order across frames
 

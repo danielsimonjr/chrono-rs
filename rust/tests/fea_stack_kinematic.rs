@@ -1,8 +1,8 @@
 //! Prescribed support motion in coupled rigid and XYZ contact.
 use chrono_rs::{
     fea::{
-        Error, Mesh, Projection, RigidMesh, RigidTriangleHistory, StackContacts, SurfaceCompliance,
-        SurfaceMaterial,
+        Error, Mesh, Projection, RigidMesh, RigidPairContact, RigidTriangleHistory, StackContacts,
+        SurfaceCompliance, SurfaceMaterial,
     },
     math::{Quat, Vec3},
 };
@@ -11,6 +11,15 @@ const DT: f64 = 1. / 128.;
 const G: f64 = 8.;
 const R: f64 = 1. / 16.;
 const V: f64 = 0.25;
+const SLIDING: SurfaceMaterial = SurfaceMaterial {
+    friction: 0.5,
+    restitution: 0.,
+};
+const COMPLIANCE: SurfaceCompliance = SurfaceCompliance {
+    normal: 1. / 32768.,
+    tangent: 1. / 65536.,
+    damping: 1. / 64.,
+};
 
 #[derive(Clone)]
 struct Scene {
@@ -30,6 +39,10 @@ impl Scene {
             let anchor = mesh.add_node(p + Vec3::Z, true).unwrap();
             mesh.add_bar(i, anchor, 0.25, 16., 400., 0.).unwrap();
         }
+        Self::with_mesh(mesh)
+    }
+
+    fn with_mesh(mesh: Mesh) -> Self {
         let floor = RigidMesh {
             vertices: vec![
                 Vec3::new(-1., -1., 0.),
@@ -55,6 +68,68 @@ impl Scene {
             bodies: [floor, tip],
             history: RigidTriangleHistory::default(),
         }
+    }
+
+    fn twist(spin: f64, floor: usize, penetration: f64) -> Self {
+        // Chrono approximates imposed motion with 1e24 mass and inertia.
+        // The prescribed Rust body keeps its ordinary mass and inertia.
+        let mut scene = Self::with_mesh(Mesh::new(Vec3::ZERO));
+        scene.bodies[0].velocity += Vec3::X;
+        scene.bodies[0].angular_velocity = Vec3::Y * spin;
+        scene.bodies[1].position.z -= penetration;
+        scene.bodies.swap(0, floor);
+        scene
+    }
+
+    fn twist_step(
+        &mut self,
+        floor: usize,
+        law: SurfaceMaterial,
+        compliance: Option<SurfaceCompliance>,
+    ) -> RigidPairContact {
+        let settings = Projection {
+            stabilization: 0.75,
+            max_recovery_speed: 1. / 256.,
+            solver: chrono_rs::solver::ChronoPsor {
+                max_iterations: 4,
+                ..Default::default()
+            },
+        };
+        let prescribed = [floor == 0, floor == 1];
+        let result = if let Some(value) = compliance {
+            self.mesh.step_rigid_stack_compliant(
+                DT,
+                &mut self.bodies,
+                &[],
+                &[[R, R / 8.]; 2],
+                &[law; 2],
+                &[value; 2],
+                &[(0, 0x7fff); 2],
+                &prescribed,
+                0.,
+                settings,
+                &mut self.history,
+            )
+        } else {
+            self.mesh.step_rigid_stack_kinematic(
+                DT,
+                &mut self.bodies,
+                &[],
+                &[[R, R / 8.]; 2],
+                &[law; 2],
+                &[(0, 0x7fff); 2],
+                &prescribed,
+                0.,
+                settings,
+                &mut self.history,
+            )
+        }
+        .unwrap();
+        assert_eq!(result.pairs.len(), 1);
+        let hit = result.pairs[0];
+        assert_eq!(hit.bodies, [0, 1]);
+        assert_eq!(hit.faces, [0, 0]);
+        hit
     }
 
     fn step(
@@ -273,15 +348,8 @@ fn compliant_sliding_support_matches_chrono_in_both_orders() {
     replay_support(
         include_str!("fea-bullet-compliant.csv"),
         1. / 1024.,
-        SurfaceMaterial {
-            friction: 0.5,
-            restitution: 0.,
-        },
-        Some(SurfaceCompliance {
-            normal: 1. / 32768.,
-            tangent: 1. / 65536.,
-            damping: 1. / 64.,
-        }),
+        SLIDING,
+        Some(COMPLIANCE),
     );
 }
 
@@ -292,14 +360,6 @@ fn replay_support(
     compliance: Option<SurfaceCompliance>,
 ) {
     let mut rows = csv.lines();
-    let settings = Projection {
-        stabilization: 0.75,
-        max_recovery_speed: 1. / 256.,
-        solver: chrono_rs::solver::ChronoPsor {
-            max_iterations: 4,
-            ..Default::default()
-        },
-    };
     for spin in [-1., 1.] {
         for floor in 0..2 {
             let row: Vec<f64> = rows
@@ -312,49 +372,9 @@ fn replay_support(
             assert_eq!(row[..3], [spin, floor as f64, 1.]);
             let xyz = |i: usize| Vec3::new(row[i], row[i + 1], row[i + 2]);
 
-            // Chrono approximates imposed motion with 1e24 mass and inertia.
-            // The prescribed Rust body keeps its ordinary mass and inertia.
-            let mut bodies = Scene::new().bodies;
-            bodies[0].velocity += Vec3::X;
-            bodies[0].angular_velocity = Vec3::Y * spin;
-            bodies[1].position.z -= penetration;
-            bodies.swap(0, floor);
-            let mut mesh = Mesh::new(Vec3::ZERO);
-            let mut history = RigidTriangleHistory::default();
-            let prescribed = [floor == 0, floor == 1];
-            let result = if let Some(value) = compliance {
-                mesh.step_rigid_stack_compliant(
-                    DT,
-                    &mut bodies,
-                    &[],
-                    &[[R, R / 8.]; 2],
-                    &[law; 2],
-                    &[value; 2],
-                    &[(0, 0x7fff); 2],
-                    &prescribed,
-                    0.,
-                    settings,
-                    &mut history,
-                )
-            } else {
-                mesh.step_rigid_stack_kinematic(
-                    DT,
-                    &mut bodies,
-                    &[],
-                    &[[R, R / 8.]; 2],
-                    &[law; 2],
-                    &[(0, 0x7fff); 2],
-                    &prescribed,
-                    0.,
-                    settings,
-                    &mut history,
-                )
-            }
-            .unwrap();
-            assert_eq!(result.pairs.len(), 1);
-            let hit = result.pairs[0];
-            assert_eq!(hit.bodies, [0, 1]);
-            assert_eq!(hit.faces, [0, 0]);
+            let mut scene = Scene::twist(spin, floor, penetration);
+            let hit = scene.twist_step(floor, law, compliance);
+            let bodies = &scene.bodies;
             // CSV reports floor to tip even when the tip was inserted first.
             let points = [hit.point_a, hit.point_b];
             let sign = if floor == 0 { 1. } else { -1. };
@@ -392,6 +412,53 @@ fn replay_support(
                 near(body.rotation.vector(), xyz(base + 10));
                 near(body.velocity, xyz(base + 13));
                 near(body.angular_velocity, xyz(base + 16));
+            }
+        }
+    }
+    assert!(rows.next().is_none());
+}
+
+#[test]
+fn cached_compliance_matches_chrono_after_material_change_or_rebound() {
+    let mut rows = include_str!("fea-bullet-reuse.csv").lines();
+    for spin in [-1., 1.] {
+        for floor in 0..2 {
+            let sign = if floor == 0 { 1. } else { -1. };
+            let mut start = Scene::twist(spin, floor, 1. / 1024.);
+            let first = start.twist_step(floor, SLIDING, Some(COMPLIANCE));
+            for (bounce, clear) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                let row: Vec<f64> = rows
+                    .next()
+                    .unwrap()
+                    .split(',')
+                    .map(|field| field.parse().unwrap())
+                    .collect();
+                assert_eq!(row.len(), 17);
+                assert_eq!(row[..4], [spin, floor as f64, clear as f64, bounce as f64]);
+                let xyz = |i: usize| Vec3::new(row[i], row[i + 1], row[i + 2]);
+                // Chrono retains the previous normal and tangent compliance
+                // terms when neither branch rewrites them on the next step.
+                let mut scene = start.clone();
+                near(xyz(4), Vec3::new(0.225, 0.1125, 0.1125));
+                if clear == 1 {
+                    scene.history.clear();
+                    near(xyz(7), Vec3::ZERO);
+                } else {
+                    near(xyz(7), xyz(4));
+                }
+                let mut law = SLIDING;
+                let mut compliance = COMPLIANCE;
+                if bounce == 1 {
+                    law.restitution = 0.5;
+                    scene.bodies[1 - floor].velocity = -Vec3::Z;
+                } else {
+                    compliance.normal = 0.;
+                    compliance.tangent = 0.;
+                }
+                let second = scene.twist_step(floor, law, Some(compliance));
+                assert!((second.distance - row[10]).abs() < 1e-13);
+                near(first.force * sign, xyz(11));
+                near(second.force * sign, xyz(14));
             }
         }
     }
