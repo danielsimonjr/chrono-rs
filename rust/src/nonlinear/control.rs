@@ -170,6 +170,36 @@ impl Network {
 }
 
 impl StepControl {
+    /// The complete ChTimestepperImplicit::SaveInternalState block.
+    /// Chrono uses an initial internal step of 1e6 before the first Advance.
+    /// Solver tolerances, policy and cumulative counts are stored separately.
+    pub fn save_internal_state(&self) -> Result<[f64; 2], LinearError> {
+        let h = match self.step_size {
+            0. if self.successful_steps == 0 => 1e6,
+            step if step.is_finite() && step > 0. => step,
+            _ => return Err(LinearError::InvalidInput),
+        };
+        Ok([h, f64::from(self.successful_steps)])
+    }
+
+    /// Restore exactly the positive step and unsigned success streak.
+    /// Preserve all other settings. A malformed block has no effect.
+    pub fn load_internal_state(&mut self, entries: &[f64]) -> Result<(), LinearError> {
+        let &[step, streak] = entries else {
+            return Err(LinearError::InvalidInput);
+        };
+        if !step.is_finite()
+            || step <= 0.
+            || !(0.0..=f64::from(u32::MAX)).contains(&streak)
+            || streak.fract() != 0.
+        {
+            return Err(LinearError::InvalidInput);
+        }
+        self.step_size = step;
+        self.successful_steps = streak as u32;
+        Ok(())
+    }
+
     // Pass the proposed duration, elapsed endpoint and final-step flag.
     // The callback updates private trial state only for accepted steps.
     // The caller commits that state only if the whole interval succeeds.

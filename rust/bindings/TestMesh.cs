@@ -2,6 +2,7 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using ChronoRs;
 
 class TestMesh {
@@ -78,7 +79,8 @@ class TestMesh {
         if (rows.Length != (resistance ? 64 : 128)) throw new Exception("Invalid trajectory count");
         int index = 0;
         for (int nsc = resistance ? 1 : 0; nsc <= 1; nsc++) for (int reverse = 0; reverse <= 1; reverse++) {
-            using (var world = new World(0, 0, 0, 300, 1e-11)) {
+            var world = new World(0, 0, 0, 300, 1e-11);
+            try {
                 if (nsc == 1) world.SetNsc(1.0/16, 0.01);
                 else world.SetHertz();
                 int first = Add(world, reverse == 0, flat);
@@ -94,6 +96,19 @@ class TestMesh {
                     double push = step <= 12 ? 64 : -512;
                     world.ApplyForce(plate, new double[] {0, 0, push});
                     world.ApplyForce(tip, new double[] {0, 0, -push});
+                    if (step == 4) {
+                        string directory = Environment.GetEnvironmentVariable("CHRONO_RIGID_RESUME");
+                        string name = Path.GetFileName(path) + "-" + nsc + "-" + reverse + ".wasm";
+                        byte[] data = String.IsNullOrEmpty(directory)
+                            ? world.Checkpoint() : File.ReadAllBytes(Path.Combine(directory, name));
+                        Reject(() => World.FromCheckpoint(data.Take(data.Length-1).ToArray()));
+                        Reject(() => World.FromCheckpoint(null));
+                        var previous = world;
+                        world = World.FromCheckpoint(data);
+                        previous.Dispose();
+                        if (!data.SequenceEqual(world.Checkpoint()) || world.GetContactReports().Length != 0)
+                            throw new Exception("Invalid restored mesh state");
+                    }
                     world.Step(Dt);
                     var row = rows[index++].Split(',');
                     if (row.Length != 43 + 17 * Int32.Parse(row[4], CultureInfo.InvariantCulture))
@@ -112,6 +127,8 @@ class TestMesh {
                         CompareReports(world.GetContactReports(), row, plate, tip);
                     }
                 }
+            } finally {
+                world.Dispose();
             }
         }
     }
@@ -155,6 +172,7 @@ class TestMesh {
         }
         Reject(() => world.GetContactLoad(0));
         RejectOperation(() => world.GetContactReports());
+        RejectOperation(() => world.Checkpoint());
     }
 
     static void Main(string[] args) {

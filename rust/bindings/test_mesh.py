@@ -1,5 +1,7 @@
 """Compare scalar mesh contact against C++ spinning-tip traces with and without resistance."""
+from contextlib import ExitStack
 import csv
+import os
 from pathlib import Path
 import sys
 from unittest import TestCase
@@ -51,7 +53,8 @@ def replay(library, table, flat, resistance=False):
         raise AssertionError((table, len(rows)))
     for nsc in range(int(resistance), 2):
         for reverse in (0, 1):
-            with World(library, gravity=(0, 0, 0)) as world:
+            with ExitStack() as stack:
+                world = stack.enter_context(World(library, gravity=(0, 0, 0)))
                 if nsc:
                     world.set_mesh_nsc(friction=1 / 16, max_recovery_speed=.01)
                 else:
@@ -75,6 +78,24 @@ def replay(library, table, flat, resistance=False):
                     push = 64 if step <= 12 else -512
                     world.apply_force(plate, (0, 0, push))
                     world.apply_force(tip, (0, 0, -push))
+                    # Transfer with live contact history and the next pair of forces pending.
+                    if step == 2:
+                        data = world.checkpoint()
+                        if directory := os.environ.get("CHRONO_RIGID_TRANSFER"):
+                            name = f"{table.name}-{nsc}-{reverse}.python"
+                            (Path(directory) / name).write_bytes(data)
+                        check.assertRaises(ValueError, World.from_checkpoint, library, data[:-1])
+                        check.assertRaises(ValueError, World.from_checkpoint, library, b"bad!" + data[4:])
+                        saved = world
+                        world = stack.enter_context(World.from_checkpoint(library, data))
+                        check.assertEqual(world.checkpoint(), data)
+                        check.assertEqual(world.contact_reports(), [])
+                        compare_reports(saved.contact_reports(), rows[index - 1], plate, tip)
+                    if step == 4 and (directory := os.environ.get("CHRONO_RIGID_RESUME")):
+                        name = f"{table.name}-{nsc}-{reverse}.wasm"
+                        data = (Path(directory) / name).read_bytes()
+                        world = stack.enter_context(World.from_checkpoint(library, data))
+                        check.assertEqual(world.checkpoint(), data)
                     world.step(DT)
                     reports = world.contact_reports()
                     compare_reports(reports, row, plate, tip)
@@ -139,6 +160,9 @@ def validation(library):
         check.assertRaises(ValueError, world.attach_mesh, other, vertices, faces)
     check.assertRaises(IndexError, world.contact_load, body)
     check.assertRaises(RuntimeError, world.contact_reports)
+    check.assertRaises(RuntimeError, world.checkpoint)
+    check.assertRaises(TypeError, World.from_checkpoint, library, 1)
+    check.assertRaises(ValueError, World.from_checkpoint, library, b"")
 
 
 if __name__ == "__main__":

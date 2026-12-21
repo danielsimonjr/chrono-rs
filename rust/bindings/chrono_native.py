@@ -1,5 +1,5 @@
 """Standard-library adapter to the chrono_rs rigid-body C ABI."""
-from ctypes import CDLL, Structure, c_double, c_int32, c_uint32
+from ctypes import CDLL, Structure, c_double, c_int32, c_uint32, c_uint64
 from math import isfinite
 
 
@@ -109,6 +109,12 @@ class World:
         self._id = 0
         if type(iterations) is not int or not 0 < iterations <= 0xffffffff:
             raise ValueError("Invalid iteration count")
+        self._bind(library)
+        self._id = self._lib.chrono_rs_create(*_vector(gravity), iterations, tolerance)
+        if not self._id:
+            raise ValueError("Invalid system configuration")
+
+    def _bind(self, library):
         lib = CDLL(str(library))
         u, i, f = c_uint32, c_int32, c_double
         for name, result, args in [
@@ -142,10 +148,67 @@ class World:
         if hasattr(lib, "chrono_rs_contact_resistance"):
             lib.chrono_rs_contact_resistance.restype = i
             lib.chrono_rs_contact_resistance.argtypes = [u, u, f, f]
+        self._has_checkpoint = hasattr(lib, "chrono_rs_checkpoint_save")
+        if self._has_checkpoint:
+            for name, result, args in [
+                ("save", u, [u]),
+                ("begin", u, [u]),
+                ("size", u, [u]),
+                ("word", c_uint64, [u, u]),
+                ("push", i, [u, u, c_uint64]),
+                ("restore", u, [u]),
+                ("drop", None, [u]),
+            ]:
+                func = getattr(lib, "chrono_rs_checkpoint_" + name)
+                func.restype, func.argtypes = result, args
         self._lib = lib
-        self._id = lib.chrono_rs_create(*_vector(gravity), iterations, tolerance)
-        if not self._id:
-            raise ValueError("Invalid system configuration")
+
+    def checkpoint(self):
+        """Return portable rigid-system bytes, excluding transient contact reports."""
+        if not self._has_checkpoint:
+            raise RuntimeError("Checkpoint support unavailable")
+        lib = self._lib
+        transfer = lib.chrono_rs_checkpoint_save(self._id)
+        if not transfer:
+            raise RuntimeError("Cannot save world checkpoint")
+        try:
+            size = lib.chrono_rs_checkpoint_size(transfer)
+            data = bytearray()
+            for i in range(0, size, 8):
+                word = lib.chrono_rs_checkpoint_word(transfer, i)
+                data.extend(word.to_bytes(8, "little"))
+            del data[size:]
+            return bytes(data)
+        finally:
+            lib.chrono_rs_checkpoint_drop(transfer)
+
+    @classmethod
+    def from_checkpoint(cls, library, data):
+        """Open an independent world from native or Wasm bytes (up to 64 MiB)."""
+        if not isinstance(data, (bytes, bytearray, memoryview)):
+            raise TypeError("Expected checkpoint bytes")
+        if not 16 <= memoryview(data).nbytes <= 64 * 1024 * 1024:
+            raise ValueError("Invalid checkpoint size")
+        data = bytes(data)
+        world = cls.__new__(cls)
+        world._bind(library)
+        if not world._has_checkpoint:
+            raise RuntimeError("Checkpoint support unavailable")
+        lib = world._lib
+        transfer = lib.chrono_rs_checkpoint_begin(len(data))
+        if not transfer:
+            raise RuntimeError("Cannot allocate checkpoint transfer")
+        try:
+            for i in range(0, len(data), 8):
+                word = int.from_bytes(data[i:i+8], "little")
+                if not lib.chrono_rs_checkpoint_push(transfer, i, word):
+                    raise RuntimeError("Cannot upload checkpoint")
+            world._id = lib.chrono_rs_checkpoint_restore(transfer)
+            if not world._id:
+                raise ValueError("Invalid world checkpoint")
+            return world
+        finally:
+            lib.chrono_rs_checkpoint_drop(transfer)
 
     def close(self):
         if self._id:

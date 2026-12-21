@@ -1,6 +1,6 @@
 //! In-process wheel rig following ChVehicleCosimDBPRigImposedSlip and the
-//! Synchronize/Advance cycle of demo_VEH_Cosim_WheelRig.cpp. This prescribes
-//! spindle motion at fixed height. There is no MPI transport or carrier solve.
+//! Synchronize/Advance cycle of demo_VEH_Cosim_WheelRig.cpp. Both prescribed-height
+//! and vertically free rigs run in-process without an MPI transport.
 use super::FialaTire;
 use crate::{
     math::Vec3,
@@ -117,8 +117,14 @@ impl SlipRig {
         if self.pending.is_some() {
             return None;
         }
-        let state = self.state;
-        let elapsed = state.time - self.delay;
+        let (speed, omega) = self.commands(self.state.time);
+        let sample = self.sample(terrain, self.state, speed, omega, 0.)?;
+        self.pending = Some(sample);
+        Some(sample)
+    }
+
+    fn commands(&self, time: f64) -> (f64, f64) {
+        let elapsed = time - self.delay;
         let command = |target: f64| {
             if elapsed <= 0. {
                 0.
@@ -128,14 +134,23 @@ impl SlipRig {
                 target
             }
         };
-        let speed = command(self.speed);
-        let omega = command(self.omega);
+        (command(self.speed), command(self.omega))
+    }
+
+    fn sample(
+        &self,
+        terrain: &Terrain,
+        state: RigState,
+        speed: f64,
+        omega: f64,
+        heave: f64,
+    ) -> Option<RigExchange> {
         let slip = if self.omega.abs() > 1e-4 {
             1. - self.speed / (self.omega * self.tire.radius)
         } else {
             0.
         };
-        let velocity = Vec3::X * speed;
+        let velocity = Vec3::new(speed, 0., heave);
         let spin = Vec3::Y * omega;
         let contact = terrain
             .disc_contact(
@@ -176,7 +191,6 @@ impl SlipRig {
             power,
             patch_power,
         };
-        self.pending = Some(exchange);
         Some(exchange)
     }
 
@@ -202,5 +216,195 @@ impl SlipRig {
         self.state = state;
         self.pending = None;
         Some(state)
+    }
+}
+
+/// Independently subcycled nodes of an in-process imposed-slip rig.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RigParticipant {
+    Chassis,
+    Tire,
+    Terrain,
+}
+
+/// SI quantities. The chassis clock is `spindle.time`. The sampled tire work
+/// and terrain impulse follow their own clocks. Applied work (`spindle.work`)
+/// uses actual end-of-substep velocities and the applied generalized loads.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CarrierState {
+    pub spindle: RigState,
+    pub speed: f64,
+    pub vertical_speed: f64,
+    pub omega: f64,
+    /// ChVehicleCosimDBPRigImposedSlip::GetDBP, positive in traction.
+    pub drawbar_pull: f64,
+    /// Drive torque about world +Y.
+    pub motor_torque: f64,
+    pub tire_time: f64,
+    pub terrain_time: f64,
+    pub tire_work: f64,
+    pub terrain_impulse: Vec3,
+    /// None when all three participants are ready to exchange again.
+    pub deadline: Option<f64>,
+}
+
+/// Planar ChVehicleCosimRigNode with a freely sliding vertical carriage,
+/// imposed +X translation and +Y spin. The horizontal slider adds 10 kg
+/// to the drive inertia only. Bearings constrain all other coordinates.
+#[derive(Clone, Debug)]
+pub struct CarrierRig {
+    command: SlipRig,
+    mass: f64,
+    inertia: f64,
+    gravity: f64,
+    state: CarrierState,
+    sample: Option<RigExchange>,
+    cached: Option<RigExchange>,
+}
+
+impl CarrierRig {
+    /// Start from an unused command profile. Supply the supported mass
+    /// (including wheel and tire), spindle inertia about +Y and signed gravity Z.
+    pub fn new(command: SlipRig, mass: f64, inertia: f64, gravity: f64) -> Option<Self> {
+        if command.pending.is_some()
+            || command.state.time != 0.
+            || mass <= 0.
+            || inertia <= 0.
+            || ![mass, inertia, gravity].into_iter().all(f64::is_finite)
+        {
+            return None;
+        }
+        let state = CarrierState {
+            spindle: command.state,
+            speed: 0.,
+            vertical_speed: 0.,
+            omega: 0.,
+            drawbar_pull: 0.,
+            motor_torque: 0.,
+            tire_time: 0.,
+            terrain_time: 0.,
+            tire_work: 0.,
+            terrain_impulse: Vec3::ZERO,
+            deadline: None,
+        };
+        Some(Self {
+            command,
+            mass,
+            inertia,
+            gravity,
+            state,
+            sample: None,
+            cached: None,
+        })
+    }
+
+    pub fn state(&self) -> CarrierState {
+        self.state
+    }
+
+    /// Exchange once at a common time. Changes to the road take effect only
+    /// at the next exchange. The Fiala and rigid-road laws are memoryless.
+    pub fn synchronize(&mut self, terrain: &Terrain, interval: f64) -> Option<RigExchange> {
+        let s = self.state;
+        let end = s.spindle.time + interval;
+        if s.deadline.is_some() || !end.is_finite() || end <= s.spindle.time {
+            return None;
+        }
+        let sample = self
+            .command
+            .sample(terrain, s.spindle, s.speed, s.omega, s.vertical_speed)?;
+        self.sample = Some(sample);
+        self.state.deadline = Some(end);
+        Some(sample)
+    }
+
+    /// Each participant must reach the end of the exchange before another
+    /// begins. Reject oversteps, stalled clocks and invalid updates atomically.
+    pub fn advance(&mut self, participant: RigParticipant, dt: f64) -> Option<CarrierState> {
+        let sample = self.sample?;
+        let mut s = self.state;
+        let end = s.deadline?;
+        let time = match participant {
+            RigParticipant::Chassis => s.spindle.time,
+            RigParticipant::Tire => s.tire_time,
+            RigParticipant::Terrain => s.terrain_time,
+        };
+        let mut next = time + dt;
+        if time >= end || !next.is_finite() || next <= time {
+            return None;
+        }
+        // Snap a final substep within rounding error of the communication boundary.
+        if (next - end).abs() <= 4. * f64::EPSILON * end {
+            next = end;
+        }
+        if next > end {
+            return None;
+        }
+        let h = next - time;
+        match participant {
+            RigParticipant::Tire => {
+                s.tire_work += h * sample.patch_power;
+                if !s.tire_work.is_finite() {
+                    return None;
+                }
+                s.tire_time = next;
+            }
+            RigParticipant::Terrain => {
+                s.terrain_impulse += sample.terrain_force * h;
+                if !s.terrain_impulse.is_finite() {
+                    return None;
+                }
+                s.terrain_time = next;
+            }
+            RigParticipant::Chassis => {
+                // Chrono's ChLoadContainer updates after the solve. At a new
+                // exchange the first substep sees the previous force, still
+                // applied at its original world-space point.
+                let applied = self.cached.unwrap_or(sample);
+                let old = s.spindle;
+                let arm = applied.state.center - old.center;
+                let torque = applied.moment.y + arm.cross(applied.force).y;
+                let (speed, omega) = self.command.commands(time);
+                // Only the horizontal carrier starts with the target speed.
+                let startup = if time == 0. {
+                    10. * self.command.speed
+                } else {
+                    0.
+                };
+                s.drawbar_pull =
+                    applied.force.x + ((self.mass + 10.) * (s.speed - speed) + startup) / h;
+                s.motor_torque = self.inertia * (omega - s.omega) / h - torque;
+                s.speed = speed;
+                s.omega = omega;
+                s.vertical_speed += h * (applied.force.z / self.mass + self.gravity);
+                let v = Vec3::new(speed, 0., s.vertical_speed);
+                s.spindle = RigState {
+                    time: next,
+                    center: old.center + v * h,
+                    angle: old.angle + h * omega,
+                    work: old.work + h * (v.dot(applied.force) + torque * omega),
+                };
+                if !s.spindle.center.is_finite()
+                    || ![
+                        s.spindle.angle,
+                        s.spindle.work,
+                        s.drawbar_pull,
+                        s.motor_torque,
+                        s.vertical_speed,
+                    ]
+                    .into_iter()
+                    .all(f64::is_finite)
+                {
+                    return None;
+                }
+                self.cached = Some(sample);
+            }
+        }
+        if s.spindle.time == end && s.tire_time == end && s.terrain_time == end {
+            s.deadline = None;
+            self.sample = None;
+        }
+        self.state = s;
+        Some(s)
     }
 }

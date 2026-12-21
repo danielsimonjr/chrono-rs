@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# Usage: bash wheel-rig.sh BUILD OUT
+# Usage: bash wheel-rig.sh BUILD OUT [--carrier]
 # In-process prescribed spindle trajectory using Chrono DBP rig commands and Fiala loads.
 # Columns: case,step,time,x,v,omega,rig slip,hit,depth,center force XYZ,moment XYZ,
 # power at center, power at contact, end-of-step accumulated work (SI).
+# --carrier uses independent communication, tire and dynamics step sizes.
+# Columns: case,interval,substep,end time,sampled Fx,Fz,My,power,
+# end x,z,vx,vz,angle,omega,drawbar pull,drive torque,applied tire work.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -13,7 +16,18 @@ compiler=$(setting CMAKE_CXX_COMPILER)
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/wheel-rig.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
+case ${3:-} in
+    --carrier) mode=-DCARRIER ;;
+    '') mode= ;;
+    *) echo "unknown rig option: $3" >&2; exit 2 ;;
+esac
 cat > "$tmp/reference.cpp" <<'CPP'
+#ifdef CARRIER
+#include "chrono/physics/ChLinkMotorRotationSpeed.h"
+#include "chrono/physics/ChLoadsBody.h"
+#include "chrono/physics/ChLoadContainer.h"
+#include "chrono/solver/ChDirectSolverLS.h"
+#endif
 #include <cmath>
 #include <iomanip>
 #include <iostream>
@@ -86,6 +100,70 @@ void run(int scenario) {
     std::shared_ptr<ChVehicleCosimDBPRig> rig=chrono_types::make_shared<Rig>(
         scenario ? Mode::SET_ANG_VEL : Mode::SET_LIN_VEL, scenario ? 8. : 2.5, scenario ? -.25 : .25);
     rig->SetRampingIntervals(1./64,1./16);
+#ifdef CARRIER
+    // ChVehicleCosimRigNode layout, with mass and inertia specified after wheel assembly.
+    sys.SetSolver(std::make_shared<ChSolverSparseQR>());
+    sys.SetGravitationalAcceleration({0,0,-9.81});
+    const ChVector3d origin(-.125,0,tire->GetRadius()-.01);
+    spindle->SetPos(origin);
+    spindle->SetMass(150);
+    spindle->SetInertiaXX({.1,.1,.1});
+    auto chassis=std::make_shared<ChBody>();
+    chassis->SetMass(150);
+    chassis->SetPos(origin);
+    chassis->SetInertiaXX({.1,.1,.1});
+    sys.AddBody(chassis);
+    auto motor=std::make_shared<ChLinkMotorRotationSpeed>();
+    motor->Initialize(chassis,spindle,ChFrame<>(origin,QuatFromAngleX(CH_PI_2)));
+    sys.AddLink(motor);
+    // Start ramp immediately to avoid finite precision slip at standstill.
+    rig->SetRampingIntervals(0,1./16);
+    rig->Initialize(chassis,tire->GetRadius(),dt);
+    motor->SetMotorFunction(rig->GetMotorFunction());
+    auto loads=std::make_shared<ChLoadContainer>();
+    auto force=std::make_shared<ChLoadBodyForce>(spindle,VNULL,false,VNULL,false);
+    auto torque=std::make_shared<ChLoadBodyTorque>(spindle,VNULL,false);
+    loads->Add(force);
+    loads->Add(torque);
+    sys.Add(loads);
+    double angle=0,work=0;
+    const double startup_momentum=10*rig->GetLinVel();
+    TerrainForce cached;
+    for (int step=0;step<48;++step) {
+        tire->Synchronize(sys.GetChTime(),track);
+        for (int i=0;i<4;++i) tire->Advance(dt/4);
+        auto load=tire->ReportTireForce(&track);
+        double power=Vdot(load.force,spindle->GetPosDt())+Vdot(load.moment,spindle->GetAngVelParent());
+        force->SetForce(load.force,false);
+        force->SetApplicationPoint(load.point,false);
+        torque->SetTorque(load.moment,false);
+        for (int sub=0;sub<2;++sub) {
+            // After initial setup the first substep uses ChLoad's previous
+            // generalized force. Check this against all three momentum balances.
+            if (step==0) cached=load;
+            auto moment=cached.moment+Vcross(cached.point-spindle->GetPos(),cached.force);
+            auto old_v=spindle->GetPosDt();
+            double old_w=spindle->GetAngVelParent().y();
+            sys.DoStepDynamics(dt/2);
+            rig->Advance(dt);
+            auto pos=spindle->GetPos();
+            auto v=spindle->GetPosDt();
+            double w=spindle->GetAngVelParent().y();
+            angle+=dt/2*w;
+            double startup=step==0 && sub==0 ? startup_momentum : 0;
+            if (std::abs(300*(v.z()-old_v.z())/(dt/2)+300*9.81-cached.force.z())>1e-7 ||
+                std::abs((310*(v.x()-old_v.x())-startup)/(dt/2)+rig->GetDBP()-cached.force.x())>1e-7 ||
+                std::abs(.1*(w-old_w)/(dt/2)-motor->GetMotorTorque()-moment.y())>1e-7)
+                throw std::runtime_error("rig momentum imbalance");
+            work+=dt/2*(Vdot(cached.force,v)+moment.y()*w);
+            cached=load;
+            std::cout<<scenario<<','<<step<<','<<sub<<','<<sys.GetChTime()
+                     <<','<<load.force.x()<<','<<load.force.z()<<','<<load.moment.y()<<','<<power
+                     <<','<<pos.x()<<','<<pos.z()<<','<<v.x()<<','<<v.z()<<','<<angle<<','<<w
+                     <<','<<rig->GetDBP()<<','<<motor->GetMotorTorque()<<','<<work<<'\n';
+        }
+    }
+#else
     rig->Initialize(spindle,tire->GetRadius(),dt);
     double x=-.125,work=0;
     for (int step=0;step<32;++step) {
@@ -116,6 +194,7 @@ void run(int scenario) {
         std::cout<<','<<power<<','<<contact<<','<<work<<'\n';
         x+=v*dt;
     }
+#endif
 }
 
 int main() {
@@ -124,7 +203,7 @@ int main() {
     run(1);
 }
 CPP
-"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
+"${CXX:-$compiler}" -std=c++17 $mode -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -ffunction-sections -fdata-sections -Wl,--gc-sections \
     -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"

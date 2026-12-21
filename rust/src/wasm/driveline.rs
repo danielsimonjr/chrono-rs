@@ -323,3 +323,61 @@ pub extern "C" fn track_m113_contacts(lateral: u32) -> usize {
         data.len()
     })
 }
+
+thread_local! {
+    static DRIVE: RefCell<Option<track::M113Track>> = const { RefCell::new(None) };
+}
+
+#[no_mangle]
+pub extern "C" fn track_drive_init(left: u32, angle: f64, speed: f64) -> bool {
+    if left > 1 {
+        return false;
+    }
+    let Some(drive) = track::M113Track::new(left != 0, angle, speed) else {
+        return false;
+    };
+    DRIVE.set(Some(drive));
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn track_drive_step(dt: f64, shaft_load: f64) -> bool {
+    DRIVE.with_borrow_mut(|drive| {
+        drive
+            .as_mut()
+            .and_then(|d| d.step(dt, shaft_load))
+            .is_some()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn track_drive_state() -> usize {
+    DRIVE.with_borrow(|drive| {
+        let Some(drive) = drive else {
+            return 0;
+        };
+        let s = drive.state();
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend([
+                s.time,
+                s.angle,
+                s.speed,
+                s.shaft_speed,
+                s.contacts as f64,
+                s.gear_torque,
+            ]);
+            for v in [s.gear_force, s.chassis_force] {
+                data.extend([v.x, v.y, v.z]);
+            }
+            for shoe in &s.shoes {
+                let q = shoe.frame.rotation;
+                for v in [shoe.frame.position, shoe.velocity, shoe.contact_force] {
+                    data.extend([v.x, v.y, v.z]);
+                }
+                data.extend([q.w, q.x, q.y, q.z, shoe.speed, shoe.tension]);
+            }
+            data.len()
+        })
+    })
+}

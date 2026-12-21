@@ -1,5 +1,5 @@
 //! Slider-pendulum application of the constrained HHT integrator.
-use super::geometry::DATA;
+use super::geometry::{DATA, INPUT};
 use crate::constrained_hht::{
     AdaptiveHht, Hht, JacobianUpdate, Model, SliderAssembly, SliderJoint, SliderPendulum, State,
     StepControl, StepPolicy, StepReport,
@@ -429,5 +429,77 @@ fn run_assembly(
             }
             out.len()
         })
+    })
+}
+
+fn internal_entries(entries: [f64; 2]) -> usize {
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend(entries);
+        out.len()
+    })
+}
+
+/// ChTimestepperImplicit has exactly two numeric checkpoint entries.
+#[no_mangle]
+pub extern "C" fn implicit_save_internal_state(step_size: f64, successful_steps: u32) -> usize {
+    let control = StepControl {
+        step_size,
+        successful_steps,
+        ..Default::default()
+    };
+    control.save_internal_state().map_or(0, internal_entries)
+}
+
+#[no_mangle]
+pub extern "C" fn implicit_load_internal_state(step_size: f64, successful_steps: f64) -> usize {
+    let mut control = StepControl::default();
+    if control
+        .load_internal_state(&[step_size, successful_steps])
+        .is_err()
+    {
+        return 0;
+    }
+    internal_entries([control.step_size, f64::from(control.successful_steps)])
+}
+
+#[no_mangle]
+pub extern "C" fn slider_assembly_save_checkpoint(step_size: f64, successful_steps: u32) -> usize {
+    ASSEMBLY.with_borrow(|simulation| {
+        let Some((assembly, _)) = simulation else {
+            return 0;
+        };
+        let control = StepControl {
+            step_size,
+            successful_steps,
+            ..Default::default()
+        };
+        let Ok(text) = assembly.save_checkpoint(&control) else {
+            return 0;
+        };
+        let len = text.len();
+        INPUT.set(text.into_bytes());
+        len
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn slider_assembly_load_checkpoint() -> usize {
+    ASSEMBLY.with_borrow_mut(|simulation| {
+        let Some((assembly, _)) = simulation else {
+            return 0;
+        };
+        let mut control = StepControl::default();
+        let loaded = INPUT.with_borrow(|bytes| {
+            if bytes.len() > 8192 {
+                return false;
+            }
+            std::str::from_utf8(bytes)
+                .is_ok_and(|text| assembly.load_checkpoint(text, &mut control).is_ok())
+        });
+        if !loaded {
+            return 0;
+        }
+        internal_entries([control.step_size, f64::from(control.successful_steps)])
     })
 }

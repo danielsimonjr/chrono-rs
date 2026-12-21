@@ -10,6 +10,8 @@
 # iteration, setup and solve counts. All include rejected attempts.
 # --policy as third argument emits the non-dividing growth/shrink and
 # disabled-control cases, with cumulative terminated solves as the last column.
+# --checkpoint [reload-dir] saves SYSTEM files at start and at two later
+# times and continues four frames from each saved (or rewritten) checkpoint.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -22,6 +24,7 @@ tmp=$(mktemp -d "$out/slider-assembly.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/physics/ChLinkTSDA.h"
+#include "chrono/input_output/ChCheckpointASCII.h"
 #include "chrono/timestepper/ChTimestepperHHT.h"
 #include "chrono/solver/ChDirectSolverLS.h"
 #include <cassert>
@@ -77,7 +80,8 @@ class Support : public ChBody {
 };
 
 template <class Model>
-void run(int kind, int frequency, double amplitude, bool redundant, bool reuse, bool policy = false) {
+void run(int kind, int frequency, double amplitude, bool redundant, bool reuse, bool policy = false,
+         int restart = -1, const std::string& out = "", const std::string& input = "") {
     Model model;
     auto system = model.GetSystem();
     auto ground = system->GetBodies().at(0);
@@ -120,7 +124,27 @@ void run(int kind, int frequency, double amplitude, bool redundant, bool reuse, 
         hht->SetStepIncreaseFactor(1.5);
         hht->SetStepDecreaseFactor(0.375);
     }
-    for (int i = 1; i <= (policy ? 18 : frequency); ++i) {
+    auto path = [&](const std::string& dir, int frame) {
+        return dir + "/hht-" + std::to_string(kind) + "-" + std::to_string(frame) + ".txt";
+    };
+    auto save = [&](int frame) {
+        ChCheckpointASCII writer(ChCheckpoint::Type::SYSTEM);
+        writer.Save(system.get());
+        writer.WriteFile(path(out, frame));
+    };
+    if (restart == -2) {
+        system->Setup();
+        system->Update(UpdateFlags::UPDATE_ALL);
+        save(0);
+    } else if (restart >= 0) {
+        ChCheckpointASCII reader(ChCheckpoint::Type::SYSTEM);
+        reader.ReadFile(path(input, restart));
+        reader.Load(system.get());
+        support->previous = system->GetChTime();
+        save(restart);
+    }
+    const int last = restart == -2 ? 13 : restart >= 0 ? restart + 4 : policy ? 18 : frequency;
+    for (int i = std::max(0, restart) + 1; i <= last; ++i) {
         if (policy) {
             hht->SetStepControl(i > 4);
             hht->SetMaxIters(i > 4 ? 6 : 2);
@@ -133,12 +157,17 @@ void run(int kind, int frequency, double amplitude, bool redundant, bool reuse, 
         if (!system->DoStepDynamics(1./frequency))
             throw std::runtime_error("HHT step failed");
         support->record();
+        if (restart == -2) {
+            if (i == 8 || i == 13) save(i);
+            continue;
+        }
         int count = static_cast<int>(support->accepted.size());
         if ((!policy && hht->time() != double(i)/frequency) || count == 0 || support->attempts < count)
             throw std::runtime_error("Missing endpoints");
         for (const auto& s : support->accepted) {
             if (s.x.size() != 14 || s.v.size() != 12 || s.a.size() != 12 || s.multipliers.size() != 10)
                 throw std::runtime_error("Unexpected assembly layout");
+            if (restart >= 0) std::cout << restart << ',';
             std::cout << kind << ',' << frequency << ',' << amplitude << ',' << removed << ',' << i << ',' << k
                       << ',' << hht->step() << ',' << hht->streak() << ',' << count << ',' << support->attempts-count
                       << ',' << hht->GetNumStepIterations() << ',' << s.time;
@@ -161,8 +190,20 @@ void run(int kind, int frequency, double amplitude, bool redundant, bool reuse, 
 }
 
 int main(int argc, char** argv) {
-    const bool reuse = argc > 1 && std::string(argv[1]) == "--every-step";
     std::cout << std::setprecision(17);
+    if (argc >= 3 && std::string(argv[1]) == "--checkpoint") {
+        if (argc == 3) {
+            run<ChronoModelL>(0, 32, .025, true, true, false, -2, argv[2]);
+            run<ChronoModelM>(1, 32, .025, true, true, false, -2, argv[2]);
+        } else {
+            for (int frame : {0, 8, 13}) {
+                run<ChronoModelL>(0, 32, .025, true, true, false, frame, argv[2], argv[3]);
+                run<ChronoModelM>(1, 32, .025, true, true, false, frame, argv[2], argv[3]);
+            }
+        }
+        return 0;
+    }
+    const bool reuse = argc > 1 && std::string(argv[1]) == "--every-step";
     if (argc > 1 && std::string(argv[1]) == "--policy") {
         run<ChronoModelL>(0, 32, .025, true, true, true);
         run<ChronoModelM>(1, 32, .025, true, true, true);
@@ -178,7 +219,14 @@ int main(int argc, char** argv) {
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$build" -isystem "$eigen" \
     "$tmp/reference.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-if [[ ${3:-} == --policy ]]; then
+if [[ ${3:-} == --checkpoint ]]; then
+    if [[ -z ${4:-} ]]; then
+        "$tmp/reference" --checkpoint "$out"
+        sed -i 's/ *$//' "$out"/hht-{0,1}-{0,8,13}.txt
+    fi
+    mkdir -p "$tmp/reloaded"
+    "$tmp/reference" --checkpoint "$tmp/reloaded" "${4:-$out}" | sed -n '/^[0-9]/p' > "$out/hht-checkpoint.csv"
+elif [[ ${3:-} == --policy ]]; then
     "$tmp/reference" --policy > "$out/slider-assembly-policy.csv"
 else
     "$tmp/reference" > "$out/slider-assembly.csv"

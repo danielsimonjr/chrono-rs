@@ -1426,6 +1426,22 @@ step requests.
 - `createArchiveRegistry` looks up known Chrono tags and versions. Its
   immutable metadata does not provide dynamic C++ registration or casting.
 
+### Checkpoints, co-simulation and tracked motion
+
+- `saveInternalState` and `loadInternalState` exchange the implicit step
+  size and success streak. `createSliderAssembly` additionally exposes
+  `saveCheckpoint` and `loadCheckpoint` for matching Chrono ASCII systems.
+  Reuse the returned control values with the same model and solver options.
+- `createMulticoreSpheres` steps a frictionless open bin. Native Rust
+  distributes contact work across workers. Wasm uses the same partition
+  order on a single thread.
+- `trialImplicit` on a sphere drop stages an exchange window. Use `accept`
+  or `reject` to commit or roll back the window. `createInterfaceMap`
+  transfers kinematics and sums loads at nearest reference vertices.
+- `createCarrierRig` models a wheel with free vertical motion and prescribed
+  longitudinal slip. `createM113Track` simulates either the left or right
+  full single-pin chain on a fixed chassis without terrain or gravity.
+
 ### Profiling and step policies
 
 `profiler::Profiler` takes monotonic microsecond timestamps. JavaScript
@@ -5752,6 +5768,25 @@ already includes direct couples.
 python3 -B rust/bindings/test_mesh.py "$PWD/target/debug/libchrono_rs.so" rust/tests
 mcs rust/bindings/ChronoWorld.cs rust/bindings/TestMesh.cs -out:target/TestMesh.exe
 LD_LIBRARY_PATH="$PWD/target/debug" mono target/TestMesh.exe rust/tests
+```
+
+#### Checkpoint exchange across bindings
+
+Python `world.checkpoint()` returns bytes. Restore an independent world
+with `World.from_checkpoint(library, data)`. In C# use `world.Checkpoint()`
+and `World.FromCheckpoint(data)`. These methods share the Rust `CHRS/RIGD`
+format with `System::from_checkpoint` and JavaScript `world.restore(bytes)`.
+Stored state includes pending loads and contact history. The list of contact
+reports starts empty after a restore. The native transfer limit is 64 MiB.
+
+Run the following after the Linux builds above to pass the same active
+mesh contact from Python through Wasm to Python and C#.
+
+```sh
+cargo build --offline --locked --release --lib --target wasm32-unknown-unknown
+LD_LIBRARY_PATH="$PWD/target/debug" bash rust/bindings/checkpoint-exchange.sh \
+    "$PWD/target/debug/libchrono_rs.so" \
+    target/wasm32-unknown-unknown/release/chrono_rs.wasm mono target/TestMesh.exe rust/tests
 ```
 
 ### Model import and geometry

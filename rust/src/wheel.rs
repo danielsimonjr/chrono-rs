@@ -14,7 +14,9 @@ mod json;
 mod rig;
 mod tmeasy;
 pub use fiala::FialaTire;
-pub use rig::{RigExchange, RigState, SlipActuation, SlipRig};
+pub use rig::{
+    CarrierRig, CarrierState, RigExchange, RigParticipant, RigState, SlipActuation, SlipRig,
+};
 pub use tmeasy::TMeasyTire;
 
 /// Rim properties from a Chrono Wheel file. The dimensions are for display
