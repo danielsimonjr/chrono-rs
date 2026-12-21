@@ -19,9 +19,9 @@ measure inventory status and cannot be converted to a completion percentage.
 | Priority | Partial | Missing | Complete |
 | --- | ---: | ---: | ---: |
 | P0 | 7 | 0 | 0 |
-| P1 | 15 | 1 | 0 |
+| P1 | 16 | 0 | 0 |
 | P2 | 1 | 15 | 0 |
-| All | 23 | 16 | 0 |
+| All | 24 | 15 | 0 |
 
 The inventory has 40 rows, including 1 external dependency group outside these totals.
 <!-- inventory:end -->
@@ -30,6 +30,8 @@ The inventory has 40 rows, including 1 external dependency group outside these t
 covers 31,782 ordered placements. The [smooth contact comparison](#sliding-and-separation-of-two-free-xyz-triangles-under-smooth-contact)
 checks sliding, the friction cap and separation. The [implicit two-body test](#two-moving-bodies-connected-through-a-bar)
 covers full local inertia tensors and load transfer through a bar.
+[Industrial robot tests](#industrial-robot-comparisons) use the core
+motion functions, frame transforms and sparse solver for two arm designs.
 These checks cover specific setups. They leave other collision, solver
 and finite element configurations open.
 
@@ -101,13 +103,20 @@ verify hardware GPU results or establish convergence across all systems.
 | [core-squad](tests/core-squad.csv) | 60 × 12 | Signed quaternion interpolation, speed and acceleration | [Rust](tests/core_squad.rs) · [Wasm](tests/core_squad.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
 | [core-angles](tests/core-angles.csv) | 96 × 12 | Driven rotations in four angle sequences and about a fixed axis | [Rust](tests/core_angles.rs) · [Wasm](tests/core_angles.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
 | [core-setpoint](tests/core-setpoint.csv) | 70 × 25 | Scalar, position and rotation histories and override rates | [Rust](tests/core_setpoint.rs) · [Wasm](tests/core_setpoint.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
-| [core-scalar](tests/core-scalar.csv) | 149 × 6 | Nine scalar laws, including polynomial cancellation and table extrapolation | [Rust](tests/core_scalar.rs) · [Wasm](tests/core_scalar.mjs) | [Generator](../src/tests/rust/core-scalar.sh) |
-| [core-lambda](tests/core-lambda.csv) | 24 × 6 | User-defined values and nested forward differences | [Rust](tests/core_lambda.rs) · [Wasm](tests/core_lambda.mjs) | [Generator](../src/tests/rust/core-lambda.sh) |
-| [core-operator](tests/core-operator.csv) | 104 × 6 | Ten operators, repetition, reflection and differentiation | [Rust](tests/core_operator.rs) · [Wasm](tests/core_operator.mjs) | [Generator](../src/tests/rust/core-operator.sh) |
-| [core-analysis](tests/core-analysis.csv) | 36 × 10/20/25/30/50 | Statistics, integration and sampled derivative tables | [Rust](tests/core_analysis.rs) · [Wasm](tests/core_analysis.mjs) | [Generator](../src/tests/rust/core-analysis.sh) |
-| [core-sequence](tests/core-sequence.csv) | 90 × 7 | Weighted motion sequences, joins, clamping and automatic fillets | [Rust](tests/core_sequence.rs) · [Wasm](tests/core_sequence.mjs) | [Generator](../src/tests/rust/core-sequence.sh) |
-| [core-position](tests/core-position.csv) | 105 × 11 | Custom positions, XYZ functions and motion on a curve | [Rust](tests/core_position.rs) · [Wasm](tests/core_position.mjs) | [Generator](../src/tests/rust/core-position.sh) |
-| [core-cam](tests/core-cam.csv) | 288 × 10 | Five planar cam forms with pressure angle and curvature | [Rust](tests/core_cam.rs) · [Wasm](tests/core_cam.mjs) | [Generator](../src/tests/rust/core-cam.sh) |
+| [core-scalar](tests/core-scalar.csv) | 149 × 6 | Nine scalar laws, including polynomial cancellation and table extrapolation | [Rust](tests/core_scalar.rs) · [Wasm](tests/core_scalar.mjs) | [#160](https://github.com/danielsimonjr/chrono_rs/pull/160) |
+| [core-lambda](tests/core-lambda.csv) | 24 × 6 | User-defined values and nested forward differences | [Rust](tests/core_lambda.rs) · [Wasm](tests/core_lambda.mjs) | [#160](https://github.com/danielsimonjr/chrono_rs/pull/160) |
+| [core-operator](tests/core-operator.csv) | 104 × 6 | Ten operators, repetition, reflection and differentiation | [Rust](tests/core_operator.rs) · [Wasm](tests/core_operator.mjs) | [#160](https://github.com/danielsimonjr/chrono_rs/pull/160) |
+| [core-analysis](tests/core-analysis.csv) | 36 × 10/20/25/30/50 | Statistics, integration and sampled derivative tables | [Rust](tests/core_analysis.rs) · [Wasm](tests/core_analysis.mjs) | [#160](https://github.com/danielsimonjr/chrono_rs/pull/160) |
+| [core-sequence](tests/core-sequence.csv) | 90 × 7 | Weighted motion sequences, joins, clamping and automatic fillets | [Rust](tests/core_sequence.rs) · [Wasm](tests/core_sequence.mjs) | [#160](https://github.com/danielsimonjr/chrono_rs/pull/160) |
+| [core-position](tests/core-position.csv) | 105 × 11 | Custom positions, XYZ functions and motion on a curve | [Rust](tests/core_position.rs) · [Wasm](tests/core_position.mjs) | [#160](https://github.com/danielsimonjr/chrono_rs/pull/160) |
+| [core-cam](tests/core-cam.csv) | 288 × 10 | Five planar cam forms with pressure angle and curvature | [Rust](tests/core_cam.rs) · [Wasm](tests/core_cam.mjs) | [#160](https://github.com/danielsimonjr/chrono_rs/pull/160) |
+| [robot-arm](tests/robot-arm.csv) | 50 × 38 | Six-axis tool, six mass centers and six static motor torques on two bases | [Rust](tests/robot_arm.rs) · [Wasm](tests/robot_arm.mjs) | [Generator](../src/tests/rust/robot-arm.sh) |
+| [robot-spherical](tests/robot-spherical.csv) | 18 × 77 | Six-axis link frames, forward poses, inverse angles and wrist lock | [Rust](tests/robot_spherical.rs) · [Wasm](tests/robot_spherical.mjs) | [Generator](../src/tests/rust/robot-spherical.sh) |
+| [robot-scara](tests/robot-scara.csv) | 18 × 27 | SCARA forward poses and both inverse elbow branches | [Rust](tests/robot_scara.rs) · [Wasm](tests/robot_scara.mjs) | [Generator](../src/tests/rust/robot-scara.sh) |
+| [robot-gravity](tests/robot-gravity.csv) | 39 × 97 | SCARA body and marker poses, potential and gravity loads | [Rust](tests/robot_gravity.rs) · [Wasm](tests/robot_gravity.mjs) | [Generator](../src/tests/rust/robot-gravity.sh) |
+| [robot-numerical](tests/robot-numerical.csv) | 46 × 10/11/13/16/17 | Numerical inverse solutions and joint frames for 1, 3, 6 and 7 axes | [Rust](tests/robot_numerical.rs) · [Wasm](tests/robot_numerical.mjs) | [Generator](../src/tests/rust/robot-numerical.sh) |
+| [robot-joints](tests/robot-joints.csv) | 152 × 19/23 | Joint displacements through jerk, segment times and boundaries | [Rust](tests/robot_joints.rs) · [Wasm](tests/robot_joints.mjs) | [Generator](../src/tests/rust/robot-joints.sh) |
+| [robot-pose](tests/robot-pose.csv) | 117 × 18 | Tool trajectories with nine geometry pairs and eight timing options | [Rust](tests/robot_pose.rs) · [Wasm](tests/robot_pose.mjs) | [Generator](../src/tests/rust/robot-pose.sh) |
 
 ## P0 verification
 
@@ -158,7 +167,7 @@ Paths in this and the following table are under `src`.
 | chrono_vehicle, tires and terrain | Partial P1 | Dynamics | `wheel`, `tire`, `terrain`, `scm`, `wheel.rs`, `scm_frame.rs` tests | Compare a contact sweep with `utest_VEH_tire_contact.cpp` and soil settlement with `utest_VEH_scm.cpp`. Fiala coupling to deformable soil remains missing. Check equal and opposite soil and wheel impulses and residual rut depth. |
 | chrono_vehicle, tracked assembly | Partial P1 | Dynamics | `driveline`, `track.rs` test and example | Shaft steering and brakes do not establish shoe dynamics. Add an M113 sprocket, idler and closed shoe chain. Check pitch closure, chain tension and speed under differential braking. |
 | chrono_models/vehicle | Partial P1 | Dynamics | `hmmwv`, `gator.rs`, `uaz.rs`, `walking_beam.rs` examples | Track each named vehicle and configuration separately. Match C++ hardpoints, mass and static wheel loads before comparing a driven maneuver. A parsed JSON file alone does not qualify a model. |
-| chrono_models/robot | Missing P1 | Dynamics | Generic URDF behavior for RoboSimian in `robot_dynamics.rs`, `robot.mjs` and `landing.mjs` | Dedicated C++ robot models and controllers are missing, including RoboSimian locomotion and industrial arms. Compare one industrial arm joint sweep with its C++ demo including tool pose and gravity compensation. |
+| chrono_models/robot | Partial P1 | Dynamics | [Industrial robot comparisons](#industrial-robot-comparisons) cover trajectories, forward and inverse kinematics, SCARA gravity loads and six-axis holding torques. Generic RoboSimian URDF tests use `robot_dynamics.rs`, `robot.mjs` and `landing.mjs`. | Compare joint drift and motor torques through a moving six-axis reversal with nonzero velocities and accelerations. CAD models, robot controllers and RoboSimian locomotion remain open. |
 | chrono_parsers | Partial P1 | Exchange | `urdf`, `xml`, `urdf_mesh.rs`, `robot_dynamics.rs` | Rooted URDF trees have fixed and floating-base tests. YAML scene, Adams and OpenSim import remain missing. For each new format compare body counts, units, joint axes and initial poses, and reject unsupported records explicitly. |
 | chrono_modal | Partial P1 | Solvers | `modal`, `cms`, `assembly`, `modes.rs`, `components.rs` | Compare eigenvalues, mass orthogonality and frequency response. Compare subspaces for repeated modes. Floating reference frames and nonlinear static correction need a rotating flexible component benchmark. |
 | chrono_fsi/sph | Partial P1 | Continuum | `fluid`, `fsi`, `flex`, `fluid_periodic.rs`, `periodic.mjs` | Compare wave propagation, wall pressure and integrated boundary reaction in weakly compressible SPH. Verify momentum transfer to both rigid and flexible walls. Add independent incompressible and granular continuum cases before claiming those solvers. |
@@ -345,6 +354,36 @@ bash src/tests/rust/core-checkpoint.sh "$build" "$out" dist-runtime/chrono_rs.wa
 The script writes the original file, reads and rewrites it in Wasm, then
 loads the result with C++ and compares both telemetry files byte for byte.
 This test does not exercise a full system archive, joint history or a GPU.
+
+## Industrial robot comparisons
+
+The [robot reference tables](#reference-replays) contain 440 samples.
+Use the [JavaScript example](README.md#industrial-robots) to feed a joint
+trajectory into both the six-axis model and its kinematics solver.
+
+| C++ source | Rust module | JavaScript entry point | Reference |
+| --- | --- | --- | --- |
+| [IndustrialRobot.cpp](../src/chrono_models/robot/industrial/IndustrialRobot.cpp) · [IndustrialRobot6dof.cpp](../src/chrono_models/robot/industrial/IndustrialRobot6dof.cpp) | [industrial_arm](src/industrial_arm.rs) | `createIndustrialArm` | [robot-arm](tests/robot-arm.csv) |
+| [IndustrialKinematics.cpp](../src/chrono_models/robot/industrial/IndustrialKinematics.cpp) · [IndustrialKinematics6dofSpherical.cpp](../src/chrono_models/robot/industrial/IndustrialKinematics6dofSpherical.cpp) | [spherical_arm](src/spherical_arm.rs) | `createSphericalArm` | [robot-spherical](tests/robot-spherical.csv) |
+| [IndustrialKinematicsSCARA.cpp](../src/chrono_models/robot/industrial/IndustrialKinematicsSCARA.cpp) | [scara](src/scara.rs) | `createScara` | [robot-scara](tests/robot-scara.csv) |
+| [IndustrialRobotSCARA.cpp](../src/chrono_models/robot/industrial/IndustrialRobotSCARA.cpp) | [scara_model](src/scara_model.rs) | `createScaraModel` | [robot-gravity](tests/robot-gravity.csv) |
+| [IndustrialKinematicsNdofNumerical.cpp](../src/chrono_models/robot/industrial/IndustrialKinematicsNdofNumerical.cpp) | [numerical_arm](src/numerical_arm.rs) | `createNumericalArm` | [robot-numerical](tests/robot-numerical.csv) |
+| [TrajectoryInterpolator.cpp](../src/chrono_models/robot/industrial/TrajectoryInterpolator.cpp) | [joint_trajectory](src/joint_trajectory.rs) | `createJointTrajectory` | [robot-joints](tests/robot-joints.csv) |
+| [TrajectoryInterpolator.cpp](../src/chrono_models/robot/industrial/TrajectoryInterpolator.cpp) | [pose_trajectory](src/pose_trajectory.rs) | `createPoseTrajectory` | [robot-pose](tests/robot-pose.csv) |
+
+- The six-axis test uses the dimensions from `demo_ROBOT_Industrial.cpp`.
+  It assembles the original C++ model with zero joint rates and accelerations
+  at 25 configurations on each of two bases. The Rust model adds downstream
+  moments and projects them onto joint axes. The replays check every motor
+  torque, body center and tool pose within 1e-10. A second native test checks
+  the potential gradient under unequal masses and oblique gravity.
+- The SCARA test moves the C++ bodies around their marker axes, checks
+  the tool against forward kinematics and differentiates potential energy
+  with a five-point stencil. The resulting gravity loads exclude constraint
+  reactions. Neither test advances a loaded robot through time.
+- Run the generator linked in each row with a shared Chrono core build
+  and an empty output directory. It compiles the corresponding model
+  sources and writes `cpp.csv`. The Rust and Wasm builds need no C++ library.
 
 ## Mesh-pair reference check
 
