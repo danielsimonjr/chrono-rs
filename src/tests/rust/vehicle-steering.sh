@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash vehicle-steering.sh BUILD OUT [--free|--road|--powered]
+# Usage: bash vehicle-steering.sh BUILD OUT [--free|--road|--powered|--locking]
 # Fixed HMMWV steering bench, using ChDoubleWishboneReduced.cpp geometry.
 # Headerless cpp.csv: step,time,input,rack Y, then for left and right
 # wheel center XYZ, yaw (rad), shock length and force, tie tension, shaft
@@ -21,8 +21,12 @@
 # rear driveline. powered.csv adds the driveshaft torque and speed, bevel
 # reactions on both shafts and housing XYZ, carrier speed, spindle torques
 # L/R, differential input, output L/R and lock loss powers (131 columns).
+# --locking uses the same power commands and applies a partial, then full
+# rear lock, then releases. locking.csv records all steps and adds modulation,
+# sliding flag, A-B slip angle and speed, torque on A, and signed cumulative
+# clutch work (137 fields). Work uses torque times step displacement.
 set -euo pipefail
-case ${3:-} in ""|--free|--road|--powered) ;; *) echo "unknown mode: $3" >&2; exit 1;; esac
+case ${3:-} in ""|--free|--road|--powered|--locking) ;; *) echo "unknown mode: $3" >&2; exit 1;; esac
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
@@ -116,14 +120,16 @@ struct Side {
 
 int main(int argc, char** argv) {
 #ifdef ROAD_TEST
-    if (argc != 8 && argc != 9) return 1;
-    const bool powered = argc == 9;
+    if (argc < 8 || argc > 10) return 1;
+    const bool powered = argc >= 9;
+    const bool locking = argc == 10;
     const bool mobile = true;
     auto tire = read_json(argv[7]);
     Road road;
 #else
     if (argc != 4 && argc != 7) return 1;
     const bool powered = false;
+    const bool locking = false;
     const bool mobile = argc == 7;
 #endif
     const double amplitude = mobile ? std::stod(argv[6]) : .08;
@@ -234,6 +240,7 @@ int main(int argc, char** argv) {
     auto bevel = std::make_shared<ChShaftsGearboxAngled>();
     auto diff = std::make_shared<ChShaftsPlanetary>();
     auto lock = std::make_shared<ChShaftsClutch>();
+    double lock_work = 0;
     if (powered) {
         // ChShaftsDriveline2WD::Initialize, with shaft speeds matched to
         // the moving wheel hubs to start without a velocity discontinuity.
@@ -289,10 +296,16 @@ int main(int argc, char** argv) {
 #ifdef ROAD_TEST
         double command_torque = step <= steps / 2 ? 350. : -250.;
         if (powered) drive->SetAppliedLoad(command_torque);
+        double modulation = step <= 16 ? 0. : step <= 48 ? .125 : step <= 128 ? 1. : 0.;
+        double pre_angle = 0;
+        if (locking) {
+            lock->SetModulation(modulation);
+            pre_angle = lock->GetSlippage();
+        }
 #endif
         sys.ForceUpdate();  // Refresh the prescribed rack position before the solve.
         if (!sys.DoStepDynamics(.0005)) throw std::runtime_error("integration failed");
-        if (step != 1 && step % 8) continue;
+        if (!locking && step != 1 && step % 8) continue;
         auto vec = [](const ChVector3d& p) { std::cout << ',' << p.x() << ',' << p.y() << ',' << p.z(); };
         std::cout << step << ',' << sys.GetChTime() << ',' << input << ','
                   << chassis->TransformPointParentToLocal(rack->GetPos()).y();
@@ -340,6 +353,11 @@ int main(int argc, char** argv) {
                       << ',' << -box->GetPosDt()*diff->GetReaction1()
                       << ',' << -left*sides[2].shaft->GetPosDt() << ',' << -right*sides[3].shaft->GetPosDt()
                       << ',' << -lock->GetReaction1()*lock->GetSlippageDt();
+            if (locking) {
+                lock_work += lock->GetReaction1() * (lock->GetSlippage() - pre_angle);
+                std::cout << ',' << modulation << ',' << lock->IsSlipping() << ',' << lock->GetSlippage()
+                          << ',' << lock->GetSlippageDt() << ',' << lock->GetReaction1() << ',' << lock_work;
+            }
         }
 #endif
         std::cout << '\n';
@@ -347,7 +365,7 @@ int main(int argc, char** argv) {
 }
 CPP
 flags=()
-if [[ ${3:-} == --road || ${3:-} == --powered ]]; then
+if [[ ${3:-} == --road || ${3:-} == --powered || ${3:-} == --locking ]]; then
     # FialaTire uses the core JSON helpers only. Avoid pulling in the optional
     # vehicle output and tracked model headers on a core-only installation.
     sed "s@chrono_vehicle/utils/ChVehicleUtilsJSON.h@chrono/input_output/ChUtilsJSON.h@" \
@@ -359,9 +377,11 @@ fi
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
 data="$root/data/vehicle/hmmwv"
 parts=("$data/steering/HMMWV_RackPinion.json" "$data/suspension/HMMWV_DoubleWishboneReducedFront.json" "$data/wheel/HMMWV_Wheel.json")
-if [[ ${3:-} == --road || ${3:-} == --powered ]]; then
+if [[ ${3:-} == --road || ${3:-} == --powered || ${3:-} == --locking ]]; then
     parts+=("$data/suspension/HMMWV_DoubleWishboneReducedRear.json" "$data/chassis/HMMWV_Chassis.json" .05 "$data/tire/HMMWV_FialaTire.json")
-    if [[ $3 == --powered ]]; then
+    if [[ $3 == --locking ]]; then
+        "$tmp/reference" "${parts[@]}" "$data/driveline/HMMWV_Driveline2WD.json" --locking > "$out/locking.csv"
+    elif [[ $3 == --powered ]]; then
         "$tmp/reference" "${parts[@]}" "$data/driveline/HMMWV_Driveline2WD.json" > "$out/powered.csv"
     else
         "$tmp/reference" "${parts[@]}" > "$out/road.csv"

@@ -1,5 +1,6 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
-//! ChSystemNSC JSON motor assemblies following demo_CH_archive.cpp.
+//! Chrono JSON archives of math values, commands and ChSystemNSC motor assemblies.
+//! See [MathArchive] for by-value data and [SequenceArchive] for shared motion laws.
 //!
 //! Read initial angle or speed motor assemblies, including displaced
 //! anchors on grounded rotors. Resume these assemblies from a completed step.
@@ -10,6 +11,7 @@
 mod anchor;
 mod body;
 mod functions;
+mod math_archive;
 mod sequence;
 mod simulation;
 
@@ -22,6 +24,7 @@ use crate::{
     physics::Body,
     vehicle_json::Object,
 };
+pub use math_archive::{MathArchive, MathValue};
 pub use sequence::SequenceArchive;
 pub use simulation::Simulation;
 use std::collections::{BTreeMap, BTreeSet};

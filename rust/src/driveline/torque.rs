@@ -15,14 +15,7 @@ pub fn spindle_torque(
     let Link::Planetary { a, b, c, ratios } = planetary else {
         return None;
     };
-    let Link::Clutch {
-        a: left,
-        b: right_shaft,
-        ..
-    } = *train.links.get(clutch)?
-    else {
-        return None;
-    };
+    let (left, right_shaft, _, _) = train.links.get(clutch)?.clutch_parts()?;
     if ratios != [-2., 1., 1.]
         || [b, c] != [left, right_shaft]
         || [a, b, c].iter().any(|&shaft| shaft >= train.shafts.len())

@@ -1,5 +1,8 @@
 use super::geometry::{index, DATA};
-use crate::{math::Vec3, thermal::ThermalMesh};
+use crate::{
+    math::Vec3,
+    thermal::{HeatBalance, ThermalMesh},
+};
 use std::cell::RefCell;
 
 thread_local! {
@@ -101,9 +104,56 @@ pub extern "C" fn heat_step_prescribed(dt: f64, direct: bool) -> usize {
         });
         let Ok(balance) = result else { return 0 };
         data.clear();
-        data.push(balance.thermal_energy);
-        data.extend(balance.rates);
-        data.extend(balance.reactions);
+        put_balance(data, balance)
+    })
+}
+
+fn put_balance(data: &mut Vec<f64>, balance: HeatBalance) -> usize {
+    data.push(balance.thermal_energy);
+    data.extend(balance.rates);
+    data.extend(balance.reactions);
+    data.len()
+}
+
+#[no_mangle]
+pub extern "C" fn heat_curve(id: usize, clear: bool) -> bool {
+    HEAT.with_borrow_mut(|mesh| {
+        if clear {
+            return mesh.set_conductivity_curve(id, None).is_ok();
+        }
+        DATA.with_borrow(|data| {
+            let (pairs, []) = data.as_chunks::<2>() else {
+                return false;
+            };
+            let points: Vec<_> = pairs.iter().map(|&[t, k]| (t, k)).collect();
+            mesh.set_conductivity_curve(id, Some(&points)).is_ok()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn heat_flux_samples(id: usize) -> usize {
+    let Some(samples) = HEAT.with_borrow(|m| m.heat_flux_samples(id)) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        for q in samples {
+            data.extend([q.x, q.y, q.z]);
+        }
         data.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn heat_step_implicit(dt: f64, max_iterations: usize, tolerance: f64) -> usize {
+    let Ok(result) = HEAT.with_borrow_mut(|m| m.step_implicit(dt, max_iterations, tolerance))
+    else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([result.iterations as f64, result.residual]);
+        put_balance(data, result.balance)
     })
 }

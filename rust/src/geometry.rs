@@ -166,6 +166,7 @@ pub use mesh::CollisionMesh;
 pub(crate) use mesh::{triangle_projection, TriangleProjection};
 pub(crate) use pair::Primitive;
 pub use separated::{ScalarContact, TrianglePair};
+pub(crate) use sweep::closest_triangle_cores;
 pub use sweep::{
     rotating_triangle_sweep, triangle_sweep, ImpactInterval, InvalidSweep, MeshImpact,
     RotatingMeshImpact, RotationSweepError,

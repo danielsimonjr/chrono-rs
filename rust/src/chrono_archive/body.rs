@@ -23,20 +23,24 @@ pub(super) fn vector(o: &Object) -> Option<Vec3> {
     v.is_finite().then_some(v)
 }
 
-fn coordinates(o: &Object) -> Option<(Vec3, Quat)> {
-    let q = o.object("rot")?;
-    if !fields(o, &["pos", "rot"]) || !fields(q, &["e0", "e1", "e2", "e3"]) {
+pub(super) fn quaternion(q: &Object) -> Option<Quat> {
+    if !fields(q, &["e0", "e1", "e2", "e3"]) {
         return None;
     }
-    Some((
-        vector(o.object("pos")?)?,
-        Quat::new(
-            q.number("e0")?,
-            q.number("e1")?,
-            q.number("e2")?,
-            q.number("e3")?,
-        ),
-    ))
+    let value = Quat::new(
+        q.number("e0")?,
+        q.number("e1")?,
+        q.number("e2")?,
+        q.number("e3")?,
+    );
+    value.is_finite().then_some(value)
+}
+
+pub(super) fn coordinates(o: &Object) -> Option<(Vec3, Quat)> {
+    if !fields(o, &["pos", "rot"]) {
+        return None;
+    }
+    Some((vector(o.object("pos")?)?, quaternion(o.object("rot")?)?))
 }
 
 pub(super) fn frame(o: &Object) -> Option<Frame> {

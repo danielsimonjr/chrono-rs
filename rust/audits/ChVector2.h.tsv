@@ -1,0 +1,76 @@
+name	line	rust	js	evidence
+ChVector2()	38	rust/src/math/planar.rs Vec2::ZERO	array	missing — Use a value or assignment. No separate setter required.
+ChVector2(Real x, Real y)	39	rust/src/math/planar.rs Vec2::new	array	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Use a value or assignment. No separate setter required.
+ChVector2(Real a)	40	rust/src/math/planar.rs Vec2::splat	Array.fill	missing — Use a value or assignment. No separate setter required.
+ChVector2(const ChVector2<Real>& other)	41	rust/src/math/planar.rs Vec2::Copy	slice	missing — Use a value or assignment. No separate setter required.
+ChVector2(const ChVector2<RealB>& other)	45	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
+x()	48	rust/src/math/planar.rs Vec2::x	[0]	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Public field and component of a JS array.
+y()	49	rust/src/math/planar.rs Vec2::y	[1]	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Public field and component of a JS array.
+x() const	50	rust/src/math/planar.rs Vec2::x	[0]	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Public field and component of a JS array.
+y() const	51	rust/src/math/planar.rs Vec2::y	[1]	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Public field and component of a JS array.
+data() const	54	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
+Set(Real x, Real y)	59	rust/src/math/planar.rs Vec2::new	array	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Use a value or assignment. No separate setter required.
+Set(const ChVector2<Real>& v)	62	rust/src/math/planar.rs Vec2::Copy	slice	missing — Use a value or assignment. No separate setter required.
+Set(Real s)	65	rust/src/math/planar.rs Vec2::splat	Array.fill	missing — Use a value or assignment. No separate setter required.
+SetNull()	68	rust/src/math/planar.rs Vec2::ZERO	array	missing — Use a value or assignment. No separate setter required.
+IsNull() const	71	rust/src/math/planar.rs Vec2::ZERO and PartialEq	createPlanarMath.compare.equal against zero	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+Equals(const ChVector2<Real>& other) const	74	rust/src/math/planar.rs Vec2::PartialEq	createPlanarMath.compare.equal	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+Equals(const ChVector2<Real>& other, Real tol) const	77	rust/src/math/planar.rs Vec2::equals_within	createPlanarMath.compare.within	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+Length() const	82	rust/src/math/planar.rs Vec2::norm	createPlanarMath.lengths.norm	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+Length2() const	85	rust/src/math/planar.rs Vec2::norm_squared	createPlanarMath.lengths.squared	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+LengthInf() const	89	rust/src/math/planar.rs Vec2::norm_inf	createPlanarMath.lengths.infinity	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+operator[](unsigned index)	94	rust/src/math/planar.rs Vec2::Index / IndexMut	[index]	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+operator[](unsigned index) const	95	rust/src/math/planar.rs Vec2::Index / IndexMut	[index]	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+operator=(const ChVector2<Real>& other)	98	rust/src/math/planar.rs Vec2::Copy	slice	missing — Use a value or assignment. No separate setter required.
+operator=(const ChVector2<RealB>& other)	102	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
+operator+() const	105	rust/src/math/planar.rs Vec2::Copy	slice	missing — Equivalent value operation for f64.
+operator-() const	106	rust/src/math/planar.rs Vec2::Neg	createPlanarMath.negate	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+operator+(const ChVector2<Real>& other) const	109	rust/src/math/planar.rs Vec2::Add	createPlanarMath.add	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+operator+=(const ChVector2<Real>& other)	110	rust/src/math/planar.rs Vec2::Add	createPlanarMath.add	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Test covers the value, with assignment by the caller.
+operator-(const ChVector2<Real>& other) const	113	rust/src/math/planar.rs Vec2::Sub	createPlanarMath.subtract	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+operator-=(const ChVector2<Real>& other)	114	rust/src/math/planar.rs Vec2::Sub	createPlanarMath.subtract	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Test covers the value, with assignment by the caller.
+operator*(const ChVector2<Real>& other) const	118	rust/src/math/planar.rs Vec2::Mul	createPlanarMath.multiply	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+operator*=(const ChVector2<Real>& other)	119	rust/src/math/planar.rs Vec2::Mul	createPlanarMath.multiply	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Test covers the value, with assignment by the caller.
+operator/(const ChVector2<Real>& other) const	122	rust/src/math/planar.rs Vec2::Div	createPlanarMath.divide	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+operator/=(const ChVector2<Real>& other)	123	rust/src/math/planar.rs Vec2::Div	createPlanarMath.divide	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Test covers the value, with assignment by the caller.
+operator*(const Real s) const	126	rust/src/math/planar.rs Vec2::Mul<f64>	createPlanarMath.scale	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+operator*=(const Real s)	127	rust/src/math/planar.rs Vec2::Mul<f64>	createPlanarMath.scale	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Test covers the value, with assignment by the caller.
+operator/(const Real v) const	130	rust/src/math/planar.rs Vec2::Div<f64>	createPlanarMath.divideScalar	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+operator/=(const Real v)	131	rust/src/math/planar.rs Vec2::Div<f64>	createPlanarMath.divideScalar	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Test covers the value, with assignment by the caller.
+operator^(const ChVector2<Real>& other) const	135	rust/src/math/planar.rs Vec2::dot	createPlanarMath.dot	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+operator<=(const ChVector2<Real>& other) const	138	rust/src/math/planar.rs Vec2::all_le	createPlanarMath.compare.le	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+operator>=(const ChVector2<Real>& other) const	139	rust/src/math/planar.rs Vec2::all_le (reverse)	createPlanarMath.compare.ge	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+operator<(const ChVector2<Real>& other) const	140	rust/src/math/planar.rs Vec2::all_lt	createPlanarMath.compare.lt	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+operator>(const ChVector2<Real>& other) const	141	rust/src/math/planar.rs Vec2::all_lt (reverse)	createPlanarMath.compare.gt	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+operator==(const ChVector2<Real>& other) const	142	rust/src/math/planar.rs Vec2::PartialEq	createPlanarMath.compare.equal	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+operator!=(const ChVector2<Real>& other) const	143	rust/src/math/planar.rs Vec2::PartialEq	createPlanarMath.compare.equal (negate)	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+Add(const ChVector2<Real>& A, const ChVector2<Real>& B)	148	rust/src/math/planar.rs Vec2::Add	createPlanarMath.add	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+Sub(const ChVector2<Real>& A, const ChVector2<Real>& B)	151	rust/src/math/planar.rs Vec2::Sub	createPlanarMath.subtract	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+Mul(const ChVector2<Real>& A, const Real s)	154	rust/src/math/planar.rs Vec2::Mul<f64>	createPlanarMath.scale	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+Scale(const Real s)	157	rust/src/math/planar.rs Vec2::Mul<f64>	createPlanarMath.scale	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+Abs()	160	rust/src/math/planar.rs Vec2::abs	createPlanarMath.abs	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+Dot(const ChVector2<Real>& B) const	163	rust/src/math/planar.rs Vec2::dot	createPlanarMath.dot	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+Normalize()	168	rust/src/math/planar.rs Vec2::normalize	createPlanarMath.normalize	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+GetNormalized() const	172	rust/src/math/planar.rs Vec2::normalized	createPlanarMath.normalize	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+SetLength(Real s)	175	rust/src/math/planar.rs Vec2::with_length	createPlanarMath.withLength	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+Rotate(Real angle)	178	rust/src/math/planar.rs Vec2::rotated	createPlanarMath.rotate	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+GetMaxComponent() const	181	rust/src/math/planar.rs Vec2::max_component	createPlanarMath.lengths.maxComponent	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+GetOrthogonalVector() const	184	rust/src/math/planar.rs Vec2::orthogonal	createPlanarMath.orthogonal	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+ArchiveOut(ChArchiveOut& archive_out)	187	missing	missing	missing — Standalone ChVector2d archives remain open.
+ArchiveIn(ChArchiveIn& archive_in)	190	missing	missing	missing — Standalone ChVector2d archives remain open.
+ChVector2d	213	rust/src/math/planar.rs Vec2	XY	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+ChVector2f	222	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
+ChVector2i	231	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
+ChVector2b	240	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
+Vdot(const ChVector2<RealA> va, const ChVector2<RealB> vb)	246	rust/src/math/planar.rs Vec2::dot	createPlanarMath.dot	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+Vset(ChVector2<RealA>& v, RealA mx, RealA my)	251	rust/src/math/planar.rs Vec2::new	array	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Use a value or assignment. No separate setter required.
+Vadd(const ChVector2<RealA>& va, const ChVector2<RealB>& vb)	257	rust/src/math/planar.rs Vec2::Add	createPlanarMath.add	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+Vsub(const ChVector2<RealA>& va, const ChVector2<RealB>& vb)	262	rust/src/math/planar.rs Vec2::Sub	createPlanarMath.subtract	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+Vmul(const ChVector2<RealA>& va, RealB fact)	267	rust/src/math/planar.rs Vec2::Mul<f64>	createPlanarMath.scale	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+Vlength(const ChVector2<RealA>& va)	272	rust/src/math/planar.rs Vec2::norm	createPlanarMath.lengths.norm	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+Vnorm(const ChVector2<RealA>& va)	277	rust/src/math/planar.rs Vec2::normalized	createPlanarMath.normalize	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+Vequal(const ChVector2<RealA>& va, const ChVector2<RealB>& vb)	282	rust/src/math/planar.rs Vec2::PartialEq	createPlanarMath.compare.equal	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+Vnotnull(const ChVector2<RealA>& va)	287	rust/src/math/planar.rs Vec2::ZERO and PartialEq	createPlanarMath.compare.equal against zero (negate)	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+Vrot(const ChVector2<RealA>& v, RealB angle)	292	rust/src/math/planar.rs Vec2::rotated	createPlanarMath.rotate	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.
+operator<<(std::ostream& out, const ChVector2<Real>& v)	300	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
+operator*(const Real s, const ChVector2<Real>& V)	720	rust/src/math/planar.rs Vec2::Mul<f64>	createPlanarMath.scale	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Equivalent value operation for f64.

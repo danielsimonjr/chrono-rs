@@ -42,9 +42,8 @@ export function sourceIndex(text, inventory, exists) {
     return { text: lines.join("\n"), rows: [...rows.values()] };
 }
 
-export function csv(rows) {
-    const header = ["Priority", "Status", "Track", "Area", "C++ source", "Rust source",
-        "Native test", "Wasm test", "Next reference", "Proposed check"];
+export function csv(rows, header = ["Priority", "Status", "Track", "Area", "C++ source", "Rust source",
+    "Native test", "Wasm test", "Next reference", "Proposed check"]) {
     return [header, ...rows].map(row => row.map(value =>
         '"' + value.replaceAll('"', '""') + '"').join(",")).join("\r\n") + "\r\n";
 }

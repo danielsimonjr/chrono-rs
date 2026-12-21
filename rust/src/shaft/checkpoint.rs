@@ -1,4 +1,4 @@
-//! Portable snapshots of a shaft train including gear phases and freewheel history.
+//! Portable snapshots of a shaft train including gear phases, ratchets and direct clutch history.
 use super::{
     automatic::Automatic, converter::Converter, engine::Engine, valid_gear, valid_planetary, Link,
     MotorMode, Shaft,
@@ -55,6 +55,20 @@ fn valid(link: Link, count: usize) -> bool {
             damping,
             ..
         } => (a, b, valid_gear(ratio, stiffness, damping)),
+        Link::ControlledClutch {
+            a,
+            b,
+            capacity,
+            modulation,
+            control,
+        } => (
+            a,
+            b,
+            capacity.is_finite()
+                && capacity >= 0.
+                && (0.0..=1.).contains(&modulation)
+                && control.valid(),
+        ),
         Link::Clutch {
             a,
             b,
@@ -194,6 +208,26 @@ fn write_train(
                 w.f64(phase_a)?;
                 w.f64(phase_b)?;
             }
+            Link::ControlledClutch {
+                a,
+                b,
+                capacity,
+                modulation,
+                control,
+            } => {
+                w.u8(7)?;
+                w.usize(a)?;
+                w.usize(b)?;
+                w.f64(capacity)?;
+                w.f64(modulation)?;
+                w.u8((control.direction + 1) as u8)?;
+                w.u8((control.overload + 1) as u8)?;
+                w.bool(control.lock.is_some())?;
+                if let Some(angle) = control.lock {
+                    w.f64(angle)?;
+                }
+                w.f64(control.reaction)?;
+            }
             Link::Clutch {
                 a,
                 b,
@@ -326,6 +360,18 @@ pub fn load(bytes: &[u8]) -> Option<Train> {
                 damping: r.f64()?,
                 phase_a: r.f64()?,
                 phase_b: r.f64()?,
+            },
+            7 => Link::ControlledClutch {
+                a,
+                b,
+                capacity: r.f64()?,
+                modulation: r.f64()?,
+                control: super::ClutchControl {
+                    direction: i8::try_from(r.u8()?).ok()? - 1,
+                    overload: i8::try_from(r.u8()?).ok()? - 1,
+                    lock: if r.bool()? { Some(r.f64()?) } else { None },
+                    reaction: r.f64()?,
+                },
             },
             2 => Link::Clutch {
                 a,
@@ -779,6 +825,94 @@ mod tests {
         }
         w.usize(1).unwrap();
         w
+    }
+
+    #[test]
+    fn linear_clutch_rejects_inconsistent_decisions() {
+        let decode = |direction: u8, overload: u8, locked: bool, reaction: f64| {
+            let mut w = single_link_header(2);
+            w.u8(7).unwrap();
+            w.usize(0).unwrap();
+            w.usize(1).unwrap();
+            for v in [1., 1.] {
+                w.f64(v).unwrap();
+            }
+            // Both signed flags use 0/1/2 for negative/zero/positive.
+            w.u8(direction).unwrap();
+            w.u8(overload).unwrap();
+            w.bool(locked).unwrap();
+            if locked {
+                w.f64(0.25).unwrap();
+            }
+            w.f64(reaction).unwrap();
+            w.usize(1).unwrap();
+            w.f64(reaction).unwrap();
+            load(&w.finish())
+        };
+        assert!(decode(2, 1, false, -1.).is_some());
+        assert!(decode(0, 2, true, 2.).is_some());
+        assert!(decode(1, 1, true, 0.).is_none()); // no initial decision
+        assert!(decode(2, 2, false, -1.).is_none()); // overloaded while sliding
+        assert!(decode(2, 1, false, 1.).is_none()); // accelerates in latched slip direction
+        for bad in [3, 128, 255] {
+            assert!(decode(bad, 1, false, 0.).is_none());
+            assert!(decode(2, bad, true, 0.).is_none());
+        }
+    }
+
+    #[test]
+    fn direct_clutch_overload_survives_failure_restart_and_mode_selection() {
+        let mut train = Train {
+            shafts: vec![
+                Shaft {
+                    torque: 3.,
+                    ..SHAFT
+                },
+                Shaft {
+                    fixed: true,
+                    ..SHAFT
+                },
+            ],
+            links: vec![Link::Clutch {
+                a: 0,
+                b: 1,
+                capacity: 1.,
+                modulation: 1.,
+            }],
+            ..Train::default()
+        };
+        let legacy = save_train(&train).unwrap();
+        assert!(train.set_linear_clutch(0, true));
+        assert!(train.set_linear_clutch(0, false));
+        assert_eq!(save_train(&train).unwrap(), legacy);
+        assert!(train.set_linear_clutch(0, true));
+        assert!(train.linear_clutch_state(0).is_none());
+        assert!(!train.set_modulation(0, f64::NAN));
+        assert!(!train.set_linear_clutch(1, true));
+        for _ in 0..2 {
+            train.step(0.01).unwrap();
+            let held = train.linear_clutch_state(0).unwrap();
+            assert!(!held.slipping && held.reaction < -2.99);
+        }
+        let checkpoint = save_train(&train).unwrap();
+        train.links.push(Link::Gear {
+            a: 0,
+            b: 17,
+            ratio: 1.,
+        });
+        assert!(train.step(0.01).is_err());
+        train.links.pop();
+        assert!(train.set_linear_clutch(0, true));
+        assert_eq!(save_train(&train).unwrap(), checkpoint);
+        let mut copy = load(&checkpoint).unwrap();
+        copy.step(0.01).unwrap();
+        train.step(0.01).unwrap();
+        assert_eq!(save_train(&train), save_train(&copy));
+        let slip = train.linear_clutch_state(0).unwrap();
+        assert!(slip.slipping);
+        assert_eq!(slip.reaction, -1.);
+        assert!(train.set_linear_clutch(0, false));
+        assert!(train.linear_clutch_state(0).is_none());
     }
 
     #[test]

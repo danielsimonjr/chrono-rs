@@ -8,6 +8,7 @@
 //! grouped contact rows with a friction disk.
 
 mod admm;
+mod admm_warm;
 mod apgd;
 mod bb;
 mod cone;
@@ -19,6 +20,7 @@ pub use pjacobi::{ChronoPsor, JacobiSolution, PJacobi, ProjectedSweep};
 pub(crate) use refine::refine;
 pub mod coulomb;
 pub use admm::{Admm, AdmmOptions, AdmmSolution, AdmmStepPolicy, AdmmSteps};
+pub use admm_warm::{AdmmContactKey, AdmmRowKeys, AdmmWarmStart};
 pub use apgd::{Apgd, ApgdSolution};
 pub use bb::{Bb, BbContactSolution};
 

@@ -56,10 +56,21 @@ fn powered_rear_differential_under_acceleration_and_braking() {
     sweep(0.05, None, Drive::Rear, include_str!("vehicle-powered.csv"));
 }
 
+#[test]
+fn locking_differential_captures_and_releases_under_load() {
+    sweep(
+        0.05,
+        None,
+        Drive::Locking,
+        include_str!("vehicle-locking.csv"),
+    );
+}
+
 enum Drive {
     Bare,
     Tires,
     Rear,
+    Locking,
 }
 
 fn sweep(amplitude: f64, limit: Option<f64>, drive: Drive, csv: &str) {
@@ -122,7 +133,8 @@ fn sweep(amplitude: f64, limit: Option<f64>, drive: Drive, csv: &str) {
             ));
         }
     }
-    let line = matches!(drive, Drive::Rear).then(|| {
+    let locking = matches!(drive, Drive::Locking);
+    let line = matches!(drive, Drive::Rear | Drive::Locking).then(|| {
         ShaftSpec::from_json(DRIVE)
             .unwrap()
             .install(
@@ -134,6 +146,12 @@ fn sweep(amplitude: f64, limit: Option<f64>, drive: Drive, csv: &str) {
             )
             .unwrap()
     });
+    if locking {
+        let id = line.as_ref().unwrap().locks[0];
+        assert!(train.set_linear_clutch(id, true));
+        assert!(train.linear_clutch_state(id).is_none());
+    }
+    let mut work = 0.;
     let loads = [6200., 5500., 5200., 5900.];
     let mass = world.bodies().iter().map(|b| b.mass()).sum::<f64>();
 
@@ -181,13 +199,21 @@ fn sweep(amplitude: f64, limit: Option<f64>, drive: Drive, csv: &str) {
                 train.shafts[shaft].torque = torques[i];
             }
         }
+        let modulation = match step {
+            17..=48 => 0.125,
+            49..=128 => 1.,
+            _ => 0.,
+        };
         if let Some(line) = &line {
+            if locking {
+                assert!(train.set_modulation(line.locks[0], modulation));
+            }
             train.shafts[line.drive].torque = if step <= 80 { 350. } else { -250. };
         }
         let old = momentum(&world);
         couplings.step(&mut world, &mut train, DT).unwrap();
         assert!((momentum(&world) - old - applied * DT).norm() < 1e-8);
-        if step != 1 && step % 8 != 0 {
+        if !locking && step != 1 && step % 8 != 0 {
             continue;
         }
         let motion = steering_state(&world, rack.actuator).unwrap();
@@ -237,13 +263,17 @@ fn sweep(amplitude: f64, limit: Option<f64>, drive: Drive, csv: &str) {
             let power = differential_power(&train, line.differentials[0], line.locks[0]).unwrap();
             // The open differential splits torque equally, but differing rear
             // wheel speeds make the two power flows unequal.
-            assert_eq!(torques[0], torques[1]);
-            assert_eq!(power.lock_loss, 0.);
-            assert_eq!(power.input.signum(), shaft.torque.signum());
-            if step == 80 {
-                assert!((power.outputs[0] - power.outputs[1]).abs() > 20.);
+            if !locking {
+                assert_eq!(torques[0], torques[1]);
+                assert_eq!(power.lock_loss, 0.);
+                if step == 80 {
+                    assert!((power.outputs[0] - power.outputs[1]).abs() > 20.);
+                }
             }
-            assert!((power.input - power.outputs.iter().sum::<f64>()).abs() < 1e-7);
+            assert_eq!(power.input.signum(), shaft.torque.signum());
+            assert!(
+                (power.input - power.outputs.iter().sum::<f64>() - power.lock_loss).abs() < 1e-7
+            );
             values.extend([shaft.torque, shaft.speed, input, output]);
             values.extend(xyz(housing));
             values.push(train.shafts[line.carriers[0]].speed);
@@ -251,6 +281,25 @@ fn sweep(amplitude: f64, limit: Option<f64>, drive: Drive, csv: &str) {
             values.push(power.input);
             values.extend(power.outputs);
             values.push(power.lock_loss);
+            if locking {
+                let lock = train.linear_clutch_state(line.locks[0]).unwrap();
+                assert_eq!(lock.slipping, !matches!(step, 40 | 41 | 119 | 120));
+                if lock.slipping {
+                    assert_eq!(lock.reaction.abs(), 100. * modulation);
+                } else {
+                    assert!(lock.reaction.abs() > 100. * modulation);
+                    assert!(lock.speed.abs() < 1e-8);
+                }
+                work -= power.lock_loss * DT;
+                values.extend([
+                    modulation,
+                    f64::from(lock.slipping),
+                    lock.angle,
+                    lock.speed,
+                    lock.reaction,
+                    work,
+                ]);
+            }
         }
         let expected: Vec<f64> = rows
             .next()
@@ -261,10 +310,11 @@ fn sweep(amplitude: f64, limit: Option<f64>, drive: Drive, csv: &str) {
         assert_eq!(values.len(), expected.len());
         for (i, (x, y)) in values.into_iter().zip(expected).enumerate() {
             let tolerance = match i.checked_sub(17).map(|k| k % if road { 25 } else { 13 }) {
-                _ if i >= 117 => 1e-6, // powered driveline
-                Some(9) => 1e-4,       // shock force
-                Some(10) => 1e-3,      // tie force
-                Some(12) => 1e-7,      // shaft torque
+                _ if i >= 131 && i != 135 => 1e-9, // locking state except torque
+                _ if i >= 117 => 1e-6,             // powered driveline
+                Some(9) => 1e-4,                   // shock force
+                Some(10) => 1e-3,                  // tie force
+                Some(12) => 1e-7,                  // shaft torque
                 Some(19..=24) => 1e-4,
                 _ => 1e-9,
             };
@@ -273,7 +323,7 @@ fn sweep(amplitude: f64, limit: Option<f64>, drive: Drive, csv: &str) {
                 "sweep {amplitude} step {step}, field {i}: {x} vs {y}"
             );
         }
-        if step == 80 {
+        if step == 80 || locking && matches!(step, 39..=41 | 119 | 120) {
             let bytes = couplings.checkpoint(&world, &train).unwrap();
             (couplings, world, train) = Couplings::restore(&bytes).unwrap();
             assert!(world.distance_reaction(corners[0].3).is_none());
@@ -281,6 +331,9 @@ fn sweep(amplitude: f64, limit: Option<f64>, drive: Drive, csv: &str) {
     }
 
     assert!(rows.next().is_none());
+    if locking {
+        assert!(work < -0.27);
+    }
 }
 
 #[test]

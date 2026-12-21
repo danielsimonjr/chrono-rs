@@ -259,9 +259,14 @@ pub(crate) fn shaft_controls(
             None
         }
         (None, Some(id)) if gear.is_some() => match train.links.get_mut(id) {
-            Some(Link::Clutch {
-                a, b, modulation, ..
-            }) if *a == motor && *b == input => Some(modulation),
+            Some(
+                Link::ControlledClutch {
+                    a, b, modulation, ..
+                }
+                | Link::Clutch {
+                    a, b, modulation, ..
+                },
+            ) if *a == motor && *b == input => Some(modulation),
             _ => return false,
         },
         _ => return false,
