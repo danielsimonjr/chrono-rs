@@ -28,6 +28,7 @@ const FACE_BYTES: usize = 3 * size_of::<u32>();
 // counts and the smallest possible valid surface (one triangle).
 const MIN_MESH_BYTES: usize =
     20 * size_of::<f64>() + 3 * size_of::<u32>() + 3 * VERTEX_BYTES + FACE_BYTES;
+const MESH_ROLLING_TAG: [u8; 4] = *b"DR01";
 const FRICTION_TAG: [u8; 4] = *b"DF01";
 const FRICTION: u8 = 1;
 const SPINS: u8 = 2;
@@ -100,6 +101,12 @@ impl Dem {
             w.vec3(p.velocity)?;
         }
         self.write_boundaries(&mut w)?;
+        if let Some(coefficient) = self.mesh_rolling {
+            for byte in MESH_ROLLING_TAG {
+                w.u8(byte)?;
+            }
+            w.f64(coefficient)?;
+        }
         if !self.valid_motion_history()
             || self.spins.len() != self.particles.len()
             || (self.multi_step && self.friction.is_none() && self.materials.is_none())
@@ -250,6 +257,12 @@ impl Dem {
         }
         if tag == Some(MESH_TAG) {
             dem.read_meshes(&mut r)?;
+            tag = next_tag(&mut r)?;
+        }
+        if tag == Some(MESH_ROLLING_TAG) {
+            if !dem.set_mesh_rolling_resistance(Some(r.f64()?)) {
+                return None;
+            }
             tag = next_tag(&mut r)?;
         }
         if let Some(tag) = tag {
@@ -907,6 +920,53 @@ mod tests {
         ] {
             assert!(Dem::from_checkpoint(&bytes).is_none());
         }
+    }
+
+    #[test]
+    fn explicit_mesh_rolling_survives_wall_changes_and_legacy_round_trips() {
+        let legacy = legacy_particle().finish();
+        for coefficient in [0., 0.125, f64::MIN_POSITIVE] {
+            let mut dem = Dem::from_checkpoint(&legacy).unwrap();
+            assert_eq!(dem.mesh_rolling, None);
+            assert!(dem.set_mesh_rolling_resistance(Some(coefficient)));
+            // Identical values must remain independently configurable.
+            assert!(dem.set_rolling_resistance(0., coefficient));
+            let bytes = dem.checkpoint().unwrap();
+            let start = legacy.len() - 4;
+            assert_eq!(&bytes[start..start + 4], b"DR01");
+            assert_eq!(&bytes[start + 4..start + 12], &coefficient.to_le_bytes());
+            let mut restored = Dem::from_checkpoint(&bytes).unwrap();
+            assert!(restored.set_rolling_resistance(0., 0.25));
+            assert_eq!(restored.mesh_rolling, Some(coefficient));
+            assert!(restored.set_mesh_rolling_resistance(None));
+            assert!(restored.set_rolling_resistance(0., 0.));
+            assert_eq!(restored.checkpoint().unwrap(), legacy);
+        }
+    }
+
+    #[test]
+    fn malformed_mesh_rolling_records_fail_with_valid_checksums() {
+        let record = |coefficients: &[f64]| {
+            let mut w = legacy_particle();
+            for &x in coefficients {
+                for byte in *b"DR01" {
+                    w.u8(byte).unwrap();
+                }
+                for byte in x.to_le_bytes() {
+                    w.u8(byte).unwrap();
+                }
+            }
+            w.finish()
+        };
+        for invalid in [f64::NAN, f64::INFINITY, -0.1] {
+            assert!(Dem::from_checkpoint(&record(&[invalid])).is_none());
+        }
+        assert!(Dem::from_checkpoint(&record(&[0., 0.1])).is_none());
+        let mut truncated = legacy_particle();
+        for byte in *b"DR01" {
+            truncated.u8(byte).unwrap();
+        }
+        assert!(Dem::from_checkpoint(&truncated.finish()).is_none());
     }
 
     #[test]

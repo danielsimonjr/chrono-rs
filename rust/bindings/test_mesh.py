@@ -27,6 +27,23 @@ def add_mesh(world, lower, flat):
     return body
 
 
+def compare_reports(reports, row, plate, tip):
+    # C++ records plate-to-tip geometry and forces on the tip in both orders.
+    if len(reports) != row[4]:
+        raise AssertionError((row[:5], len(reports)))
+    for slot, hit in enumerate(reports):
+        if hit.time != row[3] or (hit.a, hit.b) not in ((plate, tip), (tip, plate)):
+            raise AssertionError((row[:5], slot, hit.time, hit.a, hit.b))
+        sign = 1 if hit.a == plate else -1
+        p, q = (hit.point_a, hit.point_b) if sign == 1 else (hit.point_b, hit.point_a)
+        geometry = (hit.depth, *(sign * k for k in hit.normal), *p, *q, hit.radius)
+        reaction = tuple(sign * k for k in hit.force + hit.torque)
+        for k, actual in enumerate(geometry + reaction):
+            column = 43 + 17 * slot + k
+            if not abs(actual - row[column]) < (1e-12 if k < 11 else 1e-10):
+                raise AssertionError((row[:5], column, actual, row[column]))
+
+
 def replay(library, table, flat):
     with table.open(newline="", encoding="ascii") as data:
         rows = [list(map(float, row)) for row in csv.reader(data)]
@@ -45,6 +62,8 @@ def replay(library, table, flat):
                 else:
                     plate = add_mesh(world, True, flat)
                     tip = add_mesh(world, False, flat)
+                check = TestCase()
+                check.assertEqual(world.contact_reports(), [])
                 for step in range(1, 33):
                     index = 64 * nsc + 32 * reverse + step - 1
                     row = rows[index]
@@ -54,6 +73,13 @@ def replay(library, table, flat):
                     world.apply_force(plate, (0, 0, push))
                     world.apply_force(tip, (0, 0, -push))
                     world.step(DT)
+                    reports = world.contact_reports()
+                    compare_reports(reports, row, plate, tip)
+                    if step == 1:
+                        check.assertEqual(len(reports), 3)
+                        check.assertRaises(ValueError, world.step, -DT)
+                        reports[0].depth = float("nan")
+                        compare_reports(world.contact_reports(), row, plate, tip)
                     # Both files store the tip first regardless of insertion order.
                     for body, offset in ((tip, 5), (plate, 24)):
                         motion = world.motion(body)
@@ -102,6 +128,7 @@ def validation(library):
         check.assertRaises(ValueError, world.set_mesh_hertz)
         check.assertRaises(ValueError, world.attach_mesh, other, vertices, faces)
     check.assertRaises(IndexError, world.contact_load, body)
+    check.assertRaises(RuntimeError, world.contact_reports)
 
 
 if __name__ == "__main__":

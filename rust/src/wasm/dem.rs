@@ -522,6 +522,14 @@ pub extern "C" fn dem_rolling(pair: f64, wall: f64) -> bool {
 }
 
 #[no_mangle]
+pub extern "C" fn dem_mesh_rolling(coefficient: f64) -> bool {
+    SYSTEM.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|sim| sim.set_mesh_rolling_resistance(Some(coefficient)))
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn dem_set_spin(id: usize, x: f64, y: f64, z: f64) -> bool {
     SYSTEM.with_borrow_mut(|slot| {
         slot.as_mut()

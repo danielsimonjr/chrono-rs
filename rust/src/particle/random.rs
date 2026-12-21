@@ -1,23 +1,42 @@
 //! Seeded outlet distributions following ChRandomParticlePosition,
 //! ChRandomParticleVelocity and ChRandomParticleAlignment. All samples are
-//! local to the emitter. Directions and rotations use uniform sphere sampling.
+//! local to the emitter. The default uses uniform sphere sampling. The
+//! family-balancing mode follows Chrono on GCC/libstdc++, including its
+//! right-to-left evaluation of vector and quaternion constructor arguments.
 
 use crate::math::{Quat, Vec3};
 use std::f64::consts::TAU;
 
-/// SplitMix64 stream local to one emitter. Cloning preserves its current state.
+/// Local random stream. Public construction selects SplitMix64. Cloning
+/// preserves the current state, including a family emitter’s MT19937 stream.
 #[derive(Clone, Debug)]
-pub struct Rng(u64);
+pub struct Rng {
+    state: u64,
+    chrono: Option<Box<crate::distribution::Random>>,
+}
 
 impl Rng {
     pub fn new(seed: u32) -> Self {
-        Self(u64::from(seed))
+        Self {
+            state: u64::from(seed),
+            chrono: None,
+        }
     }
 
-    /// Uniform double in [0, 1), using the high 53 bits of each output.
+    pub(super) fn chrono(seed: u32) -> Self {
+        Self {
+            state: 0,
+            chrono: Some(Box::new(crate::distribution::Random::new(seed))),
+        }
+    }
+
+    /// Uniform double in `[0, 1)`.
     pub fn uniform(&mut self) -> f64 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
+        if let Some(rng) = &mut self.chrono {
+            return rng.get();
+        }
+        self.state = self.state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.state;
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         ((z ^ (z >> 31)) >> 11) as f64 / (1_u64 << 53) as f64
@@ -51,6 +70,13 @@ impl Position {
         let valid = |x: f64| x.is_finite() && x > 0.;
         match self {
             Self::Point => Some(Vec3::ZERO),
+            Self::Rectangle { width, height }
+                if valid(width) && valid(height) && rng.chrono.is_some() =>
+            {
+                let y = height * rng.uniform() - 0.5 * height;
+                let x = width * rng.uniform() - 0.5 * width;
+                Some(Vec3::new(x, y, 0.))
+            }
             Self::Rectangle { width, height } if valid(width) && valid(height) => Some(Vec3::new(
                 width * (rng.uniform() - 0.5),
                 height * (rng.uniform() - 0.5),
@@ -95,6 +121,13 @@ impl Velocity {
                 }
                 Some(direction.normalized() * rng.speed(min, max)?)
             }
+            Self::Isotropic { min, max } if rng.chrono.is_some() => {
+                // ChRandomParticleVelocityAnyDirection normalizes a cube draw.
+                let z = rng.uniform() - 0.5;
+                let y = rng.uniform() - 0.5;
+                let x = rng.uniform() - 0.5;
+                Some(Vec3::new(x, y, z).normalized() * rng.speed(min, max)?)
+            }
             Self::Isotropic { min, max } => {
                 let speed = rng.speed(min, max)?;
                 // Equal intervals of z cover equal areas on the unit sphere.
@@ -114,11 +147,18 @@ pub enum Alignment {
 }
 
 impl Alignment {
-    /// Return a unit quaternion. Uniform samples cover SO(3) with Haar measure.
+    /// Return a unit quaternion. With `Rng::new`, uniform samples cover SO(3)
+    /// with Haar measure. Family emitters use Chrono’s approximate alignment.
     pub fn sample(self, rng: &mut Rng) -> Option<Quat> {
         match self {
             Self::Fixed(q) => {
                 (q.is_finite() && q.norm() >= f64::MIN_POSITIVE).then(|| q.normalized())
+            }
+            Self::Uniform if rng.chrono.is_some() => {
+                // ChRandomParticleAlignmentUniform is approximate, unlike Haar.
+                let mut draw = || 1. - 2. * rng.uniform();
+                let (z, y, x, w) = (draw(), draw(), draw(), draw());
+                Some(Quat::new(w, x, y, z).normalized())
             }
             Self::Uniform => {
                 // Shoemake's construction samples the unit 3-sphere directly.

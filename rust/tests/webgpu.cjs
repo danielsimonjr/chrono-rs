@@ -833,7 +833,7 @@ const assert = require("node:assert/strict");
                     const sim = await createDem(source, {
                         ...impact, backend, device, meshes: [triangle], gravity: [0, 0, -8], adhesionRatio: 1,
                         damping: 8, friction: { coefficient, stiffness: 128, damping: 0 },
-                        rollingResistance: { wall: 1 / 64 },
+                        rollingResistance: coefficient === 0.6 ? { wall: 1 / 64 } : { wall: 1 / 8, mesh: 1 / 64 },
                         particles: [{ position: [0.25 + wallArm, -0.375, 1.125], angularVelocity: [0, 0, 1] }],
                     });
                     try {

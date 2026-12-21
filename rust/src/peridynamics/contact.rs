@@ -148,9 +148,20 @@ fn append_hit(
     let left = Endpoint::new(model, a, point);
     let right = Endpoint::new(model, b, point);
     let speed = normal.dot(right.velocity - left.velocity);
-    let target = material
-        .separation_speed(speed, penetration, dt)
-        .ok_or(Error::NumericalFailure)?;
+    let target = if penetration < 0. {
+        // ChContactNSC tests the predicted rebound against both the
+        // threshold and the positive gap, otherwise allowing closure.
+        let rebound = -speed * material.restitution;
+        if rebound > material.bounce_threshold && rebound * dt > -penetration {
+            rebound
+        } else {
+            penetration / dt
+        }
+    } else {
+        material
+            .separation_speed(speed, penetration, dt)
+            .ok_or(Error::NumericalFailure)?
+    };
     let u = normal
         .cross(if normal.x.abs() < 0.8 {
             Vec3::X

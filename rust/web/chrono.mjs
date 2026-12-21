@@ -574,6 +574,56 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             counts.bodies++;
             return rearChassisHandles(data);
         },
+        // Read-only static track layout. "left" and "right" select M113 presets.
+        // A positive missingDistance signals an open, undersized chain.
+        singlePinTrack(spec) {
+            const model = spec === "left" ? 1 : spec === "right" ? 2 : 0;
+            if (!model) {
+                check(spec && typeof spec === "object");
+                const { count, sprocketRadius, idlerRadius, wheelRadius, pitch, height,
+                    sprocket, idler, roadWheels, ...unknown } = spec;
+                check(!Object.keys(unknown).length && Array.isArray(roadWheels)
+                    && roadWheels.length >= 1 && roadWheels.length <= 4096);
+                writeVectors(wasm, wasm.mesh_values,
+                    [count, sprocketRadius, idlerRadius, wheelRadius, pitch, height],
+                    vector(sprocket), vector(idler), ...Array.from(roadWheels, vector));
+            }
+            const data = Array.from(geometryResult(wasm, wasm.track_single_pin(model)));
+            const count = (data.length - 6) / 10;
+            check(Number.isInteger(count) && count > 0);
+            const shoes = Array.from({ length: count }, (_, i) => {
+                const j = 3 + i * 7;
+                return { position: data.slice(j, j + 3), orientation: data.slice(j + 3, j + 7) };
+            });
+            const start = 3 + count * 7;
+            const pins = Array.from({ length: count + 1 }, (_, i) =>
+                data.slice(start + i * 3, start + i * 3 + 3));
+            return { ccw: Boolean(data[0]), missingDistance: data[1], closureError: data[2], shoes, pins };
+        },
+        // Raw ChSprocketSinglePin callback candidates, including positive gaps.
+        // A is the gear and B the shoe. A guide hit uses the lateral pin.
+        m113SprocketContacts(gear, shoe, lateral = true) {
+            check(typeof lateral === "boolean");
+            writeVectors(wasm, wasm.mesh_values, ...manifoldPose(gear), ...manifoldPose(shoe));
+            const data = Array.from(geometryResult(wasm, wasm.track_m113_contacts(lateral)));
+            check(data.length === 1 + 12 * data[0]);
+            return Array.from({ length: data[0] }, (_, i) => {
+                const j = 1 + 12 * i;
+                return { guide: Boolean(data[j]), depth: data[j + 1], effectiveRadius: data[j + 2],
+                    normal: data.slice(j + 3, j + 6), pointA: data.slice(j + 6, j + 9), pointB: data.slice(j + 9, j + 12) };
+            });
+        },
+        // Four points per tooth in the XY drawing plane; a CCW arc joins points 1 and 2.
+        m113SprocketProfile() {
+            const data = Array.from(geometryResult(wasm, wasm.track_m113_profile()));
+            check(data.length === 130);
+            return Array.from({ length: 10 }, (_, i) => {
+                const j = 13 * i;
+                const points = Array.from({ length: 4 }, (_, k) => data.slice(j + k * 2, j + k * 2 + 2));
+                return { points, center: data.slice(j + 8, j + 10), radius: data[j + 10],
+                    angles: data.slice(j + 11, j + 13) };
+            });
+        },
         // Local Z is the axis. Height spans the flat faces of a cylinder
         // or the centers of the two hemispheres of a capsule.
         // Explicit principal moments override any shape defaults. Mesh
@@ -2503,6 +2553,24 @@ export async function createFluid(source, options) {
             check(Number.isFinite(dt) && ["midpoint", "euler", "symplectic"].includes(method));
             check(method === "symplectic" ? wasm.fluid_step_symplectic?.(dt) : wasm.fluid_step(dt, method === "euler"));
         },
+        // Align a step boundary with the delay to resolve the initial acceleration jump.
+        stepPiston(dt, { moving, fixed = [], delay = 0.25, stroke = 0.2, frequency = 1 } = {}) {
+            check([dt, delay, stroke, frequency].every(Number.isFinite));
+            check(Array.isArray(moving) && moving.length > 0 && Array.isArray(fixed));
+            const points = new Float64Array(3 * (moving.length + fixed.length));
+            let offset = 0;
+            for (const group of [moving, fixed]) {
+                for (const point of group) {
+                    points.set(vector(point), offset);
+                    offset += 3;
+                }
+            }
+            writeVectors(wasm, wasm.mesh_values, points);
+            check(wasm.fluid_step_piston?.(dt, delay, stroke, frequency, moving.length) === 9);
+            const data = geometryResult(wasm, 9);
+            return { displacement: data[0], velocity: data[1], acceleration: data[2],
+                force: Array.from(data.slice(3, 6)), impulse: Array.from(data.slice(6)) };
+        },
         timeStepLimits() { return fluidLimits(wasm, wasm.fluid_time_step_limits); },
         stepAdaptive(maxDt, method = "midpoint") {
             if (method === "symplectic") return adaptiveFluidStep(wasm.fluid_step_symplectic_adaptive, maxDt);
@@ -3222,6 +3290,13 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     if (flags) {
         writeVectors(wasm, wasm.mesh_values, flags);
         check(wasm.peri_contact(radius, ...material) === 0);
+        // Optional Bullet sphere queries use [node, projectile] envelopes in meters.
+        const envelopes = contact.projectileEnvelopes;
+        if (envelopes !== undefined) {
+            check(Array.isArray(envelopes) && envelopes.length === 2 &&
+                envelopes.every(v => Number.isFinite(v) && v >= 0));
+            check(wasm.peri_projectile_envelopes?.(...envelopes) === 0);
+        }
         if (obstacleCount) {
             writeVectors(wasm, wasm.mesh_values, obstacleData);
             check(wasm.peri_obstacles() === obstacleCount);
@@ -3238,6 +3313,14 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
             if (broken === -2) throw new RangeError("Peridynamics solver did not converge");
             check(broken >= 0);
             return broken;
+        },
+        // Committed damage only. Fractured includes broken bonds.
+        damage() {
+            const size = wasm.peri_damage?.();
+            check(size === 5);
+            const [intact, fractured, broken, fracture, failure] = geometryResult(wasm, size);
+            return { intact, fractured, broken, firstFractureTime: fracture < 0 ? null : fracture,
+                firstBreakTime: failure < 0 ? null : failure };
         },
         liquidState() {
             check(fluid);
@@ -5511,10 +5594,11 @@ export async function createDem(source, { radius, mass, stiffness, damping, grav
     }
     if (rollingResistance !== undefined) {
         check(rollingResistance !== null && typeof rollingResistance === "object" && !Array.isArray(rollingResistance));
-        const { pair = 0, wall = 0 } = rollingResistance;
+        const { pair = 0, wall = 0, mesh } = rollingResistance;
         check([pair, wall].every(value => Number.isFinite(value) && value >= 0));
         check(wasm.dem_rolling(pair, wall));
-        rollingResistance = { pair, wall };
+        if (mesh !== undefined) check(Number.isFinite(mesh) && mesh >= 0 && wasm.dem_mesh_rolling?.(mesh));
+        rollingResistance = { pair, wall, mesh };
     }
     if (cohesionRatio || adhesionRatio) {
         check(typeof wasm.dem_attraction === "function" && wasm.dem_attraction(cohesionRatio, adhesionRatio));
@@ -7277,16 +7361,38 @@ function armPose(values, i = 0) {
     return { position: values.slice(i, i + 3), rotation: values.slice(i + 3, i + 7) };
 }
 
-// Marker geometry and static holding torques of IndustrialRobot6dof.
+// Marker geometry, gravity compensation and inverse dynamics of IndustrialRobot6dof.
 export async function createIndustrialArm(source, {
-    lengths, base = { position: [0, 0, 0], rotation: [1, 0, 0, 0] }, masses = [1, 1, 1, 1, 1, 1], ...extra
+    lengths, base = { position: [0, 0, 0], rotation: [1, 0, 0, 0] }, masses = [1, 1, 1, 1, 1, 1], payload, ...extra
 } = {}) {
     check(!Object.keys(extra).length && lengths?.length === 4 && masses?.length === 6);
     const wasm = await instantiate(source);
-    writeVectors(wasm, wasm.mesh_values, lengths, packArmPose(base), masses);
+    const attached = [];
+    if (payload !== undefined) {
+        check(payload && typeof payload === "object");
+        // Kilograms, tool-local COM offset (m) and diagonal central inertia (kg m²).
+        const { mass, offset = [0, 0, 0], inertia = [0, 0, 0], ...unknown } = payload;
+        check(!Object.keys(unknown).length && Number.isFinite(mass) && mass > 0);
+        attached.push([mass], vector(offset), vector(inertia));
+    }
+    writeVectors(wasm, wasm.mesh_values, lengths, packArmPose(base), masses, ...attached);
     const data = Array.from(geometryResult(wasm, wasm.industrial_arm_new()));
     return {
         frames: Array.from({ length: 7 }, (_, i) => armPose(data, 7 * i)),
+        // Radians and seconds in shoulder-to-tool order. Returns six motor torques in N m.
+        // Load on the tool: world force and moment, tool-local offset from the tool center.
+        inverseDynamics(joints, rates, accelerations, gravity = [0, -9.81, 0], load = undefined) {
+            check(joints?.length === 6 && rates?.length === 6 && accelerations?.length === 6);
+            const wrench = [];
+            if (load !== undefined) {
+                check(load && typeof load === "object" && !Array.isArray(load) && !ArrayBuffer.isView(load));
+                const { force = [0, 0, 0], moment = [0, 0, 0], offset = [0, 0, 0], ...extra } = load;
+                check(!Object.keys(extra).length);
+                wrench.push(vector(force), vector(moment), vector(offset));
+            }
+            writeVectors(wasm, wasm.mesh_values, joints, rates, accelerations, vector(gravity), ...wrench);
+            return Array.from(geometryResult(wasm, wasm.industrial_arm_inverse()));
+        },
         sample(joints, gravity = [0, -9.81, 0]) {
             check(joints?.length === 6);
             writeVectors(wasm, wasm.mesh_values, joints, vector(gravity));
@@ -7861,6 +7967,12 @@ export async function createPathSteering(source, path, options = {}) {
     check(wasm.path_steering_init && wasm.path_steering_init(closed, rear, lookahead, ...vector(gains)));
     const writePose = pose => writeVectors(wasm, wasm.mesh_values, packArmPose(pose));
     return {
+        trackedSegment() {
+            check(typeof wasm.path_steering_segment === "function");
+            const index = wasm.path_steering_segment();
+            check(index >= 0);
+            return index;
+        },
         reset(pose) {
             writePose(pose);
             check(wasm.path_steering_reset());

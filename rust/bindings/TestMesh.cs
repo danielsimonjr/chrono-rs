@@ -46,6 +46,27 @@ class TestMesh {
         for (int i = 0; i < 6; i++) Compare(row, offset+13+i, load[i], 1e-10);
     }
 
+    static void CompareReports(ContactReport[] reports, string[] row, int plate, int tip) {
+        // C++ records plate-to-tip geometry and forces on the tip in both orders.
+        Compare(row, 4, reports.Length);
+        for (int i = 0; i < reports.Length; i++) {
+            var hit = reports[i];
+            Compare(row, 3, hit.Time);
+            bool forward = hit.A == plate && hit.B == tip;
+            if (!forward && !(hit.A == tip && hit.B == plate))
+                throw new Exception("Incorrect contact body IDs");
+            double s = forward ? 1 : -1;
+            var values = new[] {
+                hit.Depth, s*hit.Nx, s*hit.Ny, s*hit.Nz,
+                forward ? hit.Ax : hit.Bx, forward ? hit.Ay : hit.By, forward ? hit.Az : hit.Bz,
+                forward ? hit.Bx : hit.Ax, forward ? hit.By : hit.Ay, forward ? hit.Bz : hit.Az,
+                hit.Radius, s*hit.Fx, s*hit.Fy, s*hit.Fz, s*hit.Tx, s*hit.Ty, s*hit.Tz
+            };
+            for (int k = 0; k < values.Length; k++)
+                Compare(row, 43 + 17*i + k, values[k], k < 11 ? 1e-12 : 1e-10);
+        }
+    }
+
     static void Replay(string path, bool flat) {
         var rows = File.ReadAllLines(path);
         if (rows.Length != 128) throw new Exception("Expected four 32-step trajectories");
@@ -58,6 +79,7 @@ class TestMesh {
                 int second = Add(world, reverse != 0, flat);
                 int plate = reverse == 0 ? first : second;
                 int tip = reverse == 0 ? second : first;
+                if (world.GetContactReports().Length != 0) throw new Exception("Unexpected initial contacts");
                 for (int step = 1; step <= 32; step++) {
                     double push = step <= 12 ? 64 : -512;
                     world.ApplyForce(plate, new double[] {0, 0, push});
@@ -71,6 +93,14 @@ class TestMesh {
                     Compare(row, 2, step);
                     CompareBody(world, tip, row, 5);
                     CompareBody(world, plate, row, 24);
+                    var reports = world.GetContactReports();
+                    CompareReports(reports, row, plate, tip);
+                    if (step == 1) {
+                        if (reports.Length != 3) throw new Exception("Missing vertex contacts");
+                        RejectOperation(() => world.Step(-Dt));
+                        reports[0].Depth = Double.NaN;
+                        CompareReports(world.GetContactReports(), row, plate, tip);
+                    }
                 }
             }
         }
@@ -80,6 +110,12 @@ class TestMesh {
         try { action(); }
         catch (ArgumentException) { return; }
         throw new Exception("Expected invalid mesh operation to fail");
+    }
+
+    static void RejectOperation(Action action) {
+        try { action(); }
+        catch (InvalidOperationException) { return; }
+        throw new Exception("Expected invalid world operation to fail");
     }
 
     static void InvalidInputs() {
@@ -105,6 +141,7 @@ class TestMesh {
             Reject(() => world.SetNsc(0.1, 0.1));
         }
         Reject(() => world.GetContactLoad(0));
+        RejectOperation(() => world.GetContactReports());
     }
 
     static void Main(string[] args) {

@@ -1,5 +1,6 @@
 //! Seeded rigid particle emission and event processing based on Chrono's
-//! particlefactory. A batch is integrated before testing detector crossings.
+//! particlefactory. A batch is integrated before testing detector crossings
+//! unless the separate box remover and rectangle processor are enabled.
 pub mod event;
 pub mod flow;
 pub mod random;
@@ -13,7 +14,8 @@ use crate::{
 use event::{Stats, Trigger};
 use flow::Flow;
 use random::{Alignment, Position, Rng, Velocity};
-use shape::Family;
+pub use shape::FamilyMode;
+use shape::{Balance, Family};
 
 /// Bound the worst-case contact pair buffer even for coincident point sources.
 pub const MAX_ACTIVE: usize = 2048;
@@ -68,11 +70,20 @@ impl Config {
         }
     }
 
-    fn generate(&self, rng: &mut Rng, dt: f64, source: SourceMotion) -> Option<Body> {
+    fn generate(
+        &self,
+        rng: &mut Rng,
+        balance: Option<&mut Balance>,
+        dt: f64,
+        source: SourceMotion,
+    ) -> Option<Body> {
         let q = source.frame.rotation;
         let offset = q.rotate(self.position.sample(rng)?);
         let orientation = q * self.alignment.sample(rng)?;
-        let mut body = shape::sample(&self.families, rng)?;
+        let mut body = match balance {
+            Some(mix) => mix.sample(&self.families, rng)?,
+            None => shape::sample(&self.families, rng)?,
+        };
         body.orientation = orientation;
         body.position = source.frame.position + offset;
         let owner = source.velocity + source.angular_velocity.cross(offset);
@@ -94,16 +105,74 @@ impl Config {
 }
 
 #[derive(Clone, Debug)]
+struct BoxProcessor {
+    remover: Trigger,
+    detector: Trigger,
+    margin: f64,
+    removed: Stats,
+    // Only previously observed survivors have a sample. The pending batch
+    // is appended after these bodies and first observed on the next step.
+    sampled: Vec<Vec3>,
+}
+
+impl BoxProcessor {
+    fn process(&mut self, bodies: &[Body], trial: &mut System, events: &mut Stats) -> Option<()> {
+        let mut next = Vec::with_capacity(bodies.len());
+        for (i, body) in bodies.iter().enumerate() {
+            let current = body.position;
+            if self.remover.matches(current, current)? {
+                self.removed.record(body.mass())?;
+                continue;
+            }
+            if let Some(&previous) = self.sampled.get(i) {
+                if self
+                    .detector
+                    .crossing(previous, current, Some(self.margin))?
+                    .is_some()
+                {
+                    events.record(body.mass())?;
+                }
+            }
+            trial.add_body(body.clone());
+            next.push(current);
+        }
+        self.sampled = next;
+        Some(())
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct Emitter {
     config: Config,
     rng: Rng,
+    balance: Option<Balance>,
+    processor: Option<BoxProcessor>,
     particles: Vec<Body>,
     time: f64,
     events: Stats,
 }
 
 impl Emitter {
-    pub fn new(mut config: Config, seed: u32) -> Option<Self> {
+    /// Independent draws with per-particle weights and the SplitMix64 stream.
+    pub fn new(config: Config, seed: u32) -> Option<Self> {
+        Self::init(config, Rng::new(seed), None)
+    }
+
+    /// Balance accumulated births by count or mass as in
+    /// `ChRandomShapeCreatorFromFamilies`. All weights must be positive.
+    /// This selection is independent of the emission rate and reservoirs.
+    ///
+    /// Reproduce the Linux GCC/libstdc++ ChRandom stream locally, including
+    /// the rectangular outlet, approximate uniform alignment, normalized
+    /// cube direction, constant creators and two jitter draws. Variable
+    /// scale or speed uses this same stream as a reproducible extension.
+    /// C++ distributions with their own random_device seed are independent.
+    pub fn from_families(config: Config, seed: u32, mode: FamilyMode) -> Option<Self> {
+        let balance = Balance::new(&config.families, mode)?;
+        Self::init(config, Rng::chrono(seed), Some(balance))
+    }
+
+    fn init(mut config: Config, rng: Rng, balance: Option<Balance>) -> Option<Self> {
         let norm = config.frame.rotation.norm();
         if !config.gravity.is_finite()
             || !norm.is_finite()
@@ -117,10 +186,17 @@ impl Emitter {
             trigger.matches(Vec3::ZERO, Vec3::ZERO)?;
         }
         // Check material bounds and all distributions without consuming a draw.
-        config.generate(&mut Rng::new(seed), 0., config.stationary_outlet())?;
+        config.generate(
+            &mut rng.clone(),
+            balance.clone().as_mut(),
+            0.,
+            config.stationary_outlet(),
+        )?;
         Some(Self {
             config,
-            rng: Rng::new(seed),
+            rng,
+            balance,
+            processor: None,
             particles: Vec::new(),
             time: 0.,
             events: Stats::default(),
@@ -140,8 +216,44 @@ impl Emitter {
         self.events
     }
 
+    /// Before the first step, enable the processor order from
+    /// `demo_MBS_emit_processor`. Requires a non-removing rectangle trigger.
+    /// Each step first discards existing bodies matched by the box, then
+    /// records crossings among survivors, then integrates them and the new
+    /// births together. A crossing requires two consecutive observations
+    /// within the positive detector margin (metres). A particle can miss
+    /// detection if it advances farther than the margin in one step.
+    /// Removal frees capacity but never refunds the emission reservoirs.
+    pub fn set_box_remover(&mut self, remover: Trigger, margin: f64) -> bool {
+        let Some(detector @ Trigger::Rectangle { .. }) = self.config.trigger else {
+            return false;
+        };
+        if self.time != 0.
+            || self.config.remove
+            || !matches!(remover, Trigger::Box { .. })
+            || remover.matches(Vec3::ZERO, Vec3::ZERO).is_none()
+            || !margin.is_finite()
+            || margin <= 0.
+        {
+            return false;
+        }
+        self.processor = Some(BoxProcessor {
+            remover,
+            detector,
+            margin,
+            removed: Stats::default(),
+            sampled: Vec::new(),
+        });
+        true
+    }
+
+    /// Cumulative removals by the separate box processor, if configured.
+    pub fn removals(&self) -> Option<Stats> {
+        self.processor.as_ref().map(|p| p.removed)
+    }
+
     /// Advance the complete batch or leave particles, counters, time and
-    /// random stream unchanged. The active limit applies before removals.
+    /// random stream unchanged. The active limit applies at integration.
     pub fn step(&mut self, dt: f64) -> Option<()> {
         self.advance(dt, self.config.stationary_outlet())
     }
@@ -180,23 +292,41 @@ impl Emitter {
         let mut flow = self.config.flow.clone();
         flow.advance(dt)?;
         let mut rng = self.rng.clone();
+        let mut balance = self.balance.clone();
         let mut trial = System::new(self.config.gravity);
-        for body in &self.particles {
-            trial.add_body(body.clone());
+        let mut processor = self.processor.clone();
+        let mut events = self.events;
+        if let Some(processor) = &mut processor {
+            processor.process(&self.particles, &mut trial, &mut events)?;
+        } else {
+            for body in &self.particles {
+                trial.add_body(body.clone());
+            }
         }
         while flow.due() {
             if trial.bodies().len() >= MAX_ACTIVE {
                 return None;
             }
-            let body = self.config.generate(&mut rng, dt, source)?;
+            let body = self
+                .config
+                .generate(&mut rng, balance.as_mut(), dt, source)?;
             flow.record(body.mass())?;
             trial.add_body(body);
         }
-        let previous: Vec<_> = trial.bodies().iter().map(|b| b.position).collect();
+        let post = self.config.trigger.filter(|_| processor.is_none());
+        let previous = post.map(|trigger| {
+            (
+                trigger,
+                trial
+                    .bodies()
+                    .iter()
+                    .map(|b| b.position)
+                    .collect::<Vec<_>>(),
+            )
+        });
         trial.step(dt).ok()?;
         let mut particles = trial.into_bodies();
-        let mut events = self.events;
-        if let Some(trigger) = self.config.trigger {
+        if let Some((trigger, previous)) = previous {
             let mut keep = 0;
             for (i, start) in previous.into_iter().enumerate() {
                 if trigger.matches(start, particles[i].position)? {
@@ -213,8 +343,10 @@ impl Emitter {
         self.time = time;
         self.config.flow = flow;
         self.events = events;
+        self.processor = processor;
         self.particles = particles;
         self.rng = rng;
+        self.balance = balance;
         Some(())
     }
 }

@@ -1,5 +1,5 @@
 //! Rigid particle generators based on ChRandomShapeCreatorFromFamilies.
-//! Each draw is independent, using count weights and a uniform scale.
+//! Independent weighted draws or an adaptive count or mass mixture.
 
 use super::random::Rng;
 use crate::geometry::{Capsule, Cuboid, Cylinder, Sphere};
@@ -24,7 +24,8 @@ pub struct Family {
     pub shape: Shape,
     /// Homogeneous material density in kg/m³.
     pub density: f64,
-    /// Relative probability per particle. Zero disables this family.
+    /// Relative weight. Zero disables a family in independent draws.
+    /// Balanced mixtures require positive weights.
     pub weight: f64,
     /// Positive lower bound for the uniform scale.
     pub min_scale: f64,
@@ -72,13 +73,68 @@ impl Family {
     }
 }
 
-/// Generate a stationary, collision-enabled solid at the origin. Draw the
-/// family first, then apply one scale factor to all its dimensions. Every
-/// successful sample consumes exactly two uniform draws.
-///
-/// Empty mixtures, all-zero weights, invalid families and unrepresentable
-/// mass or inertia at either scale bound are rejected before drawing.
-pub fn sample(families: &[Family], rng: &mut Rng) -> Option<Body> {
+/// Quantity used by ChRandomShapeCreatorFromFamilies to track the mix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FamilyMode {
+    Count,
+    Mass,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Balance {
+    mode: FamilyMode,
+    targets: Vec<f64>,
+    emitted: Vec<f64>,
+}
+
+impl Balance {
+    pub(super) fn new(families: &[Family], mode: FamilyMode) -> Option<Self> {
+        validate(families)?;
+        let sum: f64 = families.iter().map(|f| f.weight).sum();
+        let scale = 1. / sum;
+        let targets: Vec<_> = families.iter().map(|f| f.weight * scale).collect();
+        // Chrono falls back to the starting index on exact ties, so even a
+        // zero-weight creator could win. Require only active families here.
+        if targets.iter().any(|&p| !p.is_finite() || p <= 0.) {
+            return None;
+        }
+        Some(Self {
+            mode,
+            targets,
+            emitted: vec![0.; families.len()],
+        })
+    }
+
+    pub(super) fn sample(&mut self, families: &[Family], rng: &mut Rng) -> Option<Body> {
+        let total: f64 = self.emitted.iter().sum();
+        if !total.is_finite() {
+            return None;
+        }
+        // Chrono multiplies the draw by n-1, so the scan never starts
+        // on the last of multiple families. Exact ties make a full loop.
+        let n = families.len();
+        let start = ((n - 1) as f64 * rng.uniform()) as usize;
+        let index = (start..n)
+            .chain(0..start)
+            .find(|&i| total == 0. || self.emitted[i] / total < self.targets[i])
+            .unwrap_or(start);
+        let f = &families[index];
+        // ChConstantDistribution consumes no random word.
+        let scale = if f.min_scale == f.max_scale {
+            f.min_scale
+        } else {
+            f.min_scale + rng.uniform() * (f.max_scale - f.min_scale)
+        };
+        let body = f.body(scale.min(f.max_scale))?;
+        self.emitted[index] += match self.mode {
+            FamilyMode::Count => 1.,
+            FamilyMode::Mass => body.mass(),
+        };
+        self.emitted[index].is_finite().then_some(body)
+    }
+}
+
+fn validate(families: &[Family]) -> Option<f64> {
     let mut largest = 0.0_f64;
     for f in families {
         if !f.weight.is_finite()
@@ -100,6 +156,17 @@ pub fn sample(families: &[Family], rng: &mut Rng) -> Option<Body> {
     if largest == 0.0 {
         return None;
     }
+    Some(largest)
+}
+
+/// Generate a stationary, collision-enabled solid at the origin. Draw the
+/// family first, then apply one scale factor to all its dimensions. Every
+/// successful sample consumes exactly two uniform draws.
+///
+/// Empty mixtures, all-zero weights, invalid families and unrepresentable
+/// mass or inertia at either scale bound are rejected before drawing.
+pub fn sample(families: &[Family], rng: &mut Rng) -> Option<Body> {
+    let largest = validate(families)?;
     // Scaling by the largest weight prevents overflow when summing.
     let total: f64 = families.iter().map(|f| f.weight / largest).sum();
     let target = rng.uniform() * total;

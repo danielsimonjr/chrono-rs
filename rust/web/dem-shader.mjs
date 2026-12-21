@@ -52,6 +52,7 @@ struct Parameters {
     boundaries: array<Boundary, 64>,
     meshCount: f32,
     faceCount: f32,
+    meshRolling: f32,
     meshes: array<Mesh, 64>,
 }
 
@@ -309,7 +310,7 @@ fn meshContact(mesh: Mesh, triangles: u32, slot: u32,
             return result;
         }
         let hit = contact(normal, overlap, relative, mesh.spin.w, radius - 0.5 * overlap,
-                          spin, mesh.spin.xyz - spin, vec3<f32>(0.0), params.wallRolling,
+                          spin, mesh.spin.xyz - spin, vec3<f32>(0.0), params.meshRolling,
                           params.wallMaterial, params.attraction.y, slot, law);
         if (hit.invalid) {
             result.invalid = true;

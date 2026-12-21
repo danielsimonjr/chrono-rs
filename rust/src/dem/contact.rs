@@ -79,6 +79,7 @@ pub(super) struct ContactSolver<'a> {
     pub friction: Option<Friction>,
     pub multi_step: bool,
     pub rolling: [f64; 2],
+    pub mesh_rolling: f64,
     pub attraction: [f64; 2],
     pub materials: Option<([Effective; 2], f64)>,
     pub dt: f64,
@@ -120,7 +121,11 @@ impl ContactSolver<'_> {
             _ => other,
         };
         let wall = usize::from(!matches!(key, Contact::Pair(..)));
-        let coefficient = self.rolling[wall];
+        let coefficient = if matches!(key, Contact::Mesh(..)) {
+            self.mesh_rolling
+        } else {
+            self.rolling[wall]
+        };
         let attraction = self.attraction[wall];
         let speed = relative.dot(normal);
         let mut effective_mass = if wall == 1 { self.mass } else { self.mass / 2. };

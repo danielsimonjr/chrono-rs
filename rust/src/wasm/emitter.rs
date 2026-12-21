@@ -8,7 +8,7 @@ use crate::{
         flow::{Flow, Rate},
         random::{Alignment, Position, Velocity},
         shape::{Family, Shape},
-        Config, Emitter, SourceMotion,
+        Config, Emitter, FamilyMode, SourceMotion,
     },
 };
 use std::cell::RefCell;
@@ -155,23 +155,73 @@ fn decode(a: &Input, chrono: bool) -> Option<Config> {
 /// Invalid configurations leave any running simulation intact.
 #[no_mangle]
 pub extern "C" fn emitter_init(seed: u32) -> i32 {
-    init(seed, false)
+    init(seed, false, None)
 }
 
 #[no_mangle]
 pub extern "C" fn emitter_init_chrono(seed: u32) -> i32 {
-    init(seed, true)
+    init(seed, true, None)
 }
 
-fn init(seed: u32, chrono: bool) -> i32 {
-    let Some(emitter) = CONFIG
-        .with_borrow(|a| decode(a, chrono))
-        .and_then(|config| Emitter::new(config, seed))
+/// Opt-in family balancing, independent of the flow budget mode.
+#[no_mangle]
+pub extern "C" fn emitter_init_families(seed: u32, chrono: u32, mass: u32) -> i32 {
+    if chrono > 1 || mass > 1 {
+        return 0;
+    }
+    let mode = if mass == 1 {
+        FamilyMode::Mass
+    } else {
+        FamilyMode::Count
+    };
+    init(seed, chrono == 1, Some(mode))
+}
+
+fn init(seed: u32, chrono: bool, balance: Option<FamilyMode>) -> i32 {
+    let Some(emitter) =
+        CONFIG
+            .with_borrow(|a| decode(a, chrono))
+            .and_then(|config| match balance {
+                Some(mode) => Emitter::from_families(config, seed, mode),
+                None => Emitter::new(config, seed),
+            })
     else {
         return 0;
     };
     EMITTER.with(|state| state.replace(Some(emitter)));
     1
+}
+
+/// xyz, wxyz and full box lengths in the first ten entries of emitter_buffer.
+#[no_mangle]
+pub extern "C" fn emitter_set_box_remover(outside: u32, margin: f64) -> bool {
+    if outside > 1 {
+        return false;
+    }
+    let remover = CONFIG.with_borrow(|a| Trigger::Box {
+        frame: Frame {
+            position: Vec3::new(a[0], a[1], a[2]),
+            rotation: Quat::new(a[3], a[4], a[5], a[6]),
+        },
+        lengths: Vec3::new(a[7], a[8], a[9]),
+        outside: outside == 1,
+    });
+    EMITTER.with_borrow_mut(|state| {
+        state
+            .as_mut()
+            .is_some_and(|e| e.set_box_remover(remover, margin))
+    })
+}
+
+/// Cumulative kg removed by the box, or NaN if unconfigured.
+#[no_mangle]
+pub extern "C" fn emitter_removed_mass() -> f64 {
+    EMITTER.with_borrow(|state| {
+        state
+            .as_ref()
+            .and_then(Emitter::removals)
+            .map_or(f64::NAN, |s| s.mass)
+    })
 }
 
 #[no_mangle]

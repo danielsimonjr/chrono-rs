@@ -19,6 +19,12 @@ pub struct NeighborGrid {
     pairs: Vec<(usize, usize)>,
 }
 
+struct Search {
+    sources: usize,
+    inclusive: bool,
+    limit: usize,
+}
+
 impl NeighborGrid {
     /// Reuse the most recent successful search for additional passes over
     /// the same positions. Only valid until the next search starts.
@@ -44,15 +50,35 @@ impl NeighborGrid {
         support_radius: f64,
         domain: PeriodicDomain,
     ) -> Option<&[(usize, usize)]> {
-        let stencil = domain.stencil(support_radius)?;
-        self.scan(
-            positions,
-            support_radius,
-            false,
-            usize::MAX,
-            stencil,
-            |a, b| domain.displacement(a, b),
-        )
+        self.fluid_pairs(positions, positions.len(), support_radius, Some(domain))
+    }
+
+    /// Append walls after the fluid particles. Only fluid points enter the
+    /// spatial index, so walls query nearby fluid without generating any
+    /// wall-wall candidates, even when many layers share a cell.
+    pub(crate) fn fluid_pairs(
+        &mut self,
+        positions: &[Vec3],
+        particles: usize,
+        radius: f64,
+        domain: Option<PeriodicDomain>,
+    ) -> Option<&[(usize, usize)]> {
+        if particles > positions.len() || !radius.is_finite() || radius <= 0. {
+            return None;
+        }
+        let search = Search {
+            sources: particles,
+            inclusive: false,
+            limit: usize::MAX,
+        };
+        if let Some(domain) = domain {
+            let stencil = domain.stencil(radius)?;
+            self.scan(positions, radius, search, stencil, |a, b| {
+                domain.displacement(a, b)
+            })
+        } else {
+            self.open(positions, radius, search)
+        }
     }
 
     /// Peridynamic horizons include their boundary. Stop dense clouds
@@ -67,11 +93,27 @@ impl NeighborGrid {
         if !support_radius.is_finite() || support_radius <= 0.0 {
             return None;
         }
+        self.open(
+            positions,
+            support_radius,
+            Search {
+                sources: positions.len(),
+                inclusive,
+                limit,
+            },
+        )
+    }
+
+    fn open(
+        &mut self,
+        positions: &[Vec3],
+        support_radius: f64,
+        search: Search,
+    ) -> Option<&[(usize, usize)]> {
         self.scan(
             positions,
             support_radius,
-            inclusive,
-            limit,
+            search,
             |p| [p.x, p.y, p.z].map(|v| open_stencil(v, support_radius)),
             |a, b| a - b,
         )
@@ -81,15 +123,14 @@ impl NeighborGrid {
         &mut self,
         positions: &[Vec3],
         support_radius: f64,
-        inclusive: bool,
-        limit: usize,
+        search: Search,
         stencil: impl Fn(Vec3) -> [[i64; 3]; 3],
         displacement: impl Fn(Vec3, Vec3) -> Vec3,
     ) -> Option<&[(usize, usize)]> {
         self.heads.clear();
         self.next.clear();
         self.pairs.clear();
-        self.next.reserve(positions.len());
+        self.next.try_reserve(search.sources).ok()?;
         let radius_sq = support_radius * support_radius;
         for (j, &p) in positions.iter().enumerate() {
             if !p.is_finite() {
@@ -103,7 +144,7 @@ impl NeighborGrid {
                         let mut current = self.heads.get(&[x, y, z]).copied();
                         while let Some(i) = current {
                             let delta = displacement(p, positions[i]);
-                            let in_range = if inclusive {
+                            let in_range = if search.inclusive {
                                 delta.norm() <= support_radius
                             } else if radius_sq.is_normal() {
                                 delta.norm_squared() < radius_sq
@@ -111,9 +152,10 @@ impl NeighborGrid {
                                 delta.norm() < support_radius
                             };
                             if in_range {
-                                if self.pairs.len() == limit {
+                                if self.pairs.len() == search.limit {
                                     return None;
                                 }
+                                self.pairs.try_reserve(1).ok()?;
                                 self.pairs.push((i, j));
                             }
                             current = self.next[i];
@@ -122,7 +164,9 @@ impl NeighborGrid {
                 }
             }
             // Only prior particles are present, excluding self and duplicates.
-            self.next.push(self.heads.insert(key, j));
+            if j < search.sources {
+                self.next.push(self.heads.insert(key, j));
+            }
         }
         self.pairs.sort_unstable();
         Some(&self.pairs)
@@ -141,6 +185,24 @@ fn open_stencil(value: f64, radius: f64) -> [i64; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn walls_do_not_pair_with_each_other() {
+        let domain =
+            PeriodicDomain::new(Vec3::ZERO, Vec3::new(1., 1., 1.), [true, false, false]).unwrap();
+        let mut grid = NeighborGrid::default();
+        let mut points = vec![Vec3::X * 0.99, Vec3::X * 0.01];
+        points.resize(1026, Vec3::ZERO);
+        for boundary in [None, Some(domain)] {
+            let pairs = grid.fluid_pairs(&points, 2, 0.05, boundary).unwrap();
+            assert_eq!(pairs.len(), if boundary.is_some() { 2049 } else { 1024 });
+            assert!(pairs.iter().all(|&(i, j)| i < 2 && i < j));
+            assert!(grid
+                .fluid_pairs(&points, 0, 0.05, boundary)
+                .unwrap()
+                .is_empty());
+        }
+    }
 
     #[test]
     fn matches_brute_force_after_motion_and_support_changes() {

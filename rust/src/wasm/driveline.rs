@@ -212,3 +212,100 @@ pub extern "C" fn track_bias() -> f64 {
         .with_borrow(|bytes| track::simple_bias(std::str::from_utf8(bytes).ok()?))
         .unwrap_or(f64::NAN)
 }
+
+// Custom dimensions followed by sprocket, idler, and road wheel centers.
+fn read_track(data: &[f64]) -> Option<track::SinglePinSpec> {
+    let [count, sprocket_radius, idler_radius, wheel_radius, pitch, height, coords @ ..] = data
+    else {
+        return None;
+    };
+    let (points, extra) = coords.as_chunks::<3>();
+    if !extra.is_empty() || !(3..=4098).contains(&points.len()) {
+        return None;
+    }
+    let xyz = |&[x, y, z]: &[f64; 3]| crate::math::Vec3::new(x, y, z);
+    Some(track::SinglePinSpec {
+        count: super::geometry::index(*count)?,
+        sprocket_radius: *sprocket_radius,
+        idler_radius: *idler_radius,
+        wheel_radius: *wheel_radius,
+        pitch: *pitch,
+        height: *height,
+        sprocket: xyz(&points[0]),
+        idler: xyz(&points[1]),
+        road_wheels: points[2..].iter().map(xyz).collect(),
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn track_single_pin(model: u32) -> usize {
+    let layout = match model {
+        0 => DATA.with_borrow(|data| read_track(data)),
+        1 | 2 => Some(track::SinglePinSpec::m113(model == 1)),
+        _ => None,
+    }
+    .and_then(|spec| spec.assemble());
+    let Some(layout) = layout else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([
+            f64::from(layout.ccw),
+            layout.missing_distance,
+            layout.closure_error(),
+        ]);
+        for pose in layout.shoes {
+            let p = pose.position;
+            let q = pose.rotation;
+            data.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+        }
+        for p in layout.pins {
+            data.extend([p.x, p.y, p.z]);
+        }
+        data.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn track_m113_profile() -> usize {
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        for tooth in track::m113_sprocket_profile() {
+            data.extend(tooth.points.into_iter().flatten());
+            data.extend(tooth.center);
+            data.push(tooth.radius);
+            data.extend(tooth.angles);
+        }
+        data.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn track_m113_contacts(lateral: u32) -> usize {
+    DATA.with_borrow_mut(|data| {
+        let ([gear, shoe], []) = data.as_chunks::<7>() else {
+            return 0;
+        };
+        if lateral > 1 {
+            return 0;
+        }
+        let Some(hits) = track::m113_sprocket_contacts(
+            super::geometry::pose(*gear),
+            super::geometry::pose(*shoe),
+            lateral != 0,
+        ) else {
+            return 0;
+        };
+        data.clear();
+        data.push(hits.len() as f64);
+        for hit in hits {
+            let c = hit.contact;
+            data.extend([f64::from(hit.guide), c.depth, c.effective_radius]);
+            for p in [c.normal, c.point_a, c.point_b] {
+                data.extend([p.x, p.y, p.z]);
+            }
+        }
+        data.len()
+    })
+}

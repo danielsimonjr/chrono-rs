@@ -15,6 +15,16 @@ namespace ChronoRs {
         public double Time, Fx, Fy, Fz, Tx, Ty, Tz;
     }
 
+    // Pre-step geometry in world axes, normal A to B, force and direct couple on B.
+    // Torque excludes the moment of the force. Time identifies the completed step.
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ContactReport {
+        public double Time;
+        public uint A, B;
+        public double Depth, Nx, Ny, Nz, Ax, Ay, Az, Bx, By, Bz, Radius;
+        public double Fx, Fy, Fz, Tx, Ty, Tz;
+    }
+
     public sealed class World : IDisposable {
         const string Lib = "chrono_rs";
         const CallingConvention C = CallingConvention.Cdecl;
@@ -54,6 +64,17 @@ namespace ChronoRs {
         static extern int chrono_rs_force(uint world, uint body, double x, double y, double z);
         [DllImport(Lib, CallingConvention = C)]
         static extern Wrench chrono_rs_contact_load(uint world, uint body);
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct ContactCount {
+            public double Time;
+            public int Count, Reserved;
+        }
+
+        [DllImport(Lib, CallingConvention = C)]
+        static extern ContactCount chrono_rs_contact_count(uint world);
+        [DllImport(Lib, CallingConvention = C)]
+        static extern ContactReport chrono_rs_contact_report(uint world, double expectedTime, uint index);
 
         public World(double gx = 0, double gy = 0, double gz = -9.81, uint iterations = 50, double tolerance = 0) {
             handle = chrono_rs_create(gx, gy, gz, iterations, tolerance);
@@ -157,6 +178,21 @@ namespace ChronoRs {
             GC.KeepAlive(this);
             if (Double.IsNaN(load.Time)) throw new ArgumentException("Unknown body or closed world");
             return load;
+        }
+
+        // Copy all witnesses from the last successful step in solver order.
+        public ContactReport[] GetContactReports() {
+            ContactCount header = chrono_rs_contact_count(handle);
+            if (header.Count < 0 || Double.IsNaN(header.Time) || Double.IsInfinity(header.Time))
+                throw new InvalidOperationException("Cannot read contacts from a closed world");
+            var reports = new ContactReport[header.Count];
+            for (int i = 0; i < reports.Length; i++) {
+                reports[i] = chrono_rs_contact_report(handle, header.Time, (uint)i);
+                if (reports[i].Time != header.Time)
+                    throw new InvalidOperationException("World changed while reading contacts");
+            }
+            GC.KeepAlive(this);
+            return reports;
         }
 
         public void Step(double dt) {

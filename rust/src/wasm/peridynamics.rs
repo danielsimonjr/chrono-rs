@@ -234,6 +234,28 @@ pub extern "C" fn peri_normalization(mode: u32) -> i32 {
     })
 }
 
+/// Intact, fractured, broken, then first fracture and break times (-1 if absent).
+#[no_mangle]
+pub extern "C" fn peri_damage() -> i32 {
+    MODEL.with_borrow(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        let damage = model.damage();
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([
+                damage.intact as f64,
+                damage.fractured as f64,
+                damage.broken as f64,
+                damage.first_fracture_time.unwrap_or(-1.),
+                damage.first_break_time.unwrap_or(-1.),
+            ]);
+            out.len() as i32
+        })
+    })
+}
+
 /// Return translational, rotational, potential, elastic and total energy.
 #[no_mangle]
 pub extern "C" fn peri_energy() -> i32 {
@@ -291,6 +313,19 @@ pub extern "C" fn peri_contact(
             };
             model.set_contact(contact, &flags).map_or(-1, |()| 0)
         })
+    })
+}
+
+/// Enable scalar sphere contact for the cloud and projectile.
+#[no_mangle]
+pub extern "C" fn peri_projectile_envelopes(node: f64, sphere: f64) -> i32 {
+    MODEL.with_borrow_mut(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        model
+            .set_projectile_envelopes([node, sphere])
+            .map_or(-1, |()| 0)
     })
 }
 

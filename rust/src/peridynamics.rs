@@ -54,7 +54,7 @@ pub struct Impact {
     pub normal: Vec3,
     /// Total normal and friction impulse applied to b (N s).
     pub impulse: Vec3,
-    /// Initial overlap in meters, zero when just touching.
+    /// Initial overlap in meters, negative for anticipated sphere impacts.
     pub penetration: f64,
 }
 
@@ -91,6 +91,20 @@ pub struct Bond {
     pub fractured: bool,
     /// A fully broken bond cannot transmit any force.
     pub broken: bool,
+}
+
+/// Cumulative damage after successful steps. Pending changes in [Response]
+/// count only once that step succeeds. Times are step-end times in seconds.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Damage {
+    /// Bonds still transmitting tension.
+    pub intact: usize,
+    /// Bonds that lost tensile strength, including completely broken bonds.
+    pub fractured: usize,
+    /// Bonds that no longer transmit even compression.
+    pub broken: usize,
+    pub first_fracture_time: Option<f64>,
+    pub first_break_time: Option<f64>,
 }
 
 /// Neighborhood volumes used to normalize bond stiffness.
@@ -269,9 +283,11 @@ pub struct System {
     gravity: Vec3,
     time: f64,
     response: Response,
+    damage: Damage,
     reference_family: Option<Vec<f64>>,
     implicit: Option<Implicit>,
     contact: Option<Contact>,
+    projectile_envelopes: Option<[f64; 2]>,
     impacts: Vec<Impact>,
     obstacles: Vec<Obstacle>,
 }
@@ -422,8 +438,13 @@ impl System {
             implicit,
             law,
             response: Response::default(),
+            damage: Damage {
+                intact: bonds.len(),
+                ..Damage::default()
+            },
             reference_family: None,
             contact: None,
+            projectile_envelopes: None,
             impacts: Vec::new(),
             obstacles: Vec::new(),
             nodes,
@@ -506,6 +527,9 @@ impl System {
         {
             return Err(Error::InvalidInput);
         }
+        if let Some(envelopes) = self.projectile_envelopes {
+            obstacle::validate_envelopes(envelopes, contact, &self.obstacles)?;
+        }
         for (node, &flag) in self.nodes.iter_mut().zip(flags) {
             node.boundary = flag;
         }
@@ -524,6 +548,11 @@ impl System {
     pub fn bonds(&self) -> &[Bond] {
         &self.bonds
     }
+    /// Read committed bond counts and onset times without copying the network.
+    pub fn damage(&self) -> Damage {
+        self.damage
+    }
+
     pub fn time(&self) -> f64 {
         self.time
     }

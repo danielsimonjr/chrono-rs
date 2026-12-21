@@ -42,3 +42,56 @@ fn consumed_drafts_and_overflow_leave_world_usable() {
     assert_eq!(chrono_rs_destroy(world), 1);
     assert!(chrono_rs_contact_load(world, 0).time.is_nan());
 }
+
+#[test]
+fn witness_copies_are_bound_to_one_accepted_step() {
+    let world = chrono_rs_create(0., 0., 0., 50, 0.);
+    assert_eq!(chrono_rs_mesh_contact(world, 1, 0., 0.), 1);
+    for i in 0..2 {
+        assert_eq!(
+            chrono_rs_body(
+                world,
+                1.,
+                0,
+                i as f64 * 0.25,
+                i as f64 * 0.125,
+                i as f64 * 0.019,
+                1.,
+                0.,
+                0.,
+                0.,
+                1.,
+                1.,
+                1.
+            ),
+            i
+        );
+        assert_eq!(chrono_rs_mesh_attach(world, i as u32, triangle(), 0.01), 1);
+    }
+    assert_eq!(chrono_rs_contact_count(world).count, 0);
+    assert_eq!(chrono_rs_step(world, 1e-5), 1);
+    let batch = chrono_rs_contact_count(world);
+    assert!(batch.count > 0);
+    assert_eq!(batch.time, 1e-5);
+    let record = chrono_rs_contact_report(world, batch.time, 0);
+    assert_eq!(record.time, batch.time);
+    assert!((record.depth + 0.001).abs() < 1e-9);
+    assert_ne!(record.a, record.b);
+    assert!(
+        chrono_rs_contact_report(world, batch.time, batch.count as u32)
+            .time
+            .is_nan()
+    );
+    assert!(chrono_rs_contact_report(world, f64::NAN, 0).time.is_nan());
+    assert_eq!(chrono_rs_step(world, -1.), 0);
+    assert_eq!(
+        chrono_rs_contact_report(world, batch.time, 0).time,
+        batch.time
+    );
+    assert_eq!(chrono_rs_step(world, 1e-5), 1);
+    assert!(chrono_rs_contact_count(world).count > 0);
+    assert!(chrono_rs_contact_report(world, batch.time, 0).time.is_nan());
+    assert_eq!(chrono_rs_destroy(world), 1);
+    assert_eq!(chrono_rs_contact_count(world).count, -1);
+    assert!(chrono_rs_contact_report(world, batch.time, 0).time.is_nan());
+}

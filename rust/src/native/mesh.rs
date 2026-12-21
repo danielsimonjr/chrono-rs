@@ -225,3 +225,106 @@ pub extern "C" fn chrono_rs_contact_load(handle: u32, id: u32) -> Wrench {
         ..Default::default()
     })
 }
+
+/// Report count and time captured under the same system lock. A negative
+/// count and NaN time signal failure.
+#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+pub struct ContactCount {
+    pub time: f64,
+    pub count: i32,
+    pub reserved: i32,
+}
+
+#[no_mangle]
+pub extern "C" fn chrono_rs_contact_count(handle: u32) -> ContactCount {
+    with_world(handle, |world| {
+        Some(ContactCount {
+            time: world.time(),
+            count: i32::try_from(world.contact_reports().len()).ok()?,
+            reserved: 0,
+        })
+    })
+    .unwrap_or(ContactCount {
+        time: f64::NAN,
+        count: -1,
+        reserved: 0,
+    })
+}
+
+/// Copy of a solver contact. The normal points from A to B. Positions are
+/// the world witnesses before integration. The force and direct couple act
+/// on B, excluding the moment of that force about the center of mass.
+#[derive(Debug, Clone, Copy, Default)]
+#[repr(C)]
+pub struct ContactRecord {
+    pub time: f64,
+    pub a: u32,
+    pub b: u32,
+    pub depth: f64,
+    pub nx: f64,
+    pub ny: f64,
+    pub nz: f64,
+    pub ax: f64,
+    pub ay: f64,
+    pub az: f64,
+    pub bx: f64,
+    pub by: f64,
+    pub bz: f64,
+    pub radius: f64,
+    pub fx: f64,
+    pub fy: f64,
+    pub fz: f64,
+    pub tx: f64,
+    pub ty: f64,
+    pub tz: f64,
+}
+
+/// Pass the time returned by [chrono_rs_contact_count] to reject a read
+/// across concurrent steps. Invalid handles, indices and stale reads return
+/// a record with NaN time.
+#[no_mangle]
+pub extern "C" fn chrono_rs_contact_report(
+    handle: u32,
+    expected_time: f64,
+    index: u32,
+) -> ContactRecord {
+    with_world(handle, |world| {
+        if expected_time != world.time() {
+            return None;
+        }
+        let report = world.contact_reports().get(index as usize)?;
+        let c = report.hit.contact;
+        let n = c.normal;
+        let a = c.point_a;
+        let b = c.point_b;
+        let f = report.force;
+        let t = report.torque;
+        Some(ContactRecord {
+            time: expected_time,
+            a: u32::try_from(report.hit.a).ok()?,
+            b: u32::try_from(report.hit.b).ok()?,
+            depth: c.depth,
+            nx: n.x,
+            ny: n.y,
+            nz: n.z,
+            ax: a.x,
+            ay: a.y,
+            az: a.z,
+            bx: b.x,
+            by: b.y,
+            bz: b.z,
+            radius: c.effective_radius,
+            fx: f.x,
+            fy: f.y,
+            fz: f.z,
+            tx: t.x,
+            ty: t.y,
+            tz: t.z,
+        })
+    })
+    .unwrap_or(ContactRecord {
+        time: f64::NAN,
+        ..Default::default()
+    })
+}
