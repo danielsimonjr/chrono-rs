@@ -10,6 +10,7 @@
 //! return `None`.
 
 use crate::math::{Quat, Vec3};
+use crate::mbd_matrix::Matrix33;
 
 /// Angle sets supported by ChRotation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -198,5 +199,61 @@ fn quaternion(m: Matrix) -> Quat {
         let s = (i - a - e + 1.).sqrt();
         let t = 0.5 / s;
         Quat::new((d - b) * t, (g + c) * t, (f + h) * t, 0.5 * s)
+    }
+}
+
+impl Matrix33 {
+    /// Rotation from a unit WXYZ quaternion. Preserve Chrono's coefficients
+    /// without normalizing or changing the input.
+    pub fn from_quaternion(q: Quat) -> Option<Self> {
+        Some(Self(quat_matrix(q)?))
+    }
+
+    /// Rotation through an angle in radians about a unit axis.
+    pub fn from_angle_axis(angle: f64, axis: Vec3) -> Option<Self> {
+        if !angle.is_finite() || !axis.is_finite() || (axis.norm() - 1.).abs() > 1e-9 {
+            return None;
+        }
+        let (s, c) = (0.5 * angle).sin_cos();
+        Self::from_quaternion(Quat::new(c, axis.x * s, axis.y * s, axis.z * s))
+    }
+
+    /// Direct Euler or Cardan rotation in the requested sequence.
+    pub fn from_angles(sequence: AngleSequence, angles: Vec3) -> Option<Self> {
+        Some(Self(angle_matrix(sequence, angles)?))
+    }
+
+    pub fn from_rodrigues(params: Vec3) -> Option<Self> {
+        Some(Self(rodrigues_matrix(params)?))
+    }
+
+    // GetQuaternion and angle extraction assume a proper rotation. Allow
+    // roundoff from the 1e-9 input norm tolerance of SetFromQuaternion.
+    fn rotation_rows(self) -> Option<Matrix> {
+        let [x, y, z] = self.columns();
+        let gram = (self.transpose() * self).0;
+        let orthogonal = gram
+            .iter()
+            .flatten()
+            .zip(Self::scale(1.).0.into_iter().flatten())
+            .all(|(v, target)| (v - target).abs() <= 1e-8);
+        (orthogonal && x.cross(y).dot(z) > 0.).then_some(self.0)
+    }
+
+    /// Signed quaternion using Chrono's trace and largest-diagonal branches.
+    /// Inverse rotation methods reject reflections and require `R^T R` to
+    /// match the identity within 1e-8 per entry.
+    pub fn quaternion(self) -> Option<Quat> {
+        Some(quaternion(self.rotation_rows()?))
+    }
+
+    /// Extract Chrono's principal Euler or Cardan angles in radians.
+    pub fn angles(self, sequence: AngleSequence) -> Option<Vec3> {
+        extract(sequence, self.rotation_rows()?)
+    }
+
+    /// Return None at an exact half turn, where the ratio is undefined.
+    pub fn rodrigues(self) -> Option<Vec3> {
+        rodrigues(self.quaternion()?)
     }
 }

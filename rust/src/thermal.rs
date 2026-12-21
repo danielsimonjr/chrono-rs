@@ -37,11 +37,36 @@ struct Element {
     nodal_capacity: f64,
 }
 
+impl Element {
+    fn flux(&self, temperatures: [f64; 4]) -> Vec3 {
+        let mut gradient = Vec3::ZERO;
+        for (&value, &g) in temperatures.iter().zip(&self.gradients).skip(1) {
+            gradient += g * (value - temperatures[0]);
+        }
+        -self.conductivity * gradient
+    }
+}
+
+/// Quantities for the accepted backward Euler step, in input node order.
+#[derive(Debug, Clone)]
+pub struct HeatBalance {
+    /// Nodal temperature rates in K/s. Free rates use the solver increment
+    /// before rounding into the new temperature. Fixed rates use the
+    /// prescribed temperature change.
+    pub rates: Vec<f64>,
+    /// Nodal residual C ΔT/dt + K T − P, in watts. Positive values at
+    /// fixed nodes are heat supplied by their temperature reservoirs.
+    /// Free-node residuals should be zero to solver precision.
+    pub reactions: Vec<f64>,
+    /// Total stored heat after the step, in joules relative to zero temperature.
+    pub thermal_energy: f64,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct ThermalMesh {
     nodes: Vec<Node>,
     elements: Vec<Element>,
-    // K + C/dt depends only on mesh topology, material and step size.
+    // Restricted K + C/dt depends on topology, fixed DOFs, material and dt.
     direct: Option<(f64, SparseLu)>,
 }
 
@@ -113,15 +138,42 @@ impl ThermalMesh {
         self.nodes.get(node).map(|n| n.temperature)
     }
 
+    /// Hold or release a node at its current temperature. Applied power
+    /// persists. A change in the free set invalidates the direct factors.
+    pub fn set_fixed(&mut self, node: usize, fixed: bool) -> Result<(), Error> {
+        let n = self.nodes.get_mut(node).ok_or(Error::InvalidNode)?;
+        if n.fixed != fixed {
+            n.fixed = fixed;
+            self.direct = None;
+        }
+        Ok(())
+    }
+
+    pub fn is_fixed(&self, node: usize) -> Option<bool> {
+        self.nodes.get(node).map(|n| n.fixed)
+    }
+
+    /// Sum of lumped nodal heat capacities times temperature in joules,
+    /// including the fixed nodes. The reference is zero on the supplied scale.
+    pub fn thermal_energy(&self) -> Result<f64, Error> {
+        self.heat_content(|i| self.nodes[i].temperature)
+    }
+
+    fn heat_content(&self, value: impl Fn(usize) -> f64) -> Result<f64, Error> {
+        let mut heat = 0.;
+        for e in &self.elements {
+            for i in e.nodes {
+                heat += e.nodal_capacity * value(i);
+            }
+        }
+        heat.is_finite().then_some(heat).ok_or(Error::NonFinite)
+    }
+
     /// Fourier heat flux in W/m², constant inside each linear element.
     pub fn heat_flux(&self, element: usize) -> Option<Vec3> {
         let e = self.elements.get(element)?;
-        let origin = self.nodes[e.nodes[0]].temperature;
-        let mut gradient = Vec3::ZERO;
-        for (&id, &g) in e.nodes.iter().zip(&e.gradients).skip(1) {
-            gradient += g * (self.nodes[id].temperature - origin);
-        }
-        Some(-e.conductivity * gradient)
+        let flux = e.flux(e.nodes.map(|id| self.nodes[id].temperature));
+        flux.is_finite().then_some(flux)
     }
 
     /// Each thermally connected component needs a temperature reference.
@@ -163,7 +215,99 @@ impl ThermalMesh {
         self.solve(Some(dt), true)
     }
 
+    /// Advance by dt seconds with optional new endpoint temperatures for
+    /// fixed nodes. Omitted fixed nodes hold their temperature. Repeated
+    /// IDs and updates on free nodes are rejected. A failed solve or
+    /// non-finite heat balance leaves temperatures and cached factors intact.
+    pub fn step_prescribed(
+        &mut self,
+        dt: f64,
+        prescribed: &[(usize, f64)],
+    ) -> Result<HeatBalance, Error> {
+        self.advance_prescribed(dt, prescribed, false)
+    }
+
+    /// Like [Self::step_prescribed], using a cached sparse LU factorization.
+    /// Changes in the prescribed values and powers reuse the factors.
+    pub fn step_direct_prescribed(
+        &mut self,
+        dt: f64,
+        prescribed: &[(usize, f64)],
+    ) -> Result<HeatBalance, Error> {
+        self.advance_prescribed(dt, prescribed, true)
+    }
+
+    fn advance_prescribed(
+        &mut self,
+        dt: f64,
+        prescribed: &[(usize, f64)],
+        direct: bool,
+    ) -> Result<HeatBalance, Error> {
+        let mut next: Vec<_> = self.nodes.iter().map(|n| n.temperature).collect();
+        let mut assigned = vec![false; next.len()];
+        for &(i, t) in prescribed {
+            if self.is_fixed(i) != Some(true) || assigned[i] {
+                return Err(Error::InvalidNode);
+            }
+            if !t.is_finite() {
+                return Err(Error::NonFinite);
+            }
+            next[i] = t;
+            assigned[i] = true;
+        }
+        // Free increments can be much smaller than an ulp of the old
+        // temperature. Retain them directly, as in ChNodeFEAxyzP::GetFieldValDt.
+        let mut rates: Vec<_> = next
+            .iter()
+            .zip(&self.nodes)
+            .map(|(&t, n)| t - n.temperature)
+            .collect();
+        let factors = self.solve_into(Some(dt), direct, &mut next, Some(&mut rates))?;
+        for rate in &mut rates {
+            *rate /= dt;
+        }
+        let mut reactions: Vec<_> = self.nodes.iter().map(|n| -n.power).collect();
+        for e in &self.elements {
+            let flux = e.flux(e.nodes.map(|i| next[i]));
+            for (i, g) in e.nodes.into_iter().zip(e.gradients) {
+                reactions[i] += e.nodal_capacity * rates[i] - e.volume * g.dot(flux);
+            }
+        }
+        if !rates.iter().chain(&reactions).all(|v| v.is_finite()) {
+            return Err(Error::NonFinite);
+        }
+        let thermal_energy = self.heat_content(|i| next[i])?;
+        self.commit(next, factors);
+        Ok(HeatBalance {
+            rates,
+            reactions,
+            thermal_energy,
+        })
+    }
+
     fn solve(&mut self, dt: Option<f64>, direct: bool) -> Result<(), Error> {
+        let mut next: Vec<_> = self.nodes.iter().map(|n| n.temperature).collect();
+        let factors = self.solve_into(dt, direct, &mut next, None)?;
+        self.commit(next, factors);
+        Ok(())
+    }
+
+    fn commit(&mut self, temperatures: Vec<f64>, factors: Option<(f64, SparseLu)>) {
+        if factors.is_some() {
+            self.direct = factors;
+        }
+        for (node, temp) in self.nodes.iter_mut().zip(temperatures) {
+            node.temperature = temp;
+        }
+    }
+
+    fn solve_into(
+        &self,
+        dt: Option<f64>,
+        direct: bool,
+        temperatures: &mut [f64],
+        mut increments: Option<&mut [f64]>,
+    ) -> Result<Option<(f64, SparseLu)>, Error> {
         if dt.is_some_and(|h| !h.is_finite() || h <= 0.) {
             return Err(Error::InvalidStep);
         }
@@ -171,8 +315,9 @@ impl ThermalMesh {
             .direct
             .as_ref()
             .filter(|(h, _)| direct && Some(*h) == dt);
-        // Solve for increments: (K + C/dt) ΔT = P - K T. Prescribed
-        // temperatures have zero increment, so omit their rows and columns.
+        // Free increments solve (K + C/dt) ΔT = P − K T*, where T* uses
+        // new prescribed values and old free values. The diagonal capacity
+        // has no coupling to a prescribed node's rate.
         let mut rhs = Vec::new();
         let mut row = vec![None; self.nodes.len()];
         for (id, node) in self.nodes.iter().enumerate() {
@@ -182,11 +327,11 @@ impl ThermalMesh {
             }
         }
         if rhs.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         let mut entries = Vec::new();
-        for (index, e) in self.elements.iter().enumerate() {
-            let flux = self.heat_flux(index).unwrap();
+        for e in &self.elements {
+            let flux = e.flux(e.nodes.map(|i| temperatures[i]));
             for (&i, &gi) in e.nodes.iter().zip(&e.gradients) {
                 let Some(r) = row[i] else { continue };
                 rhs[r] += e.volume * gi.dot(flux);
@@ -203,7 +348,8 @@ impl ThermalMesh {
                 }
             }
         }
-        let mut next = if let Some((_, factor)) = cached {
+        let mut factors = None;
+        let delta = if let Some((_, factor)) = cached {
             factor.solve(&rhs)
         } else {
             let matrix = CsrMatrix::from_triplets(rhs.len(), entries).map_err(Error::Solve)?;
@@ -212,23 +358,26 @@ impl ThermalMesh {
                     .factor_lu_with_limit(1_000_000)
                     .map_err(Error::Solve)?;
                 let solution = factor.solve(&rhs).map_err(Error::Solve)?;
-                self.direct = Some((h, factor));
+                factors = Some((h, factor));
                 Ok(solution)
             } else {
                 matrix.solve(&rhs, 1e-11, 4 * rhs.len() + 32)
             }
         }
         .map_err(Error::Solve)?;
-        for (temp, node) in next.iter_mut().zip(self.nodes.iter().filter(|n| !n.fixed)) {
-            *temp += node.temperature;
-            if !temp.is_finite() {
-                return Err(Error::NonFinite);
+        for (node, index) in row.into_iter().enumerate() {
+            if let Some(i) = index {
+                if let Some(values) = increments.as_deref_mut() {
+                    values[node] = delta[i];
+                }
+                let temp = &mut temperatures[node];
+                *temp += delta[i];
+                if !temp.is_finite() {
+                    return Err(Error::NonFinite);
+                }
             }
         }
-        for (node, temp) in self.nodes.iter_mut().filter(|n| !n.fixed).zip(next) {
-            node.temperature = temp;
-        }
-        Ok(())
+        Ok(factors)
     }
 }
 
@@ -319,6 +468,25 @@ mod tests {
         assert!(direct.direct.is_none());
         assert!(direct.step_direct(1.).is_err());
         assert_eq!(direct.temperature(1), before);
+    }
+
+    #[test]
+    fn direct_factors_survive_new_baths_and_failed_balance_but_not_a_release() {
+        let mut mesh = unit_tetra(true);
+        mesh.step_direct_prescribed(0.25, &[(0, 21.)]).unwrap();
+        mesh.set_fixed(0, true).unwrap();
+        assert_eq!(mesh.direct.as_ref().unwrap().0, 0.25);
+        // Nodes 1 and 2 are not coupled to the free node 3. This passes
+        // the free solve, then fails when recovering the fixed reactions.
+        let before = mesh.temperature(3);
+        assert!(mesh
+            .step_direct_prescribed(1. / 64., &[(1, f64::MAX / 8.)])
+            .is_err());
+        assert_eq!(mesh.direct.as_ref().unwrap().0, 0.25);
+        assert_eq!(mesh.temperature(1), Some(20.));
+        assert_eq!(mesh.temperature(3), before);
+        mesh.set_fixed(0, false).unwrap();
+        assert!(mesh.direct.is_none());
     }
 
     #[test]

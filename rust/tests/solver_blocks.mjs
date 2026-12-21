@@ -7,7 +7,7 @@ import { replay } from "./common/admm.mjs";
 const source = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("solver-blocks.csv", import.meta.url), "utf8");
-await replay(source, csv, false, true);
+await replay(source, csv, "blocks");
 
 const blocks = [new Float64Array([2, .5, .5, 1]), [.25]];
 const rows = [0, 2, 1].map(i => ({ jacobian: [[i, 1]], lambda: i + 1 }));

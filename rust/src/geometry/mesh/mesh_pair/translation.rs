@@ -1,6 +1,9 @@
 //! Continuous translation, independent of Bullet's discrete ownership rules.
 use super::{charge, checked_frame, Aabb, CollisionMesh, Frame, Tree, Vec3};
-use crate::geometry::{triangle_sweep, InvalidSweep, MeshImpact};
+use crate::geometry::{
+    triangle_sweep, ImpactInterval, InvalidSweep, MeshImpact, RotatingMeshImpact,
+    RotationSweepError,
+};
 
 struct Surface {
     vertices: Vec<Vec3>,
@@ -79,60 +82,95 @@ impl CollisionMesh {
         travel: [Vec3; 2],
         radii: [f64; 2],
     ) -> Result<Option<MeshImpact>, InvalidSweep> {
+        let hit = self
+            .translation_interval(other, frames, travel, radii)
+            .map_err(|_| InvalidSweep)?;
+        Ok(hit.map(|h| MeshImpact {
+            fraction: h.upper,
+            faces: h.faces,
+        }))
+    }
+
+    pub(super) fn translation_interval(
+        &self,
+        other: &Self,
+        frames: [Frame; 2],
+        travel: [Vec3; 2],
+        radii: [f64; 2],
+    ) -> Result<Option<RotatingMeshImpact>, RotationSweepError> {
         let radius = radii[0] + radii[1];
         let v = travel[1] - travel[0];
         if !radius.is_finite() || radius <= 0. || radii.iter().any(|r| *r < 0.) || !v.is_finite() {
-            return Err(InvalidSweep);
+            return Err(RotationSweepError::InvalidInput);
         }
         // Use a common origin so a large shared placement does not erase
         // local detail before the narrow phase can recenter each pair.
         let [mut fa, mut fb] = frames;
         fb.position -= fa.position;
         fa.position = Vec3::ZERO;
-        let a = prepare(self, fa)?;
-        let b = prepare(other, fb)?;
-        let mut remaining = 1 << 24;
-        let tree = Tree::from_bounds(b.bounds.len(), |i| b.bounds[i], &mut remaining)
-            .ok_or(InvalidSweep)?;
-        let mut best = 1.;
-        let mut faces = [usize::MAX; 2];
-        for (i, &bounds) in a.bounds.iter().enumerate() {
-            let mut n = 0;
-            while n < tree.nodes.len() {
-                let node = &tree.nodes[n];
-                charge(&mut remaining, 1).ok_or(InvalidSweep)?;
-                if !possible(bounds, node.bounds, v, radius, best) {
-                    n = node.next;
-                    continue;
-                }
-                n += 1;
-                if n != node.next {
-                    continue;
-                }
-                for &j in &tree.ids[node.range.clone()] {
-                    charge(&mut remaining, 1).ok_or(InvalidSweep)?;
-                    if !possible(bounds, b.bounds[j], v, radius, best) {
-                        continue;
-                    }
-                    charge(&mut remaining, 16).ok_or(InvalidSweep)?;
-                    let first = self.faces()[i].map(|k| a.vertices[k]);
-                    let second = other.faces()[j].map(|k| b.vertices[k]);
-                    if let Some(t) = triangle_sweep(first, second, travel, radii)? {
-                        if t < best || (t == best && [i, j] < faces) {
-                            best = t;
-                            faces = [i, j];
-                        }
-                    }
-                }
+        let a = prepare(self, fa).map_err(|_| RotationSweepError::InvalidInput)?;
+        let b = prepare(other, fb).map_err(|_| RotationSweepError::InvalidInput)?;
+        earliest(&a.bounds, &b.bounds, v, radius, |i, j| {
+            let first = self.faces()[i].map(|k| a.vertices[k]);
+            let second = other.faces()[j].map(|k| b.vertices[k]);
+            triangle_sweep(first, second, travel, radii)
+                .map_err(|_| RotationSweepError::InvalidInput)
+                .map(|hit| hit.map(|t| ImpactInterval { lower: t, upper: t }))
+        })
+    }
+}
+
+// Use a common time-slab tree for translation and rotation. In the latter
+// case the input boxes contain every orientation before linear travel.
+pub(super) fn earliest(
+    a: &[Aabb],
+    b: &[Aabb],
+    v: Vec3,
+    radius: f64,
+    mut test: impl FnMut(usize, usize) -> Result<Option<ImpactInterval>, RotationSweepError>,
+) -> Result<Option<RotatingMeshImpact>, RotationSweepError> {
+    use RotationSweepError::NonConvergence;
+    let mut lower: f64 = 1.;
+    let mut remaining = 1 << 24;
+    let tree = Tree::from_bounds(b.len(), |i| b[i], &mut remaining).ok_or(NonConvergence)?;
+    let mut best = 1.;
+    let mut faces = [usize::MAX; 2];
+    for (i, &bounds) in a.iter().enumerate() {
+        let mut n = 0;
+        while n < tree.nodes.len() {
+            let node = &tree.nodes[n];
+            charge(&mut remaining, 1).ok_or(NonConvergence)?;
+            if !possible(bounds, node.bounds, v, radius, best) {
+                n = node.next;
+                continue;
             }
-            // All lower IDs for this first face have now been tested.
-            if best == 0. {
-                break;
+            n += 1;
+            if n != node.next {
+                continue;
+            }
+            for &j in &tree.ids[node.range.clone()] {
+                charge(&mut remaining, 1).ok_or(NonConvergence)?;
+                if !possible(bounds, b[j], v, radius, best) {
+                    continue;
+                }
+                charge(&mut remaining, 16).ok_or(NonConvergence)?;
+                if let Some(hit) = test(i, j)? {
+                    lower = lower.min(hit.lower);
+                    if hit.upper < best || (hit.upper == best && [i, j] < faces) {
+                        best = hit.upper;
+                        faces = [i, j];
+                    }
+                }
             }
         }
-        Ok((faces[0] != usize::MAX).then_some(MeshImpact {
-            fraction: best,
-            faces,
-        }))
+        // All lower IDs for this first face have now been tested.
+        if best == 0. {
+            break;
+        }
     }
+    Ok((faces[0] != usize::MAX).then_some(RotatingMeshImpact {
+        lower,
+        upper: best,
+        faces,
+    }))
 }

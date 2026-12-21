@@ -2,6 +2,16 @@
 use super::Vec3;
 mod rotation;
 pub use rotation::{rotating_triangle_sweep, ImpactInterval, RotationSweepError};
+pub(in crate::geometry) use rotation::{rotation_with_budget, MAX_ANGLE};
+
+/// First rotating mesh impact. The reported faces overlap at the upper
+/// bound and may be one of several pairs reaching contact within tolerance.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RotatingMeshImpact {
+    pub lower: f64,
+    pub upper: f64,
+    pub faces: [usize; 2],
+}
 
 /// First contact on a pair of indexed surfaces under translation.
 #[derive(Clone, Copy, Debug, PartialEq)]

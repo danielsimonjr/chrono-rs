@@ -1,3 +1,4 @@
+use super::geometry::{index, DATA};
 use crate::{math::Vec3, thermal::ThermalMesh};
 use std::cell::RefCell;
 
@@ -61,4 +62,48 @@ pub extern "C" fn heat_flux(id: usize, i: usize) -> f64 {
 #[no_mangle]
 pub extern "C" fn heat_step_direct(dt: f64) -> bool {
     HEAT.with_borrow_mut(|m| m.step_direct(dt).is_ok())
+}
+
+#[no_mangle]
+pub extern "C" fn heat_set_fixed(id: usize, fixed: bool) -> bool {
+    HEAT.with_borrow_mut(|m| m.set_fixed(id, fixed).is_ok())
+}
+
+#[no_mangle]
+pub extern "C" fn heat_is_fixed(id: usize) -> i32 {
+    HEAT.with_borrow(|m| m.is_fixed(id).map_or(-1, i32::from))
+}
+
+#[no_mangle]
+pub extern "C" fn heat_energy() -> f64 {
+    HEAT.with_borrow(|m| m.thermal_energy().unwrap_or(f64::NAN))
+}
+
+// Read (node, endpoint temperature) pairs from the shared f64 buffer.
+// On success replace it with one energy, N rates and N heat reactions.
+#[no_mangle]
+pub extern "C" fn heat_step_prescribed(dt: f64, direct: bool) -> usize {
+    DATA.with_borrow_mut(|data| {
+        let (pairs, []) = data.as_chunks::<2>() else {
+            return 0;
+        };
+        let mut prescribed = Vec::with_capacity(pairs.len());
+        for &[id, temp] in pairs {
+            let Some(node) = index(id) else { return 0 };
+            prescribed.push((node, temp));
+        }
+        let result = HEAT.with_borrow_mut(|m| {
+            if direct {
+                m.step_direct_prescribed(dt, &prescribed)
+            } else {
+                m.step_prescribed(dt, &prescribed)
+            }
+        });
+        let Ok(balance) = result else { return 0 };
+        data.clear();
+        data.push(balance.thermal_energy);
+        data.extend(balance.rates);
+        data.extend(balance.reactions);
+        data.len()
+    })
 }

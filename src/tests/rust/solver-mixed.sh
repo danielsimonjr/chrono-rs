@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Usage: bash solver-mixed.sh BUILD OUT [--precondition|--blocks]
+# Usage: bash solver-mixed.sh BUILD OUT [--precondition|--blocks|--steps]
+steps=false
 blocks=false
 case "${3:-}" in
     "") precondition=false ;;
     --precondition) precondition=true ;;
     --blocks) blocks=true; precondition=false ;;
-    *) echo "Expected --precondition or --blocks" >&2; exit 1 ;;
+    --steps) blocks=true; steps=true; precondition=false ;;
+    *) echo "Expected --precondition, --blocks or --steps" >&2; exit 1 ;;
 esac
 build=$(realpath "${1:?Chrono_core build directory}")
 mkdir -p "${2:?output directory}"
@@ -22,12 +24,15 @@ trap 'rm -rf "$tmp"' EXIT
 # cold solve is followed by a warm solve with a changed external impulse.
 # --blocks replaces the mass diagonal by two row-major 6-by-6 inverse mass
 # blocks. Cases 0..3 use no preconditioner, cases 4..7 enable it.
+# --steps uses the same block layout for cases 1,3,5,7. Each has 18
+# cold/warm pairs with custom step settings and asymmetric tolerances.
 cat > "$tmp/mixed.cpp" <<'CPP'
 #include "chrono/solver/ChSolverADMM.h"
 #include "chrono/solver/ChSolverBB.h"
 #include "chrono/physics/ChSystemNSC.h"
 #include "chrono/physics/ChLinkMate.h"
 #include "chrono/physics/ChBodyEasy.h"
+#include <array>
 #include <iostream>
 #include <iomanip>
 #include <stdexcept>
@@ -98,17 +103,29 @@ class Capture : public ChSolverBB {
             for (int j = 0; j < n; ++j)
                 std::cout << ',' << J.coeff(i,j);
         }
-        for (int mode : {0,1,2,3}) {
-            for (auto [limit,tol] : {std::pair<int,double>{1,0}, {6,0}, {250,1e-7}}) {
+        const int policies = STEP_POLICIES ? 3 : 2;
+        for (int mode = 0; mode < 2 * policies; ++mode) {
+            for (int run = 0; run < 3; ++run) {
+                int limit = STEP_POLICIES ? std::array{3, 9, 300}[run] : std::array{1, 6, 250}[run];
+                double tol = run == 2 ? 1e-7 : (STEP_POLICIES ? 1e-12 : 0.0);
                 ChSolverADMM s;
                 s.EnableWarmStart(false);
                 s.SetDiagonalPreconditioner(precondition);
                 s.SetRhoBilaterals(penalty);
-                s.SetAcceleration(mode >= 2 ? ChSolverADMM::NESTEROV : ChSolverADMM::BASIC);
-                s.SetStepAdjustPolicy(mode % 2 ? ChSolverADMM::BALANCED_FAST : ChSolverADMM::NONE);
+                s.SetAcceleration(mode >= policies ? ChSolverADMM::NESTEROV : ChSolverADMM::BASIC);
+                if (STEP_POLICIES) {
+                    const auto balanced = std::array{ChSolverADMM::BALANCED_UNSCALED, ChSolverADMM::BALANCED_FAST,
+                                                     ChSolverADMM::BALANCED_RANGE};
+                    s.SetStepAdjustPolicy(balanced[mode % 3]);
+                    s.SetStepAdjustEach(3);
+                    s.SetStepAdjustThreshold(1.125);
+                    s.SetStepAdjustMaxfactor(2.25);
+                } else {
+                    s.SetStepAdjustPolicy(mode % 2 ? ChSolverADMM::BALANCED_FAST : ChSolverADMM::NONE);
+                }
                 s.SetMaxIterations(limit);
                 s.SetTolerancePrimal(tol);
-                s.SetToleranceDual(tol);
+                s.SetToleranceDual(STEP_POLICIES ? .2 * tol : tol);
                 s.SetRecordViolation(true);
                 s.Solve(d);
                 ChVectorDynamic<> v,l;
@@ -134,8 +151,8 @@ class Capture : public ChSolverBB {
                 first->Force()[axis] += impulse;
                 s.EnableWarmStart(true);
                 s.SetMaxIterations(6);
-                s.SetTolerancePrimal(0);
-                s.SetToleranceDual(0);
+                s.SetTolerancePrimal(STEP_POLICIES ? 1e-12 : 0);
+                s.SetToleranceDual(STEP_POLICIES ? 2e-13 : 0);
                 s.Solve(d);
                 d.FromVariablesToVector(v);
                 d.FromConstraintsToVector(l);
@@ -154,6 +171,8 @@ int main() {
     std::cout << std::setprecision(17);
     int count = MASS_BLOCKS ? 8 : (PRECONDITION ? 4 : 3);
     for (int id = 0; id < count; ++id) {
+        if (STEP_POLICIES && id % 2 == 0)
+            continue;
         int scene = id % 4;
         ChSystemNSC sys;
         sys.SetNumThreads(1,1,1);
@@ -203,6 +222,7 @@ int main() {
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -DPRECONDITION="$precondition" -DMASS_BLOCKS="$blocks" \
+    -DSTEP_POLICIES="$steps" \
     -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build" -isystem "$eigen" "$tmp/mixed.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/mixed"
 "$tmp/mixed" > "$out/cpp.csv"

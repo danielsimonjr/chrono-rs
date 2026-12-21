@@ -14,6 +14,7 @@ mod compound;
 pub(super) use compound::{query_bounds, slots_for_bounds};
 mod dispatcher;
 mod local;
+mod rotation;
 mod translation;
 mod xyz_order;
 

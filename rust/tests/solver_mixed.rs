@@ -2,11 +2,11 @@
 use chrono_rs::solver::{Admm, Constraint};
 
 #[path = "common/admm.rs"]
-mod admm;
+pub mod admm;
 
 #[test]
 fn mixed_cpp_reactions() {
-    admm::replay(include_str!("solver-mixed.csv"), false, false);
+    admm::replay(include_str!("solver-mixed.csv"), admm::Fixture::Mixed);
 }
 
 #[test]

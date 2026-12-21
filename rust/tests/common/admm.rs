@@ -1,20 +1,25 @@
 //! ChSolverADMM on two moving bodies with a spherical joint and optional floor.
-use chrono_rs::solver::{Admm, AdmmOptions, Constraint};
+use chrono_rs::solver::{Admm, AdmmOptions, AdmmStepPolicy, AdmmSteps, Constraint};
 
-pub fn replay(csv: &str, precondition: bool, blocks: bool) {
+pub enum Fixture {
+    Mixed,
+    Precondition,
+    Blocks,
+    Steps,
+}
+
+pub fn replay(csv: &str, fixture: Fixture) {
     let cases = csv.lines();
-    assert_eq!(
-        cases.clone().count(),
-        if blocks {
-            8
-        } else if precondition {
-            4
-        } else {
-            3
-        }
-    );
+    let (count, precondition, blocks, custom_steps) = match fixture {
+        Fixture::Mixed => (3, false, false, false),
+        Fixture::Precondition => (4, true, false, false),
+        Fixture::Blocks => (8, false, true, false),
+        Fixture::Steps => (4, false, true, true),
+    };
+    assert_eq!(cases.clone().count(), count);
     let epsilon = if precondition || blocks { 1e-11 } else { 1e-9 };
-    for (scene, line) in cases.enumerate() {
+    for (index, line) in cases.enumerate() {
+        let scene = if custom_steps { 2 * index + 1 } else { index };
         let precondition = precondition || scene >= 4;
         let mut values = line.split(',').map(|s| s.parse::<f64>().unwrap());
         let mut next = || values.next().unwrap();
@@ -50,32 +55,50 @@ pub fn replay(csv: &str, precondition: bool, blocks: bool) {
                 row
             })
             .collect();
-        for trial in 0..12 {
+        let policies = if custom_steps { 3 } else { 2 };
+        for trial in 0..6 * policies {
             let mode = next() as usize;
             assert_eq!(mode, trial / 3);
             let limit = next() as usize;
             let tolerance = next();
             let iterations = next() as usize;
+            let steps = AdmmSteps {
+                policy: [
+                    AdmmStepPolicy::BalancedUnscaled,
+                    AdmmStepPolicy::BalancedFast,
+                    AdmmStepPolicy::BalancedRange,
+                ][mode % 3],
+                each: 3,
+                threshold: 1.125,
+                max_factor: 2.25,
+            };
             let solver = Admm {
                 max_iterations: limit,
                 primal_tolerance: tolerance,
-                dual_tolerance: tolerance,
+                dual_tolerance: if custom_steps {
+                    0.2 * tolerance
+                } else {
+                    tolerance
+                },
                 adaptive: mode % 2 == 1,
                 ..Default::default()
             };
             let mut rows = rows.clone();
             let options = AdmmOptions {
-                nesterov: mode >= 2,
+                nesterov: mode >= policies,
                 precondition,
                 rho_bilaterals: rho_b,
                 warm_velocity: None,
             };
-            let out = if blocks {
+            let out = if custom_steps {
+                solver
+                    .solve_blocks_with_steps(&matrices, &free, &mut rows, &friction, options, steps)
+            } else if blocks {
                 solver.solve_blocks(&matrices, &free, &mut rows, &friction, options)
             } else if precondition {
                 solver.solve_with_options(&inverse, &free, &mut rows, &friction, options)
             } else {
-                match (mode >= 2, scene) {
+                match (mode >= policies, scene) {
                     (false, 2) => solver.solve_mixed(&inverse, &free, &mut rows, &friction, rho_b),
                     (true, 2) => {
                         solver.solve_nesterov_mixed(&inverse, &free, &mut rows, &friction, rho_b)
@@ -88,8 +111,11 @@ pub fn replay(csv: &str, precondition: bool, blocks: bool) {
             }
             .unwrap();
             assert_eq!(out.iterations, iterations, "scene {scene}, trial {trial}");
-            assert_eq!(out.converged, tolerance > 0.);
             let expected_cold: Vec<_> = (0..2 + n + m).map(|_| next()).collect();
+            assert_eq!(
+                out.converged,
+                expected_cold[0] < tolerance && expected_cold[1] < solver.dual_tolerance
+            );
             for (field, v) in [out.primal, out.dual]
                 .into_iter()
                 .chain(out.velocity.iter().copied())
@@ -114,11 +140,11 @@ pub fn replay(csv: &str, precondition: bool, blocks: bool) {
             }
             let warm = Admm {
                 max_iterations: next() as usize,
-                primal_tolerance: 0.,
-                dual_tolerance: 0.,
+                primal_tolerance: if custom_steps { 1e-12 } else { 0. },
+                dual_tolerance: if custom_steps { 2e-13 } else { 0. },
                 ..solver
             };
-            let solve = if mode >= 2 {
+            let solve = if mode >= policies {
                 Admm::solve_nesterov_warm
             } else {
                 Admm::solve_warm
@@ -141,7 +167,11 @@ pub fn replay(csv: &str, precondition: bool, blocks: bool) {
                     warm_velocity: Some(velocity),
                     ..options
                 };
-                let repeated = if blocks {
+                let repeated = if custom_steps {
+                    warm.solve_blocks_with_steps(
+                        &matrices, &changed, &mut prior, &friction, restart, steps,
+                    )
+                } else if blocks {
                     warm.solve_blocks(&matrices, &changed, &mut prior, &friction, restart)
                 } else if precondition {
                     warm.solve_with_options(&inverse, &changed, &mut prior, &friction, restart)
@@ -153,7 +183,7 @@ pub fn replay(csv: &str, precondition: bool, blocks: bool) {
                 .unwrap();
                 assert_eq!(repeated.iterations, 6);
                 assert!(!repeated.converged);
-                let tolerance = if !replay && mode >= 2 && rho_b < 1e-6 {
+                let tolerance = if !replay && mode >= policies && rho_b < 1e-6 {
                     1e-7
                 } else {
                     epsilon

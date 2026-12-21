@@ -1,10 +1,13 @@
 //! ChSolverADMM diagonal preconditioning and descriptor warm starts.
 #[path = "common/admm.rs"]
-mod admm;
+pub mod admm;
 
 #[test]
 fn preconditioned_cpp_reactions() {
-    admm::replay(include_str!("solver-precondition.csv"), true, false);
+    admm::replay(
+        include_str!("solver-precondition.csv"),
+        admm::Fixture::Precondition,
+    );
 }
 
 use chrono_rs::solver::{Admm, AdmmOptions, Constraint, SolveError};

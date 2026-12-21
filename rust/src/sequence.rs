@@ -208,22 +208,32 @@ impl Sequence {
         }))
     }
 
+    // Evaluate only the requested instant for ChFunctionPosition and
+    // ChFunctionRotation, which never need the sequence jerk.
+    pub(crate) fn motion(
+        &self,
+        t: f64,
+        mut sample: impl FnMut(usize, f64) -> Sample,
+    ) -> Option<Sample> {
+        if !t.is_finite() {
+            return None;
+        }
+        if let Some(i) = self.index(t) {
+            let node = &self.nodes[i];
+            let local = t - node.start;
+            node.evaluate(local, || sample(i, local))
+        } else {
+            Some([if t >= self.end { self.tail } else { 0. }, 0., 0., 0.])
+        }
+    }
+
     /// Evaluate value, first and second derivative, and Chrono's forward
     /// difference of the second derivative (which may span a join).
     pub fn sample(&self, x: f64, mut sample: impl FnMut(usize, f64) -> Sample) -> Option<Sample> {
         let (times, h) = Self::stencil(x)?;
-        let mut evaluate = |t: f64| {
-            if let Some(i) = self.index(t) {
-                let node = &self.nodes[i];
-                let local = t - node.start;
-                node.evaluate(local, || sample(i, local))
-            } else {
-                Some([if t >= self.end { self.tail } else { 0. }, 0., 0., 0.])
-            }
-        };
-        let [y, v, a, _] = evaluate(times[0])?;
-        let b = evaluate(times[1])?[2];
-        let c = evaluate(times[2])?[2];
+        let [y, v, a, _] = self.motion(times[0], &mut sample)?;
+        let b = self.motion(times[1], &mut sample)?[2];
+        let c = self.motion(times[2], &mut sample)?[2];
         checked([y, v, a, (4. * (b - a) - (c - a)) / (2. * h)])
     }
 }

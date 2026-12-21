@@ -168,7 +168,7 @@ pub(crate) use pair::Primitive;
 pub use separated::{ScalarContact, TrianglePair};
 pub use sweep::{
     rotating_triangle_sweep, triangle_sweep, ImpactInterval, InvalidSweep, MeshImpact,
-    RotationSweepError,
+    RotatingMeshImpact, RotationSweepError,
 };
 
 /// Offsets for triangle contacts with boxes and cylinders. Only the envelope is nonphysical.

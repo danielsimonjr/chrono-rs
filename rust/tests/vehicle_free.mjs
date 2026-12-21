@@ -1,7 +1,7 @@
 // Both reduced HMMWV axles, a freely moving chassis and prescribed loads or Fiala tires.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createShaftCoupledSystem, createSystem } from "../web/chrono.mjs";
+import { createShaftCoupledSystem, createShaftSystem, createSystem } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -19,6 +19,7 @@ for (const [fixture, amplitude, limit, road] of [
     ["vehicle-free.csv", 0.05, null, false],
     ["vehicle-limited.csv", 0.08, 0.6, false],
     ["vehicle-road.csv", 0.05, null, true],
+    ["vehicle-powered.csv", 0.05, null, true],
 ]) {
     const rows = (await readFile(new URL(fixture, import.meta.url), "utf8"))
         .trim().split("\n").map(line => line.split(",").map(Number));
@@ -41,6 +42,10 @@ for (const [fixture, amplitude, limit, road] of [
                 tie: axle.rods[i][4], shaft: axle.shafts[i], coupling: axle.couplings[i] });
         });
     }
+    const line = fixture === "vehicle-powered.csv"
+        ? system.addDrivelineJSON(base, corners.slice(2).map(c => c.shaft),
+            await read("driveline/HMMWV_Driveline2WD.json"))
+        : null;
     const loads = [6200, 5500, 5200, 5900];
     let row = 0;
     const original = system.checkpoint();
@@ -72,8 +77,10 @@ for (const [fixture, amplitude, limit, road] of [
             } else {
                 world.applyForce(spindle, [0, 0, loads[i]]);
             }
-            train.setTorque(shaft, torques[i]);
+            if (!line) train.setTorque(shaft, torques[i]);
         });
+        const command = step <= 80 ? 350 : -250;
+        if (line) train.setTorque(line.drive, command);
         system.step(dt);
         if (step !== 1 && step % 8 !== 0) continue;
         const motion = world.steeringState(rack.actuator);
@@ -90,11 +97,23 @@ for (const [fixture, amplitude, limit, road] of [
                 world.distanceReaction(tie), train.state(shaft).speed, -system.reaction(coupling));
             if (road) values.push(...incoming.splice(0, 12));
         }
+        if (line) {
+            const bevel = system.gearboxReactions(line.gears[0]);
+            const p = train.differentialPower(line.differentials[0], line.locks[0]);
+            const torque = system.spindleTorques(line);
+            assert.equal(torque[0], torque[1]);
+            assert.ok(p.lockLoss === 0);
+            assert.ok(Math.abs(p.input - p.outputs[0] - p.outputs[1]) < 1e-7);
+            assert.equal(Math.sign(p.input), Math.sign(command));
+            if (step === 80) assert.ok(Math.abs(p.outputs[0] - p.outputs[1]) > 20);
+            values.push(command, train.state(line.drive).speed, bevel.input, bevel.output, ...bevel.housing,
+                train.state(line.carriers[0]).speed, ...torque, p.input, ...p.outputs, p.lockLoss);
+        }
         const expected = rows[row++];
         assert.equal(values.length, expected.length);
         values.forEach((v, i) => {
             const field = (i - 17) % (road ? 25 : 13);
-            const tolerance = field === 9 || field >= 19 ? 1e-4 : field === 10 ? 1e-3 : field === 12 ? 1e-7 : 1e-9;
+            const tolerance = i >= 117 ? 1e-6 : field === 9 || field >= 19 ? 1e-4 : field === 10 ? 1e-3 : field === 12 ? 1e-7 : 1e-9;
             assert.ok(Math.abs(v - expected[i]) < tolerance,
                 `${fixture} step ${step}, field ${i}: ${v} vs ${expected[i]}`);
         });
@@ -106,6 +125,22 @@ for (const [fixture, amplitude, limit, road] of [
     assert.equal(row, rows.length);
     assert.throws(() => world.wheelAlignment(4, base), RangeError);
     assert.throws(() => world.wheelAlignment(0, 999), RangeError);
+}
+
+// A partly engaged lock slips, dissipating 0.5 W of the carrier's 8 W.
+{
+    const train = await createShaftSystem(module);
+    train.addShaft({ inertia: 1, torque: 6 });
+    train.addShaft({ inertia: 1, speed: 1 });
+    train.addShaft({ inertia: 1, speed: -1 });
+    const diff = train.addPlanetary(0, 1, 2, [-2, 1, 1]);
+    const lock = train.addClutch(1, 2, 4, 0.125);
+    assert.throws(() => train.differentialPower(diff, lock), RangeError);
+    train.step(1);
+    const p = train.differentialPower(diff, lock);
+    assert.ok(Math.abs(p.input - 8) < 1e-9 && Math.abs(p.lockLoss - 0.5) < 1e-9);
+    assert.ok(Math.abs(p.input - p.outputs[0] - p.outputs[1] - p.lockLoss) < 1e-9);
+    assert.throws(() => train.differentialPower(lock, diff), RangeError);
 }
 
 // A spinning rim with an offset on a rotating mount. The wheel's spin

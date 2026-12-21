@@ -7,7 +7,7 @@ import { replay } from "./common/admm.mjs";
 const source = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("solver-precondition.csv", import.meta.url), "utf8");
-await replay(source, csv, true);
+await replay(source, csv, "precondition");
 
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-14, actual + " vs " + expected);
 const lock = { jacobian: [[0, 1]], bias: .125, compliance: .25, lambda: -2 };

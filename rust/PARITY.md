@@ -44,7 +44,8 @@ and finite element configurations open.
 covers node and face constraints. [Rigid mesh loads](#rigid-mesh-slide-and-release)
 cover sliding and separation against a fixed support. Direct couples at
 a [three-face seam](#impact-at-a-shared-vertex) now have separate traces.
-The next collision check is rotating time of impact. Outside mesh contact,
+Rotating time of impact has [separate geometric traces](#rotating-triangle-pairs).
+The next check is contact response at the predicted time. Outside mesh contact,
 priority gaps include general C++ archive interchange, joint drift in
 rotated scenes and full vehicle maneuvers. The [core](#core-library),
 [simulation](#simulation-modules-and-models) and [integration](#backends-tools-and-external-integrations)
@@ -223,6 +224,13 @@ verify hardware GPU results or establish convergence across all systems.
 | [archive-profiles](tests/archive-profiles.csv) | 180 × 20 | Five shared scalar profile types, motor torques and derivatives across edits | [Rust](tests/archive_profiles.rs) · [Wasm](tests/archive_profiles.mjs) | [Generator](../src/tests/rust/archive-profiles.sh) |
 | [field-curved](tests/field-curved.csv) | 18 × 97/427/2383 | Heating, cooling, reactions and face flux on three graded quadratic meshes | [Rust](tests/field_curved.rs) · [Wasm](tests/field_curved.mjs) | [Generator](../src/tests/rust/field-curved.sh) |
 | [vehicle-road](tests/vehicle-road.csv) | 21 × 117 | Four Fiala tires on a moving HMMWV bench with split friction and drive reversal | [Rust](tests/vehicle_free.rs) · [Wasm](tests/vehicle_free.mjs) | [Generator](../src/tests/rust/vehicle-steering.sh) |
+| [core-vector3](tests/core-vector3.csv) | 117 × 68 | ChVector3d component operations, signed Y comparisons, orthogonal vectors and polar angles | [Rust](tests/core_vector3.rs) · [Wasm](tests/core_vector3.mjs) | [Generator](../src/tests/rust/core-vector3.sh) |
+| [core-matrix33](tests/core-matrix33.csv) | 8 × 174 | ChMatrix33 constructors, angle and quaternion extraction, tensor products and rotated inertia | [Rust](tests/core_matrix33.rs) · [Wasm](tests/core_matrix33.mjs) | [Generator](../src/tests/rust/core-matrix33.sh) |
+| [sequence-xyz](tests/sequence-xyz.csv) | 80 × 58 | Shared translation and rotation sequence, derivatives, edits and JSON reload | [Rust](tests/sequence_xyz.rs) · [Wasm](tests/sequence_xyz.mjs) | [Generator](../src/tests/rust/sequence-xyz.sh) |
+| [rotating-mesh-sweep](tests/rotating-mesh-sweep.csv) | 96 × 55 | Time and face pair for two translating and rotating indexed patches, both orders | [Rust](tests/rotating_mesh_sweep.rs) · [Wasm](tests/rotating_mesh_sweep.mjs) | [Generator](../src/tests/rust/rotating-mesh-sweep.sh) |
+| [solver-steps](tests/solver-steps.csv) | 4 × 1002/1152 | Three adaptive ADMM step policies, each with cold and warm starts | [Rust](tests/solver_steps.rs) · [Wasm](tests/solver_steps.mjs) | [Generator](../src/tests/rust/solver-steps.sh) |
+| [thermal-prescribed](tests/thermal-prescribed.csv) | 64 × 77 | Two-material block with five changing thermal boundary configurations | [Rust](tests/thermal_prescribed.rs) · [Wasm](tests/thermal_prescribed.mjs) | [Generator](../src/tests/rust/thermal-prescribed.sh) |
+| [vehicle-powered](tests/vehicle-powered.csv) | 21 × 131 | Rear drive and braking with four Fiala tires on split friction | [Rust](tests/vehicle_free.rs) · [Wasm](tests/vehicle_free.mjs) | [Generator](../src/tests/rust/vehicle-steering.sh) |
 
 ## P0 verification
 
@@ -248,16 +256,16 @@ Each row refers to a directory under `src/chrono`. Cross-cutting areas have mult
 
 | C++ area | Status | Track | Existing Rust evidence | Next gap and acceptance check |
 | --- | --- | --- | --- | --- |
-| core, functions | Partial P0 | Core | `math`, `kinematics`, `functions`, `composite`, [core math and sampling](#core-math-and-sampling) and `core_inertia.rs` (rotated components with an offset force), [motion functions](#motion-functions), [core numerics](#core-numerics), [moving frames](#composition-of-moving-frames) and [auxiliary frames](#auxiliary-body-reference-frames), `sequence_edit.rs`, `sequence_motion.rs`, `sequence_splice.rs`, `core_planar.rs` | Combine translation and rotation commands that use the same sequence. Extend archived scalar law coverage. |
+| core, functions | Partial P0 | Core | `math`, `kinematics`, `functions`, `composite`, [core math and sampling](#core-math-and-sampling) and `core_inertia.rs` (rotated components with an offset force), [motion functions](#motion-functions), [core numerics](#core-numerics), [moving frames](#composition-of-moving-frames) and [auxiliary frames](#auxiliary-body-reference-frames), `sequence_edit.rs`, `sequence_motion.rs`, `sequence_splice.rs`, `core_planar.rs`, `core_vector3.rs`, `core_matrix33.rs`, `sequence_xyz.rs` | Compare quaternion-specific angle branches and derivatives. Test nested sequences across moving frames. |
 | physics, bodies and joints | Partial P0 | Dynamics | `physics`, `joints`, `loads`, [revolute comparisons](#direct-and-lock-revolute-joints), `joint_prismatic.rs`, `joint_universal.rs`, `universal_swing.rs`, `vehicle_steering.rs`, `joint_loop.rs` | Compare redundant constraints and prescribed support motion in mixed closed chains. |
-| collision, physics contact | Partial P0 | Geometry | [Mesh pairs](#mesh-pair-reference-check), [sliding and release](#rigid-mesh-slide-and-release), [free meshes](#moving-meshes-at-a-shared-edge), `fea_smc`, `fea_smc_laws`, `mesh_contact.rs`, `nsc.rs`, [rotating impact](#impact-at-a-shared-vertex), `triangle_sweep.rs`, `mesh_sweep.rs`, `rotating_sweep.rs` | Extend rotating sweeps to indexed meshes and integrate first contact with impulse response. |
-| solver | Partial P0 | Solvers | `solver`, `linear`, `sparsity`, sparse LU and QR, [PSOR stacks](#sequential-projected-sor-in-a-spinning-mesh-stack), [Jacobi](#projected-jacobi-with-a-spinning-mesh-stack), [APGD](#sequential-apgd-rigid-contacts), `solver_stack.rs`, `solver_admm.rs`, `solver_mixed.rs`, `solver_precondition.rs`, `solver_blocks.rs` | Compare ADMM penalty policies and warm starts when contact membership changes. |
+| collision, physics contact | Partial P0 | Geometry | [Mesh pairs](#mesh-pair-reference-check), [sliding and release](#rigid-mesh-slide-and-release), [free meshes](#moving-meshes-at-a-shared-edge), `fea_smc`, `fea_smc_laws`, `mesh_contact.rs`, `nsc.rs`, [rotating impact](#impact-at-a-shared-vertex), `triangle_sweep.rs`, `mesh_sweep.rs`, `rotating_sweep.rs`, `rotating_mesh_sweep.rs` | Handle impact in moving rigid systems, including witnesses and impulses. |
+| solver | Partial P0 | Solvers | `solver`, `linear`, `sparsity`, sparse LU and QR, [PSOR stacks](#sequential-projected-sor-in-a-spinning-mesh-stack), [Jacobi](#projected-jacobi-with-a-spinning-mesh-stack), [APGD](#sequential-apgd-rigid-contacts), `solver_stack.rs`, `solver_admm.rs`, `solver_mixed.rs`, `solver_precondition.rs`, `solver_blocks.rs`, `solver_steps.rs` | Track persistent joints and changing contacts across warm starts under all penalty policies. |
 | timestepper | Partial P0 | Solvers | [Constrained HHT](#constrained-hht-refinement), `step_control.rs`, `slider_control.rs`, `newmark`, `hht.rs`, `transient_accuracy.rs` and implicit Euler for coupled mesh systems. Standalone `physics::System` uses semi-implicit Euler. | Compare adaptive HHT in the full LinkLock and LinkMate assemblies. Measure motion and reaction error under step refinement. |
 | input_output, serialization | Partial P0 | Exchange | [JSON motor archives and restarts](#system-archive-exchange), [ASCII component exchange](#component-checkpoint-exchange), `archive`, `checkpoint.rs` example, `checkpoint.mjs`, `grains.mjs` and `archive_anchor.rs`, `archive_anchor_restart.rs`, `archive_profiles.rs` | Share edited functions between translation and rotation commands. Extend archive exchange to additional links and shapes. |
 | physics, shafts and hydraulics | Partial P1 | Core | `shaft`, `coupled`, `hydraulic`, `shaft_chain.rs`, `shaft_branch.rs`, `shaft_gear.rs`, `gearbox.rs`, `hydraulic.rs` | Check multiple clutches and gear branch losses. Compare end-stop work in hydraulics. |
 | geometry | Partial P1 | Geometry | `geometry`, `curve`, `mesh_inertia.rs`, [splines and surfaces](#core-source-map), `nurbs_projection.rs` and `curve_distance.rs`, `nurbs_split.rs` | Compare degree elevation and knot removal on multi-span curves and surfaces. |
 | fea, structures | Partial P1 | Continuum | `gauss_rule` and `core_gauss.rs`, `beam`, `beam_sections.rs`, `beam_transient.rs`, `shell`, `tetra`, `tetra10`, `truss`, `fea_static_bodies`, `fea_dynamic_bodies`, `fea_gravity` and [triangle contact loads](#triangle-contact-loads) | Compare nonlinear beam inertia, support work and frequencies. Add ANCF and IGA elements. |
-| fea, materials and fields | Partial P1 | Continuum | `plasticity`, `field`, `mesh_io`, `field_thermal.rs`, `field_plasticity.rs`, `field_boundary.rs`, `field_curved.rs`, [electrode comparison](#electrode-comparison) | Compare transient heat flow as boundary conditions change and mesh residual displacement after plastic unloading. |
+| fea, materials and fields | Partial P1 | Continuum | `plasticity`, `field`, `mesh_io`, `field_thermal.rs`, `field_plasticity.rs`, `field_boundary.rs`, `field_curved.rs`, `thermal_prescribed.rs`, [electrode comparison](#electrode-comparison) | Add temperature-dependent material laws and check mesh plastic unloading. |
 | particlefactory | Partial P1 | Core | `particle`, `emission.mjs`, `moving_emitter.rs` and `mixed_emitter.rs` | Test mixed creators with a colliding pile, recycling and independent random distributions. |
 | utils | Partial P1 | Core | `controller`, `driver`, `sampling`, `driving.rs`, `controller_steering.rs` and `controller_loop.rs`, `core_planar.rs` | Check closed-loop steering on a moving vehicle. Utility sockets, profiling and parallel helpers remain separate gaps. |
 | assets | Partial P2 | Geometry | `assets::VisualModel`, `asset_instances.rs`, `color`, `image`, `camera`, `viewer.cjs` | Compare textured meshes and independently animated parent frames. Material models and full visual trees remain open. |
@@ -269,7 +277,7 @@ Paths in this and the following table are under `src`.
 
 | C++ area | Status | Track | Existing Rust evidence | Next gap and acceptance check |
 | --- | --- | --- | --- | --- |
-| chrono_vehicle, wheeled assembly and driver | Partial P0 | Dynamics | `wheeled`, `axle`, `steering`, `vehicle_files.mjs`, `hmmwv_full.rs`, `vehicle_steering.rs` for a fixed front assembly and `vehicle_free.rs` for two moving axles with Fiala contact | Drive the split-friction bench through a powered differential. Compare a longer steering cycle and retain missing-part rollback tests. |
+| chrono_vehicle, wheeled assembly and driver | Partial P0 | Dynamics | `wheeled`, `axle`, `steering`, `vehicle_files.mjs`, `hmmwv_full.rs`, `vehicle_steering.rs` for a fixed front assembly and `vehicle_free.rs` for two moving axles, Fiala contact and a powered rear differential | Check changing differential lock limits and losses under load. Extend the maneuver to closed-loop steering. |
 | chrono_vehicle, tires and terrain | Partial P1 | Dynamics | `wheel`, `tire`, `terrain`, `scm`, `tire_tmeasy.rs`, `tire_methods.rs`, `tire_sweep.rs`, `scm_frame.rs` | Check full-parameter tire files, soil settlement, terrain reactions and work balance over a driving cycle. |
 | chrono_vehicle, tracked assembly | Partial P1 | Dynamics | `driveline`, `track.rs`, `track_single_pin.rs` and `track_sprocket.rs` | Couple shoe constraints and analytic tooth contact loads to the chassis. Compare chain tension and speed under differential braking. |
 | chrono_models/vehicle | Partial P1 | Dynamics | `hmmwv`, `gator.rs`, `uaz.rs`, `walking_beam.rs` examples | Track each named vehicle and configuration separately. Match C++ hardpoints, mass and static wheel loads before comparing a driven maneuver. A parsed JSON file alone does not qualify a model. |
@@ -333,7 +341,7 @@ The RMS values measure differences between the two formulations.
 
 ## Core numerics
 
-The [core reference tables](#reference-replays) contain 2763 samples from
+The [core reference tables](#reference-replays) contain 2888 samples from
 the repository C++ implementation. Each has a native Rust test and a
 JavaScript test using the compiled Wasm module. See the
 [public API](README.md#core-numerics) for limits. These checks cover
@@ -365,6 +373,12 @@ checks Chrono’s order, including its choice of the first candidate.
 The subdivision test compares each piece to the original `ChLineNurbs`,
 evaluating one-sided limits at repeated knots. All 189 sample positions
 and first derivatives agreed within 1e-13 on both targets.
+
+`core-vector3.sh` records the negative-Y selection in
+`ChVector3::GetMaxComponent` and the resulting orthogonal direction.
+`core-matrix33.sh` includes half turns, zero trace, nonorthogonal
+columns, four angle sequences, tensor products and rotated inertia.
+The largest Wasm matrix difference was below 2.23e-15.
 
 ### Core source map
 
@@ -402,6 +416,8 @@ the C++ links when run in a full checkout.
 | [ChFunctionSequence.cpp](../src/chrono/functions/ChFunctionSequence.cpp) | [sequence](src/sequence.rs) | `createSequence` | [core-sequence](tests/core-sequence.csv) |
 | [ChFunctionPosition.cpp](../src/chrono/functions/ChFunctionPosition.cpp) · [ChFunctionPositionXYZFunctions.cpp](../src/chrono/functions/ChFunctionPositionXYZFunctions.cpp) · [ChFunctionPositionLine.cpp](../src/chrono/functions/ChFunctionPositionLine.cpp) | [position_law](src/position_law.rs) | `createPositionFunction` · `createPositionXYZ` · `createPositionLine` | [core-position](tests/core-position.csv) |
 | [ChLineCam.cpp](../src/chrono/geometry/ChLineCam.cpp) | [cam](src/cam.rs) | `createCam` | [core-cam](tests/core-cam.csv) |
+| [ChVector3.h](../src/chrono/core/ChVector3.h) | [math](src/math.rs) | `createVector3Math` | [core-vector3](tests/core-vector3.csv) |
+| [ChMatrix33.h](../src/chrono/core/ChMatrix33.h) | [mbd_matrix](src/mbd_matrix.rs) | `createMbdMatrices` | [core-matrix33](tests/core-matrix33.csv) |
 | [ChVector2.h](../src/chrono/core/ChVector2.h) | [math](src/math.rs) | `createPlanarMath` | [core-planar](tests/core-planar.csv) |
 | [ChVector3.h](../src/chrono/core/ChVector3.h) · [ChMatrix33.h](../src/chrono/core/ChMatrix33.h) | [basis](src/basis.rs) | `createBasis` | [core-basis3](tests/core-basis3.csv) |
 | [ChQuaternion.cpp](../src/chrono/core/ChQuaternion.cpp) · [ChQuaternion.h](../src/chrono/core/ChQuaternion.h) · [ChFrameMoving.h](../src/chrono/core/ChFrameMoving.h) | [quaternion_rate](src/quaternion_rate.rs) | `createQuaternionRates` | [core-quaternion](tests/core-quaternion.csv) |
@@ -572,6 +588,15 @@ Each invocation runs C++ again on the rewritten initial JSON and compares
 its output with the original C++ trajectory byte for byte. It also compares
 the edited shared command with a fresh C++ model set to −3 rad/s.
 CI can replay the stored cases without compiling Chrono.
+
+**Mixed motion commands.** `sequence-xyz.sh BUILD OUT WASM` exercises
+three XYZ commands and two rotations through five phases. In this
+revision the C++ XYZ writer emits the base version twice. The C++ reader
+expects the concrete version as well. Rust restores the missing
+`_version_ChFunctionPositionXYZFunctions` field with value zero on the
+first definition. C++ reloads the corrected initial and retimed Wasm
+exports, checks pointer identities and reproduces the 32 comparison
+rows byte for byte.
 
 **Mid-run restart.** The generator saves all six assemblies after four
 steps. Its `restart.csv` compares the fifth step of the
@@ -4921,6 +4946,19 @@ Run `bash src/tests/rust/auxref.sh build out/auxref dist-runtime` with Chrono_co
   on every mesh. For the quartic field the integrated surface powers
   are 21.34, 20.95 and 22.85 W. The reactions balance 24 W on each mesh.
   Four transient steps also check thermal storage and boundary power.
+- `thermal-prescribed.sh` advances a layered 12-cell block in ChSystemSMC
+  for 64 steps. Reactions include fixed-node storage. For fixed nodes
+  use the prescribed temperature change divided by the step duration.
+  The discrete energy balance error stayed below 2e-13 J.
+- `solver-steps.sh` compares the three adaptive ADMM policies on coupled
+  inertia blocks. The checks require identical iteration counts and
+  1e-11 agreement on residuals, velocities and impulses for 72 cold and
+  72 warm solves.
+- `vehicle-steering.sh BUILD OUT --powered` applies 350 then −250 N·m to
+  the driveshaft through an angled gearbox and rear open differential.
+  Input power changes from 12,064.96 W at step 80 to −7,818.88 W at 88.
+  Tests check the two output powers, housing loads and momentum. The
+  clutch stays open throughout the C++ run.
 
 ## Translating indexed meshes
 
@@ -4940,6 +4978,13 @@ and its chord. Of 192 ordered comparisons, 162 hit and 30 missed. The
 largest upper-time error was below 5.69e-11 with a tolerance of 1e-10.
 These checks cover the geometric onset of contact. A separate analytical
 case makes 16 complete turns within the step.
+
+`rotating-mesh-sweep.sh` compares every candidate pair on two-face
+patches. Both orders reproduce 178 hits, 14 misses and the C++ face
+indices. At tolerance 1e-10 the largest upper-time error was below
+5.76e-11. An unresolved grazing pass cannot silently select a later hit.
+On search failure a bounded static query can still establish overlap at
+time zero.
 
 ## Particles, motion and contact
 

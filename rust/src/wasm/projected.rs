@@ -8,7 +8,8 @@
 
 use super::geometry::{index, DATA, INPUT};
 use crate::solver::{
-    Admm, AdmmOptions, Apgd, Bb, ChronoPsor, Constraint, JacobiSolution, PJacobi, SolveError,
+    Admm, AdmmOptions, AdmmStepPolicy, AdmmSteps, Apgd, Bb, ChronoPsor, Constraint, JacobiSolution,
+    PJacobi, SolveError,
 };
 
 enum Method {
@@ -19,6 +20,7 @@ enum Method {
     Bb(Bb),
     Admm {
         solver: Admm,
+        steps: AdmmSteps,
         nesterov: bool,
         precondition: bool,
         rho_bilaterals: f64,
@@ -356,7 +358,69 @@ pub extern "C" fn solve_admm_packed(
     precondition: u32,
     block_words: usize,
 ) -> i32 {
-    if adaptive > 1
+    if adaptive > 1 {
+        return -1;
+    }
+    let defaults = AdmmSteps::default();
+    solve_admm_adjusted(
+        n,
+        rows,
+        entries,
+        contacts,
+        max_iterations,
+        primal_tolerance,
+        dual_tolerance,
+        rho,
+        sigma,
+        if adaptive == 1 { 2 } else { 0 },
+        rho_bilaterals,
+        warm_start,
+        nesterov,
+        precondition,
+        block_words,
+        defaults.each,
+        defaults.threshold,
+        defaults.max_factor,
+    )
+}
+
+/// Same layout as solve_admm_packed. Policy follows ChSolverADMM::AdmmStepType
+/// (0 NONE, 1 BALANCED_UNSCALED, 2 BALANCED_FAST, 3 BALANCED_RANGE).
+#[no_mangle]
+pub extern "C" fn solve_admm_adjusted(
+    n: usize,
+    rows: usize,
+    entries: usize,
+    contacts: usize,
+    max_iterations: usize,
+    primal_tolerance: f64,
+    dual_tolerance: f64,
+    rho: f64,
+    sigma: f64,
+    policy: u32,
+    rho_bilaterals: f64,
+    warm_start: u32,
+    nesterov: u32,
+    precondition: u32,
+    block_words: usize,
+    each: usize,
+    threshold: f64,
+    max_factor: f64,
+) -> i32 {
+    let policy = match policy {
+        0 => AdmmStepPolicy::None,
+        1 => AdmmStepPolicy::BalancedUnscaled,
+        2 => AdmmStepPolicy::BalancedFast,
+        3 => AdmmStepPolicy::BalancedRange,
+        _ => return -1,
+    };
+    let steps = AdmmSteps {
+        policy,
+        each,
+        threshold,
+        max_factor,
+    };
+    if each == 0
         || block_words > 1_000_000
         || nesterov > 1
         || precondition > 1
@@ -370,8 +434,8 @@ pub extern "C" fn solve_admm_packed(
     // Bound assembly, triangular solves and worst-case refactorizations.
     let m = rows as u64;
     let it = max_iterations as u64;
-    let factors = if adaptive == 1 && contacts != 0 {
-        1 + it.div_ceil(5)
+    let factors = if policy != AdmmStepPolicy::None && contacts != 0 {
+        1 + it.div_ceil(each as u64)
     } else {
         1
     };
@@ -387,7 +451,7 @@ pub extern "C" fn solve_admm_packed(
         dual_tolerance,
         rho,
         sigma,
-        adaptive: adaptive != 0,
+        adaptive: policy != AdmmStepPolicy::None,
     };
     run(
         n,
@@ -398,6 +462,7 @@ pub extern "C" fn solve_admm_packed(
         warm_start,
         Method::Admm {
             solver,
+            steps,
             nesterov: nesterov != 0,
             precondition: precondition != 0,
             rho_bilaterals,
@@ -524,6 +589,7 @@ fn solve(
             .map(|s| sweep_output(s, &constraints)),
         Method::Admm {
             solver,
+            steps,
             nesterov,
             precondition,
             rho_bilaterals,
@@ -539,7 +605,7 @@ fn solve(
                 warm_velocity: previous.as_deref(),
             };
             if block_words == 0 {
-                solver.solve_with_options(&mass, &vector, &mut constraints, &mu, options)
+                solver.solve_with_steps(&mass, &vector, &mut constraints, &mu, options, steps)
             } else {
                 let mut packed = mass.as_slice();
                 let mut blocks = Vec::new();
@@ -552,7 +618,14 @@ fn solve(
                     blocks.push(block);
                     packed = rest;
                 }
-                solver.solve_blocks(&blocks, &vector, &mut constraints, &mu, options)
+                solver.solve_blocks_with_steps(
+                    &blocks,
+                    &vector,
+                    &mut constraints,
+                    &mu,
+                    options,
+                    steps,
+                )
             }
             .map(|s| {
                 let header = [

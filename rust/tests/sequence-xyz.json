@@ -1,0 +1,158 @@
+{
+	"positions"	:
+	[
+		{
+			"_type"	: "ChFunctionPositionXYZFunctions",
+			"_object_ID"	: 1000000001,
+			"_version_N6chrono18ChFunctionPositionE"	: 0,
+			"px"	:
+			{
+				"_type"	: "ChFunctionSequence",
+				"_object_ID"	: 1000000002,
+				"_version_ChFunctionSequence"	: 0,
+				"_version_N6chrono10ChFunctionE"	: 0,
+				"m_start"	: -0.5,
+				"m_functions"	:
+				[
+					{
+						"_version_N6chrono10ChFseqNodeE"	: 0,
+						"fx"	:
+						{
+							"_type"	: "ChFunctionOperator",
+							"_object_ID"	: 1000000003,
+							"_version_ChFunctionOperator"	: 0,
+							"m_first_fun"	:
+							{
+								"_type"	: "ChFunctionRamp",
+								"_object_ID"	: 1000000004,
+								"_version_ChFunctionRamp"	: 0,
+								"m_y0"	: -0.375,
+								"m_ang_coeff"	: 1.25
+							},
+							"m_second_fun"	:
+							{
+								"_type"	: "ChFunctionRamp",
+								"_reference_ID"	: 1000000004
+							},
+							"operation_type"	: "MUL"
+						},
+						"duration"	: 1,
+						"weight"	: 0.5,
+						"t_start"	: -0.5,
+						"t_end"	: 0.5,
+						"Iy"	: 0,
+						"Iydt"	: 0,
+						"Iydtdt"	: 0,
+						"y_cont"	: false,
+						"ydt_cont"	: false,
+						"ydtdt_cont"	: false
+					},
+					{
+						"fx"	:
+						{
+							"_type"	: "ChFunctionRamp",
+							"_reference_ID"	: 1000000004
+						},
+						"duration"	: 0.5,
+						"weight"	: 2,
+						"t_start"	: 0.5,
+						"t_end"	: 1,
+						"Iy"	: 1.140625,
+						"Iydt"	: 0.9374999999757136,
+						"Iydtdt"	: 3.124963829565296,
+						"y_cont"	: true,
+						"ydt_cont"	: true,
+						"ydtdt_cont"	: true
+					},
+					{
+						"fx"	:
+						{
+							"_type"	: "ChFunctionOperator",
+							"_reference_ID"	: 1000000003
+						},
+						"duration"	: 1,
+						"weight"	: -1,
+						"t_start"	: 1,
+						"t_end"	: 2,
+						"Iy"	: 2.4999909573791808,
+						"Iydt"	: 4.687481914754095,
+						"Iydtdt"	: -2.9490090581507644e-05,
+						"y_cont"	: true,
+						"ydt_cont"	: true,
+						"ydtdt_cont"	: true
+					}
+				],
+				"m_clamped"	: true
+			},
+			"py"	:
+			{
+				"_type"	: "ChFunctionRamp",
+				"_reference_ID"	: 1000000004
+			},
+			"pz"	:
+			{
+				"_type"	: "ChFunctionOperator",
+				"_reference_ID"	: 1000000003
+			}
+		},
+		{
+			"_type"	: "ChFunctionPositionXYZFunctions",
+			"_object_ID"	: 1000000005,
+			"px"	:
+			{
+				"_type"	: "ChFunctionOperator",
+				"_reference_ID"	: 1000000003
+			},
+			"py"	:
+			{
+				"_type"	: "ChFunctionSequence",
+				"_reference_ID"	: 1000000002
+			},
+			"pz"	:
+			{
+				"_type"	: "ChFunctionRamp",
+				"_reference_ID"	: 1000000004
+			}
+		},
+		{
+			"_type"	: "ChFunctionPositionXYZFunctions",
+			"_reference_ID"	: 1000000001
+		}
+	],
+	"commands"	:
+	[
+		{
+			"_type"	: "ChFunctionRotationAxis",
+			"_object_ID"	: 1000000006,
+			"_version_ChFunctionRotationAxis"	: 0,
+			"_version_N6chrono18ChFunctionRotationE"	: 0,
+			"fangle"	:
+			{
+				"_type"	: "ChFunctionSequence",
+				"_reference_ID"	: 1000000002
+			},
+			"axis"	:
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 1,
+				"y"	: 0,
+				"z"	: 0
+			}
+		},
+		{
+			"_type"	: "ChFunctionRotationAxis",
+			"_object_ID"	: 1000000007,
+			"fangle"	:
+			{
+				"_type"	: "ChFunctionSequence",
+				"_reference_ID"	: 1000000002
+			},
+			"axis"	:
+			{
+				"x"	: 0,
+				"y"	: 0.6,
+				"z"	: -0.8
+			}
+		}
+	]
+}
