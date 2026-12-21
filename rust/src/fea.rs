@@ -442,7 +442,7 @@ impl Mesh {
     }
 
     /// Select corotated tetrahedral forces for dynamic steps.
-    /// Linearized implicit steps freeze the rotation. Static solves stay linear.
+    /// Linearized implicit steps freeze the rotation. Static methods select their own force law.
     pub fn set_corotated(&mut self, enabled: bool) {
         self.corotated = enabled;
     }

@@ -1954,6 +1954,17 @@ fn project(
 }
 
 #[no_mangle]
+pub extern "C" fn mesh_static_nonlinear(max_iterations: i32, tolerance: f64) -> i32 {
+    if max_iterations <= 0 {
+        return -1;
+    }
+    MESH.with_borrow_mut(|m| {
+        m.solve_static_nonlinear(max_iterations as usize, tolerance)
+            .map_or(-1, |n| n as i32)
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn mesh_static() -> bool {
     MESH.with_borrow_mut(|m| m.solve_static().is_ok())
 }

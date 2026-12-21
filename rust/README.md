@@ -1971,8 +1971,7 @@ The same setting applies to `implicit` and `chronoImplicit` steps. Both
 evaluate the incoming elastic forces and hold the polar rotation fixed
 while assembling and solving for the new velocity. They reject an
 inverted result before updating time or nodes. The two methods differ
-in how they treat incoming bar and tetrahedron damping. Static solves still use linear
-tetrahedra.
+in how they treat incoming bar and tetrahedron damping. Static methods select their own force law.
 
 Set Rayleigh damping per element with
 `mesh.setTetraDamping(id, { alpha: 0.5, beta: 0.02 })` or Rust
@@ -2018,6 +2017,20 @@ mass can move under gravity, loads or link reactions. Static analysis
 still requires enough constraints to resist the applied forces.
 
 Use SI units. Optional bar `damping` is the stiffness-proportional coefficient in seconds. Loads persist until replaced. `bar(i)` reports length, restLength, force, strain, stress and mass. Force includes damping and is positive in tension. Stress is elastic.
+
+For nonlinear equilibrium, call `mesh.solveStaticNonlinear(50, 1e-10)`
+or Rust `mesh.solve_static_nonlinear(50, 1e-10)?`. The arguments are the
+maximum correction count and absolute force tolerance in newtons.
+JavaScript defaults to the values shown. The return value counts
+corrections, including zero if already at equilibrium.
+
+The solve starts at the current positions, uses corotated tetrahedra
+and updates bar directions. It leaves the dynamics mode and time
+unchanged. Free velocities become zero. Fixed nodes retain their
+positions and velocities, so their speeds can contribute damping.
+Every free force component must be below tolerance. A failed solve
+preserves the original state, including velocities. Apply large loads
+in smaller increments if a full correction would invert a solid.
 
 `solveStatic()` computes linear displacements from the reference shape and zeros velocities. Restrain all mechanisms before solving. For dynamics, choose a method from the table below. The sparse solver requires a symmetric positive definite matrix. Buckling or insufficient supports can cause failure. Failed solves preserve the mesh state. Each mesh has its own clock and gravity, with no automatic rigid-body coupling.
 
