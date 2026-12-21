@@ -256,6 +256,36 @@ impl Tetra {
         self.response(positions, rotation, reference)
     }
 
+    /// Chrono freezes the polar frame during each linearized Euler solve.
+    /// Rotate both sides of each stiffness block, then mirror the lower
+    /// triangle as in ChElementTetraCorot_4::ComputeKRMmatricesGlobal.
+    pub(crate) fn frozen_response(
+        &self,
+        positions: [Vec3; 4],
+        reference: [Vec3; 4],
+    ) -> Result<(Corotated, [[f64; 12]; 12]), Error> {
+        let rotation = polar_rotation(self.gradient(positions))?;
+        let state = self.response(positions, rotation, reference)?;
+        let axes = [Vec3::X, Vec3::Y, Vec3::Z].map(|e| to_local(rotation, e));
+        let mut matrix = [[0.; 12]; 12];
+        for i in 0..12 {
+            for j in 0..=i {
+                let col = 3 * (j / 3);
+                let block_row = |k: usize| {
+                    let row = &self.stiffness[3 * (i / 3) + k];
+                    Vec3::new(row[col], row[col + 1], row[col + 2]).dot(axes[j % 3])
+                };
+                let value = axes[i % 3].dot(Vec3::new(block_row(0), block_row(1), block_row(2)));
+                if !value.is_finite() {
+                    return Err(Error::NumericalFailure);
+                }
+                matrix[i][j] = value;
+                matrix[j][i] = value;
+            }
+        }
+        Ok((state, matrix))
+    }
+
     fn response(
         &self,
         positions: [Vec3; 4],
@@ -325,6 +355,31 @@ mod tests {
     fn element() -> Tetra {
         // Lamé parameters lambda = mu = 40 Pa.
         Tetra::new(UNIT, 24.0, 100.0, 0.25).unwrap()
+    }
+
+    #[test]
+    fn frozen_stiffness_matches_unit_stiffness_damping_in_every_column() {
+        let t = element();
+        let positions = [Vec3::ZERO, Vec3::Y, -Vec3::X, Vec3::new(0.2, -0.3, 1.1)];
+        let (_, k) = t.frozen_response(positions, UNIT).unwrap();
+        let (_, expected) = t
+            .rayleigh_tangent(
+                positions,
+                [Vec3::ZERO; 4],
+                Rayleigh {
+                    alpha: 0.,
+                    beta: 1.,
+                },
+                0.,
+                1.,
+            )
+            .unwrap();
+        for i in 0..12 {
+            for j in 0..12 {
+                assert_eq!(k[i][j], k[j][i]);
+                assert!((k[i][j] - expected[i][j]).abs() < 1e-12);
+            }
+        }
     }
 
     #[test]

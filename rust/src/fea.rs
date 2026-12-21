@@ -380,13 +380,13 @@ impl Mesh {
             .corotated(&self.nodes)
     }
 
-    /// Select corotated tetrahedral forces for explicit and projected steps.
-    /// Static and linearized implicit solvers have independent linear solid laws.
+    /// Select corotated tetrahedral forces for dynamic steps.
+    /// Linearized implicit steps freeze the rotation. Static solves stay linear.
     pub fn set_corotated(&mut self, enabled: bool) {
         self.corotated = enabled;
     }
 
-    /// Whether explicit stages use corotated solids. Defaults to false.
+    /// Whether dynamic steps use corotated solids. Defaults to false.
     pub fn corotated(&self) -> bool {
         self.corotated
     }
@@ -643,16 +643,21 @@ impl Mesh {
         Ok(time)
     }
 
+    pub(crate) fn validate_corotated(&self, nodes: &[Node]) -> Result<(), Error> {
+        if self.corotated {
+            for solid in &self.solids {
+                solid.corotated(nodes)?;
+            }
+        }
+        Ok(())
+    }
+
     fn commit(&mut self, time: f64) -> Result<(), Error> {
         for bar in &self.bars {
             bar.evaluate(&self.next)?;
         }
         // The last integration stage or contact projection can invert a solid.
-        if self.corotated {
-            for solid in &self.solids {
-                solid.corotated(&self.next)?;
-            }
-        }
+        self.validate_corotated(&self.next)?;
         std::mem::swap(&mut self.nodes, &mut self.next);
         self.time = time;
         Ok(())

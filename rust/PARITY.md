@@ -3188,7 +3188,21 @@ internal forces and 1e-11 for positions (m) and velocities (m/s).
 
 This trajectory isolates the element force law. Chrono’s system
 integrator and coupled contact dynamics are outside this comparison.
-The explicit flag leaves static and linearized implicit analysis unchanged.
+
+### Linearized implicit corotated tetrahedron dynamics
+
+Run `bash src/tests/rust/fea-tetra-implicit.sh BUILD OUT` and compare
+`OUT/cpp.csv` with `rust/tests/fea-tetra-implicit.csv`. Chrono advances
+a loaded tetrahedron with a rotated fixed base using `ChSystemSMC`,
+linearized implicit Euler and sparse QR. The driver relaxes the mesh
+before step 33. Native and WebAssembly replays check 64 steps against
+`DoStepDynamics` within 1e-9 N for incoming elastic forces and 1e-11
+for positions (m) and velocities (m/s).
+
+Each solve rotates the setup stiffness into the incoming frame and
+holds that rotation fixed. The matrix is symmetric and retains the
+setup geometry after relaxation. The comparison covers one undamped
+solid without contacts. Static analysis remains linear.
 
 ### Moving a skin node out of contact and back
 
