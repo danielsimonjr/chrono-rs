@@ -94,7 +94,7 @@ impl Default for Hht {
 
 /// Adaptive Newton convergence tests as in Chrono's ChTimestepperHHT.
 /// Relative tolerances and step limits belong to [StepControl].
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AdaptiveHht {
     /// Numerical damping in `[-1/3, 0]`.
     pub alpha: f64,
@@ -115,6 +115,32 @@ impl Default for AdaptiveHht {
             multiplier_tolerance: 1e-10,
             max_iterations: 6,
         }
+    }
+}
+
+fn hht_coefficients(alpha: f64) -> (f64, f64) {
+    (0.25 * (1. - alpha).powi(2), 0.5 - alpha)
+}
+
+impl AdaptiveHht {
+    /// Chrono's timestepper type spelling.
+    pub const fn timestepper_type(&self) -> &'static str {
+        "HHT"
+    }
+
+    /// Match ChTimestepperHHT::SetAlpha. Direct assignment to the alpha field
+    /// remains strict at solve time, while the setter clamps finite values.
+    pub fn set_alpha(&mut self, alpha: f64) -> Result<(), LinearError> {
+        if !alpha.is_finite() {
+            return Err(LinearError::InvalidInput);
+        }
+        self.alpha = alpha.clamp(-1. / 3., 0.);
+        Ok(())
+    }
+
+    /// Position and velocity update coefficients (beta, gamma).
+    pub fn coefficients(&self) -> (f64, f64) {
+        hht_coefficients(self.alpha)
     }
 }
 
@@ -285,8 +311,7 @@ impl<const N: usize, const M: usize> State<N, M> {
         {
             return Err(LinearError::InvalidInput);
         }
-        let beta = 0.25 * (1. - alpha).powi(2);
-        let gamma = 0.5 - alpha;
+        let (beta, gamma) = hht_coefficients(alpha);
         let scale = dt * dt * beta;
         if scale <= 0. || !scale.is_finite() {
             return Err(LinearError::InvalidInput);

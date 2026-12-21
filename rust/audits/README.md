@@ -73,13 +73,14 @@ test evidence can still have an implementation.
 | [ChSolverLumpedPSOR.h](ChSolverLumpedPSOR.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChSolverPJacobi.h](ChSolverPJacobi.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChSolverPSOR.h](ChSolverPSOR.h.tsv) | 5 | 0 | 0 | 0 |
-| [ChSystemDescriptor.h](ChSystemDescriptor.h.tsv) | 51 | 10 | 10 | 10 |
+| [ChSystemDescriptor.h](ChSystemDescriptor.h.tsv) | 51 | 5 | 5 | 5 |
 | [ChVariables.h](ChVariables.h.tsv) | 19 | 2 | 2 | 2 |
 | [ChVariablesGeneric.h](ChVariablesGeneric.h.tsv) | 10 | 1 | 1 | 1 |
 | [ChVariablesGenericDiagonalMass.h](ChVariablesGenericDiagonalMass.h.tsv) | 9 | 1 | 1 | 1 |
-| [ChTimestepperHHT.h](ChTimestepperHHT.h.tsv) | 13 | 3 | 3 | 5 |
-| [ChTimestepperImplicit.h](ChTimestepperImplicit.h.tsv) | 42 | 15 | 15 | 15 |
-| **All reviewed declarations** | 1964 | 381 | 391 | 388 |
+| [ChTimestepperHHT.h](ChTimestepperHHT.h.tsv) | 13 | 0 | 0 | 1 |
+| [ChTimestepperImplicit.h](ChTimestepperImplicit.h.tsv) | 42 | 13 | 13 | 13 |
+| [ChParserMbsYAML.h](ChParserMbsYAML.h.tsv) | 79 | 46 | 46 | 46 |
+| **All reviewed declarations** | 2043 | 417 | 427 | 423 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

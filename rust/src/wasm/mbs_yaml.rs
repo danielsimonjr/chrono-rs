@@ -131,3 +131,71 @@ pub extern "C" fn mbs_yaml_state() -> usize {
 pub extern "C" fn mbs_yaml_step() -> usize {
     snapshot(true).unwrap_or_default()
 }
+
+fn cable() -> Option<usize> {
+    let model = INPUT.with_borrow(|input| {
+        if input.len() > 4 * 1024 * 1024 {
+            return None;
+        }
+        let mut fields = std::str::from_utf8(input).ok()?.split('\0');
+        let scene = fields.next()?;
+        let parts = read_parts(fields.take(5))?;
+        if parts.len() != 2 {
+            return None;
+        }
+        crate::mbs_yaml::cable::Model::parse(scene, &parts)
+    })?;
+    let mut names = model.name;
+    let mut data = vec![
+        model.bodies.len() as f64,
+        model.cables.len() as f64,
+        model.nodes.len() as f64,
+        0.,
+        model.timestep,
+        model.gravity_z,
+    ];
+    for b in model.bodies {
+        names.push('\n');
+        names.push_str(&b.name);
+        data.extend(xyz(b.position));
+        data.extend([
+            b.fixed as u8 as f64,
+            b.mass,
+            b.inertia_y,
+            b.velocity_z,
+            b.omega_y,
+        ]);
+    }
+    for c in model.cables {
+        names.push('\n');
+        names.push_str(&c.name);
+        data.extend([
+            c.first_node as f64,
+            c.elements as f64,
+            c.diameter,
+            c.young,
+            c.density,
+        ]);
+    }
+    for n in model.nodes {
+        data.extend(xyz(n.position));
+        data.extend([
+            n.position_body.map_or(-1., |i| i as f64),
+            n.slope_body.map_or(-1., |i| i as f64),
+            n.velocity_z,
+            n.slope_rate_z,
+        ]);
+    }
+    data[3] = names.len() as f64;
+    let len = data.len();
+    DATA.with(|slot| slot.replace(data));
+    INPUT.with(|slot| slot.replace(names.into_bytes()));
+    Some(len)
+}
+
+/// Read a wrapper plus model and solver document pairs. Returns the cable
+/// connectivity and gravity response from the first linearized implicit step.
+#[no_mangle]
+pub extern "C" fn parse_cable_yaml() -> usize {
+    cable().unwrap_or_default()
+}

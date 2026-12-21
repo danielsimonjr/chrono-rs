@@ -7929,9 +7929,28 @@ export async function createDescriptor(source, options) {
         writeVectors(wasm, wasm.mesh_values, v);
         check(wasm.descriptor_set(kind, scale));
     };
+    // Return the file contents to the host. No ambient filesystem access.
+    const diagnostic = (field, oneIndexed) => {
+        check(typeof oneIndexed === "boolean");
+        return matrixText(wasm, wasm.descriptor_diagnostic(field, oneIndexed));
+    };
     const meta = query(0);
     return {
         activeDofs: meta[0], activeConstraints: meta[1], offsets: Array.from(meta.subarray(4)),
+        matrixBlocks(oneIndexed = true) {
+            return {H: diagnostic(0,oneIndexed), Cq: diagnostic(1,oneIndexed), E: diagnostic(2,oneIndexed),
+                f: diagnostic(3,oneIndexed), b: diagnostic(4,oneIndexed)};
+        },
+        matrixFiles(oneIndexed = true, fromProducts = false) {
+            check(typeof fromProducts === "boolean");
+            return {Z: diagnostic(fromProducts ? 7 : 5,oneIndexed), rhs: diagnostic(6,oneIndexed)};
+        },
+        metadataJSON: () => diagnostic(8,false),
+        readMetadata(text) {
+            check(typeof text === "string" && text.length <= 4096);
+            writeText(wasm, text);
+            check(wasm.descriptor_read_metadata());
+        },
         get supportsSchur() { return Boolean(query(0)[3]); },
         get hasMassInverse() { return Boolean(query(16)[0]); },
         blockCount: blocks.length,
@@ -9031,8 +9050,35 @@ export async function createIndustrialArm(source, {
     }
     writeVectors(wasm, wasm.mesh_values, lengths, packArmPose(base), masses, ...attached);
     const data = Array.from(geometryResult(wasm, wasm.industrial_arm_new()));
+    let activeDrive;
+    function snapshot(size) {
+        check(size === 44);
+        const row = Array.from(geometryResult(wasm, size));
+        return { time: row[0], tool: armPose(row, 1), joints: row.slice(8, 14), rates: row.slice(14, 20),
+            drift: row.slice(20, 26), reactions: Array.from({ length: 6 }, (_, i) => row.slice(26 + 3 * i, 29 + 3 * i)) };
+    }
     return {
         frames: Array.from({ length: 7 }, (_, i) => armPose(data, 7 * i)),
+        // Start at rest. Each arm owns one active drive. A successful restart
+        // invalidates its previous drive. Payload moments must be positive.
+        torqueDrive(gravity = [0, -9.81, 0]) {
+            check(typeof wasm.industrial_arm_drive === "function" && wasm.industrial_arm_drive(...vector(gravity)));
+            const drive = {
+                state() {
+                    check(activeDrive === drive);
+                    return snapshot(wasm.industrial_arm_drive_state());
+                },
+                // Six torques in N m. Reactions are forces in the parent joint frames.
+                step(dt, torques) {
+                    check(Number.isFinite(dt) && dt > 0 && torques?.length === 6);
+                    writeVectors(wasm, wasm.mesh_values, torques);
+                    check(activeDrive === drive);
+                    return snapshot(wasm.industrial_arm_drive_step(dt));
+                },
+            };
+            activeDrive = drive;
+            return drive;
+        },
         // Radians and seconds in shoulder-to-tool order. Returns six motor torques in N m.
         // Load on the tool: world force and moment, tool-local offset from the tool center.
         inverseDynamics(joints, rates, accelerations, gravity = [0, -9.81, 0], load = undefined) {
@@ -10773,10 +10819,15 @@ export async function createFmiDrive(source) {
 // Read a bounded ASCII STEP mapped assembly. Paths are product names joined
 // with a slash. Each occurrence has a parent index (null at a root), world
 // XYZ and WXYZ placement, volume in m³ and world volume centroid in metres.
-export async function parseStep(source, text) {
+// Optional uniform density in kg/m³ adds centroidal tensors and principal
+// moments. Matrices are row-major with principal directions in columns.
+export async function parseStep(source, text, { density } = {}) {
     check(typeof text === "string" && text.length <= 2097152 && !/[^\x00-\x7f]/.test(text));
     const wasm = await geometryInput(source, text);
-    const count = wasm.parse_step();
+    if (density !== undefined) {
+        check(Number.isFinite(density) && density > 0 && typeof wasm.parse_step_density === "function");
+    }
+    const count = density === undefined ? wasm.parse_step() : wasm.parse_step_density(density);
     if (!count) throw new RangeError("Malformed or unsupported STEP assembly");
     const data = geometryResult(wasm, count);
     let cursor = 1;
@@ -10786,10 +10837,27 @@ export async function parseStep(source, text) {
         const position = read(3), rotation = read(4);
         const volume = data[cursor++], center = read(3);
         const path = String.fromCharCode(...read(data[cursor++]));
-        return { path, parent: parent < 0 ? null : parent, position, rotation, volume, center };
+        const shape = { path, parent: parent < 0 ? null : parent, position, rotation, volume, center };
+        if (density !== undefined) {
+            const matrix = () => [read(3), read(3), read(3)];
+            Object.assign(shape, { mass: data[cursor++], inertia: matrix(),
+                principalMoments: read(3), principalAxes: matrix(), localCenter: read(3), localInertia: matrix() });
+        }
+        return shape;
     });
     check(cursor === count);
     return shapes;
+}
+
+// Select a solid-bearing leaf by parseStep index. Positions are in local
+// metres so its frame can be used directly as the collision shape pose.
+export async function tessellateStep(source, text, index, segments = 64) {
+    check(typeof text === "string" && text.length <= 2097152 && !/[^\x00-\x7f]/.test(text));
+    check(Number.isInteger(index) && index >= 0 && index < 4096);
+    check(Number.isInteger(segments) && segments >= 8 && segments <= 256);
+    const wasm = await geometryInput(source, text);
+    check(typeof wasm.tessellate_step === "function");
+    return surfaceData(geometryResult(wasm, wasm.tessellate_step(index, segments)));
 }
 
 const admmPolicies = ["none", "balanced-unscaled", "balanced-fast", "balanced-range"];
@@ -10798,7 +10866,7 @@ function isArchiveRecord(value) {
     return Object.prototype.toString.call(value) === "[object Object]";
 }
 
-async function readViArchive(source, text, reader, width) {
+async function readSettingsArchive(source, text, reader, width) {
     check(typeof text === "string" && text.length <= 4 * 1024 * 1024 && !/[\uD800-\uDFFF]/u.test(text));
     const wasm = await geometryInput(source, text);
     const count = wasm[reader]();
@@ -10806,7 +10874,7 @@ async function readViArchive(source, text, reader, width) {
     return geometryResult(wasm, count);
 }
 
-async function writeViArchive(source, values, writer) {
+async function writeSettingsArchive(source, values, writer) {
     const wasm = await instantiate(source);
     values.forEach(doubleWriter(wasm, values.length));
     const size = wasm[writer]();
@@ -10814,12 +10882,46 @@ async function writeViArchive(source, values, writer) {
     return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
 }
 
+// ChTimestepperHHT::SetAlpha clamps finite inputs to [-1/3, 0].
+// To edit damping, spread the returned coefficients into an archive record.
+export async function hhtParameters(source, value) {
+    check(Number.isFinite(value));
+    const wasm = await instantiate(source);
+    const count = wasm.hht_parameters(value);
+    check(count === 3);
+    const [alpha, beta, gamma] = geometryResult(wasm, count);
+    return { timestepperType: "HHT", alpha, beta, gamma };
+}
+
+// A standalone HHT record contains Newton tolerances and coefficients.
+// Pass alpha to createSliderAssembly, then options to its stepControlled.
+export async function readHhtArchive(source, text) {
+    const [id, alpha, beta, gamma, maxIterations, relativeTolerance, stateTolerance, multiplierTolerance] =
+        await readSettingsArchive(source, text, "hht_archive_read", 8);
+    return {
+        timestepperType: "HHT", objectId: id || null, alpha, beta, gamma,
+        options: { maxIterations, relativeTolerance, stateTolerance, multiplierTolerance },
+    };
+}
+
+export async function writeHhtArchive(source, settings) {
+    check(isArchiveRecord(settings));
+    const { timestepperType, objectId, alpha, beta, gamma, options, ...extra } = settings;
+    check(timestepperType === "HHT" && isArchiveRecord(options) && !Object.keys(extra).length);
+    check(objectId === null || (Number.isInteger(objectId) && objectId > 0));
+    const { maxIterations, relativeTolerance, stateTolerance, multiplierTolerance, ...unknown } = options;
+    check(!Object.keys(unknown).length);
+    const values = [objectId ?? 0, alpha, beta, gamma, maxIterations,
+        relativeTolerance, stateTolerance, multiplierTolerance];
+    return writeSettingsArchive(source, values, "hht_archive_write");
+}
+
 // Projected sweeps use all five inherited VI controls. Pass options to
 // the corresponding solve function with the matching rows and warm seeds.
 async function readSweepArchive(source, text, kind, solverType) {
     const reader = kind + "_archive_read";
     const [id, verbose, warmStart, tolerance, omega, sharpness, maxIterations] =
-        await readViArchive(source, text, reader, 7);
+        await readSettingsArchive(source, text, reader, 7);
     return {
         solverType, objectId: id || null, verbose: !!verbose,
         options: { maxIterations, warmStart: !!warmStart, tolerance, omega, sharpness },
@@ -10835,7 +10937,7 @@ async function writeSweepArchive(source, settings, kind, type) {
     const { maxIterations, warmStart, tolerance, omega, sharpness, ...unknown } = options;
     check(Object.keys(unknown).length === 0 && typeof warmStart === "boolean");
     const values = [objectId ?? 0, +verbose, +warmStart, tolerance, omega, sharpness, maxIterations];
-    return writeViArchive(source, values, kind + "_archive_write");
+    return writeSettingsArchive(source, values, kind + "_archive_write");
 }
 
 export async function readPJacobiArchive(source, text) {
@@ -10856,7 +10958,7 @@ export async function writeChronoPsorArchive(source, settings) {
 
 // Both CUSTOM solvers receive the diagonal mass separately at solve time.
 export async function readLumpedArchive(source, text) {
-    const [id, verbose] = await readViArchive(source, text, "lumped_archive_read", 2);
+    const [id, verbose] = await readSettingsArchive(source, text, "lumped_archive_read", 2);
     return { solverType: "CUSTOM", objectId: id || null, verbose: !!verbose };
 }
 
@@ -10865,7 +10967,7 @@ export async function writeLumpedArchive(source, settings) {
     const { solverType, objectId, verbose, ...extra } = settings;
     check(solverType === "CUSTOM" && Object.keys(extra).length === 0 && typeof verbose === "boolean");
     check(objectId === null || (Number.isInteger(objectId) && objectId > 0));
-    return writeViArchive(source, [objectId ?? 0, +verbose], "lumped_archive_write");
+    return writeSettingsArchive(source, [objectId ?? 0, +verbose], "lumped_archive_write");
 }
 
 export async function readLumpedPsorArchive(source, text) {
@@ -10880,7 +10982,7 @@ export async function writeLumpedPsorArchive(source, settings) {
 // directly to solveApgd, supplying the descriptor and any warm impulses separately.
 export async function readApgdArchive(source, text) {
     const [id, verbose, warmStart, tolerance, omega, sharpnessLambda, maxIterations] =
-        await readViArchive(source, text, "apgd_archive_read", 7);
+        await readSettingsArchive(source, text, "apgd_archive_read", 7);
     return {
         solverType: "APGD", objectId: id || null, verbose: !!verbose, omega, sharpnessLambda,
         options: { maxIterations, warmStart: !!warmStart, tolerance },
@@ -10895,14 +10997,14 @@ export async function writeApgdArchive(source, settings) {
     const { maxIterations, warmStart, tolerance, ...unknown } = options;
     check(Object.keys(unknown).length === 0 && typeof warmStart === "boolean" && typeof verbose === "boolean");
     const values = [objectId ?? 0, +verbose, +warmStart, tolerance, omega, sharpnessLambda, maxIterations];
-    return writeViArchive(source, values, "apgd_archive_write");
+    return writeSettingsArchive(source, values, "apgd_archive_write");
 }
 
 // Read a standalone ChSolverBB record named "solver". Pass its options to
 // solveBb, supplying warm row impulses separately when warmStart is true.
 export async function readBbArchive(source, text) {
     const [id, verbose, warmStart, tolerance, omega, sharpnessLambda, maxIterations, precondition,
-        armijoWindow, armijoBacktrace] = await readViArchive(source, text, "bb_archive_read", 10);
+        armijoWindow, armijoBacktrace] = await readSettingsArchive(source, text, "bb_archive_read", 10);
     return {
         solverType: "BARZILAIBORWEIN", objectId: id || null, verbose: !!verbose, omega, sharpnessLambda,
         options: { maxIterations, warmStart: !!warmStart, tolerance, precondition: !!precondition,
@@ -10921,7 +11023,7 @@ export async function writeBbArchive(source, settings) {
     check([verbose, warmStart, precondition].every(value => typeof value === "boolean"));
     const values = [objectId ?? 0, +verbose, +warmStart, tolerance, omega, sharpnessLambda,
         maxIterations, +precondition, armijoWindow, armijoBacktrace];
-    return writeViArchive(source, values, "bb_archive_write");
+    return writeSettingsArchive(source, values, "bb_archive_write");
 }
 
 // Load a standalone ChSolverADMM JSON record named "solver". Pass options to
@@ -10930,7 +11032,7 @@ export async function writeBbArchive(source, settings) {
 export async function readAdmmArchive(source, text) {
     const [id, verbose, warmStart, tolerance, omega, sharpnessLambda, maxIterations, precondition,
         rho, rhoBilaterals, sigma, primalTolerance, dualTolerance, policy, each, threshold, maxFactor] =
-        await readViArchive(source, text, "admm_archive_read", 17);
+        await readSettingsArchive(source, text, "admm_archive_read", 17);
     return {
         solverType: "ADMM", objectId: id || null, verbose: !!verbose, warmStart: !!warmStart,
         tolerance, omega, sharpnessLambda,
@@ -10957,7 +11059,7 @@ export async function writeAdmmArchive(source, settings) {
     const values = [objectId ?? 0, +verbose, +warmStart, tolerance, omega, sharpnessLambda, maxIterations,
         +precondition, rho, rhoBilaterals, sigma, primalTolerance, dualTolerance,
         admmPolicies.indexOf(policy), each, threshold, maxFactor];
-    return writeViArchive(source, values, "admm_archive_write");
+    return writeSettingsArchive(source, values, "admm_archive_write");
 }
 
 // BASIC or NESTEROV ADMM for up to 256 rows. Unbounded
@@ -11987,4 +12089,75 @@ export async function simulateSlewingBeam(source, {
             rotation: data[i + 4], torque: data[i + 5] });
     }
     return samples;
+}
+
+// Chrono 11 YAML horizontal ANCF cables. Positions and slopes are initial.
+// Rates describe the first implicit Euler step from rest, in world axes.
+// Body IDs and firstNode are zero-based. Unconstrained components use null.
+export async function parseCableYaml(source, scene, catalog) {
+    const bounded = text => typeof text === "string" && text.length <= 1024 * 1024;
+    check(bounded(scene) && catalog && typeof catalog === "object" && !Array.isArray(catalog));
+    const parts = Object.entries(catalog);
+    check(parts.length === 2 && parts.every(([name, text]) => bounded(name) && bounded(text)));
+    const wasm = await instantiate(source);
+    check(typeof wasm.parse_cable_yaml === "function");
+    writePartCatalog(wasm, scene, Object.fromEntries(parts));
+    const data = geometryResult(wasm, wasm.parse_cable_yaml());
+    const [n, m, count, length, timeStep, gravityZ] = data;
+    check(data.length === 6 + 8 * n + 5 * m + 7 * count);
+    const [name, ...names] = new TextDecoder().decode(
+        new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, length)).split("\n");
+    check(names.length === n + m);
+    let offset = 6;
+    const read = () => data[offset++];
+    const xyz = () => [read(), read(), read()];
+    const bodyId = index => index < 0 ? null : index;
+    const bodies = Array.from({ length: n }, (_, i) => ({
+        name: names[i], position: xyz(), fixed: !!read(), mass: read(), inertiaY: read(),
+        velocityZ: read(), omegaY: read(),
+    }));
+    const cables = Array.from({ length: m }, (_, i) => ({
+        name: names[n + i], firstNode: read(), elements: read(),
+        diameter: read(), young: read(), density: read(),
+    }));
+    const nodes = Array.from({ length: count }, () => ({
+        position: xyz(), slope: [1, 0, 0], positionBody: bodyId(read()), slopeBody: bodyId(read()),
+        velocityZ: read(), slopeRateZ: read(),
+    }));
+    return { name, timeStep, gravityZ, bodies, cables, nodes };
+}
+
+// Two-body vertical projection of the RM3 wave converter. Pairs are ordered
+// float then plate. Force on the top sphere is positive upward.
+export async function createRm3Heave(source, options = {}) {
+    const defaults = { amplitude: 1, period: 3, phase: 0, damping: 0 };
+    check(options && typeof options === "object" && !Array.isArray(options) &&
+        Object.keys(options).every(key => Object.hasOwn(defaults, key)));
+    const { amplitude, period, phase, damping } = { ...defaults, ...options };
+    check([amplitude, period, phase, damping].every(Number.isFinite));
+    const wasm = await instantiate(source);
+    check(wasm.rm3_init(amplitude, period, phase, damping));
+    const pair = (d, i) => [d[i], d[i + 1]];
+    const state = d => ({
+        time: d[0], position: pair(d, 1), velocity: pair(d, 3), acceleration: pair(d, 5),
+        bearingForce: d[7], stroke: d[8],
+    });
+    function query(action, dt = 0) {
+        const n = wasm.rm3_query(action, dt);
+        check(n === (action === 2 ? 27 : 9));
+        return geometryResult(wasm, n);
+    }
+    return {
+        state: () => state(query(0)),
+        reset: () => state(query(1)),
+        step(dt = 0.01) {
+            check(Number.isFinite(dt));
+            const d = query(2, dt);
+            return {
+                start: state(d), end: state(d.subarray(9)),
+                hydrostatic: pair(d, 18), excitation: pair(d, 20),
+                radiation: pair(d, 22), crossRadiation: pair(d, 24), ptoForce: d[26],
+            };
+        },
+    };
 }

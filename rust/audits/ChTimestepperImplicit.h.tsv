@@ -26,8 +26,8 @@ SetStepDecreaseFactor(double factor)	142	missing	missing	missing — Halves the 
 Advance(double dt) override final	147	rust/src/constrained_hht/slider.rs SliderAssembly::step_controlled	stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — Atomic interval commits. Counter updates on completed intervals only.
 SaveInternalState(ChCheckpointWriter& writer) const override	150	missing	missing	missing — Carry step size and streak between calls, no C++ binary checkpoint.
 LoadInternalState(ChCheckpointReader& reader) override	153	missing	missing	missing — No C++ binary restore.
-ArchiveOut(ChArchiveOut& archive) override	157	missing	missing	missing — No settings archive yet.
-ArchiveIn(ChArchiveIn& archive) override	168	missing	missing	missing — No settings archive yet.
+ArchiveOut(ChArchiveOut& archive) override	157	rust/src/chrono_archive/hht.rs HhtArchive::to_json	writeHhtArchive	rust/tests/hht_archive.rs + rust/tests/hht_archive.mjs — Version 0 HHT, version 1 unnamed implicit base. C++ reloaded six native and six Wasm exports.
+ArchiveIn(ChArchiveIn& archive) override	168	rust/src/chrono_archive/hht.rs HhtArchive::from_json and configuration	readHhtArchive	rust/tests/hht_archive.rs + rust/tests/hht_archive.mjs — Six standalone records. All 48 post-restore C++ solves matched with preserved Newton controls and default controller history.
 ChTimestepperImplicit()	179	rust/src/constrained_hht.rs AdaptiveHht::default	createSliderAssembly	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — Default adaptive settings in planar assembly.
 OnAdvance(double dt)	184	rust/src/nonlinear/control.rs StepControl::advance	stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — EVERY_STEP and EVERY_ITERATION. No automatic or never modes.
 InitializeStep()	188	rust/src/constrained_hht.rs State::step_controlled_with_jacobian	stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — HHT specialization. See hht.tsv for scope.

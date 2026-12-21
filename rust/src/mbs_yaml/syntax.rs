@@ -105,12 +105,14 @@ fn scalar(key: &str, value: &str, out: &mut String) -> Option<()> {
     // 01 must not alias 1. Likewise, Chrono checks the version by component.
     if matches!(
         key,
-        "name" | "body1" | "body2" | "material" | "chrono-version"
+        "name" | "body1" | "body2" | "material" | "chrono-version" | "section" | "mesh" | "body"
     ) {
         return string(value, out);
     }
     // Reject fractional and exponential tokens before conversion to f64.
-    if key == "max_iterations" && !value.bytes().all(|b| b.is_ascii_digit()) {
+    if matches!(key, "max_iterations" | "num_elements" | "index")
+        && !value.bytes().all(|b| b.is_ascii_digit())
+    {
         return None;
     }
     if value.starts_with('[') {
@@ -155,7 +157,9 @@ fn block(lines: &mut &[Line], depth: usize, out: &mut String) -> Option<()> {
     out.push(if array { '[' } else { '{' });
     let mut comma = false;
     while let Some((line, rest)) = lines.split_first() {
-        if line.indent < indent {
+        // A block sequence may share the indent of its owning mapping key.
+        // Stop before the next sibling key, e.g. beams after beam_sections.
+        if line.indent < indent || (line.indent == indent && array && line.value != "-") {
             break;
         }
         if line.indent != indent || array != (line.value == "-") {
@@ -182,7 +186,8 @@ fn block(lines: &mut &[Line], depth: usize, out: &mut String) -> Option<()> {
                 continue;
             }
         }
-        if lines.first()?.indent <= indent {
+        let child = lines.first()?;
+        if child.indent < indent || (child.indent == indent && (array || child.value != "-")) {
             return None;
         }
         block(lines, depth + 1, out)?;

@@ -1,9 +1,15 @@
 //! Boundary integration by the divergence theorem. Each oriented face
 //! contributes integral(x·n)/3 to volume and integral(x (x·n))/4 to its
-//! first moment. All integrations are analytic, including circular trims.
-use super::{Document, Measure, Value, Vec3};
+//! first moment and integral(xxᵀ (x·n))/5 to the second moment. All integrations are analytic, including circular trims.
+use super::{
+    moments::{mixed, square, transverse, Measure, Solid, Sym},
+    Document, Value, Vec3,
+};
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
+
+mod mesh;
+pub(super) use mesh::Builder;
 
 const EPS: f64 = 1e-9;
 #[derive(Clone, Copy)]
@@ -87,12 +93,18 @@ impl Document<'_> {
         })
     }
 
-    pub(super) fn solid(&self, id: u32, budget: &mut usize) -> Option<Measure> {
+    pub(super) fn solid(
+        &self,
+        id: u32,
+        budget: &mut usize,
+        mut mesh: Option<&mut Builder>,
+    ) -> Option<Solid> {
         let [Value::Text(_), Value::List(faces)] = self.entity(id, "CLOSED_SHELL")? else {
             return None;
         };
         let mut incidence = BTreeMap::new();
         let mut total = Measure::default();
+        let mut origin = None;
         for face in faces {
             let [Value::Text(_), Value::List(bounds), surface, same] =
                 self.entity(face.id()?, "ADVANCED_FACE")?
@@ -150,7 +162,11 @@ impl Document<'_> {
                     }
                     first.get_or_insert(a);
                     last = Some(b);
-                    edges.push(self.edge(curve.id()?, a, b, positive == sense.flag()?)?);
+                    let edge = self.edge(curve.id()?, a, b, positive == sense.flag()?)?;
+                    if let Some(builder) = mesh.as_deref_mut() {
+                        builder.edge(e, [a, b], &edge, j == 0)?;
+                    }
+                    edges.push(edge);
                 }
                 if last != first {
                     return None;
@@ -161,7 +177,16 @@ impl Document<'_> {
                 return None;
             };
             let frame = self.frame(placement)?;
-            let center = frame.position;
+            // Evaluate all face moments about the same nearby origin.
+            let shift = *origin.get_or_insert(edges.first()?.start);
+            for e in &mut edges {
+                e.start -= shift;
+                e.end -= shift;
+                if let Some(arc) = &mut e.arc {
+                    arc.center -= shift;
+                }
+            }
+            let center = frame.position - shift;
             let axis = frame.rotation.rotate(Vec3::Z);
             let sense = if same.flag()? { 1. } else { -1. };
             let m = match (s.name, params) {
@@ -175,6 +200,14 @@ impl Document<'_> {
                 }
                 _ => return None,
             };
+            if let Some(builder) = mesh.as_deref_mut() {
+                let torus = if s.name == "TOROIDAL_SURFACE" {
+                    Some((params[0].number()?, params[1].number()?))
+                } else {
+                    None
+                };
+                builder.face(s.name == "PLANE", frame.position, axis, sense, torus)?;
+            }
             total.add(m);
         }
         if incidence.values().any(|count| *count != 3)
@@ -182,7 +215,7 @@ impl Document<'_> {
         {
             return None;
         }
-        Some(total)
+        total.centered(origin?)
     }
 }
 
@@ -190,6 +223,7 @@ impl Document<'_> {
 fn plane(edges: &[Edge], p: Vec3, n: Vec3) -> Option<Measure> {
     let mut area = 0.;
     let mut moment = Vec3::ZERO;
+    let mut second = Sym::default();
     for e in edges {
         let (a, b) = (e.start - p, e.end - p);
         if a.dot(n).abs() > EPS || b.dot(n).abs() > EPS {
@@ -197,7 +231,9 @@ fn plane(edges: &[Edge], p: Vec3, n: Vec3) -> Option<Measure> {
         }
         let triangle = 0.5 * n.dot(a.cross(b));
         area += triangle;
-        moment += (p + e.start + e.end) * (triangle / 3.);
+        let sum = p + e.start + e.end;
+        moment += sum * (triangle / 3.);
+        second += (square(sum) + square(p) + square(e.start) + square(e.end)) * (triangle / 12.);
         if let Some(arc) = e.arc {
             if arc.axis.cross(n).norm() > EPS {
                 return None;
@@ -209,14 +245,28 @@ fn plane(edges: &[Edge], p: Vec3, n: Vec3) -> Option<Measure> {
             let sign = n.dot(arc.axis);
             let segment = sign * arc.radius.powi(2) * (sweep - sweep.sin()) * 0.5;
             area += segment;
-            moment +=
-                arc.center * segment + mid * (sign * 2. / 3. * (arc.radius * half.sin()).powi(3));
+            let first = mid * (sign * 2. / 3. * (arc.radius * half.sin()).powi(3));
+            moment += arc.center * segment + first;
+            // Sector minus signed chord triangle, translated from arc center.
+            let y = (e.end - arc.center) / arc.radius;
+            let chord = (square(x) + square(y) + square(x + y)) * (sweep.sin() / 24.);
+            let sector = radial_second(mid, arc.axis, sweep) * 0.25;
+            second += square(arc.center) * segment
+                + mixed(arc.center, first)
+                + (sector + chord * (-1.)) * (sign * arc.radius.powi(4));
         }
     }
     (area > 0.).then_some(Measure {
         volume: n.dot(p) * area / 3.,
         moment: moment * (n.dot(p) / 4.),
+        second: second * (n.dot(p) / 5.),
     })
+}
+
+// Integral of e eᵀ over an oriented arc centered about the mid direction.
+fn radial_second(mid: Vec3, n: Vec3, angle: f64) -> Sym {
+    square(mid) * ((angle + angle.sin()) * 0.5)
+        + square(n.cross(mid)) * ((angle - angle.sin()) * 0.5)
 }
 
 // Coaxial circular trims at two axial levels, joined by generators when
@@ -251,6 +301,7 @@ fn cylinder(edges: &[Edge], p: Vec3, n: Vec3, sense: f64, r: f64) -> Option<Meas
     let mut top = 0.;
     let mut radial = Vec3::ZERO;
     let mut second = Vec3::ZERO;
+    let mut angular = Sym::default();
     for edge in edges {
         let Some(arc) = edge.arc else {
             for x in [edge.start, edge.end] {
@@ -276,6 +327,15 @@ fn cylinder(edges: &[Edge], p: Vec3, n: Vec3, sense: f64, r: f64) -> Option<Meas
             let x = (edge.start - c) / r;
             let y = (edge.end - c) / r;
             radial += n.cross(x - y);
+            // Integral of e eᵀ (r + e·c). Odd sine terms cancel about mid.
+            let (sin, cos) = (angle * 0.5).sin_cos();
+            let mid = x * cos + n.cross(x) * sin;
+            let side = n.cross(mid);
+            let css = 2. * sin.powi(3) / 3.;
+            let ccc = 2. * sin - css;
+            angular += radial_second(mid, n, angle) * r
+                + (square(mid) * ccc + square(side) * css) * mid.dot(c)
+                + mixed(mid, side) * (side.dot(c) * css);
             second += (x * n.cross(x).dot(c) - y * n.cross(y).dot(c)) * 0.5;
         } else {
             return None;
@@ -286,9 +346,15 @@ fn cylinder(edges: &[Edge], p: Vec3, n: Vec3, sense: f64, r: f64) -> Option<Meas
     }
     second += (c - n * c.dot(n)) * (span * 0.5);
     let flux = span * r + radial.dot(c);
+    let g = c + n * (h * 0.5);
+    let offset = radial * r + second;
     Some(Measure {
         volume: r * h * flux / 3.,
-        moment: ((c + n * (h * 0.5)) * flux + (radial * r + second) * r) * (r * h / 4.),
+        moment: (g * flux + offset * r) * (r * h / 4.),
+        second: ((square(g) + square(n) * (h * h / 12.)) * flux
+            + mixed(g, offset) * r
+            + angular * (r * r))
+            * (r * h / 5.),
     })
 }
 
@@ -326,7 +392,8 @@ fn revolution(
     }
     let (z0, z1) = ((a.center - p).dot(n), (b.center - p).dot(n));
     let (x, y) = (a.radius, b.radius);
-    let (integral, first) = if torus {
+    // Meridian integrals of ρ², z ρ², z² ρ² and ρ⁴ with respect to z.
+    let (integral, first, axial, radial) = if torus {
         if k >= r || ((x - r).hypot(z0) - k).abs() > EPS || ((y - r).hypot(z1) - k).abs() > EPS {
             return None;
         }
@@ -338,14 +405,26 @@ fn revolution(
         let primitive = |t: f64| {
             let (s, c) = t.sin_cos();
             let u = k * c;
+            let s3 = s.powi(3) / 3.;
+            let s5 = s.powi(5) / 5.;
+            let sin4 = (4. * t).sin();
+            let z2 = k.powi(3) * (r * r * s3 + r * k * (t - sin4 / 4.) / 4. + k * k * (s3 - s5));
+            let r4 = k
+                * (r.powi(4) * s
+                    + 2. * r.powi(3) * k * (t + s * c)
+                    + 6. * r * r * k * k * (s - s3)
+                    + 4. * r * k.powi(3) * (3. * t / 8. + s * c / 2. + sin4 / 32.)
+                    + k.powi(4) * (s - 2. * s3 + s5));
             (
                 r * r * k * s + r * k * k * (t + s * c) + k.powi(3) * (s - s.powi(3) / 3.),
                 -u * u * (r * r * 0.5 + 2. * r * u / 3. + u * u * 0.25),
+                z2,
+                r4,
             )
         };
-        let (a, b) = primitive(t0);
-        let (c, d) = primitive(t1);
-        (c - a, d - b)
+        let (a, b, e, f) = primitive(t0);
+        let (c, d, g, j) = primitive(t1);
+        (c - a, d - b, g - e, j - f)
     } else {
         let h = z1 - z0;
         if h <= EPS
@@ -356,15 +435,22 @@ fn revolution(
             return None;
         }
         let integral = h * (x * x + x * y + y * y) / 3.;
-        (
-            integral,
-            z0 * integral + h * h * (x * x + 2. * x * y + 3. * y * y) / 12.,
-        )
+        let m = h * h * (x * x + 2. * x * y + 3. * y * y) / 12.;
+        let z2 =
+            z0 * z0 * integral + 2. * z0 * m + h.powi(3) * (x * x + 3. * x * y + 6. * y * y) / 30.;
+        let r4 = h * (x.powi(4) + x.powi(3) * y + x * x * y * y + x * y.powi(3) + y.powi(4)) / 5.;
+        (integral, z0 * integral + m, z2, r4)
     };
     let cap_a = x * x * a.center.dot(n);
     let cap_b = y * y * b.center.dot(n);
+    let disk = transverse(n);
+    let band =
+        square(p) * integral + mixed(p, n) * first + square(n) * axial + disk * (radial / 4.);
+    let lower = (square(a.center) + disk * (x * x / 4.)) * cap_a;
+    let upper = (square(b.center) + disk * (y * y / 4.)) * cap_b;
     Some(Measure {
         volume: sense * PI * (integral + (cap_a - cap_b) / 3.),
+        second: (band + lower * 0.2 + upper * (-0.2)) * (sense * PI),
         moment: (p * integral + n * first + (a.center * cap_a - b.center * cap_b) / 4.)
             * (sense * PI),
     })

@@ -1426,6 +1426,36 @@ step requests.
 - `createArchiveRegistry` looks up known Chrono tags and versions. Its
   immutable metadata does not provide dynamic C++ registration or casting.
 
+### Matrix diagnostics and settings
+
+`SystemDescriptor::diagnostic` produces Chrono-compatible text. In
+JavaScript, `matrixBlocks(oneIndexed)` returns `H`, `Cq`, `E`, `f` and `b`.
+`matrixFiles(oneIndexed, fromProducts)` returns `Z` and `rhs`. Both default
+to one-based indices. Either assemble directly or set `fromProducts` to
+true for an independent column-by-column reconstruction. This slower
+diagnostic supports up to 2,048 unknowns in Wasm. The caller chooses
+filenames and storage. Descriptor `metadataJSON()` contains a version only.
+
+`readHhtArchive` and `writeHhtArchive` exchange HHT settings by value
+or by owning pointer. Saved settings exclude the integrable model,
+time and current state. `hhtParameters` applies Chrono's damping limits.
+
+### Imported models and loads
+
+- `parseCableYaml` takes a wrapper and a catalog of YAML strings. It
+  supports initially horizontal cables and the first vertical gravity
+  response from rest. Node and body IDs are zero-based after import.
+- `tessellateStep(source, text, index, segments)` selects one solid leaf
+  by preorder index. Apply its shape frame to move local metre coordinates
+  into world space. Curved analytic surfaces use 64 segments per circle
+  by default. Trimmed spline faces remain unsupported.
+- `arm.torqueDrive(gravity)` starts a fixed-base six-axis arm from rest.
+  Pass six motor torques in N m to `step(dt, torques)`. The payload needs
+  three positive principal moments. One JavaScript drive can be active per arm.
+- `createRm3Heave` simulates a float and a spar in regular waves with
+  radiation history and optional power take-off damping. Results are
+  ordered float first and spar second. Up is positive.
+
 ### Scalar Schur systems
 
 `createDescriptor` and Rust `SystemDescriptor` use each variable's local
