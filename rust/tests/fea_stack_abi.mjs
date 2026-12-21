@@ -409,12 +409,12 @@ assert.deepEqual(snapshot(), after);
 // With no sliding friction the tip's spin comes entirely from the couple.
 // Equal angular CFM on all three axes adds 1/2 to inverse inertia 1/2,
 // halving the tip's spin. The result is reported on body B in world axes.
+const tip = [3, 1, 0, 0, 0, 1, 0, 1, 0, 1, 1, ...body(1, 1 / 8).slice(11)];
 for (const reverse of [false, true]) {
     for (const spin of [-0.25, 0.25]) {
         for (const c of [0, dt * dt / 4]) {
             setup();
             const floor = body(1, 0).with(-4, 1).with(-1, spin);
-            const tip = [3, 1, 0, 0, 0, 1, 0, 1, 0, 1, 1, ...body(1, 1 / 8).slice(11)];
             const law = [0, 0, 0, 0, 0, 0, 0.25, 0.25, c, c];
             const packet = [...(reverse ? tip : floor), ...(reverse ? floor : tip),
                 1 / 16, 1 / 128, 1 / 16, 1 / 128, ...law, ...law];
@@ -434,6 +434,53 @@ for (const reverse of [false, true]) {
             loads.forEach((v, i) => assert.ok(Math.abs(out[end + 17 + i] - v) < 1e-12));
         }
     }
+}
+
+// Both tips touch the same prescribed support. Family 1 only sees
+// family 0, so the coincident tips cannot contact each other. Repeat
+// the input pose to isolate each list's retained compliance.
+{
+    setup([]);
+    const floor = body(1, 0).with(-4, 1).with(-1, 0.25);
+    const end = floor.length + 2 * tip.length;
+    const law = (resistance, diagonal = 0) => {
+        const c = diagonal * dt * dt;
+        return [0, 0, c, c, 0, 0, resistance, resistance, 0, 0];
+    };
+    const filters = [0, 2, 1, 1, 1, 1], prescribed = [1, 0, 0];
+    const sliding = law(0), rolling = law(0.5);
+    function trial(a, b, expected) {
+        const packet = [...floor, ...tip, ...tip, 1 / 16, 1 / 128, 1 / 16, 1 / 128, 1 / 16, 1 / 128,
+            ...rolling, ...a, ...b, ...filters, ...prescribed];
+        const out = invoke(packet, wasm.mesh_step_rigid_stack_resistance, dt, 3, 0, 0, 1, 0, 50, 1, 1, 0);
+        assert.equal(out.length, end + 3 + 2 * 20);
+        assert.deepEqual(out.slice(end, end + 3), [0, 0, 2]);
+        for (const [i, [id, force]] of expected.entries()) {
+            const j = end + 3 + 20 * i;
+            assert.deepEqual(out.slice(j, j + 4), [0, id, 0, 0]);
+            const torque = (id === 1 ? a : b)[7] ? 2 * 0.25 / dt : 0;
+            assert.ok(Math.abs(out[j + 16] - force) < 1e-12);
+            assert.deepEqual(out.slice(j + 17, j + 20), [0, 0, torque]);
+            const offset = floor.length + id * tip.length;
+            assert.ok(Math.abs(8 * out[offset - 4] - force * dt) < 1e-12);
+            assert.equal(2 * out[offset - 1], torque * dt);
+        }
+    }
+    // The imposed normal speed is 1 m/s. Adding 1/8 or 3/8 to the
+    // inverse mass 1/8 halves or quarters the full force, respectively.
+    // Sliding precedes rolling even when the tips exchange laws.
+    const full = 8 / dt;
+    const seed = () => trial(law(0.5, 1 / 8), law(0, 3 / 8), [[2, full / 4], [1, full / 2]]);
+    seed();
+    trial(sliding, rolling, [[1, full / 4], [2, full / 2]]);
+    trial(rolling, sliding, [[2, full / 4], [1, full / 2]]);
+    // An empty list loses its slot. A second contact in the other
+    // list starts with no retained term and follows callback order.
+    trial(sliding, sliding, [[1, full / 4], [2, full]]);
+    trial(sliding, rolling, [[1, full / 4], [2, full]]);
+    seed();
+    trial(rolling, rolling, [[1, full / 2], [2, full]]);
+    trial(sliding, rolling, [[1, full], [2, full / 2]]);
 }
 
 // A prescribed support can lift the free body without losing its speed.

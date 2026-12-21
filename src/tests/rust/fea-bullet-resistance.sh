@@ -4,6 +4,7 @@
 # from floor to tip, floor and tip witnesses. Floor then tip each append
 # world force, force moment about updated COM, position, quaternion wxyz,
 # velocity and local spin. Last three columns are the direct couple on tip.
+# Cases 3 and 4 set only the rolling or only the spinning length.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -78,8 +79,8 @@ void run(int scenario, bool reverse) {
     auto material = std::make_shared<ChContactMaterialNSC>();
     material->SetFriction(.5f);
     material->SetRestitution(0.f);
-    material->SetRollingFriction(1.f/32);
-    material->SetSpinningFriction(1.f/64);
+    material->SetRollingFriction(scenario == 4 ? 0.f : 1.f/32);
+    material->SetSpinningFriction(scenario == 3 ? 0.f : 1.f/64);
     if (scenario == 1) {
         material->SetCompliance(1.f/32768);
         material->SetComplianceT(1.f/65536);
@@ -138,6 +139,12 @@ void run(int scenario, bool reverse) {
     if (!((dl - dt * torque).Length() < 1e-12 && hit->couple.z() * omega.z() < 0.))
         throw std::runtime_error("Unexpected resistance impulse");
 
+    // With no spin limit Chrono still applies the spin impulse. With
+    // no rolling resistance it explicitly zeros both tangent torques.
+    if ((scenario == 3 && std::abs(hit->couple.z()) <= hit->force.z()/64.) ||
+        (scenario == 4 && (hit->couple.x() != 0. || hit->couple.y() != 0.)))
+        throw std::runtime_error("Unexpected single-axis resistance");
+
     // In the high-spin cases the final angular projection increases the
     // reported normal multiplier after the last linear velocity update.
     const auto difference = dt * hit->force - tip->GetMass() * (tip->GetPosDt() - velocity);
@@ -165,7 +172,7 @@ void run(int scenario, bool reverse) {
 
 int main() {
     std::cout << std::setprecision(17);
-    for (int scenario : {0, 1, 2})
+    for (int scenario : {0, 1, 2, 3, 4})
         for (bool reverse : {false, true})
             run(scenario, reverse);
 }

@@ -421,15 +421,15 @@ fn cohesive_tension_and_bond_failure_match_chrono_in_both_orders() {
 #[test]
 fn rolling_and_spinning_resistance_match_chrono_in_both_orders() {
     let mut rows = include_str!("fea-bullet-resistance.csv").lines();
-    for case in 0..3 {
+    for case in 0..5 {
         let compliance = if case == 1 {
             COMPLIANCE
         } else {
             SurfaceCompliance::default()
         };
         let resistance = SurfaceResistance {
-            rolling: 1. / 32.,
-            spinning: 1. / 64.,
+            rolling: if case == 4 { 0. } else { 1. / 32. },
+            spinning: if case == 3 { 0. } else { 1. / 64. },
             rolling_compliance: if case == 1 { 1. / 131072. } else { 0. },
             spinning_compliance: if case == 1 { 1. / 262144. } else { 0. },
         };
@@ -470,10 +470,18 @@ fn rolling_and_spinning_resistance_match_chrono_in_both_orders() {
             let applied = (tip.velocity - incoming) * tip.mass;
             let normal = impulse.z / DT;
             let roll = hit.torque.x.hypot(hit.torque.y);
-            assert!(hit.torque.z.abs() <= resistance.spinning * normal);
+            if case == 3 {
+                // Zero spin length skips limiting the solved spin row.
+                assert!(hit.torque.z.abs() > normal / 64.);
+            } else {
+                assert!(hit.torque.z.abs() <= resistance.spinning * normal + 1e-12);
+            }
             if case == 2 {
                 assert!(roll < resistance.rolling * normal);
                 near(impulse, applied);
+            } else if case == 4 {
+                assert_eq!(roll, 0.);
+                assert!(impulse.z > applied.z);
             } else {
                 assert!((roll - resistance.rolling * normal).abs() < 1e-12);
                 assert!(impulse.z - applied.z > 0.6);

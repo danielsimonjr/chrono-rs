@@ -3408,10 +3408,14 @@ internal contacts between deformable faces.
 
 Run `bash src/tests/rust/fea-bullet-resistance.sh BUILD OUT` against
 shared Chrono_core. Compare `OUT/cpp.csv` with
-`rust/tests/fea-bullet-resistance.csv`. Rust and Wasm replay six
+`rust/tests/fea-bullet-resistance.csv`. Rust and Wasm replay ten
 impacts against a fixed support. Both insertion orders cover fast
-rotation, fast rotation with compliance and slow rotation. Angular
-compliance uses the physical time step even when stabilization changes
+rotation, fast rotation with compliance, slow rotation and each
+resistance length set to zero individually. With rolling enabled
+and zero spin length, the unrestricted spin row produces −1524.21 N·m
+on the tip. With only spin enabled the two rolling components vanish.
+
+Angular compliance uses the physical time step even when stabilization changes
 the effective step for the sliding constraints. Rolling contacts have
 their own compliance history and follow all ordinary contacts.
 
@@ -3422,6 +3426,22 @@ During a PSOR sweep the angular projection can revise the reported
 normal impulse after the solver has already updated linear velocity.
 The fast rigid case shows a 0.752 N·s difference. The slow case shows
 none. Tests compare the reported reaction and body motion separately.
+
+Run `bash src/tests/rust/fea-bullet-stack.sh BUILD OUT` with FEA
+enabled and compare `OUT/resistance.csv` with
+`rust/tests/fea-bullet-stack-resistance.csv`. A free plate moves
+between a fixed split quad and a deformable triangle. Chrono processes
+the three sliding skin contacts before the three rolling rigid contacts
+through step 46. Only the rigid contacts remain on steps 47–64.
+At sliding friction 0 and 0.5, the runs contain 330 contacts each,
+including 111 and 161 nonzero direct torques respectively. All 276
+skin contacts have zero direct torque. The maximum discrepancy between
+reported normal impulse and vertical momentum change is about
+0.007 N·s. The horizontal momentum and vertical angular momentum
+checks include the relevant force and torque components. Rolling
+projection can also revise the normal after spin projection. In
+the 0.5 friction run the largest excess over the spin limit computed
+from the final normal force was 2.365 × 10⁻⁵ N·m at step 15.
 
 ### Crossing a deforming seam
 
