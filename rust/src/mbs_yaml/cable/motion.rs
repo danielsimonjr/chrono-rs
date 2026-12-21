@@ -1,7 +1,7 @@
-//! Planar nonlinear ANCF dynamics for the Chrono 11 cable wrapper.
+//! Nonlinear ANCF dynamics for the Chrono 11 cable wrapper.
 //! Constraints use the incoming body frame and the current moment arm,
 //! following ChLinkNodeFrame and ChLinkNodeSlopeFrame.
-use super::Model;
+use super::{Geometry, Model};
 use crate::{
     beam::ancf::{Element, Rules, Section, State},
     linear::CsrMatrix,
@@ -46,12 +46,14 @@ impl System {
     }
 }
 
-/// Nonlinear cable and support motion from the same input subset as [Model].
-/// Axial and transverse motion in XZ and body rotation about Y are coupled.
-/// The MINRES settings identify supported YAML input. Each step uses a
-/// pivoted sparse LU solve instead of reproducing iterative stopping rules.
+/// Nonlinear cable and support motion. The MINRES settings identify
+/// supported YAML input. Each step uses pivoted sparse LU instead of
+/// reproducing iterative stopping rules.
 pub struct Motion {
     model: Model,
+    geometry: Geometry,
+    spin: Vec<Vec3>,
+    torques: Vec<Vec3>,
     elements: Vec<(usize, Element)>,
     rules: Rules,
     bodies: Vec<BodyState>,
@@ -66,16 +68,28 @@ impl Motion {
     /// Start at rest. Only straight horizontal ANCF cables, centered rigid
     /// supports, vertical gravity and +X slope links are accepted.
     pub fn parse(scene: &str, catalog: &BTreeMap<&str, &str>) -> Option<Self> {
-        Self::from_model(Model::parse(scene, catalog)?)
+        let (model, geometry) = Model::read(scene, catalog, false)?;
+        Self::from_model(model, geometry)
     }
 
-    pub(crate) fn from_model(model: Model) -> Option<Self> {
+    /// Spatial cables with arbitrary straight initial directions and
+    /// gravity, translated centers of mass and principal inertia tensors.
+    /// Rigid frames initially align with world axes. Each slope link must
+    /// align with its beam. The solver retains all six DOFs per free body
+    /// and per node, with two constraints per slope link.
+    pub fn parse_spatial(scene: &str, catalog: &BTreeMap<&str, &str>) -> Option<Self> {
+        let (model, geometry) = Model::read(scene, catalog, true)?;
+        Self::from_model(model, geometry)
+    }
+
+    pub(crate) fn from_model(model: Model, geometry: Geometry) -> Option<Self> {
         let nodes = model
             .nodes
             .iter()
-            .map(|n| State {
+            .zip(&geometry.slopes)
+            .map(|(n, &slope)| State {
                 position: n.position,
-                slope: Vec3::X,
+                slope,
                 ..State::default()
             })
             .collect::<Vec<_>>();
@@ -92,7 +106,7 @@ impl Motion {
                 elements.push((i, Element::at_rest(section, &nodes[i..], &rules)?));
             }
         }
-        let mut dofs = 4 * nodes.len();
+        let mut dofs = 6 * nodes.len();
         let mut bodies = Vec::new();
         let mut offsets = Vec::new();
         for b in &model.bodies {
@@ -105,13 +119,16 @@ impl Motion {
             offsets.push(if b.fixed {
                 None
             } else {
-                dofs += 3;
-                Some(dofs - 3)
+                dofs += 6;
+                Some(dofs - 6)
             });
         }
         let reactions = vec![Reaction::default(); nodes.len()];
         Some(Self {
+            spin: vec![Vec3::ZERO; bodies.len()],
+            torques: vec![Vec3::ZERO; nodes.len()],
             model,
+            geometry,
             elements,
             rules,
             bodies,
@@ -123,7 +140,29 @@ impl Motion {
         })
     }
 
-    /// Immutable topology and initial response, separate from live states.
+    /// Gravity in world coordinates.
+    pub fn gravity(&self) -> Vec3 {
+        self.geometry.gravity
+    }
+
+    /// Body-local angular velocity.
+    pub fn local_spin(&self) -> &[Vec3] {
+        &self.spin
+    }
+
+    /// Torque on each linked node in the updated slope attachment frame.
+    /// Zero when unattached.
+    pub fn local_torques(&self) -> &[Vec3] {
+        &self.torques
+    }
+
+    /// Principal inertias in body order.
+    pub fn inertias(&self) -> &[Vec3] {
+        &self.geometry.inertia
+    }
+
+    /// Immutable topology. In spatial mode this contains COM positions
+    /// and zero initial rates, without the planar first-step prediction.
     pub fn model(&self) -> &Model {
         &self.model
     }
@@ -143,39 +182,41 @@ impl Motion {
 
     fn assemble(&self, loads: &[Vec3]) -> Option<System> {
         let dt = self.model.timestep;
-        let g = Vec3::Z * self.model.gravity_z;
+        let g = self.geometry.gravity;
         let mut system = System {
             rhs: vec![0.; self.dofs],
             entries: vec![],
         };
         for (i, f) in loads.iter().enumerate() {
-            system.rhs[4 * i] = dt * f.x;
-            system.rhs[4 * i + 1] = dt * f.z;
+            for axis in 0..3 {
+                system.rhs[6 * i + axis] = dt * f[axis];
+            }
         }
-        // The planar restriction retains position_xz, slope_xz at each node.
-        const XZ: [usize; 8] = [0, 2, 3, 5, 6, 8, 9, 11];
         for &(e, ref element) in &self.elements {
             let equation = element.equation(&self.nodes[e..], &self.rules, dt, g)?;
-            for (i, &r) in XZ.iter().enumerate() {
-                system.rhs[4 * e + i] += equation.rhs[r / 3][r % 3];
-                for (j, &c) in XZ.iter().enumerate() {
-                    system
-                        .entries
-                        .push((4 * e + i, 4 * e + j, equation.tangent[r][c]));
+            for (i, row) in equation.tangent.iter().enumerate() {
+                system.rhs[6 * e + i] += equation.rhs[i / 3][i % 3];
+                for (j, &value) in row.iter().enumerate() {
+                    system.entries.push((6 * e + i, 6 * e + j, value));
                 }
             }
         }
         for (i, &index) in self.offsets.iter().enumerate() {
             let Some(k) = index else { continue };
-            let b = self.bodies[i];
             let mass = self.model.bodies[i].mass;
-            let inertia = self.model.bodies[i].inertia_y;
-            system
-                .entries
-                .extend([(k, k, mass), (k + 1, k + 1, mass), (k + 2, k + 2, inertia)]);
-            system.rhs[k] = mass * b.velocity.x;
-            system.rhs[k + 1] = mass * (b.velocity.z + dt * g.z);
-            system.rhs[k + 2] = inertia * b.omega_y;
+            let inertia = self.geometry.inertia[i];
+            let spin = self.spin[i];
+            let momentum = inertia.component_mul(spin);
+            // ChBody loads the negative gyroscopic torque in local axes.
+            let angular = momentum - spin.cross(momentum) * dt;
+            let linear = (self.bodies[i].velocity + g * dt) * mass;
+            for j in 0..3 {
+                system
+                    .entries
+                    .extend([(k + j, k + j, mass), (k + j + 3, k + j + 3, inertia[j])]);
+                system.rhs[k + j] = linear[j];
+                system.rhs[k + j + 3] = angular[j];
+            }
         }
         for (i, n) in self.model.nodes.iter().enumerate() {
             if let Some(id) = n.position_body {
@@ -185,68 +226,82 @@ impl Motion {
                     .conjugate()
                     .rotate(self.nodes[i].position - body.position);
                 let target = n.position - self.model.bodies[id].position;
-                for (axis, j, angular) in [(Vec3::X, 0, -arm.z), (Vec3::Z, 2, arm.x)] {
+                for (j, axis) in [Vec3::X, Vec3::Y, Vec3::Z].into_iter().enumerate() {
                     let row = system.rhs.len();
                     system.rhs.push((target[j] - arm[j]) / dt);
                     let world = body.rotation.rotate(axis);
-                    system.couple(row, 4 * i, world.x);
-                    system.couple(row, 4 * i + 1, world.z);
-                    if let Some(k) = self.offsets[id] {
-                        system.couple(row, k, -world.x);
-                        system.couple(row, k + 1, -world.z);
-                        system.couple(row, k + 2, angular);
+                    let angular = axis.cross(arm);
+                    for a in 0..3 {
+                        system.couple(row, 6 * i + a, world[a]);
+                        if let Some(k) = self.offsets[id] {
+                            system.couple(row, k + a, -world[a]);
+                            system.couple(row, k + a + 3, angular[a]);
+                        }
                     }
                 }
             }
             if let Some(id) = n.slope_body {
-                // Only the transverse component of the local slope must vanish.
+                // The local slope can stretch along X in the link frame.
                 let rotation = self.bodies[id].rotation;
                 let local = rotation.conjugate().rotate(self.nodes[i].slope);
-                let world = rotation.rotate(Vec3::Z);
-                let row = system.rhs.len();
-                system.rhs.push(-local.z / dt);
-                system.couple(row, 4 * i + 2, world.x);
-                system.couple(row, 4 * i + 3, world.z);
-                if let Some(k) = self.offsets[id] {
-                    system.couple(row, k + 2, local.x);
+                for &axis in &self.geometry.axes[i][1..] {
+                    let world = rotation.rotate(axis);
+                    let angular = axis.cross(local);
+                    let row = system.rhs.len();
+                    system.rhs.push(-axis.dot(local) / dt);
+                    for a in 0..3 {
+                        system.couple(row, 6 * i + 3 + a, world[a]);
+                        if let Some(k) = self.offsets[id] {
+                            system.couple(row, k + 3 + a, angular[a]);
+                        }
+                    }
                 }
             }
         }
         Some(system)
     }
 
-    /// Advance one YAML time step, optionally with a world XZ force per
-    /// node. Failures leave all poses, velocities and reactions unchanged.
+    /// Advance one YAML time step. Supply either an empty slice or one
+    /// world force per node. Planar profiles require XZ forces. Failures
+    /// leave all poses, velocities and reactions unchanged.
     pub fn step(&mut self, loads: &[Vec3]) -> Option<()> {
         let dt = self.model.timestep;
         let time = self.time + dt;
         if !time.is_finite()
             || time <= self.time
             || (!loads.is_empty() && loads.len() != self.nodes.len())
-            || loads.iter().any(|f| !f.is_finite() || f.y != 0.)
+            || loads
+                .iter()
+                .any(|f| !f.is_finite() || (!self.geometry.spatial && f.y != 0.))
         {
             return None;
         }
         let solution = self.assemble(loads)?.solve()?;
-        let velocity = |i| Vec3::new(solution[i], 0., solution[i + 1]);
+        let triple = |i| Vec3::new(solution[i], solution[i + 1], solution[i + 2]);
         let mut bodies = self.bodies.clone();
-        for (body, &offset) in bodies.iter_mut().zip(&self.offsets) {
-            if let Some(k) = offset {
-                body.velocity = velocity(k);
-                body.omega_y = solution[k + 2];
+        let mut spin = self.spin.clone();
+        for (i, body) in bodies.iter_mut().enumerate() {
+            if let Some(k) = self.offsets[i] {
+                body.velocity = triple(k);
+                spin[i] = triple(k + 3);
                 body.position += body.velocity * dt;
-                body.rotation = body.rotation * Quat::from_axis_angle(Vec3::Y, dt * body.omega_y);
-                if !body.position.is_finite() || !body.rotation.is_finite() {
+                body.rotation = body.rotation * Quat::from_rotation_vector(spin[i] * dt)?;
+                body.omega_y = body.rotation.rotate(spin[i]).y;
+                if !body.position.is_finite()
+                    || !body.rotation.is_finite()
+                    || !body.omega_y.is_finite()
+                {
                     return None;
                 }
             }
         }
         let mut nodes = self.nodes.clone();
         let mut reactions = self.reactions.clone();
+        let mut torques = self.torques.clone();
         let mut k = self.dofs;
         for (i, node) in nodes.iter_mut().enumerate() {
-            node.velocity = velocity(4 * i);
-            node.slope_rate = velocity(4 * i + 2);
+            node.velocity = triple(6 * i);
+            node.slope_rate = triple(6 * i + 3);
             node.position += node.velocity * dt;
             node.slope += node.slope_rate * dt;
             if !node.position.is_finite() || !node.slope.norm_squared().is_normal() {
@@ -254,21 +309,26 @@ impl Motion {
             }
             let link = &self.model.nodes[i];
             if let Some(id) = link.position_body {
-                let force = -velocity(k) / dt;
+                let force = -triple(k) / dt;
                 reactions[i].local_force = force;
                 node.reaction = self.bodies[id].rotation.rotate(force);
-                k += 2;
+                k += 3;
             }
             if let Some(id) = link.slope_body {
-                let lambda = -solution[k] / dt;
-                node.slope_reaction = self.bodies[id].rotation.rotate(Vec3::Z * lambda);
+                let [x, y, z] = self.geometry.axes[i];
+                let local = -(y * solution[k] + z * solution[k + 1]) / dt;
+                node.slope_reaction = self.bodies[id].rotation.rotate(local);
+                // GetReactionOnNode uses the current slope and orientation
+                // with the two previously solved multipliers.
                 let slope = bodies[id].rotation.conjugate().rotate(node.slope);
-                reactions[i].torque_y = -slope.x * lambda;
-                k += 1;
+                let moment = slope.cross(local);
+                torques[i] = Vec3::new(x.dot(moment), y.dot(moment), z.dot(moment));
+                reactions[i].torque_y = torques[i].y;
+                k += 2;
             }
             if !node.reaction.is_finite()
                 || !node.slope_reaction.is_finite()
-                || !reactions[i].torque_y.is_finite()
+                || !torques[i].is_finite()
             {
                 return None;
             }
@@ -279,6 +339,8 @@ impl Motion {
         self.nodes = nodes;
         self.reactions = reactions;
         self.bodies = bodies;
+        self.spin = spin;
+        self.torques = torques;
         self.time = time;
         Some(())
     }

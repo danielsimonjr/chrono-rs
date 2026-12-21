@@ -329,12 +329,14 @@ pub extern "C" fn slider_assembly_init(
     removed as i32
 }
 
-/// 0 selects EVERY_ITERATION, 1 selects EVERY_STEP (Chrono default).
+/// ChTimestepperImplicit::JacobianUpdate enum order.
 #[no_mangle]
 pub extern "C" fn slider_assembly_set_jacobian(method: u32) -> bool {
     let update = match method {
         0 => JacobianUpdate::EveryIteration,
         1 => JacobianUpdate::EveryStep,
+        2 => JacobianUpdate::Never,
+        3 => JacobianUpdate::Automatic,
         _ => return false,
     };
     ASSEMBLY.with_borrow_mut(|simulation| {
@@ -342,6 +344,17 @@ pub extern "C" fn slider_assembly_set_jacobian(method: u32) -> bool {
             return false;
         };
         assembly.set_jacobian_update(update);
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn slider_assembly_force_setup() -> bool {
+    ASSEMBLY.with_borrow_mut(|simulation| {
+        let Some((assembly, _)) = simulation else {
+            return false;
+        };
+        assembly.force_setup();
         true
     })
 }
@@ -356,9 +369,12 @@ pub extern "C" fn slider_assembly_counts() -> usize {
         };
         DATA.with_borrow_mut(|out| {
             out.clear();
-            out.push(f64::from(
-                assembly.jacobian_update() == JacobianUpdate::EveryStep,
-            ));
+            out.push(match assembly.jacobian_update() {
+                JacobianUpdate::EveryIteration => 0.,
+                JacobianUpdate::EveryStep => 1.,
+                JacobianUpdate::Never => 2.,
+                JacobianUpdate::Automatic => 3.,
+            });
             for counts in [assembly.step_counts(), assembly.counts()] {
                 out.extend([
                     counts.iterations as f64,
@@ -557,7 +573,7 @@ pub extern "C" fn slider_assembly_convergence(format: u32) -> usize {
     })
 }
 
-/// 0 and 1 select reduced EVERY_STEP and EVERY_ITERATION. The full
+/// 0/1/3/4 select reduced EVERY_STEP/EVERY_ITERATION/NEVER/AUTOMATIC. The full
 /// assembly (2) reuses the update policy configured by its setter.
 #[no_mangle]
 pub extern "C" fn slider_newmark(
@@ -589,12 +605,13 @@ pub extern "C" fn slider_newmark(
         accept_terminated: accept_terminated == 1,
     };
     let result = match kind {
-        0 | 1 => PENDULUM.with_borrow_mut(|simulation| {
+        0 | 1 | 3 | 4 => PENDULUM.with_borrow_mut(|simulation| {
             let (mut model, hht, mut state, _) = (*simulation)?;
-            let update = if kind == 0 {
-                JacobianUpdate::EveryStep
-            } else {
-                JacobianUpdate::EveryIteration
+            let update = match kind {
+                0 => JacobianUpdate::EveryStep,
+                1 => JacobianUpdate::EveryIteration,
+                3 => JacobianUpdate::Never,
+                _ => JacobianUpdate::Automatic,
             };
             model.stiffness = stiffness;
             let report = state.step_newmark(&model, dt, settings, update).ok()?;

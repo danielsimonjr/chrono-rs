@@ -27,37 +27,37 @@ SetSleeping(bool state)	121	rust/src/shaft/motion.rs ShaftMotion::sleeping	train
 IsSleeping() const	124	rust/src/shaft/motion.rs ShaftMotion::sleeping	train.shaftMotion(id).sleeping	rust/tests/shaft_motion.rs + rust/tests/shaft_motion.mjs — Explicitly forces sleep or wake.
 TrySleeping()	127	rust/src/shaft/motion.rs Train::try_sleeping	train.trySleeping(id,time)	rust/tests/shaft_motion.rs + rust/tests/shaft_motion.mjs — Caller provides simulation time in seconds. No automatic invocation in ChShaft::Update.
 IsActive() const	131	rust/src/shaft/motion.rs Train::shaft_active	train.shaftMotion(id).active	rust/tests/shaft_motion.rs + rust/tests/shaft_motion.mjs — False while fixed or asleep.
-Variables()	134	missing	missing	missing — No ChVariablesShaft interface exposed to applications.
+Variables()	134	rust/src/shaft/sweep.rs ShaftVariable	train.stepSweep(dt, options).variables	rust/tests/shaft_sweep.rs + rust/tests/shaft_sweep.mjs — Read-only active shaft variable snapshots. No mutable ChVariables pointer.
 SupportsCheckpoint() const	137	rust/src/shaft/checkpoint.rs save_train / load	train.checkpoint() / restore(bytes)	rust/tests/shaft_motion.rs + rust/tests/shaft_motion.mjs — Portable SHFM format for tracked shafts. Legacy tags retained otherwise. No C++ byte compatibility.
 ArchiveOut(ChArchiveOut& archive_out)	140	missing	missing	missing — No ChShaft object archive serialization.
 ArchiveIn(ChArchiveIn& archive_in)	143	missing	missing	missing — No ChShaft object archive serialization.
 GetIndex() const	147	rust/src/shaft/checkpoint.rs Train::shafts index	train.addShaft(options)	rust/tests/shaft_motion.rs + rust/tests/shaft_motion.mjs — Stable index within train, no global index.
 GetNumCoordsPosLevel()	150	missing	missing	missing — No coordinate count or generic ChLoadable block query. One scalar coordinate.
-InjectVariables(ChSystemDescriptor& descriptor)	154	rust/src/shaft.rs solve	train.step(dt)	rust/tests/shaft_motion.rs + rust/tests/shaft_motion.mjs — Internal inverse inertia and speed arrays with fixed or sleeping shafts disabled. No descriptor callback.
+InjectVariables(ChSystemDescriptor& descriptor)	154	rust/src/shaft/sweep.rs ShaftStep::variables	train.stepSweep(dt, options).variables	rust/tests/shaft_sweep.rs + rust/tests/shaft_sweep.mjs — One block per active shaft in assembly order. Shaft-only descriptor.
 Update(double time, UpdateFlags update_flags)	156	rust/src/shaft/motion.rs Train::step_tracked	train.step(dt)	rust/tests/shaft_motion.rs + rust/tests/shaft_motion.mjs — Clamp on tracked shafts. No generic ChPhysicsItem update flags.
-IntStateGather(...)	158	rust/src/shaft.rs Train::step_mechanical	train.step(dt)	rust/tests/shaft_motion.rs + rust/tests/shaft_motion.mjs — State gathered and committed internally. No arbitrary offset vector API.
-IntStateScatter(...)	163	rust/src/shaft.rs Train::step_mechanical	train.step(dt)	rust/tests/shaft_motion.rs + rust/tests/shaft_motion.mjs — State gathered and committed internally. No arbitrary offset vector API.
+IntStateGather(...)	158	rust/src/shaft/sweep.rs ShaftVariable	train.stepSweep(dt, options).variables	rust/tests/shaft_sweep.rs + rust/tests/shaft_sweep.mjs — Incoming position and velocity with compact offsets.
+IntStateScatter(...)	163	rust/src/shaft/sweep.rs Train::step_sweep	train.stepSweep(dt, options).variables	rust/tests/shaft_sweep.rs + rust/tests/shaft_sweep.mjs — Solve and scatter with angle integration and final velocity cap.
 IntStateGatherAcceleration(const unsigned int off_a, ChStateDelta& a)	169	rust/src/shaft/motion.rs ShaftMotion::acceleration	train.shaftMotion(id).acceleration / train.setShaftMotion(id,{acceleration})	rust/tests/shaft_motion.rs + rust/tests/shaft_motion.mjs — Opt-in acceleration state. No arbitrary offset vector API.
 IntStateScatterAcceleration(const unsigned int off_a, const ChStateDelta& a)	170	rust/src/shaft/motion.rs ShaftMotion::acceleration	train.shaftMotion(id).acceleration / train.setShaftMotion(id,{acceleration})	rust/tests/shaft_motion.rs + rust/tests/shaft_motion.mjs — Opt-in acceleration state. No arbitrary offset vector API.
-IntLoadResidual_F(const unsigned int off, ChVectorDynamic<>& R, const double c)	171	rust/src/shaft.rs solve	train.step(dt)	rust/tests/shaft_motion.rs + rust/tests/shaft_motion.mjs — Applies signed shaft load using dt. No external residual.
-IntLoadResidual_Mv(...)	172	rust/src/shaft.rs solve	train.step(dt)	rust/tests/shaft_motion.rs + rust/tests/shaft_motion.mjs — Initial speed enters the inertia-normalized update. No external mass-vector multiplication.
-IntLoadLumpedMass_Md(...)	176	missing	missing	missing — No generic lumped mass assembly callback.
-IntToDescriptor(...)	180	missing	missing	missing — No ChSystemDescriptor transfer API.
-IntFromDescriptor(...)	186	missing	missing	missing — No ChSystemDescriptor transfer API.
-VariablesFbReset()	191	missing	missing	missing — No legacy ChVariables buffer manipulation.
-VariablesFbLoadForces(double factor = 1)	192	rust/src/shaft.rs solve	train.step(dt)	rust/tests/shaft_motion.rs + rust/tests/shaft_motion.mjs — Applies signed load in the internal update. No arbitrary legacy scale or descriptor.
-VariablesQbLoadSpeed()	193	missing	missing	missing — No legacy ChVariables buffer manipulation.
-VariablesFbIncrementMq()	194	missing	missing	missing — No legacy ChVariables buffer manipulation.
+IntLoadResidual_F(const unsigned int off, ChVectorDynamic<>& R, const double c)	171	rust/src/shaft/sweep.rs ShaftVariable::rhs	train.stepSweep(dt, options).variables[i].rhs	rust/tests/shaft_sweep.rs + rust/tests/shaft_sweep.mjs — Applied load scaled by dt in assembled right-hand side.
+IntLoadResidual_Mv(...)	172	rust/src/shaft/sweep.rs ShaftVariable::rhs	train.stepSweep(dt, options).variables[i].rhs	rust/tests/shaft_sweep.rs + rust/tests/shaft_sweep.mjs — Adds M times incoming speed to right-hand side. No arbitrary external vector.
+IntLoadLumpedMass_Md(...)	176	rust/src/shaft/sweep.rs ShaftVariable::inertia	train.stepSweep(dt, options).variables[i].inertia	rust/tests/shaft_sweep.rs + rust/tests/shaft_sweep.mjs — Unscaled lumped diagonal by active offset.
+IntToDescriptor(...)	180	rust/src/shaft/sweep.rs ShaftVariable	train.stepSweep(dt, options).variables	rust/tests/shaft_sweep.rs + rust/tests/shaft_sweep.mjs — Incoming speed and assembled momentum transferred to solver. No external descriptor.
+IntFromDescriptor(...)	186	rust/src/shaft/sweep.rs ShaftVariable::solved_speed	train.stepSweep(dt, options).variables[i].solvedSpeed	rust/tests/shaft_sweep.rs + rust/tests/shaft_sweep.mjs — Solver state before the exposed speed limit.
+VariablesFbReset()	191	rust/src/shaft/sweep.rs ShaftVariable::rhs	train.stepSweep(dt, options).variables[i].rhs	rust/tests/shaft_sweep.rs + rust/tests/shaft_sweep.mjs — Freshly initialized at each assembly. No mutable callback.
+VariablesFbLoadForces(double factor = 1)	192	rust/src/shaft/sweep.rs ShaftVariable::rhs	train.stepSweep(dt, options).variables[i].rhs	rust/tests/shaft_sweep.rs + rust/tests/shaft_sweep.mjs — Applied torque scaled by dt. No independent scale.
+VariablesQbLoadSpeed()	193	rust/src/shaft/sweep.rs ShaftVariable::speed	train.stepSweep(dt, options).variables[i].speed	rust/tests/shaft_sweep.rs + rust/tests/shaft_sweep.mjs — Incoming speed after clamping.
+VariablesFbIncrementMq()	194	rust/src/shaft/sweep.rs ShaftVariable::rhs	train.stepSweep(dt, options).variables[i].rhs	rust/tests/shaft_sweep.rs + rust/tests/shaft_sweep.mjs — Equivalent momentum increment verified against both C++ assembly paths.
 VariablesQbSetSpeed(double step = 0)	195	missing	missing	missing — No standalone descriptor speed setter with post-clamp backward difference. Implicit integration uses pre-clamp acceleration.
-VariablesQbIncrementPosition(double step)	196	rust/src/shaft.rs solve	train.step(dt)	rust/tests/shaft_motion.rs + rust/tests/shaft_motion.mjs — Integrated position uses solved speed for active shafts. No legacy callback.
+VariablesQbIncrementPosition(double step)	196	rust/src/shaft/sweep.rs ShaftVariable::increment	train.stepSweep(dt, options).variables[i].increment(delta)	rust/tests/shaft_sweep.rs + rust/tests/shaft_sweep.mjs — Angle advances by dt times solved rate.
 GetLoadableNumCoordsPosLevel()	198	missing	missing	missing — No coordinate count or generic ChLoadable block query. One scalar coordinate.
 GetLoadableNumCoordsVelLevel()	199	missing	missing	missing — No coordinate count or generic ChLoadable block query. One scalar coordinate.
-LoadableGetStateBlockPosLevel(int block_offset, ChState& mD)	200	rust/src/shaft.rs Shaft::angle	train.state(id).angle	rust/tests/shaft_motion.rs + rust/tests/shaft_motion.mjs — Scalar state available. No arbitrary offset vector API.
-LoadableGetStateBlockVelLevel(int block_offset, ChStateDelta& mD)	201	rust/src/shaft.rs Shaft::speed	train.state(id).speed	rust/tests/shaft_motion.rs + rust/tests/shaft_motion.mjs — Scalar state available. No arbitrary offset vector API.
-LoadableStateIncrement(...)	204	missing	missing	missing — No generic ChLoadable increment from an external delta vector.
+LoadableGetStateBlockPosLevel(int block_offset, ChState& mD)	200	rust/src/shaft/sweep.rs ShaftVariable::angle	train.stepSweep(dt, options).variables[i].angle	rust/tests/shaft_sweep.rs + rust/tests/shaft_sweep.mjs — Incoming angle in active block order.
+LoadableGetStateBlockVelLevel(int block_offset, ChStateDelta& mD)	201	rust/src/shaft/sweep.rs ShaftVariable::speed	train.stepSweep(dt, options).variables[i].speed	rust/tests/shaft_sweep.rs + rust/tests/shaft_sweep.mjs — Incoming rate in active block order.
+LoadableStateIncrement(...)	204	rust/src/shaft/sweep.rs ShaftVariable::increment	train.stepSweep(dt, options).variables[i].increment(delta)	rust/tests/shaft_sweep.rs + rust/tests/shaft_sweep.mjs — Checked scalar increment on incoming angle at selected offset.
 GetNumFieldCoords()	211	missing	missing	missing — No coordinate count or generic ChLoadable block query. One scalar coordinate.
 GetNumSubBlocks()	212	missing	missing	missing — No coordinate count or generic ChLoadable block query. One scalar coordinate.
-GetSubBlockOffset(unsigned int nblock)	213	missing	missing	missing — No descriptor-local velocity offset API.
+GetSubBlockOffset(unsigned int nblock)	213	rust/src/shaft/sweep.rs ShaftStep::variable	train.stepSweep(dt, options).variables[i].offset	rust/tests/shaft_sweep.rs + rust/tests/shaft_sweep.mjs — Compact offset skips inactive shafts in shaft-only system.
 GetSubBlockSize(unsigned int nblock)	214	missing	missing	missing — No coordinate count or generic ChLoadable block query. One scalar coordinate.
-IsSubBlockActive(unsigned int nblock) const	215	rust/src/shaft/motion.rs Train::shaft_active	train.shaftMotion(id).active	rust/tests/shaft_motion.rs + rust/tests/shaft_motion.mjs — Equivalent to IsActive for one shaft. No generic block indexing.
-LoadableGetVariables(std::vector<ChVariables*>& mvars)	216	missing	missing	missing — No ChLoadable variable-pointer vector API.
+IsSubBlockActive(unsigned int nblock) const	215	rust/src/shaft/sweep.rs ShaftStep::variable	train.stepSweep(dt, options).variables	rust/tests/shaft_sweep.rs + rust/tests/shaft_sweep.mjs — Active variables exclude fixed and sleeping shafts.
+LoadableGetVariables(std::vector<ChVariables*>& mvars)	216	rust/src/shaft/sweep.rs ShaftStep::variables	train.stepSweep(dt, options).variables	rust/tests/shaft_sweep.rs + rust/tests/shaft_sweep.mjs — Active snapshots in loadable order. No mutable pointer API.

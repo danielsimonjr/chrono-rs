@@ -199,6 +199,7 @@ impl SliderAssembly {
         {
             return Err(LinearError::InvalidInput);
         }
+        self.force_setup();
         self.state = state;
         self.restored_rotations = Some(rotations);
         *control = next;

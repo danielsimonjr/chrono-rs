@@ -68,6 +68,26 @@ pub struct LoadedMeshGroupStep {
     pub impulses: Vec<MeshStepImpulse>,
 }
 
+/// Integrated world-space contact reactions on one body.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MeshBodyImpulse {
+    /// Linear impulse in N s.
+    pub linear: Vec3,
+    /// Angular impulse in N m s. Sum of the moments about this body's
+    /// start-of-substep mass centers, including direct rolling and spin couples.
+    pub angular: Vec3,
+}
+
+/// Pair impulses and per-body totals for one loaded mesh advance.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoadedMeshBalance {
+    pub steps: usize,
+    /// Same ordering and impulse convention as [MeshGroupStep].
+    pub impulses: Vec<MeshStepImpulse>,
+    /// In body ID order. Includes fixed supports and zero-load bodies.
+    pub body_impulses: Vec<MeshBodyImpulse>,
+}
+
 impl MeshGroupStep {
     pub const MAX_IMPULSES: usize = 1 << 16;
 }
@@ -95,7 +115,7 @@ fn extent(body: &Body, loaded: bool) -> Result<f64, MeshStepError> {
         || body.mesh_sweep_radius <= 0.
         || body.cohesion_impulse != 0.
         || body.compliance != Default::default()
-        || body.resistance != Default::default()
+        || (!loaded && body.resistance != Default::default())
     {
         return Err(UnsupportedScene);
     }
@@ -463,13 +483,14 @@ impl System {
         max_contact_step: f64,
         max_steps: usize,
     ) -> Result<MeshGroupStep, MeshStepError> {
-        self.advance_mesh_group(dt, max_contact_step, max_steps, false)
+        self.advance_mesh_group(dt, max_contact_step, max_steps, false, &mut [])
     }
 
     /// Bounded discrete stepping for 2 to 16 swept meshes under loads.
-    /// Allows anisotropic inertia, gravity, world forces and torques and
-    /// indexed accumulators. One-step loads are held for the whole call and
-    /// consumed only on success. Accumulators keep their usual lifetime.
+    /// Allows anisotropic inertia, gravity, world forces and torques,
+    /// indexed accumulators, and rolling and spinning resistance. One-step
+    /// loads are held for the whole call and consumed only on success.
+    /// Accumulators keep their usual lifetime.
     /// Change the applied loads between calls for time-varying inputs.
     /// Each accumulator slot counts towards the work budget like one vertex.
     ///
@@ -492,10 +513,34 @@ impl System {
         max_contact_step: f64,
         max_steps: usize,
     ) -> Result<LoadedMeshGroupStep, MeshStepError> {
-        let result = self.advance_mesh_group(dt, max_contact_step, max_steps, true)?;
+        let result = self.advance_mesh_group(dt, max_contact_step, max_steps, true, &mut [])?;
         Ok(LoadedMeshGroupStep {
             steps: result.steps,
             impulses: result.impulses,
+        })
+    }
+
+    /// Like [Self::step_loaded_mesh_group], with the contact impulses on
+    /// each body integrated over all accepted substeps. Excludes gravity
+    /// and applied loads. Angular impulses use each moving mass center.
+    /// The usual contact reports still refer
+    /// only to the last substep.
+    pub fn step_loaded_mesh_group_with_balance(
+        &mut self,
+        dt: f64,
+        max_contact_step: f64,
+        max_steps: usize,
+    ) -> Result<LoadedMeshBalance, MeshStepError> {
+        if !(2..=16).contains(&self.bodies.len()) {
+            return Err(UnsupportedScene);
+        }
+        let mut body_impulses = vec![MeshBodyImpulse::default(); self.bodies.len()];
+        let step =
+            self.advance_mesh_group(dt, max_contact_step, max_steps, true, &mut body_impulses)?;
+        Ok(LoadedMeshBalance {
+            steps: step.steps,
+            impulses: step.impulses,
+            body_impulses,
         })
     }
 
@@ -505,6 +550,7 @@ impl System {
         max_contact_step: f64,
         max_steps: usize,
         loaded: bool,
+        balance: &mut [MeshBodyImpulse],
     ) -> Result<MeshGroupStep, MeshStepError> {
         let end = self.time + dt;
         if !end.is_finite()
@@ -615,6 +661,14 @@ impl System {
                 candidates.check_travel(&trial, h)?;
             }
             candidates.observe(&trial, elapsed, h, &mut report.impulses)?;
+            for (id, total) in balance.iter_mut().enumerate() {
+                let load = trial.contact_load(id).ok_or(InvalidInput)?;
+                total.linear += h * load.force;
+                total.angular += h * load.torque;
+                if !total.linear.is_finite() || !total.angular.is_finite() {
+                    return Err(InvalidInput);
+                }
+            }
             report.steps += 1;
             lost = (next - elapsed) - corrected;
             elapsed = next;

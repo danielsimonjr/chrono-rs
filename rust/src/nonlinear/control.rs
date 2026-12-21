@@ -151,7 +151,7 @@ impl Network {
                     policy.unwrap_or_default(),
                 )?;
                 current = endpoint;
-                Ok((current.iterations, terminated))
+                Ok(Some((current.iterations, terminated)))
             },
         )?;
         current.time = if policy.is_none() || (current.time - dt).abs() < control.min_step.min(1e-6)
@@ -203,12 +203,14 @@ impl StepControl {
     // Pass the proposed duration, elapsed endpoint and final-step flag.
     // The callback updates private trial state only for accepted steps.
     // The caller commits that state only if the whole interval succeeds.
+    // None means a stale Jacobian exhausted the Newton budget. Re-attempt
+    // at unchanged h with a fresh factor before considering a reduction.
     pub(crate) fn advance(
         &mut self,
         dt: f64,
         max_iterations: usize,
         policy: Option<StepPolicy>,
-        mut trial: impl FnMut(f64, f64, bool) -> Result<(usize, bool), LinearError>,
+        mut trial: impl FnMut(f64, f64, bool) -> Result<Option<(usize, bool)>, LinearError>,
     ) -> Result<StepReport, LinearError> {
         let clip = policy.is_none();
         let policy = policy.unwrap_or_default();
@@ -268,7 +270,12 @@ impl StepControl {
                 return Err(LinearError::NumericalBreakdown);
             }
             match trial(h, target, last) {
-                Ok((iterations, terminated)) => {
+                Ok(None) => {
+                    report.rejected += 1;
+                    report.iterations += max_iterations;
+                    successful_steps = 0;
+                }
+                Ok(Some((iterations, terminated))) => {
                     report.terminated += usize::from(terminated);
                     report.accepted += 1;
                     report.iterations += iterations;

@@ -8,6 +8,9 @@
 # accelerations and all 10 multipliers in descriptor order.
 # The -step variant appends interval setup and solve counts, then cumulative
 # iteration, setup and solve counts. All include rejected attempts.
+# --jacobian exercises AUTOMATIC, NEVER, policy changes and forced system
+# updates. It appends case, Jacobian mode, step control, iteration limit,
+# ForceUpdate flag and cumulative terminations to the -step format.
 # --policy as third argument emits the non-dividing growth/shrink and
 # disabled-control cases, with cumulative terminated solves as the last column.
 # --checkpoint [reload-dir] saves SYSTEM files at start and at two later
@@ -89,7 +92,7 @@ class Support : public ChBody {
 
 template <class Model>
 void run(int kind, int frequency, double amplitude, bool redundant, bool reuse, bool policy = false,
-         int restart = -1, const std::string& out = "", const std::string& input = "", int diagnostics = 0) {
+         int restart = -1, const std::string& out = "", const std::string& input = "", int diagnostics = 0, int strategy = 0) {
     Model model;
     auto system = model.GetSystem();
     auto ground = system->GetBodies().at(0);
@@ -159,15 +162,29 @@ void run(int kind, int frequency, double amplitude, bool redundant, bool reuse, 
         support->previous = system->GetChTime();
         save(restart);
     }
-    const int last = restart == -2 ? 13 : restart >= 0 ? restart + 4 : policy ? 18 : frequency;
+    const int last = strategy ? 16 : restart == -2 ? 13 : restart >= 0 ? restart + 4 : policy ? 18 : frequency;
     for (int i = std::max(0, restart) + 1; i <= last; ++i) {
         if (policy) {
             hht->SetStepControl(i > 4);
             hht->SetMaxIters(i > 4 ? 6 : 2);
         }
         double k = i > 6*frequency/32 && i <= 12*frequency/32 ? 8000 : 10;
+        const bool adaptive = strategy == 3 || strategy == 4;
+        const bool modified = (strategy == 2 && i == 5) || (strategy == 5 && i == 13);
+        if (strategy) {
+            using Mode = ChTimestepperImplicit::JacobianUpdate;
+            auto mode = (strategy == 2 || strategy == 4) ? Mode::NEVER : Mode::AUTOMATIC;
+            if (strategy == 5)
+                mode = i <= 2 ? Mode::EVERY_ITERATION : i <= 6 ? Mode::AUTOMATIC :
+                       i <= 10 ? Mode::NEVER : i <= 14 ? Mode::AUTOMATIC : Mode::EVERY_STEP;
+            hht->SetJacobianUpdateMethod(mode);
+            hht->SetStepControl(adaptive);
+            hht->SetMaxIters(adaptive ? 6 : strategy == 5 ? 7 : 4);
+            k = i >= 7 && i <= 11 ? (adaptive ? 8000 : 400) : 10;
+        }
         spring->SetSpringCoefficient(k);
         system->Update(UpdateFlags::UPDATE_ALL);
+        if (modified) system->ForceUpdate();
         support->accepted.clear();
         support->attempts = 0;
         if (!system->DoStepDynamics(1./frequency))
@@ -199,6 +216,10 @@ void run(int kind, int frequency, double amplitude, bool redundant, bool reuse, 
                           << ',' << hht->GetNumIterations() << ',' << hht->GetNumSetupCalls()
                           << ',' << hht->GetNumSolveCalls();
             }
+            if (strategy)
+                std::cout << ',' << strategy << ',' << static_cast<int>(hht->GetJacobianUpdateMethod())
+                          << ',' << adaptive << ',' << hht->GetMaxIters() << ',' << modified
+                          << ',' << hht->GetNumTerminated();
             if (policy) std::cout << ',' << hht->GetNumTerminated();
             std::cout << '\n';
         }
@@ -207,6 +228,13 @@ void run(int kind, int frequency, double amplitude, bool redundant, bool reuse, 
 
 int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
+    if (argc > 1 && std::string(argv[1]) == "--jacobian") {
+        for (int strategy = 1; strategy <= 5; strategy++) {
+            run<ChronoModelL>(0, 64, .025, true, true, false, -1, "", "", 0, strategy);
+            run<ChronoModelM>(1, 64, .025, true, true, false, -1, "", "", 0, strategy);
+        }
+        return 0;
+    }
     if (argc > 1 && std::string(argv[1]) == "--convergence") {
         for (int limit : {1, 2, 3, 4}) {
             run<ChronoModelL>(0, 8, .025, true, true, false, -1, "", "", limit);
@@ -242,7 +270,9 @@ int main(int argc, char** argv) {
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$build" -isystem "$eigen" \
     "$tmp/reference.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-if [[ ${3:-} == --convergence ]]; then
+if [[ ${3:-} == --jacobian ]]; then
+    OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} "$tmp/reference" --jacobian > "$out/slider-assembly-jacobian.csv"
+elif [[ ${3:-} == --convergence ]]; then
     "$tmp/reference" --convergence > "$out/slider-assembly-convergence.txt"
 elif [[ ${3:-} == --checkpoint ]]; then
     if [[ -z ${4:-} ]]; then

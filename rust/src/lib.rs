@@ -84,6 +84,7 @@ pub mod numerical_arm;
 pub mod nurbs;
 pub mod nurbs_surface;
 pub mod opensim;
+pub mod parallel;
 pub mod particle;
 pub mod path_view;
 pub mod peridynamics;

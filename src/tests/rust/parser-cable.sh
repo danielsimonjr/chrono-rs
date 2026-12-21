@@ -7,7 +7,10 @@
 # step, time, end nodal force X/Z, ten nodes (x,z per position, slope,
 # velocity and slope rate), three supports (x,z,qw,qy,vx,vz,omega_y),
 # and four node reactions (local fx,fz and slope torque_y on the node).
+# parser-cable-spatial.csv uses a non-collinear variant, XYZ instead of
+# XZ throughout, complete WXYZ body quaternions and world angular velocities.
 set -euo pipefail
+spatial=$(realpath "$(dirname "$0")/../../../rust/tests/parser-cable-spatial.yaml")
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
@@ -31,7 +34,8 @@ cat > reference.cpp <<'CPP'
 using namespace chrono;
 
 int main(int argc,char** argv) {
-    if (argc != 4) return 1;
+    if (argc != 4 && argc != 3) return 1;
+    const bool spatial = argc == 3;
     parsers::ChParserMbsYAML parser(std::string(argv[1]), false);
     auto sys = parser.CreateSystem();
     parser.Populate(*sys);
@@ -40,32 +44,43 @@ int main(int argc,char** argv) {
         sys->GetTimestepperType() != ChTimestepper::Type::EULER_IMPLICIT_LINEARIZED ||
         sys->GetLinks().size()!=7 || sys->GetBodies().size()!=3)
         throw std::runtime_error("unexpected cable setup");
-    std::ofstream out(argv[2]);
+    std::ofstream out;
+    if (!spatial) out.open(argv[2]);
     out << std::setprecision(17);
-    std::ofstream motion(argv[3]);
+    std::ofstream motion(argv[argc-1]);
     motion << std::setprecision(17);
     auto find = [&](int i) {
         return std::dynamic_pointer_cast<fea::ChNodeFEAxyzD>(
             parser.FindNodeXYZ(i<6?"beam1":"beam2", i<6?i:i-6));
     };
-    auto xz = [&](const ChVector3d& v) { motion << ',' << v.x() << ',' << v.z(); };
-    for (int step=0;step<=128;++step) {
-        auto load = (step>=65 && step<=96) ? ChVector3d(.5,0,2) : VNULL;
+    auto vector = [&](const ChVector3d& v) {
+        motion << ',' << v.x();
+        if (spatial) motion << ',' << v.y();
+        motion << ',' << v.z();
+    };
+    const int start=spatial ? 33 : 65;
+    for (int step=0;step<=(spatial ? 96 : 128);++step) {
+        auto load = (step>=start && step<start+32) ? ChVector3d(.5,spatial ? -1.5 : 0.,2) : VNULL;
         if (step) find(9)->SetForce(load);
         if(step) sys->DoStepDynamics(parser.GetTimestep());
-        if (step==1 || step==65 || step==97 || step%8==0) {
+        if (step==1 || step==start || step==start+32 || step%8==0) {
             motion << step << ',' << sys->GetChTime();
-            xz(load);
+            vector(load);
             for (int i=0;i<10;++i) {
                 auto n=find(i);
-                xz(n->GetPos()); xz(n->GetSlope1()); xz(n->GetPosDt()); xz(n->GetSlope1Dt());
+                vector(n->GetPos()); vector(n->GetSlope1()); vector(n->GetPosDt()); vector(n->GetSlope1Dt());
             }
             for(auto name:{"ground","mid_body","end_body"}) {
                 auto b=parser.FindBodyByName(name);
-                xz(b->GetPos());
-                motion<<','<<b->GetRot().e0()<<','<<b->GetRot().e2();
-                xz(b->GetPosDt());
-                motion<<','<<b->GetAngVelParent().y();
+                vector(b->GetPos());
+                auto q=b->GetRot();
+                motion<<','<<q.e0();
+                if(spatial) motion<<','<<q.e1();
+                motion<<','<<q.e2();
+                if(spatial) motion<<','<<q.e3();
+                vector(b->GetPosDt());
+                if(spatial) vector(b->GetAngVelParent());
+                else motion<<','<<b->GetAngVelParent().y();
             }
             for (int i:{0,5,6,9}) {
                 ChVector3d force,torque;
@@ -75,12 +90,13 @@ int main(int argc,char** argv) {
                     if(p && p->GetConstrainedNode()==find(i)) force=p->GetReactionOnNode();
                     if(d && d->GetConstrainedNode()==find(i)) torque=d->GetReactionOnNode();
                 }
-                xz(force);
-                motion<<','<<torque.y();
+                vector(force);
+                if(spatial) vector(torque);
+                else motion<<','<<torque.y();
             }
             motion<<'\n';
         }
-        if (step>1) continue;
+        if (spatial || step>1) continue;
         for(int b: {0,1}) {
             for (int i=0;i<(b?4:6);++i) {
                 auto n=std::dynamic_pointer_cast<fea::ChNodeFEAxyzD>(
@@ -123,3 +139,12 @@ ln -s "$root/data" data
 (cd run && "$tmp/reference" "$root/data/yaml/fea/mbs.yaml" "$out/parser-cable.csv" "$out/parser-cable-motion.csv")
 awk -F, 'NF != 26 { exit 1 } END { if (NR != 20) exit 1 }' "$out/parser-cable.csv"
 awk -F, 'NF!=117 || /nan|inf/ {exit 1} END {if (NR!=20) exit 1}' "$out/parser-cable-motion.csv"
+
+cp "$spatial" run/model_cables.yaml
+# The rotated 3D stiffness blocks require more MINRES iterations than
+# the planar example for the direct and iterative solutions to agree.
+sed -e 's/max_iterations: 200/max_iterations: 2000/' -e 's/tolerance: 1e-10/tolerance: 1e-13/' \
+    "$root/data/yaml/fea/solver.yaml" > run/solver.yaml
+sed '/end_time: 100/a\  gravity: [0.125, -0.25, -9.8]' "$root/data/yaml/fea/mbs.yaml" > run/mbs.yaml
+(cd run && "$tmp/reference" "$tmp/run/mbs.yaml" "$out/parser-cable-spatial.csv")
+awk -F, 'NF!=188 || /nan|inf/ {exit 1} END {if (NR!=16) exit 1}' "$out/parser-cable-spatial.csv"

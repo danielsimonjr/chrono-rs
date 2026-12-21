@@ -4,7 +4,10 @@
 //! forces, and advances the clock after each step. State increments are additive
 //! in Euclidean coordinates. Arrays keep small systems allocation-free.
 
+mod explicit;
+pub use explicit::{ConstraintPenalty, ExplicitMethod, ExplicitStepper};
 use std::array::from_fn;
+use std::convert::Infallible;
 
 /// First-order methods for `dy/dt = f(t, y)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,22 +39,41 @@ impl Method {
         dt: f64,
         mut derivative: impl FnMut(f64, [f64; N]) -> [f64; N],
     ) -> [f64; N] {
-        let advance = |k: &[f64; N], h: f64| from_fn(|i| y[i] + h * k[i]);
-        let k1 = derivative(time, y);
-        match self {
+        let Ok([next]) = self.step_blocks(time, [y], dt, |t, [y]| {
+            Ok::<_, Infallible>([derivative(t, y)])
+        });
+        next
+    }
+
+    // The same first-order integrator can operate on a concatenated
+    // position/velocity state without a heap allocation or a 2*N array.
+    fn step_blocks<const N: usize, const B: usize, E>(
+        self,
+        time: f64,
+        y: [[f64; N]; B],
+        dt: f64,
+        mut derivative: impl FnMut(f64, [[f64; N]; B]) -> Result<[[f64; N]; B], E>,
+    ) -> Result<[[f64; N]; B], E> {
+        let advance = |k: &[[f64; N]; B], h: f64| from_fn(|b| from_fn(|i| y[b][i] + h * k[b][i]));
+        let k1 = derivative(time, y)?;
+        Ok(match self {
             Self::Euler => advance(&k1, dt),
             Self::Heun => {
-                let k2 = derivative(time + dt, advance(&k1, dt));
-                from_fn(|i| y[i] + (k1[i] + k2[i]) * (dt / 2.))
+                let k2 = derivative(time + dt, advance(&k1, dt))?;
+                from_fn(|b| from_fn(|i| y[b][i] + (k1[b][i] + k2[b][i]) * (dt / 2.)))
             }
             Self::RungeKutta4 => {
                 let half = dt / 2.;
-                let k2 = derivative(time + half, advance(&k1, half));
-                let k3 = derivative(time + half, advance(&k2, half));
-                let k4 = derivative(time + dt, advance(&k3, dt));
-                from_fn(|i| y[i] + (k1[i] + 2. * k2[i] + 2. * k3[i] + k4[i]) / 6. * dt)
+                let k2 = derivative(time + half, advance(&k1, half))?;
+                let k3 = derivative(time + half, advance(&k2, half))?;
+                let k4 = derivative(time + dt, advance(&k3, dt))?;
+                from_fn(|b| {
+                    from_fn(|i| {
+                        y[b][i] + (k1[b][i] + 2. * k2[b][i] + 2. * k3[b][i] + k4[b][i]) / 6. * dt
+                    })
+                })
             }
-        }
+        })
     }
 }
 
@@ -88,6 +110,19 @@ impl SecondOrderMethod {
         dt: f64,
         acceleration: impl FnOnce(f64, [f64; N], [f64; N]) -> [f64; N],
     ) -> State<N> {
+        let Ok(next) = self.try_step(time, state, dt, |t, x, v| {
+            Ok::<_, Infallible>(acceleration(t, x, v))
+        });
+        next
+    }
+
+    fn try_step<const N: usize, E>(
+        self,
+        time: f64,
+        state: State<N>,
+        dt: f64,
+        acceleration: impl FnOnce(f64, [f64; N], [f64; N]) -> Result<[f64; N], E>,
+    ) -> Result<State<N>, E> {
         let State {
             position: x,
             velocity: v,
@@ -95,21 +130,21 @@ impl SecondOrderMethod {
         } = state;
         if self == Self::Leapfrog {
             let position = from_fn(|i| x[i] + v[i] * dt + old[i] * (0.5 * dt * dt));
-            let a = acceleration(time, position, v);
-            return State {
+            let a = acceleration(time, position, v)?;
+            return Ok(State {
                 position,
                 velocity: from_fn(|i| v[i] + (old[i] + a[i]) * (0.5 * dt)),
                 acceleration: a,
-            };
+            });
         }
-        let a = acceleration(time, x, v);
+        let a = acceleration(time, x, v)?;
         let velocity = from_fn(|i| v[i] + a[i] * dt);
         let drift = if self == Self::Euler { v } else { velocity };
-        State {
+        Ok(State {
             position: from_fn(|i| x[i] + drift[i] * dt),
             velocity,
             acceleration: a,
-        }
+        })
     }
 }
 

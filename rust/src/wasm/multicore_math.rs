@@ -75,3 +75,29 @@ pub extern "C" fn multicore_mixed(polar: bool) -> i32 {
     })
     .unwrap_or(-1)
 }
+
+#[no_mangle]
+pub extern "C" fn thread_team(request: usize, forced: usize, length: usize) -> usize {
+    let mut team = crate::parallel::ThreadTeam::default();
+    if team.set_num_threads(request).is_none() {
+        return 0;
+    }
+    let Some(result) = team.map((forced != 0).then_some(forced), |worker| {
+        let r = worker.partition(length);
+        [
+            team.num_procs(),
+            team.max_threads(),
+            worker.num_threads(),
+            worker.thread_num(),
+            r.start,
+            r.end,
+        ]
+    }) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend(result[0].map(|n| n as f64));
+        out.len()
+    })
+}

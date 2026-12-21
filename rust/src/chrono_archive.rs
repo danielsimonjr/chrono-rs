@@ -16,6 +16,7 @@ mod apgd;
 mod bb;
 mod bezier;
 mod body;
+mod explicit;
 mod factory;
 mod functions;
 mod hht;
@@ -39,6 +40,7 @@ use crate::{
 pub use admm::AdmmArchive;
 pub use apgd::ApgdArchive;
 pub use bb::BbArchive;
+pub use explicit::ExplicitArchive;
 pub use factory::{archive_class, inspect_archive, ArchiveClass, ArchiveUse, ARCHIVE_CLASSES};
 pub use functions::FunctionLibrary;
 pub use hht::{HhtArchive, ImplicitArchive, NewmarkArchive};

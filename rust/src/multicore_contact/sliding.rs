@@ -1,10 +1,10 @@
 // Copyright (c) 2016 projectchrono.org. BSD license, see LICENSE.
 //! A cold ChSystemMulticoreNSC step for homogeneous solid spheres and
-//! oriented, translating boxes. Uses ChSolverMulticoreAPGD's projected
-//! residual, restart and backtracking. All vector quantities are world
-//! coordinates. Spheres have isotropic inertia, so no orientation state is
-//! needed to evolve angular momentum. No adhesion, compliance, rolling
-//! resistance, restitution or continuous collision detection.
+//! oriented, translating and rotating boxes. Uses the projected residual,
+//! restart and backtracking of `ChSolverMulticoreAPGD`. All vectors are in
+//! world coordinates. Spheres have isotropic inertia, so no orientation state is
+//! needed to evolve angular momentum. No adhesion, compliance,
+//! restitution or continuous collision detection.
 
 use super::spheres::{FixedBox, Hit, Partner, Settings, Sphere};
 use super::{project_one, Contact, ContactBatch, Mode};
@@ -31,6 +31,8 @@ pub struct SlidingHit {
     pub contact: Hit,
     /// World impulse on the sphere, including both normal and friction.
     pub impulse: Vec3,
+    /// Direct torque impulse on the sphere, excluding lever-arm moment.
+    pub angular_impulse: Vec3,
 }
 
 #[derive(Debug, PartialEq)]
@@ -38,8 +40,22 @@ pub struct Solution {
     pub hits: Vec<SlidingHit>,
     /// Actual APGD trials accepted during the normal and sliding stages.
     pub iterations: [usize; 2],
-    /// Best projected residual in the sliding stage. Zero for free flight.
+    /// Accepted iterations of the optional third, rolling/spinning pass.
+    pub spinning_iterations: usize,
+    /// Best projected residual in the final stage. Zero for free flight.
     pub residual: f64,
+}
+
+/// Optional six-row contact layout, as in Chrono `SolverMode::SPINNING`.
+/// Coefficients have units of length. The upstream projection clears roll
+/// for zero rolling friction, but zero spinning leaves twist unconstrained
+/// by the cone and can produce a twist impulse. Omit the entire pass to
+/// disable both direct torque impulses.
+#[derive(Clone, Copy, Debug)]
+pub struct Resistance {
+    pub rolling: f64,
+    pub spinning: f64,
+    pub iterations: usize,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -78,8 +94,8 @@ struct Row {
     sphere: usize,
     partner: Partner,
     axis: Vec3,
-    // The impulse on the partner and its local surface offset both
-    // reverse sign, so the two angular columns have the same sign.
+    // The two angular columns have the same sign for force rows
+    // (opposing lever arms) and opposite signs for pure moment rows.
     spin: Vec3,
     other_spin: Vec3,
     rhs: f64,
@@ -98,6 +114,7 @@ impl Row {
 }
 
 struct System {
+    count: usize,
     inverse: Vec<(f64, f64)>,
     rows: Vec<Row>,
     delta: Vec<Motion>,
@@ -107,6 +124,8 @@ impl System {
     fn new(
         balls: &[Ball],
         walls: &[Wall],
+        wall_spin: &[Vec3],
+        mode: Mode,
         hits: &[Hit],
         free: &[Motion],
         bias: &[f64],
@@ -120,7 +139,8 @@ impl System {
             }
             inverse.push((s.mass.recip(), inertia.recip()));
         }
-        let mut rows = Vec::with_capacity(hits.len() * 3);
+        let mut rows = Vec::with_capacity(hits.len() * mode.width());
+        let mut moments = Vec::new();
         let mut tangent = Vec::with_capacity(hits.len() * 2);
         for (hit, &offset) in hits.iter().zip(bias) {
             let Hit {
@@ -135,6 +155,16 @@ impl System {
                 w = normal.cross(Vec3::X);
             }
             let w = w / w.norm_squared().sqrt();
+            let v = w.cross(normal);
+            let mut wall_motion = Motion::default();
+            if let Partner::Box(j) = partner {
+                // Use the box witness for the pre-step surface velocity.
+                // The sphere witness differs by gap * normal.
+                let s = balls[sphere].sphere;
+                let arm = s.position - (s.radius + hit.gap) * normal - walls[j].shape.center;
+                wall_motion.angular = wall_spin[j];
+                wall_motion.linear = walls[j].velocity + wall_spin[j].cross(arm);
+            }
             let row = |axis: Vec3, bias: f64| {
                 let torque = axis.cross(normal);
                 let mut row = Row {
@@ -146,21 +176,37 @@ impl System {
                     rhs: -bias,
                 };
                 match partner {
-                    Partner::Box(j) => row.rhs += axis.dot(walls[j].velocity),
+                    Partner::Box(_) => row.rhs += axis.dot(wall_motion.linear),
                     Partner::Sphere(j) => row.other_spin = torque * balls[j].sphere.radius,
                 }
                 row.rhs -= row.velocity(free);
                 row
             };
             rows.push(row(normal, offset));
-            tangent.push(row(w.cross(normal), 0.));
+            tangent.push(row(v, 0.));
             tangent.push(row(w, 0.));
+            if mode == Mode::Spinning {
+                for axis in [normal, v, w] {
+                    let mut moment = Row {
+                        sphere,
+                        partner,
+                        axis: Vec3::ZERO,
+                        spin: axis,
+                        other_spin: -axis,
+                        rhs: axis.dot(wall_motion.angular),
+                    };
+                    moment.rhs -= moment.velocity(free);
+                    moments.push(moment);
+                }
+            }
         }
         rows.append(&mut tangent);
+        rows.append(&mut moments);
         if !rows.iter().all(|r| r.rhs.is_finite()) {
             return None;
         }
         Some(Self {
+            count: hits.len(),
             inverse,
             rows,
             delta: vec![Motion::default(); balls.len()],
@@ -204,13 +250,13 @@ impl System {
         &mut self,
         gamma: &mut [f64],
         stage: Mode,
-        mu: f64,
+        mu: [f64; 3],
         max: usize,
         tolerance: f64,
     ) -> Option<(usize, f64)> {
         // Normal pass uses only the first n rows, but the upstream projected
-        // residual uses the full constraint count for *both* stages.
-        let count = self.rows.len() / 3;
+        // residual uses the full constraint count for every stage.
+        let count = self.count;
         let d = 1. / (self.rows.len() as f64).powi(2);
         let gamma = &mut gamma[..stage.width() * count];
         let mut y = gamma.to_vec();
@@ -301,12 +347,12 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-fn project(x: &mut [f64], mode: Mode, count: usize, mu: f64) -> Option<()> {
+fn project(x: &mut [f64], mode: Mode, count: usize, mu: [f64; 3]) -> Option<()> {
     if !x.iter().all(|v| v.is_finite()) {
         return None;
     }
     let contact = Contact {
-        friction: [mu, 0., 0.],
+        friction: mu,
         ..Contact::default()
     };
     let (norm, tan) = x.split_at_mut(count);
@@ -315,11 +361,19 @@ fn project(x: &mut [f64], mode: Mode, count: usize, mu: f64) -> Option<()> {
             *n = n.max(0.);
         }
     } else {
-        for (n, t) in norm.iter_mut().zip(tan.as_chunks_mut::<2>().0) {
+        let (tan, moments) = tan.split_at_mut(count * 2);
+        let spin = moments.as_chunks_mut::<3>().0;
+        for (i, (n, t)) in norm.iter_mut().zip(tan.as_chunks_mut::<2>().0).enumerate() {
             let mut row = [*n, t[0], t[1], 0., 0., 0.];
+            if let Some(torque) = spin.get(i) {
+                row[3..].copy_from_slice(torque);
+            }
             project_one(contact, mode, &mut row);
             *n = row[0];
             t.copy_from_slice(&row[1..3]);
+            if let Some(torque) = spin.get_mut(i) {
+                torque.copy_from_slice(&row[3..]);
+            }
         }
     }
     x.iter().all(|v| v.is_finite()).then_some(())
@@ -338,10 +392,46 @@ impl Sliding {
         dt: f64,
         workers: usize,
     ) -> Option<Solution> {
-        let mu = f64::from(self.friction as f32);
+        self.step_rotating(
+            balls,
+            walls,
+            [Vec3::ZERO; 64].get(..walls.len())?,
+            None,
+            dt,
+            workers,
+        )
+    }
+
+    /// Like [Sliding::step] with constant world angular velocities about
+    /// the translating wall centers. Pass one vector per wall. Each
+    /// orientation advances by left multiplication after the contact solve.
+    /// A resistance pass adds three rows per contact and 1–1024 APGD
+    /// iterations after sliding, keeping the same initial normal stage.
+    pub fn step_rotating(
+        self,
+        balls: &mut [Ball],
+        walls: &mut [Wall],
+        wall_spin: &[Vec3],
+        resistance: Option<Resistance>,
+        dt: f64,
+        workers: usize,
+    ) -> Option<Solution> {
+        let (mode, coefficients) = if let Some(r) = resistance {
+            if !(1..=1024).contains(&r.iterations) {
+                return None;
+            }
+            (Mode::Spinning, [self.friction, r.rolling, r.spinning])
+        } else {
+            (Mode::Sliding, [self.friction, 0., 0.])
+        };
+        let mu = coefficients.map(|x| f64::from(x as f32));
         let tolerance = self.tolerance * dt;
-        if self.friction < 0.
-            || !mu.is_finite()
+        if coefficients.iter().any(|&x| x < 0.)
+            || !mu.iter().all(|x| x.is_finite())
+            || wall_spin.len() != walls.len()
+            || wall_spin
+                .iter()
+                .any(|v| !v.is_finite() || !(v.norm() * dt).is_finite())
             || !tolerance.is_finite()
             || self.tolerance < 0.
             || self.normal_iterations > 1024
@@ -364,7 +454,7 @@ impl Sliding {
             .settings
             .contacts(&spheres, &boxes, &orientations, dt, workers)?;
         let batch = ContactBatch::new(
-            Mode::Sliding,
+            mode,
             hits.iter()
                 .map(|h| Contact {
                     depth: h.gap,
@@ -382,12 +472,13 @@ impl Sliding {
                 angular: b.angular_velocity,
             })
             .collect();
-        let mut sys = System::new(balls, walls, &hits, &free, batch.bias())?;
+        let mut sys = System::new(balls, walls, wall_spin, mode, &hits, &free, batch.bias())?;
         let n = hits.len();
-        let mut gamma = vec![0.; 3 * n];
+        let mut gamma = vec![0.; mode.width() * n];
         let mut result = Solution {
             hits: Vec::with_capacity(n),
             iterations: [0, 0],
+            spinning_iterations: 0,
             residual: 0.,
         };
         if n > 0 {
@@ -409,6 +500,10 @@ impl Sliding {
                 self.settings.iterations,
                 tolerance,
             )?;
+            if let Some(r) = resistance {
+                (result.spinning_iterations, result.residual) =
+                    sys.solve(&mut gamma, Mode::Spinning, mu, r.iterations, tolerance)?;
+            }
             sys.correct(&gamma);
             for (i, mut contact) in hits.into_iter().enumerate() {
                 contact.impulse = gamma[i];
@@ -416,10 +511,22 @@ impl Sliding {
                 let impulse = contact.normal * gamma[i]
                     + sys.rows[u].axis * gamma[u]
                     + sys.rows[u + 1].axis * gamma[u + 1];
-                if !impulse.is_finite() {
+                let angular_impulse = if resistance.is_some() {
+                    let at = 3 * (n + i);
+                    gamma[at] * contact.normal
+                        + gamma[at + 1] * sys.rows[u].axis
+                        + gamma[at + 2] * sys.rows[u + 1].axis
+                } else {
+                    Vec3::ZERO
+                };
+                if !impulse.is_finite() || !angular_impulse.is_finite() {
                     return None;
                 }
-                result.hits.push(SlidingHit { contact, impulse });
+                result.hits.push(SlidingHit {
+                    contact,
+                    impulse,
+                    angular_impulse,
+                });
             }
         }
         let mut next = balls.to_vec();
@@ -435,8 +542,12 @@ impl Sliding {
             }
         }
         balls.copy_from_slice(&next);
-        for wall in walls {
+        for (wall, &omega) in walls.iter_mut().zip(wall_spin) {
             wall.shape.center += wall.velocity * dt;
+            if omega != Vec3::ZERO {
+                let increment = Quat::from_axis_angle(omega, omega.norm() * dt);
+                wall.orientation = (increment * wall.orientation.normalized()).normalized();
+            }
         }
         Some(result)
     }

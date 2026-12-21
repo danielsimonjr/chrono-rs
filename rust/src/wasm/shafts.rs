@@ -767,3 +767,67 @@ pub extern "C" fn shaft_torque_state(id: usize) -> usize {
         d.len()
     })
 }
+
+#[no_mangle]
+pub extern "C" fn shaft_step_sweep(
+    dt: f64,
+    sequential: bool,
+    max_iterations: usize,
+    tolerance: f64,
+    omega: f64,
+    sharpness: f64,
+    warm_start: bool,
+) -> usize {
+    use crate::{
+        shaft::ShaftSweep,
+        solver::{ChronoPsor, PJacobi},
+    };
+    if !(1..=100_000).contains(&max_iterations) {
+        return 0;
+    }
+    let method = if sequential {
+        ShaftSweep::Psor(ChronoPsor {
+            max_iterations,
+            tolerance,
+            omega,
+            sharpness,
+            warm_start,
+        })
+    } else {
+        ShaftSweep::PJacobi(PJacobi {
+            max_iterations,
+            tolerance,
+            omega,
+            sharpness,
+            warm_start,
+        })
+    };
+    TRAIN.with_borrow_mut(|train| {
+        super::geometry::DATA.with_borrow_mut(|data| {
+            data.clear();
+            if data.try_reserve_exact(4 + 6 * train.shafts.len()).is_err() {
+                return 0;
+            }
+            let Ok(step) = train.step_sweep(dt, method) else {
+                return 0;
+            };
+            data.extend([
+                step.iterations as f64,
+                step.max_violation,
+                step.max_delta,
+                f64::from(step.converged),
+            ]);
+            for v in step.variables {
+                data.extend([
+                    v.shaft as f64,
+                    v.inertia,
+                    v.angle,
+                    v.speed,
+                    v.rhs,
+                    v.solved_speed,
+                ]);
+            }
+            data.len()
+        })
+    })
+}

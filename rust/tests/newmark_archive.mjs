@@ -66,14 +66,25 @@ for (let id = 0; id < 8; ++id) {
             assert.ok(Math.abs(x - r[4 + j]) < 2e-13, `case ${id} frame ${i} value ${x} vs ${r[4 + j]}`));
     }
     if (beta === 0) continue;
+    // Newmark resets Setup each call. The C++ generator verifies the two
+    // additional policies against the same EVERY_STEP reference.
+    const create = jacobianUpdate => createSliderAssembly(module,
+        { joint: id % 2 ? "mate" : "lock", jacobianUpdate });
+    const others = [await create("NEVER"), await create("AUTOMATIC")];
     for (const refresh of [false, true]) {
-        const model = await createSliderAssembly(module, { joint: id % 2 ? "mate" : "lock",
-            jacobianUpdate: refresh ? "EVERY_ITERATION" : "EVERY_STEP" });
+        const model = await create(refresh ? "EVERY_ITERATION" : "EVERY_STEP");
         for (let frame = 1; frame <= 12; frame++) {
             const r = rows.shift();
             const stiffness = frame >= 5 && frame <= 8 ? 8000 : 10;
             const report = model.stepNewmark(1 / 64, { ...a.options, stiffness });
             const { step, total } = model.counts();
+            if (!refresh) {
+                for (const other of others) {
+                    assert.deepEqual(other.stepNewmark(1 / 64, { ...a.options, stiffness }), report);
+                    assert.deepEqual(other.state(), model.state());
+                    assert.deepEqual(other.counts().total, total);
+                }
+            }
             assert.equal(report.terminated, report.dynamicsResidual >= a.options.stateTolerance
                 || report.constraintViolation >= a.options.stateTolerance);
             assert.deepEqual(step, { iterations: report.iterations, setupCalls: report.setupCalls,

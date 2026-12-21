@@ -265,6 +265,11 @@ pub fn advance(shafts: &mut [Shaft], links: &mut [Link], dt: f64) -> Result<Vec<
     advance_train(shafts, links, &[], &[], dt, None)
 }
 
+enum StepDriver<'a> {
+    Coupled(crate::coupled::Driver<'a>),
+    Sweep(&'a mut sweep::Sweep),
+}
+
 impl checkpoint::Train {
     /// Apply engine and converter torques at the initial velocities, then solve
     /// all mechanical links together. A failed step leaves the train intact.
@@ -276,6 +281,9 @@ impl checkpoint::Train {
         dt: f64,
         driver: Option<crate::coupled::Driver<'_>>,
     ) -> Result<(), Error> {
+        self.step_dispatch(dt, driver.map(StepDriver::Coupled))
+    }
+    fn step_dispatch(&mut self, dt: f64, driver: Option<StepDriver<'_>>) -> Result<(), Error> {
         if !dt.is_finite() || dt <= 0. {
             return Err(Error::InvalidStep);
         }
@@ -285,11 +293,7 @@ impl checkpoint::Train {
             self.step_tracked(dt, driver)
         }
     }
-    fn step_mechanical(
-        &mut self,
-        dt: f64,
-        driver: Option<crate::coupled::Driver<'_>>,
-    ) -> Result<(), Error> {
+    fn step_mechanical(&mut self, dt: f64, driver: Option<StepDriver<'_>>) -> Result<(), Error> {
         // Decide all shifts from the same initial state. A failed solve
         // must not advance any gearbox clock or change its selected gear.
         let mut shifts = Vec::with_capacity(self.transmissions.len());
@@ -363,7 +367,7 @@ fn advance_train(
     converters: &[converter::Converter],
     engines: &[engine::Engine],
     dt: f64,
-    driver: Option<crate::coupled::Driver<'_>>,
+    driver: Option<StepDriver<'_>>,
 ) -> Result<Vec<f64>, Error> {
     let mut updates = Updates::default();
     let reactions = solve(shafts, links, converters, engines, dt, &mut updates, driver)?;
@@ -441,11 +445,12 @@ fn solve(
     engines: &[engine::Engine],
     dt: f64,
     updates: &mut Updates,
-    driver: Option<crate::coupled::Driver<'_>>,
+    driver: Option<StepDriver<'_>>,
 ) -> Result<Vec<f64>, Error> {
     if !dt.is_finite() || dt <= 0.0 {
         return Err(Error::InvalidStep);
     }
+    let sweep = matches!(driver, Some(StepDriver::Sweep(_)));
     let mut inverse = Vec::with_capacity(shafts.len());
     let mut free = Vec::with_capacity(shafts.len());
     for (i, shaft) in shafts.iter().enumerate() {
@@ -457,14 +462,24 @@ fn solve(
             free.push(0.0);
         } else {
             inverse.push(1.0 / shaft.inertia);
-            free.push(shaft.speed + dt * shaft.torque / shaft.inertia);
+            // ChSystem assembles M v + dt F before a VI sweep. Preserve
+            // the existing free-velocity path for the other solvers.
+            free.push(if sweep {
+                dt * shaft.torque + shaft.inertia * shaft.speed
+            } else {
+                shaft.speed + dt * shaft.torque / shaft.inertia
+            });
         }
     }
     // Evaluate every load from the same initial speeds. Only trial
     // velocities change, so persistent external torques are preserved.
     let mut apply = |id: usize, torque: f64| {
         if !shafts[id].fixed {
-            free[id] += dt * torque * inverse[id];
+            free[id] += if sweep {
+                dt * torque
+            } else {
+                dt * torque * inverse[id]
+            };
             if !free[id].is_finite() {
                 return Err(Error::Overflow);
             }
@@ -614,7 +629,12 @@ fn solve(
                     .filter(|&(id, r)| !shafts[id].fixed && r != 0.)
                     .collect();
                 if !terms.is_empty() {
-                    let scale = terms.iter().map(|(_, r)| r.abs()).fold(0., f64::max);
+                    // Explicit Chrono sweeps measure raw row violations.
+                    let scale = if sweep {
+                        1.
+                    } else {
+                        terms.iter().map(|(_, r)| r.abs()).fold(0., f64::max)
+                    };
                     for (_, r) in &mut terms {
                         *r /= scale;
                     }
@@ -721,6 +741,9 @@ fn solve(
                 if disabled || (shafts[a].fixed && shafts[b].fixed) {
                     continue;
                 }
+                if sweep && linear {
+                    return Err(Error::InvalidLink(i));
+                }
                 if !linear {
                     if !(low * dt).is_finite() || !(high * dt).is_finite() {
                         return Err(Error::Overflow);
@@ -772,7 +795,12 @@ fn solve(
     }
 
     let velocity = if let Some(driver) = driver {
-        driver.solve(shafts, &inverse, &free, &mut rows, dt)?
+        match driver {
+            StepDriver::Coupled(driver) => driver.solve(shafts, &inverse, &free, &mut rows, dt)?,
+            StepDriver::Sweep(driver) => {
+                driver.solve(shafts, &inverse, &free, &mut rows, &active, dt)?
+            }
+        }
     } else {
         let solver = Psor {
             tolerance: 1e-10,
@@ -849,6 +877,8 @@ fn solve(
     Ok(reactions)
 }
 
+mod sweep;
+pub use sweep::{ShaftStep, ShaftSweep, ShaftVariable};
 mod motion;
 pub use motion::ShaftMotion;
 mod linear_clutch;

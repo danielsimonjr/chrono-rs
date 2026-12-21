@@ -151,9 +151,44 @@ pub extern "C" fn multicore_sliding_step(
     iterations: usize,
     partitions: usize,
 ) -> usize {
+    sliding_step(count, dt, normal_iterations, iterations, None, partitions)
+}
+
+/// Same records as multicore_sliding_step plus rolling and spinning
+/// coefficients and a block of wall angular velocities between the
+/// sphere and wall records. Zero spinning iterations disables resistance.
+/// Output adds the spinning iteration count after residual, orientation
+/// after each wall center and direct angular impulse after each hit.
+#[no_mangle]
+pub extern "C" fn multicore_rotating_step(
+    count: usize,
+    dt: f64,
+    normal_iterations: usize,
+    iterations: usize,
+    spinning_iterations: usize,
+    partitions: usize,
+) -> usize {
+    sliding_step(
+        count,
+        dt,
+        normal_iterations,
+        iterations,
+        Some(spinning_iterations),
+        partitions,
+    )
+}
+
+fn sliding_step(
+    count: usize,
+    dt: f64,
+    normal_iterations: usize,
+    iterations: usize,
+    spinning_iterations: Option<usize>,
+    partitions: usize,
+) -> usize {
     use crate::math::{Quat, Vec3};
     use crate::multicore_contact::{
-        sliding::{Ball, Sliding, Wall},
+        sliding::{Ball, Resistance, Sliding, Wall},
         spheres::{FixedBox, Partner, Settings, Sphere},
     };
     DATA.with_borrow_mut(|data| {
@@ -166,6 +201,36 @@ pub extern "C" fn multicore_sliding_step(
             return None;
         }
         let (spheres, boxes) = records.split_at_checked(11 * count)?;
+        let extended = spinning_iterations.is_some();
+        let mut spin = Vec::new();
+        let mut resistance = None;
+        let boxes = if let Some(iterations) = spinning_iterations {
+            let &[rolling, spinning, ref rows @ ..] = boxes else {
+                return None;
+            };
+            let count = rows.len() / 16;
+            if count > 64 || !rows.len().is_multiple_of(16) {
+                return None;
+            }
+            let (angles, boxes) = rows.split_at(3 * count);
+            spin.extend(
+                angles
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|&[x, y, z]| Vec3::new(x, y, z)),
+            );
+            if iterations > 0 {
+                resistance = Some(Resistance {
+                    rolling,
+                    spinning,
+                    iterations,
+                });
+            }
+            boxes
+        } else {
+            boxes
+        };
         let (boxes, tail) = boxes.as_chunks::<13>();
         if !tail.is_empty() || boxes.len() > 64 {
             return None;
@@ -206,15 +271,22 @@ pub extern "C" fn multicore_sliding_step(
             tolerance,
             normal_iterations,
         };
-        let result = solver.step(&mut balls, &mut walls, dt, partitions)?;
+        let result = if extended {
+            solver.step_rotating(&mut balls, &mut walls, &spin, resistance, dt, partitions)?
+        } else {
+            solver.step(&mut balls, &mut walls, dt, partitions)?
+        };
         data.clear();
-        data.try_reserve_exact(3 + count * 9 + walls.len() * 3 + 10 * result.hits.len())
+        data.try_reserve_exact(4 + count * 9 + walls.len() * 7 + 13 * result.hits.len())
             .ok()?;
         data.extend([
             result.iterations[0] as f64,
             result.iterations[1] as f64,
             result.residual,
         ]);
+        if extended {
+            data.push(result.spinning_iterations as f64);
+        }
         for b in balls {
             for v in [b.sphere.position, b.sphere.velocity, b.angular_velocity] {
                 data.extend([v.x, v.y, v.z]);
@@ -223,6 +295,10 @@ pub extern "C" fn multicore_sliding_step(
         for wall in walls {
             let p = wall.shape.center;
             data.extend([p.x, p.y, p.z]);
+            if extended {
+                let q = wall.orientation;
+                data.extend([q.w, q.x, q.y, q.z]);
+            }
         }
         for h in result.hits {
             let c = h.contact;
@@ -243,6 +319,10 @@ pub extern "C" fn multicore_sliding_step(
                 p.y,
                 p.z,
             ]);
+            if extended {
+                let t = h.angular_impulse;
+                data.extend([t.x, t.y, t.z]);
+            }
         }
         Some(data.len())
     })

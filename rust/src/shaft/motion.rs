@@ -118,7 +118,7 @@ impl Train {
     pub(super) fn step_tracked(
         &mut self,
         dt: f64,
-        driver: Option<crate::coupled::Driver<'_>>,
+        driver: Option<super::StepDriver<'_>>,
     ) -> Result<(), Error> {
         // All trial changes, including link history, must roll back if a
         // nonrepresentable acceleration is detected after solving.

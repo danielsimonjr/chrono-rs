@@ -119,15 +119,34 @@ impl Operation {
     /// native platforms, falling back to the calling thread when unavailable.
     /// Returns None on invalid lengths, allocation failure or nonfinite data.
     pub fn apply(self, left: &[f64], right: &[f64]) -> Option<Vec<f64>> {
+        self.run_batch(None, left, right)
+    }
+
+    /// Apply with a caller-selected worker limit. The implementation still
+    /// avoids dispatching threads for small batches.
+    pub fn apply_with_team(
+        self,
+        team: crate::parallel::ThreadTeam,
+        left: &[f64],
+        right: &[f64],
+    ) -> Option<Vec<f64>> {
+        self.run_batch(Some(team), left, right)
+    }
+
+    fn run_batch(
+        self,
+        team: Option<crate::parallel::ThreadTeam>,
+        left: &[f64],
+        right: &[f64],
+    ) -> Option<Vec<f64>> {
         let mut result = self.output(left, right)?;
+        #[cfg(target_family = "wasm")]
+        let _ = team;
         #[cfg(not(target_family = "wasm"))]
         {
             let count = left.len() / self.widths().0;
             if count >= 2048 {
-                let workers = std::thread::available_parallelism()
-                    .map_or(1, usize::from)
-                    .min(8)
-                    .min(count / 1024);
+                let workers = team.unwrap_or_default().max_threads().min(count / 1024);
                 if workers > 1 && self.parallel(workers, left, right, &mut result) {
                     return finite(result);
                 }

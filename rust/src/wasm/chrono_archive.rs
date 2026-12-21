@@ -3,12 +3,13 @@
 use super::geometry::{index, DATA, INPUT};
 use super::projected::admm_policy;
 use crate::chrono_archive::{
-    AdmmArchive, ApgdArchive, BbArchive, HhtArchive, ImplicitArchive, MotorKind, NewmarkArchive,
-    Simulation, SystemArchive,
+    AdmmArchive, ApgdArchive, BbArchive, ExplicitArchive, HhtArchive, ImplicitArchive, MotorKind,
+    NewmarkArchive, Simulation, SystemArchive,
 };
 use crate::chrono_archive::{LumpedArchive, LumpedPsorArchive, ProjectedSweepArchive};
 use crate::constrained_hht::{AdaptiveHht, ImplicitMethod, ImplicitSettings, NewmarkSettings};
 use crate::solver::{AdmmSteps, Apgd, Bb, ProjectedSweep};
+use crate::timestepper::{ConstraintPenalty, ExplicitMethod, ExplicitStepper};
 use std::cell::RefCell;
 
 mod library;
@@ -1197,6 +1198,52 @@ pub extern "C" fn implicit_archive_write() -> usize {
                 state_tolerance,
                 multiplier_tolerance,
                 ..Default::default()
+            },
+        }
+        .to_json()
+    }))
+}
+
+#[no_mangle]
+pub extern "C" fn explicit_archive_read() -> usize {
+    let Some(a) =
+        INPUT.with_borrow(|bytes| ExplicitArchive::from_json(std::str::from_utf8(bytes).ok()?))
+    else {
+        return 0;
+    };
+    let p = a.settings.penalty;
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([
+            f64::from(a.object_id.unwrap_or(0)),
+            a.settings.method as usize as f64,
+            f64::from(a.penalty_id.unwrap_or(0)),
+            p.map_or(0., |v| v.stiffness),
+            p.map_or(0., |v| v.damping),
+        ]);
+        out.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn explicit_archive_write() -> usize {
+    write_json(INPUT.with_borrow(|bytes| {
+        let [id, method, penalty_id, stiffness, damping] = settings_words::<5>(bytes)?;
+        let id = index(id)? as u32;
+        let pid = index(penalty_id)? as u32;
+        if pid == 0 && (stiffness != 0. || damping != 0.) {
+            return None;
+        }
+        ExplicitArchive {
+            object_id: (id != 0).then_some(id),
+            penalty_id: (pid != 0).then_some(pid),
+            settings: ExplicitStepper {
+                method: *ExplicitMethod::ALL.get(index(method)?)?,
+                penalty: (pid != 0).then_some(ConstraintPenalty {
+                    stiffness,
+                    damping,
+                    error: 0.,
+                }),
             },
         }
         .to_json()

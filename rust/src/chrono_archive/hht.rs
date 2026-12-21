@@ -180,7 +180,11 @@ impl ImplicitArchive {
     }
 }
 
-fn record(text: &str, classes: &[&str], count: usize) -> Option<(Object, Option<u32>, usize)> {
+pub(super) fn record(
+    text: &str,
+    classes: &[&str],
+    count: usize,
+) -> Option<(Object, Option<u32>, usize)> {
     if text.len() > MAX_BYTES {
         return None;
     }
@@ -214,6 +218,17 @@ fn record(text: &str, classes: &[&str], count: usize) -> Option<(Object, Option<
     Some((o.clone(), id, kind))
 }
 
+pub(super) fn timestepper(class: &str, object_id: Option<u32>) -> Object {
+    let mut o = Object::default();
+    if let Some(id) = object_id {
+        o.insert_text("_type", class);
+        o.insert_integer("_object_ID", id);
+    }
+    o.insert_integer(&format!("_version_{class}"), 0);
+    o.insert_integer("_version", 1);
+    o
+}
+
 fn implicit(
     class: &str,
     object_id: Option<u32>,
@@ -222,13 +237,7 @@ fn implicit(
     state: f64,
     multipliers: f64,
 ) -> Object {
-    let mut o = Object::default();
-    if let Some(id) = object_id {
-        o.insert_text("_type", class);
-        o.insert_integer("_object_ID", id);
-    }
-    o.insert_integer(&format!("_version_{class}"), 0);
-    o.insert_integer("_version", 1);
+    let mut o = timestepper(class, object_id);
     o.insert_integer("max_iters", limit as u32);
     o.insert_number("reltol", relative);
     o.insert_number("abstolS", state);
@@ -236,7 +245,7 @@ fn implicit(
     o
 }
 
-fn encode(o: Object) -> Option<String> {
+pub(super) fn encode(o: Object) -> Option<String> {
     let mut root = Object::default();
     root.insert_object("timestepper", o);
     root.to_archive()

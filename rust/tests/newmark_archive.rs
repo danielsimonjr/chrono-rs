@@ -93,6 +93,13 @@ fn full_constrained_steps_with_cumulative_setup_counts() {
         if a.beta == 0. {
             continue;
         }
+        // The C++ generator verifies that both policies below share the
+        // EVERY_STEP reference because Newmark resets Setup at every step.
+        let mut others = [JacobianUpdate::Never, JacobianUpdate::Automatic].map(|method| {
+            let mut model = assembly(id);
+            model.set_jacobian_update(method);
+            model
+        });
         for refresh in [false, true] {
             let mut slider = assembly(id);
             if refresh {
@@ -103,6 +110,13 @@ fn full_constrained_steps_with_cumulative_setup_counts() {
                 assert_eq!(r.len(), 38);
                 let k = if (5..=8).contains(&frame) { 8000. } else { 10. };
                 let report = slider.step_newmark(1. / 64., k, a).unwrap();
+                if !refresh {
+                    for model in &mut others {
+                        assert_eq!(model.step_newmark(1. / 64., k, a).unwrap(), report);
+                        assert_eq!(model.state(), slider.state());
+                        assert_eq!(model.counts(), slider.counts());
+                    }
+                }
                 assert_eq!(report.counts, slider.step_counts());
                 assert_eq!(
                     report.terminated,

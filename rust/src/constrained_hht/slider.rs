@@ -4,8 +4,8 @@
 mod checkpoint;
 use super::{
     AdaptiveHht, Constraint, ControlledStep, Convergence, ImplicitMethod, ImplicitReport,
-    ImplicitSettings, JacobianUpdate, Model, NewmarkReport, NewmarkSettings, SliderPendulum, State,
-    StepControl, StepPolicy,
+    ImplicitSettings, JacobianUpdate, Model, NewmarkReport, NewmarkSettings, NewtonSolver,
+    SliderPendulum, State, StepControl, StepPolicy,
 };
 use crate::linear::{LinearError, SparseQr};
 use crate::quaternion_rate::QuaternionRate;
@@ -32,7 +32,7 @@ pub struct SliderAssembly {
     model: AssemblyModel,
     state: State<12, 10>,
     removed: usize,
-    update: JacobianUpdate,
+    solver: NewtonSolver<12, 10>,
     last: HhtCounts,
     total: HhtCounts,
     terminated: u64,
@@ -117,7 +117,7 @@ impl SliderAssembly {
             model,
             state,
             removed,
-            update: JacobianUpdate::default(),
+            solver: NewtonSolver::new(JacobianUpdate::default()),
             last: HhtCounts::default(),
             total: HhtCounts::default(),
             terminated: 0,
@@ -140,11 +140,20 @@ impl SliderAssembly {
 
     /// The default matches ChTimestepperImplicit (EVERY_STEP).
     pub fn jacobian_update(&self) -> JacobianUpdate {
-        self.update
+        self.solver.update
     }
 
     pub fn set_jacobian_update(&mut self, update: JacobianUpdate) {
-        self.update = update;
+        if update == JacobianUpdate::Never && self.solver.update != update {
+            self.force_setup();
+        }
+        self.solver.update = update;
+    }
+
+    /// As when ChSystem::ForceUpdate signals a modified integrable.
+    /// The next HHT correction must refresh the solver matrix.
+    pub fn force_setup(&mut self) {
+        self.solver.matrix = None;
     }
 
     /// Counts over the most recent completed interval.
@@ -207,6 +216,7 @@ impl SliderAssembly {
         let mut model = self.model;
         model.slider.stiffness = stiffness;
         let report = self.state.step_implicit(&model, dt, method, settings)?;
+        self.force_setup();
         self.record_work(model, report.counts, u64::from(report.terminated), None);
         Ok(report)
     }
@@ -223,7 +233,10 @@ impl SliderAssembly {
         }
         let mut model = self.model;
         model.slider.stiffness = stiffness;
-        let report = self.state.step_newmark(&model, dt, settings, self.update)?;
+        let report = self
+            .state
+            .step_newmark(&model, dt, settings, self.solver.update)?;
+        self.force_setup();
         self.record_work(model, report.counts, u64::from(report.terminated), None);
         Ok(report)
     }
@@ -241,14 +254,16 @@ impl SliderAssembly {
         }
         let mut model = self.model;
         model.slider.stiffness = stiffness;
+        // Trial work, including replacement factorizations, is private
+        // until the full interval succeeds.
+        let mut solver = self.solver.clone();
+        solver.setups = 0;
         let trace = self
             .state
-            .controlled(&model, dt, settings, control, self.update, policy)?;
+            .controlled(&model, dt, settings, control, &mut solver, policy)?;
         let iterations = trace.report.iterations as u64;
-        let setup_calls = match self.update {
-            JacobianUpdate::EveryIteration => iterations,
-            JacobianUpdate::EveryStep => (trace.report.accepted + trace.report.rejected) as u64,
-        };
+        let setup_calls = solver.setups;
+        self.solver = solver;
         let counts = HhtCounts {
             iterations,
             setup_calls,

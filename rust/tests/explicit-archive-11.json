@@ -1,0 +1,16 @@
+{
+	"timestepper"	:
+	{
+		"_type"	: "ChTimestepperRungeKutta",
+		"_object_ID"	: 1000000001,
+		"_version_ChTimestepperRungeKutta"	: 0,
+		"_version"	: 1,
+		"c_penalty"	:
+		{
+			"_object_ID"	: 1000000002,
+			"_version"	: 1,
+			"Ck_penalty"	: 125,
+			"Cr_penalty"	: 3.5
+		}
+	}
+}

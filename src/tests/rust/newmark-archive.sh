@@ -81,7 +81,9 @@ void linear(int id, std::ostream& out) {
 }
 
 template<class Model>
-void run(int id, int argc, char** argv, bool refresh) {
+void run(int id, int argc, char** argv, ChTimestepperImplicit::JacobianUpdate mode, std::ostream& trace) {
+    using Mode = ChTimestepperImplicit::JacobianUpdate;
+    const bool refresh = mode == Mode::EVERY_ITERATION;
     Model model;
     auto system = model.GetSystem();
     auto spring = std::dynamic_pointer_cast<ChLinkTSDA>(system->GetLinks().at(0));
@@ -101,7 +103,7 @@ void run(int id, int argc, char** argv, bool refresh) {
     bool pointer = id % 2;
     auto json = pointer ? save(original) : save(*original);
     auto name = "/newmark-archive-" + std::to_string(id) + ".json";
-    if (!refresh && argc == 2)
+    if (mode == Mode::EVERY_STEP && argc == 2)
         std::ofstream(std::string(argv[1]) + name) << json;
     std::ifstream in(std::string(argv[argc-1]) + name);
     if (!in) throw std::runtime_error("Missing archive " + name);
@@ -120,7 +122,7 @@ void run(int id, int argc, char** argv, bool refresh) {
     if ((pointer ? save(timestepper) : save(*timestepper)) != json)
         throw std::runtime_error("Changed serialized fields " + name);
     if (id == 4) return; // beta == 0 cannot enforce a position constraint
-    if (refresh) timestepper->SetJacobianUpdateMethod(ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION);
+    timestepper->SetJacobianUpdateMethod(mode);
     timestepper->SetIntegrable(system.get());
     system->SetTimestepper(timestepper);
     for (int i = 1; i <= 12; ++i) {
@@ -132,7 +134,7 @@ void run(int id, int argc, char** argv, bool refresh) {
         const auto& v = timestepper->GetStateVel();
         const auto& a = timestepper->GetStateAcc();
         const auto& l = timestepper->GetLagrangeMultipliers();
-        std::cout << id << ',' << i << ',' << gamma_in[id] << ',' << beta_in[id] << ','
+        trace << id << ',' << i << ',' << gamma_in[id] << ',' << beta_in[id] << ','
                   << timestepper->GetGamma() << ',' << timestepper->GetBeta() << ',' << refresh << ','
                   << timestepper->GetMaxIters() << ',' << timestepper->GetNumStepIterations() << ','
                   << timestepper->GetNumStepSetupCalls() << ',' << timestepper->GetNumStepSolveCalls() << ','
@@ -140,10 +142,10 @@ void run(int id, int argc, char** argv, bool refresh) {
                   << timestepper->GetNumSetupCalls() << ',' << timestepper->GetNumSolveCalls() << ','
                   << timestepper->GetNumTerminated() << ',' << timestepper->GetTime() << ',' << x[0] << ',' << x[7] << ',' << x[8] << ','
                   << 2*std::atan2(x[13], x[10]);
-        for (int j : {0, 6, 7, 11}) std::cout << ',' << v[j];
-        for (int j : {0, 6, 7, 11}) std::cout << ',' << a[j];
-        for (int j = 0; j < l.size(); ++j) std::cout << ',' << l[j];
-        std::cout << '\n';
+        for (int j : {0, 6, 7, 11}) trace << ',' << v[j];
+        for (int j : {0, 6, 7, 11}) trace << ',' << a[j];
+        for (int j = 0; j < l.size(); ++j) trace << ',' << l[j];
+        trace << '\n';
     }
 }
 int main(int argc, char** argv) {
@@ -152,9 +154,20 @@ int main(int argc, char** argv) {
     out << std::setprecision(17);
     for (int id = 0; id < 8; ++id) {
         linear(id, out);
-        for (bool refresh : {false, true}) {
-            if (id%2) run<ChronoModelM>(id, argc, argv, refresh);
-            else run<ChronoModelL>(id, argc, argv, refresh);
+        // Newmark forces Setup on each Advance, even under NEVER and
+        // AUTOMATIC. Verify identical trajectories before sharing the CSV.
+        using Mode = ChTimestepperImplicit::JacobianUpdate;
+        std::string base;
+        for (auto mode : {Mode::EVERY_STEP, Mode::EVERY_ITERATION, Mode::NEVER, Mode::AUTOMATIC}) {
+            std::ostringstream trace;
+            trace << std::setprecision(17);
+            if (id%2) run<ChronoModelM>(id, argc, argv, mode, trace);
+            else run<ChronoModelL>(id, argc, argv, mode, trace);
+            if (mode == Mode::EVERY_STEP) base = trace.str();
+            if (mode == Mode::EVERY_STEP || mode == Mode::EVERY_ITERATION)
+                std::cout << trace.str();
+            else if (base != trace.str())
+                throw std::runtime_error("Unexpected Newmark factor reuse");
         }
     }
     Oscillator model;
