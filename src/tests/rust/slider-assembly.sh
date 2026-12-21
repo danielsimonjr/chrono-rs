@@ -12,6 +12,9 @@
 # spring stiffness, time, solver call count, lumping error, both planar q/v/a
 # and all ten physical reactions. The bias table includes the final
 # centered and forward constraint bias vectors for each run.
+# --assembly emits joint, scenario, action, interval, controls, exit flag,
+# time, last iteration and norms, solve and setup counts, planar q/v/a,
+# system reactions and assembly's own last ten multipliers.
 # --projected [reload-dir] emits the same explicit columns followed by
 # stabilization, recovery speed, iteration limit, actual iterations and
 # max violation. Writes or reloads the wrapper's by-value JSON archives.
@@ -38,6 +41,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/physics/ChLinkTSDA.h"
 #include "chrono/input_output/ChCheckpointASCII.h"
 #include "chrono/timestepper/ChTimestepperHHT.h"
+#include "chrono/timestepper/ChAssemblyAnalysis.h"
 #include "chrono/timestepper/ChTimestepperExplicit.h"
 #include "chrono/solver/ChSolverLumped.h"
 #include "chrono/solver/ChSolverLumpedPSOR.h"
@@ -243,6 +247,65 @@ void explicit_run(int kind, int method, bool penalty, std::ostream& bias,
 }
 
 template <class Model>
+void assemble(int kind, int scenario, int action) {
+    Model model;
+    auto [support, spring, removed] = prepare(model, .025, true);
+    auto system = model.GetSystem();
+    // A short penalty run generates drift for the assembly to remove.
+    auto predictor = explicit_stepper(scenario==0 ? 1 : 4, system.get());
+    predictor->SetConstraintsAsPenaltyON(1000.,3.5);
+    system->SetSolver(std::make_shared<ChSolverLumped>());
+    system->SetTimestepper(predictor);
+    for (int i=0; i<(scenario==0 ? 1 : scenario==1 ? 6 : 12); ++i) {
+        system->Update(UpdateFlags::UPDATE_ALL);
+        if (!system->DoStepDynamics(1./128))
+            throw std::runtime_error("Assembly predictor failed");
+    }
+    system->SetSolver(std::make_shared<ChSolverSparseLU>());
+    system->Setup();
+    system->Update(UpdateFlags::UPDATE_ALL);
+    system->DescriptorPrepareInject();
+    auto solves=system->GetSolverSolveCount();
+    auto setups=system->GetSolverSetupCount();
+    ChAssemblyAnalysis analysis(*system);
+    if (scenario>=2) {
+        analysis.SetMaxAssemblyIters(scenario==2 ? 1 : 8);
+        analysis.SetBiasInterval(1./4096);
+        analysis.SetAbsToleranceResidual(1e-11);
+        analysis.SetAbsToleranceUpdate(scenario==4 ? .1 : 0);
+        analysis.SetRelToleranceUpdate(0);
+    }
+    double dt=scenario==0 ? 1e-7 : 1./1024;
+    auto status=scenario==0 ? analysis.AssemblyAnalysis(action) : analysis.AssemblyAnalysis(action,dt);
+    ChState x(14,system.get());
+    ChStateDelta v(12,system.get()), a(12,system.get());
+    ChVectorDynamic<> l(10);
+    double t;
+    system->StateGather(x,v,t);
+    system->StateGatherAcceleration(a);
+    system->StateGatherReactions(l);
+    if (analysis.GetIntegrable()!=system.get() || !x.allFinite() || !v.allFinite() ||
+        !a.allFinite() || !l.allFinite() || !analysis.GetLagrangeMultipliers().allFinite() ||
+        !analysis.GetStatePos().isApprox(x) || !analysis.GetStateVel().isApprox(v) ||
+        ((action&4) && !analysis.GetStateAcc().isApprox(a)))
+        throw std::runtime_error("Unexpected assembly result");
+    std::cout << kind << ',' << scenario << ',' << action << ',' << dt
+              << ',' << analysis.GetMaxAssemblyIters() << ',' << analysis.GetBiasInterval()
+              << ',' << analysis.GetAbsToleranceResidual() << ',' << analysis.GetAbsToleranceUpdate()
+              << ',' << analysis.GetRelToleranceUpdate() << ',' << int(status) << ',' << t
+              << ',' << analysis.GetLastIters() << ',' << analysis.GetLastResidualNorm()
+              << ',' << analysis.GetLastUpdateNorm() << ',' << system->GetSolverSolveCount()-solves
+              << ',' << system->GetSolverSetupCount()-setups
+              << ',' << x[0] << ',' << x[1] << ',' << 2*std::atan2(x[6],x[3])
+              << ',' << x[7] << ',' << x[8] << ',' << 2*std::atan2(x[13],x[10]);
+    for (int j : {0,1,5,6,7,11}) std::cout << ',' << v[j];
+    for (int j : {0,1,5,6,7,11}) std::cout << ',' << a[j];
+    for (int j=0;j<10;j++) std::cout << ',' << l[j];
+    for (int j=0;j<10;j++) std::cout << ',' << analysis.GetLagrangeMultipliers()[j];
+    std::cout << '\n';
+}
+
+template <class Model>
 void run(int kind, int frequency, double amplitude, bool redundant, bool reuse, bool policy = false,
          int restart = -1, const std::string& out = "", const std::string& input = "", int diagnostics = 0, int strategy = 0) {
     Model model;
@@ -361,6 +424,15 @@ void run(int kind, int frequency, double amplitude, bool redundant, bool reuse, 
 
 int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
+    if (argc > 1 && std::string(argv[1]) == "--assembly") {
+        for (int scenario=0;scenario<5;scenario++) {
+            for (int action : {1,2,3,4,5,6,65535}) {
+                assemble<ChronoModelL>(0,scenario,action);
+                assemble<ChronoModelM>(1,scenario,action);
+            }
+        }
+        return 0;
+    }
     if (argc > 2 && std::string(argv[1]) == "--projected") {
         std::ostringstream unused;
         std::string input=argc>3 ? argv[3] : "";
@@ -425,7 +497,9 @@ int main(int argc, char** argv) {
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$build" -isystem "$eigen" \
     "$tmp/reference.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-if [[ ${3:-} == --projected ]]; then
+if [[ ${3:-} == --assembly ]]; then
+    OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} "$tmp/reference" --assembly > "$out/assembly-analysis.csv"
+elif [[ ${3:-} == --projected ]]; then
     OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} "$tmp/reference" --projected "$out" "${4:-}" > "$out/projected-slider.csv"
     if [[ -z ${4:-} ]]; then
         sed -i 's/[[:blank:]]*$//' "$out"/projected-archive-*.json

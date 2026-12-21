@@ -8,6 +8,8 @@ use crate::{
 };
 use std::cell::RefCell;
 mod contacts;
+mod dynamic;
+mod items;
 mod scene;
 mod tree;
 
@@ -144,7 +146,7 @@ pub extern "C" fn visual_snapshot() -> usize {
 // INPUT receives the assets and one script per frame, with NUL separators.
 #[no_mangle]
 pub extern "C" fn visual_blender(owners: usize, bodies: usize, y_up: bool) -> usize {
-    export_blender(owners, bodies, y_up, None, false, 0)
+    export_blender(owners, bodies, y_up, None, false, [0; 3])
 }
 
 /// After poses: UV layer count, materials per frame, then for each UV layer
@@ -157,7 +159,7 @@ pub extern "C" fn visual_blender_mapped(
     y_up: bool,
     frames: usize,
 ) -> usize {
-    export_blender(owners, bodies, y_up, Some(frames), false, 0)
+    export_blender(owners, bodies, y_up, Some(frames), false, [0; 3])
 }
 
 fn uv_maps(data: &mut &[f64], count: usize) -> Option<Vec<crate::assets::BlenderUv>> {
@@ -195,7 +197,7 @@ fn export_blender(
     y_up: bool,
     frames: Option<usize>,
     with_scene: bool,
-    contact_values: usize,
+    [contact_values, mesh_values, item_values]: [usize; 3],
 ) -> usize {
     use super::geometry::{index, INPUT};
     use crate::assets::{BlenderExport, BlenderMaterial};
@@ -207,6 +209,13 @@ fn export_blender(
             return None;
         }
         let mut data = data.as_slice();
+        let items = items::Items::read(
+            data.split_off(..item_values)?,
+            bodies,
+            frames.unwrap_or_default(),
+        )?;
+        let mut dynamic =
+            dynamic::Frames::read(data.split_off(..mesh_values)?, frames.unwrap_or_default())?;
         let mut glyphs = if contact_values == 0 {
             None
         } else {
@@ -265,8 +274,16 @@ fn export_blender(
         if !(1..=1_000_000).contains(&frame_count) {
             return None;
         }
-        let scene = MODEL.with_borrow(|model| {
-            BlenderExport::with_scene(model, &owners, y_up, &layers, &options)
+        let mut scene = MODEL.with_borrow(|model| {
+            BlenderExport::with_items(
+                model,
+                &owners,
+                y_up,
+                &layers,
+                &options,
+                &dynamic.ids,
+                items.options(),
+            )
         })?;
         let mut paths = paths.split_terminator('\0');
         let mut path = || paths.next().filter(|s| !s.is_empty());
@@ -275,6 +292,7 @@ fn export_blender(
             out.clear();
             out.extend_from_slice(scene.assets().as_bytes());
             for i in 0..frame_count {
+                items.apply(&mut scene, i, bodies)?;
                 let row = &poses[i * width..(i + 1) * width];
                 let frames: Vec<_> = row
                     .as_chunks::<7>()
@@ -305,11 +323,19 @@ fn export_blender(
                         }
                     })
                     .collect();
+                let updates = dynamic.next()?;
+                let meshes: Vec<_> = updates.iter().map(dynamic::Snapshot::view).collect();
                 let state = if let Some(glyphs) = &mut glyphs {
                     let contacts = glyphs.next()?;
-                    scene.frame_with_contacts(&frames, &materials, &contacts, glyphs.style)?
+                    scene.frame_with_mesh_contacts(
+                        &frames,
+                        &materials,
+                        &meshes,
+                        &contacts,
+                        glyphs.style,
+                    )?
                 } else {
-                    scene.frame_with_materials(&frames, &materials)?
+                    scene.frame_with_meshes(&frames, &materials, &meshes)?
                 };
                 if out.len() + 1 + state.len() > BlenderExport::MAX_BYTES {
                     return None;
@@ -317,7 +343,7 @@ fn export_blender(
                 out.push(0);
                 out.extend_from_slice(state.as_bytes());
             }
-            if glyphs.is_some_and(|g| !g.finished()) {
+            if !dynamic.finished() || glyphs.is_some_and(|g| !g.finished()) {
                 return None;
             }
             Some(out.len())

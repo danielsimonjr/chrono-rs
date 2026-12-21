@@ -1,5 +1,7 @@
 //! Force glyphs for the Chrono Blender importer.
-use super::{pose, scene::point_ok, BlenderExport, BlenderMaterial, Frame, Quat, Vec3, S};
+use super::{
+    pose, scene::point_ok, BlenderExport, BlenderMaterial, BlenderMesh, Frame, Quat, Vec3, S,
+};
 use crate::{basis::Basis3, color::Color};
 use std::fmt::Write;
 
@@ -139,11 +141,23 @@ impl BlenderExport {
         contacts: &[BlenderContact],
         style: BlenderContacts,
     ) -> Option<String> {
+        self.frame_with_mesh_contacts(poses, materials, &[], contacts, style)
+    }
+
+    /// Combine the full mesh snapshots and world contact symbols.
+    pub fn frame_with_mesh_contacts(
+        &self,
+        poses: &[Frame],
+        materials: &[BlenderMaterial<'_>],
+        meshes: &[BlenderMesh<'_>],
+        contacts: &[BlenderContact],
+        style: BlenderContacts,
+    ) -> Option<String> {
         if contacts.len() > 100_000 {
             return None;
         }
         let settings = style.settings()?;
-        let mut text = self.frame_with_materials(poses, materials)?;
+        let mut text = self.frame_with_meshes(poses, materials, meshes)?;
         let mut wrote = false;
         for &BlenderContact {
             point_a,

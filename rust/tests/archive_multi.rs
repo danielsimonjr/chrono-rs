@@ -1,4 +1,4 @@
-//! Global BB, ADMM and APGD trajectories from archive-multi.sh.
+//! Grounded and chained PSOR, BB, ADMM and APGD trajectories from archive-multi.sh.
 use chrono_rs::chrono_archive::{Simulation, SystemArchive};
 
 const DT: f64 = 1. / 128.;
@@ -17,9 +17,22 @@ const RESUME: [&str; 5] = [
     include_str!("archive-multi-resume-4.json"),
 ];
 
-fn compare(sim: &Simulation, case: usize, restart: bool, step: usize) {
+const CHAIN: [&str; 4] = [
+    include_str!("archive-chain-0.json"),
+    include_str!("archive-chain-1.json"),
+    include_str!("archive-chain-2.json"),
+    include_str!("archive-chain-3.json"),
+];
+const CHAIN_RESUME: [&str; 4] = [
+    include_str!("archive-chain-resume-0.json"),
+    include_str!("archive-chain-resume-1.json"),
+    include_str!("archive-chain-resume-2.json"),
+    include_str!("archive-chain-resume-3.json"),
+];
+
+fn compare(sim: &Simulation, case: usize, restart: bool, step: usize, csv: &str) {
     let line = case * 8 + case.min(3) * 4 + if restart { step + 3 } else { step - 1 };
-    let row = include_str!("archive-multi.csv")
+    let row = csv
         .lines()
         .nth(line)
         .unwrap()
@@ -65,30 +78,53 @@ fn compare(sim: &Simulation, case: usize, restart: bool, step: usize) {
 #[test]
 fn both_rotors_share_one_solve_and_restart() {
     assert_eq!(include_str!("archive-multi.csv").lines().count(), 52);
-    for (case, text) in INITIAL.iter().enumerate() {
+    replay(
+        "multi",
+        &INITIAL,
+        &RESUME,
+        include_str!("archive-multi.csv"),
+        3,
+    );
+}
+
+#[test]
+fn motors_on_moving_carriers_restart() {
+    assert_eq!(include_str!("archive-chain.csv").lines().count(), 48);
+    replay(
+        "chain",
+        &CHAIN,
+        &CHAIN_RESUME,
+        include_str!("archive-chain.csv"),
+        4,
+    );
+}
+
+fn replay(name: &str, initial: &[&str], resume: &[&str], csv: &str, converged: usize) {
+    for (case, text) in initial.iter().enumerate() {
         let mut sim = SystemArchive::parse(text).unwrap().simulation().unwrap();
         for step in 1..=8 {
             sim.step(DT).unwrap();
-            compare(&sim, case, false, step);
+            compare(&sim, case, false, step, csv);
             if step != 4 {
                 continue;
             }
             let saved = sim.checkpoint_json();
-            if case >= 3 {
+            if case >= converged {
                 // Both short budgets leave inconsistent velocities.
                 assert!(saved.is_none());
-                assert!(SystemArchive::from_checkpoint(RESUME[case]).is_none());
+                assert!(SystemArchive::from_checkpoint(resume[case]).is_none());
                 continue;
             }
             let saved = saved.unwrap();
             if let Some(dir) = std::env::var_os("ARCHIVE_MULTI_OUT") {
                 std::fs::write(
-                    std::path::PathBuf::from(dir).join(format!("archive-multi-resume-{case}.json")),
+                    std::path::PathBuf::from(dir)
+                        .join(format!("archive-{name}-resume-{case}.json")),
                     &saved,
                 )
                 .unwrap();
             }
-            for checkpoint in [RESUME[case], &saved] {
+            for checkpoint in [resume[case], &saved] {
                 assert!(SystemArchive::parse(checkpoint).is_none());
                 let mut restored = SystemArchive::from_checkpoint(checkpoint)
                     .unwrap()
@@ -98,7 +134,7 @@ fn both_rotors_share_one_solve_and_restart() {
                 assert_eq!(restored.torque(1), Some(0.));
                 for i in 5..=8 {
                     restored.step(DT).unwrap();
-                    compare(&restored, case, true, i);
+                    compare(&restored, case, true, i, csv);
                 }
                 assert!(restored.checkpoint_json().is_some());
             }
@@ -144,4 +180,43 @@ fn second_command_overflow_preserves_both_rotors() {
     assert!(sim.step(2.).is_none());
     assert_eq!(sim.time(), 2.);
     assert_eq!(state(&sim), before);
+}
+
+#[test]
+fn grounded_tree_requires_one_path_to_each_rotor() {
+    // Redirecting the first link from the support to the outer rotor
+    // leaves a two-link cycle, with no path to the fixed body.
+    for (s, checkpoint) in [(CHAIN[0], false), (CHAIN_RESUME[0], true)] {
+        let cycle = s.replace(
+            "\"_reference_ID\"\t: 1000000001",
+            "\"_reference_ID\"\t: 1000000003",
+        );
+        assert_ne!(s, cycle);
+        if checkpoint {
+            assert!(SystemArchive::from_checkpoint(&cycle).is_none());
+        } else {
+            assert!(SystemArchive::parse(&cycle)
+                .and_then(|a| a.simulation())
+                .is_none());
+        }
+    }
+}
+
+#[test]
+fn centered_chain_transmits_torque_to_moving_carrier() {
+    for (case, direction) in [(0, 1.), (3, -1.)] {
+        let mut sim = SystemArchive::parse(CHAIN[case])
+            .unwrap()
+            .simulation()
+            .unwrap();
+        for _ in 0..8 {
+            let initial = [1, 2].map(|i| sim.bodies()[i].angular_velocity.z);
+            sim.step(DT).unwrap();
+            let [carrier, output] = [1, 2].map(|i| sim.bodies()[i].angular_velocity.z);
+            let first = (carrier - initial[0]) / DT;
+            let second = 0.25 * (output - initial[1]) / DT;
+            assert!((sim.torque(1).unwrap() - direction * second).abs() < 1e-10);
+            assert!((sim.torque(0).unwrap() - (first + second)).abs() < 1e-10);
+        }
+    }
 }

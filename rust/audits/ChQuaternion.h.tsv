@@ -12,12 +12,12 @@ e0() const	59	rust/src/math.rs Quat.w	array[0]	rust/tests/core_quaternion_ops.rs
 e1() const	60	rust/src/math.rs Quat.x	array[1]	rust/tests/core_quaternion_ops.rs + rust/tests/core_quaternion_ops.mjs — Read via WXYZ. No explicit mutable reference test.
 e2() const	61	rust/src/math.rs Quat.y	array[2]	rust/tests/core_quaternion_ops.rs + rust/tests/core_quaternion_ops.mjs — Read via WXYZ. No explicit mutable reference test.
 e3() const	62	rust/src/math.rs Quat.z	array[3]	rust/tests/core_quaternion_ops.rs + rust/tests/core_quaternion_ops.mjs — Read via WXYZ. No explicit mutable reference test.
-data()	65	rust/src/quaternion_rate/ops.rs Quat::components	array.slice()	rust/tests/core_quaternion_ops.rs + rust/tests/core_quaternion_ops.mjs — Snapshot only. No alias to internal memory.
-data() const	66	rust/src/quaternion_rate/ops.rs Quat::components	array.slice()	rust/tests/core_quaternion_ops.rs + rust/tests/core_quaternion_ops.mjs — Snapshot only. No alias to internal memory.
-ChQuaternion(const Eigen::MatrixBase<Derived>& vec)	72	missing	missing	missing — No Eigen expression or map ABI. Quat::components copies WXYZ.
-eigen()	82	missing	missing	missing — No Eigen expression or map ABI. Quat::components copies WXYZ.
-eigen() const	83	missing	missing	missing — No Eigen expression or map ABI. Quat::components copies WXYZ.
-operator=(const Eigen::MatrixBase<Derived>& vec)	89	missing	missing	missing — No Eigen expression or map ABI. Quat::components copies WXYZ.
+data()	65	rust/src/math/mapped.rs Quat::map, Mapped::get, Mapped::set	createMappedMath.quaternion	rust/tests/core_mapped.rs + rust/tests/core_mapped.mjs — Live contiguous double components and evaluated expressions. No Eigen ABI.
+data() const	66	rust/src/math/mapped.rs Quat::map, Mapped::get, Mapped::set	createMappedMath.quaternion	rust/tests/core_mapped.rs + rust/tests/core_mapped.mjs — Live contiguous double components and evaluated expressions. No Eigen ABI.
+ChQuaternion(const Eigen::MatrixBase<Derived>& vec)	72	rust/src/math/mapped.rs Quat::map, Mapped::get, Mapped::set	createMappedMath.quaternion	rust/tests/core_mapped.rs + rust/tests/core_mapped.mjs — Live contiguous double components and evaluated expressions. No Eigen ABI.
+eigen()	82	rust/src/math/mapped.rs Quat::map, Mapped::get, Mapped::set	createMappedMath.quaternion	rust/tests/core_mapped.rs + rust/tests/core_mapped.mjs — Live contiguous double components and evaluated expressions. No Eigen ABI.
+eigen() const	83	rust/src/math/mapped.rs Quat::map, Mapped::get, Mapped::set	createMappedMath.quaternion	rust/tests/core_mapped.rs + rust/tests/core_mapped.mjs — Live contiguous double components and evaluated expressions. No Eigen ABI.
+operator=(const Eigen::MatrixBase<Derived>& vec)	89	rust/src/math/mapped.rs Quat::map, Mapped::get, Mapped::set	createMappedMath.quaternion	rust/tests/core_mapped.rs + rust/tests/core_mapped.mjs — Live contiguous double components and evaluated expressions. No Eigen ABI.
 Set(Real e0, Real e1, Real e2, Real e3)	100	rust/src/math.rs Quat::new	[w,x,y,z]	rust/tests/core_quaternion.rs + rust/tests/core_quaternion.mjs — Value construction or replacement.
 Set(const ChQuaternion<Real>& q)	103	rust/src/math.rs Quat: Copy	array.slice()	rust/tests/core_quaternion_ops.rs scalar_and_vector_replacement_leave_copies_independent — Value-copy analogue.
 Set(Real s)	106	rust/src/math.rs Quat::new(s,s,s,s)	Array(4).fill(s)	rust/tests/core_quaternion_ops.rs scalar_and_vector_replacement_leave_copies_independent — Four-coordinate constructor.

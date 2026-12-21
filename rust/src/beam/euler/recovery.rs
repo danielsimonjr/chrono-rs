@@ -130,7 +130,7 @@ impl Motion {
         let rotation_vector = wa + wb;
         let position = frame.rotate(displacement + (a.axial * e.rest[0] + b.axial * e.rest[1]));
         let rotation = frame * Quat::from_rotation_vector(rotation_vector)?;
-        let (force, torque) = self.section.wrench(e.length, eta, response.displacement);
+        let (force, torque) = e.section.wrench(e.length, eta, response.displacement);
         (rotation.is_finite()
             && [position, displacement, force, torque]
                 .into_iter()
@@ -145,7 +145,7 @@ impl Motion {
         })
     }
 
-    /// Equivalent loads at nodes `element` and `element + 1` for a
+    /// Equivalent loads at the two nodes in `member_nodes(element)` order for a
     /// `ChLoadBeamWrench` at `eta` in `[-1, 1]`. As in `ComputeNF` the
     /// six components are projected directly, without a frame rotation.
     pub fn point_load(&self, element: usize, eta: f64, load: Load) -> Option<[Load; 2]> {

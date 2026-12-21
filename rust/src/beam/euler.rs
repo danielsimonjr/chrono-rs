@@ -1,6 +1,6 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
-//! Corotating Euler–Bernoulli chains built like the straight segment
-//! overload of `ChBuilderBeamEuler`. Each element measures small local
+//! Corotating Euler–Bernoulli chains and frames assembled like
+//! `ChBuilderBeamEuler`. Each element measures small local
 //! strains in its moving frame. Rotations of the frame can be large.
 //! The tangent includes axial-force geometric stiffness.
 
@@ -8,7 +8,7 @@ use super::{
     chain::{self, Equation},
     Basis, Beam, Matrix12, Section as Placement, SectionMass,
 };
-use crate::math::{Quat, Vec3};
+use crate::math::{Frame, Quat, Vec3};
 use std::array::from_fn;
 
 mod recovery;
@@ -76,7 +76,37 @@ pub struct State {
     pub reaction: Load,
 }
 
+/// One member with an independent section, sharing all six velocity
+/// components at each indexed joint.
+#[derive(Clone, Copy, Debug)]
+pub struct Member {
+    pub nodes: [usize; 2],
+    /// Defines the element reference Y axis projected normal to its chord.
+    pub up: Vec3,
+    pub section: MemberSection,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum MemberSection {
+    Homogeneous(Section, Placement),
+    Generic(GenericSection),
+}
+
+/// End rotations relative to the builder frame, setup axes from the
+/// original nodal Y directions, and current element axes in world space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MemberFrames {
+    pub ends: [Quat; 2],
+    pub reference: Quat,
+    pub current: Quat,
+}
+
 struct Element {
+    ids: [usize; 2],
+    ends: [Quat; 2],
+    reference: Quat,
+    section: GenericSection,
+    generic: bool,
     rest: [Vec3; 2],
     k: Matrix12,
     geometric: Matrix12,
@@ -189,12 +219,66 @@ fn mul(row: &[f64; 12], x: &[Vec3; 4]) -> f64 {
 }
 
 impl Element {
-    fn new(nodes: &[State], beam: Beam, section: &GenericSection) -> Option<Self> {
+    fn new(all: &[State], member: Member, chain: bool) -> Option<Self> {
+        let ids = member.nodes;
+        let nodes = [*all.get(ids[0])?, *all.get(ids[1])?];
+        let (section, generic) = match member.section {
+            MemberSection::Homogeneous(s, p) => (s.properties(p)?, false),
+            MemberSection::Generic(s) => (s, true),
+        };
+        let p = section.placement;
+        if ![section.ea, section.eiy, section.eiz, section.gj]
+            .into_iter()
+            .all(positive)
+            || ![section.alpha, section.beta]
+                .into_iter()
+                .all(|x| x >= 0. && x.is_finite())
+            || !p.rotation.is_finite()
+            || !p
+                .centroid
+                .into_iter()
+                .chain(p.shear_center)
+                .all(f64::is_finite)
+        {
+            return None;
+        }
+        let beam = Beam {
+            a: ids[0],
+            b: ids[1],
+            up: member.up,
+            ea: section.ea,
+            gj: section.gj,
+            eiy: section.eiy,
+            eiz: section.eiz,
+        };
+
         let length = (nodes[1].position - nodes[0].position).norm();
         if !positive(length) {
             return None;
         }
-        let inv = nodes[0].rotation.conjugate();
+        // ChBuilderBeamEuler's two-existing-nodes overload defines the
+        // end offsets using the supplied up vector. SetupInitial instead
+        // averages the original nodal Y axes for the reference translation.
+        let (reference, ends) = if chain {
+            (nodes[0].rotation, [Quat::IDENTITY; 2])
+        } else {
+            let chord = nodes[1].position - nodes[0].position;
+            let builder = frame(chord, member.up)?;
+            let mean = nodes[0].rotation.rotate(Vec3::Y) + nodes[1].rotation.rotate(Vec3::Y);
+            if !mean.norm_squared().is_normal() {
+                return None;
+            }
+            // A member along global Y between two identity nodal frames
+            // has a valid builder up vector but its setup hint is parallel.
+            // Use Chrono's direction-axis fallback for that hint.
+            let [x, y, z] = chord.direction_axes_as_x(Some(mean.normalized()))?;
+            let reference = Quat::from_axes(x, y, z);
+            (
+                reference,
+                nodes.map(|node| builder.conjugate() * node.rotation),
+            )
+        };
+        let inv = reference.conjugate();
         let rest = from_fn(|i| inv.rotate(nodes[i].position));
         let k = beam.stiffness(
             Basis {
@@ -213,6 +297,11 @@ impl Element {
             return None;
         }
         Some(Self {
+            ids,
+            ends,
+            reference,
+            section,
+            generic,
             length,
             rest,
             k,
@@ -221,22 +310,23 @@ impl Element {
         })
     }
 
-    fn response(
-        &self,
-        nodes: &[State],
-        section: &GenericSection,
-        generic: bool,
-    ) -> Option<Response> {
-        let q = frame(
-            nodes[1].position - nodes[0].position,
-            nodes[0].rotation.rotate(Vec3::Y) + nodes[1].rotation.rotate(Vec3::Y),
-        )?;
+    fn response(&self, all: &[State]) -> Option<Response> {
+        let nodes = self.ids.map(|id| all[id]);
+        let section = &self.section;
+        let y = |i: usize| {
+            nodes[i]
+                .rotation
+                .rotate(self.ends[i].conjugate().rotate(Vec3::Y))
+        };
+        let q = frame(nodes[1].position - nodes[0].position, y(0) + y(1))?;
         let mut frames = [q; 4];
         let mut displacement = [Vec3::ZERO; 4];
         let mut speed = [Vec3::ZERO; 4];
         for (i, n) in nodes.iter().enumerate() {
             let delta = q.conjugate() * n.rotation;
-            let (angle, axis) = delta.angle_axis()?;
+            // Remove the end offset only for the elastic rotation. The
+            // solver spin and torque remain in the actual node frame.
+            let (angle, axis) = (delta * self.ends[i].conjugate()).angle_axis()?;
             frames[2 * i + 1] = delta.conjugate();
             displacement[2 * i] = q.conjugate().rotate(n.position) - self.rest[i];
             displacement[2 * i + 1] = axis * angle;
@@ -267,7 +357,7 @@ impl Element {
         });
         // Only the generic section includes quadratic terms. The simple
         // and advanced homogeneous sections have zero gyro torque.
-        if generic {
+        if self.generic {
             for (load, n) in internal.iter_mut().zip(nodes) {
                 let q = section
                     .mass
@@ -293,12 +383,11 @@ impl Element {
         &self,
         nodes: &[State],
         r: &Response,
-        section: &GenericSection,
         accel: &[(Vec3, Vec3)],
         dt: f64,
         g: Vec3,
     ) -> Option<Equation> {
-        let s = section;
+        let s = &self.section;
         let mut tangent = [[0.; 12]; 12];
         // C H C^T with three by three rotation blocks. Apply C^T to
         // each column, then rotate the four resulting vectors with C.
@@ -329,8 +418,9 @@ impl Element {
         // Chrono accumulates the inertial tangents over both ends, so
         // the second diagonal block includes the first node's terms.
         let mut kr = [[0.; 3]; 6];
-        for (i, n) in nodes.iter().enumerate() {
-            let (linear, angular) = accel[i];
+        for (i, id) in self.ids.into_iter().enumerate() {
+            let n = &nodes[id];
+            let (linear, angular) = accel[id];
             let inertia = s
                 .mass
                 .inertia(n.spin, angular, n.rotation.conjugate().rotate(linear))
@@ -376,13 +466,11 @@ impl Element {
     }
 }
 
-/// Uniform prismatic chain with independently clamped or free nodes.
+/// Beam assembly with independently clamped or free nodes.
 pub struct Motion {
     nodes: Vec<State>,
     elements: Vec<Element>,
     responses: Vec<Response>,
-    section: GenericSection,
-    generic: bool,
     accel: Vec<(Vec3, Vec3)>,
     active: Vec<Option<usize>>,
     dofs: usize,
@@ -391,6 +479,57 @@ pub struct Motion {
 
 impl Motion {
     pub const MAX_NODES: usize = 512;
+    pub const MAX_MEMBERS: usize = 2048;
+
+    /// Build one element per member with the two-existing-nodes overload
+    /// of `ChBuilderBeamEuler`. Every node must belong to at least one
+    /// member. Supply an up direction independent of the chord. Opposing
+    /// initial nodal Y directions are rejected because they have no mean.
+    pub fn assemble(nodes: &[Frame], members: &[Member], fixed: &[usize]) -> Option<Self> {
+        if !(2..=Self::MAX_NODES).contains(&nodes.len())
+            || !(1..=Self::MAX_MEMBERS).contains(&members.len())
+            || fixed.len() > nodes.len()
+        {
+            return None;
+        }
+        let states = nodes
+            .iter()
+            .map(|n| {
+                if !n.position.is_finite()
+                    || !n.rotation.is_finite()
+                    || (n.rotation.norm() - 1.).abs() > 1e-10
+                {
+                    return None;
+                }
+                Some(State {
+                    position: n.position,
+                    rotation: n.rotation.normalized(),
+                    velocity: Vec3::ZERO,
+                    spin: Vec3::ZERO,
+                    reaction: Load::default(),
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Self::from_members(states, members.iter().copied(), fixed, false)
+    }
+
+    pub fn member_frames(&self, element: usize) -> Option<MemberFrames> {
+        let e = self.elements.get(element)?;
+        Some(MemberFrames {
+            ends: e.ends,
+            reference: e.reference,
+            current: self.responses[element].frames[0],
+        })
+    }
+
+    pub fn member_nodes(&self, element: usize) -> Option<[usize; 2]> {
+        Some(self.elements.get(element)?.ids)
+    }
+
+    pub fn member_count(&self) -> usize {
+        self.elements.len()
+    }
+
     /// Build equally spaced nodes at rest. The projection of up onto
     /// the normal plane defines local Y. Clamps use zero-based node IDs.
     pub fn new(
@@ -428,9 +567,8 @@ impl Motion {
             end,
             up,
             elements,
-            section.properties(placement)?,
+            MemberSection::Homogeneous(section, placement),
             fixed,
-            false,
         )
     }
 
@@ -443,7 +581,14 @@ impl Motion {
         section: GenericSection,
         fixed: &[usize],
     ) -> Option<Self> {
-        Self::build(start, end, up, elements, section, fixed, true)
+        Self::build(
+            start,
+            end,
+            up,
+            elements,
+            MemberSection::Generic(section),
+            fixed,
+        )
     }
 
     fn build(
@@ -451,39 +596,13 @@ impl Motion {
         end: Vec3,
         up: Vec3,
         elements: usize,
-        section: GenericSection,
+        section: MemberSection,
         fixed: &[usize],
-        generic: bool,
     ) -> Option<Self> {
         if !(1..Self::MAX_NODES).contains(&elements) || fixed.len() > elements + 1 {
             return None;
         }
         let rotation = frame(end - start, up)?;
-        let p = section.placement;
-        if ![section.ea, section.eiy, section.eiz, section.gj]
-            .into_iter()
-            .all(positive)
-            || ![section.alpha, section.beta]
-                .into_iter()
-                .all(|x| x >= 0. && x.is_finite())
-            || !p.rotation.is_finite()
-            || !p
-                .centroid
-                .into_iter()
-                .chain(p.shear_center)
-                .all(f64::is_finite)
-        {
-            return None;
-        }
-        let beam = Beam {
-            a: 0,
-            b: 1,
-            up,
-            ea: section.ea,
-            gj: section.gj,
-            eiy: section.eiy,
-            eiz: section.eiz,
-        };
         let nodes: Vec<_> = (0..=elements)
             .map(|i| State {
                 position: start + (end - start) * (i as f64 / elements as f64),
@@ -493,6 +612,20 @@ impl Motion {
                 reaction: Load::default(),
             })
             .collect();
+        let members = (0..elements).map(|i| Member {
+            nodes: [i, i + 1],
+            up,
+            section,
+        });
+        Self::from_members(nodes, members, fixed, true)
+    }
+
+    fn from_members(
+        nodes: Vec<State>,
+        members: impl Iterator<Item = Member>,
+        fixed: &[usize],
+        chain: bool,
+    ) -> Option<Self> {
         let mut clamps = vec![false; nodes.len()];
         for &i in fixed {
             if std::mem::replace(clamps.get_mut(i)?, true) {
@@ -511,21 +644,27 @@ impl Motion {
                 }
             })
             .collect();
-        let elements: Vec<_> = nodes
-            .windows(2)
-            .map(|p| Element::new(p, beam, &section))
-            .collect::<Option<_>>()?;
+        let mut used = vec![false; nodes.len()];
+        let elements = members
+            .map(|member| {
+                let e = Element::new(&nodes, member, chain)?;
+                for i in e.ids {
+                    used[i] = true;
+                }
+                Some(e)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        if used.contains(&false) {
+            return None;
+        }
         let responses = elements
             .iter()
-            .zip(nodes.windows(2))
-            .map(|(e, p)| e.response(p, &section, generic))
+            .map(|e| e.response(&nodes))
             .collect::<Option<_>>()?;
         Some(Self {
+            accel: vec![(Vec3::ZERO, Vec3::ZERO); nodes.len()],
             nodes,
             responses,
-            section,
-            generic,
-            accel: vec![(Vec3::ZERO, Vec3::ZERO); elements.len() + 1],
             elements,
             active,
             dofs,
@@ -538,7 +677,7 @@ impl Motion {
     pub fn nodes(&self) -> &[State] {
         &self.nodes
     }
-    /// Elastic, damping and quadratic inertial loads on each element's two nodes, in chain order.
+    /// Elastic, damping and quadratic inertial loads on each element's two nodes, in member order.
     pub fn internal_forces(&self) -> impl Iterator<Item = [Load; 2]> + '_ {
         self.responses.iter().map(|r| r.internal)
     }
@@ -565,10 +704,8 @@ impl Motion {
             .elements
             .iter()
             .zip(&self.responses)
-            .zip(self.nodes.windows(2))
-            .enumerate()
-            .map(|(i, ((e, r), p))| e.equation(p, r, &self.section, &self.accel[i..], dt, gravity));
-        let v = chain::solve(&self.active, self.dofs, &mut rhs, equations)?;
+            .map(|(e, r)| (e.ids, e.equation(&self.nodes, r, &self.accel, dt, gravity)));
+        let v = chain::solve_indexed(&self.active, self.dofs, &mut rhs, equations)?;
         let mut next = self.nodes.clone();
         for (i, n) in next.iter_mut().enumerate() {
             if let Some(k) = self.active[i] {
@@ -600,8 +737,7 @@ impl Motion {
         self.responses = self
             .elements
             .iter()
-            .zip(next.windows(2))
-            .map(|(e, p)| e.response(p, &self.section, self.generic))
+            .map(|e| e.response(&next))
             .collect::<Option<_>>()?;
         self.accel = accel;
         self.nodes = next;

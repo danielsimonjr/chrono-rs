@@ -3,6 +3,7 @@
 
 mod hydraulic;
 
+use super::contact_work::{read_contact_work, write_contact_work, CONTACT_WORK_TAG};
 use super::{
     nonnegative, Body, BodyAccumulator, ContactCompliance, Cuboid, HertzMaterial, Material,
     MeshContactMode, Nsc, Smc, SmcAdhesion, SmcMaterial, SmcModel, Spring, System,
@@ -1876,6 +1877,7 @@ impl System {
         write_mesh_tree(&mut w, self)?;
         write_direct_history(&mut w, self)?;
         write_motor_work(&mut w, self)?;
+        write_contact_work(&mut w, self)?;
         write_sweep(&mut w, PJACOBI_TAG, self.jacobi_settings())?;
         let apgd = self.apgd_settings();
         if apgd != Apgd::default() {
@@ -2007,6 +2009,7 @@ impl System {
             MESH_BINDING_TAG,
             DIRECT_PAIR_TAG,
             MOTOR_WORK_TAG,
+            CONTACT_WORK_TAG,
             PJACOBI_TAG,
             APGD_TAG,
             CHRONO_PSOR_TAG,
@@ -2310,6 +2313,7 @@ impl System {
                     }
                 }
                 MOTOR_WORK_TAG => read_motor_work(&mut r, &mut system)?,
+                CONTACT_WORK_TAG => read_contact_work(&mut r, &mut system)?,
                 PJACOBI_TAG => {
                     if !system.set_jacobi_settings(read_sweep(&mut r)?) {
                         return None;

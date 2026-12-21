@@ -10,12 +10,12 @@ z()	53	rust/src/math.rs Vec3::z	[2]	rust/tests/core_vector3.rs + rust/tests/core
 x() const	54	rust/src/math.rs Vec3::x	[0]	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Public field and component of a JS array.
 y() const	55	rust/src/math.rs Vec3::y	[1]	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Public field and component of a JS array.
 z() const	56	rust/src/math.rs Vec3::z	[2]	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Public field and component of a JS array.
-data()	59	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
-data() const	60	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
-ChVector3(const Eigen::MatrixBase<Derived>& vec, …)	66	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
-eigen()	75	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
-eigen() const	76	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
-operator=(const Eigen::MatrixBase<Derived>& vec)	82	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
+data()	59	rust/src/math/mapped.rs Vec3::map, Mapped::get, Mapped::set	createMappedMath.vector	rust/tests/core_mapped.rs + rust/tests/core_mapped.mjs — Live contiguous double components and evaluated expressions. No Eigen ABI.
+data() const	60	rust/src/math/mapped.rs Vec3::map, Mapped::get, Mapped::set	createMappedMath.vector	rust/tests/core_mapped.rs + rust/tests/core_mapped.mjs — Live contiguous double components and evaluated expressions. No Eigen ABI.
+ChVector3(const Eigen::MatrixBase<Derived>& vec, …)	66	rust/src/math/mapped.rs Vec3::map, Mapped::get, Mapped::set	createMappedMath.vector	rust/tests/core_mapped.rs + rust/tests/core_mapped.mjs — Live contiguous double components and evaluated expressions. No Eigen ABI.
+eigen()	75	rust/src/math/mapped.rs Vec3::map, Mapped::get, Mapped::set	createMappedMath.vector	rust/tests/core_mapped.rs + rust/tests/core_mapped.mjs — Live contiguous double components and evaluated expressions. No Eigen ABI.
+eigen() const	76	rust/src/math/mapped.rs Vec3::map, Mapped::get, Mapped::set	createMappedMath.vector	rust/tests/core_mapped.rs + rust/tests/core_mapped.mjs — Live contiguous double components and evaluated expressions. No Eigen ABI.
+operator=(const Eigen::MatrixBase<Derived>& vec)	82	rust/src/math/mapped.rs Vec3::map, Mapped::get, Mapped::set	createMappedMath.vector	rust/tests/core_mapped.rs + rust/tests/core_mapped.mjs — Live contiguous double components and evaluated expressions. No Eigen ABI.
 Set(Real x, Real y, Real z)	92	rust/src/math.rs Vec3::new	array	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Use a value or assignment. No separate setter required.
 Set(const ChVector3<Real>& v)	95	rust/src/math.rs Vec3: Copy	slice	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
 Set(Real s)	98	rust/src/math/vector.rs Vec3::splat	Array.fill	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.

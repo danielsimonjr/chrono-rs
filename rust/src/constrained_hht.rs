@@ -6,6 +6,7 @@
 //! constraint Jacobian each iteration without forming their derivatives.
 //! Stiff or strongly nonlinear loads can require smaller steps.
 
+mod analysis;
 mod explicit;
 mod implicit;
 mod slider;
@@ -16,6 +17,7 @@ use crate::{
     dense::{Cholesky, MAX_DOF},
     linear::LinearError,
 };
+pub use analysis::{AssemblyExit, AssemblyLevel, AssemblyReport, AssemblySettings};
 pub use explicit::{ExplicitReport, ProjectedReport};
 pub use implicit::{ImplicitMethod, ImplicitReport, ImplicitSettings};
 pub use slider::{HhtCounts, SliderAssembly, SliderJoint};
@@ -102,6 +104,12 @@ pub struct Constraint<const N: usize> {
 /// bilateral constraints. Functions may be evaluated repeatedly during a
 /// trial step, including for states that are ultimately rejected.
 pub trait Model<const N: usize, const M: usize> {
+    /// False for a rigid system represented by position quaternions
+    /// and velocity-level rotation vectors in the source model.
+    fn equal_state_dimensions(&self) -> bool {
+        true
+    }
+
     /// ChLinkLock copies its Jacobian into the constraint rows during
     /// StateSolveCorrection, after loading the reaction residual. Use
     /// the most recent setup rows only for that residual. ChLinkMate writes

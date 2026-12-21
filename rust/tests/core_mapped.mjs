@@ -1,0 +1,52 @@
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import {createMappedMath} from "../web/chrono.mjs";
+const source = await WebAssembly.compile(await readFile(process.argv[2] ??
+    "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const m = await createMappedMath(source, new Float64Array(16));
+const p = m.planar(0), v = m.vector(2), u = m.vector(5), q = m.quaternion(8), b = m.quaternion(12);
+const text = await readFile(new URL("core-mapped.csv", import.meta.url), "utf8");
+const rows = text.trim().split("\n").map(row => row.split(",").map(Number));
+assert.equal(rows.length,48);
+for (const r of rows) {
+    assert.equal(r.length,49);
+    m.data.set(r.slice(1,17));
+    v.data[2] = p.data[1];
+    q.data[0] = p.data[0];
+    v.addScaled(v,u,0.125);
+    q.addScaled(q,b,-0.0625);
+    const actual = [...v.get(), ...q.get(), v.dot(u), q.dot(b)];
+    u.cross(v,u);
+    b.multiply(q,b);
+    actual.push(...u.data,...b.data);
+    q.normalize();
+    v.normalize();
+    p.normalize();
+    actual.push(...p.data,...v.data,...q.data);
+    u.addScaled(m.vector(9),v,1);
+    b.assign(q,-0.5);
+    actual.push(...u.data,...b.data);
+    assert.equal(actual.length,32);
+    actual.forEach((a,i) => assert.ok(Math.abs(a-r[17+i]) < 2e-14,
+        "row " + r[0] + " output " + i + " " + a + " vs " + r[17+i]));
+}
+m.data.set([9,1,2,3,4,8]);
+m.vector(2).assign(m.vector(1));
+assert.deepEqual([...m.data.slice(0,6)], [9,1,1,2,3,8]);
+m.vector(1).set(m.vector(2).data);
+assert.deepEqual([...m.data.slice(0,6)], [9,1,2,3,3,8]);
+for (const i of [-1,0.5,13,2**32,NaN]) assert.throws(() => m.quaternion(i));
+const other = await createMappedMath(source, [1,2,3]);
+const before = v.get();
+assert.throws(() => v.assign(other.vector(0)));
+assert.throws(() => v.assign(p));
+assert.throws(() => v.assign(v,Number.MAX_VALUE));
+assert.throws(() => v.set([1,2,Infinity]));
+assert.throws(() => v.set([1,2]));
+assert.deepEqual(v.get(),before);
+q.data[1] = NaN;
+assert.throws(() => b.assign(q));
+await assert.rejects(createMappedMath(source, []));
+await assert.rejects(createMappedMath(source, [NaN]));
+await assert.rejects(createMappedMath(source, ["1",2]));
+await assert.rejects(createMappedMath(source, [null,0]));

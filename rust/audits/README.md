@@ -27,7 +27,7 @@ test evidence can still have an implementation.
 | [ChMatrixMBD.h](ChMatrixMBD.h.tsv) | 31 | 0 | 0 | 0 |
 | [ChPlatform.h](ChPlatform.h.tsv) | 9 | 9 | 9 | 9 |
 | [ChQuadrature.h](ChQuadrature.h.tsv) | 27 | 3 | 3 | 3 |
-| [ChQuaternion.h](ChQuaternion.h.tsv) | 130 | 4 | 4 | 4 |
+| [ChQuaternion.h](ChQuaternion.h.tsv) | 130 | 0 | 0 | 0 |
 | [ChRandom.h](ChRandom.h.tsv) | 36 | 6 | 6 | 6 |
 | [ChRealtimeStep.h](ChRealtimeStep.h.tsv) | 2 | 0 | 0 | 0 |
 | [ChRotation.h](ChRotation.h.tsv) | 25 | 0 | 0 | 0 |
@@ -37,10 +37,11 @@ test evidence can still have an implementation.
 | [ChTensors.h](ChTensors.h.tsv) | 67 | 1 | 1 | 1 |
 | [ChTimer.h](ChTimer.h.tsv) | 8 | 0 | 0 | 0 |
 | [ChTypes.h](ChTypes.h.tsv) | 8 | 8 | 8 | 8 |
-| [ChVector2.h](ChVector2.h.tsv) | 75 | 1 | 1 | 1 |
-| [ChVector3.h](ChVector3.h.tsv) | 99 | 6 | 6 | 6 |
+| [ChVector2.h](ChVector2.h.tsv) | 75 | 0 | 0 | 0 |
+| [ChVector3.h](ChVector3.h.tsv) | 99 | 0 | 0 | 0 |
 | [ChBeamSectionEuler.h](ChBeamSectionEuler.h.tsv) | 54 | 8 | 8 | 8 |
-| [ChElementBeamEuler.h](ChElementBeamEuler.h.tsv) | 51 | 26 | 26 | 26 |
+| [ChBuilderBeam.h](ChBuilderBeam.h.tsv) | 5 | 1 | 1 | 1 |
+| [ChElementBeamEuler.h](ChElementBeamEuler.h.tsv) | 51 | 20 | 20 | 20 |
 | [ChElementTetraCorot_4.h](ChElementTetraCorot_4.h.tsv) | 35 | 9 | 9 | 9 |
 | [ChLoadsBeam.h](ChLoadsBeam.h.tsv) | 19 | 8 | 8 | 8 |
 | [ChFunctionBase.h](ChFunctionBase.h.tsv) | 26 | 5 | 5 | 5 |
@@ -80,6 +81,7 @@ test evidence can still have an implementation.
 | [ChVariables.h](ChVariables.h.tsv) | 19 | 2 | 2 | 2 |
 | [ChVariablesGeneric.h](ChVariablesGeneric.h.tsv) | 10 | 1 | 1 | 1 |
 | [ChVariablesGenericDiagonalMass.h](ChVariablesGenericDiagonalMass.h.tsv) | 9 | 1 | 1 | 1 |
+| [ChAssemblyAnalysis.h](ChAssemblyAnalysis.h.tsv) | 21 | 1 | 1 | 1 |
 | [ChIntegrable.h](ChIntegrable.h.tsv) | 48 | 9 | 9 | 9 |
 | [ChTimestepperExplicit.h](ChTimestepperExplicit.h.tsv) | 52 | 7 | 7 | 7 |
 | [ChTimestepperHHT.h](ChTimestepperHHT.h.tsv) | 13 | 1 | 1 | 1 |
@@ -90,11 +92,11 @@ test evidence can still have an implementation.
 | [ChSolverMumps.h](ChSolverMumps.h.tsv) | 9 | 4 | 4 | 4 |
 | [ChSolverPardisoMKL.h](ChSolverPardisoMKL.h.tsv) | 13 | 10 | 10 | 10 |
 | [ChParserMbsYAML.h](ChParserMbsYAML.h.tsv) | 79 | 46 | 46 | 46 |
-| [ChBlender.h](ChBlender.h.tsv) | 50 | 17 | 17 | 17 |
+| [ChBlender.h](ChBlender.h.tsv) | 50 | 12 | 12 | 12 |
 | [ChSystem.i](ChSystem.i.tsv) | 22 | 16 | 16 | 16 |
 | [FMU_WheeledVehicle.h](FMU_WheeledVehicle.h.tsv) | 14 | 4 | 4 | 4 |
 | [ChSpindle.h](ChSpindle.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 2486 | 477 | 487 | 482 |
+| **All reviewed declarations** | 2512 | 457 | 467 | 462 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

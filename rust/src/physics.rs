@@ -5,6 +5,7 @@
 mod accumulator;
 pub use accumulator::BodyAccumulator;
 mod contact;
+mod contact_work;
 mod impact;
 mod mesh_step;
 pub use impact::{ImpactWitness, MeshImpactPrediction};
@@ -25,6 +26,7 @@ use crate::math::{Frame, Quat, Vec3};
 use crate::solver::{Apgd, ChronoPsor, PJacobi};
 use crate::tsda::ForceLaw;
 pub use contact::{ContactLoad, ContactReport, Hit, MeshContactMode};
+pub use contact_work::{ContactPower, ContactWork};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -687,6 +689,7 @@ pub struct System {
     trial_contact_loads: Vec<ContactLoad>,
     trial_contact_reactions: Vec<ContactLoad>,
     contact_reports: Vec<ContactReport>,
+    contact_meter: Option<contact_work::Meter>,
     pub(crate) nsc: Option<Nsc>,
     smc: Option<Smc>,
 }
@@ -736,6 +739,7 @@ impl System {
             trial_contact_loads: Vec::new(),
             trial_contact_reactions: Vec::new(),
             contact_reports: Vec::new(),
+            contact_meter: None,
             nsc: None,
             smc: None,
         }
@@ -1710,12 +1714,14 @@ impl System {
         {
             return Err(Error::InvalidBody);
         }
+        let contact_meter = self.trial_contact_work(dt)?;
         crate::drive::work::commit_motor_work(
             &mut self.joints,
             &self.next,
             &projection.drives,
             dt,
         )?;
+        self.contact_meter = contact_meter;
         for (id, next) in bristles {
             self.wheels[id].commit_bristles(next);
         }

@@ -543,6 +543,17 @@ fields into the next pass. A marked face can cause a longer edge of
 an unmarked neighbor to split. Supply a row-major `metric` to measure
 transformed edge lengths or `maxSplits` to limit work.
 
+### Contact power and work
+
+Call `world.setContactWorkEnabled()` before stepping. Read
+`world.contactWork(bodyId)` for power in watts and accumulated work
+in joules, separated into force and couple terms. `world.contactPowers()`
+uses the contact report order and separates normal, sliding, rolling and
+spinning contributions. Positive power adds energy to a body. Integrating
+end-of-step power can differ from the kinetic energy change on impact.
+The `CW01` checkpoint section restores work and clears instantaneous
+power. Disabling the meter discards its totals.
+
 ### Mechanical work at motor supports
 
 Use `world.setMotorWorkEnabled(handle)` on a supported speed motor,
@@ -1004,8 +1015,9 @@ cargo run --locked --offline --example system_archive < rust/tests/core-archive-
   It rejects duplicate IDs, unresolved or mistyped references, unsupported
   versions and unknown fields. Object key order can change on export.
 - The supported assembly starts at rest. Bodies have positive mass and
-  diagonal inertia. Each rotor has one fully constrained speed or angle
-  motor on a fixed support. Local markers may be displaced. Their world
+  diagonal inertia. Speed and angle motors form trees. Each rotor has
+  exactly one path to a fixed support and can drive other rotors.
+  Local markers may be displaced. Their world
   positions, orientations and quaternion signs must agree at setup, and
   the motor axes must follow local Z. Live checkpoints retain orbital
   velocity and the actual separation of the markers. The reader checks
@@ -1016,8 +1028,8 @@ cargo run --locked --offline --example system_archive < rust/tests/core-archive-
   acceleration and operator graphs. Use `set_polynomial` or `setPolynomial`
   to supply 1–64 coefficients in ascending powers. Use `set_height` or
   `setHeight` for the signed displacement of the other four new profiles.
-  Initial graph edits apply to every alias. For independent rotors attached to
-  fixed bodies, `step(dt)` evaluates each speed command at the start of
+  Initial graph edits apply to every alias. For the whole motor tree,
+  `step(dt)` evaluates each speed command at the start of
   the step. Only the current value is needed. If any command is undefined,
   the step fails and leaves the time, motion and torques unchanged.
   `setConstant` accepts a constant command or a constant operand in a graph.
@@ -1511,14 +1523,22 @@ after reload.
   The software pass draws opaque 5 × 5 markers. It covers the marker
   layer of the paths demo, including X11 input and frame comparisons.
 
-BB, BASIC ADMM and APGD use a shared solve across grounded rotors
-with one motor per free body. BB and APGD accept up to 128 motors.
+BB, BASIC ADMM and APGD solve the whole motor tree together. Every
+component has a common rotation axis direction. A loop, multiple paths
+to supports or a free-floating component prevents stepping or restarting.
+BB and APGD accept up to 128 motors.
 ADMM accepts up to 16, with iterations times the squared motor count
 limited to 40,000. The [two-rotor replay](tests/archive_multi.rs)
 includes deliberately truncated solves. Six [reference restarts](tests/archive_orbit.rs)
 resume in C++ after Rust and Wasm export. Two displaced APGD examples
 fail to converge sufficiently in C++ and both ports. Their live motion
 can be inspected, but the inconsistent checkpoints are rejected.
+
+Both slider factories provide `assemble(level, options)` for a position,
+velocity or acceleration correction. Use bits 1, 2 and 4 in combination.
+The report distinguishes the last zero-based iteration from the number
+of solves. The acceleration calculation uses a linearized velocity step
+if velocity projection is also requested.
 
 ### Explicit integration and retained Jacobians
 
@@ -1606,6 +1626,13 @@ records load with zero rate.
 
 ### Three-dimensional Euler beams
 
+Use `createEulerFrame(module, {nodes, members, fixed})` for branches
+and closed frames. Give each node a world `position` and an optional
+WXYZ `rotation`. Each member supplies `nodes: [a,b]`, `up` and `section`.
+Members at a shared node transmit forces and moments through one rigid
+joint. Inspect the reference and current frames with `memberFrames(i)`.
+
+
 `createEulerBeam(module, {start, end, up, elements, fixed, diameter, density, young, shear})`
 builds a straight circular beam at rest. Use `fixed: [0]` for a clamped
 first node. `step(dt, gravity, loads)` takes one load per node or an empty
@@ -1659,6 +1686,14 @@ In `boxContacts`, witness coordinates use incoming poses. Impulses
 act on the second listed box. The angular impulse excludes force arms.
 
 ### Blender scene options
+
+Pass `frameBodies` to `exportBlender` to select owners at each frame.
+An empty selection hides every owner. Supply all poses, including those
+of hidden bodies. Use `frameMeshes` for deforming triangle meshes.
+Each frame supplies the same ordered list of mesh IDs, with `positions`,
+`indices` and optional `colors` and `uv` for each `mesh`. Selected owners
+sharing a mesh also share its geometry changes.
+
 
 `model.exportBlender(frames, {owners, scene})` accepts `resolution`,
 `wireframeThickness`, `cameras` and `lights` in the scene. Each camera
@@ -6221,6 +6256,23 @@ the whole batch.
 
 ### Core numerics
 
+`Vec2::map`, `Vec3::map` and `Quat::map` take a mutable slice and a
+scalar offset. `data_mut()` updates that slice directly. `get()` reads
+a value and `set(value)` writes one. Quaternions use WXYZ order.
+
+`createMappedMath(module, values)` copies up to 1,048,576 doubles into
+an isolated Wasm instance. Its `planar(i)`, `vector(i)` and `quaternion(i)`
+views share the instance's `data` array. Offsets count scalars. Methods
+evaluate both inputs before writing, so windows may overlap.
+
+```js
+const m = await createMappedMath(module, [1, 0, 0, 0, 1, 0])
+const a = m.vector(0)
+a.cross(a, m.vector(3))
+console.log(a.get()) // [0, 0, 1]
+```
+
+
 `createQuadrature` instances expose `printTables(first = 1, last = 10)`.
 This returns the Gauss–Legendre nodes and weights in Chrono's default
 six-significant-digit format. Indices restart at zero for each range.
@@ -6767,6 +6819,14 @@ After stepping, `planetaryTorques(link)` returns the three torques in shaft orde
 Run `node differential.mjs > differential.csv` in the package to drive two unequally loaded wheels through an open differential. The carrier follows the mean wheel speed. A 6 N·m clutch engages at 1 s, locks the wheels together at 1.5 s and releases at 2 s. From the repository root, run `cargo run --locked --example differential -- path/to/differential.csv` to compare all 500 steps with the native model using t = −1.
 
 ### Driving a vehicle
+
+The [lane change](tests/vehicle_lane.mjs) uses the reduced HMMWV
+two-axle model with a closed-loop driver, automatic transmission,
+mapped engine and four hub brakes. It traverses all six gears and
+follows a 3.5 m lateral shift over 3,200 steps of 2 ms. Recreate the
+C++ trace with `vehicle-steering.sh BUILD OUT --lane`. It omits wheel
+locking, differential clutch dynamics and shift transients.
+
 
 The planar HMMWV model combines four independently spinning wheels, a simple engine and CVT, torque distribution, Ackermann steering, Fiala tires and brakes. Use `node lane-change.mjs > trajectory.csv` in the standalone package for a complete 18-second example with Chrono’s ISO double-lane-change path. This exercises the controller and is not a certification test.
 

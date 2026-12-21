@@ -32,6 +32,10 @@ pub struct Bench {
 }
 
 pub fn vehicle_bench(road: bool) -> Bench {
+    vehicle_bench_with_hubs(road).0
+}
+
+pub fn vehicle_bench_with_hubs(road: bool) -> (Bench, Vec<usize>) {
     let mut world = System::new(-9.81 * Vec3::Z);
     world.joint_solver = Solver::BarzilaiBorwein;
     let mut train = Train::default();
@@ -49,15 +53,16 @@ pub fn vehicle_bench(road: bool) -> Bench {
         .unwrap();
     let rim = WheelSpec::from_json(RIM).unwrap();
     let mut corners = Vec::new();
+    let mut hubs = Vec::new();
     let spin = if road { 6.8 } else { 0. };
     if road {
         *world.wheel_terrain_mut() = Terrain::flat(-0.466, 0.5).unwrap();
         world
             .wheel_terrain_mut()
             .add_patch(
-                Frame::new(Vec3::new(0., 2., -0.466), Quat::IDENTITY),
+                Frame::new(Vec3::new(0., 5., -0.466), Quat::IDENTITY),
+                200.,
                 10.,
-                4.,
                 0.75,
             )
             .unwrap();
@@ -76,6 +81,7 @@ pub fn vehicle_bench(road: bool) -> Bench {
                 steering,
             )
             .unwrap();
+        hubs.extend(axle.hubs);
         for i in 0..2 {
             let spindle = axle.spindles[i];
             let tire = road.then(|| FialaTire::from_json(FIALA).unwrap());
@@ -90,12 +96,15 @@ pub fn vehicle_bench(road: bool) -> Bench {
             ));
         }
     }
-    Bench {
-        world,
-        train,
-        couplings,
-        base,
-        rack,
-        corners,
-    }
+    (
+        Bench {
+            world,
+            train,
+            couplings,
+            base,
+            rack,
+            corners,
+        },
+        hubs,
+    )
 }

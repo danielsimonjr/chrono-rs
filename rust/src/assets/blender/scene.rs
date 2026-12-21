@@ -101,6 +101,7 @@ impl BlenderScene {
         text: &mut String,
         base: Frame,
         mounts: &mut [Vec<Mount>],
+        namespace: &str,
     ) -> Option<()> {
         if self.cameras.len() > 1024
             || self.lights.len() > 1024
@@ -163,7 +164,7 @@ impl BlenderScene {
                 active = true;
                 String::from("default_camera")
             } else {
-                format!("camera_{id}")
+                format!("camera_{namespace}{id}")
             };
             writeln!(
                 text,
@@ -220,7 +221,7 @@ impl BlenderScene {
             {
                 return None;
             }
-            let name = format!("light_{id}");
+            let name = format!("light_{namespace}{id}");
             let shadow = if cast_shadow { "True" } else { "False" };
             writeln!(
                 text,

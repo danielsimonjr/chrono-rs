@@ -426,3 +426,181 @@ fn nominal_and_patch_slip_use_different_speed_thresholds() {
     let bare = world.add_wheel(spindle, rim, 0., None).unwrap();
     assert!(world.fiala_kinematics(bare).is_none());
 }
+
+/// vehicle-steering.sh --lane. Drive from the current simulated pose and
+/// shaft speed, never the reference samples. The brake acts at each hub.
+#[test]
+fn lane_change_with_map_powertrain_and_four_brakes() {
+    use chrono_rs::{
+        brake::{brake_state, set_braking, SimpleBrakeSpec},
+        powertrain::{ConfiguredPowertrain, DriveMode},
+    };
+    let (
+        Bench {
+            mut world,
+            mut train,
+            mut couplings,
+            base,
+            rack,
+            corners,
+        },
+        hubs,
+    ) = vehicle_bench::vehicle_bench_with_hubs(true);
+    let dt = 0.002;
+    let knots = [(0., 0.), (8., 0.), (24., 3.5), (60., 3.5)].map(|(x, y)| {
+        let p = Vec3::new(x, y, 0.);
+        [p, p - 5. * Vec3::X, p + 5. * Vec3::X]
+    });
+    let path = BezierCurve::with_controls(knots.to_vec(), false).unwrap();
+    let steering = PathSteering::new(path, 5., [0.5, 0.025, 0.001], false).unwrap();
+    let mut driver =
+        ClosedLoopDriver::new(steering, 7.5, [0.4, 0.125, 0.00005], 0.002, 0.03).unwrap();
+    driver
+        .reset(world.body(base).unwrap().reference_moving_frame().frame)
+        .unwrap();
+    let line = ShaftSpec::from_json(DRIVE)
+        .unwrap()
+        .install(
+            &world,
+            &mut train,
+            &mut couplings,
+            base,
+            &[corners[2].4, corners[3].4],
+        )
+        .unwrap();
+    let mut engine = ConfiguredPowertrain::from_json(
+        include_str!("../../data/vehicle/hmmwv/powertrain/HMMWV_EngineSimpleMap.json"),
+        include_str!(
+            "../../data/vehicle/hmmwv/powertrain/HMMWV_AutomaticTransmissionSimpleMap.json"
+        ),
+    )
+    .unwrap();
+    let front = SimpleBrakeSpec::from_json(include_str!(
+        "../../data/vehicle/hmmwv/brake/HMMWV_BrakeSimple_Front.json"
+    ))
+    .unwrap();
+    let rear = SimpleBrakeSpec::from_json(include_str!(
+        "../../data/vehicle/hmmwv/brake/HMMWV_BrakeSimple_Rear.json"
+    ))
+    .unwrap();
+    let brakes: Vec<_> = hubs
+        .into_iter()
+        .enumerate()
+        .map(|(i, hub)| {
+            let spec = if i < 2 { front } else { rear };
+            spec.install(&mut world, hub, false).unwrap()
+        })
+        .collect();
+    let mut rows = include_str!("vehicle-lane.csv").lines();
+    let mut gears = std::collections::BTreeSet::new();
+    let mut steering_range = [0_f64; 2];
+    let mut last_torque = 0.;
+    let mut peaks = [0_f64; 4];
+    for step in 1..=3200 {
+        let desired = match step {
+            1..=2000 => 7.5,
+            2001..=2400 => 5.5,
+            _ => 7.,
+        };
+        assert!(driver.set_target_speed(desired));
+        let frame = world.body(base).unwrap().reference_moving_frame();
+        let sample = driver.advance(frame, world.time(), dt).unwrap();
+        let u = sample.inputs;
+        let engine_state = engine
+            .synchronize(
+                train.shafts[line.drive].speed,
+                u.throttle,
+                DriveMode::Forward,
+            )
+            .unwrap();
+        // ChPowertrainAssembly exchanges the previous motor torque.
+        assert!((engine_state.shaft_torque * engine_state.ratio - last_torque).abs() < 1e-10);
+        last_torque = engine_state.motor_torque;
+        gears.insert(engine.gear());
+        steering_range[0] = steering_range[0].min(u.steering);
+        steering_range[1] = steering_range[1].max(u.steering);
+        assert!(set_steering(&mut world, rack.actuator, u.steering));
+        train.shafts[line.drive].torque = engine_state.shaft_torque;
+        for &brake in &brakes {
+            assert!(set_braking(&mut world, brake, u.brake));
+        }
+        let forces: Vec<_> = corners
+            .iter()
+            .map(|c| world.wheel_state(c.0).unwrap().force)
+            .collect();
+        let old = momentum(&world);
+        couplings.step(&mut world, &mut train, dt).unwrap();
+        let external = forces.iter().fold(Vec3::ZERO, |v, &f| v + f)
+            - 9.81 * Vec3::Z * world.bodies().iter().map(|b| b.mass()).sum::<f64>();
+        assert!((momentum(&world) - old - external * dt).norm() < 1e-7);
+        if step > 4 && step % 40 != 0 && !matches!(step, 2001 | 2002 | 2401) {
+            continue;
+        }
+        let body = world.body(base).unwrap();
+        let q = body.orientation;
+        let mut data = vec![
+            f64::from(step),
+            world.time(),
+            desired,
+            sample.forward_speed,
+            u.steering,
+            u.throttle,
+            u.brake,
+        ];
+        data.extend(xyz(sample.tracking.map_or(Vec3::ZERO, |x| x.sentinel)));
+        data.extend(xyz(sample.tracking.map_or(Vec3::ZERO, |x| x.target)));
+        data.push(steering_state(&world, rack.actuator).unwrap().displacement);
+        data.extend(xyz(body.position));
+        data.extend([q.w, q.x, q.y, q.z]);
+        data.extend(xyz(body.velocity));
+        data.extend(xyz(body.angular_velocity));
+        data.extend([
+            f64::from(engine.gear()),
+            engine_state.motor_speed,
+            engine_state.motor_torque,
+            engine_state.shaft_torque,
+            train.shafts[line.drive].speed,
+        ]);
+        for (i, c) in corners.iter().enumerate() {
+            let capacity = brake_state(&world, brakes[i]).unwrap().capacity;
+            let torque = world.drive_reaction(brakes[i]).unwrap();
+            assert!((torque.abs() - capacity).abs() < 1e-10);
+            data.extend([train.shafts[c.4].speed, capacity]);
+            data.extend(xyz(forces[i]));
+        }
+        let expected: Vec<f64> = rows
+            .next()
+            .unwrap()
+            .split(',')
+            .map(|s| s.parse::<f64>().unwrap())
+            .collect();
+        assert_eq!(expected.len(), 52);
+        assert_eq!(data.len(), expected.len());
+        for (i, (&got, &target)) in data.iter().zip(&expected).enumerate() {
+            let group = match i {
+                0..=13 => 0,
+                14..=27 => 1,
+                j if j >= 32 && (j - 32) % 5 >= 2 => 3,
+                _ => 2,
+            };
+            let error = (got - target).abs();
+            peaks[group] = peaks[group].max(error);
+            assert!(
+                error < [1e-9, 1e-9, 1e-6, 1e-4][group],
+                "step {step} field {i} got {got} expected {target}"
+            );
+        }
+        if step == 2001 {
+            assert!(u.brake > 0.7 && u.throttle == 0.);
+        }
+        if step == 2401 {
+            assert!(u.brake == 0. && u.throttle > 0.6);
+        }
+    }
+    assert!(rows.next().is_none());
+    assert_eq!(gears.into_iter().collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6]);
+    assert!(steering_range[0] < -0.15 && steering_range[1] > 0.15);
+    let end = world.body(base).unwrap().position;
+    assert!(end.x > 42. && (end.y - 3.5).abs() < 0.01);
+    println!("lane errors for controls, chassis, driveline and tire forces: {peaks:?}");
+}

@@ -1,11 +1,21 @@
 #!/usr/bin/env bash
-# bash archive-multi.sh BUILD OUT [REWRITTEN_CHECKPOINT_DIR]
+# bash archive-multi.sh [--chain] BUILD OUT [REWRITTEN_CHECKPOINT_DIR]
 # Two speed motors on one ground. BB, ADMM and APGD use one global solve.
 # 0..2 converge and restart. 3..4 intentionally stop BB and APGD early on
 # unequal inertias. Keep the raw snapshot to check rejection on restart.
+# With --chain the second motor is mounted on the first rotor.
+# Cases 0..1 PSOR, 2 ADMM, 3 BB. 1 and 2 use displaced markers.
+# 2 and 3 reverse the second link. All four restart after step 4.
 # Headerless rows: case, restart, step, time, then for each rotor
 # position XYZ, quaternion WXYZ, velocity XYZ, spin XYZ, signed motor torque.
 set -euo pipefail
+mode=multi
+last=4
+if [[ ${1:-} == --chain ]]; then
+    mode=chain
+    last=3
+    shift
+fi
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
@@ -27,6 +37,8 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/functions/ChFunctionRamp.h"
 #include "chrono/solver/ChSolverADMM.h"
 #include "chrono/solver/ChSolverAPGD.h"
+#include "chrono/solver/ChSolverPSOR.h"
+#include "chrono/physics/ChBody.h"
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -61,7 +73,11 @@ void save(ChSystemNSC& sys, const std::string& path) {
     if (!file) throw std::runtime_error("failed export");
 }
 
-std::shared_ptr<ChIterativeSolverVI> settings(int id) {
+std::shared_ptr<ChIterativeSolverVI> settings(int id, bool chain) {
+    if (chain) {
+        if (id < 2) return std::make_shared<ChSolverPSOR>();
+        id = id == 2 ? 1 : 0;  // warm ADMM or cold BB
+    }
     std::shared_ptr<ChIterativeSolverVI> solver;
     if (id == 0 || id == 3) {
         auto bb = std::make_shared<ChSolverBB>();
@@ -85,12 +101,12 @@ std::shared_ptr<ChIterativeSolverVI> settings(int id) {
     return solver;
 }
 
-void replay(const std::string& path, int id, const std::string& checkpoint, bool resume, bool rewritten) {
+void replay(const std::string& path, int id, const std::string& checkpoint, bool resume, bool rewritten, bool chain) {
     ChSystemNSC sys;
     load(sys, path);
     auto solver = std::dynamic_pointer_cast<ChIterativeSolverVI>(sys.GetSolver());
-    if (!solver || solver->GetType() != settings(id)->GetType() ||
-        solver->GetMaxIterations() != settings(id)->GetMaxIterations() || sys.GetChTime() != (resume ? 4 * dt : 0.))
+    if (!solver || solver->GetType() != settings(id, chain)->GetType() ||
+        solver->GetMaxIterations() != settings(id, chain)->GetMaxIterations() || sys.GetChTime() != (resume ? 4 * dt : 0.))
         throw std::runtime_error("solver or clock not restored");
     for (const auto& motor : sys.GetLinks()) {
         auto speed = std::dynamic_pointer_cast<ChLinkMotorRotationSpeed>(motor);
@@ -122,34 +138,63 @@ void replay(const std::string& path, int id, const std::string& checkpoint, bool
     }
 }
 
+void setup_chain(ChSystemNSC& sys, int id) {
+    sys.SetGravityY();
+    const bool displaced = id == 1 || id == 2;
+    const double arm[] = {0., .25, .875};
+    for (int i=0; i<3; ++i) {
+        auto body = std::make_shared<ChBody>();
+        body->SetPos({displaced ? arm[i] : 0., 0., 0.});
+        body->SetFixed(i == 0);
+        body->SetMass(i == 2 ? 1. : 4.);
+        body->SetInertiaXX(ChVector3d(i == 2 ? .25 : 1.));
+        sys.AddBody(body);
+    }
+    for (int i=0; i<2; ++i) {
+        auto motor = std::make_shared<ChLinkMotorRotationSpeed>();
+        motor->SetSpeedFunction(std::make_shared<ChFunctionRamp>(i ? -1.5 : .5, i ? 12. : -24.));
+        const bool reverse = i && id >= 2;
+        ChFrame<> pivot(ChVector3d(i && displaced ? .75 : 0., 0., 0.));
+        motor->Initialize(sys.GetBodies()[reverse ? i : i+1], sys.GetBodies()[reverse ? i+1 : i], pivot);
+        sys.AddLink(motor);
+    }
+}
+
+void setup_multi(ChSystemNSC& sys, int id, const std::string& directory) {
+    load(sys, directory + "/core-archive-2.json");
+    for (int i=0; i<2; ++i) {
+        auto motor = std::dynamic_pointer_cast<ChLinkMotorRotationSpeed>(sys.GetLinks().at(i));
+        motor->SetSpeedFunction(std::make_shared<ChFunctionRamp>(i ? -1.5 : .5, i ? 12. : -24.));
+        if (id == 2) {
+            auto rotor = sys.GetBodies().at(i+1);
+            rotor->SetMass(2.);
+            rotor->SetInertiaXX(ChVector3d(.5));
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
-    for (int id = 0; id < 5; ++id) {
+    const std::string mode = argv[3];
+    const bool chain = mode == "chain";
+    for (int id = 0; id < (chain ? 4 : 5); ++id) {
         ChSystemNSC sys;
-        load(sys, std::string(argv[1]) + "/core-archive-2.json");
-        for (int i=0; i<2; ++i) {
-            auto motor = std::dynamic_pointer_cast<ChLinkMotorRotationSpeed>(sys.GetLinks().at(i));
-            motor->SetSpeedFunction(std::make_shared<ChFunctionRamp>(i ? -1.5 : .5, i ? 12. : -24.));
-            if (id == 2) {
-                auto rotor = sys.GetBodies().at(i+1);
-                rotor->SetMass(2.);
-                rotor->SetInertiaXX(ChVector3d(.5));
-            }
-        }
-        sys.SetSolver(settings(id));
+        if (chain) setup_chain(sys, id);
+        else setup_multi(sys, id, argv[1]);
+        if (!chain || id >= 2) sys.SetSolver(settings(id, chain));
         const auto suffix = std::to_string(id) + ".json";
-        const auto initial = argv[2] + ("/archive-multi-" + suffix);
-        const auto checkpoint = "/archive-multi-resume-" + suffix;
+        const auto initial = argv[2] + ("/archive-" + mode + "-" + suffix);
+        const auto checkpoint = "/archive-" + mode + "-resume-" + suffix;
         save(sys, initial);
-        replay(initial, id, argv[2] + checkpoint, false, false);
-        if (id < 3) replay(argv[argc - 1] + checkpoint, id, "", true, argc == 4);
+        replay(initial, id, argv[2] + checkpoint, false, false, chain);
+        if (chain || id < 3) replay((argc == 5 ? argv[4] : argv[2]) + checkpoint, id, "", true, argc == 5, chain);
     }
 }
 CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-"$tmp/reference" "$(dirname "$0")/../../../rust/tests" "$out" "${@:3}" > "$out/cpp.csv"
-for path in "$out"/archive-multi-{,resume-}{0..4}.json; do
-    sed -i 's/[[:space:]]*$//' "$path"
+"$tmp/reference" "$(dirname "$0")/../../../rust/tests" "$out" "$mode" "${@:3}" > "$out/cpp.csv"
+for ((i=0; i<=last; ++i)); do
+    sed -i 's/[[:space:]]*$//' "$out/archive-$mode-"{,resume-}"$i.json"
 done

@@ -1,4 +1,4 @@
-//! Assembly for consecutive two-node elements with six velocity DOFs per node.
+//! Assembly for two-node elements with six velocity DOFs per node.
 use crate::{linear::CsrMatrix, math::Vec3};
 
 pub(crate) struct Equation {
@@ -14,15 +14,31 @@ pub(super) fn solve(
     rhs: &mut [Vec3],
     equations: impl Iterator<Item = Option<Equation>>,
 ) -> Option<Vec<f64>> {
+    solve_indexed(
+        active,
+        dofs,
+        rhs,
+        equations.enumerate().map(|(e, eq)| ([e, e + 1], eq)),
+    )
+}
+
+/// Assemble member ends into shared nodes, including closed loops and branches.
+/// The caller validates connectivity when constructing the mesh.
+pub(super) fn solve_indexed(
+    active: &[Option<usize>],
+    dofs: usize,
+    rhs: &mut [Vec3],
+    equations: impl Iterator<Item = ([usize; 2], Option<Equation>)>,
+) -> Option<Vec<f64>> {
     let mut entries = Vec::new();
     let mut constrained = Vec::new();
-    for (e, equation) in equations.enumerate() {
+    for (ends, equation) in equations {
         let Equation {
             tangent,
             rhs: local,
         } = equation?;
         for i in 0..4 {
-            rhs[2 * e + i] += local[i];
+            rhs[2 * ends[i / 2] + i % 2] += local[i];
         }
         for (i, row) in tangent.iter().enumerate() {
             for (j, &value) in row.iter().enumerate() {
@@ -32,12 +48,12 @@ pub(super) fn solve(
                 if value == 0. {
                     continue;
                 }
-                if let Some(col) = active[e + j / 6] {
+                if let Some(col) = active[ends[j / 6]] {
                     let c = col + j % 6;
-                    if let Some(r) = active[e + i / 6] {
+                    if let Some(r) = active[ends[i / 6]] {
                         entries.push((r + i % 6, c, value));
                     } else {
-                        constrained.push((6 * e + i, c, value));
+                        constrained.push((6 * ends[i / 6] + i % 6, c, value));
                     }
                 }
             }

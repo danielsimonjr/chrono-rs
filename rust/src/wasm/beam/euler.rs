@@ -1,10 +1,10 @@
 use super::DATA;
 use crate::{
     beam::{
-        euler::{GenericSection, Load, Motion, Section, Shape},
+        euler::{GenericSection, Load, Member, MemberSection, Motion, Section, Shape},
         Section as Placement, SectionMass,
     },
-    math::Vec3,
+    math::{Frame, Quat, Vec3},
 };
 use std::cell::RefCell;
 
@@ -31,6 +31,15 @@ fn create(data: &[f64], offset: bool) -> Option<Motion> {
         Vec3::new(x, y, z),
         index(count)?,
     );
+    let (section, tail) = read_section(rest, offset)?;
+    let fixed = clamps(n, tail)?;
+    match section {
+        MemberSection::Homogeneous(s, p) => Motion::with_placement(start, end, up, n, s, p, &fixed),
+        MemberSection::Generic(s) => Motion::new_generic(start, end, up, n, s, &fixed),
+    }
+}
+
+fn read_section(rest: &[f64], offset: bool) -> Option<(MemberSection, &[f64])> {
     let (placement, rest) = if offset {
         let (&[rotation, cy, cz, sy, sz], tail) = rest.split_first_chunk::<5>()?;
         (
@@ -59,12 +68,8 @@ fn create(data: &[f64], offset: bool) -> Option<Motion> {
             mass_center: [my, mz],
             transverse_inertia_per_length,
         };
-        return Motion::new_generic(
-            start,
-            end,
-            up,
-            n,
-            GenericSection {
+        return Some((
+            MemberSection::Generic(GenericSection {
                 ea,
                 gj,
                 eiy,
@@ -73,9 +78,9 @@ fn create(data: &[f64], offset: bool) -> Option<Motion> {
                 mass,
                 alpha,
                 beta,
-            },
-            &clamps(n, tail)?,
-        );
+            }),
+            tail,
+        ));
     }
     let (&[kind, width, height, density, young, shear, alpha, beta], tail) =
         rest.split_first_chunk::<8>()?;
@@ -87,22 +92,77 @@ fn create(data: &[f64], offset: bool) -> Option<Motion> {
         },
         _ => return None,
     };
-    Motion::with_placement(
-        start,
-        end,
-        up,
-        n,
-        Section {
-            shape,
-            density,
-            young,
-            shear,
-            alpha,
-            beta,
-        },
-        placement,
-        &clamps(n, tail)?,
-    )
+    Some((
+        MemberSection::Homogeneous(
+            Section {
+                shape,
+                density,
+                young,
+                shear,
+                alpha,
+                beta,
+            },
+            placement,
+        ),
+        tail,
+    ))
+}
+
+fn assemble(data: &[f64], count: usize, members: usize) -> Option<Motion> {
+    if !(2..=Motion::MAX_NODES).contains(&count) || !(1..=Motion::MAX_MEMBERS).contains(&members) {
+        return None;
+    }
+    let (frames, mut rest) = data.split_at_checked(7 * count)?;
+    let nodes = frames
+        .as_chunks::<7>()
+        .0
+        .iter()
+        .map(|&[x, y, z, w, i, j, k]| Frame {
+            position: Vec3::new(x, y, z),
+            rotation: Quat::new(w, i, j, k),
+        })
+        .collect::<Vec<_>>();
+    let mut elements = Vec::with_capacity(members);
+    for _ in 0..members {
+        let (&[a, b, x, y, z], tail) = rest.split_first_chunk::<5>()?;
+        let (section, next) = read_section(tail, true)?;
+        elements.push(Member {
+            nodes: [index(a)?, index(b)?],
+            up: Vec3::new(x, y, z),
+            section,
+        });
+        rest = next;
+    }
+    Motion::assemble(&nodes, &elements, &clamps(count - 1, rest)?)
+}
+
+#[no_mangle]
+pub extern "C" fn euler_frame_init(count: usize, members: usize) -> bool {
+    let Some(motion) = DATA.with_borrow(|data| assemble(data, count, members)) else {
+        return false;
+    };
+    BEAM.with_borrow_mut(|slot| *slot = Some(motion));
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn euler_member_frames(id: usize) -> usize {
+    BEAM.with_borrow(|slot| {
+        let Some(motion) = slot.as_ref() else {
+            return 0;
+        };
+        let (Some(nodes), Some(f)) = (motion.member_nodes(id), motion.member_frames(id)) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend(nodes.map(|id| id as f64));
+            for q in [f.ends[0], f.ends[1], f.reference, f.current] {
+                data.extend([q.w, q.x, q.y, q.z]);
+            }
+            data.len()
+        })
+    })
 }
 
 fn init(offset: bool) -> bool {

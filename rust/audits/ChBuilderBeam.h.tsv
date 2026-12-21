@@ -1,0 +1,6 @@
+name	line	rust	js	evidence
+BuildBeam(mesh,section,N,pointA,pointB,Ydir)	50	rust/src/beam/euler.rs Motion::new, Motion::with_placement, Motion::new_generic	createEulerBeam + createGenericEulerBeam	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Straight uniform segment with N elements. No shared mutable ChMesh.
+BuildBeam(mesh,section,N,nodeA,nodeB,Ydir)	60	rust/src/beam/euler.rs Motion::assemble	createEulerFrame	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — One element per pair of existing frames, including branches and loops. Supply intermediate nodes explicitly for N greater than one.
+BuildBeam(mesh,section,N,nodeA,pointB,Ydir)	70	missing	missing	missing — No one-end builder that creates nodes inside an existing assembly.
+GetLastBeamElements()	80	rust/src/beam/euler.rs Motion::member_count, Motion::member_nodes, Motion::member_frames	frame.memberFrames(i)	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Query by index in insertion order without a mutable builder list.
+GetLastBeamNodes()	84	rust/src/beam/euler.rs Motion::nodes	frame.state().nodes	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Entire assembly snapshot without mutable builder handles.
