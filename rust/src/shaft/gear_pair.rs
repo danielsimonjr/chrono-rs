@@ -1,0 +1,227 @@
+//! Compliant ChShaftsGear observations and fixed-step ChTimestepperHHT
+//! for one isolated pair, including the separately gathered constraint multiplier.
+use super::{valid_gear, Link, Shaft};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GearState {
+    /// Excess rotation of B in radians, i.e. the negative of Chrono's
+    /// GetConstraintViolation. Positive for positive torque applied to a held pair's B.
+    pub slip: f64,
+    /// Speed of B minus ratio times speed of A, in rad/s.
+    pub rate: f64,
+    /// Signed tooth load times the pitch radius of B in N·m.
+    pub tooth_torque: f64,
+    /// Physical torques applied to A and B by the gear teeth, in N·m.
+    pub torques: [f64; 2],
+    /// Elastic energy stored in the gear mesh in joules.
+    pub energy: f64,
+    /// Dissipation by the torsional damper in watts.
+    pub loss_power: f64,
+}
+
+impl GearState {
+    /// ChShaftsGear::GetContactForceTangential, in N. Radius in metres.
+    pub fn tangential_force(self, radius_b: f64) -> Option<f64> {
+        let force = self.tooth_torque / radius_b;
+        (radius_b.is_finite() && radius_b > 0. && force.is_finite()).then_some(force)
+    }
+}
+
+impl Link {
+    /// Instantaneous compliant gear loads at the current shaft angles and speeds.
+    pub fn compliant_gear_state(self, shafts: &[Shaft]) -> Option<GearState> {
+        let Self::CompliantGear {
+            a,
+            b,
+            ratio,
+            stiffness,
+            damping,
+            phase_a,
+            phase_b,
+        } = self
+        else {
+            return None;
+        };
+        if a == b || !valid_gear(ratio, stiffness, damping) {
+            return None;
+        }
+        let (first, second) = (shafts.get(a)?, shafts.get(b)?);
+        let speed = |s: &Shaft| if s.fixed { 0. } else { s.speed };
+        let slip = (second.angle - phase_b) - ratio * (first.angle - phase_a);
+        let rate = speed(second) - ratio * speed(first);
+        let spring = stiffness * slip;
+        let damper = damping * rate;
+        let tooth_torque = spring + damper;
+        let torques = [ratio * tooth_torque, -tooth_torque];
+        let energy = 0.5 * spring * slip;
+        let loss_power = damper * rate;
+        [slip, rate, tooth_torque, torques[0], energy, loss_power]
+            .into_iter()
+            .all(f64::is_finite)
+            .then_some(GearState {
+                slip,
+                rate,
+                tooth_torque,
+                torques,
+                energy,
+                loss_power,
+            })
+    }
+}
+
+/// Two shafts joined by compliant teeth. Uses the HHT acceleration equations
+/// with no adaptive step control. Existing multi-link trains use their own
+/// velocity solve. The initial shaft angles define zero elastic deflection.
+#[derive(Debug, Clone)]
+pub struct GearPair {
+    shafts: [Shaft; 2],
+    link: Link,
+    alpha: f64,
+    acceleration: [f64; 2],
+    multiplier: f64,
+    state: GearState,
+}
+
+impl GearPair {
+    /// Signed ratio B/A, stiffness in N·m/rad and damping in N·m·s/rad.
+    /// Choose HHT alpha in `[-1/3,0]`. Chrono defaults to −0.2.
+    pub fn new(
+        mut shafts: [Shaft; 2],
+        ratio: f64,
+        stiffness: f64,
+        damping: f64,
+        alpha: f64,
+    ) -> Option<Self> {
+        if !(-1.0 / 3.0..=0.0).contains(&alpha) || shafts.iter().all(|s| s.fixed) {
+            return None;
+        }
+        for s in &mut shafts {
+            if !s.valid() {
+                return None;
+            }
+            if s.fixed {
+                s.speed = 0.;
+            }
+        }
+        let link = Link::compliant_gear(0, 1, ratio, stiffness, damping, &shafts)?;
+        let state = link.compliant_gear_state(&shafts)?;
+        Some(Self {
+            shafts,
+            link,
+            alpha,
+            acceleration: [0.; 2],
+            multiplier: 0.,
+            state,
+        })
+    }
+
+    /// Seed the HHT acceleration and constraint multiplier when switching
+    /// from rigid to compliant operation. Both start at zero by default.
+    pub fn with_history(mut self, acceleration: [f64; 2], multiplier: f64) -> Option<Self> {
+        for (s, a) in self.shafts.iter().zip(acceleration) {
+            if !a.is_finite() || (s.fixed && a != 0.) {
+                return None;
+            }
+        }
+        self.acceleration = acceleration;
+        self.multiplier = multiplier;
+        self.reactions()
+            .into_iter()
+            .all(f64::is_finite)
+            .then_some(self)
+    }
+
+    pub fn shafts(&self) -> &[Shaft; 2] {
+        &self.shafts
+    }
+    pub fn acceleration(&self) -> [f64; 2] {
+        self.acceleration
+    }
+    pub fn state(&self) -> GearState {
+        self.state
+    }
+    pub fn multiplier(&self) -> f64 {
+        self.multiplier
+    }
+
+    /// Match GetReaction1 and GetReaction2. For a compliant ChShaftsGear
+    /// these use the accumulated solver multiplier. Use `state().torques`
+    /// for the physical tooth torques applied to the two shafts.
+    pub fn reactions(&self) -> [f64; 2] {
+        let Link::CompliantGear { ratio, .. } = self.link else {
+            unreachable!()
+        };
+        [ratio * self.multiplier, -self.multiplier]
+    }
+
+    /// Apply constant external torques over one step. As in Chrono a load
+    /// reversal before stepping affects both endpoint residuals. Failure
+    /// leaves the angles, speeds and solver history untouched.
+    pub fn step(&mut self, dt: f64, torques: [f64; 2]) -> Option<()> {
+        if dt <= 0. || !dt.is_finite() || !torques.into_iter().all(f64::is_finite) {
+            return None;
+        }
+        let Link::CompliantGear {
+            ratio,
+            stiffness,
+            damping,
+            ..
+        } = self.link
+        else {
+            return None;
+        };
+        let weight = 1. + self.alpha;
+        let gamma = 0.5 - self.alpha;
+        let beta = (1. - self.alpha).powi(2) * 0.25;
+        let dx = dt * dt * beta;
+        let dv = dt * gamma;
+        let effective = stiffness * dx + damping * dv;
+        if !effective.is_finite() || effective <= 0. {
+            return None;
+        }
+        let mut shafts = self.shafts;
+        for (i, s) in shafts.iter_mut().enumerate() {
+            s.torque = torques[i];
+            s.angle += dt * s.speed;
+            s.angle += dt * dt * (0.5 - beta) * self.acceleration[i];
+            s.speed += dt * (1. - gamma) * self.acceleration[i];
+        }
+        let predicted = self.link.compliant_gear_state(&shafts)?;
+        // The two-by-two matrix is diagonal inertia plus a rank-one
+        // correction along J=[ratio,-1]. Eliminate J*a in one scalar solve.
+        let [ia, ib] = shafts.map(|s| if s.fixed { 0. } else { 1. / s.inertia });
+        let free = ratio * ia * torques[0] - ib * torques[1];
+        let inv = ratio * ratio * ia + ib;
+        let k = weight * effective;
+        let denominator = 1. + k * inv;
+        if !denominator.is_finite() {
+            return None;
+        }
+        let torque =
+            (weight * predicted.tooth_torque - self.alpha * self.state.tooth_torque - k * free)
+                / denominator;
+        let acceleration = [
+            ia * (torques[0] + ratio * torque),
+            ib * (torques[1] - torque),
+        ];
+        for (s, a) in shafts.iter_mut().zip(acceleration) {
+            s.angle += dx * a;
+            s.speed += dv * a;
+            if !s.valid() {
+                return None;
+            }
+        }
+        // Lnew starts at L. For these linear teeth the sum of all HHT
+        // correction multipliers is -effective * J * (a_new - 0).
+        let multiplier = self.multiplier - effective * (ratio * acceleration[0] - acceleration[1]);
+        if !multiplier.is_finite() || !(ratio * multiplier).is_finite() {
+            return None;
+        }
+        let state = self.link.compliant_gear_state(&shafts)?;
+        self.shafts = shafts;
+        self.acceleration = acceleration;
+        self.multiplier = multiplier;
+        self.state = state;
+        Some(())
+    }
+}

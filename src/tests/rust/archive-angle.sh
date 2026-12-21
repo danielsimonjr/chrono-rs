@@ -59,6 +59,13 @@ std::shared_ptr<ChFunction> command(int id) {
     }
 }
 
+void save_json(ChSystemNSC& sys, const char* path) {
+    std::ofstream out(path);
+    out.exceptions(std::ios::failbit | std::ios::badbit);
+    ChArchiveOutJSON archive(out);
+    archive << CHNVP(sys);
+}
+
 void save(int id, const char* path) {
     ChSystemNSC sys;
     sys.SetGravityY();
@@ -90,13 +97,10 @@ void save(int id, const char* path) {
         motor->Initialize(sys.GetBodies()[0], sys.GetBodies()[i], pivot);
         sys.AddLink(motor);
     }
-    std::ofstream out(path);
-    out.exceptions(std::ios::failbit | std::ios::badbit);
-    ChArchiveOutJSON archive(out);
-    archive << CHNVP(sys);
+    save_json(sys, path);
 }
 
-void run(int id, const char* path) {
+void run(int id, const char* path, const std::string& mode, const char* checkpoint) {
     ChSystemNSC sys;
     sys.SetNumThreads(1);
     std::ifstream in(path);
@@ -108,15 +112,28 @@ void run(int id, const char* path) {
         auto motor = std::dynamic_pointer_cast<ChLinkMotorRotation>(link);
         if (!motor || (!motors.empty() && motor->GetMotorFunction() != motors[0]->GetMotorFunction()))
             throw std::runtime_error("unexpected link or lost function alias");
+        // Speed loses its auxiliary phase on C++ reload. Angle instead
+        // stores a command offset which must remain unchanged.
+        if (mode == "corrected") {
+            if (auto speed = std::dynamic_pointer_cast<ChLinkMotorRotationSpeed>(motor))
+                speed->SetAngleOffset(speed->GetMotorAngle());
+        }
         motors.push_back(motor);
     }
     if (motors.size() != (id < 2 ? 1 : 2) || sys.GetBodies().size() != motors.size() + 1)
         throw std::runtime_error("assembly size");
     std::cout << std::setprecision(17);
     auto vector = [](ChVector3d v) { std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z(); };
-    for (int step = 1; step <= 12; ++step) {
+    int start = mode == "run" || mode == "checkpoint" ? 0 : mode == "again" ? 118 : 112;
+    int last = mode == "run" ? 12 : 124;
+    if (sys.GetChTime() != start * dt) throw std::runtime_error("invalid clock");
+    for (int step = start + 1; step <= last; ++step) {
         if (!sys.DoStepDynamics(dt) || sys.GetChTime() != dt * step)
             throw std::runtime_error("step failed");
+        if (mode == "checkpoint" && step <= 112) {
+            if (step == 112) save_json(sys, checkpoint);
+            continue;
+        }
         int i = 0;
         for (const auto& b : sys.GetBodies()) {
             std::cout << id << ',' << step << ',' << i++ << ',' << sys.GetChTime();
@@ -132,15 +149,19 @@ void run(int id, const char* path) {
 }
 
 int main(int argc, char** argv) {
-    if (argc != 4) return 1;
+    if (argc != 4 && argc != 5) return 1;
     int id = std::stoi(argv[2]);
     if (std::string(argv[1]) == "save") save(id, argv[3]);
-    else run(id, argv[3]);
+    else run(id, argv[3], argv[1], argc == 5 ? argv[4] : nullptr);
 }
 CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
+# archive-restart.sh sources this setup to use identical C++ scenes and solver.
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
+    return
+fi
 for id in {0..3}; do
     "$tmp/reference" save "$id" "$tmp/archive.json"
     sed 's/[[:blank:]]*$//' "$tmp/archive.json" > "$out/archive-angle-$id.json"

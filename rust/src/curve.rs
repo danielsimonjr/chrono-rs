@@ -186,6 +186,10 @@ impl BezierCurve {
         self.closed
     }
 
+    pub(crate) fn segment_points(&self, segment: usize) -> [Vec3; 4] {
+        self.segments[segment]
+    }
+
     fn evaluate(&self, segment: usize, t: f64) -> CurveSample {
         let [a, b, c, d] = self.segments[segment];
         let u = 1.0 - t;

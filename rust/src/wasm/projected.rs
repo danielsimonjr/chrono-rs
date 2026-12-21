@@ -1,18 +1,19 @@
-//! Projected Jacobi, Chrono PSOR and APGD. INPUT holds little-endian f64 values:
+//! Projected Jacobi, Chrono PSOR, APGD and BB. INPUT holds little-endian f64 values:
 //! inverse masses and free velocities (masses and RHS for lumped solves),
 //! then each row's flags, lower, upper, bias,
 //! compliance, initial impulse, entry count and (index, coefficient) pairs.
-//! Contact solves append (slide, roll, spin) triples. The original Jacobi
-//! sliding entry point still takes one coefficient per contact.
+//! Contact solves append (slide, roll, spin) triples. The sliding-only
+//! Jacobi and BB entry points take one coefficient per contact.
 
 use super::geometry::{index, DATA, INPUT};
-use crate::solver::{Apgd, ChronoPsor, Constraint, JacobiSolution, PJacobi, SolveError};
+use crate::solver::{Apgd, Bb, ChronoPsor, Constraint, JacobiSolution, PJacobi, SolveError};
 
 enum Method {
     PJacobi(PJacobi),
     ChronoPsor(ChronoPsor),
     LumpedPsor(ChronoPsor),
     Apgd(Apgd),
+    Bb(Bb),
 }
 
 fn values(input: &[u8]) -> impl Iterator<Item = f64> + '_ {
@@ -131,6 +132,39 @@ pub extern "C" fn solve_apgd(
     )
 }
 
+/// Sliding contacts only. DATA contains iteration count, absolute and relative
+/// projected norms, convergence flag, velocities and multipliers.
+#[no_mangle]
+pub extern "C" fn solve_bb_contacts(
+    n: usize,
+    rows: usize,
+    entries: usize,
+    max_iterations: usize,
+    tolerance: f64,
+    warm_start: u32,
+    contacts: usize,
+    precondition: u32,
+) -> i32 {
+    if precondition > 1 || contacts.checked_mul(3) != Some(rows) {
+        return -1;
+    }
+    let solver = Bb {
+        max_iterations,
+        tolerance,
+        warm_start: warm_start != 0,
+        precondition: precondition != 0,
+    };
+    run(
+        n,
+        rows,
+        entries,
+        contacts,
+        1,
+        warm_start,
+        Method::Bb(solver),
+    )
+}
+
 fn run(
     n: usize,
     rows: usize,
@@ -140,11 +174,12 @@ fn run(
     warm_start: u32,
     method: Method,
 ) -> i32 {
-    // APGD's matrix-free products also sweep the velocity vector each trial.
+    // APGD and BB matrix-free products also sweep the velocity vector each trial.
     let (iterations, extra) = match &method {
         Method::PJacobi(s) => (s.max_iterations, 0),
         Method::ChronoPsor(s) | Method::LumpedPsor(s) => (s.max_iterations, 0),
         Method::Apgd(s) => (s.max_iterations, n),
+        Method::Bb(s) => (s.max_iterations, n),
     };
     if !(1..=100_000).contains(&n)
         || rows > 100_000
@@ -237,6 +272,20 @@ fn solve(
         Method::LumpedPsor(solver) => solver
             .solve_lumped_resistance(&diagonal, &vector, &mut constraints, joint_rows, &friction)
             .map(|s| sweep_output(s, &constraints)),
+        Method::Bb(solver) => {
+            let mu: Vec<_> = friction.iter().map(|v| v[0]).collect();
+            solver
+                .solve_chrono_contacts(&diagonal, &vector, &mut constraints, &mu)
+                .map(|s| {
+                    let header = [
+                        s.iterations as f64,
+                        s.residual,
+                        s.relative_residual,
+                        f64::from(s.converged),
+                    ];
+                    output(&header, s.velocity, &constraints)
+                })
+        }
         Method::Apgd(solver) => solver
             .solve_resistance(&diagonal, &vector, &mut constraints, joint_rows, &friction)
             .map(|s| {

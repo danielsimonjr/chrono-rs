@@ -17,7 +17,7 @@ pub use pjacobi::{ChronoPsor, JacobiSolution, PJacobi, ProjectedSweep};
 pub(crate) use refine::refine;
 pub mod coulomb;
 pub use apgd::{Apgd, ApgdSolution};
-pub use bb::Bb;
+pub use bb::{Bb, BbContactSolution};
 
 /// A sparse row with residual `J * velocity + bias + compliance * lambda`.
 #[derive(Clone, Debug)]
@@ -176,13 +176,17 @@ fn dot(values: &[f64], other: &[f64]) -> f64 {
 // Each rigid body contributes a fixed-size six-component row. Eigen
 // reduces these in pairs with a different order from a dynamic vector.
 fn rigid_product(c: &Constraint, velocity: &[f64]) -> f64 {
+    rigid_sum(c, |(i, j)| velocity[i] * j)
+}
+
+fn rigid_sum(c: &Constraint, product: impl Fn((usize, f64)) -> f64) -> f64 {
     let (blocks, tail) = c.jacobian.as_chunks::<6>();
     let mut result = 0.;
     for block in blocks {
-        let [a, b, c, d, e, f] = block.map(|(i, j)| velocity[i] * j);
+        let [a, b, c, d, e, f] = block.map(&product);
         result += (a + (c + e)) + (b + (d + f));
     }
-    result + tail.iter().map(|&(i, j)| velocity[i] * j).sum::<f64>()
+    result + tail.iter().copied().map(product).sum::<f64>()
 }
 
 fn finite(value: f64) -> Result<f64, SolveError> {

@@ -214,6 +214,7 @@ pub extern "C" fn sine(
 
 mod antiroll;
 mod assembly;
+mod assets;
 mod axle;
 mod basis;
 mod beam;
@@ -226,9 +227,11 @@ mod chrono_archive;
 mod chrono_checkpoint;
 mod composite;
 mod constant_jerk;
+mod constrained_hht;
 mod contact_solver;
 mod controller;
 mod coupled;
+mod coupling;
 mod cubic_spline;
 mod distribution;
 mod double;

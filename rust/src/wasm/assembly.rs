@@ -48,19 +48,33 @@ pub extern "C" fn anchored_joint(
     })
 }
 
+/// Signed tension in a rod or unilateral distance limit, in newtons.
+#[no_mangle]
+pub extern "C" fn distance_reaction(id: usize) -> f64 {
+    WORLD.with_borrow(|world| world.distance_reaction(id).unwrap_or(f64::NAN))
+}
+
 /// World wrench on guide A about its anchor, in force then torque order.
 #[no_mangle]
 pub extern "C" fn prismatic_reaction(id: usize) -> usize {
-    WORLD.with_borrow(|world| {
-        let Some(load) = world.prismatic_reaction(id) else {
-            return 0;
-        };
-        let (f, t) = (load.force, load.torque);
-        DATA.with_borrow_mut(|out| {
-            out.clear();
-            out.extend([f.x, f.y, f.z, t.x, t.y, t.z]);
-            out.len()
-        })
+    WORLD.with_borrow(|world| write_reaction(world.prismatic_reaction(id)))
+}
+
+/// World wrench on A at the universal joint, in force then torque order.
+#[no_mangle]
+pub extern "C" fn universal_reaction(id: usize) -> usize {
+    WORLD.with_borrow(|world| write_reaction(world.universal_reaction(id)))
+}
+
+fn write_reaction(reaction: Option<crate::joints::JointReaction>) -> usize {
+    let Some(load) = reaction else {
+        return 0;
+    };
+    let (f, t) = (load.force, load.torque);
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([f.x, f.y, f.z, t.x, t.y, t.z]);
+        out.len()
     })
 }
 

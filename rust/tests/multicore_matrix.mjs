@@ -48,6 +48,6 @@ assert.throws(() => batch.scale(new Float64Array(9).fill(Number.MAX_VALUE), [2])
 assert.equal(batch.trace(new Float64Array(9 * 65536)).length, 65536);
 const { exports: raw } = await WebAssembly.instantiate(module);
 raw.mesh_values(9);
-assert.equal(raw.multicore_matrix(25, 9), -1);
+assert.equal(raw.multicore_matrix(27, 9), -1);
 assert.equal(raw.multicore_matrix(0, 10), -1);
 assert.equal(raw.multicore_matrix(0, 9), -1);
