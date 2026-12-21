@@ -1338,6 +1338,31 @@ function meshApi(wasm, gravity) {
         check(a !== b && b !== c && a !== c);
         return [a, b, c];
     }
+    function staticConstraints(links, maxIterations, tolerance, faces) {
+        check(Array.isArray(links) && links.length <= nodes);
+        check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 2147483647);
+        check(Number.isFinite(tolerance) && tolerance > 0);
+        const records = new Float64Array((faces ? 7 : 2) * links.length);
+        for (let i = 0; i < links.length; i++) {
+            if (!faces) {
+                records.set(edgeIds(links[i]), 2 * i);
+                continue;
+            }
+            check(Object.prototype.toString.call(links[i]) === "[object Object]");
+            const { node, face, area, offset = 0, ...extra } = links[i];
+            check(Object.keys(extra).length === 0 && Number.isFinite(offset));
+            check((Array.isArray(area) || ArrayBuffer.isView(area)) && area.length === 2);
+            check(Number.isFinite(area[0]) && Number.isFinite(area[1]));
+            records.set([index(node, nodes), ...faceIds(face), area[0], area[1], offset], 7 * i);
+        }
+        writeVectors(wasm, wasm.mesh_values, records);
+        const solve = faces ? wasm.mesh_static_faces : wasm.mesh_static_links;
+        const corrections = solve(links.length, maxIterations, tolerance);
+        check(corrections >= 0);
+        const data = links.length ? geometryResult(wasm, 3 * links.length) : [];
+        const forces = Array.from({ length: links.length }, (_, i) => Array.from(data.subarray(3 * i, 3 * i + 3)));
+        return { corrections, forces };
+    }
     function contactSettings(settings) {
         check(Object.prototype.toString.call(settings) === "[object Object]");
         const { radius, friction, ...extra } = settings;
@@ -1915,17 +1940,10 @@ function meshApi(wasm, gravity) {
             return count;
         },
         solveStaticLinks(links, maxIterations = 50, tolerance = 1e-10) {
-            check(Array.isArray(links) && links.length <= nodes);
-            check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 2147483647);
-            check(Number.isFinite(tolerance) && tolerance > 0);
-            const pairs = new Float64Array(2 * links.length);
-            for (let i = 0; i < links.length; i++) pairs.set(edgeIds(links[i]), 2 * i);
-            writeVectors(wasm, wasm.mesh_values, pairs);
-            const corrections = wasm.mesh_static_links(links.length, maxIterations, tolerance);
-            check(corrections >= 0);
-            const data = links.length ? geometryResult(wasm, 3 * links.length) : [];
-            const forces = Array.from({ length: links.length }, (_, i) => Array.from(data.subarray(3 * i, 3 * i + 3)));
-            return { corrections, forces };
+            return staticConstraints(links, maxIterations, tolerance, false);
+        },
+        solveStaticFaces(links, maxIterations = 50, tolerance = 1e-10) {
+            return staticConstraints(links, maxIterations, tolerance, true);
         },
         solveStaticNonlinear(maxIterations = 50, tolerance = 1e-10) {
             check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 2147483647);

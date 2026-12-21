@@ -1953,6 +1953,38 @@ fn project(
     })
 }
 
+/// Read [point, a, b, c, s2, s3, offset] rows and replace with node forces.
+#[no_mangle]
+pub extern "C" fn mesh_static_faces(count: usize, max_iterations: i32, tolerance: f64) -> i32 {
+    DATA.with_borrow_mut(|data| {
+        if max_iterations <= 0 || count.checked_mul(7) != Some(data.len()) {
+            return -1;
+        }
+        let mut faces = Vec::with_capacity(count);
+        for &[point, a, b, c, s2, s3, offset] in data.as_chunks::<7>().0 {
+            let [Some(node), Some(a), Some(b), Some(c)] = [point, a, b, c].map(index) else {
+                return -1;
+            };
+            faces.push(crate::truss::FaceLink {
+                node,
+                face: [a, b, c],
+                area: [s2, s3],
+                offset,
+            });
+        }
+        let result = MESH
+            .with_borrow_mut(|m| m.solve_static_faces(&faces, max_iterations as usize, tolerance));
+        let Ok((iterations, forces)) = result else {
+            return -1;
+        };
+        data.clear();
+        for f in forces {
+            data.extend([f.x, f.y, f.z]);
+        }
+        iterations as i32
+    })
+}
+
 /// Read pairs from DATA, replace with XYZ reactions and return correction count.
 #[no_mangle]
 pub extern "C" fn mesh_static_links(count: usize, max_iterations: i32, tolerance: f64) -> i32 {
