@@ -750,6 +750,42 @@ for (const clear of [true, false]) {
     assert.deepEqual(replayCompliance(clear, true), uninterrupted);
 }
 
+// Pull face 012 away from its support, switch off cohesion, re-enable it
+// and switch it off again without clearing history. Face 345 starts at
+// rest so its first loaded step isolates the retained compliance slots.
+for (const [off, width] of [[stepKinematic, 2], [stepCompliant, 5], [stepCohesive, 6]]) {
+    sideBySide();
+    const stepLaw = (api, law) => {
+        const packet = [...lower, ...upper, ...tail.slice(0, 6), ...repeated, ...Array(4).fill(law).flat()];
+        const out = api(packet, faceOpen, [1, 1]);
+        assert.deepEqual(out.slice(start, start + 3), [6, 0, 0]);
+        return Array.from({ length: 6 }, (_, i) => {
+            const j = start + 3 + 18 * i;
+            assert.equal(out[j + 2], i < 3 ? 0 : 3);
+            return out.slice(j + 15, j + 18);
+        });
+    };
+    const zero = [0.5, 0, 0, 0, 0, 0];
+    const c = dt * dt / 2;
+    for (let i = 0; i < 6; i++) assert.ok(wasm.mesh_load(i, 0, 0, i < 3 ? 8 : 0));
+    const bonded = stepLaw(stepCohesive, [0.5, 0, c, c, 0, 16 * dt]);
+    for (let i = 3; i < 6; i++) assert.ok(wasm.mesh_load(i, 2, 0, -8));
+    const released = stepLaw(off, zero.slice(0, width));
+    const restored = stepLaw(stepCohesive, zero.with(-1, 16 * dt));
+    const final = stepLaw(off, zero.slice(0, width));
+    // Both diagonals gain 2c * (0.75/dt)^2 = 9/16. The inverse nodal
+    // mass is 1/2, so even the zero-compliance law reacts to 8/17 of the load.
+    const fraction = 8 / 17;
+    for (let i = 0; i < 3; i++) {
+        assert.ok(Math.abs(bonded[i][2] + 8 * fraction) < 1e-13);
+        assert.deepEqual(released[i], [0, 0, 0]);
+        assert.ok(restored[i][2] < 0);
+        assert.deepEqual(final[i], [0, 0, 0]);
+        assert.ok(Math.abs(released[i + 3][0] + 2 * fraction) < 1e-13);
+        assert.ok(Math.abs(released[i + 3][2] - 8 * fraction) < 1e-13);
+    }
+}
+
 // Shift the touching rigid surfaces to z = -1/16. The upper body's
 // physical gap to the skin is 1/32, within the two envelopes combined.
 setup();

@@ -361,47 +361,57 @@ fn compliant_sliding_support_matches_chrono_in_both_orders() {
 fn cohesive_tension_and_bond_failure_match_chrono_in_both_orders() {
     let mut rows = include_str!("fea-bullet-cohesive.csv").lines();
     let cohesion = 0.25;
-    for speed in [1. / 64., 1. / 16.] {
-        for floor in 0..2 {
-            let row = support_row(rows.next().unwrap(), speed, floor);
-            let incoming = Vec3::Z * speed;
-            let mut scene = Scene::with_mesh(Mesh::new(Vec3::ZERO));
-            scene.bodies[0].velocity = Vec3::ZERO;
-            scene.bodies[1].position.z += 1. / 1024.;
-            scene.bodies[1].velocity = incoming;
-            scene.bodies.swap(0, floor);
-            let result = scene
-                .mesh
-                .step_rigid_stack_cohesive(
-                    DT,
-                    &mut scene.bodies,
-                    &[],
-                    &[[R, R / 8.]; 2],
-                    &[SLIDING; 2],
-                    &[SurfaceCompliance::default(); 2],
-                    &[cohesion; 2],
-                    &[(0, 0x7fff); 2],
-                    &[floor == 0, floor == 1],
-                    0.,
-                    projection(),
-                    &mut scene.history,
-                )
-                .unwrap();
-            assert_eq!(result.pairs.len(), 1);
-            let hit = result.pairs[0];
-            assert_eq!(hit.bodies, [0, 1]);
-            assert_eq!(hit.faces, [0, 0]);
-            assert_eq!(hit.distance, 1. / 1024.);
-            let impulse = check_support(&row, floor, &scene.bodies, hit, incoming);
-            let tip = &scene.bodies[1 - floor];
-            // Cohesion is a raw impulse. Once separation requires more
-            // tension than the bond supports, Chrono releases it entirely.
-            if speed * tip.mass < cohesion {
-                assert!(impulse.z < 0. && impulse.z > -cohesion);
-                assert!(tip.velocity.z.abs() < 1e-9);
-            } else {
-                assert_eq!(impulse, Vec3::ZERO);
-                assert_eq!(tip.velocity, incoming);
+    for tolerance in [0., 1e-12] {
+        let mut settings = projection();
+        settings.solver.tolerance = tolerance;
+        for speed in [1. / 64., 1. / 16.] {
+            for floor in 0..2 {
+                let row = support_row(rows.next().unwrap(), speed, floor);
+                let incoming = Vec3::Z * speed;
+                let mut scene = Scene::with_mesh(Mesh::new(Vec3::ZERO));
+                scene.bodies[0].velocity = Vec3::ZERO;
+                scene.bodies[1].position.z += 1. / 1024.;
+                scene.bodies[1].velocity = incoming;
+                scene.bodies.swap(0, floor);
+                let result = scene
+                    .mesh
+                    .step_rigid_stack_cohesive(
+                        DT,
+                        &mut scene.bodies,
+                        &[],
+                        &[[R, R / 8.]; 2],
+                        &[SLIDING; 2],
+                        &[SurfaceCompliance::default(); 2],
+                        &[cohesion; 2],
+                        &[(0, 0x7fff); 2],
+                        &[floor == 0, floor == 1],
+                        0.,
+                        settings,
+                        &mut scene.history,
+                    )
+                    .unwrap();
+                assert_eq!(result.pairs.len(), 1);
+                let hit = result.pairs[0];
+                assert_eq!(hit.bodies, [0, 1]);
+                assert_eq!(hit.faces, [0, 0]);
+                assert_eq!(hit.distance, 1. / 1024.);
+                let impulse = check_support(&row, floor, &scene.bodies, hit, incoming);
+                let tip = &scene.bodies[1 - floor];
+                // Cohesion is a raw impulse. Once separation requires more
+                // tension than the bond supports, Chrono releases it entirely.
+                if speed * tip.mass < cohesion {
+                    assert!(impulse.z < 0. && impulse.z > -cohesion);
+                    if tolerance > 0. {
+                        // The initial separating residual passes the convergence
+                        // test after one sweep, leaving a small outward speed.
+                        assert!(tip.velocity.z > 1e-4 && tip.velocity.z < speed);
+                    } else {
+                        assert!(tip.velocity.z.abs() < 1e-9);
+                    }
+                } else {
+                    assert_eq!(impulse, Vec3::ZERO);
+                    assert_eq!(tip.velocity, incoming);
+                }
             }
         }
     }

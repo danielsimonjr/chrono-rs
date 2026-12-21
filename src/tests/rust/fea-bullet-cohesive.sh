@@ -4,6 +4,7 @@
 # initial tip speed Z, tip first, count, force on tip, gap, floor-to-tip normal, floor
 # and tip witnesses. Floor then tip each append world force, world torque
 # about updated COM, position, quaternion wxyz, velocity and local spin.
+# The first four rows use zero tolerance, the next four use 1e-12.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -56,7 +57,7 @@ struct Contact : ChContactContainer::ReportContactCallback {
     }
 };
 
-void run(double speed, bool reverse) {
+void run(double speed, bool reverse, double tolerance) {
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     sys.SetNumThreads(1, 1, 1);
@@ -68,7 +69,7 @@ void run(double speed, bool reverse) {
     sys.SetTimestepper(projected);
     auto solver = std::make_shared<ChSolverLumpedPSOR>();
     solver->SetMaxIterations(4);
-    solver->SetTolerance(0.);
+    solver->SetTolerance(tolerance);
     solver->EnableWarmStart(false);
     sys.SetSolver(solver);
 
@@ -98,8 +99,8 @@ void run(double speed, bool reverse) {
     tip->SetPosDt({0.,0.,speed});
     sys.AddBody(reverse ? tip : floor);
     sys.AddBody(reverse ? floor : tip);
-    if (!sys.DoStepDynamics(dt) || sys.GetNumContacts() != 1 || solver->GetIterations() != 4)
-        throw std::runtime_error("Expected one impact and four sweeps");
+    if (!sys.DoStepDynamics(dt) || sys.GetNumContacts() != 1 || solver->GetIterations() != (tolerance > 0. ? 1 : 4))
+        throw std::runtime_error("Unexpected contact count or solver iterations");
 
     auto hit = std::make_shared<Contact>();
     hit->floor = floor.get();
@@ -112,7 +113,11 @@ void run(double speed, bool reverse) {
     // Once the required impulse exceeds cohesion, the pure normal trial
     // falls behind the friction cone and Chrono releases the bond.
     const double required = speed * tip->GetMass();
-    const double expected = required > .25 ? 0. : -required;
+    // Only negative normal residuals count towards convergence. With a
+    // positive tolerance this separating tip stops after one PSOR sweep.
+    // Both tangent rows include rotational inertia at a 1/16 m lever arm.
+    const double diagonal = 1./8. + (1./2. + 1./3.) / (3. * 16. * 16.);
+    const double expected = required > .25 ? 0. : tolerance > 0. ? -speed / diagonal : -required;
     const auto impulse = dt * hit->force;
     if (!(hit->gap == gap && hit->normal == ChVector3d(0.,0.,1.) &&
           hit->low == ChVector3d(0.,0.,1./16.) && hit->high == ChVector3d(0.,0.,1./16. + gap) &&
@@ -143,9 +148,10 @@ void run(double speed, bool reverse) {
 
 int main() {
     std::cout << std::setprecision(17);
-    for (double speed : {1./64., 1./16.})
-        for (bool reverse : {false, true})
-            run(speed, reverse);
+    for (double tolerance : {0., 1e-12})
+        for (double speed : {1./64., 1./16.})
+            for (bool reverse : {false, true})
+                run(speed, reverse, tolerance);
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \

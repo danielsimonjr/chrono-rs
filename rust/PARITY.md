@@ -3383,11 +3383,26 @@ gap closure. The solver shifts the friction cone by the smaller
 material impulse after single-precision conversion.
 
 At 1/128 s per step and 0.25 N·s cohesion, the 1/64 m/s trial holds
-with approximately −16 N on the tip. At 1/16 m/s the required impulse
-is 0.5 N·s and the tip separates with zero reaction. Rust and Wasm
-replay both insertion orders. The C++ reference uses a massive
-support to approximate a stationary prescribed body. Deformable
-surface tension and release are checked analytically.
+with approximately −16 N on the tip after four sweeps. With a positive
+tolerance of 1e−12, the separating normal residual passes Chrono’s
+convergence test after one sweep. The force is then −15.8623 N and the
+tip retains a small outward velocity. At 1/16 m/s the required impulse
+is 0.5 N·s and the tip separates with zero reaction in both cases.
+Rust and Wasm replay both insertion orders. The C++ reference uses a
+massive support to approximate a stationary prescribed body.
+
+Run `bash src/tests/rust/fea-bullet-stack.sh BUILD OUT` with FEA
+enabled and compare `OUT/cohesion.csv` with
+`rust/tests/fea-bullet-stack-cohesion.csv`. A deformable triangle,
+a moving plate and a fixed split quad share a 1/8 N·s cohesion limit
+per contact. At friction 0 and 0.5 all six contacts carry compression
+for 32 steps, then tension under an upward load of 8 N per node.
+Increasing the load to 32 N per node on step 49 releases the triangle.
+Its three contacts transmit zero force through step 55 and leave the
+collision envelope on step 56. Rust and Wasm replay 714 contacts
+across these two runs and check the shifted friction cone. Separate
+analytical tests cover mixed compliance and cohesion, including
+internal contacts between deformable faces.
 
 ### Crossing a deforming seam
 

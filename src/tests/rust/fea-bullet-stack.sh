@@ -35,6 +35,8 @@
 # the free split quad mass and principal inertias of 1e24 to suppress recoil.
 # OUT/rotating.csv uses the same heavy quad spinning at 1/8 rad/s about Z.
 # OUT/compliance.csv adds normal and tangential compliance to the fixed case.
+# OUT/cohesion.csv uses the fixed support and a tensile impulse limit
+# of 1/8 N s. The lift increases to 32 N per node after step 48.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -145,7 +147,8 @@ void run(double mu, const std::string& mode) {
     const int active = filtered ? 2 : count;
     const bool margins = mode == "--margins";
     const bool compliant = mode == "--compliance";
-    const bool fixed = mode == "--fixed" || compliant;
+    const bool cohesive = mode == "--cohesion";
+    const bool fixed = mode == "--fixed" || compliant || cohesive;
     const bool rotating = mode == "--rotating";
     const bool kinematic = rotating || mode == "--kinematic";
     const ChVector3d drift(rotating ? 0. : 1./8., 0., 0.);
@@ -173,6 +176,8 @@ void run(double mu, const std::string& mode) {
 
     auto material = std::make_shared<ChContactMaterialNSC>();
     material->SetFriction(mu);
+    const double cohesion = cohesive ? 1./8. : 0.;
+    material->SetCohesion(cohesion);
     if (compliant) {
         material->SetCompliance(1.f/32768);
         material->SetComplianceT(1.f/65536);
@@ -321,7 +326,8 @@ void run(double mu, const std::string& mode) {
         if (live && (step == 13 || step == 29))
             supports[0]->GetCollisionModel()->SetFamilyMask(0x7fff);
         for (int i = 0; i < n; ++i)
-            nodes[i]->SetForce(step <= 32 ? ChVector3d(1., 0., self && i >= 3 ? -16. : -8.) : ChVector3d(0., 0., 8.));
+            nodes[i]->SetForce(step <= 32 ? ChVector3d(1., 0., self && i >= 3 ? -16. : -8.) :
+                                          ChVector3d(0., 0., cohesive && step > 48 ? 32. : 8.));
         std::array<ChVector3d, n> position, velocity, applied;
         for (int i = 0; i < n; ++i) {
             position[i] = nodes[i]->GetPos();
@@ -453,7 +459,8 @@ void run(double mu, const std::string& mode) {
             if (order != expected)
                 throw std::runtime_error("Unexpected order after mask change");
         } else {
-            const int last_node_hit = compliant ? 47 : fixed || kinematic ? 46 : active == 2 ? 44 : 45;
+            const int last_node_hit = cohesive ? 55 : compliant ? 47 :
+                                      fixed || kinematic ? 46 : active == 2 ? 44 : 45;
             if (hits.size() != 3 * (active - 1) + (step <= last_node_hit ? 3 : 0))
                 throw std::runtime_error("Unexpected contact timing");
         }
@@ -486,7 +493,8 @@ void run(double mu, const std::string& mode) {
                 const bool transient = kinematic && mu > 0. && hit.pair == 2 && step >= 2 && step <= (rotating ? 3 : 8);
                 if (hit.pair != expected_pair || (compliant && hit.pair == 2 && hit.fn <= 0.) ||
                     (!transient && step <= 32 && (hit.fn > 0.) == initial_slack) ||
-                    (hit.pair == 1 && step > 32 && hit.fn != 0.))
+                    (cohesive && step > 32 && step <= 48 && hit.fn >= 0.) ||
+                    (hit.pair == 1 && step > (cohesive ? 48 : 32) && hit.fn != 0.))
                     throw std::runtime_error("Unexpected pair order or loading");
             }
             if (margins && hit.pair == 1 && (hit.gap > rigid_envelope[0] + node_envelope[0]) != (step >= 44))
@@ -524,7 +532,8 @@ void run(double mu, const std::string& mode) {
                 saturated[hit.patch] = true;
             if (materials && hit.pair == 1 && hit.patch == 1 && hit.ft > .05f * hit.fn + 1e-8)
                 above_low_limit = true;
-            if (!(hit.fn >= 0. && hit.ft <= limit * hit.fn + 1e-12))
+            const double shifted = hit.fn + cohesion / dt;
+            if (!(shifted >= -1e-12 && hit.ft <= limit * shifted + 1e-12))
                 throw std::runtime_error("Invalid contact cone");
         }
         std::cout << mu << ',' << step << ',' << sys.GetChTime();
@@ -638,3 +647,4 @@ awk -F, 'BEGIN {OFS=","} {for(i=NF-56; i<=NF-19; i++) $i=$(i+19); NF-=19; print}
 "$out/stack" --kinematic > "$out/kinematic.csv"
 "$out/stack" --rotating > "$out/rotating.csv"
 "$out/stack" --compliance > "$out/compliance.csv"
+"$out/stack" --cohesion > "$out/cohesion.csv"

@@ -250,7 +250,7 @@ fn skin_rebound_samples_translating_spin_axis_at_predicted_center() {
 
 fn touching_skins() -> Stack {
     // Translate a copy of the lower triangle so only its first vertex
-    // touches the lower interior. The two fixed plates are masked out.
+    // touches the lower interior.
     let mut scene = Stack::new();
     let shift = Vec3::new(1. / 32., 1. / 32., 1. / 16.);
     for i in 0..3 {
@@ -507,5 +507,101 @@ fn self_contact_cohesion_uses_both_faces_independently_of_the_rigid_bodies() {
         let (hit, force) = hits.surface.internal[0];
         let on_upper = if hit.first[0] == 0 { force } else { -force };
         assert!((on_upper + tension * Vec3::Z).norm() < 1e-12);
+    }
+}
+
+#[test]
+fn compliant_cohesion_closes_envelope_gaps_and_couples_skin_layers() {
+    use chrono_rs::fea::SurfaceCompliance;
+
+    let mut scene = touching_skins();
+    // Cancel gravity so the signed envelope gap is the only driving term.
+    for i in [0, 1, 2, 6, 7, 8] {
+        scene.mesh.set_load(i, 2. * G * Vec3::Z).unwrap();
+    }
+    let solve = |gap: f64, compliant: bool, capacity: f64, upper: Option<f64>| {
+        let mut stack = scene.clone();
+        let law = |scale: f64, damping: f64| SurfaceCompliance {
+            normal: if compliant { scale * DT * DT } else { 0. },
+            tangent: scale * DT * DT,
+            damping: damping * DT,
+        };
+        let hits = stack
+            .mesh
+            .step_rigid_stack_cohesive(
+                DT,
+                &mut stack.bodies,
+                &[[0, 1, 2], [6, 7, 8]],
+                &[
+                    [3. / 32., 1. / 64.],
+                    [3. / 32. - gap, 1. / 64.],
+                    [1. / 32., 1. / 128.],
+                    [1. / 32., 1. / 128.],
+                ],
+                &[LAW; 4],
+                &[
+                    Default::default(),
+                    law(0.25, 2.),
+                    law(0.75, 1.),
+                    law(1.25, 3.),
+                ],
+                &[0., capacity * DT, 24. * DT, upper.unwrap_or_default() * DT],
+                &[
+                    (0, 0),
+                    (0, 2),
+                    (1, 5),
+                    (2, if upper.is_some() { 2 } else { 0 }),
+                ],
+                &[true; 2],
+                0.,
+                Projection {
+                    stabilization: 1.,
+                    max_recovery_speed: 2. * DT,
+                    ..Default::default()
+                },
+                &mut stack.history,
+            )
+            .unwrap();
+        assert_eq!(hits.surface.rigid.len(), 3);
+        assert_eq!(hits.surface.internal.len(), usize::from(upper.is_some()));
+        for (body, hit) in &hits.surface.rigid {
+            assert_eq!(*body, 1);
+            assert_eq!(hit.distance, gap);
+        }
+        hits.surface
+    };
+
+    // The plate and lower face combine to DT² compliance and DT damping.
+    // Together with 1/2 inverse mass this gives unit diagonal. A positive
+    // gap requests -gap/(2*DT) = -8*DT, while penetration recovery is
+    // capped at +2*DT. Rigid cohesion alone clamps the tensile bias to zero.
+    let gap = 1. / 1024.;
+    for (distance, compliant, capacity, force) in [
+        (gap, false, 16., 0.),
+        (gap, true, 16., -8.),
+        (gap, true, 4., 0.),
+        (gap, true, 0., 0.),
+        (-gap, true, 16., 2.),
+    ] {
+        for (_, hit) in solve(distance, compliant, capacity, None).rigid {
+            assert_eq!(hit.force, force * Vec3::Z);
+        }
+    }
+
+    // Let T be the force on the upper face and w the lower barycentric
+    // weights. The three plate equations give F_i = -8 + w_i*T/2.
+    // The self-contact has unit compliance term, so eliminating F yields
+    // (1 + 1/2 + |w|²/4) T = -4. Only the weaker upper bond can break.
+    let weights = [0.75, 0.125, 0.125];
+    let bonded = -4. / (1.5 + weights.iter().map(|w| w * w).sum::<f64>() / 4.);
+    for (limit, expected) in [(8., bonded), (1., 0.)] {
+        let hits = solve(gap, true, 16., Some(limit));
+        let (hit, force) = hits.internal[0];
+        let on_upper = if hit.first[0] == 0 { force } else { -force };
+        assert!((on_upper - expected * Vec3::Z).norm() < 1e-12);
+        for ((_, contact), weight) in hits.rigid.iter().zip(weights) {
+            let reaction = -8. + weight * expected / 2.;
+            assert!((contact.force - reaction * Vec3::Z).norm() < 1e-12);
+        }
     }
 }
