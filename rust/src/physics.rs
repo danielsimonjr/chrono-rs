@@ -767,6 +767,15 @@ impl System {
         self.time
     }
 
+    /// Initialize an imported system's clock without advancing its bodies.
+    pub(crate) fn initialize_time(&mut self, time: f64) -> Option<()> {
+        if self.time != 0. || !nonnegative(time) {
+            return None;
+        }
+        self.time = time;
+        Some(())
+    }
+
     pub fn add_body(&mut self, body: Body) -> usize {
         let id = self.bodies.len();
         self.bodies.push(body);

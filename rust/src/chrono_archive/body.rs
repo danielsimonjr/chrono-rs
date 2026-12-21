@@ -1,6 +1,7 @@
-//! Initial, unforced ChBody records in a ChSystemNSC archive.
+//! Unforced ChBody records in a ChSystemNSC archive.
 
 use crate::{
+    chrono_checkpoint::BodyState,
     math::{Frame, Quat, Vec3},
     physics::Body,
     vehicle_json::Object,
@@ -68,7 +69,40 @@ fn positive_float(o: &Object, key: &str) -> Option<f32> {
     (value.is_finite() && value > 0.).then_some(value)
 }
 
-pub(super) fn body(o: &Object) -> Option<Body> {
+// A centered motor permits rotation about the body's local Z only.
+// EulerImplicitLinearized scatters (v_new - v_old) / dt as acceleration.
+// ChFrameMoving::SetAngAccLocal writes the corresponding quaternion second
+// derivative, whose radial component is -|q'|² even at constant spin.
+fn restore_motion(o: &Object, body: &mut Body, orientation: Quat) -> Option<()> {
+    let (velocity, orientation_rate) = coordinates(o.object("m_csys_dt")?)?;
+    let (acceleration, second) = coordinates(o.object("m_csys_dtdt")?)?;
+    let state = BodyState {
+        position: body.position,
+        orientation,
+        velocity,
+        orientation_rate,
+    };
+    state.apply(body)?;
+    let local_rate = orientation.conjugate() * orientation_rate;
+    let local_second = orientation.conjugate() * second;
+    let speed_sq = orientation_rate.norm().powi(2);
+    let scale = 1.0_f64.max(second.norm()).max(speed_sq);
+    if velocity.norm() > 1e-12
+        || acceleration.norm() > 1e-10
+        || !scale.is_finite()
+        || !local_second.is_finite()
+        || local_rate.x.hypot(local_rate.y) > 1e-12 * orientation_rate.norm().max(1.)
+        || local_second.x.hypot(local_second.y) > 1e-10 * scale
+        || (local_second.w + speed_sq).abs() > 1e-10 * scale
+    {
+        return None;
+    }
+    body.acceleration = acceleration;
+    body.angular_acceleration = 2. * (second * orientation.conjugate()).vector();
+    Some(())
+}
+
+pub(super) fn body(o: &Object, time: f64, gravity: Vec3) -> Option<Body> {
     if !fields(
         o,
         &[
@@ -112,7 +146,9 @@ pub(super) fn body(o: &Object) -> Option<Body> {
     o.signed("m_tag")?;
     if o.string("_type")? != "ChBody"
         || o.id("_object_ID")? == 0
-        || o.number("ChTime")? != 0.
+        || !time.is_finite()
+        || time < 0.
+        || o.number("ChTime")? != time
         || !null_reference(o.object("visual_model")?)
         || !null_reference(o.object("collision_model")?)
         || !o.empty_array("cameras")
@@ -141,33 +177,57 @@ pub(super) fn body(o: &Object) -> Option<Body> {
     for key in ["sleep_time", "sleep_minspeed", "sleep_minwvel"] {
         positive_float(o, key)?;
     }
-    if !stationary(o.object("m_csys_dt")?) || !stationary(o.object("m_csys_dtdt")?) {
+    let fixed = o.boolean("fixed")?;
+    if (time == 0. || fixed)
+        && (!stationary(o.object("m_csys_dt")?) || !stationary(o.object("m_csys_dtdt")?))
+    {
         return None;
     }
-    for key in ["gyro", "Xforce", "Xtorque"] {
-        if vector(o.object(key)?)? != Vec3::ZERO {
-            return None;
-        }
-    }
 
-    let fixed = o.boolean("fixed")?;
     let variables = o.object("variables")?;
     if !fields(
         variables,
         &["ndof", "disabled", "offset", "mass", "inertia"],
     ) || variables.id("ndof")? != 6
         || variables.boolean("disabled")? != fixed
-        || variables.id("offset")? != 0
+        || (variables.id("offset")? != 0 && (fixed || time == 0.))
     {
         return None;
     }
-    let pose = frame(o.object("m_csys")?)?;
-    let mut body = Body::new(variables.number("mass")?, pose.position).ok()?;
+    let (position, orientation) = coordinates(o.object("m_csys")?)?;
+    let mut body = Body::new(variables.number("mass")?, position).ok()?;
     body.fixed = fixed;
-    body.orientation = pose.rotation;
+    if time > 0. && !fixed {
+        restore_motion(o, &mut body, orientation)?;
+    } else {
+        if (orientation.norm() - 1.).abs() > 1e-12 {
+            return None;
+        }
+        body.orientation = orientation.normalized();
+    }
     body.inertia = diagonal(variables.object("inertia")?)?;
     body.max_linear_speed = positive_float(o, "max_speed")?;
     body.max_angular_speed = positive_float(o, "max_wvel")?;
+    let force = vector(o.object("Xforce")?)?;
+    let gyro = vector(o.object("gyro")?)?;
+    if vector(o.object("Xtorque")?)? != Vec3::ZERO {
+        return None;
+    }
+    if time == 0. {
+        if force != Vec3::ZERO || gyro != Vec3::ZERO {
+            return None;
+        }
+    } else {
+        // ChBody::UpdateForces includes gravity even on the fixed support.
+        // The integrator adds gravity separately, so never copy Xforce.
+        let expected = gravity * body.mass();
+        if !expected.norm().is_finite()
+            || (force - expected).norm() > 1e-12 * expected.norm().max(1.)
+            || gyro.norm() > 1e-12
+        {
+            return None;
+        }
+    }
     body.validate().ok()?;
     Some(body)
 }

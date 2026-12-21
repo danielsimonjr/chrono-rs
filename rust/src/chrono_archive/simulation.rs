@@ -18,6 +18,25 @@ pub struct Simulation {
 }
 
 impl Simulation {
+    // Every free rotor needs exactly one command and one fixed support.
+    // Validate this before correcting the saved angles for another solver.
+    pub(super) fn check_rotors(bodies: &[Body], motors: &[Motor]) -> Option<()> {
+        let mut constrained: Vec<_> = bodies.iter().map(|body| body.fixed).collect();
+        for motor in motors {
+            let (a, b) = (motor.first, motor.second);
+            let rotor = match (bodies.get(a)?.fixed, bodies.get(b)?.fixed) {
+                (true, false) => b,
+                (false, true) => a,
+                _ => return None,
+            };
+            if constrained[rotor] || !motor.frame.rotation.norm().is_normal() {
+                return None;
+            }
+            constrained[rotor] = true;
+        }
+        constrained.into_iter().all(|x| x).then_some(())
+    }
+
     pub(super) fn new(
         bodies: Vec<Body>,
         gravity: Vec3,
@@ -27,8 +46,8 @@ impl Simulation {
         if !gravity.is_finite() {
             return None;
         }
+        Self::check_rotors(&bodies, motors)?;
         let mut system = System::new(gravity);
-        let mut driven = vec![false; bodies.len()];
         for mut body in bodies {
             body.validate().ok()?;
             if body.radius != 0.
@@ -53,15 +72,6 @@ impl Simulation {
         } in motors
         {
             let bodies = system.bodies();
-            let rotor = match (bodies.get(first)?.fixed, bodies.get(second)?.fixed) {
-                (true, false) => second,
-                (false, true) => first,
-                _ => return None,
-            };
-            if driven[rotor] || !frame.rotation.norm().is_normal() {
-                return None;
-            }
-            driven[rotor] = true;
             let axis = frame.rotation.normalized().rotate(Vec3::Z);
             // Drive enforces B relative to A, whereas Chrono drives the first
             // relative to the second. Swapping the pair also gives the correct
@@ -72,20 +82,19 @@ impl Simulation {
             drives.push(system.joints.len());
             system.joints.push(Joint::Drive(drive));
         }
-        if system
-            .bodies()
-            .iter()
-            .zip(driven)
-            .any(|(body, driven)| !body.fixed && !driven)
-        {
-            return None;
-        }
         Some(Self {
             system,
             drives,
             functions,
             commands: motors.iter().map(|m| m.function).collect(),
         })
+    }
+
+    /// Start an imported rotor state on its saved clock. System::step then
+    /// adds each accepted dt directly to that time, as in Chrono.
+    pub(super) fn at_time(mut self, time: f64) -> Option<Self> {
+        self.system.initialize_time(time)?;
+        Some(self)
     }
 
     /// Advance the entire system. Failed steps leave time and reactions unchanged.
@@ -131,11 +140,9 @@ impl Simulation {
     /// Zero before the first step.
     pub fn torque(&self, index: usize) -> Option<f64> {
         let joint = *self.drives.get(index)?;
-        if self.time() == 0. {
-            Some(0.)
-        } else {
-            self.system.drive_reaction(joint)
-        }
+        // The archive clock may already be positive when this simulation
+        // starts. No solved reaction exists until its first successful step.
+        Some(self.system.drive_reaction(joint).unwrap_or_default())
     }
 }
 
@@ -180,6 +187,48 @@ mod tests {
             graph.read(&Object::parse_archive(record).unwrap()).unwrap();
         }
         graph
+    }
+
+    #[test]
+    fn restart_preserves_axial_twist_spin_and_absolute_clock() {
+        let (mut bodies, motors) = fixture();
+        let functions = graph(
+            r#"{"_type":"ChFunctionRamp","_object_ID":3,"m_y0":1,"m_ang_coeff":-8}"#,
+            r#"{"_type":"ChFunctionRamp","_object_ID":4,"m_y0":1,"m_ang_coeff":4}"#,
+        );
+        bodies[1].orientation = Quat::from_axis_angle(Vec3::Z, -0.42);
+        bodies[1].angular_velocity = Vec3::Z * -1.5;
+        bodies[2].orientation = bodies[2].orientation * Quat::from_axis_angle(Vec3::Z, 0.75);
+        bodies[2].angular_velocity = Vec3::X * 0.5;
+        let initial = Simulation::new(bodies.clone(), Vec3::ZERO, &motors, functions).unwrap();
+        for bad in [-0.1, f64::NAN, f64::INFINITY] {
+            assert!(initial.clone().at_time(bad).is_none());
+        }
+        let mut sim = initial.at_time(0.1).unwrap();
+        assert!(sim.step(0.).is_none());
+        assert_eq!(sim.time(), 0.1);
+        for (input, restored) in bodies.iter().zip(sim.bodies()) {
+            assert_eq!(input.orientation, restored.orientation);
+            assert_eq!(input.angular_velocity, restored.angular_velocity);
+        }
+        assert_eq!(sim.torque(0), Some(0.));
+        assert_eq!(sim.torque(1), Some(0.));
+        assert_eq!(sim.torque(2), None);
+        let dt = 0.1;
+        sim.step(dt).unwrap();
+        // At t = 0.1 the commands are 0.2 and 1.4 rad/s. The impulses
+        // accelerate from the imported spins, including reversed body order.
+        assert!((sim.torque(0).unwrap() + 13.).abs() < 1e-10);
+        assert!((sim.torque(1).unwrap() - 45.).abs() < 1e-10);
+        let q = Quat::from_axis_angle(Vec3::Z, -0.42 - 0.2 * dt);
+        assert!((sim.bodies()[1].orientation.z - q.z).abs() < 1e-12);
+        let mut time = 0.1 + dt;
+        for _ in 0..10 {
+            sim.step(dt).unwrap();
+            assert!((sim.bodies()[1].angular_velocity.z + 1. - 8. * time).abs() < 1e-12);
+            time += dt;
+            assert_eq!(sim.time(), time);
+        }
     }
 
     #[test]

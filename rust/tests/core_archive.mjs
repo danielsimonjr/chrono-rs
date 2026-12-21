@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { loadSystemArchive } from "../web/chrono.mjs";
+import { loadSystemArchive, loadSystemCheckpoint } from "../web/chrono.mjs";
 
 const source = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -16,6 +16,20 @@ const commands = [
     t => 2 * Math.sin(16 * Math.PI * t - 0.25) + 0.375,
     t => 4 - t,
 ];
+function compareStep(start, id, step, state, justLoaded = false) {
+    assert.equal(state.time, step * dt);
+    const offset = start + (step - 1) * state.bodies.length;
+    for (const [i, body] of state.bodies.entries()) {
+        const r = rows[offset + i];
+        assert.equal(r.length, 19);
+        assert.deepEqual(r.slice(0, 4), [id, step, i, state.time]);
+        const data = [...body.position, ...body.rotation, ...body.velocity, ...body.angularVelocity];
+        if (!justLoaded) data.push(state.torques[0], state.torques[1] ?? 0);
+        data.forEach((value, k) => assert.ok(Math.abs(value - r[4 + k]) < 1e-10,
+            `case ${id} step ${step} body ${i} field ${k}: ${value} vs ${r[4 + k]}`));
+    }
+}
+
 let cursor = 0;
 for (const [id, speed] of commands.entries()) {
     const layout = id < 3 ? id : 5 - id;
@@ -58,16 +72,11 @@ for (const [id, speed] of commands.entries()) {
             const relative = state.bodies[0].angularVelocity[axis] - body.angularVelocity[axis];
             assert.ok(Math.abs(relative - command) < 1e-12);
         }
-        for (const [i, body] of state.bodies.entries()) {
-            const r = rows[cursor++];
-            assert.equal(r.length, 19);
-            assert.deepEqual(r.slice(0, 4), [id, step, i, state.time]);
-            const data = [...body.position, ...body.rotation, ...body.velocity, ...body.angularVelocity,
-                state.torques[0], state.torques[1] ?? 0];
-            data.forEach((value, k) => assert.ok(Math.abs(value - r[4 + k]) < 1e-10,
-                `case ${id} step ${step} body ${i} field ${k}: ${value} vs ${r[4 + k]}`));
-        }
+        compareStep(cursor, id, step, state);
     }
+    await assert.rejects(loadSystemCheckpoint(source, json), RangeError);
+    await checkCheckpoint(cursor, id, model);
+    cursor += 8 * initial.bodies.length;
     assert.equal(scene.toJson(), rewrite);
     const saved = scene.state();
     for (const fail of [() => scene.setConstant(law, Infinity), () => scene.step(0),
@@ -110,6 +119,64 @@ for (const [id, speed] of commands.entries()) {
     }
 }
 assert.equal(cursor, rows.length);
+
+// The C++ files are captured after step 4. ChArchiveJSON saves mrot but
+// omits the motor's auxiliary angle, so a C++ restart needs a corrected offset.
+async function checkCheckpoint(start, id, model) {
+    const name = `core-resume-${id}.json`;
+    const json = await readFile(input ? join(input, name) : new URL(name, import.meta.url), "utf8");
+    await assert.rejects(loadSystemArchive(source, json), RangeError);
+    const scene = await loadSystemCheckpoint(source, json);
+    assert.deepEqual(scene.bodyIds, model.bodyIds);
+    assert.deepEqual(scene.motors, model.motors);
+    const saved = scene.state();
+    assert.equal(saved.bodies.length, model.bodyIds.length);
+    assert.deepEqual(saved.torques, scene.motors.map(() => 0));
+    compareStep(start, id, 4, saved, true);
+    const law = scene.motors[0].functionId;
+    assert.deepEqual(scene.sample(law, saved.time), model.sample(law, saved.time));
+
+    const corrected = JSON.parse(json);
+    for (const link of corrected.sys.assembly.links) {
+        assert.equal(link.rot_offset, 0);
+        assert.notEqual(link.mrot, 0);
+        link.rot_offset = link.mrot;
+    }
+    const rewrite = scene.toJson();
+    assert.deepEqual(JSON.parse(rewrite), corrected);
+    if (output) await writeFile(join(output, name), rewrite);
+    const restored = await loadSystemCheckpoint(source, rewrite);
+    assert.deepEqual(restored.state(), saved);
+    assert.equal(restored.toJson(), rewrite);
+    for (let step = 5; step <= 8; ++step) {
+        const state = scene.step(dt);
+        compareStep(start, id, step, state);
+        assert.deepEqual(restored.step(dt), state);
+    }
+    const final = scene.state();
+    const command = corrected.sys.assembly.links[0].m_func;
+    const constant = command.m_second_fun?._object_ID ?? law;
+    assert.throws(() => scene.setConstant(constant, -1), RangeError);
+    assert.throws(() => scene.step(0), RangeError);
+    assert.deepEqual(scene.state(), final);
+    assert.equal(scene.toJson(), rewrite);
+    scene.reset();
+    assert.deepEqual(scene.state(), saved);
+    compareStep(start, id, 5, scene.step(dt));
+
+    for (const corrupt of [
+        sys => { sys.ch_time = -dt; },
+        sys => { sys.assembly.ChTime += dt; },
+        sys => { sys.assembly.bodies[1].ChTime += dt; },
+        sys => { sys.assembly.links[0].ChTime += dt; },
+        sys => { sys.assembly.links[0].rot_offset += 0.25; },
+        sys => { sys.assembly.links[0].mrot += 0.25; },
+    ]) {
+        const invalid = JSON.parse(json);
+        corrupt(invalid.sys);
+        await assert.rejects(loadSystemCheckpoint(source, JSON.stringify(invalid)), RangeError);
+    }
+}
 
 async function checkProduct(scene, law, initial) {
     const archive = JSON.parse(scene.toJson());

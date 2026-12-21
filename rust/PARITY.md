@@ -160,7 +160,7 @@ Each row refers to a directory under `src/chrono`. Cross-cutting areas have mult
 | collision, physics contact | Partial P0 | Geometry | [Mesh pairs](#mesh-pair-reference-check), `fea_smc`, `fea_smc_laws`, `mesh_contact.rs`, `nsc.rs` | Compare the same sliding and separating geometry across smooth and non-smooth contact. Track sensitivity to query order, sweep radius and timestep. |
 | solver | Partial P0 | Solvers | `solver`, `linear`, `sparsity` with `core_sparsity.rs`, sparse LU and QR, [PSOR stacks](#sequential-projected-sor-in-a-spinning-mesh-stack), [Jacobi](#projected-jacobi-with-a-spinning-mesh-stack), [APGD](#sequential-apgd-rigid-contacts) | Compare constrained residuals and friction-cone violations across solvers on a common stack. Verify iteration exhaustion and transpose solves separately. |
 | timestepper | Partial P0 | Solvers | Standalone `physics::System` uses semi-implicit Euler. The mesh solver supports linearized implicit Euler with node, face and rigid body constraints. See `fea_dynamic_bodies`, `fea_dynamic_face`, `hht.rs` and `transient_accuracy.rs`. | Check convergence order, energy drift and constraint error on a stiff linkage under timestep refinement. |
-| input_output, serialization | Partial P0 | Exchange | [JSON motor archives](#system-archive-exchange), [ASCII component exchange](#component-checkpoint-exchange), `archive`, `checkpoint.rs` example, `checkpoint.mjs`, `grains.mjs` | Exchange a system saved mid-run with a ramp speed motor and nonzero angle history. Check the next step, signed torque and drift. More joint types, collision shapes and other archive formats remain open. |
+| input_output, serialization | Partial P0 | Exchange | [JSON motor archives and restarts](#system-archive-exchange), [ASCII component exchange](#component-checkpoint-exchange), `archive`, `checkpoint.rs` example, `checkpoint.mjs`, `grains.mjs` | Export a new checkpoint from a running Rust system after several revolutions. Compare the next C++ angle, spin and signed torque. More joint types, collision shapes and other archive formats remain open. |
 | physics, shafts and hydraulics | Partial P1 | Core | `shaft`, `coupled`, `hydraulic`, `gearbox.rs`, `hydraulic.rs` C++ comparisons for two- and three-volume actuators | Compare `utest_CH_gears.cpp` ratios, compliant deflection and reactions through reversal. Compare actuator pressure, stroke and work at both end stops under a reversed valve command. |
 | geometry | Partial P1 | Geometry | `geometry`, `curve`, `mesh_inertia.rs`, [splines and surfaces](#core-source-map) with `core_line.rs`, `core_nurbs.rs`, `core_surface.rs`, `core_path.rs`, `core_edits.rs` and `core_cam.rs` | Compare projection and curvature across a rational curve join. Check spline trimming and the distance between two paths. |
 | fea, structures | Partial P1 | Continuum | `gauss_rule` and `core_gauss.rs`, `beam`, `shell`, `tetra`, `tetra10`, `truss`, `fea_static_bodies`, `fea_dynamic_bodies`, `fea_gravity` and [triangle contact loads](#triangle-contact-loads) | Compare beam reactions and deflections against `utest_FEA_beams_static.cpp`. ANCF and IGA elements remain missing. Check refinement and rigid-motion invariance on `utest_FEA_ANCFCable.cpp` and `utest_FEA_IGABeam.cpp`. |
@@ -292,7 +292,7 @@ the C++ links when run in a full checkout.
 | [ChTensors.h](../src/chrono/core/ChTensors.h) | [tensor](src/tensor.rs) | `createTensorTools` | [core-tensor](tests/core-tensor.csv) |
 | [ChRandom.cpp](../src/chrono/core/ChRandom.cpp) · [ChRandom.h](../src/chrono/core/ChRandom.h) | [distribution](src/distribution.rs) | `createRandom` | [core-random](tests/core-random.csv) |
 | [ChLinePath.cpp](../src/chrono/geometry/ChLinePath.cpp) · [ChLineBSpline.cpp](../src/chrono/geometry/ChLineBSpline.cpp) · [ChLine.cpp](../src/chrono/geometry/ChLine.cpp) | [line_path](src/line_path.rs) | `createLinePath` | [core-edits](tests/core-edits.csv) |
-| [ChArchiveJSON.cpp](../src/chrono/serialization/ChArchiveJSON.cpp) · [ChSystem.cpp](../src/chrono/physics/ChSystem.cpp) · [ChAssembly.cpp](../src/chrono/physics/ChAssembly.cpp) · [ChBody.cpp](../src/chrono/physics/ChBody.cpp) · [ChLinkMotorRotationSpeed.cpp](../src/chrono/physics/ChLinkMotorRotationSpeed.cpp) | [chrono_archive](src/chrono_archive.rs) | `loadSystemArchive` | [core-archive](tests/core-archive.csv) |
+| [ChArchiveJSON.cpp](../src/chrono/serialization/ChArchiveJSON.cpp) · [ChSystem.cpp](../src/chrono/physics/ChSystem.cpp) · [ChAssembly.cpp](../src/chrono/physics/ChAssembly.cpp) · [ChBody.cpp](../src/chrono/physics/ChBody.cpp) · [ChLinkMotorRotationSpeed.cpp](../src/chrono/physics/ChLinkMotorRotationSpeed.cpp) | [chrono_archive](src/chrono_archive.rs) | `loadSystemArchive` · `loadSystemCheckpoint` | [core-archive](tests/core-archive.csv) |
 
 - The position and rotation splines use the same knot construction and
   signed remainder on closed paths. The position tests check projection
@@ -422,6 +422,7 @@ mkdir -p "$out/native"
 cargo build --locked --offline --example system_archive
 for i in 0 1 2 3 4 5; do
     target/debug/examples/system_archive < "rust/tests/core-archive-$i.json" > "$out/native/core-archive-$i.json"
+    target/debug/examples/system_archive --resume < "rust/tests/core-resume-$i.json" > "$out/native/core-resume-$i.json"
 done
 target/debug/examples/system_archive 1000000005 -3 < rust/tests/core-archive-2.json > "$out/native/edited.json"
 bash src/tests/rust/core-archive.sh "$build" "$out/native-check" "$out/native"
@@ -433,15 +434,40 @@ output with the original C++ trajectory byte for byte. It also compares
 the edited shared command with a fresh C++ model set to −3 rad/s.
 CI can replay the stored cases without compiling Chrono.
 
-**Mid-run restart remains open.** The generator also writes `midrun.json`
-after four ramp steps. Its `restart.csv` compares the fifth step in two
-C++ runs. The uninterrupted first rotor stops with −24 N·m of motor
+**Mid-run restart.** The generator saves all six assemblies after four
+steps. Its `restart.csv` compares the fifth step of the
+[shared ramp](tests/core-resume-3.json) in two C++ runs.
+The uninterrupted first rotor stops with −24 N·m of motor
 torque. After reloading the JSON, its speed is about 1.20006 rad/s and
 the torque is −139.21034 N·m. The
 [C++ motor serializer](../src/chrono/physics/ChLinkMotorRotationSpeed.cpp)
-omits the auxiliary angle used for drift correction. The Rust reader
-accepts only initial assemblies. Restoring the uninterrupted motion
-requires a way to recover that angle.
+omits the auxiliary angle used for drift correction.
+
+For these centered rotors, the signed motor angle `mrot` supplies the
+missing rotation. The [checkpoint reader](README.md#resuming-a-motor-checkpoint)
+validates the pose, spin, timestamps and forces. It preserves the
+incoming velocities and sets `rot_offset` to `mrot` on export. Both
+the original and corrected records can be read again. Reactions start
+at zero because the JSON omits the previous constraint multipliers.
+
+The native and Wasm tests each compare the restored motion at step four
+and the 56 body records from steps five through eight with the same
+uninterrupted reference. The generator also loads each corrected file
+into C++ and checks the resulting `resume.csv` against these 56 records.
+They are a subset of the 112 rows above. In the local C++ run, the largest
+absolute difference after loading either the Rust or the Wasm rewrites
+was 1.365 × 10⁻¹². Saving a new checkpoint from the live Rust simulation
+remains open.
+
+**Longer runs.** A separate development check moved the save from step
+four to step 772 at the same 128 Hz and compared the next four steps.
+With the constant π rad/s drive, the signed torque in C++ after reloading
+the corrected JSON differed from uninterrupted C++ by 1.174 × 10⁻¹⁰ N·m
+on step 774. This exceeds the short test's tolerance. Resuming directly
+in Wasm kept the torque difference below 2.65 × 10⁻¹¹ N·m for this case.
+In the ramp case both C++ rotor centers had already left their anchors by
+step 772, so the centered-rotor reader rejected that record. These longer
+runs are outside the stored regression cases.
 
 ### Component checkpoint exchange
 
