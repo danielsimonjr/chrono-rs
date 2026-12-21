@@ -3153,6 +3153,21 @@ They check the two rigid bodies, the skin, the free point mass and
 the reaction impulse. The velocity setter supports free XYZ nodes.
 Fixed nodes must remain at rest.
 
+### Pinning and releasing a node during contact
+
+Compare `OUT/pin.csv` from `src/tests/rust/fea-bullet-stack.sh` with
+`rust/tests/fea-bullet-stack-pin.csv`. Before step 9 Chrono stops the
+linked 2 kg node, fixes it and rebuilds the active degrees of freedom.
+Before step 25 it releases the node at rest. Rust and Wasm combine
+the stop and pin operations in one call. This covers stationary
+supports. It does not cover retaining a nonzero velocity on a fixed node.
+
+The two 64-step runs contain 642 contacts. During the pinned interval
+the support takes the link impulse and the node stays in place. After
+release the node's momentum changes by the opposite link impulse.
+Separate tests cover the effect of displaced supports on static bar
+and tetrahedron solutions.
+
 ### Single rigid mesh with a deformable surface
 
 All stack entry points accept a single rigid mesh. The Wasm result

@@ -85,6 +85,16 @@ pub extern "C" fn mesh_point_mass(i: usize) -> f64 {
 }
 
 #[no_mangle]
+pub extern "C" fn mesh_set_fixed(i: usize, fixed: u32) -> bool {
+    fixed <= 1 && MESH.with_borrow_mut(|m| m.set_fixed(i, fixed == 1).is_ok())
+}
+
+#[no_mangle]
+pub extern "C" fn mesh_is_fixed(i: usize) -> i32 {
+    MESH.with_borrow(|m| m.node(i).map_or(-1, |node| i32::from(node.fixed)))
+}
+
+#[no_mangle]
 pub extern "C" fn mesh_set_velocity(i: usize, x: f64, y: f64, z: f64) -> bool {
     MESH.with_borrow_mut(|m| m.set_velocity(i, Vec3::new(x, y, z)).is_ok())
 }

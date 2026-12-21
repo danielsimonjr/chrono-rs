@@ -18,6 +18,16 @@ enum Case {
     PointMass,
     LiveMass,
     Velocity,
+    Pin,
+}
+
+impl Case {
+    fn has_point_mass(self) -> bool {
+        matches!(
+            self,
+            Self::PointMass | Self::LiveMass | Self::Velocity | Self::Pin
+        )
+    }
 }
 
 fn scene(case: Case) -> (Mesh, [RigidMesh; 2]) {
@@ -28,7 +38,7 @@ fn scene(case: Case) -> (Mesh, [RigidMesh; 2]) {
     }
     for id in [0, 1, 2, 6] {
         if id == 6 {
-            if matches!(case, Case::PointMass | Case::LiveMass | Case::Velocity) {
+            if case.has_point_mass() {
                 assert_eq!(mesh.add_node_with_mass(origin, false, 2.).unwrap(), id);
                 continue;
             }
@@ -96,6 +106,11 @@ fn velocity_edits_on_both_link_endpoints_match_chrono() {
     );
 }
 
+#[test]
+fn pinning_and_releasing_a_linked_point_mass_matches_chrono() {
+    replay(include_str!("fea-bullet-stack-pin.csv"), Case::Pin);
+}
+
 fn edit_velocity(mesh: &mut Mesh, step: usize) {
     let (id, direction) = match step {
         1 => (6, Vec3::X),
@@ -144,6 +159,7 @@ fn replay(csv: &str, case: Case) {
             friction,
             restitution: 0.,
         };
+        let mut pin_position = None;
         for step in 1..=64 {
             let row: Vec<f64> = rows
                 .next()
@@ -174,6 +190,20 @@ fn replay(csv: &str, case: Case) {
             }
             if case == Case::Velocity {
                 edit_velocity(&mut mesh, step);
+            }
+            let pinned = case == Case::Pin && (9..25).contains(&step);
+            if case == Case::Pin && matches!(step, 9 | 25) {
+                let before = *mesh.node(6).unwrap();
+                if pinned {
+                    assert_ne!(before.position, before.reference);
+                    assert_ne!(before.velocity, Vec3::ZERO);
+                    pin_position = Some(before.position);
+                }
+                mesh.set_fixed(6, pinned).unwrap();
+                let node = mesh.node(6).unwrap();
+                assert_eq!(node.position, pin_position.unwrap());
+                assert_eq!(node.reference, before.reference);
+                assert_eq!(node.velocity, Vec3::ZERO);
             }
             let previous_velocity = mesh.node(6).unwrap().velocity;
             let mass = match (case, step) {
@@ -343,14 +373,20 @@ fn replay(csv: &str, case: Case) {
                 if case == Case::Linked { 3e-12 } else { 5e-12 },
             );
 
-            if matches!(case, Case::PointMass | Case::LiveMass | Case::Velocity) {
-                // Without a bar, gravity or applied load, the link alone
-                // changes the duplicate's momentum. The force is on node 0.
+            if case.has_point_mass() {
+                assert_eq!(extra.fixed, pinned);
                 assert_eq!(mesh.point_mass(6), Some(mass));
                 assert_eq!(extra.mass, mass);
                 assert_eq!(free.node(6).unwrap().velocity, previous_velocity);
-                let dp = (extra.velocity - previous_velocity) * mass;
-                assert!((dp + reactions[0] * DT).norm() < 1e-13);
+                if pinned {
+                    assert_eq!(extra.position, pin_position.unwrap());
+                    assert_eq!(extra.velocity, Vec3::ZERO);
+                } else {
+                    // With no bar, gravity or applied load, the link alone
+                    // changes the free duplicate's momentum.
+                    let dp = (extra.velocity - previous_velocity) * mass;
+                    assert!((dp + reactions[0] * DT).norm() < 1e-13);
+                }
             }
 
             // Subtract the free prediction to remove any bar impulses.
@@ -358,9 +394,14 @@ fn replay(csv: &str, case: Case) {
                 let n = mesh.node(id).unwrap();
                 (n.velocity - free.node(id).unwrap().velocity) * n.mass
             };
-            assert!((impulse(6) + reactions[0] * DT).norm() < 1e-13);
-            let total = impulse(0) + impulse(1) + impulse(2) + impulse(6);
-            assert!((total - skin_impulse).norm() < 1e-13);
+            // Node 0 receives the reported link force even when the pin
+            // absorbs its counterpart and node 6 has no active DOFs.
+            let patch = impulse(0) + impulse(1) + impulse(2);
+            assert!((patch - skin_impulse - reactions[0] * DT).norm() < 1e-13);
+            if !pinned {
+                assert!((impulse(6) + reactions[0] * DT).norm() < 1e-13);
+                assert!((patch + impulse(6) - skin_impulse).norm() < 1e-13);
+            }
         }
     }
     assert!(rows.next().is_none());

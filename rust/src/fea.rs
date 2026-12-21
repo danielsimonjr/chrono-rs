@@ -359,6 +359,19 @@ impl Mesh {
         }
     }
 
+    /// Pin a node at its current position or release it at rest.
+    /// Pinning a moving node clears its velocity, equivalent to calling
+    /// Chrono SetPosDt with zero before SetFixed. Loads and masses persist.
+    /// Reapplying the current flag leaves the state unchanged.
+    pub fn set_fixed(&mut self, id: usize, fixed: bool) -> Result<(), Error> {
+        let node = self.nodes.get_mut(id).ok_or(Error::InvalidNode)?;
+        if fixed {
+            node.velocity = Vec3::ZERO;
+        }
+        node.fixed = fixed;
+        Ok(())
+    }
+
     /// Set the current world velocity in m/s without advancing time.
     /// The new velocity enters damping and contact calculations immediately.
     /// Fixed nodes accept only zero velocity.
