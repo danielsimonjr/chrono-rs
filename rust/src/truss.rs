@@ -4,6 +4,7 @@ pub use body::StaticBody;
 mod dynamics;
 mod smooth;
 pub use dynamics::DynamicBody;
+pub use smooth::SmcSurface;
 mod equilibrium;
 mod face;
 mod frame;

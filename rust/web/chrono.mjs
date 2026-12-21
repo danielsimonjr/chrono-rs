@@ -1568,6 +1568,29 @@ function meshApi(wasm, gravity) {
         check(3 * count <= 100000 && 3 * count * maxIterations <= 100000000);
         return { code, settings: [stabilization, maxRecoverySpeed, maxIterations, omega, sharpness, tolerance] };
     }
+    function smoothStep(dt, contacts, operation, parameters, header = []) {
+        check(Number.isFinite(dt) && dt > 0 && Array.isArray(contacts));
+        const records = new Float64Array(meshContactWidth * contacts.length);
+        for (let i = 0; i < contacts.length; i++) {
+            const contact = contacts[i];
+            check(Object.prototype.toString.call(contact) === "[object Object]");
+            writeMeshContact(records, i * meshContactWidth, contact, false, true);
+        }
+        writeVectors(wasm, wasm.mesh_values, header, records);
+        check(operation(dt, contacts.length, ...parameters) === contacts.length);
+        if (!contacts.length) return [];
+        const data = geometryResult(wasm, 3 * contacts.length);
+        return contacts.map((_, i) => Array.from(data.subarray(3 * i, 3 * i + 3)));
+    }
+    function smoothSurface(surface) {
+        check(Object.prototype.toString.call(surface) === "[object Object]");
+        const { restitution = 0.4, coefficients = {}, elasticity = {}, ...extra } = surface;
+        check(!Object.keys(extra).length && Number.isFinite(restitution));
+        check(Object.prototype.toString.call(elasticity) === "[object Object]");
+        const { young = 2e5, poisson = 0.3, ...other } = elasticity;
+        check(!Object.keys(other).length && Number.isFinite(young) && Number.isFinite(poisson));
+        return [restitution, ...smcCoefficients(coefficients), young, poisson];
+    }
     function writeMeshContact(records, start, contact, extended, smooth = false) {
         if (smooth) check(!("restitution" in contact || "bounceThreshold" in contact));
         const { first, second, pointA, pointB, normal, distance, friction,
@@ -2158,26 +2181,20 @@ function meshApi(wasm, gravity) {
             writeSurfaces(faces);
             return readMeshContacts(envelope > 0 ? query(n, radius, envelope, friction) : query(n, radius, friction));
         },
-        // Link forces first, then the reaction on the second triangle of each contact.
         stepSmcContacts(dt, contacts, material) {
-            check(Number.isFinite(dt) && dt > 0 && Array.isArray(contacts));
             check(Object.prototype.toString.call(material) === "[object Object]");
             const { kn, kt, gn, gt, adhesion = 0, ...extra } = material;
             check(Object.keys(extra).length === 0);
             check([kn, kt, gn, gt, adhesion].every(v =>
                 Number.isFinite(v) && v >= 0 && Number.isFinite(Math.fround(v))));
-            const records = new Float64Array(meshContactWidth * contacts.length);
-            for (let i = 0; i < contacts.length; i++) {
-                const contact = contacts[i];
-                check(Object.prototype.toString.call(contact) === "[object Object]");
-                writeMeshContact(records, i * meshContactWidth, contact, false, true);
-            }
-            writeVectors(wasm, wasm.mesh_values, records);
-            check(wasm.mesh_step_smc_contacts(dt, contacts.length, kn, kt, gn, gt, adhesion) === contacts.length);
-            if (!contacts.length) return [];
-            const data = geometryResult(wasm, 3 * contacts.length);
-            return contacts.map((_, i) => Array.from(data.subarray(3 * i, 3 * i + 3)));
+            return smoothStep(dt, contacts, wasm.mesh_step_smc_contacts, [kn, kt, gn, gt, adhesion]);
         },
+        stepSmcPair(dt, contacts, settings, surfaces) {
+            check(settings !== null && Array.isArray(surfaces) && surfaces.length === 2);
+            const header = [...smoothSurface(surfaces[0]), ...smoothSurface(surfaces[1])];
+            return smoothStep(dt, contacts, wasm.mesh_step_smc_pair, smcParameters(settings), header);
+        },
+        // Link forces first, then the reaction on the second triangle of each contact.
         stepProjectedMeshContacts(dt, links, contacts, options = {}) {
             return project(dt, links, contacts, options, "meshContacts");
         },

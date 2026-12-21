@@ -9,8 +9,9 @@ use crate::{
     },
     geometry::CollisionMesh,
     math::{Frame, Quat, Vec3},
+    physics::{HertzMaterial, SmcMaterial},
     solver::ChronoPsor,
-    truss::{DynamicBody, FrameLink, StaticBody},
+    truss::{DynamicBody, FrameLink, SmcSurface, StaticBody},
 };
 use std::cell::RefCell;
 
@@ -1747,27 +1748,87 @@ pub extern "C" fn mesh_step_smc_contacts(
     gt: f64,
     adhesion: f64,
 ) -> i32 {
+    let material = SmcMaterial {
+        kn,
+        kt,
+        gn,
+        gt,
+        adhesion,
+        adhesion_dmt: 0.,
+    };
+    mesh_smc_step(count, 0, |mesh, contacts, _| {
+        mesh.step_smc_contacts(dt, contacts, material)
+    })
+}
+
+/// Read two material records followed by the incoming triangle witnesses.
+#[no_mangle]
+pub extern "C" fn mesh_step_smc_pair(
+    dt: f64,
+    count: usize,
+    model: u32,
+    properties: u32,
+    one_step: u32,
+    adhesion: u32,
+    slip_threshold: f64,
+    impact_velocity: f64,
+    effective_radius: f64,
+) -> i32 {
+    let Ok(Some(settings)) = super::assembly::decode_smc(
+        model,
+        properties,
+        one_step,
+        adhesion,
+        slip_threshold,
+        impact_velocity,
+        effective_radius,
+    ) else {
+        return -1;
+    };
+    mesh_smc_step(count, 18, |mesh, contacts, header| {
+        let surfaces = header.as_chunks::<9>().0;
+        let pair = [surfaces[0], surfaces[1]].map(
+            |[restitution, kn, kt, gn, gt, adhesion, adhesion_dmt, young, poisson]| SmcSurface {
+                restitution,
+                coefficients: SmcMaterial {
+                    kn,
+                    kt,
+                    gn,
+                    gt,
+                    adhesion,
+                    adhesion_dmt,
+                },
+                elasticity: HertzMaterial { young, poisson },
+            },
+        );
+        mesh.step_smc_pair(dt, contacts, settings, pair)
+    })
+}
+
+fn mesh_smc_step(
+    count: usize,
+    header_len: usize,
+    step: impl FnOnce(
+        &mut Mesh,
+        &[TriangleContact],
+        &[f64],
+    ) -> Result<Vec<Vec3>, crate::truss::AnalysisError>,
+) -> i32 {
     DATA.with_borrow_mut(|data| {
-        if count.checked_mul(TRIANGLE_CONTACT_WIDTH) != Some(data.len()) {
+        let Some((header, records)) = data.split_at_checked(header_len) else {
+            return -1;
+        };
+        if count.checked_mul(TRIANGLE_CONTACT_WIDTH) != Some(records.len()) {
             return -1;
         }
         let mut contacts = Vec::with_capacity(count);
-        for record in data.as_chunks::<TRIANGLE_CONTACT_WIDTH>().0 {
+        for record in records.as_chunks::<TRIANGLE_CONTACT_WIDTH>().0 {
             let Some(hit) = triangle_impact(record) else {
                 return -1;
             };
             contacts.push(hit.contact);
         }
-        let material = crate::physics::SmcMaterial {
-            kn,
-            kt,
-            gn,
-            gt,
-            adhesion,
-            adhesion_dmt: 0.,
-        };
-        let Ok(forces) = MESH.with_borrow_mut(|m| m.step_smc_contacts(dt, &contacts, material))
-        else {
+        let Ok(forces) = MESH.with_borrow_mut(|m| step(m, &contacts, header)) else {
             return -1;
         };
         data.clear();
