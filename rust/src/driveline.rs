@@ -17,7 +17,7 @@ pub use simple::SimpleDriveline;
 mod speeds;
 mod torque;
 pub mod track;
-pub use torque::spindle_torque;
+pub use torque::{differential_power, spindle_torque, DifferentialPower};
 
 /// Shaft, link and coupling IDs for one four-wheel driveline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

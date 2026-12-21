@@ -88,6 +88,59 @@ impl Momentum {
     }
 }
 
+/// Chrono's contact penalty adjustment policies. The lock penalty stays fixed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdmmStepPolicy {
+    /// Hold the initial contact penalty throughout the solve.
+    None,
+    /// Compare the two solver-coordinate residuals directly.
+    BalancedUnscaled,
+    /// Normalize solver-coordinate residuals by current impulse and dual norms.
+    BalancedFast,
+    /// Normalize physical residuals by their respective positive tolerances.
+    BalancedRange,
+}
+
+/// Parameters of ChSolverADMM's penalty adjustment, including its defaults.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AdmmSteps {
+    pub policy: AdmmStepPolicy,
+    /// Positive frequency, counting the first solve as iteration zero.
+    pub each: usize,
+    /// Recompute the factorization only for changes outside `[1/threshold, threshold]`.
+    pub threshold: f64,
+    /// Clamp the change to `[1/max_factor, max_factor]` before thresholding.
+    pub max_factor: f64,
+}
+
+impl Default for AdmmSteps {
+    fn default() -> Self {
+        Self {
+            policy: AdmmStepPolicy::BalancedFast,
+            each: 5,
+            threshold: 1.5,
+            max_factor: 50.,
+        }
+    }
+}
+
+impl AdmmSteps {
+    fn validate(self, solver: &Admm) -> Result<(), SolveError> {
+        if self.each == 0
+            || self.each > i32::MAX as usize
+            || !self.threshold.is_finite()
+            || self.threshold < 1.
+            || !self.max_factor.is_finite()
+            || self.max_factor < 1.
+            || (self.policy == AdmmStepPolicy::BalancedRange
+                && (solver.primal_tolerance == 0. || solver.dual_tolerance == 0.))
+        {
+            return Err(SolveError::InvalidSettings);
+        }
+        Ok(())
+    }
+}
+
 /// Per-solve ADMM choices. The default matches [Admm::solve_contacts].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AdmmOptions<'a> {
@@ -275,6 +328,14 @@ impl Admm {
         )
     }
 
+    fn default_steps(&self) -> AdmmSteps {
+        let mut steps = AdmmSteps::default();
+        if !self.adaptive {
+            steps.policy = AdmmStepPolicy::None;
+        }
+        steps
+    }
+
     /// Solve with an optional diagonal preconditioner. Use the layout of
     /// [Self::solve_contacts]. Velocities, multipliers and both termination
     /// tolerances are always in the original coordinates.
@@ -286,10 +347,32 @@ impl Admm {
         friction: &[f64],
         options: AdmmOptions<'_>,
     ) -> Result<AdmmSolution, SolveError> {
+        self.solve_with_steps(inv, free, rows, friction, options, self.default_steps())
+    }
+
+    /// As [Self::solve_with_options] with explicit step adjustment parameters.
+    /// The supplied policy overrides [Admm::adaptive]. Each call restarts at
+    /// [Admm::rho], including warm starts.
+    pub fn solve_with_steps(
+        &self,
+        inv: &[f64],
+        free: &[f64],
+        rows: &mut [Constraint],
+        friction: &[f64],
+        options: AdmmOptions<'_>,
+        steps: AdmmSteps,
+    ) -> Result<AdmmSolution, SolveError> {
         if inv.len() != free.len() || inv.iter().any(|&m| !m.is_finite() || m < 0.) {
             return Err(SolveError::InvalidState);
         }
-        self.iterate(InverseMass::Diagonal(inv), free, rows, friction, options)
+        self.iterate(
+            InverseMass::Diagonal(inv),
+            free,
+            rows,
+            friction,
+            options,
+            steps,
+        )
     }
 
     /// Use consecutive dense inverse mass blocks in global DOF order. Each
@@ -305,6 +388,21 @@ impl Admm {
         rows: &mut [Constraint],
         friction: &[f64],
         options: AdmmOptions<'_>,
+    ) -> Result<AdmmSolution, SolveError> {
+        self.solve_blocks_with_steps(blocks, free, rows, friction, options, self.default_steps())
+    }
+
+    /// As [Self::solve_blocks] with explicit step adjustment parameters.
+    /// The supplied policy overrides [Admm::adaptive]. Each call restarts at
+    /// [Admm::rho], including warm starts.
+    pub fn solve_blocks_with_steps(
+        &self,
+        blocks: &[&[f64]],
+        free: &[f64],
+        rows: &mut [Constraint],
+        friction: &[f64],
+        options: AdmmOptions<'_>,
+        steps: AdmmSteps,
     ) -> Result<AdmmSolution, SolveError> {
         if blocks.is_empty() {
             return Err(SolveError::InvalidState);
@@ -331,7 +429,14 @@ impl Admm {
         if columns.len() != free.len() {
             return Err(SolveError::InvalidState);
         }
-        self.iterate(InverseMass::Blocks(columns), free, rows, friction, options)
+        self.iterate(
+            InverseMass::Blocks(columns),
+            free,
+            rows,
+            friction,
+            options,
+            steps,
+        )
     }
 
     fn iterate(
@@ -341,7 +446,9 @@ impl Admm {
         rows: &mut [Constraint],
         friction: &[f64],
         options: AdmmOptions<'_>,
+        steps: AdmmSteps,
     ) -> Result<AdmmSolution, SolveError> {
+        steps.validate(self)?;
         let AdmmOptions {
             rho_bilaterals,
             nesterov: fast,
@@ -484,8 +591,8 @@ impl Admm {
             s.iterations = iter + 1;
             s.primal = 0.;
             s.dual = 0.;
-            // BALANCED_FAST uses the internal residuals. Convergence and
-            // reported norms use the original impulse and dual coordinates.
+            // BALANCED_FAST and BALANCED_UNSCALED use internal residuals.
+            // BALANCED_RANGE and convergence use the physical coordinates.
             let mut primal_pre = 0_f64;
             let mut dual_pre = 0_f64;
             for i in 0..n {
@@ -517,19 +624,35 @@ impl Admm {
                     y[i] = finite(y[i] + weight * dy[i])?;
                 }
             }
-            if self.adaptive && joints < n && iter % 5 == 0 && iter + 1 < self.max_iterations {
+            if steps.policy != AdmmStepPolicy::None
+                && joints < n
+                && iter.is_multiple_of(steps.each)
+                && iter + 1 < self.max_iterations
+            {
                 // There is no imbalance to correct at equilibrium. In a
                 // fixed-iteration run repeated shrinking would underflow rho.
                 if primal_pre == 0. && dual_pre == 0. {
                     continue;
                 }
-                let primal = finite(primal_pre / (inf(&lambda).max(inf(&z)) + 1e-10))?;
-                // Overflow of the normalized dual residual (e.g. y=0)
-                // makes this ratio zero and selects the lower scale bound.
-                let dual = dual_pre / (inf(&y) + 1e-10);
-                let scale = (primal / (dual + 1e-10)).sqrt().clamp(1. / 50., 50.);
-                if !(1. / 1.5..=1.5).contains(&scale) {
-                    rho = finite(rho * scale)?;
+                let ratio = match steps.policy {
+                    AdmmStepPolicy::None => continue,
+                    // A nonzero primal with zero dual gives +infinity,
+                    // which saturates at the upper factor bound.
+                    AdmmStepPolicy::BalancedUnscaled => primal_pre / dual_pre,
+                    AdmmStepPolicy::BalancedFast => {
+                        let primal = finite(primal_pre / (inf(&lambda).max(inf(&z)) + 1e-10))?;
+                        let dual = dual_pre / (inf(&y) + 1e-10);
+                        primal / (dual + 1e-10)
+                    }
+                    AdmmStepPolicy::BalancedRange => {
+                        let primal = s.primal / self.primal_tolerance;
+                        let dual = s.dual / self.dual_tolerance;
+                        primal / (dual + 1e-10)
+                    }
+                };
+                let change = finite(ratio.sqrt().clamp(1. / steps.max_factor, steps.max_factor))?;
+                if !(1. / steps.threshold..=steps.threshold).contains(&change) {
+                    rho = finite(rho * change)?;
                     if rho == 0. {
                         return Err(SolveError::NumericalOverflow);
                     }

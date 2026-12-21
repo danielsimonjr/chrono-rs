@@ -1,8 +1,10 @@
 //! Bounded row-major multibody matrix operations.
-use super::geometry::DATA;
+use super::{geometry::DATA, rotation::sequence};
 use crate::{
     math::{Quat, Vec3},
-    mbd_matrix::{double_star33, fm, fp, gl, gl_t_times_v, gl_times_q, gw, star33, star44, Matrix},
+    mbd_matrix::{
+        double_star33, fm, fp, gl, gl_t_times_v, gl_times_q, gw, star33, star44, Matrix, Matrix33,
+    },
 };
 
 fn run(operation: impl FnOnce(&[f64]) -> Option<Vec<f64>>) -> usize {
@@ -37,6 +39,9 @@ fn flat<const R: usize, const C: usize>(m: Matrix<R, C>) -> Vec<f64> {
 /// Modes 0..3 construct Fp, Fm, Gl, Gw. Modes 4..8 construct the single
 /// and double 3×3 stars, the 4×4 star and its two partial transforms.
 /// Modes 9 and 10 apply Gl or its transpose directly.
+/// Modes 11..16 construct scale, diagonal, symmetric, tensor product,
+/// column and angle-axis matrices. Modes 20..25 and 30..35 construct
+/// and extract rotations using the codes of rotation_convert.
 #[no_mangle]
 pub extern "C" fn mbd_operator(mode: u32) -> usize {
     run(|data| {
@@ -59,6 +64,32 @@ pub extern "C" fn mbd_operator(mode: u32) -> usize {
             (10, 7) => {
                 let r = gl_t_times_v(q(data), v(&data[4..]));
                 vec![r.w, r.x, r.y, r.z]
+            }
+            (11, 1) => flat(Matrix33::scale(data[0])),
+            (12, 3) => flat(Matrix33::diagonal(v(data))),
+            (13, 6) => flat(Matrix33::symmetric(v(data), v(&data[3..]))),
+            (14, 6) => flat(Matrix33::tensor_product(v(data), v(&data[3..]))),
+            (15, 9) => flat(Matrix33::from_columns(
+                v(data),
+                v(&data[3..]),
+                v(&data[6..]),
+            )),
+            (16, 4) => flat(Matrix33::from_angle_axis(data[0], v(&data[1..]))?),
+            (20, 4) => flat(Matrix33::from_quaternion(q(data))?),
+            (21, 3) => flat(Matrix33::from_rodrigues(v(data))?),
+            (22..=25, 3) => flat(Matrix33::from_angles(sequence(mode - 20)?, v(data))?),
+            (30, 9) => {
+                let r = read::<3, 3>(data)?.quaternion()?;
+                vec![r.w, r.x, r.y, r.z]
+            }
+            (31..=35, 9) => {
+                let m = read::<3, 3>(data)?;
+                let r = if mode == 31 {
+                    m.rodrigues()?
+                } else {
+                    m.angles(sequence(mode - 30)?)?
+                };
+                vec![r.x, r.y, r.z]
             }
             _ => return None,
         })

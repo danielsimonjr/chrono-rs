@@ -1,7 +1,7 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
-//! Chrono's fixed-size multibody operators from `ChMatrixMBD.h`.
-//! Quaternion columns are ordered WXYZ. Inputs may be quaternion rates
-//! or general coefficients and are never normalized.
+//! Fixed-size operators from `ChMatrix33.h` and `ChMatrixMBD.h`.
+//! Quaternion columns are ordered WXYZ. Multibody operators accept rates
+//! and general coefficients. Rotation constructors require unit inputs.
 
 use crate::math::{Quat, Vec3};
 use core::ops::Mul;
@@ -37,6 +37,43 @@ impl<const R: usize, const K: usize, const C: usize> Mul<Matrix<K, C>> for Matri
     fn mul(self, rhs: Matrix<K, C>) -> Self::Output {
         let columns = rhs.transpose().0;
         Matrix(self.0.map(|row| columns.map(|column| dot(row, column))))
+    }
+}
+
+impl Matrix33 {
+    /// Isotropic scaling, corresponding to the scalar constructor.
+    pub fn scale(value: f64) -> Self {
+        Self::diagonal(Vec3::new(value, value, value))
+    }
+
+    pub fn diagonal(diag: Vec3) -> Self {
+        Self::symmetric(diag, Vec3::ZERO)
+    }
+
+    /// Construct a symmetric tensor. Off-diagonal entries are the actual
+    /// signed matrix coefficients in XY, XZ, YZ order.
+    pub fn symmetric(diag: Vec3, off_diag: Vec3) -> Self {
+        let Vec3 {
+            x: xy,
+            y: xz,
+            z: yz,
+        } = off_diag;
+        Matrix([[diag.x, xy, xz], [xy, diag.y, yz], [xz, yz, diag.z]])
+    }
+
+    /// Outer product `a * b^T`, as in Chrono's `TensorProduct`.
+    pub fn tensor_product(a: Vec3, b: Vec3) -> Self {
+        Self::from_columns(a * b.x, a * b.y, a * b.z)
+    }
+
+    /// Preserve column lengths and directions, even for nonorthogonal axes.
+    pub fn from_columns(x: Vec3, y: Vec3, z: Vec3) -> Self {
+        Matrix([[x.x, y.x, z.x], [x.y, y.y, z.y], [x.z, y.z, z.z]])
+    }
+
+    /// Return the three column vectors, as in GetAxisX, GetAxisY and GetAxisZ.
+    pub fn columns(self) -> [Vec3; 3] {
+        self.transpose().0.map(|[x, y, z]| Vec3::new(x, y, z))
     }
 }
 

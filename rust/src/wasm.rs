@@ -301,6 +301,7 @@ mod semi;
 mod shell;
 mod thermal;
 mod three;
+mod vector;
 
 #[no_mangle]
 pub extern "C" fn colormap(id: usize, x: f64) -> u32 {

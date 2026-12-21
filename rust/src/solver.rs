@@ -18,7 +18,7 @@ mod refine;
 pub use pjacobi::{ChronoPsor, JacobiSolution, PJacobi, ProjectedSweep};
 pub(crate) use refine::refine;
 pub mod coulomb;
-pub use admm::{Admm, AdmmOptions, AdmmSolution};
+pub use admm::{Admm, AdmmOptions, AdmmSolution, AdmmStepPolicy, AdmmSteps};
 pub use apgd::{Apgd, ApgdSolution};
 pub use bb::{Bb, BbContactSolution};
 

@@ -470,6 +470,14 @@ width tolerance is 1e-9. Unresolved grazing and exhausted subdivisions
 raise `RotationSweepError::NonConvergence` or a JS error with code
 `SWEEP_NON_CONVERGENCE`. A certified miss returns `Ok(None)` or `null`.
 
+Use `CollisionMesh::sweep_rotation` or
+`await rotatingMeshSweep(source, first, second, travel, spin, radii, tolerance)`
+for indexed surfaces with the same motion. The result adds `faces`,
+the two original indices at the earliest confirmed upper time. Equal
+upper times select the lowest index pair. Contacts closer together than
+the requested tolerance may have ambiguous ownership. Each traversal
+allows up to 262,144 subdivisions with a per-pair limit of 16,384.
+
 ### Surface materials and collision filters
 
 Run `node materials.mjs > materials.csv` to slide three blocks over a common floor with friction coefficients 0.1, 0.3 and 0.6. The example compares each speed and stopping distance to the constant-deceleration solution.
@@ -5202,11 +5210,13 @@ const drumCount = drums.step(dt, [options], [false]);
 ### Exchange and solver APIs
 
 - `chrono_archive::SequenceArchive::from_json` and `loadSequenceArchive(source, text)` load standalone sequences of ramps, sines, constants, polynomials, Poly23, Poly345, cycloidal, constant acceleration and nested operations. `rampIds` includes shared operands inside expressions. Direct `ChFunctionFillet3` segments retain their endpoint data until `setup()` refits them. Nested sequences and fillets inside operators remain unsupported. `setRampSlope(id, slope)` changes every alias. Call `setup()` to recompute continuity corrections before calling `toJson()`.
+- For archives with XYZ and rotation commands, `position_ids()` in Rust or `positionIds` in JS lists the scalar IDs. `positions(t)` returns position, velocity and acceleration in command order. The first X channel or rotation angle defines the shared sequence. A direct reference to a scalar law uses absolute time, while a segment uses local time.
 - Use `insert_shared` in Rust or `insertShared(index, id, duration, weight, [c0,c1,c2])` in JS to reuse an existing function at a zero-based index. The three continuity flags select value, slope and curvature. Inserting at the segment count appends. `remove(index)` must leave a nonempty sequence. Removing the first or last segment preserves remaining event times until the next setup. Interior changes recompute them immediately.
 - A `commands` array can store 1–4,096 rotation axes sharing one angle sequence. Read `axes` and sample `rotations(t)` for WXYZ quaternions and local angular rates and accelerations. `eventTimes()` lists the start and segment ends. `setDuration(index, seconds)` changes one segment and recomputes the joins. Rust callers use `axes()`, `rotations(t)`, `event_times()` and `set_duration`.
 - `adams::Model::parse(text)` followed by `model.system()`, or `await parseAdams(source, text)`, loads the supported Adams parts and revolute, translational, cylindrical, spherical and Hooke joints. The JS result contains `name`, `gravity`, `parts`, `joints` and an independent `world`.
 - `solver::Admm` and `solveAdmmContacts(source, inverseMass, freeVelocity, rows, { friction, acceleration: "basic", adaptive: true })` solve up to 256 rows. Put unbounded bilateral rows first, followed by one normal/U/V triple per friction coefficient. Use `rhoBilaterals` to set the fixed bilateral penalty (default 1e-9). For a repeated solve, preserve row and coordinate order, copy the previous impulses into each row’s `lambda` and pass the previous velocity as `warmVelocity`. In Rust use `solve_warm` or `solve_nesterov_warm`. Set `acceleration` to `"nesterov"` or call `solve_nesterov_contacts` for momentum and restart. Check `converged` before using the returned velocity and impulses. Exhausted solves can violate the friction cone. The primal and dual residuals describe the last trial before extrapolation. To enable Chrono diagonal scaling, pass `precondition: true` in JS or set the same field in `AdmmOptions` with `Admm::solve_with_options`. Warm velocities and impulses stay in physical units.
 - For coupled inertia, use `Admm::solve_blocks` or `solveAdmmBlocks(source, blocks, freeVelocity, rows, options)`. Pass consecutive inverse mass blocks in velocity order, each a flat row-major symmetric positive definite matrix with up to 256 rows. The solve options and constraints are the same as for the diagonal API.
+- Use `Admm::solve_with_steps` or `solve_blocks_with_steps` for explicit penalty policies. In JS omit `adaptive` and set `stepAdjustment: {policy: "balanced-fast", each: 5, threshold: 1.5, maxFactor: 50}`. Other policies are `"none"`, `"balanced-unscaled"` and `"balanced-range"`. The last requires positive primal and dual tolerances. The first adjustment follows the first solve. Bilateral penalties stay fixed.
 - `plasticity::VonMises` and `createVonMises` accept engineering strain increments through `trial_increment` and `update_increment` in Rust or `trialIncrement` and `updateIncrement` in JS. Order the components xx, yy, zz, xy, yz, xz. Applying increments directly to elastic strain preserves tiny reversals that can disappear when accumulating total strain.
 - `linear::DirectSolver::analyze` and `await createDirectSolver(source, { size, pattern })` retain a list of zero-based row and column pairs. Call `factor(values, pivotTolerance)` with numerical entries in the same order, then `solve(rhs, transpose)` or `solveMany(vectors, transpose)`. Use `errors(x, rhs, transpose)` to check the residual and backward error. The backend is portable sparse LU.
 - `multicore_contact::ContactBatch` and `createContactProjector` evaluate supplied rigid contact bias, diagonal compliance and impulse projections. Native batches accept one to eight workers. Wasm uses one.
@@ -5301,6 +5311,8 @@ LD_LIBRARY_PATH="$PWD/target/debug" mono target/TestMesh.exe rust/tests
 
 - `beam::solve_sections` and `solveFrameSections(source, nodes, beams)` return static displacements and support reactions. Supply local YZ `centroid` and `shearCenter` pairs and a `rotation` in radians under each JS beam’s `section`. For linear dynamics use `beam::assemble_lumped` and `beam::lumped_reactions` or set `beamMass: "lumped"` in `createDynamics`. Supply each beam’s section, `massPerLength`, `polarInertiaPerLength` and optional `massCenter: [My, Mz]` in the reference YZ plane. Inertias refer to the mass center. Set `transverseInertiaPerLength: [Jyy, Jzz, Jyz]` for Rayleigh sections with Jxx = Jyy + Jzz. Omit it for the Euler approximation. `reactions()` returns forces and torques at stationary supports after initialization.
 - `ffrf::Model::evaluate` and `createFfrf(source, model)` evaluate reduced floating-frame mass, forces and mean-axis constraints for a supplied state. Provide the boundary configuration and reduced matrices from a consistent offline reduction. See [the model layout](tests/modal_ffrf.mjs) for the flat row-major format.
+- `driveline::differential_power` and `train.differentialPower(differential, clutch)` report `input`, `outputs` and `lockLoss` in watts for a symmetric planetary link and its locking clutch. Read the powers immediately after stepping. Positive loss means dissipation.
+- `thermal::ThermalMesh` and `createThermalMesh` support changing temperature constraints. Mark a node with `set_fixed` or `setFixed`. Prescribe endpoint values with `step_prescribed`, `step_direct_prescribed` or `stepPrescribed(dt, new Map([[id, temperature]]), {direct: true})`. Omitted fixed nodes hold their temperatures. Released nodes retain their temperatures and applied power. The report includes rates, reservoir reactions in watts and thermal energy in joules.
 - `System::fiala_kinematics(id)` and `world.fialaKinematics(id)` report the mounted Fiala tire’s contact flag, nominal longitudinal slip, slip angle, camber and the internal slip and angle used by its force law. Read the values before stepping to compare with the loads for that step. Clear wheels report zeros. Angles use radians.
 - `diffusion::volume_sources` and `mesh.volumeSources(density)` integrate nodal W/m³ values into nodal loads in watts, including on curved ten-node tetrahedra. `diffusion::boundary_heat_flow` and `mesh.boundaryHeatFlow(temperature, conductivity)` integrate outward power in boundary face order from the adjacent temperature gradient. Use prescribed-node reactions for the discrete heat balance.
 - `shaft::GearNetwork` and `createShaftGearNetwork(source, { shafts, gears, clutch, alpha: -0.2 })` allow branching. Each gear uses `{ a, b, ratio, stiffness, damping }` with shaft indices a and b. One clutch uses `{ a, b, capacity }`. Call `step(dt, torques, modulation)` with modulation from 0 to 1. This fixed-step HHT model follows Chrono’s direct solver. It can exceed the limit before two consecutive overloads trigger slip. Use the physical tooth torque for power calculations. The reported multiplier measures the HHT correction.
@@ -5373,6 +5385,20 @@ and retain collinear points in input order. On a straight line, Chrono
 can close the traversal before reaching the farthest point. Use this
 routine to reproduce its ordering. JS accepts up to 65,536 points.
 The search budget is 2²⁴ visits.
+
+For XYZ inputs use `math::Vec3` or `await createVector3Math(source)`.
+The JS methods include `min`, `max`, `cross`, `fromPolar`, `unitAngles`
+and the common planar arithmetic. Polar angles are measured from +X.
+The RX angle is unsigned. `lengths(v).chronoMaxComponent` preserves the
+C++ signed Y comparison. For `[1,-5,2]` the index is 2 and the infinity
+norm is 5. `chronoOrthogonal(v)` uses that same index and falls back to
+positive X if its auxiliary direction is parallel to the input.
+
+`mbd_matrix::Matrix33` and `createMbdMatrices` construct diagonal,
+symmetric, tensor and rotation matrices. The three off-diagonal entries
+use XY, XZ, YZ order with their actual signs. Inverse rotation
+conversions require a proper rotation. Exact half turns have no finite
+Rodrigues representation.
 
 
 Use the same compiled module with each of these constructors. For example,

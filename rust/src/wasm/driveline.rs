@@ -207,6 +207,20 @@ pub extern "C" fn spindle_torque(differential: usize, clutch: usize, right: u32)
 }
 
 #[no_mangle]
+pub extern "C" fn differential_power(differential: usize, clutch: usize) -> usize {
+    TRAIN.with_borrow(|train| {
+        let Some(p) = driveline::differential_power(train, differential, clutch) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend([p.input, p.outputs[0], p.outputs[1], p.lock_loss]);
+            data.len()
+        })
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn track_bias() -> f64 {
     INPUT
         .with_borrow(|bytes| track::simple_bias(std::str::from_utf8(bytes).ok()?))

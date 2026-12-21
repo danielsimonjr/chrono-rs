@@ -2777,6 +2777,33 @@ export async function createThermalMesh(source) {
             return elements++;
         },
         setPower(i, watts) { check(Number.isFinite(watts) && wasm.heat_power(index(i, nodes), watts)); },
+        setFixed(i, fixed) {
+            check(typeof fixed === "boolean" && wasm.heat_set_fixed?.(index(i, nodes), fixed));
+        },
+        isFixed(i) {
+            const value = wasm.heat_is_fixed?.(index(i, nodes));
+            check(value === 0 || value === 1);
+            return value === 1;
+        },
+        thermalEnergy() {
+            const energy = wasm.heat_energy?.();
+            check(Number.isFinite(energy));
+            return energy;
+        },
+        // Map fixed node IDs to endpoint temperatures. An omitted fixed node
+        // holds its current value. Positive reactions supply heat in watts.
+        stepPrescribed(dt, prescribed = new Map(), { direct = false } = {}) {
+            check(typeof wasm.heat_step_prescribed === "function" && Number.isFinite(dt) && dt > 0
+                && prescribed instanceof Map && typeof direct === "boolean");
+            const pairs = [];
+            for (const [id, value] of prescribed) pairs.push(index(id, nodes), value);
+            writeVectors(wasm, wasm.mesh_values, pairs);
+            const size = wasm.heat_step_prescribed(dt, direct);
+            check(size === 1 + 2 * nodes);
+            const data = geometryResult(wasm, size);
+            return { thermalEnergy: data[0], rates: data.subarray(1, 1 + nodes),
+                reactions: data.subarray(1 + nodes) };
+        },
         solveSteady() { check(wasm.heat_steady()); },
         step(dt) { check(Number.isFinite(dt) && wasm.heat_step(dt)); },
         stepDirect(dt) { check(Number.isFinite(dt) && wasm.heat_step_direct(dt)); },
@@ -4344,6 +4371,14 @@ function shaftApi(wasm, coupled) {
             check(weights.filter(x => x !== 0).length >= 2);
             check(wasm.shaft_planetary(a, b, c, ...weights) === counts.links);
             return counts.links++;
+        },
+        // Watts at the carrier and left/right half-shafts, plus locking loss.
+        // Read after stepping, before changing speeds or link topology.
+        differentialPower(differential, clutch) {
+            const size = wasm.differential_power(index(differential, counts.links), index(clutch, counts.links));
+            check(size === 4);
+            const [input, left, right, lockLoss] = geometryResult(wasm, size);
+            return { input, outputs: [left, right], lockLoss };
         },
         planetaryTorques(link) {
             return sample(wasm.shaft_planetary_torque, 3, index(link, counts.links));
@@ -6489,26 +6524,27 @@ export async function createCubicSpline(source, knots, values, options = {}) {
     };
 }
 
+function rotationSequence(name) {
+    const index = ["ZXZ", "ZXY", "ZYX", "XYZ"].indexOf(name);
+    check(index >= 0);
+    return index + 2;
+}
+
 // ChRotation angle sets in radians, scalar-first quaternions and Rodrigues parameters.
 export async function createRotation(source) {
     const wasm = await instantiate(source);
     check(typeof wasm.rotation_convert === "function");
-    function sequence(name) {
-        const index = ["ZXZ", "ZXY", "ZYX", "XYZ"].indexOf(name);
-        check(index >= 0);
-        return index + 2;
-    }
     function convert(from, input, to) {
         check((Array.isArray(input) || ArrayBuffer.isView(input)) && input.length === (from === 0 ? 4 : 3));
         writeVectors(wasm, wasm.mesh_values, Array.from(input));
         return Array.from(geometryResult(wasm, wasm.rotation_convert(from, to)));
     }
     return {
-        quatFromAngles: (seq, angles) => convert(sequence(seq), angles, 0),
-        anglesFromQuat: (seq, q) => convert(0, q, sequence(seq)),
-        convertAngles: (from, angles, to) => convert(sequence(from), angles, sequence(to)),
-        anglesFromRodrigues: (seq, params) => convert(1, params, sequence(seq)),
-        rodriguesFromAngles: (seq, angles) => convert(sequence(seq), angles, 1),
+        quatFromAngles: (seq, angles) => convert(rotationSequence(seq), angles, 0),
+        anglesFromQuat: (seq, q) => convert(0, q, rotationSequence(seq)),
+        convertAngles: (from, angles, to) => convert(rotationSequence(from), angles, rotationSequence(to)),
+        anglesFromRodrigues: (seq, params) => convert(1, params, rotationSequence(seq)),
+        rodriguesFromAngles: (seq, angles) => convert(rotationSequence(seq), angles, 1),
         quatFromRodrigues: params => convert(1, params, 0),
         rodriguesFromQuat: q => convert(0, q, 1),
     };
@@ -7768,6 +7804,51 @@ export async function createPoseTrajectory(source, options) {
     };
 }
 
+// Common double-precision vector arithmetic. Each operation runs in Rust.
+function vectorMath(wasm, run, point, zero, component) {
+    check(typeof run === "function");
+    function operate(op, a, b, s) {
+        check(Number.isFinite(s));
+        return Array.from(geometryResult(wasm, run(op, ...point(a), ...point(b), s)));
+    }
+    const pair = op => (a, b) => operate(op, a, b, 0);
+    const scalar = op => (a, s) => operate(op, a, zero, s);
+    const unary = op => a => operate(op, a, zero, 0);
+    const common = {
+        add: pair(0), subtract: pair(1), multiply: pair(2), divide: pair(3),
+        scale: scalar(4), divideScalar: scalar(5), negate: unary(6), abs: unary(7),
+        withLength: scalar(8),
+        normalize(a) {
+            const [valid, ...direction] = unary(11)(a);
+            return { valid: Boolean(valid), direction };
+        },
+        lengths(a) {
+            const [norm, squared, infinity, index] = unary(12)(a);
+            return { norm, squared, infinity, [component]: index };
+        },
+        compare(a, b, tolerance = 0) {
+            const [equal, within, lt, le, gt, ge] = operate(13, a, b, tolerance).map(Boolean);
+            return { equal, within, lt, le, gt, ge };
+        },
+        dot: (a,b) => pair(14)(a,b)[0],
+    };
+    return { common, unary, pair, scalar };
+}
+
+export async function createVector3Math(source) {
+    const wasm = await instantiate(source);
+    const { common, unary, pair } = vectorMath(wasm, wasm.vector3_op, vector, [0,0,0], "chronoMaxComponent");
+    const angles = unary(19);
+    return {
+        ...common, min: pair(15), max: pair(16), cross: pair(17), chronoOrthogonal: unary(10),
+        fromPolar: (polar, azimuth) => unary(18)([polar, azimuth, 0]),
+        unitAngles(direction) {
+            const [yz, polar, rx] = angles(direction);
+            return { yz, polar, rx };
+        },
+    };
+}
+
 // ChVector2d operations and ChConvexHull2D's Jarvis traversal.
 export async function createPlanarMath(source) {
     const wasm = await instantiate(source);
@@ -7776,30 +7857,9 @@ export async function createPlanarMath(source) {
             Number.isFinite(p[0]) && Number.isFinite(p[1]));
         return [p[0], p[1]];
     };
-    function operate(op, a, b, s) {
-        check(Number.isFinite(s));
-        return Array.from(geometryResult(wasm, wasm.planar_vector(op, ...point(a), ...point(b), s)));
-    }
-    const pair = op => (a, b) => operate(op, a, b, 0);
-    const scalar = op => (a, s) => operate(op, a, [0,0], s);
-    const unary = op => a => scalar(op)(a, 0);
+    const { common, unary, scalar } = vectorMath(wasm, wasm.planar_vector, point, [0,0], "maxComponent");
     return {
-        add: pair(0), subtract: pair(1), multiply: pair(2), divide: pair(3),
-        scale: scalar(4), divideScalar: scalar(5), negate: unary(6), abs: unary(7),
-        withLength: scalar(8), rotate: scalar(9), orthogonal: unary(10),
-        normalize(a) {
-            const [valid, x, y] = unary(11)(a);
-            return { valid: Boolean(valid), direction: [x,y] };
-        },
-        lengths(a) {
-            const [norm, squared, infinity, maxComponent] = unary(12)(a);
-            return { norm, squared, infinity, maxComponent };
-        },
-        compare(a, b, tolerance = 0) {
-            const [equal, within, lt, le, gt, ge] = operate(13, a, b, tolerance).map(Boolean);
-            return { equal, within, lt, le, gt, ge };
-        },
-        dot: (a,b) => pair(14)(a,b)[0],
+        ...common, rotate: scalar(9), orthogonal: unary(10),
         jarvis(points) {
             check(Array.isArray(points) && points.length > 0 && points.length <= 65536);
             const data = new Float64Array(2 * points.length);
@@ -7869,6 +7929,20 @@ export async function createMbdMatrices(source) {
         semiNegate: m => operator(8, 4, 4, ...matrix(m, 4, 4)),
         glTimesQ: (q, rate) => operator(9, 3, 1, tuple(q, 4), tuple(rate, 4)),
         glTTimesV: (q, v) => operator(10, 4, 1, tuple(q, 4), tuple(v, 3)),
+        // Row-major ChMatrix33 constructors. Off-diagonal entries are XY, XZ, YZ.
+        scale: value => operator(11, 3, 3, [value]),
+        diagonal: diag => operator(12, 3, 3, tuple(diag, 3)),
+        symmetric: (diag, offDiag) => operator(13, 3, 3, tuple(diag, 3), tuple(offDiag, 3)),
+        tensorProduct: (a, b) => operator(14, 3, 3, tuple(a, 3), tuple(b, 3)),
+        fromColumns: (x, y, z) => operator(15, 3, 3, tuple(x, 3), tuple(y, 3), tuple(z, 3)),
+        // Rotations require a unit axis or quaternion, or a proper rotation matrix.
+        fromAngleAxis: (angle, axis) => operator(16, 3, 3, [angle], tuple(axis, 3)),
+        fromQuaternion: q => operator(20, 3, 3, tuple(q, 4)),
+        fromRodrigues: params => operator(21, 3, 3, tuple(params, 3)),
+        fromAngles: (seq, angles) => operator(20 + rotationSequence(seq), 3, 3, tuple(angles, 3)),
+        quaternion: m => operator(30, 4, 1, ...matrix(m, 3, 3)),
+        rodrigues: m => operator(31, 3, 1, ...matrix(m, 3, 3)),
+        angles: (seq, m) => operator(30 + rotationSequence(seq), 3, 1, ...matrix(m, 3, 3)),
         transpose(a) {
             const left = matrix(a);
             const rows = left.length, cols = left[0].length;
@@ -8400,8 +8474,8 @@ export async function createSphereDrop(source, options = {}) {
     };
 }
 
-// Restore a standalone ChFunctionSequence or ChFunctionRotationAxis commands
-// sharing one angle sequence. setDuration(i, duration) retimes and runs Setup.
+// Restore a standalone sequence or rotation commands with optional shared
+// ChFunctionPositionXYZFunctions. setDuration(i, duration) retimes and runs Setup.
 // setRampSlope affects every alias. Call setup() to refresh join corrections.
 export async function loadSequenceArchive(source, text) {
     check(typeof text === "string" && text.length > 0 && text.length <= 4 * 1024 * 1024);
@@ -8417,6 +8491,8 @@ export async function loadSequenceArchive(source, text) {
     let functionIds = Array.from(info.subarray(2));
     const width = wasm.sequence_archive_axes?.() ?? 0;
     const axes = width ? Array.from(geometryResult(wasm, width)) : [];
+    const count = wasm.sequence_archive_position_ids?.() ?? 0;
+    const channels = count ? Array.from(geometryResult(wasm, count)) : [];
     let end = info[1];
     function eventTimes() {
         check(typeof wasm.sequence_archive_times === "function");
@@ -8433,6 +8509,19 @@ export async function loadSequenceArchive(source, text) {
         get functionIds() { return functionIds.slice(); },
         start: info[0], get end() { return end; },
         axes: Array.from({ length: width / 3 }, (_, i) => axes.slice(3 * i, 3 * i + 3)),
+        positionIds: Array.from({ length: count / 3 }, (_, i) => channels.slice(3 * i, 3 * i + 3)),
+        positions(t) {
+            check(Number.isFinite(t));
+            if (!count) return [];
+            const n = wasm.sequence_archive_positions(t);
+            check(n === 3 * count);
+            const values = Array.from(geometryResult(wasm, n));
+            return Array.from({ length: count / 3 }, (_, i) => {
+                const j = 9 * i;
+                return { position: values.slice(j, j + 3), velocity: values.slice(j + 3, j + 6),
+                    acceleration: values.slice(j + 6, j + 9) };
+            });
+        },
         rotations(t) {
             check(Number.isFinite(t));
             if (!width) return [];
@@ -8918,6 +9007,9 @@ export async function parseStep(source, text) {
 // Supply warmVelocity and the previous lambda on every row to restart.
 // Set precondition to scale by the square root of the Schur diagonal,
 // averaging each contact's diagonal entries before taking the square root.
+// stepAdjustment selects a policy ("none", "balanced-unscaled",
+// "balanced-fast" or "balanced-range") and optional each, threshold and
+// maxFactor values. Use it in place of the adaptive boolean.
 // rhoBilaterals stays fixed even when the contact penalty adapts. On
 // exhaustion lambda can lie outside the cone. Nesterov residuals precede
 // extrapolation of the final impulses and velocities.
@@ -8954,20 +9046,35 @@ async function solveAdmm(source, inverseMass, freeVelocity, rows, options, block
     check(Object.prototype.toString.call(options) === "[object Object]");
     const { maxIterations = 50, primalTolerance = 1e-6, dualTolerance = 1e-6, rho = 0.1,
         sigma = 1e-6, rhoBilaterals = 1e-9, warmVelocity, adaptive = true, acceleration = "basic",
-        precondition = false, friction = [], ...unknown } = options;
+        precondition = false, stepAdjustment, friction = [], ...unknown } = options;
     check(Object.keys(unknown).length === 0 && typeof adaptive === "boolean" && typeof precondition === "boolean");
     check(acceleration === "basic" || acceleration === "nesterov");
     checkProjectedSettings(maxIterations, primalTolerance);
     check([dualTolerance, rho, sigma].every(v => Number.isFinite(v) && v >= 0) && rho > 0);
     check(rows?.length <= 256 && Number.isFinite(rhoBilaterals) && rhoBilaterals > 0);
+    let policy, stepSettings;
+    if (stepAdjustment !== undefined) {
+        check(options.adaptive === undefined && Object.prototype.toString.call(stepAdjustment) === "[object Object]");
+        const { policy: name = "balanced-fast", each = 5, threshold = 1.5, maxFactor = 50, ...other } = stepAdjustment;
+        policy = ["none", "balanced-unscaled", "balanced-fast", "balanced-range"].indexOf(name);
+        check(policy >= 0 && Object.keys(other).length === 0);
+        check(Number.isInteger(each) && each > 0 && each <= 0x7fffffff);
+        check([threshold, maxFactor].every(value => Number.isFinite(value) && value >= 1));
+        if (name === "balanced-range") check(primalTolerance > 0 && dualTolerance > 0);
+        stepSettings = [each, threshold, maxFactor];
+    }
     const { wasm, n, size, entries, contacts } =
         await projectedInput(source, inverseMass, freeVelocity, rows, friction, maxIterations, "admm", warmVelocity, blocks);
-    const args = [n, size, entries, contacts, maxIterations, primalTolerance, dualTolerance, rho, sigma, adaptive];
+    const args = [n, size, entries, contacts, maxIterations, primalTolerance, dualTolerance, rho, sigma, policy ?? adaptive];
     let solve = acceleration === "basic" ? wasm.solve_admm_contacts : wasm.solve_admm_nesterov;
-    if (precondition || blocks) {
+    if (precondition || blocks || stepSettings) {
         solve = blocks ? wasm.solve_admm_packed : wasm.solve_admm_configured;
         args.push(rhoBilaterals, warmVelocity !== undefined, acceleration === "nesterov", precondition);
-        if (blocks) args.push(inverseMass.length);
+        if (blocks || stepSettings) args.push(blocks ? inverseMass.length : 0);
+        if (stepSettings) {
+            solve = wasm.solve_admm_adjusted;
+            args.push(...stepSettings);
+        }
     } else if (warmVelocity !== undefined) {
         solve = acceleration === "basic" ? wasm.solve_admm_warm : wasm.solve_admm_nesterov_warm;
         args.push(rhoBilaterals, 1);
@@ -9233,12 +9340,33 @@ export async function rotatingTriangleSweep(source, first, second, travel, spin,
         ...sweepPose(first), ...sweepPose(second));
     const size = wasm.rotating_triangle_sweep(ra, rb, tolerance);
     if (size === 0) return null;
+    const [lower, upper] = rotatingSweepResult(wasm, size, 2);
+    return { lower, upper };
+}
+
+function rotatingSweepResult(wasm, size, expected) {
     if (size === -2) {
-        const error = new Error("Cannot resolve the first rotating triangle contact");
+        const error = new Error("Cannot resolve the first rotating surface contact");
         error.code = "SWEEP_NON_CONVERGENCE";
         throw error;
     }
-    check(size === 2);
-    const [lower, upper] = geometryResult(wasm, 2);
-    return { lower, upper };
+    check(size === expected);
+    return geometryResult(wasm, size);
+}
+
+// Earliest contact bracket for indexed rigid meshes. The faces are
+// confirmed at upper. Equal upper times select the lowest index pair.
+export async function rotatingMeshSweep(source, first, second, travel, spin, radii, tolerance = 1e-9) {
+    const a = indexedMesh(first, 2 ** 16), b = indexedMesh(second, 2 ** 16);
+    check(travel?.length === 2 && spin?.length === 2 && radii?.length === 2 && Number.isFinite(tolerance));
+    const [ra, rb] = Array.from(radii);
+    check(Number.isFinite(ra) && Number.isFinite(rb));
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, ...a.data, ...b.data,
+        vector(travel[0]), vector(travel[1]), vector(spin[0]), vector(spin[1]),
+        ...sweepPose(first), ...sweepPose(second));
+    const size = wasm.rotating_mesh_sweep(a.nv, a.nt, b.nv, b.nt, ra, rb, tolerance);
+    if (size === 0) return null;
+    const [lower, upper, i, j] = rotatingSweepResult(wasm, size, 4);
+    return { lower, upper, faces: [i, j] };
 }

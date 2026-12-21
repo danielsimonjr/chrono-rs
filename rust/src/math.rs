@@ -4,6 +4,7 @@
 use core::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 
 mod planar;
+mod vector;
 pub use planar::{PlanarHull, Vec2};
 
 // Platform hypot implementations can differ by one bit. That changes
@@ -93,17 +94,9 @@ impl Vec3 {
 
     /// Chrono uses the positive x axis for a vector of zero length.
     #[must_use]
-    pub fn normalized(self) -> Self {
-        let length = self.norm();
-        if length < f64::MIN_POSITIVE {
-            Self::X
-        } else if length.is_infinite() && self.is_finite() {
-            // A representable direction can have an unrepresentable length.
-            let scaled = self / f64::MAX;
-            scaled / scaled.norm()
-        } else {
-            self / length
-        }
+    pub fn normalized(mut self) -> Self {
+        self.normalize();
+        self
     }
 }
 

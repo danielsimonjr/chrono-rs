@@ -1,5 +1,6 @@
-//! ChFunctionSequence and shared ChFunctionRotationAxis archives. Shared child functions are keyed
-//! by Chrono object ID, independently of their position in the sequence.
+//! Sequences shared by XYZ position and rotation commands. Child functions
+//! are keyed by Chrono object ID, independently of their position in the sequence.
+mod positions;
 use super::{vector, Functions, Metadata, Object, Vec3, MAX_BYTES};
 use crate::{
     functions::Sample,
@@ -72,8 +73,8 @@ fn sampler<'a>(
     }
 }
 
-// In an archive of rotation commands the first angle owns the sequence.
-// Keep references in the original document so edits are visible on every axis.
+// The sequence is defined either on the first rotation command or on
+// the first XYZ command's X coordinate. Other uses are typed references.
 fn definition(root: &Object) -> Option<(&Object, Vec<Vec3>)> {
     if root.only_keys(&["sequence"]) {
         let seq = root.object("sequence")?;
@@ -81,10 +82,18 @@ fn definition(root: &Object) -> Option<(&Object, Vec<Vec3>)> {
             .then_some((seq, Vec::new()));
     }
     let commands = root.objects("commands")?;
-    if !root.only_keys(&["commands"]) || commands.len() > 4096 {
+    if !root.only_keys(&["commands", "positions"]) || commands.len() > 4096 {
         return None;
     }
-    let seq = commands.first()?.object("fangle")?;
+    let angle = commands.first()?.object("fangle")?;
+    let seq = if angle.contains("_object_ID") {
+        angle
+    } else {
+        root.objects("positions")?.first()?.object("px")?
+    };
+    if seq.string("_type")? != "ChFunctionSequence" {
+        return None;
+    }
     let id = seq.id("_object_ID")?;
     let mut axes = Vec::with_capacity(commands.len());
     for (i, command) in commands.iter().enumerate() {
@@ -104,7 +113,7 @@ fn definition(root: &Object) -> Option<(&Object, Vec<Vec3>)> {
             || !axis.only_keys(&["_version_N6chrono9ChVector3IdEE", "x", "y", "z"])
             || axis.contains("_version_N6chrono9ChVector3IdEE") != (i == 0)
             || angle.string("_type")? != "ChFunctionSequence"
-            || (i != 0 && angle.id("_reference_ID")? != id)
+            || (!std::ptr::eq(angle, seq) && angle.id("_reference_ID")? != id)
         {
             return None;
         }
@@ -120,6 +129,13 @@ fn definition(root: &Object) -> Option<(&Object, Vec<Vec3>)> {
 fn definition_mut(root: &mut Object) -> Option<&mut Object> {
     if root.contains("sequence") {
         root.object_mut("sequence")
+    } else if root
+        .objects("commands")?
+        .first()?
+        .object("fangle")?
+        .contains("_reference_ID")
+    {
+        root.objects_mut("positions")?.first_mut()?.object_mut("px")
     } else {
         root.objects_mut("commands")?
             .first_mut()?
@@ -127,10 +143,12 @@ fn definition_mut(root: &mut Object) -> Option<&mut Object> {
     }
 }
 
-/// A nonempty `{"sequence": ...}` ChArchiveJSON document with constant,
-/// ramp, sine, nested operator or automatic cubic fillet segments.
+/// A nonempty `{"sequence": ...}` ChArchiveJSON document with scalar
+/// profiles, nested operators or automatic cubic fillet segments.
 /// Alternatively, `{"commands": [...]}` can contain up to 4096 distinct
 /// ChFunctionRotationAxis objects sharing the same sequence by reference.
+/// Optional `positions` contains up to 4096 ChFunctionPositionXYZFunctions
+/// records referring to the sequence, its child laws or additional scalar laws.
 /// Fillets are supported as direct sequence children, including aliases.
 /// Their saved width and endpoints are used until setup refits the joins.
 /// Operator graphs have at most
@@ -143,6 +161,7 @@ pub struct SequenceArchive {
     sequence: Sequence,
     declared_start: f64,
     axes: Vec<Vec3>,
+    positions: positions::Positions,
     times: Vec<f64>,
     ids: Vec<u32>,
     functions: Functions,
@@ -155,7 +174,8 @@ impl SequenceArchive {
         if text.len() > MAX_BYTES {
             return None;
         }
-        let root = Object::parse_archive(text)?;
+        let mut root = Object::parse_archive(text)?;
+        positions::repair_version(&mut root)?;
         Metadata::default().visit(&root)?;
         Self::read(root, false)
     }
@@ -240,6 +260,7 @@ impl SequenceArchive {
                 node.number("Iydtdt")?,
             ]);
         }
+        let positions = positions::Positions::read(&root, seq, &mut functions, &mut fillets)?;
         let sequence = if setup {
             let sample = functions.sequence_sampler(&ids);
             let mut sequence =
@@ -301,6 +322,7 @@ impl SequenceArchive {
             sequence,
             declared_start,
             axes,
+            positions,
             times,
             ids,
             functions,
@@ -370,7 +392,7 @@ impl SequenceArchive {
                     .iter_mut()
                     .any(|node| node.object_mut("fx").is_some_and(|fx| edit(fx, id, slope)))
             });
-        if !edited {
+        if !edited && !positions::edit(&mut root, |fx| edit(fx, id, slope)) {
             return false;
         }
         self.replace(root, false)
@@ -386,9 +408,16 @@ impl SequenceArchive {
         &self.axes
     }
 
+    // Motion commands need only the first two derivatives, even when
+    // the forward stencil for the third would cross a singularity.
+    fn motion(&self, time: f64) -> Option<Sample> {
+        self.sequence
+            .motion(time, sampler(&self.functions, &self.ids, &self.fillets))
+    }
+
     /// Evaluate the shared angle once and apply it to each rotation command.
     pub fn rotations(&self, t: f64) -> Option<Vec<RotationSample>> {
-        let angle = self.sample(t)?;
+        let angle = self.motion(t)?;
         self.axes
             .iter()
             .map(|&axis| RotationAxis::new(axis, |_| angle)?.evaluate(t))

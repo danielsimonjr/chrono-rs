@@ -138,6 +138,14 @@ impl Object {
         Some(())
     }
 
+    /// Add a missing version-zero class tag without rewriting an existing tag.
+    pub(crate) fn ensure_archive_version(&mut self, key: &str) -> Option<()> {
+        if !self.contains(key) {
+            self.0.insert(key.to_owned(), Value::Integer("0".into()));
+        }
+        (self.id(key)? == 0).then_some(())
+    }
+
     /// Replace a populated numeric array in a staged archive.
     pub(crate) fn set_archive_numbers(&mut self, key: &str, values: &[f64]) -> Option<()> {
         let Value::VehicleNumbers(current) = self.0.get_mut(key)? else {

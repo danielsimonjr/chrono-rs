@@ -348,3 +348,39 @@ pub extern "C" fn sequence_archive_ids() -> usize {
         })
     })
 }
+
+/// Function IDs for the X, Y and Z scalar channels of each XYZ command.
+#[no_mangle]
+pub extern "C" fn sequence_archive_position_ids() -> usize {
+    SEQUENCE.with_borrow(|slot| {
+        let Some(seq) = slot else { return 0 };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend(
+                seq.position_ids()
+                    .as_flattened()
+                    .iter()
+                    .copied()
+                    .map(f64::from),
+            );
+            data.len()
+        })
+    })
+}
+
+/// Each output record contains three XYZ vectors, position then both rates.
+#[no_mangle]
+pub extern "C" fn sequence_archive_positions(t: f64) -> usize {
+    let Some(samples) = SEQUENCE.with_borrow(|slot| slot.as_ref()?.positions(t)) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        for sample in samples {
+            for v in [sample.position, sample.velocity, sample.acceleration] {
+                data.extend([v.x, v.y, v.z]);
+            }
+        }
+        data.len()
+    })
+}

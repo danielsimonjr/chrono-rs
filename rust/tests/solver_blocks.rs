@@ -1,10 +1,10 @@
 //! Non-diagonal inverse inertia and mixed ADMM.
 #[path = "common/admm.rs"]
-mod admm;
+pub mod admm;
 
 #[test]
 fn coupled_body_reactions() {
-    admm::replay(include_str!("solver-blocks.csv"), false, true);
+    admm::replay(include_str!("solver-blocks.csv"), admm::Fixture::Blocks);
 }
 
 use chrono_rs::solver::{Admm, AdmmOptions, Constraint, SolveError};

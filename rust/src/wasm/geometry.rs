@@ -2,7 +2,9 @@
 //! each array before any further Wasm operation can grow linear memory.
 use crate::{
     curve::BezierCurve,
-    geometry::{CachedContact, ContactManifold, ManifoldPoint, ScalarContact, TrianglePair},
+    geometry::{
+        CachedContact, CollisionMesh, ContactManifold, ManifoldPoint, ScalarContact, TrianglePair,
+    },
     math::{Frame, Quat, Vec3},
     surface::TriangleMesh,
 };
@@ -406,6 +408,15 @@ pub extern "C" fn triangle_sweep(ra: f64, rb: f64) -> f64 {
     })
 }
 
+fn sweep_shapes(
+    input: &mut &[f64],
+    [nva, nta, nvb, ntb]: [usize; 4],
+) -> Option<[CollisionMesh; 2]> {
+    let a = CollisionMesh::new(read_surface(input, nva, nta, CollisionMesh::MAX_ELEMENTS)?)?;
+    let b = CollisionMesh::new(read_surface(input, nvb, ntb, CollisionMesh::MAX_ELEMENTS)?)?;
+    Some([a, b])
+}
+
 #[no_mangle]
 pub extern "C" fn mesh_sweep(
     nva: usize,
@@ -415,22 +426,10 @@ pub extern "C" fn mesh_sweep(
     ra: f64,
     rb: f64,
 ) -> i32 {
-    use crate::geometry::CollisionMesh;
     DATA.with_borrow_mut(|data| {
         let read = || {
             let mut input = data.as_slice();
-            let a = CollisionMesh::new(read_surface(
-                &mut input,
-                nva,
-                nta,
-                CollisionMesh::MAX_ELEMENTS,
-            )?)?;
-            let b = CollisionMesh::new(read_surface(
-                &mut input,
-                nvb,
-                ntb,
-                CollisionMesh::MAX_ELEMENTS,
-            )?)?;
+            let [a, b] = sweep_shapes(&mut input, [nva, nta, nvb, ntb])?;
             let (&[ax, ay, az, bx, by, bz], poses) = input.split_first_chunk::<6>()?;
             let (fa, fb) = contact_poses(poses)?;
             a.sweep_translation(
@@ -476,6 +475,54 @@ pub extern "C" fn rotating_triangle_sweep(ra: f64, rb: f64, tolerance: f64) -> i
                 data.clear();
                 data.extend([interval.lower, interval.upper]);
                 2
+            }
+            Ok(None) => 0,
+            Err(RotationSweepError::InvalidInput) => -1,
+            Err(RotationSweepError::NonConvergence) => -2,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn rotating_mesh_sweep(
+    nva: usize,
+    nta: usize,
+    nvb: usize,
+    ntb: usize,
+    ra: f64,
+    rb: f64,
+    tolerance: f64,
+) -> i32 {
+    use crate::geometry::RotationSweepError;
+    DATA.with_borrow_mut(|data| {
+        let mut input = data.as_slice();
+        let Some([a, b]) = sweep_shapes(&mut input, [nva, nta, nvb, ntb]) else {
+            return -1;
+        };
+        let Some((vectors, poses)) = input.split_first_chunk::<12>() else {
+            return -1;
+        };
+        let Some((fa, fb)) = contact_poses(poses) else {
+            return -1;
+        };
+        let v = |i: usize| Vec3::new(vectors[i], vectors[i + 1], vectors[i + 2]);
+        match a.sweep_rotation(
+            &b,
+            [fa, fb],
+            [v(0), v(3)],
+            [v(6), v(9)],
+            [ra, rb],
+            tolerance,
+        ) {
+            Ok(Some(hit)) => {
+                data.clear();
+                data.extend([
+                    hit.lower,
+                    hit.upper,
+                    hit.faces[0] as f64,
+                    hit.faces[1] as f64,
+                ]);
+                4
             }
             Ok(None) => 0,
             Err(RotationSweepError::InvalidInput) => -1,

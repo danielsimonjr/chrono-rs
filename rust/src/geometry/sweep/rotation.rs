@@ -20,6 +20,8 @@ pub enum RotationSweepError {
 
 use RotationSweepError::{InvalidInput, NonConvergence};
 
+pub(in crate::geometry) const MAX_ANGLE: f64 = 1024. * std::f64::consts::TAU;
+
 struct Turn {
     points: Face,
     axis: Vec3,
@@ -33,7 +35,7 @@ impl Turn {
         if !frame.rotation.is_finite()
             || frame.rotation.norm() < f64::MIN_POSITIVE
             || !angle.is_finite()
-            || angle > 1024. * std::f64::consts::TAU
+            || angle > MAX_ANGLE
         {
             return Err(InvalidInput);
         }
@@ -149,6 +151,27 @@ pub fn rotating_triangle_sweep(
     radii: [f64; 2],
     tolerance: f64,
 ) -> Result<Option<ImpactInterval>, RotationSweepError> {
+    let mut budget = 1 << 14;
+    rotation_with_budget(
+        triangles,
+        frames,
+        travel,
+        spin,
+        radii,
+        tolerance,
+        &mut budget,
+    )
+}
+
+pub(in crate::geometry) fn rotation_with_budget(
+    triangles: [Face; 2],
+    frames: [Frame; 2],
+    travel: [Vec3; 2],
+    spin: [Vec3; 2],
+    radii: [f64; 2],
+    tolerance: f64,
+    budget: &mut usize,
+) -> Result<Option<ImpactInterval>, RotationSweepError> {
     let radius = radii[0] + radii[1];
     if !(tolerance > 0. && tolerance <= 1.) {
         return Err(InvalidInput);
@@ -219,6 +242,9 @@ pub fn rotating_triangle_sweep(
         }
         let width = right.t - left.t;
         let mid = sample(left.t + 0.5 * width);
+        if *budget == 0 {
+            return Err(NonConvergence);
+        }
         if mid.t <= left.t || mid.t >= right.t || remaining == 0 {
             // A dyadic split can land just before impact. Projection slack
             // then keeps that leaf unresolved while a confirmed hit is
@@ -234,6 +260,7 @@ pub fn rotating_triangle_sweep(
             return Err(NonConvergence);
         }
         remaining -= 1;
+        *budget -= 1;
         let da = a.deviation(width);
         let db = b.deviation(width);
         // Only the component of the test axis perpendicular to each

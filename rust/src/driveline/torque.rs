@@ -49,6 +49,55 @@ fn axle_torques(train: &Train, differential: usize, clutch: usize) -> Option<[f6
     ])
 }
 
+/// Signed instantaneous power in watts at a symmetric axle differential.
+/// Uses current speeds and the most recent reactions. Query immediately
+/// after stepping, before changing shaft speeds or the link topology.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DifferentialPower {
+    /// Power entering from the carrier. Excludes the carrier's own inertia.
+    pub input: f64,
+    /// Power delivered to the left and right half-shafts, including the lock.
+    pub outputs: [f64; 2],
+    /// Power dissipated by sliding at the locking clutch, positive for loss.
+    /// Unclamped to expose roundoff and inconsistent input states.
+    pub lock_loss: f64,
+}
+
+/// Measure the power split using the same pair of link IDs as [spindle_torque].
+/// For a satisfied planetary row, input equals both outputs plus locking loss.
+/// Half-shaft speeds have the opposite sign to spindle speeds.
+pub fn differential_power(
+    train: &Train,
+    differential: usize,
+    clutch: usize,
+) -> Option<DifferentialPower> {
+    let [left, right] = axle_torques(train, differential, clutch)?;
+    let link = *train.links.get(differential)?;
+    let Link::Planetary { a, b, c, .. } = link else {
+        return None;
+    };
+    let [carrier, _, _] = link.planetary_torques(*train.reactions.get(differential)?)?;
+    let [wc, wl, wr] = [a, b, c].map(|i| {
+        let shaft = train.shafts[i];
+        if shaft.fixed {
+            0.
+        } else {
+            shaft.speed
+        }
+    });
+    let input = -carrier * wc;
+    let outputs = [-left * wl, -right * wr];
+    let lock_loss = train.reactions[clutch] * (wr - wl);
+    [input, outputs[0], outputs[1], lock_loss]
+        .into_iter()
+        .all(f64::is_finite)
+        .then_some(DifferentialPower {
+            input,
+            outputs,
+            lock_loss,
+        })
+}
+
 impl ShaftDriveline {
     /// Left then right spindle torques (N·m) for each driven axle in assembly order.
     pub fn spindle_torques(&self, train: &Train) -> Option<Vec<f64>> {
@@ -134,7 +183,14 @@ mod tests {
     fn clutch_redistributes_torque_without_changing_total() {
         for (modulation, expected) in [(0., [-2., -2.]), (0.125, [-1.5, -2.5]), (1., [-1., -3.])] {
             let mut train = axle(modulation);
+            assert!(differential_power(&train, 0, 1).is_none());
             train.step(1.).unwrap();
+            let p = differential_power(&train, 0, 1).unwrap();
+            assert!((p.input - 8.).abs() < 1e-9);
+            assert!((p.input - p.outputs.iter().sum::<f64>() - p.lock_loss).abs() < 1e-9);
+            let loss = if modulation == 0.125 { 0.5 } else { 0. };
+            assert!((p.lock_loss - loss).abs() < 1e-9);
+            assert!(differential_power(&train, 1, 0).is_none());
             for (right, target) in [false, true].into_iter().zip(expected) {
                 let torque = spindle_torque(&train, 0, 1, right).unwrap();
                 assert!((torque - target).abs() < 1e-9);

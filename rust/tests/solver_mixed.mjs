@@ -7,7 +7,7 @@ import { replay } from "./common/admm.mjs";
 const source = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("solver-mixed.csv", import.meta.url), "utf8");
-await replay(source, csv, false);
+await replay(source, csv, "mixed");
 
 const lock = { jacobian: [[0, 1]], bias: 1, compliance: .25 };
 for (const rhoBilaterals of [0, -1, NaN, Infinity]) {

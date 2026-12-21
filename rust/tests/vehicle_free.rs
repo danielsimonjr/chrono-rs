@@ -4,6 +4,7 @@ use chrono_rs::{
     axle::ReducedSpec,
     chassis::ChassisSpec,
     coupled::Couplings,
+    driveline::{differential_power, ShaftSpec},
     joints::Solver,
     math::{Frame, Quat, Vec3},
     physics::System,
@@ -21,6 +22,7 @@ const FRONT: &str =
 const REAR: &str =
     include_str!("../../data/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneReducedRear.json");
 const FIALA: &str = include_str!("../../data/vehicle/hmmwv/tire/HMMWV_FialaTire.json");
+const DRIVE: &str = include_str!("../../data/vehicle/hmmwv/driveline/HMMWV_Driveline2WD.json");
 const RIM: &str = include_str!("../../data/vehicle/hmmwv/wheel/HMMWV_Wheel.json");
 
 fn xyz(v: Vec3) -> [f64; 3] {
@@ -35,16 +37,33 @@ fn momentum(world: &System) -> Vec3 {
 
 #[test]
 fn free_chassis_and_both_axles() {
-    sweep(0.05, None, false, include_str!("vehicle-free.csv"));
-    sweep(0.08, Some(0.6), false, include_str!("vehicle-limited.csv"));
+    sweep(0.05, None, Drive::Bare, include_str!("vehicle-free.csv"));
+    sweep(
+        0.08,
+        Some(0.6),
+        Drive::Bare,
+        include_str!("vehicle-limited.csv"),
+    );
 }
 
 #[test]
 fn split_friction_with_mounted_tires() {
-    sweep(0.05, None, true, include_str!("vehicle-road.csv"));
+    sweep(0.05, None, Drive::Tires, include_str!("vehicle-road.csv"));
 }
 
-fn sweep(amplitude: f64, limit: Option<f64>, road: bool, csv: &str) {
+#[test]
+fn powered_rear_differential_under_acceleration_and_braking() {
+    sweep(0.05, None, Drive::Rear, include_str!("vehicle-powered.csv"));
+}
+
+enum Drive {
+    Bare,
+    Tires,
+    Rear,
+}
+
+fn sweep(amplitude: f64, limit: Option<f64>, drive: Drive, csv: &str) {
+    let road = !matches!(drive, Drive::Bare);
     let mut world = System::new(-9.81 * Vec3::Z);
     world.joint_solver = Solver::BarzilaiBorwein;
     let mut train = Train::default();
@@ -103,6 +122,18 @@ fn sweep(amplitude: f64, limit: Option<f64>, road: bool, csv: &str) {
             ));
         }
     }
+    let line = matches!(drive, Drive::Rear).then(|| {
+        ShaftSpec::from_json(DRIVE)
+            .unwrap()
+            .install(
+                &world,
+                &mut train,
+                &mut couplings,
+                base,
+                &[corners[2].4, corners[3].4],
+            )
+            .unwrap()
+    });
     let loads = [6200., 5500., 5200., 5900.];
     let mass = world.bodies().iter().map(|b| b.mass()).sum::<f64>();
 
@@ -146,7 +177,12 @@ fn sweep(amplitude: f64, limit: Option<f64>, road: bool, csv: &str) {
                 world.body_mut(spindle).unwrap().apply_force(force);
                 applied += force;
             }
-            train.shafts[shaft].torque = torques[i];
+            if line.is_none() {
+                train.shafts[shaft].torque = torques[i];
+            }
+        }
+        if let Some(line) = &line {
+            train.shafts[line.drive].torque = if step <= 80 { 350. } else { -250. };
         }
         let old = momentum(&world);
         couplings.step(&mut world, &mut train, DT).unwrap();
@@ -194,6 +230,28 @@ fn sweep(amplitude: f64, limit: Option<f64>, road: bool, csv: &str) {
                 values.extend(xyz(s.moment));
             }
         }
+        if let Some(line) = &line {
+            let (input, output, housing) = couplings.gearbox_reactions(line.gears[0]).unwrap();
+            let shaft = train.shafts[line.drive];
+            let torques = line.spindle_torques(&train).unwrap();
+            let power = differential_power(&train, line.differentials[0], line.locks[0]).unwrap();
+            // The open differential splits torque equally, but differing rear
+            // wheel speeds make the two power flows unequal.
+            assert_eq!(torques[0], torques[1]);
+            assert_eq!(power.lock_loss, 0.);
+            assert_eq!(power.input.signum(), shaft.torque.signum());
+            if step == 80 {
+                assert!((power.outputs[0] - power.outputs[1]).abs() > 20.);
+            }
+            assert!((power.input - power.outputs.iter().sum::<f64>()).abs() < 1e-7);
+            values.extend([shaft.torque, shaft.speed, input, output]);
+            values.extend(xyz(housing));
+            values.push(train.shafts[line.carriers[0]].speed);
+            values.extend(torques);
+            values.push(power.input);
+            values.extend(power.outputs);
+            values.push(power.lock_loss);
+        }
         let expected: Vec<f64> = rows
             .next()
             .unwrap()
@@ -203,9 +261,10 @@ fn sweep(amplitude: f64, limit: Option<f64>, road: bool, csv: &str) {
         assert_eq!(values.len(), expected.len());
         for (i, (x, y)) in values.into_iter().zip(expected).enumerate() {
             let tolerance = match i.checked_sub(17).map(|k| k % if road { 25 } else { 13 }) {
-                Some(9) => 1e-4,  // shock force
-                Some(10) => 1e-3, // tie force
-                Some(12) => 1e-7, // shaft torque
+                _ if i >= 117 => 1e-6, // powered driveline
+                Some(9) => 1e-4,       // shock force
+                Some(10) => 1e-3,      // tie force
+                Some(12) => 1e-7,      // shaft torque
                 Some(19..=24) => 1e-4,
                 _ => 1e-9,
             };

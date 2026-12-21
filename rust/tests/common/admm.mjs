@@ -2,12 +2,17 @@
 import assert from "node:assert/strict";
 import { solveAdmmContacts, solveAdmmBlocks } from "../../web/chrono.mjs";
 
-export async function replay(source, csv, scaled, blocks = false) {
+export async function replay(source, csv, fixture) {
+    const scaled = fixture === "precondition";
+    const customSteps = fixture === "steps";
+    const blocks = customSteps || fixture === "blocks";
+    const policies = customSteps ? 3 : 2;
     const solve = blocks ? solveAdmmBlocks : solveAdmmContacts;
     const lines = csv.trim().split("\n");
-    assert.equal(lines.length, blocks ? 8 : scaled ? 4 : 3);
+    assert.equal(lines.length, { mixed: 3, precondition: 4, blocks: 8, steps: 4 }[fixture]);
     const epsilon = blocks || scaled ? 1e-11 : 1e-9;
-    for (const [scene, line] of lines.entries()) {
+    for (const [index, line] of lines.entries()) {
+        const scene = customSteps ? 2 * index + 1 : index;
         const precondition = scaled || scene >= 4;
         const values = line.split(",").map(Number);
         let cursor = 0;
@@ -21,17 +26,22 @@ export async function replay(source, csv, scaled, blocks = false) {
             const jacobian = take(n).map((x, j) => [j, x]);
             return { jacobian, bias, compliance, unilateral: i >= 3 && i % 3 === 0 };
         });
-        for (let trial = 0; trial < 12; trial++) {
+        for (let trial = 0; trial < 6 * policies; trial++) {
             const [mode, maxIterations, tolerance, iterations, primal, dual] = take(6);
             assert.equal(mode, Math.floor(trial / 3));
-            const options = { maxIterations, primalTolerance: tolerance, dualTolerance: tolerance,
-                acceleration: mode >= 2 ? "nesterov" : "basic", adaptive: mode % 2 === 1,
-                friction: Array(contacts).fill(mu) };
+            const options = { maxIterations, primalTolerance: tolerance, dualTolerance: customSteps ? .2 * tolerance : tolerance,
+                acceleration: mode >= policies ? "nesterov" : "basic", friction: Array(contacts).fill(mu) };
+            if (customSteps) {
+                const policy = ["balanced-unscaled", "balanced-fast", "balanced-range"][mode % 3];
+                options.stepAdjustment = { policy, each: 3, threshold: 1.125, maxFactor: 2.25 };
+            } else {
+                options.adaptive = mode % 2 === 1;
+            }
             if (precondition) options.precondition = true;
             if (blocks || precondition || scene === 2) options.rhoBilaterals = rhoBilaterals;
             const out = await solve(source, inverse, free, rows, options);
             assert.equal(out.iterations, iterations);
-            assert.equal(out.converged, tolerance > 0);
+            assert.equal(out.converged, primal < tolerance && dual < options.dualTolerance);
             const expected = [primal, dual, ...take(n + m)];
             [out.primal, out.dual, ...out.velocity, ...out.lambda].forEach((x, i) => {
                 assert.ok(Math.abs(x - expected[i]) < epsilon,
@@ -51,11 +61,12 @@ export async function replay(source, csv, scaled, blocks = false) {
                 const prior = rows.map((row, k) => ({ ...row, lambda: replay ? expected[2 + n + k] : out.lambda[k] }));
                 const warmVelocity = replay ? expected.slice(2, 2 + n) : out.velocity;
                 const repeated = await solve(source, inverse, changed, prior, {
-                    ...options, maxIterations: count, primalTolerance: 0, dualTolerance: 0, warmVelocity
+                    ...options, maxIterations: count, primalTolerance: customSteps ? 1e-12 : 0,
+                    dualTolerance: customSteps ? 2e-13 : 0, warmVelocity
                 });
                 assert.equal(repeated.iterations, count);
                 assert.equal(repeated.converged, false);
-                const tolerance = !replay && mode >= 2 && rhoBilaterals < 1e-6 ? 1e-7 : epsilon;
+                const tolerance = !replay && mode >= policies && rhoBilaterals < 1e-6 ? 1e-7 : epsilon;
                 [repeated.primal, repeated.dual, ...repeated.velocity, ...repeated.lambda].forEach((x, i) => {
                     assert.ok(Math.abs(x - reference[i]) < tolerance,
                         `warm scene ${scene} trial ${trial} field ${i}: ${x} vs ${reference[i]}`);
