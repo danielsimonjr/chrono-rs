@@ -26,6 +26,11 @@ measure inventory status and cannot be converted to a completion percentage.
 The inventory has 40 rows, including 1 external dependency group outside these totals.
 <!-- inventory:end -->
 
+Use the [source and test index](PARITY_SOURCES.md) to find a C++ starting
+point, available Rust implementations, native and Wasm tests, and a proposed
+comparison for each area. Export the index from the repository root with
+`node rust/check-parity.mjs --csv > parity.csv`.
+
 **What runs today.** The [core source map](#core-source-map) links tested operations in all 31 C++ function implementations. The [core numerics tests](#core-numerics) cover scalar motion laws, curve geometry, quadrature and rotations. The [mesh-pair comparison](#mesh-pair-reference-check)
 covers 31,782 ordered placements. The [smooth contact comparison](#sliding-and-separation-of-two-free-xyz-triangles-under-smooth-contact)
 checks sliding, the friction cap and separation. The [implicit two-body test](#two-moving-bodies-connected-through-a-bar)
@@ -124,7 +129,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [core-tensor](tests/core-tensor.csv) | 8 × 52 | Stress and engineering strain, invariants, principal stresses, rotation and work | [Rust](tests/core_tensor.rs) · [Wasm](tests/core_tensor.mjs) | [#162](https://github.com/danielsimonjr/chrono_rs/pull/162) |
 | [core-random](tests/core-random.csv) | 84 × 13 | Four seeds, seven distribution types and cumulative probabilities | [Rust](tests/core_random.rs) · [Wasm](tests/core_random.mjs) | [#162](https://github.com/danielsimonjr/chrono_rs/pull/162) |
 | [core-edits](tests/core-edits.csv) | 132 × 16 | Composite path edits, projection, convergence and reconstructed schedules | [Rust](tests/core_edits.rs) · [Wasm](tests/core_edits.mjs) | [#162](https://github.com/danielsimonjr/chrono_rs/pull/162) |
-| [core-archive](tests/core-archive.csv) | 56 × 19 | JSON assembly identity, flywheel motion and signed torques | [Rust](tests/core_archive.rs) · [Wasm](tests/core_archive.mjs) | [Generator](../src/tests/rust/core-archive.sh) |
+| [core-archive](tests/core-archive.csv) | 56 × 19 | JSON assembly identity, flywheel motion and signed torques | [Rust](tests/core_archive.rs) · [Wasm](tests/core_archive.mjs) | [#163](https://github.com/danielsimonjr/chrono_rs/pull/163) |
 
 ## P0 verification
 
@@ -212,8 +217,11 @@ When changing a row, record the supported subset, a runnable regression and the 
 Run `node rust/check-parity.mjs` to check the summary, reference CSV
 dimensions, finite samples and replay links. In a full checkout it also
 checks generator paths and coverage of top-level C++ source directories.
-Run `node rust/check-parity.mjs --write` to refresh the counts after
-changing area status. These checks validate the inventory structure.
+When adding or moving an area, edit the corresponding row under its track
+in [the source index](PARITY_SOURCES.md). Keep its files and proposed
+comparison current. Run `node rust/check-parity.mjs --write` to refresh
+the counts and copy priorities and statuses from this inventory into the
+index. These checks validate the inventory structure and file paths.
 The numerical comparisons run separately in Cargo and Node.js.
 
 ## Core numerics
