@@ -3201,8 +3201,12 @@ for positions (m) and velocities (m/s).
 
 Each solve rotates the setup stiffness into the incoming frame and
 holds that rotation fixed. The matrix is symmetric and retains the
-setup geometry after relaxation. The comparison covers one undamped
-solid without contacts. Static analysis remains linear.
+setup geometry after relaxation. Repeat the driver with
+`--damped` and compare against `rust/tests/fea-tetra-damped.csv`.
+The second run uses α = 0.5/s and β = 0.02 s. The incoming force includes
+both elastic and viscous contributions. Chrono also includes the damping
+matrix in the linear system. Both traces cover a single solid without
+contacts. Static analysis remains linear.
 
 ### Moving a skin node out of contact and back
 

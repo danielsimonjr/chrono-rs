@@ -2,7 +2,7 @@
 //! Bars carry axial tension and compression with stiffness-proportional damping.
 //! All quantities use SI units. No bending stiffness or rotational DOFs are present.
 
-use crate::math::Vec3;
+use crate::{math::Vec3, tetra::Rayleigh};
 
 mod edge;
 mod projection;
@@ -140,9 +140,51 @@ impl Bar {
 pub(crate) struct Solid {
     pub ids: [usize; 4],
     pub element: crate::tetra::Tetra,
+    pub damping: Rayleigh,
 }
 
 impl Solid {
+    pub(crate) fn damping_forces(
+        &self,
+        nodes: &[Node],
+        corotated: bool,
+        fixed_only: bool,
+    ) -> Result<[Vec3; 4], Error> {
+        let velocities = self.ids.map(|i| {
+            if fixed_only && !nodes[i].fixed {
+                Vec3::ZERO
+            } else {
+                nodes[i].velocity
+            }
+        });
+        if corotated {
+            return self
+                .element
+                .rayleigh_tangent(
+                    self.ids.map(|i| nodes[i].position),
+                    velocities,
+                    self.damping,
+                    0.,
+                    0.,
+                )
+                .map(|(forces, _)| forces)
+                .map_err(|_| Error::InvalidTetra);
+        }
+        let mut forces = velocities.map(|v| v * (-self.element.nodal_mass() * self.damping.alpha));
+        if self.damping.beta != 0. {
+            for (force, restoring) in forces
+                .iter_mut()
+                .zip(self.element.internal_forces(velocities))
+            {
+                *force += restoring * self.damping.beta;
+            }
+        }
+        if !forces.iter().all(|f| f.is_finite()) {
+            return Err(Error::NonFinite);
+        }
+        Ok(forces)
+    }
+
     fn corotated(&self, nodes: &[Node]) -> Result<crate::tetra::Corotated, Error> {
         let positions = self.ids.map(|i| nodes[i].position);
         let references = self.ids.map(|i| nodes[i].reference);
@@ -356,7 +398,11 @@ impl Mesh {
         .map_err(|_| Error::InvalidTetra)?;
         self.add_element_mass(ids, element.nodal_mass())?;
         let id = self.solids.len();
-        self.solids.push(Solid { ids, element });
+        self.solids.push(Solid {
+            ids,
+            element,
+            damping: Rayleigh::default(),
+        });
         Ok(id)
     }
 
@@ -378,6 +424,21 @@ impl Mesh {
             .get(id)
             .ok_or(Error::InvalidTetra)?
             .corotated(&self.nodes)
+    }
+
+    /// Set mass and stiffness proportional damping on one tetrahedron.
+    pub fn set_tetra_damping(&mut self, id: usize, damping: Rayleigh) -> Result<(), Error> {
+        damping.validate().map_err(|_| Error::InvalidTetra)?;
+        self.solids.get_mut(id).ok_or(Error::InvalidTetra)?.damping = damping;
+        Ok(())
+    }
+
+    /// World-space damping forces in input node order, excluding elastic forces.
+    pub fn tetra_damping_forces(&self, id: usize) -> Result<[Vec3; 4], Error> {
+        self.solids
+            .get(id)
+            .ok_or(Error::InvalidTetra)?
+            .damping_forces(&self.nodes, self.corotated, false)
     }
 
     /// Select corotated tetrahedral forces for dynamic steps.
@@ -568,13 +629,19 @@ impl Mesh {
             self.forces[bar.b] -= internal;
         }
         for solid in &self.solids {
-            let forces = if self.corotated {
+            let mut forces = if self.corotated {
                 solid.corotated(&self.next)?.forces
             } else {
                 solid
                     .element
                     .internal_forces(solid.displacement(&self.next))
             };
+            if solid.damping != Rayleigh::default() {
+                let damping = solid.damping_forces(&self.next, self.corotated, false)?;
+                for (force, drag) in forces.iter_mut().zip(damping) {
+                    *force += drag;
+                }
+            }
             for (id, force) in solid.ids.into_iter().zip(forces) {
                 self.forces[id] += force;
             }

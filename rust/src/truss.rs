@@ -72,7 +72,7 @@ impl Mesh {
     }
 
     /// Match ChTimestepperEulerImplicitLinearized by including the incoming
-    /// bar damping force in the residual as well as the damping tangent.
+    /// bar and tetrahedron damping forces in the residual as well as the damping tangent.
     pub fn step_chrono_implicit(&mut self, dt: f64) -> Result<(), AnalysisError> {
         self.implicit_step(dt, true)
     }
@@ -122,11 +122,13 @@ impl Mesh {
                 }
             }
         }
+        let mut tolerance = 1e-11;
         for solid in &self.solids {
             let frozen;
             let mut stiffness = solid.element.stiffness();
+            let mut scale = step.map_or(1., |dt| dt * dt);
             if let Some(dt) = step {
-                let forces = if self.corotated() {
+                let mut forces = if self.corotated() {
                     let positions = solid.ids.map(|i| self.nodes[i].position);
                     let reference = solid.ids.map(|i| self.nodes[i].reference);
                     let (state, matrix) = solid
@@ -141,6 +143,27 @@ impl Mesh {
                         .element
                         .internal_forces(solid.displacement(&self.nodes))
                 };
+                let damping = solid.damping;
+                if damping.alpha != 0. || damping.beta != 0. {
+                    // Limit accumulated velocity error from successive damped solves.
+                    tolerance = 1e-13;
+                    let viscous =
+                        solid.damping_forces(&self.nodes, self.corotated(), !incoming_damping)?;
+                    for (force, drag) in forces.iter_mut().zip(viscous) {
+                        *force += drag;
+                    }
+                    // Freeze the incoming rotation for both K and beta K.
+                    // Only this tetrahedron's lumped mass contributes to alpha M.
+                    scale += dt * damping.beta;
+                    if damping.alpha != 0. {
+                        let diagonal = dt * damping.alpha * solid.element.nodal_mass();
+                        for base in solid.ids.into_iter().filter_map(|id| bases[id]) {
+                            for j in base..base + 3 {
+                                entries.push((j, j, diagonal));
+                            }
+                        }
+                    }
+                }
                 for (id, force) in solid.ids.into_iter().zip(forces) {
                     if let Some(base) = bases[id] {
                         for (j, v) in [force.x, force.y, force.z].into_iter().enumerate() {
@@ -149,7 +172,6 @@ impl Mesh {
                     }
                 }
             }
-            let scale = step.map_or(1., |dt| dt * dt);
             assemble(
                 &mut entries,
                 &bases,
@@ -205,7 +227,7 @@ impl Mesh {
             Vec::new()
         } else {
             let matrix = CsrMatrix::from_triplets(rhs.len(), entries)?;
-            matrix.solve(&rhs, 1e-11, 2 * rhs.len() + 10)?
+            matrix.solve(&rhs, tolerance, 2 * rhs.len() + 10)?
         };
         let mut next = self.nodes.clone();
         for (id, (n, base)) in next.iter_mut().zip(bases).enumerate() {
@@ -319,6 +341,46 @@ mod tests {
         for (i, p) in positions.into_iter().enumerate() {
             assert_eq!(mesh.node(i).unwrap().position, p);
             assert_eq!(mesh.node(i).unwrap().velocity, Vec3::ZERO);
+        }
+    }
+
+    #[test]
+    fn tetra_implicit_damping_uses_element_mass_and_retained_support_speed() {
+        for corotated in [false, true] {
+            let mut mesh = Mesh::default();
+            for p in [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z] {
+                mesh.add_node(p, false).unwrap();
+            }
+            mesh.add_tetra([0, 1, 2, 3], 24., 96., 0.).unwrap();
+            mesh.solids[0].damping = crate::tetra::Rayleigh {
+                alpha: 2.,
+                beta: 0.25,
+            };
+            mesh.set_point_mass(1, 2.).unwrap();
+            mesh.set_corotated(corotated);
+            let axis = if corotated {
+                mesh.set_positions(&[(1, Vec3::Y), (2, -Vec3::X)]).unwrap();
+                Vec3::Y
+            } else {
+                Vec3::X
+            };
+            // Translate the entire support face to avoid exciting shear.
+            for i in [0, 2, 3] {
+                mesh.set_velocity(i, axis).unwrap();
+            }
+            mesh.set_velocity(1, axis * 2.).unwrap();
+            for i in [0, 2, 3] {
+                mesh.set_fixed_preserving_velocity(i, true).unwrap();
+            }
+
+            // Axial K = 16, D = 2 × 1 + 0.25 × 16 = 6.
+            // M + hD + h²K = 3 + 0.75 + 0.25 = 4. Both modes include
+            // the support's +4 N. Chrono also includes −6 × 2 N at node 1.
+            let mut chrono = mesh.clone();
+            mesh.step_implicit(0.125).unwrap();
+            chrono.step_chrono_implicit(0.125).unwrap();
+            assert!((mesh.node(1).unwrap().velocity - axis * (6.5 / 4.)).norm() < 1e-12);
+            assert!((chrono.node(1).unwrap().velocity - axis * (5. / 4.)).norm() < 1e-12);
         }
     }
 

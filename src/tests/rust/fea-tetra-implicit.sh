@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
-# Usage: bash fea-tetra-implicit.sh BUILD OUT (FEA-enabled shared Chrono_core)
+# Usage: bash fea-tetra-implicit.sh BUILD OUT [--damped] (FEA-enabled shared Chrono_core)
 # OUT/cpp.csv has 64 headerless rows of 38 fields:
 # step (1-based), end time, incoming internal forces[4][3], then
 # (end position xyz, end velocity xyz) for each node in index order.
-# Chrono steps an undamped tetrahedron with fixed base nodes 0,1,2
+# Chrono steps a tetrahedron with fixed base nodes 0,1,2
 # using linearized implicit Euler. Relax immediately before step 33.
+# By default damping is zero. With --damped, internal forces include
+# Rayleigh damping with mass factor 0.5 and stiffness factor 0.02.
 set -euo pipefail
+if (( $# > 3 )) || [[ $# == 3 && $3 != --damped ]]; then
+    echo "usage: $0 BUILD OUT [--damped]" >&2
+    exit 2
+fi
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
@@ -30,7 +36,7 @@ cat > "$out/tetra.cpp" <<'CPP'
 using namespace chrono;
 using namespace chrono::fea;
 
-int main() {
+int main(int argc, char**) {
     ChSystemSMC sys;
     sys.SetGravitationalAcceleration(VNULL);
     sys.SetNumThreads(1, 1, 1);
@@ -41,8 +47,10 @@ int main() {
     material->SetYoungModulus(400.);
     material->SetPoissonRatio(.25);
     material->SetDensity(16.);
-    material->SetRayleighDampingAlpha(0.);
-    material->SetRayleighDampingBeta(0.);
+    const double alpha = argc == 2 ? .5 : 0.;
+    const double beta = argc == 2 ? .02 : 0.;
+    material->SetRayleighDampingAlpha(alpha);
+    material->SetRayleighDampingBeta(beta);
     const ChVector3d initial[] = {VNULL, VECT_X, VECT_Y, VECT_Z};
     std::array<std::shared_ptr<ChNodeFEAxyz>, 4> nodes;
     for (int i = 0; i < 4; ++i) {
@@ -82,16 +90,21 @@ int main() {
         const auto v = tip->GetPosDt();
         ChMatrixDynamic<> K(12, 12);
         tetra->ComputeKRMmatricesGlobal(K, 1., 0., 0.);
+        ChMatrixDynamic<> H(12, 12);
+        tetra->ComputeKRMmatricesGlobal(H, dt * dt, dt, 1.);
+        ChMatrixDynamic<> expected = (dt * dt + dt * beta) * K;
+        expected.diagonal().array() += (1. + dt * alpha) * mass;
+        if (!((H - expected).norm() < 1e-12))
+            throw std::runtime_error("Unexpected Rayleigh damping matrix");
         // Lateral tip motion tilts the corotating frame and couples the free axes.
         if (step == 32 && !(std::abs(K(9, 11)) > 1e-3 && std::abs(K(10, 11)) > 1e-3))
             throw std::runtime_error("Expected off-diagonal tip stiffness");
         if (!sys.DoStepDynamics(dt))
             throw std::runtime_error("Implicit step failed");
-        // Check the free block of (M + dt^2 K) v_new = M v_old + dt F.
+        // Check (M + dt R + dt^2 K) v_new = M v_old + dt F on the free tip.
         const auto next = tip->GetPosDt();
         const ChVector3d total = load + ChVector3d(force(9), force(10), force(11));
-        const auto residual = mass * (next - v) - dt * total +
-                              ChVector3d(K.block<3,3>(9,9) * next.eigen()) * (dt * dt);
+        const auto residual = ChVector3d(H.block<3,3>(9,9) * next.eigen()) - mass * v - dt * total;
         if (!(residual.Length() < 1e-11 && (tip->GetPos() - p - dt * next).Length() < 1e-13))
             throw std::runtime_error("Implicit step residual exceeded tolerance");
 
@@ -108,4 +121,4 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$out/tetra.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/tetra"
-"$out/tetra" > "$out/cpp.csv"
+"$out/tetra" "${@:3}" > "$out/cpp.csv"

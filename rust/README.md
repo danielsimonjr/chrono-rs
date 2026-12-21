@@ -1971,8 +1971,24 @@ The same setting applies to `implicit` and `chronoImplicit` steps. Both
 evaluate the incoming elastic forces and hold the polar rotation fixed
 while assembling and solving for the new velocity. They reject an
 inverted result before updating time or nodes. The two methods differ
-in how they treat incoming bar damping. Static solves still use linear
+in how they treat incoming bar and tetrahedron damping. Static solves still use linear
 tetrahedra.
+
+Set Rayleigh damping per element with
+`mesh.setTetraDamping(id, { alpha: 0.5, beta: 0.02 })` or Rust
+`mesh.set_tetra_damping(id, Rayleigh { alpha: 0.5, beta: 0.02 })?`
+using `chrono_rs::tetra::Rayleigh`. Both values must be finite and
+nonnegative. Both default to zero. The mass term uses only the
+element's lumped nodal mass and α (1/s). The stiffness term uses β (s)
+and the linear or rotated stiffness selected by the mesh. Relaxation
+preserves the coefficients and clears velocity.
+
+Read the four world-space damping forces in newtons with
+`mesh.tetraDampingForces(id)` or Rust `mesh.tetra_damping_forces(id)?`.
+Add them to the elastic forces from `tetraCorotated` when corotation
+is enabled. Rust `Network::from_mesh` copies the coefficients.
+`Network::from_damped_mesh` overrides them, with an empty slice
+selecting zero solid damping.
 
 Set a free node's current world velocity in m/s with
 `mesh.setVelocity(id, [vx, vy, vz])` or Rust `Mesh::set_velocity`.
@@ -2012,7 +2028,7 @@ Use SI units. Optional bar `damping` is the stiffness-proportional coefficient i
 | `step(dt, "heun")` | `step_with(dt, ExplicitMethod::Heun)` | Heun averages the incoming and predicted velocities |
 | `step(dt, "rk4")` | `step_with(dt, ExplicitMethod::RungeKutta)` | Classical Runge–Kutta combines four stages |
 | `step(dt, "implicit")` | `step_implicit(dt)` | Implicit Euler with free-node damping evaluated at the new velocity |
-| `step(dt, "chronoImplicit")` | `step_chrono_implicit(dt)` | Chrono linearized implicit Euler with incoming bar damping in the force residual |
+| `step(dt, "chronoImplicit")` | `step_chrono_implicit(dt)` | Chrono linearized implicit Euler with incoming bar and tetrahedron damping in the force residual |
 
 Both implicit methods include the damping tangent in the matrix and
 use the stored speed of a fixed endpoint. Choose `chronoImplicit` for
