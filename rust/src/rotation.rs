@@ -1,0 +1,202 @@
+//! Euler, Cardan and Rodrigues conversions from Chrono's ChRotation.cpp.
+//!
+//! Angles are in radians, ordered as in ChMatrix33. Inverse conversions
+//! preserve Chrono's principal branches. In particular, the first and last
+//! angles of ZXZ, ZXY and ZYX are nonnegative, while XYZ uses three arcsines.
+//! Converting to angles and back can therefore lose quadrant information.
+//!
+//! Quaternion inputs are scalar-first and must be unit length within 1e-9.
+//! Nonfinite values, overflowing Rodrigues norms and singular divisions
+//! return `None`.
+
+use crate::math::{Quat, Vec3};
+
+/// Angle sets supported by ChRotation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AngleSequence {
+    EulerZxz,
+    CardanZxy,
+    CardanZyx,
+    CardanXyz,
+}
+
+/// Convert directly through the rotation matrix, as in AngleSetFromAngleSet.
+pub fn convert_angles(from: AngleSequence, angles: Vec3, to: AngleSequence) -> Option<Vec3> {
+    extract(to, angle_matrix(from, angles)?)
+}
+
+/// Convert an angle set to a scalar-first quaternion.
+pub fn quat_from_angles(sequence: AngleSequence, angles: Vec3) -> Option<Quat> {
+    Some(quaternion(angle_matrix(sequence, angles)?))
+}
+
+/// Extract Chrono's principal angles from a unit quaternion.
+pub fn angles_from_quat(sequence: AngleSequence, q: Quat) -> Option<Vec3> {
+    extract(sequence, quat_matrix(q)?)
+}
+
+/// Extract Chrono's principal angles from Rodrigues parameters.
+pub fn angles_from_rodrigues(sequence: AngleSequence, params: Vec3) -> Option<Vec3> {
+    extract(sequence, rodrigues_matrix(params)?)
+}
+
+/// Convert Rodrigues parameters to a scalar-first quaternion.
+pub fn quat_from_rodrigues(params: Vec3) -> Option<Quat> {
+    Some(quaternion(rodrigues_matrix(params)?))
+}
+
+/// Rodrigues parameters are the quaternion vector divided by its scalar.
+pub fn rodrigues_from_angles(sequence: AngleSequence, angles: Vec3) -> Option<Vec3> {
+    rodrigues(quat_from_angles(sequence, angles)?)
+}
+
+/// Return Rodrigues parameters, undefined for a half turn.
+pub fn rodrigues_from_quat(q: Quat) -> Option<Vec3> {
+    rodrigues(quaternion(quat_matrix(q)?))
+}
+
+fn rodrigues(q: Quat) -> Option<Vec3> {
+    let r = q.vector() / q.w;
+    r.is_finite().then_some(r)
+}
+
+type Matrix = [[f64; 3]; 3];
+
+fn angle_matrix(sequence: AngleSequence, angles: Vec3) -> Option<Matrix> {
+    if !angles.is_finite() {
+        return None;
+    }
+    let (sx, cx) = angles.x.sin_cos();
+    let (sy, cy) = angles.y.sin_cos();
+    let (sz, cz) = angles.z.sin_cos();
+    Some(match sequence {
+        AngleSequence::EulerZxz => [
+            [cz * cx - cy * sx * sz, -sz * cx - cy * sx * cz, sy * sx],
+            [cz * sx + cy * cx * sz, -sz * sx + cy * cx * cz, -sy * cx],
+            [sy * sz, sy * cz, cy],
+        ],
+        AngleSequence::CardanZxy => [
+            [cx * cz - sz * sx * sy, -sx * cy, cx * sz + sx * sy * cz],
+            [sx * cz + cx * sy * sz, cy * cx, sx * sz - cx * sy * cz],
+            [-sz * cy, sy, cy * cz],
+        ],
+        // ChMatrix33 names its first ZYX argument y and its second x.
+        AngleSequence::CardanZyx => [
+            [cz * cx - sz * sy * sx, -sz * cx - cz * sy * sx, -cy * sx],
+            [sz * cy, cz * cy, -sy],
+            [cz * sx + sz * sy * cx, -sz * sx + cz * sy * cx, cy * cx],
+        ],
+        AngleSequence::CardanXyz => [
+            [cy * cz, cy * sz, -sy],
+            [sx * sy * cz - cx * sz, sx * sy * sz + cx * cz, sx * cy],
+            [cx * sy * cz + sx * sz, cx * sy * sz - sx * cz, cx * cy],
+        ],
+    })
+}
+
+fn quat_matrix(q: Quat) -> Option<Matrix> {
+    if !q.is_finite() || (q.norm() - 1.).abs() > 1e-9 {
+        return None;
+    }
+    let Quat { w, x, y, z } = q;
+    Some([
+        [
+            2. * (w * w + x * x) - 1.,
+            2. * (x * y - w * z),
+            2. * (x * z + w * y),
+        ],
+        [
+            2. * (x * y + w * z),
+            2. * (w * w + y * y) - 1.,
+            2. * (y * z - w * x),
+        ],
+        [
+            2. * (x * z - w * y),
+            2. * (y * z + w * x),
+            2. * (w * w + z * z) - 1.,
+        ],
+    ])
+}
+
+fn rodrigues_matrix(r: Vec3) -> Option<Matrix> {
+    let scale = (1. + r.norm_squared()).recip();
+    if !scale.is_finite() || scale == 0. {
+        return None;
+    }
+    let Vec3 { x, y, z } = r;
+    Some(
+        [
+            [
+                1. + x * x - y * y - z * z,
+                2. * (x * y - z),
+                2. * (x * z + y),
+            ],
+            [
+                2. * (x * y + z),
+                1. - x * x + y * y - z * z,
+                2. * (y * z - x),
+            ],
+            [
+                2. * (x * z - y),
+                2. * (y * z + x),
+                1. - x * x - y * y + z * z,
+            ],
+        ]
+        .map(|row| row.map(|v| v * scale)),
+    )
+}
+
+fn extract(sequence: AngleSequence, m: Matrix) -> Option<Vec3> {
+    let asin = |x: f64| x.clamp(-1., 1.).asin();
+    let acos = |x: f64| x.clamp(-1., 1.).acos();
+    let angles = match sequence {
+        AngleSequence::EulerZxz => {
+            let y = acos(m[2][2]);
+            if y == 0. {
+                return Some(Vec3::ZERO);
+            }
+            // Also clamp ZXZ to absorb roundoff at the edge of acos.
+            let s = y.sin();
+            Vec3::new(acos(-m[1][2] / s), y, acos(m[2][1] / s))
+        }
+        AngleSequence::CardanZxy => {
+            let y = asin(m[2][1]);
+            let c = y.cos();
+            Vec3::new(acos(m[1][1] / c), y, acos(m[2][2] / c))
+        }
+        AngleSequence::CardanZyx => {
+            let y = asin(-m[1][2]);
+            let c = y.cos();
+            Vec3::new(acos(m[2][2] / c), y, acos(m[1][1] / c))
+        }
+        AngleSequence::CardanXyz => {
+            let y = asin(-m[0][2]);
+            let c = y.cos();
+            Vec3::new(asin(m[1][2] / c), y, asin(m[0][1] / c))
+        }
+    };
+    angles.is_finite().then_some(angles)
+}
+
+// Match ChMatrix33::GetQuaternion, including its sign choice at zero trace.
+fn quaternion(m: Matrix) -> Quat {
+    let [[a, b, c], [d, e, f], [g, h, i]] = m;
+    let trace = a + e + i;
+    if trace >= 0. {
+        let s = (trace + 1.).sqrt();
+        let t = 0.5 / s;
+        Quat::new(0.5 * s, (h - f) * t, (c - g) * t, (d - b) * t)
+    } else if a >= e && a >= i {
+        let s = (a - e - i + 1.).sqrt();
+        let t = 0.5 / s;
+        Quat::new((h - f) * t, 0.5 * s, (b + d) * t, (g + c) * t)
+    } else if e >= i {
+        let s = (e - i - a + 1.).sqrt();
+        let t = 0.5 / s;
+        Quat::new((c - g) * t, (b + d) * t, 0.5 * s, (f + h) * t)
+    } else {
+        let s = (i - a - e + 1.).sqrt();
+        let t = 0.5 / s;
+        Quat::new((d - b) * t, (g + c) * t, (f + h) * t, 0.5 * s)
+    }
+}

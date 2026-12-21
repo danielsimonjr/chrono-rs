@@ -4803,6 +4803,59 @@ const drumCount = drums.step(dt, [options], [false]);
 
 `await createFlexibleSystem(source, options)` combines the shell and fluid APIs in one instance, with the same options as `createFluid`. After adding nodes and triangles, call `attachMarker(triangleId, [a,b,c])` to place a fluid boundary marker on the shell midsurface. Barycentric weights are nonnegative and sum to one. Place shared-edge markers only once. Each `step(dt)` advances both systems or rolls both back. Read the latest world forces in newtons with `markerForce(markerId)` and `fluidLoad(nodeId)`. The same weights interpolate motion and distribute reactions. This explicit model assumes zero thickness for marker placement. The rigid and flexible coupling factories operate independently.
 
+### Core numerics
+
+Use the same compiled module with each of these constructors. For example,
+the rational quadratic below traces the first quadrant of a unit circle.
+
+```js
+import { createNurbs, createQuadrature } from "./chrono.mjs";
+const source = await WebAssembly.compileStreaming(fetch("./chrono_rs.wasm"));
+const arc = await createNurbs(source, {
+    degree: 2,
+    points: [[1, 0, 0], [1, 1, 0], [0, 1, 0]],
+    weights: [1, Math.SQRT1_2, 1]
+});
+const rule = await createQuadrature(source);
+const length = rule.integrate1D(16, 0, 1, t => Math.hypot(...arc.tangent(t)));
+console.log(arc.evaluate(0.5), arc.arcLength(), length);
+```
+
+- `nurbs::Nurbs` and `createNurbs` take degree 1 to 128, finite 3D
+  controls and positive weights. Default weights are one. The public
+  parameter runs from 0 to 1. As in Chrono, the tangent differentiates
+  with respect to the original knot coordinate. Multiply by the knot
+  domain width when integrating over normalized coordinates. Arc length
+  excludes jumps and can fail if adaptive quadrature exhausts its budget.
+- `bspline::Basis` and `createBSplineBasis(source, { degree, count, knots })`
+  also support degree zero. `evaluate(u, order)` returns the first active
+  control index and local weight rows from order zero through the requested
+  derivative. Orders above the degree give zero up to the limit of 1024.
+  The basis, scalar functions and curves allow a million controls. Omit
+  knots to use clamped uniform spacing on [0, 1].
+- `spline_function::BSpline` and `createBSplineFunction(source, { degree, controlPoints })`
+  evaluate scalar values and derivatives with `evaluate(x, order)`.
+  Outside the domain the nearest polynomial continues. Supply `constraints`
+  in place of control points to interpolate up to 4096 independent
+  `[x, order, value]` rows in the domain. Both forms accept `knots`.
+- `cubic_spline::CubicSpline` and `createCubicSpline(source, knots, values, options)`
+  evaluate value, slope and second derivative in the knot interval.
+  WebAssembly accepts 2 to 100,000 strictly increasing knots. Set either
+  `left` or `right` to an object such as `{ type: "first", value: 2 }`.
+  For a right `"second"` condition, Chrono uses the **left** parameter
+  (zero by default). Use `independent: true` or Rust's
+  `with_independent_boundaries` to honor each parameter separately.
+- `quadrature::GaussLegendre` and `createQuadrature` support orders 1 to 64
+  for intervals and Cartesian products in two or three dimensions.
+  `triangle` and `tetrahedron` integrate over the unit simplex at orders
+  1 to 5. For JavaScript callbacks, Wasm supplies points and weights
+  and JavaScript evaluates and sums the integrand.
+- `rotation::AngleSequence` and `createRotation(source)` support `ZXZ`,
+  `ZXY`, `ZYX` and `XYZ` radians, scalar-first unit quaternions and
+  Rodrigues parameters. For example, `quatFromAngles("ZYX", [0.1, 0, 0])`
+  returns a quaternion. Chrono's principal angles can lose quadrant
+  information on conversion back to angles.
+
 ### Geometry, colors and rotating shafts
 
 - `await parseCollada(source, asset)` accepts static indexed triangle scenes as text or bytes and returns the same fields as `parseObj` in Z-up metres.
@@ -5352,8 +5405,8 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 
 | C++ area | Rust implementation | Current limits |
 | --- | --- | --- |
-| core, functions | Vectors, quaternions, frames, scalar time laws and interpolation | Double precision. Polynomial third derivatives use the analytic formula. |
-| geometry, collision | Primitive properties and queries, two-sided triangle surfaces against all four primitives | Linear penalty, smooth Hooke, Hertz, Plain Coulomb or non-smooth impulses with Coulomb friction. Mesh pairs use swept, oriented triangles and discrete contact tests. Dense overlaps may require quadratic storage. |
+| core, functions | Vectors, quaternions, frames, scalar time laws, [splines, rotations and quadrature](#core-numerics) | Double precision. Polynomial third derivatives use the analytic formula. |
+| geometry, collision | Primitive properties and queries, rational spline curves, two-sided triangle surfaces against all four primitives | Linear penalty, smooth Hooke, Hertz, Plain Coulomb or non-smooth impulses with Coulomb friction. Mesh pairs use swept, oriented triangles and discrete contact tests. Dense overlaps may require quadratic storage. |
 | particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes, capsules and cylinders with a fixed source pose. Up to 2,048 active particles. |
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors, gears and rack-and-pinion drives | Standalone rigid bodies use diagonal local inertia. Coupled mesh bodies support full tensors. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | hydraulics | Two- and three-volume actuators, directional valve, throttle and cylinder end stops | Prescribed motion, one translating load or two rigid-body anchors. Explicit coupling requires small steps. |
