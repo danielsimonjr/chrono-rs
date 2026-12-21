@@ -65,17 +65,19 @@ export function fileRows(paths, inventory, maps, audits) {
 
 // Audits include constructors, operators, aliases and constants. Ensure
 // each reference still points at its declaration and to existing evidence.
-export function declarationCount(text, header, exists) {
+export function declarationRows(text, header, exists) {
     const [columns, ...rows] = text.trimEnd().split(/\r?\n/);
     assert.equal(columns, "name\tline\trust\tjs\tevidence");
     const lines = header?.split(/\r?\n/);
     const seen = new Set();
+    const declarations = [];
     for (const row of rows) {
         const fields = row.split("\t");
         const [name, line, rust, , evidence] = fields;
         assert.ok(fields.length === 5 && fields.every(s => s.trim()), `Incomplete entry ${row}`);
         assert.ok(/^[1-9]\d*$/.test(line) && !seen.has(line), `Invalid or repeated declaration line ${line}`);
         seen.add(line);
+        declarations.push(fields);
         if (lines) {
             const symbol = name.split("(")[0];
             assert.ok(lines[Number(line) - 1]?.includes(symbol), `Check declaration ${name} on line ${line}`);
@@ -87,5 +89,5 @@ export function declarationCount(text, header, exists) {
         }
     }
     assert.ok(seen.size, "Empty declaration audit");
-    return seen.size;
+    return declarations;
 }

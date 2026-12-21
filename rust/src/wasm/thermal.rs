@@ -157,3 +157,108 @@ pub extern "C" fn heat_step_implicit(dt: f64, max_iterations: usize, tolerance: 
         put_balance(data, result.balance)
     })
 }
+
+#[no_mangle]
+pub extern "C" fn heat_set_rate(node: usize, value: f64) -> bool {
+    HEAT.with_borrow_mut(|m| m.set_temperature_rate(node, value).is_ok())
+}
+
+#[no_mangle]
+pub extern "C" fn heat_rate(node: usize) -> f64 {
+    HEAT.with_borrow(|m| m.temperature_rate(node).unwrap_or(f64::NAN))
+}
+
+#[no_mangle]
+pub extern "C" fn heat_set_material(id: usize, k: f64, rho: f64, cp: f64) -> bool {
+    HEAT.with_borrow_mut(|m| m.set_material(id, k, rho, cp).is_ok())
+}
+
+#[no_mangle]
+pub extern "C" fn heat_add_point_power(id: usize, u: f64, v: f64, w: f64, watts: f64) -> bool {
+    HEAT.with_borrow_mut(|m| m.add_point_power(id, Vec3::new(u, v, w), watts).is_ok())
+}
+
+fn element_output(
+    id: usize,
+    fill: impl FnOnce(crate::thermal::ThermalElement, &mut Vec<f64>) -> Option<()>,
+) -> usize {
+    let Ok(element) = HEAT.with_borrow(|m| m.element(id)) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        if fill(element, data).is_some() {
+            data.len()
+        } else {
+            0
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn heat_element(id: usize) -> usize {
+    element_output(id, |e, data| {
+        data.extend(e.nodes.map(|n| n as f64));
+        data.extend(e.active.map(f64::from));
+        data.extend(e.offsets.map(|i| i as f64));
+        data.extend(e.temperatures);
+        data.extend(e.rates);
+        data.extend([
+            e.volume,
+            e.conductivity,
+            e.density,
+            e.specific_heat,
+            e.nodal_capacity,
+        ]);
+        data.extend([e.gradient.x, e.gradient.y, e.gradient.z]);
+        for v in e.gradients {
+            data.extend([v.x, v.y, v.z]);
+        }
+        data.extend(e.stiffness.into_iter().flatten());
+        data.extend(e.internal);
+        Some(())
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn heat_element_krm(id: usize, k: f64, r: f64, m: f64) -> usize {
+    element_output(id, |e, data| {
+        data.extend(e.krm(k, r, m).ok()?.into_iter().flatten());
+        Some(())
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn heat_element_load(id: usize, u: f64, v: f64, w: f64, value: f64) -> usize {
+    element_output(id, |e, data| {
+        let result = e.load(Vec3::new(u, v, w), value).ok()?;
+        data.extend(result.shape);
+        data.extend(result.powers);
+        data.extend([result.det_j, result.temperature]);
+        Some(())
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn heat_element_increment(id: usize, a: f64, b: f64, c: f64, d: f64) -> usize {
+    element_output(id, |e, data| {
+        data.extend(e.increment([a, b, c, d]).ok()?);
+        Some(())
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn heat_element_rotation(id: usize) -> usize {
+    let Some(points) = DATA.with_borrow(|data| {
+        let rows: &[[f64; 3]; 4] = data.as_chunks::<3>().0.try_into().ok()?;
+        (data.len() == 12).then(|| rows.map(|[x, y, z]| Vec3::new(x, y, z)))
+    }) else {
+        return 0;
+    };
+    element_output(id, |e, data| {
+        for column in e.rotation(points).ok()? {
+            data.extend([column.x, column.y, column.z]);
+        }
+        Some(())
+    })
+}

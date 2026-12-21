@@ -543,22 +543,58 @@ pub extern "C" fn mesh_impact(first: usize, second: usize, dt: f64, tolerance: f
         };
     DATA.with_borrow_mut(|out| {
         out.clear();
-        out.extend([
-            hit.lower,
-            hit.upper,
-            hit.faces[0] as f64,
-            hit.faces[1] as f64,
-        ]);
-        for frame in hit.frames {
-            let p = frame.position;
-            let q = frame.rotation;
-            out.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+        append_impact(out, hit);
+        out.len() as i32
+    })
+}
+
+fn append_impact(out: &mut Vec<f64>, hit: crate::physics::MeshImpactPrediction) {
+    out.extend([
+        hit.lower,
+        hit.upper,
+        hit.faces[0] as f64,
+        hit.faces[1] as f64,
+    ]);
+    for frame in hit.frames {
+        let p = frame.position;
+        let q = frame.rotation;
+        out.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+    }
+    if let Some(w) = hit.witness {
+        for v in [w.point_a, w.point_b, w.normal, w.relative_velocity] {
+            out.extend([v.x, v.y, v.z]);
         }
-        if let Some(w) = hit.witness {
-            for v in [w.point_a, w.point_b, w.normal, w.relative_velocity] {
-                out.extend([v.x, v.y, v.z]);
-            }
-            out.push(w.depth);
+        out.push(w.depth);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn mesh_pair_step(dt: f64, cap: f64, budget: usize) -> i32 {
+    use crate::{geometry::RotationSweepError, physics::MeshStepError::*};
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        if out.try_reserve(36).is_err() {
+            return -3;
+        }
+        let report = match super::WORLD.with_borrow_mut(|w| w.step_mesh_pair(dt, cap, budget)) {
+            Ok(report) => report,
+            Err(InvalidInput | Prediction(RotationSweepError::InvalidInput)) => return -1,
+            Err(Prediction(RotationSweepError::NonConvergence)) => return -2,
+            Err(BudgetExceeded) => return -3,
+            Err(UnsupportedScene) => return -4,
+            Err(TravelLimit) => return -5,
+            Err(Dynamics(_)) => return -6,
+        };
+        let j = report.impulse;
+        out.extend([
+            report.steps as f64,
+            report.loaded_steps as f64,
+            j.x,
+            j.y,
+            j.z,
+        ]);
+        if let Some(hit) = report.first {
+            append_impact(out, hit);
         }
         out.len() as i32
     })

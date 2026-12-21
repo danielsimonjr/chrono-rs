@@ -1,6 +1,6 @@
 // Exercise the inventory checker without depending on a full C++ checkout.
 import assert from "node:assert/strict";
-import { declarationCount, fileRows, sourceArea } from "../parity-files.mjs";
+import { declarationRows, fileRows, sourceArea } from "../parity-files.mjs";
 import { csv, sourceIndex } from "../parity-index.mjs";
 
 const inventory = new Map([
@@ -43,11 +43,11 @@ const path = "src/chrono/core/ChValue.h";
 const mapped = new Map([[path, [{ name: "core-a", rust: "rust/src/math.rs" },
     { name: "core-b", rust: "rust/src/math.rs" }]]]);
 const audit = "name\tline\trust\tjs\tevidence\nangle()\t1\trust/src/function.rs\tangle\tmissing\n";
-const count = header => declarationCount(audit, header, p => files.has(p));
+const count = header => declarationRows(audit, header, p => files.has(p)).length;
 assert.equal(count("double angle() const;"), 1);
 assert.equal(count(undefined), 1);
 assert.throws(() => count("double value() const;"), /Check declaration/);
-assert.throws(() => declarationCount(audit, undefined, () => false), /Check paths/);
+assert.throws(() => declarationRows(audit, undefined, () => false), /Check paths/);
 const audits = new Map([[path, { file: "a.tsv", count: 1 }]]);
 const list = paths => fileRows(paths, inventory, mapped, audits);
 assert.deepEqual(list(["src/chrono/CMakeLists.txt", path]), [[path, "P0", "Partial", "Core",
@@ -55,3 +55,7 @@ assert.deepEqual(list(["src/chrono/CMakeLists.txt", path]), [[path, "P0", "Parti
 assert.throws(() => list([path, path]), /Duplicate file/);
 assert.throws(() => list([]), /absent from Git index/);
 assert.throws(() => list(["src/chrono_new/ChValue.cpp"]), /No PARITY.md/);
+assert.deepEqual(declarationRows(audit, undefined, () => true)[0],
+    ["angle()", "1", "rust/src/function.rs", "angle", "missing"]);
+assert.throws(() => declarationRows(audit + audit.split("\n")[1], undefined, () => true), /repeated declaration/);
+assert.throws(() => declarationRows(audit.replace("angle()", ""), undefined, () => true), /Incomplete/);

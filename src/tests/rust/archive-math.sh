@@ -24,6 +24,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include <stdexcept>
 #include <string>
 #include "chrono/core/ChFrameMoving.h"
+#include "chrono/core/ChVector2.h"
 #include "chrono/serialization/ChArchiveJSON.h"
 
 using namespace chrono;
@@ -105,13 +106,17 @@ int main(int argc, char** argv) {
         }
         Trace(i, 3, RoundTrip(i, "motion", f));
     }
+    const auto planar = RoundTrip(9, "planar", ChVector2d(-1.25, 0.03125));
+    std::cout << "9,4," << planar.x() << ',' << planar.y();
+    for (int j = 0; j < 31; ++j) std::cout << ",0";
+    std::cout << '\n';
 }
 CPP
 "$compiler" -std=c++17 -g0 -O0 -DNDEBUG -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
 "$tmp/reference" "$out" generate > "$out/cpp.csv"
-sed -i 's/[[:blank:]]*$//' "$out"/archive-math-{0..8}.json
-awk -F, 'NF != 35 || tolower($0) ~ /nan|inf/ { exit 1 } END { if (NR != 9) exit 1 }' "$out/cpp.csv"
+sed -i 's/[[:blank:]]*$//' "$out"/archive-math-{0..9}.json
+awk -F, 'NF != 35 || tolower($0) ~ /nan|inf/ { exit 1 } END { if (NR != 10) exit 1 }' "$out/cpp.csv"
 if [[ -n ${3:-} ]]; then
     if [[ -d $3 ]]; then
         rewritten=$(realpath "$3")

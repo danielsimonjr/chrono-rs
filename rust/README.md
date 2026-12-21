@@ -377,6 +377,15 @@ includes negative residuals for the normal and spin rows. With positive
 rolling resistance and zero spinning resistance, Chrono retains the
 trial spin impulse without projecting it.
 
+### Inspecting ADMM convergence
+
+Set `recordViolation` to obtain `violationHistory` and `deltaLambdaHistory`.
+Rust `Admm::solve_recorded` returns the solution and its history. Read the
+completed iteration prefix. The remaining entries are zero. BASIC and
+NESTEROV use different violation measures. For physical row residuals,
+use `evaluateDescriptor(source, velocity, rows, contacts)` or Rust
+`evaluate_descriptor`. Complementarity here covers scalar unilateral rows.
+
 ### Reusing impulses after contact changes
 
 `createAdmmSequence(source)` provides `solveContacts`, `solveBlocks` and `reset`.
@@ -462,6 +471,22 @@ face indices and both center-of-mass poses at `upper`. Where the closest
 points define a normal, the witness gives surface points, a normal from A to B,
 depth and the velocity of B relative to A. The query respects collision filters
 and speed limits. It ignores changes from forces and leaves the world untouched.
+
+### Stepping an isolated mesh pair
+
+For two swept meshes, use `world.stepMeshPair(dt, maxContactStep, maxSteps)`
+or `System::step_mesh_pair`. Set scalar mesh contact, `bb-contact` and NSC
+with zero gravity and envelopes. Both sweep radii must be positive. At least
+one body must move freely. Moving bodies need isotropic inertia. Omit other
+mechanisms, external loads, cohesion, compliance and rolling or spinning
+resistance. Ordinary `step` remains available for broader scenes.
+
+The first flight ends at the predicted contact or at `dt`. Subsequent
+discrete steps limit surface travel and respect `maxContactStep` in seconds.
+The step budget includes free flight and ranges from 1 to 4096. The result
+reports `first`, `steps`, `loadedSteps` and the total world `impulse` on body 1
+in N·s. Last-step reports cover the final substep alone. A failed call
+leaves time, loads, reports and solver state intact.
 
 ### Continuous translation of triangles and meshes
 
@@ -797,7 +822,7 @@ the named Chrono constants. Rust uses `Quat::ZERO` for the null quaternion
 and `Quat::default()` for the identity.
 
 Use `loadMathArchive(source, text)` and `writeMathArchive(source, name, kind, value)`
-to exchange one named `vector`, `quaternion`, `frame` or `movingFrame` by value.
+to exchange one named `vector2`, `vector`, `quaternion`, `frame` or `movingFrame` by value.
 Rust uses `chrono_archive::MathArchive`. Standalone quaternions may have arbitrary
 finite components. Frames need unit rotations. Moving frames can preserve raw
 quaternion derivatives or be written with parent-axis angular rates.
@@ -1243,7 +1268,19 @@ console.log(world.pointToWorld(arm, [0.5, 0, 0]));
 - For a moving point use `velocityToWorld(id, p, v)` and `accelerationToWorld(id, p, v, a)` with local position, velocity and acceleration. The inverse methods `velocityToLocal` and `accelerationToLocal` take all inputs in world coordinates. Acceleration includes the tangential, centripetal and Coriolis terms. The equivalent Rust methods on `Body` use snake case.
 - Checkpoints include nonzero accelerations in an optional `AA01` section. Earlier checkpoints load with zero acceleration until the next step. Older runtimes cannot read the new section.
 
+### Static frame and wrench operations
+
+`createFrameOps(source)` operates on poses with XYZ position and WXYZ rotation.
+Rust `math::Frame` transforms points, directions and `math::Wrench` values.
+A wrench transformation includes the moment of the force about the new origin.
+Use the inverse transformation to bring that moment back to local axes.
+
 ### Moving frames
+
+`createMovingFrames(source)` composes motions with `toWorld` or `toLocal`.
+Use `fromLocalRates` for local angular rates or `fromDerivatives` for signed
+quaternion derivatives. Rust `kinematics::MovingFrame` also evaluates the
+first and second rotation-matrix derivatives and motion of a relative point.
 
 A moving frame describes a pose plus linear and angular velocity and acceleration. Each vector uses the parent axes. For example, a camera mounted on a spinning arm has an offset from the arm center. If the camera also pans, its spin axis turns with the arm.
 
@@ -5551,6 +5588,14 @@ const { principal, directions, vonMises } = tensor.analyze(stress);
   instances to reproduce separate C++ streams. Reference draws use
   Linux libstdc++ conventions. Particle and sensor generators are unchanged.
 
+### Inspecting a thermal tetrahedron
+
+Rust `ThermalMesh::element` and JavaScript `mesh.element(id)` expose four
+temperature degrees of freedom, rates, offsets, gradients and stiffness.
+Use `elementKrm` for the stiffness and capacity combination, `elementLoad`
+for scalar shape weights and projected powers and `elementRotation` for
+polar rotation columns. Inverted and singular deformations are rejected.
+
 ### Thermal conductivity curves
 
 `createThermalMesh` supports `setConductivityCurve(id, [[0, 0.16], [250, 0.17], [300, 0.11]])`.
@@ -5847,6 +5892,15 @@ Call `converterState(id)` with the converter ID, which is separate from gear and
 - Rust callers add `shaft::converter::Converter` values to `shaft::checkpoint::Train::converters` and use `Train::step`. Converter loads are evaluated at the start of each step before solving gear and clutch constraints. Use small steps for low inertias or large loads.
 
 Run `node converter.mjs chrono_rs.wasm converter.bin > converter.csv` in the package. The five-second launch uses the HMMWV first gear, shaft inertias and converter maps with 80 N·m of engine torque and a lumped 30 kg·m² load. Omit the checkpoint filename or choose a new one each time. From the repository root, run `cargo run --locked --example converter -- path/to/converter.bin path/to/converter.csv` to replay the initial checkpoint and compare all recorded samples.
+
+### Asymmetric and disabled clutches
+
+`train.addControlledClutch(a, b)` starts with torque limits of ±1 N·m.
+Use `setClutchTorqueLimit(id, low, high)` with `low <= 0 <= high` for signed
+limits, `setClutchModulation` for a clamped pedal and `setClutchDisabled`
+to disengage. The C++ getter can retain its last reaction while disabled.
+Use `reaction(id)` for the transmitted torque and `clutchState(id)` to
+inspect the getter values.
 
 ### Modulating a linear clutch
 

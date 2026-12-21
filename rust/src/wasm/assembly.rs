@@ -1,4 +1,6 @@
 //! Multibody assembly operations on the instance's rigid-body system.
+mod moving;
+
 use super::{geometry::DATA, Joint, Vec3, WORLD};
 use crate::{
     drive::Drive,
@@ -349,16 +351,25 @@ pub extern "C" fn body_motion(
 }
 
 fn read_moving_frame(data: &[f64]) -> Option<MovingFrame> {
+    let mut motion = frame_components(data)?;
+    if !motion.frame.rotation.norm().is_normal() {
+        return None;
+    }
+    motion.frame.rotation = motion.frame.rotation.normalized();
+    Some(motion)
+}
+
+fn frame_components(data: &[f64]) -> Option<MovingFrame> {
     if data.len() != 19 || !data.iter().all(|x| x.is_finite()) {
         return None;
     }
     let xyz = |i: usize| Vec3::new(data[i], data[i + 1], data[i + 2]);
     let q = Quat::new(data[3], data[4], data[5], data[6]);
-    if !q.norm().is_normal() {
-        return None;
-    }
     Some(MovingFrame {
-        frame: Frame::new(xyz(0), q),
+        frame: Frame {
+            position: xyz(0),
+            rotation: q,
+        },
         velocity: xyz(7),
         angular_velocity: xyz(10),
         acceleration: xyz(13),

@@ -215,7 +215,7 @@ fn write_train(
                 modulation,
                 control,
             } => {
-                w.u8(7)?;
+                w.u8(if control.settings.is_some() { 8 } else { 7 })?;
                 w.usize(a)?;
                 w.usize(b)?;
                 w.f64(capacity)?;
@@ -227,6 +227,15 @@ fn write_train(
                     w.f64(angle)?;
                 }
                 w.f64(control.reaction)?;
+                if let Some(settings) = control.settings {
+                    w.f64(settings.backward)?;
+                    w.bool(settings.linear)?;
+                    w.bool(settings.disabled)?;
+                    w.bool(settings.acceleration.is_some())?;
+                    if let Some(acceleration) = settings.acceleration {
+                        w.f64(acceleration)?;
+                    }
+                }
             }
             Link::Clutch {
                 a,
@@ -361,7 +370,7 @@ pub fn load(bytes: &[u8]) -> Option<Train> {
                 phase_a: r.f64()?,
                 phase_b: r.f64()?,
             },
-            7 => Link::ControlledClutch {
+            7 | 8 => Link::ControlledClutch {
                 a,
                 b,
                 capacity: r.f64()?,
@@ -371,6 +380,16 @@ pub fn load(bytes: &[u8]) -> Option<Train> {
                     overload: i8::try_from(r.u8()?).ok()? - 1,
                     lock: if r.bool()? { Some(r.f64()?) } else { None },
                     reaction: r.f64()?,
+                    settings: if kind == 8 {
+                        Some(super::linear_clutch::Settings {
+                            backward: r.f64()?,
+                            linear: r.bool()?,
+                            disabled: r.bool()?,
+                            acceleration: if r.bool()? { Some(r.f64()?) } else { None },
+                        })
+                    } else {
+                        None
+                    },
                 },
             },
             2 => Link::Clutch {
@@ -825,6 +844,40 @@ mod tests {
         }
         w.usize(1).unwrap();
         w
+    }
+
+    #[test]
+    fn extended_clutch_requires_valid_directional_limits_and_mode() {
+        let decode = |backward: f64, linear: bool, direction: u8, complete: bool| {
+            let mut w = single_link_header(2);
+            w.u8(8).unwrap();
+            w.usize(0).unwrap();
+            w.usize(1).unwrap();
+            w.f64(3.).unwrap();
+            w.f64(0.5).unwrap();
+            w.u8(direction).unwrap();
+            w.u8(1).unwrap();
+            w.bool(false).unwrap();
+            w.f64(-0.5).unwrap();
+            w.f64(backward).unwrap();
+            w.bool(linear).unwrap();
+            w.bool(false).unwrap();
+            w.bool(true).unwrap();
+            if complete {
+                w.f64(6.).unwrap();
+                w.usize(1).unwrap();
+                w.f64(-0.5).unwrap();
+            }
+            load(&w.finish())
+        };
+        let state = decode(-1., true, 2, true).unwrap().clutch_state(0).unwrap();
+        assert_eq!(state.limits, [-1., 3.]);
+        assert!(state.slipping);
+        assert_eq!(state.acceleration, Some(6.));
+        assert!(decode(1., true, 2, true).is_none());
+        assert!(decode(-1., false, 2, true).is_none());
+        assert!(decode(-1., true, 2, false).is_none());
+        assert!(decode(-1., false, 1, true).is_some());
     }
 
     #[test]

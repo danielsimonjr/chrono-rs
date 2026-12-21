@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
-# Usage: bash solver-remap.sh BUILD OUT
+# Usage: bash solver-remap.sh BUILD OUT [--history]
 set -euo pipefail
+case "${3:-}" in
+    "") recorded=false ;;
+    --history) recorded=true ;;
+    *) echo "Expected --history" >&2; exit 1 ;;
+esac
 build=$(realpath "${1:?Chrono_core build directory}")
 mkdir -p "${2:?output directory}"
 out=$(realpath "$2")
@@ -14,6 +19,8 @@ trap 'rm -rf "$tmp"' EXIT
 # One real descriptor per time step: mode, step, contact mask, nv, nc,
 # friction, lock penalty, limit, inverse mass diagonal, free velocities,
 # rows (key, RHS, compliance, Jacobian), seed, residuals, velocity, impulse.
+# --history appends solver settings, both iteration histories and descriptor
+# diagnostics, including a separate unilateral probe after every solve.
 cat > "$tmp/remap.cpp" <<'CPP'
 #include "chrono/solver/ChSolverADMM.h"
 #include "chrono/collision/bullet/ChCollisionSystemBullet.h"
@@ -44,6 +51,14 @@ class Capture : public ChSolverADMM {
         SetMaxIterations(6);
         SetTolerancePrimal(0);
         SetToleranceDual(0);
+        if (RECORD_ADMM) {
+            SetMaxIterations(16);
+            SetRecordViolation(true);
+            SetRho(.17);
+            SetSigma(.0002);
+            SetTolerancePrimal(1e-6);
+            SetToleranceDual(2e-6);
+        }
     }
     int mask = 0;
     int tick = 0;
@@ -116,6 +131,13 @@ class Capture : public ChSolverADMM {
             d.FromVectorToVariables(velocity);
             d.FromVectorToConstraints(seed);
         }
+        if (RECORD_ADMM) {
+            // NESTEROV retains old unused history entries across solves.
+            // Start with fresh buffers while keeping the descriptor warm.
+            int limit = GetMaxIterations();
+            SetMaxIterations(0);
+            SetMaxIterations(limit);
+        }
         double result = ChSolverADMM::Solve(d);
         ChVectorDynamic<> lambda;
         d.FromVariablesToVector(velocity);
@@ -123,6 +145,39 @@ class Capture : public ChSolverADMM {
         std::cout << ',' << GetErrorPrimal() << ',' << GetErrorDual();
         emit(velocity);
         emit(lambda);
+        if (RECORD_ADMM) {
+            auto& violation = GetViolationHistory();
+            auto& change = GetDeltalambdaHistory();
+            int count = GetMaxIterations();
+            while (count && violation[count-1] == 0 && change[count-1] == 0)
+                --count;
+            std::cout << ',' << GetRho() << ',' << GetSigma() << ',' << GetTolerancePrimal()
+                      << ',' << GetToleranceDual() << ',' << count << ',' << GetError();
+            for (double x : violation)
+                std::cout << ',' << x;
+            for (double x : change)
+                std::cout << ',' << x;
+            auto diagnostics = [&] {
+                double maximum, feasibility;
+                d.ComputeFeasibilityViolation(maximum, feasibility);
+                std::cout << ',' << maximum << ',' << feasibility;
+                for (auto* c : d.GetConstraints())
+                    std::cout << ',' << c->GetResidual();
+            };
+            diagnostics();
+            // Exercise scalar complementarity separately without changing
+            // any data that the next dynamics step will see.
+            auto* probe = d.GetConstraints()[0];
+            double rhs = probe->GetRightHandSide();
+            probe->SetMode(ChConstraint::Mode::UNILATERAL);
+            probe->SetRightHandSide(tick % 2 ? .75 : -.75);
+            probe->SetLagrangeMultiplier(.375);
+            diagnostics();
+            probe->SetMode(ChConstraint::Mode::LOCK);
+            probe->SetRightHandSide(rhs);
+            probe->SetLagrangeMultiplier(lambda[0]);
+            probe->ComputeResidual();
+        }
         std::cout << '\n';
         locks = lambda.head(3);
         active = detected;
@@ -192,7 +247,7 @@ int main() {
     }
 }
 CPP
-"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
+"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -DRECORD_ADMM="$recorded" \
     -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build" -isystem "$eigen" "$tmp/remap.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/remap"
 "$tmp/remap" > "$out/cpp.csv"

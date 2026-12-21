@@ -100,6 +100,17 @@ pub(crate) fn shape_gradients(vertices: [Vec3; 4]) -> Option<(f64, [Vec3; 4])> {
     (volume > 0.0 && gradients.iter().all(|g| g.is_finite())).then_some((volume, gradients))
 }
 
+pub(crate) fn vector_gradient(gradients: [Vec3; 4], field: [Vec3; 4]) -> [Vec3; 3] {
+    let mut columns = [Vec3::ZERO; 3];
+    for (&value, g) in field.iter().zip(gradients).skip(1) {
+        let diff = value - field[0];
+        columns[0] += diff * g.x;
+        columns[1] += diff * g.y;
+        columns[2] += diff * g.z;
+    }
+    columns
+}
+
 impl Tetra {
     /// Either ordering of the vertices is valid. Density and Young's modulus
     /// must be positive, and Poisson's ratio strictly between -1 and 0.5.
@@ -193,14 +204,7 @@ impl Tetra {
 
     /// Columns of the spatial derivative of a linearly interpolated field.
     fn gradient(&self, field: [Vec3; 4]) -> [Vec3; 3] {
-        let mut columns = [Vec3::ZERO; 3];
-        for (&value, g) in field.iter().zip(self.gradients).skip(1) {
-            let diff = value - field[0];
-            columns[0] += diff * g.x;
-            columns[1] += diff * g.y;
-            columns[2] += diff * g.z;
-        }
-        columns
+        vector_gradient(self.gradients, field)
     }
 
     /// Small strain in the reference configuration.
@@ -320,7 +324,7 @@ fn to_world([x, y, z]: [Vec3; 3], v: Vec3) -> Vec3 {
 }
 
 // Newton polar iteration R' = (R + R^(-T))/2, using column cofactors.
-fn polar_rotation(mut columns: [Vec3; 3]) -> Result<[Vec3; 3], Error> {
+pub(crate) fn polar_rotation(mut columns: [Vec3; 3]) -> Result<[Vec3; 3], Error> {
     for _ in 0..64 {
         let [a, b, c] = columns;
         let det = a.dot(b.cross(c));
