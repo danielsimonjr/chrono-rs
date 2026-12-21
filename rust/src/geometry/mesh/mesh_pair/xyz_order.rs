@@ -2,9 +2,10 @@
 //! Local child lists alone cannot predict which slot fills a vacancy.
 use super::{face_bounds, Aabb, CollisionMesh, Frame, Transform};
 use crate::broadphase::TriangleProxies;
+use crate::geometry::child_key;
 use std::collections::BTreeMap;
 
-type Key = (usize, usize, usize);
+type Key = (usize, usize, u64);
 
 pub(super) fn append_xyz(
     result: &mut Vec<Aabb>,
@@ -26,12 +27,12 @@ pub(super) struct Dispatch {
 
 impl Dispatch {
     pub(super) fn begin(
-        previous: &TriangleProxies,
-        order: &[Key],
+        previous: &super::RigidTriangleHistory,
         prefix: usize,
         bounds: &[Aabb],
     ) -> Option<(Self, Vec<(usize, usize)>)> {
-        let mut proxies = previous.clone();
+        let mut proxies = previous.proxies.clone();
+        let order = &previous.order;
         let mut dispatch = Self {
             proxies: TriangleProxies::default(),
             slots: order.to_vec(),
@@ -46,9 +47,17 @@ impl Dispatch {
         // pairs are processed. A compound releases children by shape index.
         let pairs = proxies
             .advance_dispatch(bounds, prefix, |(a, b)| {
+                // A compound-compound algorithm destroys its child
+                // algorithms in pair-cache order, including empty slots.
+                if let Some(children) = previous.paired.get(&(a, b)) {
+                    for &((i, j), _) in children {
+                        dispatch.remove((a, b, child_key(i, j)));
+                    }
+                    return;
+                }
                 while let Some((&key, _)) = dispatch
                     .positions
-                    .range((a, b, 0)..=(a, b, usize::MAX))
+                    .range((a, b, 0)..=(a, b, u64::MAX))
                     .next()
                 {
                     dispatch.remove(key);
@@ -86,9 +95,47 @@ impl Dispatch {
         bodies: &mut super::RigidPairHits,
         split: usize,
     ) {
-        hits.sort_by_key(|&([id, i, j], _)| self.positions[&(id, split + j, i)]);
-        bodies.sort_by_key(|&([a, b, i, j], _)| self.positions[&(a, b, i.max(j))]);
+        hits.sort_by_key(|&([id, i, j], _)| self.positions[&(id, split + j, child_key(i, 0))]);
+        bodies.sort_by_key(|&([a, b, i, j], _)| self.positions[&(a, b, child_key(i, j))]);
         next.order = self.slots;
         next.proxies = self.proxies;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::{ContactManifold, RigidTriangleHistory};
+    use crate::math::Vec3;
+
+    #[test]
+    fn compound_teardown_releases_manifolds_in_child_cache_order() {
+        let at = |x| Aabb {
+            min: Vec3::X * x,
+            max: Vec3::X * (x + 1.),
+        };
+        let mut history = RigidTriangleHistory::default();
+        let mut bounds = [at(0.), at(0.), at(5.), at(5.)];
+        assert_eq!(history.proxies.advance(&bounds).unwrap(), [(0, 1), (2, 3)]);
+        let children = [(1, 1), (0, 1), (1, 0), (0, 0)];
+        for pair in [(0, 1), (2, 3)] {
+            for (i, j) in children {
+                history
+                    .paired
+                    .entry(pair)
+                    .or_default()
+                    .push(((i, j), ContactManifold::default()));
+                history.order.push((pair.0, pair.1, child_key(i, j)));
+            }
+        }
+        bounds[0] = at(-5.);
+        let (dispatch, pairs) = Dispatch::begin(&history, 0, &bounds).unwrap();
+        assert_eq!(pairs, [(2, 3)]);
+        // Each old slot is filled by the current last manifold. Sorted
+        // key teardown would incorrectly preserve the surviving order.
+        assert_eq!(
+            dispatch.slots,
+            [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(i, j)| (2, 3, child_key(i, j)))
+        );
     }
 }

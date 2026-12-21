@@ -31,14 +31,29 @@ fn support(scale: f64, z: f64, mass: f64, moment: f64) -> RigidMesh {
     }
 }
 
-fn square(body: &mut RigidMesh) {
+fn square(body: &mut RigidMesh, max: f64) {
     body.vertices = vec![
         Vec3::new(-3., -3., 0.),
-        Vec3::new(3., -3., 0.),
-        Vec3::new(-3., 3., 0.),
-        Vec3::new(3., 3., 0.),
+        Vec3::new(max, -3., 0.),
+        Vec3::new(-3., max, 0.),
+        Vec3::new(max, max, 0.),
     ];
     body.faces = vec![[0, 1, 2], [1, 3, 2]];
+}
+
+fn upper_square(body: &mut RigidMesh) {
+    body.vertices = vec![
+        Vec3::new(-1., -1.125, 0.),
+        Vec3::new(1.125, -1.125, 0.),
+        Vec3::new(-1., 1., 0.),
+        Vec3::new(1.125, 1., 0.),
+    ];
+    body.faces = vec![[0, 1, 3], [0, 3, 2]];
+}
+
+fn local_witness(body: &RigidMesh, xyz: &[f64]) -> Vec3 {
+    let point = Vec3::new(xyz[0], xyz[1], xyz[2]);
+    body.rotation.conjugate().rotate(point - body.position)
 }
 
 fn scene() -> (Mesh, [RigidMesh; 2]) {
@@ -119,6 +134,7 @@ enum Case {
     Three,
     Stacked,
     Compound,
+    Compounds,
 }
 
 #[test]
@@ -144,9 +160,18 @@ fn compound_support_matches_chrono_child_contacts_and_reactions() {
     );
 }
 
+#[test]
+fn two_compound_supports_match_chrono_child_contacts_and_reactions() {
+    replay(
+        include_str!("fea-bullet-stack-compounds.csv"),
+        Case::Compounds,
+    );
+}
+
 fn replay(csv: &str, case: Case) {
     let stacked = matches!(case, Case::Stacked);
     let compound = matches!(case, Case::Compound);
+    let compounds = matches!(case, Case::Compounds);
     let faces: &[[usize; 3]] = if stacked { &PATCHES } else { &FACES };
     let nodes = 3 * faces.len();
     let start = 4 + 6 * nodes;
@@ -158,7 +183,10 @@ fn replay(csv: &str, case: Case) {
         if matches!(case, Case::Three) {
             bodies.insert(0, support(3., -3. / 8., 16., 8.));
         } else if compound {
-            square(&mut bodies[0]);
+            square(&mut bodies[0], 3.);
+        } else if compounds {
+            square(&mut bodies[0], 2.5);
+            upper_square(&mut bodies[1]);
         }
         let size = bodies.len();
         let laws = vec![material(mu, 0.); size + 1];
@@ -195,13 +223,21 @@ fn replay(csv: &str, case: Case) {
             free.step(DT).unwrap();
             let result = advance_faces(&mut mesh, &mut bodies, faces, &laws, &mut history).unwrap();
             assert_eq!(mesh.time(), row[2]);
-            assert_eq!(result.pairs.len(), 3 * (size - 1));
+            assert_eq!(
+                result.pairs.len(),
+                if compounds { 4 } else { 3 * (size - 1) }
+            );
             let last_lower = match case {
                 Case::Stacked => 42,
                 Case::Pair | Case::Compound => 44,
                 Case::Three => 45,
+                Case::Compounds => 51,
             };
-            let lower_hits = if step <= last_lower { 3 } else { 0 };
+            let lower_hits = if step <= last_lower {
+                3
+            } else {
+                usize::from(compounds && step == 52 && mu > 0.)
+            };
             if stacked {
                 let upper_hits = if (16..=41).contains(&step) { 2 } else { 0 };
                 assert_eq!(result.surface.rigid.len(), lower_hits + upper_hits);
@@ -247,14 +283,23 @@ fn replay(csv: &str, case: Case) {
                     let hit = pair.next().unwrap();
                     let [lower, upper] = hit.bodies;
                     assert_eq!(upper, lower + 1);
-                    if compound {
-                        // Infer the child ID from Chrono's reported witness.
-                        // In the incoming square's frame the seam is x+y=0.
-                        let floor = &incoming[lower];
-                        let witness = Vec3::new(row[base + 8], row[base + 9], row[base + 10]);
-                        let local = floor.rotation.conjugate().rotate(witness - floor.position);
-                        assert_eq!(hit.faces, [usize::from(local.x + local.y > 0.), 0]);
-                        assert_eq!(hit.faces[0], [1, 1, 0][i]);
+                    if compound || compounds {
+                        // Infer both child IDs from Chrono's incoming witnesses.
+                        // The lower square's diagonal shifts between fixtures.
+                        let a = local_witness(&incoming[lower], &row[base + 8..]);
+                        let seam = if compounds { -0.5 } else { 0. };
+                        let lower_face = usize::from(a.x + a.y > seam);
+                        let upper_face = if compounds {
+                            // Face 013 owns both vertices on the diagonal.
+                            // Only vertex 2 is first visited by face 032.
+                            let b = local_witness(&incoming[upper], &row[base + 11..]);
+                            assert_eq!(hit.faces, [[1, 1], [1, 0], [1, 0], [0, 0]][i]);
+                            usize::from(b.x < 0. && b.y > 0.)
+                        } else {
+                            assert_eq!(lower_face, [1, 1, 0][i]);
+                            0
+                        };
+                        assert_eq!(hit.faces, [lower_face, upper_face]);
                     } else {
                         assert_eq!(hit.faces, [0, 0]);
                     }
@@ -287,7 +332,14 @@ fn replay(csv: &str, case: Case) {
                 } else {
                     let (id, hit) = surface.next().unwrap();
                     assert_eq!(id, size - 1);
-                    assert_eq!(hit.rigid_face, 0);
+                    if compounds {
+                        let local = local_witness(&incoming[id], &row[base + 8..]);
+                        assert_eq!(hit.rigid_face, usize::from(local.x - local.y < 0.125));
+                        // Cached child contacts survive the envelope cutoff.
+                        assert_eq!(hit.distance > ENVELOPES[0] + ENVELOPES[1], step > 44);
+                    } else {
+                        assert_eq!(hit.rigid_face, 0);
+                    }
                     let patch = faces.iter().position(|&f| f == hit.face).unwrap();
                     apply(id, hit.point_a, -hit.force);
                     patch_force[patch] += hit.force;
@@ -361,6 +413,9 @@ fn replay(csv: &str, case: Case) {
                     [0, 103, 105, 33]
                 }
             );
+        } else if compounds {
+            assert_eq!(contacts, [0, if mu == 0. { 153 } else { 154 }, 256]);
+            assert_eq!(loaded, [0, 96, if mu == 0. { 179 } else { 133 }]);
         } else if size == 2 {
             assert_eq!(contacts, [0, 132, 192]);
             let pair_loads = match (compound, mu == 0.) {
@@ -526,10 +581,13 @@ fn invalid_stack_inputs_preserve_every_participant() {
         reject(duplicate, &laws);
     }
     let mut both = bodies.to_vec();
-    for body in &mut both {
-        square(body);
+    square(&mut both[0], 2.5);
+    upper_square(&mut both[1]);
+    for i in 0..2 {
+        let mut invalid = both.clone();
+        invalid[i].faces[1][2] = 4;
+        reject(invalid, &laws);
     }
-    reject(both, &laws);
 }
 
 #[test]
@@ -567,4 +625,53 @@ fn failed_projection_rolls_back_motion_and_the_next_solve() {
     assert_eq!(actual, expected);
     assert_eq!(bodies, expected_bodies);
     assert_same_mesh(&mesh, &expected_mesh);
+}
+
+#[test]
+fn stack_tracks_wide_face_ids_and_restarts_after_topology_edits() {
+    let (mut mesh, mut bodies) = scene();
+    // Keep only the original triangle of each body near the load. The
+    // distant faces make both active indices wider than a byte.
+    for (id, body) in bodies.iter_mut().enumerate() {
+        let active = body.faces.pop().unwrap();
+        for k in 0..(256 + id) {
+            let x = (10. + 2. * (k % 17) as f64) * if id == 0 { -1. } else { 1. };
+            let p = Vec3::new(x, 2. * (k / 17) as f64, 0.);
+            let i = body.vertices.len();
+            body.vertices.extend([p, p + Vec3::X, p + Vec3::Y]);
+            body.faces.push([i, i + 1, i + 2]);
+        }
+        body.faces.push(active);
+    }
+    let laws = [material(0.5, 0.); 3];
+    let mut history = RigidTriangleHistory::default();
+    for _ in 0..2 {
+        let step = advance(&mut mesh, &mut bodies, &laws, &mut history).unwrap();
+        assert_eq!(step.pairs.len(), 3);
+        assert!(step.pairs.iter().all(|p| p.faces == [256, 257]));
+        assert_eq!(step.surface.rigid.len(), 3);
+        assert!(step
+            .surface
+            .rigid
+            .iter()
+            .all(|(id, p)| *id == 1 && p.rigid_face == 257));
+    }
+
+    // Renumber without changing geometry or the number of faces.
+    bodies[1].faces.swap(1, 257);
+    let mut reference = mesh.clone();
+    let mut fresh = bodies.clone();
+    let expected = advance(
+        &mut reference,
+        &mut fresh,
+        &laws,
+        &mut RigidTriangleHistory::default(),
+    )
+    .unwrap();
+    let actual = advance(&mut mesh, &mut bodies, &laws, &mut history).unwrap();
+    assert_eq!(actual.pairs.len(), 3);
+    assert!(actual.pairs.iter().all(|p| p.faces == [256, 1]));
+    assert_eq!(actual, expected);
+    assert_eq!(bodies, fresh);
+    assert_same_mesh(&mesh, &reference);
 }

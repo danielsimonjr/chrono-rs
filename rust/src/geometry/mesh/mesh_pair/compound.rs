@@ -203,10 +203,18 @@ impl<'a> XyzTree<'a> {
         j: usize,
         world: Aabb,
         (a, b): (usize, usize),
+        swapped: bool,
         previous: &[(usize, super::ContactManifold)],
         mut dispatch: Option<&mut super::xyz_order::Dispatch>,
         remaining: &mut usize,
     ) -> Option<Vec<(usize, Option<usize>)>> {
+        let key = |id| {
+            if swapped {
+                crate::geometry::child_key(0, id)
+            } else {
+                crate::geometry::child_key(id, 0)
+            }
+        };
         let ma = self.margins;
         let relative = self.frame.inverse_product(&Transform::new(pose)?);
         let local = face_bounds(other, j, &relative, other_margins)?;
@@ -221,7 +229,7 @@ impl<'a> XyzTree<'a> {
         )?;
         if let Some(d) = &mut dispatch {
             for &id in &ids {
-                d.insert((a, b, id))?;
+                d.insert((a, b, key(id)))?;
             }
         }
         if previous.is_empty() {
@@ -237,7 +245,7 @@ impl<'a> XyzTree<'a> {
             remaining,
             |id| {
                 if let Some(d) = &mut dispatch {
-                    d.remove((a, b, id));
+                    d.remove((a, b, key(id)));
                 }
             },
         )

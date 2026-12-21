@@ -890,8 +890,7 @@ fn step_rigid_batch(
         let mut ends = Vec::with_capacity(body_count);
         let mut vertices = 0;
         let mut rigid_faces = 0;
-        let mut has_compound = false;
-        let mut max_pair_hits = 0;
+        let mut max_pair_hits = 0usize;
         for _ in 0..body_count {
             let counts = if indexed {
                 let (counts, rest) = input.split_at_checked(2)?;
@@ -907,13 +906,10 @@ fn step_rigid_batch(
                 return None;
             }
             if stack {
-                if has_compound && nf > 1 {
-                    return None;
-                }
-                has_compound |= nf > 1;
-                // Only pair these faces with earlier bodies. At least one
-                // side of every pair has just one face.
-                max_pair_hits += 4 * nf * rigid_faces;
+                // Four witnesses per pair of faces on distinct bodies.
+                // Even two legal 32,768-face meshes would overflow wasm32.
+                let added = nf.checked_mul(rigid_faces)?.checked_mul(4)?;
+                max_pair_hits = max_pair_hits.checked_add(added)?;
             }
             vertices += nv;
             rigid_faces += nf;

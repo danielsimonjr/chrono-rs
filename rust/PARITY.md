@@ -3050,7 +3050,7 @@ Across 64 steps at each of friction 0 and 0.5, the C++ reference records
 compare node and body motion, contacts and reactions. The supports
 exclude one another and share one contact law with the deformable faces.
 The next test varies the materials. The stack cases below add rigid-to-rigid
-contact for single-face bodies and a split plate.
+contact for single-face bodies and split plates.
 
 ### Different contact materials on moving supports
 
@@ -3129,8 +3129,23 @@ reported triangle indices against the geometry.
 
 Each 64-step run includes 192 rigid pair contacts and 132 contacts
 with the deformable surface. At friction 0 and 0.5, respectively,
-265 and 201 contacts carry load. The stack accepts one multi-face body.
-Contact between two multi-face bodies in this solve remains open.
+265 and 201 contacts carry load.
+
+### Contact between two moving split plates
+
+Compare `OUT/compounds.csv` from the stack generator with
+`rust/tests/fea-bullet-stack-compounds.csv`. The lower plate spans
+[−3, 2.5] m on both local axes. The upper plate has its diagonal in
+the opposite direction. Their seams miss the opposite corners, so the
+witnesses identify the contacting faces even though the C++ callback
+does not report child indices.
+
+Each step reports four rigid contacts in face-pair order (1, 1),
+(1, 0), (1, 0), (0, 0). The upper plate also contacts the deformable
+triangle through step 51 at zero friction and step 52 at friction 0.5.
+The two 64-step runs contain 819 contacts, including 504 carrying load.
+The comparison covers these two connected plates and a single XYZ
+face. Larger scenes remain subject to collision and solver work limits.
 
 ### Crossing a deforming seam
 
