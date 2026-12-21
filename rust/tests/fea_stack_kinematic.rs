@@ -432,9 +432,18 @@ fn combined_motion_requires_rebound_strictly_above_threshold() {
 
 #[test]
 fn skin_compliance_uses_face_properties_and_skips_rebound() {
-    use chrono_rs::fea::SurfaceCompliance;
-    for restitution in [0., 0.5] {
+    // With DT/8 overlap, half stabilization gives h = 2 DT. The smaller
+    // damping time is DT, so recovery is 1/24 m/s before clamping and
+    // the face adds DT² / (2 DT * 3 DT) to each node's inverse mass.
+    for (restitution, overlap, stabilization, limit, recovery, cfm) in [
+        (0., 0., 1., 0., 0., 0.5),
+        (0., DT / 8., 0.5, 1., 1. / 24., 1. / 6.),
+        (0., DT / 8., 0.5, 1. / 64., 1. / 64., 1. / 6.),
+        (0., DT / 8., 0., 1., 0., 0.),
+        (0.5, DT / 8., 0.5, 1., 0., 0.),
+    ] {
         let mut scene = Scene::new();
+        scene.bodies[0].position.z = overlap;
         scene.bodies[1].position = 8. * Vec3::X;
         let law = SurfaceMaterial {
             friction: 0.,
@@ -462,16 +471,14 @@ fn skin_compliance_uses_face_properties_and_skips_rebound() {
                 &[true, true],
                 0.,
                 Projection {
-                    stabilization: 1.,
+                    stabilization,
+                    max_recovery_speed: limit,
                     ..Default::default()
                 },
                 &mut scene.history,
             )
             .unwrap();
-        // Each node weighs 2 kg. At rest the face adds DT²/(DT*(DT+DT))
-        // to the inverse mass. A bouncing row instead uses the bare mass.
-        let cfm = if restitution == 0. { 0.5 } else { 0. };
-        let impulse = (1. + restitution) * (V + G * DT) / (0.5 + cfm);
+        let impulse = ((1. + restitution) * (V + G * DT) + recovery) / (0.5 + cfm);
         assert_eq!(result.surface.rigid.len(), 3);
         for (id, hit) in result.surface.rigid {
             assert_eq!(id, 0);

@@ -61,9 +61,9 @@ function stepKinematic(packet, filters, prescribed, bodies = 2, faces = 2) {
         1 / 256, 0.75, 1 / 256, 4, 1, 1, 0);
 }
 
-function stepCompliant(packet, filters, prescribed, faces = 2, stabilization = 0.75) {
+function stepCompliant(packet, filters, prescribed, faces = 2, stabilization = 0.75, iterations = 4) {
     return invoke([...packet, ...filters, ...prescribed], wasm.mesh_step_rigid_stack_compliant, dt, 2, faces,
-        1 / 256, stabilization, 1 / 256, 4, 1, 1, 0);
+        1 / 256, stabilization, 1 / 256, iterations, 1, 1, 0);
 }
 
 // An unused vertex makes the two body records different lengths.
@@ -379,6 +379,37 @@ function driveSkin(platform, materials) {
         assert.ok(out[j + 15] === -1 && out[j + 16] === 0 && out[j + 17] === 4);
         assert.equal(wasm.mesh_read_node(i, 3), dt / 2);
         assert.equal(wasm.mesh_read_node(i, 5), -2 * dt);
+    }
+}
+
+// Align the skin triangles so each self-contact couples two 2 kg nodes.
+// The inverse masses add to 1. The normal and tangent compliances sum
+// to dt² and 2dt², scaled by 1 / (dt * (dt + min damping)). Only the
+// upper node of each pair receives the applied load.
+for (const [a, b] of [[dt, 3 * dt], [3 * dt, dt], [5 * dt, 3 * dt]]) {
+    const c = dt * dt / 4;
+    const faces = [0.5, 0, c, 3 * c, a, 0.75, 0, 3 * c, 5 * c, b];
+    const correction = dt / (dt + Math.min(a, b));
+    const expected = [-1 / (1 + 2 * correction), 0, 4 / (1 + correction)];
+    const load = [2, 0, -8];
+    // Mask the rigid meshes and vary both of their material records.
+    const filters = faceOpen.with(1, 0).with(3, 0);
+    for (const rigid of [Array(10).fill(0), [0.125, 1, 1, 2, dt / 2, 0.25, 1, 3, 4, 7 * dt]]) {
+        setup([...skin, ...skin.map(([x, y]) => [x, y, 3 / 16])]);
+        for (let i = 3; i < 6; i++) assert.ok(wasm.mesh_load(i, ...load));
+        const packet = [...lower, ...upper, ...tail.slice(0, 6), ...repeated, ...rigid, ...faces];
+        const out = stepCompliant(packet, filters, [1, 1], 2, 1, 40);
+        assert.deepEqual(out.slice(start, start + 3), [0, 3, 0]);
+        for (let i = 0; i < 3; i++) {
+            const j = start + 3 + 20 * i;
+            assert.deepEqual(out.slice(j, j + 6), [0, 1, 2, 3, 4, 5]);
+            assert.equal(out[j + 16], 0.5);
+            for (const [axis, force] of expected.entries()) {
+                assert.ok(Math.abs(out[j + 17 + axis] - force) < 1e-13);
+                assert.ok(Math.abs(2 * wasm.mesh_read_node(i, 3 + axis) + dt * force) < 1e-13);
+                assert.ok(Math.abs(2 * wasm.mesh_read_node(i + 3, 3 + axis) - dt * (load[axis] + force)) < 1e-13);
+            }
+        }
     }
 }
 

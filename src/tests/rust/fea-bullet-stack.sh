@@ -34,6 +34,7 @@
 # OUT/kinematic.csv approximates a prescribed 1/8 m/s translation by giving
 # the free split quad mass and principal inertias of 1e24 to suppress recoil.
 # OUT/rotating.csv uses the same heavy quad spinning at 1/8 rad/s about Z.
+# OUT/compliance.csv adds normal and tangential compliance to the fixed case.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -143,7 +144,8 @@ void run(double mu, const std::string& mode) {
     const int count = mode == "--three" || filtered || live ? 3 : 2;
     const int active = filtered ? 2 : count;
     const bool margins = mode == "--margins";
-    const bool fixed = mode == "--fixed";
+    const bool compliant = mode == "--compliance";
+    const bool fixed = mode == "--fixed" || compliant;
     const bool rotating = mode == "--rotating";
     const bool kinematic = rotating || mode == "--kinematic";
     const ChVector3d drift(rotating ? 0. : 1./8., 0., 0.);
@@ -171,6 +173,11 @@ void run(double mu, const std::string& mode) {
 
     auto material = std::make_shared<ChContactMaterialNSC>();
     material->SetFriction(mu);
+    if (compliant) {
+        material->SetCompliance(1.f/32768);
+        material->SetComplianceT(1.f/65536);
+        material->SetDampingF(1.f/64);
+    }
     material->SetRestitution(materials ? .25f : 0.f);
     if (materials)
         sys.SetMinBounceSpeed(1./256.);
@@ -446,7 +453,7 @@ void run(double mu, const std::string& mode) {
             if (order != expected)
                 throw std::runtime_error("Unexpected order after mask change");
         } else {
-            const int last_node_hit = fixed || kinematic ? 46 : active == 2 ? 44 : 45;
+            const int last_node_hit = compliant ? 47 : fixed || kinematic ? 46 : active == 2 ? 44 : 45;
             if (hits.size() != 3 * (active - 1) + (step <= last_node_hit ? 3 : 0))
                 throw std::runtime_error("Unexpected contact timing");
         }
@@ -477,7 +484,8 @@ void run(double mu, const std::string& mode) {
                 // Friction transfers the initial floor velocity in a short
                 // transient, unloading some rigid contacts on steps 2–3 or 2–8.
                 const bool transient = kinematic && mu > 0. && hit.pair == 2 && step >= 2 && step <= (rotating ? 3 : 8);
-                if (hit.pair != expected_pair || (!transient && step <= 32 && (hit.fn > 0.) == initial_slack) ||
+                if (hit.pair != expected_pair || (compliant && hit.pair == 2 && hit.fn <= 0.) ||
+                    (!transient && step <= 32 && (hit.fn > 0.) == initial_slack) ||
                     (hit.pair == 1 && step > 32 && hit.fn != 0.))
                     throw std::runtime_error("Unexpected pair order or loading");
             }
@@ -629,3 +637,4 @@ awk -F, 'BEGIN {OFS=","} {for(i=NF-56; i<=NF-19; i++) $i=$(i+19); NF-=19; print}
 "$out/stack" --fixed > "$out/fixed.csv"
 "$out/stack" --kinematic > "$out/kinematic.csv"
 "$out/stack" --rotating > "$out/rotating.csv"
+"$out/stack" --compliance > "$out/compliance.csv"

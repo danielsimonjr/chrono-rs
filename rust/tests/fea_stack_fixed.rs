@@ -247,3 +247,82 @@ fn skin_rebound_samples_translating_spin_axis_at_predicted_center() {
         }
     }
 }
+
+#[test]
+fn self_contact_combines_face_compliance_and_ignores_tangent_only() {
+    use chrono_rs::fea::SurfaceCompliance;
+
+    // Translate a copy of the lower triangle so only its first vertex
+    // touches the lower interior. The two fixed plates are masked out.
+    let mut scene = Stack::new();
+    let shift = Vec3::new(1. / 32., 1. / 32., 1. / 16.);
+    for i in 0..3 {
+        let p = scene.mesh.node(i).unwrap().position + shift;
+        scene.mesh.add_node(p, false).unwrap();
+    }
+    for i in 6..9 {
+        let p = scene.mesh.node(i).unwrap().position;
+        let anchor = scene.mesh.add_node(p + Vec3::Z, true).unwrap();
+        scene.mesh.add_bar(i, anchor, 0.25, 16., 400., 0.).unwrap();
+    }
+    let load = Vec3::new(2., 0., -8.);
+    scene.mesh.set_load(6, load).unwrap();
+    let weights = [0.75, 0.125, 0.125];
+    // Each free node weighs 2 kg. Common gravity cancels from the
+    // relative acceleration, and the bars are initially relaxed.
+    let inv_mass = (1. + weights.iter().map(|w| w * w).sum::<f64>()) / 2.;
+    let law = SurfaceMaterial {
+        friction: 1.,
+        ..LAW
+    };
+    let c = DT * DT / 4.;
+    for compliant in [false, true] {
+        let normal = if compliant { c } else { 0. };
+        let lower = SurfaceCompliance {
+            normal,
+            tangent: 3. * c,
+            damping: 2. * DT,
+        };
+        let upper = SurfaceCompliance {
+            normal: 7. * normal,
+            tangent: c,
+            damping: DT,
+        };
+        let mut stack = scene.clone();
+        let hits = stack
+            .mesh
+            .step_rigid_stack_compliant(
+                DT,
+                &mut stack.bodies,
+                &[[0, 1, 2], [6, 7, 8]],
+                &[[1. / 32., 1. / 128.]; 4],
+                &[law; 4],
+                &[Default::default(), Default::default(), lower, upper],
+                &[(0, 0), (0, 0), (0, 1), (0, 1)],
+                &[true, true],
+                0.,
+                Projection {
+                    stabilization: 1.,
+                    ..Default::default()
+                },
+                &mut stack.history,
+            )
+            .unwrap();
+        assert!(hits.pairs.is_empty() && hits.surface.rigid.is_empty());
+        assert_eq!(hits.surface.internal.len(), 1);
+        let (hit, force) = hits.surface.internal[0];
+        let on_upper = if hit.first[0] == 0 { force } else { -force };
+
+        // The sums 8c and 4c divide by DT * (DT + min damping).
+        // With zero normal compliance neither direction softens.
+        let (cn, ct) = if compliant { (1., 0.5) } else { (0., 0.) };
+        let expected = Vec3::new(-1. / (inv_mass + ct), 0., 4. / (inv_mass + cn));
+        assert!((on_upper - expected).norm() < 1e-12);
+        let fall = -G * DT * Vec3::Z;
+        let velocity = |i| stack.mesh.node(i).unwrap().velocity;
+        assert!((velocity(6) - fall - (load + expected) * (DT / 2.)).norm() < 1e-13);
+        for (i, w) in weights.into_iter().enumerate() {
+            assert!((velocity(i) - fall + expected * (w * DT / 2.)).norm() < 1e-13);
+        }
+    }
+}
