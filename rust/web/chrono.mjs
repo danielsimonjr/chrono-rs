@@ -1338,11 +1338,12 @@ function meshApi(wasm, gravity) {
         check(a !== b && b !== c && a !== c);
         return [a, b, c];
     }
-    function staticConstraints(links, maxIterations, tolerance, kind) {
+    function staticConstraints(links, maxIterations, tolerance, kind, body) {
         check(Array.isArray(links) && links.length <= nodes);
         check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 2147483647);
         check(Number.isFinite(tolerance) && tolerance > 0);
-        const stride = kind === "frames" ? 9 : kind === "faces" ? 7 : 2;
+        const frameLinks = kind === "frames" || kind === "body";
+        const stride = frameLinks ? 9 : kind === "faces" ? 7 : 2;
         const records = new Float64Array(stride * links.length);
         for (let i = 0; i < links.length; i++) {
             if (kind === "links") {
@@ -1350,7 +1351,7 @@ function meshApi(wasm, gravity) {
                 continue;
             }
             check(Object.prototype.toString.call(links[i]) === "[object Object]");
-            if (kind === "frames") {
+            if (frameLinks) {
                 const { node, position, rotation = [1, 0, 0, 0], axes = [true, true, true], ...extra } = links[i];
                 check(Object.keys(extra).length === 0 && Array.isArray(axes) && axes.length === 3);
                 check(Array.from(axes).every(v => typeof v === "boolean") && axes.some(Boolean));
@@ -1366,13 +1367,26 @@ function meshApi(wasm, gravity) {
             check(Number.isFinite(area[0]) && Number.isFinite(area[1]));
             records.set([index(node, nodes), ...faceIds(face), area[0], area[1], offset], 7 * i);
         }
-        writeVectors(wasm, wasm.mesh_values, records);
-        const solve = kind === "frames" ? wasm.mesh_static_frames
+        const movable = kind === "body";
+        if (movable) {
+            check(Object.prototype.toString.call(body) === "[object Object]");
+            const { position, rotation = [1, 0, 0, 0], mass, force = [0, 0, 0], torque = [0, 0, 0], ...extra } = body;
+            check(Object.keys(extra).length === 0 && Number.isFinite(mass) && mass > 0);
+            check((Array.isArray(rotation) || ArrayBuffer.isView(rotation)) && rotation.length === 4);
+            writeVectors(wasm, wasm.mesh_values, vector(position), rotation, [mass], vector(force), vector(torque), records);
+        } else {
+            writeVectors(wasm, wasm.mesh_values, records);
+        }
+        const solve = movable ? wasm.mesh_static_body : kind === "frames" ? wasm.mesh_static_frames
             : kind === "faces" ? wasm.mesh_static_faces : wasm.mesh_static_links;
         const corrections = solve(links.length, maxIterations, tolerance);
         check(corrections >= 0);
-        const data = links.length ? geometryResult(wasm, 3 * links.length) : [];
-        const forces = Array.from({ length: links.length }, (_, i) => Array.from(data.subarray(3 * i, 3 * i + 3)));
+        const start = movable ? 7 : 0;
+        const data = links.length ? geometryResult(wasm, start + 3 * links.length) : [];
+        const forces = Array.from({ length: links.length }, (_, i) =>
+            Array.from(data.subarray(start + 3 * i, start + 3 * i + 3)));
+        if (movable) return { position: Array.from(data.subarray(0, 3)), rotation: Array.from(data.subarray(3, 7)),
+            corrections, forces };
         return { corrections, forces };
     }
     function contactSettings(settings) {
@@ -1956,6 +1970,9 @@ function meshApi(wasm, gravity) {
         },
         solveStaticFaces(links, maxIterations = 50, tolerance = 1e-10) {
             return staticConstraints(links, maxIterations, tolerance, "faces");
+        },
+        solveStaticBody(body, links, maxIterations = 50, tolerance = 1e-10) {
+            return staticConstraints(links, maxIterations, tolerance, "body", body);
         },
         solveStaticFrames(links, maxIterations = 50, tolerance = 1e-10) {
             return staticConstraints(links, maxIterations, tolerance, "frames");

@@ -1,4 +1,6 @@
 //! Static and linearized implicit analysis of mixed bar and tetrahedral meshes.
+mod body;
+pub use body::StaticBody;
 mod equilibrium;
 mod face;
 mod frame;

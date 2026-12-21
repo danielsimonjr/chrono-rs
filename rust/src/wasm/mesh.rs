@@ -1956,12 +1956,27 @@ fn project(
 /// Input rows contain node ID, position XYZ, orientation WXYZ and lock mask.
 #[no_mangle]
 pub extern "C" fn mesh_static_frames(count: usize, max_iterations: i32, tolerance: f64) -> i32 {
+    static_frames(count, max_iterations, tolerance, false)
+}
+
+/// Prefix local attachment rows with XYZ, WXYZ, mass, world force and torque.
+/// Output starts with the new XYZ and WXYZ before nodal reactions.
+#[no_mangle]
+pub extern "C" fn mesh_static_body(count: usize, max_iterations: i32, tolerance: f64) -> i32 {
+    static_frames(count, max_iterations, tolerance, true)
+}
+
+fn static_frames(count: usize, max_iterations: i32, tolerance: f64, movable: bool) -> i32 {
+    let header = if movable { 14 } else { 0 };
     DATA.with_borrow_mut(|data| {
-        if max_iterations <= 0 || count.checked_mul(9) != Some(data.len()) {
+        if max_iterations <= 0
+            || count.checked_mul(9) != data.len().checked_sub(header)
+            || data.len() < header
+        {
             return -1;
         }
         let mut frames = Vec::with_capacity(count);
-        for &[id, x, y, z, w, i, j, k, bits] in data.as_chunks::<9>().0 {
+        for &[id, x, y, z, w, i, j, k, bits] in data[header..].as_chunks::<9>().0 {
             let (Some(node), Some(mask @ 1..=7)) = (index(id), index(bits)) else {
                 return -1;
             };
@@ -1974,12 +1989,35 @@ pub extern "C" fn mesh_static_frames(count: usize, max_iterations: i32, toleranc
                 axes: [1, 2, 4].map(|bit| mask & bit != 0),
             });
         }
-        let Ok((iterations, forces)) = MESH.with_borrow_mut(|m| {
-            m.solve_static_frames(&frames, max_iterations as usize, tolerance)
-        }) else {
+        let mut body = if movable {
+            let [x, y, z, w, i, j, k, mass, fx, fy, fz, tx, ty, tz] = data[..header] else {
+                return -1;
+            };
+            Some(crate::truss::StaticBody {
+                frame: crate::math::Frame {
+                    position: Vec3::new(x, y, z),
+                    rotation: Quat::new(w, i, j, k),
+                },
+                mass,
+                force: Vec3::new(fx, fy, fz),
+                torque: Vec3::new(tx, ty, tz),
+            })
+        } else {
+            None
+        };
+        let result = MESH.with_borrow_mut(|m| match &mut body {
+            Some(body) => m.solve_static_body(body, &frames, max_iterations as usize, tolerance),
+            None => m.solve_static_frames(&frames, max_iterations as usize, tolerance),
+        });
+        let Ok((iterations, forces)) = result else {
             return -1;
         };
         data.clear();
+        if let Some(body) = body {
+            let p = body.frame.position;
+            let q = body.frame.rotation;
+            data.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+        }
         for f in forces {
             data.extend([f.x, f.y, f.z]);
         }
