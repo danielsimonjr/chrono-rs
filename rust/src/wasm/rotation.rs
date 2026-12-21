@@ -5,7 +5,7 @@ use crate::{
     rotation::{self, AngleSequence},
 };
 
-fn sequence(code: u32) -> Option<AngleSequence> {
+pub(super) fn sequence(code: u32) -> Option<AngleSequence> {
     match code {
         2 => Some(AngleSequence::EulerZxz),
         3 => Some(AngleSequence::CardanZxy),
