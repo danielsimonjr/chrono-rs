@@ -60,10 +60,35 @@ pub extern "C" fn prismatic_reaction(id: usize) -> usize {
     WORLD.with_borrow(|world| write_reaction(world.prismatic_reaction(id)))
 }
 
-/// World wrench on A at the universal joint, in force then torque order.
+/// World wrench on A about B's anchor, in force then torque order.
 #[no_mangle]
 pub extern "C" fn universal_reaction(id: usize) -> usize {
     WORLD.with_borrow(|world| write_reaction(world.universal_reaction(id)))
+}
+
+/// World-space reactions on the two bodies of a universal joint, A first.
+#[no_mangle]
+pub extern "C" fn universal_reactions(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(loads) = world.universal_reactions(id) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            for load in loads {
+                for v in [
+                    load.anchor,
+                    load.force,
+                    load.torque,
+                    load.center,
+                    load.center_torque,
+                ] {
+                    out.extend([v.x, v.y, v.z]);
+                }
+            }
+            out.len()
+        })
+    })
 }
 
 fn write_reaction(reaction: Option<crate::joints::JointReaction>) -> usize {

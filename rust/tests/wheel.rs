@@ -126,7 +126,9 @@ fn camber_reduces_projected_radius_and_shifts_the_normal_load() {
     let state = world.wheel_state(id).unwrap();
     let ap = 0.6 * (0.6 * 0.464) + 0.8 * 0.24;
     let depth = 0.8 * 0.464 - ap;
-    let fz = 326332.4234 * depth;
+    // Single-point ChTire constructs a matrix diag(0.8,0.8,1).
+    // Its non-unit quaternion has w²=0.9 and scales vectors by 2w²−1.
+    let fz = 0.8 * 326332.4234 * depth;
     close(state.depth, depth);
     near(state.force, fz * Vec3::Z);
     // The second terrain query is at y = 0.6 AP, not the disc low point.
@@ -267,7 +269,7 @@ fn cambered_tire_uses_friction_at_projected_contact_not_first_query() {
     let fz = 326332.4234 * 0.01216;
     let limit = 0.7547287500000001 * fz * 0.25 / 0.8;
     let fx = -limit + limit * limit / (4. * 436568.16935231946);
-    near(state.force, Vec3::new(fx, 0., fz));
+    near(state.force, 0.8 * Vec3::new(fx, 0., fz));
     near(
         state.moment,
         Vec3::new(0., 0.215424, -0.24).cross(state.force),

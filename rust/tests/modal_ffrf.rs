@@ -120,3 +120,91 @@ fn xyz_rigid_motion_and_dependent_axes() {
         .evaluate(Quat::IDENTITY, Vec3::ZERO, &[0.; 9], &v)
         .is_none());
 }
+
+#[test]
+fn reference_validation_and_repeatability() {
+    // One xyzrot boundary tied to a duplicated rigid basis. The full
+    // reference mass is singular while both principal blocks are positive.
+    let mut m = [0.; 144];
+    let mut gamma = [0.; 36];
+    for i in 0..6 {
+        let x = if i < 3 { 1. } else { 1e-8 };
+        gamma[6 * i + i] = x;
+        for a in [i, i + 6] {
+            for b in [i, i + 6] {
+                m[12 * a + b] = x;
+            }
+        }
+    }
+    let model = Model {
+        boundary: &[Vec3::ZERO],
+        rotations: &[Quat::IDENTITY],
+        stiffness: &[0.; 36],
+        damping: &[],
+        gamma: &gamma,
+        m0: &m,
+        c: &[0.; 216],
+        h: &[0.; 324],
+    };
+    for _ in 0..2 {
+        model.validate().unwrap();
+    }
+    for i in [0, 3, 6, 9] {
+        let mut singular = m;
+        singular[12 * i + i] = 0.;
+        assert!(Model {
+            m0: &singular,
+            ..model
+        }
+        .validate()
+        .is_none());
+    }
+    // ChFfrf, ConsistentUnitScales compares the Frobenius skew after
+    // scaling rotational coordinates by the inverse radius of gyration.
+    let mut r = [0.; 36];
+    r[0] = 1.;
+    r[1] = 0.5e-12 / std::f64::consts::SQRT_2;
+    Model {
+        damping: &r,
+        ..model
+    }
+    .validate()
+    .unwrap();
+    r[3] = 1e-13;
+    assert!(Model {
+        damping: &r,
+        ..model
+    }
+    .validate()
+    .is_none());
+    assert!(Model {
+        m0: &m[1..],
+        ..model
+    }
+    .validate()
+    .is_none());
+    assert!(Model {
+        rotations: &[],
+        ..model
+    }
+    .validate()
+    .is_none());
+    assert!(Model {
+        c: &[f64::NAN; 216],
+        ..model
+    }
+    .validate()
+    .is_none());
+    assert!(Model {
+        damping: &[f64::INFINITY; 36],
+        ..model
+    }
+    .validate()
+    .is_none());
+    let trial = |v: &[f64]| model.evaluate(Quat::IDENTITY, Vec3::ZERO, &[0.; 6], v);
+    let extreme = trial(&[f64::MAX; 12]);
+    assert!(extreme.is_none());
+    let first = trial(&[0.; 12]).unwrap();
+    assert!(trial(&[f64::NAN; 12]).is_none());
+    assert_eq!(first.mass, trial(&[0.; 12]).unwrap().mass);
+}

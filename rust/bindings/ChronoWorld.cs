@@ -9,6 +9,12 @@ namespace ChronoRs {
         public double Time, X, Y, Z, Vx, Vy, Vz;
     }
 
+    // Net contact force and moment in world axes about the current center of mass.
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Wrench {
+        public double Time, Fx, Fy, Fz, Tx, Ty, Tz;
+    }
+
     public sealed class World : IDisposable {
         const string Lib = "chrono_rs";
         const CallingConvention C = CallingConvention.Cdecl;
@@ -28,6 +34,26 @@ namespace ChronoRs {
         static extern int chrono_rs_step(uint world, double dt);
         [DllImport(Lib, CallingConvention = C)]
         static extern Motion chrono_rs_motion(uint world, uint body);
+
+        [DllImport(Lib, CallingConvention = C)]
+        static extern uint chrono_rs_mesh_begin();
+        [DllImport(Lib, CallingConvention = C)]
+        static extern void chrono_rs_mesh_drop(uint draft);
+        [DllImport(Lib, CallingConvention = C)]
+        static extern int chrono_rs_vertex(uint draft, double x, double y, double z);
+        [DllImport(Lib, CallingConvention = C)]
+        static extern int chrono_rs_triangle(uint draft, uint a, uint b, uint c);
+        [DllImport(Lib, CallingConvention = C)]
+        static extern int chrono_rs_mesh_attach(uint world, uint body, uint draft, double sweep);
+        [DllImport(Lib, CallingConvention = C)]
+        static extern int chrono_rs_mesh_contact(uint world, int hertz, double friction, double recoverySpeed);
+        [DllImport(Lib, CallingConvention = C)]
+        static extern int chrono_rs_velocity(uint world, uint body, double x, double y, double z,
+            double wx, double wy, double wz);
+        [DllImport(Lib, CallingConvention = C)]
+        static extern int chrono_rs_force(uint world, uint body, double x, double y, double z);
+        [DllImport(Lib, CallingConvention = C)]
+        static extern Wrench chrono_rs_contact_load(uint world, uint body);
 
         public World(double gx = 0, double gy = 0, double gz = -9.81, uint iterations = 50, double tolerance = 0) {
             handle = chrono_rs_create(gx, gy, gz, iterations, tolerance);
@@ -62,6 +88,75 @@ namespace ChronoRs {
             GC.KeepAlive(this);
             if (id < 0) throw new ArgumentException("Joint creation failed");
             return id;
+        }
+
+        // Attach one indexed local-space mesh before stepping. Triangle indices start at zero.
+        public void AttachMesh(int id, double[][] vertices, int[][] triangles, double sweepRadius = 0) {
+            if (id < 0) throw new ArgumentOutOfRangeException("id");
+            if (vertices == null || triangles == null || vertices.Length < 3 || vertices.Length > 65536 ||
+                triangles.Length < 1 || triangles.Length > 65536) throw new ArgumentException("Invalid mesh size");
+            uint draft = chrono_rs_mesh_begin();
+            if (draft == 0) throw new InvalidOperationException("Mesh creation failed");
+            try {
+                foreach (var v in vertices) {
+                    Check(v, 3);
+                    if (chrono_rs_vertex(draft, v[0], v[1], v[2]) == 0)
+                        throw new ArgumentException("Invalid vertex");
+                }
+                foreach (var t in triangles) {
+                    if (t == null || t.Length != 3 || t[0] < 0 || t[1] < 0 || t[2] < 0 ||
+                        chrono_rs_triangle(draft, (uint)t[0], (uint)t[1], (uint)t[2]) == 0)
+                        throw new ArgumentException("Invalid triangle");
+                }
+                int ok = chrono_rs_mesh_attach(handle, (uint)id, draft, sweepRadius);
+                draft = 0; // Native attach consumes the draft on both success and failure.
+                if (ok == 0) throw new ArgumentException("Mesh attachment failed");
+            } finally {
+                if (draft != 0) chrono_rs_mesh_drop(draft);
+                GC.KeepAlive(this);
+            }
+        }
+
+        // Select scalar mesh collision and the default Hertz material before stepping.
+        public void SetHertz() {
+            int ok = chrono_rs_mesh_contact(handle, 1, 0, 0);
+            GC.KeepAlive(this);
+            if (ok == 0) throw new InvalidOperationException("Cannot select Hertz contact");
+        }
+
+        // Select scalar mesh collision and BB hard contact before stepping.
+        public void SetNsc(double friction, double recoverySpeed) {
+            int ok = chrono_rs_mesh_contact(handle, 0, friction, recoverySpeed);
+            GC.KeepAlive(this);
+            if (ok == 0) throw new ArgumentException("Cannot configure NSC contact");
+        }
+
+        // Both velocities are in world axes. Omitting angular velocity sets it to zero.
+        public void SetVelocity(int id, double[] linear, double[] angular = null) {
+            if (id < 0) throw new ArgumentOutOfRangeException("id");
+            var w = angular ?? new double[3];
+            Check(linear, 3);
+            Check(w, 3);
+            int ok = chrono_rs_velocity(handle, (uint)id, linear[0], linear[1], linear[2], w[0], w[1], w[2]);
+            GC.KeepAlive(this);
+            if (ok == 0) throw new ArgumentException("Invalid body or velocity");
+        }
+
+        // Accumulate a world force through the center of mass for the next successful step.
+        public void ApplyForce(int id, double[] force) {
+            if (id < 0) throw new ArgumentOutOfRangeException("id");
+            Check(force, 3);
+            int ok = chrono_rs_force(handle, (uint)id, force[0], force[1], force[2]);
+            GC.KeepAlive(this);
+            if (ok == 0) throw new ArgumentException("Invalid body or force");
+        }
+
+        public Wrench GetContactLoad(int id) {
+            if (id < 0) throw new ArgumentOutOfRangeException("id");
+            Wrench load = chrono_rs_contact_load(handle, (uint)id);
+            GC.KeepAlive(this);
+            if (Double.IsNaN(load.Time)) throw new ArgumentException("Unknown body or closed world");
+            return load;
         }
 
         public void Step(double dt) {

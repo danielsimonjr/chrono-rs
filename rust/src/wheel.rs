@@ -5,7 +5,7 @@
 use crate::{
     math::{Quat, Vec3},
     physics::{Body, System},
-    terrain::Terrain,
+    terrain::{DiscContact, DiscMethod, Terrain},
 };
 
 mod checkpoint;
@@ -62,6 +62,7 @@ pub(crate) struct Wheel {
     spindle: usize,
     offset: f64,
     road: Option<Terrain>,
+    method: DiscMethod,
     tire: Option<Tire>,
 }
 
@@ -116,17 +117,16 @@ impl Wheel {
             .road
             .as_ref()
             .unwrap_or(terrain)
-            .disc_contact(
-                state.position,
-                axle,
-                radius,
-                width,
-                crate::terrain::DiscMethod::Single,
-            )
+            .disc_contact(state.position, axle, radius, width, self.method)
             .ok()?;
         let next = match (tire, patch) {
             (Tire::Fiala(tire), Some(patch)) => {
-                let (force, moment) = tire.patch_wrench(patch, state.velocity, state.omega)?;
+                let (force, moment) = tire.patch_wrench(
+                    patch,
+                    contact_axes(axle, patch, self.method),
+                    state.velocity,
+                    state.omega,
+                )?;
                 state.depth = patch.depth;
                 state.force = force;
                 state.moment = moment + (patch.point - state.position).cross(force);
@@ -134,9 +134,13 @@ impl Wheel {
                 None
             }
             (Tire::Fiala(_), None) => None,
-            (Tire::TMeasy(tire, old), Some(patch)) => {
-                Some(tire.contact(&mut state, patch, *old, dt)?)
-            }
+            (Tire::TMeasy(tire, old), Some(patch)) => Some(tire.contact(
+                &mut state,
+                patch,
+                contact_axes(axle, patch, self.method),
+                *old,
+                dt,
+            )?),
             (Tire::TMeasy(..), None) => Some([0.; 2]),
         };
         Some((state, next))
@@ -166,21 +170,81 @@ impl Wheel {
     }
 }
 
+// ChTire::DiscTerrainCollision1pt builds a matrix with unnormalized
+// tangents, then ChMatrix33::GetQuaternion and ChQuaternion::Rotate
+// transform patch quantities. With camber the quaternion is non-unit.
+// Keep this convention local to the load calculation.
+fn contact_axes(axle: Vec3, patch: DiscContact, method: DiscMethod) -> [Vec3; 3] {
+    let z = patch.normal;
+    let x = match method {
+        DiscMethod::Single => axle.cross(z),
+        DiscMethod::FourPoints | DiscMethod::Envelope => patch.forward,
+    };
+    let y = z.cross(x);
+    let trace = x.x + y.y + z.z;
+    let (w, i, j, k) = if trace >= 0. {
+        let s = (trace + 1.).sqrt();
+        (
+            0.5 * s,
+            (y.z - z.y) * (0.5 / s),
+            (z.x - x.z) * (0.5 / s),
+            (x.y - y.x) * (0.5 / s),
+        )
+    } else if x.x >= y.y && x.x >= z.z {
+        let s = (x.x - y.y - z.z + 1.).sqrt();
+        (
+            (y.z - z.y) * (0.5 / s),
+            0.5 * s,
+            (x.y + y.x) * (0.5 / s),
+            (x.z + z.x) * (0.5 / s),
+        )
+    } else if y.y >= z.z {
+        let s = (y.y - z.z - x.x + 1.).sqrt();
+        (
+            (z.x - x.z) * (0.5 / s),
+            (x.y + y.x) * (0.5 / s),
+            0.5 * s,
+            (y.z + z.y) * (0.5 / s),
+        )
+    } else {
+        let s = (z.z - x.x - y.y + 1.).sqrt();
+        (
+            (x.y - y.x) * (0.5 / s),
+            (x.z + z.x) * (0.5 / s),
+            (y.z + z.y) * (0.5 / s),
+            0.5 * s,
+        )
+    };
+    [
+        Vec3::new(
+            2. * (w * w + i * i) - 1.,
+            2. * (i * j + w * k),
+            2. * (i * k - w * j),
+        ),
+        Vec3::new(
+            2. * (i * j - w * k),
+            2. * (w * w + j * j) - 1.,
+            2. * (j * k + w * i),
+        ),
+        Vec3::new(
+            2. * (i * k + w * j),
+            2. * (j * k - w * i),
+            2. * (w * w + k * k) - 1.,
+        ),
+    ]
+}
+
 impl FialaTire {
     // Force and couple at the patch in world axes, before transport to the spindle.
     fn patch_wrench(
         &self,
-        patch: crate::terrain::DiscContact,
+        patch: DiscContact,
+        axes: [Vec3; 3],
         v: Vec3,
         omega: f64,
     ) -> Option<(Vec3, Vec3)> {
-        let crate::terrain::DiscContact {
-            depth,
-            normal,
-            forward,
-            ..
-        } = patch;
-        let lateral = normal.cross(forward);
+        let depth = patch.depth;
+        let [forward, lateral, normal] = axes;
         let mut velocity = Vec3::new(v.dot(forward), v.dot(lateral), v.dot(normal));
         // A stationary pivot can retain a tiny residual speed. Dividing by
         // it would turn solver noise into saturated longitudinal and lateral
@@ -265,6 +329,7 @@ impl System {
             offset,
             tire,
             road: None,
+            method: DiscMethod::Single,
         };
         wheel.sample(self.bodies(), &self.wheel_terrain, 0.)?;
         let (mass, inertia) = match &wheel.tire {
@@ -276,6 +341,25 @@ impl System {
         let id = self.wheels.len();
         self.wheels.push(wheel);
         Some(id)
+    }
+
+    /// Select single-point (the default), four-point, or envelope sampling
+    /// for a mounted tire. This changes geometry only, preserving tread state.
+    pub fn set_wheel_disc_method(&mut self, id: usize, method: DiscMethod) -> bool {
+        let Some(wheel) = self.wheels.get_mut(id) else {
+            return false;
+        };
+        if wheel.tire.is_none() {
+            return false;
+        }
+        wheel.method = method;
+        true
+    }
+
+    /// The current sampling method, or None for bare rims and invalid handles.
+    pub fn wheel_disc_method(&self, id: usize) -> Option<DiscMethod> {
+        let wheel = self.wheels.get(id)?;
+        wheel.tire.as_ref().map(|_| wheel.method)
     }
 
     /// Shared rigid terrain. The default is Z=0 with friction coefficient 0.8.

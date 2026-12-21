@@ -147,7 +147,12 @@ impl SlipRig {
             )
             .ok()?;
         let (arm, force, couple) = if let Some(hit) = contact {
-            let (force, couple) = self.tire.patch_wrench(hit, velocity, omega)?;
+            let (force, couple) = self.tire.patch_wrench(
+                hit,
+                super::contact_axes(Vec3::Y, hit, DiscMethod::Single),
+                velocity,
+                omega,
+            )?;
             (hit.point - state.center, force, couple)
         } else {
             (Vec3::ZERO, Vec3::ZERO, Vec3::ZERO)

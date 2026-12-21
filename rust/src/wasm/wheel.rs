@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     math::{Frame, Quat, Vec3},
-    terrain::Terrain,
+    terrain::{DiscMethod, Terrain},
     wheel::{FialaTire, TMeasyTire, WheelSpec},
 };
 use std::cell::RefCell;
@@ -221,6 +221,33 @@ pub extern "C" fn wheel_state(id: usize) -> usize {
     })
 }
 
+fn disc_method(value: u32) -> Option<DiscMethod> {
+    match value {
+        0 => Some(DiscMethod::Single),
+        1 => Some(DiscMethod::FourPoints),
+        2 => Some(DiscMethod::Envelope),
+        _ => None,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn wheel_set_disc_method(id: usize, value: u32) -> bool {
+    let Some(method) = disc_method(value) else {
+        return false;
+    };
+    WORLD.with_borrow_mut(|world| world.set_wheel_disc_method(id, method))
+}
+
+#[no_mangle]
+pub extern "C" fn wheel_disc_method(id: usize) -> i32 {
+    WORLD.with_borrow(|world| match world.wheel_disc_method(id) {
+        Some(DiscMethod::Single) => 0,
+        Some(DiscMethod::FourPoints) => 1,
+        Some(DiscMethod::Envelope) => 2,
+        None => -1,
+    })
+}
+
 /// Return 11 patch values, zero on a miss, or -1 on invalid input.
 #[no_mangle]
 pub extern "C" fn disc_terrain_contact(
@@ -234,12 +261,8 @@ pub extern "C" fn disc_terrain_contact(
     width: f64,
     method: u32,
 ) -> i32 {
-    use crate::terrain::DiscMethod;
-    let method = match method {
-        0 => DiscMethod::Single,
-        1 => DiscMethod::FourPoints,
-        2 => DiscMethod::Envelope,
-        _ => return -1,
+    let Some(method) = disc_method(method) else {
+        return -1;
     };
     WORLD.with_borrow(|world| {
         let patch = match world.wheel_terrain().disc_contact(

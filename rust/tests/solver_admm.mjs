@@ -51,3 +51,16 @@ for (const line of csv.trim().split("\n")) {
     }
 }
 assert.deepEqual(steps, [1, 4]);
+
+const contact = [0, 1, 2].map(i => ({ jacobian: [[i, 1]], unilateral: i === 0 }));
+for (const acceleration of ["basic", "nesterov"]) {
+    for (const [speed, mu, maxIterations] of [[0, .4, 1000], [-1e300, 0, 5], [-1e200, .4, 5], [-1, 1e-200, 5]]) {
+        const result = await solveAdmmContacts(module, [1,1,1], [speed,0,0], contact, {
+            acceleration, maxIterations, friction: [mu], primalTolerance: 0, dualTolerance: 0
+        });
+        assert.equal(result.iterations, maxIterations);
+        assert.equal(result.converged, false);
+        assert.ok(Number.isFinite(result.primal) && Number.isFinite(result.dual));
+        assert.ok(Math.abs(result.velocity[0]) <= Math.abs(speed) * .001);
+    }
+}

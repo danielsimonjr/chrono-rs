@@ -3663,7 +3663,9 @@ const output = grid.vtk({ displacement });
 ### Heat flow and electrostatics
 
 Use `grid.solveField` on imported four- or ten-node tetrahedra.
-Rust `Field::thermal_energy(&values)` and JS `thermalEnergy` report stored heat 1ᵀ C T including prescribed nodes. Thermal capacity defaults to the consistent matrix. For four-node cells
+Rust `Field::thermal_energy(&values)` and JS `thermalEnergy` report stored heat 1ᵀ C T including prescribed nodes. Use `mesh.directionalFlux(faces, q)` to obtain nodal powers for a world heat flux in W/m². With an outward normal n the inward heat density is −q·n. Reversing the winding changes the sign. Rust `MeshData` uses `directional_flux` for linear faces and `quadratic_directional_flux` for six-node faces.
+
+Thermal capacity defaults to the consistent matrix. For four-node cells
 select `capacityMode: "lumped"` in JavaScript or
 `Field::with_capacity_mode` with `CapacityMode::Lumped` in Rust.
 Each node receives one quarter of its cell’s heat capacity. Quadratic
@@ -5060,7 +5062,8 @@ const drumCount = drums.step(dt, [options], [false]);
 - `plasticity::VonMises` and `createVonMises` accept engineering strain increments through `trial_increment` and `update_increment` in Rust or `trialIncrement` and `updateIncrement` in JS. Order the components xx, yy, zz, xy, yz, xz. Applying increments directly to elastic strain preserves tiny reversals that can disappear when accumulating total strain.
 - `linear::DirectSolver::analyze` and `await createDirectSolver(source, { size, pattern })` retain a list of zero-based row and column pairs. Call `factor(values, pivotTolerance)` with numerical entries in the same order, then `solve(rhs, transpose)` or `solveMany(vectors, transpose)`. Use `errors(x, rhs, transpose)` to check the residual and backward error. The backend is portable sparse LU.
 - `multicore_contact::ContactBatch` and `createContactProjector` evaluate supplied rigid contact bias, diagonal compliance and impulse projections. Native batches accept one to eight workers. Wasm uses one.
-- `Terrain::disc_contact` and `world.discTerrainContact(center, axle, radius, width, method)` query a wheel disc without changing the system. JS methods are `"single"`, `"four-points"` and `"envelope"`. Mounted Fiala wheels still use the single-point model.
+- `Terrain::disc_contact` and `world.discTerrainContact(center, axle, radius, width, method)` query a wheel disc without changing the system. JS methods are `"single"`, `"four-points"` and `"envelope"`. Mounted Fiala and TMeasy tires default to `"single"`. Use `world.setWheelDiscMethod(id, "four-points")` or `"envelope"` to change a sampler. Both methods persist across checkpoints.
+- `wheel::TMeasyTire::from_json` and JS `world.addWheel(spindle, wheelJSON, tireJSON, offset)` support load-estimated truck and passenger tires. On a bare rim use `world.fitTMeasy(id, tireJSON)`. Read tread deflection in metres with `world.tmeasyBristles(id)`. Only an accepted step advances history. Geometric separation clears it. Measured coefficient files and alternate bristle integrators remain open.
 - `wheel::SlipRig` and `createSlipRig(source, tireJSON, { center, actuation: "linear", baseSpeed: 2.5, slip: 0.25, delay: 0.2, ramp: 0.5 })` support imposed motion at fixed height. Use m/s for linear actuation or rad/s for `"angular"`. Call `synchronize()` and `advance(dt)` on the JS rig to exchange contact loads and integrate work.
 - `synchrono::WheeledChannel` and `createWheeledChannel(source, { key: [0, 1], wheelCount: 4, heartbeat: 0.01 })` track one owner. Pass timestamped chassis and wheel frames to `synchronize` in order. This is an in-process vehicle replica.
 - `assets::BlenderExport` and `model.exportBlender(frames, { owners, up: "Y", startFrame: 0 })` produce shared meshes, materials and per-frame transforms. JS returns an array of `{ path, text }` records for the Chrono Blender add-on. Only run scripts generated from trusted input.
@@ -5085,7 +5088,7 @@ and handles transport.
 ### Native language bindings
 
 The native library exports a small C interface for independent NSC
-systems, collision-free bodies, revolute joints, stepping and motion
+systems, rigid bodies, mesh contact, revolute joints, stepping and motion
 queries. Use [World](bindings/chrono_native.py) as a Python context
 manager and [ChronoRs.World](bindings/ChronoWorld.cs) in a C# `using`
 block. Each owns a handle. Body indices are local to that handle.
@@ -5107,17 +5110,47 @@ In JS `world.addBody({ mass: 1, inertia: [0.04, 0.1, 0.1] })` accepts
 explicit principal moments for any shape. Omitting them retains the
 shape defaults. All three supplied moments must be positive and finite.
 
+Use `attach_mesh(body, vertices, triangles, sweep_radius)` in Python
+or `AttachMesh` in C# before stepping. Vertices are in local metres and
+triangles use zero-based indices. Each array supports up to 65,536
+entries. Give both meshes positive sweep radii. `set_mesh_hertz()` or
+`SetHertz()` selects default Hertz material. `set_mesh_nsc(friction,
+max_recovery_speed)` or `SetNsc` selects NSC with the BB solver. Use
+`contact_load(body)` or `GetContactLoad` for the net force and moment
+about the current body center in world axes.
+
+```sh
+python3 -B rust/bindings/test_mesh.py "$PWD/target/debug/libchrono_rs.so" rust/tests
+mcs rust/bindings/ChronoWorld.cs rust/bindings/TestMesh.cs -out:target/TestMesh.exe
+LD_LIBRARY_PATH="$PWD/target/debug" mono target/TestMesh.exe rust/tests
+```
+
 ### Model import and geometry
 
 - `opensim::Model::parse(xml)` and `await parseOpenSim(source, xml)` read parent-first OpenSim 30000 rigid trees in metres and newtons. The JS result includes `bodies`, `joints`, `gravity`, `ignoredCoordinateActuators` and a `world`. Pin, ball, universal and weld joints support initial offsets with zero initial speed. Moving bodies need diagonal positive inertia. Forces, active controls and additional constraints are outside this subset.
 - `step::parse(text)` and `await parseStep(source, text)` read bounded ASCII STEP files with rigid mapped occurrences. Each record gives the product path, parent index, world placement, volume in m³ and world center in metres. Assembly volumes sum the descendants, including repeated instances. Supported solids have planar line or circular edges, cylindrical sectors and full conical or toroidal bands. Unsupported geometry fails the import. This reader has no CAD kernel or tessellator.
 - `line.segmentDistance(other, samples)` returns `mean` and `maximum` for points sampled on the argument and projected onto the receiver. Rust calls this `segment_distance`. As in Chrono, the step is 1/N over the unit parameter interval. Repeated floating-point addition may produce an extra sample while the denominator remains N.
 
+- `mbs_yaml::Model::parse(wrapper, &catalog)` or `await parseMbsYaml(source, wrapper, catalog)` loads the supported slider-crank profile. Supply an in-memory catalog mapping the two filenames to model and solver text. Use `step()` for one configured step and `speed(t)` to sample the motor command. The JS `state()` exposes poses and motor response. This reader only covers the validated nonstiff profile.
+
+### Structural and mechanical models
+
+- `beam::solve_sections` and `solveFrameSections(source, nodes, beams)` return static displacements and support reactions. Supply local YZ `centroid` and `shearCenter` pairs and a `rotation` in radians under each JS beam’s `section`. Dynamic eccentric mass is unsupported.
+- `ffrf::Model::evaluate` and `createFfrf(source, model)` evaluate reduced floating-frame mass, forces and mean-axis constraints for a supplied state. Provide the boundary configuration and reduced matrices from a consistent offline reduction. See [the model layout](tests/modal_ffrf.mjs) for the flat row-major format.
+- `shaft::GearChain` and `createShaftGearChain(source, { shafts, gears, alpha: -0.2 })` solve serial compliant gears with fixed-step HHT. Supply one signed ratio, stiffness and damping per adjacent pair, measured at shaft B. Call `step(dt, torques)` for the shaft and gear states.
+- `System::universal_reactions` and `world.universalReactions(id)` return both loads in A, B order. Each entry gives the world anchor, force, torque about that anchor, mass center and moment about the mass center. Reports are empty after restore until the next successful step.
+
 ### Co-simulation and waves
 
 - `fmi2::VehicleDrive::instantiate()` and `await createFmiDrive(source)` provide a fixed-housing driveline. Call `setupExperiment(0, stop)`, `enterInitializationMode()`, `setReal("step_size", 0.001)` and `exitInitializationMode()`. At each communication point set `driveshaft_torque`, call `doStep(t, 0.001)` and read `getReal("driveshaft_speed")`. The [optional Linux FMU](fmi2/README.md) documents all axial wheel signals and lifecycle calls.
 - `tdpf::Heave::new(HeaveModel::sphere_5m(), HeaveConfig::default())` and `await createHeave(source)` simulate a guided sphere in regular waves. `step(dt)` uses incoming hydrostatic, excitation, radiation and damper forces. JS defaults to 0.015 s. Use zero amplitude and damping for free decay. `regularResponse(dt)` estimates the periodic mean, amplitude and phase lag after transients decay. It assumes more than two samples per cycle and supports up to 100,000 retained velocity samples including the current one. It does not guarantee stability.
 - The built-in coefficients cover one heading. For a custom JS `model` pass `referenceZ`, `buoyancy`, `stiffness`, `addedMass`, `excitation` rows of angular frequency, magnitude and phase, and `radiation` rows of lag and kernel value. Use SI units and uniformly spaced frequencies. No HDF5 reader is required at runtime.
+
+For time-resolved LiDAR, call `const scan = world.beginScan(options)`,
+advance the simulation and read `scan.finish()`. The result includes
+`columnTimes` in seconds. The corresponding Rust entry points are
+`LidarWindow::capture` and `Lidar::scan_window`. The last beam fires
+before the end of the window. A reset or restore invalidates open scans.
 
 ### Playback and mutable meshes
 

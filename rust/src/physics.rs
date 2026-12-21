@@ -238,6 +238,16 @@ impl Body {
         self.force += force;
     }
 
+    /// Reject a nonfinite force sum without changing the load.
+    pub fn try_apply_force(&mut self, force: Vec3) -> bool {
+        let total = self.force + force;
+        if !total.is_finite() {
+            return false;
+        }
+        self.force = total;
+        true
+    }
+
     pub fn apply_torque(&mut self, torque: Vec3) {
         self.torque += torque;
     }
@@ -587,7 +597,7 @@ pub struct System {
     reactions: Vec<f64>,
     distance_reactions: Vec<(usize, f64)>,
     prismatic_reactions: Vec<(usize, crate::joints::JointReaction)>,
-    universal_reactions: Vec<(usize, crate::joints::JointReaction)>,
+    universal_reactions: Vec<(usize, [crate::joints::UniversalReaction; 2])>,
     /// Normal Hooke penalty coefficients in N/m and N s/m.
     pub contact_stiffness: f64,
     pub contact_damping: f64,
@@ -780,10 +790,20 @@ impl System {
         Some(self.prismatic_reactions[slot].1)
     }
 
-    /// Last successful step's world force and moment on body A of a universal
-    /// joint, about its anchor. The couple uses the updated joint axes.
-    /// Unavailable before the first step or immediately after a restore.
+    /// World force and couple on A about B's anchor (negative of Chrono's
+    /// GetReaction2 in world axes). For the small moment shift caused by
+    /// anchor separation use [Self::universal_reactions].
     pub fn universal_reaction(&self, id: usize) -> Option<crate::joints::JointReaction> {
+        let [_, b] = self.universal_reactions(id)?;
+        Some(crate::joints::JointReaction {
+            force: -b.force,
+            torque: -b.torque,
+        })
+    }
+
+    /// Last successful step's loads on A and B, each about its own anchor
+    /// and center of mass. Unavailable before stepping or after a restore.
+    pub fn universal_reactions(&self, id: usize) -> Option<[crate::joints::UniversalReaction; 2]> {
         let crate::joints::Joint::Anchored {
             rotation: crate::joints::Rotation::Universal { .. },
             ..
@@ -1305,6 +1325,16 @@ impl System {
     /// fastest spring or contact oscillation. Errors leave the state unchanged.
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
         self.step_with_loads(dt, |_| {})
+    }
+
+    // A YAML BB profile uses the requested iteration budget and accepts
+    // the best candidate on exhaustion. The override lasts only this step.
+    pub(crate) fn step_bb(&mut self, dt: f64, iterations: usize) -> Result<(), Error> {
+        debug_assert_eq!(self.joint_solver, crate::joints::Solver::BarzilaiBorwein);
+        self.solver_settings.bb_iterations = Some(iterations);
+        let result = self.step(dt);
+        self.solver_settings.bb_iterations = None;
+        result
     }
 
     // Apply transient coupling loads to the trial buffer only.

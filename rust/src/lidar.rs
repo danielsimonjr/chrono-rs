@@ -1,6 +1,6 @@
 //! Single-ray and finite-beam CPU LiDAR following `src/chrono_sensor/optix/shaders/`
 //! (`lidar_raygen.cu`, `lidar_shader.cuh`, `sphere.cu` and `box.cu`).
-//! A scan samples rigid collision shapes at one instant with unit reflectivity.
+//! Rigid collision shapes have unit reflectivity. Use `Lidar::scan_window` for motion.
 //! Coordinates are X forward, Y left, Z up. Angles are in radians.
 
 use crate::{
@@ -20,7 +20,9 @@ mod noise;
 pub use cloud::{point_cloud, Cloud, Point};
 pub use noise::Noise;
 mod reduce;
+mod window;
 pub use beam::{Beam, BeamShape, ReturnMode};
+pub use window::{LidarWindow, WindowScan};
 
 fn ray(azimuth: f64, elevation: f64) -> Vec3 {
     let (s, c) = azimuth.sin_cos();

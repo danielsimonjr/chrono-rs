@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Also produces methods.csv with mounted Fiala and TMeasy loads across a ramp.
+# Fields: tire, method, step, center X,Z, camber, vx,vy,vz, spin, depth, wheel
+# force XYZ, wheel moment XYZ, post-step bristles XY (zero for Fiala).
 # Usage: bash tire-tmeasy.sh BUILD OUT
 # Chrono ChTMeasyTire on prescribed wheel states. Headerless cpp.csv columns:
 # pattern, step, h, height, camber, vx, vy, vz, spin, road mu, depth,
@@ -15,6 +18,7 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/tire-tmeasy.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 cat > "$tmp/reference.cpp" <<'CPP'
 #include <cmath>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
@@ -30,6 +34,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_vehicle/wheeled_vehicle/ChTire.cpp"
 #include "chrono_vehicle/wheeled_vehicle/tire/ChForceElementTire.cpp"
 #include "chrono_vehicle/wheeled_vehicle/tire/ChTMeasyTire.cpp"
+#include "chrono_vehicle/wheeled_vehicle/tire/ChFialaTire.cpp"
 
 
 using namespace chrono;
@@ -103,7 +108,89 @@ void run(int pattern) {
         time+=dt;
     }
 }
-int main() {
+// Parameters from data/vehicle/generic/tire/FialaTire.json
+class Fiala : public ChFialaTire {
+  public:
+    Fiala() : ChFialaTire("generic") {}
+    double GetTireMass() const override { return 35; }
+    ChVector3d GetTireInertia() const override { return {3,6,3}; }
+    void SetFialaParams() override {
+        m_unloaded_radius=.3099;
+        m_width=.235;
+        m_rolling_resistance=.001;
+        m_c_slip=1e6;
+        m_c_alpha=45836.6236;
+        m_u_min=.9;
+        m_u_max=1;
+    }
+    double GetNormalStiffnessForce(double d) const override { return 310000*d; }
+    double GetNormalDampingForce(double, double v) const override { return 3100*v; }
+};
+
+class Road : public ChTerrain {
+    bool patch(double x) const { return x >= -.5 && x <= .5; }
+  public:
+    double GetHeight(const ChVector3d& p) const override {
+        if (!patch(p.x())) return 0;
+        return p.x() < 0 ? (p.x() + .5) / 4 : .125;
+    }
+    ChVector3d GetPoint(const ChVector3d& p) const override {
+        return {p.x(), p.y(), GetHeight(p)};
+    }
+    ChVector3d GetNormal(const ChVector3d& p) const override {
+        return patch(p.x()) && p.x() < 0 ? Vnorm(ChVector3d(-.25,0,1)) : VECT_Z;
+    }
+    float GetCoefficientFriction(const ChVector3d& p) const override {
+        return patch(p.x()) ? .375f : .75f;
+    }
+};
+
+
+void methods(std::ostream& out, int model, int method) {
+    ChSystemNSC sys;
+    Road road;
+    auto spindle=chrono_types::make_shared<ChSpindle>();
+    sys.AddBody(spindle);
+    auto rim=chrono_types::make_shared<Rim>();
+    rim->Initialize(nullptr,spindle,LEFT);
+    auto truck=chrono_types::make_shared<TestTire>(false);
+    std::shared_ptr<ChTire> tire;
+    if (model) tire=truck;
+    else tire=chrono_types::make_shared<Fiala>();
+    constexpr double dt=.001;
+    tire->SetCollisionType(static_cast<ChTire::CollisionType>(method));
+    tire->SetStepsize(dt);
+    tire->Initialize(rim);
+    const double z=tire->GetRadius()+.05;
+    for (int step=0;step<25;++step) {
+        double x=-.737+.067*step;
+        double camber=step<12 ? .075 : -.12;
+        ChVector3d v(step<14 ? 1.75 : 4.,.08,-.125);
+        double spin=step<14 ? 5.15 : 11.5;
+        spindle->SetPos({x,0,z});
+        spindle->SetRot(QuatFromAngleX(camber));
+        spindle->SetPosDt(v);
+        spindle->SetAngVelLocal({0,spin,0});
+        tire->Synchronize(step*dt,road);
+        tire->Advance(dt);
+        auto load=tire->ReportTireForce(&road);
+        auto b=truck->bristles();
+        auto vec=[&](ChVector3d a){out<<','<<a.x()<<','<<a.y()<<','<<a.z();};
+        out<<model<<','<<method<<','<<step<<','<<x<<','<<z<<','<<camber;
+        vec(v);
+        out<<','<<spin<<','<<(load.force.z()>0?tire->GetDeflection():0);
+        vec(load.force);
+        vec(load.moment);
+        out<<','<<b.x()<<','<<b.y()<<'\n';
+    }
+}
+
+int main(int, char** argv) {
+    std::ofstream out(argv[1]);
+    out<<std::setprecision(17);
+    for (int model : {0,1}) for (int method : {0,1,2}) methods(out,model,method);
+    if (!out) throw std::runtime_error("failed to write methods.csv");
+
     std::cout<<std::setprecision(17);
     run(0);
     run(1);
@@ -113,4 +200,4 @@ CPP
     -ffunction-sections -fdata-sections -Wl,--gc-sections \
     -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-"$tmp/reference" > "$out/cpp.csv"
+"$tmp/reference" "$out/methods.csv" > "$out/cpp.csv"

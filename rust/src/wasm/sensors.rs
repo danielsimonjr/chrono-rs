@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     camera::{DepthCamera, Label, Lens, Lighting},
-    lidar::{Beam, BeamShape, Lidar, ReturnMode, MAX_RAYS},
+    lidar::{Beam, BeamShape, Lidar, LidarWindow, ReturnMode, MAX_RAYS},
     math::{Frame, Quat, Vec3},
     noise::{Noise, Sampler},
     physics::System,
@@ -285,25 +285,8 @@ pub extern "C" fn scan_beam(
     shape: i32,
     mode: i32,
 ) -> usize {
-    let shape = match shape {
-        0 => BeamShape::Rectangular,
-        1 => BeamShape::Elliptical,
-        _ => return 0,
-    };
-    let mode = match mode {
-        0 => ReturnMode::Mean,
-        1 => ReturnMode::First,
-        2 => ReturnMode::Last,
-        3 => ReturnMode::Strongest,
-        4 => ReturnMode::Dual,
-        _ => return 0,
-    };
-    let beam = Beam {
-        sample_radius,
-        horizontal,
-        vertical,
-        shape,
-        mode,
+    let Some(beam) = decode_beam(sample_radius, horizontal, vertical, shape, mode) else {
+        return 0;
     };
     lidar_scan(
         [width, height],
@@ -313,6 +296,132 @@ pub extern "C" fn scan_beam(
         mount,
         Some(beam),
     )
+}
+
+fn decode_beam(
+    sample_radius: usize,
+    horizontal: f64,
+    vertical: f64,
+    shape: i32,
+    mode: i32,
+) -> Option<Beam> {
+    let shape = match shape {
+        0 => BeamShape::Rectangular,
+        1 => BeamShape::Elliptical,
+        _ => return None,
+    };
+    let mode = match mode {
+        0 => ReturnMode::Mean,
+        1 => ReturnMode::First,
+        2 => ReturnMode::Last,
+        3 => ReturnMode::Strongest,
+        4 => ReturnMode::Dual,
+        _ => return None,
+    };
+    Some(Beam {
+        sample_radius,
+        horizontal,
+        vertical,
+        shape,
+        mode,
+    })
+}
+
+// The JS caller keeps the window in its own buffer, so multiple sensors
+// can collect overlapping windows without a singleton or a handle registry.
+fn pack_frame(out: &mut Vec<f64>, frame: Frame) {
+    let Frame {
+        position: p,
+        rotation: q,
+    } = frame;
+    out.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+}
+
+fn read_window(system: &System, ignore: Option<usize>) -> Option<LidarWindow> {
+    DATA.with_borrow(|data| {
+        let (&time, keys) = data.split_first()?;
+        let (rows, extra) = keys.as_chunks::<7>();
+        if !time.is_finite()
+            || time < 0.
+            || !extra.is_empty()
+            || rows.len() != system.bodies().len() + 1
+        {
+            return None;
+        }
+        let frame = |&[x, y, z, w, i, j, k]: &[f64; 7]| {
+            let position = Vec3::new(x, y, z);
+            let rotation = Quat::new(w, i, j, k);
+            (position.is_finite() && (rotation.norm() - 1.).abs() < 1e-10)
+                .then_some(Frame { position, rotation })
+        };
+        let mut frames = Vec::new();
+        frames.try_reserve_exact(rows.len() - 1).ok()?;
+        for row in &rows[1..] {
+            frames.push(frame(row)?);
+        }
+        Some(LidarWindow {
+            time,
+            ignore,
+            pose: frame(&rows[0])?,
+            frames,
+        })
+    })
+}
+
+/// Capture an opening key, or read it back and emit column times followed
+/// by six values per echo. Both operations leave the simulation unchanged.
+#[no_mangle]
+pub extern "C" fn scan_window(
+    width: usize,
+    height: usize,
+    fov: f64,
+    low: f64,
+    high: f64,
+    near: f64,
+    far: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+    w: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+    mount: i32,
+    sample_radius: usize,
+    horizontal: f64,
+    vertical: f64,
+    shape: i32,
+    mode: i32,
+    opening: bool,
+) -> usize {
+    WORLD
+        .with_borrow(|world| {
+            let lidar = Lidar::new(width, height, fov, low, high, near, far)?;
+            let beam = decode_beam(sample_radius, horizontal, vertical, shape, mode)?;
+            let (pose, id, _) =
+                sensor_pose(world, mount, Vec3::new(x, y, z), Quat::new(w, qx, qy, qz))?;
+            if opening {
+                let start = LidarWindow::capture(world, pose, id)?;
+                return write_image(start.frames.len().checked_mul(7)?.checked_add(8)?, |data| {
+                    data.push(start.time);
+                    pack_frame(data, start.pose);
+                    for f in start.frames {
+                        pack_frame(data, f);
+                    }
+                    Some(())
+                });
+            }
+            let start = read_window(world, id)?;
+            let scan = lidar.scan_window(world, &start, pose, beam)?;
+            write_image(width + 6 * scan.returns.len(), |data| {
+                data.extend(scan.column_times);
+                for hit in scan.returns {
+                    data.extend(pack_lidar(hit));
+                }
+                Some(())
+            })
+        })
+        .unwrap_or(0)
 }
 
 fn lidar_scan(
@@ -339,16 +448,18 @@ fn lidar_scan(
 }
 
 fn write_lidar(hits: Vec<crate::lidar::Return>) -> Option<usize> {
-    write_rows(hits, |h| {
-        [
-            h.range,
-            h.intensity,
-            h.body.map_or(-1., |i| i as f64),
-            h.point.x,
-            h.point.y,
-            h.point.z,
-        ]
-    })
+    write_rows(hits, pack_lidar)
+}
+
+fn pack_lidar(h: crate::lidar::Return) -> [f64; 6] {
+    [
+        h.range,
+        h.intensity,
+        h.body.map_or(-1., |i| i as f64),
+        h.point.x,
+        h.point.y,
+        h.point.z,
+    ]
 }
 
 /// Supply world velocity for an unmounted radar. Mounted radars inherit

@@ -286,6 +286,7 @@ pub enum Solver {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct SolverSettings {
+    pub bb_iterations: Option<usize>,
     pub jacobi: crate::solver::PJacobi,
     pub chrono_psor: crate::solver::ChronoPsor,
     pub apgd: crate::solver::Apgd,
@@ -399,7 +400,7 @@ pub(crate) struct ContactStep<'a> {
     pub local_spins: &'a [Vec3],
 }
 
-/// World-space reaction on body A at its joint anchor.
+/// World-space reaction on body A about the anchor specified by the query.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct JointReaction {
     /// Force in newtons.
@@ -412,7 +413,7 @@ pub struct JointReaction {
 pub(crate) struct Projection {
     pub drives: Vec<f64>,
     pub sliders: Vec<(usize, JointReaction)>,
-    pub universals: Vec<(usize, JointReaction)>,
+    pub universals: Vec<(usize, [UniversalReaction; 2])>,
     pub distances: Vec<(usize, f64)>,
     pub stats: Option<SolveStats>,
 }
@@ -537,8 +538,8 @@ pub(crate) fn project(
                 let ra = qa.rotate(local_a);
                 let rb = qb.rotate(local_b);
                 let error = (first.position - second.position) + (ra - rb);
-                if let Rotation::Universal { axis_a, axis_b } = rotation {
-                    universals.push((index, constraints.len(), a, b, axis_a, axis_b));
+                if matches!(rotation, Rotation::Universal { .. }) {
+                    universals.push((index, constraints.len()));
                 }
                 let axes = [Vec3::X, Vec3::Y, Vec3::Z];
                 let (axes, arm_b) = if let Rotation::LockRevolute { marker_a, marker_b } = rotation
@@ -736,8 +737,12 @@ pub(crate) fn project(
             .solve(&inv, &free, &mut constraints)
         } else {
             Bb {
-                tolerance: VELOCITY_TOLERANCE,
-                max_iterations: 256,
+                tolerance: if settings.bb_iterations.is_some() {
+                    0.
+                } else {
+                    VELOCITY_TOLERANCE
+                },
+                max_iterations: settings.bb_iterations.unwrap_or(256),
                 ..Bb::default()
             }
             .solve(&inv, &free, &mut constraints)
@@ -751,6 +756,7 @@ pub(crate) fn project(
         // Coupled BB returns the best candidate even at exhaustion. Stacked
         // faces in the disk solver may stall just above the target of 1e-9.
         let velocity = if coupled
+            || settings.bb_iterations.is_some()
             || solution.converged
             || (contacts.is_some() && solution.max_violation <= 1e-7)
         {
@@ -845,21 +851,10 @@ pub(crate) fn project(
             .sliders
             .push((index, JointReaction { force, torque }));
     }
-    for (index, start, a, b, axis_a, axis_b) in universals {
-        // Our point rows use A - B, so positive impulses act directly on A.
-        // ChLinkUniversal::IntStateScatterReactions resolves the dot constraint
-        // couple using the updated axes. Its magnitude includes sin(angle).
-        let rows = &constraints[start..start + 4];
-        let force = Vec3::new(rows[0].lambda, rows[1].lambda, rows[2].lambda) / dt;
-        let x = bodies[a].direction_to_world(axis_a.normalized());
-        let y = bodies[b].direction_to_world(axis_b.normalized());
-        let torque = x.cross(y) * (rows[3].lambda / dt);
-        if !force.is_finite() || !torque.is_finite() {
-            return Err(());
-        }
-        result
-            .universals
-            .push((index, JointReaction { force, torque }));
+    for (index, start) in universals {
+        let loads =
+            universal::reactions(joints[index], bodies, &constraints[start..start + 4], dt)?;
+        result.universals.push((index, loads));
     }
     if let Some(ContactStep {
         hits,
@@ -890,6 +885,7 @@ mod rev_sph;
 mod screw;
 mod slide;
 mod universal;
+pub use universal::UniversalReaction;
 
 #[cfg(test)]
 mod tests {

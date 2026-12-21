@@ -285,9 +285,34 @@ impl MeshData {
         if !flux.is_finite() {
             return Err(Error::new(0, "non-finite flux"));
         }
+        self.quadratic_flux(faces, |area, weight| area.norm() * (flux * weight))
+    }
+
+    /// Integrate a uniform world flux vector on six-node triangles.
+    /// For heat flux q in W/m² and outward winding, positive nodal power
+    /// enters the body. The local density is `-q · n`. Reversing a face
+    /// reverses its contribution. The six-point rule integrates the product
+    /// of the quadratic shape and the oriented area vector exactly, even
+    /// on a curved face. Supply corners then midsides as in [Self::quadratic_boundary].
+    pub fn quadratic_directional_flux(
+        &self,
+        faces: &[[usize; 6]],
+        flux: Vec3,
+    ) -> Result<Vec<f64>, Error> {
+        if !flux.is_finite() {
+            return Err(Error::new(0, "non-finite flux"));
+        }
+        self.quadratic_flux(faces, |area, weight| -area.dot(flux) * weight)
+    }
+
+    fn quadratic_flux(
+        &self,
+        faces: &[[usize; 6]],
+        density: impl Fn(Vec3, f64) -> f64,
+    ) -> Result<Vec<f64>, Error> {
         let mut sources = vec![0.0; self.points.len()];
         self.integrate_quadratic(faces, |face, shape, area, weight| {
-            let power = area.norm() * (flux * weight);
+            let power = density(area, weight);
             for (id, value) in face.into_iter().zip(shape) {
                 sources[id] += power * value;
             }
@@ -366,9 +391,28 @@ impl MeshData {
         if !flux.is_finite() {
             return Err(Error::new(0, "non-finite flux"));
         }
+        self.linear_flux(faces, |_, area2| area2 * (flux / 6.))
+    }
+
+    /// Integrate a uniform world flux vector q over oriented linear triangles.
+    /// With outward winding, `-q · n` is the incoming flux density.
+    /// A heat flux in W/m² returns nodal powers in W. See [Self::surface_flux]
+    /// for an orientation-independent scalar normal flux.
+    pub fn directional_flux(&self, faces: &[[usize; 3]], flux: Vec3) -> Result<Vec<f64>, Error> {
+        if !flux.is_finite() {
+            return Err(Error::new(0, "non-finite flux"));
+        }
+        self.linear_flux(faces, |cross, _| -cross.dot(flux) / 6.)
+    }
+
+    fn linear_flux(
+        &self,
+        faces: &[[usize; 3]],
+        density: impl Fn(Vec3, f64) -> f64,
+    ) -> Result<Vec<f64>, Error> {
         let mut sources = vec![0.0; self.points.len()];
-        self.integrate_linear(faces, |id, _, area2| {
-            sources[id] += area2 * (flux / 6.);
+        self.integrate_linear(faces, |id, cross, area2| {
+            sources[id] += density(cross, area2);
         })?;
         if sources.iter().any(|s| !s.is_finite()) {
             return Err(Error::new(0, "surface flux overflow"));

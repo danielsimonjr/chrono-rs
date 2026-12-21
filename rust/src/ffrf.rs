@@ -191,21 +191,13 @@ impl Model<'_> {
         (inertia, force)
     }
 
-    /// Evaluate a trial, including states off the mean-axis constraints.
-    /// Rotation maps frame to world. Gravity and translational velocities are
-    /// world vectors, angular velocities use the respective local axes.
-    /// Speed order: boundary node speeds, six frame speeds, modal rates.
-    /// Up to 85 elastic coordinates. Supply consistent reference invariants
-    /// from one reduction. This checks dimensions and finiteness, not physical
-    /// realizability of the supplied reduction.
-    pub fn evaluate(
-        &self,
-        rotation: Quat,
-        gravity: Vec3,
-        q: &[f64],
-        speed: &[f64],
-    ) -> Option<Evaluation> {
-        let n = q.len();
+    /// Validate layout, normalized mean axes, symmetric operators and
+    /// reference inertia without requiring a trial state.
+    pub fn validate(&self) -> Option<()> {
+        self.axis_norms(self.stiffness.len().isqrt()).map(|_| ())
+    }
+
+    fn axis_norms(&self, n: usize) -> Option<[f64; 6]> {
         if !(6..=dense::MAX_DOF / 3).contains(&n) {
             return None;
         }
@@ -215,25 +207,16 @@ impl Model<'_> {
             || (width == 3 && self.boundary.len() < 3)
             || self.boundary.len() > n / width
             || (width == 6 && self.rotations.len() != self.boundary.len())
-            || speed.len() != d
             || self.gamma.len() != n * 6
             || self.c.len() != 3 * n * d
-            || !gravity.is_finite()
             || !self.boundary.iter().all(|p| p.is_finite())
             || !self
                 .rotations
                 .iter()
-                .chain([&rotation])
                 .all(|r| r.is_finite() && (r.norm() - 1.).abs() <= 1e-10)
-            || !self
-                .c
-                .iter()
-                .chain(self.gamma)
-                .chain(q)
-                .chain(speed)
-                .all(|v| v.is_finite())
+            || !self.c.iter().chain(self.gamma).all(|v| v.is_finite())
             || dense::validate(self.stiffness).ok()? != n
-            || (!self.damping.is_empty() && dense::validate(self.damping).ok()? != n)
+            || (!self.damping.is_empty() && self.damping.len() != n * n)
             || dense::validate(self.m0).ok()? != d
             || dense::validate(self.h).ok()? != 3 * n
         {
@@ -252,41 +235,44 @@ impl Model<'_> {
         if !(m > 0. && m.is_finite() && r2 > 0. && r2.is_finite()) {
             return None;
         }
-        let rt = rotation.normalized().conjugate();
-        let (b, convective) = self.map(rt, q, speed, width)?;
-        let z = product(&b, speed);
-        let (local_mass, mut rhs) = self.inertia(q, &z, rt.rotate(gravity));
-        for (f, a) in rhs.iter_mut().zip(product(&local_mass, &convective)) {
-            *f -= a;
+        // Rigid motion is also represented in the boundary basis, so
+        // the full M0 can legitimately have six null directions. Check
+        // the rigid and elastic principal blocks separately.
+        for (offset, count) in [(0, 6), (6, n)] {
+            let mut block = Vec::with_capacity(count * count);
+            for row in offset..offset + count {
+                let start = row * d + offset;
+                block.extend_from_slice(&self.m0[start..start + count]);
+            }
+            dense::Cholesky::new(&block).ok()?;
         }
-        let mut force = vec![0.; d];
-        let mut mass = vec![0.; d * d];
-        let mut column = vec![0.; d];
-        // B is sparse. Project the inertia column by column.
-        for j in 0..d {
-            column.fill(0.);
-            for i in 0..d {
-                let bij = b[i * d + j];
-                if bij != 0. {
-                    force[j] += bij * rhs[i];
-                    for (out, x) in column.iter_mut().zip(&local_mass[i * d..]) {
-                        *out += bij * x;
-                    }
+        if !self.damping.is_empty() {
+            // ChFfrfBody checks Rbar after scaling the rotation and modal
+            // coordinates by the radius of gyration and mass respectively.
+            let mut scale = vec![1.; n];
+            let nb = width * self.boundary.len();
+            if width == 6 {
+                for node in scale[..nb].as_chunks_mut::<6>().0 {
+                    node[3..].fill(1. / r2.sqrt());
                 }
             }
-            for (i, &x) in column.iter().enumerate() {
-                if x != 0. {
-                    for (out, v) in mass[j * d..(j + 1) * d].iter_mut().zip(&b[i * d..]) {
-                        *out += x * v;
-                    }
+            scale[nb..].fill(m.sqrt());
+            let mut norm = 0_f64;
+            let mut skew = 0_f64;
+            for (i, &x) in scale.iter().enumerate() {
+                for (j, &y) in scale.iter().enumerate() {
+                    let v = x * self.damping[i * n + j] * y;
+                    norm = norm.hypot(v);
+                    skew = skew.hypot(v - y * self.damping[j * n + i] * x);
                 }
             }
+            if !norm.is_finite() || !skew.is_finite() || skew > 1e-12 * norm {
+                return None;
+            }
         }
+        let mut norms = [0.; 6];
         let mut axes: Vec<Vec<f64>> = Vec::with_capacity(6);
-        let mut constraint = [0.; 6];
-        let mut constraint_rate = [0.; 6];
-        let mut jacobian = vec![0.; 6 * d];
-        for i in 0..6 {
+        for (i, out) in norms.iter_mut().enumerate() {
             let norm = self
                 .gamma
                 .iter()
@@ -321,6 +307,71 @@ impl Model<'_> {
                 *v /= length;
             }
             axes.push(axis);
+            *out = norm;
+        }
+        Some(norms)
+    }
+
+    /// Evaluate a trial, including states off the mean-axis constraints.
+    /// Rotation maps frame to world. Gravity and translational velocities are
+    /// world vectors, angular velocities use the respective local axes.
+    /// Speed order: boundary node speeds, six frame speeds, modal rates.
+    /// Up to 85 elastic coordinates. Supply consistent reference invariants
+    /// from one reduction. This checks dimensions and finiteness, not physical
+    /// realizability of the supplied reduction.
+    pub fn evaluate(
+        &self,
+        rotation: Quat,
+        gravity: Vec3,
+        q: &[f64],
+        speed: &[f64],
+    ) -> Option<Evaluation> {
+        let n = q.len();
+        let norms = self.axis_norms(n)?;
+        let width = if self.rotations.is_empty() { 3 } else { 6 };
+        let d = n + 6;
+        if speed.len() != d
+            || !gravity.is_finite()
+            || !rotation.is_finite()
+            || (rotation.norm() - 1.).abs() > 1e-10
+            || !q.iter().chain(speed).all(|x| x.is_finite())
+        {
+            return None;
+        }
+        let rt = rotation.normalized().conjugate();
+        let (b, convective) = self.map(rt, q, speed, width)?;
+        let z = product(&b, speed);
+        let (local_mass, mut rhs) = self.inertia(q, &z, rt.rotate(gravity));
+        for (f, a) in rhs.iter_mut().zip(product(&local_mass, &convective)) {
+            *f -= a;
+        }
+        let mut force = vec![0.; d];
+        let mut mass = vec![0.; d * d];
+        let mut column = vec![0.; d];
+        // B is sparse. Project the inertia column by column.
+        for j in 0..d {
+            column.fill(0.);
+            for i in 0..d {
+                let bij = b[i * d + j];
+                if bij != 0. {
+                    force[j] += bij * rhs[i];
+                    for (out, x) in column.iter_mut().zip(&local_mass[i * d..]) {
+                        *out += bij * x;
+                    }
+                }
+            }
+            for (i, &x) in column.iter().enumerate() {
+                if x != 0. {
+                    for (out, v) in mass[j * d..(j + 1) * d].iter_mut().zip(&b[i * d..]) {
+                        *out += x * v;
+                    }
+                }
+            }
+        }
+        let mut constraint = [0.; 6];
+        let mut constraint_rate = [0.; 6];
+        let mut jacobian = vec![0.; 6 * d];
+        for (i, norm) in norms.into_iter().enumerate() {
             let row = &mut jacobian[i * d..(i + 1) * d];
             for (k, x) in q.iter().enumerate() {
                 let a = self.gamma[6 * k + i] / norm;

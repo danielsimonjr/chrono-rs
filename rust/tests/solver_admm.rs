@@ -110,3 +110,32 @@ fn independent_tolerances_and_rollback() {
         .is_err());
     assert_eq!(rows[0].lambda, before);
 }
+
+#[test]
+fn fixed_iteration_budget_at_equilibrium_and_extreme_scales() {
+    for solve in [Admm::solve_contacts, Admm::solve_nesterov_contacts] {
+        for (speed, mu, max_iterations) in [
+            (0., 0.4, 1000),
+            (-1e300, 0., 5),
+            (-1e200, 0.4, 5),
+            (-1., 1e-200, 5),
+        ] {
+            let mut rows = [
+                Constraint::unilateral(vec![(0, 1.)], 0.),
+                Constraint::bilateral(vec![(1, 1.)], 0.),
+                Constraint::bilateral(vec![(2, 1.)], 0.),
+            ];
+            let solver = Admm {
+                max_iterations,
+                primal_tolerance: 0.,
+                dual_tolerance: 0.,
+                ..Default::default()
+            };
+            let s = solve(&solver, &[1.; 3], &[speed, 0., 0.], &mut rows, &[mu]).unwrap();
+            assert_eq!(s.iterations, max_iterations);
+            assert!(!s.converged);
+            assert!(s.primal.is_finite() && s.dual.is_finite());
+            assert!(s.velocity[0].abs() <= speed.abs() * 0.001);
+        }
+    }
+}

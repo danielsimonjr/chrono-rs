@@ -6,7 +6,13 @@ use crate::{
     math::{Quat, Vec3},
 };
 
-fn evaluate(n: usize, count: usize, width: usize, mut input: &[f64]) -> Option<Evaluation> {
+fn with_model<T>(
+    n: usize,
+    count: usize,
+    width: usize,
+    mut input: &[f64],
+    use_model: impl FnOnce(Model, &[f64]) -> Option<T>,
+) -> Option<T> {
     if !(6..=crate::dense::MAX_DOF / 3).contains(&n)
         || !matches!(width, 3 | 6)
         || count == 0
@@ -42,15 +48,36 @@ fn evaluate(n: usize, count: usize, width: usize, mut input: &[f64]) -> Option<E
         c: take(3 * n * d)?,
         h: take(9 * n * n)?,
     };
-    let &[w, x, y, z, gx, gy, gz] = take(7)? else {
-        return None;
-    };
-    let q = take(n)?;
-    let speed = take(d)?;
-    if !input.is_empty() {
-        return None;
-    }
-    model.evaluate(Quat::new(w, x, y, z), Vec3::new(gx, gy, gz), q, speed)
+    use_model(model, input)
+}
+
+#[no_mangle]
+pub extern "C" fn ffrf_validate(n: usize, count: usize, width: usize) -> bool {
+    DATA.with_borrow(|data| {
+        with_model(n, count, width, data, |model, tail| {
+            if !tail.is_empty() {
+                return None;
+            }
+            model.validate()
+        })
+        .is_some()
+    })
+}
+
+fn evaluate(n: usize, count: usize, width: usize, input: &[f64]) -> Option<Evaluation> {
+    with_model(n, count, width, input, |model, mut state| {
+        let d = n + 6;
+        let mut take = |k: usize| state.split_off(..k);
+        let &[w, x, y, z, gx, gy, gz] = take(7)? else {
+            return None;
+        };
+        let q = take(n)?;
+        let speed = take(d)?;
+        if !state.is_empty() {
+            return None;
+        }
+        model.evaluate(Quat::new(w, x, y, z), Vec3::new(gx, gy, gz), q, speed)
+    })
 }
 
 #[no_mangle]

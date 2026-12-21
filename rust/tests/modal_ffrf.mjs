@@ -41,3 +41,36 @@ for (const row of cases) {
 }
 await assert.rejects(createFfrf(module, { ...ref, h: [] }));
 await assert.rejects(createFfrf(module, { ...ref, rotations: [[1,0,0,0]] }));
+
+// Reject malformed reductions at construction, while allowing the six
+// shared rigid directions of the original reference inertia.
+for (const j of [0, 3, 6, d - 1]) {
+    const m0 = ref.m0.slice();
+    m0[j*d+j] = 0;
+    await assert.rejects(createFfrf(module, { ...ref, m0 }));
+}
+const dependent = ref.gamma.slice();
+for (let i = 0; i < n; i++) dependent[6*i+1] = dependent[6*i];
+for (const bad of [{ gamma: dependent }, { c: ref.c.slice(1) }, { rotations: [] },
+    { damping: new Float64Array(n*n).fill(Infinity) }, { boundary: [[0,0,0],[0,0,NaN]] },
+    { rotations: [[0,0,0,0],[1,0,0,0]] }]) {
+    await assert.rejects(createFfrf(module, { ...ref, ...bad }));
+}
+const zero = { q: new Float64Array(n), speed: new Float64Array(d) };
+const initial = body.evaluate(zero);
+assert.throws(() => body.evaluate({ ...zero, speed: new Float64Array(d).fill(Number.MAX_VALUE) }));
+assert.throws(() => body.evaluate({ ...zero, gravity: [NaN,0,0] }));
+assert.deepEqual(body.evaluate(zero), initial);
+
+const raw = (await WebAssembly.instantiate(module, {})).exports;
+const constants = line.slice(2);
+for (const length of [0, constants.length - 1, constants.length, constants.length + 1]) {
+    const ptr = raw.mesh_values(length);
+    const data = new Float64Array(raw.memory.buffer, ptr, length);
+    data.set(constants.slice(0, length));
+    assert.equal(raw.ffrf_validate(n, count, 6), Number(length === constants.length));
+    assert.equal(raw.ffrf_validate(0xffffffff, count, 6), 0);
+    assert.equal(raw.ffrf_validate(n, 0xffffffff, 6), 0);
+    assert.equal(raw.ffrf_validate(n, count, 5), 0);
+    assert.equal(raw.ffrf_evaluate(n, count, 6), 0);
+}

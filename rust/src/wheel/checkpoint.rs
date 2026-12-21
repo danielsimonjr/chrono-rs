@@ -1,6 +1,6 @@
 //! Wheel mass properties are already part of the serialized spindle.
 //! Recreate only the mounts and tire parameters on restore.
-use super::{FialaTire, TMeasyTire, Terrain, Tire, Wheel};
+use super::{DiscMethod, FialaTire, TMeasyTire, Terrain, Tire, Wheel};
 use crate::{
     archive::{Reader, Writer},
     physics::Body,
@@ -13,12 +13,19 @@ impl Wheel {
     pub(crate) fn write(&self, w: &mut Writer) -> Option<()> {
         w.usize(self.spindle)?;
         w.f64(self.offset)?;
-        // Keep the original 0/1 encoding for bare and Fiala mounts.
-        w.u8(match &self.tire {
+        // Bits 0..1 identify the tire, bits 2..3 its geometry sampler.
+        // Legacy single-point records keep tags 0, 1 and 2 byte for byte.
+        let kind = match &self.tire {
             None => 0,
             Some(Tire::Fiala(_)) => 1,
             Some(Tire::TMeasy(..)) => 2,
-        })?;
+        };
+        let method = match self.method {
+            DiscMethod::Single => 0,
+            DiscMethod::FourPoints => 1,
+            DiscMethod::Envelope => 2,
+        };
+        w.u8(kind | (method << 2))?;
         if let Some(tire) = &self.tire {
             w.bool(self.road.is_some())?;
             if let Some(road) = &self.road {
@@ -74,14 +81,25 @@ impl Wheel {
         let spindle = r.usize()?;
         bodies.get(spindle)?;
         let offset = r.f64()?;
+        let tag = r.u8()?;
+        let method = match tag >> 2 {
+            0 => DiscMethod::Single,
+            1 => DiscMethod::FourPoints,
+            2 => DiscMethod::Envelope,
+            _ => return None,
+        };
         let mut wheel = Self {
+            method,
             spindle,
             offset,
             road: None,
             tire: None,
         };
-        let tag = r.u8()?;
         if tag != 0 {
+            let tag = tag & 3;
+            if tag != 1 && tag != 2 {
+                return None;
+            }
             if r.bool()? {
                 wheel.road = Some(Terrain::read(r)?);
             }
@@ -103,9 +121,6 @@ impl Wheel {
                 }
                 wheel.tire = Some(Tire::TMeasy(t, [r.f64()?, r.f64()?]));
                 return Some(wheel);
-            }
-            if tag != 1 {
-                return None;
             }
             let mut tire = FialaTire {
                 mass: r.f64()?,

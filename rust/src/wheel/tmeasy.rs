@@ -97,12 +97,13 @@ impl TMeasyTire {
         &self,
         state: &mut WheelState,
         patch: DiscContact,
+        axes: [Vec3; 3],
         old: [f64; 2],
         dt: f64,
     ) -> Option<[f64; 2]> {
         let depth = patch.depth;
         let axle = state.orientation.rotate(Vec3::Y);
-        let [forward, lateral, normal] = contact_axes(axle, patch.normal);
+        let [forward, lateral, normal] = axes;
         let vx = state.velocity.dot(forward);
         let vy = state.velocity.dot(lateral);
         let vz = state.velocity.dot(normal);
@@ -150,66 +151,6 @@ impl TMeasyTire {
             + (patch.point - state.position).cross(state.force);
         (state.force.is_finite() && state.moment.is_finite()).then_some(next)
     }
-}
-
-// ChTire::DiscTerrainCollision1pt builds a matrix with unnormalized
-// tangents, then ChMatrix33::GetQuaternion and ChQuaternion::Rotate
-// transform patch quantities. With camber the quaternion is non-unit.
-// Keep this convention local to the load calculation.
-fn contact_axes(axle: Vec3, z: Vec3) -> [Vec3; 3] {
-    let x = axle.cross(z);
-    let y = z.cross(x);
-    let trace = x.x + y.y + z.z;
-    let (w, i, j, k) = if trace >= 0. {
-        let s = (trace + 1.).sqrt();
-        (
-            0.5 * s,
-            (y.z - z.y) * (0.5 / s),
-            (z.x - x.z) * (0.5 / s),
-            (x.y - y.x) * (0.5 / s),
-        )
-    } else if x.x >= y.y && x.x >= z.z {
-        let s = (x.x - y.y - z.z + 1.).sqrt();
-        (
-            (y.z - z.y) * (0.5 / s),
-            0.5 * s,
-            (x.y + y.x) * (0.5 / s),
-            (x.z + z.x) * (0.5 / s),
-        )
-    } else if y.y >= z.z {
-        let s = (y.y - z.z - x.x + 1.).sqrt();
-        (
-            (z.x - x.z) * (0.5 / s),
-            (x.y + y.x) * (0.5 / s),
-            0.5 * s,
-            (y.z + z.y) * (0.5 / s),
-        )
-    } else {
-        let s = (z.z - x.x - y.y + 1.).sqrt();
-        (
-            (x.y - y.x) * (0.5 / s),
-            (x.z + z.x) * (0.5 / s),
-            (y.z + z.y) * (0.5 / s),
-            0.5 * s,
-        )
-    };
-    [
-        Vec3::new(
-            2. * (w * w + i * i) - 1.,
-            2. * (i * j + w * k),
-            2. * (i * k - w * j),
-        ),
-        Vec3::new(
-            2. * (i * j - w * k),
-            2. * (w * w + j * j) - 1.,
-            2. * (j * k + w * i),
-        ),
-        Vec3::new(
-            2. * (i * k + w * j),
-            2. * (j * k - w * i),
-            2. * (w * w + k * k) - 1.,
-        ),
-    ]
 }
 
 fn bristles(old: [f64; 2], slip: [f64; 2], limit: f64, dt: f64) -> Option<([f64; 2], [f64; 2])> {

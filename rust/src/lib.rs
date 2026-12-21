@@ -65,6 +65,7 @@ pub mod links;
 pub mod loads;
 pub mod math;
 pub mod mbd_matrix;
+pub mod mbs_yaml;
 pub mod mesh_io;
 pub mod modal;
 pub mod motion_profile;

@@ -168,10 +168,11 @@ function smcCoefficients(material) {
     return values;
 }
 
-function lidarFrame(wasm, data, geometry, returnsPerBeam) {
+function lidarFrame(wasm, data, geometry, returnsPerBeam, columnTimes) {
     const [width, height] = geometry;
     return {
         width, height, returnsPerBeam, data,
+        ...(columnTimes ? { columnTimes } : {}),
         pointCloud: options => lidarCloud(wasm, data, width, returnsPerBeam, options),
         clip(options = {}) {
             check(options && typeof options === "object" && !Array.isArray(options));
@@ -180,7 +181,7 @@ function lidarFrame(wasm, data, geometry, returnsPerBeam) {
             writeVectors(wasm, wasm.mesh_values, data);
             const size = wasm.lidar_clip(...geometry, threshold, defaultRange);
             check(size === data.length);
-            return lidarFrame(wasm, geometryResult(wasm, size), geometry, returnsPerBeam);
+            return lidarFrame(wasm, geometryResult(wasm, size), geometry, returnsPerBeam, columnTimes);
         },
         // Dual echoes are strongest then first. Mixed-body means keep their range.
         hit(column, row = 0, echo = 0) {
@@ -298,6 +299,29 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         check([width, height].every(n => Number.isSafeInteger(n) && n > 0) && width * height <= 2 ** 21);
         check(rotation?.length === 4 && Array.from(rotation).every(Number.isFinite));
         return [...vector(position), ...rotation, mount === undefined ? (vehicleMounted ? -2 : -1) : id(mount)];
+    }
+    function lidarArgs({ width = 1, height = 1, fov = 0, minElevation = 0, maxElevation = 0,
+                         near = 0, far = 100, position, rotation, mount, beam } = {}) {
+        check([fov, minElevation, maxElevation, near, far].every(Number.isFinite));
+        const args = [width, height, fov, minElevation, maxElevation, near, far,
+            ...sensorPose(width, height, position, rotation, mount)];
+        let returnsPerBeam = 1;
+        if (beam !== undefined) {
+            check(beam && typeof beam === "object" && !Array.isArray(beam));
+            const { sampleRadius = 1, horizontal = 0.003, vertical = 0.003,
+                shape = "rectangular", mode = "mean" } = beam;
+            const shapeCode = ["rectangular", "elliptical"].indexOf(shape);
+            const modeCode = ["mean", "first", "last", "strongest", "dual"].indexOf(mode);
+            check(shapeCode >= 0 && modeCode >= 0);
+            check([horizontal, vertical].every(x => Number.isFinite(x) && x >= 0 && x <= Math.PI));
+            check(Number.isSafeInteger(sampleRadius) && sampleRadius > 0);
+            check((2 * sampleRadius - 1) ** 2 * width * height <= 2 ** 21);
+            returnsPerBeam = mode === "dual" ? 2 : 1;
+            check(returnsPerBeam * width * height <= 2 ** 21);
+            args.push(sampleRadius, horizontal, vertical, shapeCode, modeCode);
+        }
+        return { args, geometry: args.slice(0, 5), returnsPerBeam,
+            multi: beam !== undefined, count: 6 * returnsPerBeam * width * height };
     }
     function cameraArgs({ width = 1, height = 1, fov = Math.PI / 2, near = 0, maxDepth = 100,
                           lens = "pinhole", radial = [0, 0, 0], position, rotation, mount }) {
@@ -492,9 +516,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         counts.bodies += bodies;
         return geometryResult(wasm, size);
     }
+    const discMethods = ["single", "four-points", "envelope"];
     const reset = (g = [0, 0, 0]) => {
         check(wasm.reset(...vector(g)));
         counts.bodies = 0;
+        counts.scanGeneration = {};
     };
     if (importedBodies === undefined) reset(gravity);
     else counts.bodies = importedBodies;
@@ -506,7 +532,10 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         ...loadApi(wasm, id),
         ...(standalone ? {
             checkpoint: () => saveCheckpoint(wasm, 0),
-            restore(bytes) { counts.bodies = loadCheckpoint(wasm, 0, bytes); },
+            restore(bytes) {
+                counts.bodies = loadCheckpoint(wasm, 0, bytes);
+                counts.scanGeneration = {};
+            },
         } : {}),
         get time() { return wasm.time(); },
         // The supplied pose places the chassis reference frame. Returned
@@ -640,9 +669,19 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         wheelTerrain(x, y) {
             return sampleTerrain(wasm, wasm.wheel_terrain_sample, x, y);
         },
+        // Select the geometry sampler on a mounted Fiala or TMeasy tire.
+        setWheelDiscMethod(handle, method) {
+            const kind = discMethods.indexOf(method);
+            check(kind >= 0 && wasm.wheel_set_disc_method(index(handle, 2 ** 31), kind));
+        },
+        wheelDiscMethod(handle) {
+            const method = discMethods[wasm.wheel_disc_method(index(handle, 2 ** 31))];
+            check(method !== undefined);
+            return method;
+        },
         // Probe shared terrain with a tire disc. The axle is a unit world vector.
         discTerrainContact(center, axle, radius, width, method = "single") {
-            const kind = ["single", "four-points", "envelope"].indexOf(method);
+            const kind = discMethods.indexOf(method);
             check(kind >= 0 && [radius, width].every(Number.isFinite));
             const size = wasm.disc_terrain_contact(...vector(center), ...vector(axle), radius, width, kind);
             if (size === 0) return null;
@@ -1187,9 +1226,23 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(wasm.compound_joint(0, id(a), id(b), ...vector(point), ...vector(axisA), ...vector(axisB)));
             return wasm.joint_count() - 1;
         },
-        // Last step's world force and torque on A at the universal joint.
+        // Last step's world force and torque on A about B's anchor.
         universalReaction(handle) {
             return jointReaction(wasm.universal_reaction, handle);
+        },
+        // Each world-space torque is about that body's own anchor.
+        // centerTorque includes the force moment about its center of mass.
+        universalReactions(handle) {
+            const count = wasm.universal_reactions?.(index(handle, wasm.joint_count()));
+            check(count === 30);
+            const values = Array.from(geometryResult(wasm, count));
+            return [0, 15].map(i => ({
+                anchor: values.slice(i, i + 3),
+                force: values.slice(i + 3, i + 6),
+                torque: values.slice(i + 6, i + 9),
+                center: values.slice(i + 9, i + 12),
+                centerTorque: values.slice(i + 12, i + 15),
+            }));
         },
         addRevolutePrismatic(a, b, point, slide, hinge) {
             check(wasm.compound_joint(2, id(a), id(b), ...vector(point), ...vector(slide), ...vector(hinge)));
@@ -1307,30 +1360,33 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             return { accelerometer: v.slice(0, 3), gyroscope: v.slice(3) };
         },
         rpm(i) { return sample(wasm.rpm, 3, id(i)); },
-        scan({ width = 1, height = 1, fov = 0, minElevation = 0, maxElevation = 0,
-               near = 0, far = 100, position, rotation, mount, beam } = {}) {
-            check([fov, minElevation, maxElevation, near, far].every(Number.isFinite));
-            const args = [width, height, fov, minElevation, maxElevation, near, far,
-                ...sensorPose(width, height, position, rotation, mount)];
-            let returnsPerBeam = 1;
-            if (beam !== undefined) {
-                check(beam && typeof beam === "object" && !Array.isArray(beam));
-                const { sampleRadius = 1, horizontal = 0.003, vertical = 0.003,
-                    shape = "rectangular", mode = "mean" } = beam;
-                const shapeCode = ["rectangular", "elliptical"].indexOf(shape);
-                const modeCode = ["mean", "first", "last", "strongest", "dual"].indexOf(mode);
-                check(shapeCode >= 0 && modeCode >= 0);
-                check([horizontal, vertical].every(x => Number.isFinite(x) && x >= 0 && x <= Math.PI));
-                check(Number.isSafeInteger(sampleRadius) && sampleRadius > 0);
-                check((2 * sampleRadius - 1) ** 2 * width * height <= 2 ** 21);
-                returnsPerBeam = mode === "dual" ? 2 : 1;
-                check(returnsPerBeam * width * height <= 2 ** 21);
-                args.push(sampleRadius, horizontal, vertical, shapeCode, modeCode);
-            }
-            const size = beam === undefined ? wasm.scan(...args) : wasm.scan_beam(...args);
-            check(size === 6 * returnsPerBeam * width * height);
-            const geometry = [width, height, fov, minElevation, maxElevation];
+        scan(options) {
+            const { args, geometry, returnsPerBeam, count, multi } = lidarArgs(options);
+            const size = multi ? wasm.scan_beam(...args) : wasm.scan(...args);
+            check(size === count);
             return lidarFrame(wasm, geometryResult(wasm, size), geometry, returnsPerBeam);
+        },
+        // Advance the world between beginScan and finish. Body IDs and
+        // collision shapes must remain stable. Multiple windows can overlap.
+        beginScan(options) {
+            check(!vehicleMounted && typeof wasm.scan_window === "function");
+            const { args, geometry, returnsPerBeam, count, multi } = lidarArgs(options);
+            if (!multi) args.push(1, 0, 0, 0, 0);
+            const keys = geometryResult(wasm, wasm.scan_window(...args, true));
+            const generation = counts.scanGeneration;
+            return {
+                startTime: keys[0],
+                finish() {
+                    // A replaced world may reuse every body index.
+                    check(generation === counts.scanGeneration);
+                    writeVectors(wasm, wasm.mesh_values, keys);
+                    const size = wasm.scan_window(...args, false);
+                    const width = geometry[0];
+                    check(size === width + count);
+                    const result = geometryResult(wasm, size);
+                    return lidarFrame(wasm, result.subarray(width), geometry, returnsPerBeam, result.subarray(0, width));
+                },
+            };
         },
         // Input velocity is world-space. Returns are sensor-relative, positive for recession.
         radar({ width = 1, height = 1, fov = 0, verticalFov = 0, near = 0, far = 100,
@@ -4838,6 +4894,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         checkpoint: () => saveCheckpoint(wasm, 4),
         restore(bytes) {
             counts.bodies = loadCheckpoint(wasm, 4, bytes);
+            counts.scanGeneration = {};
             refreshTrain();
         },
     };
@@ -5695,6 +5752,12 @@ export async function parseMesh(source, format, text, elements) {
             check(Number.isFinite(flux));
             faceInput(faces);
             return result(wasm.mesh_flux(flux));
+        },
+        // A world flux vector q contributes −q·n to inward power per unit area.
+        // Reversing face winding changes the sign, unlike scalar surfaceFlux.
+        directionalFlux(faces, flux) {
+            faceInput(faces);
+            return result(wasm.mesh_directional_flux(...vector(flux)));
         },
         solveField({ coefficient, capacity = 0, capacityMode = "consistent", prescribed = new Map(), sources,
                      previous, dt, tolerance = 1e-9, maxIterations = 5000 }) {
@@ -8531,6 +8594,8 @@ export async function createFfrf(source, { boundary, rotations = [], stiffness, 
     append(c, 3 * n * d);
     append(h, 9 * n * n);
     const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, constants);
+    check(wasm.ffrf_validate(n, count, width));
     return {
         // Speed order is boundary nodes, frame, modal tail. Translations
         // use world axes and angular velocities use the respective local axes.
@@ -8589,5 +8654,65 @@ export async function createShaftGearChain(source, options) {
             check(wasm.gear_chain_step(dt));
             return state();
         },
+    };
+}
+
+// Load the headless Chrono 11 MBS wrapper and its model/solver pair. Resolve
+// exact filenames in memory. Each step consumes the configured fixed interval.
+export async function parseMbsYaml(source, scene, catalog) {
+    const bounded = text => typeof text === "string" && text.length <= 1024 * 1024;
+    check(bounded(scene) && catalog && typeof catalog === "object" && !Array.isArray(catalog));
+    const parts = Object.entries(catalog);
+    check(parts.length === 2 && parts.every(([name, text]) => bounded(name) && bounded(text)));
+    const wasm = await instantiate(source);
+    check(typeof wasm.parse_mbs_yaml === "function");
+    writePartCatalog(wasm, scene, Object.fromEntries(parts));
+    const data = geometryResult(wasm, wasm.parse_mbs_yaml());
+    const [n, m, length, timeStep, endTime, maxIterations] = data;
+    check(data.length === 9 + 14 * n + 12 * (m + 1) + 11);
+    const [name, ...names] = new TextDecoder().decode(
+        new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, length)).split("\n");
+    check(names.length === n + m + 2);
+    let offset = 6;
+    const read = () => data[offset++];
+    const xyz = () => [read(), read(), read()];
+    const gravity = xyz();
+    const settings = { contactMethod: "SMC", integrator: "Euler_implicit_linearized",
+        solver: "Barzilai_Borwein", maxIterations, omega: 1, sharpness: 1, timeStep, endTime };
+    const bodies = Array.from({ length: n }, (_, i) => {
+        const fixed = !!read(), mass = read(), inertia = xyz(), position = xyz();
+        const radius = read(), dimensions = xyz(), friction = read(), restitution = read();
+        const contact = friction < 0 ? null : { friction, restitution,
+            ...(radius > 0 ? { radius } : { dimensions }) };
+        return { name: names[i], fixed, mass, inertia, position, contact };
+    });
+    const kinds = ["prismatic", "spherical", "universal", "rotationSpeed"];
+    const link = i => ({ name: names[n + i], kind: kinds[read()], first: read(), second: read(),
+        location: xyz(), axis: xyz(), axis2: xyz() });
+    const joints = Array.from({ length: m }, (_, i) => link(i));
+    const motor = link(m);
+    const spring = { name: names[n + m + 1], first: read(), second: read(),
+        restLength: read(), stiffness: read(), damping: read(), localA: xyz(), localB: xyz() };
+    function snapshot(size) {
+        const a = geometryResult(wasm, size);
+        check(a.length === 4 + 13 * n);
+        const [time, motorSpeed, motorTorque, springLength] = a;
+        const vec = (start, length = 3) => Array.from(a.subarray(start, start + length));
+        const bodies = Array.from({ length: n }, (_, i) => {
+            const index = 4 + 13 * i;
+            return { position: vec(index), rotation: vec(index + 3, 4), velocity: vec(index + 7),
+                angularVelocity: vec(index + 10) };
+        });
+        return { time, motorSpeed, motorTorque, springLength, bodies };
+    }
+    return { name, gravity, settings, bodies, joints, motor, spring,
+        speed(time) {
+            check(Number.isFinite(time));
+            const result = wasm.mbs_yaml_speed(time);
+            check(Number.isFinite(result));
+            return result;
+        },
+        state: () => snapshot(wasm.mbs_yaml_state()),
+        step: () => snapshot(wasm.mbs_yaml_step()),
     };
 }

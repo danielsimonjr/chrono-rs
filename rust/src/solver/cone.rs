@@ -19,7 +19,25 @@ pub(super) fn slide([n, u, v]: &mut [f64; 3], mu: f64, cohesion: f64) -> Result<
         return Ok(());
     }
 
+    if shifted >= ORIGIN && *u == 0. && *v == 0. {
+        return Ok(());
+    }
     let mu2 = finite(mu * mu)?;
+    // Squaring an extremely small coefficient can erase the cone
+    // altogether, even for a positive normal with exactly zero slip.
+    if mu2 < f64::MIN_POSITIVE / (ORIGIN * ORIGIN) {
+        let t = finite(u.hypot(*v))?;
+        if (shifted <= 0. && t * mu < -shifted) || shifted.abs() < ORIGIN {
+            [*n, *u, *v] = [0.; 3];
+        } else if t > 0. && t >= shifted.abs() * mu {
+            let projected = finite(t * mu + shifted)?;
+            *n = finite(projected - cohesion)?;
+            let radius = projected * mu;
+            *u = (*u / t) * radius;
+            *v = (*v / t) * radius;
+        }
+        return Ok(());
+    }
     let n2 = finite(shifted * shifted)?;
     let t2 = finite(*v * *v + *u * *u)?;
     // Order and strict inequalities matter, including for negative normal
@@ -80,6 +98,20 @@ fn angular(
     Ok(())
 }
 
+// Angular coefficients are cast to f32 during projection. A positive
+// coefficient lost in that cast would request angular rows but bypass
+// the spin projection, letting a tiny resistance stop an arbitrary spin.
+fn contact_width([slide, roll, spin]: [f64; 3]) -> Result<usize, SolveError> {
+    if !slide.is_finite()
+        || slide < 0.
+        || !crate::physics::valid_nsc_coefficient(roll)
+        || !crate::physics::valid_nsc_coefficient(spin)
+    {
+        return Err(SolveError::InvalidSettings);
+    }
+    Ok(if roll > 0. || spin > 0. { 6 } else { 3 })
+}
+
 pub(super) fn validate_layout(
     constraints: &[Constraint],
     joint_rows: usize,
@@ -89,15 +121,9 @@ pub(super) fn validate_layout(
     if offset > constraints.len() {
         return Err(SolveError::InvalidSettings);
     }
-    for &[slide, roll, spin] in friction {
-        let size = if roll > 0. || spin > 0. { 6 } else { 3 };
-        if [slide, roll, spin]
-            .iter()
-            .any(|v| !v.is_finite() || *v < 0.)
-            || !(roll as f32).is_finite()
-            || !(spin as f32).is_finite()
-            || constraints.len() - offset < size
-        {
+    for &coefficients in friction {
+        let size = contact_width(coefficients)?;
+        if constraints.len() - offset < size {
             return Err(SolveError::InvalidSettings);
         }
         for (i, c) in constraints[offset..offset + size].iter().enumerate() {
@@ -140,17 +166,8 @@ pub(super) fn project(
     cohesion: impl Fn(usize) -> f64,
 ) -> Result<(), SolveError> {
     let mut expected = 0;
-    for &[slide, roll, spin] in friction {
-        if !slide.is_finite()
-            || slide < 0.
-            || !(roll as f32).is_finite()
-            || roll < 0.
-            || !(spin as f32).is_finite()
-            || spin < 0.
-        {
-            return Err(SolveError::InvalidSettings);
-        }
-        expected += if roll > 0. || spin > 0. { 6 } else { 3 };
+    for &coefficients in friction {
+        expected += contact_width(coefficients)?;
     }
     if impulses.len() != expected {
         return Err(SolveError::InvalidSettings);
@@ -243,6 +260,30 @@ mod tests {
     }
 
     #[test]
+    fn angular_underflow_is_rejected_before_any_projection() {
+        let mut rows = vec![Constraint::unilateral(vec![(0, 1.)], 0.)];
+        rows.extend((1..6).map(|i| Constraint::bilateral(vec![(i, 1.)], 0.)));
+        let smallest = f64::from(f32::from_bits(1));
+        for axis in [1, 2] {
+            let mut coefficients = [0.; 3];
+            coefficients[axis] = smallest;
+            assert_eq!(super::validate_layout(&rows, 0, &[coefficients]), Ok(()));
+            coefficients[axis] = smallest / 2.;
+            assert_eq!(
+                super::validate_layout(&rows, 0, &[coefficients]),
+                Err(SolveError::InvalidSettings)
+            );
+            let mut impulses = [-1., 2., 3., 1., 0., 0., 4., 5., 6.];
+            let before = impulses;
+            assert_eq!(
+                project(&mut impulses, &[[0.; 3], coefficients]),
+                Err(SolveError::InvalidSettings)
+            );
+            assert_eq!(impulses, before);
+        }
+    }
+
+    #[test]
     fn spin_and_roll_reuse_the_post_slide_normal() {
         // Slide gives N=2. Spin projects to (5,-5). Rolling then uses
         // N=2 to give (3.6,1.08,1.44), retaining the projected spin.
@@ -285,6 +326,15 @@ mod tests {
         let mu = 0.3f32;
         let n = (1. + 2. * f64::from(mu)) / f64::from(mu * mu + 1.);
         assert_eq!(x, [n, 0., 0., -n * f64::from(mu), 0., 0.]);
+    }
+
+    #[test]
+    fn microscopic_sliding_radius_uses_unsquared_projection() {
+        let mut v = [1., 3., 4.];
+        super::slide(&mut v, 1e-200, 0.).unwrap();
+        assert_eq!(v[0], 1.);
+        assert!((v[1] * 1e200 - 0.6).abs() < 1e-15);
+        assert!((v[2] * 1e200 - 0.8).abs() < 1e-15);
     }
 
     #[test]

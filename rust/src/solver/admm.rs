@@ -63,7 +63,14 @@ struct Momentum {
 impl Momentum {
     fn weight(&mut self, rho: f64, dl: &[f64], dy: &[f64]) -> Result<f64, SolveError> {
         const ETA: f64 = 0.9999;
-        let norm = |x: &[f64]| super::dot(x, x).sqrt();
+        let norm = |x: &[f64]| {
+            let squared = super::dot(x, x);
+            if squared.is_normal() {
+                squared.sqrt()
+            } else {
+                x.iter().fold(0_f64, |m, &v| m.hypot(v))
+            }
+        };
         let current = finite(norm(dy) / rho + rho * norm(dl))?;
         if current < ETA * self.previous {
             let next = (1. + (1. + 4. * self.alpha * self.alpha).sqrt()) * 0.5;
@@ -227,8 +234,15 @@ impl Admm {
                 }
             }
             if self.adaptive && iter % 5 == 0 && iter + 1 < self.max_iterations {
+                // There is no imbalance to correct at equilibrium. In a
+                // fixed-iteration run repeated shrinking would underflow rho.
+                if s.primal == 0. && s.dual == 0. {
+                    continue;
+                }
                 let primal = finite(s.primal / (inf(&lambda).max(inf(&z)) + 1e-10))?;
-                let dual = finite(s.dual / (inf(&y) + 1e-10))?;
+                // Overflow of the normalized dual residual (e.g. y=0)
+                // makes this ratio zero and selects the lower scale bound.
+                let dual = s.dual / (inf(&y) + 1e-10);
                 let scale = (primal / (dual + 1e-10)).sqrt().clamp(1. / 50., 50.);
                 if !(1. / 1.5..=1.5).contains(&scale) {
                     rho = finite(rho * scale)?;

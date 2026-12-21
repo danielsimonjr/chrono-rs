@@ -256,6 +256,7 @@ mod line_path;
 mod linear;
 mod loads;
 mod mbd_matrix;
+mod mbs_yaml;
 mod mesh;
 mod motion_profile;
 mod multicore_contact;

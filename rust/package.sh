@@ -154,6 +154,7 @@ cp data/vehicle/hmmwv/powertrain/HMMWV_EngineShafts.json \
     data/vehicle/generic/suspension/RigidPinnedAxle.json \
     data/vehicle/hmmwv/wheel/HMMWV_Wheel.json \
     data/vehicle/hmmwv/tire/HMMWV_FialaTire.json \
+    data/vehicle/hmmwv/tire/HMMWV_TMeasyTire.json \
     data/vehicle/hmmwv/brake/HMMWV_BrakeSimple_Front.json \
     data/vehicle/M113/brake/M113_TrackBrakeSimple.json \
     data/vehicle/mtv/brake/FMTV_BrakeShafts.json \
