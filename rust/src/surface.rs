@@ -7,6 +7,7 @@ mod collada;
 mod connected;
 pub use connected::{Connectivity, MeshMassProperties, WeldedMesh, WingedEdge};
 mod edit;
+pub(crate) mod planar;
 pub use edit::{EdgeSplit, SplitValue};
 pub(crate) mod refine;
 pub use refine::RefinedMesh;

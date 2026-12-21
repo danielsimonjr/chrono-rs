@@ -3,8 +3,8 @@
 //! vectors, including the out-of-plane zero entries used by the WRMS tests.
 mod checkpoint;
 use super::{
-    AdaptiveHht, Constraint, ControlledStep, Convergence, JacobianUpdate, Model, SliderPendulum,
-    State, StepControl, StepPolicy,
+    AdaptiveHht, Constraint, ControlledStep, Convergence, JacobianUpdate, Model, NewmarkReport,
+    NewmarkSettings, SliderPendulum, State, StepControl, StepPolicy,
 };
 use crate::linear::{LinearError, SparseQr};
 use crate::quaternion_rate::QuaternionRate;
@@ -191,6 +191,23 @@ impl SliderAssembly {
         self.controlled(dt, stiffness, settings, control, Some(policy))
     }
 
+    /// Advance one fixed Newmark step with the current Jacobian policy.
+    pub fn step_newmark(
+        &mut self,
+        dt: f64,
+        stiffness: f64,
+        settings: NewmarkSettings,
+    ) -> Result<NewmarkReport, LinearError> {
+        if !stiffness.is_finite() || stiffness < 0. {
+            return Err(LinearError::InvalidInput);
+        }
+        let mut model = self.model;
+        model.slider.stiffness = stiffness;
+        let report = self.state.step_newmark(&model, dt, settings, self.update)?;
+        self.record_work(model, report.counts, u64::from(report.terminated), None);
+        Ok(report)
+    }
+
     fn controlled(
         &mut self,
         dt: f64,
@@ -207,26 +224,40 @@ impl SliderAssembly {
         let trace = self
             .state
             .controlled(&model, dt, settings, control, self.update, policy)?;
-        self.terminated = self
-            .terminated
-            .saturating_add(trace.report.terminated as u64);
         let iterations = trace.report.iterations as u64;
         let setup_calls = match self.update {
             JacobianUpdate::EveryIteration => iterations,
             JacobianUpdate::EveryStep => (trace.report.accepted + trace.report.rejected) as u64,
         };
-        self.last = HhtCounts {
+        let counts = HhtCounts {
             iterations,
             setup_calls,
             solve_calls: iterations,
         };
-        self.total.iterations = self.total.iterations.saturating_add(iterations);
-        self.total.setup_calls = self.total.setup_calls.saturating_add(setup_calls);
-        self.total.solve_calls = self.total.solve_calls.saturating_add(iterations);
+        self.record_work(
+            model,
+            counts,
+            trace.report.terminated as u64,
+            Some(trace.convergence),
+        );
+        Ok(trace)
+    }
+
+    fn record_work(
+        &mut self,
+        model: AssemblyModel,
+        counts: HhtCounts,
+        terminated: u64,
+        convergence: Option<Convergence>,
+    ) {
+        self.last = counts;
+        self.terminated = self.terminated.saturating_add(terminated);
+        self.total.iterations = self.total.iterations.saturating_add(counts.iterations);
+        self.total.setup_calls = self.total.setup_calls.saturating_add(counts.setup_calls);
+        self.total.solve_calls = self.total.solve_calls.saturating_add(counts.solve_calls);
         self.model = model;
         self.restored_rotations = None;
-        self.convergence = Some(trace.convergence);
-        Ok(trace)
+        self.convergence = convergence;
     }
 }
 

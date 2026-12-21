@@ -1,6 +1,5 @@
-//! Headless pose playback and camera projection for paths such as
-//! `demo_IRR_paths.cpp`. Consumes recorded absolute body frames rather than
-//! solving path constraints or opening a native Irrlicht window.
+//! Pose playback, camera projection and software marker rendering for
+//! `demo_IRR_paths.cpp`. The host provides body frames and window events.
 use crate::math::{Frame, Vec3};
 
 /// Right-handed perspective with a vertical field of view in radians.
@@ -189,5 +188,69 @@ impl PathView {
     pub fn track(&self, body: usize, local: Vec3) -> Option<(Vec3, Option<Projection>)> {
         let p = self.pose(body)?.transform_point(local);
         p.is_finite().then(|| (p, self.camera.project(p)))
+    }
+}
+
+/// Controls for a paths viewer. The Chrono utility flag toggles on Space
+/// release. Single stepping and rewind are application-defined controls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewKey {
+    Space,
+    Step,
+    Reset,
+    Escape,
+}
+
+/// A body-local point rendered in the paths viewport.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Marker {
+    pub body: usize,
+    pub local: Vec3,
+    pub color: [u8; 3],
+}
+
+impl PathView {
+    /// Dispatch a key press or release. Returns false on Escape release
+    /// to tell the window owner to stop polling and dispose of this view.
+    pub fn key(&mut self, key: ViewKey, pressed: bool) -> bool {
+        if !pressed {
+            match key {
+                ViewKey::Space => self.set_paused(!self.paused),
+                ViewKey::Step => {
+                    self.single_step();
+                }
+                ViewKey::Reset => self.reset(),
+                ViewKey::Escape => return false,
+            }
+        }
+        true
+    }
+
+    /// Opaque RGBA8 marker pass, top-left first, at the camera resolution.
+    /// Each visible center rounds to the nearest pixel, then a 5 by 5 square
+    /// is clipped to the viewport. Later markers cover earlier ones. Limits
+    /// are 16,384 markers, 8192 per side and 4,194,304 pixels.
+    pub fn render_markers(&self, markers: &[Marker], background: [u8; 3]) -> Option<Vec<u8>> {
+        let w = self.camera.width as usize;
+        let h = self.camera.height as usize;
+        if markers.len() > 16384 || w > 8192 || h > 8192 || w * h > 1 << 22 {
+            return None;
+        }
+        let [r, g, b] = background;
+        let mut image = [r, g, b, 255].repeat(w * h);
+        for m in markers {
+            let (_, projected) = self.track(m.body, m.local)?;
+            let Some(p) = projected.filter(|p| p.visible) else {
+                continue;
+            };
+            let [x, y] = p.pixel.map(|n| n.round() as usize);
+            for row in y.saturating_sub(2)..(y + 3).min(h) {
+                for col in x.saturating_sub(2)..(x + 3).min(w) {
+                    let offset = 4 * (row * w + col);
+                    image[offset..offset + 3].copy_from_slice(&m.color);
+                }
+            }
+        }
+        Some(image)
     }
 }

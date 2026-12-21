@@ -134,3 +134,30 @@ pub extern "C" fn nurbs_surface_elevate_degree(id: u32) -> usize {
 pub extern "C" fn nurbs_surface_remove_knot(id: u32, knot: f64) -> usize {
     export_surface(|s| s.remove_knot(axis(id)?, knot))
 }
+
+// Repeated ring length, u0, v0, ... . No data means the untrimmed domain.
+#[no_mangle]
+pub extern "C" fn nurbs_surface_mesh(levels: usize, reverse: bool) -> usize {
+    let patch = DATA.with_borrow(|data| {
+        let mut rest = data.as_slice();
+        let mut rings = vec![];
+        let mut remaining = 4096usize;
+        while let Some((&count, tail)) = rest.split_first() {
+            let n = count as usize;
+            if n < 3 || count != n as f64 {
+                return None;
+            }
+            remaining = remaining.checked_sub(n)?;
+            let (points, next) = tail.split_at_checked(2 * n)?;
+            rings.push(points.as_chunks::<2>().0.to_vec());
+            rest = next;
+        }
+        PATCH.with_borrow(|p| p.as_ref()?.tessellate(&rings, levels, reverse))
+    });
+    let Some(patch) = patch else { return 0 };
+    super::geometry::surface_data_with_normals(&patch.mesh, &patch.normals);
+    DATA.with_borrow_mut(|data| {
+        data.extend(patch.uv.into_iter().flatten());
+        data.len()
+    })
+}

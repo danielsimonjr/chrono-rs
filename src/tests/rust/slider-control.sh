@@ -8,6 +8,8 @@
 # disabled-control cases, with cumulative terminated solves as the last column.
 # --convergence emits one row per solve with the pre-correction norms,
 # final update norms and rate estimate and both C++ report strings.
+# --newmark instead captures the fixed Newmark correction counts,
+# infinity-norm residuals, two reactions and all four coordinates.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -121,9 +123,37 @@ class Slider : public ChIntegrableIIorder {
     }
 };
 
+class NewmarkProbe : public ChTimestepperNewmark {
+  public:
+    using ChTimestepperNewmark::ChTimestepperNewmark;
+    double dynamics() const { return R_nrm; }
+    double violation() const { return C_nrm; }
+};
+
 int main(int argc, char** argv) {
     const bool policy = argc > 1 && std::string(argv[1]) == "--policy";
     std::cout << std::setprecision(17);
+    if (argc > 1 && std::string(argv[1]) == "--newmark") {
+        for (double gamma : {0.6, 0.5}) {
+            Slider model;
+            NewmarkProbe stepper(&model);
+            stepper.SetGammaBeta(gamma, 0.5*gamma);
+            stepper.SetJacobianUpdateMethod(ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION);
+            stepper.SetMaxIters(8);
+            stepper.SetAbsTolerances(1e-8, 2e-8);
+            for (int frame=1; frame<=16; ++frame) {
+                model.spring = frame >= 5 && frame <= 8 ? 8000. : 10.;
+                stepper.Advance(1./64);
+                std::cout << gamma << ',' << frame << ',' << stepper.GetNumStepIterations()
+                          << ',' << stepper.GetNumTerminated() << ',' << stepper.dynamics()
+                          << ',' << stepper.violation() << ',' << model.time;
+                for (const auto* v : {&model.q, &model.v, &model.a})
+                    for (int j=0; j<4; ++j) std::cout << ',' << (*v)[j];
+                std::cout << ',' << model.lambda[0] << ',' << model.lambda[1] << '\n';
+            }
+        }
+        return 0;
+    }
     if (argc > 1 && std::string(argv[1]) == "--convergence") {
         for (double alpha : {-0.2, -0.1}) {
             for (double dt : {0.25, 0.125}) {
@@ -187,7 +217,9 @@ int main(int argc, char** argv) {
 CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$build" -isystem "$eigen" \
     "$tmp/reference.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-if [[ ${3:-} == --convergence ]]; then
+if [[ ${3:-} == --newmark ]]; then
+    "$tmp/reference" --newmark > "$out/newmark-slider.csv"
+elif [[ ${3:-} == --convergence ]]; then
     "$tmp/reference" --convergence > "$out/slider-control-convergence.txt"
 elif [[ ${3:-} == --policy ]]; then
     "$tmp/reference" --policy > "$out/slider-control-policy.csv"

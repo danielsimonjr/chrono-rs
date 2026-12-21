@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Usage: bash solver-sweep.sh BUILD OUT
+# Usage: bash solver-sweep.sh BUILD OUT [--project]
+# --project compares both ChSystemDescriptor projection entry points.
 # Columns: sequential,scene,warm,omega,sharpness,budget,tolerance,iterations,
 #          error,velocity[12],lambda[rows],violation[budget],delta_lambda[budget]
 set -euo pipefail
@@ -30,7 +31,7 @@ cat > "$tmp/sweep.cpp" <<'CPP'
 using namespace chrono;
 
 template<class Solver>
-void run(int scene, bool warm, int budget, double tolerance) {
+void run(int scene, bool warm, int budget, double tolerance, bool projection = false) {
     ChVariablesGeneric a(6), b(6);
     ChConstraintTwoGeneric lock(&a, &b), stop(&a, &b);
     ChConstraintTwoGenericBoxed box(&a, &b);
@@ -101,6 +102,31 @@ void run(int scene, bool warm, int budget, double tolerance) {
         }
     }
     sys.EndInsertion();
+    if (projection) {
+        // The same locks, stops, interval and contact rows in both sign conventions.
+        const int n = sys.CountActiveVariables(), k = sys.CountActiveConstraints();
+        for (bool packed : {false, true}) {
+            for (int sample = 0; sample < 12; ++sample) {
+                int prefix = packed ? n : 0;
+                ChVectorDynamic<> x(prefix + k);
+                for (int j = 0; j < prefix; ++j) x(j) = .25 * (j - 4);
+                for (int j = 0; j < k; ++j) {
+                    double value = ((sample * (j + 3) * 7 + 3 * j) % 29 - 12) * .125;
+                    if (j == 3 && sample == 2) value = -.125;
+                    if (j == 3 && sample == 3) value = 12;
+                    x(prefix + j) = packed ? -value : value;
+                }
+                std::cout << scene << ',' << packed << ',' << sample << ',' << k;
+                for (int j = 0; j < x.size(); ++j) std::cout << ',' << x(j);
+                if (packed) sys.UnknownsProject(x);
+                else sys.ConstraintsProject(x);
+                for (int j = 0; j < x.size(); ++j) std::cout << ',' << x(j);
+                for (auto c : sys.GetConstraints()) std::cout << ',' << c->GetLagrangeMultiplier();
+                std::cout << '\n';
+            }
+        }
+        return;
+    }
     Solver s;
     constexpr bool sequential = std::is_same_v<Solver, ChSolverPSOR>;
     if (s.GetTypeAsString() != (sequential ? "PSOR" : "PJACOBI") ||
@@ -132,8 +158,12 @@ void run(int scene, bool warm, int budget, double tolerance) {
     std::cout << '\n';
 }
 
-int main() {
+int main(int argc, char**) {
     std::cout << std::setprecision(17);
+    if (argc > 1) {
+        for (int scene : {1,3,5}) run<ChSolverPSOR>(scene, false, 0, 0., true);
+        return 0;
+    }
     for (int scene = 0; scene < 6; ++scene)
         for (bool warm : {false, true})
             for (auto [limit,tol] : {std::pair{1,0.}, {7,0.}, {12,10.}, {20,.1}}) {
@@ -145,4 +175,8 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/sweep.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/sweep"
-"$tmp/sweep" > "$out/cpp.csv"
+case ${3:-} in
+    --project) "$tmp/sweep" --project > "$out/projection.csv" ;;
+    "") "$tmp/sweep" > "$out/cpp.csv" ;;
+    *) echo "unknown mode: $3" >&2; exit 1 ;;
+esac

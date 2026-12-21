@@ -4,7 +4,9 @@
 //! order. Use [SystemDescriptor::begin_insertion] to change the layout or a
 //! Jacobian. Only active variables and constraints occupy global vector slots.
 mod output;
+mod projection;
 pub use output::Diagnostic;
+pub use projection::ProjectionRule;
 mod schur;
 use crate::{linear::LinearError, sparsity::SparseMatrix, variables::Variables};
 use LinearError::{InvalidInput, NumericalBreakdown};
@@ -287,23 +289,7 @@ impl SystemDescriptor {
     /// Store projected multipliers and return them with the selected sign.
     /// For packed unknowns the input state prefix is returned unmodified.
     pub fn project(&mut self, x: &[f64], packed: bool) -> Result<Vec<f64>> {
-        let n = if packed { self.n } else { 0 };
-        if x.len() != n + self.k || !finite(x) {
-            return Err(InvalidInput);
-        }
-        let mut out = x.to_vec();
-        let sign = if packed { -1. } else { 1. };
-        for (r, v) in self
-            .rows
-            .iter_mut()
-            .filter(|r| !r.disabled)
-            .zip(&mut out[n..])
-        {
-            let l = sign * *v;
-            r.lambda = if r.unilateral { l.max(0.) } else { l };
-            *v = sign * r.lambda;
-        }
-        Ok(out)
+        self.project_mixed(x, packed, &[])
     }
     // Each active scalar in this block maps a local index to a global one.
     // A disabled variable still consumes all its local rows and columns.

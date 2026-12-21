@@ -314,6 +314,10 @@ pub extern "C" fn parse_collada() -> usize {
 }
 
 pub(super) fn surface_data(mesh: &TriangleMesh) -> usize {
+    surface_data_with_normals(mesh, &mesh.vertex_normals())
+}
+
+pub(super) fn surface_data_with_normals(mesh: &TriangleMesh, normals: &[Vec3]) -> usize {
     DATA.with_borrow_mut(|out| {
         out.clear();
         out.extend([
@@ -323,7 +327,7 @@ pub(super) fn surface_data(mesh: &TriangleMesh) -> usize {
             mesh.signed_volume(),
             u8::from(mesh.is_closed()) as f64,
         ]);
-        for v in mesh.vertices().iter().chain(mesh.vertex_normals().iter()) {
+        for v in mesh.vertices().iter().chain(normals) {
             out.extend([v.x, v.y, v.z]);
         }
         for face in mesh.faces() {

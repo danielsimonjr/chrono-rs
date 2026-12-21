@@ -3,12 +3,15 @@
 use super::geometry::{index, DATA, INPUT};
 use super::projected::admm_policy;
 use crate::chrono_archive::{
-    AdmmArchive, ApgdArchive, BbArchive, HhtArchive, MotorKind, Simulation, SystemArchive,
+    AdmmArchive, ApgdArchive, BbArchive, HhtArchive, MotorKind, NewmarkArchive, Simulation,
+    SystemArchive,
 };
 use crate::chrono_archive::{LumpedArchive, LumpedPsorArchive, ProjectedSweepArchive};
-use crate::constrained_hht::AdaptiveHht;
+use crate::constrained_hht::{AdaptiveHht, NewmarkSettings};
 use crate::solver::{AdmmSteps, Apgd, Bb, ProjectedSweep};
 use std::cell::RefCell;
+
+mod library;
 
 struct Loaded {
     archive: SystemArchive,
@@ -1046,4 +1049,113 @@ pub extern "C" fn frame_archive_write() -> usize {
         })
     });
     write_json(json)
+}
+
+#[no_mangle]
+pub extern "C" fn newmark_parameters(gamma: f64, beta: f64) -> usize {
+    let mut settings = NewmarkSettings::default();
+    if settings.set_gamma_beta(gamma, beta).is_err() {
+        return 0;
+    }
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([settings.gamma, settings.beta]);
+        data.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn newmark_archive_read() -> usize {
+    let Some(archive) =
+        INPUT.with_borrow(|bytes| NewmarkArchive::from_json(std::str::from_utf8(bytes).ok()?))
+    else {
+        return 0;
+    };
+    let s = archive.settings;
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([
+            f64::from(archive.object_id.unwrap_or(0)),
+            s.gamma,
+            s.beta,
+            s.max_iterations as f64,
+            s.relative_tolerance,
+            s.state_tolerance,
+            s.multiplier_tolerance,
+        ]);
+        data.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn newmark_archive_write() -> usize {
+    write_json(INPUT.with_borrow(|bytes| {
+        let [id, gamma, beta, max, relative_tolerance, state_tolerance, multiplier_tolerance] =
+            settings_words::<7>(bytes)?;
+        let id = index(id)? as u32;
+        NewmarkArchive {
+            object_id: (id != 0).then_some(id),
+            settings: NewmarkSettings {
+                gamma,
+                beta,
+                max_iterations: index(max)?,
+                relative_tolerance,
+                state_tolerance,
+                multiplier_tolerance,
+                ..Default::default()
+            },
+        }
+        .to_json()
+    }))
+}
+
+// Keep configuration documents separate from the motor simulation state.
+use crate::chrono_archive::{SystemSettingsArchive, SystemSolver};
+
+thread_local! {
+    static SETTINGS: RefCell<Option<SystemSettingsArchive>> = const { RefCell::new(None) };
+}
+
+fn settings_input<T>(parse: fn(&str) -> Option<T>) -> Option<T> {
+    INPUT.with_borrow(|bytes| parse(std::str::from_utf8(bytes).ok()?))
+}
+
+#[no_mangle]
+pub extern "C" fn system_settings_read() -> bool {
+    let Some(archive) = settings_input(SystemSettingsArchive::from_json) else {
+        return false;
+    };
+    SETTINGS.with_borrow_mut(|slot| *slot = Some(archive));
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn system_settings_write() -> usize {
+    write_json(SETTINGS.with_borrow(|slot| slot.as_ref()?.to_json()))
+}
+
+#[no_mangle]
+pub extern "C" fn system_settings_solver() -> usize {
+    write_json(SETTINGS.with_borrow(|slot| slot.as_ref()?.solver().to_json()))
+}
+
+#[no_mangle]
+pub extern "C" fn system_settings_timestepper() -> usize {
+    write_json(SETTINGS.with_borrow(|slot| slot.as_ref()?.timestepper()?.to_json()))
+}
+
+#[no_mangle]
+pub extern "C" fn system_settings_set_solver() -> bool {
+    let Some(solver) = settings_input(SystemSolver::from_json) else {
+        return false;
+    };
+    SETTINGS.with_borrow_mut(|slot| slot.as_mut().is_some_and(|doc| doc.set_solver(solver)))
+}
+
+#[no_mangle]
+pub extern "C" fn system_settings_set_timestepper() -> bool {
+    let Some(hht) = settings_input(HhtArchive::from_json) else {
+        return false;
+    };
+    SETTINGS.with_borrow_mut(|slot| slot.as_mut().is_some_and(|doc| doc.set_timestepper(hht)))
 }

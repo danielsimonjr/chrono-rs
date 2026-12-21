@@ -290,4 +290,5 @@ jobs:
           npm install --no-save --no-package-lock --ignore-scripts playwright@1.56.1
           export CHROMIUM_PATH="$(command -v google-chrome)"
           node rust/tests/runtime-browser.cjs dist-runtime rust/README.md
+          node rust/tests/irrlicht-window.cjs dist-runtime/chrono_rs.wasm dist-runtime
           node rust/tests/viewer.cjs dist

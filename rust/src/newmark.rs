@@ -10,6 +10,62 @@ use crate::{
     linear::LinearError,
 };
 
+/// ChTimestepperNewmark parameters. Constrained Newton iterations test
+/// only the absolute state tolerance. The other tolerances are inherited
+/// controls and persist through ChArchiveJSON.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NewmarkSettings {
+    pub gamma: f64,
+    pub beta: f64,
+    pub max_iterations: usize,
+    pub relative_tolerance: f64,
+    pub state_tolerance: f64,
+    pub multiplier_tolerance: f64,
+    pub accept_terminated: bool,
+}
+
+impl Default for NewmarkSettings {
+    fn default() -> Self {
+        Self {
+            gamma: 0.6,
+            beta: 0.3,
+            max_iterations: 6,
+            relative_tolerance: 1e-4,
+            state_tolerance: 1e-10,
+            multiplier_tolerance: 1e-10,
+            accept_terminated: true,
+        }
+    }
+}
+
+impl NewmarkSettings {
+    pub fn timestepper_type(&self) -> &'static str {
+        "NEWMARK"
+    }
+
+    /// Clamp finite parameters exactly as ChTimestepperNewmark::SetGammaBeta.
+    /// A zero beta is usable only without position constraints.
+    pub fn set_gamma_beta(&mut self, gamma: f64, beta: f64) -> Result<(), LinearError> {
+        if !gamma.is_finite() || !beta.is_finite() {
+            return Err(LinearError::InvalidInput);
+        }
+        self.gamma = gamma.clamp(0.5, 1.);
+        self.beta = beta.clamp(0., 1.);
+        Ok(())
+    }
+
+    pub(crate) fn valid(self) -> bool {
+        (0.5..=1.).contains(&self.gamma)
+            && (0.0..=1.).contains(&self.beta)
+            && (1..=i32::MAX as usize).contains(&self.max_iterations)
+            && self.relative_tolerance.is_finite()
+            && self.relative_tolerance >= 0.
+            && [self.state_tolerance, self.multiplier_tolerance]
+                .iter()
+                .all(|&x| x.is_finite() && x > 0.)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Newmark {
     stiffness: Vec<f64>,
@@ -66,6 +122,43 @@ impl Newmark {
         dt: f64,
         hht_alpha: f64,
     ) -> Result<Self, LinearError> {
+        Self::build(stiffness, mass, alpha, beta, dt, hht_alpha, None)
+    }
+
+    /// Fixed-step Newmark with explicitly selected integration weights.
+    /// Rayleigh damping parameters are independent of gamma and beta.
+    pub fn with_coefficients(
+        stiffness: Vec<f64>,
+        mass: Vec<f64>,
+        rayleigh_alpha: f64,
+        rayleigh_beta: f64,
+        dt: f64,
+        gamma: f64,
+        beta: f64,
+    ) -> Result<Self, LinearError> {
+        if !(0.5..=1.).contains(&gamma) || !(0.0..=1.).contains(&beta) {
+            return Err(LinearError::InvalidInput);
+        }
+        Self::build(
+            stiffness,
+            mass,
+            rayleigh_alpha,
+            rayleigh_beta,
+            dt,
+            0.,
+            Some((gamma, beta)),
+        )
+    }
+
+    fn build(
+        stiffness: Vec<f64>,
+        mass: Vec<f64>,
+        alpha: f64,
+        beta: f64,
+        dt: f64,
+        hht_alpha: f64,
+        newmark: Option<(f64, f64)>,
+    ) -> Result<Self, LinearError> {
         if mass.len() != stiffness.len()
             || !(-1.0 / 3.0..=0.0).contains(&hht_alpha)
             || ![alpha, beta, dt]
@@ -82,11 +175,14 @@ impl Newmark {
         // Express the position weights using (dt / 2)² to retain the
         // original average-acceleration arithmetic when hht_alpha is zero.
         let half = dt * 0.5;
-        let four_beta = (1. - hht_alpha).powi(2);
+        let (velocity_weight, four_beta) = match newmark {
+            Some((gamma, beta)) => (gamma, 4. * beta),
+            None => (0.5 - hht_alpha, (1. - hht_alpha).powi(2)),
+        };
         let predict_x = half * half * (2. - four_beta);
-        let predict_v = dt * (0.5 + hht_alpha);
+        let predict_v = dt * newmark.map_or(0.5 + hht_alpha, |(gamma, _)| 1. - gamma);
         let correct_x = half * half * four_beta;
-        let correct_v = dt * (0.5 - hht_alpha);
+        let correct_v = dt * velocity_weight;
         let weight = 1. + hht_alpha;
         for (&m, &k) in mass.iter().zip(&stiffness) {
             let c = alpha * m + beta * k;

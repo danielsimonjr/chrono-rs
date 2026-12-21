@@ -1,11 +1,12 @@
 use super::geometry::DATA;
 use crate::{
     math::{Frame, Quat, Vec3},
-    path_view::{Camera, PathView, Projection},
+    path_view::{Camera, Marker, PathView, Projection, ViewKey},
 };
 use std::cell::RefCell;
 
 thread_local! {
+    static PIXELS: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static VIEW: RefCell<Option<PathView>> = const { RefCell::new(None) };
 }
 
@@ -28,6 +29,7 @@ pub extern "C" fn path_view_init(bodies: usize, dt: f64) -> bool {
     let Some(view) = view else {
         return false;
     };
+    PIXELS.with_borrow_mut(Vec::clear);
     VIEW.with(|slot| slot.replace(Some(view)));
     true
 }
@@ -125,6 +127,69 @@ pub extern "C" fn path_view_project(x: f64, y: f64, z: f64) -> usize {
 
 #[no_mangle]
 pub extern "C" fn path_view_dispose() {
+    PIXELS.with(|slot| slot.replace(Vec::new()));
     VIEW.with(|slot| slot.replace(None));
     DATA.with(|slot| slot.replace(Vec::new()));
+}
+
+/// 1 for a live window, 0 for close and -1 on invalid input.
+#[no_mangle]
+pub extern "C" fn path_view_key(code: u32, pressed: u32) -> i32 {
+    let key = match code {
+        1 => ViewKey::Space,
+        2 => ViewKey::Step,
+        3 => ViewKey::Reset,
+        4 => ViewKey::Escape,
+        _ => return -1,
+    };
+    if pressed > 1 {
+        return -1;
+    }
+    match VIEW.with_borrow_mut(|slot| slot.as_mut().map(|view| view.key(key, pressed == 1))) {
+        None => -1,
+        Some(true) => 1,
+        Some(false) => {
+            path_view_dispose();
+            0
+        }
+    }
+}
+
+// DATA input = background RGB followed by marker [body, x, y, z, r, g, b].
+#[no_mangle]
+pub extern "C" fn path_view_render() -> usize {
+    let frame = DATA.with_borrow(|data| {
+        let rgb = |r: &[f64]| {
+            r.iter()
+                .all(|&v| v == f64::from(v as u8))
+                .then(|| [r[0] as u8, r[1] as u8, r[2] as u8])
+        };
+        let (background, rows) = data.split_at_checked(3)?;
+        let (rows, tail) = rows.as_chunks::<7>();
+        if !tail.is_empty() || rows.len() > 16384 {
+            return None;
+        }
+        let mut markers = Vec::with_capacity(rows.len());
+        for r in rows {
+            let body = r[0] as usize;
+            if body as f64 != r[0] {
+                return None;
+            }
+            markers.push(Marker {
+                body,
+                local: Vec3::new(r[1], r[2], r[3]),
+                color: rgb(&r[4..])?,
+            });
+        }
+        VIEW.with_borrow(|slot| slot.as_ref()?.render_markers(&markers, rgb(background)?))
+    });
+    let Some(frame) = frame else { return 0 };
+    let count = frame.len();
+    PIXELS.with(|slot| slot.replace(frame));
+    count
+}
+
+#[no_mangle]
+pub extern "C" fn path_view_pixels() -> *const u8 {
+    PIXELS.with_borrow(|frame| frame.as_ptr())
 }

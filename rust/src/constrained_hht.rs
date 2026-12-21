@@ -7,6 +7,7 @@
 //! Stiff or strongly nonlinear loads can require smaller steps.
 
 mod slider;
+pub use crate::newmark::NewmarkSettings;
 use crate::nonlinear::convergence::{ConvergenceHistory, Update};
 pub use crate::nonlinear::{Convergence, StepControl, StepPolicy, StepReport};
 use crate::{
@@ -154,6 +155,30 @@ pub struct ControlledStep<const N: usize, const M: usize> {
     pub convergence: Convergence,
 }
 
+/// Work and last pre-correction infinity norms for one fixed Newmark step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NewmarkReport {
+    pub counts: HhtCounts,
+    pub terminated: bool,
+    pub dynamics_residual: f64,
+    pub constraint_violation: f64,
+}
+
+#[derive(Clone, Copy)]
+enum TrialMethod {
+    Fixed,
+    Controlled(TrialControl),
+    Newmark(NewmarkSettings),
+}
+
+struct TrialResult<const N: usize, const M: usize> {
+    state: State<N, M>,
+    iterations: usize,
+    terminated: bool,
+    convergence: Option<Convergence>,
+    newmark_residuals: [f64; 2],
+}
+
 #[derive(Clone, Copy)]
 struct TrialControl {
     relative: f64,
@@ -200,10 +225,55 @@ impl<const N: usize, const M: usize> State<N, M> {
             dt,
             self.time + dt,
             settings,
-            None,
+            TrialMethod::Fixed,
             JacobianUpdate::EveryIteration,
         )
-        .map(|(state, _, _, _)| state)
+        .map(|result| result.state)
+    }
+
+    /// ChTimestepperNewmark with a zero endpoint acceleration and reaction
+    /// guess. Only the infinity-norm residual test is used, before solving.
+    /// One attempt advances exactly dt. No step controller is consulted.
+    pub fn step_newmark(
+        &mut self,
+        model: &impl Model<N, M>,
+        dt: f64,
+        settings: NewmarkSettings,
+        update: JacobianUpdate,
+    ) -> Result<NewmarkReport, LinearError> {
+        if !settings.valid() || settings.beta == 0. {
+            return Err(LinearError::InvalidInput);
+        }
+        let equations = Hht {
+            alpha: 0.,
+            force_tolerance: settings.state_tolerance,
+            constraint_tolerance: settings.state_tolerance,
+            max_iterations: settings.max_iterations,
+        };
+        let result = self.trial(
+            model,
+            dt,
+            self.time + dt,
+            equations,
+            TrialMethod::Newmark(settings),
+            update,
+        )?;
+        let iterations = result.iterations as u64;
+        let setup_calls = match update {
+            JacobianUpdate::EveryIteration => iterations,
+            JacobianUpdate::EveryStep => u64::from(iterations > 0),
+        };
+        *self = result.state;
+        Ok(NewmarkReport {
+            counts: HhtCounts {
+                iterations,
+                setup_calls,
+                solve_calls: iterations,
+            },
+            terminated: result.terminated,
+            dynamics_residual: result.newmark_residuals[0],
+            constraint_violation: result.newmark_residuals[1],
+        })
     }
 
     /// Advance one requested interval, retrying nonconverged steps at half
@@ -282,7 +352,7 @@ impl<const N: usize, const M: usize> State<N, M> {
             force_tolerance: settings.state_tolerance,
             constraint_tolerance: settings.state_tolerance,
         };
-        let tolerances = Some(TrialControl {
+        let tolerances = TrialMethod::Controlled(TrialControl {
             relative: control.relative_tolerance,
             multiplier_tolerance: settings.multiplier_tolerance,
             policy: policy.unwrap_or_default(),
@@ -302,15 +372,15 @@ impl<const N: usize, const M: usize> State<N, M> {
             if policy.is_none() && time > end {
                 return Err(LinearError::NumericalBreakdown);
             }
-            let (mut next, iterations, terminated, check) =
-                current.trial(model, h, time, hht, tolerances, update)?;
+            let result = current.trial(model, h, time, hht, tolerances, update)?;
+            let mut next = result.state;
             if last && (next.time - end).abs() < margin {
                 next.time = end;
             }
-            convergence = check;
+            convergence = result.convergence;
             substeps.push(next);
             current = next;
-            Ok((iterations, terminated))
+            Ok((result.iterations, result.terminated))
         })?;
         // Each controlled trial performs at least one Newton correction.
         let convergence = convergence.ok_or(LinearError::NumericalBreakdown)?;
@@ -328,9 +398,14 @@ impl<const N: usize, const M: usize> State<N, M> {
         dt: f64,
         time: f64,
         settings: Hht,
-        adaptive: Option<TrialControl>,
+        method: TrialMethod,
         update: JacobianUpdate,
-    ) -> Result<(Self, usize, bool, Option<Convergence>), LinearError> {
+    ) -> Result<TrialResult<N, M>, LinearError> {
+        let (adaptive, newmark) = match method {
+            TrialMethod::Fixed => (None, None),
+            TrialMethod::Controlled(settings) => (Some(settings), None),
+            TrialMethod::Newmark(settings) => (None, Some(settings)),
+        };
         let Hht {
             alpha,
             force_tolerance,
@@ -353,7 +428,7 @@ impl<const N: usize, const M: usize> State<N, M> {
         {
             return Err(LinearError::InvalidInput);
         }
-        let (beta, gamma) = hht_coefficients(alpha);
+        let (beta, gamma) = newmark.map_or_else(|| hht_coefficients(alpha), |s| (s.beta, s.gamma));
         let scale = dt * dt * beta;
         if scale <= 0. || !scale.is_finite() {
             return Err(LinearError::InvalidInput);
@@ -362,12 +437,20 @@ impl<const N: usize, const M: usize> State<N, M> {
         if loaded.iter().any(|r| !r.value.is_finite()) {
             return Err(LinearError::NumericalBreakdown);
         }
-        let previous = self.net_force(model, &loaded);
+        let previous = if newmark.is_some() {
+            [0.; N]
+        } else {
+            self.net_force(model, &loaded)
+        };
         let inv = mass.map(|m| (1. + alpha) / m);
         let mut next = Self { time, ..*self };
-        if adaptive.is_some_and(|a| !a.policy.enabled) {
+        if adaptive.is_some_and(|a| !a.policy.enabled) || newmark.is_some() {
             next.acceleration = [0.; N];
         }
+        if newmark.is_some() {
+            next.multipliers = [0.; M];
+        }
+        let mut newmark_residuals = [0.; 2];
         let mut gram = vec![0.; M * M];
         let mut factor = None;
         let mut converged = false;
@@ -402,6 +485,34 @@ impl<const N: usize, const M: usize> State<N, M> {
             {
                 return Err(LinearError::NumericalBreakdown);
             }
+            if let Some(settings) = newmark {
+                // On reaching the cap, C++ reports the residual of the last
+                // attempted correction. The corrected endpoint is validated
+                // above, but it does not get an extra convergence test.
+                let terminated = iteration == max_iterations;
+                if terminated && !settings.accept_terminated {
+                    return Err(LinearError::NoConvergence);
+                }
+                if !terminated {
+                    newmark_residuals = [
+                        residual.iter().fold(0_f64, |v, x| v.max(x.abs())),
+                        rows.iter().fold(0_f64, |v, r| v.max(r.value.abs())),
+                    ];
+                }
+                if terminated
+                    || newmark_residuals
+                        .iter()
+                        .all(|&r| r < settings.state_tolerance)
+                {
+                    return Ok(TrialResult {
+                        state: next,
+                        iterations: iteration,
+                        terminated,
+                        convergence: None,
+                        newmark_residuals,
+                    });
+                }
+            }
             // Eliminate acceleration from the saddle point system. Solve
             // J W Jᵀ Δλ = −C/(β h²) − J W R, W = (1+α) M⁻¹.
             // A direct solve without Setup does not reload LinkLock
@@ -433,11 +544,17 @@ impl<const N: usize, const M: usize> State<N, M> {
                 && adaptive.is_some_and(|a| !a.policy.enabled && a.policy.accept_terminated);
             if converged
                 || terminated
-                || (adaptive.is_none()
+                || (matches!(method, TrialMethod::Fixed)
                     && residual.iter().all(|r| r.abs() <= force_tolerance)
                     && rows.iter().all(|r| r.value.abs() <= constraint_tolerance))
             {
-                return Ok((next, iteration, terminated, checks.last));
+                return Ok(TrialResult {
+                    state: next,
+                    iterations: iteration,
+                    terminated,
+                    convergence: checks.last,
+                    newmark_residuals,
+                });
             }
             if iteration == max_iterations {
                 break;

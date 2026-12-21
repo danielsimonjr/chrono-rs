@@ -1,0 +1,36 @@
+{
+	"function"	:
+	{
+		"_type"	: "ChFunctionOperator",
+		"_object_ID"	: 1000000001,
+		"_version_ChFunctionOperator"	: 0,
+		"_version_N6chrono10ChFunctionE"	: 0,
+		"m_first_fun"	:
+		{
+			"_type"	: "ChFunctionOperator",
+			"_object_ID"	: 1000000002,
+			"m_first_fun"	:
+			{
+				"_type"	: "ChFunctionRamp",
+				"_object_ID"	: 1000000003,
+				"_version_ChFunctionRamp"	: 0,
+				"m_y0"	: 1.25,
+				"m_ang_coeff"	: -0.5
+			},
+			"m_second_fun"	:
+			{
+				"_type"	: "ChFunctionConst",
+				"_object_ID"	: 1000000004,
+				"_version_ChFunctionConst"	: 0,
+				"m_constant"	: 0.375
+			},
+			"operation_type"	: "ADD"
+		},
+		"m_second_fun"	:
+		{
+			"_type"	: "ChFunctionRamp",
+			"_reference_ID"	: 1000000003
+		},
+		"operation_type"	: "MUL"
+	}
+}

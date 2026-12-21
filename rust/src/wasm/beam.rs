@@ -406,6 +406,7 @@ fn start(
     beta: f64,
     count: usize,
     hht_alpha: f64,
+    newmark: Option<(f64, f64)>,
 ) -> Option<Motion> {
     let n = f.mass.len().isqrt();
     if n == 0 {
@@ -420,7 +421,11 @@ fn start(
         None => (f.stiffness.clone(), f.mass.clone()),
         Some(b) => b.matrices(),
     };
-    let mut integrator = Newmark::with_hht(k, m, alpha, beta, dt, hht_alpha).ok()?;
+    let mut integrator = match newmark {
+        Some((gamma, b)) => Newmark::with_coefficients(k, m, alpha, beta, dt, gamma, b),
+        None => Newmark::with_hht(k, m, alpha, beta, dt, hht_alpha),
+    }
+    .ok()?;
     DATA.with_borrow(|data| {
         if data.len() != 3 * n {
             return None;
@@ -460,7 +465,25 @@ pub extern "C" fn motion_start_hht(
     hht_alpha: f64,
 ) -> bool {
     FRAME.with_borrow_mut(|f| {
-        let Some(motion) = start(f, dt, alpha, beta, count, hht_alpha) else {
+        let Some(motion) = start(f, dt, alpha, beta, count, hht_alpha, None) else {
+            return false;
+        };
+        f.motion = Some(motion);
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn motion_start_newmark(
+    dt: f64,
+    alpha: f64,
+    beta: f64,
+    count: usize,
+    gamma: f64,
+    newmark_beta: f64,
+) -> bool {
+    FRAME.with_borrow_mut(|f| {
+        let Some(motion) = start(f, dt, alpha, beta, count, 0., Some((gamma, newmark_beta))) else {
             return false;
         };
         f.motion = Some(motion);

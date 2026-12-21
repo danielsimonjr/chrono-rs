@@ -24,7 +24,7 @@ export async function createSliderPendulum(source, {
             return state();
         },
         ...implicitControl(wasm, wasm.slider_hht_convergence),
-        stepControlled: sliderControl(wasm, "slider_hht_controlled", decode, 17, stiffness),
+        ...sliderControl(wasm, "slider_hht_controlled", decode, 17, stiffness),
     };
 }
 
@@ -84,7 +84,7 @@ export async function createSliderAssembly(source, {
         get numTerminated() { return wasm.slider_assembly_terminated(); },
         state: () => decode(geometryResult(wasm, wasm.slider_assembly_state())),
         ...implicitControl(wasm, wasm.slider_assembly_convergence),
-        stepControlled: sliderControl(wasm, "slider_assembly_controlled", decode, 47, stiffness),
+        ...sliderControl(wasm, "slider_assembly_controlled", decode, 47, stiffness),
     };
 }
 
@@ -161,7 +161,7 @@ function controlledAdvance(wasm, name, policy, ...args) {
 // Pass the returned control object to the next call to retain the internal
 // step and success streak. A stiffness change applies to both ends of the interval.
 function sliderControl(wasm, name, decode, width, stiffness) {
-    return function stepControlled(dt, {
+    function stepControlled(dt, {
         stepSize = 0, successfulSteps = 0, minStep = 1e-10, relativeTolerance = 1e-4, maxAttempts = 256,
         stateTolerance = 1e-10, multiplierTolerance = 1e-10, maxIterations = 6, stiffness: spring = stiffness, policy: input,
     } = {}) {
@@ -181,7 +181,31 @@ function sliderControl(wasm, name, decode, width, stiffness) {
         return { stepSize: h, successfulSteps: streak, minStep, relativeTolerance, maxAttempts,
             stateTolerance, multiplierTolerance, maxIterations, accepted, rejected, iterations, substeps,
             ...(policy && { policy, terminated: data[5] }) };
-    };
+    }
+
+    // ChTimestepperNewmark uses one fixed step. No adaptive history or
+    // HHT damping is applied. Configure the full assembly's Jacobian update
+    // on the model. Reduced sliders accept it in the per-step options.
+    function stepNewmark(dt, {
+        gamma = 0.6, beta = 0.3, maxIterations = 6, relativeTolerance = 1e-4,
+        stateTolerance = 1e-10, multiplierTolerance = 1e-10, acceptTerminated = true,
+        stiffness: spring = stiffness, jacobianUpdate, ...extra
+    } = {}) {
+        check(!Object.keys(extra).length && typeof acceptTerminated === "boolean");
+        check([dt, spring, gamma, beta, relativeTolerance, stateTolerance, multiplierTolerance].every(Number.isFinite));
+        check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 256);
+        const full = name === "slider_assembly_controlled";
+        check(jacobianUpdate === undefined || (!full && ["EVERY_STEP", "EVERY_ITERATION"].includes(jacobianUpdate)));
+        const kind = full ? 2 : +(jacobianUpdate === "EVERY_ITERATION");
+        const count = wasm.slider_newmark(kind, dt, spring, gamma, beta, maxIterations,
+            relativeTolerance, stateTolerance, multiplierTolerance, +acceptTerminated);
+        check(count === 6);
+        stiffness = spring;
+        const [iterations, setupCalls, solveCalls, terminated, dynamicsResidual, constraintViolation] =
+            geometryResult(wasm, count);
+        return { iterations, setupCalls, solveCalls, terminated: !!terminated, dynamicsResidual, constraintViolation };
+    }
+    return { stepControlled, stepNewmark };
 }
 
 // Emit a serialized sensor_msgs/msg/Imu packet on each scheduled tick.
@@ -4297,14 +4321,22 @@ function dynamicsApi(wasm, dofs, modes, loads, values = modes ? geometryResult(w
             const data = geometryResult(wasm, wasm.motion_harmonic(frequency, alpha, beta));
             return { real: data.subarray(0, dofs), imaginary: data.subarray(dofs) };
         },
-        initialize({ dt, alpha = 0, beta = 0, hhtAlpha = 0, retain = 0,
+        initialize({ dt, alpha = 0, beta = 0, hhtAlpha = 0, newmark, retain = 0,
             displacement = zero, velocity = zero, load = loads }) {
             check([dt, alpha, beta].every(Number.isFinite) && Number.isInteger(retain) && retain >= 0 && retain <= modes);
             check(Number.isFinite(hhtAlpha) && hhtAlpha >= -1 / 3 && hhtAlpha <= 0);
             check([displacement, velocity, load].every(v => v?.length === dofs));
             motionInput(wasm, displacement, velocity, load);
-            check(hhtAlpha === 0 ? wasm.motion_start(dt, alpha, beta, retain)
-                : wasm.motion_start_hht(dt, alpha, beta, retain, hhtAlpha));
+            if (newmark !== undefined) {
+                // Outer alpha/beta are Rayleigh damping, independent of these integration weights.
+                check(hhtAlpha === 0 && isArchiveRecord(newmark));
+                const { gamma = 0.6, beta: weight = 0.3, ...unknown } = newmark;
+                check(!Object.keys(unknown).length && Number.isFinite(gamma) && Number.isFinite(weight));
+                check(wasm.motion_start_newmark(dt, alpha, beta, retain, gamma, weight));
+            } else {
+                check(hhtAlpha === 0 ? wasm.motion_start(dt, alpha, beta, retain)
+                    : wasm.motion_start_hht(dt, alpha, beta, retain, hhtAlpha));
+            }
         },
         step(load = loads) {
             check(load?.length === dofs);
@@ -8090,7 +8122,7 @@ export async function createDescriptor(source, options) {
     const integer = i => Number.isInteger(i) && i >= 0 && i <= 250000;
     const query = (kind, a = [], b = [], index = 0, scale = 1) => {
         check(integer(a?.length) && integer(b?.length) && integer(index) && Number.isFinite(scale));
-        if ((kind >= 9 && kind <= 14) || kind === 20 || kind === 21) writeVectors(wasm, wasm.mesh_values, a, b);
+        if ((kind >= 9 && kind <= 14) || (kind >= 20 && kind <= 23)) writeVectors(wasm, wasm.mesh_values, a, b);
         return geometryResult(wasm, wasm.descriptor_vector(kind, scale, index, a.length)).subarray(1);
     };
     const set = (kind, v, scale = 1) => {
@@ -8104,6 +8136,24 @@ export async function createDescriptor(source, options) {
         return matrixText(wasm, wasm.descriptor_diagnostic(field, oneIndexed));
     };
     const record = o => Object.prototype.toString.call(o) === "[object Object]";
+    const project = (values, rules, packed) => {
+        if (rules === undefined) return query(packed ? 14 : 13, values);
+        check(Array.isArray(rules) && rules.length <= meta[1]);
+        const data = [];
+        for (const rule of rules) {
+            check(record(rule) && integer(rule.row));
+            if (Object.hasOwn(rule, "friction")) {
+                const {row, friction, rolling = 0, spinning = 0, cohesion = 0, ...extra} = rule;
+                check(!Object.keys(extra).length);
+                data.push(row, 1, friction, rolling, spinning, cohesion);
+            } else {
+                const {row, lower, upper, ...extra} = rule;
+                check(!Object.keys(extra).length);
+                data.push(row, 0, lower, upper);
+            }
+        }
+        return query(packed ? 23 : 22, values, data);
+    };
     let meta = query(0);
     let generation = 0;
     return {
@@ -8180,8 +8230,8 @@ export async function createDescriptor(source, options) {
             const result = query(negateLambda ? 10 : 9, v, lambda);
             return { upper: result.slice(0, meta[0]), lower: result.slice(meta[0]) };
         },
-        projectMultipliers: l => query(13, l),
-        projectUnknowns: x => query(14, x),
+        projectMultipliers: (l, rules) => project(l, rules, false),
+        projectUnknowns: (x, rules) => project(x, rules, true),
         block(index) {
             check(integer(index));
             const data = query(15, [], [], index);
@@ -8338,6 +8388,26 @@ function surfaceApi(wasm, module, degreeU, degreeV, nu, nv) {
             check(typeof wasm.nurbs_surface_remove_knot === "function");
             check((axis === "u" || axis === "v") && Number.isFinite(knot));
             return child(wasm.nurbs_surface_remove_knot(axis === "v", knot));
+        },
+        // Polygon loops use normalized [u,v] pairs, outer boundary then holes.
+        // As in parseObj, positions/indices are flat. uv and normals share the same indices.
+        tessellate({ loops = [], levels = 3, reverse = false } = {}) {
+            check(typeof wasm.nurbs_surface_mesh === "function" && Array.isArray(loops));
+            check(Number.isInteger(levels) && levels >= 0 && levels <= 7 && typeof reverse === "boolean");
+            const packed = [];
+            let count = 0;
+            for (const ring of loops) {
+                check(Array.isArray(ring) && ring.length >= 3 && count + ring.length <= 4096);
+                count += ring.length;
+                packed.push(ring.length);
+                for (const p of ring) {
+                    check(p?.length === 2);
+                    packed.push(p[0], p[1]);
+                }
+            }
+            writeVectors(wasm, wasm.mesh_values, packed);
+            const data = geometryResult(wasm, wasm.nurbs_surface_mesh(levels, reverse));
+            return { ...surfaceData(data), uv: data.subarray(data.length - 2 * data[0]) };
         },
         evaluate: (u, v) => sample(u, v, 0),
         normal: (u, v) => sample(u, v, 1),
@@ -10934,6 +11004,17 @@ export async function createDirectSolver(source, {
         },
         solve: (rhs, transpose = false) => solveMany([rhs], transpose)[0],
         solveMany,
+        // Reuse the current factors for residual corrections and count
+        // only improvements. Tolerance applies to normwise backward error.
+        solveRefined(rhs, { transpose = false, maxRefinements = 2, tolerance = 0 } = {}) {
+            check(typeof transpose === "boolean" && Number.isFinite(tolerance) && tolerance >= 0);
+            check(Number.isInteger(maxRefinements) && maxRefinements >= 0 && maxRefinements <= 100);
+            writeSparse(wasm, size, size, [], rhs);
+            const count = sparseCount(wasm.direct_refine(transpose, maxRefinements, tolerance));
+            check(count === size + 3);
+            const data = geometryResult(wasm, count);
+            return { refinements: data[0], residualInf: data[1], backwardError: data[2], x: data.subarray(3) };
+        },
         errors(x, rhs, transpose = false) {
             check(typeof transpose === "boolean");
             writeSparse(wasm, size, size, [], x, rhs);
@@ -11258,7 +11339,7 @@ export async function parseOpenSim(source, text) {
     return { name, gravity, bodies, joints, ignoredCoordinateActuators: ids.slice(n + m), world };
 }
 
-// Headless playback of absolute body poses, one array per fixed time step.
+// Marker playback of absolute body poses, one array per fixed time step.
 // Uses the initial demo_IRR_paths camera unless overridden. Starts paused.
 export async function createPathView(source, { frames, dt, camera }) {
     const bodies = frames?.[0]?.length;
@@ -11279,6 +11360,7 @@ export async function createPathView(source, { frames, dt, camera }) {
     let wasm = await instantiate(source);
     writeVectors(wasm, wasm.mesh_values, values);
     check(wasm.path_view_init?.(bodies, dt));
+    let viewport = [800, 600], binding;
     function setCamera({
         eye = [0, 4, -6], target = [0, 0, 0], up = [0, 1, 0], width = 800, height = 600,
         fovY = Math.fround(Math.fround(Math.PI) / 2.5), near = Math.fround(.1), far = 3000,
@@ -11286,13 +11368,88 @@ export async function createPathView(source, { frames, dt, camera }) {
         check(wasm && [width, height].every(n => Number.isInteger(n) && n > 0 && n <= 0xffffffff));
         check([fovY, near, far].every(Number.isFinite));
         writeVectors(wasm, wasm.mesh_values, [...vector(eye), ...vector(target), ...vector(up), fovY, near, far]);
+        if (binding) check(width <= 8192 && height <= 8192 && width * height <= 4194304);
         check(wasm.path_view_camera(width, height));
+        viewport = [width, height];
+        binding?.draw();
     }
     if (camera !== undefined) setCamera(camera);
     function control(op) {
         check(wasm);
         const [index, time, paused] = geometryResult(wasm, wasm.path_view_control(op));
+        if (op) binding?.draw();
         return { index, time, paused: !!paused };
+    }
+    function markerValues(markers, background) {
+        check(wasm && Array.isArray(markers) && markers.length <= 16384);
+        const bytes = rgb => vector(rgb).map(x => index(x, 256));
+        const data = new Float64Array(3 + 7 * markers.length);
+        data.set(bytes(background));
+        for (const [i, marker] of markers.entries()) {
+            check(marker && typeof marker === "object");
+            const { body, local = [0, 0, 0], color } = marker;
+            data.set([index(body, bodies), ...vector(local), ...bytes(color)], 3 + i * 7);
+        }
+        return data;
+    }
+    function render(values) {
+        check(wasm?.path_view_render && wasm.path_view_pixels);
+        writeVectors(wasm, wasm.mesh_values, values);
+        const n = wasm.path_view_render();
+        const [width, height] = viewport;
+        check(n > 0 && n === 4 * width * height);
+        const rgba = new Uint8ClampedArray(wasm.memory.buffer, wasm.path_view_pixels() >>> 0, n);
+        return { width, height, rgba };
+    }
+    function dispose() {
+        binding?.detach();
+        wasm?.path_view_dispose();
+        wasm = null;
+    }
+    const codes = ["Space", "KeyN", "KeyR", "Escape"];
+    function key(code, pressed) {
+        check(wasm?.path_view_key && codes.includes(code) && typeof pressed === "boolean");
+        const open = wasm.path_view_key(codes.indexOf(code) + 1, pressed);
+        check(open >= 0);
+        if (!open) dispose();
+        else if (!pressed) binding?.draw();
+        return !!open;
+    }
+    // The caller chooses tick timing. Attach keyboard handlers only to the
+    // supplied canvas and release them on detach, Escape release or dispose.
+    function bindCanvas(canvas, markers, background = [0, 0, 0]) {
+        check(!binding && wasm?.path_view_key && typeof canvas?.getContext === "function");
+        const values = markerValues(markers, background);
+        const context = canvas.getContext("2d");
+        check(context && typeof canvas.addEventListener === "function" &&
+            typeof canvas.removeEventListener === "function" && typeof canvas.hasAttribute === "function");
+        function draw() {
+            const { width, height, rgba } = render(values);
+            if (canvas.width !== width) canvas.width = width;
+            if (canvas.height !== height) canvas.height = height;
+            const frame = context.createImageData(width, height);
+            frame.data.set(rgba);
+            context.putImageData(frame, 0, 0);
+        }
+        function handle(event) {
+            if (!codes.includes(event.code)) return;
+            event.preventDefault();
+            key(event.code, event.type === "keydown");
+        }
+        const addFocus = !canvas.hasAttribute("tabindex");
+        function detach() {
+            if (binding?.detach !== detach) return;
+            canvas.removeEventListener("keydown", handle);
+            canvas.removeEventListener("keyup", handle);
+            if (addFocus) canvas.removeAttribute("tabindex");
+            binding = undefined;
+        }
+        draw();
+        if (addFocus) canvas.tabIndex = 0;
+        canvas.addEventListener("keydown", handle);
+        canvas.addEventListener("keyup", handle);
+        binding = { draw, detach };
+        return detach;
     }
     function projection(data) {
         const [x, y, depth, visible] = data;
@@ -11315,10 +11472,11 @@ export async function createPathView(source, { frames, dt, camera }) {
                 point: data.slice(7, 10), projection: projection(data.slice(10)),
             };
         },
-        dispose() {
-            wasm?.path_view_dispose();
-            wasm = null;
+        renderMarkers(markers, background = [0, 0, 0]) {
+            const { width, height, rgba } = render(markerValues(markers, background));
+            return { width, height, rgba: rgba.slice() };
         },
+        key, bindCanvas, dispose,
     };
 }
 
@@ -11499,6 +11657,38 @@ async function writeSettingsArchive(source, values, writer) {
     const size = wasm[writer]();
     check(size > 0);
     return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+}
+
+// Clamp integration weights using ChTimestepperNewmark::SetGammaBeta.
+export async function newmarkParameters(source, gamma = 0.6, beta = 0.3) {
+    check(Number.isFinite(gamma) && Number.isFinite(beta));
+    const wasm = await instantiate(source);
+    const count = wasm.newmark_parameters(gamma, beta);
+    check(count === 2);
+    [gamma, beta] = geometryResult(wasm, count);
+    return { gamma, beta };
+}
+
+// Pass options directly to a slider's stepNewmark. The Jacobian strategy
+// and acceptance of terminated solves are excluded from Chrono archives.
+export async function readNewmarkArchive(source, text) {
+    const [id, gamma, beta, maxIterations, relativeTolerance, stateTolerance, multiplierTolerance] =
+        await readSettingsArchive(source, text, "newmark_archive_read", 7);
+    return {
+        timestepperType: "NEWMARK", objectId: id || null,
+        options: { gamma, beta, maxIterations, relativeTolerance, stateTolerance, multiplierTolerance },
+    };
+}
+
+export async function writeNewmarkArchive(source, settings) {
+    check(isArchiveRecord(settings));
+    const { timestepperType, objectId, options, ...extra } = settings;
+    check(timestepperType === "NEWMARK" && isArchiveRecord(options) && !Object.keys(extra).length);
+    check(objectId === null || (Number.isInteger(objectId) && objectId > 0));
+    const { gamma, beta, maxIterations, relativeTolerance, stateTolerance, multiplierTolerance, ...unknown } = options;
+    check(!Object.keys(unknown).length);
+    return writeSettingsArchive(source, [objectId ?? 0, gamma, beta, maxIterations,
+        relativeTolerance, stateTolerance, multiplierTolerance], "newmark_archive_write");
 }
 
 // ChTimestepperHHT::SetAlpha clamps finite inputs to [-1/3, 0].
@@ -13070,5 +13260,102 @@ export async function createClosedLoopDriver(source, path, options = {}) {
                 },
             };
         },
+    };
+}
+
+// Configure an initial motor system without constructing a simulation. The
+// nested solver and optional sibling HHT use their standalone archive formats.
+// C++ non-PSOR readers need the registered upcasts shown in archive-settings.sh.
+export async function loadSystemSettingsArchive(source, text) {
+    const wasm = await geometryInput(source, text);
+    check(typeof wasm.system_settings_read === "function" && wasm.system_settings_read());
+    const json = size => {
+        check(size > 0);
+        return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+    };
+    return {
+        toJson: () => json(wasm.system_settings_write()),
+        solverJson: () => json(wasm.system_settings_solver()),
+        timestepperJson() {
+            const n = wasm.system_settings_timestepper();
+            return n ? json(n) : null;
+        },
+        setSolver(text) {
+            writeText(wasm, text);
+            check(wasm.system_settings_set_solver());
+        },
+        setTimestepper(text) {
+            writeText(wasm, text);
+            check(wasm.system_settings_set_timestepper());
+        },
+    };
+}
+
+// A library owns its constructor aliases and shared scalar function identities.
+// Each JSON document has a "function" root. Explicit [externalID, existingName]
+// bindings share objects between documents. Omitting bindings exports a copy.
+export async function createFunctionLibrary(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.function_library === "function");
+    function name(value) {
+        check(typeof value === "string" && /^[a-zA-Z0-9_.-]{1,128}$/.test(value));
+        return value;
+    }
+    function bindings(entries) {
+        check(Array.isArray(entries) && entries.length <= 4096);
+        const fields = [];
+        for (const entry of entries) {
+            check(Array.isArray(entry) && entry.length === 2);
+            const [id, target] = entry;
+            check(Number.isInteger(id) && id > 0 && id <= 0xffffffff);
+            fields.push(String(id), name(target));
+        }
+        return fields;
+    }
+    function run(fields, x, y) {
+        check(Number.isFinite(x) && Number.isFinite(y));
+        writeText(wasm, fields.join("\0"));
+        const result = wasm.function_library(x, y);
+        check(result > 0);
+        return result;
+    }
+    function text(fields) {
+        const size = run(fields, 0, 0);
+        return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+    }
+    return {
+        registerClass(alias, tag) { run(["register", name(alias), name(tag)], 0, 0); },
+        unregisterClass(alias) {
+            writeText(wasm, "unregister\0" + name(alias));
+            return Boolean(wasm.function_library(0, 0));
+        },
+        create(key, tag) { return run(["create", name(key), name(tag)], 0, 0); },
+        registeredClass(tag) { return text(["registered", name(tag)]); },
+        cast(key, tag) { return run(["cast", name(key), name(tag)], 0, 0); },
+        identity(key) { return run(["identity", name(key)], 0, 0); },
+        className(key) { return text(["class", name(key)]); },
+        alias(key, target, path = []) {
+            check(Array.isArray(path) && path.length <= 32);
+            let indices = "";
+            for (const index of path) {
+                check(index === 0 || index === 1);
+                indices += index;
+            }
+            return run(["alias", name(key), name(target), indices], 0, 0);
+        },
+        compose(key, operation, first, second) {
+            return run(["compose", name(key), name(operation), name(first), name(second)], 0, 0);
+        },
+        setConstant(key, value) { run(["constant", name(key)], value, 0); },
+        setRamp(key, intercept, slope) { run(["ramp", name(key)], intercept, slope); },
+        sample(key, time) {
+            return Array.from(geometryResult(wasm, run(["sample", name(key)], time, 0)));
+        },
+        load(key, json, external = []) {
+            check(typeof json === "string" && json.length > 0 && json.length <= 4 * 1024 * 1024);
+            check(!/[\0\uD800-\uDFFF]/u.test(json));
+            return run(["load", name(key), json, ...bindings(external)], 0, 0);
+        },
+        toJson(key, external = []) { return text(["save", name(key), ...bindings(external)]); },
     };
 }
