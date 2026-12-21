@@ -811,6 +811,7 @@ enum RigidBatch {
     WithSelfContact(f64, f64),
     WithMaterials,
     Stack,
+    Linked(usize),
 }
 
 enum BatchParameters {
@@ -828,12 +829,13 @@ enum BatchParameters {
 }
 
 macro_rules! rigid_batch_export {
-    ($name:ident, $mode:ident $(, $friction:ident, $restitution:ident)?) => {
+    ($name:ident, $mode:ident $(($links:ident))? $(, $friction:ident, $restitution:ident)?) => {
         #[no_mangle]
         pub extern "C" fn $name(
             dt: f64,
             body_count: usize,
             face_count: usize,
+            $($links: usize,)?
             rigid_radius: f64,
             mesh_radius: f64,
             rigid_envelope: f64,
@@ -850,7 +852,7 @@ macro_rules! rigid_batch_export {
             step_rigid_batch(
                 dt,
                 [body_count, face_count],
-                RigidBatch::$mode $(($friction, $restitution))?,
+                RigidBatch::$mode $(($links))? $(($friction, $restitution))?,
                 BatchParameters::Shared([rigid_radius, mesh_radius], [rigid_envelope, mesh_envelope]),
                 bounce_threshold,
                 projection_settings(
@@ -884,6 +886,8 @@ rigid_batch_export!(mesh_step_rigid_meshes_with_materials, WithMaterials);
 // Add a third count after the two surface counts. The final array carries
 // (two body IDs, two face IDs, points A and B, normal, distance, force).
 rigid_batch_export!(mesh_step_rigid_stack, Stack);
+// Append ordered link pairs after materials and reaction triples after contacts.
+rigid_batch_export!(mesh_step_rigid_stack_linked, Linked(link_count));
 
 // Insert (radius, envelope) pairs between the face triples and materials.
 // Filtered variants append (family, mask) pairs after all materials.
@@ -949,7 +953,12 @@ fn step_rigid_batch(
     settings: Projection,
 ) -> i32 {
     let indexed = !matches!(mode, RigidBatch::Triangles(..));
-    let stack = matches!(mode, RigidBatch::Stack);
+    let stack = matches!(mode, RigidBatch::Stack | RigidBatch::Linked(_));
+    let link_count = if let RigidBatch::Linked(n) = mode {
+        n
+    } else {
+        0
+    };
     let separate = stack || matches!(mode, RigidBatch::WithMaterials);
     let combined = separate || matches!(mode, RigidBatch::WithSelfContact(..));
     if !(1..=256).contains(&body_count) {
@@ -1026,7 +1035,18 @@ fn step_rigid_batch(
         };
         let (margins, rest) = parameters.split_at_checked(margin_len)?;
         let (coefficients, rest) = rest.split_at_checked(material_len)?;
-        let (filters, flags) = rest.split_at_checked(filter_len)?;
+        let (filters, rest) = rest.split_at_checked(filter_len)?;
+        if link_count > projection_limit(settings.solver.max_iterations)? {
+            return None;
+        }
+        let (indices, flags) = rest.split_at_checked(2 * link_count)?;
+        let links = indices
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[a, b]| Some([index(a)?, index(b)?]))
+            .collect::<Option<Vec<_>>>()?;
+        let mut link_forces = Vec::new();
         let cohesive = with_resistance || matches!(layout, BatchParameters::Cohesive);
         let compliant = cohesive || matches!(layout, BatchParameters::Compliant);
         let has_flags =
@@ -1088,7 +1108,7 @@ fn step_rigid_batch(
                 })
                 .collect::<Option<Vec<_>>>()?
         };
-        let reserve = extra.saturating_sub(parameters.len());
+        let reserve = (extra + 3 * link_count).saturating_sub(parameters.len());
         data.try_reserve_exact(reserve).ok()?;
         let (rigid, internal, pairs) = MESH
             .with_borrow_mut(|mesh| {
@@ -1196,12 +1216,13 @@ fn step_rigid_batch(
                         .map(|hits| (hits.surface.rigid, hits.surface.internal, hits.pairs));
                     };
                     let hits = match mode {
-                        RigidBatch::Stack => {
+                        RigidBatch::Stack | RigidBatch::Linked(_) => {
                             return mesh
-                                .step_rigid_stack(
+                                .step_rigid_stack_linked(
                                     dt,
                                     &mut bodies,
                                     &faces,
+                                    &links,
                                     radii,
                                     envelopes,
                                     &materials,
@@ -1209,7 +1230,8 @@ fn step_rigid_batch(
                                     settings,
                                     history,
                                 )
-                                .map(|hits| {
+                                .map(|(hits, reactions)| {
+                                    link_forces = reactions;
                                     (hits.surface.rigid, hits.surface.internal, hits.pairs)
                                 });
                         }
@@ -1293,6 +1315,9 @@ fn step_rigid_batch(
             if with_resistance {
                 data.extend([hit.torque.x, hit.torque.y, hit.torque.z]);
             }
+        }
+        for force in link_forces {
+            data.extend([force.x, force.y, force.z]);
         }
         Some(data.len() as i32)
     })

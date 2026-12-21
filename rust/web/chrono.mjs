@@ -1611,7 +1611,10 @@ function meshApi(wasm, gravity) {
             ...vector(velocity), ...vector(angularVelocity)], geometryLength);
         return { record, vertexCount, rigidCount };
     }
-    function stepRigid(dt, body, faces, radii, material, options, kind, filters, prescribed) {
+    function stepRigid(dt, body, faces, radii, material, options, kind, filters, prescribed, links) {
+        const linked = kind === "stackLinked";
+        if (linked) check(Array.isArray(links));
+        const linkCount = linked ? links.length : 0;
         const fixedStack = kind === "stackFixed";
         const kinematic = kind === "stackKinematic";
         const resistance = kind === "stackResistance";
@@ -1623,7 +1626,7 @@ function meshApi(wasm, gravity) {
         const faceFiltered = faceMaterials || kind === "stackFaceFiltered";
         const filtered = faceFiltered || kind === "stackFiltered";
         const perSurface = filtered || kind === "stackMargins";
-        const stack = perSurface || kind === "stack";
+        const stack = linked || perSurface || kind === "stack";
         const multiple = stack || kind === "triangles" || kind === "meshes"
             || kind === "combinedMeshes" || kind === "materialMeshes";
         const indexed = kind !== "triangle" && kind !== "triangles";
@@ -1647,6 +1650,7 @@ function meshApi(wasm, gravity) {
         else if (faceFiltered) step = wasm.mesh_step_rigid_stack_face_filtered;
         else if (filtered) step = wasm.mesh_step_rigid_stack_filtered;
         else if (perSurface) step = wasm.mesh_step_rigid_stack_with_margins;
+        else if (linked) step = wasm.mesh_step_rigid_stack_linked;
         else if (stack) step = wasm.mesh_step_rigid_stack;
         else if (multiple && separate) step = wasm.mesh_step_rigid_meshes_with_materials;
         else if (multiple && combined) step = wasm.mesh_step_rigid_meshes_with_self_contact;
@@ -1691,7 +1695,7 @@ function meshApi(wasm, gravity) {
         const maxHits = 4 * rigidFaces * faceCount;
         const maxSelfHits = combined ? 2 * faceCount * (faceCount - 1) : 0;
         // Rust charges actual solver rows after collision filtering.
-        const { code, settings } = projectionOptions(dt, 0, projection);
+        const { code, settings } = projectionOptions(dt, linkCount, projection);
         const limit = Math.floor(Math.min(100000, 100000000 / settings[2]) / 3);
         check(explicitMethods[code] === "explicit");
         const contact = [], coefficients = [];
@@ -1736,13 +1740,15 @@ function meshApi(wasm, gravity) {
         }
         const ids = new Float64Array(3 * faceCount);
         for (let i = 0; i < faceCount; i++) ids.set(faceIds(faces[i]), 3 * i);
+        for (let i = 0; i < linkCount; i++) coefficients.push(...edgeIds(links[i]));
         writeVectors(wasm, wasm.mesh_values, ...records, ids, coefficients, flags);
         const counts = multiple ? [bodyCount, faceCount] : indexed ? [vertices, rigidFaces, faceCount] : [faceCount];
+        if (linked) counts.push(linkCount);
         const size = step(dt, ...counts, ...contact, ...settings);
         const stride = 16 + Number(indexed) + Number(multiple);
         const start = bodyWidth + (combined ? 2 : 0) + Number(stack);
         const selfStride = meshContactWidth + 3, pairStride = resistance ? 20 : 17;
-        check(size >= start && size <= start + Math.min(20 * limit, stride * maxHits + selfStride * maxSelfHits + pairStride * maxPairHits));
+        check(size >= start && size <= start + 3 * linkCount + Math.min(20 * (limit - linkCount), stride * maxHits + selfStride * maxSelfHits + pairStride * maxPairHits));
         const data = geometryResult(wasm, size);
         const count = combined ? data[bodyWidth] : (size - start) / stride;
         const selfCount = combined ? data[bodyWidth + 1] : 0;
@@ -1750,9 +1756,10 @@ function meshApi(wasm, gravity) {
         check(Number.isInteger(count) && count >= 0 && count <= maxHits);
         check(Number.isInteger(selfCount) && selfCount >= 0 && selfCount <= maxSelfHits);
         check(Number.isInteger(pairCount) && pairCount >= 0 && pairCount <= maxPairHits);
-        check(count + selfCount + pairCount <= limit);
+        check(count + selfCount + pairCount + linkCount <= limit);
         const selfStart = start + stride * count, pairStart = selfStart + selfStride * selfCount;
-        check(size === pairStart + pairStride * pairCount);
+        const linkStart = pairStart + pairStride * pairCount;
+        check(size === linkStart + 3 * linkCount);
         const triple = i => [data[i], data[i + 1], data[i + 2]];
         const updated = layouts.map(({ base, state, vertexCount, rigidCount }) => {
             const result = {
@@ -1780,6 +1787,7 @@ function meshApi(wasm, gravity) {
             const j = selfStart + i * selfStride;
             return { ...meshContact(data, j, triple), force: triple(j + meshContactWidth) };
         });
+        if (linked) result.linkForces = Array.from({ length: linkCount }, (_, i) => triple(linkStart + 3 * i));
         if (stack) {
             result.pairs = Array.from({ length: pairCount }, (_, i) => {
                 const j = pairStart + i * pairStride;
@@ -1941,6 +1949,9 @@ function meshApi(wasm, gravity) {
             return stepRigid(dt, bodies, faces, radii, materials, options, "materialMeshes");
         },
         // Include direct contact between all pairs of rigid meshes.
+        stepRigidStackLinked(dt, bodies, faces, links, radii, materials, options = {}) {
+            return stepRigid(dt, bodies, faces, radii, materials, options, "stackLinked", undefined, undefined, links);
+        },
         stepRigidStack(dt, bodies, faces, radii, materials, options = {}) {
             return stepRigid(dt, bodies, faces, radii, materials, options, "stack");
         },

@@ -3103,6 +3103,22 @@ and retry cases, and zero versus active resistance exercise these
 resource limits independently of C++ numerical comparisons.
 The C++ comparisons above cover two and three bodies.
 
+### Node links in a coupled stack
+
+Compare `OUT/linked.csv` from `src/tests/rust/fea-bullet-stack.sh` with
+`rust/tests/fea-bullet-stack-linked.csv`. A fourth free node starts at
+skin node 0 with its own bar and fixed anchor. A Chrono `ChLinkNodeNode`
+ties the two free nodes. Only the original patch receives external loads.
+The three link rows precede the contact rows in each solver sweep.
+
+Native `fea_stack_linked.rs` and Wasm `fea_stack.mjs` replay 64 steps
+each at friction 0 and 0.5. Both check the linked node motion and link
+reaction alongside the two moving supports and deformable contacts.
+The absolute tolerance on the link reaction is 3e-12 N. The native test
+also checks the impulse balance against a free prediction.
+This covers the shared-radius stack API. The per-face material, filter
+and prescribed motion variants do not yet accept node links.
+
 ### Single rigid mesh with a deformable surface
 
 All stack entry points accept a single rigid mesh. The Wasm result

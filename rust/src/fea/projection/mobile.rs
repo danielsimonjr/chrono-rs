@@ -706,6 +706,7 @@ impl Mesh {
             .collect();
         let pairs = self.surface_constraints(
             settings.solver.max_iterations,
+            0,
             &skin,
             faces,
             &[[radii[1], eb]],
@@ -759,6 +760,7 @@ impl Mesh {
     fn surface_constraints(
         &self,
         _max_iterations: usize,
+        link_count: usize,
         skin: &CollisionMesh,
         faces: &[[usize; 3]],
         skin_margins: &[[f64; 2]],
@@ -809,9 +811,11 @@ impl Mesh {
             crate::wasm::projection_limit(_max_iterations).ok_or(Error::InvalidProjection)?;
         #[cfg(not(target_arch = "wasm32"))]
         let limit = usize::MAX;
-        let mut remaining = limit;
+        let mut remaining = limit
+            .checked_sub(link_count)
+            .ok_or(Error::InvalidProjection)?;
         let mut pairs =
-            Vec::with_capacity((hits.len() + internal.len() + body_hits.len()).min(limit));
+            Vec::with_capacity((hits.len() + internal.len() + body_hits.len()).min(remaining));
         // Charge only active contacts, after filtering and fixed-body checks.
         let mut add = |pair| {
             let angular =
