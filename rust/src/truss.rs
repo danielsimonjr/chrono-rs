@@ -1,4 +1,5 @@
 //! Static and linearized implicit analysis of mixed bar and tetrahedral meshes.
+mod equilibrium;
 use crate::{
     fea::{Error, Mesh, Node},
     linear::{CsrMatrix, LinearError},

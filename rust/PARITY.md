@@ -3206,7 +3206,22 @@ setup geometry after relaxation. Repeat the driver with
 The second run uses α = 0.5/s and β = 0.02 s. The incoming force includes
 both elastic and viscous contributions. Chrono also includes the damping
 matrix in the linear system. Both traces cover a single solid without
-contacts. Static analysis remains linear.
+contacts.
+
+### Nonlinear static equilibrium of a corotated tetrahedron
+
+Run `bash src/tests/rust/fea-tetra-static.sh BUILD OUT` and compare
+`OUT/cpp.csv` with `rust/tests/fea-tetra-static.csv`. Native and Wasm
+tests replay eight successive load cases with a rotated fixed base,
+relaxing before case five. They check positions and strain to 1e-11,
+stress and force to 1e-9 and the exact number of linear solves.
+Chrono uses sparse QR. Rust uses pivoted sparse LU for corrections.
+
+This covers the absolute residual test in `ChStaticNonLinearAnalysis`
+for fixed supports and free XYZ nodes. Rust checks the residual again
+after the last allowed correction and rolls back on nonconvergence.
+The weighted correction test and general constraint multipliers are
+outside this comparison.
 
 ### Moving a skin node out of contact and back
 
