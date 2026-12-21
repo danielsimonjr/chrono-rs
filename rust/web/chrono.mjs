@@ -1659,7 +1659,6 @@ function meshApi(wasm, gravity) {
         check(typeof step === "function");
         if (multiple) check(Array.isArray(body) && body.length >= 1 && body.length <= 256);
         const bodyCount = multiple ? body.length : 1, faceCount = faces.length;
-        if (stack) check(bodyCount >= 2);
         if (hasFlags) check(Array.isArray(prescribed) && prescribed.length === bodyCount);
         const records = [], layouts = [], flags = [];
         let vertices = 0, rigidFaces = 0, bodyWidth = 0, maxPairHits = 0;

@@ -852,7 +852,7 @@ impl CollisionMesh {
         filters: &[(u8, u16)],
         history: &RigidTriangleHistory,
     ) -> Option<(BodyHits, RigidTriangleHistory, RigidPairHits)> {
-        if !(2..=256).contains(&rigid.len())
+        if !(1..=256).contains(&rigid.len())
             || (margins.len() != rigid.len() + 1
                 && margins.len() != rigid.len() + self.faces().len())
         {
@@ -1605,8 +1605,18 @@ mod tests {
             }
             history = next;
         }
+        let (hits, _, pairs) = skin
+            .multiple_xyz_stack_contacts(
+                &rigid[1..],
+                [radius, D],
+                [envelope, D / 4.],
+                &RigidTriangleHistory::default(),
+            )
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert!(pairs.is_empty());
         assert!(skin
-            .multiple_xyz_stack_contacts(&rigid[..1], [radius, D], [envelope, 0.], &history)
+            .multiple_xyz_stack_contacts(&[], [radius, D], [envelope, 0.], &history)
             .is_none());
         assert!(skin
             .multiple_xyz_stack_contacts(&rigid, [radius, D], [f64::NAN, 0.], &history)

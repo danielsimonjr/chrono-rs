@@ -1,7 +1,10 @@
 //! Two separately suspended XYZ faces on a free two-triangle floor.
 //! Reference from src/tests/rust/fea-bullet-mobile-patches.sh.
 use chrono_rs::{
-    fea::{CoupledContacts, Error, Mesh, Projection, RigidHistory, RigidMesh, SurfaceMaterial},
+    fea::{
+        CoupledContacts, Error, Mesh, Projection, RigidHistory, RigidMesh, RigidTriangleHistory,
+        SurfaceMaterial,
+    },
     math::{Quat, Vec3},
     solver::ChronoPsor,
 };
@@ -118,6 +121,61 @@ fn material_step(
         settings(),
         history,
     )
+}
+
+fn stack_step(
+    mesh: &mut Mesh,
+    floor: &mut RigidMesh,
+    case: &Case,
+    mu: f64,
+    history: &mut RigidTriangleHistory,
+) -> CoupledContacts {
+    let bodies = std::slice::from_mut(floor);
+    let result = if matches!(case, Case::Materials) {
+        let [support, skin] = MATERIALS;
+        mesh.step_rigid_stack_face_materials(
+            DT,
+            bodies,
+            &FACES,
+            &[[RADII[0], ENVELOPES[0]], [RADII[1], ENVELOPES[1]]],
+            &[support, skin, skin],
+            &[(0, 0x7fff); 3],
+            1. / 256.,
+            settings(),
+            history,
+        )
+    } else {
+        let law = SurfaceMaterial {
+            friction: mu,
+            restitution: 0.,
+        };
+        mesh.step_rigid_stack(
+            DT,
+            bodies,
+            &FACES,
+            RADII,
+            ENVELOPES,
+            &[law; 2],
+            0.1,
+            settings(),
+            history,
+        )
+    }
+    .unwrap();
+    assert!(result.pairs.is_empty());
+    let rigid = result
+        .surface
+        .rigid
+        .into_iter()
+        .map(|(id, hit)| {
+            assert_eq!(id, 0);
+            hit
+        })
+        .collect();
+    CoupledContacts {
+        rigid,
+        internal: result.surface.internal,
+    }
 }
 
 #[test]
@@ -255,6 +313,13 @@ fn single_triangle_support_allows_self_contact_only_with_a_positive_skin_radius(
 }
 
 fn replay(csv: &str, case: Case) {
+    // Advance independent trajectories, including their separate contact
+    // histories, and check both against the original Chrono callback order.
+    replay_trajectory(csv, &case, false);
+    replay_trajectory(csv, &case, true);
+}
+
+fn replay_trajectory(csv: &str, case: &Case, stack: bool) {
     let self_contact = !matches!(case, Case::Separate);
     let coefficients: &[f64] = match case {
         Case::Materials => &[MATERIALS[1].friction],
@@ -270,6 +335,7 @@ fn replay(csv: &str, case: Case) {
         };
         let (mut mesh, mut floor) = scene(self_contact);
         let mut history = RigidHistory::default();
+        let mut stack_history = RigidTriangleHistory::default();
         let mut contacts = [0; 3];
         let mut loaded = [0; 3];
         for step in 1..=64 {
@@ -284,7 +350,7 @@ fn replay(csv: &str, case: Case) {
                 let expected = row[column];
                 assert!(
                     (value - expected).abs() < tolerance,
-                    "friction {mu}, step {step}, column {column}, {value} vs {expected}"
+                    "stack {stack}, friction {mu}, step {step}, column {column}, {value} vs {expected}"
                 );
             };
             let vector = |column: usize, v: Vec3, tolerance| {
@@ -314,9 +380,12 @@ fn replay(csv: &str, case: Case) {
                 // Chrono retains a floor witness outside the combined
                 // envelope here. A cleared history would lose that hit.
                 assert!(row[44] > ENVELOPES.iter().sum::<f64>());
-                reject_invalid_materials(&mut mesh, &mut floor, &mut history);
+                if !stack {
+                    reject_invalid_materials(&mut mesh, &mut floor, &mut history);
+                }
             }
             let CoupledContacts { rigid, internal } = match case {
+                _ if stack => stack_step(&mut mesh, &mut floor, case, mu, &mut stack_history),
                 Case::Materials => {
                     material_step(&mut mesh, &mut floor, MATERIALS, &mut history).unwrap()
                 }

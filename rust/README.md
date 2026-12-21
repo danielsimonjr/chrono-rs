@@ -2609,7 +2609,7 @@ The plates exclude each other.
 
 Use `Mesh::step_rigid_stack` or `mesh.stepRigidStack` to include collisions
 between rigid bodies in the deformable solve. The arguments match
-`stepRigidMeshesWithMaterials`. Supply 2–256 indexed bodies, each with
+`stepRigidMeshesWithMaterials`. Supply 1–256 indexed bodies, each with
 one or more triangular faces. Keep the same body and face order across
 steps to preserve contact history. Changing a mesh’s local vertices or
 face list starts a fresh collision pass. The first radius and envelope
@@ -2618,6 +2618,23 @@ The second radius and envelope apply to the deformable faces. Provide
 one material per body in registration order and the deformable material
 last. Each rigid pair uses the smaller friction and restitution of its
 own two materials, independently of the deformable material.
+
+With one rigid body, `pairs` is empty. The surface still collides with
+the body and can contact itself. Use a one-element array of bodies
+and a one-element array of motion flags to drive a single plate. For
+example, the following call assumes the mesh already contains two
+deformable triangles and `plate` is an indexed rigid body.
+
+```js
+const faces = [[0, 1, 2], [3, 4, 5]];
+const margins = [[3 / 32, 1 / 64], [1 / 32, 1 / 128], [1 / 32, 1 / 128]];
+const materials = [0.4, 0.3, 0.2].map(friction => ({ friction, restitution: 0 }));
+const step = mesh.stepRigidStackKinematic(
+    1 / 128, [{ ...plate, velocity: [0, 0, 1 / 8] }], faces, margins,
+    materials, [[0, 0x7fff], [1, 0x7fff], [2, 0x7fff]], [true],
+);
+plate = step.bodies[0];
+```
 
 WebAssembly budgets four contact points for each possible face pair,
 excluding pairs on the same rigid body. For example, two plates with

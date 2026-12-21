@@ -770,7 +770,7 @@ fn rigid_output_space(
     face_count: usize,
     contact_width: usize,
     combined: bool,
-    max_pair_hits: usize,
+    stack_pair_hits: Option<usize>,
     with_resistance: bool,
     max_iterations: usize,
 ) -> Option<usize> {
@@ -786,6 +786,8 @@ fn rigid_output_space(
     } else {
         0
     };
+    // Even a single-body stack emits a third count for its empty pair list.
+    let max_pair_hits = stack_pair_hits.unwrap_or_default();
     // Rolling and spinning can add three more rows to each rigid pair.
     let (pair_width, pair_groups) = if with_resistance { (20, 2) } else { (17, 1) };
     let total = max_hits
@@ -799,7 +801,7 @@ fn rigid_output_space(
             + (TRIANGLE_CONTACT_WIDTH + 3) * max_internal
             + 2 * usize::from(combined)
             + pair_width * max_pair_hits
-            + usize::from(max_pair_hits > 0)
+            + usize::from(stack_pair_hits.is_some())
             - 3 * face_count,
     )
 }
@@ -951,7 +953,7 @@ fn step_rigid_batch(
     let stack = matches!(mode, RigidBatch::Stack);
     let separate = stack || matches!(mode, RigidBatch::WithMaterials);
     let combined = separate || matches!(mode, RigidBatch::WithSelfContact(..));
-    if !(1..=256).contains(&body_count) || (stack && body_count < 2) {
+    if !(1..=256).contains(&body_count) {
         return -1;
     }
     DATA.with_borrow_mut(|data| {
@@ -992,7 +994,7 @@ fn step_rigid_batch(
             face_count,
             17 + usize::from(indexed),
             combined,
-            max_pair_hits,
+            stack.then_some(max_pair_hits),
             with_resistance,
             settings.solver.max_iterations,
         )?;
@@ -1393,7 +1395,7 @@ fn step_rigid(
         face_count,
         contact_width,
         combined,
-        0,
+        None,
         false,
         settings.solver.max_iterations,
     ) else {

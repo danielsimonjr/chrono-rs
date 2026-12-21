@@ -110,6 +110,13 @@ fn suspended_patches_at(stacked: bool, z: f64) -> (Mesh, [RigidMesh; 2]) {
 }
 
 fn suspended_nodes(points: &[Vec3], lower_count: usize) -> (Mesh, [RigidMesh; 2]) {
+    (
+        suspended_mesh(points, lower_count),
+        [support(2., -3. / 16., 8., 2.), support(1., 0., 12., 4.)],
+    )
+}
+
+fn suspended_mesh(points: &[Vec3], lower_count: usize) -> Mesh {
     let mut mesh = Mesh::new(Vec3::ZERO);
     for &point in points {
         mesh.add_node(point, false).unwrap();
@@ -123,10 +130,7 @@ fn suspended_nodes(points: &[Vec3], lower_count: usize) -> (Mesh, [RigidMesh; 2]
         )
         .unwrap();
     }
-    (
-        mesh,
-        [support(2., -3. / 16., 8., 2.), support(1., 0., 12., 4.)],
-    )
+    mesh
 }
 
 fn material(friction: f64, restitution: f64) -> SurfaceMaterial {
@@ -1283,7 +1287,7 @@ fn invalid_stack_inputs_preserve_every_participant() {
         assert_same_mesh(&mesh, &initial);
     };
     let laws = [material(0.5, 0.); 3];
-    reject(vec![bodies[0].clone()], &laws[..2]);
+    reject(Vec::new(), &laws[..1]);
     reject(vec![bodies[1].clone(); 257], &[laws[0]; 258]);
     reject(bodies.to_vec(), &laws[..2]);
     reject(bodies.to_vec(), &[laws[0]; 4]);
@@ -1745,4 +1749,102 @@ fn stack_tracks_wide_face_ids_and_restarts_after_topology_edits() {
     assert_eq!(actual, expected);
     assert_eq!(bodies, fresh);
     assert_same_mesh(&mesh, &reference);
+}
+
+#[test]
+fn single_prescribed_plate_respects_per_face_margins_and_filters() {
+    // Patch 0 touches the plate. Patch 1 has a positive gap inside its
+    // envelope. Both triangles have free nodes of mass 2 kg.
+    let gap = 1. / 1024.;
+    let points = [(-0.375, 15. / 128.), (0.375, 17. / 128. + gap)]
+        .into_iter()
+        .flat_map(|(x, z)| {
+            let p = Vec3::new(x, 0., z);
+            [p, p + Vec3::X * 0.25, p + Vec3::Y * 0.25]
+        })
+        .collect::<Vec<_>>();
+    let scene = suspended_mesh(&points, 3);
+    let mut plate = support(1., 0., 8., 2.);
+    plate.velocity = Vec3::Z * 0.25;
+    for mask in [0, 2, 4, 6] {
+        let mut mesh = scene.clone();
+        let mut bodies = [plate.clone()];
+        let hits = mesh
+            .step_rigid_stack_kinematic(
+                DT,
+                &mut bodies,
+                &PATCHES,
+                &FACE_MARGINS[1..],
+                &[material(0., 0.); 3],
+                &[(0, mask), (1, 1), (2, 1)],
+                &[true],
+                1. / 256.,
+                projection(),
+                &mut RigidTriangleHistory::default(),
+            )
+            .unwrap();
+        assert!(hits.pairs.is_empty() && hits.surface.internal.is_empty());
+        assert_eq!(bodies[0].position, plate.velocity * DT);
+        assert_eq!(bodies[0].velocity, plate.velocity);
+        for (index, face) in PATCHES.into_iter().enumerate() {
+            let enabled = mask & (2 << index) != 0;
+            let distance = if index == 0 { 0. } else { gap };
+            let contacts = hits
+                .surface
+                .rigid
+                .iter()
+                .filter(|(_, hit)| hit.face == face);
+            assert_eq!(contacts.clone().count(), if enabled { 3 } else { 0 });
+            // An enabled node follows the plate less the allowed gap
+            // closure. A masked node accelerates under its applied load.
+            let free = if index == 0 { -8. } else { -16. } * DT / 2.;
+            let speed = if enabled {
+                plate.velocity.z - 0.75 * distance / DT
+            } else {
+                free
+            };
+            for (body, hit) in contacts {
+                assert_eq!(*body, 0);
+                assert_eq!(hit.distance, distance);
+                assert_eq!(hit.force, Vec3::Z * ((speed - free) * 2. / DT));
+            }
+            for id in face {
+                assert_eq!(mesh.node(id).unwrap().velocity.z, speed);
+            }
+        }
+    }
+}
+
+#[test]
+fn lone_prescribed_body_advances_with_no_xyz_nodes_or_faces() {
+    let mut mesh = Mesh::new(-8. * Vec3::Z);
+    let mut body = support(1., 0., 8., 2.);
+    body.velocity = Vec3::new(0.25, 0., -0.125);
+    body.angular_velocity = Vec3::Z;
+    let mut bodies = [body.clone()];
+    let mut history = RigidTriangleHistory::default();
+    for step in 1..=4 {
+        let hits = mesh
+            .step_rigid_stack_kinematic(
+                DT,
+                &mut bodies,
+                &[],
+                &FACE_MARGINS[..1],
+                &[material(0., 0.)],
+                &[(0, ALL_FAMILIES)],
+                &[true],
+                0.,
+                projection(),
+                &mut history,
+            )
+            .unwrap();
+        assert_eq!(hits, StackContacts::default());
+        let time = f64::from(step) * DT;
+        assert_eq!(mesh.time(), time);
+        assert_eq!(bodies[0].velocity, body.velocity);
+        assert_eq!(bodies[0].angular_velocity, body.angular_velocity);
+        assert_eq!(bodies[0].position, time * body.velocity);
+        let expected = Vec3::new(time.cos(), time.sin(), 0.);
+        assert!((bodies[0].rotation.rotate(Vec3::X) - expected).norm() < 1e-13);
+    }
 }
