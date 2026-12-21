@@ -3175,6 +3175,21 @@ with positive orientation. It does not cover corotated time integration.
 A fresh nonlinear network snapshot rebuilds the reference gradients
 and is checked separately against a fresh Rust element.
 
+### Explicit corotated tetrahedron dynamics
+
+Run `bash src/tests/rust/fea-tetra-step.sh BUILD OUT` and compare
+`OUT/cpp.csv` with `rust/tests/fea-tetra-step.csv`. The driver calls
+Chrono’s `ChElementTetraCorot_4::ComputeInternalForces` at each step
+and advances four lumped masses with a manual semi-implicit Euler
+update at 1/512 s. It starts with a rotated tetrahedron, applies a
+constant force at node 3 and calls `ChMesh::Relax` before step 33.
+Native and WebAssembly tests compare all 64 steps within 1e-9 N for
+internal forces and 1e-11 for positions (m) and velocities (m/s).
+
+This trajectory isolates the element force law. Chrono’s system
+integrator and coupled contact dynamics are outside this comparison.
+The explicit flag leaves static and linearized implicit analysis unchanged.
+
 ### Moving a skin node out of contact and back
 
 Compare `OUT/position.csv` from `src/tests/rust/fea-bullet-stack.sh` with

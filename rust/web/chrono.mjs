@@ -1860,6 +1860,11 @@ function meshApi(wasm, gravity) {
             check(fixed === 0 || fixed === 1);
             return fixed === 1;
         },
+        setCorotated(enabled) {
+            check(typeof enabled === "boolean");
+            wasm.mesh_set_corotated(enabled);
+        },
+        corotated() { return Boolean(wasm.mesh_corotated()); },
         forceToRest() { wasm.mesh_force_to_rest(); },
         relax() { check(wasm.mesh_relax()); },
         referencePosition(i) { return sample(wasm.mesh_reference_position, 3, index(i, nodes)); },

@@ -143,6 +143,14 @@ pub(crate) struct Solid {
 }
 
 impl Solid {
+    fn corotated(&self, nodes: &[Node]) -> Result<crate::tetra::Corotated, Error> {
+        let positions = self.ids.map(|i| nodes[i].position);
+        let references = self.ids.map(|i| nodes[i].reference);
+        self.element
+            .corotated_with_reference(positions, references)
+            .map_err(|_| Error::InvalidTetra)
+    }
+
     pub fn displacement(&self, nodes: &[Node]) -> [Vec3; 4] {
         self.ids.map(|i| nodes[i].position - nodes[i].reference)
     }
@@ -185,6 +193,7 @@ pub struct Mesh {
     pub(crate) solids: Vec<Solid>,
     pub(crate) bars: Vec<Bar>,
     pub(crate) time: f64,
+    corotated: bool,
     forces: Vec<Vec3>,
     next: Vec<Node>,
     weighted: Vec<(Vec3, Vec3)>,
@@ -365,13 +374,21 @@ impl Mesh {
     /// Evaluate elastic strain and stress in the rotating frame and forces in world space.
     /// Uses live nodal references after relaxation and the original setup gradients.
     pub fn tetra_corotated(&self, id: usize) -> Result<crate::tetra::Corotated, Error> {
-        let solid = self.solids.get(id).ok_or(Error::InvalidTetra)?;
-        let positions = solid.ids.map(|i| self.nodes[i].position);
-        let references = solid.ids.map(|i| self.nodes[i].reference);
-        solid
-            .element
-            .corotated_with_reference(positions, references)
-            .map_err(|_| Error::InvalidTetra)
+        self.solids
+            .get(id)
+            .ok_or(Error::InvalidTetra)?
+            .corotated(&self.nodes)
+    }
+
+    /// Select corotated tetrahedral forces for explicit and projected steps.
+    /// Static and linearized implicit solvers have independent linear solid laws.
+    pub fn set_corotated(&mut self, enabled: bool) {
+        self.corotated = enabled;
+    }
+
+    /// Whether explicit stages use corotated solids. Defaults to false.
+    pub fn corotated(&self) -> bool {
+        self.corotated
     }
 
     /// Stop and pin a node at its current position, or release it.
@@ -551,9 +568,13 @@ impl Mesh {
             self.forces[bar.b] -= internal;
         }
         for solid in &self.solids {
-            let forces = solid
-                .element
-                .internal_forces(solid.displacement(&self.next));
+            let forces = if self.corotated {
+                solid.corotated(&self.next)?.forces
+            } else {
+                solid
+                    .element
+                    .internal_forces(solid.displacement(&self.next))
+            };
             for (id, force) in solid.ids.into_iter().zip(forces) {
                 self.forces[id] += force;
             }
@@ -625,6 +646,12 @@ impl Mesh {
     fn commit(&mut self, time: f64) -> Result<(), Error> {
         for bar in &self.bars {
             bar.evaluate(&self.next)?;
+        }
+        // The last integration stage or contact projection can invert a solid.
+        if self.corotated {
+            for solid in &self.solids {
+                solid.corotated(&self.next)?;
+            }
         }
         std::mem::swap(&mut self.nodes, &mut self.next);
         self.time = time;
