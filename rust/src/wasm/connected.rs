@@ -376,3 +376,65 @@ pub extern "C" fn surface_import(stl: bool, load_normals: bool, load_uv: bool) -
         data.len()
     })
 }
+
+/// Raw OBJ topology and diagnostics only. No collision object is constructed.
+#[no_mangle]
+pub extern "C" fn surface_obj_report(load_normals: bool, load_uv: bool) -> usize {
+    let Some(report) = INPUT.with_borrow(|bytes| {
+        if bytes.len() > 8 * 1024 * 1024 {
+            return None;
+        }
+        crate::surface::ObjReport::read(
+            std::str::from_utf8(bytes).ok()?,
+            load_normals,
+            load_uv,
+            LIMIT,
+            false,
+        )
+        .ok()
+    }) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend(
+            [
+                report.vertices.len(),
+                report.indices.len(),
+                report.normals.len(),
+                report.uv.len(),
+                report.degenerate_faces.len(),
+                report.crossing_lines.len(),
+                report.incomplete_lines.len(),
+            ]
+            .map(|x| x as f64),
+        );
+        for v in report.vertices {
+            out.extend([v.x, v.y, v.z]);
+        }
+        for f in report.indices {
+            out.extend(f.map(|x| x as f64));
+        }
+        for n in report.normals {
+            out.extend([n.x, n.y, n.z]);
+        }
+        let index = |i: Option<usize>| i.map_or(-1., |x| x as f64);
+        for f in report.normal_indices {
+            out.extend(f.map(index));
+        }
+        for uv in report.uv {
+            out.extend(uv);
+        }
+        for f in report.uv_indices {
+            out.extend(f.map(index));
+        }
+        for ids in [
+            report.degenerate_faces,
+            report.crossing_lines,
+            report.incomplete_lines,
+        ] {
+            out.extend(ids.into_iter().map(|x| x as f64));
+        }
+        out.len()
+    })
+}

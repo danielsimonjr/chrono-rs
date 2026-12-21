@@ -165,3 +165,48 @@ pub extern "C" fn gearbox_state(id: usize) -> usize {
         data.len()
     })
 }
+
+#[no_mangle]
+pub extern "C" fn shaft_body_edit(id: usize, field: u32, x: f64, y: f64, z: f64) -> bool {
+    let v = Vec3::new(x, y, z);
+    WORLD.with_borrow(|w| {
+        TRAIN.with_borrow(|t| {
+            COUPLINGS.with_borrow_mut(|c| match field {
+                0 => c.set_shaft_direction(id, v, w, t),
+                1 => c.set_shaft_point(id, v, w, t),
+                _ => false,
+            })
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn shaft_body_state(id: usize) -> usize {
+    let Some(s) = WORLD.with_borrow(|w| {
+        TRAIN.with_borrow(|t| COUPLINGS.with_borrow(|c| c.shaft_body_state(id, w, t)))
+    }) else {
+        return 0;
+    };
+    super::geometry::DATA.with_borrow_mut(|d| {
+        let p = s.point.unwrap_or(Vec3::ZERO);
+        d.clear();
+        d.extend([
+            s.shaft as f64,
+            s.body as f64,
+            s.axis.x,
+            s.axis.y,
+            s.axis.z,
+            f64::from(s.point.is_some()),
+            p.x,
+            p.y,
+            p.z,
+            s.shaft_speed,
+            s.body_speed,
+            s.residual,
+        ]);
+        if let Some(r) = s.chrono_reaction {
+            d.extend([r.shaft, r.body.x, r.body.y, r.body.z]);
+        }
+        d.len()
+    })
+}

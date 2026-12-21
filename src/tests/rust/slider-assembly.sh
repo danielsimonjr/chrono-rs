@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# bash slider-assembly.sh BUILD OUT
+# Full ChSystemNSC slider, including arm and guide constraints. Adaptive HHT
+# with sparse LU, Jacobian updates every iteration and a moving spring anchor.
+# Columns: joint (Lock 0, Mate 1), frequency, amplitude, removed rows,
+# frame, stiffness, final h, streak, accepted, rejected, Newton iterations,
+# endpoint time, 12 positions (rotation vectors), 12 velocities, 12
+# accelerations and all 10 multipliers in descriptor order.
+set -euo pipefail
+build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
+mkdir -p "${2:?Provide the output directory}"
+out=$(realpath "$2")
+setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
+root=$(setting CMAKE_HOME_DIRECTORY)
+compiler=$(setting CMAKE_CXX_COMPILER)
+eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
+tmp=$(mktemp -d "$out/slider-assembly.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+cat > "$tmp/reference.cpp" <<'CPP'
+#include "chrono/physics/ChLinkTSDA.h"
+#include "chrono/timestepper/ChTimestepperHHT.h"
+#include "chrono/solver/ChDirectSolverLS.h"
+#include <cassert>
+#include <iomanip>
+#include <iostream>
+#include <stdexcept>
+#include <vector>
+#define main original_validation
+#include "tests/unit_tests/physics/utest_CH_slider_pend.cpp"
+#undef main
+
+class Probe : public ChTimestepperHHT {
+  public:
+    using ChTimestepperHHT::ChTimestepperHHT;
+    double time() const { return T; }
+    double step() const { return h; }
+    unsigned int streak() const { return num_successful_steps; }
+};
+
+struct Sample {
+    double time;
+    ChVectorDynamic<> x, v, a, multipliers;
+};
+
+// The fixed body remains outside the active state, with position prescribed
+// at every trial (including retries). Its spring has zero free length.
+class Support : public ChBody {
+  public:
+    double amplitude = 0;
+    Probe* hht = nullptr;
+    int attempts = 0;
+    double previous = 0;
+    std::vector<Sample> accepted;
+    void Update(double t, UpdateFlags flags) override {
+        SetPos({amplitude*(1-std::cos(6*t)), 0, 0});
+        SetPosDt({6*amplitude*std::sin(6*t), 0, 0});
+        ChBody::Update(t, flags);
+    }
+    void record() {
+        if (hht->time() == previous) return;
+        if (hht->time() < previous) throw std::runtime_error("Non-monotone time");
+        previous = hht->time();
+        accepted.push_back({previous, hht->GetStatePos(), hht->GetStateVel(), hht->GetStateAcc(), hht->GetLagrangeMultipliers()});
+    }
+    void LoadConstraintJacobians() override {
+        // PrepareStep evaluates Jacobians at the last accepted time. Each
+        // correction uses T+h, with the integrator time still at T.
+        if (hht && GetChTime() == hht->time()) {
+            ++attempts;
+            record();
+        }
+    }
+};
+
+template <class Model>
+void run(int kind, int frequency, double amplitude, bool redundant) {
+    Model model;
+    auto system = model.GetSystem();
+    auto ground = system->GetBodies().at(0);
+    auto cart = system->GetBodies().at(1);
+    auto support = std::make_shared<Support>();
+    support->amplitude = amplitude;
+    support->SetFixed(true);
+    system->AddBody(support);
+    auto spring = std::dynamic_pointer_cast<ChLinkTSDA>(system->GetLinks().at(0));
+    spring->Initialize(cart, support, false, VNULL, VNULL);
+    unsigned int removed = 0;
+    if (redundant) {
+        auto extra = std::make_shared<ChLinkMateGeneric>(false, true, false, false, false, false);
+        extra->Initialize(ground, cart, ChFrame<>());
+        system->AddLink(extra);
+        // LinkLock loads its stored Jacobians into the descriptor on demand.
+        system->Setup();
+        system->Update(UpdateFlags::UPDATE_ALL);
+        system->LoadConstraintJacobians();
+        removed = system->RemoveRedundantConstraints(false, 1e-10, false);
+        if (removed != 1) throw std::runtime_error("Unexpected rank " + std::to_string(removed));
+    }
+    system->SetSolver(std::make_shared<ChSolverSparseLU>());
+    auto hht = std::make_shared<Probe>(system.get());
+    system->SetTimestepper(hht);
+    hht->SetAlpha(-0.2);
+    hht->SetStepControl(true);
+    hht->SetJacobianUpdateMethod(ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION);
+    hht->SetMaxIters(6);
+    hht->SetRelTolerance(1e-5);
+    hht->SetAbsTolerances(1e-8);
+    support->hht = hht.get();
+    for (int i = 1; i <= frequency; ++i) {
+        double k = i > 6*frequency/32 && i <= 12*frequency/32 ? 8000 : 10;
+        spring->SetSpringCoefficient(k);
+        system->Update(UpdateFlags::UPDATE_ALL);
+        support->accepted.clear();
+        support->attempts = 0;
+        if (!system->DoStepDynamics(1./frequency))
+            throw std::runtime_error("HHT step failed");
+        support->record();
+        int count = static_cast<int>(support->accepted.size());
+        if (hht->time() != double(i)/frequency || count == 0 || support->attempts < count)
+            throw std::runtime_error("Missing endpoints");
+        for (const auto& s : support->accepted) {
+            if (s.x.size() != 14 || s.v.size() != 12 || s.a.size() != 12 || s.multipliers.size() != 10)
+                throw std::runtime_error("Unexpected assembly layout");
+            std::cout << kind << ',' << frequency << ',' << amplitude << ',' << removed << ',' << i << ',' << k
+                      << ',' << hht->step() << ',' << hht->streak() << ',' << count << ',' << support->attempts-count
+                      << ',' << hht->GetNumStepIterations() << ',' << s.time;
+            for (int body : {0, 7}) {
+                for (int j = 0; j < 3; ++j) std::cout << ',' << s.x[body+j];
+                auto r = ChQuaterniond(s.x[body+3], s.x[body+4], s.x[body+5], s.x[body+6]).GetRotVec();
+                std::cout << ',' << r.x() << ',' << r.y() << ',' << r.z();
+            }
+            for (const auto* values : {&s.v, &s.a, &s.multipliers})
+                for (int j = 0; j < values->size(); ++j) std::cout << ',' << (*values)[j];
+            std::cout << '\n';
+        }
+    }
+}
+
+int main() {
+    std::cout << std::setprecision(17);
+    for (int hz : {32,64}) {
+        run<ChronoModelL>(0, hz, 0, false);
+        run<ChronoModelM>(1, hz, 0, false);
+        run<ChronoModelL>(0, hz, .025, true);
+        run<ChronoModelM>(1, hz, .025, true);
+    }
+}
+CPP
+"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$build" -isystem "$eigen" \
+    "$tmp/reference.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
+"$tmp/reference" > "$out/slider-assembly.csv"

@@ -48,30 +48,6 @@ impl Coupling {
 }
 
 impl Couplings {
-    fn edit_gearbox(
-        &mut self,
-        id: usize,
-        world: &System,
-        train: &Train,
-        edit: impl FnOnce(&mut Coupling) -> bool,
-    ) -> bool {
-        let Some(link) = self.links.get_mut(id) else {
-            return false;
-        };
-        let mut trial = *link;
-        if !edit(&mut trial)
-            || !trial.valid(world, train)
-            || self
-                .reactions
-                .get(id)
-                .is_some_and(|&r| trial.gearbox_torques(r).is_none())
-        {
-            return false;
-        }
-        *link = trial;
-        true
-    }
-
     /// Change the signed, nonzero speed ratio for the next step without
     /// changing either shaft angle or speed. Retains the last multiplier.
     pub fn set_gearbox_ratio(
@@ -81,7 +57,7 @@ impl Couplings {
         world: &System,
         train: &Train,
     ) -> bool {
-        self.edit_gearbox(id, world, train, |link| {
+        self.edit(id, world, train, |link| {
             let Coupling::Gearbox { ratio: value, .. } = link else {
                 return false;
             };
@@ -103,7 +79,7 @@ impl Couplings {
         let Some(direction) = unit(direction) else {
             return false;
         };
-        self.edit_gearbox(id, world, train, |link| {
+        self.edit(id, world, train, |link| {
             let Coupling::Gearbox {
                 axis, output_axis, ..
             } = link

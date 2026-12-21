@@ -4,7 +4,9 @@
 //! simulation time in seconds. Path steering follows Chrono::Vehicle's
 //! step-based controller with an independent tracking history.
 
+mod monitor;
 mod steering;
+pub use monitor::{LaneChangeMonitor, LaneChangeSample};
 pub use steering::{PathSteering, SteeringSample};
 
 #[derive(Clone, Copy, Debug)]

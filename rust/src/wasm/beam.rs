@@ -232,6 +232,77 @@ pub extern "C" fn motion_assemble(solid: bool, count: usize) -> usize {
     })
 }
 
+fn section_mass(
+    &[mu, polar, my, mz, custom, jyy, jzz, jyz]: &[f64; 8],
+) -> Option<beam::SectionMass> {
+    Some(beam::SectionMass {
+        mass_per_length: mu,
+        polar_inertia_per_length: polar,
+        mass_center: [my, mz],
+        transverse_inertia_per_length: match custom {
+            0. => None,
+            1. => Some([jyy, jzz, jyz]),
+            _ => return None,
+        },
+    })
+}
+
+fn write_wrench(data: &mut Vec<f64>, r: Reaction) {
+    let (f, t) = (r.force, r.torque);
+    data.extend([f.x, f.y, f.z, t.x, t.y, t.z]);
+}
+
+#[no_mangle]
+pub extern "C" fn beam_section_inertia() -> usize {
+    DATA.with_borrow_mut(|data| {
+        let Some((properties, state)) = data.split_first_chunk::<8>() else {
+            return 0;
+        };
+        let Some(m) = section_mass(properties) else {
+            return 0;
+        };
+        let &[wx, wy, wz, ax, ay, az, x, y, z] = state else {
+            return 0;
+        };
+        let Ok(r) = m.inertia(
+            Vec3::new(wx, wy, wz),
+            Vec3::new(ax, ay, az),
+            Vec3::new(x, y, z),
+        ) else {
+            return 0;
+        };
+        data.clear();
+        write_wrench(data, r.quadratic);
+        write_wrench(data, r.total);
+        for matrix in [r.mass, r.damping, r.stiffness] {
+            data.extend(matrix.into_iter().flatten());
+        }
+        data.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn beam_lumped_support(length: f64, gx: f64, gy: f64, gz: f64) -> usize {
+    DATA.with_borrow_mut(|data| {
+        let Some((properties, state)) = data.split_first_chunk::<8>() else {
+            return 0;
+        };
+        let Some(m) = section_mass(properties) else {
+            return 0;
+        };
+        let Some(root) = super::assembly::read_moving_frame(state) else {
+            return 0;
+        };
+        let Ok(r) = m.lumped_support(length, root, Vec3::new(gx, gy, gz)) else {
+            return 0;
+        };
+        data.clear();
+        write_wrench(data, r.reaction);
+        data.extend([r.power, r.kinetic_energy, r.potential_energy]);
+        data.len()
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn motion_assemble_lumped(count: usize) -> usize {
     FRAME.with_borrow_mut(|f| {
@@ -239,19 +310,12 @@ pub extern "C" fn motion_assemble_lumped(count: usize) -> usize {
             if data.len() != 8 * f.beams.len() {
                 return None;
             }
-            let mut masses = Vec::with_capacity(f.beams.len());
-            for &[mu, polar, my, mz, custom, jyy, jzz, jyz] in data.as_chunks::<8>().0 {
-                masses.push(beam::SectionMass {
-                    mass_per_length: mu,
-                    polar_inertia_per_length: polar,
-                    mass_center: [my, mz],
-                    transverse_inertia_per_length: match custom {
-                        0. => None,
-                        1. => Some([jyy, jzz, jyz]),
-                        _ => return None,
-                    },
-                });
-            }
+            let masses = data
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .map(section_mass)
+                .collect::<Option<Vec<_>>>()?;
             beam::assemble_lumped(&f.nodes, &f.beams, &f.sections, &masses).ok()
         });
         let Some((k, m)) = matrices else { return 0 };

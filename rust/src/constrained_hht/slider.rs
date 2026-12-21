@@ -1,0 +1,212 @@
+//! Planar specialization of the LinkLock and LinkMate slider assemblies in
+//! utest_CH_slider_pend.cpp. Retain the complete correction and multiplier
+//! vectors, including the out-of-plane zero entries used by the WRMS tests.
+use super::{AdaptiveHht, Constraint, ControlledStep, Model, SliderPendulum, State, StepControl};
+use crate::linear::{LinearError, SparseQr};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SliderJoint {
+    Lock,
+    Mate,
+}
+
+/// A horizontal prismatic guide, revolute pendulum and zero-rest-length
+/// spring from the cart to an anchor at A (1 − cos(ωt)). Only planar
+/// initial conditions and loading are supported.
+#[derive(Clone, Debug)]
+pub struct SliderAssembly {
+    model: AssemblyModel,
+    state: State<12, 10>,
+    removed: usize,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct AssemblyModel {
+    slider: SliderPendulum,
+    joint: SliderJoint,
+    amplitude: f64,
+    angular_frequency: f64,
+}
+
+// Test the rank of the transposed guide and pivot Jacobian before
+// activating a supplemental Y guide, as in RemoveRedundantConstraints.
+// For this assembly the original ten rows always take precedence.
+fn factor_rows(rows: &[Constraint<12>]) -> Result<SparseQr, LinearError> {
+    let entries = rows.iter().enumerate().flat_map(|(column, row)| {
+        row.jacobian
+            .iter()
+            .enumerate()
+            .map(move |(i, &v)| (i, column, v))
+    });
+    SparseQr::from_triplets(12, rows.len(), entries)
+}
+
+impl SliderAssembly {
+    /// Start at rest with zero initial accelerations and reactions.
+    /// Amplitude is in metres, angular frequency in radians per second.
+    /// The optional extra Y guide at the origin duplicates the vertical
+    /// prismatic constraint. Remove that row after confirming the rank.
+    pub fn new(
+        slider: SliderPendulum,
+        joint: SliderJoint,
+        cart_x: f64,
+        angle: f64,
+        amplitude: f64,
+        angular_frequency: f64,
+        redundant_guide: bool,
+    ) -> Result<Self, LinearError> {
+        if !amplitude.is_finite() || !angular_frequency.is_finite() || angular_frequency < 0. {
+            return Err(LinearError::InvalidInput);
+        }
+        let [x, bx, by, theta] = slider
+            .initial(cart_x, angle)
+            .ok_or(LinearError::InvalidInput)?
+            .position;
+        let state = State {
+            time: 0.,
+            position: [x, 0., 0., 0., 0., 0., bx, by, 0., 0., 0., theta],
+            velocity: [0.; 12],
+            acceleration: [0.; 12],
+            multipliers: [0.; 10],
+        };
+        let model = AssemblyModel {
+            slider,
+            joint,
+            amplitude,
+            angular_frequency,
+        };
+        let mut rows = model.constraints(0., &state.position).to_vec();
+        factor_rows(&rows)?;
+        let mut removed = 0;
+        if redundant_guide {
+            let mut extra = Constraint {
+                value: 0.,
+                jacobian: [0.; 12],
+            };
+            extra.jacobian[1] = -1.;
+            extra.jacobian[5] = cart_x;
+            rows.push(extra);
+            match factor_rows(&rows) {
+                Err(LinearError::RankDeficient) => removed = 1,
+                Err(error) => return Err(error),
+                Ok(_) => return Err(LinearError::InvalidInput),
+            }
+        }
+        Ok(Self {
+            model,
+            state,
+            removed,
+        })
+    }
+
+    /// Body order is cart then pendulum. Each block holds x,y,z,rx,ry,rz.
+    /// The five guide multipliers and five revolute multipliers follow
+    /// Chrono's local constraint frames. The reaction force on the bob in
+    /// its own frame is minus multipliers 5, 6 and 7 (zero based).
+    pub fn state(&self) -> &State<12, 10> {
+        &self.state
+    }
+
+    pub fn removed_constraints(&self) -> usize {
+        self.removed
+    }
+
+    /// The supplied spring stiffness applies to both ends of this interval.
+    /// No accepted substep or change of controls survives a failed interval.
+    pub fn step_controlled(
+        &mut self,
+        dt: f64,
+        stiffness: f64,
+        settings: AdaptiveHht,
+        control: &mut StepControl,
+    ) -> Result<ControlledStep<12, 10>, LinearError> {
+        if !stiffness.is_finite() || stiffness < 0. {
+            return Err(LinearError::InvalidInput);
+        }
+        let mut model = self.model;
+        model.slider.stiffness = stiffness;
+        let trace = self.state.step_controlled(&model, dt, settings, control)?;
+        self.model = model;
+        Ok(trace)
+    }
+}
+
+impl Model<12, 10> for AssemblyModel {
+    fn lagged_reactions(&self) -> bool {
+        self.joint == SliderJoint::Lock
+    }
+
+    fn inertia(&self) -> [f64; 12] {
+        let m = self.slider.cart_mass;
+        let n = self.slider.pendulum_mass;
+        [m, m, m, 1., 1., 1., n, n, n, 1., 1., self.slider.inertia]
+    }
+
+    fn forces(&self, time: f64, q: &[f64; 12], _: &[f64; 12]) -> [f64; 12] {
+        let mut f = [0.; 12];
+        let support = self.amplitude * (1. - (self.angular_frequency * time).cos());
+        f[0] = self.slider.stiffness * (support - q[0]);
+        f[1] = -self.slider.cart_mass * self.slider.gravity;
+        f[7] = -self.slider.pendulum_mass * self.slider.gravity;
+        f
+    }
+
+    fn constraints(&self, _: f64, q: &[f64; 12]) -> [Constraint<12>; 10] {
+        let mut rows = [Constraint {
+            value: 0.,
+            jacobian: [0.; 12],
+        }; 10];
+        // The guide frame points along world X (a +90° Y rotation).
+        // The first two rows constrain Z and Y. The next three use the
+        // vector part of the relative quaternion, including the 1/2 factor.
+        rows[0].value = q[2];
+        rows[0].jacobian[2] = 1.;
+        rows[0].jacobian[4] = q[0];
+        rows[1].value = -q[1];
+        rows[1].jacobian[1] = -1.;
+        rows[1].jacobian[5] = q[0];
+        rows[2].value = 0.5 * q[5];
+        rows[2].jacobian[5] = 0.5;
+        rows[3].value = -0.5 * q[4];
+        rows[3].jacobian[4] = -0.5;
+        rows[4].value = -0.5 * q[3];
+        rows[4].jacobian[3] = -0.5;
+
+        // Express the pivot gap in the pendulum frame. The angular
+        // Jacobian uses the current distance to the cart, not the nominal
+        // arm length, as the Newton predictor can be off the joint.
+        let (sin, cos) = q[11].sin_cos();
+        let dx = q[0] - q[6];
+        let dy = q[1] - q[7];
+        let rx = cos * dx + sin * dy;
+        let ry = -sin * dx + cos * dy;
+        rows[5].value = rx + self.slider.arm;
+        rows[5].jacobian[0] = cos;
+        rows[5].jacobian[1] = sin;
+        rows[5].jacobian[6] = -cos;
+        rows[5].jacobian[7] = -sin;
+        rows[5].jacobian[11] = ry;
+        rows[6].value = ry;
+        rows[6].jacobian[0] = -sin;
+        rows[6].jacobian[1] = cos;
+        rows[6].jacobian[6] = sin;
+        rows[6].jacobian[7] = -cos;
+        rows[6].jacobian[11] = -rx;
+        rows[7].value = q[2] - q[8];
+        rows[7].jacobian[2] = 1.;
+        rows[7].jacobian[8] = -1.;
+        rows[7].jacobian[9] = -ry;
+        rows[7].jacobian[10] = rx;
+
+        let (s, c) = (-0.5 * q[11]).sin_cos();
+        rows[8].jacobian[3] = 0.5 * c;
+        rows[8].jacobian[4] = -0.5 * s;
+        rows[8].jacobian[9] = -0.5 * c;
+        rows[8].jacobian[10] = -0.5 * s;
+        rows[9].jacobian[3] = 0.5 * s;
+        rows[9].jacobian[4] = 0.5 * c;
+        rows[9].jacobian[9] = 0.5 * s;
+        rows[9].jacobian[10] = -0.5 * c;
+        rows
+    }
+}

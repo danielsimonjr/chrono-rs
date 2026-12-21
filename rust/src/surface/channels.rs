@@ -116,6 +116,7 @@ impl ConnectedAsset {
     pub fn new(mesh: TriangleMesh) -> Self {
         Self {
             mesh,
+            filename: String::new(),
             normals: vec![],
             normal_indices: vec![],
             uv: vec![],
@@ -231,6 +232,11 @@ impl ConnectedAsset {
         let (colors, color_indices) = combine(parts, |p| (&p.colors, &p.color_indices));
         Some(Self {
             mesh,
+            filename: if parts.len() == 1 {
+                parts[0].filename.clone()
+            } else {
+                String::new()
+            },
             normals,
             normal_indices,
             uv,

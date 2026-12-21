@@ -1,0 +1,242 @@
+{
+	"mesh"	:
+	{
+		"_version_ChTriangleMeshConnected"	: 0,
+		"_version_N6chrono14ChTriangleMeshE"	: 0,
+		"_version_N6chrono10ChGeometryE"	: 0,
+		"ChGeometry__Type"	: "TRIANGLEMESH_CONNECTED",
+		"m_vertices"	:
+		[
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 0,
+				"y"	: 0,
+				"z"	: 0
+			},
+			{
+				"x"	: 1,
+				"y"	: 0,
+				"z"	: 0
+			},
+			{
+				"x"	: 0,
+				"y"	: 1,
+				"z"	: 0
+			},
+			{
+				"x"	: 0,
+				"y"	: 1,
+				"z"	: 1
+			}
+		],
+		"m_normals"	:
+		[
+			{
+				"x"	: 0,
+				"y"	: 0,
+				"z"	: 1
+			},
+			{
+				"x"	: 1,
+				"y"	: 0,
+				"z"	: 0
+			}
+		],
+		"m_UV"	:
+		[
+			{
+				"_version_N6chrono9ChVector2IdEE"	: 0,
+				"x"	: 0,
+				"y"	: 0
+			},
+			{
+				"x"	: 1,
+				"y"	: 0
+			},
+			{
+				"x"	: 0,
+				"y"	: 1
+			},
+			{
+				"x"	: 0.5,
+				"y"	: 0.25
+			},
+			{
+				"x"	: 1,
+				"y"	: 1
+			}
+		],
+		"m_colors"	:
+		[
+			{
+				"_version_ChColor"	: 0,
+				"R"	: 1,
+				"G"	: 0,
+				"B"	: 0
+			},
+			{
+				"R"	: 0,
+				"G"	: 1,
+				"B"	: 0
+			},
+			{
+				"R"	: 0,
+				"G"	: 0,
+				"B"	: 1
+			}
+		],
+		"m_face_v_indices"	:
+		[
+			{
+				"x"	: 0,
+				"y"	: 1,
+				"z"	: 2
+			},
+			{
+				"x"	: 0,
+				"y"	: 2,
+				"z"	: 3
+			}
+		],
+		"m_face_n_indices"	:
+		[
+			{
+				"x"	: 0,
+				"y"	: 0,
+				"z"	: 0
+			},
+			{
+				"x"	: 1,
+				"y"	: 1,
+				"z"	: 1
+			}
+		],
+		"m_face_uv_indices"	:
+		[
+			{
+				"x"	: 0,
+				"y"	: 1,
+				"z"	: 2
+			},
+			{
+				"x"	: 3,
+				"y"	: 2,
+				"z"	: 4
+			}
+		],
+		"m_face_col_indices"	:
+		[
+			{
+				"x"	: 0,
+				"y"	: 1,
+				"z"	: 2
+			},
+			{
+				"x"	: 2,
+				"y"	: 0,
+				"z"	: 1
+			}
+		],
+		"m_face_mat_indices"	:
+		[
+			7,
+			-1
+		],
+		"m_filename"	: "assets/panel.obj",
+		"m_properties_per_vertex"	:
+		[
+			{
+				"_type"	: "ChPropertyScalar",
+				"_object_ID"	: 1000000001,
+				"name"	: "temperature",
+				"data"	:
+				[
+					12,
+					25,
+					30,
+					16
+				],
+				"min"	: 0,
+				"max"	: 50
+			},
+			{
+				"_type"	: "ChPropertyQuaternion",
+				"_object_ID"	: 1000000002,
+				"name"	: "orientation",
+				"data"	:
+				[
+					{
+						"_version_N6chrono12ChQuaternionIdEE"	: 0,
+						"e0"	: 1,
+						"e1"	: 0,
+						"e2"	: 0,
+						"e3"	: 0
+					},
+					{
+						"e0"	: 0,
+						"e1"	: 1,
+						"e2"	: 0,
+						"e3"	: 0
+					},
+					{
+						"e0"	: 0,
+						"e1"	: 0,
+						"e2"	: 1,
+						"e3"	: 0
+					},
+					{
+						"e0"	: 0,
+						"e1"	: 0,
+						"e2"	: 0,
+						"e3"	: 1
+					}
+				],
+				"min"	: 0,
+				"max"	: 1
+			}
+		],
+		"m_properties_per_face"	:
+		[
+			{
+				"_type"	: "ChPropertyVector",
+				"_object_ID"	: 1000000003,
+				"name"	: "flow",
+				"data"	:
+				[
+					{
+						"x"	: 1,
+						"y"	: 2,
+						"z"	: -1
+					},
+					{
+						"x"	: -3,
+						"y"	: 0,
+						"z"	: 0.5
+					}
+				],
+				"min"	: -4,
+				"max"	: 4
+			},
+			{
+				"_type"	: "ChPropertyColor",
+				"_object_ID"	: 1000000004,
+				"name"	: "shade",
+				"data"	:
+				[
+					{
+						"R"	: 1,
+						"G"	: 0.25,
+						"B"	: 0.5
+					},
+					{
+						"R"	: 0,
+						"G"	: 0.75,
+						"B"	: 1
+					}
+				],
+				"min"	: 0,
+				"max"	: 1
+			}
+		]
+	}
+}

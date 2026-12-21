@@ -1426,6 +1426,36 @@ step requests.
 - `createArchiveRegistry` looks up known Chrono tags and versions. Its
   immutable metadata does not provide dynamic C++ registration or casting.
 
+### Inspecting collision assets
+
+`surface::ObjReport::from_obj` and `await inspectConnectedObj(source, bytes,
+{loadUV: true})` preserve the C++ reader’s triangle order before collision
+validation. Check `degenerateFaces` for zero-based triangle IDs and
+`crossingLines` and `incompleteLines` for one-based source lines. The raw
+buffers can include faces unsuitable for contact. Use `parseConnectedObj`
+to obtain a validated mesh. The raw reader still rejects invalid indices,
+nonfinite values and inputs beyond the polygon work budget.
+
+`readMeshArchive` and `writeMeshArchive` exchange a version-zero by-value
+mesh using Chrono’s Linux GCC type names. Scalar, vector, quaternion and
+color properties are supported. Filename metadata does not trigger file
+access. References and aliases in mesh archives remain unsupported.
+
+### Motion and support loads
+
+`createSliderAssembly` models a planar slider and pendulum with either
+`lock` or `mate` constraints. `stepControlled` reports adaptive HHT
+substeps. Use `createBeamInertia` to query local section forces and
+tangents. The Euler section uses Chrono’s polar-only quadratic torque and
+full inertia damping matrix. These can differ under finite differencing.
+
+Use `createLaneChangeMonitor` to filter speed, lateral acceleration and
+steering. Its 500-sample speed window and two independent 2 Hz filters
+follow the double lane change example. On a coupled shaft system,
+`setShaftDirection` and `setShaftPoint` update local attachment data.
+`shaftBodyState` distinguishes the Chrono reaction sign from the load
+applied to the body.
+
 ### Assembly and attached mesh data
 
 `createDescriptor` takes a snapshot of variable blocks, KRM blocks

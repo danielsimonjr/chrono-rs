@@ -486,6 +486,15 @@ impl Motor {
     }
 }
 
+/// Metadata of a body or motor in a system archive. The signed user tag
+/// can be shared by multiple items and is independent of the archive ID.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArchiveItem<'a> {
+    pub class: &'static ArchiveClass,
+    pub name: &'a str,
+    pub tag: i32,
+}
+
 /// A validated assembly with the archive's original object IDs.
 pub struct SystemArchive {
     source: Object,
@@ -616,6 +625,56 @@ impl SystemArchive {
         let m = self.motors.get(index)?;
         Some([m.id, self.ids[m.first], self.ids[m.second], m.function])
     }
+    fn item_slot(&self, id: u32) -> Option<(&'static str, usize)> {
+        if let Some(i) = self.ids.iter().position(|&n| n == id) {
+            return Some(("bodies", i));
+        }
+        Some(("links", self.motors.iter().position(|m| m.id == id)?))
+    }
+
+    /// Read ArchiveContainerName and GetTag by body or motor archive ID.
+    /// Commands, solvers and unresolved IDs return None.
+    pub fn item(&self, id: u32) -> Option<ArchiveItem<'_>> {
+        let (group, index) = self.item_slot(id)?;
+        let item = self
+            .source
+            .object("sys")?
+            .object("assembly")?
+            .objects(group)?
+            .get(index)?;
+        let class = archive_class(item.string("_type")?, None)?;
+        if !class.archive_container_name || !class.get_tag {
+            return None;
+        }
+        Some(ArchiveItem {
+            class,
+            name: item.string("m_name")?,
+            tag: item.signed("m_tag")?,
+        })
+    }
+
+    /// Set the signed user tag of a body or motor without changing its name,
+    /// identity, or references. Saved checkpoints are read-only.
+    pub fn set_tag(&mut self, id: u32, tag: i32) -> bool {
+        if self.time != 0. || !self.item(id).is_some_and(|item| item.class.set_tag) {
+            return false;
+        }
+        let change = || {
+            let (group, index) = self.item_slot(id)?;
+            let mut source = self.source.clone();
+            source
+                .object_mut("sys")?
+                .object_mut("assembly")?
+                .objects_mut(group)?
+                .get_mut(index)?
+                .set_number("m_tag", f64::from(tag))?;
+            (source.to_archive()?.len() <= MAX_BYTES).then_some(source)
+        };
+        let Some(source) = change() else { return false };
+        self.source = source;
+        true
+    }
+
     /// Evaluate an archived time function by ID through the third derivative.
     pub fn sample(&self, id: u32, time: f64) -> Option<[f64; 4]> {
         self.functions.sample(id, time)

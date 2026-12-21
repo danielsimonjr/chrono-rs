@@ -1,29 +1,20 @@
 //! A free HMMWV chassis carries both reduced wishbones with bare rims or HMMWV Fiala tires.
 //! Compare pre-step tire loads and post-step motion on a split-friction road.
 use chrono_rs::{
-    axle::ReducedSpec,
-    chassis::ChassisSpec,
     coupled::Couplings,
     driveline::{differential_power, ShaftSpec},
-    joints::Solver,
     math::{Frame, Quat, Vec3},
     physics::System,
-    shaft::checkpoint::Train,
-    steering::{set_rack_speed_limit, set_steering, steering_state, RackSpec},
-    terrain::Terrain,
+    steering::{set_rack_speed_limit, set_steering, steering_state},
     wheel::{FialaTire, WheelSpec},
 };
 
 const DT: f64 = 0.0005;
-const CHASSIS: &str = include_str!("../../data/vehicle/hmmwv/chassis/HMMWV_Chassis.json");
-const RACK: &str = include_str!("../../data/vehicle/hmmwv/steering/HMMWV_RackPinion.json");
-const FRONT: &str =
-    include_str!("../../data/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json");
-const REAR: &str =
-    include_str!("../../data/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneReducedRear.json");
-const FIALA: &str = include_str!("../../data/vehicle/hmmwv/tire/HMMWV_FialaTire.json");
+#[path = "common/vehicle_bench.rs"]
+mod vehicle_bench;
+use vehicle_bench::{vehicle_bench, Bench, FIALA, RIM};
+
 const DRIVE: &str = include_str!("../../data/vehicle/hmmwv/driveline/HMMWV_Driveline2WD.json");
-const RIM: &str = include_str!("../../data/vehicle/hmmwv/wheel/HMMWV_Wheel.json");
 
 fn xyz(v: Vec3) -> [f64; 3] {
     [v.x, v.y, v.z]
@@ -75,64 +66,14 @@ enum Drive {
 
 fn sweep(amplitude: f64, limit: Option<f64>, drive: Drive, csv: &str) {
     let road = !matches!(drive, Drive::Bare);
-    let mut world = System::new(-9.81 * Vec3::Z);
-    world.joint_solver = Solver::BarzilaiBorwein;
-    let mut train = Train::default();
-    let mut couplings = Couplings::default();
-    let chassis = ChassisSpec::from_json(CHASSIS)
-        .unwrap()
-        .install(&mut world, Frame::IDENTITY, 3., false)
-        .unwrap();
-    let base = chassis.body;
-    let mount =
-        chassis.reference * Frame::new(Vec3::new(1.688965 - 0.25, 0., 0.054), Quat::IDENTITY);
-    let rack = RackSpec::from_json(RACK)
-        .unwrap()
-        .install(&mut world, base, mount)
-        .unwrap();
-    let rim = WheelSpec::from_json(RIM).unwrap();
-    let mut corners = Vec::new();
-    let spin = if road { 6.8 } else { 0. };
-    if road {
-        *world.wheel_terrain_mut() = Terrain::flat(-0.466, 0.5).unwrap();
-        world
-            .wheel_terrain_mut()
-            .add_patch(
-                Frame::new(Vec3::new(0., 2., -0.466), Quat::IDENTITY),
-                10.,
-                4.,
-                0.75,
-            )
-            .unwrap();
-    }
-    for (source, offset, steering) in [(FRONT, 1.688965, Some(rack.link)), (REAR, -1.688965, None)]
-    {
-        let axle = ReducedSpec::from_json(source)
-            .unwrap()
-            .install(
-                &mut world,
-                &mut train,
-                &mut couplings,
-                base,
-                chassis.reference.transform_point(Vec3::X * offset),
-                [spin; 2],
-                steering,
-            )
-            .unwrap();
-        for i in 0..2 {
-            let spindle = axle.spindles[i];
-            let tire = road.then(|| FialaTire::from_json(FIALA).unwrap());
-            let wheel = world.add_wheel(spindle, rim, 0., tire).unwrap();
-            corners.push((
-                wheel,
-                spindle,
-                axle.shocks[i],
-                axle.rods[i][4],
-                axle.shafts[i],
-                axle.couplings[i],
-            ));
-        }
-    }
+    let Bench {
+        mut world,
+        mut train,
+        mut couplings,
+        base,
+        rack,
+        corners,
+    } = vehicle_bench(road);
     let locking = matches!(drive, Drive::Locking);
     let line = matches!(drive, Drive::Rear | Drive::Locking).then(|| {
         ShaftSpec::from_json(DRIVE)

@@ -23,25 +23,62 @@ export async function createSliderPendulum(source, {
             check(Number.isFinite(dt) && wasm.slider_hht_step(dt));
             return state();
         },
-        // Pass the returned control object to the next call to retain the
-        // internal step and success streak, as with network.stepControlled.
-        // A stiffness change applies to both ends of this interval.
-        stepControlled(dt, {
-            stepSize = 0, successfulSteps = 0, minStep = 1e-10, relativeTolerance = 1e-4, maxAttempts = 256,
-            stateTolerance = 1e-10, multiplierTolerance = 1e-10, maxIterations = 6, stiffness: spring = stiffness,
-        } = {}) {
-            check([dt, spring, stepSize, minStep, relativeTolerance, stateTolerance, multiplierTolerance]
-                .every(Number.isFinite));
-            check(Number.isInteger(successfulSteps) && successfulSteps >= 0 && successfulSteps < 2 ** 32);
-            check([maxAttempts, maxIterations].every(n => Number.isInteger(n) && n > 0 && n <= 256));
-            const data = geometryResult(wasm, wasm.slider_hht_controlled(dt, spring, stepSize, successfulSteps,
-                minStep, relativeTolerance, maxAttempts, stateTolerance, multiplierTolerance, maxIterations));
-            const [h, streak, accepted, rejected, iterations] = data;
-            stiffness = spring;
-            const substeps = Array.from({ length: accepted }, (_, i) => decode(data.slice(5 + 17 * i, 22 + 17 * i)));
-            return { stepSize: h, successfulSteps: streak, minStep, relativeTolerance, maxAttempts,
-                stateTolerance, multiplierTolerance, maxIterations, accepted, rejected, iterations, substeps };
-        },
+        stepControlled: sliderControl(wasm, wasm.slider_hht_controlled, decode, 17, stiffness),
+    };
+}
+
+// Adaptive full guide and revolute multiplier basis for the planar slider.
+// Position, velocity and acceleration have six components per body, cart
+// then bob. The first five multipliers are the guide reactions. The next
+// five use the revolute frame fixed to the pendulum. The anchor's prescribed
+// horizontal position is amplitude * (1 - cos(angularFrequency * time)).
+export async function createSliderAssembly(source, {
+    cartMass = 1, pendulumMass = 1, inertia = 1, arm = 0.5, stiffness = 10, gravity = 10,
+    cartX = 0, angle = 0, alpha = -0.2, joint = "mate", amplitude = 0, angularFrequency = 0,
+    redundantGuide = false, ...unknown
+} = {}) {
+    check(!Object.keys(unknown).length && (joint === "lock" || joint === "mate"));
+    check(typeof redundantGuide === "boolean");
+    const input = [cartMass, pendulumMass, inertia, arm, stiffness, gravity,
+        cartX, angle, alpha, +(joint === "mate"), amplitude, angularFrequency, +redundantGuide];
+    check(input.every(Number.isFinite));
+    const wasm = await instantiate(source);
+    const removedConstraints = wasm.slider_assembly_init(...input);
+    check(removedConstraints >= 0);
+    function decode(data) {
+        check(data.length === 47);
+        return {
+            time: data[0], position: data.slice(1, 13), velocity: data.slice(13, 25),
+            acceleration: data.slice(25, 37), multipliers: data.slice(37),
+        };
+    }
+    return {
+        removedConstraints,
+        state: () => decode(geometryResult(wasm, wasm.slider_assembly_state())),
+        stepControlled: sliderControl(wasm, wasm.slider_assembly_controlled, decode, 47, stiffness),
+    };
+}
+
+// Pass the returned control object to the next call to retain the internal
+// step and success streak. A stiffness change applies to both ends of the interval.
+function sliderControl(wasm, advance, decode, width, stiffness) {
+    return function stepControlled(dt, {
+        stepSize = 0, successfulSteps = 0, minStep = 1e-10, relativeTolerance = 1e-4, maxAttempts = 256,
+        stateTolerance = 1e-10, multiplierTolerance = 1e-10, maxIterations = 6, stiffness: spring = stiffness,
+    } = {}) {
+        check([dt, spring, stepSize, minStep, relativeTolerance, stateTolerance, multiplierTolerance]
+            .every(Number.isFinite));
+        check(Number.isInteger(successfulSteps) && successfulSteps >= 0 && successfulSteps < 2 ** 32);
+        check([maxAttempts, maxIterations].every(n => Number.isInteger(n) && n > 0 && n <= 256));
+        const data = geometryResult(wasm, advance(dt, spring, stepSize, successfulSteps,
+            minStep, relativeTolerance, maxAttempts, stateTolerance, multiplierTolerance, maxIterations));
+        const [h, streak, accepted, rejected, iterations] = data;
+        check(data.length === 5 + width * accepted);
+        stiffness = spring;
+        const substeps = Array.from({ length: accepted }, (_, i) =>
+            decode(data.slice(5 + width * i, 5 + width * (i + 1))));
+        return { stepSize: h, successfulSteps: streak, minStep, relativeTolerance, maxAttempts,
+            stateTolerance, multiplierTolerance, maxIterations, accepted, rejected, iterations, substeps };
     };
 }
 
@@ -3935,6 +3972,45 @@ function networkApi(wasm, n) {
     };
 }
 
+function beamSectionMass({ massPerLength, polarInertiaPerLength,
+    massCenter = [0, 0], transverseInertiaPerLength }) {
+    check(massCenter?.length === 2);
+    const custom = transverseInertiaPerLength !== undefined;
+    const j = custom ? vector(transverseInertiaPerLength) : [0, 0, 0];
+    return [massPerLength, polarInertiaPerLength, massCenter[0], massCenter[1], +custom, ...j];
+}
+
+// Inertial forces and analytic 6x6 tangents per unit length, in material axes.
+// support() instead takes a moving world frame and returns the root wrench for
+// one straight, undeformed beam extending along the frame's positive X axis.
+export async function createBeamInertia(source, properties) {
+    check(Object.prototype.toString.call(properties) === "[object Object]");
+    const mass = beamSectionMass(properties);
+    const wasm = await instantiate(source);
+    const zero = [0,0,0];
+    const wrench = (v, i) => ({ force: Array.from(v.subarray(i,i+3)), torque: Array.from(v.subarray(i+3,i+6)) });
+    function section(angularVelocity, angularAcceleration, acceleration) {
+        writeVectors(wasm, wasm.mesh_values, mass, vector(angularVelocity), vector(angularAcceleration), vector(acceleration));
+        const data = geometryResult(wasm, wasm.beam_section_inertia());
+        return { quadratic: wrench(data,0), total: wrench(data,6), mass: data.slice(12,48),
+            damping: data.slice(48,84), stiffness: data.slice(84,120) };
+    }
+    section(zero, zero, zero);
+    return {
+        section,
+        support(length, root, gravity = zero) {
+            check(Number.isFinite(length) && length > 0 && Object.prototype.toString.call(root) === "[object Object]");
+            const { position = zero, orientation = [1,0,0,0], velocity = zero, angularVelocity = zero,
+                acceleration = zero, angularAcceleration = zero, ...unknown } = root;
+            check(!Object.keys(unknown).length && orientation?.length === 4);
+            writeVectors(wasm, wasm.mesh_values, mass, vector(position), orientation, vector(velocity),
+                vector(angularVelocity), vector(acceleration), vector(angularAcceleration));
+            const data = geometryResult(wasm, wasm.beam_lumped_support(length, ...vector(gravity)));
+            return { ...wrench(data,0), power: data[6], kineticEnergy: data[7], potentialEnergy: data[8] };
+        }
+    };
+}
+
 // beamMass: "lumped" uses the Chrono Euler nodal model and accepts the same
 // section as solveFrameSections. Per-beam massCenter: [My,Mz] uses reference
 // y,z axes. All inertia inputs are about the COM. Supply transverseInertiaPerLength:
@@ -3985,13 +4061,7 @@ function buildDynamics(wasm, { nodes, beams, tetrahedra, beamMass }, modes) {
         }
     } else if (lumped) {
         check(beams.length > 0 && typeof wasm.motion_assemble_lumped === "function");
-        motionInput(wasm, beams.flatMap(({ massPerLength, polarInertiaPerLength,
-            massCenter = [0, 0], transverseInertiaPerLength }) => {
-            check(massCenter?.length === 2);
-            const custom = transverseInertiaPerLength !== undefined;
-            const j = custom ? vector(transverseInertiaPerLength) : [0, 0, 0];
-            return [massPerLength, polarInertiaPerLength, massCenter[0], massCenter[1], +custom, ...j];
-        }));
+        motionInput(wasm, beams.flatMap(beamSectionMass));
     } else {
         check(beams.length > 0 && beams.every(b =>
             b.massCenter === undefined && b.transverseInertiaPerLength === undefined));
@@ -5388,6 +5458,25 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         get time() { return world.time; },
         coupleRotation: (shaft, body, axis) => couple(0, shaft, body, axis, [0, 0, 0]),
         coupleTranslation: (shaft, body, axis, point) => couple(1, shaft, body, axis, point),
+        // Edit a single-shaft coupling in body coordinates without moving the
+        // shaft or body. The point is relative to the body's center of mass.
+        setShaftDirection(id, axis) {
+            check(wasm.shaft_body_edit(index(id, 2 ** 31), 0, ...vector(axis)));
+        },
+        setShaftPoint(id, point) {
+            check(wasm.shaft_body_edit(index(id, 2 ** 31), 1, ...vector(point)));
+        },
+        // Residual is shaft minus projected speed at the current pose.
+        // chronoReaction reproduces Chrono's getters. Its shaft value has
+        // opposite sign to reaction(id), the actual load on the shaft.
+        shaftBodyState(id) {
+            const d = geometryResult(wasm, wasm.shaft_body_state(index(id, 2 ** 31)));
+            return {
+                shaft: d[0], body: d[1], axis: [d[2], d[3], d[4]], point: d[5] ? [d[6], d[7], d[8]] : null,
+                shaftSpeed: d[9], bodySpeed: d[10], residual: d[11],
+                chronoReaction: d.length === 12 ? null : { shaft: d[12], body: [d[13], d[14], d[15]] },
+            };
+        },
         // Axes and housing reaction torque are expressed in the body's local frame.
         addGearbox(a, b, body, ratio, axis = [1, 0, 0], outputAxis) {
             if (ratio === undefined) ratio = outputAxis === undefined ? 0.5 : 1;
@@ -9740,6 +9829,18 @@ async function systemArchive(source, text, checkpoint) {
             check(count === 4);
             return Array.from(geometryResult(wasm, count));
         },
+        // Body and motor user tags are independent of archive object IDs.
+        item(id) {
+            check(typeof wasm.chrono_archive_item === "function");
+            const [tag, split, length] = geometryResult(wasm, wasm.chrono_archive_item(functionId(id)));
+            const text = pathString(wasm, length);
+            return {type: text.slice(0, split), name: text.slice(split), tag};
+        },
+        // As with command edits, a successful change restarts the simulation.
+        setTag(id, tag) {
+            check(Number.isInteger(tag) && tag >= -0x80000000 && tag <= 0x7fffffff &&
+                typeof wasm.chrono_archive_set_tag === "function" && wasm.chrono_archive_set_tag(functionId(id), tag));
+        },
         setConstant(id, value) {
             check(Number.isFinite(value) && wasm.chrono_archive_set_constant(functionId(id), value));
         },
@@ -11567,23 +11668,31 @@ export async function createDataPaths(source, {readText, createDirectory} = {}) 
 
 // Optional channels are flat numeric arrays on a ConnectedAsset. Each
 // property is { name, kind, min, max, data } with flat values in element order.
+const channelKinds = ["scalar","vector","quaternion","color"];
+const channelWidths = [1,3,4,3];
+function channelText(name) {
+    check(typeof name === "string" && name.length <= 1024);
+    const bytes = new TextEncoder().encode(name);
+    check(bytes.length <= 1024 && new TextDecoder("utf-8",{ignoreBOM:true}).decode(bytes) === name);
+    return bytes;
+}
+
 function connectedProperties(blocks, fields, size) {
     check(Array.isArray(fields) && fields.length <= 32);
     blocks.push([fields.length]);
     return Array.from(fields, field => {
         const { name = "", kind, min = 0, max = 1, data } = field;
-        const id = ["scalar","vector","quaternion","color"].indexOf(kind);
-        check(typeof name === "string" && name.length <= 1024 && id >= 0);
-        const bytes = new TextEncoder().encode(name);
-        check(bytes.length <= 1024 && new TextDecoder("utf-8",{ignoreBOM:true}).decode(bytes) === name);
-        const width = [1,3,4,3][id];
+        const id = channelKinds.indexOf(kind);
+        check(id >= 0);
+        const bytes = channelText(name);
+        const width = channelWidths[id];
         check(data?.length === size*width);
         blocks.push([id,min,max,bytes.length],bytes,data);
         return {name,kind,min,max,width};
     });
 }
 
-async function connectedChannels(source, parts, transform) {
+async function connectedChannels(source, parts, transform, archive = false) {
     check(Array.isArray(parts) && parts.length > 0 && parts.length <= 256);
     const blocks = [];
     let first;
@@ -11606,11 +11715,25 @@ async function connectedChannels(source, parts, transform) {
         const face = connectedProperties(blocks,part.faceProperties ?? [],nt);
         first ??= {vertex,face};
     }
+    const filename = parts.length === 1 ? (parts[0].filename ?? "") : "";
     if (transform) blocks.push(...transform);
+    if (archive) {
+        const bytes = channelText(filename);
+        blocks.push([bytes.length],bytes);
+    }
     check(blocks.reduce((n,b)=>n+b.length,0) <= 1<<22);
     const wasm = await instantiate(source);
     writeVectors(wasm,wasm.mesh_values,...blocks);
-    const out = geometryResult(wasm,wasm.surface_channels(parts.length,!!transform));
+    if (archive) {
+        const n = wasm.surface_archive_write();
+        check(n > 0);
+        return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer,wasm.surface_bytes() >>> 0,n));
+    }
+    return connectedResult(geometryResult(wasm,wasm.surface_channels(parts.length,!!transform)),first,filename);
+}
+
+function connectedResult(out, schema, filename) {
+    const [vertices,faces] = out;
     let start = 5 + 6*out[0] + 3*out[1];
     const take = n => {
         const a = out.subarray(start,start+n);
@@ -11618,17 +11741,29 @@ async function connectedChannels(source, parts, transform) {
         return a;
     };
     const [nn,ni,nu,ui,nc,ci,nm] = take(7);
-    const properties = (fields,n) => fields.map(({width,...header}) =>
-        ({...header,data:take(n*width)}));
-    return {
+    const asset = {
         mesh:surfaceData(out),
         normals:take(3*nn), normalIndices:Int32Array.from(take(3*ni)),
         uv:take(2*nu), uvIndices:Int32Array.from(take(3*ui)),
         colors:Float32Array.from(take(3*nc)), colorIndices:Int32Array.from(take(3*ci)),
         materialIndices:Int32Array.from(take(nm)), faceColors:Float32Array.from(take(9*faces)),
-        vertexProperties:properties(first.vertex,vertices),
-        faceProperties:properties(first.face,faces),
     };
+    if (!schema) {
+        const text = () => new TextDecoder("utf-8",{ignoreBOM:true}).decode(Uint8Array.from(take(out[start++])));
+        const fields = () => Array.from({length:out[start++]},() => {
+            const [id,min,max] = take(3);
+            return {name:text(),kind:channelKinds[id],min,max,width:channelWidths[id]};
+        });
+        filename = text();
+        schema = {vertex:fields(),face:fields()};
+    }
+    const properties = (fields,n) => fields.map(({width,...header}) =>
+        ({...header,data:take(n*width)}));
+    asset.filename = filename;
+    asset.vertexProperties = properties(schema.vertex,vertices);
+    asset.faceProperties = properties(schema.face,faces);
+    check(start === out.length);
+    return asset;
 }
 
 // Pass one part to validate and deep-copy its data. Material IDs share a
@@ -11651,4 +11786,55 @@ export async function pointBounds(source, positions) {
     writeVectors(wasm,wasm.mesh_values,positions);
     const data = geometryResult(wasm,wasm.surface_point_bounds());
     return {min:Array.from(data.slice(0,3)),max:Array.from(data.slice(3))};
+}
+
+// Standalone version-0 ChArchiveJSON mesh. Filenames are inert metadata.
+export async function readMeshArchive(source, text) {
+    check(typeof text === "string" && text.length > 0 && text.length <= 4*1024*1024);
+    const wasm = await geometryInput(source,text);
+    return connectedResult(geometryResult(wasm,wasm.surface_archive_read()));
+}
+
+export function writeMeshArchive(source, asset) {
+    return connectedChannels(source,[asset],undefined,true);
+}
+
+// Raw Chrono OBJ buffers can include invalid faces. Use parseConnectedObj
+// to get a validated surface. Face IDs start at zero, line numbers at one.
+export async function inspectConnectedObj(source, asset, {loadNormals = true, loadUV = false} = {}) {
+    check(typeof loadNormals === "boolean" && typeof loadUV === "boolean");
+    const wasm = await instantiate(source);
+    writeSurface(wasm, asset);
+    const out = geometryResult(wasm, wasm.surface_obj_report(loadNormals, loadUV));
+    const [nv,nf,nn,nt,nd,nc,ni] = out;
+    let start = 7;
+    function take(count) {
+        const values = out.subarray(start, start + count);
+        start += count;
+        return values;
+    }
+    const ids = n => Int32Array.from(take(n));
+    return {
+        positions: take(3*nv), indices: ids(3*nf),
+        normals: take(3*nn), normalIndices: ids(nn ? 3*nf : 0),
+        uv: take(2*nt), uvIndices: ids(nt ? 3*nf : 0),
+        degenerateFaces: ids(nd), crossingLines: ids(nc), incompleteLines: ids(ni),
+    };
+}
+
+// Telemetry from demo_VEH_Controller_DLC. Supply the steering input used by
+// the current step, plus forward speed and local lateral acceleration in SI.
+export async function createLaneChangeMonitor(source, dt) {
+    const wasm = await instantiate(source);
+    check(Number.isFinite(dt) && wasm.lane_monitor_init?.(dt));
+    return {
+        reset() { check(wasm.lane_monitor_reset()); },
+        advance(speed, lateral, steering) {
+            check([speed, lateral, steering].every(Number.isFinite));
+            const n = wasm.lane_monitor_advance(speed, lateral, steering);
+            check(n === 4);
+            const [meanSpeed, lateralAcceleration, steeringAngle, steeringRate] = geometryResult(wasm, n);
+            return { meanSpeed, lateralAcceleration, steeringAngle, steeringRate };
+        },
+    };
 }

@@ -1,0 +1,14 @@
+name	line	rust	js	evidence
+ChTimestepperHHT(ChIntegrableIIorder* intgr = nullptr)	54	rust/src/constrained_hht.rs Hht::default and AdaptiveHht::default	createSliderAssembly defaults	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — Defaults α −0.2 and six adaptive Newton corrections. Model borrowed or owned, no nullable C++ identity.
+GetType() const	57	missing	missing	missing — Type selected via API, no dynamic GetType query.
+GetIntegrable() const	60	rust/src/constrained_hht.rs State::step_controlled model argument	createSliderAssembly owns model	missing — No raw integrable handle exposed.
+SetAlpha(double val)	70	rust/src/constrained_hht.rs Hht.alpha and AdaptiveHht.alpha	createSliderAssembly alpha	rust/tests/slider_control.rs + rust/tests/slider_control.mjs — Valid range [−1/3,0]. Rust settings reject out-of-range values instead of clamping.
+GetAlpha()	73	rust/src/constrained_hht.rs Hht.alpha and AdaptiveHht.alpha	createSliderAssembly alpha input	missing — No JS getter yet.
+ArchiveOut(ChArchiveOut& archive)	76	missing	missing	missing — No JSON settings export yet.
+ArchiveIn(ChArchiveIn& archive)	79	missing	missing	missing — No JSON settings import yet.
+InitializeStep()	88	rust/src/constrained_hht.rs State::step_controlled	createSliderAssembly.stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — Full planar assembly, state and previous multipliers retained between intervals.
+PrepareStep()	95	rust/src/constrained_hht.rs State::trial	createSliderAssembly.stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — Previous reactions, predictor, time-dependent forcing and weights. Adaptive EVERY_ITERATION.
+Increment()	102	rust/src/constrained_hht.rs State::trial, rust/src/constrained_hht/slider.rs AssemblyModel	createSliderAssembly.stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — 3509 Newton corrections, Lock and Mate, rotating frame and full multiplier basis. Diagonal mass Schur complement.
+ResetStep()	107	rust/src/nonlinear/control.rs StepControl::advance	createSliderAssembly.stepControlled	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — All 20 rejections matched and invalid intervals preserve last state.
+AcceptStep()	111	rust/src/constrained_hht.rs ControlledStep.substeps	createSliderAssembly.stepControlled substeps	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — Compared all 856 accepted endpoints against C++.
+FinalizeStep()	116	rust/src/constrained_hht/slider.rs SliderAssembly::state	createSliderAssembly.state	rust/tests/slider_assembly.rs + rust/tests/slider_assembly.mjs — Final state matches last accepted endpoint. No engine-wide scatter callbacks.

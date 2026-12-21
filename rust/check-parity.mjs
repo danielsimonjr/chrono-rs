@@ -73,6 +73,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid Chrono data path concatenation");
             continue;
         }
+        if (name === "core-members") {
+            const [tag, item, initial, edited] = fields;
+            const isTag = value => /^-?\d+$/.test(value) && Number(value) >= -2147483648 && Number(value) <= 2147483647;
+            assert.ok(/^Ch[A-Za-z0-9_]+$/.test(tag) && /^_obj_\d+$/.test(item) &&
+                isTag(initial) && isTag(edited), "Invalid archive item");
+            continue;
+        }
         if (name === "core-factory") {
             const [tag, version, ...traits] = fields;
             assert.ok(/^Ch[A-Za-z0-9_]+$/.test(tag) && /^\d+$/.test(version) &&
@@ -234,6 +241,14 @@ for (const path of [
     "src/chrono/solver/ChKRMBlock.h",
     "src/chrono/solver/ChSolverLumped.h",
     "src/chrono/solver/ChSolverLumpedPSOR.h",
+    "src/chrono/core/ChAlignedAllocator.h",
+    "src/chrono/core/ChApiCE.h",
+    "src/chrono/core/ChChrono.h",
+    "src/chrono/core/ChPlatform.h",
+    "src/chrono/core/ChTemplateExpressions.h",
+    "src/chrono/core/ChTypes.h",
+    "src/chrono/physics/ChShaftBodyConstraint.h",
+    "src/chrono/timestepper/ChTimestepperHHT.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));
@@ -242,6 +257,14 @@ for (const path of [
     for (const [name, line, rust, js, evidence] of rows) {
         declarations.push([path, line, name, rust, js, evidence]);
     }
+}
+if (full) {
+    const core = "src/chrono/core/";
+    const headers = readdirSync(file(core)).filter(name => name.endsWith(".h"));
+    for (const header of headers) {
+        assert.ok(audits.has(core + header), `Add a declaration review for ${header}`);
+    }
+    assert.ok(report.replace(/\s+/g, " ").includes(`include all ${headers.length} headers in`), "Update the core header count");
 }
 const auditIndex = "rust/audits/README.md";
 assert.deepEqual([...audits.values()].map(a => a.file).sort(),

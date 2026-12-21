@@ -31,6 +31,8 @@ use super::{resolve, vertex_index, Error, TriangleMesh, Vec3};
 #[derive(Clone, Debug)]
 pub struct ConnectedAsset {
     pub mesh: TriangleMesh,
+    /// Archive provenance only. Reading an archive never opens this path.
+    pub filename: String,
     pub normals: Vec<Vec3>,
     pub normal_indices: Vec<[Option<usize>; 3]>,
     pub uv: Vec<[f64; 2]>,
@@ -66,6 +68,52 @@ impl ConnectedAsset {
         load_uv: bool,
         limit: usize,
     ) -> Result<Self, Error> {
+        let report = ObjReport::read(text, load_normals, load_uv, limit, true)?;
+        Ok(Self {
+            normals: report.normals,
+            normal_indices: report.normal_indices,
+            uv: report.uv,
+            uv_indices: report.uv_indices,
+            ..Self::new(TriangleMesh::new(report.vertices, report.indices)?)
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+/// Raw Wavefront data for comparing assets with Chrono's reader before
+/// collision validation. This can contain degenerate or intersecting faces.
+/// Use [ConnectedAsset::from_obj] to obtain a validated triangle mesh.
+pub struct ObjReport {
+    pub vertices: Vec<Vec3>,
+    pub indices: Vec<[usize; 3]>,
+    pub normals: Vec<Vec3>,
+    pub normal_indices: Vec<[Option<usize>; 3]>,
+    pub uv: Vec<[f64; 2]>,
+    pub uv_indices: Vec<[Option<usize>; 3]>,
+    /// Zero-based output triangles with no area.
+    pub degenerate_faces: Vec<usize>,
+    /// One-based source lines with non-adjacent boundary edges touching or crossing.
+    pub crossing_lines: Vec<usize>,
+    /// One-based source lines where Chrono's ear clipping stopped early.
+    pub incomplete_lines: Vec<usize>,
+}
+
+impl ObjReport {
+    /// Keep all emitted triangles and report problematic geometry. Invalid
+    /// references, non-finite input and work limits are still errors.
+    pub fn from_obj(text: &str, load_normals: bool, load_uv: bool) -> Result<Self, Error> {
+        Self::read(text, load_normals, load_uv, usize::MAX, false)
+    }
+
+    pub(crate) fn read(
+        text: &str,
+        load_normals: bool,
+        load_uv: bool,
+        limit: usize,
+        strict: bool,
+    ) -> Result<Self, Error> {
+        let mut crossing_lines = Vec::new();
+        let mut incomplete_lines = Vec::new();
         let mut vertices = Vec::new();
         let mut normals = Vec::new();
         let mut uv = Vec::new();
@@ -125,7 +173,14 @@ impl ConnectedAsset {
                             normal: attribute(normals.len())?,
                         });
                     }
-                    triangulate(polygon, &vertices, &mut faces, &mut budget).ok_or(err)?;
+                    let outcome = triangulate(polygon, &vertices, &mut faces, &mut budget, strict)
+                        .ok_or(err)?;
+                    if outcome.crossing {
+                        crossing_lines.push(i + 1);
+                    }
+                    if outcome.incomplete {
+                        incomplete_lines.push(i + 1);
+                    }
                 }
                 _ => (),
             }
@@ -155,15 +210,33 @@ impl ConnectedAsset {
                 uv_indices.push(face.map(|c| c.uv));
             }
         }
+        if indices.is_empty() && incomplete_lines.is_empty() {
+            return Err(Error::Empty);
+        }
+        let mut degenerate_faces = Vec::new();
+        if !strict {
+            for (i, &face) in indices.iter().enumerate() {
+                let [a, b, c] = face.map(|id| vertices[id]);
+                if (b - a).cross(c - a).norm() < f64::MIN_POSITIVE {
+                    degenerate_faces.push(i);
+                }
+            }
+        }
         Ok(Self {
+            vertices,
+            indices,
             normals,
             normal_indices,
             uv,
             uv_indices,
-            ..Self::new(TriangleMesh::new(vertices, indices)?)
+            degenerate_faces,
+            crossing_lines,
+            incomplete_lines,
         })
     }
+}
 
+impl ConnectedAsset {
     /// STL facets share exact vertex positions. Normals, if requested, are
     /// recomputed from winding and each face references one normal three times.
     pub fn from_stl(bytes: &[u8], load_normals: bool) -> Result<Self, String> {
@@ -257,12 +330,20 @@ fn inside(p: Point, t: [Point; 3]) -> bool {
     hit
 }
 
+#[derive(Default)]
+struct PolygonStatus {
+    crossing: bool,
+    incomplete: bool,
+}
+
 fn triangulate(
     mut polygon: Vec<Corner>,
     vertices: &[Vec3],
     faces: &mut Vec<[Corner; 3]>,
     budget: &mut usize,
-) -> Option<()> {
+    strict: bool,
+) -> Option<PolygonStatus> {
+    let mut status = PolygonStatus::default();
     let n = polygon.len();
     if n < 3 {
         return None;
@@ -278,7 +359,10 @@ fn triangulate(
             area += (a[0] * b[1] - a[1] * b[0]) * 0.5;
             for j in i + 2..n {
                 if (j + 1) % n != i && crosses(xyz(i), xyz(i + 1), xyz(j), xyz(j + 1)) {
-                    return None;
+                    if strict {
+                        return None;
+                    }
+                    status.crossing = true;
                 }
             }
         }
@@ -305,7 +389,13 @@ fn triangulate(
             if cross * area < 0. || (3..m).any(|k| inside(p[(start + k) % m], t)) {
                 rejected += 1;
                 if rejected >= m {
-                    return None;
+                    if strict {
+                        return None;
+                    }
+                    // Chrono keeps the ears emitted so far. The remaining
+                    // polygon does not produce a final triangle.
+                    status.incomplete = true;
+                    return Some(status);
                 }
                 start += 1;
                 continue;
@@ -317,5 +407,5 @@ fn triangulate(
         }
     }
     faces.push(polygon.try_into().ok()?);
-    Some(())
+    Some(status)
 }
