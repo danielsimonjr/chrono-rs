@@ -107,6 +107,18 @@ assert.deepEqual(mapped, new Set([...fixtures].filter(name => name.startsWith("c
 assert.ok(report.includes(`[core reference tables](#reference-replays) contain ${samples} samples`),
     `Update the core sample count to ${samples}`);
 
+// A mapped source has a paired regression for at least one operation.
+// Require a new comparison when a C++ function implementation is added.
+const functionDir = "src/chrono/functions";
+const functionFiles = [...cppFiles].filter(path => path.startsWith(functionDir + "/") && path.endsWith(".cpp"));
+if (full) {
+    const implementations = readdirSync(file(functionDir)).filter(f => f.endsWith(".cpp"));
+    for (const f of implementations) {
+        assert.ok(cppFiles.has(`${functionDir}/${f}`), `Add a paired regression and mapping for ${f}`);
+    }
+}
+assert.ok(sources.includes(`All ${functionFiles.length} implementation files`),
+    "Update the mapped function count in PARITY.md");
 const summary = [
     "<!-- inventory:start -->",
     "| Priority | Partial | Missing | Complete |",

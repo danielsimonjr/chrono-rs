@@ -4959,6 +4959,69 @@ console.log(drive.evaluate(turn.duration / 2));
   `sample(time)` to read the resulting state. The rotation mode does
   not support second-order hold.
 
+### Composing motion functions
+
+The following example joins two ramps, drives a position along the X
+axis and samples the speed. The second segment uses its own local time.
+The continuity flag `c0` shifts its initial value to match the first
+segment's final value.
+
+```js
+import { createScalarFunctions, createSequence, createPositionXYZ } from "./chrono.mjs";
+const source = await WebAssembly.compileStreaming(fetch("./chrono_rs.wasm"));
+const f = await createScalarFunctions(source);
+const travel = await createSequence(source, [
+    { duration: 2, sample: t => f.ramp(t, 0, 3) },
+    { duration: 1, sample: t => f.ramp(t, 0, -1), c0: true }
+]);
+const move = await createPositionXYZ(source, { x: t => travel.sample(t) });
+console.log(move.evaluate(2.5)); // X position 5.5 and X velocity -1
+```
+
+- `functions` and `createScalarFunctions` return four entries per sample
+  for the value, velocity, acceleration and jerk. JavaScript exposes
+  `constant`, `ramp`, `sine`, `polynomial`, `poly23`, `poly345`,
+  `cycloidal`, `sineStep` and `interpolate`. For repeated queries,
+  `interpolator(points, extrapolate)` snapshots the input table and
+  returns a function. Up to one million points or polynomial coefficients
+  are accepted in JavaScript. Coefficients start with the constant term.
+  Use `chronoPolynomial` or Rust's `chrono_polynomial` to reproduce
+  Chrono's sums of powers and numerical third derivative.
+- `functions::sample` and `createFunctionLambda(source, f)` compute
+  forward differences for a scalar callback. Use a pure function as it
+  can be evaluated several times per sample. `function_operator::Operator`
+  and `createFunctionOperator(source, kind, first, second, options)`
+  combine scalar callbacks. Supported kinds are `add`, `sub`, `mul`, `div`,
+  `pow`, `max`, `min`, `modulo`, `abs`, `compose`, `mirror`, `repeat` and
+  `derivative`. Both JavaScript wrappers return a callable function with
+  a `sample(x)` method. Pass the reflection `axis`, the repetition
+  `start`, `width` and `shift`, or an analytic `derivative` in options.
+- `sequence::Sequence` and `createSequence` join positive-duration
+  segments, each with a four-entry local sample callback or `fillet: true`.
+  The optional `c0`, `c1`, `c2` flags correct value, slope and second
+  derivative at joins. A join belongs to the new segment. Use `weight(t)`
+  to read the segment weight and `{ start, clamped }` to set the start
+  and final value behavior. Rebuild the sequence after editing a segment.
+- `function_analysis` and `createFunctionAnalysis(source)` offer
+  `analyze(f, xmin, xmax, step, derivative)` and
+  `sampleUpTo(f, xmin, xmax, step, order)`. Callbacks supply all four
+  entries. Analysis reports minimum, maximum, mean, root mean square and
+  integral over complete steps. Chrono's maximum for an all-negative
+  signal is the smallest positive normal double. Sampling is limited to
+  one million points.
+- `position_law` and `createPositionFunction(source, callback)` support
+  a callback returning XYZ. `createPositionXYZ` takes separate scalar
+  samples. `createPositionLine(source, { line, space })` accepts a spline
+  or timed path. The space law controls position and velocity, while
+  acceleration uses the unmodified curve at time t and t ± 0.0001.
+  For a bounded curve these arguments must stay inside its domain.
+- `cam::Cam` and `createCam(source, options)` support `translatingInline`,
+  `translatingOffset`, `translatingFlat`, `oscillatingRoller` and
+  `oscillatingFlat` follower types. The `motion` callback receives radians.
+  `evaluate(u)` takes a normalized revolution and returns the point,
+  pressure angle and signed radius of curvature. See the
+  [cam tests](tests/core_cam.mjs) for the five parameter sets.
+
 ### Geometry, colors and rotating shafts
 
 - `await parseCollada(source, asset)` accepts static indexed triangle scenes as text or bytes and returns the same fields as `parseObj` in Z-up metres.
@@ -5508,9 +5571,9 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 
 | C++ area | Rust implementation | Current limits |
 | --- | --- | --- |
-| core, functions | Vectors, quaternions, frames, [motion profiles and paths](#motion-profiles-and-paths), [splines, rotations and quadrature](#core-numerics) | Double precision. Polynomial third derivatives use the analytic formula. |
+| core, functions | Vectors, quaternions, frames, [function composition](#composing-motion-functions), [motion profiles and paths](#motion-profiles-and-paths), [splines, rotations and quadrature](#core-numerics) | Double precision. Polynomial jerk defaults to the analytic formula. Compatibility mode uses forward differences. |
 | input_output | [ASCII component checkpoint exchange](#curves-elements-and-component-state) | Ordered bodies and shafts with no joints. |
-| geometry, collision | Primitive properties and queries, spline curves and rational surface patches, two-sided triangle surfaces against all four primitives | Linear penalty, smooth Hooke, Hertz, Plain Coulomb or non-smooth impulses with Coulomb friction. Mesh pairs use swept, oriented triangles and discrete contact tests. Dense overlaps may require quadratic storage. |
+| geometry, collision | Primitive properties and queries, planar cams, spline curves and rational surface patches, two-sided triangle surfaces against all four primitives | Linear penalty, smooth Hooke, Hertz, Plain Coulomb or non-smooth impulses with Coulomb friction. Mesh pairs use swept, oriented triangles and discrete contact tests. Dense overlaps may require quadratic storage. |
 | particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes, capsules and cylinders with a fixed source pose. Up to 2,048 active particles. |
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors, gears and rack-and-pinion drives | Standalone rigid bodies use diagonal local inertia. Coupled mesh bodies support full tensors. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | hydraulics | Two- and three-volume actuators, directional valve, throttle and cylinder end stops | Prescribed motion, one translating load or two rigid-body anchors. Explicit coupling requires small steps. |

@@ -1,6 +1,6 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
 //! Tabulated cumulative integral following ChFunctionIntegral.
-use crate::functions::{forward_derivative, Sample};
+use crate::functions::{self, Sample};
 
 /// First integral with linear interpolation between uniformly spaced samples.
 /// The C++ implementation always performs one trapezoidal pass.
@@ -68,9 +68,6 @@ impl Integral {
     /// GetVal and the first three numerical derivatives from ChFunction.
     /// At jumps the one-sided difference may be large or overflow.
     pub fn sample(&self, x: f64) -> Sample {
-        let f = |x| self.value(x);
-        let d1 = |x| forward_derivative(f, x);
-        let d2 = |x| forward_derivative(d1, x);
-        [f(x), d1(x), d2(x), forward_derivative(d2, x)]
+        functions::sample(|t| self.value(t), x)
     }
 }

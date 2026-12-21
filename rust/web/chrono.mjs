@@ -6607,3 +6607,302 @@ export async function createSetpoint(source, kind = "scalar") {
         } : {}),
     };
 }
+
+// Standalone scalar laws share the Rust functions used by the native library.
+export async function createScalarFunctions(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.scalar_sample === "function" && typeof wasm.scalar_table === "function");
+    const sample = (kind, ...inputs) => {
+        check(inputs.every(Number.isFinite));
+        return Array.from(geometryResult(wasm, wasm.scalar_sample(kind, ...inputs, 0, 0, 0, 0)));
+    };
+    let current;
+    function polynomial(kind, x, coefficients) {
+        check((Array.isArray(coefficients) || ArrayBuffer.isView(coefficients)) &&
+            coefficients.length > 0 && coefficients.length <= 1_000_000);
+        writeVectors(wasm, wasm.mesh_values, coefficients);
+        return sample(kind, x);
+    }
+    function interpolator(points, extrapolate = false) {
+        check(Array.isArray(points) && points.length <= 1_000_000 && typeof extrapolate === "boolean");
+        const pairs = new Float64Array(2 * points.length);
+        for (let i = 0; i < points.length; i++) {
+            const p = points[i];
+            check(p?.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]));
+            pairs[2 * i] = p[0];
+            pairs[2 * i + 1] = p[1];
+        }
+        // Keep only one compiled table in Wasm. Each closure owns a snapshot
+        // of its input so callers can switch between independent functions.
+        function select() {
+            if (current === pairs) return;
+            writeVectors(wasm, wasm.mesh_values, pairs);
+            check(wasm.scalar_table(extrapolate));
+            current = pairs;
+        }
+        select();
+        return x => {
+            select();
+            return sample(8, x);
+        };
+    }
+    return {
+        constant: value => sample(0, value),
+        ramp: (x, intercept, slope) => sample(1, x, intercept, slope),
+        sine: (x, amplitude, hz, phase = 0, shift = 0) => sample(2, x, amplitude, hz, phase, shift),
+        polynomial: (x, coefficients) => polynomial(3, x, coefficients),
+        chronoPolynomial: (x, coefficients) => polynomial(9, x, coefficients),
+        poly23: (x, amplitude, start, end) => sample(4, x, amplitude, start, end),
+        poly345: (x, height, width) => sample(5, x, height, width),
+        cycloidal: (x, height, width) => sample(6, x, height, width),
+        sineStep: (x, x1, y1, x2, y2) => sample(7, x, x1, y1, x2, y2),
+        interpolator,
+        interpolate: (x, points, extrapolate) => interpolator(points, extrapolate)(x)
+    };
+}
+
+// Callbacks return [value, velocity, acceleration, jerk]. Copy the grid before
+// invoking user code so nested analysis cannot overwrite the current samples.
+export async function createFunctionAnalysis(source) {
+    const wasm = await instantiate(source);
+    function grid(f, xmin, xmax, step, table) {
+        check(typeof f === "function" && [xmin, xmax, step].every(Number.isFinite));
+        const size = wasm.analysis_grid(xmin, xmax, step, table);
+        check(size > 0);
+        return size === 1 ? [] : geometryResult(wasm, size - 1);
+    }
+    function sampleAt(f, x) {
+        const values = f(x);
+        check((Array.isArray(values) || ArrayBuffer.isView(values)) && values.length === 4);
+        return values;
+    }
+    return {
+        // Chrono seeds max with 2^-1022, even for all-negative data.
+        // squaredMean is RMS. Integral includes only complete trapezoids.
+        analyze(f, xmin, xmax, step, derivative = 0) {
+            check(Number.isInteger(derivative) && derivative >= -2147483648 && derivative <= 2147483647);
+            const index = derivative >= 1 && derivative <= 3 ? derivative : 0;
+            const values = grid(f, xmin, xmax, step, 0);
+            for (let i = 0; i < values.length; ++i) {
+                const value = sampleAt(f, values[i])[index];
+                check(Number.isFinite(value));
+                values[i] = value;
+            }
+            writeVectors(wasm, wasm.mesh_values, values);
+            const data = geometryResult(wasm, wasm.analysis_statistics(step));
+            const [count, max, min, mean, squaredMean, integral] = data;
+            return { count, max, min, mean, squaredMean, integral };
+        },
+        // SampleUpToDerN truncates (xmax - xmin) / step to get the row count.
+        sampleUpTo(f, xmin, xmax, step, order = 0) {
+            check(Number.isInteger(order) && order >= 0 && order <= 3);
+            return Array.from(grid(f, xmin, xmax, step, 1), x => {
+                const row = Array.from(sampleAt(f, x)).slice(0, order + 1);
+                check(row.every(Number.isFinite));
+                return [x, ...row];
+            });
+        },
+    };
+}
+
+// Compose scalar callbacks using Chrono's operator and forward-difference
+// rules. For "derivative", options.derivative can supply the analytic slope.
+export async function createFunctionOperator(source, kind, first, second, options = {}) {
+    const code = ["add", "sub", "mul", "div", "pow", "max", "min", "modulo",
+        "abs", "compose", "mirror", "repeat", "derivative"].indexOf(kind);
+    const binary = code < 8 || code === 9;
+    check(code >= 0 && typeof first === "function" && (!binary || typeof second === "function"));
+    const { axis = 0, start = 0, width = 1, shift = 0, derivative } = options;
+    const params = code === 10 ? [axis, 1, 0] : [start, width, shift];
+    check(params.every(Number.isFinite) && (code !== 11 || width > 0));
+    check(derivative === undefined || typeof derivative === "function");
+    const wasm = await instantiate(source);
+    const { finite, difference, wrap } = scalarDifferences(wasm);
+    function value(x) {
+        finite(x);
+        if (code === 12) return derivative ? finite(derivative(x)) : difference(first, x, 1);
+        const b = binary ? finite(second(x)) : 0;
+        const argument = finite(wasm.operator_argument(code, x, b, ...params));
+        return finite(wasm.operator_combine(code, finite(first(argument)), b));
+    }
+    return wrap(value);
+}
+
+// ChFunctionSequence. Supply a deterministic sample(localTime) returning
+// [value, d1, d2, d3] per segment, or fillet:true for an automatic cubic.
+export async function createSequence(source, segments, options = {}) {
+    check(Array.isArray(segments) && segments.length > 0 && segments.length <= 100_000);
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const { start = 0, clamped = false, ...unknown } = options;
+    check(!Object.keys(unknown).length && Number.isFinite(start) && typeof clamped === "boolean");
+    const callbacks = [], data = new Float64Array(11 * segments.length);
+    function read(i, t) {
+        const callback = callbacks[i];
+        const result = callback(t);
+        check(result?.length === 4);
+        const values = Array.from(result);
+        check(values.length === 4 && values.every(Number.isFinite));
+        return values;
+    }
+    for (const [i, segment] of segments.entries()) {
+        check(Object.prototype.toString.call(segment) === "[object Object]");
+        const { duration, weight = 1, c0 = false, c1 = false, c2 = false,
+            fillet = false, sample, ...rest } = segment;
+        check(!Object.keys(rest).length && Number.isFinite(duration) && duration > 0 && Number.isFinite(weight));
+        check([c0, c1, c2, fillet].every(v => typeof v === "boolean"));
+        check(fillet ? sample === undefined : typeof sample === "function");
+        callbacks.push(sample);
+        data.set([duration, weight, c0 | c1 << 1 | c2 << 2 | fillet << 3], 11 * i);
+        if (!fillet) {
+            data.set(read(i, 0), 11 * i + 3);
+            data.set(read(i, duration), 11 * i + 7);
+        }
+    }
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, data);
+    const end = wasm.sequence_new(start, clamped);
+    check(Number.isFinite(end));
+    return {
+        start, end,
+        weight(x) {
+            check(Number.isFinite(x));
+            return wasm.sequence_weight(x);
+        },
+        sample(x) {
+            check(Number.isFinite(x));
+            const requests = geometryResult(wasm, wasm.sequence_requests(x));
+            const values = [];
+            for (let i = 0; i < requests.length; i += 2) {
+                if (requests[i] >= 0) values.push(...read(requests[i], requests[i + 1]));
+            }
+            writeVectors(wasm, wasm.mesh_values, values);
+            return Array.from(geometryResult(wasm, wasm.sequence_sample(x)));
+        },
+    };
+}
+
+async function positionLaw(source, mode, position, inputs) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.position_law_sample === "function");
+    return {
+        position(t) {
+            check(Number.isFinite(t));
+            return vector(position(t));
+        },
+        evaluate(t) {
+            check(Number.isFinite(t));
+            writeVectors(wasm, wasm.mesh_values, ...inputs(t));
+            const size = wasm.position_law_sample(mode);
+            check(size === 9);
+            const values = Array.from(geometryResult(wasm, size));
+            return { position: values.slice(0, 3), velocity: values.slice(3, 6), acceleration: values.slice(6) };
+        },
+    };
+}
+
+// Each position callback supplies XYZ. ChFunctionPosition uses two successive
+// forward differences, each with step 1e-4, for the default acceleration.
+export async function createPositionFunction(source, position) {
+    check(typeof position === "function");
+    return positionLaw(source, 0, position, t => [
+        vector(position(t)), vector(position(t + 1e-4)), vector(position(t + 1e-4 + 1e-4)),
+    ]);
+}
+
+// Scalar laws supply [value, first derivative, second derivative]. Accept the
+// four-component samples from Chrono profiles, ignoring the third derivative.
+function positionScalar(law, t) {
+    const s = law(t);
+    check((Array.isArray(s) || ArrayBuffer.isView(s)) && (s.length === 3 || s.length === 4));
+    return vector([s[0], s[1], s[2]]);
+}
+
+export async function createPositionXYZ(source, options = {}) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const zero = () => [0, 0, 0];
+    const { x = zero, y = zero, z = zero, ...unknown } = options;
+    const axes = [x, y, z];
+    check(!Object.keys(unknown).length && axes.every(f => typeof f === "function"));
+    const samples = t => axes.map(f => positionScalar(f, t));
+    return positionLaw(source, 1, t => samples(t).map(s => s[0]), samples);
+}
+
+// Accept a LinePath, LineBSpline or Nurbs object. ChFunctionPositionLine
+// differences the original line at t for acceleration, even with a space law.
+export async function createPositionLine(source, options = {}) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const zero = () => [0, 0, 0];
+    const { line = { evaluate: zero, tangent: zero }, space = t => [t, 1, 0], ...unknown } = options;
+    check(!Object.keys(unknown).length && typeof space === "function" &&
+        typeof line?.evaluate === "function" && typeof line.tangent === "function");
+    const at = u => vector(line.evaluate(u));
+    return positionLaw(source, 2, t => at(positionScalar(space, t)[0]), t => {
+        const [u, speed] = positionScalar(space, t);
+        return [at(u), vector(line.tangent(u)), [speed], at(t - 1e-4), at(t), at(t + 1e-4)];
+    });
+}
+
+// ChLineCam. The motion callback receives radians and returns displacement
+// plus its first two angular derivatives, or a four-entry Chrono sample.
+export async function createCam(source, options) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const { type, origin = [0, 0], phase = 0, negative = false, internal = false,
+        motion = () => [0, 0, 0], ...geometry } = options;
+    const kinds = ["translatingInline", "translatingOffset", "translatingFlat",
+        "oscillatingRoller", "oscillatingFlat"];
+    const kind = kinds.indexOf(type);
+    check(kind >= 0 && typeof negative === "boolean" && typeof internal === "boolean" &&
+        typeof motion === "function" && Number.isFinite(phase) && origin?.length === 2);
+    const [x, y] = Array.from(origin);
+    const names = [
+        ["baseRadius", "rollerRadius"], ["baseRadius", "rollerRadius", "offset"],
+        ["baseRadius"], ["rollerRadius", "armLength", "distance", "angle0"],
+        ["offset", "distance", "angle0"],
+    ][kind];
+    const args = names.map(name => geometry[name]);
+    check(Object.keys(geometry).length === names.length && [x, y, ...args].every(Number.isFinite));
+    while (args.length < 4) args.push(0);
+    const wasm = await instantiate(source);
+    const baseRadius = wasm.cam_new(kind, ...args, x, y, phase, negative, internal);
+    check(Number.isFinite(baseRadius));
+    return {
+        baseRadius,
+        evaluate(u) {
+            check(Number.isFinite(u) && u >= 0 && u <= 1);
+            const value = motion(wasm.cam_motion_angle(u));
+            check((Array.isArray(value) || ArrayBuffer.isView(value)) &&
+                (value.length === 3 || value.length === 4));
+            const law = vector([value[0], value[1], value[2]]);
+            const [px, py, pz, pressureAngle, curvatureRadius] =
+                geometryResult(wasm, wasm.cam_evaluate(u, ...law));
+            return { point: [px, py, pz], pressureAngle, curvatureRadius };
+        },
+    };
+}
+
+
+// ChFunction evaluates numerical derivatives by repeatedly applying
+// the same forward rule. Wasm selects the stencil for each callback.
+function scalarDifferences(wasm) {
+    function finite(value) {
+        check(Number.isFinite(value));
+        return value;
+    }
+    function difference(f, x, order) {
+        const points = geometryResult(wasm, wasm.operator_points(x, order));
+        const values = points.map(t => finite(f(finite(t))));
+        writeVectors(wasm, wasm.mesh_values, values);
+        return finite(wasm.operator_difference(x, order));
+    }
+    function wrap(value) {
+        value.sample = x => [value(x), ...[1, 2, 3].map(order => difference(value, x, order))];
+        return value;
+    }
+    return { finite, difference, wrap };
+}
+
+export async function createFunctionLambda(source, f) {
+    check(typeof f === "function");
+    const { finite, wrap } = scalarDifferences(await instantiate(source));
+    return wrap(x => finite(f(finite(x))));
+}

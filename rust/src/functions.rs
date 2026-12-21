@@ -17,6 +17,23 @@ pub fn forward_derivative(f: impl Fn(f64) -> f64, x: f64) -> f64 {
     (4.0 * (f(x + h) - y) - (f(x + 2.0 * h) - y)) / (2.0 * h)
 }
 
+/// Sample a scalar closure as a ChFunctionLambda. The first three derivatives
+/// are nested forward differences. Prefer analytic derivatives when available.
+pub fn sample(f: impl Fn(f64) -> f64, x: f64) -> Sample {
+    if !x.is_finite() {
+        return INVALID;
+    }
+    std::array::from_fn(|order| difference(&f, x, order))
+}
+
+pub(crate) fn difference(f: &dyn Fn(f64) -> f64, x: f64, order: usize) -> f64 {
+    if order == 0 {
+        f(x)
+    } else {
+        forward_derivative(|t| difference(f, t, order - 1), x)
+    }
+}
+
 pub fn constant(value: f64) -> Sample {
     if value.is_finite() {
         [value, 0.0, 0.0, 0.0]
@@ -64,6 +81,34 @@ pub fn polynomial(x: f64, coefficients: &[f64]) -> Sample {
         p[0] = x * p[0] + c;
     }
     p
+}
+
+/// ChFunctionPoly compatibility mode sums ascending powers and computes
+/// jerk by forward differencing the second derivative. Use [polynomial]
+/// for analytic jerk without subtractive cancellation.
+pub fn chrono_polynomial(x: f64, coefficients: &[f64]) -> Sample {
+    if !x.is_finite() || coefficients.is_empty() || !coefficients.iter().all(|x| x.is_finite()) {
+        return INVALID;
+    }
+    let derivative = |t: f64, order: usize| {
+        let mut sum = 0.;
+        for (i, &c) in coefficients.iter().enumerate().skip(order) {
+            let degree = i as f64;
+            let factor = match order {
+                0 => 1.,
+                1 => degree,
+                _ => degree * (degree - 1.),
+            };
+            sum += factor * c * t.powf((i - order) as f64);
+        }
+        sum
+    };
+    [
+        derivative(x, 0),
+        derivative(x, 1),
+        derivative(x, 2),
+        forward_derivative(|t| derivative(t, 2), x),
+    ]
 }
 
 /// Cubic rise. As in ChFunctionPoly23, the endpoints use the interior derivatives.
