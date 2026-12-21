@@ -192,12 +192,23 @@ pub extern "C" fn chrono_archive_hinges() -> usize {
 
 #[no_mangle]
 pub extern "C" fn chrono_archive_hinge_reaction(i: usize) -> usize {
+    wrench(|sim| sim.hinge_reaction(i))
+}
+
+#[no_mangle]
+pub extern "C" fn chrono_archive_applied_load(i: usize) -> usize {
+    wrench(|sim| sim.applied_load(i))
+}
+
+fn wrench(
+    read: impl FnOnce(&crate::chrono_archive::Simulation) -> Option<crate::math::Wrench>,
+) -> usize {
     LOADED
         .with_borrow_mut(|slot| {
             DATA.with_borrow_mut(|data| {
                 let loaded = slot.as_mut()?;
                 let sim = loaded.simulation()?;
-                let wrench = sim.hinge_reaction(i)?;
+                let wrench = read(sim)?;
                 let f = wrench.force;
                 let t = wrench.torque;
                 data.clear();

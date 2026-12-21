@@ -9,7 +9,7 @@ use chrono_rs::{
     shaft::checkpoint::Train,
     steering::{Rack, RackSpec},
     terrain::Terrain,
-    wheel::{FialaTire, WheelSpec},
+    wheel::{FialaTire, TMeasyTire, WheelSpec},
 };
 
 const CHASSIS: &str = include_str!("../../../data/vehicle/hmmwv/chassis/HMMWV_Chassis.json");
@@ -32,10 +32,10 @@ pub struct Bench {
 }
 
 pub fn vehicle_bench(road: bool) -> Bench {
-    vehicle_bench_with_hubs(road).0
+    vehicle_bench_with_hubs(road, false).0
 }
 
-pub fn vehicle_bench_with_hubs(road: bool) -> (Bench, Vec<usize>) {
+pub fn vehicle_bench_with_hubs(road: bool, stop: bool) -> (Bench, Vec<usize>) {
     let mut world = System::new(-9.81 * Vec3::Z);
     world.joint_solver = Solver::BarzilaiBorwein;
     let mut train = Train::default();
@@ -71,7 +71,7 @@ pub fn vehicle_bench_with_hubs(road: bool) -> (Bench, Vec<usize>) {
     {
         let axle = ReducedSpec::from_json(source)
             .unwrap()
-            .install(
+            .install_with_hubs(
                 &mut world,
                 &mut train,
                 &mut couplings,
@@ -79,13 +79,22 @@ pub fn vehicle_bench_with_hubs(road: bool) -> (Bench, Vec<usize>) {
                 chassis.reference.transform_point(Vec3::X * offset),
                 [spin; 2],
                 steering,
+                stop,
             )
             .unwrap();
         hubs.extend(axle.hubs);
         for i in 0..2 {
             let spindle = axle.spindles[i];
-            let tire = road.then(|| FialaTire::from_json(FIALA).unwrap());
-            let wheel = world.add_wheel(spindle, rim, 0., tire).unwrap();
+            let wheel = if stop {
+                let tire = TMeasyTire::from_json(include_str!(
+                    "../../../data/vehicle/hmmwv/tire/HMMWV_TMeasyTire.json"
+                ))
+                .unwrap();
+                world.add_tmeasy_wheel(spindle, rim, 0., tire).unwrap()
+            } else {
+                let tire = road.then(|| FialaTire::from_json(FIALA).unwrap());
+                world.add_wheel(spindle, rim, 0., tire).unwrap()
+            };
             corners.push((
                 wheel,
                 spindle,

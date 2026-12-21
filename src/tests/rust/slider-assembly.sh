@@ -12,6 +12,10 @@
 # spring stiffness, time, solver call count, lumping error, both planar q/v/a
 # and all ten physical reactions. The bias table includes the final
 # centered and forward constraint bias vectors for each run.
+# --relaxing emits joint, method, request, iteration count (-1 = dynamics
+# step), step, stiffness, time and last interval, outer steps, last solves
+# and setups, HHT internal step and streak (or zero), planar q/v/a and
+# all ten retained physical reactions after relaxation or restart.
 # --hht-frames emits joint, policy case, request, frame flag, target,
 # requested dt, stiffness, final time and step, cumulative outer steps,
 # internal step and streak, accepted and rejected substeps, cumulative
@@ -357,12 +361,22 @@ void hht_frames(int kind, int scenario) {
 }
 
 template <class Model>
-void dynamics(int kind, int method) {
+void dynamics(int kind, int method, bool relaxing=false) {
     Model model;
     auto [support,spring,removed]=prepare(model,.025,true);
     auto system=model.GetSystem();
     assembly_solver(system,0);
-    if (method<6) {
+    std::shared_ptr<Probe> hht;
+    if (method==14) {
+        hht=std::make_shared<Probe>(system.get());
+        system->SetTimestepper(hht);
+        hht->SetAlpha(-.2);
+        hht->SetRelTolerance(1e-5);
+        hht->SetAbsTolerances(1e-8);
+        hht->SetMaxIters(6);
+        hht->SetStepControl(true);
+        hht->SetJacobianUpdateMethod(ChTimestepperImplicit::JacobianUpdate::EVERY_STEP);
+    } else if (method<6) {
         system->SetTimestepper(explicit_stepper(method,system.get()));
     } else if (method<12) {
         std::shared_ptr<ChTimestepperImplicit> stepper;
@@ -403,15 +417,22 @@ void dynamics(int kind, int method) {
     }
     if (system->GetNumSteps()!=0 || system->GetStep()!=.04) throw std::runtime_error("Initial counters");
     int index=0;
-    for (double factor : {1.,3.25,.5,1.25,1.5,2.5,0.,-.25,1e-12,1.,4.25}) {
+    const std::vector<double> requests = relaxing ?
+        std::vector<double>{-1.,1.,-1.,4.,-1.,10.,3.,-1.,0.,-1.} :
+        std::vector<double>{1.,3.25,.5,1.25,1.5,2.5,0.,-.25,1e-12,1.,4.25};
+    for (double factor : requests) {
         const double dt=index>=5 ? 1./256 : 1./128;
         const double target=system->GetChTime()+factor*dt;
         const bool frame=index!=0 && index!=9;
         const double k=index>=3 && index<=5 ? 400 : 10;
-        if (index==4) system->ResetNumSteps();
+        if (!relaxing && index==4) system->ResetNumSteps();
         spring->SetSpringCoefficient(k);
         system->Update(UpdateFlags::UPDATE_ALL);
-        bool success=frame ? system->DoFrameDynamics(target,dt) : system->DoStepDynamics(dt);
+        bool success;
+        if (relaxing)
+            success=factor<0 ? system->DoStepDynamics(dt) : system->DoStaticRelaxing(dt,int(factor));
+        else
+            success=frame ? system->DoFrameDynamics(target,dt) : system->DoStepDynamics(dt);
         if (!success) throw std::runtime_error("Dynamics request failed");
         ChState x(14,system.get());
         ChStateDelta v(12,system.get()), a(12,system.get());
@@ -422,11 +443,14 @@ void dynamics(int kind, int method) {
         system->StateGatherReactions(l);
         if (!x.allFinite() || !v.allFinite() || !a.allFinite() || !l.allFinite())
             throw std::runtime_error("Nonfinite dynamics state");
-        std::cout << kind << ',' << method << ',' << index << ',' << frame << ',' << target
-                  << ',' << dt << ',' << k << ',' << t << ',' << system->GetStep()
+        std::cout << kind << ',' << method << ',' << index;
+        if (relaxing) std::cout << ',' << factor;
+        else std::cout << ',' << frame << ',' << target;
+        std::cout << ',' << dt << ',' << k << ',' << t << ',' << system->GetStep()
                   << ',' << system->GetNumSteps() << ',' << system->GetSolverSolveCount()
-                  << ',' << system->GetSolverSetupCount()
-                  << ',' << x[0] << ',' << x[1] << ',' << 2*std::atan2(x[6],x[3])
+                  << ',' << system->GetSolverSetupCount();
+        if (relaxing) std::cout << ',' << (hht?hht->step():0.) << ',' << (hht?hht->streak():0);
+        std::cout << ',' << x[0] << ',' << x[1] << ',' << 2*std::atan2(x[6],x[3])
                   << ',' << x[7] << ',' << x[8] << ',' << 2*std::atan2(x[13],x[10]);
         for (int j : {0,1,5,6,7,11}) std::cout << ',' << v[j];
         for (int j : {0,1,5,6,7,11}) std::cout << ',' << a[j];
@@ -706,6 +730,13 @@ void run(int kind, int frequency, double amplitude, bool redundant, bool reuse, 
 
 int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
+    if (argc > 1 && std::string(argv[1]) == "--relaxing") {
+        for (int method=0;method<15;method++) {
+            dynamics<ChronoModelL>(0,method,true);
+            dynamics<ChronoModelM>(1,method,true);
+        }
+        return 0;
+    }
     if (argc > 1 && std::string(argv[1]) == "--hht-frames") {
         for (int scenario=0;scenario<4;scenario++) {
             hht_frames<ChronoModelL>(0,scenario);
@@ -809,7 +840,9 @@ int main(int argc, char** argv) {
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$build" -isystem "$eigen" \
     "$tmp/reference.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-if [[ ${3:-} == --hht-frames ]]; then
+if [[ ${3:-} == --relaxing ]]; then
+    OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} "$tmp/reference" --relaxing > "$out/static-relaxing.csv"
+elif [[ ${3:-} == --hht-frames ]]; then
     OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} "$tmp/reference" --hht-frames > "$out/hht-frames.csv"
 elif [[ ${3:-} == --dynamics ]]; then
     OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} "$tmp/reference" --dynamics > "$out/system-dynamics.csv"

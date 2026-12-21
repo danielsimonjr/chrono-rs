@@ -23,7 +23,11 @@ fn close(a: f64, b: f64) {
 
 #[test]
 fn moving_chassis_mirrors_hardpoints_before_mount_offset_and_rotates_wheel_axes() {
-    for (text, steer) in [(FRONT, true), (REAR, false)] {
+    for (text, steer, lock_hubs) in [
+        (FRONT, true, false),
+        (REAR, false, false),
+        (FRONT, true, true),
+    ] {
         let mut spec = ReducedSpec::from_json(text).unwrap();
         if steer {
             spec.camber = -0.08;
@@ -53,8 +57,8 @@ fn moving_chassis_mirrors_hardpoints_before_mount_offset_and_rotates_wheel_axes(
         let location = Vec3::new(1.2, -0.3, 0.1);
         let spin = [4., -7.];
         let axle = spec
-            .install(
-                &mut world, &mut train, &mut links, chassis, location, spin, steering,
+            .install_with_hubs(
+                &mut world, &mut train, &mut links, chassis, location, spin, steering, lock_hubs,
             )
             .unwrap();
         close(axle.track, 2. * spec.spindle.com.y);
@@ -98,15 +102,36 @@ fn moving_chassis_mirrors_hardpoints_before_mount_offset_and_rotates_wheel_axes(
                 b,
                 local_a,
                 local_b,
-                rotation: Rotation::Hinge { axis_a, .. },
+                rotation: hub,
             } = world.joints[axle.hubs[i]]
             else {
                 panic!("missing spindle hinge")
             };
-            assert_eq!((a, b), (axle.uprights[i], axle.spindles[i]));
-            near(upright.point_to_world(local_a), spindle.position);
-            near(spindle.point_to_world(local_b), spindle.position);
-            close(upright.orientation.rotate(axis_a).dot(axis).abs(), 1.);
+            near(
+                world.body(a).unwrap().point_to_world(local_a),
+                spindle.position,
+            );
+            near(
+                world.body(b).unwrap().point_to_world(local_b),
+                spindle.position,
+            );
+            match (lock_hubs, hub) {
+                (true, Rotation::LockRevolute { marker_a, marker_b }) => {
+                    assert_eq!((a, b), (axle.spindles[i], axle.uprights[i]));
+                    for marker in [
+                        spindle.orientation * marker_a,
+                        upright.orientation * marker_b,
+                    ] {
+                        near(marker.rotate(Vec3::X), spindle.orientation.rotate(Vec3::X));
+                        near(marker.rotate(Vec3::Z), -axis);
+                    }
+                }
+                (false, Rotation::Hinge { axis_a, .. }) => {
+                    assert_eq!((a, b), (axle.uprights[i], axle.spindles[i]));
+                    close(upright.orientation.rotate(axis_a).dot(axis).abs(), 1.);
+                }
+                _ => panic!("unexpected spindle joint"),
+            }
 
             for (j, (base, end)) in rods.into_iter().enumerate() {
                 let Joint::DistanceAt {

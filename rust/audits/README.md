@@ -55,8 +55,10 @@ test evidence can still have an implementation.
 | [ChParticleProcessor.h](ChParticleProcessor.h.tsv) | 6 | 1 | 1 | 1 |
 | [ChParticleRemover.h](ChParticleRemover.h.tsv) | 5 | 1 | 1 | 1 |
 | [ChBody.h](ChBody.h.tsv) | 4 | 0 | 0 | 0 |
+| [ChHydraulicActuator.h](ChHydraulicActuator.h.tsv) | 9 | 0 | 0 | 0 |
 | [ChLink.h](ChLink.h.tsv) | 2 | 0 | 0 | 0 |
 | [ChLinkMate.h](ChLinkMate.h.tsv) | 12 | 7 | 7 | 7 |
+| [ChLinkRSDA.h](ChLinkRSDA.h.tsv) | 33 | 15 | 15 | 15 |
 | [ChShaft.h](ChShaft.h.tsv) | 62 | 10 | 10 | 10 |
 | [ChShaftBodyConstraint.h](ChShaftBodyConstraint.h.tsv) | 62 | 8 | 8 | 8 |
 | [ChShaftsAppliedTorque.h](ChShaftsAppliedTorque.h.tsv) | 9 | 3 | 3 | 3 |
@@ -74,7 +76,7 @@ test evidence can still have an implementation.
 | [ChShaftsTorque.h](ChShaftsTorque.h.tsv) | 12 | 5 | 5 | 5 |
 | [ChShaftsTorqueConverter.h](ChShaftsTorqueConverter.h.tsv) | 26 | 3 | 3 | 3 |
 | [ChShaftsTorsionSpring.h](ChShaftsTorsionSpring.h.tsv) | 11 | 3 | 3 | 3 |
-| [ChSystem.h](ChSystem.h.tsv) | 20 | 0 | 0 | 0 |
+| [ChSystem.h](ChSystem.h.tsv) | 21 | 0 | 0 | 0 |
 | [ChKRMBlock.h](ChKRMBlock.h.tsv) | 14 | 1 | 1 | 1 |
 | [ChSolverADMM.h](ChSolverADMM.h.tsv) | 34 | 1 | 1 | 1 |
 | [ChSolverAPGD.h](ChSolverAPGD.h.tsv) | 5 | 0 | 0 | 0 |
@@ -102,7 +104,7 @@ test evidence can still have an implementation.
 | [ChSystem.i](ChSystem.i.tsv) | 22 | 16 | 16 | 16 |
 | [FMU_WheeledVehicle.h](FMU_WheeledVehicle.h.tsv) | 14 | 4 | 4 | 4 |
 | [ChSpindle.h](ChSpindle.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 2582 | 461 | 471 | 466 |
+| **All reviewed declarations** | 2625 | 476 | 486 | 481 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -1,4 +1,4 @@
-//! A free HMMWV chassis carries both reduced wishbones with bare rims or HMMWV Fiala tires.
+//! A free HMMWV chassis carries both reduced wishbones with bare rims or HMMWV Fiala or TMeasy tires.
 //! Compare pre-step tire loads and post-step motion on a split-friction road.
 use chrono_rs::{
     controller::PathSteering,
@@ -431,8 +431,20 @@ fn nominal_and_patch_slip_use_different_speed_thresholds() {
 /// shaft speed, never the reference samples. The brake acts at each hub.
 #[test]
 fn lane_change_with_map_powertrain_and_four_brakes() {
+    drive_with_brakes(false);
+}
+
+/// vehicle-steering.sh --stop. Hold the brake through standstill on split
+/// traction. All state, including tire bristle deflection, carries through
+/// to the subsequent launch.
+#[test]
+fn stop_and_restart_with_four_locking_hubs() {
+    drive_with_brakes(true);
+}
+
+fn drive_with_brakes(stop: bool) {
     use chrono_rs::{
-        brake::{brake_state, set_braking, SimpleBrakeSpec},
+        brake::{brake_speed, brake_state, set_braking, SimpleBrakeSpec},
         powertrain::{ConfiguredPowertrain, DriveMode},
     };
     let (
@@ -445,7 +457,7 @@ fn lane_change_with_map_powertrain_and_four_brakes() {
             corners,
         },
         hubs,
-    ) = vehicle_bench::vehicle_bench_with_hubs(true);
+    ) = vehicle_bench::vehicle_bench_with_hubs(true, stop);
     let dt = 0.002;
     let knots = [(0., 0.), (8., 0.), (24., 3.5), (60., 3.5)].map(|(x, y)| {
         let p = Vec3::new(x, y, 0.);
@@ -453,8 +465,14 @@ fn lane_change_with_map_powertrain_and_four_brakes() {
     });
     let path = BezierCurve::with_controls(knots.to_vec(), false).unwrap();
     let steering = PathSteering::new(path, 5., [0.5, 0.025, 0.001], false).unwrap();
-    let mut driver =
-        ClosedLoopDriver::new(steering, 7.5, [0.4, 0.125, 0.00005], 0.002, 0.03).unwrap();
+    let mut driver = ClosedLoopDriver::new(
+        steering,
+        7.5,
+        [0.4, 0.125, 0.00005],
+        if stop { 0. } else { dt },
+        0.03,
+    )
+    .unwrap();
     driver
         .reset(world.body(base).unwrap().reference_moving_frame().frame)
         .unwrap();
@@ -488,24 +506,36 @@ fn lane_change_with_map_powertrain_and_four_brakes() {
         .enumerate()
         .map(|(i, hub)| {
             let spec = if i < 2 { front } else { rear };
-            spec.install(&mut world, hub, false).unwrap()
+            spec.install(&mut world, hub, stop).unwrap()
         })
         .collect();
-    let mut rows = include_str!("vehicle-lane.csv").lines();
+    let (steps, width, table) = if stop {
+        (1400, 9, include_str!("vehicle-stop.csv"))
+    } else {
+        (3200, 5, include_str!("vehicle-lane.csv"))
+    };
+    let mut rows = table.lines();
     let mut gears = std::collections::BTreeSet::new();
     let mut steering_range = [0_f64; 2];
     let mut last_torque = 0.;
     let mut peaks = [0_f64; 4];
-    for step in 1..=3200 {
-        let desired = match step {
-            1..=2000 => 7.5,
-            2001..=2400 => 5.5,
+    for step in 1..=steps {
+        let hold = stop && (251..=900).contains(&step);
+        let desired = match (stop, step) {
+            (true, _) if hold => 0.,
+            (true, _) => 6.,
+            (false, 1..=2000) => 7.5,
+            (false, 2001..=2400) => 5.5,
             _ => 7.,
         };
         assert!(driver.set_target_speed(desired));
         let frame = world.body(base).unwrap().reference_moving_frame();
         let sample = driver.advance(frame, world.time(), dt).unwrap();
-        let u = sample.inputs;
+        let mut u = sample.inputs;
+        if hold {
+            u.throttle = 0.;
+            u.brake = 1.;
+        }
         let engine_state = engine
             .synchronize(
                 train.shafts[line.drive].speed,
@@ -533,7 +563,17 @@ fn lane_change_with_map_powertrain_and_four_brakes() {
         let external = forces.iter().fold(Vec3::ZERO, |v, &f| v + f)
             - 9.81 * Vec3::Z * world.bodies().iter().map(|b| b.mass()).sum::<f64>();
         assert!((momentum(&world) - old - external * dt).norm() < 1e-7);
-        if step > 4 && step % 40 != 0 && !matches!(step, 2001 | 2002 | 2401) {
+        if stop {
+            for &brake in &brakes {
+                assert_eq!(brake_state(&world, brake).unwrap().locked, hold);
+                if hold {
+                    assert!(brake_speed(&world, brake).unwrap() < 1e-9);
+                }
+            }
+            if step > 4 && step % 20 != 0 && !matches!(step, 250..=252 | 901 | 902) {
+                continue;
+            }
+        } else if step > 4 && step % 40 != 0 && !matches!(step, 2001 | 2002 | 2401) {
             continue;
         }
         let body = world.body(base).unwrap();
@@ -564,9 +604,19 @@ fn lane_change_with_map_powertrain_and_four_brakes() {
         for (i, c) in corners.iter().enumerate() {
             let capacity = brake_state(&world, brakes[i]).unwrap().capacity;
             let torque = world.drive_reaction(brakes[i]).unwrap();
-            assert!((torque.abs() - capacity).abs() < 1e-10);
+            if !hold {
+                assert!((torque.abs() - capacity).abs() < 1e-10);
+            } else if step == 251 {
+                // The new lock supplies the initial angular impulse.
+                assert!(torque.abs() > capacity);
+            }
             data.extend([train.shafts[c.4].speed, capacity]);
             data.extend(xyz(forces[i]));
+            if stop {
+                data.push(f64::from(hold));
+                data.push(brake_speed(&world, brakes[i]).unwrap());
+                data.extend(world.tmeasy_bristles(c.0).unwrap());
+            }
         }
         let expected: Vec<f64> = rows
             .next()
@@ -574,13 +624,14 @@ fn lane_change_with_map_powertrain_and_four_brakes() {
             .split(',')
             .map(|s| s.parse::<f64>().unwrap())
             .collect();
-        assert_eq!(expected.len(), 52);
+        assert_eq!(expected.len(), 32 + 4 * width);
         assert_eq!(data.len(), expected.len());
         for (i, (&got, &target)) in data.iter().zip(&expected).enumerate() {
             let group = match i {
                 0..=13 => 0,
                 14..=27 => 1,
-                j if j >= 32 && (j - 32) % 5 >= 2 => 3,
+                j if j >= 32 && matches!((j - 32) % width, 2..=4) => 3,
+                j if j >= 32 && (j - 32) % width >= 5 => 1,
                 _ => 2,
             };
             let error = (got - target).abs();
@@ -590,17 +641,26 @@ fn lane_change_with_map_powertrain_and_four_brakes() {
                 "step {step} field {i} got {got} expected {target}"
             );
         }
-        if step == 2001 {
-            assert!(u.brake > 0.7 && u.throttle == 0.);
-        }
-        if step == 2401 {
-            assert!(u.brake == 0. && u.throttle > 0.6);
+        match (stop, step) {
+            (true, 251) => assert!(sample.forward_speed > 3.8),
+            (true, 252) => assert!(forces[0].x < forces[1].x - 1000.),
+            (true, 700) => assert!(sample.forward_speed < 0.),
+            (true, 900) => assert!(sample.forward_speed.abs() < 0.03),
+            (true, 901) => assert!(engine.gear() == 1 && u.throttle == 1.),
+            (true, 902) => assert!(engine_state.shaft_torque > 1800.),
+            (false, 2001) => assert!(u.brake > 0.7 && u.throttle == 0.),
+            (false, 2401) => assert!(u.brake == 0. && u.throttle > 0.6),
+            _ => {}
         }
     }
     assert!(rows.next().is_none());
-    assert_eq!(gears.into_iter().collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6]);
-    assert!(steering_range[0] < -0.15 && steering_range[1] > 0.15);
-    let end = world.body(base).unwrap().position;
-    assert!(end.x > 42. && (end.y - 3.5).abs() < 0.01);
+    if stop {
+        assert!(world.body(base).unwrap().velocity.x > 2.9);
+    } else {
+        assert_eq!(gears.into_iter().collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6]);
+        assert!(steering_range[0] < -0.15 && steering_range[1] > 0.15);
+        let end = world.body(base).unwrap().position;
+        assert!(end.x > 42. && (end.y - 3.5).abs() < 0.01);
+    }
     println!("lane errors for controls, chassis, driveline and tire forces: {peaks:?}");
 }

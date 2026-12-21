@@ -4,6 +4,7 @@ use super::{
     NewmarkSettings, Projection, SliderAssembly, StepControl, StepPolicy,
 };
 use crate::constrained_hht::frame_interval;
+use crate::timestepper::ExplicitMethod;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DynamicsMethod {
@@ -56,6 +57,13 @@ pub struct HhtFrameReport {
     pub rejected: usize,
 }
 
+#[derive(Clone, Copy)]
+enum Request {
+    Step,
+    Frame(f64),
+    Relax(usize),
+}
+
 impl SliderAssembly {
     /// Most recently requested step, adjusted for the final interval of
     /// a kinematic or dynamic frame.
@@ -79,7 +87,7 @@ impl SliderAssembly {
         stiffness: f64,
         method: DynamicsMethod,
     ) -> Result<DynamicsReport, LinearError> {
-        self.dynamics(None, step_size, stiffness, method)
+        self.dynamics(Request::Step, step_size, stiffness, method)
     }
 
     /// ChSystem::DoFrameDynamics. The spring setting applies to the full
@@ -91,7 +99,41 @@ impl SliderAssembly {
         stiffness: f64,
         method: DynamicsMethod,
     ) -> Result<DynamicsReport, LinearError> {
-        self.dynamics(Some(frame_time), step_size, stiffness, method)
+        self.dynamics(Request::Frame(frame_time), step_size, stiffness, method)
+    }
+
+    /// ChSystem::DoStaticRelaxing. Advance successively shorter frames
+    /// from rest, retaining positions and reactions and resetting time
+    /// after each frame. A zero iteration count only brings bodies to rest.
+    pub fn do_static_relaxing(
+        &mut self,
+        step_size: f64,
+        num_iterations: usize,
+        stiffness: f64,
+        method: DynamicsMethod,
+    ) -> Result<DynamicsReport, LinearError> {
+        self.dynamics(Request::Relax(num_iterations), step_size, stiffness, method)
+    }
+
+    /// Static relaxation with HHT. The controller carries its internal
+    /// step and streak between relaxation iterations and dynamics restarts.
+    pub fn do_static_relaxing_hht(
+        &mut self,
+        step_size: f64,
+        num_iterations: usize,
+        stiffness: f64,
+        settings: AdaptiveHht,
+        control: &mut StepControl,
+        policy: StepPolicy,
+    ) -> Result<HhtFrameReport, LinearError> {
+        self.hht_dynamics(
+            Request::Relax(num_iterations),
+            step_size,
+            stiffness,
+            settings,
+            control,
+            policy,
+        )
     }
 
     /// With no target perform one ChSystem dynamics step. Otherwise
@@ -102,6 +144,25 @@ impl SliderAssembly {
     pub fn do_hht_dynamics(
         &mut self,
         target: Option<f64>,
+        step_size: f64,
+        stiffness: f64,
+        settings: AdaptiveHht,
+        control: &mut StepControl,
+        policy: StepPolicy,
+    ) -> Result<HhtFrameReport, LinearError> {
+        self.hht_dynamics(
+            target.map_or(Request::Step, Request::Frame),
+            step_size,
+            stiffness,
+            settings,
+            control,
+            policy,
+        )
+    }
+
+    fn hht_dynamics(
+        &mut self,
+        request: Request,
         step_size: f64,
         stiffness: f64,
         settings: AdaptiveHht,
@@ -119,7 +180,7 @@ impl SliderAssembly {
         }
         let mut next_control = *control;
         let (mut accepted, mut rejected) = (0, 0);
-        let dynamics = self.advance_dynamics(target, step_size, stiffness, |next, h| {
+        let dynamics = self.advance_dynamics(request, step_size, stiffness, |next, h| {
             let trace = next.step_with_policy(h, stiffness, settings, &mut next_control, policy)?;
             accepted += trace.report.accepted;
             rejected += trace.report.rejected;
@@ -138,7 +199,7 @@ impl SliderAssembly {
 
     fn dynamics(
         &mut self,
-        target: Option<f64>,
+        request: Request,
         step_size: f64,
         stiffness: f64,
         method: DynamicsMethod,
@@ -146,13 +207,26 @@ impl SliderAssembly {
         if !method.valid() {
             return Err(LinearError::InvalidInput);
         }
-        if let (Some(frame), DynamicsMethod::Projected(_, projection)) = (target, method) {
-            let requested = ((frame - self.state.time) / step_size).ceil();
+        if let DynamicsMethod::Projected(_, projection) = method {
+            let requested = match request {
+                Request::Step => 1.,
+                Request::Frame(frame) => ((frame - self.state.time) / step_size).ceil(),
+                Request::Relax(iterations) => 2. * iterations as f64,
+            };
             if requested * projection.solver.max_iterations as f64 > 1_000_000. {
                 return Err(LinearError::InvalidInput);
             }
         }
-        self.advance_dynamics(target, step_size, stiffness, |next, h| {
+        self.advance_dynamics(request, step_size, stiffness, |next, h| {
+            // Leapfrog scatters the predicted position even though it
+            // samples acceleration at the old time, refreshing the spring.
+            if let DynamicsMethod::Explicit(stepper) | DynamicsMethod::Projected(stepper, _) =
+                method
+            {
+                if stepper.method == ExplicitMethod::Leapfrog {
+                    next.model.rewound_support = None;
+                }
+            }
             match method {
                 DynamicsMethod::Explicit(stepper) => {
                     next.step_explicit(h, stiffness, stepper)?;
@@ -173,7 +247,7 @@ impl SliderAssembly {
 
     fn advance_dynamics(
         &mut self,
-        target: Option<f64>,
+        request: Request,
         step_size: f64,
         stiffness: f64,
         mut step: impl FnMut(&mut Self, f64) -> Result<(), LinearError>,
@@ -182,31 +256,57 @@ impl SliderAssembly {
             || step_size <= 0.
             || !stiffness.is_finite()
             || stiffness < 0.
-            || target.is_some_and(|time| !time.is_finite())
+            || matches!(request, Request::Frame(t) if !t.is_finite())
+            || matches!(request, Request::Relax(iterations) if iterations > 1_000)
         {
             return Err(LinearError::InvalidInput);
         }
         let mut next = self.clone();
-        next.step_size = step_size;
         let mut steps = 0;
-        loop {
-            let h = if let Some(frame) = target {
-                let Some(interval) = frame_interval(next.state.time, frame, step_size, steps)?
-                else {
-                    break;
+        let mut frame = |model: &mut Self, target: Option<f64>| -> Result<(), LinearError> {
+            model.step_size = step_size;
+            loop {
+                let h = if let Some(frame) = target {
+                    let Some(interval) = frame_interval(model.state.time, frame, step_size, steps)?
+                    else {
+                        break;
+                    };
+                    interval
+                } else {
+                    step_size
                 };
-                interval
-            } else {
-                step_size
-            };
-            let time = next.state.time;
-            step(&mut next, h)?;
-            if !next.state.time.is_finite() || next.state.time <= time {
-                return Err(LinearError::NumericalBreakdown);
+                let time = model.state.time;
+                step(model, h)?;
+                if !model.state.time.is_finite() || model.state.time <= time {
+                    return Err(LinearError::NumericalBreakdown);
+                }
+                steps += 1;
+                if target.is_none() {
+                    break;
+                }
             }
-            steps += 1;
-            if target.is_none() {
-                break;
+            Ok(())
+        };
+        match request {
+            Request::Step => frame(&mut next, None)?,
+            Request::Frame(t) => frame(&mut next, Some(t))?,
+            Request::Relax(iterations) => {
+                let time = next.state.time;
+                next.last = HhtCounts::default();
+                for remaining in (1..=iterations).rev() {
+                    let end = time + (step_size * 1.8) * remaining as f64 / iterations as f64;
+                    if !end.is_finite() {
+                        return Err(LinearError::InvalidInput);
+                    }
+                    next.force_to_rest();
+                    frame(&mut next, Some(end))?;
+                    // Until the next StateScatter the first load sample
+                    // retains the previous frame's final support position.
+                    next.model.rewound_support = Some((time, next.state.time));
+                    next.state.time = time;
+                }
+                next.model.rewound_support = None;
+                next.force_to_rest();
             }
         }
         let report = DynamicsReport {
@@ -221,5 +321,13 @@ impl SliderAssembly {
         };
         *self = next;
         Ok(report)
+    }
+
+    // ForceToRest clears both translational and rotational derivatives.
+    // A loaded checkpoint can also cache the original quaternion rates.
+    fn force_to_rest(&mut self) {
+        self.state.velocity.fill(0.);
+        self.state.acceleration.fill(0.);
+        self.restored_rotations = None;
     }
 }

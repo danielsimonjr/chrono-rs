@@ -66,7 +66,20 @@ impl TriangleMesh {
         marked: &[usize],
         threshold: f64,
         max_splits: usize,
+        cost: impl FnMut(usize, usize, &Self) -> f64,
+    ) -> Option<RefinedMesh> {
+        self.refine_with(marked, threshold, max_splits, cost, |_, _, _, _| Some(()))
+    }
+
+    // Notify a channel editor in insertion order with the original faces,
+    // before their corner positions change.
+    pub(super) fn refine_with(
+        &self,
+        marked: &[usize],
+        threshold: f64,
+        max_splits: usize,
         mut cost: impl FnMut(usize, usize, &Self) -> f64,
+        mut split: impl FnMut(&Self, [usize; 2], usize, Option<usize>) -> Option<()>,
     ) -> Option<RefinedMesh> {
         const VISITS: usize = 1 << 20;
         if !threshold.is_finite() || threshold <= 0. || max_splits > 65536 || marked.len() > VISITS
@@ -144,6 +157,7 @@ impl TriangleMesh {
                         }
                     }
                 }
+                split(&mesh, edge, i, other)?;
                 let (first, second) = mesh.bisect(edge, i, other)?;
                 edges.push(edge);
                 for pair in [Some(first), second].into_iter().flatten() {

@@ -4,6 +4,9 @@
 use super::{chain::Constraint, Frame, Member, Motion, Quat, State, Vec3, AXES};
 use std::f64::consts::TAU;
 
+mod spring;
+pub use spring::{HingeSpring, HingeSpringJacobians, HingeSpringState};
+
 /// Revolute mate between distinct, initially coincident nodes. The
 /// supplied world frame defines the hinge's initial local Z axis.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -63,6 +66,7 @@ pub(super) struct Joint {
     local: [Quat; 2],
     arms: [Vec3; 2],
     state: HingeState,
+    spring: spring::Spring,
 }
 
 // P maps the two constrained quaternion multipliers to a physical
@@ -180,6 +184,8 @@ impl Joint {
             force,
             torque,
         };
+        self.spring.track(first, base)?;
+        self.spring_state(nodes)?;
         self.ends(nodes)?;
         Some(())
     }
@@ -261,6 +267,7 @@ impl Motion {
                 arms,
                 local: ids.map(|i| motion.nodes[i].rotation.conjugate() * rotation.normalized()),
                 state: HingeState::default(),
+                spring: spring::Spring::default(),
             };
             joint.ends(&motion.nodes)?;
             motion.hinges.push(joint);

@@ -250,3 +250,126 @@ pub extern "C" fn surface_archive_write() -> usize {
     INPUT.with_borrow_mut(|out| *out = text.into_bytes());
     n
 }
+
+/// The channel record is followed by a face and edge or by the marked
+/// face IDs and an optional linear map. Return extra IDs after the asset.
+#[no_mangle]
+pub extern "C" fn surface_subdivide(
+    refine: bool,
+    threshold: f64,
+    limit: usize,
+    custom: bool,
+) -> usize {
+    let result = DATA.with_borrow(|data| {
+        if data.len() > 1 << 22 || limit > LIMIT {
+            return None;
+        }
+        let mut src = data.as_slice();
+        let asset = read(&mut src)?;
+        if !refine {
+            let &[face, edge] = src else {
+                return None;
+            };
+            return asset.split_edge(index(face)?, index(edge)?);
+        }
+        // Each bisection appends one vertex and at most two face rows.
+        // Bound expansion even with wide custom fields and many passes.
+        let width = |fields: &[MeshProperty]| fields.iter().map(|p| p.kind.width()).sum::<usize>();
+        let growth = width(&asset.vertex_properties) + 2 * width(&asset.face_properties);
+        let limit = limit.min((1 << 22) / growth.max(1));
+        let map = if custom {
+            let (&[a, b, c, d, e, f, g, h, i], rest) = src.split_first_chunk::<9>()?;
+            if !src[..9].iter().all(|x| x.is_finite()) {
+                return None;
+            }
+            src = rest;
+            Some(Matrix([[a, b, c], [d, e, f], [g, h, i]]))
+        } else {
+            None
+        };
+        if src.len() > 4 * LIMIT {
+            return None;
+        }
+        let marked = src.iter().map(|&v| index(v)).collect::<Option<Vec<_>>>()?;
+        if let Some(map) = map {
+            asset.refine_edges_by(&marked, threshold, limit, |a, b, m| {
+                (map * (m.vertices()[b] - m.vertices()[a]))
+                    .norm_squared()
+                    .sqrt()
+            })
+        } else {
+            asset.refine_edges(&marked, threshold, limit)
+        }
+    });
+    let Some(result) = result else {
+        return 0;
+    };
+    let asset = result.asset;
+    if [
+        asset.mesh.vertices().len(),
+        asset.mesh.faces().len(),
+        asset.normals.len(),
+        asset.uv.len(),
+        asset.colors.len(),
+    ]
+    .iter()
+    .any(|&n| n > LIMIT)
+        || write(asset, false).is_none()
+    {
+        return 0;
+    }
+    DATA.with_borrow_mut(|out| {
+        out.extend(result.marked.iter().map(|&i| i as f64));
+        out.extend(result.splits.iter().flatten().map(|&i| i as f64));
+        out.extend([result.marked.len() as f64, result.splits.len() as f64]);
+        out.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn surface_repair(
+    tolerance: f64,
+    drop_collapsed: bool,
+    drop_duplicates: bool,
+    orient: bool,
+) -> usize {
+    let result = DATA.with_borrow(|data| {
+        if data.len() > 1 << 22 {
+            return None;
+        }
+        let mut src = data.as_slice();
+        let asset = read(&mut src)?;
+        if !src.is_empty() {
+            return None;
+        }
+        asset.repair(
+            tolerance,
+            crate::surface::RepairOptions {
+                drop_collapsed,
+                drop_duplicates,
+                orient,
+            },
+        )
+    });
+    let Some(result) = result else {
+        return 0;
+    };
+    if write(result.asset, false).is_none() {
+        return 0;
+    }
+    DATA.with_borrow_mut(|out| {
+        for field in [
+            result.remap,
+            result.kept,
+            result.collapsed,
+            result.duplicates,
+            result.flipped,
+        ] {
+            let n = field.len();
+            out.extend(field.into_iter().map(|id| id as f64));
+            out.push(n as f64);
+        }
+        out.push(result.merged as f64);
+        out.len()
+    })
+}

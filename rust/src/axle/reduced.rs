@@ -3,7 +3,8 @@
 use super::{connect, mirror, Mount};
 use crate::{
     coupled::Couplings,
-    math::Vec3,
+    joints::Joint,
+    math::{Frame, Quat, Vec3},
     physics::{Spring, System},
     shaft::checkpoint::Train,
 };
@@ -45,6 +46,28 @@ impl ReducedSpec {
         spin: [f64; 2],
         steering: Option<usize>,
     ) -> Option<ReducedAxle> {
+        self.install_with_hubs(
+            world, train, couplings, chassis, location, spin, steering, false,
+        )
+    }
+
+    /// Like [Self::install], with a choice of revolute hub. With
+    /// `lock_hubs` true, match ChDoubleWishboneReduced's ChLinkLockRevolute
+    /// markers at the spindle centers. Brakes installed with locking enabled
+    /// can then capture each hub's current pose. False retains the default
+    /// ChLinkRevolute velocity constraints.
+    #[allow(clippy::too_many_arguments)]
+    pub fn install_with_hubs(
+        self,
+        world: &mut System,
+        train: &mut Train,
+        couplings: &mut Couplings,
+        chassis: usize,
+        location: Vec3,
+        spin: [f64; 2],
+        steering: Option<usize>,
+        lock_hubs: bool,
+    ) -> Option<ReducedAxle> {
         if !self.valid() || !location.is_finite() || !spin.into_iter().all(f64::is_finite) {
             return None;
         }
@@ -64,6 +87,18 @@ impl ReducedSpec {
             let u = self.upright;
             let (upright, hub) =
                 mount.add_upright(&mut trial, u, side, self.toe, self.camber, speed)?;
+            if lock_hubs {
+                // Chrono uses spindle first and attaches marker A along
+                // spindle -Y, including any installed toe and camber.
+                let spindle = trial.body(hub.spindle)?;
+                let frame = Frame::new(
+                    spindle.position,
+                    spindle.orientation
+                        * Quat::from_axis_angle(Vec3::X, std::f64::consts::FRAC_PI_2),
+                );
+                trial.joints[hub.joint] =
+                    Joint::lock_revolute(hub.spindle, upright, frame, trial.bodies())?;
+            }
             let mut rod = |support, inboard, outboard| {
                 mount.rod(&mut trial, support, upright, side, [inboard, outboard])
             };

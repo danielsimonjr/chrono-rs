@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
-# bash archive-hinge.sh [--tilted] BUILD OUT [REWRITTEN_CHECKPOINT_DIR]
+# bash archive-hinge.sh [--tilted|--loads] BUILD OUT [REWRITTEN_CHECKPOINT_DIR]
 # Passive XYZ + RX + RY ChLinkMateGeneric with both link orientations.
 # 0 pendulum, 1 driven carrier, 2 driven carrier with passive link added first.
 # --tilted uses a common oblique marker axis, unequal principal inertias and
 # different body orientations. It appends each reported body's local gyro XYZ.
+# --loads adds ChForce to the tilted setup and appends world force and
+# body-local torque about the bob's center, without weight.
 # Rows: case, restart flag, step, time, two bodies (pos, WXYZ, v, world spin),
 # driver torque (zero in case 0), GetReaction2 force and torque in marker 2.
 set -euo pipefail
 mode=hinge
-if [[ ${1:-} == --tilted ]]; then
-    mode=tilted
+if [[ ${1:-} == --tilted || ${1:-} == --loads ]]; then
+    mode=${1#--}
     shift
 fi
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
@@ -32,6 +34,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/physics/ChLinkMate.h"
 #include "chrono/functions/ChFunctionRamp.h"
 #include "chrono/physics/ChBody.h"
+#include "chrono/physics/ChForce.h"
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -101,6 +104,17 @@ void replay(int id, const std::string& path, const std::string& save_at, bool re
                 vec(Vcross(w, body->GetInertia() * w));
             }
         }
+        if (!sys.GetBodies().back()->GetForces().empty()) {
+            ChVector3d force, torque;
+            for (const auto& load : sys.GetBodies().back()->GetForces()) {
+                ChVector3d f, t;
+                load->GetBodyForceTorque(f,t);
+                force += f;
+                torque += t;
+            }
+            vec(force);
+            vec(torque);
+        }
         std::cout << '\n';
     }
 }
@@ -108,7 +122,7 @@ void replay(int id, const std::string& path, const std::string& save_at, bool re
 int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
     const std::string mode = argv[2];
-    const bool tilted = mode == "tilted";
+    const bool tilted = mode != "hinge";
     const auto axes = tilted ? QuatFromAngleY(.45) * QuatFromAngleX(-.31) : QUNIT;
     for (int id = 0; id < 3; ++id) {
         ChSystemNSC sys;
@@ -141,6 +155,26 @@ int main(int argc, char** argv) {
             bob->SetInertiaXX({.35,.45,.4});
         }
         sys.AddBody(bob);
+        if (mode == "loads") {
+            auto load = std::make_shared<ChForce>();
+            bob->AddForce(load);
+            load->SetFrame(id == 1 ? ChForce::WORLD : ChForce::BODY);
+            load->SetAlignment(id == 2 ? ChForce::BODY_DIR : ChForce::WORLD_DIR);
+            load->SetApplicationPointRel({.125,.25,.0625});
+            load->SetApplicationPointModulationY(std::make_shared<ChFunctionRamp>(0.,.75));
+            load->SetForceModulationZ(std::make_shared<ChFunctionRamp>(.125,-8.));
+            load->SetMagnitudeModulation(std::make_shared<ChFunctionRamp>(1.,-24.));
+            load->SetDirAbs(VECT_Y);
+            load->SetForceMagnitude(12.);
+            if (id != 0) {
+                auto torque = std::make_shared<ChForce>();
+                bob->AddForce(torque);
+                torque->SetMode(ChForce::TORQUE);
+                torque->SetAlignment(id == 1 ? ChForce::BODY_DIR : ChForce::WORLD_DIR);
+                torque->SetDirRel(VECT_Z);
+                torque->SetForceMagnitude(-.75);
+            }
+        }
         auto hinge = std::make_shared<ChLinkMateGeneric>(true,true,true,true,true,false);
         hinge->Initialize(id == 2 ? carrier : bob, id == 2 ? bob : carrier, ChFrame<>(ChVector3d(pivot,0.,0.), axes));
         if (id == 1) sys.AddLink(motor);

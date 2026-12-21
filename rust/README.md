@@ -550,7 +550,16 @@ torque about the center of mass in body axes. The first read caches
 all bodies until the next successful step. Read before editing the model.
 The comparison covers gravity, accumulator loads, gyroscopic moments,
 springs and compliant contact. Constraint reactions are excluded.
-Independent checks of mounted wheels, terrain and hydraulics are pending.
+Independent checks of mounted wheels and terrain are pending.
+
+For hydraulic actuators on free or fixed bodies, call
+`world.stepImplicitHydraulics(dt, maxIterations = 50, tolerance = 1e-8)`.
+This advances both the mechanical state and the valve and pressure
+equations. The return value counts corrections. Failed convergence or
+unsupported assemblies leave the state and time unchanged. The implicit
+step does not support contacts or mechanical constraints. To supply an
+externally integrated state use `world.setHydraulicState(id, state)` with
+`spool` and a three-entry `pressure` array. Regular stepping retains RK4.
 
 ### Contact power and work
 
@@ -1038,8 +1047,11 @@ cargo run --locked --offline --example system_archive < rust/tests/core-archive-
   marker Z may be inclined to the body inertia axes. Incident axes on
   each moving body must be parallel. Live checkpoints retain orbital
   velocity and the actual separation of the markers. The reader checks
-  the previous step’s constraints, including clamped drift recovery. Collisions, external loads, visual models,
-  shafts and meshes are excluded.
+  the previous step’s constraints, including clamped drift recovery.
+  Attached `ChForce` records may apply forces and moments with world or
+  body coordinates. `appliedLoad(index)` on the archive simulation sums
+  these records for the zero-based body index. It excludes gravity and
+  reactions. Collisions, visual models, shafts and meshes are excluded.
 - `sample(id, time)` returns the value and three derivatives for constants,
   ramps, sines, polynomials, Poly23, Poly345, cycloidal, constant
   acceleration and operator graphs. Use `set_polynomial` or `setPolynomial`
@@ -1592,6 +1604,11 @@ integration. Pass the returned `control` back in the options to retain
 the step size and success streak. Read the resulting time after each
 frame as the last internal step can overshoot the requested time.
 
+For relaxation call `doStaticRelaxing(stepSize, numIterations, type, options)`.
+The default uses 10 iterations of linearized implicit Euler. The result
+retains the relaxed configuration, reactions and work counters while
+restoring the initial time.
+
 ### Explicit integration and retained Jacobians
 
 `createExplicitStepper(module, {position, velocity, acceleration, timestepperType})`
@@ -1677,6 +1694,13 @@ A nonzero auxiliary rate uses train checkpoint tag 13. Existing tag 12
 records load with zero rate.
 
 ### Three-dimensional Euler beams
+
+Use `frame.setHingeSpring(i, {stiffness, damping, restAngle, actuatorTorque})`
+to add a rotational spring. `hingeSpring(i)` follows the unwrapped rotation
+of B relative to A. Its sign is opposite the revolute mate angle.
+Enable the implicit stiffness and damping terms with
+`setHingeSpringStiff(i, true)` and inspect `hingeSpringJacobians(i)`.
+
 
 For a revolute release pass `hinges` to `createEulerFrame`. Each entry
 has `nodes: [a,b]` at distinct indices and an optional WXYZ `rotation`
@@ -1976,6 +2000,15 @@ The edit algorithms are Rust extensions.
   and family counts. Dense packing with persistent contact is unverified.
 
 ### Inspecting collision assets
+
+`splitConnectedEdge` and `refineConnectedMesh` preserve independent
+corner data, including normal, color and texture seams. To weld a
+connected asset use `repairConnectedMesh(module, asset, tolerance, options)`.
+Optional flags `dropCollapsed`, `dropDuplicates` and `orient` default to
+false. Inspect the returned vertex remap and original face IDs before
+transferring other data. Orientation is determined per component.
+Nested cavities and self-intersections are not detected.
+
 
 To use the nonzero-area triangles emitted by the Chrono OBJ reader,
 choose `surface::ObjSurface::from_obj` or `parseChronoObjSurface`.
@@ -6938,6 +6971,14 @@ After stepping, `planetaryTorques(link)` returns the three torques in shaft orde
 Run `node differential.mjs > differential.csv` in the package to drive two unequally loaded wheels through an open differential. The carrier follows the mean wheel speed. A 6 N·m clutch engages at 1 s, locks the wheels together at 1.5 s and releases at 2 s. From the repository root, run `cargo run --locked --example differential -- path/to/differential.csv` to compare all 500 steps with the native model using t = −1.
 
 ### Driving a vehicle
+
+For a reduced double wishbone use `addReducedAxle` with the final
+`lockHubs` option set to `true` to create lock-capable hubs. The default
+leaves the original hub model unchanged. The [split-grip stop](tests/vehicle_lane.mjs)
+runs the four brakes, steering, rear differential, mapped engine and
+TMeasy tires for 1,400 steps. Steering uses feedback while the test
+overrides the pedals for the emergency stop.
+
 
 `world.brakeSpeed(id)` reports relative angular speed in rad/s.
 For a unique matching lock-revolute hub, `world.setBraking` resets

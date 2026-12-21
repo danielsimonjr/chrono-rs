@@ -198,6 +198,16 @@ pub extern "C" fn hydraulic_command(id: usize, command: f64) -> bool {
     WORLD.with_borrow_mut(|world| world.set_hydraulic_command(id, command))
 }
 
+/// Set the prescribed spool and chamber pressures without advancing time.
+#[no_mangle]
+pub extern "C" fn hydraulic_set_state(id: usize, spool: f64, a: f64, b: f64, c: f64) -> bool {
+    let state = State {
+        spool,
+        pressure: [a, b, c],
+    };
+    WORLD.with_borrow_mut(|world| world.set_hydraulic_state(id, state))
+}
+
 /// Update slots 22 through 28. Force replaces the standalone command slot.
 #[no_mangle]
 pub extern "C" fn hydraulic_state(id: usize) -> bool {
@@ -212,4 +222,23 @@ pub extern "C" fn hydraulic_state(id: usize) -> bool {
         p[26..29].copy_from_slice(&[stroke, speed, response.force]);
     });
     true
+}
+
+/// Backward Euler for isolated assemblies of mounted hydraulic cylinders.
+#[no_mangle]
+pub extern "C" fn hydraulic_step_implicit(dt: f64, iterations: usize, tolerance: f64) -> i32 {
+    WORLD.with_borrow_mut(|world| {
+        let n = world
+            .bodies()
+            .iter()
+            .fold(world.hydraulics.len(), |size, b| {
+                size.saturating_add(1 + b.accumulator_count())
+            });
+        if n.saturating_mul(iterations) > 100_000_000 {
+            return -1;
+        }
+        world
+            .step_implicit_hydraulics(dt, iterations, tolerance)
+            .map_or(-1, |k| k as i32)
+    })
 }

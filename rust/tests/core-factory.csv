@@ -1,5 +1,6 @@
 ChAssembly,0,1,1,0,0,1,0,1,1,1,1
 ChBody,0,1,1,0,0,1,0,1,1,1,1
+ChForce,0,1,1,0,0,1,0,1,1,1,1
 ChFunctionConst,0,1,1,0,0,1,0,1,0,0,0
 ChFunctionConstAcc,0,1,1,0,0,1,0,1,0,0,0
 ChFunctionCycloidal,0,1,1,0,0,1,0,1,0,0,0

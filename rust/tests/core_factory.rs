@@ -118,6 +118,7 @@ fn every_supported_tag_appears_in_a_real_document() {
     let seen: std::collections::BTreeSet<_> = [
         include_str!("archive-profiles-0.json"),
         include_str!("archive-profiles-5.json"),
+        include_str!("archive-loads-1.json"),
         include_str!("sequence-xyz.json"),
         include_str!("sequence-edit.json"),
         include_str!("sequence-fillet.json"),

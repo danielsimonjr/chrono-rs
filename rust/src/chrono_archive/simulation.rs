@@ -1,6 +1,11 @@
 //! Native dynamics for archived rotation motors.
 
-use super::{anchor::Anchor, functions::Functions, AngleMotor, Link, SystemSolver};
+use super::{
+    anchor::Anchor,
+    force::{Applied, Loads},
+    functions::Functions,
+    AngleMotor, Link, SystemSolver,
+};
 use crate::{
     drive::Drive,
     joints::Joint,
@@ -23,6 +28,8 @@ struct SaveState {
 #[derive(Clone, Debug)]
 pub struct Simulation {
     system: System,
+    loads: Loads,
+    applied: Vec<Applied>,
     anchors: Option<Vec<Anchor>>,
     drives: Vec<usize>,
     motor_slots: Vec<usize>,
@@ -174,6 +181,7 @@ impl Simulation {
         gravity: Vec3,
         links: &[Link],
         functions: Functions,
+        loads: Loads,
         solver: SystemSolver,
     ) -> Option<Self> {
         if !gravity.is_finite() {
@@ -199,7 +207,8 @@ impl Simulation {
         // Displaced markers and alternate solvers need the full six-row
         // mate Jacobian, including the factor 1/2 on rotation and the
         // second marker's motion when the rows have a residual gap.
-        let anchors = (!matches!(solver, SystemSolver::Psor(_))
+        let anchors = (!loads.is_empty()
+            || !matches!(solver, SystemSolver::Psor(_))
             || links.iter().any(|m| {
                 m.function.is_none()
                     || Link::displaced(&m.local)
@@ -234,7 +243,9 @@ impl Simulation {
         Some(Self {
             motor_slots,
             hinge_slots,
+            applied: vec![Applied::default(); system.bodies().len()],
             system,
+            loads,
             anchors,
             drives,
             functions,
@@ -255,6 +266,7 @@ impl Simulation {
     /// adds each accepted dt directly to that time, as in Chrono.
     pub(super) fn at_time(mut self, time: f64) -> Option<Self> {
         self.system.initialize_time(time)?;
+        self.applied = self.loads.evaluate(self.bodies(), &self.functions, time)?;
         Some(self)
     }
 
@@ -309,6 +321,7 @@ impl Simulation {
             save.last_dt?,
             save.steps.try_into().ok()?,
             &save.angles,
+            &self.applied,
         )
     }
 
@@ -363,6 +376,7 @@ impl Simulation {
                 &mut trial,
                 &mut bodies,
                 self.system.gravity,
+                &self.applied,
                 commands,
                 self.recovery_speed,
                 dt,
@@ -370,11 +384,13 @@ impl Simulation {
             for (motor, speed) in trial.iter().filter(|a| a.driven()).zip(&mut speeds) {
                 *speed = motor.relative_speed(&bodies);
             }
+            let applied = self.loads.evaluate(&bodies, &self.functions, end)?;
             let mut system = System::new(self.system.gravity);
             system.initialize_time(end)?;
             for body in bodies {
                 system.add_body(body);
             }
+            self.applied = applied;
             self.anchors = Some(trial);
             self.system = system;
         } else if self.angle_drives.is_empty() {
@@ -431,6 +447,13 @@ impl Simulation {
 
     pub fn bodies(&self) -> &[Body] {
         self.system.bodies()
+    }
+
+    /// Sum of attached ChForce loads at the current pose and time, indexed in
+    /// body order. As in GetBodyForceTorque, force is world XYZ and torque is
+    /// body XYZ about the center of mass. Excludes gravity and joint reactions.
+    pub fn applied_load(&self, index: usize) -> Option<Wrench> {
+        Some(self.applied.get(index)?.load)
     }
 
     /// Passive mate force and moment on body 2 about its marker, in that
@@ -554,6 +577,7 @@ mod tests {
             Vec3::ZERO,
             &motors,
             functions,
+            Loads::default(),
             SystemSolver::Psor(Default::default()),
         )
         .unwrap()
@@ -583,6 +607,7 @@ mod tests {
             Vec3::ZERO,
             &motors,
             functions,
+            Loads::default(),
             SystemSolver::Psor(Default::default()),
         )
         .unwrap();
@@ -630,6 +655,7 @@ mod tests {
             Vec3::ZERO,
             &motors,
             functions,
+            Loads::default(),
             SystemSolver::Psor(Default::default()),
         )
         .unwrap();
@@ -667,6 +693,7 @@ mod tests {
             Vec3::Y * -9.81,
             &motors,
             functions,
+            Loads::default(),
             SystemSolver::Psor(Default::default()),
         )
         .unwrap();
@@ -711,6 +738,7 @@ mod tests {
                 Vec3::ZERO,
                 &motors,
                 Functions::default(),
+                Loads::default(),
                 SystemSolver::Psor(Default::default())
             )
             .is_none());
