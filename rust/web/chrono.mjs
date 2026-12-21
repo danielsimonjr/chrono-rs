@@ -1381,17 +1381,18 @@ function meshApi(wasm, gravity) {
             check(Number.isFinite(area[0]) && Number.isFinite(area[1]));
             records.set([index(node, nodes), ...faceIds(face), area[0], area[1], offset], 7 * i);
         }
-        const width = dynamic ? 23 : 14;
+        const width = dynamic ? 26 : 14;
         const header = new Float64Array(width * bodies.length);
         for (let i = 0; i < bodies.length; i++) {
             check(Object.prototype.toString.call(bodies[i]) === "[object Object]");
             const { position, rotation = [1, 0, 0, 0], mass, force = [0, 0, 0], torque = [0, 0, 0], ...extra } = bodies[i];
             if (dynamic) {
-                const { inertia, velocity = [0, 0, 0], angularVelocity = [0, 0, 0] } = extra;
+                const { inertia, inertiaXY = [0, 0, 0], velocity = [0, 0, 0], angularVelocity = [0, 0, 0] } = extra;
                 const moments = vector(inertia);
                 check(moments.every(x => x > 0));
-                header.set([...moments, ...vector(velocity), ...vector(angularVelocity)], width * i + 14);
+                header.set([...moments, ...vector(velocity), ...vector(angularVelocity), ...vector(inertiaXY)], width * i + 14);
                 delete extra.inertia;
+                delete extra.inertiaXY;
                 delete extra.velocity;
                 delete extra.angularVelocity;
             }
@@ -1404,7 +1405,7 @@ function meshApi(wasm, gravity) {
         if (dynamic) {
             const start = 13 * bodies.length;
             const size = start + 3 * links.length;
-            check(wasm.mesh_step_chrono_bodies(dt, bodies.length, links.length) === size);
+            check(wasm.mesh_step_chrono_bodies_xy(dt, bodies.length, links.length) === size);
             const data = geometryResult(wasm, size);
             const read = (offset, count = 3) => Array.from(data.subarray(offset, offset + count));
             const states = bodies.map((_, i) => ({

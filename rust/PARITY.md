@@ -3307,6 +3307,21 @@ This comparison covers linearized implicit Euler with diagonal local
 inertia. Multiple moving bodies sharing a point have analytical coverage
 only. The C++ trajectory does not exercise contact or joint limits.
 
+### Two moving bodies connected through a bar
+
+Run `bash src/tests/rust/fea-dynamic-bodies.sh BUILD OUT` and compare
+`OUT/cpp.csv` with `rust/tests/fea-dynamic-bodies.csv`. Each body rests on
+three deformable tetrahedra. An axial bar connects one tip on each side.
+Only the first body is driven directly. The second has nonzero xy, xz
+and yz inertia entries. The Rust and WebAssembly tests replay 32 steps,
+including both body states, all six tip motions and local and world
+reactions. Separate tests check tensor validation and angular momentum.
+
+Gravity is zero in this comparison. Rust applies gravity to lumped bar
+mass. Chrono's ChElementBar inherits a zero element gravity contribution
+and ChMesh applies nodal gravity to point mass. Automatic gravity for
+these bars remains a parity gap.
+
 ### Moving a skin node out of contact and back
 
 Compare `OUT/position.csv` from `src/tests/rust/fea-bullet-stack.sh` with
