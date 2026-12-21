@@ -3131,9 +3131,15 @@ remains in the contact envelope through step 49. Native and Wasm tests
 check 658 contacts over 128 steps and verify the momentum change of
 the 2 kg node. The link reaction tolerance is 5e-12 N.
 
-Rust and JavaScript set point mass at creation. The reported mass
-includes attached element contributions. Changing just the point mass
-after assembly is still unsupported.
+Compare `OUT/live-mass.csv` from the same generator with
+`rust/tests/fea-bullet-stack-live-mass.csv`. Before step 9 the extra
+node changes from 2 kg to 4 kg. Before step 25 it changes to 1 kg.
+Rust and Wasm replay 654 contacts over two 64-step runs. They check
+that the change preserves velocity and that the next link impulse
+equals the new mass times the velocity change with the appropriate
+sign. Separate assembly tests verify that replacing a point mass
+preserves attached bar and tetrahedron contributions even when the
+rounded total no longer distinguishes them.
 
 ### Single rigid mesh with a deformable surface
 

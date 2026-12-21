@@ -45,6 +45,8 @@
 # to resistance.csv, retaining its fixed support and 17 fields per hit.
 # OUT/point-mass.csv uses the linked layout but replaces the duplicate
 # bar and anchor with a free 2 kg point mass on the same link.
+# OUT/live-mass.csv changes the same node to 4 kg before step 9 and
+# 1 kg before step 25, preserving the incoming velocity on each edit.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -162,7 +164,8 @@ void run(double mu, const std::string& mode) {
     const bool margins = mode == "--margins";
     const bool compliant = mode == "--compliance";
     const bool cohesive = mode == "--cohesion";
-    const bool point_mass = mode == "--point-mass";
+    const bool live_mass = mode == "--live-mass";
+    const bool point_mass = live_mass || mode == "--point-mass";
     const bool linked = point_mass || mode == "--linked" || mode == "--resistance-linked";
     const bool resistance = mode == "--resistance" || mode == "--resistance-linked";
     const bool fixed = mode == "--fixed" || compliant || cohesive || resistance;
@@ -364,6 +367,10 @@ void run(double mu, const std::string& mode) {
     bool saturated[2]{};
     bool above_low_limit = false;
     for (int step = 1; step <= 64; ++step) {
+        const auto extra_velocity = linked ? extra->GetPosDt() : VNULL;
+        const double extra_mass = live_mass && step >= 9 ? (step < 25 ? 4. : 1.) : 2.;
+        if (live_mass && (step == 9 || step == 25))
+            extra->SetMass(extra_mass);
         if (face_live && (step == 17 || step == 27))
             triangles[1]->GetCollisionModel()->SetFamilyMask(step == 17 ? 0x7fff : 0x7ffd);
         const bool excluded = filtered || (live && ((step >= 9 && step < 13) || (step >= 25 && step < 29)));
@@ -389,7 +396,6 @@ void run(double mu, const std::string& mode) {
             spin[j] = supports[j]->GetAngVelLocal();
             rotation[j] = supports[j]->GetRot();
         }
-        const auto extra_velocity = linked ? extra->GetPosDt() : VNULL;
         const auto extra_load = extra_bar && step > 1 ?
             (anchor->GetPos() - extra->GetPos()).GetNormalized() * extra_bar->GetCurrentForce() : VNULL;
         if (!sys.DoStepDynamics(dt))
@@ -514,7 +520,7 @@ void run(double mu, const std::string& mode) {
             const int last_node_hit = cohesive ? 55 : compliant ? 47 :
                                       fixed || kinematic ? 46 : active == 2 ? 44 : 45;
             // Only the tied corner remains in the envelope after the others leave.
-            const int last_tied_hit = resistance ? 53 : point_mass ? 49 : 47;
+            const int last_tied_hit = resistance ? 53 : (point_mass && !live_mass ? 49 : 47);
             const int remaining = step <= last_node_hit ? 3 : (linked && step <= last_tied_hit ? 1 : 0);
             if (hits.size() != 3 * (active - 1) + remaining)
                 throw std::runtime_error("Unexpected contact timing");
@@ -602,7 +608,7 @@ void run(double mu, const std::string& mode) {
         if (linked) {
             const auto reaction = link->GetReactionOnNode1();
             loads[0] += reaction;
-            if (!((2. * (extra->GetPosDt() - extra_velocity) + dt * (reaction - extra_load)).Length() < 1e-11))
+            if (!((extra_mass * (extra->GetPosDt() - extra_velocity) + dt * (reaction - extra_load)).Length() < 1e-11))
                 throw std::runtime_error("Unexpected extra node impulse");
         }
         std::cout << mu << ',' << step << ',' << sys.GetChTime();
@@ -736,3 +742,4 @@ awk -F, 'BEGIN {OFS=","} {for(i=NF-56; i<=NF-19; i++) $i=$(i+19); NF-=19; print}
 "$out/stack" --linked > "$out/linked.csv"
 "$out/stack" --resistance-linked > "$out/resistance-linked.csv"
 "$out/stack" --point-mass > "$out/point-mass.csv"
+"$out/stack" --live-mass > "$out/live-mass.csv"

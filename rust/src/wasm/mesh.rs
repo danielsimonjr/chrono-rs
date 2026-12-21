@@ -75,6 +75,16 @@ pub extern "C" fn mesh_bar(
 }
 
 #[no_mangle]
+pub extern "C" fn mesh_set_point_mass(i: usize, mass: f64) -> bool {
+    MESH.with_borrow_mut(|m| m.set_point_mass(i, mass).is_ok())
+}
+
+#[no_mangle]
+pub extern "C" fn mesh_point_mass(i: usize) -> f64 {
+    MESH.with_borrow(|m| m.point_mass(i).unwrap_or(f64::NAN))
+}
+
+#[no_mangle]
 pub extern "C" fn mesh_load(i: usize, x: f64, y: f64, z: f64) -> bool {
     MESH.with_borrow_mut(|m| m.set_load(i, Vec3::new(x, y, z)).is_ok())
 }

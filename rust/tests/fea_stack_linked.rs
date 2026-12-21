@@ -1,5 +1,5 @@
 //! ChLinkNodeNode and moving rigid contacts share the same four PSOR sweeps.
-//! References from fea-bullet-stack.sh --linked, --resistance-linked and --point-mass.
+//! References from fea-bullet-stack.sh --linked, --resistance-linked, --point-mass and --live-mass.
 use chrono_rs::{
     fea::{
         Mesh, Projection, RigidMesh, RigidTriangleHistory, SurfaceCompliance, SurfaceMaterial,
@@ -16,6 +16,7 @@ enum Case {
     Linked,
     Resistance,
     PointMass,
+    LiveMass,
 }
 
 fn scene(case: Case) -> (Mesh, [RigidMesh; 2]) {
@@ -26,7 +27,7 @@ fn scene(case: Case) -> (Mesh, [RigidMesh; 2]) {
     }
     for id in [0, 1, 2, 6] {
         if id == 6 {
-            if case == Case::PointMass {
+            if matches!(case, Case::PointMass | Case::LiveMass) {
                 assert_eq!(mesh.add_node_with_mass(origin, false, 2.).unwrap(), id);
                 continue;
             }
@@ -75,6 +76,14 @@ fn linked_point_mass_matches_chrono_without_a_supporting_bar() {
     replay(
         include_str!("fea-bullet-stack-point-mass.csv"),
         Case::PointMass,
+    );
+}
+
+#[test]
+fn linked_mass_changes_preserve_velocity_and_match_chrono_reactions() {
+    replay(
+        include_str!("fea-bullet-stack-live-mass.csv"),
+        Case::LiveMass,
     );
 }
 
@@ -135,6 +144,18 @@ fn replay(csv: &str, case: Case) {
                 mesh.set_load(id, load).unwrap();
             }
             let previous_velocity = mesh.node(6).unwrap().velocity;
+            let mass = match (case, step) {
+                (Case::LiveMass, 9..=24) => 4.,
+                (Case::LiveMass, 25..) => 1.,
+                _ => 2.,
+            };
+            if case == Case::LiveMass && matches!(step, 9 | 25) {
+                let position = mesh.node(6).unwrap().position;
+                mesh.set_point_mass(6, mass).unwrap();
+                assert_eq!(mesh.node(6).unwrap().position, position);
+                assert_eq!(mesh.node(6).unwrap().velocity, previous_velocity);
+                assert_eq!(mesh.node(6).unwrap().mass, mass);
+            }
             let mut free = mesh.clone();
             free.step(DT).unwrap();
             let incoming = bodies.clone();
@@ -290,12 +311,13 @@ fn replay(csv: &str, case: Case) {
                 if case == Case::Linked { 3e-12 } else { 5e-12 },
             );
 
-            if case == Case::PointMass {
+            if matches!(case, Case::PointMass | Case::LiveMass) {
                 // Without a bar, gravity or applied load, the link alone
                 // changes the duplicate's momentum. The force is on node 0.
-                assert_eq!(extra.mass, 2.);
+                assert_eq!(mesh.point_mass(6), Some(mass));
+                assert_eq!(extra.mass, mass);
                 assert_eq!(free.node(6).unwrap().velocity, previous_velocity);
-                let dp = (extra.velocity - previous_velocity) * 2.;
+                let dp = (extra.velocity - previous_velocity) * mass;
                 assert!((dp + reactions[0] * DT).norm() < 1e-13);
             }
 
