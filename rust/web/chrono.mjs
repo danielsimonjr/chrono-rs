@@ -1601,8 +1601,9 @@ function meshApi(wasm, gravity) {
             ...vector(velocity), ...vector(angularVelocity)], geometryLength);
         return { record, vertexCount, rigidCount };
     }
-    function stepRigid(dt, body, faces, radii, material, options, kind, filters) {
-        const faceMargins = kind === "stackFaceMargins";
+    function stepRigid(dt, body, faces, radii, material, options, kind, filters, fixed) {
+        const fixedStack = kind === "stackFixed";
+        const faceMargins = fixedStack || kind === "stackFaceMargins";
         const faceMaterials = faceMargins || kind === "stackFaceMaterials";
         const faceFiltered = faceMaterials || kind === "stackFaceFiltered";
         const filtered = faceFiltered || kind === "stackFiltered";
@@ -1620,7 +1621,8 @@ function meshApi(wasm, gravity) {
         const impact = indexed || multiple || restitution !== undefined || bounceThreshold !== undefined;
         const extended = impact || pair[0] > 0 || pair[1] > 0;
         let step;
-        if (faceMargins) step = wasm.mesh_step_rigid_stack_face_margins;
+        if (fixedStack) step = wasm.mesh_step_rigid_stack_fixed;
+        else if (faceMargins) step = wasm.mesh_step_rigid_stack_face_margins;
         else if (faceMaterials) step = wasm.mesh_step_rigid_stack_face_materials;
         else if (faceFiltered) step = wasm.mesh_step_rigid_stack_face_filtered;
         else if (filtered) step = wasm.mesh_step_rigid_stack_filtered;
@@ -1639,12 +1641,20 @@ function meshApi(wasm, gravity) {
         if (multiple) check(Array.isArray(body) && body.length >= 1 && body.length <= 256);
         const bodyCount = multiple ? body.length : 1, faceCount = faces.length;
         if (stack) check(bodyCount >= 2);
-        const records = [], layouts = [];
+        if (fixedStack) check(Array.isArray(fixed) && fixed.length === bodyCount);
+        const records = [], layouts = [], flags = [];
         let vertices = 0, rigidFaces = 0, bodyWidth = 0, maxPairHits = 0;
         for (let i = 0; i < bodyCount; i++) {
             const input = multiple ? body[i] : body;
             const { record, vertexCount, rigidCount } =
                 rigidBodyInput(input, indexed, 65536 - vertices, 65536 - rigidFaces);
+            if (fixedStack) {
+                const flag = fixed[i];
+                check(typeof flag === "boolean");
+                // The final six values are linear and angular velocity.
+                if (flag) check(record.subarray(-6).every(x => x === 0));
+                flags.push(Number(flag));
+            }
             // Count only pairs with earlier bodies. The 65,536 total face
             // limit keeps this product exact as a JavaScript number.
             if (stack) maxPairHits += 4 * rigidCount * rigidFaces;
@@ -1704,7 +1714,7 @@ function meshApi(wasm, gravity) {
         }
         const ids = new Float64Array(3 * faceCount);
         for (let i = 0; i < faceCount; i++) ids.set(faceIds(faces[i]), 3 * i);
-        writeVectors(wasm, wasm.mesh_values, ...records, ids, coefficients);
+        writeVectors(wasm, wasm.mesh_values, ...records, ids, coefficients, flags);
         const counts = multiple ? [bodyCount, faceCount] : indexed ? [vertices, rigidFaces, faceCount] : [faceCount];
         const size = step(dt, ...counts, ...contact, ...settings);
         const stride = 16 + Number(indexed) + Number(multiple);
@@ -1928,6 +1938,10 @@ function meshApi(wasm, gravity) {
         // All three lists have one entry per rigid body followed by one per deformable face.
         stepRigidStackFaceMargins(dt, bodies, faces, margins, materials, filters, options = {}) {
             return stepRigid(dt, bodies, faces, margins, materials, options, "stackFaceMargins", filters);
+        },
+        // One boolean per rigid body. Fixed supports must start at rest.
+        stepRigidStackFixed(dt, bodies, faces, margins, materials, filters, fixed, options = {}) {
+            return stepRigid(dt, bodies, faces, margins, materials, options, "stackFixed", filters, fixed);
         },
         stepRigidMesh(dt, body, faces, radii, friction, options = {}) {
             return stepRigid(dt, body, faces, radii, friction, options, "mesh");

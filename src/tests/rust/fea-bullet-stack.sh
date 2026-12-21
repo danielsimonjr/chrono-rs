@@ -30,6 +30,7 @@
 # and 132 share an edge on one contact surface.
 # OUT/seam-margins.csv combines the shared edge with the face-margins
 # materials and sweeps. Node heights give tangency at each owned vertex.
+# OUT/fixed.csv uses the compound layout but fixes the lower split quad.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -139,7 +140,8 @@ void run(double mu, const std::string& mode) {
     const int count = mode == "--three" || filtered || live ? 3 : 2;
     const int active = filtered ? 2 : count;
     const bool margins = mode == "--margins";
-    const Split split = mode == "--compound" ? Split::Lower :
+    const bool fixed = mode == "--fixed";
+    const Split split = fixed || mode == "--compound" ? Split::Lower :
                         (mode == "--compounds" || margins) ? Split::Both : Split::None;
     const double rigid_envelope[] = {1./64., margins ? 1./128. : 1./64., 1./64.};
     const double rigid_sweep[] = {margins ? 1./16. : 3./32., margins ? 1./8. : 3./32., 3./32.};
@@ -185,6 +187,8 @@ void run(double mu, const std::string& mode) {
         }
         ChCollisionModel::SetDefaultSuggestedEnvelope(rigid_envelope[level]);
         auto body = std::make_shared<ChBody>();
+        if (fixed && level == 1)
+            body->SetFixed(true);
         body->SetMass(mass[level]);
         body->SetInertiaXX({inertia[level], inertia[level], inertia[level]});
         body->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(material, ground, false, false,
@@ -431,7 +435,7 @@ void run(double mu, const std::string& mode) {
             if (order != expected)
                 throw std::runtime_error("Unexpected order after mask change");
         } else {
-            const int last_node_hit = active == 2 ? 44 : 45;
+            const int last_node_hit = fixed ? 46 : active == 2 ? 44 : 45;
             if (hits.size() != 3 * (active - 1) + (step <= last_node_hit ? 3 : 0))
                 throw std::runtime_error("Unexpected contact timing");
         }
@@ -532,7 +536,13 @@ void run(double mu, const std::string& mode) {
             const int level = count - 1 - j;
             const auto dp = mass[level] * (floor->GetPosDt() - speed[j]);
             const auto dl = inertia[level] * (floor->GetAngVelLocal() - spin[j]);
-            if (!((dp - dt * force[j]).Length() < 1e-11 && (dl - dt * rotation[j].RotateBack(incoming[j])).Length() < 1e-11))
+            if (fixed && j == 0) {
+                if (floor->GetPos() != ChVector3d(0., 0., -3./16.) || floor->GetRot() != QUNIT ||
+                    floor->GetPosDt() != VNULL || floor->GetAngVelLocal() != VNULL)
+                    throw std::runtime_error("Fixed support moved");
+                if (step <= 32 && !(floor_force.z() < 0.))
+                    throw std::runtime_error("Missing support reaction");
+            } else if (!((dp - dt * force[j]).Length() < 1e-11 && (dl - dt * rotation[j].RotateBack(incoming[j])).Length() < 1e-11))
                 throw std::runtime_error("Unexpected floor impulse");
             const auto p = floor->GetPos();
             const auto q = floor->GetRot();
@@ -592,3 +602,4 @@ awk -F, 'BEGIN {OFS=","} {for(i=NF-56; i<=NF-19; i++) $i=$(i+19); NF-=19; print}
 "$out/stack" --face-margins > "$out/face-margins.csv"
 "$out/stack" --seam > "$out/seam.csv"
 "$out/stack" --seam-margins > "$out/seam-margins.csv"
+"$out/stack" --fixed > "$out/fixed.csv"

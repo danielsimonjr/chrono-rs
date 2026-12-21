@@ -3277,9 +3277,22 @@ carrying load. The native test checks individual node impulses. A
 separate impact test reverses face order to check that the restitution
 at shared vertices follows the owning triangle.
 
-The reference uses moving rigid supports. Fixed rigid mesh floors,
-as in `demo_FEA_contacts_NSC.cpp`, are still missing from the coupled
-stack API.
+### Fixed rigid mesh supports
+
+Compare `OUT/fixed.csv` from `fea-bullet-stack.sh` with
+`rust/tests/fea-bullet-stack-fixed.csv`. Chrono fixes the lower
+two-triangle plate at z = −3/16 m using `SetFixed(true)`. The upper
+rigid triangle and deformable surface remain free. With friction 0
+and 0.5 the upper plate supports the surface through step 46 and
+the rigid bodies stay in contact for all 64 steps of each run.
+
+Rust and Wasm replay 660 contacts including 447 carrying load. The
+floor pose and velocities remain unchanged while the contact forces
+and moments reproduce the ground reaction. Separate native tests
+exercise gravity, reversed registration, direct support of deformable
+nodes and omission of fixed–fixed contacts. This covers stationary
+supports with zero prescribed velocity. Moving kinematic supports
+remain outside this API.
 
 ### Crossing a deforming seam
 

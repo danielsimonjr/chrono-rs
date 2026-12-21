@@ -266,6 +266,7 @@ enum Case {
     Seam,
     SeamMargins,
     Compound,
+    Fixed,
     Compounds,
     Margins,
 }
@@ -376,6 +377,11 @@ fn compound_support_matches_chrono_child_contacts_and_reactions() {
 }
 
 #[test]
+fn fixed_compound_support_matches_chrono_motion_order_and_reactions() {
+    replay(include_str!("fea-bullet-stack-fixed.csv"), Case::Fixed);
+}
+
+#[test]
 fn two_compound_supports_match_chrono_child_contacts_and_reactions() {
     replay(
         include_str!("fea-bullet-stack-compounds.csv"),
@@ -398,7 +404,8 @@ fn replay(csv: &str, case: Case) {
     let stacked = !seam && (matches!(case, Case::Stacked) || face_filtered || face_materials);
     let filtered = matches!(case, Case::Filtered);
     let live = matches!(case, Case::Live);
-    let compound = matches!(case, Case::Compound);
+    let fixed = matches!(case, Case::Fixed);
+    let compound = matches!(case, Case::Compound) || fixed;
     let compounds = matches!(case, Case::Compounds | Case::Margins);
     let margins = matches!(case, Case::Margins);
     let faces: &[[usize; 3]] = if seam {
@@ -492,7 +499,21 @@ fn replay(csv: &str, case: Case) {
             free.step(DT).unwrap();
             let exclude_bottom = filtered || (live && matches!(step, 9..=12 | 25..=28));
             let admit_upper = face_live && (17..=26).contains(&step);
-            let result = if face_margins {
+            let result = if fixed {
+                let rigid = [RADII[0], ENVELOPES[0]];
+                mesh.step_rigid_stack_fixed(
+                    DT,
+                    &mut bodies,
+                    faces,
+                    &[rigid, rigid, [RADII[1], ENVELOPES[1]]],
+                    &laws,
+                    &[(0, ALL_FAMILIES); 3],
+                    &[true, false],
+                    1. / 256.,
+                    projection(),
+                    &mut history,
+                )
+            } else if face_margins {
                 advance_face_margins(
                     &mut mesh,
                     &mut bodies,
@@ -576,6 +597,7 @@ fn replay(csv: &str, case: Case) {
                 Case::FaceFiltered => 39,
                 Case::Pair | Case::Compound | Case::Filtered => 44,
                 Case::Three | Case::Live => 45,
+                Case::Fixed => 46,
                 Case::Compounds => 51,
                 Case::Margins => 50 + usize::from(mu > 0.),
             };
@@ -792,6 +814,13 @@ fn replay(csv: &str, case: Case) {
                 vector(base + 10, body.rotation.vector(), 1e-13);
                 vector(base + 13, body.velocity, 1e-13);
                 vector(base + 16, body.angular_velocity, 1e-13);
+                if fixed && id == 0 {
+                    // The fixed support transfers this impulse to ground.
+                    // Its own velocity and pose remain exactly unchanged.
+                    assert_eq!(body, &incoming[id]);
+                    impulse += force[id] * DT;
+                    continue;
+                }
                 let dp = (body.velocity - incoming[id].velocity) * body.mass;
                 let dl = (body.angular_velocity - incoming[id].angular_velocity) * body.inertia.x;
                 let local = incoming[id]
@@ -863,6 +892,9 @@ fn replay(csv: &str, case: Case) {
                     [0, 96, 151, 139]
                 }
             );
+        } else if fixed {
+            assert_eq!(contacts, [0, 138, 192]);
+            assert_eq!(loaded, [0, 96, if mu == 0. { 123 } else { 132 }]);
         } else if size == 2 {
             assert_eq!(contacts, [0, 132, 192]);
             let pair_loads = match (compound, mu == 0.) {

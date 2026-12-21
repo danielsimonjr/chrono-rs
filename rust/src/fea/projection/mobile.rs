@@ -595,6 +595,7 @@ impl Mesh {
             |_| frame,
             Vec::new(),
             None,
+            &[],
         )?;
         next.predict(dt, self.gravity)?;
         let forces = self.project_coupled(
@@ -646,6 +647,7 @@ impl Mesh {
         frame: impl Fn(usize) -> Frame,
         body_hits: Vec<([usize; 4], crate::geometry::Contact)>,
         stack_materials: Option<&[SurfaceMaterial]>,
+        fixed: &[bool],
     ) -> Result<Vec<ConstraintPair>, Error> {
         // A stack stores rigid materials first, followed by one shared
         // surface material or a material per face. Other APIs supply
@@ -681,6 +683,9 @@ impl Mesh {
         for (pair, hit) in children.ordered_contacts(hits, internal, split, body_hits) {
             match pair {
                 SurfacePair::Bodies(a, b, i, j) => {
+                    if !fixed.is_empty() && fixed[a] && fixed[b] {
+                        continue;
+                    }
                     let materials = stack_materials.ok_or(Error::InvalidProjection)?;
                     pairs.push(ConstraintPair::Bodies(
                         RigidPairContact {
@@ -707,6 +712,22 @@ impl Mesh {
                         Some(_) => base.compose(face_material(id)?),
                         None => base,
                     };
+                    // A stationary support against fixed nodes has no
+                    // participating DOFs, even if a free corner has zero weight.
+                    if fixed.get(body_index) == Some(&true) {
+                        let face = faces[id];
+                        let weights = face_weights(
+                            face.map(|n| self.nodes[n].position),
+                            hit.point_b + hit.normal * eb,
+                        )?;
+                        if face
+                            .into_iter()
+                            .zip(weights)
+                            .all(|(n, w)| self.nodes[n].fixed || w == 0.)
+                        {
+                            continue;
+                        }
+                    }
                     pairs.push(ConstraintPair::Rigid(Pair {
                         body_index,
                         frame: frame(body_index),

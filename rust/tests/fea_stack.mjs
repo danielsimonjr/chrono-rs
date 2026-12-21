@@ -78,12 +78,26 @@ async function truss(self = false, height = 1 / 8, seam = false, cornerHeight = 
     return mesh;
 }
 
-function checkRollback(mesh, bodies, materials, faces, margins, filters, advance) {
+function checkRollback(mesh, bodies, materials, faces, margins, filters, advance, fixed) {
     const upper = bodies.at(-1), lower = bodies.slice(0, -1);
     const quad = compounds[1];
     const ids = [...new Set(faces.flat())];
     const snapshot = () => [mesh.time, ...ids.map(i => mesh.node(i)), ...ids.map(i => mesh.bar(i)), bodies];
     const before = structuredClone(snapshot());
+    if (fixed) {
+        const reject = (flags, input = bodies) => {
+            assert.throws(() => mesh.stepRigidStackFixed(
+                dt, input, faces, margins, materials, filters, flags, projection), RangeError);
+            assert.deepEqual(snapshot(), before);
+        };
+        for (const flags of [undefined, null, true, [], [true], [true, false, false],
+            [1, false], [true, 0], [false, "true"], [null, false]]) reject(flags);
+        for (const key of ["velocity", "angularVelocity"]) {
+            reject(fixed, [{ ...bodies[0], [key]: [0, 0.01, 0] }, upper]);
+            reject([false, true], [bodies[0], { ...upper, velocity: [0, 0, 0], angularVelocity: [0, 0, 0],
+                [key]: [0.01, 0, 0] }]);
+        }
+    }
     if (filters) {
         const reject = (values, options = projection, step = dt) => {
             assert.throws(() => advance(step, bodies, faces, margins, materials, values, options), RangeError);
@@ -196,14 +210,18 @@ function wrench(index, center, contacts, pairs) {
     return result;
 }
 
-async function replay(rows, initial, trial, { self = false, seam = false, margins, filters, perFace = false, laws, faceMargins }) {
+async function replay(rows, initial, trial, scene) {
+    const { self = false, seam = false, margins, filters, perFace = false, laws, faceMargins, fixed } = scene;
     const friction = laws ? laws[0].friction : trial / 2, n = initial.length;
     const split = initial[0].faces.length > 1, splitTop = initial.at(-1).faces.length > 1;
     // The shared corners belong to the first triangle. The fourth corner
     // starts higher when its owner has a larger sweep radius.
     const mesh = await truss(self, faceMargins ? 15 / 128 : 1 / 8, seam, faceMargins ? 17 / 128 : 1 / 8);
     let advance = mesh.stepRigidStack;
-    if (faceMargins) advance = mesh.stepRigidStackFaceMargins;
+    if (fixed) {
+        advance = (step, input, skin, distances, surfaces, masks, options) =>
+            mesh.stepRigidStackFixed(step, input, skin, distances, surfaces, masks, fixed, options);
+    } else if (faceMargins) advance = mesh.stepRigidStackFaceMargins;
     else if (laws) advance = mesh.stepRigidStackFaceMaterials;
     else if (perFace) advance = mesh.stepRigidStackFaceFiltered;
     else if (filters) advance = mesh.stepRigidStackFiltered;
@@ -229,7 +247,7 @@ async function replay(rows, initial, trial, { self = false, seam = false, margin
         for (const id of ids) mesh.setLoad(id, step <= 32 ? [1, 0, self && id >= 3 ? -16 : -8] : [0, 0, 8]);
         const masks = live ? filters(step) : filters;
         const options = masks ? [masks, projection] : [margins ? projection : settings];
-        if (step === 20) checkRollback(mesh, bodies, materials, patches, margins, masks, advance);
+        if (step === 20) checkRollback(mesh, bodies, materials, patches, margins, masks, advance, fixed);
         const before = structuredClone(bodies);
         const { bodies: next, contacts, selfContacts, pairs } =
             advance(dt, bodies, patches, margins ?? radii, materials, ...options);
@@ -324,6 +342,11 @@ async function replay(rows, initial, trial, { self = false, seam = false, margin
             compare(offset + 6, [...body.position, ...body.rotation, ...body.velocity, ...body.angularVelocity]);
             assert.deepEqual([body.vertices, body.faces, body.mass, body.inertia],
                 [initial[i].vertices, initial[i].faces, initial[i].mass, initial[i].inertia]);
+            // The fixed support still reports its load but gains no momentum.
+            if (fixed?.[i]) {
+                if (step <= 32) assert.ok(load[2] < 0, label);
+                continue;
+            }
             body.velocity.forEach((v, j) => {
                 const impulse = body.mass * (v - (bodies[i].velocity?.[j] ?? 0));
                 assert.ok(Math.abs(impulse - dt * load[j]) < 1e-13, label);
@@ -355,6 +378,9 @@ async function replay(rows, initial, trial, { self = false, seam = false, margin
     } else if (live) {
         assert.deepEqual(counts, [0, 135, 192, 168]);
         assert.deepEqual(loaded, trial === 0 ? [0, 96, 174, 167] : [0, 96, 151, 139]);
+    } else if (fixed) {
+        assert.deepEqual(counts, [0, 138, 192]);
+        assert.deepEqual(loaded, [0, 96, trial === 0 ? 123 : 132]);
     } else if (filters) {
         assert.deepEqual(counts, [0, 132, 192, 0]);
         assert.deepEqual(loaded, [0, 96, trial === 0 ? 160 : 102, 0]);
@@ -387,6 +413,8 @@ for (const [file, initial, scene = {}] of [
     ["fea-bullet-stack-seam-margins.csv", two,
         { ...surfaceSettings, seam: true }],
     ["fea-bullet-stack-compound.csv", compound],
+    ["fea-bullet-stack-fixed.csv", compound,
+        { margins: uniformMargins(2), filters: Array(3).fill([0, 0x7fff]), fixed: [true, false] }],
     ["fea-bullet-stack-compounds.csv", compounds],
     ["fea-bullet-stack-margins.csv", offsetSupports, { margins: distinctMargins }],
     ["fea-bullet-stack-filtered.csv", three, { margins: uniformMargins(3), filters: stackFilters }],
