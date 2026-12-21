@@ -1,6 +1,6 @@
 //! ChStaticNonLinearAnalysis for linked XYZ nodes
 //! and fixed supports. Each correction freezes the current polar frames.
-use super::{assemble, AnalysisError, CsrMatrix, Error, LinearError, Mesh, Vec3};
+use super::{assemble, AnalysisError, CsrMatrix, Error, FaceLink, LinearError, Mesh, Vec3};
 
 #[derive(Clone, Copy)]
 enum Convergence {
@@ -39,7 +39,21 @@ impl Mesh {
         if !links.is_empty() {
             self.check_independent_links(links)?;
         }
-        self.equilibrate(max_iterations, Convergence::Residual(tolerance), links)
+        self.equilibrate(max_iterations, Convergence::Residual(tolerance), links, &[])
+    }
+
+    /// Constrain nodes to moving triangle points during nonlinear equilibrium.
+    /// Return the correction count and physical world forces on the linked nodes.
+    pub fn solve_static_faces(
+        &mut self,
+        faces: &[FaceLink],
+        max_iterations: usize,
+        tolerance: f64,
+    ) -> Result<(usize, Vec<Vec3>), AnalysisError> {
+        if !tolerance.is_finite() || tolerance <= 0. || faces.len() > self.nodes.len() {
+            return Err(LinearError::InvalidInput.into());
+        }
+        self.equilibrate(max_iterations, Convergence::Residual(tolerance), &[], faces)
     }
 
     /// Stop when the weighted RMS of the applied position correction is
@@ -58,6 +72,7 @@ impl Mesh {
         self.equilibrate(
             max_iterations,
             Convergence::Correction { relative, absolute },
+            &[],
             &[],
         )
         .map(|(count, _)| count)
@@ -96,6 +111,7 @@ impl Mesh {
         max_iterations: usize,
         test: Convergence,
         links: &[[usize; 2]],
+        faces: &[FaceLink],
     ) -> Result<(usize, Vec<Vec3>), AnalysisError> {
         if self.nodes.is_empty() || max_iterations == 0 {
             return Err(LinearError::InvalidInput.into());
@@ -122,9 +138,14 @@ impl Mesh {
                 }
             })
             .collect();
-        let mut reactions = vec![Vec3::ZERO; links.len()];
-        let mut residual = vec![0.; size + 3 * links.len()];
+        let mut reactions = vec![Vec3::ZERO; links.len() + faces.len()];
+        if reactions.len() > size / 3 {
+            return Err(Error::InvalidProjection.into());
+        }
+        let mut residual = vec![0.; size + 3 * reactions.len()];
         let mut entries = Vec::new();
+        let mut current = Vec::new();
+        let mut previous_blocks = vec![None; faces.len()];
         let mut correction_passed = false;
         for count in 0..=max_iterations {
             entries.clear();
@@ -146,15 +167,58 @@ impl Mesh {
                     }
                 }
             }
-            if !residual.iter().all(|v| v.is_finite()) {
+            if !faces.is_empty() {
+                current.clear();
+                current.extend_from_slice(&residual[..size]);
+            }
+            for (i, link) in faces.iter().enumerate() {
+                let index = links.len() + i;
+                let row = size + 3 * index;
+                let (gap, blocks) = link.evaluate(&trial)?;
+                residual[row..row + 3].copy_from_slice(&[-gap.x, -gap.y, -gap.z]);
+                // ChSystem loads Jᵀλ from the preceding solve before refreshing
+                // the Jacobian for this correction. The initial multiplier is zero.
+                let previous = previous_blocks[i].replace(blocks).unwrap_or(blocks);
+                let identity = [Vec3::X, Vec3::Y, Vec3::Z];
+                let point = (link.node, (identity, identity));
+                let vertices = link.face.into_iter().zip(blocks.into_iter().zip(previous));
+                for (id, (columns, old)) in std::iter::once(point).chain(vertices) {
+                    let Some(base) = bases[id] else { continue };
+                    for (j, column) in columns.into_iter().enumerate() {
+                        residual[base + j] += old[j].dot(reactions[index]);
+                        current[base + j] += column.dot(reactions[index]);
+                        for (k, value) in [column.x, column.y, column.z].into_iter().enumerate() {
+                            if value != 0. {
+                                entries.push((base + j, row + k, value));
+                                entries.push((row + k, base + j, value));
+                            }
+                        }
+                    }
+                }
+            }
+            if !residual.iter().chain(&current).all(|v| v.is_finite()) {
                 return Err(Error::NonFinite.into());
             }
             // Validate the updated elements before accepting even a small correction.
             let converged = match test {
-                Convergence::Residual(tolerance) => residual.iter().all(|v| v.abs() < tolerance),
+                Convergence::Residual(tolerance) => {
+                    let balanced = residual.iter().all(|v| v.abs() < tolerance);
+                    // A changed normal derivative can leave a stale reaction
+                    // balanced only in the preceding frame. Correct it before commit.
+                    if balanced && current.iter().any(|v| v.abs() >= tolerance) {
+                        residual[..size].copy_from_slice(&current);
+                        false
+                    } else {
+                        balanced
+                    }
+                }
                 Convergence::Correction { .. } => size == 0 || correction_passed,
             };
             if converged {
+                // Even a balanced initial state can hide dependent face constraints.
+                if count == 0 && !faces.is_empty() {
+                    CsrMatrix::from_triplets(residual.len(), entries)?.factor_lu()?;
+                }
                 self.nodes = trial.nodes;
                 return Ok((count, reactions));
             }

@@ -2046,6 +2046,19 @@ component. Duplicate links, cycles and multiple fixed anchors would
 make the reactions indeterminate. An empty list is equivalent to
 the free-node residual solve and returns no reactions.
 
+Use `mesh.solveStaticFaces([{ node, face: [a, b, c], area: [0.25, 0.5], offset: 0.125 }])`
+to attach a node to a moving triangle during equilibrium. In Rust pass
+a slice of `chrono_rs::truss::FaceLink` to `mesh.solve_static_faces`.
+The solver controls and return format follow the node-pair API above.
+
+The two area coordinates weight vertices b and c. The remaining weight
+belongs to a. Coordinates outside the triangle extrapolate. The signed
+offset in metres follows the current unit normal defined by the winding
+a, b, c. JavaScript defaults the offset to zero. All four node IDs must
+be distinct and the triangle must have nonzero area. The returned force
+acts on the attached node. It has the opposite sign to Chrono's
+`ChLinkNodeFace::GetReactionOnNode()` in the tested version.
+
 To use Chrono's default correction test, call
 `mesh.solveStaticCorrection()` or Rust
 `mesh.solve_static_correction(20, 1e-4, 1e-8)?`. The arguments are the

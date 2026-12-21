@@ -3237,7 +3237,22 @@ forces, strains, stresses, link reactions and solver correction counts.
 The Rust and WebAssembly residual solver adds three multiplier unknowns
 per link and reports the world force on the first node in each pair.
 Additional tests cover chains, initial gaps and redundant constraints.
-This comparison excludes node-to-face and node-to-frame links.
+
+### Nonlinear statics with node-to-face multipliers
+
+Compare `OUT/cpp.csv` from `bash src/tests/rust/fea-static-face.sh BUILD OUT`
+with `rust/tests/fea-static-face.csv`. Eight load cases each at zero
+and 0.125 m offset attach a loaded point to a moving tetrahedron face.
+The constraint Jacobian includes the derivative of the unit normal.
+Both targets check positions, forces, strains, stresses and correction
+counts. The fixture records both the C++ getter and the physical force
+on the point, which is the negative of the getter. The Rust and JS APIs
+return the physical force. During iteration the force residual uses
+the preceding Jacobian as in Chrono. Rust additionally verifies balance
+with the current Jacobian before accepting a result. This can require
+an extra correction when a fixed point drives a moving triangle.
+These tests cover XYZ nodes with prescribed
+area coordinates. Node-to-frame links are outside this comparison.
 
 ### Moving a skin node out of contact and back
 
