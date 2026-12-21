@@ -1568,6 +1568,18 @@ function meshApi(wasm, gravity) {
         check(3 * count <= 100000 && 3 * count * maxIterations <= 100000000);
         return { code, settings: [stabilization, maxRecoverySpeed, maxIterations, omega, sharpness, tolerance] };
     }
+    function writeMeshContact(records, start, contact, extended, smooth = false) {
+        if (smooth) check(!("restitution" in contact || "bounceThreshold" in contact));
+        const { first, second, pointA, pointB, normal, distance, friction,
+            restitution, bounceThreshold, ...extra } = contact;
+        check(Object.keys(extra).length === 0 && Number.isFinite(distance));
+        check(Number.isFinite(friction) && friction >= 0);
+        const a = faceIds(first), b = faceIds(second);
+        check(!a.some(id => b.includes(id)));
+        records.set([...a, ...b, ...vector(pointA), ...vector(pointB), ...vector(normal),
+            distance, friction], start);
+        if (extended) writeBounce(records, start + meshContactWidth, restitution, bounceThreshold);
+    }
     function project(dt, links, contacts, options, kind, edges) {
         check(Array.isArray(links) && Array.isArray(contacts));
         const withEdges = kind === "edges" || kind === "mixed";
@@ -1612,15 +1624,7 @@ function meshApi(wasm, gravity) {
             check(Object.prototype.toString.call(contact) === "[object Object]");
             const start = 2 * linkCount + stride * i;
             if (kind === "meshContacts") {
-                const { first, second, pointA, pointB, normal, distance, friction,
-                    restitution, bounceThreshold, ...extra } = contact;
-                check(Object.keys(extra).length === 0 && Number.isFinite(distance));
-                check(Number.isFinite(friction) && friction >= 0);
-                const a = faceIds(first), b = faceIds(second);
-                check(!a.some(id => b.includes(id)));
-                records.set([...a, ...b, ...vector(pointA), ...vector(pointB), ...vector(normal),
-                    distance, friction], start);
-                if (extended) writeBounce(records, start + meshContactWidth, restitution, bounceThreshold);
+                writeMeshContact(records, start, contact, extended);
                 continue;
             }
             const { node, friction, ...geometry } = contact;
@@ -2155,6 +2159,25 @@ function meshApi(wasm, gravity) {
             return readMeshContacts(envelope > 0 ? query(n, radius, envelope, friction) : query(n, radius, friction));
         },
         // Link forces first, then the reaction on the second triangle of each contact.
+        stepSmcContacts(dt, contacts, material) {
+            check(Number.isFinite(dt) && dt > 0 && Array.isArray(contacts));
+            check(Object.prototype.toString.call(material) === "[object Object]");
+            const { kn, kt, gn, gt, adhesion = 0, ...extra } = material;
+            check(Object.keys(extra).length === 0);
+            check([kn, kt, gn, gt, adhesion].every(v =>
+                Number.isFinite(v) && v >= 0 && Number.isFinite(Math.fround(v))));
+            const records = new Float64Array(meshContactWidth * contacts.length);
+            for (let i = 0; i < contacts.length; i++) {
+                const contact = contacts[i];
+                check(Object.prototype.toString.call(contact) === "[object Object]");
+                writeMeshContact(records, i * meshContactWidth, contact, false, true);
+            }
+            writeVectors(wasm, wasm.mesh_values, records);
+            check(wasm.mesh_step_smc_contacts(dt, contacts.length, kn, kt, gn, gt, adhesion) === contacts.length);
+            if (!contacts.length) return [];
+            const data = geometryResult(wasm, 3 * contacts.length);
+            return contacts.map((_, i) => Array.from(data.subarray(3 * i, 3 * i + 3)));
+        },
         stepProjectedMeshContacts(dt, links, contacts, options = {}) {
             return project(dt, links, contacts, options, "meshContacts");
         },

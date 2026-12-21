@@ -2718,6 +2718,25 @@ and cover coincident feature ownership, exact tangency with decimal
 radii, and two unswept segments. The C++ trajectories cover interior
 contacts. The shared-vertex ownership rules are tested analytically.
 
+### Sliding and separation of two free XYZ triangles under smooth contact
+
+Run `bash src/tests/rust/fea-smc.sh BUILD OUT` and compare
+`OUT/cpp.csv` with `rust/tests/fea-smc.csv`. Both targets query the upper
+face first, matching the C++ callback order. Reversing the query changed
+the step-two normal force by about 3.8e-6 N through scalar witness rounding.
+The CSV reports force on the upper face, the opposite of the returned
+force on the second face.
+
+The comparison covers 64 steps of explicit-coefficient Hooke contact
+with one-step slip. The first upper force is (−2, 0, 16) N. Friction
+reaches its Coulomb cap at step 9. Steps 10–64 have no contacts. Check
+all six positions and velocities, both witnesses, normal, gap, force and
+net impulse on each triangle. Fixed vertices, damping and constant
+adhesion have analytical tests. The C++ trajectory uses free vertices
+because this checkout's XYZ triangle residual writes all three vertex
+offsets without checking for disabled variables. This path does not
+yet cover other SMC laws or simultaneous bilateral constraints.
+
 ### Two deforming triangle surfaces
 
 Run `bash src/tests/rust/fea-surface-pair.sh BUILD OUT` against an FEA

@@ -96,8 +96,9 @@ impl Target for TriangleImpact {
     }
 }
 
-impl Target for TriangleContact {
-    fn contact(&self, mesh: &Mesh) -> Result<Option<Hit>, Error> {
+impl TriangleContact {
+    // Signed scatter weights also interpolate the second velocity minus the first.
+    pub(crate) fn signed_weights(&self, mesh: &Mesh) -> Result<[(usize, f64); 6], Error> {
         if !self.point_a.is_finite()
             || !self.point_b.is_finite()
             || !self.normal.is_finite()
@@ -123,7 +124,13 @@ impl Target for TriangleContact {
         let [d, e, f] = weights(self.second, self.point_b)?;
         let [i, j, k] = self.first;
         let [l, m, n] = self.second;
-        let nodes = [(i, -a), (j, -b), (k, -c), (l, d), (m, e), (n, f)];
+        Ok([(i, -a), (j, -b), (k, -c), (l, d), (m, e), (n, f)])
+    }
+}
+
+impl Target for TriangleContact {
+    fn contact(&self, mesh: &Mesh) -> Result<Option<Hit>, Error> {
+        let nodes = self.signed_weights(mesh)?;
         if nodes.iter().all(|&(id, w)| mesh.nodes[id].fixed || w == 0.) {
             return Ok(None);
         }

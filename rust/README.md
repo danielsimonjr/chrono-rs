@@ -2514,6 +2514,34 @@ query uses the current geometry and does not detect tunnelling between
 steps. WebAssembly accepts at most 100,000 triangles per surface,
 666,666 possible triangle pairs and 33,333 returned contacts.
 
+### Smooth contact between deforming triangles
+
+Recompute witnesses on the incoming mesh before each linearized implicit
+Euler step. For example, with two disjoint lists of triangle node IDs:
+
+```js
+const hits = mesh.bulletSurfaceContacts(upper, lower, [1 / 16, 1 / 16], 0.5);
+const forces = mesh.stepSmcContacts(1 / 128, hits, {
+    kn: 1024, kt: 512, gn: 0, gt: 0, adhesion: 0,
+});
+```
+
+Rust uses `mesh.step_smc_contacts(dt, &hits, material)?` with
+`physics::SmcMaterial` and zero `adhesion_dmt`. This path uses explicit
+Hooke stiffness coefficients (N/m), damping rates (1/s), constant
+adhesion (N, default zero in JavaScript) and one step of tangential
+displacement. The friction coefficient comes from each hit. As in
+Chrono, each triangle proxy has a contact mass of 1 kg for damping.
+The structural solve retains actual nodal masses.
+
+Each result is a world force in newtons on the second triangle.
+Nonnegative gaps produce zero force. The solver interpolates speeds at
+both witnesses and distributes equal and opposite forces using each
+triangle's barycentric weights. Fixed corners contribute their retained
+speeds and absorb their share without redistributing it to free corners.
+Forces apply only to this step. Existing node loads persist. Empty hit
+lists advance the ordinary Chrono implicit step.
+
 ### Bullet contact points on deformable triangles
 
 For two disjoint sets of XYZ nodes, recompute the contacts before each step.

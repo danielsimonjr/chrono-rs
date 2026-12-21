@@ -2,6 +2,7 @@
 mod body;
 pub use body::StaticBody;
 mod dynamics;
+mod smooth;
 pub use dynamics::DynamicBody;
 mod equilibrium;
 mod face;
@@ -76,7 +77,7 @@ impl Mesh {
             n.position = n.reference;
             n.velocity = Vec3::ZERO;
         }
-        reference.analyze(None, &self.nodes, false)?;
+        reference.analyze(None, &self.nodes, false, &[])?;
         self.nodes = reference.nodes;
         Ok(())
     }
@@ -84,21 +85,26 @@ impl Mesh {
     /// Linearized implicit Euler with free-node damping evaluated at the new velocity.
     /// Requires a positive definite tangent.
     pub fn step_implicit(&mut self, dt: f64) -> Result<(), AnalysisError> {
-        self.implicit_step(dt, false)
+        self.implicit_step(dt, false, &[])
     }
 
     /// Match ChTimestepperEulerImplicitLinearized by including the incoming
     /// bar and tetrahedron damping forces in the residual as well as the damping tangent.
     pub fn step_chrono_implicit(&mut self, dt: f64) -> Result<(), AnalysisError> {
-        self.implicit_step(dt, true)
+        self.implicit_step(dt, true, &[])
     }
 
-    fn implicit_step(&mut self, dt: f64, incoming_damping: bool) -> Result<(), AnalysisError> {
+    fn implicit_step(
+        &mut self,
+        dt: f64,
+        incoming_damping: bool,
+        loads: &[Vec3],
+    ) -> Result<(), AnalysisError> {
         let time = self.time + dt;
         if !time.is_finite() || time <= self.time {
             return Err(Error::InvalidStep.into());
         }
-        self.analyze(Some(dt), &[], incoming_damping)?;
+        self.analyze(Some(dt), &[], incoming_damping, loads)?;
         self.time = time;
         Ok(())
     }
@@ -108,13 +114,23 @@ impl Mesh {
         step: Option<f64>,
         supports: &[Node],
         incoming_damping: bool,
+        loads: &[Vec3],
     ) -> Result<(), AnalysisError> {
         let Assembly {
             bases,
-            rhs,
+            mut rhs,
             entries,
             tolerance,
         } = self.assemble_system(step, supports, incoming_damping)?;
+        if let Some(dt) = step {
+            for (base, load) in bases.iter().zip(loads) {
+                if let Some(i) = *base {
+                    rhs[i] += dt * load.x;
+                    rhs[i + 1] += dt * load.y;
+                    rhs[i + 2] += dt * load.z;
+                }
+            }
+        }
         let x = if rhs.is_empty() && !self.nodes.is_empty() {
             Vec::new()
         } else {
