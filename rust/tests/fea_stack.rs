@@ -13,6 +13,7 @@ const FACES: [[usize; 3]; 1] = [[0, 1, 2]];
 const PATCHES: [[usize; 3]; 2] = [FACES[0], [3, 4, 5]];
 const RADII: [f64; 2] = [3. / 32., 1. / 32.];
 const ENVELOPES: [f64; 2] = [1. / 64., 1. / 128.];
+const ALL_FAMILIES: u16 = 0x7fff;
 // [sweep radius, envelope] for the lower support, upper support and XYZ skin.
 const MARGINS: [[f64; 2]; 3] = [
     [1. / 8., 1. / 128.],
@@ -168,9 +169,33 @@ fn advance_margins(
     )
 }
 
+fn advance_filtered(
+    mesh: &mut Mesh,
+    bodies: &mut [RigidMesh],
+    faces: &[[usize; 3]],
+    materials: &[SurfaceMaterial],
+    filters: &[(u8, u16)],
+    history: &mut RigidTriangleHistory,
+) -> Result<StackContacts, Error> {
+    let mut margins = vec![[RADII[0], ENVELOPES[0]]; bodies.len()];
+    margins.push([RADII[1], ENVELOPES[1]]);
+    mesh.step_rigid_stack_filtered(
+        DT,
+        bodies,
+        faces,
+        &margins,
+        materials,
+        filters,
+        1. / 256.,
+        projection(),
+        history,
+    )
+}
+
 enum Case {
     Pair,
     Three,
+    Filtered,
     Stacked,
     Compound,
     Compounds,
@@ -185,6 +210,14 @@ fn support_stack_matches_chrono_motion_order_and_reactions() {
 #[test]
 fn three_supports_match_chrono_motion_order_and_reactions() {
     replay(include_str!("fea-bullet-stack-three.csv"), Case::Three);
+}
+
+#[test]
+fn filtered_supports_match_chrono_motion_order_and_reactions() {
+    replay(
+        include_str!("fea-bullet-stack-filtered.csv"),
+        Case::Filtered,
+    );
 }
 
 #[test]
@@ -215,6 +248,7 @@ fn per_body_sweep_radii_and_envelopes_match_chrono() {
 
 fn replay(csv: &str, case: Case) {
     let stacked = matches!(case, Case::Stacked);
+    let filtered = matches!(case, Case::Filtered);
     let compound = matches!(case, Case::Compound);
     let compounds = matches!(case, Case::Compounds | Case::Margins);
     let margins = matches!(case, Case::Margins);
@@ -226,7 +260,7 @@ fn replay(csv: &str, case: Case) {
     for mu in [0., 0.5] {
         let (mut mesh, upper) = suspended_patches(stacked);
         let mut bodies = upper.to_vec();
-        if matches!(case, Case::Three) {
+        if matches!(case, Case::Three | Case::Filtered) {
             bodies.insert(0, support(3., -3. / 8., 16., 8.));
         } else if compound {
             square(&mut bodies[0], 3.);
@@ -266,20 +300,35 @@ fn replay(csv: &str, case: Case) {
             let incoming = bodies.clone();
             let mut free = mesh.clone();
             free.step(DT).unwrap();
-            let result = if margins {
+            let result = if filtered {
+                // Only the bottom support excludes the middle one's family.
+                let filters = [
+                    (1, ALL_FAMILIES & !(1 << 2)),
+                    (2, ALL_FAMILIES),
+                    (0, ALL_FAMILIES),
+                    (0, ALL_FAMILIES),
+                ];
+                advance_filtered(&mut mesh, &mut bodies, faces, &laws, &filters, &mut history)
+            } else if margins {
                 advance_margins(&mut mesh, &mut bodies, &MARGINS, &laws, &mut history)
             } else {
                 advance_faces(&mut mesh, &mut bodies, faces, &laws, &mut history)
             }
             .unwrap();
             assert_eq!(mesh.time(), row[2]);
-            assert_eq!(
-                result.pairs.len(),
-                if compounds { 4 } else { 3 * (size - 1) }
-            );
+            if filtered {
+                assert_eq!(bodies[0], incoming[0]);
+                assert_eq!(result.pairs.len(), 3);
+                assert!(result.pairs.iter().all(|hit| hit.bodies == [1, 2]));
+            } else {
+                assert_eq!(
+                    result.pairs.len(),
+                    if compounds { 4 } else { 3 * (size - 1) }
+                );
+            }
             let last_lower = match case {
                 Case::Stacked => 42,
-                Case::Pair | Case::Compound => 44,
+                Case::Pair | Case::Compound | Case::Filtered => 44,
                 Case::Three => 45,
                 Case::Compounds => 51,
                 Case::Margins => 50 + usize::from(mu > 0.),
@@ -477,6 +526,9 @@ fn replay(csv: &str, case: Case) {
             };
             assert_eq!(contacts, [0, skin_hits, 256]);
             assert_eq!(loaded, [0, 96, if mu == 0. { 179 } else { 133 }]);
+        } else if filtered {
+            assert_eq!(contacts, [0, 132, 192, 0]);
+            assert_eq!(loaded, [0, 96, if mu == 0. { 160 } else { 102 }, 0]);
         } else if size == 2 {
             assert_eq!(contacts, [0, 132, 192]);
             let pair_loads = match (compound, mu == 0.) {
@@ -648,6 +700,116 @@ fn invalid_stack_inputs_preserve_every_participant() {
         invalid[i].faces[1][2] = 4;
         reject(invalid, &laws);
     }
+}
+
+#[test]
+fn either_side_can_exclude_a_family_including_the_skin_itself() {
+    // Families 0 and 1 are the supports. Family 14 is the XYZ skin.
+    let laws = [material(0.5, 0.); 3];
+    let all = ALL_FAMILIES;
+    for ([lower, upper, skin], expected) in [
+        ([all, all, all], [3, 3, 1]),
+        ([all & !(1 << 1), all, all], [0, 3, 1]),
+        ([all, all & !1, all], [0, 3, 1]),
+        ([all, all & !(1 << 14), all], [3, 0, 1]),
+        ([all, all, all & !(1 << 1)], [3, 0, 1]),
+        ([all, all, all & !(1 << 14)], [3, 3, 0]),
+        ([all, 0, all], [0, 0, 1]),
+        ([all, all, 0], [3, 0, 0]),
+    ] {
+        let (mut mesh, mut bodies) = suspended_patches(true);
+        let contacts = advance_filtered(
+            &mut mesh,
+            &mut bodies,
+            &PATCHES,
+            &laws,
+            &[(0, lower), (1, upper), (14, skin)],
+            &mut RigidTriangleHistory::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            [
+                contacts.pairs.len(),
+                contacts.surface.rigid.len(),
+                contacts.surface.internal.len()
+            ],
+            expected,
+            "masks {lower:x}, {upper:x}, {skin:x}"
+        );
+    }
+}
+
+#[test]
+fn invalid_filters_preserve_cached_contacts_and_valid_changes_reset_them() {
+    let (mut mesh, mut bodies) = scene();
+    configure_compounds(&mut bodies, false);
+    let laws = [material(0.5, 0.); 3];
+    let filters = [(0, ALL_FAMILIES), (1, ALL_FAMILIES), (14, ALL_FAMILIES)];
+    let run = |mesh: &mut Mesh,
+               bodies: &mut [RigidMesh],
+               masks: &[(u8, u16)],
+               history: &mut RigidTriangleHistory| {
+        advance_filtered(mesh, bodies, &FACES, &laws, masks, history)
+    };
+    let mut history = RigidTriangleHistory::default();
+    for step in 1..=44 {
+        if step == 33 {
+            for id in 0..3 {
+                mesh.set_load(id, Vec3::Z * 8.).unwrap();
+            }
+        }
+        run(&mut mesh, &mut bodies, &filters, &mut history).unwrap();
+    }
+    let mut expected_mesh = mesh.clone();
+    let mut expected_bodies = bodies.clone();
+    let mut reference = history.clone();
+    let mut reject = |candidate: &[(u8, u16)]| {
+        assert!(matches!(
+            run(&mut mesh, &mut bodies, candidate, &mut history),
+            Err(Error::InvalidProjection)
+        ));
+        assert_eq!(bodies, expected_bodies);
+        assert_same_mesh(&mesh, &expected_mesh);
+    };
+    reject(&[]);
+    reject(&filters[..2]);
+    reject(&[filters[0]; 4]);
+    for i in 0..filters.len() {
+        for invalid in [(15, 0), (u8::MAX, ALL_FAMILIES), (0, 0x8000)] {
+            let mut changed = filters;
+            changed[i] = invalid;
+            reject(&changed);
+        }
+    }
+    // At step 45 the XYZ contacts exist only in history. Changing either
+    // field must reset history even when the same pairs remain eligible.
+    for (i, &(family, _)) in filters.iter().enumerate() {
+        for replacement in [(3, ALL_FAMILIES), (family, ALL_FAMILIES & !(1 << 3))] {
+            let mut changed = filters;
+            changed[i] = replacement;
+            let fresh = run(
+                &mut mesh.clone(),
+                &mut bodies.clone(),
+                &changed,
+                &mut history.clone(),
+            )
+            .unwrap();
+            assert_eq!(fresh.pairs.len(), 4);
+            assert!(fresh.surface.rigid.is_empty());
+        }
+    }
+    let expected = run(
+        &mut expected_mesh,
+        &mut expected_bodies,
+        &filters,
+        &mut reference,
+    )
+    .unwrap();
+    assert_eq!(expected.surface.rigid.len(), 3);
+    let actual = run(&mut mesh, &mut bodies, &filters, &mut history).unwrap();
+    assert_eq!(actual, expected);
+    assert_eq!(bodies, expected_bodies);
+    assert_same_mesh(&mesh, &expected_mesh);
 }
 
 #[test]

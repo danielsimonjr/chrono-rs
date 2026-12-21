@@ -31,6 +31,11 @@ function stepMargins(packet, bodies = 2, faces = 2) {
         1 / 256, 0.75, 1 / 256, 4, 1, 1, 0);
 }
 
+function stepFiltered(packet, filters, bodies = 2, faces = 2, iterations = 4) {
+    return invoke([...packet, ...filters], wasm.mesh_step_rigid_stack_filtered, dt, bodies, faces,
+        1 / 256, 0.75, 1 / 256, iterations, 1, 1, 0);
+}
+
 // An unused vertex makes the two body records different lengths.
 const lower = body(2, -3 / 16, [0, 0, 0]), upper = body(1, 0);
 // The two deformable faces are followed by material pairs for both bodies and the skin.
@@ -166,6 +171,39 @@ assert.deepEqual(snapshot(), before);
 assert.deepEqual(stepMargins(withMargins(next, shared)), continued);
 assert.deepEqual(snapshot(), after);
 
+// Each family and mask follows the materials as an exact integer double.
+const all = 0x7fff, open = [0, all, 1, all, 14, all];
+const filtered = withMargins(input, shared), resume = withMargins(next, shared);
+setup();
+assert.deepEqual(stepFiltered(filtered, open), first);
+for (const invalid of [[], open.slice(0, -1), [...open, 0]]) {
+    assert.equal(stepFiltered(resume, invalid), -1);
+}
+for (let i = 0; i < open.length; i++) {
+    for (const value of [-1, 0.5, NaN, Infinity, i % 2 ? 0x8000 : 15, 0x10000]) {
+        assert.equal(stepFiltered(resume, open.with(i, value)), -1);
+    }
+}
+assert.deepEqual(snapshot(), before);
+assert.deepEqual(stepFiltered(resume, open), continued);
+assert.deepEqual(snapshot(), after);
+
+// A mask on either side can exclude a pair. The skin's own bit gates
+// self-contact independently of its contacts with the upper body.
+for (const [filters, counts] of [
+    [open.with(1, all ^ 2), [3, 3, 0]],
+    [open.with(3, all ^ 1), [3, 3, 0]],
+    [open.with(3, all ^ (1 << 14)), [0, 3, 3]],
+    [open.with(5, all ^ 2), [0, 3, 3]],
+    [open.with(5, all ^ (1 << 14)), [3, 0, 3]],
+    [[0, 0, 1, 0, 14, 0], [0, 0, 0]],
+]) {
+    setup();
+    const out = stepFiltered(filtered, filters);
+    assert.deepEqual(out.slice(start, start + 3), counts);
+    assert.equal(out.length, start + 3 + counts[0] * 18 + counts[1] * 20 + counts[2] * 17);
+}
+
 // Shift the touching rigid surfaces to z = -1/16. The upper body's
 // physical gap to the skin is 1/32, within the two envelopes combined.
 setup();
@@ -207,6 +245,19 @@ assert.equal(step(packet, max, 0, budget + 1), -1);
 assert.equal(wasm.mesh_time(), 0);
 assert.deepEqual(step(packet, max, 0, budget), [...packet.slice(0, max * width), 0, 0, 0]);
 assert.equal(wasm.mesh_time(), dt);
+
+// The work and output limits still apply when all masks are zero.
+function disabled(count, iterations) {
+    const bodies = separated(count).slice(0, count * width);
+    const margins = Array(count + 1).fill([1 / 32, 0]).flat();
+    const zeros = Array(2 * (count + 1)).fill(0);
+    return stepFiltered([...bodies, ...margins, ...zeros], zeros, count, 0, iterations);
+}
+assert.equal(disabled(max + 1, 1), -1);
+assert.equal(disabled(max, budget + 1), -1);
+assert.equal(wasm.mesh_time(), dt);
+assert.deepEqual(disabled(max, budget), [...packet.slice(0, max * width), 0, 0, 0]);
+assert.equal(wasm.mesh_time(), 2 * dt);
 
 // Even an empty skin has its own margin. A zero rigid radius is valid
 // when the skin radius is positive.

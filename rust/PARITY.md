@@ -3162,6 +3162,21 @@ the upper interface retains unloaded contacts beyond its combined
 after step 51 at friction 0.5. One margin pair still applies to all
 faces of a given rigid body or deformable surface.
 
+### Collision family masks in a coupled stack
+
+Compare `OUT/filtered.csv` from `fea-bullet-stack.sh` with
+`rust/tests/fea-bullet-stack-filtered.csv`. The bottom triangle in
+family 1 excludes family 2 with mask 0x7ffb. The middle triangle in
+family 2 accepts every family. The top triangle and deformable face
+retain Chrono’s defaults of family 0 and mask 0x7fff. The bottom stays
+stationary. Removing its 19 state and reaction columns reproduces the
+two-body `cpp.csv` byte for byte across 128 steps and 648 contacts.
+
+The native and Wasm tests check the one-sided veto, preserved body IDs
+and the shared deformable mask. Changing a filter resets the stack’s
+contact history. The reference sets filters before registration and
+does not verify the order of dynamic C++ proxy rebindings.
+
 ### Crossing a deforming seam
 
 Run `bash src/tests/rust/fea-seam.sh BUILD OUT` against the FEA build

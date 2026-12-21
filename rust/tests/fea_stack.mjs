@@ -38,6 +38,13 @@ const offsetSupports = [
 // Each rigid body in insertion order, followed by the deformable surface.
 const distinctMargins = [[1 / 8, 1 / 128], new Float64Array([1 / 16, 1 / 64]), [3 / 64, 1 / 256]];
 
+const uniformMargins = count => [
+    ...Array.from({ length: count }, () => [radii[0], settings.envelopes[0]]),
+    [radii[1], settings.envelopes[1]],
+];
+// Only the bottom support masks out the middle support's family.
+const stackFilters = [[1, 0x7ffb], new Uint16Array([2, 0x7fff]), [0, 0x7fff], [0, 0x7fff]];
+
 async function truss(self = false) {
     const mesh = await createMesh(module);
     const points = [[0, 0, 1 / 8], [1 / 4, 0, 1 / 8], [0, 1 / 4, 1 / 8]];
@@ -50,12 +57,32 @@ async function truss(self = false) {
     return mesh;
 }
 
-function checkRollback(mesh, bodies, materials, faces, margins) {
+function checkRollback(mesh, bodies, materials, faces, margins, filters) {
     const upper = bodies.at(-1), lower = bodies.slice(0, -1);
     const quad = compounds[1];
     const ids = faces.flat();
     const snapshot = () => [mesh.time, ...ids.map(i => mesh.node(i)), ...ids.map(i => mesh.bar(i)), bodies];
     const before = structuredClone(snapshot());
+    if (filters) {
+        const reject = (values, options = projection, step = dt) => {
+            assert.throws(() => mesh.stepRigidStackFiltered(
+                step, bodies, faces, margins, materials, values, options), RangeError);
+            assert.deepEqual(snapshot(), before);
+        };
+        for (const invalid of [undefined, filters.slice(1), [...filters, [0, 0]], [1, 2, 3, 4]]) reject(invalid);
+        for (const pair of [
+            null, [0], [0, 1, 2], [-1, 0], [15, 0], [0.5, 1], [NaN, 1],
+            [0, -1], [0, 32768], [0, 0.5], [0, Infinity], [0, "1"],
+        ]) {
+            reject([pair, ...filters.slice(1)]);
+            reject([...filters.slice(0, -1), pair]);
+        }
+        for (const conflict of [{ envelopes: [0, 0] }, { envelopes: undefined }, { restitution: 0 }]) {
+            reject(filters, conflict);
+        }
+        reject(filters, projection, Number.MAX_VALUE);
+        return;
+    }
     if (margins) {
         const [bottom, top, skin] = margins;
         const reject = (values, options = projection, step = dt) => {
@@ -108,11 +135,13 @@ function wrench(index, center, contacts, pairs) {
     return result;
 }
 
-async function replay(rows, initial, trial, self, margins) {
+async function replay(rows, initial, trial, { self = false, margins, filters }) {
     const friction = trial / 2, n = initial.length;
     const split = initial[0].faces.length > 1, splitTop = initial.at(-1).faces.length > 1;
     const mesh = await truss(self);
-    const advance = margins ? mesh.stepRigidStackWithMargins : mesh.stepRigidStack;
+    const advance = filters ? mesh.stepRigidStackFiltered
+        : margins ? mesh.stepRigidStackWithMargins : mesh.stepRigidStack;
+    const options = filters ? [filters, projection] : [margins ? projection : settings];
     const patches = self ? [...faces, [3, 4, 5]] : faces;
     const ids = patches.flat();
     const start = self ? 40 : 22, stride = self ? 15 : 14;
@@ -131,13 +160,19 @@ async function replay(rows, initial, trial, self, margins) {
             });
         }
         for (const id of ids) mesh.setLoad(id, step <= 32 ? [1, 0, id < 3 ? -8 : -16] : [0, 0, 8]);
-        if (step === 20) checkRollback(mesh, bodies, materials, patches, margins);
+        if (step === 20) checkRollback(mesh, bodies, materials, patches, margins, filters);
         const before = structuredClone(bodies);
         const { bodies: next, contacts, selfContacts, pairs } =
-            advance(dt, bodies, patches, margins ?? radii, materials, margins ? projection : settings);
+            advance(dt, bodies, patches, margins ?? radii, materials, ...options);
         assert.deepEqual(bodies, before);
         assert.equal(mesh.time, row[2]);
         assert.equal(next.length, n);
+        if (filters) {
+            assert.deepEqual(next[0].position, initial[0].position);
+            assert.deepEqual(next[0].rotation, [1, 0, 0, 0]);
+            assert.deepEqual(next[0].velocity, [0, 0, 0]);
+            assert.deepEqual(next[0].angularVelocity, [0, 0, 0]);
+        }
         if (!self) assert.deepEqual(selfContacts, []);
         if (split) {
             const order = splitTop ? [[1, 1], [1, 0], [1, 0], [0, 0]] : [[1, 0], [1, 0], [0, 0]];
@@ -201,6 +236,9 @@ async function replay(rows, initial, trial, self, margins) {
     if (self) {
         assert.deepEqual(counts, [0, 178, 192, 64]);
         assert.deepEqual(loaded, trial === 0 ? [0, 102, 142, 32] : [0, 103, 105, 33]);
+    } else if (filters) {
+        assert.deepEqual(counts, [0, 132, 192, 0]);
+        assert.deepEqual(loaded, [0, 96, trial === 0 ? 160 : 102, 0]);
     } else if (margins) {
         assert.deepEqual(counts, [0, trial === 0 ? 150 : 153, 256]);
         assert.deepEqual(loaded, [0, 96, trial === 0 ? 179 : 133]);
@@ -219,18 +257,40 @@ async function replay(rows, initial, trial, self, margins) {
     }
 }
 
-for (const [file, initial, self = false, margins] of [
+for (const [file, initial, scene = {}] of [
     ["fea-bullet-stack.csv", two],
     ["fea-bullet-stack-three.csv", three],
-    ["fea-bullet-stack-self.csv", two, true],
+    ["fea-bullet-stack-self.csv", two, { self: true }],
     ["fea-bullet-stack-compound.csv", compound],
     ["fea-bullet-stack-compounds.csv", compounds],
-    ["fea-bullet-stack-margins.csv", offsetSupports, false, distinctMargins],
+    ["fea-bullet-stack-margins.csv", offsetSupports, { margins: distinctMargins }],
+    ["fea-bullet-stack-filtered.csv", three, { margins: uniformMargins(3), filters: stackFilters }],
 ]) {
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
     assert.equal(rows.length, 128);
-    for (const trial of [0, 1]) await replay(rows, initial, trial, self, margins);
+    for (const trial of [0, 1]) await replay(rows, initial, trial, scene);
+}
+
+// Changing only the skin mask suppresses rigid and self contacts, then
+// restores both on the same mesh without disturbing the rigid pair.
+{
+    const mesh = await truss(true);
+    const patches = [...faces, [3, 4, 5]];
+    const materials = Array(3).fill({ friction: 0, restitution: 0 });
+    const step = (bodies, mask) => mesh.stepRigidStackFiltered(dt, bodies, patches,
+        uniformMargins(2), materials, [[0, 0x7fff], [0, 0x7fff], [14, mask]], projection);
+    const disabled = step(two, 0);
+    assert.deepEqual(disabled.contacts, []);
+    assert.deepEqual(disabled.selfContacts, []);
+    assert.equal(disabled.pairs.length, 3);
+    const rigidOnly = step(disabled.bodies, 1);
+    assert.equal(rigidOnly.contacts.length, 3);
+    assert.deepEqual(rigidOnly.selfContacts, []);
+    const enabled = step(rigidOnly.bodies, 0x7fff);
+    assert.equal(enabled.contacts.length, 3);
+    assert.equal(enabled.selfContacts.length, 1);
+    assert.equal(enabled.pairs.length, 3);
 }
 
 // A radius may vanish on either side while the opposing surface is swept.

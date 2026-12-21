@@ -809,6 +809,12 @@ enum RigidBatch {
     Stack,
 }
 
+enum BatchParameters {
+    Shared([f64; 2], [f64; 2]),
+    Margins,
+    Filtered,
+}
+
 macro_rules! rigid_batch_export {
     ($name:ident, $mode:ident $(, $friction:ident, $restitution:ident)?) => {
         #[no_mangle]
@@ -833,7 +839,7 @@ macro_rules! rigid_batch_export {
                 dt,
                 [body_count, face_count],
                 RigidBatch::$mode $(($friction, $restitution))?,
-                Some(([rigid_radius, mesh_radius], [rigid_envelope, mesh_envelope])),
+                BatchParameters::Shared([rigid_radius, mesh_radius], [rigid_envelope, mesh_envelope]),
                 bounce_threshold,
                 projection_settings(
                     stabilization,
@@ -867,44 +873,51 @@ rigid_batch_export!(mesh_step_rigid_meshes_with_materials, WithMaterials);
 // (two body IDs, two face IDs, points A and B, normal, distance, force).
 rigid_batch_export!(mesh_step_rigid_stack, Stack);
 
-/// Insert (radius, envelope) pairs between the face triples and materials,
-/// one for each rigid body followed by the deformable surface. Output is
-/// identical in layout to mesh_step_rigid_stack.
-#[no_mangle]
-pub extern "C" fn mesh_step_rigid_stack_with_margins(
-    dt: f64,
-    body_count: usize,
-    face_count: usize,
-    bounce_threshold: f64,
-    stabilization: f64,
-    max_recovery_speed: f64,
-    max_iterations: usize,
-    omega: f64,
-    sharpness: f64,
-    tolerance: f64,
-) -> i32 {
-    step_rigid_batch(
-        dt,
-        [body_count, face_count],
-        RigidBatch::Stack,
-        None,
-        bounce_threshold,
-        projection_settings(
-            stabilization,
-            max_recovery_speed,
-            max_iterations,
-            omega,
-            sharpness,
-            tolerance,
-        ),
-    )
+// Insert (radius, envelope) pairs between the face triples and materials.
+// The filtered variant appends (family, mask) pairs after all materials.
+// Each array lists the rigid bodies in order, then the deformable surface.
+macro_rules! rigid_stack_export {
+    ($name:ident, $parameters:ident) => {
+        #[no_mangle]
+        pub extern "C" fn $name(
+            dt: f64,
+            body_count: usize,
+            face_count: usize,
+            bounce_threshold: f64,
+            stabilization: f64,
+            max_recovery_speed: f64,
+            max_iterations: usize,
+            omega: f64,
+            sharpness: f64,
+            tolerance: f64,
+        ) -> i32 {
+            step_rigid_batch(
+                dt,
+                [body_count, face_count],
+                RigidBatch::Stack,
+                BatchParameters::$parameters,
+                bounce_threshold,
+                projection_settings(
+                    stabilization,
+                    max_recovery_speed,
+                    max_iterations,
+                    omega,
+                    sharpness,
+                    tolerance,
+                ),
+            )
+        }
+    };
 }
+
+rigid_stack_export!(mesh_step_rigid_stack_with_margins, Margins);
+rigid_stack_export!(mesh_step_rigid_stack_filtered, Filtered);
 
 fn step_rigid_batch(
     dt: f64,
     [body_count, face_count]: [usize; 2],
     mode: RigidBatch,
-    shared_margins: Option<([f64; 2], [f64; 2])>,
+    layout: BatchParameters,
     bounce_threshold: f64,
     settings: Projection,
 ) -> i32 {
@@ -958,13 +971,14 @@ fn step_rigid_batch(
         let body_len = data.len() - input.len();
         let (ids, parameters) = input.split_at_checked(3 * face_count)?;
         let material_len = if separate { 2 * (body_count + 1) } else { 0 };
-        let margin_len = if shared_margins.is_none() {
-            material_len
-        } else {
-            0
+        let (margin_len, filter_len) = match layout {
+            BatchParameters::Shared(..) => (0, 0),
+            BatchParameters::Margins => (material_len, 0),
+            BatchParameters::Filtered => (material_len, material_len),
         };
-        let (margins, coefficients) = parameters.split_at_checked(margin_len)?;
-        if coefficients.len() != material_len {
+        let (margins, rest) = parameters.split_at_checked(margin_len)?;
+        let (coefficients, filters) = rest.split_at_checked(material_len)?;
+        if filters.len() != filter_len {
             return None;
         }
         let faces = read_faces(ids)?;
@@ -978,19 +992,34 @@ fn step_rigid_batch(
                 restitution,
             })
             .collect();
-        data.try_reserve_exact(extra.saturating_sub(material_len + margin_len))
-            .ok()?;
+        let filters = if matches!(layout, BatchParameters::Margins) {
+            vec![(0, 0x7fff); body_count + 1]
+        } else {
+            filters
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&[family, mask]| {
+                    let family = index(family)?;
+                    let mask = index(mask)?;
+                    (family < 15 && mask <= 0x7fff).then_some((family as u8, mask as u16))
+                })
+                .collect::<Option<Vec<_>>>()?
+        };
+        let reserve = extra.saturating_sub(parameters.len());
+        data.try_reserve_exact(reserve).ok()?;
         let (rigid, internal, pairs) = MESH
             .with_borrow_mut(|mesh| {
                 TRIANGLE_HISTORY.with_borrow_mut(|history| {
-                    let Some((radii, envelopes)) = shared_margins else {
+                    let BatchParameters::Shared(radii, envelopes) = layout else {
                         return mesh
-                            .step_rigid_stack_with_margins(
+                            .step_rigid_stack_filtered(
                                 dt,
                                 &mut bodies,
                                 &faces,
                                 &margins,
                                 &materials,
+                                &filters,
                                 bounce_threshold,
                                 settings,
                                 history,

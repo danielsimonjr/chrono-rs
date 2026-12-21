@@ -29,6 +29,7 @@ impl Dispatch {
     pub(super) fn begin(
         previous: &super::RigidTriangleHistory,
         prefix: usize,
+        filters: &[(u8, u16)],
         bounds: &[Aabb],
     ) -> Option<(Self, Vec<(usize, usize)>)> {
         let mut proxies = previous.proxies.clone();
@@ -45,8 +46,19 @@ impl Dispatch {
         };
         // Broadphase cleanup destroys entire child algorithms before new
         // pairs are processed. A compound releases children by shape index.
+        // All XYZ leaves share the last filter. The caller has already
+        // checked that family numbers fit the 15-bit collision mask.
+        let allowed = |a: usize, b: usize| {
+            if filters.is_empty() {
+                return true;
+            }
+            let last = filters.len() - 1;
+            let (fa, ma) = filters[a.min(last)];
+            let (fb, mb) = filters[b.min(last)];
+            ma & (1 << fb) != 0 && mb & (1 << fa) != 0
+        };
         let pairs = proxies
-            .advance_dispatch(bounds, prefix, |(a, b)| {
+            .advance_dispatch(bounds, prefix, allowed, |(a, b)| {
                 // A compound-compound algorithm destroys its child
                 // algorithms in pair-cache order, including empty slots.
                 if let Some(children) = previous.paired.get(&(a, b)) {
@@ -129,7 +141,7 @@ mod tests {
             }
         }
         bounds[0] = at(-5.);
-        let (dispatch, pairs) = Dispatch::begin(&history, 0, &bounds).unwrap();
+        let (dispatch, pairs) = Dispatch::begin(&history, 0, &[], &bounds).unwrap();
         assert_eq!(pairs, [(2, 3)]);
         // Each old slot is filled by the current last manifold. Sorted
         // key teardown would incorrectly preserve the surviving order.
