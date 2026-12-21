@@ -60,23 +60,32 @@ impl AngleMotor {
 }
 
 impl Simulation {
-    // Every free rotor needs exactly one command and one fixed support.
-    // Validate this before correcting the saved angles for another solver.
+    // A forest anchored at fixed supports has one link per free rotor.
+    // Under this count, reaching every body from ground rules out cycles,
+    // duplicate links and paths connecting two supports.
     pub(super) fn check_rotors(bodies: &[Body], motors: &[Motor]) -> Option<()> {
-        let mut constrained: Vec<_> = bodies.iter().map(|body| body.fixed).collect();
+        let mut reached: Vec<_> = bodies.iter().map(|body| body.fixed).collect();
+        let mut pending: Vec<_> = (0..bodies.len()).filter(|&i| reached[i]).collect();
+        if motors.len() != bodies.len() - pending.len() {
+            return None;
+        }
+        let mut neighbors = vec![Vec::new(); bodies.len()];
         for motor in motors {
-            let (a, b) = (motor.first, motor.second);
-            let rotor = match (bodies.get(a)?.fixed, bodies.get(b)?.fixed) {
-                (true, false) => b,
-                (false, true) => a,
-                _ => return None,
-            };
-            if constrained[rotor] || !motor.frame.rotation.norm().is_normal() {
+            if !motor.frame.rotation.norm().is_normal() {
                 return None;
             }
-            constrained[rotor] = true;
+            neighbors.get_mut(motor.first)?.push(motor.second);
+            neighbors.get_mut(motor.second)?.push(motor.first);
         }
-        constrained.into_iter().all(|x| x).then_some(())
+        while let Some(i) = pending.pop() {
+            for &j in &neighbors[i] {
+                if !reached[j] {
+                    reached[j] = true;
+                    pending.push(j);
+                }
+            }
+        }
+        reached.into_iter().all(|x| x).then_some(())
     }
 
     /// Check the saved velocity against the last completed constraint
@@ -101,10 +110,15 @@ impl Simulation {
         for (m, command) in motors.iter().zip(values) {
             if Motor::displaced(&m.local) {
                 m.check_orbit(bodies, dt, recovery_speed)?;
-            } else if [m.first, m.second].iter().any(|&i| {
-                bodies[i].velocity.norm() > 1e-12 || bodies[i].acceleration.norm() > 1e-10
-            }) {
-                return None;
+            } else {
+                // Centered links on a displaced carrier share its translation.
+                let a = &bodies[m.first];
+                let b = &bodies[m.second];
+                if (a.velocity - b.velocity).norm() > 1e-12
+                    || (a.acceleration - b.acceleration).norm() > 1e-10
+                {
+                    return None;
+                }
             }
             let spin = bodies[m.first].angular_velocity - bodies[m.second].angular_velocity;
             let axis = m.frame.rotation.rotate(Vec3::Z);
@@ -162,7 +176,10 @@ impl Simulation {
         // mate Jacobian, including the factor 1/2 on rotation and the
         // second marker's motion when the rows have a residual gap.
         let anchors = (!matches!(solver, SystemSolver::Psor(_))
-            || motors.iter().any(|m| Motor::displaced(&m.local)))
+            || motors.iter().any(|m| {
+                Motor::displaced(&m.local)
+                    || (!system.bodies()[m.first].fixed && !system.bodies()[m.second].fixed)
+            }))
         .then(|| motors.iter().map(|&m| Anchor::new(m, solver)).collect());
         let centered = if anchors.is_some() { &[][..] } else { motors };
         let mut drives = Vec::with_capacity(centered.len());
@@ -624,13 +641,13 @@ mod tests {
     }
 
     #[test]
-    fn each_rotor_requires_one_motor_to_ground() {
+    fn each_rotor_requires_one_path_to_ground() {
         let (bodies, [first, second]) = fixture();
         for motors in [
             vec![first],
             vec![first, second, first],
             vec![
-                first,
+                Motor { first: 2, ..first },
                 Motor {
                     second: 1,
                     ..second

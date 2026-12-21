@@ -4,6 +4,10 @@ use super::{checked_frame, VisualModel};
 use crate::math::{Frame, Quat, Vec3};
 use std::f64::consts::FRAC_1_SQRT_2 as S;
 use std::fmt::Write;
+mod items;
+pub use items::BlenderItems;
+mod dynamic;
+pub use dynamic::BlenderMesh;
 mod contacts;
 pub use contacts::{BlenderContact, BlenderContacts, ContactGlyph, GlyphScale};
 mod scene;
@@ -19,7 +23,7 @@ pub struct BlenderUv {
 }
 
 impl BlenderUv {
-    fn write(&self, out: &mut String, mesh: &crate::surface::TriangleMesh) -> Option<()> {
+    fn faces<'a>(&'a self, mesh: &'a crate::surface::TriangleMesh) -> Option<&'a [[usize; 3]]> {
         let faces = if self.indices.is_empty() {
             if self.coords.len() != mesh.vertices().len() {
                 return None;
@@ -40,6 +44,11 @@ impl BlenderUv {
         {
             return None;
         }
+        Some(faces)
+    }
+
+    fn write(&self, out: &mut String, mesh: &crate::surface::TriangleMesh) -> Option<()> {
+        let faces = self.faces(mesh)?;
         out.push_str("uvs = [\n");
         for &i in faces.iter().flatten() {
             let [u, v] = self.coords.get(i)?;
@@ -69,7 +78,7 @@ pub struct BlenderMaterial<'a> {
 }
 
 impl BlenderMaterial<'_> {
-    fn write(&self, out: &mut String, id: usize) -> Option<()> {
+    fn write(&self, out: &mut String, id: usize, namespace: &str) -> Option<()> {
         let emit = self.emissive;
         if !self.base.valid()
             || ![self.metallic, self.roughness, emit.r, emit.g, emit.b]
@@ -98,7 +107,7 @@ impl BlenderMaterial<'_> {
         let bump = input(self.bump_map, "0".into())?;
         writeln!(
             out,
-            "new_mat = make_bsdf_material('frame_material_{id}',{color},metallic={metallic},\
+            "new_mat = make_bsdf_material('frame_material_{namespace}{id}',{color},metallic={metallic},\
              transmission={:?},roughness={roughness},bump_map={bump},emissionRGB=({:?},{:?},{:?},1))\n\
              chrono_frame_materials.append(new_mat)",
             1. - self.base.opacity, emit.r, emit.g, emit.b
@@ -106,12 +115,23 @@ impl BlenderMaterial<'_> {
     }
 }
 
+#[derive(Debug)]
+struct Attachment {
+    prefix: String,
+    material: usize,
+    dynamic: Option<usize>,
+}
+
 /// Immutable snapshot of meshes, materials and body-relative attachments.
 /// Save `assets()` as exported.assets.py alongside an output/ directory.
 #[derive(Debug)]
 pub struct BlenderExport {
     assets: String,
-    children: Vec<String>,
+    children: Vec<Vec<Attachment>>,
+    active: Vec<bool>,
+    names: Vec<String>,
+    namespace: String,
+    dynamic: Vec<(usize, [bool; 2])>,
     mounts: Vec<Vec<scene::Mount>>,
     base: Option<Frame>,
     y_up: bool,
@@ -161,9 +181,56 @@ impl BlenderExport {
         uv_maps: &[BlenderUv],
         options: &BlenderScene,
     ) -> Option<Self> {
+        Self::with_dynamic_meshes(model, owners, y_up, uv_maps, options, &[])
+    }
+
+    /// Reserve attached mesh IDs for complete, per-frame geometry updates.
+    /// Static UV maps cannot reference these IDs. Supply updates in the same
+    /// order on every frame, including the first, to support random seeking.
+    pub fn with_dynamic_meshes(
+        model: &VisualModel,
+        owners: &[usize],
+        y_up: bool,
+        uv_maps: &[BlenderUv],
+        options: &BlenderScene,
+        mesh_ids: &[usize],
+    ) -> Option<Self> {
+        Self::with_items(
+            model,
+            owners,
+            y_up,
+            uv_maps,
+            options,
+            mesh_ids,
+            BlenderItems::default(),
+        )
+    }
+
+    /// Choose identifiers and visibility filtering. All owners are initially
+    /// selected. Membership can change without regenerating the shared assets.
+    pub fn with_items(
+        model: &VisualModel,
+        owners: &[usize],
+        y_up: bool,
+        uv_maps: &[BlenderUv],
+        options: &BlenderScene,
+        mesh_ids: &[usize],
+        items: BlenderItems<'_>,
+    ) -> Option<Self> {
+        if mesh_ids.len() > model.shapes.len() || items.rank.is_some_and(|r| r > i32::MAX as u32) {
+            return None;
+        }
+        let mut slots = vec![None; model.shapes.len()];
+        let mut dynamic = Vec::new();
+        for (slot, &mesh) in mesh_ids.iter().enumerate() {
+            if slots.get_mut(mesh)?.replace(slot).is_some() {
+                return None;
+            }
+            dynamic.push((mesh, [false; 2]));
+        }
         let mut mapped = vec![None; model.shapes.len()];
         for map in uv_maps {
-            if mapped.get_mut(map.mesh)?.replace(map).is_some() {
+            if slots.get(map.mesh)?.is_some() || mapped.get_mut(map.mesh)?.replace(map).is_some() {
                 return None;
             }
         }
@@ -179,7 +246,25 @@ impl BlenderExport {
             .copied()
             .max()
             .map_or(usize::from(n > 0), |i| i + 1);
-        let mut children = vec![String::new(); body_count];
+        let namespace = items
+            .rank
+            .map_or_else(String::new, |rank| format!("{rank}_"));
+        let names = if items.tags.is_empty() {
+            (0..body_count).map(|id| format!("body_{id}")).collect()
+        } else {
+            if items.tags.len() != body_count
+                || items
+                    .tags
+                    .iter()
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len()
+                    != body_count
+            {
+                return None;
+            }
+            items.tags.iter().map(i32::to_string).collect()
+        };
+        let mut children: Vec<Vec<Attachment>> = (0..body_count).map(|_| Vec::new()).collect();
         // The importer executes assets inside a function. Set the module
         // flags used by make_chrono_object_assetlist and reset on re-import.
         let mut assets = String::from(
@@ -196,26 +281,36 @@ impl BlenderExport {
             None => Frame::IDENTITY,
         };
         let mut mounts: Vec<_> = (0..children.len()).map(|_| Vec::new()).collect();
-        options.write(&mut assets, base, &mut mounts)?;
+        options.write(&mut assets, base, &mut mounts, &namespace)?;
+        let mut present = vec![false; body_count];
         let mut meshes = vec![[false; 2]; model.shapes.len()];
         let mut materials = vec![false; model.materials.len()];
         for (i, instance) in model.instances.iter().enumerate() {
             let mesh_id = instance.mesh;
             let shape = &model.shapes[mesh_id];
             let id = shape.material;
-            let body = &mut children[owners.get(i).copied().unwrap_or(0)];
-            let wire = if instance.wireframe { "_wire" } else { "" };
-            write!(body, " ['shape_{mesh_id}{wire}',").ok()?;
-            pose(body, instance.frame)?;
-            writeln!(body, ",['material_{id}']],").ok()?;
+            let owner = owners.get(i).copied().unwrap_or(0);
+            present[owner] = true;
             meshes[mesh_id][usize::from(instance.wireframe)] = true;
+            if items.visible_only && !shape.visible {
+                continue;
+            }
+            let body = &mut children[owner];
+            let wire = if instance.wireframe { "_wire" } else { "" };
+            let mut prefix = format!(" ['shape_{namespace}{mesh_id}{wire}',");
+            pose(&mut prefix, instance.frame)?;
+            body.push(Attachment {
+                prefix,
+                material: id,
+                dynamic: slots[mesh_id],
+            });
         }
-        if children.iter().any(String::is_empty) {
+        if present.contains(&false) {
             return None;
         }
         for (mesh_id, variants) in meshes.into_iter().enumerate() {
             if variants == [false, false] {
-                if mapped[mesh_id].is_some() {
+                if slots[mesh_id].is_some() || mapped[mesh_id].is_some() {
                     return None;
                 }
                 continue;
@@ -228,7 +323,7 @@ impl BlenderExport {
                 let c = mat.diffuse;
                 writeln!(
                     assets,
-                    "new_mat = make_bsdf_material('material_{id}',({:?},{:?},{:?},1),\
+                    "new_mat = make_bsdf_material('material_{namespace}{id}',({:?},{:?},{:?},1),\
                      metallic=0,transmission={:?},roughness=0,emissionRGB=(0,0,0,1))\n\
                      chrono_materials.append(new_mat)",
                     c.r,
@@ -238,61 +333,31 @@ impl BlenderExport {
                 )
                 .ok()?;
             }
-            assets.push_str("verts = [\n");
-            for Vec3 { x, y, z } in shape.mesh.vertices() {
-                writeln!(assets, "({x:?},{y:?},{z:?}),").ok()?;
-                if assets.len() > Self::MAX_BYTES {
-                    return None;
+            if let Some(slot) = slots[mesh_id] {
+                dynamic[slot].1 = variants;
+            } else {
+                BlenderMesh {
+                    mesh: mesh_id,
+                    geometry: &shape.mesh,
+                    colors: &[],
+                    uv: mapped[mesh_id],
                 }
-            }
-            assets.push_str("]\nfaces = [\n");
-            for [a, b, c] in shape.mesh.faces() {
-                writeln!(assets, "({a},{b},{c}),").ok()?;
-                if assets.len() > Self::MAX_BYTES {
-                    return None;
-                }
-            }
-            writeln!(
-                assets,
-                "]
-new_mesh = bpy.data.meshes.new('mesh_{mesh_id}')
-new_mesh.from_pydata(verts, [], faces)
-new_mesh.update()
-new_mesh.polygons.foreach_set('use_smooth', [True] * len(faces))
-new_mesh.materials.append(None)"
-            )
-            .ok()?;
-            if let Some(layer) = mapped[mesh_id] {
-                layer.write(&mut assets, &shape.mesh)?;
-            }
-            // Blender stores modifiers on objects. Both display styles can
-            // therefore share the same geometry and material slot.
-            for (used, suffix) in variants.into_iter().zip(["", "_wire"]) {
-                if !used {
-                    continue;
-                }
-                writeln!(
-                    assets,
-                    "new_object = bpy.data.objects.new('shape_{mesh_id}{suffix}', new_mesh)\n\
-                    new_object.modifiers.new(name='edgesplit', type='EDGE_SPLIT')"
-                )
-                .ok()?;
-                if !suffix.is_empty() {
-                    writeln!(
-                        assets,
-                        "new_object.modifiers.new(name='wireframe', type='WIREFRAME').thickness = {:?}",
-                        options.wireframe_thickness
-                    ).ok()?;
-                }
-                assets.push_str("chrono_assets.objects.link(new_object)\n");
-            }
-            if assets.len() > Self::MAX_BYTES {
-                return None;
+                .write(
+                    &mut assets,
+                    variants,
+                    options.wireframe_thickness,
+                    false,
+                    &namespace,
+                )?;
             }
         }
         Some(Self {
             assets,
             children,
+            active: vec![true; body_count],
+            names,
+            namespace,
+            dynamic,
             mounts,
             base: options.frame.map(|_| base),
             y_up,
@@ -326,16 +391,60 @@ new_mesh.materials.append(None)"
         poses: &[Frame],
         materials: &[BlenderMaterial<'_>],
     ) -> Option<String> {
-        if poses.len() != self.children.len()
+        self.frame_with_meshes(poses, materials, &[])
+    }
+
+    /// Each updated mesh is emitted once, independently of its instance
+    /// count. The previous frame and source VisualModel are never mutated.
+    pub fn frame_with_meshes(
+        &self,
+        poses: &[Frame],
+        materials: &[BlenderMaterial<'_>],
+        meshes: &[BlenderMesh<'_>],
+    ) -> Option<String> {
+        if meshes.len() != self.dynamic.len()
+            || poses.len() != self.children.len()
             || (!materials.is_empty() && materials.len() != self.material_count)
         {
             return None;
         }
         let mut text = String::new();
         for (id, mat) in materials.iter().enumerate() {
-            mat.write(&mut text, id)?;
+            mat.write(&mut text, id, &self.namespace)?;
             if text.len() > Self::MAX_BYTES {
                 return None;
+            }
+        }
+        let mut needed = vec![false; self.dynamic.len()];
+        if !needed.is_empty() {
+            for (body, &active) in self.children.iter().zip(&self.active) {
+                if active {
+                    for child in body {
+                        if let Some(slot) = child.dynamic {
+                            needed[slot] = true;
+                        }
+                    }
+                }
+            }
+        }
+        let (mut nv, mut nf) = (0usize, 0usize);
+        for ((&(mesh_id, variants), mesh), emit) in self.dynamic.iter().zip(meshes).zip(needed) {
+            nv = nv.checked_add(mesh.geometry.vertices().len())?;
+            nf = nf.checked_add(mesh.geometry.faces().len())?;
+            if mesh_id != mesh.mesh || nv > VisualModel::MAX_VERTICES || nf > VisualModel::MAX_FACES
+            {
+                return None;
+            }
+            if emit {
+                mesh.write(
+                    &mut text,
+                    variants,
+                    self.wireframe_thickness,
+                    true,
+                    &self.namespace,
+                )?;
+            } else {
+                mesh.check_dynamic()?;
             }
         }
         for (id, (&frame, children)) in poses.iter().zip(&self.children).enumerate() {
@@ -350,15 +459,32 @@ new_mesh.materials.append(None)"
                 f.position = Vec3::new(p.x, -p.z, p.y);
                 f.rotation = Quat::new(S, S, 0., 0.) * f.rotation;
             }
-            write!(text, "make_chrono_object_assetlist('body_{id}',").ok()?;
-            pose(&mut text, f)?;
-            text.push_str(",[\n");
-            if materials.is_empty() {
-                text.push_str(children);
-            } else {
-                text.push_str(&children.replace("['material_", "['frame_material_"));
+            if !self.active[id] {
+                continue;
             }
-            text.push_str("])\n");
+            if !children.is_empty() {
+                write!(text, "make_chrono_object_assetlist('{}',", self.names[id]).ok()?;
+                pose(&mut text, f)?;
+                text.push_str(",[\n");
+                for child in children {
+                    text.push_str(&child.prefix);
+                    if child.dynamic.is_some_and(|i| !meshes[i].colors.is_empty()) {
+                        text.push_str(",[]],\n");
+                    } else {
+                        let prefix = if materials.is_empty() { "" } else { "frame_" };
+                        writeln!(
+                            text,
+                            ",['{prefix}material_{}{}']],",
+                            self.namespace, child.material
+                        )
+                        .ok()?;
+                    }
+                    if text.len() > Self::MAX_BYTES {
+                        return None;
+                    }
+                }
+                text.push_str("])\n");
+            }
             for mount in &self.mounts[id] {
                 mount.update(&mut text, f)?;
             }

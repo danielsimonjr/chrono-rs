@@ -1,7 +1,6 @@
 //! ChLinkMateGeneric and ChLinkMotorRotation rows for displaced markers and archived solvers.
-//! Each moving body has one motor to a fixed support, so every six-row
-//! block is mechanically independent. The iterative solver still needs a
-//! single global residual, line search, and convergence test.
+//! Each motor contributes six rows. A moving carrier contributes to every
+//! incident link, so its reaction changes the velocity seen by the next link.
 
 use super::{Motor, SystemSolver};
 use crate::{
@@ -30,13 +29,13 @@ fn project(q: Quat, v: Vec3) -> Vec3 {
     (v * q.w + q.vector().cross(v)) * 0.5
 }
 
-fn row(offset: usize, v: Vec3, w: Vec3, bias: f64) -> Constraint {
-    let jac = [v.x, v.y, v.z, w.x, w.y, w.z]
-        .into_iter()
-        .enumerate()
-        .map(|(i, value)| (offset + i, value))
-        .collect();
-    Constraint::bilateral(jac, bias)
+fn append_block(jac: &mut Vec<(usize, f64)>, offset: usize, v: Vec3, w: Vec3) {
+    jac.extend(
+        [v.x, v.y, v.z, w.x, w.y, w.z]
+            .into_iter()
+            .enumerate()
+            .map(|(i, value)| (offset + i, value)),
+    );
 }
 
 impl Motor {
@@ -209,46 +208,55 @@ impl Anchor {
         if q.w.abs() <= 1e-12 {
             return None;
         }
-        let (index, sign) = if bodies[self.motor.first].fixed {
-            (self.motor.second, -1.)
-        } else {
-            (self.motor.first, 1.)
-        };
-        let rotor = &bodies[index];
-        let local = rotor.orientation.conjugate();
+        let [first, second] = [self.motor.first, self.motor.second];
         let error = a.position - b.position;
         // Both derivatives use the first anchor. The second marker's axes
         // rotate with body 2, adding the separation to its moment arm.
-        // Preserve the local arm even if a large common world translation
-        // rounds away the difference between the COM and its marker.
-        let arm = if index == self.motor.first {
-            self.motor.local[0].position
-        } else {
-            self.motor.local[1].position + local.rotate(error)
-        };
+        let local_a = bodies[first].orientation.conjugate();
+        let local_b = bodies[second].orientation.conjugate();
+        let arm_a = self.motor.local[0].position;
+        let arm_b = self.motor.local[1].position + local_b.rotate(error);
         let axes = [Vec3::X, Vec3::Y, Vec3::Z];
         let correction = |c: f64| (c / dt).clamp(-recovery, recovery);
-        let offset = offsets[index];
+        let capacity = if bodies[first].fixed || bodies[second].fixed {
+            6
+        } else {
+            12
+        };
         for axis in axes {
             let n = b.rotation.rotate(axis);
-            rows.push(row(
-                offset,
-                n * sign,
-                arm.cross(local.rotate(n * sign)),
-                correction(error.dot(n)),
-            ));
+            let mut jac = Vec::with_capacity(capacity);
+            if !bodies[first].fixed {
+                append_block(&mut jac, offsets[first], n, arm_a.cross(local_a.rotate(n)));
+            }
+            if !bodies[second].fixed {
+                append_block(
+                    &mut jac,
+                    offsets[second],
+                    -n,
+                    arm_b.cross(local_b.rotate(-n)),
+                );
+            }
+            rows.push(Constraint::bilateral(jac, correction(error.dot(n))));
         }
         for axis in axes {
-            let w = local.rotate(b.rotation.rotate(project(q, axis))) * sign;
+            let w = b.rotation.rotate(project(q, axis));
+            let mut jac = Vec::with_capacity(capacity);
+            if !bodies[first].fixed {
+                append_block(&mut jac, offsets[first], Vec3::ZERO, local_a.rotate(w));
+            }
+            if !bodies[second].fixed {
+                append_block(&mut jac, offsets[second], Vec3::ZERO, -local_b.rotate(w));
+            }
             let bias = correction(q.vector().dot(axis)) - 0.5 * command.rate * axis.z;
-            rows.push(row(offset, Vec3::ZERO, w, bias));
+            rows.push(Constraint::bilateral(jac, bias));
         }
 
         Some(())
     }
 
     /// Gather DOFs in body order and Jacobian rows in link order. The
-    /// caller checked that every dynamic body has exactly one motor.
+    /// caller checked that each tree has one motor per free body.
     pub fn step_all(
         anchors: &mut [Self],
         bodies: &mut [Body],

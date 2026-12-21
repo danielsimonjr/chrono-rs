@@ -99,12 +99,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
     const [, generator] = /\[Generator\]\(\.\.\/src\/tests\/rust\/([a-z0-9-]+)\.sh\)/.exec(line) ?? [];
     if (line.includes("[Generator]")) assert.ok(generator, `Invalid generator link for ${name}`);
     if (full) assert.ok(existsSync(file(`src/tests/rust/${generator ?? name}.sh`)), `Missing generator for ${name}`);
-    const [, native] = /\[Rust\]\(tests\/([a-z0-9_]+)\.rs\)/.exec(line) ?? [];
-    assert.ok(native, `Missing native replay for ${name}`);
-    for (const ext of ["rs", "mjs"]) {
-        const test = `tests/${native}.${ext}`;
-        assert.ok(line.includes(`(${test})`) && read(`rust/${test}`).includes(`${name}.csv`),
-            `Missing replay link or CSV reference in ${test}`);
+    // A Rust integration test can cover multiple smaller Wasm scripts.
+    const [, native] = /\[Rust\]\((tests\/[a-z0-9_]+\.rs)\)/.exec(line) ?? [];
+    const [, wasm] = /\[Wasm\]\((tests\/[a-z0-9_]+\.mjs)\)/.exec(line) ?? [];
+    for (const [target, test] of [["Rust", native], ["Wasm", wasm]]) {
+        assert.ok(test, `Missing ${target} replay for ${name}`);
+        assert.ok(read(`rust/${test}`).includes(`${name}.csv`),
+            `Missing CSV reference in ${test} for ${name}`);
     }
 }
 assert.ok(fixtures.size > 0);
@@ -274,6 +275,8 @@ for (const path of [
     "src/chrono/timestepper/ChIntegrable.h",
     "src/chrono/fea/ChBeamSectionEuler.h",
     "src/chrono/fea/ChLoadsBeam.h",
+    "src/chrono/timestepper/ChAssemblyAnalysis.h",
+    "src/chrono/fea/ChBuilderBeam.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));

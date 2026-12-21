@@ -24,13 +24,13 @@ export async function vehicleBench(module, road) {
     const spin = road ? 6.8 : 0;
     if (road) {
         world.resetWheelTerrain(-0.466, 0.5);
-        world.addWheelPatch([0, 2, -0.466], 10, 4, 0.75);
+        world.addWheelPatch([0, 5, -0.466], 200, 10, 0.75);
     }
     for (const [source, x, link] of [[front, 1.688965, rack.link], [rear, -1.688965, undefined]]) {
         const axle = system.addReducedAxle(base, source, mount(x), [spin, spin], link);
         axle.spindles.forEach((spindle, i) => {
             corners.push({ wheel: world.addWheel(spindle, rim, road ? fiala : undefined), spindle, shock: axle.shocks[i],
-                tie: axle.rods[i][4], shaft: axle.shafts[i], coupling: axle.couplings[i] });
+                tie: axle.rods[i][4], hub: axle.hubs[i], shaft: axle.shafts[i], coupling: axle.couplings[i] });
         });
     }
     return { system, world, train, rack, base, corners };

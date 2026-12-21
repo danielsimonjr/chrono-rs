@@ -253,3 +253,59 @@ pub extern "C" fn single_math(op: u32) -> usize {
         }
     })
 }
+
+/// Operate in the buffer allocated once by mesh_values. Never resize it while
+/// JS holds views. Read both operands before writing an overlapping output.
+#[no_mangle]
+pub extern "C" fn mapped_math(
+    width: usize,
+    op: u32,
+    dst: usize,
+    lhs: usize,
+    rhs: usize,
+    scale: f64,
+) -> f64 {
+    use crate::math::{Quat, Vec2};
+    if !scale.is_finite() {
+        return f64::NAN;
+    }
+    DATA.with_borrow_mut(|data| {
+        macro_rules! run {
+            ($ty:ty, $product:expr) => {{
+                let Some(left) = <$ty>::map(data, lhs) else {
+                    return f64::NAN;
+                };
+                let a = left.get();
+                let Some(right) = <$ty>::map(data, rhs) else {
+                    return f64::NAN;
+                };
+                let b = right.get();
+                if !a.is_finite() || !b.is_finite() {
+                    return f64::NAN;
+                }
+                let Some(mut out) = <$ty>::map(data, dst) else {
+                    return f64::NAN;
+                };
+                let value = match op {
+                    0 => a * scale,
+                    1 => a + b * scale,
+                    2 => a.normalized(),
+                    3 => return a.dot(b),
+                    4 => ($product)(a, b),
+                    _ => return f64::NAN,
+                };
+                if !value.is_finite() {
+                    return f64::NAN;
+                }
+                out.set(value);
+                0.
+            }};
+        }
+        match width {
+            2 if op != 4 => run!(Vec2, |a, _| a),
+            3 => run!(Vec3, Vec3::cross),
+            4 => run!(Quat, core::ops::Mul::mul),
+            _ => f64::NAN,
+        }
+    })
+}

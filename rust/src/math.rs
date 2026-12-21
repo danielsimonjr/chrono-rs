@@ -3,6 +3,8 @@
 
 use core::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 
+mod mapped;
+pub use mapped::Mapped;
 mod planar;
 mod single;
 pub use single::{

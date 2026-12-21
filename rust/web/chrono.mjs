@@ -273,6 +273,33 @@ function sliderControl(wasm, name, decode, width, stiffness) {
         return { timestepperType: "CUSTOM", solveCalls, lumpingError, iterations, maxViolation };
     }
 
+    // ChAssemblyAnalysis. Masks combine 1 (position), 2 (velocity)
+    // and 4 (acceleration). The analysis leaves simulation time fixed.
+    function assemble(level = "FULL", options = {}) {
+        const levels = ["POSITION", "VELOCITY", "POSITION_VELOCITY", "ACCELERATION",
+            "POSITION_ACCELERATION", "VELOCITY_ACCELERATION", "FULL"];
+        const action = typeof level === "string" ? levels.indexOf(level) + 1 : level;
+        check(Number.isInteger(action) && ((action > 0 && action <= 7) || action === 65535));
+        check(isArchiveRecord(options));
+        const { dt = 1e-7, maxIterations = 10, relativeToleranceUpdate = 1e-6,
+            absoluteToleranceUpdate = 1e-6, absoluteToleranceResidual = 1e-10, biasInterval = 0,
+            ...extra } = options;
+        check(!Object.keys(extra).length && Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 256);
+        const args = [dt, maxIterations, relativeToleranceUpdate, absoluteToleranceUpdate,
+            absoluteToleranceResidual, biasInterval];
+        check(args.every(Number.isFinite));
+        const full = name === "slider_assembly_controlled";
+        const count = wasm.slider_assemble(+full, action, ...args);
+        check(count === (full ? 16 : 8));
+        const data = geometryResult(wasm, count);
+        const [flag, lastIterations, positionSolves, solveCalls, lastResidualNorm, lastUpdateNorm] = data;
+        const exitFlag = ["NOT_CONVERGED", "SUCCESS", "ABSTOL_RESIDUAL", "RELTOL_UPDATE", "ABSTOL_UPDATE"][flag];
+        // Chrono's last norm getters retain their initial values.
+        return { exitFlag, lastIterations, positionSolves, solveCalls, lastResidualNorm, lastUpdateNorm,
+            multipliers: data.slice(6), settings: { dt, maxIterations, relativeToleranceUpdate,
+                absoluteToleranceUpdate, absoluteToleranceResidual, biasInterval } };
+    }
+
     function constraintBias(interval = 0, lookAhead = false) {
         check(Number.isFinite(interval) && typeof lookAhead === "boolean");
         const full = name === "slider_assembly_controlled";
@@ -280,7 +307,7 @@ function sliderControl(wasm, name, decode, width, stiffness) {
         check(count === (full ? 10 : 2));
         return geometryResult(wasm, count);
     }
-    return { stepControlled, stepNewmark, stepImplicit, stepExplicit, stepProjected, constraintBias };
+    return { stepControlled, stepNewmark, stepImplicit, stepExplicit, stepProjected, assemble, constraintBias };
 }
 
 // Emit a serialized sensor_msgs/msg/Imu packet on each scheduled tick.
@@ -1569,6 +1596,30 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         contacts() { return readContacts(wasm.contact_geometry(), 13); },
         // World force and direct rolling/spinning couple on B at the last accepted step.
         contactReports() { return readContacts(wasm.contact_reports(), 19); },
+        // Signed W and J into each body. Checkpoints retain integrated work
+        // and clear all instantaneous power readings, including witness rows.
+        setContactWorkEnabled(enabled = true) {
+            check(typeof enabled === "boolean" && wasm.set_contact_work_enabled?.(Number(enabled)));
+        },
+        contactWorkEnabled() {
+            check(typeof wasm.contact_work_enabled === "function");
+            return Boolean(wasm.contact_work_enabled());
+        },
+        contactWork(body) {
+            check(wasm.body_contact_work?.(id(body)) === 6);
+            const [power, forcePower, couplePower, work, forceWork, coupleWork] = geometryResult(wasm, 6);
+            return { power, forcePower, couplePower, work, forceWork, coupleWork };
+        },
+        contactPowers() {
+            const size = wasm.contact_powers?.();
+            check(size >= 0 && size % 6 === 0);
+            if (!size) return [];
+            const data = geometryResult(wasm, size);
+            return Array.from({ length: size / 6 }, (_, i) => {
+                const [powerA, powerB, normal, sliding, rolling, spinning] = data.subarray(6 * i, 6 * i + 6);
+                return { powerA, powerB, normal, sliding, rolling, spinning };
+            });
+        },
         // Limit joint and NSC position recovery per row. Null restores
         // the previous local settings. Prescribed rates remain independent.
         setMaxPenetrationRecoverySpeed(speed) {
@@ -9811,6 +9862,58 @@ export async function createPoseTrajectory(source, options) {
     };
 }
 
+// The instance is private and its buffer is allocated just once. Views remain
+// live for the lifetime of the arena. The initial array is copied.
+export async function createMappedMath(source, values) {
+    check((Array.isArray(values) || values instanceof Float64Array) &&
+        values.length > 0 && values.length <= 1048576);
+    const input = Float64Array.from(values, x => {
+        check(Number.isFinite(x));
+        return x;
+    });
+    const wasm = await instantiate(source);
+    const pointer = wasm.mesh_values(input.length) >>> 0;
+    check(pointer !== 0);
+    const data = new Float64Array(wasm.memory.buffer, pointer, input.length);
+    data.set(input);
+    const handles = new WeakMap();
+    function view(offset, width) {
+        check(Number.isSafeInteger(offset) && offset >= 0 && offset <= data.length - width);
+        const window = data.subarray(offset, offset + width);
+        function index(handle) {
+            const record = handles.get(handle);
+            check(record?.width === width);
+            return record.offset;
+        }
+        function run(op, a, b, scale = 1) {
+            check(Number.isFinite(scale));
+            const value = wasm.mapped_math(width, op, offset, index(a), index(b), scale);
+            check(Number.isFinite(value));
+            return op === 3 ? value : result;
+        }
+        const result = {
+            data: window,
+            get: () => Array.from(window),
+            set(value) {
+                check((Array.isArray(value) || value instanceof Float64Array) && value.length === width);
+                const copy = Array.from(value);
+                check(copy.every(Number.isFinite));
+                window.set(copy);
+                return result;
+            },
+            assign: (a, scale = 1) => run(0, a, a, scale),
+            addScaled: (a, b, scale) => run(1, a, b, scale),
+            normalize: () => run(2, result, result),
+            dot: b => run(3, result, b),
+        };
+        if (width === 3) result.cross = (a,b) => run(4,a,b);
+        if (width === 4) result.multiply = (a,b) => run(4,a,b);
+        handles.set(result, {offset, width});
+        return Object.freeze(result);
+    }
+    return Object.freeze({ data, planar: i => view(i,2), vector: i => view(i,3), quaternion: i => view(i,4) });
+}
+
 // Common double-precision vector arithmetic. Each operation runs in Rust.
 function vectorMath(wasm, run, point, zero, component) {
     check(typeof run === "function");
@@ -10474,10 +10577,11 @@ export async function writeMathArchive(source, name, kind, value) {
 // invalidate the running simulation. Reading or writing JSON never steps it.
 // Default PSOR and fixed-sweep PJacobi are supported. PJacobi requires
 // centered speed motors and at most 100,000 motor sweeps per step.
-// BB and APGD accept up to 128 grounded motors, ADMM up to 16 with a
-// dense work limit. All three allow at most 10,000 iterations. The BB
-// Armijo window accepts at most 1,000 entries. Excessive
-// pose or rate error prevents export as a checkpoint.
+// Motor trees must have one path from each rotor to a fixed support.
+// BB and APGD allow 128 motors and 10,000 motor iterations per step,
+// with BB Armijo window at most 1,000. ADMM allows 16 motors, 10,000
+// iterations and iterations × motor count squared at most 40,000.
+// Excessive pose or rate error prevents export as a checkpoint.
 export async function loadSystemArchive(source, text) {
     return systemArchive(source, text, false);
 }
@@ -10863,7 +10967,90 @@ export async function createVisualModel(source) {
     }
     // Optional texture-coordinate seams and per-frame overrides for every
     // material in model order. Image files must be accessible to Blender.
-    function mappedExport(owners, count, yUp, data, frames, maps, materials, scene, glyphs) {
+    // Mesh IDs are listed once. Every frame supplies a complete triangle
+    // snapshot for each listed shape, shared across all its attachments.
+    function blenderMeshes(frames, records) {
+        check(Array.isArray(records) && records.length === frames && Array.isArray(records[0]));
+        const width = records[0].length;
+        check(width > 0 && width * frames <= 100_000);
+        const ids = Array.from(records[0], shape => shape?.mesh);
+        check(ids.every(validId) && new Set(ids).size === width);
+        const chunks = [[width], ids];
+        let size = 1 + width;
+        function add(...parts) {
+            for (const values of parts) {
+                size += values.length;
+                check(size <= 18_000_000);
+                chunks.push(values);
+            }
+        }
+        for (const row of records) {
+            check(Array.isArray(row) && row.length === width);
+            for (const [i, shape] of row.entries()) {
+                check(shape && shape.mesh === ids[i] && Object.keys(shape).every(k =>
+                    ["mesh", "positions", "indices", "colors", "uv"].includes(k)));
+                const { mesh, positions, indices, colors = [], uv } = shape;
+                for (const v of [positions, indices, colors]) numericArray(v, 3_000_000);
+                check(positions.length >= 9 && positions.length % 3 === 0 &&
+                    indices.length >= 3 && indices.length % 3 === 0 &&
+                    (colors.length === 0 || colors.length === positions.length));
+                add([positions.length / 3, indices.length / 3, Number(colors.length > 0), Number(uv !== undefined)],
+                    positions, indices, colors);
+                if (uv !== undefined) {
+                    check(uv && Object.keys(uv).every(k => k === "coords" || k === "indices"));
+                    const { coords, indices: corners = [] } = uv;
+                    numericArray(coords, 6_000_000);
+                    numericArray(corners, 3_000_000);
+                    check(coords.length > 0 && coords.length % 2 === 0 &&
+                        (!corners.length || corners.length === indices.length));
+                    add([mesh, coords.length / 2, corners.length / 3], coords, corners);
+                }
+            }
+        }
+        const packed = new Float64Array(size);
+        let offset = 0;
+        for (const chunk of chunks) {
+            for (const v of chunk) {
+                check(Number.isFinite(v));
+                packed[offset++] = v;
+            }
+        }
+        return packed;
+    }
+    // frameBodies is a list of active owner IDs per frame. The pose and
+    // frameMeshes arrays keep their complete, stable indexing throughout.
+    function blenderItems(frames, count, rank, visibleOnly, bodyTags, frameBodies) {
+        check(Number.isInteger(rank) && rank >= -1 && rank <= 2147483647 && typeof visibleOnly === "boolean");
+        const tagged = bodyTags !== undefined, masked = frameBodies !== undefined;
+        if (!tagged && !masked && rank === -1 && !visibleOnly) return null;
+        check(count > 0);
+        const data = new Float64Array(4 + (tagged ? count : 0) + (masked ? frames * count : 0));
+        data.set([rank, Number(visibleOnly), Number(tagged), Number(masked)]);
+        let offset = 4;
+        if (tagged) {
+            check(Array.isArray(bodyTags) && bodyTags.length === count && new Set(bodyTags).size === count);
+            for (const tag of bodyTags) {
+                check(Number.isInteger(tag) && tag >= -2147483648 && tag <= 2147483647);
+                data[offset++] = tag;
+            }
+        }
+        if (masked) {
+            check(Array.isArray(frameBodies) && frameBodies.length === frames);
+            let total = 0;
+            for (const list of frameBodies) {
+                check(Array.isArray(list));
+                total += list.length;
+                check(total <= 1_000_000);
+                for (const id of list) {
+                    check(validId(id) && id < count);
+                    data[offset + id] = 1;
+                }
+                offset += count;
+            }
+        }
+        return data;
+    }
+    function mappedExport(owners, count, yUp, data, frames, maps, materials, scene, glyphs, geometry, items) {
         check(typeof wasm.visual_blender_mapped === "function");
         check(materials.length === 0 || Array.isArray(materials[0]));
         const width = materials[0]?.length ?? 0;
@@ -10919,8 +11106,11 @@ export async function createVisualModel(source) {
         }
         paths.push("");
         writeBytes(wasm, new TextEncoder().encode(paths.join("\0")));
-        const header = scene === undefined && !glyphs ? [] : blenderScene(scene === undefined ? {} : scene);
-        writeVectors(wasm, wasm.mesh_values, glyphs ?? [], header, owners, data, [layers.length, width], uv, values);
+        const header = scene === undefined && !glyphs && !geometry && !items ? [] : blenderScene(scene === undefined ? {} : scene);
+        writeVectors(wasm, wasm.mesh_values, items ?? [], geometry ?? [], glyphs ?? [], header, owners, data, [layers.length, width], uv, values);
+        if (items) return wasm.visual_blender_list(owners.length, count, yUp, frames, glyphs?.length ?? 0,
+            geometry?.length ?? 0, items.length);
+        if (geometry) return wasm.visual_blender_dynamic(owners.length, count, yUp, frames, glyphs?.length ?? 0, geometry.length);
         if (glyphs) return wasm.visual_blender_contacts(owners.length, count, yUp, frames, glyphs.length);
         if (header.length) return wasm.visual_blender_scene(owners.length, count, yUp, frames);
         return wasm.visual_blender_mapped(owners.length, count, yUp, frames);
@@ -11135,13 +11325,15 @@ export async function createVisualModel(source) {
         // pose per body. Owners map the model's instances to those body IDs.
         // frameContacts[i] accepts the result of world.contactReports().
         exportBlender(frames, { owners = [], up = "Y", startFrame = 0, uvMaps = [], frameMaterials = [],
-            scene, frameContacts, contactStyle } = {}) {
+            scene, frameContacts, contactStyle, frameMeshes, frameBodies, rank = -1, bodyTags, visibleOnly = false } = {}) {
             check(Array.isArray(uvMaps) && uvMaps.length <= 100_000 && Array.isArray(frameMaterials));
             check(Array.isArray(frames) && frames.length > 0 && Array.isArray(frames[0]));
             const count = frames[0].length;
             check((count > 0 || frameContacts !== undefined) && count <= 100_000 &&
                 frames.length * Math.max(1, count) <= 1_000_000);
             check(frameContacts !== undefined || contactStyle === undefined);
+            const items = blenderItems(frames.length, count, rank, visibleOnly, bodyTags, frameBodies);
+            const geometry = frameMeshes === undefined ? null : blenderMeshes(frames.length, frameMeshes);
             const glyphs = frameContacts === undefined ? null : blenderContacts(frames.length, frameContacts, contactStyle);
             check(Number.isInteger(startFrame) && startFrame >= 0 &&
                 startFrame + frames.length <= 0x100000000 && (up === "Y" || up === "Z"));
@@ -11158,8 +11350,8 @@ export async function createVisualModel(source) {
                 }
             }
             let n;
-            if (uvMaps.length || frameMaterials.length || scene !== undefined || glyphs) {
-                n = mappedExport(owners, count, up === "Y", data, frames.length, uvMaps, frameMaterials, scene, glyphs);
+            if (uvMaps.length || frameMaterials.length || scene !== undefined || glyphs || geometry || items) {
+                n = mappedExport(owners, count, up === "Y", data, frames.length, uvMaps, frameMaterials, scene, glyphs, geometry, items);
             } else {
                 writeVectors(wasm, wasm.mesh_values, owners, data);
                 n = wasm.visual_blender(owners.length, count, up === "Y");
@@ -14296,13 +14488,8 @@ export async function createGenericEulerBeam(source, options) {
     return eulerBeam(source, options, true);
 }
 
-async function eulerBeam(source, options, generic) {
-    check(options && typeof options === "object");
-    const {start, end, up, elements, fixed = [], alpha = 0, beta = .01,
-        rotation = 0, centroid = [0, 0], shearCenter = [0, 0], ...section} = options;
-    check(Number.isInteger(elements) && elements > 0 && elements <= 511);
-    const count = elements + 1;
-    check(Array.isArray(fixed) && fixed.length <= count);
+function eulerProperties(input, generic) {
+    const {alpha = 0, beta = .01, rotation = 0, centroid = [0, 0], shearCenter = [0, 0], ...section} = input;
     function yz(p) {
         check((Array.isArray(p) || ArrayBuffer.isView(p)) && p.length === 2);
         return [p[0], p[1]];
@@ -14325,12 +14512,59 @@ async function eulerBeam(source, options, generic) {
         const shape = circle ? [0, diameter, 0] : [1, widthY, widthZ];
         params = [...shape, density, young, shear];
     }
+    return {advanced, offsets, params: [...params, alpha, beta, ...inertia]};
+}
+
+// Build an assembly from independent nodal frames and indexed two-node
+// members. All six degrees of freedom are shared at coincident node IDs.
+// Each member supplies {nodes: [a, b], up, section}. Use ea, gj, eiy, eiz
+// in section for a generic member or specify a homogeneous cross section.
+export async function createEulerFrame(source, options) {
+    check(options && typeof options === "object");
+    const {nodes, members, fixed = [], ...other} = options;
+    check(Object.keys(other).length === 0);
+    check(Array.isArray(nodes) && nodes.length >= 2 && nodes.length <= 512);
+    check(Array.isArray(members) && members.length > 0 && members.length <= 2048);
+    check(Array.isArray(fixed) && fixed.length <= nodes.length);
+    const data = [];
+    for (const node of nodes) {
+        check(node && typeof node === "object");
+        const {position, rotation = [1, 0, 0, 0], ...unknown} = node;
+        check(Object.keys(unknown).length === 0 && rotation?.length === 4);
+        data.push(...vector(position), rotation[0], rotation[1], rotation[2], rotation[3]);
+    }
+    for (const member of members) {
+        check(member && typeof member === "object");
+        const {nodes: ids, up, section, ...unknown} = member;
+        check(Object.keys(unknown).length === 0 && section && typeof section === "object");
+        check((Array.isArray(ids) || ArrayBuffer.isView(ids)) && ids.length === 2);
+        const {offsets, params} = eulerProperties(section, section.ea !== undefined);
+        data.push(ids[0], ids[1], ...vector(up), ...offsets, ...params);
+    }
+    const wasm = await instantiate(source);
+    check(typeof wasm.euler_frame_init === "function");
+    writeVectors(wasm, wasm.mesh_values, data, fixed);
+    check(wasm.euler_frame_init(nodes.length, members.length));
+    return eulerMotion(wasm, nodes.length, members.length);
+}
+
+async function eulerBeam(source, options, generic) {
+    check(options && typeof options === "object");
+    const {start, end, up, elements, fixed = [], ...section} = options;
+    check(Number.isInteger(elements) && elements > 0 && elements <= 511);
+    const count = elements + 1;
+    check(Array.isArray(fixed) && fixed.length <= count);
+    const {advanced, offsets, params} = eulerProperties(section, generic);
     const wasm = await instantiate(source);
     const init = advanced ? wasm.euler_beam_offset_init : wasm.euler_beam_init;
     check(typeof init === "function");
     writeVectors(wasm, wasm.mesh_values, vector(start), vector(end), vector(up),
-        [elements], advanced ? offsets : [], params, [alpha, beta], inertia, fixed);
+        [elements], advanced ? offsets : [], params, fixed);
     check(init());
+    return eulerMotion(wasm, count, elements);
+}
+
+function eulerMotion(wasm, count, elements) {
     function state() {
         const data = geometryResult(wasm, wasm.euler_beam_state());
         check(data.length === 1 + 19 * count + 12 * elements);
@@ -14366,6 +14600,14 @@ async function eulerBeam(source, options, generic) {
     }
     return {
         state,
+        memberFrames(element) {
+            location(element, 0);
+            check(typeof wasm.euler_member_frames === "function");
+            const data = geometryResult(wasm, wasm.euler_member_frames(element));
+            check(data.length === 18);
+            const q = i => Array.from(data.subarray(i, i + 4));
+            return {nodes: [data[0], data[1]], ends: [q(2), q(6)], reference: q(10), current: q(14)};
+        },
         // Pose is in world axes. Other fields use the corotating element axes.
         station(element, eta) {
             location(element, eta);

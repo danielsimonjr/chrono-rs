@@ -5,7 +5,7 @@
 //! store solver settings separately from simulation state. See also the HHT timestepper archive.
 //!
 //! Read initial angle or speed motor assemblies, including displaced
-//! anchors on grounded rotors. Resume these assemblies from a completed step.
+//! anchors in grounded rotor trees. Resume these assemblies from a completed step.
 //! Object identities and shared command functions survive export. A simulation
 //! is independent of the saved assembly. Use [SystemArchive::to_json] to
 //! export that assembly or [Simulation::checkpoint_json] to save a new step.
@@ -500,7 +500,7 @@ impl SystemArchive {
     /// duplicate identities and unresolved references are errors.
     /// Includes default PSOR and fixed-sweep PJacobi. PJacobi supports
     /// centered speed motors with up to 100,000 motor sweeps per step.
-    /// BB and APGD accept up to 128 grounded motors and 10,000 motor
+    /// BB and APGD accept up to 128 motors and 10,000 motor
     /// iterations per step. BB's maximum Armijo window is 1,000. ADMM
     /// accepts up to 16 motors, 10,000 iterations and a budget of 40,000
     /// for iterations times motor count squared (dense Schur complement).
@@ -776,7 +776,7 @@ impl SystemArchive {
         *self = next;
         true
     }
-    /// Instantiate independent grounded rotors. Each step samples the
+    /// Instantiate grounded rotor trees. Each step samples the
     /// command graph at the current time. Angle motor reactions also use
     /// the outgoing target after the clock advances.
     pub fn simulation(&self) -> Option<Simulation> {

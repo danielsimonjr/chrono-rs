@@ -7,7 +7,7 @@ use super::{
     ImplicitSettings, JacobianUpdate, Model, NewmarkReport, NewmarkSettings, NewtonSolver,
     SliderPendulum, State, StepControl, StepPolicy,
 };
-use super::{ExplicitReport, ProjectedReport};
+use super::{AssemblyLevel, AssemblyReport, AssemblySettings, ExplicitReport, ProjectedReport};
 use crate::linear::{LinearError, SparseQr};
 use crate::quaternion_rate::QuaternionRate;
 use crate::timestepper::{ExplicitStepper, Projection};
@@ -206,6 +206,24 @@ impl SliderAssembly {
         self.controlled(dt, stiffness, settings, control, Some(policy))
     }
 
+    /// Run ChAssemblyAnalysis at the current time, retaining the most
+    /// recent spring stiffness and the moving support configuration.
+    pub fn assemble(
+        &mut self,
+        level: AssemblyLevel,
+        settings: AssemblySettings,
+    ) -> Result<AssemblyReport<10>, LinearError> {
+        let report = self.state.assemble(&self.model, level, settings)?;
+        self.force_setup();
+        let counts = HhtCounts {
+            iterations: report.position_solves as u64,
+            setup_calls: report.solve_calls,
+            solve_calls: report.solve_calls,
+        };
+        self.record_work(self.model, counts, 0, None);
+        Ok(report)
+    }
+
     /// Return acceleration bias for all ten bilateral rows.
     pub fn constraint_bias(
         &self,
@@ -371,6 +389,10 @@ impl SliderAssembly {
 }
 
 impl Model<12, 10> for AssemblyModel {
+    fn equal_state_dimensions(&self) -> bool {
+        false
+    }
+
     fn lagged_reactions(&self) -> bool {
         self.joint == SliderJoint::Lock
     }
@@ -385,8 +407,10 @@ impl Model<12, 10> for AssemblyModel {
         // with the final Gl matrix. In a planar rotation about Z,
         // q'' = q * (-omega²/4, 0, 0, alpha/2). The two frames differ
         // after projection or termination on the last Newton correction.
-        let (s, c) = (0.5 * (completed.position[11] - scatter.position[11])).sin_cos();
-        a[11] = c * a[11] + 0.5 * s * scatter.velocity[11] * scatter.velocity[11];
+        for i in [5, 11] {
+            let (s, c) = (0.5 * (completed.position[i] - scatter.position[i])).sin_cos();
+            a[i] = c * a[i] + 0.5 * s * scatter.velocity[i] * scatter.velocity[i];
+        }
         a
     }
 

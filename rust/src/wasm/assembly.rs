@@ -1319,3 +1319,50 @@ pub extern "C" fn contact_reports() -> i32 {
         })
     })
 }
+
+#[no_mangle]
+pub extern "C" fn set_contact_work_enabled(enabled: u32) -> bool {
+    if enabled > 1 {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| world.set_contact_work_enabled(enabled == 1));
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn contact_work_enabled() -> bool {
+    WORLD.with_borrow(|world| world.contact_work_enabled())
+}
+
+#[no_mangle]
+pub extern "C" fn body_contact_work(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(m) = world.contact_work(id) else {
+            return 0;
+        };
+        write_solver_values([
+            m.power,
+            m.force_power,
+            m.couple_power,
+            m.work,
+            m.force_work,
+            m.couple_work,
+        ])
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn contact_powers() -> i32 {
+    WORLD.with_borrow(|world| {
+        contact_data(world.contact_powers(), 6, |out, row| {
+            out.extend([
+                row.power_a,
+                row.power_b,
+                row.normal,
+                row.sliding,
+                row.rolling,
+                row.spinning,
+            ]);
+        })
+    })
+}

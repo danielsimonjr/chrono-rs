@@ -1,9 +1,9 @@
 //! Slider-pendulum application of the constrained HHT integrator.
 use super::geometry::{DATA, INPUT};
 use crate::constrained_hht::{
-    AdaptiveHht, Convergence, Hht, ImplicitMethod, ImplicitReport, ImplicitSettings,
-    JacobianUpdate, Model, NewmarkSettings, SliderAssembly, SliderJoint, SliderPendulum, State,
-    StepControl, StepPolicy, StepReport,
+    AdaptiveHht, AssemblyLevel, AssemblyReport, AssemblySettings, Convergence, Hht, ImplicitMethod,
+    ImplicitReport, ImplicitSettings, JacobianUpdate, Model, NewmarkSettings, SliderAssembly,
+    SliderJoint, SliderPendulum, State, StepControl, StepPolicy, StepReport,
 };
 use crate::solver::ChronoPsor;
 use crate::timestepper::{ExplicitMethod, ExplicitStepper, Projection};
@@ -869,4 +869,65 @@ pub extern "C" fn slider_bias(kind: u32, interval: f64, forward: u32) -> usize {
     let count = values.len();
     DATA.set(values);
     count
+}
+
+fn append_assembly_report<const M: usize>(report: AssemblyReport<M>) -> usize {
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([
+            report.exit_flag as usize as f64,
+            report.last_iterations as f64,
+            report.position_solves as f64,
+            report.solve_calls as f64,
+            report.last_residual_norm(),
+            report.last_update_norm(),
+        ]);
+        out.extend(report.multipliers);
+        out.len()
+    })
+}
+
+/// ChAssemblyAnalysis on a reduced (0) or full (1) assembly.
+#[no_mangle]
+pub extern "C" fn slider_assemble(
+    kind: u32,
+    action: u32,
+    dt: f64,
+    max_iterations: usize,
+    relative_tolerance_update: f64,
+    absolute_tolerance_update: f64,
+    absolute_tolerance_residual: f64,
+    bias_interval: f64,
+) -> usize {
+    let Some(level) = AssemblyLevel::from_mask(action) else {
+        return 0;
+    };
+    let settings = AssemblySettings {
+        dt,
+        max_iterations,
+        relative_tolerance_update,
+        absolute_tolerance_update,
+        absolute_tolerance_residual,
+        bias_interval,
+    };
+    match kind {
+        0 => PENDULUM.with_borrow_mut(|simulation| {
+            let (model, hht, mut state, _) = (*simulation)?;
+            let report = state.assemble(&model, level, settings).ok()?;
+            if !model.energy(&state).is_finite() {
+                return None;
+            }
+            *simulation = Some((model, hht, state, None));
+            Some(append_assembly_report(report))
+        }),
+        1 => ASSEMBLY.with_borrow_mut(|simulation| {
+            let (assembly, _) = simulation.as_mut()?;
+            assembly
+                .assemble(level, settings)
+                .ok()
+                .map(append_assembly_report)
+        }),
+        _ => None,
+    }
+    .unwrap_or(0)
 }
