@@ -2059,6 +2059,19 @@ be distinct and the triangle must have nonzero area. The returned force
 acts on the attached node. It has the opposite sign to Chrono's
 `ChLinkNodeFace::GetReactionOnNode()` in the tested version.
 
+Use `mesh.solveStaticFrames([{ node, position, rotation, axes: [true, false, true] }])`
+to let a node slide along a fixed frame's local Y direction. The absolute
+attachment position is in metres. The optional WXYZ quaternion defaults
+to the identity. Each true flag locks that local coordinate to zero.
+Omit `axes` to lock all three. Supply one frame per constrained free node
+and enable at least one axis. The solver normalizes finite quaternions
+with a norm of at least the smallest positive normal double.
+
+Rust accepts a slice of `chrono_rs::truss::FrameLink` through
+`mesh.solve_static_frames`. Use an absolute `math::Frame` for the
+attachment. Both APIs use the same solver controls and world force
+output as the node-pair solve. The frame stays fixed during the solve.
+
 To use Chrono's default correction test, call
 `mesh.solveStaticCorrection()` or Rust
 `mesh.solve_static_correction(20, 1e-4, 1e-8)?`. The arguments are the
