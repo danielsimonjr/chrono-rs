@@ -166,16 +166,53 @@ pub struct CoupledContacts {
     pub internal: Vec<(TriangleContact, Vec3)>,
 }
 
+use crate::physics::ContactCompliance;
+
+/// Per-surface compliance for sliding contact in a coupled mesh stack.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SurfaceCompliance {
+    /// Normal displacement per unit force (m/N).
+    pub normal: f64,
+    /// Tangential displacement per unit force (m/N), active with normal compliance.
+    pub tangent: f64,
+    /// Damping time constant in seconds.
+    pub damping: f64,
+}
+
+impl From<SurfaceCompliance> for ContactCompliance {
+    fn from(value: SurfaceCompliance) -> Self {
+        Self {
+            normal: value.normal,
+            tangential: value.tangent,
+            damping: value.damping,
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct StackLaws<'a> {
+    materials: &'a [SurfaceMaterial],
+    compliance: &'a [SurfaceCompliance],
+}
+
 enum ConstraintPair {
-    Bodies(RigidPairContact, [Frame; 2], SurfaceMaterial, f64),
-    Rigid(Pair),
-    Internal(TriangleImpact),
+    Bodies(
+        RigidPairContact,
+        [Frame; 2],
+        SurfaceMaterial,
+        f64,
+        ContactCompliance,
+    ),
+    Rigid(Pair, ContactCompliance),
+    Internal(TriangleImpact, ContactCompliance),
 }
 
 impl Target for ConstraintPair {
     fn contact(&self, mesh: &Mesh) -> Result<Option<Hit>, Error> {
         match self {
-            Self::Bodies(hit, frames, law, threshold) => Ok(Some(Hit {
+            Self::Bodies(hit, frames, law, threshold, compliance) => Ok(Some(Hit {
+                compliance: *compliance,
                 participants: Participants::Bodies {
                     bodies: hit.bodies,
                     witnesses: [hit.point_a, hit.point_b],
@@ -188,8 +225,14 @@ impl Target for ConstraintPair {
                 restitution: law.restitution,
                 bounce_threshold: *threshold,
             })),
-            Self::Rigid(pair) => pair.contact(mesh),
-            Self::Internal(pair) => pair.contact(mesh),
+            Self::Rigid(pair, compliance) => Ok(pair.contact(mesh)?.map(|hit| Hit {
+                compliance: *compliance,
+                ..hit
+            })),
+            Self::Internal(pair, compliance) => Ok(pair.contact(mesh)?.map(|hit| Hit {
+                compliance: *compliance,
+                ..hit
+            })),
         }
     }
 }
@@ -210,6 +253,7 @@ impl Target for Pair {
         let [a, b, c] = h.face;
         let [x, y, z] = weights;
         Ok(Some(Hit {
+            compliance: Default::default(),
             participants: Participants::Rigid {
                 body_index: self.body_index,
                 witnesses: [h.point_a, h.point_b],
@@ -622,10 +666,10 @@ impl Mesh {
         for (pair, force) in pairs.into_iter().zip(forces) {
             match pair {
                 ConstraintPair::Bodies(..) => unreachable!("one rigid body"),
-                ConstraintPair::Rigid(pair) => {
+                ConstraintPair::Rigid(pair, _) => {
                     result.rigid.push(RigidContact { force, ..pair.hit })
                 }
-                ConstraintPair::Internal(pair) => result.internal.push((pair.contact, force)),
+                ConstraintPair::Internal(pair, _) => result.internal.push((pair.contact, force)),
             }
         }
         Ok(result)
@@ -646,7 +690,7 @@ impl Mesh {
         split: usize,
         frame: impl Fn(usize) -> Frame,
         body_hits: Vec<([usize; 4], crate::geometry::Contact)>,
-        stack_materials: Option<&[SurfaceMaterial]>,
+        stack_materials: Option<StackLaws<'_>>,
         fixed: &[bool],
     ) -> Result<Vec<ConstraintPair>, Error> {
         // A stack stores rigid materials first, followed by one shared
@@ -654,7 +698,7 @@ impl Mesh {
         // their own precomposed rigid interface.
         let face_material = |id: usize| -> Result<SurfaceMaterial, Error> {
             if let Some(materials) = stack_materials {
-                let skin = &materials[split..];
+                let skin = &materials.materials[split..];
                 return skin
                     .get(if skin.len() == 1 { 0 } else { id })
                     .copied()
@@ -679,6 +723,14 @@ impl Mesh {
             } else {
                 Vec::new()
             };
+        let compliance = |a: usize, b: usize| {
+            let Some(laws) = stack_materials.filter(|s| !s.compliance.is_empty()) else {
+                return Ok(ContactCompliance::default());
+            };
+            ContactCompliance::from(laws.compliance[a])
+                .combine(laws.compliance[b].into())
+                .ok_or(Error::InvalidProjection)
+        };
         let mut pairs = Vec::with_capacity(hits.len() + internal.len() + body_hits.len());
         for (pair, hit) in children.ordered_contacts(hits, internal, split, body_hits) {
             match pair {
@@ -698,8 +750,9 @@ impl Mesh {
                             force: Vec3::ZERO,
                         },
                         [frame(a), frame(b)],
-                        materials[a].compose(materials[b]),
+                        materials.materials[a].compose(materials.materials[b]),
                         bounce_threshold,
+                        compliance(a, b)?,
                     ));
                 }
                 SurfacePair::Rigid(body_index, rigid_face, id) => {
@@ -728,22 +781,25 @@ impl Mesh {
                             continue;
                         }
                     }
-                    pairs.push(ConstraintPair::Rigid(Pair {
-                        body_index,
-                        frame: frame(body_index),
-                        friction,
-                        restitution,
-                        bounce_threshold,
-                        hit: RigidContact {
-                            rigid_face,
-                            face: faces[id],
-                            point_a: hit.point_a - hit.normal * ea,
-                            point_b: hit.point_b + hit.normal * eb,
-                            normal: hit.normal,
-                            distance: hit.depth + ea + eb,
-                            force: Vec3::ZERO,
+                    pairs.push(ConstraintPair::Rigid(
+                        Pair {
+                            body_index,
+                            frame: frame(body_index),
+                            friction,
+                            restitution,
+                            bounce_threshold,
+                            hit: RigidContact {
+                                rigid_face,
+                                face: faces[id],
+                                point_a: hit.point_a - hit.normal * ea,
+                                point_b: hit.point_b + hit.normal * eb,
+                                normal: hit.normal,
+                                distance: hit.depth + ea + eb,
+                                force: Vec3::ZERO,
+                            },
                         },
-                    }))
+                        compliance(body_index, split + id)?,
+                    ))
                 }
                 SurfacePair::Internal(i, j) => {
                     let SurfaceMaterial {
@@ -761,11 +817,14 @@ impl Mesh {
                         friction,
                     };
                     if contact.contact(self)?.is_some() {
-                        pairs.push(ConstraintPair::Internal(TriangleImpact {
-                            contact,
-                            restitution,
-                            bounce_threshold,
-                        }));
+                        pairs.push(ConstraintPair::Internal(
+                            TriangleImpact {
+                                contact,
+                                restitution,
+                                bounce_threshold,
+                            },
+                            compliance(split + i, split + j)?,
+                        ));
                     }
                 }
             }

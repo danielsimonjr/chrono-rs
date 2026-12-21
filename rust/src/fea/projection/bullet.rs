@@ -128,6 +128,7 @@ impl Target for TriangleContact {
             return Ok(None);
         }
         Ok(Some(Hit {
+            compliance: Default::default(),
             participants: Participants::Triangles {
                 nodes,
                 witnesses: [self.point_a, self.point_b],

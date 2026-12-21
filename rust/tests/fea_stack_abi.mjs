@@ -61,6 +61,11 @@ function stepKinematic(packet, filters, prescribed, bodies = 2, faces = 2) {
         1 / 256, 0.75, 1 / 256, 4, 1, 1, 0);
 }
 
+function stepCompliant(packet, filters, prescribed, faces = 2, stabilization = 0.75) {
+    return invoke([...packet, ...filters, ...prescribed], wasm.mesh_step_rigid_stack_compliant, dt, 2, faces,
+        1 / 256, stabilization, 1 / 256, 4, 1, 1, 0);
+}
+
 // An unused vertex makes the two body records different lengths.
 const lower = body(2, -3 / 16, [0, 0, 0]), upper = body(1, 0);
 // The two deformable faces are followed by material pairs for both bodies and the skin.
@@ -309,6 +314,30 @@ for (let i = 0; i < 3; i++) {
 assert.ok(fromBase > 0 && toSkin > 0);
 assert.ok(Math.abs(8 * supported[start - 4] - dt * (fromBase - toSkin)) < 1e-13);
 
+// The compliant ABI widens every material to five fields, including
+// each individual skin face. Zero compliance preserves the rigid solve.
+function widened(packet) {
+    const records = packet.slice(-8).flatMap((x, i) => i % 2 ? [x, 0, 0, 0] : [x]);
+    return [...packet.slice(0, -8), ...records];
+}
+setup();
+assert.deepEqual(stepCompliant(widened(stack), faceOpen, [0, 0]), first);
+const resumeSoft = widened(stackNext);
+for (const invalid of [stackNext, resumeSoft.slice(0, -1), [...resumeSoft, 0]]) {
+    assert.equal(stepCompliant(invalid, faceOpen, [0, 0]), -1);
+}
+for (let i = resumeSoft.length - 20; i < resumeSoft.length; i += 5) {
+    for (const field of [i + 2, i + 3, i + 4]) {
+        for (const bad of [-1, NaN, Infinity, Number.MAX_VALUE, Number.MIN_VALUE]) {
+            assert.equal(stepCompliant(resumeSoft.with(field, bad), faceOpen, [0, 0]), -1);
+        }
+    }
+}
+assert.equal(stepCompliant(resumeSoft, faceOpen, [0.5, 1]), -1);
+assert.deepEqual(snapshot(), before);
+assert.deepEqual(stepCompliant(resumeSoft, faceOpen, [0, 0]), continued);
+assert.deepEqual(snapshot(), after);
+
 // A prescribed support can lift the free body without losing its speed.
 // At rest its result matches a fixed body. All false restores dynamic motion.
 setup();
@@ -331,6 +360,26 @@ function driveSkin(platform, materials) {
     const out = stepKinematic(packet, open, [1, 1], 2, 1);
     assert.deepEqual(out.slice(start, start + 3), [3, 0, 0]);
     return out;
+}
+
+// Normal and tangential compliances add across the interface. The
+// minimum damping is dt, so both constraint diagonals gain
+// dt² / (dt * (dt + dt)) = 1/2, equal to the inverse nodal mass.
+// The sticking reaction therefore cancels exactly half the applied load.
+{
+    setup(skin);
+    const c = dt * dt / 4;
+    const packet = [...lower, ...upper, 0, 1, 2, ...shared,
+        0, 0, 0, 0, 0, 0.5, 0, c, 3 * c, dt, 0.5, 0, 3 * c, c, 2 * dt];
+    for (let i = 0; i < skin.length; i++) assert.ok(wasm.mesh_load(i, 2, 0, -8));
+    const out = stepCompliant(packet, open, [1, 1], 1, 1);
+    assert.deepEqual(out.slice(start, start + 3), [3, 0, 0]);
+    for (let i = 0; i < skin.length; i++) {
+        const j = start + 3 + 18 * i;
+        assert.ok(out[j + 15] === -1 && out[j + 16] === 0 && out[j + 17] === 4);
+        assert.equal(wasm.mesh_read_node(i, 3), dt / 2);
+        assert.equal(wasm.mesh_read_node(i, 5), -2 * dt);
+    }
 }
 
 // Drive one loaded triangle with a support rotating about Z. The vertex

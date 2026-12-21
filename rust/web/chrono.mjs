@@ -1570,11 +1570,18 @@ function meshApi(wasm, gravity) {
         const data = geometryResult(wasm, size);
         return Array.from({ length: count }, (_, i) => Array.from(data.subarray(3 * i, 3 * i + 3)));
     }
-    function surfaceMaterial(value) {
+    function surfaceMaterial(value, compliant) {
         check(Object.prototype.toString.call(value) === "[object Object]");
         const { friction, restitution, ...extra } = value;
-        check(Object.keys(extra).length === 0 && Number.isFinite(friction) && friction >= 0);
+        check(Number.isFinite(friction) && friction >= 0);
         check(Number.isFinite(restitution) && restitution >= 0 && restitution <= 1);
+        if (compliant) {
+            const { normal = 0, tangent = 0, damping = 0, ...unknown } = extra;
+            check(Object.keys(unknown).length === 0);
+            check([normal, tangent, damping].every(x => Number.isFinite(x) && x >= 0));
+            return [friction, restitution, normal, tangent, damping];
+        }
+        check(Object.keys(extra).length === 0);
         return [friction, restitution];
     }
     function rigidBodyInput(body, indexed, remainingVertices, remainingFaces) {
@@ -1604,7 +1611,8 @@ function meshApi(wasm, gravity) {
     function stepRigid(dt, body, faces, radii, material, options, kind, filters, prescribed) {
         const fixedStack = kind === "stackFixed";
         const kinematic = kind === "stackKinematic";
-        const hasFlags = fixedStack || kinematic;
+        const compliant = kind === "stackCompliant";
+        const hasFlags = fixedStack || kinematic || compliant;
         const faceMargins = hasFlags || kind === "stackFaceMargins";
         const faceMaterials = faceMargins || kind === "stackFaceMaterials";
         const faceFiltered = faceMaterials || kind === "stackFaceFiltered";
@@ -1623,7 +1631,8 @@ function meshApi(wasm, gravity) {
         const impact = indexed || multiple || restitution !== undefined || bounceThreshold !== undefined;
         const extended = impact || pair[0] > 0 || pair[1] > 0;
         let step;
-        if (kinematic) step = wasm.mesh_step_rigid_stack_kinematic;
+        if (compliant) step = wasm.mesh_step_rigid_stack_compliant;
+        else if (kinematic) step = wasm.mesh_step_rigid_stack_kinematic;
         else if (fixedStack) step = wasm.mesh_step_rigid_stack_fixed;
         else if (faceMargins) step = wasm.mesh_step_rigid_stack_face_margins;
         else if (faceMaterials) step = wasm.mesh_step_rigid_stack_face_materials;
@@ -1699,7 +1708,7 @@ function meshApi(wasm, gravity) {
             // The single-body export takes two pairs inline. A batch passes
             // its variable-length list through the shared data buffer.
             const target = multiple ? coefficients : contact;
-            for (let i = 0; i < materialCount; i++) target.push(...surfaceMaterial(material[i]));
+            for (let i = 0; i < materialCount; i++) target.push(...surfaceMaterial(material[i], compliant));
             if (filtered) {
                 const filterCount = bodyCount + (faceFiltered ? faceCount : 1);
                 check(Array.isArray(filters) && filters.length === filterCount);
@@ -1949,6 +1958,10 @@ function meshApi(wasm, gravity) {
         // Prescribed bodies keep constant world linear and local angular velocity.
         stepRigidStackKinematic(dt, bodies, faces, margins, materials, filters, prescribed, options = {}) {
             return stepRigid(dt, bodies, faces, margins, materials, options, "stackKinematic", filters, prescribed);
+        },
+        // Each rigid body and deformable face can specify compliance and damping.
+        stepRigidStackCompliant(dt, bodies, faces, margins, materials, filters, prescribed, options = {}) {
+            return stepRigid(dt, bodies, faces, margins, materials, options, "stackCompliant", filters, prescribed);
         },
         stepRigidMesh(dt, body, faces, radii, friction, options = {}) {
             return stepRigid(dt, body, faces, radii, friction, options, "mesh");

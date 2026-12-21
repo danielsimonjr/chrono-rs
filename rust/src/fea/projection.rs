@@ -6,7 +6,7 @@ pub(crate) use bullet::sum_triangle_reactions;
 pub use bullet::{triangle_reactions, BulletHistory, TriangleContact, TriangleImpact};
 pub use mobile::{
     CoupledContacts, MultipleContacts, RigidContact, RigidHistory, RigidMesh, RigidPairContact,
-    RigidTriangle, RigidTriangleHistory, StackContacts, SurfaceMaterial,
+    RigidTriangle, RigidTriangleHistory, StackContacts, SurfaceCompliance, SurfaceMaterial,
 };
 mod edge_selection;
 pub use edge_selection::SweptMixedContacts;
@@ -361,6 +361,7 @@ impl EdgePair {
             return Err(Error::InvalidProjection);
         }
         Ok(Some(Hit {
+            compliance: Default::default(),
             participants: Participants::Edges {
                 ids,
                 weights,
@@ -407,6 +408,7 @@ enum Participants {
 }
 
 struct Hit {
+    compliance: crate::physics::ContactCompliance,
     participants: Participants,
     axes: [Vec3; 3],
     gap: f64,
@@ -450,6 +452,7 @@ impl Target for PlaneContact {
             return Err(Error::NonFinite);
         }
         Ok((gap <= 0.).then_some(Hit {
+            compliance: Default::default(),
             participants: Participants::Node(plane.node),
             axes,
             gap,
@@ -514,6 +517,7 @@ impl NodeTriangle {
         }
         Ok(Some(Witness {
             hit: Hit {
+                compliance: Default::default(),
                 participants: Participants::Node(self.node),
                 axes: crate::math::contact_axes(normal),
                 gap: distance - self.radius,
@@ -1036,20 +1040,29 @@ impl Mesh {
             if !rebound.is_finite() {
                 return Err(Error::NonFinite);
             }
-            let target = if rebound > surface.bounce_threshold && gap < rebound * dt {
-                rebound
-            } else {
-                (-gap * scale).min(limit)
-            };
-            rows.push(Constraint::unilateral(
-                jacobian(n),
-                -target - n.dot(support_velocity),
-            ));
-            for tangent in [u, v] {
-                rows.push(Constraint::bilateral(
-                    jacobian(tangent),
-                    -tangent.dot(support_velocity),
-                ));
+            let law = surface.compliance;
+            let (target, normal, tangent) =
+                if rebound > surface.bounce_threshold && gap < rebound * dt {
+                    (rebound, 0., 0.)
+                } else if law.normal > 0. && scale > 0. {
+                    // ChContactNSC uses the inverse constraint loading factor as h.
+                    let h = scale.recip();
+                    let factor = (h * (h + law.damping)).recip();
+                    (
+                        (-gap * (h + law.damping).recip()).min(limit),
+                        law.normal * factor,
+                        law.tangential * factor,
+                    )
+                } else {
+                    ((-gap * scale).min(limit), 0., 0.)
+                };
+            let mut row = Constraint::unilateral(jacobian(n), -target - n.dot(support_velocity));
+            row.compliance = normal;
+            rows.push(row);
+            for axis in [u, v] {
+                let mut row = Constraint::bilateral(jacobian(axis), -axis.dot(support_velocity));
+                row.compliance = tangent;
+                rows.push(row);
             }
             friction.push(surface.friction);
         }

@@ -2842,6 +2842,33 @@ the incoming pose. For restitution, use the same world contact point
 relative to the predicted center. The distinction matters when the
 support translates and rotates simultaneously.
 
+#### Compliant mesh contacts
+
+Use `stepRigidStackCompliant` with the same arguments as
+`stepRigidStackKinematic`. Each material may add `normal` and `tangent`
+compliances in m/N and a `damping` time in seconds. All three default
+to zero. The example below assigns the same compliance to both plates
+and all deformable faces.
+
+```js
+const compliant = faceMaterials.map(material => ({
+    ...material, normal: 1 / 32768, tangent: 1 / 65536, damping: 1 / 64,
+}));
+const settled = mesh.stepRigidStackCompliant(
+    1 / 128, plates, [[0, 1, 2], [3, 4, 5]], faceMargins, compliant,
+    compliant.map(() => [0, 0x7fff]), [true, false],
+);
+plates = settled.bodies;
+```
+
+Rust `Mesh::step_rigid_stack_compliant` takes an additional
+`&[SurfaceCompliance]` immediately after the materials, ordered by
+body then deformable face. Use finite nonnegative coefficients that
+fit in a Chrono float. The solver adds each pair of compliances and
+uses the smaller damping time. A zero combined normal compliance
+disables tangential compliance and damping. A bouncing contact skips
+compliance for that step.
+
 ### Tracking contact order across frames
 
 For a pair of deforming surfaces that separate and return, keep one

@@ -1,7 +1,8 @@
 //! One velocity solve for moving rigid meshes contacting the same mesh.
 use super::{
     bullet, CollisionMesh, ConstraintPair, Error, ExplicitMethod, Frame, Mesh, Motion, Projection,
-    RigidContact, RigidMesh, RigidTriangle, SurfaceMaterial, TriangleContact, Vec3, NO_EDGES,
+    RigidContact, RigidMesh, RigidTriangle, StackLaws, SurfaceCompliance, SurfaceMaterial,
+    TriangleContact, Vec3, NO_EDGES,
 };
 use crate::geometry;
 use std::collections::BTreeSet;
@@ -336,6 +337,7 @@ impl Mesh {
             return Err(Error::InvalidProjection);
         }
         self.filtered_batch(
+            &[],
             dt,
             bodies,
             faces,
@@ -374,6 +376,7 @@ impl Mesh {
             return Err(Error::InvalidProjection);
         }
         self.filtered_batch(
+            &[],
             dt,
             bodies,
             faces,
@@ -412,6 +415,7 @@ impl Mesh {
             return Err(Error::InvalidProjection);
         }
         self.filtered_batch(
+            &[],
             dt,
             bodies,
             faces,
@@ -450,6 +454,7 @@ impl Mesh {
             return Err(Error::InvalidProjection);
         }
         self.filtered_batch(
+            &[],
             dt,
             bodies,
             faces,
@@ -518,6 +523,75 @@ impl Mesh {
         settings: Projection,
         history: &mut RigidTriangleHistory,
     ) -> Result<StackContacts, Error> {
+        self.step_prescribed(
+            dt,
+            bodies,
+            faces,
+            margins,
+            materials,
+            None,
+            filters,
+            kinematic,
+            bounce_threshold,
+            settings,
+            history,
+        )
+    }
+
+    /// Like [Self::step_rigid_stack_kinematic] with one compliance record per
+    /// body followed by one per XYZ face. Both surfaces contribute in series.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_rigid_stack_compliant(
+        &mut self,
+        dt: f64,
+        bodies: &mut [RigidMesh],
+        faces: &[[usize; 3]],
+        margins: &[[f64; 2]],
+        materials: &[SurfaceMaterial],
+        compliance: &[SurfaceCompliance],
+        filters: &[(u8, u16)],
+        kinematic: &[bool],
+        bounce_threshold: f64,
+        settings: Projection,
+        history: &mut RigidTriangleHistory,
+    ) -> Result<StackContacts, Error> {
+        self.step_prescribed(
+            dt,
+            bodies,
+            faces,
+            margins,
+            materials,
+            Some(compliance),
+            filters,
+            kinematic,
+            bounce_threshold,
+            settings,
+            history,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn step_prescribed(
+        &mut self,
+        dt: f64,
+        bodies: &mut [RigidMesh],
+        faces: &[[usize; 3]],
+        margins: &[[f64; 2]],
+        materials: &[SurfaceMaterial],
+        compliance: Option<&[SurfaceCompliance]>,
+        filters: &[(u8, u16)],
+        kinematic: &[bool],
+        bounce_threshold: f64,
+        settings: Projection,
+        history: &mut RigidTriangleHistory,
+    ) -> Result<StackContacts, Error> {
+        if compliance.is_some_and(|c| {
+            c.len() != materials.len()
+                || c.iter()
+                    .any(|&law| !crate::physics::ContactCompliance::from(law).valid())
+        }) {
+            return Err(Error::InvalidProjection);
+        }
         if !(2..=256).contains(&bodies.len())
             || kinematic.len() != bodies.len()
             || margins.len() != filters.len()
@@ -544,6 +618,7 @@ impl Mesh {
             }
         }
         let result = self.filtered_batch(
+            compliance.unwrap_or_default(),
             dt,
             bodies,
             faces,
@@ -565,6 +640,7 @@ impl Mesh {
     #[allow(clippy::too_many_arguments)]
     fn filtered_batch(
         &mut self,
+        compliance: &[SurfaceCompliance],
         dt: f64,
         bodies: &mut [RigidMesh],
         faces: &[[usize; 3]],
@@ -614,7 +690,10 @@ impl Mesh {
             settings,
             history,
             include_self,
-            Some(&materials),
+            Some(StackLaws {
+                materials: &materials,
+                compliance,
+            }),
             filters,
             fixed,
         )
@@ -633,7 +712,7 @@ impl Mesh {
         settings: Projection,
         history: &mut RigidTriangleHistory,
         include_self: bool,
-        stack_materials: Option<&[SurfaceMaterial]>,
+        stack_materials: Option<StackLaws<'_>>,
         filters: &[(u8, u16)],
         fixed: &[bool],
     ) -> Result<StackContacts, Error> {
@@ -772,11 +851,11 @@ impl Mesh {
                 ConstraintPair::Bodies(hit, ..) => {
                     result.pairs.push(RigidPairContact { force, ..hit })
                 }
-                ConstraintPair::Rigid(pair) => result
+                ConstraintPair::Rigid(pair, _) => result
                     .surface
                     .rigid
                     .push((pair.body_index, RigidContact { force, ..pair.hit })),
-                ConstraintPair::Internal(pair) => {
+                ConstraintPair::Internal(pair, _) => {
                     result.surface.internal.push((pair.contact, force))
                 }
             }

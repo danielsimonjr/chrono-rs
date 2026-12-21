@@ -3326,6 +3326,26 @@ mass and principal inertias of 1e24 to approximate prescribed motion.
 The tip leaves at about 0.371094 or 0.378906 m/s depending on spin.
 Separate analytical tests cover rebound on a deformable skin.
 
+### Compliance in coupled mesh stacks
+
+Run `bash src/tests/rust/fea-bullet-compliant.sh BUILD OUT` against
+shared Chrono_core. Compare `OUT/cpp.csv` with
+`rust/tests/fea-bullet-compliant.csv`. Rust and Wasm replay four
+one-step sliding contacts with 1/1024 m initial overlap, both spin
+directions and both insertion orders. The support uses the same large
+mass approximation as the twist fixture. Normal forces are about
+225.50 and 245.00 N. Sliding friction reaches half the normal force.
+
+For positive stabilization, Chrono uses h = dt / stabilization.
+The normal and two sliding rows add the corresponding combined
+compliance divided by h(h + damping) to the solver diagonal. Recovery
+uses the gap divided by h + damping and respects the recovery clamp.
+At zero stabilization both contributions vanish. The analytical
+skin test checks the face contribution and restitution bypass.
+Direct C++ coverage here is limited to rigid pairs. Rust recomputes
+coefficients each step. Reuse of a C++ contact slot across changes
+between compliant, bouncing and rigid contacts remains unverified.
+
 ### Crossing a deforming seam
 
 Run `bash src/tests/rust/fea-seam.sh BUILD OUT` against the FEA build
