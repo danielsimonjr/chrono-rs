@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
-# Usage: bash fea-tetra-static.sh BUILD OUT (FEA-enabled shared Chrono_core)
+# Usage: bash fea-tetra-static.sh BUILD OUT [--correction] (FEA-enabled shared Chrono_core)
 # OUT/cpp.csv is headerless. Each row has 41 fields: trial (1-based),
 # relax before solve (0/1), tip load xyz, equilibrium positions[4][3],
 # strain[6], stress[6], world internal forces[4][3]. Vectors use xyz in
 # node order. Raw element order is xx, yy, zz, xy, yz, xz with engineering shear.
 # Each solve starts at the previous equilibrium and applies the entire new load.
+# With --correction, use Chrono's default WRMS test (relative 1e-4,
+# absolute 1e-8, 20 iterations) and append the number of linear solves.
 set -euo pipefail
+if (( $# > 3 )) || [[ $# == 3 && $3 != --correction ]]; then
+    echo "usage: $0 BUILD OUT [--correction]" >&2
+    exit 2
+fi
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
@@ -30,7 +36,8 @@ cat > "$out/tetra.cpp" <<'CPP'
 using namespace chrono;
 using namespace chrono::fea;
 
-int main() {
+int main(int argc, char**) {
+    const bool correction = argc == 2;
     ChSystemSMC sys;
     sys.SetGravitationalAcceleration(VNULL);
     sys.SetNumThreads(1, 1, 1);
@@ -73,8 +80,10 @@ int main() {
             mesh->Relax();
         nodes[3]->SetForce(load);
         ChStaticNonLinearAnalysis analysis;
-        analysis.SetMaxIterations(100);
-        analysis.SetResidualTolerance(tolerance);
+        if (!correction) {
+            analysis.SetMaxIterations(100);
+            analysis.SetResidualTolerance(tolerance);
+        }
         if (!sys.DoStaticAnalysis(analysis))
             throw std::runtime_error("Static analysis failed");
 
@@ -86,11 +95,12 @@ int main() {
         const auto residual = (load + ChVector3d(force(9), force(10), force(11))).eigen().lpNorm<Eigen::Infinity>();
         std::cerr << "Trial " << trial << " corrections " << sys.GetSolverSolveCount()
                   << " residual " << residual << '\n';
-        if (!force.allFinite() || !(residual < tolerance) || sys.GetSolverSolveCount() >= 100 ||
+        if (!force.allFinite() || !(residual < (correction ? 3e-6 : tolerance)) ||
+            sys.GetSolverSolveCount() >= static_cast<unsigned>(analysis.GetMaxIterations()) ||
             sys.GetChTime() != 0. || nodes[3]->GetPosDt() != VNULL)
             throw std::runtime_error("Static equilibrium check failed");
         // For the first load the axial tip stiffness is 80 N/m.
-        if (trial == 1 && (sys.GetSolverSolveCount() != 1 || std::abs(nodes[3]->GetPos().z() - 1.025) > 1e-12))
+        if (trial == 1 && (sys.GetSolverSolveCount() != (correction ? 2u : 1u) || std::abs(nodes[3]->GetPos().z() - 1.025) > 1e-12))
             throw std::runtime_error("Unexpected axial solution");
 
         std::cout << trial << ',' << relax;
@@ -108,6 +118,8 @@ int main() {
             std::cout << ',' << stress(i);
         for (int i = 0; i < 12; ++i)
             std::cout << ',' << force(i);
+        if (correction)
+            std::cout << ',' << sys.GetSolverSolveCount();
         std::cout << '\n';
     }
 }
@@ -115,4 +127,4 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$out/tetra.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/tetra"
-"$out/tetra" > "$out/cpp.csv"
+"$out/tetra" "${@:3}" > "$out/cpp.csv"

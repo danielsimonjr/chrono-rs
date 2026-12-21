@@ -1965,6 +1965,17 @@ pub extern "C" fn mesh_static_nonlinear(max_iterations: i32, tolerance: f64) -> 
 }
 
 #[no_mangle]
+pub extern "C" fn mesh_static_correction(max_iterations: i32, relative: f64, absolute: f64) -> i32 {
+    if max_iterations <= 0 {
+        return -1;
+    }
+    MESH.with_borrow_mut(|m| {
+        m.solve_static_correction(max_iterations as usize, relative, absolute)
+            .map_or(-1, |n| n as i32)
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn mesh_static() -> bool {
     MESH.with_borrow_mut(|m| m.solve_static().is_ok())
 }

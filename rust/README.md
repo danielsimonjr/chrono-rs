@@ -2032,6 +2032,17 @@ Every free force component must be below tolerance. A failed solve
 preserves the original state, including velocities. Apply large loads
 in smaller increments if a full correction would invert a solid.
 
+To use Chrono's default correction test, call
+`mesh.solveStaticCorrection()` or Rust
+`mesh.solve_static_correction(20, 1e-4, 1e-8)?`. The arguments are the
+correction budget, relative tolerance (nonnegative), and absolute
+tolerance in metres (positive). For each free XYZ component, divide
+the actual change in position by `absolute + relative * abs(newPosition)`.
+The solve accepts the updated state when the root mean square of these
+ratios is strictly below one. With free nodes, even an equilibrated
+mesh takes a correction. Choose the residual test when the remaining
+force must meet a specific bound.
+
 `solveStatic()` computes linear displacements from the reference shape and zeros velocities. Restrain all mechanisms before solving. For dynamics, choose a method from the table below. The sparse solver requires a symmetric positive definite matrix. Buckling or insufficient supports can cause failure. Failed solves preserve the mesh state. Each mesh has its own clock and gravity, with no automatic rigid-body coupling.
 
 | JavaScript | Rust method on `fea::Mesh` | Position update |

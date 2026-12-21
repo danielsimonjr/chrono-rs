@@ -3220,8 +3220,13 @@ Chrono uses sparse QR. Rust uses pivoted sparse LU for corrections.
 This covers the absolute residual test in `ChStaticNonLinearAnalysis`
 for fixed supports and free XYZ nodes. Rust checks the residual again
 after the last allowed correction and rolls back on nonconvergence.
-The weighted correction test and general constraint multipliers are
-outside this comparison.
+Repeat the driver with `--correction` to reproduce
+`rust/tests/fea-tetra-correction.csv`. The default weighted RMS test
+uses the updated world positions and all three components per free
+node. Both targets check the eight resulting states and Chrono's
+correction counts (2, 3, 4, 4, 5, 5, 5, 5). The largest absolute
+free force component at termination is about 2.22e-6 N.
+General constraint multipliers are outside this comparison.
 
 ### Moving a skin node out of contact and back
 
