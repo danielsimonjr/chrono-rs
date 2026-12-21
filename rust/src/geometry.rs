@@ -52,56 +52,6 @@ pub(crate) enum SurfacePair {
 }
 
 impl RigidTriangleHistory {
-    fn valid_stack(rigid: &[(CollisionMesh, Frame)]) -> bool {
-        (2..=256).contains(&rigid.len()) && rigid.iter().all(|(mesh, _)| mesh.faces().len() == 1)
-    }
-
-    /// Evaluate only active rigid pairs from the shared dispatcher. Direct
-    /// triangle manifolds clear each pass. The lower body index leads.
-    pub(crate) fn coupled_rigid_contacts(
-        &self,
-        rigid: &[(CollisionMesh, Frame)],
-        radius: f64,
-        envelope: f64,
-    ) -> Option<RigidPairHits> {
-        if !Self::valid_stack(rigid)
-            || [radius, envelope]
-                .iter()
-                .any(|&x| x < 0. || !(x as f32).is_finite())
-        {
-            return None;
-        }
-        let margins = [envelope as f32, radius as f32];
-        let padding = f64::from(margins[0]);
-        let mut remaining = 1 << 24;
-        let mut hits = Vec::new();
-        for &(i, j, _) in &self.order {
-            if j >= rigid.len() {
-                continue;
-            }
-            let (a, fa) = &rigid[i];
-            let (b, fb) = &rigid[j];
-            let contacts = a.mesh_pair_query(
-                b,
-                [*fa, *fb],
-                [radius + padding; 2],
-                Some([margins; 2]),
-                &mut remaining,
-                None,
-            )?;
-            if hits.len() + contacts.len() > CollisionMesh::MAX_ELEMENTS {
-                return None;
-            }
-            hits.extend(contacts.into_iter().map(|mut c| {
-                c.point_a -= c.normal * padding;
-                c.point_b += c.normal * padding;
-                c.depth += 2. * padding;
-                ([i, j, 0, 0], c)
-            }));
-        }
-        Some(hits)
-    }
-
     /// The first `split` proxies are rigid bodies. Skin faces have their
     /// own proxies, while rigid faces share a proxy and use child IDs.
     pub(crate) fn ordered_contacts(
@@ -130,7 +80,7 @@ impl RigidTriangleHistory {
             .chain(
                 bodies
                     .into_iter()
-                    .filter(|([a, b, _, _], _)| ranks.contains_key(&(*a, *b, 0)))
+                    .filter(|([a, b, i, j], _)| ranks.contains_key(&(*a, *b, *i.max(j))))
                     .map(|([a, b, i, j], hit)| (SurfacePair::Bodies(a, b, i, j), hit)),
             )
             .chain(
@@ -142,7 +92,8 @@ impl RigidTriangleHistory {
             .collect();
         hits.sort_by_key(|(pair, _)| {
             ranks[&match pair {
-                SurfacePair::Bodies(a, b, _, _) => (*a, *b, 0),
+                // Only one rigid body can have a nonzero child ID.
+                SurfacePair::Bodies(a, b, i, j) => (*a, *b, *i.max(j)),
                 SurfacePair::Rigid(body, i, j) => (*body, j + split, *i),
                 SurfacePair::Internal(i, j) => (i + split, j + split, 0),
             }]

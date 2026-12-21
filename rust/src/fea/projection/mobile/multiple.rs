@@ -231,7 +231,8 @@ impl Mesh {
         .map(|result| result.surface)
     }
 
-    /// Couple 2–256 single-triangle rigid bodies with each other and an XYZ surface.
+    /// Couple 2–256 rigid bodies with each other and an XYZ surface.
+    /// One body may have multiple faces. The others must be single triangles.
     /// Supply materials in body order followed by the deformable material.
     /// All rigid bodies use the first radius and envelope.
     #[allow(clippy::too_many_arguments)]
@@ -248,7 +249,10 @@ impl Mesh {
         history: &mut RigidTriangleHistory,
     ) -> Result<StackContacts, Error> {
         let (rigid, skin) = batch_materials(materials, bodies.len())?;
-        if bodies.len() < 2 || bodies.iter().any(|m| m.faces.len() != 1) {
+        if bodies.len() < 2
+            || bodies.iter().any(|m| m.faces.is_empty())
+            || bodies.iter().filter(|m| m.faces.len() > 1).count() > 1
+        {
             return Err(Error::InvalidProjection);
         }
         self.step_rigid_batch(
@@ -340,13 +344,8 @@ impl Mesh {
         let prior = if reuse { &history.proxies } else { &empty };
         let [ea, eb] = envelopes.map(|e| f64::from(e as f32));
         let (hits, proxies, body_hits) = if body_materials.is_some() {
-            let (hits, proxies) = skin
-                .multiple_xyz_stack_contacts(&rigid, radii, [ea, eb], prior)
-                .ok_or(Error::InvalidProjection)?;
-            let body_hits = proxies
-                .coupled_rigid_contacts(&rigid, radii[0], ea)
-                .ok_or(Error::InvalidProjection)?;
-            (hits, proxies, body_hits)
+            skin.multiple_xyz_stack_contacts(&rigid, radii, [ea, eb], prior)
+                .ok_or(Error::InvalidProjection)?
         } else {
             let (hits, proxies) = skin
                 .multiple_xyz_contacts(&rigid, radii, [ea, eb], prior)

@@ -169,30 +169,27 @@ pub(in crate::geometry::mesh) fn query_bounds(
 }
 
 // Build each compound's local tree once, then query it for all
-// deformable proxies in the shared dispatcher's visitation order.
+// single-triangle proxies in the shared dispatcher's visitation order.
 pub(super) struct XyzTree<'a> {
     mesh: &'a CollisionMesh,
     tree: Vec<Node>,
     frame: Transform,
-    relative: Transform,
-    margins: [[f32; 2]; 2],
+    margins: [f32; 2],
 }
 
 impl<'a> XyzTree<'a> {
     pub(super) fn new(
         mesh: &'a CollisionMesh,
         pose: Frame,
-        margins: [[f32; 2]; 2],
+        margins: [f32; 2],
         remaining: &mut usize,
     ) -> Option<Self> {
         let frame = Transform::new(pose)?;
-        let relative = frame.inverse_product(&Transform::new(Frame::IDENTITY)?);
-        let tree = build(mesh, margins[0], remaining)?;
+        let tree = build(mesh, margins, remaining)?;
         Some(Self {
             mesh,
             tree,
             frame,
-            relative,
             margins,
         })
     }
@@ -200,7 +197,9 @@ impl<'a> XyzTree<'a> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn children(
         &self,
-        xyz: &CollisionMesh,
+        other: &CollisionMesh,
+        pose: Frame,
+        other_margins: [f32; 2],
         j: usize,
         world: Aabb,
         (a, b): (usize, usize),
@@ -208,8 +207,9 @@ impl<'a> XyzTree<'a> {
         mut dispatch: Option<&mut super::xyz_order::Dispatch>,
         remaining: &mut usize,
     ) -> Option<Vec<(usize, Option<usize>)>> {
-        let [ma, mb] = self.margins;
-        let local = face_bounds(xyz, j, &self.relative, mb)?;
+        let ma = self.margins;
+        let relative = self.frame.inverse_product(&Transform::new(pose)?);
+        let local = face_bounds(other, j, &relative, other_margins)?;
         let ids = query_tree(
             &self.tree,
             self.mesh,

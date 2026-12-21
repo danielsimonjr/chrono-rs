@@ -4,8 +4,8 @@
 use super::{checked_frame, patch, Aabb, CollisionMesh, Contact, Frame, Vec3};
 use crate::geometry::{
     scalar::{Transform, V},
-    CachedContact, ChildHistory, ContactManifold, ManifoldPoint, RigidTriangleHistory,
-    RigidXyzHistory,
+    CachedContact, ChildHistory, ContactManifold, ManifoldPoint, RigidPairHits,
+    RigidTriangleHistory, RigidXyzHistory,
 };
 use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
@@ -761,7 +761,7 @@ impl CollisionMesh {
         envelopes: [f64; 2],
         history: Option<&RigidXyzHistory>,
     ) -> Option<(IndexedHits, RigidXyzHistory)> {
-        let (hits, next) = deformable.xyz_query(
+        let (hits, next, _) = deformable.xyz_query(
             &[(self.clone(), frame)],
             [rigid, xyz],
             envelopes,
@@ -786,18 +786,26 @@ impl CollisionMesh {
         history: &RigidTriangleHistory,
     ) -> Option<(BodyHits, RigidTriangleHistory)> {
         self.xyz_query(rigid, radii, envelopes, Some(history), false)
+            .map(|(hits, next, _)| (hits, next))
     }
 
-    /// Preserve the direct rigid manifold's place among all skin slots.
-    /// Its witnesses are computed separately by coupled_rigid_contacts.
+    /// Rigid pairs and XYZ proxies share the dispatcher. Only one body may
+    /// be a compound. Rigid-pair witnesses have their padding removed and
+    /// report [lower body, higher body, lower face, higher face].
     pub(crate) fn multiple_xyz_stack_contacts(
         &self,
         rigid: &[(CollisionMesh, Frame)],
         radii: [f64; 2],
         envelopes: [f64; 2],
         history: &RigidTriangleHistory,
-    ) -> Option<(BodyHits, RigidTriangleHistory)> {
-        if !RigidTriangleHistory::valid_stack(rigid) {
+    ) -> Option<(BodyHits, RigidTriangleHistory, RigidPairHits)> {
+        if !(2..=256).contains(&rigid.len())
+            || rigid
+                .iter()
+                .filter(|(mesh, _)| mesh.faces().len() > 1)
+                .count()
+                > 1
+        {
             return None;
         }
         self.xyz_query(rigid, radii, envelopes, Some(history), true)
@@ -810,7 +818,7 @@ impl CollisionMesh {
         envelopes: [f64; 2],
         history: Option<&RigidTriangleHistory>,
         stack: bool,
-    ) -> Option<(BodyHits, RigidTriangleHistory)> {
+    ) -> Option<(BodyHits, RigidTriangleHistory, RigidPairHits)> {
         let split = rigid.len();
         if split > Self::MAX_ELEMENTS
             || radii
@@ -826,7 +834,6 @@ impl CollisionMesh {
         let [ra, rb] = radii.map(|r| r as f32);
         let margins = [[ea, ra], [eb, rb]];
         let width = [radii[0] + f64::from(ea), radii[1] + f64::from(eb)];
-        let margin = f64::from(ra) + f64::from(rb);
         let mut remaining = 1 << 24;
         let mut bounds = Vec::with_capacity(split + self.faces().len());
         for (mesh, frame) in rigid {
@@ -851,45 +858,60 @@ impl CollisionMesh {
         let mut prepared = BTreeMap::new();
         let mut next = RigidTriangleHistory::default();
         let mut hits = Vec::new();
+        let mut bodies = Vec::new();
         let mut local = Vec::with_capacity(4);
         for (a, b) in pairs {
-            if a >= split || b < split {
+            if a >= split {
                 dispatch.as_mut()?.insert((a, b, 0))?;
                 continue;
             }
-            let (mesh, frame) = &rigid[a];
-            let j = b - split;
-            // Build a local tree only for compounds with overlapping proxies.
-            let (faces, tree, pair) = match prepared.entry(a) {
-                std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
-                std::collections::btree_map::Entry::Vacant(e) => {
-                    let mut pair = Contacts::new(width[0], width[1]);
-                    pair.scalar = Some(ScalarPair::new(
-                        [*frame, Frame::IDENTITY],
-                        width[0].min(width[1]),
-                        margin,
-                    )?);
-                    let tree = if mesh.faces().len() > 1 {
-                        Some(compound::XyzTree::new(
-                            mesh,
-                            *frame,
-                            margins,
-                            &mut remaining,
-                        )?)
-                    } else {
-                        None
-                    };
-                    e.insert((world_faces(mesh, *frame)?, tree, pair))
+            // Triangle algorithms always run compound first. Keep the
+            // original proxy key for both the child history and output.
+            let swapped = b < split && rigid[b].0.faces().len() > 1;
+            let (first, second) = if swapped { (b, a) } else { (a, b) };
+            for id in [first, second] {
+                if id < split {
+                    if let std::collections::btree_map::Entry::Vacant(e) = prepared.entry(id) {
+                        let (mesh, pose) = &rigid[id];
+                        let tree = if mesh.faces().len() > 1 {
+                            Some(compound::XyzTree::new(
+                                mesh,
+                                *pose,
+                                margins[0],
+                                &mut remaining,
+                            )?)
+                        } else {
+                            None
+                        };
+                        e.insert((world_faces(mesh, *pose)?, tree));
+                    }
                 }
+            }
+            let (faces, tree) = &prepared[&first];
+            let frame = rigid[first].1;
+            let (other, pose, j, target, side) = if second < split {
+                let (mesh, pose) = &rigid[second];
+                (mesh, *pose, 0, &prepared[&second].0[0], 0)
+            } else {
+                let j = second - split;
+                (self, Frame::IDENTITY, j, &skin[j], 1)
             };
+            let mut pair = Contacts::new(width[0], width[side]);
+            pair.scalar = Some(ScalarPair::new(
+                [frame, pose],
+                width[0].min(width[side]),
+                f64::from(ra) + f64::from(margins[side][1]),
+            )?);
             let previous = history
                 .and_then(|h| h.slots.get(&(a, b)))
                 .map_or(&[][..], Vec::as_slice);
             let children = if let Some(tree) = tree {
                 tree.children(
-                    self,
+                    other,
+                    pose,
+                    margins[side],
                     j,
-                    bounds[b],
+                    bounds[second],
                     (a, b),
                     previous,
                     dispatch.as_mut(),
@@ -908,22 +930,38 @@ impl CollisionMesh {
                     scalar.manifold = previous[k].1.clone();
                     scalar.report(&mut local)?;
                 } else {
-                    pair.process(&faces[i], &skin[j], *frame, &mut remaining, &mut local)?;
+                    pair.process(&faces[i], target, frame, &mut remaining, &mut local)?;
                 }
                 if history.is_some() && tree.is_some() {
                     let manifold = std::mem::take(&mut pair.scalar.as_mut()?.manifold);
                     next.slots.entry((a, b)).or_default().push((i, manifold));
                 }
-                if hits.len() + local.len() > Self::MAX_ELEMENTS {
+                if hits.len() + bodies.len() + local.len() > Self::MAX_ELEMENTS {
                     return None;
                 }
-                hits.extend(local.drain(..).map(|hit| ([a, i, j], hit)));
+                if second < split {
+                    let padding = f64::from(ea);
+                    bodies.extend(local.drain(..).map(|mut hit| {
+                        hit.point_a -= hit.normal * padding;
+                        hit.point_b += hit.normal * padding;
+                        hit.depth += 2. * padding;
+                        if swapped {
+                            std::mem::swap(&mut hit.point_a, &mut hit.point_b);
+                            hit.normal = -hit.normal;
+                            ([a, b, 0, i], hit)
+                        } else {
+                            ([a, b, i, 0], hit)
+                        }
+                    }));
+                } else {
+                    hits.extend(local.drain(..).map(|hit| ([a, i, j], hit)));
+                }
             }
         }
         if let Some(d) = dispatch {
-            d.finish_multiple(&mut next, &mut hits, split);
+            d.finish_multiple(&mut next, &mut hits, &mut bodies, split);
         }
-        Some((hits, next))
+        Some((hits, next, bodies))
     }
 
     /// XYZ contacts use a positive safe margin. A strictly penetrating
@@ -1360,11 +1398,8 @@ mod tests {
         let mut history = RigidTriangleHistory::default();
         for gap in [0., D / 4., 1., 0.] {
             rigid[0].1.position.z = -2. * radius - gap;
-            let (skin_hits, next) = skin
+            let (skin_hits, next, pair) = skin
                 .multiple_xyz_stack_contacts(&rigid, [radius, D], [envelope, D / 4.], &history)
-                .unwrap();
-            let pair = next
-                .coupled_rigid_contacts(&rigid, radius, envelope)
                 .unwrap();
             assert_eq!(pair.len(), if gap < 1. { 3 } else { 0 });
             let count = pair.len();
@@ -1385,11 +1420,11 @@ mod tests {
             }
             history = next;
         }
-        assert!(history
-            .coupled_rigid_contacts(&rigid[..1], radius, envelope)
+        assert!(skin
+            .multiple_xyz_stack_contacts(&rigid[..1], [radius, D], [envelope, 0.], &history)
             .is_none());
-        assert!(history
-            .coupled_rigid_contacts(&rigid, radius, f64::NAN)
+        assert!(skin
+            .multiple_xyz_stack_contacts(&rigid, [radius, D], [f64::NAN, 0.], &history)
             .is_none());
     }
 
@@ -1427,10 +1462,9 @@ mod tests {
             patches.reverse();
         }
         let skin = CollisionMesh::from_nodes(patches.concat(), vec![[0, 1, 2], [3, 4, 5]]).unwrap();
-        let (external, next) = skin
+        let (external, next, bodies) = skin
             .multiple_xyz_stack_contacts(&rigid, [D; 2], [0.; 2], history)
             .unwrap();
-        let bodies = next.coupled_rigid_contacts(&rigid, D, 0.).unwrap();
         let internal = skin
             .indexed_xyz_contacts(None, [0.; 2], [D; 2], None)
             .unwrap();
@@ -1499,6 +1533,113 @@ mod tests {
     }
 
     #[test]
+    fn compound_stack_reports_child_order_and_physical_witnesses_in_both_orders() {
+        use crate::geometry::SurfacePair::{Bodies, Rigid};
+        let floor = CollisionMesh::from_nodes(
+            vec![
+                Vec3::new(-3., -3., 0.),
+                Vec3::new(3., -3., 0.),
+                Vec3::new(-3., 3., 0.),
+                Vec3::new(3., 3., 0.),
+            ],
+            vec![[0, 1, 2], [1, 3, 2]],
+        )
+        .unwrap();
+        let corners = [
+            Vec3::new(-1., -1., 0.),
+            Vec3::new(2., -1., 0.),
+            Vec3::new(-1., 2., 0.),
+        ];
+        let skin = triangle([
+            Vec3::Z * 4. * D,
+            Vec3::X * 0.25 + Vec3::Z,
+            Vec3::Y * 0.25 + Vec3::Z,
+        ]);
+        let mut rigid = [
+            (floor.clone(), Frame::new(-Vec3::Z * 6. * D, Quat::IDENTITY)),
+            (triangle(corners), I),
+        ];
+        let empty = RigidTriangleHistory::default();
+        let query = |bodies: &[(CollisionMesh, Frame)]| {
+            skin.multiple_xyz_stack_contacts(bodies, [3. * D, D], [D / 2., D / 4.], &empty)
+        };
+        for swapped in [false, true] {
+            let (external, next, pair) = query(&rigid).unwrap();
+            let hits = next.ordered_contacts(external, Vec::new(), 2, pair);
+            assert_eq!(hits.len(), 4);
+            for ((kind, hit), k) in hits.iter().zip([1, 2, 0]) {
+                let child = usize::from(k != 0);
+                assert_eq!(
+                    *kind,
+                    if swapped {
+                        Bodies(0, 1, 0, child)
+                    } else {
+                        Bodies(0, 1, child, 0)
+                    }
+                );
+                assert_eq!(hit.normal, if swapped { -Vec3::Z } else { Vec3::Z });
+                assert_eq!(hit.point_a, corners[k] - Vec3::Z * 3. * D);
+                assert_eq!(hit.point_b, hit.point_a);
+                assert_eq!(hit.depth, 0.);
+            }
+            assert_eq!(hits[3].0, Rigid(usize::from(!swapped), 0, 0));
+            rigid.reverse();
+        }
+        rigid[1].0 = floor;
+        assert!(query(&rigid).is_none());
+    }
+
+    #[test]
+    fn compound_stack_refreshes_skipped_child_with_both_root_frames() {
+        let floor = CollisionMesh::from_nodes(
+            vec![
+                Vec3::new(-1., -1., 0.),
+                Vec3::new(1., -1., 0.),
+                Vec3::new(-1., 1., 0.),
+                Vec3::new(1., 1., 0.),
+            ],
+            vec![[0, 1, 2], [1, 3, 2]],
+        )
+        .unwrap();
+        let tip = triangle([
+            Vec3::ZERO,
+            (Vec3::X + Vec3::Z) * 0.125,
+            (Vec3::Y + Vec3::Z) * 0.125,
+        ]);
+        let skin = triangle([
+            Vec3::Z * 10.,
+            Vec3::X + Vec3::Z * 10.,
+            Vec3::Y + Vec3::Z * 10.,
+        ]);
+        let rotation = Quat::from_axis_angle(Vec3::Y, 0.5);
+        let top = Frame::new(
+            rotation.rotate(Vec3::new(-0.5, -0.5, 2. * D - 0.001)),
+            rotation,
+        );
+        let query = |z, history: &RigidTriangleHistory| {
+            let base = Frame::new(rotation.rotate(Vec3::Z * z), rotation);
+            let (_, next, hits) = skin
+                .multiple_xyz_stack_contacts(
+                    &[(tip.clone(), top), (floor.clone(), base)],
+                    [D; 2],
+                    [0.; 2],
+                    history,
+                )
+                .unwrap();
+            (next, hits)
+        };
+        let empty = RigidTriangleHistory::default();
+        let (history, first) = query(0., &empty);
+        assert_eq!(first.len(), 1);
+        assert!(query(-0.002, &empty).1.is_empty());
+        let (next, retained) = query(-0.002, &history);
+        assert_eq!(retained.len(), 1);
+        assert_eq!(retained[0].1.point_a, first[0].1.point_a);
+        assert!((retained[0].1.depth - 0.001).abs() < 1e-6);
+        assert!(query(-0.02, &next).1.is_empty());
+    }
+
+    #[test]
     fn sparse_stack_dispatches_only_registered_pairs_without_renumbering() {
         let floor = triangle([
             Vec3::new(-2., -2., 0.),
@@ -1528,11 +1669,10 @@ mod tests {
         ]);
         let mut history = RigidTriangleHistory::default();
         for _ in 0..2 {
-            let (skin_hits, next) = skin
+            let (skin_hits, next, hits) = skin
                 .multiple_xyz_stack_contacts(&rigid, [D; 2], [0.; 2], &history)
                 .unwrap();
             assert!(skin_hits.is_empty());
-            let hits = next.coupled_rigid_contacts(&rigid, D, 0.).unwrap();
             assert_eq!(
                 hits.iter().map(|(ids, _)| *ids).collect::<Vec<_>>(),
                 [[2, 7, 0, 0], [0, 255, 0, 0]]
@@ -1545,12 +1685,8 @@ mod tests {
         let (_, filtered) = skin
             .multiple_xyz_contacts(&rigid, [D; 2], [0.; 2], &RigidTriangleHistory::default())
             .unwrap();
-        assert!(filtered
-            .coupled_rigid_contacts(&rigid, D, 0.)
-            .unwrap()
-            .is_empty());
+        assert!(filtered.order.is_empty());
         rigid.push((floor, I));
-        assert!(history.coupled_rigid_contacts(&rigid, D, 0.).is_none());
         assert!(skin
             .multiple_xyz_stack_contacts(&rigid, [D; 2], [0.; 2], &history)
             .is_none());
