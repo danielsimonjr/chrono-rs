@@ -3147,6 +3147,21 @@ The two 64-step runs contain 819 contacts, including 504 carrying load.
 The comparison covers these two connected plates and a single XYZ
 face. Larger scenes remain subject to collision and solver work limits.
 
+### Independent sweep radii and envelopes on moving plates
+
+Compare `OUT/margins.csv` from `fea-bullet-stack.sh` with
+`rust/tests/fea-bullet-stack-margins.csv`. The lower plate, upper plate
+and deformable surface have sweep radii 1/8, 1/16 and 3/64 m and
+collision envelopes 1/128, 1/64 and 1/256 m, respectively. The rigid
+centres start at z = −11/64 and 1/64 m. Both interfaces begin tangent.
+
+The native and Wasm replays check 406 contacts without friction and
+409 at friction 0.5. Of these, 275 and 229 carry load. From step 44
+the upper interface retains unloaded contacts beyond its combined
+5/256 m envelope. They disappear after step 50 without friction and
+after step 51 at friction 0.5. One margin pair still applies to all
+faces of a given rigid body or deformable surface.
+
 ### Crossing a deforming seam
 
 Run `bash src/tests/rust/fea-seam.sh BUILD OUT` against the FEA build

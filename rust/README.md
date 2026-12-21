@@ -2639,6 +2639,34 @@ The normal points from A to B. Apply the reported world force to B at
 `pointB` and its negative to A at `pointA` when calculating net loads.
 Both impulses are already included in the updated motion.
 
+### Different sweep radii and collision envelopes
+
+Use `Mesh::step_rigid_stack_with_margins` in Rust or
+`mesh.stepRigidStackWithMargins` in JavaScript when the bodies need
+different collision settings. Pass one `[radius, envelope]` pair in
+metres per body, then a final pair for the deformable surface, in
+the same order as the materials.
+
+```js
+const margins = [
+    [1 / 8, 1 / 128],   // lower plate
+    [1 / 16, 1 / 64],   // upper plate
+    [3 / 64, 1 / 256],  // deformable surface
+];
+const result = mesh.stepRigidStackWithMargins(
+    1 / 128, plates, [[0, 1, 2]], margins, surfaces,
+    { bounceThreshold: 1 / 256 },
+);
+plates = result.bodies;
+```
+
+The sweep radius gives each triangle physical thickness on both sides.
+The envelope extends contact detection. The reported contact points and
+distance exclude that extra padding. Omit `options.envelopes` with this
+method. Each value must be nonnegative and finite in single precision.
+Each rigid radius plus the deformable radius must be positive. Changing
+any margin resets contact tracking on the next successful step.
+
 ### Tracking contact order across frames
 
 For a pair of deforming surfaces that separate and return, keep one

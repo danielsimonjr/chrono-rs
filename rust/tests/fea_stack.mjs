@@ -6,9 +6,8 @@ import { createMesh } from "../web/chrono.mjs";
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const dt = 1 / 128, faces = [[0, 1, 2]], radii = [3 / 32, 1 / 32];
-const settings = {
-    envelopes: [1 / 64, 1 / 128], stabilization: 0.75, maxRecoverySpeed: 1 / 256, maxIterations: 4, bounceThreshold: 1 / 256,
-};
+const projection = { stabilization: 0.75, maxRecoverySpeed: 1 / 256, maxIterations: 4, bounceThreshold: 1 / 256 };
+const settings = { ...projection, envelopes: [1 / 64, 1 / 128] };
 const two = [
     { vertices: [[-2, -2, 0], [4, -2, 0], [-2, 4, 0]], faces,
         mass: 8, inertia: [2, 2, 2], position: [0, 0, -3 / 16] },
@@ -32,6 +31,13 @@ const compounds = [
         faces: [[0, 1, 3], [0, 3, 2]] },
 ];
 
+const offsetSupports = [
+    { ...compounds[0], position: [0, 0, -11 / 64] },
+    { ...compounds[1], position: [0, 0, 1 / 64] },
+];
+// Each rigid body in insertion order, followed by the deformable surface.
+const distinctMargins = [[1 / 8, 1 / 128], new Float64Array([1 / 16, 1 / 64]), [3 / 64, 1 / 256]];
+
 async function truss(self = false) {
     const mesh = await createMesh(module);
     const points = [[0, 0, 1 / 8], [1 / 4, 0, 1 / 8], [0, 1 / 4, 1 / 8]];
@@ -44,12 +50,32 @@ async function truss(self = false) {
     return mesh;
 }
 
-function checkRollback(mesh, bodies, materials, faces) {
+function checkRollback(mesh, bodies, materials, faces, margins) {
     const upper = bodies.at(-1), lower = bodies.slice(0, -1);
     const quad = compounds[1];
     const ids = faces.flat();
     const snapshot = () => [mesh.time, ...ids.map(i => mesh.node(i)), ...ids.map(i => mesh.bar(i)), bodies];
     const before = structuredClone(snapshot());
+    if (margins) {
+        const [bottom, top, skin] = margins;
+        const reject = (values, options = projection, step = dt) => {
+            assert.throws(() => mesh.stepRigidStackWithMargins(step, bodies, faces, values, materials, options), RangeError);
+            assert.deepEqual(snapshot(), before);
+        };
+        for (const invalid of [
+            radii, [bottom, top], [...margins, skin], [bottom, null, skin],
+            [bottom, [0.1], skin], [bottom, top, [0.1, 0, 0]],
+            [[-1, 0], top, skin], [bottom, [0.1, -1], skin],
+            [[NaN, 0], top, skin], [bottom, top, [0.1, Infinity]],
+            [bottom, [Number.MAX_VALUE, 0], skin], [bottom, top, [0.1, Number.MAX_VALUE]],
+            [bottom, [0, 0.1], [0, 0.1]], [[0, 0.1], top, [0, 0.1]],
+        ]) reject(invalid);
+        for (const conflict of [{ envelopes: [0, 0] }, { envelopes: undefined }, { restitution: 0 }]) {
+            reject(margins, conflict);
+        }
+        reject(margins, projection, Number.MAX_VALUE);
+        return;
+    }
     for (const args of [
         [dt, [upper], faces, radii, materials.slice(-2)],
         [dt, [compound[0], ...lower.slice(1), { ...quad, faces: [[0, 1, 3], [0, 3, 4]] }], faces, radii, materials],
@@ -82,10 +108,11 @@ function wrench(index, center, contacts, pairs) {
     return result;
 }
 
-async function replay(rows, initial, trial, self) {
+async function replay(rows, initial, trial, self, margins) {
     const friction = trial / 2, n = initial.length;
     const split = initial[0].faces.length > 1, splitTop = initial.at(-1).faces.length > 1;
     const mesh = await truss(self);
+    const advance = margins ? mesh.stepRigidStackWithMargins : mesh.stepRigidStack;
     const patches = self ? [...faces, [3, 4, 5]] : faces;
     const ids = patches.flat();
     const start = self ? 40 : 22, stride = self ? 15 : 14;
@@ -104,10 +131,10 @@ async function replay(rows, initial, trial, self) {
             });
         }
         for (const id of ids) mesh.setLoad(id, step <= 32 ? [1, 0, id < 3 ? -8 : -16] : [0, 0, 8]);
-        if (step === 20) checkRollback(mesh, bodies, materials, patches);
+        if (step === 20) checkRollback(mesh, bodies, materials, patches, margins);
         const before = structuredClone(bodies);
         const { bodies: next, contacts, selfContacts, pairs } =
-            mesh.stepRigidStack(dt, bodies, patches, radii, materials, settings);
+            advance(dt, bodies, patches, margins ?? radii, materials, margins ? projection : settings);
         assert.deepEqual(bodies, before);
         assert.equal(mesh.time, row[2]);
         assert.equal(next.length, n);
@@ -174,6 +201,9 @@ async function replay(rows, initial, trial, self) {
     if (self) {
         assert.deepEqual(counts, [0, 178, 192, 64]);
         assert.deepEqual(loaded, trial === 0 ? [0, 102, 142, 32] : [0, 103, 105, 33]);
+    } else if (margins) {
+        assert.deepEqual(counts, [0, trial === 0 ? 150 : 153, 256]);
+        assert.deepEqual(loaded, [0, 96, trial === 0 ? 179 : 133]);
     } else if (splitTop) {
         assert.deepEqual(counts, [0, trial === 0 ? 153 : 154, 256]);
         assert.deepEqual(loaded, [0, 96, trial === 0 ? 179 : 133]);
@@ -189,17 +219,27 @@ async function replay(rows, initial, trial, self) {
     }
 }
 
-for (const [file, initial, self = false] of [
+for (const [file, initial, self = false, margins] of [
     ["fea-bullet-stack.csv", two],
     ["fea-bullet-stack-three.csv", three],
     ["fea-bullet-stack-self.csv", two, true],
     ["fea-bullet-stack-compound.csv", compound],
     ["fea-bullet-stack-compounds.csv", compounds],
+    ["fea-bullet-stack-margins.csv", offsetSupports, false, distinctMargins],
 ]) {
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
     assert.equal(rows.length, 128);
-    for (const trial of [0, 1]) await replay(rows, initial, trial, self);
+    for (const trial of [0, 1]) await replay(rows, initial, trial, self, margins);
+}
+
+// A radius may vanish on either side while the opposing surface is swept.
+for (const margins of [[[0, 0], [0, 0], [1 / 32, 0]], [[1 / 32, 0], [1 / 32, 0], [0, 0]]]) {
+    const free = await truss();
+    const materials = Array(3).fill({ friction: 0, restitution: 0 });
+    const result = free.stepRigidStackWithMargins(dt, two, faces, margins, materials);
+    assert.deepEqual([...result.contacts, ...result.pairs, ...result.selfContacts], []);
+    assert.equal(free.time, dt);
 }
 
 // Four witnesses per potential pair, including the skin, allow 129 total

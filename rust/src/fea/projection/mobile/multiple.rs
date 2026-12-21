@@ -42,8 +42,7 @@ pub struct StackContacts {
 pub struct RigidTriangleHistory {
     meshes: Vec<CollisionMesh>,
     faces: Vec<[usize; 3]>,
-    radii: [f64; 2],
-    envelopes: [f64; 2],
+    margins: Vec<[f64; 2]>,
     proxies: geometry::RigidTriangleHistory,
     stack: bool,
 }
@@ -72,6 +71,19 @@ fn batch_materials(
             .collect::<Result<_, _>>()?,
         skin.chrono()?,
     ))
+}
+
+fn shared_margins(
+    count: usize,
+    radii: [f64; 2],
+    envelopes: [f64; 2],
+) -> Result<Vec<[f64; 2]>, Error> {
+    if !(1..=256).contains(&count) {
+        return Err(Error::InvalidProjection);
+    }
+    let mut margins = vec![[radii[0], envelopes[0]]; count + 1];
+    margins[count] = [radii[1], envelopes[1]];
+    Ok(margins)
 }
 
 impl Mesh {
@@ -137,6 +149,7 @@ impl Mesh {
         settings: Projection,
         history: &mut RigidTriangleHistory,
     ) -> Result<Vec<(usize, RigidContact)>, Error> {
+        let margins = shared_margins(bodies.len(), radii, envelopes)?;
         let material = SurfaceMaterial {
             friction,
             restitution,
@@ -146,8 +159,7 @@ impl Mesh {
                 dt,
                 bodies,
                 faces,
-                radii,
-                envelopes,
+                &margins,
                 material,
                 |_| material,
                 bounce_threshold,
@@ -176,6 +188,7 @@ impl Mesh {
         settings: Projection,
         history: &mut RigidTriangleHistory,
     ) -> Result<MultipleContacts, Error> {
+        let margins = shared_margins(bodies.len(), radii, envelopes)?;
         let material = SurfaceMaterial {
             friction,
             restitution,
@@ -184,8 +197,7 @@ impl Mesh {
             dt,
             bodies,
             faces,
-            radii,
-            envelopes,
+            &margins,
             material,
             |_| material,
             bounce_threshold,
@@ -213,13 +225,13 @@ impl Mesh {
         settings: Projection,
         history: &mut RigidTriangleHistory,
     ) -> Result<MultipleContacts, Error> {
+        let margins = shared_margins(bodies.len(), radii, envelopes)?;
         let (rigid, skin) = batch_materials(materials, bodies.len())?;
         self.step_rigid_batch(
             dt,
             bodies,
             faces,
-            radii,
-            envelopes,
+            &margins,
             skin,
             |i| rigid[i].compose(skin),
             bounce_threshold,
@@ -249,6 +261,34 @@ impl Mesh {
         settings: Projection,
         history: &mut RigidTriangleHistory,
     ) -> Result<StackContacts, Error> {
+        let margins = shared_margins(bodies.len(), radii, envelopes)?;
+        self.step_rigid_stack_with_margins(
+            dt,
+            bodies,
+            faces,
+            &margins,
+            materials,
+            bounce_threshold,
+            settings,
+            history,
+        )
+    }
+
+    /// Couple a stack with one [sweep radius, collision envelope] in metres
+    /// per body in registration order and one final pair for the XYZ surface.
+    /// Envelopes expand the search only. Changing any margin resets contact history.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_rigid_stack_with_margins(
+        &mut self,
+        dt: f64,
+        bodies: &mut [RigidMesh],
+        faces: &[[usize; 3]],
+        margins: &[[f64; 2]],
+        materials: &[SurfaceMaterial],
+        bounce_threshold: f64,
+        settings: Projection,
+        history: &mut RigidTriangleHistory,
+    ) -> Result<StackContacts, Error> {
         let (rigid, skin) = batch_materials(materials, bodies.len())?;
         if bodies.len() < 2 {
             return Err(Error::InvalidProjection);
@@ -257,8 +297,7 @@ impl Mesh {
             dt,
             bodies,
             faces,
-            radii,
-            envelopes,
+            margins,
             skin,
             |i| rigid[i].compose(skin),
             bounce_threshold,
@@ -275,8 +314,7 @@ impl Mesh {
         dt: f64,
         bodies: &mut [RigidMesh],
         faces: &[[usize; 3]],
-        radii: [f64; 2],
-        envelopes: [f64; 2],
+        margins: &[[f64; 2]],
         material: SurfaceMaterial,
         interface: impl Fn(usize) -> SurfaceMaterial,
         bounce_threshold: f64,
@@ -285,7 +323,7 @@ impl Mesh {
         include_self: bool,
         body_materials: Option<&[SurfaceMaterial]>,
     ) -> Result<StackContacts, Error> {
-        if !(1..=256).contains(&bodies.len()) {
+        if !(1..=256).contains(&bodies.len()) || margins.len() != bodies.len() + 1 {
             return Err(Error::InvalidProjection);
         }
         let mut vertex_budget = CollisionMesh::MAX_ELEMENTS;
@@ -298,7 +336,10 @@ impl Mesh {
                 .checked_sub(body.faces.len())
                 .ok_or(Error::InvalidProjection)?;
         }
-        validate_surface(radii, envelopes, material.friction)?;
+        let [radius, envelope] = margins[bodies.len()];
+        for &[r, e] in &margins[..bodies.len()] {
+            validate_surface([r, radius], [e, envelope], material.friction)?;
+        }
         super::super::validate_impact(material.restitution, bounce_threshold)?;
         let skin = bullet::surface(self, faces, &mut BTreeSet::new())?;
         let mut rigid = Vec::with_capacity(bodies.len());
@@ -335,27 +376,26 @@ impl Mesh {
         }
         let empty = geometry::RigidTriangleHistory::default();
         let reuse = history.faces == faces
-            && history.radii == radii
-            && history.envelopes == envelopes
+            && history.margins == margins
             && same_geometry
             && history.stack == body_materials.is_some();
         let prior = if reuse { &history.proxies } else { &empty };
-        let [ea, eb] = envelopes.map(|e| f64::from(e as f32));
+        let eb = f64::from(envelope as f32);
         let (hits, proxies, body_hits) = if body_materials.is_some() {
-            skin.multiple_xyz_stack_contacts(&rigid, radii, [ea, eb], prior)
+            skin.multiple_xyz_stack_margins(&rigid, margins, prior)
                 .ok_or(Error::InvalidProjection)?
         } else {
             let (hits, proxies) = skin
-                .multiple_xyz_contacts(&rigid, radii, [ea, eb], prior)
+                .multiple_xyz_contacts(&rigid, [margins[0][0], radius], [margins[0][1], eb], prior)
                 .ok_or(Error::InvalidProjection)?;
             (hits, proxies, Vec::new())
         };
         let pairs = self.surface_constraints(
             &skin,
             faces,
-            radii[1],
-            [ea, eb],
-            interface,
+            radius,
+            eb,
+            |i| (interface(i), f64::from(margins[i][1] as f32)),
             include_self.then_some(material),
             bounce_threshold,
             &proxies,
@@ -384,8 +424,7 @@ impl Mesh {
             history.meshes = rigid.into_iter().map(|(mesh, _)| mesh).collect();
         }
         faces.clone_into(&mut history.faces);
-        history.radii = radii;
-        history.envelopes = envelopes;
+        margins.clone_into(&mut history.margins);
         history.proxies = proxies;
         history.stack = body_materials.is_some();
         let mut result = StackContacts::default();

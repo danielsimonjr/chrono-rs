@@ -13,6 +13,12 @@ const FACES: [[usize; 3]; 1] = [[0, 1, 2]];
 const PATCHES: [[usize; 3]; 2] = [FACES[0], [3, 4, 5]];
 const RADII: [f64; 2] = [3. / 32., 1. / 32.];
 const ENVELOPES: [f64; 2] = [1. / 64., 1. / 128.];
+// [sweep radius, envelope] for the lower support, upper support and XYZ skin.
+const MARGINS: [[f64; 2]; 3] = [
+    [1. / 8., 1. / 128.],
+    [1. / 16., 1. / 64.],
+    [3. / 64., 1. / 256.],
+];
 
 fn support(scale: f64, z: f64, mass: f64, moment: f64) -> RigidMesh {
     RigidMesh {
@@ -49,6 +55,16 @@ fn upper_square(body: &mut RigidMesh) {
         Vec3::new(1.125, 1., 0.),
     ];
     body.faces = vec![[0, 1, 3], [0, 3, 2]];
+}
+
+fn configure_compounds(bodies: &mut [RigidMesh], margins: bool) {
+    square(&mut bodies[0], 2.5);
+    upper_square(&mut bodies[1]);
+    if margins {
+        // Keep both interfaces tangent at t=0.
+        bodies[0].position.z = -11. / 64.;
+        bodies[1].position.z = 1. / 64.;
+    }
 }
 
 fn local_witness(body: &RigidMesh, xyz: &[f64]) -> Vec3 {
@@ -93,6 +109,17 @@ fn material(friction: f64, restitution: f64) -> SurfaceMaterial {
     }
 }
 
+fn projection() -> Projection {
+    Projection {
+        stabilization: 0.75,
+        max_recovery_speed: 1. / 256.,
+        solver: ChronoPsor {
+            max_iterations: 4,
+            ..ChronoPsor::default()
+        },
+    }
+}
+
 fn advance(
     mesh: &mut Mesh,
     bodies: &mut [RigidMesh],
@@ -117,14 +144,26 @@ fn advance_faces(
         ENVELOPES,
         materials,
         1. / 256.,
-        Projection {
-            stabilization: 0.75,
-            max_recovery_speed: 1. / 256.,
-            solver: ChronoPsor {
-                max_iterations: 4,
-                ..ChronoPsor::default()
-            },
-        },
+        projection(),
+        history,
+    )
+}
+
+fn advance_margins(
+    mesh: &mut Mesh,
+    bodies: &mut [RigidMesh],
+    margins: &[[f64; 2]],
+    materials: &[SurfaceMaterial],
+    history: &mut RigidTriangleHistory,
+) -> Result<StackContacts, Error> {
+    mesh.step_rigid_stack_with_margins(
+        DT,
+        bodies,
+        &FACES,
+        margins,
+        materials,
+        1. / 256.,
+        projection(),
         history,
     )
 }
@@ -135,6 +174,7 @@ enum Case {
     Stacked,
     Compound,
     Compounds,
+    Margins,
 }
 
 #[test]
@@ -168,10 +208,16 @@ fn two_compound_supports_match_chrono_child_contacts_and_reactions() {
     );
 }
 
+#[test]
+fn per_body_sweep_radii_and_envelopes_match_chrono() {
+    replay(include_str!("fea-bullet-stack-margins.csv"), Case::Margins);
+}
+
 fn replay(csv: &str, case: Case) {
     let stacked = matches!(case, Case::Stacked);
     let compound = matches!(case, Case::Compound);
-    let compounds = matches!(case, Case::Compounds);
+    let compounds = matches!(case, Case::Compounds | Case::Margins);
+    let margins = matches!(case, Case::Margins);
     let faces: &[[usize; 3]] = if stacked { &PATCHES } else { &FACES };
     let nodes = 3 * faces.len();
     let start = 4 + 6 * nodes;
@@ -185,8 +231,7 @@ fn replay(csv: &str, case: Case) {
         } else if compound {
             square(&mut bodies[0], 3.);
         } else if compounds {
-            square(&mut bodies[0], 2.5);
-            upper_square(&mut bodies[1]);
+            configure_compounds(&mut bodies, margins);
         }
         let size = bodies.len();
         let laws = vec![material(mu, 0.); size + 1];
@@ -221,7 +266,12 @@ fn replay(csv: &str, case: Case) {
             let incoming = bodies.clone();
             let mut free = mesh.clone();
             free.step(DT).unwrap();
-            let result = advance_faces(&mut mesh, &mut bodies, faces, &laws, &mut history).unwrap();
+            let result = if margins {
+                advance_margins(&mut mesh, &mut bodies, &MARGINS, &laws, &mut history)
+            } else {
+                advance_faces(&mut mesh, &mut bodies, faces, &laws, &mut history)
+            }
+            .unwrap();
             assert_eq!(mesh.time(), row[2]);
             assert_eq!(
                 result.pairs.len(),
@@ -232,11 +282,12 @@ fn replay(csv: &str, case: Case) {
                 Case::Pair | Case::Compound => 44,
                 Case::Three => 45,
                 Case::Compounds => 51,
+                Case::Margins => 50 + usize::from(mu > 0.),
             };
             let lower_hits = if step <= last_lower {
                 3
             } else {
-                usize::from(compounds && step == 52 && mu > 0.)
+                usize::from(matches!(case, Case::Compounds) && step == 52 && mu > 0.)
             };
             if stacked {
                 let upper_hits = if (16..=41).contains(&step) { 2 } else { 0 };
@@ -336,7 +387,12 @@ fn replay(csv: &str, case: Case) {
                         let local = local_witness(&incoming[id], &row[base + 8..]);
                         assert_eq!(hit.rigid_face, usize::from(local.x - local.y < 0.125));
                         // Cached child contacts survive the envelope cutoff.
-                        assert_eq!(hit.distance > ENVELOPES[0] + ENVELOPES[1], step > 44);
+                        let (cutoff, last_fresh) = if margins {
+                            (MARGINS[id][1] + MARGINS[2][1], 43)
+                        } else {
+                            (ENVELOPES[0] + ENVELOPES[1], 44)
+                        };
+                        assert_eq!(hit.distance > cutoff, step > last_fresh);
                     } else {
                         assert_eq!(hit.rigid_face, 0);
                     }
@@ -414,7 +470,12 @@ fn replay(csv: &str, case: Case) {
                 }
             );
         } else if compounds {
-            assert_eq!(contacts, [0, if mu == 0. { 153 } else { 154 }, 256]);
+            let skin_hits = match (margins, mu == 0.) {
+                (true, true) => 150,
+                (true, false) | (false, true) => 153,
+                (false, false) => 154,
+            };
+            assert_eq!(contacts, [0, skin_hits, 256]);
             assert_eq!(loaded, [0, 96, if mu == 0. { 179 } else { 133 }]);
         } else if size == 2 {
             assert_eq!(contacts, [0, 132, 192]);
@@ -581,13 +642,108 @@ fn invalid_stack_inputs_preserve_every_participant() {
         reject(duplicate, &laws);
     }
     let mut both = bodies.to_vec();
-    square(&mut both[0], 2.5);
-    upper_square(&mut both[1]);
+    configure_compounds(&mut both, false);
     for i in 0..2 {
         let mut invalid = both.clone();
         invalid[i].faces[1][2] = 4;
         reject(invalid, &laws);
     }
+}
+
+#[test]
+fn a_single_swept_side_suffices_at_each_rigid_skin_interface() {
+    for (radii, pair_count) in [([0., 0., 0.125], 0), ([0.0625, 0.125, 0.], 3)] {
+        let (mut mesh, mut bodies) = scene();
+        let contacts = advance_margins(
+            &mut mesh,
+            &mut bodies,
+            &radii.map(|radius| [radius, 1. / 128.]),
+            &[material(0., 0.); 3],
+            &mut RigidTriangleHistory::default(),
+        )
+        .unwrap();
+        assert_eq!(contacts.pairs.len(), pair_count);
+        assert_eq!(contacts.surface.rigid.len(), 3);
+        assert!(contacts
+            .surface
+            .rigid
+            .iter()
+            .all(|(id, contact)| { *id == 1 && contact.distance == 0. && contact.force.z > 0. }));
+    }
+}
+
+#[test]
+fn invalid_margins_preserve_the_stack_and_cached_skin_contacts() {
+    let (mut mesh, mut bodies) = scene();
+    configure_compounds(&mut bodies, true);
+    let laws = [material(0.5, 0.); 3];
+    let mut history = RigidTriangleHistory::default();
+    for step in 1..=43 {
+        if step == 33 {
+            for id in 0..3 {
+                mesh.set_load(id, Vec3::Z * 8.).unwrap();
+            }
+        }
+        advance_margins(&mut mesh, &mut bodies, &MARGINS, &laws, &mut history).unwrap();
+    }
+    let mut reference = history.clone();
+    let mut expected_mesh = mesh.clone();
+    let mut expected_bodies = bodies.clone();
+    let mut reject = |margins: &[[f64; 2]]| {
+        assert!(matches!(
+            advance_margins(&mut mesh, &mut bodies, margins, &laws, &mut history),
+            Err(Error::InvalidProjection)
+        ));
+        assert_eq!(bodies, expected_bodies);
+        assert_same_mesh(&mesh, &expected_mesh);
+    };
+    reject(&[]);
+    reject(&MARGINS[..2]);
+    reject(&[MARGINS[0]; 4]);
+    for i in 0..3 {
+        for j in 0..2 {
+            for x in [-0.01, f64::NAN, f64::INFINITY, f64::MAX] {
+                let mut invalid = MARGINS;
+                invalid[i][j] = x;
+                reject(&invalid);
+            }
+        }
+    }
+    for rigid in 0..2 {
+        let mut invalid = MARGINS;
+        invalid[rigid][0] = 0.;
+        invalid[2][0] = 0.;
+        reject(&invalid);
+    }
+
+    // At step 44 the three XYZ contacts survive only in the cache.
+    // Changing an envelope must discard that cache before the next solve.
+    for i in 0..3 {
+        let mut changed = MARGINS;
+        changed[i][1] *= 0.5;
+        let restarted = advance_margins(
+            &mut mesh.clone(),
+            &mut bodies.clone(),
+            &changed,
+            &laws,
+            &mut history.clone(),
+        )
+        .unwrap();
+        assert!(restarted.surface.rigid.is_empty());
+    }
+    let expected = advance_margins(
+        &mut expected_mesh,
+        &mut expected_bodies,
+        &MARGINS,
+        &laws,
+        &mut reference,
+    )
+    .unwrap();
+    assert_eq!(expected.surface.rigid.len(), 3);
+    let actual = advance_margins(&mut mesh, &mut bodies, &MARGINS, &laws, &mut history).unwrap();
+    assert_eq!(actual, expected);
+    assert_eq!(bodies, expected_bodies);
+    assert_same_mesh(&mesh, &expected_mesh);
 }
 
 #[test]
