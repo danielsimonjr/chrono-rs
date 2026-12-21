@@ -162,8 +162,9 @@ for (let i = 0; i < next.length; i++) {
     reject(next.with(i, NaN));
 }
 reject([...next, 0]);
-// Supply complete records with too few bodies or malformed compound faces.
-reject([...upper, ...tail.slice(0, 6), ...tail.slice(8)], 1);
+// Even complete skin inputs cannot replace the required rigid body.
+reject([...tail.slice(0, 6), ...tail.slice(-2)], 0);
+reject(tail.slice(-2), 0, 0);
 function square(size, z) {
     const record = body(size, z, [2 * size, 2 * size, 0]);
     record[1] = 2;
@@ -272,6 +273,61 @@ for (const [a, b] of [[0.35, 0.15], [0.15, 0.35]]) {
 // margin preserves both steps even after rejected packets.
 const repeated = [...shared, ...shared.slice(-2)];
 const facePacket = (packet, margins) => [...withMargins(packet, margins), 0.35, 0];
+
+// A single body reserves the third count even though no rigid pairs
+// are possible. The surface output can be longer than the input packet.
+for (const faces of [0, 2]) {
+    const points = faces ? nodes : [];
+    const geometry = [...upper, ...tail.slice(0, 3 * faces)];
+    const material = tail.slice(-4);
+    setup(points);
+    const expected = step([...geometry, ...material], 1, faces);
+    const offset = upper.length + 3;
+    if (faces) {
+        assert.equal(expected.length, offset + 3 * (18 + 20));
+        assert.deepEqual(expected.slice(upper.length, offset), [3, 3, 0]);
+        let support = 0;
+        for (let i = 0; i < 3; i++) {
+            const j = offset + i * 18, k = offset + 3 * 18 + i * 20;
+            assert.deepEqual(expected.slice(j, j + 5), [0, 0, 0, 1, 2]);
+            assert.deepEqual(expected.slice(k, k + 6), [0, 1, 2, 3, 4, 5]);
+            assert.ok(expected[j + 17] > 0 && expected[k + 19] > 0);
+            support += expected[j + 17];
+        }
+        assert.ok(Math.abs(8 * expected[upper.length - 4] + dt * support) < 1e-13);
+    } else {
+        assert.deepEqual(expected, [...upper, 0, 0, 0]);
+    }
+    // Ignore the absent skin in per-face fields, but keep its shared
+    // material and margins where the older layouts require them.
+    const margins = shared.slice(2), filters = open.slice(2);
+    const faceMargins = repeated.slice(2, 4 + 2 * faces);
+    const faceFilters = faceOpen.slice(2, 4 + 2 * faces);
+    const laws = width => [0.5, 0.35, 0.35].slice(0, 1 + faces)
+        .flatMap(mu => [mu, ...Array(width - 1).fill(0)]);
+    for (const [api, ...fields] of [
+        [wasm.mesh_step_rigid_stack_with_margins, margins, material],
+        [wasm.mesh_step_rigid_stack_filtered, margins, material, filters],
+        [wasm.mesh_step_rigid_stack_face_filtered, margins, material, faceFilters],
+        [wasm.mesh_step_rigid_stack_face_materials, margins, laws(2), faceFilters],
+        [wasm.mesh_step_rigid_stack_face_margins, faceMargins, laws(2), faceFilters],
+        [wasm.mesh_step_rigid_stack_fixed, faceMargins, laws(2), faceFilters, 0],
+        [wasm.mesh_step_rigid_stack_kinematic, faceMargins, laws(2), faceFilters, 0],
+        [wasm.mesh_step_rigid_stack_compliant, faceMargins, laws(5), faceFilters, 0],
+        [wasm.mesh_step_rigid_stack_cohesive, faceMargins, laws(6), faceFilters, 0],
+        [wasm.mesh_step_rigid_stack_resistance, faceMargins, laws(10), faceFilters, 0],
+    ]) {
+        setup(points);
+        const packet = [...geometry, ...fields.flat()];
+        const run = data => invoke(data, api, dt, 1, faces, 1 / 256, 0.75, 1 / 256, 4, 1, 1, 0);
+        assert.equal(run(packet.slice(0, -1)), -1);
+        assert.equal(run([...packet, 0]), -1);
+        assert.equal(wasm.mesh_time(), 0);
+        assert.deepEqual(run(packet), expected);
+        assert.equal(wasm.mesh_time(), dt);
+    }
+}
+
 setup();
 assert.deepEqual(stepFaceMargins(facePacket(input, repeated), faceOpen), first);
 for (const bad of [

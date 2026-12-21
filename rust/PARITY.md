@@ -3095,10 +3095,28 @@ Each interface reports three contacts until step 45. The last 19 steps
 retain only the two rigid pairs. The Rust and Wasm replays check 1,038
 contacts across both runs, including 879 carrying load.
 
-The stack API accepts 2–256 single-face rigid bodies in native Rust.
+The stack API accepts 1–256 indexed rigid bodies in native Rust.
 Sparse tests exercise nonconsecutive body IDs and independent pair
 materials. Wasm also budgets all possible pairs and solver iterations.
-The C++ comparison covers two and three bodies.
+The C++ comparisons above cover two and three bodies.
+
+### Single rigid mesh with a deformable surface
+
+All stack entry points accept a single rigid mesh. The Wasm result
+still includes the rigid pair count, which is zero. The remaining
+counts describe rigid-to-surface and internal contacts. A prescribed
+support can advance with an empty surface. The per-face APIs then
+take just the body records, while shared-material APIs still need
+the surface material.
+
+Both `fea_mobile_patches.rs` and `fea_mobile_patches.mjs` replay the
+same 320 C++ steps through the original single-mesh and new one-body
+stack paths. The three fixtures from `fea-bullet-mobile-patches.sh`
+cover 1,308 contacts, including patch separation and reentry, self-contact
+and distinct support and skin materials. The Wasm stack replay also
+checks 258 contacts from `fea-bullet-mobile-envelope.csv`.
+The raw ABI tests cover all eleven stack exports with a loaded face
+and an empty surface.
 
 ### Rigid contact and deformable self-contact in the same stack
 

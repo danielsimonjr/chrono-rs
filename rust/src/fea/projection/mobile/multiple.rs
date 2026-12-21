@@ -254,7 +254,8 @@ impl Mesh {
         .map(|result| result.surface)
     }
 
-    /// Couple 2–256 rigid bodies with each other and an XYZ surface.
+    /// Couple 1–256 rigid bodies with an XYZ surface and each other.
+    /// With one body, rigid pairs are empty and skin contacts remain active.
     /// Each indexed body can have one or more faces. Contacts between faces
     /// on the same rigid body are excluded.
     /// Supply materials in body order followed by the deformable material.
@@ -301,7 +302,7 @@ impl Mesh {
         history: &mut RigidTriangleHistory,
     ) -> Result<StackContacts, Error> {
         const DEFAULTS: [(u8, u16); 257] = [(0, 0x7fff); 257];
-        if !(2..=256).contains(&bodies.len()) {
+        if !(1..=256).contains(&bodies.len()) {
             return Err(Error::InvalidProjection);
         }
         let filters = &DEFAULTS[..=bodies.len()];
@@ -673,7 +674,7 @@ impl Mesh {
         if !properties.valid(materials.len()) {
             return Err(Error::InvalidProjection);
         }
-        if !(2..=256).contains(&bodies.len())
+        if !(1..=256).contains(&bodies.len())
             || kinematic.len() != bodies.len()
             || margins.len() != filters.len()
             || materials.len() != filters.len()
@@ -733,7 +734,7 @@ impl Mesh {
         history: &mut RigidTriangleHistory,
         fixed: &[bool],
     ) -> Result<StackContacts, Error> {
-        if !(2..=256).contains(&bodies.len())
+        if !(1..=256).contains(&bodies.len())
             || filters
                 .iter()
                 .any(|&(family, mask)| family >= 15 || mask > 0x7fff)

@@ -54,7 +54,25 @@ function invalidMaterials(mesh, body, materials, options) {
     }
 }
 
-async function replay(file, origins, friction, rows, materials) {
+function singleBodyStack(mesh, delta, body, triangles, sweeps, input, options) {
+    let result;
+    if (Array.isArray(input)) {
+        const [support, skin] = input;
+        const { envelopes, ...projection } = options;
+        const margins = sweeps.map((radius, i) => [radius, envelopes[i]]);
+        result = mesh.stepRigidStackFaceMaterials(delta, [body], triangles, margins,
+            [support, skin, skin], Array(3).fill([0, 0x7fff]), projection);
+    } else {
+        const law = { friction: input, restitution: 0 };
+        result = mesh.stepRigidStack(delta, [body], triangles, sweeps, [law, law], options);
+    }
+    assert.deepEqual(result.pairs, []);
+    assert.equal(result.bodies.length, 1);
+    for (const hit of result.contacts) assert.equal(hit.bodyIndex, 0);
+    return { ...result, body: result.bodies[0] };
+}
+
+async function replay(file, origins, friction, rows, materials, stack) {
     const self = origins === stacked;
     const points = origins.flatMap(([x, y, z]) => [[x, y, z], [x + 1 / 4, y, z], [x, y + 1 / 4, z]]);
     const mesh = await createMesh(module);
@@ -64,7 +82,7 @@ async function replay(file, origins, friction, rows, materials) {
         mesh.addBar(i, anchor, { area: 0.25, density: 16, young: 400, damping: 1 / 64 });
     });
     let body = structuredClone(initial);
-    const advance = materials ? mesh.stepRigidMeshWithMaterials :
+    const advance = stack ? singleBodyStack.bind(null, mesh) : materials ? mesh.stepRigidMeshWithMaterials :
         self ? mesh.stepRigidMeshWithSelfContact : mesh.stepRigidMeshTracked;
     const options = materials ? { ...settings, bounceThreshold: 1 / 256 } : settings;
     const input = materials ?? friction;
@@ -97,7 +115,7 @@ async function replay(file, origins, friction, rows, materials) {
                 momentum[Math.floor(i / 3)][j] += node.mass * node.velocity[j] + dt * (f + internal);
             });
         });
-        if (materials && step === 20) invalidMaterials(mesh, body, materials, options);
+        if (!stack && materials && step === 20) invalidMaterials(mesh, body, materials, options);
         if (self && step === 38) {
             // A failed prediction must preserve both the state and the contact order on retry.
             const snapshot = () => [mesh.time, ...points.map((_, i) => mesh.node(i)), body];
@@ -186,6 +204,8 @@ for (const [file, origins, materials] of [
     const coefficients = materials ? [materials[1].friction] : [0, 0.5];
     assert.equal(rows.length, coefficients.length * 64);
     for (const [i, friction] of coefficients.entries()) {
-        await replay(file, origins, friction, rows.slice(64 * i, 64 * (i + 1)), materials);
+        for (const stack of [false, true]) {
+            await replay(file, origins, friction, rows.slice(64 * i, 64 * (i + 1)), materials, stack);
+        }
     }
 }

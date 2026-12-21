@@ -207,7 +207,7 @@ function checkRollback(mesh, bodies, materials, faces, margins, filters, advance
         return;
     }
     for (const args of [
-        [dt, [upper], faces, radii, materials.slice(-2)],
+        [dt, [], faces, radii, materials.slice(-1)],
         [dt, [compound[0], ...lower.slice(1), { ...quad, faces: [[0, 1, 3], [0, 3, 4]] }], faces, radii, materials],
         [dt, [...lower, { ...quad, faces: [[0, 1, 2], [2, 1, 0]] }], faces, radii, materials],
         [dt, [...lower, { ...upper, mass: 0 }], faces, radii, materials],
@@ -261,7 +261,8 @@ async function replay(rows, initial, trial, scene) {
     const patches = seam ? [...faces, [1, 3, 2]] : self ? [...faces, [3, 4, 5]] : faces;
     const ids = [...new Set(patches.flat())];
     const start = 4 + 6 * ids.length;
-    const header = patches.length === 2 ? 2 : 1;
+    // The original one-body trace omits the interface ID.
+    const header = n === 1 ? 0 : patches.length === 2 ? 2 : 1;
     const stride = header + 13 + (scene.resistance ? 3 : 0);
     const materials = laws ?? Array.from({ length: n + 1 }, () => ({
         friction, restitution: 0, ...(scene.compliant ? compliance : {}),
@@ -333,6 +334,7 @@ async function replay(rows, initial, trial, scene) {
             assert.deepEqual(next[0].velocity, v);
             assert.deepEqual(next[0].angularVelocity, spin ?? [0, 0, 0]);
         }
+        if (n === 1) assert.deepEqual(pairs, []);
         if (!self) assert.deepEqual(selfContacts, []);
         if (seam) {
             // Face 0 owns both shared corners even when face 1 has a larger sweep.
@@ -354,7 +356,7 @@ async function replay(rows, initial, trial, scene) {
         // Consume each list in the order reported by Chrono's shared solve.
         let rigid = 0, skin = 0, internal = 0;
         for (let base = start; base < end; base += stride) {
-            const code = row[base], patch = patches.length === 2 ? row[base + 1] : 0;
+            const code = header ? row[base] : 1, patch = patches.length === 2 ? row[base + 1] : 0;
             const offset = base + header;
             const hit = code > n ? selfContacts[internal++] : code >= 2 ? pairs[rigid++] : contacts[skin++];
             assert.ok(hit, label);
@@ -482,6 +484,9 @@ async function replay(rows, initial, trial, scene) {
     } else if (split) {
         assert.deepEqual(counts, [0, 132, 192]);
         assert.deepEqual(loaded, [0, 96, trial === 0 ? 169 : 105]);
+    } else if (n === 1) {
+        assert.deepEqual(counts, [0, 129]);
+        assert.deepEqual(loaded, [0, 96]);
     } else if (n === 2) {
         assert.deepEqual(counts, [0, 132, 192]);
         assert.deepEqual(loaded, [0, 96, trial === 0 ? 160 : 102]);
@@ -495,6 +500,7 @@ const surfaceSettings = {
     margins: patchMargins, filters: Array(4).fill([0, 0x7fff]), laws: patchMaterials, faceMargins: true,
 };
 for (const [file, initial, scene = {}] of [
+    ["fea-bullet-mobile-envelope.csv", [{ ...two[1], mass: 8, inertia: [2, 2, 2] }]],
     ["fea-bullet-stack.csv", two],
     ["fea-bullet-stack-three.csv", three],
     ["fea-bullet-stack-self.csv", two, { self: true }],
@@ -532,6 +538,38 @@ for (const [file, initial, scene = {}] of [
     const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
     assert.equal(rows.length, scene.laws ? 64 : 128);
     for (let trial = 0; trial < rows.length / 64; trial++) await replay(rows, initial, trial, scene);
+}
+
+// A single driven plate can support the lower patch while the upper
+// patch interacts only with the lower one. Veto each interface in turn.
+{
+    const mesh = await truss(true);
+    const patches = [...faces, [3, 4, 5]];
+    for (const id of patches.flat()) mesh.setLoad(id, [0, 0, id < 3 ? -8 : -16]);
+    const filters = patchFilters.slice(1);
+    const margins = [...uniformMargins(1), [1 / 32, 1 / 128]];
+    const surfaces = Array(3).fill({ friction: 0, restitution: 0 });
+    const velocity = [0, 0, 1 / 8];
+    let bodies = [{ ...two[1], velocity }];
+    for (const [step, blocked] of ["none", "plate", "self", "none"].entries()) {
+        const masks = filters.map(pair => Array.from(pair));
+        if (blocked === "plate") masks[0][1] &= ~(1 << masks[1][0]);
+        if (blocked === "self") masks[2][1] &= ~(1 << masks[1][0]);
+        const result = mesh.stepRigidStackKinematic(
+            dt, bodies, patches, margins, surfaces, masks, [true], projection);
+        assert.deepEqual(result.pairs, []);
+        assert.equal(result.contacts.length, blocked === "plate" ? 0 : 3);
+        for (const hit of result.contacts) {
+            assert.equal(hit.bodyIndex, 0);
+            assert.deepEqual(hit.face, patches[0]);
+        }
+        assert.equal(result.selfContacts.length, blocked === "self" ? 0 : 1);
+        for (const hit of result.selfContacts) assert.deepEqual([hit.first, hit.second], patches);
+        bodies = result.bodies;
+        assert.equal(bodies.length, 1);
+        assert.deepEqual(bodies[0].velocity, velocity);
+        assert.deepEqual(bodies[0].position, [0, 0, (step + 1) * dt / 8]);
+    }
 }
 
 // Either side of a patch pair can suppress self-contact independently
