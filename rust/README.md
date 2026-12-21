@@ -1914,6 +1914,20 @@ nonzero velocity therefore changes momentum. Setting the point mass
 to zero leaves all element contributions intact. Nonlinear networks
 already created from the mesh retain their own snapshots.
 
+Move a free or fixed node to a world position in metres with
+`mesh.setPosition(id, [x, y, z])` or Rust `Mesh::set_position(id, position)`.
+The edit preserves the reference geometry, velocity, loads, mass and
+time. Bar strain and tetrahedron stress use the new position immediately.
+Tracked contact queries see the changed geometry on their next pass.
+
+For a group of connected nodes, use `mesh.setPositions([[a, pa], [b, pb]])`
+or Rust `mesh.set_positions(&[(a, pa), (b, pb)])`. Use each ID once.
+A batch checks the final geometry and applies every edit together.
+A collapsed bar, invalid ID or nonfinite element response rejects the
+whole batch. The small-strain tetrahedron model does not test for
+inversion of the deformed element. Position edits do not sweep the
+path between the old and new locations.
+
 Set a free node's current world velocity in m/s with
 `mesh.setVelocity(id, [vx, vy, vz])` or Rust `Mesh::set_velocity`.
 You can do this before assembly or between steps. The edit preserves

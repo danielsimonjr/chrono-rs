@@ -100,6 +100,34 @@ pub extern "C" fn mesh_is_fixed(i: usize) -> i32 {
 }
 
 #[no_mangle]
+pub extern "C" fn mesh_set_position(i: usize, x: f64, y: f64, z: f64) -> bool {
+    MESH.with_borrow_mut(|m| m.set_position(i, Vec3::new(x, y, z)).is_ok())
+}
+
+// DATA holds one [node, x, y, z] record per edit.
+#[no_mangle]
+pub extern "C" fn mesh_set_positions(count: usize) -> bool {
+    MESH.with_borrow_mut(|m| {
+        DATA.with_borrow(|data| {
+            if count > m.nodes.len() || count.checked_mul(4) != Some(data.len()) {
+                return false;
+            }
+            let mut edits = Vec::new();
+            if edits.try_reserve_exact(count).is_err() {
+                return false;
+            }
+            for &[id, x, y, z] in data.as_chunks::<4>().0 {
+                let Some(id) = index(id) else {
+                    return false;
+                };
+                edits.push((id, Vec3::new(x, y, z)));
+            }
+            m.set_positions(&edits).is_ok()
+        })
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn mesh_set_velocity(i: usize, x: f64, y: f64, z: f64) -> bool {
     MESH.with_borrow_mut(|m| m.set_velocity(i, Vec3::new(x, y, z)).is_ok())
 }

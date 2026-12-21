@@ -1848,6 +1848,22 @@ function meshApi(wasm, gravity) {
             check(fixed === 0 || fixed === 1);
             return fixed === 1;
         },
+        setPosition(i, position) {
+            check(wasm.mesh_set_position(index(i, nodes), ...vector(position)));
+        },
+        setPositions(edits) {
+            check(Array.isArray(edits) && edits.length <= nodes);
+            if (edits.length === 0) return;
+            const data = new Float64Array(4 * edits.length);
+            for (let i = 0; i < edits.length; i++) {
+                const edit = edits[i];
+                check(Array.isArray(edit) && edit.length === 2);
+                data[4 * i] = index(edit[0], nodes);
+                data.set(vector(edit[1]), 4 * i + 1);
+            }
+            writeVectors(wasm, wasm.mesh_values, data);
+            check(wasm.mesh_set_positions(edits.length));
+        },
         setVelocity(i, velocity) { check(wasm.mesh_set_velocity(index(i, nodes), ...vector(velocity))); },
         setLoad(i, load) { check(wasm.mesh_load(index(i, nodes), ...vector(load))); },
         node(i) {

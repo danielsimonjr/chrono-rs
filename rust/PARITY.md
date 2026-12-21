@@ -3141,6 +3141,20 @@ sign. Separate assembly tests verify that replacing a point mass
 preserves attached bar and tetrahedron contributions even when the
 rounded total no longer distinguishes them.
 
+### Moving a skin node out of contact and back
+
+Compare `OUT/position.csv` from `src/tests/rust/fea-bullet-stack.sh` with
+`rust/tests/fea-bullet-stack-position.csv`. Chrono moves node 1 to
+(0.25, 0, 0.25) m before step 9 and returns it to its reference
+position before step 13. Its corner loses contact for four steps and
+returns with zero force. The original bar rest length and incoming
+velocity persist. Rust and Wasm replay 650 contacts across 128 steps.
+
+Separate tests exercise atomic position edits, including exchanging
+bar endpoints and rejecting nonfinite results without moving any nodes.
+The API changes current coordinates only. Reference coordinates and
+element rest data remain unchanged.
+
 ### Velocity changes during linked mesh contact
 
 Compare `OUT/velocity.csv` from `src/tests/rust/fea-bullet-stack.sh`
