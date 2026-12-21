@@ -761,10 +761,27 @@ impl Mesh {
         dt: f64,
         method: ExplicitMethod,
         links: &[[usize; 2]],
-        (targets, edges): (&[P], &[E]),
+        targets: (&[P], &[E]),
         settings: Projection,
         rigid: &mut [mobile::Motion],
     ) -> Result<Vec<Vec3>, Error> {
+        self.project_coupled_fixed(dt, method, links, targets, settings, rigid, &[])
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn project_coupled_fixed<P: Target, E: Target>(
+        &mut self,
+        dt: f64,
+        method: ExplicitMethod,
+        links: &[[usize; 2]],
+        (targets, edges): (&[P], &[E]),
+        settings: Projection,
+        rigid: &mut [mobile::Motion],
+        fixed: &[bool],
+    ) -> Result<Vec<Vec3>, Error> {
+        if !fixed.is_empty() && fixed.len() != rigid.len() {
+            return Err(Error::InvalidProjection);
+        }
         let limit = settings.max_recovery_speed;
         if !limit.is_finite()
             || limit < 0.
@@ -808,8 +825,14 @@ impl Mesh {
         let mut offsets = vec![None; self.next.len()];
         let mut mass = Vec::new();
         let mut rhs = Vec::new();
-        for body in rigid.iter() {
-            body.pack(&mut mass, &mut rhs);
+        // Contact IDs retain registration order even when a stationary
+        // support between two moving bodies contributes no solver variables.
+        let mut body_offsets = vec![None; rigid.len()];
+        for (id, body) in rigid.iter().enumerate() {
+            if fixed.is_empty() || !fixed[id] {
+                body_offsets[id] = Some(mass.len());
+                body.pack(&mut mass, &mut rhs);
+            }
         }
         let node_start = mass.len();
         for (offset, node) in offsets.iter_mut().zip(&self.next) {
@@ -862,7 +885,9 @@ impl Mesh {
                         frames,
                     } => {
                         for i in 0..2 {
-                            let base = 6 * bodies[i];
+                            let Some(base) = body_offsets[bodies[i]] else {
+                                continue;
+                            };
                             let dir = if i == 0 { -v } else { v };
                             let inv = frames[i].rotation.conjugate();
                             let arm = inv.rotate(witnesses[i] - frames[i].position);
@@ -888,7 +913,9 @@ impl Mesh {
                         for (id, weight) in face {
                             add(id, v * weight);
                         }
-                        let base = 6 * body_index;
+                        let Some(base) = body_offsets[body_index] else {
+                            return row;
+                        };
                         let torque = arm.cross(rotation.conjugate().rotate(-v));
                         row.extend([
                             (base, -v.x),
@@ -926,6 +953,9 @@ impl Mesh {
             } else {
                 let speed = |id: usize, p: Vec3| -> Result<Vec3, Error> {
                     let body = rigid.get(id).ok_or(Error::InvalidProjection)?;
+                    if body_offsets[id].is_none() {
+                        return Ok(Vec3::ZERO);
+                    }
                     let local = body.rotation.conjugate().rotate(p - body.position);
                     Ok(body.velocity + body.rotation.rotate(body.angular_velocity.cross(local)))
                 };
@@ -995,11 +1025,10 @@ impl Mesh {
                 SolveError::InvalidSettings => Error::InvalidProjection,
                 _ => Error::NonFinite,
             })?;
-        for (body, values) in rigid
-            .iter_mut()
-            .zip(solved.velocity[..node_start].as_chunks::<6>().0)
-        {
-            body.correct(dt, values)?;
+        for (body, offset) in rigid.iter_mut().zip(body_offsets) {
+            if let Some(base) = offset {
+                body.correct(dt, &solved.velocity[base..base + 6])?;
+            }
         }
         for (node, v) in self
             .next

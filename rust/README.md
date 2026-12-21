@@ -2781,6 +2781,31 @@ with its triangles if you change the mesh.
 Ownership applies to the feature being tested. A rigid vertex projecting
 exactly onto the diagonal can still contact both target triangles.
 
+### Fixed rigid supports in a coupled stack
+
+Use Rust `Mesh::step_rigid_stack_fixed` or JavaScript `stepRigidStackFixed`
+with one Boolean per rigid body after the per-face filters. For example,
+start with two plates at rest and hold the first one fixed.
+
+```js
+const supported = mesh.stepRigidStackFixed(
+    1 / 128, plates, [[0, 1, 2], [3, 4, 5]], faceMargins, faceMaterials,
+    faceMaterials.map(() => [0, 0x7fff]), [true, false],
+);
+plates = supported.bodies;
+```
+
+Fixed bodies require the usual positive mass and principal moments
+and zero linear and angular velocities. They retain their exact pose
+under gravity and contact loads. Prescribed motion is unsupported.
+The solver omits contacts between two fixed bodies and between a
+fixed body and a triangle with no movable weight at the contact point.
+
+Rigid pair forces act on the second body. For a fixed first body,
+negate each pair force and use the first witness to compute the moment
+about its center. For direct contact with the deformable surface,
+negate the force reported on the surface to obtain the support reaction.
+
 ### Tracking contact order across frames
 
 For a pair of deforming surfaces that separate and return, keep one

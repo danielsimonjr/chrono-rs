@@ -167,6 +167,7 @@ impl Mesh {
                 false,
                 None,
                 &[],
+                &[],
             )?
             .surface
             .rigid)
@@ -206,6 +207,7 @@ impl Mesh {
             true,
             None,
             &[],
+            &[],
         )
         .map(|result| result.surface)
     }
@@ -240,6 +242,7 @@ impl Mesh {
             history,
             true,
             None,
+            &[],
             &[],
         )
         .map(|result| result.surface)
@@ -342,6 +345,7 @@ impl Mesh {
             bounce_threshold,
             settings,
             history,
+            &[],
         )
     }
 
@@ -379,6 +383,7 @@ impl Mesh {
             bounce_threshold,
             settings,
             history,
+            &[],
         )
     }
 
@@ -416,6 +421,7 @@ impl Mesh {
             bounce_threshold,
             settings,
             history,
+            &[],
         )
     }
 
@@ -453,6 +459,47 @@ impl Mesh {
             bounce_threshold,
             settings,
             history,
+            &[],
+        )
+    }
+
+    /// As in [Self::step_rigid_stack_face_margins], with one fixed flag per
+    /// rigid body. Fixed bodies require zero linear and angular velocity.
+    /// They retain their pose and report reactions without participating
+    /// in the velocity solve. Two fixed bodies produce no constraint.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_rigid_stack_fixed(
+        &mut self,
+        dt: f64,
+        bodies: &mut [RigidMesh],
+        faces: &[[usize; 3]],
+        margins: &[[f64; 2]],
+        materials: &[SurfaceMaterial],
+        filters: &[(u8, u16)],
+        fixed: &[bool],
+        bounce_threshold: f64,
+        settings: Projection,
+        history: &mut RigidTriangleHistory,
+    ) -> Result<StackContacts, Error> {
+        if fixed.len() != bodies.len()
+            || margins.len() != filters.len()
+            || materials.len() != filters.len()
+            || faces.len() > CollisionMesh::MAX_ELEMENTS
+            || filters.len() != bodies.len() + faces.len()
+        {
+            return Err(Error::InvalidProjection);
+        }
+        self.filtered_batch(
+            dt,
+            bodies,
+            faces,
+            margins,
+            materials,
+            filters,
+            bounce_threshold,
+            settings,
+            history,
+            fixed,
         )
     }
 
@@ -468,6 +515,7 @@ impl Mesh {
         bounce_threshold: f64,
         settings: Projection,
         history: &mut RigidTriangleHistory,
+        fixed: &[bool],
     ) -> Result<StackContacts, Error> {
         if !(2..=256).contains(&bodies.len())
             || filters
@@ -509,6 +557,7 @@ impl Mesh {
             include_self,
             Some(&materials),
             filters,
+            fixed,
         )
     }
 
@@ -527,6 +576,7 @@ impl Mesh {
         include_self: bool,
         stack_materials: Option<&[SurfaceMaterial]>,
         filters: &[(u8, u16)],
+        fixed: &[bool],
     ) -> Result<StackContacts, Error> {
         if !(1..=256).contains(&bodies.len())
             || (margins.len() != bodies.len() + 1 && margins.len() != bodies.len() + faces.len())
@@ -593,7 +643,13 @@ impl Mesh {
                     rotation: body.rotation,
                 },
             ));
-            motion.predict(dt, self.gravity)?;
+            if fixed.get(index) == Some(&true) {
+                if motion.velocity != Vec3::ZERO || motion.angular_velocity != Vec3::ZERO {
+                    return Err(Error::InvalidProjection);
+                }
+            } else {
+                motion.predict(dt, self.gravity)?;
+            }
             next.push(motion);
         }
         let empty = geometry::RigidTriangleHistory::default();
@@ -630,14 +686,16 @@ impl Mesh {
             |i| rigid[i].1,
             body_hits,
             stack_materials,
+            fixed,
         )?;
-        let forces = self.project_coupled(
+        let forces = self.project_coupled_fixed(
             dt,
             ExplicitMethod::SemiImplicit,
             &[],
             (&pairs, NO_EDGES),
             settings,
             &mut next,
+            fixed,
         )?;
         // No visible changes to the caller's bodies or history until the mesh commits.
         for (body, state) in bodies.iter_mut().zip(next) {

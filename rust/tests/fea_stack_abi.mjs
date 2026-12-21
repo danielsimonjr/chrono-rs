@@ -51,6 +51,11 @@ function stepFaceMargins(packet, filters, bodies = 2, faces = 2) {
         1 / 256, 0.75, 1 / 256, 4, 1, 1, 0);
 }
 
+function stepFixed(packet, filters, fixed, bodies = 2, faces = 2) {
+    return invoke([...packet, ...filters, ...fixed], wasm.mesh_step_rigid_stack_fixed, dt, bodies, faces,
+        1 / 256, 0.75, 1 / 256, 4, 1, 1, 0);
+}
+
 // An unused vertex makes the two body records different lengths.
 const lower = body(2, -3 / 16, [0, 0, 0]), upper = body(1, 0);
 // The two deformable faces are followed by material pairs for both bodies and the skin.
@@ -257,6 +262,44 @@ assert.equal(stepFaceMaterials(facePacket(next, repeated), faceOpen), -1);
 assert.deepEqual(snapshot(), before);
 assert.deepEqual(stepFaceMargins(facePacket(next, repeated), faceOpen), continued);
 assert.deepEqual(snapshot(), after);
+
+// Fixed flags follow the last face filter. An all-dynamic stack retains
+// the original trajectory and contact history after malformed requests.
+const stack = facePacket(input, repeated);
+const stackNext = facePacket(next, repeated);
+setup();
+assert.deepEqual(stepFixed(stack, faceOpen, [0, 0]), first);
+for (const flags of [[], [1], [0, 1, 0], [-1, 0], [0, 0.5], [2, 0], [1, NaN], [Infinity, 0]]) {
+    assert.equal(stepFixed(stack, faceOpen, flags), -1);
+}
+for (const [end, flags] of [[lower.length, [1, 0]], [start, [0, 1]]]) {
+    // A fixed body still needs positive mass and inertia and zero rates.
+    for (let field = end - 17; field < end - 13; field++) {
+        assert.equal(stepFixed(stack.with(field, 0), faceOpen, flags), -1);
+    }
+    for (let field = end - 6; field < end; field++) {
+        assert.equal(stepFixed(stack.with(field, 1 / 32), faceOpen, flags), -1);
+    }
+}
+assert.equal(stepFaceMargins(stack, [...faceOpen, 0, 0]), -1);
+assert.deepEqual(snapshot(), before);
+assert.deepEqual(stepFixed(stackNext, faceOpen, [0, 0]), continued);
+assert.deepEqual(snapshot(), after);
+
+// A fixed lower support takes a reaction without changing its state.
+// The body above it feels both the support and the loaded skin.
+setup();
+const supported = stepFixed(stack, faceOpen, [1, 0]);
+assert.deepEqual(supported.slice(0, lower.length), lower);
+assert.deepEqual(supported.slice(start, start + 3), [3, 3, 3]);
+const pairStart = start + 3 + 3 * (18 + 20);
+let fromBase = 0, toSkin = 0;
+for (let i = 0; i < 3; i++) {
+    fromBase += supported[pairStart + i * 17 + 16];
+    toSkin += supported[start + 3 + i * 18 + 17];
+}
+assert.ok(fromBase > 0 && toSkin > 0);
+assert.ok(Math.abs(8 * supported[start - 4] - dt * (fromBase - toSkin)) < 1e-13);
 
 // Reduce the upper face radius. Its envelope admits a 1/64 gap without
 // moving the physical witnesses. The lower support remains in contact.
@@ -522,6 +565,8 @@ assert.deepEqual(stepFaceMaterials(emptyMaterials, open, 3, 0), [...three, 0, 0,
 const emptyMargins = [...three, ...margins.slice(0, -2), ...Array(6).fill(0)];
 assert.equal(stepFaceMargins(emptyMaterials, open, 3, 0), -1);
 assert.deepEqual(stepFaceMargins(emptyMargins, open, 3, 0), [...three, 0, 0, 0]);
+assert.equal(stepFixed(emptyMargins, open, [1, 0], 3, 0), -1);
+assert.deepEqual(stepFixed(emptyMargins, open, [1, 0, 1], 3, 0), [...three, 0, 0, 0]);
 
 // Both triangles of the upper square rest on the first face of the base.
 // Inserting a distant body changes the IDs but leaves the geometry intact.

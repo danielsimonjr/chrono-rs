@@ -1,0 +1,193 @@
+//! Stationary supports participate in contact without receiving velocity updates.
+use chrono_rs::{
+    fea::{
+        Error, Mesh, Projection, RigidMesh, RigidTriangleHistory, StackContacts, SurfaceMaterial,
+    },
+    math::{Quat, Vec3},
+};
+
+const DT: f64 = 1. / 128.;
+const G: f64 = 8.;
+const LAW: SurfaceMaterial = SurfaceMaterial {
+    friction: 0.,
+    restitution: 0.,
+};
+
+#[derive(Clone)]
+struct Stack {
+    mesh: Mesh,
+    bodies: [RigidMesh; 2],
+    history: RigidTriangleHistory,
+}
+
+impl Stack {
+    fn new() -> Self {
+        Self::with_anchors(0)
+    }
+
+    fn with_anchors(pinned: usize) -> Self {
+        let mut mesh = Mesh::new(-G * Vec3::Z);
+        for (i, offset) in [Vec3::ZERO, Vec3::X * 0.25, Vec3::Y * 0.25]
+            .into_iter()
+            .enumerate()
+        {
+            mesh.add_node(offset + Vec3::Z * 0.125, i < pinned).unwrap();
+        }
+        for i in 0..3 {
+            let p = mesh.node(i).unwrap().position;
+            let anchor = mesh.add_node(p + Vec3::Z, true).unwrap();
+            mesh.add_bar(i, anchor, 0.25, 16., 400., 0.).unwrap();
+        }
+        let plate = |scale: f64, z: f64| RigidMesh {
+            vertices: vec![
+                Vec3::new(-1., -1., 0.) * scale,
+                Vec3::new(2., -1., 0.) * scale,
+                Vec3::new(-1., 2., 0.) * scale,
+            ],
+            faces: vec![[0, 1, 2]],
+            position: z * Vec3::Z,
+            rotation: Quat::IDENTITY,
+            mass: 8.,
+            inertia: Vec3::new(2., 2., 2.),
+            velocity: Vec3::ZERO,
+            angular_velocity: Vec3::ZERO,
+        };
+        Self {
+            mesh,
+            bodies: [plate(2., -3. / 16.), plate(1., 0.)],
+            history: RigidTriangleHistory::default(),
+        }
+    }
+
+    fn step(&mut self, fixed: &[bool]) -> Result<StackContacts, Error> {
+        self.mesh.step_rigid_stack_fixed(
+            DT,
+            &mut self.bodies,
+            &[[0, 1, 2]],
+            &[
+                [3. / 32., 1. / 64.],
+                [3. / 32., 1. / 64.],
+                [1. / 32., 1. / 128.],
+            ],
+            &[LAW; 3],
+            &[(0, 0x7fff); 3],
+            fixed,
+            0.,
+            Projection::default(),
+            &mut self.history,
+        )
+    }
+
+    fn assert_same_state(&self, other: &Self) {
+        assert_eq!(self.bodies, other.bodies);
+        assert_eq!(self.mesh.time(), other.mesh.time());
+        for i in 0..6 {
+            let a = self.mesh.node(i).unwrap();
+            let b = other.mesh.node(i).unwrap();
+            assert_eq!(
+                (a.position, a.velocity, a.load),
+                (b.position, b.velocity, b.load)
+            );
+        }
+    }
+}
+
+#[test]
+fn floor_reaction_balances_moving_plate_and_skin_in_either_registration_order() {
+    for floor in 0..2 {
+        let mut stack = Stack::new();
+        stack.bodies.swap(0, floor);
+        let support = stack.bodies[floor].clone();
+        let mobile = 1 - floor;
+        let fixed = [floor == 0, floor == 1];
+        let result = stack.step(&fixed).unwrap();
+        assert_eq!(stack.bodies[floor], support);
+        assert_eq!(result.pairs.len(), 3);
+        assert_eq!(result.surface.rigid.len(), 3);
+        assert!(result.surface.rigid.iter().all(|(id, _)| *id == mobile));
+        let sign = if floor == 0 { 1. } else { -1. };
+        let mut reaction = Vec3::ZERO;
+        for pair in result.pairs {
+            assert_eq!(pair.bodies, [0, 1]);
+            assert_eq!(pair.normal, sign * Vec3::Z);
+            reaction += pair.force * sign;
+        }
+        assert!(reaction.z > 0.);
+        // The bars start relaxed. All impulses except the floor reaction
+        // cancel when summing over the plate and the three moving nodes.
+        let plate = &stack.bodies[mobile];
+        let free_fall = -G * DT * Vec3::Z;
+        let mut impulse = (plate.velocity - free_fall) * plate.mass;
+        for i in 0..3 {
+            let node = stack.mesh.node(i).unwrap();
+            impulse += (node.velocity - free_fall) * node.mass;
+        }
+        assert!((impulse - reaction * DT).norm() < 1e-12);
+        for _ in 0..3 {
+            stack.step(&fixed).unwrap();
+            assert_eq!(stack.bodies[floor], support);
+        }
+    }
+}
+
+#[test]
+fn fixed_pair_is_omitted_while_upper_plate_supports_skin_directly() {
+    let mut stack = Stack::new();
+    let original = stack.clone();
+    let result = stack.step(&[true, true]).unwrap();
+    assert!(result.pairs.is_empty());
+    assert_eq!(stack.bodies, original.bodies);
+    assert_eq!(result.surface.rigid.len(), 3);
+    for (id, hit) in result.surface.rigid {
+        assert_eq!(id, 1);
+        assert_eq!(hit.normal, Vec3::Z);
+        // Each free node receives half of a four-kilogram bar.
+        assert!((hit.force - 2. * G * Vec3::Z).norm() < 1e-12);
+    }
+    for i in 0..3 {
+        let node = stack.mesh.node(i).unwrap();
+        assert_eq!(node.position, node.reference);
+        assert_eq!(node.velocity, Vec3::ZERO);
+    }
+    assert_eq!(stack.mesh.time(), DT);
+}
+
+#[test]
+fn invalid_fixed_inputs_preserve_motion_and_retry_with_live_history() {
+    let mut stack = Stack::new();
+    let flags = [true, false];
+    stack.step(&flags).unwrap();
+    let mut reference = stack.clone();
+    let mut reject = |fixed: &[bool], edit: fn(&mut RigidMesh)| {
+        edit(&mut stack.bodies[0]);
+        let before = stack.clone();
+        assert_eq!(stack.step(fixed), Err(Error::InvalidProjection));
+        stack.assert_same_state(&before);
+        stack.bodies[0] = reference.bodies[0].clone();
+    };
+    reject(&[], |_| {});
+    reject(&[true], |_| {});
+    reject(&[true; 3], |_| {});
+    reject(&flags, |body| body.velocity = Vec3::X);
+    reject(&flags, |body| body.angular_velocity = Vec3::Y);
+    reject(&flags, |body| body.mass = 0.);
+    reject(&flags, |body| body.mass = f64::INFINITY);
+    reject(&flags, |body| body.inertia.z = -1.);
+    reject(&flags, |body| body.inertia.x = 0.);
+    let expected = reference.step(&flags).unwrap();
+    assert_eq!(stack.step(&flags).unwrap(), expected);
+    stack.assert_same_state(&reference);
+}
+
+#[test]
+fn fixed_support_only_constrains_corners_with_free_weight() {
+    for pinned in 1..=3 {
+        let mut stack = Stack::with_anchors(pinned);
+        let result = stack.step(&[true, true]).unwrap();
+        assert!(result.pairs.is_empty());
+        assert_eq!(result.surface.rigid.len(), 3 - pinned);
+        for (_, hit) in result.surface.rigid {
+            assert!((hit.force - 2. * G * Vec3::Z).norm() < 1e-12);
+        }
+    }
+}
