@@ -2053,9 +2053,19 @@ fn indexed_frames(records: &[f64], body_count: usize) -> Option<Vec<(usize, Fram
 /// static body input. Return pose and both velocities per body, then forces.
 #[no_mangle]
 pub extern "C" fn mesh_step_chrono_bodies(dt: f64, body_count: usize, link_count: usize) -> i32 {
+    step_bodies::<23>(dt, body_count, link_count)
+}
+
+/// Append local inertia entries xy, xz, yz to each dynamic body record.
+#[no_mangle]
+pub extern "C" fn mesh_step_chrono_bodies_xy(dt: f64, body_count: usize, link_count: usize) -> i32 {
+    step_bodies::<26>(dt, body_count, link_count)
+}
+
+fn step_bodies<const N: usize>(dt: f64, body_count: usize, link_count: usize) -> i32 {
     DATA.with_borrow_mut(|data| {
         let Some((header, records)) = body_count
-            .checked_mul(23)
+            .checked_mul(N)
             .and_then(|n| data.split_at_checked(n))
         else {
             return -1;
@@ -2067,7 +2077,7 @@ pub extern "C" fn mesh_step_chrono_bodies(dt: f64, body_count: usize, link_count
             return -1;
         };
         let mut bodies: Vec<_> = header
-            .as_chunks::<23>()
+            .as_chunks::<N>()
             .0
             .iter()
             .map(|row| DynamicBody {
@@ -2077,8 +2087,18 @@ pub extern "C" fn mesh_step_chrono_bodies(dt: f64, body_count: usize, link_count
                 angular_velocity: Vec3::new(row[20], row[21], row[22]),
             })
             .collect();
-        let Ok(forces) = MESH.with_borrow_mut(|m| m.step_chrono_bodies(dt, &mut bodies, &links))
-        else {
+        let Ok(forces) = MESH.with_borrow_mut(|m| {
+            if N == 23 {
+                return m.step_chrono_bodies(dt, &mut bodies, &links);
+            }
+            let off: Vec<_> = header
+                .as_chunks::<N>()
+                .0
+                .iter()
+                .map(|r| Vec3::new(r[23], r[24], r[25]))
+                .collect();
+            m.step_chrono_bodies_with_inertia_xy(dt, &mut bodies, &links, &off)
+        }) else {
             return -1;
         };
         data.clear();

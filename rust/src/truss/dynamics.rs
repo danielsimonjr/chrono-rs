@@ -3,12 +3,12 @@ use super::{
     frame::FrameRow, AnalysisError, Assembly, CsrMatrix, Error, FrameLink, Mesh, StaticBody, Vec3,
 };
 
-/// A rigid body with diagonal inertia in its local frame.
+/// A rigid body with inertia expressed in its local frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DynamicBody {
     /// Centre of mass pose, mass, world force and moment.
     pub body: StaticBody,
-    /// Principal moments of inertia (kg m²).
+    /// Diagonal entries of inertia (kg m²).
     pub inertia: Vec3,
     /// World velocity of the centre of mass (m/s).
     pub velocity: Vec3,
@@ -27,6 +27,32 @@ impl Mesh {
         bodies: &mut [DynamicBody],
         links: &[(usize, FrameLink)],
     ) -> Result<Vec<Vec3>, AnalysisError> {
+        self.step_bodies(dt, bodies, links, None)
+    }
+
+    /// As in [Self::step_chrono_bodies], with one vector of symmetric
+    /// off-diagonal inertia entries (xy, xz, yz) per body, in kg m².
+    /// The local tensor must be positive definite.
+    pub fn step_chrono_bodies_with_inertia_xy(
+        &mut self,
+        dt: f64,
+        bodies: &mut [DynamicBody],
+        links: &[(usize, FrameLink)],
+        inertia_xy: &[Vec3],
+    ) -> Result<Vec<Vec3>, AnalysisError> {
+        if inertia_xy.len() != bodies.len() {
+            return Err(Error::InvalidMass.into());
+        }
+        self.step_bodies(dt, bodies, links, Some(inertia_xy))
+    }
+
+    fn step_bodies(
+        &mut self,
+        dt: f64,
+        bodies: &mut [DynamicBody],
+        links: &[(usize, FrameLink)],
+        inertia_xy: Option<&[Vec3]>,
+    ) -> Result<Vec<Vec3>, AnalysisError> {
         let time = self.time + dt;
         if !time.is_finite() || time <= self.time || !dt.recip().is_finite() {
             return Err(Error::InvalidStep.into());
@@ -43,15 +69,37 @@ impl Mesh {
         } = self.assemble_system(Some(dt), &[], true)?;
         let start = rhs.len();
         let mut trial = bodies.to_vec();
-        for state in &mut trial {
+        for (id, state) in trial.iter_mut().enumerate() {
             state.body.validate()?;
             let b = state.body;
             let i = state.inertia;
             if !i.is_finite() || i.x <= 0. || i.y <= 0. || i.z <= 0. {
                 return Err(Error::InvalidMass.into());
             }
+            let off = inertia_xy.map_or(Vec3::ZERO, |values| values[id]);
             let w = state.angular_velocity;
-            let momentum = Vec3::new(i.x * w.x, i.y * w.y, i.z * w.z);
+            let mut momentum = Vec3::new(i.x * w.x, i.y * w.y, i.z * w.z);
+            if off != Vec3::ZERO {
+                // Cholesky pivots after scaling the diagonal to one.
+                let xy = off.x / i.x.sqrt() / i.y.sqrt();
+                let xz = off.y / i.x.sqrt() / i.z.sqrt();
+                let yz = off.z / i.y.sqrt() / i.z.sqrt();
+                let pivot = 1. - xy * xy;
+                let residual = yz - xy * xz;
+                if !(pivot > 0. && (1. - xz * xz) * pivot > residual * residual) {
+                    return Err(Error::InvalidMass.into());
+                }
+                momentum += Vec3::new(
+                    off.x * w.y + off.y * w.z,
+                    off.x * w.x + off.z * w.z,
+                    off.y * w.x + off.z * w.y,
+                );
+                let spin = rhs.len() + 3;
+                for (r, c, v) in [(0, 1, off.x), (0, 2, off.y), (1, 2, off.z)] {
+                    entries.push((spin + r, spin + c, v));
+                    entries.push((spin + c, spin + r, v));
+                }
+            }
             let torque = b.frame.rotation.conjugate().rotate(b.torque) - w.cross(momentum);
             let angular = momentum + torque * dt;
             let linear = state.velocity * b.mass + (self.gravity * b.mass + b.force) * dt;

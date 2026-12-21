@@ -2101,10 +2101,17 @@ and the mesh.
 
 For one linearized implicit Euler step, use
 `mesh.stepChronoBodies(dt, bodies, links)` with seconds and the same
-indexed links. Each body also requires positive local principal moments
+indexed links. Each body also requires positive local inertia diagonals
 `inertia` (kg m²). Optional world `velocity` (m/s) and local
 `angularVelocity` (rad/s) default to zero. Force and torque are world
 vectors. An empty link list allows free flight.
+
+For a full symmetric inertia tensor, supply `inertiaXY: [Ixy, Ixz, Iyz]`
+in the same local frame and units as `inertia`. These are signed matrix
+entries in Chrono's `SetInertiaXY` order. Omitted entries default to
+a zero vector. The combined tensor must be positive definite. In Rust
+use `mesh.step_chrono_bodies_with_inertia_xy(dt, &mut bodies, &links, &off)?`
+with one `Vec3` per body, including zeros for diagonal tensors.
 
 The mesh advances in place. Merge each entry in the returned `states`
 into its corresponding input body before the next step to carry forward
