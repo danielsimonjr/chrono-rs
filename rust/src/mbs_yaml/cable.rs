@@ -2,13 +2,17 @@
 //! linearized implicit Euler gravity step from rest in the vertical plane.
 //! Translational and slope constraints are eliminated in the consistent
 //! mass and tangent matrices. A dense Cholesky solve replaces MINRES.
-//! This is an initial-response query, not a nonlinear cable time stepper.
+//! Use [Model] for this initial-response query, or [Motion] to advance
+//! nonlinear cable dynamics with linked rigid bodies.
+
+mod motion;
 use super::{body, syntax};
 use crate::{
     dense::{Cholesky, MAX_DOF},
     math::Vec3,
     vehicle_json::Object,
 };
+pub use motion::{BodyState, Motion, Reaction};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug)]

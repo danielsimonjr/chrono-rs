@@ -1,8 +1,12 @@
 use super::{pose, RefCell, DATA, MODEL};
-use crate::assets::vsg::Scene;
+use crate::{
+    assets::vsg::{Perspective, Scene},
+    math::Vec3,
+};
 
 thread_local! {
     static SCENE: RefCell<Option<Scene>> = const {RefCell::new(None)};
+    static DEPTH: RefCell<Vec<f32>> = const {RefCell::new(Vec::new())};
     static PIXELS: RefCell<Vec<u8>> = const {RefCell::new(Vec::new())};
 }
 
@@ -102,5 +106,37 @@ pub extern "C" fn visual_vsg_render(w: usize, h: usize, half_extent: f32) -> *co
         let p = frame.as_ptr();
         PIXELS.set(frame);
         p
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn visual_vsg_perspective(width: usize, height: usize) -> usize {
+    let camera = DATA.with_borrow(|v| {
+        let &[x, y, z, a, b, c, i, j, k, fov_y_deg, near, far] = v.as_slice() else {
+            return None;
+        };
+        Some(Perspective {
+            eye: Vec3::new(x, y, z),
+            target: Vec3::new(a, b, c),
+            up: Vec3::new(i, j, k),
+            fov_y_deg,
+            near,
+            far,
+        })
+    });
+    let Some(camera) = camera else { return 0 };
+    let Some(image) = SCENE.with_borrow(|s| s.as_ref()?.render_perspective(width, height, camera))
+    else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([
+            image.rgba.as_ptr() as usize as f64,
+            image.depth.as_ptr() as usize as f64,
+        ]);
+        PIXELS.set(image.rgba);
+        DEPTH.set(image.depth);
+        out.len()
     })
 }

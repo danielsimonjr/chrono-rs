@@ -9,12 +9,14 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const fixture = name => readFile(new URL(name, import.meta.url), "utf8");
 const rows = (await fixture("implicit-archive.csv")).trim().split("\n").map(line => line.split(",").map(Number));
-const methods = ["EULER_IMPLICIT", "EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT_PROJECTED"];
-for (let id = 0; id < 8; id++) {
+const methods = ["EULER_IMPLICIT", "EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT_PROJECTED",
+    "TRAPEZOIDAL", "TRAPEZOIDAL_LINEARIZED"];
+const cases = [0, 0, 1, 1, 2, 2, 0, 1, 3, 3, 4, 4, 3, 3];
+for (let id = 0; id < cases.length; id++) {
     const name = `implicit-archive-${id}.json`;
     const text = await fixture(name);
     const a = await readImplicitArchive(module, text);
-    const kind = id >= 6 ? id - 6 : Math.floor(id / 2);
+    const kind = cases[id];
     assert.equal(a.timestepperType, methods[kind]);
     assert.equal(a.objectId, id % 2 ? 1000000001 : null);
     const rewrite = await writeImplicitArchive(module, a);
@@ -88,4 +90,14 @@ assert.equal(report.solveCalls, 2);
 assert.equal(report.multipliers.length, 2);
 assert.notDeepEqual(report.multipliers, slider.state().multipliers);
 assert.ok(slider.state().drift < 1e-10);
-console.log("Implicit Euler C++ archives and 192 constrained steps passed");
+assert.equal(pendulum.stepImplicit(0.01, methods[3]).iterations, 0);
+assert.equal(pendulum.stepImplicit(0.01, methods[4]).iterations, 1);
+const before = slider.state();
+assert.throws(() => slider.stepImplicit(0.01, methods[3], {
+    maxIterations: 1, acceptTerminated: false,
+}), RangeError);
+assert.deepEqual(slider.state(), before);
+const linear = slider.stepImplicit(0.01, methods[4], { maxIterations: 1, acceptTerminated: false });
+assert.equal(linear.terminated, false);
+assert.deepEqual(linear.multipliers, slider.state().multipliers);
+console.log("Implicit Euler and trapezoidal C++ archives and 336 constrained steps passed");

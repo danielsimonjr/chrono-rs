@@ -3,6 +3,10 @@
 # Each row: step, cable, local node (zero based), time, gravity Z,
 # position, slope, velocity, slope velocity, then each support body's
 # Z, vertical speed and angular velocity about Y.
+# Also emits parser-cable-motion.csv. At selected steps, each row holds
+# step, time, end nodal force X/Z, ten nodes (x,z per position, slope,
+# velocity and slope rate), three supports (x,z,qw,qy,vx,vz,omega_y),
+# and four node reactions (local fx,fz and slope torque_y on the node).
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -19,13 +23,15 @@ cd "$tmp"
 cat > reference.cpp <<'CPP'
 #include "chrono_parsers/yaml/ChParserMbsYAML.h"
 #include "chrono/fea/ChNodeFEAxyzD.h"
+#include "chrono/fea/ChLinkNodeFrame.h"
+#include "chrono/fea/ChLinkNodeSlopeFrame.h"
 #include <fstream>
 #include <iomanip>
 #include <stdexcept>
 using namespace chrono;
 
 int main(int argc,char** argv) {
-    if (argc != 3) return 1;
+    if (argc != 4) return 1;
     parsers::ChParserMbsYAML parser(std::string(argv[1]), false);
     auto sys = parser.CreateSystem();
     parser.Populate(*sys);
@@ -36,8 +42,45 @@ int main(int argc,char** argv) {
         throw std::runtime_error("unexpected cable setup");
     std::ofstream out(argv[2]);
     out << std::setprecision(17);
-    for (int step=0;step<2;++step) {
+    std::ofstream motion(argv[3]);
+    motion << std::setprecision(17);
+    auto find = [&](int i) {
+        return std::dynamic_pointer_cast<fea::ChNodeFEAxyzD>(
+            parser.FindNodeXYZ(i<6?"beam1":"beam2", i<6?i:i-6));
+    };
+    auto xz = [&](const ChVector3d& v) { motion << ',' << v.x() << ',' << v.z(); };
+    for (int step=0;step<=128;++step) {
+        auto load = (step>=65 && step<=96) ? ChVector3d(.5,0,2) : VNULL;
+        if (step) find(9)->SetForce(load);
         if(step) sys->DoStepDynamics(parser.GetTimestep());
+        if (step==1 || step==65 || step==97 || step%8==0) {
+            motion << step << ',' << sys->GetChTime();
+            xz(load);
+            for (int i=0;i<10;++i) {
+                auto n=find(i);
+                xz(n->GetPos()); xz(n->GetSlope1()); xz(n->GetPosDt()); xz(n->GetSlope1Dt());
+            }
+            for(auto name:{"ground","mid_body","end_body"}) {
+                auto b=parser.FindBodyByName(name);
+                xz(b->GetPos());
+                motion<<','<<b->GetRot().e0()<<','<<b->GetRot().e2();
+                xz(b->GetPosDt());
+                motion<<','<<b->GetAngVelParent().y();
+            }
+            for (int i:{0,5,6,9}) {
+                ChVector3d force,torque;
+                for (const auto& link : sys->GetLinks()) {
+                    auto p=std::dynamic_pointer_cast<fea::ChLinkNodeFrame>(link);
+                    auto d=std::dynamic_pointer_cast<fea::ChLinkNodeSlopeFrame>(link);
+                    if(p && p->GetConstrainedNode()==find(i)) force=p->GetReactionOnNode();
+                    if(d && d->GetConstrainedNode()==find(i)) torque=d->GetReactionOnNode();
+                }
+                xz(force);
+                motion<<','<<torque.y();
+            }
+            motion<<'\n';
+        }
+        if (step>1) continue;
         for(int b: {0,1}) {
             for (int i=0;i<(b?4:6);++i) {
                 auto n=std::dynamic_pointer_cast<fea::ChNodeFEAxyzD>(
@@ -77,5 +120,6 @@ awk '
 "$compiler" *.o -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o reference
 mkdir run
 ln -s "$root/data" data
-(cd run && "$tmp/reference" "$root/data/yaml/fea/mbs.yaml" "$out/parser-cable.csv")
+(cd run && "$tmp/reference" "$root/data/yaml/fea/mbs.yaml" "$out/parser-cable.csv" "$out/parser-cable-motion.csv")
 awk -F, 'NF != 26 { exit 1 } END { if (NR != 20) exit 1 }' "$out/parser-cable.csv"
+awk -F, 'NF!=117 || /nan|inf/ {exit 1} END {if (NR!=20) exit 1}' "$out/parser-cable-motion.csv"

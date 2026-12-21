@@ -16,6 +16,10 @@ pub enum SystemSolver {
 }
 
 impl SystemSolver {
+    pub(super) fn nested(record: &Object) -> Option<Self> {
+        Self::from_json(&Object::archive_record([("solver", record.clone())]).to_archive()?)
+    }
+
     /// Read a standalone shared solver record named `solver`.
     pub fn from_json(text: &str) -> Option<Self> {
         if text.len() > MAX_BYTES {
@@ -81,9 +85,7 @@ impl SystemSettingsArchive {
         let sys = root.object("sys")?;
         let record = sys.object("solver")?;
         check_alias(&root, "solver_ref", record)?;
-        let solver = SystemSolver::from_json(
-            &Object::archive_record([("solver", record.clone())]).to_archive()?,
-        )?;
+        let solver = SystemSolver::nested(record)?;
         let timestepper = if root.contains("timestepper") || root.contains("timestepper_ref") {
             let record = root.object("timestepper")?;
             check_alias(&root, "timestepper_ref", record)?;
@@ -93,7 +95,11 @@ impl SystemSettingsArchive {
         } else {
             None
         };
-        SystemArchive::read_model(Object::archive_record([("sys", sys.clone())]), false)?;
+        SystemArchive::read_model(
+            Object::archive_record([("sys", sys.clone())]),
+            false,
+            solver,
+        )?;
         let settings = Self {
             root,
             solver,

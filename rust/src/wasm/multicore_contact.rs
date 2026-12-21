@@ -137,3 +137,114 @@ pub extern "C" fn multicore_spheres_step(
     })
     .unwrap_or(0)
 }
+
+/// DATA input: gravity, envelope, recovery, friction, tolerance, then
+/// spheres (position, velocity, world angular velocity, radius, mass)
+/// and walls (center, half lengths, orientation WXYZ, velocity).
+/// Output: two iteration counts and residual, then nine-component sphere
+/// states, wall centers and ten-component contact records.
+#[no_mangle]
+pub extern "C" fn multicore_sliding_step(
+    count: usize,
+    dt: f64,
+    normal_iterations: usize,
+    iterations: usize,
+    partitions: usize,
+) -> usize {
+    use crate::math::{Quat, Vec3};
+    use crate::multicore_contact::{
+        sliding::{Ball, Sliding, Wall},
+        spheres::{FixedBox, Partner, Settings, Sphere},
+    };
+    DATA.with_borrow_mut(|data| {
+        let &[gx, gy, gz, envelope, recovery_speed, friction, tolerance, ref records @ ..] =
+            &data[..]
+        else {
+            return None;
+        };
+        if !(1..=4096).contains(&count) {
+            return None;
+        }
+        let (spheres, boxes) = records.split_at_checked(11 * count)?;
+        let (boxes, tail) = boxes.as_chunks::<13>();
+        if !tail.is_empty() || boxes.len() > 64 {
+            return None;
+        }
+        let mut balls: Vec<_> = spheres
+            .as_chunks::<11>()
+            .0
+            .iter()
+            .map(|&[x, y, z, vx, vy, vz, wx, wy, wz, radius, mass]| Ball {
+                sphere: Sphere {
+                    position: Vec3::new(x, y, z),
+                    velocity: Vec3::new(vx, vy, vz),
+                    radius,
+                    mass,
+                },
+                angular_velocity: Vec3::new(wx, wy, wz),
+            })
+            .collect();
+        let mut walls: Vec<_> = boxes
+            .iter()
+            .map(|&[x, y, z, hx, hy, hz, w, i, j, k, vx, vy, vz]| Wall {
+                shape: FixedBox {
+                    center: Vec3::new(x, y, z),
+                    half: Vec3::new(hx, hy, hz),
+                },
+                orientation: Quat::new(w, i, j, k),
+                velocity: Vec3::new(vx, vy, vz),
+            })
+            .collect();
+        let solver = Sliding {
+            settings: Settings {
+                gravity: Vec3::new(gx, gy, gz),
+                envelope,
+                recovery_speed,
+                iterations,
+            },
+            friction,
+            tolerance,
+            normal_iterations,
+        };
+        let result = solver.step(&mut balls, &mut walls, dt, partitions)?;
+        data.clear();
+        data.try_reserve_exact(3 + count * 9 + walls.len() * 3 + 10 * result.hits.len())
+            .ok()?;
+        data.extend([
+            result.iterations[0] as f64,
+            result.iterations[1] as f64,
+            result.residual,
+        ]);
+        for b in balls {
+            for v in [b.sphere.position, b.sphere.velocity, b.angular_velocity] {
+                data.extend([v.x, v.y, v.z]);
+            }
+        }
+        for wall in walls {
+            let p = wall.shape.center;
+            data.extend([p.x, p.y, p.z]);
+        }
+        for h in result.hits {
+            let c = h.contact;
+            let other = match c.partner {
+                Partner::Sphere(i) => i as f64,
+                Partner::Box(i) => -1. - i as f64,
+            };
+            let (n, p) = (c.normal, h.impulse);
+            data.extend([
+                c.sphere as f64,
+                other,
+                n.x,
+                n.y,
+                n.z,
+                c.gap,
+                c.impulse,
+                p.x,
+                p.y,
+                p.z,
+            ]);
+        }
+        Some(data.len())
+    })
+    .unwrap_or(0)
+}

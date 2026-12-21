@@ -39,7 +39,7 @@ pub struct State {
 
 type Block = [Vec3; 4];
 
-struct Element {
+pub(crate) struct Element {
     length: f64,
     axial: f64,
     bending: f64,
@@ -49,9 +49,23 @@ struct Element {
     reference: Block,
 }
 
-struct Rules {
+pub(crate) struct Rules {
     axial: GaussLegendre,
     bending: GaussLegendre,
+}
+
+impl Rules {
+    pub(crate) fn new() -> Option<Self> {
+        Some(Self {
+            axial: GaussLegendre::new(5)?,
+            bending: GaussLegendre::new(3)?,
+        })
+    }
+}
+
+pub(crate) struct Equation {
+    pub tangent: [[f64; 12]; 12],
+    pub rhs: [Vec3; 4],
 }
 
 fn interpolate(d: Block, n: [f64; 4]) -> Vec3 {
@@ -74,6 +88,32 @@ fn coordinates(states: &[State]) -> (Block, Block) {
 }
 
 impl Element {
+    pub(crate) fn at_rest(section: Section, states: &[State], rules: &Rules) -> Option<Self> {
+        Self::new(section, coordinates(states).0, rules)
+    }
+
+    pub(crate) fn validate(&self, states: &[State], rules: &Rules) -> Option<()> {
+        let (q, v) = coordinates(states);
+        self.force(q, v, rules)?;
+        Some(())
+    }
+
+    pub(crate) fn equation(
+        &self,
+        states: &[State],
+        rules: &Rules,
+        dt: f64,
+        gravity: Vec3,
+    ) -> Option<Equation> {
+        let (q, v) = coordinates(states);
+        let f = self.force(q, v, rules)?;
+        let tangent = self.tangent(q, v, f, rules, dt)?;
+        let rhs = std::array::from_fn(|i| {
+            interpolate(v, self.mass[i]) + (f[i] + gravity * self.gravity[i]) * dt
+        });
+        Some(Equation { tangent, rhs })
+    }
+
     fn new(section: Section, q: Block, rules: &Rules) -> Option<Self> {
         let l = (q[2] - q[0]).norm_squared().sqrt();
         let radius = 0.5 * section.diameter;
@@ -257,13 +297,10 @@ impl Cable {
                 Some(dofs - 6)
             });
         }
-        let rules = Rules {
-            axial: GaussLegendre::new(5)?,
-            bending: GaussLegendre::new(3)?,
-        };
+        let rules = Rules::new()?;
         let elements = states
             .windows(2)
-            .map(|pair| Element::new(section, coordinates(pair).0, &rules))
+            .map(|pair| Element::at_rest(section, pair, &rules))
             .collect::<Option<_>>()?;
         Some(Self {
             nodes: states,
@@ -305,12 +342,12 @@ impl Cable {
         let mut entries = Vec::new();
         let mut constrained = Vec::new();
         for (e, element) in self.elements.iter().enumerate() {
-            let (q, v) = coordinates(&self.nodes[e..]);
-            let f = element.force(q, v, &self.rules)?;
-            let tangent = element.tangent(q, v, f, &self.rules, dt)?;
+            let Equation {
+                tangent,
+                rhs: local,
+            } = element.equation(&self.nodes[e..], &self.rules, dt, gravity)?;
             for i in 0..4 {
-                rhs[2 * e + i] +=
-                    interpolate(v, element.mass[i]) + (f[i] + gravity * element.gravity[i]) * dt;
+                rhs[2 * e + i] += local[i];
             }
             for (i, row) in tangent.iter().enumerate() {
                 for (j, &value) in row.iter().enumerate() {
@@ -370,8 +407,7 @@ impl Cable {
             }
         }
         for (element, pair) in self.elements.iter().zip(next.windows(2)) {
-            let (q, v) = coordinates(pair);
-            element.force(q, v, &self.rules)?;
+            element.validate(pair, &self.rules)?;
         }
         self.nodes = next;
         self.time = time;
