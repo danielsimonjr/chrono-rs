@@ -8,48 +8,12 @@ use crate::{
     solver::Constraint,
 };
 
-/// World-space load on one body of a universal joint at the end of a step.
-/// The anchor and mass center are captured with the load, so later changes
-/// to a body's pose cannot change the reported moment arms.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct UniversalReaction {
-    /// World position of this body's joint anchor in metres.
-    pub anchor: Vec3,
-    /// Reaction force in newtons.
-    pub force: Vec3,
-    /// Moment about this body's anchor in N·m.
-    pub torque: Vec3,
-    /// World position of this body's center of mass in metres.
-    pub center: Vec3,
-    /// Moment about this body's center of mass in N·m.
-    pub center_torque: Vec3,
-}
-
-impl UniversalReaction {
-    fn new(anchor: Vec3, center: Vec3, force: Vec3, torque: Vec3) -> Result<Self, ()> {
-        let center_torque = torque + (anchor - center).cross(force);
-        if ![anchor, center, force, torque, center_torque]
-            .iter()
-            .all(|v| v.is_finite())
-        {
-            return Err(());
-        }
-        Ok(Self {
-            anchor,
-            center,
-            force,
-            torque,
-            center_torque,
-        })
-    }
-}
-
 pub(super) fn reactions(
     joint: Joint,
     bodies: &[Body],
     rows: &[Constraint],
     dt: f64,
-) -> Result<[UniversalReaction; 2], ()> {
+) -> Result<[super::AnchorReaction; 2], ()> {
     let Joint::Anchored {
         a,
         b,
@@ -73,8 +37,8 @@ pub(super) fn reactions(
     // ChLink::GetReaction1 shifts the opposite of GetReaction2 from B's
     // anchor to A's. The two anchors can differ by the integration error.
     Ok([
-        UniversalReaction::new(pa, first.position, force, couple + (pb - pa).cross(force))?,
-        UniversalReaction::new(pb, second.position, -force, -couple)?,
+        super::AnchorReaction::new(pa, first.position, force, couple + (pb - pa).cross(force))?,
+        super::AnchorReaction::new(pb, second.position, -force, -couple)?,
     ])
 }
 

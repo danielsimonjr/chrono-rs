@@ -386,3 +386,22 @@ pub(super) fn fields(frame: Frame) -> [f64; 7] {
     let q = frame.rotation;
     [p.x, p.y, p.z, q.w, q.x, q.y, q.z]
 }
+
+/// The buffer holds both triangles followed by both displacements.
+#[no_mangle]
+pub extern "C" fn triangle_sweep(ra: f64, rb: f64) -> f64 {
+    DATA.with_borrow(|data| {
+        let (values, tail) = data.as_chunks::<3>();
+        let Ok(points) = <&[[f64; 3]; 8]>::try_from(values) else {
+            return f64::NAN;
+        };
+        if !tail.is_empty() {
+            return f64::NAN;
+        }
+        let [a, b, c, d, e, f, u, v] = points.map(|[x, y, z]| Vec3::new(x, y, z));
+        match crate::geometry::triangle_sweep([a, b, c], [d, e, f], [u, v], [ra, rb]) {
+            Ok(t) => t.unwrap_or(-1.),
+            Err(_) => f64::NAN,
+        }
+    })
+}

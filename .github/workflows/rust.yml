@@ -37,6 +37,18 @@ jobs:
           cargo build --locked --lib
           python3 -B rust/bindings/test_pendulum.py "$PWD/target/debug/libchrono_rs.so" rust/tests/binding-pendulum.csv
           python3 -B rust/bindings/test_mesh.py "$PWD/target/debug/libchrono_rs.so" rust/tests
+      - name: Replay the C# rigid-body binding
+        run: |
+          export LD_LIBRARY_PATH="$PWD/target/debug${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          for suite in Pendulum Mesh; do
+            project="$RUNNER_TEMP/Chrono$suite"
+            dotnet new console --no-restore --output "$project"
+            cp rust/bindings/ChronoWorld.cs "$project/"
+            cp "rust/bindings/Test$suite.cs" "$project/Program.cs"
+            table="$PWD/rust/tests"
+            if [ "$suite" = Pendulum ]; then table="$table/binding-pendulum.csv"; fi
+            dotnet run --project "$project" -- "$table"
+          done
       - run: cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
       - name: Build and test the application runtime
         run: |

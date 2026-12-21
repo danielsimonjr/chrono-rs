@@ -15,6 +15,20 @@ class Motion(Structure):
         return (self.vx, self.vy, self.vz)
 
 
+class Rotation(Structure):
+    """Local-to-world unit quaternion and world angular velocity (rad/s)."""
+
+    _fields_ = [(k, c_double) for k in ("time", "w", "x", "y", "z", "wx", "wy", "wz")]
+
+    @property
+    def orientation(self):
+        return (self.w, self.x, self.y, self.z)
+
+    @property
+    def angular_velocity(self):
+        return (self.wx, self.wy, self.wz)
+
+
 class Wrench(Structure):
     """Net contact force and moment at the current mass center in world axes."""
 
@@ -122,6 +136,12 @@ class World:
             lib.chrono_rs_contact_count.argtypes = [u]
             lib.chrono_rs_contact_report.restype = ContactReport
             lib.chrono_rs_contact_report.argtypes = [u, f, u]
+        if hasattr(lib, "chrono_rs_rotation"):
+            lib.chrono_rs_rotation.restype = Rotation
+            lib.chrono_rs_rotation.argtypes = [u, u]
+        if hasattr(lib, "chrono_rs_contact_resistance"):
+            lib.chrono_rs_contact_resistance.restype = i
+            lib.chrono_rs_contact_resistance.argtypes = [u, u, f, f]
         self._lib = lib
         self._id = lib.chrono_rs_create(*_vector(gravity), iterations, tolerance)
         if not self._id:
@@ -194,6 +214,22 @@ class World:
         """Accumulate a world force at the mass center for the next step."""
         if not self._lib.chrono_rs_force(self._id, _index(body), *_vector(force)):
             raise ValueError("Force application failed")
+
+    def set_contact_resistance(self, body, rolling=0., spinning=0.):
+        """Set per-body NSC resistance lengths in metres. Each pair uses the smaller values."""
+        if not hasattr(self._lib, "chrono_rs_contact_resistance"):
+            raise RuntimeError("Native library lacks contact resistance")
+        if not self._lib.chrono_rs_contact_resistance(self._id, _index(body), rolling, spinning):
+            raise ValueError("Invalid body or contact resistance")
+
+    def rotation(self, body):
+        """Return orientation and world angular velocity at the given timestamp."""
+        if not hasattr(self._lib, "chrono_rs_rotation"):
+            raise RuntimeError("Native library lacks rotation queries")
+        state = self._lib.chrono_rs_rotation(self._id, _index(body))
+        if not isfinite(state.time):
+            raise IndexError("Unknown body or closed world")
+        return state
 
     def contact_load(self, body):
         """Return the most recent contact wrench at the current mass center."""

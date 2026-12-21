@@ -4,6 +4,7 @@
 //! compliance, initial impulse, entry count and (index, coefficient) pairs.
 //! Contact solves append (slide, roll, spin) triples. The sliding-only
 //! Jacobi, ADMM and BB entry points take one coefficient per contact.
+//! Warm ADMM calls append the previous velocity vector after the coefficients.
 
 use super::geometry::{index, DATA, INPUT};
 use crate::solver::{Admm, Apgd, Bb, ChronoPsor, Constraint, JacobiSolution, PJacobi, SolveError};
@@ -14,7 +15,7 @@ enum Method {
     LumpedPsor(ChronoPsor),
     Apgd(Apgd),
     Bb(Bb),
-    Admm(Admm, bool),
+    Admm(Admm, bool, f64, bool),
 }
 
 fn values(input: &[u8]) -> impl Iterator<Item = f64> + '_ {
@@ -167,8 +168,8 @@ pub extern "C" fn solve_bb_contacts(
 }
 
 macro_rules! admm_export {
-    ($name:ident, $fast:literal) => {
-        /// Cold-start ADMM, sliding triples. DATA holds completed solves, primal
+    ($name:ident, $mixed:ident, $warm:ident, $fast:literal) => {
+        /// Cold-start ADMM, bilateral rows then sliding triples. DATA holds completed solves, primal
         /// and dual infinity norms, convergence flag, velocities and KKT impulses.
         #[no_mangle]
         pub extern "C" fn $name(
@@ -183,8 +184,71 @@ macro_rules! admm_export {
             sigma: f64,
             adaptive: u32,
         ) -> i32 {
+            $mixed(
+                n,
+                rows,
+                entries,
+                contacts,
+                max_iterations,
+                primal_tolerance,
+                dual_tolerance,
+                rho,
+                sigma,
+                adaptive,
+                Admm::DEFAULT_RHO_BILATERALS,
+            )
+        }
+
+        /// Same input with a fixed positive penalty for the bilateral rows.
+        #[no_mangle]
+        pub extern "C" fn $mixed(
+            n: usize,
+            rows: usize,
+            entries: usize,
+            contacts: usize,
+            max_iterations: usize,
+            primal_tolerance: f64,
+            dual_tolerance: f64,
+            rho: f64,
+            sigma: f64,
+            adaptive: u32,
+            rho_bilaterals: f64,
+        ) -> i32 {
+            $warm(
+                n,
+                rows,
+                entries,
+                contacts,
+                max_iterations,
+                primal_tolerance,
+                dual_tolerance,
+                rho,
+                sigma,
+                adaptive,
+                rho_bilaterals,
+                0,
+            )
+        }
+
+        /// When warm_start is 1, read prior impulses from the rows and append
+        /// n prior velocities after all friction coefficients in INPUT.
+        #[no_mangle]
+        pub extern "C" fn $warm(
+            n: usize,
+            rows: usize,
+            entries: usize,
+            contacts: usize,
+            max_iterations: usize,
+            primal_tolerance: f64,
+            dual_tolerance: f64,
+            rho: f64,
+            sigma: f64,
+            adaptive: u32,
+            rho_bilaterals: f64,
+            warm_start: u32,
+        ) -> i32 {
             if adaptive > 1
-                || contacts.checked_mul(3) != Some(rows)
+                || contacts > rows / 3
                 || rows > crate::dense::MAX_DOF
                 || entries > 1_000_000
                 || max_iterations > 100_000
@@ -194,7 +258,11 @@ macro_rules! admm_export {
             // Bound assembly, triangular solves and worst-case refactorizations.
             let m = rows as u64;
             let it = max_iterations as u64;
-            let factors = if adaptive == 1 { 1 + it.div_ceil(5) } else { 1 };
+            let factors = if adaptive == 1 && contacts != 0 {
+                1 + it.div_ceil(5)
+            } else {
+                1
+            };
             if m * (entries as u64) + it * m * m + factors * m * m * m / 6 > 100_000_000 {
                 return -1;
             }
@@ -212,14 +280,24 @@ macro_rules! admm_export {
                 entries,
                 contacts,
                 1,
-                0,
-                Method::Admm(solver, $fast),
+                warm_start,
+                Method::Admm(solver, $fast, rho_bilaterals, warm_start != 0),
             )
         }
     };
 }
-admm_export!(solve_admm_contacts, false);
-admm_export!(solve_admm_nesterov, true);
+admm_export!(
+    solve_admm_contacts,
+    solve_admm_mixed,
+    solve_admm_warm,
+    false
+);
+admm_export!(
+    solve_admm_nesterov,
+    solve_admm_nesterov_mixed,
+    solve_admm_nesterov_warm,
+    true
+);
 
 fn run(
     n: usize,
@@ -235,7 +313,7 @@ fn run(
         Method::PJacobi(s) => (s.max_iterations, 0),
         Method::ChronoPsor(s) | Method::LumpedPsor(s) => (s.max_iterations, 0),
         Method::Apgd(s) => (s.max_iterations, n),
-        Method::Admm(s, _) => (s.max_iterations, 0),
+        Method::Admm(s, _, _, _) => (s.max_iterations, 0),
         Method::Bb(s) => (s.max_iterations, n),
     };
     if !(1..=100_000).contains(&n)
@@ -249,7 +327,12 @@ fn run(
         return -1;
     }
     INPUT.with_borrow(|input| {
-        if input.len() != 8 * (2 * n + 7 * rows + 2 * entries + width * contacts) {
+        let previous = if matches!(&method, Method::Admm(_, _, _, true)) {
+            n
+        } else {
+            0
+        };
+        if input.len() != 8 * (2 * n + 7 * rows + 2 * entries + width * contacts + previous) {
             return -1;
         }
         solve(input, n, rows, entries, contacts, width, method).unwrap_or(-1)
@@ -329,14 +412,40 @@ fn solve(
         Method::LumpedPsor(solver) => solver
             .solve_lumped_resistance(&diagonal, &vector, &mut constraints, joint_rows, &friction)
             .map(|s| sweep_output(s, &constraints)),
-        Method::Admm(solver, fast) => {
+        Method::Admm(solver, fast, rho_bilaterals, warm) => {
             let mu: Vec<_> = friction.iter().map(|v| v[0]).collect();
-            let solve = if fast {
-                Admm::solve_nesterov_contacts
+            if warm {
+                let previous: Vec<_> = values.collect();
+                let solve = if fast {
+                    Admm::solve_nesterov_warm
+                } else {
+                    Admm::solve_warm
+                };
+                solve(
+                    &solver,
+                    &diagonal,
+                    &vector,
+                    &mut constraints,
+                    &mu,
+                    rho_bilaterals,
+                    &previous,
+                )
             } else {
-                Admm::solve_contacts
-            };
-            solve(&solver, &diagonal, &vector, &mut constraints, &mu).map(|s| {
+                let solve = if fast {
+                    Admm::solve_nesterov_mixed
+                } else {
+                    Admm::solve_mixed
+                };
+                solve(
+                    &solver,
+                    &diagonal,
+                    &vector,
+                    &mut constraints,
+                    &mu,
+                    rho_bilaterals,
+                )
+            }
+            .map(|s| {
                 let header = [
                     s.iterations as f64,
                     s.primal,

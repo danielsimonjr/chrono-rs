@@ -22,6 +22,7 @@ enum Kind {
     },
     Steering {
         neutral: Vec3,
+        speed_limit: Option<f64>,
         travel: f64,
         input: f64,
     },
@@ -156,6 +157,7 @@ impl Drive {
             return None;
         }
         drive.kind = Kind::Steering {
+            speed_limit: None,
             neutral,
             travel,
             input: 0.,
@@ -205,6 +207,19 @@ impl Drive {
         true
     }
 
+    /// Bound position correction along the rack axis in m/s, leaving the
+    /// commanded target unchanged. Pass None for an unconstrained rate.
+    pub fn set_rack_speed_limit(&mut self, limit: Option<f64>) -> bool {
+        let Kind::Steering { speed_limit, .. } = &mut self.kind else {
+            return false;
+        };
+        if limit.is_some_and(|speed| !speed.is_finite() || speed <= 0.) {
+            return false;
+        }
+        *speed_limit = limit;
+        true
+    }
+
     pub fn steering_state(&self, bodies: &[Body]) -> Option<SteeringState> {
         let (first, second) = frames(self.a, self.b, bodies)?;
         let chassis = &bodies[self.a];
@@ -241,6 +256,7 @@ impl Drive {
                 neutral,
                 travel,
                 input,
+                ..
             } => {
                 let displacement = self
                     .axis_a
@@ -383,7 +399,13 @@ impl Drive {
             if !speed.is_finite() {
                 return Err(());
             }
-            speed
+            match self.kind {
+                Kind::Steering {
+                    speed_limit: Some(limit),
+                    ..
+                } => speed.clamp(-limit, limit),
+                _ => speed,
+            }
         } else {
             self.speed
         };

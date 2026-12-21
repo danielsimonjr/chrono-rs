@@ -9,6 +9,12 @@ namespace ChronoRs {
         public double Time, X, Y, Z, Vx, Vy, Vz;
     }
 
+    // Local-to-world unit quaternion and world angular velocity in rad/s.
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Rotation {
+        public double Time, W, X, Y, Z, Wx, Wy, Wz;
+    }
+
     // Net contact force and moment in world axes about the current center of mass.
     [StructLayout(LayoutKind.Sequential)]
     public struct Wrench {
@@ -44,6 +50,10 @@ namespace ChronoRs {
         static extern int chrono_rs_step(uint world, double dt);
         [DllImport(Lib, CallingConvention = C)]
         static extern Motion chrono_rs_motion(uint world, uint body);
+        [DllImport(Lib, CallingConvention = C)]
+        static extern Rotation chrono_rs_rotation(uint world, uint body);
+        [DllImport(Lib, CallingConvention = C)]
+        static extern int chrono_rs_contact_resistance(uint world, uint body, double rolling, double spinning);
 
         [DllImport(Lib, CallingConvention = C)]
         static extern uint chrono_rs_mesh_begin();
@@ -199,6 +209,22 @@ namespace ChronoRs {
             int ok = chrono_rs_step(handle, dt);
             GC.KeepAlive(this);
             if (ok == 0) throw new InvalidOperationException("Simulation step failed");
+        }
+
+        // NSC rolling and spinning lengths in metres. Each pair uses the smaller values.
+        public void SetContactResistance(int id, double rolling = 0, double spinning = 0) {
+            if (id < 0) throw new ArgumentOutOfRangeException("id");
+            int ok = chrono_rs_contact_resistance(handle, (uint)id, rolling, spinning);
+            GC.KeepAlive(this);
+            if (ok == 0) throw new ArgumentException("Invalid body or contact resistance");
+        }
+
+        public Rotation GetRotation(int id) {
+            if (id < 0) throw new ArgumentOutOfRangeException("id");
+            Rotation state = chrono_rs_rotation(handle, (uint)id);
+            GC.KeepAlive(this);
+            if (Double.IsNaN(state.Time)) throw new ArgumentException("Unknown body or closed world");
+            return state;
         }
 
         public Motion GetMotion(int id) {

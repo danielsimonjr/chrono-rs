@@ -1,6 +1,6 @@
 //! Native dynamics for archived rotation motors.
 
-use super::{functions::Functions, AngleMotor, Motor};
+use super::{anchor::Anchor, functions::Functions, AngleMotor, Motor};
 use crate::{
     drive::Drive,
     joints::Joint,
@@ -23,6 +23,7 @@ struct SaveState {
 #[derive(Clone, Debug)]
 pub struct Simulation {
     system: System,
+    anchors: Option<Vec<Anchor>>,
     drives: Vec<usize>,
     functions: Functions,
     commands: Vec<u32>,
@@ -149,13 +150,20 @@ impl Simulation {
             system.add_body(body);
         }
 
-        let mut drives = Vec::with_capacity(motors.len());
+        let anchors = motors
+            .iter()
+            .any(|m| Motor::displaced(&m.local))
+            .then(|| motors.iter().copied().map(Anchor::new).collect());
+        // Displaced markers require the full mate Jacobian in the second
+        // marker's moving frame. Centered systems can keep hinge/drive rows.
+        let centered = if anchors.is_some() { &[][..] } else { motors };
+        let mut drives = Vec::with_capacity(centered.len());
         for &Motor {
             first,
             second,
             frame,
             ..
-        } in motors
+        } in centered
         {
             let bodies = system.bodies();
             let axis = frame.rotation.normalized().rotate(Vec3::Z);
@@ -170,6 +178,7 @@ impl Simulation {
         }
         Some(Self {
             system,
+            anchors,
             drives,
             functions,
             commands: motors.iter().map(|m| m.function).collect(),
@@ -194,8 +203,12 @@ impl Simulation {
     /// Attach the validated source once, after restoring the clock.
     pub(super) fn with_archive(mut self, source: Object) -> Option<Self> {
         let sys = source.object("sys")?;
-        if !self.angle_drives.is_empty() {
+        if self.anchors.is_some() || !self.angle_drives.is_empty() {
             self.recovery_speed = sys.number("max_penetration_recovery_speed")?;
+        }
+        // The checkpoint reader currently supports centered rotors only.
+        if self.anchors.is_some() {
+            return Some(self);
         }
         let steps = u64::from(sys.id("stepcount")?);
         let links = sys.object("assembly")?.objects("links")?;
@@ -215,7 +228,8 @@ impl Simulation {
         Some(self)
     }
 
-    /// Serialize the latest accepted state. Requires a successful step since
+    /// Serialize the latest accepted state of a centered assembly. Displaced
+    /// anchors cannot be checkpointed. Requires a successful step since
     /// loading, including when the source was itself a checkpoint. An archive
     /// format limit can prevent export without interrupting the simulation.
     /// In particular, moving an angle motor by at least half a turn in one
@@ -266,6 +280,30 @@ impl Simulation {
             return None;
         }
         let mut speeds = self.functions.commands(&self.commands, t)?;
+        if let Some(anchors) = &self.anchors {
+            let ids = self.angle_drives.iter().map(|&(i, _)| self.commands[i]);
+            let mut targets = self.functions.angle_commands(ids, t, end)?.into_iter();
+            let mut trial = anchors.clone();
+            let mut bodies = self.bodies().to_vec();
+            for (motor, speed) in trial.iter_mut().zip(speeds) {
+                let target = motor.command(speed, &mut targets, dt)?;
+                motor.step(
+                    &mut bodies,
+                    self.system.gravity,
+                    target,
+                    self.recovery_speed,
+                    dt,
+                )?;
+            }
+            let mut system = System::new(self.system.gravity);
+            system.initialize_time(end)?;
+            for body in bodies {
+                system.add_body(body);
+            }
+            self.anchors = Some(trial);
+            self.system = system;
+            return Some(());
+        }
         if self.angle_drives.is_empty() {
             Self::advance(&mut self.system, &self.drives, &speeds, dt)?;
         } else {
@@ -325,6 +363,9 @@ impl Simulation {
     /// Signed torque on the first body in N m, indexed by archive motor order.
     /// Zero before the first step.
     pub fn torque(&self, index: usize) -> Option<f64> {
+        if let Some(anchors) = &self.anchors {
+            return Some(anchors.get(index)?.torque);
+        }
         let joint = *self.drives.get(index)?;
         // The archive clock may already be positive when this simulation
         // starts. No solved reaction exists until its first successful step.
@@ -350,6 +391,7 @@ mod tests {
         tilted.inertia = Vec3::new(3., 4., 5.);
         let motors = [
             Motor {
+                local: [Frame::IDENTITY; 2],
                 first: 0,
                 second: 1,
                 frame: Frame::IDENTITY,
@@ -358,6 +400,7 @@ mod tests {
                 angle: None,
             },
             Motor {
+                local: [Frame::IDENTITY; 2],
                 first: 2,
                 second: 0,
                 frame: Frame::new(tilted.position, tilted.orientation),

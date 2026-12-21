@@ -199,3 +199,42 @@ pub extern "C" fn chrono_rs_motion(handle: u32, id: u32) -> Motion {
         vz: 0.,
     })
 }
+
+/// A single atomic read of a body's orientation (WXYZ) and angular velocity
+/// in world axes (rad/s). Separate from [Motion] to preserve its ABI.
+#[derive(Debug, Clone, Copy, Default)]
+#[repr(C)]
+pub struct Rotation {
+    pub time: f64,
+    pub w: f64,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub wx: f64,
+    pub wy: f64,
+    pub wz: f64,
+}
+
+/// Unknown body or world returns a nonfinite timestamp.
+#[no_mangle]
+pub extern "C" fn chrono_rs_rotation(handle: u32, id: u32) -> Rotation {
+    with_world(handle, |system| {
+        let body = system.body(id as usize)?;
+        let q = body.orientation;
+        let omega = body.angular_velocity;
+        Some(Rotation {
+            time: system.time(),
+            w: q.w,
+            x: q.x,
+            y: q.y,
+            z: q.z,
+            wx: omega.x,
+            wy: omega.y,
+            wz: omega.z,
+        })
+    })
+    .unwrap_or(Rotation {
+        time: f64::NAN,
+        ..Default::default()
+    })
+}

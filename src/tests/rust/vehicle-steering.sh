@@ -1,11 +1,20 @@
 #!/usr/bin/env bash
-# Usage: bash vehicle-steering.sh BUILD OUT
+# Usage: bash vehicle-steering.sh BUILD OUT [--free]
 # Fixed HMMWV steering bench, using ChDoubleWishboneReduced.cpp geometry.
 # Headerless cpp.csv: step,time,input,rack Y, then for left and right
 # wheel center XYZ, yaw (rad), shock length and force, tie tension, shaft
 # speed and GetTorqueReactionOnShaft multiplier. The shaft Jacobian row
 # coefficient is -1, so applied shaft reaction torque is -multiplier.
+# --free adds a rear axle and free chassis under unequal prescribed loads.
+# free.csv (0.05 sweep) and limited.csv (0.08 sweep reaching the default
+# motor correction clamp) use the same layout.
+# Columns: step,time,input,relative rack Y, COM xyz, quaternion wxyz,
+# velocity xyz, world angular velocity xyz, then FL FR RL RR blocks:
+# chassis REF wheel center xyz and relative velocity xyz, hub yaw and
+# world camber (ChWheelTestRig), shock length and force, tie tension,
+# shaft speed and shaft multiplier. 69 columns.
 set -euo pipefail
+case ${3:-} in ""|--free) ;; *) echo "unknown mode: $3" >&2; exit 1;; esac
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
@@ -16,7 +25,7 @@ eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/vehicle-steering.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 cat > "$tmp/reference.cpp" <<'CPP'
-#include <array>
+#include <vector>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
@@ -49,6 +58,7 @@ ChVector3d xyz(const rapidjson::Value& v) {
 
 struct Side {
     std::shared_ptr<ChBody> wheel;
+    unsigned accumulator;
     std::shared_ptr<ChLinkTSDA> shock;
     std::shared_ptr<ChLinkDistance> tie;
     std::shared_ptr<ChShaft> shaft;
@@ -56,22 +66,39 @@ struct Side {
 };
 
 int main(int argc, char** argv) {
-    if (argc != 4) return 1;
+    if (argc != 4 && argc != 7) return 1;
+    const bool mobile = argc == 7;
+    const double amplitude = mobile ? std::stod(argv[6]) : .08;
     auto steering = read_json(argv[1]);
     auto front = read_json(argv[2]);
     auto rim = read_json(argv[3]);
+    auto rear = mobile ? read_json(argv[4]) : rapidjson::Document();
+    const double half = mobile ? 1.688965 : 0.;  // HMMWV axle mounts
+    const ChVector3d velocity(mobile ? 3. : 0., 0., 0.);
     ChSystemNSC sys;
     sys.SetSolver(std::make_shared<ChSolverSparseQR>());
-    sys.SetGravitationalAcceleration(VNULL);
+    sys.SetGravitationalAcceleration({0, 0, mobile ? -9.81 : 0.});
     sys.SetTimestepperType(ChTimestepper::Type::EULER_IMPLICIT_LINEARIZED);
     auto chassis = chrono_types::make_shared<ChBody>();
-    chassis->SetFixed(true);
+    ChVector3d com(0, 0, 0);
+    if (mobile) {
+        auto data = read_json(argv[5]);
+        const auto& part = data["Components"][0];
+        com = xyz(part["Centroidal Frame"]["Location"]);
+        chassis->SetMass(part["Mass"].GetDouble());
+        chassis->SetInertiaXX(xyz(part["Moments of Inertia"]));
+        chassis->SetPos(com);
+        chassis->SetPosDt(velocity);
+    } else {
+        chassis->SetFixed(true);
+    }
     sys.AddBody(chassis);
     auto body = [&](const rapidjson::Value& spec, ChVector3d position) {
         auto part = chrono_types::make_shared<ChBody>();
         part->SetMass(spec["Mass"].GetDouble());
         part->SetInertiaXX(xyz(spec["Inertia"]));
         part->SetPos(position);
+        part->SetPosDt(velocity);
         sys.AddBody(part);
         return part;
     };
@@ -79,6 +106,7 @@ int main(int argc, char** argv) {
     const auto& pinion = steering["Pinion"];
     double travel = -pinion["Radius"].GetDouble() * pinion["Maximum Angle (deg)"].GetDouble() * CH_PI / 180;
     auto mount = xyz(front["Tierod"]["Location Chassis"]);
+    mount.x() += half;
     mount.y() = 0;
     auto rack = body(steering["Steering Link"], mount);
     auto motor = chrono_types::make_shared<ChLinkMotorLinearPosition>();
@@ -86,18 +114,21 @@ int main(int argc, char** argv) {
     motor->Initialize(rack, chassis, ChFramed(mount, QuatFromAngleX(-CH_PI_2)));
     motor->SetMotionFunction(command);
     sys.AddLink(motor);
-    std::array<Side, 2> sides;
-    for (int i = 0; i < 2; ++i) {
+    std::vector<Side> sides(mobile ? 4 : 2);
+    for (size_t i = 0; i < sides.size(); ++i) {
+        const auto& axle = i < 2 ? front : rear;
         auto& s = sides[i];
-        auto point = [i](const rapidjson::Value& v) {
+        auto point = [i, half](const rapidjson::Value& v) {
             auto p = xyz(v);
-            if (i) p.y() *= -1;
+            if (i % 2) p.y() *= -1;
+            p.x() += i < 2 ? half : -half;
             return p;
         };
-        auto upright = body(front["Upright"], point(front["Upright"]["COM"]));
-        s.wheel = body(front["Spindle"], point(front["Spindle"]["COM"]));
+        auto upright = body(axle["Upright"], point(axle["Upright"]["COM"]));
+        s.wheel = body(axle["Spindle"], point(axle["Spindle"]["COM"]));
         s.wheel->SetMass(s.wheel->GetMass() + rim["Mass"].GetDouble());
         s.wheel->SetInertiaXX(s.wheel->GetInertiaXX() + xyz(rim["Inertia"]));
+        if (mobile) s.accumulator = s.wheel->AddAccumulator();
         auto hub = chrono_types::make_shared<ChLinkRevolute>();
         hub->Initialize(s.wheel, upright, ChFramed(s.wheel->GetPos(), QuatFromAngleX(CH_PI_2)));
         sys.AddLink(hub);
@@ -108,11 +139,11 @@ int main(int argc, char** argv) {
             return link;
         };
         for (auto name : {"Upper Control Arm", "Lower Control Arm"}) {
-            rod(chassis, front[name], "Location Chassis Front");
-            rod(chassis, front[name], "Location Chassis Back");
+            rod(chassis, axle[name], "Location Chassis Front");
+            rod(chassis, axle[name], "Location Chassis Back");
         }
-        s.tie = rod(rack, front["Tierod"], "Location Chassis");
-        const auto& shock = front["Shock"];
+        s.tie = rod(i < 2 ? rack : chassis, axle["Tierod"], "Location Chassis");
+        const auto& shock = axle["Shock"];
         s.shock = chrono_types::make_shared<ChLinkTSDA>();
         s.shock->Initialize(chassis, upright, false, point(shock["Location Chassis"]), point(shock["Location Upright"]));
         s.shock->SetRestLength(shock["Free Length"].GetDouble());
@@ -120,28 +151,58 @@ int main(int argc, char** argv) {
         s.shock->SetDampingCoefficient(shock["Damping Coefficient"].GetDouble());
         sys.AddLink(s.shock);
         s.shaft = chrono_types::make_shared<ChShaft>();
-        s.shaft->SetInertia(front["Axle"]["Inertia"].GetDouble());
+        s.shaft->SetInertia(axle["Axle"]["Inertia"].GetDouble());
         sys.AddShaft(s.shaft);
         s.coupling = chrono_types::make_shared<ChShaftBodyRotation>();
         s.coupling->Initialize(s.shaft, s.wheel, -VECT_Y);
         sys.Add(s.coupling);
     }
     std::cout << std::setprecision(17);
-    for (int step = 1; step <= 320; ++step) {
-        double u = std::sin(CH_2PI * step / 320);
-        double input = .08 * u*u*u;
+    const int steps = mobile ? 160 : 320;
+    for (int step = 1; step <= steps; ++step) {
+        double u = std::sin(CH_2PI * step / steps);
+        double input = amplitude * u * u * u;
         command->SetConstant(input * travel);
-        sides[0].shaft->SetAppliedLoad(step <= 160 ? -30 : 10);
-        sides[1].shaft->SetAppliedLoad(step <= 160 ? -50 : 20);
+        const double torque[] = {-30, -50, -40, -45};
+        const double brake[] = {10, 20, 15, 12};
+        const double load[] = {6200, 5500, 5200, 5900};
+        for (size_t i = 0; i < sides.size(); ++i) {
+            auto& s = sides[i];
+            s.shaft->SetAppliedLoad(step <= steps / 2 ? torque[i] : brake[i]);
+            if (mobile) {
+                s.wheel->EmptyAccumulator(s.accumulator);
+                s.wheel->AccumulateForce(s.accumulator, {0, 0, load[i]}, s.wheel->GetPos(), false);
+            }
+        }
         sys.ForceUpdate();  // Refresh the prescribed rack position before the solve.
         if (!sys.DoStepDynamics(.0005)) throw std::runtime_error("integration failed");
         if (step != 1 && step % 8) continue;
-        std::cout << step << ',' << sys.GetChTime() << ',' << input << ',' << rack->GetPos().y();
+        auto vec = [](const ChVector3d& p) { std::cout << ',' << p.x() << ',' << p.y() << ',' << p.z(); };
+        std::cout << step << ',' << sys.GetChTime() << ',' << input << ','
+                  << chassis->TransformPointParentToLocal(rack->GetPos()).y();
+        if (mobile) {
+            vec(chassis->GetPos());
+            auto q = chassis->GetRot();
+            std::cout << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3();
+            vec(chassis->GetPosDt());
+            vec(chassis->GetAngVelParent());
+        }
         for (auto& s : sides) {
             auto p = s.wheel->GetPos();
             auto axis = s.wheel->GetRot().Rotate(VECT_Y);
-            std::cout << ',' << p.x() << ',' << p.y() << ',' << p.z() << ',' << std::atan2(-axis.x(), axis.y())
-                      << ',' << s.shock->GetLength() << ',' << s.shock->GetForce() << ',' << s.tie->GetReaction2().force.x()
+            if (mobile) {
+                vec(chassis->TransformPointParentToLocal(p) + com);
+                auto v = s.wheel->GetPosDt() - chassis->GetPosDt() -
+                         Vcross(chassis->GetAngVelParent(), p - chassis->GetPos());
+                vec(chassis->TransformDirectionParentToLocal(v));
+                // ChWheelTestRig::CalcHubYaw and GetCamberAngle use different frames.
+                auto dir = chassis->TransformDirectionParentToLocal(axis);
+                std::cout << ',' << std::atan2(-dir.x(), dir.y()) << ',' << std::atan(-axis.z());
+            } else {
+                vec(p);
+                std::cout << ',' << std::atan2(-axis.x(), axis.y());
+            }
+            std::cout << ',' << s.shock->GetLength() << ',' << s.shock->GetForce() << ',' << s.tie->GetReaction2().force.x()
                       << ',' << s.shaft->GetPosDt() << ',' << s.coupling->GetTorqueReactionOnShaft();
         }
         std::cout << '\n';
@@ -152,5 +213,11 @@ CPP
     -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
 data="$root/data/vehicle/hmmwv"
-"$tmp/reference" "$data/steering/HMMWV_RackPinion.json" \
-    "$data/suspension/HMMWV_DoubleWishboneReducedFront.json" "$data/wheel/HMMWV_Wheel.json" > "$out/cpp.csv"
+parts=("$data/steering/HMMWV_RackPinion.json" "$data/suspension/HMMWV_DoubleWishboneReducedFront.json" "$data/wheel/HMMWV_Wheel.json")
+if [[ ${3:-} == --free ]]; then
+    parts+=("$data/suspension/HMMWV_DoubleWishboneReducedRear.json" "$data/chassis/HMMWV_Chassis.json")
+    "$tmp/reference" "${parts[@]}" .05 > "$out/free.csv"
+    "$tmp/reference" "${parts[@]}" .08 > "$out/limited.csv"
+else
+    "$tmp/reference" "${parts[@]}" > "$out/cpp.csv"
+fi

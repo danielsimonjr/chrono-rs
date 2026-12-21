@@ -1,6 +1,6 @@
-//! Cold-start BASIC and NESTEROV iterations from ChSolverADMM.cpp (Alessandro Tasora,
+//! BASIC and NESTEROV iterations from ChSolverADMM.cpp (Alessandro Tasora,
 //! Project Chrono, BSD-3-Clause). Eliminate diagonal mass analytically and
-//! factor the regularized contact Schur matrix instead of the full KKT matrix.
+//! factor the regularized constraint Schur matrix instead of the full KKT matrix.
 use super::{cone, finite, prepare_rows, Constraint, SolveError};
 use crate::dense::{Cholesky, MAX_DOF};
 
@@ -45,10 +45,11 @@ fn inf(v: &[f64]) -> f64 {
     v.iter().fold(0_f64, |m, a| m.max(a.abs()))
 }
 
-fn factor(matrix: &[f64], n: usize, shift: f64) -> Result<Cholesky, SolveError> {
+fn factor(matrix: &[f64], penalty: &[f64], sigma: f64) -> Result<Cholesky, SolveError> {
+    let n = penalty.len();
     let mut a = matrix.to_vec();
     for i in 0..n {
-        a[i * n + i] += shift;
+        a[i * n + i] += penalty[i] + sigma;
     }
     Cholesky::new(&a).map_err(|_| SolveError::NumericalOverflow)
 }
@@ -86,8 +87,18 @@ impl Momentum {
     }
 }
 
+struct Mode<'a> {
+    fast: bool,
+    rho_bilaterals: f64,
+    warm: Option<&'a [f64]>,
+}
+
 impl Admm {
-    /// Up to 85 normal/U/V triples. Each row contributes its own diagonal
+    /// Chrono's default lock penalty, independent of contact step adjustment.
+    pub const DEFAULT_RHO_BILATERALS: f64 = 1e-9;
+
+    /// Leading bilateral rows followed by one normal/U/V triple per friction
+    /// coefficient (256 rows total). Each row contributes its own diagonal
     /// compliance. As in Chrono, even an exhausted solve returns the KKT
     /// impulses in rows, which may still violate the cone. On errors the
     /// caller's multipliers are unchanged.
@@ -98,7 +109,7 @@ impl Admm {
         rows: &mut [Constraint],
         friction: &[f64],
     ) -> Result<AdmmSolution, SolveError> {
-        self.iterate(inv, free, rows, friction, false)
+        self.solve_mixed(inv, free, rows, friction, Self::DEFAULT_RHO_BILATERALS)
     }
 
     /// Chrono NESTEROV with the same data layout as [Self::solve_contacts].
@@ -112,7 +123,102 @@ impl Admm {
         rows: &mut [Constraint],
         friction: &[f64],
     ) -> Result<AdmmSolution, SolveError> {
-        self.iterate(inv, free, rows, friction, true)
+        self.solve_nesterov_mixed(inv, free, rows, friction, Self::DEFAULT_RHO_BILATERALS)
+    }
+
+    /// BASIC with a custom positive lock penalty. All rows before the
+    /// trailing contact triples must be unbounded. A small lock penalty
+    /// reduces the dual norm even on the first solve, as in ChSolverADMM.
+    pub fn solve_mixed(
+        &self,
+        inv: &[f64],
+        free: &[f64],
+        rows: &mut [Constraint],
+        friction: &[f64],
+        rho_bilaterals: f64,
+    ) -> Result<AdmmSolution, SolveError> {
+        self.iterate(
+            inv,
+            free,
+            rows,
+            friction,
+            Mode {
+                rho_bilaterals,
+                fast: false,
+                warm: None,
+            },
+        )
+    }
+
+    /// NESTEROV with the layout and lock penalty of [Self::solve_mixed].
+    pub fn solve_nesterov_mixed(
+        &self,
+        inv: &[f64],
+        free: &[f64],
+        rows: &mut [Constraint],
+        friction: &[f64],
+        rho_bilaterals: f64,
+    ) -> Result<AdmmSolution, SolveError> {
+        self.iterate(
+            inv,
+            free,
+            rows,
+            friction,
+            Mode {
+                rho_bilaterals,
+                fast: true,
+                warm: None,
+            },
+        )
+    }
+
+    /// Repeat a BASIC solve with the previous solver velocity and the
+    /// impulses in `rows`. The new free velocity is independent of the
+    /// previous solution. The caller must preserve DOF and row order.
+    pub fn solve_warm(
+        &self,
+        inv: &[f64],
+        free: &[f64],
+        rows: &mut [Constraint],
+        friction: &[f64],
+        rho_bilaterals: f64,
+        previous: &[f64],
+    ) -> Result<AdmmSolution, SolveError> {
+        self.iterate(
+            inv,
+            free,
+            rows,
+            friction,
+            Mode {
+                rho_bilaterals,
+                fast: false,
+                warm: Some(previous),
+            },
+        )
+    }
+
+    /// Repeat a NESTEROV solve with the inputs of [Self::solve_warm].
+    /// Momentum and adaptive contact penalties restart on each call.
+    pub fn solve_nesterov_warm(
+        &self,
+        inv: &[f64],
+        free: &[f64],
+        rows: &mut [Constraint],
+        friction: &[f64],
+        rho_bilaterals: f64,
+        previous: &[f64],
+    ) -> Result<AdmmSolution, SolveError> {
+        self.iterate(
+            inv,
+            free,
+            rows,
+            friction,
+            Mode {
+                rho_bilaterals,
+                fast: true,
+                warm: Some(previous),
+            },
+        )
     }
 
     fn iterate(
@@ -121,11 +227,21 @@ impl Admm {
         free: &[f64],
         rows: &mut [Constraint],
         friction: &[f64],
-        fast: bool,
+        mode: Mode<'_>,
     ) -> Result<AdmmSolution, SolveError> {
+        let Mode {
+            rho_bilaterals,
+            fast,
+            warm,
+        } = mode;
+        if warm.is_some_and(|v| v.len() != free.len() || !v.iter().all(|x| x.is_finite())) {
+            return Err(SolveError::InvalidState);
+        }
         let n = rows.len();
         if n > MAX_DOF
-            || friction.len().checked_mul(3) != Some(n)
+            || friction.len() > n / 3
+            || !rho_bilaterals.is_finite()
+            || rho_bilaterals <= 0.
             || self.max_iterations == 0
             || self.rho <= 0.
             || [
@@ -139,9 +255,15 @@ impl Admm {
         {
             return Err(SolveError::InvalidSettings);
         }
+        let joints = n - 3 * friction.len();
+        for (i, c) in rows[..joints].iter().enumerate() {
+            if c.lower != f64::NEG_INFINITY || c.upper != f64::INFINITY {
+                return Err(SolveError::InvalidConstraint(i));
+            }
+        }
         let mu: Vec<_> = friction.iter().map(|&v| [v, 0., 0.]).collect();
-        cone::validate_layout(rows, 0, &mu)?;
-        let mut velocity = prepare_rows(inv, free, rows, false, 0)?.velocity;
+        cone::validate_layout(rows, joints, &mu)?;
+        let mut velocity = prepare_rows(inv, free, rows, false, joints)?.velocity;
         let mut s = AdmmSolution {
             velocity: Vec::new(),
             iterations: 0,
@@ -172,35 +294,47 @@ impl Admm {
             }
         }
         let mut rho = self.rho;
-        let mut system = factor(&matrix, n, rho + self.sigma)?;
+        let mut penalty = vec![rho; n];
+        penalty[..joints].fill(rho_bilaterals);
+        let mut system = factor(&matrix, &penalty, self.sigma)?;
         let mut z = vec![0.; n];
         let mut y = vec![0.; n];
         let mut rhs = vec![0.; n];
         let mut lambda = vec![0.; n];
+        if let Some(previous) = warm {
+            // ChSolverADMM seeds z with unprojected impulses. Rebuild the
+            // dual using the *previous* velocity and the current Jacobian,
+            // bias and compliance. Chrono stores E = -diag(compliance).
+            for (i, row) in rows.iter().enumerate() {
+                lambda[i] = finite(row.lambda)?;
+                z[i] = row.lambda;
+                y[i] = -row.residual(previous, row.lambda)?;
+            }
+        }
         let mut dl = vec![0.; n];
         let mut dy = vec![0.; n];
         let mut momentum = Momentum {
             alpha: 1.,
             previous: 1e10,
         };
-        let project = |out: &mut [f64], l: &[f64], y: &[f64], rho: f64| {
+        let project = |out: &mut [f64], l: &[f64], y: &[f64], penalty: &[f64]| {
             for i in 0..n {
-                out[i] = l[i] + y[i] / rho;
+                out[i] = finite(l[i] + y[i] / penalty[i])?;
             }
-            cone::project(out, &mu, |i| -rows[i].lower)
+            cone::project(&mut out[joints..], &mu, |i| -rows[joints + i].lower)
         };
         for iter in 0..self.max_iterations {
             if fast {
-                project(&mut z, &lambda, &y, rho)?;
+                project(&mut z, &lambda, &y, &penalty)?;
             }
             for i in 0..n {
-                rhs[i] = load[i] + (rho + self.sigma) * z[i] - y[i];
+                rhs[i] = load[i] + (penalty[i] + self.sigma) * z[i] - y[i];
             }
             let trial = system
                 .solve(&rhs)
                 .map_err(|_| SolveError::NumericalOverflow)?;
             if !fast {
-                project(&mut rhs, &trial, &y, rho)?;
+                project(&mut rhs, &trial, &y, &penalty)?;
                 // Keep old z in rhs for the BASIC dual residual.
                 std::mem::swap(&mut rhs, &mut z);
             }
@@ -210,7 +344,7 @@ impl Admm {
             for i in 0..n {
                 let diff = finite(trial[i] - z[i])?;
                 let old = y[i];
-                y[i] = finite(old + rho * diff)?;
+                y[i] = finite(old + penalty[i] * diff)?;
                 let change = if fast {
                     dy[i] = y[i] - old;
                     dl[i] = trial[i] - lambda[i];
@@ -219,7 +353,7 @@ impl Admm {
                     z[i] - rhs[i]
                 };
                 s.primal = s.primal.max(diff.abs());
-                s.dual = s.dual.max(finite(rho * change)?.abs());
+                s.dual = s.dual.max(finite(penalty[i] * change)?.abs());
             }
             lambda = trial;
             if s.primal < self.primal_tolerance && s.dual < self.dual_tolerance {
@@ -233,7 +367,7 @@ impl Admm {
                     y[i] = finite(y[i] + weight * dy[i])?;
                 }
             }
-            if self.adaptive && iter % 5 == 0 && iter + 1 < self.max_iterations {
+            if self.adaptive && joints < n && iter % 5 == 0 && iter + 1 < self.max_iterations {
                 // There is no imbalance to correct at equilibrium. In a
                 // fixed-iteration run repeated shrinking would underflow rho.
                 if s.primal == 0. && s.dual == 0. {
@@ -249,7 +383,8 @@ impl Admm {
                     if rho == 0. {
                         return Err(SolveError::NumericalOverflow);
                     }
-                    system = factor(&matrix, n, rho + self.sigma)?;
+                    penalty[joints..].fill(rho);
+                    system = factor(&matrix, &penalty, self.sigma)?;
                 }
             }
         }

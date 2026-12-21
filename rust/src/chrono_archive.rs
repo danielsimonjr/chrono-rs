@@ -1,12 +1,13 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
 //! ChSystemNSC JSON motor assemblies following demo_CH_archive.cpp.
 //!
-//! Read initial angle or speed motor assemblies and resume centered rotors
-//! from a completed step.
+//! Read initial angle or speed motor assemblies, including displaced
+//! anchors on grounded rotors. Resume centered rotors from a completed step.
 //! Object identities and shared command functions survive export. A simulation
 //! is independent of the saved assembly. Use [SystemArchive::to_json] to
 //! export that assembly or [Simulation::checkpoint_json] to save a new step.
 
+mod anchor;
 mod body;
 mod functions;
 mod sequence;
@@ -306,8 +307,9 @@ struct AngleMotor {
     offset: f64,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Motor {
+    local: [Frame; 2],
     id: u32,
     first: usize,
     second: usize,
@@ -317,13 +319,18 @@ struct Motor {
 }
 
 impl Motor {
+    // Retain the original centering tolerance for checkpoint compatibility.
+    fn displaced(markers: &[Frame; 2]) -> bool {
+        markers.iter().any(|f| f.position.norm() > 1e-12)
+    }
+
     fn endpoints(
         o: &Object,
         indices: &BTreeMap<u32, usize>,
         bodies: &[Body],
-    ) -> Option<[(usize, Frame, Quat); 2]> {
-        // ChLinkMate stores joint frames relative to each body. Only centered
-        // rotors about local Z with coincident reference frames are supported.
+    ) -> Option<[(usize, Frame, Frame); 2]> {
+        // ChLinkMate stores joint frames relative to each body. Support local Z
+        // motors, including mounts displaced from the center of mass.
         let endpoint = |body_key: &str, frame_key: &str| {
             let index = *indices.get(&o.object(body_key)?.id("_reference_ID")?)?;
             let record = o.object(frame_key)?;
@@ -331,12 +338,14 @@ impl Motor {
                 return None;
             }
             let local = frame(record.object("m_csys")?)?;
-            if local.position.norm() > 1e-12
-                || (local.rotation.rotate(Vec3::Z) - Vec3::Z).norm() > 1e-12
-            {
+            if (local.rotation.rotate(Vec3::Z) - Vec3::Z).norm() > 1e-12 {
                 return None;
             }
-            Some((index, bodies[index].frame() * local, local.rotation))
+            let global = bodies[index].frame() * local;
+            global
+                .position
+                .is_finite()
+                .then_some((index, global, local))
         };
         Some([
             endpoint("m_body1", "m_frame1")?,
@@ -406,7 +415,7 @@ impl Motor {
             "ChLinkMotorRotationAngle" if !o.contains("avoid_angle_drift") => Some(AngleMotor {
                 first,
                 second,
-                markers: [local_a, local_b],
+                markers: [local_a.rotation, local_b.rotation],
                 offset,
             }),
             _ => return None,
@@ -417,6 +426,7 @@ impl Motor {
         let relative = b.rotation.conjugate() * a.rotation;
         let residual = relative * Quat::from_axis_angle(Vec3::Z, -angle);
         if first == second
+            || (time > 0. && Self::displaced(&[local_a, local_b]))
             || (a.position - b.position).norm() > 1e-12
             || residual.w < 0.
             || residual.vector().norm() > 1e-12
@@ -428,6 +438,7 @@ impl Motor {
             first,
             second,
             frame: a,
+            local: [local_a, local_b],
             function: functions.read(o.object("m_func")?)?,
             angle: angle_motor,
         })
@@ -603,7 +614,7 @@ impl SystemArchive {
         *self = next;
         true
     }
-    /// Instantiate independent centered flywheels. Each step samples the
+    /// Instantiate independent grounded rotors. Each step samples the
     /// command graph at the current time. Angle motor reactions also use
     /// the outgoing target after the clock advances.
     pub fn simulation(&self) -> Option<Simulation> {

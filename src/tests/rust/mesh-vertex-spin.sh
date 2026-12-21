@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# bash mesh-vertex-spin.sh BUILD OUT (Chrono_core shared build, default float Bullet)
+# bash mesh-vertex-spin.sh BUILD OUT [--resistance] (Chrono_core shared build, default float Bullet)
+# With --resistance, use NSC only and include rolling and spinning couples.
 # Run the same spinning tip against a three-face socket and a flat fan.
 # Rows: NSC flag, reverse order, step, time, contact count, then for each of
 # tip and plate: position, quaternion (wxyz), velocity, world angular velocity,
-# contact force and torque at updated COM. Each hit adds signed distance,
+# contact force and TOTAL torque at updated COM. Chrono GetContactTorque()
+# includes only lever-arm moments, so add the signed direct couples from
+# ReportAllContacts on each body. Each hit adds signed distance,
 # plate-to-tip normal, plate witness, tip witness, effective radius,
 # force and direct couple on the tip (all vectors in world coordinates).
 set -euo pipefail
@@ -31,6 +34,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <string>
 
 using namespace chrono;
 
@@ -40,10 +44,16 @@ void xyz(const ChVector3d& v) {
 
 struct Report : ChContactContainer::ReportContactCallback {
     ChBody* plate;
+    bool summing = false;
+    ChVector3d tip_couple = VNULL;
     bool OnReportContact(const ChVector3d& a, const ChVector3d& b, const ChMatrix33<>& plane,
                          double gap, double radius, const ChVector3d& force, const ChVector3d& torque,
                          ChContactable* first, ChContactable*, int) override {
         const bool forward = first == plate;
+        if (summing) {
+            tip_couple += (plane * torque) * (forward ? 1. : -1.);
+            return true;
+        }
         std::cout << ',' << gap;
         xyz(forward ? plane.GetAxisX() : -plane.GetAxisX());
         xyz(forward ? a : b);
@@ -55,7 +65,7 @@ struct Report : ChContactContainer::ReportContactCallback {
     }
 };
 
-void run(bool nsc, bool reverse, bool flat) {
+void run(bool nsc, bool reverse, bool flat, bool resistance) {
     constexpr double sweep = 1. / 32;
     constexpr double dt = 1. / 1024;
     std::unique_ptr<ChSystem> system;
@@ -71,6 +81,10 @@ void run(bool nsc, bool reverse, bool flat) {
         material = std::make_shared<ChContactMaterialNSC>();
         material->SetFriction(0.0625f);
         material->SetRestitution(0);
+        if (resistance) {
+            material->SetRollingFriction(1.f / 32);
+            material->SetSpinningFriction(1.f / 64);
+        }
     } else {
         system = std::make_unique<ChSystemSMC>();
         material = std::make_shared<ChContactMaterialSMC>();
@@ -122,6 +136,13 @@ void run(bool nsc, bool reverse, bool flat) {
             throw std::runtime_error("Dynamics step failed");
         std::cout << nsc << ',' << reverse << ',' << step << ',' << system->GetChTime()
                   << ',' << system->GetNumContacts();
+        // Read the independent contact couples before writing the body totals.
+        if (resistance) {
+            report->summing = true;
+            report->tip_couple = VNULL;
+            system->GetContactContainer()->ReportAllContacts(report);
+            report->summing = false;
+        }
         for (const auto& body : {tip, plate}) {
             xyz(body->GetPos());
             auto q = body->GetRot();
@@ -129,21 +150,38 @@ void run(bool nsc, bool reverse, bool flat) {
             xyz(body->GetPosDt());
             xyz(body->GetAngVelParent());
             xyz(body->GetContactForce());
-            xyz(body->GetContactTorque());
+            auto torque = body->GetContactTorque();
+            if (resistance)
+                torque += (body == tip ? 1. : -1.) * report->tip_couple;
+            xyz(torque);
         }
         system->GetContactContainer()->ReportAllContacts(report);
         std::cout << '\n';
     }
 }
 
-int main(int argc, char**) {
+int main(int argc, char** argv) {
+    if (argc != 3) return 2;
     std::cout << std::setprecision(17);
-    for (bool nsc : {false, true})
+    const bool resistance = std::string(argv[1]) == "resistance";
+    const bool flat = std::string(argv[2]) == "flat";
+    for (bool nsc : {false, true}) {
+        if (resistance && !nsc) continue;
         for (bool reverse : {false, true})
-            run(nsc, reverse, argc > 1);
+            run(nsc, reverse, flat, resistance);
+    }
 }
 CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$build" -isystem "$eigen" \
     "$tmp/reference.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-"$tmp/reference" > "$out/mesh-vertex-spin.csv"
-"$tmp/reference" flat > "$out/mesh-vertex-flat.csv"
+case ${3:-} in
+    --resistance)
+        "$tmp/reference" resistance socket > "$out/mesh-vertex-resistance.csv"
+        "$tmp/reference" resistance flat > "$out/mesh-vertex-flat-resistance.csv"
+        ;;
+    "")
+        "$tmp/reference" standard socket > "$out/mesh-vertex-spin.csv"
+        "$tmp/reference" standard flat > "$out/mesh-vertex-flat.csv"
+        ;;
+    *) echo "Expected --resistance" >&2; exit 1 ;;
+esac

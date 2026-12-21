@@ -409,12 +409,89 @@ pub struct JointReaction {
     pub torque: Vec3,
 }
 
+/// World-space load on one body of a joint at the end of a step.
+/// The anchor and mass center are captured with the load, so later changes
+/// to a body's pose cannot change the reported moment arms.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AnchorReaction {
+    /// World position of this body's joint anchor in metres.
+    pub anchor: Vec3,
+    /// Reaction force in newtons.
+    pub force: Vec3,
+    /// Moment about this body's anchor in N·m.
+    pub torque: Vec3,
+    /// World position of this body's center of mass in metres.
+    pub center: Vec3,
+    /// Moment about this body's center of mass in N·m.
+    pub center_torque: Vec3,
+}
+
+impl AnchorReaction {
+    fn new(anchor: Vec3, center: Vec3, force: Vec3, torque: Vec3) -> Result<Self, ()> {
+        let center_torque = torque + (anchor - center).cross(force);
+        if ![anchor, center, force, torque, center_torque]
+            .iter()
+            .all(|v| v.is_finite())
+        {
+            return Err(());
+        }
+        Ok(Self {
+            anchor,
+            center,
+            force,
+            torque,
+            center_torque,
+        })
+    }
+}
+
+/// Keep the accepted pose with each scalar load. The anchor forces can
+/// be recovered on demand without storing redundant force and moment data.
+#[derive(Clone, Debug)]
+pub(crate) struct DistanceSample {
+    pub tension: f64,
+    centers: [Vec3; 2],
+    anchors: [Vec3; 2],
+}
+
+impl DistanceSample {
+    fn new(joint: Joint, bodies: &[Body], tension: f64) -> Self {
+        let (a, b, ra, rb) = match joint {
+            Joint::Distance { a, b, .. } => (a, b, Vec3::ZERO, Vec3::ZERO),
+            Joint::DistanceAt {
+                a,
+                b,
+                local_a,
+                local_b,
+                ..
+            } => (a, b, local_a, local_b),
+            _ => unreachable!(),
+        };
+        Self {
+            tension,
+            centers: [bodies[a].position, bodies[b].position],
+            anchors: [bodies[a].point_to_world(ra), bodies[b].point_to_world(rb)],
+        }
+    }
+
+    pub(crate) fn loads(&self) -> Option<[AnchorReaction; 2]> {
+        let [a, b] = self.anchors;
+        // GetReaction2 is expressed along the updated B-to-A axis.
+        // Vec3::normalized follows Chrono's +X convention at zero length.
+        let force_b = (a - b).normalized() * self.tension;
+        Some([
+            AnchorReaction::new(a, self.centers[0], -force_b, Vec3::ZERO).ok()?,
+            AnchorReaction::new(b, self.centers[1], force_b, Vec3::ZERO).ok()?,
+        ])
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Projection {
     pub drives: Vec<f64>,
     pub sliders: Vec<(usize, JointReaction)>,
     pub universals: Vec<(usize, [UniversalReaction; 2])>,
-    pub distances: Vec<(usize, f64)>,
+    pub distances: Vec<(usize, DistanceSample)>,
     pub stats: Option<SolveStats>,
 }
 
@@ -662,9 +739,11 @@ pub(crate) fn project(
         }
     }
     if constraints.is_empty() {
-        result
-            .distances
-            .extend(distances.into_iter().map(|(id, _)| (id, 0.)));
+        result.distances.extend(
+            distances
+                .into_iter()
+                .map(|(id, _)| (id, DistanceSample::new(joints[id], bodies, 0.))),
+        );
         return Ok(result);
     }
     let (velocity, stats) = if solver == Solver::Apgd {
@@ -831,7 +910,9 @@ pub(crate) fn project(
         if !tension.is_finite() {
             return Err(());
         }
-        result.distances.push((index, tension));
+        result
+            .distances
+            .push((index, DistanceSample::new(joints[index], bodies, tension)));
     }
     for (index, start, [u, v]) in sliders {
         let Joint::Prismatic { a, b, local_a, .. } = joints[index] else {
@@ -885,7 +966,7 @@ mod rev_sph;
 mod screw;
 mod slide;
 mod universal;
-pub use universal::UniversalReaction;
+pub use AnchorReaction as UniversalReaction;
 
 #[cfg(test)]
 mod tests {

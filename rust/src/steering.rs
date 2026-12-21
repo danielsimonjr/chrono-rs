@@ -122,6 +122,16 @@ pub fn set_steering(world: &mut System, actuator: usize, input: f64) -> bool {
     }
 }
 
+/// Limit the rack position correction to a positive speed in metres per second.
+/// Chrono's default NSC correction clamp is 0.6 m/s. Racks start with no limit
+/// for compatibility. Pass None to remove a limit. Angular drives are rejected.
+pub fn set_rack_speed_limit(world: &mut System, actuator: usize, limit: Option<f64>) -> bool {
+    match world.joints.get_mut(actuator) {
+        Some(Joint::Drive(drive)) => drive.set_rack_speed_limit(limit),
+        _ => false,
+    }
+}
+
 /// Measure rack travel (metres) or steering rotation (radians) relative to the chassis.
 pub fn steering_state(world: &System, actuator: usize) -> Option<SteeringState> {
     match world.joints.get(actuator)? {

@@ -33,6 +33,11 @@ class TestMesh {
 
     static void CompareBody(World world, int id, string[] row, int offset) {
         Motion m = world.GetMotion(id);
+        Rotation r = world.GetRotation(id);
+        Compare(row, 3, r.Time);
+        var q = new[] {r.W, r.X, r.Y, r.Z};
+        var omega = new[] {r.Wx, r.Wy, r.Wz};
+        for (int i = 0; i < 4; i++) Compare(row, offset+3+i, q[i]);
         Wrench w = world.GetContactLoad(id);
         Compare(row, 3, m.Time);
         Compare(row, 3, w.Time);
@@ -42,6 +47,7 @@ class TestMesh {
         for (int i = 0; i < 3; i++) {
             Compare(row, offset+i, p[i]);
             Compare(row, offset+7+i, v[i]);
+            Compare(row, offset+10+i, omega[i]);
         }
         for (int i = 0; i < 6; i++) Compare(row, offset+13+i, load[i], 1e-10);
     }
@@ -67,11 +73,11 @@ class TestMesh {
         }
     }
 
-    static void Replay(string path, bool flat) {
+    static void Replay(string path, bool flat, bool resistance = false) {
         var rows = File.ReadAllLines(path);
-        if (rows.Length != 128) throw new Exception("Expected four 32-step trajectories");
+        if (rows.Length != (resistance ? 64 : 128)) throw new Exception("Invalid trajectory count");
         int index = 0;
-        for (int nsc = 0; nsc <= 1; nsc++) for (int reverse = 0; reverse <= 1; reverse++) {
+        for (int nsc = resistance ? 1 : 0; nsc <= 1; nsc++) for (int reverse = 0; reverse <= 1; reverse++) {
             using (var world = new World(0, 0, 0, 300, 1e-11)) {
                 if (nsc == 1) world.SetNsc(1.0/16, 0.01);
                 else world.SetHertz();
@@ -79,6 +85,10 @@ class TestMesh {
                 int second = Add(world, reverse != 0, flat);
                 int plate = reverse == 0 ? first : second;
                 int tip = reverse == 0 ? second : first;
+                if (resistance) {
+                    world.SetContactResistance(plate, 1.0/32, 1.0/64);
+                    world.SetContactResistance(tip, 1.0/32, 1.0/64);
+                }
                 if (world.GetContactReports().Length != 0) throw new Exception("Unexpected initial contacts");
                 for (int step = 1; step <= 32; step++) {
                     double push = step <= 12 ? 64 : -512;
@@ -135,6 +145,9 @@ class TestMesh {
             Reject(() => world.SetVelocity(id, new double[3], new double[] {0, Double.NaN, 0}));
             Reject(() => world.ApplyForce(id, new double[] {0, 0, Double.PositiveInfinity}));
             Reject(() => world.GetContactLoad(id + 1));
+            Reject(() => world.GetRotation(id + 1));
+            Reject(() => world.SetContactResistance(id, -1, 0));
+            Reject(() => world.SetContactResistance(id, 0, Double.NaN));
             world.Step(Dt);
             Motion m = world.GetMotion(id);
             if (m.X != Dt || m.Vx != 1 || m.Vz != 0) throw new Exception("Unexpected body state");
@@ -148,5 +161,7 @@ class TestMesh {
         InvalidInputs();
         Replay(Path.Combine(args[0], "mesh-vertex-spin.csv"), false);
         Replay(Path.Combine(args[0], "mesh-vertex-flat.csv"), true);
+        Replay(Path.Combine(args[0], "mesh-vertex-resistance.csv"), false, true);
+        Replay(Path.Combine(args[0], "mesh-vertex-flat-resistance.csv"), true, true);
     }
 }

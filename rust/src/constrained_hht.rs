@@ -1,4 +1,4 @@
-//! Fixed-step Hilber–Hughes–Taylor integration of small, constrained systems.
+//! Fixed-step and adaptive Hilber–Hughes–Taylor integration of small, constrained systems.
 //!
 //! Like Chrono's ChTimestepperHHT, the correction solves for accelerations
 //! and constraint multipliers at the end of the step. Coordinates here are
@@ -6,6 +6,7 @@
 //! constraint Jacobian each iteration without forming their derivatives.
 //! Stiff or strongly nonlinear loads can require smaller steps.
 
+pub use crate::nonlinear::{StepControl, StepReport};
 use crate::{
     dense::{Cholesky, MAX_DOF},
     linear::LinearError,
@@ -41,7 +42,7 @@ pub struct State<const N: usize, const M: usize> {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Hht {
-    /// Numerical damping in [-1/3, 0]. Zero gives average acceleration.
+    /// Numerical damping in `[-1/3, 0]`. Zero gives average acceleration.
     pub alpha: f64,
     /// Absolute tolerance for each force residual.
     pub force_tolerance: f64,
@@ -59,6 +60,56 @@ impl Default for Hht {
             max_iterations: 25,
         }
     }
+}
+
+/// Adaptive Newton convergence tests as in Chrono's ChTimestepperHHT.
+/// Relative tolerances and step limits belong to [StepControl].
+#[derive(Clone, Copy, Debug)]
+pub struct AdaptiveHht {
+    /// Numerical damping in `[-1/3, 0]`.
+    pub alpha: f64,
+    /// Absolute tolerance on the dynamics residual, geometric violation
+    /// and acceleration corrections.
+    pub state_tolerance: f64,
+    /// Absolute tolerance on multiplier corrections.
+    pub multiplier_tolerance: f64,
+    /// Number of corrections per trial before halving the step.
+    pub max_iterations: usize,
+}
+
+impl Default for AdaptiveHht {
+    fn default() -> Self {
+        Self {
+            alpha: -0.2,
+            state_tolerance: 1e-10,
+            multiplier_tolerance: 1e-10,
+            max_iterations: 6,
+        }
+    }
+}
+
+/// Every accepted endpoint, including the final state, and work over all trials.
+#[derive(Debug, PartialEq)]
+pub struct ControlledStep<const N: usize, const M: usize> {
+    pub substeps: Vec<State<N, M>>,
+    pub report: StepReport,
+}
+
+fn small_update<const N: usize>(
+    delta: &[f64],
+    previous: &[f64; N],
+    relative: f64,
+    absolute: f64,
+) -> Result<bool, LinearError> {
+    let mut norm = 0_f64;
+    for (d, x) in delta.iter().zip(previous) {
+        let weight = relative * x.abs() + absolute;
+        if !weight.is_finite() {
+            return Err(LinearError::NumericalBreakdown);
+        }
+        norm = norm.hypot(d / weight);
+    }
+    Ok(norm < (N as f64).sqrt())
 }
 
 fn dot<const N: usize>(a: &[f64; N], b: &[f64; N]) -> f64 {
@@ -95,7 +146,63 @@ impl<const N: usize, const M: usize> State<N, M> {
         dt: f64,
         settings: Hht,
     ) -> Result<Self, LinearError> {
-        let time = self.time + dt;
+        self.trial(model, dt, self.time + dt, settings, None)
+            .map(|(state, _)| state)
+    }
+
+    /// Advance one requested interval, retrying nonconverged steps at half
+    /// their size. Commit state and controller only when the interval succeeds.
+    /// Control follows Chrono's Newton convergence test. Each trial uses
+    /// the incoming acceleration and multipliers as its initial estimate.
+    /// Keep the controller between intervals to allow step growth after
+    /// five consecutive substeps with at most three corrections each.
+    /// The final step is clipped to the requested end time when necessary.
+    pub fn step_controlled(
+        &mut self,
+        model: &impl Model<N, M>,
+        dt: f64,
+        settings: AdaptiveHht,
+        control: &mut StepControl,
+    ) -> Result<ControlledStep<N, M>, LinearError> {
+        let end = self.time + dt;
+        if !end.is_finite()
+            || end <= self.time
+            || !settings.multiplier_tolerance.is_finite()
+            || settings.multiplier_tolerance <= 0.
+        {
+            return Err(LinearError::InvalidInput);
+        }
+        let hht = Hht {
+            alpha: settings.alpha,
+            max_iterations: settings.max_iterations,
+            force_tolerance: settings.state_tolerance,
+            constraint_tolerance: settings.state_tolerance,
+        };
+        let tolerances = Some((control.relative_tolerance, settings.multiplier_tolerance));
+        let mut current = *self;
+        let mut substeps = Vec::new();
+        let report = control.advance(dt, hht.max_iterations, |h, elapsed, last| {
+            let time = if last { end } else { self.time + elapsed };
+            if time > end {
+                return Err(LinearError::NumericalBreakdown);
+            }
+            let (next, iterations) = current.trial(model, h, time, hht, tolerances)?;
+            substeps.push(next);
+            current = next;
+            Ok(iterations)
+        })?;
+        *self = current;
+        Ok(ControlledStep { report, substeps })
+    }
+
+    fn trial(
+        &self,
+        model: &impl Model<N, M>,
+        dt: f64,
+        time: f64,
+        settings: Hht,
+        adaptive: Option<(f64, f64)>,
+    ) -> Result<(Self, usize), LinearError> {
         let Hht {
             alpha,
             force_tolerance,
@@ -125,10 +232,14 @@ impl<const N: usize, const M: usize> State<N, M> {
             return Err(LinearError::InvalidInput);
         }
         let old = model.constraints(self.time, &self.position);
+        if old.iter().any(|r| !r.value.is_finite()) {
+            return Err(LinearError::NumericalBreakdown);
+        }
         let previous = self.net_force(model, &old);
         let inv = mass.map(|m| (1. + alpha) / m);
         let mut next = Self { time, ..*self };
         let mut gram = vec![0.; M * M];
+        let mut converged = false;
         for iteration in 0..=max_iterations {
             for i in 0..N {
                 let a = self.acceleration[i];
@@ -165,15 +276,25 @@ impl<const N: usize, const M: usize> State<N, M> {
                 }
             }
             let factor = Cholesky::new(&gram)?;
-            if residual.iter().all(|r| r.abs() <= force_tolerance)
-                && rows.iter().all(|r| r.value.abs() <= constraint_tolerance)
+            // Validate even the final corrected state before committing.
+            if converged
+                || (adaptive.is_none()
+                    && residual.iter().all(|r| r.abs() <= force_tolerance)
+                    && rows.iter().all(|r| r.value.abs() <= constraint_tolerance))
             {
-                return Ok(next);
+                return Ok((next, iteration));
             }
             if iteration == max_iterations {
                 break;
             }
             let dl = factor.solve(&rhs)?;
+            // Chrono checks pre-correction residuals but always applies
+            // this iteration's update, including on the last allowed try.
+            if adaptive.is_some() {
+                let force_norm = residual.iter().fold(0_f64, |r, &x| r.hypot(x));
+                let violation = rows.iter().fold(0_f64, |r, row| r.hypot(row.value));
+                converged = force_norm < force_tolerance && violation < constraint_tolerance;
+            }
             for (i, row) in rows.iter().enumerate() {
                 next.multipliers[i] += dl[i];
                 for (r, j) in residual.iter_mut().zip(row.jacobian) {
@@ -181,7 +302,13 @@ impl<const N: usize, const M: usize> State<N, M> {
                 }
             }
             for i in 0..N {
-                next.acceleration[i] += inv[i] * residual[i];
+                residual[i] *= inv[i];
+                next.acceleration[i] += residual[i];
+            }
+            if let Some((relative, multiplier_tolerance)) = adaptive {
+                converged |=
+                    small_update(&residual, &self.acceleration, relative, force_tolerance)?
+                        && small_update(&dl, &self.multipliers, relative, multiplier_tolerance)?;
             }
         }
         Err(LinearError::NoConvergence)
