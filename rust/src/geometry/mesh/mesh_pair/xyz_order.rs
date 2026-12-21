@@ -19,8 +19,22 @@ pub(super) fn append_xyz(
     Some(())
 }
 
+// Compound cache indices follow dispatch order. Public keys follow body IDs.
+fn paired_key(proxies: &TriangleProxies, a: usize, b: usize, i: usize, j: usize) -> Key {
+    (
+        a,
+        b,
+        if proxies.proxy_precedes(a, b) {
+            child_key(i, j)
+        } else {
+            child_key(j, i)
+        },
+    )
+}
+
 pub(super) struct Dispatch {
     proxies: TriangleProxies,
+    edits: Vec<usize>,
     slots: Vec<Key>,
     positions: BTreeMap<Key, usize>,
 }
@@ -34,7 +48,21 @@ impl Dispatch {
     ) -> Option<(Self, Vec<(usize, usize)>)> {
         let mut proxies = previous.proxies.clone();
         let order = &previous.order;
+        // Filters are snapshots. Rebind changed proxies in input order,
+        // expanding a changed skin filter to all its triangle proxies.
+        let edits = if previous.filters.is_empty() || previous.filters == filters {
+            Vec::new()
+        } else {
+            let last = filters.len().checked_sub(1)?;
+            (0..bounds.len())
+                .filter(|&id| {
+                    let index = id.min(last);
+                    previous.filters.get(index) != Some(&filters[index])
+                })
+                .collect()
+        };
         let mut dispatch = Self {
+            edits: Vec::new(),
             proxies: TriangleProxies::default(),
             slots: order.to_vec(),
             positions: order
@@ -58,12 +86,12 @@ impl Dispatch {
             ma & (1 << fb) != 0 && mb & (1 << fa) != 0
         };
         let pairs = proxies
-            .advance_dispatch(bounds, prefix, allowed, |(a, b)| {
+            .advance_dispatch(bounds, prefix, &edits, allowed, |(a, b)| {
                 // A compound-compound algorithm destroys its child
                 // algorithms in pair-cache order, including empty slots.
                 if let Some(children) = previous.paired.get(&(a, b)) {
                     for &((i, j), _) in children {
-                        dispatch.remove((a, b, child_key(i, j)));
+                        dispatch.remove(paired_key(&previous.proxies, a, b, i, j));
                     }
                     return;
                 }
@@ -76,8 +104,21 @@ impl Dispatch {
                 }
             })?
             .to_vec();
+        dispatch.edits = edits;
         dispatch.proxies = proxies;
         Some((dispatch, pairs))
+    }
+
+    pub(super) fn paired_key(&self, a: usize, b: usize, i: usize, j: usize) -> Key {
+        paired_key(&self.proxies, a, b, i, j)
+    }
+
+    pub(super) fn reversed(&self, a: usize, b: usize) -> bool {
+        !self.proxies.proxy_precedes(a, b)
+    }
+
+    pub(super) fn rebound(&self, a: usize, b: usize) -> bool {
+        self.edits.binary_search(&a).is_ok() || self.edits.binary_search(&b).is_ok()
     }
 
     pub(super) fn insert(&mut self, key: Key) -> Option<()> {

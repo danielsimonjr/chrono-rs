@@ -43,7 +43,6 @@ pub struct RigidTriangleHistory {
     meshes: Vec<CollisionMesh>,
     faces: Vec<[usize; 3]>,
     margins: Vec<[f64; 2]>,
-    filters: Vec<(u8, u16)>,
     proxies: geometry::RigidTriangleHistory,
     stack: bool,
 }
@@ -314,7 +313,7 @@ impl Mesh {
     /// Filter collisions using one (family, mask) per rigid body, then one
     /// for all deformable faces. Families range from 0 through 14. A pair
     /// requires both masks to admit the other family. Changing filters
-    /// starts fresh contact tracking on the next successful step.
+    /// rebinds only the affected proxies on the next successful step.
     #[allow(clippy::too_many_arguments)]
     pub fn step_rigid_stack_filtered(
         &mut self,
@@ -431,7 +430,6 @@ impl Mesh {
         let empty = geometry::RigidTriangleHistory::default();
         let reuse = history.faces == faces
             && history.margins == margins
-            && history.filters == filters
             && same_geometry
             && history.stack == body_materials.is_some();
         let prior = if reuse { &history.proxies } else { &empty };
@@ -483,7 +481,6 @@ impl Mesh {
         }
         faces.clone_into(&mut history.faces);
         margins.clone_into(&mut history.margins);
-        filters.clone_into(&mut history.filters);
         history.proxies = proxies;
         history.stack = body_materials.is_some();
         let mut result = StackContacts::default();

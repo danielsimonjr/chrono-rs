@@ -607,22 +607,37 @@ impl TriangleProxies {
         bounds: &[Aabb],
         prefix: usize,
     ) -> Option<&[(usize, usize)]> {
-        self.update(bounds, prefix, |_, _| true, |_| {})?;
+        self.update(bounds, prefix, &[], |_, _| true, |_| {})?;
         Some(&self.manifolds)
+    }
+
+    /// Rebinding gives a proxy a newer Bullet ID but preserves the
+    /// original index used in public contact reports.
+    pub(crate) fn proxy_precedes(&self, a: usize, b: usize) -> bool {
+        let rank = |id| {
+            self.tree
+                .as_ref()
+                .and_then(|tree| tree.binding_ranks.get(id))
+                .copied()
+                .unwrap_or(id)
+        };
+        rank(a) < rank(b)
     }
 
     /// Return broadphase pairs in dispatch order, before child manifolds
     /// are allocated. Notify the caller in the actual cyclic cleanup order.
     /// Starting a fresh registration discards all slots without callbacks.
-    /// The caller starts fresh whenever collision filters change.
+    /// Rebind edited leaves in the given order, using the final filters
+    /// for all queries. New leaves are appended after these edits.
     pub(crate) fn advance_dispatch(
         &mut self,
         bounds: &[Aabb],
         prefix: usize,
+        edits: &[usize],
         allow: impl Fn(usize, usize) -> bool,
         on_release: impl FnMut((usize, usize)),
     ) -> Option<&[(usize, usize)]> {
-        self.update(bounds, prefix, allow, on_release)?;
+        self.update(bounds, prefix, edits, allow, on_release)?;
         Some(&self.order)
     }
 
@@ -630,11 +645,14 @@ impl TriangleProxies {
         &mut self,
         bounds: &[Aabb],
         prefix: usize,
+        edits: &[usize],
         allow: impl Fn(usize, usize) -> bool,
         mut on_release: impl FnMut((usize, usize)),
     ) -> Option<()> {
         let n = bounds.len();
         if prefix > n
+            || edits.len() > 2 * crate::geometry::CollisionMesh::MAX_ELEMENTS
+            || edits.iter().any(|&id| id >= n)
             || n > 2 * crate::geometry::CollisionMesh::MAX_ELEMENTS
             || bounds
                 .iter()
@@ -664,11 +682,57 @@ impl TriangleProxies {
         let mut stack = Vec::new();
         let mut cached: std::collections::BTreeSet<_> = order.iter().copied().collect();
         let mut callbacks = 1;
+        // The broadphase inserts new pairs before cleanup, but the
+        // dispatcher allocates their manifolds only after cleanup.
+        // releaseManifold fills each hole with the last existing manifold.
+        let mut slots: std::collections::BTreeMap<_, _> = manifolds
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(slot, pair)| (pair, slot))
+            .collect();
+        let mut release = |pair| {
+            // A pair inserted and removed within this pass has no
+            // dispatched algorithm yet, so it releases no manifold.
+            if let Some(slot) = slots.remove(&pair) {
+                on_release(pair);
+                manifolds.swap_remove(slot);
+                if let Some(&last) = manifolds.get(slot) {
+                    slots.insert(last, slot);
+                }
+            }
+        };
         let mut moved = false;
-        for id in (old..n).chain(0..old) {
-            if id >= old {
+        let mut rebound = vec![0; old];
+        let mut changes = 0;
+        let setters = edits
+            .iter()
+            .copied()
+            .filter(|&id| id < old)
+            .map(|id| (id, true));
+        let poses = (old..n).chain(0..old).map(|id| (id, false));
+        for (id, rebind) in setters.chain(poses) {
+            if rebind {
+                changes += 1;
+                rebound[id] = changes;
+                // cbtHashedOverlappingPairCache removes all incident pairs
+                // before reinsertion, checking each swap replacement too.
+                budget = budget.checked_sub(order.len())?;
+                let mut slot = 0;
+                while slot < order.len() {
+                    let pair = order[slot];
+                    if pair.0 == id || pair.1 == id {
+                        cached.remove(&pair);
+                        release(order.swap_remove(slot));
+                    } else {
+                        slot += 1;
+                    }
+                }
+                tree.nodes[id].bounds = bounds[id];
+                tree.reinsert(id, &mut budget)?;
+            } else if id >= old {
                 tree.add_leaf(id, bounds[id], &mut budget)?;
-            } else if tree.move_leaf(id, bounds[id], &mut budget)? {
+            } else if rebound[id] == 0 && tree.move_leaf(id, bounds[id], &mut budget)? {
                 moved = true;
             } else {
                 continue;
@@ -687,30 +751,16 @@ impl TriangleProxies {
                 Some(())
             })?;
         }
-        // The broadphase inserts new pairs before cleanup, but the
-        // dispatcher allocates their manifolds only after cleanup.
-        // releaseManifold fills each hole with the last existing manifold.
-        let mut slots: std::collections::BTreeMap<_, _> = manifolds
-            .iter()
-            .copied()
-            .enumerate()
-            .map(|(slot, pair)| (pair, slot))
-            .collect();
         if moved {
             tree.cleanup = cleanup_pairs(&mut order, tree.cleanup, callbacks, |(a, b)| {
                 let present = intersects(tree.nodes[a].bounds, tree.nodes[b].bounds);
                 if !present {
-                    on_release((a, b));
-                    if let Some(slot) = slots.remove(&(a, b)) {
-                        manifolds.swap_remove(slot);
-                        if let Some(&last) = manifolds.get(slot) {
-                            slots.insert(last, slot);
-                        }
-                    }
+                    release((a, b));
                 }
                 present
             });
         }
+        tree.update_ranks(old, &rebound, changes);
         manifolds.extend(order.iter().copied().filter(|key| !slots.contains_key(key)));
         tree.optimize(&mut budget)?;
         self.order = order;
@@ -839,7 +889,7 @@ mod tests {
         let mut dispatcher = proxies.clone();
         let mut released = Vec::new();
         let raw = dispatcher
-            .advance_dispatch(&bounds, 0, |_, _| true, |pair| released.push(pair))
+            .advance_dispatch(&bounds, 0, &[], |_, _| true, |pair| released.push(pair))
             .unwrap();
         let contacts = proxies.advance(&bounds).unwrap().to_vec();
         assert_eq!(released, [(0, 1)]);
@@ -890,12 +940,74 @@ mod tests {
             .advance_dispatch(
                 &bounds,
                 0,
+                &[],
                 |a, b| matches!((a, b), (5, 8) | (1, 362)),
                 |_| unreachable!(),
             )
             .unwrap();
         assert_eq!(pairs, [(5, 8), (1, 362)]);
         assert_eq!(proxies.tree.as_ref().unwrap().leaf_count(), bounds.len());
+    }
+
+    #[test]
+    fn triangle_rebind_releases_only_incident_pairs_before_rediscovery() {
+        let mut proxies = TriangleProxies::default();
+        let bounds = [interval(0.), interval(0.25), interval(0.5)];
+        assert_eq!(proxies.advance(&bounds).unwrap(), [(0, 1), (1, 2), (0, 2)]);
+        let mut released = Vec::new();
+        let pairs = proxies
+            .advance_dispatch(
+                &bounds,
+                0,
+                &[0],
+                |a, b| (a, b) != (0, 1),
+                |pair| released.push(pair),
+            )
+            .unwrap();
+        // Removing 01 moves 02 into its place, so it is released next.
+        // Even though 02 still passes the mask, it gets a fresh slot.
+        assert_eq!(pairs, [(1, 2), (0, 2)]);
+        assert_eq!(released, [(0, 1), (0, 2)]);
+        assert_eq!(proxies.manifolds, [(1, 2), (0, 2)]);
+        assert!(proxies.proxy_precedes(1, 2));
+        assert!(proxies.proxy_precedes(2, 0));
+        assert!(!proxies.proxy_precedes(0, 1));
+        let mut restored = proxies.clone();
+        assert!(proxies
+            .advance_dispatch(&bounds, 0, &[3], |_, _| true, |_| unreachable!())
+            .is_none());
+        let pairs = restored
+            .advance_dispatch(&bounds, 0, &[], |a, b| (a, b) != (0, 1), |_| unreachable!())
+            .unwrap();
+        assert_eq!(pairs, [(1, 2), (0, 2)]);
+        assert_eq!(proxies.order, restored.order);
+        assert!(restored.proxy_precedes(2, 0));
+    }
+
+    #[test]
+    fn repeated_triangle_edits_precede_appends_and_do_not_release_transient_slots() {
+        let mut proxies = TriangleProxies::default();
+        let bounds = [interval(0.), interval(0.25), interval(0.5), interval(10.)];
+        proxies.advance(&bounds[..3]).unwrap();
+        let mut released = Vec::new();
+        let pairs = proxies
+            .advance_dispatch(
+                &bounds,
+                0,
+                &[0, 2, 0],
+                |_, _| true,
+                |pair| released.push(pair),
+            )
+            .unwrap();
+        assert_eq!(pairs.len(), 3);
+        assert!(pairs.contains(&(0, 1)) && pairs.contains(&(0, 2)) && pairs.contains(&(1, 2)));
+        // Pairs discovered during setter processing have no manifold
+        // until dispatch, even if a later edit removes them once more.
+        assert_eq!(released, [(0, 1), (0, 2), (1, 2)]);
+        assert!(proxies.proxy_precedes(1, 2));
+        assert!(proxies.proxy_precedes(2, 0));
+        assert!(proxies.proxy_precedes(0, 3));
+        assert_eq!(proxies.manifolds, proxies.order);
     }
 
     #[test]
@@ -906,7 +1018,7 @@ mod tests {
         let mut release = |pair| released.push(pair);
         assert_eq!(
             proxies
-                .advance_dispatch(&bounds, 0, |_, _| true, &mut release)
+                .advance_dispatch(&bounds, 0, &[], |_, _| true, &mut release)
                 .unwrap(),
             [(0, 1), (1, 2), (0, 2)]
         );
@@ -917,7 +1029,7 @@ mod tests {
         for _ in 0..2 {
             assert_eq!(
                 proxies
-                    .advance_dispatch(&bounds, 0, |_, _| true, &mut release)
+                    .advance_dispatch(&bounds, 0, &[], |_, _| true, &mut release)
                     .unwrap(),
                 [(0, 1), (1, 3), (0, 3)]
             );

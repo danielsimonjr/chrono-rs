@@ -2693,7 +2693,11 @@ plates = filtered.bodies;
 ```
 
 Clear the bit for the deformable surface’s own family to suppress
-self-contact. Changing a filter starts fresh contact tracking. All
+self-contact. Changing a body’s filter clears its cached contacts on
+the next successful step. Changing the shared skin filter does the
+same for every skin face. Other contacts retain their history but can
+move in the reporting order. The solver compares consecutive filter
+arrays and applies changes in body order, then skin face order. All
 `[0, 0x7fff]` entries give the default unfiltered behavior. The Wasm
 budget still counts possible face pairs before filtering.
 

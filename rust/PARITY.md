@@ -3173,9 +3173,21 @@ stationary. Removing its 19 state and reaction columns reproduces the
 two-body `cpp.csv` byte for byte across 128 steps and 648 contacts.
 
 The native and Wasm tests check the one-sided veto, preserved body IDs
-and the shared deformable mask. Changing a filter resets the stack’s
-contact history. The reference sets filters before registration and
-does not verify the order of dynamic C++ proxy rebindings.
+and the shared deformable mask. Compare `OUT/live.csv` with
+`rust/tests/fea-bullet-stack-live.csv`. In each 64-step run, the bottom
+body disables contact with the middle body before steps 9 and 25 and
+restores it before steps 13 and 29. Releasing a manifold moves the last
+one into its slot. The restored pair follows the surviving contacts and
+Bullet reverses its callback orientation. The fixture converts its
+witnesses, normal and force to ascending body order. The two friction
+cases exercise 990 contacts, including 823 carrying load.
+
+The stack API compares filter snapshots at successful steps. It rebinds
+changed rigid bodies in index order, then changed skin faces in face
+order, using the final masks. Unaffected compound contacts retain their
+cached witnesses. The snapshot cannot express repeated C++ setters
+with identical values, intermediate masks or arbitrary setter order.
+The live C++ reference changes one rigid mask at a time.
 
 ### Crossing a deforming seam
 

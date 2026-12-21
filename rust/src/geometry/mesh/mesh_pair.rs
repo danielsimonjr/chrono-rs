@@ -822,7 +822,6 @@ impl CollisionMesh {
     }
 
     /// Each (family, mask) entry corresponds to the same entry in margins.
-    /// A new filter configuration must start with an empty history.
     pub(crate) fn multiple_xyz_stack_filtered(
         &self,
         rigid: &[(CollisionMesh, Frame)],
@@ -896,14 +895,14 @@ impl CollisionMesh {
         }
         charge(&mut remaining, self.vertices().len() + self.faces().len())?;
         xyz_order::append_xyz(&mut bounds, self, margins[split])?;
+        let mut next = RigidTriangleHistory::default();
+        if let Some(filters) = stack_filters {
+            next.filters.extend_from_slice(filters);
+            next.filters.resize(split + 1, (0, 0x7fff));
+        }
         let (mut dispatch, pairs) = if let Some(h) = history {
             let excluded = if stack_filters.is_some() { 0 } else { split };
-            let (d, p) = xyz_order::Dispatch::begin(
-                h,
-                excluded,
-                stack_filters.unwrap_or_default(),
-                &bounds,
-            )?;
+            let (d, p) = xyz_order::Dispatch::begin(h, excluded, &next.filters, &bounds)?;
             (Some(d), p)
         } else {
             // Stateless one-body queries visit skin faces in index order.
@@ -912,7 +911,6 @@ impl CollisionMesh {
 
         let skin = world_faces(self, Frame::IDENTITY)?;
         let mut prepared = BTreeMap::new();
-        let mut next = RigidTriangleHistory::default();
         let mut hits = Vec::new();
         let mut bodies = Vec::new();
         let mut local = Vec::with_capacity(4);
@@ -921,10 +919,15 @@ impl CollisionMesh {
                 dispatch.as_mut()?.insert((a, b, 0))?;
                 continue;
             }
-            // Only a compound vs single triangle runs compound first. Keep the
-            // original proxy key for both the child history and output.
-            let paired = b < split && rigid[a].0.faces().len() > 1 && rigid[b].0.faces().len() > 1;
-            let swapped = !paired && b < split && rigid[b].0.faces().len() > 1;
+            // A compound precedes a single triangle. Equal shape classes
+            // follow registration order, which can change after a rebind.
+            let left = rigid[a].0.faces().len() > 1;
+            let right = b < split && rigid[b].0.faces().len() > 1;
+            let paired = left && right;
+            let reverse = left == right && dispatch.as_ref().is_some_and(|d| d.reversed(a, b));
+            let swapped = b < split && (reverse || (!left && right));
+            let skin_first = b >= split && reverse;
+            let prior = history.filter(|_| !dispatch.as_ref().is_some_and(|d| d.rebound(a, b)));
             let (first, second) = if swapped { (b, a) } else { (a, b) };
             for id in [first, second] {
                 if id < split {
@@ -953,16 +956,21 @@ impl CollisionMesh {
                 let j = second - split;
                 (self, Frame::IDENTITY, j, &skin, split)
             };
-            let mut pair = Contacts::new(width[first], width[side]);
+            let (x, y, frames) = if skin_first {
+                (side, first, [pose, frame])
+            } else {
+                (first, side, [frame, pose])
+            };
+            let mut pair = Contacts::new(width[x], width[y]);
             pair.scalar = Some(ScalarPair::new(
-                [frame, pose],
+                frames,
                 width[first].min(width[side]),
                 f64::from(margins[first][1]) + f64::from(margins[side][1]),
             )?);
-            let previous = history
+            let previous = prior
                 .and_then(|h| h.slots.get(&(a, b)))
                 .map_or(&[][..], Vec::as_slice);
-            let previous_pairs = history
+            let previous_pairs = prior
                 .and_then(|h| h.paired.get(&(a, b)))
                 .map_or(&[][..], Vec::as_slice);
             let children = if paired {
@@ -1008,6 +1016,12 @@ impl CollisionMesh {
                     }
                     .clone();
                     scalar.report(&mut local)?;
+                } else if skin_first {
+                    pair.process(&targets[j], &faces[i], pose, &mut remaining, &mut local)?;
+                    for hit in &mut local {
+                        std::mem::swap(&mut hit.point_a, &mut hit.point_b);
+                        hit.normal = -hit.normal;
+                    }
                 } else {
                     pair.process(&faces[i], &targets[j], frame, &mut remaining, &mut local)?;
                 }
@@ -1035,7 +1049,7 @@ impl CollisionMesh {
                         if swapped {
                             std::mem::swap(&mut hit.point_a, &mut hit.point_b);
                             hit.normal = -hit.normal;
-                            ([a, b, 0, i], hit)
+                            ([a, b, j, i], hit)
                         } else {
                             ([a, b, i, j], hit)
                         }
@@ -1705,6 +1719,27 @@ mod tests {
     }
 
     #[test]
+    fn single_triangle_rebind_keeps_rigid_skin_witnesses_in_public_order() {
+        use crate::geometry::SurfacePair::Rigid;
+        let (initial, mut history) = mixed_stack(&RigidTriangleHistory::default(), 0., false, None);
+        let skin = |hits: Vec<_>| {
+            hits.into_iter()
+                .filter(|(kind, _)| *kind == Rigid(1, 0, 0))
+                .collect::<Vec<_>>()
+        };
+        let expected = skin(initial);
+        assert_eq!(expected.len(), 3);
+        for id in [1, 1, 2] {
+            let mut filters = [(0, 0x7fff); 3];
+            filters[id].0 = 1;
+            let (hits, next) = mixed_stack(&history, 0., false, Some(&filters));
+            assert_eq!(skin(hits), expected);
+            assert_eq!(next.proxies.proxy_precedes(1, 2), id == 2);
+            history = next;
+        }
+    }
+
+    #[test]
     fn mixed_stack_reentry_appends_after_the_slot_moved_by_separation() {
         use crate::geometry::SurfacePair::{Bodies, Internal, Rigid};
         let pair = Bodies(0, 1, 0, 0);
@@ -1867,6 +1902,32 @@ mod tests {
             }
             assert_eq!(hits[4].0, Rigid(1, 1, 0));
             assert_eq!(next.paired[&(0, 1)].len(), 4);
+            previous = next;
+        }
+
+        // Move proxy 0 behind proxy 1 without vetoing their collision.
+        // An asymmetric face pair must still use the original body IDs,
+        // including after a repeat and a later teardown.
+        let margins = [[3. * D, D / 2.], [3. * D, D / 2.], [D, D / 4.]];
+        for mask in [0x7fff, 0x7fff, 0, 0x7fff] {
+            let filters = [(1, mask), (0, 0x7fff), (0, 0x7fff)];
+            let (external, next, bodies) = skin
+                .multiple_xyz_stack_filtered(&rigid, &margins, &filters, &previous)
+                .unwrap();
+            assert!(!next.proxies.proxy_precedes(0, 1));
+            let hits = next.ordered_contacts(external, Vec::new(), 2, bodies);
+            if mask == 0 {
+                assert_eq!(hits.len(), 1);
+                assert!(next.order.iter().all(|&(a, _, _)| a != 0));
+            } else {
+                assert_eq!(hits.len(), 5);
+                assert_eq!(
+                    hits.iter()
+                        .filter(|(kind, hit)| *kind == Bodies(0, 1, 1, 0) && hit.normal == Vec3::Z)
+                        .count(),
+                    2
+                );
+            }
             previous = next;
         }
     }

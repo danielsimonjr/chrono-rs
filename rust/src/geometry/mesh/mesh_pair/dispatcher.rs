@@ -57,7 +57,7 @@ pub(super) fn slots(
     let dispatched = compound::pairs(mesh, other, frames, margins, remaining)?;
     if let Some((d, (a, b))) = &mut dispatch {
         for &(i, j) in &dispatched {
-            d.insert((*a, *b, crate::geometry::child_key(i, j)))?;
+            d.insert(d.paired_key(*a, *b, i, j))?;
         }
     }
     let a = Transform::new(frames[0])?;
@@ -71,7 +71,7 @@ pub(super) fn slots(
             );
         if !valid {
             if let Some((d, (left, right))) = &mut dispatch {
-                d.remove((*left, *right, crate::geometry::child_key(i, j)));
+                d.remove(d.paired_key(*left, *right, i, j));
             }
         }
         Some(valid)

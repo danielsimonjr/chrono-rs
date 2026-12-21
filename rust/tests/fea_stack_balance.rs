@@ -390,3 +390,91 @@ fn one_sided_masks_match_removing_the_vetoed_surfaces() {
         }
     }
 }
+
+#[test]
+fn unrelated_filter_rebind_preserves_a_history_only_compound_witness() {
+    const R: f64 = 1. / 32.;
+    const ALL: u16 = 0x7fff;
+    let rotation = Quat::from_axis_angle(Vec3::Y, 0.5);
+    let mut tip = plate(1., 0., 8.);
+    tip.vertices = vec![
+        Vec3::ZERO,
+        (Vec3::X + Vec3::Z) * 0.125,
+        (Vec3::Y + Vec3::Z) * 0.125,
+    ];
+    tip.rotation = rotation;
+    tip.position = rotation.rotate(Vec3::new(-0.5, -0.5, 2. * R - 0.001));
+    let mut floor = plate(1., 0., 12.);
+    floor.rotation = rotation;
+    floor.vertices = vec![
+        Vec3::new(-1., -1., 0.),
+        Vec3::new(1., -1., 0.),
+        Vec3::new(-1., 1., 0.),
+        Vec3::new(1., 1., 0.),
+    ];
+    floor.faces.push([1, 3, 2]);
+    let mut mesh = Mesh::new(Vec3::ZERO);
+    for p in [Vec3::ZERO, Vec3::X, Vec3::Y] {
+        mesh.add_node(p + Vec3::Z * 8., true).unwrap();
+    }
+    let mut bodies = [tip, floor, plate(1., 4., 2.)];
+    let filters = [(0, ALL), (1, ALL), (2, ALL), (14, ALL)];
+    let run =
+        |bodies: &mut [RigidMesh], masks: &[(u8, u16)], history: &mut RigidTriangleHistory| {
+            mesh.clone()
+                .step_rigid_stack_filtered(
+                    1. / 128.,
+                    bodies,
+                    &[[0, 1, 2]],
+                    &[[R, 0.]; 4],
+                    &[SurfaceMaterial {
+                        friction: 0.,
+                        restitution: 0.,
+                    }; 4],
+                    masks,
+                    0.01,
+                    Projection::default(),
+                    history,
+                )
+                .unwrap()
+        };
+    let mut history = RigidTriangleHistory::default();
+    assert_eq!(run(&mut bodies, &filters, &mut history).pairs.len(), 1);
+
+    // Open a 1 mm gap. The child is skipped by a fresh tree query, but
+    // Bullet refreshes its stored witness because the world bounds overlap.
+    bodies[1].position = rotation.rotate(-Vec3::Z * 0.002);
+    bodies[0].velocity = rotation.rotate(-Vec3::Z);
+    let fresh = run(
+        &mut bodies.clone(),
+        &filters,
+        &mut RigidTriangleHistory::default(),
+    );
+    assert!(fresh.pairs.is_empty());
+    let mut expected_bodies = bodies.clone();
+    let expected = run(&mut expected_bodies, &filters, &mut history.clone());
+    assert_eq!(expected.pairs.len(), 1);
+    assert!((expected.pairs[0].distance - 0.001).abs() < 1e-6);
+    assert!(expected.pairs[0].force.norm() > 1.);
+
+    // ChCollisionModelBullet removes and re-adds just the edited object.
+    // The remote body and remote XYZ surface have no part in the manifold.
+    for id in [2, 3] {
+        for replacement in [(3, ALL), (filters[id].0, 0)] {
+            let mut masks = filters;
+            masks[id] = replacement;
+            let mut actual = bodies.clone();
+            assert_eq!(run(&mut actual, &masks, &mut history.clone()), expected);
+            assert_eq!(actual, expected_bodies);
+        }
+    }
+    // Rebinding either participant discards the witness even if eligible.
+    for id in [0, 1] {
+        let mut changed = filters;
+        changed[id] = (3, ALL);
+        assert_eq!(
+            run(&mut bodies.clone(), &changed, &mut history.clone()),
+            fresh
+        );
+    }
+}

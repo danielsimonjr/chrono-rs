@@ -196,6 +196,7 @@ enum Case {
     Pair,
     Three,
     Filtered,
+    Live,
     Stacked,
     Compound,
     Compounds,
@@ -218,6 +219,11 @@ fn filtered_supports_match_chrono_motion_order_and_reactions() {
         include_str!("fea-bullet-stack-filtered.csv"),
         Case::Filtered,
     );
+}
+
+#[test]
+fn changing_the_bottom_mask_matches_chrono_motion_order_and_reactions() {
+    replay(include_str!("fea-bullet-stack-live.csv"), Case::Live);
 }
 
 #[test]
@@ -249,6 +255,7 @@ fn per_body_sweep_radii_and_envelopes_match_chrono() {
 fn replay(csv: &str, case: Case) {
     let stacked = matches!(case, Case::Stacked);
     let filtered = matches!(case, Case::Filtered);
+    let live = matches!(case, Case::Live);
     let compound = matches!(case, Case::Compound);
     let compounds = matches!(case, Case::Compounds | Case::Margins);
     let margins = matches!(case, Case::Margins);
@@ -260,7 +267,7 @@ fn replay(csv: &str, case: Case) {
     for mu in [0., 0.5] {
         let (mut mesh, upper) = suspended_patches(stacked);
         let mut bodies = upper.to_vec();
-        if matches!(case, Case::Three | Case::Filtered) {
+        if matches!(case, Case::Three | Case::Filtered | Case::Live) {
             bodies.insert(0, support(3., -3. / 8., 16., 8.));
         } else if compound {
             square(&mut bodies[0], 3.);
@@ -300,10 +307,16 @@ fn replay(csv: &str, case: Case) {
             let incoming = bodies.clone();
             let mut free = mesh.clone();
             free.step(DT).unwrap();
-            let result = if filtered {
-                // Only the bottom support excludes the middle one's family.
+            let exclude_bottom = filtered || (live && matches!(step, 9..=12 | 25..=28));
+            let result = if filtered || live {
+                // Only the bottom support toggles the middle one's family.
+                let bottom_mask = if exclude_bottom {
+                    ALL_FAMILIES & !(1 << 2)
+                } else {
+                    ALL_FAMILIES
+                };
                 let filters = [
-                    (1, ALL_FAMILIES & !(1 << 2)),
+                    (1, bottom_mask),
                     (2, ALL_FAMILIES),
                     (0, ALL_FAMILIES),
                     (0, ALL_FAMILIES),
@@ -316,8 +329,16 @@ fn replay(csv: &str, case: Case) {
             }
             .unwrap();
             assert_eq!(mesh.time(), row[2]);
-            if filtered {
-                assert_eq!(bodies[0], incoming[0]);
+            if exclude_bottom {
+                if filtered {
+                    assert_eq!(bodies[0], incoming[0]);
+                } else {
+                    // The moving support coasts while its pair is blocked.
+                    assert_eq!(bodies[0].velocity, incoming[0].velocity);
+                    assert!(
+                        (bodies[0].angular_velocity - incoming[0].angular_velocity).norm() < 1e-13
+                    );
+                }
                 assert_eq!(result.pairs.len(), 3);
                 assert!(result.pairs.iter().all(|hit| hit.bodies == [1, 2]));
             } else {
@@ -329,7 +350,7 @@ fn replay(csv: &str, case: Case) {
             let last_lower = match case {
                 Case::Stacked => 42,
                 Case::Pair | Case::Compound | Case::Filtered => 44,
-                Case::Three => 45,
+                Case::Three | Case::Live => 45,
                 Case::Compounds => 51,
                 Case::Margins => 50 + usize::from(mu > 0.),
             };
@@ -369,7 +390,11 @@ fn replay(csv: &str, case: Case) {
                 torque[id] += (point - bodies[id].position).cross(load);
                 incoming_torque[id] += (point - incoming[id].position).cross(load);
             };
-            let pair_count = result.pairs.len();
+            // Removing the bottom pair at step 9 moves the skin contacts
+            // ahead of the remaining rigid pair in Chrono's callback order.
+            // A restored bottom pair is appended after the middle pair.
+            let pair_start = if live && step >= 9 { lower_hits } else { 0 };
+            let pair_end = pair_start + result.pairs.len();
             let mut pair = result.pairs.into_iter();
             let mut surface = result.surface.rigid.into_iter();
             let mut internal = result.surface.internal.into_iter();
@@ -379,7 +404,7 @@ fn replay(csv: &str, case: Case) {
                 let base = record + usize::from(stacked);
                 // The self-contact block sits between support contacts
                 // with the lower and upper deformable patches.
-                let (id, patch, load, gap, normal, a, b) = if i < pair_count {
+                let (id, patch, load, gap, normal, a, b) = if (pair_start..pair_end).contains(&i) {
                     let hit = pair.next().unwrap();
                     let [lower, upper] = hit.bodies;
                     assert_eq!(upper, lower + 1);
@@ -414,7 +439,7 @@ fn replay(csv: &str, case: Case) {
                         hit.point_a,
                         hit.point_b,
                     )
-                } else if stacked && i == pair_count + lower_hits {
+                } else if stacked && i == pair_end + lower_hits {
                     let (hit, load) = internal.next().unwrap();
                     assert_eq!([hit.first, hit.second], PATCHES);
                     assert_eq!(hit.friction, mu);
@@ -529,6 +554,16 @@ fn replay(csv: &str, case: Case) {
         } else if filtered {
             assert_eq!(contacts, [0, 132, 192, 0]);
             assert_eq!(loaded, [0, 96, if mu == 0. { 160 } else { 102 }, 0]);
+        } else if live {
+            assert_eq!(contacts, [0, 135, 192, 168]);
+            assert_eq!(
+                loaded,
+                if mu == 0. {
+                    [0, 96, 174, 167]
+                } else {
+                    [0, 96, 151, 139]
+                }
+            );
         } else if size == 2 {
             assert_eq!(contacts, [0, 132, 192]);
             let pair_loads = match (compound, mu == 0.) {
@@ -740,7 +775,7 @@ fn either_side_can_exclude_a_family_including_the_skin_itself() {
 }
 
 #[test]
-fn invalid_filters_preserve_cached_contacts_and_valid_changes_reset_them() {
+fn filter_changes_only_reset_incident_pairs_after_validation() {
     let (mut mesh, mut bodies) = scene();
     configure_compounds(&mut bodies, false);
     let laws = [material(0.5, 0.); 3];
@@ -781,23 +816,6 @@ fn invalid_filters_preserve_cached_contacts_and_valid_changes_reset_them() {
             reject(&changed);
         }
     }
-    // At step 45 the XYZ contacts exist only in history. Changing either
-    // field must reset history even when the same pairs remain eligible.
-    for (i, &(family, _)) in filters.iter().enumerate() {
-        for replacement in [(3, ALL_FAMILIES), (family, ALL_FAMILIES & !(1 << 3))] {
-            let mut changed = filters;
-            changed[i] = replacement;
-            let fresh = run(
-                &mut mesh.clone(),
-                &mut bodies.clone(),
-                &changed,
-                &mut history.clone(),
-            )
-            .unwrap();
-            assert_eq!(fresh.pairs.len(), 4);
-            assert!(fresh.surface.rigid.is_empty());
-        }
-    }
     let expected = run(
         &mut expected_mesh,
         &mut expected_bodies,
@@ -806,6 +824,32 @@ fn invalid_filters_preserve_cached_contacts_and_valid_changes_reset_them() {
     )
     .unwrap();
     assert_eq!(expected.surface.rigid.len(), 3);
+    // At step 45 cached XYZ contacts touch only body 1. Rebinding body 0
+    // preserves them. Rebinding body 1 or the skin discards them, even
+    // when the new family or mask still allows that pair.
+    for (i, &(family, _)) in filters.iter().enumerate() {
+        for replacement in [(3, ALL_FAMILIES), (family, ALL_FAMILIES & !(1 << 3))] {
+            let mut changed = filters;
+            changed[i] = replacement;
+            let rebound = run(
+                &mut mesh.clone(),
+                &mut bodies.clone(),
+                &changed,
+                &mut history.clone(),
+            )
+            .unwrap();
+            assert_eq!(rebound.pairs.len(), 4);
+            if i == 0 {
+                // Removing the bottom pair fills a dispatcher vacancy
+                // with the last skin manifold. Its witnesses survive.
+                let mut retained = expected.surface.clone();
+                retained.rigid.rotate_right(1);
+                assert_eq!(rebound.surface, retained);
+            } else {
+                assert!(rebound.surface.rigid.is_empty());
+            }
+        }
+    }
     let actual = run(&mut mesh, &mut bodies, &filters, &mut history).unwrap();
     assert_eq!(actual, expected);
     assert_eq!(bodies, expected_bodies);
