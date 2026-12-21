@@ -3121,6 +3121,20 @@ latter also supports per-face margins, materials, collision filters and
 prescribed motion. The shorter convenience calls retain their original
 signatures.
 
+### Concentrated mass on an XYZ node
+
+Compare `OUT/point-mass.csv` from `src/tests/rust/fea-bullet-stack.sh`
+with `rust/tests/fea-bullet-stack-point-mass.csv`. The duplicate node
+uses `ChNodeFEAxyz::SetMass(2)` in place of the bar and anchor in the
+linked stack case. The tie supplies its entire impulse. The tied corner
+remains in the contact envelope through step 49. Native and Wasm tests
+check 658 contacts over 128 steps and verify the momentum change of
+the 2 kg node. The link reaction tolerance is 5e-12 N.
+
+Rust and JavaScript set point mass at creation. The reported mass
+includes attached element contributions. Changing just the point mass
+after assembly is still unsupported.
+
 ### Single rigid mesh with a deformable surface
 
 All stack entry points accept a single rigid mesh. The Wasm result

@@ -184,7 +184,7 @@ impl Network {
         if !laws.is_empty() && laws.len() != mesh.solids.len() {
             return Err(LinearError::InvalidInput);
         }
-        if (mesh.solids.is_empty() && mesh.bars.is_empty()) || !mesh.gravity.is_finite() {
+        if !mesh.gravity.is_finite() {
             return Err(LinearError::InvalidInput);
         }
         let mut masses = Vec::new();

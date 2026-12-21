@@ -99,7 +99,8 @@ function checkRollback(mesh, bodies, materials, faces, margins, filters, advance
     const quad = compounds[1];
     const ids = [...new Set(faces.flat())];
     const snapshot = () => [mesh.time, ...ids.map(i => mesh.node(i)), ...ids.map(i => mesh.bar(i)),
-        ...(scene.linked ? [mesh.node(6), mesh.bar(3)] : []), bodies];
+        ...(scene.linked ? [mesh.node(6)] : []),
+        ...(scene.linked && !scene.pointMass ? [mesh.bar(3)] : []), bodies];
     const before = structuredClone(snapshot());
     if (scene.resistance && scene.linked) {
         for (const links of [null, [0, 6], [[0]], [[0, 0]], [[3, 7]], [[0, 6], [1, 8]], [[0, 1.5]]]) {
@@ -261,10 +262,13 @@ async function replay(rows, initial, trial, scene) {
     const prescribed = kinematic ?? fixed;
     const spin = initial[0].angularVelocity;
     if (scene.linked) {
-        const added = mesh.addNode(mesh.node(0).position);
-        const anchor = mesh.addNode(mesh.node(3).position, true);
-        mesh.addBar(added, anchor, { area: 0.25, density: 16, young: 400, damping: 1 / 64 });
+        const added = mesh.addNode(mesh.node(0).position, false, scene.pointMass ?? 0);
+        if (!scene.pointMass) {
+            const anchor = mesh.addNode(mesh.node(3).position, true);
+            mesh.addBar(added, anchor, { area: 0.25, density: 16, young: 400, damping: 1 / 64 });
+        }
         assert.equal(added, 6);
+        assert.equal(mesh.node(added).mass, 2);
     }
     if (prescribed) {
         const operation = prescribedStep(mesh, scene);
@@ -308,6 +312,7 @@ async function replay(rows, initial, trial, scene) {
         const options = masks ? [masks, projection] : [margins ? projection : settings];
         if (step === 20) checkRollback(mesh, bodies, materials, patches, margins, masks, advance, scene);
         const before = structuredClone(bodies);
+        const pointVelocity = scene.pointMass ? mesh.node(6).velocity : null;
         const { bodies: next, contacts, selfContacts, pairs, linkForces } =
             advance(dt, bodies, patches, margins ?? radii, materials, ...options);
         if (scene.linked) {
@@ -317,7 +322,15 @@ async function replay(rows, initial, trial, scene) {
             const offset = end + 19 * n;
             assert.equal(linkForces.length, 1);
             compare(offset, [...duplicate.position, ...duplicate.velocity]);
-            compare(offset + 6, linkForces[0], scene.resistance ? 5e-12 : 3e-12);
+            compare(offset + 6, linkForces[0], (scene.resistance || scene.pointMass) ? 5e-12 : 3e-12);
+            if (scene.pointMass) {
+                // With no bar or applied force, the only impulse on the
+                // standalone mass is the opposite link reaction.
+                duplicate.velocity.forEach((v, i) => {
+                    const impulse = scene.pointMass * (v - pointVelocity[i]);
+                    assert.ok(Math.abs(impulse + dt * linkForces[0][i]) < 1e-13, label);
+                });
+            }
         }
         assert.deepEqual(bodies, before);
         assert.equal(mesh.time, row[2]);
@@ -517,6 +530,9 @@ async function replay(rows, initial, trial, scene) {
     } else if (split) {
         assert.deepEqual(counts, [0, 132, 192]);
         assert.deepEqual(loaded, [0, 96, trial === 0 ? 169 : 105]);
+    } else if (scene.pointMass) {
+        assert.deepEqual(counts, [0, 137, 192]);
+        assert.deepEqual(loaded, [0, 96, trial === 0 ? 140 : 102]);
     } else if (scene.linked) {
         assert.deepEqual(counts, [0, 135, 192]);
         assert.deepEqual(loaded, [0, 96, trial === 0 ? 165 : 103]);
@@ -539,6 +555,7 @@ for (const [file, initial, scene = {}] of [
     ["fea-bullet-mobile-envelope.csv", [{ ...two[1], mass: 8, inertia: [2, 2, 2] }]],
     ["fea-bullet-stack.csv", two],
     ["fea-bullet-stack-linked.csv", two, { linked: true }],
+    ["fea-bullet-stack-point-mass.csv", two, { linked: true, pointMass: 2 }],
     ["fea-bullet-stack-three.csv", three],
     ["fea-bullet-stack-self.csv", two, { self: true }],
     ["fea-bullet-stack-seam.csv", two, { seam: true }],

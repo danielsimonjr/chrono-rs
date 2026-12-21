@@ -1,5 +1,5 @@
 //! ChLinkNodeNode and moving rigid contacts share the same four PSOR sweeps.
-//! References from fea-bullet-stack.sh --linked and --resistance-linked.
+//! References from fea-bullet-stack.sh --linked, --resistance-linked and --point-mass.
 use chrono_rs::{
     fea::{
         Mesh, Projection, RigidMesh, RigidTriangleHistory, SurfaceCompliance, SurfaceMaterial,
@@ -11,7 +11,14 @@ use chrono_rs::{
 
 const DT: f64 = 1. / 128.;
 
-fn scene() -> (Mesh, [RigidMesh; 2]) {
+#[derive(Clone, Copy, PartialEq)]
+enum Case {
+    Linked,
+    Resistance,
+    PointMass,
+}
+
+fn scene(case: Case) -> (Mesh, [RigidMesh; 2]) {
     let mut mesh = Mesh::new(Vec3::ZERO);
     let origin = Vec3::Z * 0.125;
     for offset in [Vec3::ZERO, Vec3::X * 0.25, Vec3::Y * 0.25] {
@@ -19,6 +26,10 @@ fn scene() -> (Mesh, [RigidMesh; 2]) {
     }
     for id in [0, 1, 2, 6] {
         if id == 6 {
+            if case == Case::PointMass {
+                assert_eq!(mesh.add_node_with_mass(origin, false, 2.).unwrap(), id);
+                continue;
+            }
             // Same initial state and bar as node 0, but no direct load or contact.
             assert_eq!(mesh.add_node(origin, false).unwrap(), id);
         }
@@ -48,15 +59,27 @@ fn scene() -> (Mesh, [RigidMesh; 2]) {
 
 #[test]
 fn linked_patch_matches_chrono_motion_contacts_and_reactions() {
-    replay(include_str!("fea-bullet-stack-linked.csv"), false);
+    replay(include_str!("fea-bullet-stack-linked.csv"), Case::Linked);
 }
 
 #[test]
 fn linked_patch_matches_chrono_with_rolling_and_spinning_contacts() {
-    replay(include_str!("fea-bullet-stack-resistance-linked.csv"), true);
+    replay(
+        include_str!("fea-bullet-stack-resistance-linked.csv"),
+        Case::Resistance,
+    );
 }
 
-fn replay(csv: &str, resistant: bool) {
+#[test]
+fn linked_point_mass_matches_chrono_without_a_supporting_bar() {
+    replay(
+        include_str!("fea-bullet-stack-point-mass.csv"),
+        Case::PointMass,
+    );
+}
+
+fn replay(csv: &str, case: Case) {
+    let resistant = case == Case::Resistance;
     let mut rows = csv.lines();
     let stride = if resistant { 17 } else { 14 };
     let settings = Projection {
@@ -68,7 +91,7 @@ fn replay(csv: &str, resistant: bool) {
         },
     };
     for friction in [0., 0.5] {
-        let (mut mesh, mut bodies) = scene();
+        let (mut mesh, mut bodies) = scene(case);
         if resistant {
             bodies[0].vertices = vec![
                 Vec3::new(-3., -3., 0.),
@@ -111,6 +134,7 @@ fn replay(csv: &str, resistant: bool) {
                 };
                 mesh.set_load(id, load).unwrap();
             }
+            let previous_velocity = mesh.node(6).unwrap().velocity;
             let mut free = mesh.clone();
             free.step(DT).unwrap();
             let incoming = bodies.clone();
@@ -263,11 +287,19 @@ fn replay(csv: &str, resistant: bool) {
             vector(
                 end + 44,
                 reactions[0],
-                if resistant { 5e-12 } else { 3e-12 },
+                if case == Case::Linked { 3e-12 } else { 5e-12 },
             );
 
-            // The duplicate sees only the opposite link impulse after
-            // subtracting the free prediction, which includes its own bar.
+            if case == Case::PointMass {
+                // Without a bar, gravity or applied load, the link alone
+                // changes the duplicate's momentum. The force is on node 0.
+                assert_eq!(extra.mass, 2.);
+                assert_eq!(free.node(6).unwrap().velocity, previous_velocity);
+                let dp = (extra.velocity - previous_velocity) * 2.;
+                assert!((dp + reactions[0] * DT).norm() < 1e-13);
+            }
+
+            // Subtract the free prediction to remove any bar impulses.
             let impulse = |id| {
                 let n = mesh.node(id).unwrap();
                 (n.velocity - free.node(id).unwrap().velocity) * n.mass

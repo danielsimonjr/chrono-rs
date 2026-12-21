@@ -19,6 +19,7 @@ pub use projection::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     InvalidNode,
+    InvalidMass,
     InvalidBar,
     InvalidTetra,
     InvalidStep,
@@ -32,11 +33,12 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::InvalidNode => "unknown node",
+            Self::InvalidMass => "point mass must be finite and nonnegative",
             Self::InvalidTetra => "unknown or invalid solid element",
             Self::InvalidBar => "unknown bar or invalid bar properties",
             Self::InvalidProjection => "invalid node link, contact surface or projection settings",
             Self::InvalidStep => "time must advance by a finite positive amount",
-            Self::MasslessNode => "a free node requires a connected element",
+            Self::MasslessNode => "a free node requires positive total mass",
             Self::DegenerateBar => "coincident endpoints have no axial direction",
             Self::NonFinite => "non-finite mesh state or load",
         })
@@ -53,7 +55,7 @@ pub struct Node {
     /// Persistent external force, excluding gravity.
     pub load: Vec3,
     pub fixed: bool,
-    /// Lumped contributions from all attached bars and tetrahedra.
+    /// Point mass plus lumped contributions from attached bars and tetrahedra.
     pub mass: f64,
 }
 
@@ -187,6 +189,21 @@ impl Mesh {
     }
 
     pub fn add_node(&mut self, position: Vec3, fixed: bool) -> Result<usize, Error> {
+        self.add_node_with_mass(position, fixed, 0.)
+    }
+
+    /// Create an XYZ node with a concentrated mass in kilograms.
+    /// Attached elements add their lumped contributions to this mass.
+    /// A free node needs positive total mass before advancing the mesh.
+    pub fn add_node_with_mass(
+        &mut self,
+        position: Vec3,
+        fixed: bool,
+        mass: f64,
+    ) -> Result<usize, Error> {
+        if !mass.is_finite() || mass < 0. {
+            return Err(Error::InvalidMass);
+        }
         if !position.is_finite() {
             return Err(Error::NonFinite);
         }
@@ -197,7 +214,7 @@ impl Mesh {
             fixed,
             velocity: Vec3::ZERO,
             load: Vec3::ZERO,
-            mass: 0.0,
+            mass,
         });
         Ok(id)
     }
