@@ -25,6 +25,7 @@
 # OUT/face-live.csv enables the excluded pair for steps 17 through 26.
 # OUT/face-materials.csv assigns distinct materials to the two patches
 # on one skin. Column 0 records the nominal rigid friction.
+# OUT/face-margins.csv also sets a sweep radius and envelope per patch.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -121,7 +122,8 @@ enum class Split { None, Lower, Both };
 template<int n>
 void run(double mu, const std::string& mode) {
     constexpr bool self = n == 6;
-    const bool materials = mode == "--face-materials";
+    const bool face_margins = mode == "--face-margins";
+    const bool materials = mode == "--face-materials" || face_margins;
     const bool face_live = mode == "--face-live";
     const bool faces = mode == "--faces" || face_live;
     const bool filtered = mode == "--filtered";
@@ -133,7 +135,7 @@ void run(double mu, const std::string& mode) {
                         (mode == "--compounds" || margins) ? Split::Both : Split::None;
     const double rigid_envelope[] = {1./64., margins ? 1./128. : 1./64., 1./64.};
     const double rigid_sweep[] = {margins ? 1./16. : 3./32., margins ? 1./8. : 3./32., 3./32.};
-    const double node_envelope = margins ? 1./256. : 1./128.;
+    const double node_envelope[] = {margins || face_margins ? 1./256. : 1./128., 1./128.};
     const double node_sweep = margins ? 3./64. : 1./32.;
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
@@ -196,7 +198,7 @@ void run(double mu, const std::string& mode) {
         sys.AddBody(body);
         supports.push_back(body);
     }
-    ChCollisionModel::SetDefaultSuggestedEnvelope(node_envelope);
+    ChCollisionModel::SetDefaultSuggestedEnvelope(node_envelope[0]);
     auto mesh = std::make_shared<ChMesh>();
     mesh->SetAutomaticGravity(false);
     const ChVector3d initial[6] = {{0., 0., .125}, {.25, 0., .125}, {0., .25, .125},
@@ -204,6 +206,9 @@ void run(double mu, const std::string& mode) {
     std::array<std::shared_ptr<ChNodeFEAxyz>, 2*n> nodes;
     for (int i = 0; i < 2*n; ++i) {
         auto position = initial[i % n];
+        // Preserve tangency to the rigid support and between the two patches.
+        if (face_margins)
+            position.z() -= 1./128.;
         if (i >= n)
             position.z() += 1.;
         nodes[i] = std::make_shared<ChNodeFEAxyz>(position);
@@ -225,14 +230,14 @@ void run(double mu, const std::string& mode) {
     // Build collision connectivity from the live nodes without including
     // the temporary shell in the dynamic system. Only the bars carry mass.
     auto skin = std::make_shared<ChContactSurfaceMesh>(material);
-    auto add_faces = [&](int start, int end) {
+    auto add_faces = [&](int start, int end, double sweep) {
         ChMesh boundary;
         for (int i = start; i < end; i += 3) {
             auto face = std::make_shared<ChElementShellBST>();
             face->SetNodes(nodes[i], nodes[i+1], nodes[i+2], nullptr, nullptr, nullptr);
             boundary.AddElement(face);
         }
-        skin->AddFacesFromBoundary(boundary, node_sweep, true);
+        skin->AddFacesFromBoundary(boundary, sweep, true);
     };
     if (materials) {
         for (int patch = 0; patch < 2; ++patch) {
@@ -240,10 +245,12 @@ void run(double mu, const std::string& mode) {
             local->SetFriction(patch == 0 ? .05f : .5f);
             local->SetRestitution(patch == 0 ? .6f : .1f);
             skin->GetMaterialSurface() = local;
-            add_faces(3*patch, 3*patch+3);
+            ChCollisionModel::SetDefaultSuggestedEnvelope(node_envelope[patch]);
+            const double sweep = face_margins ? (patch == 0 ? 3./128. : 5./128.) : node_sweep;
+            add_faces(3*patch, 3*patch+3, sweep);
         }
     } else {
-        add_faces(0, n);
+        add_faces(0, n, node_sweep);
     }
     mesh->AddContactSurface(skin);
     const auto& triangles = skin->GetTrianglesXYZ();
@@ -256,6 +263,7 @@ void run(double mu, const std::string& mode) {
 
     bool tangential = false;
     bool saturated[2]{};
+    bool above_low_limit = false;
     for (int step = 1; step <= 64; ++step) {
         if (face_live && (step == 17 || step == 27))
             triangles[1]->GetCollisionModel()->SetFamilyMask(step == 17 ? 0x7fff : 0x7ffd);
@@ -286,7 +294,7 @@ void run(double mu, const std::string& mode) {
         auto report = std::make_shared<Report>();
         for (int i = 0; i < n/3; ++i) {
             report->upper[i] = triangles.at(i).get();
-            if (report->upper[i]->GetCollisionModel()->GetEnvelope() != node_envelope)
+            if (report->upper[i]->GetCollisionModel()->GetEnvelope() != node_envelope[i])
                 throw std::runtime_error("Unexpected nodal envelope");
             for (int k = 0; k < 3; ++k)
                 if (report->upper[i]->GetNode(k) != nodes[3*i+k])
@@ -356,11 +364,11 @@ void run(double mu, const std::string& mode) {
             for (const auto& hit : hits) {
                 order += char('0' + hit.pair);
                 order += char('0' + hit.patch);
-                if (step >= 29 && step <= 32 && hit.fn <= 0.)
+                if (!face_margins && step >= 29 && step <= 32 && hit.fn <= 0.)
                     throw std::runtime_error("Missing simultaneous load");
             }
-            std::string expected = step <= 42 ? "20202010101031" : "20202031";
-            if (step >= 16 && step <= 41)
+            std::string expected = step <= (face_margins ? 41 : 42) ? "20202010101031" : "20202031";
+            if (step >= (face_margins ? 12 : 16) && step <= 41)
                 expected += "1111";
             if (order != expected)
                 throw std::runtime_error("Unexpected stacked patch contact order");
@@ -412,7 +420,7 @@ void run(double mu, const std::string& mode) {
                     (hit.pair == 1 && step > 32 && hit.fn != 0.))
                     throw std::runtime_error("Unexpected pair order or loading");
             }
-            if (margins && hit.pair == 1 && (hit.gap > rigid_envelope[0] + node_envelope) != (step >= 44))
+            if (margins && hit.pair == 1 && (hit.gap > rigid_envelope[0] + node_envelope[0]) != (step >= 44))
                 throw std::runtime_error("Unexpected retained XYZ gap");
             if (split == Split::Lower && hit.pair == 2) {
                 // Bullet visits child 1 first, giving upper corners 1, 2, 0.
@@ -445,6 +453,8 @@ void run(double mu, const std::string& mode) {
             const double limit = materials && low ? .05f : float(mu);
             if (materials && hit.pair == 1 && hit.fn > 1e-6 && std::abs(hit.ft - limit * hit.fn) < 1e-12)
                 saturated[hit.patch] = true;
+            if (materials && hit.pair == 1 && hit.patch == 1 && hit.ft > .05f * hit.fn + 1e-8)
+                above_low_limit = true;
             if (!(hit.fn >= 0. && hit.ft <= limit * hit.fn + 1e-12))
                 throw std::runtime_error("Invalid contact cone");
         }
@@ -490,8 +500,10 @@ void run(double mu, const std::string& mode) {
         }
         std::cout << '\n';
     }
-    if (materials && !(saturated[0] && saturated[1]))
-        throw std::runtime_error("Did not exercise both patch friction limits");
+    // With unequal sweeps patch 1 exceeds the patch 0 friction limit
+    // without reaching its own Coulomb bound.
+    if (materials && (!saturated[0] || !above_low_limit || (!face_margins && !saturated[1])))
+        throw std::runtime_error("Did not exercise both patch friction laws");
     if (tangential != (mu > 0.))
         throw std::runtime_error("Unexpected friction");
 }
@@ -499,7 +511,7 @@ void run(double mu, const std::string& mode) {
 int main(int argc, char** argv) {
     const std::string mode = argc == 2 ? argv[1] : "";
     std::cout << std::setprecision(17);
-    if (mode == "--face-materials") {
+    if (mode == "--face-materials" || mode == "--face-margins") {
         run<6>(.35, mode);
         return 0;
     }
@@ -528,3 +540,4 @@ awk -F, 'BEGIN {OFS=","} {for(i=NF-56; i<=NF-19; i++) $i=$(i+19); NF-=19; print}
 "$out/stack" --faces > "$out/faces.csv"
 "$out/stack" --face-live > "$out/face-live.csv"
 "$out/stack" --face-materials > "$out/face-materials.csv"
+"$out/stack" --face-margins > "$out/face-margins.csv"

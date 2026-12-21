@@ -815,6 +815,7 @@ enum BatchParameters {
     Filtered,
     FaceFiltered,
     FaceMaterials,
+    FaceMargins,
 }
 
 macro_rules! rigid_batch_export {
@@ -879,7 +880,7 @@ rigid_batch_export!(mesh_step_rigid_stack, Stack);
 // Filtered variants append (family, mask) pairs after all materials.
 // The rigid bodies come first, then the deformable surface. FaceFiltered
 // gives each deformable face a filter. FaceMaterials also gives each face
-// a material. Both keep one shared margin for the deformable surface.
+// a material. FaceMargins uses the same per-face order for all three lists.
 macro_rules! rigid_stack_export {
     ($name:ident, $parameters:ident) => {
         #[no_mangle]
@@ -918,6 +919,7 @@ rigid_stack_export!(mesh_step_rigid_stack_with_margins, Margins);
 rigid_stack_export!(mesh_step_rigid_stack_filtered, Filtered);
 rigid_stack_export!(mesh_step_rigid_stack_face_filtered, FaceFiltered);
 rigid_stack_export!(mesh_step_rigid_stack_face_materials, FaceMaterials);
+rigid_stack_export!(mesh_step_rigid_stack_face_margins, FaceMargins);
 
 fn step_rigid_batch(
     dt: f64,
@@ -984,6 +986,7 @@ fn step_rigid_batch(
             BatchParameters::Filtered => (per_surface, per_surface, per_surface),
             BatchParameters::FaceFiltered => (per_surface, per_surface, per_face),
             BatchParameters::FaceMaterials => (per_surface, per_face, per_face),
+            BatchParameters::FaceMargins => (per_face, per_face, per_face),
         };
         let (margins, rest) = parameters.split_at_checked(margin_len)?;
         let (coefficients, filters) = rest.split_at_checked(material_len)?;
@@ -1022,6 +1025,7 @@ fn step_rigid_batch(
                 TRIANGLE_HISTORY.with_borrow_mut(|history| {
                     let BatchParameters::Shared(radii, envelopes) = layout else {
                         let solve = match layout {
+                            BatchParameters::FaceMargins => Mesh::step_rigid_stack_face_margins,
                             BatchParameters::FaceMaterials => Mesh::step_rigid_stack_face_materials,
                             BatchParameters::FaceFiltered => Mesh::step_rigid_stack_face_filtered,
                             _ => Mesh::step_rigid_stack_filtered,

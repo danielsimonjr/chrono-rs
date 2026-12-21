@@ -585,8 +585,7 @@ impl Mesh {
         let pairs = self.surface_constraints(
             &skin,
             faces,
-            radii[1],
-            eb,
+            &[[radii[1], eb]],
             |_| (interface, ea),
             skin_material,
             bounce_threshold,
@@ -637,8 +636,7 @@ impl Mesh {
         &self,
         skin: &CollisionMesh,
         faces: &[[usize; 3]],
-        radius: f64,
-        eb: f64,
+        skin_margins: &[[f64; 2]],
         interface: impl Fn(usize) -> (SurfaceMaterial, f64),
         skin_material: Option<SurfaceMaterial>,
         bounce_threshold: f64,
@@ -662,16 +660,23 @@ impl Mesh {
             }
             skin_material.ok_or(Error::InvalidProjection)
         };
-        let internal = if skin_material.is_some() && radius > 0. && faces.len() > 1 {
-            if stack_materials.is_some() {
-                skin.stack_self_contacts(children, split, radius, eb)
-            } else {
-                skin.indexed_xyz_contacts(None, [eb; 2], [radius; 2], None)
-            }
-            .ok_or(Error::InvalidProjection)?
-        } else {
-            Vec::new()
+        let envelope = |id: usize| {
+            let index = if skin_margins.len() == 1 { 0 } else { id };
+            f64::from(skin_margins[index][1] as f32)
         };
+        let internal =
+            if skin_material.is_some() && skin_margins.iter().any(|m| m[0] > 0.) && faces.len() > 1
+            {
+                if stack_materials.is_some() {
+                    skin.stack_self_contacts(children, split, skin_margins)
+                } else {
+                    let [radius, eb] = skin_margins[0];
+                    skin.indexed_xyz_contacts(None, [eb; 2], [radius; 2], None)
+                }
+                .ok_or(Error::InvalidProjection)?
+            } else {
+                Vec::new()
+            };
         let mut pairs = Vec::with_capacity(hits.len() + internal.len() + body_hits.len());
         for (pair, hit) in children.ordered_contacts(hits, internal, split, body_hits) {
             match pair {
@@ -694,6 +699,7 @@ impl Mesh {
                 }
                 SurfacePair::Rigid(body_index, rigid_face, id) => {
                     let (base, ea) = interface(body_index);
+                    let eb = envelope(id);
                     let SurfaceMaterial {
                         friction,
                         restitution,
@@ -723,13 +729,14 @@ impl Mesh {
                         friction,
                         restitution,
                     } = face_material(i)?.compose(face_material(j)?);
+                    let (ea, eb) = (envelope(i), envelope(j));
                     let contact = TriangleContact {
                         first: faces[i],
                         second: faces[j],
-                        point_a: hit.point_a - hit.normal * eb,
+                        point_a: hit.point_a - hit.normal * ea,
                         point_b: hit.point_b + hit.normal * eb,
                         normal: hit.normal,
-                        distance: hit.depth + eb + eb,
+                        distance: hit.depth + ea + eb,
                         friction,
                     };
                     if contact.contact(self)?.is_some() {

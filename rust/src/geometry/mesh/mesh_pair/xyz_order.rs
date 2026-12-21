@@ -10,11 +10,12 @@ type Key = (usize, usize, u64);
 pub(super) fn append_xyz(
     result: &mut Vec<Aabb>,
     xyz: &CollisionMesh,
-    margins: [f32; 2],
+    margins: &[[f32; 2]],
 ) -> Option<()> {
     let identity = Transform::new(Frame::IDENTITY)?;
     for j in 0..xyz.faces().len() {
-        result.push(face_bounds(xyz, j, &identity, margins)?);
+        let margin = margins[if margins.len() == 1 { 0 } else { j }];
+        result.push(face_bounds(xyz, j, &identity, margin)?);
     }
     Some(())
 }

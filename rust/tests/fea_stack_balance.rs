@@ -642,3 +642,102 @@ fn face_materials_mix_friction_and_restitution_independently() {
         }
     }
 }
+
+#[test]
+fn face_margins_follow_the_triangle_across_reversed_registration() {
+    const LOWER: [usize; 3] = [0, 1, 2];
+    const UPPER: [usize; 3] = [3, 4, 5];
+    let lower = [17. / 512., 1. / 1024.];
+    let upper = [1. / 32., 1. / 2048.];
+    let plate_margin = [3. / 32., 1. / 64.];
+    let mut scene = layers();
+    for id in UPPER {
+        scene.set_load(id, -Vec3::Z * 64.).unwrap();
+    }
+    let laws = [SurfaceMaterial {
+        friction: 0.,
+        restitution: 0.,
+    }; 4];
+
+    // Isolate the two interfaces so changing proxy order cannot change
+    // convergence through the ordering of otherwise coupled rows.
+    for internal in [false, true] {
+        let run = |reversed: bool, shared: bool| {
+            let mut mesh = scene.clone();
+            let mut plates = [plate(2., -4., 8.), plate(1., 0., 12.)];
+            plates[1].velocity = Vec3::Z;
+            let mut faces = [LOWER, UPPER];
+            let mut margins = [plate_margin, plate_margin, lower, upper];
+            let mut filters = [(0, 0x7fff); 4];
+            filters[if internal { 1 } else { 3 }].1 = 0;
+            if reversed {
+                faces.swap(0, 1);
+                margins.swap(2, 3);
+                filters.swap(2, 3);
+            }
+            // For internal contact a shared radius preserving the sum gives
+            // the same gap and normal impulse, but different witness heights.
+            let step = if shared {
+                if internal {
+                    margins[2][0] = (lower[0] + upper[0]) / 2.;
+                }
+                Mesh::step_rigid_stack_face_materials
+            } else {
+                Mesh::step_rigid_stack_face_margins
+            };
+            let hits = step(
+                &mut mesh,
+                1. / 128.,
+                &mut plates,
+                &faces,
+                &margins[..if shared { 3 } else { 4 }],
+                &laws,
+                &filters,
+                0.01,
+                Projection::default(),
+                &mut RigidTriangleHistory::default(),
+            )
+            .unwrap();
+
+            let force = if internal {
+                assert!(hits.surface.rigid.is_empty());
+                assert_eq!(hits.surface.internal.len(), 1);
+                let (hit, f) = hits.surface.internal[0];
+                let (lo, hi, load) = if hit.first == LOWER {
+                    (hit.point_a, hit.point_b, f)
+                } else {
+                    (hit.point_b, hit.point_a, -f)
+                };
+                let r_lo = if shared { margins[2][0] } else { lower[0] };
+                let r_hi = if shared { margins[2][0] } else { upper[0] };
+                assert!((lo.z - (0.125 + r_lo)).abs() < 1e-12);
+                assert!((hi.z - (0.1875 - r_hi)).abs() < 1e-12);
+                assert!((hit.distance - (hi.z - lo.z)).abs() < 1e-12);
+                load
+            } else {
+                assert!(hits.surface.internal.is_empty());
+                assert_eq!(hits.surface.rigid.len(), 3);
+                let mut load = Vec3::ZERO;
+                for (id, hit) in hits.surface.rigid {
+                    assert_eq!((id, hit.face), (1, LOWER));
+                    assert!((hit.point_a.z - plate_margin[0]).abs() < 1e-12);
+                    assert!((hit.point_b.z - (0.125 - lower[0])).abs() < 1e-12);
+                    assert!((hit.distance + 1. / 512.).abs() < 1e-12);
+                    load += hit.force;
+                }
+                load
+            };
+            assert!(force.z > 0.);
+            let velocities = std::array::from_fn::<_, 6, _>(|i| mesh.node(i).unwrap().velocity);
+            (force, velocities)
+        };
+        let (expected, velocities) = run(false, true);
+        for reversed in [false, true] {
+            let (load, actual) = run(reversed, false);
+            assert!((load - expected).norm() < 1e-9);
+            for (a, b) in actual.into_iter().zip(velocities) {
+                assert!((a - b).norm() < 1e-11);
+            }
+        }
+    }
+}

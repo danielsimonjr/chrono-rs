@@ -3225,8 +3225,21 @@ restitution 0.10.
 
 Native and Wasm replays cover 434 contacts over 64 steps, including
 242 carrying load. Separate impact tests check each coefficient against
-precomposed controls. The reference uses disconnected patches. XYZ
-faces still share a sweep radius and envelope.
+precomposed controls. The reference uses disconnected patches.
+
+### Sweep radii and envelopes on individual XYZ faces
+
+Compare `OUT/face-margins.csv` from `fea-bullet-stack.sh` with
+`rust/tests/fea-bullet-stack-face-margins.csv`. The two patches retain
+their distinct materials. The lower patch uses a 3/128 m sweep and
+1/256 m envelope. The upper patch uses a 5/128 m sweep and 1/128 m
+envelope. Initial heights of 15/128 m and 23/128 m preserve tangency.
+
+The native and Wasm replays cover 439 contacts over 64 steps, with
+245 carrying load. The upper patch contacts the rigid support twice
+per step on steps 12–41. The lower patch leaves the support after
+step 41. Internal contact continues throughout the run. The reference
+does not cover neighboring triangles with a shared edge.
 
 ### Crossing a deforming seam
 

@@ -156,6 +156,10 @@ fn world_faces(mesh: &CollisionMesh, frame: Frame) -> Option<Vec<Face>> {
     prepare(mesh, &vertices)
 }
 
+fn valid_margin(margin: &[f64; 2]) -> bool {
+    margin.iter().all(|&x| x >= 0. && (x as f32).is_finite())
+}
+
 struct ScalarPair {
     frames: [Frame; 2],
     threshold: f32,
@@ -763,7 +767,7 @@ impl CollisionMesh {
     ) -> Option<(IndexedHits, RigidXyzHistory)> {
         let (hits, next, _) = deformable.xyz_query(
             &[(self.clone(), frame)],
-            |id| [[rigid, envelopes[0]], [xyz, envelopes[1]]][id],
+            [[rigid, envelopes[0]], [xyz, envelopes[1]]],
             history,
             None,
         )?;
@@ -786,10 +790,10 @@ impl CollisionMesh {
     ) -> Option<(BodyHits, RigidTriangleHistory)> {
         self.xyz_query(
             rigid,
-            |id| {
+            (0..=rigid.len()).map(|id| {
                 let side = usize::from(id == rigid.len());
                 [radii[side], envelopes[side]]
-            },
+            }),
             Some(history),
             None,
         )
@@ -809,7 +813,8 @@ impl CollisionMesh {
         self.multiple_xyz_stack_margins(rigid, &margins, history)
     }
 
-    /// Each body and finally the XYZ skin supply [sweep radius, envelope].
+    /// Each body supplies [sweep radius, envelope], followed by one shared
+    /// XYZ margin or one per face in input order.
     /// Rigid pairs return physical witnesses in ascending body order. XYZ
     /// witnesses still include padding, as in multiple_xyz_contacts.
     pub(crate) fn multiple_xyz_stack_margins(
@@ -822,7 +827,7 @@ impl CollisionMesh {
     }
 
     /// One (family, mask) per rigid body, followed by a shared XYZ filter
-    /// or one filter per XYZ face. Margins remain shared across skin faces.
+    /// or one filter per XYZ face. Skin margins may vary independently.
     pub(crate) fn multiple_xyz_stack_filtered(
         &self,
         rigid: &[(CollisionMesh, Frame)],
@@ -848,20 +853,23 @@ impl CollisionMesh {
         history: &RigidTriangleHistory,
     ) -> Option<(BodyHits, RigidTriangleHistory, RigidPairHits)> {
         if !(2..=256).contains(&rigid.len())
-            || margins.len() != rigid.len() + 1
-            || margins[..rigid.len()]
-                .iter()
-                .any(|m| m[0] + margins[rigid.len()][0] <= 0.)
+            || (margins.len() != rigid.len() + 1
+                && margins.len() != rigid.len() + self.faces().len())
         {
             return None;
         }
-        self.xyz_query(rigid, |id| margins[id], Some(history), Some(filters))
+        let (bodies, skin) = margins.split_at(rigid.len());
+        // Every rigid/skin interface requires at least one swept side.
+        if bodies.iter().any(|m| m[0] == 0.) && skin.iter().any(|m| m[0] == 0.) {
+            return None;
+        }
+        self.xyz_query(rigid, margins.iter().copied(), Some(history), Some(filters))
     }
 
     fn xyz_query(
         &self,
         rigid: &[(CollisionMesh, Frame)],
-        surface: impl Fn(usize) -> [f64; 2],
+        surfaces: impl IntoIterator<Item = [f64; 2]>,
         history: Option<&RigidTriangleHistory>,
         stack_filters: Option<&[(u8, u16)]>,
     ) -> Option<(BodyHits, RigidTriangleHistory, RigidPairHits)> {
@@ -874,12 +882,8 @@ impl CollisionMesh {
         // envelope. Only the sweep contributes to the inward safe margin.
         let mut margins = Vec::with_capacity(split + 1);
         let mut width = Vec::with_capacity(split + 1);
-        for id in 0..=split {
-            let [radius, envelope] = surface(id);
-            if [radius, envelope]
-                .iter()
-                .any(|&x| x < 0. || !(x as f32).is_finite())
-            {
+        for [radius, envelope] in surfaces {
+            if !valid_margin(&[radius, envelope]) {
                 return None;
             }
             margins.push([envelope as f32, radius as f32]);
@@ -895,7 +899,7 @@ impl CollisionMesh {
             bounds.push(mesh.scalar_proxy_bounds(*frame, ea, ra)?);
         }
         charge(&mut remaining, self.vertices().len() + self.faces().len())?;
-        xyz_order::append_xyz(&mut bounds, self, margins[split])?;
+        xyz_order::append_xyz(&mut bounds, self, &margins[split..])?;
         let mut next = RigidTriangleHistory::default();
         if let Some(filters) = stack_filters {
             if filters.is_empty() {
@@ -958,7 +962,13 @@ impl CollisionMesh {
                 (mesh, *pose, 0, &prepared[&second].0, second)
             } else {
                 let j = second - split;
-                (self, Frame::IDENTITY, j, &skin, split)
+                (
+                    self,
+                    Frame::IDENTITY,
+                    j,
+                    &skin,
+                    second.min(margins.len() - 1),
+                )
             };
             let (x, y, frames) = if skin_first {
                 (side, first, [pose, frame])
@@ -1076,9 +1086,13 @@ impl CollisionMesh {
         &self,
         history: &RigidTriangleHistory,
         split: usize,
-        radius: f64,
-        envelope: f64,
+        skin_margins: &[[f64; 2]],
     ) -> Option<IndexedHits> {
+        if (skin_margins.len() != 1 && skin_margins.len() != self.faces().len())
+            || !skin_margins.iter().all(valid_margin)
+        {
+            return None;
+        }
         let mut hits = Vec::new();
         let mut slots = history
             .order
@@ -1091,13 +1105,8 @@ impl CollisionMesh {
         let mut remaining = 1 << 24;
         charge(&mut remaining, self.vertices().len() + self.faces().len())?;
         let faces = world_faces(self, Frame::IDENTITY)?;
-        let sweep = radius + envelope;
-        let mut pair = Contacts::new(sweep, sweep);
-        pair.scalar = Some(ScalarPair::new(
-            [Frame::IDENTITY; 2],
-            sweep,
-            2. * f64::from(radius as f32),
-        )?);
+        let margin = |id: usize| skin_margins[if skin_margins.len() == 1 { 0 } else { id }];
+        let mut pair = Contacts::new(0., 0.);
         let mut local = Vec::with_capacity(4);
         for &(a, b, _) in slots {
             charge(&mut remaining, 1)?;
@@ -1107,6 +1116,18 @@ impl CollisionMesh {
             }
             let forward = history.proxies.proxy_precedes(a, b);
             let (left, right) = if forward { (i, j) } else { (j, i) };
+            let [ra, ea] = margin(left);
+            let [rb, eb] = margin(right);
+            if ra == 0. && rb == 0. {
+                continue;
+            }
+            pair.radius = ra + f64::from(ea as f32);
+            pair.other_radius = rb + f64::from(eb as f32);
+            pair.scalar = Some(ScalarPair::new(
+                [Frame::IDENTITY; 2],
+                pair.radius.min(pair.other_radius),
+                f64::from(ra as f32) + f64::from(rb as f32),
+            )?);
             pair.process(
                 &faces[left],
                 &faces[right],
@@ -1860,6 +1881,83 @@ mod tests {
     }
 
     #[test]
+    fn stack_face_margins_control_proxy_selection_and_padded_witnesses() {
+        let floor = triangle([
+            Vec3::new(-2., -2., 0.),
+            Vec3::new(2., -2., 0.),
+            2. * Vec3::Y,
+        ]);
+        let rigid = [
+            (floor, I),
+            (point(), Frame::new(10. * Vec3::X, Quat::IDENTITY)),
+        ];
+        let tip = |x: f64| {
+            let p = Vec3::new(x, 0., 2. * D);
+            [p, p + Vec3::X + Vec3::Z, p + Vec3::Y + Vec3::Z]
+        };
+        let skin =
+            CollisionMesh::from_nodes([tip(-0.25), tip(0.25)].concat(), vec![[0, 1, 2], [3, 4, 5]])
+                .unwrap();
+        let mut margins = [[D, 0.], [D, 0.], [D / 4., 0.], [D, D / 4.]];
+        let empty = RigidTriangleHistory::default();
+        for face in [1, 0] {
+            let (hits, _, _) = skin
+                .multiple_xyz_stack_margins(&rigid, &margins, &empty)
+                .unwrap();
+            assert_eq!(hits.len(), 1);
+            let (ids, hit) = hits[0];
+            assert_eq!(ids, [0, 0, face]);
+            assert_eq!(hit.normal, Vec3::Z);
+            assert_eq!(hit.point_a.z, D);
+            assert_eq!(hit.point_b.z, D * 0.75);
+            assert_eq!(hit.depth, -D / 4.);
+            margins.swap(2, 3);
+        }
+        margins[3][1] = f64::NAN;
+        assert!(skin
+            .multiple_xyz_stack_filtered(&rigid, &margins, &[(0, 0); 3], &empty)
+            .is_none());
+    }
+
+    #[test]
+    fn stack_self_contact_skips_two_unswept_faces_despite_overlapping_envelopes() {
+        let skin = CollisionMesh::from_nodes(
+            vec![
+                Vec3::new(-2., -2., 0.),
+                Vec3::new(2., -2., 0.),
+                2. * Vec3::Y,
+                D * Vec3::Z,
+                Vec3::X + Vec3::Z,
+                Vec3::Y + Vec3::Z,
+            ],
+            vec![[0, 1, 2], [3, 4, 5]],
+        )
+        .unwrap();
+        let rigid = [
+            (point(), Frame::new(10. * Vec3::X, Quat::IDENTITY)),
+            (point(), Frame::new(-10. * Vec3::X, Quat::IDENTITY)),
+        ];
+        for radius in [0., D / 2.] {
+            let margins = [[D, 0.], [D, 0.], [0., D], [radius, D]];
+            let (_, next, _) = skin
+                .multiple_xyz_stack_margins(&rigid, &margins, &RigidTriangleHistory::default())
+                .unwrap();
+            assert!(next.order.contains(&(2, 3, 0)));
+            let hits = skin.stack_self_contacts(&next, 2, &margins[2..]).unwrap();
+            if radius == 0. {
+                assert!(hits.is_empty());
+                assert!(skin
+                    .stack_self_contacts(&next, 2, &[[0., D]])
+                    .unwrap()
+                    .is_empty());
+            } else {
+                assert_eq!(hits.len(), 1);
+                assert_eq!(hits[0].1.depth, -D - radius);
+            }
+        }
+    }
+
+    #[test]
     fn first_skin_rebind_reverses_self_dispatch_but_keeps_public_face_ids() {
         // Each triangle has one vertex strictly inside the other projection.
         // Bullet reports the older proxy's vertex before its partner's.
@@ -1880,25 +1978,25 @@ mod tests {
             (point(), Frame::new(-10. * Vec3::X, Quat::IDENTITY)),
         ];
         let all = (0, 0x7fff);
-        let margin = D / 4.;
+        let margins = [[D, 0.], [D, 0.], [D, D / 4.], [D / 2., D / 8.]];
         let mut previous = RigidTriangleHistory::default();
         for family in [0, 1, 1] {
             let filters = [all, all, (family, 0x7fff), all];
             let (_, next, _) = skin
-                .multiple_xyz_stack_filtered(&rigid, &[[D, margin]; 3], &filters, &previous)
+                .multiple_xyz_stack_filtered(&rigid, &margins, &filters, &previous)
                 .unwrap();
             assert_eq!(next.proxies.proxy_precedes(2, 3), family == 0);
             let hits = skin
-                .stack_self_contacts(&next, rigid.len(), D, margin)
+                .stack_self_contacts(&next, rigid.len(), &margins[2..])
                 .unwrap();
             let ys = if family == 0 { [-1., 0.5] } else { [0.5, -1.] };
             for (k, y) in ys.into_iter().enumerate() {
                 let (ids, hit) = hits[k];
                 assert_eq!(ids, [0, 1]);
                 assert_eq!(hit.normal, Vec3::Z);
-                assert_eq!(hit.point_a, Vec3::new(0., y, D + margin));
-                assert_eq!(hit.point_b, Vec3::new(0., y, -margin));
-                assert_eq!(hit.depth, -D - 2. * margin);
+                assert_eq!(hit.point_a, Vec3::new(0., y, D * 1.25));
+                assert_eq!(hit.point_b, Vec3::new(0., y, D * 0.375));
+                assert_eq!(hit.depth, -D * 0.875);
             }
             previous = next;
         }
