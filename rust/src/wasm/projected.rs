@@ -9,7 +9,7 @@
 use super::geometry::{index, DATA, INPUT};
 use crate::solver::{
     evaluate_descriptor, Admm, AdmmMass, AdmmOptions, AdmmStepPolicy, AdmmSteps, Apgd, Bb,
-    BbOptions, ChronoPsor, Constraint, JacobiSolution, PJacobi, SolveError,
+    BbOptions, ChronoPsor, Constraint, JacobiSolution, LumpedSolver, PJacobi, SolveError,
 };
 
 enum Method {
@@ -19,6 +19,7 @@ enum Method {
     PJacobiRecorded(PJacobi),
     ChronoPsorRecorded(ChronoPsor),
     LumpedPsor(ChronoPsor),
+    LumpedPsorRecorded(ChronoPsor),
     Apgd(Apgd, bool),
     Bb(Bb, BbOptions),
     Admm {
@@ -62,6 +63,25 @@ pub extern "C" fn descriptor_diagnostics(
     contacts: usize,
 ) -> i32 {
     run(n, rows, entries, contacts, 0, 0, Method::Descriptor)
+}
+
+/// ChSolver flags for ChSolverLumped (0) or ChSolverLumpedPSOR (1).
+#[no_mangle]
+pub extern "C" fn lumped_solver_info(kind: u32) -> i32 {
+    let solver = match kind {
+        0 => LumpedSolver::Explicit,
+        1 => LumpedSolver::Psor,
+        _ => return -1,
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([
+            f64::from(solver.is_iterative()),
+            f64::from(solver.is_direct()),
+            f64::from(solver.solve_requires_matrix()),
+        ]);
+        data.len() as i32
+    })
 }
 
 /// Read mass and RHS from INPUT, returning n accelerations in DATA.
@@ -143,8 +163,14 @@ contact_export!(solve_pjacobi_contacts, PJacobi, PJacobi, 1);
 contact_export!(solve_pjacobi_resistance, PJacobi, PJacobi, 3);
 contact_export!(solve_chrono_psor, ChronoPsor, ChronoPsor, 3);
 contact_export!(solve_lumped_psor, ChronoPsor, LumpedPsor, 3);
-// Both recording entry points take three coefficients per contact and append
+// Recording entry points take three coefficients per contact and append
 // violation and delta-lambda histories padded to max_iterations.
+contact_export!(
+    solve_lumped_psor_recorded,
+    ChronoPsor,
+    LumpedPsorRecorded,
+    3
+);
 contact_export!(solve_pjacobi_recorded, PJacobi, PJacobiRecorded, 3);
 contact_export!(
     solve_chrono_psor_recorded,
@@ -647,9 +673,10 @@ fn run(
     let (iterations, extra) = match &method {
         Method::Descriptor => (1, 0),
         Method::PJacobi(s) | Method::PJacobiRecorded(s) => (s.max_iterations, 0),
-        Method::ChronoPsor(s) | Method::ChronoPsorRecorded(s) | Method::LumpedPsor(s) => {
-            (s.max_iterations, 0)
-        }
+        Method::ChronoPsor(s)
+        | Method::ChronoPsorRecorded(s)
+        | Method::LumpedPsor(s)
+        | Method::LumpedPsorRecorded(s) => (s.max_iterations, 0),
         Method::Apgd(s, _) => (s.max_iterations, n),
         Method::Admm { solver, .. } => (solver.max_iterations, 0),
         Method::Bb(s, _) => (s.max_iterations, n),
@@ -761,6 +788,12 @@ fn solve(
             }),
         Method::ChronoPsorRecorded(solver) => solver
             .solve_recorded(&mass, &vector, &mut constraints, joint_rows, &friction)
+            .map(|(s, h)| {
+                sweep_output(s, &constraints);
+                append_history(None, h.violation, h.delta_lambda)
+            }),
+        Method::LumpedPsorRecorded(solver) => solver
+            .solve_lumped_recorded(&mass, &vector, &mut constraints, joint_rows, &friction)
             .map(|(s, h)| {
                 sweep_output(s, &constraints);
                 append_history(None, h.violation, h.delta_lambda)

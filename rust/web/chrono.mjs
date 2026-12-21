@@ -3119,6 +3119,16 @@ function writeDiagonal(wasm, diagonal, vector, n, extra = 0) {
     return put;
 }
 
+// Chrono class flags for ChSolverLumped and ChSolverLumpedPSOR.
+export async function lumpedSolverInfo(source, kind = "lumped") {
+    check(kind === "lumped" || kind === "lumped-psor");
+    const wasm = await instantiate(source);
+    const count = wasm.lumped_solver_info(+(kind === "lumped-psor"));
+    check(count === 3);
+    const [iterative, direct, matrix] = geometryResult(wasm, count);
+    return { solverType: "CUSTOM", isIterative: !!iterative, isDirect: !!direct, solveRequiresMatrix: !!matrix };
+}
+
 // Unconstrained acceleration for a lumped mass diagonal and a force RHS.
 export async function solveLumped(source, mass, rhs) {
     const n = diagonalSize(mass, rhs);
@@ -3243,7 +3253,6 @@ async function solveSweeps(method, source, diagonal, vector, rows, options) {
     const { maxIterations = 50, tolerance = 0, omega = psor ? 1 : 0.2, sharpness = 1,
         warmStart = false, friction = [], recordViolation = false, ...unknown } = options;
     check(typeof recordViolation === "boolean");
-    if (method === "lumped-psor") check(!Object.hasOwn(options, "recordViolation"));
     check(Object.keys(unknown).length === 0 && typeof warmStart === "boolean");
     checkSweepSettings(maxIterations, omega, sharpness, tolerance);
     const { wasm, n, size, entries, contacts, resistance } =
@@ -3252,7 +3261,8 @@ async function solveSweeps(method, source, diagonal, vector, rows, options) {
     const args = [n, size, entries, maxIterations, tolerance, omega, sharpness, warmStart];
     let count;
     if (recordViolation) {
-        const operation = psor ? wasm.solve_chrono_psor_recorded : wasm.solve_pjacobi_recorded;
+        const operation = method === "lumped-psor" ? wasm.solve_lumped_psor_recorded :
+            psor ? wasm.solve_chrono_psor_recorded : wasm.solve_pjacobi_recorded;
         check(typeof operation === "function");
         count = operation(...args, contacts);
     } else if (psor) {
@@ -4570,6 +4580,27 @@ function shaftApi(wasm, coupled) {
             }
         }
     }
+    function setCurve(id, kind, curve) {
+        index(id, 2 ** 31);
+        check(Array.isArray(curve));
+        if (kind === 1 && curve.length === 0) doubleWriter(wasm, 0);
+        else writeMaps(curve, []);
+        check(wasm.shaft_curve_set(id, kind, curve.length));
+    }
+    function readCurves(id, converter) {
+        const data = geometryResult(wasm, wasm.shaft_curves(index(id, 2 ** 31), converter));
+        const count = converter ? 3 : 2;
+        const shafts = Array.from(data.subarray(0, count));
+        const start = count + 1, split = start + 2 * data[count];
+        function pairs(from, end) {
+            const result = [];
+            for (let i = from; i < end; i += 2) result.push([data[i], data[i + 1]]);
+            return result;
+        }
+        const first = pairs(start, split), second = pairs(split, data.length);
+        return converter ? { shafts, capacity: first, torqueRatio: second } :
+            { shafts, torque: first, losses: second };
+    }
     const validThrottle = value => Number.isFinite(value) && value >= 0 && value <= 1;
     const motorModes = ["speed", "position", "torque"];
     function driveLaw(law) {
@@ -4775,7 +4806,7 @@ function shaftApi(wasm, coupled) {
             return sample(wasm.shaft_planetary_torque, 3, index(link, counts.links));
         },
         // Impeller, turbine and stator. Converter IDs are independent of link IDs.
-        addTorqueConverter(a, b, c, capacity, torqueRatio) {
+        addTorqueConverter(a, b, c, capacity = [[0, 0.9]], torqueRatio = [[0, 0.9]]) {
             threeShafts(a, b, c);
             check(torqueRatio?.length > 0);
             writeMaps(capacity, torqueRatio, (map, x, value) =>
@@ -4784,6 +4815,14 @@ function shaftApi(wasm, coupled) {
             check(id >= 0);
             return id;
         },
+        converterCurves(id) { return readCurves(id, true); },
+        setCapacityCurve(id, curve) { setCurve(id, 2, curve); },
+        setTorqueRatioCurve(id, curve) { setCurve(id, 3, curve); },
+        converterSlippage(id) {
+            const slip = wasm.shaft_converter_read(index(id, 2 ** 31), 6);
+            check(Number.isFinite(slip));
+            return slip;
+        },
         converterState(id) {
             const data = sample(wasm.shaft_converter_read, 6, index(id, 2 ** 31));
             return { speedRatio: data[0], torques: data.slice(1, 4),
@@ -4791,13 +4830,22 @@ function shaftApi(wasm, coupled) {
         },
         // Signed crank speed relative to the block (rad/s), torque in N·m.
         // Throttle scales drive torque only. Losses are added with their sign.
-        addEngine(a, b, torque, losses = [], throttle = 1) {
+        addEngine(a, b, torque = [[0, 0]], losses = [], throttle = 1) {
             endpoints(a, b);
             check(validThrottle(throttle));
             writeMaps(torque, losses);
             const id = wasm.shaft_engine_add(a, b, torque.length, losses.length, throttle);
             check(id >= 0);
             return id;
+        },
+        engineCurves(id) { return readCurves(id, false); },
+        setTorqueCurve(id, curve) { setCurve(id, 0, curve); },
+        setLossCurve(id, curve) { setCurve(id, 1, curve); },
+        engineReactions(id) {
+            index(id, 2 ** 31);
+            const torques = [wasm.shaft_engine_read(id, 6), wasm.shaft_engine_read(id, 7)];
+            check(torques.every(Number.isFinite));
+            return torques;
         },
         engineState(id) {
             const [speed, drive, loss, torque, backward, throttle] =
@@ -7566,6 +7614,8 @@ export async function createSparseMatrix(source, options) {
     return matrix;
 }
 
+const variableInstances = new WeakSet();
+
 // Dense ChVariablesGeneric or ChVariablesGenericDiagonalMass. Dense mass and
 // inverse are independent row-major arrays. Diagonal blocks divide directly.
 export async function createVariables(source, options = {}) {
@@ -7592,7 +7642,7 @@ export async function createVariables(source, options = {}) {
         writeVectors(wasm, wasm.mesh_values, result, x);
         return geometryResult(wasm, wasm.variables_product(kind, result.length, scale));
     };
-    return {
+    const block = {
         dof, diagonal, offset, disabled,
         active: () => !disabled(),
         setOffset(value) {
@@ -7643,6 +7693,121 @@ export async function createVariables(source, options = {}) {
             copy.setOffset(snapshot[4]);
             copy.setDisabled(snapshot[5]);
             return copy;
+        }
+    };
+    variableInstances.add(block);
+    return block;
+}
+
+// Snapshot createVariables instances in insertion order, with optional local
+// KRM blocks and scalar two-variable Jacobians. Input objects stay independent.
+export async function createDescriptor(source, options) {
+    const record = o => Object.prototype.toString.call(o) === "[object Object]";
+    check(record(options));
+    const { variables, blocks = [], constraints = [], massFactor = 1, ...unknown } = options;
+    check(!Object.keys(unknown).length && Number.isFinite(massFactor));
+    for (const a of [variables, blocks, constraints]) check(Array.isArray(a) && a.length <= 4096);
+    const parts = [];
+    let total = 0;
+    const append = (...arrays) => {
+        for (const a of arrays) {
+            check(Array.isArray(a) || ArrayBuffer.isView(a));
+            total += a.length;
+            check(total <= 4000000);
+            parts.push(a);
+        }
+    };
+    const valid = i => Number.isInteger(i) && i >= 0 && i < variables.length;
+    for (const v of variables) {
+        check(variableInstances.has(v));
+        append([v.dof, Number(v.diagonal), v.offset(), Number(v.disabled())], v.state(), v.force(), v.mass());
+        if (!v.diagonal) append(v.inverseMass());
+    }
+    for (const b of blocks) {
+        check(record(b));
+        const { variables: ids, matrix, hasKR = true, ...rest } = b;
+        check(!Object.keys(rest).length && typeof hasKR === "boolean");
+        check(Array.isArray(ids) && ids.length <= variables.length && ids.every(valid));
+        const n = ids.reduce((size, id) => size + variables[id].dof, 0);
+        check(matrix?.length === n*n);
+        append([ids.length, Number(hasKR)], ids, matrix);
+    }
+    for (const r of constraints) {
+        check(record(r));
+        const { variables: ids, jacobian, bias = 0, compliance = 0, lambda = 0,
+            disabled = false, unilateral = false, ...rest } = r;
+        check(!Object.keys(rest).length && typeof disabled === "boolean" && typeof unilateral === "boolean");
+        check(Array.isArray(ids) && ids.length === 2 && valid(ids[0]) && valid(ids[1]));
+        check(jacobian?.length === 2 && jacobian[0]?.length === variables[ids[0]].dof &&
+            jacobian[1]?.length === variables[ids[1]].dof);
+        append([ids[0], ids[1], bias, compliance, lambda, Number(disabled), Number(unilateral)],
+            jacobian[0], jacobian[1]);
+    }
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, ...parts);
+    check(wasm.descriptor_new(variables.length, blocks.length, constraints.length, massFactor));
+    const integer = i => Number.isInteger(i) && i >= 0 && i <= 250000;
+    const query = (kind, a = [], b = [], index = 0, scale = 1) => {
+        check(integer(a?.length) && integer(b?.length) && integer(index) && Number.isFinite(scale));
+        if (kind >= 9 && kind <= 14) writeVectors(wasm, wasm.mesh_values, a, b);
+        return geometryResult(wasm, wasm.descriptor_vector(kind, scale, index, a.length)).subarray(1);
+    };
+    const set = (kind, v, scale = 1) => {
+        check(integer(v?.length) && Number.isFinite(scale));
+        writeVectors(wasm, wasm.mesh_values, v);
+        check(wasm.descriptor_set(kind, scale));
+    };
+    const meta = query(0);
+    return {
+        activeDofs: meta[0], activeConstraints: meta[1], offsets: Array.from(meta.subarray(4)),
+        supportsSchur: Boolean(meta[3]), blockCount: blocks.length,
+        massFactor: () => query(0)[2],
+        setMassFactor: factor => set(0, [], factor),
+        state: () => query(1), multipliers: () => query(2), unknowns: () => query(3),
+        setState: v => set(1, v), setMultipliers: l => set(2, l),
+        setUnknowns: (x, scale = 1) => set(3, x, scale),
+        forces: () => query(4), biases: () => query(5), rhs: (scale = 1) => query(6, [], [], 0, scale),
+        diagonal: () => query(7), lowerDiagonal: () => query(8),
+        product: x => query(9, x),
+        productParts(v, lambda, negateLambda = false) {
+            check(v?.length === meta[0] && lambda?.length === meta[1] && typeof negateLambda === "boolean");
+            const result = query(negateLambda ? 10 : 9, v, lambda);
+            return { upper: result.slice(0, meta[0]), lower: result.slice(meta[0]) };
+        },
+        projectMultipliers: l => query(13, l),
+        projectUnknowns: x => query(14, x),
+        block(index) {
+            check(integer(index));
+            const data = query(15, [], [], index);
+            return { hasKR: Boolean(data[0]), variables: Array.from(data.subarray(2, 2+data[1])),
+                matrix: data.slice(2+data[1]) };
+        },
+        blockAdd(index, y, x) {
+            check(integer(index) && y != null);
+            return x === undefined ? query(12, y, [], index) : query(11, y, x, index);
+        },
+        assemble(scale = 1) {
+            check(Number.isFinite(scale));
+            const data = geometryResult(wasm, wasm.descriptor_assemble(scale));
+            const entries = Array.from({ length: data[0] }, (_, i) => Array.from(data.subarray(1+3*i, 4+3*i)));
+            return { entries, rhs: query(6, [], [], 0, scale) };
+        },
+        pasteInto(matrix, settings = {}) {
+            check(record(settings));
+            const { part = "massKrm", index = 0, row = 0, column = 0, scale = 1,
+                overwrite = false, bilateralOnly = false, ...rest } = settings;
+            const kind = ["massKrm", "block", "jacobian", "transpose", "compliance"].indexOf(part);
+            const target = sparseInstances.get(matrix);
+            check(!Object.keys(rest).length && kind >= 0 && target && !matrix.complex);
+            check(integer(index) && integer(row) && integer(column) && Number.isFinite(scale));
+            check(typeof overwrite === "boolean" && typeof bilateralOnly === "boolean");
+            check((kind === 1 || !overwrite) && (kind > 1 || !bilateralOnly));
+            writeText(wasm, matrix.archive("target"));
+            const n = wasm.descriptor_paste(kind, index, row, column, scale, overwrite || bilateralOnly);
+            check(n > 0);
+            const json = new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, n);
+            writeBytes(target, new TextEncoder().encode("target\0"), json);
+            check(target.sparse_matrix_read(0));
         }
     };
 }
@@ -7811,6 +7976,54 @@ export async function writeChronoCheckpoint(source, state) {
     return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, length));
 }
 
+function isFunctionOrder(value) {
+    return Number.isInteger(value) && value >= -2147483648 && value <= 2147483647;
+}
+
+function isScalarOperand(fn) {
+    return typeof fn === "function" || typeof fn?.value === "function";
+}
+
+function scalarValue(fn, x) {
+    return typeof fn === "function" ? fn(x) : fn.value(x);
+}
+
+// ChFunctionDerivative delegates to the operand's first derivative even
+// when its own order metadata differs. Higher derivatives use Wasm stencils.
+export async function createDerivative(source, operand, options = {}) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    let { order = 1, ...extra } = options;
+    check(!Object.keys(extra).length && isFunctionOrder(order));
+    const { finite, difference, wrap } = scalarDifferences(await instantiate(source));
+    let evaluating = false;
+    const result = wrap(x => {
+        check(!evaluating && Number.isFinite(x));
+        evaluating = true;
+        try {
+            return operand.derivative === undefined
+                ? difference(t => scalarValue(operand, t), x, 1)
+                : finite(operand.derivative(x, 1));
+        } finally {
+            evaluating = false;
+        }
+    });
+    Object.defineProperties(result, {
+        order: { get: () => order },
+        operand: { get: () => operand },
+    });
+    result.setOrder = value => {
+        check(!evaluating && isFunctionOrder(value));
+        order = value;
+    };
+    result.setOperand = fn => {
+        check(!evaluating && fn !== result && isScalarOperand(fn));
+        check(fn.derivative === undefined || typeof fn.derivative === "function");
+        operand = fn;
+    };
+    result.setOperand(operand);
+    return result;
+}
+
 // Sample the callback at Chrono's two endpoints per interval before
 // transferring them together to the Wasm trapezoidal integrator.
 export async function createIntegral(source, integrand, { start = 0, end = 1, samples = 2000, offset = 0, order = 1 } = {}) {
@@ -7825,16 +8038,16 @@ export async function createIntegral(source, integrand, { start = 0, end = 1, sa
             const { integrand: fn = integrand, start = current.start, end = current.end, samples = current.samples,
                 offset = current.offset, order = current.order, ...extra } = options;
             check(Object.keys(extra).length === 0);
-            check(typeof fn === "function" && Number.isInteger(samples) && samples >= 2 && samples <= 1_000_000);
+            check(isScalarOperand(fn) && Number.isInteger(samples) && samples >= 2 && samples <= 1_000_000);
             check([start, end, offset].every(Number.isFinite));
-            check(Number.isInteger(order) && order >= -2147483648 && order <= 2147483647 && (extended || order === 1));
+            check(isFunctionOrder(order) && (extended || order === 1));
             const step = (end - start) / (samples - 1);
             check(Number.isFinite(step) && step > 0 && start + step !== start && end - step !== end);
             const values = new Float64Array(2 * (samples - 1));
             for (let i = 1; i < samples; i++) {
                 const b = start + i * step, a = b - step;
                 check(Number.isFinite(b) && Number.isFinite(a));
-                const left = fn(a), right = fn(b);
+                const left = scalarValue(fn, a), right = scalarValue(fn, b);
                 check(Number.isFinite(left) && Number.isFinite(right));
                 values[2 * i - 2] = left;
                 values[2 * i - 1] = right;
@@ -7853,10 +8066,39 @@ export async function createIntegral(source, integrand, { start = 0, end = 1, sa
         check(Number.isFinite(x));
         return geometryResult(wasm, wasm.integral_sample(x, onlyValue));
     }
+    function setInterval(start, end) {
+        check(!building && Number.isFinite(start) && Number.isFinite(end));
+        check(wasm.integral_set_interval?.(start, end));
+        current.start = start;
+        current.end = end;
+    }
     return {
         value: x => read(x, true)[0],
         sample: x => Array.from(read(x, false)),
         setup,
+        // Only setup() evaluates a new integrand. Interval edits remap
+        // the old table. SetNumSamples clears it even for the same count.
+        get integrand() { return integrand; },
+        setIntegrand(fn) {
+            check(!building && isScalarOperand(fn));
+            integrand = fn;
+        },
+        setInterval,
+        setStart(start) { setInterval(start, current.end); },
+        setEnd(end) { setInterval(current.start, end); },
+        setSamples(samples) {
+            check(!building && Number.isInteger(samples) && samples >= 2 && samples <= 1_000_000);
+            check(wasm.integral_set_samples?.(samples));
+            current.samples = samples;
+        },
+        setOffset(offset) {
+            check(!building && Number.isFinite(offset) && wasm.integral_set_offset?.(offset));
+            current.offset = offset;
+        },
+        setOrder(order) {
+            check(!building && isFunctionOrder(order) && wasm.integral_set_order?.(order));
+            current.order = order;
+        },
         // Chrono records order but always performs one integration pass.
         settings() {
             if (!extended) return { ...current };
@@ -10346,43 +10588,65 @@ async function writeViArchive(source, values, writer) {
 }
 
 // Projected sweeps use all five inherited VI controls. Pass options to
-// solvePJacobi or solveChronoPsor with the matching descriptor and warm seeds.
-async function readSweepArchive(source, text, sequential) {
-    const reader = sequential ? "psor_archive_read" : "pjacobi_archive_read";
+// the corresponding solve function with the matching rows and warm seeds.
+async function readSweepArchive(source, text, kind, solverType) {
+    const reader = kind + "_archive_read";
     const [id, verbose, warmStart, tolerance, omega, sharpness, maxIterations] =
         await readViArchive(source, text, reader, 7);
     return {
-        solverType: sequential ? "PSOR" : "PJACOBI", objectId: id || null, verbose: !!verbose,
+        solverType, objectId: id || null, verbose: !!verbose,
         options: { maxIterations, warmStart: !!warmStart, tolerance, omega, sharpness },
     };
 }
 
-async function writeSweepArchive(source, settings, sequential) {
+async function writeSweepArchive(source, settings, kind, type) {
     check(isArchiveRecord(settings));
     const { solverType, objectId, verbose, options, ...extra } = settings;
-    check(solverType === (sequential ? "PSOR" : "PJACOBI") && isArchiveRecord(options));
+    check(solverType === type && isArchiveRecord(options));
     check(Object.keys(extra).length === 0 && typeof verbose === "boolean");
     check(objectId === null || (Number.isInteger(objectId) && objectId > 0));
     const { maxIterations, warmStart, tolerance, omega, sharpness, ...unknown } = options;
     check(Object.keys(unknown).length === 0 && typeof warmStart === "boolean");
     const values = [objectId ?? 0, +verbose, +warmStart, tolerance, omega, sharpness, maxIterations];
-    return writeViArchive(source, values, sequential ? "psor_archive_write" : "pjacobi_archive_write");
+    return writeViArchive(source, values, kind + "_archive_write");
 }
 
 export async function readPJacobiArchive(source, text) {
-    return readSweepArchive(source, text, false);
+    return readSweepArchive(source, text, "pjacobi", "PJACOBI");
 }
 
 export async function writePJacobiArchive(source, settings) {
-    return writeSweepArchive(source, settings, false);
+    return writeSweepArchive(source, settings, "pjacobi", "PJACOBI");
 }
 
 export async function readChronoPsorArchive(source, text) {
-    return readSweepArchive(source, text, true);
+    return readSweepArchive(source, text, "psor", "PSOR");
 }
 
 export async function writeChronoPsorArchive(source, settings) {
-    return writeSweepArchive(source, settings, true);
+    return writeSweepArchive(source, settings, "psor", "PSOR");
+}
+
+// Both CUSTOM solvers receive the diagonal mass separately at solve time.
+export async function readLumpedArchive(source, text) {
+    const [id, verbose] = await readViArchive(source, text, "lumped_archive_read", 2);
+    return { solverType: "CUSTOM", objectId: id || null, verbose: !!verbose };
+}
+
+export async function writeLumpedArchive(source, settings) {
+    check(isArchiveRecord(settings));
+    const { solverType, objectId, verbose, ...extra } = settings;
+    check(solverType === "CUSTOM" && Object.keys(extra).length === 0 && typeof verbose === "boolean");
+    check(objectId === null || (Number.isInteger(objectId) && objectId > 0));
+    return writeViArchive(source, [objectId ?? 0, +verbose], "lumped_archive_write");
+}
+
+export async function readLumpedPsorArchive(source, text) {
+    return readSweepArchive(source, text, "lumped_psor", "CUSTOM");
+}
+
+export async function writeLumpedPsorArchive(source, settings) {
+    return writeSweepArchive(source, settings, "lumped_psor", "CUSTOM");
 }
 
 // ChSolverAPGD serializes only its inherited VI settings. Pass options
@@ -11235,4 +11499,156 @@ export async function createTimer(source, { realtime = false,
             }
         },
     };
+}
+
+// Each instance owns its prefixes. getDataFile is Chrono's literal concatenation.
+// The readers use resource() and a caller-supplied readText(key), sync or async.
+// A synchronous createDirectory(path) callback may provide recursive mkdir.
+// Neither the wrapper nor Wasm opens local paths or initiates network requests.
+export async function createDataPaths(source, {readText, createDirectory} = {}) {
+    check(readText === undefined || typeof readText === "function");
+    check(createDirectory === undefined || typeof createDirectory === "function");
+    const wasm = await instantiate(source);
+    check(typeof wasm.data_path_get === "function" && typeof wasm.data_path_set === "function");
+    const encoder = new TextEncoder();
+    function encode(text, max) {
+        check(typeof text === "string" && text.length <= max && !/[\uD800-\uDFFF]/u.test(text));
+        const bytes = encoder.encode(text);
+        check(bytes.length <= max);
+        return bytes;
+    }
+    function set(kind, text) {
+        writeBytes(wasm, encode(text, 4096));
+        check(wasm.data_path_set(kind));
+    }
+    function get(kind, name) {
+        if (kind >= 3) writeBytes(wasm, encode(name, 4096));
+        const n = wasm.data_path_get(kind);
+        return n === 0 ? "" : pathString(wasm, n);
+    }
+    function createOutputDirectory(path) {
+        encode(path, 4096);
+        check(!path.includes("\0"));
+        try {
+            return createDirectory?.(path) === true;
+        } catch {
+            return false;
+        }
+    }
+    function output(kind) {
+        const path = get(kind);
+        createOutputDirectory(path);
+        return path;
+    }
+    async function read(name) {
+        check(typeof readText === "function");
+        const text = await readText(get(4, name));
+        encode(text, 8 * 1024 * 1024);
+        return text;
+    }
+    return {
+        setDataPath(path) { set(0, path); },
+        setOutputPath(path) { set(1, path); },
+        setTestOutputPath(path) { set(2, path); },
+        getDataPath() { return get(0); },
+        getOutputPath() { return output(1); },
+        getTestOutputPath() { return output(2); },
+        getDataFile(name) { return get(3, name); },
+        resource(name) { return get(4, name); },
+        createOutputDirectory,
+        readText: read,
+        async loadPath(name, closed = false) {
+            check(typeof closed === "boolean");
+            return parsePath(source, await read(name), closed);
+        },
+        async loadObj(name) { return parseObj(source, await read(name)); },
+    };
+}
+
+// Optional channels are flat numeric arrays on a ConnectedAsset. Each
+// property is { name, kind, min, max, data } with flat values in element order.
+function connectedProperties(blocks, fields, size) {
+    check(Array.isArray(fields) && fields.length <= 32);
+    blocks.push([fields.length]);
+    return Array.from(fields, field => {
+        const { name = "", kind, min = 0, max = 1, data } = field;
+        const id = ["scalar","vector","quaternion","color"].indexOf(kind);
+        check(typeof name === "string" && name.length <= 1024 && id >= 0);
+        const bytes = new TextEncoder().encode(name);
+        check(bytes.length <= 1024 && new TextDecoder("utf-8",{ignoreBOM:true}).decode(bytes) === name);
+        const width = [1,3,4,3][id];
+        check(data?.length === size*width);
+        blocks.push([id,min,max,bytes.length],bytes,data);
+        return {name,kind,min,max,width};
+    });
+}
+
+async function connectedChannels(source, parts, transform) {
+    check(Array.isArray(parts) && parts.length > 0 && parts.length <= 256);
+    const blocks = [];
+    let first;
+    const widths = { normals:3, normalIndices:3, uv:2, uvIndices:3,
+        colors:3, colorIndices:3, materialIndices:1 };
+    let vertices = 0, faces = 0;
+    for (const part of parts) {
+        const {nv,nt,data} = indexedMesh(part.mesh,65536);
+        vertices += nv;
+        faces += nt;
+        check(vertices<=65536 && faces<=65536);
+        blocks.push([nv,nt],...data);
+        for (const [channel,width] of Object.entries(widths)) {
+            const values = part[channel] ?? [];
+            check((Array.isArray(values)||ArrayBuffer.isView(values)) &&
+                values.length%width===0 && values.length<=65536*width);
+            blocks.push([values.length/width],values);
+        }
+        const vertex = connectedProperties(blocks,part.vertexProperties ?? [],nv);
+        const face = connectedProperties(blocks,part.faceProperties ?? [],nt);
+        first ??= {vertex,face};
+    }
+    if (transform) blocks.push(...transform);
+    check(blocks.reduce((n,b)=>n+b.length,0) <= 1<<22);
+    const wasm = await instantiate(source);
+    writeVectors(wasm,wasm.mesh_values,...blocks);
+    const out = geometryResult(wasm,wasm.surface_channels(parts.length,!!transform));
+    let start = 5 + 6*out[0] + 3*out[1];
+    const take = n => {
+        const a = out.subarray(start,start+n);
+        start += n;
+        return a;
+    };
+    const [nn,ni,nu,ui,nc,ci,nm] = take(7);
+    const properties = (fields,n) => fields.map(({width,...header}) =>
+        ({...header,data:take(n*width)}));
+    return {
+        mesh:surfaceData(out),
+        normals:take(3*nn), normalIndices:Int32Array.from(take(3*ni)),
+        uv:take(2*nu), uvIndices:Int32Array.from(take(3*ui)),
+        colors:Float32Array.from(take(3*nc)), colorIndices:Int32Array.from(take(3*ci)),
+        materialIndices:Int32Array.from(take(nm)), faceColors:Float32Array.from(take(9*faces)),
+        vertexProperties:properties(first.vertex,vertices),
+        faceProperties:properties(first.face,faces),
+    };
+}
+
+// Pass one part to validate and deep-copy its data. Material IDs share a
+// namespace, and all parts must use the same ordered property descriptors.
+export function mergeConnectedMeshes(source, parts) {
+    return connectedChannels(source,parts);
+}
+
+// Authored normals follow Chrono's normalize(M*n) convention.
+export async function transformConnectedMesh(source, asset, displacement, matrix) {
+    check(Array.isArray(matrix) && matrix.length === 3);
+    return connectedChannels(source,[asset],[vector(displacement),...matrix.map(vector)]);
+}
+
+// Bounds for flat XYZ points, including clouds without triangles.
+export async function pointBounds(source, positions) {
+    check((Array.isArray(positions)||ArrayBuffer.isView(positions)) &&
+        positions.length > 0 && positions.length <= 3*65536 && positions.length%3 === 0);
+    const wasm = await instantiate(source);
+    writeVectors(wasm,wasm.mesh_values,positions);
+    const data = geometryResult(wasm,wasm.surface_point_bounds());
+    return {min:Array.from(data.slice(0,3)),max:Array.from(data.slice(3))};
 }

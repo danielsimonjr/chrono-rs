@@ -32,12 +32,14 @@ for (const row of await fixture("lumped.csv", 4, 18)) {
     result.forEach((x, i) => near(free.velocity[i], x));
 }
 
+const histories = (await readFile(new URL("lumped-history.csv", import.meta.url), "utf8")).trim().split("\n");
+assert.equal(histories.length, 58);
 const pair = (i, j) => [[i, 1], [j, -1]];
 for (const contact of [false, true]) {
     const mass = contact ? [1.5, 3, 5, 2.5, 6, 7] : [1.5, 3, 5];
     const rhs = contact ? [-3, 2, -2.5, 1.25, -5, 1.75] : [-3, 2, 5];
     const cases = contact ? await fixture("lumped-psor.csv", 40, 21) : await fixture("lumped-scalar.csv", 18, 14);
-    for (const data of cases) {
+    for (const [index, data] of cases.entries()) {
         const [maxIterations, omega, sharpness, warm, tolerance, mu, cohesion, bias] = data;
         const options = { maxIterations, omega, sharpness, warmStart: Boolean(warm), tolerance };
         if (contact) options.friction = [mu];
@@ -64,6 +66,19 @@ for (const contact of [false, true]) {
         const actual = [result.maxViolation, result.maxDelta, ...result.velocity, ...result.lambda];
         actual.forEach((x, i) => near(x, expected[i]));
 
+        const { violationHistory, deltaLambdaHistory, ...recorded } =
+            await solve(mass, rhs, rows, { ...options, recordViolation: true });
+        assert.deepEqual(recorded, result);
+        assert.equal(violationHistory.length, maxIterations);
+        assert.equal(deltaLambdaHistory.length, maxIterations);
+        assert.equal(violationHistory[iterations - 1], result.maxViolation);
+        assert.equal(deltaLambdaHistory[iterations - 1], result.maxDelta);
+        const trace = histories[index + (contact ? 18 : 0)].split(",").map(Number);
+        assert.equal(trace.length, 2 + 2 * maxIterations);
+        assert.deepEqual(trace.slice(0, 2), [maxIterations, iterations]);
+        [...violationHistory, ...deltaLambdaHistory].forEach((x, k) => near(x, trace[k + 2]));
+        assert.deepEqual([mass, rhs, rows, options], saved);
+
         // Warm and cold solves both satisfy M v = rhs + Jᵀ λ.
         const total = rhs.slice();
         rows.forEach(({ jacobian }, i) => {
@@ -84,10 +99,15 @@ for (const [mass, rhs] of [
 ]) {
     await assert.rejects(solveLumped(module, mass, rhs), RangeError);
     await assert.rejects(solve(mass, rhs, []), RangeError);
+    await assert.rejects(solve(mass, rhs, [], { recordViolation: true }), RangeError);
 }
 await assert.rejects(solve([1], [0], [{ jacobian: [[1, 1]] }]), RangeError);
 await assert.rejects(solve([1], [0], [], { friction: [0.5] }), RangeError);
 await assert.rejects(solve([1], [0], [], { omega: 2 }), RangeError);
+
+for (const options of [{ recordViolation: 1 }, { recordViolation: null },
+    { recordViolation: true, maxIterations: 100001 }])
+    await assert.rejects(solve([1], [0], [], options), RangeError);
 
 // Only the constrained solver needs a representable reciprocal.
 const tiny = Number.MIN_VALUE;

@@ -1,7 +1,7 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
 //! Chrono JSON archives of math values, commands and ChSystemNSC motor assemblies.
 //! See [MathArchive] for by-value data and [SequenceArchive] for shared motion laws.
-//! [AdmmArchive], [ApgdArchive], [BbArchive] and [ProjectedSweepArchive]
+//! [AdmmArchive], [ApgdArchive], [BbArchive], [ProjectedSweepArchive] and [LumpedArchive]
 //! store solver settings separately from simulation state.
 //!
 //! Read initial angle or speed motor assemblies, including displaced
@@ -18,6 +18,7 @@ mod bezier;
 mod body;
 mod factory;
 mod functions;
+mod lumped;
 mod math_archive;
 mod sequence;
 mod simulation;
@@ -37,6 +38,7 @@ pub use admm::AdmmArchive;
 pub use apgd::ApgdArchive;
 pub use bb::BbArchive;
 pub use factory::{archive_class, inspect_archive, ArchiveClass, ArchiveUse, ARCHIVE_CLASSES};
+pub use lumped::{LumpedArchive, LumpedPsorArchive};
 pub use math_archive::{MathArchive, MathValue};
 pub use sequence::SequenceArchive;
 pub use simulation::Simulation;

@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+ChSolverLumpedBase()	29	rust/src/solver/lumped.rs borrowed mass slice	solveLumped and solveLumpedPsor mass argument	rust/tests/solver_lumped_archive.rs + rust/tests/solver_lumped_archive.mjs — External mass diagonal remains outside both archives.
+~ChSolverLumpedBase()	31	rust/src/solver/lumped.rs borrowed slice lifetime	Caller-owned input lifetime	rust/tests/lumped.rs + rust/tests/lumped.mjs — Ownership analogue only. No persistent diagonal.
+ChSolverLumped()	43	rust/src/solver/lumped.rs LumpedSolver::Explicit, LumpedArchive::default	lumpedSolverInfo and readLumpedArchive	rust/tests/solver_lumped_archive.rs + rust/tests/solver_lumped_archive.mjs — Verified default CUSTOM by-value and shared pointer settings.
+~ChSolverLumped()	45	rust/src/solver/lumped.rs value lifetime	Wasm instance lifetime	rust/tests/lumped.rs + rust/tests/lumped.mjs — Ownership analogue only. No explicit destructor test.
+IsIterative() const	47	rust/src/solver/lumped.rs LumpedSolver::is_iterative	lumpedSolverInfo.isIterative	rust/tests/solver_lumped_archive.rs + rust/tests/solver_lumped_archive.mjs — C++ false.
+IsDirect() const	50	rust/src/solver/lumped.rs LumpedSolver::is_direct	lumpedSolverInfo.isDirect	rust/tests/solver_lumped_archive.rs + rust/tests/solver_lumped_archive.mjs — C++ false.
+SolveRequiresMatrix() const	53	rust/src/solver/lumped.rs LumpedSolver::solve_requires_matrix	lumpedSolverInfo.solveRequiresMatrix	rust/tests/solver_lumped_archive.rs + rust/tests/solver_lumped_archive.mjs — C++ false.
+Solve(ChSystemDescriptor& sysd)	59	rust/src/solver/lumped.rs lumped_acceleration	solveLumped	rust/tests/lumped.rs + rust/tests/lumped.mjs — Four 6-DOF acceleration traces plus four post-load solves. Caller supplies positive mass and RHS, bypassing constraint rows.

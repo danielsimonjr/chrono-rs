@@ -1,0 +1,8 @@
+{
+	"solver"	:
+	{
+		"_version_N6chrono8ChSolverE"	: 0,
+		"solver_type"	: "CUSTOM",
+		"verbose"	: false
+	}
+}

@@ -1,0 +1,6 @@
+name	line	rust	js	evidence
+ChSolverLumpedPSOR()	44	rust/src/solver/lumped.rs ChronoPsor::default, LumpedSolver::Psor	solveLumpedPsor and readLumpedPsorArchive	rust/tests/solver_lumped_archive.rs + rust/tests/solver_lumped_archive.mjs — Defaults and custom VI controls round-trip in C++, with an external mass diagonal.
+~ChSolverLumpedPSOR()	46	rust/src/solver/lumped.rs value lifetime	Wasm instance lifetime	rust/tests/lumped.rs + rust/tests/lumped.mjs — Ownership analogue only. No explicit destructor test.
+GetType() const	48	rust/src/solver/lumped.rs LumpedSolver::solver_type	lumpedSolverInfo.solverType	rust/tests/solver_lumped_archive.rs + rust/tests/solver_lumped_archive.mjs — CUSTOM. Iterative, requires matrix and not a direct solver.
+Solve(ChSystemDescriptor& sysd)	52	rust/src/solver/lumped.rs ChronoPsor::solve_lumped, solve_lumped_contacts, solve_lumped_resistance, solve_lumped_recorded	solveLumpedPsor	rust/tests/lumped.rs + rust/tests/lumped.mjs — 58 scalar and joint-plus-contact replays, including VI histories. Separate resistance tests. Positive diagonal masses.
+GetError() const	57	rust/src/solver/lumped.rs JacobiSolution.max_violation	result.maxViolation	rust/tests/lumped.rs + rust/tests/lumped.mjs — Final incoming violation equals last recorded value. Fresh results per solve.

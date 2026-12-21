@@ -1,0 +1,8 @@
+../data/,vehicle/paths/curve.txt,../data/vehicle/paths/curve.txt,DEMO_OUTPUT/,TEST_OUTPUT/
+assets,cube.obj,assetscube.obj,results/demo/,results/test
+assets/,/cube.obj,assets//cube.obj,results/demo/,results/test
+assets/,../data/other,assets/../data/other,results/demo/,results/test
+assets/,,assets/,results/demo/,results/test
+résultats/,pièce 2.obj,résultats/pièce 2.obj,results/demo/,results/test
+,one_facet.obj,one_facet.obj,results/demo/,results/test
+data/,testing/dem/one_facet.obj,data/testing/dem/one_facet.obj,file/child,file

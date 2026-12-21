@@ -35,6 +35,12 @@ pub struct ConnectedAsset {
     pub normal_indices: Vec<[Option<usize>; 3]>,
     pub uv: Vec<[f64; 2]>,
     pub uv_indices: Vec<[Option<usize>; 3]>,
+    pub colors: Vec<[f32; 3]>,
+    pub color_indices: Vec<[Option<usize>; 3]>,
+    /// A shared material namespace. -1 represents an unassigned face.
+    pub material_indices: Vec<i32>,
+    pub vertex_properties: Vec<super::MeshProperty>,
+    pub face_properties: Vec<super::MeshProperty>,
 }
 
 #[derive(Clone, Copy)]
@@ -150,11 +156,11 @@ impl ConnectedAsset {
             }
         }
         Ok(Self {
-            mesh: TriangleMesh::new(vertices, indices)?,
             normals,
             normal_indices,
             uv,
             uv_indices,
+            ..Self::new(TriangleMesh::new(vertices, indices)?)
         })
     }
 
@@ -169,11 +175,9 @@ impl ConnectedAsset {
         };
         let normal_indices = (0..normals.len()).map(|i| [Some(i); 3]).collect();
         Ok(Self {
-            mesh,
             normals,
             normal_indices,
-            uv: Vec::new(),
-            uv_indices: Vec::new(),
+            ..Self::new(mesh)
         })
     }
 }

@@ -1,3 +1,4 @@
+mod channels;
 use super::geometry::{index, read_surface, surface_data, DATA, INPUT};
 use crate::surface::TriangleMesh;
 use crate::{math::Vec3, mbd_matrix::Matrix, surface::refine::interpolate};

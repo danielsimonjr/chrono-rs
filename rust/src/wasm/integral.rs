@@ -74,3 +74,30 @@ pub extern "C" fn integral_settings() -> usize {
         })
     })
 }
+
+fn edit(update: impl FnOnce(&mut Integral) -> Option<()>) -> bool {
+    TABLE.with_borrow_mut(|slot| slot.as_mut().and_then(update).is_some())
+}
+
+#[no_mangle]
+pub extern "C" fn integral_set_interval(start: f64, end: f64) -> bool {
+    edit(|table| table.set_interval(start, end))
+}
+
+#[no_mangle]
+pub extern "C" fn integral_set_offset(offset: f64) -> bool {
+    edit(|table| table.set_offset(offset))
+}
+
+#[no_mangle]
+pub extern "C" fn integral_set_samples(samples: usize) -> bool {
+    edit(|table| table.set_sample_count(samples))
+}
+
+#[no_mangle]
+pub extern "C" fn integral_set_order(order: i32) -> bool {
+    edit(|table| {
+        table.set_order(order);
+        Some(())
+    })
+}

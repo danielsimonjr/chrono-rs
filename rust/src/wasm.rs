@@ -235,6 +235,8 @@ mod controller;
 mod coupled;
 mod coupling;
 mod cubic_spline;
+mod data_path;
+mod descriptor;
 mod distribution;
 mod double;
 mod eigen3;

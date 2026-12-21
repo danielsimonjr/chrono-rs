@@ -180,13 +180,7 @@ impl<const SEQUENTIAL: bool> ProjectedSweep<SEQUENTIAL> {
         joint_rows: usize,
         friction: &[[f64; 3]],
     ) -> Result<(JacobiSolution, SweepHistory), SolveError> {
-        if !self.valid() || self.max_iterations > 100_000 {
-            return Err(SolveError::InvalidSettings);
-        }
-        let mut history = SweepHistory {
-            violation: vec![0.; self.max_iterations],
-            delta_lambda: vec![0.; self.max_iterations],
-        };
+        let mut history = self.new_history()?;
         let result = self.solve_impl(
             inverse_mass,
             free_velocity,
@@ -196,6 +190,16 @@ impl<const SEQUENTIAL: bool> ProjectedSweep<SEQUENTIAL> {
             Some(&mut history),
         )?;
         Ok((result, history))
+    }
+
+    pub(super) fn new_history(&self) -> Result<SweepHistory, SolveError> {
+        if !self.valid() || self.max_iterations > 100_000 {
+            return Err(SolveError::InvalidSettings);
+        }
+        Ok(SweepHistory {
+            violation: vec![0.; self.max_iterations],
+            delta_lambda: vec![0.; self.max_iterations],
+        })
     }
 
     fn solve_impl(
