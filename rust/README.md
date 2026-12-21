@@ -4856,6 +4856,55 @@ console.log(arc.evaluate(0.5), arc.arcLength(), length);
   returns a quaternion. Chrono's principal angles can lose quadrant
   information on conversion back to angles.
 
+### Curves, elements and component state
+
+Use `createLineBSpline(source, { degree, points, knots, closed })` or
+Rust's `line_spline::LineBSpline` for a 3D polynomial spline. The optional
+`closed` flag replaces knot spacing and wraps the first controls. Negative
+parameters keep the signed remainder of division by one, as in Chrono.
+Both this curve and `createNurbs` expose `sampledLength(sampling)` for
+Chrono's chord sum and `nearest(point, tolerance)` for projection. In Rust,
+import `line_spline::Line` for these methods. Check `converged` before
+using the approximate `parameter`. The search makes up to twelve refinements.
+The sampling and search limits are one million intervals each.
+
+For rotations use `createRotationSpline(source, { degree, rotations, knots, closed })`
+or `rotation_spline::RotationSpline` with unit quaternions in WXYZ order.
+`orientation(s)` samples a path. `evaluate(t)` also returns local angular
+velocity and acceleration. An optional second argument to the JavaScript
+method maps time to path parameter. These rates use Chrono's finite
+differences with a time increment of 0.0001.
+
+`createNurbsSurface(source, { degreeU, degreeV, points, weights, knotsU, knotsV })`
+takes a rectangular grid of 3D controls indexed by U then V. Weights
+and both knot vectors are optional. `nurbs_surface::NurbsSurface` takes
+flat arrays with V varying fastest. Positions, partial derivatives through
+second order and unit normals use normalized coordinates in [0, 1].
+The normal is undefined for degenerate patches.
+
+- `composite::from_components` and `compositeInertia(source, components)`
+  combine full local inertia tensors. Supply `mass`, `inertia: [xx, yy, zz]`
+  and optional `inertiaXY: [xy, xz, yz]` as signed matrix entries.
+  `position` and `rotation` locate each centroid. Set `isVoid: true` to
+  subtract a component with positive mass. The caller checks containment.
+- `sparsity::SparsityPattern::learn` and `createSparsity(source, rows, columns, entries)`
+  learn a fixed pattern from zero-based index pairs. `assemble(values)`
+  clears prior values and adds duplicate writes in the original order.
+  With the overwrite flag, the last write wins. Explicit zeros stay
+  in the compressed structure.
+- `gauss_rule::points` and `gaussPoints(source, domain, count)` reproduce
+  the FEA point order on `"square"` (1, 4, 9, 16) and `"cube"` (1, 8, 27, 64).
+  The legacy `"triangle"` rule places one point at the origin with
+  weight 4. Use `quadrature::triangle` to integrate over a unit triangle.
+- `chrono_checkpoint::ComponentCheckpoint`, `readChronoCheckpoint(source, text)`
+  and `writeChronoCheckpoint(source, state)` exchange unversioned ASCII
+  `COMPONENT` records with an empty joint block. Records carry time, body
+  pose, linear velocity, quaternion rate and shaft position and speed.
+  Keep body order and the original model. Rust's `apply_bodies` updates
+  the body array atomically. Apply time and shaft data separately.
+  Files are limited to 64 MiB and 100,000 bodies and shafts combined.
+  System archives, contacts and solver history are outside this format.
+
 ### Geometry, colors and rotating shafts
 
 - `await parseCollada(source, asset)` accepts static indexed triangle scenes as text or bytes and returns the same fields as `parseObj` in Z-up metres.
@@ -5406,11 +5455,12 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | C++ area | Rust implementation | Current limits |
 | --- | --- | --- |
 | core, functions | Vectors, quaternions, frames, scalar time laws, [splines, rotations and quadrature](#core-numerics) | Double precision. Polynomial third derivatives use the analytic formula. |
-| geometry, collision | Primitive properties and queries, rational spline curves, two-sided triangle surfaces against all four primitives | Linear penalty, smooth Hooke, Hertz, Plain Coulomb or non-smooth impulses with Coulomb friction. Mesh pairs use swept, oriented triangles and discrete contact tests. Dense overlaps may require quadratic storage. |
+| input_output | [ASCII component checkpoint exchange](#curves-elements-and-component-state) | Ordered bodies and shafts with no joints. |
+| geometry, collision | Primitive properties and queries, spline curves and rational surface patches, two-sided triangle surfaces against all four primitives | Linear penalty, smooth Hooke, Hertz, Plain Coulomb or non-smooth impulses with Coulomb friction. Mesh pairs use swept, oriented triangles and discrete contact tests. Dense overlaps may require quadratic storage. |
 | particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes, capsules and cylinders with a fixed source pose. Up to 2,048 active particles. |
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors, gears and rack-and-pinion drives | Standalone rigid bodies use diagonal local inertia. Coupled mesh bodies support full tensors. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | hydraulics | Two- and three-volume actuators, directional valve, throttle and cylinder end stops | Prescribed motion, one translating load or two rigid-body anchors. Explicit coupling requires small steps. |
-| solver | Projected SOR, projected Jacobi, APGD, Coulomb contact, projected Barzilai–Borwein, MINRES, restarted GMRES, BiCGSTAB, real and complex sparse LU, sparse QR | Rigid solvers use diagonal inverse mass. MINRES requires a symmetric matrix. |
+| solver | Projected SOR, projected Jacobi, APGD, Coulomb contact, projected Barzilai–Borwein, MINRES, restarted GMRES, BiCGSTAB, real and complex sparse LU, sparse QR, reusable sparsity patterns | Rigid solvers use diagonal inverse mass. MINRES requires a symmetric matrix. |
 | timestepper | Explicit integrators and implicit Newmark and HHT for linear structures, cubic spring networks, 3D trusses and corotational solids | Standalone rigid bodies use semi-implicit Euler. XYZ meshes can use linearized implicit Euler with node, face or rigid-body links. |
 | fea, XYZ contact | [Smooth contact](#smooth-contact-between-deforming-triangles) and projected contact on swept triangles | The smooth solver accepts one material pair per step. No multi-step slip history. |
 | fea, linear | Bars, four- and ten-node solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |

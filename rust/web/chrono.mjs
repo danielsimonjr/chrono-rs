@@ -6055,31 +6055,53 @@ export async function createRotation(source) {
     };
 }
 
-// ChLineNurbs uses normalized inputs, but its tangent is dP/du in knot coordinates.
-export async function createNurbs(source, { degree, points, knots, weights }) {
+// The public input is normalized. GetTangent returns dP/du in knot coordinates.
+export async function createNurbs(source, options) {
+    return buildSplineCurve(source, options, true);
+}
+
+export async function createLineBSpline(source, options) {
+    return buildSplineCurve(source, options, false);
+}
+
+async function buildSplineCurve(source, { degree, points, knots, weights, closed = false }, rational) {
     check(Number.isInteger(degree) && degree >= 1 && degree <= 128);
+    check(typeof closed === "boolean" && (!rational || !closed));
     check(Array.isArray(points) && points.length > degree && points.length <= 1_000_000);
     const count = points.length;
     check(knots === undefined || knots?.length === count + degree + 1);
-    check(weights === undefined || weights?.length === count);
+    check(weights === undefined || (rational && weights?.length === count));
     const xyz = new Float64Array(3 * count);
     for (let i = 0; i < count; i++) xyz.set(vector(points[i]), 3 * i);
     const wasm = await instantiate(source);
     writeVectors(wasm, wasm.mesh_values, xyz, knots ?? [], weights ?? []);
-    check(wasm.nurbs_new(degree, count, knots !== undefined, weights !== undefined));
+    if (rational) check(wasm.nurbs_new(degree, count, knots !== undefined, weights !== undefined));
+    else check(wasm.line_bspline_new(degree, count, knots !== undefined, closed));
     function sample(t, tangent) {
-        check(Number.isFinite(t) && t >= 0 && t <= 1);
+        check(Number.isFinite(t) && (!rational || (t >= 0 && t <= 1)));
         return Array.from(geometryResult(wasm, wasm.nurbs_sample(t, tangent)));
     }
-    return {
+    const line = {
         evaluate: t => sample(t, false),
         tangent: t => sample(t, true),
-        arcLength() {
-            const length = wasm.nurbs_length();
+        sampledLength(sampling = 1) {
+            check(Number.isInteger(sampling) && sampling > 0 && sampling <= 1_000_000);
+            const length = wasm.line_sampled_length(sampling);
             check(Number.isFinite(length));
             return length;
         },
+        nearest(point, tolerance = 1e-4) {
+            check(Number.isFinite(tolerance) && tolerance >= 0);
+            const [parameter, ok] = geometryResult(wasm, wasm.line_nearest(...vector(point), tolerance));
+            return { parameter, converged: Boolean(ok) };
+        }
     };
+    if (rational) line.arcLength = () => {
+        const length = wasm.nurbs_length();
+        check(Number.isFinite(length));
+        return length;
+    };
+    return line;
 }
 
 // Scalar motion spline. Supply either controlPoints or [x, derivative, value]
@@ -6122,4 +6144,230 @@ export async function createBSplineFunction(source, options) {
             return result;
         },
     };
+}
+
+// FEA element order and natural coordinates. The count is the total number
+// of points. Chrono's single triangle point has weight 4 at the origin.
+export async function gaussPoints(source, domain, count) {
+    const kind = ["triangle", "square", "cube"].indexOf(domain);
+    check(kind >= 0 && Number.isInteger(count) && count >= 1 && count <= 64);
+    const wasm = await instantiate(source);
+    const data = geometryResult(wasm, wasm.fea_gauss_points(kind, count));
+    return Array.from({ length: count }, (_, i) => {
+        const [number, x, y, z, weight] = data.subarray(5 * i, 5 * i + 5);
+        return { number, coordinates: [x, y, z], weight };
+    });
+}
+
+// Learn zero-based [row, column] writes once, preserving structural zeros.
+// Each assembly supplies one value per original write in the same order.
+export async function createSparsity(source, rows, columns, entries) {
+    const dimension = n => Number.isInteger(n) && n > 0 && n <= 250000;
+    check(dimension(rows) && dimension(columns));
+    check(Array.isArray(entries) && entries.length <= 1000000);
+    const count = entries.length;
+    const wasm = await instantiate(source);
+    const coordinates = new Float64Array(2 * count);
+    for (let i = 0; i < count; i++) {
+        const pair = entries[i];
+        check(pair?.length === 2 && Number.isInteger(pair[0]) && Number.isInteger(pair[1]));
+        coordinates.set(pair, 2 * i);
+    }
+    writeVectors(wasm, wasm.mesh_values, coordinates);
+    check(wasm.sparsity_learn(rows, columns));
+    return {
+        rows, columns,
+        assemble(values, overwrite = false) {
+            check(values?.length === count && typeof overwrite === "boolean");
+            writeVectors(wasm, wasm.mesh_values, values);
+            check(wasm.sparsity_assemble(overwrite));
+        },
+        setElement(row, column, value, overwrite = true) {
+            check(Number.isInteger(row) && row >= 0 && row < rows);
+            check(Number.isInteger(column) && column >= 0 && column < columns);
+            check(Number.isFinite(value) && typeof overwrite === "boolean");
+            check(wasm.sparsity_set(row, column, value, overwrite));
+        },
+        clear() {
+            check(wasm.sparsity_clear());
+        },
+        compressed() {
+            const data = geometryResult(wasm, wasm.sparsity_compressed());
+            const end = rows + 1 + data[rows];
+            return {
+                offsets: Uint32Array.from(data.subarray(0, rows + 1)),
+                indices: Uint32Array.from(data.subarray(rows + 1, end)),
+                values: data.subarray(end)
+            };
+        },
+        multiply(x) {
+            check(x?.length === columns);
+            writeVectors(wasm, wasm.mesh_values, x);
+            return geometryResult(wasm, wasm.sparsity_multiply());
+        }
+    };
+}
+
+// Signed WXYZ controls. Rates use the same local-frame finite differences
+// as ChFunctionRotation, including a forward sample across the end knot.
+export async function createRotationSpline(source, options) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const { degree, rotations, knots, closed = false, ...unknown } = options;
+    check(!Object.keys(unknown).length && typeof closed === "boolean");
+    check(Number.isInteger(degree) && degree >= 1 && degree <= 128);
+    check(Array.isArray(rotations) && rotations.length > degree &&
+        rotations.length + (closed ? degree : 0) <= 1_000_000);
+    const count = rotations.length;
+    const array = a => Array.isArray(a) || ArrayBuffer.isView(a);
+    check(knots === undefined || (array(knots) && knots.length === count + degree + 1));
+    const controls = new Float64Array(4 * count);
+    for (let i = 0; i < count; i++) {
+        const q = rotations[i];
+        check(array(q) && q.length === 4 && Array.from(q).every(Number.isFinite));
+        controls.set(q, 4 * i);
+    }
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, controls, knots ?? []);
+    check(wasm.rotation_spline_new?.(degree, count, Number(closed)));
+    return {
+        orientation(s) {
+            check(Number.isFinite(s));
+            return Array.from(geometryResult(wasm, wasm.rotation_spline_sample(s, 0, 0, 0)));
+        },
+        evaluate(t, space = x => x) {
+            check(Number.isFinite(t) && typeof space === "function");
+            const before = space(t - 1e-4), s = space(t), after = space(t + 1e-4);
+            check([before, s, after].every(Number.isFinite));
+            const size = wasm.rotation_spline_sample(s, before, after, 1);
+            check(size === 10);
+            const values = Array.from(geometryResult(wasm, size));
+            return { rotation: values.slice(0, 4), angularVelocity: values.slice(4, 7),
+                angularAcceleration: values.slice(7) };
+        },
+    };
+}
+
+// Component inertiaXY holds the signed xy, xz and yz entries in local axes.
+// The returned orientation aligns the body's axes with the sorted moments.
+export async function compositeInertia(source, components) {
+    check(Array.isArray(components) && components.length > 0 && components.length <= 100000);
+    const count = components.length, data = new Float64Array(15 * count);
+    for (const [i, component] of components.entries()) {
+        check(Object.prototype.toString.call(component) === "[object Object]");
+        const { mass, position = [0, 0, 0], rotation = [1, 0, 0, 0], inertia,
+            inertiaXY = [0, 0, 0], isVoid = false, ...unknown } = component;
+        check(Object.keys(unknown).length === 0 && Number.isFinite(mass) && mass > 0 && typeof isVoid === "boolean");
+        data.set([mass, ...vector(position), ...vehicleRotation(rotation),
+            ...vector(inertia), ...vector(inertiaXY), Number(isVoid)], 15 * i);
+    }
+    const wasm = await instantiate(source);
+    check(typeof wasm.composite_inertia === "function");
+    writeVectors(wasm, wasm.mesh_values, data);
+    check(wasm.composite_inertia(count) === 38);
+    const result = Array.from(geometryResult(wasm, 38));
+    const matrix = start => [0, 3, 6].map(i => result.slice(start + i, start + i + 3));
+    return { mass: result[0], center: result.slice(1, 4), inertia: matrix(4), moments: result.slice(13, 16),
+        axes: matrix(16), orientation: result.slice(25, 29), referenceInertia: matrix(29) };
+}
+
+// Rational surface with normalized U,V and a control net indexed points[u][v].
+export async function createNurbsSurface(source, { degreeU, degreeV, points, knotsU, knotsV, weights }) {
+    for (const d of [degreeU, degreeV]) check(Number.isInteger(d) && d >= 1 && d <= 128);
+    check(Array.isArray(points) && points.length > degreeU && Array.isArray(points[0]));
+    const nu = points.length, nv = points[0].length;
+    check(nv > degreeV && nu * nv <= 1_000_000);
+    check(knotsU === undefined || knotsU?.length === nu + degreeU + 1);
+    check(knotsV === undefined || knotsV?.length === nv + degreeV + 1);
+    check(weights === undefined || (Array.isArray(weights) && weights.length === nu));
+    const xyz = new Float64Array(3 * nu * nv);
+    const w = new Float64Array(weights === undefined ? 0 : nu * nv);
+    for (let i = 0; i < nu; i++) {
+        check(Array.isArray(points[i]) && points[i].length === nv);
+        check(weights === undefined || weights[i]?.length === nv);
+        for (let j = 0; j < nv; j++) {
+            const k = i * nv + j;
+            xyz.set(vector(points[i][j]), 3 * k);
+            if (weights !== undefined) {
+                const weight = weights[i][j];
+                check(Number.isFinite(weight) && weight > 0);
+                w[k] = weight;
+            }
+        }
+    }
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, xyz, knotsU ?? [], knotsV ?? [], w);
+    check(wasm.nurbs_surface_new(degreeU, degreeV, nu, nv,
+        knotsU !== undefined, knotsV !== undefined, weights !== undefined));
+    function sample(u, v, kind) {
+        check(Number.isFinite(u) && Number.isFinite(v) && u >= 0 && u <= 1 && v >= 0 && v <= 1);
+        return Array.from(geometryResult(wasm, wasm.nurbs_surface_query(u, v, kind)));
+    }
+    return {
+        evaluate: (u, v) => sample(u, v, 0),
+        normal: (u, v) => sample(u, v, 1),
+        derivatives(u, v) {
+            const d = sample(u, v, 2);
+            return { du: d.slice(0, 3), dv: d.slice(3, 6), duu: d.slice(6, 9),
+                duv: d.slice(9, 12), dvv: d.slice(12) };
+        },
+    };
+}
+
+// Chrono ChCheckpointASCII COMPONENT files store COM motion and shaft pairs
+// in assembly order. The native system's binary checkpoint is separate.
+export async function readChronoCheckpoint(source, text) {
+    check(typeof text === "string" && text.length <= 64 * 1024 * 1024 && /^[\x00-\x7f]*$/.test(text));
+    const wasm = await geometryInput(source, text);
+    check(typeof wasm.chrono_checkpoint_read === "function");
+    const data = geometryResult(wasm, wasm.chrono_checkpoint_read());
+    const [time, n, m] = data;
+    check(Number.isInteger(n) && Number.isInteger(m) && n >= 0 && m >= 0 && n + m <= 100000 &&
+        data.length === 3 + 17 * n + 2 * m);
+    const row = (i, width) => Array.from(data.subarray(i, i + width));
+    const bodies = Array.from({ length: n }, (_, id) => {
+        const i = 3 + 17 * id;
+        return {
+            position: row(i, 3), orientation: row(i + 3, 4), velocity: row(i + 7, 3),
+            orientationRate: row(i + 10, 4), angularVelocity: row(i + 14, 3),
+        };
+    });
+    const shafts = Array.from({ length: m }, (_, id) => row(3 + 17 * n + 2 * id, 2));
+    return { time, bodies, shafts };
+}
+
+// Use angularVelocity in world axes or supply the original wxyz quaternion
+// derivative as orientationRate. If both are given, they must agree.
+export async function writeChronoCheckpoint(source, state) {
+    check(Object.prototype.toString.call(state) === "[object Object]");
+    const { time, bodies, shafts = [], ...unknown } = state;
+    check(!Object.keys(unknown).length && Number.isFinite(time) && Array.isArray(bodies) &&
+        Array.isArray(shafts) && bodies.length + shafts.length <= 100000);
+    const data = new Float64Array(18 * bodies.length + 2 * shafts.length);
+    let i = 0;
+    function put(values, width) {
+        check(values?.length === width);
+        for (let j = 0; j < width; j++) {
+            check(Number.isFinite(values[j]));
+            data[i++] = values[j];
+        }
+    }
+    for (const body of bodies) {
+        check(Object.prototype.toString.call(body) === "[object Object]");
+        const { position, orientation, velocity, angularVelocity, orientationRate, ...extra } = body;
+        const mode = Number(angularVelocity !== undefined) + 2 * Number(orientationRate !== undefined);
+        check(!Object.keys(extra).length && mode && angularVelocity !== null && orientationRate !== null);
+        put(position, 3);
+        put(orientation, 4);
+        put(velocity, 3);
+        put(orientationRate ?? [0, 0, 0, 0], 4);
+        put(angularVelocity ?? [0, 0, 0], 3);
+        data[i++] = mode;
+    }
+    for (const shaft of shafts) put(shaft, 2);
+    const wasm = await instantiate(source);
+    check(typeof wasm.chrono_checkpoint_write === "function");
+    writeVectors(wasm, wasm.mesh_values, data);
+    const length = wasm.chrono_checkpoint_write(time, bodies.length, shafts.length);
+    check(length > 0);
+    return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, length));
 }

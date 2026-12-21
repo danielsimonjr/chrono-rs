@@ -1,0 +1,140 @@
+//! Cumulative quaternion B-splines following Chrono's ChFunctionRotationBSpline.
+use crate::{
+    bspline::Basis,
+    math::{Quat, Vec3},
+};
+
+/// Signed orientation and local angular derivatives (radians per unit time).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RotationSample {
+    pub rotation: Quat,
+    pub angular_velocity: Vec3,
+    pub angular_acceleration: Vec3,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RotationSpline {
+    basis: Basis,
+    controls: Vec<Quat>,
+    closed: bool,
+}
+
+// ChQuaternion::GetRotVec preserves the signed path, including rotations
+// longer than pi. At either scalar pole Chrono uses the small-vector branch.
+fn power(q: Quat, weight: f64) -> Quat {
+    let v = q.vector();
+    let s2 = v.norm_squared();
+    let k = if s2 > 1e-30 {
+        let s = s2.sqrt();
+        2. * s.atan2(q.w) / s
+    } else {
+        2.
+    };
+    let axis = v * k * weight;
+    let theta2 = axis.norm_squared();
+    let (w, scale) = if theta2 > 1e-30 {
+        let theta = theta2.sqrt();
+        let (s, c) = (theta * 0.5).sin_cos();
+        (c, s / theta)
+    } else {
+        (1., 0.5)
+    };
+    let a = axis * scale;
+    Quat::new(w, a.x, a.y, a.z)
+}
+
+impl RotationSpline {
+    const H: f64 = 1e-4;
+
+    /// Use degree 1–128 and unit control rotations (norm tolerance 1e-10).
+    /// Signs matter. Closing replaces valid input knots with uniform knots
+    /// and wraps the first degree controls. At most one million controls
+    /// including the wrapped copies are supported.
+    pub fn new(
+        degree: usize,
+        mut rotations: Vec<Quat>,
+        knots: Option<Vec<f64>>,
+        closed: bool,
+    ) -> Option<Self> {
+        if !rotations
+            .iter()
+            .all(|q| q.is_finite() && (q.norm() - 1.).abs() <= 1e-10)
+        {
+            return None;
+        }
+        let basis = Basis::for_curve(degree, &mut rotations, knots, closed)?;
+        Some(Self {
+            basis,
+            controls: rotations,
+            closed,
+        })
+    }
+
+    /// Signed rotation at normalized path coordinate s. Open curves extend
+    /// the end polynomials. Closed curves use the signed remainder s % 1.
+    pub fn orientation(&self, s: f64) -> Option<Quat> {
+        let u = self.basis.curve_parameter(s, self.closed)?;
+        let (start, rows) = self.basis.evaluate(u, 0)?;
+        let weights = &rows[0];
+        let controls = &self.controls[start..start + weights.len()];
+        // Kim & Kim's cumulative basis: each relative rotation is raised
+        // to the sum of the remaining weights and applied in order.
+        let mut cumulative = weights.iter().sum::<f64>();
+        let mut q = power(controls[0], cumulative);
+        for (pair, weight) in controls.windows(2).zip(weights) {
+            cumulative -= weight;
+            q = q * power(pair[0].conjugate() * pair[1], cumulative);
+        }
+        q.is_finite().then_some(q)
+    }
+
+    /// Evaluate with the default unit ramp s(t) = t.
+    pub fn evaluate(&self, t: f64) -> Option<RotationSample> {
+        self.evaluate_with(t, |x| x)
+    }
+
+    /// Evaluate with a custom time-to-path function. ChFunctionRotation
+    /// uses a forward velocity and a central acceleration with step 1e-4.
+    /// Only velocity aligns quaternion signs, so acceleration can spike at
+    /// a sign discontinuity even when both controls describe the same pose.
+    pub fn evaluate_with(&self, t: f64, space: impl Fn(f64) -> f64) -> Option<RotationSample> {
+        if !t.is_finite() {
+            return None;
+        }
+        self.sample(space(t - Self::H), space(t), space(t + Self::H))
+    }
+
+    pub(crate) fn sample(&self, before: f64, now: f64, after: f64) -> Option<RotationSample> {
+        let a = self.orientation(before)?;
+        let q = self.orientation(now)?;
+        let b = self.orientation(after)?;
+        let sign = if q.w * b.w + q.vector().dot(b.vector()) < 0. {
+            -1.
+        } else {
+            1.
+        };
+        // Gl(q) times a quaternion derivative is twice the vector part
+        // of the derivative expressed in q's frame.
+        let local = |w, v: Vec3, scale| {
+            let d = Quat::new(w * scale, v.x * scale, v.y * scale, v.z * scale);
+            (q.conjugate() * d).vector() * 2.
+        };
+        let angular_velocity = local(
+            sign * b.w - q.w,
+            b.vector() * sign - q.vector(),
+            Self::H.recip(),
+        );
+        let angular_acceleration = local(
+            a.w - 2. * q.w + b.w,
+            a.vector() - q.vector() * 2. + b.vector(),
+            (Self::H * Self::H).recip(),
+        );
+        (angular_velocity.is_finite() && angular_acceleration.is_finite()).then_some(
+            RotationSample {
+                rotation: q,
+                angular_velocity,
+                angular_acceleration,
+            },
+        )
+    }
+}

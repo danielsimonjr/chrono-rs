@@ -81,12 +81,19 @@ verify hardware GPU results or establish convergence across all systems.
 | [fea-smc-laws](tests/fea-smc-laws.csv) | 192 × 53 | Six smooth contact configurations with distinct materials | [Rust](tests/fea_smc_laws.rs) · [Wasm](tests/fea_smc_laws.mjs) | [#155](https://github.com/danielsimonjr/chrono_rs/pull/155) |
 | [fea-smc-linked](tests/fea-smc-linked.csv) | 32 × 61 | Contact with a mass linked to the moving tip | [Rust](tests/fea_smc_linked.rs) · [Wasm](tests/fea_smc_linked.mjs) | [#156](https://github.com/danielsimonjr/chrono_rs/pull/156) |
 | [fea-smc-face](tests/fea-smc-face.csv) | 32 × 61 | Contact with a mass offset from a moving face | [Rust](tests/fea_smc_face.rs) · [Wasm](tests/fea_smc_face.mjs) | [#156](https://github.com/danielsimonjr/chrono_rs/pull/156) |
-| [core-basis](tests/core-basis.csv) | 31 × 16/22/30/32 | Local weights and derivatives for several degrees and knot counts | [Rust](tests/core_basis.rs) · [Wasm](tests/core_basis.mjs) | [Generator](../src/tests/rust/core-basis.sh) |
-| [core-bspline](tests/core-bspline.csv) | 147 × 8 | Scalar B-splines, interpolation and derivatives | [Rust](tests/core_bspline.rs) · [Wasm](tests/core_bspline.mjs) | [Generator](../src/tests/rust/core-bspline.sh) |
-| [core-cubic](tests/core-cubic.csv) | 108 × 9 | All nine pairs of endpoint conditions | [Rust](tests/core_cubic.rs) · [Wasm](tests/core_cubic.mjs) | [Generator](../src/tests/rust/core-cubic.sh) |
-| [core-quadrature](tests/core-quadrature.csv) | 46 × 3 | Intervals, rectangles, boxes and unit simplices | [Rust](tests/core_quadrature.rs) · [Wasm](tests/core_quadrature.mjs) | [Generator](../src/tests/rust/core-quadrature.sh) |
-| [core-nurbs](tests/core-nurbs.csv) | 85 × 9 | Rational curves, knot derivatives and chord-length estimates | [Rust](tests/core_nurbs.rs) · [Wasm](tests/core_nurbs.mjs) | [Generator](../src/tests/rust/core-nurbs.sh) |
-| [core-rotation](tests/core-rotation.csv) | 40 × 54 | Four angle sequences, quaternions and Rodrigues parameters | [Rust](tests/core_rotation.rs) · [Wasm](tests/core_rotation.mjs) | [Generator](../src/tests/rust/core-rotation.sh) |
+| [core-basis](tests/core-basis.csv) | 31 × 16/22/30/32 | Local weights and derivatives for several degrees and knot counts | [Rust](tests/core_basis.rs) · [Wasm](tests/core_basis.mjs) | [#157](https://github.com/danielsimonjr/chrono_rs/pull/157) |
+| [core-bspline](tests/core-bspline.csv) | 147 × 8 | Scalar B-splines, interpolation and derivatives | [Rust](tests/core_bspline.rs) · [Wasm](tests/core_bspline.mjs) | [#157](https://github.com/danielsimonjr/chrono_rs/pull/157) |
+| [core-cubic](tests/core-cubic.csv) | 108 × 9 | All nine pairs of endpoint conditions | [Rust](tests/core_cubic.rs) · [Wasm](tests/core_cubic.mjs) | [#157](https://github.com/danielsimonjr/chrono_rs/pull/157) |
+| [core-quadrature](tests/core-quadrature.csv) | 46 × 3 | Intervals, rectangles, boxes and unit simplices | [Rust](tests/core_quadrature.rs) · [Wasm](tests/core_quadrature.mjs) | [#157](https://github.com/danielsimonjr/chrono_rs/pull/157) |
+| [core-nurbs](tests/core-nurbs.csv) | 85 × 9 | Rational curves, knot derivatives and chord-length estimates | [Rust](tests/core_nurbs.rs) · [Wasm](tests/core_nurbs.mjs) | [#157](https://github.com/danielsimonjr/chrono_rs/pull/157) |
+| [core-rotation](tests/core-rotation.csv) | 40 × 54 | Four angle sequences, quaternions and Rodrigues parameters | [Rust](tests/core_rotation.rs) · [Wasm](tests/core_rotation.mjs) | [#157](https://github.com/danielsimonjr/chrono_rs/pull/157) |
+| [core-line](tests/core-line.csv) | 61 × 11 | Open, closed and reopened curves, length and projection | [Rust](tests/core_line.rs) · [Wasm](tests/core_line.mjs) | [Generator](../src/tests/rust/core-line.sh) |
+| [core-orientation](tests/core-orientation.csv) | 60 × 12 | Quaternion paths, local angular velocity and acceleration | [Rust](tests/core_orientation.rs) · [Wasm](tests/core_orientation.mjs) | [Generator](../src/tests/rust/core-orientation.sh) |
+| [core-surface](tests/core-surface.csv) | 75 × 24 | Unequal degrees, rational patches, normals and partials | [Rust](tests/core_surface.rs) · [Wasm](tests/core_surface.mjs) | [Generator](../src/tests/rust/core-surface.sh) |
+| [core-gauss](tests/core-gauss.csv) | 131 × 7 | FEA point numbers, coordinates and weights | [Rust](tests/core_gauss.rs) · [Wasm](tests/core_gauss.mjs) | [Generator](../src/tests/rust/core-gauss.sh) |
+| [core-sparsity](tests/core-sparsity.csv) | 6 × 24/26 | Fixed-pattern scatter, structural zeros and products | [Rust](tests/core_sparsity.rs) · [Wasm](tests/core_sparsity.mjs) | [Generator](../src/tests/rust/core-sparsity.sh) |
+| [core-inertia](tests/core-inertia.csv) | 48 × 39 | Three assemblies under an offset force | [Rust](tests/core_inertia.rs) · [Wasm](tests/core_inertia.mjs) | [Generator](../src/tests/rust/core-inertia.sh) |
+| [core-checkpoint](tests/core-checkpoint.csv) | 4 × 21/23 | Four bodies and two shafts from an ASCII component checkpoint | [Rust](tests/core_checkpoint.rs) · [Wasm](tests/core_checkpoint.mjs) | [Generator](../src/tests/rust/core-checkpoint.sh) |
 
 ## P0 verification
 
@@ -112,15 +119,15 @@ Each row refers to a directory under `src/chrono`. Cross-cutting areas have mult
 
 | C++ area | Status | Track | Existing Rust evidence | Next gap and acceptance check |
 | --- | --- | --- | --- | --- |
-| core, functions | Partial P0 | Core | `math`, `kinematics`, `functions`, `composite`, [core numerics](#core-numerics), [moving frames](#composition-of-moving-frames) and [auxiliary frames](#auxiliary-body-reference-frames) | Expand the composite inertia comparison to a rotated asymmetric body with an offset force. Check products of inertia against `utest_CH_composite_inertia.cpp`. |
+| core, functions | Partial P0 | Core | `math`, `kinematics`, `functions`, `composite` and `core_inertia.rs` (rotated components with an offset force), [core numerics](#core-numerics), [moving frames](#composition-of-moving-frames) and [auxiliary frames](#auxiliary-body-reference-frames) | Compare angle derivatives and quaternion rates during a driven rotation. Test a sign change and a near-singular pose. |
 | physics, bodies and joints | Partial P0 | Dynamics | `physics`, `joints`, `loads`, [revolute comparisons](#direct-and-lock-revolute-joints), `double_pendulum.rs`, `slider_crank.rs` | Compare joint drift, body poses and signed reactions for prismatic and universal joints. Repeat with the entire scene rotated. |
 | collision, physics contact | Partial P0 | Geometry | [Mesh pairs](#mesh-pair-reference-check), `fea_smc`, `fea_smc_laws`, `mesh_contact.rs`, `nsc.rs` | Compare the same sliding and separating geometry across smooth and non-smooth contact. Track sensitivity to query order, sweep radius and timestep. |
-| solver | Partial P0 | Solvers | `solver`, `linear`, sparse LU and QR, [PSOR stacks](#sequential-projected-sor-in-a-spinning-mesh-stack), [Jacobi](#projected-jacobi-with-a-spinning-mesh-stack), [APGD](#sequential-apgd-rigid-contacts) | Compare constrained residuals and friction-cone violations across solvers on a common stack. Verify iteration exhaustion and transpose solves separately. |
+| solver | Partial P0 | Solvers | `solver`, `linear`, `sparsity` with `core_sparsity.rs`, sparse LU and QR, [PSOR stacks](#sequential-projected-sor-in-a-spinning-mesh-stack), [Jacobi](#projected-jacobi-with-a-spinning-mesh-stack), [APGD](#sequential-apgd-rigid-contacts) | Compare constrained residuals and friction-cone violations across solvers on a common stack. Verify iteration exhaustion and transpose solves separately. |
 | timestepper | Partial P0 | Solvers | Standalone `physics::System` uses semi-implicit Euler. The mesh solver supports linearized implicit Euler with node, face and rigid body constraints. See `fea_dynamic_bodies`, `fea_dynamic_face`, `hht.rs` and `transient_accuracy.rs`. | Check convergence order, energy drift and constraint error on a stiff linkage under timestep refinement. |
-| input_output, serialization | Partial P0 | Exchange | `archive`, `checkpoint.rs` example, `checkpoint.mjs`, `grains.mjs` | Rust snapshots cover selected systems. General C++ archive interchange is missing. Round-trip a C++ archive with shared body references, a motor and a time function, then compare the next step and reject unknown versions. |
+| input_output, serialization | Partial P0 | Exchange | [ASCII component exchange](#component-checkpoint-exchange), `archive`, `checkpoint.rs` example, `checkpoint.mjs`, `grains.mjs` | Rust snapshots cover selected systems. General C++ archive interchange is missing. Round-trip a C++ archive with shared body references, a motor and a time function, then compare the next step and reject unknown versions. |
 | physics, shafts and hydraulics | Partial P1 | Core | `shaft`, `coupled`, `hydraulic`, `gearbox.rs`, `hydraulic.rs` C++ comparisons for two- and three-volume actuators | Compare `utest_CH_gears.cpp` ratios, compliant deflection and reactions through reversal. Compare actuator pressure, stroke and work at both end stops under a reversed valve command. |
-| geometry | Partial P1 | Geometry | `geometry`, `curve`, `mesh_inertia.rs`, `bspline` and `nurbs` with `core_nurbs.rs` | Extend the rational basis to NURBS surface patches. Compare position, partials and normal on a weighted curved patch with unequal degrees. |
-| fea, structures | Partial P1 | Continuum | `beam`, `shell`, `tetra`, `tetra10`, `truss`, `fea_static_bodies`, `fea_dynamic_bodies`, `fea_gravity` and [triangle contact loads](#triangle-contact-loads) | Compare beam reactions and deflections against `utest_FEA_beams_static.cpp`. ANCF and IGA elements remain missing. Check refinement and rigid-motion invariance on `utest_FEA_ANCFCable.cpp` and `utest_FEA_IGABeam.cpp`. |
+| geometry | Partial P1 | Geometry | `geometry`, `curve`, `mesh_inertia.rs`, [splines and surfaces](#core-source-map) with `core_line.rs`, `core_nurbs.rs` and `core_surface.rs` | Compare chained ChLinePath segments with unequal durations and endpoint joins, including closed paths. Check cam profiles at the segment boundary. |
+| fea, structures | Partial P1 | Continuum | `gauss_rule` and `core_gauss.rs`, `beam`, `shell`, `tetra`, `tetra10`, `truss`, `fea_static_bodies`, `fea_dynamic_bodies`, `fea_gravity` and [triangle contact loads](#triangle-contact-loads) | Compare beam reactions and deflections against `utest_FEA_beams_static.cpp`. ANCF and IGA elements remain missing. Check refinement and rigid-motion invariance on `utest_FEA_ANCFCable.cpp` and `utest_FEA_IGABeam.cpp`. |
 | fea, materials and fields | Partial P1 | Continuum | `plasticity`, `thermal`, `field`, `mesh_io`, `plastic_mesh.rs`, `fields.rs` | Compare a load-unload cycle including residual strain and dissipated work. For the electrostatic demo compare electrode charges, potential extrema and energy on identical connectivity. Test quadratic boundary orientation. |
 | particlefactory | Partial P1 | Core | `particle`, `emission.mjs` | Extend fixed-pose emission to moving sources. Verify inherited point velocity, mass budget and detector counts across a step spanning the detector. Compare distributions across seeds. |
 | utils | Partial P1 | Core | `controller`, `driver`, `sampling`, `driving.rs` | Check controller saturation, reset and path projection against a sampled maneuver. Utility sockets, profiling and OpenMP helpers require separate host decisions. |
@@ -180,7 +187,7 @@ The numerical comparisons run separately in Cargo and Node.js.
 
 ## Core numerics
 
-The [six core reference tables](#reference-replays) contain 457 samples from
+The [core reference tables](#reference-replays) contain 842 samples from
 the repository C++ implementation. Each has a native Rust test and a
 JavaScript test using the compiled Wasm module. See the
 [public API](README.md#core-numerics) for limits. These checks cover
@@ -202,6 +209,64 @@ double precision on finite inputs.
 - `ChRotation` comparisons check the signs and principal values returned
   for four Euler and Cardan conventions. A zero scalar quaternion
   component has no finite Rodrigues representation.
+
+### Core source map
+
+Each row connects a C++ implementation to a Rust module, its JavaScript
+entry point and a paired reference table. A row covers the tested operations
+only. The standalone archive omits C++ sources. The inventory check verifies
+the C++ links when run in a full checkout.
+
+| C++ source | Rust module | JavaScript entry point | Reference |
+| --- | --- | --- | --- |
+| [ChBasisToolsBSpline.h](../src/chrono/geometry/ChBasisToolsBSpline.h) | [bspline](src/bspline.rs) | `createBSplineBasis` | [core-basis](tests/core-basis.csv) |
+| [ChFunctionBSpline.cpp](../src/chrono/functions/ChFunctionBSpline.cpp) | [spline_function](src/spline_function.rs) | `createBSplineFunction` | [core-bspline](tests/core-bspline.csv) |
+| [ChCubicSpline.cpp](../src/chrono/core/ChCubicSpline.cpp) | [cubic_spline](src/cubic_spline.rs) | `createCubicSpline` | [core-cubic](tests/core-cubic.csv) |
+| [ChQuadrature.cpp](../src/chrono/core/ChQuadrature.cpp) | [quadrature](src/quadrature.rs) | `createQuadrature` | [core-quadrature](tests/core-quadrature.csv) |
+| [ChRotation.cpp](../src/chrono/core/ChRotation.cpp) | [rotation](src/rotation.rs) | `createRotation` | [core-rotation](tests/core-rotation.csv) |
+| [ChLineNurbs.cpp](../src/chrono/geometry/ChLineNurbs.cpp) | [nurbs](src/nurbs.rs) | `createNurbs` | [core-nurbs](tests/core-nurbs.csv) |
+| [ChLineBSpline.cpp](../src/chrono/geometry/ChLineBSpline.cpp) | [line_spline](src/line_spline.rs) | `createLineBSpline` | [core-line](tests/core-line.csv) |
+| [ChFunctionRotationBSpline.cpp](../src/chrono/functions/ChFunctionRotationBSpline.cpp) | [rotation_spline](src/rotation_spline.rs) | `createRotationSpline` | [core-orientation](tests/core-orientation.csv) |
+| [ChSurfaceNurbs.cpp](../src/chrono/geometry/ChSurfaceNurbs.cpp) | [nurbs_surface](src/nurbs_surface.rs) | `createNurbsSurface` | [core-surface](tests/core-surface.csv) |
+| [ChGaussIntegrationRule.cpp](../src/chrono/fea/ChGaussIntegrationRule.cpp) | [gauss_rule](src/gauss_rule.rs) | `gaussPoints` | [core-gauss](tests/core-gauss.csv) |
+| [ChSparsityPatternLearner.h](../src/chrono/core/ChSparsityPatternLearner.h) | [sparsity](src/sparsity.rs) | `createSparsity` | [core-sparsity](tests/core-sparsity.csv) |
+| [ChMassProperties.cpp](../src/chrono/physics/ChMassProperties.cpp) | [composite](src/composite.rs) | `compositeInertia` | [core-inertia](tests/core-inertia.csv) |
+| [ChCheckpointASCII.cpp](../src/chrono/input_output/ChCheckpointASCII.cpp) | [chrono_checkpoint](src/chrono_checkpoint.rs) | `readChronoCheckpoint` | [core-checkpoint](tests/core-checkpoint.csv) |
+
+- The position and rotation splines use the same knot construction and
+  signed remainder on closed paths. The position tests check projection
+  convergence and chord lengths. Rotation tests compare signed quaternions
+  and local rates using absolute tolerances of 1e-14, 1e-10 and 1e-6
+  for orientation, angular velocity and angular acceleration respectively.
+- The surface tests compare C++ positions and normals directly. The C++
+  derivative helper indexes vector storage as a matrix. Seven-point
+  differences of C++ positions provide an independent reference for
+  the Rust partials instead. The patches include a quarter cylinder.
+- The FEA table preserves the legacy triangle weight of 4. The separate
+  simplex quadrature rule integrates a constant of one to an area of 0.5.
+  Sparse assembly tests cover empty rows, duplicate contributions and an
+  axial spring system under both additive and overwrite policies.
+- Composite inertia checks cover one and two rotated solids and an offset
+  void. An offset force drives each body for 16 steps at 1/128 s.
+  The tests compare signed tensor entries, principal moments, angular
+  velocity, acceleration and the evolving inertia in world axes.
+
+### Component checkpoint exchange
+
+`chrono_checkpoint` accepts the unversioned ASCII `COMPONENT` layout
+with no joints. The [C++ input](tests/core-checkpoint.txt) preserves
+the quaternion derivative as well as the position and velocity fields.
+The standard tests replay the data on both targets. To verify that C++ can
+load a Wasm rewrite, run the following from the repository root with an
+existing shared Chrono_core build and packaged runtime.
+
+```sh
+bash src/tests/rust/core-checkpoint.sh "$build" "$out" dist-runtime/chrono_rs.wasm
+```
+
+The script writes the original file, reads and rewrites it in Wasm, then
+loads the result with C++ and compares both telemetry files byte for byte.
+This test does not exercise a full system archive, joint history or a GPU.
 
 ## Mesh-pair reference check
 
