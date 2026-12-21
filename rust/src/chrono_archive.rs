@@ -5,7 +5,8 @@
 //! store solver settings separately from simulation state. See also the HHT timestepper archive.
 //!
 //! Read initial angle or speed motor assemblies, including displaced
-//! anchors and passive local-Z revolute mates in grounded rotor trees.
+//! anchors and passive revolute mates in grounded rotor trees. The marker
+//! Z axes on each moving body must be parallel, but can be oblique to inertia axes.
 //! Resume these assemblies from a completed step.
 //! Object identities and shared command functions survive export. A simulation
 //! is independent of the saved assembly. Use [SystemArchive::to_json] to
@@ -367,8 +368,8 @@ impl Link {
         indices: &BTreeMap<u32, usize>,
         bodies: &[Body],
     ) -> Option<[(usize, Frame, Frame); 2]> {
-        // ChLinkMate stores joint frames relative to each body. Support local Z
-        // motors, including mounts displaced from the center of mass.
+        // ChLinkMate stores the local joint frames. The marker's Z axis
+        // need not be a principal inertia axis of either endpoint.
         let endpoint = |body_key: &str, frame_key: &str| {
             let index = *indices.get(&o.object(body_key)?.id("_reference_ID")?)?;
             let record = o.object(frame_key)?;
@@ -376,9 +377,6 @@ impl Link {
                 return None;
             }
             let local = frame(record.object("m_csys")?)?;
-            if (local.rotation.rotate(Vec3::Z) - Vec3::Z).norm() > 1e-12 {
-                return None;
-            }
             let global = bodies[index].frame() * local;
             global
                 .position
@@ -625,6 +623,21 @@ impl SystemArchive {
             .iter()
             .map(|o| Link::read(o, &indices, &bodies, &mut functions, time))
             .collect::<Option<Vec<_>>>()?;
+        // Each free body has one fixed spin direction. Different trees
+        // may share a fixed support without sharing an axis.
+        let mut axes: Vec<Option<Vec3>> = vec![None; bodies.len()];
+        for link in &links {
+            for (id, marker) in [link.first, link.second].into_iter().zip(link.local) {
+                if bodies[id].fixed {
+                    continue;
+                }
+                let axis = marker.rotation.rotate(Vec3::Z);
+                let reference = axes[id].get_or_insert(axis);
+                if reference.cross(axis).norm() > 1e-12 {
+                    return None;
+                }
+            }
+        }
         if checkpoint {
             Simulation::check_rotors(&bodies, &links)?;
             Simulation::check_spins(

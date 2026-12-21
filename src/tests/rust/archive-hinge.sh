@@ -1,10 +1,17 @@
 #!/usr/bin/env bash
-# bash archive-hinge.sh BUILD OUT [REWRITTEN_CHECKPOINT_DIR]
+# bash archive-hinge.sh [--tilted] BUILD OUT [REWRITTEN_CHECKPOINT_DIR]
 # Passive XYZ + RX + RY ChLinkMateGeneric with both link orientations.
 # 0 pendulum, 1 driven carrier, 2 driven carrier with passive link added first.
+# --tilted uses a common oblique marker axis, unequal principal inertias and
+# different body orientations. It appends each reported body's local gyro XYZ.
 # Rows: case, restart flag, step, time, two bodies (pos, WXYZ, v, world spin),
 # driver torque (zero in case 0), GetReaction2 force and torque in marker 2.
 set -euo pipefail
+mode=hinge
+if [[ ${1:-} == --tilted ]]; then
+    mode=tilted
+    shift
+fi
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
@@ -52,7 +59,7 @@ void save(ChSystemNSC& sys, const std::string& path) {
     if (!file) throw std::runtime_error("failed export");
 }
 
-void replay(int id, const std::string& path, const std::string& save_at, bool restart, bool rewritten) {
+void replay(int id, const std::string& path, const std::string& save_at, bool restart, bool rewritten, bool tilted) {
     ChSystemNSC sys;
     load(sys, path);
     auto hinge = std::dynamic_pointer_cast<ChLinkMateGeneric>(sys.GetLinks().at(id == 1 ? 1 : 0));
@@ -87,12 +94,22 @@ void replay(int id, const std::string& path, const std::string& save_at, bool re
         auto wrench = hinge->GetReaction2();
         vec(wrench.force);
         vec(wrench.torque);
+        if (tilted) {
+            for (int i=0; i<2; ++i) {
+                auto body = sys.GetBodies().at(i + (motor ? 1 : 0));
+                const auto w = body->GetAngVelLocal();
+                vec(Vcross(w, body->GetInertia() * w));
+            }
+        }
         std::cout << '\n';
     }
 }
 
 int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
+    const std::string mode = argv[2];
+    const bool tilted = mode == "tilted";
+    const auto axes = tilted ? QuatFromAngleY(.45) * QuatFromAngleX(-.31) : QUNIT;
     for (int id = 0; id < 3; ++id) {
         ChSystemNSC sys;
         sys.SetGravityY();
@@ -103,35 +120,43 @@ int main(int argc, char** argv) {
         auto motor = std::make_shared<ChLinkMotorRotationSpeed>();
         if (id) {
             carrier = std::make_shared<ChBody>();
-            carrier->SetPos({.25,0.,0.});
-            carrier->SetMass(4.);
+            carrier->SetPos({tilted && id == 2 ? 0. : .25,0.,0.});
+            carrier->SetMass(tilted ? 6. : 4.);
             carrier->SetInertiaXX(ChVector3d(1.));
+            if (tilted) {
+                carrier->SetRot(QuatFromAngleY(-.37));
+                carrier->SetInertiaXX({1.5,1.625,1.375});
+            }
             sys.AddBody(carrier);
-            motor->Initialize(carrier, ground, ChFrame<>());
+            motor->Initialize(carrier, ground, ChFrame<>(VNULL, axes));
             motor->SetSpeedFunction(std::make_shared<ChFunctionRamp>(.5, -24.));
         }
         auto bob = std::make_shared<ChBody>();
         const double pivot = id ? .75 : 0.;
-        bob->SetPos({pivot+.5,0.,0.});
+        bob->SetPos({pivot + (tilted ? .375 : .5),0.,0.});
         bob->SetMass(1.);
         bob->SetInertiaXX(ChVector3d(.25));
+        if (tilted) {
+            bob->SetRot(QuatFromAngleX(.27));
+            bob->SetInertiaXX({.35,.45,.4});
+        }
         sys.AddBody(bob);
         auto hinge = std::make_shared<ChLinkMateGeneric>(true,true,true,true,true,false);
-        hinge->Initialize(id == 2 ? carrier : bob, id == 2 ? bob : carrier, ChFrame<>(ChVector3d(pivot,0.,0.)));
+        hinge->Initialize(id == 2 ? carrier : bob, id == 2 ? bob : carrier, ChFrame<>(ChVector3d(pivot,0.,0.), axes));
         if (id == 1) sys.AddLink(motor);
         sys.AddLink(hinge);
         if (id == 2) sys.AddLink(motor);
         const auto suffix = std::to_string(id) + ".json";
-        const auto initial = argv[1] + ("/archive-hinge-" + suffix);
-        const auto checkpoint = "/archive-hinge-resume-" + suffix;
+        const auto initial = argv[1] + ("/archive-" + mode + "-" + suffix);
+        const auto checkpoint = "/archive-" + mode + "-resume-" + suffix;
         save(sys, initial);
-        replay(id, initial, argv[1] + checkpoint, false, false);
-        replay(id, argv[argc-1] + checkpoint, "", true, argc == 3);
+        replay(id, initial, argv[1] + checkpoint, false, false, tilted);
+        replay(id, (argc == 4 ? argv[3] : argv[1]) + checkpoint, "", true, argc == 4, tilted);
     }
 }
 CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-"$tmp/reference" "$out" "${@:3}" > "$out/cpp.csv"
-sed -i 's/[[:space:]]*$//' "$out"/archive-hinge-{,resume-}{0..2}.json
+"$tmp/reference" "$out" "$mode" "${@:3}" > "$out/cpp.csv"
+sed -i 's/[[:space:]]*$//' "$out/archive-$mode-"{,resume-}{0..2}.json

@@ -294,6 +294,7 @@ mod step;
 mod synchrono;
 mod tdpf;
 mod tensor;
+mod triangle;
 pub(crate) use mesh::projection_limit;
 mod admm_warm;
 mod mesh_io;

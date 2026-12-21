@@ -14,8 +14,12 @@ pub use edit::{EdgeSplit, SplitValue};
 pub(crate) mod refine;
 pub use refine::RefinedMesh;
 mod import;
-pub use import::{ConnectedAsset, ObjReport};
+pub use import::{ConnectedAsset, ObjReport, ObjSurface};
 mod stl;
+mod triangle;
+pub use triangle::{
+    ClosestPoint, FacePoint, PlaneProjection, SurfaceIndex, Triangle, TriangleQuery,
+};
 
 use crate::math::Vec3;
 use std::collections::BTreeMap;

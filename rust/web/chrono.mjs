@@ -397,10 +397,34 @@ function sliderControl(wasm, name, decode, width, stiffness) {
         return [6 + implicit, [...args, maxRecoverySpeed ?? -1]];
     }
 
+    // Pass report.control into the next HHT request to preserve the
+    // adaptive controller. stepSize in options is the internal step.
+    function hhtDynamics(frame, target, step, spring, {
+        stepSize = 0, successfulSteps = 0, minStep = 1e-10, relativeTolerance = 1e-4, maxAttempts = 256,
+        stateTolerance = 1e-10, multiplierTolerance = 1e-10, maxIterations = 6, policy: input = {}, ...extra
+    }) {
+        check(!Object.keys(extra).length);
+        const policy = stepPolicy(input);
+        const args = [stepSize, successfulSteps, minStep, relativeTolerance, maxAttempts,
+            stateTolerance, multiplierTolerance, maxIterations, +policy.enabled, +policy.acceptTerminated,
+            policy.maxSuccessIterations, policy.requiredSuccessfulSteps, policy.increaseFactor, policy.decreaseFactor];
+        check(args.every(Number.isFinite));
+        args.forEach(doubleWriter(wasm, args.length));
+        const count = wasm.slider_hht_dynamics(+frame, target, step, spring);
+        check(count === 10);
+        const [steps, lastStep, iterations, setupCalls, solveCalls, terminated, accepted, rejected, h, streak] =
+            geometryResult(wasm, count);
+        if (steps) stiffness = spring;
+        const control = { stepSize: h, successfulSteps: streak, minStep, relativeTolerance, maxAttempts,
+            stateTolerance, multiplierTolerance, maxIterations, policy };
+        return { steps, lastStep, iterations, setupCalls, solveCalls, terminated, accepted, rejected, control };
+    }
+
     function dynamics(frame, target, stepSize, type, options) {
         check(isArchiveRecord(options) && [target, stepSize].every(Number.isFinite));
         const { stiffness: spring = stiffness, ...settings } = options;
         check(Number.isFinite(spring));
+        if (type === "HHT") return hhtDynamics(frame, target, stepSize, spring, settings);
         const [method, args] = dynamicsMethod(type, settings);
         args.forEach(doubleWriter(wasm, args.length));
         const count = wasm.slider_dynamics(+frame, target, stepSize, spring, method);
@@ -10722,7 +10746,9 @@ export async function writeMathArchive(source, name, kind, value) {
 // centered speed motors and at most 100,000 motor sweeps per step.
 // Motors and passive revolute mates must form trees with one path from
 // each rotor to ground. Passive ChLinkMateGeneric records constrain XYZ,
-// RX and RY, with free local Z rotation. PJacobi requires motors only.
+// RX and RY, with free marker Z rotation. Marker axes on the same moving
+// body must be parallel and can be tilted relative to its principal axes.
+// PJacobi requires motors only.
 // BB and APGD allow 128 links and 10,000 link iterations per step,
 // with BB Armijo window at most 1,000. ADMM allows 16 links, 10,000
 // iterations and iterations × link count squared at most 40,000.
@@ -13584,11 +13610,12 @@ export async function createArchiveRegistry(source) {
     });
 }
 
-async function importConnected(source, asset, stl, loadNormals, loadUV) {
+async function importConnected(source, asset, stl, loadNormals, loadUV, emitted = false) {
     check(typeof loadNormals === "boolean" && typeof loadUV === "boolean");
     const wasm = await instantiate(source);
     writeSurface(wasm, asset);
-    const out = geometryResult(wasm, wasm.surface_import(stl,loadNormals,loadUV));
+    const out = geometryResult(wasm, emitted ? wasm.surface_chrono_obj(loadNormals,loadUV) :
+        wasm.surface_import(stl,loadNormals,loadUV));
     let start = 5 + 6*out[0] + 3*out[1];
     const nn = out[start++], nt = out[start++];
     const take = n => {
@@ -13596,11 +13623,25 @@ async function importConnected(source, asset, stl, loadNormals, loadUV) {
         start += n;
         return values;
     };
-    return {
+    const result = {
         mesh: surfaceData(out),
         normals: take(3*nn), normalIndices: Int32Array.from(take(nn ? 3*out[1] : 0)),
         uv: take(2*nt), uvIndices: Int32Array.from(take(nt ? 3*out[1] : 0)),
     };
+    if (emitted) {
+        const ids = () => Uint32Array.from(take(out[start++]));
+        result.sourceFaces = ids();
+        result.degenerateFaces = ids();
+        result.crossingLines = ids();
+        result.incompleteLines = ids();
+    }
+    return result;
+}
+
+// Opt-in Chrono triangulation, including partially emitted polygons.
+// Read the line diagnostics before using the returned surface for collision.
+export function parseChronoObjSurface(source, asset, {loadNormals = true, loadUV = false} = {}) {
+    return importConnected(source, asset, false, loadNormals, loadUV, true);
 }
 
 // Chrono's single-precision OBJ import. Attribute channels are indexed
@@ -14756,8 +14797,9 @@ function eulerProperties(input, generic) {
 // members. All six degrees of freedom are shared at coincident node IDs.
 // Each member supplies {nodes: [a, b], up, section}. Use ea, gj, eiy, eiz
 // in section for a generic member or specify a homogeneous cross section.
-// A hinge joins distinct coincident nodes. Its rotation gives the initial
-// world orientation of the joint, with relative rotation free about Z.
+// A hinge joins two nodes at the specified initial world position.
+// Without a position the two node origins must coincide. The initial
+// joint rotation is in world axes, with relative rotation free about Z.
 export async function createEulerFrame(source, options) {
     check(options && typeof options === "object");
     const {nodes, members, fixed = [], hinges = [], ...other} = options;
@@ -14781,16 +14823,22 @@ export async function createEulerFrame(source, options) {
         data.push(ids[0], ids[1], ...vector(up), ...offsets, ...params);
     }
     check(Array.isArray(hinges) && hinges.length < nodes.length);
+    const offset = hinges.some(joint => joint?.position !== undefined);
     for (const joint of hinges) {
         check(joint && typeof joint === "object");
-        const {nodes: ids, rotation = [1, 0, 0, 0], ...unknown} = joint;
+        const {nodes: ids, position, rotation = [1, 0, 0, 0], ...unknown} = joint;
         check(Object.keys(unknown).length === 0);
         check((Array.isArray(ids) || ArrayBuffer.isView(ids)) && ids.length === 2);
         check((Array.isArray(rotation) || ArrayBuffer.isView(rotation)) && rotation.length === 4);
         data.push(ids[0], ids[1], rotation[0], rotation[1], rotation[2], rotation[3]);
+        if (offset) {
+            if (position === undefined) data.push(0);
+            else data.push(1, ...vector(position));
+        }
     }
     const wasm = await instantiate(source);
-    const init = hinges.length ? wasm.euler_frame_init_hinged : wasm.euler_frame_init;
+    const init = offset ? wasm.euler_frame_init_offset :
+        hinges.length ? wasm.euler_frame_init_hinged : wasm.euler_frame_init;
     check(typeof init === "function");
     writeVectors(wasm, wasm.mesh_values, data, fixed);
     check(init(nodes.length, members.length, hinges.length));
@@ -14879,6 +14927,16 @@ function eulerMotion(wasm, count, elements, hinges = 0) {
             return {angle: data[0], speed: data[1], acceleration: data[2],
                 force: Array.from(data.subarray(3, 6)), torque: Array.from(data.subarray(6, 9))};
         },
+        // Each result gives the current pivot position on that side and
+        // the force and torque at the node origin, all in world axes.
+        hingeEnds(index) {
+            check(Number.isInteger(index) && index >= 0 && index < hinges);
+            check(typeof wasm.euler_hinge_ends === "function");
+            const data = geometryResult(wasm, wasm.euler_hinge_ends(index));
+            check(data.length === 18);
+            const xyz = i => Array.from(data.subarray(i, i + 3));
+            return [0, 9].map(i => ({position: xyz(i), force: xyz(i+3), torque: xyz(i+6)}));
+        },
         memberFrames(element) {
             location(element, 0);
             check(typeof wasm.euler_member_frames === "function");
@@ -14945,5 +15003,44 @@ export async function delaunay2D(source, positions, {completeHull = false} = {})
     return {
         mesh, normals: mesh.normals.slice(), normalIndices: Int32Array.from(data.subarray(-mesh.indices.length)),
         uv: new Float64Array(), uvIndices: new Int32Array(),
+    };
+}
+
+function closestWitness(data, offset) {
+    return { point: data.slice(offset, offset+3), distance: data[offset+3],
+        weights: data.slice(offset+4, offset+7) };
+}
+
+// The signed height and unclamped coordinates refer to the infinite plane.
+// The closest point and its three weights refer to the closed triangle.
+export async function triangleQuery(source, vertices, point) {
+    check(Array.isArray(vertices) && vertices.length === 3);
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, ...vertices.map(vector));
+    const data = geometryResult(wasm, wasm.triangle_query(...vector(point)));
+    return {
+        bounds: { min: data.slice(0,3), max: data.slice(3,6) },
+        barycenter: data.slice(6,9), area: data[9], degenerate: Boolean(data[10]),
+        normal: data[11] ? data.slice(12,15) : null,
+        plane: data[11] ? { height: data[15], uv: data.slice(16,18),
+            inside: Boolean(data[18]), point: data.slice(19,22) } : null,
+        closest: closestWitness(data, 22),
+    };
+}
+
+// Mesh-local coordinates. Refit takes a flat XYZ array in the original order.
+export async function createSurfaceIndex(source, mesh) {
+    const { wasm, nv, nt } = await connectedInput(source, mesh);
+    check(wasm.surface_index(nv, nt));
+    return {
+        closest(point) {
+            const data = geometryResult(wasm, wasm.surface_nearest(...vector(point)));
+            return { face: data[0], closest: closestWitness(data, 1) };
+        },
+        refit(positions) {
+            check((Array.isArray(positions) || ArrayBuffer.isView(positions)) && positions.length === nv*3);
+            writeVectors(wasm, wasm.mesh_values, positions);
+            check(wasm.surface_refit());
+        },
     };
 }

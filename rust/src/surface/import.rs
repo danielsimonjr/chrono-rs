@@ -409,3 +409,75 @@ fn triangulate(
     faces.push(polygon.try_into().ok()?);
     Some(status)
 }
+
+/// Chrono's emitted OBJ surface with zero-area triangles removed. Indices
+/// refer to the raw triangle list before filtering, not source polygon IDs.
+/// Inspect both line diagnostics before using this geometry for collision.
+/// This operation does not fix crossing polygons or fill gaps.
+#[derive(Debug, Clone)]
+pub struct ObjSurface {
+    pub asset: ConnectedAsset,
+    /// Original triangle for each face in the filtered asset.
+    pub source_faces: Vec<usize>,
+    /// Discarded zero-area triangles, in original order.
+    pub degenerate_faces: Vec<usize>,
+    /// One-based source lines with crossing or touching boundaries.
+    pub crossing_lines: Vec<usize>,
+    /// One-based source lines on which triangulation stopped early.
+    pub incomplete_lines: Vec<usize>,
+}
+
+impl ObjSurface {
+    /// Follow the original triangulation even on problematic polygons, then
+    /// keep only nonzero-area triangles and their matching corner attributes.
+    /// Invalid references, nonfinite values and an empty result are errors.
+    /// For strict input validation use [ConnectedAsset::from_obj].
+    pub fn from_obj(text: &str, load_normals: bool, load_uv: bool) -> Result<Self, Error> {
+        Self::read(text, load_normals, load_uv, usize::MAX)
+    }
+
+    pub(crate) fn read(
+        text: &str,
+        load_normals: bool,
+        load_uv: bool,
+        limit: usize,
+    ) -> Result<Self, Error> {
+        let ObjReport {
+            vertices,
+            indices,
+            normals,
+            normal_indices,
+            uv,
+            uv_indices,
+            degenerate_faces,
+            crossing_lines,
+            incomplete_lines,
+        } = ObjReport::read(text, load_normals, load_uv, limit, false)?;
+        // Both streams are sorted by source face, allowing linear compaction.
+        let mut dropped = degenerate_faces.iter().copied().peekable();
+        let source_faces: Vec<_> = (0..indices.len())
+            .filter(|&i| dropped.next_if_eq(&i).is_none())
+            .collect();
+        fn select<T: Copy>(items: &[T], ids: &[usize]) -> Vec<T> {
+            if items.is_empty() {
+                return Vec::new();
+            }
+            ids.iter().map(|&i| items[i]).collect()
+        }
+        let mesh = TriangleMesh::new(vertices, select(&indices, &source_faces))?;
+        let asset = ConnectedAsset {
+            normals,
+            normal_indices: select(&normal_indices, &source_faces),
+            uv,
+            uv_indices: select(&uv_indices, &source_faces),
+            ..ConnectedAsset::new(mesh)
+        };
+        Ok(Self {
+            asset,
+            source_faces,
+            degenerate_faces,
+            crossing_lines,
+            incomplete_lines,
+        })
+    }
+}

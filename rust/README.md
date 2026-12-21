@@ -1035,7 +1035,8 @@ cargo run --locked --offline --example system_archive < rust/tests/core-archive-
   exactly one path to a fixed support and can drive other rotors.
   Local markers may be displaced. Their world
   positions, orientations and quaternion signs must agree at setup, and
-  the motor axes must follow local Z. Live checkpoints retain orbital
+  marker Z may be inclined to the body inertia axes. Incident axes on
+  each moving body must be parallel. Live checkpoints retain orbital
   velocity and the actual separation of the markers. The reader checks
   the previous step’s constraints, including clamped drift recovery. Collisions, external loads, visual models,
   shafts and meshes are excluded.
@@ -1554,8 +1555,9 @@ Each uses five constraint rows and counts against the solver budgets.
 This reader does not accept other generic masks or a `ChLinkRevolute`
 record. PJacobi still requires centered speed motors.
 
-BB, BASIC ADMM and APGD solve the whole motor tree together. Every
-component has a common rotation axis direction. A loop, multiple paths
+BB, BASIC ADMM and APGD solve the whole motor tree together. Separate
+branches rooted on a fixed support can have different axis directions.
+A loop, multiple paths
 to supports or a free-floating component prevents stepping or restarting.
 BB and APGD accept up to 128 motors.
 ADMM accepts up to 16, with iterations times the squared motor count
@@ -1584,6 +1586,11 @@ and `doFrameDynamics(end, dt, type, options)`. The default is
 `EULER_IMPLICIT_LINEARIZED`. Use `stepSize` and `numSteps` to read
 the system counters, and `resetNumSteps()` to clear the count.
 A failed frame rolls back. Each frame is limited to 10,000 steps.
+
+Use `"HHT"` with `doStepDynamics` or `doFrameDynamics` for adaptive
+integration. Pass the returned `control` back in the options to retain
+the step size and success streak. Read the resulting time after each
+frame as the last internal step can overshoot the requested time.
 
 ### Explicit integration and retained Jacobians
 
@@ -1672,8 +1679,10 @@ records load with zero rate.
 ### Three-dimensional Euler beams
 
 For a revolute release pass `hinges` to `createEulerFrame`. Each entry
-has `nodes: [a,b]` at distinct indices with coincident initial origins
-and an optional WXYZ `rotation` for the initial world joint frame.
+has `nodes: [a,b]` at distinct indices and an optional WXYZ `rotation`
+for the initial world joint frame. For separated nodes, supply the
+initial world `position` of the pivot. `frame.hingeEnds(i)` returns
+both attachment positions and each reaction about its node origin.
 The joint permits rotation about local Z. Read angle, speed,
 acceleration, force and torque with `frame.hinge(i)`.
 
@@ -1967,6 +1976,24 @@ The edit algorithms are Rust extensions.
   and family counts. Dense packing with persistent contact is unverified.
 
 ### Inspecting collision assets
+
+To use the nonzero-area triangles emitted by the Chrono OBJ reader,
+choose `surface::ObjSurface::from_obj` or `parseChronoObjSurface`.
+This is an explicit alternative to strict import. It preserves emitted
+triangles from crossing or incomplete polygons and reports those lines.
+`sourceFaces[i]` is the original triangle ID for collision face `i`.
+`degenerateFaces` lists removed IDs. Authored normals and UV corners
+follow the retained faces. An empty surface is an error.
+
+```js
+const asset = await parseChronoObjSurface(module, bytes, {loadUV: true})
+const {sourceFaces, degenerateFaces, crossingLines, incompleteLines} = asset
+console.log({degenerateFaces, crossingLines, incompleteLines})
+if (!crossingLines.length && !incompleteLines.length) {
+    world.addBody({fixed: true, mesh: {...asset.mesh, sweepRadius: 0.001}})
+}
+```
+
 
 `surface::ObjReport::from_obj` and `await inspectConnectedObj(source, bytes,
 {loadUV: true})` preserve the C++ reader’s triangle order before collision
@@ -6320,6 +6347,14 @@ Invalid lengths, nonfinite results and undefined normalizations fail
 the whole batch.
 
 ### Core numerics
+
+`triangleQuery(module, [a,b,c], point)` returns area, bounds, plane
+projection and the closest triangle point with barycentric weights.
+Use `createSurfaceIndex(module, mesh)` to build a reusable tree.
+Call `closest(point)` in model coordinates and `refit(positions)`
+after changing vertex positions. Changing the topology requires a
+new index. Distance is unsigned. Ties prefer the lower face ID.
+
 
 `bowyerWatson(module, positions)` triangulates at most 4,096 finite
 XYZ points in the Z = 0 plane. `delaunay2D(module, positions)` builds

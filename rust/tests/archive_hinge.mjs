@@ -6,11 +6,9 @@ import { loadSystemArchive, loadSystemCheckpoint } from "../web/chrono.mjs";
 const source = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const read = file => readFile(new URL(file, import.meta.url), "utf8");
-const rows = (await read("archive-hinge.csv")).trim().split("\n").map(row => row.split(",").map(Number));
-assert.equal(rows.length, 36);
 const dt = 1 / 128;
 const zero = { force: [0, 0, 0], torque: [0, 0, 0] };
-function advance(live, id, restart, step) {
+function advance(live, id, restart, step, rows, tilted) {
     const row = rows[12 * id + (restart ? step + 3 : step - 1)];
     const { time, bodies, torques } = live.step(dt);
     const { force, torque } = live.hingeReaction(0);
@@ -18,46 +16,56 @@ function advance(live, id, restart, step) {
     const actual = [id, restart, step, time];
     for (const b of bodies.slice(-2)) actual.push(...b.position, ...b.rotation, ...b.velocity, ...b.angularVelocity);
     actual.push(torques[0] ?? 0, ...force, ...torque);
-    assert.equal(row.length, 37);
+    if (tilted) {
+        // Compare the actual serialized body-axis gyro against C++ omega × I omega.
+        const saved = JSON.parse(live.checkpointJson()).sys.assembly.bodies;
+        for (const { gyro } of saved.slice(-2)) actual.push(gyro.x, gyro.y, gyro.z);
+    }
+    assert.equal(row.length, tilted ? 43 : 37);
     assert.equal(actual.length, row.length);
     actual.forEach((x, i) => assert.ok(Math.abs(x - row[i]) < 1e-10,
         `case ${id}, restart ${restart}, step ${step}, field ${i}: ${x} vs ${row[i]}`));
 }
-for (let id = 0; id < 3; ++id) {
-    const text = await read(`archive-hinge-${id}.json`);
-    const file = `archive-hinge-resume-${id}.json`;
-    const raw = JSON.parse(text).sys.assembly.links;
-    const mate = raw[id === 1 ? 1 : 0];
-    const live = await loadSystemArchive(source, text);
-    assert.deepEqual(live.hinges, [{
-        id: mate._object_ID, first: mate.m_body1._reference_ID, second: mate.m_body2._reference_ID,
-    }]);
-    assert.equal(live.motors.length, id ? 1 : 0);
-    if (id) {
-        assert.equal(live.motorKind(0), "speed");
-        assert.equal(live.motors[0].id, raw[id === 1 ? 0 : 1]._object_ID);
-    }
-    assert.throws(() => live.hingeReaction(-1));
-    assert.throws(() => live.hingeReaction(1));
-    assert.deepEqual(live.hingeReaction(0), zero);
-    for (let step = 1; step <= 8; ++step) {
-        advance(live, id, 0, step);
-        if (step !== 4) continue;
-        const saved = live.checkpointJson();
-        if (process.argv[3]) await writeFile(join(process.argv[3], file), saved);
-        const expected = live.hingeReaction(0);
-        assert.throws(() => live.step(-dt));
-        assert.deepEqual(live.hingeReaction(0), expected);
-        assert.equal(live.checkpointJson(), saved);
-        for (const checkpoint of [await read(file), saved]) {
-            await assert.rejects(loadSystemArchive(source, checkpoint));
-            const restored = await loadSystemCheckpoint(source, checkpoint);
-            assert.deepEqual(restored.hinges, live.hinges);
-            assert.deepEqual(restored.hingeReaction(0), zero);
-            for (let k = 5; k <= 8; ++k) advance(restored, id, 1, k);
-            restored.reset();
-            assert.deepEqual(restored.hingeReaction(0), zero);
-            advance(restored, id, 1, 5);
+for (const [name, file] of [["hinge", "archive-hinge.csv"], ["tilted", "archive-tilted.csv"]]) {
+    const rows = (await read(file)).trim().split("\n").map(row => row.split(",").map(Number));
+    assert.equal(rows.length, 36);
+    const tilted = name === "tilted";
+    for (let id = 0; id < 3; ++id) {
+        const text = await read(`archive-${name}-${id}.json`);
+        const file = `archive-${name}-resume-${id}.json`;
+        const raw = JSON.parse(text).sys.assembly.links;
+        const mate = raw[id === 1 ? 1 : 0];
+        const live = await loadSystemArchive(source, text);
+        assert.deepEqual(live.hinges, [{
+            id: mate._object_ID, first: mate.m_body1._reference_ID, second: mate.m_body2._reference_ID,
+        }]);
+        assert.equal(live.motors.length, id ? 1 : 0);
+        if (id) {
+            assert.equal(live.motorKind(0), "speed");
+            assert.equal(live.motors[0].id, raw[id === 1 ? 0 : 1]._object_ID);
+        }
+        assert.throws(() => live.hingeReaction(-1));
+        assert.throws(() => live.hingeReaction(1));
+        assert.deepEqual(live.hingeReaction(0), zero);
+        for (let step = 1; step <= 8; ++step) {
+            advance(live, id, 0, step, rows, tilted);
+            if (step !== 4) continue;
+            const saved = live.checkpointJson();
+            if (process.argv[3]) await writeFile(join(process.argv[3], file), saved);
+            const expected = live.hingeReaction(0);
+            assert.throws(() => live.step(-dt));
+            assert.deepEqual(live.hingeReaction(0), expected);
+            assert.equal(live.checkpointJson(), saved);
+            for (const checkpoint of [await read(file), saved]) {
+                await assert.rejects(loadSystemArchive(source, checkpoint));
+                const restored = await loadSystemCheckpoint(source, checkpoint);
+                assert.deepEqual(restored.hinges, live.hinges);
+                assert.deepEqual(restored.hingeReaction(0), zero);
+                for (let k = 5; k <= 8; ++k) advance(restored, id, 1, k, rows, tilted);
+                restored.reset();
+                assert.deepEqual(restored.hingeReaction(0), zero);
+                advance(restored, id, 1, 5, rows, tilted);
+            }
         }
     }
 }
@@ -80,4 +88,40 @@ for (const patch of [{ c_x: false }, { c_rx: false }, { c_rz: true }, { rot_offs
     live.setConstant(fn._object_ID, -0.75);
     assert.deepEqual(live.hingeReaction(0), zero);
     assert.ok(Math.abs(live.step(dt).bodies[1].angularVelocity[2] + 0.75) < 1e-10);
+}
+
+// A stale body-space gyro must not be applied as a user torque.
+{
+    const doc = JSON.parse(await read("archive-tilted-resume-2.json"));
+    doc.sys.assembly.bodies[1].gyro.x = 0;
+    await assert.rejects(loadSystemCheckpoint(source, JSON.stringify(doc)));
+}
+
+// Reject a carrier joining nonparallel axes, even when each individual
+// hinge starts with coincident markers.
+{
+    const doc = JSON.parse(await read("archive-chain-0.json"));
+    const second = doc.sys.assembly.links[1];
+    const tilted = { e0: Math.cos(0.2), e1: Math.sin(0.2), e2: 0, e3: 0 };
+    for (const frame of [second.m_frame1, second.m_frame2]) frame.m_csys.rot = tilted;
+    await assert.rejects(loadSystemArchive(source, JSON.stringify(doc)));
+}
+
+// A centered speed motor sees projected inertia. At constant speed the
+// gyroscopic moment remains transverse to the marker axis.
+{
+    const doc = JSON.parse(await read("core-archive-0.json"));
+    const { bodies, links } = doc.sys.assembly;
+    for (const frame of [links[0].m_frame1, links[0].m_frame2]) {
+        frame.m_csys.rot = { e0: 0.8, e1: 0.6, e2: 0, e3: 0 };
+    }
+    bodies[1].variables.inertia.data = [1, 0, 0, 0, 1.25, 0, 0, 0, 0.875];
+    const live = await loadSystemArchive(source, JSON.stringify(doc));
+    const inertia = 1.25 * 0.96 ** 2 + 0.875 * 0.28 ** 2;
+    assert.ok(Math.abs(live.step(dt).torques[0] - Math.PI * inertia / dt) < 1e-10);
+    const snapshot = live.checkpointJson();
+    const { gyro } = JSON.parse(snapshot).sys.assembly.bodies[1];
+    assert.ok(Math.abs(gyro.x - 0.375 * 0.96 * 0.28 * Math.PI ** 2) < 1e-12);
+    const resumed = await loadSystemCheckpoint(source, snapshot);
+    assert.ok(Math.abs(resumed.step(dt).torques[0]) < 1e-10);
 }

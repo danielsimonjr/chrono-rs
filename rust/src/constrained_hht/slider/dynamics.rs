@@ -1,7 +1,7 @@
-//! Fixed-step dynamics requests on the planar slider assembly.
+//! Step and frame dynamics requests on the planar slider assembly.
 use super::{
-    ExplicitStepper, HhtCounts, ImplicitMethod, ImplicitSettings, LinearError, NewmarkSettings,
-    Projection, SliderAssembly,
+    AdaptiveHht, ExplicitStepper, HhtCounts, ImplicitMethod, ImplicitSettings, LinearError,
+    NewmarkSettings, Projection, SliderAssembly, StepControl, StepPolicy,
 };
 use crate::constrained_hht::frame_interval;
 
@@ -47,6 +47,15 @@ pub struct DynamicsReport {
     pub terminated: u64,
 }
 
+/// HHT work for one outer step or frame. Accepted and rejected counts
+/// include internal substeps and retries with a fresh Jacobian.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HhtFrameReport {
+    pub dynamics: DynamicsReport,
+    pub accepted: usize,
+    pub rejected: usize,
+}
+
 impl SliderAssembly {
     /// Most recently requested step, adjusted for the final interval of
     /// a kinematic or dynamic frame.
@@ -85,6 +94,48 @@ impl SliderAssembly {
         self.dynamics(Some(frame_time), step_size, stiffness, method)
     }
 
+    /// With no target perform one ChSystem dynamics step. Otherwise
+    /// advance a frame using the actual time after each adaptive step.
+    /// A non-dividing internal step may overshoot the requested target.
+    /// Carry control to the next call to retain the internal step and
+    /// success count. A failed frame leaves it and the system unchanged.
+    pub fn do_hht_dynamics(
+        &mut self,
+        target: Option<f64>,
+        step_size: f64,
+        stiffness: f64,
+        settings: AdaptiveHht,
+        control: &mut StepControl,
+        policy: StepPolicy,
+    ) -> Result<HhtFrameReport, LinearError> {
+        if !control.valid(policy)
+            || !(-1. / 3.0..=0.).contains(&settings.alpha)
+            || !(1..=256).contains(&settings.max_iterations)
+            || ![settings.state_tolerance, settings.multiplier_tolerance]
+                .iter()
+                .all(|&v| v.is_finite() && v > 0.)
+        {
+            return Err(LinearError::InvalidInput);
+        }
+        let mut next_control = *control;
+        let (mut accepted, mut rejected) = (0, 0);
+        let dynamics = self.advance_dynamics(target, step_size, stiffness, |next, h| {
+            let trace = next.step_with_policy(h, stiffness, settings, &mut next_control, policy)?;
+            accepted += trace.report.accepted;
+            rejected += trace.report.rejected;
+            if accepted + rejected > 65_536 {
+                return Err(LinearError::InvalidInput);
+            }
+            Ok(())
+        })?;
+        *control = next_control;
+        Ok(HhtFrameReport {
+            dynamics,
+            accepted,
+            rejected,
+        })
+    }
+
     fn dynamics(
         &mut self,
         target: Option<f64>,
@@ -92,13 +143,7 @@ impl SliderAssembly {
         stiffness: f64,
         method: DynamicsMethod,
     ) -> Result<DynamicsReport, LinearError> {
-        if !step_size.is_finite()
-            || step_size <= 0.
-            || !stiffness.is_finite()
-            || stiffness < 0.
-            || !method.valid()
-            || target.is_some_and(|time| !time.is_finite())
-        {
+        if !method.valid() {
             return Err(LinearError::InvalidInput);
         }
         if let (Some(frame), DynamicsMethod::Projected(_, projection)) = (target, method) {
@@ -106,6 +151,40 @@ impl SliderAssembly {
             if requested * projection.solver.max_iterations as f64 > 1_000_000. {
                 return Err(LinearError::InvalidInput);
             }
+        }
+        self.advance_dynamics(target, step_size, stiffness, |next, h| {
+            match method {
+                DynamicsMethod::Explicit(stepper) => {
+                    next.step_explicit(h, stiffness, stepper)?;
+                }
+                DynamicsMethod::Projected(stepper, projection) => {
+                    next.step_projected(h, stiffness, stepper, projection)?;
+                }
+                DynamicsMethod::Implicit(kind, settings) => {
+                    next.step_implicit(h, stiffness, kind, settings)?;
+                }
+                DynamicsMethod::Newmark(settings) => {
+                    next.step_newmark(h, stiffness, settings)?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn advance_dynamics(
+        &mut self,
+        target: Option<f64>,
+        step_size: f64,
+        stiffness: f64,
+        mut step: impl FnMut(&mut Self, f64) -> Result<(), LinearError>,
+    ) -> Result<DynamicsReport, LinearError> {
+        if !step_size.is_finite()
+            || step_size <= 0.
+            || !stiffness.is_finite()
+            || stiffness < 0.
+            || target.is_some_and(|time| !time.is_finite())
+        {
+            return Err(LinearError::InvalidInput);
         }
         let mut next = self.clone();
         next.step_size = step_size;
@@ -121,20 +200,7 @@ impl SliderAssembly {
                 step_size
             };
             let time = next.state.time;
-            match method {
-                DynamicsMethod::Explicit(stepper) => {
-                    next.step_explicit(h, stiffness, stepper)?;
-                }
-                DynamicsMethod::Projected(stepper, projection) => {
-                    next.step_projected(h, stiffness, stepper, projection)?;
-                }
-                DynamicsMethod::Implicit(kind, settings) => {
-                    next.step_implicit(h, stiffness, kind, settings)?;
-                }
-                DynamicsMethod::Newmark(settings) => {
-                    next.step_newmark(h, stiffness, settings)?;
-                }
-            }
+            step(&mut next, h)?;
             if !next.state.time.is_finite() || next.state.time <= time {
                 return Err(LinearError::NumericalBreakdown);
             }

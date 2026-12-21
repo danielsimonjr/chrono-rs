@@ -354,6 +354,10 @@ pub extern "C" fn surface_import(stl: bool, load_normals: bool, load_uv: bool) -
     let Some(asset) = asset else {
         return 0;
     };
+    output_asset(asset)
+}
+
+fn output_asset(asset: crate::surface::ConnectedAsset) -> usize {
     if asset.mesh.vertices().len() > LIMIT || asset.mesh.faces().len() > LIMIT {
         return 0;
     }
@@ -436,5 +440,40 @@ pub extern "C" fn surface_obj_report(load_normals: bool, load_uv: bool) -> usize
             out.extend(ids.into_iter().map(|x| x as f64));
         }
         out.len()
+    })
+}
+
+/// Append source-face provenance and diagnostics after the usual channels.
+#[no_mangle]
+pub extern "C" fn surface_chrono_obj(load_normals: bool, load_uv: bool) -> usize {
+    let surface = INPUT.with_borrow(|bytes| {
+        if bytes.len() > 8 * 1024 * 1024 {
+            return None;
+        }
+        crate::surface::ObjSurface::read(
+            std::str::from_utf8(bytes).ok()?,
+            load_normals,
+            load_uv,
+            LIMIT,
+        )
+        .ok()
+    });
+    let Some(surface) = surface else {
+        return 0;
+    };
+    if output_asset(surface.asset) == 0 {
+        return 0;
+    }
+    DATA.with_borrow_mut(|data| {
+        for ids in [
+            surface.source_faces,
+            surface.degenerate_faces,
+            surface.crossing_lines,
+            surface.incomplete_lines,
+        ] {
+            data.push(ids.len() as f64);
+            data.extend(ids.into_iter().map(|i| i as f64));
+        }
+        data.len()
     })
 }

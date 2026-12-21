@@ -2,10 +2,10 @@
 use super::chrono_archive::{flag, settings_words};
 use super::geometry::{index, DATA, INPUT};
 use crate::constrained_hht::{
-    AdaptiveHht, AssemblyLevel, AssemblyReport, AssemblySettings, Convergence, DynamicsMethod, Hht,
-    ImplicitMethod, ImplicitReport, ImplicitSettings, JacobianUpdate, KinematicsReport, Model,
-    NewmarkSettings, SliderAssembly, SliderJoint, SliderPendulum, State, StepControl, StepPolicy,
-    StepReport, SystemAssemblyReport, SystemAssemblySettings,
+    AdaptiveHht, AssemblyLevel, AssemblyReport, AssemblySettings, Convergence, DynamicsMethod,
+    DynamicsReport, Hht, ImplicitMethod, ImplicitReport, ImplicitSettings, JacobianUpdate,
+    KinematicsReport, Model, NewmarkSettings, SliderAssembly, SliderJoint, SliderPendulum, State,
+    StepControl, StepPolicy, StepReport, SystemAssemblyReport, SystemAssemblySettings,
 };
 use crate::solver::ChronoPsor;
 use crate::timestepper::{ExplicitMethod, ExplicitStepper, Projection};
@@ -1178,6 +1178,60 @@ pub extern "C" fn slider_dynamics(
     }) else {
         return 0;
     };
+    dynamics_report(report, [])
+}
+
+#[no_mangle]
+pub extern "C" fn slider_hht_dynamics(frame: u32, target: f64, step: f64, stiffness: f64) -> usize {
+    if frame > 1 || !target.is_finite() {
+        return 0;
+    }
+    let Some((report, control)) = ASSEMBLY.with_borrow_mut(|simulation| {
+        let (assembly, alpha) = simulation.as_mut()?;
+        let [step_size, streak, min_step, relative_tolerance, attempts, state_tolerance,
+            multiplier_tolerance, iterations, enabled, accept, easy, required, increase_factor, decrease_factor] =
+            INPUT.with_borrow(|input| settings_words::<14>(input))?;
+        let mut control = StepControl {
+            step_size,
+            successful_steps: index(streak)? as u32,
+            min_step,
+            relative_tolerance,
+            max_attempts: index(attempts)?,
+        };
+        let settings = AdaptiveHht {
+            alpha: *alpha,
+            state_tolerance,
+            multiplier_tolerance,
+            max_iterations: index(iterations)?,
+        };
+        let policy = StepPolicy {
+            enabled: flag(enabled)?,
+            accept_terminated: flag(accept)?,
+            max_success_iterations: index(easy)?,
+            required_successful_steps: index(required)? as u32,
+            increase_factor,
+            decrease_factor,
+        };
+        let target = (frame == 1).then_some(target);
+        let report = assembly
+            .do_hht_dynamics(target, step, stiffness, settings, &mut control, policy)
+            .ok()?;
+        Some((report, control))
+    }) else {
+        return 0;
+    };
+    dynamics_report(
+        report.dynamics,
+        [
+            report.accepted as f64,
+            report.rejected as f64,
+            control.step_size,
+            f64::from(control.successful_steps),
+        ],
+    )
+}
+
+fn dynamics_report<const N: usize>(report: DynamicsReport, additional: [f64; N]) -> usize {
     DATA.with_borrow_mut(|out| {
         out.clear();
         out.extend([
@@ -1188,6 +1242,7 @@ pub extern "C" fn slider_dynamics(
             report.counts.solve_calls as f64,
             report.terminated as f64,
         ]);
+        out.extend(additional);
         out.len()
     })
 }

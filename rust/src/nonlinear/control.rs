@@ -200,6 +200,17 @@ impl StepControl {
         Ok(())
     }
 
+    pub(crate) fn valid(self, policy: StepPolicy) -> bool {
+        policy.valid()
+            && self.step_size.is_finite()
+            && self.step_size >= 0.
+            && self.min_step.is_finite()
+            && self.min_step > 0.
+            && self.relative_tolerance.is_finite()
+            && self.relative_tolerance >= 0.
+            && (1..=256).contains(&self.max_attempts)
+    }
+
     // Pass the proposed duration, elapsed endpoint and final-step flag.
     // The callback updates private trial state only for accepted steps.
     // The caller commits that state only if the whole interval succeeds.
@@ -218,20 +229,13 @@ impl StepControl {
             step_size,
             mut successful_steps,
             min_step,
-            relative_tolerance,
             max_attempts,
+            ..
         } = *self;
-        if !policy.valid()
+        if !self.valid(policy)
             || !dt.is_finite()
             || dt <= 0.
             || max_iterations.checked_mul(max_attempts).is_none()
-            || !step_size.is_finite()
-            || step_size < 0.
-            || !min_step.is_finite()
-            || min_step <= 0.
-            || !relative_tolerance.is_finite()
-            || relative_tolerance < 0.
-            || !(1..=256).contains(&max_attempts)
         {
             return Err(LinearError::InvalidInput);
         }

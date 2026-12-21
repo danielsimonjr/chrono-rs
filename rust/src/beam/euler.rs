@@ -12,7 +12,7 @@ use crate::math::{Frame, Quat, Vec3};
 use std::array::from_fn;
 
 mod hinge;
-pub use hinge::{Hinge, HingeState};
+pub use hinge::{Hinge, HingeEnd, HingeState, OffsetHinge};
 mod recovery;
 pub use recovery::Station;
 

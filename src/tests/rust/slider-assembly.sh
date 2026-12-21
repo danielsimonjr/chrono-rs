@@ -12,6 +12,10 @@
 # spring stiffness, time, solver call count, lumping error, both planar q/v/a
 # and all ten physical reactions. The bias table includes the final
 # centered and forward constraint bias vectors for each run.
+# --hht-frames emits joint, policy case, request, frame flag, target,
+# requested dt, stiffness, final time and step, cumulative outer steps,
+# internal step and streak, accepted and rejected substeps, cumulative
+# iterations, setups, solves and terminations, planar q/v/a and reactions.
 # --dynamics emits joint, method, request, frame flag, target, requested dt,
 # spring stiffness, time, last step, dynamic step count, solves and setups
 # in the last step, planar q/v/a and ten system reactions.
@@ -288,6 +292,67 @@ void assembly_solver(std::shared_ptr<ChSystem> system,int limit) {
         solver->SetTolerance(0.);
         solver->EnableWarmStart(false);
         system->SetSolver(solver);
+    }
+}
+
+template <class Model>
+void hht_frames(int kind, int scenario) {
+    Model model;
+    auto [support,spring,removed]=prepare(model,.025,true);
+    auto system=model.GetSystem();
+    assembly_solver(system,0);
+    auto hht=std::make_shared<Probe>(system.get());
+    system->SetTimestepper(hht);
+    hht->SetAlpha(-.2);
+    hht->SetRelTolerance(1e-5);
+    hht->SetAbsTolerances(1e-8);
+    hht->SetMaxIters(scenario==3 ? 2 : 6);
+    hht->SetStepControl(scenario!=3);
+    hht->SetJacobianUpdateMethod(scenario==2 ? ChTimestepperImplicit::JacobianUpdate::AUTOMATIC :
+        scenario==1 ? ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION :
+        ChTimestepperImplicit::JacobianUpdate::EVERY_STEP);
+    if (scenario==1) {
+        hht->SetMaxItersSuccess(5);
+        hht->SetRequiredSuccessfulSteps(2);
+        hht->SetStepIncreaseFactor(1.5);
+        hht->SetStepDecreaseFactor(.375);
+    }
+    support->hht=hht.get();
+    int index=0;
+    for (double factor : {1.,2.,3.25,.5,2.5,3.25,1.,1.25,3.,0.,-1.,1e-12,4.25}) {
+        double dt=index<5 ? 1./32 : 1./64;
+        double target=system->GetChTime()+factor*dt;
+        bool frame=index!=0 && index!=6;
+        double k=index>=2 && index<=5 ? (scenario==3 ? 400. : 8000.) : 10.;
+        spring->SetSpringCoefficient(k);
+        system->Update(UpdateFlags::UPDATE_ALL);
+        support->accepted.clear();
+        support->attempts=0;
+        bool success=frame ? system->DoFrameDynamics(target,dt) : system->DoStepDynamics(dt);
+        if (!success) throw std::runtime_error("HHT dynamics request failed");
+        support->record();
+        ChState x(14,system.get());
+        ChStateDelta v(12,system.get()), a(12,system.get());
+        ChVectorDynamic<> l(10);
+        double t;
+        system->StateGather(x,v,t);
+        system->StateGatherAcceleration(a);
+        system->StateGatherReactions(l);
+        int accepted=int(support->accepted.size());
+        if (support->attempts<accepted || !x.allFinite() || !v.allFinite() ||
+            !a.allFinite() || !l.allFinite()) throw std::runtime_error("Unexpected HHT state");
+        std::cout << kind << ',' << scenario << ',' << index << ',' << frame << ',' << target
+                  << ',' << dt << ',' << k << ',' << t << ',' << system->GetStep()
+                  << ',' << system->GetNumSteps() << ',' << hht->step() << ',' << hht->streak()
+                  << ',' << accepted << ',' << support->attempts-accepted << ',' << hht->GetNumIterations()
+                  << ',' << hht->GetNumSetupCalls() << ',' << hht->GetNumSolveCalls() << ',' << hht->GetNumTerminated()
+                  << ',' << x[0] << ',' << x[1] << ',' << 2*std::atan2(x[6],x[3])
+                  << ',' << x[7] << ',' << x[8] << ',' << 2*std::atan2(x[13],x[10]);
+        for (int j : {0,1,5,6,7,11}) std::cout << ',' << v[j];
+        for (int j : {0,1,5,6,7,11}) std::cout << ',' << a[j];
+        for (int j=0;j<10;j++) std::cout << ',' << l[j];
+        std::cout << '\n';
+        ++index;
     }
 }
 
@@ -641,6 +706,13 @@ void run(int kind, int frequency, double amplitude, bool redundant, bool reuse, 
 
 int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
+    if (argc > 1 && std::string(argv[1]) == "--hht-frames") {
+        for (int scenario=0;scenario<4;scenario++) {
+            hht_frames<ChronoModelL>(0,scenario);
+            hht_frames<ChronoModelM>(1,scenario);
+        }
+        return 0;
+    }
     if (argc > 1 && std::string(argv[1]) == "--dynamics") {
         for (int method=0;method<14;method++) {
             dynamics<ChronoModelL>(0,method);
@@ -737,7 +809,9 @@ int main(int argc, char** argv) {
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$build" -isystem "$eigen" \
     "$tmp/reference.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-if [[ ${3:-} == --dynamics ]]; then
+if [[ ${3:-} == --hht-frames ]]; then
+    OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} "$tmp/reference" --hht-frames > "$out/hht-frames.csv"
+elif [[ ${3:-} == --dynamics ]]; then
     OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} "$tmp/reference" --dynamics > "$out/system-dynamics.csv"
 elif [[ ${3:-} == --kinematics ]]; then
     OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} "$tmp/reference" --kinematics > "$out/system-kinematics.csv"
