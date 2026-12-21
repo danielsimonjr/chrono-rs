@@ -48,6 +48,7 @@ const stackFilters = [[1, 0x7ffb], new Uint16Array([2, 0x7fff]), [0, 0x7fff], [0
 // Patch 1 excludes only the upper support's family. It can still hit patch 0.
 const patchFilters = [[0, 0x7fff], [1, 0x7fff], [0, 0x7fff], new Uint16Array([2, 0x7ffd])];
 
+const patchMargins = [[3 / 32, 1 / 64], [3 / 32, 1 / 64], [3 / 128, 1 / 256], new Float64Array([5 / 128, 1 / 128])];
 const patchMaterials = [
     { friction: 0.35, restitution: 0.25 },
     { friction: 0.35, restitution: 0.25 },
@@ -64,9 +65,9 @@ function liveFilters(step) {
     return blocked ? stackFilters : [[1, 0x7fff], ...stackFilters.slice(1)];
 }
 
-async function truss(self = false) {
+async function truss(self = false, height = 1 / 8) {
     const mesh = await createMesh(module);
-    const points = [[0, 0, 1 / 8], [1 / 4, 0, 1 / 8], [0, 1 / 4, 1 / 8]];
+    const points = [[0, 0, height], [1 / 4, 0, height], [0, 1 / 4, height]];
     if (self) points.push(...points.map(([x, y, z]) => [x + 1 / 32, y + 1 / 32, z + 1 / 16]));
     points.forEach(p => mesh.addNode(p));
     points.forEach(([x, y, z], i) => {
@@ -87,7 +88,25 @@ function checkRollback(mesh, bodies, materials, faces, margins, filters, advance
             assert.throws(() => advance(step, bodies, faces, margins, materials, values, options), RangeError);
             assert.deepEqual(snapshot(), before);
         };
-        if (advance === mesh.stepRigidStackFaceMaterials) {
+        if (advance === mesh.stepRigidStackFaceMargins) {
+            const rejectMargins = values => {
+                assert.throws(() => advance(dt, bodies, faces, values, materials, filters, projection), RangeError);
+                assert.deepEqual(snapshot(), before);
+            };
+            rejectMargins(margins.slice(0, -1));
+            rejectMargins([...margins, margins[0]]);
+            for (const invalid of [
+                null, [0], [0, 0, 0], [-1, 0], [0, -1], [NaN, 0], [0, Infinity],
+                [Number.MAX_VALUE, 0], [0, Number.MAX_VALUE], [0, "0"],
+            ]) {
+                for (const i of margins.keys()) {
+                    const changed = margins.slice();
+                    changed[i] = invalid;
+                    rejectMargins(changed);
+                }
+            }
+        }
+        if (advance === mesh.stepRigidStackFaceMaterials || advance === mesh.stepRigidStackFaceMargins) {
             const rejectMaterials = values => {
                 assert.throws(() => advance(dt, bodies, faces, margins, values, filters, projection), RangeError);
                 assert.deepEqual(snapshot(), before);
@@ -176,14 +195,17 @@ function wrench(index, center, contacts, pairs) {
     return result;
 }
 
-async function replay(rows, initial, trial, { self = false, margins, filters, perFace = false, laws }) {
+async function replay(rows, initial, trial, { self = false, margins, filters, perFace = false, laws, faceMargins }) {
     const friction = laws ? laws[0].friction : trial / 2, n = initial.length;
     const split = initial[0].faces.length > 1, splitTop = initial.at(-1).faces.length > 1;
-    const mesh = await truss(self);
-    const advance = laws ? mesh.stepRigidStackFaceMaterials
-        : perFace ? mesh.stepRigidStackFaceFiltered
-        : filters ? mesh.stepRigidStackFiltered
-        : margins ? mesh.stepRigidStackWithMargins : mesh.stepRigidStack;
+    // Both patches start tangent. Their sweep radii still sum to 1/16.
+    const mesh = await truss(self, faceMargins ? 15 / 128 : 1 / 8);
+    let advance = mesh.stepRigidStack;
+    if (faceMargins) advance = mesh.stepRigidStackFaceMargins;
+    else if (laws) advance = mesh.stepRigidStackFaceMaterials;
+    else if (perFace) advance = mesh.stepRigidStackFaceFiltered;
+    else if (filters) advance = mesh.stepRigidStackFiltered;
+    else if (margins) advance = mesh.stepRigidStackWithMargins;
     const live = typeof filters === "function";
     const patches = self ? [...faces, [3, 4, 5]] : faces;
     const ids = patches.flat();
@@ -299,7 +321,10 @@ async function replay(rows, initial, trial, { self = false, margins, filters, pe
         }
         bodies = next;
     }
-    if (laws) {
+    if (faceMargins) {
+        assert.deepEqual(counts, [0, 183, 192, 64]);
+        assert.deepEqual(loaded, [0, 109, 104, 32]);
+    } else if (laws) {
         assert.deepEqual(counts, [0, 178, 192, 64]);
         assert.deepEqual(loaded, [0, 105, 105, 32]);
     } else if (perFace && live) {
@@ -350,6 +375,8 @@ for (const [file, initial, scene = {}] of [
         { self: true, margins: uniformMargins(2), filters: livePatchFilters, perFace: true }],
     ["fea-bullet-stack-face-materials.csv", two,
         { self: true, margins: uniformMargins(2), filters: Array(4).fill([0, 0x7fff]), laws: patchMaterials }],
+    ["fea-bullet-stack-face-margins.csv", two,
+        { self: true, margins: patchMargins, filters: Array(4).fill([0, 0x7fff]), laws: patchMaterials, faceMargins: true }],
 ]) {
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));

@@ -1,8 +1,7 @@
 //! One velocity solve for moving rigid meshes contacting the same mesh.
 use super::{
-    bullet, validate_surface, CollisionMesh, ConstraintPair, Error, ExplicitMethod, Frame, Mesh,
-    Motion, Projection, RigidContact, RigidMesh, RigidTriangle, SurfaceMaterial, TriangleContact,
-    Vec3, NO_EDGES,
+    bullet, CollisionMesh, ConstraintPair, Error, ExplicitMethod, Frame, Mesh, Motion, Projection,
+    RigidContact, RigidMesh, RigidTriangle, SurfaceMaterial, TriangleContact, Vec3, NO_EDGES,
 };
 use crate::geometry;
 use std::collections::BTreeSet;
@@ -327,7 +326,10 @@ impl Mesh {
         settings: Projection,
         history: &mut RigidTriangleHistory,
     ) -> Result<StackContacts, Error> {
-        if materials.len() != bodies.len() + 1 || filters.len() != bodies.len() + 1 {
+        if margins.len() != bodies.len() + 1
+            || materials.len() != bodies.len() + 1
+            || filters.len() != bodies.len() + 1
+        {
             return Err(Error::InvalidProjection);
         }
         self.filtered_batch(
@@ -360,7 +362,8 @@ impl Mesh {
         settings: Projection,
         history: &mut RigidTriangleHistory,
     ) -> Result<StackContacts, Error> {
-        if materials.len() != bodies.len() + 1
+        if margins.len() != bodies.len() + 1
+            || materials.len() != bodies.len() + 1
             || faces.len() > CollisionMesh::MAX_ELEMENTS
             || filters.len() != bodies.len() + faces.len()
         {
@@ -396,7 +399,45 @@ impl Mesh {
         settings: Projection,
         history: &mut RigidTriangleHistory,
     ) -> Result<StackContacts, Error> {
-        if materials.len() != filters.len()
+        if margins.len() != bodies.len() + 1
+            || materials.len() != filters.len()
+            || faces.len() > CollisionMesh::MAX_ELEMENTS
+            || filters.len() != bodies.len() + faces.len()
+        {
+            return Err(Error::InvalidProjection);
+        }
+        self.filtered_batch(
+            dt,
+            bodies,
+            faces,
+            margins,
+            materials,
+            filters,
+            bounce_threshold,
+            settings,
+            history,
+        )
+    }
+
+    /// Supply one [sweep radius, envelope] in metres, material and filter
+    /// for each rigid body followed by each deformable face in input order.
+    /// Every rigid and deformable pair requires a positive combined sweep.
+    /// Two unswept deformable faces produce no internal contacts.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_rigid_stack_face_margins(
+        &mut self,
+        dt: f64,
+        bodies: &mut [RigidMesh],
+        faces: &[[usize; 3]],
+        margins: &[[f64; 2]],
+        materials: &[SurfaceMaterial],
+        filters: &[(u8, u16)],
+        bounce_threshold: f64,
+        settings: Projection,
+        history: &mut RigidTriangleHistory,
+    ) -> Result<StackContacts, Error> {
+        if margins.len() != filters.len()
+            || materials.len() != filters.len()
             || faces.len() > CollisionMesh::MAX_ELEMENTS
             || filters.len() != bodies.len() + faces.len()
         {
@@ -487,7 +528,9 @@ impl Mesh {
         stack_materials: Option<&[SurfaceMaterial]>,
         filters: &[(u8, u16)],
     ) -> Result<StackContacts, Error> {
-        if !(1..=256).contains(&bodies.len()) || margins.len() != bodies.len() + 1 {
+        if !(1..=256).contains(&bodies.len())
+            || (margins.len() != bodies.len() + 1 && margins.len() != bodies.len() + faces.len())
+        {
             return Err(Error::InvalidProjection);
         }
         let mut vertex_budget = CollisionMesh::MAX_ELEMENTS;
@@ -500,10 +543,25 @@ impl Mesh {
                 .checked_sub(body.faces.len())
                 .ok_or(Error::InvalidProjection)?;
         }
-        let [radius, envelope] = margins[bodies.len()];
-        for &[r, e] in &margins[..bodies.len()] {
-            validate_surface([r, radius], [e, envelope], material.friction)?;
+        let (rigid_margins, skin_margins) = margins.split_at(bodies.len());
+        // Check every cross-surface combination in linear time. A zero
+        // sweep on both sides is invalid even when filtered out.
+        if margins
+            .iter()
+            .flatten()
+            .any(|&x| x < 0. || !(x as f32).is_finite())
+            || (rigid_margins.iter().any(|m| m[0] == 0.) && skin_margins.iter().any(|m| m[0] == 0.))
+            || !material.friction.is_finite()
+            || material.friction < 0.
+        {
+            return Err(Error::InvalidProjection);
         }
+        // Equivalent shared and per-face margins keep the same history.
+        let margins = if skin_margins.len() > 1 && skin_margins.windows(2).all(|w| w[0] == w[1]) {
+            &margins[..=bodies.len()]
+        } else {
+            margins
+        };
         super::super::validate_impact(material.restitution, bounce_threshold)?;
         let skin = bullet::surface(self, faces, &mut BTreeSet::new())?;
         let mut rigid = Vec::with_capacity(bodies.len());
@@ -544,7 +602,7 @@ impl Mesh {
             && same_geometry
             && history.stack == stack_materials.is_some();
         let prior = if reuse { &history.proxies } else { &empty };
-        let eb = f64::from(envelope as f32);
+
         let (hits, proxies, body_hits) = if !filters.is_empty() {
             skin.multiple_xyz_stack_filtered(&rigid, margins, filters, prior)
                 .ok_or(Error::InvalidProjection)?
@@ -552,6 +610,8 @@ impl Mesh {
             skin.multiple_xyz_stack_margins(&rigid, margins, prior)
                 .ok_or(Error::InvalidProjection)?
         } else {
+            let [radius, envelope] = skin_margins[0];
+            let eb = f64::from(envelope as f32);
             let (hits, proxies) = skin
                 .multiple_xyz_contacts(&rigid, [margins[0][0], radius], [margins[0][1], eb], prior)
                 .ok_or(Error::InvalidProjection)?;
@@ -560,8 +620,7 @@ impl Mesh {
         let pairs = self.surface_constraints(
             &skin,
             faces,
-            radius,
-            eb,
+            skin_margins,
             |i| (interface(i), f64::from(margins[i][1] as f32)),
             include_self.then_some(material),
             bounce_threshold,

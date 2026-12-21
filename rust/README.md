@@ -2747,6 +2747,28 @@ independently. For contact between the two deformable triangles above,
 the first supplies friction 0.05 and the second supplies restitution 0.10.
 The solver rounds each coefficient to single precision as Chrono does.
 
+To vary the sweep radius and collision envelope by triangle, use Rust
+`step_rigid_stack_face_margins` or JavaScript `stepRigidStackFaceMargins`.
+All three arrays now list one entry per rigid body followed by one per
+deformable face. With no faces, supply only the rigid entries.
+
+```js
+const faceMargins = [
+    margins[0], margins[1],
+    [3 / 128, 1 / 256], [5 / 128, 1 / 128],
+];
+const next = mesh.stepRigidStackFaceMargins(
+    1 / 128, plates, [[0, 1, 2], [3, 4, 5]], faceMargins, faceMaterials,
+    faceMaterials.map(() => [0, 0x7fff]),
+);
+plates = next.bodies;
+```
+
+Every rigid body and deformable face must have a positive combined
+sweep, even if filtered out. Two unswept faces skip self-contact.
+Changing a margin resets the stack’s contact history. Expanding one
+shared margin into identical face entries preserves it.
+
 ### Tracking contact order across frames
 
 For a pair of deforming surfaces that separate and return, keep one
