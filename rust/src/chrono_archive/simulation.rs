@@ -281,7 +281,7 @@ impl Simulation {
 
         let angles = links
             .iter()
-            .filter(|link| !matches!(link.string("_type"), Some("ChLinkMateGeneric")))
+            .filter(|link| link.contains("m_func"))
             .map(|link| link.number("mrot").filter(|x| x.is_finite()))
             .collect::<Option<Vec<_>>>()?;
         if angles.len() != self.commands.len() {
@@ -321,7 +321,7 @@ impl Simulation {
             save.last_dt?,
             save.steps.try_into().ok()?,
             &save.angles,
-            &self.applied,
+            (&self.applied, &self.loads.springs),
         )
     }
 
@@ -372,11 +372,17 @@ impl Simulation {
                     anchor.command(speed, &mut targets, dt)
                 })
                 .collect::<Option<Vec<_>>>()?;
+            // A spring applies opposite torques without adding solver rows
+            // or altering the body force list archived by ChBody.
+            let mut loads = self.applied.iter().map(|a| a.load).collect::<Vec<_>>();
+            for spring in &self.loads.springs {
+                spring.add(&bodies, &mut loads)?;
+            }
             Anchor::step_all(
                 &mut trial,
                 &mut bodies,
                 self.system.gravity,
-                &self.applied,
+                &loads,
                 commands,
                 self.recovery_speed,
                 dt,
@@ -384,12 +390,17 @@ impl Simulation {
             for (motor, speed) in trial.iter().filter(|a| a.driven()).zip(&mut speeds) {
                 *speed = motor.relative_speed(&bodies);
             }
+            let mut springs = self.loads.springs.clone();
+            for spring in &mut springs {
+                spring.advance(&bodies, dt)?;
+            }
             let applied = self.loads.evaluate(&bodies, &self.functions, end)?;
             let mut system = System::new(self.system.gravity);
             system.initialize_time(end)?;
             for body in bodies {
                 system.add_body(body);
             }
+            self.loads.springs = springs;
             self.applied = applied;
             self.anchors = Some(trial);
             self.system = system;
@@ -447,6 +458,11 @@ impl Simulation {
 
     pub fn bodies(&self) -> &[Body] {
         self.system.bodies()
+    }
+
+    /// Current ChLinkRSDA angle, deformation, speed and torque by spring order.
+    pub fn spring_state(&self, index: usize) -> Option<super::SpringState> {
+        self.loads.springs.get(index)?.state()
     }
 
     /// Sum of attached ChForce loads at the current pose and time, indexed in
@@ -569,7 +585,10 @@ mod tests {
             r#"{"_type":"ChFunctionConst","_object_ID":4,"m_constant":-2}"#,
         );
         let source = Object::parse_archive(
-            r#"{"sys":{"stepcount":4294967295,"assembly":{"links":[{"mrot":2},{"mrot":-4}]}}}"#,
+            r#"{"sys":{"stepcount":4294967295,"assembly":{"links":[
+                {"_type":"ChLinkMotorRotationSpeed","m_func":{"_reference_ID":3},"mrot":2},
+                {"_type":"ChLinkMotorRotationSpeed","m_func":{"_reference_ID":4},"mrot":-4}
+            ]}}}"#,
         )
         .unwrap();
         let mut sim = Simulation::new(

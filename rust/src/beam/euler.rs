@@ -2,7 +2,7 @@
 //! Corotating Euler–Bernoulli chains and frames assembled like
 //! `ChBuilderBeamEuler`. Each element measures small local
 //! strains in its moving frame. Rotations of the frame can be large.
-//! The tangent includes axial-force geometric stiffness.
+//! By default the tangent includes axial-force geometric stiffness.
 
 use super::{
     chain::{self, Equation},
@@ -124,7 +124,35 @@ pub struct MemberFrames {
     pub current: Quat,
 }
 
+/// Per-member controls from `ChElementBeamEuler`. The default follows
+/// the rotating element frame and uses the analytical tangent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemberOptions {
+    /// Set false to measure displacement in the initial element axes.
+    pub corotate: bool,
+    /// Include the axial-force correction in the analytical tangent.
+    pub geometric_stiffness: bool,
+    /// Copy the analytical elastic block's lower triangle to the upper
+    /// before adding inertial terms, which may still be nonsymmetric.
+    pub symmetric_stiffness: bool,
+    /// Forward difference of internal forces. Overrides both analytical
+    /// stiffness switches. More expensive than the default.
+    pub numerical_tangent: bool,
+}
+
+impl Default for MemberOptions {
+    fn default() -> Self {
+        Self {
+            corotate: true,
+            geometric_stiffness: true,
+            symmetric_stiffness: false,
+            numerical_tangent: false,
+        }
+    }
+}
+
 struct Element {
+    options: MemberOptions,
     ids: [usize; 2],
     ends: [Quat; 2],
     reference: Quat,
@@ -320,6 +348,7 @@ impl Element {
             return None;
         }
         Some(Self {
+            options: MemberOptions::default(),
             ids,
             ends,
             reference,
@@ -335,13 +364,25 @@ impl Element {
 
     fn response(&self, all: &[State]) -> Option<Response> {
         let nodes = self.ids.map(|id| all[id]);
-        let section = &self.section;
         let y = |i: usize| {
             nodes[i]
                 .rotation
                 .rotate(self.ends[i].conjugate().rotate(Vec3::Y))
         };
-        let q = frame(nodes[1].position - nodes[0].position, y(0) + y(1))?;
+        let chord = nodes[1].position - nodes[0].position;
+        let q = if self.options.corotate {
+            frame(chord, y(0) + y(1))?
+        } else {
+            if !chord.norm_squared().is_normal() {
+                return None;
+            }
+            self.reference
+        };
+        self.response_in_frame(nodes, q)
+    }
+
+    fn response_in_frame(&self, nodes: [State; 2], q: Quat) -> Option<Response> {
+        let section = &self.section;
         let mut frames = [q; 4];
         let mut displacement = [Vec3::ZERO; 4];
         let mut speed = [Vec3::ZERO; 4];
@@ -402,15 +443,13 @@ impl Element {
         })
     }
 
-    fn equation(
-        &self,
-        nodes: &[State],
-        r: &Response,
-        accel: &[(Vec3, Vec3)],
-        dt: f64,
-        g: Vec3,
-    ) -> Option<Equation> {
+    fn analytic_tangent(&self, r: &Response, dt: f64) -> Matrix12 {
         let s = &self.section;
+        let tension = if self.options.geometric_stiffness {
+            r.tension
+        } else {
+            0.
+        };
         let mut tangent = [[0.; 12]; 12];
         // C H C^T with three by three rotation blocks. Apply C^T to
         // each column, then rotate the four resulting vectors with C.
@@ -422,7 +461,7 @@ impl Element {
                         let b = 3 * (j / 3) + a;
                         col[a]
                             * (self.k[i][b] * (dt * dt + dt * s.beta)
-                                + self.geometric[i][b] * r.tension * dt * dt)
+                                + self.geometric[i][b] * tension * dt * dt)
                     })
                     .sum()
             };
@@ -437,24 +476,91 @@ impl Element {
                 }
             }
         }
+        if self.options.symmetric_stiffness {
+            for i in 0..12 {
+                for j in i + 1..12 {
+                    tangent[i][j] = tangent[j][i];
+                }
+            }
+        }
+        tangent
+    }
+
+    fn numerical_tangent(&self, nodes: &[State], r: &Response, dt: f64) -> Option<Matrix12> {
+        // ComputeKRMmatricesGlobal perturbs the nodal state without
+        // calling UpdateRotation. Keep the incoming element axes fixed
+        // for all 24 probes, including rotational perturbations.
+        let ends = self.ids.map(|id| nodes[id]);
+        let mut tangent = [[0.; 12]; 12];
+        for j in 0..12 {
+            let angular = j % 6 >= 3;
+            let h = if angular { 1e-3 } else { 1e-5 };
+            let delta = AXES[j % 3] * h;
+            for (velocity, factor) in [(false, dt * dt), (true, dt)] {
+                let mut probe = ends;
+                let node = &mut probe[j / 6];
+                match (velocity, angular) {
+                    (false, false) => node.position += delta,
+                    (false, true) => {
+                        // SetRot leaves q_dt unchanged. GetAngVelLocal
+                        // then returns 2*vec((q*dq)^* q_dt).
+                        let dq = Quat::from_rotation_vector(delta)?;
+                        node.rotation = node.rotation * dq;
+                        node.spin = dq.w * node.spin - dq.vector().cross(node.spin);
+                    }
+                    (true, false) => node.velocity += delta,
+                    (true, true) => node.spin += delta,
+                }
+                let sample = self.response_in_frame(probe, r.frames[0])?;
+                for (i, end) in sample.internal.iter().enumerate() {
+                    let df = r.internal[i].force - end.force;
+                    let dm = r.internal[i].torque - end.torque;
+                    for axis in 0..3 {
+                        tangent[i * 6 + axis][j] += df[axis] / h * factor;
+                        tangent[i * 6 + 3 + axis][j] += dm[axis] / h * factor;
+                    }
+                }
+            }
+        }
+        Some(tangent)
+    }
+
+    fn equation(
+        &self,
+        nodes: &[State],
+        r: &Response,
+        accel: &[(Vec3, Vec3)],
+        dt: f64,
+        g: Vec3,
+    ) -> Option<Equation> {
+        let s = &self.section;
+        let mut tangent = if self.options.numerical_tangent {
+            self.numerical_tangent(nodes, r, dt)?
+        } else {
+            self.analytic_tangent(r, dt)
+        };
         let mut rhs = [Vec3::ZERO; 4];
         // Chrono accumulates the inertial tangents over both ends, so
         // the second diagonal block includes the first node's terms.
         let mut kr = [[0.; 3]; 6];
         for (i, id) in self.ids.into_iter().enumerate() {
             let n = &nodes[id];
-            let (linear, angular) = accel[id];
-            let inertia = s
-                .mass
-                .inertia(n.spin, angular, n.rotation.conjugate().rotate(linear))
-                .ok()?;
             let k = 6 * i;
-            for (a, row) in kr.iter_mut().enumerate() {
-                for (b, entry) in row.iter_mut().enumerate() {
-                    *entry += 0.5
-                        * self.length
-                        * dt
-                        * (inertia.damping[a][3 + b] + dt * inertia.stiffness[a][3 + b]);
+            // Numerical differentiation already includes the velocity
+            // dependence of the quadratic forces.
+            if !self.options.numerical_tangent {
+                let (linear, angular) = accel[id];
+                let inertia = s
+                    .mass
+                    .inertia(n.spin, angular, n.rotation.conjugate().rotate(linear))
+                    .ok()?;
+                for (a, row) in kr.iter_mut().enumerate() {
+                    for (b, entry) in row.iter_mut().enumerate() {
+                        *entry += 0.5
+                            * self.length
+                            * dt
+                            * (inertia.damping[a][3 + b] + dt * inertia.stiffness[a][3 + b]);
+                    }
                 }
             }
             let mut mass = self.mass;
@@ -479,6 +585,8 @@ impl Element {
             for (a, row) in mass.iter().enumerate() {
                 let mut momentum = 0.;
                 for (b, m) in row.iter().enumerate() {
+                    // Chrono adds the alpha mass term in both modes,
+                    // even though the numerical probe sees it in Fi.
                     tangent[k + a][k + b] += m * (1. + dt * s.alpha);
                     momentum += m * velocity[b / 3][b % 3];
                 }
@@ -544,6 +652,48 @@ impl Motion {
             reference: e.reference,
             current: self.responses[element].frames[0],
         })
+    }
+
+    pub fn member_options(&self, element: usize) -> Option<MemberOptions> {
+        Some(self.elements.get(element)?.options)
+    }
+
+    /// Replace one member's controls and refresh its frame and internal
+    /// loads at the current state. Leaves the most recent clamp reactions
+    /// unchanged. A failed frame update preserves the previous settings.
+    pub fn set_member_options(&mut self, element: usize, options: MemberOptions) -> bool {
+        let Some(e) = self.elements.get_mut(element) else {
+            return false;
+        };
+        let old = std::mem::replace(&mut e.options, options);
+        let Some(response) = e.response(&self.nodes) else {
+            e.options = old;
+            return false;
+        };
+        self.responses[element] = response;
+        true
+    }
+
+    /// Effective `M + dt R + dt² K` of one member for the next implicit
+    /// step. Each node contributes world translation and local rotation,
+    /// in member endpoint order, before support or hinge constraints.
+    pub fn member_tangent(&self, element: usize, dt: f64) -> Option<Matrix12> {
+        if !positive(dt) {
+            return None;
+        }
+        let e = self.elements.get(element)?;
+        let eq = e.equation(
+            &self.nodes,
+            &self.responses[element],
+            &self.accel,
+            dt,
+            Vec3::ZERO,
+        )?;
+        eq.tangent
+            .as_flattened()
+            .iter()
+            .all(|x| x.is_finite())
+            .then_some(eq.tangent)
     }
 
     pub fn member_nodes(&self, element: usize) -> Option<[usize; 2]> {

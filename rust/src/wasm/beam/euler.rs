@@ -2,8 +2,8 @@ use super::DATA;
 use crate::{
     beam::{
         euler::{
-            GenericSection, Hinge, HingeSpring, Load, Member, MemberSection, Motion, OffsetHinge,
-            Section, Shape, Support,
+            GenericSection, Hinge, HingeSpring, Load, Member, MemberOptions, MemberSection, Motion,
+            OffsetHinge, Section, Shape, Support,
         },
         Section as Placement, SectionMass,
     },
@@ -306,6 +306,50 @@ pub extern "C" fn euler_hinge_ends(id: usize) -> usize {
                     data.extend(xyz(v));
                 }
             }
+            data.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn euler_set_member_options(id: usize, flags: u32) -> bool {
+    if flags > 15 {
+        return false;
+    }
+    let options = MemberOptions {
+        corotate: flags & 1 != 0,
+        geometric_stiffness: flags & 2 != 0,
+        symmetric_stiffness: flags & 4 != 0,
+        numerical_tangent: flags & 8 != 0,
+    };
+    BEAM.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|m| m.set_member_options(id, options))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn euler_member_options(id: usize) -> i32 {
+    BEAM.with_borrow(|slot| {
+        let Some(o) = slot.as_ref().and_then(|m| m.member_options(id)) else {
+            return -1;
+        };
+        i32::from(o.corotate)
+            + 2 * i32::from(o.geometric_stiffness)
+            + 4 * i32::from(o.symmetric_stiffness)
+            + 8 * i32::from(o.numerical_tangent)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn euler_member_tangent(id: usize, dt: f64) -> usize {
+    BEAM.with_borrow(|slot| {
+        let Some(h) = slot.as_ref().and_then(|m| m.member_tangent(id, dt)) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend_from_slice(h.as_flattened());
             data.len()
         })
     })

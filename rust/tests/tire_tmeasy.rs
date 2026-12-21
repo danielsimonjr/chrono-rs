@@ -127,25 +127,94 @@ fn bristles_commit_together_and_invalid_mounts_are_rejected() {
     let body = world.body_mut(0).unwrap();
     body.position = Vec3::Z * 0.45;
     body.velocity = Vec3::X * 0.1;
+    body.angular_velocity = Vec3::Y * 0.05;
+    let before = world.tmeasy_kinematics(0).unwrap();
     // The second wheel's road sample overflows the terrain's float
     // friction output after the first wheel has evaluated a trial update.
     assert!(world.set_wheel_road(second, Vec3::ZERO, Vec3::Z, f64::MAX));
     assert!(world.step(0.001).is_err());
     assert_eq!(world.tmeasy_bristles(0), Some([0.; 2]));
+    assert_eq!(world.tmeasy_kinematics(0), Some(before));
     assert!(world.set_wheel_road(second, -Vec3::Z, Vec3::Z, 0.8));
     world.step(0.001).unwrap();
     assert!(world.tmeasy_bristles(0).unwrap()[0] > 0.);
     assert_eq!(world.tmeasy_bristles(second), Some([0.; 2]));
     let bytes = world.checkpoint().unwrap();
     // WH01, count, spindle, offset, tire tag, override flag, 11 doubles,
-    // passenger flag and two bristle displacements.
+    // passenger flag, two bristle displacements, then compressed radius.
     let tag = bytes.windows(4).position(|s| s == b"WH01").unwrap() + 4 + 4 + 4 + 8;
-    assert_eq!(bytes[tag], 2);
+    assert_eq!(bytes[tag], 2 | 0x10);
+    // Give every synthetic record a valid envelope to test the wheel
+    // reader itself, including records written before radius tracking.
+    let seal = |bytes: &mut [u8]| {
+        let (payload, checksum) = bytes.split_at_mut(bytes.len() - 4);
+        let mut crc = u32::MAX;
+        for &value in payload.iter() {
+            crc ^= u32::from(value);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ if crc & 1 != 0 { 0xedb88320 } else { 0 };
+            }
+        }
+        checksum.copy_from_slice(&(!crc).to_le_bytes());
+    };
     let mut corrupt = bytes.clone();
     corrupt[tag] = 3;
+    seal(&mut corrupt);
     assert!(System::from_checkpoint(&corrupt).is_none());
     let start = tag + 2 + 11 * 8 + 1;
+    let radius = start + 2 * 8;
+    for bad in [0., -1., f64::INFINITY, f64::NAN, 1.] {
+        let mut corrupt = bytes.clone();
+        corrupt[radius..radius + 8].copy_from_slice(&bad.to_le_bytes());
+        seal(&mut corrupt);
+        assert!(System::from_checkpoint(&corrupt).is_none());
+    }
+    let mut legacy = bytes.clone();
+    legacy[tag] = 2;
+    legacy.drain(radius..radius + 8);
+    seal(&mut legacy);
+    let old = System::from_checkpoint(&legacy).unwrap();
+    assert_eq!(legacy, old.checkpoint().unwrap());
+    assert_eq!(old.tmeasy_bristles(0), world.tmeasy_bristles(0));
+    assert_ne!(old.tmeasy_kinematics(0), world.tmeasy_kinematics(0));
     let mut corrupt = bytes;
     corrupt[start..start + 8].copy_from_slice(&f64::NAN.to_le_bytes());
+    seal(&mut corrupt);
     assert!(System::from_checkpoint(&corrupt).is_none());
+}
+
+#[test]
+fn nominal_slip_uses_committed_radius_and_resets_on_separation() {
+    let mut world = setup(false);
+    let radius = 0.4699;
+    let pose = |world: &mut System, depth, vx, vz| {
+        let body = world.body_mut(0).unwrap();
+        body.position = (radius - depth) * Vec3::Z;
+        body.velocity = Vec3::new(vx, 0., vz);
+        body.orientation = Quat::IDENTITY;
+        body.angular_velocity = 4. * Vec3::Y;
+    };
+    // A rapid rise suppresses force, but a geometric overlap still updates
+    // the radius used on the next step.
+    pose(&mut world, 0.03, 2., 10.);
+    assert_eq!(world.wheel_state(0).unwrap().force, Vec3::ZERO);
+    let unloaded = world.tmeasy_kinematics(0).unwrap();
+    assert!((unloaded.longitudinal_slip - (2. * radius - 1.)).abs() < 1e-14);
+    world.step(0.001).unwrap();
+    let saved = world.checkpoint().unwrap();
+    let mut copy = System::from_checkpoint(&saved).unwrap();
+    for system in [&mut world, &mut copy] {
+        pose(system, 0.06, -2., 0.);
+        let loaded = system.tmeasy_kinematics(0).unwrap();
+        assert!((loaded.longitudinal_slip - (2. * unloaded.effective_radius + 1.)).abs() < 1e-14);
+        assert_ne!(loaded.effective_radius, unloaded.effective_radius);
+        pose(system, 0.06, 1e-4, 0.);
+        assert_eq!(system.tmeasy_kinematics(0).unwrap().longitudinal_slip, 0.);
+        pose(system, -0.1, 2., 0.);
+        assert_eq!(system.tmeasy_kinematics(0).unwrap().longitudinal_slip, 0.);
+        system.step(0.001).unwrap();
+        pose(system, 0.03, 2., 10.);
+        assert_eq!(system.tmeasy_kinematics(0).unwrap(), unloaded);
+    }
+    assert_eq!(world.checkpoint().unwrap(), copy.checkpoint().unwrap());
 }

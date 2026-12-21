@@ -173,17 +173,43 @@ pub extern "C" fn chrono_archive_reset() -> bool {
 // function or motor torque and are reported separately in archive order.
 #[no_mangle]
 pub extern "C" fn chrono_archive_hinges() -> usize {
+    attachments(SystemArchive::hinge_count, SystemArchive::hinge_ids)
+}
+
+#[no_mangle]
+pub extern "C" fn chrono_archive_springs() -> usize {
+    attachments(SystemArchive::spring_count, SystemArchive::spring_ids)
+}
+
+fn attachments(
+    count: fn(&SystemArchive) -> usize,
+    ids: fn(&SystemArchive, usize) -> Option<[u32; 3]>,
+) -> usize {
     LOADED
         .with_borrow(|slot| {
             DATA.with_borrow_mut(|data| {
                 let archive = &slot.as_ref()?.archive;
-                let n = archive.hinge_count();
+                let n = count(archive);
                 data.clear();
                 data.try_reserve_exact(1 + 3 * n).ok()?;
                 data.push(n as f64);
                 for i in 0..n {
-                    data.extend(archive.hinge_ids(i)?.map(f64::from));
+                    data.extend(ids(archive, i)?.map(f64::from));
                 }
+                Some(data.len())
+            })
+        })
+        .unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn chrono_archive_spring_state(i: usize) -> usize {
+    LOADED
+        .with_borrow_mut(|slot| {
+            let state = slot.as_mut()?.simulation()?.spring_state(i)?;
+            DATA.with_borrow_mut(|data| {
+                data.clear();
+                data.extend([state.angle, state.deformation, state.speed, state.torque]);
                 Some(data.len())
             })
         })

@@ -9,6 +9,8 @@
 //! Z axes on each moving body must be parallel, but can be oblique to inertia axes.
 //! ChForce records can apply off-center forces and torques with independently
 //! modulated components, points and magnitudes in body or world axes.
+//! Nonstiff ChLinkRSDA springs can act in parallel with a motor or passive
+//! mate on the same axis. Each step must turn less than pi radians.
 //! Resume these assemblies from a completed step.
 //! Object identities and shared command functions survive export. A simulation
 //! is independent of the saved assembly. Use [SystemArchive::to_json] to
@@ -31,6 +33,7 @@ mod math_archive;
 mod sequence;
 mod settings;
 mod simulation;
+mod spring;
 mod sweep;
 mod vi;
 
@@ -56,6 +59,7 @@ pub use math_archive::{FrameArchive, FrameGroup, MathArchive, MathValue};
 pub use sequence::SequenceArchive;
 pub use settings::{SystemSettingsArchive, SystemSolver};
 pub use simulation::Simulation;
+pub use spring::SpringState;
 use std::collections::{BTreeMap, BTreeSet};
 pub use sweep::{ChronoPsorArchive, PJacobiArchive, ProjectedSweepArchive};
 
@@ -222,12 +226,15 @@ impl<'a> Metadata<'a> {
         require(
             first,
             &[
-                "_version_ChLinkMateGeneric",
-                "_version_ChLinkMate",
                 "_version_N6chrono6ChLinkE",
                 "_version_N6chrono10ChLinkBaseE",
             ],
         )?;
+        let mate = links.iter().find(|o| !spring::is_spring(o))?;
+        require(mate, &["_version_ChLinkMateGeneric", "_version_ChLinkMate"])?;
+        if let Some(o) = links.iter().find(|o| spring::is_spring(o)) {
+            require(o, &["_version_ChLinkRSDA"])?;
+        }
         let force = assembly
             .objects("bodies")?
             .iter()
@@ -626,7 +633,11 @@ impl SystemArchive {
         let gravity = vector(sys.object("G_acc")?)?;
         let assembly = sys.object("assembly")?;
         let records = assembly.objects("bodies")?;
-        let links = assembly.objects("links")?;
+        let link_records = assembly.objects("links")?;
+        let links: Vec<_> = link_records
+            .iter()
+            .filter(|o| !spring::is_spring(o))
+            .collect();
         if records.len() < 2 || links.is_empty() || links.len() >= records.len() {
             return None;
         }
@@ -647,7 +658,7 @@ impl SystemArchive {
             bodies.push(body);
         }
         let mut functions = Functions::default();
-        let loads = force::Loads::read(records, time, &mut functions)?;
+        let mut loads = force::Loads::read(records, time, &mut functions)?;
         let applied = loads.evaluate(&bodies, &functions, time)?;
         for ((record, body), state) in records.iter().zip(&bodies).zip(&applied) {
             state.validate(record, time, gravity * body.mass())?;
@@ -656,6 +667,7 @@ impl SystemArchive {
             .iter()
             .map(|o| Link::read(o, &indices, &bodies, &mut functions, time))
             .collect::<Option<Vec<_>>>()?;
+        loads.springs = spring::Spring::read_all(link_records, &indices, &links, &bodies, time)?;
         // Each free body has one fixed spin direction. Different trees
         // may share a fixed support without sharing an axis.
         let mut axes: Vec<Option<Vec3>> = vec![None; bodies.len()];
@@ -687,7 +699,11 @@ impl SystemArchive {
                 .object_mut("sys")?
                 .object_mut("assembly")?
                 .objects_mut("links")?;
-            for (link, motor) in records.iter_mut().zip(&links) {
+            for (link, motor) in records
+                .iter_mut()
+                .filter(|o| !spring::is_spring(o))
+                .zip(&links)
+            {
                 if motor.function.is_some() && motor.angle.is_none() {
                     link.set_number("rot_offset", link.number("mrot")?)?;
                 }
@@ -756,11 +772,34 @@ impl SystemArchive {
         Some([h.id, self.ids[h.first], self.ids[h.second]])
     }
 
+    /// Number of nonstiff rotational spring-damper-actuators in link order.
+    pub fn spring_count(&self) -> usize {
+        self.loads.springs.len()
+    }
+
+    /// Spring link ID followed by its two body IDs, in attachment order.
+    pub fn spring_ids(&self, index: usize) -> Option<[u32; 3]> {
+        let spring = self.loads.springs.get(index)?;
+        Some([
+            spring.id,
+            self.ids[spring.ends[0]],
+            self.ids[spring.ends[1]],
+        ])
+    }
+
     fn item_slot(&self, id: u32) -> Option<(&'static str, usize)> {
         if let Some(i) = self.ids.iter().position(|&n| n == id) {
             return Some(("bodies", i));
         }
-        Some(("links", self.links.iter().position(|m| m.id == id)?))
+        let links = self
+            .source
+            .object("sys")?
+            .object("assembly")?
+            .objects("links")?;
+        Some((
+            "links",
+            links.iter().position(|o| o.id("_object_ID") == Some(id))?,
+        ))
     }
 
     /// Read ArchiveContainerName and GetTag by body or link archive ID.
@@ -915,7 +954,7 @@ fn checkpoint(
     dt: f64,
     steps: u32,
     angles: &[f64],
-    applied: &[force::Applied],
+    loads: (&[force::Applied], &[spring::Spring]),
 ) -> Option<String> {
     let mut document = source.clone();
     let sys = document.object_mut("sys")?;
@@ -939,7 +978,7 @@ fn checkpoint(
             time,
             gravity,
             velocity_offset(b, &mut offset),
-            applied.get(index)?,
+            loads.0.get(index)?,
         )?;
     }
     let links = assembly.objects_mut("links")?;
@@ -947,7 +986,11 @@ fn checkpoint(
         return None;
     }
     let mut angles = angles.iter();
+    let mut springs = loads.1.iter();
     for link in links.iter_mut() {
+        if spring::is_spring(link) {
+            springs.next()?.save(link)?;
+        }
         if !link.contains("m_func") {
             link.set_number("ChTime", time)?;
             continue;

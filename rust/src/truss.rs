@@ -6,6 +6,12 @@ mod smooth;
 pub use dynamics::DynamicBody;
 pub use smooth::{SmcForces, SmcSurface};
 mod equilibrium;
+mod incremental;
+mod static_analysis;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use incremental::IncrementalRun;
+pub use incremental::{IncrementStatus, IncrementalReport, IncrementalSettings};
+pub use static_analysis::{StaticAnalysis, StaticReport, StaticTolerance};
 mod face;
 mod frame;
 use crate::{

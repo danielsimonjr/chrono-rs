@@ -557,7 +557,11 @@ For hydraulic actuators on free or fixed bodies, call
 This advances both the mechanical state and the valve and pressure
 equations. The return value counts corrections. Failed convergence or
 unsupported assemblies leave the state and time unchanged. The implicit
-step does not support contacts or mechanical constraints. To supply an
+step accepts direct revolute and spherical joints up to 48 independent
+constraint rows. Contacts and other joint types are unsupported.
+After a successful implicit step, `world.hydraulicJointReaction(id)`
+reports world force and torque on body A at its anchor. Ordinary steps
+and checkpoint restore clear these reports. To supply an
 externally integrated state use `world.setHydraulicState(id, state)` with
 `spool` and a three-entry `pressure` array. Regular stepping retains RK4.
 
@@ -1051,7 +1055,11 @@ cargo run --locked --offline --example system_archive < rust/tests/core-archive-
   Attached `ChForce` records may apply forces and moments with world or
   body coordinates. `appliedLoad(index)` on the archive simulation sums
   these records for the zero-based body index. It excludes gravity and
-  reactions. Collisions, visual models, shafts and meshes are excluded.
+  reactions. For a nonstiff `ChLinkRSDA` aligned with a supported motor
+  or passive hinge, `springState(index)` returns the unwrapped angle,
+  deformation, speed and torque. Relative increments must stay below
+  half a turn. Custom torque functions, collisions, visual models,
+  shafts and meshes are excluded.
 - `sample(id, time)` returns the value and three derivatives for constants,
   ramps, sines, polynomials, Poly23, Poly345, cycloidal, constant
   acceleration and operator graphs. Use `set_polynomial` or `setPolynomial`
@@ -1609,6 +1617,15 @@ The default uses 10 iterations of linearized implicit Euler. The result
 retains the relaxed configuration, reactions and work counters while
 restoring the initial time.
 
+On an XYZ finite element mesh, `doStaticLinear(links)` and
+`doStaticNonlinear(maxIterations, links)` return the active coordinates,
+reactions, correction count and convergence flag. `doStaticAnalysis`
+exposes residual and correction tests. For incremental static solves
+use `doIncrementalStatic` with a synchronous `onLoadScaling` callback
+returning nodal loads. These methods retain the final finite iterate
+on exhaustion. A callback error or singular solve leaves the original
+state intact. See the [incremental example](tests/incremental_static.mjs).
+
 ### Explicit integration and retained Jacobians
 
 `createExplicitStepper(module, {position, velocity, acceleration, timestepperType})`
@@ -1694,6 +1711,14 @@ A nonzero auxiliary rate uses train checkpoint tag 13. Existing tag 12
 records load with zero rate.
 
 ### Three-dimensional Euler beams
+
+Use `setMemberOptions(i, options)` on a beam to replace the four
+settings `corotate`, `geometricStiffness`, `symmetricStiffness` and
+`numericalTangent`. The defaults are true, true, false and false.
+`memberTangent(i, dt)` returns the 12 by 12 effective matrix
+M + dt R + dt² K before constraints. Numerical differentiation uses
+24 probes at fixed element axes and quaternion derivative.
+
 
 Use `frame.setHingeSpring(i, {stiffness, damping, restAngle, actuatorTorque})`
 to add a rotational spring. `hingeSpring(i)` follows the unwrapped rotation
@@ -2000,6 +2025,14 @@ The edit algorithms are Rust extensions.
   and family counts. Dense packing with persistent contact is unverified.
 
 ### Inspecting collision assets
+
+Use `parseConvexHulls(module, text)` for a vehicle `.chulls` file.
+Pass a group's flat positions to `createConvexHull(module, positions,
+{density: 1})` for the mesh, source indices, mass properties, support
+and containment queries. Degenerate clouds are rejected. The mesh is
+available for triangle collision. This API does not add a convex shape
+to a world.
+
 
 `splitConnectedEdge` and `refineConnectedMesh` preserve independent
 corner data, including normal, color and texture seams. To weld a
@@ -6971,6 +7004,14 @@ After stepping, `planetaryTorques(link)` returns the three torques in shaft orde
 Run `node differential.mjs > differential.csv` in the package to drive two unequally loaded wheels through an open differential. The carrier follows the mean wheel speed. A 6 N·m clutch engages at 1 s, locks the wheels together at 1.5 s and releases at 2 s. From the repository root, run `cargo run --locked --example differential -- path/to/differential.csv` to compare all 500 steps with the native model using t = −1.
 
 ### Driving a vehicle
+
+`world.tmeasyKinematics(wheel).longitudinalSlip` uses the previous
+effective radius and vanishes below the forward speed threshold or
+in flight. The tire force law uses the current radius and its own
+slip convention. Compressed tires persist their radius using flag
+`0x10` in WH01. Older records load with the unloaded radius. Older
+readers cannot load new compressed records.
+
 
 For a reduced double wishbone use `addReducedAxle` with the final
 `lockHubs` option set to `true` to create lock-capable hubs. The default

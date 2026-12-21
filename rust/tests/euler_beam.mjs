@@ -5,7 +5,7 @@ import {createEulerBeam, createGenericEulerBeam} from "../web/chrono.mjs";
 const source = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const rows = [];
-for (const file of ["euler-beam.csv", "euler-beam-offset.csv", "euler-beam-rayleigh.csv"]) {
+for (const file of ["euler-beam.csv", "euler-beam-offset.csv", "euler-beam-rayleigh.csv", "euler-beam-tangent.csv"]) {
     const data = await readFile(new URL(file, import.meta.url), "utf8");
     rows.push(...data.trim().split("\n").map(line => line.split(",").map(Number)));
 }
@@ -26,16 +26,28 @@ const generic = {
     alpha: .5, beta: .004,
 };
 const rayleigh = {...generic, transverseInertiaPerLength: [.0001, .00015, -.00003]};
-for (const [trial, setup] of [circle, rect, {...rect, ...offsets}, generic, rayleigh].entries()) {
+const defaults = {corotate: true, geometricStiffness: true, symmetricStiffness: false, numericalTangent: false};
+const cases = [circle, rect, {...rect, ...offsets}, generic, ...Array(5).fill(rayleigh)];
+for (const [trial, setup] of cases.entries()) {
     const build = trial >= 3 ? createGenericEulerBeam : createEulerBeam;
     const beam = await build(source, setup);
-    const peak = Array(8).fill(0);
+    if (trial >= 5) {
+        for (let i = 0; i < setup.elements; ++i) {
+            const mode = trial === 8 ? 5 + i : trial;
+            const options = mode === 5 ? {corotate: false} :
+                mode === 6 ? {geometricStiffness: false, symmetricStiffness: true} : {numericalTangent: true};
+            assert.deepEqual(beam.memberOptions(i), defaults);
+            beam.setMemberOptions(i, options);
+            assert.deepEqual(beam.memberOptions(i), {...defaults, ...options});
+        }
+    }
+    const peak = Array(9).fill(0);
     for (let step = 0; step <= 96; ++step) {
         const tip = step <= 48
             ? {force: [1, 2, -1], torque: [.2, -.05, .125]}
             : {force: [-2, -1, .25], torque: [-.125, .25, 0]};
         const loads = [{}, {}, {}, tip];
-        if (trial === 4) {
+        if (trial >= 4) {
             const point = beam.pointLoad(1, -.375, {force: [-.75, .5, -1.25], torque: [.125, .25, -.0625]});
             const line = beam.distributedLoad(2, {force: [2, -4, .5], torque: [-.25, .375, .125]});
             loads[1] = point[0];
@@ -45,7 +57,7 @@ for (const [trial, setup] of [circle, rect, {...rect, ...offsets}, generic, rayl
             }
         }
         const state = step ? beam.step(1/512, undefined, loads) : beam.state();
-        if (step % 48 === 0) {
+        if (trial <= 4 && step % 48 === 0) {
             for (let e = 0; e < setup.elements; ++e) {
                 for (const eta of [-1, -.375, 0, .65, 1]) {
                     const values = stations.shift();
@@ -87,9 +99,17 @@ for (const [trial, setup] of [circle, rect, {...rect, ...offsets}, generic, rayl
             check(6, reaction.force);
             check(7, reaction.torque);
         }
+        if (trial >= 5) {
+            const tangent = beam.memberTangent(1, 1/512);
+            assert.ok(tangent.length === 12 && tangent.every(r => r.length === 12));
+            check(8, tangent.flat());
+        }
         assert.equal(i, row.length);
     }
-    const limits = [1e-13, 1e-13, 2e-12, 1e-11, 3e-10, 1e-12, 3e-10, 1e-11];
+    // The last two cases use forward differences of the internal loads.
+    const limits = trial >= 7 ?
+        [1e-11, 5e-11, 5e-10, 1e-8, 1e-7, 3e-9, 2e-8, 1e-9, 5e-11] :
+        [1e-13, 1e-13, 2e-12, 1e-11, 3e-10, 1e-12, 3e-10, 1e-11, 1e-12];
     assert.ok(peak.every((x, i) => x < limits[i]), "peak errors " + peak);
     const last = beam.state();
     for (const load of [{force: [1, 2]}, {torque: [Infinity, 0, 0]}, {torque: [Number.MAX_VALUE, 0, 0]}, {moment: [1, 0, 0]}]) {
@@ -151,3 +171,49 @@ for (const n of offset.step(1/512, [1, 2, -8]).nodes) {
     [...n.reaction.force, ...n.reaction.torque].forEach((x, i) =>
         assert.ok(Math.abs(x - half * expected[i]) < 1e-12));
 }
+
+// Prescribe a chord parallel to both nodal Y axes. Switching back to
+// corotation is invalid until the chord has moved away.
+const preview = await createEulerBeam(source, {...circle, end: [1,0,0], elements: 1, fixed: [0,1]});
+const dt = 1/128;
+const area = Math.PI * circle.diameter**2 / 4;
+const h = preview.memberTangent(0, dt);
+assert.ok(Math.abs(h[0][0] - area*(500 + dt*dt*circle.young)) < 1e-13);
+assert.ok(Math.abs(h[0][6] + area*dt*dt*circle.young) < 1e-13);
+preview.setMemberOptions(0, {corotate: false});
+const locked = preview.stepWithSupports(dt, [{node: 1, velocity: [-128,128,0]}], [0,0,0]);
+const frames = preview.memberFrames(0);
+assert.deepEqual(frames.reference, frames.current);
+for (const bad of [null, [], 1, {corotate: 1}, {numericalTangent: undefined}, {extra: false}, {}]) {
+    assert.throws(() => preview.setMemberOptions(0, bad), RangeError);
+}
+for (const id of [-1, 1, .5, 2**32]) {
+    assert.throws(() => preview.setMemberOptions(id, {}), RangeError);
+    assert.throws(() => preview.memberOptions(id), RangeError);
+    assert.throws(() => preview.memberTangent(id, dt), RangeError);
+}
+for (const bad of [NaN, "1", 0, -1, Infinity, Number.MAX_VALUE]) {
+    assert.throws(() => preview.memberTangent(0, bad), RangeError);
+}
+assert.deepEqual(preview.memberOptions(0), {...defaults, corotate: false});
+assert.deepEqual(preview.state(), locked);
+preview.stepWithSupports(dt, [{node: 1, velocity: [128,-128,0]}], [0,0,0]);
+preview.setMemberOptions(0, {});
+assert.deepEqual(preview.memberOptions(0), defaults);
+
+const oblique = await createEulerBeam(source, {...rect, elements: 1});
+for (let i = 0; i < 8; ++i) oblique.step(1/512);
+const original = oblique.memberTangent(0, 1/512);
+const symmetric = {geometricStiffness: false, symmetricStiffness: true};
+oblique.setMemberOptions(0, symmetric);
+const mirrored = oblique.memberTangent(0, 1/512);
+assert.notDeepEqual(mirrored, original);
+// Inertial terms added after mirroring can affect the two diagonal blocks.
+for (let i = 0; i < 6; ++i) {
+    for (let j = 6; j < 12; ++j) assert.equal(mirrored[i][j], mirrored[j][i]);
+}
+oblique.setMemberOptions(0, {...symmetric, numericalTangent: true});
+const numerical = oblique.memberTangent(0, 1/512);
+assert.notDeepEqual(numerical, mirrored);
+oblique.setMemberOptions(0, {numericalTangent: true});
+assert.deepEqual(oblique.memberTangent(0, 1/512), numerical);

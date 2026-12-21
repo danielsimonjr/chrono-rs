@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# bash archive-hinge.sh [--tilted|--loads] BUILD OUT [REWRITTEN_CHECKPOINT_DIR]
+# bash archive-hinge.sh [--tilted|--loads|--spring] BUILD OUT [REWRITTEN_CHECKPOINT_DIR]
 # Passive XYZ + RX + RY ChLinkMateGeneric with both link orientations.
 # 0 pendulum, 1 driven carrier, 2 driven carrier with passive link added first.
 # --tilted uses a common oblique marker axis, unequal principal inertias and
 # different body orientations. It appends each reported body's local gyro XYZ.
 # --loads adds ChForce to the tilted setup and appends world force and
 # body-local torque about the bob's center, without weight.
+# --spring adds one nonstiff ChLinkRSDA to --loads with spring angle,
+# deformation, relative speed and torque on the second body.
 # Rows: case, restart flag, step, time, two bodies (pos, WXYZ, v, world spin),
 # driver torque (zero in case 0), GetReaction2 force and torque in marker 2.
 set -euo pipefail
 mode=hinge
-if [[ ${1:-} == --tilted || ${1:-} == --loads ]]; then
+if [[ ${1:-} == --tilted || ${1:-} == --loads || ${1:-} == --spring ]]; then
     mode=${1#--}
     shift
 fi
@@ -35,6 +37,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/functions/ChFunctionRamp.h"
 #include "chrono/physics/ChBody.h"
 #include "chrono/physics/ChForce.h"
+#include "chrono/physics/ChLinkRSDA.h"
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -65,12 +68,17 @@ void save(ChSystemNSC& sys, const std::string& path) {
 void replay(int id, const std::string& path, const std::string& save_at, bool restart, bool rewritten, bool tilted) {
     ChSystemNSC sys;
     load(sys, path);
-    auto hinge = std::dynamic_pointer_cast<ChLinkMateGeneric>(sys.GetLinks().at(id == 1 ? 1 : 0));
+    std::shared_ptr<ChLinkMateGeneric> hinge;
+    std::shared_ptr<ChLinkMotorRotationSpeed> motor;
+    std::shared_ptr<ChLinkRSDA> spring;
+    for (const auto& link : sys.GetLinks()) {
+        if (auto m = std::dynamic_pointer_cast<ChLinkMotorRotationSpeed>(link)) motor = m;
+        else if (auto h = std::dynamic_pointer_cast<ChLinkMateGeneric>(link)) hinge = h;
+        else if (auto r = std::dynamic_pointer_cast<ChLinkRSDA>(link)) spring = r;
+    }
     if (!hinge || hinge->GetNumConstraints() != 5 || sys.GetChTime() != (restart ? 4 * dt : 0.))
         throw std::runtime_error("hinge or clock not restored");
-    std::shared_ptr<ChLinkMotorRotationSpeed> motor;
     if (id != 0) {
-        motor = std::dynamic_pointer_cast<ChLinkMotorRotationSpeed>(sys.GetLinks().at(id == 1 ? 0 : 1));
         if (!motor) throw std::runtime_error("missing motor");
         if (restart && !rewritten) motor->SetAngleOffset(motor->GetMotorAngle());
         if (motor->GetAngleOffset() != motor->GetMotorAngle()) throw std::runtime_error("wrong angle offset");
@@ -115,6 +123,12 @@ void replay(int id, const std::string& path, const std::string& save_at, bool re
             vec(force);
             vec(torque);
         }
+        if (spring) {
+            field(spring->GetAngle());
+            field(spring->GetDeformation());
+            field(spring->GetVelocity());
+            field(spring->GetTorque());
+        }
         std::cout << '\n';
     }
 }
@@ -155,7 +169,7 @@ int main(int argc, char** argv) {
             bob->SetInertiaXX({.35,.45,.4});
         }
         sys.AddBody(bob);
-        if (mode == "loads") {
+        if (mode == "loads" || mode == "spring") {
             auto load = std::make_shared<ChForce>();
             bob->AddForce(load);
             load->SetFrame(id == 1 ? ChForce::WORLD : ChForce::BODY);
@@ -177,8 +191,22 @@ int main(int argc, char** argv) {
         }
         auto hinge = std::make_shared<ChLinkMateGeneric>(true,true,true,true,true,false);
         hinge->Initialize(id == 2 ? carrier : bob, id == 2 ? bob : carrier, ChFrame<>(ChVector3d(pivot,0.,0.), axes));
+        std::shared_ptr<ChLinkRSDA> spring;
+        if (mode == "spring") {
+            spring = std::make_shared<ChLinkRSDA>();
+            if (id == 2) spring->Initialize(ground, carrier, ChFrame<>(VNULL, axes));
+            else spring->Initialize(id ? bob : carrier, id ? carrier : bob,
+                                    ChFrame<>(ChVector3d(pivot,0.,0.), axes));
+            spring->SetSpringCoefficient(id == 2 ? .25 : 16.);
+            spring->SetDampingCoefficient(.375);
+            spring->SetActuatorTorque(.75);
+            if (id) spring->SetRestAngle(-.125);
+            if (id == 2) spring->SetNumInitRevolutions(-1);
+        }
         if (id == 1) sys.AddLink(motor);
+        if (spring && id == 0) sys.AddLink(spring);
         sys.AddLink(hinge);
+        if (spring && id != 0) sys.AddLink(spring);
         if (id == 2) sys.AddLink(motor);
         const auto suffix = std::to_string(id) + ".json";
         const auto initial = argv[1] + ("/archive-" + mode + "-" + suffix);

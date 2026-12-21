@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash vehicle-steering.sh BUILD OUT [--free|--road|--powered|--locking|--feedback|--driver|--lane|--stop]
+# Usage: bash vehicle-steering.sh BUILD OUT [--free|--road|--powered|--locking|--feedback|--driver|--lane|--stop|--ramp]
 # Fixed HMMWV steering bench, using ChDoubleWishboneReduced.cpp geometry.
 # Headerless cpp.csv: step,time,input,rack Y, then for left and right
 # wheel center XYZ, yaw (rad), shock length and force, tie tension, shaft
@@ -40,7 +40,10 @@ set -euo pipefail
 # --stop uses the lane setup with TMeasy tires, locking hub brakes and
 # a hard stop at steps 251..900. stop.csv adds four fields to each corner
 # block after the force: locked, relative brake speed, bristle X and Y.
-case ${3:-} in ""|--free|--road|--powered|--locking|--feedback|--driver|--lane|--stop) ;; *) echo "unknown mode: $3" >&2; exit 1;; esac
+# --ramp changes the schedule and raises the left track. ramp.csv adds
+# per wheel: overlap, penetration, effective radius, nominal and internal slip,
+# shock length and force, spindle height, shaft reaction and net hub torque.
+case ${3:-} in ""|--free|--road|--powered|--locking|--feedback|--driver|--lane|--stop|--ramp) ;; *) echo "unknown mode: $3" >&2; exit 1;; esac
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
@@ -203,9 +206,23 @@ struct Driver {
 #ifdef ROAD_TEST
 class Road : public ChTerrain {
   public:
-    double GetHeight(const ChVector3d&) const override { return -.466; }
-    ChVector3d GetPoint(const ChVector3d& p) const override { return {p.x(),p.y(),-.466}; }
-    float GetCoefficientFriction(const ChVector3d& p) const override { return p.y() > 0 ? .75f : .5f; }
+    bool OnRamp(const ChVector3d& p) const {
+#ifdef RAMP_TEST
+        return p.x()>=1.875 && p.x()<=2.625 && p.y()>=0 && p.y()<=2;
+#else
+        return false;
+#endif
+    }
+    double GetHeight(const ChVector3d& p) const override {
+        return -.466 + (OnRamp(p) ? std::min(p.x()-1.875,.375)*.25 : 0.);
+    }
+    ChVector3d GetPoint(const ChVector3d& p) const override { return {p.x(),p.y(),GetHeight(p)}; }
+    ChVector3d GetNormal(const ChVector3d& p) const override {
+        return OnRamp(p) && p.x()<2.25 ? Vnorm(ChVector3d(-.25,0,1)) : VECT_Z;
+    }
+    float GetCoefficientFriction(const ChVector3d& p) const override {
+        return OnRamp(p) ? .375f : p.y()>0 ? .75f : .5f;
+    }
 };
 
 // Rim mass and inertia are read from the wheel JSON and added below.
@@ -235,6 +252,11 @@ struct Side {
 #ifdef STOP_TEST
     std::shared_ptr<Tire> tire;
     std::shared_ptr<Brake> brake;
+#ifdef RAMP_TEST
+    bool touching = false;
+    double incoming_spin;
+    ChVector3d incoming_axis;
+#endif
 #else
     std::shared_ptr<FialaTire> tire;
 #endif
@@ -461,8 +483,12 @@ int main(int argc, char** argv) {
 #endif
 #ifdef LANE_TEST
 #ifdef STOP_TEST
-    const int steps=1400;
     driver.m_zero_duration=0;
+#ifdef RAMP_TEST
+    const int steps=380;
+#else
+    const int steps=1400;
+#endif
 #else
     const int steps=3200;
 #endif
@@ -496,7 +522,11 @@ int main(int argc, char** argv) {
 #ifdef DRIVER_TEST
         driver.m_vehicle={reference(),sys.GetChTime()};
 #ifdef STOP_TEST
+#ifdef RAMP_TEST
+        bool emergency=step>110 && step<=200;
+#else
         bool emergency=step>250 && step<=900;
+#endif
         driver.m_target_speed=emergency ? 0. : 6.;
 #elif defined(LANE_TEST)
         driver.m_target_speed=step<=2000 ? 7.5 : step<=2400 ? 5.5 : 7.;
@@ -515,6 +545,9 @@ int main(int argc, char** argv) {
         input=driver.m_steering;
 #endif
         command->SetConstant(input * travel);
+#ifdef RAMP_TEST
+        bool changed=false;
+#endif
         const double torque[] = {-30, -50, -40, -45};
         const double brake[] = {10, 20, 15, 12};
         const double load[] = {6200, 5500, 5200, 5900};
@@ -527,6 +560,14 @@ int main(int argc, char** argv) {
             static_cast<ChTire&>(*s.tire).Advance(dt);
             s.load = static_cast<ChTire&>(*s.tire).ReportTireForce(&road);
             s.spindle->AccumulateTireForce(s.load);
+#ifdef RAMP_TEST
+            s.incoming_spin=s.wheel->GetAngVelLocal().y();
+            s.incoming_axis=s.wheel->GetRotMat().GetAxisY();
+            // Effective radius resets to the unloaded radius on separation.
+            bool contact=s.tire->GetRadius()<tire["Design"]["Unloaded Radius [m]"].GetDouble();
+            changed|=s.touching!=contact;
+            s.touching=contact;
+#endif
 #else
             if (mobile) {
                 s.wheel->EmptyAccumulator(s.accumulator);
@@ -563,7 +604,9 @@ int main(int argc, char** argv) {
         if (!sys.DoStepDynamics(dt)) throw std::runtime_error("integration failed");
         auto vec = [](const ChVector3d& p) { std::cout << ',' << p.x() << ',' << p.y() << ',' << p.z(); };
 #ifdef LANE_TEST
-#ifdef STOP_TEST
+#ifdef RAMP_TEST
+        if (!changed && step%10 && step!=111 && step!=112 && step!=201 && step!=202) continue;
+#elif defined(STOP_TEST)
         if (step>4 && step%20 && step!=250 && step!=251 && step!=252 && step!=901 && step!=902) continue;
 #else
         if (step>4 && step%40 && step!=2001 && step!=2002 && step!=2401) continue;
@@ -589,6 +632,21 @@ int main(int argc, char** argv) {
             const auto b=sides[i].tire->Bristles();
             std::cout << ',' << sides[i].brake->Locked() << ',' << sides[i].brake->GetBrakeSpeed()
                       << ',' << b.x() << ',' << b.y();
+#ifdef RAMP_TEST
+            auto& s=sides[i];
+            // The shaft multiplier is the negative of the applied shaft
+            // torque. Both shaft and spindle use the same -Y constraint row.
+            double shaft=-s.coupling->GetTorqueReactionOnShaft();
+            double hub=s.wheel->GetInertiaXX().y()*(s.wheel->GetAngVelLocal().y()-s.incoming_spin)/dt
+                       -Vdot(s.load.moment,s.incoming_axis)-shaft;
+            // ChTire can reuse the previous contact frame while airborne.
+            // Record the nominal slip only when there is a geometric patch.
+            std::cout << ',' << s.touching << ',' << (s.touching ? static_cast<ChTire&>(*s.tire).GetDeflection() : 0.)
+                      << ',' << s.tire->GetRadius() << ',' << (s.touching ? s.tire->GetLongitudinalSlip() : 0.)
+                      << ',' << s.tire->GetLongitudinalSlip_internal() << ',' << s.shock->GetLength()
+                      << ',' << s.shock->GetForce() << ',' << s.wheel->GetPos().z()
+                      << ',' << shaft << ',' << hub;
+#endif
 #endif
         }
         std::cout << '\n';
@@ -680,7 +738,7 @@ CPP
 flags=()
 if [[ -n ${3:-} && $3 != --free ]]; then
     tire=FialaTire
-    if [[ $3 == --stop ]]; then tire=TMeasyTire; fi
+    if [[ $3 == --stop || $3 == --ramp ]]; then tire=TMeasyTire; fi
     # Both tires use the core JSON helpers only. Avoid pulling in the optional
     # vehicle output and tracked model headers on a core-only installation.
     sed "s@chrono_vehicle/utils/ChVehicleUtilsJSON.h@chrono/input_output/ChUtilsJSON.h@" \
@@ -693,7 +751,7 @@ if [[ ${3:-} == --feedback ]]; then
     flags+=(-DFEEDBACK_TEST -I"$tmp" -I"$root/src/chrono/collision/bullet"
             "$root/src/chrono_vehicle/utils/ChSteeringController.cpp")
 fi
-if [[ ${3:-} == --driver || ${3:-} == --lane || ${3:-} == --stop ]]; then
+if [[ ${3:-} == --driver || ${3:-} == --lane || ${3:-} == --stop || ${3:-} == --ramp ]]; then
     vehicle="$root/src/chrono_vehicle"
     mkdir -p "$tmp/chrono_vehicle"
     sed '/^@CHRONO_/d' "$vehicle/ChConfigVehicle.h.in" > "$tmp/chrono_vehicle/ChConfigVehicle.h"
@@ -704,8 +762,9 @@ if [[ ${3:-} == --driver || ${3:-} == --lane || ${3:-} == --stop ]]; then
     flags+=(-DDRIVER_TEST -I"$tmp" -I"$root/src/chrono/collision/bullet"
         "$vehicle/utils/ChSteeringController.cpp" "$vehicle/utils/ChSpeedController.cpp")
 fi
-if [[ ${3:-} == --lane || ${3:-} == --stop ]]; then flags+=(-DLANE_TEST); fi
-if [[ ${3:-} == --stop ]]; then flags+=(-DSTOP_TEST); fi
+if [[ ${3:-} == --lane || ${3:-} == --stop || ${3:-} == --ramp ]]; then flags+=(-DLANE_TEST); fi
+if [[ ${3:-} == --stop || ${3:-} == --ramp ]]; then flags+=(-DSTOP_TEST); fi
+if [[ ${3:-} == --ramp ]]; then flags+=(-DRAMP_TEST); fi
 "${CXX:-$compiler}" "${flags[@]}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
@@ -715,7 +774,7 @@ if [[ -n ${3:-} && $3 != --free ]]; then
     parts+=("$data/suspension/HMMWV_DoubleWishboneReducedRear.json" "$data/chassis/HMMWV_Chassis.json" .05 "$data/tire/HMMWV_$tire.json")
     if [[ $3 == --feedback ]]; then
         "$tmp/reference" "${parts[@]}" > "$out/cpp.csv"
-    elif [[ $3 == --lane || $3 == --stop ]]; then
+    elif [[ $3 == --lane || $3 == --stop || $3 == --ramp ]]; then
         "$tmp/reference" "${parts[@]}" "$data/driveline/HMMWV_Driveline2WD.json" \
             "$data/powertrain/HMMWV_EngineSimpleMap.json" "$data/powertrain/HMMWV_AutomaticTransmissionSimpleMap.json" \
             "$data/brake/HMMWV_BrakeSimple_Front.json" "$data/brake/HMMWV_BrakeSimple_Rear.json" > "$out/${3#--}.csv"

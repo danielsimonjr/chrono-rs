@@ -1,6 +1,6 @@
 use chrono_rs::{
     beam::{
-        euler::{GenericSection, Load, Motion, Section, Shape},
+        euler::{GenericSection, Load, MemberOptions, Motion, Section, Shape, Support},
         Section as Placement, SectionMass,
     },
     math::Vec3,
@@ -60,9 +60,10 @@ fn builder_cantilevers() {
     let mut rows = include_str!("euler-beam.csv")
         .lines()
         .chain(include_str!("euler-beam-offset.csv").lines())
-        .chain(include_str!("euler-beam-rayleigh.csv").lines());
+        .chain(include_str!("euler-beam-rayleigh.csv").lines())
+        .chain(include_str!("euler-beam-tangent.csv").lines());
     let mut stations = include_str!("euler-beam-sections.csv").lines();
-    for trial in 0..=4 {
+    for trial in 0..=8 {
         let (end, up) = if trial == 0 {
             (Vec3::X * 0.75, Vec3::Y)
         } else {
@@ -71,7 +72,7 @@ fn builder_cantilevers() {
         let mut motion = match trial {
             2 => Motion::with_placement(Vec3::ZERO, end, up, 3, section(true), placed(), &[0]),
             3 => Motion::new_generic(Vec3::ZERO, end, up, 3, generic(), &[0]),
-            4 => {
+            4..=8 => {
                 let mut rayleigh = generic();
                 rayleigh.mass.transverse_inertia_per_length = Some([0.0001, 0.00015, -0.00003]);
                 Motion::new_generic(Vec3::ZERO, end, up, 3, rayleigh, &[0])
@@ -79,7 +80,24 @@ fn builder_cantilevers() {
             _ => Motion::new(Vec3::ZERO, end, up, 3, section(trial == 1), &[0]),
         }
         .unwrap();
-        let mut peaks = [0_f64; 8];
+        if trial >= 5 {
+            for element in 0..3 {
+                let mode = if trial == 8 { 5 + element } else { trial };
+                let options = MemberOptions {
+                    corotate: mode != 5,
+                    geometric_stiffness: mode != 6,
+                    symmetric_stiffness: mode == 6,
+                    numerical_tangent: mode == 7,
+                };
+                assert_eq!(
+                    motion.member_options(element),
+                    Some(MemberOptions::default())
+                );
+                assert!(motion.set_member_options(element, options));
+                assert_eq!(motion.member_options(element), Some(options));
+            }
+        }
+        let mut peaks = [0_f64; 9];
         for step in 0..=96 {
             let mut loads = [Load::default(); 4];
             loads[3] = if step <= 48 {
@@ -93,7 +111,7 @@ fn builder_cantilevers() {
                     torque: Vec3::new(-0.125, 0.25, 0.),
                 }
             };
-            if trial == 4 {
+            if trial >= 4 {
                 let point = motion
                     .point_load(
                         1,
@@ -123,7 +141,7 @@ fn builder_cantilevers() {
             if step != 0 {
                 motion.step(1. / 512., Vec3::Z * -9.81, &loads).unwrap();
             }
-            if step % 48 == 0 {
+            if trial <= 4 && step % 48 == 0 {
                 for element in 0..3 {
                     for eta in [-1., -0.375, 0., 0.65, 1.] {
                         let row: Vec<f64> = stations
@@ -171,7 +189,16 @@ fn builder_cantilevers() {
                 .split(',')
                 .map(|s| s.parse::<f64>().unwrap())
                 .collect::<Vec<_>>();
-            assert_eq!(row.len(), if trial < 2 { 91 } else { 97 });
+            assert_eq!(
+                row.len(),
+                if trial < 2 {
+                    91
+                } else if trial <= 4 {
+                    97
+                } else {
+                    241
+                }
+            );
             assert_eq!(row[..3], [trial as f64, step as f64, motion.time()]);
             let mut i = 3;
             let mut check = |field: usize, x: f64| {
@@ -214,14 +241,30 @@ fn builder_cantilevers() {
                     check(7, r.torque[j]);
                 }
             }
+            if trial >= 5 {
+                for x in motion
+                    .member_tangent(1, 1. / 512.)
+                    .unwrap()
+                    .into_iter()
+                    .flatten()
+                {
+                    check(8, x);
+                }
+            }
             assert_eq!(i, row.len());
         }
         // Position, quaternion, velocity, spin, element force and torque,
         // then (offset cases) root clamp force and torque from ChLinkMateFix.
-        for (error, limit) in peaks
-            .into_iter()
-            .zip([1e-13, 1e-13, 2e-12, 1e-11, 3e-10, 1e-12, 3e-10, 1e-11])
-        {
+        // The last field is the member tangent. Finite differences
+        // amplify floating point changes in the last two cases only.
+        let limits = if trial >= 7 {
+            [1e-11, 5e-11, 5e-10, 1e-8, 1e-7, 3e-9, 2e-8, 1e-9, 5e-11]
+        } else {
+            [
+                1e-13, 1e-13, 2e-12, 1e-11, 3e-10, 1e-12, 3e-10, 1e-11, 1e-12,
+            ]
+        };
+        for (error, limit) in peaks.into_iter().zip(limits) {
             assert!(error < limit, "case {trial}, peaks {peaks:?}");
         }
     }
@@ -425,4 +468,103 @@ fn station_and_equivalent_loads() {
         )
         .is_none());
     assert!(m.distributed_load(1, load).is_none());
+}
+
+#[test]
+fn member_tangent_controls_and_frame_rollback() {
+    let mut m = Motion::new(Vec3::ZERO, Vec3::X, Vec3::Y, 1, section(false), &[0, 1]).unwrap();
+    let dt = 1. / 128.;
+    let normal = MemberOptions::default();
+    let fixed_axes = MemberOptions {
+        corotate: false,
+        ..normal
+    };
+    assert!(m.member_options(1).is_none());
+    assert!(m.member_tangent(1, dt).is_none());
+    assert!(!m.set_member_options(1, fixed_axes));
+    for invalid in [f64::NAN, 0., -1., f64::MAX] {
+        assert!(m.member_tangent(0, invalid).is_none());
+    }
+    let h = m.member_tangent(0, dt).unwrap();
+    let area = std::f64::consts::PI * 0.035_f64.powi(2) / 4.;
+    assert!((h[0][0] - area * (500. + dt * dt * 2e7)).abs() < 1e-13);
+    assert!((h[0][6] + area * dt * dt * 2e7).abs() < 1e-13);
+    assert!(m.set_member_options(0, fixed_axes));
+    // Rotate just the chord onto the initial Y axes. The disabled
+    // update is well-defined, but enabling corotation must now fail.
+    let drive = Support {
+        node: 1,
+        velocity: (Vec3::Y - Vec3::X) / dt,
+        spin: Vec3::ZERO,
+    };
+    m.step_with_supports(dt, Vec3::ZERO, &[], &[drive]).unwrap();
+    let frames = m.member_frames(0).unwrap();
+    assert_eq!(frames.reference, frames.current);
+    let loads = m.internal_forces().collect::<Vec<_>>();
+    let h = m.member_tangent(0, dt).unwrap();
+    assert!(!m.set_member_options(0, normal));
+    assert_eq!(m.member_options(0), Some(fixed_axes));
+    assert_eq!(m.member_tangent(0, dt), Some(h));
+    assert_eq!(m.internal_forces().collect::<Vec<_>>(), loads);
+    m.step_with_supports(
+        dt,
+        Vec3::ZERO,
+        &[],
+        &[Support {
+            velocity: -drive.velocity,
+            ..drive
+        }],
+    )
+    .unwrap();
+    assert!(m.set_member_options(0, normal));
+}
+
+#[test]
+fn numerical_tangent_overrides_analytical_stiffness_switches() {
+    let mut m = Motion::new(
+        Vec3::ZERO,
+        Vec3::new(0.5, 0.25, -0.25),
+        Vec3::Z,
+        1,
+        section(true),
+        &[0],
+    )
+    .unwrap();
+    let dt = 1. / 512.;
+    for _ in 0..8 {
+        m.step(dt, -9.81 * Vec3::Z, &[]).unwrap();
+    }
+    let reference = m.member_tangent(0, dt).unwrap();
+    let symmetric = MemberOptions {
+        geometric_stiffness: false,
+        symmetric_stiffness: true,
+        ..MemberOptions::default()
+    };
+    assert!(m.set_member_options(0, symmetric));
+    let h = m.member_tangent(0, dt).unwrap();
+    assert_ne!(h, reference);
+    // Inertial terms are added to each end's diagonal block after
+    // mirroring. Only cross-end blocks must stay exact transposes.
+    for (i, row) in h.iter().take(6).enumerate() {
+        for (j, &value) in row.iter().enumerate().skip(6) {
+            assert_eq!(value, h[j][i]);
+        }
+    }
+    assert!(m.set_member_options(
+        0,
+        MemberOptions {
+            numerical_tangent: true,
+            ..symmetric
+        }
+    ));
+    let numerical = m.member_tangent(0, dt).unwrap();
+    assert_ne!(numerical, h);
+    assert!(m.set_member_options(
+        0,
+        MemberOptions {
+            numerical_tangent: true,
+            ..MemberOptions::default()
+        }
+    ));
+    assert_eq!(m.member_tangent(0, dt), Some(numerical));
 }

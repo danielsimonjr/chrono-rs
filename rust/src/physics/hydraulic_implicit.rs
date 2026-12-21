@@ -1,6 +1,7 @@
-//! Backward Euler for free rigid bodies with mounted hydraulic circuits.
+//! Backward Euler for constrained rigid bodies with mounted hydraulic circuits.
 //! ChHydraulicActuatorBase contributes a Jacobian only for its ODE states.
 //! Body and hydraulic correction blocks can therefore be solved separately.
+mod anchors;
 use super::{applied::Applied, Body, Error, Mount, Quat, State, System, Vec3};
 
 fn components(state: State) -> [f64; 4] {
@@ -72,7 +73,7 @@ fn circuit_correction(
     Some((state(delta), norm))
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Rates {
     linear: Vec3,
     spin: Vec3,
@@ -117,9 +118,36 @@ impl Rates {
         body.validate().ok()
     }
 
-    fn correct(&mut self, old: &Body, body: &Body, g: Vec3, dt: f64) -> Option<f64> {
+    fn add_scaled(&mut self, other: Self, scale: f64) {
+        self.linear += other.linear * scale;
+        self.spin += other.spin * scale;
+    }
+
+    fn dot(self, other: Self) -> f64 {
+        self.linear.dot(other.linear) + self.spin.dot(other.spin)
+    }
+
+    fn inv_mass(self, body: &Body) -> Self {
+        if body.fixed {
+            return Self::default();
+        }
+        let i = body.inertia;
+        Self {
+            linear: self.linear / body.mass,
+            spin: Vec3::new(self.spin.x / i.x, self.spin.y / i.y, self.spin.z / i.z),
+        }
+    }
+
+    fn correction(
+        self,
+        old: &Body,
+        body: &Body,
+        g: Vec3,
+        dt: f64,
+        load: Self,
+    ) -> Option<(Self, f64)> {
         if old.fixed {
-            return Some(0.);
+            return Some((Self::default(), 0.));
         }
         let initial = Self::initial(old);
         let mut force = old.force + g * body.mass + body.force;
@@ -134,24 +162,31 @@ impl Rates {
         }
         let m = body.inertia;
         let dw = initial.spin - self.spin;
-        let f = (initial.linear - self.linear) * body.mass + force * dt;
-        let t = Vec3::new(m.x * dw.x, m.y * dw.y, m.z * dw.z) + torque * dt;
+        let f = (initial.linear - self.linear) * body.mass + force * dt + load.linear * dt;
+        let t = Vec3::new(m.x * dw.x, m.y * dw.y, m.z * dw.z) + torque * dt + load.spin * dt;
         let norm = max_abs(&[f.x, f.y, f.z, t.x, t.y, t.z])?;
-        self.linear += f / body.mass;
-        self.spin += Vec3::new(t.x / m.x, t.y / m.y, t.z / m.z);
-        Some(norm)
+        Some((Self { linear: f, spin: t }.inv_mass(body), norm))
     }
 }
 
 impl System {
-    /// Step mounted two- or three-volume hydraulic circuits and freely
-    /// moving or fixed rigid bodies with Chrono's implicit Euler scheme.
-    /// Accepts gravity, one-step body forces and persistent accumulators.
-    /// Collision geometry, speed limits, joints and other mounts are
+    /// World reaction on body A about its joint anchor, indexed by the
+    /// zero-based position in [Self::joints]. Available only after a successful
+    /// [Self::step_implicit_hydraulics] until another step or checkpoint restore.
+    pub fn hydraulic_joint_reaction(&self, id: usize) -> Option<crate::joints::JointReaction> {
+        let (joint, reaction) = self.hydraulic_reactions.get(id)?;
+        (joint == self.joints.get(id)?).then_some(*reaction)
+    }
+
+    /// Step mounted two- or three-volume hydraulic circuits and rigid bodies
+    /// with Chrono's implicit Euler scheme. Supports spherical and direct
+    /// revolute joints (up to 48 independent rows, 3 and 5 respectively),
+    /// gravity, one-step body forces and persistent accumulators.
+    /// Collision geometry, speed limits, other joints and other mounts are
     /// unsupported. The ordinary [Self::step] retains its RK4 circuit update.
     ///
     /// Return the number of corrections at convergence. Each iteration
-    /// checks the infinity norm of the unscaled momentum and ODE residuals
+    /// checks the infinity norm of the position, momentum and ODE residuals
     /// against the positive absolute tolerance. The limit includes the final
     /// convergence check. Invalid input or nonconvergence leaves state intact.
     pub fn step_implicit_hydraulics(
@@ -172,7 +207,6 @@ impl System {
         if self.hydraulics.is_empty()
             || self.scm.is_some()
             || !self.gravity.is_finite()
-            || !self.joints.is_empty()
             || !self.wheels.is_empty()
             || !self.loads.is_empty()
             || !self.springs.is_empty()
@@ -203,6 +237,8 @@ impl System {
             .collect::<Option<Vec<_>>>()
             .ok_or(Error::InvalidHydraulic)?;
         let mut rates: Vec<_> = self.bodies.iter().map(Rates::initial).collect();
+        let mut correction = vec![Rates::default(); rates.len()];
+        let mut constraints = anchors::Anchors::default();
         self.next.clone_from(&self.bodies);
         self.trial_hydraulics.clone_from(&self.hydraulics);
         let mut predicted = Vec::with_capacity(self.hydraulics.len());
@@ -230,15 +266,37 @@ impl System {
                 predicted.push(next);
                 norm = norm.max(r);
             }
-            for ((old, body), rate) in self.bodies.iter().zip(&self.next).zip(&mut rates) {
-                norm = norm.max(
-                    rate.correct(old, body, self.gravity, dt)
-                        .ok_or(Error::InvalidBody)?,
-                );
+            norm = norm.max(
+                constraints
+                    .assemble(&self.joints, &self.next, &mut correction)
+                    .ok_or(Error::ConstraintFailure)?,
+            );
+            for (((old, body), rate), delta) in self
+                .bodies
+                .iter()
+                .zip(&self.next)
+                .zip(&rates)
+                .zip(&mut correction)
+            {
+                let (change, r) = rate
+                    .correction(old, body, self.gravity, dt, *delta)
+                    .ok_or(Error::InvalidBody)?;
+                *delta = change;
+                norm = norm.max(r);
             }
+            constraints
+                .solve(&self.next, dt, &mut correction, norm < tolerance)
+                .ok_or(Error::ConstraintFailure)?;
             if norm < tolerance {
+                let reactions = constraints
+                    .reactions(&self.joints, &self.next)
+                    .ok_or(Error::ConstraintFailure)?;
                 self.commit_hydraulic_step(time, dt)?;
+                self.hydraulic_reactions = reactions;
                 return Ok(iteration);
+            }
+            for (rate, &change) in rates.iter_mut().zip(&correction) {
+                rate.add_scaled(change, 1.);
             }
             for (mount, &next) in self.trial_hydraulics.iter_mut().zip(&predicted) {
                 mount.state = next;

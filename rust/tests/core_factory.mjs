@@ -77,7 +77,7 @@ for (const bad of [null, {}, "", "{}", "[", "\ud800"]) {
 assert.deepEqual(registry.inspect(json), uses);
 
 const seen = new Set();
-for (const file of ["archive-profiles-0", "archive-profiles-5", "archive-loads-1", "sequence-xyz",
+for (const file of ["archive-profiles-0", "archive-profiles-5", "archive-loads-1", "archive-spring-2", "sequence-xyz",
     "sequence-edit", "sequence-fillet", "solver-archive-1",
     "archive-settings-1", "archive-settings-2", "archive-settings-3"]) {
     for (const entry of registry.inspect(await read(file + ".json"))) seen.add(entry.class);

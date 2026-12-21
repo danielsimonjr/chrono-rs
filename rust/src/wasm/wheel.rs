@@ -411,6 +411,7 @@ pub extern "C" fn wheel_tmeasy_kinematics(id: usize) -> usize {
                 s.internal_angle,
                 s.slip_angle,
                 s.camber,
+                s.longitudinal_slip,
             ]);
             data.len()
         })

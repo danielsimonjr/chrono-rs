@@ -36,6 +36,17 @@ const LOADS_RESUME: [&str; 3] = [
     include_str!("archive-loads-resume-2.json"),
 ];
 
+const SPRING: [&str; 3] = [
+    include_str!("archive-spring-0.json"),
+    include_str!("archive-spring-1.json"),
+    include_str!("archive-spring-2.json"),
+];
+const SPRING_RESUME: [&str; 3] = [
+    include_str!("archive-spring-resume-0.json"),
+    include_str!("archive-spring-resume-1.json"),
+    include_str!("archive-spring-resume-2.json"),
+];
+
 fn compare(sim: &Simulation, case: usize, restart: bool, step: usize, data: &str, name: &str) {
     let line = case * 12 + if restart { step + 3 } else { step - 1 };
     let row = data
@@ -51,6 +62,7 @@ fn compare(sim: &Simulation, case: usize, restart: bool, step: usize, data: &str
             "hinge" => 37,
             "tilted" => 43,
             "loads" => 49,
+            "spring" => 53,
             _ => unreachable!(),
         }
     );
@@ -79,10 +91,14 @@ fn compare(sim: &Simulation, case: usize, restart: bool, step: usize, data: &str
     }
     assert_eq!(sim.applied_load(0), Some(Wrench::default()));
     assert!(sim.applied_load(sim.bodies().len()).is_none());
-    if name == "loads" {
+    if matches!(name, "loads" | "spring") {
         let load = sim.applied_load(sim.bodies().len() - 1).unwrap();
         let (f, t) = (load.force, load.torque);
         values.extend([f.x, f.y, f.z, t.x, t.y, t.z]);
+    }
+    if name == "spring" {
+        let s = sim.spring_state(0).unwrap();
+        values.extend([s.angle, s.deformation, s.speed, s.torque]);
     }
     assert_eq!(values.len(), row.len());
     for (field, (x, y)) in values.into_iter().zip(row).enumerate() {
@@ -121,6 +137,56 @@ fn applied_force_torque_and_moving_point() {
         &LOADS_RESUME,
         include_str!("archive-loads.csv"),
     );
+}
+
+#[test]
+fn spring_acts_on_mate_or_motor_and_preserves_turns() {
+    replay(
+        "spring",
+        &SPRING,
+        &SPRING_RESUME,
+        include_str!("archive-spring.csv"),
+    );
+    let mut model = SystemArchive::parse(SPRING[2]).unwrap();
+    let [link, a, b] = model.spring_ids(0).unwrap();
+    assert_eq!([a, b], model.body_ids()[..2]);
+    assert_eq!(model.item(link).unwrap().class.name, "ChLinkRSDA");
+    let motor = model.motor_ids(0).unwrap()[0];
+    assert!(model.set_tag(link, 77));
+    assert_eq!(model.item(link).unwrap().tag, 77);
+    assert_eq!(
+        model.item(motor).unwrap().class.name,
+        "ChLinkMotorRotationSpeed"
+    );
+    let mut sim = model.simulation().unwrap();
+    let initial = sim.spring_state(0).unwrap();
+    assert!((initial.angle + std::f64::consts::TAU).abs() < 1e-13);
+    assert!(initial.torque > 2.);
+    assert!(sim.step(-DT).is_none());
+    assert_eq!(sim.spring_state(0), Some(initial));
+    for _ in 0..8 {
+        sim.step(DT).unwrap();
+    }
+    let restored = SystemArchive::from_checkpoint(&sim.checkpoint_json().unwrap()).unwrap();
+    let state = restored.simulation().unwrap().spring_state(0).unwrap();
+    assert!(state.angle < -std::f64::consts::TAU);
+    assert_eq!(state, sim.spring_state(0).unwrap());
+}
+
+#[test]
+fn reject_stiff_and_inconsistent_spring_records() {
+    let raw = SPRING[0].split_whitespace().collect::<String>();
+    for (old, new) in [
+        (r#""m_stiff":false"#, r#""m_stiff":true"#),
+        (r#""m_r":0.375"#, r#""m_r":-0.375"#),
+        (r#""m_k":16"#, r#""m_k":-16"#),
+        (r#""m_angle_dt":0"#, r#""m_angle_dt":1"#),
+        (r#""m_turns":0"#, r#""m_turns":1.5"#),
+    ] {
+        let invalid = raw.replacen(old, new, 1);
+        assert_ne!(invalid, raw);
+        assert!(SystemArchive::parse(&invalid).is_none(), "{old}");
+    }
 }
 
 #[test]
@@ -170,6 +236,8 @@ fn replay(name: &str, initial: &[&str], snapshots: &[&str], data: &str) {
         let model = SystemArchive::parse(text).unwrap();
         assert_eq!(model.motor_count(), usize::from(case != 0));
         assert_eq!(model.hinge_count(), 1);
+        assert_eq!(model.spring_count(), usize::from(name == "spring"));
+        assert!(model.spring_ids(model.spring_count()).is_none());
         let ids = model.hinge_ids(0).unwrap();
         let bodies = model.body_ids();
         let order = if case == 2 {
@@ -184,6 +252,7 @@ fn replay(name: &str, initial: &[&str], snapshots: &[&str], data: &str) {
         let mut sim = model.simulation().unwrap();
         assert_eq!(sim.hinge_reaction(0), Some(Wrench::default()));
         assert!(sim.hinge_reaction(1).is_none());
+        assert!(sim.spring_state(model.spring_count()).is_none());
         for step in 1..=8 {
             sim.step(DT).unwrap();
             compare(&sim, case, false, step, data, name);

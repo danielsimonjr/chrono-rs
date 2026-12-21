@@ -1041,7 +1041,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         }),
         ...loadApi(wasm, id),
         ...(standalone ? {
-            // Implicit Euler for isolated rigid bodies connected by hydraulic mounts.
+            // World reaction on the first body, about its anchor, by joint insertion index.
+            hydraulicJointReaction(handle) {
+                check(typeof wasm.hydraulic_joint_reaction === "function");
+                return jointReaction(wasm.hydraulic_joint_reaction, handle);
+            },
+            // Implicit Euler for hydraulic mounts, spherical and direct revolute joints.
             stepImplicitHydraulics(dt, maxIterations = 50, tolerance = 1e-8) {
                 check(Number.isFinite(dt) && dt > 0 && Number.isInteger(maxIterations)
                     && maxIterations > 0 && maxIterations <= 100000
@@ -1307,10 +1312,13 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // Geometric overlap may have zero damped force. Angles in radians.
         tmeasyKinematics(handle) {
             const size = wasm.wheel_tmeasy_kinematics(index(handle, 2 ** 31));
-            check(size === 8);
-            const [hit, depth, effectiveRadius, omega, internalSlip, internalAngle, slipAngle, camber] =
+            // ChTire uses the previous effective radius for longitudinalSlip,
+            // while the force law uses this step's radius for internalSlip.
+            check(size === 8 || size === 9);
+            const [hit, depth, effectiveRadius, omega, internalSlip, internalAngle, slipAngle, camber, longitudinalSlip] =
                 geometryResult(wasm, size);
-            return { inContact: hit === 1, depth, effectiveRadius, omega, internalSlip, internalAngle, slipAngle, camber };
+            return { inContact: hit === 1, depth, effectiveRadius, omega, internalSlip, internalAngle, slipAngle,
+                camber, longitudinalSlip };
         },
         // Mounted Fiala kinematics. Longitudinal slip uses the unloaded radius,
         // internal slip uses the loaded radius. Angles in radians. All values
@@ -1875,7 +1883,10 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         applyForceAt(i, force, point) { check(wasm.point_load(id(i), false, ...vector(force), ...vector(point))); },
         applyImpulseAt(i, impulse, point) { check(wasm.point_load(id(i), true, ...vector(impulse), ...vector(point))); },
-        addSpherical(a, b, point) { check(wasm.anchored_joint(0, id(a), id(b), ...vector(point), 0, 0, 0)); },
+        addSpherical(a, b, point) {
+            check(wasm.anchored_joint(0, id(a), id(b), ...vector(point), 0, 0, 0));
+            return wasm.joint_count() - 1;
+        },
         addRevolute(a, b, point, axis) {
             check(wasm.anchored_joint(1, id(a), id(b), ...vector(point), ...vector(axis)));
             return wasm.joint_count() - 1;
@@ -2251,6 +2262,91 @@ function meshApi(wasm, gravity) {
         check((Array.isArray(area) || ArrayBuffer.isView(area)) && area.length === 2);
         check(Number.isFinite(area[0]) && Number.isFinite(area[1]));
         return [index(node, nodes), ...faceIds(face), area[0], area[1], offset];
+    }
+    // ChStaticAnalysis preserves the final finite iterate when the
+    // iteration budget expires. The report records convergence separately.
+    function doStaticAnalysis(options = {}) {
+        check(isArchiveRecord(options));
+        const { type = "nonlinear", links = [], ...settings } = options;
+        check(Array.isArray(links) && links.length <= nodes);
+        check(type === "linear" || type === "nonlinear");
+        const { maxIterations = 20, test = "correction", relativeTolerance = 1e-4,
+            absoluteTolerance = 1e-8, ...extra } = settings;
+        check(!Object.keys(extra).length && (type !== "linear" || !Object.keys(settings).length));
+        check(test === "correction" || test === "residual");
+        check(Number.isInteger(maxIterations) && maxIterations >= 0 && maxIterations <= 10000);
+        check(Number.isFinite(absoluteTolerance) && absoluteTolerance > 0);
+        check(Number.isFinite(relativeTolerance) && relativeTolerance >= 0);
+        check(test !== "residual" || !("relativeTolerance" in settings));
+        const pairs = new Float64Array(2 * links.length);
+        for (let i = 0; i < links.length; i++) pairs.set(edgeIds(links[i]), 2 * i);
+        writeVectors(wasm, wasm.mesh_values, pairs);
+        const method = type === "linear" ? 0 : test === "correction" ? 1 : 2;
+        const count = wasm.mesh_static_analysis(method, links.length, maxIterations, relativeTolerance, absoluteTolerance);
+        check(count >= 3);
+        const data = geometryResult(wasm, count);
+        const [iterations, converged, active] = data;
+        check(count === 3 + 3 * (active + links.length));
+        const rows = (start, length) => Array.from({ length }, (_, i) =>
+            Array.from(data.subarray(3 + 3 * (start + i), 6 + 3 * (start + i))));
+        return { iterations, converged: !!converged, maxIterations: method === 0 ? 1 : maxIterations,
+            positions: rows(0, active), reactions: rows(active, links.length) };
+    }
+    // Supply synchronous onLoadScaling(scale, index, { positions, reactions })
+    // returning [node, loadXYZ] edits. Keep model changes in that return
+    // value. State is private to the run until the final increment commits.
+    function doIncrementalStatic(options) {
+        check(isArchiveRecord(options));
+        const { incrementalSteps = 6, maxIterations = 5, test = "correction", relativeTolerance = 1e-4,
+            absoluteTolerance = 1e-8, damping = 1, adaptiveNewton = true, initialDelay = 1, growthTolerance = 1,
+            links = [], onLoadScaling, ...extra } = options;
+        check(!Object.keys(extra).length && typeof onLoadScaling === "function");
+        check(typeof adaptiveNewton === "boolean" && (test === "correction" || test === "residual"));
+        check(test !== "residual" || !("relativeTolerance" in options));
+        check(Array.isArray(links) && links.length <= nodes);
+        const pairs = new Float64Array(2 * links.length);
+        for (let i = 0; i < links.length; i++) pairs.set(edgeIds(links[i]), 2 * i);
+        const settings = [incrementalSteps, maxIterations, relativeTolerance, absoluteTolerance,
+            damping, +adaptiveNewton, initialDelay, growthTolerance];
+        writeVectors(wasm, wasm.mesh_values, settings, pairs);
+        const read = count => {
+            check(count >= 5);
+            const data = geometryResult(wasm, count);
+            const [scale, iterations, reductions, converged, active] = data;
+            check(count === 5 + 3 * (active + links.length));
+            const rows = (start, length) => Array.from({ length }, (_, i) =>
+                Array.from(data.subarray(5 + 3 * (start + i), 8 + 3 * (start + i))));
+            return { scale, iterations, reductions, converged: !!converged,
+                state: { positions: rows(0, active), reactions: rows(active, links.length) } };
+        };
+        const count = wasm.mesh_incremental_begin(+(test === "residual"));
+        check(count >= 5);
+        const increments = [];
+        let committed = false;
+        try {
+            let current = read(count);
+            for (let i = 0; i < incrementalSteps; i++) {
+                const { scale, state } = current;
+                const edits = onLoadScaling(scale, i, state);
+                check(Array.isArray(edits) && edits.length <= nodes);
+                const data = new Float64Array(4 * edits.length);
+                for (let j = 0; j < edits.length; j++) {
+                    const pair = edits[j];
+                    check(Array.isArray(pair) && pair.length === 2);
+                    data[4 * j] = index(pair[0], nodes);
+                    data.set(vector(pair[1]), 4 * j + 1);
+                }
+                writeVectors(wasm, wasm.mesh_values, data);
+                current = read(wasm.mesh_incremental_step());
+                const { iterations, reductions, converged } = current;
+                increments.push({ scale, iterations, reductions, converged });
+            }
+            check(wasm.mesh_incremental_finish(1));
+            committed = true;
+            return { ...current.state, increments, maxIterations, incrementalSteps };
+        } finally {
+            if (!committed) wasm.mesh_incremental_finish(0);
+        }
     }
     function meshConstraints(links, maxIterations, tolerance, kind, body, dt) {
         const dynamic = kind === "dynamic";
@@ -2961,6 +3057,9 @@ function meshApi(wasm, gravity) {
             index(i, bars);
             return barState(Array.from({ length: 6 }, (_, j) => wasm.mesh_read_bar(i, j)));
         },
+        doStaticAnalysis, doIncrementalStatic,
+        doStaticLinear(links = []) { return doStaticAnalysis({ type: "linear", links }); },
+        doStaticNonlinear(maxIterations = 10, links = []) { return doStaticAnalysis({ maxIterations, links }); },
         solveStatic() { check(wasm.mesh_static()); },
         solveStaticCorrection(maxIterations = 20, relative = 1e-4, absolute = 1e-8) {
             check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 2147483647);
@@ -10819,14 +10918,19 @@ async function systemArchive(source, text, checkpoint) {
         check(Number.isInteger(id) && id > 0 && id <= 0x7fffffff);
         return id;
     }
-    const hingeIds = wasm.chrono_archive_hinges
-        ? geometryResult(wasm, wasm.chrono_archive_hinges()) : [0];
-    const h = hingeIds[0];
-    check(Number.isInteger(h) && h >= 0 && hingeIds.length === 1 + 3 * h);
-    const hinges = Array.from({ length: h }, (_, i) => {
-        const j = 1 + 3 * i;
-        return { id: hingeIds[j], first: hingeIds[j + 1], second: hingeIds[j + 2] };
-    });
+    function attachments(read) {
+        const ids = read ? geometryResult(wasm, read()) : [0];
+        const count = ids[0];
+        check(Number.isInteger(count) && count >= 0 && ids.length === 1 + 3 * count);
+        return Array.from({ length: count }, (_, i) => {
+            const j = 1 + 3 * i;
+            return { id: ids[j], first: ids[j + 1], second: ids[j + 2] };
+        });
+    }
+    const hinges = attachments(wasm.chrono_archive_hinges);
+    const springs = attachments(wasm.chrono_archive_springs);
+    const h = hinges.length;
+    const ns = springs.length;
     function snapshot(count) {
         check(count === 1 + 13 * n + m);
         const data = geometryResult(wasm, count);
@@ -10847,7 +10951,16 @@ async function systemArchive(source, text, checkpoint) {
         return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, length));
     }
     return {
-        bodyIds, motors, hinges,
+        bodyIds, motors, hinges, springs,
+        // Relative angle, deformation, speed and torque on body 2 about
+        // marker 1's Z axis. Units are rad, rad, rad/s and N m.
+        springState(index) {
+            check(Number.isInteger(index) && index >= 0 && index < ns);
+            const row = geometryResult(wasm, wasm.chrono_archive_spring_state(index));
+            check(row.length === 4);
+            const [angle, deformation, speed, torque] = row;
+            return { angle, deformation, speed, torque };
+        },
         // ChForce loads at the current state, excluding weight and reactions.
         // Force is world XYZ and torque is body XYZ about the center of mass.
         appliedLoad(index) {
@@ -14914,6 +15027,7 @@ async function eulerBeam(source, options, generic) {
 }
 
 function eulerMotion(wasm, count, elements, hinges = 0) {
+    const memberFlags = ["corotate", "geometricStiffness", "symmetricStiffness", "numericalTangent"];
     function state() {
         const data = geometryResult(wasm, wasm.euler_beam_state());
         check(data.length === 1 + 19 * count + 12 * elements);
@@ -15032,6 +15146,36 @@ function eulerMotion(wasm, count, elements, hinges = 0) {
             check(data.length === 18);
             const xyz = i => Array.from(data.subarray(i, i + 3));
             return [0, 9].map(i => ({position: xyz(i), force: xyz(i+3), torque: xyz(i+6)}));
+        },
+        // Replace all controls on one element. {} restores defaults.
+        // Numerical differentiation overrides both stiffness switches.
+        setMemberOptions(element, options) {
+            location(element, 0);
+            check(typeof wasm.euler_set_member_options === "function");
+            check(options && typeof options === "object" && !Array.isArray(options)
+                && !ArrayBuffer.isView(options));
+            let flags = 3;
+            for (const [name, value] of Object.entries(options)) {
+                const index = memberFlags.indexOf(name);
+                check(index !== -1 && typeof value === "boolean");
+                flags = value ? flags | (1 << index) : flags & ~(1 << index);
+            }
+            check(wasm.euler_set_member_options(element, flags));
+        },
+        memberOptions(element) {
+            location(element, 0);
+            check(typeof wasm.euler_member_options === "function");
+            const flags = wasm.euler_member_options(element);
+            check(Number.isInteger(flags) && flags >= 0 && flags <= 15);
+            return Object.fromEntries(memberFlags.map((name, i) => [name, Boolean(flags & (1 << i))]));
+        },
+        // 12x12 M + dt R + dt² K, world translation then local rotation per end.
+        memberTangent(element, dt) {
+            location(element, 0);
+            check(Number.isFinite(dt) && dt > 0 && typeof wasm.euler_member_tangent === "function");
+            const data = geometryResult(wasm, wasm.euler_member_tangent(element, dt));
+            check(data.length === 144);
+            return Array.from({length: 12}, (_, i) => Array.from(data.subarray(12*i, 12*i+12)));
         },
         memberFrames(element) {
             location(element, 0);
@@ -15169,4 +15313,50 @@ export async function repairConnectedMesh(source, asset, tolerance,
     check([dropCollapsed,dropDuplicates,orient].every(v => typeof v === "boolean"));
     return connectedChannels(source,[asset],undefined,false,
         {repair:[tolerance,dropCollapsed,dropDuplicates,orient]});
+}
+
+// Preserve the original ChCollisionShapeConvexHull point lists and order.
+export async function parseConvexHulls(source, text) {
+    check(typeof text === "string" && text.length <= 4*1024*1024);
+    const wasm = await geometryInput(source, text || "\n");
+    const data = geometryResult(wasm, wasm.surface_read_hulls());
+    let i = 1;
+    return Array.from({length: data[0]}, () => {
+        const n = data[i++];
+        const bounds = {min:data.slice(i,i+3), max:data.slice(i+3,i+6)};
+        i += 6;
+        const positions = data.slice(i,i+3*n);
+        i += 3*n;
+        return {positions, bounds};
+    });
+}
+
+// Flat XYZ point cloud. Output mesh stays in the original coordinate system.
+// Queries refer to the immutable input snapshot, even if output arrays change.
+export async function createConvexHull(source, positions, {density = 1} = {}) {
+    check((Array.isArray(positions) || ArrayBuffer.isView(positions)) &&
+        positions.length >= 12 && positions.length <= 3*4096 && positions.length % 3 === 0);
+    check(Number.isFinite(density) && density > 0);
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, positions);
+    const data = geometryResult(wasm, wasm.surface_hull(density));
+    const i = 5 + 6*data[0] + 3*data[1];
+    return {
+        mesh: surfaceData(data),
+        bounds: {min:data.slice(i,i+3), max:data.slice(i+3,i+6)},
+        mass: data[i+6], center: data.slice(i+7,i+10),
+        inertia: data.slice(i+10,i+19),
+        sourceIds: Uint32Array.from(data.subarray(i+19)),
+        support(direction) {
+            const id = wasm.surface_hull_support(...vector(direction));
+            check(id >= 0);
+            return id;
+        },
+        contains(point, tolerance = 0) {
+            check(Number.isFinite(tolerance) && tolerance >= 0);
+            const result = wasm.surface_hull_contains(...vector(point), tolerance);
+            check(result >= 0);
+            return Boolean(result);
+        },
+    };
 }
