@@ -30,7 +30,9 @@ fn replay_cpp_openmp_kernels() {
         let one = batch.project(stage, gamma, 1).unwrap();
         let eight = batch.project(stage, gamma, 8).unwrap();
         assert_eq!(one, eight);
-        assert_eq!(one, &expected[2 * width..]);
+        for (actual, reference) in one.iter().zip(&expected[2 * width..]) {
+            assert_eq!(actual.to_bits(), reference.to_bits());
+        }
         cases += 1;
     }
     assert_eq!(cases, 24);

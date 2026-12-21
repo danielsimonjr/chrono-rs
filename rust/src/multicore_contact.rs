@@ -193,7 +193,11 @@ fn project_one(c: Contact, stage: Mode, row: &mut [f64; 6]) {
     let (normal, rest) = row.split_first_mut().unwrap();
     let [slide, roll, spin] = c.friction;
     if stage == Mode::Normal || slide == 0. {
-        *normal = normal.max(-c.cohesion);
+        // Keep the incoming sign on equality, including +0 at zero
+        // cohesion. f64::max can choose either zero across toolchains.
+        if *normal < -c.cohesion {
+            *normal = -c.cohesion;
+        }
         rest[..2].fill(0.);
     } else {
         *normal += c.cohesion;
