@@ -30,6 +30,51 @@ pub(crate) fn triangle_uv([a, b, c]: [Vec3; 3], p: Vec3) -> [f64; 2] {
     [u, v]
 }
 
+type RigidPairHits = Vec<([usize; 4], Contact)>;
+
+/// Scalar contacts between two single-face rigid bodies, in insertion
+/// order. Report physical swept surfaces with collision padding removed.
+pub(crate) fn coupled_rigid_contacts(
+    rigid: &[(CollisionMesh, Frame)],
+    radius: f64,
+    envelope: f64,
+) -> Option<RigidPairHits> {
+    let [(a, fa), (b, fb)] = rigid else {
+        return None;
+    };
+    if a.faces().len() != 1
+        || b.faces().len() != 1
+        || [radius, envelope]
+            .iter()
+            .any(|&x| x < 0. || !(x as f32).is_finite())
+    {
+        return None;
+    }
+    let margins = [envelope as f32, radius as f32];
+    // Direct triangle manifolds clear each pass. The shared XYZ
+    // dispatcher determines whether this pair has an active slot.
+    let padding = f64::from(margins[0]);
+    let mut remaining = 1 << 24;
+    let contacts = a.mesh_pair_query(
+        b,
+        [*fa, *fb],
+        [radius + padding; 2],
+        Some([margins; 2]),
+        &mut remaining,
+        None,
+    )?;
+    let hits = contacts
+        .into_iter()
+        .map(|mut c| {
+            c.point_a -= c.normal * padding;
+            c.point_b += c.normal * padding;
+            c.depth += 2. * padding;
+            ([0, 1, 0, 0], c)
+        })
+        .collect();
+    Some(hits)
+}
+
 /// One proxy per rigid mesh followed by the XYZ faces. Only compound
 /// meshes retain child manifolds between collision passes.
 #[derive(Clone, Debug, Default)]
@@ -44,6 +89,7 @@ pub(crate) type RigidXyzHistory = RigidTriangleHistory;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum SurfacePair {
+    Bodies(usize, usize, usize, usize),
     Rigid(usize, usize, usize),
     Internal(usize, usize),
 }
@@ -56,8 +102,9 @@ impl RigidTriangleHistory {
         rigid: Vec<([usize; 3], Contact)>,
         internal: Vec<([usize; 2], Contact)>,
         split: usize,
+        bodies: RigidPairHits,
     ) -> Vec<(SurfacePair, Contact)> {
-        if internal.is_empty() {
+        if internal.is_empty() && bodies.is_empty() {
             return rigid
                 .into_iter()
                 .map(|([body, i, j], hit)| (SurfacePair::Rigid(body, i, j), hit))
@@ -74,6 +121,12 @@ impl RigidTriangleHistory {
             .into_iter()
             .map(|([body, i, j], hit)| (SurfacePair::Rigid(body, i, j), hit))
             .chain(
+                bodies
+                    .into_iter()
+                    .filter(|([a, b, _, _], _)| ranks.contains_key(&(*a, *b, 0)))
+                    .map(|([a, b, i, j], hit)| (SurfacePair::Bodies(a, b, i, j), hit)),
+            )
+            .chain(
                 internal
                     .into_iter()
                     .filter(|([i, j], _)| ranks.contains_key(&(i + split, j + split, 0)))
@@ -82,6 +135,7 @@ impl RigidTriangleHistory {
             .collect();
         hits.sort_by_key(|(pair, _)| {
             ranks[&match pair {
+                SurfacePair::Bodies(a, b, _, _) => (*a, *b, 0),
                 SurfacePair::Rigid(body, i, j) => (*body, j + split, *i),
                 SurfacePair::Internal(i, j) => (i + split, j + split, 0),
             }]

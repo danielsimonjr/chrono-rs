@@ -5,8 +5,8 @@ mod mobile;
 pub(crate) use bullet::sum_triangle_reactions;
 pub use bullet::{triangle_reactions, BulletHistory, TriangleContact, TriangleImpact};
 pub use mobile::{
-    CoupledContacts, MultipleContacts, RigidContact, RigidHistory, RigidMesh, RigidTriangle,
-    RigidTriangleHistory, SurfaceMaterial,
+    CoupledContacts, MultipleContacts, RigidContact, RigidHistory, RigidMesh, RigidPairContact,
+    RigidTriangle, RigidTriangleHistory, StackContacts, SurfaceMaterial,
 };
 mod edge_selection;
 pub use edge_selection::SweptMixedContacts;
@@ -377,6 +377,11 @@ impl EdgePair {
 }
 
 enum Participants {
+    Bodies {
+        bodies: [usize; 2],
+        witnesses: [Vec3; 2],
+        frames: [crate::math::Frame; 2],
+    },
     Rigid {
         body_index: usize,
         witnesses: [Vec3; 2],
@@ -851,6 +856,27 @@ impl Mesh {
                     }
                 };
                 match surface.participants {
+                    Participants::Bodies {
+                        bodies,
+                        witnesses,
+                        frames,
+                    } => {
+                        for i in 0..2 {
+                            let base = 6 * bodies[i];
+                            let dir = if i == 0 { -v } else { v };
+                            let inv = frames[i].rotation.conjugate();
+                            let arm = inv.rotate(witnesses[i] - frames[i].position);
+                            let torque = arm.cross(inv.rotate(dir));
+                            row.extend([
+                                (base, dir.x),
+                                (base + 1, dir.y),
+                                (base + 2, dir.z),
+                                (base + 3, torque.x),
+                                (base + 4, torque.y),
+                                (base + 5, torque.z),
+                            ]);
+                        }
+                    }
                     Participants::Node(id) => add(id, v),
                     Participants::Rigid {
                         body_index,
@@ -898,19 +924,23 @@ impl Mesh {
             let rebound = if surface.restitution == 0. {
                 0.
             } else {
+                let speed = |id: usize, p: Vec3| -> Result<Vec3, Error> {
+                    let body = rigid.get(id).ok_or(Error::InvalidProjection)?;
+                    let local = body.rotation.conjugate().rotate(p - body.position);
+                    Ok(body.velocity + body.rotation.rotate(body.angular_velocity.cross(local)))
+                };
                 let relative = match surface.participants {
+                    Participants::Bodies {
+                        bodies: [a, b],
+                        witnesses: [p, q],
+                        ..
+                    } => speed(b, q)? - speed(a, p)?,
                     Participants::Rigid {
                         body_index,
                         face,
                         witnesses: [p, q],
                         ..
-                    } => {
-                        let body = rigid.get(body_index).ok_or(Error::InvalidProjection)?;
-                        let local = body.rotation.conjugate().rotate(p - body.position);
-                        let speed = body.velocity
-                            + body.rotation.rotate(body.angular_velocity.cross(local));
-                        face_speed(face.map(|(id, _)| &self.next[id]), q)? - speed
-                    }
+                    } => face_speed(face.map(|(id, _)| &self.next[id]), q)? - speed(body_index, p)?,
                     Participants::Node(id) => self.next[id].velocity - surface.velocity,
                     Participants::Triangles {
                         nodes,

@@ -770,6 +770,7 @@ fn rigid_output_space(
     face_count: usize,
     contact_width: usize,
     combined: bool,
+    max_pair_hits: usize,
     max_iterations: usize,
 ) -> Option<usize> {
     // Reserve up to four witnesses per face pair before advancing the mesh.
@@ -784,13 +785,18 @@ fn rigid_output_space(
     } else {
         0
     };
-    if !projection_budget(max_hits.saturating_add(max_internal), max_iterations) {
+    let total = max_hits
+        .saturating_add(max_internal)
+        .saturating_add(max_pair_hits);
+    if !projection_budget(total, max_iterations) {
         return None;
     }
     Some(
         contact_width * max_hits
             + (TRIANGLE_CONTACT_WIDTH + 3) * max_internal
             + 2 * usize::from(combined)
+            + 17 * max_pair_hits
+            + usize::from(max_pair_hits > 0)
             - 3 * face_count,
     )
 }
@@ -800,6 +806,7 @@ enum RigidBatch {
     Meshes(f64, f64),
     WithSelfContact(f64, f64),
     WithMaterials,
+    Stack,
 }
 
 macro_rules! rigid_batch_export {
@@ -857,6 +864,9 @@ rigid_batch_export!(
 // Materials follow the deformable face triples as friction/restitution pairs,
 // one per body in input order, then one for the deformable surface.
 rigid_batch_export!(mesh_step_rigid_meshes_with_materials, WithMaterials);
+// Add a third count after the two surface counts. The final array carries
+// (two body IDs, two face IDs, points A and B, normal, distance, force).
+rigid_batch_export!(mesh_step_rigid_stack, Stack);
 
 fn step_rigid_batch(
     dt: f64,
@@ -868,9 +878,10 @@ fn step_rigid_batch(
     settings: Projection,
 ) -> i32 {
     let indexed = !matches!(mode, RigidBatch::Triangles(..));
-    let separate = matches!(mode, RigidBatch::WithMaterials);
+    let stack = matches!(mode, RigidBatch::Stack);
+    let separate = stack || matches!(mode, RigidBatch::WithMaterials);
     let combined = separate || matches!(mode, RigidBatch::WithSelfContact(..));
-    if !(1..=256).contains(&body_count) {
+    if !(1..=256).contains(&body_count) || (stack && body_count != 2) {
         return -1;
     }
     DATA.with_borrow_mut(|data| {
@@ -888,7 +899,8 @@ fn step_rigid_batch(
                 None
             };
             let (nv, nf) = counts.unwrap_or((3, 1));
-            if nv > CollisionMesh::MAX_ELEMENTS - vertices
+            if (stack && nf != 1)
+                || nv > CollisionMesh::MAX_ELEMENTS - vertices
                 || nf > CollisionMesh::MAX_ELEMENTS - rigid_faces
             {
                 return None;
@@ -903,6 +915,7 @@ fn step_rigid_batch(
             face_count,
             17 + usize::from(indexed),
             combined,
+            if stack { 4 } else { 0 },
             settings.solver.max_iterations,
         )?;
         let body_len = data.len() - input.len();
@@ -923,10 +936,27 @@ fn step_rigid_batch(
             .collect();
         data.try_reserve_exact(extra.saturating_sub(material_len))
             .ok()?;
-        let (rigid, internal) = MESH
+        let (rigid, internal, pairs) = MESH
             .with_borrow_mut(|mesh| {
                 TRIANGLE_HISTORY.with_borrow_mut(|history| {
                     let hits = match mode {
+                        RigidBatch::Stack => {
+                            return mesh
+                                .step_rigid_stack(
+                                    dt,
+                                    &mut bodies,
+                                    &faces,
+                                    radii,
+                                    envelopes,
+                                    &materials,
+                                    bounce_threshold,
+                                    settings,
+                                    history,
+                                )
+                                .map(|hits| {
+                                    (hits.surface.rigid, hits.surface.internal, hits.pairs)
+                                });
+                        }
                         RigidBatch::WithMaterials => mesh.step_rigid_meshes_with_materials(
                             dt,
                             &mut bodies,
@@ -966,10 +996,10 @@ fn step_rigid_batch(
                                     settings,
                                     history,
                                 )
-                                .map(|rigid| (rigid, Vec::new()));
+                                .map(|rigid| (rigid, Vec::new(), Vec::new()));
                         }
                     };
-                    hits.map(|hits| (hits.rigid, hits.internal))
+                    hits.map(|hits| (hits.rigid, hits.internal, Vec::new()))
                 })
             })
             .ok()?;
@@ -986,6 +1016,9 @@ fn step_rigid_batch(
         if combined {
             data.extend([rigid.len() as f64, internal.len() as f64]);
         }
+        if stack {
+            data.push(pairs.len() as f64);
+        }
         for (id, hit) in rigid {
             data.push(id as f64);
             if indexed {
@@ -994,6 +1027,14 @@ fn step_rigid_batch(
             append_rigid_contact(data, hit);
         }
         append_internal_contacts(data, internal);
+        for hit in pairs {
+            data.extend(hit.bodies.map(|id| id as f64));
+            data.extend(hit.faces.map(|id| id as f64));
+            for v in [hit.point_a, hit.point_b, hit.normal] {
+                data.extend([v.x, v.y, v.z]);
+            }
+            data.extend([hit.distance, hit.force.x, hit.force.y, hit.force.z]);
+        }
         Some(data.len() as i32)
     })
     .unwrap_or(-1)
@@ -1094,6 +1135,7 @@ fn step_rigid(
         face_count,
         contact_width,
         combined,
+        0,
         settings.solver.max_iterations,
     ) else {
         return -1;

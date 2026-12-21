@@ -10,7 +10,7 @@ use crate::{
 use std::collections::BTreeSet;
 
 mod multiple;
-pub use multiple::{MultipleContacts, RigidTriangleHistory};
+pub use multiple::{MultipleContacts, RigidPairContact, RigidTriangleHistory, StackContacts};
 
 /// The body frame is at the center of mass and aligned with the principal axes.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -167,6 +167,7 @@ pub struct CoupledContacts {
 }
 
 enum ConstraintPair {
+    Bodies(RigidPairContact, [Frame; 2], SurfaceMaterial, f64),
     Rigid(Pair),
     Internal(TriangleImpact),
 }
@@ -174,6 +175,19 @@ enum ConstraintPair {
 impl Target for ConstraintPair {
     fn contact(&self, mesh: &Mesh) -> Result<Option<Hit>, Error> {
         match self {
+            Self::Bodies(hit, frames, law, threshold) => Ok(Some(Hit {
+                participants: Participants::Bodies {
+                    bodies: hit.bodies,
+                    witnesses: [hit.point_a, hit.point_b],
+                    frames: *frames,
+                },
+                axes: crate::math::contact_axes(hit.normal),
+                gap: hit.distance,
+                velocity: Vec3::ZERO,
+                friction: law.friction,
+                restitution: law.restitution,
+                bounce_threshold: *threshold,
+            })),
             Self::Rigid(pair) => pair.contact(mesh),
             Self::Internal(pair) => pair.contact(mesh),
         }
@@ -580,6 +594,8 @@ impl Mesh {
             hits,
             1,
             |_| frame,
+            Vec::new(),
+            None,
         )?;
         next.predict(dt, self.gravity)?;
         let forces = self.project_coupled(
@@ -605,6 +621,7 @@ impl Mesh {
         let mut result = CoupledContacts::default();
         for (pair, force) in pairs.into_iter().zip(forces) {
             match pair {
+                ConstraintPair::Bodies(..) => unreachable!("one rigid body"),
                 ConstraintPair::Rigid(pair) => {
                     result.rigid.push(RigidContact { force, ..pair.hit })
                 }
@@ -629,6 +646,8 @@ impl Mesh {
         hits: Vec<([usize; 3], crate::geometry::Contact)>,
         split: usize,
         frame: impl Fn(usize) -> Frame,
+        body_hits: Vec<([usize; 4], crate::geometry::Contact)>,
+        body_material: Option<SurfaceMaterial>,
     ) -> Result<Vec<ConstraintPair>, Error> {
         let internal = if skin_material.is_some() && radius > 0. && faces.len() > 1 {
             skin.indexed_xyz_contacts(None, [eb; 2], [radius; 2], None)
@@ -637,8 +656,24 @@ impl Mesh {
             Vec::new()
         };
         let mut pairs = Vec::with_capacity(hits.len() + internal.len());
-        for (pair, hit) in children.ordered_contacts(hits, internal, split) {
+        for (pair, hit) in children.ordered_contacts(hits, internal, split, body_hits) {
             match pair {
+                SurfacePair::Bodies(a, b, i, j) => {
+                    pairs.push(ConstraintPair::Bodies(
+                        RigidPairContact {
+                            bodies: [a, b],
+                            faces: [i, j],
+                            point_a: hit.point_a,
+                            point_b: hit.point_b,
+                            normal: hit.normal,
+                            distance: hit.depth,
+                            force: Vec3::ZERO,
+                        },
+                        [frame(a), frame(b)],
+                        body_material.ok_or(Error::InvalidProjection)?,
+                        bounce_threshold,
+                    ));
+                }
                 SurfacePair::Rigid(body_index, rigid_face, id) => {
                     let SurfaceMaterial {
                         friction,

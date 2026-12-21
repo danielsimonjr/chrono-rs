@@ -761,8 +761,13 @@ impl CollisionMesh {
         envelopes: [f64; 2],
         history: Option<&RigidXyzHistory>,
     ) -> Option<(IndexedHits, RigidXyzHistory)> {
-        let (hits, next) =
-            deformable.xyz_query(&[(self.clone(), frame)], [rigid, xyz], envelopes, history)?;
+        let (hits, next) = deformable.xyz_query(
+            &[(self.clone(), frame)],
+            [rigid, xyz],
+            envelopes,
+            history,
+            false,
+        )?;
         Some((
             hits.into_iter().map(|([_, i, j], h)| ([i, j], h)).collect(),
             next,
@@ -780,7 +785,22 @@ impl CollisionMesh {
         envelopes: [f64; 2],
         history: &RigidTriangleHistory,
     ) -> Option<(BodyHits, RigidTriangleHistory)> {
-        self.xyz_query(rigid, radii, envelopes, Some(history))
+        self.xyz_query(rigid, radii, envelopes, Some(history), false)
+    }
+
+    /// Preserve the direct rigid manifold's place among all skin slots.
+    /// Its witnesses are computed separately by coupled_rigid_contacts.
+    pub(crate) fn multiple_xyz_stack_contacts(
+        &self,
+        rigid: &[(CollisionMesh, Frame)],
+        radii: [f64; 2],
+        envelopes: [f64; 2],
+        history: &RigidTriangleHistory,
+    ) -> Option<(BodyHits, RigidTriangleHistory)> {
+        if rigid.len() != 2 || rigid.iter().any(|(mesh, _)| mesh.faces().len() != 1) {
+            return None;
+        }
+        self.xyz_query(rigid, radii, envelopes, Some(history), true)
     }
 
     fn xyz_query(
@@ -789,6 +809,7 @@ impl CollisionMesh {
         radii: [f64; 2],
         envelopes: [f64; 2],
         history: Option<&RigidTriangleHistory>,
+        stack: bool,
     ) -> Option<(BodyHits, RigidTriangleHistory)> {
         let split = rigid.len();
         if split > Self::MAX_ELEMENTS
@@ -818,7 +839,8 @@ impl CollisionMesh {
         charge(&mut remaining, self.vertices().len() + self.faces().len())?;
         xyz_order::append_xyz(&mut bounds, self, margins[1])?;
         let (mut dispatch, pairs) = if let Some(h) = history {
-            let (d, p) = xyz_order::Dispatch::begin(&h.proxies, &h.order, split, &bounds)?;
+            let excluded = if stack { 0 } else { split };
+            let (d, p) = xyz_order::Dispatch::begin(&h.proxies, &h.order, excluded, &bounds)?;
             (Some(d), p)
         } else {
             // Stateless one-body queries visit skin faces in index order.
@@ -831,7 +853,7 @@ impl CollisionMesh {
         let mut hits = Vec::new();
         let mut local = Vec::with_capacity(4);
         for (a, b) in pairs {
-            if a >= split {
+            if a >= split || b < split {
                 dispatch.as_mut()?.insert((a, b, 0))?;
                 continue;
             }
@@ -1313,6 +1335,59 @@ mod tests {
     }
 
     #[test]
+    fn stack_reports_physical_rigid_witnesses_before_skin_contacts() {
+        use crate::geometry::{coupled_rigid_contacts, SurfacePair};
+        let panel = |s: f64| {
+            triangle([
+                Vec3::new(-s, -s, 0.),
+                Vec3::new(2. * s, -s, 0.),
+                Vec3::new(-s, 2. * s, 0.),
+            ])
+        };
+        let (radius, envelope) = (3. * D, D / 2.);
+        let mut rigid = [
+            (
+                panel(2.),
+                Frame::new(-Vec3::Z * (2. * radius), Quat::IDENTITY),
+            ),
+            (panel(1.), I),
+        ];
+        let skin = triangle([
+            Vec3::Z * (4. * D),
+            Vec3::X * 0.25 + Vec3::Z,
+            Vec3::Y * 0.25 + Vec3::Z,
+        ]);
+        let mut history = RigidTriangleHistory::default();
+        for gap in [0., D / 4., 1., 0.] {
+            rigid[0].1.position.z = -2. * radius - gap;
+            let pair = coupled_rigid_contacts(&rigid, radius, envelope).unwrap();
+            assert_eq!(pair.len(), if gap < 1. { 3 } else { 0 });
+            let count = pair.len();
+            for (id, hit) in &pair {
+                assert_eq!(*id, [0, 1, 0, 0]);
+                assert_eq!(hit.depth, gap);
+                assert_eq!(hit.normal, Vec3::Z);
+                assert_eq!(hit.point_a.z, -radius - gap);
+                assert_eq!(hit.point_b.z, -radius);
+            }
+            let (skin_hits, next) = skin
+                .multiple_xyz_stack_contacts(&rigid, [radius, D], [envelope, D / 4.], &history)
+                .unwrap();
+            let merged = next.ordered_contacts(skin_hits, Vec::new(), 2, pair);
+            assert_eq!(merged.len(), count + 1);
+            if history.order.is_empty() {
+                assert!(merged[..count]
+                    .iter()
+                    .all(|(id, _)| *id == SurfacePair::Bodies(0, 1, 0, 0)));
+                assert_eq!(merged[count].0, SurfacePair::Rigid(1, 0, 0));
+            }
+            history = next;
+        }
+        assert!(coupled_rigid_contacts(&rigid[..1], radius, envelope).is_none());
+        assert!(coupled_rigid_contacts(&rigid, radius, f64::NAN).is_none());
+    }
+
+    #[test]
     fn internal_witness_between_two_rigid_bodies_keeps_its_dispatcher_slot() {
         use crate::geometry::SurfacePair::{Internal, Rigid};
         let base = [
@@ -1357,7 +1432,7 @@ mod tests {
             let internal = skin
                 .indexed_xyz_contacts(None, [0.; 2], [D; 2], None)
                 .unwrap();
-            let hits = next.ordered_contacts(rigid, internal, bodies.len());
+            let hits = next.ordered_contacts(rigid, internal, bodies.len(), Vec::new());
             assert_eq!(
                 hits.iter().map(|(pair, _)| pair).collect::<Vec<_>>(),
                 [&Rigid(1, 0, 1), &Internal(0, 1), &Rigid(0, 1, 1)]

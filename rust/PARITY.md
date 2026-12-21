@@ -3049,8 +3049,8 @@ Across 64 steps at each of friction 0 and 0.5, the C++ reference records
 901 contacts, including 438 carrying load. The native and Wasm tests
 compare node and body motion, contacts and reactions. The supports
 exclude one another and share one contact law with the deformable faces.
-The next test varies the materials. Rigid-to-rigid coupling in this
-projection remains open.
+The next test varies the materials. The stack case below adds rigid-to-rigid
+contact for two single-face bodies.
 
 ### Different contact materials on moving supports
 
@@ -3067,6 +3067,24 @@ At a bounce threshold of 1/256 m/s, Chrono reports 449 contacts over
 support 1 and 28 are internal. Steps 33 and 34 have only internal loads.
 The Rust and Wasm replays check the same motion, witnesses and reactions.
 Each body still has one material across all its faces.
+
+### Rigid pair carrying a deformable surface
+
+Run `bash src/tests/rust/fea-bullet-stack.sh BUILD OUT` and compare
+`OUT/cpp.csv` with `rust/tests/fea-bullet-stack.csv`. The lower triangle
+weighs 8 kg and the upper one 12 kg. Three bar ends load the upper
+triangle. Both rigid bodies can translate and rotate. Chrono injects
+the three rigid pair contacts before the three upper-to-XYZ contacts.
+With only four PSOR iterations per step the reactions depend on that
+order. Both rigid bodies receive impulses from the same solve as the
+bar ends.
+
+The native and Wasm tests replay 64 steps each at friction 0 and 0.5
+with zero restitution. The upper-to-XYZ contacts disappear after step 44.
+All 384 rigid pair contacts and 264 surface contacts are checked, including
+454 carrying load. The tests compare incoming witnesses, forces, torques
+and motion. This case does not establish parity for more than two rigid
+bodies, multiple faces per rigid body or simultaneous self-contact.
 
 ### Crossing a deforming seam
 

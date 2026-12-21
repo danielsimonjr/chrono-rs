@@ -1602,9 +1602,11 @@ function meshApi(wasm, gravity) {
         return { record, vertexCount, rigidCount };
     }
     function stepRigid(dt, body, faces, radii, material, options, kind) {
-        const multiple = kind === "triangles" || kind === "meshes" || kind === "combinedMeshes" || kind === "materialMeshes";
+        const stack = kind === "stack";
+        const multiple = stack || kind === "triangles" || kind === "meshes"
+            || kind === "combinedMeshes" || kind === "materialMeshes";
         const indexed = kind !== "triangle" && kind !== "triangles";
-        const separate = kind === "materials" || kind === "materialMeshes";
+        const separate = stack || kind === "materials" || kind === "materialMeshes";
         const combined = kind === "combined" || kind === "combinedMeshes" || separate;
         check(Object.prototype.toString.call(options) === "[object Object]" && Array.isArray(faces));
         const { envelopes = [0, 0], restitution, bounceThreshold, ...projection } = options;
@@ -1612,7 +1614,8 @@ function meshApi(wasm, gravity) {
         const impact = indexed || multiple || restitution !== undefined || bounceThreshold !== undefined;
         const extended = impact || pair[0] > 0 || pair[1] > 0;
         let step;
-        if (multiple && separate) step = wasm.mesh_step_rigid_meshes_with_materials;
+        if (stack) step = wasm.mesh_step_rigid_stack;
+        else if (multiple && separate) step = wasm.mesh_step_rigid_meshes_with_materials;
         else if (multiple && combined) step = wasm.mesh_step_rigid_meshes_with_self_contact;
         else if (multiple) step = indexed ? wasm.mesh_step_rigid_meshes : wasm.mesh_step_rigid_triangles;
         else if (separate) step = wasm.mesh_step_rigid_mesh_with_materials;
@@ -1624,12 +1627,13 @@ function meshApi(wasm, gravity) {
         check(typeof step === "function");
         if (multiple) check(Array.isArray(body) && body.length >= 1 && body.length <= 256);
         const bodyCount = multiple ? body.length : 1, faceCount = faces.length;
+        if (stack) check(bodyCount === 2);
         const records = [], layouts = [];
         let vertices = 0, rigidFaces = 0, bodyWidth = 0;
         for (let i = 0; i < bodyCount; i++) {
             const input = multiple ? body[i] : body;
             const { record, vertexCount, rigidCount } =
-                rigidBodyInput(input, indexed, 65536 - vertices, 65536 - rigidFaces);
+                rigidBodyInput(input, indexed, 65536 - vertices, stack ? 1 : 65536 - rigidFaces);
             vertices += vertexCount;
             rigidFaces += rigidCount;
             if (multiple && indexed) {
@@ -1643,7 +1647,8 @@ function meshApi(wasm, gravity) {
         }
         const maxHits = 4 * rigidFaces * faceCount;
         const maxSelfHits = combined ? 2 * faceCount * (faceCount - 1) : 0;
-        const { code, settings } = projectionOptions(dt, maxHits + maxSelfHits, projection);
+        const maxPairHits = stack ? 4 : 0;
+        const { code, settings } = projectionOptions(dt, maxHits + maxSelfHits + maxPairHits, projection);
         check(explicitMethods[code] === "explicit");
         const [rigidRadius, meshRadius] = edgeRadii(undefined, radii);
         const contact = extended ? pair : [], coefficients = [];
@@ -1667,15 +1672,18 @@ function meshApi(wasm, gravity) {
         const counts = multiple ? [bodyCount, faceCount] : indexed ? [vertices, rigidFaces, faceCount] : [faceCount];
         const size = step(dt, ...counts, rigidRadius, meshRadius, ...contact, ...settings);
         const stride = 16 + Number(indexed) + Number(multiple);
-        const start = bodyWidth + (combined ? 2 : 0), selfStride = meshContactWidth + 3;
-        check(size >= start && size <= start + stride * maxHits + selfStride * maxSelfHits);
+        const start = bodyWidth + (combined ? 2 : 0) + Number(stack);
+        const selfStride = meshContactWidth + 3, pairStride = 17;
+        check(size >= start && size <= start + stride * maxHits + selfStride * maxSelfHits + pairStride * maxPairHits);
         const data = geometryResult(wasm, size);
         const count = combined ? data[bodyWidth] : (size - start) / stride;
         const selfCount = combined ? data[bodyWidth + 1] : 0;
+        const pairCount = stack ? data[bodyWidth + 2] : 0;
         check(Number.isInteger(count) && count >= 0 && count <= maxHits);
         check(Number.isInteger(selfCount) && selfCount >= 0 && selfCount <= maxSelfHits);
-        const selfStart = start + stride * count;
-        check(size === selfStart + selfStride * selfCount);
+        check(Number.isInteger(pairCount) && pairCount >= 0 && pairCount <= maxPairHits);
+        const selfStart = start + stride * count, pairStart = selfStart + selfStride * selfCount;
+        check(size === pairStart + pairStride * pairCount);
         const triple = i => [data[i], data[i + 1], data[i + 2]];
         const updated = layouts.map(({ base, state, vertexCount, rigidCount }) => {
             const result = {
@@ -1703,6 +1711,16 @@ function meshApi(wasm, gravity) {
             const j = selfStart + i * selfStride;
             return { ...meshContact(data, j, triple), force: triple(j + meshContactWidth) };
         });
+        if (stack) {
+            result.pairs = Array.from({ length: pairCount }, (_, i) => {
+                const j = pairStart + i * pairStride;
+                const bodies = [index(data[j], bodyCount), index(data[j + 1], bodyCount)];
+                check(bodies[0] !== bodies[1]);
+                const faces = bodies.map((id, k) => index(data[j + 2 + k], layouts[id].rigidCount));
+                return { bodies, faces, pointA: triple(j + 4), pointB: triple(j + 7), normal: triple(j + 10),
+                    distance: data[j + 13], force: triple(j + 14) };
+            });
+        }
         return result;
     }
     const reset = (g = [0, 0, 0]) => {
@@ -1850,6 +1868,10 @@ function meshApi(wasm, gravity) {
         // One material per body, followed by the deformable surface material.
         stepRigidMeshesWithMaterials(dt, bodies, faces, radii, materials, options = {}) {
             return stepRigid(dt, bodies, faces, radii, materials, options, "materialMeshes");
+        },
+        // Include direct contact between two one-face rigid bodies.
+        stepRigidStack(dt, bodies, faces, radii, materials, options = {}) {
+            return stepRigid(dt, bodies, faces, radii, materials, options, "stack");
         },
         stepRigidMesh(dt, body, faces, radii, friction, options = {}) {
             return stepRigid(dt, body, faces, radii, friction, options, "mesh");

@@ -2605,6 +2605,23 @@ deformable surface. The second uses 0.35 and 0.25. Self-contact uses
 0.35 and 0.4. The result includes both `contacts` and `selfContacts`.
 The plates exclude each other.
 
+### Two rigid triangles carrying a deformable surface
+
+Use `Mesh::step_rigid_stack` or `mesh.stepRigidStack` to enable contact
+between two rigid bodies in the deformable solve. The arguments match
+`stepRigidMeshesWithMaterials`, with exactly two indexed bodies and one
+face per body. The first radius and envelope apply to both rigid bodies.
+The second radius and envelope apply to the deformable faces. Supply
+three materials in body order with the deformable material last.
+
+Rust returns `StackContacts` with the usual `MultipleContacts` in
+`surface` and the rigid pair records in `pairs`. JavaScript adds `pairs`
+to the usual `{ bodies, contacts, selfContacts }` result. For each pair,
+`bodies` and `faces` identify the two participants in registration order.
+The normal points from A to B. Apply the reported world force to B at
+`pointB` and its negative to A at `pointA` when calculating net loads.
+Both impulses are already included in the updated motion.
+
 ### Tracking contact order across frames
 
 For a pair of deforming surfaces that separate and return, keep one

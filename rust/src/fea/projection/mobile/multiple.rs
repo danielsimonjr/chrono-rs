@@ -16,6 +16,26 @@ pub struct MultipleContacts {
     pub internal: Vec<(TriangleContact, Vec3)>,
 }
 
+/// A rigid pair in body registration order. The normal points from A to B.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RigidPairContact {
+    pub bodies: [usize; 2],
+    pub faces: [usize; 2],
+    pub point_a: Vec3,
+    pub point_b: Vec3,
+    pub normal: Vec3,
+    pub distance: f64,
+    /// World force on B at point_b. A receives the opposite force at point_a.
+    pub force: Vec3,
+}
+
+/// Contacts from one simultaneous rigid and deformable solve.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StackContacts {
+    pub surface: MultipleContacts,
+    pub pairs: Vec<RigidPairContact>,
+}
+
 /// Proxy order for a fixed sequence of rigid meshes and deformable faces.
 /// Keep the same body indices across steps, including during free flight.
 #[derive(Clone, Debug, Default)]
@@ -25,6 +45,7 @@ pub struct RigidTriangleHistory {
     radii: [f64; 2],
     envelopes: [f64; 2],
     proxies: geometry::RigidTriangleHistory,
+    stack: bool,
 }
 
 impl RigidTriangleHistory {
@@ -114,7 +135,9 @@ impl Mesh {
                 settings,
                 history,
                 false,
+                None,
             )?
+            .surface
             .rigid)
     }
 
@@ -150,7 +173,9 @@ impl Mesh {
             settings,
             history,
             true,
+            None,
         )
+        .map(|result| result.surface)
     }
 
     /// Supply one material per rigid mesh in body order, then the deformable material.
@@ -190,6 +215,48 @@ impl Mesh {
             settings,
             history,
             true,
+            None,
+        )
+        .map(|result| result.surface)
+    }
+
+    /// Couple two single-triangle rigid bodies with each other and an XYZ surface.
+    /// Supply materials in body order followed by the deformable material.
+    /// Both rigid bodies use the first radius and envelope.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_rigid_stack(
+        &mut self,
+        dt: f64,
+        bodies: &mut [RigidMesh],
+        faces: &[[usize; 3]],
+        radii: [f64; 2],
+        envelopes: [f64; 2],
+        materials: &[SurfaceMaterial],
+        bounce_threshold: f64,
+        settings: Projection,
+        history: &mut RigidTriangleHistory,
+    ) -> Result<StackContacts, Error> {
+        let [a, b, skin] = materials else {
+            return Err(Error::InvalidProjection);
+        };
+        if bodies.len() != 2 || bodies.iter().any(|m| m.faces.len() != 1) {
+            return Err(Error::InvalidProjection);
+        }
+        let skin = skin.chrono()?;
+        let rigid = [a.chrono()?, b.chrono()?];
+        self.step_rigid_batch(
+            dt,
+            bodies,
+            faces,
+            radii,
+            envelopes,
+            skin,
+            |i| rigid[i].compose(skin),
+            bounce_threshold,
+            settings,
+            history,
+            true,
+            Some(rigid[0].compose(rigid[1])),
         )
     }
 
@@ -207,7 +274,8 @@ impl Mesh {
         settings: Projection,
         history: &mut RigidTriangleHistory,
         include_self: bool,
-    ) -> Result<MultipleContacts, Error> {
+        body_material: Option<SurfaceMaterial>,
+    ) -> Result<StackContacts, Error> {
         if !(1..=256).contains(&bodies.len()) {
             return Err(Error::InvalidProjection);
         }
@@ -257,19 +325,26 @@ impl Mesh {
             next.push(motion);
         }
         let empty = geometry::RigidTriangleHistory::default();
-        let prior = if history.faces == faces
+        let reuse = history.faces == faces
             && history.radii == radii
             && history.envelopes == envelopes
             && same_geometry
-        {
-            &history.proxies
-        } else {
-            &empty
-        };
+            && history.stack == body_material.is_some();
+        let prior = if reuse { &history.proxies } else { &empty };
         let [ea, eb] = envelopes.map(|e| f64::from(e as f32));
-        let (hits, proxies) = skin
-            .multiple_xyz_contacts(&rigid, radii, [ea, eb], prior)
-            .ok_or(Error::InvalidProjection)?;
+        let (hits, proxies, body_hits) = if body_material.is_some() {
+            let (hits, proxies) = skin
+                .multiple_xyz_stack_contacts(&rigid, radii, [ea, eb], prior)
+                .ok_or(Error::InvalidProjection)?;
+            let body_hits = geometry::coupled_rigid_contacts(&rigid, radii[0], ea)
+                .ok_or(Error::InvalidProjection)?;
+            (hits, proxies, body_hits)
+        } else {
+            let (hits, proxies) = skin
+                .multiple_xyz_contacts(&rigid, radii, [ea, eb], prior)
+                .ok_or(Error::InvalidProjection)?;
+            (hits, proxies, Vec::new())
+        };
         let pairs = self.surface_constraints(
             &skin,
             faces,
@@ -282,6 +357,8 @@ impl Mesh {
             hits,
             rigid.len(),
             |i| rigid[i].1,
+            body_hits,
+            body_material,
         )?;
         let forces = self.project_coupled(
             dt,
@@ -305,13 +382,20 @@ impl Mesh {
         history.radii = radii;
         history.envelopes = envelopes;
         history.proxies = proxies;
-        let mut result = MultipleContacts::default();
+        history.stack = body_material.is_some();
+        let mut result = StackContacts::default();
         for (pair, force) in pairs.into_iter().zip(forces) {
             match pair {
+                ConstraintPair::Bodies(hit, ..) => {
+                    result.pairs.push(RigidPairContact { force, ..hit })
+                }
                 ConstraintPair::Rigid(pair) => result
+                    .surface
                     .rigid
                     .push((pair.body_index, RigidContact { force, ..pair.hit })),
-                ConstraintPair::Internal(pair) => result.internal.push((pair.contact, force)),
+                ConstraintPair::Internal(pair) => {
+                    result.surface.internal.push((pair.contact, force))
+                }
             }
         }
         Ok(result)
