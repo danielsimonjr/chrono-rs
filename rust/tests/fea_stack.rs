@@ -1235,6 +1235,101 @@ fn linked_nodes_and_the_rigid_support_share_the_load_in_one_solve() {
 }
 
 #[test]
+fn linked_patches_follow_a_filtered_plate_while_the_rigid_tip_spins_up() {
+    // The patches meet at coincident nodes 0 and 3. Only one patch can
+    // contact the driven plate, and neither patch can contact the tip.
+    let p = Vec3::Z * 0.125;
+    let x = Vec3::X * 0.25;
+    let y = Vec3::Y * 0.25;
+    let initial = suspended_mesh(&[p, p + x, p + y, p, p - x, p - y], 3);
+    let mut plate = support(1., 0., 8., 2.);
+    plate.velocity = Vec3::Z * 0.125;
+    plate.angular_velocity = Vec3::Z / 256.;
+    let tip = RigidMesh {
+        vertices: vec![Vec3::ZERO, Vec3::X + Vec3::Z, Vec3::Y + Vec3::Z],
+        ..support(1., 2. * RADII[0], 8., 2.)
+    };
+    let rigid = [RADII[0], ENVELOPES[0]];
+    let skin = [RADII[1], ENVELOPES[1]];
+    for (enabled, reaction) in [(0, -48.), (1, 40.)] {
+        let mut filters = [(0, ALL_FAMILIES), (1, 1), (2, 0), (3, 0)];
+        filters[2 + enabled].1 = 1;
+        let step =
+            |mesh: &mut Mesh, bodies: &mut [RigidMesh], history: &mut RigidTriangleHistory| {
+                mesh.step_rigid_stack_resistance_linked(
+                    DT,
+                    bodies,
+                    &PATCHES,
+                    &[[0, 3]],
+                    &[rigid, rigid, skin, skin],
+                    &[material(0., 0.); 4],
+                    &[SurfaceCompliance::default(); 4],
+                    &[0.; 4],
+                    &[RESISTANCE; 4],
+                    &filters,
+                    &[true, false],
+                    0.,
+                    Projection::default(),
+                    history,
+                )
+            };
+        let original = [plate.clone(), tip.clone()];
+        let mut bodies = original.clone();
+        let mut history = RigidTriangleHistory::default();
+
+        // The link halves node 3's free displacement of 2 m, collapsing
+        // both bars after the prescribed pose and impulses were computed.
+        let mut trial = initial.clone();
+        trial.set_load(0, Vec3::ZERO).unwrap();
+        trial.set_load(3, Vec3::Z * (4. / (DT * DT))).unwrap();
+        let before = trial.clone();
+        assert_eq!(
+            step(&mut trial, &mut bodies, &mut history),
+            Err(Error::DegenerateBar)
+        );
+        assert_same_mesh(&trial, &before);
+        assert_eq!(bodies, original);
+
+        let mut mesh = initial.clone();
+        let (hits, forces) = step(&mut mesh, &mut bodies, &mut history).unwrap();
+        assert_eq!(mesh.time(), DT);
+        assert_eq!(bodies[0].position, plate.velocity * DT);
+        let angle = plate.angular_velocity.z * DT;
+        let axis = Vec3::new(angle.cos(), angle.sin(), 0.);
+        assert!((bodies[0].rotation.rotate(Vec3::X) - axis).norm() < 1e-13);
+
+        // At the center the rigid tip sticks in spin. The required
+        // 1 N m is below the 128 N × 1/64 m spin limit.
+        assert_eq!(hits.pairs.len(), 1);
+        let pair = hits.pairs[0];
+        assert_eq!(pair.bodies, [0, 1]);
+        assert!((pair.force - Vec3::Z * 128.).norm() < 1e-12);
+        assert!((pair.torque - Vec3::Z).norm() < 1e-12);
+        assert!((bodies[1].velocity - plate.velocity).norm() < 1e-13);
+        assert!((bodies[1].angular_velocity - plate.angular_velocity).norm() < 1e-13);
+
+        // Each linked node needs 32 N for acceleration plus 8 or 16 N
+        // to offset its load. The masked corner receives only link force.
+        assert_eq!(forces.len(), 1);
+        assert!((forces[0] - Vec3::Z * reaction).norm() < 1e-12);
+        for id in [0, 3] {
+            assert!((mesh.node(id).unwrap().velocity.z - plate.velocity.z).abs() < 1e-13);
+        }
+        assert!(hits.surface.internal.is_empty());
+        assert_eq!(hits.surface.rigid.len(), 3);
+        for (body, hit) in hits.surface.rigid {
+            assert_eq!((body, hit.face), (0, PATCHES[enabled]));
+            let load = if hit.point_a == Vec3::Z * RADII[0] {
+                88.
+            } else {
+                [40., 48.][enabled]
+            };
+            assert!((hit.force - Vec3::Z * load).norm() < 1e-12);
+        }
+    }
+}
+
+#[test]
 fn sparse_compounds_keep_the_single_centered_impact() {
     let radius = 1. / 16.;
     let floor = support(1., 0., 8., 2.);

@@ -2981,6 +2981,27 @@ zero spinning length, Chrono skips the spin limit and the spin row
 can still transmit torque. Set both lengths to zero to disable the
 angular rows entirely.
 
+To tie XYZ nodes while using per-face materials, collision filters or
+prescribed motion, use `Mesh::step_rigid_stack_resistance_linked` or
+`mesh.stepRigidStackResistanceLinked`. Insert the node pairs immediately
+after the deformable faces in the resistance call. You can leave rolling
+and spinning at zero when you only need sliding contact.
+
+```js
+const tied = mesh.stepRigidStackResistanceLinked(
+    dt, plates, [[0, 1, 2], [3, 4, 5]], [[0, 6]], faceMargins, surfaces,
+    surfaces.map(() => [0, 0x7fff]), [true, false],
+);
+plates = tied.bodies;
+const reaction = tied.linkForces[0]; // World force on node 0 from node 6
+```
+
+This example requires an additional node 6. As in the shared-radius
+linked step, Rust returns the contacts and a vector of reaction forces.
+Each sweep solves the links first, then sliding contacts and finally
+rigid contacts with angular resistance. The three rows per link count
+toward the same Wasm budget as the contact rows.
+
 ### Tracking contact order across frames
 
 For a pair of deforming surfaces that separate and return, keep one

@@ -588,6 +588,7 @@ impl Mesh {
             dt,
             bodies,
             faces,
+            &[],
             margins,
             materials,
             SurfaceProperties::default(),
@@ -597,6 +598,7 @@ impl Mesh {
             settings,
             history,
         )
+        .map(|(contacts, _)| contacts)
     }
 
     /// Like [Self::step_rigid_stack_kinematic] with one compliance record per
@@ -620,6 +622,7 @@ impl Mesh {
             dt,
             bodies,
             faces,
+            &[],
             margins,
             materials,
             SurfaceProperties {
@@ -633,6 +636,7 @@ impl Mesh {
             settings,
             history,
         )
+        .map(|(contacts, _)| contacts)
     }
 
     /// Like [Self::step_rigid_stack_compliant] with a cohesion impulse
@@ -657,6 +661,7 @@ impl Mesh {
             dt,
             bodies,
             faces,
+            &[],
             margins,
             materials,
             SurfaceProperties {
@@ -670,6 +675,7 @@ impl Mesh {
             settings,
             history,
         )
+        .map(|(contacts, _)| contacts)
     }
 
     /// Like [Self::step_rigid_stack_cohesive] with one resistance per body
@@ -692,10 +698,52 @@ impl Mesh {
         settings: Projection,
         history: &mut RigidTriangleHistory,
     ) -> Result<StackContacts, Error> {
+        self.step_rigid_stack_resistance_linked(
+            dt,
+            bodies,
+            faces,
+            &[],
+            margins,
+            materials,
+            compliance,
+            cohesion,
+            resistance,
+            filters,
+            kinematic,
+            bounce_threshold,
+            settings,
+            history,
+        )
+        .map(|(contacts, _)| contacts)
+    }
+
+    /// As in [Self::step_rigid_stack_resistance], with bilateral XYZ ties
+    /// solved before the contact rows in each sweep. The second result gives
+    /// the world force on the first node of each link in input order, as in
+    /// [Self::step_rigid_stack_linked].
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_rigid_stack_resistance_linked(
+        &mut self,
+        dt: f64,
+        bodies: &mut [RigidMesh],
+        faces: &[[usize; 3]],
+        links: &[[usize; 2]],
+        margins: &[[f64; 2]],
+        materials: &[SurfaceMaterial],
+        compliance: &[SurfaceCompliance],
+        cohesion: &[f64],
+        resistance: &[SurfaceResistance],
+        filters: &[(u8, u16)],
+        kinematic: &[bool],
+        bounce_threshold: f64,
+        settings: Projection,
+        history: &mut RigidTriangleHistory,
+    ) -> Result<(StackContacts, Vec<Vec3>), Error> {
         self.step_prescribed(
             dt,
             bodies,
             faces,
+            links,
             margins,
             materials,
             SurfaceProperties {
@@ -717,6 +765,7 @@ impl Mesh {
         dt: f64,
         bodies: &mut [RigidMesh],
         faces: &[[usize; 3]],
+        links: &[[usize; 2]],
         margins: &[[f64; 2]],
         materials: &[SurfaceMaterial],
         properties: SurfaceProperties<'_>,
@@ -725,7 +774,7 @@ impl Mesh {
         bounce_threshold: f64,
         settings: Projection,
         history: &mut RigidTriangleHistory,
-    ) -> Result<StackContacts, Error> {
+    ) -> Result<(StackContacts, Vec<Vec3>), Error> {
         if !properties.valid(materials.len()) {
             return Err(Error::InvalidProjection);
         }
@@ -754,12 +803,12 @@ impl Mesh {
                 poses.push((i, position, rotation));
             }
         }
-        let (result, _) = self.filtered_batch(
+        let result = self.filtered_batch(
             properties,
             dt,
             bodies,
             faces,
-            &[],
+            links,
             margins,
             materials,
             filters,

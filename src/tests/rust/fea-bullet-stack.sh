@@ -41,6 +41,8 @@
 # to each fixed-case hit. Body torque records the force moment alone.
 # OUT/linked.csv appends the extra node's position, velocity and the
 # ChLinkNodeNode reaction force on the first skin node to the cpp layout.
+# OUT/resistance-linked.csv adds the same nine trailing link fields
+# to resistance.csv, retaining its fixed support and 17 fields per hit.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -158,8 +160,8 @@ void run(double mu, const std::string& mode) {
     const bool margins = mode == "--margins";
     const bool compliant = mode == "--compliance";
     const bool cohesive = mode == "--cohesion";
-    const bool linked = mode == "--linked";
-    const bool resistance = mode == "--resistance";
+    const bool linked = mode == "--linked" || mode == "--resistance-linked";
+    const bool resistance = mode == "--resistance" || mode == "--resistance-linked";
     const bool fixed = mode == "--fixed" || compliant || cohesive || resistance;
     const bool rotating = mode == "--rotating";
     const bool kinematic = rotating || mode == "--kinematic";
@@ -506,8 +508,9 @@ void run(double mu, const std::string& mode) {
         } else {
             const int last_node_hit = cohesive ? 55 : compliant ? 47 :
                                       fixed || kinematic ? 46 : active == 2 ? 44 : 45;
-            // The tied corner stays within the contact envelope for three extra steps.
-            const int remaining = step <= last_node_hit ? 3 : (linked && step <= 47 ? 1 : 0);
+            // Only the tied corner remains in the envelope after the others leave.
+            const int last_tied_hit = resistance ? 53 : 47;
+            const int remaining = step <= last_node_hit ? 3 : (linked && step <= last_tied_hit ? 1 : 0);
             if (hits.size() != 3 * (active - 1) + remaining)
                 throw std::runtime_error("Unexpected contact timing");
         }
@@ -556,7 +559,9 @@ void run(double mu, const std::string& mode) {
                 // Bullet visits child 1 first, giving upper corners 1, 2, 0.
                 const auto local = rotation[1].RotateBack(hit.high - center[1]);
                 const int corner = local.x() > 0. ? 1 : local.y() > 0. ? 2 : 0;
-                if (corner != (k + 1) % 3)
+                // Rolling contacts follow the remaining XYZ hits.
+                const size_t first_rigid = resistance ? hits.size() - 3 : 0;
+                if (corner != (k - first_rigid + 1) % 3)
                     throw std::runtime_error("Unexpected compound corner order");
             }
             if (split == Split::Both) {
@@ -724,3 +729,4 @@ awk -F, 'BEGIN {OFS=","} {for(i=NF-56; i<=NF-19; i++) $i=$(i+19); NF-=19; print}
 "$out/stack" --cohesion > "$out/cohesion.csv"
 "$out/stack" --resistance > "$out/resistance.csv"
 "$out/stack" --linked > "$out/linked.csv"
+"$out/stack" --resistance-linked > "$out/resistance-linked.csv"

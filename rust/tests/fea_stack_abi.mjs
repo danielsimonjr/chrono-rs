@@ -76,6 +76,11 @@ function stepResistance(packet, filters, prescribed, faces = 2) {
         1 / 256, 0.75, 1 / 256, 4, 1, 1, 0);
 }
 
+function stepResistanceLinked(packet, links, iterations = 4, tolerance = 0) {
+    return invoke(packet, wasm.mesh_step_rigid_stack_resistance_linked, dt, 2, 2, links,
+        1 / 256, 0.75, 1 / 256, iterations, 1, 1, tolerance);
+}
+
 // An unused vertex makes the two body records different lengths.
 const lower = body(2, -3 / 16, [0, 0, 0]), upper = body(1, 0);
 // The two deformable faces are followed by material pairs for both bodies and the skin.
@@ -243,28 +248,30 @@ assert.deepEqual(snapshot(), before);
     reversed.slice(-6).forEach((v, i) => assert.ok(v === -out[first.length + i]));
 }
 
-// Each link and each of the nine actual contacts consumes three rows.
-// A loose tolerance stops early, but the full requested budget must fit.
-{
+// Each link adds three rows to the active contact rows. A loose
+// tolerance stops early, but the full requested budget must fit.
+function checkLinkBudget(run, input, contactRows, outputLength) {
     const count = 325;
     const extra = Array.from({ length: count }, (_, i) => [i + 4, 0, 0]);
     setup([...nodes, ...extra]);
     const links = extra.flatMap((p, i) => [6 + i, wasm.mesh_node(...p, 1)]);
-    const packet = [...input, ...links], limit = Math.floor(1e8 / (3 * (count + 9)));
+    const packet = [...input, ...links], limit = Math.floor(1e8 / (3 * count + contactRows));
     const saved = snapshot();
-    assert.equal(stepLinked(packet, count, limit + 1, 1e6), -1);
+    assert.equal(run(packet, count, limit + 1, 1e6), -1);
     assert.deepEqual(snapshot(), saved);
-    const out = stepLinked(packet, count, limit, 1e6);
-    assert.equal(out.length, first.length + 3 * count);
+    const out = run(packet, count, limit, 1e6);
+    assert.equal(out.length, outputLength + 3 * count);
     assert.deepEqual(out.slice(start, start + 3), [3, 3, 3]);
     assert.equal(wasm.mesh_time(), dt);
     // Each isolated pin counters 8 N and recovers at the 1/256 m/s
     // limit, adding 2 kg * (1/256 m/s) / dt = 1 N.
-    for (let i = first.length; i < out.length; i += 3) {
+    for (let i = outputLength; i < out.length; i += 3) {
         assert.equal(Math.hypot(out[i], out[i + 1]), 0);
         assert.equal(out[i + 2], 9);
     }
+    return out.slice(0, outputLength);
 }
+checkLinkBudget(stepLinked, input, 9 * 3, first.length);
 
 // Per-surface pairs go between the skin IDs and the material pairs.
 // Repeating the shared margins reproduces the original two steps exactly.
@@ -532,6 +539,45 @@ assert.deepEqual(snapshot(), after);
         assert.ok(out.slice(k + 17, k + 20).every(x => x === 0));
     }
     assert.deepEqual(snapshot(), before);
+}
+
+// Links follow the prescribed flags. Their forces follow the last
+// 20-value pair record, including its rolling and spinning torque.
+{
+    const floor = lower.with(-4, 1 / 8).with(-1, 1 / 4);
+    const law = [0, 0, 0, 0, 0, 0, 0.25, 0.25, 0, 0];
+    const surfaces = [...floor, ...upper, ...tail.slice(0, 6), ...repeated, ...Array(4).fill(law).flat()];
+    const flags = [1, 0], packet = [...surfaces, ...faceOpen, ...flags];
+    setup();
+    const expected = stepResistance(surfaces, faceOpen, flags);
+    setup();
+    const saved = snapshot();
+    const linked = [...packet, 0, 3, 1, 4];
+    for (const bad of [linked.slice(0, -1), [...linked, 0], linked.with(-5, 2),
+        linked.with(-4, 0.5), linked.with(-2, -1), linked.with(-1, 12), linked.with(-1, 1)]) {
+        assert.equal(stepResistanceLinked(bad, 2), -1);
+    }
+    for (const n of [0, 1, 3, 33334, 0x80000002, 0xffffffff]) {
+        assert.equal(stepResistanceLinked(linked, n), -1);
+    }
+    assert.deepEqual(snapshot(), saved);
+    const retried = stepResistanceLinked(linked, 2);
+    assert.equal(retried.length, expected.length + 6);
+    assert.ok(Math.hypot(...retried.slice(-6)) > 0);
+    const accepted = snapshot();
+    setup();
+    assert.deepEqual(stepResistanceLinked(linked, 2), retried);
+    assert.deepEqual(snapshot(), accepted);
+    setup();
+    assert.deepEqual(stepResistanceLinked(packet, 0), expected);
+    // Six skin contacts take three rows each. The three rigid contacts
+    // have active resistance and require six rows each.
+    const out = checkLinkBudget(stepResistanceLinked, packet, 6 * 3 + 3 * 6, expected.length);
+    // The isolated links cannot affect the stack during the single sweep.
+    setup();
+    assert.deepEqual(out, invoke(packet, wasm.mesh_step_rigid_stack_resistance,
+        dt, 2, 2, 1 / 256, 0.75, 1 / 256, 1, 1, 1, 0));
+    assert.ok(Math.hypot(...out.slice(-3)) > 0);
 }
 
 // A rising, spinning prescribed floor touches a single tip on its axis.
