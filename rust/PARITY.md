@@ -3355,11 +3355,22 @@ remain in the collision envelope through step 47. Without compliance
 they leave after step 46. At zero friction the first vertical floor
 reaction changes from −22.7500 N to −7.9588 N with compliance.
 
-Known difference for changing contact laws. Chrono reuses constraint
-slots in callback order. A previously compliant slot can retain its
-diagonal terms when the next contact bounces or has zero normal
-compliance. Rust currently recomputes them each step. The constant
-material trajectories above do not test that transition.
+### Reused NSC constraints
+
+Run `bash src/tests/rust/fea-bullet-reuse.sh BUILD OUT` against shared
+Chrono_core and compare `OUT/cpp.csv` with `rust/tests/fea-bullet-reuse.csv`.
+The 16 two-step cases vary spin direction, insertion order, explicit
+clearing and the second impact law. The first step writes 0.225 to the
+normal constraint and 0.1125 to both tangents. Chrono retains these
+scaled terms in callback order when a contact bounces or the normal
+compliance becomes zero. This occurs with warm starting disabled.
+
+Rust and Wasm compare forces and second-step separation against C++.
+For negative spin, switching off compliance gives 135.94 N vertically
+with reuse and 356.15 N after clearing. On rebound with unchanged
+compliance the corresponding forces are 727.80 N and 1906.71 N.
+The fixture uses one rigid pair. Separate mesh tests exercise callback
+reassignment through filtering, truncation and rollback.
 
 ### Crossing a deforming seam
 

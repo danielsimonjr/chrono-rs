@@ -612,8 +612,7 @@ assert.deepEqual(withinBudget.contacts, []);
 
 // The incoming arm has zero X component. Translation moves the center
 // by dt before restitution samples the speed at that same world point.
-async function twistImpact(spin, reverse, options, compliant = false) {
-    const mesh = await createMesh(module);
+function twistImpact(mesh, spin, reverse, options, compliant = false) {
     const floor = { vertices: two[1].vertices, faces, mass: 8, inertia: [2, 3, 4],
         velocity: [1, 0, 1 / 4], angularVelocity: [0, spin, 0] };
     const tip = { vertices: [[0, 0, 0], [1, 0, 1], [0, 1, 1]], faces,
@@ -629,7 +628,7 @@ async function twistImpact(spin, reverse, options, compliant = false) {
 }
 
 for (const spin of [-1, 1]) {
-    const impact = await twistImpact(spin, false);
+    const impact = twistImpact(await createMesh(module), spin, false);
     assert.equal(impact.pairs.length, 1);
     const expected = 0.25 + 0.5 * (0.25 + spin * dt);
     assert.ok(Math.abs(impact.bodies[1].velocity[2] - expected) < 1e-12);
@@ -643,7 +642,7 @@ for (const [filename, compliant] of [["fea-bullet-twist.csv", false], ["fea-bull
     for (const [i, row] of trials.entries()) {
         const [spin, reverse, count] = row;
         assert.deepEqual([spin, reverse, count], [i < 2 ? -1 : 1, i % 2, 1]);
-        const impact = await twistImpact(spin, Boolean(reverse), projection, compliant);
+        const impact = twistImpact(await createMesh(module), spin, Boolean(reverse), projection, compliant);
         const { bodies, pairs, contacts, selfContacts } = impact;
         assert.deepEqual([pairs.length, contacts.length, selfContacts.length], [count, 0, 0]);
         const [pair] = pairs;
@@ -661,4 +660,41 @@ for (const [filename, compliant] of [["fea-bullet-twist.csv", false], ["fea-bull
         actual.forEach((value, j) => assert.ok(Math.abs(value - row[j + 3]) < 2e-12,
             `${filename} spin ${spin}, reverse ${reverse}, field ${j + 3}: ${value} vs ${row[j + 3]}`));
     }
+}
+
+// Chrono can reuse the three compliance terms from the preceding contact.
+// Compare with an explicit clear at the same pose and velocity. The Wasm
+// API exposes forces and witnesses, while CFM columns are oracle diagnostics.
+const reuseCsv = await readFile(new URL("fea-bullet-reuse.csv", import.meta.url), "utf8");
+const reuseRows = reuseCsv.trim().split("\n").map(line => line.split(",").map(Number));
+assert.equal(reuseRows.length, 16);
+for (const [i, row] of reuseRows.entries()) {
+    const [spin, reverse, clear, bounce] = row;
+    assert.equal(row.length, 17);
+    assert.deepEqual(row.slice(0, 4), [i < 8 ? -1 : 1, (i >> 2) & 1, i & 1, (i >> 1) & 1]);
+    const cfm = row.slice(4, 7);
+    assert.ok(cfm.every(value => value > 0));
+    assert.deepEqual(row.slice(7, 10), clear ? [0, 0, 0] : cfm);
+
+    const mesh = await createMesh(module);
+    const first = twistImpact(mesh, spin, Boolean(reverse), projection, true);
+    if (clear) mesh.clearRigidHistory();
+    const bodies = first.bodies.slice();
+    const tip = 1 - reverse;
+    if (bounce) bodies[tip] = { ...bodies[tip], velocity: [0, 0, -1] };
+    const law = bounce
+        ? { friction: 0.5, restitution: 0.5, ...compliance }
+        : { friction: 0.5, restitution: 0, normal: 0, tangent: 0, damping: compliance.damping };
+    const second = mesh.stepRigidStackCompliant(
+        dt, bodies, [], Array(2).fill([1 / 16, 1 / 128]), Array(2).fill(law),
+        Array(2).fill([0, 0x7fff]), [!reverse, Boolean(reverse)], { ...projection, bounceThreshold: 0 });
+    const tipForce = ({ pairs }) => {
+        assert.equal(pairs.length, 1);
+        assert.deepEqual(pairs[0].bodies, [0, 1]);
+        return pairs[0].force.map(value => reverse ? -value : value);
+    };
+    const forces = [...tipForce(first), ...tipForce(second)];
+    assert.ok(Math.abs(second.pairs[0].distance - row[10]) < 1e-13);
+    forces.forEach((value, j) => assert.ok(Math.abs(value - row[j + 11]) < 2e-12,
+        `reuse trial ${i}, field ${j + 11}: ${value} vs ${row[j + 11]}`));
 }
