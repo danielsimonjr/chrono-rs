@@ -3318,8 +3318,13 @@ Separate analytic tests combine translation and rotation. Chrono builds
 contact Jacobians at the incoming pose and samples velocity for
 restitution after prediction at the original world witness. The change
 in point velocity for a constant twist is −Δt (ω × v) in world axes.
-The Rust and Wasm tests reverse the spin to check both signs. The
-combined-motion test has no C++ trajectory fixture.
+Run `bash src/tests/rust/fea-bullet-twist.sh BUILD OUT` with a shared
+Chrono_core build to regenerate `rust/tests/fea-bullet-twist.csv` as
+`OUT/cpp.csv`. Rust and Wasm replay one frictionless step with both
+spin directions and both body insertion orders. The C++ floor has
+mass and principal inertias of 1e24 to approximate prescribed motion.
+The tip leaves at about 0.371094 or 0.378906 m/s depending on spin.
+Separate analytical tests cover rebound on a deformable skin.
 
 ### Crossing a deforming seam
 

@@ -191,3 +191,59 @@ fn fixed_support_only_constrains_corners_with_free_weight() {
         }
     }
 }
+
+#[test]
+fn skin_rebound_samples_translating_spin_axis_at_predicted_center() {
+    let restitution = 0.5;
+    let law = SurfaceMaterial { restitution, ..LAW };
+    // For the two y=0 corners, using the incoming center for restitution
+    // would put both translation directions exactly at this threshold.
+    let threshold = restitution * (0.25 + G * DT);
+    for vy in [-2., 2.] {
+        let mut stack = Stack::new();
+        stack.bodies[0].position = 8. * Vec3::X;
+        stack.bodies[1].velocity = Vec3::new(0., vy, 0.25);
+        stack.bodies[1].angular_velocity = Vec3::X;
+        let result = stack
+            .mesh
+            .step_rigid_stack_kinematic(
+                DT,
+                &mut stack.bodies,
+                &[[0, 1, 2]],
+                &[
+                    [3. / 32., 1. / 64.],
+                    [3. / 32., 1. / 64.],
+                    [1. / 32., 1. / 128.],
+                ],
+                &[law; 3],
+                &[(0, 0x7fff); 3],
+                &[true, true],
+                threshold,
+                Projection::default(),
+                &mut stack.history,
+            )
+            .unwrap();
+        assert!(result.pairs.is_empty());
+        assert_eq!(result.surface.rigid.len(), 3);
+
+        // At the incoming witness the normal row uses v_z + omega_x*y,
+        // while the impact speed uses y - vy*dt and free-fall velocity.
+        let outgoing = |y: f64| {
+            let row_speed = 0.25 + y;
+            let rebound = restitution * (row_speed - vy * DT + G * DT);
+            assert_eq!(rebound > threshold, y > 0. || vy < 0.);
+            row_speed + if rebound > threshold { rebound } else { 0. }
+        };
+        for (id, hit) in result.surface.rigid {
+            assert_eq!(id, 1);
+            let force = 2. * (outgoing(hit.point_a.y) / DT + G);
+            assert!((hit.force - force * Vec3::Z).norm() < 1e-12);
+        }
+        for i in 0..3 {
+            let node = stack.mesh.node(i).unwrap();
+            let velocity = outgoing(node.reference.y) * Vec3::Z;
+            assert!((node.velocity - velocity).norm() < 1e-12);
+            assert!((node.position - node.reference - velocity * DT).norm() < 1e-12);
+        }
+    }
+}

@@ -323,17 +323,22 @@ assert.deepEqual(lifted.slice(0, lower.length), lower.with(-11, -3 / 16 + dt / 8
 assert.ok(lifted[start - 4] > supported[start - 4]);
 assert.ok([0, 1, 2].some(i => lifted[pairStart + i * 17 + 16] > 0));
 
+const skin = nodes.slice(0, 3);
+function driveSkin(platform, materials) {
+    setup(skin);
+    for (let i = 0; i < skin.length; i++) assert.ok(wasm.mesh_load(i, 0, 0, -8));
+    const packet = [...lower, ...platform, 0, 1, 2, ...shared, ...materials];
+    const out = stepKinematic(packet, open, [1, 1], 2, 1);
+    assert.deepEqual(out.slice(start, start + 3), [3, 0, 0]);
+    return out;
+}
+
 // Drive one loaded triangle with a support rotating about Z. The vertex
 // on the axis stays at rest. At the two sliding corners the skin force
 // follows omega cross r, reversing with spin at unchanged normal load.
 for (const spin of [-1, 0, 1]) {
-    const skin = nodes.slice(0, 3);
-    setup(skin);
-    for (let i = 0; i < skin.length; i++) assert.ok(wasm.mesh_load(i, 0, 0, -8));
-    const packet = [...lower, ...upper.with(-1, spin), 0, 1, 2, ...shared, ...tail.slice(-6)];
-    const out = stepKinematic(packet, open, [1, 1], 2, 1);
+    const out = driveSkin(upper.with(-1, spin), tail.slice(-6));
     assert.equal(out[start - 1], spin);
-    assert.deepEqual(out.slice(start, start + 3), [3, 0, 0]);
     for (const [id, [x, y]] of skin.entries()) {
         const j = start + 3 + 18 * id;
         assert.deepEqual(out.slice(j, j + 8), [1, 0, 0, 1, 2, x, y, 3 / 32]);
@@ -349,6 +354,26 @@ for (const spin of [-1, 0, 1]) {
             assert.ok(Math.abs(out[j + 15 + axis] - force[axis]) < 1e-13);
             const impulse = dt * (force[axis] - (axis === 2 ? 8 : 0));
             assert.ok(Math.abs(mass * wasm.mesh_read_node(id, 3 + axis) - impulse) < 1e-13);
+        }
+    }
+}
+
+// Translate along X while lifting and spinning about Y. The support
+// velocity in the constraint uses the original center. Rebound instead
+// measures closing speed at the witness relative to the predicted center.
+for (const vx of [-1, 1]) {
+    for (const spin of [-1, 1]) {
+        const platform = upper.with(-6, vx).with(-4, 0.5).with(-2, spin);
+        const out = driveSkin(platform, [0, 0, 0, 0.75, 0, 0.5]);
+        assert.deepEqual(out.slice(start - 6, start), platform.slice(-6));
+        for (const [id, [x]] of skin.entries()) {
+            const j = start + 3 + 18 * id;
+            const mass = wasm.mesh_read_node(id, 6);
+            const incoming = 0.5 - spin * x;
+            const predicted = 0.5 - spin * (x - vx * dt);
+            const outgoing = incoming + 0.5 * (predicted + 8 * dt / mass);
+            assert.equal(wasm.mesh_read_node(id, 5), outgoing);
+            assert.deepEqual(out.slice(j + 15, j + 18), [0, 0, mass * outgoing / dt + 8]);
         }
     }
 }
