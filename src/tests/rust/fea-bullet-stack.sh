@@ -51,6 +51,8 @@
 # before steps 1 and 9 on the point mass and step 25 on the tied skin node.
 # OUT/pin.csv stops and fixes the point mass at its current position
 # before step 9 and releases it before step 25.
+# OUT/retain.csv fixes and releases the same point mass without clearing
+# the velocity at the end of step 8.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -170,7 +172,8 @@ void run(double mu, const std::string& mode) {
     const bool cohesive = mode == "--cohesion";
     const bool live_mass = mode == "--live-mass";
     const bool set_velocity = mode == "--velocity";
-    const bool pin = mode == "--pin";
+    const bool retain = mode == "--retain";
+    const bool pin = retain || mode == "--pin";
     const bool point_mass = pin || set_velocity || live_mass || mode == "--point-mass";
     const bool linked = point_mass || mode == "--linked" || mode == "--resistance-linked";
     const bool resistance = mode == "--resistance" || mode == "--resistance-linked";
@@ -383,7 +386,7 @@ void run(double mu, const std::string& mode) {
         }
         const bool pinned = pin && step >= 9 && step < 25;
         if (pin && (step == 9 || step == 25)) {
-            if (pinned)
+            if (pinned && !retain)
                 extra->SetPosDt(VNULL);
             extra->SetFixed(pinned);
             // Refresh the mesh DOF count and solver offsets after toggling the node.
@@ -546,7 +549,8 @@ void run(double mu, const std::string& mode) {
             // cases it is the last one to leave.
             const int last_tied_hit = resistance ? 53 : set_velocity ? 48 :
                                       point_mass && !live_mass ? 49 : 47;
-            const int remaining = pin ? (step <= 41 ? 3 : step <= 44 ? 2 : 0) :
+            const int last_full = retain ? 43 : 41;
+            const int remaining = pin ? (step <= last_full ? 3 : step <= 44 ? 2 : 0) :
                                   step <= last_node_hit ? 3 : (linked && step <= last_tied_hit ? 1 : 0);
             if (hits.size() != 3 * (active - 1) + remaining)
                 throw std::runtime_error("Unexpected contact timing");
@@ -638,7 +642,8 @@ void run(double mu, const std::string& mode) {
             const auto reaction = link->GetReactionOnNode1();
             loads[0] += reaction;
             if (pinned) {
-                if (extra->GetPos() != extra_position || extra->GetPosDt() != VNULL)
+                if (extra->GetPos() != extra_position || extra->GetPosDt() != extra_velocity ||
+                    (extra_velocity != VNULL) != retain)
                     throw std::runtime_error("Pinned point mass moved");
             } else if (!((extra_mass * (extra->GetPosDt() - extra_velocity) + dt * (reaction - extra_load)).Length() < 1e-11))
                 throw std::runtime_error("Unexpected extra node impulse");
@@ -777,3 +782,4 @@ awk -F, 'BEGIN {OFS=","} {for(i=NF-56; i<=NF-19; i++) $i=$(i+19); NF-=19; print}
 "$out/stack" --live-mass > "$out/live-mass.csv"
 "$out/stack" --velocity > "$out/velocity.csv"
 "$out/stack" --pin > "$out/pin.csv"
+"$out/stack" --retain > "$out/retain.csv"

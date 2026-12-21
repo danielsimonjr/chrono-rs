@@ -90,6 +90,11 @@ pub extern "C" fn mesh_set_fixed(i: usize, fixed: u32) -> bool {
 }
 
 #[no_mangle]
+pub extern "C" fn mesh_set_fixed_preserving_velocity(i: usize, fixed: u32) -> bool {
+    fixed <= 1 && MESH.with_borrow_mut(|m| m.set_fixed_preserving_velocity(i, fixed == 1).is_ok())
+}
+
+#[no_mangle]
 pub extern "C" fn mesh_is_fixed(i: usize) -> i32 {
     MESH.with_borrow(|m| m.node(i).map_or(-1, |node| i32::from(node.fixed)))
 }
@@ -107,6 +112,11 @@ pub extern "C" fn mesh_load(i: usize, x: f64, y: f64, z: f64) -> bool {
 #[no_mangle]
 pub extern "C" fn mesh_time() -> f64 {
     MESH.with_borrow(Mesh::time)
+}
+
+#[no_mangle]
+pub extern "C" fn mesh_step_chrono_implicit(dt: f64) -> bool {
+    MESH.with_borrow_mut(|m| m.step_chrono_implicit(dt).is_ok())
 }
 
 #[no_mangle]

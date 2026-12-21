@@ -1925,9 +1925,12 @@ Pin an XYZ node with `mesh.setFixed(id, true)` in JavaScript or
 `Mesh::set_fixed(id, true)` in Rust. Query `mesh.isFixed(id)` or the
 Rust node's `fixed` field. Pinning stops the node at its current position,
 equivalent to Chrono `SetPosDt(VNULL)` followed by `SetFixed(true)`.
-Chrono's `SetFixed` alone leaves the stored velocity intact. Passing
-`false` releases a pinned node at rest. Repeating either flag has no
-effect. The node retains its mass and applied load.
+For Chrono's `SetFixed` alone, use `mesh.setFixedPreservingVelocity(id, true)`
+or `Mesh::set_fixed_preserving_velocity(id, true)`. This leaves the
+stored velocity intact. The position stays fixed, but bar damping uses
+the stored velocity. Passing `false` to either method releases the node
+with its stored velocity. Both methods retain mass and applied load.
+A static solve clears all velocities.
 
 A static solve keeps pinned positions and uses each support's displacement
 from its reference position when calculating the free nodes' equilibrium.
@@ -1948,7 +1951,12 @@ Use SI units. Optional bar `damping` is the stiffness-proportional coefficient i
 | `step(dt, "euler")` | `step_with(dt, ExplicitMethod::Euler)` | Forward Euler uses the incoming velocity |
 | `step(dt, "heun")` | `step_with(dt, ExplicitMethod::Heun)` | Heun averages the incoming and predicted velocities |
 | `step(dt, "rk4")` | `step_with(dt, ExplicitMethod::RungeKutta)` | Classical Runge–Kutta combines four stages |
-| `step(dt, "implicit")` | `step_implicit(dt)` | One linearized implicit Euler step |
+| `step(dt, "implicit")` | `step_implicit(dt)` | Implicit Euler with free-node damping evaluated at the new velocity |
+| `step(dt, "chronoImplicit")` | `step_chrono_implicit(dt)` | Chrono linearized implicit Euler with incoming bar damping in the force residual |
+
+Both implicit methods include the damping tangent in the matrix and
+use the stored speed of a fixed endpoint. Choose `chronoImplicit` for
+comparisons with `ChTimestepperEulerImplicitLinearized`.
 
 Import `ExplicitMethod` from `chrono_rs::fea`. The first four methods
 use lumped nodal masses. Heun and RK4 recompute the forces at every

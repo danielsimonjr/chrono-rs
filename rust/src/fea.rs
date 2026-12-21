@@ -359,16 +359,24 @@ impl Mesh {
         }
     }
 
-    /// Pin a node at its current position or release it at rest.
+    /// Stop and pin a node at its current position, or release it.
     /// Pinning a moving node clears its velocity, equivalent to calling
     /// Chrono SetPosDt with zero before SetFixed. Loads and masses persist.
-    /// Reapplying the current flag leaves the state unchanged.
+    /// Releasing a node preserves its stored velocity.
     pub fn set_fixed(&mut self, id: usize, fixed: bool) -> Result<(), Error> {
         let node = self.nodes.get_mut(id).ok_or(Error::InvalidNode)?;
         if fixed {
             node.velocity = Vec3::ZERO;
         }
         node.fixed = fixed;
+        Ok(())
+    }
+
+    /// Match ChNodeFEAxyz::SetFixed by changing only the solver flag.
+    /// While fixed, the position stays constant even with a nonzero
+    /// stored velocity. Damping still uses that velocity.
+    pub fn set_fixed_preserving_velocity(&mut self, id: usize, fixed: bool) -> Result<(), Error> {
+        self.nodes.get_mut(id).ok_or(Error::InvalidNode)?.fixed = fixed;
         Ok(())
     }
 

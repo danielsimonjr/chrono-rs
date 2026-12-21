@@ -41,7 +41,7 @@ fn assemble<const N: usize>(
                 entries.push((r, c, scale * value));
             } else if !supports.is_empty() {
                 // Static equilibrium: K_ff u_f = F_f - K_fc u_c.
-                // Fixed velocities vanish in the implicit solve.
+                // Implicit steps account for stored support speeds in the force.
                 let node = &supports[ids[j / 3]];
                 let u = node.position - node.reference;
                 rhs[r] -= value * [u.x, u.y, u.z][j % 3];
@@ -60,24 +60,39 @@ impl Mesh {
             n.position = n.reference;
             n.velocity = Vec3::ZERO;
         }
-        reference.analyze(None, &self.nodes)?;
+        reference.analyze(None, &self.nodes, false)?;
         self.nodes = reference.nodes;
         Ok(())
     }
 
-    /// One linearized implicit Euler step with lumped mass, following
-    /// ChTimestepperEulerImplicitLinearized. Requires a positive definite tangent.
+    /// Linearized implicit Euler with free-node damping evaluated at the new velocity.
+    /// Requires a positive definite tangent.
     pub fn step_implicit(&mut self, dt: f64) -> Result<(), AnalysisError> {
+        self.implicit_step(dt, false)
+    }
+
+    /// Match ChTimestepperEulerImplicitLinearized by including the incoming
+    /// bar damping force in the residual as well as the damping tangent.
+    pub fn step_chrono_implicit(&mut self, dt: f64) -> Result<(), AnalysisError> {
+        self.implicit_step(dt, true)
+    }
+
+    fn implicit_step(&mut self, dt: f64, incoming_damping: bool) -> Result<(), AnalysisError> {
         let time = self.time + dt;
         if !time.is_finite() || time <= self.time {
             return Err(Error::InvalidStep.into());
         }
-        self.analyze(Some(dt), &[])?;
+        self.analyze(Some(dt), &[], incoming_damping)?;
         self.time = time;
         Ok(())
     }
 
-    fn analyze(&mut self, step: Option<f64>, supports: &[Node]) -> Result<(), AnalysisError> {
+    fn analyze(
+        &mut self,
+        step: Option<f64>,
+        supports: &[Node],
+        incoming_damping: bool,
+    ) -> Result<(), AnalysisError> {
         if !self.gravity.is_finite() {
             return Err(Error::NonFinite.into());
         }
@@ -133,9 +148,23 @@ impl Mesh {
         }
         for (id, bar) in self.bars.iter().enumerate() {
             let h = if let Some(dt) = step {
-                // Damping is on the left hand side, evaluated at the new velocity.
                 let (axis, state) = bar.evaluate(&self.nodes)?;
-                let impulse = axis * (dt * bar.stiffness * (state.length - bar.rest));
+                // A fixed endpoint has no unknown velocity in the matrix.
+                // Its retained speed still contributes to the damping force.
+                let impulse = if incoming_damping {
+                    axis * (dt * state.force)
+                } else {
+                    let held = |i: usize| {
+                        let node = &self.nodes[i];
+                        if node.fixed {
+                            node.velocity
+                        } else {
+                            Vec3::ZERO
+                        }
+                    };
+                    let viscous = bar.damping * axis.dot(held(bar.b) - held(bar.a));
+                    axis * (dt * bar.stiffness * (state.length - bar.rest) + dt * viscous)
+                };
                 for (node, sign) in [(bar.a, 1.), (bar.b, -1.)] {
                     if let Some(base) = bases[node] {
                         for (j, value) in [impulse.x, impulse.y, impulse.z].into_iter().enumerate()

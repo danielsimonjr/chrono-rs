@@ -295,7 +295,7 @@ async function replay(rows, initial, trial, scene) {
     }));
     let bodies = structuredClone(initial);
     let pointMass = scene.pointMass;
-    let pinnedPosition = null;
+    let pinnedNode = null;
     const counts = Array(n + patches.length).fill(0), loaded = counts.slice();
     for (let step = 1; step <= 64; step++) {
         const row = rows[trial * 64 + step - 1], end = start + stride * row[start - 1];
@@ -319,15 +319,18 @@ async function replay(rows, initial, trial, scene) {
         }
         if (scene.pin && (step === 9 || step === 25)) {
             const pin = step === 9;
+            const retain = scene.pin === "retain";
+            const setFixed = retain ? mesh.setFixedPreservingVelocity : mesh.setFixed;
             const previous = mesh.node(6);
-            assert.throws(() => mesh.setFixed(6, Number(pin)), RangeError);
+            assert.throws(() => setFixed(6, Number(pin)), RangeError);
             assert.equal(mesh.isFixed(6), !pin);
             assert.deepEqual(mesh.node(6), previous);
             if (pin) assert.ok(Math.hypot(...previous.velocity) > 0, label);
-            mesh.setFixed(6, pin);
-            pinnedPosition = pin ? previous.position : null;
+            setFixed(6, pin);
+            const expected = retain ? previous : { ...previous, velocity: [0, 0, 0] };
+            pinnedNode = pin ? expected : null;
             assert.equal(mesh.isFixed(6), pin);
-            assert.deepEqual(mesh.node(6), { ...previous, velocity: [0, 0, 0] });
+            assert.deepEqual(mesh.node(6), expected);
             assert.equal(mesh.time, (step - 1) * dt);
         }
         if (scene.liveMass?.[step] !== undefined) {
@@ -361,12 +364,12 @@ async function replay(rows, initial, trial, scene) {
             if (scene.pointMass) {
                 assert.equal(mesh.pointMass(6), pointMass);
                 assert.equal(duplicate.mass, pointMass);
-                if (scene.pin) assert.equal(mesh.isFixed(6), pinnedPosition !== null);
-                if (pinnedPosition) {
-                    // The pin carries the reaction without moving the mass.
+                if (scene.pin) assert.equal(mesh.isFixed(6), pinnedNode !== null);
+                if (pinnedNode) {
+                    // The pin carries the reaction. Even a retained nonzero
+                    // velocity must not advance the position while pinned.
                     assert.ok(Math.hypot(...linkForces[0]) > 0, label);
-                    assert.deepEqual(duplicate.position, pinnedPosition);
-                    assert.deepEqual(duplicate.velocity, [0, 0, 0]);
+                    assert.deepEqual(duplicate, pinnedNode);
                 } else {
                     // Without a bar or pin the only impulse on this mass
                     // is the opposite link reaction, including on release.
@@ -576,7 +579,7 @@ async function replay(rows, initial, trial, scene) {
         assert.deepEqual(counts, [0, 132, 192]);
         assert.deepEqual(loaded, [0, 96, trial === 0 ? 169 : 105]);
     } else if (scene.pin) {
-        assert.deepEqual(counts, [0, 129, 192]);
+        assert.deepEqual(counts, [0, scene.pin === "retain" ? 131 : 129, 192]);
         assert.deepEqual(loaded, [0, 72, trial === 0 ? 163 : 102]);
     } else if (scene.velocities) {
         assert.deepEqual(counts, [0, 136, 192]);
@@ -616,7 +619,8 @@ for (const [file, initial, scene = {}] of [
         9: [6, [0, 1 / 64, -1 / 64]],
         25: [0, [1 / 64, 0, -1 / 64]],
     } }],
-    ["fea-bullet-stack-pin.csv", two, { linked: true, pointMass: 2, pin: true }],
+    ["fea-bullet-stack-pin.csv", two, { linked: true, pointMass: 2, pin: "stop" }],
+    ["fea-bullet-stack-retain.csv", two, { linked: true, pointMass: 2, pin: "retain" }],
     ["fea-bullet-stack-three.csv", three],
     ["fea-bullet-stack-self.csv", two, { self: true }],
     ["fea-bullet-stack-seam.csv", two, { seam: true }],
