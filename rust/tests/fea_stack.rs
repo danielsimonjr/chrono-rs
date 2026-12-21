@@ -267,6 +267,7 @@ enum Case {
     SeamMargins,
     Compound,
     Fixed,
+    Kinematic,
     Compounds,
     Margins,
 }
@@ -382,6 +383,14 @@ fn fixed_compound_support_matches_chrono_motion_order_and_reactions() {
 }
 
 #[test]
+fn moving_compound_support_matches_chrono_with_large_mass_and_inertia() {
+    replay(
+        include_str!("fea-bullet-stack-kinematic.csv"),
+        Case::Kinematic,
+    );
+}
+
+#[test]
 fn two_compound_supports_match_chrono_child_contacts_and_reactions() {
     replay(
         include_str!("fea-bullet-stack-compounds.csv"),
@@ -404,8 +413,9 @@ fn replay(csv: &str, case: Case) {
     let stacked = !seam && (matches!(case, Case::Stacked) || face_filtered || face_materials);
     let filtered = matches!(case, Case::Filtered);
     let live = matches!(case, Case::Live);
-    let fixed = matches!(case, Case::Fixed);
-    let compound = matches!(case, Case::Compound) || fixed;
+    let kinematic = matches!(case, Case::Kinematic);
+    let prescribed = matches!(case, Case::Fixed) || kinematic;
+    let compound = matches!(case, Case::Compound) || prescribed;
     let compounds = matches!(case, Case::Compounds | Case::Margins);
     let margins = matches!(case, Case::Margins);
     let faces: &[[usize; 3]] = if seam {
@@ -449,6 +459,11 @@ fn replay(csv: &str, case: Case) {
             bodies.insert(0, support(3., -3. / 8., 16., 8.));
         } else if compound {
             square(&mut bodies[0], 3.);
+            if kinematic {
+                // C++ approximates prescribed motion with mass and principal
+                // moments of 1e24. Rust keeps the ordinary support properties.
+                bodies[0].velocity.x = 1. / 8.;
+            }
         } else if compounds {
             configure_compounds(&mut bodies, margins);
         }
@@ -499,9 +514,15 @@ fn replay(csv: &str, case: Case) {
             free.step(DT).unwrap();
             let exclude_bottom = filtered || (live && matches!(step, 9..=12 | 25..=28));
             let admit_upper = face_live && (17..=26).contains(&step);
-            let result = if fixed {
+            let result = if prescribed {
                 let rigid = [RADII[0], ENVELOPES[0]];
-                mesh.step_rigid_stack_fixed(
+                let advance = if kinematic {
+                    Mesh::step_rigid_stack_kinematic
+                } else {
+                    Mesh::step_rigid_stack_fixed
+                };
+                advance(
+                    &mut mesh,
                     DT,
                     &mut bodies,
                     faces,
@@ -597,7 +618,7 @@ fn replay(csv: &str, case: Case) {
                 Case::FaceFiltered => 39,
                 Case::Pair | Case::Compound | Case::Filtered => 44,
                 Case::Three | Case::Live => 45,
-                Case::Fixed => 46,
+                Case::Fixed | Case::Kinematic => 46,
                 Case::Compounds => 51,
                 Case::Margins => 50 + usize::from(mu > 0.),
             };
@@ -809,15 +830,19 @@ fn replay(csv: &str, case: Case) {
                 let base = end + 19 * id;
                 vector(base, force[id], 2e-12);
                 vector(base + 3, torque[id], 2e-12);
-                vector(base + 6, body.position, 1e-13);
-                check(base + 9, body.rotation.w, 1e-13);
-                vector(base + 10, body.rotation.vector(), 1e-13);
-                vector(base + 13, body.velocity, 1e-13);
-                vector(base + 16, body.angular_velocity, 1e-13);
-                if fixed && id == 0 {
-                    // The fixed support transfers this impulse to ground.
-                    // Its own velocity and pose remain exactly unchanged.
-                    assert_eq!(body, &incoming[id]);
+                // C++'s heavy support drifts by at most 6.03e-24 m/s.
+                let tol = if kinematic && id == 0 { 1e-22 } else { 1e-13 };
+                vector(base + 6, body.position, tol);
+                check(base + 9, body.rotation.w, tol);
+                vector(base + 10, body.rotation.vector(), tol);
+                vector(base + 13, body.velocity, tol);
+                vector(base + 16, body.angular_velocity, tol);
+                if prescribed && id == 0 {
+                    // Compare the C++ approximation above, then require the
+                    // exact Rust trajectory and balance the support reaction.
+                    let mut expected = incoming[id].clone();
+                    expected.position += expected.velocity * DT;
+                    assert_eq!(body, &expected);
                     impulse += force[id] * DT;
                     continue;
                 }
@@ -892,9 +917,14 @@ fn replay(csv: &str, case: Case) {
                     [0, 96, 151, 139]
                 }
             );
-        } else if fixed {
+        } else if prescribed {
             assert_eq!(contacts, [0, 138, 192]);
-            assert_eq!(loaded, [0, 96, if mu == 0. { 123 } else { 132 }]);
+            let pair_loads = match (kinematic, mu == 0.) {
+                (_, true) => 123,
+                (true, false) => 109,
+                (false, false) => 132,
+            };
+            assert_eq!(loaded, [0, 96, pair_loads]);
         } else if size == 2 {
             assert_eq!(contacts, [0, 132, 192]);
             let pair_loads = match (compound, mu == 0.) {

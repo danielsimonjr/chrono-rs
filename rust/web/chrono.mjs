@@ -1601,9 +1601,11 @@ function meshApi(wasm, gravity) {
             ...vector(velocity), ...vector(angularVelocity)], geometryLength);
         return { record, vertexCount, rigidCount };
     }
-    function stepRigid(dt, body, faces, radii, material, options, kind, filters, fixed) {
+    function stepRigid(dt, body, faces, radii, material, options, kind, filters, prescribed) {
         const fixedStack = kind === "stackFixed";
-        const faceMargins = fixedStack || kind === "stackFaceMargins";
+        const kinematic = kind === "stackKinematic";
+        const hasFlags = fixedStack || kinematic;
+        const faceMargins = hasFlags || kind === "stackFaceMargins";
         const faceMaterials = faceMargins || kind === "stackFaceMaterials";
         const faceFiltered = faceMaterials || kind === "stackFaceFiltered";
         const filtered = faceFiltered || kind === "stackFiltered";
@@ -1621,7 +1623,8 @@ function meshApi(wasm, gravity) {
         const impact = indexed || multiple || restitution !== undefined || bounceThreshold !== undefined;
         const extended = impact || pair[0] > 0 || pair[1] > 0;
         let step;
-        if (fixedStack) step = wasm.mesh_step_rigid_stack_fixed;
+        if (kinematic) step = wasm.mesh_step_rigid_stack_kinematic;
+        else if (fixedStack) step = wasm.mesh_step_rigid_stack_fixed;
         else if (faceMargins) step = wasm.mesh_step_rigid_stack_face_margins;
         else if (faceMaterials) step = wasm.mesh_step_rigid_stack_face_materials;
         else if (faceFiltered) step = wasm.mesh_step_rigid_stack_face_filtered;
@@ -1641,18 +1644,18 @@ function meshApi(wasm, gravity) {
         if (multiple) check(Array.isArray(body) && body.length >= 1 && body.length <= 256);
         const bodyCount = multiple ? body.length : 1, faceCount = faces.length;
         if (stack) check(bodyCount >= 2);
-        if (fixedStack) check(Array.isArray(fixed) && fixed.length === bodyCount);
+        if (hasFlags) check(Array.isArray(prescribed) && prescribed.length === bodyCount);
         const records = [], layouts = [], flags = [];
         let vertices = 0, rigidFaces = 0, bodyWidth = 0, maxPairHits = 0;
         for (let i = 0; i < bodyCount; i++) {
             const input = multiple ? body[i] : body;
             const { record, vertexCount, rigidCount } =
                 rigidBodyInput(input, indexed, 65536 - vertices, 65536 - rigidFaces);
-            if (fixedStack) {
-                const flag = fixed[i];
+            if (hasFlags) {
+                const flag = prescribed[i];
                 check(typeof flag === "boolean");
                 // The final six values are linear and angular velocity.
-                if (flag) check(record.subarray(-6).every(x => x === 0));
+                if (fixedStack && flag) check(record.subarray(-6).every(x => x === 0));
                 flags.push(Number(flag));
             }
             // Count only pairs with earlier bodies. The 65,536 total face
@@ -1942,6 +1945,10 @@ function meshApi(wasm, gravity) {
         // One boolean per rigid body. Fixed supports must start at rest.
         stepRigidStackFixed(dt, bodies, faces, margins, materials, filters, fixed, options = {}) {
             return stepRigid(dt, bodies, faces, margins, materials, options, "stackFixed", filters, fixed);
+        },
+        // Prescribed bodies keep constant world linear and local angular velocity.
+        stepRigidStackKinematic(dt, bodies, faces, margins, materials, filters, prescribed, options = {}) {
+            return stepRigid(dt, bodies, faces, margins, materials, options, "stackKinematic", filters, prescribed);
         },
         stepRigidMesh(dt, body, faces, radii, friction, options = {}) {
             return stepRigid(dt, body, faces, radii, friction, options, "mesh");

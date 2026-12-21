@@ -481,7 +481,45 @@ impl Mesh {
         settings: Projection,
         history: &mut RigidTriangleHistory,
     ) -> Result<StackContacts, Error> {
-        if fixed.len() != bodies.len()
+        if bodies.iter().zip(fixed).any(|(body, &locked)| {
+            locked && (body.velocity != Vec3::ZERO || body.angular_velocity != Vec3::ZERO)
+        }) {
+            return Err(Error::InvalidProjection);
+        }
+        self.step_rigid_stack_kinematic(
+            dt,
+            bodies,
+            faces,
+            margins,
+            materials,
+            filters,
+            fixed,
+            bounce_threshold,
+            settings,
+            history,
+        )
+    }
+
+    /// Prescribe the motion of selected rigid meshes. A true entry holds
+    /// world linear velocity and body-local angular velocity constant over
+    /// the step. Gravity and impulses only change the unconstrained bodies.
+    /// Contacts use the prescribed velocity at the incoming witness.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_rigid_stack_kinematic(
+        &mut self,
+        dt: f64,
+        bodies: &mut [RigidMesh],
+        faces: &[[usize; 3]],
+        margins: &[[f64; 2]],
+        materials: &[SurfaceMaterial],
+        filters: &[(u8, u16)],
+        kinematic: &[bool],
+        bounce_threshold: f64,
+        settings: Projection,
+        history: &mut RigidTriangleHistory,
+    ) -> Result<StackContacts, Error> {
+        if !(2..=256).contains(&bodies.len())
+            || kinematic.len() != bodies.len()
             || margins.len() != filters.len()
             || materials.len() != filters.len()
             || faces.len() > CollisionMesh::MAX_ELEMENTS
@@ -489,7 +527,23 @@ impl Mesh {
         {
             return Err(Error::InvalidProjection);
         }
-        self.filtered_batch(
+        // Stage the end poses before solving. The solver needs the original
+        // centers and rotations for the prescribed contact velocities.
+        let mut poses = Vec::new();
+        for (i, (body, &driven)) in bodies.iter().zip(kinematic).enumerate() {
+            if driven && (body.velocity != Vec3::ZERO || body.angular_velocity != Vec3::ZERO) {
+                let position = body.position + body.velocity * dt;
+                let rotation = body.rotation * super::increment(body.angular_velocity * dt);
+                if !position.is_finite()
+                    || !rotation.is_finite()
+                    || (rotation.norm() - 1.).abs() > 1e-10
+                {
+                    return Err(Error::InvalidProjection);
+                }
+                poses.push((i, position, rotation));
+            }
+        }
+        let result = self.filtered_batch(
             dt,
             bodies,
             faces,
@@ -499,8 +553,13 @@ impl Mesh {
             bounce_threshold,
             settings,
             history,
-            fixed,
-        )
+            kinematic,
+        )?;
+        for (i, position, rotation) in poses {
+            bodies[i].position = position;
+            bodies[i].rotation = rotation;
+        }
+        Ok(result)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -643,11 +702,7 @@ impl Mesh {
                     rotation: body.rotation,
                 },
             ));
-            if fixed.get(index) == Some(&true) {
-                if motion.velocity != Vec3::ZERO || motion.angular_velocity != Vec3::ZERO {
-                    return Err(Error::InvalidProjection);
-                }
-            } else {
+            if fixed.get(index) != Some(&true) {
                 motion.predict(dt, self.gravity)?;
             }
             next.push(motion);

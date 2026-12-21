@@ -56,6 +56,11 @@ function stepFixed(packet, filters, fixed, bodies = 2, faces = 2) {
         1 / 256, 0.75, 1 / 256, 4, 1, 1, 0);
 }
 
+function stepKinematic(packet, filters, prescribed, bodies = 2, faces = 2) {
+    return invoke([...packet, ...filters, ...prescribed], wasm.mesh_step_rigid_stack_kinematic, dt, bodies, faces,
+        1 / 256, 0.75, 1 / 256, 4, 1, 1, 0);
+}
+
 // An unused vertex makes the two body records different lengths.
 const lower = body(2, -3 / 16, [0, 0, 0]), upper = body(1, 0);
 // The two deformable faces are followed by material pairs for both bodies and the skin.
@@ -271,14 +276,17 @@ setup();
 assert.deepEqual(stepFixed(stack, faceOpen, [0, 0]), first);
 for (const flags of [[], [1], [0, 1, 0], [-1, 0], [0, 0.5], [2, 0], [1, NaN], [Infinity, 0]]) {
     assert.equal(stepFixed(stack, faceOpen, flags), -1);
+    assert.equal(stepKinematic(stack, faceOpen, flags), -1);
 }
 for (const [end, flags] of [[lower.length, [1, 0]], [start, [0, 1]]]) {
     // A fixed body still needs positive mass and inertia and zero rates.
     for (let field = end - 17; field < end - 13; field++) {
         assert.equal(stepFixed(stack.with(field, 0), faceOpen, flags), -1);
+        assert.equal(stepKinematic(stack.with(field, 0), faceOpen, flags), -1);
     }
     for (let field = end - 6; field < end; field++) {
         assert.equal(stepFixed(stack.with(field, 1 / 32), faceOpen, flags), -1);
+        assert.equal(stepKinematic(stack.with(field, NaN), faceOpen, flags), -1);
     }
 }
 assert.equal(stepFaceMargins(stack, [...faceOpen, 0, 0]), -1);
@@ -300,6 +308,20 @@ for (let i = 0; i < 3; i++) {
 }
 assert.ok(fromBase > 0 && toSkin > 0);
 assert.ok(Math.abs(8 * supported[start - 4] - dt * (fromBase - toSkin)) < 1e-13);
+
+// A prescribed support can lift the free body without losing its speed.
+// At rest its result matches a fixed body. All false restores dynamic motion.
+setup();
+assert.deepEqual(stepKinematic(stack, faceOpen, [0, 0]), first);
+setup();
+assert.deepEqual(stepKinematic(stack, faceOpen, [1, 0]), supported);
+setup();
+const lift = stack.with(lower.length - 4, 1 / 8);
+const lifted = stepKinematic(lift, faceOpen, [1, 0]);
+assert.deepEqual(lifted.slice(start, start + 3), [3, 3, 3]);
+assert.deepEqual(lifted.slice(0, lower.length), lower.with(-11, -3 / 16 + dt / 8).with(-4, 1 / 8));
+assert.ok(lifted[start - 4] > supported[start - 4]);
+assert.ok([0, 1, 2].some(i => lifted[pairStart + i * 17 + 16] > 0));
 
 // Reduce the upper face radius. Its envelope admits a 1/64 gap without
 // moving the physical witnesses. The lower support remains in contact.
@@ -567,6 +589,25 @@ assert.equal(stepFaceMargins(emptyMaterials, open, 3, 0), -1);
 assert.deepEqual(stepFaceMargins(emptyMargins, open, 3, 0), [...three, 0, 0, 0]);
 assert.equal(stepFixed(emptyMargins, open, [1, 0], 3, 0), -1);
 assert.deepEqual(stepFixed(emptyMargins, open, [1, 0, 1], 3, 0), [...three, 0, 0, 0]);
+
+// A prescribed mesh translates in world axes and rotates in local axes
+// even with anisotropic inertia. Gravity accelerates only its free peer.
+assert.ok(wasm.mesh_reset(0, 0, -8));
+const rates = [0.5, -0.25, 0.125, 3, 4, 0];
+const rotor = [...body(1, 10).slice(0, -16), 1, 2, 3, 0, 0, 10, 0.5, 0.5, 0.5, 0.5, ...rates];
+let poses = [...body(1, 0), ...rotor];
+for (let frame = 1; frame <= 3; frame++) {
+    const out = stepKinematic([...poses, ...repeated.slice(0, 4), ...tail.slice(-6, -2)],
+        open.slice(0, 4), [0, 1], 2, 0);
+    assert.deepEqual(out.slice(2 * width), [0, 0, 0]);
+    poses = out.slice(0, 2 * width);
+    const t = frame * dt, c = Math.cos(2.5 * t), s = Math.sin(2.5 * t) / 5;
+    assert.equal(poses[width - 4], -8 * t);
+    assert.deepEqual(poses.slice(-13, -10), [0.5 * t, -0.25 * t, 10 + 0.125 * t]);
+    assert.deepEqual(poses.slice(-6), rates);
+    const rotation = [c - 7 * s, c - s, c + 7 * s, c + s];
+    rotation.forEach((q, i) => assert.ok(Math.abs(poses.at(i - 10) - q / 2) < 1e-14));
+}
 
 // Both triangles of the upper square rest on the first face of the base.
 // Inserting a distant body changes the IDs but leaves the geometry intact.

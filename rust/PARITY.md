@@ -3290,9 +3290,22 @@ Rust and Wasm replay 660 contacts including 447 carrying load. The
 floor pose and velocities remain unchanged while the contact forces
 and moments reproduce the ground reaction. Separate native tests
 exercise gravity, reversed registration, direct support of deformable
-nodes and omission of fixed–fixed contacts. This covers stationary
-supports with zero prescribed velocity. Moving kinematic supports
-remain outside this API.
+nodes and omission of fixed–fixed contacts. This API requires zero velocity.
+
+### Prescribed motion in a rigid mesh stack
+
+Compare `OUT/kinematic.csv` from `fea-bullet-stack.sh` with
+`rust/tests/fea-bullet-stack-kinematic.csv`. The lower plate translates
+at 1/8 m/s along X without gravity. Rust prescribes that velocity
+directly. The Chrono comparison approximates the trajectory with a
+free plate of mass 10²⁴ kg and isotropic inertia 10²⁴ kg·m². The
+generator checks pose and velocity drift against a 10⁻²² tolerance
+in each quantity’s native units.
+
+The two 64-step traces cover 660 contacts, 424 carrying load. Both
+friction cases retain deformable contacts through step 46. The
+comparison covers translation and reaction forces. It does not verify
+a rotating support against a C++ motion controller.
 
 ### Crossing a deforming seam
 
