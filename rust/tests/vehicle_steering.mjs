@@ -19,6 +19,7 @@ const { world, train } = system;
 world.setJointSolver("bb");
 const base = world.addBody({ mass: 1200, fixed: true });
 const rack = world.addSteering(base, steering, [-0.25, 0, 0.054]);
+assert.throws(() => system.addReducedAxle(base, front, [0, 0, 0], [0, 0], rack.link, 1), RangeError);
 const axle = system.addReducedAxle(base, front, [0, 0, 0], [0, 0], rack.link);
 const wheels = axle.spindles.map(id => world.addWheel(id, rim));
 const ties = axle.rods.map(rods => rods[4]);

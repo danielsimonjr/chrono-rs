@@ -8,7 +8,7 @@ const source = await WebAssembly.compile(await readFile(
 const read = file => readFile(new URL(file, import.meta.url), "utf8");
 const dt = 1 / 128;
 const zero = { force: [0, 0, 0], torque: [0, 0, 0] };
-function advance(live, id, restart, step, rows, tilted) {
+function advance(live, id, restart, step, rows, name) {
     const row = rows[12 * id + (restart ? step + 3 : step - 1)];
     const { time, bodies, torques } = live.step(dt);
     const { force, torque } = live.hingeReaction(0);
@@ -16,20 +16,25 @@ function advance(live, id, restart, step, rows, tilted) {
     const actual = [id, restart, step, time];
     for (const b of bodies.slice(-2)) actual.push(...b.position, ...b.rotation, ...b.velocity, ...b.angularVelocity);
     actual.push(torques[0] ?? 0, ...force, ...torque);
-    if (tilted) {
+    if (name !== "hinge") {
         // Compare the actual serialized body-axis gyro against C++ omega × I omega.
         const saved = JSON.parse(live.checkpointJson()).sys.assembly.bodies;
         for (const { gyro } of saved.slice(-2)) actual.push(gyro.x, gyro.y, gyro.z);
     }
-    assert.equal(row.length, tilted ? 43 : 37);
+    assert.deepEqual(live.appliedLoad(0), zero);
+    assert.throws(() => live.appliedLoad(bodies.length));
+    if (name === "loads") {
+        const applied = live.appliedLoad(bodies.length - 1);
+        actual.push(...applied.force, ...applied.torque);
+    }
+    assert.equal(row.length, {hinge: 37, tilted: 43, loads: 49}[name]);
     assert.equal(actual.length, row.length);
     actual.forEach((x, i) => assert.ok(Math.abs(x - row[i]) < 1e-10,
         `case ${id}, restart ${restart}, step ${step}, field ${i}: ${x} vs ${row[i]}`));
 }
-for (const [name, file] of [["hinge", "archive-hinge.csv"], ["tilted", "archive-tilted.csv"]]) {
+for (const [name, file] of [["hinge", "archive-hinge.csv"], ["tilted", "archive-tilted.csv"], ["loads", "archive-loads.csv"]]) {
     const rows = (await read(file)).trim().split("\n").map(row => row.split(",").map(Number));
     assert.equal(rows.length, 36);
-    const tilted = name === "tilted";
     for (let id = 0; id < 3; ++id) {
         const text = await read(`archive-${name}-${id}.json`);
         const file = `archive-${name}-resume-${id}.json`;
@@ -48,7 +53,7 @@ for (const [name, file] of [["hinge", "archive-hinge.csv"], ["tilted", "archive-
         assert.throws(() => live.hingeReaction(1));
         assert.deepEqual(live.hingeReaction(0), zero);
         for (let step = 1; step <= 8; ++step) {
-            advance(live, id, 0, step, rows, tilted);
+            advance(live, id, 0, step, rows, name);
             if (step !== 4) continue;
             const saved = live.checkpointJson();
             if (process.argv[3]) await writeFile(join(process.argv[3], file), saved);
@@ -61,10 +66,10 @@ for (const [name, file] of [["hinge", "archive-hinge.csv"], ["tilted", "archive-
                 const restored = await loadSystemCheckpoint(source, checkpoint);
                 assert.deepEqual(restored.hinges, live.hinges);
                 assert.deepEqual(restored.hingeReaction(0), zero);
-                for (let k = 5; k <= 8; ++k) advance(restored, id, 1, k, rows, tilted);
+                for (let k = 5; k <= 8; ++k) advance(restored, id, 1, k, rows, name);
                 restored.reset();
                 assert.deepEqual(restored.hingeReaction(0), zero);
-                advance(restored, id, 1, 5, rows, tilted);
+                advance(restored, id, 1, 5, rows, name);
             }
         }
     }
@@ -124,4 +129,43 @@ for (const patch of [{ c_x: false }, { c_rx: false }, { c_rz: true }, { rot_offs
     assert.ok(Math.abs(gyro.x - 0.375 * 0.96 * 0.28 * Math.PI ** 2) < 1e-12);
     const resumed = await loadSystemCheckpoint(source, snapshot);
     assert.ok(Math.abs(resumed.step(dt).torques[0]) < 1e-10);
+}
+
+for (const edit of [
+    b => b.Xforce.x += 0.1,
+    b => b.Xtorque.y += 0.1,
+    b => b.forces[0].app_point_abs.z += 0.1,
+    b => b.forces[0].vreldir.x += 0.1,
+    b => b.forces[0].alignment_frame_type = "LOCAL",
+    b => b.forces[0].force_type = "UNKNOWN",
+    b => b.forces[0].ChTime = 0,
+    b => b.forces[1].vdir.y += 0.1,
+]) {
+    const obj = JSON.parse(await read("archive-loads-resume-1.json"));
+    edit(obj.sys.assembly.bodies.at(-1));
+    await assert.rejects(loadSystemCheckpoint(source, JSON.stringify(obj)));
+}
+{
+    const obj = JSON.parse(await read("archive-loads-0.json"));
+    obj.sys.assembly.bodies[1].forces[0].f_time.m_ang_coeff = 1e308;
+    const sim = await loadSystemArchive(source, JSON.stringify(obj));
+    const before = sim.appliedLoad(1);
+    assert.throws(() => sim.step(0.25));
+    assert.deepEqual(sim.appliedLoad(1), before);
+    assert.deepEqual(sim.hingeReaction(0), zero);
+    assert.throws(() => sim.checkpointJson());
+}
+
+// A shared ChFunctionRamp is defined earlier in the C++ body traversal.
+// JSON serialization can sort f_z before move_y without changing this relation.
+{
+    const obj = JSON.parse(await read("archive-loads-1.json"));
+    const force = obj.sys.assembly.bodies.at(-1).forces[0];
+    force.f_z = { _type: "ChFunctionRamp", _reference_ID: force.move_y._object_ID };
+    const sim = await loadSystemArchive(source, JSON.stringify(obj));
+    assert.deepEqual(sim.appliedLoad(2).force, [0, 12, 0]);
+    sim.step(dt);
+    assert.deepEqual(sim.appliedLoad(2).force, [0, 9.75, 0.75 * dt]);
+    const restored = await loadSystemCheckpoint(source, sim.checkpointJson());
+    assert.deepEqual(restored.appliedLoad(2).force, sim.appliedLoad(2).force);
 }

@@ -7,6 +7,7 @@ mod applied;
 pub use accumulator::BodyAccumulator;
 mod contact;
 mod contact_work;
+mod hydraulic_implicit;
 mod impact;
 mod mesh_step;
 pub use impact::{ImpactWitness, MeshImpactPrediction};
@@ -1014,6 +1015,24 @@ impl System {
         true
     }
 
+    /// Scatter a mounted actuator's spool position and pressure states
+    /// without advancing the clock, moving attachments or changing the
+    /// held command. For an externally integrated circuit, set this before
+    /// the first applied-load read after a step. Already cached reads are
+    /// unchanged. A failed validation leaves the original state intact.
+    pub fn set_hydraulic_state(&mut self, id: usize, state: State) -> bool {
+        let Some(mount) = self.hydraulics.get_mut(id) else {
+            return false;
+        };
+        let mut candidate = mount.clone();
+        candidate.state = state;
+        if candidate.sample(&self.bodies).is_none() {
+            return false;
+        }
+        mount.state = state;
+        true
+    }
+
     /// Sample the current fluid state, stroke (m), extension speed (m/s) and response.
     pub fn hydraulic_state(&self, id: usize) -> Option<(State, f64, f64, Response)> {
         let mount = self.hydraulics.get(id)?;
@@ -1514,7 +1533,7 @@ impl System {
             load.apply(&mut self.next, self.time)
                 .ok_or(Error::InvalidBody)?;
         }
-        let uncoupled = (!self.wheels.is_empty() || !self.hydraulics.is_empty())
+        let uncoupled = (!self.wheels.is_empty())
             .then(|| self.next.iter().map(|b| (b.force, b.torque)).collect());
         let mut bristles = Vec::new();
         for (id, wheel) in self.wheels.iter().enumerate() {
@@ -1525,14 +1544,14 @@ impl System {
                 bristles.push((id, next));
             }
         }
+        if let Some(before) = uncoupled {
+            applied.capture_coupling(&self.next, before);
+        }
         self.trial_hydraulics.clone_from(&self.hydraulics);
         for mount in &mut self.trial_hydraulics {
             mount.state = mount
                 .apply(&mut self.next, dt)
                 .ok_or(Error::InvalidHydraulic)?;
-        }
-        if let Some(before) = uncoupled {
-            applied.capture_coupling(&self.next, before);
         }
         self.trial_plastic.clear();
         for mount in &self.bushings {

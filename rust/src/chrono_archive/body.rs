@@ -1,4 +1,4 @@
-//! Unforced ChBody records in a ChSystemNSC archive.
+//! ChBody records in a ChSystemNSC archive.
 
 use crate::{
     chrono_checkpoint::BodyState,
@@ -48,7 +48,7 @@ pub(super) fn frame(o: &Object) -> Option<Frame> {
     ((q.norm() - 1.).abs() <= 1e-12).then(|| Frame::new(p, q))
 }
 
-fn save_vector(o: &mut Object, v: Vec3) -> Option<()> {
+pub(super) fn save_vector(o: &mut Object, v: Vec3) -> Option<()> {
     o.set_number("x", v.x)?;
     o.set_number("y", v.y)?;
     o.set_number("z", v.z)
@@ -79,6 +79,7 @@ pub(super) fn save_motion(
     time: f64,
     gravity: Vec3,
     offset: u32,
+    applied: &super::force::Applied,
 ) -> Option<()> {
     let rotation = QuaternionRate::from_parent(
         body.orientation,
@@ -100,8 +101,7 @@ pub(super) fn save_motion(
         body.acceleration,
         rotation.dt2(),
     )?;
-    save_vector(o.object_mut("Xforce")?, force)?;
-    save_vector(o.object_mut("Xtorque")?, Vec3::ZERO)?;
+    applied.save(o, time, force)?;
     save_vector(o.object_mut("gyro")?, gyro(body))?;
     o.object_mut("variables")?
         .set_number("offset", f64::from(offset))
@@ -162,7 +162,7 @@ fn restore_motion(o: &Object, body: &mut Body, orientation: Quat) -> Option<()> 
     Some(())
 }
 
-pub(super) fn body(o: &Object, time: f64, gravity: Vec3) -> Option<Body> {
+pub(super) fn body(o: &Object, time: f64) -> Option<Body> {
     if !fields(
         o,
         &[
@@ -213,7 +213,6 @@ pub(super) fn body(o: &Object, time: f64, gravity: Vec3) -> Option<Body> {
         || !null_reference(o.object("collision_model")?)
         || !o.empty_array("cameras")
         || !o.empty_array("markers")
-        || !o.empty_array("forces")
     {
         return None;
     }
@@ -268,27 +267,13 @@ pub(super) fn body(o: &Object, time: f64, gravity: Vec3) -> Option<Body> {
     body.inertia = diagonal(variables.object("inertia")?)?;
     body.max_linear_speed = positive_float(o, "max_speed")?;
     body.max_angular_speed = positive_float(o, "max_wvel")?;
-    let force = vector(o.object("Xforce")?)?;
     let saved_gyro = vector(o.object("gyro")?)?;
-    if vector(o.object("Xtorque")?)? != Vec3::ZERO {
+    let expected_gyro = gyro(&body);
+    if !expected_gyro.norm().is_finite()
+        || (time == 0. && saved_gyro != Vec3::ZERO)
+        || (saved_gyro - expected_gyro).norm() > 1e-12 * expected_gyro.norm().max(1.)
+    {
         return None;
-    }
-    if time == 0. {
-        if force != Vec3::ZERO || saved_gyro != Vec3::ZERO {
-            return None;
-        }
-    } else {
-        // ChBody::UpdateForces includes gravity even on the fixed support.
-        // The integrator adds gravity separately, so never copy Xforce.
-        let expected = gravity * body.mass();
-        let expected_gyro = gyro(&body);
-        if !expected.norm().is_finite()
-            || !expected_gyro.norm().is_finite()
-            || (force - expected).norm() > 1e-12 * expected.norm().max(1.)
-            || (saved_gyro - expected_gyro).norm() > 1e-12 * expected_gyro.norm().max(1.)
-        {
-            return None;
-        }
     }
     body.validate().ok()?;
     Some(body)
@@ -304,11 +289,11 @@ mod tests {
         let assembly = doc.object("sys").unwrap().object("assembly").unwrap();
         let mut record = assembly.objects("bodies").unwrap()[0].clone();
         let gravity = -9.8 * Vec3::Y;
-        let mut rotor = body(&record, 0., gravity).unwrap();
+        let mut rotor = body(&record, 0.).unwrap();
         // The fixture's local Z axis points along world X.
         rotor.angular_velocity = 2. * Vec3::X;
         rotor.angular_acceleration = -4. * Vec3::X;
-        save_motion(&mut record, &rotor, 0.25, gravity, 6).unwrap();
+        save_motion(&mut record, &rotor, 0.25, gravity, 6, &Default::default()).unwrap();
         let text = record.to_archive().unwrap();
         let saved = Object::parse_archive(&text).unwrap();
         let pose = saved.object("m_csys").unwrap();
@@ -319,7 +304,7 @@ mod tests {
             Some(0)
         );
         assert_eq!(saved.object("variables").unwrap().id("offset"), Some(6));
-        let restored = body(&saved, 0.25, gravity).unwrap();
+        let restored = body(&saved, 0.25).unwrap();
         assert_eq!(
             coordinates(pose).unwrap(),
             (rotor.position, rotor.orientation)

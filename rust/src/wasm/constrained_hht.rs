@@ -1155,13 +1155,13 @@ fn dynamics_method(method: usize, input: &[u8]) -> Option<DynamicsMethod> {
 
 #[no_mangle]
 pub extern "C" fn slider_dynamics(
-    frame: u32,
+    request: u32,
     target: f64,
     step: f64,
     stiffness: f64,
     method: usize,
 ) -> usize {
-    if frame > 1 || !target.is_finite() {
+    if request > 2 || !target.is_finite() {
         return 0;
     }
     let Some(method) = INPUT.with_borrow(|input| dynamics_method(method, input)) else {
@@ -1169,10 +1169,10 @@ pub extern "C" fn slider_dynamics(
     };
     let Some(report) = ASSEMBLY.with_borrow_mut(|simulation| {
         let (assembly, _) = simulation.as_mut()?;
-        if frame == 0 {
-            assembly.do_step_dynamics(step, stiffness, method)
-        } else {
-            assembly.do_frame_dynamics(target, step, stiffness, method)
+        match request {
+            0 => assembly.do_step_dynamics(step, stiffness, method),
+            1 => assembly.do_frame_dynamics(target, step, stiffness, method),
+            _ => assembly.do_static_relaxing(step, index(target)?, stiffness, method),
         }
         .ok()
     }) else {
@@ -1182,8 +1182,13 @@ pub extern "C" fn slider_dynamics(
 }
 
 #[no_mangle]
-pub extern "C" fn slider_hht_dynamics(frame: u32, target: f64, step: f64, stiffness: f64) -> usize {
-    if frame > 1 || !target.is_finite() {
+pub extern "C" fn slider_hht_dynamics(
+    request: u32,
+    target: f64,
+    step: f64,
+    stiffness: f64,
+) -> usize {
+    if request > 2 || !target.is_finite() {
         return 0;
     }
     let Some((report, control)) = ASSEMBLY.with_borrow_mut(|simulation| {
@@ -1212,10 +1217,15 @@ pub extern "C" fn slider_hht_dynamics(frame: u32, target: f64, step: f64, stiffn
             increase_factor,
             decrease_factor,
         };
-        let target = (frame == 1).then_some(target);
-        let report = assembly
-            .do_hht_dynamics(target, step, stiffness, settings, &mut control, policy)
-            .ok()?;
+        let report = if request == 2 {
+            assembly.do_static_relaxing_hht(
+                step, index(target)?, stiffness, settings, &mut control, policy,
+            )
+        } else {
+            let end = (request == 1).then_some(target);
+            assembly.do_hht_dynamics(end, step, stiffness, settings, &mut control, policy)
+        }
+        .ok()?;
         Some((report, control))
     }) else {
         return 0;

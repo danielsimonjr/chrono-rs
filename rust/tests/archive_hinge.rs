@@ -1,5 +1,5 @@
 //! Passive revolute mates and a driven pendulum from archive-hinge.sh.
-use chrono_rs::chrono_archive::{Simulation, SystemArchive};
+use chrono_rs::chrono_archive::{inspect_archive, Simulation, SystemArchive};
 use chrono_rs::math::Wrench;
 
 const DT: f64 = 1. / 128.;
@@ -25,7 +25,18 @@ const TILTED_RESUME: [&str; 3] = [
     include_str!("archive-tilted-resume-2.json"),
 ];
 
-fn compare(sim: &Simulation, case: usize, restart: bool, step: usize, data: &str, tilted: bool) {
+const LOADS: [&str; 3] = [
+    include_str!("archive-loads-0.json"),
+    include_str!("archive-loads-1.json"),
+    include_str!("archive-loads-2.json"),
+];
+const LOADS_RESUME: [&str; 3] = [
+    include_str!("archive-loads-resume-0.json"),
+    include_str!("archive-loads-resume-1.json"),
+    include_str!("archive-loads-resume-2.json"),
+];
+
+fn compare(sim: &Simulation, case: usize, restart: bool, step: usize, data: &str, name: &str) {
     let line = case * 12 + if restart { step + 3 } else { step - 1 };
     let row = data
         .lines()
@@ -34,7 +45,15 @@ fn compare(sim: &Simulation, case: usize, restart: bool, step: usize, data: &str
         .split(',')
         .map(|s| s.parse::<f64>().unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(row.len(), if tilted { 43 } else { 37 });
+    assert_eq!(
+        row.len(),
+        match name {
+            "hinge" => 37,
+            "tilted" => 43,
+            "loads" => 49,
+            _ => unreachable!(),
+        }
+    );
     let mut values = vec![case as f64, f64::from(restart), step as f64, sim.time()];
     for b in &sim.bodies()[usize::from(case != 0)..] {
         let (p, q, v, w) = (b.position, b.orientation, b.velocity, b.angular_velocity);
@@ -47,7 +66,7 @@ fn compare(sim: &Simulation, case: usize, restart: bool, step: usize, data: &str
         torque: t,
     } = sim.hinge_reaction(0).unwrap();
     values.extend([sim.torque(0).unwrap_or(0.), f.x, f.y, f.z, t.x, t.y, t.z]);
-    if tilted {
+    if name != "hinge" {
         for b in &sim.bodies()[usize::from(case != 0)..] {
             let w = b.orientation.conjugate().rotate(b.angular_velocity);
             let i = b.inertia;
@@ -57,6 +76,13 @@ fn compare(sim: &Simulation, case: usize, restart: bool, step: usize, data: &str
                 (i.y - i.x) * w.x * w.y,
             ]);
         }
+    }
+    assert_eq!(sim.applied_load(0), Some(Wrench::default()));
+    assert!(sim.applied_load(sim.bodies().len()).is_none());
+    if name == "loads" {
+        let load = sim.applied_load(sim.bodies().len() - 1).unwrap();
+        let (f, t) = (load.force, load.torque);
+        values.extend([f.x, f.y, f.z, t.x, t.y, t.z]);
     }
     assert_eq!(values.len(), row.len());
     for (field, (x, y)) in values.into_iter().zip(row).enumerate() {
@@ -87,6 +113,57 @@ fn oblique_hinge_and_motor_with_gyroscopic_torques() {
     );
 }
 
+#[test]
+fn applied_force_torque_and_moving_point() {
+    replay(
+        "loads",
+        &LOADS,
+        &LOADS_RESUME,
+        include_str!("archive-loads.csv"),
+    );
+}
+
+#[test]
+fn validate_force_records_and_load_caches() {
+    let classes = inspect_archive(LOADS_RESUME[1]).unwrap();
+    let force = classes.iter().find(|c| c.class.name == "ChForce").unwrap();
+    assert_eq!((force.definitions, force.references), (2, 0));
+    let raw = LOADS_RESUME[1].split_whitespace().collect::<String>();
+    for (key, value) in [
+        (r#""force_type":"TORQUE""#, r#""force_type":"UNKNOWN""#),
+        (
+            r#""alignment_frame_type":"WORLD_DIR""#,
+            r#""alignment_frame_type":"WORLD""#,
+        ),
+        (
+            r#""reference_frame_type":"BODY""#,
+            r#""reference_frame_type":"WORLD""#,
+        ),
+        (r#""force_magnitude":12"#, r#""force_magnitude":11"#),
+        (r#""m_ang_coeff":0.75"#, r#""m_ang_coeff":0.5"#),
+        (r#""_version_ChForce":0,"#, ""),
+        (r#""_version_ChFunctionConst":0,"#, ""),
+    ] {
+        let invalid = raw.replacen(key, value, 1);
+        assert_ne!(invalid, raw);
+        assert!(SystemArchive::from_checkpoint(&invalid).is_none(), "{key}");
+    }
+}
+
+#[test]
+fn failed_outgoing_load_is_atomic() {
+    let raw = LOADS[0].split_whitespace().collect::<String>();
+    // Finite at t=0. A large slope overflows only after applying magnitude.
+    let raw = raw.replacen(r#""m_ang_coeff":-24"#, r#""m_ang_coeff":1e308"#, 1);
+    let mut sim = SystemArchive::parse(&raw).unwrap().simulation().unwrap();
+    let before = sim.applied_load(1).unwrap();
+    assert!(sim.step(0.25).is_none());
+    assert_eq!(sim.time(), 0.);
+    assert_eq!(sim.hinge_reaction(0), Some(Wrench::default()));
+    assert_eq!(sim.applied_load(1), Some(before));
+    assert!(sim.checkpoint_json().is_none());
+}
+
 fn replay(name: &str, initial: &[&str], snapshots: &[&str], data: &str) {
     assert_eq!(data.lines().count(), 36);
     for (case, text) in initial.iter().enumerate() {
@@ -109,7 +186,7 @@ fn replay(name: &str, initial: &[&str], snapshots: &[&str], data: &str) {
         assert!(sim.hinge_reaction(1).is_none());
         for step in 1..=8 {
             sim.step(DT).unwrap();
-            compare(&sim, case, false, step, data, name == "tilted");
+            compare(&sim, case, false, step, data, name);
             if step != 4 {
                 continue;
             }
@@ -130,7 +207,7 @@ fn replay(name: &str, initial: &[&str], snapshots: &[&str], data: &str) {
                 assert_eq!(resumed.hinge_reaction(0), Some(Wrench::default()));
                 for k in 5..=8 {
                     resumed.step(DT).unwrap();
-                    compare(&resumed, case, true, k, data, name == "tilted");
+                    compare(&resumed, case, true, k, data, name);
                 }
                 assert!(resumed.checkpoint_json().is_some());
             }

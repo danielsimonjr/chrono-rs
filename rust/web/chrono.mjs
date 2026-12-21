@@ -399,7 +399,7 @@ function sliderControl(wasm, name, decode, width, stiffness) {
 
     // Pass report.control into the next HHT request to preserve the
     // adaptive controller. stepSize in options is the internal step.
-    function hhtDynamics(frame, target, step, spring, {
+    function hhtDynamics(request, target, step, spring, {
         stepSize = 0, successfulSteps = 0, minStep = 1e-10, relativeTolerance = 1e-4, maxAttempts = 256,
         stateTolerance = 1e-10, multiplierTolerance = 1e-10, maxIterations = 6, policy: input = {}, ...extra
     }) {
@@ -410,7 +410,7 @@ function sliderControl(wasm, name, decode, width, stiffness) {
             policy.maxSuccessIterations, policy.requiredSuccessfulSteps, policy.increaseFactor, policy.decreaseFactor];
         check(args.every(Number.isFinite));
         args.forEach(doubleWriter(wasm, args.length));
-        const count = wasm.slider_hht_dynamics(+frame, target, step, spring);
+        const count = wasm.slider_hht_dynamics(request, target, step, spring);
         check(count === 10);
         const [steps, lastStep, iterations, setupCalls, solveCalls, terminated, accepted, rejected, h, streak] =
             geometryResult(wasm, count);
@@ -420,24 +420,30 @@ function sliderControl(wasm, name, decode, width, stiffness) {
         return { steps, lastStep, iterations, setupCalls, solveCalls, terminated, accepted, rejected, control };
     }
 
-    function dynamics(frame, target, stepSize, type, options) {
+    function dynamics(request, target, stepSize, type, options) {
         check(isArchiveRecord(options) && [target, stepSize].every(Number.isFinite));
         const { stiffness: spring = stiffness, ...settings } = options;
         check(Number.isFinite(spring));
-        if (type === "HHT") return hhtDynamics(frame, target, stepSize, spring, settings);
+        if (type === "HHT") return hhtDynamics(request, target, stepSize, spring, settings);
         const [method, args] = dynamicsMethod(type, settings);
         args.forEach(doubleWriter(wasm, args.length));
-        const count = wasm.slider_dynamics(+frame, target, stepSize, spring, method);
+        const count = wasm.slider_dynamics(request, target, stepSize, spring, method);
         check(count === 6);
         const [steps, lastStep, iterations, setupCalls, solveCalls, terminated] = geometryResult(wasm, count);
         if (steps) stiffness = spring;
         return { steps, lastStep, iterations, setupCalls, solveCalls, terminated };
     }
     function doStepDynamics(stepSize, timestepperType = "EULER_IMPLICIT_LINEARIZED", options = {}) {
-        return dynamics(false, 0, stepSize, timestepperType, options);
+        return dynamics(0, 0, stepSize, timestepperType, options);
     }
     function doFrameDynamics(frameTime, stepSize, timestepperType = "EULER_IMPLICIT_LINEARIZED", options = {}) {
-        return dynamics(true, frameTime, stepSize, timestepperType, options);
+        return dynamics(1, frameTime, stepSize, timestepperType, options);
+    }
+
+    // Relaxation rewinds system time and resets velocity and
+    // acceleration after each frame. Reactions and positions persist.
+    function doStaticRelaxing(stepSize, numIterations = 10, timestepperType = "EULER_IMPLICIT_LINEARIZED", options = {}) {
+        return dynamics(2, numIterations, stepSize, timestepperType, options);
     }
 
     function constraintBias(interval = 0, lookAhead = false) {
@@ -449,7 +455,7 @@ function sliderControl(wasm, name, decode, width, stiffness) {
     }
     return { stepControlled, stepNewmark, stepImplicit, stepExplicit, stepProjected, assemble, doAssembly,
         doStepKinematics, doFrameKinematics, constraintBias,
-        ...(name === "slider_assembly_controlled" && { doStepDynamics, doFrameDynamics }) };
+        ...(name === "slider_assembly_controlled" && { doStepDynamics, doFrameDynamics, doStaticRelaxing }) };
 }
 
 // Emit a serialized sensor_msgs/msg/Imu packet on each scheduled tick.
@@ -1035,6 +1041,15 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         }),
         ...loadApi(wasm, id),
         ...(standalone ? {
+            // Implicit Euler for isolated rigid bodies connected by hydraulic mounts.
+            stepImplicitHydraulics(dt, maxIterations = 50, tolerance = 1e-8) {
+                check(Number.isFinite(dt) && dt > 0 && Number.isInteger(maxIterations)
+                    && maxIterations > 0 && maxIterations <= 100000
+                    && Number.isFinite(tolerance) && tolerance > 0);
+                const count = wasm.hydraulic_step_implicit?.(dt, maxIterations, tolerance);
+                check(count >= 0);
+                return count;
+            },
             // Exactly two unloaded swept meshes in zero gravity with scalar
             // BB NSC. Contact reports cover the final discrete substep only.
             stepMeshPair(dt, maxContactStep, maxSteps) {
@@ -1458,6 +1473,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         setHydraulicCommand(handle, command) {
             check(Number.isFinite(command) && wasm.hydraulic_command(index(handle, 2 ** 31), command));
+        },
+        // Scatter external pressure states before the first appliedLoad query.
+        setHydraulicState(handle, state) {
+            check(state && typeof state === "object" && Number.isFinite(state.spool));
+            check(wasm.hydraulic_set_state?.(index(handle, 2 ** 31), state.spool, ...vector(state.pressure)));
         },
         hydraulicState(handle) {
             check(wasm.hydraulic_state(index(handle, 2 ** 31)));
@@ -5826,7 +5846,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             wheels: tail.slice(0, 4), brakes: tail.slice(4, 8), line,
             power: powerHandles(tail.slice(21)) };
     }
-    function installAxle(chassis, json, location, spin, kind, steering) {
+    function installAxle(chassis, json, location, spin, kind, steering, lockHubs = false) {
         index(chassis, counts.bodies);
         const point = vector(location);
         check(spin?.length === 2 && Number.isFinite(spin[0]) && Number.isFinite(spin[1]));
@@ -5841,7 +5861,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             truck: [wasm.truck_axle_add, 38, true],
             three: [wasm.three_axle_add, 29, false],
             semi: [wasm.semi_axle_add, 17, false],
-            reduced: [wasm.reduced_axle_add, 23, true],
+            reduced: [lockHubs ? wasm.reduced_axle_add_with_hubs : wasm.reduced_axle_add, 23, true],
             double: [wasm.double_axle_add, 39, true],
             strut: [wasm.strut_axle_add, 30, true],
             multi: [wasm.multi_axle_add, 35, true],
@@ -5851,6 +5871,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // newer constructors before they can change the coupled system.
         check(typeof add === "function");
         if (steerable) args.push(steering === undefined ? -1 : index(steering, counts.bodies));
+        if (lockHubs) args.push(true);
         writeText(wasm, json);
         check(add(...args) === size);
         const axle = axleHandles(Array.from(geometryResult(wasm, size)));
@@ -6101,8 +6122,10 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         addThreeLinkIRS(chassis, json, location = [0, 0, 0], spin = [0, 0]) {
             return installAxle(chassis, json, location, spin, "three");
         },
-        addReducedAxle(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined) {
-            return installAxle(chassis, json, location, spin, "reduced", steering);
+        // Set lockHubs for ChLinkLockRevolute markers on both spindles.
+        addReducedAxle(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined, lockHubs = false) {
+            check(typeof lockHubs === "boolean");
+            return installAxle(chassis, json, location, spin, "reduced", steering, lockHubs);
         },
         addSingleWishbone(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined) {
             return installAxle(chassis, json, location, spin, "single", steering);
@@ -10825,6 +10848,14 @@ async function systemArchive(source, text, checkpoint) {
     }
     return {
         bodyIds, motors, hinges,
+        // ChForce loads at the current state, excluding weight and reactions.
+        // Force is world XYZ and torque is body XYZ about the center of mass.
+        appliedLoad(index) {
+            check(Number.isInteger(index) && index >= 0 && index < n);
+            const row = geometryResult(wasm, wasm.chrono_archive_applied_load(index));
+            check(row.length === 6);
+            return { force: Array.from(row.subarray(0, 3)), torque: Array.from(row.subarray(3)) };
+        },
         // GetReaction2 force and moment about the second mate marker in
         // that marker's axes. Passive and driven links have separate indices.
         hingeReaction(index) {
@@ -13796,7 +13827,7 @@ function connectedProperties(blocks, fields, size) {
     });
 }
 
-async function connectedChannels(source, parts, transform, archive = false) {
+async function connectedChannels(source, parts, transform, archive = false, edit) {
     check(Array.isArray(parts) && parts.length > 0 && parts.length <= 256);
     const blocks = [];
     let first;
@@ -13821,6 +13852,7 @@ async function connectedChannels(source, parts, transform, archive = false) {
     }
     const filename = parts.length === 1 ? (parts[0].filename ?? "") : "";
     if (transform) blocks.push(...transform);
+    if (edit?.ids) blocks.push(...edit.matrix,edit.ids);
     if (archive) {
         const bytes = channelText(filename);
         blocks.push([bytes.length],bytes);
@@ -13832,6 +13864,26 @@ async function connectedChannels(source, parts, transform, archive = false) {
         const n = wasm.surface_archive_write();
         check(n > 0);
         return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer,wasm.surface_bytes() >>> 0,n));
+    }
+    if (edit?.repair) {
+        const out = geometryResult(wasm,wasm.surface_repair(...edit.repair));
+        let end = out.length-1;
+        const merged = out[end];
+        const pop = () => {
+            const n = out[--end];
+            end -= n;
+            return Uint32Array.from(out.subarray(end,end+n));
+        };
+        const flipped = pop(), duplicates = pop(), collapsed = pop(), kept = pop(), remap = pop();
+        return {asset:connectedResult(out.subarray(0,end),first,filename),
+            merged, remap, kept, collapsed, duplicates, flipped};
+    }
+    if (edit) {
+        const {refine, threshold, limit, matrix} = edit;
+        const out = geometryResult(wasm,wasm.surface_subdivide(refine,threshold,limit,matrix.length>0));
+        const end = out.length-2, mid = end-2*out[end+1], start = mid-out[end];
+        return { asset:connectedResult(out.subarray(0,start),first,filename),
+            marked:Uint32Array.from(out.subarray(start,mid)), splits:Uint32Array.from(out.subarray(mid,end)) };
     }
     return connectedResult(geometryResult(wasm,wasm.surface_channels(parts.length,!!transform)),first,filename);
 }
@@ -14927,6 +14979,50 @@ function eulerMotion(wasm, count, elements, hinges = 0) {
             return {angle: data[0], speed: data[1], acceleration: data[2],
                 force: Array.from(data.subarray(3, 6)), torque: Array.from(data.subarray(6, 9))};
         },
+        // Replace the spring law without resetting the angle or stiff mode.
+        // An empty object removes the torque.
+        setHingeSpring(index, law) {
+            check(Number.isInteger(index) && index >= 0 && index < hinges);
+            check(law && typeof law === "object" && !Array.isArray(law) && !ArrayBuffer.isView(law));
+            const {stiffness = 0, damping = 0, restAngle = 0, actuatorTorque = 0, ...other} = law;
+            const values = [stiffness, damping, restAngle, actuatorTorque];
+            check(Object.keys(other).length === 0 && values.every(Number.isFinite));
+            check(typeof wasm.euler_set_hinge_spring === "function");
+            check(wasm.euler_set_hinge_spring(index, ...values));
+        },
+        // RSDA angle and speed are B relative to A. Torque acts on B
+        // along the reported world axis, separately from hinge reactions.
+        hingeSpring(index) {
+            check(Number.isInteger(index) && index >= 0 && index < hinges);
+            check(typeof wasm.euler_hinge_spring === "function");
+            const data = geometryResult(wasm, wasm.euler_hinge_spring(index));
+            check(data.length === 11);
+            const [stiffness, damping, restAngle, actuatorTorque, angle, deformation, speed, torque] = data;
+            return {law: {stiffness, damping, restAngle, actuatorTorque},
+                angle, deformation, speed, torque, axis: Array.from(data.subarray(8))};
+        },
+        setHingeSpringStiff(index, stiff) {
+            check(Number.isInteger(index) && index >= 0 && index < hinges);
+            check(typeof stiff === "boolean" && typeof wasm.euler_set_hinge_spring_stiff === "function");
+            check(wasm.euler_set_hinge_spring_stiff(index, Number(stiff)));
+        },
+        hingeSpringStiff(index) {
+            check(Number.isInteger(index) && index >= 0 && index < hinges);
+            check(typeof wasm.euler_hinge_spring_stiff === "function");
+            const flag = wasm.euler_hinge_spring_stiff(index);
+            check(flag === 0 || flag === 1);
+            return flag === 1;
+        },
+        // KRM signs. Local rotation and spin components in Axyz, Bxyz order.
+        hingeSpringJacobians(index) {
+            check(Number.isInteger(index) && index >= 0 && index < hinges);
+            check(typeof wasm.euler_hinge_spring_jacobians === "function");
+            const data = geometryResult(wasm, wasm.euler_hinge_spring_jacobians(index));
+            check(data.length === 72);
+            const block = k => Array.from({length: 6}, (_, i) =>
+                Array.from(data.subarray(k + 6*i, k + 6*i + 6)));
+            return {stiffness: block(0), damping: block(36)};
+        },
         // Each result gives the current pivot position on that side and
         // the force and torque at the node origin, all in world axes.
         hingeEnds(index) {
@@ -15043,4 +15139,34 @@ export async function createSurfaceIndex(source, mesh) {
             check(wasm.surface_refit());
         },
     };
+}
+
+// Keep channel seams, per-face material IDs and postprocessing samples.
+// Child marks begin with the requested face, then its neighbor if present.
+export function splitConnectedEdge(source, asset, face, edge) {
+    return connectedChannels(source,[asset],undefined,false,
+        {refine:false, threshold:0, limit:1, matrix:[], ids:[face,edge]});
+}
+
+// One pass. Feed the returned asset and marked IDs into subsequent passes.
+export async function refineConnectedMesh(source, asset, marked, maxLength,
+    { maxSplits = 65536, metric } = {}) {
+    check((Array.isArray(marked) || ArrayBuffer.isView(marked)) && marked.length <= 4*65536);
+    check(Number.isFinite(maxLength) && maxLength > 0);
+    check(Number.isSafeInteger(maxSplits) && maxSplits >= 0 && maxSplits <= 65536);
+    check(metric === undefined || (Array.isArray(metric) && metric.length === 3));
+    const matrix = metric === undefined ? [] : metric.map(vector);
+    return connectedChannels(source,[asset],undefined,false,
+        {refine:true, threshold:maxLength, limit:maxSplits, matrix, ids:marked});
+}
+
+// Each returned face list refers to original face IDs. A positive tolerance
+// welds to the first retained vertex strictly within range. Orient each
+// closed component independently and anchor open components by first face.
+export async function repairConnectedMesh(source, asset, tolerance,
+    {dropCollapsed = false, dropDuplicates = false, orient = false} = {}) {
+    check(Number.isFinite(tolerance) && tolerance >= 0);
+    check([dropCollapsed,dropDuplicates,orient].every(v => typeof v === "boolean"));
+    return connectedChannels(source,[asset],undefined,false,
+        {repair:[tolerance,dropCollapsed,dropDuplicates,orient]});
 }

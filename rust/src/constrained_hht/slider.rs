@@ -55,6 +55,9 @@ struct AssemblyModel {
     joint: SliderJoint,
     amplitude: f64,
     angular_frequency: f64,
+    // DoStaticRelaxing rewinds ChSystem time without recomputing
+    // the spring load until the integrator scatters its next state.
+    rewound_support: Option<(f64, f64)>,
 }
 
 // Test the rank of the transposed guide and pivot Jacobian before
@@ -103,6 +106,7 @@ impl SliderAssembly {
             joint,
             amplitude,
             angular_frequency,
+            rewound_support: None,
         };
         let mut rows = model.constraints(0., &state.position).to_vec();
         factor_rows(&rows)?;
@@ -491,7 +495,11 @@ impl Model<12, 10> for AssemblyModel {
 
     fn forces(&self, time: f64, q: &[f64; 12], _: &[f64; 12]) -> [f64; 12] {
         let mut f = [0.; 12];
-        let support = self.amplitude * (1. - (self.angular_frequency * time).cos());
+        let sample = self
+            .rewound_support
+            .filter(|&(start, _)| start == time)
+            .map_or(time, |(_, end)| end);
+        let support = self.amplitude * (1. - (self.angular_frequency * sample).cos());
         f[0] = self.slider.stiffness * (support - q[0]);
         // With a compliant guide the cart can move vertically. The
         // zero-rest-length spring still pulls towards the support in Y.

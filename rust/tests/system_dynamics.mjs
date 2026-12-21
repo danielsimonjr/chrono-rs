@@ -1,4 +1,5 @@
 // Original ChSystemNSC trace from slider-assembly.sh BUILD OUT --dynamics.
+import { methods, methodSettings } from "./common/slider_dynamics.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSliderAssembly } from "../web/chrono.mjs";
@@ -9,18 +10,10 @@ const records = (await readFile(new URL("system-dynamics.csv", import.meta.url),
     .trim().split("\n").map(line => line.split(",").map(Number));
 const setup = joint => createSliderAssembly(source,
     { joint, amplitude: 0.025, angularFrequency: 6, redundantGuide: true });
-const methods = ["EULER_EXPLICIT_I", "EULER_EXPLICIT_II", "EULER_SEMI_IMPLICIT", "RUNGE_KUTTA",
-    "HEUN", "LEAPFROG", "EULER_IMPLICIT", "EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT_PROJECTED",
-    "TRAPEZOIDAL", "TRAPEZOIDAL_LINEARIZED", "NEWMARK", "HEUN", "RUNGE_KUTTA"];
 const factors = [1, 3.25, 0.5, 1.25, 1.5, 2.5, 0, -0.25, 1e-12, 1, 4.25];
 let total = 0;
 for (const [id, method] of methods.entries()) {
-    const settings = id >= 6 && id <= 11 ? {
-        maxIterations: 8, relativeTolerance: 1e-5, stateTolerance: 1e-8, multiplierTolerance: 2e-8,
-    } : {};
-    if (id === 11) Object.assign(settings, { gamma: 0.55, beta: 0.275 });
-    if (id === 12) settings.penalty = { damping: 3.5 };
-    if (id === 13) settings.projection = { stabilization: 0.75, maxRecoverySpeed: 0.5, solver: { maxIterations: 6 } };
+    const settings = methodSettings(id);
     for (const joint of ["lock", "mate"]) {
         const model = await setup(joint);
         assert.equal(model.stepSize, 0.04);

@@ -275,6 +275,7 @@ impl Anchor {
         anchors: &mut [Self],
         bodies: &mut [Body],
         gravity: Vec3,
+        applied: &[super::force::Applied],
         commands: Vec<Command>,
         recovery: f64,
         dt: f64,
@@ -284,7 +285,7 @@ impl Anchor {
         let mut inv = Vec::with_capacity(size);
         let mut free = Vec::with_capacity(size);
         let mut previous = Vec::with_capacity(size);
-        for rotor in bodies.iter() {
+        for (index, rotor) in bodies.iter().enumerate() {
             offsets.push(free.len());
             if rotor.fixed {
                 continue;
@@ -293,9 +294,10 @@ impl Anchor {
             let m = rotor.mass().recip();
             let i = rotor.inertia;
             inv.extend([m, m, m, i.x.recip(), i.y.recip(), i.z.recip()]);
-            let v = rotor.velocity + gravity * dt;
+            let load = applied.get(index)?.load;
+            let v = rotor.velocity + (gravity + load.force * m) * dt;
             let old = local.rotate(rotor.angular_velocity);
-            let gyro = super::body::gyro(rotor);
+            let gyro = super::body::gyro(rotor) - load.torque;
             let w = old - Vec3::new(gyro.x / i.x, gyro.y / i.y, gyro.z / i.z) * dt;
             free.extend([v.x, v.y, v.z, w.x, w.y, w.z]);
             previous.extend([

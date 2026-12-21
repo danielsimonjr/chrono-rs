@@ -40,7 +40,7 @@ impl Applied {
         }
     }
 
-    // Wheel bristles and hydraulic loads advance internal states, so use
+    // Wheel bristles advance internal states, so use
     // the transferred trial loads instead of advancing a second time.
     pub(super) fn capture_coupling(&mut self, bodies: &[Body], before: Vec<(Vec3, Vec3)>) {
         for (id, (body, (f, t))) in bodies.iter().zip(before).enumerate() {
@@ -59,6 +59,9 @@ impl Applied {
         // the integration residual and without advancing plastic history.
         for load in &system.loads {
             load.apply(&mut bodies, system.time)?;
+        }
+        for mount in &system.hydraulics {
+            mount.apply_residual(&mut bodies)?;
         }
         for mount in &system.bushings {
             mount.apply(&mut bodies)?;

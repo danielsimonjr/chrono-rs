@@ -468,6 +468,22 @@ pub extern "C" fn reduced_axle_add(
     right: f64,
     steering: i32,
 ) -> usize {
+    reduced_axle_add_with_hubs(chassis, x, y, z, left, right, steering, false)
+}
+
+/// The optional marker-based hub differs from the legacy hinge in
+/// body ordering and on brake lock and release.
+#[no_mangle]
+pub extern "C" fn reduced_axle_add_with_hubs(
+    chassis: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    left: f64,
+    right: f64,
+    steering: i32,
+    lock_hubs: bool,
+) -> usize {
     let location = Vec3::new(x, y, z);
     if !location.is_finite() || !left.is_finite() || !right.is_finite() || steering < -1 {
         return 0;
@@ -485,7 +501,7 @@ pub extern "C" fn reduced_axle_add(
         let axle = WORLD.with_borrow_mut(|world| {
             TRAIN.with_borrow_mut(|train| {
                 COUPLINGS.with_borrow_mut(|couplings| {
-                    spec.install(
+                    spec.install_with_hubs(
                         world,
                         train,
                         couplings,
@@ -493,6 +509,7 @@ pub extern "C" fn reduced_axle_add(
                         location,
                         [left, right],
                         steering,
+                        lock_hubs,
                     )
                 })
             })

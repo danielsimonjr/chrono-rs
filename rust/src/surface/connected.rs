@@ -82,16 +82,27 @@ impl TriangleMesh {
     /// invalid thresholds, a collapsed face or more than 2^24 distance
     /// comparisons. Geometry only; remap any external attributes separately.
     pub fn welded(&self, tolerance: f64) -> Option<WeldedMesh> {
+        let (vertices, remap) = self.weld_positions(tolerance)?;
+        let merged = remap.len() - vertices.len();
+        let faces = self
+            .faces
+            .iter()
+            .map(|face| face.map(|i| remap[i]))
+            .collect();
+        Some(WeldedMesh {
+            mesh: Self::new(vertices, faces).ok()?,
+            remap,
+            merged,
+        })
+    }
+
+    pub(super) fn weld_positions(&self, tolerance: f64) -> Option<(Vec<Vec3>, Vec<usize>)> {
         let limit = tolerance * tolerance;
         if tolerance < 0. || !limit.is_finite() {
             return None;
         }
         if limit == 0. {
-            return Some(WeldedMesh {
-                mesh: self.clone(),
-                merged: 0,
-                remap: (0..self.vertices.len()).collect(),
-            });
+            return Some((self.vertices.clone(), (0..self.vertices.len()).collect()));
         }
         // The next power of two is at least as wide as the weld tolerance.
         // Division by it avoids drifting cell boundaries. Saturation at
@@ -131,17 +142,7 @@ impl TriangleMesh {
             }
             remap.push(first);
         }
-        let merged = remap.len() - vertices.len();
-        let faces = self
-            .faces
-            .iter()
-            .map(|face| face.map(|i| remap[i]))
-            .collect();
-        Some(WeldedMesh {
-            mesh: Self::new(vertices, faces).ok()?,
-            remap,
-            merged,
-        })
+        Some((vertices, remap))
     }
 
     /// MakeOffset using a least-squares displacement along incident normals.

@@ -10,6 +10,10 @@
 # then the reaction on the second hinge node in world coordinates.
 # Offset hinges append both world attachment positions plus the force
 # and torque at each node origin, world axes throughout.
+# The spring case also reports the outgoing RSDA angle, deformation,
+# speed, torque and world axis, after the passive joint reactions.
+# The stiff case appends 6x6 row-major K then R blocks for the two
+# nodes' local rotational DOFs. Both use Chrono's KRM sign convention.
 set -euo pipefail
 build=$(realpath "${1:?Provide a shared Chrono_core build}")
 mkdir -p "${2:?Provide an output directory}"
@@ -30,21 +34,42 @@ cat > "$tmp/probe.cpp" <<'CPP'
 #include "chrono/fea/ChMesh.h"
 #include "chrono/functions/ChFunctionConst.h"
 #include "chrono/physics/ChLinkMate.h"
+#include "chrono/physics/ChLinkRSDA.h"
 #include "chrono/physics/ChLinkMotorLinearSpeed.h"
 #include "chrono/physics/ChLinkMotorRotationSpeed.h"
 #include "chrono/physics/ChSystemSMC.h"
 #include "chrono/solver/ChDirectSolverLS.h"
+#include "chrono/solver/ChSystemDescriptor.h"
 #include "chrono/timestepper/ChTimestepperImplicit.h"
 using namespace chrono;
 using namespace chrono::fea;
 
 
+// The stiff RSDA requires actual ChBody objects. Mirror the nodal
+// poses on bodies outside the system. Both the residual and the KRM
+// block then target the mesh variables without any extra mass or DOFs.
+struct NodeBody final : ChBody {
+    ChNodeFEAxyzrot& node;
+    explicit NodeBody(ChNodeFEAxyzrot& n) : node(n) { Sync(); }
+    void Sync() {
+        SetCoordsys(node.GetCoordsys());
+        SetCoordsysDt(node.GetCoordsysDt());
+    }
+    ChVariables& Variables() override { return node.Variables(); }
+};
+
+struct Probe final : ChSystemDescriptor {
+    ChKRMBlock* block=nullptr;
+    void InsertKRMBlock(ChKRMBlock* b) override { block=b; }
+};
+
 int main(int argc, char** argv) {
-    if (argc!=4) return 1;
-    std::ofstream driven(argv[1]), released(argv[2]), pivot(argv[3]);
-    if (!driven || !released || !pivot) return 1;
-    for (int trial : {0,1,2,3,4}) {
-        std::ostream& out=trial==4 ? pivot : trial==3 ? released : trial==2 ? driven : std::cout;
+    if (argc!=7) return 1;
+    std::ofstream driven(argv[1]), released(argv[2]), pivot(argv[3]), sprung(argv[4]), stiff(argv[6]);
+    if (!driven || !released || !pivot || !sprung || !stiff) return 1;
+    std::ostream* files[]={&std::cout,&std::cout,&driven,&released,&pivot,&sprung,&stiff};
+    for (int trial=0;trial<=6;++trial) {
+        std::ostream& out=*files[trial];
         out << std::setprecision(17);
         auto xyz=[&](const ChVector3d& p){out << ',' << p.x() << ',' << p.y() << ',' << p.z();};
         auto quat=[&](const ChQuaternion<>& q){
@@ -68,7 +93,7 @@ int main(int argc, char** argv) {
             node({.5,.25,-.25},{.8,.6,0,0}),
             node({.25,-.25,-.125},{.8,0,0,-.6})};
         if (trial>=3) {
-            ChVector3d end=trial==4 ? ChVector3d(.4375,.0625,-.03125) : nodes[1]->GetPos();
+            ChVector3d end=trial>=4 ? ChVector3d(.4375,.0625,-.03125) : nodes[1]->GetPos();
             nodes.push_back(node(end,{.6,0,.8,0}));
         }
         auto round=std::make_shared<ChBeamSectionEulerSimple>();
@@ -106,10 +131,23 @@ int main(int argc, char** argv) {
         sys.Add(ground);
         std::vector<std::shared_ptr<ChLink>> clamps(nodes.size());
         auto hinge=std::make_shared<ChLinkMateRevolute>();
+        std::shared_ptr<NodeBody> a,b;
+        auto spring=std::make_shared<ChLinkRSDA>();
         if (trial>=3) {
-            ChVector3d point=trial==4 ? ChVector3d(.34375,.09375,.03125) : nodes[1]->GetPos();
+            ChVector3d point=trial>=4 ? ChVector3d(.34375,.09375,.03125) : nodes[1]->GetPos();
             hinge->Initialize(nodes[1],nodes[4],ChFramed(point,{.8,.6,0,0}));
             sys.Add(hinge);
+            if (trial>=5) {
+                spring->SetSpringCoefficient(trial==6 ? 64. : 8.);
+                spring->SetDampingCoefficient(trial==6 ? 1.5 : .1875);
+                spring->SetRestAngle(trial==6 ? 1./128 : .0625);
+                spring->SetActuatorTorque(.125);
+                a=std::make_shared<NodeBody>(*nodes[1]);
+                b=std::make_shared<NodeBody>(*nodes[4]);
+                spring->IsStiff(trial==6);
+                spring->Initialize(a,b,ChFramed(point,{.8,.6,0,0}));
+                sys.Add(spring);
+            }
         }
         auto linear=std::make_shared<ChLinkMotorLinearSpeed>();
         auto rotary=std::make_shared<ChLinkMotorRotationSpeed>();
@@ -149,6 +187,12 @@ int main(int argc, char** argv) {
                 nodes[2]->SetForce(step<=32 ? ChVector3d(1.,2.,-1.) : ChVector3d(-2.,-1.,.25));
                 nodes[1]->SetTorque(step<=32 ? ChVector3d(.2,-.05,.125) : ChVector3d(-.125,.25,0));
                 sys.DoStepDynamics(1./512);
+            }
+            // Refresh after the solve, ready for sampling and the next step.
+            if (trial>=5) {
+                a->Sync();
+                b->Sync();
+                static_cast<ChLink&>(*spring).Update(sys.GetChTime(),UpdateFlags::UPDATE_ALL);
             }
             double power=0.;
             if (trial==2) {
@@ -205,7 +249,7 @@ int main(int argc, char** argv) {
                 out << ',' << hinge->GetRelativeAngle() << ',' << hinge->GetRelativeAngleDt() << ',' << hinge->GetRelativeAngleDt2();
                 xyz(q.Rotate(reaction.force));
                 xyz(q.Rotate(reaction.torque));
-                if (trial==4) {
+                if (trial>=4) {
                     auto report=[&](Node n, const ChFramed& marker, const ChWrenchd& load){
                         xyz(marker.GetPos());
                         auto at_node=n->TransformWrenchParentToLocal(marker.TransformWrenchLocalToParent(load));
@@ -216,16 +260,59 @@ int main(int argc, char** argv) {
                     report(nodes[4],hinge->GetFrame2Abs(),reaction);
                 }
             }
+            if (trial>=5) {
+                out << ',' << spring->GetAngle() << ',' << spring->GetDeformation()
+                    << ',' << spring->GetVelocity() << ',' << spring->GetTorque();
+                xyz(spring->GetFrame1Abs().GetRot().GetAxisZ());
+            }
+            if (trial==6) {
+                Probe probe;
+                auto& link=static_cast<ChLink&>(*spring);
+                link.InjectKRMMatrices(probe);
+                if (!probe.block) return 1;
+                for (int i=0;i<2;++i) {
+                    link.LoadKRMMatrices(1-i,i,0.);
+                    const auto& matrix=probe.block->GetMatrix();
+                    for (int r : {3,4,5,9,10,11}) for (int c : {3,4,5,9,10,11}) out << ',' << matrix(r,c);
+                }
+            }
             out << '\n';
         }
+    }
+
+    // A separate kinematic probe exercises winding past a full turn in
+    // both directions without any adapter or beam dynamics. Only A
+    // rotates, about the same X axis as the corresponding beam fixture.
+    std::ofstream winding(argv[5]);
+    if (!winding) return 1;
+    winding << std::setprecision(17);
+    auto a=std::make_shared<ChBody>(), b=std::make_shared<ChBody>();
+    auto link=std::make_shared<ChLinkRSDA>();
+    link->Initialize(a,b,ChFramed(VNULL,QuatFromAngleY(CH_PI_2)));
+    link->SetSpringCoefficient(2.);
+    link->SetDampingCoefficient(.125);
+    link->SetRestAngle(-.25);
+    link->SetActuatorTorque(.5);
+    double theta=0.;
+    for (int step=1;step<=120;++step) {
+        double speed=step<=40 ? 8. : -8.;
+        theta+=speed/32.;
+        a->SetRot(QuatFromAngleX(theta));
+        a->SetAngVelLocal({speed,0,0});
+        static_cast<ChLink&>(*link).Update(step/32.,UpdateFlags::UPDATE_ALL);
+        winding << step << ',' << speed << ',' << link->GetAngle() << ',' << link->GetDeformation()
+                << ',' << link->GetVelocity() << ',' << link->GetTorque() << '\n';
     }
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/probe.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/probe"
-"$tmp/probe" "$out/euler-support.csv" "$out/euler-hinge.csv" "$out/euler-pivot.csv" > "$out/euler-frame.csv"
+"$tmp/probe" "$out/euler-support.csv" "$out/euler-hinge.csv" "$out/euler-pivot.csv" "$out/euler-spring.csv" "$out/euler-winding.csv" "$out/euler-stiff.csv" > "$out/euler-frame.csv"
 awk -F, 'NF!=184+35*$1 || /nan|inf/ {exit 1} END {if (NR!=22) exit 1}' "$out/euler-frame.csv"
 awk -F, 'NF!=225 || /nan|inf/ {exit 1} END {if (NR!=65) exit 1}' "$out/euler-support.csv"
 awk -F, 'NF!=247 || /nan|inf/ {exit 1} END {if (NR!=65) exit 1}' "$out/euler-hinge.csv"
 awk -F, 'NF!=265 || /nan|inf/ {exit 1} END {if (NR!=65) exit 1}' "$out/euler-pivot.csv"
+awk -F, 'NF!=272 || /nan|inf/ {exit 1} END {if (NR!=65) exit 1}' "$out/euler-spring.csv"
+awk -F, 'NF!=6 || /nan|inf/ {exit 1} END {if (NR!=120) exit 1}' "$out/euler-winding.csv"
+awk -F, 'NF!=344 || /nan|inf/ {exit 1} END {if (NR!=65) exit 1}' "$out/euler-stiff.csv"

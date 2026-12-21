@@ -2,7 +2,11 @@
 //! Connectivity follows vertex indices. STL import welds coincident positions.
 mod archive;
 mod channels;
+mod repair;
+pub use repair::{MeshRepair, RepairOptions};
+mod subdivision;
 pub use channels::{MeshProperty, PropertyKind};
+pub use subdivision::RefinedAsset;
 mod collada;
 mod connected;
 mod delaunay;

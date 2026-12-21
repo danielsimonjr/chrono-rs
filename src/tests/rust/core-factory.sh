@@ -19,6 +19,7 @@ trap 'rm -rf "$tmp"' EXIT
 cat > "$tmp/probe.cpp" <<'CPP'
 #include "chrono/physics/ChAssembly.h"
 #include "chrono/physics/ChBody.h"
+#include "chrono/physics/ChForce.h"
 #include "chrono/functions/ChFunctionConst.h"
 #include "chrono/functions/ChFunctionConstAcc.h"
 #include "chrono/functions/ChFunctionCycloidal.h"
@@ -71,6 +72,7 @@ void probe(const std::string& tag) {
 int main(int argc, char** argv) {
     probe<ChAssembly>("ChAssembly");
     probe<ChBody>("ChBody");
+    probe<ChForce>("ChForce");
     probe<ChFunctionConst>("ChFunctionConst");
     probe<ChFunctionConstAcc>("ChFunctionConstAcc");
     probe<ChFunctionCycloidal>("ChFunctionCycloidal");

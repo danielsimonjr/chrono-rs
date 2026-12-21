@@ -12,7 +12,9 @@ use crate::math::{Frame, Quat, Vec3};
 use std::array::from_fn;
 
 mod hinge;
-pub use hinge::{Hinge, HingeEnd, HingeState, OffsetHinge};
+pub use hinge::{
+    Hinge, HingeEnd, HingeSpring, HingeSpringJacobians, HingeSpringState, HingeState, OffsetHinge,
+};
 mod recovery;
 pub use recovery::Station;
 
@@ -756,11 +758,19 @@ impl Motion {
             rhs[2 * i] = load.force * dt;
             rhs[2 * i + 1] = load.torque * dt;
         }
+        for hinge in &self.hinges {
+            hinge.apply_spring(&self.nodes, &mut rhs, dt)?;
+        }
         let equations = self
             .elements
             .iter()
             .zip(&self.responses)
-            .map(|(e, r)| (e.ids, e.equation(&self.nodes, r, &self.accel, dt, gravity)));
+            .map(|(e, r)| (e.ids, e.equation(&self.nodes, r, &self.accel, dt, gravity)))
+            .chain(
+                self.hinges
+                    .iter()
+                    .filter_map(|h| h.spring_tangent(&self.nodes, dt)),
+            );
         let rows = self
             .hinges
             .iter()

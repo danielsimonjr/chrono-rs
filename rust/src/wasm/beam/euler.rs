@@ -2,8 +2,8 @@ use super::DATA;
 use crate::{
     beam::{
         euler::{
-            GenericSection, Hinge, Load, Member, MemberSection, Motion, OffsetHinge, Section,
-            Shape, Support,
+            GenericSection, Hinge, HingeSpring, Load, Member, MemberSection, Motion, OffsetHinge,
+            Section, Shape, Support,
         },
         Section as Placement, SectionMass,
     },
@@ -214,6 +214,80 @@ pub extern "C" fn euler_hinge(id: usize) -> usize {
             data.extend([h.angle, h.speed, h.acceleration]);
             data.extend(xyz(h.force));
             data.extend(xyz(h.torque));
+            data.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn euler_set_hinge_spring(
+    id: usize,
+    stiffness: f64,
+    damping: f64,
+    rest_angle: f64,
+    actuator_torque: f64,
+) -> bool {
+    let law = HingeSpring {
+        stiffness,
+        damping,
+        rest_angle,
+        actuator_torque,
+    };
+    BEAM.with_borrow_mut(|slot| slot.as_mut().is_some_and(|m| m.set_hinge_spring(id, law)))
+}
+
+#[no_mangle]
+pub extern "C" fn euler_hinge_spring(id: usize) -> usize {
+    BEAM.with_borrow(|slot| {
+        let Some(s) = slot.as_ref().and_then(|m| m.hinge_spring(id)) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend([
+                s.law.stiffness,
+                s.law.damping,
+                s.law.rest_angle,
+                s.law.actuator_torque,
+                s.angle,
+                s.deformation,
+                s.speed,
+                s.torque,
+            ]);
+            data.extend(xyz(s.axis));
+            data.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn euler_set_hinge_spring_stiff(id: usize, stiff: u32) -> bool {
+    stiff <= 1
+        && BEAM.with_borrow_mut(|slot| {
+            slot.as_mut()
+                .is_some_and(|m| m.set_hinge_spring_stiff(id, stiff == 1))
+        })
+}
+
+#[no_mangle]
+pub extern "C" fn euler_hinge_spring_stiff(id: usize) -> i32 {
+    BEAM.with_borrow(|slot| {
+        slot.as_ref()
+            .and_then(|m| m.hinge_spring_stiff(id))
+            .map_or(-1, i32::from)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn euler_hinge_spring_jacobians(id: usize) -> usize {
+    BEAM.with_borrow(|slot| {
+        let Some(j) = slot.as_ref().and_then(|m| m.hinge_spring_jacobians(id)) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend_from_slice(j.stiffness.as_flattened());
+            data.extend_from_slice(j.damping.as_flattened());
             data.len()
         })
     })

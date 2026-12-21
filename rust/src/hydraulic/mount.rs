@@ -117,7 +117,21 @@ impl Mount {
             .actuator
             .step(self.state, stroke, speed, self.command, dt)
             .ok()?;
-        let force = line.direction * response.force;
+        self.transfer(bodies, line, response.force)?;
+        Some(next)
+    }
+
+    // ChHydraulicActuatorBase::Update refreshes the applied wrench after
+    // the pressure states and both rigid poses have been scattered.
+    pub(crate) fn apply_residual(&self, bodies: &mut [Body]) -> Option<(f64, f64)> {
+        let line = self.line(bodies)?;
+        let (s, v, response) = self.response(&line)?;
+        self.transfer(bodies, line, response.force)?;
+        Some((s, v))
+    }
+
+    fn transfer(&self, bodies: &mut [Body], line: Line, magnitude: f64) -> Option<()> {
+        let force = line.direction * magnitude;
         let torque_a = line.arm_a.cross(-force);
         let torque_b = line.arm_b.cross(force);
         if !force.is_finite() || !torque_a.is_finite() || !torque_b.is_finite() {
@@ -127,7 +141,7 @@ impl Mount {
         bodies[self.a].apply_torque(torque_a);
         bodies[self.b].apply_force(force);
         bodies[self.b].apply_torque(torque_b);
-        Some(next)
+        Some(())
     }
 }
 

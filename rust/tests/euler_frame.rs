@@ -1,8 +1,8 @@
 use chrono_rs::{
     beam::{
         euler::{
-            GenericSection, Hinge, Load, Member, MemberSection, Motion, OffsetHinge, Section,
-            Shape, Support,
+            GenericSection, Hinge, HingeSpring, Load, Member, MemberSection, Motion, OffsetHinge,
+            Section, Shape, Support,
         },
         Section as Placement, SectionMass,
     },
@@ -76,15 +76,19 @@ fn assembled_frames() {
         .lines()
         .chain(include_str!("euler-support.csv").lines())
         .chain(include_str!("euler-hinge.csv").lines())
-        .chain(include_str!("euler-pivot.csv").lines());
-    for trial in 0..5 {
+        .chain(include_str!("euler-pivot.csv").lines())
+        .chain(include_str!("euler-spring.csv").lines())
+        .chain(include_str!("euler-stiff.csv").lines());
+    for trial in 0..7 {
         let braced = usize::from(trial != 0);
         let driven = trial == 2;
         let axis = nodes[3].rotation.conjugate().rotate(Vec3::Y);
         let mut work = 0.;
         let mut members = members;
         let released = trial >= 3;
-        let offset = trial == 4;
+        let offset = trial >= 4;
+        let sprung = trial >= 5;
+        let stiff = trial == 6;
         let mut m = if released {
             let mut ns = nodes.to_vec();
             let position = if offset {
@@ -123,8 +127,21 @@ fn assembled_frames() {
         } else {
             Motion::assemble(&nodes, &members[..3 + braced], &[0, 3][..1 + braced]).unwrap()
         };
+        if sprung {
+            assert_eq!(m.hinge_spring_stiff(0), Some(false));
+            assert!(m.set_hinge_spring_stiff(0, stiff));
+            assert!(m.set_hinge_spring(
+                0,
+                HingeSpring {
+                    stiffness: if stiff { 64. } else { 8. },
+                    damping: if stiff { 1.5 } else { 0.1875 },
+                    rest_angle: if stiff { 1. / 128. } else { 0.0625 },
+                    actuator_torque: 0.125
+                }
+            ));
+        }
         assert_eq!(m.member_count(), 3 + braced);
-        let mut peaks = [0f64; 9];
+        let mut peaks = [0f64; 11];
         for step in 0..=64 {
             let v = match step {
                 0 | 33..=48 => 0.,
@@ -246,13 +263,29 @@ fn assembled_frames() {
                     assert!((m.nodes()[1].position - m.nodes()[4].position).norm() < 1e-13);
                 }
             }
+            if sprung {
+                let s = m.hinge_spring(0).unwrap();
+                check(0, &[s.angle, s.deformation]);
+                check(1, &[s.speed]);
+                check(3, &[s.torque]);
+                check(0, &xyz(s.axis));
+            }
+            if stiff {
+                let j = m.hinge_spring_jacobians(0).unwrap();
+                check(9, j.stiffness.as_flattened());
+                check(10, j.damping.as_flattened());
+            }
             assert_eq!(i, row.len());
         }
-        for (e, bound) in peaks
-            .into_iter()
-            .zip([1e-12, 1e-11, 3e-10, 1e-11, 3e-10, 1e-11, 3e-10, 1e-11, 1e-8])
-        {
-            assert!(e < bound, "trial {trial}, errors {peaks:?}");
+        let limits = if stiff {
+            [2e-9, 1e-6, 1e-5, 1e-6, 1e-5, 5e-7, 0., 0., 1e-3, 1e-5, 1e-6]
+        } else {
+            [
+                1e-12, 1e-11, 3e-10, 1e-11, 3e-10, 1e-11, 3e-10, 1e-11, 1e-8, 0., 0.,
+            ]
+        };
+        for (e, bound) in peaks.into_iter().zip(limits) {
+            assert!(e <= bound, "trial {trial}, errors {peaks:?}");
         }
     }
     assert!(rows.next().is_none());
@@ -528,4 +561,150 @@ fn offset_moments_and_validation() {
     assert!(b.torque.norm() < 1e-11);
     assert!((a.torque + 32. * Vec3::X).norm() < 1e-11);
     assert!((m.nodes()[0].reaction.torque + a.torque).norm() < 1e-11);
+}
+
+#[test]
+fn hinge_spring_winding() {
+    let (nodes, members, _) = parallel_beams();
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let mut m = Motion::assemble_hinged(
+        &nodes[..4],
+        &members[..2],
+        &[0, 1, 3],
+        &[Hinge {
+            nodes: [0, 2],
+            rotation: Quat::new(half, 0., half, 0.),
+        }],
+    )
+    .unwrap();
+    let law = HingeSpring {
+        stiffness: 2.,
+        damping: 0.125,
+        rest_angle: -0.25,
+        actuator_torque: 0.5,
+    };
+    let free = HingeSpring::default();
+    // Drive both clamps on the first beam. Sample the spring after
+    // each step, then remove its torque to keep the second beam at rest.
+    let mut rows = include_str!("euler-winding.csv").lines();
+    for step in 1..=120 {
+        let speed = if step <= 40 { 8. } else { -8. };
+        let drives = [0, 1].map(|node| Support {
+            node,
+            velocity: Vec3::ZERO,
+            spin: Vec3::X * speed,
+        });
+        m.step_with_supports(1. / 32., Vec3::ZERO, &[], &drives)
+            .unwrap();
+        assert!(m.set_hinge_spring(0, law));
+        let s = m.hinge_spring(0).unwrap();
+        let mut row = rows
+            .next()
+            .unwrap()
+            .split(',')
+            .map(|x| x.parse::<f64>().unwrap());
+        for value in [
+            step as f64,
+            speed,
+            s.angle,
+            s.deformation,
+            s.speed,
+            s.torque,
+        ] {
+            let reference = row.next().unwrap();
+            assert!(
+                (value - reference).abs() < 1e-11,
+                "step {step}: {value} vs {reference}"
+            );
+        }
+        assert!(row.next().is_none());
+        if step == 40 {
+            assert!((s.angle + 10.).abs() < 1e-12);
+            m.hinge_spring_jacobians(0).unwrap();
+            assert_eq!(m.hinge_spring(0), Some(s));
+            assert!(m.hinge_spring(1).is_none());
+            assert!(!m.set_hinge_spring(1, law));
+            for invalid in [
+                HingeSpring {
+                    stiffness: -1.,
+                    ..law
+                },
+                HingeSpring {
+                    damping: -1.,
+                    ..law
+                },
+                HingeSpring {
+                    rest_angle: f64::NAN,
+                    ..law
+                },
+                HingeSpring {
+                    actuator_torque: f64::INFINITY,
+                    ..law
+                },
+                HingeSpring {
+                    stiffness: f64::MAX,
+                    ..law
+                },
+            ] {
+                assert!(!m.set_hinge_spring(0, invalid));
+                assert_eq!(m.hinge_spring(0), Some(s));
+            }
+        }
+        assert!(m.set_hinge_spring(0, free));
+        assert_eq!(m.hinge_spring(0).unwrap().torque, 0.);
+    }
+    assert!(rows.next().is_none());
+}
+
+#[test]
+fn prescribed_spin_enters_the_stiff_tangent() {
+    let (nodes, members, _) = parallel_beams();
+    for stiff in [false, true] {
+        let mut m = Motion::assemble_hinged(
+            &nodes[..4],
+            &members[..2],
+            &[0, 1, 3],
+            &[Hinge {
+                nodes: [0, 2],
+                rotation: Quat::IDENTITY,
+            }],
+        )
+        .unwrap();
+        assert!(!m.set_hinge_spring_stiff(1, true));
+        assert_eq!(m.hinge_spring_stiff(1), None);
+        assert_eq!(m.hinge_spring_jacobians(1), None);
+        assert!(m.set_hinge_spring_stiff(0, true));
+        assert!(m.set_hinge_spring_stiff(0, stiff));
+        assert!(m.set_hinge_spring(
+            0,
+            HingeSpring {
+                stiffness: 64.,
+                damping: 1.5,
+                ..HingeSpring::default()
+            }
+        ));
+        assert_eq!(m.hinge_spring_stiff(0), Some(stiff));
+        let j = m.hinge_spring_jacobians(0).unwrap();
+        // At rest only differential spin/rotation about Z generates torque.
+        let axis = [0., 0., -1., 0., 0., 1.];
+        for (i, a) in axis.iter().enumerate() {
+            for (k, b) in axis.iter().enumerate() {
+                assert!((j.stiffness[i][k] - 64. * a * b).abs() < 1e-10);
+                assert!((j.damping[i][k] - 1.5 * a * b).abs() < 1e-10);
+            }
+        }
+        let drive = Support {
+            node: 0,
+            velocity: Vec3::ZERO,
+            spin: Vec3::Z,
+        };
+        m.step_with_supports(1. / 128., Vec3::ZERO, &[], &[drive])
+            .unwrap();
+        let spin = m.nodes()[2].spin.z;
+        if stiff {
+            assert!(spin > 0. && spin < 1.);
+        } else {
+            assert_eq!(spin, 0.);
+        }
+    }
 }

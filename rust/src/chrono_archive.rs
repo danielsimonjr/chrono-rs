@@ -7,6 +7,8 @@
 //! Read initial angle or speed motor assemblies, including displaced
 //! anchors and passive revolute mates in grounded rotor trees. The marker
 //! Z axes on each moving body must be parallel, but can be oblique to inertia axes.
+//! ChForce records can apply off-center forces and torques with independently
+//! modulated components, points and magnitudes in body or world axes.
 //! Resume these assemblies from a completed step.
 //! Object identities and shared command functions survive export. A simulation
 //! is independent of the saved assembly. Use [SystemArchive::to_json] to
@@ -21,6 +23,7 @@ mod body;
 mod casting;
 mod explicit;
 mod factory;
+mod force;
 mod functions;
 mod hht;
 mod lumped;
@@ -107,7 +110,18 @@ impl<'a> Metadata<'a> {
                 self.references.push((id, o.string("_type")?));
             }
         }
+        // ChForce writes move_x before f_x. Walking sorted member names
+        // would encounter class versions and pointer definitions too late.
+        let force = o.string("_type") == Some("ChForce") && o.contains("_object_ID");
+        if force {
+            for key in force::LAWS {
+                self.visit(o.object(key)?)?;
+            }
+        }
         for key in o.keys() {
+            if force && force::LAWS.contains(&key) {
+                continue;
+            }
             if key.starts_with("_version_") {
                 let version = o.id(key)?;
                 let valid = if key.starts_with("_version_Ch") {
@@ -214,6 +228,17 @@ impl<'a> Metadata<'a> {
                 "_version_N6chrono10ChLinkBaseE",
             ],
         )?;
+        let force = assembly
+            .objects("bodies")?
+            .iter()
+            .find_map(|b| b.objects("forces")?.first());
+        if let Some(record) = force {
+            require(record, &["_version_ChForce"])?;
+            require(
+                record.object("move_x")?,
+                &["_version_N6chrono10ChFunctionE"],
+            )?;
+        }
         if let Some(motor) = links.iter().find(|o| o.contains("m_func")) {
             require(
                 motor,
@@ -222,7 +247,9 @@ impl<'a> Metadata<'a> {
                     "_version_N6chrono11ChLinkMotorE",
                 ],
             )?;
-            require(motor.object("m_func")?, &["_version_N6chrono10ChFunctionE"])?;
+            if force.is_none() {
+                require(motor.object("m_func")?, &["_version_N6chrono10ChFunctionE"])?;
+            }
         }
         require(sys.object("descriptor")?, &["_version_ChSystemDescriptor"])?;
         require(
@@ -524,6 +551,7 @@ pub struct SystemArchive {
     motor_slots: Vec<usize>,
     hinge_slots: Vec<usize>,
     functions: Functions,
+    loads: force::Loads,
     solver: SystemSolver,
 }
 
@@ -543,7 +571,7 @@ impl SystemArchive {
         Self::read(Object::parse_archive(text)?, false)
     }
 
-    /// Resume a saved, unforced assembly of axially driven rotors.
+    /// Resume a saved assembly of axially driven rotors.
     /// Recover each speed motor's missing drift angle from its signed
     /// rotation. Angle motors retain their original command offset.
     /// A checkpoint cannot be edited. Reactions start at zero until a step
@@ -610,7 +638,7 @@ impl SystemArchive {
             let id = record.id("_object_ID")?;
             indices.insert(id, bodies.len());
             ids.push(id);
-            let body = body(record, time, gravity)?;
+            let body = body(record, time)?;
             if checkpoint
                 && record.object("variables")?.id("offset")? != velocity_offset(&body, &mut offset)
             {
@@ -619,6 +647,11 @@ impl SystemArchive {
             bodies.push(body);
         }
         let mut functions = Functions::default();
+        let loads = force::Loads::read(records, time, &mut functions)?;
+        let applied = loads.evaluate(&bodies, &functions, time)?;
+        for ((record, body), state) in records.iter().zip(&bodies).zip(&applied) {
+            state.validate(record, time, gravity * body.mass())?;
+        }
         let links = links
             .iter()
             .map(|o| Link::read(o, &indices, &bodies, &mut functions, time))
@@ -677,6 +710,7 @@ impl SystemArchive {
             motor_slots,
             hinge_slots,
             functions,
+            loads,
             solver,
         })
     }
@@ -854,6 +888,7 @@ impl SystemArchive {
             self.gravity,
             &self.links,
             self.functions.clone(),
+            self.loads.clone(),
             self.solver,
         )?;
         sim.at_time(self.time)?.with_archive(self.source.clone())
@@ -880,6 +915,7 @@ fn checkpoint(
     dt: f64,
     steps: u32,
     angles: &[f64],
+    applied: &[force::Applied],
 ) -> Option<String> {
     let mut document = source.clone();
     let sys = document.object_mut("sys")?;
@@ -897,7 +933,14 @@ fn checkpoint(
     let mut indices = BTreeMap::new();
     for (index, (record, b)) in records.iter_mut().zip(bodies).enumerate() {
         indices.insert(record.id("_object_ID")?, index);
-        body::save_motion(record, b, time, gravity, velocity_offset(b, &mut offset))?;
+        body::save_motion(
+            record,
+            b,
+            time,
+            gravity,
+            velocity_offset(b, &mut offset),
+            applied.get(index)?,
+        )?;
     }
     let links = assembly.objects_mut("links")?;
     if links.iter().filter(|l| l.contains("m_func")).count() != angles.len() {
