@@ -1860,6 +1860,51 @@ mod tests {
     }
 
     #[test]
+    fn first_skin_rebind_reverses_self_dispatch_but_keeps_public_face_ids() {
+        // Each triangle has one vertex strictly inside the other projection.
+        // Bullet reports the older proxy's vertex before its partner's.
+        let skin = CollisionMesh::from_nodes(
+            vec![
+                Vec3::new(0., -1., 0.),
+                Vec3::new(2., 1., 0.),
+                Vec3::new(-2., 1., 0.),
+                Vec3::new(0., 0.5, D),
+                Vec3::new(2., -1.5, D),
+                Vec3::new(-2., -1.5, D),
+            ],
+            vec![[0, 1, 2], [3, 4, 5]],
+        )
+        .unwrap();
+        let rigid = [
+            (point(), Frame::new(10. * Vec3::X, Quat::IDENTITY)),
+            (point(), Frame::new(-10. * Vec3::X, Quat::IDENTITY)),
+        ];
+        let all = (0, 0x7fff);
+        let margin = D / 4.;
+        let mut previous = RigidTriangleHistory::default();
+        for family in [0, 1, 1] {
+            let filters = [all, all, (family, 0x7fff), all];
+            let (_, next, _) = skin
+                .multiple_xyz_stack_filtered(&rigid, &[[D, margin]; 3], &filters, &previous)
+                .unwrap();
+            assert_eq!(next.proxies.proxy_precedes(2, 3), family == 0);
+            let hits = skin
+                .stack_self_contacts(&next, rigid.len(), D, margin)
+                .unwrap();
+            let ys = if family == 0 { [-1., 0.5] } else { [0.5, -1.] };
+            for (k, y) in ys.into_iter().enumerate() {
+                let (ids, hit) = hits[k];
+                assert_eq!(ids, [0, 1]);
+                assert_eq!(hit.normal, Vec3::Z);
+                assert_eq!(hit.point_a, Vec3::new(0., y, D + margin));
+                assert_eq!(hit.point_b, Vec3::new(0., y, -margin));
+                assert_eq!(hit.depth, -D - 2. * margin);
+            }
+            previous = next;
+        }
+    }
+
+    #[test]
     fn single_triangle_rebind_keeps_rigid_skin_witnesses_in_public_order() {
         use crate::geometry::SurfacePair::Rigid;
         let (initial, mut history) = mixed_stack(&RigidTriangleHistory::default(), 0., false, None);

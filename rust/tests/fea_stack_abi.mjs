@@ -51,10 +51,10 @@ const nodes = [
     [1 / 32, 1 / 32, 3 / 16], [5 / 32, 1 / 32, 3 / 16], [1 / 32, 5 / 32, 3 / 16],
 ];
 
-function setup() {
+function setup(points = nodes) {
     assert.ok(wasm.mesh_reset(0, 0, 0));
-    nodes.forEach((p, i) => assert.equal(wasm.mesh_node(...p, 0), i));
-    nodes.forEach(([x, y, z], i) => {
+    points.forEach((p, i) => assert.equal(wasm.mesh_node(...p, 0), i));
+    points.forEach(([x, y, z], i) => {
         const anchor = wasm.mesh_node(x, y, z + 1, 1);
         assert.equal(wasm.mesh_bar(i, anchor, 0.25, 16, 400, 1 / 64), i);
         if (i >= 3) assert.ok(wasm.mesh_load(i, 0, 0, -8));
@@ -243,20 +243,21 @@ const transitions = [
     [open, [3, 3, 4]],
     [open, [3, 3, 4]],
 ];
-function replayMasks(advance, sequence, interrupt) {
-    setup();
+function replayMasks(advance, sequence, interrupt, prepare = setup, mask = -1) {
+    prepare();
     let records = [...base, ...quad];
     const n = records.length;
-    const [[initialFilters]] = sequence;
     return sequence.map(([filters, counts], i) => {
         const packet = withMargins([...records, ...tail], shared);
         if (interrupt && i > 0) {
             const saved = snapshot();
             // First fail at decoding, then pass valid filters and fail
             // projection with an invalid relaxation factor.
-            assert.equal(advance(packet, filters.with(-1, 0x8000)), -1);
+            assert.equal(advance(packet, filters.with(mask, 0x8000)), -1);
             assert.deepEqual(snapshot(), saved);
-            assert.equal(advance(packet, initialFilters.with(-1, 0), 2, 2, 4, 0), -1);
+            const [previous] = sequence[i - 1];
+            const changed = previous.with(mask, previous.at(mask) ^ 2);
+            assert.equal(advance(packet, changed, 2, 2, 4, 0), -1);
             assert.deepEqual(snapshot(), saved);
         }
         const out = advance(packet, filters);
@@ -283,6 +284,29 @@ const faceTransitions = [
 for (const [advance, sequence] of [[stepFiltered, transitions], [stepFaceFiltered, faceTransitions]]) {
     const uninterrupted = replayMasks(advance, sequence, false);
     assert.deepEqual(replayMasks(advance, sequence, true), uninterrupted);
+}
+
+// Two disjoint faces press on the same support. Toggle only face 012's
+// mask. Its contacts must return after 345's retained contacts. A failed
+// toggle must leave that order, the forces and the entire trajectory intact.
+function sideBySide() {
+    setup([-1 / 2, 1 / 4].flatMap(dx => nodes.slice(0, 3).map(([x, y, z]) => [x + dx, y, z])));
+    for (let i = 0; i < 3; i++) assert.ok(wasm.mesh_load(i, 0, 0, -8));
+}
+const both = [faceOpen, [6, 0, 4]];
+const right = [faceOpen.with(5, all ^ 2), [3, 0, 4]];
+const toggle = [both, both, right, right, both, both];
+const live = replayMasks(stepFaceFiltered, toggle, false, sideBySide);
+assert.deepEqual(replayMasks(stepFaceFiltered, toggle, true, sideBySide, 5), live);
+for (const [i, [out]] of live.entries()) {
+    const order = i < 2 ? [0, 3] : i < 4 ? [3] : [3, 0];
+    let offset = base.length + quad.length + 3;
+    for (const id of order) {
+        for (let hit = 0; hit < 3; hit++, offset += 18) {
+            assert.deepEqual(out.slice(offset, offset + 5), [1, 0, id, id + 1, id + 2]);
+            assert.ok(out[offset + 17] > 0);
+        }
+    }
 }
 
 // Shift the touching rigid surfaces to z = -1/16. The upper body's

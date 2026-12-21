@@ -220,6 +220,7 @@ enum Case {
     Live,
     Stacked,
     FaceFiltered,
+    FaceLive,
     Compound,
     Compounds,
     Margins,
@@ -262,6 +263,14 @@ fn per_face_exclusions_match_chrono_motion_order_and_reactions() {
 }
 
 #[test]
+fn changing_the_upper_patch_mask_matches_chrono_motion_order_and_reactions() {
+    replay(
+        include_str!("fea-bullet-stack-face-live.csv"),
+        Case::FaceLive,
+    );
+}
+
+#[test]
 fn compound_support_matches_chrono_child_contacts_and_reactions() {
     replay(
         include_str!("fea-bullet-stack-compound.csv"),
@@ -283,8 +292,9 @@ fn per_body_sweep_radii_and_envelopes_match_chrono() {
 }
 
 fn replay(csv: &str, case: Case) {
-    let stacked = matches!(case, Case::Stacked | Case::FaceFiltered);
-    let face_filtered = matches!(case, Case::FaceFiltered);
+    let face_live = matches!(case, Case::FaceLive);
+    let face_filtered = matches!(case, Case::FaceFiltered) || face_live;
+    let stacked = matches!(case, Case::Stacked) || face_filtered;
     let filtered = matches!(case, Case::Filtered);
     let live = matches!(case, Case::Live);
     let compound = matches!(case, Case::Compound);
@@ -339,14 +349,20 @@ fn replay(csv: &str, case: Case) {
             let mut free = mesh.clone();
             free.step(DT).unwrap();
             let exclude_bottom = filtered || (live && matches!(step, 9..=12 | 25..=28));
+            let admit_upper = face_live && (17..=26).contains(&step);
             let result = if face_filtered {
-                // The upper patch rejects the top rigid support but still
-                // contacts the lower patch, which belongs to family zero.
+                // Change only the upper patch's admission of the top rigid
+                // support. Contact between the two patches remains enabled.
+                let upper_mask = if admit_upper {
+                    ALL_FAMILIES
+                } else {
+                    ALL_FAMILIES & !(1 << 1)
+                };
                 let filters = [
                     (0, ALL_FAMILIES),
                     (1, ALL_FAMILIES),
                     (0, ALL_FAMILIES),
-                    (2, ALL_FAMILIES & !(1 << 1)),
+                    (2, upper_mask),
                 ];
                 advance_face_filtered(&mut mesh, &mut bodies, &laws, &filters, &mut history)
             } else if filtered || live {
@@ -389,7 +405,7 @@ fn replay(csv: &str, case: Case) {
                 );
             }
             let last_full_lower = match case {
-                Case::Stacked => 42,
+                Case::Stacked | Case::FaceLive => 42,
                 Case::FaceFiltered if mu == 0. => 43,
                 Case::FaceFiltered => 39,
                 Case::Pair | Case::Compound | Case::Filtered => 44,
@@ -404,16 +420,21 @@ fn replay(csv: &str, case: Case) {
             } else {
                 usize::from(matches!(case, Case::Compounds) && step == 52 && mu > 0.)
             };
+            let upper_hits = match case {
+                Case::Stacked if (16..=41).contains(&step) => 2,
+                Case::FaceLive if admit_upper => 2,
+                _ => 0,
+            };
             if stacked {
-                let upper_hits = if !face_filtered && (16..=41).contains(&step) {
-                    2
-                } else {
-                    0
-                };
                 assert_eq!(result.surface.rigid.len(), lower_hits + upper_hits);
-                let double = face_filtered && mu > 0. && (21..=53).contains(&step);
+                let double = mu > 0.
+                    && match case {
+                        Case::FaceFiltered => (21..=53).contains(&step),
+                        Case::FaceLive => step >= 44,
+                        _ => false,
+                    };
                 assert_eq!(result.surface.internal.len(), if double { 2 } else { 1 });
-                if face_filtered {
+                if face_filtered && !admit_upper {
                     assert!(result
                         .surface
                         .rigid
@@ -452,7 +473,9 @@ fn replay(csv: &str, case: Case) {
             // A restored bottom pair is appended after the middle pair.
             let pair_start = if live && step >= 9 { lower_hits } else { 0 };
             let pair_end = pair_start + result.pairs.len();
-            let internal_start = pair_end + lower_hits;
+            // Rebinding the upper patch puts its support contacts ahead
+            // of the self-contact block during steps 17 through 26.
+            let internal_start = pair_end + lower_hits + if face_live { upper_hits } else { 0 };
             let internal_end = internal_start + result.surface.internal.len();
             let mut pair = result.pairs.into_iter();
             let mut surface = result.surface.rigid.into_iter();
@@ -461,8 +484,6 @@ fn replay(csv: &str, case: Case) {
             for i in 0..count {
                 let record = start + stride * i;
                 let base = record + usize::from(stacked);
-                // The self-contact block sits between support contacts
-                // with the lower and upper deformable patches.
                 let (id, patch, load, gap, normal, a, b) = if (pair_start..pair_end).contains(&i) {
                     let hit = pair.next().unwrap();
                     let [lower, upper] = hit.bodies;
@@ -592,7 +613,15 @@ fn replay(csv: &str, case: Case) {
             }
             assert!(impulse.norm() < 1e-13);
         }
-        if face_filtered {
+        if face_live {
+            if mu == 0. {
+                assert_eq!(contacts, [0, 146, 192, 64]);
+                assert_eq!(loaded, [0, 90, 140, 32]);
+            } else {
+                assert_eq!(contacts, [0, 146, 192, 85]);
+                assert_eq!(loaded, [0, 91, 105, 32]);
+            }
+        } else if face_filtered {
             if mu == 0. {
                 assert_eq!(contacts, [0, 129, 192, 64]);
                 assert_eq!(loaded, [0, 96, 147, 32]);
