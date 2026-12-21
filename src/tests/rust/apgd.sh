@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Usage: bash apgd.sh BUILD OUT
-# Requires a shared Chrono_core build and C++17. Both CSV files are headerless.
+# Requires a shared Chrono_core build and C++17. All CSV files are headerless.
 # apgd.csv: budget,warm,tolerance,iterations,error,v0..v2,lambdaAB,lambdaAC,lambdaBC
 # apgd-contact.csv: budget,warm,tolerance,mu,cohesion,biasN,iterations,error,
 #                   v0..v5,lambdaJoint,lambdaN,lambdaU,lambdaV
+# apgd-history.csv: variables,rows,budget,warm,tolerance,iterations,return,error,
+#                   violation[budget],delta_lambda[budget],velocity,lambda
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -16,6 +18,7 @@ cat > "$out/apgd.cpp" <<'CPP'
 #include <array>
 #include <cmath>
 #include <iomanip>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -28,13 +31,31 @@ cat > "$out/apgd.cpp" <<'CPP'
 using namespace chrono;
 
 
-void solve(ChSystemDescriptor& sys, int budget, bool warm, double tolerance) {
+std::ofstream history;
+
+void solve(ChSystemDescriptor& sys, int budget, bool warm, double tolerance, bool edge = false) {
     ChSolverAPGD solver;
     solver.SetMaxIterations(budget);
     solver.SetTolerance(tolerance);
     solver.EnableWarmStart(warm);
+    solver.SetRecordViolation(true);
     const double error = solver.Solve(sys);
     const int n = solver.GetIterations();
+    history << sys.CountActiveVariables() << ',' << sys.CountActiveConstraints()
+            << ',' << budget << ',' << warm << ',' << tolerance << ',' << n
+            << ',' << error << ',' << solver.GetError();
+    for (double x : solver.GetViolationHistory())
+        history << ',' << x;
+    for (double x : solver.GetDeltalambdaHistory())
+        history << ',' << x;
+    for (auto var : sys.GetVariables())
+        for (int k = 0; k < var->State().size(); ++k)
+            history << ',' << var->State()(k);
+    for (auto constraint : sys.GetConstraints())
+        history << ',' << constraint->GetLagrangeMultiplier();
+    history << '\n';
+    if (edge)
+        return;
     // Chrono breaks before incrementing its zero-based index on convergence.
     if (!std::isfinite(error) || error != solver.GetError() || n < 0 || n > budget ||
         (n < budget) != (error < tolerance))
@@ -141,7 +162,38 @@ void contact(Case test, int budget, bool warm, double tolerance) {
     solve(sys, budget, warm, tolerance);
 }
 
-int main(int argc, char**) {
+// Empty early return and an unconverged iterate above the initial 10e30 error.
+void edge_cases() {
+    for (bool empty : {true, false}) {
+        ChVariablesGeneric a(1), b(1);
+        ChConstraintTwoGeneric first(&a, &b), second(&a, &b);
+        ChSystemDescriptor sys;
+        sys.BeginInsertion();
+        a.GetMass()(0,0) = a.GetInvMass()(0,0) = 1.;
+        b.GetMass()(0,0) = .5;
+        b.GetInvMass()(0,0) = 2.;
+        a.Force()(0) = empty ? -1. : 1e34;
+        b.Force()(0) = empty ? .25 : .5e34;
+        sys.InsertVariables(&a);
+        sys.InsertVariables(&b);
+        if (!empty) {
+            first.SetMode(ChConstraint::Mode::LOCK);
+            first.Get_Cq_a()(0) = 1.;
+            first.Get_Cq_b()(0) = 0.;
+            second.SetMode(ChConstraint::Mode::LOCK);
+            second.Get_Cq_a()(0) = 0.;
+            second.Get_Cq_b()(0) = 1.;
+            sys.InsertConstraint(&first);
+            sys.InsertConstraint(&second);
+        }
+        sys.EndInsertion();
+        solve(sys, 1, false, 0., true);
+    }
+}
+
+int main(int argc, char** argv) {
+    history.open(argv[1], std::ios::app);
+    history << std::setprecision(17);
     std::cout << std::setprecision(17);
     auto sweep = [](auto test) {
         for (bool warm : {false, true}) {
@@ -155,17 +207,19 @@ int main(int argc, char**) {
                 run(50, tolerance);
         }
     };
-    if (argc == 1) {
+    if (argc == 2) {
         sweep(scalar);
     } else {
         for (Case test : {Case{0.5, 0., 0.}, Case{0.5, 0.375, 2.875},
                           Case{0., 0.25, 3.5}, Case{0.75, 0.125, 6.}})
             sweep([&](int n, bool warm, double tol) { contact(test, n, warm, tol); });
+        edge_cases();
     }
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$out/apgd.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/apgd"
-"$out/apgd" > "$out/apgd.csv"
-"$out/apgd" --contact > "$out/apgd-contact.csv"
+: > "$out/apgd-history.csv"
+"$out/apgd" "$out/apgd-history.csv" > "$out/apgd.csv"
+"$out/apgd" "$out/apgd-history.csv" --contact > "$out/apgd-contact.csv"

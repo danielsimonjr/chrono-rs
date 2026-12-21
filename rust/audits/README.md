@@ -16,27 +16,37 @@ test evidence can still have an implementation.
 | [ChCubicSpline.h](ChCubicSpline.h.tsv) | 7 | 0 | 0 | 0 |
 | [ChFrame.h](ChFrame.h.tsv) | 65 | 1 | 1 | 2 |
 | [ChFrameMoving.h](ChFrameMoving.h.tsv) | 72 | 0 | 0 | 1 |
+| [ChMatrix.h](ChMatrix.h.tsv) | 37 | 9 | 9 | 9 |
 | [ChMatrix33.h](ChMatrix33.h.tsv) | 36 | 2 | 2 | 2 |
+| [ChMatrixEigenExtensions.h](ChMatrixEigenExtensions.h.tsv) | 8 | 0 | 0 | 0 |
 | [ChMatrixMBD.h](ChMatrixMBD.h.tsv) | 31 | 0 | 0 | 0 |
 | [ChQuadrature.h](ChQuadrature.h.tsv) | 27 | 4 | 4 | 4 |
 | [ChQuaternion.h](ChQuaternion.h.tsv) | 130 | 6 | 6 | 6 |
 | [ChRandom.h](ChRandom.h.tsv) | 36 | 6 | 6 | 6 |
 | [ChRotation.h](ChRotation.h.tsv) | 25 | 0 | 0 | 0 |
+| [ChSparseMatrixEigenExtensions.h](ChSparseMatrixEigenExtensions.h.tsv) | 4 | 0 | 0 | 0 |
+| [ChSparsityPatternLearner.h](ChSparsityPatternLearner.h.tsv) | 4 | 1 | 1 | 1 |
 | [ChTensors.h](ChTensors.h.tsv) | 67 | 1 | 1 | 1 |
 | [ChVector2.h](ChVector2.h.tsv) | 75 | 6 | 6 | 6 |
 | [ChVector3.h](ChVector3.h.tsv) | 99 | 12 | 12 | 12 |
 | [ChElementTetraCorot_4.h](ChElementTetraCorot_4.h.tsv) | 35 | 9 | 9 | 9 |
 | [ChFunctionBase.h](ChFunctionBase.h.tsv) | 26 | 5 | 5 | 5 |
-| [ChTriangleMeshConnected.h](ChTriangleMeshConnected.h.tsv) | 62 | 35 | 35 | 35 |
+| [ChFunctionSequence.h](ChFunctionSequence.h.tsv) | 41 | 3 | 7 | 4 |
+| [ChTriangleMeshConnected.h](ChTriangleMeshConnected.h.tsv) | 62 | 33 | 33 | 33 |
 | [ChShaft.h](ChShaft.h.tsv) | 62 | 20 | 20 | 20 |
+| [ChShaftsAppliedTorque.h](ChShaftsAppliedTorque.h.tsv) | 9 | 3 | 3 | 3 |
 | [ChShaftsClutch.h](ChShaftsClutch.h.tsv) | 41 | 11 | 11 | 11 |
+| [ChShaftsCouple.h](ChShaftsCouple.h.tsv) | 16 | 4 | 4 | 4 |
 | [ChShaftsGear.h](ChShaftsGear.h.tsv) | 37 | 8 | 8 | 8 |
 | [ChShaftsGearbox.h](ChShaftsGearbox.h.tsv) | 32 | 11 | 11 | 11 |
 | [ChShaftsGearboxAngled.h](ChShaftsGearboxAngled.h.tsv) | 35 | 12 | 12 | 12 |
 | [ChShaftsPlanetary.h](ChShaftsPlanetary.h.tsv) | 40 | 12 | 12 | 12 |
+| [ChShaftsTorque.h](ChShaftsTorque.h.tsv) | 12 | 5 | 5 | 5 |
+| [ChShaftsTorsionSpring.h](ChShaftsTorsionSpring.h.tsv) | 11 | 3 | 3 | 3 |
 | [ChSolverADMM.h](ChSolverADMM.h.tsv) | 34 | 1 | 1 | 1 |
+| [ChSolverAPGD.h](ChSolverAPGD.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChSolverBB.h](ChSolverBB.h.tsv) | 11 | 0 | 0 | 0 |
-| **All reviewed declarations** | 1159 | 163 | 163 | 165 |
+| **All reviewed declarations** | 1306 | 189 | 193 | 192 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+inline void fillDiagonal(Scalar val)	24	rust/src/matrix.rs DenseMatrix::fill_diagonal	createDenseMatrices.fillDiagonal	rust/tests/core_matrix.rs + rust/tests/core_matrix.mjs
+inline void fillRandom(Scalar min, Scalar max)	29	rust/src/matrix.rs DenseMatrix::from_uniform	createDenseMatrices.fromUniform	rust/tests/core_matrix.rs + rust/tests/core_matrix.mjs — Replay supplied uniform [0,1] draws. Does not import libc global RNG state.
+Scalar wrmsNorm(...)	35	rust/src/matrix.rs wrms_norm	createDenseMatrices.wrmsNorm	rust/tests/core_matrix.rs + rust/tests/core_matrix.mjs — Vectors only. Empty result zero.
+Scalar rmsNorm() const	46	rust/src/matrix.rs DenseMatrix::rms_norm	createDenseMatrices.rmsNorm	rust/tests/core_matrix.rs + rust/tests/core_matrix.mjs — Empty result zero.
+const CwiseBinaryOp<internal::scalar_sum_op<Scalar>, const Derived, const ConstantReturnType> operator+(...)	53	rust/src/matrix.rs DenseMatrix::add_scalar	createDenseMatrices.addScalar	rust/tests/core_matrix.rs + rust/tests/core_matrix.mjs — Same method for both operand orders, verified against both C++ expressions.
+friend const CwiseBinaryOp<internal::scalar_sum_op<Scalar>, const ConstantReturnType, Derived> operator+(...)	60	rust/src/matrix.rs DenseMatrix::add_scalar	createDenseMatrices.addScalar	rust/tests/core_matrix.rs + rust/tests/core_matrix.mjs — Same method for both operand orders, verified against both C++ expressions.
+void ArchiveOut(chrono::ChArchiveOut& archive_out)	67	rust/src/matrix.rs DenseMatrix::to_json	createDenseMatrices.toJson	rust/tests/core_matrix.rs + rust/tests/core_matrix.mjs — Standalone matrix, version 1 Chrono JSON, either storage order. ASCII archive unsupported.
+void ArchiveIn(chrono::ChArchiveIn& archive_in)	108	rust/src/matrix.rs DenseMatrix::from_json	createDenseMatrices.fromJson	rust/tests/core_matrix.rs + rust/tests/core_matrix.mjs — Explicit order, strict dimensions and data length, fixed tag and name.

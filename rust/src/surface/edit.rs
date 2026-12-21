@@ -132,26 +132,44 @@ impl TriangleMesh {
                 return None;
             }
         }
-        let mut vertices = self.vertices.clone();
-        let mut faces = self.faces.clone();
-        let vertex = vertices.len();
-        vertices.push(Vec3::midpoint(vertices[a], vertices[b])?);
-        let mut bisect = |i: usize| {
-            let old = faces[i];
-            let replace = |id| old.map(|v| if v == id { vertex } else { v });
-            faces[i] = replace(a);
-            faces.push(replace(b));
-            [i, faces.len() - 1]
-        };
-        let first = bisect(face);
-        let second = other.map(bisect);
+        let mut mesh = self.clone();
+        let vertex = self.vertices.len();
+        let (first, second) = mesh.bisect([a, b], face, other)?;
         Some(EdgeSplit {
-            mesh: Self::new(vertices, faces).ok()?,
+            mesh,
             edge: [a, b],
             vertex,
             first,
             second,
         })
+    }
+
+    // Both callers edit a private copy and discard the result on failure.
+    pub(super) fn bisect(
+        &mut self,
+        [a, b]: [usize; 2],
+        face: usize,
+        other: Option<usize>,
+    ) -> Option<([usize; 2], Option<[usize; 2]>)> {
+        let vertex = self.vertices.len();
+        self.vertices
+            .push(Vec3::midpoint(self.vertices[a], self.vertices[b])?);
+        let mut bisect = |i: usize| {
+            let old = self.faces[i];
+            let replace = |id| old.map(|v| if v == id { vertex } else { v });
+            self.faces[i] = replace(a);
+            self.faces.push(replace(b));
+            [i, self.faces.len() - 1]
+        };
+        let first = bisect(face);
+        let second = other.map(bisect);
+        for &child in first.iter().chain(second.iter().flatten()) {
+            let normal = self.cross(self.faces[child]);
+            if !normal.is_finite() || normal.norm() < f64::MIN_POSITIVE {
+                return None;
+            }
+        }
+        Some((first, second))
     }
 
     /// Wavefront OBJ geometry. Write full round-trip precision rather

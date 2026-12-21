@@ -1,9 +1,12 @@
 //! Standalone ChSolverBB JSON archives. ChSolverBB stores Armijo controls
 //! and diagonal preconditioning in addition to the inherited VI settings.
-use super::vi::ViSettings;
+use super::vi::{ViClass, ViSettings};
 use crate::solver::{Bb, BbOptions};
 
-const CLASS: &str = "ChSolverBB";
+const CLASS: ViClass = ViClass {
+    name: "ChSolverBB",
+    own_fields: Some(3),
+};
 
 /// Settings persisted by ChSolverBB, including inherited fields. Verbose,
 /// omega and sharpness are retained for round trips. A newly loaded solver
@@ -62,28 +65,22 @@ impl BbArchive {
 
     /// Load a standalone version-zero JSON archive named `solver`.
     pub fn from_json(text: &str) -> Option<Self> {
-        let a = ViSettings::read(
-            text,
-            CLASS,
-            Bb::chrono_default().solver_type(),
-            3,
-            |vi, o| {
-                Some(Self {
-                    object_id: vi.object_id,
-                    verbose: vi.verbose,
-                    omega: vi.omega,
-                    sharpness_lambda: vi.sharpness_lambda,
-                    solver: Bb {
-                        max_iterations: vi.max_iterations,
-                        warm_start: vi.warm_start,
-                        tolerance: vi.tolerance,
-                        precondition: o.boolean("m_use_precond")?,
-                    },
-                    armijo_window: o.id("n_armijo")? as usize,
-                    armijo_backtrace: o.id("max_armijo_backtrace")? as usize,
-                })
-            },
-        )?;
+        let a = ViSettings::read(text, CLASS, Bb::chrono_default().solver_type(), |vi, o| {
+            Some(Self {
+                object_id: vi.object_id,
+                verbose: vi.verbose,
+                omega: vi.omega,
+                sharpness_lambda: vi.sharpness_lambda,
+                solver: Bb {
+                    max_iterations: vi.max_iterations,
+                    warm_start: vi.warm_start,
+                    tolerance: vi.tolerance,
+                    precondition: o.boolean("m_use_precond")?,
+                },
+                armijo_window: o.id("n_armijo")? as usize,
+                armijo_backtrace: o.id("max_armijo_backtrace")? as usize,
+            })
+        })?;
         a.configuration()?;
         Some(a)
     }

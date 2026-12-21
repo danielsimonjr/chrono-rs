@@ -3311,22 +3311,35 @@ async function bbSolve(source, inverseMass, freeVelocity, rows, options, contact
 
 // APGD returns Chrono's best projected gradient norm and the zero-based
 // iteration index on early exit, or the full budget when exhausted.
+// recordViolation adds GetError as error and both padded histories. Chrono
+// stops before recording a converged trial. With no rows, residual is zero
+// while error retains the 1e31 initial value.
 export async function solveApgd(source, inverseMass, freeVelocity, rows, options = {}) {
     check(Object.prototype.toString.call(options) === "[object Object]");
-    const { maxIterations = 50, tolerance = 0, warmStart = false, friction = [], ...unknown } = options;
+    const { maxIterations = 50, tolerance = 0, warmStart = false, friction = [],
+        recordViolation = false, ...unknown } = options;
+    check(typeof recordViolation === "boolean");
     check(Object.keys(unknown).length === 0 && typeof warmStart === "boolean");
     checkProjectedSettings(maxIterations, tolerance);
     const { wasm, n, size, entries, contacts } =
         await projectedInput(source, inverseMass, freeVelocity, rows, friction, maxIterations, "apgd");
-    const count = wasm.solve_apgd(n, size, entries, maxIterations, tolerance, warmStart, contacts);
+    const args = [n, size, entries, maxIterations, tolerance, warmStart, contacts];
+    const count = recordViolation ? wasm.solve_apgd_diagnostics(...args, 1) : wasm.solve_apgd(...args);
     if (count === -2) throw new RangeError("Singular APGD constraint");
     if (count === -3) throw new RangeError("APGD numerical overflow");
-    check(count === 3 + n + size);
+    const start = 3 + n + size;
+    check(count === start + (recordViolation ? 1 + 2 * maxIterations : 0));
     const data = geometryResult(wasm, count);
-    return {
+    const result = {
         iterations: data[0], residual: data[1], converged: Boolean(data[2]),
-        velocity: data.subarray(3, 3 + n), lambda: data.subarray(3 + n),
+        velocity: data.subarray(3, 3 + n), lambda: data.subarray(3 + n, start),
     };
+    if (recordViolation) {
+        result.error = data[start];
+        result.violationHistory = data.subarray(start + 1, start + 1 + maxIterations);
+        result.deltaLambdaHistory = data.subarray(start + 1 + maxIterations);
+    }
+    return result;
 }
 
 // Solve a square sparse system from zero-based [row, column, value] entries.
@@ -4588,6 +4601,27 @@ function shaftApi(wasm, coupled) {
             const maxTorque = wasm.shaft_motor_read(id, 2);
             check(maxTorque >= 0);
             return { mode: motorModes[index(code, motorModes.length)], target, maxTorque };
+        },
+        // ChShaftsTorsionSpring, sampled before solving like a torque motor.
+        addTorsionLoad(a, b, stiffness = 0, damping = 0) {
+            endpoints(a, b);
+            check(Number.isFinite(stiffness) && Number.isFinite(damping));
+            check(wasm.shaft_torsion_load_add(a, b, stiffness, damping) === counts.links);
+            return counts.links++;
+        },
+        setTorsionCoefficients(id, stiffness, damping) {
+            check(Number.isFinite(stiffness) && Number.isFinite(damping));
+            check(wasm.shaft_torsion_coefficients(index(id, counts.links), stiffness, damping));
+        },
+        // Explicit torsion loads and torque-mode motors. Reactions use
+        // the current states. reaction(id) is the last step's applied value.
+        torqueState(id) {
+            const size = wasm.shaft_torque_state(index(id, counts.links));
+            check(size === 9 || size === 11);
+            const [a, b, angle, speed, tracked, acceleration, ta, tb, bilateralConstraints, stiffness, damping] =
+                geometryResult(wasm, size);
+            return { shafts: [a, b], angle, speed, acceleration: tracked ? acceleration : null,
+                reactions: [ta, tb], bilateralConstraints, spring: size === 11 ? [stiffness, damping] : null };
         },
         // Rest is the unloaded angle of shaft A relative to B in radians.
         addTorsion(a, b, stiffness, damping = 0, rest = 0) {
@@ -7291,6 +7325,74 @@ export async function gaussPoints(source, domain, count) {
     });
 }
 
+// Dynamic f64 matrices are {rows, columns, data} with flat row-major values.
+// ChMatrix JSON lacks a storage-order field. Pass "column" when the C++
+// destination or source uses Eigen::ColMajor, such as ChMatrixDynamic_col.
+const denseLimit = 262144;
+function denseArray(values) {
+    check((Array.isArray(values) || ArrayBuffer.isView(values)) && values.length <= denseLimit);
+    return values;
+}
+function denseShape(m) {
+    check(m !== null && typeof m === "object");
+    const { rows, columns, data } = m;
+    for (const n of [rows, columns]) check(Number.isInteger(n) && n >= 0 && n <= denseLimit);
+    check(denseArray(data).length === rows * columns);
+    return [rows, columns];
+}
+function matrixText(wasm, count) {
+    check(count >= 0);
+    return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, count));
+}
+export async function createDenseMatrices(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.dense_matrix_op === "function");
+    function result(count) {
+        const out = geometryResult(wasm, count);
+        return { rows: out[0], columns: out[1], data: out.subarray(2) };
+    }
+    function op(mode, m, ...extra) {
+        const shape = denseShape(m);
+        writeVectors(wasm, wasm.mesh_values, m.data, ...extra);
+        return result(wasm.dense_matrix_op(mode, ...shape));
+    }
+    function column(order) {
+        check(order === "row" || order === "column");
+        return order === "column";
+    }
+    const asVector = data => ({ rows: denseArray(data).length, columns: 1, data });
+    return {
+        fromColumnMajor: (rows, columns, data) => op(0, { rows, columns, data }),
+        toColumnMajor: m => op(1, m).data,
+        fillDiagonal: (m, value) => op(2, m, [value]),
+        addScalar: (m, value) => op(3, m, [value]),
+        // Supply one draw in [0,1] per entry, in row order.
+        fromUniform: (rows, columns, min, max, samples) =>
+            op(4, { rows, columns, data: samples }, [min, max]),
+        rmsNorm: m => op(5, m).data[0],
+        wrmsNorm: (values, weights) => op(6, asVector(values), denseArray(weights)).data[0],
+        sliceVector: (values, indices) => op(7, asVector(values), denseArray(indices)).data,
+        fromJson(json, order = "row") {
+            check(typeof json === "string" && json.length <= 8 * 1024 * 1024);
+            writeText(wasm, json);
+            return result(wasm.dense_matrix_load(column(order)));
+        },
+        toJson(m, order = "row") {
+            const shape = denseShape(m);
+            writeVectors(wasm, wasm.mesh_values, m.data);
+            const count = wasm.dense_matrix_save(...shape, column(order));
+            check(count > 0);
+            return matrixText(wasm, count);
+        },
+        streamOut(m, precision = 6) {
+            check(Number.isInteger(precision) && precision >= 0 && precision <= 17);
+            const shape = denseShape(m);
+            writeVectors(wasm, wasm.mesh_values, m.data);
+            return matrixText(wasm, wasm.dense_matrix_stream_precision(...shape, precision));
+        },
+    };
+}
+
 // Learn zero-based [row, column] writes once, preserving structural zeros.
 // Each assembly supplies one value per original write in the same order.
 export async function createSparsity(source, rows, columns, entries) {
@@ -7320,6 +7422,20 @@ export async function createSparsity(source, rows, columns, entries) {
             check(Number.isFinite(value) && typeof overwrite === "boolean");
             check(wasm.sparsity_set(row, column, value, overwrite));
         },
+        // The entire rectangle must already be in the learned pattern.
+        pasteMatrix(block, row, column, overwrite = true) {
+            const shape = denseShape(block);
+            check(Number.isInteger(row) && row >= 0 && row <= rows);
+            check(Number.isInteger(column) && column >= 0 && column <= columns);
+            check(typeof overwrite === "boolean");
+            writeVectors(wasm, wasm.mesh_values, block.data);
+            check(wasm.sparsity_paste(row, column, ...shape, overwrite));
+        },
+        streamOut(oneIndexed = false, precision = 6) {
+            check(typeof oneIndexed === "boolean");
+            check(Number.isInteger(precision) && precision >= 0 && precision <= 17);
+            return matrixText(wasm, wasm.sparsity_stream_precision(oneIndexed, precision));
+        },
         clear() {
             check(wasm.sparsity_clear());
         },
@@ -7336,6 +7452,59 @@ export async function createSparsity(source, rows, columns, entries) {
             check(x?.length === columns);
             writeVectors(wasm, wasm.mesh_values, x);
             return geometryResult(wasm, wasm.sparsity_multiply());
+        }
+    };
+}
+
+// Growable Chrono sparse matrices. Choose real row-major or complex column-major.
+// Construct with {rows, columns} or import one named archive field via {json,name}.
+export async function createSparseMatrix(source, options) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const { rows: nr, columns: nc, json, name = "myMat", complex = false, ...unknown } = options;
+    check(!Object.keys(unknown).length && typeof complex === "boolean");
+    const validateName = key => {
+        check(typeof key === "string" && key.length > 0 && key.length <= 256);
+        check(!/[\0\uD800-\uDFFF]/u.test(key) && new TextEncoder().encode(key).length <= 256);
+    };
+    validateName(name);
+    const wasm = await instantiate(source);
+    if (json === undefined) {
+        const valid = n => Number.isInteger(n) && n > 0 && n <= 250000;
+        check(valid(nr) && valid(nc));
+        check(wasm.sparse_matrix_new(nr, nc, complex));
+    } else {
+        check(nr === undefined && nc === undefined && typeof json === "string");
+        check(json.length <= 16 * 1024 * 1024 && !/[\uD800-\uDFFF]/u.test(json));
+        writeText(wasm, name + "\0" + json);
+        check(wasm.sparse_matrix_read(complex));
+    }
+    const rows = wasm.sparse_matrix_dimension(0), columns = wasm.sparse_matrix_dimension(1);
+    return {
+        rows, columns, complex,
+        setElement(row, column, value, overwrite = true) {
+            check(Number.isInteger(row) && row >= 0 && row < rows);
+            check(Number.isInteger(column) && column >= 0 && column < columns);
+            check(typeof overwrite === "boolean");
+            if (complex) check(value?.length === 2);
+            const real = complex ? value[0] : value, imag = complex ? value[1] : 0;
+            check(Number.isFinite(real) && Number.isFinite(imag));
+            check(wasm.sparse_matrix_set(row, column, real, imag, overwrite));
+        },
+        clear() {
+            check(wasm.sparse_matrix_clear());
+        },
+        // Ordered [row, column, real] or [row, column, real, imaginary] entries.
+        entries() {
+            const data = geometryResult(wasm, wasm.sparse_matrix_entries());
+            return Array.from({ length: data[0] }, (_, i) =>
+                Array.from(data.subarray(1 + 4*i, 4 + 4*i + Number(complex))));
+        },
+        archive(key = name) {
+            validateName(key);
+            writeText(wasm, key);
+            const n = wasm.sparse_matrix_archive();
+            check(n > 0);
+            return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, n));
         }
     };
 }
@@ -7963,50 +8132,116 @@ export async function createFunctionOperator(source, kind, first, second, option
 export async function createSequence(source, segments, options = {}) {
     check(Array.isArray(segments) && segments.length > 0 && segments.length <= 100_000);
     check(Object.prototype.toString.call(options) === "[object Object]");
-    const { start = 0, clamped = false, ...unknown } = options;
+    let { start = 0, clamped = false, ...unknown } = options;
     check(!Object.keys(unknown).length && Number.isFinite(start) && typeof clamped === "boolean");
-    const callbacks = [], data = new Float64Array(11 * segments.length);
-    function read(i, t) {
-        const callback = callbacks[i];
+    function definition(segment, edit) {
+        check(Object.prototype.toString.call(segment) === "[object Object]");
+        const { duration, weight = 1, c0 = false, c1 = false, c2 = false,
+            fillet = false, sample, ...rest } = segment;
+        check(!Object.keys(rest).length && Number.isFinite(duration) && Number.isFinite(weight));
+        check([c0, c1, c2, fillet].every(v => typeof v === "boolean"));
+        check(fillet ? sample === undefined : typeof sample === "function");
+        check(duration > 0 || (edit && !fillet));
+        return { duration: Math.max(0, duration), weight, c0, c1, c2, fillet, sample };
+    }
+    function read(callback, t) {
         const result = callback(t);
         check(result?.length === 4);
         const values = Array.from(result);
         check(values.length === 4 && values.every(Number.isFinite));
         return values;
     }
-    for (const [i, segment] of segments.entries()) {
-        check(Object.prototype.toString.call(segment) === "[object Object]");
-        const { duration, weight = 1, c0 = false, c1 = false, c2 = false,
-            fillet = false, sample, ...rest } = segment;
-        check(!Object.keys(rest).length && Number.isFinite(duration) && duration > 0 && Number.isFinite(weight));
-        check([c0, c1, c2, fillet].every(v => typeof v === "boolean"));
-        check(fillet ? sample === undefined : typeof sample === "function");
-        callbacks.push(sample);
-        data.set([duration, weight, c0 | c1 << 1 | c2 << 2 | fillet << 3], 11 * i);
-        if (!fillet) {
-            data.set(read(i, 0), 11 * i + 3);
-            data.set(read(i, duration), 11 * i + 7);
+    function endpoints(list) {
+        const data = new Float64Array(11 * list.length);
+        for (const [i, { duration, weight, c0, c1, c2, fillet, sample }] of list.entries()) {
+            data.set([duration, weight, c0 | c1 << 1 | c2 << 2 | fillet << 3], 11 * i);
+            if (!fillet) {
+                data.set(read(sample, 0), 11 * i + 3);
+                data.set(read(sample, duration), 11 * i + 7);
+            }
         }
+        return data;
     }
+    let list = Array.from(segments, segment => definition(segment, false));
+    const data = endpoints(list);
     const wasm = await instantiate(source);
     writeVectors(wasm, wasm.mesh_values, data);
-    const end = wasm.sequence_new(start, clamped);
+    let end = wasm.sequence_new(start, clamped);
     check(Number.isFinite(end));
+
+    // Callbacks may inspect the sequence, but must not change a fit while
+    // the endpoint table or the forward derivative stencil is in use.
+    let busy = false;
+    function guarded(action) {
+        check(!busy);
+        busy = true;
+        try { return action(); } finally { busy = false; }
+    }
+    function node(index) {
+        check(Number.isInteger(index) && index >= 0 && index < list.length && wasm.sequence_node);
+        const [start, end, duration, weight, mask, ...offsets] =
+            geometryResult(wasm, wasm.sequence_node(index));
+        return { start, end, duration, weight, c0: !!(mask & 1), c1: !!(mask & 2), c2: !!(mask & 4),
+            fillet: !!(mask & 8), sample: list[index].sample, offsets };
+    }
+    function setup(next) {
+        check(wasm.sequence_setup);
+        writeVectors(wasm, wasm.mesh_values, endpoints(next));
+        const result = wasm.sequence_setup();
+        check(Number.isFinite(result));
+        list = next;
+        end = result;
+    }
     return {
-        start, end,
+        get start() { return start; },
+        get end() { return end; },
+        get clamped() { return clamped; },
+        get length() { return list.length; },
+        node,
+        // SetStartArg changes the declared start. Setup moves the actual nodes.
+        setStart(value) {
+            check(!busy && Number.isFinite(value) && wasm.sequence_set_start?.(value));
+            start = value;
+        },
+        setClamped(value) {
+            check(!busy && typeof value === "boolean" && wasm.sequence_set_clamped?.(value));
+            clamped = value;
+        },
+        setup() {
+            guarded(() => setup(list));
+        },
+        setNode(index, changes) {
+            guarded(() => {
+                const active = node(index);
+                check(Object.prototype.toString.call(changes) === "[object Object]");
+                const patch = { ...changes };
+                if ("end" in patch) {
+                    check(!("duration" in patch) && Number.isFinite(patch.end));
+                    patch.duration = Math.max(patch.end, active.start) - active.start;
+                    delete patch.end;
+                }
+                if (patch.fillet === true && !("sample" in patch)) patch.sample = undefined;
+                if ("sample" in patch && !("fillet" in patch)) patch.fillet = false;
+                const next = list.slice();
+                next[index] = definition({ ...next[index], ...patch }, true);
+                setup(next);
+            });
+        },
         weight(x) {
             check(Number.isFinite(x));
             return wasm.sequence_weight(x);
         },
         sample(x) {
-            check(Number.isFinite(x));
-            const requests = geometryResult(wasm, wasm.sequence_requests(x));
-            const values = [];
-            for (let i = 0; i < requests.length; i += 2) {
-                if (requests[i] >= 0) values.push(...read(requests[i], requests[i + 1]));
-            }
-            writeVectors(wasm, wasm.mesh_values, values);
-            return Array.from(geometryResult(wasm, wasm.sequence_sample(x)));
+            return guarded(() => {
+                check(Number.isFinite(x));
+                const requests = geometryResult(wasm, wasm.sequence_requests(x));
+                const values = [];
+                for (let i = 0; i < requests.length; i += 2) {
+                    if (requests[i] >= 0) values.push(...read(list[requests[i]].sample, requests[i + 1]));
+                }
+                writeVectors(wasm, wasm.mesh_values, values);
+                return Array.from(geometryResult(wasm, wasm.sequence_sample(x)));
+            });
         },
     };
 }
@@ -9952,6 +10187,28 @@ async function writeViArchive(source, values, writer) {
     return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
 }
 
+// ChSolverAPGD serializes only its inherited VI settings. Pass options
+// directly to solveApgd, supplying the descriptor and any warm impulses separately.
+export async function readApgdArchive(source, text) {
+    const [id, verbose, warmStart, tolerance, omega, sharpnessLambda, maxIterations] =
+        await readViArchive(source, text, "apgd_archive_read", 7);
+    return {
+        solverType: "APGD", objectId: id || null, verbose: !!verbose, omega, sharpnessLambda,
+        options: { maxIterations, warmStart: !!warmStart, tolerance },
+    };
+}
+
+export async function writeApgdArchive(source, settings) {
+    check(isArchiveRecord(settings));
+    const { solverType, objectId, verbose, omega, sharpnessLambda, options, ...extra } = settings;
+    check(solverType === "APGD" && isArchiveRecord(options) && Object.keys(extra).length === 0);
+    check(objectId === null || (Number.isInteger(objectId) && objectId > 0));
+    const { maxIterations, warmStart, tolerance, ...unknown } = options;
+    check(Object.keys(unknown).length === 0 && typeof warmStart === "boolean" && typeof verbose === "boolean");
+    const values = [objectId ?? 0, +verbose, +warmStart, tolerance, omega, sharpnessLambda, maxIterations];
+    return writeViArchive(source, values, "apgd_archive_write");
+}
+
 // Read a standalone ChSolverBB record named "solver". Pass its options to
 // solveBb, supplying warm row impulses separately when warmStart is true.
 export async function readBbArchive(source, text) {
@@ -10596,12 +10853,7 @@ export async function meshFaces(source, mesh, canonical = false) {
         edges: Uint32Array.from(data.subarray(6+18*nt)) };
 }
 
-// Split AB (0), BC (1) or CA (2) and any adjacent triangle. Optional
-// fields are {kind,data} records. Vectors use flat XYZ triples.
-export async function splitMeshEdge(source, mesh, face, edge, fields = []) {
-    const { nv, nt, data } = indexedMesh(mesh, 1 << 16);
-    index(face,nt);
-    index(edge,3);
+function meshChannels(nv, fields) {
     check(Array.isArray(fields) && fields.length <= 32);
     const channels = fields.map(field => {
         const kind = field?.kind;
@@ -10612,22 +10864,53 @@ export async function splitMeshEdge(source, mesh, face, edge, fields = []) {
         if (type === 3) check(values.every(x => typeof x === "boolean"));
         return { kind, type, size, values };
     });
-    const wasm = await instantiate(source);
     const payload = channels.flatMap(({ type,values }) => [[type], type === 3 ? values.map(Number) : values]);
+    return { payload, updated: (out, start, n) =>
+        channels.map(({ kind, type, size, values }) => {
+            for (let i=0; i<size*n; ++i) {
+                const x = out[start++];
+                values.push(type === 3 ? Boolean(x) : x);
+            }
+            return { kind, data: values };
+        })
+    };
+}
+
+// Split AB (0), BC (1) or CA (2) and any adjacent triangle. Optional
+// fields are {kind,data} records. Vectors use flat XYZ triples.
+export async function splitMeshEdge(source, mesh, face, edge, fields = []) {
+    const { nv, nt, data } = indexedMesh(mesh, 1 << 16);
+    index(face,nt);
+    index(edge,3);
+    const { payload, updated } = meshChannels(nv, fields);
+    const wasm = await instantiate(source);
     writeVectors(wasm, wasm.mesh_values, ...data, ...payload);
     const out = geometryResult(wasm, wasm.surface_split(nv,nt,face,edge));
     const k = 5 + 6*out[0] + 3*out[1];
     const pair = i => [out[i],out[i+1]];
-    let start = k+6;
-    const updated = channels.map(({ kind, type, size, values }) => {
-        for (let i=0; i<size; ++i) {
-            const x = out[start++];
-            values.push(type === 3 ? Boolean(x) : x);
-        }
-        return { kind, data: values };
-    });
     return { mesh: surfaceData(out), vertex: nv, edge: pair(k), first: pair(k+2),
-        second: out[k+4] === -1 ? null : pair(k+4), fields: updated };
+        second: out[k+4] === -1 ? null : pair(k+4), fields: updated(out,k+6,1) };
+}
+
+// One longest-edge propagation pass. metric optionally maps each edge
+// vector to a new vector whose Euclidean length determines its cost.
+export async function refineMeshEdges(source, mesh, marked, maxLength,
+    { maxSplits = 65536, metric, fields = [] } = {}) {
+    const { nv, nt, data } = indexedMesh(mesh, 65536);
+    check((Array.isArray(marked) || ArrayBuffer.isView(marked)) && marked.length <= 4*65536);
+    check(Number.isFinite(maxLength) && maxLength > 0);
+    check(Number.isSafeInteger(maxSplits) && maxSplits >= 0 && maxSplits <= 65536);
+    check(metric === undefined || (Array.isArray(metric) && metric.length === 3));
+    const ids = Array.from(marked, i => index(i,nt));
+    const { payload, updated } = meshChannels(nv,fields);
+    const matrix = metric === undefined ? [] : metric.map(vector);
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, ...data,ids,...matrix,...payload);
+    const out = geometryResult(wasm, wasm.surface_refine(nv,nt,ids.length,maxLength,maxSplits,metric !== undefined));
+    const k = 5 + 6*out[0] + 3*out[1];
+    const j = k + 1 + out[k], n = out[0] - nv;
+    return { mesh: surfaceData(out), marked: Uint32Array.from(out.subarray(k+1,j)),
+        splits: Uint32Array.from(out.subarray(j,j+2*n)), fields: updated(out,j+2*n,n) };
 }
 
 async function exportedSurface(source, mesh, binary) {

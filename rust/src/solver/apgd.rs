@@ -31,11 +31,37 @@ pub struct ApgdSolution {
     pub converged: bool,
 }
 
+// Chrono initializes the rollback candidate to ones and its error to 10e30.
+const INITIAL_ERROR: f64 = 1e31;
+
+/// ChSolverAPGD diagnostics on a fresh descriptor solve. Histories have
+/// max_iterations entries, padded with zeros. Chrono exits before recording
+/// the converged trial, so only indices below solution.iterations are valid.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ApgdDiagnostics {
+    /// ChSolverAPGD::GetError. For an empty descriptor, Solve returns zero
+    /// before changing the initial 1e31 error.
+    pub error: f64,
+    /// Best projected gradient norm so far.
+    pub violation: Vec<f64>,
+    /// Infinity norm of the change in impulses before rollback.
+    pub delta_lambda: Vec<f64>,
+}
+
+fn sparse_product(row: &Constraint, velocity: &[f64]) -> f64 {
+    row.jacobian.iter().map(|&(i, j)| velocity[i] * j).sum()
+}
+
 fn norm(x: &[f64]) -> Result<f64, SolveError> {
     finite(dot(x, x).sqrt())
 }
 
 impl Apgd {
+    /// Archive spelling of ChSolver::Type::APGD.
+    pub const fn solver_type(&self) -> &'static str {
+        "APGD"
+    }
+
     pub(crate) fn valid(&self) -> bool {
         self.max_iterations > 0 && self.tolerance.is_finite() && self.tolerance >= 0.
     }
@@ -73,9 +99,44 @@ impl Apgd {
         joint_rows: usize,
         friction: &[[f64; 3]],
     ) -> Result<ApgdSolution, SolveError> {
-        self.iterate(inv, free, rows, joint_rows, friction, |row, velocity| {
-            row.jacobian.iter().map(|&(i, j)| velocity[i] * j).sum()
-        })
+        self.iterate(
+            inv,
+            free,
+            rows,
+            (joint_rows, friction),
+            sparse_product,
+            None,
+        )
+    }
+
+    /// As [Self::solve_resistance] with both Chrono VI histories enabled.
+    /// At most 100,000 iterations can be recorded. As for an ordinary solve,
+    /// errors leave all supplied multipliers unchanged.
+    pub fn solve_recorded(
+        &self,
+        inv: &[f64],
+        free: &[f64],
+        rows: &mut [Constraint],
+        joint_rows: usize,
+        friction: &[[f64; 3]],
+    ) -> Result<(ApgdSolution, ApgdDiagnostics), SolveError> {
+        if !self.valid() || self.max_iterations > 100_000 {
+            return Err(SolveError::InvalidSettings);
+        }
+        let mut diagnostics = ApgdDiagnostics {
+            error: INITIAL_ERROR,
+            violation: vec![0.; self.max_iterations],
+            delta_lambda: vec![0.; self.max_iterations],
+        };
+        let solution = self.iterate(
+            inv,
+            free,
+            rows,
+            (joint_rows, friction),
+            sparse_product,
+            Some(&mut diagnostics),
+        )?;
+        Ok((solution, diagnostics))
     }
 
     pub(crate) fn solve_rigid(
@@ -86,7 +147,14 @@ impl Apgd {
         joint_rows: usize,
         friction: &[[f64; 3]],
     ) -> Result<ApgdSolution, SolveError> {
-        self.iterate(inv, free, rows, joint_rows, friction, super::rigid_product)
+        self.iterate(
+            inv,
+            free,
+            rows,
+            (joint_rows, friction),
+            super::rigid_product,
+            None,
+        )
     }
 
     fn iterate(
@@ -94,13 +162,14 @@ impl Apgd {
         inv: &[f64],
         free: &[f64],
         rows: &mut [Constraint],
-        joint_rows: usize,
-        friction: &[[f64; 3]],
+        layout: (usize, &[[f64; 3]]),
         jacobian_product: impl Fn(&Constraint, &[f64]) -> f64,
+        mut diagnostics: Option<&mut ApgdDiagnostics>,
     ) -> Result<ApgdSolution, SolveError> {
         if !self.valid() {
             return Err(SolveError::InvalidSettings);
         }
+        let (joint_rows, friction) = layout;
         cone::validate_layout(rows, joint_rows, friction)?;
         let initial = prepare_rows(inv, free, rows, self.warm_start, joint_rows)?;
         let mut velocity = initial.velocity;
@@ -139,7 +208,7 @@ impl Apgd {
         let mut current: Vec<_> = initial.rows.iter().map(|r| r.1).collect();
         let mut y = current.clone();
         let mut trial = vec![0.; n];
-        let mut best = vec![0.; n];
+        let mut best = vec![1.; n];
         let mut gradient = vec![0.; n];
         let mut image = vec![0.; n];
         let mut delta: Vec<_> = current.iter().map(|x| x - 1.).collect();
@@ -158,7 +227,7 @@ impl Apgd {
         }
         let probe = 1. / (n as f64 * n as f64);
         let mut theta: f64 = 1.;
-        let mut residual = f64::INFINITY;
+        let mut residual = INITIAL_ERROR;
         let mut iterations = 0;
         let mut zero_step = false;
         while iterations < self.max_iterations {
@@ -242,8 +311,15 @@ impl Apgd {
                 theta = next;
             }
             scale *= 0.9;
+            if let Some(d) = &mut diagnostics {
+                d.violation[iterations] = residual;
+                d.delta_lambda[iterations] = delta.iter().fold(0_f64, |m, x| m.max(x.abs()));
+            }
             std::mem::swap(&mut current, &mut trial);
             iterations += 1;
+        }
+        if let Some(d) = diagnostics {
+            d.error = residual;
         }
         velocity.copy_from_slice(free);
         for (row, &lambda) in rows.iter().zip(&best) {

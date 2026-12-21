@@ -5,6 +5,8 @@ mod connected;
 pub use connected::{Connectivity, MeshMassProperties, WeldedMesh, WingedEdge};
 mod edit;
 pub use edit::{EdgeSplit, SplitValue};
+pub(crate) mod refine;
+pub use refine::RefinedMesh;
 mod stl;
 
 use crate::math::Vec3;

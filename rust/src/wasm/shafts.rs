@@ -662,3 +662,45 @@ pub extern "C" fn shaft_clamp_speed(id: usize) -> bool {
 pub extern "C" fn shaft_try_sleeping(id: usize, time: f64) -> i32 {
     TRAIN.with_borrow_mut(|train| train.try_sleeping(id, time).map_or(-1, i32::from))
 }
+
+#[no_mangle]
+pub extern "C" fn shaft_torsion_load_add(a: usize, b: usize, stiffness: f64, damping: f64) -> i32 {
+    TRAIN.with_borrow_mut(|t| {
+        let Some(link) = Link::torsion_load(a, b, stiffness, damping, &t.shafts) else {
+            return -1;
+        };
+        append_id(&mut t.links, link)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn shaft_torsion_coefficients(id: usize, stiffness: f64, damping: f64) -> bool {
+    TRAIN.with_borrow_mut(|t| {
+        t.links
+            .get_mut(id)
+            .is_some_and(|link| link.set_torsion_coefficients(stiffness, damping))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn shaft_torque_state(id: usize) -> usize {
+    let Some(s) = TRAIN.with_borrow(|t| t.torque_state(id)) else {
+        return 0;
+    };
+    super::geometry::DATA.with_borrow_mut(|d| {
+        d.clear();
+        d.extend(s.shafts.map(|v| v as f64));
+        d.extend([
+            s.angle,
+            s.speed,
+            f64::from(s.acceleration.is_some()),
+            s.acceleration.unwrap_or_default(),
+        ]);
+        d.extend(s.reactions);
+        d.push(shaft::TorqueState::BILATERAL_CONSTRAINTS as f64);
+        if let Some(spring) = s.spring {
+            d.extend(spring);
+        }
+        d.len()
+    })
+}

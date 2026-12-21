@@ -4,6 +4,8 @@ use crate::math::Vec3;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
+pub(crate) mod sparse;
+
 const MAX_OBJECT_DEPTH: usize = 16;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -392,7 +394,7 @@ impl Object {
     }
 }
 
-fn archive_string(out: &mut String, text: &str) -> Option<()> {
+pub(crate) fn archive_string(out: &mut String, text: &str) -> Option<()> {
     out.push('"');
     for ch in text.chars() {
         match ch {

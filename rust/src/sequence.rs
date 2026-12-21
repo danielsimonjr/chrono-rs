@@ -1,7 +1,8 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
 //! Timed scalar segments following Chrono's ChFunctionSequence.
 //! A callback takes a zero-based segment index and time **local** to that
-//! segment. Use the same deterministic function during setup and sampling.
+//! segment. After editing a callback, call [`Sequence::setup`] to recompute
+//! the continuity offsets and refit automatic fillets.
 use crate::{functions::Sample, motion_profile::fillet3};
 
 /// Independent continuity flags apply at the start of this segment.
@@ -37,11 +38,12 @@ enum Law {
     Fillet { from: [f64; 2], to: [f64; 2] },
 }
 
+/// A prepared ChFseqNode. The callback is identified by the node index.
 #[derive(Clone, Debug)]
-struct Node {
-    start: f64,
-    duration: f64,
-    weight: f64,
+pub struct Node {
+    pub start: f64,
+    pub end: f64,
+    pub segment: Segment,
     law: Law,
 }
 
@@ -50,6 +52,24 @@ fn checked(s: Sample) -> Option<Sample> {
 }
 
 impl Node {
+    /// Chrono's stored Iy, Iydt and Iydtdt corrections.
+    pub fn offsets(&self) -> [f64; 3] {
+        match self.law {
+            Law::Offset(values) => values,
+            Law::Fillet { .. } => [0.; 3],
+        }
+    }
+
+    /// Return an edited segment for [`Sequence::configure`]. As with
+    /// ChFseqNode::SetTend, earlier endpoints collapse to the node start.
+    pub fn ending_at(&self, end: f64) -> Option<Segment> {
+        let duration = end.max(self.start) - self.start;
+        (end.is_finite() && duration.is_finite()).then_some(Segment {
+            duration,
+            ..self.segment
+        })
+    }
+
     fn evaluate(&self, t: f64, raw: impl FnOnce() -> Sample) -> Option<Sample> {
         match self.law {
             Law::Offset([a, b, c]) => {
@@ -58,9 +78,14 @@ impl Node {
                 // in the value, yet adds only c*t and c in the derivatives.
                 checked([y + a + b * t + c * t * t, v + b + c * t, w + c, 0.])
             }
-            Law::Fillet { from, to } => {
-                checked(fillet3(t, self.duration, from[0], to[0], from[1], to[1]))
-            }
+            Law::Fillet { from, to } => checked(fillet3(
+                t,
+                self.segment.duration,
+                from[0],
+                to[0],
+                from[1],
+                to[1],
+            )),
         }
     }
 }
@@ -70,8 +95,8 @@ impl Node {
 #[derive(Clone, Debug)]
 pub struct Sequence {
     nodes: Vec<Node>,
-    end: f64,
-    tail: f64,
+    start: f64,
+    clamped: bool,
 }
 
 impl Sequence {
@@ -84,19 +109,76 @@ impl Sequence {
         segments: &[Segment],
         sample: impl Fn(usize, f64) -> Sample,
     ) -> Option<Self> {
-        Self::prepare(start, clamped, segments, &sample, None, |i, _| {
-            if segments.get(i + 1).is_some_and(|next| !next.fillet) {
+        if segments.iter().any(|s| s.duration <= 0.) {
+            return None;
+        }
+        Self::fit(start, clamped, segments, sample, &[])
+    }
+
+    fn fit(
+        start: f64,
+        clamped: bool,
+        segments: &[Segment],
+        sample: impl Fn(usize, f64) -> Sample,
+        previous: &[Node],
+    ) -> Option<Self> {
+        Self::build(start, clamped, segments, &sample, None, |i, _| {
+            let Some(next) = segments.get(i + 1) else {
+                return Some([0.; 2]);
+            };
+            if !next.fillet {
                 let [y, v, ..] = checked(sample(i + 1, 0.))?;
-                Some([y, v])
-            } else {
-                Some([0.; 2])
+                return Some([y, v]);
             }
+            // Setup traverses left to right. The following cubic still
+            // has its old start value and GetDer(0) returns zero.
+            let y = match previous.get(i + 1).map(|n| &n.law) {
+                Some(Law::Fillet { from, .. }) => from[0],
+                _ => 0.,
+            };
+            Some([y, 0.])
         })
+    }
+
+    /// Repeat Setup with the current segment definitions, including any
+    /// pending start change. Failed evaluations preserve the active fit.
+    pub fn setup(&mut self, sample: impl Fn(usize, f64) -> Sample) -> Option<()> {
+        let segments: Vec<_> = self.nodes.iter().map(|n| n.segment).collect();
+        self.configure(&segments, sample)
+    }
+
+    /// Atomically apply edits to the existing nodes, then run Setup.
+    /// ChFseqNode::SetDuration clamps negative widths to zero. A zero-width
+    /// callback can still contribute offsets, but a cubic needs positive width.
+    pub fn configure(
+        &mut self,
+        segments: &[Segment],
+        sample: impl Fn(usize, f64) -> Sample,
+    ) -> Option<()> {
+        if segments.len() != self.nodes.len() {
+            return None;
+        }
+        *self = Self::fit(self.start, self.clamped, segments, sample, &self.nodes)?;
+        Some(())
     }
 
     // ArchiveIn restores the stored continuity offsets. Setup recomputes
     // them, which can change a sequence after editing a shared function.
     pub(crate) fn prepare(
+        start: f64,
+        clamped: bool,
+        segments: &[Segment],
+        sample: impl Fn(usize, f64) -> Sample,
+        offsets: Option<&[[f64; 3]]>,
+        connect: impl FnMut(usize, [f64; 2]) -> Option<[f64; 2]>,
+    ) -> Option<Self> {
+        if segments.iter().any(|s| s.duration <= 0.) {
+            return None;
+        }
+        Self::build(start, clamped, segments, sample, offsets, connect)
+    }
+
+    fn build(
         start: f64,
         clamped: bool,
         segments: &[Segment],
@@ -110,9 +192,13 @@ impl Sequence {
         let mut nodes = Vec::with_capacity(segments.len());
         let mut last = [0.; 4];
         let mut time = start;
-        for (i, s) in segments.iter().enumerate() {
+        for (i, mut s) in segments.iter().copied().enumerate() {
+            if !s.duration.is_finite() || !s.weight.is_finite() {
+                return None;
+            }
+            s.duration = s.duration.max(0.);
             let end = time + s.duration;
-            if !end.is_finite() || end <= time || !s.weight.is_finite() {
+            if !end.is_finite() || (end == time && (s.duration > 0. || s.fillet)) {
                 return None;
             }
             let law = if let Some(offsets) = offsets {
@@ -139,8 +225,8 @@ impl Sequence {
             };
             let node = Node {
                 start: time,
-                duration: s.duration,
-                weight: s.weight,
+                end,
+                segment: s,
                 law,
             };
             last = node.evaluate(s.duration, || sample(i, s.duration))?;
@@ -149,8 +235,8 @@ impl Sequence {
         }
         Some(Self {
             nodes,
-            end: time,
-            tail: if clamped { last[0] } else { 0. },
+            start,
+            clamped,
         })
     }
 
@@ -164,22 +250,43 @@ impl Sequence {
         }
     }
 
-    pub(crate) fn offsets(&self, index: usize) -> Option<[f64; 3]> {
-        match self.nodes.get(index)?.law {
-            Law::Offset(values) => Some(values),
-            Law::Fillet { .. } => Some([0.; 3]),
-        }
+    pub fn offsets(&self, index: usize) -> Option<[f64; 3]> {
+        Some(self.nodes.get(index)?.offsets())
     }
 
-    pub fn start(&self) -> f64 {
-        self.nodes[0].start
+    /// Active, zero-based node windows and continuity metadata.
+    pub fn nodes(&self) -> &[Node] {
+        &self.nodes
     }
+
+    /// Declared start, which may differ from the first active node
+    /// between SetStartArg and Setup.
+    pub fn start(&self) -> f64 {
+        self.start
+    }
+
+    pub fn set_start(&mut self, start: f64) -> Option<()> {
+        if !start.is_finite() {
+            return None;
+        }
+        self.start = start;
+        Some(())
+    }
+
     pub fn end(&self) -> f64 {
-        self.end
+        self.nodes.last().unwrap().end
+    }
+
+    pub fn clamped(&self) -> bool {
+        self.clamped
+    }
+
+    pub fn set_clamped(&mut self, clamped: bool) {
+        self.clamped = clamped;
     }
 
     fn index(&self, x: f64) -> Option<usize> {
-        if x >= self.end {
+        if x >= self.end() {
             return None;
         }
         self.nodes.partition_point(|n| n.start <= x).checked_sub(1)
@@ -188,7 +295,7 @@ impl Sequence {
     /// Outside the active domain, including the clamped tail, weight is one.
     pub fn weight(&self, x: f64) -> Option<f64> {
         x.is_finite()
-            .then(|| self.index(x).map_or(1., |i| self.nodes[i].weight))
+            .then(|| self.index(x).map_or(1., |i| self.nodes[i].segment.weight))
     }
 
     // The three sample locations used by ChFunctionBase::ForwardDerivative.
@@ -198,13 +305,24 @@ impl Sequence {
         times[2].is_finite().then_some((times, h))
     }
 
+    // The clamped value is sampled live. The derivative-only requests
+    // for the forward stencil never need a callback beyond the end.
+    fn location(&self, t: f64, value: bool) -> Option<(usize, f64)> {
+        if value && self.clamped && t >= self.end() {
+            let i = self.nodes.len() - 1;
+            return Some((i, self.nodes[i].segment.duration));
+        }
+        let i = self.index(t)?;
+        Some((i, t - self.nodes[i].start))
+    }
+
     /// Raw callback requests for hosts that cannot pass closures through
-    /// the ABI. Fillets and points outside the sequence need no input.
+    /// the ABI. Fillets need no input, even for a clamped endpoint.
     pub fn requests(&self, x: f64) -> Option<[Option<(usize, f64)>; 3]> {
-        Some(Self::stencil(x)?.0.map(|t| {
-            let i = self.index(t)?;
-            let node = &self.nodes[i];
-            matches!(node.law, Law::Offset(_)).then_some((i, t - node.start))
+        let times = Self::stencil(x)?.0;
+        Some(std::array::from_fn(|j| {
+            let (i, local) = self.location(times[j], j == 0)?;
+            matches!(self.nodes[i].law, Law::Offset(_)).then_some((i, local))
         }))
     }
 
@@ -218,13 +336,14 @@ impl Sequence {
         if !t.is_finite() {
             return None;
         }
-        if let Some(i) = self.index(t) {
-            let node = &self.nodes[i];
-            let local = t - node.start;
-            node.evaluate(local, || sample(i, local))
-        } else {
-            Some([if t >= self.end { self.tail } else { 0. }, 0., 0., 0.])
+        let Some((i, local)) = self.location(t, true) else {
+            return Some([0.; 4]);
+        };
+        let mut result = self.nodes[i].evaluate(local, || sample(i, local))?;
+        if t >= self.end() {
+            result[1..].fill(0.);
         }
+        Some(result)
     }
 
     /// Evaluate value, first and second derivative, and Chrono's forward
@@ -232,8 +351,15 @@ impl Sequence {
     pub fn sample(&self, x: f64, mut sample: impl FnMut(usize, f64) -> Sample) -> Option<Sample> {
         let (times, h) = Self::stencil(x)?;
         let [y, v, a, _] = self.motion(times[0], &mut sample)?;
-        let b = self.motion(times[1], &mut sample)?[2];
-        let c = self.motion(times[2], &mut sample)?[2];
+        let mut acceleration = |t| {
+            if t >= self.end() {
+                Some(0.)
+            } else {
+                Some(self.motion(t, &mut sample)?[2])
+            }
+        };
+        let b = acceleration(times[1])?;
+        let c = acceleration(times[2])?;
         checked([y, v, a, (4. * (b - a) - (c - a)) / (2. * h)])
     }
 }
