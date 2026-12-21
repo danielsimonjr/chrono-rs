@@ -100,6 +100,27 @@ pub extern "C" fn mesh_is_fixed(i: usize) -> i32 {
 }
 
 #[no_mangle]
+pub extern "C" fn mesh_force_to_rest() {
+    MESH.with_borrow_mut(Mesh::force_to_rest);
+}
+
+#[no_mangle]
+pub extern "C" fn mesh_relax() -> bool {
+    MESH.with_borrow_mut(|m| m.relax().is_ok())
+}
+
+#[no_mangle]
+pub extern "C" fn mesh_reference_position(i: usize, axis: usize) -> f64 {
+    MESH.with_borrow(|m| {
+        let Some(node) = m.node(i) else {
+            return f64::NAN;
+        };
+        let p = node.reference;
+        [p.x, p.y, p.z].get(axis).copied().unwrap_or(f64::NAN)
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn mesh_set_position(i: usize, x: f64, y: f64, z: f64) -> bool {
     MESH.with_borrow_mut(|m| m.set_position(i, Vec3::new(x, y, z)).is_ok())
 }

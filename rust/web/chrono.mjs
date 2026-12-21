@@ -1848,6 +1848,9 @@ function meshApi(wasm, gravity) {
             check(fixed === 0 || fixed === 1);
             return fixed === 1;
         },
+        forceToRest() { wasm.mesh_force_to_rest(); },
+        relax() { check(wasm.mesh_relax()); },
+        referencePosition(i) { return sample(wasm.mesh_reference_position, 3, index(i, nodes)); },
         setPosition(i, position) {
             check(wasm.mesh_set_position(index(i, nodes), ...vector(position)));
         },

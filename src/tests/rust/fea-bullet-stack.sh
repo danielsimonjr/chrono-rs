@@ -55,6 +55,8 @@
 # the velocity at the end of step 8.
 # OUT/position.csv lifts node 1 before step 9 and returns it to its
 # original position before step 13, keeping its velocity and bar rest length.
+# OUT/relax.csv resets nodal reference positions and velocities before
+# step 17 of the point-mass case, keeping the initialized bar properties.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -177,7 +179,8 @@ void run(double mu, const std::string& mode) {
     const bool retain = mode == "--retain";
     const bool pin = retain || mode == "--pin";
     const bool set_position = mode == "--position";
-    const bool point_mass = set_position || pin || set_velocity || live_mass || mode == "--point-mass";
+    const bool relax = mode == "--relax";
+    const bool point_mass = relax || set_position || pin || set_velocity || live_mass || mode == "--point-mass";
     const bool linked = point_mass || mode == "--linked" || mode == "--resistance-linked";
     const bool resistance = mode == "--resistance" || mode == "--resistance-linked";
     const bool fixed = mode == "--fixed" || compliant || cohesive || resistance;
@@ -379,6 +382,17 @@ void run(double mu, const std::string& mode) {
     bool saturated[2]{};
     bool above_low_limit = false;
     for (int step = 1; step <= 64; ++step) {
+        if (relax && step == 17) {
+            mesh->Relax();
+            for (int i = 0; i <= 2*n; ++i) {
+                const auto& xyz = nodes[i];
+                if (xyz->GetX0() != xyz->GetPos() || xyz->GetPosDt() != VNULL || xyz->GetPosDt2() != VNULL)
+                    throw std::runtime_error("Unexpected relaxed node state");
+            }
+            for (const auto& bar : bars)
+                if (bar->GetMass() != 4. || bar->GetRestLength() != 1. || bar->GetCurrentForce() != 0.)
+                    throw std::runtime_error("Unexpected relaxed bar properties");
+        }
         if (set_position && (step == 9 || step == 13)) {
             nodes[1]->SetPos({.25, 0., step == 9 ? .25 : .125});
             if (nodes[1]->GetX0() != initial[1])
@@ -550,6 +564,18 @@ void run(double mu, const std::string& mode) {
                                          step <= 45 ? "111222333" : "222333";
             if (order != expected)
                 throw std::runtime_error("Unexpected order after mask change");
+        } else if (relax) {
+            // The rigid bodies keep moving while the skin comes to rest.
+            // Its three corners therefore unload and re-engage in stages.
+            const int corners = step <= 44 ? 3 : step == 45 && mu > 0. ? 2 : step <= 51 ? 1 : 0;
+            if (hits.size() != 3 + corners)
+                throw std::runtime_error("Unexpected relaxed contact timing");
+            for (size_t k = 0; k < hits.size(); ++k) {
+                const bool loaded = step <= 16 || (step >= 22 && step <= 31 && k != 3) ||
+                                    step == 32 || (step == 33 && k == 3);
+                if (hits[k].pair != (k < 3 ? 2 : 1) || (k >= 3 && (hits[k].fn > 0.) != loaded))
+                    throw std::runtime_error("Unexpected relaxed contact order or load");
+            }
         } else {
             const int last_node_hit = cohesive ? 55 : compliant ? 47 :
                                       fixed || kinematic ? 46 : active == 2 ? 44 : 45;
@@ -590,7 +616,7 @@ void run(double mu, const std::string& mode) {
                 if (step <= 32 && (hit.fn <= 0. || (hit.pair == 2 && hit.couple == VNULL)))
                     throw std::runtime_error("Missing loaded resistance contact");
                 incoming[1] += hit.couple;
-            } else if (patches == 1 && !live) {
+            } else if (patches == 1 && !live && !relax) {
                 const int expected_pair = split == Split::Both ? (k < 4 ? 2 : 1) : active - int(k / 3);
                 // Four sweeps leave the first corner unloaded in the taller stack.
                 const bool initial_slack = active == 3 && step == 1 && k == 0;
@@ -796,3 +822,4 @@ awk -F, 'BEGIN {OFS=","} {for(i=NF-56; i<=NF-19; i++) $i=$(i+19); NF-=19; print}
 "$out/stack" --pin > "$out/pin.csv"
 "$out/stack" --retain > "$out/retain.csv"
 "$out/stack" --position > "$out/position.csv"
+"$out/stack" --relax > "$out/relax.csv"
