@@ -8,6 +8,7 @@ use crate::{
     rotation_law::{RotationAxis, RotationSample},
     sequence::{Segment, Sequence},
 };
+pub(super) use positions::repair_version;
 use std::collections::BTreeMap;
 
 mod splice;
@@ -176,7 +177,7 @@ impl SequenceArchive {
         }
         let mut root = Object::parse_archive(text)?;
         positions::repair_version(&mut root)?;
-        Metadata::default().visit(&root)?;
+        Metadata::checked(&root)?;
         Self::read(root, false)
     }
 

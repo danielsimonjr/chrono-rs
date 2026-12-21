@@ -10,17 +10,36 @@ thread_local! {
 #[no_mangle]
 pub extern "C" fn sequence_new(start: f64, clamped: u32) -> f64 {
     match clamped {
-        0 | 1 => prepare(Some((start, clamped != 0))),
+        0 | 1 => prepare(Edit::New(start, clamped != 0)),
         _ => f64::NAN,
     }
 }
 
 #[no_mangle]
 pub extern "C" fn sequence_setup() -> f64 {
-    prepare(None)
+    prepare(Edit::Setup)
 }
 
-fn prepare(initial: Option<(f64, bool)>) -> f64 {
+// Structural edits use the same endpoint rows in post-edit order.
+// Check the untouched descriptors before evaluating any new fit.
+#[no_mangle]
+pub extern "C" fn sequence_insert(index: usize) -> f64 {
+    prepare(Edit::Insert(index))
+}
+
+#[no_mangle]
+pub extern "C" fn sequence_remove(index: usize) -> f64 {
+    prepare(Edit::Remove(index))
+}
+
+enum Edit {
+    New(f64, bool),
+    Setup,
+    Insert(usize),
+    Remove(usize),
+}
+
+fn prepare(edit: Edit) -> f64 {
     DATA.with_borrow(|data| {
         let (rows, tail) = data.as_chunks::<11>();
         if !tail.is_empty() || rows.len() > 100_000 || !data.iter().all(|x| x.is_finite()) {
@@ -46,10 +65,38 @@ fn prepare(initial: Option<(f64, bool)>) -> f64 {
             std::array::from_fn(|j| rows[i][p + j])
         };
         SEQUENCE.with_borrow_mut(|slot| {
-            if let Some((start, clamped)) = initial {
-                *slot = Some(Sequence::new(start, clamped, &segments, sample)?);
-            } else {
-                slot.as_mut()?.configure(&segments, sample)?;
+            match edit {
+                Edit::New(start, clamped) => {
+                    *slot = Some(Sequence::new(start, clamped, &segments, sample)?);
+                }
+                Edit::Setup => slot.as_mut()?.configure(&segments, sample)?,
+                Edit::Insert(index) => {
+                    let seq = slot.as_mut()?;
+                    let inserted = *segments.get(index)?;
+                    if seq
+                        .nodes()
+                        .iter()
+                        .map(|n| &n.segment)
+                        .ne(segments[..index].iter().chain(&segments[index + 1..]))
+                    {
+                        return None;
+                    }
+                    seq.insert(index, inserted, sample)?;
+                }
+                Edit::Remove(index) => {
+                    let seq = slot.as_mut()?;
+                    let old = seq.nodes();
+                    if index >= old.len()
+                        || old[..index]
+                            .iter()
+                            .chain(&old[index + 1..])
+                            .map(|n| &n.segment)
+                            .ne(&segments)
+                    {
+                        return None;
+                    }
+                    seq.remove(index, sample)?;
+                }
             }
             Some(slot.as_ref()?.end())
         })

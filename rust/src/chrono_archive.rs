@@ -1,7 +1,8 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
 //! Chrono JSON archives of math values, commands and ChSystemNSC motor assemblies.
 //! See [MathArchive] for by-value data and [SequenceArchive] for shared motion laws.
-//! [AdmmArchive], [ApgdArchive] and [BbArchive] store settings separately from simulation state.
+//! [AdmmArchive], [ApgdArchive], [BbArchive] and [ProjectedSweepArchive]
+//! store solver settings separately from simulation state.
 //!
 //! Read initial angle or speed motor assemblies, including displaced
 //! anchors on grounded rotors. Resume these assemblies from a completed step.
@@ -15,10 +16,12 @@ mod apgd;
 mod bb;
 mod bezier;
 mod body;
+mod factory;
 mod functions;
 mod math_archive;
 mod sequence;
 mod simulation;
+mod sweep;
 mod vi;
 
 use self::{
@@ -33,10 +36,12 @@ use crate::{
 pub use admm::AdmmArchive;
 pub use apgd::ApgdArchive;
 pub use bb::BbArchive;
+pub use factory::{archive_class, inspect_archive, ArchiveClass, ArchiveUse, ARCHIVE_CLASSES};
 pub use math_archive::{MathArchive, MathValue};
 pub use sequence::SequenceArchive;
 pub use simulation::Simulation;
 use std::collections::{BTreeMap, BTreeSet};
+pub use sweep::{ChronoPsorArchive, PJacobiArchive, ProjectedSweepArchive};
 
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_ID: u32 = i32::MAX as u32;
@@ -51,10 +56,17 @@ struct Metadata<'a> {
 
 impl<'a> Metadata<'a> {
     fn visit(&mut self, o: &'a Object) -> Option<()> {
+        if o.contains("_type") && !o.contains("_object_ID") && !o.contains("_reference_ID") {
+            return None;
+        }
         if o.contains("_object_ID") {
             let id = o.id("_object_ID")?;
             let class = o.string("_type")?;
-            if !(1..=MAX_ID).contains(&id) || self.types.insert(id, class).is_some() {
+            let registration = archive_class(class, None)?;
+            if registration.is_abstract
+                || !(1..=MAX_ID).contains(&id)
+                || self.types.insert(id, class).is_some()
+            {
                 return None;
             }
             // Object keys are sorted. For operators the first operand is
@@ -63,7 +75,7 @@ impl<'a> Metadata<'a> {
             // writing or consuming a version for its concrete class.
             if class.starts_with("ChFunction") {
                 let needs_version =
-                    class != "ChFunctionCycloidal" && self.function_classes.insert(class);
+                    registration.writes_version() && self.function_classes.insert(class);
                 if o.contains(&format!("_version_{class}")) != needs_version {
                     return None;
                 }
@@ -84,8 +96,13 @@ impl<'a> Metadata<'a> {
         }
         for key in o.keys() {
             if key.starts_with("_version_") {
-                let expected = u32::from(key == "_version_N6chrono26ChMatrix_dense_version_tagE");
-                if o.id(key)? != expected || !self.versions.insert(key) {
+                let version = o.id(key)?;
+                let valid = if key.starts_with("_version_Ch") {
+                    archive_class(key.strip_prefix("_version_")?, Some(version))?.writes_version()
+                } else {
+                    version == u32::from(key == "_version_N6chrono26ChMatrix_dense_version_tagE")
+                };
+                if !valid || !self.versions.insert(key) {
                     return None;
                 }
             } else if let Some(child) = o.object(key) {
@@ -99,9 +116,19 @@ impl<'a> Metadata<'a> {
         Some(())
     }
 
-    fn validate(root: &'a Object) -> Option<()> {
+    fn checked(root: &'a Object) -> Option<Self> {
         let mut meta = Self::default();
         meta.visit(root)?;
+        for (id, kind) in &meta.references {
+            if meta.types.get(id)? != kind {
+                return None;
+            }
+        }
+        Some(meta)
+    }
+
+    fn validate(root: &'a Object) -> Option<()> {
+        let mut meta = Self::checked(root)?;
         // VersionRead consumes the version field in the first record of
         // each class. Merely finding it elsewhere in the document would
         // produce JSON that ChArchiveInJSON cannot read.
@@ -190,11 +217,6 @@ impl<'a> Metadata<'a> {
         }
         if !meta.versions.is_empty() {
             return None;
-        }
-        for (id, kind) in meta.references {
-            if *meta.types.get(&id)? != kind {
-                return None;
-            }
         }
         Some(())
     }

@@ -7,6 +7,8 @@ mod edit;
 pub use edit::{EdgeSplit, SplitValue};
 pub(crate) mod refine;
 pub use refine::RefinedMesh;
+mod import;
+pub use import::ConnectedAsset;
 mod stl;
 
 use crate::math::Vec3;
@@ -54,6 +56,10 @@ fn vertex_index(token: &str, count: usize) -> Option<usize> {
         (Some(t), Some(n), None) if (t.is_empty() || valid(t)) && valid(n) => (),
         _ => return None,
     }
+    resolve(index, count)
+}
+
+fn resolve(index: isize, count: usize) -> Option<usize> {
     if index < 0 {
         count.checked_sub(index.unsigned_abs())
     } else {

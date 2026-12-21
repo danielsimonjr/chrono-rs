@@ -27,6 +27,7 @@ pub struct Train {
 
 fn valid(link: Link, count: usize) -> bool {
     let (a, b, ok) = match link {
+        Link::DrivenMotor(m) => return m.valid(count),
         Link::PhasedGear(g) => return g.valid(count),
         Link::PhasedPlanetary(p) => return p.valid(count),
         Link::Planetary { a, b, c, ratios } => return valid_planetary(a, b, c, ratios, count),
@@ -214,6 +215,26 @@ fn write_train(
             return None;
         }
         match link {
+            Link::DrivenMotor(m) => {
+                w.u8(12)?;
+                for i in m.shafts {
+                    w.usize(i)?;
+                }
+                w.u8(match m.mode {
+                    MotorMode::Speed => 0,
+                    MotorMode::Position => 1,
+                    MotorMode::Torque => 2,
+                })?;
+                let (kind, values) = m.function.packed();
+                w.u8(kind)?;
+                for v in values {
+                    w.f64(v)?;
+                }
+                w.f64(m.time)?;
+                w.f64(m.offset)?;
+                w.f64(m.integrated)?;
+                w.bool(m.avoid)?;
+            }
             Link::PhasedGear(g) => {
                 w.u8(9)?;
                 for id in g.shafts {
@@ -444,6 +465,23 @@ pub fn load(bytes: &[u8]) -> Option<Train> {
         let a = r.usize()?;
         let b = r.usize()?;
         let link = match kind {
+            12 => Link::DrivenMotor(super::DrivenMotor {
+                shafts: [a, b],
+                mode: match r.u8()? {
+                    0 => MotorMode::Speed,
+                    1 => MotorMode::Position,
+                    2 => MotorMode::Torque,
+                    _ => return None,
+                },
+                function: super::MotorFunction::unpack(
+                    r.u8()?,
+                    [r.f64()?, r.f64()?, r.f64()?, r.f64()?],
+                )?,
+                time: r.f64()?,
+                offset: r.f64()?,
+                integrated: r.f64()?,
+                avoid: r.bool()?,
+            }),
             9 => Link::PhasedGear(super::PhasedGear {
                 shafts: [a, b],
                 phases: [r.f64()?, r.f64()?],

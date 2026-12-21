@@ -2,10 +2,11 @@
 //! independent, lazily constructed simulation starting at its saved time.
 use super::geometry::{index, DATA, INPUT};
 use super::projected::admm_policy;
+use crate::chrono_archive::ProjectedSweepArchive;
 use crate::chrono_archive::{
     AdmmArchive, ApgdArchive, BbArchive, MotorKind, Simulation, SystemArchive,
 };
-use crate::solver::{AdmmSteps, Apgd, Bb};
+use crate::solver::{AdmmSteps, Apgd, Bb, ProjectedSweep};
 use std::cell::RefCell;
 
 struct Loaded {
@@ -697,4 +698,118 @@ pub extern "C" fn apgd_archive_write() -> usize {
         }
         .to_json()
     }))
+}
+
+/// UTF-8 JSON catalog in INPUT. All tag names are fixed ASCII identifiers.
+#[no_mangle]
+pub extern "C" fn archive_classes() -> usize {
+    use std::fmt::Write;
+    let mut text = String::from("[");
+    for c in crate::chrono_archive::ARCHIVE_CLASSES {
+        if text.len() > 1 {
+            text.push(',');
+        }
+        write!(text, concat!(
+            r#"{{"name":"{}","version":{},"polymorphic":{},"defaultConstructible":{},"isAbstract":{},"#,
+            r#""archiveInConstructor":{},"archiveIn":{},"archiveOutConstructor":{},"archiveOut":{},"getTag":{}}}"#
+        ), c.name,c.version,c.polymorphic,c.default_constructible,c.is_abstract,c.archive_in_constructor,c.archive_in,c.archive_out_constructor,c.archive_out,c.get_tag).unwrap();
+    }
+    text.push(']');
+    write_json(Some(text))
+}
+
+/// One-based index for a tag in INPUT, zero if unknown. Version -1 matches any.
+#[no_mangle]
+pub extern "C" fn archive_class_index(version: i32) -> usize {
+    use crate::chrono_archive::{archive_class, ARCHIVE_CLASSES};
+    if version < -1 {
+        return 0;
+    }
+    INPUT
+        .with_borrow(|bytes| {
+            let name = std::str::from_utf8(bytes).ok()?;
+            let class = archive_class(name, u32::try_from(version).ok())?;
+            Some(ARCHIVE_CLASSES.iter().position(|c| c == class)? + 1)
+        })
+        .unwrap_or(0)
+}
+
+/// Class index (zero-based), definition count and reference count in DATA.
+#[no_mangle]
+pub extern "C" fn archive_inspect() -> usize {
+    use crate::chrono_archive::{inspect_archive, ARCHIVE_CLASSES};
+    INPUT
+        .with_borrow(|bytes| {
+            let usage = inspect_archive(std::str::from_utf8(bytes).ok()?)?;
+            DATA.with_borrow_mut(|data| {
+                data.clear();
+                for entry in usage {
+                    let i = ARCHIVE_CLASSES.iter().position(|c| c == entry.class)?;
+                    data.extend([i as f64, entry.definitions as f64, entry.references as f64]);
+                }
+                Some(data.len())
+            })
+        })
+        .unwrap_or(0)
+}
+
+// Projected sweeps inherit the same seven JSON settings as APGD.
+fn read_sweep<const SEQUENTIAL: bool>() -> usize {
+    let Some(a) = INPUT.with_borrow(|bytes| {
+        ProjectedSweepArchive::<SEQUENTIAL>::from_json(std::str::from_utf8(bytes).ok()?)
+    }) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([
+            f64::from(a.object_id.unwrap_or(0)),
+            f64::from(a.verbose),
+            f64::from(a.solver.warm_start),
+            a.solver.tolerance,
+            a.solver.omega,
+            a.solver.sharpness,
+            a.solver.max_iterations as f64,
+        ]);
+        data.len()
+    })
+}
+
+fn write_sweep<const SEQUENTIAL: bool>() -> usize {
+    write_json(INPUT.with_borrow(|bytes| {
+        let v = settings_words::<7>(bytes)?;
+        let id = index(v[0])? as u32;
+        ProjectedSweepArchive::<SEQUENTIAL> {
+            object_id: (id != 0).then_some(id),
+            verbose: flag(v[1])?,
+            solver: ProjectedSweep {
+                warm_start: flag(v[2])?,
+                tolerance: v[3],
+                omega: v[4],
+                sharpness: v[5],
+                max_iterations: index(v[6])?,
+            },
+        }
+        .to_json()
+    }))
+}
+
+#[no_mangle]
+pub extern "C" fn pjacobi_archive_read() -> usize {
+    read_sweep::<false>()
+}
+
+#[no_mangle]
+pub extern "C" fn pjacobi_archive_write() -> usize {
+    write_sweep::<false>()
+}
+
+#[no_mangle]
+pub extern "C" fn psor_archive_read() -> usize {
+    read_sweep::<true>()
+}
+
+#[no_mangle]
+pub extern "C" fn psor_archive_write() -> usize {
+    write_sweep::<true>()
 }

@@ -84,7 +84,7 @@ impl ChronoPsor {
             &mut sorted
         };
         let state = assemble_rows::<true>(&inverse, velocity, rows, self.warm_start, joint_rows)?;
-        let solution = self.sweep(&inverse, rows, joint_rows, friction, state)?;
+        let solution = self.sweep(&inverse, rows, joint_rows, friction, state, None)?;
         for (dest, src) in constraints.iter_mut().zip(sorted) {
             dest.lambda = src.lambda;
         }

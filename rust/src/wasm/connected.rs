@@ -330,3 +330,48 @@ pub extern "C" fn surface_refine(
         out.len()
     })
 }
+
+#[no_mangle]
+pub extern "C" fn surface_import(stl: bool, load_normals: bool, load_uv: bool) -> usize {
+    use crate::surface::ConnectedAsset;
+    let asset = INPUT.with_borrow(|bytes| {
+        if bytes.len() > 8 * 1024 * 1024 {
+            return None;
+        }
+        if stl {
+            ConnectedAsset::from_stl(bytes, load_normals).ok()
+        } else {
+            ConnectedAsset::read_obj(
+                std::str::from_utf8(bytes).ok()?,
+                load_normals,
+                load_uv,
+                LIMIT,
+            )
+            .ok()
+        }
+    });
+    let Some(asset) = asset else {
+        return 0;
+    };
+    if asset.mesh.vertices().len() > LIMIT || asset.mesh.faces().len() > LIMIT {
+        return 0;
+    }
+    surface_data(&asset.mesh);
+    DATA.with_borrow_mut(|data| {
+        let index = |i: Option<usize>| i.map_or(-1., |id| id as f64);
+        data.extend([asset.normals.len() as f64, asset.uv.len() as f64]);
+        for n in asset.normals {
+            data.extend([n.x, n.y, n.z]);
+        }
+        for f in asset.normal_indices {
+            data.extend(f.map(index));
+        }
+        for uv in asset.uv {
+            data.extend(uv);
+        }
+        for f in asset.uv_indices {
+            data.extend(f.map(index));
+        }
+        data.len()
+    })
+}

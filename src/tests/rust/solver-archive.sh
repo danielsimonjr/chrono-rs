@@ -6,7 +6,9 @@ case "${SOLVER_ARCHIVE:-ADMM}" in
     ADMM) prefix=solver-archive ;;
     BB) prefix=solver-bb-archive ;;
     APGD) prefix=solver-apgd-archive ;;
-    *) echo "Expected ADMM, BB or APGD" >&2; exit 1 ;;
+    PJACOBI) prefix=solver-pjacobi-archive ;;
+    PSOR) prefix=solver-psor-archive ;;
+    *) echo "Expected ADMM, BB, APGD, PJACOBI or PSOR" >&2; exit 1 ;;
 esac
 build=$(realpath "${1:?Chrono_core build directory}")
 mkdir -p "${2:?output directory}"
@@ -22,6 +24,8 @@ cat > "$tmp/solver.cpp" <<'CPP'
 #include "chrono/solver/ChSolverADMM.h"
 #include "chrono/solver/ChSolverBB.h"
 #include "chrono/solver/ChSolverAPGD.h"
+#include "chrono/solver/ChSolverPJacobi.h"
+#include "chrono/solver/ChSolverPSOR.h"
 #include "chrono/solver/ChConstraintContactNormal.h"
 #include "chrono/solver/ChConstraintTwoGeneric.h"
 #include "chrono/solver/ChSystemDescriptor.h"
@@ -36,7 +40,11 @@ cat > "$tmp/solver.cpp" <<'CPP'
 #include <string>
 using namespace chrono;
 
-#if APGD_ARCHIVE
+#if PJACOBI_ARCHIVE
+using Solver = ChSolverPJacobi;
+#elif PSOR_ARCHIVE
+using Solver = ChSolverPSOR;
+#elif APGD_ARCHIVE
 using Solver = ChSolverAPGD;
 #elif BB_ARCHIVE
 using Solver = ChSolverBB;
@@ -63,7 +71,7 @@ void configure(Solver& solver, int id) {
     solver.SetTolerance(.00025 * id);
     solver.SetOmega(.5 + id / 8.);
     solver.SetSharpnessLambda(.5 + id / 16.);
-#if APGD_ARCHIVE
+#if APGD_ARCHIVE || PJACOBI_ARCHIVE || PSOR_ARCHIVE
     // This inherited setting is omitted by ChIterativeSolverVI::ArchiveOut.
     solver.EnableDiagonalPreconditioner(false);
 #elif BB_ARCHIVE
@@ -134,7 +142,7 @@ void solve(Solver& s) {
     s.Solve(sys);
     if (!s.GetViolationHistory().empty() || !s.GetDeltalambdaHistory().empty())
         throw std::runtime_error("Unexpected violation recording after load");
-#if BB_ARCHIVE || APGD_ARCHIVE
+#if !ADMM_ARCHIVE
     std::cout << ',' << s.GetIterations() << ',' << s.GetError();
 #else
     std::cout << ',' << s.GetErrorPrimal() << ',' << s.GetErrorDual();
@@ -168,8 +176,8 @@ int main(int argc, char** argv) {
             solver = std::make_shared<Solver>();
             archive >> CHNVP(*solver, "solver");
         }
-#if APGD_ARCHIVE
-        if (!solver || solver->GetTypeAsString() != "APGD" || solver->GetError() != 0.)
+#if APGD_ARCHIVE || PJACOBI_ARCHIVE || PSOR_ARCHIVE
+        if (!solver || solver->GetTypeAsString() != original->GetTypeAsString() || solver->GetError() != 0.)
 #elif BB_ARCHIVE
         if (!solver || solver->GetTypeAsString() != "BARZILAIBORWEIN" || solver->GetError() != 1e30)
 #else

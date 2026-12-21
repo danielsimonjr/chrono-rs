@@ -3221,6 +3221,8 @@ export async function evaluateDescriptor(source, velocity, rows, contacts = 0) {
     return { maxViolation: data[0], maxFeasibility: data[1], residuals: data.subarray(2) };
 }
 
+// For Jacobi and Chrono PSOR, recordViolation adds histories of maximum
+// violation and absolute impulse change. Both include the converged sweep.
 export async function solvePJacobi(source, inverseMass, freeVelocity, rows, options = {}) {
     return solveSweeps("pjacobi", source, inverseMass, freeVelocity, rows, options);
 }
@@ -3239,14 +3241,21 @@ async function solveSweeps(method, source, diagonal, vector, rows, options) {
     const psor = method !== "pjacobi";
     check(Object.prototype.toString.call(options) === "[object Object]");
     const { maxIterations = 50, tolerance = 0, omega = psor ? 1 : 0.2, sharpness = 1,
-        warmStart = false, friction = [], ...unknown } = options;
+        warmStart = false, friction = [], recordViolation = false, ...unknown } = options;
+    check(typeof recordViolation === "boolean");
+    if (method === "lumped-psor") check(!Object.hasOwn(options, "recordViolation"));
     check(Object.keys(unknown).length === 0 && typeof warmStart === "boolean");
     checkSweepSettings(maxIterations, omega, sharpness, tolerance);
     const { wasm, n, size, entries, contacts, resistance } =
-        await projectedInput(source, diagonal, vector, rows, friction, maxIterations, method);
+        await projectedInput(source, diagonal, vector, rows, friction, maxIterations,
+            recordViolation && !psor ? "pjacobi-recorded" : method);
     const args = [n, size, entries, maxIterations, tolerance, omega, sharpness, warmStart];
     let count;
-    if (psor) {
+    if (recordViolation) {
+        const operation = psor ? wasm.solve_chrono_psor_recorded : wasm.solve_pjacobi_recorded;
+        check(typeof operation === "function");
+        count = operation(...args, contacts);
+    } else if (psor) {
         const operation = method === "lumped-psor" ? wasm.solve_lumped_psor : wasm.solve_chrono_psor;
         count = operation(...args, contacts);
     } else {
@@ -3255,12 +3264,18 @@ async function solveSweeps(method, source, diagonal, vector, rows, options) {
     }
     if (count === -2) throw new RangeError(psor ? "Singular Chrono PSOR constraint" : "Singular projected Jacobi constraint");
     if (count === -3) throw new RangeError(psor ? "Chrono PSOR numerical overflow" : "Projected Jacobi numerical overflow");
-    check(count === 4 + n + size);
+    const start = 4 + n + size;
+    check(count === start + (recordViolation ? 2 * maxIterations : 0));
     const data = geometryResult(wasm, count);
-    return {
+    const result = {
         iterations: data[0], maxViolation: data[1], maxDelta: data[2], converged: Boolean(data[3]),
-        velocity: data.subarray(4, 4 + n), lambda: data.subarray(4 + n),
+        velocity: data.subarray(4, 4 + n), lambda: data.subarray(4 + n, start),
     };
+    if (recordViolation) {
+        result.violationHistory = data.subarray(start, start + maxIterations);
+        result.deltaLambdaHistory = data.subarray(start + maxIterations);
+    }
+    return result;
 }
 
 // Chrono BB on sliding contacts only. For rigid-body reduction order, keep
@@ -4557,6 +4572,14 @@ function shaftApi(wasm, coupled) {
     }
     const validThrottle = value => Number.isFinite(value) && value >= 0 && value <= 1;
     const motorModes = ["speed", "position", "torque"];
+    function driveLaw(law) {
+        if (Number.isFinite(law)) return [0, law, 0, 0, 0];
+        check(law?.kind === "ramp" || law?.kind === "sine");
+        const values = law.kind === "ramp" ? [1, law.intercept, law.slope, 0, 0] :
+            [2, law.amplitude, law.frequency, law.phase === undefined ? 0 : law.phase, law.shift === undefined ? 0 : law.shift];
+        check(values.every(Number.isFinite));
+        return values;
+    }
     function shaftMotion(id) {
         const size = wasm.shaft_motion(index(id, counts.shafts));
         check(size === 14);
@@ -4601,6 +4624,36 @@ function shaftApi(wasm, coupled) {
             const maxTorque = wasm.shaft_motor_read(id, 2);
             check(maxTorque >= 0);
             return { mode: motorModes[index(code, motorModes.length)], target, maxTorque };
+        },
+        // ChShaftsMotor commands use elapsed seconds from attachment. Frequency
+        // is in Hz, phase and offset in radians. Replacing a law keeps time.
+        addDrivenMotor(a, b, mode, law = mode === "position" ? { kind: "ramp", intercept: 0, slope: 1 } : 0) {
+            endpoints(a, b);
+            const code = motorModes.indexOf(mode);
+            check(code >= 0 && wasm.shaft_drive_add(a, b, code, ...driveLaw(law)) === counts.links);
+            return counts.links++;
+        },
+        setMotorFunction(id, law) {
+            check(wasm.shaft_drive_function(index(id, counts.links), ...driveLaw(law)));
+        },
+        setMotorOffset(id, offset) {
+            check(Number.isFinite(offset) && wasm.shaft_drive_offset(index(id, counts.links), offset));
+        },
+        setMotorAvoidDrift(id, enabled) {
+            check(typeof enabled === "boolean" && wasm.shaft_drive_drift(index(id, counts.links), enabled));
+        },
+        drivenMotorState(id) {
+            const size = wasm.shaft_drive_state(index(id, counts.links));
+            check(size === 24);
+            const [a, b, mode, kind, x, y, z, w, time, offset, integrated, avoid, value, derivative, angle, speed,
+                tracked, acceleration, turns, wrapped, load, reactionA, reactionB, violation] = geometryResult(wasm, size);
+            const law = kind === 0 ? x : kind === 1 ? { kind: "ramp", intercept: x, slope: y } :
+                { kind: "sine", amplitude: x, frequency: y, phase: z, shift: w };
+            return {
+                shafts: [a, b], mode: motorModes[mode], law, time, offset, integrated: mode === 0 ? integrated : null,
+                avoidDrift: !!avoid, command: [value, derivative], angle, speed, acceleration: tracked ? acceleration : null,
+                turns, wrapped, load, reactions: [reactionA, reactionB], violation: mode === 1 ? violation : null,
+            };
         },
         // ChShaftsTorsionSpring, sampled before solving like a torque motor.
         addTorsionLoad(a, b, stiffness = 0, damping = 0) {
@@ -7456,6 +7509,8 @@ export async function createSparsity(source, rows, columns, entries) {
     };
 }
 
+const sparseInstances = new WeakMap();
+
 // Growable Chrono sparse matrices. Choose real row-major or complex column-major.
 // Construct with {rows, columns} or import one named archive field via {json,name}.
 export async function createSparseMatrix(source, options) {
@@ -7479,7 +7534,7 @@ export async function createSparseMatrix(source, options) {
         check(wasm.sparse_matrix_read(complex));
     }
     const rows = wasm.sparse_matrix_dimension(0), columns = wasm.sparse_matrix_dimension(1);
-    return {
+    const matrix = {
         rows, columns, complex,
         setElement(row, column, value, overwrite = true) {
             check(Number.isInteger(row) && row >= 0 && row < rows);
@@ -7505,6 +7560,89 @@ export async function createSparseMatrix(source, options) {
             const n = wasm.sparse_matrix_archive();
             check(n > 0);
             return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, n));
+        }
+    };
+    sparseInstances.set(matrix, wasm);
+    return matrix;
+}
+
+// Dense ChVariablesGeneric or ChVariablesGenericDiagonalMass. Dense mass and
+// inverse are independent row-major arrays. Diagonal blocks divide directly.
+export async function createVariables(source, options = {}) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const { dof = 1, diagonal = false, ...unknown } = options;
+    check(!Object.keys(unknown).length && typeof diagonal === "boolean");
+    check(Number.isInteger(dof) && dof >= 1 && dof <= (diagonal ? 250000 : 1024));
+    const module = source instanceof WebAssembly.Module ? source : await WebAssembly.compile(source);
+    const wasm = await instantiate(module);
+    check(wasm.variables_new(dof, diagonal));
+    const get = field => geometryResult(wasm, wasm.variables_get(field));
+    const set = (field, v) => {
+        check(v?.length === (field < 2 || diagonal ? dof : dof*dof));
+        writeVectors(wasm, wasm.mesh_values, v);
+        check(wasm.variables_set(field));
+    };
+    const offset = () => wasm.variables_offset() >>> 0;
+    const disabled = () => Boolean(wasm.variables_disabled());
+    const product = (kind, result, x, scale) => {
+        check(Number.isFinite(scale));
+        for (const v of [result, x]) {
+            check(Number.isInteger(v?.length) && v.length >= 0 && v.length <= 1000000);
+        }
+        writeVectors(wasm, wasm.mesh_values, result, x);
+        return geometryResult(wasm, wasm.variables_product(kind, result.length, scale));
+    };
+    return {
+        dof, diagonal, offset, disabled,
+        active: () => !disabled(),
+        setOffset(value) {
+            check(Number.isInteger(value) && value >= 0 && value <= 0xffffffff);
+            wasm.variables_set_offset(value);
+        },
+        setDisabled(value) {
+            check(typeof value === "boolean");
+            wasm.variables_set_disabled(value);
+        },
+        state: () => get(0),
+        force: () => get(1),
+        mass: () => get(2),
+        inverseMass: () => diagonal ? null : get(3),
+        setState: v => set(0, v),
+        setForce: v => set(1, v),
+        setMass: v => set(2, v),
+        setInverseMass: v => set(3, v),
+        // Return fresh vectors. The input arrays remain unchanged.
+        inverseTimes: x => product(0, [], x, 1),
+        addMassTimes: (result, x) => product(1, result, x, 1),
+        addMassTimesInto: (result, x, scale) => product(2, result, x, scale),
+        addMassDiagonalInto: (result, scale) => product(3, result, [], scale),
+        pasteMassInto(matrix, startRow, startColumn, scale) {
+            const target = sparseInstances.get(matrix);
+            const valid = n => Number.isInteger(n) && n >= 0 && n + offset() < 250000;
+            check(target && valid(startRow) && valid(startColumn) && Number.isFinite(scale));
+            writeVectors(target, target.mesh_values, get(2));
+            check(target.sparse_matrix_block(startRow + offset(), startColumn + offset(), dof, diagonal, scale));
+        },
+        // Linux C++ ChVariables serializes only block size, offset and activation.
+        metadataJSON() {
+            const n = wasm.variables_archive();
+            return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, n));
+        },
+        readMetadata(text) {
+            check(typeof text === "string" && text.length <= 4096);
+            writeText(wasm, text);
+            check(wasm.variables_read());
+        },
+        async clone() {
+            const snapshot = [get(0), get(1), get(2), diagonal ? null : get(3), offset(), disabled()];
+            const copy = await createVariables(module, { dof, diagonal });
+            copy.setState(snapshot[0]);
+            copy.setForce(snapshot[1]);
+            copy.setMass(snapshot[2]);
+            if (!diagonal) copy.setInverseMass(snapshot[3]);
+            copy.setOffset(snapshot[4]);
+            copy.setDisabled(snapshot[5]);
+            return copy;
         }
     };
 }
@@ -8151,11 +8289,11 @@ export async function createSequence(source, segments, options = {}) {
         check(values.length === 4 && values.every(Number.isFinite));
         return values;
     }
-    function endpoints(list) {
+    function endpoints(list, refresh = true) {
         const data = new Float64Array(11 * list.length);
         for (const [i, { duration, weight, c0, c1, c2, fillet, sample }] of list.entries()) {
             data.set([duration, weight, c0 | c1 << 1 | c2 << 2 | fillet << 3], 11 * i);
-            if (!fillet) {
+            if (refresh && !fillet) {
                 data.set(read(sample, 0), 11 * i + 3);
                 data.set(read(sample, duration), 11 * i + 7);
             }
@@ -8184,10 +8322,10 @@ export async function createSequence(source, segments, options = {}) {
         return { start, end, duration, weight, c0: !!(mask & 1), c1: !!(mask & 2), c2: !!(mask & 4),
             fillet: !!(mask & 8), sample: list[index].sample, offsets };
     }
-    function setup(next) {
-        check(wasm.sequence_setup);
-        writeVectors(wasm, wasm.mesh_values, endpoints(next));
-        const result = wasm.sequence_setup();
+    function update(next, operation, index, refresh = true) {
+        check(typeof operation === "function");
+        writeVectors(wasm, wasm.mesh_values, endpoints(next, refresh));
+        const result = operation(index);
         check(Number.isFinite(result));
         list = next;
         end = result;
@@ -8208,7 +8346,7 @@ export async function createSequence(source, segments, options = {}) {
             clamped = value;
         },
         setup() {
-            guarded(() => setup(list));
+            guarded(() => update(list, wasm.sequence_setup));
         },
         setNode(index, changes) {
             guarded(() => {
@@ -8224,7 +8362,27 @@ export async function createSequence(source, segments, options = {}) {
                 if ("sample" in patch && !("fillet" in patch)) patch.fillet = false;
                 const next = list.slice();
                 next[index] = definition({ ...next[index], ...patch }, true);
-                setup(next);
+                update(next, wasm.sequence_setup);
+            });
+        },
+        // Insert before a zero-based node, or append at length. The new
+        // fit uses the retained cubic metadata at the shifted indices.
+        insert(index, segment) {
+            guarded(() => {
+                check(Number.isInteger(index) && index >= 0 && index <= list.length && list.length < 100_000);
+                const next = list.slice();
+                next.splice(index, 0, definition(segment, false));
+                update(next, wasm.sequence_insert, index);
+            });
+        },
+        // As in RemoveFunct(0) and RemoveFunct(-1), removing either end
+        // does not evaluate any callback or refresh surviving segments.
+        remove(index) {
+            guarded(() => {
+                check(Number.isInteger(index) && index >= 0 && index < list.length && list.length > 1);
+                const next = list.slice();
+                next.splice(index, 1);
+                update(next, wasm.sequence_remove, index, index > 0 && index < next.length);
             });
         },
         weight(x) {
@@ -10187,6 +10345,46 @@ async function writeViArchive(source, values, writer) {
     return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
 }
 
+// Projected sweeps use all five inherited VI controls. Pass options to
+// solvePJacobi or solveChronoPsor with the matching descriptor and warm seeds.
+async function readSweepArchive(source, text, sequential) {
+    const reader = sequential ? "psor_archive_read" : "pjacobi_archive_read";
+    const [id, verbose, warmStart, tolerance, omega, sharpness, maxIterations] =
+        await readViArchive(source, text, reader, 7);
+    return {
+        solverType: sequential ? "PSOR" : "PJACOBI", objectId: id || null, verbose: !!verbose,
+        options: { maxIterations, warmStart: !!warmStart, tolerance, omega, sharpness },
+    };
+}
+
+async function writeSweepArchive(source, settings, sequential) {
+    check(isArchiveRecord(settings));
+    const { solverType, objectId, verbose, options, ...extra } = settings;
+    check(solverType === (sequential ? "PSOR" : "PJACOBI") && isArchiveRecord(options));
+    check(Object.keys(extra).length === 0 && typeof verbose === "boolean");
+    check(objectId === null || (Number.isInteger(objectId) && objectId > 0));
+    const { maxIterations, warmStart, tolerance, omega, sharpness, ...unknown } = options;
+    check(Object.keys(unknown).length === 0 && typeof warmStart === "boolean");
+    const values = [objectId ?? 0, +verbose, +warmStart, tolerance, omega, sharpness, maxIterations];
+    return writeViArchive(source, values, sequential ? "psor_archive_write" : "pjacobi_archive_write");
+}
+
+export async function readPJacobiArchive(source, text) {
+    return readSweepArchive(source, text, false);
+}
+
+export async function writePJacobiArchive(source, settings) {
+    return writeSweepArchive(source, settings, false);
+}
+
+export async function readChronoPsorArchive(source, text) {
+    return readSweepArchive(source, text, true);
+}
+
+export async function writeChronoPsorArchive(source, settings) {
+    return writeSweepArchive(source, settings, true);
+}
+
 // ChSolverAPGD serializes only its inherited VI settings. Pass options
 // directly to solveApgd, supplying the descriptor and any warm impulses separately.
 export async function readApgdArchive(source, text) {
@@ -10926,4 +11124,115 @@ export async function writeObj(source, mesh) {
 
 export function writeStl(source, mesh) {
     return exportedSurface(source,mesh,true);
+}
+
+// Immutable ChClassFactory subset used by the Chrono JSON readers. inspect()
+// checks tags and shared IDs, leaving payload validation to each reader.
+export async function createArchiveRegistry(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.archive_classes === "function");
+    const bytes = wasm.archive_classes();
+    const catalog = JSON.parse(new TextDecoder().decode(
+        new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, bytes)));
+    const classes = Object.freeze(catalog.map(Object.freeze));
+    return Object.freeze({
+        classes,
+        get(name, version = undefined) {
+            check(typeof name === "string" && name.length > 0 && name.length <= 128);
+            check(version === undefined || (Number.isInteger(version) && version >= 0 && version <= 0x7fffffff));
+            writeText(wasm, name);
+            return classes[wasm.archive_class_index(version ?? -1) - 1] ?? null;
+        },
+        inspect(text) {
+            check(typeof text === "string" && text.length <= 4 * 1024 * 1024 && !/[\uD800-\uDFFF]/u.test(text));
+            writeText(wasm, text);
+            const data = geometryResult(wasm, wasm.archive_inspect());
+            const uses = [];
+            for (let i = 0; i < data.length; i += 3) {
+                uses.push({class: classes[data[i]], definitions: data[i + 1], references: data[i + 2]});
+            }
+            return uses;
+        },
+    });
+}
+
+async function importConnected(source, asset, stl, loadNormals, loadUV) {
+    check(typeof loadNormals === "boolean" && typeof loadUV === "boolean");
+    const wasm = await instantiate(source);
+    writeSurface(wasm, asset);
+    const out = geometryResult(wasm, wasm.surface_import(stl,loadNormals,loadUV));
+    let start = 5 + 6*out[0] + 3*out[1];
+    const nn = out[start++], nt = out[start++];
+    const take = n => {
+        const values = out.subarray(start,start+n);
+        start += n;
+        return values;
+    };
+    return {
+        mesh: surfaceData(out),
+        normals: take(3*nn), normalIndices: Int32Array.from(take(nn ? 3*out[1] : 0)),
+        uv: take(2*nt), uvIndices: Int32Array.from(take(nt ? 3*out[1] : 0)),
+    };
+}
+
+// Chrono's single-precision OBJ import. Attribute channels are indexed
+// independently per face corner (-1 for absent). Use result.mesh for geometry.
+export function parseConnectedObj(source, asset, {loadNormals = true, loadUV = false} = {}) {
+    return importConnected(source,asset,false,loadNormals,loadUV);
+}
+
+// Exact-position STL welding. Facet normals are recomputed from winding.
+export function parseConnectedStl(source, asset, {loadNormals = true} = {}) {
+    return importConnected(source,asset,true,loadNormals,false);
+}
+
+// Each instance owns a separate interval accumulator. The optional clock
+// returns a monotonic BigInt nanosecond reading. Await spin() in a loop
+// to yield to the browser until the same native step deadline is reached.
+export async function createTimer(source, { realtime = false,
+    now = () => BigInt(Math.trunc(performance.now() * 1e6)),
+    wait = seconds => new Promise(resolve => setTimeout(resolve, Math.min(2147483647, seconds * 1e3))),
+} = {}) {
+    check(typeof realtime === "boolean" && typeof now === "function" && typeof wait === "function");
+    const wasm = await instantiate(source);
+    function clock() {
+        const ns = now();
+        check(typeof ns === "bigint" && ns >= 0n && ns <= 18446744073709551615n);
+        return ns;
+    }
+    let busy = false;
+    if (realtime) wasm.timer_start(clock(), false);
+    return {
+        start(reset = false) {
+            check(!busy && typeof reset === "boolean");
+            wasm.timer_start(clock(), reset);
+        },
+        stop() {
+            check(!busy && wasm.timer_stop(clock()));
+        },
+        reset() {
+            check(!busy);
+            wasm.timer_reset();
+        },
+        read() {
+            const [seconds, milliseconds, microseconds] = geometryResult(wasm, wasm.timer_read(clock()));
+            check(Number.isSafeInteger(microseconds));
+            return { seconds, milliseconds, microseconds };
+        },
+        async spin(step) {
+            check(!busy && Number.isFinite(step) && step >= 0);
+            busy = true;
+            try {
+                for (;;) {
+                    const remaining = wasm.timer_remaining(clock(), step);
+                    check(Number.isFinite(remaining));
+                    if (remaining === 0) break;
+                    await wait(remaining);
+                }
+                wasm.timer_start(clock(), true);
+            } finally {
+                busy = false;
+            }
+        },
+    };
 }

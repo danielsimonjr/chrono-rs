@@ -5,23 +5,23 @@ ChTriangleMeshConnected(const ChTriangleMeshConnected& source)	44	missing	missin
 Clone() const	48	missing	missing	missing — Geometry-only Rust clone, no polymorphic clone.
 GetType() const	53	missing	missing	missing — No ChGeometry enum identity.
 GetCoordsVertices()	56	missing	missing	missing — No mutable vertex slice.
-GetCoordsNormals()	57	missing	missing	missing — No authored attribute or arbitrary property channel.
-GetCoordsUV()	58	missing	missing	missing — No authored attribute or arbitrary property channel.
+GetCoordsNormals()	57	rust/src/surface/import.rs ConnectedAsset.normals	parseConnectedObj.normals	rust/tests/mesh_import.rs + rust/tests/mesh_import.mjs — Owned normals in source order. Flat XYZ array in JS. Includes non-unit authored normals.
+GetCoordsUV()	58	rust/src/surface/import.rs ConnectedAsset.uv	parseConnectedObj.uv	rust/tests/mesh_import.rs + rust/tests/mesh_import.mjs — Independent UV coordinates. No material bindings.
 GetCoordsColors()	59	missing	missing	missing — No authored attribute or arbitrary property channel.
 GetIndicesVertices()	60	missing	missing	missing — No mutable face slice.
-GetIndicesNormals()	61	missing	missing	missing — No authored attribute or arbitrary property channel.
-GetIndicesUV()	62	missing	missing	missing — No authored attribute or arbitrary property channel.
+GetIndicesNormals()	61	rust/src/surface/import.rs ConnectedAsset.normal_indices	parseConnectedObj.normalIndices	rust/tests/mesh_import.rs + rust/tests/mesh_import.mjs — Per-corner optional IDs. JS -1 for missing references within populated channels.
+GetIndicesUV()	62	rust/src/surface/import.rs ConnectedAsset.uv_indices	parseConnectedObj.uvIndices	rust/tests/mesh_import.rs + rust/tests/mesh_import.mjs — Per-corner optional UV IDs. Attribute arrays can be edited independently of collision geometry.
 GetIndicesColors()	63	missing	missing	missing — No authored attribute or arbitrary property channel.
 GetIndicesMaterials()	64	missing	missing	missing — No authored attribute or arbitrary property channel.
 GetPropertiesPerVertex()	65	missing	missing	missing — No authored attribute or arbitrary property channel.
 GetPropertiesPerFace()	66	missing	missing	missing — No authored attribute or arbitrary property channel.
 GetCoordsVertices() const	69	rust/src/surface.rs TriangleMesh::vertices	weldMesh.positions	rust/tests/mesh_connected.rs + rust/tests/mesh_connected.mjs — Immutable vertices or slice length.
-GetCoordsNormals() const	70	missing	missing	missing — No authored attribute or arbitrary property channel.
-GetCoordsUV() const	71	missing	missing	missing — No authored attribute or arbitrary property channel.
+GetCoordsNormals() const	70	rust/src/surface/import.rs ConnectedAsset.normals	parseConnectedObj.normals	rust/tests/mesh_import.rs + rust/tests/mesh_import.mjs — Owned normals in source order. Flat XYZ array in JS. Includes non-unit authored normals.
+GetCoordsUV() const	71	rust/src/surface/import.rs ConnectedAsset.uv	parseConnectedObj.uv	rust/tests/mesh_import.rs + rust/tests/mesh_import.mjs — Independent UV coordinates. No material bindings.
 GetCoordsColors() const	72	missing	missing	missing — No authored attribute or arbitrary property channel.
 GetIndicesVertices() const	73	rust/src/surface.rs TriangleMesh::faces	weldMesh.indices	rust/tests/mesh_connected.rs + rust/tests/mesh_connected.mjs — Immutable triples or slice length.
-GetIndicesNormals() const	74	missing	missing	missing — No authored attribute or arbitrary property channel.
-GetIndicesUV() const	75	missing	missing	missing — No authored attribute or arbitrary property channel.
+GetIndicesNormals() const	74	rust/src/surface/import.rs ConnectedAsset.normal_indices	parseConnectedObj.normalIndices	rust/tests/mesh_import.rs + rust/tests/mesh_import.mjs — Per-corner optional IDs. JS -1 for missing references within populated channels.
+GetIndicesUV() const	75	rust/src/surface/import.rs ConnectedAsset.uv_indices	parseConnectedObj.uvIndices	rust/tests/mesh_import.rs + rust/tests/mesh_import.mjs — Per-corner optional UV IDs. Attribute arrays can be edited independently of collision geometry.
 GetIndicesColors() const	76	missing	missing	missing — No authored attribute or arbitrary property channel.
 GetIndicesMaterials() const	77	missing	missing	missing — No authored attribute or arbitrary property channel.
 GetFaceVertices()	80	rust/src/surface/edit.rs TriangleMesh::face_vertices	meshFaces.positions	rust/tests/mesh_edit.rs + rust/tests/mesh_edit.mjs — Flattened face positions in authored order.
@@ -29,7 +29,7 @@ GetFaceNormals()	81	rust/src/surface/edit.rs TriangleMesh::face_vertices + face_
 GetFaceColors()	82	missing	missing	missing — No authored attribute or arbitrary property channel.
 GetAverageNormals()	83	rust/src/surface.rs TriangleMesh::vertex_normals	meshConnectivity.normals	rust/tests/mesh_connected.rs + rust/tests/mesh_connected.mjs — Unused vertices yield zero and buffers are fresh per query.
 GetNumVertices() const	86	rust/src/surface.rs TriangleMesh::vertices	weldMesh.positions	rust/tests/mesh_connected.rs + rust/tests/mesh_connected.mjs — Immutable vertices or slice length.
-GetNumNormals() const	89	missing	missing	missing — No authored normal channel.
+GetNumNormals() const	89	rust/src/surface/import.rs ConnectedAsset.normals	parseConnectedObj.normals	rust/tests/mesh_import.rs + rust/tests/mesh_import.mjs — Owned normals in source order. Flat XYZ array in JS. Includes non-unit authored normals.
 GetNumTriangles() const	92	rust/src/surface.rs TriangleMesh::faces	weldMesh.indices	rust/tests/mesh_connected.rs + rust/tests/mesh_connected.mjs — Immutable triples or slice length.
 GetTriangle(unsigned int index) const	96	rust/src/surface/edit.rs TriangleMesh::triangle	meshFaces.positions	rust/tests/mesh_edit.rs + rust/tests/mesh_edit.mjs — Triangle i begins at flat coordinate 9*i in JS.
 GetFileName() const	99	missing	missing	missing — No retained filename.
@@ -38,11 +38,11 @@ CalcBoundingBox(const std::vector<ChVector3d>& vertices)	105	missing	missing	mis
 GetTriangleEdgeIndices(const ChVector3i& face_indices, int num_edge, bool unique )	109	rust/src/surface/edit.rs TriangleMesh::edge_indices	meshFaces.edges	rust/tests/mesh_edit.rs + rust/tests/mesh_edit.mjs — Directed edge IDs or ascending by option.
 AddTriangle(const ChVector3d& vertex0, const ChVector3d& vertex1, const ChVector3d& vertex2)	118	rust/src/surface/edit.rs TriangleMesh::from_triangles	meshFromTriangles	rust/tests/mesh_edit.rs + rust/tests/mesh_edit.mjs — Batch triangle soup, use merge to append without welding.
 AddTriangle(const ChTriangle& triangle)	121	rust/src/surface/edit.rs TriangleMesh::from_triangles	meshFromTriangles	rust/tests/mesh_edit.rs + rust/tests/mesh_edit.mjs — Batch triangle soup, use merge to append without welding.
-CreateFromWavefrontFile(const std::string& filename, bool load_normals = true, bool load_uv = false)	125	rust/src/surface.rs TriangleMesh::from_obj	parseObj	rust/tests/urdf_mesh.rs + rust/tests/dem_meshes.mjs — Geometry only from text. Ignores authored normal and UV channels.
-LoadWavefrontMesh(const std::string& filename, bool load_normals = true, bool load_uv = false)	129	rust/src/surface.rs TriangleMesh::from_obj	parseObj	rust/tests/urdf_mesh.rs + rust/tests/dem_meshes.mjs — Geometry only from text. Ignores authored normal and UV channels.
+CreateFromWavefrontFile(const std::string& filename, bool load_normals = true, bool load_uv = false)	125	rust/src/surface/import.rs ConnectedAsset::from_obj	parseConnectedObj	rust/tests/mesh_import.rs + rust/tests/mesh_import.mjs — Single precision OBJ plus projected ear clipping, optional normal and UV channels. In-memory strict validation.
+LoadWavefrontMesh(const std::string& filename, bool load_normals = true, bool load_uv = false)	129	rust/src/surface/import.rs ConnectedAsset::from_obj	parseConnectedObj	rust/tests/mesh_import.rs + rust/tests/mesh_import.mjs — Single precision OBJ plus projected ear clipping, optional normal and UV channels. In-memory strict validation.
 WriteWavefront(const std::string& filename, const std::vector<ChTriangleMeshConnected>& meshes)	132	rust/src/surface/edit.rs TriangleMesh::to_obj	writeObj	rust/tests/mesh_edit.rs + rust/tests/mesh_edit.mjs — Geometry-only UTF-8 OBJ from one merged surface. Full round-trip coordinate precision.
-CreateFromSTLFile(const std::string& filename, bool load_normals = true)	136	rust/src/surface/stl.rs TriangleMesh::from_stl	parseStl	rust/tests/urdf_mesh.rs + rust/tests/dem_meshes.mjs — From bytes. Coordinates welded and normals recomputed.
-LoadSTLMesh(const std::string& filename, bool load_normals = true)	140	rust/src/surface/stl.rs TriangleMesh::from_stl	parseStl	rust/tests/urdf_mesh.rs + rust/tests/dem_meshes.mjs — From bytes. Coordinates welded and normals recomputed.
+CreateFromSTLFile(const std::string& filename, bool load_normals = true)	136	rust/src/surface/import.rs ConnectedAsset::from_stl	parseConnectedStl	rust/tests/mesh_import.rs + rust/tests/mesh_import.mjs — Load binary STL and optional recomputed normals with independent facet indices. ASCII additionally supported by Rust.
+LoadSTLMesh(const std::string& filename, bool load_normals = true)	140	rust/src/surface/import.rs ConnectedAsset::from_stl	parseConnectedStl	rust/tests/mesh_import.rs + rust/tests/mesh_import.mjs — Load binary STL and optional recomputed normals with independent facet indices. ASCII additionally supported by Rust.
 WriteSTL(const std::string& filename, const ChTriangleMeshConnected& trimesh)	143	rust/src/surface/edit.rs TriangleMesh::to_stl	writeStl	rust/tests/mesh_edit.rs + rust/tests/mesh_edit.mjs — Binary little-endian STL bytes. Reject f32 collapse or overflow.
 AddPropertyPerVertex(ChProperty& prop)	147	missing	missing	missing — No authored attribute or arbitrary property channel.
 AddPropertyPerFace(ChProperty& prop)	151	missing	missing	missing — No authored attribute or arbitrary property channel.

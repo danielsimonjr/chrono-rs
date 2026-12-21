@@ -105,6 +105,55 @@ impl SparseMatrix {
         Ok(())
     }
 
+    // Transactional block paste used by ChVariables. Count only newly
+    // occupied slots against the storage budget, including structural zeros.
+    pub(crate) fn overwrite_block(
+        &mut self,
+        origin: [usize; 2],
+        dof: usize,
+        diagonal: bool,
+        values: &[f64],
+        scale: f64,
+    ) -> Result<(), LinearError> {
+        let [row, col] = origin;
+        let width = if diagonal { 1 } else { dof };
+        if self.complex
+            || dof == 0
+            || row > self.rows
+            || col > self.columns
+            || dof > self.rows - row
+            || dof > self.columns - col
+            || dof.checked_mul(width) != Some(values.len())
+            || !scale.is_finite()
+        {
+            return Err(LinearError::InvalidInput);
+        }
+        if values.len() > MAX_ENTRIES {
+            return Err(LinearError::StorageLimit);
+        }
+        let entries = values.iter().enumerate().map(|(i, v)| {
+            let r = i / width;
+            let c = if diagonal { r } else { i % width };
+            ([row + r, col + c], scale * v)
+        });
+        let mut count = self.slots.len();
+        for (key, value) in entries.clone() {
+            if !value.is_finite() {
+                return Err(LinearError::NumericalBreakdown);
+            }
+            if !self.slots.contains_key(&key) {
+                count += 1;
+            }
+        }
+        if count > MAX_ENTRIES {
+            return Err(LinearError::StorageLimit);
+        }
+        for (key, value) in entries {
+            self.slots.insert(key, [value, 0.]);
+        }
+        Ok(())
+    }
+
     /// Equivalent to `setZeroValues`, preserving all stored coordinates.
     pub fn clear(&mut self) {
         for value in self.slots.values_mut() {

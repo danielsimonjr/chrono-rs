@@ -51,6 +51,16 @@ pub struct JacobiSolution {
     pub converged: bool,
 }
 
+/// Projected Jacobi and PSOR histories padded to max_iterations entries.
+/// Unlike APGD, both solvers record the final converged sweep.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SweepHistory {
+    /// Maximum violation measured during each sweep.
+    pub violation: Vec<f64>,
+    /// Maximum absolute multiplier change during each sweep.
+    pub delta_lambda: Vec<f64>,
+}
+
 fn violation(row: &Constraint, lambda: f64, residual: f64) -> f64 {
     if row.unilateral {
         // ChConstraint::Violation ignores separation for unilateral rows.
@@ -64,6 +74,15 @@ fn violation(row: &Constraint, lambda: f64, residual: f64) -> f64 {
 }
 
 impl<const SEQUENTIAL: bool> ProjectedSweep<SEQUENTIAL> {
+    /// String representation of ChSolver::Type for the selected sweep.
+    pub const fn solver_type(&self) -> &'static str {
+        if SEQUENTIAL {
+            "PSOR"
+        } else {
+            "PJACOBI"
+        }
+    }
+
     // An empty sweep has zero violation. The stopping test is strict.
     pub(crate) fn empty_iterations(&self) -> usize {
         if self.tolerance > 0. {
@@ -141,6 +160,53 @@ impl<const SEQUENTIAL: bool> ProjectedSweep<SEQUENTIAL> {
         joint_rows: usize,
         friction: &[[f64; 3]],
     ) -> Result<JacobiSolution, SolveError> {
+        self.solve_impl(
+            inverse_mass,
+            free_velocity,
+            constraints,
+            joint_rows,
+            friction,
+            None,
+        )
+    }
+
+    /// As [Self::solve_resistance], with both ChIterativeSolverVI histories
+    /// enabled. Recording is limited to 100,000 entries per vector.
+    pub fn solve_recorded(
+        &self,
+        inverse_mass: &[f64],
+        free_velocity: &[f64],
+        constraints: &mut [Constraint],
+        joint_rows: usize,
+        friction: &[[f64; 3]],
+    ) -> Result<(JacobiSolution, SweepHistory), SolveError> {
+        if !self.valid() || self.max_iterations > 100_000 {
+            return Err(SolveError::InvalidSettings);
+        }
+        let mut history = SweepHistory {
+            violation: vec![0.; self.max_iterations],
+            delta_lambda: vec![0.; self.max_iterations],
+        };
+        let result = self.solve_impl(
+            inverse_mass,
+            free_velocity,
+            constraints,
+            joint_rows,
+            friction,
+            Some(&mut history),
+        )?;
+        Ok((result, history))
+    }
+
+    fn solve_impl(
+        &self,
+        inverse_mass: &[f64],
+        free_velocity: &[f64],
+        constraints: &mut [Constraint],
+        joint_rows: usize,
+        friction: &[[f64; 3]],
+        history: Option<&mut SweepHistory>,
+    ) -> Result<JacobiSolution, SolveError> {
         super::cone::validate_layout(constraints, joint_rows, friction)?;
         if !self.valid() {
             return Err(SolveError::InvalidSettings);
@@ -152,7 +218,14 @@ impl<const SEQUENTIAL: bool> ProjectedSweep<SEQUENTIAL> {
             self.warm_start,
             joint_rows,
         )?;
-        self.sweep(inverse_mass, constraints, joint_rows, friction, state)
+        self.sweep(
+            inverse_mass,
+            constraints,
+            joint_rows,
+            friction,
+            state,
+            history,
+        )
     }
 
     pub(super) fn sweep(
@@ -162,6 +235,7 @@ impl<const SEQUENTIAL: bool> ProjectedSweep<SEQUENTIAL> {
         joint_rows: usize,
         friction: &[[f64; 3]],
         state: InitialState,
+        mut history: Option<&mut SweepHistory>,
     ) -> Result<JacobiSolution, SolveError> {
         let InitialState {
             mut velocity,
@@ -249,6 +323,10 @@ impl<const SEQUENTIAL: bool> ProjectedSweep<SEQUENTIAL> {
                 for (row, &delta) in constraints.iter().zip(&pending) {
                     row.increment(&mut velocity, inverse_mass, delta)?;
                 }
+            }
+            if let Some(h) = &mut history {
+                h.violation[iterations] = max_violation;
+                h.delta_lambda[iterations] = max_delta;
             }
             iterations += 1;
             if max_violation < self.tolerance {

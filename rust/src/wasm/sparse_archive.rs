@@ -101,3 +101,23 @@ pub extern "C" fn sparse_matrix_entries() -> usize {
         })
     })
 }
+
+// The caller copies a separate variables instance's mass into DATA.
+#[no_mangle]
+pub extern "C" fn sparse_matrix_block(
+    row: usize,
+    column: usize,
+    dof: usize,
+    diagonal: u32,
+    scale: f64,
+) -> bool {
+    diagonal <= 1
+        && MATRIX.with_borrow_mut(|m| {
+            m.as_mut().is_some_and(|m| {
+                DATA.with_borrow(|data| {
+                    m.overwrite_block([row, column], dof, diagonal != 0, data, scale)
+                        .is_ok()
+                })
+            })
+        })
+}

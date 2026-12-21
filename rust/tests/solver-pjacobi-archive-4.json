@@ -1,0 +1,14 @@
+{
+	"solver"	:
+	{
+		"_version_N6chrono19ChIterativeSolverVIE"	: 0,
+		"_version_N6chrono8ChSolverE"	: 0,
+		"solver_type"	: "PJACOBI",
+		"verbose"	: false,
+		"m_max_iterations"	: 45,
+		"m_warm_start"	: true,
+		"m_tolerance"	: 0.001,
+		"m_omega"	: 1,
+		"m_shlambda"	: 0.75
+	}
+}

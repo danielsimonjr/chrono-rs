@@ -1380,7 +1380,43 @@ must fit the learned pattern. For a growing matrix use
 column. Structural zeros survive clearing and JSON exchange. Use
 `to_fixed()` for a snapshot of a real matrix.
 
+### Timers and deadlines
+
+`timer::Timer` takes explicit nanosecond readings. `WallTimer::realtime()`
+starts a native monotonic timer. In JavaScript, `await createTimer(source,
+{realtime: true})` starts immediately. Omit the options for a stopped timer.
+Use `start(true)` to clear completed intervals. While running, `read()`
+reports the current interval. After `stop()` it reports the accumulated total.
+A reset leaves the start of an open interval intact.
+
+Native `spin` waits on the calling thread. JavaScript `await timer.spin(dt)`
+yields between polls, then starts the next interval when at least `dt` seconds
+have passed. A custom `now()` must return a monotonic BigInt in nanoseconds
+and advance independently or through `wait(seconds)`. Stopped timers reject
+step requests.
+
+### Mesh, motor and solver interfaces
+
+- `parseConnectedObj` and `parseConnectedStl` return indexed geometry in
+  `mesh`. The OBJ reader preserves independent normal and UV indices,
+  with −1 for a missing corner. Use `loadUV: true` to request UVs. Geometry
+  edits on `mesh` alone leave the original attribute buffers unchanged.
+- `train.addDrivenMotor(a, b, mode, law)` takes a constant, ramp or sine.
+  Use `setMotorFunction` to change the command during motion. The speed
+  drive keeps integrating when drift correction is disabled.
+- `createVariables` creates a dense or diagonal mass block. Its version-zero
+  JSON contains metadata only. The caller supplies the mass, inverse,
+  state and force after loading. `solvePJacobi` and `solveChronoPsor`
+  accept `recordViolation: true` to return the violation and multiplier
+  change at each sweep.
+- `createArchiveRegistry` looks up known Chrono tags and versions. Its
+  immutable metadata does not provide dynamic C++ registration or casting.
+
 ### Editing a live motion sequence
+
+Use `insert(index, segment)` and `remove(index)` with zero-based indices.
+Insertion and interior removal recompute sequence timing. Removing the
+first or last node keeps cached intervals and endpoints until `setup()`.
 
 On `createSequence`, inspect `node(i)` with zero-based indices. Each node
 reports the interval, weight, continuity flags and offsets. `setStart` changes
