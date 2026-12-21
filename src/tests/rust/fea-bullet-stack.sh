@@ -33,6 +33,7 @@
 # OUT/fixed.csv uses the compound layout but fixes the lower split quad.
 # OUT/kinematic.csv approximates a prescribed 1/8 m/s translation by giving
 # the free split quad mass and principal inertias of 1e24 to suppress recoil.
+# OUT/rotating.csv uses the same heavy quad spinning at 1/8 rad/s about Z.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -143,8 +144,10 @@ void run(double mu, const std::string& mode) {
     const int active = filtered ? 2 : count;
     const bool margins = mode == "--margins";
     const bool fixed = mode == "--fixed";
-    const bool kinematic = mode == "--kinematic";
-    const ChVector3d drift(1./8., 0., 0.);
+    const bool rotating = mode == "--rotating";
+    const bool kinematic = rotating || mode == "--kinematic";
+    const ChVector3d drift(rotating ? 0. : 1./8., 0., 0.);
+    const ChVector3d omega(0., 0., rotating ? 1./8. : 0.);
     const Split split = fixed || kinematic || mode == "--compound" ? Split::Lower :
                         (mode == "--compounds" || margins) ? Split::Both : Split::None;
     const double rigid_envelope[] = {1./64., margins ? 1./128. : 1./64., 1./64.};
@@ -193,8 +196,10 @@ void run(double mu, const std::string& mode) {
         auto body = std::make_shared<ChBody>();
         if (fixed && level == 1)
             body->SetFixed(true);
-        if (kinematic && level == 1)
+        if (kinematic && level == 1) {
             body->SetPosDt(drift);
+            body->SetAngVelLocal(omega);
+        }
         body->SetMass(mass[level]);
         body->SetInertiaXX({inertia[level], inertia[level], inertia[level]});
         body->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(material, ground, false, false,
@@ -470,8 +475,8 @@ void run(double mu, const std::string& mode) {
                 // Four sweeps leave the first corner unloaded in the taller stack.
                 const bool initial_slack = active == 3 && step == 1 && k == 0;
                 // Friction transfers the initial floor velocity in a short
-                // transient, unloading some rigid contacts on steps 2–8.
-                const bool transient = kinematic && mu > 0. && hit.pair == 2 && step >= 2 && step <= 8;
+                // transient, unloading some rigid contacts on steps 2–3 or 2–8.
+                const bool transient = kinematic && mu > 0. && hit.pair == 2 && step >= 2 && step <= (rotating ? 3 : 8);
                 if (hit.pair != expected_pair || (!transient && step <= 32 && (hit.fn > 0.) == initial_slack) ||
                     (hit.pair == 1 && step > 32 && hit.fn != 0.))
                     throw std::runtime_error("Unexpected pair order or loading");
@@ -553,10 +558,13 @@ void run(double mu, const std::string& mode) {
                     throw std::runtime_error("Missing support reaction");
             } else if (kinematic && j == 0) {
                 const auto target = ChVector3d(0., 0., -3./16.) + step * dt * drift;
+                const double half_angle = .5 * step * dt * omega.z();
+                const ChQuaternion<> expected_rotation(std::cos(half_angle), 0., 0., std::sin(half_angle));
+                const double tolerance = rotating ? 1e-13 : 1e-22;
                 if (!((floor->GetPos() - target).Length() < 1e-22 &&
                       (floor->GetPosDt() - drift).Length() < 1e-22 &&
-                      (floor->GetRot() - QUNIT).Length() < 1e-22 &&
-                      floor->GetAngVelLocal().Length() < 1e-22))
+                      (floor->GetRot() - expected_rotation).Length() < tolerance &&
+                      (floor->GetAngVelLocal() - omega).Length() < tolerance))
                     throw std::runtime_error("Excessive support recoil");
             } else if (!((dp - dt * force[j]).Length() < 1e-11 && (dl - dt * rotation[j].RotateBack(incoming[j])).Length() < 1e-11))
                 throw std::runtime_error("Unexpected floor impulse");
@@ -620,3 +628,4 @@ awk -F, 'BEGIN {OFS=","} {for(i=NF-56; i<=NF-19; i++) $i=$(i+19); NF-=19; print}
 "$out/stack" --seam-margins > "$out/seam-margins.csv"
 "$out/stack" --fixed > "$out/fixed.csv"
 "$out/stack" --kinematic > "$out/kinematic.csv"
+"$out/stack" --rotating > "$out/rotating.csv"

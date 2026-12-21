@@ -268,6 +268,7 @@ enum Case {
     Compound,
     Fixed,
     Kinematic,
+    Rotating,
     Compounds,
     Margins,
 }
@@ -391,6 +392,14 @@ fn moving_compound_support_matches_chrono_with_large_mass_and_inertia() {
 }
 
 #[test]
+fn rotating_compound_support_matches_chrono_pose_and_torque() {
+    replay(
+        include_str!("fea-bullet-stack-rotating.csv"),
+        Case::Rotating,
+    );
+}
+
+#[test]
 fn two_compound_supports_match_chrono_child_contacts_and_reactions() {
     replay(
         include_str!("fea-bullet-stack-compounds.csv"),
@@ -413,7 +422,8 @@ fn replay(csv: &str, case: Case) {
     let stacked = !seam && (matches!(case, Case::Stacked) || face_filtered || face_materials);
     let filtered = matches!(case, Case::Filtered);
     let live = matches!(case, Case::Live);
-    let kinematic = matches!(case, Case::Kinematic);
+    let rotating = matches!(case, Case::Rotating);
+    let kinematic = matches!(case, Case::Kinematic) || rotating;
     let prescribed = matches!(case, Case::Fixed) || kinematic;
     let compound = matches!(case, Case::Compound) || prescribed;
     let compounds = matches!(case, Case::Compounds | Case::Margins);
@@ -462,7 +472,11 @@ fn replay(csv: &str, case: Case) {
             if kinematic {
                 // C++ approximates prescribed motion with mass and principal
                 // moments of 1e24. Rust keeps the ordinary support properties.
-                bodies[0].velocity.x = 1. / 8.;
+                if rotating {
+                    bodies[0].angular_velocity.z = 1. / 8.;
+                } else {
+                    bodies[0].velocity.x = 1. / 8.;
+                }
             }
         } else if compounds {
             configure_compounds(&mut bodies, margins);
@@ -618,7 +632,7 @@ fn replay(csv: &str, case: Case) {
                 Case::FaceFiltered => 39,
                 Case::Pair | Case::Compound | Case::Filtered => 44,
                 Case::Three | Case::Live => 45,
-                Case::Fixed | Case::Kinematic => 46,
+                Case::Fixed | Case::Kinematic | Case::Rotating => 46,
                 Case::Compounds => 51,
                 Case::Margins => 50 + usize::from(mu > 0.),
             };
@@ -830,8 +844,12 @@ fn replay(csv: &str, case: Case) {
                 let base = end + 19 * id;
                 vector(base, force[id], 2e-12);
                 vector(base + 3, torque[id], 2e-12);
-                // C++'s heavy support drifts by at most 6.03e-24 m/s.
-                let tol = if kinematic && id == 0 { 1e-22 } else { 1e-13 };
+                // For rotation allow the roundoff in C++ quaternion updates.
+                let tol = if kinematic && !rotating && id == 0 {
+                    1e-22
+                } else {
+                    1e-13
+                };
                 vector(base + 6, body.position, tol);
                 check(base + 9, body.rotation.w, tol);
                 vector(base + 10, body.rotation.vector(), tol);
@@ -842,6 +860,18 @@ fn replay(csv: &str, case: Case) {
                     // exact Rust trajectory and balance the support reaction.
                     let mut expected = incoming[id].clone();
                     expected.position += expected.velocity * DT;
+                    if rotating {
+                        let pose = Quat::from_axis_angle(Vec3::Z, step as f64 * DT / 8.);
+                        assert!((body.rotation.w - pose.w).abs() < 1e-14);
+                        assert!((body.rotation.vector() - pose.vector()).norm() < 1e-14);
+                        if step == 1 {
+                            // Friction opposes the imposed spin even though
+                            // the prescribed angular speed cannot change.
+                            assert_eq!(torque[id].z < 0., mu > 0.);
+                        }
+                        expected.rotation =
+                            expected.rotation * Quat::from_axis_angle(Vec3::Z, DT / 8.);
+                    }
                     assert_eq!(body, &expected);
                     impulse += force[id] * DT;
                     continue;
@@ -919,10 +949,11 @@ fn replay(csv: &str, case: Case) {
             );
         } else if prescribed {
             assert_eq!(contacts, [0, 138, 192]);
-            let pair_loads = match (kinematic, mu == 0.) {
+            let pair_loads = match (&case, mu == 0.) {
                 (_, true) => 123,
-                (true, false) => 109,
-                (false, false) => 132,
+                (Case::Kinematic, false) => 109,
+                (Case::Rotating, false) => 137,
+                _ => 132,
             };
             assert_eq!(loaded, [0, 96, pair_loads]);
         } else if size == 2 {
