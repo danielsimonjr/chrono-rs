@@ -729,6 +729,77 @@ Each anchor is a local offset in metres from its body's center of mass. Defaults
 Rust provides `System::add_hydraulic`, `set_hydraulic_command` and `hydraulic_state`. Each step applies equal and opposite forces at the anchors using the initial pressure and speed, including the moments about both centers of mass. The circuit advances by RK4 at that speed while the rigid solver handles gravity, contacts and joints. This explicit coupling is first-order overall. Halve the time step to check convergence. A failed step preserves the previous state, including when the resulting pose would empty a chamber. Standalone rigid checkpoints preserve the anchor geometry, reference length, circuit, command and fluid state. Older readers cannot load checkpoints containing hydraulic mounts.
 
 
+### Industrial robots
+
+Use a joint trajectory to sample a six-axis arm halfway through a move.
+Lengths are in meters, joint angles in radians and durations in seconds.
+The tool frame contains XYZ position and a WXYZ quaternion.
+
+```js
+import { createIndustrialArm, createJointTrajectory, createSphericalArm } from "./chrono.mjs";
+
+const arm = await createIndustrialArm(source, { lengths: [0.18, 0.25, 0.317, 0.258] });
+const move = await createJointTrajectory(source, {
+    duration: 2, law: "poly345",
+    waypoints: [Array(6).fill(0), [0.2, 0.4, -0.6, 0.1, 0.3, -0.2]],
+});
+const q = move.evaluate(1);
+const { tool, centers, compensation } = arm.sample(q);
+const kinematics = await createSphericalArm(source, {
+    frames: arm.frames, verticalAngles: [0, Math.PI / 2],
+});
+const pose = kinematics.forward(q);
+```
+
+The arm dimensions are shoulder height, upper arm, forearm and tool length.
+The optional `base` is a frame with unit rotation. The six moving bodies
+default to 1 kg each. Supply `masses` in shoulder-to-tool order to change
+them. `sample(q, gravity)` returns the world tool frame, six world centers
+of mass and the six motor torques in N·m needed to **hold** that
+configuration. Gravity defaults to `[0, -9.81, 0]` in m/s². The calculation
+excludes inertial loads, external forces and contact.
+
+- `createScaraModel(source, { lengths, base, masses })` takes dimensions
+  `[H, L1, L2, D, L3]`. It rotates the optional base from Z-up to Y-up.
+  The five optional masses include the fixed base. Pass three angles and
+  screw travel in meters to `sample(q, gravity)` for body and marker frames,
+  tool pose, combined center of mass, potential energy and compensation
+  (three torques and one force). The SCARA loads come from gravity alone.
+- `createScara(source, { frames: model.frames, lengths: model.lengths })`
+  exposes `forward(q)` and `inverse(target, rightElbow = true)`.
+  The spherical arm also exposes `link(q, index)` for frames 0 through 6.
+  Both analytical solvers clamp unreachable positions. SCARA uses rotation
+  magnitude and a world Z offset. The spherical solver fixes the sixth
+  angle at wrist lock and can change orientation at negative wrist lock.
+  Always compare `forward(inverse(target))` with the requested pose.
+- `createNumericalArm(source, frames)` takes absolute home frames for
+  1–64 revolute joints followed by a tool frame. Use `forward(q, link)`
+  or `inverse(target, initial, { tolerance, maxIterations, substeps })`.
+  Defaults are 1e-6, 10 and 0. Positive substeps allow a retry with
+  interpolated targets. For more than six joints the first six Jacobian
+  columns must be independent and the remaining angles retain their
+  initial values. Failure raises a RangeError. C++ can return the seed.
+
+Both trajectory constructors accept `duration`, `waypoints`, optional
+positive segment `durations` summing exactly to the total, and a `law`
+of `linear`, `poly345`, `constAcc` or `cycloidal`. Automatic timing weights
+segments by distance and requires distinct consecutive positions.
+For a pure rotation, set durations explicitly.
+
+- `createJointTrajectory` returns displacements **relative to the first
+  waypoint**. Add the first configuration for absolute angles.
+  `sample(t)` includes velocity, acceleration and jerk for each axis.
+- `createPoseTrajectory` accepts frame waypoints and combines
+  `position` (`line`, `bspline2`, `bezier`) with `rotation` (`bspline1`,
+  `bspline2`, `squad`). Use unit quaternions and at least three poses for
+  quadratic splines. Chrono uses the rotation timing law for both channels.
+  Set `piecewise: true` to repeat the profile on each leg. `parameter(t)`
+  returns the curve parameter and `evaluate(t)` returns the pose.
+
+The final boundary is excluded. At the end of the sequence, joint
+displacements return to zero and tool motion returns to its first pose.
+See the [reference comparisons](PARITY.md#industrial-robot-comparisons).
+
 ### URDF robot kinematics and dynamics
 
 Run `node robot.mjs > robot.csv` in the package to exercise the 47 links and 32 moving joints of RoboSimian. The example prescribes an eight-second motion and checks the velocities of all four limb tips against centered differences of their world poses. It also checks the total mass, center of mass and central inertia at the home pose.
@@ -5572,6 +5643,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | C++ area | Rust implementation | Current limits |
 | --- | --- | --- |
 | core, functions | Vectors, quaternions, frames, [function composition](#composing-motion-functions), [motion profiles and paths](#motion-profiles-and-paths), [splines, rotations and quadrature](#core-numerics) | Double precision. Polynomial jerk defaults to the analytic formula. Compatibility mode uses forward differences. |
+| chrono_models/robot | [Industrial robots](#industrial-robots), joint and tool trajectories, kinematics, gravity loads | Prescribed configurations. Transient motor loads, CAD models and controllers remain open. |
 | input_output | [ASCII component checkpoint exchange](#curves-elements-and-component-state) | Ordered bodies and shafts with no joints. |
 | geometry, collision | Primitive properties and queries, planar cams, spline curves and rational surface patches, two-sided triangle surfaces against all four primitives | Linear penalty, smooth Hooke, Hertz, Plain Coulomb or non-smooth impulses with Coulomb friction. Mesh pairs use swept, oriented triangles and discrete contact tests. Dense overlaps may require quadratic storage. |
 | particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes, capsules and cylinders with a fixed source pose. Up to 2,048 active particles. |

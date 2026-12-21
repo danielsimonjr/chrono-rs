@@ -76,36 +76,43 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
 }
 assert.ok(fixtures.size > 0);
 
-// Every core replay has a source mapping in the developer guide. Check the
+// Every core and robot replay has a source mapping in the developer guide. Check the
 // user-facing entry point as well as the Rust source in standalone archives.
-const mapped = new Set();
 const api = read("rust/web/chrono.mjs");
 const library = read("rust/src/lib.rs");
 const sources = section("### Core source map", "### Component checkpoint exchange");
-const cppFiles = new Set();
-let samples = 0;
-for (const line of sources.split("\n").filter(line => line.startsWith("| ["))) {
-    const [, cpp, rust, entry, ref] = line.split("|").map(value => value.trim());
-    for (const link of cpp.split(" · ")) {
-        const path = /\(\.\.\/(src\/chrono\/[\w/]+\.(?:cpp|h))\)/.exec(link)?.[1];
-        assert.ok(path && (!full || existsSync(file(path))), `Invalid C++ source in ${line}`);
-        cppFiles.add(path);
+function checkMap(prefix, directory, sources) {
+    const mapped = new Set();
+    const cppFiles = new Set();
+    let samples = 0;
+    for (const line of sources.split("\n").filter(line => line.startsWith("| ["))) {
+        const [, cpp, rust, entry, ref] = line.split("|").map(value => value.trim());
+        for (const link of cpp.split(" · ")) {
+            const path = /\(\.\.\/(src\/(?:chrono|chrono_models\/robot\/industrial)\/[\w/]+\.(?:cpp|h))\)/.exec(link)?.[1];
+            assert.ok(path?.startsWith(directory) && (!full || existsSync(file(path))), `Invalid C++ source in ${line}`);
+            cppFiles.add(path);
+        }
+        const module = /\[([a-z_]+)\]\(src\/\1\.rs\)/.exec(rust)?.[1];
+        const name = /\[((?:core|robot)-[a-z-]+)\]\(tests\/\1\.csv\)/.exec(ref)?.[1];
+        assert.ok(module && existsSync(file(`rust/src/${module}.rs`)) && library.includes(`pub mod ${module};`),
+            `Invalid public Rust module in ${line}`);
+        for (const name of entry.split(" · ")) {
+            const fn = /^`(\w+)`$/.exec(name)?.[1];
+            assert.ok(fn && api.includes(`export async function ${fn}(`), `Missing JavaScript function in ${line}`);
+        }
+        assert.ok(fixtures.has(name) && !mapped.has(name), `Missing or duplicate replay in ${line}`);
+        samples += read(`rust/tests/${name}.csv`).trimEnd().split("\n").length;
+        mapped.add(name);
     }
-    const module = /\[([a-z_]+)\]\(src\/\1\.rs\)/.exec(rust)?.[1];
-    const name = /\[(core-[a-z-]+)\]\(tests\/\1\.csv\)/.exec(ref)?.[1];
-    assert.ok(module && existsSync(file(`rust/src/${module}.rs`)) && library.includes(`pub mod ${module};`),
-        `Invalid public Rust module in ${line}`);
-    for (const name of entry.split(" · ")) {
-        const fn = /^`(\w+)`$/.exec(name)?.[1];
-        assert.ok(fn && api.includes(`export async function ${fn}(`), `Missing JavaScript function in ${line}`);
-    }
-    assert.ok(fixtures.has(name) && !mapped.has(name), `Missing or duplicate replay in ${line}`);
-    samples += read(`rust/tests/${name}.csv`).trimEnd().split("\n").length;
-    mapped.add(name);
+    assert.deepEqual(mapped, new Set([...fixtures].filter(name => name.startsWith(prefix + "-"))));
+    assert.ok(report.includes(`[${prefix} reference tables](#reference-replays) contain ${samples} samples`),
+        `Update the ${prefix} sample count to ${samples}`);
+    return { cppFiles, samples };
 }
-assert.deepEqual(mapped, new Set([...fixtures].filter(name => name.startsWith("core-"))));
-assert.ok(report.includes(`[core reference tables](#reference-replays) contain ${samples} samples`),
-    `Update the core sample count to ${samples}`);
+
+const { cppFiles, samples } = checkMap("core", "src/chrono/", sources);
+const robots = checkMap("robot", "src/chrono_models/robot/industrial/",
+    section("## Industrial robot comparisons", "## Mesh-pair reference check"));
 
 // A mapped source has a paired regression for at least one operation.
 // Require a new comparison when a C++ function implementation is added.
@@ -131,7 +138,7 @@ const summary = [
 const current = section("<!-- inventory:start -->", "<!-- inventory:end -->");
 if (process.argv[2] === "--write") writeFileSync(file("rust/PARITY.md"), report.replace(current, summary));
 else assert.equal(current, summary, "Refresh the inventory with node rust/check-parity.mjs --write");
-console.log(`Checked ${areas.size} inventory rows and ${fixtures.size} paired reference fixtures. Mapped ${cppFiles.size} core files with ${samples} samples.`);
+console.log(`Checked ${areas.size} inventory rows and ${fixtures.size} paired reference fixtures. Mapped ${cppFiles.size} core files with ${samples} samples and ${robots.cppFiles.size} industrial robot files with ${robots.samples} samples.`);
 if (process.argv[2] === "--list") {
     for (const [track, queue] of tracks) {
         console.log(`\n${track} (${queue.length})`);

@@ -371,3 +371,18 @@ pub extern "C" fn path_query(nearest: bool, x: f64, y: f64, z: f64) -> usize {
 pub extern "C" fn diagnostic_buffer() -> *const u8 {
     INPUT.with_borrow(|bytes| bytes.as_ptr())
 }
+
+/// Decode a raw XYZ WXYZ record without normalizing it. Individual models
+/// decide whether to require a unit quaternion or to normalize on input.
+pub(super) fn pose([x, y, z, w, i, j, k]: [f64; 7]) -> Frame {
+    Frame {
+        position: Vec3::new(x, y, z),
+        rotation: Quat::new(w, i, j, k),
+    }
+}
+
+pub(super) fn fields(frame: Frame) -> [f64; 7] {
+    let p = frame.position;
+    let q = frame.rotation;
+    [p.x, p.y, p.z, q.w, q.x, q.y, q.z]
+}
