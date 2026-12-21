@@ -9,6 +9,9 @@
 # local angular velocity, starting with the lower body.
 # OUT/three.csv adds another rigid triangle underneath. Its contacts
 # with the middle triangle use pair ID 3, and its state comes first.
+# OUT/self.csv adds three free nodes on a second patch above two rigid
+# bodies. The patch ID follows each pair ID (zero for rigid contact).
+# Pair 3 now denotes patch 0 acting on patch 1.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -46,14 +49,14 @@ using namespace chrono::fea;
 
 constexpr double dt = 1./128.;
 struct Hit {
-    int pair;
+    int pair = 0, patch = 0;
     ChVector3d force = VNULL, normal = VNULL, low = VNULL, high = VNULL;
     double gap = 0.;
     double fn = 0., ft = 0.;
 };
 
 struct Report : ChContactContainer::ReportContactCallback {
-    ChContactTriangleXYZ* upper;
+    ChContactTriangleXYZ* upper[2]{};
     std::vector<ChBody*> lower;
     std::vector<Hit> hits;
     bool OnReportContact(const ChVector3d& a, const ChVector3d& b, const ChMatrix33<>& plane,
@@ -62,14 +65,16 @@ struct Report : ChContactContainer::ReportContactCallback {
         if (offset != 3 * static_cast<int>(hits.size()))
             throw std::runtime_error("Unexpected solver order");
         Hit hit;
-        hit.pair = 0;
-        ChContactable* higher = upper;
-        for (int j = lower.size() - 1; j >= 0; --j) {
-            if (first == lower[j] && second == higher) {
-                hit.pair = lower.size() - j;
-                break;
-            }
-            higher = lower[j];
+        if (first == upper[0] && second == upper[1]) {
+            hit.pair = 3;
+            hit.patch = 1;
+        } else if (first == lower.back() && (second == upper[0] || second == upper[1])) {
+            hit.pair = 1;
+            hit.patch = second == upper[0] ? 0 : 1;
+        } else {
+            for (size_t j = 0; j + 1 < lower.size(); ++j)
+                if (first == lower[j] && second == lower[j+1])
+                    hit.pair = lower.size() - j;
         }
         if (hit.pair == 0)
             throw std::runtime_error("Unexpected contact pair");
@@ -87,8 +92,9 @@ struct Report : ChContactContainer::ReportContactCallback {
     }
 };
 
+template<int n>
 void run(double mu, int count) {
-    constexpr int n = 3;
+    constexpr bool self = n == 6;
     constexpr double rigid_envelope = 1./64.;
     constexpr double node_envelope = 1./128.;
     ChSystemNSC sys;
@@ -131,7 +137,8 @@ void run(double mu, int count) {
     ChCollisionModel::SetDefaultSuggestedEnvelope(node_envelope);
     auto mesh = std::make_shared<ChMesh>();
     mesh->SetAutomaticGravity(false);
-    const ChVector3d initial[n] = {{0., 0., .125}, {.25, 0., .125}, {0., .25, .125}};
+    const ChVector3d initial[6] = {{0., 0., .125}, {.25, 0., .125}, {0., .25, .125},
+                                   {1./32., 1./32., .1875}, {9./32., 1./32., .1875}, {1./32., 9./32., .1875}};
     std::array<std::shared_ptr<ChNodeFEAxyz>, 2*n> nodes;
     for (int i = 0; i < 2*n; ++i) {
         auto position = initial[i % n];
@@ -156,9 +163,11 @@ void run(double mu, int count) {
     // Build collision connectivity from the live nodes without including
     // the temporary shell in the dynamic system. Only the bars carry mass.
     ChMesh boundary;
-    auto face = std::make_shared<ChElementShellBST>();
-    face->SetNodes(nodes[0], nodes[1], nodes[2], nullptr, nullptr, nullptr);
-    boundary.AddElement(face);
+    for (int i = 0; i < n; i += 3) {
+        auto face = std::make_shared<ChElementShellBST>();
+        face->SetNodes(nodes[i], nodes[i+1], nodes[i+2], nullptr, nullptr, nullptr);
+        boundary.AddElement(face);
+    }
     auto skin = std::make_shared<ChContactSurfaceMesh>(material);
     skin->AddFacesFromBoundary(boundary, 1./32., true);
     mesh->AddContactSurface(skin);
@@ -168,7 +177,7 @@ void run(double mu, int count) {
     bool tangential = false;
     for (int step = 1; step <= 64; ++step) {
         for (int i = 0; i < n; ++i)
-            nodes[i]->SetForce(step <= 32 ? ChVector3d(1., 0., -8.) : ChVector3d(0., 0., 8.));
+            nodes[i]->SetForce(step <= 32 ? ChVector3d(1., 0., i < 3 ? -8. : -16.) : ChVector3d(0., 0., 8.));
         std::array<ChVector3d, n> position, velocity, applied;
         for (int i = 0; i < n; ++i) {
             position[i] = nodes[i]->GetPos();
@@ -187,20 +196,42 @@ void run(double mu, int count) {
         if (!sys.DoStepDynamics(dt))
             throw std::runtime_error("Step failed");
         auto report = std::make_shared<Report>();
-        report->upper = triangles.at(0).get();
+        for (int i = 0; i < n/3; ++i) {
+            report->upper[i] = triangles.at(i).get();
+            if (report->upper[i]->GetCollisionModel()->GetEnvelope() != node_envelope)
+                throw std::runtime_error("Unexpected nodal envelope");
+            for (int k = 0; k < 3; ++k)
+                if (report->upper[i]->GetNode(k) != nodes[3*i+k])
+                    throw std::runtime_error("Unexpected patch order");
+        }
         for (int j = 0; j < count; ++j) {
             report->lower.push_back(supports[j].get());
-            if (supports[j]->GetCollisionModel()->GetEnvelope() != rigid_envelope ||
-                report->upper->GetCollisionModel()->GetEnvelope() != node_envelope)
+            if (supports[j]->GetCollisionModel()->GetEnvelope() != rigid_envelope)
                 throw std::runtime_error("Unexpected collision envelope");
         }
         sys.GetContactContainer()->ReportAllContacts(report);
         const auto& hits = report->hits;
-        const int last_node_hit = count == 2 ? 44 : 45;
-        const int expected = 3 * (count - 1) + (step <= last_node_hit ? 3 : 0);
-        if (sys.GetNumContacts() != hits.size() || hits.size() != expected ||
-            solver->GetIterations() != 4)
+        if (sys.GetNumContacts() != hits.size() || solver->GetIterations() != 4)
             throw std::runtime_error("Unexpected contact or sweep count");
+        if (self) {
+            // A later rigid contact with patch 1 follows the self pair.
+            std::string order;
+            for (const auto& hit : hits) {
+                order += char('0' + hit.pair);
+                order += char('0' + hit.patch);
+                if (step >= 29 && step <= 32 && hit.fn <= 0.)
+                    throw std::runtime_error("Missing simultaneous load");
+            }
+            std::string expected = step <= 42 ? "20202010101031" : "20202031";
+            if (step >= 16 && step <= 41)
+                expected += "1111";
+            if (order != expected)
+                throw std::runtime_error("Unexpected stacked patch contact order");
+        } else {
+            const int last_node_hit = count == 2 ? 44 : 45;
+            if (hits.size() != 3 * (count - 1) + (step <= last_node_hit ? 3 : 0))
+                throw std::runtime_error("Unexpected contact timing");
+        }
         std::array<ChVector3d, n> loads{};
         std::array<ChVector3d, 3> force{}, torque{}, incoming{};
         auto accumulate = [&](int j, const ChVector3d& point, const ChVector3d& load) {
@@ -208,27 +239,36 @@ void run(double mu, int count) {
             torque[j] += Vcross(point - supports[j]->GetPos(), load);
             incoming[j] += Vcross(point - center[j], load);
         };
-        // Each interface contributes three witnesses in bottom-up order.
-        // Four sweeps leave the very first corner unloaded in the taller stack.
+        auto distribute = [&](int patch, const ChVector3d& point, const ChVector3d& load) {
+            const int base = 3 * patch;
+            double u, v;
+            bool inside;
+            ChVector3d projected;
+            utils::PointTrianglePlaneDistance(point, position[base], position[base+1], position[base+2],
+                                              u, v, inside, projected);
+            loads[base] += (1. - u - v) * load;
+            loads[base+1] += u * load;
+            loads[base+2] += v * load;
+        };
         for (size_t k = 0; k < hits.size(); ++k) {
             const auto& hit = hits[k];
-            const bool initial_slack = count == 3 && step == 1 && k == 0;
-            if (hit.pair != count - int(k / 3) || (step <= 32 && (hit.fn > 0.) == initial_slack) ||
-                (hit.pair == 1 && step > 32 && hit.fn != 0.))
-                throw std::runtime_error("Unexpected pair order or loading");
-            const int j = count - hit.pair;
-            accumulate(j, hit.low, -hit.force);
-            if (hit.pair > 1) {
-                accumulate(j + 1, hit.high, hit.force);
+            if (!self) {
+                // Four sweeps leave the first corner unloaded in the taller stack.
+                const bool initial_slack = count == 3 && step == 1 && k == 0;
+                if (hit.pair != count - int(k / 3) || (step <= 32 && (hit.fn > 0.) == initial_slack) ||
+                    (hit.pair == 1 && step > 32 && hit.fn != 0.))
+                    throw std::runtime_error("Unexpected pair order or loading");
+            }
+            if (self && hit.pair == 3) {
+                distribute(0, hit.low, -hit.force);
+                distribute(1, hit.high, hit.force);
             } else {
-                double u, v;
-                bool inside;
-                ChVector3d projected;
-                utils::PointTrianglePlaneDistance(hit.high, position[0], position[1], position[2],
-                                                  u, v, inside, projected);
-                loads[0] += (1. - u - v) * hit.force;
-                loads[1] += u * hit.force;
-                loads[2] += v * hit.force;
+                const int j = count - hit.pair;
+                accumulate(j, hit.low, -hit.force);
+                if (hit.pair > 1)
+                    accumulate(j + 1, hit.high, hit.force);
+                else
+                    distribute(hit.patch, hit.high, hit.force);
             }
             tangential |= hit.ft > 1e-8;
             if (!(hit.fn >= 0. && hit.ft <= mu * hit.fn + 1e-12))
@@ -246,6 +286,8 @@ void run(double mu, int count) {
         std::cout << ',' << hits.size();
         for (const auto& hit : hits) {
             std::cout << ',' << hit.pair;
+            if (self)
+                std::cout << ',' << hit.patch;
             std::cout << ',' << hit.force.x() << ',' << hit.force.y() << ',' << hit.force.z() << ',' << hit.gap;
             for (const auto& v : {hit.normal, hit.low, hit.high})
                 std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
@@ -279,10 +321,14 @@ void run(double mu, int count) {
 }
 
 int main(int argc, char** argv) {
-    const bool three = argc == 2 && std::string(argv[1]) == "--three";
+    const std::string mode = argc == 2 ? argv[1] : "";
     std::cout << std::setprecision(17);
-    for (double mu : {0., .5})
-        run(mu, three ? 3 : 2);
+    for (double mu : {0., .5}) {
+        if (mode == "--self")
+            run<6>(mu, 2);
+        else
+            run<3>(mu, mode == "--three" ? 3 : 2);
+    }
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
@@ -290,3 +336,4 @@ CPP
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/stack"
 "$out/stack" > "$out/cpp.csv"
 "$out/stack" --three > "$out/three.csv"
+"$out/stack" --self > "$out/self.csv"

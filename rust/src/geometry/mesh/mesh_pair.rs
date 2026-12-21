@@ -1393,6 +1393,111 @@ mod tests {
             .is_none());
     }
 
+    // Four parallel panels, from largest to smallest. Only adjacent
+    // heights touch, each with the three corners of the smaller panel.
+    fn mixed_stack(
+        history: &RigidTriangleHistory,
+        bottom_z: f64,
+        reversed: bool,
+    ) -> (
+        Vec<(crate::geometry::SurfacePair, Contact)>,
+        RigidTriangleHistory,
+    ) {
+        let panel = |s: f64, z: f64| {
+            [
+                Vec3::new(-s, -s, z),
+                Vec3::new(2. * s, -s, z),
+                Vec3::new(-s, 2. * s, z),
+            ]
+        };
+        let step = 1.5 * D;
+        let mut rigid = [
+            (
+                triangle(panel(4., 0.)),
+                Frame::new(Vec3::Z * bottom_z, Quat::IDENTITY),
+            ),
+            (
+                triangle(panel(3., 0.)),
+                Frame::new(Vec3::Z * step, Quat::IDENTITY),
+            ),
+        ];
+        let mut patches = [panel(2., 2. * step), panel(1., 3. * step)];
+        if reversed {
+            rigid.reverse();
+            patches.reverse();
+        }
+        let skin = CollisionMesh::from_nodes(patches.concat(), vec![[0, 1, 2], [3, 4, 5]]).unwrap();
+        let (external, next) = skin
+            .multiple_xyz_stack_contacts(&rigid, [D; 2], [0.; 2], history)
+            .unwrap();
+        let bodies = next.coupled_rigid_contacts(&rigid, D, 0.).unwrap();
+        let internal = skin
+            .indexed_xyz_contacts(None, [0.; 2], [D; 2], None)
+            .unwrap();
+        (
+            next.ordered_contacts(external, internal, rigid.len(), bodies),
+            next,
+        )
+    }
+
+    #[test]
+    fn mixed_stack_reentry_appends_after_the_slot_moved_by_separation() {
+        use crate::geometry::SurfacePair::{Bodies, Internal, Rigid};
+        let pair = Bodies(0, 1, 0, 0);
+        let external = Rigid(1, 0, 0);
+        let internal = Internal(0, 1);
+        let mut history = RigidTriangleHistory::default();
+        // Removing the first manifold moves the last (internal) slot to
+        // its index. The direct pair rejoins after both surviving slots.
+        for (z, expected) in [
+            (0., vec![&pair, &external, &internal]),
+            (-1., vec![&internal, &external]),
+            (0., vec![&internal, &external, &pair]),
+            (0., vec![&internal, &external, &pair]),
+        ] {
+            let (hits, next) = mixed_stack(&history, z, false);
+            assert_eq!(hits.len(), 3 * expected.len());
+            for (triplet, kind) in hits.as_chunks::<3>().0.iter().zip(expected) {
+                let s = if kind == &pair {
+                    3.
+                } else if kind == &external {
+                    2.
+                } else {
+                    1.
+                };
+                for ((got, hit), (x, y)) in
+                    triplet.iter().zip([(-s, -s), (2. * s, -s), (-s, 2. * s)])
+                {
+                    assert_eq!(got, kind);
+                    assert_eq!((hit.point_b.x, hit.point_b.y), (x, y));
+                    assert_eq!(hit.normal, Vec3::Z);
+                    assert_eq!(hit.depth, -D / 2.);
+                }
+            }
+            history = next;
+        }
+    }
+
+    #[test]
+    fn mixed_stack_reverse_registration_interleaves_internal_before_external() {
+        use crate::geometry::SurfacePair::{Bodies, Internal, Rigid};
+        // When the lower skin panel registers last, its query visits
+        // the upper skin panel before the neighboring rigid body.
+        let (hits, _) = mixed_stack(&RigidTriangleHistory::default(), 0., true);
+        assert_eq!(hits.len(), 9);
+        for (triplet, (kind, normal)) in hits.as_chunks::<3>().0.iter().zip([
+            (Bodies(0, 1, 0, 0), -Vec3::Z),
+            (Internal(0, 1), -Vec3::Z),
+            (Rigid(0, 0, 1), Vec3::Z),
+        ]) {
+            for (got, hit) in triplet {
+                assert_eq!(got, &kind);
+                assert_eq!(hit.normal, normal);
+                assert_eq!(hit.point_b - hit.point_a, normal * (-D / 2.));
+            }
+        }
+    }
+
     #[test]
     fn sparse_stack_dispatches_only_registered_pairs_without_renumbering() {
         let floor = triangle([

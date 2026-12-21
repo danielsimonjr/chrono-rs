@@ -1,0 +1,153 @@
+// Exercise mesh_step_rigid_stack directly, bypassing JavaScript validation.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+
+const module = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const wasm = (await WebAssembly.instantiate(module, {})).exports;
+const dt = 1 / 128;
+
+function body(size, z, extra = []) {
+    // Counts, local points, face, mass, inertia, position, quaternion and rates.
+    return [3 + extra.length / 3, 1, -size, -size, 0, 2 * size, -size, 0, -size, 2 * size, 0,
+        ...extra, 0, 1, 2, 8, 2, 2, 2, 0, 0, z, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+}
+
+function step(packet, bodies = 2, faces = 2, iterations = 4, delta = dt) {
+    const ptr = wasm.mesh_values(packet.length);
+    new Float64Array(wasm.memory.buffer, ptr, packet.length).set(packet);
+    const size = wasm.mesh_step_rigid_stack(delta, bodies, faces, 3 / 32, 1 / 32, 1 / 64, 1 / 128,
+        1 / 256, 0.75, 1 / 256, iterations, 1, 1, 0);
+    if (size === -1) return size;
+    return Array.from(new Float64Array(wasm.memory.buffer, wasm.output_buffer(), size));
+}
+
+// An unused vertex makes the two body records different lengths.
+const lower = body(2, -3 / 16, [0, 0, 0]), upper = body(1, 0);
+// The two deformable faces are followed by material pairs for both bodies and the skin.
+const tail = [0, 1, 2, 3, 4, 5, 0.25, 0, 0.5, 0, 0.35, 0];
+const input = [...lower, ...upper, ...tail];
+const nodes = [
+    [0, 0, 1 / 8], [1 / 4, 0, 1 / 8], [0, 1 / 4, 1 / 8],
+    [1 / 32, 1 / 32, 3 / 16], [5 / 32, 1 / 32, 3 / 16], [1 / 32, 5 / 32, 3 / 16],
+];
+
+function setup() {
+    assert.ok(wasm.mesh_reset(0, 0, 0));
+    nodes.forEach((p, i) => assert.equal(wasm.mesh_node(...p, 0), i));
+    nodes.forEach(([x, y, z], i) => {
+        const anchor = wasm.mesh_node(x, y, z + 1, 1);
+        assert.equal(wasm.mesh_bar(i, anchor, 0.25, 16, 400, 1 / 64), i);
+        if (i >= 3) assert.ok(wasm.mesh_load(i, 0, 0, -8));
+    });
+}
+
+function snapshot() {
+    return [wasm.mesh_time(), ...nodes.map((_, i) => [
+        ...Array.from({ length: 7 }, (_, j) => wasm.mesh_read_node(i, j)),
+        ...Array.from({ length: 6 }, (_, j) => wasm.mesh_read_bar(i, j)),
+    ])];
+}
+
+// Four horizontal layers touch at the swept surfaces. Only the top three
+// nodes are loaded. All three contact arrays must carry nonzero reactions.
+setup();
+const first = step(input);
+const start = lower.length + upper.length;
+assert.equal(wasm.mesh_time(), dt);
+assert.equal(first.length, start + 3 + 3 * (18 + 20 + 17));
+assert.deepEqual(first.slice(start, start + 3), [3, 3, 3]);
+assert.ok(first.every(Number.isFinite));
+// Geometry, mass and inertia precede each set of 13 updated motion values.
+assert.deepEqual(first.slice(0, lower.length - 13), lower.slice(0, -13));
+assert.deepEqual(first.slice(lower.length, start - 13), upper.slice(0, -13));
+
+let cursor = start + 3;
+function interfaceForce(ids, vertices, height, friction) {
+    const sum = [0, 0, 0];
+    for (const [x, y] of vertices) {
+        const point = [x, y, height];
+        const header = [...ids, ...point, ...point, 0, 0, 1, 0];
+        if (friction !== undefined) header.push(Math.fround(friction));
+        for (const value of header) {
+            assert.ok(first[cursor] === value, `field ${cursor}, got ${first[cursor]}, expected ${value}`);
+            cursor++;
+        }
+        assert.ok(first[cursor + 2] > 0);
+        for (let axis = 0; axis < 3; axis++) sum[axis] += first[cursor++];
+    }
+    return sum;
+}
+const support = interfaceForce([1, 0, 0, 1, 2], nodes.slice(0, 3), 3 / 32);
+const internal = interfaceForce([0, 1, 2, 3, 4, 5], nodes.slice(3), 5 / 32, 0.35);
+const pair = interfaceForce([0, 1, 0, 0], [[-1, -1], [2, -1], [-1, 2]], -3 / 32);
+assert.equal(cursor, first.length);
+
+// Forces act on the second body or triangle. At rest the bars exert no
+// initial force, so only the applied and reported forces change momentum.
+for (let axis = 0; axis < 3; axis++) {
+    const momentum = i => wasm.mesh_read_node(i, 6) * wasm.mesh_read_node(i, 3 + axis);
+    const layer = i => momentum(i) + momentum(i + 1) + momentum(i + 2);
+    const balanced = (change, force) => assert.ok(Math.abs(change - dt * force) < 1e-13);
+    balanced(8 * first[lower.length - 6 + axis], -pair[axis]);
+    balanced(8 * first[start - 6 + axis], pair[axis] - support[axis]);
+    balanced(layer(0), support[axis] - internal[axis]);
+    balanced(layer(3), internal[axis] - (axis === 2 ? 24 : 0));
+}
+
+// Reject malformed packets after the first successful step. A failed call
+// must leave the trajectory identical to one without the rejected calls.
+const next = [...first.slice(0, start), ...tail];
+const before = snapshot();
+function reject(...args) {
+    assert.equal(step(...args), -1);
+    assert.deepEqual(snapshot(), before);
+}
+for (let i = 0; i < next.length; i++) {
+    reject(next.slice(0, i));
+    reject(next.with(i, NaN));
+}
+reject([...next, 0]);
+// Supply complete records with an invalid body count or face count.
+reject([...upper, ...tail.slice(0, 6), ...tail.slice(8)], 1);
+const quad = body(1, 0, [2, 2, 0]);
+quad[1] = 2;
+quad.splice(17, 0, 1, 3, 2);
+reject([...lower, ...quad, ...tail]);
+for (const n of [0, 1, 3, 257, 0xffffffff]) reject(next, n);
+for (const n of [0, 1, 3, 0xffffffff]) reject(next, 2, n);
+for (const i of [0, 1, lower.length, lower.length + 1]) {
+    for (const n of [-1, 0, 1.5, 65537, 0xffffffff]) reject(next.with(i, n));
+}
+for (const [i, value] of [
+    [14, 4], [lower.length + 14, -1], [start, 0.5], [start + 5, 12],
+    [start + 6, -1], [start + 9, 1.01], [start + 10, Number.MAX_VALUE],
+]) reject(next.with(i, value));
+reject(next, 2, 2, 4, Number.MAX_VALUE);
+const continued = step(next), after = snapshot();
+assert.equal(wasm.mesh_time(), 2 * dt);
+setup();
+assert.deepEqual(step(input), first);
+assert.deepEqual(step(next), continued);
+assert.deepEqual(snapshot(), after);
+
+// The solver allows 100,000 rows and 100,000,000 row iterations. Reserve
+// four witnesses of three rows each for every unordered triangle pair.
+function separated(count, faceIds = []) {
+    const bodies = Array.from({ length: count }, (_, i) => body(1, i + 1)).flat();
+    return [...bodies, ...faceIds, ...Array(2 * (count + 1)).fill(0)];
+}
+const max = 129, budget = Math.floor(1e8 / (12 * max * (max - 1) / 2));
+// Replacing two supports with two skin faces has the same work bound.
+const combined = separated(max - 2, tail.slice(0, 6));
+assert.equal(step(combined, max - 2, 2, budget + 1), -1);
+assert.deepEqual(snapshot(), after);
+assert.ok(step(combined, max - 2, 2, budget).length > 0);
+
+assert.ok(wasm.mesh_reset(0, 0, 0));
+const packet = separated(max), width = body(1, 0).length;
+assert.equal(step(separated(max + 1), max + 1, 0, 1), -1);
+assert.equal(step(packet, max, 0, budget + 1), -1);
+assert.equal(wasm.mesh_time(), 0);
+assert.deepEqual(step(packet, max, 0, budget), [...packet.slice(0, max * width), 0, 0, 0]);
+assert.equal(wasm.mesh_time(), dt);

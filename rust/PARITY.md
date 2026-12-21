@@ -3098,9 +3098,25 @@ contacts across both runs, including 879 carrying load.
 The stack API accepts 2–256 single-face rigid bodies in native Rust.
 Sparse tests exercise nonconsecutive body IDs and independent pair
 materials. Wasm also budgets all possible pairs and solver iterations.
-The C++ comparison covers two and three bodies. Multiple faces per
-rigid body and simultaneous deformable self-contact in a rigid stack
-remain unverified.
+The C++ comparison covers two and three bodies. The stack API still
+requires one face per rigid body.
+
+### Rigid contact and deformable self-contact in the same stack
+
+Compare `OUT/self.csv` from `fea-bullet-stack.sh` with
+`rust/tests/fea-bullet-stack-self.csv`. Two rigid triangles and two
+deformable faces transmit loads in one solve. On steps 16–41, Chrono
+reports the internal contact between two groups of rigid-to-deformable
+contacts. All nine contacts carry load on steps 29–32.
+
+Across two 64-step runs with friction 0 and 0.5, the native and Wasm
+replays check 384 rigid pair contacts, 356 rigid-to-deformable contacts
+and 128 internal contacts. Of these 868 contacts, 517 carry load.
+`fea_stack_balance.rs` separately checks linear and angular momentum
+in a free impact and the strict restitution threshold.
+`fea_stack_abi.mjs` exercises the raw Wasm interface, including malformed
+packets, work limits and rollback. Geometry tests cover separation and
+reentry in both body registration orders.
 
 ### Crossing a deforming seam
 
