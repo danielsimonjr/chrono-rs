@@ -1338,6 +1338,14 @@ function meshApi(wasm, gravity) {
         check(a !== b && b !== c && a !== c);
         return [a, b, c];
     }
+    function faceLinkRecord(link) {
+        check(Object.prototype.toString.call(link) === "[object Object]");
+        const { node, face, area, offset = 0, ...extra } = link;
+        check(Object.keys(extra).length === 0 && Number.isFinite(offset));
+        check((Array.isArray(area) || ArrayBuffer.isView(area)) && area.length === 2);
+        check(Number.isFinite(area[0]) && Number.isFinite(area[1]));
+        return [index(node, nodes), ...faceIds(face), area[0], area[1], offset];
+    }
     function meshConstraints(links, maxIterations, tolerance, kind, body, dt) {
         const dynamic = kind === "dynamic";
         const multiple = dynamic || kind === "bodies";
@@ -1376,11 +1384,7 @@ function meshApi(wasm, gravity) {
                 records.set([index(node, nodes), ...vector(position), ...rotation, mask], stride * i + Number(multiple));
                 continue;
             }
-            const { node, face, area, offset = 0, ...extra } = links[i];
-            check(Object.keys(extra).length === 0 && Number.isFinite(offset));
-            check((Array.isArray(area) || ArrayBuffer.isView(area)) && area.length === 2);
-            check(Number.isFinite(area[0]) && Number.isFinite(area[1]));
-            records.set([index(node, nodes), ...faceIds(face), area[0], area[1], offset], 7 * i);
+            records.set(faceLinkRecord(links[i]), 7 * i);
         }
         const width = dynamic ? 26 : 14;
         const header = new Float64Array(width * bodies.length);
@@ -1568,7 +1572,7 @@ function meshApi(wasm, gravity) {
         check(3 * count <= 100000 && 3 * count * maxIterations <= 100000000);
         return { code, settings: [stabilization, maxRecoverySpeed, maxIterations, omega, sharpness, tolerance] };
     }
-    function smoothStep(dt, contacts, operation, parameters, header = []) {
+    function smoothStep(dt, contacts, operation, parameters, header = [], attachments = 0) {
         check(Number.isFinite(dt) && dt > 0 && Array.isArray(contacts));
         const records = new Float64Array(meshContactWidth * contacts.length);
         for (let i = 0; i < contacts.length; i++) {
@@ -1577,10 +1581,15 @@ function meshApi(wasm, gravity) {
             writeMeshContact(records, i * meshContactWidth, contact, false, true);
         }
         writeVectors(wasm, wasm.mesh_values, header, records);
-        check(operation(dt, contacts.length, ...parameters) === contacts.length);
-        if (!contacts.length) return [];
-        const data = geometryResult(wasm, 3 * contacts.length);
-        return contacts.map((_, i) => Array.from(data.subarray(3 * i, 3 * i + 3)));
+        const total = contacts.length + attachments;
+        check(operation(dt, contacts.length, ...parameters) === total);
+        if (!total) return [];
+        const data = geometryResult(wasm, 3 * total);
+        return Array.from({ length: total }, (_, i) => Array.from(data.subarray(3 * i, 3 * i + 3)));
+    }
+    function smoothPairHeader(settings, surfaces) {
+        check(settings !== null && Array.isArray(surfaces) && surfaces.length === 2);
+        return [...smoothSurface(surfaces[0]), ...smoothSurface(surfaces[1])];
     }
     function smoothSurface(surface) {
         check(Object.prototype.toString.call(surface) === "[object Object]");
@@ -2190,9 +2199,20 @@ function meshApi(wasm, gravity) {
             return smoothStep(dt, contacts, wasm.mesh_step_smc_contacts, [kn, kt, gn, gt, adhesion]);
         },
         stepSmcPair(dt, contacts, settings, surfaces) {
-            check(settings !== null && Array.isArray(surfaces) && surfaces.length === 2);
-            const header = [...smoothSurface(surfaces[0]), ...smoothSurface(surfaces[1])];
+            const header = smoothPairHeader(settings, surfaces);
             return smoothStep(dt, contacts, wasm.mesh_step_smc_pair, smcParameters(settings), header);
+        },
+        stepSmcLinked(dt, contacts, settings, surfaces, links, faces) {
+            check(Array.isArray(links) && Array.isArray(faces) && links.length + faces.length <= nodes);
+            const header = smoothPairHeader(settings, surfaces);
+            for (const link of links) header.push(...edgeIds(link));
+            for (const face of faces) header.push(...faceLinkRecord(face));
+            const parameters = [...smcParameters(settings), links.length, faces.length];
+            const forces = smoothStep(dt, contacts, wasm.mesh_step_smc_linked, parameters,
+                header, links.length + faces.length);
+            const end = contacts.length + links.length;
+            return { contacts: forces.slice(0, contacts.length),
+                links: forces.slice(contacts.length, end), faces: forces.slice(end) };
         },
         // Link forces first, then the reaction on the second triangle of each contact.
         stepProjectedMeshContacts(dt, links, contacts, options = {}) {

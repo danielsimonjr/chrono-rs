@@ -2573,6 +2573,20 @@ of the sweep radii. Override it with `effectiveRadius` in metres.
 Turning off `oneStep` suppresses tangential displacement while retaining
 damping. Plain Coulomb uses its own velocity law.
 
+To include node pairs and face attachments in the same step, use
+`mesh.stepSmcLinked(dt, hits, settings, surfaces, links, faces)` or
+`mesh.step_smc_linked(dt, &hits, settings, surfaces, &links, &faces)?`
+in Rust. Pass the same pairs as `stepChronoLinks` and the same face
+records as `stepChronoFaces`. Any of the three lists can be empty.
+Recompute contacts and resupply the constraints before each step.
+
+The solver evaluates contact forces on the incoming triangles, then
+solves the mesh velocities and both sets of bilateral reactions together.
+The result has three arrays in input order. `contacts` acts on second
+triangles, `links` on first endpoints and `faces` on attached nodes.
+All are world forces in newtons. Dependent constraints or a failed solve
+leave the time, nodes and persistent loads unchanged.
+
 ### Bullet contact points on deformable triangles
 
 For two disjoint sets of XYZ nodes, recompute the contacts before each step.
