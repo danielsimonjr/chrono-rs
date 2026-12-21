@@ -115,7 +115,7 @@ fn stacked_impact_balances_linear_and_angular_momentum() {
 
 #[test]
 fn reversing_compound_slot_swaps_witnesses_and_reactions_in_registration_order() {
-    check_compound_pair(plate(0.25, 11. / 64., 12.), 0);
+    check_compound_pair(plate(0.25, 11. / 64., 12.), 0, None);
 }
 
 #[test]
@@ -131,10 +131,22 @@ fn reversing_two_compounds_preserves_off_center_impact_on_nonzero_children() {
         Vec3::new(6., 6., 0.),
     ]);
     upper.faces = vec![[3, 4, 5], [4, 6, 5], [0, 1, 2]];
-    check_compound_pair(upper, 2);
+    check_compound_pair(upper, 2, None);
 }
 
-fn check_compound_pair(mut upper: RigidMesh, active: usize) {
+#[test]
+fn unequal_margins_follow_the_compound_and_triangle_when_slots_reverse() {
+    // Distinct sweeps and padding on each rigid body and on the remote XYZ
+    // surface. Only the sweeps contribute to the physical contact points.
+    let margins = [
+        [1. / 8., 1. / 128.],
+        [5. / 64., 1. / 32.],
+        [1. / 64., 1. / 256.],
+    ];
+    check_compound_pair(plate(0.25, 10. / 64., 12.), 0, Some(margins));
+}
+
+fn check_compound_pair(mut upper: RigidMesh, active: usize, margins: Option<[[f64; 2]; 3]>) {
     let mut lower = plate(2., 0., 8.);
     lower.position = Vec3::new(1., -2., 0.);
     lower.rotation = Quat::new(0., 0., 0., 1.);
@@ -144,7 +156,7 @@ fn check_compound_pair(mut upper: RigidMesh, active: usize) {
     lower.faces.insert(0, [1, 3, 2]);
     upper.position += lower.position;
     let dt = 1. / 128.;
-    let solve = |mut bodies: [RigidMesh; 2]| {
+    let solve = |mut bodies: [RigidMesh; 2], reversed: bool| {
         // Keep the required XYZ surface well outside this pair's swept radii.
         let mut mesh = Mesh::new(Vec3::ZERO);
         for p in [Vec3::ZERO, Vec3::X, Vec3::Y] {
@@ -153,34 +165,63 @@ fn check_compound_pair(mut upper: RigidMesh, active: usize) {
         for id in [1, 2] {
             mesh.add_bar(0, id, 1., 1., 1., 0.).unwrap();
         }
-        let contacts = mesh
-            .step_rigid_stack(
+        let laws = [SurfaceMaterial {
+            friction: 0.,
+            restitution: 0.,
+        }; 3];
+        let settings = Projection {
+            solver: ChronoPsor {
+                max_iterations: 4,
+                ..ChronoPsor::default()
+            },
+            ..Projection::default()
+        };
+        let mut history = RigidTriangleHistory::default();
+        let contacts = if let Some(mut margins) = margins {
+            if reversed {
+                margins.swap(0, 1);
+            }
+            mesh.step_rigid_stack_with_margins(
+                dt,
+                &mut bodies,
+                &[[0, 1, 2]],
+                &margins,
+                &laws,
+                0.01,
+                settings,
+                &mut history,
+            )
+        } else {
+            mesh.step_rigid_stack(
                 dt,
                 &mut bodies,
                 &[[0, 1, 2]],
                 [3. / 32., 1. / 32.],
                 [1. / 64., 1. / 128.],
-                &[SurfaceMaterial {
-                    friction: 0.,
-                    restitution: 0.,
-                }; 3],
+                &laws,
                 0.01,
-                Projection {
-                    solver: ChronoPsor {
-                        max_iterations: 4,
-                        ..ChronoPsor::default()
-                    },
-                    ..Projection::default()
-                },
-                &mut RigidTriangleHistory::default(),
+                settings,
+                &mut history,
             )
-            .unwrap();
+        }
+        .unwrap();
         assert!(contacts.surface.rigid.is_empty());
         assert_eq!(contacts.pairs.len(), 3);
         (bodies, contacts.pairs)
     };
-    let (ab, forward) = solve([lower.clone(), upper.clone()]);
-    let (ba, reverse) = solve([upper.clone(), lower.clone()]);
+    let (ab, forward) = solve([lower.clone(), upper.clone()], false);
+    let (ba, reverse) = solve([upper.clone(), lower.clone()], true);
+    let [bottom_radius, top_radius] = margins.map_or([3. / 32.; 2], |m| [m[0][0], m[1][0]]);
+    let bottom_z = lower.position.z + bottom_radius;
+    let top_z = upper.position.z - top_radius;
+    for (a, b) in ab.iter().zip(ba.iter().rev()) {
+        assert!((a.position - b.position).norm() < 1e-12);
+        assert!((a.velocity - b.velocity).norm() < 1e-12);
+        assert!((a.angular_velocity - b.angular_velocity).norm() < 1e-12);
+        for axis in [Vec3::X, Vec3::Y] {
+            assert!((a.rotation.rotate(axis) - b.rotation.rotate(axis)).norm() < 1e-12);
+        }
+    }
     let mut impulse = Vec3::ZERO;
     let mut angular = Vec3::ZERO;
     let mut visited = [false; 3];
@@ -191,7 +232,9 @@ fn check_compound_pair(mut upper: RigidMesh, active: usize) {
         assert_eq!(b.faces, [active, 1]);
         assert!((a.normal - Vec3::Z).norm() < 1e-12);
         assert!((b.normal + a.normal).norm() < 1e-12);
-        assert!((a.distance + 1. / 64.).abs() < 1e-12);
+        assert!((a.point_a.z - bottom_z).abs() < 1e-12);
+        assert!((a.point_b.z - top_z).abs() < 1e-12);
+        assert!((a.distance - (top_z - bottom_z)).abs() < 1e-12);
         assert!((b.distance - a.distance).abs() < 1e-12);
         assert!((a.point_a - b.point_b).norm() < 1e-12);
         assert!((a.point_b - b.point_a).norm() < 1e-12);
@@ -199,7 +242,7 @@ fn check_compound_pair(mut upper: RigidMesh, active: usize) {
         let vertex = upper
             .vertices
             .iter()
-            .position(|&v| (upper.position + v - Vec3::Z * (3. / 32.) - a.point_b).norm() < 1e-12)
+            .position(|&v| (upper.position + v - Vec3::Z * top_radius - a.point_b).norm() < 1e-12)
             .unwrap();
         visited[vertex] = true;
         assert!(a.force.z > 0.);

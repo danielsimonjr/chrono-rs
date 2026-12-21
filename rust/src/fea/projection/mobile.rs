@@ -586,8 +586,8 @@ impl Mesh {
             &skin,
             faces,
             radii[1],
-            [ea, eb],
-            |_| interface,
+            eb,
+            |_| (interface, ea),
             skin_material,
             bounce_threshold,
             &children,
@@ -638,8 +638,8 @@ impl Mesh {
         skin: &CollisionMesh,
         faces: &[[usize; 3]],
         radius: f64,
-        [ea, eb]: [f64; 2],
-        interface: impl Fn(usize) -> SurfaceMaterial,
+        eb: f64,
+        interface: impl Fn(usize) -> (SurfaceMaterial, f64),
         skin_material: Option<SurfaceMaterial>,
         bounce_threshold: f64,
         children: &RigidXyzHistory,
@@ -676,10 +676,13 @@ impl Mesh {
                     ));
                 }
                 SurfacePair::Rigid(body_index, rigid_face, id) => {
-                    let SurfaceMaterial {
-                        friction,
-                        restitution,
-                    } = interface(body_index);
+                    let (
+                        SurfaceMaterial {
+                            friction,
+                            restitution,
+                        },
+                        ea,
+                    ) = interface(body_index);
                     pairs.push(ConstraintPair::Rigid(Pair {
                         body_index,
                         frame: frame(body_index),

@@ -833,8 +833,7 @@ macro_rules! rigid_batch_export {
                 dt,
                 [body_count, face_count],
                 RigidBatch::$mode $(($friction, $restitution))?,
-                [rigid_radius, mesh_radius],
-                [rigid_envelope, mesh_envelope],
+                Some(([rigid_radius, mesh_radius], [rigid_envelope, mesh_envelope])),
                 bounce_threshold,
                 projection_settings(
                     stabilization,
@@ -868,12 +867,44 @@ rigid_batch_export!(mesh_step_rigid_meshes_with_materials, WithMaterials);
 // (two body IDs, two face IDs, points A and B, normal, distance, force).
 rigid_batch_export!(mesh_step_rigid_stack, Stack);
 
+/// Insert (radius, envelope) pairs between the face triples and materials,
+/// one for each rigid body followed by the deformable surface. Output is
+/// identical in layout to mesh_step_rigid_stack.
+#[no_mangle]
+pub extern "C" fn mesh_step_rigid_stack_with_margins(
+    dt: f64,
+    body_count: usize,
+    face_count: usize,
+    bounce_threshold: f64,
+    stabilization: f64,
+    max_recovery_speed: f64,
+    max_iterations: usize,
+    omega: f64,
+    sharpness: f64,
+    tolerance: f64,
+) -> i32 {
+    step_rigid_batch(
+        dt,
+        [body_count, face_count],
+        RigidBatch::Stack,
+        None,
+        bounce_threshold,
+        projection_settings(
+            stabilization,
+            max_recovery_speed,
+            max_iterations,
+            omega,
+            sharpness,
+            tolerance,
+        ),
+    )
+}
+
 fn step_rigid_batch(
     dt: f64,
     [body_count, face_count]: [usize; 2],
     mode: RigidBatch,
-    radii: [f64; 2],
-    envelopes: [f64; 2],
+    shared_margins: Option<([f64; 2], [f64; 2])>,
     bounce_threshold: f64,
     settings: Projection,
 ) -> i32 {
@@ -925,12 +956,19 @@ fn step_rigid_batch(
             settings.solver.max_iterations,
         )?;
         let body_len = data.len() - input.len();
-        let (ids, coefficients) = input.split_at_checked(3 * face_count)?;
+        let (ids, parameters) = input.split_at_checked(3 * face_count)?;
         let material_len = if separate { 2 * (body_count + 1) } else { 0 };
+        let margin_len = if shared_margins.is_none() {
+            material_len
+        } else {
+            0
+        };
+        let (margins, coefficients) = parameters.split_at_checked(margin_len)?;
         if coefficients.len() != material_len {
             return None;
         }
         let faces = read_faces(ids)?;
+        let margins = margins.as_chunks::<2>().0.to_vec();
         let materials: Vec<_> = coefficients
             .as_chunks::<2>()
             .0
@@ -940,11 +978,25 @@ fn step_rigid_batch(
                 restitution,
             })
             .collect();
-        data.try_reserve_exact(extra.saturating_sub(material_len))
+        data.try_reserve_exact(extra.saturating_sub(material_len + margin_len))
             .ok()?;
         let (rigid, internal, pairs) = MESH
             .with_borrow_mut(|mesh| {
                 TRIANGLE_HISTORY.with_borrow_mut(|history| {
+                    let Some((radii, envelopes)) = shared_margins else {
+                        return mesh
+                            .step_rigid_stack_with_margins(
+                                dt,
+                                &mut bodies,
+                                &faces,
+                                &margins,
+                                &materials,
+                                bounce_threshold,
+                                settings,
+                                history,
+                            )
+                            .map(|hits| (hits.surface.rigid, hits.surface.internal, hits.pairs));
+                    };
                     let hits = match mode {
                         RigidBatch::Stack => {
                             return mesh

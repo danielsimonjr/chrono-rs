@@ -14,6 +14,8 @@
 # Pair 3 now denotes patch 0 acting on patch 1.
 # OUT/compound.csv uses the two-body format with a split lower quad.
 # OUT/compounds.csv splits both supports along opposite diagonals.
+# OUT/margins.csv gives each split support and the skin its own sweep
+# radius and collision envelope while keeping both interfaces tangent.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -97,12 +99,13 @@ struct Report : ChContactContainer::ReportContactCallback {
 enum class Split { None, Lower, Both };
 
 template<int n>
-void run(double mu, int count, Split split = Split::None) {
+void run(double mu, int count, Split split = Split::None, bool margins = false) {
     constexpr bool self = n == 6;
-    constexpr double rigid_envelope = 1./64.;
-    constexpr double node_envelope = 1./128.;
+    const double rigid_envelope[] = {1./64., margins ? 1./128. : 1./64., 1./64.};
+    const double rigid_sweep[] = {margins ? 1./16. : 3./32., margins ? 1./8. : 3./32., 3./32.};
+    const double node_envelope = margins ? 1./256. : 1./128.;
+    const double node_sweep = margins ? 3./64. : 1./32.;
     ChSystemNSC sys;
-    ChCollisionModel::SetDefaultSuggestedEnvelope(rigid_envelope);
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     sys.SetNumThreads(1, 1, 1);
     sys.SetGravitationalAcceleration(VNULL);
@@ -138,12 +141,16 @@ void run(double mu, int count, Split split = Split::None) {
             const double r = level + 1.;
             ground->AddTriangle({-r,-r,0.}, {2*r,-r,0.}, {-r,2*r,0.});
         }
+        ChCollisionModel::SetDefaultSuggestedEnvelope(rigid_envelope[level]);
         auto body = std::make_shared<ChBody>();
         body->SetMass(mass[level]);
         body->SetInertiaXX({inertia[level], inertia[level], inertia[level]});
-        body->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(material, ground, false, false, 3./32.));
-        if (level > 0)
-            body->SetPos({0., 0., -3.*level/16.});
+        body->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(material, ground, false, false,
+                                                                             rigid_sweep[level]));
+        double z = .125 - node_sweep - rigid_sweep[0];
+        for (int i = 1; i <= level; ++i)
+            z -= rigid_sweep[i-1] + rigid_sweep[i];
+        body->SetPos({0., 0., z});
         body->EnableCollision(true);
         sys.AddBody(body);
         supports.push_back(body);
@@ -183,7 +190,7 @@ void run(double mu, int count, Split split = Split::None) {
         boundary.AddElement(face);
     }
     auto skin = std::make_shared<ChContactSurfaceMesh>(material);
-    skin->AddFacesFromBoundary(boundary, 1./32., true);
+    skin->AddFacesFromBoundary(boundary, node_sweep, true);
     mesh->AddContactSurface(skin);
     const auto& triangles = skin->GetTrianglesXYZ();
     sys.Add(mesh);
@@ -220,7 +227,7 @@ void run(double mu, int count, Split split = Split::None) {
         }
         for (int j = 0; j < count; ++j) {
             report->lower.push_back(supports[j].get());
-            if (supports[j]->GetCollisionModel()->GetEnvelope() != rigid_envelope)
+            if (supports[j]->GetCollisionModel()->GetEnvelope() != rigid_envelope[count-1-j])
                 throw std::runtime_error("Unexpected collision envelope");
         }
         sys.GetContactContainer()->ReportAllContacts(report);
@@ -242,8 +249,10 @@ void run(double mu, int count, Split split = Split::None) {
             if (order != expected)
                 throw std::runtime_error("Unexpected stacked patch contact order");
         } else if (split == Split::Both) {
-            // The last retained XYZ corner outlives the others by one step with friction.
-            const int xyz = step <= 51 ? 3 : (step == 52 && mu > 0. ? 1 : 0);
+            // Only the uniform-margin case retains a lone corner on step 52.
+            const int last_full = margins && mu == 0. ? 50 : 51;
+            const bool lone_corner = !margins && step == 52 && mu > 0.;
+            const int xyz = step <= last_full ? 3 : (lone_corner ? 1 : 0);
             if (hits.size() != 4 + xyz)
                 throw std::runtime_error("Unexpected two-quad contact timing");
         } else {
@@ -279,6 +288,8 @@ void run(double mu, int count, Split split = Split::None) {
                     (hit.pair == 1 && step > 32 && hit.fn != 0.))
                     throw std::runtime_error("Unexpected pair order or loading");
             }
+            if (margins && hit.pair == 1 && (hit.gap > rigid_envelope[0] + node_envelope) != (step >= 44))
+                throw std::runtime_error("Unexpected retained XYZ gap");
             if (split == Split::Lower && hit.pair == 2) {
                 // Bullet visits child 1 first, giving upper corners 1, 2, 0.
                 const auto local = rotation[1].RotateBack(hit.high - center[1]);
@@ -357,13 +368,15 @@ void run(double mu, int count, Split split = Split::None) {
 
 int main(int argc, char** argv) {
     const std::string mode = argc == 2 ? argv[1] : "";
-    const Split split = mode == "--compound" ? Split::Lower : mode == "--compounds" ? Split::Both : Split::None;
+    const bool margins = mode == "--margins";
+    const Split split = mode == "--compound" ? Split::Lower :
+                        (mode == "--compounds" || margins) ? Split::Both : Split::None;
     std::cout << std::setprecision(17);
     for (double mu : {0., .5}) {
         if (mode == "--self")
             run<6>(mu, 2);
         else
-            run<3>(mu, mode == "--three" ? 3 : 2, split);
+            run<3>(mu, mode == "--three" ? 3 : 2, split, margins);
     }
 }
 CPP
@@ -375,3 +388,4 @@ CPP
 "$out/stack" --self > "$out/self.csv"
 "$out/stack" --compound > "$out/compound.csv"
 "$out/stack" --compounds > "$out/compounds.csv"
+"$out/stack" --margins > "$out/margins.csv"

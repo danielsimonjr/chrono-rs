@@ -13,13 +13,22 @@ function body(size, z, extra = []) {
         ...extra, 0, 1, 2, 8, 2, 2, 2, 0, 0, z, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 }
 
-function step(packet, bodies = 2, faces = 2, iterations = 4, delta = dt) {
+function invoke(packet, operation, ...args) {
     const ptr = wasm.mesh_values(packet.length);
     new Float64Array(wasm.memory.buffer, ptr, packet.length).set(packet);
-    const size = wasm.mesh_step_rigid_stack(delta, bodies, faces, 3 / 32, 1 / 32, 1 / 64, 1 / 128,
-        1 / 256, 0.75, 1 / 256, iterations, 1, 1, 0);
+    const size = operation(...args);
     if (size === -1) return size;
     return Array.from(new Float64Array(wasm.memory.buffer, wasm.output_buffer(), size));
+}
+
+function step(packet, bodies = 2, faces = 2, iterations = 4, delta = dt) {
+    return invoke(packet, wasm.mesh_step_rigid_stack, delta, bodies, faces,
+        3 / 32, 1 / 32, 1 / 64, 1 / 128, 1 / 256, 0.75, 1 / 256, iterations, 1, 1, 0);
+}
+
+function stepMargins(packet, bodies = 2, faces = 2) {
+    return invoke(packet, wasm.mesh_step_rigid_stack_with_margins, dt, bodies, faces,
+        1 / 256, 0.75, 1 / 256, 4, 1, 1, 0);
 }
 
 // An unused vertex makes the two body records different lengths.
@@ -138,6 +147,45 @@ assert.deepEqual(step(input), first);
 assert.deepEqual(step(next), continued);
 assert.deepEqual(snapshot(), after);
 
+// Per-surface pairs go between the skin IDs and the material pairs.
+// Repeating the shared margins reproduces the original two steps exactly.
+const shared = [3 / 32, 1 / 64, 3 / 32, 1 / 64, 1 / 32, 1 / 128];
+const withMargins = (packet, margins) => [...packet.slice(0, -6), ...margins, ...packet.slice(-6)];
+setup();
+assert.deepEqual(stepMargins(withMargins(input, shared)), first);
+assert.deepEqual(snapshot(), before);
+for (const bad of [[], shared.slice(1), [...shared, 0], shared.with(0, 0).with(4, 0)]) {
+    assert.equal(stepMargins(withMargins(next, bad)), -1);
+}
+for (let i = 0; i < shared.length; i++) {
+    for (const value of [-1, NaN, Infinity, Number.MAX_VALUE]) {
+        assert.equal(stepMargins(withMargins(next, shared.with(i, value))), -1);
+    }
+}
+assert.deepEqual(snapshot(), before);
+assert.deepEqual(stepMargins(withMargins(next, shared)), continued);
+assert.deepEqual(snapshot(), after);
+
+// Shift the touching rigid surfaces to z = -1/16. The upper body's
+// physical gap to the skin is 1/32, within the two envelopes combined.
+setup();
+const distinct = [1 / 8, 1 / 256, 1 / 16, 1 / 64, 1 / 32, 1 / 32];
+const shifted = stepMargins(withMargins(input, distinct));
+assert.deepEqual(shifted.slice(start, start + 3), [3, 3, 3]);
+for (let i = 0; i < 3; i++) {
+    const support = start + 3 + 18 * i;
+    const pair = start + 3 + 3 * (18 + 20) + 17 * i;
+    assert.equal(shifted[support + 7], 1 / 16);
+    assert.equal(shifted[support + 10], 3 / 32);
+    assert.equal(shifted[support + 14], 1 / 32);
+    assert.equal(shifted[pair + 6], -1 / 16);
+    assert.equal(shifted[pair + 9], -1 / 16);
+    assert.equal(shifted[pair + 13], 0);
+}
+setup();
+const narrow = distinct.with(5, 1 / 128);
+assert.deepEqual(stepMargins(withMargins(input, narrow)).slice(start, start + 3), [0, 3, 3]);
+
 // The solver allows 100,000 rows and 100,000,000 row iterations. Reserve
 // four witnesses of three rows each for every unordered triangle pair.
 function separated(count, faceIds = []) {
@@ -147,8 +195,9 @@ function separated(count, faceIds = []) {
 const max = 129, budget = Math.floor(1e8 / (12 * max * (max - 1) / 2));
 // Replacing two supports with two skin faces has the same work bound.
 const combined = separated(max - 2, tail.slice(0, 6));
+const prior = snapshot();
 assert.equal(step(combined, max - 2, 2, budget + 1), -1);
-assert.deepEqual(snapshot(), after);
+assert.deepEqual(snapshot(), prior);
 assert.ok(step(combined, max - 2, 2, budget).length > 0);
 
 assert.ok(wasm.mesh_reset(0, 0, 0));
@@ -158,6 +207,12 @@ assert.equal(step(packet, max, 0, budget + 1), -1);
 assert.equal(wasm.mesh_time(), 0);
 assert.deepEqual(step(packet, max, 0, budget), [...packet.slice(0, max * width), 0, 0, 0]);
 assert.equal(wasm.mesh_time(), dt);
+
+// Even an empty skin has its own margin. A zero rigid radius is valid
+// when the skin radius is positive.
+const three = separated(3).slice(0, 3 * width);
+const margins = [0, 1 / 64, 1 / 16, 0, 1 / 8, 0, 1 / 32, 0];
+assert.deepEqual(stepMargins([...three, ...margins, ...Array(8).fill(0)], 3, 0), [...three, 0, 0, 0]);
 
 // Both triangles of the upper square rest on the first face of the base.
 // Inserting a distant body changes the IDs but leaves the geometry intact.
