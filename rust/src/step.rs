@@ -1,0 +1,409 @@
+//! Bounded STEP import for mapped assemblies of analytic manifold solids.
+//!
+//! Supports one ASCII Part 21 DATA section, product-linked shape representations
+//! and rigid MAPPED_ITEM instances. Unsupported topology or placement rejects
+//! the import. No triangulation or CAD runtime is required.
+use crate::math::{Frame, Quat, Vec3};
+use std::collections::{BTreeMap, BTreeSet};
+
+mod reader;
+mod solid;
+use reader::{Document, Value};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shape {
+    /// Product-name path. Repeated instances can share a path.
+    pub path: String,
+    /// Parent index in the pre-order result, or None for a root.
+    pub parent: Option<usize>,
+    /// World placement of the representation, in metres.
+    pub frame: Frame,
+    /// Sum over all contained solid instances in cubic metres.
+    pub volume: f64,
+    /// World centre of volume, in metres.
+    pub center: Vec3,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Measure {
+    volume: f64,
+    moment: Vec3,
+}
+impl Measure {
+    fn add(&mut self, other: Self) {
+        self.volume += other.volume;
+        self.moment += other.moment;
+    }
+}
+
+struct Representation {
+    name: String,
+    local: Measure,
+    children: Vec<(u32, Frame)>,
+}
+
+impl Document<'_> {
+    fn vector(&self, id: u32, kind: &str) -> Option<Vec3> {
+        let [Value::Text(_), Value::List(items)] = self.entity(id, kind)? else {
+            return None;
+        };
+        let [x, y, z] = items.as_slice() else {
+            return None;
+        };
+        let point = Vec3::new(x.number()?, y.number()?, z.number()?);
+        (point.norm() <= 1e12).then_some(point)
+    }
+    fn point(&self, v: &Value) -> Option<Vec3> {
+        self.vector(v.id()?, "CARTESIAN_POINT")
+    }
+    fn direction(&self, v: &Value) -> Option<Vec3> {
+        let d = self.vector(v.id()?, "DIRECTION")?;
+        (d.norm() > 1e-20).then(|| d.normalized())
+    }
+    fn frame(&self, v: &Value) -> Option<Frame> {
+        let [Value::Text(_), p, a, b] = self.entity(v.id()?, "AXIS2_PLACEMENT_3D")? else {
+            return None;
+        };
+        let z = if matches!(a, Value::Token("$")) {
+            Vec3::Z
+        } else {
+            self.direction(a)?
+        };
+        let x = if matches!(b, Value::Token("$")) {
+            if z.x.abs() > 0.999999 {
+                Vec3::Y
+            } else {
+                Vec3::X
+            }
+        } else {
+            self.direction(b)?
+        };
+        let y = z.cross(x);
+        if y.norm() < 1e-12 {
+            return None;
+        }
+        let y = y.normalized();
+        Some(Frame::new(
+            self.point(p)?,
+            Quat::from_axes(y.cross(z), y, z),
+        ))
+    }
+    // Derived SI dimensions (*) are conventional. Explicit dimensions
+    // must agree with the selected unit, including conversion chains.
+    fn dimensions(&self, id: u32, length: f64) -> Option<()> {
+        // Exactly one dimensional type plus NAMED_UNIT and either
+        // SI_UNIT or CONVERSION_BASED_UNIT.
+        if self.0.get(&id)?.len() != 3 {
+            return None;
+        }
+        let [d] = self.component(id, "NAMED_UNIT")? else {
+            return None;
+        };
+        if matches!(d, Value::Token("*")) {
+            return Some(());
+        }
+        let [l, rest @ ..] = self.entity(d.id()?, "DIMENSIONAL_EXPONENTS")? else {
+            return None;
+        };
+        (l.number()? == length && rest.len() == 6 && rest.iter().all(|v| v.number() == Some(0.)))
+            .then_some(())
+    }
+    fn metres(&self, id: u32, depth: usize) -> Option<f64> {
+        if depth > 4 {
+            return None;
+        }
+        self.dimensions(id, 1.)?;
+        if !self.component(id, "LENGTH_UNIT")?.is_empty() {
+            return None;
+        }
+        if let Some([prefix, Value::Token(".METRE.")]) = self.component(id, "SI_UNIT") {
+            return match prefix {
+                Value::Token("$") => Some(1.),
+                Value::Token(".MILLI.") => Some(1e-3),
+                Value::Token(".CENTI.") => Some(1e-2),
+                Value::Token(".MICRO.") => Some(1e-6),
+                _ => None,
+            };
+        }
+        let [Value::Text(_), measure] = self.component(id, "CONVERSION_BASED_UNIT")? else {
+            return None;
+        };
+        let [Value::Typed("LENGTH_MEASURE", scale), unit] =
+            self.entity(measure.id()?, "LENGTH_MEASURE_WITH_UNIT")?
+        else {
+            return None;
+        };
+        let [x] = scale.as_slice() else {
+            return None;
+        };
+        let result = x.number()? * self.metres(unit.id()?, depth + 1)?;
+        (result.is_finite() && result > 0.).then_some(result)
+    }
+    fn scale(&self, context: u32) -> Option<f64> {
+        let [Value::List(units)] = self.component(context, "GLOBAL_UNIT_ASSIGNED_CONTEXT")? else {
+            return None;
+        };
+        if units.len() > 16
+            || !matches!(
+                self.component(context, "GEOMETRIC_REPRESENTATION_CONTEXT")?,
+                [Value::Number(3.)]
+            )
+        {
+            return None;
+        }
+        let mut radians = false;
+        let mut steradians = false;
+        let mut result = None;
+        for v in units {
+            let id = v.id()?;
+            if self.component(id, "LENGTH_UNIT").is_some() {
+                if result.is_some() {
+                    return None;
+                }
+                result = Some(self.metres(id, 0)?);
+            } else if self.component(id, "PLANE_ANGLE_UNIT").is_some() {
+                self.dimensions(id, 0.)?;
+                if radians
+                    || !matches!(
+                        self.component(id, "SI_UNIT")?,
+                        [Value::Token("$"), Value::Token(".RADIAN.")]
+                    )
+                {
+                    return None;
+                }
+                radians = true;
+            } else if self.component(id, "SOLID_ANGLE_UNIT").is_some() {
+                self.dimensions(id, 0.)?;
+                if steradians
+                    || !matches!(
+                        self.component(id, "SI_UNIT")?,
+                        [Value::Token("$"), Value::Token(".STERADIAN.")]
+                    )
+                {
+                    return None;
+                }
+                steradians = true;
+            } else {
+                return None;
+            }
+        }
+        if !radians {
+            return None;
+        }
+        result
+    }
+    fn product(&self, pds: u32) -> Option<&str> {
+        let [_, _, d] = self.entity(pds, "PRODUCT_DEFINITION_SHAPE")? else {
+            return None;
+        };
+        let [_, _, f, _] = self.entity(d.id()?, "PRODUCT_DEFINITION")? else {
+            return None;
+        };
+        let formation = self.call(f.id()?)?;
+        if !matches!(
+            formation.name,
+            "PRODUCT_DEFINITION_FORMATION" | "PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE"
+        ) {
+            return None;
+        }
+        let product = self.entity(formation.args.get(2)?.id()?, "PRODUCT")?;
+        let name = product.get(1)?.text()?;
+        if name.is_empty() {
+            product.first()?.text()
+        } else {
+            Some(name)
+        }
+    }
+}
+
+fn visit(
+    id: u32,
+    representations: &BTreeMap<u32, Representation>,
+    shapes: &mut Vec<Shape>,
+    seen: &mut BTreeSet<u32>,
+    parent: Option<usize>,
+    frame: Frame,
+    depth: usize,
+) -> Option<Measure> {
+    if depth > 32 || shapes.len() >= 4096 || !frame.position.is_finite() {
+        return None;
+    }
+    seen.insert(id);
+    let item = representations.get(&id)?;
+    let path = if let Some(index) = parent {
+        format!("{}/{}", shapes[index].path, item.name)
+    } else {
+        item.name.clone()
+    };
+    if path.len() > 1024 {
+        return None;
+    }
+    let index = shapes.len();
+    shapes.push(Shape {
+        path,
+        parent,
+        frame,
+        volume: 0.,
+        center: Vec3::ZERO,
+    });
+    let mut total = Measure {
+        volume: item.local.volume,
+        moment: frame.rotation.rotate(item.local.moment) + frame.position * item.local.volume,
+    };
+    for &(child, local) in &item.children {
+        total.add(visit(
+            child,
+            representations,
+            shapes,
+            seen,
+            Some(index),
+            frame * local,
+            depth + 1,
+        )?);
+    }
+    let center = total.moment / total.volume;
+    if total.volume <= 0. || !total.volume.is_finite() || !center.is_finite() {
+        return None;
+    }
+    shapes[index].volume = total.volume;
+    shapes[index].center = center;
+    Some(total)
+}
+
+/// Read rigid mapped assembly instances and their analytic volume properties.
+/// Assemblies add their components without boolean union. Returns None on
+/// malformed input, unsupported geometry, or resource limits.
+pub fn parse(text: &str) -> Option<Vec<Shape>> {
+    let doc = reader::read(text)?;
+    let mut representations = BTreeMap::new();
+    let mut mapped = BTreeSet::new();
+    let mut geometry = BTreeSet::new();
+    let mut budget = 100_000usize;
+    for calls in doc.0.values() {
+        if calls.iter().any(|c| {
+            matches!(
+                c.name,
+                "NEXT_ASSEMBLY_USAGE_OCCURRENCE"
+                    | "REPRESENTATION_RELATIONSHIP"
+                    | "SHAPE_REPRESENTATION_RELATIONSHIP"
+            )
+        }) {
+            return None;
+        }
+        let [definition] = calls.as_slice() else {
+            continue;
+        };
+        if definition.name != "SHAPE_DEFINITION_REPRESENTATION" {
+            continue;
+        }
+        let [pds, rep] = definition.args.as_slice() else {
+            return None;
+        };
+        let name = doc.product(pds.id()?)?;
+        if name.trim().is_empty()
+            || name.len() > 255
+            || name.contains(['/', '\\'])
+            || name.chars().any(char::is_control)
+        {
+            return None;
+        }
+        let id = rep.id()?;
+        if representations.contains_key(&id) {
+            return None;
+        }
+        let c = doc.call(id)?;
+        if !matches!(
+            c.name,
+            "SHAPE_REPRESENTATION" | "ADVANCED_BREP_SHAPE_REPRESENTATION"
+        ) {
+            return None;
+        }
+        let [Value::Text(_), Value::List(items), context] = c.args.as_slice() else {
+            return None;
+        };
+        let scale = doc.scale(context.id()?)?;
+        let mut local = Measure::default();
+        let mut children = Vec::new();
+        let mut unique = BTreeSet::new();
+        for item in items {
+            // representation.items is a SET. Repeated occurrences require
+            // distinct mapped items, even when they share a source shape.
+            if !unique.insert(item.id()?) {
+                return None;
+            }
+            geometry.insert(item.id()?);
+            let entity = doc.call(item.id()?)?;
+            match (entity.name, entity.args.as_slice()) {
+                ("MAPPED_ITEM", [Value::Text(_), map, target]) => {
+                    let [origin, source] = doc.entity(map.id()?, "REPRESENTATION_MAP")? else {
+                        return None;
+                    };
+                    let source = source.id()?;
+                    let [_, _, source_context] = doc.call(source)?.args.as_slice() else {
+                        return None;
+                    };
+                    if doc.scale(source_context.id()?)? != scale {
+                        return None;
+                    }
+                    let mut frame = doc.frame(target)? * doc.frame(origin)?.inverse();
+                    frame.position *= scale;
+                    mapped.insert(source);
+                    children.push((source, frame));
+                }
+                ("MANIFOLD_SOLID_BREP", [Value::Text(_), shell]) => {
+                    local.add(doc.solid(shell.id()?, &mut budget)?)
+                }
+                ("AXIS2_PLACEMENT_3D", _) => {
+                    doc.frame(item)?;
+                }
+                _ => return None,
+            }
+        }
+        local.volume *= scale.powi(3);
+        local.moment *= scale.powi(4);
+        representations.insert(
+            id,
+            Representation {
+                name: name.replace("''", "'"),
+                local,
+                children,
+            },
+        );
+    }
+    // A detached child must not silently disappear or become another
+    // free shape when its assembly relation was not understood.
+    for (id, calls) in &doc.0 {
+        for c in calls {
+            match c.name {
+                "MAPPED_ITEM" | "MANIFOLD_SOLID_BREP" if !geometry.contains(id) => return None,
+                name if name.ends_with("SHAPE_REPRESENTATION")
+                    && !representations.contains_key(id) =>
+                {
+                    return None
+                }
+                "BREP_WITH_VOIDS"
+                | "FACETED_BREP"
+                | "BOOLEAN_RESULT"
+                | "SHELL_BASED_SURFACE_MODEL" => return None,
+                name if name.ends_with("_SOLID") => return None,
+                _ => {}
+            }
+        }
+    }
+    let mut shapes = Vec::new();
+    let mut seen = BTreeSet::new();
+    for &id in representations.keys() {
+        if !mapped.contains(&id) {
+            visit(
+                id,
+                &representations,
+                &mut shapes,
+                &mut seen,
+                None,
+                Frame::IDENTITY,
+                0,
+            )?;
+        }
+    }
+    (!shapes.is_empty() && seen.len() == representations.len()).then_some(shapes)
+}

@@ -65,8 +65,8 @@ pub(super) fn parse(text: &str, quadratic: bool) -> Result<MeshData, Error> {
             }
             let header = row.to_ascii_uppercase();
             let name = parameter(&header, "NSET");
-            if name == Some("") {
-                return Err(Error::new(line, "missing node set name"));
+            if name.is_some_and(|n| n.is_empty() || n.contains('\0')) {
+                return Err(Error::new(line, "invalid node set name"));
             }
             section = match header.split(',').next().unwrap().trim() {
                 "*PART" => {

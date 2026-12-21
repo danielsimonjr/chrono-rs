@@ -1,7 +1,7 @@
 //! One independent visual model per Wasm instance.
 use super::geometry::{read_surface, DATA};
 use crate::{
-    assets::{Material, VisualModel},
+    assets::{Material, MeshBuffers, VisualModel},
     color::Color,
     geometry::Aabb,
     math::{Frame, Quat, Vec3},
@@ -38,10 +38,8 @@ pub extern "C" fn visual_mesh_add(vertices: usize, faces: usize, material: usize
     DATA.with_borrow(|data| {
         let mut input = data.as_slice();
         let mesh = read_surface(&mut input, vertices, faces, VisualModel::MAX_VERTICES)?;
-        if !input.is_empty() {
-            return None;
-        }
-        MODEL.with_borrow_mut(|model| model.add_mesh(mesh, material))
+        let colors = read_colors(input)?;
+        MODEL.with_borrow_mut(|model| model.add_colored_mesh(mesh, material, colors))
     })
     .map_or(-1, |id| id as i32)
 }
@@ -180,4 +178,102 @@ pub extern "C" fn visual_blender(owners: usize, bodies: usize, y_up: bool) -> us
         })
     })
     .unwrap_or(0)
+}
+
+fn read_colors(data: &[f64]) -> Option<Vec<Color>> {
+    let (colors, rest) = data.as_chunks::<3>();
+    if !rest.is_empty()
+        || colors.len() > VisualModel::MAX_VERTICES
+        || data.iter().any(|v| !(0.0..=1.0).contains(v))
+    {
+        return None;
+    }
+    Some(
+        colors
+            .iter()
+            .map(|&[r, g, b]| Color::new(r as f32, g as f32, b as f32))
+            .collect(),
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn visual_colors(id: usize) -> usize {
+    MODEL.with_borrow(|model| {
+        let Some(colors) = model.mesh_colors(id) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            for c in colors {
+                data.extend([c.r, c.g, c.b].map(f64::from));
+            }
+            data.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn visual_update(id: usize, heights: usize, has_colors: bool) -> bool {
+    DATA.with_borrow(|data| {
+        let Some((z, c)) = data.split_at_checked(heights) else {
+            return false;
+        };
+        if !has_colors && !c.is_empty() {
+            return false;
+        }
+        let Some(colors) = read_colors(c) else {
+            return false;
+        };
+        MODEL.with_borrow_mut(|model| {
+            model.update_mesh(
+                id,
+                (!z.is_empty()).then_some(z),
+                has_colors.then_some(&colors),
+            )
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn visual_modulate(id: usize, factor: f64, low: f64, high: f64) -> bool {
+    DATA.with_borrow(|data| {
+        let Some(colors) = read_colors(data) else {
+            return false;
+        };
+        let Ok(ramp) = colors.try_into() else {
+            return false;
+        };
+        MODEL.with_borrow_mut(|model| model.modulate_heights(id, factor, [low, high], ramp))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn visual_reset_mesh(id: usize) -> bool {
+    MODEL.with_borrow_mut(|model| model.reset_mesh(id))
+}
+
+// Reuse aligned f32 buffers. The wrapper copies them before the next update.
+thread_local! {
+    static BUFFERS: RefCell<MeshBuffers> = RefCell::new(MeshBuffers::default());
+}
+
+#[no_mangle]
+pub extern "C" fn visual_buffers(id: usize) -> usize {
+    BUFFERS.with_borrow_mut(|buffers| {
+        if MODEL.with_borrow(|model| model.write_mesh_buffers(id, buffers)) {
+            buffers.positions.len()
+        } else {
+            0
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn visual_buffer(which: u32) -> *const f32 {
+    BUFFERS.with_borrow(|b| match which {
+        0 => b.positions.as_flattened().as_ptr(),
+        1 => b.normals.as_flattened().as_ptr(),
+        2 => b.colors.as_flattened().as_ptr(),
+        _ => std::ptr::null(),
+    })
 }

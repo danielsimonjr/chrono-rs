@@ -132,3 +132,28 @@ fn quadratic_capacitor_and_invalid_electrodes() {
     assert!(electrostatics(&mesh, 1., &electrodes, 1., 100).is_err());
     assert!(electrostatics(&mesh, 1., &electrodes, 1e-9, 0).is_err());
 }
+
+#[test]
+fn independent_conductors_use_local_voltage_references() {
+    // The second tetrahedron is a star with three unit conductances.
+    // Its free center is at 1/3 V regardless of the first cell's potential.
+    let input = "*Node\n1,0,0,0\n2,1,0,0\n3,0,1,0\n4,0,0,1\n\
+        5,3,0,0\n6,4,0,0\n7,3,1,0\n8,3,0,1\n\
+        *Element,type=DC3D4\n1,1,2,3,4\n2,5,6,7,8\n\
+        *Nset,nset=HIGH\n1,2,3,4\n*Nset,nset=ONE\n6\n*Nset,nset=GROUND\n7,8";
+    let mesh = MeshData::abaqus(input).unwrap();
+    for electrodes in [
+        [("HIGH", 1e16), ("ONE", 1.), ("GROUND", 0.)],
+        [("GROUND", 0.), ("ONE", 1.), ("HIGH", 1e16)],
+    ] {
+        let result = electrostatics(&mesh, 6., &electrodes, 1e-12, 10).unwrap();
+        near(result.values[4], 1. / 3., 1e-14);
+        near(result.energy, 1. / 3., 1e-14);
+        near(result.charges["ONE"], 2. / 3., 1e-14);
+        near(result.charges["GROUND"], -2. / 3., 1e-14);
+        assert_eq!(result.charges["HIGH"], 0.);
+        assert_eq!(result.electric_field[0], Vec3::ZERO);
+    }
+    assert!(electrostatics(&mesh, 6., &[("ONE", 1.)], 1e-12, 10).is_err());
+    assert!(MeshData::abaqus(&input.replace("ONE", "O\0NE")).is_err());
+}

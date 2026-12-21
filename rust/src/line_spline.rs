@@ -63,8 +63,8 @@ pub struct Projection {
     pub converged: bool,
 }
 
-/// Chrono's two-way sampled distances. Both use the approximate ChLine
-/// projection and are sensitive to the parameterization of each curve.
+/// Chrono's sampled distances use the approximate ChLine projection
+/// and are sensitive to parameterization.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CurveDistance {
     pub mean: f64,
@@ -92,6 +92,12 @@ pub(crate) fn distance_samples(line: &(impl Line + ?Sized), samples: usize) -> O
     Some(points)
 }
 
+pub(crate) enum DistancePass {
+    Accumulate,
+    Symmetric,
+    Directed,
+}
+
 // Each Wasm curve owns a separate instance. Split the two directions at
 // the sample buffer so both passes can reuse the live native curve.
 pub(crate) fn distance_pass(
@@ -99,7 +105,7 @@ pub(crate) fn distance_pass(
     samples: usize,
     points: impl ExactSizeIterator<Item = Vec3>,
     mut totals: [f64; 2],
-    last: bool,
+    mode: DistancePass,
 ) -> Option<[f64; 2]> {
     distance_budget(target, samples)?;
     if !(samples..=samples + 1).contains(&points.len())
@@ -113,8 +119,10 @@ pub(crate) fn distance_pass(
         totals[0] += distance;
         totals[1] = totals[1].max(distance);
     }
-    if last {
-        totals[0] /= (samples * 2) as f64;
+    match mode {
+        DistancePass::Accumulate => (),
+        DistancePass::Symmetric => totals[0] /= (samples * 2) as f64,
+        DistancePass::Directed => totals[0] /= samples as f64,
     }
     totals[0].is_finite().then_some(totals)
 }
@@ -131,9 +139,37 @@ pub trait Line {
     /// adds a sample. Each direction allows one million projection evaluations.
     fn curve_distance(&self, other: &dyn Line, samples: usize) -> Option<CurveDistance> {
         let targets = distance_samples(other, samples)?;
-        let totals = distance_pass(self, samples, targets.into_iter(), [0.; 2], false)?;
+        let totals = distance_pass(
+            self,
+            samples,
+            targets.into_iter(),
+            [0.; 2],
+            DistancePass::Accumulate,
+        )?;
         let targets = distance_samples(self, samples)?;
-        let [mean, maximum] = distance_pass(other, samples, targets.into_iter(), totals, true)?;
+        let [mean, maximum] = distance_pass(
+            other,
+            samples,
+            targets.into_iter(),
+            totals,
+            DistancePass::Symmetric,
+        )?;
+        Some(CurveDistance { mean, maximum })
+    }
+
+    /// ChLine::CurveSegmentDist and CurveSegmentDistMax. Sample only
+    /// `other` on `[0,1)` and project its points onto `self`. Chrono
+    /// accepts any line as the sampled segment. Duration, rounding and
+    /// evaluation limits follow [Self::curve_distance], dividing by N.
+    fn segment_distance(&self, other: &dyn Line, samples: usize) -> Option<CurveDistance> {
+        let points = distance_samples(other, samples)?;
+        let [mean, maximum] = distance_pass(
+            self,
+            samples,
+            points.into_iter(),
+            [0.; 2],
+            DistancePass::Directed,
+        )?;
         Some(CurveDistance { mean, maximum })
     }
 

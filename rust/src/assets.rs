@@ -23,6 +23,9 @@ impl Material {
 struct Shape {
     mesh: TriangleMesh,
     bounds: Aabb,
+    colors: Vec<Color>,
+    original_geometry: Option<(Vec<crate::math::Vec3>, Aabb)>,
+    original_colors: Option<Vec<Color>>,
     material: usize,
     visible: bool,
 }
@@ -104,7 +107,20 @@ impl VisualModel {
     }
 
     pub fn add_mesh(&mut self, mesh: TriangleMesh, material: usize) -> Option<usize> {
+        self.add_colored_mesh(mesh, material, Vec::new())
+    }
+
+    /// RGB per vertex, or empty to use the shared material.
+    pub fn add_colored_mesh(
+        &mut self,
+        mesh: TriangleMesh,
+        material: usize,
+        colors: Vec<Color>,
+    ) -> Option<usize> {
         self.materials.get(material)?;
+        if !mutable::valid_colors(&colors, mesh.vertices().len()) {
+            return None;
+        }
         let id = self.shapes.len();
         let vertices = self.vertices.checked_add(mesh.vertices().len())?;
         let faces = self.faces.checked_add(mesh.faces().len())?;
@@ -118,6 +134,9 @@ impl VisualModel {
         self.shapes.push(Shape {
             mesh,
             bounds,
+            colors,
+            original_geometry: None,
+            original_colors: None,
             material,
             visible: true,
         });
@@ -210,3 +229,6 @@ impl VisualModel {
 
 mod blender;
 pub use blender::BlenderExport;
+
+mod mutable;
+pub use mutable::MeshBuffers;

@@ -19,6 +19,8 @@ mkdir -p "$out"
 cp "$target/wasm32-unknown-unknown/release/chrono_rs.wasm" LICENSE "$out/"
 printf "\nlibccd (scalar intersection test)\n\n" >> "$out/LICENSE"
 cat rust/libccd-LICENSE >> "$out/LICENSE"
+printf "\nSEA-Stack (vertical potential-flow calculations)\n\n" >> "$out/LICENSE"
+cat rust/seastack-LICENSE >> "$out/LICENSE"
 if [ "$runtime" = true ]; then
     # Static imports, plus the lazy particle emitter and WebGPU solver.
     cp rust/web/chrono.mjs rust/web/loads.mjs rust/web/image.mjs \

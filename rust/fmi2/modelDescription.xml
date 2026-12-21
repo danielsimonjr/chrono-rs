@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<fmiModelDescription fmiVersion="2.0" modelName="Chrono HMMWV 4WD dynamometer"
+    guid="{1ae9590c-bc9c-45c5-b9fc-019749b33634}" numberOfEventIndicators="0"
+    description="Fixed housing, open differentials, bare rims. Positive wheel spin about +Y.">
+  <CoSimulation modelIdentifier="chrono_drive" canHandleVariableCommunicationStepSize="true"/>
+  <UnitDefinitions>
+    <Unit name="s"><BaseUnit s="1"/></Unit>
+    <Unit name="Nm"><BaseUnit kg="1" m="2" s="-2"/></Unit>
+    <Unit name="rad/s"><BaseUnit rad="1" s="-1"/></Unit>
+  </UnitDefinitions>
+  <DefaultExperiment startTime="0" stepSize="0.001"/>
+  <ModelVariables>
+    <ScalarVariable name="step_size" valueReference="0" causality="parameter" variability="fixed" initial="exact">
+      <Real unit="s" start="0.001"/>
+    </ScalarVariable>
+    <ScalarVariable name="driveshaft_torque" valueReference="1" causality="input" variability="continuous">
+      <Real unit="Nm" start="0"/>
+    </ScalarVariable>
+    <ScalarVariable name="wheel_FL.moment.y" valueReference="2" causality="input" variability="continuous">
+      <Real unit="Nm" start="0"/>
+    </ScalarVariable>
+    <ScalarVariable name="wheel_FR.moment.y" valueReference="3" causality="input" variability="continuous">
+      <Real unit="Nm" start="0"/>
+    </ScalarVariable>
+    <ScalarVariable name="wheel_RL.moment.y" valueReference="4" causality="input" variability="continuous">
+      <Real unit="Nm" start="0"/>
+    </ScalarVariable>
+    <ScalarVariable name="wheel_RR.moment.y" valueReference="5" causality="input" variability="continuous">
+      <Real unit="Nm" start="0"/>
+    </ScalarVariable>
+    <ScalarVariable name="driveshaft_speed" valueReference="6" causality="output" variability="continuous" initial="exact">
+      <Real unit="rad/s" start="0"/>
+    </ScalarVariable>
+    <ScalarVariable name="wheel_FL.ang_vel.y" valueReference="7" causality="output" variability="continuous" initial="exact">
+      <Real unit="rad/s" start="0"/>
+    </ScalarVariable>
+    <ScalarVariable name="wheel_FR.ang_vel.y" valueReference="8" causality="output" variability="continuous" initial="exact">
+      <Real unit="rad/s" start="0"/>
+    </ScalarVariable>
+    <ScalarVariable name="wheel_RL.ang_vel.y" valueReference="9" causality="output" variability="continuous" initial="exact">
+      <Real unit="rad/s" start="0"/>
+    </ScalarVariable>
+    <ScalarVariable name="wheel_RR.ang_vel.y" valueReference="10" causality="output" variability="continuous" initial="exact">
+      <Real unit="rad/s" start="0"/>
+    </ScalarVariable>
+  </ModelVariables>
+  <ModelStructure>
+    <Outputs>
+      <Unknown index="7" dependencies=""/>
+      <Unknown index="8" dependencies=""/>
+      <Unknown index="9" dependencies=""/>
+      <Unknown index="10" dependencies=""/>
+      <Unknown index="11" dependencies=""/>
+    </Outputs>
+  </ModelStructure>
+</fmiModelDescription>

@@ -91,8 +91,10 @@ fn number(value: &str, angle: bool) -> Option<f64> {
         return None;
     }
     let n = raw.parse::<f64>().ok()?;
-    n.is_finite()
-        .then_some(if degrees { n.to_radians() } else { n })
+    let n = if degrees { n.to_radians() } else { n };
+    // Reject underflow as well as overflow. A subnormal positive mass or
+    // moment can produce an infinite reciprocal in the very first step.
+    (n.is_normal() || (n == 0. && !raw.bytes().any(|b| matches!(b, b'1'..=b'9')))).then_some(n)
 }
 
 #[derive(Default)]
@@ -288,18 +290,21 @@ impl Model {
             {
                 return None;
             }
-            // The two absolute-frame initializers in ChParserAdams use the
-            // first COM-local marker as a world frame. Require identity COM I.
-            if matches!(kind, Kind::Revolute | Kind::Spherical)
-                && model.parts[parts[0]].com != Frame::IDENTITY
-            {
-                return None;
-            }
+            // The absolute-frame initializers in ChParserAdams use marker I
+            // for both frames, including its quaternion sign.
+            let frames = if matches!(kind, Kind::Revolute | Kind::Spherical) {
+                if model.parts[parts[0]].com != Frame::IDENTITY {
+                    return None;
+                }
+                [a, a]
+            } else {
+                [a, b]
+            };
             model.joints.push(Attachment {
                 id: key.to_owned(),
                 kind,
                 parts,
-                frames: [a, b],
+                frames,
             });
         }
         Some(model)
