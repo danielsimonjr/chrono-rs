@@ -253,3 +253,114 @@ fn rotating_translation_uses_predicted_center_only_for_rebound() {
         near(scene.bodies[1].velocity, Vec3::Z * outgoing);
     }
 }
+
+#[test]
+fn translating_and_rotating_support_matches_chrono_in_both_orders() {
+    let mut rows = include_str!("fea-bullet-twist.csv").lines();
+    let law = SurfaceMaterial {
+        friction: 0.,
+        restitution: 0.5,
+    };
+    let settings = Projection {
+        stabilization: 0.75,
+        max_recovery_speed: 1. / 256.,
+        solver: chrono_rs::solver::ChronoPsor {
+            max_iterations: 4,
+            ..Default::default()
+        },
+    };
+    for spin in [-1., 1.] {
+        for floor in 0..2 {
+            let row: Vec<f64> = rows
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|field| field.parse().unwrap())
+                .collect();
+            assert_eq!(row.len(), 54);
+            assert_eq!(row[..3], [spin, floor as f64, 1.]);
+            let xyz = |i: usize| Vec3::new(row[i], row[i + 1], row[i + 2]);
+
+            // Chrono approximates imposed motion with 1e24 mass and inertia.
+            // The prescribed Rust body keeps its ordinary mass and inertia.
+            let mut bodies = Scene::new().bodies;
+            bodies[0].velocity += Vec3::X;
+            bodies[0].angular_velocity = Vec3::Y * spin;
+            bodies.swap(0, floor);
+            let result = Mesh::new(Vec3::ZERO)
+                .step_rigid_stack_kinematic(
+                    DT,
+                    &mut bodies,
+                    &[],
+                    &[[R, R / 8.]; 2],
+                    &[law; 2],
+                    &[(0, 0x7fff); 2],
+                    &[floor == 0, floor == 1],
+                    0.,
+                    settings,
+                    &mut RigidTriangleHistory::default(),
+                )
+                .unwrap();
+            assert_eq!(result.pairs.len(), 1);
+            let hit = result.pairs[0];
+            assert_eq!(hit.bodies, [0, 1]);
+            assert_eq!(hit.faces, [0, 0]);
+            // CSV reports floor to tip even when the tip was inserted first.
+            let points = [hit.point_a, hit.point_b];
+            let sign = if floor == 0 { 1. } else { -1. };
+            near(hit.force * sign, xyz(3));
+            assert!((hit.distance - row[6]).abs() < 1e-13);
+            near(hit.normal * sign, xyz(7));
+            near(points[floor], xyz(10));
+            near(points[1 - floor], xyz(13));
+
+            for (slot, id) in [floor, 1 - floor].into_iter().enumerate() {
+                let base = 16 + 19 * slot;
+                let body = &bodies[id];
+                let force = if id == 0 { -hit.force } else { hit.force };
+                // GetContactTorque uses the updated center.
+                let torque = (points[id] - body.position).cross(force);
+                near(force, xyz(base));
+                near(torque, xyz(base + 3));
+                near(body.position, xyz(base + 6));
+                assert!((body.rotation.w - row[base + 9]).abs() < 1e-13);
+                near(body.rotation.vector(), xyz(base + 10));
+                near(body.velocity, xyz(base + 13));
+                near(body.angular_velocity, xyz(base + 16));
+            }
+        }
+    }
+    assert!(rows.next().is_none());
+}
+
+#[test]
+fn combined_motion_requires_rebound_strictly_above_threshold() {
+    for spin in [-1., 1.] {
+        let rebound = 0.5 * (V + (G + spin) * DT);
+        for (threshold, speed) in [(rebound, V), (rebound - 1e-10, V + rebound)] {
+            let mut scene = Scene::new();
+            scene.bodies[0].velocity += Vec3::X;
+            scene.bodies[0].angular_velocity = Vec3::Y * spin;
+            let law = SurfaceMaterial {
+                friction: 0.,
+                restitution: 0.5,
+            };
+            scene
+                .mesh
+                .step_rigid_stack_kinematic(
+                    DT,
+                    &mut scene.bodies,
+                    &[],
+                    &[[R, R / 8.]; 2],
+                    &[law; 2],
+                    &[(0, 0x7fff); 2],
+                    &[true, false],
+                    threshold,
+                    Projection::default(),
+                    &mut scene.history,
+                )
+                .unwrap();
+            near(scene.bodies[1].velocity, Vec3::Z * speed);
+        }
+    }
+}

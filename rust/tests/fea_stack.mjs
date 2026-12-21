@@ -588,16 +588,46 @@ assert.deepEqual(withinBudget.contacts, []);
 
 // The incoming arm has zero X component. Translation moves the center
 // by dt before restitution samples the speed at that same world point.
+async function twistImpact(spin, reverse, options) {
+    const mesh = await createMesh(module);
+    const floor = { vertices: two[1].vertices, faces, mass: 8, inertia: [2, 3, 4],
+        velocity: [1, 0, 1 / 4], angularVelocity: [0, spin, 0] };
+    const tip = { vertices: [[0, 0, 0], [1, 0, 1], [0, 1, 1]], faces,
+        mass: 8, inertia: [2, 3, 4], position: [0, 0, 1 / 8] };
+    return mesh.stepRigidStackKinematic(
+        dt, reverse ? [tip, floor] : [floor, tip], [], Array(2).fill([1 / 16, 1 / 128]),
+        Array(2).fill({ friction: 0, restitution: 0.5 }), Array(2).fill([0, 0x7fff]),
+        [!reverse, reverse], { ...options, bounceThreshold: 0 });
+}
+
 for (const spin of [-1, 1]) {
-    const stack = await truss();
-    const floor = { ...two[1], velocity: [1, 0, 0.25], angularVelocity: [0, spin, 0] };
-    const tip = { ...two[1], position: [0, 0, 1 / 8],
-        vertices: [[0, 0, 0], [1, 0, 1], [0, 1, 1]] };
-    const impact = stack.stepRigidStackKinematic(dt, [floor, tip], [],
-        Array(2).fill([1 / 16, 1 / 128]),
-        Array(2).fill({ friction: 0, restitution: 0.5 }),
-        Array(2).fill([0, 0x7fff]), [true, false], { bounceThreshold: 0 });
+    const impact = await twistImpact(spin, false);
     assert.equal(impact.pairs.length, 1);
     const expected = 0.25 + 0.5 * (0.25 + spin * dt);
     assert.ok(Math.abs(impact.bodies[1].velocity[2] - expected) < 1e-12);
+}
+
+// Compare the four-sweep C++ result in both insertion orders.
+const twist = await readFile(new URL("fea-bullet-twist.csv", import.meta.url), "utf8");
+const trials = twist.trim().split("\n").map(line => line.split(",").map(Number));
+assert.equal(trials.length, 4);
+for (const [i, row] of trials.entries()) {
+    const [spin, reverse, count] = row;
+    assert.deepEqual([spin, reverse, count], [i < 2 ? -1 : 1, i % 2, 1]);
+    const { bodies, pairs, contacts, selfContacts } = await twistImpact(spin, Boolean(reverse), projection);
+    assert.deepEqual([pairs.length, contacts.length, selfContacts.length], [count, 0, 0]);
+    const [pair] = pairs;
+    assert.deepEqual(pair.bodies, [0, 1]);
+    const oriented = v => reverse ? v.map(x => -x) : v;
+    const points = [pair.pointA, pair.pointB];
+    const actual = [...oriented(pair.force), pair.distance, ...oriented(pair.normal),
+        ...points[reverse], ...points[1 - reverse]];
+    for (const id of [reverse, 1 - reverse]) {
+        const body = bodies[id];
+        actual.push(...wrench(id, body.position, contacts, pairs), ...body.position,
+            ...body.rotation, ...body.velocity, ...body.angularVelocity);
+    }
+    assert.equal(row.length, 3 + actual.length);
+    actual.forEach((value, j) => assert.ok(Math.abs(value - row[j + 3]) < 2e-12,
+        `spin ${spin}, reverse ${reverse}, field ${j + 3}: ${value} vs ${row[j + 3]}`));
 }
