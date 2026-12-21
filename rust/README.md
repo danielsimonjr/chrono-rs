@@ -2044,6 +2044,16 @@ Every free force component must be below tolerance. A failed solve
 preserves the original state, including velocities. Apply large loads
 in smaller increments if a full correction would invert a solid.
 
+To advance linked nodes together by one linearized implicit Euler step,
+call `mesh.stepChronoLinks(dt, [[a, b]])` or Rust
+`mesh.step_chrono_links(dt, &[[a, b]])?`. Supply the pairs each step.
+The returned array contains one world force (N) per pair, acting on
+the first endpoint. Reversing a pair reverses the reported force.
+Initial gaps close at up to 0.6 m/s per world coordinate. The solver
+uses the incoming element forces and solves the link impulses together
+with the free velocities. An empty list runs the ordinary Chrono
+implicit step. Errors leave the nodes and clock unchanged.
+
 To hold two nodes at the same position during equilibrium, call
 `mesh.solveStaticLinks([[a, b]], 50, 1e-10)` or Rust
 `mesh.solve_static_links(&[[a, b]], 50, 1e-10)?`. The links apply only

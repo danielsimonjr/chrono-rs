@@ -2208,11 +2208,32 @@ pub extern "C" fn mesh_static_faces(count: usize, max_iterations: i32, tolerance
 /// Read pairs from DATA, replace with XYZ reactions and return correction count.
 #[no_mangle]
 pub extern "C" fn mesh_static_links(count: usize, max_iterations: i32, tolerance: f64) -> i32 {
+    if max_iterations <= 0 {
+        return -1;
+    }
+    mesh_node_links(count, |m, links| {
+        m.solve_static_links(links, max_iterations as usize, tolerance)
+    })
+}
+
+/// Read ordered node pairs and replace them with force triples on success.
+#[no_mangle]
+pub extern "C" fn mesh_step_chrono_links(dt: f64, count: usize) -> i32 {
+    mesh_node_links(count, |m, links| {
+        m.step_chrono_links(dt, links)
+            .map(|forces| (forces.len(), forces))
+    })
+}
+
+fn mesh_node_links(
+    count: usize,
+    solve: impl FnOnce(
+        &mut Mesh,
+        &[[usize; 2]],
+    ) -> Result<(usize, Vec<Vec3>), crate::truss::AnalysisError>,
+) -> i32 {
     DATA.with_borrow_mut(|data| {
-        if max_iterations <= 0
-            || count.checked_mul(2) != Some(data.len())
-            || data.try_reserve_exact(count).is_err()
-        {
+        if count.checked_mul(2) != Some(data.len()) || data.try_reserve_exact(count).is_err() {
             return -1;
         }
         let mut links = Vec::with_capacity(count);
@@ -2222,8 +2243,7 @@ pub extern "C" fn mesh_static_links(count: usize, max_iterations: i32, tolerance
             };
             links.push([a, b]);
         }
-        let result = MESH
-            .with_borrow_mut(|m| m.solve_static_links(&links, max_iterations as usize, tolerance));
+        let result = MESH.with_borrow_mut(|m| solve(m, &links));
         let Ok((iterations, forces)) = result else {
             return -1;
         };

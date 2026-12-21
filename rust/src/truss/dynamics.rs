@@ -1,4 +1,4 @@
-//! Linearized implicit Euler for meshes coupled to moving rigid frames.
+//! Linearized implicit Euler for linked nodes and moving rigid frames.
 use super::{
     frame::FrameRow, AnalysisError, Assembly, CsrMatrix, Error, FrameLink, Mesh, StaticBody, Vec3,
 };
@@ -16,7 +16,71 @@ pub struct DynamicBody {
     pub angular_velocity: Vec3,
 }
 
+// ChSystem clamps bilateral position recovery independently per coordinate.
+fn recovery(gap: f64, dt: f64) -> Result<f64, Error> {
+    if !gap.is_finite() {
+        return Err(Error::NonFinite);
+    }
+    Ok((gap / dt).clamp(-0.6, 0.6))
+}
+
 impl Mesh {
+    /// Advance one Chrono linearized implicit Euler step with node coincidence
+    /// constraints. Return world forces on the first endpoints in link order.
+    /// Each connected component must be acyclic with at most one fixed node.
+    pub fn step_chrono_links(
+        &mut self,
+        dt: f64,
+        links: &[[usize; 2]],
+    ) -> Result<Vec<Vec3>, AnalysisError> {
+        if links.is_empty() {
+            self.step_chrono_implicit(dt)?;
+            return Ok(Vec::new());
+        }
+        let time = self.time + dt;
+        if !time.is_finite() || time <= self.time || !dt.recip().is_finite() {
+            return Err(Error::InvalidStep.into());
+        }
+        self.validate_links(links)?;
+        self.check_independent_links(links)?;
+        let Assembly {
+            bases,
+            mut rhs,
+            mut entries,
+            ..
+        } = self.assemble_system(Some(dt), &[], true)?;
+        let impulses = rhs.len();
+        for &[a, b] in links {
+            let gap = self.nodes[b].position - self.nodes[a].position;
+            for (j, delta) in [gap.x, gap.y, gap.z].into_iter().enumerate() {
+                let row = rhs.len();
+                rhs.push(recovery(delta, dt)?);
+                for (id, sign) in [(a, 1.), (b, -1.)] {
+                    if let Some(base) = bases[id] {
+                        entries.push((row, base + j, sign));
+                        entries.push((base + j, row, sign));
+                    }
+                }
+            }
+        }
+        let solution = CsrMatrix::from_triplets(rhs.len(), entries)?
+            .factor_lu()?
+            .solve(&rhs)?;
+        // With +Jᵀ in the velocity equation the multipliers are negative impulses.
+        let forces: Vec<_> = solution[impulses..]
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|&[x, y, z]| -Vec3::new(x, y, z) / dt)
+            .collect();
+        if !forces.iter().all(|v| v.is_finite()) {
+            return Err(Error::NonFinite.into());
+        }
+        self.accept_solution(Some(dt), &[], bases, &solution)?;
+        self.time = time;
+        Ok(forces)
+    }
+
     /// Advance mesh nodes and rigid bodies together by one Chrono linearized
     /// implicit Euler step. Return world forces on nodes in attachment order,
     /// using the incoming orientation for consistency with the solved impulses.
@@ -120,12 +184,8 @@ impl Mesh {
             let point = self.nodes[link.node].position;
             let (axis, spin) = b.jacobian(point, link.axis);
             let gap = axis.dot(b.frame.transform_point(link.origin) - point);
-            if !gap.is_finite() {
-                return Err(Error::NonFinite.into());
-            }
             let row = rhs.len();
-            // ChSystem clamps bilateral position recovery in each link coordinate.
-            rhs.push((gap / dt).clamp(-0.6, 0.6));
+            rhs.push(recovery(gap, dt)?);
             let mut block = |base: usize, v: Vec3| {
                 for (j, value) in [v.x, v.y, v.z].into_iter().enumerate() {
                     if value != 0. {
