@@ -16,6 +16,8 @@
 # OUT/compounds.csv splits both supports along opposite diagonals.
 # OUT/margins.csv gives each split support and the skin its own sweep
 # radius and collision envelope while keeping both interfaces tangent.
+# OUT/filtered.csv uses the three-body format. Only the bottom body
+# excludes the middle body, so the other interfaces should match cpp.csv.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -99,8 +101,14 @@ struct Report : ChContactContainer::ReportContactCallback {
 enum class Split { None, Lower, Both };
 
 template<int n>
-void run(double mu, int count, Split split = Split::None, bool margins = false) {
+void run(double mu, const std::string& mode) {
     constexpr bool self = n == 6;
+    const bool filtered = mode == "--filtered";
+    const int count = mode == "--three" || filtered ? 3 : 2;
+    const int active = filtered ? 2 : count;
+    const bool margins = mode == "--margins";
+    const Split split = mode == "--compound" ? Split::Lower :
+                        (mode == "--compounds" || margins) ? Split::Both : Split::None;
     const double rigid_envelope[] = {1./64., margins ? 1./128. : 1./64., 1./64.};
     const double rigid_sweep[] = {margins ? 1./16. : 3./32., margins ? 1./8. : 3./32., 3./32.};
     const double node_envelope = margins ? 1./256. : 1./128.;
@@ -151,6 +159,12 @@ void run(double mu, int count, Split split = Split::None, bool margins = false) 
         for (int i = 1; i <= level; ++i)
             z -= rigid_sweep[i-1] + rigid_sweep[i];
         body->SetPos({0., 0., z});
+        if (filtered && level == 2) {
+            body->GetCollisionModel()->SetFamily(1);
+            body->GetCollisionModel()->DisallowCollisionsWith(2);
+        } else if (filtered && level == 1) {
+            body->GetCollisionModel()->SetFamily(2);
+        }
         body->EnableCollision(true);
         sys.AddBody(body);
         supports.push_back(body);
@@ -230,6 +244,18 @@ void run(double mu, int count, Split split = Split::None, bool margins = false) 
             if (supports[j]->GetCollisionModel()->GetEnvelope() != rigid_envelope[count-1-j])
                 throw std::runtime_error("Unexpected collision envelope");
         }
+        if (filtered) {
+            auto bottom = supports[0]->GetCollisionModel();
+            auto middle = supports[1]->GetCollisionModel();
+            if (bottom->GetFamily() != 1 || middle->GetFamily() != 2 ||
+                bottom->CollidesWith(2) || !middle->CollidesWith(1) ||
+                !bottom->CollidesWith(0) || !middle->CollidesWith(0))
+                throw std::runtime_error("Unexpected collision families");
+            const auto& free = supports[0];
+            if (free->GetPos() != ChVector3d(0., 0., -3./8.) || free->GetPosDt() != VNULL ||
+                free->GetRot() != QUNIT || free->GetAngVelLocal() != VNULL)
+                throw std::runtime_error("Filtered body moved");
+        }
         sys.GetContactContainer()->ReportAllContacts(report);
         const auto& hits = report->hits;
         if (sys.GetNumContacts() != hits.size() || solver->GetIterations() != 4)
@@ -256,8 +282,8 @@ void run(double mu, int count, Split split = Split::None, bool margins = false) 
             if (hits.size() != 4 + xyz)
                 throw std::runtime_error("Unexpected two-quad contact timing");
         } else {
-            const int last_node_hit = count == 2 ? 44 : 45;
-            if (hits.size() != 3 * (count - 1) + (step <= last_node_hit ? 3 : 0))
+            const int last_node_hit = active == 2 ? 44 : 45;
+            if (hits.size() != 3 * (active - 1) + (step <= last_node_hit ? 3 : 0))
                 throw std::runtime_error("Unexpected contact timing");
         }
         std::array<ChVector3d, n> loads{};
@@ -281,9 +307,9 @@ void run(double mu, int count, Split split = Split::None, bool margins = false) 
         for (size_t k = 0; k < hits.size(); ++k) {
             const auto& hit = hits[k];
             if (!self) {
-                const int expected_pair = split == Split::Both ? (k < 4 ? 2 : 1) : count - int(k / 3);
+                const int expected_pair = split == Split::Both ? (k < 4 ? 2 : 1) : active - int(k / 3);
                 // Four sweeps leave the first corner unloaded in the taller stack.
-                const bool initial_slack = count == 3 && step == 1 && k == 0;
+                const bool initial_slack = active == 3 && step == 1 && k == 0;
                 if (hit.pair != expected_pair || (step <= 32 && (hit.fn > 0.) == initial_slack) ||
                     (hit.pair == 1 && step > 32 && hit.fn != 0.))
                     throw std::runtime_error("Unexpected pair order or loading");
@@ -368,15 +394,12 @@ void run(double mu, int count, Split split = Split::None, bool margins = false) 
 
 int main(int argc, char** argv) {
     const std::string mode = argc == 2 ? argv[1] : "";
-    const bool margins = mode == "--margins";
-    const Split split = mode == "--compound" ? Split::Lower :
-                        (mode == "--compounds" || margins) ? Split::Both : Split::None;
     std::cout << std::setprecision(17);
     for (double mu : {0., .5}) {
         if (mode == "--self")
-            run<6>(mu, 2);
+            run<6>(mu, mode);
         else
-            run<3>(mu, mode == "--three" ? 3 : 2, split, margins);
+            run<3>(mu, mode);
     }
 }
 CPP
@@ -389,3 +412,7 @@ CPP
 "$out/stack" --compound > "$out/compound.csv"
 "$out/stack" --compounds > "$out/compounds.csv"
 "$out/stack" --margins > "$out/margins.csv"
+"$out/stack" --filtered > "$out/filtered.csv"
+# Removing only the excluded body's 19 columns must recover the original trajectory.
+awk -F, 'BEGIN {OFS=","} {for(i=NF-56; i<=NF-19; i++) $i=$(i+19); NF-=19; print}' \
+    "$out/filtered.csv" | cmp - "$out/cpp.csv"

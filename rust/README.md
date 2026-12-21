@@ -2667,6 +2667,36 @@ method. Each value must be nonnegative and finite in single precision.
 Each rigid radius plus the deformable radius must be positive. Changing
 any margin resets contact tracking on the next successful step.
 
+### Filtering collisions in a stack
+
+Use `Mesh::step_rigid_stack_filtered` or `mesh.stepRigidStackFiltered`
+to control which bodies collide. Pass a filter for each body and a
+final filter for all deformable faces after the materials. A filter is
+a Rust tuple or JavaScript array containing a family number (0–14)
+and a 15-bit mask. Bit k allows collisions with family k. Both masks
+must allow the other family. A zero mask disables all contacts for that
+participant while it continues moving.
+
+For example, the lower plate can ignore the upper plate while both
+remain eligible to contact the deformable surface.
+
+```js
+const filters = [
+    [1, 0x7fff & ~(1 << 2)],
+    [2, 0x7fff],
+    [0, 0x7fff],
+];
+const filtered = mesh.stepRigidStackFiltered(
+    1 / 128, plates, [[0, 1, 2]], margins, surfaces, filters,
+);
+plates = filtered.bodies;
+```
+
+Clear the bit for the deformable surface’s own family to suppress
+self-contact. Changing a filter starts fresh contact tracking. All
+`[0, 0x7fff]` entries give the default unfiltered behavior. The Wasm
+budget still counts possible face pairs before filtering.
+
 ### Tracking contact order across frames
 
 For a pair of deforming surfaces that separate and return, keep one

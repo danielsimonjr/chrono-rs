@@ -607,20 +607,22 @@ impl TriangleProxies {
         bounds: &[Aabb],
         prefix: usize,
     ) -> Option<&[(usize, usize)]> {
-        self.update(bounds, prefix, |_| {})?;
+        self.update(bounds, prefix, |_, _| true, |_| {})?;
         Some(&self.manifolds)
     }
 
     /// Return broadphase pairs in dispatch order, before child manifolds
     /// are allocated. Notify the caller in the actual cyclic cleanup order.
     /// Starting a fresh registration discards all slots without callbacks.
+    /// The caller starts fresh whenever collision filters change.
     pub(crate) fn advance_dispatch(
         &mut self,
         bounds: &[Aabb],
         prefix: usize,
+        allow: impl Fn(usize, usize) -> bool,
         on_release: impl FnMut((usize, usize)),
     ) -> Option<&[(usize, usize)]> {
-        self.update(bounds, prefix, on_release)?;
+        self.update(bounds, prefix, allow, on_release)?;
         Some(&self.order)
     }
 
@@ -628,6 +630,7 @@ impl TriangleProxies {
         &mut self,
         bounds: &[Aabb],
         prefix: usize,
+        allow: impl Fn(usize, usize) -> bool,
         mut on_release: impl FnMut((usize, usize)),
     ) -> Option<()> {
         let n = bounds.len();
@@ -675,7 +678,7 @@ impl TriangleProxies {
                 let pair = (id.min(i), id.max(i));
                 // Bullet counts overlap callbacks even when filtering
                 // prevents the corresponding pair from entering the cache.
-                if pair.1 >= prefix && cached.insert(pair) {
+                if pair.1 >= prefix && allow(pair.0, pair.1) && cached.insert(pair) {
                     if order.len() >= crate::geometry::CollisionMesh::MAX_ELEMENTS {
                         return None;
                     }
@@ -836,7 +839,7 @@ mod tests {
         let mut dispatcher = proxies.clone();
         let mut released = Vec::new();
         let raw = dispatcher
-            .advance_dispatch(&bounds, 0, |pair| released.push(pair))
+            .advance_dispatch(&bounds, 0, |_, _| true, |pair| released.push(pair))
             .unwrap();
         let contacts = proxies.advance(&bounds).unwrap().to_vec();
         assert_eq!(released, [(0, 1)]);
@@ -878,13 +881,33 @@ mod tests {
     }
 
     #[test]
+    fn filtered_triangle_dispatch_retains_every_proxy_before_pair_allocation() {
+        let mut proxies = TriangleProxies::default();
+        // All 65,703 pairs overlap. Only two are allowed, so the pair
+        // cache stays bounded while all 363 leaves participate in traversal.
+        let bounds = [interval(0.); 363];
+        let pairs = proxies
+            .advance_dispatch(
+                &bounds,
+                0,
+                |a, b| matches!((a, b), (5, 8) | (1, 362)),
+                |_| unreachable!(),
+            )
+            .unwrap();
+        assert_eq!(pairs, [(5, 8), (1, 362)]);
+        assert_eq!(proxies.tree.as_ref().unwrap().leaf_count(), bounds.len());
+    }
+
+    #[test]
     fn dispatch_releases_multiple_pairs_in_cleanup_order_only_once() {
         let mut proxies = TriangleProxies::default();
         let mut bounds = [interval(0.), interval(0.25), interval(0.5), interval(4.)];
         let mut released = Vec::new();
         let mut release = |pair| released.push(pair);
         assert_eq!(
-            proxies.advance_dispatch(&bounds, 0, &mut release).unwrap(),
+            proxies
+                .advance_dispatch(&bounds, 0, |_, _| true, &mut release)
+                .unwrap(),
             [(0, 1), (1, 2), (0, 2)]
         );
         // Move two leaves together: (0,1) survives, new pairs fill the
@@ -893,7 +916,9 @@ mod tests {
         bounds[1] = interval(4.5);
         for _ in 0..2 {
             assert_eq!(
-                proxies.advance_dispatch(&bounds, 0, &mut release).unwrap(),
+                proxies
+                    .advance_dispatch(&bounds, 0, |_, _| true, &mut release)
+                    .unwrap(),
                 [(0, 1), (1, 3), (0, 3)]
             );
         }

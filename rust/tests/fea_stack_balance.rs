@@ -41,7 +41,7 @@ fn momentum(mesh: &Mesh, plates: &[RigidMesh]) -> (Vec3, Vec3) {
     (linear, angular)
 }
 
-fn impact(restitution: f64, threshold: f64) -> f64 {
+fn layers() -> Mesh {
     let mut mesh = Mesh::new(Vec3::ZERO);
     // Each layer is a free triangle. Offset the upper one to load the
     // interior of the lower face, so the reaction must distribute to its nodes.
@@ -55,6 +55,11 @@ fn impact(restitution: f64, threshold: f64) -> f64 {
         }
     }
 
+    mesh
+}
+
+fn impact(restitution: f64, threshold: f64) -> f64 {
+    let mut mesh = layers();
     let mut plates = [plate(2., -0.1875, 8.), plate(1., 0., 12.)];
     plates[0].velocity = Vec3::Z;
     let (initial_p, initial_l) = momentum(&mesh, &plates);
@@ -260,6 +265,128 @@ fn check_compound_pair(mut upper: RigidMesh, active: usize, margins: Option<[[f6
         assert!((lower_spin + orbital + angular).norm() < 1e-11);
         if active != 0 {
             assert!(lower_spin.norm() > 1e-4);
+        }
+    }
+}
+
+#[test]
+fn one_sided_masks_match_removing_the_vetoed_surfaces() {
+    const ALL: u16 = 0x7fff;
+    const SKIN: u16 = 1 << 14;
+    const FACES: [[usize; 3]; 2] = [[0, 1, 2], [3, 4, 5]];
+    let dt = 1. / 128.;
+    let mut scene = layers();
+    // Each of the three interfaces is closing, even with no force transmitted
+    // by the other two. A remote triangle stands in for an entirely hidden skin.
+    for id in 3..6 {
+        scene.set_load(id, -Vec3::Z * 64.).unwrap();
+    }
+    for p in [Vec3::ZERO, Vec3::X, Vec3::Y] {
+        scene.add_node(p + Vec3::Z * 8., true).unwrap();
+    }
+    let mut plates = [plate(2., -0.1875, 8.), plate(1., 0., 12.)];
+    plates[0].velocity = Vec3::Z * 2.;
+    plates[1].velocity = Vec3::Z;
+    let margins = [
+        [3. / 32., 1. / 64.],
+        [3. / 32., 1. / 64.],
+        [1. / 32., 1. / 128.],
+    ];
+    let laws = [SurfaceMaterial {
+        friction: 0.,
+        restitution: 0.,
+    }; 3];
+
+    // Body 0, body 1, and the skin have families 0, 1, and 14 respectively.
+    // Each row isolates a family, testing a veto by either partner.
+    for ([a, b, skin], [pair, interface, internal]) in [
+        ([ALL, ALL & !SKIN, ALL & !SKIN], [true, false, false]),
+        ([ALL, ALL, ALL & !2 & !SKIN], [true, false, false]),
+        ([ALL & !2, ALL, ALL & !SKIN], [false, true, false]),
+        ([ALL, ALL & !1, ALL & !SKIN], [false, true, false]),
+        ([ALL, 0, ALL], [false, false, true]),
+        ([ALL, 0, 0], [false, false, false]),
+    ] {
+        let filters = [(0, a), (1, b), (14, skin)];
+        let mut mesh = scene.clone();
+        let mut bodies = plates.clone();
+        let hits = mesh
+            .step_rigid_stack_filtered(
+                dt,
+                &mut bodies,
+                &FACES,
+                &margins,
+                &laws,
+                &filters,
+                0.01,
+                Projection::default(),
+                &mut RigidTriangleHistory::default(),
+            )
+            .unwrap();
+        assert_eq!(hits.pairs.iter().any(|hit| hit.force.z.abs() > 1e-6), pair);
+        assert_eq!(
+            hits.surface
+                .rigid
+                .iter()
+                .any(|(_, hit)| hit.force.z.abs() > 1e-6),
+            interface
+        );
+        assert_eq!(
+            hits.surface.internal.iter().any(|(_, f)| f.z.abs() > 1e-6),
+            internal
+        );
+
+        // Reference without filters: move unused plate geometry away, leaving
+        // the mass and initial motion intact, and supply only the active faces.
+        let mut reference = scene.clone();
+        let mut supports = plates.clone();
+        for (id, body) in supports.iter_mut().enumerate() {
+            if !pair && (id == 0 || !interface) {
+                for vertex in &mut body.vertices {
+                    *vertex += Vec3::X * (16. * (id + 1) as f64);
+                }
+            }
+        }
+        let faces: &[[usize; 3]] = if internal {
+            &FACES
+        } else if interface {
+            &FACES[..1]
+        } else {
+            &[[6, 7, 8]]
+        };
+        let expected = reference
+            .step_rigid_stack_with_margins(
+                dt,
+                &mut supports,
+                faces,
+                &margins,
+                &laws,
+                0.01,
+                Projection::default(),
+                &mut RigidTriangleHistory::default(),
+            )
+            .unwrap();
+        assert_eq!(hits, expected, "filters {filters:?}");
+        for (body, support) in bodies.iter().zip(&supports) {
+            assert_eq!(body.position, support.position, "filters {filters:?}");
+            assert_eq!(body.rotation, support.rotation, "filters {filters:?}");
+            assert_eq!(body.velocity, support.velocity, "filters {filters:?}");
+            assert_eq!(
+                body.angular_velocity, support.angular_velocity,
+                "filters {filters:?}"
+            );
+        }
+        assert_eq!(mesh.time(), reference.time());
+        for id in 0..9 {
+            let (node, expected) = (mesh.node(id).unwrap(), reference.node(id).unwrap());
+            assert_eq!(
+                node.position, expected.position,
+                "filters {filters:?}, node {id}"
+            );
+            assert_eq!(
+                node.velocity, expected.velocity,
+                "filters {filters:?}, node {id}"
+            );
         }
     }
 }

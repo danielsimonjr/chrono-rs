@@ -765,7 +765,7 @@ impl CollisionMesh {
             &[(self.clone(), frame)],
             |id| [[rigid, envelopes[0]], [xyz, envelopes[1]]][id],
             history,
-            false,
+            None,
         )?;
         Some((
             hits.into_iter().map(|([_, i, j], h)| ([i, j], h)).collect(),
@@ -791,7 +791,7 @@ impl CollisionMesh {
                 [radii[side], envelopes[side]]
             },
             Some(history),
-            false,
+            None,
         )
         .map(|(hits, next, _)| (hits, next))
     }
@@ -818,6 +818,35 @@ impl CollisionMesh {
         margins: &[[f64; 2]],
         history: &RigidTriangleHistory,
     ) -> Option<(BodyHits, RigidTriangleHistory, RigidPairHits)> {
+        self.stack_query(rigid, margins, &[], history)
+    }
+
+    /// Each (family, mask) entry corresponds to the same entry in margins.
+    /// A new filter configuration must start with an empty history.
+    pub(crate) fn multiple_xyz_stack_filtered(
+        &self,
+        rigid: &[(CollisionMesh, Frame)],
+        margins: &[[f64; 2]],
+        filters: &[(u8, u16)],
+        history: &RigidTriangleHistory,
+    ) -> Option<(BodyHits, RigidTriangleHistory, RigidPairHits)> {
+        if filters.len() != rigid.len() + 1
+            || filters
+                .iter()
+                .any(|&(family, mask)| family >= 15 || mask > 0x7fff)
+        {
+            return None;
+        }
+        self.stack_query(rigid, margins, filters, history)
+    }
+
+    fn stack_query(
+        &self,
+        rigid: &[(CollisionMesh, Frame)],
+        margins: &[[f64; 2]],
+        filters: &[(u8, u16)],
+        history: &RigidTriangleHistory,
+    ) -> Option<(BodyHits, RigidTriangleHistory, RigidPairHits)> {
         if !(2..=256).contains(&rigid.len())
             || margins.len() != rigid.len() + 1
             || margins[..rigid.len()]
@@ -826,7 +855,7 @@ impl CollisionMesh {
         {
             return None;
         }
-        self.xyz_query(rigid, |id| margins[id], Some(history), true)
+        self.xyz_query(rigid, |id| margins[id], Some(history), Some(filters))
     }
 
     fn xyz_query(
@@ -834,7 +863,7 @@ impl CollisionMesh {
         rigid: &[(CollisionMesh, Frame)],
         surface: impl Fn(usize) -> [f64; 2],
         history: Option<&RigidTriangleHistory>,
-        stack: bool,
+        stack_filters: Option<&[(u8, u16)]>,
     ) -> Option<(BodyHits, RigidTriangleHistory, RigidPairHits)> {
         let split = rigid.len();
         if split > Self::MAX_ELEMENTS {
@@ -868,8 +897,13 @@ impl CollisionMesh {
         charge(&mut remaining, self.vertices().len() + self.faces().len())?;
         xyz_order::append_xyz(&mut bounds, self, margins[split])?;
         let (mut dispatch, pairs) = if let Some(h) = history {
-            let excluded = if stack { 0 } else { split };
-            let (d, p) = xyz_order::Dispatch::begin(h, excluded, &bounds)?;
+            let excluded = if stack_filters.is_some() { 0 } else { split };
+            let (d, p) = xyz_order::Dispatch::begin(
+                h,
+                excluded,
+                stack_filters.unwrap_or_default(),
+                &bounds,
+            )?;
             (Some(d), p)
         } else {
             // Stateless one-body queries visit skin faces in index order.
@@ -1570,6 +1604,7 @@ mod tests {
         history: &RigidTriangleHistory,
         bottom_z: f64,
         reversed: bool,
+        filters: Option<&[(u8, u16)]>,
     ) -> (
         Vec<(crate::geometry::SurfacePair, Contact)>,
         RigidTriangleHistory,
@@ -1598,9 +1633,11 @@ mod tests {
             patches.reverse();
         }
         let skin = CollisionMesh::from_nodes(patches.concat(), vec![[0, 1, 2], [3, 4, 5]]).unwrap();
-        let (external, next, bodies) = skin
-            .multiple_xyz_stack_contacts(&rigid, [D; 2], [0.; 2], history)
-            .unwrap();
+        let (external, next, bodies) = match filters {
+            Some(f) => skin.multiple_xyz_stack_filtered(&rigid, &[[D, 0.]; 3], f, history),
+            None => skin.multiple_xyz_stack_contacts(&rigid, [D; 2], [0.; 2], history),
+        }
+        .unwrap();
         let internal = skin
             .indexed_xyz_contacts(None, [0.; 2], [D; 2], None)
             .unwrap();
@@ -1608,6 +1645,63 @@ mod tests {
             next.ordered_contacts(external, internal, rigid.len(), bodies),
             next,
         )
+    }
+
+    #[test]
+    fn mixed_stack_masks_filter_both_directions_and_all_skin_faces() {
+        use crate::geometry::SurfacePair::{Bodies, Internal, Rigid};
+        let pair = Bodies(0, 1, 0, 0);
+        let external = Rigid(1, 0, 0);
+        let internal = Internal(0, 1);
+        let (lower, upper, skin) = (1, 1 << 7, 1 << 14);
+        for (masks, expected) in [
+            (
+                [upper, lower | skin, upper | skin],
+                vec![&pair, &external, &internal],
+            ),
+            ([0, lower | skin, upper | skin], vec![&external, &internal]),
+            ([upper, skin, upper | skin], vec![&external, &internal]),
+            ([upper, lower, upper | skin], vec![&pair, &internal]),
+            ([upper, lower | skin, skin], vec![&pair, &internal]),
+            ([upper, lower | skin, upper], vec![&pair, &external]),
+            ([0; 3], vec![]),
+        ] {
+            let filters = [(0, masks[0]), (7, masks[1]), (14, masks[2])];
+            let mut history = RigidTriangleHistory::default();
+            for _ in 0..2 {
+                let (hits, next) = mixed_stack(&history, 0., false, Some(&filters));
+                assert_eq!(next.order.len(), expected.len());
+                assert_eq!(hits.len(), 3 * expected.len());
+                for (triplet, kind) in hits.as_chunks::<3>().0.iter().zip(&expected) {
+                    assert!(triplet.iter().all(|(got, _)| got == *kind));
+                }
+                history = next;
+            }
+        }
+    }
+
+    #[test]
+    fn stack_filters_require_one_valid_entry_per_body_and_one_for_the_skin() {
+        let panel = point();
+        let rigid = [(panel.clone(), I), (panel.clone(), I)];
+        let valid = |f: &[(u8, u16)]| {
+            panel
+                .multiple_xyz_stack_filtered(
+                    &rigid,
+                    &[[D, 0.]; 3],
+                    f,
+                    &RigidTriangleHistory::default(),
+                )
+                .is_some()
+        };
+        assert!(valid(&[(14, 0x7fff); 3]));
+        assert!(!valid(&[]));
+        assert!(!valid(&[(0, 1); 2]));
+        assert!(!valid(&[(0, 1); 4]));
+        for bad in [(15, 0), (255, 1), (0, 0x8000), (1, 0xffff)] {
+            assert!(!valid(&[bad, (0, 0), (0, 0)]));
+            assert!(!valid(&[(0, 0), (0, 0), bad]));
+        }
     }
 
     #[test]
@@ -1625,7 +1719,7 @@ mod tests {
             (0., vec![&internal, &external, &pair]),
             (0., vec![&internal, &external, &pair]),
         ] {
-            let (hits, next) = mixed_stack(&history, z, false);
+            let (hits, next) = mixed_stack(&history, z, false, None);
             assert_eq!(hits.len(), 3 * expected.len());
             for (triplet, kind) in hits.as_chunks::<3>().0.iter().zip(expected) {
                 let s = if kind == &pair {
@@ -1653,7 +1747,7 @@ mod tests {
         use crate::geometry::SurfacePair::{Bodies, Internal, Rigid};
         // When the lower skin panel registers last, its query visits
         // the upper skin panel before the neighboring rigid body.
-        let (hits, _) = mixed_stack(&RigidTriangleHistory::default(), 0., true);
+        let (hits, _) = mixed_stack(&RigidTriangleHistory::default(), 0., true, None);
         assert_eq!(hits.len(), 9);
         for (triplet, (kind, normal)) in hits.as_chunks::<3>().0.iter().zip([
             (Bodies(0, 1, 0, 0), -Vec3::Z),
