@@ -2605,14 +2605,22 @@ deformable surface. The second uses 0.35 and 0.25. Self-contact uses
 0.35 and 0.4. The result includes both `contacts` and `selfContacts`.
 The plates exclude each other.
 
-### Two rigid triangles carrying a deformable surface
+### Rigid triangles carrying a deformable surface
 
-Use `Mesh::step_rigid_stack` or `mesh.stepRigidStack` to enable contact
-between two rigid bodies in the deformable solve. The arguments match
-`stepRigidMeshesWithMaterials`, with exactly two indexed bodies and one
-face per body. The first radius and envelope apply to both rigid bodies.
-The second radius and envelope apply to the deformable faces. Supply
-three materials in body order with the deformable material last.
+Use `Mesh::step_rigid_stack` or `mesh.stepRigidStack` to include collisions
+between rigid bodies in the deformable solve. The arguments match
+`stepRigidMeshesWithMaterials`. Supply 2–256 indexed bodies with one
+face each. The first radius and envelope apply to all rigid bodies.
+The second radius and envelope apply to the deformable faces. Provide
+one material per body in registration order and the deformable material
+last. Each rigid pair uses the smaller friction and restitution of its
+own two materials, independently of the deformable material.
+
+WebAssembly budgets four contact points per possible pair across all
+bodies and deformable faces. For a combined count of N, the maximum is
+2 × N × (N − 1) points. The 33,333-point budget allows at most 129
+bodies and faces combined. The iteration budget may lower this limit.
+A rejected step leaves the state unchanged.
 
 Rust returns `StackContacts` with the usual `MultipleContacts` in
 `surface` and the rigid pair records in `pairs`. JavaScript adds `pairs`

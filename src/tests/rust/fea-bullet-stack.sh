@@ -7,6 +7,8 @@
 # and witnesses in bottom-to-top order. Both rigid bodies then contribute
 # force, torque about updated center, position, rotation wxyz, speed and
 # local angular velocity, starting with the lower body.
+# OUT/three.csv adds another rigid triangle underneath. Its contacts
+# with the middle triangle use pair ID 3, and its state comes first.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -22,6 +24,7 @@ cat > "$out/stack.cpp" <<'CPP'
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "chrono/collision/ChCollisionShapeTriangleMesh.h"
@@ -51,7 +54,7 @@ struct Hit {
 
 struct Report : ChContactContainer::ReportContactCallback {
     ChContactTriangleXYZ* upper;
-    ChBody* lower[2];
+    std::vector<ChBody*> lower;
     std::vector<Hit> hits;
     bool OnReportContact(const ChVector3d& a, const ChVector3d& b, const ChMatrix33<>& plane,
                          double distance, double, const ChVector3d& reaction, const ChVector3d&,
@@ -59,11 +62,16 @@ struct Report : ChContactContainer::ReportContactCallback {
         if (offset != 3 * static_cast<int>(hits.size()))
             throw std::runtime_error("Unexpected solver order");
         Hit hit;
-        if (first == lower[1] && second == upper)
-            hit.pair = 1;
-        else if (first == lower[0] && second == lower[1])
-            hit.pair = 2;
-        else
+        hit.pair = 0;
+        ChContactable* higher = upper;
+        for (int j = lower.size() - 1; j >= 0; --j) {
+            if (first == lower[j] && second == higher) {
+                hit.pair = lower.size() - j;
+                break;
+            }
+            higher = lower[j];
+        }
+        if (hit.pair == 0)
             throw std::runtime_error("Unexpected contact pair");
         hit.fn = reaction.x();
         hit.ft = std::hypot(reaction.y(), reaction.z());
@@ -79,7 +87,7 @@ struct Report : ChContactContainer::ReportContactCallback {
     }
 };
 
-void run(double mu) {
+void run(double mu, int count) {
     constexpr int n = 3;
     constexpr double rigid_envelope = 1./64.;
     constexpr double node_envelope = 1./128.;
@@ -102,24 +110,23 @@ void run(double mu) {
     auto material = std::make_shared<ChContactMaterialNSC>();
     material->SetFriction(mu);
     material->SetRestitution(0.f);
-    constexpr double mass[2] = {8., 12.};
-    constexpr double inertia[2] = {2., 4.};
-    std::array<std::shared_ptr<ChBody>, 2> supports;
-    for (int j = 0; j < 2; ++j) {
+    // Index the dimensions from the top down, but register bottom first.
+    constexpr double mass[] = {12., 8., 16.};
+    constexpr double inertia[] = {4., 2., 8.};
+    std::vector<std::shared_ptr<ChBody>> supports;
+    for (int level = count-1; level >= 0; --level) {
         auto ground = std::make_shared<ChTriangleMeshConnected>();
-        if (j == 0)
-            ground->AddTriangle({-2.,-2.,0.}, {4.,-2.,0.}, {-2.,4.,0.});
-        else
-            ground->AddTriangle({-1.,-1.,0.}, {2.,-1.,0.}, {-1.,2.,0.});
+        const double r = level + 1.;
+        ground->AddTriangle({-r,-r,0.}, {2*r,-r,0.}, {-r,2*r,0.});
         auto body = std::make_shared<ChBody>();
-        body->SetMass(mass[j]);
-        body->SetInertiaXX({inertia[j], inertia[j], inertia[j]});
+        body->SetMass(mass[level]);
+        body->SetInertiaXX({inertia[level], inertia[level], inertia[level]});
         body->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(material, ground, false, false, 3./32.));
-        if (j == 0)
-            body->SetPos({0., 0., -3./16.});
+        if (level > 0)
+            body->SetPos({0., 0., -3.*level/16.});
         body->EnableCollision(true);
         sys.AddBody(body);
-        supports[j] = body;
+        supports.push_back(body);
     }
     ChCollisionModel::SetDefaultSuggestedEnvelope(node_envelope);
     auto mesh = std::make_shared<ChMesh>();
@@ -169,9 +176,9 @@ void run(double mu) {
             const auto axis = (nodes[i+n]->GetPos() - nodes[i]->GetPos()).GetNormalized();
             applied[i] = nodes[i]->GetForce() + axis * (step == 1 ? 0. : bars[i]->GetCurrentForce());
         }
-        std::array<ChVector3d, 2> center, speed, spin;
-        std::array<ChQuaternion<>, 2> rotation;
-        for (int j = 0; j < 2; ++j) {
+        std::array<ChVector3d, 3> center, speed, spin;
+        std::array<ChQuaternion<>, 3> rotation;
+        for (int j = 0; j < count; ++j) {
             center[j] = supports[j]->GetPos();
             speed[j] = supports[j]->GetPosDt();
             spin[j] = supports[j]->GetAngVelLocal();
@@ -181,36 +188,39 @@ void run(double mu) {
             throw std::runtime_error("Step failed");
         auto report = std::make_shared<Report>();
         report->upper = triangles.at(0).get();
-        for (int j = 0; j < 2; ++j) {
-            report->lower[j] = supports[j].get();
+        for (int j = 0; j < count; ++j) {
+            report->lower.push_back(supports[j].get());
             if (supports[j]->GetCollisionModel()->GetEnvelope() != rigid_envelope ||
                 report->upper->GetCollisionModel()->GetEnvelope() != node_envelope)
                 throw std::runtime_error("Unexpected collision envelope");
         }
         sys.GetContactContainer()->ReportAllContacts(report);
         const auto& hits = report->hits;
-        if (sys.GetNumContacts() != hits.size() || hits.size() != (step <= 44 ? 6 : 3) ||
+        const int last_node_hit = count == 2 ? 44 : 45;
+        const int expected = 3 * (count - 1) + (step <= last_node_hit ? 3 : 0);
+        if (sys.GetNumContacts() != hits.size() || hits.size() != expected ||
             solver->GetIterations() != 4)
             throw std::runtime_error("Unexpected contact or sweep count");
         std::array<ChVector3d, n> loads{};
-        std::array<ChVector3d, 2> force{}, torque{}, incoming{};
+        std::array<ChVector3d, 3> force{}, torque{}, incoming{};
         auto accumulate = [&](int j, const ChVector3d& point, const ChVector3d& load) {
             force[j] += load;
             torque[j] += Vcross(point - supports[j]->GetPos(), load);
             incoming[j] += Vcross(point - center[j], load);
         };
-        // Bullet reports the three rigid pairs of witnesses first. The
-        // upper body receives impulses from both interfaces in one solve.
+        // Each interface contributes three witnesses in bottom-up order.
+        // Four sweeps leave the very first corner unloaded in the taller stack.
         for (size_t k = 0; k < hits.size(); ++k) {
             const auto& hit = hits[k];
-            if (hit.pair != (k < 3 ? 2 : 1) || (step <= 32 && hit.fn <= 0.) ||
+            const bool initial_slack = count == 3 && step == 1 && k == 0;
+            if (hit.pair != count - int(k / 3) || (step <= 32 && (hit.fn > 0.) == initial_slack) ||
                 (hit.pair == 1 && step > 32 && hit.fn != 0.))
                 throw std::runtime_error("Unexpected pair order or loading");
-            if (hit.pair == 2) {
-                accumulate(0, hit.low, -hit.force);
-                accumulate(1, hit.high, hit.force);
+            const int j = count - hit.pair;
+            accumulate(j, hit.low, -hit.force);
+            if (hit.pair > 1) {
+                accumulate(j + 1, hit.high, hit.force);
             } else {
-                accumulate(1, hit.low, -hit.force);
                 double u, v;
                 bool inside;
                 ChVector3d projected;
@@ -241,7 +251,7 @@ void run(double mu) {
                 std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
         }
         sys.GetContactContainer()->ComputeContactForces();
-        for (int j = 0; j < 2; ++j) {
+        for (int j = 0; j < count; ++j) {
             const auto& floor = supports[j];
             const auto floor_force = floor->GetContactForce();
             const auto floor_torque = floor->GetContactTorque();
@@ -250,8 +260,9 @@ void run(double mu) {
             for (const auto& v : {floor_force, floor_torque})
                 std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
             // The solver uses the incoming lever arm and local angular velocities.
-            const auto dp = mass[j] * (floor->GetPosDt() - speed[j]);
-            const auto dl = inertia[j] * (floor->GetAngVelLocal() - spin[j]);
+            const int level = count - 1 - j;
+            const auto dp = mass[level] * (floor->GetPosDt() - speed[j]);
+            const auto dl = inertia[level] * (floor->GetAngVelLocal() - spin[j]);
             if (!((dp - dt * force[j]).Length() < 1e-11 && (dl - dt * rotation[j].RotateBack(incoming[j])).Length() < 1e-11))
                 throw std::runtime_error("Unexpected floor impulse");
             const auto p = floor->GetPos();
@@ -267,13 +278,15 @@ void run(double mu) {
         throw std::runtime_error("Unexpected friction");
 }
 
-int main() {
+int main(int argc, char** argv) {
+    const bool three = argc == 2 && std::string(argv[1]) == "--three";
     std::cout << std::setprecision(17);
     for (double mu : {0., .5})
-        run(mu);
+        run(mu, three ? 3 : 2);
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$out/stack.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/stack"
 "$out/stack" > "$out/cpp.csv"
+"$out/stack" --three > "$out/three.csv"

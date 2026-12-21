@@ -797,7 +797,7 @@ impl CollisionMesh {
         envelopes: [f64; 2],
         history: &RigidTriangleHistory,
     ) -> Option<(BodyHits, RigidTriangleHistory)> {
-        if rigid.len() != 2 || rigid.iter().any(|(mesh, _)| mesh.faces().len() != 1) {
+        if !RigidTriangleHistory::valid_stack(rigid) {
             return None;
         }
         self.xyz_query(rigid, radii, envelopes, Some(history), true)
@@ -1336,7 +1336,7 @@ mod tests {
 
     #[test]
     fn stack_reports_physical_rigid_witnesses_before_skin_contacts() {
-        use crate::geometry::{coupled_rigid_contacts, SurfacePair};
+        use crate::geometry::SurfacePair;
         let panel = |s: f64| {
             triangle([
                 Vec3::new(-s, -s, 0.),
@@ -1360,7 +1360,12 @@ mod tests {
         let mut history = RigidTriangleHistory::default();
         for gap in [0., D / 4., 1., 0.] {
             rigid[0].1.position.z = -2. * radius - gap;
-            let pair = coupled_rigid_contacts(&rigid, radius, envelope).unwrap();
+            let (skin_hits, next) = skin
+                .multiple_xyz_stack_contacts(&rigid, [radius, D], [envelope, D / 4.], &history)
+                .unwrap();
+            let pair = next
+                .coupled_rigid_contacts(&rigid, radius, envelope)
+                .unwrap();
             assert_eq!(pair.len(), if gap < 1. { 3 } else { 0 });
             let count = pair.len();
             for (id, hit) in &pair {
@@ -1370,9 +1375,6 @@ mod tests {
                 assert_eq!(hit.point_a.z, -radius - gap);
                 assert_eq!(hit.point_b.z, -radius);
             }
-            let (skin_hits, next) = skin
-                .multiple_xyz_stack_contacts(&rigid, [radius, D], [envelope, D / 4.], &history)
-                .unwrap();
             let merged = next.ordered_contacts(skin_hits, Vec::new(), 2, pair);
             assert_eq!(merged.len(), count + 1);
             if history.order.is_empty() {
@@ -1383,8 +1385,70 @@ mod tests {
             }
             history = next;
         }
-        assert!(coupled_rigid_contacts(&rigid[..1], radius, envelope).is_none());
-        assert!(coupled_rigid_contacts(&rigid, radius, f64::NAN).is_none());
+        assert!(history
+            .coupled_rigid_contacts(&rigid[..1], radius, envelope)
+            .is_none());
+        assert!(history
+            .coupled_rigid_contacts(&rigid, radius, f64::NAN)
+            .is_none());
+    }
+
+    #[test]
+    fn sparse_stack_dispatches_only_registered_pairs_without_renumbering() {
+        let floor = triangle([
+            Vec3::new(-2., -2., 0.),
+            Vec3::new(2., -2., 0.),
+            Vec3::Y * 2.,
+        ]);
+        let tip = point();
+        let mut rigid: Vec<_> = (0..256)
+            .map(|i| {
+                (
+                    floor.clone(),
+                    Frame::new(Vec3::X * (10. * i as f64), Quat::IDENTITY),
+                )
+            })
+            .collect();
+        // Register a pair with a higher first ID before the last body
+        // discovers body zero. Sorting the IDs would reverse this order.
+        rigid[7] = (
+            tip.clone(),
+            Frame::new(rigid[2].1.position + Vec3::Z * D, Quat::IDENTITY),
+        );
+        rigid[255] = (tip, Frame::new(Vec3::Z * D, Quat::IDENTITY));
+        let skin = triangle([
+            Vec3::Z * 10.,
+            Vec3::X + Vec3::Z * 10.,
+            Vec3::Y + Vec3::Z * 10.,
+        ]);
+        let mut history = RigidTriangleHistory::default();
+        for _ in 0..2 {
+            let (skin_hits, next) = skin
+                .multiple_xyz_stack_contacts(&rigid, [D; 2], [0.; 2], &history)
+                .unwrap();
+            assert!(skin_hits.is_empty());
+            let hits = next.coupled_rigid_contacts(&rigid, D, 0.).unwrap();
+            assert_eq!(
+                hits.iter().map(|(ids, _)| *ids).collect::<Vec<_>>(),
+                [[2, 7, 0, 0], [0, 255, 0, 0]]
+            );
+            assert_eq!(hits[0].1.point_a, Vec3::X * 20. + Vec3::Z * D);
+            assert_eq!(hits[1].1.point_a, Vec3::Z * D);
+            history = next;
+        }
+        // The filtered path has identical bounds but no rigid-pair slots.
+        let (_, filtered) = skin
+            .multiple_xyz_contacts(&rigid, [D; 2], [0.; 2], &RigidTriangleHistory::default())
+            .unwrap();
+        assert!(filtered
+            .coupled_rigid_contacts(&rigid, D, 0.)
+            .unwrap()
+            .is_empty());
+        rigid.push((floor, I));
+        assert!(history.coupled_rigid_contacts(&rigid, D, 0.).is_none());
+        assert!(skin
+            .multiple_xyz_stack_contacts(&rigid, [D; 2], [0.; 2], &history)
+            .is_none());
     }
 
     #[test]

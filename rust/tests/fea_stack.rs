@@ -13,8 +13,8 @@ const FACES: [[usize; 3]; 1] = [[0, 1, 2]];
 const RADII: [f64; 2] = [3. / 32., 1. / 32.];
 const ENVELOPES: [f64; 2] = [1. / 64., 1. / 128.];
 
-fn scene() -> (Mesh, [RigidMesh; 2]) {
-    let support = |scale: f64, z, mass, moment| RigidMesh {
+fn support(scale: f64, z: f64, mass: f64, moment: f64) -> RigidMesh {
+    RigidMesh {
         vertices: vec![
             Vec3::new(-1., -1., 0.) * scale,
             Vec3::new(2., -1., 0.) * scale,
@@ -27,7 +27,10 @@ fn scene() -> (Mesh, [RigidMesh; 2]) {
         rotation: Quat::IDENTITY,
         velocity: Vec3::ZERO,
         angular_velocity: Vec3::ZERO,
-    };
+    }
+}
+
+fn scene() -> (Mesh, [RigidMesh; 2]) {
     let mut mesh = Mesh::new(Vec3::ZERO);
     let tips = [
         Vec3::new(0., 0., 0.125),
@@ -48,11 +51,11 @@ fn scene() -> (Mesh, [RigidMesh; 2]) {
     )
 }
 
-fn materials(friction: f64) -> [SurfaceMaterial; 3] {
-    [SurfaceMaterial {
+fn material(friction: f64, restitution: f64) -> SurfaceMaterial {
+    SurfaceMaterial {
         friction,
-        restitution: 0.,
-    }; 3]
+        restitution,
+    }
 }
 
 fn advance(
@@ -83,12 +86,26 @@ fn advance(
 
 #[test]
 fn support_stack_matches_chrono_motion_order_and_reactions() {
-    let mut rows = include_str!("fea-bullet-stack.csv").lines();
+    replay(include_str!("fea-bullet-stack.csv"), 2);
+}
+
+#[test]
+fn three_supports_match_chrono_motion_order_and_reactions() {
+    replay(include_str!("fea-bullet-stack-three.csv"), 3);
+}
+
+fn replay(csv: &str, size: usize) {
+    let mut rows = csv.lines();
     for mu in [0., 0.5] {
-        let (mut mesh, mut bodies) = scene();
+        let (mut mesh, upper) = scene();
+        let mut bodies = upper.to_vec();
+        if size == 3 {
+            bodies.insert(0, support(3., -3. / 8., 16., 8.));
+        }
+        let laws = vec![material(mu, 0.); size + 1];
         let mut history = RigidTriangleHistory::default();
-        let mut contacts = [0; 3];
-        let mut loaded = [0; 3];
+        let mut contacts = vec![0; size + 1];
+        let mut loaded = vec![0; size + 1];
         for step in 1..=64 {
             let row: Vec<f64> = rows
                 .next()
@@ -117,15 +134,16 @@ fn support_stack_matches_chrono_motion_order_and_reactions() {
             let incoming = bodies.clone();
             let mut free = mesh.clone();
             free.step(DT).unwrap();
-            let result = advance(&mut mesh, &mut bodies, &materials(mu), &mut history).unwrap();
+            let result = advance(&mut mesh, &mut bodies, &laws, &mut history).unwrap();
             assert_eq!(mesh.time(), row[2]);
             assert!(result.surface.internal.is_empty());
-            assert_eq!(result.pairs.len(), 3);
-            assert_eq!(result.surface.rigid.len(), if step <= 44 { 3 } else { 0 });
+            assert_eq!(result.pairs.len(), 3 * (size - 1));
+            let last = if size == 2 { 44 } else { 45 };
+            assert_eq!(result.surface.rigid.len(), if step <= last { 3 } else { 0 });
             let count = result.pairs.len() + result.surface.rigid.len();
             assert_eq!(count as f64, row[21], "friction {mu}, step {step}");
             let end = 22 + 14 * count;
-            assert_eq!(row.len(), end + 2 * 19);
+            assert_eq!(row.len(), end + size * 19);
             let mut impulse = Vec3::ZERO;
             for id in 0..3 {
                 let node = mesh.node(id).unwrap();
@@ -133,9 +151,9 @@ fn support_stack_matches_chrono_motion_order_and_reactions() {
                 vector(6 + 6 * id, node.velocity, 1e-13);
                 impulse += (node.velocity - free.node(id).unwrap().velocity) * node.mass;
             }
-            let mut force = [Vec3::ZERO; 2];
-            let mut torque = [Vec3::ZERO; 2];
-            let mut incoming_torque = [Vec3::ZERO; 2];
+            let mut force = vec![Vec3::ZERO; size];
+            let mut torque = vec![Vec3::ZERO; size];
+            let mut incoming_torque = vec![Vec3::ZERO; size];
             // The velocity solve uses the incoming COM. Chrono reports
             // torque about the updated COM at the same witness.
             let mut apply = |id: usize, point: Vec3, load: Vec3| {
@@ -143,21 +161,24 @@ fn support_stack_matches_chrono_motion_order_and_reactions() {
                 torque[id] += (point - bodies[id].position).cross(load);
                 incoming_torque[id] += (point - incoming[id].position).cross(load);
             };
+            let pair_count = result.pairs.len();
             let mut pair = result.pairs.into_iter();
             let mut surface = result.surface.rigid.into_iter();
             let mut tip_force = Vec3::ZERO;
             for i in 0..count {
                 let base = 22 + 14 * i;
-                // ChContactContainerNSC reports all rigid pairs first,
-                // followed by the upper support against the free nodes.
-                let (id, load, gap, normal, a, b) = if i < 3 {
+                // Both fixtures report the rigid pairs before the top
+                // support against the nodes. Codes count down from the
+                // lowest interface (size) to the deformable face (1).
+                let (id, load, gap, normal, a, b) = if i < pair_count {
                     let hit = pair.next().unwrap();
-                    assert_eq!(hit.bodies, [0, 1]);
+                    let [lower, upper] = hit.bodies;
+                    assert_eq!(upper, lower + 1);
                     assert_eq!(hit.faces, [0, 0]);
-                    apply(0, hit.point_a, -hit.force);
-                    apply(1, hit.point_b, hit.force);
+                    apply(lower, hit.point_a, -hit.force);
+                    apply(upper, hit.point_b, hit.force);
                     (
-                        2,
+                        size - lower,
                         hit.force,
                         hit.distance,
                         hit.normal,
@@ -166,12 +187,12 @@ fn support_stack_matches_chrono_motion_order_and_reactions() {
                     )
                 } else {
                     let (id, hit) = surface.next().unwrap();
-                    assert_eq!(id, 1);
+                    assert_eq!(id, size - 1);
                     assert_eq!((hit.rigid_face, hit.face), (0, FACES[0]));
                     apply(id, hit.point_a, -hit.force);
                     tip_force += hit.force;
                     (
-                        id,
+                        1,
                         hit.force,
                         hit.distance,
                         hit.normal,
@@ -214,8 +235,20 @@ fn support_stack_matches_chrono_motion_order_and_reactions() {
             }
             assert!(impulse.norm() < 1e-13);
         }
-        assert_eq!(contacts, [0, 132, 192]);
-        assert_eq!(loaded, [0, 96, if mu == 0. { 160 } else { 102 }]);
+        if size == 2 {
+            assert_eq!(contacts, [0, 132, 192]);
+            assert_eq!(loaded, [0, 96, if mu == 0. { 160 } else { 102 }]);
+        } else {
+            assert_eq!(contacts, [0, 135, 192, 192]);
+            assert_eq!(
+                loaded,
+                if mu == 0. {
+                    [0, 96, 170, 191]
+                } else {
+                    [0, 96, 158, 168]
+                }
+            );
+        }
     }
     assert!(rows.next().is_none());
 }
@@ -229,6 +262,95 @@ fn assert_same_mesh(actual: &Mesh, expected: &Mesh) {
             (a.position, a.velocity, a.load),
             (b.position, b.velocity, b.load)
         );
+    }
+}
+
+#[test]
+fn sparse_stack_composes_materials_independently_at_high_body_indices() {
+    let (mut mesh, [mut lower, mut upper]) = scene();
+    let mut bodies = vec![upper.clone(); 256];
+    for (id, body) in bodies.iter_mut().enumerate() {
+        body.position.x = 8. * (id + 1) as f64;
+    }
+    let neutral = material(0., 0.);
+    let mut laws = [neutral; 257];
+    lower.velocity.z = 0.25;
+    upper.velocity.x = 2.;
+    // Each pair chooses friction and restitution from different bodies.
+    // Only the second pair is under the frictionless deformable triangle.
+    // The skin must not affect either rigid pair's coefficients.
+    let pairs = [
+        (
+            [17, 200],
+            -16.,
+            material(0.05, 0.6),
+            material(0.35, 0.4),
+            material(0.05, 0.4),
+        ),
+        (
+            [249, 255],
+            0.,
+            material(0.5, 0.25),
+            material(0.35, 0.4),
+            material(0.35, 0.25),
+        ),
+    ];
+    for ([i, j], x, a, b, _) in pairs {
+        lower.position.x = x;
+        upper.position.x = x;
+        bodies[i] = lower.clone();
+        bodies[j] = upper.clone();
+        laws[i] = a;
+        laws[j] = b;
+    }
+    let incoming = bodies.clone();
+    let (initial, _) = scene();
+    let result = advance(
+        &mut mesh,
+        &mut bodies,
+        &laws,
+        &mut RigidTriangleHistory::default(),
+    )
+    .unwrap();
+    assert_eq!(result.pairs.len(), 6);
+    assert_eq!(result.surface.rigid.len(), 3);
+    assert!(result.surface.rigid.iter().all(|(id, _)| *id == 255));
+    for (ids @ [i, j], _, _, _, mixed) in pairs {
+        let mut isolated = [incoming[i].clone(), incoming[j].clone()];
+        let mut trial = initial.clone();
+        let expected = advance(
+            &mut trial,
+            &mut isolated,
+            &[mixed, mixed, neutral],
+            &mut RigidTriangleHistory::default(),
+        )
+        .unwrap();
+        let hits = result
+            .pairs
+            .iter()
+            .filter(|hit| hit.bodies == ids)
+            .collect::<Vec<_>>();
+        assert_eq!(hits.len(), 3);
+        assert_eq!(expected.pairs.len(), 3);
+        for (actual, mut contact) in hits.into_iter().zip(expected.pairs) {
+            // Fast slip saturates both cones at Chrono's float coefficients.
+            let n = actual.force.dot(actual.normal);
+            assert!(actual.force.x < 0. && n > 0.);
+            let ratio = (actual.force - actual.normal * n).norm() / n;
+            assert!((ratio - f64::from(mixed.friction as f32)).abs() < 1e-14);
+            contact.bodies = ids;
+            assert_eq!(*actual, contact);
+        }
+        assert_eq!(bodies[i], isolated[0]);
+        assert_eq!(bodies[j], isolated[1]);
+        if j == 255 {
+            assert_same_mesh(&mesh, &trial);
+        }
+    }
+    for (id, body) in bodies.iter().enumerate() {
+        if !pairs.iter().any(|(ids, ..)| ids.contains(&id)) {
+            assert_eq!(*body, incoming[id]);
+        }
     }
 }
 
@@ -247,11 +369,9 @@ fn invalid_stack_inputs_preserve_every_participant() {
         assert_eq!(trial, before);
         assert_same_mesh(&mesh, &initial);
     };
-    let laws = materials(0.5);
+    let laws = [material(0.5, 0.); 3];
     reject(vec![bodies[0].clone()], &laws[..2]);
-    let mut extra = bodies.to_vec();
-    extra.push(bodies[1].clone());
-    reject(extra, &[laws[0]; 4]);
+    reject(vec![bodies[1].clone(); 257], &[laws[0]; 258]);
     reject(bodies.to_vec(), &laws[..2]);
     reject(bodies.to_vec(), &[laws[0]; 4]);
     for i in 0..3 {
@@ -277,7 +397,7 @@ fn invalid_stack_inputs_preserve_every_participant() {
 fn failed_projection_rolls_back_motion_and_the_next_solve() {
     let (mut mesh, mut bodies) = scene();
     let mut history = RigidTriangleHistory::default();
-    let laws = materials(0.5);
+    let laws = [material(0.5, 0.); 3];
     advance(&mut mesh, &mut bodies, &laws, &mut history).unwrap();
     let mut reference = history.clone();
     // Evict the support pair in the trial collision pass, then make
