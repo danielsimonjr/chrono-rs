@@ -1840,6 +1840,9 @@ function meshApi(wasm, gravity) {
         setFixed(i, fixed) {
             check(typeof fixed === "boolean" && wasm.mesh_set_fixed(index(i, nodes), fixed));
         },
+        setFixedPreservingVelocity(i, fixed) {
+            check(typeof fixed === "boolean" && wasm.mesh_set_fixed_preserving_velocity(index(i, nodes), fixed));
+        },
         isFixed(i) {
             const fixed = wasm.mesh_is_fixed(index(i, nodes));
             check(fixed === 0 || fixed === 1);
@@ -1860,6 +1863,10 @@ function meshApi(wasm, gravity) {
         solveStatic() { check(wasm.mesh_static()); },
         step(dt, method = "explicit") {
             check(Number.isFinite(dt));
+            if (method === "chronoImplicit") {
+                check(wasm.mesh_step_chrono_implicit(dt));
+                return;
+            }
             if (method === "explicit" || method === "implicit") {
                 check(wasm.mesh_step(dt, method === "implicit"));
                 return;

@@ -3151,7 +3151,7 @@ on the next solve. Neither endpoint changes position during the edit.
 The Rust and Wasm tests cover 656 contacts at friction 0 and 0.5.
 They check the two rigid bodies, the skin, the free point mass and
 the reaction impulse. The velocity setter supports free XYZ nodes.
-Fixed nodes must remain at rest.
+Direct velocity edits on fixed nodes accept only zero.
 
 ### Pinning and releasing a node during contact
 
@@ -3159,14 +3159,31 @@ Compare `OUT/pin.csv` from `src/tests/rust/fea-bullet-stack.sh` with
 `rust/tests/fea-bullet-stack-pin.csv`. Before step 9 Chrono stops the
 linked 2 kg node, fixes it and rebuilds the active degrees of freedom.
 Before step 25 it releases the node at rest. Rust and Wasm combine
-the stop and pin operations in one call. This covers stationary
-supports. It does not cover retaining a nonzero velocity on a fixed node.
+the stop and pin operations in one call. This case covers a node stopped before pinning.
 
 The two 64-step runs contain 642 contacts. During the pinned interval
 the support takes the link impulse and the node stays in place. After
 release the node's momentum changes by the opposite link impulse.
 Separate tests cover the effect of displaced supports on static bar
 and tetrahedron solutions.
+
+### Retaining velocity while fixed
+
+Compare `OUT/retain.csv` from the same generator with
+`rust/tests/fea-bullet-stack-retain.csv`. Chrono calls `SetFixed`
+without clearing velocity. The node retains its step 8 position and
+velocity through step 24. Its stored velocity affects the release
+impulse at step 25. Both ports replay 646 contacts in 128 steps.
+
+Run `bash src/tests/rust/fea-bar-fixed-velocity.sh BUILD OUT` and
+compare `OUT/cpp.csv` with `rust/tests/fea-bar-fixed-velocity.csv`.
+The fixed end stores 0.375 m/s. With initial free-end speeds 0 and
+0.125 m/s, semi-implicit Euler gives 0.1875 and 0.25 m/s. Chrono's
+linearized implicit Euler gives 3/28 and 1/7 m/s. The Rust
+`step_chrono_implicit` and Wasm `chronoImplicit` paths include the
+incoming viscous force and damping tangent. The existing implicit
+method evaluates free-node damping at the new velocity only.
+The comparison covers a lumped axial bar with no gravity or contacts.
 
 ### Single rigid mesh with a deformable surface
 

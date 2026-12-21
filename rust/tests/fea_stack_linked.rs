@@ -19,13 +19,14 @@ enum Case {
     LiveMass,
     Velocity,
     Pin,
+    Retain,
 }
 
 impl Case {
     fn has_point_mass(self) -> bool {
         matches!(
             self,
-            Self::PointMass | Self::LiveMass | Self::Velocity | Self::Pin
+            Self::PointMass | Self::LiveMass | Self::Velocity | Self::Pin | Self::Retain
         )
     }
 }
@@ -111,6 +112,11 @@ fn pinning_and_releasing_a_linked_point_mass_matches_chrono() {
     replay(include_str!("fea-bullet-stack-pin.csv"), Case::Pin);
 }
 
+#[test]
+fn retained_velocity_survives_pinning_and_release_in_linked_contact() {
+    replay(include_str!("fea-bullet-stack-retain.csv"), Case::Retain);
+}
+
 fn edit_velocity(mesh: &mut Mesh, step: usize) {
     let (id, direction) = match step {
         1 => (6, Vec3::X),
@@ -159,7 +165,7 @@ fn replay(csv: &str, case: Case) {
             friction,
             restitution: 0.,
         };
-        let mut pin_position = None;
+        let mut pinned_state = None;
         for step in 1..=64 {
             let row: Vec<f64> = rows
                 .next()
@@ -191,19 +197,28 @@ fn replay(csv: &str, case: Case) {
             if case == Case::Velocity {
                 edit_velocity(&mut mesh, step);
             }
-            let pinned = case == Case::Pin && (9..25).contains(&step);
-            if case == Case::Pin && matches!(step, 9 | 25) {
+            let pin_trial = matches!(case, Case::Pin | Case::Retain);
+            let pinned = pin_trial && (9..25).contains(&step);
+            if pin_trial && matches!(step, 9 | 25) {
                 let before = *mesh.node(6).unwrap();
                 if pinned {
                     assert_ne!(before.position, before.reference);
                     assert_ne!(before.velocity, Vec3::ZERO);
-                    pin_position = Some(before.position);
+                    let velocity = if case == Case::Retain {
+                        before.velocity
+                    } else {
+                        Vec3::ZERO
+                    };
+                    pinned_state = Some((before.position, velocity));
                 }
-                mesh.set_fixed(6, pinned).unwrap();
+                if case == Case::Retain {
+                    mesh.set_fixed_preserving_velocity(6, pinned).unwrap();
+                } else {
+                    mesh.set_fixed(6, pinned).unwrap();
+                }
                 let node = mesh.node(6).unwrap();
-                assert_eq!(node.position, pin_position.unwrap());
+                assert_eq!((node.position, node.velocity), pinned_state.unwrap());
                 assert_eq!(node.reference, before.reference);
-                assert_eq!(node.velocity, Vec3::ZERO);
             }
             let previous_velocity = mesh.node(6).unwrap().velocity;
             let mass = match (case, step) {
@@ -379,8 +394,8 @@ fn replay(csv: &str, case: Case) {
                 assert_eq!(extra.mass, mass);
                 assert_eq!(free.node(6).unwrap().velocity, previous_velocity);
                 if pinned {
-                    assert_eq!(extra.position, pin_position.unwrap());
-                    assert_eq!(extra.velocity, Vec3::ZERO);
+                    // A stored velocity does not advect a pinned node.
+                    assert_eq!((extra.position, extra.velocity), pinned_state.unwrap());
                 } else {
                     // With no bar, gravity or applied load, the link alone
                     // changes the free duplicate's momentum.
