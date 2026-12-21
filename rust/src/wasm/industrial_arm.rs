@@ -1,9 +1,10 @@
 use super::geometry::{fields, pose, DATA};
-use crate::industrial_arm::{IndustrialArm, ToolWrench};
+use crate::industrial_arm::{ArmDrive, DriveState, IndustrialArm, ToolWrench};
 use crate::math::Vec3;
 use std::cell::RefCell;
 
 thread_local! {
+    static DRIVE: RefCell<Option<ArmDrive>> = const { RefCell::new(None) };
     static ARM: RefCell<Option<IndustrialArm>> = const { RefCell::new(None) };
 }
 
@@ -34,6 +35,7 @@ pub extern "C" fn industrial_arm_new() -> usize {
             data.extend(fields(f));
         }
         ARM.set(Some(arm));
+        DRIVE.set(None);
         data.len()
     })
 }
@@ -90,4 +92,45 @@ pub extern "C" fn industrial_arm_inverse() -> usize {
         data.extend(torques);
         data.len()
     })
+}
+
+#[no_mangle]
+pub extern "C" fn industrial_arm_drive(x: f64, y: f64, z: f64) -> bool {
+    let Some(drive) = ARM.with_borrow(|arm| arm.as_ref()?.torque_drive(Vec3::new(x, y, z))) else {
+        return false;
+    };
+    DRIVE.set(Some(drive));
+    true
+}
+
+fn snapshot(state: Option<DriveState>) -> usize {
+    let Some(s) = state else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.push(s.time);
+        data.extend(fields(s.tool));
+        data.extend(s.joints);
+        data.extend(s.rates);
+        data.extend(s.drift);
+        for v in s.reactions {
+            data.extend([v.x, v.y, v.z]);
+        }
+        data.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn industrial_arm_drive_state() -> usize {
+    snapshot(DRIVE.with_borrow(|drive| drive.as_ref().map(ArmDrive::state)))
+}
+
+#[no_mangle]
+pub extern "C" fn industrial_arm_drive_step(dt: f64) -> usize {
+    let state = DATA.with_borrow(|data| {
+        let torques = data.as_slice().try_into().ok()?;
+        DRIVE.with_borrow_mut(|drive| drive.as_mut()?.step(dt, torques))
+    });
+    snapshot(state)
 }

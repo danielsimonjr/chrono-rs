@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Usage: bash src/tests/rust/solver-descriptor.sh BUILD OUT [WASM]
+# Also create dump.csv with byte-for-byte text output for each system.
 # Row prefix: id, active dofs, active constraints, mass factor, assembly
 # scale, KRM present, supports Schur, and 3 block offsets. Then vectors
 # and sparse entries (nnz, row, col, value, ...) in the order below.
@@ -15,6 +16,8 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/solver-descriptor.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 cat > "$tmp/main.cpp" <<'CPP'
 #include <iomanip>
+#include <fstream>
+#include "chrono/serialization/ChArchiveJSON.h"
 #include <iostream>
 #include <stdexcept>
 #include "chrono/solver/ChVariablesGeneric.h"
@@ -40,6 +43,25 @@ void block(ChKRMBlock& k, int seed) {
     for (int r=0; r<m.rows(); ++r)
         for (int c=0; c<m.cols(); ++c)
             m(r,c) = ((7*r + 3*c + seed)%9 - 4)/16. + (r==c ? 1.25 : 0.);
+}
+
+void write_files(ChSystemDescriptor& d,int id) {
+    auto path=std::string(std::getenv("DUMP_DIR"));
+    for (int base : {0,1}) {
+        auto prefix=std::to_string(id)+"_"+std::to_string(base);
+        d.WriteMatrixBlocks(path,prefix,base!=0);
+        d.WriteMatrix(path,prefix,base!=0);
+        d.WriteMatrixSpmv(path,prefix+"_spmv",base!=0);
+    }
+    const auto file=path+"/descriptor.json";
+    {
+        std::ofstream output(file);
+        ChArchiveOutJSON writer(output);
+        writer << CHNVP(d,"descriptor");
+    }
+    std::ifstream input(file);
+    ChArchiveInJSON reader(input);
+    reader >> CHNVP(d,"descriptor");
 }
 
 void run(int id, double factor, double scale) {
@@ -87,6 +109,7 @@ void run(int id, double factor, double scale) {
     d.EndInsertion();
     d.SetMassFactor(factor);
     int n=d.CountActiveVariables(), k=d.CountActiveConstraints();
+    write_files(d,id);
     std::cout << id << ',' << n << ',' << k << ',' << d.GetMassFactor() << ',' << scale
               << ',' << d.HasKRMBlocks() << ',' << d.SupportsSchurComplement()
               << ',' << a.GetOffset() << ',' << b.GetOffset() << ',' << c.GetOffset();
@@ -142,7 +165,18 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/main.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/check"
-"$tmp/check" > "$out/cpp.csv"
+DUMP_DIR="$tmp" "$tmp/check" > "$out/cpp.csv"
+python3 - "$tmp" > "$out/dump.csv" <<'PYDUMP'
+from pathlib import Path
+import sys
+directory=Path(sys.argv[1])
+for system in range(6):
+    for base in [0,1]:
+        for i,name in enumerate(["H","Cq","E","f","b","Z","rhs","spmv_Z","spmv_rhs"]):
+            data=(directory/f"{system}_{base}_{name}.dat").read_bytes()
+            print(system,base,i,*data,sep=",")
+print(0,0,9,*(directory/"descriptor.json").read_bytes(),sep=",")
+PYDUMP
 if [[ -n ${3:-} ]]; then
-    node "$(dirname "$0")/../../../rust/tests/solver_descriptor.mjs" "$3" "$out/cpp.csv"
+    node "$(dirname "$0")/../../../rust/tests/solver_descriptor.mjs" "$3" "$out/cpp.csv" "$out/dump.csv"
 fi

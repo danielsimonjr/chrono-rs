@@ -7,6 +7,14 @@ const module = await WebAssembly.compile(await readFile(
 const rows = (await readFile(process.argv[3] ?? new URL("solver-descriptor.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
 assert.equal(rows.length, 6);
+const dumps = (await readFile(process.argv[4] ?? new URL("solver-dump.csv",import.meta.url),"utf8"))
+    .trim().split("\n").map(row => row.split(",").map(Number));
+assert.equal(dumps.length,109);
+function compareFile(id,base,file,actual) {
+    const [a,b,c,...bytes] = dumps[file === 9 ? 108 : 18*id+9*base+file];
+    assert.deepEqual([a,b,c],[id,base,file]);
+    assert.equal(actual,new TextDecoder().decode(Uint8Array.from(bytes)));
+}
 const sparse = (rows, columns) => createSparseMatrix(module, { rows, columns });
 const emit = entries => [entries.length, ...entries.flat()];
 
@@ -36,6 +44,22 @@ for (const [id, expected] of rows.entries()) {
     const d = await createDescriptor(module, { variables:[a,b,c], blocks, constraints });
     const scale = [1,0.5,-2,4,1,1][id];
     d.setMassFactor([1,2,1.25,-1,0,1][id]);
+    for (const base of [0,1]) {
+        const {H,Cq,E,f,b} = d.matrixBlocks(Boolean(base));
+        const assembled = d.matrixFiles(Boolean(base));
+        const products = d.matrixFiles(Boolean(base),true);
+        [H,Cq,E,f,b,assembled.Z,assembled.rhs,products.Z,products.rhs].forEach((data,i) =>
+            compareFile(id,base,i,data));
+    }
+    const metadata = d.metadataJSON();
+    compareFile(0,0,9,metadata);
+    const snapshot = d.unknowns();
+    d.readMetadata(metadata);
+    assert.throws(() => d.readMetadata(metadata.replace(": 0",": 1")));
+    assert.throws(() => d.readMetadata("{}"));
+    assert.deepEqual(d.unknowns(),snapshot);
+    assert.throws(() => d.matrixBlocks(0));
+    assert.throws(() => d.matrixFiles(true,1));
     const {activeDofs:n,activeConstraints:k} = d;
     const x = Array.from({length:n+k}, (_,i) => 0.5*i-1);
     const {upper,lower} = d.productParts(x.slice(0,n),x.slice(n),true);

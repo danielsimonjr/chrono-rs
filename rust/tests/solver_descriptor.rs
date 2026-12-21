@@ -235,3 +235,44 @@ fn state_and_multiplier_writes_preserve_disabled_storage() {
     d.project(&[0.; 6], true).unwrap();
     assert_eq!(d.state(), y);
 }
+
+#[test]
+fn reproduce_cpp_matrix_files_and_version_only_metadata() {
+    use chrono_rs::descriptor::Diagnostic::*;
+    let expected = include_str!("solver-dump.csv");
+    assert_eq!(expected.lines().count(), 109);
+    let fields = [
+        Mass,
+        Jacobian,
+        Compliance,
+        Force,
+        Bias,
+        System,
+        Rhs,
+        SystemProducts,
+        Rhs,
+    ];
+    let mut seen = std::collections::BTreeSet::new();
+    for line in expected.lines() {
+        let mut row = line.split(',').map(|s| s.parse::<usize>().unwrap());
+        let [id, base, file] = [(); 3].map(|_| row.next().unwrap());
+        assert!(seen.insert((id, base, file)));
+        let bytes: Vec<u8> = row.map(|v| v.try_into().unwrap()).collect();
+        let text = std::str::from_utf8(&bytes).unwrap();
+        let d = scene(id);
+        if file == 9 {
+            let before = d.unknowns();
+            d.read_metadata(text).unwrap();
+            assert_eq!(text, d.metadata_json());
+            assert!(d.read_metadata(&text.replace(": 0", ": 1")).is_err());
+            assert!(d
+                .read_metadata(&text.replace(": 0", ": 0, \"state\": 0"))
+                .is_err());
+            assert!(d.read_metadata("{}").is_err());
+            assert_eq!(d.unknowns(), before);
+        } else {
+            let output = d.diagnostic(fields[file], base != 0).unwrap();
+            assert_eq!(output, text, "system {id}, base {base}, file {file}");
+        }
+    }
+}

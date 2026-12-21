@@ -253,6 +253,7 @@ for (const path of [
     "src/chrono/particlefactory/ChParticleProcessor.h",
     "src/chrono/particlefactory/ChParticleRemover.h",
     "src/chrono/timestepper/ChTimestepperImplicit.h",
+    "src/chrono_parsers/yaml/ChParserMbsYAML.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));

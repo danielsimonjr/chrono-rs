@@ -309,6 +309,13 @@ verify hardware GPU results or establish convergence across all systems.
 | [nurbs-elevate](tests/nurbs-elevate.csv) | 45 × 11 | Curve position and derivatives before and after degree elevation or redundant knot removal | [Rust](tests/nurbs_elevate.rs) · [Wasm](tests/nurbs_elevate.mjs) | [Generator](../src/tests/rust/nurbs-elevate.sh) |
 | [slider-assembly-step](tests/slider-assembly-step.csv) | 764 × 63 | Stepwise Jacobian reuse, factorization and solve counts for both slider formulations | [Rust](tests/slider_assembly.rs) · [Wasm](tests/slider_assembly.mjs) | [Generator](../src/tests/rust/slider-assembly.sh) |
 | [solver-schur](tests/solver-schur.csv) | 6 × 25/26/34 | Scalar Schur systems with local and supplied inverse mass, diagonal, state increments and feasibility | [Rust](tests/solver_schur.rs) · [Wasm](tests/solver_schur.mjs) | [Generator](../src/tests/rust/solver-schur.sh) |
+| [solver-dump](tests/solver-dump.csv) | 109 × 3/42/51/60/61/67/74/80/99/119/139/143/158/166/190/215/378/405/588/658/706/1010 | Bytes of the block, assembled and matrix-free diagnostic files at both index bases, and descriptor JSON | [Rust](tests/solver_descriptor.rs) · [Wasm](tests/solver_descriptor.mjs) | [Generator](../src/tests/rust/solver-descriptor.sh) |
+| [cascade-inertia](tests/cascade-inertia.csv) | 3 × 65 | STEP component and assembly inertia tensors and principal moments at the demo density | [Rust](tests/cascade_step.rs) · [Wasm](tests/cascade_step.mjs) | [Generator](../src/tests/rust/cascade-step.sh) |
+| [cascade-tessellation](tests/cascade-tessellation.csv) | 11 × 10 | OpenCascade intersections with trimmed planar and curved faces | [Rust](tests/cascade_step.rs) · [Wasm](tests/cascade_step.mjs) | [Generator](../src/tests/rust/cascade-step.sh) |
+| [hht-archive](tests/hht-archive.csv) | 48 × 31 | HHT parameters, inherited Newton settings and dynamics after reloading six C++ JSON records | [Rust](tests/hht_archive.rs) · [Wasm](tests/hht_archive.mjs) | [Generator](../src/tests/rust/hht-archive.sh) |
+| [parser-cable](tests/parser-cable.csv) | 20 × 26 | ANCF cable topology, support constraints and vertical first-step response from the original YAML demo | [Rust](tests/parser_cable.rs) · [Wasm](tests/parser_cable.mjs) | [Generator](../src/tests/rust/parser-cable.sh) |
+| [robot-torque](tests/robot-torque.csv) | 128 × 57 | Closed-loop torque drive of six hinges with a welded offset payload | [Rust](tests/robot_torque.rs) · [Wasm](tests/robot_torque.mjs) | [Generator](../src/tests/rust/robot-torque.sh) |
+| [tdpf-rm3](tests/tdpf-rm3.csv) | 186 × 20 | Heave, relative stroke, bearing load, cross-radiation and power take-off forces in regular waves | [Rust](tests/tdpf_rm3.rs) · [Wasm](tests/tdpf_rm3.mjs) | [Generator](../src/tests/rust/tdpf-rm3.sh) |
 
 ## P0 verification
 
@@ -337,8 +344,8 @@ Each row refers to a directory under `src/chrono`. Cross-cutting areas have mult
 | core, functions | Partial P0 | Core | `math`, `kinematics`, `functions`, `composite`, [core math and sampling](#core-math-and-sampling) and `core_inertia.rs` (rotated components with an offset force), [motion functions](#motion-functions), [core numerics](#core-numerics), [moving frames](#composition-of-moving-frames) and [auxiliary frames](#auxiliary-body-reference-frames), `sequence_edit.rs`, `sequence_motion.rs`, `sequence_splice.rs`, `core_planar.rs`, `core_vector3.rs`, `core_quaternion_ops.rs`, `core_frame.rs`, `core_moving.rs`, `core_coordsys.rs`, `core_rotation_rates.rs`, `core_quadrature_values.rs`, `core_values.rs`, `core_matrix33_raw.rs`, `core_cubic_live.rs`, `core_random_parameters.rs`, `core_bezier.rs`, `core_stream.rs`, `core_matrix.rs`, `core_sparse_archive.rs`, `core_sequence_live.rs`, `core_factory.rs`, `core_members.rs`, `core_timer.rs`, `core_calculus.rs`, `core_data_path.rs`, `core_sequence_splice.rs`, `core_mbd.rs`, `core_tensor_ops.rs`, `core_function.rs`, `core_matrix33.rs`, `sequence_xyz.rs` | Check object construction and alias handling across nested archives. Dynamic registration and casting remain open. |
 | physics, bodies and joints | Partial P0 | Dynamics | `physics`, `joints`, `loads`, [revolute comparisons](#direct-and-lock-revolute-joints), `joint_prismatic.rs`, `joint_universal.rs`, `universal_swing.rs`, `vehicle_steering.rs`, `joint_loop.rs` | Compare redundant constraints and prescribed support motion in mixed closed chains. |
 | collision, physics contact | Partial P0 | Geometry | [Mesh pairs](#mesh-pair-reference-check), [sliding and release](#rigid-mesh-slide-and-release), [free meshes](#moving-meshes-at-a-shared-edge), `fea_smc`, `fea_smc_laws`, `mesh_contact.rs`, `nsc.rs`, [rotating impact](#impact-at-a-shared-vertex), `triangle_sweep.rs`, `mesh_sweep.rs`, `rotating_sweep.rs`, `rotating_mesh_sweep.rs`, `mesh_impact.rs`, `mesh_response.rs`, `mesh_group.rs`, `mesh_connected.rs`, `mesh_edit.rs`, `mesh_refine.rs` | Compare anisotropic inertia and applied loads during mesh contact. Keep degenerate triangle handling explicit. |
-| solver | Partial P0 | Solvers | `solver`, `linear`, `solver_descriptor.rs`, `solver_schur.rs`, `solver_lumped_archive.rs`, `sparsity`, sparse LU and QR, [PSOR stacks](#sequential-projected-sor-in-a-spinning-mesh-stack), [Jacobi](#projected-jacobi-with-a-spinning-mesh-stack), [APGD](#sequential-apgd-rigid-contacts), `solver_stack.rs`, `solver_admm.rs`, `solver_mixed.rs`, `solver_precondition.rs`, `solver_blocks.rs`, `solver_steps.rs`, `solver_remap.rs`, `solver_history.rs`, `solver_archive.rs`, `solver_bb.rs`, `solver_bb_archive.rs`, `solver_apgd_archive.rs` | Check Schur averaging for contact triplets, matrix block output and descriptor archives. |
-| timestepper | Partial P0 | Solvers | [Constrained HHT](#constrained-hht-refinement), `step_control.rs`, `slider_control.rs`, `slider_assembly.rs`, `newmark`, `hht.rs`, `transient_accuracy.rs` and implicit Euler for coupled mesh systems. Standalone `physics::System` uses semi-implicit Euler. | Compare HHT settings archives and per-step state. Extend beyond planar slider assemblies. |
+| solver | Partial P0 | Solvers | `solver`, `linear`, `solver_descriptor.rs`, `solver_schur.rs`, `solver_lumped_archive.rs`, `sparsity`, sparse LU and QR, [PSOR stacks](#sequential-projected-sor-in-a-spinning-mesh-stack), [Jacobi](#projected-jacobi-with-a-spinning-mesh-stack), [APGD](#sequential-apgd-rigid-contacts), `solver_stack.rs`, `solver_admm.rs`, `solver_mixed.rs`, `solver_precondition.rs`, `solver_blocks.rs`, `solver_steps.rs`, `solver_remap.rs`, `solver_history.rs`, `solver_archive.rs`, `solver_bb.rs`, `solver_bb_archive.rs`, `solver_apgd_archive.rs` | Check averaged friction triplets and mutable descriptor insertion with mixed constraints. |
+| timestepper | Partial P0 | Solvers | [Constrained HHT](#constrained-hht-refinement), `step_control.rs`, `slider_control.rs`, `slider_assembly.rs`, `newmark`, `hht.rs`, `transient_accuracy.rs` and implicit Euler for coupled mesh systems. Standalone `physics::System` uses semi-implicit Euler. | Check configurable adaptive step factors, termination and binary checkpoint state. |
 | input_output, serialization | Partial P0 | Exchange | [JSON motor archives and restarts](#system-archive-exchange), [ASCII component exchange](#component-checkpoint-exchange), `archive`, `checkpoint.rs` example, `checkpoint.mjs`, `grains.mjs` and `archive_anchor.rs`, `archive_anchor_restart.rs`, `archive_profiles.rs`, `archive_math.rs` | Extend Chrono JSON object tracking to shared frames and nested solvers. |
 | physics, shafts and hydraulics | Partial P1 | Core | `shaft`, `coupled`, `hydraulic`, `shaft_chain.rs`, `shaft_drive.rs`, `shaft_body.rs`, `shaft_power.rs`, `shaft_branch.rs`, `shaft_clutch.rs`, `shaft_gearbox.rs`, `shaft_motion.rs`, `shaft_phase.rs`, `shaft_torque.rs`, `shaft_gear.rs`, `gearbox.rs`, `hydraulic.rs` | Test shaft and body reactions with angled gearboxes and simultaneous hydraulic loading. |
 | geometry | Partial P1 | Geometry | `geometry`, `curve`, `mesh_inertia.rs`, [splines and surfaces](#core-source-map), `nurbs_projection.rs` and `curve_distance.rs`, `nurbs_split.rs` | Compare trimming, periodic knots and tessellation of weighted surfaces. |
@@ -359,11 +366,11 @@ Paths in this and the following table are under `src`.
 | chrono_vehicle, tires and terrain | Partial P1 | Dynamics | `wheel`, `tire`, `terrain`, `scm`, `tire_tmeasy.rs`, `tire_methods.rs`, `tire_sweep.rs`, `scm_frame.rs` | Check full-parameter tire files, soil settlement, terrain reactions and work balance over a driving cycle. |
 | chrono_vehicle, tracked assembly | Partial P1 | Dynamics | `driveline`, `track.rs`, `track_single_pin.rs` and `track_sprocket.rs` | Couple shoe constraints and analytic tooth contact loads to the chassis. Compare chain tension and speed under differential braking. |
 | chrono_models/vehicle | Partial P1 | Dynamics | `hmmwv`, `gator.rs`, `uaz.rs`, `walking_beam.rs` examples | Track each named vehicle and configuration separately. Match C++ hardpoints, mass and static wheel loads before comparing a driven maneuver. A parsed JSON file alone does not qualify a model. |
-| chrono_models/robot | Partial P1 | Dynamics | [Industrial robot comparisons](#industrial-robot-comparisons) cover trajectories, forward and inverse kinematics, SCARA gravity loads and six-axis torques under reversal and tool loading. Generic RoboSimian URDF tests use `robot_dynamics.rs`, `robot.mjs` and `landing.mjs`. | Compare forward dynamics of a loaded arm with motor controls. Extend beyond the fixed base and diagonal tool inertia. RoboSimian locomotion remains open. |
-| chrono_parsers | Partial P1 | Exchange | `mbs_yaml`, `opensim`, `adams`, `parser_yaml.rs`, `parser_opensim.rs`, `parser_adams.rs`, `urdf`, `xml`, `urdf_mesh.rs`, `robot_dynamics.rs` | Add the YAML cable demo and check longer runs with impacts. Extend OpenSim actuators and Adams joints. |
+| chrono_models/robot | Partial P1 | Dynamics | [Industrial robot comparisons](#industrial-robot-comparisons) cover trajectories, forward and inverse kinematics, SCARA gravity loads and six-axis torques under reversal and tool loading. Generic RoboSimian URDF tests use `robot_dynamics.rs`, `robot.mjs` and `landing.mjs`. | Compare loaded moving-base arms and extend beyond the industrial robot family. |
+| chrono_parsers | Partial P1 | Exchange | `mbs_yaml`, `opensim`, `adams`, `parser_yaml.rs`, `parser_opensim.rs`, `parser_adams.rs`, `urdf`, `xml`, `urdf_mesh.rs`, `robot_dynamics.rs` | Advance the YAML cable through nonlinear motion. Extend OpenSim actuators and Adams joints. |
 | chrono_modal | Partial P1 | Solvers | `modal`, `cms`, `ffrf`, `components.rs`, `modal_ffrf.rs` | Compare coupled reduced components with the full slewing beam. Check repeated-mode subspaces and offline reduction. |
 | chrono_fsi/sph | Partial P1 | Continuum | `fluid`, `fsi`, `flex`, `fluid_periodic.rs`, `fluid_piston.rs` | Compare free-surface propagation and impulse in the full wave tank. Verify rigid and flexible coupling. Incompressible and granular continuum solvers remain open. |
-| chrono_fsi/tdpf | Partial P2 | Continuum | `tdpf::Heave` and `tdpf_heave.rs` cover single-axis response with radiation memory. | Compare two-body forces and relative heave under regular waves. Check irregular waves and multiple headings separately. |
+| chrono_fsi/tdpf | Partial P2 | Continuum | `tdpf::Heave` and `tdpf_heave.rs` cover single-axis response with radiation memory. | Compare irregular waves, multiple headings and full six-axis motion. |
 | chrono_dem | Partial P1 | Continuum | `dem`, `dem_history.rs`, `dem_meshes.rs`, `dem_mesh_rolling.rs`, `webgpu.cjs` | Check multi-facet transitions, spin decay and user-unit conversion against the GPU implementation. |
 | chrono_peridynamics | Partial P1 | Continuum | `peridynamics`, `bond_energy.rs`, `peri_linear.rs`, `fragment_contact.rs` and `peri_fracture.rs` | Repeat the fracture demo at full resolution with the floor and fragment recollision. Verify force balance at material interfaces. |
 | chrono_sensor | Partial P1 | Geometry | `sensor`, `camera`, `lidar`, `radar`, `depth_camera.rs`, `radar_process.rs`, `lidar_window.rs` | Compare CPU occlusion and timing against OptiX with the same moving meshes and near clipping. |
@@ -377,7 +384,7 @@ These rows track the named C++ interface. A different solver or browser renderer
 | chrono_multicore | Partial P2 | Solvers | `multicore_contact`, `multicore_contact.rs` replay projection, bias and compliance for supplied rigid contacts. | Compare falling spheres on one and eight workers including broadphase, integration and contact assembly. |
 | chrono_mumps | Missing P2 | Solvers | [Portable direct diagnostics](#direct-solver-diagnostics) | Compare pivot permutations, multiple right-hand sides and symmetric indefinite systems with MUMPS. A native engine adapter remains open. |
 | chrono_pardisomkl | Missing P2 | Solvers | [Portable direct diagnostics](#direct-solver-diagnostics) | Compare symmetric and unsymmetric solves, transpose solves and refactorization after values change on a fixed sparsity pattern. |
-| chrono_cascade | Partial P2 | Geometry | `step::parse` and `cascade_step.rs` compare analytic solid measures and mapped placements. | Check inertia tensors and principal moments for both assembly parts. Add tessellation and trimmed spline surfaces. |
+| chrono_cascade | Partial P2 | Geometry | `step::parse` and `cascade_step.rs` compare analytic solid measures and mapped placements. | Add trimmed spline faces and tessellate multi-part assemblies with shared edges. |
 | chrono_irrlicht | Missing P2 | Geometry | `path_view` and `irrlicht_paths.rs` exercise recorded poses and camera projection. | Validate an Irrlicht window, event delivery, rendered projection and disposal with a live linkage. |
 | chrono_vsg | Missing P2 | Geometry | `assets::VisualModel` and `vsg_wave.rs` compare CPU mesh data. | Exercise VSG uploads, instance transforms, visibility and rendered frame capture after reset. |
 | chrono_postprocess, importer_blender | Partial P2 | Exchange | `assets::BlenderExport`, `blender_export.rs` supply shared mesh and frame files for the existing Blender add-on. | Test animated materials and textures. Blender import code and additional exporters remain open. |
@@ -564,6 +571,25 @@ tetrahedra with and without thermal expansion. Prescribed temperature,
 heat flux, displacement, reactions and stresses cover 64 time steps.
 The constitutive model uses St Venant–Kirchhoff elasticity with heat
 conduction in the reference configuration.
+
+[Descriptor file replay](tests/solver_descriptor.rs) compares the bytes
+of both index bases for six systems, including a case without constraints.
+Chrono's version-only descriptor JSON carries no state. Separately, the
+[HHT archive](tests/hht_archive.rs) replay checks six settings records.
+After native and Wasm export, C++ reconstructed the same 48 result rows.
+
+The [cable parser](tests/parser_cable.rs) reads the original demo files.
+It compares the first vertical gravity step of an initially horizontal
+cable with the C++ MINRES solution. The restricted model omits tiny
+horizontal drift and does not advance a nonlinear trajectory.
+[Two-body heave](tests/tdpf_rm3.rs) compares 186 samples from 3,400
+steps. The maximum relative stroke difference was below 2.9 × 10⁻¹² m.
+Only vertical motion is retained.
+
+[STEP shape tests](tests/cascade_step.rs) cover two parts, their assembly
+inertia and 11 OpenCascade line intersection references. At 128 segments
+per circle the two solid meshes have 2,548 and 12,816 triangles. The
+maximum relative volume error was below 2.4 × 10⁻⁴.
 
 The [descriptor comparison](tests/solver_descriptor.rs) covers six
 systems, including overlapping nonsymmetric blocks. The
@@ -891,7 +917,12 @@ This test does not exercise a full system archive, joint history or a GPU.
 
 ## Industrial robot comparisons
 
-The [robot reference tables](#reference-replays) contain 572 samples.
+[Torque-drive replay](tests/robot_torque.rs) uses six passive hinges
+with independent motor torques and a 2.75 kg rigid payload. Across
+128 feedback steps the peak reaction force difference from SparseQR was
+below 1.43 × 10⁻¹⁰ N. The measured hinge gap reached 0.2463 mm.
+
+The [robot reference tables](#reference-replays) contain 700 samples.
 Use the [JavaScript example](README.md#industrial-robots) to feed a joint
 trajectory into both the six-axis model and its kinematics solver.
 
@@ -899,6 +930,7 @@ trajectory into both the six-axis model and its kinematics solver.
 | --- | --- | --- | --- |
 | [IndustrialRobot.cpp](../src/chrono_models/robot/industrial/IndustrialRobot.cpp) · [IndustrialRobot6dof.cpp](../src/chrono_models/robot/industrial/IndustrialRobot6dof.cpp) | [industrial_arm](src/industrial_arm.rs) | `createIndustrialArm` | [robot-arm](tests/robot-arm.csv) |
 | [IndustrialRobot.cpp](../src/chrono_models/robot/industrial/IndustrialRobot.cpp) · [IndustrialRobot6dof.cpp](../src/chrono_models/robot/industrial/IndustrialRobot6dof.cpp) | [industrial_arm](src/industrial_arm.rs) | `createIndustrialArm` | [robot-reversal](tests/robot-reversal.csv) |
+| [IndustrialRobot.cpp](../src/chrono_models/robot/industrial/IndustrialRobot.cpp) · [IndustrialRobot6dof.cpp](../src/chrono_models/robot/industrial/IndustrialRobot6dof.cpp) | [industrial_arm](src/industrial_arm.rs) | `createIndustrialArm` | [robot-torque](tests/robot-torque.csv) |
 | [IndustrialKinematics.cpp](../src/chrono_models/robot/industrial/IndustrialKinematics.cpp) · [IndustrialKinematics6dofSpherical.cpp](../src/chrono_models/robot/industrial/IndustrialKinematics6dofSpherical.cpp) | [spherical_arm](src/spherical_arm.rs) | `createSphericalArm` | [robot-spherical](tests/robot-spherical.csv) |
 | [IndustrialKinematicsSCARA.cpp](../src/chrono_models/robot/industrial/IndustrialKinematicsSCARA.cpp) | [scara](src/scara.rs) | `createScara` | [robot-scara](tests/robot-scara.csv) |
 | [IndustrialRobotSCARA.cpp](../src/chrono_models/robot/industrial/IndustrialRobotSCARA.cpp) | [scara_model](src/scara_model.rs) | `createScaraModel` | [robot-gravity](tests/robot-gravity.csv) |

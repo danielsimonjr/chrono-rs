@@ -9,6 +9,7 @@ git archive --format=tar.gz --prefix=chrono-rs/ HEAD -- \
     'data/robot/*.urdf' 'data/robot/r2d2/meshes/l_finger*.dae' \
     data/robot/robosimian/stl/robosim_sled_coll.stl \
     data/yaml/mbs/mbs.yaml data/yaml/mbs/model_slider_crank.yaml data/yaml/mbs/solver_nonstiff.yaml \
+    data/yaml/fea/mbs.yaml data/yaml/fea/model_cables.yaml data/yaml/fea/solver.yaml \
     data/opensim/double_pendulum.osim data/opensim/spherical_revolute.osim \
     'data/testing/joints/adams_models/test_Revolute_Case0[1-2].adm' \
     'data/testing/joints/adams_models/test_Spherical_Case0[1-2].adm' \

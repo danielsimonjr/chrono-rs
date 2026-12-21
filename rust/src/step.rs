@@ -2,10 +2,12 @@
 //!
 //! Supports one ASCII Part 21 DATA section, product-linked shape representations
 //! and rigid MAPPED_ITEM instances. Unsupported topology or placement rejects
-//! the import. No triangulation or CAD runtime is required.
+//! the import. Mass properties are independent of optional tessellation.
 use crate::math::{Frame, Quat, Vec3};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod moments;
+use moments::{Solid, Sym};
 mod reader;
 mod solid;
 use reader::{Document, Value};
@@ -22,23 +24,14 @@ pub struct Shape {
     pub volume: f64,
     /// World centre of volume, in metres.
     pub center: Vec3,
-}
-
-#[derive(Clone, Copy, Default)]
-struct Measure {
-    volume: f64,
-    moment: Vec3,
-}
-impl Measure {
-    fn add(&mut self, other: Self) {
-        self.volume += other.volume;
-        self.moment += other.moment;
-    }
+    local_center: Vec3,
+    local_second: Sym,
+    representation: u32,
 }
 
 struct Representation {
     name: String,
-    local: Measure,
+    local: Solid,
     children: Vec<(u32, Frame)>,
 }
 
@@ -224,7 +217,7 @@ fn visit(
     parent: Option<usize>,
     frame: Frame,
     depth: usize,
-) -> Option<Measure> {
+) -> Option<Solid> {
     if depth > 32 || shapes.len() >= 4096 || !frame.position.is_finite() {
         return None;
     }
@@ -245,28 +238,33 @@ fn visit(
         frame,
         volume: 0.,
         center: Vec3::ZERO,
+        local_center: Vec3::ZERO,
+        local_second: Sym::default(),
+        representation: id,
     });
-    let mut total = Measure {
-        volume: item.local.volume,
-        moment: frame.rotation.rotate(item.local.moment) + frame.position * item.local.volume,
-    };
+    let mut total = item.local;
     for &(child, local) in &item.children {
-        total.add(visit(
-            child,
-            representations,
-            shapes,
-            seen,
-            Some(index),
-            frame * local,
-            depth + 1,
-        )?);
+        total.add(
+            visit(
+                child,
+                representations,
+                shapes,
+                seen,
+                Some(index),
+                frame * local,
+                depth + 1,
+            )?
+            .placed(local),
+        );
     }
-    let center = total.moment / total.volume;
+    let center = frame.transform_point(total.center);
     if total.volume <= 0. || !total.volume.is_finite() || !center.is_finite() {
         return None;
     }
     shapes[index].volume = total.volume;
     shapes[index].center = center;
+    shapes[index].local_center = total.center;
+    shapes[index].local_second = total.central;
     Some(total)
 }
 
@@ -274,7 +272,45 @@ fn visit(
 /// Assemblies add their components without boolean union. Returns None on
 /// malformed input, unsupported geometry, or resource limits.
 pub fn parse(text: &str) -> Option<Vec<Shape>> {
+    parse_document(&reader::read(text)?)
+}
+
+/// Tessellate one leaf instance selected by its index in [parse]. Output
+/// uses local metres. Apply the shape frame to place it in world space.
+/// Set segments per full circle in `8..=256`. Uses signed planar loops,
+/// chords and ruled strips. Limits are 65,536 vertices and triangles each,
+/// with a shared planar work budget. Unsupported trims, non-closed topology
+/// and budget exhaustion return None. Closedness does not rule out global
+/// self-intersection or guarantee clearance at a chosen chord resolution.
+pub fn tessellate(
+    text: &str,
+    index: usize,
+    segments: usize,
+) -> Option<crate::surface::TriangleMesh> {
+    if !(8..=256).contains(&segments) {
+        return None;
+    }
     let doc = reader::read(text)?;
+    let rep = parse_document(&doc)?.get(index)?.representation;
+    let [_, Value::List(items), context] = doc.call(rep)?.args.as_slice() else {
+        return None;
+    };
+    let mut mesh = solid::Builder::new(segments);
+    let mut budget = 100_000usize;
+    for item in items {
+        let entity = doc.call(item.id()?)?;
+        match (entity.name, entity.args.as_slice()) {
+            ("MANIFOLD_SOLID_BREP", [_, shell]) => {
+                doc.solid(shell.id()?, &mut budget, Some(&mut mesh))?;
+            }
+            ("AXIS2_PLACEMENT_3D", _) => {}
+            _ => return None,
+        }
+    }
+    mesh.finish(doc.scale(context.id()?)?)
+}
+
+fn parse_document(doc: &Document<'_>) -> Option<Vec<Shape>> {
     let mut representations = BTreeMap::new();
     let mut mapped = BTreeSet::new();
     let mut geometry = BTreeSet::new();
@@ -322,7 +358,7 @@ pub fn parse(text: &str) -> Option<Vec<Shape>> {
             return None;
         };
         let scale = doc.scale(context.id()?)?;
-        let mut local = Measure::default();
+        let mut local = Solid::default();
         let mut children = Vec::new();
         let mut unique = BTreeSet::new();
         for item in items {
@@ -351,7 +387,7 @@ pub fn parse(text: &str) -> Option<Vec<Shape>> {
                     children.push((source, frame));
                 }
                 ("MANIFOLD_SOLID_BREP", [Value::Text(_), shell]) => {
-                    local.add(doc.solid(shell.id()?, &mut budget)?)
+                    local.add(doc.solid(shell.id()?, &mut budget, None)?)
                 }
                 ("AXIS2_PLACEMENT_3D", _) => {
                     doc.frame(item)?;
@@ -360,7 +396,8 @@ pub fn parse(text: &str) -> Option<Vec<Shape>> {
             }
         }
         local.volume *= scale.powi(3);
-        local.moment *= scale.powi(4);
+        local.center *= scale;
+        local.central = local.central * scale.powi(5);
         representations.insert(
             id,
             Representation {

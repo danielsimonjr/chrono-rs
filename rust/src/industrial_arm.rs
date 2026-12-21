@@ -1,9 +1,11 @@
 // Copyright (c) 2024 projectchrono.org. BSD license, see LICENSE.
-//! Prescribed six-axis IndustrialRobot6dof poses and inverse dynamics.
+//! Six-axis IndustrialRobot6dof poses, inverse dynamics and torque-driven motion.
+mod drive;
 use crate::{
     math::{Frame, Quat, Vec3},
     spherical_arm::SphericalArm,
 };
+pub use drive::{ArmDrive, DriveState};
 use std::f64::consts::{FRAC_1_SQRT_2 as S, FRAC_PI_2};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -151,6 +153,11 @@ impl IndustrialArm {
         )
     }
 
+    fn centers(p: [Vec3; 7]) -> [Vec3; 6] {
+        let mid = |i: usize| (p[i] + p[i + 1]) * 0.5;
+        [mid(0), mid(1), p[2], mid(3), mid(4), p[6]]
+    }
+
     fn evaluate(
         &self,
         joints: [f64; 6],
@@ -169,8 +176,7 @@ impl IndustrialArm {
         }
         let frames = self.kinematics.frames(joints)?;
         let p = frames.map(|f| f.position);
-        let mid = |i: usize| (p[i] + p[i + 1]) * 0.5;
-        let centers = [mid(0), mid(1), p[2], mid(3), mid(4), p[6]];
+        let centers = Self::centers(p);
         let axes = frames.map(|f| f.rotation.rotate(Vec3::Z));
 
         // Forward Newton–Euler recursion in world coordinates. Each axis

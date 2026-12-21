@@ -3,9 +3,10 @@
 use super::geometry::{index, DATA, INPUT};
 use super::projected::admm_policy;
 use crate::chrono_archive::{
-    AdmmArchive, ApgdArchive, BbArchive, MotorKind, Simulation, SystemArchive,
+    AdmmArchive, ApgdArchive, BbArchive, HhtArchive, MotorKind, Simulation, SystemArchive,
 };
 use crate::chrono_archive::{LumpedArchive, LumpedPsorArchive, ProjectedSweepArchive};
+use crate::constrained_hht::AdaptiveHht;
 use crate::solver::{AdmmSteps, Apgd, Bb, ProjectedSweep};
 use std::cell::RefCell;
 
@@ -891,4 +892,68 @@ pub extern "C" fn lumped_psor_archive_write() -> usize {
         }
         .to_json()
     })
+}
+
+/// ChTimestepperHHT::SetAlpha clamps finite inputs and derives beta and gamma.
+#[no_mangle]
+pub extern "C" fn hht_parameters(alpha: f64) -> usize {
+    let mut settings = AdaptiveHht::default();
+    if settings.set_alpha(alpha).is_err() {
+        return 0;
+    }
+    let (beta, gamma) = settings.coefficients();
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([settings.alpha, beta, gamma]);
+        data.len()
+    })
+}
+
+/// Standalone ChTimestepperHHT. Object id, alpha, beta, gamma, iteration
+/// limit, relative tolerance and the two absolute tolerances.
+#[no_mangle]
+pub extern "C" fn hht_archive_read() -> usize {
+    let Some(a) =
+        INPUT.with_borrow(|bytes| HhtArchive::from_json(std::str::from_utf8(bytes).ok()?))
+    else {
+        return 0;
+    };
+    let (beta, gamma) = a.settings.coefficients();
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([
+            f64::from(a.object_id.unwrap_or(0)),
+            a.settings.alpha,
+            beta,
+            gamma,
+            a.settings.max_iterations as f64,
+            a.relative_tolerance,
+            a.settings.state_tolerance,
+            a.settings.multiplier_tolerance,
+        ]);
+        data.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn hht_archive_write() -> usize {
+    write_json(INPUT.with_borrow(|bytes| {
+        let v = settings_words::<8>(bytes)?;
+        let id = index(v[0])? as u32;
+        let settings = AdaptiveHht {
+            alpha: v[1],
+            max_iterations: index(v[4])?,
+            state_tolerance: v[6],
+            multiplier_tolerance: v[7],
+        };
+        if settings.coefficients() != (v[2], v[3]) {
+            return None;
+        }
+        HhtArchive {
+            object_id: (id != 0).then_some(id),
+            settings,
+            relative_tolerance: v[5],
+        }
+        .to_json()
+    }))
 }

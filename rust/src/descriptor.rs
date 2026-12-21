@@ -3,6 +3,8 @@
 //! The descriptor owns a snapshot. Variables and blocks are in insertion
 //! order. Rebuild after changing the layout, disabling a variable or editing a
 //! Jacobian. Only active variables and constraints occupy global vector slots.
+mod output;
+pub use output::Diagnostic;
 mod schur;
 use crate::{linear::LinearError, sparsity::SparseMatrix, variables::Variables};
 use LinearError::{InvalidInput, NumericalBreakdown};

@@ -1,0 +1,80 @@
+name	line	rust	js	evidence
+virtual ~ChLoadController()	64	missing	missing	missing — No dynamic controller interface.
+virtual void Initialize(const ChParserMbsYAML& parser, int model_instance)	66	missing	missing	missing — No dynamic controller interface.
+virtual void Synchronize(double time)	67	missing	missing	missing — No dynamic controller interface.
+virtual void Advance(double time_step)	68	missing	missing	missing — No dynamic controller interface.
+virtual ChVector3d GetLoad() const = 0	70	missing	missing	missing — No dynamic controller interface.
+virtual ~ChMotorController()	83	missing	missing	missing — No dynamic controller interface.
+virtual void Initialize(const ChParserMbsYAML& parser, int model_instance)	85	missing	missing	missing — No dynamic controller interface.
+virtual void Synchronize(double time)	86	missing	missing	missing — No dynamic controller interface.
+virtual void Advance(double time_step)	87	missing	missing	missing — No dynamic controller interface.
+virtual double GetActuation() const = 0	89	missing	missing	missing — No dynamic controller interface.
+ChParserMbsYAML(bool verbose = false)	102	missing	missing	missing — No general class, lifecycle or model-instance API.
+ChParserMbsYAML(const std::string& yaml_filename, bool verbose = false)	103	rust/src/mbs_yaml.rs Model::parse	parseMbsYaml	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Single in-memory wrapper and catalog with a fixed profile. Also see parseCableYaml for ANCF cables.
+~ChParserMbsYAML()	104	missing	missing	missing — No general class, lifecycle or model-instance API.
+bool HasSolverData() const	107	missing	missing	missing — The parse result validates both model and solver. No separate state flags.
+bool HasModelData() const	110	missing	missing	missing — The parse result validates both model and solver. No separate state flags.
+virtual void LoadFile(const std::string& yaml_filename)	115	rust/src/mbs_yaml.rs Model::parse	parseMbsYaml	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Single in-memory wrapper and catalog with a fixed profile. Also see parseCableYaml for ANCF cables.
+virtual void LoadSimData(const YAML::Node& yaml) override	118	rust/src/mbs_yaml.rs Model::parse	parseMbsYaml	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Single in-memory wrapper and catalog with a fixed profile. Also see parseCableYaml for ANCF cables.
+virtual void LoadModelData(const YAML::Node& yaml)	121	rust/src/mbs_yaml.rs Model::parse	parseMbsYaml	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Single in-memory wrapper and catalog with a fixed profile. Also see parseCableYaml for ANCF cables.
+virtual void LoadSolverData(const YAML::Node& yaml)	124	rust/src/mbs_yaml.rs Model::parse	parseMbsYaml	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Single in-memory wrapper and catalog with a fixed profile. Also see parseCableYaml for ANCF cables.
+std::shared_ptr<ChSystem> CreateSystem()	128	rust/src/mbs_yaml.rs Model::parse	parseMbsYaml	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Single in-memory wrapper and catalog with a fixed profile. Also see parseCableYaml for ANCF cables.
+void SetSimulationParameters(ChSystem& sys)	132	rust/src/mbs_yaml.rs Model::parse	parseMbsYaml	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Single in-memory wrapper and catalog with a fixed profile. Also see parseCableYaml for ANCF cables.
+double GetTimestep() const	136	rust/src/mbs_yaml.rs Model::timestep	parseMbsYaml.settings.timeStep	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Seconds.
+double GetEndtime() const	137	rust/src/mbs_yaml.rs Model::end_time	parseMbsYaml.settings.endTime	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Seconds.
+bool EnforceRealtime() const	138	missing	missing	missing — Rendering, output and pacing are not simulated.
+const ChVector3d& GetGravitationalAcceleration() const	139	rust/src/mbs_yaml/cable.rs Model.gravity_z	parseCableYaml.gravityZ	rust/tests/parser_cable.rs + rust/tests/parser_cable.mjs — Vertical only in cable mode.
+VisualizationType GetVisualizationType() const	140	missing	missing	missing — Rendering, output and pacing are not simulated.
+int Populate(ChSystem& sys, const ChFramed& model_frame = ChFramed(), const std::string& model_prefix = "")	147	rust/src/mbs_yaml.rs Model::parse	parseMbsYaml	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Single in-memory wrapper and catalog with a fixed profile. Also see parseCableYaml for ANCF cables.
+void Depopulate(ChSystem& sys, int instance_index)	150	missing	missing	missing — No general class, lifecycle or model-instance API.
+int GetNumInstances() const	153	missing	missing	missing — No general class, lifecycle or model-instance API.
+std::shared_ptr<ChBodyAuxRef> FindBodyByName(const std::string& name) const	156	rust/src/mbs_yaml.rs Model.body_names	parseMbsYaml.bodies	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Indexed names in one instance. No object ownership API.
+std::shared_ptr<ChBodyAuxRef> FindBodyByName(const std::string& name, int model_instance) const	159	missing	missing	missing — No general class, lifecycle or model-instance API.
+std::vector<std::shared_ptr<ChBodyAuxRef>> FindBodiesByName(const std::string& name) const	162	missing	missing	missing — No general class, lifecycle or model-instance API.
+std::shared_ptr<ChLinkMotor> FindMotorByName(const std::string& name) const	165	rust/src/mbs_yaml.rs Model::motor	parseMbsYaml.motor	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Single speed motor.
+std::shared_ptr<ChLinkMotor> FindMotorByName(const std::string& name, int model_instance) const	168	missing	missing	missing — No general class, lifecycle or model-instance API.
+std::vector<std::shared_ptr<ChLinkMotor>> FindMotorsByName(const std::string& name) const	171	missing	missing	missing — No general class, lifecycle or model-instance API.
+std::shared_ptr<fea::ChMesh> FindMeshByName(const std::string& name) const	176	rust/src/mbs_yaml/cable.rs Model::parse	parseCableYaml.cables	rust/tests/parser_cable.rs + rust/tests/parser_cable.mjs — Straight +X ANCF cables in YAML order, isotropic circular sections, no damping. No scene or mesh handles.
+std::shared_ptr<fea::ChMesh> FindMeshByName(const std::string& name, int model_instance) const	179	missing	missing	missing — No general class, lifecycle or model-instance API.
+std::vector<std::shared_ptr<fea::ChMesh>> FindMeshesByName(const std::string& name) const	182	missing	missing	missing — No general class, lifecycle or model-instance API.
+std::shared_ptr<fea::ChNodeFEAxyz> FindNodeXYZ(const std::string& mesh_name, int node_index) const	185	rust/src/mbs_yaml/cable.rs Model.nodes	parseCableYaml.nodes	rust/tests/parser_cable.rs + rust/tests/parser_cable.mjs — Cable.first_node plus zero-based local index.
+std::shared_ptr<fea::ChNodeFEAxyz> FindNodeXYZ(const std::string& mesh_name, int node_index, int model_instance) const	188	missing	missing	missing — No general class, lifecycle or model-instance API.
+std::shared_ptr<fea::ChNodeFEAxyzrot> FindNodeXYZrot(const std::string& mesh_name, int node_index) const	191	missing	missing	missing — No general class, lifecycle or model-instance API.
+std::shared_ptr<fea::ChNodeFEAxyzrot> FindNodeXYZrot(const std::string& mesh_name, int node_index, int model_instance) const	194	missing	missing	missing — No general class, lifecycle or model-instance API.
+void AttachLoadController(std::shared_ptr<ChLoadController> controller, const std::string& name, int model_instance)	203	missing	missing	missing — No dynamic controller interface.
+void AttachMotorController(std::shared_ptr<ChMotorController> controller, const std::string& name, int model_instance)	208	missing	missing	missing — No dynamic controller interface.
+void DoStepDynamics()	214	rust/src/mbs_yaml.rs Model::step	parseMbsYaml.step	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Slider-crank profile only, no real-time pacing or external callbacks.
+void ApplyLoadControllerLoads(const LoadControllerLoads& controller_loads)	222	missing	missing	missing — No dynamic controller interface.
+void ApplyMotorControllerActuations(const MotorControllerActuations& controller_loads)	230	missing	missing	missing — No dynamic controller interface.
+virtual void WriteOutput(int frame, double time) override	233	missing	missing	missing — Rendering, output and pacing are not simulated.
+const ChAssembly::Components& GetOutputComponents() const	236	missing	missing	missing — Rendering, output and pacing are not simulated.
+void LoadBodies(const YAML::Node& bodies)	481	rust/src/mbs_yaml.rs Model.body_names	parseMbsYaml.bodies	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Indexed names in one instance. No object ownership API.
+void LoadJoints(const YAML::Node& joints)	482	rust/src/mbs_yaml.rs Model.joints	parseMbsYaml.joints	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Only supported joint kinds and frames.
+void LoadConstraints(const YAML::Node& constraints)	483	missing	missing	missing — Outside the rigid slider-crank and straight cable profiles.
+void LoadTSDAs(const YAML::Node& tsdas)	484	rust/src/mbs_yaml.rs Model.spring	parseMbsYaml.spring	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Linear spring and dashpot in the slider-crank model.
+void LoadRSDAs(const YAML::Node& rsdas)	485	missing	missing	missing — Outside the rigid slider-crank and straight cable profiles.
+void LoadBodyLoads(const YAML::Node& loads)	486	missing	missing	missing — Outside the rigid slider-crank and straight cable profiles.
+void LoadControllers(const YAML::Node& controllers)	487	missing	missing	missing — No dynamic controller interface.
+void LoadMotors(const YAML::Node& motors)	488	rust/src/mbs_yaml.rs Model::motor	parseMbsYaml.motor	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Single speed motor.
+void LoadFEABeams(const YAML::Node& fea)	490	rust/src/mbs_yaml/cable.rs Model::parse	parseCableYaml.cables	rust/tests/parser_cable.rs + rust/tests/parser_cable.mjs — Straight +X ANCF cables in YAML order, isotropic circular sections, no damping. No scene or mesh handles.
+void LoadFEAShells(const YAML::Node& fea)	491	missing	missing	missing — Outside the rigid slider-crank and straight cable profiles.
+void LoadFEAConstraints(const YAML::Node& fea)	492	rust/src/mbs_yaml/cable.rs Model::parse	parseCableYaml.nodes	rust/tests/parser_cable.rs + rust/tests/parser_cable.mjs — NODE_FRAME and NODESLOPE_FRAME converted from one-based node indices. Vertical initial response only.
+std::shared_ptr<ChJoint::BushingData> ReadBushingData(const YAML::Node& bd)	497	missing	missing	missing — Outside the rigid slider-crank and straight cable profiles.
+ChJoint::Type ReadJointType(const YAML::Node& a)	500	rust/src/mbs_yaml.rs Model.joints	parseMbsYaml.joints	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Only supported joint kinds and frames.
+ChFramed ReadJointFrame(const YAML::Node& a)	503	rust/src/mbs_yaml.rs Model.joints	parseMbsYaml.joints	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Only supported joint kinds and frames.
+std::shared_ptr<utils::ChTSDAGeometry> ReadTSDAGeometry(const YAML::Node& d)	506	missing	missing	missing — Outside the rigid slider-crank and straight cable profiles.
+std::shared_ptr<ChLinkTSDA::ForceFunctor> ReadTSDAFunctor(const YAML::Node& td, double& free_length)	510	rust/src/mbs_yaml.rs Model.spring	parseMbsYaml.spring	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Linear spring and dashpot in the slider-crank model.
+std::shared_ptr<ChLinkRSDA::TorqueFunctor> ReadRSDAFunctor(const YAML::Node& td, double& free_angle)	514	missing	missing	missing — Outside the rigid slider-crank and straight cable profiles.
+BodyLoadType ReadBodyLoadType(const YAML::Node& a)	517	missing	missing	missing — Outside the rigid slider-crank and straight cable profiles.
+MotorType ReadMotorType(const YAML::Node& a)	520	rust/src/mbs_yaml.rs Model::motor	parseMbsYaml.motor	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Only the supported rotation-speed case.
+MotorActuation ReadMotorActuationType(const YAML::Node& a)	523	rust/src/mbs_yaml.rs Model::motor	parseMbsYaml.motor	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Only the supported rotation-speed case.
+ChLinkMotorLinear::GuideConstraint ReadMotorGuideType(const YAML::Node& a)	526	missing	missing	missing — Outside the rigid slider-crank and straight cable profiles.
+ChLinkMotorRotation::SpindleConstraint ReadMotorSpindleType(const YAML::Node& a)	529	rust/src/mbs_yaml.rs Model::motor	parseMbsYaml.motor	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Only the supported rotation-speed case.
+FEAMaterialType ReadFEAMaterialType(const YAML::Node& a)	534	missing	missing	missing — Outside the rigid slider-crank and straight cable profiles.
+FEABeamSectionType ReadFEABeamSectionType(const YAML::Node& a)	537	rust/src/mbs_yaml/cable.rs Model::parse	parseCableYaml.cables	rust/tests/parser_cable.rs + rust/tests/parser_cable.mjs — Straight +X ANCF cables in YAML order, isotropic circular sections, no damping. No scene or mesh handles.
+FEABeamType ReadFEABeamType(const YAML::Node& a)	540	rust/src/mbs_yaml/cable.rs Model::parse	parseCableYaml.cables	rust/tests/parser_cable.rs + rust/tests/parser_cable.mjs — Straight +X ANCF cables in YAML order, isotropic circular sections, no damping. No scene or mesh handles.
+FEAConstraintType ReadFEAConstraintType(const YAML::Node& a)	543	rust/src/mbs_yaml/cable.rs Model::parse	parseCableYaml.nodes	rust/tests/parser_cable.rs + rust/tests/parser_cable.mjs — NODE_FRAME and NODESLOPE_FRAME converted from one-based node indices. Vertical initial response only.
+void CreateFEAVisualizationAssets()	545	missing	missing	missing — Rendering, output and pacing are not simulated.
+void SetSolver(ChSystem& sys, const SolverParams& params, int num_threads_pardiso)	550	rust/src/mbs_yaml.rs Model::parse	parseMbsYaml.settings	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — One supported slider-crank solver and integrator profile. No dynamic solver switch.
+void SetIntegrator(ChSystem& sys, const IntegratorParams& params)	553	rust/src/mbs_yaml.rs Model::parse	parseMbsYaml.settings	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — One supported slider-crank solver and integrator profile. No dynamic solver switch.
+static std::string GetMotorActuationTypeString(MotorActuation type)	556	missing	missing	missing — Outside the rigid slider-crank and straight cable profiles.

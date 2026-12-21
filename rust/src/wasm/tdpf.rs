@@ -1,4 +1,4 @@
-//! One guided body and its radiation history per WebAssembly instance.
+//! A single guided body and a separate coupled RM3 heave model per Wasm instance.
 use super::geometry::DATA;
 use crate::tdpf::{Heave, HeaveConfig, HeaveModel, HeaveState};
 use std::cell::RefCell;
@@ -98,6 +98,68 @@ pub extern "C" fn heave_query(action: u32, argument: f64) -> usize {
                         return 0;
                     };
                     out.extend([response.mean, response.amplitude, response.lag]);
+                }
+                _ => return 0,
+            }
+            out.len()
+        })
+    })
+}
+
+use crate::tdpf::rm3::{Rm3, Rm3Config, Rm3State};
+
+thread_local! {
+    static PAIR: RefCell<Option<Rm3>> = const { RefCell::new(None) };
+}
+
+#[no_mangle]
+pub extern "C" fn rm3_init(amplitude: f64, period: f64, phase: f64, damping: f64) -> bool {
+    let Some(pair) = Rm3::new(Rm3Config {
+        amplitude,
+        period,
+        phase,
+        damping,
+    }) else {
+        return false;
+    };
+    PAIR.with(|slot| slot.replace(Some(pair)));
+    true
+}
+
+fn pair_state(out: &mut Vec<f64>, s: Rm3State) {
+    out.push(s.time);
+    out.extend(s.position);
+    out.extend(s.velocity);
+    out.extend(s.acceleration);
+    out.extend([s.bearing_force, s.stroke()]);
+}
+
+#[no_mangle]
+pub extern "C" fn rm3_query(action: u32, dt: f64) -> usize {
+    PAIR.with_borrow_mut(|slot| {
+        let Some(pair) = slot.as_mut() else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            match action {
+                0 | 1 => {
+                    if action == 1 {
+                        pair.reset();
+                    }
+                    pair_state(out, pair.state());
+                }
+                2 => {
+                    let Some(step) = pair.step(dt) else {
+                        return 0;
+                    };
+                    pair_state(out, step.start);
+                    pair_state(out, step.end);
+                    out.extend(step.hydrostatic);
+                    out.extend(step.excitation);
+                    out.extend(step.radiation);
+                    out.extend(step.cross_radiation);
+                    out.push(step.pto_force);
                 }
                 _ => return 0,
             }

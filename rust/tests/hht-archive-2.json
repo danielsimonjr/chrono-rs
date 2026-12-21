@@ -1,0 +1,14 @@
+{
+	"timestepper"	:
+	{
+		"_version_ChTimestepperHHT"	: 0,
+		"_version"	: 1,
+		"max_iters"	: 7,
+		"reltol"	: 1e-05,
+		"abstolS"	: 1e-08,
+		"abstolL"	: 2e-08,
+		"alpha"	: 0,
+		"beta"	: 0.25,
+		"gamma"	: 0.5
+	}
+}

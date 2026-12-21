@@ -2,7 +2,7 @@
 //! Chrono JSON archives of math values, commands and ChSystemNSC motor assemblies.
 //! See [MathArchive] for by-value data and [SequenceArchive] for shared motion laws.
 //! [AdmmArchive], [ApgdArchive], [BbArchive], [ProjectedSweepArchive] and [LumpedArchive]
-//! store solver settings separately from simulation state.
+//! store solver settings separately from simulation state. See also the HHT timestepper archive.
 //!
 //! Read initial angle or speed motor assemblies, including displaced
 //! anchors on grounded rotors. Resume these assemblies from a completed step.
@@ -18,6 +18,7 @@ mod bezier;
 mod body;
 mod factory;
 mod functions;
+mod hht;
 mod lumped;
 mod math_archive;
 mod sequence;
@@ -38,6 +39,7 @@ pub use admm::AdmmArchive;
 pub use apgd::ApgdArchive;
 pub use bb::BbArchive;
 pub use factory::{archive_class, inspect_archive, ArchiveClass, ArchiveUse, ARCHIVE_CLASSES};
+pub use hht::HhtArchive;
 pub use lumped::{LumpedArchive, LumpedPsorArchive};
 pub use math_archive::{MathArchive, MathValue};
 pub use sequence::SequenceArchive;

@@ -15,7 +15,10 @@ use std::{
 // Copyright (c) 2026 Simocean Ltd. and The National Laboratory of the Rockies
 // (NLR). See rust/seastack-LICENSE for the MIT terms.
 
-// Preserve exact decimal phases from the source BEMIO dataset.
+pub mod rm3;
+// Preserve exact decimal phases from the source BEMIO datasets.
+#[allow(clippy::approx_constant)]
+mod rm3_data;
 #[allow(clippy::approx_constant)]
 mod sphere;
 
@@ -68,31 +71,34 @@ impl HeaveModel {
     /// Cartesian interpolation of the conjugated complex excitation
     /// transfer in N/m, for a phase convention of `phase - omega*time`.
     pub fn excitation_transfer(&self, omega: f64) -> Option<[f64; 2]> {
-        let grid = &self.excitation;
-        if !omega.is_finite()
-            || omega < 0.
-            || grid
-                .iter()
-                .any(|r| r.iter().any(|x| !x.is_finite()) || r[0] < 0. || r[1] < 0.)
-            || grid.windows(2).any(|p| p[0][0] >= p[1][0])
-        {
-            return None;
-        }
-        let first = grid.first()?[0];
-        let last = grid.last()?[0];
-        let index = if grid.len() > 1 {
-            (omega.clamp(first, last) - first) / (last - first) * (grid.len() - 1) as f64
-        } else {
-            0.
-        };
-        let i = (index as usize).min(grid.len().saturating_sub(2));
-        let fraction = (index - i as f64).clamp(0., 1.);
-        let cartesian = |[_, m, p]: [f64; 3]| [m * p.cos(), -m * p.sin()];
-        let a = cartesian(grid[i]);
-        let b = cartesian(grid[(i + 1).min(grid.len() - 1)]);
-        let transfer: [f64; 2] = std::array::from_fn(|j| a[j] + fraction * (b[j] - a[j]));
-        transfer.iter().all(|x| x.is_finite()).then_some(transfer)
+        excitation_transfer(&self.excitation, omega)
     }
+}
+
+fn excitation_transfer(grid: &[[f64; 3]], omega: f64) -> Option<[f64; 2]> {
+    if !omega.is_finite()
+        || omega < 0.
+        || grid
+            .iter()
+            .any(|r| r.iter().any(|x| !x.is_finite()) || r[0] < 0. || r[1] < 0.)
+        || grid.windows(2).any(|p| p[0][0] >= p[1][0])
+    {
+        return None;
+    }
+    let first = grid.first()?[0];
+    let last = grid.last()?[0];
+    let index = if grid.len() > 1 {
+        (omega.clamp(first, last) - first) / (last - first) * (grid.len() - 1) as f64
+    } else {
+        0.
+    };
+    let i = (index as usize).min(grid.len().saturating_sub(2));
+    let fraction = (index - i as f64).clamp(0., 1.);
+    let cartesian = |[_, m, p]: [f64; 3]| [m * p.cos(), -m * p.sin()];
+    let a = cartesian(grid[i]);
+    let b = cartesian(grid[(i + 1).min(grid.len() - 1)]);
+    let transfer: [f64; 2] = std::array::from_fn(|j| a[j] + fraction * (b[j] - a[j]));
+    transfer.iter().all(|x| x.is_finite()).then_some(transfer)
 }
 
 /// Initial conditions and regular-wave settings. Defaults are those of

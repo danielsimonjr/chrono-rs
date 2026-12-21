@@ -264,3 +264,44 @@ pub extern "C" fn descriptor_paste(
     INPUT.set(json.into_bytes());
     len
 }
+
+#[no_mangle]
+pub extern "C" fn descriptor_diagnostic(field: u32, one_indexed: bool) -> i32 {
+    use crate::descriptor::Diagnostic::*;
+    let output = DESCRIPTOR.with_borrow(|desc| {
+        let d = desc.as_ref()?;
+        let kind = match field {
+            0 => Mass,
+            1 => Jacobian,
+            2 => Compliance,
+            3 => Force,
+            4 => Bias,
+            5 => System,
+            6 => Rhs,
+            7 if d.active_dofs() + d.active_constraints() <= 2048 => SystemProducts,
+            8 => return Some(d.metadata_json().to_owned()),
+            _ => return None,
+        };
+        d.diagnostic(kind, one_indexed).ok()
+    });
+    let Some(text) = output else {
+        return -1;
+    };
+    let Ok(len) = i32::try_from(text.len()) else {
+        return -1;
+    };
+    INPUT.set(text.into_bytes());
+    len
+}
+
+#[no_mangle]
+pub extern "C" fn descriptor_read_metadata() -> bool {
+    DESCRIPTOR.with_borrow(|desc| {
+        INPUT.with_borrow(|bytes| {
+            let Some(d) = desc else {
+                return false;
+            };
+            std::str::from_utf8(bytes).is_ok_and(|text| d.read_metadata(text).is_ok())
+        })
+    })
+}
