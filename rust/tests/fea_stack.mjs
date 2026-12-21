@@ -307,6 +307,15 @@ async function replay(rows, initial, trial, scene) {
                     `${label}, field ${column + i}: ${value} vs ${expected}`);
             });
         }
+        if (scene.velocities?.[step]) {
+            const [id, velocity] = scene.velocities[step];
+            const previous = mesh.node(id);
+            assert.throws(() => mesh.setVelocity(id, [NaN, 0, 0]), RangeError);
+            assert.deepEqual(mesh.node(id), previous);
+            mesh.setVelocity(id, velocity);
+            assert.deepEqual(mesh.node(id), { ...previous, velocity });
+            assert.equal(mesh.time, (step - 1) * dt);
+        }
         if (scene.liveMass?.[step] !== undefined) {
             // Changing inertia between solves preserves the incoming state.
             const previous = mesh.node(6);
@@ -544,6 +553,9 @@ async function replay(rows, initial, trial, scene) {
     } else if (split) {
         assert.deepEqual(counts, [0, 132, 192]);
         assert.deepEqual(loaded, [0, 96, trial === 0 ? 169 : 105]);
+    } else if (scene.velocities) {
+        assert.deepEqual(counts, [0, 136, 192]);
+        assert.deepEqual(loaded, [0, 86, trial === 0 ? 160 : 102]);
     } else if (scene.liveMass) {
         assert.deepEqual(counts, [0, 135, 192]);
         assert.deepEqual(loaded, [0, 96, trial === 0 ? 135 : 103]);
@@ -574,6 +586,11 @@ for (const [file, initial, scene = {}] of [
     ["fea-bullet-stack-linked.csv", two, { linked: true }],
     ["fea-bullet-stack-point-mass.csv", two, { linked: true, pointMass: 2 }],
     ["fea-bullet-stack-live-mass.csv", two, { linked: true, pointMass: 2, liveMass: { 9: 4, 25: 1 } }],
+    ["fea-bullet-stack-velocity.csv", two, { linked: true, pointMass: 2, velocities: {
+        1: [6, [1 / 64, 0, -1 / 64]],
+        9: [6, [0, 1 / 64, -1 / 64]],
+        25: [0, [1 / 64, 0, -1 / 64]],
+    } }],
     ["fea-bullet-stack-three.csv", three],
     ["fea-bullet-stack-self.csv", two, { self: true }],
     ["fea-bullet-stack-seam.csv", two, { seam: true }],

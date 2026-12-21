@@ -85,6 +85,11 @@ pub extern "C" fn mesh_point_mass(i: usize) -> f64 {
 }
 
 #[no_mangle]
+pub extern "C" fn mesh_set_velocity(i: usize, x: f64, y: f64, z: f64) -> bool {
+    MESH.with_borrow_mut(|m| m.set_velocity(i, Vec3::new(x, y, z)).is_ok())
+}
+
+#[no_mangle]
 pub extern "C" fn mesh_load(i: usize, x: f64, y: f64, z: f64) -> bool {
     MESH.with_borrow_mut(|m| m.set_load(i, Vec3::new(x, y, z)).is_ok())
 }

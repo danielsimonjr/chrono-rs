@@ -32,7 +32,7 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::InvalidNode => "unknown node",
+            Self::InvalidNode => "unknown or incompatible node",
             Self::InvalidMass => "point mass must be finite and nonnegative",
             Self::InvalidTetra => "unknown or invalid solid element",
             Self::InvalidBar => "unknown bar or invalid bar properties",
@@ -357,6 +357,21 @@ impl Mesh {
         } else {
             Err(Error::NonFinite)
         }
+    }
+
+    /// Set the current world velocity in m/s without advancing time.
+    /// The new velocity enters damping and contact calculations immediately.
+    /// Fixed nodes accept only zero velocity.
+    pub fn set_velocity(&mut self, id: usize, velocity: Vec3) -> Result<(), Error> {
+        let node = self.nodes.get_mut(id).ok_or(Error::InvalidNode)?;
+        if !velocity.is_finite() {
+            return Err(Error::NonFinite);
+        }
+        if node.fixed && velocity != Vec3::ZERO {
+            return Err(Error::InvalidNode);
+        }
+        node.velocity = velocity;
+        Ok(())
     }
 
     pub fn set_load(&mut self, id: usize, load: Vec3) -> Result<(), Error> {

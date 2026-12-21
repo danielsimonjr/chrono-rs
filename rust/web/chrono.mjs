@@ -1837,6 +1837,7 @@ function meshApi(wasm, gravity) {
             check(Number.isFinite(mass));
             return mass;
         },
+        setVelocity(i, velocity) { check(wasm.mesh_set_velocity(index(i, nodes), ...vector(velocity))); },
         setLoad(i, load) { check(wasm.mesh_load(index(i, nodes), ...vector(load))); },
         node(i) {
             index(i, nodes);
@@ -2942,8 +2943,9 @@ function spatialApi(wasm, { nodes, bars = [], gravity = [0, 0, 0], ...options },
     let free = 0;
     for (const node of nodes) {
         check(node && typeof node === "object");
-        const { position, fixed = false, mass = 0, load = [0, 0, 0] } = node;
+        const { position, fixed = false, mass = 0, load = [0, 0, 0], velocity } = node;
         const id = mesh.addNode(position, fixed, mass);
+        if (velocity !== undefined) mesh.setVelocity(id, velocity);
         mesh.setLoad(id, load);
         if (!fixed) free++;
     }

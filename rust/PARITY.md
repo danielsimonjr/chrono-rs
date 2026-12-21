@@ -3141,6 +3141,18 @@ sign. Separate assembly tests verify that replacing a point mass
 preserves attached bar and tetrahedron contributions even when the
 rounded total no longer distinguishes them.
 
+### Velocity changes during linked mesh contact
+
+Compare `OUT/velocity.csv` from `src/tests/rust/fea-bullet-stack.sh`
+with `rust/tests/fea-bullet-stack-velocity.csv`. Chrono sets the world
+velocity of the 2 kg point mass before steps 1 and 9, then changes
+the velocity of the linked skin node before step 25. The link acts
+on the next solve. Neither endpoint changes position during the edit.
+The Rust and Wasm tests cover 656 contacts at friction 0 and 0.5.
+They check the two rigid bodies, the skin, the free point mass and
+the reaction impulse. The velocity setter supports free XYZ nodes.
+Fixed nodes must remain at rest.
+
 ### Single rigid mesh with a deformable surface
 
 All stack entry points accept a single rigid mesh. The Wasm result
