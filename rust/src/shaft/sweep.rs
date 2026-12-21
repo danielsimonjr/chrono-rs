@@ -88,6 +88,17 @@ pub(super) struct Sweep {
     output: ShaftStep,
 }
 
+pub(crate) fn seed_rows(
+    rows: &mut [Constraint],
+    active: &[(usize, f64)],
+    previous: &[f64],
+    dt: f64,
+) {
+    for (row, &(id, scale)) in rows.iter_mut().zip(active) {
+        row.lambda = previous.get(id).copied().unwrap_or_default() * dt * scale;
+    }
+}
+
 impl Sweep {
     pub(super) fn solve(
         &mut self,
@@ -102,9 +113,7 @@ impl Sweep {
         // at zero inverse inertia and return compact offsets only for
         // active variables, as ChSystemDescriptor does.
         let free: Vec<_> = rhs.iter().zip(inverse).map(|(f, m)| f * m).collect();
-        for (row, &(id, scale)) in rows.iter_mut().zip(active) {
-            row.lambda = self.previous.get(id).copied().unwrap_or_default() * dt * scale;
-        }
+        seed_rows(rows, active, &self.previous, dt);
         let result = match self.solver {
             ShaftSweep::Psor(s) => s.solve(inverse, &free, rows),
             ShaftSweep::PJacobi(s) => s.solve(inverse, &free, rows),

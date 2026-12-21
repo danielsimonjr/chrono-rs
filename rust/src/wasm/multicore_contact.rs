@@ -151,7 +151,15 @@ pub extern "C" fn multicore_sliding_step(
     iterations: usize,
     partitions: usize,
 ) -> usize {
-    sliding_step(count, dt, normal_iterations, iterations, None, partitions)
+    sliding_step(
+        count,
+        dt,
+        normal_iterations,
+        iterations,
+        None,
+        partitions,
+        false,
+    )
 }
 
 /// Same records as multicore_sliding_step plus rolling and spinning
@@ -175,6 +183,30 @@ pub extern "C" fn multicore_rotating_step(
         iterations,
         Some(spinning_iterations),
         partitions,
+        false,
+    )
+}
+
+/// Same as multicore_rotating_step with one box, followed by mass,
+/// diagonal inertia and signed XY, XZ, YZ product entries. Output also
+/// includes linear and angular velocity following the orientation.
+#[no_mangle]
+pub extern "C" fn multicore_dynamic_step(
+    count: usize,
+    dt: f64,
+    normal_iterations: usize,
+    iterations: usize,
+    spinning_iterations: usize,
+    partitions: usize,
+) -> usize {
+    sliding_step(
+        count,
+        dt,
+        normal_iterations,
+        iterations,
+        Some(spinning_iterations),
+        partitions,
+        true,
     )
 }
 
@@ -185,10 +217,11 @@ fn sliding_step(
     iterations: usize,
     spinning_iterations: Option<usize>,
     partitions: usize,
+    dynamic: bool,
 ) -> usize {
     use crate::math::{Quat, Vec3};
     use crate::multicore_contact::{
-        sliding::{Ball, Resistance, Sliding, Wall},
+        sliding::{Ball, DynamicBox, Resistance, Sliding, Wall},
         spheres::{FixedBox, Partner, Settings, Sphere},
     };
     DATA.with_borrow_mut(|data| {
@@ -201,6 +234,15 @@ fn sliding_step(
             return None;
         }
         let (spheres, boxes) = records.split_at_checked(11 * count)?;
+        let (boxes, mass_properties) = if dynamic {
+            let (a, b) = boxes.split_at_checked(18)?;
+            if b.len() != 7 {
+                return None;
+            }
+            (a, b)
+        } else {
+            (boxes, &[][..])
+        };
         let extended = spinning_iterations.is_some();
         let mut spin = Vec::new();
         let mut resistance = None;
@@ -271,13 +313,32 @@ fn sliding_step(
             tolerance,
             normal_iterations,
         };
-        let result = if extended {
+        let result = if dynamic {
+            let &[mass, xx, yy, zz, xy, xz, yz] = mass_properties else {
+                return None;
+            };
+            let mut body = DynamicBox {
+                shape: walls[0].shape,
+                orientation: walls[0].orientation,
+                velocity: walls[0].velocity,
+                angular_velocity: spin[0],
+                mass,
+                inertia: Vec3::new(xx, yy, zz),
+                inertia_xy: Vec3::new(xy, xz, yz),
+            };
+            let result = solver.step_dynamic(&mut balls, &mut body, resistance, dt, partitions)?;
+            walls[0].shape = body.shape;
+            walls[0].orientation = body.orientation;
+            walls[0].velocity = body.velocity;
+            spin[0] = body.angular_velocity;
+            result
+        } else if extended {
             solver.step_rotating(&mut balls, &mut walls, &spin, resistance, dt, partitions)?
         } else {
             solver.step(&mut balls, &mut walls, dt, partitions)?
         };
         data.clear();
-        data.try_reserve_exact(4 + count * 9 + walls.len() * 7 + 13 * result.hits.len())
+        data.try_reserve_exact(4 + count * 9 + walls.len() * 13 + 13 * result.hits.len())
             .ok()?;
         data.extend([
             result.iterations[0] as f64,
@@ -298,6 +359,11 @@ fn sliding_step(
             if extended {
                 let q = wall.orientation;
                 data.extend([q.w, q.x, q.y, q.z]);
+            }
+            if dynamic {
+                for v in [wall.velocity, spin[0]] {
+                    data.extend([v.x, v.y, v.z]);
+                }
             }
         }
         for h in result.hits {

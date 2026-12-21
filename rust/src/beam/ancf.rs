@@ -5,7 +5,8 @@
 //! (slope), both with three unrestricted Cartesian components. Slopes are
 //! not rotations and must not be normalized during integration.
 
-use crate::{linear::CsrMatrix, math::Vec3, quadrature::GaussLegendre};
+use super::chain::{self, Equation};
+use crate::{math::Vec3, quadrature::GaussLegendre};
 
 /// Uniform circular section. Damping is the strain-rate multiplier passed
 /// to `ChElementCableANCF::SetAlphaDamp`.
@@ -61,11 +62,6 @@ impl Rules {
             bending: GaussLegendre::new(3)?,
         })
     }
-}
-
-pub(crate) struct Equation {
-    pub tangent: [[f64; 12]; 12],
-    pub rhs: [Vec3; 4],
 }
 
 fn interpolate(d: Block, n: [f64; 4]) -> Vec3 {
@@ -339,54 +335,12 @@ impl Cable {
         for (i, &load) in loads.iter().enumerate() {
             rhs[2 * i] = load * dt;
         }
-        let mut entries = Vec::new();
-        let mut constrained = Vec::new();
-        for (e, element) in self.elements.iter().enumerate() {
-            let Equation {
-                tangent,
-                rhs: local,
-            } = element.equation(&self.nodes[e..], &self.rules, dt, gravity)?;
-            for i in 0..4 {
-                rhs[2 * e + i] += local[i];
-            }
-            for (i, row) in tangent.iter().enumerate() {
-                for (j, &value) in row.iter().enumerate() {
-                    if !value.is_finite() {
-                        return None;
-                    }
-                    if value == 0. {
-                        continue;
-                    }
-                    if let Some(col) = self.active[e + j / 6] {
-                        let c = col + j % 6;
-                        if let Some(r) = self.active[e + i / 6] {
-                            entries.push((r + i % 6, c, value));
-                        } else {
-                            constrained.push((6 * e + i, c, value));
-                        }
-                    }
-                }
-            }
-        }
-        let mut velocity = vec![0.; self.dofs];
-        for (node, &offset) in self.active.iter().enumerate() {
-            if let Some(i) = offset {
-                for j in 0..6 {
-                    velocity[i + j] = rhs[2 * node + j / 3][j % 3];
-                }
-            }
-        }
-        if self.dofs > 0 {
-            velocity = CsrMatrix::from_triplets(self.dofs, entries)
-                .ok()?
-                .factor_lu_with_limit(64 * self.dofs)
-                .ok()?
-                .solve(&velocity)
-                .ok()?;
-        }
-        for (row, col, value) in constrained {
-            rhs[row / 3][row % 3] -= value * velocity[col];
-        }
+        let equations = self
+            .elements
+            .iter()
+            .enumerate()
+            .map(|(e, element)| element.equation(&self.nodes[e..], &self.rules, dt, gravity));
+        let velocity = chain::solve(&self.active, self.dofs, &mut rhs, equations)?;
         let mut next = self.nodes.clone();
         for (i, state) in next.iter_mut().enumerate() {
             if let Some(j) = self.active[i] {

@@ -288,6 +288,7 @@ pub enum Solver {
 pub(crate) struct SolverSettings {
     pub recovery_speed: Option<f64>,
     pub bb_iterations: Option<usize>,
+    pub bb_contact: crate::physics::BbContactSettings,
     pub jacobi: crate::solver::PJacobi,
     pub chrono_psor: crate::solver::ChronoPsor,
     pub apgd: crate::solver::Apgd,
@@ -494,11 +495,12 @@ pub(crate) struct Projection {
     pub universals: Vec<(usize, [UniversalReaction; 2])>,
     pub distances: Vec<(usize, DistanceSample)>,
     pub stats: Option<SolveStats>,
+    pub bb_trace: Option<crate::solver::BbContactTrace>,
 }
 
 // Solve J*v + C(q)/dt = 0 (or >= 0 for limits), then correct the trial drift.
 pub(crate) fn project(
-    (solver, settings): (Solver, SolverSettings),
+    (solver, mut settings): (Solver, SolverSettings),
     (joints, previous_reactions): (&[Joint], &[f64]),
     mut shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
     contacts: Option<ContactStep<'_>>,
@@ -748,6 +750,12 @@ pub(crate) fn project(
     }
     let start = constraints.len();
     if let Some(extra) = &mut shafts {
+        // Only shaft and housing rows carry history. Scope the setting to
+        // this projection so the world's independent steps remain cold.
+        if extra.warm_start() {
+            settings.chrono_psor.warm_start = true;
+            settings.jacobi.warm_start = true;
+        }
         extra.append(previous, &mut inv, &mut free, &mut constraints)?;
     }
     let contact_start = constraints.len();
@@ -821,13 +829,23 @@ pub(crate) fn project(
         (result.velocity, Some(diagnostics))
     } else {
         let solution = if coupled {
+            if settings.bb_contact.record_violation {
+                result.bb_trace = Some(Default::default());
+            }
             Bb {
                 tolerance: 1e-11,
-                max_iterations: 300,
+                max_iterations: settings.bb_contact.max_iterations,
                 precondition: false,
                 warm_start: false,
             }
-            .solve_contacts(&inv, &free, &mut constraints, contact_start, &friction)
+            .solve_contacts_traced(
+                &inv,
+                &free,
+                &mut constraints,
+                contact_start,
+                &friction,
+                result.bb_trace.as_mut(),
+            )
         } else if contacts.is_some() {
             crate::solver::coulomb::solve_resistance(
                 &inv,

@@ -9,6 +9,9 @@
 use super::spheres::{FixedBox, Hit, Partner, Settings, Sphere};
 use super::{project_one, Contact, ContactBatch, Mode};
 use crate::math::{Quat, Vec3};
+mod dynamic;
+pub use dynamic::DynamicBox;
+use dynamic::Mobility;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ball {
@@ -102,18 +105,30 @@ struct Row {
 }
 
 impl Row {
-    fn velocity(&self, v: &[Motion]) -> f64 {
+    fn velocity(&self, v: &[Motion], box_delta: Motion) -> f64 {
         let a = v[self.sphere];
         let mut rate = self.axis.dot(a.linear) + self.spin.dot(a.angular);
         if let Partner::Sphere(k) = self.partner {
             let b = v[k];
             rate += self.other_spin.dot(b.angular) - self.axis.dot(b.linear);
+        } else {
+            rate += self.other_spin.dot(box_delta.angular) - self.axis.dot(box_delta.linear);
         }
         rate
     }
 }
 
+struct Boundaries<'a> {
+    walls: &'a mut [Wall],
+    spin: &'a [Vec3],
+    // Some for a single finite-mass box. For multiple prescribed walls
+    // the box velocities are known and only enter the right-hand side.
+    mobile: Option<Mobility>,
+}
+
 struct System {
+    mobile: Option<Mobility>,
+    box_delta: Motion,
     count: usize,
     inverse: Vec<(f64, f64)>,
     rows: Vec<Row>,
@@ -123,13 +138,14 @@ struct System {
 impl System {
     fn new(
         balls: &[Ball],
-        walls: &[Wall],
-        wall_spin: &[Vec3],
+        support: &Boundaries<'_>,
         mode: Mode,
         hits: &[Hit],
         free: &[Motion],
         bias: &[f64],
     ) -> Option<Self> {
+        let walls = &*support.walls;
+        let wall_spin = support.spin;
         let mut inverse = Vec::with_capacity(balls.len());
         for b in balls {
             let s = b.sphere;
@@ -157,11 +173,12 @@ impl System {
             let w = w / w.norm_squared().sqrt();
             let v = w.cross(normal);
             let mut wall_motion = Motion::default();
+            let mut arm = Vec3::ZERO;
             if let Partner::Box(j) = partner {
                 // Use the box witness for the pre-step surface velocity.
                 // The sphere witness differs by gap * normal.
                 let s = balls[sphere].sphere;
-                let arm = s.position - (s.radius + hit.gap) * normal - walls[j].shape.center;
+                arm = s.position - (s.radius + hit.gap) * normal - walls[j].shape.center;
                 wall_motion.angular = wall_spin[j];
                 wall_motion.linear = walls[j].velocity + wall_spin[j].cross(arm);
             }
@@ -176,10 +193,13 @@ impl System {
                     rhs: -bias,
                 };
                 match partner {
-                    Partner::Box(_) => row.rhs += axis.dot(wall_motion.linear),
+                    Partner::Box(_) => {
+                        row.rhs += axis.dot(wall_motion.linear);
+                        row.other_spin = axis.cross(arm);
+                    }
                     Partner::Sphere(j) => row.other_spin = torque * balls[j].sphere.radius,
                 }
-                row.rhs -= row.velocity(free);
+                row.rhs -= row.velocity(free, Motion::default());
                 row
             };
             rows.push(row(normal, offset));
@@ -195,7 +215,7 @@ impl System {
                         other_spin: -axis,
                         rhs: axis.dot(wall_motion.angular),
                     };
-                    moment.rhs -= moment.velocity(free);
+                    moment.rhs -= moment.velocity(free, Motion::default());
                     moments.push(moment);
                 }
             }
@@ -206,6 +226,8 @@ impl System {
             return None;
         }
         Some(Self {
+            mobile: support.mobile,
+            box_delta: Motion::default(),
             count: hits.len(),
             inverse,
             rows,
@@ -216,6 +238,7 @@ impl System {
     // M^-1 Dγ in the same packed row order for any worker partition.
     fn correct(&mut self, gamma: &[f64]) {
         self.delta.fill(Motion::default());
+        let mut reaction = Motion::default();
         for (row, &amount) in self.rows.iter().zip(gamma) {
             let i = row.sphere;
             let (m, j) = self.inverse[i];
@@ -225,14 +248,20 @@ impl System {
                 let (m, j) = self.inverse[k];
                 self.delta[k].linear -= row.axis * (m * amount);
                 self.delta[k].angular += row.other_spin * (j * amount);
+            } else if self.mobile.is_some() {
+                reaction.linear -= row.axis * amount;
+                reaction.angular += row.other_spin * amount;
             }
+        }
+        if let Some(mobility) = self.mobile {
+            self.box_delta = mobility.apply(reaction);
         }
     }
 
     fn schur(&mut self, gamma: &[f64], out: &mut [f64]) {
         self.correct(gamma);
         for (row, c) in self.rows.iter().zip(out) {
-            *c = row.velocity(&self.delta);
+            *c = row.velocity(&self.delta, self.box_delta);
         }
     }
 
@@ -416,6 +445,30 @@ impl Sliding {
         dt: f64,
         workers: usize,
     ) -> Option<Solution> {
+        self.advance(
+            balls,
+            Boundaries {
+                walls,
+                spin: wall_spin,
+                mobile: None,
+            },
+            resistance,
+            dt,
+            workers,
+        )
+        .map(|(result, _)| result)
+    }
+
+    fn advance(
+        self,
+        balls: &mut [Ball],
+        support: Boundaries<'_>,
+        resistance: Option<Resistance>,
+        dt: f64,
+        workers: usize,
+    ) -> Option<(Solution, Motion)> {
+        let walls = &*support.walls;
+        let wall_spin = support.spin;
         let (mode, coefficients) = if let Some(r) = resistance {
             if !(1..=1024).contains(&r.iterations) {
                 return None;
@@ -472,7 +525,7 @@ impl Sliding {
                 angular: b.angular_velocity,
             })
             .collect();
-        let mut sys = System::new(balls, walls, wall_spin, mode, &hits, &free, batch.bias())?;
+        let mut sys = System::new(balls, &support, mode, &hits, &free, batch.bias())?;
         let n = hits.len();
         let mut gamma = vec![0.; mode.width() * n];
         let mut result = Solution {
@@ -541,14 +594,32 @@ impl Sliding {
                 return None;
             }
         }
+        let mut motion = Motion::default();
+        if support.mobile.is_some() {
+            motion.linear = walls[0].velocity + sys.box_delta.linear;
+            motion.angular = wall_spin[0] + sys.box_delta.angular;
+            if !motion.linear.is_finite()
+                || !(walls[0].shape.center + dt * motion.linear).is_finite()
+                || !motion.angular.is_finite()
+                || !(motion.angular.norm() * dt).is_finite()
+            {
+                return None;
+            }
+        }
         balls.copy_from_slice(&next);
-        for (wall, &omega) in walls.iter_mut().zip(wall_spin) {
+        for (wall, &spin) in support.walls.iter_mut().zip(wall_spin) {
+            let omega = if support.mobile.is_some() {
+                wall.velocity = motion.linear;
+                motion.angular
+            } else {
+                spin
+            };
             wall.shape.center += wall.velocity * dt;
             if omega != Vec3::ZERO {
                 let increment = Quat::from_axis_angle(omega, omega.norm() * dt);
                 wall.orientation = (increment * wall.orientation.normalized()).normalized();
             }
         }
-        Some(result)
+        Some((result, motion))
     }
 }

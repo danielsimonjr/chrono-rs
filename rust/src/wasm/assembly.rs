@@ -1203,6 +1203,43 @@ pub extern "C" fn chrono_psor_solve_stats() -> usize {
     write_sweep_stats(WORLD.with_borrow(|world| world.chrono_psor_solve_stats()))
 }
 
+#[no_mangle]
+pub extern "C" fn set_bb_contact_settings(max_iterations: usize, record: u32) -> bool {
+    record <= 1
+        && WORLD.with_borrow_mut(|w| {
+            w.set_bb_contact_settings(crate::physics::BbContactSettings {
+                max_iterations,
+                record_violation: record == 1,
+            })
+        })
+}
+
+#[no_mangle]
+pub extern "C" fn bb_contact_settings() -> usize {
+    let settings = WORLD.with_borrow(|w| w.bb_contact_settings());
+    write_solver_values([
+        settings.max_iterations as f64,
+        f64::from(settings.record_violation),
+    ])
+}
+
+/// Best sweep index, followed by residuals then trial impulse changes.
+#[no_mangle]
+pub extern "C" fn contact_solve_trace() -> usize {
+    WORLD.with_borrow(|w| {
+        let Some(trace) = w.contact_solve_trace() else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.push(trace.best_iteration as f64);
+            out.extend_from_slice(&trace.relative_residuals);
+            out.extend_from_slice(&trace.delta_lambda);
+            out.len()
+        })
+    })
+}
+
 /// Return the iteration count, relative residual and convergence flag, or zero fields.
 #[no_mangle]
 pub extern "C" fn contact_solve_stats() -> usize {

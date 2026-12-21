@@ -45,6 +45,6 @@ ChCoordsys<Real> operator*(const ChQuaternion<Real>& Fa, const ChCoordsys<Real>&
 ChQuaternion<Real> operator>>(const ChQuaternion<Real>& Fa, const ChCoordsys<Real>& Fb)	350	rust/src/math/coordsys.rs Coordsys * Quat	createCoordsysOps.transformRotation	rust/tests/core_coordsys.rs + rust/tests/core_coordsys.mjs — Rotation only.
 ChCoordsys<Real> operator>>(const ChCoordsys<Real>& Fa, const ChQuaternion<Real>& Fb)	361	rust/src/math/coordsys.rs Coordsys::rotated / Quat * Coordsys	createCoordsysOps.rotated	rust/tests/core_coordsys.rs + rust/tests/core_coordsys.mjs — Rotate both orientation and position.
 typedef ChCoordsys<double> ChCoordsysd	377	rust/src/math/coordsys.rs Coordsys	createCoordsysOps.fromComponents	rust/tests/core_coordsys.rs + rust/tests/core_coordsys.mjs — Double precision.
-typedef ChCoordsys<float> ChCoordsysf	386	missing	missing	missing — Single-precision specialization absent.
+typedef ChCoordsys<float> ChCoordsysf	386	rust/src/math/single.rs Coordsysf	createSingleMath.relative	rust/tests/core_single_frames.rs + rust/tests/core_single_frames.mjs — Single-precision values without an implicit normalization or matrix cache.
 ChApi extern const ChCoordsysd CSYSNULL	391	rust/src/math/coordsys.rs Coordsys::NULL	createCoordsysOps.fromComponents	rust/tests/core_coordsys.rs + rust/tests/core_coordsys.mjs — All seven zero.
 ChApi extern const ChCoordsysd CSYSNORM	392	rust/src/math/coordsys.rs Coordsys::IDENTITY	createCoordsysOps.fromComponents	rust/tests/core_coordsys.rs + rust/tests/core_coordsys.mjs — Default and identity by value.

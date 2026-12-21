@@ -88,9 +88,38 @@ pub extern "C" fn vector3_op(
 /// inside the operation are single precision.
 #[no_mangle]
 pub extern "C" fn single_math(op: u32) -> usize {
-    use crate::math::{Mat3f, Quatf, Vec3f};
+    use crate::math::{Framef, IntVector, Mat3f, Quatf, Vec2f, Vec3f, Wrenchf};
     DATA.with_borrow_mut(|data| {
-        let mut storage = [0f32; 12];
+        // Integer conversion and the C++ double * ChVector3i overload
+        // must retain all 32 integer bits and the original f64 factor.
+        if (30..=32).contains(&op) {
+            let width = if op == 30 { 2 } else { 3 };
+            if data.len() != width + usize::from(op == 32)
+                || data[..width]
+                    .iter()
+                    .any(|&x| !x.is_finite() || x as i32 as f64 != x)
+            {
+                return 0;
+            }
+            let [x, y] = [data[0] as i32, data[1] as i32];
+            if op == 30 {
+                data.copy_from_slice(&IntVector([x, y]).mask().map(|b| u8::from(b) as f64));
+            } else {
+                let v = IntVector([x, y, data[2] as i32]);
+                if op == 31 {
+                    data.copy_from_slice(&v.mask().map(|b| u8::from(b) as f64));
+                } else {
+                    let scaled = data[3] * v;
+                    if !scaled.is_finite() {
+                        return 0;
+                    }
+                    data.truncate(3);
+                    data.copy_from_slice(&[scaled.x, scaled.y, scaled.z]);
+                }
+            }
+            return data.len();
+        }
+        let mut storage = [0f32; 14];
         if data.len() > storage.len() {
             return 0;
         }
@@ -158,6 +187,67 @@ pub extern "C" fn single_math(op: u32) -> usize {
             (12, &[a, b, c, d, e, f, g, h, i, x, y, z]) => {
                 let m = Mat3f([[a, b, c], [d, e, f], [g, h, i]]);
                 put(data, &(m * Vec3f([x, y, z])).0)
+            }
+            (13, &[x, y]) => put(data, &[x, y]),
+            (14..=17, &[x, y, s, t]) => {
+                let a = Vec2f([x, y]);
+                let b = Vec2f([s, t]);
+                let result = match op {
+                    14 => a + b,
+                    15 => a - b,
+                    16 => a * b,
+                    _ => return put(data, &[a.dot(b)]),
+                };
+                put(data, &result.0)
+            }
+            (18, &[x, y]) => {
+                let mut v = Vec2f([x, y]);
+                if !v.norm().is_finite() {
+                    return 0;
+                }
+                let ok = v.normalize();
+                put(data, &[u8::from(ok) as f32, v.0[0], v.0[1]])
+            }
+            (19..=27, coefficients) if coefficients.len() >= 7 => {
+                let (head, tail) = coefficients.split_at(7);
+                let a = Framef::from_components(head.try_into().unwrap());
+                match (op, tail) {
+                    (19, []) => put(data, &a.inverse().components()),
+                    (20 | 21, other) if other.len() == 7 => {
+                        let b = Framef::from_components(other.try_into().unwrap());
+                        let c = if op == 20 {
+                            a * b
+                        } else {
+                            a.inverse_transform_coordsys(b)
+                        };
+                        put(data, &c.components())
+                    }
+                    (22..=25, &[x, y, z]) => {
+                        let v = Vec3f([x, y, z]);
+                        let result = match op {
+                            22 => a.transform_point(v),
+                            23 => a.inverse_transform_point(v),
+                            24 => a.transform_direction(v),
+                            _ => a.inverse_transform_direction(v),
+                        };
+                        put(data, &result.0)
+                    }
+                    (26 | 27, &[x, y, z, r, s, t]) => {
+                        let w = Wrenchf {
+                            force: Vec3f([x, y, z]),
+                            torque: Vec3f([r, s, t]),
+                        };
+                        let result = if op == 26 {
+                            a.transform_wrench(w)
+                        } else {
+                            a.inverse_transform_wrench(w)
+                        };
+                        let [fx, fy, fz] = result.force.0;
+                        let [tx, ty, tz] = result.torque.0;
+                        put(data, &[fx, fy, fz, tx, ty, tz])
+                    }
+                    _ => 0,
+                }
             }
             _ => 0,
         }

@@ -69,6 +69,7 @@ const APGD_TAG: [u8; 4] = *b"AP01";
 const PJACOBI_TAG: [u8; 4] = *b"PJ01";
 const RECOVERY_TAG: [u8; 4] = *b"RC01";
 const CHRONO_PSOR_TAG: [u8; 4] = *b"PS01";
+const BB_CONTACT_TAG: [u8; 4] = *b"BC01";
 
 fn write_sweep<const SEQUENTIAL: bool>(
     w: &mut Writer,
@@ -1889,6 +1890,14 @@ impl System {
             }
             w.f64(speed)?;
         }
+        let bb = self.bb_contact_settings();
+        if bb != super::BbContactSettings::default() {
+            for byte in BB_CONTACT_TAG {
+                w.u8(byte)?;
+            }
+            w.usize(bb.max_iterations)?;
+            w.bool(bb.record_violation)?;
+        }
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -1999,6 +2008,7 @@ impl System {
             APGD_TAG,
             CHRONO_PSOR_TAG,
             RECOVERY_TAG,
+            BB_CONTACT_TAG,
         ]
         .into_iter();
         let mut pending_fixed = std::collections::BTreeSet::new();
@@ -2303,6 +2313,17 @@ impl System {
                 }
                 RECOVERY_TAG => {
                     if !system.set_max_penetration_recovery_speed(Some(r.f64()?)) {
+                        return None;
+                    }
+                }
+                BB_CONTACT_TAG => {
+                    let s = super::BbContactSettings {
+                        max_iterations: r.usize()?,
+                        record_violation: r.bool()?,
+                    };
+                    if s == super::BbContactSettings::default()
+                        || !system.set_bb_contact_settings(s)
+                    {
                         return None;
                     }
                 }
@@ -2643,6 +2664,26 @@ mod tests {
             zero[..11].to_vec(),
         ] {
             assert!(read(&invalid).is_none());
+        }
+        let bb = |iterations: u32, record: u8| {
+            let mut bytes = BB_CONTACT_TAG.to_vec();
+            bytes.extend(iterations.to_le_bytes());
+            bytes.push(record);
+            bytes
+        };
+        let traced = bb(4096, 1);
+        assert!(read(&traced).is_some());
+        for end in 1..traced.len() {
+            assert!(read(&traced[..end]).is_none());
+        }
+        for bad in [
+            bb(0, 0),
+            bb(4097, 1),
+            bb(300, 0),
+            bb(50, 2),
+            traced.repeat(2),
+        ] {
+            assert!(read(&bad).is_none());
         }
         let apgd = |iterations: u32, tolerance: f64| {
             let mut bytes = APGD_TAG.to_vec();

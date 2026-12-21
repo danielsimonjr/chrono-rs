@@ -34,6 +34,18 @@ pub struct BbContactSolution {
     pub converged: bool,
 }
 
+/// BB iterations performed in a coupled rigid solve. Each sequence contains
+/// one entry per actual sweep, including trials discarded at rollback.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BbContactTrace {
+    /// One-based index of the accepted impulse vector. Zero means the initial guess.
+    pub best_iteration: usize,
+    /// Smallest projected norm so far divided by the initial gradient norm.
+    pub relative_residuals: Vec<f64>,
+    /// Infinity norm of the impulse change from each unrolled trial.
+    pub delta_lambda: Vec<f64>,
+}
+
 impl Default for Bb {
     fn default() -> Self {
         Self {
@@ -56,7 +68,7 @@ impl Bb {
         constraints: &mut [Constraint],
     ) -> Result<Solution, SolveError> {
         let count = constraints.len();
-        self.iterate(inverse_mass, free_velocity, constraints, count, None)
+        self.iterate(inverse_mass, free_velocity, constraints, count, None, None)
     }
 
     /// Solve joint rows followed by coupled friction cones.
@@ -96,6 +108,25 @@ impl Bb {
         joint_rows: usize,
         friction: &[[f64; 3]],
     ) -> Result<Solution, SolveError> {
+        self.solve_contacts_traced(
+            inverse_mass,
+            free_velocity,
+            constraints,
+            joint_rows,
+            friction,
+            None,
+        )
+    }
+
+    pub(crate) fn solve_contacts_traced(
+        &self,
+        inverse_mass: &[f64],
+        free_velocity: &[f64],
+        constraints: &mut [Constraint],
+        joint_rows: usize,
+        friction: &[[f64; 3]],
+        trace: Option<&mut BbContactTrace>,
+    ) -> Result<Solution, SolveError> {
         super::cone::validate_layout(constraints, joint_rows, friction)?;
         let solver = Self {
             precondition: false,
@@ -107,6 +138,7 @@ impl Bb {
             constraints,
             joint_rows,
             Some(friction),
+            trace,
         )
     }
 
@@ -143,6 +175,7 @@ impl Bb {
         constraints: &mut [Constraint],
         joint_rows: usize,
         contacts: Option<&[[f64; 3]]>,
+        mut trace: Option<&mut BbContactTrace>,
     ) -> Result<Solution, SolveError> {
         if self.max_iterations == 0 || !self.tolerance.is_finite() || self.tolerance < 0.0 {
             return Err(SolveError::InvalidSettings);
@@ -180,6 +213,7 @@ impl Bb {
         let mut max_violation = f64::INFINITY;
         let mut best_norm = f64::INFINITY;
         let mut iterations = 0;
+        let mut delta = 0_f64;
         let mut gradient = vec![0.0; lambda.len()];
         let mut direction = vec![0.0; lambda.len()];
         let mut delta_v = vec![0.0; velocity.len()];
@@ -258,6 +292,15 @@ impl Bb {
                 best_norm = violation;
                 max_violation = finite(best_norm / initial_norm)?;
                 best.copy_from_slice(&lambda);
+                if let Some(t) = &mut trace {
+                    t.best_iteration = iterations;
+                }
+            }
+            if iterations > 0 {
+                if let Some(t) = &mut trace {
+                    t.relative_residuals.push(max_violation);
+                    t.delta_lambda.push(delta);
+                }
             }
             if converged(max_violation) || iterations == self.max_iterations {
                 break;
@@ -323,8 +366,12 @@ impl Bb {
             } else {
                 velocity.copy_from_slice(free_velocity);
             }
+            delta = 0.;
             for (i, c) in constraints.iter().enumerate() {
                 let trial = finite(lambda[i] + step * direction[i])?;
+                if trace.is_some() {
+                    delta = delta.max((trial - lambda[i]).abs());
+                }
                 if difference_gradients {
                     direction[i] = trial - lambda[i];
                 }

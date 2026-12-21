@@ -1,0 +1,243 @@
+//! Typed scene metadata for the Chrono Blender add-on.
+use super::{pose, Frame, Quat, Vec3};
+use crate::color::Color;
+use std::fmt::Write;
+
+/// Position, aim and up are body-local. Without an owner this is the
+/// active, stationary world camera (use Vec3::Y for ChBlender::SetCamera).
+#[derive(Clone, Copy, Debug)]
+pub struct BlenderCamera {
+    pub body: Option<usize>,
+    pub position: Vec3,
+    pub aim: Vec3,
+    pub up: Vec3,
+    pub angle_deg: f64,
+    pub orthographic: bool,
+}
+
+/// A typed alternative to adding a point light via ChBlender's script hooks.
+/// Unowned lights have a fixed world position. Energy is in watts.
+#[derive(Clone, Copy, Debug)]
+pub struct BlenderLight {
+    pub body: Option<usize>,
+    pub position: Vec3,
+    pub color: Color,
+    pub energy: f64,
+    pub cast_shadow: bool,
+}
+
+/// Optional scene setup. An explicit frame overrides the Y/Z-up selection.
+#[derive(Clone, Debug)]
+pub struct BlenderScene {
+    pub frame: Option<Frame>,
+    pub resolution: Option<[u32; 2]>,
+    pub wireframe_thickness: f64,
+    pub item_axes: Option<f64>,
+    pub asset_axes: Option<f64>,
+    pub cameras: Vec<BlenderCamera>,
+    pub lights: Vec<BlenderLight>,
+}
+
+impl Default for BlenderScene {
+    fn default() -> Self {
+        Self {
+            frame: None,
+            resolution: None,
+            wireframe_thickness: 0.001,
+            item_axes: None,
+            asset_axes: None,
+            cameras: Vec::new(),
+            lights: Vec::new(),
+        }
+    }
+}
+
+pub(super) fn point_ok(v: Vec3) -> bool {
+    [v.x, v.y, v.z].iter().all(|&x| (x as f32).is_finite())
+}
+
+#[derive(Debug)]
+pub(super) enum Mount {
+    Camera(String, Frame),
+    Light(String, Vec3),
+}
+
+impl Mount {
+    pub(super) fn update(&self, text: &mut String, frame: Frame) -> Option<()> {
+        match self {
+            Self::Camera(name, local) => {
+                let world = frame * *local;
+                if !point_ok(world.position) {
+                    return None;
+                }
+                write!(text, "update_camera_coordinates('{name}',").ok()?;
+                pose(text, world)?;
+                text.push_str(")\n");
+            }
+            Self::Light(name, p) => {
+                let world = frame.transform_point(*p);
+                if !point_ok(world) {
+                    return None;
+                }
+                let Vec3 { x, y, z } = world;
+                writeln!(
+                    text,
+                    "chrono_cameras.objects['{name}'].location = ({x:?},{y:?},{z:?})"
+                )
+                .ok()?;
+            }
+        }
+        Some(())
+    }
+}
+
+fn positive(x: f64) -> bool {
+    x > 0. && (x as f32).is_normal()
+}
+
+impl BlenderScene {
+    pub(super) fn write(
+        &self,
+        text: &mut String,
+        base: Frame,
+        mounts: &mut [Vec<Mount>],
+    ) -> Option<()> {
+        if self.cameras.len() > 1024
+            || self.lights.len() > 1024
+            || !positive(self.wireframe_thickness)
+            || !point_ok(base.position)
+        {
+            return None;
+        }
+        if let Some([width, height]) = self.resolution {
+            if !(4..=65536).contains(&width) || !(4..=65536).contains(&height) {
+                return None;
+            }
+            writeln!(text, "bpy.context.scene.render.resolution_x = {width}").ok()?;
+            writeln!(text, "bpy.context.scene.render.resolution_y = {height}").ok()?;
+        }
+        for (kind, size) in [("item", self.item_axes), ("asset", self.asset_axes)] {
+            if let Some(x) = size {
+                if !positive(x) {
+                    return None;
+                }
+                writeln!(
+                    text,
+                    "chrono_view_{kind}_csys = True\nchrono_view_{kind}_csys_size = {x:?}"
+                )
+                .ok()?;
+            }
+        }
+        let mut active = false;
+        for (id, camera) in self.cameras.iter().enumerate() {
+            let BlenderCamera {
+                position,
+                aim,
+                up,
+                angle_deg,
+                orthographic,
+                body,
+            } = *camera;
+            let d = position - aim;
+            let length = d.norm();
+            if !point_ok(position)
+                || !point_ok(aim)
+                || !point_ok(up)
+                || !positive(length)
+                || !positive(up.norm())
+                || !(0.0..180.0).contains(&angle_deg)
+            {
+                return None;
+            }
+            let z = d / length;
+            let x = (up / up.norm()).cross(z);
+            if x.norm() < 1e-12 {
+                return None;
+            }
+            let x = x.normalized();
+            let rotation = Quat::from_axes(x, z.cross(x), z);
+            let name = if body.is_none() {
+                if active {
+                    return None;
+                }
+                active = true;
+                String::from("default_camera")
+            } else {
+                format!("camera_{id}")
+            };
+            writeln!(
+                text,
+                "bpy.ops.object.camera_add(enter_editmode=False, location=(0, 0, 0), scale=(1, 1, 1))\n\
+                 new_object = bpy.context.object\n\
+                 new_object.name = '{name}'\n\
+                 new_object.data.lens_unit='FOV'"
+            ).ok()?;
+            let angle = angle_deg.to_radians();
+            if orthographic {
+                // ChBlender uses half the frustum width as the scale.
+                let scale = length * (0.5 * angle).tan();
+                if !positive(scale) {
+                    return None;
+                }
+                writeln!(
+                    text,
+                    "new_object.data.type='ORTHO'\nnew_object.data.ortho_scale={scale:?}"
+                )
+                .ok()?;
+            } else {
+                // Blender's Camera.angle RNA hard limits, in radians.
+                if !(0.006405358202755451..=3.016749143600464).contains(&angle) {
+                    return None;
+                }
+                writeln!(
+                    text,
+                    "new_object.data.type='PERSP'\nnew_object.data.angle={angle:?}"
+                )
+                .ok()?;
+            }
+            text.push_str("chrono_cameras.objects.link(new_object)\nbpy.context.scene.collection.objects.unlink(new_object)\n");
+            let mount = Mount::Camera(name, Frame::new(position, rotation));
+            if let Some(index) = body {
+                mounts.get_mut(index)?.push(mount)
+            } else {
+                mount.update(text, base)?;
+                text.push_str("bpy.context.scene.camera = new_object\n");
+            }
+        }
+        for (id, light) in self.lights.iter().enumerate() {
+            let BlenderLight {
+                body,
+                position,
+                color,
+                energy,
+                cast_shadow,
+            } = *light;
+            let Color { r, g, b } = color;
+            if !point_ok(position)
+                || ![r, g, b].iter().all(|v| (0.0..=1.0).contains(v))
+                || energy < 0.
+                || !(energy as f32).is_finite()
+            {
+                return None;
+            }
+            let name = format!("light_{id}");
+            let shadow = if cast_shadow { "True" } else { "False" };
+            writeln!(
+                text,
+                "lamp = bpy.data.lights.new('{name}', 'POINT')\n\
+                 lamp.color = ({r:?},{g:?},{b:?})\n\
+                 lamp.energy = {energy:?}\n\
+                 lamp.use_shadow = {shadow}\n\
+                 chrono_cameras.objects.link(bpy.data.objects.new('{name}',lamp))"
+            )
+            .ok()?;
+            let mount = Mount::Light(name, position);
+            if let Some(index) = body {
+                mounts.get_mut(index)?.push(mount)
+            } else {
+                mount.update(text, base)?;
+            }
+        }
+        Some(())
+    }
+}

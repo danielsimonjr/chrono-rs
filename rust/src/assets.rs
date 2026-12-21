@@ -213,7 +213,9 @@ impl VisualModel {
 }
 
 mod blender;
-pub use blender::{BlenderExport, BlenderMaterial, BlenderUv};
+pub use blender::{
+    BlenderCamera, BlenderExport, BlenderLight, BlenderMaterial, BlenderScene, BlenderUv,
+};
 
 mod mutable;
 pub use mutable::MeshBuffers;

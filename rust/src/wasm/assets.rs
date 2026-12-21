@@ -7,6 +7,7 @@ use crate::{
     math::{Frame, Quat, Vec3},
 };
 use std::cell::RefCell;
+mod scene;
 mod tree;
 
 thread_local! {
@@ -142,7 +143,7 @@ pub extern "C" fn visual_snapshot() -> usize {
 // INPUT receives the assets and one script per frame, with NUL separators.
 #[no_mangle]
 pub extern "C" fn visual_blender(owners: usize, bodies: usize, y_up: bool) -> usize {
-    export_blender(owners, bodies, y_up, None)
+    export_blender(owners, bodies, y_up, None, false)
 }
 
 /// After poses: UV layer count, materials per frame, then for each UV layer
@@ -155,7 +156,7 @@ pub extern "C" fn visual_blender_mapped(
     y_up: bool,
     frames: usize,
 ) -> usize {
-    export_blender(owners, bodies, y_up, Some(frames))
+    export_blender(owners, bodies, y_up, Some(frames), false)
 }
 
 fn uv_maps(data: &mut &[f64], count: usize) -> Option<Vec<crate::assets::BlenderUv>> {
@@ -187,13 +188,25 @@ fn uv_maps(data: &mut &[f64], count: usize) -> Option<Vec<crate::assets::Blender
     Some(maps)
 }
 
-fn export_blender(owners: usize, bodies: usize, y_up: bool, frames: Option<usize>) -> usize {
+fn export_blender(
+    owners: usize,
+    bodies: usize,
+    y_up: bool,
+    frames: Option<usize>,
+    with_scene: bool,
+) -> usize {
     use super::geometry::{index, INPUT};
     use crate::assets::{BlenderExport, BlenderMaterial};
     DATA.with_borrow(|data| {
         if bodies == 0 || bodies > VisualModel::MAX_ITEMS || owners > VisualModel::MAX_ITEMS {
             return None;
         }
+        let mut data = data.as_slice();
+        let options = if with_scene {
+            scene::read(&mut data)?
+        } else {
+            Default::default()
+        };
         let (ids, mut poses) = data.split_at_checked(owners)?;
         let owners = ids.iter().copied().map(index).collect::<Option<Vec<_>>>()?;
         let width = bodies * 7;
@@ -231,8 +244,9 @@ fn export_blender(owners: usize, bodies: usize, y_up: bool, frames: Option<usize
         if poses.is_empty() || poses.len() > 7_000_000 || !poses.len().is_multiple_of(width) {
             return None;
         }
-        let scene =
-            MODEL.with_borrow(|model| BlenderExport::with_uvs(model, &owners, y_up, &layers))?;
+        let scene = MODEL.with_borrow(|model| {
+            BlenderExport::with_scene(model, &owners, y_up, &layers, &options)
+        })?;
         let mut paths = paths.split_terminator('\0');
         let mut path = || paths.next().filter(|s| !s.is_empty());
         let mut values = params.as_chunks::<9>().0.iter();

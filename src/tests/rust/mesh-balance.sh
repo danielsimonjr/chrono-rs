@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bash mesh-balance.sh BUILD OUT (shared Chrono_core, default float Bullet)
+# bash mesh-balance.sh BUILD OUT [--trace] (shared Chrono_core, default float Bullet)
 # Dynamic floor, compound middle and driver. World forces at fixed offsets
 # from each COM. Repeat all six insertion permutations of the three roles.
 # Row: insertion order (3), step, push, three post-step states (position,
@@ -19,11 +19,17 @@ if [[ $(setting CH_USE_BULLET_DOUBLE) != OFF ]]; then
 fi
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/mesh-balance.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
+case ${3:-} in
+    ""|--trace) ;;
+    *) echo "Unknown mode $3" >&2; exit 1 ;;
+esac
 cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/collision/ChCollisionShapeTriangleMesh.h"
 #include "chrono/geometry/ChTriangleMeshConnected.h"
 #include "chrono/physics/ChBody.h"
 #include "chrono/physics/ChSystemNSC.h"
+#include "chrono/solver/ChIterativeSolverVI.h"
+#include <fstream>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -64,13 +70,16 @@ struct Report : ChContactContainer::ReportContactCallback {
     }
 };
 
-void run(const std::array<int,3>& order) {
+void run(const std::array<int,3>& order, std::ofstream* trace=nullptr,
+         int budget=300, int steps=16, bool perturb=false) {
     ChSystemNSC sys;
     sys.SetMaxPenetrationRecoverySpeed(.002);
     sys.SetSolverType(ChSolver::Type::BARZILAIBORWEIN);
     auto solver = sys.GetSolver()->AsIterative();
     solver->EnableDiagonalPreconditioner(false);
-    solver->SetMaxIterations(300);
+    solver->SetMaxIterations(budget);
+    auto record = std::dynamic_pointer_cast<ChIterativeSolverVI>(sys.GetSolver());
+    if (trace) record->SetRecordViolation(true);
     solver->SetTolerance(1e-11);
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     sys.SetGravitationalAcceleration({0,0,-9.81});
@@ -84,7 +93,7 @@ void run(const std::array<int,3>& order) {
     for (int i: order) {
         auto body = std::make_shared<ChBody>();
         auto mesh = std::make_shared<ChTriangleMeshConnected>();
-        body->SetMass(5-i);
+        body->SetMass(i==1 && perturb ? std::nextafter(4.,5.) : 5.-i);
         body->SetPos({0.,0.,i*(.1875-dt)});
         if (i==0) {
             body->SetInertiaXX({1.5,2,2.25});
@@ -117,7 +126,7 @@ void run(const std::array<int,3>& order) {
     }
     auto lower = bodies[0]->AddAccumulator();
     auto upper = bodies[2]->AddAccumulator();
-    for (int step=1; step<=16; ++step) {
+    for (int step=1; step<=steps; ++step) {
         double push = 64 + 8*((step-1)/4);
         V load(push/8,-push/16,push);
         V arm(.125,-.0625,0.);
@@ -126,6 +135,19 @@ void run(const std::array<int,3>& order) {
         bodies[0]->AccumulateForce(lower,load,bodies[0]->GetPos()+arm,false);
         bodies[2]->AccumulateForce(upper,-load,bodies[2]->GetPos()-arm,false);
         if (!sys.DoStepDynamics(dt)) throw std::runtime_error("step failed");
+        if (trace) {
+            auto& history=record->GetViolationHistory();
+            auto& deltas=record->GetDeltalambdaHistory();
+            int count=record->GetIterations();
+            if (count!=budget) throw std::runtime_error("unexpected early convergence");
+            int best=1+int(std::min_element(history.begin(),history.begin()+count)-history.begin());
+            std::cout << budget << ',' << perturb << ',' << best << ',' << history.at(count-1) << ',';
+            if (budget<=50 || step==21) {
+                for (int k=0; k<count; ++k)
+                    *trace << budget << ',' << perturb << ',' << step << ',' << k+1 << ','
+                           << history.at(k) << ',' << deltas.at(k) << '\n';
+            }
+        }
         std::cout << order[0] << ',' << order[1] << ',' << order[2] << ',' << step << ',' << push;
         for (const auto& body : bodies) {
             xyz(body->GetPos());
@@ -144,12 +166,26 @@ void run(const std::array<int,3>& order) {
         std::cout << '\n';
     }
 }
-int main() {
+int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
+    if (argc==2) {
+        std::ofstream trace(argv[1]);
+        trace.exceptions(std::ios::failbit | std::ios::badbit);
+        trace << std::setprecision(17);
+        run({0,1,2}, &trace, 50, 24);
+        run({0,1,2}, &trace, 20, 48);
+        run({0,1,2}, &trace, 300, 21);
+        run({0,1,2}, &trace, 300, 21, true);
+        return 0;
+    }
     std::array<int,3> order{0,1,2};
     do { run(order); } while (std::next_permutation(order.begin(),order.end()));
 }
 CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$build" -isystem "$eigen" \
     "$tmp/reference.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-"$tmp/reference" > "$out/cpp.csv"
+if [[ ${3:-} == --trace ]]; then
+    "$tmp/reference" "$out/history.csv" > "$out/cpp.csv"
+else
+    "$tmp/reference" > "$out/cpp.csv"
+fi

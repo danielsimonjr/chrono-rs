@@ -1,4 +1,4 @@
-//! For nonlinear cable dynamics, see [ancf].
+//! For nonlinear dynamics, see [ancf] for cables and [euler] for beams.
 //!
 //! Small-displacement Euler–Bernoulli frames, based on
 //! `ChElementBeamEuler::ComputeStiffnessMatrix` in src/chrono/fea.
@@ -8,6 +8,8 @@
 //! Neglects transverse shear deformation and geometric stiffness.
 
 pub mod ancf;
+mod chain;
+pub mod euler;
 mod inertia;
 pub use inertia::{SectionInertia, SupportLoad};
 

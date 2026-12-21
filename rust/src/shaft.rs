@@ -451,6 +451,8 @@ fn solve(
         return Err(Error::InvalidStep);
     }
     let sweep = matches!(driver, Some(StepDriver::Sweep(_)));
+    let raw_rows = sweep || matches!(&driver, Some(StepDriver::Coupled(d)) if d.projected_sweep());
+    let warm_coupled = matches!(&driver, Some(StepDriver::Coupled(d)) if d.warm_start());
     let mut inverse = Vec::with_capacity(shafts.len());
     let mut free = Vec::with_capacity(shafts.len());
     for (i, shaft) in shafts.iter().enumerate() {
@@ -630,7 +632,7 @@ fn solve(
                     .collect();
                 if !terms.is_empty() {
                     // Explicit Chrono sweeps measure raw row violations.
-                    let scale = if sweep {
+                    let scale = if raw_rows {
                         1.
                     } else {
                         terms.iter().map(|(_, r)| r.abs()).fold(0., f64::max)
@@ -741,7 +743,7 @@ fn solve(
                 if disabled || (shafts[a].fixed && shafts[b].fixed) {
                     continue;
                 }
-                if sweep && linear {
+                if (sweep || warm_coupled) && linear {
                     return Err(Error::InvalidLink(i));
                 }
                 if !linear {
@@ -796,7 +798,9 @@ fn solve(
 
     let velocity = if let Some(driver) = driver {
         match driver {
-            StepDriver::Coupled(driver) => driver.solve(shafts, &inverse, &free, &mut rows, dt)?,
+            StepDriver::Coupled(driver) => {
+                driver.solve(shafts, &inverse, &free, &mut rows, &active, dt)?
+            }
             StepDriver::Sweep(driver) => {
                 driver.solve(shafts, &inverse, &free, &mut rows, &active, dt)?
             }
@@ -878,6 +882,7 @@ fn solve(
 }
 
 mod sweep;
+pub(crate) use sweep::seed_rows;
 pub use sweep::{ShaftStep, ShaftSweep, ShaftVariable};
 mod motion;
 pub use motion::ShaftMotion;

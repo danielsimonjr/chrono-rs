@@ -1362,6 +1362,28 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         jacobiSolveStats: () => sweepStats(wasm.jacobi_solve_stats),
         chronoPsorSolveStats: () => sweepStats(wasm.chrono_psor_solve_stats),
+        // Every BB contact solve uses its own budget, including mesh substeps.
+        setBbContactSettings(options = {}) {
+            check(Object.prototype.toString.call(options) === "[object Object]");
+            const { maxIterations = 300, recordViolation = false, ...unknown } = options;
+            check(Object.keys(unknown).length === 0 && Number.isInteger(maxIterations) &&
+                maxIterations >= 1 && maxIterations <= 4096 && typeof recordViolation === "boolean" &&
+                wasm.set_bb_contact_settings?.(maxIterations, +recordViolation));
+        },
+        bbContactSettings() {
+            check(wasm.bb_contact_settings?.() === 2);
+            const [maxIterations, record] = geometryResult(wasm, 2);
+            return { maxIterations, recordViolation: Boolean(record) };
+        },
+        // History of the last successful solve. bestIteration is one-based.
+        contactSolveTrace() {
+            const size = wasm.contact_solve_trace?.();
+            if (size === 0) return null;
+            check(Number.isInteger(size) && size >= 1 && size <= 8193 && size % 2 === 1);
+            const data = geometryResult(wasm, size), split = (size+1)/2;
+            return { bestIteration: data[0], relativeResiduals: Array.from(data.subarray(1,split)),
+                deltaLambda: Array.from(data.subarray(split)) };
+        },
         contactSolveStats() {
             const count = wasm.contact_solve_stats?.();
             if (count === 0) return null;
@@ -5959,7 +5981,14 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             check(Number.isFinite(value));
             return value;
         },
-        step(dt) { check(Number.isFinite(dt) && wasm.shaft_coupled_step(dt)); },
+        // Chrono PSOR and PJacobi can seed existing shaft and coupling rows
+        // from the previous reactions. Other rigid constraints stay cold.
+        step(dt, options = {}) {
+            check(Number.isFinite(dt) && Object.prototype.toString.call(options) === "[object Object]");
+            const { warmStart = false, ...other } = options;
+            check(typeof warmStart === "boolean" && Object.keys(other).length === 0);
+            check(warmStart ? wasm.shaft_coupled_step_warm(dt) : wasm.shaft_coupled_step(dt));
+        },
         checkpoint: () => saveCheckpoint(wasm, 4),
         restore(bytes) {
             counts.bodies = loadCheckpoint(wasm, 4, bytes);
@@ -10623,9 +10652,44 @@ export async function createVisualModel(source) {
         check((Array.isArray(data) || ArrayBuffer.isView(data)) &&
             Number.isInteger(data.length) && data.length <= limit);
     }
+    // BlenderScene uses degrees. Omitting a body places the camera or light
+    // in world space. A custom scene frame replaces the up-axis conversion.
+    function blenderScene(scene) {
+        const object = (value, keys) => check(value && typeof value === "object" &&
+            !Array.isArray(value) && !ArrayBuffer.isView(value) && Object.keys(value).every(k => keys.includes(k)));
+        object(scene, ["resolution", "frame", "itemAxes", "assetAxes", "wireframeThickness", "cameras", "lights"]);
+        const { resolution, frame, itemAxes, assetAxes, wireframeThickness = .001, cameras = [], lights = [] } = scene;
+        for (const list of [cameras, lights]) check(Array.isArray(list) && list.length <= 1024);
+        if (resolution !== undefined) check(Array.isArray(resolution) && resolution.length === 2 &&
+            resolution.every(x => Number.isInteger(x) && x >= 4 && x <= 65536));
+        for (const size of [itemAxes, assetAxes, wireframeThickness])
+            check(size === undefined || (Number.isFinite(size) && size > 0));
+        const values = [...(resolution ?? [0, 0]), wireframeThickness, itemAxes ?? 0, assetAxes ?? 0,
+            Number(frame !== undefined), cameras.length, lights.length];
+        if (frame !== undefined) {
+            object(frame, ["position", "rotation"]);
+            values.push(...vector(frame.position ?? [0, 0, 0]), ...vehicleRotation(frame.rotation ?? [1, 0, 0, 0]));
+        }
+        for (const camera of cameras) {
+            object(camera, ["body", "position", "aim", "up", "angleDeg", "orthographic"]);
+            const { body, position, aim, up = [0, 1, 0], angleDeg, orthographic = false } = camera;
+            check(body === undefined || validId(body));
+            check(Number.isFinite(angleDeg) && typeof orthographic === "boolean");
+            values.push(body ?? -1, ...vector(position), ...vector(aim), ...vector(up), angleDeg, Number(orthographic));
+        }
+        for (const light of lights) {
+            object(light, ["body", "position", "color", "energy", "castShadow"]);
+            const { body, position, color = [1, 1, 1], energy, castShadow = true } = light;
+            check(body === undefined || validId(body));
+            check(Number.isFinite(energy) && typeof castShadow === "boolean");
+            values.push(body ?? -1, ...vector(position), ...vector(color), energy, Number(castShadow));
+        }
+        check(values.every(Number.isFinite));
+        return values;
+    }
     // Optional texture-coordinate seams and per-frame overrides for every
     // material in model order. Image files must be accessible to Blender.
-    function mappedExport(owners, count, yUp, data, frames, maps, materials) {
+    function mappedExport(owners, count, yUp, data, frames, maps, materials, scene) {
         check(typeof wasm.visual_blender_mapped === "function");
         check(materials.length === 0 || Array.isArray(materials[0]));
         const width = materials[0]?.length ?? 0;
@@ -10681,7 +10745,9 @@ export async function createVisualModel(source) {
         }
         paths.push("");
         writeBytes(wasm, new TextEncoder().encode(paths.join("\0")));
-        writeVectors(wasm, wasm.mesh_values, owners, data, [layers.length, width], uv, values);
+        const header = scene === undefined ? [] : blenderScene(scene);
+        writeVectors(wasm, wasm.mesh_values, header, owners, data, [layers.length, width], uv, values);
+        if (header.length) return wasm.visual_blender_scene(owners.length, count, yUp, frames);
         return wasm.visual_blender_mapped(owners.length, count, yUp, frames);
     }
     function pose({ position = [0, 0, 0], rotation = [1, 0, 0, 0] } = {}) {
@@ -10892,7 +10958,7 @@ export async function createVisualModel(source) {
         },
         // Files for the Chrono Blender add-on. Each frame contains one world
         // pose per body. Owners map the model's instances to those body IDs.
-        exportBlender(frames, { owners = [], up = "Y", startFrame = 0, uvMaps = [], frameMaterials = [] } = {}) {
+        exportBlender(frames, { owners = [], up = "Y", startFrame = 0, uvMaps = [], frameMaterials = [], scene } = {}) {
             check(Array.isArray(uvMaps) && uvMaps.length <= 100_000 && Array.isArray(frameMaterials));
             check(Array.isArray(frames) && frames.length > 0 && Array.isArray(frames[0]));
             const count = frames[0].length;
@@ -10912,8 +10978,8 @@ export async function createVisualModel(source) {
                 }
             }
             let n;
-            if (uvMaps.length || frameMaterials.length) {
-                n = mappedExport(owners, count, up === "Y", data, frames.length, uvMaps, frameMaterials);
+            if (uvMaps.length || frameMaterials.length || scene !== undefined) {
+                n = mappedExport(owners, count, up === "Y", data, frames.length, uvMaps, frameMaterials, scene);
             } else {
                 writeVectors(wasm, wasm.mesh_values, owners, data);
                 n = wasm.visual_blender(owners.length, count, up === "Y");
@@ -13796,7 +13862,8 @@ export async function createSingleMath(source) {
     const call = (op, a, n, b = [], m = 0) => {
         check(a?.length === n && b?.length === m);
         writeVectors(wasm, wasm.mesh_values, a, b);
-        return Float32Array.from(geometryResult(wasm, wasm.single_math(op)));
+        const result = geometryResult(wasm, wasm.single_math(op));
+        return op === 32 ? result.slice() : Float32Array.from(result);
     };
     const normalized = values => ({ok: Boolean(values[0]), value: values.slice(1)});
     return {
@@ -13812,7 +13879,24 @@ export async function createSingleMath(source) {
         rotate: (q,v) => call(9,q,4,v,3),
         rotateBack: (q,v) => call(10,q,4,v,3),
         matrix: q => call(11,q,4),
-        transform: (matrix,v) => call(12,matrix,9,v,3)
+        transform: (matrix,v) => call(12,matrix,9,v,3),
+        planar: a => call(13, a, 2),
+        planarAdd: (a,b) => call(14, a, 2, b, 2),
+        planarSubtract: (a,b) => call(15, a, 2, b, 2),
+        planarMultiply: (a,b) => call(16, a, 2, b, 2),
+        planarDot: (a,b) => call(17, a, 2, b, 2)[0],
+        normalizePlanar: a => normalized(call(18, a, 2)),
+        inverse: frame => call(19, frame, 7),
+        compose: (a,b) => call(20, a, 7, b, 7),
+        relative: (a,b) => call(21, a, 7, b, 7),
+        transformPoint: (a,v) => call(22, a, 7, v, 3),
+        inverseTransformPoint: (a,v) => call(23, a, 7, v, 3),
+        transformDirection: (a,v) => call(24, a, 7, v, 3),
+        inverseTransformDirection: (a,v) => call(25, a, 7, v, 3),
+        transformWrench: (a,w) => call(26, a, 7, w, 6),
+        inverseTransformWrench: (a,w) => call(27, a, 7, w, 6),
+        integerMask: a => Array.from(a?.length === 2 ? call(30, a, 2) : call(31, a, 3), Boolean),
+        scaleInteger: (v,s) => call(32, v, 3, [s], 1),
     };
 }
 
@@ -13869,15 +13953,23 @@ export async function createAncfCable(source, options) {
 
 // Solid spheres with Coulomb sliding and prescribed box motion.
 // Angular velocities are world vectors about the translating center.
+// Set dynamicBox instead of boxes for one finite-mass box. The signed
+// inertiaXY entries (XY, XZ, YZ) and diagonal inertia use local axes.
+// The dynamic box is reported in boxes[0], including both velocities.
 // Omit resistance to disable direct torques. With resistance enabled,
 // Chrono's zero spinning coefficient leaves the twist impulse unclamped.
 // Contacts use the incoming pose. Box orientation maps local axes to world.
 export async function createMulticoreSliding(source, {
-    spheres, boxes = [], gravity = [0, 0, -9.81], envelope = .01, recoverySpeed = 10000,
+    spheres, boxes = [], dynamicBox, gravity = [0, 0, -9.81], envelope = .01, recoverySpeed = 10000,
     friction = .4, tolerance = .001, normalIterations = 100, iterations = 100, partitions = 1, resistance,
 } = {}) {
     check(Array.isArray(spheres) && spheres.length > 0 && spheres.length <= 4096);
     check(Array.isArray(boxes) && boxes.length <= 64);
+    const dynamic = dynamicBox !== undefined;
+    if (dynamic) {
+        check(boxes.length === 0 && dynamicBox !== null);
+        boxes = [dynamicBox];
+    }
     check(Number.isFinite(envelope) && envelope >= 0 && Number.isFinite(recoverySpeed));
     check(Number.isFinite(friction) && friction >= 0 && Number.isFinite(Math.fround(friction)));
     check(Number.isFinite(tolerance) && tolerance >= 0);
@@ -13886,8 +13978,14 @@ export async function createMulticoreSliding(source, {
     check(Number.isInteger(partitions) && partitions > 0 && partitions <= 8);
     const count = spheres.length, wallCount = boxes.length, spin = 7 + count * 11;
     const base = spin + 2 + 3 * wallCount;
-    const data = new Float64Array(base + wallCount * 13);
+    const data = new Float64Array(base + wallCount * 13 + (dynamic ? 7 : 0));
     data.set([...vector(gravity), envelope, recoverySpeed, friction, tolerance]);
+    if (dynamic) {
+        const { mass, inertia, inertiaXY = [0, 0, 0] } = dynamicBox;
+        const diagonal = vector(inertia);
+        check(Number.isFinite(mass) && mass > 0 && diagonal.every(x => x > 0));
+        data.set([mass, ...diagonal, ...vector(inertiaXY)], base + 13);
+    }
     let spinIterations = 0;
     if (resistance !== undefined) {
         check(resistance !== null && typeof resistance === "object");
@@ -13920,7 +14018,12 @@ export async function createMulticoreSliding(source, {
         }),
         boxes: Array.from({ length: wallCount }, (_, i) => {
             const k = base + i * 13;
-            return { center: xyz(data, k), orientation: Array.from(data.subarray(k + 6, k + 10)) };
+            const box = { center: xyz(data, k), orientation: Array.from(data.subarray(k + 6, k + 10)) };
+            if (dynamic) {
+                box.velocity = xyz(data, k + 10);
+                box.angularVelocity = xyz(data, spin + 2);
+            }
+            return box;
         }),
     });
     return {
@@ -13928,11 +14031,12 @@ export async function createMulticoreSliding(source, {
         step(dt) {
             check(Number.isFinite(dt) && dt > 0);
             writeVectors(wasm, wasm.mesh_values, data);
-            const out = geometryResult(wasm, wasm.multicore_rotating_step(
-                count, dt, normalIterations, iterations, spinIterations, partitions));
+            const advance = dynamic ? wasm.multicore_dynamic_step : wasm.multicore_rotating_step;
+            const out = geometryResult(wasm, advance(count, dt, normalIterations, iterations, spinIterations, partitions));
             const start = 4 + count * 9;
             const contacts = [];
-            for (let k = start + 7 * wallCount; k < out.length; k += 13) {
+            const firstContact = start + (dynamic ? 13 : 7 * wallCount);
+            for (let k = firstContact; k < out.length; k += 13) {
                 const other = out[k + 1];
                 contacts.push({
                     sphere: out[k], partner: other < 0 ? { box: -1 - other } : { sphere: other },
@@ -13947,7 +14051,62 @@ export async function createMulticoreSliding(source, {
                 data.set(out.subarray(k, k + 3), base + 13 * i);
                 data.set(out.subarray(k + 3, k + 7), base + 13 * i + 6);
             }
+            if (dynamic) {
+                data.set(out.subarray(start + 7, start + 10), base + 10);
+                data.set(out.subarray(start + 10, start + 13), spin + 2);
+            }
             return { ...state(), contacts, iterations: [out[0], out[1]], residual: out[2], spinningIterations: out[3] };
+        },
+    };
+}
+
+// Corotating straight Euler beam. Supply diameter or both widthY and widthZ.
+// Positions, velocities and forces are in world coordinates. Spin and torque
+// use each node's local material frame. Clamps are zero-based node indices.
+export async function createEulerBeam(source, options) {
+    check(options && typeof options === "object");
+    const {start, end, up, elements, fixed = [], diameter, widthY, widthZ,
+        young, shear, density, alpha = 0, beta = .01, ...other} = options;
+    check(Object.keys(other).length === 0);
+    check(Number.isInteger(elements) && elements > 0 && elements <= 511);
+    const count = elements + 1;
+    check(Array.isArray(fixed) && fixed.length <= count);
+    const circle = diameter !== undefined;
+    check(!circle || (widthY === undefined && widthZ === undefined));
+    const shape = circle ? [0, diameter, 0] : [1, widthY, widthZ];
+    const wasm = await instantiate(source);
+    check(typeof wasm.euler_beam_init === "function");
+    writeVectors(wasm, wasm.mesh_values, vector(start), vector(end), vector(up),
+        [elements, ...shape, density, young, shear, alpha, beta], fixed);
+    check(wasm.euler_beam_init());
+    function state() {
+        const data = geometryResult(wasm, wasm.euler_beam_state());
+        check(data.length === 1 + 19 * count + 12 * elements);
+        let i = 1;
+        const xyz = () => [data[i++], data[i++], data[i++]];
+        const load = () => ({force: xyz(), torque: xyz()});
+        const nodes = Array.from({length: count}, () => ({
+            position: xyz(), rotation: [data[i++], ...xyz()], velocity: xyz(),
+            spin: xyz(), reaction: load(),
+        }));
+        const internalForces = Array.from({length: elements}, () => [load(), load()]);
+        return {time: data[0], nodes, internalForces};
+    }
+    return {
+        state,
+        step(dt, gravity = [0, 0, -9.81], loads = []) {
+            check(Number.isFinite(dt) && Array.isArray(loads));
+            check(loads.length === 0 || loads.length === count);
+            const input = vector(gravity);
+            for (const load of loads) {
+                check(load && typeof load === "object" && !Array.isArray(load));
+                const {force = [0, 0, 0], torque = [0, 0, 0], ...rest} = load;
+                check(Object.keys(rest).length === 0);
+                input.push(...vector(force), ...vector(torque));
+            }
+            writeVectors(wasm, wasm.mesh_values, input);
+            check(wasm.euler_beam_step(dt));
+            return state();
         },
     };
 }

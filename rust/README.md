@@ -567,6 +567,14 @@ couples. Fixed supports receive reactions. Applied forces and gravity
 are excluded. See the [16-step comparison](PARITY.md#mesh-pair-reference-check)
 for the effect of exhausting the BB iteration budget on longer runs.
 
+Use `world.setBbContactSettings({maxIterations: 50, recordViolation: true})`
+to trace the last accepted coupled BB substep. `contactSolveTrace()`
+returns the one-based `bestIteration`, running `relativeResiduals` and
+`deltaLambda`. Read `contactSolveStats().converged` separately. The limit
+is 1 to 4,096 sweeps with a default of 300. Tracing is off by default.
+The optional `BC01` checkpoint section stores nondefault settings.
+Restoring a checkpoint clears the trace.
+
 Use `world.stepMeshGroup(dt, maxContactStep, maxSteps)` or Rust
 `System::step_mesh_group` for two to sixteen bodies subject to the pair
 restrictions below. Among eligible pairs the earliest upper time wins,
@@ -1557,6 +1565,23 @@ the last reactions. `variables` contains active shafts in descriptor
 order and omits fixed or sleeping shafts. A zero tolerance uses the
 full iteration count and reports `converged: false`.
 
+In `createShaftCoupledSystem`, `step(dt, {warmStart: true})` uses
+previous shaft and coupling reactions scaled by the incoming step.
+Select `chrono-psor` or `pjacobi`. Other joint and contact rows start
+cold. Automatic transmissions and active direct-linear clutches cannot
+use this mode. The coupled solver keeps raw gearbox coefficients to
+preserve Chrono's absolute stopping criterion.
+
+### Three-dimensional Euler beams
+
+`createEulerBeam(module, {start, end, up, elements, fixed, diameter, density, young, shear})`
+builds a straight circular beam at rest. Use `fixed: [0]` for a clamped
+first node. `step(dt, gravity, loads)` takes one load per node or an empty
+list. Force is in world coordinates. Torque and spin use local node axes.
+The [regression](tests/euler_beam.rs) includes a damped rectangular
+section and reversing loads. Use the beam constructor directly.
+The original YAML parser throws for `EULER_SIMPLE`.
+
 ### Frictional bins
 
 `createMulticoreSliding(module, {spheres, boxes, friction, partitions})`
@@ -1574,6 +1599,21 @@ for a third APGD pass. `angularImpulse` is the direct contact couple
 on a sphere and excludes the moment of the force. Omit `resistance`
 to disable these couples. In Chrono's spinning mode a zero spinning
 coefficient leaves the twist impulse unclamped.
+
+Supply `dynamicBox` instead of `boxes` to couple a single free box to
+the spheres. Add positive `mass` and a diagonal `inertia` triple to the
+shape. Optional `inertiaXY` supplies signed local XY, XZ and YZ entries.
+The complete inertia must be positive definite. See the [144-step
+comparison](tests/multicore_inertia.rs) for angular impulse balance.
+
+### Blender scene options
+
+`model.exportBlender(frames, {owners, scene})` accepts `resolution`,
+`wireframeThickness`, `cameras` and `lights` in the scene. Each camera
+uses `position`, `aim` and `angleDeg`. Each point light uses `position`
+and `energy` in watts. Add `body` to either to follow a visual owner.
+Use `itemAxes` and `assetAxes` for axis lengths. Only import trusted
+export scripts into Blender.
 
 ### Native thread limits
 
@@ -6117,6 +6157,15 @@ and `Mat3f`. Quaternions are scalar first and matrices are row major.
 `normalizeVector` and `normalizeQuaternion` return `{ok, value}`.
 If the length underflows, the result is the unit X axis or the identity
 rotation with `ok` false. Use unit quaternions for `rotate` and `rotateBack`.
+
+For frame methods supply seven values in XYZ, WXYZ order.
+`compose(parent, local)` and `relative(parent, world)` transform a frame.
+Use `transformPoint`, `transformDirection` or `transformWrench` for
+the corresponding values. Pack a wrench as force XYZ followed by
+torque XYZ. The moment includes the arm about the new origin.
+`integerMask` converts two or three signed 32-bit components to booleans.
+`scaleInteger` preserves the full double multiplier and all integer bits.
+`planar`, `planarDot` and `normalizePlanar` use two f32 components.
 
 
 Use `math::Vec2` or `const plane = await createPlanarMath(source)` for

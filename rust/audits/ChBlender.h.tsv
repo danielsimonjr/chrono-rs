@@ -2,35 +2,35 @@ name	line	rust	js	evidence
 class ChApiPostProcess ChBlender : public ChPostProcessBase	39	rust/src/assets/blender.rs BlenderExport::new	createVisualModel.exportBlender	rust/tests/blender_export.rs + rust/tests/blender_export.mjs — Immutable visual model snapshot, all attached triangle instances, no ChSystem traversal.
 ChBlender(ChSystem* system)	41	rust/src/assets/blender.rs BlenderExport::new	createVisualModel.exportBlender	rust/tests/blender_export.rs + rust/tests/blender_export.mjs — Immutable visual model snapshot, all attached triangle instances, no ChSystem traversal.
 ~ChBlender()	42	missing	missing	missing — No physics-item list or C++ object lifetime management.
-enum class ContactSymbolType	45	missing	missing	missing — No frame or contact overlays.
-enum class ContactSymbolVectorLength	52	missing	missing	missing — No frame or contact overlays.
-enum class ContactSymbolVectorWidth	58	missing	missing	missing — No frame or contact overlays.
-enum class ContactSymbolSphereSize	64	missing	missing	missing — No frame or contact overlays.
-enum class ContactSymbolColor	70	missing	missing	missing — No frame or contact overlays.
+enum class ContactSymbolType	45	missing	missing	missing — No COG, link or contact overlays.
+enum class ContactSymbolVectorLength	52	missing	missing	missing — No COG, link or contact overlays.
+enum class ContactSymbolVectorWidth	58	missing	missing	missing — No COG, link or contact overlays.
+enum class ContactSymbolSphereSize	64	missing	missing	missing — No COG, link or contact overlays.
+enum class ContactSymbolColor	70	missing	missing	missing — No COG, link or contact overlays.
 void Add(std::shared_ptr<ChPhysicsItem> item)	77	missing	missing	missing — No physics-item list or C++ object lifetime management.
 void Remove(std::shared_ptr<ChPhysicsItem> item)	80	missing	missing	missing — No physics-item list or C++ object lifetime management.
 void AddAll()	83	rust/src/assets/blender.rs BlenderExport::new	createVisualModel.exportBlender	rust/tests/blender_export.rs + rust/tests/blender_export.mjs — Immutable visual model snapshot, all attached triangle instances, no ChSystem traversal.
 void RemoveAll()	86	missing	missing	missing — No physics-item list or C++ object lifetime management.
 void SetCustomCommands(std::shared_ptr<ChPhysicsItem> item, const std::string& commands)	91	missing	missing	missing — Arbitrary script injection deliberately not exposed.
 void SetBasePath(const std::string& mpath)	110	missing	missing	missing — Only relative script paths and UTF-8 text returned. No file or image writer.
-void SetBlenderFrame(const ChFramed mframe)	113	missing	missing	missing — No corresponding configuration in the shared mesh exporter.
+void SetBlenderFrame(const ChFramed mframe)	113	rust/src/assets/blender.rs BlenderExport::with_scene	createVisualModel.exportBlender.scene.frame	rust/tests/blender_scene.rs + rust/tests/blender_scene.mjs — Arbitrary normalized world-to-Blender transform applied to bodies, mounted cameras, point lights and default camera.
 void SetBlenderUp_is_ChronoY()	115	rust/src/assets/blender.rs BlenderExport::new	createVisualModel.exportBlender.up	rust/tests/blender_export.rs + rust/tests/blender_export.mjs — Y-up conversion or Z-up pass-through.
 void SetBlenderUp_is_ChronoZ()	118	rust/src/assets/blender.rs BlenderExport::new	createVisualModel.exportBlender.up	rust/tests/blender_export.rs + rust/tests/blender_export.mjs — Y-up conversion or Z-up pass-through.
 void SetOutputScriptFile(const std::string& filename)	122	missing	missing	missing — Only relative script paths and UTF-8 text returned. No file or image writer.
 void SetPictureFilebase(const std::string& filename)	126	missing	missing	missing — Only relative script paths and UTF-8 text returned. No file or image writer.
-void SetPictureSize(unsigned int width, unsigned int height)	129	missing	missing	missing — Only relative script paths and UTF-8 text returned. No file or image writer.
-void SetCamera(ChVector3d location, ChVector3d aim, double angle, bool ortho = false)	135	missing	missing	missing — No corresponding configuration in the shared mesh exporter.
-void SetLight(ChVector3d location, ChColor color, bool cast_shadow)	138	missing	missing	missing — No corresponding configuration in the shared mesh exporter.
+void SetPictureSize(unsigned int width, unsigned int height)	129	rust/src/assets/blender.rs BlenderExport::with_scene	createVisualModel.exportBlender.scene.resolution	rust/tests/blender_scene.rs + rust/tests/blender_scene.mjs — Render dimensions 4 through 65536. Headless Blender CPU renders at 96 by 64.
+void SetCamera(ChVector3d location, ChVector3d aim, double angle, bool ortho = false)	135	rust/src/assets/blender.rs BlenderExport::with_scene	createVisualModel.exportBlender.scene.cameras	rust/tests/blender_scene.rs + rust/tests/blender_scene.mjs — Default world camera plus ChCamera body attachments. Perspective and orthographic output checked in the importer.
+void SetLight(ChVector3d location, ChColor color, bool cast_shadow)	138	rust/src/assets/blender.rs BlenderExport::with_scene	createVisualModel.exportBlender.scene.lights	rust/tests/blender_scene.rs + rust/tests/blender_scene.mjs — Typed point lights. SetLight stores values without exporting them. Compared original custom-script and item hooks with animated positions, RGB, energy and shadows.
 void SetBackground(ChColor color)	141	missing	missing	missing — No corresponding configuration in the shared mesh exporter.
-void SetShowCOGs(bool show, double msize = 0.04)	145	missing	missing	missing — No frame or contact overlays.
-void SetShowItemsFrames(bool show, double msize = 0.05)	149	missing	missing	missing — No frame or contact overlays.
-void SetShowAssetsFrames(bool show, double msize = 0.03)	153	missing	missing	missing — No frame or contact overlays.
-void SetShowLinksFrames(bool show, double msize = 0.04)	157	missing	missing	missing — No frame or contact overlays.
-void SetShowContactsOff()	160	missing	missing	missing — No frame or contact overlays.
-void SetShowContactsVectors(	166	missing	missing	missing — No frame or contact overlays.
-void SetShowContactsSpheres(ContactSymbolSphereSize size_type,	184	missing	missing	missing — No frame or contact overlays.
-void SetWireframeThickness(const double wft)	198	missing	missing	missing — Rust uses a fixed 0.001 wire thickness.
-double GetWireframeThickness() const	199	missing	missing	missing — Rust uses a fixed 0.001 wire thickness.
+void SetShowCOGs(bool show, double msize = 0.04)	145	missing	missing	missing — No COG, link or contact overlays.
+void SetShowItemsFrames(bool show, double msize = 0.05)	149	rust/src/assets/blender.rs BlenderExport::with_scene	createVisualModel.exportBlender.scene.itemAxes	rust/tests/blender_scene.rs + rust/tests/blender_scene.mjs — Set a positive item axes size. Emit global to make the 4.4 importer honor the setting.
+void SetShowAssetsFrames(bool show, double msize = 0.03)	153	rust/src/assets/blender.rs BlenderExport::with_scene	createVisualModel.exportBlender.scene.assetAxes	rust/tests/blender_scene.rs + rust/tests/blender_scene.mjs — Set a positive asset axes size. Original setter overwrites the flag instead of updating the size. Compare default 0.03 and verify visible symbols.
+void SetShowLinksFrames(bool show, double msize = 0.04)	157	missing	missing	missing — No COG, link or contact overlays.
+void SetShowContactsOff()	160	missing	missing	missing — No COG, link or contact overlays.
+void SetShowContactsVectors(	166	missing	missing	missing — No COG, link or contact overlays.
+void SetShowContactsSpheres(ContactSymbolSphereSize size_type,	184	missing	missing	missing — No COG, link or contact overlays.
+void SetWireframeThickness(const double wft)	198	rust/src/assets/blender.rs BlenderExport::with_scene	createVisualModel.exportBlender.scene.wireframeThickness	rust/tests/blender_scene.rs + rust/tests/blender_scene.mjs — Positive wire thickness in Blender units for wireframe mesh instances.
+double GetWireframeThickness() const	199	rust/src/assets/blender.rs BlenderExport::wireframe_thickness	createVisualModel.exportBlender.scene.wireframeThickness	rust/tests/blender_scene.rs + rust/tests/blender_scene.mjs — Snapshot getter in Rust. Read modifier thickness from the exported script in JS.
 void SetCustomBlenderCommandsScript(const std::string& text)	205	missing	missing	missing — Arbitrary script injection deliberately not exposed.
 const std::string& GetCustomBlenderCommandsScript() const	206	missing	missing	missing — Arbitrary script injection deliberately not exposed.
 void SetCustomBlenderCommandsData(const std::string& text)	212	missing	missing	missing — Arbitrary script injection deliberately not exposed.
