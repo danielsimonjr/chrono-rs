@@ -269,6 +269,7 @@ enum Case {
     Compound,
     Fixed,
     Compliance,
+    Cohesion,
     Kinematic,
     Rotating,
     Compounds,
@@ -394,6 +395,14 @@ fn compliant_rigid_and_deformable_interfaces_match_chrono() {
 }
 
 #[test]
+fn cohesive_rigid_and_deformable_interfaces_match_chrono_under_lift() {
+    replay(
+        include_str!("fea-bullet-stack-cohesion.csv"),
+        Case::Cohesion,
+    );
+}
+
+#[test]
 fn moving_compound_support_matches_chrono_with_large_mass_and_inertia() {
     replay(
         include_str!("fea-bullet-stack-kinematic.csv"),
@@ -435,7 +444,9 @@ fn replay(csv: &str, case: Case) {
     let rotating = matches!(case, Case::Rotating);
     let kinematic = matches!(case, Case::Kinematic) || rotating;
     let compliant = matches!(case, Case::Compliance);
-    let prescribed = matches!(case, Case::Fixed) || compliant || kinematic;
+    let cohesive = matches!(case, Case::Cohesion);
+    let cohesion = if cohesive { 1. / 8. } else { 0. };
+    let prescribed = matches!(case, Case::Fixed) || compliant || cohesive || kinematic;
     let compound = matches!(case, Case::Compound) || prescribed;
     let compounds = matches!(case, Case::Compounds | Case::Margins);
     let margins = matches!(case, Case::Margins);
@@ -527,9 +538,10 @@ fn replay(csv: &str, case: Case) {
                     check(column + i, x, tolerance);
                 }
             };
-            if step == 33 {
+            if step == 33 || (cohesive && step == 49) {
+                let lift = if step == 33 { 8. } else { 32. };
                 for id in 0..nodes {
-                    mesh.set_load(id, Vec3::Z * 8.).unwrap();
+                    mesh.set_load(id, Vec3::Z * lift).unwrap();
                 }
             }
             let incoming = bodies.clone();
@@ -539,7 +551,23 @@ fn replay(csv: &str, case: Case) {
             free.step(DT).unwrap();
             let exclude_bottom = filtered || (live && matches!(step, 9..=12 | 25..=28));
             let admit_upper = face_live && (17..=26).contains(&step);
-            let result = if compliant {
+            let result = if cohesive {
+                let rigid = [RADII[0], ENVELOPES[0]];
+                mesh.step_rigid_stack_cohesive(
+                    DT,
+                    &mut bodies,
+                    faces,
+                    &[rigid, rigid, [RADII[1], ENVELOPES[1]]],
+                    &laws,
+                    &[SurfaceCompliance::default(); 3],
+                    &[cohesion; 3],
+                    &[(0, ALL_FAMILIES); 3],
+                    &[true, false],
+                    1. / 256.,
+                    projection(),
+                    &mut history,
+                )
+            } else if compliant {
                 let rigid = [RADII[0], ENVELOPES[0]];
                 let compliance = SurfaceCompliance {
                     normal: 1. / 32768.,
@@ -665,6 +693,7 @@ fn replay(csv: &str, case: Case) {
                 Case::Three | Case::Live => 45,
                 Case::Fixed | Case::Kinematic | Case::Rotating => 46,
                 Case::Compliance => 47,
+                Case::Cohesion => 55,
                 Case::Compounds => 51,
                 Case::Margins => 50 + usize::from(mu > 0.),
             };
@@ -852,7 +881,10 @@ fn replay(csv: &str, case: Case) {
                 vector(base + 8, a, 1e-13);
                 vector(base + 11, b, 1e-13);
                 let n = load.dot(normal);
-                assert!(n >= 0.);
+                // Cohesion shifts the friction cone by an impulse, whereas
+                // the reported contact reaction is a force.
+                let capacity = n + cohesion / DT;
+                assert!(capacity >= 0.);
                 if matches!(case, Case::Stacked) && (29..=32).contains(&step) {
                     assert!(n > 0.);
                 }
@@ -860,7 +892,21 @@ fn replay(csv: &str, case: Case) {
                     // The rigid interface stays loaded after the patch lifts.
                     assert_eq!(n > 0., id == 2 || step <= 32);
                 }
-                assert_eq!(n > 0., row[base + 1..base + 4].iter().any(|&v| v != 0.));
+                let active = if cohesive {
+                    // All six contacts pass from compression to tension.
+                    // At 32 N per node the patch separates, with unloaded
+                    // contacts still inside the envelope through step 55.
+                    match step {
+                        1..=32 => assert!(n > 0.),
+                        33..=48 => assert!(n < 0.),
+                        _ if id == 1 => assert_eq!(load, Vec3::ZERO),
+                        _ => {}
+                    }
+                    load != Vec3::ZERO
+                } else {
+                    n > 0.
+                };
+                assert_eq!(active, row[base + 1..base + 4].iter().any(|&v| v != 0.));
                 // The lower patch limits friction for its rigid contact and
                 // self-contact. Other pairs use the rigid coefficient.
                 let friction = if face_materials && (id == 3 || (id == 1 && patch == 0)) {
@@ -868,9 +914,9 @@ fn replay(csv: &str, case: Case) {
                 } else {
                     f64::from(mu as f32)
                 };
-                assert!((load - normal * n).norm() <= friction * n + 1e-12);
+                assert!((load - normal * n).norm() <= friction * capacity + 1e-12);
                 contacts[id] += 1;
-                loaded[id] += usize::from(n > 0.);
+                loaded[id] += usize::from(active);
             }
             for (dp, load) in patch_impulse.into_iter().zip(patch_force) {
                 assert!((dp - load * DT).norm() < 1e-13);
@@ -983,6 +1029,9 @@ fn replay(csv: &str, case: Case) {
                     [0, 96, 151, 139]
                 }
             );
+        } else if cohesive {
+            assert_eq!(contacts, [0, 165, 192]);
+            assert_eq!(loaded, [0, 144, 192]);
         } else if compliant {
             assert_eq!(contacts, [0, 141, 192]);
             assert_eq!(loaded, [0, 96, 192]);
