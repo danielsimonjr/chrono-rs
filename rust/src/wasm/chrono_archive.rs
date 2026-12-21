@@ -4,7 +4,7 @@ use super::geometry::{index, DATA, INPUT};
 use super::projected::admm_policy;
 use crate::chrono_archive::{
     AdmmArchive, ApgdArchive, BbArchive, ExplicitArchive, HhtArchive, ImplicitArchive, MotorKind,
-    NewmarkArchive, Simulation, SystemArchive,
+    NewmarkArchive, ProjectedExplicitArchive, Simulation, SystemArchive,
 };
 use crate::chrono_archive::{LumpedArchive, LumpedPsorArchive, ProjectedSweepArchive};
 use crate::constrained_hht::{AdaptiveHht, ImplicitMethod, ImplicitSettings, NewmarkSettings};
@@ -1245,6 +1245,44 @@ pub extern "C" fn explicit_archive_write() -> usize {
                     error: 0.,
                 }),
             },
+        }
+        .to_json()
+    }))
+}
+
+#[no_mangle]
+pub extern "C" fn projected_explicit_archive_read() -> usize {
+    let Some(a) = INPUT
+        .with_borrow(|bytes| ProjectedExplicitArchive::from_json(std::str::from_utf8(bytes).ok()?))
+    else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([
+            f64::from(a.penalty_id.unwrap_or(0)),
+            a.penalty.map_or(0., |v| v.stiffness),
+            a.penalty.map_or(0., |v| v.damping),
+        ]);
+        out.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn projected_explicit_archive_write() -> usize {
+    write_json(INPUT.with_borrow(|bytes| {
+        let [penalty_id, stiffness, damping] = settings_words::<3>(bytes)?;
+        let pid = index(penalty_id)? as u32;
+        if pid == 0 && (stiffness != 0. || damping != 0.) {
+            return None;
+        }
+        ProjectedExplicitArchive {
+            penalty_id: (pid != 0).then_some(pid),
+            penalty: (pid != 0).then_some(ConstraintPenalty {
+                stiffness,
+                damping,
+                error: 0.,
+            }),
         }
         .to_json()
     }))

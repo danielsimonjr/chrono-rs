@@ -126,7 +126,7 @@ fn live_and_restored_orbits_against_cpp() {
 }
 
 #[test]
-fn reject_unbounded_work_and_unsupported_compositions() {
+fn enforce_budgets_and_accept_multi_motor_solvers() {
     for (idx, from, to) in [
         (0, "\"n_armijo\"\t: 5", "\"n_armijo\"\t: 1001"),
         (2, "\"rho_b\"\t: 1e-04", "\"rho_b\"\t: 0"),
@@ -145,11 +145,16 @@ fn reject_unbounded_work_and_unsupported_compositions() {
         include_str!("archive-settings-1.json"),
         include_str!("archive-settings-2.json"),
     ] {
-        // Remove optional sibling records. The standalone settings are
-        // valid but the global solve spans more than one motor.
+        // Remove the optional settings-only sibling records before
+        // simulating both motors in the common solver.
         let (model, _) = text.split_once(",\n\t\"solver_ref\"").unwrap();
         let doc = format!("{model}}}");
         assert!(SystemSettingsArchive::from_json(&doc).is_some());
-        assert!(SystemArchive::parse(&doc).is_none());
+        assert!(SystemArchive::parse(&doc)
+            .unwrap()
+            .simulation()
+            .unwrap()
+            .step(DT)
+            .is_some());
     }
 }

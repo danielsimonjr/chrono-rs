@@ -44,14 +44,20 @@ fn create(data: &[f64], offset: bool) -> Option<Motion> {
     } else {
         (Placement::default(), rest)
     };
-    if offset && rest.first() == Some(&2.) {
-        let (&[_, ea, gj, eiy, eiz, mu, polar, my, mz, alpha, beta], tail) =
+    if offset && matches!(rest.first(), Some(2. | 3.)) {
+        let (&[kind, ea, gj, eiy, eiz, mu, polar, my, mz, alpha, beta], tail) =
             rest.split_first_chunk::<11>()?;
+        let (transverse_inertia_per_length, tail) = if kind == 3. {
+            let (moments, rest) = tail.split_first_chunk::<3>()?;
+            (Some(*moments), rest)
+        } else {
+            (None, tail)
+        };
         let mass = SectionMass {
             mass_per_length: mu,
             polar_inertia_per_length: polar,
             mass_center: [my, mz],
-            transverse_inertia_per_length: None,
+            transverse_inertia_per_length,
         };
         return Motion::new_generic(
             start,
@@ -145,6 +151,62 @@ pub extern "C" fn euler_beam_step(dt: f64) -> bool {
     })
 }
 
+fn xyz(v: Vec3) -> [f64; 3] {
+    [v.x, v.y, v.z]
+}
+
+#[no_mangle]
+pub extern "C" fn euler_beam_station(element: usize, eta: f64) -> usize {
+    BEAM.with_borrow(|slot| {
+        let Some(s) = slot.as_ref().and_then(|m| m.station(element, eta)) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            for v in [s.displacement, s.rotation_vector, s.position] {
+                data.extend(xyz(v));
+            }
+            let q = s.rotation;
+            data.extend([q.w, q.x, q.y, q.z]);
+            data.extend(xyz(s.force));
+            data.extend(xyz(s.torque));
+            data.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn euler_beam_load(element: usize, eta: f64, distributed: u32) -> usize {
+    BEAM.with_borrow(|slot| {
+        let Some(motion) = slot else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|data| {
+            let &[x, y, z, a, b, c] = data.as_slice() else {
+                return 0;
+            };
+            let load = Load {
+                force: Vec3::new(x, y, z),
+                torque: Vec3::new(a, b, c),
+            };
+            let result = match distributed {
+                0 => motion.point_load(element, eta, load),
+                1 if eta == 0. => motion.distributed_load(element, load),
+                _ => None,
+            };
+            let Some(ends) = result else {
+                return 0;
+            };
+            data.clear();
+            for end in ends {
+                data.extend(xyz(end.force));
+                data.extend(xyz(end.torque));
+            }
+            data.len()
+        })
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn euler_beam_state() -> usize {
     BEAM.with_borrow(|slot| {
@@ -152,7 +214,6 @@ pub extern "C" fn euler_beam_state() -> usize {
             return 0;
         };
         DATA.with_borrow_mut(|data| {
-            let xyz = |v: Vec3| [v.x, v.y, v.z];
             data.clear();
             data.push(motion.time());
             for n in motion.nodes() {

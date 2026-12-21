@@ -5,7 +5,7 @@
 //! in Euclidean coordinates. Arrays keep small systems allocation-free.
 
 mod explicit;
-pub use explicit::{ConstraintPenalty, ExplicitMethod, ExplicitStepper};
+pub use explicit::{ConstraintPenalty, ExplicitMethod, ExplicitStepper, Projection};
 use std::array::from_fn;
 use std::convert::Infallible;
 

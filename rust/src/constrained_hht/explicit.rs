@@ -1,13 +1,23 @@
 //! ChIntegrableIIorder::StateSolveA with direct bilateral acceleration
 //! constraints, or ChSolverLumped and a compliant constraint force.
 use super::{correction, dot, schur_factor, Constraint, LinearError, Model, State, MAX_DOF};
-use crate::timestepper::{ExplicitStepper, State as Phase};
+use crate::solver::Constraint as SolverRow;
+use crate::timestepper::{ExplicitStepper, Projection, State as Phase};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ExplicitReport {
     /// One acceleration solve per stage.
     pub solve_calls: u64,
     pub lumping_error: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProjectedReport {
+    /// Acceleration solves plus the final velocity projection.
+    pub solve_calls: u64,
+    pub lumping_error: f64,
+    pub iterations: usize,
+    pub max_violation: f64,
 }
 
 fn finite<const N: usize>(v: &[f64; N]) -> bool {
@@ -71,7 +81,7 @@ impl<const N: usize, const M: usize> State<N, M> {
         dt: f64,
         stepper: ExplicitStepper,
     ) -> Result<ExplicitReport, LinearError> {
-        self.explicit_trial(model, dt, stepper, &mut None)
+        self.explicit_trial(model, dt, stepper, false, &mut None)
     }
 
     pub(super) fn explicit_trial(
@@ -79,6 +89,7 @@ impl<const N: usize, const M: usize> State<N, M> {
         model: &impl Model<N, M>,
         dt: f64,
         mut stepper: ExplicitStepper,
+        defer_projection: bool,
         loaded: &mut Option<[Constraint<N>; M]>,
     ) -> Result<ExplicitReport, LinearError> {
         let mass = model.inertia();
@@ -91,7 +102,7 @@ impl<const N: usize, const M: usize> State<N, M> {
             return Err(LinearError::InvalidInput);
         }
         let inv = mass.map(|x| 1. / x);
-        let mut gram = if stepper.penalty.is_none() {
+        let mut gram = if stepper.penalty.is_none() && !defer_projection {
             vec![0.; M * M]
         } else {
             Vec::new()
@@ -137,6 +148,10 @@ impl<const N: usize, const M: usize> State<N, M> {
                     };
                     let forces = stage.net_force(model, jacobian);
                     std::array::from_fn(|i| forces[i] / mass[i])
+                } else if defer_projection {
+                    // The wrapper temporarily sets the solver limit to zero.
+                    let forces = model.forces(time, &position, &velocity);
+                    std::array::from_fn(|i| inv[i] * forces[i])
                 } else {
                     let forces = model.forces(time, &position, &velocity);
                     let bias = stage.constraint_bias(model, dt / 100., false)?;
@@ -168,6 +183,84 @@ impl<const N: usize, const M: usize> State<N, M> {
         Ok(ExplicitReport {
             solve_calls,
             lumping_error: stepper.lumping_error(),
+        })
+    }
+
+    /// ChTimestepperExplicitProjected with ChSolverLumpedPSOR. Only the
+    /// inner explicit stepper's penalty terms affect the prediction.
+    pub fn step_projected(
+        &mut self,
+        model: &impl Model<N, M>,
+        dt: f64,
+        stepper: ExplicitStepper,
+        projection: Projection,
+    ) -> Result<ProjectedReport, LinearError> {
+        self.projected_trial(model, dt, stepper, projection, &mut None)
+    }
+
+    pub(super) fn projected_trial(
+        &mut self,
+        model: &impl Model<N, M>,
+        dt: f64,
+        stepper: ExplicitStepper,
+        projection: Projection,
+        loaded: &mut Option<[Constraint<N>; M]>,
+    ) -> Result<ProjectedReport, LinearError> {
+        if !projection.valid() || projection.solver.max_iterations > 100_000 {
+            return Err(LinearError::InvalidInput);
+        }
+        let mut next = *self;
+        let prediction = next.explicit_trial(model, dt, stepper, true, loaded)?;
+        let rows = model.constraints(next.time, &next.position);
+        let ct = model.constraint_time_derivatives(next.time, &next.position);
+        let mass = model.inertia();
+        let momentum: [f64; N] = std::array::from_fn(|i| mass[i] * next.velocity[i]);
+        let scale = projection.stabilization / dt;
+        let limit = projection.max_recovery_speed;
+        let mut constraints = Vec::with_capacity(M);
+        for (i, row) in rows.iter().enumerate() {
+            let jacobian = row
+                .jacobian
+                .iter()
+                .copied()
+                .enumerate()
+                .filter(|&(_, value)| value != 0.)
+                .collect();
+            let bias = (scale * row.value).clamp(-limit, limit) + ct[i];
+            let mut c = SolverRow::bilateral(jacobian, bias);
+            // The projection warm start uses the inner step's reactions,
+            // not those from the previous timestep.
+            c.lambda = dt * next.multipliers[i];
+            constraints.push(c);
+        }
+        let solution = projection
+            .solver
+            .solve_lumped(&mass, &momentum, &mut constraints)
+            .map_err(|_| LinearError::NumericalBreakdown)?;
+        for (i, v) in solution.velocity.into_iter().enumerate() {
+            let dv = v - next.velocity[i];
+            next.position[i] += dv * dt;
+            next.acceleration[i] += dv / dt;
+            next.velocity[i] = v;
+        }
+        for (l, impulse) in next.multipliers.iter_mut().zip(constraints) {
+            *l += impulse.lambda / dt;
+        }
+        if !next.finite()
+            || model
+                .constraints(next.time, &next.position)
+                .iter()
+                .any(|r| !r.value.is_finite() || !finite(&r.jacobian))
+        {
+            return Err(LinearError::NumericalBreakdown);
+        }
+        *loaded = Some(rows);
+        *self = next;
+        Ok(ProjectedReport {
+            solve_calls: prediction.solve_calls + 1,
+            lumping_error: prediction.lumping_error,
+            iterations: solution.iterations,
+            max_violation: solution.max_violation,
         })
     }
 }

@@ -299,15 +299,20 @@ impl Simulation {
             let mut targets = self.functions.angle_commands(ids, t, end)?.into_iter();
             let mut trial = anchors.clone();
             let mut bodies = self.bodies().to_vec();
-            for (motor, speed) in trial.iter_mut().zip(&mut speeds) {
-                let target = motor.command(*speed, &mut targets, dt)?;
-                motor.step(
-                    &mut bodies,
-                    self.system.gravity,
-                    target,
-                    self.recovery_speed,
-                    dt,
-                )?;
+            let commands = trial
+                .iter()
+                .zip(&speeds)
+                .map(|(motor, &speed)| motor.command(speed, &mut targets, dt))
+                .collect::<Option<Vec<_>>>()?;
+            Anchor::step_all(
+                &mut trial,
+                &mut bodies,
+                self.system.gravity,
+                commands,
+                self.recovery_speed,
+                dt,
+            )?;
+            for (motor, speed) in trial.iter().zip(&mut speeds) {
                 *speed = motor.relative_speed(&bodies);
             }
             let mut system = System::new(self.system.gravity);

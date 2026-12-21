@@ -10,6 +10,7 @@ use super::{
 use crate::{
     archive::{Reader, Writer},
     broadphase::MeshTree,
+    drive::work::{read_motor_work, write_motor_work, MOTOR_WORK_TAG},
     geometry::{
         Aabb, CachedContact, Capsule, ChildHistory, CollisionMesh, ContactManifold, Cylinder,
         ManifoldPoint,
@@ -1874,6 +1875,7 @@ impl System {
         write_mesh_order(&mut w, self)?;
         write_mesh_tree(&mut w, self)?;
         write_direct_history(&mut w, self)?;
+        write_motor_work(&mut w, self)?;
         write_sweep(&mut w, PJACOBI_TAG, self.jacobi_settings())?;
         let apgd = self.apgd_settings();
         if apgd != Apgd::default() {
@@ -2004,6 +2006,7 @@ impl System {
             MESH_FILTER_EDITS_TAG,
             MESH_BINDING_TAG,
             DIRECT_PAIR_TAG,
+            MOTOR_WORK_TAG,
             PJACOBI_TAG,
             APGD_TAG,
             CHRONO_PSOR_TAG,
@@ -2306,6 +2309,7 @@ impl System {
                         return None;
                     }
                 }
+                MOTOR_WORK_TAG => read_motor_work(&mut r, &mut system)?,
                 PJACOBI_TAG => {
                     if !system.set_jacobi_settings(read_sweep(&mut r)?) {
                         return None;

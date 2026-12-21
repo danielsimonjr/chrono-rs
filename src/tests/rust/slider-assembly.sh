@@ -12,6 +12,9 @@
 # spring stiffness, time, solver call count, lumping error, both planar q/v/a
 # and all ten physical reactions. The bias table includes the final
 # centered and forward constraint bias vectors for each run.
+# --projected [reload-dir] emits the same explicit columns followed by
+# stabilization, recovery speed, iteration limit, actual iterations and
+# max violation. Writes or reloads the wrapper's by-value JSON archives.
 # --jacobian exercises AUTOMATIC, NEVER, policy changes and forced system
 # updates. It appends case, Jacobian mode, step control, iteration limit,
 # ForceUpdate flag and cumulative terminations to the -step format.
@@ -37,6 +40,9 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/timestepper/ChTimestepperHHT.h"
 #include "chrono/timestepper/ChTimestepperExplicit.h"
 #include "chrono/solver/ChSolverLumped.h"
+#include "chrono/solver/ChSolverLumpedPSOR.h"
+#include "chrono/serialization/ChArchiveJSON.h"
+#include <sstream>
 #include <tuple>
 #include "chrono/solver/ChDirectSolverLS.h"
 #include <cassert>
@@ -136,19 +142,66 @@ std::shared_ptr<ChTimestepperExplicit> explicit_stepper(int method, ChIntegrable
 }
 
 template <class Model>
-void explicit_run(int kind, int method, bool penalty, std::ostream& bias) {
+void explicit_run(int kind, int method, bool penalty, std::ostream& bias,
+                  const std::string& out = "", const std::string& input = "") {
     Model model;
     auto [support, spring, removed] = prepare(model, .025, true);
     auto system = model.GetSystem();
     auto stepper = explicit_stepper(method, system.get());
-    if (penalty) {
+    std::shared_ptr<ChTimestepperExplicitProjected> projected;
+    std::shared_ptr<ChSolverLumpedPSOR> solver;
+    if (!out.empty()) {
+        solver = std::make_shared<ChSolverLumpedPSOR>();
+        solver->SetOmega(.95);
+        solver->SetSharpnessLambda(.9);
+        solver->SetTolerance(1e-9);
+        solver->EnableWarmStart(false);
+        system->SetSolver(solver);
+        if (penalty) stepper->SetConstraintsAsPenaltyON(1000., 3.5);
+        auto save = [](ChTimestepperExplicitProjected& timestepper) {
+            std::ostringstream stream;
+            {
+                ChArchiveOutJSON writer(stream);
+                writer << CHNVP(timestepper);
+            }
+            return stream.str();
+        };
+        // The projected wrapper owns separate penalty data. Its archive
+        // omits the inner method and both stabilization controls.
+        ChTimestepperExplicitProjected original(system.get(), stepper);
+        original.SetMaxPenetrationRecoverySpeed(2.);
+        original.SetStabilizationFactor(.25);
+        if (penalty) original.SetConstraintsAsPenaltyON(123.,1.5);
+        std::string json = save(original);
+        std::string name = "/projected-archive-" + std::to_string(int(penalty)) + ".json";
+        if (input.empty() && kind==0 && method==0) std::ofstream(out+name) << json;
+        std::ifstream in((input.empty() ? out : input)+name);
+        if (!in) throw std::runtime_error("Missing "+name);
+        ChArchiveInJSON reader(in);
+        projected = std::make_shared<ChTimestepperExplicitProjected>(system.get(), stepper);
+        reader >> CHNVP(*projected, "timestepper");
+        if (save(*projected)!=json || projected->GetType()!=ChTimestepper::Type::CUSTOM ||
+            projected->GetIntegrable()!=system.get())
+            throw std::runtime_error("Changed projected settings");
+    } else if (penalty) {
         system->SetSolver(std::make_shared<ChSolverLumped>());
         stepper->SetConstraintsAsPenaltyON(1000., 3.5);
     } else {
         system->SetSolver(std::make_shared<ChSolverSparseLU>());
     }
-    system->SetTimestepper(stepper);
+    if (projected) system->SetTimestepper(projected);
+    else system->SetTimestepper(stepper);
     for (int frame=1; frame<=12; frame++) {
+        int limit = frame<=4 ? 1 : (frame<=8 ? 3 : 8);
+        double recovery = frame<=4 ? 0. : (frame<=8 ? .0001 : .5);
+        double stabilization = frame<=4 ? .8 : (frame<=8 ? .5 : .9);
+        if (projected) {
+            solver->SetMaxIterations(limit);
+            if (frame>4) {
+                projected->SetMaxPenetrationRecoverySpeed(recovery);
+                projected->SetStabilizationFactor(stabilization);
+            }
+        }
         double k = frame>=5 && frame<=8 ? 400. : 10.;
         spring->SetSpringCoefficient(k);
         system->Update(UpdateFlags::UPDATE_ALL);
@@ -171,8 +224,13 @@ void explicit_run(int kind, int method, bool penalty, std::ostream& bias) {
         for (int j : {0,1,5,6,7,11}) std::cout << ',' << v[j];
         for (int j : {0,1,5,6,7,11}) std::cout << ',' << a[j];
         for (int j=0; j<10; j++) std::cout << ',' << l[j];
+        if (projected) {
+            if (solver->GetMaxIterations()!=limit) throw std::runtime_error("Changed solver limit");
+            std::cout << ',' << stabilization << ',' << recovery << ',' << limit << ','
+                      << solver->GetIterations() << ',' << solver->GetError();
+        }
         std::cout << '\n';
-        if (frame == 12) {
+        if (!projected && frame == 12) {
             bias << kind << ',' << method << ',' << penalty;
             for (bool forward : {false,true}) {
                 ChVectorDynamic<> qc = ChVectorDynamic<>::Zero(10);
@@ -303,6 +361,17 @@ void run(int kind, int frequency, double amplitude, bool redundant, bool reuse, 
 
 int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
+    if (argc > 2 && std::string(argv[1]) == "--projected") {
+        std::ostringstream unused;
+        std::string input=argc>3 ? argv[3] : "";
+        for (bool penalty : {false,true}) {
+            for (int method=0;method<6;method++) {
+                explicit_run<ChronoModelL>(0,method,penalty,unused,argv[2],input);
+                explicit_run<ChronoModelM>(1,method,penalty,unused,argv[2],input);
+            }
+        }
+        return 0;
+    }
     if (argc > 2 && std::string(argv[1]) == "--explicit") {
         std::ofstream bias(argv[2]);
         bias << std::setprecision(17);
@@ -356,7 +425,12 @@ int main(int argc, char** argv) {
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$build" -isystem "$eigen" \
     "$tmp/reference.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-if [[ ${3:-} == --explicit ]]; then
+if [[ ${3:-} == --projected ]]; then
+    OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} "$tmp/reference" --projected "$out" "${4:-}" > "$out/projected-slider.csv"
+    if [[ -z ${4:-} ]]; then
+        sed -i 's/[[:blank:]]*$//' "$out"/projected-archive-*.json
+    fi
+elif [[ ${3:-} == --explicit ]]; then
     OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} "$tmp/reference" --explicit "$out/explicit-slider-bias.csv" > "$out/explicit-slider.csv"
 elif [[ ${3:-} == --jacobian ]]; then
     OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} "$tmp/reference" --jacobian > "$out/slider-assembly-jacobian.csv"

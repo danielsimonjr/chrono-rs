@@ -83,6 +83,7 @@ pub struct Drive {
     speed: f64,
     limit: Option<f64>,
     kind: Kind,
+    work: Option<MotorWork>,
 }
 
 fn frames(a: usize, b: usize, bodies: &[Body]) -> Option<(Frame, Frame)> {
@@ -129,6 +130,7 @@ impl Drive {
             axis_a: local_axis(first, world_axis)?,
             speed,
             limit,
+            work: None,
             kind: Kind::Rotation,
         })
     }
@@ -365,6 +367,7 @@ impl Drive {
             axis_a: local_axis(first, world_axis_a)?,
             speed: 0.0,
             limit: None,
+            work: None,
             kind: Kind::Gear {
                 axis_b: local_axis(second, world_axis_b)?,
                 ratio,
@@ -425,14 +428,16 @@ impl Drive {
         })
     }
 
+    fn is_motor(&self) -> bool {
+        matches!(
+            self.kind,
+            Kind::Rotation | Kind::Linear { .. } | Kind::TrackedLinear { .. }
+        )
+    }
+
     /// Returns false without changing the drive for non-motors or nonfinite speeds.
     pub fn set_speed(&mut self, speed: f64) -> bool {
-        if !speed.is_finite()
-            || !matches!(
-                self.kind,
-                Kind::Rotation | Kind::Linear { .. } | Kind::TrackedLinear { .. }
-            )
-        {
+        if !speed.is_finite() || !self.is_motor() {
             return false;
         }
         self.speed = speed;
@@ -572,6 +577,8 @@ impl Drive {
 
 mod checkpoint;
 mod rack;
+pub(crate) mod work;
+pub use work::MotorWork;
 
 #[cfg(test)]
 mod tests {

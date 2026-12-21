@@ -158,7 +158,7 @@ pub extern "C" fn multicore_sliding_step(
         iterations,
         None,
         partitions,
-        false,
+        Boxes::Prescribed,
     )
 }
 
@@ -183,7 +183,7 @@ pub extern "C" fn multicore_rotating_step(
         iterations,
         Some(spinning_iterations),
         partitions,
-        false,
+        Boxes::Prescribed,
     )
 }
 
@@ -206,8 +206,39 @@ pub extern "C" fn multicore_dynamic_step(
         iterations,
         Some(spinning_iterations),
         partitions,
-        true,
+        Boxes::Single,
     )
+}
+
+/// Extended layout for 1–64 dynamic boxes. Inputs pack wall spin,
+/// shape and mass properties separately. Output adds a box hit count
+/// after solver diagnostics, then 19-component box hits after all states
+/// and before the standard sphere contacts.
+#[no_mangle]
+pub extern "C" fn multicore_assembly_step(
+    count: usize,
+    dt: f64,
+    normal_iterations: usize,
+    iterations: usize,
+    spinning_iterations: usize,
+    partitions: usize,
+) -> usize {
+    sliding_step(
+        count,
+        dt,
+        normal_iterations,
+        iterations,
+        Some(spinning_iterations),
+        partitions,
+        Boxes::Assembly,
+    )
+}
+
+#[derive(PartialEq)]
+enum Boxes {
+    Prescribed,
+    Single,
+    Assembly,
 }
 
 fn sliding_step(
@@ -217,7 +248,7 @@ fn sliding_step(
     iterations: usize,
     spinning_iterations: Option<usize>,
     partitions: usize,
-    dynamic: bool,
+    mode: Boxes,
 ) -> usize {
     use crate::math::{Quat, Vec3};
     use crate::multicore_contact::{
@@ -230,16 +261,18 @@ fn sliding_step(
         else {
             return None;
         };
-        if !(1..=4096).contains(&count) {
+        let assembly = mode == Boxes::Assembly;
+        let dynamic = mode != Boxes::Prescribed;
+        if count > 4096 || (count == 0 && !assembly) {
             return None;
         }
         let (spheres, boxes) = records.split_at_checked(11 * count)?;
-        let (boxes, mass_properties) = if dynamic {
-            let (a, b) = boxes.split_at_checked(18)?;
-            if b.len() != 7 {
+        let (boxes, properties) = if dynamic {
+            let n = boxes.len().checked_sub(2)? / 23;
+            if !(1..=64).contains(&n) || (!assembly && n != 1) || boxes.len() != 2 + 23 * n {
                 return None;
             }
-            (a, b)
+            boxes.split_at(2 + 16 * n)
         } else {
             (boxes, &[][..])
         };
@@ -313,33 +346,43 @@ fn sliding_step(
             tolerance,
             normal_iterations,
         };
+        let mut box_hits = Vec::new();
         let result = if dynamic {
-            let &[mass, xx, yy, zz, xy, xz, yz] = mass_properties else {
-                return None;
-            };
-            let mut body = DynamicBox {
-                shape: walls[0].shape,
-                orientation: walls[0].orientation,
-                velocity: walls[0].velocity,
-                angular_velocity: spin[0],
-                mass,
-                inertia: Vec3::new(xx, yy, zz),
-                inertia_xy: Vec3::new(xy, xz, yz),
-            };
-            let result = solver.step_dynamic(&mut balls, &mut body, resistance, dt, partitions)?;
-            walls[0].shape = body.shape;
-            walls[0].orientation = body.orientation;
-            walls[0].velocity = body.velocity;
-            spin[0] = body.angular_velocity;
-            result
+            let mut bodies: Vec<_> = properties
+                .as_chunks::<7>()
+                .0
+                .iter()
+                .enumerate()
+                .map(|(i, &[mass, xx, yy, zz, xy, xz, yz])| DynamicBox {
+                    shape: walls[i].shape,
+                    orientation: walls[i].orientation,
+                    velocity: walls[i].velocity,
+                    angular_velocity: spin[i],
+                    mass,
+                    inertia: Vec3::new(xx, yy, zz),
+                    inertia_xy: Vec3::new(xy, xz, yz),
+                })
+                .collect();
+            let result =
+                solver.step_assembly(&mut balls, &mut bodies, resistance, dt, partitions)?;
+            for (i, body) in bodies.iter().enumerate() {
+                walls[i].shape = body.shape;
+                walls[i].orientation = body.orientation;
+                walls[i].velocity = body.velocity;
+                spin[i] = body.angular_velocity;
+            }
+            box_hits = result.box_hits;
+            result.solution
         } else if extended {
             solver.step_rotating(&mut balls, &mut walls, &spin, resistance, dt, partitions)?
         } else {
             solver.step(&mut balls, &mut walls, dt, partitions)?
         };
         data.clear();
-        data.try_reserve_exact(4 + count * 9 + walls.len() * 13 + 13 * result.hits.len())
-            .ok()?;
+        data.try_reserve_exact(
+            5 + count * 9 + walls.len() * 13 + 13 * result.hits.len() + 19 * box_hits.len(),
+        )
+        .ok()?;
         data.extend([
             result.iterations[0] as f64,
             result.iterations[1] as f64,
@@ -348,12 +391,15 @@ fn sliding_step(
         if extended {
             data.push(result.spinning_iterations as f64);
         }
+        if assembly {
+            data.push(box_hits.len() as f64);
+        }
         for b in balls {
             for v in [b.sphere.position, b.sphere.velocity, b.angular_velocity] {
                 data.extend([v.x, v.y, v.z]);
             }
         }
-        for wall in walls {
+        for (i, wall) in walls.into_iter().enumerate() {
             let p = wall.shape.center;
             data.extend([p.x, p.y, p.z]);
             if extended {
@@ -361,9 +407,26 @@ fn sliding_step(
                 data.extend([q.w, q.x, q.y, q.z]);
             }
             if dynamic {
-                for v in [wall.velocity, spin[0]] {
+                for v in [wall.velocity, spin[i]] {
                     data.extend([v.x, v.y, v.z]);
                 }
+            }
+        }
+        for h in box_hits {
+            data.extend([
+                h.boxes[0] as f64,
+                h.boxes[1] as f64,
+                h.gap,
+                h.normal_impulse,
+            ]);
+            for v in [
+                h.points[0],
+                h.points[1],
+                h.normal,
+                h.impulse,
+                h.angular_impulse,
+            ] {
+                data.extend([v.x, v.y, v.z]);
             }
         }
         for h in result.hits {

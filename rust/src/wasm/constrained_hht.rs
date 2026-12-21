@@ -5,7 +5,8 @@ use crate::constrained_hht::{
     JacobianUpdate, Model, NewmarkSettings, SliderAssembly, SliderJoint, SliderPendulum, State,
     StepControl, StepPolicy, StepReport,
 };
-use crate::timestepper::{ExplicitMethod, ExplicitStepper};
+use crate::solver::ChronoPsor;
+use crate::timestepper::{ExplicitMethod, ExplicitStepper, Projection};
 use std::cell::RefCell;
 
 type Pendulum = (SliderPendulum, Hht, State<4, 2>, Option<Convergence>);
@@ -714,6 +715,17 @@ pub extern "C" fn slider_implicit(
     .unwrap_or(0)
 }
 
+fn explicit_stepper(method: usize, ck: f64, cr: f64) -> Option<ExplicitStepper> {
+    let mut stepper = ExplicitStepper {
+        method: *ExplicitMethod::ALL.get(method)?,
+        ..Default::default()
+    };
+    if (ck, cr) != (-1., 0.) {
+        stepper.set_constraints_as_penalty(Some((ck, cr))).ok()?;
+    }
+    Some(stepper)
+}
+
 /// Reduced slider (0) or full assembly (1). Penalty stiffness -1 selects
 /// direct acceleration constraints with centered finite differences.
 #[no_mangle]
@@ -725,17 +737,10 @@ pub extern "C" fn slider_explicit(
     ck: f64,
     cr: f64,
 ) -> usize {
-    let Some(&method) = ExplicitMethod::ALL.get(method) else {
+    let Some(stepper) = explicit_stepper(method, ck, cr) else {
         return 0;
     };
     if !stiffness.is_finite() || stiffness < 0. {
-        return 0;
-    }
-    let mut stepper = ExplicitStepper {
-        method,
-        ..Default::default()
-    };
-    if (ck, cr) != (-1., 0.) && stepper.set_constraints_as_penalty(Some((ck, cr))).is_err() {
         return 0;
     }
     let report = match kind {
@@ -761,6 +766,73 @@ pub extern "C" fn slider_explicit(
     DATA.with_borrow_mut(|out| {
         out.clear();
         out.extend([report.solve_calls as f64, report.lumping_error]);
+        out.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn slider_projected(
+    kind: u32,
+    dt: f64,
+    stiffness: f64,
+    method: usize,
+    ck: f64,
+    cr: f64,
+    stabilization: f64,
+    max_recovery_speed: f64,
+    max_iterations: usize,
+    tolerance: f64,
+    omega: f64,
+    sharpness: f64,
+    warm_start: u32,
+) -> usize {
+    let Some(stepper) = explicit_stepper(method, ck, cr) else {
+        return 0;
+    };
+    if !stiffness.is_finite() || stiffness < 0. || warm_start > 1 {
+        return 0;
+    }
+    let projection = Projection {
+        stabilization,
+        max_recovery_speed,
+        solver: ChronoPsor {
+            max_iterations,
+            tolerance,
+            omega,
+            sharpness,
+            warm_start: warm_start == 1,
+        },
+    };
+    let report = match kind {
+        0 => PENDULUM.with_borrow_mut(|simulation| {
+            let (mut model, hht, mut state, _) = (*simulation)?;
+            model.stiffness = stiffness;
+            let report = state.step_projected(&model, dt, stepper, projection).ok()?;
+            if !model.energy(&state).is_finite() {
+                return None;
+            }
+            *simulation = Some((model, hht, state, None));
+            Some(report)
+        }),
+        1 => ASSEMBLY.with_borrow_mut(|simulation| {
+            let (assembly, _) = simulation.as_mut()?;
+            assembly
+                .step_projected(dt, stiffness, stepper, projection)
+                .ok()
+        }),
+        _ => None,
+    };
+    let Some(report) = report else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([
+            report.solve_calls as f64,
+            report.lumping_error,
+            report.iterations as f64,
+            report.max_violation,
+        ]);
         out.len()
     })
 }

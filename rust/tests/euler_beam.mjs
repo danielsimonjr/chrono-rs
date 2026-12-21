@@ -5,10 +5,12 @@ import {createEulerBeam, createGenericEulerBeam} from "../web/chrono.mjs";
 const source = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const rows = [];
-for (const file of ["euler-beam.csv", "euler-beam-offset.csv"]) {
+for (const file of ["euler-beam.csv", "euler-beam-offset.csv", "euler-beam-rayleigh.csv"]) {
     const data = await readFile(new URL(file, import.meta.url), "utf8");
     rows.push(...data.trim().split("\n").map(line => line.split(",").map(Number)));
 }
+const stations = (await readFile(new URL("euler-beam-sections.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
 const base = {
     start: [0, 0, 0], end: [.75, 0, 0], up: [0, 1, 0], elements: 3, fixed: [0],
     young: 2e7, shear: 8e6, density: 1000,
@@ -23,15 +25,44 @@ const generic = {
     massPerLength: 1.125, polarInertiaPerLength: .00025, massCenter: [.007, -.004],
     alpha: .5, beta: .004,
 };
-for (const [trial, setup] of [circle, rect, {...rect, ...offsets}, generic].entries()) {
-    const build = trial === 3 ? createGenericEulerBeam : createEulerBeam;
+const rayleigh = {...generic, transverseInertiaPerLength: [.0001, .00015, -.00003]};
+for (const [trial, setup] of [circle, rect, {...rect, ...offsets}, generic, rayleigh].entries()) {
+    const build = trial >= 3 ? createGenericEulerBeam : createEulerBeam;
     const beam = await build(source, setup);
     const peak = Array(8).fill(0);
     for (let step = 0; step <= 96; ++step) {
         const tip = step <= 48
             ? {force: [1, 2, -1], torque: [.2, -.05, .125]}
             : {force: [-2, -1, .25], torque: [-.125, .25, 0]};
-        const state = step ? beam.step(1/512, undefined, [{}, {}, {}, tip]) : beam.state();
+        const loads = [{}, {}, {}, tip];
+        if (trial === 4) {
+            const point = beam.pointLoad(1, -.375, {force: [-.75, .5, -1.25], torque: [.125, .25, -.0625]});
+            const line = beam.distributedLoad(2, {force: [2, -4, .5], torque: [-.25, .375, .125]});
+            loads[1] = point[0];
+            for (const key of ["force", "torque"]) {
+                loads[2][key] = point[1][key].map((x, i) => x + line[0][key][i]);
+                loads[3][key] = tip[key].map((x, i) => x + line[1][key][i]);
+            }
+        }
+        const state = step ? beam.step(1/512, undefined, loads) : beam.state();
+        if (step % 48 === 0) {
+            for (let e = 0; e < setup.elements; ++e) {
+                for (const eta of [-1, -.375, 0, .65, 1]) {
+                    const values = stations.shift();
+                    assert.equal(values.length, 23);
+                    assert.deepEqual(values.slice(0, 4), [trial, step, e, eta]);
+                    const s = beam.station(e, eta);
+                    const actual = [...s.displacement, ...s.rotationVector, ...s.position,
+                        ...s.rotation, ...s.force, ...s.torque];
+                    assert.equal(actual.length, 19);
+                    actual.forEach((x, i) => {
+                        const tol = i < 13 ? 1e-12 : i < 16 ? 3e-10 : 1e-11;
+                        assert.ok(Math.abs(x - values[i + 4]) < tol,
+                            `case ${trial} step ${step} element ${e} eta ${eta} field ${i}`);
+                    });
+                }
+            }
+        }
         if (step !== 1 && step !== 49 && step % 8) continue;
         const row = rows.shift();
         assert.deepEqual(row.slice(0, 3), [trial, step, state.time]);
@@ -66,10 +97,17 @@ for (const [trial, setup] of [circle, rect, {...rect, ...offsets}, generic].entr
     }
     assert.throws(() => beam.step(0), RangeError);
     assert.throws(() => beam.step(1/512, undefined, [{}]), RangeError);
+    for (const [e,u] of [[3,0], [2**32,0], [.5,0], [-1,0], [0,Infinity], [0,1.01], [0,"0"]]) {
+        assert.throws(() => beam.station(e,u), RangeError);
+        assert.throws(() => beam.pointLoad(e,u,{}), RangeError);
+    }
+    assert.throws(() => beam.distributedLoad(0,{force: [NaN,0,0]}), RangeError);
+    assert.throws(() => beam.pointLoad(0,0,{torque: [0,1]}), RangeError);
     assert.deepEqual(beam.state(), last);
     assert.ok(beam.step(1/512).time > last.time);
 }
 assert.equal(rows.length, 0);
+assert.equal(stations.length, 0);
 
 for (const bad of [
     {fixed: [0, 0]}, {fixed: [4]}, {fixed: [-1]}, {fixed: [.5]}, {fixed: ["0"]},
@@ -93,6 +131,10 @@ for (const bad of [
     await assert.rejects(createEulerBeam(source, {...rect, ...bad}), RangeError);
 }
 for (const bad of [
+    {transverseInertiaPerLength: [.0001, .0001, 0]},
+    {transverseInertiaPerLength: [.0001, .00015, -.0002]},
+    {transverseInertiaPerLength: [.0001, .00015]},
+    {transverseInertiaPerLength: [.0001, .00015, NaN]},
     {massCenter: [1, NaN]}, {polarInertiaPerLength: 0}, {massPerLength: -1},
     {ea: 0}, {eiy: undefined}, {gj: -1}, {eiz: Infinity}, {density: 1000},
 ]) {

@@ -250,6 +250,29 @@ function sliderControl(wasm, name, decode, width, stiffness) {
         return { solveCalls, lumpingError };
     }
 
+    // ChTimestepperExplicitProjected. The penalty argument belongs to
+    // the inner predictor. Projection adds a lumped PSOR velocity solve.
+    function stepProjected(dt, timestepperType = "EULER_EXPLICIT_II", {
+        stiffness: spring = stiffness, penalty: input = null, stabilization = 0.8, maxRecoverySpeed = 0,
+        solver = {}, ...extra
+    } = {}) {
+        const method = explicitMethods.indexOf(timestepperType);
+        check(method >= 0 && !Object.keys(extra).length && isArchiveRecord(solver));
+        check([dt, spring, stabilization, maxRecoverySpeed].every(Number.isFinite));
+        const { maxIterations = 50, tolerance = 0, omega = 1, sharpness = 1, warmStart = false,
+            ...unknown } = solver;
+        check(!Object.keys(unknown).length && typeof warmStart === "boolean");
+        checkSweepSettings(maxIterations, omega, sharpness, tolerance);
+        const p = explicitPenalty(input);
+        const count = wasm.slider_projected(+(name === "slider_assembly_controlled"), dt, spring, method,
+            p?.stiffness ?? -1, p?.damping ?? 0, stabilization, maxRecoverySpeed,
+            maxIterations, tolerance, omega, sharpness, +warmStart);
+        check(count === 4);
+        stiffness = spring;
+        const [solveCalls, lumpingError, iterations, maxViolation] = geometryResult(wasm, count);
+        return { timestepperType: "CUSTOM", solveCalls, lumpingError, iterations, maxViolation };
+    }
+
     function constraintBias(interval = 0, lookAhead = false) {
         check(Number.isFinite(interval) && typeof lookAhead === "boolean");
         const full = name === "slider_assembly_controlled";
@@ -257,7 +280,7 @@ function sliderControl(wasm, name, decode, width, stiffness) {
         check(count === (full ? 10 : 2));
         return geometryResult(wasm, count);
     }
-    return { stepControlled, stepNewmark, stepImplicit, stepExplicit, constraintBias };
+    return { stepControlled, stepNewmark, stepImplicit, stepExplicit, stepProjected, constraintBias };
 }
 
 // Emit a serialized sensor_msgs/msg/Imu packet on each scheduled tick.
@@ -1763,6 +1786,16 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         setMotorSpeed(handle, speed) {
             check(Number.isFinite(speed) && wasm.motor_speed(index(handle, 2 ** 31), speed));
+        },
+        // Signed work from accepted marker speeds, integrated at step ends.
+        setMotorWorkEnabled(handle, enabled = true) {
+            check(typeof enabled === "boolean"
+                && wasm.set_motor_work_enabled?.(index(handle, 2 ** 31), Number(enabled)));
+        },
+        motorWork(handle) {
+            check(wasm.motor_work?.(index(handle, 2 ** 31)) === 8);
+            const [effort, speed, power, work, powerA, powerB, workA, workB] = geometryResult(wasm, 8);
+            return { effort, speed, power, work, powerA, powerB, workA, workB };
         },
         driveReaction(handle) {
             const effort = wasm.drive_reaction(index(handle, 2 ** 31));
@@ -7600,6 +7633,10 @@ export async function createQuadrature(source) {
             check(Number.isInteger(first) && Number.isInteger(last) && first >= 1 && first <= last && last <= 64);
             return Array.from({ length: last - first + 1 }, (_, i) => table(1, first + i));
         },
+        printTables(first = 1, last = 10) {
+            check(Number.isInteger(first) && Number.isInteger(last) && first >= 1 && first <= last && last <= 64);
+            return pathString(wasm, wasm.quadrature_report(first, last));
+        },
         lineRule: order => table(1, order),
         triangleRule: order => table(2, order),
         tetrahedronRule: order => table(3, order),
@@ -10437,8 +10474,9 @@ export async function writeMathArchive(source, name, kind, value) {
 // invalidate the running simulation. Reading or writing JSON never steps it.
 // Default PSOR and fixed-sweep PJacobi are supported. PJacobi requires
 // centered speed motors and at most 100,000 motor sweeps per step.
-// BB, ADMM and APGD accept a single angle or speed motor with at most
-// 10,000 iterations and a BB Armijo window of at most 1,000. Excessive
+// BB and APGD accept up to 128 grounded motors, ADMM up to 16 with a
+// dense work limit. All three allow at most 10,000 iterations. The BB
+// Armijo window accepts at most 1,000 entries. Excessive
 // pose or rate error prevents export as a checkpoint.
 export async function loadSystemArchive(source, text) {
     return systemArchive(source, text, false);
@@ -12091,6 +12129,27 @@ export async function writeExplicitArchive(source, settings) {
     const penalty = explicitPenalty(input);
     return writeSettingsArchive(source, [objectId ?? 0, method, penaltyId ?? 0,
         penalty?.stiffness ?? 0, penalty?.damping ?? 0], "explicit_archive_write");
+}
+
+// Only the wrapper's own penalty coefficients are archived. Its inner
+// integrator, stabilization and speed limit are configured at run time.
+export async function readProjectedExplicitArchive(source, text) {
+    const [pid, stiffness, damping] =
+        await readSettingsArchive(source, text, "projected_explicit_archive_read", 3);
+    return { timestepperType: "CUSTOM", penaltyId: pid || null,
+        options: { penalty: pid ? { stiffness, damping } : null } };
+}
+
+export async function writeProjectedExplicitArchive(source, settings) {
+    check(isArchiveRecord(settings));
+    const { timestepperType, penaltyId, options, ...extra } = settings;
+    check(timestepperType === "CUSTOM" && isArchiveRecord(options) && !Object.keys(extra).length);
+    check(penaltyId === null || (Number.isInteger(penaltyId) && penaltyId > 0));
+    const { penalty: input, ...unknown } = options;
+    check(!Object.keys(unknown).length && (penaltyId === null) === (input === null));
+    const p = explicitPenalty(input);
+    return writeSettingsArchive(source, [penaltyId ?? 0, p?.stiffness ?? 0, p?.damping ?? 0],
+        "projected_explicit_archive_write");
 }
 
 // Additive second-order state with 1 to 128 coordinates. Pass a synchronous
@@ -14093,24 +14152,30 @@ export async function createAncfCable(source, options) {
     };
 }
 
-// Solid spheres with Coulomb sliding and prescribed box motion.
+// Solid spheres with Coulomb sliding and prescribed or free box motion.
 // Angular velocities are world vectors about the translating center.
 // Set dynamicBox instead of boxes for one finite-mass box. The signed
 // inertiaXY entries (XY, XZ, YZ) and diagonal inertia use local axes.
 // The dynamic box is reported in boxes[0], including both velocities.
+// For 1–64 free boxes with optional spheres, use dynamicBoxes instead.
+// The step adds boxContacts with indices [a,b] and world witnesses in
+// that order. The normal points from a to b. Both impulses act on b.
 // Omit resistance to disable direct torques. With resistance enabled,
 // Chrono's zero spinning coefficient leaves the twist impulse unclamped.
 // Contacts use the incoming pose. Box orientation maps local axes to world.
 export async function createMulticoreSliding(source, {
-    spheres, boxes = [], dynamicBox, gravity = [0, 0, -9.81], envelope = .01, recoverySpeed = 10000,
+    spheres, boxes = [], dynamicBox, dynamicBoxes, gravity = [0, 0, -9.81], envelope = .01, recoverySpeed = 10000,
     friction = .4, tolerance = .001, normalIterations = 100, iterations = 100, partitions = 1, resistance,
 } = {}) {
-    check(Array.isArray(spheres) && spheres.length > 0 && spheres.length <= 4096);
+    const assembly = dynamicBoxes !== undefined;
+    const dynamic = assembly || dynamicBox !== undefined;
+    if (assembly && spheres === undefined) spheres = [];
+    check(Array.isArray(spheres) && (assembly || spheres.length > 0) && spheres.length <= 4096);
     check(Array.isArray(boxes) && boxes.length <= 64);
-    const dynamic = dynamicBox !== undefined;
     if (dynamic) {
-        check(boxes.length === 0 && dynamicBox !== null);
-        boxes = [dynamicBox];
+        check(boxes.length === 0 && (!assembly || dynamicBox === undefined));
+        boxes = assembly ? dynamicBoxes : [dynamicBox];
+        check(Array.isArray(boxes) && boxes.length > 0 && boxes.length <= 64);
     }
     check(Number.isFinite(envelope) && envelope >= 0 && Number.isFinite(recoverySpeed));
     check(Number.isFinite(friction) && friction >= 0 && Number.isFinite(Math.fround(friction)));
@@ -14120,14 +14185,8 @@ export async function createMulticoreSliding(source, {
     check(Number.isInteger(partitions) && partitions > 0 && partitions <= 8);
     const count = spheres.length, wallCount = boxes.length, spin = 7 + count * 11;
     const base = spin + 2 + 3 * wallCount;
-    const data = new Float64Array(base + wallCount * 13 + (dynamic ? 7 : 0));
+    const data = new Float64Array(base + wallCount * (dynamic ? 20 : 13));
     data.set([...vector(gravity), envelope, recoverySpeed, friction, tolerance]);
-    if (dynamic) {
-        const { mass, inertia, inertiaXY = [0, 0, 0] } = dynamicBox;
-        const diagonal = vector(inertia);
-        check(Number.isFinite(mass) && mass > 0 && diagonal.every(x => x > 0));
-        data.set([mass, ...diagonal, ...vector(inertiaXY)], base + 13);
-    }
     let spinIterations = 0;
     if (resistance !== undefined) {
         check(resistance !== null && typeof resistance === "object");
@@ -14145,6 +14204,12 @@ export async function createMulticoreSliding(source, {
     }
     for (let i = 0; i < wallCount; ++i) {
         check(boxes[i] != null);
+        if (dynamic) {
+            const { mass, inertia, inertiaXY = [0, 0, 0] } = boxes[i];
+            const diagonal = vector(inertia);
+            check(Number.isFinite(mass) && mass > 0 && diagonal.every(x => x > 0));
+            data.set([mass, ...diagonal, ...vector(inertiaXY)], base + 13 * wallCount + 7 * i);
+        }
         const { center, half, orientation = [1, 0, 0, 0], velocity = [0, 0, 0], angularVelocity = [0, 0, 0] } = boxes[i];
         data.set(vector(angularVelocity), spin + 2 + i * 3);
         const h = vector(half), q = quaternionTuple(orientation, 4);
@@ -14163,7 +14228,7 @@ export async function createMulticoreSliding(source, {
             const box = { center: xyz(data, k), orientation: Array.from(data.subarray(k + 6, k + 10)) };
             if (dynamic) {
                 box.velocity = xyz(data, k + 10);
-                box.angularVelocity = xyz(data, spin + 2);
+                box.angularVelocity = xyz(data, spin + 2 + 3 * i);
             }
             return box;
         }),
@@ -14173,11 +14238,22 @@ export async function createMulticoreSliding(source, {
         step(dt) {
             check(Number.isFinite(dt) && dt > 0);
             writeVectors(wasm, wasm.mesh_values, data);
-            const advance = dynamic ? wasm.multicore_dynamic_step : wasm.multicore_rotating_step;
+            const advance = assembly ? wasm.multicore_assembly_step
+                : dynamic ? wasm.multicore_dynamic_step : wasm.multicore_rotating_step;
             const out = geometryResult(wasm, advance(count, dt, normalIterations, iterations, spinIterations, partitions));
-            const start = 4 + count * 9;
-            const contacts = [];
-            const firstContact = start + (dynamic ? 13 : 7 * wallCount);
+            const header = assembly ? 5 : 4;
+            const start = header + count * 9;
+            const stride = dynamic ? 13 : 7;
+            const contacts = [], boxContacts = [];
+            const firstBox = start + stride * wallCount;
+            const firstContact = firstBox + (assembly ? 19 * out[4] : 0);
+            for (let k = firstBox; k < firstContact; k += 19) {
+                boxContacts.push({
+                    boxes: [out[k], out[k + 1]], gap: out[k + 2], normalImpulse: out[k + 3],
+                    points: [xyz(out, k + 4), xyz(out, k + 7)], normal: xyz(out, k + 10),
+                    impulse: xyz(out, k + 13), angularImpulse: xyz(out, k + 16),
+                });
+            }
             for (let k = firstContact; k < out.length; k += 13) {
                 const other = out[k + 1];
                 contacts.push({
@@ -14187,17 +14263,19 @@ export async function createMulticoreSliding(source, {
                 });
             }
             for (let i = 0; i < count; ++i)
-                data.set(out.subarray(4 + 9 * i, 13 + 9 * i), 7 + 11 * i);
+                data.set(out.subarray(header + 9 * i, header + 9 * (i + 1)), 7 + 11 * i);
             for (let i = 0; i < wallCount; ++i) {
-                const k = start + i * 7;
+                const k = start + i * stride;
                 data.set(out.subarray(k, k + 3), base + 13 * i);
                 data.set(out.subarray(k + 3, k + 7), base + 13 * i + 6);
+                if (dynamic) {
+                    data.set(out.subarray(k + 7, k + 10), base + 10 + i * 13);
+                    data.set(out.subarray(k + 10, k + 13), spin + 2 + i * 3);
+                }
             }
-            if (dynamic) {
-                data.set(out.subarray(start + 7, start + 10), base + 10);
-                data.set(out.subarray(start + 10, start + 13), spin + 2);
-            }
-            return { ...state(), contacts, iterations: [out[0], out[1]], residual: out[2], spinningIterations: out[3] };
+            const result = { ...state(), contacts, iterations: [out[0], out[1]], residual: out[2], spinningIterations: out[3] };
+            if (assembly) result.boxContacts = boxContacts;
+            return result;
         },
     };
 }
@@ -14212,6 +14290,8 @@ export async function createEulerBeam(source, options) {
 // Direct axial, torsion and bending rigidities plus mass properties.
 // polarInertiaPerLength refers to the mass center. Offsets are [y,z]
 // in beam axes and rotation is about the beam's X axis, in radians.
+// Optional transverseInertiaPerLength [Jyy, Jzz, Jyz] selects the Rayleigh
+// beam with physical COM moments and zero artificial transverse inertia.
 export async function createGenericEulerBeam(source, options) {
     return eulerBeam(source, options, true);
 }
@@ -14230,10 +14310,13 @@ async function eulerBeam(source, options, generic) {
     const offsets = [rotation, ...yz(centroid), ...yz(shearCenter)];
     const advanced = generic || offsets.some(x => x !== 0);
     let params;
+    let inertia = [];
     if (generic) {
-        const {ea, gj, eiy, eiz, massPerLength, polarInertiaPerLength, massCenter = [0, 0], ...other} = section;
+        const {ea, gj, eiy, eiz, massPerLength, polarInertiaPerLength, massCenter = [0, 0],
+            transverseInertiaPerLength, ...other} = section;
         check(Object.keys(other).length === 0);
-        params = [2, ea, gj, eiy, eiz, massPerLength, polarInertiaPerLength, ...yz(massCenter)];
+        if (transverseInertiaPerLength !== undefined) inertia = vector(transverseInertiaPerLength);
+        params = [inertia.length ? 3 : 2, ea, gj, eiy, eiz, massPerLength, polarInertiaPerLength, ...yz(massCenter)];
     } else {
         const {diameter, widthY, widthZ, young, shear, density, ...other} = section;
         check(Object.keys(other).length === 0);
@@ -14246,7 +14329,7 @@ async function eulerBeam(source, options, generic) {
     const init = advanced ? wasm.euler_beam_offset_init : wasm.euler_beam_init;
     check(typeof init === "function");
     writeVectors(wasm, wasm.mesh_values, vector(start), vector(end), vector(up),
-        [elements], advanced ? offsets : [], params, [alpha, beta], fixed);
+        [elements], advanced ? offsets : [], params, [alpha, beta], inertia, fixed);
     check(init());
     function state() {
         const data = geometryResult(wasm, wasm.euler_beam_state());
@@ -14261,18 +14344,47 @@ async function eulerBeam(source, options, generic) {
         const internalForces = Array.from({length: elements}, () => [load(), load()]);
         return {time: data[0], nodes, internalForces};
     }
+    function location(element, eta) {
+        check(Number.isInteger(element) && element >= 0 && element < elements);
+        check(Number.isFinite(eta) && eta >= -1 && eta <= 1);
+    }
+    function wrench(load) {
+        check(load && typeof load === "object" && !Array.isArray(load));
+        const {force = [0, 0, 0], torque = [0, 0, 0], ...rest} = load;
+        check(Object.keys(rest).length === 0);
+        return [...vector(force), ...vector(torque)];
+    }
+    function project(element, eta, load, distributed) {
+        location(element, eta);
+        check(typeof wasm.euler_beam_load === "function");
+        writeVectors(wasm, wasm.mesh_values, wrench(load));
+        const data = geometryResult(wasm, wasm.euler_beam_load(element, eta, distributed));
+        check(data.length === 12);
+        return [0, 6].map(i => ({
+            force: Array.from(data.subarray(i, i+3)), torque: Array.from(data.subarray(i+3, i+6)),
+        }));
+    }
     return {
         state,
+        // Pose is in world axes. Other fields use the corotating element axes.
+        station(element, eta) {
+            location(element, eta);
+            check(typeof wasm.euler_beam_station === "function");
+            const data = geometryResult(wasm, wasm.euler_beam_station(element, eta));
+            check(data.length === 19);
+            const xyz = i => Array.from(data.subarray(i, i+3));
+            return {displacement: xyz(0), rotationVector: xyz(3), position: xyz(6),
+                rotation: Array.from(data.subarray(9, 13)), force: xyz(13), torque: xyz(16)};
+        },
+        // Both loaders return the two equivalent nodal loads without stepping.
+        // Chrono projects the components directly, without a frame rotation.
+        pointLoad(element, eta, load) { return project(element, eta, load, 0); },
+        distributedLoad(element, perUnitLength) { return project(element, 0, perUnitLength, 1); },
         step(dt, gravity = [0, 0, -9.81], loads = []) {
             check(Number.isFinite(dt) && Array.isArray(loads));
             check(loads.length === 0 || loads.length === count);
             const input = vector(gravity);
-            for (const load of loads) {
-                check(load && typeof load === "object" && !Array.isArray(load));
-                const {force = [0, 0, 0], torque = [0, 0, 0], ...rest} = load;
-                check(Object.keys(rest).length === 0);
-                input.push(...vector(force), ...vector(torque));
-            }
+            for (const load of loads) input.push(...wrench(load));
             writeVectors(wasm, wasm.mesh_values, input);
             check(wasm.euler_beam_step(dt));
             return state();

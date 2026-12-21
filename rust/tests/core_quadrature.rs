@@ -58,3 +58,21 @@ fn polynomial_moments_and_limits() {
     assert!(rule.integrate(0., f64::INFINITY, |_| 1.).is_none());
     assert!(rule.integrate(0., 1., |_| f64::NAN).is_none());
 }
+
+#[test]
+fn print_tables_matches_cpp_stream_including_whitespace() {
+    let reports: Vec<Vec<u8>> = include_str!("core-quadrature-report.csv")
+        .lines()
+        .map(|row| row.split(',').map(|x| x.parse().unwrap()).collect())
+        .collect();
+    assert_eq!(reports.len(), 3);
+    for ((first, last), expected) in [(1, 10), (4, 7), (12, 16)].into_iter().zip(reports) {
+        assert_eq!(
+            GaussLegendre::print_tables(first, last).unwrap().as_bytes(),
+            expected
+        );
+    }
+    assert!(GaussLegendre::print_tables(0, 1).is_none());
+    assert!(GaussLegendre::print_tables(3, 2).is_none());
+    assert!(GaussLegendre::print_tables(1, 65).is_none());
+}

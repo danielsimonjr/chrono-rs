@@ -135,6 +135,32 @@ impl GaussLegendre {
         (first..=last).map(Self::new).collect()
     }
 
+    /// Return the classic-locale text of ChQuadratureTables::PrintTables
+    /// for an inclusive range. The table index restarts at zero. As with
+    /// integration, use the stable Legendre recurrence for all orders.
+    pub fn print_tables(first: usize, last: usize) -> Option<String> {
+        use std::fmt::Write;
+        let mut out = String::from("PrintTables: \n");
+        for (index, rule) in Self::tables(first, last)?.iter().enumerate() {
+            writeln!(
+                out,
+                "\nOrder: {}  at table n.{index} with roots&weights:",
+                rule.points.len()
+            )
+            .ok()?;
+            for column in 0..2 {
+                if column == 1 {
+                    out.push('\n');
+                }
+                for point in &rule.points {
+                    out.push_str("  ");
+                    crate::math::stream::write_number(&mut out, point[column], 6).ok()?;
+                }
+            }
+        }
+        Some(out)
+    }
+
     /// Pairs of abscissa and weight on `[-1, 1]`, in descending order.
     pub fn points(&self) -> &[[f64; 2]] {
         &self.points

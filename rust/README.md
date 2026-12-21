@@ -543,6 +543,15 @@ fields into the next pass. A marked face can cause a longer edge of
 an unmarked neighbor to split. Supply a row-major `metric` to measure
 transformed edge lengths or `maxSplits` to limit work.
 
+### Mechanical work at motor supports
+
+Use `world.setMotorWorkEnabled(handle)` on a supported speed motor,
+then `world.motorWork(handle)` to read effort, measured marker speed,
+power and accumulated work. Positive power supplies the two bodies.
+Suffixes A and B identify the support and driven body. Work integrates
+the accepted end-of-step power. The optional `MW01` checkpoint section
+preserves active meters. Disabling a meter discards its totals.
+
 ### Groups of swept meshes
 
 Use `world.stepLoadedMeshGroup(dt, maxContactStep, maxSteps)` for two
@@ -1502,8 +1511,11 @@ after reload.
   The software pass draws opaque 5 × 5 markers. It covers the marker
   layer of the paths demo, including X11 input and frame comparisons.
 
-The simulator also accepts BB, BASIC ADMM and APGD settings for one
-motor on one grounded rotor. Six [reference restarts](tests/archive_orbit.rs)
+BB, BASIC ADMM and APGD use a shared solve across grounded rotors
+with one motor per free body. BB and APGD accept up to 128 motors.
+ADMM accepts up to 16, with iterations times the squared motor count
+limited to 40,000. The [two-rotor replay](tests/archive_multi.rs)
+includes deliberately truncated solves. Six [reference restarts](tests/archive_orbit.rs)
 resume in C++ after Rust and Wasm export. Two displaced APGD examples
 fail to converge sufficiently in C++ and both ports. Their live motion
 can be inspected, but the inconsistent checkpoints are rejected.
@@ -1531,6 +1543,12 @@ constrained solve. With a penalty the original diagonal acceleration
 path uses stiffness alone, even if a damping coefficient was supplied.
 The full assembly retains the previous constraint rows when evaluating
 LinkLock reactions at consecutive explicit stages.
+
+For velocity projection call `stepProjected(dt, timestepperType, options)`.
+Select the predictor from the same six explicit methods. Configure the
+lumped PSOR correction in `options.solver`. `readProjectedExplicitArchive`
+and `writeProjectedExplicitArchive` exchange the wrapper penalty.
+Supply predictor and projection controls separately.
 
 ### Implicit methods and flexible cables
 
@@ -1600,7 +1618,16 @@ Optional `rotation`, `centroid` and `shearCenter` select a rotated or
 offset section. `createGenericEulerBeam` takes explicit `ea`, `gj`,
 `eiy` and `eiz` rigidities, `massPerLength`, `polarInertiaPerLength`
 and an optional `massCenter`. The transverse coordinates are local Y
-and Z. These cases use zero transverse mass moments.
+and Z. For Rayleigh inertia, supply `transverseInertiaPerLength` as
+`[Jyy, Jzz, Jyz]` at the mass center. The polar value must equal
+`Jyy + Jzz`. This configuration uses physical values with no artificial
+inertia correction.
+
+`beam.station(element, eta)` returns the world pose and local elastic
+force, torque, displacement and small rotation. The element coordinate
+`eta` runs from −1 to 1. Use `pointLoad(element, eta, load)` or
+`distributedLoad(element, perUnitLength)` for the equivalent pair
+of endpoint loads. The uniform rule samples the midpoint.
 
 ### Frictional bins
 
@@ -1625,6 +1652,11 @@ the spheres. Add positive `mass` and a diagonal `inertia` triple to the
 shape. Optional `inertiaXY` supplies signed local XY, XZ and YZ entries.
 The complete inertia must be positive definite. See the [144-step
 comparison](tests/multicore_inertia.rs) for angular impulse balance.
+
+For several free boxes use `dynamicBoxes` with one to 64 entries
+and an optional sphere batch. Supply only one box representation.
+In `boxContacts`, witness coordinates use incoming poses. Impulses
+act on the second listed box. The angular impulse excludes force arms.
 
 ### Blender scene options
 
@@ -6188,6 +6220,13 @@ Invalid lengths, nonfinite results and undefined normalizations fail
 the whole batch.
 
 ### Core numerics
+
+`createQuadrature` instances expose `printTables(first = 1, last = 10)`.
+This returns the Gauss–Legendre nodes and weights in Chrono's default
+six-significant-digit format. Indices restart at zero for each range.
+The numeric implementation uses the stable recurrence for orders
+through 64. C++ text was compared through order 16.
+
 
 `createSingleMath(module)` uses f32 arithmetic through `Vec3f`, `Quatf`
 and `Mat3f`. Quaternions are scalar first and matrices are row major.

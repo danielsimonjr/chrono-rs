@@ -1710,6 +1710,12 @@ impl System {
         {
             return Err(Error::InvalidBody);
         }
+        crate::drive::work::commit_motor_work(
+            &mut self.joints,
+            &self.next,
+            &projection.drives,
+            dt,
+        )?;
         for (id, next) in bristles {
             self.wheels[id].commit_bristles(next);
         }

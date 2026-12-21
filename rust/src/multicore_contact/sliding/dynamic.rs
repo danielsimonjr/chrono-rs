@@ -112,27 +112,79 @@ impl Sliding {
         dt: f64,
         workers: usize,
     ) -> Option<Solution> {
-        let (mobility, free) = body.free(dt, self.settings.gravity)?;
-        let mut walls = [Wall {
-            shape: body.shape,
-            orientation: body.orientation,
-            velocity: free.linear,
-        }];
-        let (result, motion) = self.advance(
+        if balls.is_empty() {
+            return None;
+        }
+        self.step_assembly(balls, std::slice::from_mut(body), resistance, dt, workers)
+            .map(|a| a.solution)
+    }
+
+    /// Advance 1–64 free boxes and optional spheres with the same staged
+    /// contact solve. Every body is updated together or none on failure.
+    /// PRIMS geometry uses the incoming pose and two collision envelopes.
+    pub fn step_assembly(
+        self,
+        balls: &mut [Ball],
+        boxes: &mut [DynamicBox],
+        resistance: Option<Resistance>,
+        dt: f64,
+        workers: usize,
+    ) -> Option<Assembly> {
+        if !(1..=64).contains(&boxes.len()) {
+            return None;
+        }
+        let mut mobile = Vec::with_capacity(boxes.len());
+        let mut walls = Vec::with_capacity(boxes.len());
+        let mut spin = Vec::with_capacity(boxes.len());
+        for body in boxes.iter() {
+            let (mobility, free) = body.free(dt, self.settings.gravity)?;
+            walls.push(Wall {
+                shape: body.shape,
+                orientation: body.orientation,
+                velocity: free.linear,
+            });
+            spin.push(free.angular);
+            mobile.push(mobility);
+        }
+        let (result, motions) = self.advance(
             balls,
             Boundaries {
                 walls: &mut walls,
-                spin: &[free.angular],
-                mobile: Some(mobility),
+                spin: &spin,
+                mobile,
             },
             resistance,
             dt,
             workers,
         )?;
-        body.shape = walls[0].shape;
-        body.orientation = walls[0].orientation;
-        body.velocity = motion.linear;
-        body.angular_velocity = motion.angular;
+        for ((body, wall), motion) in boxes.iter_mut().zip(walls).zip(motions) {
+            body.shape = wall.shape;
+            body.orientation = wall.orientation;
+            body.velocity = motion.linear;
+            body.angular_velocity = motion.angular;
+        }
         Some(result)
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BoxHit {
+    /// Box indices in ascending order, and corresponding world witnesses.
+    pub boxes: [usize; 2],
+    pub points: [Vec3; 2],
+    /// Unit normal from the first box to the second.
+    pub normal: Vec3,
+    pub gap: f64,
+    pub normal_impulse: f64,
+    /// World linear and direct angular impulses on the second box.
+    pub impulse: Vec3,
+    pub angular_impulse: Vec3,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Assembly {
+    /// Sphere contacts and convergence statistics for the entire solve.
+    pub solution: Solution,
+    /// PRIMS manifolds for box pairs, in increasing second then first index.
+    pub box_hits: Vec<BoxHit>,
 }

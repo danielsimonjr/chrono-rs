@@ -595,6 +595,20 @@ pub extern "C" fn drive_reaction(id: usize) -> f64 {
 }
 
 #[no_mangle]
+pub extern "C" fn set_motor_work_enabled(id: usize, enabled: u32) -> bool {
+    enabled <= 1 && WORLD.with_borrow_mut(|world| world.set_motor_work_enabled(id, enabled == 1))
+}
+
+#[no_mangle]
+pub extern "C" fn motor_work(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        world
+            .motor_work(id)
+            .map_or(0, |m| write_solver_values(m.values()))
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn set_max_penetration_recovery_speed(enable: u32, speed: f64) -> bool {
     enable <= 1
         && WORLD.with_borrow_mut(|world| {

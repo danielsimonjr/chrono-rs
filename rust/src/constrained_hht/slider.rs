@@ -2,15 +2,15 @@
 //! utest_CH_slider_pend.cpp. Retain the complete correction and multiplier
 //! vectors, including the out-of-plane zero entries used by the WRMS tests.
 mod checkpoint;
-use super::ExplicitReport;
 use super::{
     AdaptiveHht, Constraint, ControlledStep, Convergence, ImplicitMethod, ImplicitReport,
     ImplicitSettings, JacobianUpdate, Model, NewmarkReport, NewmarkSettings, NewtonSolver,
     SliderPendulum, State, StepControl, StepPolicy,
 };
+use super::{ExplicitReport, ProjectedReport};
 use crate::linear::{LinearError, SparseQr};
 use crate::quaternion_rate::QuaternionRate;
-use crate::timestepper::ExplicitStepper;
+use crate::timestepper::{ExplicitStepper, Projection};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SliderJoint {
@@ -233,10 +233,39 @@ impl SliderAssembly {
         let mut loaded = self.explicit_rows;
         let report = self
             .state
-            .explicit_trial(&model, dt, stepper, &mut loaded)?;
+            .explicit_trial(&model, dt, stepper, false, &mut loaded)?;
         self.force_setup();
         let counts = HhtCounts {
             iterations: 0,
+            setup_calls: report.solve_calls,
+            solve_calls: report.solve_calls,
+        };
+        self.record_work(model, counts, 0, None);
+        self.explicit_rows = loaded;
+        Ok(report)
+    }
+
+    /// Predict with the inner explicit method then project the velocity
+    /// using the ten bilateral rows at the predicted configuration.
+    pub fn step_projected(
+        &mut self,
+        dt: f64,
+        stiffness: f64,
+        stepper: ExplicitStepper,
+        projection: Projection,
+    ) -> Result<ProjectedReport, LinearError> {
+        if !stiffness.is_finite() || stiffness < 0. {
+            return Err(LinearError::InvalidInput);
+        }
+        let mut model = self.model;
+        model.slider.stiffness = stiffness;
+        let mut loaded = self.explicit_rows;
+        let report = self
+            .state
+            .projected_trial(&model, dt, stepper, projection, &mut loaded)?;
+        self.force_setup();
+        let counts = HhtCounts {
+            iterations: report.iterations as u64,
             setup_calls: report.solve_calls,
             solve_calls: report.solve_calls,
         };
