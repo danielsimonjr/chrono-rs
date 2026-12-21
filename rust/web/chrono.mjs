@@ -1837,6 +1837,14 @@ function meshApi(wasm, gravity) {
             check(Number.isFinite(mass));
             return mass;
         },
+        setFixed(i, fixed) {
+            check(typeof fixed === "boolean" && wasm.mesh_set_fixed(index(i, nodes), fixed));
+        },
+        isFixed(i) {
+            const fixed = wasm.mesh_is_fixed(index(i, nodes));
+            check(fixed === 0 || fixed === 1);
+            return fixed === 1;
+        },
         setVelocity(i, velocity) { check(wasm.mesh_set_velocity(index(i, nodes), ...vector(velocity))); },
         setLoad(i, load) { check(wasm.mesh_load(index(i, nodes), ...vector(load))); },
         node(i) {

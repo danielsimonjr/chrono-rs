@@ -1,6 +1,6 @@
 //! Static and linearized implicit analysis of mixed bar and linear solid meshes.
 use crate::{
-    fea::{Error, Mesh},
+    fea::{Error, Mesh, Node},
     linear::{CsrMatrix, LinearError},
     math::Vec3,
 };
@@ -27,15 +27,24 @@ fn assemble<const N: usize>(
     ids: &[usize],
     h: &[[f64; N]; N],
     scale: f64,
+    supports: &[Node],
+    rhs: &mut [f64],
 ) {
     let global = |i: usize| bases[ids[i / 3]].map(|base| base + i % 3);
     for (i, row) in h.iter().enumerate() {
         let Some(r) = global(i) else { continue };
         for (j, &value) in row.iter().enumerate() {
+            if value == 0. {
+                continue;
+            }
             if let Some(c) = global(j) {
-                if value != 0. {
-                    entries.push((r, c, scale * value));
-                }
+                entries.push((r, c, scale * value));
+            } else if !supports.is_empty() {
+                // Static equilibrium: K_ff u_f = F_f - K_fc u_c.
+                // Fixed velocities vanish in the implicit solve.
+                let node = &supports[ids[j / 3]];
+                let u = node.position - node.reference;
+                rhs[r] -= value * [u.x, u.y, u.z][j % 3];
             }
         }
     }
@@ -43,14 +52,15 @@ fn assemble<const N: usize>(
 
 impl Mesh {
     /// Linear small-displacement solve from the reference geometry. The supports
-    /// must remove all rigid and mechanism modes. Clears velocities, preserving time.
+    /// must remove all rigid and mechanism modes. Fixed nodes retain their
+    /// current positions. Clears velocities, preserving time.
     pub fn solve_static(&mut self) -> Result<(), AnalysisError> {
         let mut reference = self.clone();
         for n in &mut reference.nodes {
             n.position = n.reference;
             n.velocity = Vec3::ZERO;
         }
-        reference.analyze(None)?;
+        reference.analyze(None, &self.nodes)?;
         self.nodes = reference.nodes;
         Ok(())
     }
@@ -62,12 +72,12 @@ impl Mesh {
         if !time.is_finite() || time <= self.time {
             return Err(Error::InvalidStep.into());
         }
-        self.analyze(Some(dt))?;
+        self.analyze(Some(dt), &[])?;
         self.time = time;
         Ok(())
     }
 
-    fn analyze(&mut self, step: Option<f64>) -> Result<(), AnalysisError> {
+    fn analyze(&mut self, step: Option<f64>, supports: &[Node]) -> Result<(), AnalysisError> {
         if !self.gravity.is_finite() {
             return Err(Error::NonFinite.into());
         }
@@ -117,6 +127,8 @@ impl Mesh {
                 &solid.ids,
                 solid.element.stiffness(),
                 scale,
+                supports,
+                &mut rhs,
             );
         }
         for (id, bar) in self.bars.iter().enumerate() {
@@ -136,13 +148,30 @@ impl Mesh {
             } else {
                 self.krm(id, 1., 0., 0.)?
             };
-            assemble(&mut entries, &bases, &[bar.a, bar.b], &h, 1.);
+            assemble(
+                &mut entries,
+                &bases,
+                &[bar.a, bar.b],
+                &h,
+                1.,
+                supports,
+                &mut rhs,
+            );
         }
-        let matrix = CsrMatrix::from_triplets(rhs.len(), entries)?;
-        let x = matrix.solve(&rhs, 1e-11, 2 * rhs.len() + 10)?;
+        let x = if rhs.is_empty() && !self.nodes.is_empty() {
+            Vec::new()
+        } else {
+            let matrix = CsrMatrix::from_triplets(rhs.len(), entries)?;
+            matrix.solve(&rhs, 1e-11, 2 * rhs.len() + 10)?
+        };
         let mut next = self.nodes.clone();
-        for (n, base) in next.iter_mut().zip(bases) {
-            let Some(i) = base else { continue };
+        for (id, (n, base)) in next.iter_mut().zip(bases).enumerate() {
+            let Some(i) = base else {
+                if let Some(support) = supports.get(id) {
+                    n.position = support.position;
+                }
+                continue;
+            };
             let value = Vec3::new(x[i], x[i + 1], x[i + 2]);
             if let Some(dt) = step {
                 n.velocity = value;
@@ -178,6 +207,72 @@ mod tests {
         for _ in 0..2 {
             m.solve_static().unwrap();
             assert!((m.node(i).unwrap().position - load / 10000.).norm() < 1e-14);
+        }
+    }
+
+    #[test]
+    fn displaced_tripod_uses_reference_bar_directions() {
+        let mut mesh = Mesh::default();
+        let tip = mesh.add_node(Vec3::ZERO, false).unwrap();
+        for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+            let anchor = mesh.add_node(-axis, false).unwrap();
+            mesh.add_bar(tip, anchor, 1., 2., 128., 0.).unwrap();
+        }
+        // A transverse displacement of the X support must not rotate
+        // its linear stiffness into Y. No bar is strained at step start.
+        mesh.set_velocity(1, Vec3::new(1., 2., 0.)).unwrap();
+        mesh.step(1. / 128.).unwrap();
+        for id in 1..=3 {
+            mesh.set_fixed(id, true).unwrap();
+        }
+        mesh.set_load(tip, Vec3::Z).unwrap();
+        for _ in 0..2 {
+            mesh.solve_static().unwrap();
+            assert_eq!(
+                mesh.node(1).unwrap().position,
+                Vec3::new(-127., 2., 0.) / 128.
+            );
+            assert!(
+                (mesh.node(tip).unwrap().position - Vec3::new(1., 0., 1.) / 128.).norm() < 1e-13
+            );
+        }
+    }
+
+    #[test]
+    fn translated_tetra_supports_and_fully_pinned_steps() {
+        let mut mesh = Mesh::default();
+        let points = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z];
+        for p in points {
+            mesh.add_node(p, false).unwrap();
+        }
+        mesh.add_tetra([0, 1, 2, 3], 24., 128., 0.25).unwrap();
+        let translation = Vec3::new(1., -2., 3.) / 128.;
+        for id in 0..3 {
+            mesh.set_velocity(id, translation * 128.).unwrap();
+        }
+        mesh.step(1. / 128.).unwrap();
+        for id in 0..3 {
+            mesh.set_fixed(id, true).unwrap();
+        }
+        mesh.solve_static().unwrap();
+        for (i, reference) in points.iter().enumerate() {
+            assert!((mesh.node(i).unwrap().position - *reference - translation).norm() < 1e-13);
+        }
+        assert!(mesh
+            .tetra_stress(0)
+            .unwrap()
+            .iter()
+            .all(|s| s.abs() < 1e-11));
+        mesh.set_fixed(3, true).unwrap();
+        mesh.set_load(0, Vec3::Y).unwrap();
+        let positions = std::array::from_fn::<_, 4, _>(|i| mesh.node(i).unwrap().position);
+        mesh.solve_static().unwrap();
+        assert_eq!(mesh.time(), 1. / 128.);
+        mesh.step_implicit(1. / 128.).unwrap();
+        assert_eq!(mesh.time(), 2. / 128.);
+        for (i, p) in positions.into_iter().enumerate() {
+            assert_eq!(mesh.node(i).unwrap().position, p);
+            assert_eq!(mesh.node(i).unwrap().velocity, Vec3::ZERO);
         }
     }
 

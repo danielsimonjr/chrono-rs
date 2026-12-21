@@ -1921,6 +1921,19 @@ position, load, mass and time. It immediately changes velocity-dependent
 bar forces and supplies the incoming velocity for the next step. Fixed
 nodes accept only zero velocity.
 
+Pin an XYZ node with `mesh.setFixed(id, true)` in JavaScript or
+`Mesh::set_fixed(id, true)` in Rust. Query `mesh.isFixed(id)` or the
+Rust node's `fixed` field. Pinning stops the node at its current position,
+equivalent to Chrono `SetPosDt(VNULL)` followed by `SetFixed(true)`.
+Chrono's `SetFixed` alone leaves the stored velocity intact. Passing
+`false` releases a pinned node at rest. Repeating either flag has no
+effect. The node retains its mass and applied load.
+
+A static solve keeps pinned positions and uses each support's displacement
+from its reference position when calculating the free nodes' equilibrium.
+A link between two pinned nodes is invalid. Release one endpoint or
+omit that link before stepping.
+
 Free nodes need positive total mass to advance. An isolated point
 mass can move under gravity, loads or link reactions. Static analysis
 still requires enough constraints to resist the applied forces.
