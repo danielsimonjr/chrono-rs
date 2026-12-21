@@ -65,10 +65,10 @@ function liveFilters(step) {
     return blocked ? stackFilters : [[1, 0x7fff], ...stackFilters.slice(1)];
 }
 
-async function truss(self = false, height = 1 / 8, seam = false) {
+async function truss(self = false, height = 1 / 8, seam = false, cornerHeight = height) {
     const mesh = await createMesh(module);
     const points = [[0, 0, height], [1 / 4, 0, height], [0, 1 / 4, height]];
-    if (seam) points.push([1 / 4, 1 / 4, height]);
+    if (seam) points.push([1 / 4, 1 / 4, cornerHeight]);
     if (self) points.push(...points.map(([x, y, z]) => [x + 1 / 32, y + 1 / 32, z + 1 / 16]));
     points.forEach(p => mesh.addNode(p));
     points.forEach(([x, y, z], i) => {
@@ -199,8 +199,9 @@ function wrench(index, center, contacts, pairs) {
 async function replay(rows, initial, trial, { self = false, seam = false, margins, filters, perFace = false, laws, faceMargins }) {
     const friction = laws ? laws[0].friction : trial / 2, n = initial.length;
     const split = initial[0].faces.length > 1, splitTop = initial.at(-1).faces.length > 1;
-    // Both patches start tangent. Their sweep radii still sum to 1/16.
-    const mesh = await truss(self, faceMargins ? 15 / 128 : 1 / 8, seam);
+    // The shared corners belong to the first triangle. The fourth corner
+    // starts higher when its owner has a larger sweep radius.
+    const mesh = await truss(self, faceMargins ? 15 / 128 : 1 / 8, seam, faceMargins ? 17 / 128 : 1 / 8);
     let advance = mesh.stepRigidStack;
     if (faceMargins) advance = mesh.stepRigidStackFaceMargins;
     else if (laws) advance = mesh.stepRigidStackFaceMaterials;
@@ -255,9 +256,11 @@ async function replay(rows, initial, trial, { self = false, seam = false, margin
         }
         if (!self) assert.deepEqual(selfContacts, []);
         if (seam) {
-            // The first face owns both shared corners. After separation,
-            // only the frictional trajectory retains one more witness.
-            const owners = step <= 43 ? [0, 0, 0, 1] : step === 44 && friction > 0 ? [0] : [];
+            // Face 0 owns both shared corners even when face 1 has a larger sweep.
+            const lastFull = faceMargins ? 42 : 43;
+            let owners = [];
+            if (step <= lastFull) owners = [0, 0, 0, 1];
+            else if (step === lastFull + 1 && friction > 0) owners = faceMargins ? [0, 1] : [0];
             assert.deepEqual(contacts.map(hit => hit.face[0]), owners, label);
         }
         if (split) {
@@ -328,7 +331,10 @@ async function replay(rows, initial, trial, { self = false, seam = false, margin
         }
         bodies = next;
     }
-    if (seam) {
+    if (seam && faceMargins) {
+        assert.deepEqual(counts, [0, 170, 192, 0]);
+        assert.deepEqual(loaded, [0, 115, 100, 0]);
+    } else if (seam) {
         assert.deepEqual(counts, [0, 172 + trial, 192, 0]);
         assert.deepEqual(loaded, [0, 128, trial === 0 ? 172 : 101, 0]);
     } else if (faceMargins) {
@@ -370,11 +376,16 @@ async function replay(rows, initial, trial, { self = false, seam = false, margin
     }
 }
 
+const surfaceSettings = {
+    margins: patchMargins, filters: Array(4).fill([0, 0x7fff]), laws: patchMaterials, faceMargins: true,
+};
 for (const [file, initial, scene = {}] of [
     ["fea-bullet-stack.csv", two],
     ["fea-bullet-stack-three.csv", three],
     ["fea-bullet-stack-self.csv", two, { self: true }],
     ["fea-bullet-stack-seam.csv", two, { seam: true }],
+    ["fea-bullet-stack-seam-margins.csv", two,
+        { ...surfaceSettings, seam: true }],
     ["fea-bullet-stack-compound.csv", compound],
     ["fea-bullet-stack-compounds.csv", compounds],
     ["fea-bullet-stack-margins.csv", offsetSupports, { margins: distinctMargins }],
@@ -387,7 +398,7 @@ for (const [file, initial, scene = {}] of [
     ["fea-bullet-stack-face-materials.csv", two,
         { self: true, margins: uniformMargins(2), filters: Array(4).fill([0, 0x7fff]), laws: patchMaterials }],
     ["fea-bullet-stack-face-margins.csv", two,
-        { self: true, margins: patchMargins, filters: Array(4).fill([0, 0x7fff]), laws: patchMaterials, faceMargins: true }],
+        { ...surfaceSettings, self: true }],
 ]) {
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));

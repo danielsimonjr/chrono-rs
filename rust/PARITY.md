@@ -3259,6 +3259,28 @@ the face order and mask one face. Filtering the owner does not transfer
 its shared vertices to the other triangle. The C++ square uses uniform
 sweep radii, envelopes and materials.
 
+### Shared vertices with different face properties
+
+Compare `OUT/seam-margins.csv` from `fea-bullet-stack.sh` with
+`rust/tests/fea-bullet-stack-seam-margins.csv`. Chrono first constructs
+the adjacent triangles together, then replaces their collision shapes
+before registration, retaining the neighboring vertices and ownership
+flags. The triangles use the materials, sweep radii and envelopes from
+the disconnected `face-margins.csv` case. Vertices 0, 1 and 2 start at
+15/128 m and vertex 3 starts at 17/128 m.
+
+Both faces reach their effective friction limits, 0.05 on (0, 1, 2)
+and 0.35 on (1, 3, 2). Four corners contact the plate through step 42,
+only corners 0 and 3 remain at step 43, and both separate by step 44.
+The 64-step Rust and Wasm replays cover 362 contacts, including 215
+carrying load. The native test checks individual node impulses. A
+separate impact test reverses face order to check that the restitution
+at shared vertices follows the owning triangle.
+
+The reference uses moving rigid supports. Fixed rigid mesh floors,
+as in `demo_FEA_contacts_NSC.cpp`, are still missing from the coupled
+stack API.
+
 ### Crossing a deforming seam
 
 Run `bash src/tests/rust/fea-seam.sh BUILD OUT` against the FEA build

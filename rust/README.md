@@ -2769,6 +2769,18 @@ sweep, even if filtered out. Two unswept faces skip self-contact.
 Changing a margin resets the stack’s contact history. Expanding one
 shared margin into identical face entries preserves it.
 
+For adjacent triangles, reuse node IDs along the seam. With
+`[[0, 1, 2], [1, 3, 2]]`, the first triangle owns vertices 1 and 2 and
+their shared edge. When either shared vertex contacts a rigid plate,
+the first triangle supplies the deformable side’s material, sweep and
+envelope. Vertex 3 uses the second triangle’s properties. Filtering
+out the first triangle does not transfer ownership to the second.
+Keep face order stable between steps and reorder each per-face array
+with its triangles if you change the mesh.
+
+Ownership applies to the feature being tested. A rigid vertex projecting
+exactly onto the diagonal can still contact both target triangles.
+
 ### Tracking contact order across frames
 
 For a pair of deforming surfaces that separate and return, keep one
