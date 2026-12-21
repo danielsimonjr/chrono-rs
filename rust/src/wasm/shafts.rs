@@ -418,14 +418,26 @@ pub extern "C" fn shaft_torque(id: usize, torque: f64) -> bool {
 }
 #[no_mangle]
 pub extern "C" fn shaft_modulation(id: usize, value: f64) -> bool {
-    TRAIN.with_borrow_mut(|t| {
-        let Some(Link::Clutch { modulation, .. }) = t.links.get_mut(id) else {
-            return false;
-        };
-        *modulation = value;
-        true
+    TRAIN.with_borrow_mut(|t| t.set_modulation(id, value))
+}
+
+#[no_mangle]
+pub extern "C" fn shaft_linear_clutch(id: usize, enabled: u32) -> bool {
+    enabled <= 1 && TRAIN.with_borrow_mut(|t| t.set_linear_clutch(id, enabled == 1))
+}
+
+#[no_mangle]
+pub extern "C" fn shaft_linear_clutch_state(id: usize) -> usize {
+    let Some(c) = TRAIN.with_borrow(|t| t.linear_clutch_state(id)) else {
+        return 0;
+    };
+    super::geometry::DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([c.angle, c.speed, c.reaction, f64::from(c.slipping)]);
+        data.len()
     })
 }
+
 #[no_mangle]
 pub extern "C" fn shaft_step(dt: f64) -> bool {
     TRAIN.with_borrow_mut(|t| t.step(dt).is_ok())

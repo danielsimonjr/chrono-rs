@@ -5,6 +5,8 @@
 mod accumulator;
 pub use accumulator::BodyAccumulator;
 mod contact;
+mod impact;
+pub use impact::{ImpactWitness, MeshImpactPrediction};
 pub(crate) mod smc;
 pub use smc::{HertzMaterial, Smc, SmcAdhesion, SmcMaterial, SmcModel};
 mod material;

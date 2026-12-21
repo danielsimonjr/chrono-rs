@@ -1,6 +1,8 @@
 // Keep the migration summary and its reference links in sync with the inventory.
 // Run with --write to refresh the counts and index, or --csv to export the index.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { declarationCount, fileRows } from "./parity-files.mjs";
 import { csv, sourceIndex } from "./parity-index.mjs";
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 
@@ -87,16 +89,19 @@ assert.ok(fixtures.size > 0);
 const api = read("rust/web/chrono.mjs");
 const library = read("rust/src/lib.rs");
 const sources = section("### Core source map", "### Component checkpoint exchange");
+const maps = new Map();
 function checkMap(prefix, directory, sources) {
     const mapped = new Set();
     const cppFiles = new Set();
     let samples = 0;
     for (const line of sources.split("\n").filter(line => line.startsWith("| ["))) {
         const [, cpp, rust, entry, ref] = line.split("|").map(value => value.trim());
+        const mappedSources = [];
         for (const link of cpp.split(" · ")) {
             const path = /\(\.\.\/(src\/(?:chrono|chrono_models\/robot\/industrial)\/[\w/]+\.(?:cpp|h))\)/.exec(link)?.[1];
             assert.ok(path?.startsWith(directory) && (!full || existsSync(file(path))), `Invalid C++ source in ${line}`);
             cppFiles.add(path);
+            mappedSources.push(path);
         }
         const module = /\[([a-z_][a-z0-9_]*)\]\(src\/\1\.rs\)/.exec(rust)?.[1];
         const name = /\[((?:core|robot)-[a-z0-9-]+)\]\(tests\/\1\.csv\)/.exec(ref)?.[1];
@@ -109,6 +114,10 @@ function checkMap(prefix, directory, sources) {
         assert.ok(fixtures.has(name) && !mapped.has(name), `Missing or duplicate replay in ${line}`);
         samples += read(`rust/tests/${name}.csv`).trimEnd().split("\n").length;
         mapped.add(name);
+        for (const path of mappedSources) {
+            if (!maps.has(path)) maps.set(path, []);
+            maps.get(path).push({ name, rust: `rust/src/${module}.rs` });
+        }
     }
     assert.deepEqual(mapped, new Set([...fixtures].filter(name => name.startsWith(prefix + "-"))));
     assert.ok(report.includes(`[${prefix} reference tables](#reference-replays) contain ${samples} samples`),
@@ -154,7 +163,25 @@ if (process.argv[2] === "--write") {
     assert.equal(current, summary, update);
     assert.ok(original === index.text, update);
 }
-if (process.argv[2] === "--csv") {
+const audits = new Map();
+for (const path of [
+    "src/chrono/core/ChQuaternion.h",
+    "src/chrono/core/ChVector2.h",
+    "src/chrono/core/ChVector3.h",
+]) {
+    const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
+    const count = declarationCount(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));
+    audits.set(path, { file: audit, count });
+}
+if (process.argv[2] === "--files") {
+    assert.ok(full && existsSync(file(".git")), "--files requires a full Git checkout");
+    const paths = execFileSync("git", ["ls-files", "-z", "--", "src/chrono*/**"], {
+        cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
+    }).split("\0");
+    const files = fileRows(paths, inventory, maps, audits);
+    process.stdout.write(csv(files, ["Source", "Priority", "Area status", "Track", "Work queue",
+        "Mapped Rust modules", "Core and robot replays", "Declaration audit", "Reviewed declarations"]));
+} else if (process.argv[2] === "--csv") {
     process.stdout.write(csv(index.rows));
 } else {
     console.log(`Checked ${inventory.size} indexed areas and ${fixtures.size} paired reference fixtures. ` +

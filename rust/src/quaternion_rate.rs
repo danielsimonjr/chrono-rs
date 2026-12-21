@@ -1,11 +1,13 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
-//! ChQuaternion time derivatives and ChFrameMoving angular rates.
+//! ChQuaternion arithmetic, rotation conversions and ChFrameMoving angular rates.
 //! Use signed unit quaternions in WXYZ order. Reversing the quaternion
 //! sign also reverses both derivatives, preserving angular motion.
 use crate::{
     kinematics::MovingFrame,
     math::{Quat, Vec3},
 };
+
+mod ops;
 
 /// A rotation with its first and second time derivatives.
 /// Only the rotation itself has unit length.
@@ -14,10 +16,6 @@ pub struct QuaternionRate {
     q: Quat,
     dt: Quat,
     dt2: Quat,
-}
-
-fn combine(w: f64, v: Vec3) -> Quat {
-    Quat::new(w, v.x, v.y, v.z)
 }
 
 fn dot(a: Quat, b: Quat) -> f64 {
@@ -29,33 +27,42 @@ impl Quat {
     /// QuatFromImaginary. Both signs represent valid real roots in general.
     pub fn from_imaginary(v: Vec3) -> Option<Self> {
         let w = (1. - v.norm_squared()).sqrt();
-        w.is_finite().then_some(combine(w, v))
+        w.is_finite().then_some(Quat::from_scalar_vector(w, v))
     }
 }
 
 impl QuaternionRate {
+    /// Derivatives about a fixed unit axis expressed in the parent frame.
+    /// Speed and acceleration are scalar rates in rad/s and rad/s².
+    pub fn from_angle_axis(q: Quat, axis: Vec3, speed: f64, acceleration: f64) -> Option<Self> {
+        if !axis.is_finite() || (axis.norm() - 1.).abs() > 1e-10 {
+            return None;
+        }
+        Self::from_parent(q, axis * speed, axis * acceleration)
+    }
+
     /// Angular velocity (rad/s) and acceleration (rad/s²) in parent axes.
     /// For a fixed unit axis, multiply it by the two scalar angular rates.
     pub fn from_parent(q: Quat, velocity: Vec3, acceleration: Vec3) -> Option<Self> {
-        let dt = combine(0., velocity * 0.5) * q;
-        let linear = combine(0., acceleration * 0.5) * q;
+        let dt = Quat::from_scalar_vector(0., velocity * 0.5) * q;
+        let linear = Quat::from_scalar_vector(0., acceleration * 0.5) * q;
         let quadratic = (dt * q.conjugate()) * dt;
         Self::from_derivatives(
             q,
             dt,
-            combine(linear.w + quadratic.w, linear.vector() + quadratic.vector()),
+            Quat::from_scalar_vector(linear.w + quadratic.w, linear.vector() + quadratic.vector()),
         )
     }
 
     /// Angular velocity (rad/s) and acceleration (rad/s²) in local axes.
     pub fn from_local(q: Quat, velocity: Vec3, acceleration: Vec3) -> Option<Self> {
-        let dt = q * combine(0., velocity * 0.5);
-        let linear = q * combine(0., acceleration * 0.5);
+        let dt = q * Quat::from_scalar_vector(0., velocity * 0.5);
+        let linear = q * Quat::from_scalar_vector(0., acceleration * 0.5);
         let quadratic = dt * (q.conjugate() * dt);
         Self::from_derivatives(
             q,
             dt,
-            combine(linear.w + quadratic.w, linear.vector() + quadratic.vector()),
+            Quat::from_scalar_vector(linear.w + quadratic.w, linear.vector() + quadratic.vector()),
         )
     }
 
@@ -90,8 +97,8 @@ impl QuaternionRate {
         if q.w == 0. {
             return None;
         }
-        let dt = combine(-q.vector().dot(first) / q.w, first);
-        let dt2 = combine((-q.vector().dot(second) - dot(dt, dt)) / q.w, second);
+        let dt = Quat::from_scalar_vector(-q.vector().dot(first) / q.w, first);
+        let dt2 = Quat::from_scalar_vector((-q.vector().dot(second) - dot(dt, dt)) / q.w, second);
         Self::from_derivatives(q, dt, dt2)
     }
 

@@ -20,6 +20,7 @@ for (const [fixture, amplitude, limit, road] of [
     ["vehicle-limited.csv", 0.08, 0.6, false],
     ["vehicle-road.csv", 0.05, null, true],
     ["vehicle-powered.csv", 0.05, null, true],
+    ["vehicle-locking.csv", 0.05, null, true],
 ]) {
     const rows = (await readFile(new URL(fixture, import.meta.url), "utf8"))
         .trim().split("\n").map(line => line.split(",").map(Number));
@@ -42,10 +43,16 @@ for (const [fixture, amplitude, limit, road] of [
                 tie: axle.rods[i][4], shaft: axle.shafts[i], coupling: axle.couplings[i] });
         });
     }
-    const line = fixture === "vehicle-powered.csv"
+    const locking = fixture === "vehicle-locking.csv";
+    const line = locking || fixture === "vehicle-powered.csv"
         ? system.addDrivelineJSON(base, corners.slice(2).map(c => c.shaft),
             await read("driveline/HMMWV_Driveline2WD.json"))
         : null;
+    if (locking) {
+        train.setLinearClutch(line.locks[0], true);
+        assert.throws(() => train.linearClutchState(line.locks[0]), RangeError);
+    }
+    let work = 0;
     const loads = [6200, 5500, 5200, 5900];
     let row = 0;
     const original = system.checkpoint();
@@ -80,9 +87,11 @@ for (const [fixture, amplitude, limit, road] of [
             if (!line) train.setTorque(shaft, torques[i]);
         });
         const command = step <= 80 ? 350 : -250;
+        const modulation = step <= 16 ? 0 : step <= 48 ? 0.125 : step <= 128 ? 1 : 0;
+        if (locking) train.setModulation(line.locks[0], modulation);
         if (line) train.setTorque(line.drive, command);
         system.step(dt);
-        if (step !== 1 && step % 8 !== 0) continue;
+        if (!locking && step !== 1 && step % 8 !== 0) continue;
         const motion = world.steeringState(rack.actuator);
         if ([24, 56, 104, 136].includes(step)) {
             assert.equal(Math.abs(motion.target - motion.displacement) > 1e-5, limit !== null);
@@ -101,28 +110,44 @@ for (const [fixture, amplitude, limit, road] of [
             const bevel = system.gearboxReactions(line.gears[0]);
             const p = train.differentialPower(line.differentials[0], line.locks[0]);
             const torque = system.spindleTorques(line);
-            assert.equal(torque[0], torque[1]);
-            assert.ok(p.lockLoss === 0);
-            assert.ok(Math.abs(p.input - p.outputs[0] - p.outputs[1]) < 1e-7);
+            if (!locking) {
+                assert.equal(torque[0], torque[1]);
+                assert.ok(p.lockLoss === 0);
+                if (step === 80) assert.ok(Math.abs(p.outputs[0] - p.outputs[1]) > 20);
+            }
+            assert.ok(Math.abs(p.input - p.outputs[0] - p.outputs[1] - p.lockLoss) < 1e-7);
             assert.equal(Math.sign(p.input), Math.sign(command));
-            if (step === 80) assert.ok(Math.abs(p.outputs[0] - p.outputs[1]) > 20);
             values.push(command, train.state(line.drive).speed, bevel.input, bevel.output, ...bevel.housing,
                 train.state(line.carriers[0]).speed, ...torque, p.input, ...p.outputs, p.lockLoss);
+            if (locking) {
+                const state = train.linearClutchState(line.locks[0]);
+                assert.equal(state.slipping, ![40, 41, 119, 120].includes(step));
+                if (state.slipping) {
+                    assert.equal(Math.abs(state.reaction), 100 * modulation);
+                } else {
+                    assert.ok(Math.abs(state.reaction) > 100 * modulation && Math.abs(state.speed) < 1e-8);
+                }
+                work -= p.lockLoss * dt;
+                values.push(modulation, +state.slipping, state.angle, state.speed, state.reaction, work);
+            }
         }
         const expected = rows[row++];
         assert.equal(values.length, expected.length);
         values.forEach((v, i) => {
             const field = (i - 17) % (road ? 25 : 13);
-            const tolerance = i >= 117 ? 1e-6 : field === 9 || field >= 19 ? 1e-4 : field === 10 ? 1e-3 : field === 12 ? 1e-7 : 1e-9;
+            const tolerance = i >= 117
+                ? (i >= 131 && i !== 135 ? 1e-9 : 1e-6)
+                : (field === 9 || field >= 19 ? 1e-4 : field === 10 ? 1e-3 : field === 12 ? 1e-7 : 1e-9);
             assert.ok(Math.abs(v - expected[i]) < tolerance,
                 `${fixture} step ${step}, field ${i}: ${v} vs ${expected[i]}`);
         });
-        if (step === 80) {
+        if (step === 80 || (locking && [39, 40, 41, 119, 120].includes(step))) {
             system.restore(system.checkpoint());
             assert.throws(() => world.distanceReaction(corners[0].tie), RangeError);
         }
     }
     assert.equal(row, rows.length);
+    if (locking) assert.ok(work < -0.27);
     assert.throws(() => world.wheelAlignment(4, base), RangeError);
     assert.throws(() => world.wheelAlignment(0, 999), RangeError);
 }
@@ -141,6 +166,40 @@ for (const [fixture, amplitude, limit, road] of [
     assert.ok(Math.abs(p.input - 8) < 1e-9 && Math.abs(p.lockLoss - 0.5) < 1e-9);
     assert.ok(Math.abs(p.input - p.outputs[0] - p.outputs[1] - p.lockLoss) < 1e-9);
     assert.throws(() => train.differentialPower(lock, diff), RangeError);
+}
+
+// A clutch to ground holds for two overloads, then releases at the limit.
+{
+    const train = await createShaftSystem(module);
+    const a = train.addShaft({ inertia: 1, torque: 3 });
+    const b = train.addShaft({ inertia: 1, fixed: true });
+    const id = train.addClutch(a, b, 1);
+    const initial = train.checkpoint();
+    assert.throws(() => train.linearClutchState(id), RangeError);
+    assert.throws(() => train.setLinearClutch(id, 1), RangeError);
+    assert.throws(() => train.setLinearClutch(3, true), RangeError);
+    train.setLinearClutch(id, true);
+    train.setLinearClutch(id, false);
+    assert.deepEqual(train.checkpoint(), initial);
+    train.setLinearClutch(id, true);
+    for (let step = 1; step <= 2; step++) {
+        train.step(0.01);
+        const held = train.linearClutchState(id);
+        assert.ok(!held.slipping && held.reaction < -2.99);
+    }
+    const saved = train.checkpoint();
+    train.setLinearClutch(id, true);
+    assert.throws(() => train.setModulation(id, -1), RangeError);
+    assert.throws(() => train.step(0), RangeError);
+    assert.deepEqual(train.checkpoint(), saved);
+    train.step(0.01);
+    const slip = train.linearClutchState(id);
+    assert.ok(slip.slipping && slip.reaction === -1);
+    train.restore(saved);
+    train.step(0.01);
+    assert.deepEqual(train.linearClutchState(id), slip);
+    train.setLinearClutch(id, false);
+    assert.throws(() => train.linearClutchState(id), RangeError);
 }
 
 // A spinning rim with an offset on a rotating mount. The wheel's spin

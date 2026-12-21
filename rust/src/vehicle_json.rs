@@ -73,6 +73,26 @@ impl Object {
         Self::document(text, Mode::Archive)
     }
 
+    /// Build archive records from typed children or scalar components.
+    /// The regular archive writer handles key escaping and finite real numbers.
+    pub(crate) fn archive_record<const N: usize>(fields: [(&str, Object); N]) -> Self {
+        Self(
+            fields
+                .into_iter()
+                .map(|(k, v)| (k.to_owned(), Value::Object(v)))
+                .collect(),
+        )
+    }
+
+    pub(crate) fn archive_components<const N: usize>(fields: [(&str, f64); N]) -> Self {
+        Self(
+            fields
+                .into_iter()
+                .map(|(k, v)| (k.to_owned(), Value::Number(v)))
+                .collect(),
+        )
+    }
+
     pub(crate) fn keys(&self) -> impl Iterator<Item = &str> {
         self.0.keys().map(String::as_str)
     }

@@ -114,36 +114,25 @@ impl BrakeSpec {
 
 /// Current clutch capacity in N·m, including driver modulation.
 pub fn clutch_limit(train: &Train, clutch: usize) -> Option<f64> {
-    let Link::Clutch {
-        capacity,
-        modulation,
-        ..
-    } = *train.links.get(clutch)?
-    else {
-        return None;
-    };
+    let (_, _, capacity, modulation) = train.links.get(clutch)?.clutch_parts()?;
     (capacity.is_finite() && capacity >= 0. && (0.0..=1.0).contains(&modulation))
         .then_some(capacity * modulation)
 }
 
 impl ShaftBrake {
     fn matches(&self, train: &Train) -> bool {
-        matches!(train.links.get(self.clutch), Some(Link::Clutch{a,b,..}) if *a==self.shaft && a!=b && *a<train.shafts.len() && *b<train.shafts.len())
+        train
+            .links
+            .get(self.clutch)
+            .and_then(|link| link.clutch_parts())
+            .is_some_and(|(a, b, _, _)| {
+                a == self.shaft && a != b && a < train.shafts.len() && b < train.shafts.len()
+            })
     }
 
     /// Set driver input from zero (released) to one (fully applied).
     pub fn set(&self, train: &mut Train, modulation: f64) -> bool {
-        if !self.matches(train) || !(0.0..=1.0).contains(&modulation) {
-            return false;
-        }
-        let Link::Clutch {
-            modulation: level, ..
-        } = &mut train.links[self.clutch]
-        else {
-            return false;
-        };
-        *level = modulation;
-        true
+        self.matches(train) && train.set_modulation(self.clutch, modulation)
     }
 
     /// Commanded limit, equivalent to Chrono's GetBrakeTorque.

@@ -203,7 +203,7 @@ impl Interpolator {
         })
     }
 
-    fn value_slope(&self, x: f64) -> (f64, f64) {
+    pub(crate) fn value_slope(&self, x: f64) -> (f64, f64) {
         let p = &self.points;
         if p.is_empty() {
             return (0.0, 0.0);

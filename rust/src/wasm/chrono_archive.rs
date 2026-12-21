@@ -384,3 +384,103 @@ pub extern "C" fn sequence_archive_positions(t: f64) -> usize {
         data.len()
     })
 }
+
+// For a standalone math value the record width identifies its type. Keep
+// quaternion derivatives distinct from the derived angular rates.
+fn emit_math_archive(archive: crate::chrono_archive::MathArchive) -> i32 {
+    use crate::{
+        chrono_archive::MathValue,
+        math::{Quat, Vec3},
+    };
+    let xyz = |v: Vec3| [v.x, v.y, v.z];
+    let wxyz = |q: Quat| [q.w, q.x, q.y, q.z];
+    let len = write_json(Some(archive.name().to_owned()));
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.push(len as f64);
+        match archive.value() {
+            MathValue::Vector(v) => out.extend(xyz(v)),
+            MathValue::Quaternion(q) => out.extend(wxyz(q)),
+            MathValue::Frame(f) => {
+                out.extend(xyz(f.position));
+                out.extend(wxyz(f.rotation));
+            }
+            MathValue::MovingFrame {
+                position,
+                velocity,
+                acceleration,
+                rotation,
+            } => {
+                out.extend(xyz(position));
+                out.extend(wxyz(rotation.rotation()));
+                out.extend(xyz(velocity));
+                out.extend(wxyz(rotation.dt()));
+                out.extend(xyz(acceleration));
+                out.extend(wxyz(rotation.dt2()));
+                for (omega, alpha) in [rotation.parent(), rotation.local()] {
+                    out.extend(xyz(omega));
+                    out.extend(xyz(alpha));
+                }
+            }
+        }
+        out.len() as i32
+    })
+}
+
+/// Read a UTF-8 document from INPUT. Return the UTF-8 name in INPUT and
+/// its byte length followed by 3, 4, 7 or 33 doubles in DATA.
+#[no_mangle]
+pub extern "C" fn math_archive_read() -> i32 {
+    INPUT
+        .with_borrow(|bytes| {
+            crate::chrono_archive::MathArchive::parse(std::str::from_utf8(bytes).ok()?)
+        })
+        .map_or(-1, emit_math_archive)
+}
+
+fn math_value(data: &[f64]) -> Option<crate::chrono_archive::MathValue> {
+    use crate::{
+        chrono_archive::MathValue,
+        kinematics::MovingFrame,
+        math::{Frame, Quat, Vec3},
+        quaternion_rate::QuaternionRate,
+    };
+    let v = |i: usize| Vec3::new(data[i], data[i + 1], data[i + 2]);
+    let q = |i: usize| Quat::new(data[i], data[i + 1], data[i + 2], data[i + 3]);
+    let frame = || Frame {
+        position: v(0),
+        rotation: q(3),
+    };
+    Some(match data.len() {
+        3 => MathValue::Vector(v(0)),
+        4 => MathValue::Quaternion(q(0)),
+        7 => MathValue::Frame(frame()),
+        19 => MathValue::from_motion(MovingFrame {
+            frame: frame(),
+            velocity: v(7),
+            angular_velocity: v(10),
+            acceleration: v(13),
+            angular_acceleration: v(16),
+        })?,
+        21 => MathValue::MovingFrame {
+            position: v(0),
+            velocity: v(7),
+            acceleration: v(14),
+            rotation: QuaternionRate::from_derivatives(q(3), q(10), q(17))?,
+        },
+        _ => return None,
+    })
+}
+
+/// Read the name in INPUT and one vector, quaternion, pose, or motion in
+/// DATA. A motion uses 21 components with both quaternion derivatives, or
+/// 19 with parent angular velocity and acceleration. Return JSON in INPUT.
+#[no_mangle]
+pub extern "C" fn math_archive_write() -> usize {
+    let json = INPUT.with_borrow(|bytes| {
+        let name = std::str::from_utf8(bytes).ok()?;
+        let value = DATA.with_borrow(|data| math_value(data))?;
+        crate::chrono_archive::MathArchive::new(name, value)?.to_json()
+    });
+    write_json(json)
+}

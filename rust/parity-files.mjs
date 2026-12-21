@@ -1,0 +1,91 @@
+// Route a versioned library path to a work queue. A queue assignment makes
+// no claim about the completeness of an implementation or a regression.
+import assert from "node:assert/strict";
+
+export function sourceArea(path) {
+    const [src, root, folder, child] = path.split("/");
+    assert.ok(src === "src" && folder, `Invalid library path ${path}`);
+    if (root === "chrono") {
+        switch (folder) {
+        case "ChCorePCH.h": case "core": case "functions": return "core, functions";
+        case "gpu": case "multicore_math": return "gpu, multicore_math";
+        case "input_output": case "serialization": return "input_output, serialization";
+        case "collision": return "collision, physics contact";
+        case "physics":
+            if (/^Ch(?:Shaft|Hydraulic)/.test(child)) return "physics, shafts and hydraulics";
+            if (/^Ch(?:Contact|Collision|Proximity)/.test(child)) return "collision, physics contact";
+            return "physics, bodies and joints";
+        case "fea":
+            return /Material|Thermal|Plastic|Field|Diffusion|Poisson|Continuum|Electro|multiphysics/i.test(child)
+                ? "fea, materials and fields" : "fea, structures";
+        default: return folder;
+        }
+    }
+    if (root === "chrono_vehicle") {
+        if (folder === "fmi") return "chrono_fmi, chrono_vehicle/fmi";
+        if (folder === "cosim") return "chrono_vehicle/cosim";
+        if (folder === "tracked_vehicle") return "chrono_vehicle, tracked assembly";
+        if (folder === "terrain" || folder.startsWith("ChTerrain") ||
+            (folder === "wheeled_vehicle" && (child === "tire" || child?.startsWith("ChTire"))))
+            return "chrono_vehicle, tires and terrain";
+        return "chrono_vehicle, wheeled assembly and driver";
+    }
+    if (root === "chrono_models") return folder === "robot" ? "chrono_models/robot" : "chrono_models/vehicle";
+    if (root === "chrono_fsi") return folder === "tdpf" ? "chrono_fsi/tdpf" : "chrono_fsi/sph";
+    if (root === "chrono_fmi") return "chrono_fmi, chrono_vehicle/fmi";
+    if (root === "chrono_postprocess" || root === "importer_blender") return "chrono_postprocess, importer_blender";
+    return root;
+}
+
+// Count only source, interface and header files. Do not descend into a
+// locally installed submodule or count generated build products.
+const source = /\.(?:cpp|cxx|cc|c|mm|h|hpp|hh|hxx|inl|ipp|cuh?|i|h\.in)$/;
+
+export function fileRows(paths, inventory, maps, audits) {
+    const rows = [];
+    const seen = new Set();
+    for (const path of paths.filter(path => source.test(path)).sort()) {
+        const area = sourceArea(path);
+        const queue = inventory.get(area);
+        assert.ok(queue, `No PARITY.md work queue for ${path}`);
+        assert.ok(!seen.has(path), `Duplicate file ${path}`);
+        seen.add(path);
+        const [status, priority = ""] = queue.status.split(" ");
+        const references = maps.get(path) ?? [];
+        const modules = new Set(references.map(r => r.rust));
+        const tests = references.map(r => r.name);
+        rows.push([path, priority, status, queue.track, area, [...modules].join(" "), tests.join(" "),
+            audits.get(path)?.file ?? "", String(audits.get(path)?.count ?? 0)]);
+    }
+    for (const path of [...maps.keys(), ...audits.keys()]) {
+        assert.ok(seen.has(path), `Mapped source is absent from Git index: ${path}`);
+    }
+    return rows;
+}
+
+// Audits include constructors, operators, aliases and constants. Ensure
+// each reference still points at its declaration and to existing evidence.
+export function declarationCount(text, header, exists) {
+    const [columns, ...rows] = text.trimEnd().split(/\r?\n/);
+    assert.equal(columns, "name\tline\trust\tjs\tevidence");
+    const lines = header?.split(/\r?\n/);
+    const seen = new Set();
+    for (const row of rows) {
+        const fields = row.split("\t");
+        const [name, line, rust, , evidence] = fields;
+        assert.ok(fields.length === 5 && fields.every(s => s.trim()), `Incomplete entry ${row}`);
+        assert.ok(/^[1-9]\d*$/.test(line) && !seen.has(line), `Invalid or repeated declaration line ${line}`);
+        seen.add(line);
+        if (lines) {
+            const symbol = name.split("(")[0];
+            assert.ok(lines[Number(line) - 1]?.includes(symbol), `Check declaration ${name} on line ${line}`);
+        }
+        for (const field of [rust, evidence]) {
+            if (field.startsWith("missing")) continue;
+            const paths = field.match(/rust\/(?:src|tests)\/[\w/]+\.(?:rs|mjs)/g);
+            assert.ok(paths && paths.every(exists), `Check paths for ${name} in ${field}`);
+        }
+    }
+    assert.ok(seen.size, "Empty declaration audit");
+    return seen.size;
+}

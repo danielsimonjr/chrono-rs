@@ -530,3 +530,36 @@ pub extern "C" fn rotating_mesh_sweep(
         }
     })
 }
+
+#[no_mangle]
+pub extern "C" fn mesh_impact(first: usize, second: usize, dt: f64, tolerance: f64) -> i32 {
+    use crate::geometry::RotationSweepError;
+    let hit =
+        match super::WORLD.with_borrow(|world| world.mesh_impact(first, second, dt, tolerance)) {
+            Ok(Some(hit)) => hit,
+            Ok(None) => return 0,
+            Err(RotationSweepError::InvalidInput) => return -1,
+            Err(RotationSweepError::NonConvergence) => return -2,
+        };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([
+            hit.lower,
+            hit.upper,
+            hit.faces[0] as f64,
+            hit.faces[1] as f64,
+        ]);
+        for frame in hit.frames {
+            let p = frame.position;
+            let q = frame.rotation;
+            out.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+        }
+        if let Some(w) = hit.witness {
+            for v in [w.point_a, w.point_b, w.normal, w.relative_velocity] {
+                out.extend([v.x, v.y, v.z]);
+            }
+            out.push(w.depth);
+        }
+        out.len() as i32
+    })
+}

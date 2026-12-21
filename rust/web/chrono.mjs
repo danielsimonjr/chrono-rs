@@ -1178,6 +1178,20 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             return Array.from({ length: size / 10 }, (_, i) =>
                 ({ ...manifoldPoint(data, 10 * i), distance: data[10 * i + 9] }));
         },
+        // Read-only prediction using constant world speeds. Bounds are
+        // elapsed seconds, tolerance is a fraction of the supplied horizon.
+        meshImpact(first, second, dt, tolerance = 1e-9) {
+            check(Number.isFinite(dt) && Number.isFinite(tolerance));
+            const size = wasm.mesh_impact(id(first), id(second), dt, tolerance);
+            if (size === 0) return null;
+            const data = Array.from(rotatingSweepResult(wasm, size, size === 31 ? 31 : 18));
+            const xyz = i => data.slice(i, i + 3);
+            const frames = [4, 11].map(i => ({ position: xyz(i), orientation: data.slice(i + 3, i + 7) }));
+            const witness = size === 18 ? null : {
+                pointA: xyz(18), pointB: xyz(21), normal: xyz(24), relativeVelocity: xyz(27), depth: data[30],
+            };
+            return { lower: data[0], upper: data[1], faces: data.slice(2, 4), frames, witness };
+        },
         // Surface-local witnesses, indexed by the original triangle order.
         meshSelfContacts(mesh) {
             const { nv, nt, data } = indexedMesh(mesh, 2 ** 16);
@@ -2765,6 +2779,13 @@ function fluidApi(wasm, {
 export async function createThermalMesh(source) {
     const wasm = await instantiate(source);
     let nodes = 0, elements = 0;
+    function readBalance(size, offset = 0) {
+        check(size === offset + 1 + 2 * nodes);
+        const data = geometryResult(wasm, size);
+        const balance = { thermalEnergy: data[offset], rates: data.subarray(offset + 1, offset + 1 + nodes),
+            reactions: data.subarray(offset + 1 + nodes) };
+        return offset ? { iterations: data[0], residual: data[1], ...balance } : balance;
+    }
     return {
         addNode(position, temperature, fixed = false) {
             check(Number.isFinite(temperature) && typeof fixed === "boolean");
@@ -2798,11 +2819,35 @@ export async function createThermalMesh(source) {
             const pairs = [];
             for (const [id, value] of prescribed) pairs.push(index(id, nodes), value);
             writeVectors(wasm, wasm.mesh_values, pairs);
-            const size = wasm.heat_step_prescribed(dt, direct);
-            check(size === 1 + 2 * nodes);
-            const data = geometryResult(wasm, size);
-            return { thermalEnergy: data[0], rates: data.subarray(1, 1 + nodes),
-                reactions: data.subarray(1 + nodes) };
+            return readBalance(wasm.heat_step_prescribed(dt, direct));
+        },
+        // Piecewise linear [temperature, conductivity] values. Null restores
+        // the original constant. Use stepImplicit while any table is set.
+        setConductivityCurve(i, points) {
+            index(i, elements);
+            check(typeof wasm.heat_curve === "function");
+            if (points !== null) {
+                check(Array.isArray(points) && points.length > 0);
+                const pairs = [];
+                for (const pair of points) {
+                    check(pair?.length === 2);
+                    pairs.push(pair[0], pair[1]);
+                }
+                writeVectors(wasm, wasm.mesh_values, pairs);
+            }
+            check(wasm.heat_curve(i, points === null));
+        },
+        heatFluxSamples(i) {
+            check(wasm.heat_flux_samples?.(index(i, elements)) === 12);
+            const data = geometryResult(wasm, 12);
+            return Array.from({ length: 4 }, (_, j) => Array.from(data.subarray(3*j, 3*j+3)));
+        },
+        // ChFEModelThermal uses consistent capacity. The absolute residual
+        // tolerance is in joules and is tested before each correction.
+        stepImplicit(dt, { maxIterations = 40, tolerance = 1e-8 } = {}) {
+            check(Number.isFinite(dt) && dt > 0 && Number.isInteger(maxIterations)
+                && maxIterations > 0 && maxIterations <= 100000 && Number.isFinite(tolerance) && tolerance > 0);
+            return readBalance(wasm.heat_step_implicit?.(dt, maxIterations, tolerance), 2);
         },
         solveSteady() { check(wasm.heat_steady()); },
         step(dt) { check(Number.isFinite(dt) && wasm.heat_step(dt)); },
@@ -2955,7 +3000,7 @@ export async function solveLumped(source, mass, rhs) {
 // unilateral: true or finite lower/upper bounds to project the impulse.
 // Friction groups trailing rows as N,U,V for a scalar or [slide,roll,spin].
 // Nonzero roll or spin adds spin, roll-U, roll-V to that contact.
-async function projectedInput(source, diagonal, vector, rows, friction, maxIterations, method, previous, blocks = false) {
+async function projectedInput(source, diagonal, vector, rows, friction, maxIterations, method, previous, blocks = false, instance) {
     const n = diagonalSize(blocks ? vector : diagonal, vector);
     check(Array.isArray(rows) && rows.length <= 100000);
     const size = rows.length;
@@ -2981,7 +3026,7 @@ async function projectedInput(source, diagonal, vector, rows, friction, maxItera
     }
     check((size + entries + (method === "apgd" || method === "bb" ? n : 0)) * maxIterations <= 100000000);
 
-    const wasm = await instantiate(source);
+    const wasm = instance ?? await instantiate(source);
     if (method === "admm") check(typeof wasm.solve_admm_contacts === "function" && !resistance);
     if (method === "bb") check(typeof wasm.solve_bb_contacts === "function" && !resistance && size === contactRows);
     if (method === "apgd") check(typeof wasm.solve_apgd === "function");
@@ -4487,6 +4532,18 @@ function shaftApi(wasm, coupled) {
         },
         setTorque(id, torque) {
             check(Number.isFinite(torque) && wasm.shaft_torque(index(id, counts.shafts), torque));
+        },
+        // Chrono's linear-solver clutch law holds the angle when stuck.
+        // A change of mode clears the slip direction and overload history.
+        setLinearClutch(id, enabled) {
+            check(typeof enabled === "boolean" && wasm.shaft_linear_clutch(index(id, counts.links), +enabled));
+        },
+        // A minus B in radians and rad/s, N·m on A and the last step's mode.
+        linearClutchState(id) {
+            const size = wasm.shaft_linear_clutch_state(index(id, counts.links));
+            check(size === 4);
+            const [angle, speed, reaction, slipping] = geometryResult(wasm, size);
+            return { angle, speed, reaction, slipping: slipping === 1 };
         },
         setModulation(id, value) {
             check(Number.isFinite(value) && value >= 0 && value <= 1 && wasm.shaft_modulation(index(id, counts.links), value));
@@ -8070,17 +8127,83 @@ export async function createTensorTools(source) {
     };
 }
 
+function quaternionTuple(v, n) {
+    check((Array.isArray(v) || ArrayBuffer.isView(v)) && v.length === n);
+    const result = Array.from(v);
+    check(result.length === n);
+    return result;
+}
+
+// Arithmetic keeps the supplied WXYZ signs and lengths. Direct ChQuaternion
+// Cardan conversions use atan2, with XYZ = roll, pitch, yaw and ZYX = pitch,
+// roll, yaw. Use createRotation for the matrix-based angle conventions.
+export async function createQuaternionOps(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.quaternion_op === "function");
+    const q = a => quaternionTuple(a, 4);
+    const v = a => quaternionTuple(a, 3);
+    function run(mode, ...args) {
+        writeVectors(wasm, wasm.mesh_values, ...args);
+        return Array.from(geometryResult(wasm, wasm.quaternion_op(mode)));
+    }
+    const names = ["ZERO", "IDENTITY",
+        "ROTATE_Y_TO_X", "ROTATE_Y_TO_Z", "ROTATE_X_TO_Y",
+        "ROTATE_X_TO_Z", "ROTATE_Z_TO_Y", "ROTATE_Z_TO_X",
+        "FLIP_AROUND_X", "FLIP_AROUND_Y", "FLIP_AROUND_Z"];
+    const raw = run(31);
+    check(raw.length === 4 * names.length);
+    const constants = Object.freeze(Object.fromEntries(names.map((name, i) =>
+        [name, Object.freeze(raw.slice(4*i, 4*i+4))])));
+    return {
+        constants,
+        negate: a => run(0, q(a)),
+        add: (a, b) => run(1, q(a), q(b)),
+        subtract: (a, b) => run(2, q(a), q(b)),
+        multiply: (a, b) => run(3, q(a), q(b)),
+        followedBy: (a, b) => run(4, q(a), q(b)),
+        componentDiv: (a, b) => run(5, q(a), q(b)),
+        scale: (a, s) => run(6, q(a), [s]),
+        divide: (a, s) => run(7, q(a), [s]),
+        dot: (a, b) => run(8, q(a), q(b))[0],
+        norm: a => run(9, q(a))[0],
+        normSquared: a => run(10, q(a))[0],
+        normInf: a => run(11, q(a))[0],
+        normalized: a => run(12, q(a)),
+        conjugate: a => run(13, q(a)),
+        inverse: a => run(14, q(a)),
+        compare(a, b) {
+            const [equal, less, lessEqual, greater, greaterEqual] = run(15, q(a), q(b)).map(Boolean);
+            return { equal, less, lessEqual, greater, greaterEqual };
+        },
+        equalsWithin: (a, b, tol) => Boolean(run(16, q(a), q(b), [tol])[0]),
+        rotate: (a, direction) => run(20, q(a), v(direction)),
+        rotateBack: (a, direction) => run(21, q(a), v(direction)),
+        axes(a) {
+            const data = run(22, q(a));
+            return [data.slice(0, 3), data.slice(3, 6), data.slice(6)];
+        },
+        fromRotationVector: vector => run(23, v(vector)),
+        rotationVector: a => run(24, q(a)),
+        fromAngleAxis: (angle, axis) => run(25, [angle], v(axis)),
+        angleAxis(a) {
+            const [angle, ...axis] = run(26, q(a));
+            return { angle, axis };
+        },
+        fromCardanXYZ: angles => run(27, v(angles)),
+        cardanXYZ: a => run(28, q(a)),
+        fromCardanZYX: angles => run(29, v(angles)),
+        cardanZYX: a => run(30, q(a)),
+    };
+}
+
 // Scalar-first quaternion derivatives. Velocity is in rad/s, acceleration in rad/s².
 export async function createQuaternionRates(source) {
     const wasm = await instantiate(source);
     check(typeof wasm.quaternion_rate === "function");
-    function tuple(v, n) {
-        check((Array.isArray(v) || ArrayBuffer.isView(v)) && v.length === n);
-        return Array.from(v);
-    }
     function convert(mode, rotation, first, second) {
         const width = mode === 4 ? 4 : 3;
-        writeVectors(wasm, wasm.mesh_values, tuple(rotation, 4), tuple(first, width), tuple(second, width));
+        writeVectors(wasm, wasm.mesh_values, quaternionTuple(rotation, 4),
+            quaternionTuple(first, width), quaternionTuple(second, mode === 5 ? 2 : width));
         const values = Array.from(geometryResult(wasm, wasm.quaternion_rate(mode)));
         const rates = i => ({ velocity: values.slice(i, i + 3), acceleration: values.slice(i + 3, i + 6) });
         return {
@@ -8090,14 +8213,77 @@ export async function createQuaternionRates(source) {
     }
     return {
         rotationFromImaginary(v) {
-            writeVectors(wasm, wasm.mesh_values, tuple(v, 3));
+            writeVectors(wasm, wasm.mesh_values, quaternionTuple(v, 3));
             return Array.from(geometryResult(wasm, wasm.quaternion_rate(0)));
         },
+        fromAngleAxis: (q, axis, speed, acceleration) => convert(5, q, axis, [speed, acceleration]),
         fromParent: (q, velocity, acceleration) => convert(1, q, velocity, acceleration),
         fromLocal: (q, velocity, acceleration) => convert(2, q, velocity, acceleration),
         fromImaginary: (q, first, second) => convert(3, q, first, second),
         fromDerivatives: (q, dt, dt2) => convert(4, q, dt, dt2),
     };
+}
+
+// Read one named ChVector3d, ChQuaterniond, ChFrame or ChFrameMoving.
+// Moving values preserve both raw quaternion derivatives. Additional
+// parent and local angular rates are derived from them, in rad/s and rad/s².
+export async function loadMathArchive(source, text) {
+    check(typeof text === "string" && text.length <= 4 * 1024 * 1024 && !/[\uD800-\uDFFF]/u.test(text));
+    const wasm = await geometryInput(source, text);
+    check(typeof wasm.math_archive_read === "function");
+    const [size, ...data] = geometryResult(wasm, wasm.math_archive_read());
+    check(Number.isInteger(size) && size > 0 && size <= 1024);
+    const name = new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+        new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+    if (data.length === 3) return { name, kind: "vector", value: data };
+    if (data.length === 4) return { name, kind: "quaternion", value: data };
+    const pose = { position: data.slice(0, 3), rotation: data.slice(3, 7) };
+    if (data.length === 7) return { name, kind: "frame", value: pose };
+    check(data.length === 33);
+    const rates = i => ({ velocity: data.slice(i, i + 3), acceleration: data.slice(i + 3, i + 6) });
+    return {
+        name, kind: "movingFrame",
+        value: {
+            ...pose, velocity: data.slice(7, 10), rotationDt: data.slice(10, 14),
+            acceleration: data.slice(14, 17), rotationDt2: data.slice(17, 21),
+        },
+        parent: rates(21), local: rates(27),
+    };
+}
+
+// Moving frames may supply parent-axis angularVelocity and angularAcceleration
+// in place of rotationDt and rotationDt2. These representations cannot be mixed.
+export async function writeMathArchive(source, name, kind, value) {
+    check(typeof name === "string" && name.length <= 1024 && !/[\uD800-\uDFFF]/u.test(name));
+    function tuple(v, n) {
+        check((Array.isArray(v) || ArrayBuffer.isView(v)) && v.length === n);
+        const out = Array.from(v);
+        check(out.length === n && out.every(Number.isFinite));
+        return out;
+    }
+    let fields;
+    if (kind === "vector" || kind === "quaternion") {
+        fields = [tuple(value, kind === "vector" ? 3 : 4)];
+    } else {
+        check((kind === "frame" || kind === "movingFrame") && value && typeof value === "object");
+        const { position, rotation, ...motion } = value;
+        fields = [tuple(position, 3), tuple(rotation, 4)];
+        if (kind === "frame") {
+            check(Object.keys(motion).length === 0);
+        } else {
+            const derivatives = Object.hasOwn(motion, "rotationDt");
+            const width = derivatives ? 4 : 3;
+            check(Object.keys(motion).length === 4);
+            fields.push(tuple(motion.velocity, 3), tuple(derivatives ? motion.rotationDt : motion.angularVelocity, width),
+                tuple(motion.acceleration, 3), tuple(derivatives ? motion.rotationDt2 : motion.angularAcceleration, width));
+        }
+    }
+    const wasm = await geometryInput(source, name);
+    check(typeof wasm.math_archive_write === "function");
+    writeVectors(wasm, wasm.mesh_values, ...fields);
+    const size = wasm.math_archive_write();
+    check(size > 0);
+    return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
 }
 
 // Load a ChArchiveJSON document. Edits affect its initial conditions and
@@ -9021,6 +9207,10 @@ export async function solveAdmmContacts(source, inverseMass, freeVelocity, rows,
 // matrix. Supply blocks in DOF order, for example one 6x6 per rigid body.
 // The constraint layout and solve options are the same as solveAdmmContacts.
 export async function solveAdmmBlocks(source, blocks, freeVelocity, rows, options = {}) {
+    return solveAdmm(source, packAdmmBlocks(blocks, freeVelocity), freeVelocity, rows, options, true);
+}
+
+function packAdmmBlocks(blocks, freeVelocity) {
     check(Array.isArray(blocks) && blocks.length > 0 && blocks.length <= 100000);
     let n = 0, words = 0;
     for (const block of blocks) {
@@ -9039,10 +9229,10 @@ export async function solveAdmmBlocks(source, blocks, freeVelocity, rows, option
             packed[at++] = block[i];
         }
     }
-    return solveAdmm(source, packed, freeVelocity, rows, options, true);
+    return packed;
 }
 
-async function solveAdmm(source, inverseMass, freeVelocity, rows, options, blocks) {
+async function solveAdmm(source, inverseMass, freeVelocity, rows, options, blocks, instance) {
     check(Object.prototype.toString.call(options) === "[object Object]");
     const { maxIterations = 50, primalTolerance = 1e-6, dualTolerance = 1e-6, rho = 0.1,
         sigma = 1e-6, rhoBilaterals = 1e-9, warmVelocity, adaptive = true, acceleration = "basic",
@@ -9064,7 +9254,7 @@ async function solveAdmm(source, inverseMass, freeVelocity, rows, options, block
         stepSettings = [each, threshold, maxFactor];
     }
     const { wasm, n, size, entries, contacts } =
-        await projectedInput(source, inverseMass, freeVelocity, rows, friction, maxIterations, "admm", warmVelocity, blocks);
+        await projectedInput(source, inverseMass, freeVelocity, rows, friction, maxIterations, "admm", warmVelocity, blocks, instance);
     const args = [n, size, entries, contacts, maxIterations, primalTolerance, dualTolerance, rho, sigma, policy ?? adaptive];
     let solve = acceleration === "basic" ? wasm.solve_admm_contacts : wasm.solve_admm_nesterov;
     if (precondition || blocks || stepSettings) {
@@ -9090,6 +9280,68 @@ async function solveAdmm(source, inverseMass, freeVelocity, rows, options, block
     return {
         iterations: data[0], primal: data[1], dual: data[2], converged: Boolean(data[3]),
         velocity: data.subarray(4, 4 + n), lambda: data.subarray(4 + n),
+    };
+}
+
+// A sequence owns the previous ADMM solution in one Wasm instance.
+// Pass keys = { bilateral: [id, ...], contacts: [{ id, basis: [N,U,V] }, ...] }.
+// IDs are stable unsigned 32-bit integers, unique within each category.
+// Supply orthonormal world-space impulse directions on the same body even
+// when N or either tangent changes. Use a fresh ID for a new witness.
+// Reset before changing DOF order. Only successful calls advance the cache.
+export async function createAdmmSequence(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.admm_warm_prepare === "function" && typeof wasm.admm_warm_capture === "function");
+    let busy = false;
+    async function run(blocks, mass, free, rows, keys, options) {
+        check(!busy);
+        busy = true;
+        try {
+            check(Object.prototype.toString.call(keys) === "[object Object]");
+            const { bilateral = [], contacts = [], ...unknown } = keys;
+            check(Object.keys(unknown).length === 0 && Array.isArray(bilateral) && Array.isArray(contacts));
+            check(Array.isArray(rows) && rows.length <= 256 && bilateral.length + 3 * contacts.length === rows.length);
+            check(Object.prototype.toString.call(options) === "[object Object]" && options.warmVelocity === undefined);
+            check((options.friction?.length ?? 0) === contacts.length);
+            const n = diagonalSize(free, free);
+            const words = bilateral.map(id => index(id, 2 ** 32));
+            for (const key of contacts) {
+                check(Object.prototype.toString.call(key) === "[object Object]");
+                const { id, basis, ...extra } = key;
+                check(Object.keys(extra).length === 0 && Array.isArray(basis) && basis.length === 3);
+                words.push(index(id, 2 ** 32), ...vector(basis[0]), ...vector(basis[1]), ...vector(basis[2]));
+            }
+            const dimensions = [n, bilateral.length, contacts.length];
+            const put = doubleWriter(wasm, words.length);
+            for (const word of words) put(word);
+            const count = wasm.admm_warm_prepare(...dimensions);
+            check(count === 0 || count === n + rows.length);
+            const previous = count ? geometryResult(wasm, count) : undefined;
+            const seed = previous ? previous.subarray(n) : new Float64Array(rows.length);
+            const seeded = rows.map((row, i) => {
+                check(Object.prototype.toString.call(row) === "[object Object]");
+                return { ...row, lambda: seed[i] };
+            });
+            const inverse = blocks ? packAdmmBlocks(mass, free) : mass;
+            const settings = { ...options, warmVelocity: previous?.subarray(0, n) };
+            const result = await solveAdmm(source, inverse, free, seeded, settings, blocks, wasm);
+            const save = doubleWriter(wasm, words.length + n + rows.length);
+            for (const word of words) save(word);
+            for (const v of result.velocity) save(v);
+            for (const value of result.lambda) save(value);
+            check(wasm.admm_warm_capture(...dimensions) === 1);
+            return { ...result, seed };
+        } finally {
+            busy = false;
+        }
+    }
+    return {
+        solveContacts: (mass, free, rows, keys, options = {}) => run(false, mass, free, rows, keys, options),
+        solveBlocks: (mass, free, rows, keys, options = {}) => run(true, mass, free, rows, keys, options),
+        reset() {
+            check(!busy);
+            wasm.admm_warm_reset();
+        },
     };
 }
 

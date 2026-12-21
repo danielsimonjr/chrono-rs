@@ -209,3 +209,75 @@ pub fn triangle_sweep(
     }
     Ok(first.is_finite().then_some(first))
 }
+
+// Closest core pair for a separated sample. An intersecting pair need not
+// have a unique normal; return no witness rather than inventing one.
+pub(crate) fn closest_triangle_cores(first: Face, second: Face) -> Option<[Vec3; 2]> {
+    use super::{triangle_projection, TriangleProjection};
+    let base = first[0];
+    let a = first.map(|p| p - base);
+    let b = second.map(|p| p - base);
+    let size = a.into_iter().chain(b).map(Vec3::norm).fold(0., f64::max);
+    if !size.is_normal() {
+        return None;
+    }
+    let scale = binary_scale(size);
+    let a = a.map(|p| p / scale);
+    let b = b.map(|p| p / scale);
+    let mut best = None;
+    let mut distance = f64::INFINITY;
+    let mut consider = |pa: Vec3, pb: Vec3| {
+        let d = (pb - pa).norm();
+        if d < distance {
+            distance = d;
+            best = Some([pa, pb]);
+        }
+    };
+    for (face, other, reverse) in [(a, b, false), (b, a, true)] {
+        let n = normal(face).ok()?;
+        for (p, edge) in edges(other) {
+            if prism(face, n, p, edge, 0.).is_finite() {
+                return None;
+            }
+            let delta = match triangle_projection(&face, p, n)? {
+                TriangleProjection::Face(h) => n * h,
+                TriangleProjection::Boundary(_, v) => v,
+            };
+            if reverse {
+                consider(p, p - delta);
+            } else {
+                consider(p - delta, p);
+            }
+        }
+    }
+    // Endpoint minima are already covered. Only interior minima on
+    // nonparallel edge pairs remain.
+    for (p, u) in edges(a) {
+        for (q, v) in edges(b) {
+            let cross = u.cross(v);
+            let length = cross.norm();
+            if !length.is_normal() {
+                continue;
+            }
+            let n = cross / length;
+            let s = (q - p).dot(v.cross(n)) / length;
+            let t = (q - p).dot(u.cross(n)) / length;
+            if (0.0..=1.).contains(&s) && (0.0..=1.).contains(&t) {
+                consider(p + s * u, q + t * v);
+            }
+        }
+    }
+    let [pa, pb] = best?;
+    // The distance vector must support both triangles. Very close cores
+    // or ill-conditioned features can leave the direction indeterminate.
+    if distance <= 128. * f64::EPSILON {
+        return None;
+    }
+    let d = pb - pa;
+    if a.iter().any(|p| (*p - pa).dot(d) > 128. * f64::EPSILON)
+        || b.iter().any(|p| (*p - pb).dot(d) < -128. * f64::EPSILON)
+    {
+        return None;
+    }
+    Some([base + pa * scale, base + pb * scale])
+}

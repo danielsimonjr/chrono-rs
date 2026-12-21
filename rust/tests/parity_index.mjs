@@ -1,5 +1,6 @@
 // Exercise the inventory checker without depending on a full C++ checkout.
 import assert from "node:assert/strict";
+import { declarationCount, fileRows, sourceArea } from "../parity-files.mjs";
 import { csv, sourceIndex } from "../parity-index.mjs";
 
 const inventory = new Map([
@@ -32,3 +33,25 @@ assert.throws(() => read(input.replace("tests/test.mjs", "tests/test.rs")), /Inv
 assert.throws(() => read(input.replace("—<br>—", "[Native](tests/test.rs)<br>—")), /Unexpected tests/);
 assert.throws(() => read(input.replace("Test.", "")), /Missing source or proposed check/);
 assert.throws(() => read(input.replace("src/chrono/", "src/../chrono/")), /Missing file/);
+
+assert.equal(sourceArea("src/chrono/physics/ChShaftsClutch.h"), "physics, shafts and hydraulics");
+assert.equal(sourceArea("src/chrono/physics/ChContactNSC.h"), "collision, physics contact");
+assert.equal(sourceArea("src/chrono_vehicle/wheeled_vehicle/tire/ChFialaTire.cpp"), "chrono_vehicle, tires and terrain");
+assert.equal(sourceArea("src/chrono_vehicle/fmi/ChVehicleFMI.h"), "chrono_fmi, chrono_vehicle/fmi");
+assert.equal(sourceArea("src/chrono_fsi/tdpf/ChFsiFluidSystemTDPF.cpp"), "chrono_fsi/tdpf");
+const path = "src/chrono/core/ChValue.h";
+const mapped = new Map([[path, [{ name: "core-a", rust: "rust/src/math.rs" },
+    { name: "core-b", rust: "rust/src/math.rs" }]]]);
+const audit = "name\tline\trust\tjs\tevidence\nangle()\t1\trust/src/function.rs\tangle\tmissing\n";
+const count = header => declarationCount(audit, header, p => files.has(p));
+assert.equal(count("double angle() const;"), 1);
+assert.equal(count(undefined), 1);
+assert.throws(() => count("double value() const;"), /Check declaration/);
+assert.throws(() => declarationCount(audit, undefined, () => false), /Check paths/);
+const audits = new Map([[path, { file: "a.tsv", count: 1 }]]);
+const list = paths => fileRows(paths, inventory, mapped, audits);
+assert.deepEqual(list(["src/chrono/CMakeLists.txt", path]), [[path, "P0", "Partial", "Core",
+    "core, functions", "rust/src/math.rs", "core-a core-b", "a.tsv", "1"]]);
+assert.throws(() => list([path, path]), /Duplicate file/);
+assert.throws(() => list([]), /absent from Git index/);
+assert.throws(() => list(["src/chrono_new/ChValue.cpp"]), /No PARITY.md/);

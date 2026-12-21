@@ -1,9 +1,14 @@
-//! Isotropic heat conduction following ChContinuumThermal and
-//! ChElementTetraCorot_4_P. Linear tetrahedra use lumped heat capacity,
-//! prescribed nodal temperatures and persistent nodal heat sources.
+//! Isotropic heat conduction on linear tetrahedra with persistent nodal powers.
+//! The ChElementTetraCorot_4_P path uses lumped capacity. The optional
+//! [ThermalMesh::step_implicit] path follows ChFEModelThermal with consistent
+//! capacity and temperature-dependent conductivity.
 //! Exterior surfaces are insulated unless loaded or held at temperature.
 
+mod implicit;
+pub use implicit::ImplicitHeatStep;
+
 use crate::{
+    functions::Interpolator,
     linear::{CsrMatrix, LinearError, SparseLu},
     math::Vec3,
     tetra::shape_gradients,
@@ -33,26 +38,27 @@ struct Element {
     nodes: [usize; 4],
     gradients: [Vec3; 4],
     conductivity: f64,
+    curve: Option<Interpolator>,
     volume: f64,
     nodal_capacity: f64,
 }
 
 impl Element {
-    fn flux(&self, temperatures: [f64; 4]) -> Vec3 {
+    fn gradient(&self, temperatures: [f64; 4]) -> Vec3 {
         let mut gradient = Vec3::ZERO;
         for (&value, &g) in temperatures.iter().zip(&self.gradients).skip(1) {
             gradient += g * (value - temperatures[0]);
         }
-        -self.conductivity * gradient
+        gradient
     }
 }
 
 /// Quantities for the accepted backward Euler step, in input node order.
 #[derive(Debug, Clone)]
 pub struct HeatBalance {
-    /// Nodal temperature rates in K/s. Free rates use the solver increment
-    /// before rounding into the new temperature. Fixed rates use the
-    /// prescribed temperature change.
+    /// Nodal temperature rates in K/s. The lumped path uses the free
+    /// increments and prescribed changes. The consistent path uses the
+    /// difference of converged and initial temperatures.
     pub rates: Vec<f64>,
     /// Nodal residual C ΔT/dt + K T − P, in watts. Positive values at
     /// fixed nodes are heat supplied by their temperature reservoirs.
@@ -119,6 +125,7 @@ impl ThermalMesh {
             nodes,
             gradients,
             conductivity,
+            curve: None,
             volume,
             nodal_capacity,
         });
@@ -169,10 +176,12 @@ impl ThermalMesh {
         heat.is_finite().then_some(heat).ok_or(Error::NonFinite)
     }
 
-    /// Fourier heat flux in W/m², constant inside each linear element.
+    /// Mean Fourier heat flux in W/m². This is constant in the element
+    /// when conductivity is independent of temperature.
     pub fn heat_flux(&self, element: usize) -> Option<Vec3> {
         let e = self.elements.get(element)?;
-        let flux = e.flux(e.nodes.map(|id| self.nodes[id].temperature));
+        let t = e.nodes.map(|id| self.nodes[id].temperature);
+        let flux = -e.mean_conductivity(t).ok()? * e.gradient(t);
         flux.is_finite().then_some(flux)
     }
 
@@ -268,7 +277,7 @@ impl ThermalMesh {
         }
         let mut reactions: Vec<_> = self.nodes.iter().map(|n| -n.power).collect();
         for e in &self.elements {
-            let flux = e.flux(e.nodes.map(|i| next[i]));
+            let flux = -e.conductivity * e.gradient(e.nodes.map(|i| next[i]));
             for (i, g) in e.nodes.into_iter().zip(e.gradients) {
                 reactions[i] += e.nodal_capacity * rates[i] - e.volume * g.dot(flux);
             }
@@ -311,6 +320,10 @@ impl ThermalMesh {
         if dt.is_some_and(|h| !h.is_finite() || h <= 0.) {
             return Err(Error::InvalidStep);
         }
+        // This constant-material solve cannot use the nonlinear tangent.
+        if self.elements.iter().any(|e| e.curve.is_some()) {
+            return Err(Error::InvalidMaterial);
+        }
         let cached = self
             .direct
             .as_ref()
@@ -331,7 +344,7 @@ impl ThermalMesh {
         }
         let mut entries = Vec::new();
         for e in &self.elements {
-            let flux = e.flux(e.nodes.map(|i| temperatures[i]));
+            let flux = -e.conductivity * e.gradient(e.nodes.map(|i| temperatures[i]));
             for (&i, &gi) in e.nodes.iter().zip(&e.gradients) {
                 let Some(r) = row[i] else { continue };
                 rhs[r] += e.volume * gi.dot(flux);

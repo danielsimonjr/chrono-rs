@@ -1,6 +1,6 @@
 //! Compliant gear graph with one ChShaftsClutch using Chrono's direct solver
 //! stick/slip decisions. This is distinct from the bounded velocity impulse
-//! in [super::advance]. All angles are unwrapped, in radians.
+//! of [Link::Clutch]. All angles are unwrapped, in radians.
 use super::{gear_pair::HhtStep, GearMesh, GearState, Link, Shaft};
 use crate::dense::{Cholesky, MAX_DOF};
 
@@ -46,9 +46,7 @@ pub struct GearNetwork {
     capacity: f64,
     alpha: f64,
     report: NetworkReport,
-    direction: i8,
-    overload: i8,
-    lock: Option<f64>,
+    control: super::ClutchControl,
 }
 
 impl GearNetwork {
@@ -111,9 +109,7 @@ impl GearNetwork {
                 kinetic,
                 ..Default::default()
             },
-            direction: 0,
-            overload: 0,
-            lock: None,
+            control: super::ClutchControl::default(),
         })
     }
 
@@ -143,38 +139,6 @@ impl GearNetwork {
         Some((m.state, [ratio * m.multiplier, -m.multiplier]))
     }
 
-    // Called once before predicting the end state. The slip direction is
-    // latched until relative speed stops or changes sign.
-    fn decide(&mut self, limit: f64) {
-        let old = self.report;
-        let slipping = if limit == 0. || self.direction == 0 {
-            self.direction = if old.speed < 0. { -1 } else { 1 };
-            limit == 0. || old.speed != 0.
-        } else if old.slipping {
-            old.speed * f64::from(self.direction) > 0.
-        } else {
-            let side = if old.reactions[0] > limit {
-                1
-            } else if old.reactions[0] < -limit {
-                -1
-            } else {
-                0
-            };
-            let repeated = side != 0 && self.overload == side;
-            if repeated {
-                self.direction = -side;
-            }
-            self.overload = side;
-            repeated
-        };
-        if slipping {
-            self.overload = 0;
-            self.lock = None;
-        } else if self.lock.is_none() {
-            self.lock = Some(old.angle);
-        }
-    }
-
     /// Advance by dt seconds with one torque per shaft and modulation in
     /// `[0,1]`. Invalid commands or a failed solve leave all history intact.
     pub fn step(&mut self, dt: f64, torques: &[f64], modulation: f64) -> Option<NetworkReport> {
@@ -188,7 +152,8 @@ impl GearNetwork {
         }
         let mut next = self.clone();
         let limit = modulation * self.capacity;
-        next.decide(limit);
+        next.control
+            .decide(limit, self.report.angle, self.report.speed);
         let n = self.shafts.len();
         let mut rhs = torques.to_vec();
         let mut matrix = vec![0.; n * n];
@@ -240,7 +205,7 @@ impl GearNetwork {
             j[b] = -1.;
         }
         let response = factor.solve(&j).ok()?;
-        let (effort, reaction) = if let Some(angle) = next.lock {
+        let (effort, reaction) = if let Some(angle) = next.control.lock {
             // Enforce the end-angle equality by a scalar Schur complement.
             // The converged HHT reaction includes the previous multiplier.
             let error = next.shafts[a].angle - next.shafts[b].angle - angle;
@@ -254,7 +219,7 @@ impl GearNetwork {
                 (effort + self.alpha * self.report.reactions[0]) / weight,
             )
         } else {
-            let load = -f64::from(next.direction) * limit;
+            let load = -f64::from(next.control.direction) * limit;
             (load, load)
         };
         let mut work = self.report.applied_work;
@@ -296,8 +261,9 @@ impl GearNetwork {
         {
             return None;
         }
+        next.control.reaction = reaction;
         next.report = NetworkReport {
-            slipping: next.lock.is_none(),
+            slipping: next.control.lock.is_none(),
             angle,
             speed,
             reactions: [reaction, -reaction],

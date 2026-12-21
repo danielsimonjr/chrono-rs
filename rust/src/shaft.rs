@@ -82,6 +82,15 @@ pub enum Link {
         /// Highest (lowest when backward) relative angle reached, in radians.
         record: Option<f64>,
     },
+    /// Direct-solver clutch with a stick/slip decision at the start of each step.
+    /// Enable with [checkpoint::Train::set_linear_clutch].
+    ControlledClutch {
+        a: usize,
+        b: usize,
+        capacity: f64,
+        modulation: f64,
+        control: ClutchControl,
+    },
     /// Symmetric friction torque limit in N·m, multiplied by modulation between zero and one.
     Clutch {
         a: usize,
@@ -223,7 +232,7 @@ pub enum Error {
     Overflow,
 }
 
-/// Step shafts and commit freewheel records only on success. Returns the
+/// Step shafts and commit freewheel and linear clutch records only on success. Returns the
 /// same per-link reaction multipliers as [step].
 pub fn advance(shafts: &mut [Shaft], links: &mut [Link], dt: f64) -> Result<Vec<f64>, Error> {
     advance_train(shafts, links, &[], &[], dt, None)
@@ -301,6 +310,12 @@ impl checkpoint::Train {
     }
 }
 
+#[derive(Default)]
+struct Updates {
+    ratchets: Vec<(usize, f64)>,
+    clutches: Vec<(usize, ClutchControl)>,
+}
+
 fn advance_train(
     shafts: &mut [Shaft],
     links: &mut [Link],
@@ -309,9 +324,15 @@ fn advance_train(
     dt: f64,
     driver: Option<crate::coupled::Driver<'_>>,
 ) -> Result<Vec<f64>, Error> {
-    let mut updates = Vec::new();
+    let mut updates = Updates::default();
     let reactions = solve(shafts, links, converters, engines, dt, &mut updates, driver)?;
-    for (i, angle) in updates {
+    for (i, mut next) in updates.clutches {
+        if let Link::ControlledClutch { control, .. } = &mut links[i] {
+            next.reaction = reactions[i];
+            *control = next;
+        }
+    }
+    for (i, angle) in updates.ratchets {
         if let Link::Freewheel { record, .. } = &mut links[i] {
             *record = Some(angle);
         }
@@ -320,13 +341,13 @@ fn advance_train(
 }
 
 /// Advance coupled shafts by dt seconds without changing link history.
-/// Use [advance] for trains containing ratchets. Returns the reaction multiplier
+/// Use [advance] for trains containing ratchets or linear clutches. Returns the reaction multiplier
 /// per link in N·m. For two-shaft links, the torque on B is minus the
 /// multiplier and the torque on A is the multiplier times the gear ratio
 /// (one for all non-gear pairs). Use [Link::planetary_torques] for three-shaft links.
 /// Fully grounded links return zero. Errors leave all shafts unchanged.
 pub fn step(shafts: &mut [Shaft], links: &[Link], dt: f64) -> Result<Vec<f64>, Error> {
-    solve(shafts, links, &[], &[], dt, &mut Vec::new(), None)
+    solve(shafts, links, &[], &[], dt, &mut Updates::default(), None)
 }
 
 // Backward Euler for ChShaftsTorsionSpringDamper and elastic gears:
@@ -362,7 +383,7 @@ fn solve(
     converters: &[converter::Converter],
     engines: &[engine::Engine],
     dt: f64,
-    updates: &mut Vec<(usize, f64)>,
+    updates: &mut Updates,
     driver: Option<crate::coupled::Driver<'_>>,
 ) -> Result<Vec<f64>, Error> {
     if !dt.is_finite() || dt <= 0.0 {
@@ -452,7 +473,7 @@ fn solve(
             }
             Link::Freewheel { a, b, forward, .. } => {
                 let (record, gap) = link.freewheel_state(shafts).ok_or(Error::InvalidLink(i))?;
-                updates.push((i, record));
+                updates.ratchets.push((i, record));
                 // Require the predicted angle to stay on the allowed side
                 // of the tooth. Keep the row oriented A-B in both cases so
                 // its signed reaction is always the torque exerted on A.
@@ -544,6 +565,46 @@ fn solve(
                     elastic_row(a, b, ratio, slip, stiffness, damping, dt)?,
                 )
             }
+            Link::ControlledClutch {
+                a,
+                b,
+                capacity,
+                modulation,
+                mut control,
+            } => {
+                if a >= shafts.len()
+                    || b >= shafts.len()
+                    || a == b
+                    || !capacity.is_finite()
+                    || capacity < 0.
+                    || !(0.0..=1.).contains(&modulation)
+                    || !control.valid()
+                {
+                    return Err(Error::InvalidLink(i));
+                }
+                let (angle, speed) =
+                    linear_clutch::relative(shafts[a], shafts[b]).ok_or(Error::Overflow)?;
+                let limit = capacity * modulation;
+                control.decide(limit, angle, speed);
+                updates.clutches.push((i, control));
+                if shafts[a].fixed && shafts[b].fixed {
+                    continue;
+                }
+                if let Some(held) = control.lock {
+                    // ChShaftsClutch::LoadConstraintJacobians regularizes a
+                    // stuck direct-solver row in proportion to inverse inertia.
+                    let bias = ((angle - held) / dt).clamp(-0.6, 0.6);
+                    let mut row = Constraint::bilateral(vec![(a, 1.), (b, -1.)], bias);
+                    row.compliance = 1e-8 * (inverse[a] + inverse[b]);
+                    (a, b, row)
+                } else {
+                    let torque = -f64::from(control.direction) * limit;
+                    apply(a, torque)?;
+                    apply(b, -torque)?;
+                    reactions[i] = torque;
+                    continue;
+                }
+            }
             Link::Clutch {
                 a,
                 b,
@@ -605,7 +666,7 @@ fn solve(
     }
     // Include both endpoints even when a single step crosses many teeth.
     // Check the trial state before committing any shaft or link changes.
-    for (index, extreme) in updates {
+    for (index, extreme) in &mut updates.ratchets {
         let mut trial = links[*index];
         if let Link::Freewheel {
             a,
@@ -628,6 +689,8 @@ fn solve(
     Ok(reactions)
 }
 
+mod linear_clutch;
+pub use linear_clutch::{ClutchControl, LinearClutchState};
 pub mod automatic;
 pub mod checkpoint;
 pub mod converter;

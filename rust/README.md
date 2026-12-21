@@ -377,6 +377,16 @@ includes negative residuals for the normal and spin rows. With positive
 rolling resistance and zero spinning resistance, Chrono retains the
 trial spin impulse without projecting it.
 
+### Reusing impulses after contact changes
+
+`createAdmmSequence(source)` provides `solveContacts`, `solveBlocks` and `reset`.
+Pass masses, free velocities, rows, keys and options to each solve. Rust callers
+can use `AdmmWarmStart`. Supply stable joint and witness keys and consistent
+world-space bases on the same body side. The next solve transfers each retained
+contact impulse into its new basis and starts new or reappearing contacts at
+zero. Reset after changing the order of the velocity variables. Applications
+are responsible for identifying matching witnesses.
+
 ### Solve contact rows independently
 
 Use `world.solveContactRows(inverseMass, freeVelocity, rows, friction, options)` to test a coupled Barzilai–Borwein solve without advancing the world or replacing its diagnostics. For example, this unit mass approaches a surface at 1 m/s and slides tangentially at 3 m/s.
@@ -440,6 +450,18 @@ Read the coefficients with `world.contactCompliance(id)`. In Rust use `Body::com
 Both NSC solvers combine coefficients in single precision as Chrono does. For timestep h and damping time α, an active compliance C contributes C / [h(h + α)] to its constraint diagonal. Positive normal compliance replaces fractional penetration recovery with overlap / (h + α), capped at `maxRecoverySpeed`. Tangential compliance also requires positive normal compliance. A rebound above the speed threshold disables both linear terms for that step. Angular compliance requires angular resistance rows and remains active during rebound.
 
 Run `node incline.mjs > incline.csv` to compare 15° and 35° inclines with friction coefficient 0.5. The first block should stick. The second should accelerate downhill at about 1.609 m/s². The example starts with a 10 µm overlap and disables recovery to isolate friction.
+
+### Predicting impact between mesh bodies
+
+`world.meshImpact(first, second, dt, tolerance)` and Rust `System::mesh_impact`
+query the first hit of two indexed meshes under constant world velocities.
+The bodies need a positive combined sweep radius. The time tolerance is a
+fraction of the horizon and defaults to `1e-9` in JavaScript. The returned
+`lower` and `upper` are seconds from the current state. The result includes
+face indices and both center-of-mass poses at `upper`. Where the closest
+points define a normal, the witness gives surface points, a normal from A to B,
+depth and the velocity of B relative to A. The query respects collision filters
+and speed limits. It ignores changes from forces and leaves the world untouched.
 
 ### Continuous translation of triangles and meshes
 
@@ -766,6 +788,21 @@ Each anchor is a local offset in metres from its body's center of mass. Defaults
 
 Rust provides `System::add_hydraulic`, `set_hydraulic_command` and `hydraulic_state`. Each step applies equal and opposite forces at the anchors using the initial pressure and speed, including the moments about both centers of mass. The circuit advances by RK4 at that speed while the rigid solver handles gravity, contacts and joints. This explicit coupling is first-order overall. Halve the time step to check convergence. A failed step preserves the previous state, including when the resulting pose would empty a chamber. Standalone rigid checkpoints preserve the anchor geometry, reference length, circuit, command and fluid state. Older readers cannot load checkpoints containing hydraulic mounts.
 
+
+### Quaternion values and standalone JSON records
+
+`createQuaternionOps(source)` works on scalar-first `[w, x, y, z]` values.
+It exposes algebra, angle and rotation-vector conversions, Cardan angles and
+the named Chrono constants. Rust uses `Quat::ZERO` for the null quaternion
+and `Quat::default()` for the identity.
+
+Use `loadMathArchive(source, text)` and `writeMathArchive(source, name, kind, value)`
+to exchange one named `vector`, `quaternion`, `frame` or `movingFrame` by value.
+Rust uses `chrono_archive::MathArchive`. Standalone quaternions may have arbitrary
+finite components. Frames need unit rotations. Moving frames can preserve raw
+quaternion derivatives or be written with parent-axis angular rates.
+The reader supports version-zero double-precision Chrono JSON records in the
+tested GCC and Clang spelling. Pointer tracking and mixed records remain open.
 
 ### JSON motor archives
 
@@ -5514,6 +5551,16 @@ const { principal, directions, vonMises } = tensor.analyze(stress);
   instances to reproduce separate C++ streams. Reference draws use
   Linux libstdc++ conventions. Particle and sensor generators are unchanged.
 
+### Thermal conductivity curves
+
+`createThermalMesh` supports `setConductivityCurve(id, [[0, 0.16], [250, 0.17], [300, 0.11]])`.
+The positive conductivity varies linearly between samples and stays constant
+outside the table. Use `stepImplicit(dt, {maxIterations: 40, tolerance: 1e-8})`
+for a consistent capacity matrix and `heatFluxSamples(id)` for the four
+quadrature points. The convergence test uses the largest absolute residual
+of a free node in joules. Failure rolls back the step. Clear each curve with
+`null` before using the lumped or steady solver again.
+
 ### Curves, elements and component state
 
 Use `createLineBSpline(source, { degree, points, knots, closed })` or
@@ -5800,6 +5847,14 @@ Call `converterState(id)` with the converter ID, which is separate from gear and
 - Rust callers add `shaft::converter::Converter` values to `shaft::checkpoint::Train::converters` and use `Train::step`. Converter loads are evaluated at the start of each step before solving gear and clutch constraints. Use small steps for low inertias or large loads.
 
 Run `node converter.mjs chrono_rs.wasm converter.bin > converter.csv` in the package. The five-second launch uses the HMMWV first gear, shaft inertias and converter maps with 80 N·m of engine torque and a lumped 30 kg·m² load. Omit the checkpoint filename or choose a new one each time. From the repository root, run `cargo run --locked --example converter -- path/to/converter.bin path/to/converter.csv` to replay the initial checkpoint and compare all recorded samples.
+
+### Modulating a linear clutch
+
+Enable `train.setLinearClutch(id, true)` before calling `setModulation(id, pedal)`.
+Inspect `linearClutchState(id)` after stepping. Angle and speed are A minus B,
+and reaction is the signed torque on A. In Rust, use `Train::step` or
+`shaft::advance` to retain the captured lock angle and slip history.
+Changing modes clears this history.
 
 ### One-way clutches and ratchets
 
