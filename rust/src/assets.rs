@@ -207,3 +207,6 @@ impl VisualModel {
         })
     }
 }
+
+mod blender;
+pub use blender::BlenderExport;

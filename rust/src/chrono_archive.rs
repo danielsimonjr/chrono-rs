@@ -9,6 +9,7 @@
 
 mod body;
 mod functions;
+mod sequence;
 mod simulation;
 
 use self::{
@@ -20,6 +21,7 @@ use crate::{
     physics::Body,
     vehicle_json::Object,
 };
+pub use sequence::SequenceArchive;
 pub use simulation::Simulation;
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -1,6 +1,6 @@
 //! Scalar diffusion and electrostatics on four- and ten-node tetrahedra.
-//! Uses the gradient form of ChElementTetraCorot_4_P and a consistent
-//! capacity matrix. Boundary conditions are imposed after assembly.
+//! Uses the gradient form of ChElementTetraCorot_4_P with either consistent
+//! or lumped capacity. Boundary conditions are imposed after assembly.
 
 use crate::{
     linear::LinearError, math::Vec3, mesh_io::MeshData, quadratic, tetra::shape_gradients,
@@ -8,6 +8,17 @@ use crate::{
 use std::collections::BTreeMap;
 
 type Row = BTreeMap<usize, [f64; 2]>;
+
+/// Spatial discretization of the time derivative in a scalar diffusion problem.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CapacityMode {
+    /// Integrate the products of the shape functions.
+    #[default]
+    Consistent,
+    /// Assign each linear tetrahedron's capacity equally to its four corners,
+    /// as in `ChElementTetraCorot_4_P::ComputeKRMmatricesGlobal`.
+    Lumped,
+}
 
 fn coordinates<const N: usize>(mesh: &MeshData, ids: [usize; N]) -> Result<[Vec3; N], LinearError> {
     for (i, &id) in ids.iter().enumerate() {
@@ -54,10 +65,23 @@ fn scatter<const N: usize>(
 /// All points must participate in volume cells of a single order. Standalone
 /// triangles do not contribute. Rows retain zero entries within each cell.
 pub fn assemble(mesh: &MeshData, coefficient: f64, capacity: f64) -> Result<Vec<Row>, LinearError> {
+    assemble_with_capacity_mode(mesh, coefficient, capacity, CapacityMode::Consistent)
+}
+
+/// Like [assemble], with explicit control over the capacity matrix.
+/// Lumping requires a positive capacity and linear tetrahedra. Row sums of the quadratic
+/// shape-function products can be negative at the corners.
+pub fn assemble_with_capacity_mode(
+    mesh: &MeshData,
+    coefficient: f64,
+    capacity: f64,
+    mode: CapacityMode,
+) -> Result<Vec<Row>, LinearError> {
     if !coefficient.is_finite()
         || coefficient <= 0.
         || !capacity.is_finite()
         || capacity < 0.
+        || (mode == CapacityMode::Lumped && (capacity == 0. || !mesh.quadratic.is_empty()))
         || mesh.tetrahedra.is_empty() == mesh.quadratic.is_empty()
     {
         return Err(LinearError::InvalidInput);
@@ -72,7 +96,13 @@ pub fn assemble(mesh: &MeshData, coefficient: f64, capacity: f64) -> Result<Vec<
             for j in i..4 {
                 local[i][j] = [
                     coefficient * volume * g[i].dot(g[j]),
-                    capacity * volume / if i == j { 10. } else { 20. },
+                    match mode {
+                        CapacityMode::Consistent => {
+                            capacity * volume / if i == j { 10. } else { 20. }
+                        }
+                        CapacityMode::Lumped if i == j => capacity * volume / 4.,
+                        CapacityMode::Lumped => 0.,
+                    },
                 ];
             }
         }

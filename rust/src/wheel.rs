@@ -11,7 +11,9 @@ use crate::{
 mod checkpoint;
 mod fiala;
 mod json;
+mod rig;
 pub use fiala::FialaTire;
+pub use rig::{RigExchange, RigState, SlipActuation, SlipRig};
 
 /// Rim properties from a Chrono Wheel file. The dimensions are for display
 /// only and are both zero when the file omits visualization.
@@ -112,42 +114,41 @@ impl WheelState {
     // ChTire::DiscTerrainCollision1pt first samples below the lowest disc
     // point, then at the projection of the center onto the local road.
     fn contact(&mut self, tire: &FialaTire, axle: Vec3, terrain: &Terrain) -> Option<()> {
-        let horizontal = axle.cross(Vec3::Z);
-        if horizontal.norm() <= 1e-12 {
+        let Some(patch) = terrain
+            .disc_contact(
+                self.position,
+                axle,
+                tire.radius,
+                tire.patch.width,
+                crate::terrain::DiscMethod::Single,
+            )
+            .ok()?
+        else {
             return Some(());
-        }
-        let bottom = self.position + tire.radius * axle.cross(horizontal.normalized());
-        let surface = terrain.sample(bottom.x, bottom.y)?;
-        if self.position.z <= surface.height {
-            return Some(());
-        }
-        // Chrono measures the projected radius before normalizing the
-        // projected normal. Keep this order for cambered wheels.
-        let projected = surface.normal - axle.dot(surface.normal) * axle;
-        let scale = projected.norm();
-        if scale <= 1e-12 {
-            return Some(());
-        }
-        let direction = projected / scale;
-        let distance = (self.position - surface.point).dot(direction);
-        if !distance.is_finite() {
-            return None;
-        }
-        let depth = tire.radius * scale.min(1.) - distance.abs();
-        if depth <= 0. {
-            return Some(());
-        }
-        let point = self.position - distance * direction;
-        let patch = terrain.sample(point.x, point.y)?;
-        let normal = patch.normal;
-        let forward = axle.cross(normal);
-        if forward.norm() <= 1e-12 {
-            return Some(());
-        }
-        // Orthonormalize even when the spindle has nonzero camber.
-        let forward = forward.normalized();
+        };
+        let (force, moment) = tire.patch_wrench(patch, self.velocity, self.omega)?;
+        self.depth = patch.depth;
+        self.force = force;
+        self.moment = moment + (patch.point - self.position).cross(force);
+        self.moment.is_finite().then_some(())
+    }
+}
+
+impl FialaTire {
+    // Force and couple at the patch in world axes, before transport to the spindle.
+    fn patch_wrench(
+        &self,
+        patch: crate::terrain::DiscContact,
+        v: Vec3,
+        omega: f64,
+    ) -> Option<(Vec3, Vec3)> {
+        let crate::terrain::DiscContact {
+            depth,
+            normal,
+            forward,
+            ..
+        } = patch;
         let lateral = normal.cross(forward);
-        let v = self.velocity;
         let mut velocity = Vec3::new(v.dot(forward), v.dot(lateral), v.dot(normal));
         // A stationary pivot can retain a tiny residual speed. Dividing by
         // it would turn solver noise into saturated longitudinal and lateral
@@ -156,11 +157,10 @@ impl WheelState {
             velocity.x = 0.;
         }
         let [fx, fy, fz, my, mz] =
-            tire.contact_validated(depth, velocity, self.omega, patch.friction)?;
-        self.depth = depth;
-        self.force = forward * fx + lateral * fy + normal * fz;
-        self.moment = lateral * my + normal * mz + (patch.point - self.position).cross(self.force);
-        (self.force.is_finite() && self.moment.is_finite()).then_some(())
+            self.contact_validated(depth, velocity, omega, patch.friction)?;
+        let force = forward * fx + lateral * fy + normal * fz;
+        let moment = lateral * my + normal * mz;
+        (force.is_finite() && moment.is_finite()).then_some((force, moment))
     }
 }
 

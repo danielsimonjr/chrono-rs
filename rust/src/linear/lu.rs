@@ -2,7 +2,9 @@
 //! ChSolverSparseLU. Uses natural column order and partial row pivoting.
 use super::{CsrMatrix, LinearError};
 
+mod direct;
 mod factor;
+pub use direct::{DirectSolution, DirectSolver, FactorReport};
 mod solve;
 
 /// Reusable LU factors of a real square matrix. The original matrix may

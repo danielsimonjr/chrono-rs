@@ -174,3 +174,61 @@ pub extern "C" fn chrono_archive_step(dt: f64) -> usize {
         0
     }
 }
+
+thread_local! {
+    static SEQUENCE:RefCell<Option<crate::chrono_archive::SequenceArchive>> = const { RefCell::new(None) };
+}
+
+/// Read a standalone sequence, returning start, end and segment function IDs.
+#[no_mangle]
+pub extern "C" fn sequence_archive_read() -> usize {
+    let seq = INPUT.with_borrow(|bytes| {
+        if bytes.len() > 4 * 1024 * 1024 {
+            return None;
+        }
+        crate::chrono_archive::SequenceArchive::from_json(std::str::from_utf8(bytes).ok()?)
+    });
+    let Some(seq) = seq else { return 0 };
+    let count = DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([seq.start(), seq.end()]);
+        data.extend(seq.function_ids().iter().copied().map(f64::from));
+        data.len()
+    });
+    SEQUENCE.with(|s| s.replace(Some(seq)));
+    count
+}
+
+#[no_mangle]
+pub extern "C" fn sequence_archive_write() -> usize {
+    write_json(SEQUENCE.with_borrow(|s| s.as_ref()?.to_json()))
+}
+
+#[no_mangle]
+pub extern "C" fn sequence_archive_slope(id: u32, slope: f64) -> bool {
+    SEQUENCE.with_borrow_mut(|s| s.as_mut().is_some_and(|s| s.set_ramp_slope(id, slope)))
+}
+
+#[no_mangle]
+pub extern "C" fn sequence_archive_setup() -> bool {
+    SEQUENCE.with_borrow_mut(|s| s.as_mut().is_some_and(|s| s.setup()))
+}
+
+#[no_mangle]
+pub extern "C" fn sequence_archive_sample(x: f64) -> usize {
+    let Some(sample) = SEQUENCE.with_borrow(|s| s.as_ref()?.sample(x)) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend(sample);
+    });
+    sample.len()
+}
+
+#[no_mangle]
+pub extern "C" fn sequence_archive_weight(x: f64) -> f64 {
+    SEQUENCE
+        .with_borrow(|s| s.as_ref()?.weight(x))
+        .unwrap_or(f64::NAN)
+}

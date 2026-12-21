@@ -3661,7 +3661,13 @@ const output = grid.vtk({ displacement });
 
 ### Heat flow and electrostatics
 
-Use `grid.solveField` on imported four- or ten-node tetrahedra. Supply materials and loads explicitly. The importer ignores Abaqus step and material definitions. The separate `createThermalMesh` API still uses four-node cells.
+Use `grid.solveField` on imported four- or ten-node tetrahedra.
+Thermal capacity defaults to the consistent matrix. For four-node cells
+select `capacityMode: "lumped"` in JavaScript or
+`Field::with_capacity_mode` with `CapacityMode::Lumped` in Rust.
+Each node receives one quarter of its cell’s heat capacity. Quadratic
+lumping is rejected because row summation would give negative corner
+weights. Supply materials and loads explicitly. The importer ignores Abaqus step and material definitions. The separate `createThermalMesh` API still uses four-node cells.
 
 For a homogeneous dielectric without volume charge, use
 `field::electrostatics(&mesh, 1., &[("IMPV1", 0.), ("IMPV2", 21.)], 1e-12, 5000)`
@@ -5043,6 +5049,34 @@ const drumCount = drums.step(dt, [options], [false]);
 ### Flexible boundaries
 
 `await createFlexibleSystem(source, options)` combines the shell and fluid APIs in one instance, with the same options as `createFluid`. After adding nodes and triangles, call `attachMarker(triangleId, [a,b,c])` to place a fluid boundary marker on the shell midsurface. Barycentric weights are nonnegative and sum to one. Place shared-edge markers only once. Each `step(dt)` advances both systems or rolls both back. Read the latest world forces in newtons with `markerForce(markerId)` and `fluidLoad(nodeId)`. The same weights interpolate motion and distribute reactions. This explicit model assumes zero thickness for marker placement. The rigid and flexible coupling factories operate independently.
+
+### Exchange and solver APIs
+
+- `chrono_archive::SequenceArchive::from_json` and `loadSequenceArchive(source, text)` load standalone sequences of ramps, sines and constants. `setRampSlope(id, slope)` changes every alias. Call `setup()` to recompute continuity corrections before calling `toJson()`.
+- `adams::Model::parse(text)` followed by `model.system()`, or `await parseAdams(source, text)`, loads the supported Adams parts and revolute, translational, cylindrical, spherical and Hooke joints. The JS result contains `name`, `gravity`, `parts`, `joints` and an independent `world`.
+- `linear::DirectSolver::analyze` and `await createDirectSolver(source, { size, pattern })` retain a list of zero-based row and column pairs. Call `factor(values, pivotTolerance)` with numerical entries in the same order, then `solve(rhs, transpose)` or `solveMany(vectors, transpose)`. Use `errors(x, rhs, transpose)` to check the residual and backward error. The backend is portable sparse LU.
+- `multicore_contact::ContactBatch` and `createContactProjector` evaluate supplied rigid contact bias, diagonal compliance and impulse projections. Native batches accept one to eight workers. Wasm uses one.
+- `Terrain::disc_contact` and `world.discTerrainContact(center, axle, radius, width, method)` query a wheel disc without changing the system. JS methods are `"single"`, `"four-points"` and `"envelope"`. Mounted Fiala wheels still use the single-point model.
+- `wheel::SlipRig` and `createSlipRig(source, tireJSON, options)` support imposed linear or angular motion at fixed height. Call `synchronize()` and `advance(dt)` on the JS rig to exchange contact loads and integrate work.
+- `synchrono::WheeledChannel` and `createWheeledChannel(source, { key: [0, 1], wheelCount: 4, heartbeat: 0.01 })` track one owner. Pass timestamped chassis and wheel frames to `synchronize` in order. This is an in-process vehicle replica.
+- `assets::BlenderExport` and `model.exportBlender(frames, { owners, up: "Y", startFrame: 0 })` produce shared meshes, materials and per-frame transforms. JS returns an array of `{ path, text }` records for the Chrono Blender add-on. Only run scripts generated from trusted input.
+
+### ROS 2 IMU messages
+
+```js
+const imu = await createRosImu(source, { rate: 100, frameId: "imu" });
+const packet = imu.advance(0.01, 0.01, [0, 0, 9.81], [0, 0, 0]);
+```
+
+Use `ros::ImuHandler::new(rate, frame_id)` in Rust. Supply simulation
+time, elapsed seconds, sensor-frame acceleration in m/s² and angular
+velocity in rad/s. The result is an encapsulated little-endian
+`sensor_msgs/msg/Imu` CDR packet, or `null` in JS and `Ok(None)` in
+Rust between ticks. Rate zero emits every step. The scheduler carries
+excess time and emits at most one packet per call. The latest sample’s
+deviation from the running mean gives Chrono’s covariance estimate.
+Orientation fields stay zero. The caller provides synchronized readings
+and handles transport.
 
 ### Portable library comparisons
 

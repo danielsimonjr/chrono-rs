@@ -9,6 +9,8 @@ use crate::linear::{
 };
 use std::cell::RefCell;
 
+mod direct;
+
 type Triplet = (usize, usize, f64);
 
 thread_local! {

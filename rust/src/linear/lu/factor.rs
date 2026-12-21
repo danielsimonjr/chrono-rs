@@ -4,12 +4,24 @@ use crate::linear::{CsrMatrix, LinearError};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn factor(a: &CsrMatrix, max_entries: usize) -> Result<SparseLu, LinearError> {
+    eliminate(a, max_entries, 0., None)?.ok_or(LinearError::NumericalBreakdown)
+}
+
+// When collecting diagnostics, skip unusable columns and continue the
+// elimination to identify later dependent columns. Never solve with a
+// partial factor. Ordinary LU still stops immediately on the first failure.
+pub(super) fn eliminate(
+    a: &CsrMatrix,
+    max_entries: usize,
+    tolerance: f64,
+    mut nulls: Option<&mut Vec<usize>>,
+) -> Result<Option<SparseLu>, LinearError> {
     let n = a.offsets.len() - 1;
     let mut entries = a.values.len();
     if entries > max_entries {
         return Err(LinearError::StorageLimit);
     }
-    if a.offsets.windows(2).any(|pair| pair[0] == pair[1]) {
+    if nulls.is_none() && a.offsets.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err(LinearError::NumericalBreakdown);
     }
     let mut rows = Vec::with_capacity(n);
@@ -33,7 +45,7 @@ pub(super) fn factor(a: &CsrMatrix, max_entries: usize) -> Result<SparseLu, Line
         // Keep rows at their original IDs until selected. Moving the entire
         // row to the output permutes its earlier L entries along with U.
         let mut candidates = std::mem::take(&mut active[k]);
-        let mut largest = 0.;
+        let mut largest = tolerance;
         let mut pivot = None;
         for &i in &candidates {
             let magnitude = rows[i][&k].abs();
@@ -42,7 +54,11 @@ pub(super) fn factor(a: &CsrMatrix, max_entries: usize) -> Result<SparseLu, Line
                 pivot = Some(i);
             }
         }
-        let pivot = pivot.ok_or(LinearError::NumericalBreakdown)?;
+        let Some(pivot) = pivot else {
+            let columns = nulls.as_mut().ok_or(LinearError::NumericalBreakdown)?;
+            columns.push(k);
+            continue;
+        };
         candidates.remove(&pivot);
         let source = std::mem::take(&mut rows[pivot]);
         let diagonal = source[&k];
@@ -87,10 +103,13 @@ pub(super) fn factor(a: &CsrMatrix, max_entries: usize) -> Result<SparseLu, Line
         permutation.push(pivot);
         packed.push(source);
     }
-    Ok(SparseLu {
+    if packed.len() < n {
+        return Ok(None);
+    }
+    Ok(Some(SparseLu {
         factors: CsrMatrix::from_sorted_rows(packed)?,
         permutation,
-    })
+    }))
 }
 
 #[cfg(test)]
