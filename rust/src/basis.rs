@@ -1,7 +1,10 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
 //! Right-handed frame construction from ChMatrix33 and ChVector3 direction axes.
 
-use crate::math::{Quat, Vec3};
+use crate::{
+    math::{Quat, Vec3},
+    mbd_matrix::Matrix33,
+};
 
 const UNIT: [Vec3; 3] = [Vec3::X, Vec3::Y, Vec3::Z];
 
@@ -29,6 +32,21 @@ impl Basis3 {
     }
 
     fn from_direction(index: usize, direction: Vec3, suggestion: Option<Vec3>) -> Option<Self> {
+        let axes = Self::direction_axes(index, direction, suggestion)?;
+        // A severely cancelled cross product can normalize yet fail to
+        // be orthogonal. A transpose is not an inverse in that case.
+        let valid = (0..3).all(|i| {
+            (axes[i].norm_squared() - 1.).abs() <= 1e-12
+                && axes[i].dot(axes[(i + 1) % 3]).abs() <= 1e-12
+        });
+        valid.then_some(Self(axes))
+    }
+
+    fn direction_axes(
+        index: usize,
+        direction: Vec3,
+        suggestion: Option<Vec3>,
+    ) -> Option<[Vec3; 3]> {
         let next = (index + 1) % 3;
         let last = (index + 2) % 3;
         let mut hint = suggestion.unwrap_or(UNIT[next]);
@@ -61,15 +79,9 @@ impl Basis3 {
             axes[index] = primary;
             axes[last] = cross * norm.recip();
             axes[next] = axes[last].cross(primary);
-            // A severely cancelled cross product can normalize yet fail to
-            // be orthogonal. A transpose is not an inverse in that case.
-            let valid = (0..3).all(|i| {
-                (axes[i].norm_squared() - 1.).abs() <= 1e-12
-                    && axes[i].dot(axes[(i + 1) % 3]).abs() <= 1e-12
-            });
-            return valid.then_some(Self(axes));
+            return Some(axes);
         }
-        Some(Self(UNIT))
+        Some(UNIT)
     }
 
     /// X, Y and Z columns in parent coordinates.
@@ -111,5 +123,19 @@ impl Vec3 {
     /// X, Y and Z columns with this direction along Z.
     pub fn direction_axes_as_z(self, x_hint: Option<Self>) -> Option<[Self; 3]> {
         Basis3::from_axis_z(self, x_hint).map(Basis3::axes)
+    }
+}
+
+impl Matrix33 {
+    /// Chrono's direction-axis construction with X, Y or Z as the primary
+    /// axis (index 0, 1 or 2). The optional suggestion is for the next
+    /// cyclic axis. Unlike `Basis3`, preserve even non-orthogonal results
+    /// caused by severe cancellation of nearly parallel directions.
+    pub fn from_raw_axis(index: usize, direction: Vec3, suggestion: Option<Vec3>) -> Option<Self> {
+        if index >= 3 {
+            return None;
+        }
+        let [x, y, z] = Basis3::direction_axes(index, direction, suggestion)?;
+        Some(Self::from_columns(x, y, z))
     }
 }

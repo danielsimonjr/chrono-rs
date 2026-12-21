@@ -377,6 +377,14 @@ includes negative residuals for the normal and spin rows. With positive
 rolling resistance and zero spinning resistance, Chrono retains the
 trial spin impulse without projecting it.
 
+### Mixed Barzilai–Borwein constraints
+
+Use `solveBb` for scalar constraints followed by sliding contact triples.
+Rust `Bb::chrono_default()` and `solve_chrono` support the C++ tolerance,
+Armijo window and retry limit. Set `recordViolation` to inspect the
+iteration histories. Use the dedicated contact wrapper for contact triples
+alone.
+
 ### Exchanging ADMM solver settings
 
 Rust `chrono_archive::AdmmArchive` and JavaScript `readAdmmArchive` and
@@ -480,6 +488,21 @@ face indices and both center-of-mass poses at `upper`. Where the closest
 points define a normal, the witness gives surface points, a normal from A to B,
 depth and the velocity of B relative to A. The query respects collision filters
 and speed limits. It ignores changes from forces and leaves the world untouched.
+
+### Inspecting and editing an indexed mesh
+
+Use `meshConnectivity(source, mesh)` to get neighbors across AB, BC and CA,
+the first two faces of each edge and the edge-manifold flag. Flat index
+arrays use −1 for an absent neighbor. `weldMesh(source, mesh, tolerance)`
+chooses the first retained vertex strictly within tolerance. Zero keeps
+all vertices. `offsetMesh(source, mesh, distance)` fits incident normal
+constraints in the least-squares sense. See the [offset comparison](PARITY.md#connectivity-before-collision)
+for a case where the vertex positions differ from C++.
+
+`meshMassProperties(source, mesh, bodyCoordinates, scale)` integrates a
+closed consistently wound surface. Set `bodyCoordinates` for inertia about
+the centroid. Scale applies to mass and inertia. Reversed winding produces
+negative signed mass. Rust exposes these operations on `surface::TriangleMesh`.
 
 ### Groups of swept meshes
 
@@ -1290,6 +1313,30 @@ console.log(world.pointToWorld(arm, [0.5, 0, 0]));
 - `pointVelocity(id, localPoint)` and `pointAcceleration(id, localPoint)` return world vectors for a point fixed on the body. `velocityAt(id, worldPoint)` and `accelerationAt(id, worldPoint)` take a world position instead.
 - For a moving point use `velocityToWorld(id, p, v)` and `accelerationToWorld(id, p, v, a)` with local position, velocity and acceleration. The inverse methods `velocityToLocal` and `accelerationToLocal` take all inputs in world coordinates. Acceleration includes the tangential, centripetal and Coriolis terms. The equivalent Rust methods on `Body` use snake case.
 - Checkpoints include nonzero accelerations in an optional `AA01` section. Earlier checkpoints load with zero acceleration until the next step. Older runtimes cannot read the new section.
+
+### Bézier paths in Chrono JSON
+
+Use `loadBezierArchive(source, text, closed)` or Rust
+`BezierCurve::from_json(text, closed)`. Supply closure separately because
+the archive omits it. Inspect the knots and both control handles with
+`knots()`, edit them with `setPoints(rows)` and export with `toJson(name)`.
+`seedSegment(point)` selects an initial segment. `trackSegment(i, point)`
+uses the local projection to follow the path. See the
+[C++ reader limitation](PARITY.md#core-numerics) before reloading a file.
+
+### Raw matrix operations, splines and distributions
+
+`createMbdMatrices` exposes `fromRawQuaternion`, `fromRawAngleAxis` and
+`fromRawAxis` for inputs that must retain the C++ coefficients.
+`selfAdjointEigen` reads the lower triangle. Compare the reconstructed
+tensor when signs or repeated eigenvalues make the eigenbasis ambiguous.
+
+`createCubicSpline` supports `setLeftBC` and `setRightBC` on an existing
+spline. Pass `{type: "first", value: 2}` for a slope, `{type: "second", value: -1}`
+for a curvature or omit the argument to reset the endpoint. On the object
+returned by `createRandom`, `setSeed(value)` truncates a finite input in
+[0, 2³²). Construction and `reseed` still require integers. Distribution
+getters retain original samples and weights before normalization.
 
 ### Coordinate systems and rotation rates
 
@@ -5940,6 +5987,16 @@ Call `converterState(id)` with the converter ID, which is separate from gear and
 - Rust callers add `shaft::converter::Converter` values to `shaft::checkpoint::Train::converters` and use `Train::step`. Converter loads are evaluated at the start of each step before solving gear and clutch constraints. Use small steps for low inertias or large loads.
 
 Run `node converter.mjs chrono_rs.wasm converter.bin > converter.csv` in the package. The five-second launch uses the HMMWV first gear, shaft inertias and converter maps with 80 N·m of engine torque and a lumped 30 kg·m² load. Omit the checkpoint filename or choose a new one each time. From the repository root, run `cargo run --locked --example converter -- path/to/converter.bin path/to/converter.csv` to replay the initial checkpoint and compare all recorded samples.
+
+### Tracking shaft motion
+
+Enable motion tracking on an individual shaft with `train.setShaftMotion(id, options)`
+or Rust `Train::track_shaft`. Check `shaftMotion(id)` for stored velocity,
+acceleration and active status. The angle and acceleration use the solved
+velocity before speed limiting. Inactive shafts retain stored motion.
+`trySleeping(id, time)` uses explicit simulation time in seconds. Use
+`forceToRest(id)` to clear motion. Rust struct literals for `Train`
+now need the `motion` field or `..Train::default()`.
 
 ### Editing a gearbox
 

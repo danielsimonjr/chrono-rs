@@ -1,0 +1,50 @@
+{
+	"guide"	:
+	{
+		"_version_N6chrono13ChBezierCurveE"	: 0,
+		"m_points"	:
+		[
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 0,
+				"y"	: 0,
+				"z"	: 0
+			},
+			{
+				"x"	: 2,
+				"y"	: 0,
+				"z"	: 1
+			}
+		],
+		"m_inCV"	:
+		[
+			{
+				"x"	: 0,
+				"y"	: 0,
+				"z"	: 0
+			},
+			{
+				"x"	: 1.3333333333333333,
+				"y"	: 0,
+				"z"	: 0.6666666666666666
+			}
+		],
+		"m_outCV"	:
+		[
+			{
+				"x"	: 0.6666666666666666,
+				"y"	: 0,
+				"z"	: 0.3333333333333333
+			},
+			{
+				"x"	: 2,
+				"y"	: 0,
+				"z"	: 1
+			}
+		],
+		"m_maxNumIters"	: 50,
+		"m_sqrDistTol"	: 1e-06,
+		"m_cosAngleTol"	: 1e-04,
+		"m_paramTol"	: 1e-05
+	}
+}

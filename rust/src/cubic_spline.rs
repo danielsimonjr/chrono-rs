@@ -22,10 +22,16 @@ impl Boundary {
     }
 }
 
-/// Immutable interpolant with a tridiagonal setup solve and binary-search evaluation.
+/// Piecewise interpolant with a tridiagonal setup solve and binary-search evaluation.
 #[derive(Clone, Debug)]
 pub struct CubicSpline {
     knots: Vec<f64>,
+    samples: Vec<f64>,
+    left: Boundary,
+    right: Boundary,
+    // Chrono retains this argument even if the left endpoint is default.
+    left_parameter: f64,
+    independent: bool,
     // Coefficients in the interval coordinate tau in [0, 1].
     coefficients: Vec<[f64; 4]>,
 }
@@ -41,11 +47,7 @@ impl CubicSpline {
     /// zero for the default constructor. Both input parameters must be finite.
     /// Use [Self::with_independent_boundaries] to prescribe distinct curvatures.
     pub fn with_boundaries(t: &[f64], y: &[f64], left: Boundary, right: Boundary) -> Option<Self> {
-        let right = match right {
-            Boundary::Second(value) if value.is_finite() => Boundary::Second(left.value()),
-            _ => right,
-        };
-        Self::with_independent_boundaries(t, y, left, right)
+        Self::build(t, y, left, right, false)
     }
 
     /// Honor the supplied derivative at each end independently. Requires at
@@ -57,15 +59,85 @@ impl CubicSpline {
         left: Boundary,
         right: Boundary,
     ) -> Option<Self> {
+        Self::build(t, y, left, right, true)
+    }
+
+    fn build(
+        t: &[f64],
+        y: &[f64],
+        left: Boundary,
+        right: Boundary,
+        independent: bool,
+    ) -> Option<Self> {
+        let left_parameter = left.value();
+        let coefficients = Self::solve(t, y, left, left_parameter, right, independent)?;
+        Some(Self {
+            knots: t.to_vec(),
+            samples: y.to_vec(),
+            left,
+            right,
+            left_parameter,
+            independent,
+            coefficients,
+        })
+    }
+
+    /// Change one endpoint and recompute the spline from its original samples.
+    /// Invalid or nonrepresentable updates leave the previous curve unchanged.
+    pub fn set_left_bc(&mut self, left: Boundary) -> Option<()> {
+        self.update(left, left.value(), self.right)
+    }
+
+    /// Reproduce `SetLeftBC(DEFAULT_BC, value)`. In Chrono compatibility mode
+    /// only, this seemingly unused value supplies a right SECOND_BC, including
+    /// one set later. `set_left_bc(Boundary::Default)` uses zero.
+    pub fn set_left_default(&mut self, value: f64) -> Option<()> {
+        self.update(Boundary::Default, value, self.right)
+    }
+
+    /// Change the right boundary without replacing knots or samples.
+    /// The endpoint convention selected at construction is retained.
+    pub fn set_right_bc(&mut self, right: Boundary) -> Option<()> {
+        self.update(self.left, self.left_parameter, right)
+    }
+
+    fn update(&mut self, left: Boundary, left_parameter: f64, right: Boundary) -> Option<()> {
+        let coefficients = Self::solve(
+            &self.knots,
+            &self.samples,
+            left,
+            left_parameter,
+            right,
+            self.independent,
+        )?;
+        self.left = left;
+        self.left_parameter = left_parameter;
+        self.right = right;
+        self.coefficients = coefficients;
+        Some(())
+    }
+
+    fn solve(
+        t: &[f64],
+        y: &[f64],
+        left: Boundary,
+        left_parameter: f64,
+        right: Boundary,
+        independent: bool,
+    ) -> Option<Vec<[f64; 4]>> {
         let n = t.len();
         if n < 2
             || y.len() != n
-            || !left.value().is_finite()
+            || !left_parameter.is_finite()
             || !right.value().is_finite()
             || !t.iter().chain(y).all(|v| v.is_finite())
         {
             return None;
         }
+        let right = match right {
+            Boundary::Second(_) if !independent => Boundary::Second(left_parameter),
+            _ => right,
+        };
         let h = |i: usize| t[i + 1] - t[i];
         let slope = |i: usize| (y[i + 1] - y[i]) / h(i);
         for i in 0..n - 1 {
@@ -126,10 +198,7 @@ impl CubicSpline {
             }
             coefficients.push([a, b, c, y[i]]);
         }
-        Some(Self {
-            knots: t.to_vec(),
-            coefficients,
-        })
+        Some(coefficients)
     }
 
     /// Return `[value, first derivative, second derivative]` on the closed

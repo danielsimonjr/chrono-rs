@@ -1,8 +1,8 @@
 name	line	rust	js	evidence
-ChVector3()	41	rust/src/math.rs Vec3::ZERO	array	missing — Use a value or assignment. No separate setter required.
+ChVector3()	41	rust/src/math.rs Vec3::ZERO	array	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
 ChVector3(Real x, Real y, Real z)	42	rust/src/math.rs Vec3::new	array	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Use a value or assignment. No separate setter required.
-ChVector3(Real a)	43	rust/src/math/vector.rs Vec3::splat	Array.fill	missing — Use a value or assignment. No separate setter required.
-ChVector3(const ChVector3<Real>& other)	44	rust/src/math.rs Vec3::Copy	slice	missing — Use a value or assignment. No separate setter required.
+ChVector3(Real a)	43	rust/src/math/vector.rs Vec3::splat	Array.fill	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
+ChVector3(const ChVector3<Real>& other)	44	rust/src/math.rs Vec3: Copy	slice	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
 ChVector3(const ChVector3<RealB>& other)	48	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
 x()	51	rust/src/math.rs Vec3::x	[0]	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Public field and component of a JS array.
 y()	52	rust/src/math.rs Vec3::y	[1]	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Public field and component of a JS array.
@@ -17,9 +17,9 @@ eigen()	75	missing	missing	missing — Raw storage, template specializations and
 eigen() const	76	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
 operator=(const Eigen::MatrixBase<Derived>& vec)	82	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
 Set(Real x, Real y, Real z)	92	rust/src/math.rs Vec3::new	array	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Use a value or assignment. No separate setter required.
-Set(const ChVector3<Real>& v)	95	rust/src/math.rs Vec3::Copy	slice	missing — Use a value or assignment. No separate setter required.
-Set(Real s)	98	rust/src/math/vector.rs Vec3::splat	Array.fill	missing — Use a value or assignment. No separate setter required.
-SetNull()	101	rust/src/math.rs Vec3::ZERO	array	missing — Use a value or assignment. No separate setter required.
+Set(const ChVector3<Real>& v)	95	rust/src/math.rs Vec3: Copy	slice	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
+Set(Real s)	98	rust/src/math/vector.rs Vec3::splat	Array.fill	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
+SetNull()	101	rust/src/math.rs Vec3::ZERO	array	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
 IsNull() const	104	rust/src/math.rs Vec3::ZERO and PartialEq	createVector3Math.compare.equal against zero	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
 Equals(const ChVector3<Real>& other) const	107	rust/src/math.rs Vec3::PartialEq	createVector3Math.compare.equal	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
 Equals(const ChVector3<Real>& other, Real tol) const	110	rust/src/math/vector.rs Vec3::equals_within	createVector3Math.compare.within	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
@@ -28,9 +28,9 @@ Length2() const	118	rust/src/math.rs Vec3::norm_squared	createVector3Math.length
 LengthInf() const	121	rust/src/math/vector.rs Vec3::norm_inf	createVector3Math.lengths.infinity	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
 operator[](unsigned index)	131	rust/src/math/vector.rs Vec3::Index / IndexMut	[index]	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
 operator[](unsigned index) const	132	rust/src/math/vector.rs Vec3::Index / IndexMut	[index]	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
-operator=(const ChVector3<Real>& other)	135	rust/src/math.rs Vec3::Copy	slice	missing — Use a value or assignment. No separate setter required.
+operator=(const ChVector3<Real>& other)	135	rust/src/math.rs Vec3: Copy	slice	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
 operator=(const ChVector3<RealB>& other)	139	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
-operator+() const	142	rust/src/math.rs Vec3::Copy	slice	missing — Equivalent value operation for f64.
+operator+() const	142	rust/src/math.rs Vec3: Copy	slice	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
 operator-() const	143	rust/src/math.rs Vec3::Neg	createVector3Math.negate	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
 operator+(const ChVector3<Real>& other) const	146	rust/src/math.rs Vec3::Add	createVector3Math.add	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
 operator+=(const ChVector3<Real>& other)	147	rust/src/math.rs Vec3::Add	createVector3Math.add	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Test covers the value, with assignment by the caller.
@@ -75,10 +75,10 @@ ChVector3d	288	rust/src/math.rs Vec3	XYZ	rust/tests/core_vector3.rs + rust/tests
 ChVector3f	297	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
 ChVector3i	306	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
 ChVector3b	315	missing	missing	missing — Raw storage, template specializations and C++ stream formats remain outside the double-precision API.
-VNULL	336	rust/src/math.rs Vec3::ZERO	literal array	missing — No named JavaScript constant.
-VECT_X	337	rust/src/math.rs Vec3::X	literal array	missing — No named JavaScript constant.
-VECT_Y	338	rust/src/math.rs Vec3::Y	literal array	missing — No named JavaScript constant.
-VECT_Z	339	rust/src/math.rs Vec3::Z	literal array	missing — No named JavaScript constant.
+VNULL	336	rust/src/math.rs Vec3::ZERO	literal array	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
+VECT_X	337	rust/src/math.rs Vec3::X	literal array	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
+VECT_Y	338	rust/src/math.rs Vec3::Y	literal array	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
+VECT_Z	339	rust/src/math.rs Vec3::Z	literal array	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
 Vdot(const ChVector3<RealA>& va, const ChVector3<RealB>& vb)	347	rust/src/math.rs Vec3::dot	createVector3Math.dot	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
 Vset(ChVector3<RealA>& v, RealA mx, RealA my, RealA mz)	352	rust/src/math.rs Vec3::new	array	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Use a value or assignment. No separate setter required.
 Vadd(const ChVector3<RealA>& va, const ChVector3<RealB>& vb)	359	rust/src/math.rs Vec3::Add	createVector3Math.add	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.

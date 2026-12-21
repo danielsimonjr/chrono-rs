@@ -147,7 +147,11 @@ impl Couplings {
         };
         let speed = |i: usize| {
             let shaft = train.shafts.get(i)?;
-            Some(if shaft.fixed { 0. } else { shaft.speed })
+            Some(if train.shaft_active(i)? {
+                shaft.speed
+            } else {
+                0.
+            })
         };
         let speeds = [speed(a)?, speed(b)?];
         let residual = ratio * speeds[0] - speeds[1] + link.gearbox_torques(1.)?.2.dot(spin);

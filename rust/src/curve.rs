@@ -4,9 +4,11 @@
 
 use crate::math::Vec3;
 
+mod projection;
+
 #[derive(Debug, Clone)]
 pub struct BezierCurve {
-    segments: Vec<[Vec3; 4]>,
+    knots: Vec<[Vec3; 3]>,
     closed: bool,
 }
 
@@ -121,6 +123,10 @@ impl BezierCurve {
             // control polygon constructor uses a different cutoff at 1 mm.
             knots.push([end, knots[0][1] + (end - knots[0][0]), end]);
         }
+        // The unreferenced handles still participate in Write and ArchiveOut.
+        knots[0][1] = knots[0][0];
+        let last = knots.last_mut()?;
+        last[2] = last[0];
         Self::from_knots(knots, closed)
     }
 
@@ -147,15 +153,47 @@ impl BezierCurve {
         Self::from_knots(knots, closed)
     }
 
-    fn from_knots(knots: Vec<[Vec3; 3]>, closed: bool) -> Option<Self> {
-        if !knots.iter().flatten().all(|p| p.is_finite()) {
+    pub(crate) fn from_knots(knots: Vec<[Vec3; 3]>, closed: bool) -> Option<Self> {
+        if knots.len() < 2 || !knots.iter().flatten().all(|p| p.is_finite()) {
             return None;
         }
-        let segments = knots
-            .windows(2)
-            .map(|k| [k[0][0], k[0][2], k[1][1], k[1][0]])
-            .collect();
-        Some(Self { segments, closed })
+        Some(Self { knots, closed })
+    }
+
+    /// Replace the entire control polygon, preserving the current closure flag.
+    /// As with ChBezierCurve::setPoints, no closing knot is appended.
+    pub fn set_points(&mut self, knots: Vec<[Vec3; 3]>) -> Option<()> {
+        *self = Self::from_knots(knots, self.closed)?;
+        Some(())
+    }
+
+    /// Each row contains one knot and its incoming and outgoing handles.
+    pub fn knots(&self) -> &[[Vec3; 3]] {
+        &self.knots
+    }
+
+    pub fn point(&self, index: usize) -> Option<Vec3> {
+        Some(self.knots.get(index)?[0])
+    }
+
+    pub fn points(&self) -> impl ExactSizeIterator<Item = Vec3> + '_ {
+        self.knots.iter().map(|k| k[0])
+    }
+
+    /// Write the nine-column ChBezierCurve path format with round-trip
+    /// precision. The format omits the closure flag.
+    pub fn to_text(&self) -> String {
+        use std::fmt::Write;
+        let mut text = format!("{}  9\n", self.knots.len());
+        for [p, a, b] in &self.knots {
+            writeln!(
+                text,
+                "{}  {}  {}     {}  {}  {}     {}  {}  {}",
+                p.x, p.y, p.z, a.x, a.y, a.z, b.x, b.y, b.z
+            )
+            .unwrap();
+        }
+        text
     }
 
     /// Parse Chrono's 3-column knot or 9-column control polygon path format.
@@ -198,18 +236,20 @@ impl BezierCurve {
     }
 
     pub fn segment_count(&self) -> usize {
-        self.segments.len()
+        self.knots.len() - 1
     }
     pub fn is_closed(&self) -> bool {
         self.closed
     }
 
-    pub(crate) fn segment_points(&self, segment: usize) -> [Vec3; 4] {
-        self.segments[segment]
+    fn segment_points(&self, segment: usize) -> [Vec3; 4] {
+        let a = self.knots[segment];
+        let b = self.knots[segment + 1];
+        [a[0], a[2], b[1], b[0]]
     }
 
     fn evaluate(&self, segment: usize, t: f64) -> CurveSample {
-        let [a, b, c, d] = self.segments[segment];
+        let [a, b, c, d] = self.segment_points(segment);
         let u = 1.0 - t;
         let (ab, bc, cd) = (b - a, c - b, d - c);
         CurveSample {

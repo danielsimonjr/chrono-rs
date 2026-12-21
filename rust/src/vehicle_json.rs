@@ -179,10 +179,19 @@ impl Object {
         Some(())
     }
 
+    pub(crate) fn add_archive_objects(&mut self, key: &str, objects: Vec<Self>) {
+        self.0.insert(key.to_owned(), Value::Objects(objects));
+    }
+
+    pub(crate) fn add_archive_integer(&mut self, key: &str, value: u32) {
+        self.0
+            .insert(key.to_owned(), Value::Integer(value.to_string()));
+    }
+
     /// Add a missing version-zero class tag without rewriting an existing tag.
     pub(crate) fn ensure_archive_version(&mut self, key: &str) -> Option<()> {
         if !self.contains(key) {
-            self.0.insert(key.to_owned(), Value::Integer("0".into()));
+            self.add_archive_integer(key, 0);
         }
         (self.id(key)? == 0).then_some(())
     }

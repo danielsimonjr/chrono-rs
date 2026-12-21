@@ -227,6 +227,7 @@ mod checkpoint;
 mod chrono_archive;
 mod chrono_checkpoint;
 mod composite;
+mod connected;
 mod constant_jerk;
 mod constrained_hht;
 mod contact_solver;

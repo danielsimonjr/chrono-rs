@@ -561,3 +561,103 @@ pub extern "C" fn shaft_link_count() -> usize {
 }
 
 mod gear_pair;
+
+#[no_mangle]
+pub extern "C" fn shaft_motion(id: usize) -> usize {
+    TRAIN.with_borrow(|train| {
+        let Some(s) = train.shafts.get(id) else {
+            return 0;
+        };
+        let tracked = train.motion.get(&id);
+        let m = tracked.copied().unwrap_or_default();
+        super::geometry::DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend([
+                s.inertia,
+                s.angle,
+                s.speed,
+                s.torque,
+                f64::from(s.fixed),
+                m.acceleration,
+                f64::from(m.limit_speed),
+                f64::from(m.max_speed),
+                f64::from(m.sleeping_allowed),
+                f64::from(m.sleeping),
+                f64::from(m.sleep_time),
+                f64::from(m.sleep_min_speed),
+                f64::from(m.sleep_start),
+                f64::from(tracked.is_some()),
+            ]);
+            data.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn shaft_motion_set(
+    id: usize,
+    inertia: f64,
+    angle: f64,
+    speed: f64,
+    fixed: u32,
+    acceleration: f64,
+    limit_speed: u32,
+    max_speed: f64,
+    sleeping_allowed: u32,
+    sleeping: u32,
+    sleep_time: f64,
+    sleep_min_speed: f64,
+) -> bool {
+    if [fixed, limit_speed, sleeping_allowed, sleeping]
+        .iter()
+        .any(|&v| v > 1)
+        || ![max_speed, sleep_time, sleep_min_speed]
+            .iter()
+            .all(|&v| v >= 0. && v <= f64::from(f32::MAX))
+    {
+        return false;
+    }
+    TRAIN.with_borrow_mut(|train| {
+        let Some(s) = train.shafts.get_mut(id) else {
+            return false;
+        };
+        let next = Shaft {
+            inertia,
+            angle,
+            speed,
+            fixed: fixed == 1,
+            torque: s.torque,
+        };
+        let m = shaft::ShaftMotion {
+            acceleration,
+            limit_speed: limit_speed == 1,
+            max_speed: max_speed as f32,
+            sleeping_allowed: sleeping_allowed == 1,
+            sleeping: sleeping == 1,
+            sleep_time: sleep_time as f32,
+            sleep_min_speed: sleep_min_speed as f32,
+            sleep_start: train.motion.get(&id).map_or(0., |prev| prev.sleep_start),
+        };
+        if !next.valid() || !m.valid() {
+            return false;
+        }
+        *s = next;
+        train.motion.insert(id, m);
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn shaft_to_rest(id: usize) -> bool {
+    TRAIN.with_borrow_mut(|train| train.force_to_rest(id))
+}
+
+#[no_mangle]
+pub extern "C" fn shaft_clamp_speed(id: usize) -> bool {
+    TRAIN.with_borrow_mut(|train| train.clamp_speed(id))
+}
+
+#[no_mangle]
+pub extern "C" fn shaft_try_sleeping(id: usize, time: f64) -> i32 {
+    TRAIN.with_borrow_mut(|train| train.try_sleeping(id, time).map_or(-1, i32::from))
+}

@@ -1,0 +1,8 @@
+name	line	rust	js	evidence
+DEFAULT_BC	34	rust/src/cubic_spline.rs Boundary::Default	{type:"default"}	rust/tests/core_cubic_live.rs + rust/tests/core_cubic_live.mjs — Quadratic end interval, linear with just two points and both ends default.
+FIRST_BC	35	rust/src/cubic_spline.rs Boundary::First	{type:"first",value}	rust/tests/core_cubic_live.rs + rust/tests/core_cubic_live.mjs — Imposed endpoint slope.
+SECOND_BC	36	rust/src/cubic_spline.rs Boundary::Second	{type:"second",value}	rust/tests/core_cubic_live.rs + rust/tests/core_cubic_live.mjs — Compatibility mode uses the left argument for both endpoint curvatures.
+ChCubicSpline(const std::vector<double>& t, const std::vector<double>& y)	41	rust/src/cubic_spline.rs CubicSpline::new	createCubicSpline(source,knots,values)	rust/tests/core_cubic_live.rs + rust/tests/core_cubic_live.mjs — Owned copies. Reject repeated or descending knots. Wasm limited to 100000 points.
+SetLeftBC(BCType type, double val)	45	rust/src/cubic_spline.rs CubicSpline::set_left_bc + set_left_default	spline.setLeftBC(condition)	rust/tests/core_cubic_live.rs + rust/tests/core_cubic_live.mjs — Updates the live curve. Keeps a nonzero left DEFAULT_BC argument for later right SECOND_BC.
+SetRightBC(BCType type, double val)	49	rust/src/cubic_spline.rs CubicSpline::set_right_bc	spline.setRightBC(condition)	rust/tests/core_cubic_live.rs + rust/tests/core_cubic_live.mjs — Preserves left boundary and independent mode. Finite updates must produce valid coefficients.
+Evaluate(double t, double& y, double& yp, double& ypp)	52	rust/src/cubic_spline.rs CubicSpline::evaluate	spline.evaluate(t)	rust/tests/core_cubic_live.rs + rust/tests/core_cubic_live.mjs — Value, slope and second derivative including knots, repeated queries and both endpoints.

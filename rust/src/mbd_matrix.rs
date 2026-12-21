@@ -1,7 +1,8 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
 //! Fixed-size operators from `ChMatrix33.h` and `ChMatrixMBD.h`.
 //! Quaternion columns are ordered WXYZ. Multibody operators accept rates
-//! and general coefficients. Rotation constructors require unit inputs.
+//! and general coefficients. Rotation constructors require unit inputs
+//! unless explicitly named raw.
 
 use crate::math::{Quat, Vec3};
 use core::ops::Mul;
@@ -41,6 +42,20 @@ impl<const R: usize, const K: usize, const C: usize> Mul<Matrix<K, C>> for Matri
 }
 
 impl Matrix33 {
+    /// ChMatrix33::SelfAdjointEigenSolve reads the lower triangle. Returns
+    /// ascending eigenvalues and orthonormal right-handed eigenvectors as
+    /// columns. Signs and bases in repeated eigenspaces are not unique.
+    /// All entries must be finite, but the upper triangle need not match.
+    /// For symmetry checking use `crate::eigen3::symmetric_eigen` directly.
+    pub fn self_adjoint_eigen(self) -> Option<([f64; 3], Self)> {
+        if !self.0.as_flattened().iter().all(|x| x.is_finite()) {
+            return None;
+        }
+        let [[a, _, _], [b, c, _], [d, e, f]] = self.0;
+        let (values, vectors) = crate::eigen3::symmetric_eigen([[a, b, d], [b, c, e], [d, e, f]])?;
+        Some((values, Self(vectors)))
+    }
+
     /// Isotropic scaling, corresponding to the scalar constructor.
     pub fn scale(value: f64) -> Self {
         Self::diagonal(Vec3::new(value, value, value))
