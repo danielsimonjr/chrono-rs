@@ -1,6 +1,8 @@
 //! Simple hub brakes and shaft brakes for the coupled system.
 use super::{coupled::COUPLINGS, geometry::INPUT, shafts::TRAIN, WORLD};
-use crate::brake::{brake_state, clutch_limit, set_braking, BrakeSpec, SimpleBrakeSpec};
+use crate::brake::{
+    brake_speed, brake_state, clutch_limit, set_braking, BrakeSpec, SimpleBrakeSpec,
+};
 
 #[no_mangle]
 pub extern "C" fn joint_count() -> usize {
@@ -35,6 +37,9 @@ pub extern "C" fn simple_brake_set(id: usize, braking: f64) -> bool {
 #[no_mangle]
 pub extern "C" fn simple_brake_read(id: usize, field: usize) -> f64 {
     WORLD.with_borrow(|world| {
+        if field == 3 {
+            return brake_speed(world, id).unwrap_or(f64::NAN);
+        }
         let Some(state) = brake_state(world, id) else {
             return f64::NAN;
         };

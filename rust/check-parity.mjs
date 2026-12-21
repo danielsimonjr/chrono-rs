@@ -86,6 +86,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 numbers.every(x => x.trim() && Number.isFinite(Number(x))), "Invalid scalar constructor sample");
             continue;
         }
+        if (name === "core-casting") {
+            const [from, to, kind] = fields;
+            const tag = x => /^Ch[A-Za-z0-9_]+(?:<double>)?$/.test(x);
+            assert.ok(fields.length === 3 && tag(from) && tag(to) && (kind === "0" || kind === "1"),
+                "Invalid class conversion");
+            continue;
+        }
         if (name === "core-factory") {
             const [tag, version, ...traits] = fields;
             assert.ok(/^Ch[A-Za-z0-9_]+$/.test(tag) && /^\d+$/.test(version) &&
@@ -278,6 +285,9 @@ for (const path of [
     "src/chrono/timestepper/ChAssemblyAnalysis.h",
     "src/chrono/fea/ChBuilderBeam.h",
     "src/chrono/physics/ChSystem.h",
+    "src/chrono/geometry/ChDelaunay2D.h",
+    "src/chrono/physics/ChLinkMate.h",
+    "src/chrono/physics/ChBody.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));

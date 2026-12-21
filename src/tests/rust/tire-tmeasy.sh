@@ -6,6 +6,9 @@
 # method, step, brake torque, geometric overlap, depth, effective radius, tire
 # omega, internal slip and angle, slip angle and camber, force XYZ, moment XYZ,
 # bristles XY, post-step center XYZ, velocity XYZ, spindle and carrier spin XYZ.
+# locking.csv adds the ChBrakeSimple wheel lock on a level, split-grip track.
+# Same fields as braking, then driver modulation, locked, incoming road mu,
+# outgoing relative angular speed and net hub torque on spindle about local Y.
 # Usage: bash tire-tmeasy.sh BUILD OUT
 # Chrono ChTMeasyTire on prescribed wheel states. Headerless cpp.csv columns:
 # pattern, step, h, height, camber, vx, vy, vz, spin, road mu, depth,
@@ -38,6 +41,8 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_vehicle/ChTerrain.cpp"
 #include "chrono_vehicle/wheeled_vehicle/ChSpindle.cpp"
 #include "chrono_vehicle/wheeled_vehicle/ChWheel.cpp"
+#include "chrono_vehicle/wheeled_vehicle/ChBrake.cpp"
+#include "chrono_vehicle/wheeled_vehicle/brake/ChBrakeSimple.cpp"
 #include "chrono_vehicle/wheeled_vehicle/ChTire.cpp"
 #include "chrono_vehicle/wheeled_vehicle/tire/ChForceElementTire.cpp"
 #include "chrono_vehicle/wheeled_vehicle/tire/ChTMeasyTire.cpp"
@@ -203,7 +208,28 @@ class MountedRim : public Rim {
     }
 };
 
-void braking(std::ostream& out, int method) {
+// Reuse the original vehicle subsystem's Synchronize and lock transitions.
+// A single free carrier takes the place of the suspension and chassis.
+class Brake : public ChBrakeSimple {
+  public:
+    Brake() : ChBrakeSimple("hub") {}
+    void Attach(std::shared_ptr<ChLinkLockRevolute> hub, std::shared_ptr<ChLinkLockBrake> brake) {
+        m_hub=hub;
+        m_brake=brake;
+        EnableLocking(true);
+    }
+    double GetMaxBrakingTorque() override { return 4000; }
+    bool locked() const { return m_locked; }
+};
+
+class SplitRoad : public Track {
+  public:
+    float GetCoefficientFriction(const ChVector3d& p) const override {
+        return p.x() < -.375 ? .75f : p.x() < .25 ? .25f : p.x() < 1.25 ? .875f : .375f;
+    }
+};
+
+void braking(std::ostream& out, int method, bool locking=false) {
     ChSystemNSC sys;
     sys.SetNumThreads(1);
     sys.SetSolver(std::make_shared<ChSolverSparseQR>());
@@ -232,16 +258,37 @@ void braking(std::ostream& out, int method) {
     tire->SetStepsize(dt);
     tire->Initialize(rim);
     ChFramed axis(p,QuatFromAngleX(CH_PI_2));
-    auto hub=std::make_shared<ChLinkRevolute>();
-    hub->Initialize(spindle,carrier,axis);
-    sys.AddLink(hub);
     auto brake=std::make_shared<ChLinkLockBrake>();
-    brake->Initialize(spindle,carrier,axis);
+    Brake controller;
+    if (locking) {
+        auto hub=std::make_shared<ChLinkLockRevolute>();
+        hub->Initialize(spindle,carrier,axis);
+        sys.AddLink(hub);
+        brake->Initialize(spindle,carrier,true,*hub->GetMarker1(),*hub->GetMarker2());
+        controller.Attach(hub,brake);
+    } else {
+        auto hub=std::make_shared<ChLinkRevolute>();
+        hub->Initialize(spindle,carrier,axis);
+        sys.AddLink(hub);
+        brake->Initialize(spindle,carrier,axis);
+    }
     sys.AddLink(brake);
-    Road road;
+    Road ramp;
+    SplitRoad split;
+    ChTerrain& road=locking ? static_cast<ChTerrain&>(split) : static_cast<ChTerrain&>(ramp);
+    auto mu=[&](){return road.GetCoefficientFriction(spindle->GetPos());};
+    float previous_mu=mu();
     bool was_touching=false;
     for(int step=1; step<=800; ++step) {
-        brake->SetBrakeTorque(step>50 && step<=220 ? 400 : 0);
+        double pedal=step<=30 ? 0. : step<50 ? .12 : step==50 ? .99 : step<=220 ? 1. :
+                     step<=330 ? 0. : step<=430 ? .995 : step<=500 ? 0. : .05;
+        if (locking)
+            controller.Synchronize(sys.GetChTime(),pedal);
+        else
+            brake->SetBrakeTorque(step>50 && step<=220 ? 400 : 0);
+        const double spin=spindle->GetAngVelLocal().y();
+        const auto axle=spindle->GetRotMat().GetAxisY();
+        const float incoming_mu=mu();
         spindle->EmptyTireAccumulator();
         tire->Synchronize(sys.GetChTime(),road);
         tire->Advance(dt);
@@ -252,6 +299,8 @@ void braking(std::ostream& out, int method) {
         sys.ForceUpdate();
         if(!sys.DoStepDynamics(dt)) throw std::runtime_error("hub stepping failed");
         bool sample=step==1 || step%10==0 || step==51 || step==221 || touching!=was_touching;
+        if (locking) sample=sample || incoming_mu!=previous_mu || step==31 || step==331 || step==431 || step==501;
+        previous_mu=incoming_mu;
         was_touching=touching;
         if(!sample) continue;
         auto vec=[&](ChVector3d a){out<<','<<a.x()<<','<<a.y()<<','<<a.z();};
@@ -267,6 +316,12 @@ void braking(std::ostream& out, int method) {
         vec(spindle->GetPosDt());
         vec(spindle->GetAngVelParent());
         vec(carrier->GetAngVelParent());
+        if (locking) {
+            const double torque=spindle->GetInertiaXX().y()*(spindle->GetAngVelLocal().y()-spin)/dt
+                                - Vdot(load.moment,axle);
+            out << ',' << pedal << ',' << controller.locked() << ',' << incoming_mu
+                << ',' << controller.GetBrakeSpeed() << ',' << torque;
+        }
         out << '\n';
     }
 }
@@ -284,10 +339,14 @@ int main(int, char** argv) {
     brake<<std::setprecision(17);
     for (int method : {0,1,2}) braking(brake,method);
     if (!brake) throw std::runtime_error("failed to write braking.csv");
+    std::ofstream lock(argv[3]);
+    lock<<std::setprecision(17);
+    braking(lock,0,true);
+    if (!lock) throw std::runtime_error("failed to write locking.csv");
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -ffunction-sections -fdata-sections -Wl,--gc-sections \
     -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-"$tmp/reference" "$out/methods.csv" "$out/braking.csv" > "$out/cpp.csv"
+"$tmp/reference" "$out/methods.csv" "$out/braking.csv" "$out/locking.csv" > "$out/cpp.csv"

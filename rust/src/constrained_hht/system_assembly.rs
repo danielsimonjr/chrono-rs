@@ -310,7 +310,6 @@ impl<const N: usize, const M: usize> State<N, M> {
         step_size: f64,
         settings: SystemAssemblySettings,
     ) -> Result<KinematicsReport, LinearError> {
-        const MAX_STEPS: usize = 10_000;
         if !self.finite()
             || !step_size.is_finite()
             || step_size == 0.
@@ -330,19 +329,15 @@ impl<const N: usize, const M: usize> State<N, M> {
         };
         let mut next = *self;
         loop {
-            let mut h = step_size;
-            if let Some(frame) = target {
-                let left = frame - next.time;
-                if left < 1e-12 {
+            let h = if let Some(frame) = target {
+                let Some(h) = super::frame_interval(next.time, frame, step_size, result.steps)?
+                else {
                     break;
-                }
-                if left / step_size > MAX_STEPS as f64 + 0.3 || result.steps >= MAX_STEPS {
-                    return Err(LinearError::InvalidInput);
-                }
-                if left < 1.3 * step_size {
-                    h = left;
-                }
-            }
+                };
+                h
+            } else {
+                step_size
+            };
             let time = next.time + h;
             if !time.is_finite() || time == next.time {
                 return Err(LinearError::NumericalBreakdown);

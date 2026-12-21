@@ -2,7 +2,7 @@
 use crate::{
     drive::{BrakeState, Drive},
     joints::{Joint, Rotation},
-    math::Vec3,
+    math::{Frame, Vec3},
     physics::System,
     vehicle_json::Object,
 };
@@ -74,12 +74,89 @@ impl SimpleBrakeSpec {
     }
 }
 
-/// Set the brake modulation for a simple brake joint.
+/// ChBrakeSimple::GetBrakeSpeed, the magnitude of relative angular
+/// velocity between the disc and caliper, in rad/s.
+pub fn brake_speed(world: &System, id: usize) -> Option<f64> {
+    let Joint::Drive(drive) = world.joints.get(id)? else {
+        return None;
+    };
+    let (a, b, _) = drive.brake_mount()?;
+    let spin = |id| {
+        let body = world.body(id)?;
+        Some(if body.fixed {
+            Vec3::ZERO
+        } else {
+            body.angular_velocity
+        })
+    };
+    let speed = (spin(a)? - spin(b)?).norm();
+    speed.is_finite().then_some(speed)
+}
+
+/// Set the brake modulation for a simple brake joint. As in
+/// ChLinkLockRevolute::Lock, entering or leaving lock reattaches the
+/// second marker to the first marker's current pose on a lock hub.
 pub fn set_braking(world: &mut System, id: usize, braking: f64) -> bool {
-    let Some(Joint::Drive(drive)) = world.joints.get_mut(id) else {
+    let Some(&Joint::Drive(mut drive)) = world.joints.get(id) else {
         return false;
     };
-    drive.set_braking(braking)
+    let Some((a, b, axis)) = drive.brake_mount() else {
+        return false;
+    };
+    let locked = drive.brake_state().unwrap().locked;
+    if !drive.set_braking(braking) {
+        return false;
+    }
+    if locked != drive.brake_state().unwrap().locked {
+        // Drives store the body pair and brake axis. Match the attached
+        // revolute even after a checkpoint, without relying on joint order.
+        let mut hubs = world
+            .joints
+            .iter()
+            .enumerate()
+            .filter_map(|(index, joint)| {
+                let Joint::Anchored {
+                    a: first,
+                    b: second,
+                    local_a,
+                    rotation: Rotation::LockRevolute { marker_a, .. },
+                    ..
+                } = *joint
+                else {
+                    return None;
+                };
+                (a == first && b == second && (marker_a.rotate(Vec3::Z) - axis).norm() < 1e-10)
+                    .then_some((index, local_a, marker_a))
+            });
+        if let Some((index, local_a, marker_a)) = hubs.next() {
+            if hubs.next().is_some() {
+                return false;
+            }
+            let (Some(first), Some(second)) = (world.body(a), world.body(b)) else {
+                return false;
+            };
+            if first.validate().is_err() || second.validate().is_err() {
+                return false;
+            }
+            let absolute = first.frame() * Frame::new(local_a, marker_a);
+            let marker = second.frame().inverse() * absolute;
+            if !marker.position.is_finite() || !marker.rotation.is_finite() {
+                return false;
+            }
+            world.joints[index] = Joint::Anchored {
+                a,
+                b,
+                local_a,
+                local_b: marker.position,
+                rotation: Rotation::LockRevolute {
+                    marker_a,
+                    marker_b: marker.rotation,
+                },
+            };
+        }
+    }
+    world.joints[id] = Joint::Drive(drive);
+    true
 }
 
 /// Return modulation, commanded torque capacity (N·m), and lock status.

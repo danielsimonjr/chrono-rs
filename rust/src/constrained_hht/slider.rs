@@ -2,6 +2,7 @@
 //! utest_CH_slider_pend.cpp. Retain the complete correction and multiplier
 //! vectors, including the out-of-plane zero entries used by the WRMS tests.
 mod checkpoint;
+mod dynamics;
 use super::{
     AdaptiveHht, Constraint, ControlledStep, Convergence, ImplicitMethod, ImplicitReport,
     ImplicitSettings, JacobianUpdate, Model, NewmarkReport, NewmarkSettings, NewtonSolver,
@@ -12,6 +13,7 @@ use super::{KinematicsReport, SystemAssemblyModel, SystemAssemblyReport, SystemA
 use crate::linear::{LinearError, SparseQr};
 use crate::quaternion_rate::QuaternionRate;
 use crate::timestepper::{ExplicitStepper, Projection};
+pub use dynamics::{DynamicsMethod, DynamicsReport};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SliderJoint {
@@ -35,6 +37,8 @@ pub struct SliderAssembly {
     model: AssemblyModel,
     state: State<12, 10>,
     removed: usize,
+    step_size: f64,
+    num_steps: u64,
     solver: NewtonSolver<12, 10>,
     explicit_rows: Option<[Constraint<12>; 10]>,
     last: HhtCounts,
@@ -127,6 +131,8 @@ impl SliderAssembly {
             total: HhtCounts::default(),
             terminated: 0,
             convergence: None,
+            step_size: 0.04,
+            num_steps: 0,
             restored_rotations: None,
         })
     }
@@ -240,6 +246,7 @@ impl SliderAssembly {
         let report = self
             .state
             .do_step_kinematics(&self.model, step_size, settings)?;
+        self.step_size = report.last_step;
         self.record_assembly(report.position_solves, report.solve_calls);
         Ok(report)
     }
@@ -255,6 +262,7 @@ impl SliderAssembly {
         let report =
             self.state
                 .do_frame_kinematics(&self.model, frame_time, step_size, settings)?;
+        self.step_size = report.last_step;
         if report.steps > 0 {
             self.record_assembly(report.position_solves, report.solve_calls);
         }
@@ -305,7 +313,7 @@ impl SliderAssembly {
             setup_calls: report.solve_calls,
             solve_calls: report.solve_calls,
         };
-        self.record_work(model, counts, 0, None);
+        self.record_dynamics(dt, model, counts, 0, None);
         self.explicit_rows = loaded;
         Ok(report)
     }
@@ -334,7 +342,7 @@ impl SliderAssembly {
             setup_calls: report.solve_calls,
             solve_calls: report.solve_calls,
         };
-        self.record_work(model, counts, 0, None);
+        self.record_dynamics(dt, model, counts, 0, None);
         self.explicit_rows = loaded;
         Ok(report)
     }
@@ -355,7 +363,7 @@ impl SliderAssembly {
         model.slider.stiffness = stiffness;
         let report = self.state.step_implicit(&model, dt, method, settings)?;
         self.force_setup();
-        self.record_work(model, report.counts, u64::from(report.terminated), None);
+        self.record_dynamics(dt, model, report.counts, u64::from(report.terminated), None);
         Ok(report)
     }
 
@@ -375,7 +383,7 @@ impl SliderAssembly {
             .state
             .step_newmark(&model, dt, settings, self.solver.update)?;
         self.force_setup();
-        self.record_work(model, report.counts, u64::from(report.terminated), None);
+        self.record_dynamics(dt, model, report.counts, u64::from(report.terminated), None);
         Ok(report)
     }
 
@@ -407,13 +415,27 @@ impl SliderAssembly {
             setup_calls,
             solve_calls: iterations,
         };
-        self.record_work(
+        self.record_dynamics(
+            dt,
             model,
             counts,
             trace.report.terminated as u64,
             Some(trace.convergence),
         );
         Ok(trace)
+    }
+
+    fn record_dynamics(
+        &mut self,
+        dt: f64,
+        model: AssemblyModel,
+        counts: HhtCounts,
+        terminated: u64,
+        convergence: Option<Convergence>,
+    ) {
+        self.step_size = dt;
+        self.num_steps = self.num_steps.saturating_add(1);
+        self.record_work(model, counts, terminated, convergence);
     }
 
     fn record_work(

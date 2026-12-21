@@ -5,7 +5,7 @@ import {createEulerFrame} from "../web/chrono.mjs";
 const source = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const rows = [];
-for (const file of ["euler-frame.csv", "euler-support.csv"]) {
+for (const file of ["euler-frame.csv", "euler-support.csv", "euler-hinge.csv"]) {
     const text = await readFile(new URL(file, import.meta.url), "utf8");
     rows.push(...text.trim().split("\n").map(line => line.split(",").map(Number)));
 }
@@ -29,27 +29,34 @@ const members = [
     {nodes: [2, 3], up: [0, 0, 1], section: round},
 ];
 
-for (const trial of [0, 1, 2]) {
+for (const trial of [0, 1, 2, 3]) {
     // First a branched cantilever, then close the loop and clamp node 3.
     // Finally drive the two clamps with linear and rotary speed motors.
     const driven = trial === 2;
     const axis = [-.96, .28, 0]; // global Y in node 3's local coordinates
     let work = 0;
-    const frame = await createEulerFrame(source, {
+    const released = trial === 3;
+    const options = released ? {
+        nodes: [...nodes, {...nodes[1], rotation: [.6, 0, .8, 0]}],
+        members: [members[0], {...members[1], nodes: [4, 2]}, {...members[2], nodes: [3, 4]}, members[3]],
+        fixed: [0], hinges: [{nodes: [1, 4], rotation: [.8, .6, 0, 0]}],
+    } : {
         nodes, members: members.slice(0, trial ? 4 : 3), fixed: trial ? [0, 3] : [0],
-    });
-    const peak = Array(8).fill(0);
+    };
+    const frame = await createEulerFrame(source, options);
+    const peak = Array(9).fill(0);
     for (let step = 0; step <= 64; ++step) {
         const force = step <= 32 ? [1, 2, -1] : [-2, -1, .25];
         const torque = step <= 32 ? [.2, -.05, .125] : [-.125, .25, 0];
         const loads = [{}, {torque}, {force}, {}];
+        if (released) loads.push({});
         const v = !step ? 0 : step <= 16 ? .125 : step <= 32 ? -.25 : step <= 48 ? 0 : .0625;
         const w = !step ? 0 : step <= 24 ? .5 : step <= 40 ? -.75 : step <= 56 ? .25 : 0;
         const supports = [{node: 0, velocity: [0, 0, v]}, {node: 3, spin: axis.map(x => w*x)}];
         const state = !step ? frame.state() : driven
             ? frame.stepWithSupports(1/512, supports, undefined, loads)
             : frame.step(1/512, undefined, loads);
-        if (!driven && step !== 1 && step !== 33 && step % 8) continue;
+        if (!driven && !released && step !== 1 && step !== 33 && step % 8) continue;
         const row = rows.shift();
         assert.deepEqual(row.slice(0, 3), [trial, step, state.time]);
         let i = 3;
@@ -66,7 +73,7 @@ for (const trial of [0, 1, 2]) {
         }
         for (const [e, pair] of state.internalForces.entries()) {
             const axes = frame.memberFrames(e);
-            assert.deepEqual(axes.nodes, members[e].nodes);
+            assert.deepEqual(axes.nodes, options.members[e].nodes);
             for (const q of [...axes.ends, axes.reference, axes.current]) check(0, q);
             for (const load of pair) {
                 check(4, load.force);
@@ -84,15 +91,28 @@ for (const trial of [0, 1, 2]) {
             check(6, [v, w, state.nodes[0].reaction.force[2], moment]);
             check(7, [power, work]);
         }
+        if (released) {
+            const joint = frame.hinge(0);
+            check(0, [joint.angle]);
+            check(1, [joint.speed]);
+            check(8, [joint.acceleration]);
+            check(2, joint.force);
+            check(3, joint.torque);
+            assert.ok(state.nodes[1].position.every((x, k) => Math.abs(x - state.nodes[4].position[k]) < 1e-13));
+        }
         assert.equal(i, row.length);
     }
-    const limits = [1e-12, 1e-11, 3e-10, 1e-11, 3e-10, 1e-11, 3e-10, 1e-11];
+    const limits = [1e-12, 1e-11, 3e-10, 1e-11, 3e-10, 1e-11, 3e-10, 1e-11, 1e-8];
     assert.ok(peak.every((x, i) => x < limits[i]), "peak errors " + peak);
     const last = frame.state();
+    const hinge = released && frame.hinge(0);
+    if (released) assert.ok(hinge.angle < -.25);
+    assert.throws(() => frame.hinge(released ? 1 : 0), RangeError);
     const axes = frame.memberFrames(2);
     assert.throws(() => frame.memberFrames(trial ? 4 : 3), RangeError);
-    assert.throws(() => frame.step(1/512, undefined,
-        [{}, {}, {force: [Number.MAX_VALUE, 0, 0]}, {}]), RangeError);
+    const overflow = last.nodes.map((_, i) => i === 2 ? {force: [Number.MAX_VALUE, 0, 0]} : {});
+    assert.throws(() => frame.step(1/512, undefined, overflow), RangeError);
+    if (released) assert.deepEqual(frame.hinge(0), hinge);
     assert.deepEqual(frame.state(), last);
     assert.deepEqual(frame.memberFrames(2), axes);
 }
@@ -172,3 +192,30 @@ for (const [supports, fz] of [[commands, 64], [commands, 0], [[], -64]]) {
 const before = both.state();
 assert.throws(() => both.stepWithSupports(1/128, [{node: 1, velocity: [-128, 0, 0]}], rest), RangeError);
 assert.deepEqual(both.state(), before);
+
+// Three unit-mass beams with coincident left ends. Only one of those
+// ends is clamped. Its two hinges carry the other two half-masses.
+const common = {
+    nodes: Array.from({length: 6}, (_, i) => ({position: [i % 2, 0, 0]})),
+    members: [0, 2, 4].map(i => ({nodes: [i, i+1], up: [0, 1, 0], section: {
+        widthY: .25, widthZ: .125, young: 1e5, shear: 4e4, density: 32, beta: 0,
+    }})),
+    fixed: [0, 1, 3, 5],
+    hinges: [{nodes: [0, 2]}, {nodes: [2, 4]}],
+};
+const jointed = await createEulerFrame(source, common);
+const supports = common.fixed.map(node => ({node, velocity: [0, 0, 1]}));
+const moving = jointed.stepWithSupports(1/128, supports, rest);
+assert.ok(Math.abs(moving.nodes[0].reaction.force[2] - 192) < 1e-11);
+assert.ok(Math.abs(jointed.hinge(0).force[2] - 128) < 1e-11);
+assert.ok(Math.abs(jointed.hinge(1).force[2] - 64) < 1e-11);
+assert.throws(() => jointed.hinge(2 ** 32), RangeError);
+assert.throws(() => jointed.hinge(.5), RangeError);
+for (const hinges of [
+    null, [null], [{nodes: [0, 2], unknown: true}], [{nodes: [0, 2], rotation: [0,0,0,0]}],
+    [{nodes: [0, 2], rotation: [NaN,0,0,0]}], [{nodes: [0, 2], rotation: [1,0,0]}],
+    [{nodes: [0, 0]}], [{nodes: [0, 1]}], [{nodes: [0, 6]}], [{nodes: [0, 2.5]}],
+    [{nodes: [1, 3]}], [...common.hinges, {nodes: [4, 0]}],
+]) {
+    await assert.rejects(createEulerFrame(source, {...common, hinges}), RangeError);
+}

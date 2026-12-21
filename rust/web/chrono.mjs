@@ -72,6 +72,9 @@ export async function createSliderAssembly(source, {
     }
     return {
         removedConstraints, setJacobianUpdate, counts,
+        get stepSize() { return wasm.slider_step_size(); },
+        get numSteps() { return wasm.slider_num_steps(); },
+        resetNumSteps() { check(wasm.slider_reset_num_steps()); },
         forceSetup() { check(wasm.slider_assembly_force_setup()); },
         // Pass the last returned control to preserve the current step and streak.
         // Restore into the same model and merge the returned fields with its options.
@@ -250,23 +253,28 @@ function sliderControl(wasm, name, decode, width, stiffness) {
         return { solveCalls, lumpingError };
     }
 
-    // ChTimestepperExplicitProjected. The penalty argument belongs to
-    // the inner predictor. Projection adds a lumped PSOR velocity solve.
-    function stepProjected(dt, timestepperType = "EULER_EXPLICIT_II", {
-        stiffness: spring = stiffness, penalty: input = null, stabilization = 0.8, maxRecoverySpeed = 0,
-        solver = {}, ...extra
-    } = {}) {
-        const method = explicitMethods.indexOf(timestepperType);
-        check(method >= 0 && !Object.keys(extra).length && isArchiveRecord(solver));
-        check([dt, spring, stabilization, maxRecoverySpeed].every(Number.isFinite));
+    function projectionSettings(options) {
+        check(isArchiveRecord(options));
+        const { stabilization = 0.8, maxRecoverySpeed = 0, solver = {}, ...extra } = options;
+        check(!Object.keys(extra).length && isArchiveRecord(solver));
+        check([stabilization, maxRecoverySpeed].every(Number.isFinite));
         const { maxIterations = 50, tolerance = 0, omega = 1, sharpness = 1, warmStart = false,
             ...unknown } = solver;
         check(!Object.keys(unknown).length && typeof warmStart === "boolean");
         checkSweepSettings(maxIterations, omega, sharpness, tolerance);
+        return [stabilization, maxRecoverySpeed, maxIterations, tolerance, omega, sharpness, +warmStart];
+    }
+
+    // ChTimestepperExplicitProjected. The penalty argument belongs to
+    // the inner predictor. Projection adds a lumped PSOR velocity solve.
+    function stepProjected(dt, timestepperType = "EULER_EXPLICIT_II", {
+        stiffness: spring = stiffness, penalty: input = null, ...projection
+    } = {}) {
+        const method = explicitMethods.indexOf(timestepperType);
+        check(method >= 0 && [dt, spring].every(Number.isFinite));
         const p = explicitPenalty(input);
         const count = wasm.slider_projected(+(name === "slider_assembly_controlled"), dt, spring, method,
-            p?.stiffness ?? -1, p?.damping ?? 0, stabilization, maxRecoverySpeed,
-            maxIterations, tolerance, omega, sharpness, +warmStart);
+            p?.stiffness ?? -1, p?.damping ?? 0, ...projectionSettings(projection));
         check(count === 4);
         stiffness = spring;
         const [solveCalls, lumpingError, iterations, maxViolation] = geometryResult(wasm, count);
@@ -360,6 +368,54 @@ function sliderControl(wasm, name, decode, width, stiffness) {
         return kinematics(true, frameTime, stepSize, options);
     }
 
+    // The fixed-step dispatcher accepts the individual timestepper's
+    // options. For an explicit predictor, projection is an optional
+    // object containing stabilization, maxRecoverySpeed and solver.
+    function dynamicsMethod(type, options) {
+        const explicit = explicitMethods.indexOf(type);
+        if (explicit >= 0) {
+            const { penalty = null, projection = null, ...extra } = options;
+            check(!Object.keys(extra).length);
+            const p = explicitPenalty(penalty);
+            const args = [p?.stiffness ?? -1, p?.damping ?? 0];
+            if (projection === null) return [explicit, args];
+            return [12 + explicit, [...args, ...projectionSettings(projection)]];
+        }
+        const { maxIterations = 6, relativeTolerance = 1e-4, stateTolerance = 1e-10,
+            multiplierTolerance = 1e-10, acceptTerminated = true, ...rest } = options;
+        check(typeof acceptTerminated === "boolean");
+        const args = [maxIterations, relativeTolerance, stateTolerance, multiplierTolerance, +acceptTerminated];
+        if (type === "NEWMARK") {
+            const { gamma = 0.6, beta = 0.3, ...extra } = rest;
+            check(!Object.keys(extra).length);
+            return [11, [gamma, beta, ...args]];
+        }
+        const implicit = implicitMethods.indexOf(type);
+        const { maxRecoverySpeed = 0.6, ...extra } = rest;
+        check(implicit >= 0 && !Object.keys(extra).length);
+        check(maxRecoverySpeed === null || (Number.isFinite(maxRecoverySpeed) && maxRecoverySpeed >= 0));
+        return [6 + implicit, [...args, maxRecoverySpeed ?? -1]];
+    }
+
+    function dynamics(frame, target, stepSize, type, options) {
+        check(isArchiveRecord(options) && [target, stepSize].every(Number.isFinite));
+        const { stiffness: spring = stiffness, ...settings } = options;
+        check(Number.isFinite(spring));
+        const [method, args] = dynamicsMethod(type, settings);
+        args.forEach(doubleWriter(wasm, args.length));
+        const count = wasm.slider_dynamics(+frame, target, stepSize, spring, method);
+        check(count === 6);
+        const [steps, lastStep, iterations, setupCalls, solveCalls, terminated] = geometryResult(wasm, count);
+        if (steps) stiffness = spring;
+        return { steps, lastStep, iterations, setupCalls, solveCalls, terminated };
+    }
+    function doStepDynamics(stepSize, timestepperType = "EULER_IMPLICIT_LINEARIZED", options = {}) {
+        return dynamics(false, 0, stepSize, timestepperType, options);
+    }
+    function doFrameDynamics(frameTime, stepSize, timestepperType = "EULER_IMPLICIT_LINEARIZED", options = {}) {
+        return dynamics(true, frameTime, stepSize, timestepperType, options);
+    }
+
     function constraintBias(interval = 0, lookAhead = false) {
         check(Number.isFinite(interval) && typeof lookAhead === "boolean");
         const full = name === "slider_assembly_controlled";
@@ -368,7 +424,8 @@ function sliderControl(wasm, name, decode, width, stiffness) {
         return geometryResult(wasm, count);
     }
     return { stepControlled, stepNewmark, stepImplicit, stepExplicit, stepProjected, assemble, doAssembly,
-        doStepKinematics, doFrameKinematics, constraintBias };
+        doStepKinematics, doFrameKinematics, constraintBias,
+        ...(name === "slider_assembly_controlled" && { doStepDynamics, doFrameDynamics }) };
 }
 
 // Emit a serialized sensor_msgs/msg/Imu packet on each scheduled tick.
@@ -1494,6 +1551,9 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             return { family, mask, material };
         },
         // Last successful step's world load about the starting COM or a chosen world point.
+        // Applied force is world XYZ and torque is body-local. The first
+        // query samples accumulators for all bodies after a successful step.
+        appliedLoad: body => bodyLoad(wasm.body_applied_load, body),
         contactLoad: body => bodyLoad(wasm.body_contact_load, body),
         // Chrono's force moment about the accepted center excludes the
         // direct rolling and spinning couple, reported separately here.
@@ -1807,6 +1867,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         setBraking(handle, braking) {
             check(Number.isFinite(braking) && braking >= 0 && braking <= 1);
             check(wasm.simple_brake_set(index(handle, wasm.joint_count()), braking));
+        },
+        // Magnitude of disc/caliper relative angular velocity in rad/s.
+        brakeSpeed(handle) {
+            const speed = wasm.simple_brake_read(index(handle, wasm.joint_count()), 3);
+            check(Number.isFinite(speed));
+            return speed;
         },
         brakeState(handle) {
             const [modulation, capacity, locked] =
@@ -13476,8 +13542,29 @@ export async function createArchiveRegistry(source) {
     const catalog = JSON.parse(new TextDecoder().decode(
         new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, bytes)));
     const classes = Object.freeze(catalog.map(Object.freeze));
+    // Each registry instance owns its upcast graph. Object identity stays
+    // in the host, while Rust checks direct and transitive registrations.
+    function casting(op, from, to) {
+        if (op !== 0) {
+            for (const tag of [from,to])
+                check(typeof tag === "string" && /^[A-Za-z0-9_.:<>-]{1,128}$/.test(tag));
+            writeText(wasm,from+"\0"+to);
+        }
+        const size = wasm.archive_cast(op);
+        if (!size) return null;
+        return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+    }
+    const casts = Object.freeze({
+        register(from,to) { check(casting(1,from,to) !== null); },
+        print() { return casting(0); },
+        path(from,to) { return casting(2,from,to)?.split("\n") ?? null; },
+        convert(from,to,object) {
+            check(casting(2,from,to) !== null);
+            return object;
+        },
+    });
     return Object.freeze({
-        classes,
+        classes, casts,
         get(name, version = undefined) {
             check(typeof name === "string" && name.length > 0 && name.length <= 128);
             check(version === undefined || (Number.isInteger(version) && version >= 0 && version <= 0x7fffffff));
@@ -14669,9 +14756,11 @@ function eulerProperties(input, generic) {
 // members. All six degrees of freedom are shared at coincident node IDs.
 // Each member supplies {nodes: [a, b], up, section}. Use ea, gj, eiy, eiz
 // in section for a generic member or specify a homogeneous cross section.
+// A hinge joins distinct coincident nodes. Its rotation gives the initial
+// world orientation of the joint, with relative rotation free about Z.
 export async function createEulerFrame(source, options) {
     check(options && typeof options === "object");
-    const {nodes, members, fixed = [], ...other} = options;
+    const {nodes, members, fixed = [], hinges = [], ...other} = options;
     check(Object.keys(other).length === 0);
     check(Array.isArray(nodes) && nodes.length >= 2 && nodes.length <= 512);
     check(Array.isArray(members) && members.length > 0 && members.length <= 2048);
@@ -14691,11 +14780,21 @@ export async function createEulerFrame(source, options) {
         const {offsets, params} = eulerProperties(section, section.ea !== undefined);
         data.push(ids[0], ids[1], ...vector(up), ...offsets, ...params);
     }
+    check(Array.isArray(hinges) && hinges.length < nodes.length);
+    for (const joint of hinges) {
+        check(joint && typeof joint === "object");
+        const {nodes: ids, rotation = [1, 0, 0, 0], ...unknown} = joint;
+        check(Object.keys(unknown).length === 0);
+        check((Array.isArray(ids) || ArrayBuffer.isView(ids)) && ids.length === 2);
+        check((Array.isArray(rotation) || ArrayBuffer.isView(rotation)) && rotation.length === 4);
+        data.push(ids[0], ids[1], rotation[0], rotation[1], rotation[2], rotation[3]);
+    }
     const wasm = await instantiate(source);
-    check(typeof wasm.euler_frame_init === "function");
+    const init = hinges.length ? wasm.euler_frame_init_hinged : wasm.euler_frame_init;
+    check(typeof init === "function");
     writeVectors(wasm, wasm.mesh_values, data, fixed);
-    check(wasm.euler_frame_init(nodes.length, members.length));
-    return eulerMotion(wasm, nodes.length, members.length);
+    check(init(nodes.length, members.length, hinges.length));
+    return eulerMotion(wasm, nodes.length, members.length, hinges.length);
 }
 
 async function eulerBeam(source, options, generic) {
@@ -14714,7 +14813,7 @@ async function eulerBeam(source, options, generic) {
     return eulerMotion(wasm, count, elements);
 }
 
-function eulerMotion(wasm, count, elements) {
+function eulerMotion(wasm, count, elements, hinges = 0) {
     function state() {
         const data = geometryResult(wasm, wasm.euler_beam_state());
         check(data.length === 1 + 19 * count + 12 * elements);
@@ -14771,6 +14870,15 @@ function eulerMotion(wasm, count, elements) {
     }
     return {
         state,
+        // A relative to B, with the world reaction on B at the joint origin.
+        hinge(index) {
+            check(Number.isInteger(index) && index >= 0 && index < hinges);
+            check(typeof wasm.euler_hinge === "function");
+            const data = geometryResult(wasm, wasm.euler_hinge(index));
+            check(data.length === 9);
+            return {angle: data[0], speed: data[1], acceleration: data[2],
+                force: Array.from(data.subarray(3, 6)), torque: Array.from(data.subarray(6, 9))};
+        },
         memberFrames(element) {
             location(element, 0);
             check(typeof wasm.euler_member_frames === "function");
@@ -14808,5 +14916,34 @@ function eulerMotion(wasm, count, elements) {
             check(Number.isFinite(power));
             return power;
         },
+    };
+}
+
+// Flat XYZ positions in the XY plane, up to 4096 points. No welding.
+async function delaunayInput(source, positions) {
+    check((Array.isArray(positions) || ArrayBuffer.isView(positions)) &&
+        positions.length % 3 === 0 && positions.length <= 3 * 4096);
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, positions);
+    return wasm;
+}
+
+// Ordered raw Chrono faces, including valid empty results.
+export async function bowyerWatson(source, positions) {
+    const wasm = await delaunayInput(source, positions);
+    return Uint32Array.from(geometryResult(wasm, wasm.surface_bowyer_watson()).subarray(1));
+}
+
+// ConnectedAsset-compatible XY surface. The default preserves Chrono's
+// absolute tolerances. completeHull verifies all points and the convex
+// boundary, with normalized predicates and bounded supertriangle expansion.
+export async function delaunay2D(source, positions, {completeHull = false} = {}) {
+    check(typeof completeHull === "boolean");
+    const wasm = await delaunayInput(source, positions);
+    const data = geometryResult(wasm, wasm.surface_delaunay(completeHull));
+    const mesh = surfaceData(data);
+    return {
+        mesh, normals: mesh.normals.slice(), normalIndices: Int32Array.from(data.subarray(-mesh.indices.length)),
+        uv: new Float64Array(), uvIndices: new Int32Array(),
     };
 }

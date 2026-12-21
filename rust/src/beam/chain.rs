@@ -6,6 +6,14 @@ pub(crate) struct Equation {
     pub rhs: [Vec3; 4],
 }
 
+/// Bilateral velocity constraint at a pair of nodes. Each multiplier
+/// times the negative Jacobian transpose gives the nodal impulses.
+pub(super) struct Constraint {
+    pub nodes: [usize; 2],
+    pub jacobian: [Vec3; 4],
+    pub target: f64,
+}
+
 /// Eliminate clamped DOFs and solve for free velocities. On return, rows
 /// of rhs for clamped DOFs hold the residual for reaction recovery.
 pub(super) fn solve(
@@ -19,6 +27,7 @@ pub(super) fn solve(
         dofs,
         rhs,
         &[],
+        &[],
         equations.enumerate().map(|(e, eq)| ([e, e + 1], eq)),
     )
 }
@@ -30,6 +39,7 @@ pub(super) fn solve_indexed(
     dofs: usize,
     rhs: &mut [Vec3],
     prescribed: &[[Vec3; 2]],
+    constraints: &[Constraint],
     equations: impl Iterator<Item = ([usize; 2], Option<Equation>)>,
 ) -> Option<Vec<f64>> {
     let mut entries = Vec::new();
@@ -66,7 +76,32 @@ pub(super) fn solve_indexed(
             }
         }
     }
-    let mut velocity = vec![0.; dofs];
+    // Append the symmetric constraint blocks J and J^T to the tangent.
+    // A prescribed end contributes to both the required speed and the
+    // support reaction in the same way as a prescribed member column.
+    let size = dofs + constraints.len();
+    let mut velocity = vec![0.; size];
+    for (k, constraint) in constraints.iter().enumerate() {
+        let row = dofs + k;
+        velocity[row] = constraint.target;
+        for (end, node) in constraint.nodes.into_iter().enumerate() {
+            for j in 0..6 {
+                let x = constraint.jacobian[2 * end + j / 3][j % 3];
+                if x == 0. {
+                    continue;
+                }
+                if let Some(col) = active[node] {
+                    entries.push((row, col + j, x));
+                    entries.push((col + j, row, x));
+                } else {
+                    constrained.push((6 * node + j, row, x));
+                    if !prescribed.is_empty() {
+                        velocity[row] -= x * prescribed[node][j / 3][j % 3];
+                    }
+                }
+            }
+        }
+    }
     for (node, &offset) in active.iter().enumerate() {
         if let Some(i) = offset {
             for j in 0..6 {
@@ -74,10 +109,10 @@ pub(super) fn solve_indexed(
             }
         }
     }
-    if dofs > 0 {
-        velocity = CsrMatrix::from_triplets(dofs, entries)
+    if size > 0 {
+        velocity = CsrMatrix::from_triplets(size, entries)
             .ok()?
-            .factor_lu_with_limit(64 * dofs)
+            .factor_lu_with_limit(64 * size)
             .ok()?
             .solve(&velocity)
             .ok()?;

@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+GetAppliedForce()	310	rust/src/physics/applied.rs System::applied_load	world.appliedLoad	rust/tests/body_applied.rs + rust/tests/body_applied.mjs — World force includes gravity, accumulators, springs and penalty contacts. NSC reactions are excluded.
+GetAppliedTorque()	316	rust/src/physics/applied.rs System::applied_load	world.appliedLoad	rust/tests/body_applied.rs + rust/tests/body_applied.mjs — Torque in body axes includes the optional gyroscopic term. Accumulators sampled once per step.
+GetContactForce()	319	rust/src/physics/contact.rs System::contact_wrench	world.contactWrench	rust/tests/body_applied.rs + rust/tests/body_applied.mjs — Compare independent contact forces from both contact models after the solve.
+GetContactTorque()	322	rust/src/physics/contact.rs System::contact_wrench	world.contactWrench	rust/tests/body_applied.rs + rust/tests/body_applied.mjs — World moment of the reported forces about the updated center, with direct couples separate.
