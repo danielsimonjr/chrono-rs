@@ -10,6 +10,7 @@ use chrono_rs::{
 
 const DT: f64 = 1. / 128.;
 const FACES: [[usize; 3]; 1] = [[0, 1, 2]];
+const PATCHES: [[usize; 3]; 2] = [FACES[0], [3, 4, 5]];
 const RADII: [f64; 2] = [3. / 32., 1. / 32.];
 const ENVELOPES: [f64; 2] = [1. / 64., 1. / 128.];
 
@@ -31,19 +32,28 @@ fn support(scale: f64, z: f64, mass: f64, moment: f64) -> RigidMesh {
 }
 
 fn scene() -> (Mesh, [RigidMesh; 2]) {
+    suspended_patches(false)
+}
+
+fn suspended_patches(stacked: bool) -> (Mesh, [RigidMesh; 2]) {
     let mut mesh = Mesh::new(Vec3::ZERO);
     let tips = [
         Vec3::new(0., 0., 0.125),
         Vec3::new(0.25, 0., 0.125),
         Vec3::new(0., 0.25, 0.125),
     ];
-    for point in tips {
+    let count = if stacked { 6 } else { 3 };
+    let offset = Vec3::new(1. / 32., 1. / 32., 1. / 16.);
+    for id in 0..count {
+        let point = tips[id % 3] + if id < 3 { Vec3::ZERO } else { offset };
         mesh.add_node(point, false).unwrap();
     }
-    for (id, point) in tips.into_iter().enumerate() {
+    for id in 0..count {
+        let point = mesh.node(id).unwrap().position;
         let fixed = mesh.add_node(point + Vec3::Z, true).unwrap();
         mesh.add_bar(id, fixed, 0.25, 16., 400., 1. / 64.).unwrap();
-        mesh.set_load(id, Vec3::new(1., 0., -8.)).unwrap();
+        mesh.set_load(id, Vec3::new(1., 0., if id < 3 { -8. } else { -16. }))
+            .unwrap();
     }
     (
         mesh,
@@ -64,10 +74,20 @@ fn advance(
     materials: &[SurfaceMaterial],
     history: &mut RigidTriangleHistory,
 ) -> Result<StackContacts, Error> {
+    advance_faces(mesh, bodies, &FACES, materials, history)
+}
+
+fn advance_faces(
+    mesh: &mut Mesh,
+    bodies: &mut [RigidMesh],
+    faces: &[[usize; 3]],
+    materials: &[SurfaceMaterial],
+    history: &mut RigidTriangleHistory,
+) -> Result<StackContacts, Error> {
     mesh.step_rigid_stack(
         DT,
         bodies,
-        &FACES,
+        faces,
         RADII,
         ENVELOPES,
         materials,
@@ -86,26 +106,35 @@ fn advance(
 
 #[test]
 fn support_stack_matches_chrono_motion_order_and_reactions() {
-    replay(include_str!("fea-bullet-stack.csv"), 2);
+    replay(include_str!("fea-bullet-stack.csv"), 2, &FACES);
 }
 
 #[test]
 fn three_supports_match_chrono_motion_order_and_reactions() {
-    replay(include_str!("fea-bullet-stack-three.csv"), 3);
+    replay(include_str!("fea-bullet-stack-three.csv"), 3, &FACES);
 }
 
-fn replay(csv: &str, size: usize) {
+#[test]
+fn rigid_and_internal_contacts_match_chrono_in_one_solve() {
+    replay(include_str!("fea-bullet-stack-self.csv"), 2, &PATCHES);
+}
+
+fn replay(csv: &str, size: usize, faces: &[[usize; 3]]) {
+    let stacked = faces.len() == 2;
+    let nodes = 3 * faces.len();
+    let start = 4 + 6 * nodes;
+    let stride = if stacked { 15 } else { 14 };
     let mut rows = csv.lines();
     for mu in [0., 0.5] {
-        let (mut mesh, upper) = scene();
+        let (mut mesh, upper) = suspended_patches(stacked);
         let mut bodies = upper.to_vec();
         if size == 3 {
             bodies.insert(0, support(3., -3. / 8., 16., 8.));
         }
         let laws = vec![material(mu, 0.); size + 1];
         let mut history = RigidTriangleHistory::default();
-        let mut contacts = vec![0; size + 1];
-        let mut loaded = vec![0; size + 1];
+        let mut contacts = vec![0; size + faces.len()];
+        let mut loaded = vec![0; size + faces.len()];
         for step in 1..=64 {
             let row: Vec<f64> = rows
                 .next()
@@ -127,29 +156,44 @@ fn replay(csv: &str, size: usize) {
                 }
             };
             if step == 33 {
-                for id in 0..3 {
+                for id in 0..nodes {
                     mesh.set_load(id, Vec3::Z * 8.).unwrap();
                 }
             }
             let incoming = bodies.clone();
             let mut free = mesh.clone();
             free.step(DT).unwrap();
-            let result = advance(&mut mesh, &mut bodies, &laws, &mut history).unwrap();
+            let result = advance_faces(&mut mesh, &mut bodies, faces, &laws, &mut history).unwrap();
             assert_eq!(mesh.time(), row[2]);
-            assert!(result.surface.internal.is_empty());
             assert_eq!(result.pairs.len(), 3 * (size - 1));
-            let last = if size == 2 { 44 } else { 45 };
-            assert_eq!(result.surface.rigid.len(), if step <= last { 3 } else { 0 });
-            let count = result.pairs.len() + result.surface.rigid.len();
-            assert_eq!(count as f64, row[21], "friction {mu}, step {step}");
-            let end = 22 + 14 * count;
+            let last_lower = if stacked {
+                42
+            } else if size == 2 {
+                44
+            } else {
+                45
+            };
+            let lower_hits = if step <= last_lower { 3 } else { 0 };
+            if stacked {
+                let upper_hits = if (16..=41).contains(&step) { 2 } else { 0 };
+                assert_eq!(result.surface.rigid.len(), lower_hits + upper_hits);
+                assert_eq!(result.surface.internal.len(), 1);
+            } else {
+                assert!(result.surface.internal.is_empty());
+                assert_eq!(result.surface.rigid.len(), lower_hits);
+            }
+            let count =
+                result.pairs.len() + result.surface.rigid.len() + result.surface.internal.len();
+            assert_eq!(count as f64, row[start - 1], "friction {mu}, step {step}");
+            let end = start + stride * count;
             assert_eq!(row.len(), end + size * 19);
-            let mut impulse = Vec3::ZERO;
-            for id in 0..3 {
+            let mut patch_impulse = [Vec3::ZERO; 2];
+            for id in 0..nodes {
                 let node = mesh.node(id).unwrap();
                 vector(3 + 6 * id, node.position, 1e-13);
                 vector(6 + 6 * id, node.velocity, 1e-13);
-                impulse += (node.velocity - free.node(id).unwrap().velocity) * node.mass;
+                patch_impulse[id / 3] +=
+                    (node.velocity - free.node(id).unwrap().velocity) * node.mass;
             }
             let mut force = vec![Vec3::ZERO; size];
             let mut torque = vec![Vec3::ZERO; size];
@@ -164,13 +208,14 @@ fn replay(csv: &str, size: usize) {
             let pair_count = result.pairs.len();
             let mut pair = result.pairs.into_iter();
             let mut surface = result.surface.rigid.into_iter();
-            let mut tip_force = Vec3::ZERO;
+            let mut internal = result.surface.internal.into_iter();
+            let mut patch_force = [Vec3::ZERO; 2];
             for i in 0..count {
-                let base = 22 + 14 * i;
-                // Both fixtures report the rigid pairs before the top
-                // support against the nodes. Codes count down from the
-                // lowest interface (size) to the deformable face (1).
-                let (id, load, gap, normal, a, b) = if i < pair_count {
+                let record = start + stride * i;
+                let base = record + usize::from(stacked);
+                // The self-contact block sits between support contacts
+                // with the lower and upper deformable patches.
+                let (id, patch, load, gap, normal, a, b) = if i < pair_count {
                     let hit = pair.next().unwrap();
                     let [lower, upper] = hit.bodies;
                     assert_eq!(upper, lower + 1);
@@ -179,7 +224,23 @@ fn replay(csv: &str, size: usize) {
                     apply(upper, hit.point_b, hit.force);
                     (
                         size - lower,
+                        0,
                         hit.force,
+                        hit.distance,
+                        hit.normal,
+                        hit.point_a,
+                        hit.point_b,
+                    )
+                } else if stacked && i == pair_count + lower_hits {
+                    let (hit, load) = internal.next().unwrap();
+                    assert_eq!([hit.first, hit.second], PATCHES);
+                    assert_eq!(hit.friction, mu);
+                    patch_force[0] -= load;
+                    patch_force[1] += load;
+                    (
+                        3,
+                        1,
+                        load,
                         hit.distance,
                         hit.normal,
                         hit.point_a,
@@ -188,11 +249,13 @@ fn replay(csv: &str, size: usize) {
                 } else {
                     let (id, hit) = surface.next().unwrap();
                     assert_eq!(id, size - 1);
-                    assert_eq!((hit.rigid_face, hit.face), (0, FACES[0]));
+                    assert_eq!(hit.rigid_face, 0);
+                    let patch = faces.iter().position(|&f| f == hit.face).unwrap();
                     apply(id, hit.point_a, -hit.force);
-                    tip_force += hit.force;
+                    patch_force[patch] += hit.force;
                     (
                         1,
+                        patch,
                         hit.force,
                         hit.distance,
                         hit.normal,
@@ -200,7 +263,16 @@ fn replay(csv: &str, size: usize) {
                         hit.point_b,
                     )
                 };
-                assert_eq!(id as f64, row[base], "friction {mu}, step {step}, hit {i}");
+                assert_eq!(
+                    id as f64, row[record],
+                    "friction {mu}, step {step}, hit {i}"
+                );
+                if stacked {
+                    assert_eq!(
+                        patch as f64, row[base],
+                        "friction {mu}, step {step}, hit {i}"
+                    );
+                }
                 vector(base + 1, load, 2e-12);
                 check(base + 4, gap, 1e-13);
                 vector(base + 5, normal, 1e-13);
@@ -208,12 +280,18 @@ fn replay(csv: &str, size: usize) {
                 vector(base + 11, b, 1e-13);
                 let n = load.dot(normal);
                 assert!(n >= 0.);
+                if stacked && (29..=32).contains(&step) {
+                    assert!(n > 0.);
+                }
                 assert_eq!(n > 0., row[base + 1..base + 4].iter().any(|&v| v != 0.));
                 assert!((load - normal * n).norm() <= mu * n + 1e-12);
                 contacts[id] += 1;
                 loaded[id] += usize::from(n > 0.);
             }
-            assert!((impulse - tip_force * DT).norm() < 1e-13);
+            for (dp, load) in patch_impulse.into_iter().zip(patch_force) {
+                assert!((dp - load * DT).norm() < 1e-13);
+            }
+            let mut impulse = patch_impulse[0] + patch_impulse[1];
             for (id, body) in bodies.iter().enumerate() {
                 let base = end + 19 * id;
                 vector(base, force[id], 2e-12);
@@ -235,7 +313,17 @@ fn replay(csv: &str, size: usize) {
             }
             assert!(impulse.norm() < 1e-13);
         }
-        if size == 2 {
+        if stacked {
+            assert_eq!(contacts, [0, 178, 192, 64]);
+            assert_eq!(
+                loaded,
+                if mu == 0. {
+                    [0, 102, 142, 32]
+                } else {
+                    [0, 103, 105, 33]
+                }
+            );
+        } else if size == 2 {
             assert_eq!(contacts, [0, 132, 192]);
             assert_eq!(loaded, [0, 96, if mu == 0. { 160 } else { 102 }]);
         } else {

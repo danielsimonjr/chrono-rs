@@ -1,4 +1,4 @@
-// A three-bar XYZ patch loaded against a stack of contacting rigid triangles.
+// One or two deformable XYZ patches loaded against a stack of rigid triangles.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createMesh } from "../web/chrono.mjs";
@@ -21,9 +21,10 @@ const three = [
     ...two,
 ];
 
-async function truss() {
+async function truss(self = false) {
     const mesh = await createMesh(module);
     const points = [[0, 0, 1 / 8], [1 / 4, 0, 1 / 8], [0, 1 / 4, 1 / 8]];
+    if (self) points.push(...points.map(([x, y, z]) => [x + 1 / 32, y + 1 / 32, z + 1 / 16]));
     points.forEach(p => mesh.addNode(p));
     points.forEach(([x, y, z], i) => {
         const anchor = mesh.addNode([x, y, z + 1], true);
@@ -32,10 +33,11 @@ async function truss() {
     return mesh;
 }
 
-function checkRollback(mesh, bodies, materials) {
+function checkRollback(mesh, bodies, materials, faces) {
     const upper = bodies.at(-1), lower = bodies.slice(0, -1);
     const quad = { ...upper, vertices: [...upper.vertices, [2, 2, 0]], faces: [[0, 1, 2], [1, 3, 2]] };
-    const snapshot = () => [mesh.time, ...faces[0].map(i => mesh.node(i)), ...faces[0].map(i => mesh.bar(i)), bodies];
+    const ids = faces.flat();
+    const snapshot = () => [mesh.time, ...ids.map(i => mesh.node(i)), ...ids.map(i => mesh.bar(i)), bodies];
     const before = structuredClone(snapshot());
     for (const args of [
         [dt, [upper], faces, radii, materials.slice(-2)],
@@ -68,15 +70,18 @@ function wrench(index, center, contacts, pairs) {
     return result;
 }
 
-async function replay(rows, initial, trial) {
+async function replay(rows, initial, trial, self) {
     const friction = trial / 2, n = initial.length;
-    const mesh = await truss();
+    const mesh = await truss(self);
+    const patches = self ? [...faces, [3, 4, 5]] : faces;
+    const ids = patches.flat();
+    const start = self ? 40 : 22, stride = self ? 15 : 14;
     const materials = Array.from({ length: n + 1 }, () => ({ friction, restitution: 0 }));
     let bodies = structuredClone(initial);
-    const counts = Array(n + 1).fill(0), loaded = counts.slice();
+    const counts = Array(n + patches.length).fill(0), loaded = counts.slice();
     for (let step = 1; step <= 64; step++) {
-        const row = rows[trial * 64 + step - 1], end = 22 + 14 * row[21];
-        const label = `${n} supports, mu=${friction}, step ${step}`;
+        const row = rows[trial * 64 + step - 1], end = start + stride * row[start - 1];
+        const label = `${n} supports, ${patches.length} patches, mu=${friction}, step ${step}`;
         assert.deepEqual([row.length, ...row.slice(0, 3)], [end + 19 * n, friction, step, dt * step]);
         function compare(column, values, tolerance = 1e-13) {
             values.forEach((value, i) => {
@@ -85,26 +90,33 @@ async function replay(rows, initial, trial) {
                     `${label}, field ${column + i}: ${value} vs ${expected}`);
             });
         }
-        for (const id of faces[0]) mesh.setLoad(id, step <= 32 ? [1, 0, -8] : [0, 0, 8]);
-        if (step === 20) checkRollback(mesh, bodies, materials);
+        for (const id of ids) mesh.setLoad(id, step <= 32 ? [1, 0, id < 3 ? -8 : -16] : [0, 0, 8]);
+        if (step === 20) checkRollback(mesh, bodies, materials, patches);
         const before = structuredClone(bodies);
         const { bodies: next, contacts, selfContacts, pairs } =
-            mesh.stepRigidStack(dt, bodies, faces, radii, materials, settings);
+            mesh.stepRigidStack(dt, bodies, patches, radii, materials, settings);
         assert.deepEqual(bodies, before);
         assert.equal(mesh.time, row[2]);
         assert.equal(next.length, n);
-        assert.deepEqual(selfContacts, []);
-        assert.equal(contacts.length + pairs.length, row[21], label);
-        for (const i of faces[0]) {
+        if (!self) assert.deepEqual(selfContacts, []);
+        assert.equal(contacts.length + pairs.length + selfContacts.length, row[start - 1], label);
+        for (const i of ids) {
             const node = mesh.node(i);
             compare(3 + 6 * i, [...node.position, ...node.velocity]);
         }
-        let rigid = 0, skin = 0;
-        for (let base = 22; base < end; base += 14) {
-            const code = row[base];
-            const hit = code >= 2 ? pairs[rigid++] : contacts[skin++];
+        // Consume each list in the order reported by Chrono's shared solve.
+        let rigid = 0, skin = 0, internal = 0;
+        for (let base = start; base < end; base += stride) {
+            const code = row[base], patch = self ? row[base + 1] : 0;
+            const offset = base + stride - 13;
+            const hit = code > n ? selfContacts[internal++] : code >= 2 ? pairs[rigid++] : contacts[skin++];
             assert.ok(hit, label);
-            if (code >= 2) {
+            if (code > n) {
+                assert.equal(patch, 1, label);
+                assert.deepEqual([hit.first, hit.second], patches, label);
+                assert.equal(hit.friction, friction);
+            } else if (code >= 2) {
+                assert.equal(patch, 0, label);
                 // The reference numbers interfaces from the top down.
                 assert.deepEqual(hit.bodies, [n - code, n - code + 1], label);
                 assert.deepEqual(hit.faces, [0, 0], label);
@@ -112,10 +124,10 @@ async function replay(rows, initial, trial) {
                 assert.equal(code, 1, label);
                 assert.equal(hit.bodyIndex, n - 1, label);
                 assert.equal(hit.rigidFace, 0, label);
-                assert.deepEqual(hit.face, faces[0], label);
+                assert.deepEqual(hit.face, patches[patch], label);
             }
-            compare(base + 1, hit.force, 2e-12);
-            compare(base + 4, [hit.distance, ...hit.normal, ...hit.pointA, ...hit.pointB]);
+            compare(offset, hit.force, 2e-12);
+            compare(offset + 3, [hit.distance, ...hit.normal, ...hit.pointA, ...hit.pointB]);
             counts[code]++;
             if (Math.hypot(...hit.force) > 0) loaded[code]++;
         }
@@ -133,7 +145,10 @@ async function replay(rows, initial, trial) {
         }
         bodies = next;
     }
-    if (n === 2) {
+    if (self) {
+        assert.deepEqual(counts, [0, 178, 192, 64]);
+        assert.deepEqual(loaded, trial === 0 ? [0, 102, 142, 32] : [0, 103, 105, 33]);
+    } else if (n === 2) {
         assert.deepEqual(counts, [0, 132, 192]);
         assert.deepEqual(loaded, [0, 96, trial === 0 ? 160 : 102]);
     } else {
@@ -142,11 +157,15 @@ async function replay(rows, initial, trial) {
     }
 }
 
-for (const [file, initial] of [["fea-bullet-stack.csv", two], ["fea-bullet-stack-three.csv", three]]) {
+for (const [file, initial, self = false] of [
+    ["fea-bullet-stack.csv", two],
+    ["fea-bullet-stack-three.csv", three],
+    ["fea-bullet-stack-self.csv", two, true],
+]) {
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
     assert.equal(rows.length, 128);
-    for (const trial of [0, 1]) await replay(rows, initial, trial);
+    for (const trial of [0, 1]) await replay(rows, initial, trial, self);
 }
 
 // Four witnesses per potential pair, including the skin, allow 129 total
