@@ -31,7 +31,7 @@ point, available Rust implementations, native and Wasm tests, and a proposed
 comparison for each area. Export the index from the repository root with
 `node rust/check-parity.mjs --csv > parity.csv`. For a file-by-file list,
 run `node rust/check-parity.mjs --files > files.csv` in a full Git checkout.
-The [declaration audits](PARITY_SOURCES.md#files-and-declarations) identify
+The [declaration audits](audits/README.md) identify
 specific operations and gaps, including overloads and constants.
 
 **What runs today.** The [core source map](#core-source-map) links tested operations in all 31 C++ function implementations. The [core numerics tests](#core-numerics) cover scalar motion laws, curve geometry, quadrature and rotations. The [mesh-pair comparison](#mesh-pair-reference-check)
@@ -49,7 +49,8 @@ cover sliding and separation against a fixed support. Direct couples at
 a [three-face seam](#impact-at-a-shared-vertex) now have separate traces.
 Rotating time of impact has [separate geometric traces](#rotating-triangle-pairs).
 The [isolated pair](#response-of-an-isolated-pair) now has a dynamics comparison.
-The next check is a secondary impact involving another body. Outside mesh contact,
+The [three-body schedules](#secondary-impacts) include a second strike.
+Extending the response to anisotropic inertias remains open. Outside mesh contact,
 priority gaps include general C++ archive interchange, joint drift in
 rotated scenes and full vehicle maneuvers. The [core](#core-library),
 [simulation](#simulation-modules-and-models) and [integration](#backends-tools-and-external-integrations)
@@ -239,7 +240,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [core-quaternion-constants](tests/core-quaternion-constants.csv) | 11 × 4 | Named ChQuaterniond constants in WXYZ order | [Rust](tests/core_quaternion_ops.rs) · [Wasm](tests/core_quaternion_ops.mjs) | [Generator](../src/tests/rust/core-quaternion-ops.sh) |
 | [mesh-impact](tests/mesh-impact.csv) | 48 × 75 | Predicted contact times, poses and witness speeds on two moving mesh bodies | [Rust](tests/mesh_impact.rs) · [Wasm](tests/mesh_impact.mjs) | [Generator](../src/tests/rust/mesh-impact.sh) |
 | [solver-remap](tests/solver-remap.csv) | 22 × 97/148/199 | ADMM warm starts across moving and reordered contacts with a persistent joint | [Rust](tests/solver_remap.rs) · [Wasm](tests/solver_remap.mjs) | [Generator](../src/tests/rust/solver-remap.sh) |
-| [archive-math](tests/archive-math.csv) | 10 × 35 | Named planar and spatial vectors, non-unit quaternions, frames and moving frames in Chrono JSON | [Rust](tests/archive_math.rs) · [Wasm](tests/archive_math.mjs) | [Generator](../src/tests/rust/archive-math.sh) |
+| [archive-math](tests/archive-math.csv) | 12 × 35 | Named planar and spatial vectors, raw coordinates, non-unit quaternions, frames and moving frames in Chrono JSON | [Rust](tests/archive_math.rs) · [Wasm](tests/archive_math.mjs) | [Generator](../src/tests/rust/archive-math.sh) |
 | [thermal-implicit](tests/thermal-implicit.csv) | 108 × 43 | Implicit heating and cooling with temperature-dependent conductivity | [Rust](tests/thermal_implicit.rs) · [Wasm](tests/thermal_implicit.mjs) | [Generator](../src/tests/rust/thermal-implicit.sh) |
 | [vehicle-locking](tests/vehicle-locking.csv) | 160 × 137 | Slip, lock and release of the powered rear differential with split traction | [Rust](tests/vehicle_free.rs) · [Wasm](tests/vehicle_free.mjs) | [Generator](../src/tests/rust/vehicle-steering.sh) |
 | [core-frame](tests/core-frame.csv) | 8 × 126 | Static frame composition, points, directions, lever arms and wrench transforms | [Rust](tests/core_frame.rs) · [Wasm](tests/core_frame.mjs) | [Generator](../src/tests/rust/core-frame.sh) |
@@ -248,6 +249,13 @@ verify hardware GPU results or establish convergence across all systems.
 | [solver-history](tests/solver-history.csv) | 22 × 145/202/259 | BASIC and NESTEROV violation histories, multiplier changes and descriptor diagnostics | [Rust](tests/solver_history.rs) · [Wasm](tests/solver_history.mjs) | [Generator](../src/tests/rust/solver-history.sh) |
 | [thermal-element](tests/thermal-element.csv) | 24 × 101 | Scalar tetrahedral operators, load shape functions and frame rotation | [Rust](tests/thermal_element.rs) · [Wasm](tests/thermal_element.mjs) | [Generator](../src/tests/rust/thermal-element.sh) |
 | [shaft-clutch](tests/shaft-clutch.csv) | 192 × 24 | One-way, asymmetric and disabled clutches with SparseQR and PSOR | [Rust](tests/shaft_clutch.rs) · [Wasm](tests/shaft_clutch.mjs) | [Generator](../src/tests/rust/shaft-clutch.sh) |
+| [core-coordsys](tests/core-coordsys.csv) | 8 × 125 | Raw ChCoordsys coefficients, planar projection and non-unit frame products | [Rust](tests/core_coordsys.rs) · [Wasm](tests/core_coordsys.mjs) | [Generator](../src/tests/rust/core-coordsys.sh) |
+| [core-rotation-rates](tests/core-rotation-rates.csv) | 16 × 119 | Signed quaternion conversion and first and second rotation differences | [Rust](tests/core_rotation_rates.rs) · [Wasm](tests/core_rotation_rates.mjs) | [Generator](../src/tests/rust/core-rotation-rates.sh) |
+| [core-quadrature-points](tests/core-quadrature-points.csv) | 267 × 7 | Gaussian nodes, simplex coordinates and normalized weights | [Rust](tests/core_quadrature_values.rs) · [Wasm](tests/core_quadrature_values.mjs) | [Generator](../src/tests/rust/core-quadrature-values.sh) |
+| [core-quadrature-values](tests/core-quadrature-values.csv) | 70 × 9 | Matrix-valued integrands, traversal and signed integration domains | [Rust](tests/core_quadrature_values.rs) · [Wasm](tests/core_quadrature_values.mjs) | [Generator](../src/tests/rust/core-quadrature-values.sh) |
+| [mesh-group](tests/mesh-group.csv) | 24 × 52/58/64 | Ricochet, simultaneous strikes, masks and momentum transfer in all six body orders | [Rust](tests/mesh_group.rs) · [Wasm](tests/mesh_group.mjs) | [Generator](../src/tests/rust/mesh-group.sh) |
+| [shaft-gearbox](tests/shaft-gearbox.csv) | 128 × 34 | Changing shaft axes and ratios on straight and angled gearboxes with a moving housing | [Rust](tests/shaft_gearbox.rs) · [Wasm](tests/shaft_gearbox.mjs) | [Generator](../src/tests/rust/shaft-gearbox.sh) |
+| [solver-archive](tests/solver-archive.csv) | 5 × 29 | Chrono ADMM settings, by-value and shared-pointer JSON records and the first solve after reload | [Rust](tests/solver_archive.rs) · [Wasm](tests/solver_archive.mjs) | [Generator](../src/tests/rust/solver-archive.sh) |
 
 ## P0 verification
 
@@ -273,13 +281,13 @@ Each row refers to a directory under `src/chrono`. Cross-cutting areas have mult
 
 | C++ area | Status | Track | Existing Rust evidence | Next gap and acceptance check |
 | --- | --- | --- | --- | --- |
-| core, functions | Partial P0 | Core | `math`, `kinematics`, `functions`, `composite`, [core math and sampling](#core-math-and-sampling) and `core_inertia.rs` (rotated components with an offset force), [motion functions](#motion-functions), [core numerics](#core-numerics), [moving frames](#composition-of-moving-frames) and [auxiliary frames](#auxiliary-body-reference-frames), `sequence_edit.rs`, `sequence_motion.rs`, `sequence_splice.rs`, `core_planar.rs`, `core_vector3.rs`, `core_quaternion_ops.rs`, `core_frame.rs`, `core_moving.rs`, `core_matrix33.rs`, `sequence_xyz.rs` | Compare coordinate systems and rotation conversions at singular angles and for non-unit quaternions. |
+| core, functions | Partial P0 | Core | `math`, `kinematics`, `functions`, `composite`, [core math and sampling](#core-math-and-sampling) and `core_inertia.rs` (rotated components with an offset force), [motion functions](#motion-functions), [core numerics](#core-numerics), [moving frames](#composition-of-moving-frames) and [auxiliary frames](#auxiliary-body-reference-frames), `sequence_edit.rs`, `sequence_motion.rs`, `sequence_splice.rs`, `core_planar.rs`, `core_vector3.rs`, `core_quaternion_ops.rs`, `core_frame.rs`, `core_moving.rs`, `core_coordsys.rs`, `core_rotation_rates.rs`, `core_quadrature_values.rs`, `core_matrix33.rs`, `sequence_xyz.rs` | Compare raw rotation matrix paths and eigenbases. Check spline boundary edits. |
 | physics, bodies and joints | Partial P0 | Dynamics | `physics`, `joints`, `loads`, [revolute comparisons](#direct-and-lock-revolute-joints), `joint_prismatic.rs`, `joint_universal.rs`, `universal_swing.rs`, `vehicle_steering.rs`, `joint_loop.rs` | Compare redundant constraints and prescribed support motion in mixed closed chains. |
-| collision, physics contact | Partial P0 | Geometry | [Mesh pairs](#mesh-pair-reference-check), [sliding and release](#rigid-mesh-slide-and-release), [free meshes](#moving-meshes-at-a-shared-edge), `fea_smc`, `fea_smc_laws`, `mesh_contact.rs`, `nsc.rs`, [rotating impact](#impact-at-a-shared-vertex), `triangle_sweep.rs`, `mesh_sweep.rs`, `rotating_sweep.rs`, `rotating_mesh_sweep.rs`, `mesh_impact.rs`, `mesh_response.rs` | Handle secondary impacts and simultaneous collisions among multiple bodies. |
-| solver | Partial P0 | Solvers | `solver`, `linear`, `sparsity`, sparse LU and QR, [PSOR stacks](#sequential-projected-sor-in-a-spinning-mesh-stack), [Jacobi](#projected-jacobi-with-a-spinning-mesh-stack), [APGD](#sequential-apgd-rigid-contacts), `solver_stack.rs`, `solver_admm.rs`, `solver_mixed.rs`, `solver_precondition.rs`, `solver_blocks.rs`, `solver_steps.rs`, `solver_remap.rs`, `solver_history.rs` | Exchange solver settings with C++ archives. Track contacts automatically across steps. |
+| collision, physics contact | Partial P0 | Geometry | [Mesh pairs](#mesh-pair-reference-check), [sliding and release](#rigid-mesh-slide-and-release), [free meshes](#moving-meshes-at-a-shared-edge), `fea_smc`, `fea_smc_laws`, `mesh_contact.rs`, `nsc.rs`, [rotating impact](#impact-at-a-shared-vertex), `triangle_sweep.rs`, `mesh_sweep.rs`, `rotating_sweep.rs`, `rotating_mesh_sweep.rs`, `mesh_impact.rs`, `mesh_response.rs`, `mesh_group.rs` | Validate mesh preprocessing and test responses with anisotropic inertia and applied loads. |
+| solver | Partial P0 | Solvers | `solver`, `linear`, `sparsity`, sparse LU and QR, [PSOR stacks](#sequential-projected-sor-in-a-spinning-mesh-stack), [Jacobi](#projected-jacobi-with-a-spinning-mesh-stack), [APGD](#sequential-apgd-rigid-contacts), `solver_stack.rs`, `solver_admm.rs`, `solver_mixed.rs`, `solver_precondition.rs`, `solver_blocks.rs`, `solver_steps.rs`, `solver_remap.rs`, `solver_history.rs`, `solver_archive.rs` | Compare BB line searches with mixed rows. Track contact witnesses across steps. |
 | timestepper | Partial P0 | Solvers | [Constrained HHT](#constrained-hht-refinement), `step_control.rs`, `slider_control.rs`, `newmark`, `hht.rs`, `transient_accuracy.rs` and implicit Euler for coupled mesh systems. Standalone `physics::System` uses semi-implicit Euler. | Compare adaptive HHT in the full LinkLock and LinkMate assemblies. Measure motion and reaction error under step refinement. |
-| input_output, serialization | Partial P0 | Exchange | [JSON motor archives and restarts](#system-archive-exchange), [ASCII component exchange](#component-checkpoint-exchange), `archive`, `checkpoint.rs` example, `checkpoint.mjs`, `grains.mjs` and `archive_anchor.rs`, `archive_anchor_restart.rs`, `archive_profiles.rs`, `archive_math.rs` | Extend Chrono JSON object tracking to shared frames and solver settings. |
-| physics, shafts and hydraulics | Partial P1 | Core | `shaft`, `coupled`, `hydraulic`, `shaft_chain.rs`, `shaft_branch.rs`, `shaft_clutch.rs`, `shaft_gear.rs`, `gearbox.rs`, `hydraulic.rs` | Compare gearbox edits with moving housings. Check hydraulic end-stop work. |
+| input_output, serialization | Partial P0 | Exchange | [JSON motor archives and restarts](#system-archive-exchange), [ASCII component exchange](#component-checkpoint-exchange), `archive`, `checkpoint.rs` example, `checkpoint.mjs`, `grains.mjs` and `archive_anchor.rs`, `archive_anchor_restart.rs`, `archive_profiles.rs`, `archive_math.rs` | Extend Chrono JSON object tracking to shared frames and nested solvers. |
+| physics, shafts and hydraulics | Partial P1 | Core | `shaft`, `coupled`, `hydraulic`, `shaft_chain.rs`, `shaft_branch.rs`, `shaft_clutch.rs`, `shaft_gearbox.rs`, `shaft_gear.rs`, `gearbox.rs`, `hydraulic.rs` | Compare speed caps, sleeping shafts and forced stops. Check hydraulic end-stop work. |
 | geometry | Partial P1 | Geometry | `geometry`, `curve`, `mesh_inertia.rs`, [splines and surfaces](#core-source-map), `nurbs_projection.rs` and `curve_distance.rs`, `nurbs_split.rs` | Compare degree elevation and knot removal on multi-span curves and surfaces. |
 | fea, structures | Partial P1 | Continuum | `gauss_rule` and `core_gauss.rs`, `beam`, `beam_sections.rs`, `beam_transient.rs`, `shell`, `tetra`, `tetra10`, `truss`, `fea_static_bodies`, `fea_dynamic_bodies`, `fea_gravity` and [triangle contact loads](#triangle-contact-loads) | Compare nonlinear beam inertia, support work and frequencies. Add ANCF and IGA elements. |
 | fea, materials and fields | Partial P1 | Continuum | `plasticity`, `field`, `mesh_io`, `field_thermal.rs`, `field_plasticity.rs`, `field_boundary.rs`, `field_curved.rs`, `thermal_prescribed.rs`, `thermal_implicit.rs`, `thermal_element.rs`, [electrode comparison](#electrode-comparison) | Extend the scalar element to coupled thermal and mechanical loads. Check mesh plastic unloading. |
@@ -358,7 +366,7 @@ The RMS values measure differences between the two formulations.
 
 ## Core numerics
 
-The [core reference tables](#reference-replays) contain 2979 samples from
+The [core reference tables](#reference-replays) contain 3340 samples from
 the repository C++ implementation. Each has a native Rust test and a
 JavaScript test using the compiled Wasm module. See the
 [public API](README.md#core-numerics) for limits. These checks cover
@@ -402,6 +410,15 @@ value operations from C++ memory and type interfaces. The constants replay
 includes all eleven named quaternions. The [vector](audits/ChVector3.h.tsv)
 and [planar vector](audits/ChVector2.h.tsv) audits use the same format.
 
+The [quadrature generator](../src/tests/rust/core-quadrature-values.sh)
+compares matrix-valued integrals through order 20 on tensor domains and
+through order 5 on simplices. Higher-order line tables differ materially.
+For the integral of 1 from −1 to 1, the C++ generator on this build produced
+1.9999992755966622 at order 32, 1.7696962466755581 at 48 and
+6.278290600205333 at 64. The Rust recurrence retains the mathematical
+answer of 2 within 1e−13. High-order tests use analytic moments.
+The generator prints both the order and the upstream result.
+
 ### Core source map
 
 Each row connects one or more C++ implementations to a Rust module, its JavaScript
@@ -444,6 +461,10 @@ the C++ links when run in a full checkout.
 | [ChQuaternion.cpp](../src/chrono/core/ChQuaternion.cpp) | [quaternion_rate](src/quaternion_rate.rs) | `createQuaternionOps` | [core-quaternion-constants](tests/core-quaternion-constants.csv) |
 | [ChFrame.h](../src/chrono/core/ChFrame.h) | [math](src/math.rs) | `createFrameOps` | [core-frame](tests/core-frame.csv) |
 | [ChFrameMoving.h](../src/chrono/core/ChFrameMoving.h) | [kinematics](src/kinematics.rs) | `createMovingFrames` | [core-moving](tests/core-moving.csv) |
+| [ChCoordsys.h](../src/chrono/core/ChCoordsys.h) · [ChCoordsys.cpp](../src/chrono/core/ChCoordsys.cpp) | [math](src/math.rs) | `createCoordsysOps` | [core-coordsys](tests/core-coordsys.csv) |
+| [ChRotation.h](../src/chrono/core/ChRotation.h) · [ChRotation.cpp](../src/chrono/core/ChRotation.cpp) | [rotation](src/rotation.rs) | `createRotation` | [core-rotation-rates](tests/core-rotation-rates.csv) |
+| [ChQuadrature.h](../src/chrono/core/ChQuadrature.h) · [ChQuadrature.cpp](../src/chrono/core/ChQuadrature.cpp) | [quadrature](src/quadrature.rs) | `createQuadrature` | [core-quadrature-points](tests/core-quadrature-points.csv) |
+| [ChQuadrature.h](../src/chrono/core/ChQuadrature.h) | [quadrature](src/quadrature.rs) | `createQuadrature` | [core-quadrature-values](tests/core-quadrature-values.csv) |
 | [ChVector2.h](../src/chrono/core/ChVector2.h) | [math](src/math.rs) | `createPlanarMath` | [core-planar](tests/core-planar.csv) |
 | [ChVector3.h](../src/chrono/core/ChVector3.h) · [ChMatrix33.h](../src/chrono/core/ChMatrix33.h) | [basis](src/basis.rs) | `createBasis` | [core-basis3](tests/core-basis3.csv) |
 | [ChQuaternion.cpp](../src/chrono/core/ChQuaternion.cpp) · [ChQuaternion.h](../src/chrono/core/ChQuaternion.h) · [ChFrameMoving.h](../src/chrono/core/ChFrameMoving.h) | [quaternion_rate](src/quaternion_rate.rs) | `createQuaternionRates` | [core-quaternion](tests/core-quaternion.csv) |
@@ -765,6 +786,18 @@ zero impulse during the tested interval. The largest absolute difference
 among the compared pose, velocity and impulse components was below 7e-15.
 The C++ reference checks the response on this schedule. It does not provide
 a continuous collision solver. See [scene limits](README.md#stepping-an-isolated-mesh-pair).
+
+### Secondary impacts
+
+The [three-mesh replay](tests/mesh-group.csv) checks a ricochet between
+plates, a momentum transfer chain, simultaneous hits and a collision mask
+that excludes the nearest plate. All six insertion orders give 24 scenes
+and 48 impulse records. Both targets matched the original NSC trajectories
+and impulses at the sampled times. The C++ reference uses an analytic
+first split at 1/16 s and discrete steps of 1/2048 s. Later contacts are
+sampled within the surface travel limit. Other step schedules can change
+the result. The tests also reject a step on the second bounce and compare
+a retry to an uninterrupted simulation.
 
 ### Rigid mesh slide and release
 

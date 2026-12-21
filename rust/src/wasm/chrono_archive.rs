@@ -1,7 +1,9 @@
 //! Each Wasm instance owns a ChArchiveJSON model or checkpoint and an
 //! independent, lazily constructed simulation starting at its saved time.
-use super::geometry::{DATA, INPUT};
-use crate::chrono_archive::{MotorKind, Simulation, SystemArchive};
+use super::geometry::{index, DATA, INPUT};
+use super::projected::admm_policy;
+use crate::chrono_archive::{AdmmArchive, MotorKind, Simulation, SystemArchive};
+use crate::solver::AdmmSteps;
 use std::cell::RefCell;
 
 struct Loaded {
@@ -402,6 +404,12 @@ fn emit_math_archive(archive: crate::chrono_archive::MathArchive) -> i32 {
             MathValue::Vector2(v) => out.extend([v.x, v.y]),
             MathValue::Vector(v) => out.extend(xyz(v)),
             MathValue::Quaternion(q) => out.extend(wxyz(q)),
+            MathValue::Coordsys(c) => {
+                // Include the class version to distinguish a raw pose from Frame.
+                out.push(0.);
+                out.extend(xyz(c.position));
+                out.extend(wxyz(c.rotation));
+            }
             MathValue::Frame(f) => {
                 out.extend(xyz(f.position));
                 out.extend(wxyz(f.rotation));
@@ -429,7 +437,8 @@ fn emit_math_archive(archive: crate::chrono_archive::MathArchive) -> i32 {
 }
 
 /// Read a UTF-8 document from INPUT. Return the UTF-8 name in INPUT and
-/// its byte length followed by 2, 3, 4, 7 or 33 doubles in DATA.
+/// its byte length followed by 2, 3, 4, 7, 8 or 33 doubles in DATA.
+/// ChCoordsys uses a version zero followed by its seven unnormalized components.
 #[no_mangle]
 pub extern "C" fn math_archive_read() -> i32 {
     INPUT
@@ -457,6 +466,7 @@ fn math_value(data: &[f64]) -> Option<crate::chrono_archive::MathValue> {
         3 => MathValue::Vector(v(0)),
         4 => MathValue::Quaternion(q(0)),
         7 => MathValue::Frame(frame()),
+        8 if data[0] == 0. => MathValue::Coordsys(crate::math::Coordsys::new(v(1), q(4))),
         19 => MathValue::from_motion(MovingFrame {
             frame: frame(),
             velocity: v(7),
@@ -485,4 +495,81 @@ pub extern "C" fn math_archive_write() -> usize {
         crate::chrono_archive::MathArchive::new(name, value)?.to_json()
     });
     write_json(json)
+}
+
+/// Standalone UTF-8 ChSolverADMM record to 17 settings. Zero ID means by value.
+/// Reading solver settings leaves any loaded system and simulation unchanged.
+#[no_mangle]
+pub extern "C" fn admm_archive_read() -> usize {
+    let Some(a) =
+        INPUT.with_borrow(|bytes| AdmmArchive::from_json(std::str::from_utf8(bytes).ok()?))
+    else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([
+            f64::from(a.object_id.unwrap_or(0)),
+            f64::from(a.verbose),
+            f64::from(a.warm_start),
+            a.tolerance,
+            a.omega,
+            a.sharpness_lambda,
+            a.max_iterations as f64,
+            f64::from(a.precondition),
+            a.rho,
+            a.rho_bilaterals,
+            a.sigma,
+            a.primal_tolerance,
+            a.dual_tolerance,
+            f64::from(a.steps.policy as u8),
+            a.steps.each as f64,
+            a.steps.threshold,
+            a.steps.max_factor,
+        ]);
+        data.len()
+    })
+}
+
+fn admm_settings(bytes: &[u8]) -> Option<AdmmArchive> {
+    let (words, tail) = bytes.as_chunks::<8>();
+    let words: &[[u8; 8]; 17] = words.try_into().ok()?;
+    if !tail.is_empty() {
+        return None;
+    }
+    let v = words.map(f64::from_le_bytes);
+    let flag = |x| match x {
+        0. => Some(false),
+        1. => Some(true),
+        _ => None,
+    };
+    let id = index(v[0])? as u32;
+    Some(AdmmArchive {
+        object_id: (id != 0).then_some(id),
+        verbose: flag(v[1])?,
+        warm_start: flag(v[2])?,
+        tolerance: v[3],
+        omega: v[4],
+        sharpness_lambda: v[5],
+        max_iterations: index(v[6])?,
+        precondition: flag(v[7])?,
+        rho: v[8],
+        rho_bilaterals: v[9],
+        sigma: v[10],
+        primal_tolerance: v[11],
+        dual_tolerance: v[12],
+        steps: AdmmSteps {
+            policy: admm_policy(index(v[13])? as u32)?,
+            each: index(v[14])?,
+            threshold: v[15],
+            max_factor: v[16],
+        },
+    })
+}
+
+/// Write the settings from admm_archive_read as little-endian doubles in INPUT.
+/// On success INPUT becomes the exported UTF-8 archive.
+#[no_mangle]
+pub extern "C" fn admm_archive_write() -> usize {
+    write_json(INPUT.with_borrow(|bytes| admm_settings(bytes)?.to_json()))
 }

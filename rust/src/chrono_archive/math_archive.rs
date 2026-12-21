@@ -4,7 +4,7 @@
 use super::{body, Object, MAX_BYTES};
 use crate::{
     kinematics::MovingFrame,
-    math::{Frame, Quat, Vec2, Vec3},
+    math::{Coordsys, Frame, Quat, Vec2, Vec3},
     quaternion_rate::QuaternionRate,
 };
 
@@ -15,14 +15,15 @@ const COORDS: &str = "_version_N6chrono10ChCoordsysIdEE";
 const FRAME: &str = "_version_N6chrono7ChFrameIdEE";
 const MOVING: &str = "_version_N6chrono13ChFrameMovingIdEE";
 
-/// ChVector2d, ChVector3d, ChQuaterniond, ChFrame or ChFrameMoving in a JSON archive.
-/// A standalone quaternion can have arbitrary finite components. A frame
+/// ChVector2d, ChVector3d, ChQuaterniond, ChCoordsys, ChFrame or ChFrameMoving in a JSON archive.
+/// A standalone quaternion or coordinate system can have arbitrary finite components. A frame
 /// has a signed unit rotation. Neither of its derivatives is a rotation.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MathValue {
     Vector2(Vec2),
     Vector(Vec3),
     Quaternion(Quat),
+    Coordsys(Coordsys),
     Frame(Frame),
     MovingFrame {
         position: Vec3,
@@ -73,6 +74,7 @@ impl MathValue {
             Self::Vector2(v) => v.is_finite(),
             Self::Vector(v) => v.is_finite(),
             Self::Quaternion(q) => q.is_finite(),
+            Self::Coordsys(c) => c.position.is_finite() && c.rotation.is_finite(),
             Self::Frame(f) => f.position.is_finite() && (f.rotation.norm() - 1.).abs() <= 1e-10,
             Self::MovingFrame {
                 position,
@@ -125,13 +127,12 @@ impl MathArchive {
         } else if record.contains(QUATERNION) {
             version(record, QUATERNION)?;
             MathValue::Quaternion(body::quaternion(record)?)
+        } else if record.contains(COORDS) {
+            let (position, rotation) = pose(record)?;
+            MathValue::Coordsys(Coordsys::new(position, rotation))
         } else {
             (record.id(FRAME)? == 0).then_some(())?;
-            let pose = record.object("m_csys")?;
-            version(pose, COORDS)?;
-            version(pose.object("pos")?, VECTOR)?;
-            version(pose.object("rot")?, QUATERNION)?;
-            let (position, rotation) = body::coordinates(pose)?;
+            let (position, rotation) = pose(record.object("m_csys")?)?;
             if record.contains(MOVING) {
                 if record.id(MOVING)? != 0
                     || !record.only_keys(&[MOVING, FRAME, "m_csys", "m_csys_dt", "m_csys_dtdt"])
@@ -173,6 +174,7 @@ impl MathArchive {
             }
             MathValue::Vector(v) => vector(v, true)?,
             MathValue::Quaternion(q) => quaternion(q, true)?,
+            MathValue::Coordsys(c) => coordinates(c.position, c.rotation, true)?,
             MathValue::Frame(f) => {
                 Object::archive_record([("m_csys", coordinates(f.position, f.rotation, true)?)])
             }
@@ -208,6 +210,13 @@ impl MathArchive {
 // must also occur exactly once at the first instance of the right type.
 fn version(o: &Object, tag: &str) -> Option<()> {
     (o.id(tag)? == 0 && o.keys().all(|k| !k.starts_with("_version_") || k == tag)).then_some(())
+}
+
+fn pose(o: &Object) -> Option<(Vec3, Quat)> {
+    version(o, COORDS)?;
+    version(o.object("pos")?, VECTOR)?;
+    version(o.object("rot")?, QUATERNION)?;
+    body::coordinates(o)
 }
 
 fn derivative(o: &Object) -> Option<(Vec3, Quat)> {

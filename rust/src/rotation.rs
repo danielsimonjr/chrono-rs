@@ -21,6 +21,13 @@ pub enum AngleSequence {
     CardanXyz,
 }
 
+mod representation;
+pub use representation::{
+    angle_axis_from_quat, quat_dt2_from_angle_axis, quat_dt2_from_angles, quat_dt2_from_rodrigues,
+    quat_dt_from_angle_axis, quat_dt_from_angles, quat_dt_from_rodrigues, quat_from_angle_axis,
+    quat_from_vectors, AngleAxis,
+};
+
 /// Convert directly through the rotation matrix, as in AngleSetFromAngleSet.
 pub fn convert_angles(from: AngleSequence, angles: Vec3, to: AngleSequence) -> Option<Vec3> {
     extract(to, angle_matrix(from, angles)?)
@@ -99,8 +106,14 @@ fn quat_matrix(q: Quat) -> Option<Matrix> {
     if !q.is_finite() || (q.norm() - 1.).abs() > 1e-9 {
         return None;
     }
+    Some(raw_quat_matrix(q))
+}
+
+// ChCoordsys keeps raw coefficients (including Force2D and CSYSNULL).
+// Its ChQuaternion::Rotate uses the same polynomial as ChMatrix33.
+pub(crate) fn raw_quat_matrix(q: Quat) -> Matrix {
     let Quat { w, x, y, z } = q;
-    Some([
+    [
         [
             2. * (w * w + x * x) - 1.,
             2. * (x * y - w * z),
@@ -116,7 +129,7 @@ fn quat_matrix(q: Quat) -> Option<Matrix> {
             2. * (y * z + w * x),
             2. * (w * w + z * z) - 1.,
         ],
-    ])
+    ]
 }
 
 fn rodrigues_matrix(r: Vec3) -> Option<Matrix> {

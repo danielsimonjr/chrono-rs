@@ -9,7 +9,7 @@ fn components(base: usize, v: Vec3) -> [(usize, f64); 3] {
     [(base, v.x), (base + 1, v.y), (base + 2, v.z)]
 }
 
-fn unit(axis: Vec3) -> Option<Vec3> {
+pub(super) fn unit(axis: Vec3) -> Option<Vec3> {
     (axis.is_finite() && axis.norm() >= f64::MIN_POSITIVE).then(|| axis.normalized())
 }
 

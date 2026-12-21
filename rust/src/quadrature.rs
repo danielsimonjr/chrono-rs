@@ -1,5 +1,79 @@
-//! Scalar Gauss integration following chrono/core/ChQuadrature.
-//! Intervals are oriented. Simplex rules include the reference area or volume.
+//! Gauss integration following chrono/core/ChQuadrature.
+//! Intervals are oriented. Integrals over simplices include the reference
+//! area or volume. The public simplex tables give normalized weights.
+//!
+//! Callbacks may return a scalar, vector or matrix. Evaluate all components
+//! in one pass to share work such as evaluating the shape functions.
+//!
+//! ```
+//! use chrono_rs::quadrature::GaussLegendre;
+//! let rule = GaussLegendre::new(2).unwrap();
+//! let mass = rule.integrate(0., 1., |x| {
+//!     let n = [1. - x, x];
+//!     n.map(|u| n.map(|v| u * v))
+//! }).unwrap();
+//! assert!((mass[0][1] - 1. / 6.).abs() < 1e-14);
+//! ```
+
+use crate::math::Vec3;
+
+/// A weighted sum of samples, as in Chrono's templated integrands.
+/// Fixed-size arrays compose, e.g. `[[f64; 3]; 2]` for two rows of three.
+pub trait QuadratureValue: Sized {
+    /// Additive identity, independent of the integrand.
+    fn zero() -> Self;
+    /// Add one sample multiplied by its (possibly negative) weight.
+    fn add_weighted(&mut self, sample: Self, weight: f64);
+    /// Multiply the result by the interval scale, rejecting nonfinite values.
+    fn scaled(self, scale: f64) -> Option<Self>;
+}
+
+impl QuadratureValue for f64 {
+    fn zero() -> Self {
+        0.
+    }
+    fn add_weighted(&mut self, sample: Self, weight: f64) {
+        *self += sample * weight;
+    }
+    fn scaled(self, scale: f64) -> Option<Self> {
+        let value = self * scale;
+        value.is_finite().then_some(value)
+    }
+}
+
+impl QuadratureValue for Vec3 {
+    fn zero() -> Self {
+        Self::ZERO
+    }
+    fn add_weighted(&mut self, sample: Self, weight: f64) {
+        *self += sample * weight;
+    }
+    fn scaled(self, scale: f64) -> Option<Self> {
+        let value = self * scale;
+        value.is_finite().then_some(value)
+    }
+}
+
+impl<T: QuadratureValue, const N: usize> QuadratureValue for [T; N] {
+    fn zero() -> Self {
+        std::array::from_fn(|_| T::zero())
+    }
+    fn add_weighted(&mut self, sample: Self, weight: f64) {
+        for (sum, value) in self.iter_mut().zip(sample) {
+            sum.add_weighted(value, weight);
+        }
+    }
+    fn scaled(self, scale: f64) -> Option<Self> {
+        if N == 0 {
+            return None;
+        }
+        let mut result = Self::zero();
+        for (component, value) in result.iter_mut().zip(self) {
+            *component = value.scaled(scale)?;
+        }
+        Some(result)
+    }
+}
 
 /// Gauss–Legendre nodes and weights reusable across intervals.
 #[derive(Clone, Debug)]
@@ -51,73 +125,95 @@ impl GaussLegendre {
         Some(Self { points })
     }
 
-    /// Pairs of abscissa and weight on [-1, 1], in descending order.
+    /// Construct an inclusive range of tables, e.g. `tables(1, 10)` for the
+    /// orders in Chrono's static tables. Each rule uses the stable Legendre
+    /// recurrence even above order 10.
+    pub fn tables(first: usize, last: usize) -> Option<Vec<Self>> {
+        if first == 0 || first > last || last > 64 {
+            return None;
+        }
+        (first..=last).map(Self::new).collect()
+    }
+
+    /// Pairs of abscissa and weight on `[-1, 1]`, in descending order.
     pub fn points(&self) -> &[[f64; 2]] {
         &self.points
     }
 
-    /// Integrate a finite scalar function from a to b.
-    pub fn integrate(&self, a: f64, b: f64, mut f: impl FnMut(f64) -> f64) -> Option<f64> {
+    /// Integrate from a to b, sampling each point exactly once.
+    pub fn integrate<T: QuadratureValue>(
+        &self,
+        a: f64,
+        b: f64,
+        mut f: impl FnMut(f64) -> T,
+    ) -> Option<T> {
         self.interval([a, b], |x| Some(f(x)))
     }
 
     /// Tensor product rule on an axis-aligned rectangle.
-    pub fn integrate_2d(
+    pub fn integrate_2d<T: QuadratureValue>(
         &self,
         x: [f64; 2],
         y: [f64; 2],
-        mut f: impl FnMut(f64, f64) -> f64,
-    ) -> Option<f64> {
+        mut f: impl FnMut(f64, f64) -> T,
+    ) -> Option<T> {
         self.interval(x, |u| self.integrate(y[0], y[1], |v| f(u, v)))
     }
 
     /// Tensor product rule on an axis-aligned box.
-    pub fn integrate_3d(
+    pub fn integrate_3d<T: QuadratureValue>(
         &self,
         x: [f64; 2],
         y: [f64; 2],
         z: [f64; 2],
-        mut f: impl FnMut(f64, f64, f64) -> f64,
-    ) -> Option<f64> {
+        mut f: impl FnMut(f64, f64, f64) -> T,
+    ) -> Option<T> {
         self.interval(x, |u| self.integrate_2d(y, z, |v, w| f(u, v, w)))
     }
 
-    fn interval(&self, [a, b]: [f64; 2], mut f: impl FnMut(f64) -> Option<f64>) -> Option<f64> {
+    fn interval<T: QuadratureValue>(
+        &self,
+        [a, b]: [f64; 2],
+        mut f: impl FnMut(f64) -> Option<T>,
+    ) -> Option<T> {
         if !a.is_finite() || !b.is_finite() {
             return None;
         }
         let half = b * 0.5 - a * 0.5;
         let mid = a.midpoint(b);
-        let mut sum = 0.;
+        let mut sum = T::zero();
         for &[x, w] in &self.points {
-            sum += w * f(mid + half * x)?;
+            sum.add_weighted(f(mid + half * x)?, w);
         }
-        let value = half * sum;
-        value.is_finite().then_some(value)
+        sum.scaled(half)
     }
 }
 
 /// Integrate over u,v ≥ 0, u+v ≤ 1, using Chrono order 1 through 5.
-pub fn triangle(order: usize, mut f: impl FnMut(f64, f64) -> f64) -> Option<f64> {
-    let value: f64 = triangle_rule(order)?
-        .iter()
-        .map(|&[u, v, w]| f(u, v) * (w * 0.5))
-        .sum();
-    value.is_finite().then_some(value)
+pub fn triangle<T: QuadratureValue>(order: usize, mut f: impl FnMut(f64, f64) -> T) -> Option<T> {
+    let mut sum = T::zero();
+    for &[u, v, weight] in triangle_rule(order)? {
+        sum.add_weighted(f(u, v), weight * 0.5);
+    }
+    sum.scaled(1.)
 }
 
 /// Integrate over u,v,w ≥ 0, u+v+w ≤ 1, using Chrono order 1 through 5.
-pub fn tetrahedron(order: usize, mut f: impl FnMut(f64, f64, f64) -> f64) -> Option<f64> {
-    let value: f64 = tetrahedron_rule(order)?
-        .iter()
-        .map(|&[u, v, w, t]| f(u, v, w) * (t / 6.))
-        .sum();
-    value.is_finite().then_some(value)
+pub fn tetrahedron<T: QuadratureValue>(
+    order: usize,
+    mut f: impl FnMut(f64, f64, f64) -> T,
+) -> Option<T> {
+    let mut sum = T::zero();
+    for &[u, v, w, weight] in tetrahedron_rule(order)? {
+        sum.add_weighted(f(u, v, w), weight / 6.);
+    }
+    sum.scaled(1.)
 }
 
-// ChQuadrature.cpp simplex tables, in callback order. The last column
-// contains normalized weights, including the negative centroid weights.
-pub(crate) fn triangle_rule(order: usize) -> Option<&'static [[f64; 3]]> {
+/// Chrono orders 1–5 in callback order, as `[u, v, weight]`. The weights sum
+/// to one (negative at the order-3 centroid). Multiply by ½ for the area
+/// of the unit right triangle.
+pub fn triangle_rule(order: usize) -> Option<&'static [[f64; 3]]> {
     Some(match order {
         1 => &[[0.3333333333333333, 0.3333333333333333, 1.0]],
         2 => &[
@@ -151,7 +247,11 @@ pub(crate) fn triangle_rule(order: usize) -> Option<&'static [[f64; 3]]> {
         _ => return None,
     })
 }
-pub(crate) fn tetrahedron_rule(order: usize) -> Option<&'static [[f64; 4]]> {
+
+/// Chrono orders 1–5 in callback order, as `[u, v, w, weight]`. The weights
+/// sum to one (negative at the order-3 and 4 centroids). Multiply by ⅙ for
+/// the volume of the unit tetrahedron.
+pub fn tetrahedron_rule(order: usize) -> Option<&'static [[f64; 4]]> {
     Some(match order {
         1 => &[[0.25, 0.25, 0.25, 1.0]],
         2 => &[

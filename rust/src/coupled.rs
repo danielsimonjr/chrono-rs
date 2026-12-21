@@ -8,6 +8,8 @@ use crate::{
 };
 
 mod checkpoint;
+mod gearbox;
+pub use gearbox::{GearboxPower, GearboxState};
 mod row;
 
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -1,0 +1,36 @@
+name	line	rust	js	evidence
+ChShaftsGearboxAngled()	37	rust/src/coupled/gearbox.rs Coupling::gearbox	system.addGearbox(a,b,body,ratio,axis,outputAxis)	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Bound at creation. Omitting ratio selects 1 for two local axes.
+ChShaftsGearboxAngled(const ChShaftsGearboxAngled& other)	38	rust/src/coupled.rs Coupling::clone	copy.restore(system.checkpoint())	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Rust copies the IDs and settings. JS clones a coupled scene by snapshot. Neither resets body references as the C++ copy does.
+~ChShaftsGearboxAngled()	39	missing	missing	missing — No per-link destructor, lifetime follows the coupling list.
+Clone() const	42	rust/src/coupled.rs Coupling::clone	copy.restore(system.checkpoint())	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Rust copies the IDs and settings. JS clones a coupled scene by snapshot. Neither resets body references as the C++ copy does.
+GetShaft1() const	45	rust/src/coupled/gearbox.rs Couplings::gearbox_state → a	system.gearboxState(id).a	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Input shaft index.
+GetShaft2() const	48	rust/src/coupled/gearbox.rs Couplings::gearbox_state → b	system.gearboxState(id).b	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Output shaft index.
+GetBodyTruss() const	51	rust/src/coupled/gearbox.rs Couplings::gearbox_state → body	system.gearboxState(id).body	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Housing body index, no raw pointer.
+SetTransmissionRatio(double mt0)	55	rust/src/coupled/gearbox.rs Couplings::set_gearbox_ratio	system.setGearboxRatio(id,ratio)	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Positive and negative ratios. Port requires a nonzero finite ratio.
+GetTransmissionRatio() const	58	rust/src/coupled/gearbox.rs Couplings::gearbox_state → ratio	system.gearboxState(id).ratio	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Live signed ratio used in the velocity equation.
+SetShaftDirection1(ChVector3d md)	63	rust/src/coupled/gearbox.rs Couplings::set_gearbox_axis	system.setGearboxAxis(id,axis)	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Body-local unit direction. Invalid direction rejected without mutating link or reaction.
+SetShaftDirection2(ChVector3d md)	68	rust/src/coupled/gearbox.rs Couplings::set_gearbox_axis	system.setGearboxAxis(id,axis,true)	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Body-local unit direction. Invalid direction rejected without mutating link or reaction.
+GetShaftDirection1() const	72	rust/src/coupled/gearbox.rs Couplings::gearbox_state → axis	system.gearboxState(id).axis	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Normalized local axis compared after edits.
+GetShaftDirection2() const	76	rust/src/coupled/gearbox.rs Couplings::gearbox_state → output_axis	system.gearboxState(id).outputAxis	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Normalized local axis compared after edits.
+GetReaction1() const	79	rust/src/coupled.rs Couplings::gearbox_reactions → 0	system.gearboxReactions(id).input	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Signed torque on shaft A in N·m. Unavailable until solved.
+GetReaction2() const	82	rust/src/coupled.rs Couplings::gearbox_reactions → 1	system.gearboxReactions(id).output	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Signed torque on shaft B in N·m. Unavailable until solved.
+GetTorqueReactionOnBody() const	86	rust/src/coupled.rs Couplings::gearbox_reactions → 2	system.gearboxReactions(id).housing	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Local N·m vector. Jacobian uses ratio times input direction minus output direction. Unavailable until solved.
+Initialize(...)	91	rust/src/coupled.rs Couplings::add	system.addGearbox(a,b,body,ratio,axis,outputAxis)	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Checks body, shaft IDs and a nondegenerate row. Chrono expects unit directions on initialization. Rust normalizes them.
+SupportsCheckpoint() const	100	rust/src/coupled/checkpoint.rs Couplings::checkpoint / restore	system.checkpoint() / restore(bytes)	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Portable coupled snapshots before four shifts per scene including prior multipliers, no C++ binary compatibility.
+ArchiveOut(ChArchiveOut& archive_out)	103	missing	missing	missing — No Chrono object archive writer for gearboxes.
+ArchiveIn(ChArchiveIn& archive_in)	106	missing	missing	missing — No Chrono object archive reader for gearboxes.
+GetNumAffectedCoords() const [private]	123	missing	missing	missing — No count query. Each link references two scalar shafts and a six-coordinate housing.
+GetNumConstraintsBilateral() [private]	126	missing	missing	missing — No count query. Each gearbox supplies one bilateral row.
+Update(double time, UpdateFlags update_flags) [private]	128	missing	missing	missing — No ChPhysicsItem clock or update flags. Upstream just inherits the parent update.
+IntStateGatherReactions(...) [private]	131	missing	missing	missing — No extraction into external descriptor vectors. Port starts cold.
+IntStateScatterReactions(...) [private]	132	rust/src/coupled.rs ShaftRows::finish	system.step(dt)	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Internal commit of solved reactions. No descriptor interface.
+IntLoadResidual_CqL(...) [private]	133	rust/src/coupled.rs ShaftRows::append	system.step(dt)	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Jacobian assembled for internal constraint impulses. Checked by shaft and housing momentum. No external residual interface.
+IntLoadConstraint_C(...) [private]	137	rust/src/coupled/row.rs Coupling::row	system.step(dt)	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Zero correction on velocity-only row, allowing angle drift per Chrono. No recovery or clamp callback.
+IntToDescriptor(...) [private]	143	missing	missing	missing — No external ChSystemDescriptor transfer.
+IntFromDescriptor(...) [private]	149	missing	missing	missing — No external ChSystemDescriptor transfer.
+InjectConstraints(...) [private]	154	rust/src/coupled.rs ShaftRows::append	system.step(dt)	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Adds a scaled bilateral row to the internal solve.
+LoadConstraintJacobians() [private]	155	rust/src/coupled/row.rs Coupling::row	system.step(dt)	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Uses the live ratio and body-local directions.
+ConstraintsBiReset() [private]	157	missing	missing	missing — No legacy descriptor reset. Port assembles fresh rows each step.
+ConstraintsBiLoad_C(...) [private]	158	missing	missing	missing — No legacy descriptor callback. Upstream zero position correction.
+ConstraintsBiLoad_Ct(...) [private]	159	missing	missing	missing — No legacy callback. Upstream no-op.
+ConstraintsFetch_react(double factor) [private]	160	rust/src/coupled.rs ShaftRows::finish	system.step(dt)	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Unscales the multiplier and divides by dt. No arbitrary legacy scale callback.
