@@ -6,7 +6,17 @@ import { createModalEigen } from "../web/chrono.mjs";
 // 1e-12 |lambda|, sine of the angle to Chrono's eigenvector 1e4 tol, residual 100 tol (|A| + |lambda| |B|) |v|.
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+// The instance of createModalEigen, to read the size of its memory.
+const instances = [];
+const instantiate = WebAssembly.instantiate;
+WebAssembly.instantiate = async (...args) => {
+    const result = await instantiate(...args);
+    instances.push(result.exports ?? result.instance.exports);
+    return result;
+};
 const modal = await createModalEigen(module);
+WebAssembly.instantiate = instantiate;
+const memoryBytes = () => instances[0].memory.buffer.byteLength;
 const lines = (await readFile(new URL("modal-generic.csv", import.meta.url), "utf8")).trim().split("\n");
 assert.equal(lines.length, 17);
 
@@ -82,6 +92,22 @@ assert.throws(() => modal.genericModes(one, { numModes: 1, shift: [1, 0] }));
 assert.throws(() => modal.genericModes(one, { numModes: 1, shift: [3, 0], solver: "lanczos" }));
 assert.throws(() => modal.genericModes(one, { numModes: 1, shift: [0, 1], solver: "lanczos" }), RangeError);
 assert.throws(() => modal.genericModes(one, { numModes: -1 }), RangeError);
+// Bounded work: a size above 1000 or more than 100 modes is rejected (a diagonal problem of size
+// 2000 with 2000 modes ran for minutes). The largest accepted problem, an arrow matrix of size
+// 1000 whose factors fill in, with 100 modes, stays below 96 MiB of Wasm memory.
+const diagonal = n => ({ size: n, a: Array.from({ length: n }, (_, i) => [i, i, i + 1]),
+    b: Array.from({ length: n }, (_, i) => [i, i, 1]) });
+assert.throws(() => modal.genericModes(diagonal(2000), { numModes: 2000 }), RangeError);
+assert.throws(() => modal.genericModes(diagonal(1001), { numModes: 1 }), RangeError);
+assert.throws(() => modal.genericModes(diagonal(1000), { numModes: 101 }), RangeError);
+const arrow = diagonal(1000);
+for (let i = 1; i < 1000; ++i) arrow.a.push([0, i, 0.01], [i, 0, 0.01]);
+for (const solver of ["krylov", "lanczos"]) {
+    const largest = modal.genericModes(arrow, { numModes: 100, shift: [0.5, 0], solver });
+    assert.equal(largest.eigenvalues.length, 100);
+}
+assert.ok(memoryBytes() < 96 * 2 ** 20, `${memoryBytes()} bytes`);
+console.log(`largest generic problem: ${(memoryBytes() / 2 ** 20).toFixed(1)} MiB`);
 const both = modal.genericModes(one, { numModes: 2, shift: [2.9, 0], sort: false });
 assert.ok(Math.abs(both.eigenvalues[0][0] - 3) < 1e-12 && Math.abs(both.eigenvalues[1][0] - 1) < 1e-12);
 console.log("modal_generic.mjs: all checks passed");

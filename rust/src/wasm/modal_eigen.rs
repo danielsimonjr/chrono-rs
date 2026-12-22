@@ -196,6 +196,12 @@ fn krylov(sys: &System, which: Solver) -> Option<Vec<f64>> {
     Some(out)
 }
 
+// Bounds of the generic problem: the Krylov basis holds up to 2 x 100 vectors of the size, and the
+// complex factors of a size of 1000 stay below 64 MiB with any fill-in. Larger problems took
+// minutes and hundreds of MiB from inputs of a few thousand triplets.
+const MAX_GENERIC_SIZE: usize = 1000;
+const MAX_GENERIC_MODES: usize = 100;
+
 // Input after the matrices: solver (0 Krylov-Schur, 1 Lanczos), sort flag, number of modes, shift
 // (re, im), tolerance and maximum iterations. Output: mode count, eigenvalues as (re, im), then each
 // eigenvector as (re, im) pairs.
@@ -204,6 +210,9 @@ fn generic(sys: &System) -> Option<Vec<f64>> {
         return None;
     };
     let num_modes = flag_count(num_modes)?;
+    if num_modes > MAX_GENERIC_MODES || sys.stiffness.rows() > MAX_GENERIC_SIZE {
+        return None;
+    }
     if max_iterations < 1. || max_iterations.fract() != 0. || max_iterations > 1e6 {
         return None;
     }

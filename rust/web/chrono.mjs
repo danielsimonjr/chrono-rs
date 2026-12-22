@@ -5592,10 +5592,12 @@ export async function createModalEigen(source) {
         // Eigenpairs of A x = lambda B x closest to the shift [re, im], from Chrono's
         // ChGeneralizedEigenSolverKrylovSchur::Solve or, with solver 'lanczos' (symmetric A,
         // semidefinite B, real shift), ChGeneralizedEigenSolverLanczos::Solve. A and B are
-        // triplet lists of size x size. Eigenvalues and vectors are [re, im] pairs.
+        // triplet lists of size x size, with size at most 1000 and at most 100 modes. Eigenvalues
+        // and vectors are [re, im] pairs.
         genericModes({ size, a, b }, { numModes, shift = [0, 0], solver = 'krylov', sort = true,
             tolerance = 1e-6, maxIterations = 500 } = {}) {
-            check(Number.isInteger(numModes) && numModes >= 0 && tolerance > 0);
+            check(Number.isInteger(numModes) && numModes >= 0 && numModes <= 100 && tolerance > 0);
+            check(Number.isInteger(size) && size <= 1000);
             check(shift?.length === 2 && shift.every(Number.isFinite) && Number.isInteger(maxIterations) && maxIterations > 0);
             check(solver === 'krylov' || (solver === 'lanczos' && shift[1] === 0));
             const v = run(5, { size, mass: b, stiffness: a }, [solver === 'krylov' ? 0 : 1,
