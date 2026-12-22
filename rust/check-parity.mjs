@@ -205,6 +205,7 @@ for (const path of [
     "src/chrono/core/ChFrame.h",
     "src/chrono/core/ChFrameMoving.h",
     "src/chrono/solver/ChSolverADMM.h",
+    "src/chrono_fsi/sph/physics/SphGeneral.cuh",
     "src/chrono/physics/ChShaftsClutch.h",
     "src/chrono/fea/ChElementTetraCorot_4.h",
     "src/chrono/core/ChCoordsys.h",

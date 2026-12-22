@@ -5887,6 +5887,28 @@ markers. Wall reactions are excluded. Use a stroke in metres and a positive
 frequency in Hz. The defaults from the wave tank demo are 0.25 s, 0.2 m
 and 1 Hz.
 
+### SPH kernels, equations of state and grid helpers
+
+`createSph` gives the pointwise functions of `SphGeneral.cuh` in 64-bit arithmetic. They need no fluid state.
+A GPU port can compare each kernel against them. The functions follow the operation order of the C++ code,
+including its truncated `INVPI`. The reference values come from the real header, compiled on the host.
+
+```js
+import { createSph } from "./chrono.mjs";
+const sph = await createSph(source);
+const w = sph.kernelValue("wendland", 0.04, 0.05);              // W3h, 1/m^3
+const g = sph.kernelGradient("cubic", [0.02, 0, 0], 0.05);      // GradW3h, 1/m^4
+const p = sph.pressure("tait", 1010, { restDensity: 1000, soundSpeed: 10 });
+const c = sph.ferrariSpeed(1010, 1000, 2);                      // FerrariCi
+const d = sph.distance(a, b, { periods: [5, 0, 0], minDistance: 0.001 });
+const hash = sph.gridHash([7, -1, 2], { size: [6, 5, 4], periodic: [true, false, false] });
+```
+
+Kernels are `quadratic`, `cubic`, `quintic` and `wendland`. Equations are `tait` and `isothermal`.
+`distance` returns the separation `a - b` and the moved marker `b`. A period of zero marks a non-periodic axis.
+`gridCellId` returns `null` outside the grid, where the C++ code prints and returns the cell count.
+An invalid input or a non-finite result throws a `RangeError`.
+
 ### Fluid boundaries and rigid bodies
 
 Use `createCoupledSystem` for stationary walls and moving rigid bodies. The fluid options also set rigid-body gravity. Both systems share a clock and advance together. A failed step leaves both states and the previous reaction loads intact.

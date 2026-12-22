@@ -296,6 +296,7 @@ mod setpoint;
 mod soup;
 mod sparse_archive;
 mod sparsity;
+mod sph;
 mod spherical_arm;
 mod spline_function;
 mod spring;

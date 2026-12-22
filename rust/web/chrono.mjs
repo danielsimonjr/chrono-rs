@@ -4147,6 +4147,104 @@ function adaptiveFluidStep(advance, maxDt, ...args) {
     return used;
 }
 
+// Stateless kernels, equations of state and grid helpers of SphGeneral.cuh in
+// 64-bit arithmetic. Kernel and equation names follow KernelType and EosType.
+// A rejected input or a non-finite result throws a RangeError.
+const SPH_KERNELS = ["quadratic", "cubic", "quintic", "wendland"];
+export async function createSph(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.sph_kernel_value === "function");
+    const kernel = name => {
+        const k = SPH_KERNELS.indexOf(name);
+        check(k >= 0);
+        return k;
+    };
+    const eos = name => {
+        const e = ["tait", "isothermal"].indexOf(name);
+        check(e >= 0);
+        return e;
+    };
+    const finite = x => {
+        check(Number.isFinite(x));
+        return x;
+    };
+    const integers = (values, size) => {
+        check(values?.length === size && values.every(Number.isInteger));
+        return Array.from(values);
+    };
+    const flags = periodic => {
+        check(periodic?.length === 3 && periodic.every(p => typeof p === "boolean"));
+        return periodic.reduce((sum, p, i) => sum + (p ? 1 << i : 0), 0);
+    };
+    const quaternion = q => {
+        check(q?.length === 4);
+        return Array.from(q);
+    };
+    const scalars = (...values) => {
+        check(values.every(Number.isFinite));
+        return values;
+    };
+    return {
+        kernelValue(name, distance, h) {
+            return finite(wasm.sph_kernel_value(kernel(name), ...scalars(distance, h)));
+        },
+        kernelGradient(name, displacement, h) {
+            return sample(wasm.sph_kernel_gradient, 3, kernel(name), ...vector(displacement), h);
+        },
+        kernelSupport(name, h) {
+            return finite(wasm.sph_kernel_support(kernel(name), ...scalars(h)));
+        },
+        pressure(name, density, { restDensity, soundSpeed, basePressure = 0 }) {
+            return finite(wasm.sph_eos_pressure(eos(name), ...scalars(density, restDensity, soundSpeed, basePressure)));
+        },
+        density(name, pressure, { restDensity, soundSpeed, basePressure = 0 }) {
+            return finite(wasm.sph_eos_density(eos(name), ...scalars(pressure, restDensity, soundSpeed, basePressure)));
+        },
+        ferrariSpeed(density, restDensity, maxSpeed) {
+            return finite(wasm.sph_ferrari_ci(...scalars(density, restDensity, maxSpeed)));
+        },
+        minimumImageShift(distance, period) {
+            return finite(wasm.sph_min_image_shift(...scalars(distance, period)));
+        },
+        // Separation a - b with b moved to its nearest periodic image. A period of zero
+        // marks an axis without periodic boundaries.
+        distance(a, b, { periods = [0, 0, 0], minDistance }) {
+            const out = sample(wasm.sph_distance, 6, ...vector(a), ...vector(b), ...vector(periods), minDistance);
+            return { separation: out.slice(0, 3), moved: out.slice(3) };
+        },
+        gridPosition(point, { origin, cellSize }) {
+            return sample(wasm.sph_grid_position, 3, ...vector(origin), cellSize, ...vector(point));
+        },
+        gridHash(cell, { size, periodic = [false, false, false] }) {
+            return finite(wasm.sph_grid_hash(...integers(size, 3), flags(periodic), ...integers(cell, 3)));
+        },
+        // Index of a cell, or null outside the grid.
+        gridCellId(cell, { size }) {
+            const id = finite(wasm.sph_grid_cell_id(...integers(size, 3), ...integers(cell, 3)));
+            return id < size[0] * size[1] * size[2] ? id : null;
+        },
+        reduceIndex(i, n, periodic) {
+            check(typeof periodic === "boolean");
+            return finite(wasm.sph_reduce_index(...integers([i, n], 2), periodic));
+        },
+        cellPosition(trial, upper) {
+            return finite(wasm.sph_cell_pos(...integers([trial, upper], 2)));
+        },
+        centerCellId(counts, thread) {
+            check(counts?.length === 8 && [...counts, thread].every(x => Number.isInteger(x) && x >= 0 && x < 2 ** 32));
+            return finite(wasm.sph_center_cell_id(...counts, thread));
+        },
+        // Rows of the rotation matrix of the quaternion [w, x, y, z].
+        rotationMatrix(q) {
+            const m = sample(wasm.sph_rotation_matrix, 9, ...quaternion(q));
+            return [m.slice(0, 3), m.slice(3, 6), m.slice(6)];
+        },
+        inverseRotate(q, r) {
+            return sample(wasm.sph_inverse_rotate, 3, ...quaternion(q), ...vector(r));
+        },
+    };
+}
+
 function configureShifting(wasm, shifting) {
     check(shifting && typeof shifting === "object" && !Array.isArray(shifting));
     const { method, spacing, ...parameters } = shifting;
