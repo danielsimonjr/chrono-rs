@@ -65,8 +65,13 @@ test evidence can still have an implementation.
 | [ChConvexDecomposition.h](ChConvexDecomposition.h.tsv) | 36 | 36 | 36 | 36 |
 | [ChCollisionUtilsBullet.h](ChCollisionUtilsBullet.h.tsv) | 12 | 0 | 0 | 0 |
 | [ChBroadphase.h](ChBroadphase.h.tsv) | 7 | 1 | 1 | 1 |
+| [ChCollisionData.h](ChCollisionData.h.tsv) | 47 | 4 | 4 | 4 |
+| [ChCollisionModelMulticore.h](ChCollisionModelMulticore.h.tsv) | 12 | 2 | 2 | 2 |
+| [ChCollisionSystemMulticore.h](ChCollisionSystemMulticore.h.tsv) | 36 | 13 | 13 | 13 |
+| [ChCollisionUtils.h](ChCollisionUtils.h.tsv) | 61 | 12 | 12 | 12 |
 | [ChConvexShape.h](ChConvexShape.h.tsv) | 71 | 26 | 28 | 26 |
-| [ChNarrowphase.h](ChNarrowphase.h.tsv) | 26 | 19 | 19 | 19 |
+| [ChNarrowphase.h](ChNarrowphase.h.tsv) | 26 | 4 | 4 | 4 |
+| [ChRayTest.h](ChRayTest.h.tsv) | 14 | 4 | 4 | 4 |
 | [ChAlignedAllocator.h](ChAlignedAllocator.h.tsv) | 39 | 39 | 39 | 39 |
 | [ChApiCE.h](ChApiCE.h.tsv) | 2 | 2 | 2 | 2 |
 | [ChBezierCurve.h](ChBezierCurve.h.tsv) | 25 | 0 | 0 | 0 |
@@ -698,7 +703,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 14942 | 4600 | 5429 | 4893 |
+| **All reviewed declarations** | 15112 | 4620 | 5449 | 4913 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

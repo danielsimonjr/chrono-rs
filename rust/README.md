@@ -2296,6 +2296,40 @@ its pairs, as in Chrono; the default bins it where it lies (unit test in
 `collision::broadphase`). Requests are limited to 65536 shapes, 2^24 bins,
 2^20 shape–bin intersections and 2^20 shape pairs sharing a bin.
 
+### Multicore collision system and ray test
+
+`collisionSystem(module, {algorithm, envelope, grid, activeBox, bodies,
+models, rays}, {compiledQuirks})` runs the whole multicore collision system
+(`ChCollisionSystemMulticore`), natively `collision::system::CollisionSystem`
+with `collision::ray::ray_hit`. A model is the shape list of one body, with
+its family bits and mask; shapes are spheres, ellipsoids, boxes, rounded
+boxes, cylinders, rounded cylinders, capsules, cones, convex hulls,
+triangles and triangle meshes in the body frame, as `Populate` stores
+them. A run computes the AABBs with the envelope, puts bodies outside the
+active box to sleep, runs the grid broadphase and the MPR, PRIMS or hybrid
+narrowphase (PRIMS with fallback on MPR) and returns the contacts in
+Chrono's order: bodies, shapes, normal, points, signed distance and
+effective radius. Rays walk the grid from bin to bin and test spheres,
+boxes, cylinders, capsules and one-sided triangles; other shapes are never
+hit, as in Chrono.
+
+The [C++ comparison](tests/collision_system.rs) runs a `ChSystemNSC` with
+this collision system on seven scenes: a cluster of 30 shapes of every type
+on 12 bodies with each algorithm, with fixed bodies, family masks, an
+active box and a density grid, a box turned on a box on a mesh floor and
+offset hulls and capsules. It compares 311 contacts, every AABB, pair and
+active flag, and 48 rays; with `compiledQuirks` every value matches
+exactly, natively and in Wasm. The default differs from Chrono where
+Chrono contradicts itself: a capsule keeps half its height as half-length
+(Chrono stores the radius) and its AABB lies along Z; a hull AABB uses the
+pose of the narrowphase; `SetBroadphaseGridSize` selects the bin size; a
+ray reports the closest shape, keeps walking while a closer hit may lie in
+a later bin, puts cylinders and capsules on Z with their half-height, hits
+capsule caps and gives unit normals. A segment of zero length misses
+(Chrono never ends). Unit tests cover each case. Requests take at most
+65536 shapes and bodies, 2^18 hull points, 2^17 contacts, 65536 rays and,
+in Wasm, 2^20 input values.
+
 ### Blender scene options
 
 To show mate axes, provide `frameLinks` with a list for each frame.

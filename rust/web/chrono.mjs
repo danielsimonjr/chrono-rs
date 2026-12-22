@@ -16320,6 +16320,80 @@ export async function gridBroadphase(source, {grid, bodies, shapes}, {compiledQu
     return {binsPerAxis: [...out.subarray(0, 3)], binSize: [...out.subarray(3, 6)], origin: [...out.subarray(6, 9)], pairs};
 }
 
+// The multicore collision system (ChCollisionSystemMulticore with its
+// models, AABBs, grid broadphase and MPR, PRIMS or hybrid narrowphase) and
+// its ray test (ChRayTest). bodies are {position, rotation [w, x, y, z],
+// active, collide}; models are {body, family, mask, shapes}, each shape
+// {type, position, rotation, params}: 0 sphere [r], 1 ellipsoid [semi-axes],
+// 2 box [half-lengths], 3 rounded box [half-lengths, sweep], 4 cylinder [r,
+// h], 5 rounded cylinder [r, h, sweep], 6 capsule [r, h], 7 hull [points],
+// 8 mesh [triangles], 12 triangle [three points], 14 cone [r, h]. rays are
+// [start, end]. Returns the contacts, each shape's AABB minus the grid
+// origin, the grid with its pairs, the body active flags and one hit or
+// null per ray. compiledQuirks gives the C++ results (see the Rust docs).
+export async function collisionSystem(source, {algorithm = "hybrid", envelope = 0.03, grid = {bins: [10, 10, 10]},
+    activeBox = null, bodies, models, rays = []}, {compiledQuirks = false} = {}) {
+    const wasm = await instantiate(source);
+    const algorithms = {mpr: 0, prims: 1, hybrid: 2};
+    check(algorithm in algorithms && Array.isArray(bodies) && Array.isArray(models) && Array.isArray(rays));
+    check(grid && typeof grid === "object" && typeof compiledQuirks === "boolean");
+    check(bodies.length <= 1 << 16 && models.length <= 1 << 20 && rays.length <= 1 << 16);
+    const head = grid.bins ? [0, ...grid.bins] : grid.binSize ? [1, ...grid.binSize] : [2, grid.density, 0, 0];
+    check(head.length === 4);
+    const box = activeBox ? [1, ...activeBox.min, ...activeBox.max] : [0, 0, 0, 0, 0, 0, 0];
+    check(box.length === 7);
+    const values = [algorithms[algorithm], envelope, ...head, ...box, bodies.length];
+    for (const b of bodies) {
+        check(b && b.position?.length === 3 && b.rotation?.length === 4);
+        values.push(...b.position, ...b.rotation, b.active ? 1 : 0, b.collide ? 1 : 0);
+    }
+    values.push(models.length);
+    for (const m of models) {
+        check(m && Array.isArray(m.shapes) && m.shapes.length <= 1 << 20);
+        values.push(m.body, m.family ?? 1, m.mask ?? 0x7fff, m.shapes.length);
+        for (const s of m.shapes) {
+            const params = s.params.flat(2);
+            check(s.position?.length === 3 && s.rotation?.length === 4 && params.length <= 1 << 20);
+            values.push(s.type, ...s.position, ...s.rotation, params.length, ...params);
+            check(values.length <= 1 << 20);
+        }
+    }
+    values.push(rays.length);
+    for (const [start, end] of rays) {
+        check(start?.length === 3 && end?.length === 3);
+        values.push(...start, ...end);
+    }
+    check(values.length <= 1 << 20);
+    writeVectors(wasm, wasm.mesh_values, values);
+    const size = wasm.collision_system(compiledQuirks);
+    check(size >= 0);
+    const out = geometryResult(wasm, size);
+    let at = 0;
+    const take = (n) => [...out.subarray(at, (at += n))];
+    const contacts = [];
+    for (let i = 0, n = take(1)[0]; i < n; i++) {
+        const c = take(15);
+        contacts.push({bodies: c.slice(0, 2), shapes: c.slice(2, 4), normal: c.slice(4, 7), pointA: c.slice(7, 10),
+            pointB: c.slice(10, 13), depth: c[13], effectiveRadius: c[14]});
+    }
+    const aabbs = [];
+    for (let i = 0, n = take(1)[0]; i < n; i++) {
+        const a = take(6);
+        aabbs.push({min: a.slice(0, 3), max: a.slice(3)});
+    }
+    const g = take(12);
+    const pairs = [];
+    for (let i = 0, n = take(1)[0]; i < n; i++) pairs.push(take(2));
+    const active = take(take(1)[0]).map((a) => a !== 0);
+    const hits = rays.map(() => {
+        const h = take(11);
+        return h[0] ? {shape: h[1], body: h[2], point: h.slice(3, 6), normal: h.slice(6, 9), fraction: h[9], distance: h[10]}
+            : null;
+    });
+    return {contacts, aabbs, grid: {binsPerAxis: g.slice(0, 3), binSize: g.slice(3, 6), origin: g.slice(6, 9),
+        top: g.slice(9, 12), pairs}, active, hits};
+}
+
 // Compact column-major Mat33 batches, with no SIMD padding. Each method
 // returns a flat Float64Array. normalEquations returns 11,21,31,22,32,33.
 // Chrono's inverse and inverseTranspose return zero for determinant <= 0.

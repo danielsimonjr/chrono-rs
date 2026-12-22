@@ -1,0 +1,48 @@
+name	line	rust	js	evidence
+struct shape_container	35	rust/src/collision/system.rs StoredShape	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — One record per shape instead of parallel arrays.
+fam_rigid	38	rust/src/collision/system.rs StoredShape::family	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Family bits and mask of scene 3.
+id_rigid	39	rust/src/collision/system.rs StoredShape::body	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Body of each contact.
+typ_rigid	40	rust/src/collision/system.rs StoredShape::kind	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — ChCollisionShape::Type numbers.
+local_rigid	41	rust/src/collision/system.rs StoredShape::local	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Index in the model.
+start_rigid	42	rust/src/collision/system.rs StoredShape::hull	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Hull range; other shapes keep their dimensions in the record.
+length_rigid	43	rust/src/collision/system.rs StoredShape::hull	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Hull point count.
+ObR_rigid	45	rust/src/collision/system.rs StoredShape::r	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Shape rotations.
+ObA_rigid	46	rust/src/collision/system.rs StoredShape::a	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Shape positions.
+obj_data_A_global	48	rust/src/collision/system.rs CollisionOutcome::shape_position	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Through the contacts and rays.
+obj_data_R_global	49	rust/src/collision/system.rs CollisionOutcome::shape_rotation	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Through the contacts and rays.
+sphere_rigid	51	rust/src/collision/system.rs StoredShape::b	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Radius in b.x.
+box_like_rigid	52	rust/src/collision/system.rs StoredShape::b	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Box, ellipsoid, cylinder and cone dimensions.
+triangle_rigid	53	rust/src/collision/system.rs StoredShape::a	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Vertices in a, b and c.
+capsule_rigid	54	rust/src/collision/system.rs CollisionSystem::convex_body	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Radius and B.y (compiled) or height / 2.
+rbox_like_rigid	55	rust/src/collision/system.rs StoredShape::c	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Sweep radius in c.x.
+convex_rigid	56	rust/src/collision/system.rs CollisionSystem::convex_points	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Hull points of all models.
+triangle_global	58	rust/src/collision/system.rs CollisionOutcome::triangles	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Mesh floor of scene 4.
+struct state_container	62	rust/src/collision/system.rs BodyState	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Body states passed to run.
+pos_rigid	78	rust/src/collision/system.rs BodyState::position	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Body positions.
+rot_rigid	79	rust/src/collision/system.rs BodyState::rotation	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Body rotations.
+active_rigid	80	rust/src/collision/system.rs CollisionOutcome::active	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Flags after the active box.
+collide_rigid	81	rust/src/collision/system.rs BodyState::collide	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Collision flags.
+pos_3dof	84	missing	missing	missing — No 3-DOF particles in the collision system.
+class ChApi ChCollisionData	89	rust/src/collision/system.rs CollisionSystem	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Owned by the system.
+collision_envelope	150	rust/src/collision/system.rs CollisionSystem::set_envelope	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — 0.01 to 0.05 m.
+p_kernel_radius	153	missing	missing	missing — No 3-DOF particles in the collision system.
+aabb_min	159	rust/src/collision/system.rs CollisionOutcome::aabb_min	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Every shape, compared after the origin offset.
+aabb_max	160	rust/src/collision/system.rs CollisionOutcome::aabb_max	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Every shape.
+pair_shapeIDs	162	rust/src/collision/broadphase.rs GridOutcome::pairs	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Every pair in order.
+contact_shapeIDs	163	rust/src/collision/system.rs RigidContact::shapes	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — 311 contacts.
+norm_rigid_rigid	166	rust/src/collision/system.rs RigidContact::normal	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Bit for bit.
+cpta_rigid_rigid	167	rust/src/collision/system.rs RigidContact::point_a	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Bit for bit.
+cptb_rigid_rigid	168	rust/src/collision/system.rs RigidContact::point_b	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Bit for bit.
+dpth_rigid_rigid	169	rust/src/collision/system.rs RigidContact::depth	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Bit for bit.
+erad_rigid_rigid	170	rust/src/collision/system.rs RigidContact::effective_radius	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — PRIMS radii and the MPR default.
+bids_rigid_rigid	171	rust/src/collision/system.rs RigidContact::bodies	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Body pairs.
+norm_rigid_particle	174	missing	missing	missing — No rigid-particle narrowphase.
+neighbor_3dof_3dof	181	missing	missing	missing — No particle-particle narrowphase.
+bins_per_axis	189	rust/src/collision/broadphase.rs GridOutcome::bins_per_axis	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Exact.
+bin_size	190	rust/src/collision/broadphase.rs GridOutcome::bin_size	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Exact.
+min_bounding_point	192	rust/src/collision/broadphase.rs GridOutcome::origin	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Exact.
+max_bounding_point	193	rust/src/collision/broadphase.rs GridOutcome::top	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Exact.
+global_origin	194	rust/src/collision/broadphase.rs GridOutcome::origin	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Same as the lower corner.
+bin_aabb_number	209	rust/src/collision/broadphase.rs GridOutcome::entries	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Read by the ray test.
+bin_start_index_ext	212	rust/src/collision/ray.rs ray_hit	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Binary search of the sorted entries.
+num_rigid_contacts	219	rust/src/collision/system.rs CollisionOutcome::contacts	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Contact counts of seven scenes.
