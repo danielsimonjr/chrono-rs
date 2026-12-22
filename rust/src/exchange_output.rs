@@ -669,6 +669,9 @@ fn write_buffers(out: &mut String, s: &Series) {
 
 /// Most lines of an output program.
 pub const MAX_PROGRAM_LINES: usize = 1_000_000;
+/// Most bytes of an output program. The text grows to about five times the program
+/// (`write,0,0` gives a 47-byte frame head), and series buffers hold 8 bytes per number.
+pub const MAX_PROGRAM_BYTES: usize = 4 << 20;
 /// Most component lists (`assembly` lines) in one frame of an output program.
 pub const MAX_ASSEMBLIES: usize = 65_536;
 
@@ -685,10 +688,11 @@ pub const MAX_ASSEMBLIES: usize = 65_536;
 /// `xyzd` (9) or `xyzrot` (13, rotation WXYZ after the velocity);
 /// `channel,name,units,value`; and `write,frame,time`, which writes the frame and starts
 /// a new one. Returns `None` for a malformed line, a node before its mesh, a write that
-/// [`AsciiOutput::write`] rejects, more than [`MAX_PROGRAM_LINES`] lines or more than
+/// [`AsciiOutput::write`] rejects, more than [`MAX_PROGRAM_BYTES`] bytes or
+/// [`MAX_PROGRAM_LINES`] lines, or more than
 /// [`MAX_ASSEMBLIES`] component lists in one frame.
 pub fn output_from_program(program: &str, mode: Mode) -> Option<String> {
-    if program.lines().nth(MAX_PROGRAM_LINES).is_some() {
+    if program.len() > MAX_PROGRAM_BYTES || program.lines().nth(MAX_PROGRAM_LINES).is_some() {
         return None;
     }
     fn numbers(fields: &[&str]) -> Option<Vec<f64>> {
@@ -899,6 +903,9 @@ mod tests {
         assert!(output_from_program(&lists, Mode::Frames).is_none());
         let at_limit = "assembly\n".repeat(MAX_ASSEMBLIES) + "write,0,0\n";
         assert!(output_from_program(&at_limit, Mode::Frames).is_some());
+        // One million frame heads grew the text to 46 MB from 10 MB.
+        let heads = "write,0,0\n".repeat(MAX_PROGRAM_BYTES / 10 + 1);
+        assert!(output_from_program(&heads, Mode::Frames).is_none());
     }
 
     #[test]
