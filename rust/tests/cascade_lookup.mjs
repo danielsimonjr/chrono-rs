@@ -48,4 +48,30 @@ for (const bad of ["*".repeat(200), "a\0", "a#2147483648", 7]) {
 }
 await assert.rejects(findStepShapes(wasm, files[0], "*", { locationToRoot: 1 }));
 await assert.rejects(dumpStep(wasm, "ISO-10303-21;"));
+// Files of the largest accepted size keep one call below 96 MiB of Wasm
+// memory: a flat list of numbers and a flood of small entities.
+let memory;
+const instantiate = WebAssembly.instantiate;
+WebAssembly.instantiate = async (...args) => {
+    const result = await instantiate(...args);
+    memory = (result.exports ?? result.instance.exports).memory;
+    return result;
+};
+const head = files[0].slice(0, files[0].indexOf("DATA;") + 6), end = "ENDSEC;\nEND-ISO-10303-21;\n";
+const room = 16777216 - head.length - end.length - 16;
+const entities = [];
+for (let i = 1, size = 0; size < room; i++) {
+    entities.push(`#${i}=X(1);\n`);
+    size += entities.at(-1).length;
+}
+entities.pop();
+for (const body of ["#1=X((" + "1,".repeat(room / 2 - 8) + "1));\n", entities.join("")]) {
+    const text = head + body + end;
+    assert.ok(text.length <= 16777216);
+    for (const call of [() => parseStep(wasm, text), () => dumpStep(wasm, text), () => findStepShapes(wasm, text, "*")]) {
+        await assert.rejects(call());
+        assert.ok(memory.buffer.byteLength <= 96 << 20, `${memory.buffer.byteLength >> 20} MiB`);
+    }
+}
+WebAssembly.instantiate = instantiate;
 console.log("cascade lookup ok:", rows.length, "rows");
