@@ -215,7 +215,7 @@ impl Setup {
         if history > 32 << 20 {
             return Err(DeviceError::History);
         }
-        dem.fixed_cells()?;
+        let densest = dem.fixed_cells()?;
         dem.pack_parameters()?;
         dem.pack_state()?;
         dem.pack_spheres()?;
@@ -234,7 +234,8 @@ impl Setup {
         let mesh_loads = prefix + 32 * count * spheres;
         let triangle_offset = mesh_loads + 32 * count * meshes;
         let samples = triangle_offset + 4 * triangles.len();
-        let tests = count * (CANDIDATES + triangles.len() / 12);
+        // A grain beside a crowd of fixed grains scans 27 such cells.
+        let tests = count * (CANDIDATES.max(27 * densest) + triangles.len() / 12);
         let cells = (2 * count).next_power_of_two().max(64);
         Ok(Self {
             layout: Layout {
@@ -492,13 +493,15 @@ impl Dem {
     }
 
     // Fixed grains do not move, so the cells at the start of a batch bound
-    // the crowd of fixed grains that a grain scans in each step.
-    fn fixed_cells(&self) -> Result<(), DeviceError> {
+    // the crowd of fixed grains that a grain scans in each step. Returns the
+    // most fixed grains in one cell.
+    fn fixed_cells(&self) -> Result<usize, DeviceError> {
         let (origin, edge) = self.cell_frame().ok_or(DeviceError::Range("box"))?;
-        match self.fixed_crowded(origin, edge) {
-            true => Err(DeviceError::FixedCrowd),
-            false => Ok(()),
+        let densest = self.densest_fixed_cell(origin, edge);
+        if densest > super::MAX_FIXED_PER_CELL {
+            return Err(DeviceError::FixedCrowd);
         }
+        Ok(densest)
     }
 
     // The device origin and the edge of a broadphase cell.
@@ -963,7 +966,10 @@ mod tests {
         let id = d
             .add_particle(Vec3::new(1.9, 1.9, 1.9), Vec3::ZERO)
             .unwrap();
-        assert!(Setup::new(&d).is_ok());
+        // A grain beside the crowd scans up to 27 cells of 256 fixed grains,
+        // so a submission holds fewer steps.
+        let tests = 257 * 27 * super::super::MAX_FIXED_PER_CELL;
+        assert_eq!(Setup::new(&d).unwrap().layout.chunk, TESTS / tests);
         assert!(d.set_fixed(id, true));
         assert_eq!(Setup::new(&d).err(), Some(DeviceError::FixedCrowd));
         assert_eq!(Batch::new(&d, 1e-3, 1).err(), Some(DeviceError::FixedCrowd));

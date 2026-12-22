@@ -257,11 +257,11 @@ impl Dem {
         true
     }
 
-    /// Whether more than [MAX_FIXED_PER_CELL] fixed grains have their
-    /// centres in one cube of the grid of edge `edge` (m) that starts at
-    /// `origin`.
-    pub(crate) fn fixed_crowded(&self, origin: Vec3, edge: f64) -> bool {
+    /// The most fixed grains whose centres lie in one cube of the grid of
+    /// edge `edge` (m) that starts at `origin`.
+    pub(crate) fn densest_fixed_cell(&self, origin: Vec3, edge: f64) -> usize {
         let mut cells = std::collections::HashMap::new();
+        let mut densest = 0;
         for (p, _) in self.particles.iter().zip(&self.fixed).filter(|(_, &f)| f) {
             let d = (p.position - origin) / edge;
             // Saturating casts: a far grain only shares a cell with grains
@@ -269,11 +269,9 @@ impl Dem {
             let key = [d.x, d.y, d.z].map(|v| v.floor() as i64);
             let count: &mut usize = cells.entry(key).or_default();
             *count += 1;
-            if *count > MAX_FIXED_PER_CELL {
-                return true;
-            }
+            densest = densest.max(*count);
         }
-        false
+        densest
     }
 
     pub fn is_fixed(&self, id: usize) -> Option<bool> {
@@ -427,7 +425,7 @@ impl Dem {
         let radius = self.radius;
         let diameter = 2. * radius;
         // The neighbor grid has cells of one diameter.
-        if self.fixed_crowded(Vec3::ZERO, diameter) {
+        if self.densest_fixed_cell(Vec3::ZERO, diameter) > MAX_FIXED_PER_CELL {
             return Err(Error::Crowded);
         }
         let attraction = self.attraction_forces();
