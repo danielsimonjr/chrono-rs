@@ -4975,8 +4975,6 @@ function adaptiveFluidStep(advance, maxDt, ...args) {
     return used;
 }
 
-// Parameter block of the boundary kernels: kernel, h, support multiple, minimum distance over h, gravity,
-// equation of state, rest density, speed of sound, base pressure and the periods.
 // Rows of the result block of a bce_* export: n markers of `width` values each.
 function bcePoints(wasm, n, width, map) {
     if (n === 0) return [];
@@ -4988,6 +4986,8 @@ function bceFlexMarker(r) {
     return { position: Array.from(r.subarray(0, 3)), coords: Array.from(r.subarray(3, 6)), element: r[6] };
 }
 
+// Parameter block of the boundary kernels: kernel, h, support multiple, minimum distance over h, gravity,
+// equation of state, rest density, speed of sound, base pressure and the periods.
 function boundaryWrite(wasm, p, markers, { start, list }) {
     const { kernel = "cubic", h, hMultiplier = 2, minDistance = 0.01, gravity = [0, 0, 0], eos = "tait", restDensity, soundSpeed,
         basePressure = 0, periods = [0, 0, 0] } = p;
