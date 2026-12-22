@@ -2617,6 +2617,15 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 ...modulationArguments(law), offset));
             return wasm.joint_count() - 1;
         },
+        // ChLinkLockClearance: a pin of A in a hole of B. Each frame is a world pose {position, rotation}
+        // with Z along the axis. clearance is the difference of the radii (C++ default 0.1 m).
+        // linkMultipliers returns the two axis moments and the normal force of the wall.
+        addClearance(a, b, pin, hole, clearance = 0.1) {
+            check(pin?.rotation?.length === 4 && hole?.rotation?.length === 4 && Number.isFinite(clearance));
+            check(wasm.clearance_joint(id(a), id(b), ...vector(pin.position), ...pin.rotation,
+                ...vector(hole.position), ...hole.rotation, clearance));
+            return wasm.joint_count() - 1;
+        },
         // ChLinkLockTrajectory. localA is marker 1 in A's axes. The line runs between two
         // points in B's axes, parameter s(t) = law(t), reduced modulo one when modulo is true.
         addTrajectory(a, b, localA, line, law, modulo = false) {

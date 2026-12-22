@@ -184,6 +184,41 @@ pub extern "C" fn pulley_joint(
     })
 }
 
+/// ChLinkLockClearance. Frame A is the world pose (position, then the unit
+/// quaternion w, x, y, z) of the pin on body A, frame B the one of the hole on
+/// body B, both with Z along the axis.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn clearance_joint(
+    a: usize,
+    b: usize,
+    ax: f64,
+    ay: f64,
+    az: f64,
+    aw: f64,
+    aqx: f64,
+    aqy: f64,
+    aqz: f64,
+    bx: f64,
+    by: f64,
+    bz: f64,
+    bw: f64,
+    bqx: f64,
+    bqy: f64,
+    bqz: f64,
+    clearance: f64,
+) -> bool {
+    let pin = frame([ax, ay, az], [aw, aqx, aqy, aqz]);
+    let hole = frame([bx, by, bz], [bw, bqx, bqy, bqz]);
+    WORLD.with_borrow_mut(|world| {
+        let Some(joint) = Joint::clearance(a, b, pin, hole, clearance, world.bodies()) else {
+            return false;
+        };
+        world.joints.push(joint);
+        true
+    })
+}
+
 pub(super) fn frame([x, y, z]: [f64; 3], [w, qx, qy, qz]: [f64; 4]) -> Frame {
     Frame {
         position: Vec3::new(x, y, z),

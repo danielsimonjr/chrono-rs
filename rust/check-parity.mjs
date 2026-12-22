@@ -398,6 +398,7 @@ for (const path of [
     "src/chrono/physics/ChLinkMotionImposed.h",
     "src/chrono/physics/ChLinkLockPointSpline.h",
     "src/chrono/physics/ChLinkLockPulley.h",
+    "src/chrono/physics/ChLinkLockClearance.h",
     "src/chrono/physics/ChLinkMotorRotationDriveline.h",
     "src/chrono/physics/ChLinkMotorLinearDriveline.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/ChTMsimpleTire.h",

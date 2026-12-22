@@ -7983,6 +7983,22 @@ laws and their rates are taken at the start time of the step, as C++ does (`Join
 and rotation functions of the C++ link are open types, so only the scalar-law forms are exposed. The
 [replay](tests/joint_motion_imposed.rs) uses the shared helper `tests/common/link_replay.rs`.
 
+### Clearance link
+
+`world.addClearance(a, b, pin, hole, clearance)` follows `ChLinkLockClearance`: a pin of body A in a hole of body B.
+Each frame is a world pose `{position, rotation}` with Z along the axis. `clearance` is the difference of the two radii
+in metres. Two rows hold the axes parallel. One limit row keeps the pin center inside the clearance circle, with its
+normal from the hole center to the pin center at the start of each step. The pin is free to turn and free along the axis.
+`world.linkMultipliers` returns the two axis moments and the normal force of the wall. In Rust, use `Joint::clearance`.
+
+The wall has no friction and no rebound. C++ stores both coefficients, but no code applies them, and the reference
+generator measures a change of zero for each. With the pin at the hole center, C++ makes marker 2 from world X. That
+marker is not a rotation unless the hole axis is perpendicular to world X, and then the pin leaves the hole: with the
+axis along world X, the reference generator measures 0.63 m for a clearance of 0.05 m. Rust uses the part of world X that is
+perpendicular to the axis, so a centered start works in every direction. C++ also stores the hole again at every update,
+so rounding moves it in body B. Rust stores the hole once. The [replay](tests/joint_clearance.rs) covers three scenes. Its
+header gives the tolerance of the three impact rows and the measured reason.
+
 ### Driveline motors
 
 `system.addRotationDriveline(a, b, frameA, frameB, {spindle, inertia})` follows `ChLinkMotorRotationDriveline`, and

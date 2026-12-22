@@ -277,6 +277,16 @@ impl Joint {
                         w.vec3(line.b)?;
                         w.f64(tolerance)
                     }
+                    MarkerRule::Clearance {
+                        marker_a,
+                        axis_b,
+                        clearance,
+                    } => {
+                        w.u8(4)?;
+                        w.quat(marker_a)?;
+                        w.vec3(axis_b)?;
+                        w.f64(clearance)
+                    }
                 }
             }
             Self::RevoluteTranslational {
@@ -490,6 +500,11 @@ impl Joint {
                             b: r.vec3()?,
                         },
                         tolerance: r.f64()?,
+                    },
+                    4 => MarkerRule::Clearance {
+                        marker_a: r.quat()?,
+                        axis_b: r.vec3()?,
+                        clearance: r.f64()?,
                     },
                     _ => return None,
                 };
