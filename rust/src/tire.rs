@@ -48,7 +48,8 @@ impl Fiala {
 
     /// Return longitudinal force, lateral force (N) and aligning moment (N m).
     /// Inputs are slip ratio, slip angle (radians), normal load (N) and road
-    /// friction (clamped to 0.1–1). Invalid inputs or parameters yield NaNs.
+    /// friction, clamped to the float bounds 0.1f and 1 of Chrono. Invalid
+    /// inputs or parameters yield NaNs.
     pub fn patch_forces(self, kappa: f64, alpha: f64, fz: f64, mu: f64) -> [f64; 3] {
         if ![kappa, alpha, fz, mu].into_iter().all(f64::is_finite)
             || fz < 0.0
@@ -67,7 +68,8 @@ impl Fiala {
         // Chrono computes both thresholds before scaling by local friction.
         let critical_slip = u * fz / (2.0 * self.c_slip);
         let critical_angle = (3.0 * u * fz / self.c_alpha).atan();
-        let limit = u * (mu.clamp(0.1, 1.0) / self.mu_0) * fz;
+        // The float clamp of ChFialaTire::Synchronize: 0.1f widens to 0.10000000149011612.
+        let limit = u * (mu.clamp(f64::from(0.1_f32), 1.0) / self.mu_0) * fz;
 
         let fx = if kappa.abs() < critical_slip || kappa == 0.0 {
             self.c_slip * kappa
@@ -263,6 +265,22 @@ mod tests {
         ] {
             assert!(estimate_inertia(bad.0, bad.1, bad.2, bad.3, bad.4, false).is_none());
         }
+    }
+
+    #[test]
+    fn friction_clamps_at_the_float_lower_bound() {
+        // ChFialaTire::Synchronize clamps a float friction to [0.1f, 1.0f]
+        // (ChFialaTire.cpp:78): the lower bound is 0.1 rounded to single
+        // precision, 0.10000000149011612.
+        let low = f64::from(0.1_f32);
+        for (kappa, alpha) in [(0.5, 0.3), (-0.2, -0.6)] {
+            let below = Fiala::HMMWV.patch_forces(kappa, alpha, 4000., 0.05);
+            assert_eq!(below, Fiala::HMMWV.patch_forces(kappa, alpha, 4000., low));
+            // 0.1 lies below 0.1f and is raised to it.
+            assert_eq!(below, Fiala::HMMWV.patch_forces(kappa, alpha, 4000., 0.1));
+        }
+        let contact = hmmwv_contact(0.05, 5., 1., 0., 0., 0.);
+        assert_eq!(contact, hmmwv_contact(0.05, 5., 1., 0., 0., low));
     }
 
     #[test]
