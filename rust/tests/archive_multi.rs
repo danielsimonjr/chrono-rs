@@ -17,6 +17,21 @@ const RESUME: [&str; 5] = [
     include_str!("archive-multi-resume-4.json"),
 ];
 
+const PSOR: [&str; 5] = [
+    include_str!("archive-psor-0.json"),
+    include_str!("archive-psor-1.json"),
+    include_str!("archive-psor-2.json"),
+    include_str!("archive-psor-3.json"),
+    include_str!("archive-psor-4.json"),
+];
+const PSOR_RESUME: [&str; 5] = [
+    include_str!("archive-psor-resume-0.json"),
+    include_str!("archive-psor-resume-1.json"),
+    include_str!("archive-psor-resume-2.json"),
+    include_str!("archive-psor-resume-3.json"),
+    include_str!("archive-psor-resume-4.json"),
+];
+
 const CHAIN: [&str; 4] = [
     include_str!("archive-chain-0.json"),
     include_str!("archive-chain-1.json"),
@@ -97,6 +112,40 @@ fn motors_on_moving_carriers_restart() {
         include_str!("archive-chain.csv"),
         4,
     );
+}
+
+#[test]
+fn custom_psor_settings_and_short_sweep_history() {
+    let csv = include_str!("archive-psor.csv");
+    assert_eq!(csv.lines().count(), 52);
+    replay("psor", &PSOR, &PSOR_RESUME, csv, 3);
+    // Identical two-sweep motors until a previous reaction is available.
+    // The fourth case starts cold. The fifth reuses the previous impulse.
+    let [mut cold, mut warm] =
+        [3, 4].map(|i| SystemArchive::parse(PSOR[i]).unwrap().simulation().unwrap());
+    for sim in [&mut cold, &mut warm] {
+        sim.step(DT).unwrap();
+    }
+    assert_eq!(cold.torque(0), warm.torque(0));
+    for sim in [&mut cold, &mut warm] {
+        sim.step(DT).unwrap();
+    }
+    assert!((cold.torque(0).unwrap() - warm.torque(0).unwrap()).abs() > 9.);
+}
+
+#[test]
+fn custom_psor_requires_a_bounded_global_budget() {
+    for (field, before, after) in [
+        ("m_max_iterations", "96", "50001"),
+        ("m_omega", "1.125", "2"),
+        ("m_shlambda", "1", "1.25"),
+        ("verbose", "false", "true"),
+    ] {
+        let token = |value: &str| format!("\"{field}\"\t: {value}");
+        let bad = PSOR[0].replace(&token(before), &token(after));
+        assert_ne!(bad, PSOR[0]);
+        assert!(SystemArchive::parse(&bad).is_none());
+    }
 }
 
 fn replay(name: &str, initial: &[&str], resume: &[&str], csv: &str, converged: usize) {

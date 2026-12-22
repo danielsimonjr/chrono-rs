@@ -87,7 +87,11 @@ impl Link {
         // The markers start coincident along the common fixed axis. A
         // planar orbit never introduces axial motion or axial drift, even
         // when the transverse recovery speed is saturated.
-        if !self.slider() && (rate.z.abs() > 1e-10 * scale || c.z.abs() > 1e-10 * scale) {
+        if self.spherical() {
+            if (rate.z + c.z.clamp(-recovery, recovery)).abs() > 1e-10 * scale {
+                return None;
+            }
+        } else if !self.slider() && (rate.z.abs() > 1e-10 * scale || c.z.abs() > 1e-10 * scale) {
             return None;
         }
         for (v, bias) in [(rate.x, c.x), (rate.y, c.y)] {
@@ -137,7 +141,9 @@ impl Anchor {
     }
 
     fn width(&self) -> usize {
-        if self.driven() && !self.link.torque_drive {
+        if self.link.spherical() {
+            3
+        } else if self.driven() && !self.link.torque_drive {
             6
         } else {
             5
@@ -440,11 +446,15 @@ impl Anchor {
             translation[1].lambda,
             translation.get(2).map_or(0., |r| r.lambda),
         );
-        let couple = -Vec3::new(
-            rotation[0].lambda,
-            rotation[1].lambda,
-            rotation.get(2).map_or(0., |r| r.lambda),
-        );
+        let couple = if rotation.is_empty() {
+            Vec3::ZERO
+        } else {
+            -Vec3::new(
+                rotation[0].lambda,
+                rotation[1].lambda,
+                rotation.get(2).map_or(0., |r| r.lambda),
+            )
+        };
         let force = linear / dt;
         let torque = (gap.cross(linear) + project(q, couple)) / dt;
         self.reaction = Wrench { force, torque };

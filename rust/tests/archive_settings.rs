@@ -84,9 +84,10 @@ fn strict_assembly_and_settings_boundaries() {
         assert_ne!(bad, INPUTS[0]);
         assert!(SystemSettingsArchive::from_json(&bad).is_none(), "{from}");
     }
-    // With no extra roots the simulator still rejects a custom PSOR budget.
+    // A custom PSOR budget is executable when there are no extra roots.
     let custom = text.replace("\"m_max_iterations\"\t: 50", "\"m_max_iterations\"\t: 51");
     assert_ne!(custom, text);
     assert!(SystemSettingsArchive::from_json(&custom).is_some());
-    assert!(SystemArchive::parse(&custom).is_none());
+    let model = SystemArchive::parse(&custom).unwrap();
+    model.simulation().unwrap().step(1. / 128.).unwrap();
 }

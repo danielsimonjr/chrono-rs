@@ -60,6 +60,7 @@ pub mod joint_trajectory;
 pub mod joints;
 pub mod kinematics;
 pub mod lidar;
+pub mod line_bezier;
 pub mod line_path;
 pub mod line_poly;
 pub mod line_spline;

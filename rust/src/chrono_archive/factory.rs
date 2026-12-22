@@ -55,6 +55,7 @@ impl ArchiveClass {
             "ChFunctionCycloidal"
                 | "ChLinkLockPrismatic"
                 | "ChLinkLockRevolute"
+                | "ChLinkLockSpherical"
                 | "ChSolverAPGD"
                 | "ChSolverPJacobi"
                 | "ChSolverPSOR"
@@ -85,6 +86,7 @@ pub const ARCHIVE_CLASSES: &[ArchiveClass] = &[
     ArchiveClass::tagged("ChLinkLock"),
     ArchiveClass::tagged("ChLinkLockPrismatic"),
     ArchiveClass::tagged("ChLinkLockRevolute"),
+    ArchiveClass::tagged("ChLinkLockSpherical"),
     ArchiveClass::new("ChLinkMask"),
     ArchiveClass::new("ChLinkMaskLF"),
     ArchiveClass {

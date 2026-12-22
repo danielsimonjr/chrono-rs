@@ -1,5 +1,7 @@
 //! Each call takes body offsets followed by one or two concatenated vectors.
 //! Success returns one plus the output width, including for an empty state.
+mod distance;
+
 use super::geometry::{index, DATA};
 use crate::timestepper::{StateDelta, StateLayout, StateVector};
 
@@ -253,12 +255,7 @@ pub extern "C" fn system_distance_rows() -> usize {
         data.clear();
         data.push(rows.len() as f64);
         for row in rows {
-            use crate::joints::Mode;
-            let kind = match row.mode {
-                Mode::Rod => 0.,
-                Mode::MaxDistance => 1.,
-                Mode::MinDistance => 2.,
-            };
+            let kind = distance::mode_id(row.mode);
             data.extend([kind, row.distance, row.gap, row.jacobian.len() as f64]);
             for (index, value) in row.jacobian {
                 data.extend([index as f64, value]);

@@ -1,6 +1,6 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
 //! Three-dimensional ChLineBSpline curves and shared ChLine queries.
-use crate::{bspline::Basis, math::Vec3};
+use crate::{bspline::Basis, color::Color, math::Vec3};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineBSpline {
@@ -127,11 +127,87 @@ pub(crate) fn distance_pass(
     totals[0].is_finite().then_some(totals)
 }
 
+/// Local ChIrrNodeShape::UpdateLine wireframe buffer. Normals are +X,
+/// UVs are zero, and lighting and culling are disabled. Its degenerate
+/// triangles are display primitives and cannot be used for collision.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DisplayLine {
+    pub positions: Vec<[f32; 3]>,
+    pub indices: Vec<u32>,
+    pub argb: u32,
+    /// Sampled min and max after converting to display precision.
+    pub bounds: [[f32; 3]; 2],
+}
+
+impl DisplayLine {
+    pub(crate) fn sample(
+        line: &(impl Line + ?Sized),
+        count: usize,
+        color: Color,
+        end: f64,
+        degree: usize,
+    ) -> Option<Self> {
+        let argb = color.irrlicht_argb()?;
+        if count == 0 || count == 2 || count > 65536 || count > 16_777_216 / (degree + 1).pow(2) {
+            return None;
+        }
+        let mut positions = Vec::with_capacity(count);
+        let mut indices = Vec::with_capacity(3 * (count - 1));
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
+        for i in 0..count {
+            // Chrono emits Evaluate(0) first, then a full inclusive sweep,
+            // so vertices 0 and 1 coincide even on an open curve.
+            let t = if i == 0 {
+                0.
+            } else {
+                end * ((i - 1) as f64 / (count - 2) as f64)
+            };
+            let p = line.evaluate(t)?;
+            let xyz = [p.x as f32, p.y as f32, p.z as f32];
+            for (d, v) in xyz.into_iter().enumerate() {
+                if !v.is_finite() {
+                    return None;
+                }
+                lo[d] = lo[d].min(v);
+                hi[d] = hi[d].max(v);
+            }
+            positions.push(xyz);
+            if i > 0 {
+                let j = i as u32;
+                indices.extend([j - 1, j, j]);
+            }
+        }
+        Some(Self {
+            positions,
+            indices,
+            argb,
+            bounds: [lo, hi],
+        })
+    }
+}
+
 /// Shared operations for ChLine-compatible curves.
 pub trait Line {
     fn evaluate(&self, t: f64) -> Option<Vec3>;
     fn complexity(&self) -> usize;
     fn is_closed(&self) -> bool;
+
+    /// Sample an Irrlicht line buffer using full path time or normalized
+    /// curve coordinates. Chrono defaults to 200 points. Accept one point
+    /// or 3..=65536 under the spline work limit. Two gives a zero divisor.
+    fn irrlicht_line(&self, count: usize, color: Color) -> Option<DisplayLine> {
+        DisplayLine::sample(self, count, color, 1., 1)
+    }
+
+    /// One-sided finite difference of ChLine::GetTangent. The result is
+    /// unnormalized and uses the global curve parameter.
+    fn finite_tangent(&self, t: f64) -> Option<Vec3> {
+        let h = 1e-8;
+        let (a, b) = if t > 0.5 { (t - h, t) } else { (t, t + h) };
+        let v = (self.evaluate(b)? - self.evaluate(a)?) * (1. / h);
+        v.is_finite().then_some(v)
+    }
 
     /// Compute ChLine::CurveCurveDist and CurveCurveDistMax in one traversal.
     /// Both curves are sampled over `[0,1)`, even paths with nonunit duration.
@@ -259,6 +335,9 @@ pub trait Line {
 }
 
 impl Line for LineBSpline {
+    fn irrlicht_line(&self, count: usize, color: Color) -> Option<DisplayLine> {
+        DisplayLine::sample(self, count, color, 1., self.basis.degree())
+    }
     fn evaluate(&self, t: f64) -> Option<Vec3> {
         self.evaluate(t)
     }

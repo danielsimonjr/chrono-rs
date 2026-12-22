@@ -20,6 +20,9 @@ for (const [i,shape] of shapes.entries()) {
     world.setCollisionEnvelope(id,i%2*.015625);
     world.setCollisionFilter(id,i%3,i===7 ? 5 : 7);
 }
+const added=[];
+assert.throws(()=>world.registerAddProximityCallback(2),RangeError);
+world.registerAddProximityCallback((a,b)=>added.push([a,b]));
 let last=[],mask=7;
 const totals=[0,0];
 for (const [j,line] of rows.entries()) {
@@ -32,6 +35,8 @@ for (const [j,line] of rows.entries()) {
     if (next!==mask) world.setCollisionFilter(4,1,mask=next);
     const found=mode ? world.updateProximities() : world.collisionProximities();
     assert.deepEqual(found.flat(),ids,"row "+j);
+    assert.deepEqual(added,mode ? found : []);
+    added.length=0;
     if (mode) last=found;
     assert.deepEqual(world.proximities(),last);
     totals[mode]+=found.length;
@@ -45,8 +50,10 @@ assert.equal(world.reportProximities((a,b) => { seen.push([a,b]); return seen.le
 assert.deepEqual(seen,last.slice(0,2));
 assert.equal(world.reportProximities(()=>{}),last.length);
 assert.throws(() => world.reportProximities(null));
+world.registerAddProximityCallback(null);
 world.clearProximities();
 assert.equal(world.reportProximities(()=>assert.fail()),0);
 assert.deepEqual(world.proximities(),[]);
 assert.deepEqual(world.updateProximities(),world.collisionProximities());
+assert.equal(added.length,0);
 console.log("Broadphase reports match fresh and retained C++ pairs",totals);

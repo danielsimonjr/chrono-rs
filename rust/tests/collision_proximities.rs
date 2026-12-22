@@ -52,6 +52,12 @@ fn scene() -> System {
 #[test]
 fn fresh_and_retained_overlaps_follow_proxy_order() {
     let mut world = scene();
+    use std::sync::{Arc, Mutex};
+    let added = Arc::new(Mutex::new(Vec::new()));
+    let buffer = added.clone();
+    world.register_add_proximity_callback(Some(Arc::new(move |a, b| {
+        buffer.lock().unwrap().push((a, b))
+    })));
     let mut totals = [0; 2];
     for (index, line) in include_str!("collision-proximities.csv")
         .lines()
@@ -80,9 +86,21 @@ fn fresh_and_retained_overlaps_follow_proxy_order() {
             world.update_proximities().unwrap().to_vec()
         };
         assert_eq!(got, pairs, "row {index}");
+        let observed = std::mem::take(&mut *added.lock().unwrap());
+        if row[0] == 0 {
+            assert!(observed.is_empty());
+        } else {
+            assert_eq!(observed, got);
+        }
         totals[row[0]] += got.len();
     }
     assert_eq!(totals, [418, 434]);
+    let mut clone = world.clone();
+    world.register_add_proximity_callback(None);
+    world.update_proximities().unwrap();
+    assert!(added.lock().unwrap().is_empty());
+    clone.update_proximities().unwrap();
+    assert_eq!(&*added.lock().unwrap(), clone.proximities());
 }
 
 #[test]

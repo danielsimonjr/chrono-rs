@@ -8,10 +8,10 @@ RemoveAllProximities()	35	rust/src/physics/proximity.rs System::clear_proximitie
 BeginAddProximities()	41	rust/src/physics/proximity.rs System::update_proximities	updateProximities	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Each successful update replaces the previous report.
 AddProximity(modA, modB)	50	rust/src/physics/proximity.rs Proximities::next	updateProximities	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Collects overlapping body IDs internally. No manual insertion API.
 EndAddProximities()	57	rust/src/physics/proximity.rs System::update_proximities	updateProximities	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Reports are complete on return.
-class ChApi AddProximityCallback	61	missing	missing	missing — No per-insertion observer.
-~AddProximityCallback()	63	missing	missing	missing — No per-insertion observer.
-OnAddProximity(modA, modB)	67	missing	missing	missing — No per-insertion observer.
-RegisterAddProximityCallback(mcallback)	76	missing	missing	missing — No per-insertion observer.
+class ChApi AddProximityCallback	61	rust/src/physics/proximity.rs AddProximityCallback	registerAddProximityCallback	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Ordered notifications after a successful update. Clear registrations with None or null.
+~AddProximityCallback()	63	rust/src/physics/proximity.rs AddProximityCallback	registerAddProximityCallback	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Ordered notifications after a successful update. Clear registrations with None or null.
+OnAddProximity(modA, modB)	67	rust/src/physics/proximity.rs AddProximityCallback	registerAddProximityCallback	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Ordered notifications after a successful update. Clear registrations with None or null.
+RegisterAddProximityCallback(mcallback)	76	rust/src/physics/proximity.rs System::register_add_proximity_callback	registerAddProximityCallback	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Ordered notifications after a successful update. Clear registrations with None or null.
 class ChApi ReportProximityCallback	81	rust/src/physics/proximity.rs System::report_proximities	reportProximities	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — A visitor closure replaces the virtual callback.
 ~ReportProximityCallback()	83	missing	missing	missing — No corresponding object or callback.
 OnReportProximity(modA, modB)	87	rust/src/physics/proximity.rs System::report_proximities	reportProximities	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Two body IDs. Return false to stop.

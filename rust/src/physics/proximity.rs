@@ -3,6 +3,9 @@
 use super::{Body, Error, System};
 use crate::broadphase::MeshTree;
 
+/// Observe each pair in assignment order on explicit updates.
+pub type AddProximityCallback = std::sync::Arc<dyn Fn(usize, usize) + Send + Sync>;
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct Proximities {
     pub(super) tree: Option<MeshTree>,
@@ -64,7 +67,19 @@ impl System {
     pub fn update_proximities(&mut self) -> Result<&[(usize, usize)], Error> {
         let next = self.proximity.next(&self.bodies, self.nsc().is_some())?;
         self.proximity = next;
+        if let Some(callback) = &self.callbacks.proximity {
+            for &(a, b) in self.proximities() {
+                callback(a, b);
+            }
+        }
         Ok(self.proximities())
+    }
+
+    /// Observe the ordered insertions of each successful update. Fresh
+    /// queries do not notify. Clones share this callback. Pass None to
+    /// unregister it. Checkpoint restore starts without a callback.
+    pub fn register_add_proximity_callback(&mut self, callback: Option<AddProximityCallback>) {
+        self.callbacks.proximity = callback;
     }
 
     /// Last explicit proximity report, in callback order.

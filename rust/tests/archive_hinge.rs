@@ -125,6 +125,16 @@ const SLIDER_RESUME: [&str; 3] = [
     include_str!("archive-slider-resume-1.json"),
     include_str!("archive-slider-resume-2.json"),
 ];
+const SPHERICAL: [&str; 3] = [
+    include_str!("archive-spherical-0.json"),
+    include_str!("archive-spherical-1.json"),
+    include_str!("archive-spherical-2.json"),
+];
+const SPHERICAL_RESUME: [&str; 3] = [
+    include_str!("archive-spherical-resume-0.json"),
+    include_str!("archive-spherical-resume-1.json"),
+    include_str!("archive-spherical-resume-2.json"),
+];
 
 const TORQUE: [&str; 3] = [
     include_str!("archive-torque-0.json"),
@@ -144,6 +154,8 @@ fn reaction(sim: &Simulation, case: usize, name: &str) -> Wrench {
             .reaction
     } else if name == "slider" {
         sim.slider_reaction(0).unwrap()
+    } else if name == "spherical" {
+        sim.spherical_reaction(0).unwrap()
     } else {
         sim.hinge_reaction(0).unwrap()
     }
@@ -200,6 +212,7 @@ fn compare(
             "torque" => 56,
             "tsda" | "revolute" => 63,
             "lock" | "slider" => 139,
+            "spherical" => 135,
             "smc" => 69,
             "auxref" => 101,
             "marker" => 177,
@@ -249,6 +262,7 @@ fn compare(
             | "revolute"
             | "lock"
             | "slider"
+            | "spherical"
     ) {
         let load = sim.applied_load(sim.bodies().len() - 1).unwrap();
         let (f, t) = (load.force, load.torque);
@@ -269,7 +283,7 @@ fn compare(
     }
     if matches!(
         name,
-        "tsda" | "smc" | "auxref" | "marker" | "revolute" | "lock" | "slider"
+        "tsda" | "smc" | "auxref" | "marker" | "revolute" | "lock" | "slider" | "spherical"
     ) {
         let s = sim.linear_spring_state(0).unwrap();
         values.extend([s.length, s.deformation, s.speed, s.force]);
@@ -295,7 +309,7 @@ fn compare(
             push_motion(sim.reference_frame(index).unwrap());
         }
     }
-    if matches!(name, "marker" | "lock" | "slider") {
+    if matches!(name, "marker" | "lock" | "slider" | "spherical") {
         for i in 0..if name == "marker" { 3 } else { 2 } {
             let (local, world) = sim.marker_frame(i).unwrap();
             push_motion(local);
@@ -476,7 +490,16 @@ fn replay(name: &str, initial: &[&str], snapshots: &[&str], data: &str) {
             usize::from(case != 0) + usize::from(torque)
         );
         let slider = name == "slider";
-        assert_eq!(model.hinge_count(), usize::from(!torque && !slider));
+        let spherical = name == "spherical";
+        assert_eq!(
+            model.hinge_count(),
+            usize::from(!torque && !slider && !spherical)
+        );
+        assert_eq!(model.spherical_count(), usize::from(spherical));
+        assert!(model.spherical_ids(model.spherical_count()).is_none());
+        assert!(model
+            .spherical_marker_ids(model.spherical_count())
+            .is_none());
         assert_eq!(model.slider_count(), usize::from(slider));
         assert!(model.slider_ids(model.slider_count()).is_none());
         assert!(model.slider_marker_ids(model.slider_count()).is_none());
@@ -500,7 +523,7 @@ fn replay(name: &str, initial: &[&str], snapshots: &[&str], data: &str) {
             model.linear_spring_count(),
             usize::from(matches!(
                 name,
-                "tsda" | "smc" | "auxref" | "marker" | "revolute" | "lock" | "slider"
+                "tsda" | "smc" | "auxref" | "marker" | "revolute" | "lock" | "slider" | "spherical"
             ))
         );
         assert!(model
@@ -513,6 +536,8 @@ fn replay(name: &str, initial: &[&str], snapshots: &[&str], data: &str) {
                 [id, a, b]
             } else if slider {
                 m.slider_ids(0).unwrap()
+            } else if spherical {
+                m.spherical_ids(0).unwrap()
             } else {
                 m.hinge_ids(0).unwrap()
             }
@@ -541,6 +566,7 @@ fn replay(name: &str, initial: &[&str], snapshots: &[&str], data: &str) {
         }
         assert!(sim.hinge_reaction(model.hinge_count()).is_none());
         assert!(sim.slider_reaction(model.slider_count()).is_none());
+        assert!(sim.spherical_reaction(model.spherical_count()).is_none());
         assert!(sim.spring_state(model.spring_count()).is_none());
         assert!(sim
             .linear_spring_state(model.linear_spring_count())
@@ -565,6 +591,10 @@ fn replay(name: &str, initial: &[&str], snapshots: &[&str], data: &str) {
                 let restored = SystemArchive::from_checkpoint(checkpoint).unwrap();
                 assert_eq!(endpoints(&restored), ids);
                 assert_eq!(restored.slider_marker_ids(0), model.slider_marker_ids(0));
+                assert_eq!(
+                    restored.spherical_marker_ids(0),
+                    model.spherical_marker_ids(0)
+                );
                 assert_eq!(restored.smc(), model.smc());
                 assert_eq!(restored.linear_spring_ids(0), model.linear_spring_ids(0));
                 let mut resumed = restored.simulation().unwrap();
@@ -1124,6 +1154,50 @@ fn inclined_slider_with_free_travel_and_locked_rotation() {
         (r#""mode":"FREE""#, r#""mode":"LOCK""#),
     ] {
         let input = SLIDER[0].split_whitespace().collect::<String>();
+        let invalid = input.replacen(a, b, 1);
+        assert_ne!(invalid, input);
+        assert!(SystemArchive::parse(&invalid).is_none());
+    }
+}
+
+#[test]
+fn spherical_joint_has_free_spin_and_only_a_force_moment() {
+    replay(
+        "spherical",
+        &SPHERICAL,
+        &SPHERICAL_RESUME,
+        include_str!("archive-spherical.csv"),
+    );
+    for (case, text) in SPHERICAL.iter().enumerate() {
+        let model = SystemArchive::parse(text).unwrap();
+        let [id, a, b] = model.spherical_ids(0).unwrap();
+        assert_eq!(model.item(id).unwrap().class.name, "ChLinkLockSpherical");
+        let [m1, m2] = model.spherical_marker_ids(0).unwrap();
+        let first = usize::from(case != 2);
+        assert_eq!(model.marker_ids(first), Some([m1, a]));
+        assert_eq!(model.marker_ids(1 - first), Some([m2, b]));
+        let mut sim = model.simulation().unwrap();
+        for _ in 0..8 {
+            sim.step(DT).unwrap();
+            assert!(sim.checkpoint_json().is_some());
+        }
+        let a = sim.marker_frame(first).unwrap().1;
+        let b = sim.marker_frame(1 - first).unwrap().1;
+        let local = b.frame.rotation.conjugate();
+        let gap = local.rotate(a.frame.position - b.frame.position);
+        let spin = local.rotate(a.angular_velocity - b.angular_velocity);
+        assert!(spin.x.hypot(spin.y) > 1e-3);
+        assert!(spin.z.abs() > 1e-3);
+        let reaction = sim.spherical_reaction(0).unwrap();
+        assert!(reaction.torque.norm() > 1e-8);
+        assert!((gap.cross(reaction.force) - reaction.torque).norm() < 1e-12);
+    }
+    for (a, b) in [
+        ("SPHERICAL", "PRISMATIC"),
+        ("ChLinkLockSpherical", "ChLinkLockRevolute"),
+        (r#""mode":"FREE""#, r#""mode":"LOCK""#),
+    ] {
+        let input = SPHERICAL[0].split_whitespace().collect::<String>();
         let invalid = input.replacen(a, b, 1);
         assert_ne!(invalid, input);
         assert!(SystemArchive::parse(&invalid).is_none());

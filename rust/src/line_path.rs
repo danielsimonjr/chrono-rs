@@ -290,14 +290,27 @@ impl LinePath {
 
     /// ChLine's one-sided finite difference with a fixed step in path time.
     pub fn tangent(&self, t: f64) -> Option<Vec3> {
-        let h = 1e-8;
-        let (a, b) = if t > 0.5 { (t - h, t) } else { (t, t + h) };
-        let d = (self.evaluate(b)? - self.evaluate(a)?) * (1. / h);
-        d.is_finite().then_some(d)
+        self.finite_tangent(t)
     }
 }
 
 impl Line for LinePath {
+    fn irrlicht_line(
+        &self,
+        count: usize,
+        color: crate::color::Color,
+    ) -> Option<crate::line_spline::DisplayLine> {
+        use crate::line_spline::DisplayLine;
+        let degree = self
+            .pieces
+            .iter()
+            .map(|(element, _)| match element {
+                Element::Primitive(_) => 1,
+                Element::Spline(curve) => curve.basis().degree(),
+            })
+            .max()?;
+        DisplayLine::sample(self, count, color, self.duration(), degree)
+    }
     fn evaluate(&self, t: f64) -> Option<Vec3> {
         self.evaluate(t)
     }

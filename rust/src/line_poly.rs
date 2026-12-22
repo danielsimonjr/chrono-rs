@@ -48,10 +48,7 @@ impl LinePoly {
 
     /// Unnormalized one-sided difference as in ChLine::GetTangent.
     pub fn tangent(&self, t: f64) -> Option<Vec3> {
-        let h = 1e-8;
-        let (a, b) = if t > 0.5 { (t - h, t) } else { (t, t + h) };
-        let v = (self.evaluate(b)? - self.evaluate(a)?) * (1. / h);
-        v.is_finite().then_some(v)
+        self.finite_tangent(t)
     }
 
     /// Read a standalone version-zero ChArchiveOutJSON record named "line".

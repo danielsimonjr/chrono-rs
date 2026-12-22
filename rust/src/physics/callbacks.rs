@@ -11,6 +11,7 @@ pub type NarrowphaseCallback = Arc<dyn Fn(usize, usize, &mut Contact) -> bool + 
 
 #[derive(Default, Clone)]
 pub(super) struct Callbacks {
+    pub(super) proximity: Option<super::AddProximityCallback>,
     pair: Option<BroadphaseCallback>,
     point: Option<NarrowphaseCallback>,
 }
@@ -18,6 +19,7 @@ pub(super) struct Callbacks {
 impl std::fmt::Debug for Callbacks {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Callbacks")
+            .field("proximity", &self.proximity.is_some())
             .field("pair", &self.pair.is_some())
             .field("point", &self.point.is_some())
             .finish()

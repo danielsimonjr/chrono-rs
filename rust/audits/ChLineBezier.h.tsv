@@ -1,0 +1,15 @@
+name	line	rust	js	evidence
+class ChApi ChLineBezier	33	rust/src/line_bezier.rs LineBezier	createLineBezier	rust/tests/line_bezier.rs + rust/tests/line_bezier.mjs — Shared immutable control polygon.
+ChLineBezier()	35	missing	missing	missing — An initialized path is required.
+ChLineBezier(path)	36	rust/src/line_bezier.rs LineBezier::new	createLineBezier	rust/tests/line_bezier.rs + rust/tests/line_bezier.mjs — Shared native curve, explicit controls in JS.
+ChLineBezier(filename)	37	rust/src/line_bezier.rs LineBezier::parse	parseLineBezier	rust/tests/line_bezier.rs + rust/tests/line_bezier.mjs — Caller supplies file contents.
+ChLineBezier(source)	38	rust/src/line_bezier.rs LineBezier::clone	readLineBezierArchive	rust/tests/line_bezier.rs + rust/tests/line_bezier.mjs — Native shared copy, JS archive copy.
+~ChLineBezier()	39	missing	missing	missing — Managed lifetimes.
+Clone	42	rust/src/line_bezier.rs LineBezier::clone	readLineBezierArchive	rust/tests/line_bezier.rs + rust/tests/line_bezier.mjs — Native shared copy, JS archive copy.
+GetType	45	rust/src/chrono_archive/bezier.rs LineBezier::to_archive	createLineBezier.type	rust/tests/line_bezier.rs + rust/tests/line_bezier.mjs — LINE_BEZIER.
+SetClosed	47	missing	missing	missing — No-op upstream.
+SetComplexity	48	missing	missing	missing — No-op upstream.
+GetBoundingBox	51	rust/src/line_bezier.rs LineBezier::knot_bounds	createLineBezier.knotBounds	rust/tests/line_bezier.rs + rust/tests/line_bezier.mjs — Knot box can exclude interior curve points.
+Evaluate	54	rust/src/line_bezier.rs LineBezier::evaluate	createLineBezier.evaluate	rust/tests/line_bezier.rs + rust/tests/line_bezier.mjs — Clamped normalized parameter.
+ArchiveOut	57	rust/src/chrono_archive/bezier.rs LineBezier::to_archive	createLineBezier.archive	rust/tests/line_bezier.rs + rust/tests/line_bezier.mjs — Standalone GCC version zero with one path.
+ArchiveIn	60	rust/src/chrono_archive/bezier.rs LineBezier::from_archive	readLineBezierArchive	rust/tests/line_bezier.rs + rust/tests/line_bezier.mjs — ChArchiveInJSON writable fields for constant tolerances.

@@ -1490,6 +1490,24 @@ pub extern "C" fn step_filtered(dt: f64, time: f64, count: usize) -> bool {
     })
 }
 
+/// Current collision visualization lines as triples of XYZ, XYZ, RGB.
+#[no_mangle]
+pub extern "C" fn collision_lines(flags: u32, normal_scale: f64) -> i32 {
+    let Ok(mode) = u8::try_from(flags) else {
+        return -1;
+    };
+    WORLD.with_borrow_mut(|world| {
+        let Ok(lines) = world.collision_lines(mode, normal_scale) else {
+            return -1;
+        };
+        contact_data(&lines, 9, |out, line| {
+            for v in [line.from, line.to, line.color] {
+                out.extend([v.x, v.y, v.z]);
+            }
+        })
+    })
+}
+
 /// Return the raw solver witnesses followed by dispatcher slot records
 /// (body A, body B, count, then indices into the witness list).
 #[no_mangle]

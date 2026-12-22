@@ -1,5 +1,5 @@
 // Two bearing-coupled sprockets, 127 shoes and a planar M113 chassis.
-// See src/tests/rust/track-drive.sh pair.csv, wheels.csv, suspension.csv and brakes.csv.
+// See src/tests/rust/track-drive.sh pair.csv, wheels.csv, suspension.csv, brakes.csv and bds.csv.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createM113TrackPair } from "../web/chrono.mjs";
@@ -18,24 +18,25 @@ function momentum(s, i) {
     return p;
 }
 
-async function replay(wheels, suspension = false, driven = false) {
+async function replay(wheels, suspension = false, driven = false, bds = false) {
     const supported = suspension || !!wheels, wheelCounts = Array(12).fill(0);
     const carrierMass = suspension ? 10 * 75.26 + 2 * 10 : 0;
     const wheelMass = supported ? 35.56 * 10 + 25.76 * 2 : 0;
-    const filename = driven ? "track-brakes.csv" : suspension ? "track-suspension.csv" : supported ? "track-wheels.csv" : "track-pair.csv";
+    const filename = bds ? "track-bds.csv" : driven ? "track-brakes.csv" : suspension ? "track-suspension.csv" : supported ? "track-wheels.csv" : "track-pair.csv";
     const rows = (await readFile(new URL(filename, import.meta.url), "utf8"))
         .trim().split("\n").map(line => line.split(",").map(Number));
     assert.equal(rows.length, suspension ? 64 : 48);
-    const pair = await createM113TrackPair(wasm, {angles: [.055, .055], speeds: [8, 8], wheels, suspension});
+    const pair = await createM113TrackPair(wasm, {angles: [.055, .055], speeds: [8, 8], wheels, suspension, bds});
     const initial = pair.state();
     const heights = [-.5828, -.6058];
     const peaks = Array(10).fill(0), contacts = [0, 0], supports = [0, 0];
     let state = initial, opposing = 0;
+    const slipping = [0, 0, 0], shaftErrors = [0, 0, 0, 0, 0];
     for (let step = 1; step <= rows.length; ++step) {
         const row = rows[step - 1];
-        assert.equal(row.length, driven ? 374 : suspension ? 363 : supported ? 219 : 75);
+        assert.equal(row.length, bds ? 383 : driven ? 374 : suspension ? 363 : supported ? 219 : 75);
         assert.equal(row[0], step);
-        const shafts = driven ? [row[9], row[42]] : step <= 24 ? [600, 120] : [-200, 400];
+        const shafts = bds ? [0, 0] : driven ? [row[9], row[42]] : step <= 24 ? [600, 120] : [-200, 400];
         const v = step <= 32 ? [-1.2, 0, .4] : [.85, 0, -.55];
         const belts = heights.map((height, i) => ({
             span: [-3.055, -.92], height, velocity: v, friction: [.4, .925][i],
@@ -59,9 +60,54 @@ async function replay(wheels, suspension = false, driven = false) {
                 assert.throws(() => pair.stepDriven(dt, bad, gravity, loads), RangeError);
             }
             assert.throws(() => pair.stepDriven(dt, {}, gravity, invalid), RangeError);
+            for (const bad of [null, {lock: 1}, {torque: "0"}, {steering: -2}, {braking: 1.2}, {gyration: true}]) {
+                assert.throws(() => pair.stepBds(dt, bad, gravity, loads), RangeError);
+            }
+            assert.throws(() => pair.stepBds(dt, {}, gravity, invalid), RangeError);
+            if (bds) {
+                assert.throws(() => pair.step(dt), RangeError);
+                assert.throws(() => pair.stepDriven(dt), RangeError);
+            } else {
+                assert.throws(() => pair.stepBds(dt), RangeError);
+            }
             assert.deepEqual(pair.state(), old);
         }
-        if (driven) {
+        if (bds) {
+            const controls = {torque: row[363], steering: row[364], braking: row[365], lock: !!row[366]};
+            state = pair.stepBds(dt, controls, gravity, loads);
+            const d = state.bds;
+            const verify = (i, x, g) => {
+                const delta = Math.abs(x - row[i]);
+                assert.ok(delta < [1e-12, 5e-10, 1e-6, 2e-3][g], `step ${step} column ${i}: ${x} vs ${row[i]}`);
+                shaftErrors[g] = Math.max(shaftErrors[g], delta);
+            };
+            verify(367, d.driveAngle, 0);
+            verify(368, d.driveSpeed, 1);
+            verify(369, d.boxAngle, 0);
+            verify(370, d.boxSpeed, 1);
+            verify(371, d.gearboxTorque, 2);
+            verify(372, d.sprocketTorques[0], 2);
+            verify(373, d.sprocketTorques[1], 2);
+            // Dependent rows during triple lock amplify individual reaction
+            // differences. Retain the strict bound on the net clutch moments.
+            const clutches = [d.lock, ...d.brakes], triple = clutches.every(c => !c.slipping);
+            for (const [k, c] of clutches.entries()) {
+                const j = 374 + 3*k;
+                assert.equal(c.modulation, row[j]);
+                assert.equal(Number(c.slipping), row[j+1]);
+                slipping[k] += Number(c.slipping);
+                verify(j+2, c.reaction, triple ? 3 : 2);
+            }
+            const [lock, l, r] = clutches.map((c,k) => c.reaction - row[376+3*k]);
+            for (const delta of [l-lock, r+lock, l+r]) {
+                shaftErrors[4] = Math.max(shaftErrors[4], Math.abs(delta));
+                assert.ok(Math.abs(delta) < 1e-6);
+            }
+            assert.ok(Math.abs(.5*d.driveSpeed + d.boxSpeed + state.chassis.speed) < 1e-10);
+            assert.ok(Math.abs(2*d.boxSpeed + state.left.speed + state.right.speed) < 1e-10);
+            if (step === 2 || step === 3) assert.ok(!d.lock.slipping && d.lock.reaction < -2400);
+            if (step === 4) assert.ok(d.lock.slipping && d.lock.reaction === -100);
+        } else if (driven) {
             const controls = {torque: row[363], steering: row[364], braking: row[365], gyration: !!row[366]};
             const {drive, ...updated} = pair.stepDriven(dt, controls, gravity, loads);
             state = updated;
@@ -167,10 +213,14 @@ async function replay(wheels, suspension = false, driven = false) {
         }
     }
     assert.equal(opposing, driven ? 9 : 0);
-    assert.deepEqual(contacts, driven ? [208, 252] : suspension ? [180, 158] : [166, 152]);
+    if (bds) {
+        assert.deepEqual(slipping, [50, 37, 35]);
+        console.log("BDS peak angle, speed, torque, triple-lock multiplier and clutch moment errors", shaftErrors);
+    }
+    assert.deepEqual(contacts, bds ? [238, 252] : driven ? [208, 252] : suspension ? [180, 158] : [166, 152]);
     assert.deepEqual(supports, suspension ? [868, 284] : supported ? [720, 368] : [720, 285]);
     if (suspension) {
-        assert.deepEqual(wheelCounts, [62, 76, 56, 80, 218, 628, 0, 0, 0, 0, 256, 628]);
+        assert.deepEqual(wheelCounts, [62, 76, 56, 80, bds ? 216 : 218, 628, 0, 0, 0, 0, 256, 628]);
     } else if (supported) {
         assert.deepEqual(wheelCounts, [128, 96, 96, 124, 96, 288, 96, 96, 192, 96, 96, 288]);
     }
@@ -187,6 +237,7 @@ async function replay(wheels, suspension = false, driven = false) {
 await replay();
 await replay(undefined, true);
 await replay(undefined, true, true);
+await replay(undefined, true, false, true);
 await replay([
     {armAngles: [-.03, -.03, -.03, -.03, .02], idlerPosition: -.004},
     {armAngles: [-.1, -.1, -.1, -.1, .03], idlerPosition: -.004},
@@ -195,7 +246,7 @@ for (const wheels of [[], [{}], [{}, {idlerPosition: .5}], [{}, {idlerPosition: 
     [{}, {armAngles: [1]}], [{}, {armAngles: [0, 0, 0, 0, Math.PI]}], [{}, {unknown: 0}]]) {
     await assert.rejects(createM113TrackPair(wasm, {wheels}), RangeError);
 }
-for (const bad of [{suspension: 1}, {suspension: true, wheels: [{}, {}]}, {angles: [1]}, {speeds: [0, Infinity]}, {unknown: 1}]) {
+for (const bad of [{bds: 1}, {suspension: 1}, {suspension: true, wheels: [{}, {}]}, {angles: [1]}, {speeds: [0, Infinity]}, {unknown: 1}]) {
     await assert.rejects(createM113TrackPair(wasm, bad), RangeError);
 }
 const single = await createM113TrackPair(wasm, {angles: [.055, .055], speeds: [8, 0]});
@@ -227,3 +278,11 @@ for (const gear of [first.left, first.right]) {
     assert.ok(gear.speed > 0 && gear.speed < first.chassis.speed);
 }
 assert.deepEqual(moving.stepDriven(dt, demand, [0, 0, 0]).drive.brakeTorques, [-10000, -10000]);
+
+// The same BDS shaft assembly can also drive the two free chains.
+const shafts = await createM113TrackPair(wasm, {bds: true});
+const start = shafts.state();
+assert.equal(start.bds.driveSpeed, 0);
+assert.ok(shafts.stepBds(dt, {torque: 10}).bds.driveSpeed > 0);
+shafts.reset();
+assert.deepEqual(shafts.state(), start);

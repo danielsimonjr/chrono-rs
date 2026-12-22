@@ -7,6 +7,7 @@
 # Pass --wheels as third argument to generate only wheels.csv on locked arms.
 # Pass --suspension for suspension.csv with dynamic arm and idler carriers.
 # Pass --brakes for brakes.csv with dynamic carriers and the simple driveline.
+# Pass --bds for bds.csv with the BDS shafts driveline and shaft brakes.
 # cpp.csv uses a free chain without gravity or terrain.
 # Output side,step,time,count,shaft speed,gear angle,gear speed,gear force xz,
 # gear torque y,chassis force xz,then for each sampled shoe (0,1,4,last)
@@ -33,6 +34,11 @@
 # braking, gyration switch, incoming signed mean shaft speed, then per side
 # the incoming gear speed, drive torque on the gear and brake torque on
 # the chassis about +Y. Column 9 and 42 are shaft loads excluding brakes.
+# bds.csv follows suspension.csv. Both external shaft loads are zero.
+# Append torque, steering, service brake, lock demand, drive and box
+# angle/speed pairs, gearbox reaction on chassis Y, differential output
+# torque per gear, then modulation, slipping flag and reaction on shaft 1
+# for the lock, left and right brake clutches, respectively.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -68,6 +74,9 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/physics/ChLinkRSDA.h"
 #include "chrono/physics/ChLinkTSDA.h"
 #include "chrono/physics/ChShaftBodyConstraint.h"
+#include "chrono/physics/ChShaftsClutch.h"
+#include "chrono/physics/ChShaftsPlanetary.h"
+#include "chrono/physics/ChShaftsGearboxAngled.h"
 #include "chrono/physics/ChSystemSMC.h"
 #include "chrono/solver/ChDirectSolverLS.h"
 #include "chrono/multicore_math/utility.h"
@@ -94,6 +103,7 @@ struct ChSprocketSinglePin {
     std::shared_ptr<ChBody> body = std::make_shared<ChBody>();
     std::shared_ptr<ChLinkLockRevolute> hub;
     std::shared_ptr<ChShaft> m_axle;
+    auto GetAxle() {return m_axle;}
     auto GetRevolute() {return hub;}
     auto GetGearBody() {return body;}
     auto GetContactMaterial() {return material(.4f);}
@@ -105,9 +115,16 @@ struct ChTrackShoeSinglePin {
 };
 // Thin adapters for the original Vehicle methods below. In the rigs without
 // braking, keep the link detached, with zero requested brake torque.
-struct ChChassis {};
+struct ChChassis {
+    std::shared_ptr<ChBody> body;
+    auto GetSystem(){return body->GetSystem();}
+    auto GetBody(){return body;}
+};
 using ChSprocket = ChSprocketSinglePin;
-struct ChTrackBrakeSimple {
+struct Brake {
+    virtual void Synchronize(double, double) = 0;
+};
+struct ChTrackBrakeSimple : Brake {
     int m_obj_tag = 0;
     double m_braking = 0;
     std::shared_ptr<ChLinkLockBrake> m_brake = std::make_shared<ChLinkLockBrake>();
@@ -116,7 +133,20 @@ struct ChTrackBrakeSimple {
     // M113_BrakeSimple.h
     double GetMaxBrakingTorque() { return 10000.; }
 };
-struct ChDrivelineTV {
+struct ChTrackBrakeShafts : Brake {
+    std::string m_name = "brake";
+    int m_obj_tag = 0;
+    double m_braking = 0;
+    std::shared_ptr<ChShaft> m_shaft;
+    std::shared_ptr<ChShaftsClutch> m_clutch;
+    void Construct(std::shared_ptr<ChChassis>, std::shared_ptr<ChSprocket>);
+    void Synchronize(double, double);
+    // M113_BrakeShafts.h
+    double GetShaftInertia() { return .4; }
+    double GetMaxBrakingTorque() { return 10000.; }
+};
+struct ChPart { void Initialize() {} };
+struct ChDrivelineTV : ChPart {
     void CombineDriverInputs(const DriverInputs&, double&, double&);
 };
 struct ChSimpleTrackDriveline : ChDrivelineTV {
@@ -133,7 +163,7 @@ struct ChSimpleTrackDriveline : ChDrivelineTV {
 struct ChTrackAssembly {
     std::vector<std::shared_ptr<ChLoadBodyForce>> m_shoe_terrain_forces;
     std::vector<std::shared_ptr<ChLoadBodyTorque>> m_shoe_terrain_torques;
-    std::shared_ptr<ChTrackBrakeSimple> m_brake = std::make_shared<ChTrackBrakeSimple>();
+    std::shared_ptr<Brake> m_brake = std::make_shared<ChTrackBrakeSimple>();
     void Synchronize(double, double);
     void Synchronize(double,double,const TerrainForces&);
     auto GetSprocket() {return gear;}
@@ -142,7 +172,29 @@ struct ChTrackAssembly {
     std::shared_ptr<ChSprocketSinglePin> gear = std::make_shared<ChSprocketSinglePin>();
     std::vector<std::shared_ptr<ChTrackShoeSinglePin>> shoes;
 };
+struct ChTrackDrivelineBDS : ChDrivelineTV {
+    std::shared_ptr<ChShaft> m_driveshaft, m_differentialbox;
+    std::shared_ptr<ChShaftsClutch> m_clutch;
+    std::shared_ptr<ChShaftsGearboxAngled> m_conicalgear;
+    std::shared_ptr<ChShaftsPlanetary> m_differential;
+    // M113_DrivelineBDS.cpp
+    ChVector3d m_dir_motor_block = VECT_X, m_dir_axle = VECT_Y;
+    double GetDriveshaftInertia() const {return .5;}
+    double GetDifferentialBoxInertia() const {return .6;}
+    double GetConicalGearRatio() const {return .5;}
+    double GetDifferentialLockingLimit() const {return 100;}
+    void Initialize(std::shared_ptr<ChChassis>,std::shared_ptr<ChTrackAssembly>,std::shared_ptr<ChTrackAssembly>);
+    void Synchronize(double, const DriverInputs&, double);
+    void LockDifferential(bool);
+    void CombineDriverInputs(const DriverInputs&, double&, double&);
+    double GetSprocketTorque(VehicleSide) const;
+};
 CPP
+sed -n '/^void ChTrackBrakeShafts::Construct(/,/^}/p; /^void ChTrackBrakeShafts::Synchronize(/,/^}/p' \
+    "$vehicle/brake/ChTrackBrakeShafts.cpp" >> "$tmp/reference.cpp"
+sed -n '/^void ChTrackDrivelineBDS::Initialize(/,/^}/p; /^void ChTrackDrivelineBDS::Synchronize(/,/^}/p;
+    /^void ChTrackDrivelineBDS::LockDifferential(/,/^}/p; /^void ChTrackDrivelineBDS::CombineDriverInputs(/,/^}/p;
+    /^double ChTrackDrivelineBDS::GetSprocketTorque(/,/^}/p' "$vehicle/driveline/ChTrackDrivelineBDS.cpp" >> "$tmp/reference.cpp"
 sed -n '/^void ChTrackBrakeSimple::Construct(/,/^}/p; /^void ChTrackBrakeSimple::Synchronize(/,/^}/p' \
     "$vehicle/brake/ChTrackBrakeSimple.cpp" >> "$tmp/reference.cpp"
 sed -n '/^void ChDrivelineTV::CombineDriverInputs(/,/^}/p' "$vehicle/ChDrivelineTV.cpp" >> "$tmp/reference.cpp"
@@ -521,7 +573,7 @@ struct Counts : ChContactContainer::ReportContactCallback {
     }
 };
 
-void pair_run(const char* file,bool supported,bool suspended,bool driven) {
+void pair_run(const char* file,bool supported,bool suspended,bool driven,bool bds) {
     constexpr double dt=.000125;
     Rig sys(dt);
     sys.SetSolver(std::make_shared<ChSolverSparseLU>());
@@ -549,17 +601,46 @@ void pair_run(const char* file,bool supported,bool suspended,bool driven) {
     ChSimpleTrackDriveline drive;
     drive.m_shaft_left=chains[0].axle;
     drive.m_shaft_right=chains[1].axle;
-    if(driven) for(auto& chain:chains)
-        chain.track.m_brake->Construct(nullptr,chain.track.gear);
+    ChTrackDrivelineBDS shafts;
+    std::shared_ptr<ChTrackBrakeShafts> brakes_bds[2];
+    std::shared_ptr<ChTrackBrakeSimple> brakes_simple[2];
+    if(bds) {
+        auto holder=std::make_shared<ChChassis>();
+        holder->body=chassis;
+        for(int i=0;i<2;i++){
+            auto& track=chains[i].track;
+            track.m_brake=brakes_bds[i]=std::make_shared<ChTrackBrakeShafts>();
+            brakes_bds[i]->Construct(holder,track.gear);
+        }
+        auto side=[&](int i) {
+            return std::shared_ptr<ChTrackAssembly>(&chains[i].track,[](ChTrackAssembly*){});
+        };
+        shafts.Initialize(holder,side(0),side(1));
+    } else if(driven) {
+        for(int i=0;i<2;i++) {
+            auto& track=chains[i].track;
+            brakes_simple[i]=std::static_pointer_cast<ChTrackBrakeSimple>(track.m_brake);
+            brakes_simple[i]->Construct(nullptr,track.gear);
+        }
+    }
     double height[]={-.5828,-.6058};
     for(int step=1;step<=(suspended ? 64 : 48);step++) {
         DriverInputs inputs;
-        const double input_torque=step<=12 ? 1800. : step<=32 ? 0. : step<=48 ? -2200. : 2500.;
+        double input_torque=step<=12 ? 1800. : step<=32 ? 0. : step<=48 ? -2200. : 2500.;
         inputs.m_steering=step<=12 ? .5 : step<=32 ? 0. : step<=48 ? -.75 : 1.;
         inputs.m_braking=!driven || step<=12 ? 0. : step<=32 ? 1. : step<=48 ? 0. : .125;
         drive.m_gyration_mode=step>32;
         double braking[2];
-        drive.CombineDriverInputs(inputs,braking[0],braking[1]);
+        bool lock = step<=8 || (step>32 && step<=48);
+        if(bds) {
+            input_torque=step<=16 ? 800. : step<=32 ? 0. : step<=48 ? 1000. : 2000.;
+            inputs.m_steering=step==1 ? 0. : step<=8 ? .5 : step<=16 ? -.4 : step<=32 ? .5 : 0.;
+            inputs.m_braking=step<=16 ? 0. : step<=32 ? 1. : step<=48 ? .6 : 0.;
+            shafts.LockDifferential(lock);
+            shafts.CombineDriverInputs(inputs,braking[0],braking[1]);
+        } else {
+            drive.CombineDriverInputs(inputs,braking[0],braking[1]);
+        }
         double brakes[2]={}, speed[2]={};
         double torque[2]={step<=24 ? 600. : -200.,step<=24 ? 120. : 400.};
         const auto v=step<=32 ? ChVector3d(-1.2,0,.4) : ChVector3d(.85,0,-.55);
@@ -574,12 +655,15 @@ void pair_run(const char* file,bool supported,bool suspended,bool driven) {
             before[i]=gear->GetPos();
             loads[i]=belt_loads(chain.track,sys,height[i],v,mu[i]);
             chain.track.Synchronize(sys.GetChTime(),braking[i],loads[i]);
-            if(!driven) chain.axle->SetAppliedLoad(torque[i]);
+            if(bds) torque[i]=chain.axle->GetAppliedLoad();
+            else if(!driven) chain.axle->SetAppliedLoad(torque[i]);
         }
-        if(driven) {
+        if(bds) {
+            shafts.Synchronize(sys.GetChTime(),inputs,input_torque);
+        } else if(driven) {
             drive.Synchronize(sys.GetChTime(),inputs,input_torque);
             for(int i=0;i<2;i++){
-                auto brake=chains[i].track.m_brake->m_brake;
+                auto brake=brakes_simple[i]->m_brake;
                 brake->Update(sys.GetChTime(),UpdateFlags::UPDATE_ALL_NO_VISUAL);
                 brakes[i]=brake->GetFrame2Abs().TransformDirectionLocalToParent(brake->GetAccumulatedTorque()).y();
                 speed[i]=drive.GetSprocketSpeed(i==0 ? LEFT : RIGHT);
@@ -649,7 +733,15 @@ void pair_run(const char* file,bool supported,bool suspended,bool driven) {
             xz(bearing->GetFrame1Abs().TransformDirectionLocalToParent(bearing->GetReaction1().force));
         }
         if(suspended) for(auto& w:wheels) for(auto& carrier:w->carriers) carrier.report();
-        if(driven) {
+        if(bds) {
+            std::cout << ',' << input_torque << ',' << inputs.m_steering << ',' << inputs.m_braking << ',' << lock;
+            for(auto shaft : {shafts.m_driveshaft,shafts.m_differentialbox})
+                std::cout << ',' << shaft->GetPos() << ',' << shaft->GetPosDt();
+            std::cout << ',' << shafts.m_conicalgear->GetTorqueReactionOnBody().y()
+                      << ',' << shafts.GetSprocketTorque(LEFT) << ',' << shafts.GetSprocketTorque(RIGHT);
+            for(auto clutch : {shafts.m_clutch,brakes_bds[0]->m_clutch,brakes_bds[1]->m_clutch})
+                std::cout << ',' << clutch->GetModulation() << ',' << clutch->IsSlipping() << ',' << clutch->GetReaction1();
+        } else if(driven) {
             std::cout << ',' << input_torque << ',' << inputs.m_steering << ',' << inputs.m_braking
                       << ',' << drive.m_gyration_mode << ',' << drive.m_driveshaft_speed;
             for(int i=0;i<2;i++)
@@ -664,7 +756,8 @@ int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
     if (argc==3 && std::string(argv[2])!="--belt") {
         std::string mode(argv[2]);
-        pair_run(argv[1],mode!="--pair",mode=="--suspension" || mode=="--brakes",mode=="--brakes");
+        pair_run(argv[1],mode!="--pair",mode=="--suspension" || mode=="--brakes" || mode=="--bds",
+                 mode=="--brakes",mode=="--bds");
         return 0;
     }
     run(0,argv[1],argc>2);
@@ -677,7 +770,7 @@ CPP
     "$root/src/chrono/multicore_math/real3.cpp" "$root/src/chrono/multicore_math/real4.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
 layout="$(dirname "$0")/../../../rust/tests/track-single-pin.csv"
-if [[ ${3:-} == --wheels || ${3:-} == --suspension || ${3:-} == --brakes ]]; then
+if [[ ${3:-} == --wheels || ${3:-} == --suspension || ${3:-} == --brakes || ${3:-} == --bds ]]; then
     "$tmp/reference" "$layout" "$3" > "$out/${3#--}.csv"
     exit 0
 fi

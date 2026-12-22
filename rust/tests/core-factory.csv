@@ -19,6 +19,7 @@ ChFunctionSine,0,1,1,0,0,1,0,1,0,0,0
 ChLinkLock,0,1,1,0,0,1,0,1,1,1,1
 ChLinkLockPrismatic,0,1,1,0,0,1,0,1,1,1,1
 ChLinkLockRevolute,0,1,1,0,0,1,0,1,1,1,1
+ChLinkLockSpherical,0,1,1,0,0,1,0,1,1,1,1
 ChLinkMask,0,1,1,0,0,1,0,1,0,0,0
 ChLinkMaskLF,0,1,1,0,0,1,0,1,0,0,0
 ChLinkMate,0,1,0,1,0,1,0,1,1,1,1

@@ -114,7 +114,11 @@ impl Descriptor {
                 }
             );
             if anchors.marker_order {
-                let n = if hinge { 5 } else { 3 };
+                let n = if hinge || matches!(joint, Joint::Prismatic { .. }) {
+                    5
+                } else {
+                    3
+                };
                 labels.extend((at..at + n).map(|i| (i, 1.)));
             } else if hinge {
                 labels.extend([

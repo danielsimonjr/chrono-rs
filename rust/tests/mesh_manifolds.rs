@@ -137,3 +137,59 @@ fn dispatcher_indices_survive_resistance_sort_and_direct_contacts() {
     visited.sort_unstable();
     assert_eq!(visited, [0, 1, 2, 3, 4]);
 }
+
+#[test]
+fn collision_visualization_follows_registered_modes() {
+    use chrono_rs::physics::VisualizationCallback;
+    let mut w = System::default();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let mut total = 0;
+    let mut peak = 0_f64;
+    for (i, line) in include_str!("mesh-debug.csv").lines().enumerate() {
+        let row: Vec<_> = line.split(',').map(|v| v.parse::<f64>().unwrap()).collect();
+        let mode = row[0] as usize;
+        let rev = row[1] as usize;
+        let k = row[2] as usize;
+        assert_eq!(i, mode * 10 + rev * 5 + k);
+        if k == 0 {
+            w = scene(mode, rev == 1);
+            assert_eq!(w.visualize(1).unwrap(), 0);
+            let output = log.clone();
+            let callback =
+                VisualizationCallback::new(move |line| output.lock().unwrap().push(line), 0.25)
+                    .unwrap();
+            assert_eq!(callback.normal_scale(), 0.25);
+            w.register_visualization_callback(Some(callback));
+        }
+        let x = k as f64 / 8. - 1.;
+        let z = [
+            0.1171875, 0.125, 0.12890625, 0.140625, 0.1875, 0.5, 0.125, 0.1171875,
+        ];
+        w.body_mut(1).unwrap().position = Vec3::new(x, -0.625, z[k]);
+        w.body_mut(2 - 2 * rev).unwrap().position = Vec3::new(-x, 0.625, z[k + 3]);
+        let count = w.visualize(row[3] as u8).unwrap();
+        assert_eq!(count, row[4] as usize, "row {i}");
+        let mut lines = log.lock().unwrap();
+        assert_eq!(lines.len(), count);
+        total += count;
+        let values = lines
+            .iter()
+            .flat_map(|l| [l.from, l.to, l.color])
+            .flat_map(|v| [v.x, v.y, v.z]);
+        assert_eq!(row.len(), 5 + 9 * count);
+        for (j, (v, &q)) in values.zip(&row[5..]).enumerate() {
+            peak = peak.max((v - q).abs());
+            assert!((v - q).abs() <= 1e-6, "row {i} field {j} {v} != {q}");
+        }
+        lines.clear();
+        drop(lines);
+        w.step_filtered(1. / 2048., |_, _| false, |_| unreachable!())
+            .unwrap();
+    }
+    println!("Debug lines {total}, maximum difference {peak}");
+    assert_eq!(total, 832);
+    assert!(w.visualize(8).is_err());
+    w.register_visualization_callback(None);
+    assert_eq!(w.visualize(7).unwrap(), 0);
+    assert!(VisualizationCallback::new(|_| {}, f64::INFINITY).is_none());
+}

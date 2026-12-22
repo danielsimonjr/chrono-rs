@@ -17,7 +17,8 @@ use crate::{
 
 mod pair;
 pub use pair::{
-    M113Carrier, M113Chassis, M113Controls, M113Drive, M113TrackPair, M113Wheel, M113WheelMounts,
+    M113Bds, M113BdsControls, M113Carrier, M113Chassis, M113Clutch, M113Controls, M113Drive,
+    M113TrackPair, M113Wheel, M113WheelMounts,
 };
 
 const INERTIA: f64 = SHOE_MOMENTS.y;

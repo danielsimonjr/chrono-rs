@@ -2,7 +2,8 @@
 //! pivots and prismatic idler guides. All links use incoming Jacobians.
 use super::{
     super::super::{AxialLoad, M113Components, M113Side},
-    Cholesky, M113Chassis, M113Wheel, Quat, Vec3, CHASSIS_COM, CHASSIS_MASS, CHASSIS_MOMENTS,
+    Actuation, Bds, Cholesky, M113Chassis, M113Wheel, Quat, Vec3, CHASSIS_COM, CHASSIS_MASS,
+    CHASSIS_MOMENTS,
 };
 
 /// Trailing arm or idler carriage in SI units. Angle is the world pitch
@@ -217,9 +218,30 @@ impl Joint {
 }
 
 // Solve J M^-1 J^T lambda = -gap/dt - J v_free. Accumulate by body
-// because even the fully suspended rig has only 52 active joint rows.
-fn project_rows(dt: f64, bodies: &mut [Body], joints: &[Joint]) -> Option<Vec<Vec3>> {
-    let rows = joints.len() * 2;
+// because even the fully suspended rig has only 52 joint rows and
+// optionally five BDS rows. The two shafts have angular inertia only.
+fn project_rows(
+    dt: f64,
+    bodies: &mut Vec<Body>,
+    joints: &[Joint],
+    bds: Option<&mut Bds>,
+) -> Option<Vec<Vec3>> {
+    let n = bodies.len();
+    let base = joints.len() * 2;
+    let mut rows = base;
+    if let Some(d) = bds.as_deref() {
+        rows += 5;
+        let shaft = |speed: f64, inertia: f64| Body {
+            speed,
+            inertia,
+            angle: 0.,
+            velocity: Vec3::ZERO,
+            position: Vec3::ZERO,
+            mass: 1., // No translational Jacobian entries for a shaft.
+        };
+        bodies.push(shaft(d.state.drive_speed, 0.5));
+        bodies.push(shaft(d.state.box_speed, 0.6));
+    }
     let mut gram = vec![0.; rows * rows];
     let mut rhs = vec![0.; rows];
     let mut blocks = vec![Vec::new(); bodies.len()];
@@ -230,6 +252,18 @@ fn project_rows(dt: f64, bodies: &mut [Body], joints: &[Joint]) -> Option<Vec<Ve
             rhs[i] = -row.gap / dt;
             blocks[a].push((i, row.axis, row.angular[0]));
             blocks[b].push((i, -row.axis, row.angular[1]));
+        }
+    }
+    if let Some(d) = bds.as_deref() {
+        for (k, row) in d.rows(dt, bodies[0].angle).into_iter().enumerate() {
+            let i = base + k;
+            rhs[i] = row.target;
+            gram[rows * i + i] = row.compliance;
+            for (index, c) in [0, 1, 2, n, n + 1].into_iter().zip(row.coefficients) {
+                if c != 0. {
+                    blocks[index].push((i, Vec3::ZERO, c));
+                }
+            }
         }
     }
     for (body, block) in bodies.iter().zip(&blocks) {
@@ -251,9 +285,16 @@ fn project_rows(dt: f64, bodies: &mut [Body], joints: &[Joint]) -> Option<Vec<Ve
             return None;
         }
     }
+    if let Some(d) = bds {
+        d.finish(
+            dt,
+            [1, 2, n, n + 1].map(|i| bodies[i].speed),
+            &impulses[base..],
+        )?;
+    }
     joints
         .iter()
-        .zip(impulses.as_chunks::<2>().0)
+        .zip(impulses[..base].as_chunks::<2>().0)
         .map(|(j, p)| {
             // GetReaction1 rotates the multiplier by the updated marker 2 pose.
             let turn = bodies[j.bodies[1]].speed * dt;
@@ -267,7 +308,7 @@ fn project_rows(dt: f64, bodies: &mut [Body], joints: &[Joint]) -> Option<Vec<Ve
 pub(super) fn project(
     dt: f64,
     gravity: Vec3,
-    brake: f64,
+    actuation: Actuation<'_>,
     chassis: &mut M113Chassis,
     rotors: &mut [M113Wheel],
     suspension: Option<&mut Suspension>,
@@ -280,6 +321,10 @@ pub(super) fn project(
         mass: CHASSIS_MASS,
         inertia: CHASSIS_MOMENTS.y,
     }];
+    if matches!(actuation, Actuation::Shafts(_)) {
+        // Two 0.4 kg m² brake shafts constrained to the chassis pitch rate.
+        bodies[0].inertia += 2. * 0.4;
+    }
     // Rotor angular velocities already include contact and shaft loads.
     // The bearing acts through the center, so its initial angle drops out.
     for r in rotors.iter() {
@@ -334,9 +379,20 @@ pub(super) fn project(
         let arm = bodies[parent].arm(r.mount - origin);
         joints.push(Joint::new(&bodies, [parent, 1 + i], arm, Vec3::ZERO, false));
     }
-    bodies[0].apply(Vec3::ZERO, brake * dt);
+    let bds = match actuation {
+        Actuation::Direct(brake) => {
+            bodies[0].apply(Vec3::ZERO, brake * dt);
+            None
+        }
+        Actuation::Shafts(d) => {
+            for (body, torque) in bodies.iter_mut().zip(d.slip_loads()) {
+                body.apply(Vec3::ZERO, torque * dt);
+            }
+            Some(d)
+        }
+    };
     joints.extend(pivots);
-    let reactions = project_rows(dt, &mut bodies, &joints)?;
+    let reactions = project_rows(dt, &mut bodies, &joints, bds)?;
     chassis.velocity = bodies[0].velocity;
     chassis.speed = bodies[0].speed;
     chassis.position = bodies[0].position;

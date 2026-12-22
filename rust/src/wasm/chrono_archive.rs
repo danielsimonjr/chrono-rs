@@ -215,6 +215,21 @@ pub extern "C" fn chrono_archive_slider_markers(i: usize) -> usize {
 }
 
 #[no_mangle]
+pub extern "C" fn chrono_archive_spherical_joints() -> usize {
+    attachments(SystemArchive::spherical_count, SystemArchive::spherical_ids)
+}
+
+#[no_mangle]
+pub extern "C" fn chrono_archive_spherical_reaction(i: usize) -> usize {
+    wrench(|sim| sim.spherical_reaction(i))
+}
+
+#[no_mangle]
+pub extern "C" fn chrono_archive_spherical_markers(i: usize) -> usize {
+    marker_pair(|archive| archive.spherical_marker_ids(i))
+}
+
+#[no_mangle]
 pub extern "C" fn chrono_archive_hinge_markers(i: usize) -> usize {
     marker_pair(|archive| {
         (i < archive.hinge_count()).then(|| archive.hinge_marker_ids(i).unwrap_or([0, 0]))

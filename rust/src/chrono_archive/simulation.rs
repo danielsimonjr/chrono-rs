@@ -54,6 +54,7 @@ pub struct Simulation {
     motor_slots: Vec<usize>,
     hinge_slots: Vec<usize>,
     slider_slots: Vec<usize>,
+    spherical_slots: Vec<usize>,
     functions: Functions,
     commands: Vec<u32>,
     angle_drives: Vec<(usize, AngleMotor)>,
@@ -138,6 +139,12 @@ impl Simulation {
             .into_iter();
         let mut values = values.into_iter();
         for m in links {
+            // Spherical links impose no angular constraint. Validate all
+            // three translation rows even when the markers are centered.
+            if m.spherical() {
+                m.check_orbit(bodies, dt, recovery_speed)?;
+                continue;
+            }
             // Check saved quaternion derivatives against each marker's
             // spin axis, including the unconstrained speed of a passive mate.
             for (id, marker) in [m.first, m.second].into_iter().zip(m.local) {
@@ -237,11 +244,14 @@ impl Simulation {
             system.add_body(body);
         }
 
+        // The centered fast path uses the System's built-in solver and
+        // cannot honor custom relaxation, sweep counts or warm starts.
+        let default_psor = matches!(solver, SystemSolver::Psor(s) if s.solver == crate::solver::ChronoPsor::default());
         // Displaced markers and alternate solvers need the full six-row
         // mate Jacobian, including the factor 1/2 on rotation and the
         // second marker's motion when the rows have a residual gap.
         let anchors = (!loads.is_empty()
-            || !matches!(solver, SystemSolver::Psor(_))
+            || !default_psor
             || links.iter().any(|m| {
                 m.function.is_none()
                     || m.torque_drive
@@ -272,11 +282,12 @@ impl Simulation {
             drives.push(system.joints.len());
             system.joints.push(Joint::Drive(drive));
         }
-        let [motor_slots, hinge_slots, slider_slots] = Link::slots(links);
+        let [motor_slots, hinge_slots, slider_slots, spherical_slots] = Link::slots(links);
         Some(Self {
             motor_slots,
             hinge_slots,
             slider_slots,
+            spherical_slots,
             applied: vec![Applied::default(); system.bodies().len()],
             auxiliary: BTreeMap::new(),
             markers: Vec::new(),
@@ -602,6 +613,17 @@ impl Simulation {
             self.anchors
                 .as_ref()?
                 .get(*self.slider_slots.get(index)?)?
+                .reaction,
+        )
+    }
+
+    /// ChLinkLockSpherical reaction at marker 2 in its axes. No
+    /// rotational rows. Only the remaining gap contributes a moment.
+    pub fn spherical_reaction(&self, index: usize) -> Option<Wrench> {
+        Some(
+            self.anchors
+                .as_ref()?
+                .get(*self.spherical_slots.get(index)?)?
                 .reaction,
         )
     }

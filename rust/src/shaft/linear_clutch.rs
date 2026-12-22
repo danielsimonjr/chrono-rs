@@ -28,10 +28,10 @@ impl Settings {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ClutchControl {
     pub(super) settings: Option<Settings>,
-    pub(super) direction: i8,
+    pub(crate) direction: i8,
     pub(super) overload: i8,
-    pub(super) lock: Option<f64>,
-    pub(super) reaction: f64,
+    pub(crate) lock: Option<f64>,
+    pub(crate) reaction: f64,
 }
 
 impl ClutchControl {
@@ -64,7 +64,7 @@ impl ClutchControl {
 
     // Once per step, using the incoming velocities and the previous reaction.
     // Releasing a clutch resets the overload test and updates the slip sign.
-    pub(super) fn decide(&mut self, [low, high]: [f64; 2], angle: f64, speed: f64) {
+    pub(crate) fn decide(&mut self, [low, high]: [f64; 2], angle: f64, speed: f64) {
         let released = low == 0. && high == 0.;
         let slipping = if released || self.direction == 0 {
             self.direction = if speed < 0. { -1 } else { 1 };

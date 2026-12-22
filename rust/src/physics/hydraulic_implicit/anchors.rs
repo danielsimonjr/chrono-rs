@@ -219,33 +219,51 @@ impl Anchors {
         joints
             .iter()
             .map(|&joint| {
-                let Joint::Anchored {
-                    a,
-                    b,
-                    local_a,
-                    local_b,
-                    rotation,
-                } = joint
-                else {
-                    return None;
+                // Prismatic guides are second in the ChLinkLock Jacobian.
+                // The API always reports the wrench on the joint's body A.
+                let (a, b, local_a, local_b, side, translations, angles) = match joint {
+                    Joint::Anchored {
+                        a,
+                        b,
+                        local_a,
+                        local_b,
+                        rotation,
+                    } => (
+                        a,
+                        b,
+                        local_a,
+                        local_b,
+                        0,
+                        3,
+                        if rotation == Rotation::Free { 0 } else { 2 },
+                    ),
+                    Joint::Prismatic {
+                        a,
+                        b,
+                        local_a,
+                        local_b,
+                        ..
+                    } if self.marker_order => (a, b, local_a, local_b, 1, 2, 3),
+                    _ => return None,
                 };
                 let mut force = Vec3::ZERO;
-                for i in offset..offset + 3 {
-                    force += self.rows[i].jac[0].linear * self.forces[i];
+                for i in offset..offset + translations {
+                    force += self.rows[i].jac[side].linear * self.forces[i];
                 }
-                offset += 3;
+                offset += translations;
                 let mut torque = Vec3::ZERO;
-                if rotation != Rotation::Free {
+                if angles != 0 {
                     let first = bodies[a].frame();
-                    // GetReaction1 expresses the opposite reaction at marker B
-                    // shifted to marker A. A spherical joint has no such couple.
+                    // Shift the force moment from marker B to marker A.
+                    // A spherical joint has no such couple.
                     torque = (bodies[b].frame().transform_point(local_b)
                         - first.transform_point(local_a))
                     .cross(force);
-                    for i in offset..offset + 2 {
-                        torque += first.rotation.rotate(self.rows[i].jac[0].spin) * self.forces[i];
+                    for i in offset..offset + angles {
+                        torque +=
+                            first.rotation.rotate(self.rows[i].jac[side].spin) * self.forces[i];
                     }
-                    offset += 2;
+                    offset += angles;
                 }
                 (force.is_finite() && torque.is_finite())
                     .then_some((joint, JointReaction { force, torque }))
