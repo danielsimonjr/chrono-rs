@@ -11,9 +11,9 @@ const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
 const TOLERANCE = 1e-12;
 const STEPS = 120;
 
-async function scene() {
+async function scene(mode = "scalar") {
     const world = await createSystem(module, [0, 0, 0]);
-    world.setMeshContactMode("scalar");
+    world.setMeshContactMode(mode);
     world.setJointSolver("chrono-psor");
     world.setNsc({});
     world.addBody({ fixed: true, mass: 1, position: [0, 0, -0.5], box: [20, 20, 1] });
@@ -74,6 +74,29 @@ for (const g of staticPoses) {
     worst = Math.max(worst, diff);
 }
 console.log(`static poses: largest difference ${worst}`);
+
+// The analytic contacts of the default mode: the same gap and normal as Bullet with its rounded rim, and points on the
+// cylinder. cylinder_floor.rs describes the rounding and the tolerances.
+const turnBack = ([w, x, y, z], v) => {
+    const t = [z * v[1] - y * v[2], x * v[2] - z * v[0], y * v[0] - x * v[1]].map(c => 2 * c);
+    return [v[0] + w * t[0] + z * t[1] - y * t[2], v[1] + w * t[1] + x * t[2] - z * t[0], v[2] + w * t[2] + y * t[0] - x * t[1]];
+};
+for (const g of staticPoses) {
+    const name = `case ${g.id} lift ${g.extra}`;
+    const found = contacts(await scene("auto"), g.pose);
+    assert.ok(found.length > 0, name);
+    const gap = Math.min(...found.map(point => point[9]));
+    const axis = turnBack(g.pose.rotation, g.points[0].slice(6, 9));
+    const rounding = 0.01 * (Math.abs(axis[2]) + Math.hypot(axis[0], axis[1]) - 1);
+    assert.ok(Math.abs(gap + rounding - g.points[0][9]) < 1e-4, `${name}: ${gap}`);
+    assert.ok(Math.abs(gap - g.extra) < 1e-10, `${name}: ${gap}`);
+    for (const point of found) {
+        for (let k = 6; k < 9; k++) assert.ok(Math.abs(point[k] - g.points[0][k]) < 2e-4, name);
+        const on = turnBack(g.pose.rotation, point.slice(0, 3).map((x, i) => x - g.pose.position[i]));
+        const outside = Math.max(Math.hypot(on[0], on[1]) - 0.467, Math.abs(on[2]) - 0.127);
+        assert.ok(Math.abs(outside) < 1e-8 && Math.abs(point[5]) < 1e-8, `${name}: ${outside} ${point[5]}`);
+    }
+}
 // The rolling sequences are replayed without a comparison of the points: the Rust test marks that
 // comparison as open (the new witness of a flat rolling contact differs from step 3 on). The replay must
 // still run through the persistent manifold without error.

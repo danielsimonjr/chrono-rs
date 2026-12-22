@@ -805,7 +805,10 @@ export async function createSystem(source, gravity = [0, 0, 0]) {
 }
 
 function saveCheckpoint(wasm, kind) {
-    const size = wasm.checkpoint_save(kind);
+    return readBytes(wasm, wasm.checkpoint_save(kind));
+}
+
+function readBytes(wasm, size) {
     check(size > 0);
     const offset = wasm.checkpoint_buffer() >>> 0;
     return new Uint8Array(wasm.memory.buffer, offset, size).slice();
@@ -8832,8 +8835,7 @@ function writeMeshMotion(wasm, motion, ...geometry) {
         motion.velocity, motion.angularVelocity, ...geometry);
 }
 
-function addDemMeshes(wasm, meshes, useGpu) {
-    const gpuMeshes = [];
+function addDemMeshes(wasm, meshes) {
     let vertices = 0, triangles = 0;
     for (const [id, mesh] of meshes.entries()) {
         check(mesh && typeof mesh === "object" && !Array.isArray(mesh));
@@ -8850,13 +8852,48 @@ function addDemMeshes(wasm, meshes, useGpu) {
         const faces = Uint32Array.from(indices, i => index(i, nv));
         writeMeshMotion(wasm, motion, xyz, faces);
         check(wasm.dem_add_mesh?.(nv, nt, mass) === id);
-        if (useGpu) {
-            const { position, rotation, velocity, angularVelocity } = demMesh(wasm, id);
-            gpuMeshes.push({ positions: xyz, indices: faces, mass, position, rotation, velocity, angularVelocity });
-        }
     }
     check((wasm.dem_mesh_count?.() ?? 0) === meshes.length);
-    return gpuMeshes;
+}
+
+// The part of the WebGPU backend in the Wasm module: the buffer layout, the
+// contents of the buffers and the update of the solver from a readback.
+function demHost(wasm) {
+    let layout;
+    // A negative size announces the text of an error.
+    function accept(size) {
+        if (size < 0) throw new RangeError(new TextDecoder().decode(readBytes(wasm, -size)));
+        return size;
+    }
+    // Consecutive parts of the byte buffer. The last one has no fixed size.
+    function parts(size, ...sizes) {
+        const bytes = readBytes(wasm, size);
+        let start = 0;
+        const list = sizes.map(length => bytes.subarray(start, start += length));
+        return [...list, bytes.subarray(start)];
+    }
+    return {
+        setup() {
+            const count = accept(wasm.dem_device_setup?.());
+            const [state, parameters, history, histories, walls, spheres, prefix, meshLoads,
+                triangles, samples, readback, groups, chunk] = geometryResult(wasm, count);
+            layout = { state, parameters, history, histories, walls, spheres, prefix, meshLoads,
+                triangles, samples, readback, groups, chunk };
+            const size = samples - triangles;
+            const total = size + (histories === 2 ? history : 0);
+            const [faces, shear] = total ? parts(total, size) : [new Uint8Array(), new Uint8Array()];
+            return { layout, triangles: faces, history: shear };
+        },
+        begin(dt, steps) {
+            const { parameters, state, spheres, prefix } = layout;
+            const list = parts(accept(wasm.dem_device_begin(dt, steps)), parameters, state, prefix - spheres);
+            return { parameters: list[0], state: list[1], spheres: list[2], samples: list[3] };
+        },
+        finish(readback) {
+            writeBytes(wasm, readback);
+            return geometryResult(wasm, accept(wasm.dem_device_finish()));
+        },
+    };
 }
 
 function addDemBoundaries(wasm, planes, cylinders, cones, spheres) {
@@ -8921,7 +8958,6 @@ export async function createDem(source, { radius, mass, stiffness, damping, grav
     if (method !== 0) {
         check(typeof wasm.dem_integrator === "function" && wasm.dem_set_integrator?.(method));
     }
-    let materialParameters;
     if (material !== undefined) {
         if (friction !== undefined) {
             check(Number.isFinite(friction?.coefficient));
@@ -8929,9 +8965,7 @@ export async function createDem(source, { radius, mass, stiffness, damping, grav
             check(friction.mode === undefined || friction.mode === "multi");
         }
         const coefficient = friction?.coefficient ?? 0;
-        const count = wasm.dem_material(...demMaterial(material), ...demMaterial(wallMaterial), coefficient);
-        materialParameters = geometryResult(wasm, count);
-        friction = { coefficient, mode: "multi" };
+        check(wasm.dem_material(...demMaterial(material), ...demMaterial(wallMaterial), coefficient) > 0);
     } else if (friction !== undefined) {
         check(friction !== null && typeof friction === "object");
         const { coefficient, stiffness, damping, mode = "single" } = friction;
@@ -8939,7 +8973,6 @@ export async function createDem(source, { radius, mass, stiffness, damping, grav
         check([coefficient, stiffness, damping].every(Number.isFinite));
         const configure = mode === "multi" ? wasm.dem_multi_friction : wasm.dem_friction;
         check(configure(coefficient, stiffness, damping));
-        friction = { coefficient, stiffness, damping, mode };
     }
     if (rollingResistance !== undefined) {
         check(rollingResistance !== null && typeof rollingResistance === "object" && !Array.isArray(rollingResistance));
@@ -8947,16 +8980,13 @@ export async function createDem(source, { radius, mass, stiffness, damping, grav
         check([pair, wall].every(value => Number.isFinite(value) && value >= 0));
         check(wasm.dem_rolling(pair, wall));
         if (mesh !== undefined) check(Number.isFinite(mesh) && mesh >= 0 && wasm.dem_mesh_rolling?.(mesh));
-        rollingResistance = { pair, wall, mesh };
     }
     if (cohesionRatio || adhesionRatio) {
         check(typeof wasm.dem_attraction === "function" && wasm.dem_attraction(cohesionRatio, adhesionRatio));
     }
     addDemBoundaries(wasm, planes, cylinders, cones, spheres);
-    const gpuMeshes = addDemMeshes(wasm, meshes, backend === "webgpu");
+    addDemMeshes(wasm, meshes);
     const data = new Float64Array(particles.length * 6);
-    const spins = backend === "webgpu" ? new Float64Array(particles.length * 3) : null;
-    const fixed = backend === "webgpu" ? new Uint8Array(particles.length) : null;
     for (const [i, particle] of particles.entries()) {
         check(particle && typeof particle === "object");
         const { fixed: pinned = false } = particle;
@@ -8964,29 +8994,16 @@ export async function createDem(source, { radius, mass, stiffness, damping, grav
         const p = vector(particle.position);
         const v = vector(particle.velocity ?? [0, 0, 0]);
         check(wasm.dem_add(...p, ...v));
-        if (pinned) {
-            check(typeof wasm.dem_is_fixed === "function" && wasm.dem_set_fixed?.(i, 1));
-            if (fixed) fixed[i] = 1;
-        }
+        if (pinned) check(typeof wasm.dem_is_fixed === "function" && wasm.dem_set_fixed?.(i, 1));
         if (particle.angularVelocity !== undefined) {
             const spin = vector(particle.angularVelocity);
             check(wasm.dem_set_spin(i, ...spin));
-            spins?.set(spin, i * 3);
         }
         data.set([...p, ...v], i * 6);
     }
     let gpu = null;
     if (backend === "webgpu") {
-        // Snapshot Rust's validated geometry and normalized plane directions before awaiting the GPU.
-        const shapes = (list, read) => list.map((_, id) => {
-            const { force, torque, ...shape } = read(wasm, id);
-            return shape;
-        });
-        const options = { radius, mass, stiffness, damping, gravity, min, max, friction, spins, rollingResistance,
-            cohesionRatio, adhesionRatio, materialParameters, integrator: method, fixed,
-            planes: shapes(planes, demPlane), cylinders: shapes(cylinders, demCylinder),
-            cones: shapes(cones, demCone), spheres: shapes(spheres, demSphere), meshes: gpuMeshes };
-        gpu = await (await import("./dem-gpu.mjs")).gpuSolver(options, data, device);
+        gpu = await (await import("./dem-gpu.mjs")).gpuSolver(demHost(wasm), device);
     }
     return demApi(wasm, gpu, data);
 }
@@ -9014,43 +9031,34 @@ function demApi(wasm, gpu, data) {
         get planeCount() { return planeCount; },
         plane(id) {
             index(id, planeCount);
-            return gpu ? gpu.plane(id) : demPlane(wasm, id);
+            return demPlane(wasm, id);
         },
         get cylinderCount() { return cylinderCount; },
         cylinder(id) {
             index(id, cylinderCount);
-            return gpu ? gpu.cylinder(id) : demCylinder(wasm, id);
+            return demCylinder(wasm, id);
         },
         get coneCount() { return coneCount; },
         cone(id) {
             index(id, coneCount);
-            return gpu ? gpu.cone(id) : demCone(wasm, id);
+            return demCone(wasm, id);
         },
         get sphereCount() { return sphereCount; },
         sphere(id) {
             index(id, sphereCount);
-            return gpu ? gpu.sphere(id) : demSphere(wasm, id);
+            return demSphere(wasm, id);
         },
         get meshCount() { return meshCount; },
         mesh(id) {
             index(id, meshCount);
-            return gpu ? gpu.mesh(id) : demMesh(wasm, id);
+            return demMesh(wasm, id);
         },
         setMeshMotion(id, values) {
             index(id, meshCount);
             const motion = demMeshMotion(values);
             check(!busy && !disposed);
-            if (gpu) {
-                // Match the native quaternion validation. Only the active
-                // backend commits the new motion after all its checks pass.
-                const length = Math.hypot(...motion.rotation);
-                check(Number.isFinite(length) && length >= 2 ** -1022);
-                if (Math.abs(length - 1) > 1e-14) motion.rotation = motion.rotation.map(x => x / length);
-                gpu.setMeshMotion(id, motion);
-            } else {
-                writeMeshMotion(wasm, motion);
-                check(wasm.dem_set_mesh_motion?.(id));
-            }
+            writeMeshMotion(wasm, motion);
+            check(wasm.dem_set_mesh_motion?.(id));
         },
         get time() { return time; },
         isFixed(id) {
@@ -9065,7 +9073,7 @@ function demApi(wasm, gpu, data) {
         },
         // Current CPU state, independent of the last completed step's mesh reactions.
         meshContacts(particle, mesh) {
-            check(!gpu && !busy && !disposed);
+            check(!busy && !disposed);
             const count = wasm.dem_mesh_contacts(index(particle, data.length / 6), index(mesh, meshCount));
             check(count >= 0);
             if (!count) return [];
@@ -9078,22 +9086,23 @@ function demApi(wasm, gpu, data) {
             return hits;
         },
         particlesKineticEnergy() {
-            check(!gpu && !busy && !disposed);
+            check(!busy && !disposed);
             const energy = wasm.dem_kinetic_energy();
             check(Number.isFinite(energy));
             return energy;
         },
         angularVelocity(id) {
             index(id, data.length / 6);
-            return gpu ? gpu.angularVelocity(id) : Array.from(geometryResult(wasm, wasm.dem_spin(id)));
+            return Array.from(geometryResult(wasm, wasm.dem_spin(id)));
         },
         snapshot() { return data.slice(); },
         checkpoint() {
+            // The shear history of the WebGPU backend stays on the device.
             check(!gpu && !busy && !disposed);
             return saveCheckpoint(wasm, 2);
         },
         wallForces() {
-            return gpu ? gpu.wallForces() : geometryResult(wasm, wasm.dem_reactions());
+            return geometryResult(wasm, wasm.dem_reactions());
         },
         async step(dt, steps = 1) {
             check(!busy && !disposed && Number.isInteger(steps) && steps >= 1 && steps <= 4096);
@@ -9102,7 +9111,7 @@ function demApi(wasm, gpu, data) {
             try {
                 if (gpu) {
                     data = await gpu.run(dt, steps);
-                    time += dt * steps;
+                    time = wasm.dem_time();
                 } else {
                     const size = wasm.dem_run(dt, steps);
                     // A native checkpoint can contain boundaries but no grains.
@@ -10577,21 +10586,9 @@ export async function createAncfShell(source) {
         writeBytes(wasm, new Uint8Array(data.buffer));
     };
     const read = count => geometryResult(wasm, count);
-    const list = (v, n) => (check(v?.length === n && Array.from(v).every(Number.isFinite)), Array.from(v));
-    // { type: "isotropic", density, young, poisson } or
-    // { type: "orthotropic", density, e: [Ex, Ey, Ez], nu: [nuXY, nuXZ, nuYZ], g: [Gxy, Gxz, Gyz] }
-    const materialValues = m => {
-        check(m?.type === "isotropic" || m?.type === "orthotropic");
-        if (m.type === "isotropic") return { kind: 0, density: m.density, values: [m.young, 0, 0, m.poisson, 0, 0, 0, 0, 0] };
-        return { kind: 1, density: m.density, values: [...list(m.e, 3), ...list(m.nu, 3), ...list(m.g, 3)] };
-    };
-    const layerValues = layers => {
-        check(Array.isArray(layers) && layers.length > 0);
-        return layers.flatMap(({ thickness, angle = 0, material }) => {
-            const { kind, density, values } = materialValues(material);
-            return [thickness, angle, kind, density, ...values];
-        });
-    };
+    const list = ancfList;
+    const materialValues = ancfMaterialValues;
+    const layerValues = ancfLayerValues;
     const elementValues = (lengthX, lengthY, alpha, layers) => [lengthX, lengthY, alpha, ...layerValues(layers)];
     return {
         // The 6 x 6 matrix of elastic coefficients (strain order xx, yy, xy, zz, xz, yz).
@@ -10682,6 +10679,208 @@ export async function createAncfShell(source) {
             };
         },
     };
+}
+
+// ANCF elements with compact shape functions (ChElementShellANCF_3443 and the families that follow).
+// One builder serves every class; `kind.id` is the number in the Chrono class name. Coordinates are
+// listed node by node, position first and then the slope vectors.
+const ancfList = (v, n) => (check(v?.length === n && Array.from(v).every(Number.isFinite)), Array.from(v));
+// { type: "isotropic", density, young, poisson } or
+// { type: "orthotropic", density, e: [Ex, Ey, Ez], nu: [nuXY, nuXZ, nuYZ], g: [Gxy, Gxz, Gyz] }
+const ancfMaterialValues = m => {
+    check(m?.type === "isotropic" || m?.type === "orthotropic");
+    if (m.type === "isotropic") return { kind: 0, density: m.density, values: [m.young, 0, 0, m.poisson, 0, 0, 0, 0, 0] };
+    return { kind: 1, density: m.density, values: [...ancfList(m.e, 3), ...ancfList(m.nu, 3), ...ancfList(m.g, 3)] };
+};
+const ancfLayerValues = layers => {
+    check(Array.isArray(layers) && layers.length > 0);
+    return layers.flatMap(({ thickness, angle = 0, material }) => {
+        const { kind, density, values } = ancfMaterialValues(material);
+        return [thickness, angle, kind, density, ...values];
+    });
+};
+// The 13 values of a ChMaterialBeamANCF: kind, density, three moduli, three Poisson ratios, three shear moduli and the
+// shear correction factors along the local y and z axes (shearFactorY, shearFactorZ).
+const ancfBeamMaterialValues = m => {
+    const { kind, density, values } = ancfMaterialValues(m);
+    check(Number.isFinite(m.shearFactorY) && Number.isFinite(m.shearFactorZ));
+    return [kind, density, ...values, m.shearFactorY, m.shearFactorZ];
+};
+const ANCF_BEAM_3243 = {
+    id: 3243,
+    coordinates: 24,
+    nodeDofs: 12,
+    nodes: 2,
+    layers: () => 0,
+    // lengthX, thicknessY, thicknessZ, alpha (structural damping) and the material.
+    values: ({ lengthX, thicknessY, thicknessZ, alpha = 0, material }) => [lengthX, thicknessY, thicknessZ, alpha, ...ancfBeamMaterialValues(material)],
+};
+const ANCF_BEAM_3333 = {
+    id: 3333,
+    coordinates: 27,
+    nodeDofs: 9,
+    nodes: 3,
+    layers: () => 0,
+    // thicknessY, thicknessZ, alpha (structural damping) and the material.
+    values: ({ thicknessY, thicknessZ, alpha = 0, material }) => [thicknessY, thicknessZ, alpha, ...ancfBeamMaterialValues(material)],
+};
+const ANCF_SHELL_3833 = {
+    id: 3833,
+    coordinates: 72,
+    nodeDofs: 9,
+    nodes: 8,
+    layers: spec => spec.layers.length,
+    // alpha (structural damping), offset (of the midsurface) and the layers, bottom to top.
+    values: ({ alpha = 0, offset = 0, layers }) => [alpha, offset, ...ancfLayerValues(layers)],
+};
+const ANCF_SHELL_3443 = {
+    id: 3443,
+    coordinates: 48,
+    nodeDofs: 12,
+    nodes: 4,
+    layers: spec => spec.layers.length,
+    // lengthX, lengthY, alpha (structural damping), offset (of the midsurface) and the layers, bottom to top.
+    values: ({ lengthX, lengthY, alpha = 0, offset = 0, layers }) => [lengthX, lengthY, alpha, offset, ...ancfLayerValues(layers)],
+};
+async function ancfSolidApi(source, kind) {
+    const wasm = await instantiate(source);
+    const write = values => {
+        const data = Float64Array.from(values);
+        check(data.every(Number.isFinite));
+        writeBytes(wasm, new Uint8Array(data.buffer));
+    };
+    const read = count => geometryResult(wasm, count);
+    const n = kind.coordinates;
+    // "continuous" (ContInt) or "pre" (PreInt): the internal force style of Chrono.
+    const methodCode = spec => (spec.method === "pre" ? 1 : 0);
+    return {
+        // coordinates: the reference coordinates of the nodes.
+        element(coordinates, spec) {
+            write([...ancfList(coordinates, n), ...kind.values(spec)]);
+            check(wasm.ancf_solid_create(kind.id, methodCode(spec), kind.layers(spec)) === 0);
+            return {
+                properties() {
+                    const d = read(wasm.ancf_solid_properties());
+                    return { density: d[0], sections: d[1], coordinates: d[2], method: d[3] === 1 ? "pre" : "continuous" };
+                },
+                // Internal forces, K, R and M (row-major) of a state.
+                state(x, v = new Array(n).fill(0)) {
+                    write([...ancfList(x, n), ...ancfList(v, n)]);
+                    const d = read(wasm.ancf_solid_state());
+                    return { forces: d.slice(0, n), stiffness: d.slice(n, n + n * n), damping: d.slice(n + n * n, n + 2 * n * n), mass: d.slice(n + 2 * n * n) };
+                },
+                krm(k, r, m) {
+                    return read(wasm.ancf_solid_krm(k, r, m));
+                },
+                gravity(g) {
+                    return read(wasm.ancf_solid_gravity(...ancfList(g, 3)));
+                },
+                // Shape functions, their derivatives and the reference Jacobian at a point of a slab.
+                shape([xi, eta, zeta], { thickness, zoffset }) {
+                    const d = read(wasm.ancf_solid_shape(xi, eta, zeta, thickness, zoffset));
+                    const s = (d.length - 1) / 4;
+                    return { s: d.slice(0, s), dxi: d.slice(s, 2 * s), deta: d.slice(2 * s, 3 * s), dzeta: d.slice(3 * s, 4 * s), detJ0: d[4 * s] };
+                },
+                // Generalised force of a force and moment (six values) at a point; `volume` selects the volume load.
+                load(x, point, f, { volume = false } = {}) {
+                    write([...ancfList(x, n), ...ancfList(f, 6)]);
+                    const d = read(wasm.ancf_solid_load(...ancfList(point, 3), volume ? 1 : 0));
+                    return { generalizedForce: d.slice(0, n), jacobian: d[n] };
+                },
+                // Position (or, given velocities, velocity) of a point.
+                point(x, point) {
+                    write(ancfList(x, n));
+                    return read(wasm.ancf_solid_point(...ancfList(point, 3)));
+                },
+                // Line form of the load of the beams at xi: the generalised force and the length factor.
+                lineLoad(x, xi, f) {
+                    write([...ancfList(x, n), ...ancfList(f, 6)]);
+                    const d = read(wasm.ancf_solid_line_load(xi));
+                    return { generalizedForce: d.slice(0, n), jacobian: d[n] };
+                },
+                // Unit tangent of the axis of a beam at xi.
+                tangent(x, xi) {
+                    write(ancfList(x, n));
+                    return read(wasm.ancf_solid_tangent(xi));
+                },
+                normal(x, xi, eta) {
+                    write(ancfList(x, n));
+                    return read(wasm.ancf_solid_normal(xi, eta));
+                },
+                // Green-Lagrange strain tensor (row-major) at a point.
+                strain(x, point) {
+                    write(ancfList(x, n));
+                    return read(wasm.ancf_solid_strain(...ancfList(point, 3)));
+                },
+                // Second Piola-Kirchhoff stress tensor and von Mises stress of a section (layer) at layer coordinates.
+                stress(x, v, section, point) {
+                    write([...ancfList(x, n), ...ancfList(v, n)]);
+                    const d = read(wasm.ancf_solid_stress(section, ...ancfList(point, 3)));
+                    return { stress: d.slice(0, 9), vonMises: d[9] };
+                },
+            };
+        },
+        // The matrices of a beam material: D0 (6), Dv (3 x 3), E_eps and E_eps_Nu (6 x 6, row-major).
+        material(m) {
+            write(ancfBeamMaterialValues(m));
+            const d = read(wasm.ancf_beam_material());
+            return { d0: d.slice(0, 6), dv: d.slice(6, 15), eEps: d.slice(15, 51), eEpsNu: d.slice(51, 87) };
+        },
+        mesh(gravity = [0, 0, 0]) {
+            check(wasm.ancf_solid_mesh_new(kind.nodeDofs, ...ancfList(gravity, 3)));
+            return {
+                addNode({ coordinates, velocity = new Array(kind.nodeDofs).fill(0), force = [0, 0, 0] }, fixed = false) {
+                    write([...ancfList(coordinates, kind.nodeDofs), ...ancfList(velocity, kind.nodeDofs), ...ancfList(force, 3)]);
+                    const id = wasm.ancf_solid_mesh_node(fixed ? 1 : 0);
+                    check(id >= 0);
+                    return id;
+                },
+                setVelocity(id, velocity) {
+                    write(ancfList(velocity, kind.nodeDofs));
+                    check(wasm.ancf_solid_mesh_velocity(id));
+                },
+                // The element is set up on the current coordinates of its nodes.
+                addElement(nodes, spec) {
+                    check(Array.isArray(nodes) && nodes.length === kind.nodes && nodes.every(Number.isInteger));
+                    write([...nodes, ...kind.values(spec)]);
+                    const id = wasm.ancf_solid_mesh_element(kind.id, methodCode(spec), kind.layers(spec), kind.nodes);
+                    check(id >= 0);
+                    return id;
+                },
+                solveStatic() {
+                    check(wasm.ancf_solid_mesh_static());
+                },
+                step(dt) {
+                    check(Number.isFinite(dt) && wasm.ancf_solid_mesh_step(dt));
+                },
+                state() {
+                    const d = read(wasm.ancf_solid_mesh_state());
+                    const w = 2 * kind.nodeDofs;
+                    return {
+                        time: d[0],
+                        nodes: Array.from({ length: (d.length - 1) / w }, (_, i) => ({
+                            coordinates: d.slice(1 + w * i, 1 + w * i + kind.nodeDofs),
+                            velocity: d.slice(1 + w * i + kind.nodeDofs, 1 + w * (i + 1)),
+                        })),
+                    };
+                },
+            };
+        },
+    };
+}
+
+// ANCF shell ChElementShellANCF_3443: four nodes with position and three slope vectors (48 coordinates).
+// element(coordinates, { lengthX, lengthY, alpha, offset, method, layers }) and mesh(gravity).
+export async function createAncfShell3443(source) {
+    return ancfSolidApi(source, ANCF_SHELL_3443);
+}
+
+// ANCF shell ChElementShellANCF_3833: eight nodes (four corners, then the mid-edge nodes of AB, BC, CD and DA) with
+// position, thickness gradient and thickness curvature (72 coordinates).
+// element(coordinates, { alpha, offset, method, layers }) and mesh(gravity). The shape functions do not depend on the
+// element lengths, so none are passed.
+export async function createAncfShell3833(source) {
+    return ancfSolidApi(source, ANCF_SHELL_3833);
 }
 
 // Mass-less spring-damper ChElementSpring between two nodes. Positions are
@@ -19530,4 +19729,17 @@ export async function createIrrlichtMesh(source) {
             return render(asset,modified,true,false,false,true);
         },
     };
+}
+
+// ANCF beam ChElementBeamANCF_3243: two nodes with position and three gradients (24 coordinates).
+// element(coordinates, { lengthX, thicknessY, thicknessZ, alpha, method, material }), mesh(gravity) and
+// material({ type, density, young, poisson | e, nu, g, shearFactorY, shearFactorZ }).
+export async function createAncfBeam3243(source) {
+    return ancfSolidApi(source, ANCF_BEAM_3243);
+}
+
+// ANCF beam ChElementBeamANCF_3333: three nodes (A, B, then the middle node) with position and two gradients
+// (27 coordinates). element(coordinates, { thicknessY, thicknessZ, alpha, method, material }), mesh(gravity) and material(...).
+export async function createAncfBeam3333(source) {
+    return ancfSolidApi(source, ANCF_BEAM_3333);
 }

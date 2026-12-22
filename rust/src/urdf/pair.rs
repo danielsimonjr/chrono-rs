@@ -28,7 +28,7 @@ fn contacts(a: &Shape, fa: Frame, b: &Shape, fb: Frame) -> Result<Vec<Contact>> 
     // Self-contact visits user-selected link pairs without a rigid-body
     // sweep. Cull distant shapes before running a convex query.
     if first.bounds(fa).overlaps(second.bounds(fb)) {
-        first.contacts(fa, second, fb, &mut |contact| hits.push(contact));
+        first.contacts(fa, second, fb, 0., &mut |contact| hits.push(contact));
     }
     Ok(hits)
 }

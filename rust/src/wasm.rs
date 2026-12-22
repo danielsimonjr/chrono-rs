@@ -214,6 +214,7 @@ pub extern "C" fn sine(
 
 mod adams;
 mod ancf_shell;
+mod ancf_solid;
 mod antiroll;
 mod assembly;
 mod assets;
