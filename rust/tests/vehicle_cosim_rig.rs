@@ -449,3 +449,26 @@ fn fixed_proxies_keep_the_received_state_in_every_substep() {
     let free = pressed_proxy(false, 1e-4);
     assert!((free.force - one.force).norm() > 1e-3 * one.force.norm());
 }
+
+// SetToeAngle turns the spindle axis about the vertical: ChLinkMotorRotationSpeed
+// in the frame QuatFromAngleZ(toe) * QuatFromAngleX(pi / 2).
+#[test]
+fn toe_angle_turns_the_spindle_axis() {
+    let toe = 0.3;
+    let mut dbp = DbpRig::new(DbpRigKind::ImposedAngVel {
+        ang_vel: 3.,
+        force_rate: 0.,
+    })
+    .unwrap();
+    dbp.initialize(0.5, 1e-3).unwrap();
+    let mut r = test_rig();
+    r.toe_angle = toe;
+    r.initialize_mbs([6., 2.], 0., &[]).unwrap();
+    r.initialize_dbp_rig(&dbp).unwrap();
+    for _ in 0..800 {
+        r.advance(1e-3).unwrap();
+    }
+    let w = r.spindle_state(0).ang_vel;
+    let want = Vec3::new(-toe.sin(), toe.cos(), 0.) * 3.;
+    assert!((w - want).norm() < 1e-8, "{w:?} vs {want:?}");
+}
