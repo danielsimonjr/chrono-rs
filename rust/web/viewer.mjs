@@ -22,6 +22,7 @@ async function start() {
     const module = await WebAssembly.compile(await response.arrayBuffer());
     const scene = await createRenderScene(module);
     const renderer = await createRenderer(scene, { canvas, samples: 4 });
+    renderer.lost.then(message => error(new Error(`The GPU context is lost. Reload the page. ${message}`)));
     let { shell, vertices, indices } = await panel(module);
     const triangles = Array.from({ length: indices.length / 3 }, (_, i) => indices.slice(3 * i, 3 * i + 3));
 
