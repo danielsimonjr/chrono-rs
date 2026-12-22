@@ -1,0 +1,12 @@
+name	line	rust	js	evidence
+class ChApi ChCollisionShapeCylinder	28	rust/src/physics.rs Body.cylinder	createSystem.addBody cylinder	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Flat-ended cylinder centered on the reference frame along local Z. Also rust/src/collision/prims.rs ConvexShape::Cylinder.
+ChCollisionShapeCylinder()	30	missing	missing	missing — No empty shape. Every shape is built from its dimensions.
+ChCollisionShapeCylinder(material, radius, height)	31	rust/src/physics.rs Body::cylinder	createSystem.addBody cylinder	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Radius and full height. Material is set per body.
+ChCollisionShapeCylinder(material, cyl)	32	rust/src/physics.rs Body.cylinder	missing	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Assign a Cylinder to the public field.
+~ChCollisionShapeCylinder()	34	missing	missing	missing — Managed by Rust and JS lifetimes.
+GetGeometry	37	rust/src/physics.rs Body.cylinder	missing	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Public field.
+GetRadius	40	rust/src/geometry/cylinder.rs Cylinder::radius	missing	rust/tests/cylinder.rs — Getter on Body.cylinder.
+GetHeight	43	rust/src/geometry/cylinder.rs Cylinder::height	missing	rust/tests/cylinder.rs — Full height.
+GetBoundingBox	46	rust/src/physics/collision_bounds.rs System::model_bounds	createSystem.modelBounds	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Local bounds with local true. The shape is centered on the reference frame.
+ArchiveOut	49	missing	missing	missing — No collision shape archive output.
+ArchiveIn	52	missing	missing	missing — No collision shape archive input.

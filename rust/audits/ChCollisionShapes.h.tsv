@@ -1,0 +1,19 @@
+name	line	rust	js	evidence
+ChCollisionShapeArc2D.h	18	missing	missing	missing — Include only. No 2D arc collision shape.
+ChCollisionShapeBarrel.h	19	missing	missing	missing — Include only. No barrel collision shape.
+ChCollisionShapeBox.h	20	rust/src/physics.rs Body.cuboid	createSystem.addBody box	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Include only. Reviewed in its own audit.
+ChCollisionShapeCapsule.h	21	rust/src/physics.rs Body.capsule	createSystem.addBody capsule	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Include only. Reviewed in its own audit.
+ChCollisionShapeCone.h	22	rust/src/collision/prims.rs ConvexShape::Cone	collideConvex type cone	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Include only. Reviewed in its own audit.
+ChCollisionShapeConvexHull.h	23	rust/src/surface/hull.rs HullPoints	parseConvexHulls	rust/tests/mesh_hull.rs + rust/tests/mesh_hull.mjs — Include only. Reviewed in its own audit.
+ChCollisionShapeCylinder.h	24	rust/src/physics.rs Body.cylinder	createSystem.addBody cylinder	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Include only. Reviewed in its own audit.
+ChCollisionShapeEllipsoid.h	25	rust/src/collision/prims.rs ConvexShape::Ellipsoid	collideConvex type ellipsoid	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Include only. Reviewed in its own audit.
+ChCollisionShapePath2D.h	26	missing	missing	missing — Include only. No 2D path collision shape.
+ChCollisionShapePoint.h	27	missing	missing	missing — Include only. No point collision shape.
+ChCollisionShapeSegment.h	28	missing	missing	missing — Include only. No segment collision shape.
+ChCollisionShapeRoundedBox.h	29	rust/src/collision/prims.rs ConvexShape::RoundedBox	collidePrimitives type roundedBox	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Include only. Reviewed in its own audit.
+ChCollisionShapeRoundedCylinder.h	30	rust/src/collision/prims.rs ConvexShape::RoundedCylinder	collidePrimitives type roundedCylinder	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Include only. Reviewed in its own audit.
+ChCollisionShapeSegment2D.h	31	missing	missing	missing — Include only. No 2D segment collision shape.
+ChCollisionShapeSphere.h	32	rust/src/physics.rs Body.radius	createSystem.addBody radius	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Include only. Reviewed in its own audit.
+ChCollisionShapeTriangle.h	33	rust/src/collision/prims.rs ConvexShape::Triangle	collidePrimitives type triangle	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Include only. Reviewed in its own audit.
+ChCollisionShapeConnectedTriangle.h	34	rust/src/geometry/mesh.rs CollisionMesh	createSystem.addBody mesh	rust/tests/mesh_contact.rs + rust/tests/mesh_contact.mjs — Include only. Reviewed in its own audit.
+ChCollisionShapeTriangleMesh.h	35	rust/src/physics.rs Body.mesh	createSystem.addBody mesh	rust/tests/mesh_contact.rs + rust/tests/mesh_contact.mjs — Include only. Reviewed in its own audit.

@@ -2237,6 +2237,65 @@ and an optional sphere batch. Supply only one box representation.
 In `boxContacts`, witness coordinates use incoming poses. Impulses
 act on the second listed box. The angular impulse excludes force arms.
 
+### Multicore primitive narrowphase
+
+`collidePrimitives(module, pairs, {compiledQuirks})` runs the PRIMS
+narrowphase of the multicore collision system on up to 4096 shape pairs.
+Natively, call `collision::prims::prims_collision`. Spheres pair with
+spheres, capsules, cylinders, rounded cylinders, boxes, rounded boxes and
+triangles. Capsules pair with capsules and boxes, and boxes pair with
+boxes and triangles. Box pairs yield up to 24 contacts (at most 8 in the
+table). Each contact has a normal from the first shape to the second
+(from the triangle to the box for a box and a triangle, as in Chrono), a
+point on each shape, a signed depth (negative for penetration) and an
+effective curvature radius.
+`separation` reports gaps up to that distance. The multicore system passes
+twice the collision envelope. `edgeRadius`, default 0.1 m, sets the
+curvature at edges and corners. The box and triangle routine
+returns its contacts with `handled: false`, as in Chrono, whose dispatch
+then discards them or falls back to MPR.
+
+The [C++ comparison](tests/collision_prims.rs) replays 1089 pairs in both
+orders with 970 contacts. With `compiledQuirks` it matches every value
+exactly. The default differs from Chrono in four places. For parallel
+capsules with disjoint axes, the default uses the nearest cap of the
+second capsule. Chrono indexes that cap by the lateral offset. For a box
+and a triangle, the default normalizes the separating axis
+`[0, 1, 0] × edge` correctly. For two boxes whose witness points coincide
+at exact tangency, the default takes the separating axis as the normal.
+Chrono normalizes the roundoff difference. For a box and a triangle whose
+points coincide, the default takes the triangle normal. Chrono divides by
+zero. Each case has a unit test, and the table holds rows of the first and
+third case. The multicore sphere
+and box contacts of `multicore_contact` use these routines.
+
+`collideConvex(module, pairs, {compiledQuirks})` runs the MPR narrowphase
+(Minkowski portal refinement) of the same system, natively
+`collision::mpr::mpr_collision`. It also accepts ellipsoids, cones, convex
+hulls with local points and tetrahedra with global nodes. The envelope is
+swept around both shapes. A pair gives no contact or one contact with a
+normal, a point on each shape and a signed depth. The [C++
+comparison](tests/collision_mpr.rs) replays 853 pairs, 556 with contact,
+and matches every value exactly with `compiledQuirks`. Chrono's support
+function puts the capsule segment on local X. Chrono documents capsules
+along local Z, and the PRIMS routines use Z, so the default uses local Z.
+
+`gridBroadphase(module, {grid, bodies, shapes}, {compiledQuirks})` runs
+the uniform-grid broadphase of the same system (`ChBroadphase`), natively
+`collision::broadphase::grid_broadphase`. The grid spans the AABBs of
+shapes on colliding bodies, inflated by 1e-3 of its size, with a fixed
+resolution, a fixed bin size or a fixed density of shapes per bin. It
+returns the grid and the candidate shape pairs in Chrono's order: pairs of
+different bodies that both collide, at least one active, whose families
+pass each other's masks and whose AABBs overlap or touch. The [C++
+comparison](tests/collision_grid.rs) replays 31 scenes with 1198 pairs and
+matches every pair and bin exactly in both modes. The last scene is a
+lattice of touching boxes on a grid with four bins in z. With `compiledQuirks`
+a flat AABB lying exactly on a bin boundary is stored in no bin and loses
+its pairs, as in Chrono; the default bins it where it lies (unit test in
+`collision::broadphase`). Requests are limited to 65536 shapes, 2^24 bins,
+2^20 shape–bin intersections and 2^20 shape pairs sharing a bin.
+
 ### Blender scene options
 
 To show mate axes, provide `frameLinks` with a list for each frame.

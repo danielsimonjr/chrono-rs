@@ -1,0 +1,37 @@
+name	line	rust	js	evidence
+class ChApi ChConvexDecomposition	31	missing	missing	missing — No convex decomposition.
+ChConvexDecomposition()	34	missing	missing	missing — No convex decomposition.
+~ChConvexDecomposition()	37	missing	missing	missing — No convex decomposition.
+Reset	40	missing	missing	missing — No convex decomposition.
+AddTriangle(v1, v2, v3)	44	missing	missing	missing — No convex decomposition.
+AddTriangle(t1)	48	missing	missing	missing — No convex decomposition.
+AddTriangleMesh	52	missing	missing	missing — No convex decomposition.
+ComputeConvexDecomposition	55	missing	missing	missing — No convex decomposition.
+GetHullCount	58	missing	missing	missing — No convex decomposition.
+GetConvexHullResult(hull_index, convextrimesh)	61	missing	missing	missing — No convex decomposition.
+GetConvexHullResult(hull_index, convexhull)	64	missing	missing	missing — No convex decomposition.
+WriteConvexHullsAsChullsFile	67	missing	missing	missing — No .chulls writer. rust/src/surface/hull.rs HullPoints::read only reads the format.
+WriteConvexHullsAsWavefrontObj	70	missing	missing	missing — No convex decomposition, so no hull OBJ output.
+class ChApi ChConvexDecompositionHACDv2	74	missing	missing	missing — No HACD library.
+ChConvexDecompositionHACDv2()	77	missing	missing	missing — No convex decomposition.
+~ChConvexDecompositionHACDv2()	80	missing	missing	missing — No convex decomposition.
+Reset	83	missing	missing	missing — No convex decomposition.
+AddTriangle(v1, v2, v3)	87	missing	missing	missing — No convex decomposition.
+AddTriangleMesh	93	missing	missing	missing — No convex decomposition.
+SetParameters	98	missing	missing	missing — No convex decomposition.
+ComputeConvexDecomposition	110	missing	missing	missing — No convex decomposition.
+GetHullCount	113	missing	missing	missing — No convex decomposition.
+GetConvexHullResult(hull_index, convextrimesh)	118	missing	missing	missing — No convex decomposition.
+GetConvexHullResult(hull_index, convexhull)	122	missing	missing	missing — No convex decomposition.
+WriteConvexHullsAsWavefrontObj	125	missing	missing	missing — No convex decomposition, so no hull OBJ output.
+class ChApi ChConvexDecompositionVHACD	137	missing	missing	missing — No V-HACD library.
+ChConvexDecompositionVHACD()	140	missing	missing	missing — No convex decomposition.
+~ChConvexDecompositionVHACD()	143	missing	missing	missing — No convex decomposition.
+Reset	146	missing	missing	missing — No convex decomposition.
+AddTriangle(v1, v2, v3)	150	missing	missing	missing — No convex decomposition.
+SetParameters	154	missing	missing	missing — No convex decomposition.
+ComputeConvexDecomposition	166	missing	missing	missing — No convex decomposition.
+GetHullCount	169	missing	missing	missing — No convex decomposition.
+GetConvexHullResult(hull_index, convextrimesh)	174	missing	missing	missing — No convex decomposition.
+GetConvexHullResult(hull_index, convexhull)	178	missing	missing	missing — No convex decomposition.
+WriteConvexHullsAsWavefrontObj	181	missing	missing	missing — No convex decomposition, so no hull OBJ output.

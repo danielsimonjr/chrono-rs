@@ -1,0 +1,31 @@
+name	line	rust	js	evidence
+struct ChApi ChVisualShapeInstance	36	rust/src/assets.rs Placement	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Mesh ID, material, frame and wireframe flag of an instance.
+shape	37	rust/src/assets.rs Placement.mesh	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Mesh ID in place of a shared pointer.
+frame	38	rust/src/assets.rs Placement.frame	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Composed with the parent frame passed to snapshot.
+wireframe	39	rust/src/assets.rs Placement.wireframe	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Flag per instance.
+ArchiveOut	41	missing	missing	missing — Visual asset serialization.
+ArchiveIn	42	missing	missing	missing — Visual asset deserialization.
+class ChApi ChVisualModel	47	rust/src/assets.rs VisualModel	createVisualModel	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Shared meshes and materials with instances.
+ChVisualModel()	49	rust/src/assets.rs VisualModel::default	createVisualModel	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Empty model.
+~ChVisualModel()	50	missing	missing	missing — Managed by Rust and JS lifetimes.
+AddShape	53	rust/src/assets.rs VisualModel::add_instance	createVisualModel.addInstance	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Mesh shapes only. Frame and wireframe flag per instance.
+AddShapeFEA	60	missing	missing	missing — FEA shapes are drawn by rust/src/render/fea.rs, not held in a model.
+GetNumShapes	64	rust/src/assets.rs Snapshot.instances	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Length of the instance list.
+GetShapeInstances	67	rust/src/assets.rs VisualModel::snapshot	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Insertion order, hidden instances included.
+GetShape	70	rust/src/assets.rs VisualModel::mesh	createVisualModel.mesh	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Mesh geometry by ID.
+GetShapeFrame	73	rust/src/assets.rs Placement.frame	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Composed with the parent frame passed to snapshot.
+EnableWireframe(bool val = true)	76	missing	missing	missing — Set per instance when it is added.
+EnableWireframe(unsigned int i, bool val = true)	79	rust/src/assets.rs VisualModel::add_instance	createVisualModel.addInstance	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Only when the instance is added.
+UseWireframe	82	rust/src/assets.rs Placement.wireframe	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Flag per instance.
+GetNumShapesFEA	86	missing	missing	missing — No FEA shapes in a model.
+GetShapesFEA	89	missing	missing	missing — No FEA shapes in a model.
+GetShapeFEA	92	missing	missing	missing — No FEA shapes in a model.
+Clear	96	missing	missing	missing — IDs are stable and never removed.
+Erase	99	missing	missing	missing — IDs are stable and never removed. Use set_visible to hide a shape.
+GetBoundingBox	102	rust/src/assets.rs Snapshot.bounds	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Model box in world coordinates, hidden shapes included. None for an empty model.
+ArchiveOut	105	missing	missing	missing — Visual asset serialization.
+ArchiveIn	108	missing	missing	missing — Visual asset deserialization.
+class ChApi ChVisualModelInstance	126	rust/src/assets.rs VisualModel::snapshot	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — The owner frame is passed to each snapshot.
+~ChVisualModelInstance()	128	missing	missing	missing — Managed by Rust and JS lifetimes.
+GetModel	131	missing	missing	missing — The caller holds the model.
+Update	134	rust/src/assets.rs VisualModel::snapshot	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Parent frame argument.
