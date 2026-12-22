@@ -3868,6 +3868,19 @@ In JavaScript call `world.trackRigData(text, posts, delay, times)` and
 `src/tests/rust/track-rig.sh` runs the real classes on the rig files of the
 M113 and M113_RS vehicles.
 
+`TrackTestRig` is the layout and input stage of `ChTrackTestRig`. `new` places
+one post under each road wheel of a loaded track assembly, below the lowest wheel
+by the wheel radius (and the shoe height plus 0.2 m with a track), and gives the
+driver the post locations along X. `set_initial_ride_height`,
+`set_displacement_limit`, `set_displacement_delay` and `set_max_torque` follow
+the C++ setters. `advance` turns the driver inputs read before the driver's
+synchronization into the actuator setpoints, ramped to the ride-height offset
+during the delay, the inputs and the sprocket axle load. During the delay the
+throttle and displacement inputs are zero; the C++ code overwrites them with the
+driver values, which `compiled_quirks` keeps. The rig dynamics are not part of it.
+In JavaScript call `world.trackTestRig(json, parts, steps, options)`.
+`src/tests/rust/track-test-rig.sh` advances the real rig with its dynamics.
+
 `TestRigInteractiveDriver` is `ChTrackTestRigInteractiveDriver`, the keyboard
 driver of the rig. `next_post` and `previous_post` cycle the active post;
 `increase_post`, `decrease_post`, `increase_throttle` and `decrease_throttle`

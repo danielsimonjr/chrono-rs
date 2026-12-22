@@ -54,7 +54,9 @@ pub use single_pin::{
     SprocketTooth,
 };
 pub use sprocket::{SprocketProfile, TrackSprocket};
-pub use test_rig::{RigInputs, TestRigDataDriver, TestRigInteractiveDriver, TestRigRoadDriver};
+pub use test_rig::{
+    RigCommand, RigInputs, TestRigDataDriver, TestRigInteractiveDriver, TestRigRoadDriver, TrackTestRig,
+};
 pub use wheel::{TrackWheel, WheelCylinder, WheelPose};
 
 /// Read the differential torque bias for [simple_split] from a Chrono

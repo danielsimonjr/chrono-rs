@@ -21,7 +21,9 @@
 //! slope times the road speed and zero off the profile.
 //! [TestRigRoadDriver::compiled_quirks] selects the values of the C++ code.
 
+use super::TrackAssemblyParts;
 use crate::cubic_spline::CubicSpline;
+use crate::math::{Frame, Vec3};
 
 /// The first `count` numbers of a line, or `None` when the line has fewer.
 fn numbers(line: &str, count: usize) -> Option<Vec<f64>> {
@@ -408,4 +410,190 @@ impl TestRigInteractiveDriver {
 /// keep a NaN and the sign of zero.
 fn clamp(value: f64) -> f64 {
     value.clamp(-1., 1.)
+}
+
+/// The commands of one `ChTrackTestRig::Advance` call.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RigCommand {
+    /// Setpoint of each post actuator in m (`GetActuatorDisp`).
+    pub setpoint: Vec<f64>,
+    /// Setpoint rate of each post actuator in m/s.
+    pub setpoint_speed: Vec<f64>,
+    /// Displacement input of each post in [-1, 1] (`GetDisplacementInput`).
+    pub displacement: Vec<f64>,
+    /// Throttle input (`GetThrottleInput`).
+    pub throttle: f64,
+    /// Load applied to the sprocket axle shaft in N·m: minus the maximum torque
+    /// times the throttle.
+    pub axle_load: f64,
+}
+
+/// `ChTrackTestRig`: the posts under the road wheels of one track assembly on a
+/// fixed chassis, and the input stage of each step.
+///
+/// The rig places one post under each road wheel, at the suspension location, at
+/// the height of the lowest road wheel, less the wheel radius, and with a track also less the shoe height and
+/// 0.2 m. Its driver reads the post positions along X, measured from the idler
+/// wheel when the sprocket is behind the idler. With a ride height, the actuators
+/// first move the posts by the offset that brings post 0 to minus the ride height,
+/// ramped over the delay; after the delay each setpoint is the offset plus the
+/// displacement limit times the driver displacement, and the axle load is minus
+/// the maximum torque times the throttle.
+///
+/// The step reads the driver inputs before it synchronizes the driver, so pass the
+/// inputs of the previous call to the driver.
+///
+/// Differences from Chrono:
+/// * During the delay the throttle and the displacement inputs are zero, as the
+///   delay branch of `Advance` sets them. Chrono then overwrites both with the
+///   driver values, so a driver that gives a throttle during the delay turns the
+///   sprocket; [Self::compiled_quirks] keeps that.
+/// * A zero delay is valid: the ramp is never used. A negative or non-finite
+///   setting is rejected.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackTestRig {
+    /// Report the throttle and displacement inputs of the driver during the delay,
+    /// as the C++ code does. False by default.
+    pub compiled_quirks: bool,
+    posts: Vec<Vec3>,
+    post_radius: f64,
+    locations: Vec<f64>,
+    ride_height: Option<f64>,
+    limit: f64,
+    delay: f64,
+    max_torque: f64,
+    offset: f64,
+}
+
+impl TrackTestRig {
+    /// Post height in m.
+    pub const POST_HEIGHT: f64 = 0.1;
+
+    /// The rig of an assembly at the origin of a fixed chassis, with or without the
+    /// track shoes. No ride height, zero limit, delay and torque, as in Chrono.
+    pub fn new(parts: &TrackAssemblyParts, create_track: bool) -> Option<Self> {
+        let description = &parts.description;
+        // `ChTrackWheel::Initialize` centres each road wheel at its suspension location.
+        let wheels: Vec<Vec3> = description.suspensions.iter().map(|s| s.location).collect();
+        let radius = parts.suspensions.first()?.wheel.radius;
+        let lowest = wheels.iter().map(|w| w.z).fold(f64::INFINITY, f64::min);
+        let drop = if create_track {
+            radius + parts.shoe.height() + 0.2
+        } else {
+            radius
+        };
+        let z = lowest - drop;
+        let posts: Vec<Vec3> = wheels.iter().map(|w| Vec3::new(w.x, w.y, z)).collect();
+        let idler_x = parts
+            .idler
+            .carrier_pose(Frame::IDENTITY, description.idler.location)?
+            .wheel
+            .x;
+        let front_sprocket = description.sprocket.location.x > idler_x;
+        let locations = posts
+            .iter()
+            .map(|p| if front_sprocket { p.x } else { p.x - idler_x })
+            .collect();
+        z.is_finite().then_some(Self {
+            compiled_quirks: false,
+            posts,
+            post_radius: 0.9 * radius,
+            locations,
+            ride_height: None,
+            limit: 0.,
+            delay: 0.,
+            max_torque: 0.,
+            offset: 0.,
+        })
+    }
+
+    /// `SetInitialRideHeight`: the height in m of the sprocket frame above the
+    /// posts. Chrono ignores a height that is not positive; so does the rig.
+    pub fn set_initial_ride_height(&mut self, height: f64) -> Option<()> {
+        height.is_finite().then(|| {
+            self.ride_height = (height > 0.).then_some(height);
+            self.offset = self.ride_height.map_or(0., |h| -h - self.posts[0].z);
+        })
+    }
+
+    /// `SetDisplacementLimit` in m.
+    pub fn set_displacement_limit(&mut self, limit: f64) -> Option<()> {
+        limit.is_finite().then(|| self.limit = limit)
+    }
+
+    /// `SetDisplacementDelay` in s.
+    pub fn set_displacement_delay(&mut self, delay: f64) -> Option<()> {
+        (delay.is_finite() && delay >= 0.).then(|| self.delay = delay)
+    }
+
+    /// `SetMaxTorque` in N·m.
+    pub fn set_max_torque(&mut self, torque: f64) -> Option<()> {
+        torque.is_finite().then(|| self.max_torque = torque)
+    }
+
+    /// The post positions in the chassis frame in m.
+    pub fn posts(&self) -> &[Vec3] {
+        &self.posts
+    }
+
+    /// The post radius in m: 0.9 times the road wheel radius.
+    pub fn post_radius(&self) -> f64 {
+        self.post_radius
+    }
+
+    /// The post locations that `Initialize` gives the driver, in m.
+    pub fn driver_locations(&self) -> &[f64] {
+        &self.locations
+    }
+
+    /// The delay of the driver: the displacement delay of the rig.
+    pub fn delay(&self) -> f64 {
+        self.delay
+    }
+
+    /// `GetRideHeight` at the start: minus the height of post 0.
+    pub fn ride_height(&self) -> f64 {
+        -self.posts[0].z
+    }
+
+    /// The setpoint offset in m that brings post 0 to the ride height.
+    pub fn displacement_offset(&self) -> f64 {
+        self.offset
+    }
+
+    /// The input stage of `Advance` at `time` in s, with `driver` the inputs of the
+    /// driver before its synchronization at `time`. `None` for a negative or
+    /// non-finite time or a driver with another post count.
+    pub fn advance(&self, time: f64, driver: &RigInputs) -> Option<RigCommand> {
+        let n = self.posts.len();
+        if !time.is_finite()
+            || time < 0.
+            || driver.displacement.len() != n
+            || driver.speed.len() != n
+        {
+            return None;
+        }
+        let waiting = time < self.delay;
+        let mut command = RigCommand {
+            setpoint: vec![0.; n],
+            setpoint_speed: vec![0.; n],
+            displacement: driver.displacement.clone(),
+            throttle: driver.throttle,
+            axle_load: 0.,
+        };
+        for i in 0..n {
+            if waiting {
+                command.setpoint[i] = self.offset * time / self.delay;
+            } else {
+                command.setpoint[i] = self.offset + self.limit * driver.displacement[i];
+                command.setpoint_speed[i] = self.limit * driver.speed[i];
+            }
+        }
+        if waiting && !self.compiled_quirks {
+            command.throttle = 0.;
+            command.displacement.fill(0.);
+        }
+        command.axle_load = -self.max_torque * command.throttle;
+        Some(command)
+    }
 }

@@ -2011,6 +2011,35 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             writeVectors(wasm, wasm.mesh_values, [speed, delay, compiledQuirks ? 1 : 0, locations.length], locations, times);
             return rigRows(geometryResult(wasm, wasm.track_rig_road()), locations.length, times.length);
         },
+        // Build a ChTrackTestRig on a track assembly file (parts as for trackAssembly) and run its
+        // input stage. options: track (with shoes, default true), rideHeight in m (none if not
+        // positive), limit in m, delay in s, maxTorque in N·m, compiledQuirks (driver inputs during
+        // the delay, as the C++ code). Each step is { time, throttle, displacement, speed } as the
+        // driver gives them before its synchronization at that time. The result holds the posts
+        // ({ position, location }), the displacement offset, ride height and post radius, and per
+        // step the throttle, the sprocket axle load in N·m and per post the displacement input,
+        // setpoint and setpoint rate.
+        trackTestRig(json, parts, steps, { track = true, rideHeight = -1, limit = 0, delay = 0, maxTorque = 0,
+            compiledQuirks = false } = {}) {
+            writePartCatalog(wasm, json, parts);
+            writeVectors(wasm, wasm.mesh_values, [track ? 1 : 0, compiledQuirks ? 1 : 0, rideHeight, limit, delay,
+                maxTorque], steps.flatMap(s => [s.time, s.throttle, ...s.displacement, ...s.speed]));
+            const d = Array.from(geometryResult(wasm, wasm.track_test_rig()));
+            check(d.length >= 4);
+            const n = d[3];
+            const posts = Array.from({ length: n }, (_, i) => ({ position: d.slice(4 + 4 * i, 7 + 4 * i),
+                location: d[7 + 4 * i] }));
+            let k = 4 + 4 * n;
+            check(d.length === k + steps.length * (2 + 3 * n));
+            const commands = steps.map(() => {
+                const r = d.slice(k, k + 2 + 3 * n);
+                k += 2 + 3 * n;
+                const post = j => r.filter((_, i) => i >= 2 && (i - 2) % 3 === j);
+                return { throttle: r[0], axleLoad: r[1], displacement: post(0), setpoint: post(1),
+                    setpointSpeed: post(2) };
+            });
+            return { posts, offset: d[0], rideHeight: d[1], postRadius: d[2], commands };
+        },
         // Run a ChTrackTestRigInteractiveDriver through a script of runs { action, count, arg }:
         // action 0 next post, 1 previous post, 2 increase post, 3 decrease post, 4 increase
         // throttle, 5 decrease throttle, 6 synchronize at time arg in s, 7 set the displacement

@@ -236,6 +236,83 @@ pub extern "C" fn track_rig_interactive() -> usize {
     publish(out)
 }
 
+/// Build a track test rig on a track assembly file and run its input stage. The
+/// text input is the assembly file followed by pairs of file name and file text,
+/// all separated by NUL, as for [track_assembly]. The numbers are 1 with the track
+/// shoes or 0, 1 for the inputs of the C++ code during the delay
+/// ([track::TrackTestRig::compiled_quirks]) or 0, the ride height, the displacement
+/// limit, the delay, the maximum torque, and then per step the time, the throttle,
+/// the displacement and the speed of each post given by the driver before its
+/// synchronization. Return the displacement offset, the ride height, the post
+/// radius, the post count, per post its position xyz and driver location, and then
+/// per step the throttle input, the axle load, and per post the displacement input,
+/// the setpoint and the setpoint rate.
+#[no_mangle]
+pub extern "C" fn track_test_rig() -> usize {
+    let input = DATA.with_borrow(|data| data.clone());
+    let [track, quirks, ride, limit, delay, torque, steps @ ..] = input.as_slice() else {
+        return 0;
+    };
+    let parts = parse(|text| {
+        let mut fields = text.split('\0');
+        let description = track::TrackAssemblyDescription::from_json(fields.next()?)?;
+        let rest: Vec<&str> = fields.collect();
+        let (pairs, odd) = rest.as_chunks::<2>();
+        let files: BTreeMap<&str, &str> = pairs.iter().map(|&[name, text]| (name, text)).collect();
+        if !odd.is_empty() || files.len() != pairs.len() {
+            return None;
+        }
+        description.load(|name| files.get(name).map(|&text| text.to_owned()))
+    });
+    let rig = parts.and_then(|parts| {
+        let mut rig = track::TrackTestRig::new(&parts, *track != 0.)?;
+        rig.compiled_quirks = *quirks != 0.;
+        rig.set_initial_ride_height(*ride)?;
+        rig.set_displacement_limit(*limit)?;
+        rig.set_displacement_delay(*delay)?;
+        rig.set_max_torque(*torque)?;
+        Some(rig)
+    });
+    let Some(rig) = rig else {
+        return 0;
+    };
+    let n = rig.posts().len();
+    let width = 2 + 2 * n;
+    if steps.len() % width != 0 {
+        return 0;
+    }
+    let mut out = vec![
+        rig.displacement_offset(),
+        rig.ride_height(),
+        rig.post_radius(),
+        n as f64,
+    ];
+    for (p, l) in rig.posts().iter().zip(rig.driver_locations()) {
+        out.extend([p.x, p.y, p.z, *l]);
+    }
+    for step in steps.chunks(width) {
+        let inputs = track::RigInputs {
+            displacement: step[2..2 + n].to_vec(),
+            speed: step[2 + n..].to_vec(),
+            throttle: step[1],
+            time: step[0],
+            ended: false,
+        };
+        let Some(command) = rig.advance(step[0], &inputs) else {
+            return 0;
+        };
+        out.extend([command.throttle, command.axle_load]);
+        for i in 0..n {
+            out.extend([
+                command.displacement[i],
+                command.setpoint[i],
+                command.setpoint_speed[i],
+            ]);
+        }
+    }
+    publish(out)
+}
+
 /// Read a Chrono TrackBrakeSimple or TrackBrakeShafts file. Return the numbers of
 /// [track::TrackBrake::to_numbers].
 #[no_mangle]
