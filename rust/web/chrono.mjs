@@ -3114,6 +3114,20 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             counts.bodies += 2;
             return antirollHandles(data);
         },
+        // ChAntirollBarRSD composite mass (kg), COM (m) and inertia (kg m^2,
+        // rows) of the arms in the bar frame: the chassis frame moved to the
+        // location given to addAntirollBar.
+        antirollInertia(bar, chassis, location = [0, 0, 0]) {
+            check([bar?.arms, bar?.hinges, bar?.droplinks].every(p => p?.length === 2));
+            // The export takes 32-bit handles: a larger number would wrap to another body.
+            const arms = Array.from(bar.arms, Number).map(id);
+            const joints = [...bar.hinges, ...bar.droplinks].map(Number);
+            check(joints.every(h => Number.isInteger(h) && h >= 0 && h < 2 ** 32));
+            const n = wasm.antiroll_inertia(...arms, ...joints, id(chassis), ...vector(location));
+            check(n === 13);
+            const d = Array.from(geometryResult(wasm, n));
+            return { mass: d[0], com: d.slice(1, 4), inertia: [d.slice(4, 7), d.slice(7, 10), d.slice(10, 13)] };
+        },
         // Attach a BrakeSimple or TrackBrakeSimple to an existing revolute joint.
         addSimpleBrake(hub, jsonText, canLock = false) {
             index(hub, wasm.joint_count());
@@ -8368,6 +8382,21 @@ export async function placeBalancer(source, chassisJson, balancerJson,
         angularVelocity: d.slice(o + 10, o + 13), mass: d[o + 13], inertia: d.slice(o + 14, o + 17),
         hingePoint: d.slice(o + 17, o + 20), hingeAxis: d.slice(o + 20, o + 23), pitchLimits: d.slice(o + 23, o + 25),
     }));
+}
+
+// Composite mass (kg), center of mass (m) and inertia about it (kg m^2,
+// rows of a 3x3 matrix) of both beams of a ChBalancer in the subchassis
+// frame, placed with the options of placeBalancer.
+export async function balancerInertia(source, chassisJson, balancerJson,
+    { position = [0, 0, 0], rotation = [1, 0, 0, 0], speed = 0, location, compiledQuirks = false } = {}) {
+    check([chassisJson, balancerJson].every(t => typeof t === "string" && t.length > 0 && !t.includes("\0")));
+    check(Number.isFinite(speed) && typeof compiledQuirks === "boolean" && rotation?.length === 4 &&
+        Array.from(rotation).every(Number.isFinite) && Math.abs(Math.hypot(...rotation) - 1) <= 1e-9);
+    const wasm = await geometryInput(source, `${chassisJson}\0${balancerJson}`);
+    const n = wasm.balancer_inertia(...vector(position), ...rotation, speed, ...vector(location), compiledQuirks);
+    check(n === 13);
+    const d = Array.from(geometryResult(wasm, n));
+    return { mass: d[0], com: d.slice(1, 4), inertia: [d.slice(4, 7), d.slice(7, 10), d.slice(10, 13)] };
 }
 
 // Swing the left beam of a ChBalancer into its pitch stop on a fixed chassis:
@@ -17683,6 +17712,20 @@ export async function createDbpRig(source, options = {}) {
     };
 }
 
+// ChTire::EstimateInertia: principal moments [Ixx, Iyy, Izz] (kg m^2, spin
+// about Y) of a rubber tire from width (mm), aspect ratio (%), rim diameter
+// (inch) and mass (kg). Widths above 5000 mm and masses that a solid tire
+// cannot reach throw a RangeError.
+export async function estimateTireInertia(source, { width, aspectRatio, rimDiameter, mass,
+    thicknessFactor = 2, compiledQuirks = false }) {
+    check([width, aspectRatio, rimDiameter, mass, thicknessFactor].every(Number.isFinite) &&
+        typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    const n = wasm.tire_estimate_inertia(width, aspectRatio, rimDiameter, mass, thicknessFactor, compiledQuirks);
+    check(n === 3);
+    return Array.from(geometryResult(wasm, n));
+}
+
 // Isolated in-process imposed-slip rig. Sample once, then advance the prescribed
 // +X spindle motion by dt seconds. Loads on the road are at the contact point.
 export async function createSlipRig(source, tireJSON, options) {
@@ -20666,13 +20709,13 @@ function drivingResult(d) {
 // At most 2^18 entries and 16 Mi characters of text. Values pass through
 // unclamped. `synchronize(time)` interpolates linearly and
 // holds the end rows.
-export async function createDataDriver(source, data, { automatic = false, sorted = true } = {}) {
-    check(typeof automatic === "boolean" && typeof sorted === "boolean");
+export async function createDataDriver(source, data, { automatic = false, sorted = true, compiledQuirks = false } = {}) {
+    check([automatic, sorted, compiledQuirks].every(b => typeof b === "boolean"));
     let wasm, n;
     if (typeof data === "string") {
         check(data.length > 0 && data.length <= 16 * 1024 * 1024);
         wasm = await geometryInput(source, data);
-        n = wasm.data_driver_init(false, automatic, sorted);
+        n = wasm.data_driver_init(false, automatic, sorted, compiledQuirks);
     } else {
         check(Array.isArray(data) && data.length > 0 && data.length <= 2 ** 18);
         const values = new Float64Array(data.length * 5);
@@ -20682,7 +20725,7 @@ export async function createDataDriver(source, data, { automatic = false, sorted
         });
         wasm = await instantiate(source);
         writeVectors(wasm, wasm.mesh_values, values);
-        n = wasm.data_driver_init(true, automatic, sorted);
+        n = wasm.data_driver_init(true, automatic, sorted, compiledQuirks);
     }
     check(n > 0);
     return {

@@ -1,0 +1,53 @@
+name	line	rust	js	evidence
+class CH_VEHICLE_API ChWheelTestRig	70	missing: the test rig is not ported	missing	missing: Carrier, slip and steering mechanisms, terrain creation and output are not ported. rust/src/wheel/rig.rs SlipRig and CarrierRig cover the imposed-slip rig of the co-simulation (ChVehicleCosimDBPRigImposedSlip), not this class.
+SteeringActuator	75	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+SteeringActuatorLinear	87	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+SteeringActuatorRotational	98	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+WheelAssembly	122	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+enum class Mode	185	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+enum class TerrainType	192	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+struct CH_VEHICLE_API TerrainPatchSize	195	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+struct CH_VEHICLE_API TerrainParamsRigid	204	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+struct CH_VEHICLE_API TerrainParamsSCM	214	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+struct CH_VEHICLE_API TerrainParamsGranular	227	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+ChWheelTestRig(ChSystem& system, std::shared_ptr<WheelAssembly> wheel)	237	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+ChWheelTestRig(ChSystem& system, std::shared_ptr<ChWheel> wheel, std::shared_ptr<ChTire> tire)	240	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+~ChWheelTestRig()	252	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+SetGravitationalAcceleration(double grav)	255	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+SetCamberAngle(double camber)	260	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+SetNormalLoad(double load)	263	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+SetLongSpeedFunction(std::shared_ptr<ChFunction> funct)	267	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+SetAngSpeedFunction(std::shared_ptr<ChFunction> funct)	271	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+SetConstantLongitudinalSlip(double long_slip, double base_speed = 1)	277	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+SetSlipAngleFunction(std::shared_ptr<ChFunction> funct)	283	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+SetSteeringAngleFunction(std::shared_ptr<ChFunction> funct)	296	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+SetSteeringActuatorFunction(std::shared_ptr<ChFunction> funct)	303	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+EnableSteeringFeedback(bool enable, double time_constant = 0.05)	309	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+SetStepsize(double step)	313	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+SetTerrainRigid(const TerrainPatchSize& size, const TerrainParamsRigid& params)	321	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+SetTerrainSCM(const TerrainPatchSize& size, const TerrainParamsSCM& params)	333	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+SetTerrainGranular(const TerrainPatchSize& size, const TerrainParamsGranular& params)	351	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+SetTerrainCRM(const TerrainPatchSize& size, const TerrainParamsCRM& params)	378	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+SetTimeDelay(double delay)	413	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+SetSettlingTime(double time)	420	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+Initialize(Mode mode, double drop_speed = 0.1)	440	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+Advance(double step)	446	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+GetNormalLoad()	455	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+GetMass()	458	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+GetPos()	464	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+GetWheelPos()	467	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+PatchEndReached()	472	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+ReportWheelForce()	475	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+CalculateTerrainForce(const std::vector<std::shared_ptr<ChBody>>& bodies, ...)	481	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+GetDBP()	485	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+GetLongitudinalSlip()	489	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+GetSlipAngle()	495	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+GetSteeringAngle()	507	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+GetSteeringActuatorCoordinate()	510	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+GetOutputChannels()	516	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+GetSteeringMap()	520	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+ComputeSteeringMap()	535	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+ComputeLoadedTravel()	538	missing: the test rig is not ported	missing	missing: Part of the unported rig; see the class row.
+SetVisualizationType(VisualizationType vis)	316	missing (visualization is out of scope)	missing	missing: Display only.
+GetCamberAngle()	499	rust/src/wheel.rs WheelAlignment::camber	wheelAlignment	rust/tests/vehicle_free.rs + rust/tests/vehicle_free.mjs — atan(-axle.z) of the wheel axis, the convention of the rig.
+CalcHubYaw()	545	rust/src/wheel.rs WheelAlignment::yaw	wheelAlignment	rust/tests/vehicle_free.rs + rust/tests/vehicle_free.mjs — Hub yaw about the mount Z axis including static toe.

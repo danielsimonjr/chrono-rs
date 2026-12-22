@@ -2790,17 +2790,21 @@ cases.
   text that `createPathSteering` reads. In Rust use `straight_line_path`,
   `circle_path` and `double_lane_change_path` in `driver`. A line of zero
   length is rejected (the C++ code divides by zero).
-- `createDataDriver(source, data, {automatic, sorted})` is `ChDataDriver`.
-  `data` is the text of a driver file or an array of `[time, steering,
-  throttle, braking, clutch]` rows. A file has four columns with an automatic
-  transmission and five otherwise. As in Chrono, the first line that does
-  not hold these numbers ends the read, the rows before it are kept, and the
-  values are not clamped. With `sorted` (default `true`, as in C++) the
+- `createDataDriver(source, data, {automatic, sorted, compiledQuirks})` is
+  `ChDataDriver`. `data` is the text of a driver file or an array of
+  `[time, steering, throttle, braking, clutch]` rows. A file has four columns
+  with an automatic transmission and five otherwise. As in Chrono, the first
+  line that does not hold these numbers ends the read, the rows before it are
+  kept, and the values are not clamped. Empty lines are skipped, also the
+  empty line of a file with CRLF line ends, as the C++ comment states and as
+  Chrono reads the file on Windows. On Linux that line keeps its `\r`, and
+  the C++ read stops there; `compiledQuirks` gives that result. With `sorted` (default `true`, as in C++) the
   entries keep their order; with `false` they are sorted by time, and equal
   times keep their order (C++ `std::sort` does not keep it for more than 16
   entries). `synchronize(time)` interpolates with the `std::lower_bound`
   search and holds the end rows. At most 2^18 entries. In Rust use
-  `DataDriver::parse(text, automatic, sorted)` or
+  `DataDriver::parse(text, automatic, sorted)`,
+  `DataDriver::parse_with(text, automatic, sorted, compiled_quirks)` or
   `DataDriver::from_entries(entries, sorted)`.
 - `createSpeedController(source, {gains})` is `ChSpeedControllerPID`.
   `advance(frame, targetSpeed, time, step)` returns the unclamped output, the
@@ -3310,6 +3314,25 @@ console.log(road.summary().rms); // RMS of the node heights of both tracks, metr
 
 Native Rust provides `terrain::RandomSurface`. `rust/tests/terrain_random_surface.{rs,mjs}` replay 40 terrains from `src/tests/rust/terrain-random-surface.sh`.
 
+### Tire inertia estimate
+
+`tire::estimate_inertia` is the static `ChTire::EstimateInertia`: the
+principal moments (kg m^2, spin about Y) of a rubber tire from its width
+(mm), aspect ratio (%), rim diameter (inch) and mass (kg). The sidewall
+thickness grows in steps of 1 µm until the tread and both sidewalls reach the
+mass. Chrono computes the spin inertia of the tread with the inner radius
+r - 2t while its mass and tipping inertia use r - factor·t; the documented
+mode uses the factor in all three, and `compiled_quirks` gives the compiled
+moments. The documented mode rejects a mass that a solid tire of that size
+cannot reach; Chrono's search then runs on through negative volumes (315 mm,
+80 %, 22.5 in and 180 kg give a sidewall thicker than the section and, with
+factor 1, a negative spin inertia), which `compiled_quirks` reproduces up to
+a 10 m sidewall. Widths above 5000 mm are rejected.
+`estimateTireInertia(source, {width, aspectRatio, rimDiameter, mass,
+thicknessFactor, compiledQuirks})` exposes it. `tire-estimate-inertia.sh`
+compares 48 tires with factors 1 to 3 exactly in the compiled mode and,
+where the mass is reachable, with the default factor in both modes.
+
 ### Pac89, Pac02 and TMsimple tires
 
 The handling tires of Chrono mount on the same wheel and rigid terrain as the Fiala and TMeasy tires. The tire description is the text of a `Pac89Tire`, `Pac02Tire` or `TMsimpleTire` file. Its `Template` selects the model.
@@ -3572,6 +3595,19 @@ chord is `size.x` times sin(pitch / 2)), so the recovery speed clamp acts
 differently: a beam that starts 0.3 rad past a 0.14 rad stop returns at a
 pitch rate 0.35 rad/s lower than in Chrono. On a free chassis the impact
 differs by up to 1e-2 rad/s.
+
+`Balancer::inertia_properties` gives the composite mass, center of mass and
+inertia of both beams in the subchassis frame, as
+`ChBalancer::InitializeInertiaProperties` and `UpdateInertiaProperties`
+report them after the vehicle updates its chassis; `balancerInertia` takes
+the options of `placeBalancer`. `vehicle-balancer-inertia.sh` compares the
+twelve placements to 1.9e-12 kg m^2 in both modes.
+`AntirollBar::inertia_properties` does the same for the two arms of a
+`ChAntirollBarRSD`; both use `wheeled::part_inertia`, which expresses the
+composite of a list of bodies in a subsystem frame. The world method
+`antirollInertia(bar, chassis, location)` exposes it, and
+`antiroll-inertia.sh` compares the arms and the composite of the bar of
+`Vehicle_DoubleWishbones_ARB.json` on three chassis poses to 6.7e-15.
 
 ### Rack-and-pinion steering
 

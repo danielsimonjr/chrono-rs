@@ -30,6 +30,51 @@ mod trailer;
 mod walking;
 mod xwd;
 pub use balancer::{Balancer, BalancerSpec};
+
+/// Composite mass properties of a subsystem's bodies in its own frame, as
+/// the UpdateInertiaProperties of ChBalancer and ChAntirollBarRSD compute
+/// them: mass in kg, center of mass in m and inertia about it in kg·m², the
+/// last two in `frame` (the subsystem frame in world coordinates). Returns
+/// None for a missing body, a degenerate tensor or a nonfinite frame.
+pub fn part_inertia(
+    world: &System,
+    bodies: &[usize],
+    frame: Frame,
+) -> Option<crate::composite::MassProperties> {
+    if !frame.position.is_finite() || !frame.rotation.is_finite() {
+        return None;
+    }
+    let parts = bodies
+        .iter()
+        .map(|&id| world.body(id).cloned())
+        .collect::<Option<Vec<_>>>()?;
+    let total = crate::composite::aggregate(&parts)?;
+    // Subsystem axes in world coordinates: the columns of R, so that the
+    // local tensor is R^T I R.
+    let axes = [Vec3::X, Vec3::Y, Vec3::Z].map(|e| frame.rotation.rotate(e));
+    let mut inertia = [[0.; 3]; 3];
+    for (i, a) in axes.iter().enumerate() {
+        for (j, b) in axes.iter().enumerate() {
+            let [a, b] = [a, b].map(|v| [v.x, v.y, v.z]);
+            inertia[i][j] = (0..3)
+                .map(|k| {
+                    (0..3)
+                        .map(|l| a[k] * total.inertia[k][l] * b[l])
+                        .sum::<f64>()
+                })
+                .sum();
+        }
+    }
+    let d = total.com - frame.position;
+    let com = Vec3::new(d.dot(axes[0]), d.dot(axes[1]), d.dot(axes[2]));
+    (com.is_finite() && inertia.iter().flatten().all(|v| v.is_finite())).then_some(
+        crate::composite::MassProperties {
+            mass: total.mass,
+            com,
+            inertia,
+        },
+    )
+}
 pub use simple::SimpleDrive;
 pub use tandem::{
     MultiAxleAssembly, MultiAxleDefinition, MultiAxleSpec, MultiAxleVehicle, XwdVehicle,
