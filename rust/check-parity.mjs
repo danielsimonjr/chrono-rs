@@ -124,6 +124,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid sensor filter row");
             continue;
         }
+        if (name === "exchange-output-program") {
+            // ChOutputASCII item states: a kind, its text fields, then finite numbers.
+            const texts = { assembly: 0, write: 0, channel: 2, couple: 4, node: 2 }[fields[0]] ?? 2;
+            assert.ok(/^(assembly|write|channel|body|shaft|joint|couple|bushing|tsda|rsda|lin_motor|rot_motor|mesh|node)$/.test(fields[0]) &&
+                fields.slice(texts + 1).every(x => x.trim() && Number.isFinite(Number(x))), "Invalid output program row");
+            continue;
+        }
         if (name.startsWith("optix-")) {
             const [kind, ...numbers] = fields;
             assert.ok(/^[a-z]$/.test(kind) && numbers.length > 0 &&
@@ -451,6 +458,8 @@ for (const path of [
     "src/chrono/serialization/ChArchiveBinary.h",
     "src/chrono/input_output/ChWriterCSV.h",
     "src/chrono/input_output/ChUtilsInputOutput.h",
+    "src/chrono/input_output/ChOutput.h",
+    "src/chrono/input_output/ChOutputASCII.h",
     "src/chrono_postprocess/ChGnuPlot.h",
     "src/chrono_models/robot/ChRobotActuation.h",
     "src/chrono_models/robot/turtlebot/Turtlebot.h",

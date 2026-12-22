@@ -14496,6 +14496,19 @@ export async function writeGnuPlot(source, operations) {
     return exchangeText(wasm, wasm.exchange_gnuplot());
 }
 
+// Build the text of ChOutputASCII from the state of a sequence of frames. program is the
+// CSV program of exchange-output-program.csv: assembly, body, shaft, joint, couple, bushing,
+// tsda, rsda, lin_motor, rot_motor, mesh, node and channel rows, closed by write,frame,time.
+// mode is "FRAMES" or "SERIES". Series buffers are printed after the last frame.
+export async function writeOutputAscii(source, program, mode = "FRAMES") {
+    check(typeof program === "string" && program.length > 0 && !/[\0\uD800-\uDFFF]/u.test(program));
+    const code = ["FRAMES", "SERIES"].indexOf(mode);
+    check(code >= 0);
+    const wasm = await geometryInput(source, program);
+    check(typeof wasm.exchange_output_ascii === "function");
+    return exchangeText(wasm, wasm.exchange_output_ascii(code));
+}
+
 // Build the file text of ChWriterCSV. A cell is a number (real), {int: n}, a boolean or a string.
 // The header is written first. precision and format ("g", "f" or "e") follow the C++ stream.
 export async function writeCsv(source, { delimiter = ",", precision = 6, format = "g", header = "", rows }) {

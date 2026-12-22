@@ -1,0 +1,40 @@
+name	line	rust	js	evidence
+class ChApi ChOutput	37	rust/src/exchange_output.rs AsciiOutput	writeOutputAscii	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — One text writer. HDF5 output is another lane and needs the native library.
+enum class Format	41	rust/src/exchange_output.rs format_name	missing	rust/src/exchange_output.rs — Format numbers 0 NONE, 1 ASCII, 2 HDF5 named by format_name; the YAML settings keep the name.
+enum class Mode	52	rust/src/exchange_output.rs Mode	writeOutputAscii mode	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — FRAMES and SERIES both replayed.
+struct ChApi Settings	58	rust/src/mbs_yaml/utils.rs OutputSettings	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Parsed from the YAML model description.
+Settings()	59	rust/src/mbs_yaml/utils.rs OutputSettings::default	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — NONE, FRAMES, 100 fps as in C++.
+Settings(const Settings& other)	60	rust/src/mbs_yaml/utils.rs OutputSettings Clone	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Derived copy.
+Settings(const YAML::Node& a)	62	rust/src/mbs_yaml/utils.rs OutputSettings::read	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Unknown format is NONE, unknown mode is FRAMES. HDF5 is kept as a name.
+Read(const YAML::Node& a)	63	rust/src/mbs_yaml/utils.rs OutputSettings::read	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Same reader.
+operator=(const Settings& other)	65	rust/src/mbs_yaml/utils.rs OutputSettings Clone	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Derived copy.
+PrintInfo()	66	missing	missing	missing — Console report. The settings rows of the YAML description carry the same values.
+struct ChApi Channel	76	rust/src/exchange_output.rs Channel	writeOutputAscii channel row	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — Name, units and value; two channels in three frames.
+~ChOutput()	82	missing	missing	missing — not needed: owned value.
+Write(int frame, double time, const ChAssembly::Components& components)	84	rust/src/exchange_output.rs AsciiOutput::write	writeOutputAscii write row	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — One component list is a slice of one.
+Write(int frame, double time, const std::vector<const ChAssembly::Components*>& components)	85	rust/src/exchange_output.rs AsciiOutput::write	writeOutputAscii write row	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — Two component lists per frame.
+Write(int frame, double time, const std::vector<const ChAssembly::Components*>& components, const std::vector<Channel>& channels)	89	rust/src/exchange_output.rs AsciiOutput::write	writeOutputAscii write row	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — Series writes with other counts than the first are rejected; C++ overruns its buffers.
+GetFormatAsString(Format type)	91	rust/src/exchange_output.rs format_name	missing	rust/src/exchange_output.rs — Unit test of the names.
+GetModeAsString(Mode mode)	93	rust/src/exchange_output.rs Mode::name	missing	rust/src/exchange_output.rs — Used by file_name; unit test.
+struct MeshNodeState	100	rust/src/exchange_output.rs NodeState	writeOutputAscii node row	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — Unsupported, xyz, xyzD and xyzrot nodes.
+GetMeshNodeState(const std::shared_ptr<fea::ChNodeFEAbase>& node)	112	rust/src/exchange_output.rs NodeState	writeOutputAscii node row	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — The caller supplies the state of the node type.
+GetMeshOutputName(const fea::ChMesh& mesh)	115	rust/src/exchange_output.rs MeshNodes::output_name	writeOutputAscii mesh row	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — Empty name prints as mesh_<id>.
+ChOutput(Mode mode)	119	rust/src/exchange_output.rs AsciiOutput::new	writeOutputAscii mode	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — Buffers are allocated by the first series write.
+WriteTimeStamp(int frame, double time)	126	rust/src/exchange_output.rs AsciiOutput::write	writeOutputAscii	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — The frame number is not printed, as compiled.
+WriteBodies(const std::vector<std::shared_ptr<ChBody>>& bodies)	127	rust/src/exchange_output.rs Body	writeOutputAscii body row	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — COM and REF frames differ for the ChBodyAuxRef.
+WriteMarkers(const std::vector<std::shared_ptr<ChMarker>>& markers)	128	missing	missing	missing — not needed: ChOutput::Write never calls it.
+WriteShafts(const std::vector<std::shared_ptr<ChShaft>>& shafts)	129	rust/src/exchange_output.rs Shaft	writeOutputAscii shaft row	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — Two shafts with an applied load.
+WriteJoints(const std::vector<std::shared_ptr<ChLink>>& joints)	130	rust/src/exchange_output.rs Joint	writeOutputAscii joint row	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — Revolute (five violations) and distance (one).
+WriteCouples(const std::vector<std::shared_ptr<ChShaftsCouple>>& couples)	131	rust/src/exchange_output.rs Couple	writeOutputAscii couple row	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — Gear with ratio -3.
+WriteLinSprings(const std::vector<std::shared_ptr<ChLinkTSDA>>& springs)	132	rust/src/exchange_output.rs Tsda	writeOutputAscii tsda row	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — Spring with damping.
+WriteRotSprings(const std::vector<std::shared_ptr<ChLinkRSDA>>& springs)	133	rust/src/exchange_output.rs Rsda	writeOutputAscii rsda row	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — Rotational spring with a rest angle.
+WriteBodyBodyLoads(const std::vector<std::shared_ptr<ChLoadBodyBody>>& loads)	134	rust/src/exchange_output.rs BodyBodyLoad	writeOutputAscii bushing row	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — Spherical bushing.
+WriteLinMotors(const std::vector<std::shared_ptr<ChLinkMotorLinear>>& motors)	135	rust/src/exchange_output.rs Motor	writeOutputAscii lin_motor row	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — Position motor.
+WriteRotMotors(const std::vector<std::shared_ptr<ChLinkMotorRotation>>& motors)	136	rust/src/exchange_output.rs Motor	writeOutputAscii rot_motor row	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — Speed motor.
+WriteMeshNodes(const std::vector<ChAssembly::Components::MeshNodes>& mesh_nodes)	138	rust/src/exchange_output.rs MeshNodes	writeOutputAscii node row	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — Unsupported nodes are skipped.
+WriteChannels(const std::vector<Channel>& channels)	140	rust/src/exchange_output.rs Channel	writeOutputAscii channel row	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — Values from 1e-7 to -1e300.
+struct BodyBuffers	145	rust/src/exchange_output.rs AsciiOutput::finish	writeOutputAscii SERIES	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — REF position, Cardan XYZ angles and velocities.
+struct ShaftBuffers	153	rust/src/exchange_output.rs AsciiOutput::finish	writeOutputAscii SERIES	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — Position and velocity.
+struct JointBuffers	159	rust/src/exchange_output.rs AsciiOutput::finish	writeOutputAscii SERIES	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — Reactions on both bodies.
+struct TSDABuffers	167	rust/src/exchange_output.rs AsciiOutput::finish	writeOutputAscii SERIES	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — Points, length, velocity, force.
+struct RSDABuffers	176	rust/src/exchange_output.rs AsciiOutput::finish	writeOutputAscii SERIES	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — Angle, velocity, torque.

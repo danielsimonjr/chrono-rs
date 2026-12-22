@@ -1053,6 +1053,17 @@ script. These types return text and never write files or start processes.
 JavaScript use `writeCsv`, `writeMeshPovray`, `writeCurvePovray` and
 `writeGnuPlot`. ChOutputHDF5 needs the native HDF5 library and has no Rust port.
 
+`exchange_output::AsciiOutput` writes the ChOutputASCII text of a sequence of
+frames. A `Components` value lists bodies, shafts, joints, couples, bushings,
+TSDAs, RSDAs, motors and FEA nodes as plain records, so any model of the port
+can fill it. `Mode::Frames` appends a block per frame. `Mode::Series` keeps
+buffers of the reference frame of each body (position, Cardan XYZ angles,
+velocities) and of the other items, and prints them when the writer is
+finished, as the C++ destructor does. A series frame with other item counts
+than the first, or a non-unit rotation, is rejected with the buffers
+unchanged. `output_from_program` reads a CSV list of item states, the layout
+of `tests/exchange-output-program.csv`. In JavaScript use `writeOutputAscii`.
+
 ### JSON motor archives
 
 `chrono_archive::SystemArchive` reads initial `ChSystemNSC` JSON documents
