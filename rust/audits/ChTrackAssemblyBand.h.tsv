@@ -1,0 +1,8 @@
+name	line	rust	js	evidence
+ChTrackAssemblyBand(	47	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
+~ChTrackAssemblyBand()	52	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
+GetSprocket()	55	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
+FindAssemblyPoints(	61	missing	missing	missing — The path of the band around the wheels (FindAssemblyPoints, the tangent points of the circles and the connection lengths) is not ported.
+FindCircleTangentPoints(	66	missing	missing	missing — The path of the band around the wheels (FindAssemblyPoints, the tangent points of the circles and the connection lengths) is not ported.
+CheckCircleCircle(	75	missing	missing	missing — The path of the band around the wheels (FindAssemblyPoints, the tangent points of the circles and the connection lengths) is not ported.
+CheckCircleLine(	85	missing	missing	missing — The path of the band around the wheels (FindAssemblyPoints, the tangent points of the circles and the connection lengths) is not ported.

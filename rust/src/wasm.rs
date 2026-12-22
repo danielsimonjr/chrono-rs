@@ -213,6 +213,8 @@ pub extern "C" fn sine(
 }
 
 mod adams;
+mod ancf_hexa3813;
+mod ancf_hexa3813_9;
 mod ancf_shell;
 mod ancf_solid;
 mod antiroll;
@@ -543,6 +545,7 @@ mod shafts;
 mod slew;
 mod steering;
 mod timer;
+mod track_parts;
 mod urdf;
 mod variables;
 mod wheel;

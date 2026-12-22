@@ -1,0 +1,6 @@
+name	line	rust	js	evidence
+ChTrackTestRigDataDriver(	55	rust/src/driveline/track/test_rig.rs TestRigDataDriver::from_text	trackRigData()	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — The file text replaces the file name. File input is the caller's job. Four files of M113 and M113_RS.
+~ChTrackTestRigDataDriver()	57	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
+Ended()	60	rust/src/driveline/track/test_rig.rs TestRigDataDriver::inputs	trackRigData().ended	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — Set for good after the last row of the table.
+Initialize(	64	rust/src/driveline/track/test_rig.rs TestRigDataDriver::from_text	trackRigData()	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — Reads the table, sorts it by time and builds the splines of each post and of the throttle. Empty tables, equal times and a bad number are rejected where Chrono reads an empty vector.
+Synchronize(	68	rust/src/driveline/track/test_rig.rs TestRigDataDriver::synchronize	trackRigData()	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — 160 calls with delays 0 and 0.5, times before the delay, inside the table, at the last row and after it.

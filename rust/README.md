@@ -3683,6 +3683,89 @@ In JavaScript call `world.trackIdler(json, chassisPose, location)`,
 `world.trackWheel(json, chassisPose, location)`. The joints and the idler
 wheel file name are not solved or read.
 
+### Track shoe, sprocket and assembly files
+
+`driveline::track::TrackShoe::from_json` reads a TrackShoeSinglePin or
+TrackShoeDoublePin file into a `SinglePinShoe` or a `DoublePinShoeSpec`: mass
+properties, guide pin, sprocket-contact material and the contact materials and
+collision shapes of the shoe body. Each shape names its material by index, and
+`ShoeContact::ground_shapes` returns the shapes that touch the ground. A shape
+of unknown type, or a material index out of range, is rejected where Chrono
+ignores the shape or reads past the list. `TrackSprocket::from_json` reads a
+SprocketSinglePin, SprocketDoublePin or SprocketBand file: teeth, gear and axle
+inertia, backlash, profile radii or tooth widths and contact material. `TrackSprocket::double_pin`
+returns the gear that `DoublePinSprocket::contacts` uses.
+
+`TrackAssemblyDescription::from_json` reads a TrackAssemblySinglePin or
+TrackAssemblyDoublePin file: the part files and their locations, the
+suspension flags, the rollers, the shoe count, the `RSDA Data` of the bending
+spring and the `Bushing Data` between shoes. `load` reads every part through a
+file reader that the caller supplies and checks that the sprocket and the shoe
+have the pin layout of the assembly. `TrackAssemblyParts::single_pin_spec` and
+`double_pin_spec` build the chain specification of an assembly at a location in
+the chassis frame; a track with rollers or with road wheels of different radii
+has none. `TrackBrake::from_json` reads a TrackBrakeSimple or TrackBrakeShafts file. No separate road wheel assembly class exists in this
+Chrono release: a suspension file names its road wheel, and `TrackWheel`
+reads it. Every `to_numbers` method returns the flat list that the generator
+`src/tests/rust/track-parts.sh` prints for the real C++ object.
+
+`TrackAssemblyDescription::from_json` also reads a TrackAssemblyBandBushing file;
+`load` then expects a TrackShoeBandBushing shoe and a SprocketBand sprocket.
+
+In JavaScript call `world.trackShoe(json)`, `world.trackSprocket(json)`,
+`world.trackBrake(json)` and `world.trackAssembly(json, parts)`, where `parts` maps each file name that the
+assembly names, and each file that those files name in turn, to its text. The
+visualisation sections and the `Output` flags are checked and dropped.
+
+
+### Band track parts
+
+`driveline::track::BandShoe::from_json` reads a TrackShoeBandBushing file: belt
+width, tread and web mass properties, tooth sizes, the web segments, the guide
+pin, the bushing data and the four contact materials. `tooth_arcs` gives the
+centres and angles of the two concave tooth flanks, `profile_points` the nine
+outline points with their normals and `contact_boxes` the three contact boxes of
+the tread, guide pin and web. Where the tooth arc radius cannot join the base and
+tip points of a flank, Chrono returns NaN from `CalcCircleCenter`; the Rust
+functions return `None`. `TrackSprocket::band_profile` builds the outline of a
+SprocketBand gear: for each tooth the two concave arcs, the tip segment and the
+arc along the outer radius, and `None` when a tooth does not fit the gear.
+`BendingSpring::torque` is the spring of a segmented track: Chrono maps an angle
+below -pi to its opposite, and the Rust method wraps it by 2 pi as the comment
+of Chrono says. The ANCF band shoe, the band sprocket contact callback and the
+band track assembly motion are not ported: the web mesh needs
+ChElementShellANCF_3833 for the eight-node shoe and the node constraints of the
+mesh for both shoes.
+
+In JavaScript call `world.trackBandShoe(json)`, `world.trackBandProfile(json)`
+and `world.trackBendingTorque(stiffness, damping, preload, angle, rate)`. The
+generator `src/tests/rust/track-band.sh` runs the real classes: the shoe and the
+sprocket come from the real file constructors, the tooth arc and contact lines
+are copied from `ChTrackShoeBand.cpp` by `sed`, and the bending spring is the
+real functor.
+
+
+### Track test rig drivers
+
+`driveline::track::TestRigDataDriver` is `ChTrackTestRigDataDriver`: it reads a
+table of time, one displacement for each post and the throttle, sorts it by time,
+and interpolates each column with a cubic spline that starts one second before the
+first row at zero. `TestRigRoadDriver` is `ChTrackTestRigRoadDriver`: it reads a
+road profile and moves it past the posts at a constant speed. `synchronize` sets
+the inputs for a time, and `inputs` returns the displacement and speed of each
+post, the throttle and the started and ended flags. The road driver gives each
+speed as the rate of change of the displacement, and zero off the profile. The C++
+code gives the slope of the road instead, and keeps the last slope off the profile;
+`compiled_quirks` (`compiledQuirks` in JavaScript) selects those values. Chrono reads an empty
+container for an empty table, a table with equal times or a profile that does not
+increase; the Rust constructors reject these. The rig itself, with its posts and
+actuators on a moving track assembly, is not ported.
+
+In JavaScript call `world.trackRigData(text, posts, delay, times)` and
+`world.trackRigRoad(text, speed, delay, locations, times, options)`. The generator
+`src/tests/rust/track-rig.sh` runs the real classes on the rig files of the
+M113 and M113_RS vehicles.
+
 ### Wheel and track hub brakes
 
 Attach a simple brake to a revolute joint in a rigid world or the `world` of a shaft-coupled system. The hub axis follows the first body. The second body is the wheel or sprocket. For a wheel with optional locking, use
@@ -5509,7 +5592,9 @@ Line and volume loads, the section point and velocity and the axis tangent are a
 
 The material takes the shear correction factors `shearFactorY` and `shearFactorZ`. Chrono pairs them with the
 shear moduli of `D0` the other way round than its documentation and than its own `Calc_E_eps`; this port follows
-the documentation, so the results differ from Chrono only when the two factors differ. Chrono divides by zero for a
+the documentation by default, so the results differ from Chrono only when the two factors differ. The material option
+`shearPairing: "chrono"` (Rust: `MaterialBeamAncf::with_shear_pairing(ShearPairing::Chrono)`) reproduces the compiled
+class: `D0(4) = G_xz k1` and `D0(5) = G_xy k2`. Chrono divides by zero for a
 material whose `k` is zero (an isotropic one with `nu = 0.5`); this port refuses it.
 
 ```js
@@ -5519,6 +5604,40 @@ const e = beam.element(reference, { lengthX: 0.8, thicknessY: 0.05, thicknessZ: 
 const { forces, stiffness, damping, mass } = e.state(coordinates, velocities);   // 24 coordinates, row-major 24 x 24 matrices
 const { generalizedForce, jacobian } = e.lineLoad(coordinates, 0.2, [0, 0, -1, 0, 0, 0]);
 const { d0, dv } = beam.material(steel);                                          // matrices of the material
+```
+
+### ANCF bricks
+
+`createAncfHexa3843` wraps `ChElementHexaANCF_3843`: eight nodes (A, B, C, D of the bottom layer and E, F, G, H above
+them, counter-clockwise) with the position and three position gradients each (96 coordinates, twelve per node). The
+material is `ChMaterialHexaANCF` (see `ancfMaterial`), the element lengths `lengthX`, `lengthY` and `lengthZ` scale the
+gradient shape functions, and the `method` option works as for the shells. The element is a `Solid` of
+`ancf_core::solid` with one integration group on a 4 x 4 x 4 rule. Chrono has only the volume form of the load and no
+sections, so `stress(x, v, 0, point)` takes the single section 0.
+
+```js
+const brick = await createAncfHexa3843(source);
+const rubber = { type: "isotropic", density: 1000, young: 1e7, poisson: 0.3 };
+const e = brick.element(reference, { lengthX: 0.4, lengthY: 0.2, lengthZ: 0.1, alpha: 0.01, method: "pre", material: rubber });
+const { forces, stiffness, damping, mass } = e.state(coordinates, velocities);          // 96 coordinates, row-major 96 x 96 matrices
+const { generalizedForce, jacobian } = e.load(coordinates, [0.2, 0.1, 0], [0, 0, -1, 0, 0, 0], { volume: true });
+const mesh = brick.mesh([0, 0, -9.81]);                                                  // nodes with 12 coordinates
+```
+
+`createAncfHexa3813` wraps `ChElementHexaANCF_3813`: the same eight-node brick with three position coordinates per
+node (24 coordinates), trilinear shape functions and the isotropic material `ChContinuumElastic`. Nine enhanced-assumed-strain
+parameters belong to the element and carry from one force evaluation to the next, as `m_stock_alpha_EAS` does (`setEas`
+writes them, `state` reports them). The stress law is linear elastic or Mooney-Rivlin (`law: { type: "mooneyRivlin", c1, c2 }`);
+the Mooney-Rivlin tangent is a forward difference as in Chrono. The element is not a `Solid`: it implements `ancf_core::Element`
+and runs in `ancf_core::Mesh`. The enhanced-strain iteration stops after 100 steps with an error where Chrono loops for ever.
+
+```js
+const hexa = await createAncfHexa3813(source);
+const spec = { lengthX: 0.4, lengthY: 0.2, lengthZ: 0.1, young: 1e7, poisson: 0.3, density: 1000, beta: 0.002, law: { type: "linear" } };
+const e = hexa.element(reference, spec);                                         // 24 reference coordinates
+const { forces, stiffness, damping, eas } = e.state(coordinates, velocities);    // row-major 24 x 24 matrices, 9 parameters
+const mass = e.krm(0, 0, 1);                                                     // available before the first state
+const mesh = hexa.mesh([0, 0, -9.81]);                                           // nodes with 3 coordinates
 ```
 
 ### Heat flow and electrostatics

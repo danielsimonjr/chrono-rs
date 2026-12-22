@@ -1,0 +1,8 @@
+name	line	rust	js	evidence
+~ChTrackShoeSegmented()	37	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
+GetSprocketContactMaterial()	40	missing	missing	missing — The contact material object is not built; the tooth material data is in BandShoe::tooth_material.
+ChTrackShoeSegmented(	43	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
+Construct(	46	missing	missing	missing — Body, joint and force creation need physics::System links with the bodies of the assembly.
+EnableTrackBendingStiffness(	52	missing	missing	missing — Body, joint and force creation need physics::System links with the bodies of the assembly.
+AddVisualizationAssets(	55	missing	missing	missing — Visualisation has no Rust counterpart.
+RemoveVisualizationAssets()	58	missing	missing	missing — Visualisation has no Rust counterpart.
