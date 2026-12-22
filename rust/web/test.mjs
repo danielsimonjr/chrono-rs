@@ -2210,6 +2210,8 @@ assert.throws(() => scene.scan({ width: 2 ** 32 }), RangeError);
     assert.throws(() => frame.depth(3), RangeError);
     assert.throws(() => frame.depth(0, -1), RangeError);
     near(scene.depthCamera({ mount, maxDepth: 3 }).depth(0), 3);
+    // A miss saturates at the 1000 m default of ChDepthCamera.
+    near(scene.depthCamera({ position: [8, 0, 0], rotation: [1, 0, 0, 0] }).depth(0), 1000);
     near(scene.depthCamera({ mount, position: [1, 0, 0], lens: "fov" }).depth(0), 3);
     near(scene.depthCamera({ ...optics, lens: "fov" }).depth(0), 20);
     const radial = scene.depthCamera({ ...optics, lens: "radial", radial: [0.1, 0, 0] });

@@ -1287,7 +1287,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         return { args, geometry: args.slice(0, 5), returnsPerBeam,
             multi: beam !== undefined, count: 6 * returnsPerBeam * width * height };
     }
-    function cameraArgs({ width = 1, height = 1, fov = Math.PI / 2, near = 0, maxDepth = 100,
+    function cameraArgs({ width = 1, height = 1, fov = Math.PI / 2, near = 0, maxDepth = 1000,
                           lens = "pinhole", radial = [0, 0, 0], position, rotation, mount }) {
         check([fov, near, maxDepth].every(Number.isFinite));
         const code = ["pinhole", "fov", "radial"].indexOf(lens);
@@ -3478,7 +3478,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(size === width * height * 9);
             return radarFrame(wasm, geometryResult(wasm, size), width, height);
         },
-        // Bottom-up rows. A miss gives maxDepth metres, a zero world normal and IDs [0, 0].
+        // Bottom-up rows. A miss gives maxDepth metres (1000 by default, as ChDepthCamera), a zero
+        // world normal and IDs [0, 0].
         depthCamera: options => camera(wasm.depth_camera, { stride: 1, depth: 0 }, options),
         segmentationCamera: options => camera(wasm.segmentation_camera, { stride: 2, label: 0 }, options),
         normalCamera: options => camera(wasm.normal_camera, { stride: 3, normal: 0 }, options),
