@@ -1,6 +1,7 @@
 //! Small fixed-size matrix helpers for the Reissner shell. Matrices are row
 //! major arrays of arrays; a `Matrix3` acts on `Vec3`.
 use crate::math::{Quat, Vec3};
+use crate::mbd_matrix::Matrix;
 
 pub type Matrix3 = [[f64; 3]; 3];
 
@@ -55,21 +56,14 @@ pub fn scale(a: &Matrix3, s: f64) -> Matrix3 {
     r
 }
 
+/// `a v` (`ChMatrix33 * ChVector3`).
 pub fn apply(a: &Matrix3, v: Vec3) -> Vec3 {
-    Vec3::new(
-        a[0][0] * v.x + a[0][1] * v.y + a[0][2] * v.z,
-        a[1][0] * v.x + a[1][1] * v.y + a[1][2] * v.z,
-        a[2][0] * v.x + a[2][1] * v.y + a[2][2] * v.z,
-    )
+    Matrix(*a) * v
 }
 
 /// `a^T v`.
 pub fn apply_t(a: &Matrix3, v: Vec3) -> Vec3 {
-    Vec3::new(
-        a[0][0] * v.x + a[1][0] * v.y + a[2][0] * v.z,
-        a[0][1] * v.x + a[1][1] * v.y + a[2][1] * v.z,
-        a[0][2] * v.x + a[1][2] * v.y + a[2][2] * v.z,
-    )
+    Matrix(*a).transpose() * v
 }
 
 pub fn column(a: &Matrix3, j: usize) -> Vec3 {
@@ -184,5 +178,60 @@ pub fn transposed_product<const R: usize, const K: usize, const C: usize>(
 pub fn put<const C: usize>(m: &mut [[f64; C]], row: usize, col: usize, block: &Matrix3) {
     for (i, r) in block.iter().enumerate() {
         m[row + i][col..col + 3].copy_from_slice(r);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The row sums that `apply` and `apply_t` replaced, in their order: `a v` and `a^T v`
+    // (also the copies of hexa and tetra10).
+    fn rows(a: &Matrix3, v: Vec3) -> [f64; 3] {
+        [0, 1, 2].map(|i| a[i][0] * v.x + a[i][1] * v.y + a[i][2] * v.z)
+    }
+
+    fn columns(a: &Matrix3, v: Vec3) -> [f64; 3] {
+        [0, 1, 2].map(|j| a[0][j] * v.x + a[1][j] * v.y + a[2][j] * v.z)
+    }
+
+    #[test]
+    fn products_keep_every_bit() {
+        let special = [
+            0.,
+            -0.,
+            1.,
+            -1.,
+            f64::MIN_POSITIVE / 3.,
+            -5e-324,
+            1e308,
+            -1e308,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+            0.1,
+            -0.7,
+        ];
+        let bits = |r: [f64; 3]| r.map(f64::to_bits);
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut pick = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            special[(state % special.len() as u64) as usize]
+        };
+        for _ in 0..4000 {
+            let a: Matrix3 = std::array::from_fn(|_| std::array::from_fn(|_| pick()));
+            let v = Vec3::new(pick(), pick(), pick());
+            let (p, q) = (apply(&a, v), apply_t(&a, v));
+            assert_eq!(bits([p.x, p.y, p.z]), bits(rows(&a, v)), "{a:?} {v:?}");
+            assert_eq!(bits([q.x, q.y, q.z]), bits(columns(&a, v)), "{a:?} {v:?}");
+        }
+        // Three products of -0 sum to -0, which a sum from +0 would lose.
+        let a = [[-0., 1., -0.], [0., 0., 0.], [1., 1., 1.]];
+        let p = apply(&a, Vec3::new(1., -0., 1.));
+        assert!(p.x == 0. && p.x.is_sign_negative());
+        let q = apply_t(&a, Vec3::new(1., -0., -0.));
+        assert!(q.x == 0. && q.x.is_sign_negative() && q.z.is_sign_negative());
     }
 }

@@ -57,18 +57,30 @@ export async function createImageFilters(source) {
     const bytes = (values, format, min = 0, max = 0) =>
         run(values, Float32Array, Uint8Array, wasm.image_bytes, format, min, max);
     return {
-        defocus: (rgbd, width, height, { focalLength, focusDistance, fNumber, pixelSize, gain = 1, bias = 0 }) =>
-            physical(0, rgbd, width, height, [focalLength, focusDistance, fNumber, pixelSize, gain, bias]),
-        vignette: (rgbd, width, height, { focalLength, sensorWidth, gain = 1 }) =>
+        // The defaults are the ones of the ChPhysCameraSensor constructor.
+        defocus(rgbd, width, height, { focalLength = 0.012, focusDistance = 3, fNumber = 1.6, pixelSize = 5.86e-6,
+            gain = 4, bias = 0, compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            return physical(0, rgbd, width, height,
+                [focalLength, focusDistance, fNumber, pixelSize, gain, bias, Number(compiledQuirks)]);
+        },
+        vignette: (rgbd, width, height, { focalLength = 0.012, sensorWidth = 0.013, gain = 2 } = {}) =>
             physical(1, rgbd, width, height, [focalLength, sensorWidth, gain]),
-        expose: (rgbd, width, height, { fNumber, time, pixelSize, light = 1, efficiencies, gain = 1 }) =>
+        expose: (rgbd, width, height, { fNumber = 1.6, time = 0.512, pixelSize = 5.86e-6, light = 250, efficiencies,
+            gain = 1e7 } = {}) =>
             physical(2, rgbd, width, height, [fNumber, time, pixelSize, light, ...rgb(efficiencies, 1), gain]),
-        electronNoise: (rgbd, width, height, { time, darkCurrents, gains, readNoise, seed = 0 }) =>
-            physical(3, rgbd, width, height, [time, ...rgb(darkCurrents, 0), ...rgb(gains, 1), ...rgb(readNoise, 0)], seed),
-        response(rgbd, width, height, { curve = "linear", iso = 1, gains, biases, gamma = 1 }) {
+        electronNoise: (rgbd, width, height, { time = 0.512, darkCurrents, gains, readNoise, seed = 1234 } = {}) =>
+            physical(3, rgbd, width, height, [time, ...rgb(darkCurrents, 1), ...rgb(gains, 0.1), ...rgb(readNoise, 0)], seed),
+        response(rgbd, width, height, { curve = "linear", iso = 100, gains, biases, gamma = 1 } = {}) {
             const kind = ["gamma", "sigmoid", "linear"].indexOf(curve);
             check(kind >= 0);
             return physical(4 + kind, rgbd, width, height, [iso, ...rgb(gains, 1), ...rgb(biases, 0), gamma]);
+        },
+        // ChFilterCameraExposureCorrect: exposure time in seconds.
+        exposureCorrect(rgba, { a0, a1, a2, b0, b1, b2, time, compiledQuirks = false }) {
+            const values = [a0, a1, a2, b0, b1, b2, time];
+            check(values.every(Number.isFinite) && typeof compiledQuirks === "boolean");
+            return run(rgba, Uint8Array, Uint8Array, wasm.image_exposure_correct, ...values, compiledQuirks);
         },
         grayscale: (rgba, options) => run(rgba, Uint8Array, Uint8Array, wasm.image_grayscale, cpu(options)),
         rgbFloat: rgba => run(rgba, Uint8Array, Float32Array, wasm.image_float, 0),

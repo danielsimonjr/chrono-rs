@@ -1,0 +1,37 @@
+chrono-version: 11.0
+model:
+  name: Annulus
+  physics_problem: CRM
+  geometry_type: CYLINDRICAL
+  data_path:
+    type: RELATIVE
+    root: ".."
+  soil_properties:
+    density: 1700
+    Young_modulus: 2e6
+    Poisson_ratio: 0.25
+    mu_I0: 0.04
+    mu_fric_s: 0.6
+    mu_fric_2: 0.8
+    average_diam: 0.002
+    cohesion_coefficient: 100
+    rheology_model: mcc
+    mcc_M: 1.2
+    mcc_kappa: 0.01
+    mcc_lambda: 0.05
+    mcc_v_lambda: 1.8
+  initial_states:
+    initial_velocity: [0.1, -0.2, 0.3]
+  fluid_domain:
+    inner_radius: 0.1
+    outer_radius: 0.5
+    height: 0.4
+    cyl_origin: [0, 0, 0.05]
+    cyl_walls:
+      side: [false, true]
+      z: [true, false]
+  computational_domain:
+    aabb_min: [-1, -1, -1]
+    aabb_max: [1, 1, 1]
+    x_bc_type: INLET_OUTLET
+    z_bc_type: PERIODIC

@@ -109,6 +109,38 @@ function compare(a, b) {
             console.log(`canvas ${backend}: largest difference ${largest}`);
             if (largest > 1) problems.push(`canvas ${backend}`);
         }
+        // A lost context gives a message and an error, not a blank image. `dispose` gives neither.
+        const lost = await page.evaluate(async ([name, size]) => {
+            const { createRenderScene } = await import("./render.mjs"), { createRenderer } = await import("./render-gpu.mjs");
+            const scene = await createRenderScene(source), settings = scene.gallery(name, ...size), results = {};
+            const outcome = render => { try { render(); return "drawn"; } catch (error) { return error.message; } };
+            const wait = (promise, time) => Promise.race([promise, new Promise(resolve => setTimeout(resolve, time, "no message"))]);
+            for (const backend of ["webgpu", "webgl2"]) {
+                const canvas = document.createElement("canvas");
+                const device = backend === "webgpu" ? await (await navigator.gpu.requestAdapter()).requestDevice() : undefined;
+                const renderer = await createRenderer(scene, { backend, canvas, device });
+                const { data: before } = await renderer.render(settings, { read: true });
+                if (device) device.destroy();
+                else canvas.getContext("webgl2").getExtension("WEBGL_lose_context").loseContext();
+                const message = await wait(renderer.lost, 5000);
+                // The same scene draws the same image with a new renderer.
+                const next = await createRenderer(scene, { backend, canvas: document.createElement("canvas") });
+                const { data: again } = await next.render(settings, { read: true });
+                next.dispose();
+                results[backend] = {
+                    message, after: outcome(() => renderer.render(settings)), closed: await wait(next.lost, 200),
+                    colors: new Set(before).size, different: before.reduce((n, v, i) => n + (v !== again[i]), 0),
+                };
+            }
+            return results;
+        }, [names[0], SIZE]);
+        for (const [backend, { message, after, closed, colors, different }] of Object.entries(lost)) {
+            console.log(`lost ${backend}: ${message}`);
+            assert.notEqual(message, "no message");
+            assert.equal(after, `the GPU context is lost: ${message}`);
+            assert.equal(closed, "no message");
+            assert.ok(colors > 10 && different === 0, `${backend}: ${colors} colors, ${different} values differ`);
+        }
         assert.deepEqual(errors, []);
         assert.deepEqual(problems, []);
     });

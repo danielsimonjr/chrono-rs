@@ -1,0 +1,7 @@
+name	line	rust	js	evidence
+ChChassisConnectorHitch(const std::string& name)	34	rust/src/chassis/connector.rs ConnectorSpec::Hitch	addRearChassis	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — The name is not stored.
+~ChChassisConnectorHitch()	35	rust/src/chassis/connector.rs drop	addRearChassis	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — The joint belongs to the System.
+GetTemplateName()	38	rust/src/chassis/connector.rs ConnectorSpec::from_json Template ChassisConnectorHitch	addRearChassis	rust/tests/connectors.rs — Another template is rejected.
+Initialize(std::shared_ptr<ChChassis> front, std::shared_ptr<ChChassisRear> rear)	43	rust/src/chassis/connector.rs ChassisSpec::attach	addRearChassis	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Spherical joint at the front connector of the rear chassis; the hitch trailer of trailer-hitch.csv agrees to 1e-15 in assembly and 6.8e-9 m under load.
+PopulateComponentList()	48	missing: no component list output	missing	missing: Output of the joint in the vehicle JSON report.
+m_joint	50	rust/src/chassis/connector.rs ConnectedChassis::joint	addRearChassis	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Joint handle.

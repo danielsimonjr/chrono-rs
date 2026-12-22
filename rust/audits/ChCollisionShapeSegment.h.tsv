@@ -1,0 +1,12 @@
+name	line	rust	js	evidence
+class ChApi ChCollisionShapeSegment	27	missing	missing	missing — No segment collision shape. FEA edge contacts in rust/src/fea/projection.rs carry radii per contact pair.
+ChCollisionShapeSegment()	29	missing	missing	missing — No segment collision shape.
+ChCollisionShapeSegment(material, point1, point2, owns_point1, owns_point2, radius)	30	missing	missing	missing — No segment collision shape.
+~ChCollisionShapeSegment()	37	missing	missing	missing — Managed by Rust and JS lifetimes.
+ArchiveOut	40	missing	missing	missing — No collision shape archive output.
+ArchiveIn	43	missing	missing	missing — No collision shape archive input.
+P1	45	missing	missing	missing — No segment collision shape.
+P2	46	missing	missing	missing — No segment collision shape.
+ownsP1	47	missing	missing	missing — No segment collision shape.
+ownsP2	48	missing	missing	missing — No segment collision shape.
+radius	49	missing	missing	missing — No segment collision shape.

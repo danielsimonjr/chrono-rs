@@ -37,9 +37,9 @@ await assert.rejects(parseStep(wasm, files[1].replace("#54890 = CARTESIAN_POINT(
 // A cavity shell that is not a closed shell, and a void list that is empty.
 await assert.rejects(parseStep(wasm, files[1].replace("#1036 = BREP_WITH_VOIDS( 'IRB7600_23_500_m2000_rev1_01-2', #1932, ( #1933 ) );",
     "#1036 = BREP_WITH_VOIDS( 'IRB7600_23_500_m2000_rev1_01-2', #1932, ( ) );")));
-// The robot with 50 more solids on the shell of IRB…-6, each measured
-// again: the work bound, which leaves room for the robot alone, refuses
-// the import within seconds and with Wasm memory below 96 MiB.
+// The robot with 50 more solids on the shell of IRB…-6: the shell is
+// measured once and reused, so the import takes about the robot's time,
+// IRB…-6 holds 51 times its volume, and Wasm memory stays below 96 MiB.
 {
     const ids = Array.from({ length: 50 }, (_, i) => `#${3000001 + i}`);
     const shared = files[1].replace("( #1024 ), #94 );", `( #1024, ${ids.join(", ")} ), #94 );`);
@@ -53,13 +53,19 @@ await assert.rejects(parseStep(wasm, files[1].replace("#1036 = BREP_WITH_VOIDS( 
         return result;
     };
     const begin = performance.now();
-    await assert.rejects(parseStep(wasm, text));
+    const before = await parseStep(wasm, files[1]);
+    const after = await parseStep(wasm, text);
     const seconds = (performance.now() - begin) / 1000;
     WebAssembly.instantiate = instantiate;
     assert.ok(memory.buffer.byteLength <= 96 << 20, `${memory.buffer.byteLength >> 20} MiB`);
-    // The bound is 1.3 times the robot's work; evaluations differ in cost,
-    // and the refusal took about twice the robot's time when measured.
+    const six = before.findIndex(s => s.path.endsWith("-6"));
+    assert.ok(six > 0);
+    {
+        const ratio = after[six].volume / before[six].volume;
+        assert.ok(Math.abs(ratio - 51) < 1e-9, String(ratio));
+    }
+    // Two imports, the second with the cache: well under four robot times.
     assert.ok(seconds < 4 * robotSeconds, `${seconds} s against ${robotSeconds} s`);
-    console.log(`shared shell refused after ${seconds.toFixed(1)} s with ${memory.buffer.byteLength >> 20} MiB`);
+    console.log(`shared shell measured once: ${seconds.toFixed(1)} s for both imports, ${memory.buffer.byteLength >> 20} MiB`);
 }
 console.log("cascade mass ok:", rows.length, "rows");

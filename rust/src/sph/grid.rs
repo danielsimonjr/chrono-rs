@@ -159,6 +159,235 @@ impl Grid {
     }
 }
 
+/// Most markers of one neighbor search. With [MAX_SEARCH_CELLS] and
+/// [MAX_SEARCH_PAIRS], one search holds at most about 76 MiB besides its input.
+pub const MAX_SEARCH_MARKERS: usize = 1 << 20;
+/// Most grid cells of one neighbor search.
+pub const MAX_SEARCH_CELLS: usize = 1 << 21;
+/// Most neighbor-list entries of one neighbor search.
+pub const MAX_SEARCH_PAIRS: usize = 1 << 22;
+/// Most candidate distance tests of one neighbor search.
+pub const MAX_SEARCH_TESTS: usize = 1 << 28;
+
+/// The parameters of a neighbor search (SphCollisionSystem.cu).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SearchParams {
+    pub grid: Grid,
+    /// Kernel length h (m).
+    pub h: f64,
+    /// Support radius over h.
+    pub h_multiplier: f64,
+    /// `epsMinMarkersDis`: minimum marker distance over h.
+    pub eps_min_dis: f64,
+    /// `boxDims` of the computational domain (m), which is also the period of
+    /// each periodic axis of the grid.
+    pub box_dims: Vec3,
+    /// Reproduce the compiled lists of a marker whose own cell is not visited
+    /// (a marker more than one cell outside a non-periodic axis):
+    /// neighborSearchNum then does not count the marker itself, but
+    /// neighborSearchID still writes it first, so the last entry of its list
+    /// spills into the first slot of the next marker and is overwritten there
+    /// (past the end of the list for the last marker). The host order is
+    /// reproduced: on the device that write races with the next marker, which
+    /// writes itself into the same slot. Without the flag, every list holds
+    /// its marker and all neighbors found.
+    pub compiled_quirks: bool,
+}
+
+/// The sorted marker order and the neighbor lists of one search.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Neighbors {
+    /// `gridMarkerIndexD`: the original index of each sorted marker.
+    pub order: Vec<u32>,
+    /// `gridMarkerHashD`: the cell hash of each sorted marker, nondecreasing.
+    pub hashes: Vec<u32>,
+    /// `cellStartD` and `cellEndD`: the sorted range of each cell, (0, 0)
+    /// for an empty cell.
+    pub cell_start: Vec<u32>,
+    pub cell_end: Vec<u32>,
+    /// `numNeighborsPerPart` after its exclusive scan: `n + 1` offsets into
+    /// `list`.
+    pub start: Vec<u32>,
+    /// `neighborList`: for each sorted marker, the marker itself, then every
+    /// other sorted marker within the support radius, in the order of the 27
+    /// cells (z, y, x from -1 to 1) and of the sorted array within each cell.
+    pub list: Vec<u32>,
+}
+
+/// Failure of [neighbor_search].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchError {
+    /// A count above the limits, an active index out of range or invalid
+    /// parameters.
+    InvalidInput,
+    /// calcHashD: an active marker has a non-finite position (its index).
+    NonFinite(u32),
+    /// calcHashD: an active fluid marker lies more than 40 h outside the
+    /// computational domain (its index).
+    OutOfDomain(u32),
+}
+
+/// ArrangeData and NeighborSearch of SphCollisionSystem: hash the active
+/// markers (`active` holds their original indices in order, as fillActiveListD
+/// leaves them), sort them by cell with a stable sort, find the range of each cell and list
+/// the neighbors of each sorted marker. `fluid[i]` tells whether marker i is a
+/// fluid marker, which calcHashD checks against the domain. A non-periodic axis
+/// visits only cells inside the grid; a marker outside it is binned into the
+/// edge cell. The C++ code sets an error flag and leaves the arrays partly
+/// written; the port returns the first error in sorted order and no lists.
+///
+/// Thrust documents sort_by_key as not stable. Its CUDA backend sorts 32-bit
+/// keys with a radix sort, which is stable, so the markers of a cell keep the
+/// order of the active list there, and the port keeps that order. The order
+/// of each list rests on it, and so do the results of kernels that keep the
+/// last neighbor, such as the Holmes boundary velocity.
+pub fn neighbor_search(
+    p: &SearchParams,
+    position: &[Vec3],
+    fluid: &[bool],
+    active: &[u32],
+) -> Result<Neighbors, SearchError> {
+    neighbor_search_within(p, position, fluid, active, MAX_SEARCH_PAIRS)
+}
+
+/// [neighbor_search] with at most `max_pairs` list entries (at most
+/// [MAX_SEARCH_PAIRS]), the markers themselves included.
+pub fn neighbor_search_within(
+    p: &SearchParams,
+    position: &[Vec3],
+    fluid: &[bool],
+    active: &[u32],
+    max_pairs: usize,
+) -> Result<Neighbors, SearchError> {
+    let g = &p.grid;
+    let cells = g
+        .size
+        .iter()
+        .try_fold(1usize, |acc, &n| acc.checked_mul(n as usize));
+    let radius = p.h_multiplier * p.h;
+    if position.len() != fluid.len()
+        || position.len() > MAX_SEARCH_MARKERS
+        || active.len() > position.len()
+        || active.iter().any(|&i| i as usize >= position.len())
+        || cells.is_none_or(|c| c > MAX_SEARCH_CELLS)
+        || !(radius.is_finite()
+            && radius > 0.0
+            && p.eps_min_dis.is_finite()
+            && p.box_dims.is_finite())
+        // As DeriveDomainGridQuantities: a periodic axis needs 3 cells (with
+        // fewer, a wrapped cell is visited twice) and a cell is at least as
+        // long as the support radius (else neighbors are missed).
+        || (0..3).any(|k| g.periodic[k] && g.size[k] < 3)
+        || [g.cell.x, g.cell.y, g.cell.z].iter().any(|&c| c < radius * (1.0 - 1e-12))
+    {
+        return Err(SearchError::InvalidInput);
+    }
+    let margin = Vec3::splat(40.0 * p.h);
+    let (low, high) = (g.origin - margin, g.origin + p.box_dims + margin);
+    let mut keyed = Vec::with_capacity(active.len());
+    for &index in active {
+        let x = position[index as usize];
+        if !x.is_finite() {
+            return Err(SearchError::NonFinite(index));
+        }
+        let outside = x.x < low.x
+            || x.y < low.y
+            || x.z < low.z
+            || x.x > high.x
+            || x.y > high.y
+            || x.z > high.z;
+        if outside && fluid[index as usize] {
+            return Err(SearchError::OutOfDomain(index));
+        }
+        let cell = g.position(x).ok_or(SearchError::InvalidInput)?;
+        keyed.push((g.hash(cell), index));
+    }
+    keyed.sort_by_key(|&(hash, _)| hash);
+    let (hashes, order): (Vec<u32>, Vec<u32>) = keyed.into_iter().unzip();
+    let cells = cells.unwrap_or(0);
+    let (mut cell_start, mut cell_end) = (vec![0u32; cells], vec![0u32; cells]);
+    let n = order.len();
+    for (k, &hash) in hashes.iter().enumerate() {
+        if k == 0 || hash != hashes[k - 1] {
+            cell_start[hash as usize] = k as u32;
+            if k > 0 {
+                cell_end[hashes[k - 1] as usize] = k as u32;
+            }
+        }
+        if k == n - 1 {
+            cell_end[hash as usize] = n as u32;
+        }
+    }
+    let sorted: Vec<Vec3> = order.iter().map(|&i| position[i as usize]).collect();
+    let periods = Vec3::new(
+        if g.periodic[0] { p.box_dims.x } else { 0.0 },
+        if g.periodic[1] { p.box_dims.y } else { 0.0 },
+        if g.periodic[2] { p.box_dims.z } else { 0.0 },
+    );
+    let min_distance = p.eps_min_dis * p.h;
+    let squared = radius * radius;
+    let mut start = Vec::with_capacity(n + 1);
+    let mut list = Vec::new();
+    let mut tests = 0usize;
+    // Every entry, the marker itself included, counts against the limit, so
+    // the list never grows past it.
+    let limit = max_pairs.min(MAX_SEARCH_PAIRS);
+    for (index, &a) in sorted.iter().enumerate() {
+        start.push(list.len() as u32);
+        if list.len() >= limit {
+            return Err(SearchError::InvalidInput);
+        }
+        list.push(index as u32);
+        let mut counted = false;
+        let cell = g.position(a).ok_or(SearchError::InvalidInput)?;
+        for dz in -1..=1 {
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let c = [
+                        cell[0].wrapping_add(dx),
+                        cell[1].wrapping_add(dy),
+                        cell[2].wrapping_add(dz),
+                    ];
+                    if (0..3).any(|k| !g.periodic[k] && !(0..g.size[k]).contains(&c[k])) {
+                        continue;
+                    }
+                    let hash = g.hash(c) as usize;
+                    tests += (cell_end[hash] - cell_start[hash]) as usize;
+                    if tests > MAX_SEARCH_TESTS {
+                        return Err(SearchError::InvalidInput);
+                    }
+                    for j in cell_start[hash]..cell_end[hash] {
+                        if j as usize == index {
+                            counted = true;
+                            continue;
+                        }
+                        let (d, _) =
+                            periodic_distance(a, sorted[j as usize], periods, min_distance);
+                        if d.x * d.x + d.y * d.y + d.z * d.z < squared {
+                            if list.len() >= limit {
+                                return Err(SearchError::InvalidInput);
+                            }
+                            list.push(j);
+                        }
+                    }
+                }
+            }
+        }
+        if p.compiled_quirks && !counted {
+            list.pop();
+        }
+    }
+    start.push(list.len() as u32);
+    Ok(Neighbors {
+        order,
+        hashes,
+        cell_start,
+        cell_end,
+        start,
+        list,
+    })
+}
+
 /// RotationMatrixFromQuaternion: the three rows of the rotation matrix of the
 /// quaternion `q` = (w, x, y, z). The upstream function writes `0.5f`, so the
 /// constant is the exact float 0.5. The result is meaningful for a unit

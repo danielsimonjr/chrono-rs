@@ -126,7 +126,10 @@ pub extern "C" fn sparse_solve(
         return -1;
     }
     let method = match method {
-        0 if restart > 0 && n * restart.min(n).min(max_iterations) <= 4_000_000 => {
+        0 if restart > 0
+            && n * (restart.min(n).min(max_iterations) + 1)
+                <= crate::linear::ITERATIVE_LS_MAX_BASIS =>
+        {
             KrylovMethod::Gmres { restart }
         }
         1 => KrylovMethod::Bicgstab,

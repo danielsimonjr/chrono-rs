@@ -1,0 +1,48 @@
+sedan	Sedan_MultiLink	Name	s	Sedan_MultiLink
+sedan	Sedan_MultiLink	Type	s	Suspension
+sedan	Sedan_MultiLink	Template	s	MultiLink
+sedan	Sedan_MultiLink	Camber Angle (deg)	n	0
+sedan	Sedan_MultiLink	Toe Angle (deg)	n	0
+sedan	Sedan_MultiLink	Spindle|Mass	n	1.103
+sedan	Sedan_MultiLink	Spindle|COM	v	0,0.80000000000000004,0
+sedan	Sedan_MultiLink	Spindle|Inertia	v	0.00047800000000000002,0.00047800000000000002,0.00049600000000000002
+sedan	Sedan_MultiLink	Spindle|Radius	n	0.10000000000000001
+sedan	Sedan_MultiLink	Spindle|Width	n	0.029999999999999999
+sedan	Sedan_MultiLink	Upright|Mass	n	3.2010000000000001
+sedan	Sedan_MultiLink	Upright|COM	v	0,0.76000000000000001,0
+sedan	Sedan_MultiLink	Upright|Inertia	v	0.025000000000000001,0.0065300000000000002,0.028400000000000002
+sedan	Sedan_MultiLink	Upright|Radius	n	0.02
+sedan	Sedan_MultiLink	Upper Arm|Mass	n	4.7439999999999998
+sedan	Sedan_MultiLink	Upper Arm|COM	v	-0.014,0.48999999999999999,0.098000000000000004
+sedan	Sedan_MultiLink	Upper Arm|Inertia	v	0.023699999999999999,0.029399999999999999,0.0061199999999999996
+sedan	Sedan_MultiLink	Upper Arm|Radius	n	0.02
+sedan	Sedan_MultiLink	Upper Arm|Location Chassis Front	v	0.059999999999999998,0.39700000000000002,0.082000000000000003
+sedan	Sedan_MultiLink	Upper Arm|Location Chassis Back	v	-0.157,0.35799999999999998,0.062
+sedan	Sedan_MultiLink	Upper Arm|Location Upright	v	0.056000000000000001,0.71399999999999997,0.151
+sedan	Sedan_MultiLink	Lateral|Mass	n	1.9099999999999999
+sedan	Sedan_MultiLink	Lateral|COM	v	0.033000000000000002,0.44,-0.113
+sedan	Sedan_MultiLink	Lateral|Inertia	v	0.054300000000000001,0.054100000000000002,0.00027900000000000001
+sedan	Sedan_MultiLink	Lateral|Radius	n	0.02
+sedan	Sedan_MultiLink	Lateral|Location Chassis	v	0.035999999999999997,0.188,-0.13300000000000001
+sedan	Sedan_MultiLink	Lateral|Location Upright	v	0.029000000000000001,0.69199999999999995,-0.092999999999999999
+sedan	Sedan_MultiLink	Lateral|Universal Joint Axis Chassis	v	-0.021989999999999999,-0.105472,0.99417900000000003
+sedan	Sedan_MultiLink	Lateral|Universal Joint Axis Link	v	-0.97894999999999999,0.204099,0
+sedan	Sedan_MultiLink	Trailing Link|Mass	n	15.204000000000001
+sedan	Sedan_MultiLink	Trailing Link|COM	v	0.27900000000000003,0.54300000000000004,-0.13200000000000001
+sedan	Sedan_MultiLink	Trailing Link|Inertia	v	0.076200000000000004,0.52700000000000002,0.56699999999999995
+sedan	Sedan_MultiLink	Trailing Link|Radius	n	0.029999999999999999
+sedan	Sedan_MultiLink	Trailing Link|Location Chassis	v	0.72299999999999998,0.44900000000000001,-0.071999999999999995
+sedan	Sedan_MultiLink	Trailing Link|Location Upright	v	-0,0.71399999999999997,-0.156
+sedan	Sedan_MultiLink	Trailing Link|Universal Joint Axis Chassis	v	0.27200000000000002,0.96199999999999997,0
+sedan	Sedan_MultiLink	Trailing Link|Universal Joint Axis Link	v	0,0,1
+sedan	Sedan_MultiLink	Tierod|Location Chassis	v	-0.25700000000000001,0.17000000000000001,-0.11600000000000001
+sedan	Sedan_MultiLink	Tierod|Location Upright	v	-0.14399999999999999,0.71199999999999997,-0.056000000000000001
+sedan	Sedan_MultiLink	Spring|Location Chassis	v	0.18099999999999999,0.49099999999999999,0.11
+sedan	Sedan_MultiLink	Spring|Location Link	v	0.18099999999999999,0.41899999999999998,-0.16400000000000001
+sedan	Sedan_MultiLink	Spring|Free Length	n	0.33900000000000002
+sedan	Sedan_MultiLink	Spring|Spring Coefficient	n	167062
+sedan	Sedan_MultiLink	Spring|Preload	n	0
+sedan	Sedan_MultiLink	Shock|Location Chassis	v	0.17100000000000001,0.47799999999999998,0.315
+sedan	Sedan_MultiLink	Shock|Location Link	v	0.18099999999999999,0.51900000000000002,-0.16200000000000001
+sedan	Sedan_MultiLink	Shock|Damping Coefficient	n	15000
+sedan	Sedan_MultiLink	Axle|Inertia	n	0.16600000000000001

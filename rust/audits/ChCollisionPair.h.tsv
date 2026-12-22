@@ -1,0 +1,19 @@
+name	line	rust	js	evidence
+class ChCollisionPair	27	missing	missing	missing — Unused in Chrono. No other source includes this header.
+ChCollisionPair()	30	missing	missing	missing — Unused in Chrono. No other source includes this header.
+ChCollisionPair(mgeo1, mgeo2, mp1, mp2, mnormal, mreaction_cache)	40	missing	missing	missing — Unused in Chrono. No other source includes this header.
+ChCollisionPair(mgeo1, mgeo2)	52	missing	missing	missing — Unused in Chrono. No other source includes this header.
+Set	62	missing	missing	missing — Unused in Chrono. No other source includes this header.
+SwapGeometries	81	missing	missing	missing — Unused in Chrono. No other source includes this header.
+CacheFetchSpeedSolutionFromManifold	95	missing	missing	missing — No reaction cache in contact manifolds.
+CacheFetchPositionSolutionFromManifold	104	missing	missing	missing — No reaction cache in contact manifolds.
+CacheStoreSpeedSolutionIntoManifold	113	missing	missing	missing — No reaction cache in contact manifolds.
+CacheStorePositionSolutionIntoManifold	122	missing	missing	missing — No reaction cache in contact manifolds.
+geo1	132	missing	missing	missing — Unused in Chrono. No other source includes this header.
+geo2	133	missing	missing	missing — Unused in Chrono. No other source includes this header.
+p1	135	missing	missing	missing — Unused in Chrono. No other source includes this header.
+p2	136	missing	missing	missing — Unused in Chrono. No other source includes this header.
+normal	138	missing	missing	missing — Unused in Chrono. No other source includes this header.
+norm_dist	139	missing	missing	missing — Unused in Chrono. No other source includes this header.
+just_intersection	141	missing	missing	missing — Unused in Chrono. No other source includes this header.
+reactions_cache	144	missing	missing	missing — No reaction cache in contact manifolds.

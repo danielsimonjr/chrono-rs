@@ -1,18 +1,18 @@
 name	line	rust	js	evidence
-class CH_SENSOR_API ChFilterCameraExposureCorrect	30	missing: no exposure correction	missing: no exposure correction	missing: the filter fits a = a0 log2(1000 t) + a2 and b = b0 log2(1000 t) + b2 and corrects RGBA8 images; there is no Rust counterpart.
-ChFilterCameraExposureCorrect(float a0, float a1, float a2, float b0, float b1, float b2, float expsr_time	41	missing: no exposure correction	missing: no exposure correction	missing: no function to test.
-std::string name = "ChFilterCameraExposureCorrect")	42	missing: no filter names	missing: no filter names	missing: the name only labels the filter in the C++ graph.
-virtual void Apply()	45	missing: no exposure correction	missing: no exposure correction	missing: no function to test.
-virtual void Initialize(std::shared_ptr<ChSensor> pSensor, std::shared_ptr<SensorBuffer>& bufferInOut)	51	missing: not needed	missing: not needed	missing: no filter graph or device buffers; each Rust function takes and returns the image directly.
-float m_a0	54	missing: no exposure correction	missing: private state	missing: private state, see the public rows.
-float m_a1	55	missing: no exposure correction	missing: private state	missing: private state, see the public rows.
-float m_a2	56	missing: no exposure correction	missing: private state	missing: private state, see the public rows.
-float m_b0	57	missing: no exposure correction	missing: private state	missing: private state, see the public rows.
-float m_b1	58	missing: no exposure correction	missing: private state	missing: private state, see the public rows.
-float m_b2	59	missing: no exposure correction	missing: private state	missing: private state, see the public rows.
-float m_a	60	missing: no exposure correction	missing: private state	missing: private state, see the public rows.
-float m_b	61	missing: no exposure correction	missing: private state	missing: private state, see the public rows.
-float m_expsr_time	62	missing: no exposure correction	missing: private state	missing: private state, see the public rows.
+class CH_SENSOR_API ChFilterCameraExposureCorrect	30	rust/src/image/exposure.rs ExposureCorrect	exposureCorrect	rust/tests/sensor_formulas.rs exposure_correction_matches_the_kernels + rust/tests/sensor_formulas.mjs — Both kernels of image_ops.cu in f32 with the pixel order of the sums; the bytes of the 6 images match exactly.
+ChFilterCameraExposureCorrect(float a0, float a1, float a2, float b0, float b1, float b2, float expsr_time	41	rust/src/image/exposure.rs ExposureCorrect {a0, a1, a2, b0, b1, b2, time}	exposureCorrect {a0, a1, a2, b0, b1, b2, time}	rust/tests/sensor_formulas.rs exposure_correction_matches_the_kernels + rust/tests/sensor_formulas.mjs — Exposure time in seconds.
+std::string name = "ChFilterCameraExposureCorrect")	42	missing: no filter names	missing: no filter names	missing: names identify filters in the C++ graph only.
+virtual void Apply()	45	rust/src/image/exposure.rs ExposureCorrect::apply	exposureCorrect	rust/tests/sensor_formulas.rs exposure_correction_matches_the_kernels + rust/tests/sensor_formulas.mjs + rust/src/image/exposure.rs a_channel_without_mean_stays_or_saturates_when_compiled — A channel without values between 0.001 and 0.999 stays; the kernel divides 0 by 0 and fminf makes it 255, which compiled_quirks gives. The R8 branch passes a gray buffer to the RGBA kernel, which reads four bytes per pixel past the end (ChFilterCameraExposure.cpp:47); Rust takes RGBA8 only.
+virtual void Initialize(std::shared_ptr<ChSensor> pSensor, std::shared_ptr<SensorBuffer>& bufferInOut)	51	rust/src/image/exposure.rs ExposureCorrect::coefficients	exposureCorrect	rust/tests/sensor_formulas.rs exposure_correction_matches_the_kernels + rust/tests/sensor_formulas.mjs — The gain a and the offset b in f32; buffer checks are not needed. The R8 buffer path is not ported: ChFilterCameraExposure.cpp:61-63 hands an R8 buffer to the RGBA8 kernels, which index 4 bytes per pixel (image_ops.cu:333-335, 408-410) and read and write past the end of the buffer.
+float m_a0	54	rust/src/image/exposure.rs ExposureCorrect::a0	exposureCorrect a0	rust/tests/sensor_formulas.rs exposure_correction_matches_the_kernels + rust/tests/sensor_formulas.mjs
+float m_a1	55	rust/src/image/exposure.rs ExposureCorrect::a1	exposureCorrect a1	rust/tests/sensor_formulas.rs exposure_correction_matches_the_kernels + rust/tests/sensor_formulas.mjs
+float m_a2	56	rust/src/image/exposure.rs ExposureCorrect::a2	exposureCorrect a2	rust/tests/sensor_formulas.rs exposure_correction_matches_the_kernels + rust/tests/sensor_formulas.mjs
+float m_b0	57	rust/src/image/exposure.rs ExposureCorrect::b0	exposureCorrect b0	rust/tests/sensor_formulas.rs exposure_correction_matches_the_kernels + rust/tests/sensor_formulas.mjs
+float m_b1	58	rust/src/image/exposure.rs ExposureCorrect::b1	exposureCorrect b1	rust/tests/sensor_formulas.rs exposure_correction_matches_the_kernels + rust/tests/sensor_formulas.mjs
+float m_b2	59	rust/src/image/exposure.rs ExposureCorrect::b2	exposureCorrect b2	rust/tests/sensor_formulas.rs exposure_correction_matches_the_kernels + rust/tests/sensor_formulas.mjs
+float m_a	60	rust/src/image/exposure.rs ExposureCorrect::coefficients	missing: computed per call	rust/tests/sensor_formulas.rs exposure_correction_matches_the_kernels + rust/tests/sensor_formulas.mjs
+float m_b	61	rust/src/image/exposure.rs ExposureCorrect::coefficients	missing: computed per call	rust/tests/sensor_formulas.rs exposure_correction_matches_the_kernels + rust/tests/sensor_formulas.mjs
+float m_expsr_time	62	rust/src/image/exposure.rs ExposureCorrect::time	exposureCorrect time	rust/tests/sensor_formulas.rs exposure_correction_matches_the_kernels + rust/tests/sensor_formulas.mjs
 std::shared_ptr<SensorDeviceRGBA8Buffer> m_rgba8InOut	63	missing: not needed	missing: not needed	missing: shared device buffer of the filter graph; the Rust functions take slices.
 std::shared_ptr<SensorDeviceR8Buffer> m_r8InOut	64	missing: not needed	missing: not needed	missing: shared device buffer of the filter graph; the Rust functions take slices.
 CUstream m_cuda_stream	65	missing: not needed	missing: not needed	missing: CUDA stream handle; the Rust filters run synchronously.

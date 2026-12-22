@@ -19,10 +19,11 @@
 //! The shader evaluates CfdCalcRHS_D without the consistent operators, so a
 //! parameter set with either consistency flag is rejected.
 use super::{
+    boundary,
     cfd::{self, Rates},
     crm::Viscosity,
     shifting::{self, Method},
-    Kernel,
+    Eos, Kernel,
 };
 use crate::{dem::device::DeviceError, math::Vec3};
 
@@ -96,19 +97,10 @@ pub fn pack(
     list: &[u32],
 ) -> Result<Setup, DeviceError> {
     let n = s.position.len();
-    if n == 0 || s.velocity.len() != n || s.rho_pres_mu.len() != n || start.len() != n + 1 {
+    if n == 0 || s.velocity.len() != n || s.rho_pres_mu.len() != n {
         return Err(DeviceError::Size("SPH marker arrays"));
     }
-    // Indices and offsets travel as f32, which is exact up to 2^24.
-    let limit = 1 << 24;
-    if n + 1 + list.len() > limit
-        || start.windows(2).any(|w| w[0] > w[1])
-        || start[n] as usize != list.len()
-        || list.iter().any(|&j| j as usize >= n)
-        || (0..n).any(|i| list.get(start[i] as usize) != Some(&(i as u32)))
-    {
-        return Err(DeviceError::Size("SPH neighbor lists"));
-    }
+    check_lists(n, start, list)?;
     if !p.valid() || p.consistent_gradient || p.consistent_laplacian {
         return Err(DeviceError::Range("SPH fluid parameters"));
     }
@@ -162,35 +154,159 @@ pub fn pack(
     for (out, x) in parameters.iter_mut().zip(q) {
         *out = narrow(x, "SPH parameters")?;
     }
-    let vectors = |v: &[Vec3], what| -> Result<Vec<f32>, DeviceError> {
-        let mut out = Vec::with_capacity(4 * v.len());
-        for x in v {
-            out.extend([
-                narrow(x.x, what)?,
-                narrow(x.y, what)?,
-                narrow(x.z, what)?,
-                0.,
-            ]);
-        }
-        Ok(out)
-    };
-    let mut rho_pres_mu = Vec::with_capacity(4 * n);
-    for r in s.rho_pres_mu {
-        if r[0] <= 0. {
-            return Err(DeviceError::Range("SPH marker densities"));
-        }
-        for x in r {
-            rho_pres_mu.push(narrow(*x, "SPH marker densities")?);
-        }
-    }
     Ok(Setup {
         count: n,
         parameters,
         position: vectors(s.position, "SPH marker positions")?,
         velocity: vectors(s.velocity, "SPH marker velocities")?,
-        rho_pres_mu,
+        rho_pres_mu: rho_pres_mu(s.rho_pres_mu)?,
         neighbors: start.iter().chain(list).map(|&k| k as f32).collect(),
     })
+}
+
+/// The neighbor lists of `n` markers: `n + 1` nondecreasing offsets, indices
+/// below `n` and each list headed by its marker. Indices and offsets travel as
+/// f32, which is exact up to 2^24.
+fn check_lists(n: usize, start: &[u32], list: &[u32]) -> Result<(), DeviceError> {
+    if start.len() != n + 1
+        || n + 1 + list.len() > 1 << 24
+        || start.windows(2).any(|w| w[0] > w[1])
+        || start[n] as usize != list.len()
+        || list.iter().any(|&j| j as usize >= n)
+        || (0..n).any(|i| list.get(start[i] as usize) != Some(&(i as u32)))
+    {
+        return Err(DeviceError::Size("SPH neighbor lists"));
+    }
+    Ok(())
+}
+
+fn vectors(v: &[Vec3], what: &'static str) -> Result<Vec<f32>, DeviceError> {
+    let mut out = Vec::with_capacity(4 * v.len());
+    for x in v {
+        out.extend([
+            narrow(x.x, what)?,
+            narrow(x.y, what)?,
+            narrow(x.z, what)?,
+            0.,
+        ]);
+    }
+    Ok(out)
+}
+
+fn rho_pres_mu(r: &[[f64; 4]]) -> Result<Vec<f32>, DeviceError> {
+    let mut out = Vec::with_capacity(4 * r.len());
+    for r in r {
+        if r[0] <= 0. {
+            return Err(DeviceError::Range("SPH marker densities"));
+        }
+        for x in r {
+            out.push(narrow(*x, "SPH marker densities")?);
+        }
+    }
+    Ok(out)
+}
+
+/// The inputs of the boundary kernels `kernelSupport` and `boundary`: a
+/// [Setup] (bindings 0 to 4) and three vec4 values per marker for binding 7
+/// (stress diagonal, stress off-diagonal, boundary acceleration).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BoundarySetup {
+    pub setup: Setup,
+    pub extra: Vec<f32>,
+}
+
+/// Pack a marker state for the boundary kernels of [boundary], with the
+/// method and problem in the parameters. A driver dispatches
+/// `kernelSupport` (writing `count` vec4 values to binding 8) for the Holmes
+/// method, then `boundary`, which writes `4 count` vec4 values to binding 9
+/// for [boundary_state]. The checks are those of [pack].
+pub fn pack_boundary(
+    p: &boundary::Params,
+    method: boundary::Method,
+    problem: boundary::Problem,
+    m: &boundary::Markers,
+    start: &[u32],
+    list: &[u32],
+) -> Result<BoundarySetup, DeviceError> {
+    let n = m.position.len();
+    let sizes = [
+        m.velocity.len(),
+        m.rho_pres_mu.len(),
+        m.tau_diag.len(),
+        m.tau_off.len(),
+        m.acceleration.len(),
+    ];
+    if n == 0 || sizes.iter().any(|&k| k != n) {
+        return Err(DeviceError::Size("SPH marker arrays"));
+    }
+    check_lists(n, start, list)?;
+    let mut q = [0.; PARAMETERS];
+    q[0] = p.h;
+    q[1] = p.h_multiplier;
+    q[4] = p.rho0;
+    q[6] = p.sound_speed;
+    q[8] = p.eps_min_dis;
+    q[11] = n as f64;
+    q[12] = kernel_code(p.kernel);
+    q[16..19].copy_from_slice(&[p.gravity.x, p.gravity.y, p.gravity.z]);
+    q[20..23].copy_from_slice(&[p.periods.x, p.periods.y, p.periods.z]);
+    q[24] = f64::from(u8::from(p.eos == Eos::Isothermal));
+    q[25] = p.base_pressure;
+    q[26] = f64::from(u8::from(method == boundary::Method::Holmes));
+    q[27] = f64::from(u8::from(problem == boundary::Problem::Crm));
+    let mut parameters = [0_f32; PARAMETERS];
+    for (out, x) in parameters.iter_mut().zip(q) {
+        *out = narrow(x, "SPH boundary parameters")?;
+    }
+    let mut extra = Vec::with_capacity(12 * n);
+    for i in 0..n {
+        for v in [m.tau_diag[i], m.tau_off[i], m.acceleration[i]] {
+            extra.extend(vectors(&[v], "SPH boundary stress or acceleration")?);
+        }
+    }
+    Ok(BoundarySetup {
+        setup: Setup {
+            count: n,
+            parameters,
+            position: vectors(m.position, "SPH marker positions")?,
+            velocity: vectors(m.velocity, "SPH marker velocities")?,
+            rho_pres_mu: rho_pres_mu(m.rho_pres_mu)?,
+            neighbors: start.iter().chain(list).map(|&k| k as f32).collect(),
+        },
+        extra,
+    })
+}
+
+/// The new state of every marker from the first `16 count` floats of the
+/// output of `boundary`. A non-finite value fails.
+pub fn boundary_state(
+    readback: &[f32],
+    count: usize,
+) -> Result<Vec<boundary::Output>, DeviceError> {
+    let v = |x: &[f32]| Vec3::new(f64::from(x[0]), f64::from(x[1]), f64::from(x[2]));
+    Ok(values(readback, 16, count, "SPH boundary readback")?
+        .as_chunks::<16>()
+        .0
+        .iter()
+        .map(|r| boundary::Output {
+            velocity: v(&r[0..3]),
+            density: f64::from(r[4]),
+            pressure: f64::from(r[5]),
+            tau_diag: v(&r[8..11]),
+            tau_off: v(&r[12..15]),
+        })
+        .collect())
+}
+
+/// The kernel support sums (all, same code) of every marker from the first
+/// `4 count` floats of the output of `kernelSupport`.
+pub fn kernel_support(readback: &[f32], count: usize) -> Result<Vec<[f64; 2]>, DeviceError> {
+    Ok(values(readback, 4, count, "SPH support readback")?
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|r| [f64::from(r[0]), f64::from(r[1])])
+        .collect())
 }
 
 // The first `width * count` floats of a readback.

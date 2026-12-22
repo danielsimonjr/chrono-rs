@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+ChLoader	26	rust/src/element_load.rs Gravity, Pressure; rust/src/beam/euler/recovery.rs Motion::distributed_load	createElementLoads + beam.distributedLoad	rust/tests/fea_element_load.rs + rust/tests/fea_element_load.mjs; rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Concrete loaders are plain values; Q is the return value.
+ComputeQ(state_x,state_w)	32	rust/src/element_load.rs Gravity::tetra_forces, Pressure::tetra_face_forces	tetraGravity + tetraPressure	rust/tests/fea_element_load.rs + rust/tests/fea_element_load.mjs — Evaluated at the passed positions; no stored state to override.
+GetLoadable()	37	missing	missing	missing — No loader object: each Rust loader is a value type evaluated by a function of the loadable state.
+IsStiff()	39	rust/src/element_load.rs Pressure::stiff	missing	rust/tests/fea_element_load.rs — Default false; only the pressure loader stores the flag.

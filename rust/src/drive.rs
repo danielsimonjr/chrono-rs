@@ -1,5 +1,7 @@
 //! Velocity constraints following ChLinkMotorRotationSpeed,
-//! ChLinkMotorLinearSpeed, ChLinkLockBrake, ChLinkLockGear and ChLinkMateRackPinion.
+//! ChLinkMotorLinearSpeed, ChLinkLockBrake and ChLinkMateRackPinion, and a speed
+//! ratio between two bodies (the kinematics of ChLinkLockGear without its contact
+//! geometry, which `Joint::lock_gear` has).
 //! A drive contributes one scalar equation. Add a revolute or prismatic
 //! joint separately to constrain the remaining degrees of freedom.
 

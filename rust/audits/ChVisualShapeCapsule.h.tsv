@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+class ChApi ChVisualShapeCapsule	27	rust/src/render/model.rs Shape::Capsule	createRenderScene.shape capsule	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Equal buffers for h = 2 r. Other sizes keep hemispheres.
+ChVisualShapeCapsule()	29	missing	missing	missing — No empty capsule.
+ChVisualShapeCapsule(double radius, double height)	30	rust/src/render/model.rs Shape::Capsule	createRenderScene.shape capsule	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Radius and length of the cylinder part.
+ChVisualShapeCapsule(const ChCapsule& cap)	31	missing	missing	missing — No geometry object argument.
+~ChVisualShapeCapsule()	33	missing	missing	missing — Managed by Rust and JS lifetimes.
+GetGeometry	36	missing	missing	missing — No geometry object.
+GetRadius	39	rust/src/render/model.rs Shape::Capsule	missing	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Variant field radius.
+GetHeight	42	rust/src/render/model.rs Shape::Capsule	missing	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Variant field height.
+GetLength	45	missing	missing	missing — Total length is not stored.
+GetBoundingBox	48	missing	missing	missing — No shape bounds getter.
+ArchiveOut	51	missing	missing	missing — Visual asset serialization.
+ArchiveIn	54	missing	missing	missing — Visual asset deserialization.

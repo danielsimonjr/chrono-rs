@@ -181,6 +181,7 @@ pub fn camera(run: &Run, scale: usize) -> ColorCamera {
     };
     camera.indirect = p[8] != 0.;
     // phys_cam_raygen.cu ignores its parameter `use_fog`.
-    camera.fog = p[9] != 0. || run.sensor == 7;
+    camera.fog = p[9] != 0.;
+    camera.compiled_quirks = run.sensor == 7;
     camera
 }

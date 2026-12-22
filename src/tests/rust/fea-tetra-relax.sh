@@ -5,6 +5,8 @@
 # Vectors use xyz in node order. The two six-vectors are raw element B-matrix
 # order (xx, yy, zz, xy, yz, xz), with engineering shear strain.
 # Cases 0..4: stretch, quarter turn, shear, translation and a combination.
+# Cases 5 and 6 invert the element: a mirror in X and an exchange of the
+# positions of nodes 1 and 2. UpdateRotation negates the reflection.
 # Phases 0..2: prescribed positions, same positions after Relax, further motion.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
@@ -62,7 +64,14 @@ void run(int trial) {
             p = ChVector3d(-p.y(), p.x(), p.z());
         if (trial == 3 || trial == 4)
             p += ChVector3d(.5, -.25, .75);
+        if (trial == 5)
+            p.x() = -1.125 * p.x();
         node->SetPos(p);
+    }
+    if (trial == 6) {
+        const auto p1 = nodes[1]->GetPos();
+        nodes[1]->SetPos(nodes[2]->GetPos() * 1.25);
+        nodes[2]->SetPos(p1);
     }
     for (int phase = 0; phase < 3; ++phase) {
         if (phase == 1)
@@ -82,7 +91,7 @@ void run(int trial) {
             throw std::runtime_error("Invalid tetrahedron result");
         // A relaxed quarter turn still uses the original inverse for the
         // corotating frame, while the displacement subtracts the live X0.
-        if (phase == 1 && ((trial == 0 || trial == 3) ? force.norm() > 1e-9 : force.norm() < 1e-6))
+        if (phase == 1 && trial < 5 && ((trial == 0 || trial == 3) ? force.norm() > 1e-9 : force.norm() < 1e-6))
             throw std::runtime_error("Unexpected relaxed force");
 
         if (trial == 1 && phase == 1 && (strain(0) != 1. || strain(1) != 1. ||
@@ -109,7 +118,7 @@ void run(int trial) {
 
 int main() {
     std::cout << std::setprecision(17);
-    for (int trial = 0; trial < 5; ++trial)
+    for (int trial = 0; trial < 7; ++trial)
         run(trial);
 }
 CPP

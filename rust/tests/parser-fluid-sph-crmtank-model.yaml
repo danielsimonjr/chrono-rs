@@ -1,0 +1,11 @@
+chrono-version: 11.0
+model:
+  physics_problem: CRM
+  geometry_type: CARTESIAN
+  wave_tank:
+    type: PISTON
+    tank_dimensions: [2, 0.25, 0.5]
+    water_depth: 0.25
+    actuation_function:
+      type: CONSTANT
+      value: 0

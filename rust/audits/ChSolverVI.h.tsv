@@ -1,0 +1,3 @@
+name	line	rust	js	evidence
+class ChApi ChSolverVI : public ChSolver	46	rust/src/chrono_archive/casting.rs CastingMap (ChSolverVI to ChSolver registration)	createArchiveRegistry casts	rust/tests/core_casting.rs + rust/tests/core_casting.mjs — Replays core-casting.sh: ChSolverPSOR casts through ChIterativeSolverVI and ChSolverVI to ChSolver. No Rust base type.
+virtual ~ChSolverVI()	48	missing	missing	missing — Managed by Rust ownership or Wasm lifetime.

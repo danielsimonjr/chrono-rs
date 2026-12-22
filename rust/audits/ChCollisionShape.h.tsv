@@ -1,0 +1,38 @@
+name	line	rust	js	evidence
+class ChApi ChCollisionShape	28	rust/src/collision/prims.rs ConvexShape	collideConvex	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Closed enum of narrowphase shapes. A simulated body holds one shape in rust/src/physics.rs Body.
+enum Type	31	rust/src/collision/prims.rs ConvexShape	collideConvex type	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs + rust/tests/exchange_text.rs — The variant is the type. rust/src/chrono_io/utils.rs CollisionShape writes the numeric codes.
+SPHERE	32	rust/src/collision/prims.rs ConvexShape::Sphere	collidePrimitives type sphere	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Code 0.
+ELLIPSOID	33	rust/src/collision/prims.rs ConvexShape::Ellipsoid	collideConvex type ellipsoid	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — MPR only.
+BOX	34	rust/src/collision/prims.rs ConvexShape::Box	collidePrimitives type box	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Code 2.
+ROUNDEDBOX	35	rust/src/collision/prims.rs ConvexShape::RoundedBox	collidePrimitives type roundedBox	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Code 3.
+CYLINDER	36	rust/src/collision/prims.rs ConvexShape::Cylinder	collidePrimitives type cylinder	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Code 4.
+ROUNDEDCYL	37	rust/src/collision/prims.rs ConvexShape::RoundedCylinder	collidePrimitives type roundedCylinder	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Code 5.
+CAPSULE	38	rust/src/collision/prims.rs ConvexShape::Capsule	collidePrimitives type capsule	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Code 6.
+CONVEXHULL	39	rust/src/collision/prims.rs ConvexShape::ConvexHull	collideConvex type hull	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — MPR only. At most 4096 points.
+TRIANGLEMESH	40	rust/src/physics.rs Body.mesh	createSystem.addBody mesh	rust/tests/mesh_contact.rs + rust/tests/mesh_contact.mjs — Body collider only. The narrowphase maps it to ConvexShape::Other.
+BARREL	41	missing	missing	missing — No barrel collision shape.
+POINT	42	missing	missing	missing — No point collision shape.
+SEGMENT	43	missing	missing	missing — No segment collision shape.
+TRIANGLE	44	rust/src/collision/prims.rs ConvexShape::Triangle	collidePrimitives type triangle	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Global vertices. The pose is ignored.
+CONNECTEDTRIANGLE	45	rust/src/geometry/mesh.rs CollisionMesh	createSystem.addBody mesh	rust/tests/mesh_contact.rs + rust/tests/mesh_contact.mjs — Faces of a welded mesh. No per-triangle shape.
+CONE	46	rust/src/collision/prims.rs ConvexShape::Cone	collideConvex type cone	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — MPR only.
+TETRAHEDRON	47	rust/src/collision/prims.rs ConvexShape::Tetrahedron	collideConvex type tetrahedron	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — MPR only. Global nodes.
+PATH2D	48	missing	missing	missing — No 2D path collision.
+SEGMENT2D	49	missing	missing	missing — No 2D path collision.
+ARC2D	50	missing	missing	missing — No 2D path collision.
+UNKNOWN_SHAPE	51	rust/src/collision/prims.rs ConvexShape::Other	collideConvex type other	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Code 19. Also stands for every type without a narrowphase routine.
+ChCollisionShape(Type type = Type::UNKNOWN_SHAPE)	54	missing	missing	missing — No untyped shape object.
+ChCollisionShape(Type type, std::shared_ptr<ChContactMaterial> material)	55	missing	missing	missing — Shapes carry no material. rust/src/physics.rs Body.material applies to the body.
+~ChCollisionShape()	56	missing	missing	missing — Managed by Rust and JS lifetimes.
+GetType	58	rust/src/collision/prims.rs ConvexShape	collideConvex type	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Match on the variant.
+GetMaterial	60	rust/src/physics.rs Body.material	createSystem.surfaceSettings	rust/tests/materials.rs + rust/tests/mesh_contact.mjs — Per body, not per shape.
+GetContactMethod	61	rust/src/physics.rs System::smc	createSystem.smc	rust/tests/body_applied.rs + rust/tests/body_applied.mjs — Chosen per system. Some selects SMC, None NSC.
+GetBoundingBox	65	rust/src/physics/collision_bounds.rs System::model_bounds	createSystem.modelBounds	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Local bounds with local true. The shape is centered on the reference frame.
+SetMutable	71	missing	missing	missing — No mutable flag.
+IsMutable	74	missing	missing	missing — No mutable flag.
+SetParentShape	79	missing	missing	missing — No compound shapes with parents.
+GetParentShape	83	missing	missing	missing — No compound shapes with parents.
+ArchiveOut	86	missing	missing	missing — No collision shape archive output.
+ArchiveIn	89	missing	missing	missing — No collision shape archive input.
+GetTypeAsString	92	missing	missing	missing — No type name function. JS uses lower-case type strings as input.
+ReportUnsupported	97	missing	missing	missing — No warning. Unsupported shapes yield no contact or handled false.

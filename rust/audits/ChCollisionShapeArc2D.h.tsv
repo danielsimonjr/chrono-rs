@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+class ChApi ChCollisionShapeArc2D	28	missing	missing	missing — No 2D arc collision shape. rust/src/line_path.rs Piece::Arc is geometry only.
+ChCollisionShapeArc2D()	30	missing	missing	missing — No 2D arc collision shape.
+ChCollisionShapeArc2D(material, arc, sweep_radius)	31	missing	missing	missing — No 2D arc collision shape.
+~ChCollisionShapeArc2D()	33	missing	missing	missing — Managed by Rust and JS lifetimes.
+GetGeometry	36	missing	missing	missing — No 2D arc collision shape.
+GetSweepRadius	39	missing	missing	missing — No 2D arc collision shape.
+ArchiveOut	42	missing	missing	missing — No collision shape archive output.
+ArchiveIn	45	missing	missing	missing — No collision shape archive input.

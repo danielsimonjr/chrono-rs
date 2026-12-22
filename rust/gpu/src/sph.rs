@@ -5,8 +5,9 @@ use crate::{Error, Gpu, Kernel};
 use chrono_rs::{
     math::Vec3,
     sph::{
+        boundary::{self, Markers, Method, Output, Problem},
         cfd::{self, Rates},
-        device::{self, Setup, PARAMETERS},
+        device::{self, BoundarySetup, Setup, PARAMETERS},
         shifting,
     },
 };
@@ -186,6 +187,160 @@ impl Sph {
         self.gpu.dispatch(pipeline, bindings, self.groups)?;
         Ok(device::shifts(
             &self.read(&self.shifts, 4 * self.count)?,
+            self.count,
+        )?)
+    }
+}
+
+/// The boundary kernels of `sph.wgsl` on a GPU: calcKernelSupport_D and the
+/// Adami or Holmes extrapolation onto the boundary markers, the GPU form of
+/// [chrono_rs::sph::boundary::apply]. Values enter and leave in f64.
+///
+/// # Precision
+///
+/// Every result is a weighted mean over the fluid neighbors. Its f32 error
+/// stays within 32 roundings of the mean of the magnitudes of the terms,
+/// each weighted with w + W(0) rather than w because a kernel value near the
+/// edge of the support has an error of a few roundings of W(0)
+/// (`tests/sph_boundary.rs` states the bound), plus the rounding of the
+/// inputs to f32.
+#[derive(Debug)]
+pub struct SphBoundary {
+    gpu: Gpu,
+    count: usize,
+    groups: u32,
+    holmes: bool,
+    support_pass: (ComputePipeline, BindGroup),
+    boundary_pass: (ComputePipeline, BindGroup),
+    support: Buffer,
+    output: Buffer,
+    readback: Buffer,
+}
+
+impl SphBoundary {
+    /// Upload a state for one method and problem. `start` holds the `n + 1`
+    /// offsets of the neighbor lists in `list`, and each list starts with the
+    /// marker itself.
+    pub fn new(
+        gpu: &Gpu,
+        p: &boundary::Params,
+        method: Method,
+        problem: Problem,
+        markers: &Markers,
+        start: &[u32],
+        list: &[u32],
+    ) -> Result<Self, Error> {
+        let BoundarySetup { setup, extra } =
+            device::pack_boundary(p, method, problem, markers, start, list)?;
+        let count = setup.count;
+        let limits = gpu.device().limits();
+        let largest = 4 * setup.neighbors.len().max(16 * count);
+        if largest as u64 > limits.max_storage_buffer_binding_size
+            || setup.groups() > limits.max_compute_workgroups_per_dimension as usize
+        {
+            return Err(Error::TooLarge("SPH marker or neighbor count"));
+        }
+        let kernel = |entry| {
+            gpu.pipeline(Kernel {
+                source: SOURCE,
+                entry,
+            })
+        };
+        let uniform = gpu.buffer(
+            4 * PARAMETERS as u64,
+            BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        )?;
+        gpu.write(&uniform, 0, &setup.parameters)?;
+        let [position, velocity, rho_pres_mu, neighbors, extra] = [
+            &setup.position,
+            &setup.velocity,
+            &setup.rho_pres_mu,
+            &setup.neighbors,
+            &extra,
+        ]
+        .map(|v| gpu.upload(v));
+        let (position, velocity, rho_pres_mu, neighbors, extra) =
+            (position?, velocity?, rho_pres_mu?, neighbors?, extra?);
+        let storage = BufferUsages::STORAGE | BufferUsages::COPY_DST | BufferUsages::COPY_SRC;
+        let support = gpu.buffer(16 * count as u64, storage)?;
+        let output = gpu.buffer(64 * count as u64, storage)?;
+        let readback = gpu.buffer(
+            64 * count as u64,
+            BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+        )?;
+        let pipeline = kernel("kernelSupport")?;
+        let bindings = gpu.bind(
+            &pipeline,
+            &[
+                (0, &uniform),
+                (1, &position),
+                (3, &rho_pres_mu),
+                (4, &neighbors),
+                (8, &support),
+            ],
+        )?;
+        let support_pass = (pipeline, bindings);
+        let pipeline = kernel("boundary")?;
+        let bindings = gpu.bind(
+            &pipeline,
+            &[
+                (0, &uniform),
+                (1, &position),
+                (2, &velocity),
+                (3, &rho_pres_mu),
+                (4, &neighbors),
+                (7, &extra),
+                (8, &support),
+                (9, &output),
+            ],
+        )?;
+        Ok(Self {
+            gpu: gpu.clone(),
+            count,
+            groups: setup.groups() as u32,
+            holmes: method == Method::Holmes,
+            support_pass,
+            boundary_pass: (pipeline, bindings),
+            support,
+            output,
+            readback,
+        })
+    }
+
+    /// The number of markers.
+    pub fn count(&self) -> usize {
+        self.count
+    }
+
+    fn read(&self, buffer: &Buffer, floats: usize) -> Result<Vec<f32>, Error> {
+        self.gpu.submit(|encoder| {
+            encoder.copy_buffer_to_buffer(buffer, 0, &self.readback, 0, 4 * floats as u64);
+        })?;
+        self.gpu.read(&self.readback, floats)
+    }
+
+    /// calcKernelSupport_D for every marker: the sums over all markers and
+    /// over markers of the same code.
+    pub fn support(&self) -> Result<Vec<[f64; 2]>, Error> {
+        let (pipeline, bindings) = &self.support_pass;
+        self.gpu.dispatch(pipeline, bindings, self.groups)?;
+        Ok(device::kernel_support(
+            &self.read(&self.support, 4 * self.count)?,
+            self.count,
+        )?)
+    }
+
+    /// The boundary kernel on every marker (after the support sums for the
+    /// Holmes method). Fluid markers keep their state.
+    pub fn apply(&self) -> Result<Vec<Output>, Error> {
+        if self.holmes {
+            let (pipeline, bindings) = &self.support_pass;
+            self.gpu.dispatch(pipeline, bindings, self.groups)?;
+        }
+        let (pipeline, bindings) = &self.boundary_pass;
+        self.gpu.dispatch(pipeline, bindings, self.groups)?;
+        Ok(device::boundary_state(
+            &self.read(&self.output, 16 * self.count)?,
             self.count,
         )?)
     }

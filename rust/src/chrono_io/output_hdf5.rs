@@ -14,9 +14,28 @@
 //! of the second set replace the first ones, and a shorter second set is read past
 //! its end. Here every set's records are kept by default; [OutputHdf5::compiled_quirks]
 //! reproduces the overwrite and refuses the shorter set.
-use super::output::{Channel, Components, OutputError, OutputMode, Series};
+//!
+//! A `FRAMES` write is refused with [OutputError::Size] when the file would pass
+//! [MAX_BYTES], counted as [GROUP_BYTES] per group, [OBJECT_BYTES] per data set and
+//! attribute,
+//! [MEMBER_BYTES] per member of a record type, and the record and name bytes, on top
+//! of the size of the empty file; that count is not below the size of the finished
+//! file.
+use super::output::{check_size, Channel, Components, OutputError, OutputMode, Series};
 use crate::hdf5::write::{check_name, Writer};
 use crate::hdf5::Error;
+
+/// Largest `FRAMES` file, in bytes, as counted by [OBJECT_BYTES].
+pub const MAX_BYTES: usize = 16 * 1024 * 1024;
+/// Bytes counted for each group of a `FRAMES` write: object header, local heap,
+/// B-tree node and the symbol table entry in its parent.
+pub const GROUP_BYTES: usize = 1024;
+/// Bytes counted for each data set and attribute of a `FRAMES` write: object header
+/// or attribute message and the symbol table entry.
+pub const OBJECT_BYTES: usize = 256;
+/// Bytes counted for each member of a record type: name, offset, dimensions and the
+/// member's `f64` or `i32` type, written in the data set header.
+pub const MEMBER_BYTES: usize = 80;
 
 /// An HDF5 output database. [OutputHdf5::finish] returns the file bytes.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,6 +44,8 @@ pub struct OutputHdf5 {
     writer: Writer,
     series: Series,
     quirks: bool,
+    /// Bytes counted for the empty file and the `FRAMES` written so far.
+    used: usize,
 }
 
 const BODY: [&str; 8] = ["id", "x", "y", "z", "e0", "e1", "e2", "e3"];
@@ -64,11 +85,14 @@ impl OutputHdf5 {
         for g in groups {
             let _ = writer.create_group(g);
         }
+        // The count starts at the bytes of the file with its top groups.
+        let used = writer.finish().len();
         Self {
             mode,
             writer,
             series: Series::default(),
             quirks: false,
+            used,
         }
     }
 
@@ -90,6 +114,7 @@ impl OutputHdf5 {
         sets: &[&Components],
         channels: &[Channel],
     ) -> Result<(), OutputError> {
+        check_size(sets, channels)?;
         if self.mode == OutputMode::Series {
             return self.series.record(time, sets, channels);
         }
@@ -263,6 +288,24 @@ impl OutputHdf5 {
         {
             return Err(Error::Format("channel name").into());
         }
+        let groups = 1 + usize::from(!channels.is_empty());
+        let objects = 1 + datasets.len() + 2 * channels.len();
+        let bytes = groups * GROUP_BYTES
+            + objects * OBJECT_BYTES
+            + datasets
+                .iter()
+                .map(|(name, names, rows)| {
+                    name.len() + names.len() * (MEMBER_BYTES + 8 * rows.len())
+                })
+                .sum::<usize>()
+            + channels
+                .iter()
+                .map(|c| c.name.len() + c.units.len() + 8)
+                .sum::<usize>();
+        if self.used + bytes > MAX_BYTES {
+            return Err(OutputError::Size);
+        }
+        self.used += bytes;
         // Every name is checked: the insertions below cannot fail.
         self.writer.create_group(&group)?;
         self.writer.attribute_f64(&group, "Timestamp", time)?;

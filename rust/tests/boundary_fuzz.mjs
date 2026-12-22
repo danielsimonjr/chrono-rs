@@ -381,10 +381,12 @@ function snapshot(exports) {
 // A call reports a rejection with false (0), -1, 0 items or NaN. A float result is a rejection only when it is NaN,
 // and the constructors (add_*) return the index 0 of the first item.
 const CONSTRUCTOR = /^(add|new|create|push|register|install|open|begin|build|make)_|_(add|new|create|install)(_|$)/;
+// These exports return a count and change the state on success: 0 is a valid result, only -1 refuses.
+const COUNT = new Set(["collision_proximities"]);
 const rejected = (call, env, r) => {
     if (typeof r === "number" && Number.isNaN(r)) return true;
     if (env.resultTypes.get(call.name) !== I32) return false;
-    return r === -1 || (r === 0 && !CONSTRUCTOR.test(call.name));
+    return r === -1 || (r === 0 && !CONSTRUCTOR.test(call.name) && !COUNT.has(call.name));
 };
 
 // Position, velocity, orientation and spin of the bodies of the system scene must stay finite.

@@ -50,9 +50,22 @@ fn transform(k: &[f64], l: &[f64], n: usize) -> Result<Vec<f64>, LinearError> {
     Ok(a)
 }
 
+/// Eigenvectors of the symmetric row-major `n × n` matrix `a` as rows, and the
+/// indices of its eigenvalues in ascending order (a stable sort, NaN last). The
+/// sweeps leave the eigenvalue `i` in `a[i * n + i]`.
+pub(crate) fn ascending_eigen(
+    a: &mut [f64],
+    n: usize,
+) -> Result<(Vec<f64>, Vec<usize>), LinearError> {
+    let vectors = diagonalize(a, n)?;
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&i, &j| a[i * n + i].total_cmp(&a[j * n + j]));
+    Ok((vectors, order))
+}
+
 // Cyclic symmetric Jacobi sweeps. Store eigenvectors as rows for contiguous
 // access when rotating a pair or back-substituting an individual mode.
-pub(crate) fn diagonalize(a: &mut [f64], n: usize) -> Result<Vec<f64>, LinearError> {
+fn diagonalize(a: &mut [f64], n: usize) -> Result<Vec<f64>, LinearError> {
     let mut vectors = vec![0.0; a.len()];
     for i in 0..n {
         vectors[i * n + i] = 1.0;
@@ -119,9 +132,7 @@ pub fn modes(stiffness: &[f64], mass: &[f64], count: usize) -> Result<Vec<Mode>,
             *v /= scale;
         }
     }
-    let vectors = diagonalize(&mut a, n)?;
-    let mut order: Vec<_> = (0..n).collect();
-    order.sort_by(|&i, &j| a[i * n + i].total_cmp(&a[j * n + j]));
+    let (vectors, order) = ascending_eigen(&mut a, n)?;
     let mut output = Vec::with_capacity(count);
     let zero_tolerance = 32.0 * f64::EPSILON * n as f64;
     for i in order {

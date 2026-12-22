@@ -2601,10 +2601,14 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
         { mode: "multi", stiffness: NaN }, { mode: "multi", damping: undefined }]) {
         await assert.rejects(create(invalid), RangeError);
     }
-    // Check the dense history limit before requesting a GPU device.
-    await assert.rejects(createDem(module, { ...config, backend: "webgpu",
-        particles: Array(1446).fill(config.particles[0]), friction: { ...friction, mode: "multi" },
-    }), /history exceeds 64 MiB/);
+    // A scene above the transfer limit is refused before a request for a GPU
+    // device. The largest scene reaches that request, which fails in Node.
+    // The shear history holds 18 slots of 16 bytes for each grain.
+    const largest = Math.floor(2 ** 24 / (18 * 16));
+    const device = count => createDem(module, { ...config, backend: "webgpu",
+        particles: Array(count).fill(config.particles[0]), friction: { ...friction, mode: "multi" } });
+    await assert.rejects(device(largest + 1), /one transfer exceeds 16 MiB/);
+    await assert.rejects(device(largest), /WebGPU unavailable/);
     const single = await create({ mode: "single" });
     const legacy = await create({});
     const multi = await create({ mode: "multi" });
@@ -3531,7 +3535,8 @@ for (const helix of [-0.3, 0, 0.3]) {
             assert.deepEqual(element.dampingForces, Array(4).fill([0, 0, 0]));
             near(element.totalForces[3][2], -1);
             const before = sim.state();
-            assert.throws(() => sim.initialize({ displacement: [0, 0, -2] }), RangeError);
+            // A flat element has no rotation. An inverted one is valid, as in ChElementTetraCorot_4.
+            assert.throws(() => sim.initialize({ displacement: [0, 0, -1] }), RangeError);
             assert.deepEqual(sim.state(), before);
         }
     }
