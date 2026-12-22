@@ -24,7 +24,8 @@ pub(super) struct MeshPatch {
     sweep: f64,
     /// `m_radius`: the ray runs `radius + 1000` m below the query point.
     radius: f64,
-    /// Highest world vertex; [Terrain::sample] starts its rays 1 m above.
+    /// Highest world vertex plus sweep radius and envelope, the top of the
+    /// collision shape; [Terrain::sample] starts its rays 1 m above.
     top: f64,
 }
 
@@ -73,7 +74,12 @@ impl MeshPatch {
         position: Vec3,
         friction: f64,
     ) -> Option<()> {
+        // The stored rotation is already normalized; normalizing it again
+        // can change its last bit and with it every later checkpoint.
         let rotation = r.quat()?;
+        if (rotation.norm() - 1.).abs() > 1e-12 {
+            return None;
+        }
         let (sweep, radius) = (r.f64()?, r.f64()?);
         let mut vertices = Vec::new();
         for _ in 0..r.count(24)? {
@@ -95,6 +101,8 @@ impl MeshPatch {
 }
 
 impl Terrain {
+    /// `frame.rotation` must be normalized: [Terrain::add_mesh_patch] and
+    /// [Terrain::add_height_map_patch] normalize it, a checkpoint keeps it.
     fn push_mesh(
         &mut self,
         frame: Frame,
@@ -115,12 +123,13 @@ impl Terrain {
         {
             return None;
         }
-        let frame = Frame::new(frame.position, frame.rotation);
         let top = surface
             .vertices()
             .iter()
             .map(|&v| frame.transform_point(v).z)
-            .fold(f64::NEG_INFINITY, f64::max);
+            .fold(f64::NEG_INFINITY, f64::max)
+            + sweep
+            + ENVELOPE;
         let mesh = CollisionMesh::new(surface)?;
         if !top.is_finite() {
             return None;
@@ -154,6 +163,7 @@ impl Terrain {
             .map(|v| v.norm_squared())
             .fold(0.0, f64::max)
             .sqrt();
+        let frame = Frame::new(frame.position, frame.rotation);
         self.push_mesh(frame, surface, radius, sweep, friction)
     }
 
@@ -221,6 +231,7 @@ impl Terrain {
         }
         let surface = TriangleMesh::new(vertices, faces).ok()?;
         let radius = Vec3::new(length, width, h_max - h_min).norm() / 2.0;
+        let frame = Frame::new(frame.position, frame.rotation);
         self.push_mesh(frame, surface, radius, sweep, friction)
     }
 
@@ -329,5 +340,100 @@ mod tests {
             .find_point(Vec3::new(1.0, -2.0, 3.0))
             .unwrap()
             .is_some());
+    }
+
+    fn save(terrain: &Terrain) -> Vec<u8> {
+        let mut w = Writer::new(*b"TERR");
+        terrain.write(&mut w).unwrap();
+        w.finish()
+    }
+
+    fn tilted_patch(angle: f64) -> Terrain {
+        let mut terrain = Terrain::flat(0.0, 0.8).unwrap();
+        let mesh = TriangleMesh::new(
+            vec![
+                Vec3::new(-2., -2., 0.),
+                Vec3::new(2., -2., 0.3),
+                Vec3::new(0., 2., 0.6),
+            ],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let axis = Vec3::new(0.2, -0.1, 1.).normalized();
+        let frame = Frame::new(Vec3::new(1., 2., 0.5), Quat::from_axis_angle(axis, angle));
+        terrain.add_mesh_patch(frame, mesh, 0.01, 0.45).unwrap();
+        terrain
+    }
+
+    #[test]
+    fn restored_mesh_patches_keep_their_rotation_bits() {
+        // Normalizing this rotation a second time changes its last bit.
+        for angle in [0.7, 1.43] {
+            let terrain = tilted_patch(angle);
+            let bytes = save(&terrain);
+            let mut r = Reader::new(&bytes, *b"TERR").unwrap();
+            let copy = Terrain::read(&mut r).unwrap();
+            assert!(r.done());
+            assert_eq!(save(&copy), bytes, "angle {angle}");
+            let loc = Vec3::new(1.2, 2.1, 9.);
+            assert_eq!(copy.find_point(loc), terrain.find_point(loc));
+            assert!(copy.find_point(loc).unwrap().unwrap().height > 0.4);
+        }
+    }
+
+    #[test]
+    fn checkpoints_reject_mesh_rotations_that_are_not_unit() {
+        let patch = |rotation: Quat| {
+            let mut w = Writer::new(*b"TERR");
+            w.f64(0.).unwrap();
+            w.f64(0.8).unwrap();
+            w.usize(1).unwrap();
+            w.f64(0.5).unwrap();
+            w.u8(4).unwrap();
+            w.vec3(Vec3::ZERO).unwrap();
+            w.quat(rotation).unwrap();
+            w.f64(0.).unwrap();
+            w.f64(2.).unwrap();
+            w.usize(3).unwrap();
+            for v in [Vec3::ZERO, Vec3::X, Vec3::Y] {
+                w.vec3(v).unwrap();
+            }
+            w.usize(1).unwrap();
+            for i in 0..3 {
+                w.usize(i).unwrap();
+            }
+            let bytes = w.finish();
+            let mut r = Reader::new(&bytes, *b"TERR").unwrap();
+            Terrain::read(&mut r).filter(|_| r.done())
+        };
+        assert!(patch(Quat::IDENTITY).is_some());
+        for rotation in [Quat::new(2., 0., 0., 0.), Quat::new(0., 0., 0., 0.)] {
+            assert!(patch(rotation).is_none());
+        }
+    }
+
+    #[test]
+    fn rays_without_height_start_above_the_swept_shell() {
+        let frame = Frame::new(
+            Vec3::new(1.0, -2.0, 0.3),
+            Quat::from_axis_angle(Vec3::Z, 0.7),
+        );
+        let levels = [0, 30000, 65535, 1000, 20000, 40000];
+        for sweep in [0.0, 1.2, 2.0, 5.0] {
+            let mut terrain = Terrain::flat(-50.0, 0.5).unwrap();
+            terrain
+                .add_height_map_patch(frame, 3, &levels, 4.0, 2.0, -0.2, 0.8, sweep, 0.6)
+                .unwrap();
+            for (x, y) in [(1.0, -2.0), (0.4, -1.5), (1.5, -2.2)] {
+                let sample = terrain.sample(x, y).unwrap().height;
+                let far = terrain.query(Vec3::new(x, y, 100.0)).unwrap().height;
+                // Single-precision hit fractions depend on the ray start.
+                assert!(
+                    (sample - far).abs() < 2e-5,
+                    "sweep {sweep}: {sample} vs {far}"
+                );
+                assert!(sample > 0.4 + sweep, "sweep {sweep}: {sample}");
+            }
+        }
     }
 }
