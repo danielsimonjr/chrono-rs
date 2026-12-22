@@ -50,6 +50,14 @@ fn frame() -> Frame {
     Frame::new(Vec3::new(1.0, -2.0, 0.5), yaw * roll)
 }
 
+/// The three terrains with the compiled quirks of the grid set to `quirks`.
+fn grids_with(quirks: bool) -> [Grid; 3] {
+    grids().map(|mut g| {
+        g.set_compiled_quirks(quirks);
+        g
+    })
+}
+
 fn grids() -> [Grid; 3] {
     let (width, height, pixels) = bump64();
     let map = HeightMap {
@@ -71,13 +79,14 @@ fn grids() -> [Grid; 3] {
 fn replays_compiled_scm_geometry() {
     let rows = rows();
     assert_eq!(rows.len(), 340);
-    let grids = grids();
+    // The grid-wide setting selects the compiled GetPoint for every query.
+    let (grids, documented) = (grids_with(true), grids_with(false));
     let (mut worst, mut off_surface, mut beyond) = (0f64, 0f64, 0);
     for r in &rows {
         assert_eq!(r.len(), 16);
         let g = &grids[r[0] as usize];
         let p = Vec3::new(r[2], r[3], r[4]);
-        let q = g.terrain_query(p, true).unwrap();
+        let q = g.terrain_query(p).unwrap();
         let actual = [
             q.height,
             q.normal.x,
@@ -102,7 +111,7 @@ fn replays_compiled_scm_geometry() {
             worst = worst.max(err);
         }
         // The documented point lies on the surface, the compiled one does not.
-        let on = g.terrain_query(p, false).unwrap();
+        let on = documented[r[0] as usize].terrain_query(p).unwrap();
         assert_eq!(on.height, q.height);
         assert!((on.point.z - r[5]).abs() <= TOL);
         off_surface = off_surface.max((q.point.z - r[5]).abs());
@@ -160,7 +169,7 @@ fn centered_lattices_follow_scm_loader_initialize() {
         Vec3::new(0.0, f64::NAN, 0.0),
         Vec3::new(f64::INFINITY, 0.0, 0.0),
     ] {
-        assert!(g.terrain_query(location, false).is_none());
+        assert!(g.terrain_query(location).is_none());
     }
 }
 
@@ -176,7 +185,7 @@ fn queries_beyond_the_edge_clamp_each_neighbour() {
     };
     let g = Grid::centered_height_map(2.0, 2.0, 1.0, Soil::default(), map).unwrap();
     assert_eq!(g.dimensions(), [3, 3]);
-    let level = |x: f64| g.terrain_query(Vec3::new(x, 0.0, 9.0), false).unwrap();
+    let level = |x: f64| g.terrain_query(Vec3::new(x, 0.0, 9.0)).unwrap();
     let slope = Vec3::new(-2.0, 0.0, 2.0).normalized();
     let edge = Vec3::new(-(2.0 - 254.0 / 255.0), 0.0, 2.0).normalized();
     // Inside: central differences. The edge node takes its own level for
@@ -191,10 +200,9 @@ fn queries_beyond_the_edge_clamp_each_neighbour() {
         assert_eq!(level(-x).height, 0.0);
     }
     // A flat grid answers its plane and +Z everywhere.
-    let flat = Grid::centered(2.0, 2.0, 1.0, Soil::default()).unwrap();
-    let far = flat
-        .terrain_query(Vec3::new(-40.0, 7.0, 3.0), true)
-        .unwrap();
+    let mut flat = Grid::centered(2.0, 2.0, 1.0, Soil::default()).unwrap();
+    flat.set_compiled_quirks(true);
+    let far = flat.terrain_query(Vec3::new(-40.0, 7.0, 3.0)).unwrap();
     assert_eq!((far.height, far.normal), (0.0, Vec3::Z));
     assert_eq!(far.point, Vec3::new(-40.0, 7.0, 0.0));
 }

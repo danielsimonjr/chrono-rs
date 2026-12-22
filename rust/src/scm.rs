@@ -400,7 +400,9 @@ impl Grid {
     /// tangential force. On: SCMTerrain.cpp normalizes the zero tangent with
     /// ChVector3::Normalize, which returns world +X, so a node with
     /// accumulated shear displacement pushes the body along +X at the full
-    /// Janosi shear stress while it is pressed straight down.
+    /// Janosi shear stress while it is pressed straight down. On:
+    /// [Grid::terrain_query] also gives the compiled `GetPoint`, whose
+    /// terrain-frame Z is the world height of `GetHeight`.
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;
     }

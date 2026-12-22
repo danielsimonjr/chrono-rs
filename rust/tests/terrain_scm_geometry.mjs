@@ -48,21 +48,28 @@ const world = await createSystem(module);
 assert.throws(() => world.scmTerrainQuery([0, 0, 0]), RangeError);
 // A grid needs a participant; this one stays far above the soil and no step runs.
 const probe = world.addBody({ fixed: true, position: [0, 0, 50], box: [0.2, 0.2, 0.2] });
-let worst = 0, current = -1;
-for (const r of rows) {
-    if (r[0] !== current) {
-        current = r[0];
-        world.setScm({ ...terrains[current], bodies: [probe] });
+let worst = 0;
+// The compiledQuirks option of the grid selects the compiled GetPoint; without it
+// the documented GetPoint stays on the surface.
+for (const compiledQuirks of [true, false]) {
+    let current = -1;
+    for (const r of rows) {
+        if (r[0] !== current) {
+            current = r[0];
+            world.setScm({ ...terrains[current], bodies: [probe], compiledQuirks });
+        }
+        const s = world.scmTerrainQuery(r.slice(2, 5));
+        const actual = [s.height, ...s.normal, s.initialHeight, ...s.initialNormal, ...s.point];
+        actual.forEach((a, k) => {
+            // The documented point lies on the surface: its Z is the height. In the tilted
+            // frame its X and Y move with the level; the table holds only the compiled point.
+            if (!compiledQuirks && (k === 8 || k === 9)) return;
+            const expected = !compiledQuirks && k === 10 ? r[5] : r[5 + k];
+            const err = Math.abs(a - expected);
+            assert.ok(err <= TOL, `terrain ${r[0]} query ${r[1]} field ${k}: ${a} vs ${expected}`);
+            worst = Math.max(worst, err);
+        });
     }
-    const s = world.scmTerrainQuery(r.slice(2, 5), true);
-    const actual = [s.height, ...s.normal, s.initialHeight, ...s.initialNormal, ...s.point];
-    actual.forEach((a, k) => {
-        const err = Math.abs(a - r[5 + k]);
-        assert.ok(err <= TOL, `terrain ${r[0]} query ${r[1]} field ${k}: ${a} vs ${r[5 + k]}`);
-        worst = Math.max(worst, err);
-    });
-    // The documented GetPoint stays on the surface.
-    assert.ok(Math.abs(world.scmTerrainQuery(r.slice(2, 5)).point[2] - r[5]) <= TOL);
 }
 console.log(`SCMTerrain geometry Wasm: ${rows.length} queries, largest error ${worst}`);
 
@@ -94,9 +101,8 @@ world.setScm({ ...terrains[1], bodies: [probe] });
 
 // Rejected queries leave the terrain unchanged.
 const before = world.checkpoint();
-for (const [location, quirks] of [[[NaN, 0, 0], false], [[0, 0, Infinity], false], [[0, 0], false],
-    [[0, 0, 0], 1], [[0, 0, 0], "true"]])
-    assert.throws(() => world.scmTerrainQuery(location, quirks), RangeError);
+for (const location of [[NaN, 0, 0], [0, 0, Infinity], [0, 0], [0, 0, 0, 0], "000"])
+    assert.throws(() => world.scmTerrainQuery(location), RangeError);
 assert.deepEqual(world.checkpoint(), before);
 // Far beyond the flat patch the plane and its normal continue.
 const far = world.scmTerrainQuery([1e300, -1e300, 0]);

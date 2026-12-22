@@ -278,9 +278,10 @@ impl Grid {
     /// each neighbour of a normal; so does this query. The compiled
     /// `GetPoint` uses the world height from `GetHeight` as the
     /// terrain-frame Z, which leaves the surface whenever the reference frame
-    /// is raised or tilted; `compiled_quirks` reproduces it, otherwise the
-    /// point lies at the node level. None for a location that is not finite.
-    pub fn terrain_query(&self, location: Vec3, compiled_quirks: bool) -> Option<TerrainQuery> {
+    /// is raised or tilted; [Grid::set_compiled_quirks] reproduces it,
+    /// otherwise the point lies at the node level. None for a location that
+    /// is not finite.
+    pub fn terrain_query(&self, location: Vec3) -> Option<TerrainQuery> {
         let frame = self.placement();
         let local = frame.inverse_transform_point(location);
         // SCMLoader numbers nodes from the frame origin and rounds halfway
@@ -303,7 +304,7 @@ impl Grid {
         let at = |level: f64| frame.transform_point(Vec3 { z: level, ..local });
         let height = at(self.lattice_level(node, false)).z;
         let initial_height = at(self.lattice_level(node, true)).z;
-        let level = if compiled_quirks {
+        let level = if self.compiled_quirks {
             height
         } else {
             self.lattice_level(node, false)
@@ -376,7 +377,7 @@ mod tests {
         let mut g = Grid::centered_height_map(2., 2., 1., Soil::default(), map).unwrap();
         // Press the east edge node of the middle row by 0.25 m.
         g.state.cells[5].level -= 0.25;
-        let at = |g: &Grid, x: f64| g.terrain_query(Vec3::new(x, 0., 9.), false).unwrap();
+        let at = |g: &Grid, x: f64| g.terrain_query(Vec3::new(x, 0., 9.)).unwrap();
         let edge = at(&g, 1.);
         assert_eq!((edge.height, edge.initial_height), (0.75, 1.));
         // One node beyond: the height clamps to the undeformed edge, while

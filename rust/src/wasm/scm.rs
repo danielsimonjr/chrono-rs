@@ -376,13 +376,14 @@ pub extern "C" fn scm_sample(x: f64, y: f64) -> usize {
 
 /// SCMTerrain GetHeight, GetNormal, GetInitHeight, GetInitNormal and
 /// GetPoint below a world location: 11 values, or 0 without a grid or for a
-/// location that is not finite.
+/// location that is not finite. The compiled quirks of the grid select the
+/// compiled GetPoint.
 #[no_mangle]
-pub extern "C" fn scm_terrain_query(x: f64, y: f64, z: f64, compiled_quirks: bool) -> usize {
+pub extern "C" fn scm_terrain_query(x: f64, y: f64, z: f64) -> usize {
     WORLD.with_borrow(|world| {
         let Some(q) = world
             .scm()
-            .and_then(|grid| grid.terrain_query(Vec3::new(x, y, z), compiled_quirks))
+            .and_then(|grid| grid.terrain_query(Vec3::new(x, y, z)))
         else {
             return 0;
         };
