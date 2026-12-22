@@ -14,8 +14,9 @@
 #     RL, FL and motor joint1..joint8 the setpoint value and its derivative (GetMotorActuations).
 #     Variants 10 and 11 (ANGLE wheels, pose 0.1 s, hold 0.05 s, 120 steps), one process each because of the
 #     function-static wheel angles: 10 drives the first 40 lines of driving_cycle.txt without a start table and
-#     without repeat, past the end of the table; 11 drives the driving tables in driving mode (SetDrivingMode(true)
-#     before SetDriver), so the tables no longer write the actuations after Hold.
+#     without repeat, past the end of the table; 11 drives driving_cycle.txt without a start table in driving mode
+#     (SetDrivingMode(true) before SetDriver), so the tables no longer write the actuations after Hold and the wheels
+#     start from the nonzero speeds of the first cycle line.
 #   kind 4, one row per step of the free robot in the air (no collision, driving tables, ChSolverBB with
 #     ROBOSIMIAN_ITERATIONS iterations, 20000 by default, so that the solve converges; pose 0.25 s, hold 0.05 s,
 #     base at (0.5, -0.25, 1.5) turned 0.5 about Z and 0.1 about Y, step 1 ms): 4, variant (4 driven, 6 without a
@@ -153,9 +154,7 @@ void Scenario(const std::string& out, int variant, const std::string& short_cycl
     if (variant == 10) {
         driver = chrono_types::make_shared<ChRobotActuation>(32, "", short_cycle, "", false);
     } else {
-        driver = chrono_types::make_shared<ChRobotActuation>(32, GetChronoDataFile("robot/robosimian/actuation/driving_start.txt"),
-                                                             GetChronoDataFile("robot/robosimian/actuation/driving_cycle.txt"),
-                                                             GetChronoDataFile("robot/robosimian/actuation/driving_stop.txt"), true);
+        driver = chrono_types::make_shared<ChRobotActuation>(32, "", GetChronoDataFile("robot/robosimian/actuation/driving_cycle.txt"), "", true);
         driver->SetDrivingMode(true);
     }
     driver->SetTimeOffsets(0.1, 0.05);

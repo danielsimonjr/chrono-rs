@@ -76,7 +76,7 @@ const short = cycle.split("\n").slice(0, 40).map(l => l + "\n").join("");
 for (const variant of [10, 11]) {
     const robot = await createRoboSimian(module, { position: [0, 0, 1], wheelMode: "angle" });
     if (variant === 10) await robot.setDriver({ cycle: short, repeat: false, pose: 0.1, hold: 0.05 });
-    else await robot.setDriver({ start, cycle, stop, repeat: true, pose: 0.1, hold: 0.05, drivingMode: true });
+    else await robot.setDriver({ cycle, repeat: true, pose: 0.1, hold: 0.05, drivingMode: true });
     robot.setCompiledQuirks(true);
     const expected = select(3, variant);
     assert.equal(expected.length, 120);

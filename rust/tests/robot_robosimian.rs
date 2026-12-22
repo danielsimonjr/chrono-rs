@@ -185,7 +185,8 @@ fn driver_setpoints_match_the_cpp_over_all_phases() {
     assert_eq!(phases, [true; 5]);
     // Angle wheels with the compiled quirk where Update returns before it interpolates: every
     // call after the end of a cycle table that does not repeat (variant 10), and every call
-    // after Hold of a driver that was in driving mode before it was attached (variant 11).
+    // after Hold of a driver that was in driving mode before it was attached (variant 11, whose
+    // first cycle line turns the wheels, so the angle grows by the factor 1 + step).
     let short: String = CYCLE.lines().take(40).map(|l| format!("{l}\n")).collect();
     for variant in [10., 11.] {
         let mut robot = RoboSimian::new(
@@ -198,7 +199,7 @@ fn driver_setpoints_match_the_cpp_over_all_phases() {
         let mut driver = if variant == 10. {
             RobotActuation::new(MOTORS, None, &short, None, false).unwrap()
         } else {
-            RobotActuation::new(MOTORS, Some(START), CYCLE, Some(STOP), true).unwrap()
+            RobotActuation::new(MOTORS, None, CYCLE, None, true).unwrap()
         };
         driver.set_driving_mode(variant == 11.);
         assert!(driver.set_time_offsets(0.1, 0.05));
@@ -266,6 +267,36 @@ fn rejected_actuation_keeps_the_state() {
     let [value, rate] = robot.motor_actuations(Limb::FrontRight)[3];
     assert_eq!(value, -0.5);
     assert!((rate - (-0.5 - before[3][0]) / 0.5).abs() < 1e-15);
+}
+
+#[test]
+fn external_actuations_reach_the_angle_wheels_in_driving_mode() {
+    // SetActuation replaces the actuation vector; in driving mode Update keeps it, and the
+    // next step integrates its wheel speeds, with and without the compiled quirk.
+    for quirks in [false, true] {
+        let mut robot = driven(ActuationMode::Angle);
+        robot.set_compiled_quirks(quirks);
+        assert!(robot.set_driving_mode(true));
+        assert!(robot.driver().unwrap().driving_mode());
+        // One call leaves Pose, the next one leaves Hold.
+        robot.update_actuation(1.99, 0.01).unwrap();
+        robot.update_actuation(2.0, 0.01).unwrap();
+        assert_eq!(robot.driver().unwrap().phase(), Phase::Start);
+        let before = robot.motor_actuations(Limb::FrontLeft)[7][0];
+        let mut values = [0.25; MOTORS];
+        for limb in 0..4 {
+            values[8 * limb + 7] = 1.5;
+        }
+        robot.set_actuation(&values).unwrap();
+        robot.update_actuation(2.01, 0.01).unwrap();
+        let after = robot.motor_actuations(Limb::FrontLeft);
+        // Activate negates: the motor function is minus the integrated angle.
+        assert!(
+            (after[7][0] - (before - 1.5 * 0.01)).abs() < 1e-15,
+            "quirks {quirks}"
+        );
+        assert_eq!(after[0][0], -0.25);
+    }
 }
 
 #[test]
