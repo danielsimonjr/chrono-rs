@@ -17,11 +17,15 @@
 //! reference frame. The wheel motors turn the chassis relative to the wheel
 //! about the link axis, so the default speed of -pi rad/s is the C++ value.
 //!
-//! The assembly matches the C++ robot to 1e-15. The stepped motion keeps a
-//! small difference: after one step of 1/512 s the wheel speeds differ by
-//! 2e-6 m/s with 2000 solver sweeps and by 1e-7 m/s with 60, because the
-//! constraint sets of the rigid joints are redundant and the projected
-//! relaxation depends on the row formulation. Collision shapes are not modeled.
+//! The assembly matches the C++ robot to 1e-15. The rigid joints are
+//! redundant, so a PSOR iterate that has not converged depends on the row
+//! formulation and order. The C++ wheel motor is one six-row
+//! `ChLinkMotorRotationSpeed`; the port uses a revolute joint and a drive row.
+//! At the default 2000 sweeps the C++ itself has not converged after the
+//! first step of 1/512 s: its state moves by 5e-4 when the sweeps rise to
+//! 20000, and the Rust and C++ wheel speeds differ by 3e-6 m/s. At 20000 sweeps
+//! ([`Turtlebot::set_solver_sweeps`]) both converge and the stepped motion
+//! matches the C++ to 2e-8. Collision shapes are not modeled.
 //! The C++ robot enables mesh collision on every part, so a run on a floor is
 //! open.
 
@@ -177,7 +181,7 @@ impl Turtlebot {
     /// Builds the robot at the chassis reference pose, as the constructor and
     /// `Initialize` of `TurtleBot` do. Gravity is `gravity` in m/s^2. The two
     /// motors start at -pi rad/s. The solver is `ChSolverPSOR` with 2000 sweeps
-    /// and tolerance zero. At 60 sweeps the first-step wheel speed differs from the C++ by 1e-7, so the replay uses a solver that converges.
+    /// and tolerance zero.
     pub fn new(
         meshes: &Meshes<'_>,
         position: Vec3,
@@ -300,6 +304,17 @@ impl Turtlebot {
             links,
             motors,
         })
+    }
+
+    /// Sweeps of the `ChSolverPSOR` solver, 2000 by default, with tolerance
+    /// zero. Returns false and changes nothing for zero sweeps.
+    pub fn set_solver_sweeps(&mut self, sweeps: usize) -> bool {
+        sweeps > 0
+            && self.system.set_chrono_psor_settings(ChronoPsor {
+                max_iterations: sweeps,
+                tolerance: 0.,
+                ..Default::default()
+            })
     }
 
     /// The 40 links in C++ creation order.

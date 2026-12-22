@@ -1333,9 +1333,11 @@ console.log(state.left.speed, robot.parts()[0].mass, robot.links().length);
   center of mass and world inertia. `links()` lists the 40 links with their
   world frames.
 - `step(dt)` advances the robot with a PSOR solver and returns the wheel and
-  chassis motion. The replay against the C++ covers the assembly. The stepped
-  motion keeps a small difference from the C++, listed in the
-  [inventory](PARITY.md#simulation-modules-and-models).
+  chassis motion. `setSolverSweeps(n)` sets the PSOR sweeps (2000 by
+  default). The rigid joints are redundant, so an unconverged iterate depends
+  on the row formulation: at 2000 sweeps the C++ itself moves by 5e-4 when
+  the sweeps rise. The replay uses 20000 sweeps, where 64 steps match the
+  C++ to 2e-8.
 - Collision shapes are not modeled.
 
 Native Rust provides `robot::turtlebot::Turtlebot`.

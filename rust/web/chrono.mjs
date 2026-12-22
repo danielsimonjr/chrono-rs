@@ -13293,6 +13293,10 @@ export async function createTurtlebot(source, meshes, options = {}) {
         setMotorSpeed(speed, wheel) {
             check(Number.isFinite(speed) && wasm.turtlebot_motor(speed, side(wheel)));
         },
+        // Sweeps of the PSOR solver, 2000 by default.
+        setSolverSweeps(sweeps) {
+            check(Number.isInteger(sweeps) && sweeps > 0 && sweeps <= 0xffffffff && wasm.turtlebot_sweeps(sweeps));
+        },
         step(dt) {
             check(Number.isFinite(dt) && dt > 0);
             const r = geometryResult(wasm, wasm.turtlebot_step(dt));
