@@ -143,9 +143,16 @@ fn rejects_bad_patches_and_queries_without_mutation() {
     assert!(t
         .add_height_map_patch(frame, 2, &[0; 3], 1.0, 1.0, 0.0, 1.0, 0.0, 0.8)
         .is_none());
-    assert!(t
-        .add_height_map_patch(frame, 2, &[0; 4], 1.0, 1.0, 1.0, 0.0, 0.0, 0.8)
-        .is_none());
+    // hMax below hMin is a negative scale in RigidTerrain: black is the top.
+    let mut inverted = Terrain::default();
+    inverted
+        .add_height_map_patch(frame, 2, &[0, 0, 0, 65535], 2.0, 2.0, 1.0, 0.0, 0.0, 0.8)
+        .unwrap();
+    let top = inverted
+        .find_point(Vec3::new(-0.9, 0.9, 5.0))
+        .unwrap()
+        .unwrap();
+    assert!((top.height - 1.0).abs() < 1e-6);
     assert!(t
         .add_height_map_patch(frame, 2, &[0; 4], 1.0, 1.0, 0.0, 1.0, -0.1, 0.8)
         .is_none());

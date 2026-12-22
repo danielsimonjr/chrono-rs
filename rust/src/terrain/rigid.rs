@@ -161,7 +161,8 @@ impl Terrain {
     /// width, hMin, hMax, connected_mesh, sweep_sphere_radius)`. `levels`
     /// are the 16-bit gray levels of a `columns × rows` image in reading
     /// order (top row first), as `STB::Gray` returns them: an 8-bit image
-    /// level `g` reads as `257 g`. Black maps to `h_min`, white to `h_max`.
+    /// level `g` reads as `257 g`. Black maps to `h_min`, white to `h_max`,
+    /// also when `h_max < h_min`.
     /// The image spans `length` along patch X and `width` along patch Y.
     /// This is the RigidTerrain behaviour; [Terrain::add_heightfield] is a
     /// port-only bilinear grid in f64. Images with more than
@@ -190,7 +191,6 @@ impl Terrain {
             || !valid_size(length, width)
             || !h_min.is_finite()
             || !h_max.is_finite()
-            || h_max < h_min
         {
             return None;
         }
