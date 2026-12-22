@@ -18270,9 +18270,14 @@ export async function createShaftGearChain(source, options) {
     };
 }
 
-// Load the headless Chrono 11 MBS wrapper and its model/solver pair. Resolve
-// exact filenames in memory. Each step consumes the configured fixed interval.
-export async function parseMbsYaml(source, scene, catalog) {
+// Build the world of a Chrono MBS wrapper and its model/solver pair (ChParserMbsYAML
+// CreateSystem and Populate). Resolve exact filenames in memory. Each step consumes the
+// configured fixed interval. A part that cannot be built throws a RangeError that
+// names it. `options.compiledQuirks` builds and steps as the compiled C++ does (initial
+// velocities of the COM frame, silent fallbacks, the load lag) instead of as documented.
+export async function parseMbsYaml(source, scene, catalog, options = {}) {
+    const quirks = options?.compiledQuirks ?? false;
+    check(typeof quirks === "boolean");
     const bounded = text => typeof text === "string" && text.length <= 1024 * 1024;
     check(bounded(scene) && catalog && typeof catalog === "object" && !Array.isArray(catalog));
     const parts = Object.entries(catalog);
@@ -18280,58 +18285,80 @@ export async function parseMbsYaml(source, scene, catalog) {
     const wasm = await instantiate(source);
     check(typeof wasm.parse_mbs_yaml === "function");
     writePartCatalog(wasm, scene, Object.fromEntries(parts));
-    const data = geometryResult(wasm, wasm.parse_mbs_yaml());
-    const [n, m, length, timeStep, endTime, maxIterations] = data;
-    check(data.length === 9 + 14 * n + 12 * (m + 1) + 11);
-    const [name, ...names] = new TextDecoder().decode(
-        new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, length)).split("\n");
-    check(names.length === n + m + 2);
-    let offset = 6;
+    const text = size => new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+    const count = wasm.parse_mbs_yaml(quirks);
+    if (count < 0) throw new RangeError(text(-count));
+    const data = geometryResult(wasm, count);
+    const [nb, nj, nm, ns, nc, length, timeStep, endTime, maxIterations] = data;
+    check(data.length === 12 + 14 * nb + 13 * nj + 6 * nm + ns);
+    const [name, ...names] = text(length).split("\n");
+    check(names.length === nb + nj + nm + ns + nc);
+    let offset = 9;
     const read = () => data[offset++];
     const xyz = () => [read(), read(), read()];
     const gravity = xyz();
-    const settings = { contactMethod: "SMC", integrator: "Euler_implicit_linearized",
-        solver: "Barzilai_Borwein", maxIterations, omega: 1, sharpness: 1, timeStep, endTime };
-    const bodies = Array.from({ length: n }, (_, i) => {
+    const settings = { maxIterations, timeStep, endTime };
+    const bodies = Array.from({ length: nb }, (_, i) => {
         const fixed = !!read(), mass = read(), inertia = xyz(), position = xyz();
         const radius = read(), dimensions = xyz(), friction = read(), restitution = read();
         const contact = friction < 0 ? null : { friction, restitution,
             ...(radius > 0 ? { radius } : { dimensions }) };
         return { name: names[i], fixed, mass, inertia, position, contact };
     });
-    const kinds = ["prismatic", "spherical", "universal", "rotationSpeed"];
-    const link = i => ({ name: names[n + i], kind: kinds[read()], first: read(), second: read(),
-        location: xyz(), axis: xyz(), axis2: xyz() });
-    const joints = Array.from({ length: m }, (_, i) => link(i));
-    const motor = link(m);
-    const spring = { name: names[n + m + 1], first: read(), second: read(),
-        restLength: read(), stiffness: read(), damping: read(), localA: xyz(), localB: xyz() };
+    const kinds = ["lock", "spherical", "revolute", "prismatic", "cylindrical", "universal", "pointLine", "pointPlane"];
+    const joints = Array.from({ length: nj }, (_, i) => ({ name: names[nb + i], kind: kinds[read()],
+        bushing: !!read(), body1: read(), body2: read(), location: xyz(), xAxis: xyz(), axis: xyz() }));
+    const motors = Array.from({ length: nm }, (_, i) => ({ name: names[nb + nj + i], linear: !!read(),
+        body1: read(), body2: read(), axis: xyz() }));
+    const tsdas = Array.from({ length: ns }, (_, i) => ({ name: names[nb + nj + nm + i], freeLength: read() }));
+    const controllers = names.slice(nb + nj + nm + ns);
     function snapshot(size) {
         const a = geometryResult(wasm, size);
-        check(a.length === 4 + 13 * n);
-        const [time, motorSpeed, motorTorque, springLength] = a;
+        check(a.length === 1 + 3 * nm + ns + 13 * nb);
         const vec = (start, length = 3) => Array.from(a.subarray(start, start + length));
-        const bodies = Array.from({ length: n }, (_, i) => {
-            const index = 4 + 13 * i;
+        const motorStates = Array.from({ length: nm }, (_, i) =>
+            ({ speed: a[1 + 3 * i], reaction: a[2 + 3 * i], command: a[3 + 3 * i] }));
+        const lengths = vec(1 + 3 * nm, ns);
+        const bodies = Array.from({ length: nb }, (_, i) => {
+            const index = 1 + 3 * nm + ns + 13 * i;
             return { position: vec(index), rotation: vec(index + 3, 4), velocity: vec(index + 7),
                 angularVelocity: vec(index + 10) };
         });
-        return { time, motorSpeed, motorTorque, springLength, bodies };
+        return { time: a[0], motors: motorStates, tsdaLengths: lengths, bodies };
     }
-    return { name, gravity, settings, bodies, joints, motor, spring,
-        speed(time) {
+    const motorIndex = motor => {
+        const i = motors.findIndex(m => m.name === motor);
+        check(i >= 0);
+        return i;
+    };
+    return { name, gravity, settings, bodies, joints, motors, tsdas, controllers,
+        // Command of a motor at a time: its function value or its last controller actuation.
+        command(motor, time) {
             check(Number.isFinite(time));
-            const result = wasm.mbs_yaml_speed(time);
+            const result = wasm.mbs_yaml_command(motorIndex(motor), time);
             check(Number.isFinite(result));
             return result;
+        },
+        setActuation(motor, value) {
+            check(Number.isFinite(value) && wasm.mbs_yaml_set_actuation(motorIndex(motor), value));
+        },
+        setLoad(controller, load) {
+            const i = controllers.indexOf(controller);
+            const [x, y, z] = vector(load);
+            check(i >= 0 && wasm.mbs_yaml_set_load(i, x, y, z));
+        },
+        // Apply a controller load one step late, as the compiled ChParserMbsYAML does
+        // (the build-time choices follow options.compiledQuirks).
+        setCompiledQuirks(on) {
+            check(typeof on === "boolean" && wasm.mbs_yaml_set_compiled_quirks(on));
         },
         state: () => snapshot(wasm.mbs_yaml_state()),
         step: () => snapshot(wasm.mbs_yaml_step()),
     };
 }
 
-// Read one multibody, vehicle or wheel rig YAML document into its typed description. `kind` is "wrapper",
-// "model", "solver", "vehicle" or "wheelrig". `catalog` maps the name of every other file the document
+// Read one multibody, vehicle, wheel rig or FSI YAML document into its typed description. `kind` is
+// "wrapper", "model", "solver", "vehicle", "wheelrig" or "fsi". `catalog` maps the name of every other file the document
 // names to its text; a name in it is a file that exists. `reference` is the folder
 // of the document. Returns { rows, notes, ignored }: `rows` maps each member path to
 // its value as text, `notes` lists the silent fallbacks of the original parser and
@@ -18339,7 +18366,7 @@ export async function parseMbsYaml(source, scene, catalog) {
 // parser rejects the document.
 export async function describeMbsYaml(source, kind, label, text, catalog = {}, reference = ".") {
     const field = value => typeof value === "string" && value.length > 0 && !value.includes("\0");
-    check(["wrapper", "model", "solver", "vehicle", "wheelrig"].includes(kind) && field(label) && field(text) &&
+    check(["wrapper", "model", "solver", "vehicle", "wheelrig", "fsi"].includes(kind) && field(label) && field(text) &&
         field(reference) && catalog && typeof catalog === "object" && !Array.isArray(catalog));
     const parts = Object.entries(catalog);
     check(text.length <= 1024 * 1024 && parts.length <= 64 &&
