@@ -130,6 +130,7 @@ impl Dem {
                 bindings,
             })
         };
+        // The last kernel over the grains integrates.
         let grains = layout.groups;
         let mut passes = vec![
             pass("countCells", grains, &[0, 5])?,
@@ -137,7 +138,6 @@ impl Dem {
             pass("fillCells", grains, &[0, 5])?,
             pass("addContacts", grains, &[0, 1, 2, 3, 4, 5])?,
         ];
-        let first = passes.len();
         if layout.walls > layout.samples {
             passes.push(pass("addBoundaries", grains, &[0, 1, 2, 3, 4])?);
         }
@@ -148,10 +148,6 @@ impl Dem {
         }
         if layout.triangles > layout.mesh_loads {
             passes.push(pass("addMeshes", grains, &[0, 1, 2, 3, 4])?);
-        }
-        // Without further contacts, addContacts integrates.
-        if passes.len() > first {
-            passes.push(pass("integrate", grains, &[0, 1, 2])?);
         }
         Ok(Self {
             gpu: gpu.clone(),

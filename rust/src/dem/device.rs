@@ -13,8 +13,8 @@
 //! 4. for each step dispatches `countCells`, `scanCells` (one workgroup),
 //!    `fillCells` and `addContacts`. A scene with planes, cylinders or cones
 //!    adds `addBoundaries`, a scene with boundary spheres `addSpheres` and a
-//!    scene with meshes `addMeshes`. `integrate` ends the step after any of
-//!    these three. `updateSpheres` follows if there are boundary spheres,
+//!    scene with meshes `addMeshes`. The last of these kernels integrates.
+//!    `updateSpheres` follows if there are boundary spheres,
 //! 5. reads the last state, the first [Layout::prefix] bytes of the wall
 //!    buffer and the mesh loads, and passes them to [Batch::finish].
 //!

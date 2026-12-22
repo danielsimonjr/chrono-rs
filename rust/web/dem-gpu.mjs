@@ -32,8 +32,8 @@ export async function gpuSolver(host, providedDevice) {
             entries: entries.map(([binding, buffer]) => ({ binding, resource: { buffer } })),
         });
         // The kernels of one step in their order, with their workgroups and the
-        // bindings that they use. With boundary spheres, the last one is
-        // updateSpheres. Without further contacts, addContacts integrates.
+        // bindings that they use. The last one over the grains integrates. With
+        // boundary spheres, updateSpheres is the last of all.
         const grains = layout.groups, boundaries = layout.walls > layout.samples;
         const spheres = layout.prefix > layout.spheres, meshes = layout.triangles > layout.meshLoads;
         const kernels = [
@@ -44,7 +44,6 @@ export async function gpuSolver(host, providedDevice) {
             boundaries && ["addBoundaries", grains, [0, 1, 2, 3, 4]],
             spheres && ["addSpheres", grains, [0, 1, 2, 3, 4]],
             meshes && ["addMeshes", grains, [0, 1, 2, 3, 4]],
-            (boundaries || spheres || meshes) && ["integrate", grains, [0, 1, 2]],
             spheres && ["updateSpheres", 1, [0, 2, 4]],
         ].filter(Boolean);
         const pipelines = await Promise.all(kernels.map(([entry]) => build(entry)));

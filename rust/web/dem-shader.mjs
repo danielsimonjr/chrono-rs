@@ -556,9 +556,9 @@ fn updateSpheres(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 
 // One step evaluates each grain in short passes. addContacts finds the partners
-// and adds their contacts and those with the box faces. In a scene without
-// other contacts it also integrates. Otherwise addBoundaries, addSpheres and
-// addMeshes follow for the parts that the scene has, then integrate.
+// and adds their contacts and those with the box faces. addBoundaries,
+// addSpheres and addMeshes follow for the parts that the scene has. The last
+// pass of the scene integrates.
 // The time of a shader compiler grows much faster than the size of a kernel,
 // and each call of contact is a full copy of its code, so a pass calls contact
 // at one place only. A single kernel with all of these loops also does not end
@@ -574,9 +574,16 @@ fn skips(i: u32) -> bool {
     return i >= arrayLength(&particles) || outputParticles[i].position.w != 0.0;
 }
 
-fn storeSums(i: u32, force: vec3<f32>, torque: vec3<f32>) {
+// Integrate, or keep the sums when more parts of the scene follow.
+fn finish(i: u32, force: vec3<f32>, torque: vec3<f32>, found: f32, following: f32) {
+    if (following == 0.0) {
+        advance(i, force, torque, found);
+        return;
+    }
+    // An earlier batch can leave a failure code in this buffer.
+    outputParticles[i].position.w = 0.0;
     outputParticles[i].acceleration = vec4<f32>(force, 0.0);
-    outputParticles[i].angularAcceleration = vec4<f32>(torque, outputParticles[i].angularAcceleration.w);
+    outputParticles[i].angularAcceleration = vec4<f32>(torque, found);
 }
 
 // Check the grain, then add the contacts with the grains that touch it, in
@@ -743,14 +750,7 @@ fn addContacts(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var k = found; k < PAIR_SLOTS; k++) {
         clearContact(row + k);
     }
-    if (boundaryCount() + u32(params.sphereCount + params.meshCount) == 0u) {
-        advance(i, force, torque, f32(found));
-        return;
-    }
-    // An earlier batch can leave a failure code in this buffer.
-    outputParticles[i].position.w = 0.0;
-    outputParticles[i].angularAcceleration.w = f32(found);
-    storeSums(i, force, torque);
+    finish(i, force, torque, f32(found), f32(boundaryCount()) + params.sphereCount + params.meshCount);
 }
 
 // The planes, then the cylinders and the cones.
@@ -773,6 +773,7 @@ fn addBoundaries(@builtin(global_invocation_id) id: vec3<u32>) {
     let reactions = i * wallCount() + 6u;
     var force = outputParticles[i].acceleration.xyz;
     var torque = outputParticles[i].angularAcceleration.xyz;
+    let found = outputParticles[i].angularAcceleration.w;
     for (var index = 0u; index < boundaries; index++) {
         let boundary = params.boundaries[index];
         let shape = boundary.shape;
@@ -868,7 +869,7 @@ fn addBoundaries(@builtin(global_invocation_id) id: vec3<u32>) {
         force += hit.force;
         torque += hit.torque;
     }
-    storeSums(i, force, torque);
+    finish(i, force, torque, found, params.sphereCount + params.meshCount);
 }
 
 // Sphere boundaries interact with grains only. The two contact arms
@@ -886,6 +887,7 @@ fn addSpheres(@builtin(global_invocation_id) id: vec3<u32>) {
     let row = firstSlot(i) + PAIR_SLOTS + wallCount();
     var force = outputParticles[i].acceleration.xyz;
     var torque = outputParticles[i].angularAcceleration.xyz;
+    let found = outputParticles[i].angularAcceleration.w;
     for (var j = 0u; j < spheres; j++) {
         let base = sphereStates() + 5u * j;
         let contribution = sphereLoads() + 2u * (i * spheres + j);
@@ -931,7 +933,7 @@ fn addSpheres(@builtin(global_invocation_id) id: vec3<u32>) {
         force += hit.force;
         torque += hit.torque;
     }
-    storeSums(i, force, torque);
+    finish(i, force, torque, found, params.meshCount);
 }
 
 @compute @workgroup_size(64)
@@ -945,6 +947,7 @@ fn addMeshes(@builtin(global_invocation_id) id: vec3<u32>) {
     let row = firstSlot(i) + PAIR_SLOTS + wallCount() + u32(params.sphereCount);
     var force = outputParticles[i].acceleration.xyz;
     var torque = outputParticles[i].angularAcceleration.xyz;
+    let found = outputParticles[i].angularAcceleration.w;
     for (var j = 0u; j < meshes; j++) {
         let contribution = meshLoads() + 2u * (i * meshes + j);
         let hit = meshContact(params.meshes[j], triangles(), row + j, x,
@@ -958,17 +961,7 @@ fn addMeshes(@builtin(global_invocation_id) id: vec3<u32>) {
         force += hit.force;
         torque += hit.torque;
     }
-    storeSums(i, force, torque);
-}
-
-@compute @workgroup_size(64)
-fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
-    let i = id.x;
-    if (skips(i)) {
-        return;
-    }
-    let sums = outputParticles[i];
-    advance(i, sums.acceleration.xyz, sums.angularAcceleration.xyz, sums.angularAcceleration.w);
+    finish(i, force, torque, found, 0.0);
 }
 
 fn advance(i: u32, force: vec3<f32>, torque: vec3<f32>, found: f32) {
