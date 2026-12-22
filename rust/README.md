@@ -1051,7 +1051,42 @@ ChUtilsInputOutput text: body checkpoints, `WriteMeshPovray` and
 script. These types return text and never write files or start processes.
 `cxx_text` prints reals as `ostream` and `std::to_chars` print them. In
 JavaScript use `writeCsv`, `writeMeshPovray`, `writeCurvePovray` and
-`writeGnuPlot`. ChOutputHDF5 needs the native HDF5 library and has no Rust port.
+`writeGnuPlot`.
+
+### HDF5 files without the HDF5 library
+
+`hdf5::File::parse` reads an HDF5 file held in memory: superblock versions 0 to 3,
+symbol-table groups and compact link messages, compact, contiguous and
+chunked datasets (version 1 B-tree, single-chunk, implicit and unpaged
+fixed-array indexes), the deflate and shuffle filters, integers and IEEE floats
+of either byte order, fixed and variable-length strings, compound types and
+attributes. Anything else, such as dense link storage (groups of more than 8
+links written with `libver` v108 or later), soft links or szip, is refused with
+`hdf5::Error::Unsupported` naming the structure. The bytes are untrusted: every
+offset and count is checked against the file length, decoded data is limited to
+16 MiB per data set (and to 2 Mi elements, so that the `f64` copy is
+bounded too), and loops in headers and B-trees are refused.
+
+`chrono_io::utils_hdf5` holds ChUtilsHDF5's `ReadDouble`, `ReadVector` and
+`ReadMatrix`. The C++ sizes its buffers from a two-element `dims` array, so a
+scalar or rank-1 dataset gives an empty result after a buffer overrun. Here such
+a dataset is a vector or a one-column matrix; `Quirks { compiled: true }` returns
+the empty C++ result. In JavaScript use `readHdf5(source, bytes, path, { kind })`.
+
+`hdf5::Writer` writes the files that libhdf5 1.10 writes by default: superblock
+0, symbol-table groups, contiguous datasets of doubles and of compound records,
+and double and variable-length string attributes. `chrono_io::output_ascii` and
+`chrono_io::output_hdf5` are ChOutputASCII and ChOutputHDF5 in `FRAMES` and
+`SERIES` mode. A `Components` record holds the values the C++ getters return,
+so any simulation can fill it. The text equals the C++ stream byte for byte;
+h5diff and h5py find the HDF5 files equal to those of the C++ library. C++
+writes every component set after the first into the first set's data set and
+writes four uninitialized padding bytes after each record identifier. Here each
+frame holds every set and the padding is zero; `compiled_quirks(true)` keeps the
+compiled data sets. A channel or component count that changes in `SERIES` mode
+is refused, where C++ aborts or reads past its buffers. Run
+`bash src/tests/rust/output-hdf5.sh BUILD OUT [RUST]`. In JavaScript use
+`createOutput(source, { format, mode })`, then `write` and `finish`.
 
 ### JSON motor archives
 
@@ -7579,6 +7614,7 @@ LD_LIBRARY_PATH="$PWD/target/debug" bash rust/bindings/checkpoint-exchange.sh \
 
 - `fmi2::VehicleDrive::instantiate()` and `await createFmiDrive(source)` provide a fixed-housing driveline. Call `setupExperiment(0, stop)`, `enterInitializationMode()`, `setReal("step_size", 0.001)` and `exitInitializationMode()`. At each communication point set `driveshaft_torque`, call `doStep(t, 0.001)` and read `getReal("driveshaft_speed")`. The [optional Linux FMU](fmi2/README.md) documents all axial wheel signals and lifecycle calls.
 - `tdpf::Heave::new(HeaveModel::sphere_5m(), HeaveConfig::default())` and `await createHeave(source)` simulate a guided sphere in regular waves. `step(dt)` uses incoming hydrostatic, excitation, radiation and damper forces. JS defaults to 0.015 s. Use zero amplitude and damping for free decay. `regularResponse(dt)` estimates the periodic mean, amplitude and phase lag after transients decay. It assumes more than two samples per cycle and supports up to 100,000 retained velocity samples including the current one. It does not guarantee stability.
+- `tdpf::bemio::BemioData::read(bytes, bodies)` reads a BEMIO hydrodynamic file as SEA-Stack's `H5FileInfo::ReadH5Data` does for `ChFsiFluidSystemTDPF`, with the same `rho` and `rho g` scaling, through the library-free HDF5 reader. `HeaveModel::from_bemio(&data, body)` builds the heave model of one body; for the 5 m sphere it equals `HeaveModel::sphere_5m()` exactly. A scalar stored as a string is parsed with the rules of `std::stod`, as the C++ parses it: `0x10` is 16, a number followed by other text leaves 0. The compiled C++ reads a variable-length string as the bytes of a `char` pointer and leaves 0; Rust parses the text, and `BemioData::read_with(bytes, bodies, true)` keeps the compiled 0. In JavaScript use `readBemio(source, bytes, { bodies, compiledQuirks })` and pass `readBemioHeaveModel(source, bytes)` as the `model` option of `createHeave`.
 - The built-in coefficients cover one heading. For a custom JS `model` pass `referenceZ`, `buoyancy`, `stiffness`, `addedMass`, `excitation` rows of angular frequency, magnitude and phase, and `radiation` rows of lag and kernel value. Use SI units and uniformly spaced frequencies. No HDF5 reader is required at runtime.
 
 For time-resolved LiDAR, call `const scan = world.beginScan(options)`,

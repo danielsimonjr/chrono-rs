@@ -292,6 +292,7 @@ fluid-piston.csv	fluid-piston		fluid-piston.csv
 fluid-tank.csv	fluid-piston	--tank	fluid-tank.csv
 fmi-drive.csv	fmi-drive	?	-
 fmi-vehicle.csv	fmi-drive	?	-
+hdf5-utils.csv	hdf5-utils		cpp.csv
 hht-archive.csv	hht-archive		hht-archive.csv
 hht-checkpoint.csv	slider-assembly	--checkpoint	hht-checkpoint.csv
 hht-frames.csv	slider-assembly	--hht-frames	hht-frames.csv
@@ -427,6 +428,7 @@ nurbs-elevate.csv	nurbs-elevate		cpp.csv
 nurbs-projection.csv	nurbs-projection		cpp.csv
 nurbs-split.csv	nurbs-split		cpp.csv
 nurbs-trim.csv	nurbs-trim		cpp.csv
+output-hdf5.csv	output-hdf5		cpp.csv
 pardiso-direct.csv	pardiso-direct	?	-
 parser-adams.csv	parser-adams		cpp.csv
 parser-cable-motion.csv	parser-cable	?	-
@@ -592,6 +594,7 @@ system-state.csv	system-state		system-state.csv
 tapered-fpm.csv	tapered-fpm		tapered-fpm.csv
 tapered-frames.csv	tapered-fpm		tapered-frames.csv
 tapered-lumped.csv	tapered-fpm		tapered-lumped.csv
+tdpf-bemio.csv	tdpf-bemio		cpp.csv
 tdpf-heave.csv	tdpf-heave	?	-
 tdpf-rm3.csv	tdpf-rm3	?	-
 thermal-element.csv	thermal-element		thermal-element.csv

@@ -22,4 +22,4 @@ git archive --format=tar.gz --prefix=chrono-rs/ HEAD -- \
     data/vehicle/sedan/tire/Sedan_Pac02Tire.tir data/vehicle/citybus/tire/CityBus_Pac02Tire.tir \
     'data/vehicle/*[cC]ol*.obj' \
     data/vehicle/terrain/meshes/test_terrain_irregular.obj \
-    data/vehicle/generic/driver/Sample_Maneuver.txt
+    data/vehicle/generic/driver/Sample_Maneuver.txt data/fsi-tdpf/sphere_5.0/sphere.h5 data/fsi-tdpf/sphere_0.12/sphere.h5 data/fsi-tdpf/oswec/oswec.h5

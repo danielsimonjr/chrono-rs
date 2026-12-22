@@ -61,6 +61,7 @@ pub mod gear;
 pub mod geometry;
 pub mod glyphs;
 pub mod harmonic;
+pub mod hdf5;
 pub mod hexa;
 pub mod hexa_ancf;
 pub mod hexa_ancf_3813;

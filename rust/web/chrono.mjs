@@ -14729,6 +14729,72 @@ export async function readMathArchiveBinary(source, name, kind, bytes, { longByt
     return exchangeText(wasm, wasm.exchange_math_binary_read(MATH_BINARY_KINDS.indexOf(kind), longBytes));
 }
 
+const HDF5_READS = ["double", "vector", "matrix", "dataset"];
+
+// Read one dataset of an HDF5 file (Uint8Array) without the HDF5 library. kind "double",
+// "vector" and "matrix" are ChUtilsHDF5's ReadDouble, ReadVector and ReadMatrix and give
+// { rows, columns, values }; "dataset" gives { shape, values } for any numeric dataset.
+// compiledQuirks reproduces the C++ results for scalar, rank-1 and multi-element reads.
+export async function readHdf5(source, bytes, path, { kind = "dataset", compiledQuirks = false } = {}) {
+    check(typeof path === "string" && path.length > 0 && !path.includes("\0") && !/[\uD800-\uDFFF]/u.test(path));
+    check(bytes instanceof Uint8Array && bytes.length > 0 && HDF5_READS.includes(kind) && typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    check(typeof wasm.hdf5_read === "function");
+    const head = new TextEncoder().encode(path);
+    const all = new Uint8Array(head.length + 1 + bytes.length);
+    all.set(head);
+    all.set(bytes, head.length + 1);
+    writeBytes(wasm, all);
+    const count = wasm.hdf5_read(HDF5_READS.indexOf(kind), compiledQuirks);
+    check(count >= 2);
+    const data = Array.from(new Float64Array(wasm.memory.buffer, wasm.output_buffer() >>> 0, count));
+    if (kind === "dataset") {
+        const rank = data[0];
+        return { shape: data.slice(1, 1 + rank), values: data.slice(1 + rank) };
+    }
+    return { rows: data[0], columns: data[1], values: data.slice(2) };
+}
+
+// Open a ChOutputASCII (format "ascii") or ChOutputHDF5 ("hdf5") database in mode "frames"
+// or "series". write(frame, time, sets, channels) takes component sets such as
+// { bodies: [{ id, name, com: [19], ref: [19] }], shafts: [{ id, name, values: [4] }],
+// joints: [{ id, name, values: [12], violations }], couples: [{ id, name, shafts: [2], values: [5] }],
+// bushings: [{ id, name, values: [6] }], tsdas: [{ id, name, values: [9] }],
+// rsdas: [{ id, name, values: [3] }], linMotors / rotMotors: [{ id, name, values: [3] }],
+// meshNodes: [{ mesh, nodes: [{ id, values: [6], rot: [7], slope: [3] }]}] } (a frame is
+// position, quaternion, linear and angular velocity and acceleration; values are SI) and
+// channels [{ name, units, value }]; it returns false, changing nothing, when refused.
+// finish() gives the file text (ASCII) or bytes (HDF5). compiledQuirks reproduces the C++
+// HDF5 file of several component sets.
+export async function createOutput(source, { format = "hdf5", mode = "frames", compiledQuirks = false } = {}) {
+    const formats = ["ascii", "hdf5"], modes = ["frames", "series"];
+    check(formats.includes(format) && modes.includes(mode) && typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    check(typeof wasm.output_init === "function" && wasm.output_init(formats.indexOf(format), modes.indexOf(mode), compiledQuirks));
+    // JSON has no NaN (sent as null) and JSON.stringify drops the sign of -0 (sent as -0.0).
+    const value = (_, v) => {
+        if (typeof v === "string") check(!v.includes("\0"));
+        if (typeof v !== "number") return v;
+        check(Number.isFinite(v) || Number.isNaN(v));
+        return Object.is(v, -0) ? "\0-0" : v;
+    };
+    return {
+        write(frame, time, sets, channels = []) {
+            check(Number.isInteger(frame) && Number.isFinite(time) && Array.isArray(sets) && Array.isArray(channels));
+            const json = JSON.stringify({ frame, time, sets, channels }, value).replaceAll('"\\u0000-0"', "-0.0");
+            writeBytes(wasm, new TextEncoder().encode(json));
+            return wasm.output_write() === 1;
+        },
+        finish() {
+            const n = wasm.output_finish() >>> 0;
+            if (n === 0 && format === "ascii") return "";
+            check(n > 0);
+            const bytes = new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, n).slice();
+            return format === "ascii" ? new TextDecoder().decode(bytes) : bytes;
+        },
+    };
+}
+
 // Build the script of ChGnuPlot. An operation is [name, ...arguments], for example
 // ["title", "Speed"], ["plot", "v", " with lines ", [0, 1], [2, 3]] or ["grid", true, 1, 0, 0, 0].
 // The result is text. Nothing starts gnuplot.
@@ -16852,6 +16918,55 @@ export async function createPathView(source, { frames, dt, camera }) {
 // Single-heading hydrodynamics with velocity-history radiation damping.
 // The optional model holds dimensional heave coefficients. Excitation rows
 // are [omega, magnitude, phase], radiation rows are [time lag, kernel value].
+// Read a BEMIO hydrodynamic file (Uint8Array) as SEA-Stack's H5FileInfo::ReadH5Data:
+// added mass is multiplied by rho, excitation magnitude and impulse response by rho g,
+// directions are in radians. Arrays are { dims, values } in row-major order.
+// compiledQuirks: a variable-length string scalar keeps 0, as the compiled C++ reads it.
+export async function readBemio(source, bytes, { bodies = 1, compiledQuirks = false } = {}) {
+    check(bytes instanceof Uint8Array && bytes.length > 0 && Number.isInteger(bodies) && bodies >= 0 && bodies <= 1024);
+    check(typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    check(typeof wasm.bemio_read === "function");
+    writeBytes(wasm, bytes);
+    const data = geometryResult(wasm, wasm.bemio_read(bodies, compiledQuirks));
+    let at = 0;
+    const take = n => Array.from(data.subarray(at, at += n));
+    const list = () => take(data[at++]);
+    const array = rank => {
+        const dims = take(rank);
+        return { dims, values: take(dims.reduce((a, b) => a * b, 1)) };
+    };
+    const [rho, g, waterDepth] = take(3);
+    const out = { rho, g, waterDepth, waveDirections: list(), bodies: [] };
+    for (let b = 0; b < bodies; ++b) {
+        const [dispVol, rirfTimestep] = take(2);
+        const [cg, cb, rirfTime, frequencies, excitationIrfTime] = [list(), list(), list(), list(), list()];
+        out.bodies.push({
+            dispVol, rirfTimestep, cg, cb, rirfTime, frequencies, excitationIrfTime,
+            linMatrix: array(2), infAddedMass: array(2), rirf: array(3),
+            excitationMag: array(3), excitationPhase: array(3), excitationIrf: array(2),
+        });
+    }
+    check(at === data.length);
+    return out;
+}
+
+// Heave model of one body of a BEMIO file, in the form of createHeave's model option.
+export async function readBemioHeaveModel(source, bytes, { bodies = 1, body = 0 } = {}) {
+    check(bytes instanceof Uint8Array && bytes.length > 0 && Number.isInteger(bodies) && bodies >= 1 && bodies <= 1024);
+    check(Number.isInteger(body) && body >= 0 && body < bodies);
+    const wasm = await instantiate(source);
+    check(typeof wasm.bemio_heave_model === "function");
+    writeBytes(wasm, bytes);
+    const data = geometryResult(wasm, wasm.bemio_heave_model(bodies, body));
+    const [nw, nk] = data.subarray(-2);
+    const rows = (start, n, width) => Array.from({ length: n }, (_, i) => Array.from(data.subarray(start + i * width, start + (i + 1) * width)));
+    return {
+        referenceZ: data[0], buoyancy: data[1], stiffness: data[2], addedMass: data[3],
+        excitation: rows(4, nw, 3), radiation: rows(4 + 3 * nw, nk, 2),
+    };
+}
+
 export async function createHeave(source, options = {}) {
     const defaults = {
         mass: 261800, gravity: -9.81, position: -2, velocity: 0, damping: 1e5,

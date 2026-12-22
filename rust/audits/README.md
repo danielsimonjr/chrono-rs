@@ -93,6 +93,10 @@ test evidence can still have an implementation.
 | [ChTriangle.h](ChTriangle.h.tsv) | 25 | 5 | 5 | 5 |
 | [ChTriangleMeshConnected.h](ChTriangleMeshConnected.h.tsv) | 62 | 2 | 2 | 2 |
 | [ChTriangleMeshSoup.h](ChTriangleMeshSoup.h.tsv) | 18 | 0 | 0 | 0 |
+| [ChOutput.h](ChOutput.h.tsv) | 11 | 2 | 5 | 3 |
+| [ChOutputASCII.h](ChOutputASCII.h.tsv) | 3 | 0 | 0 | 0 |
+| [ChOutputHDF5.h](ChOutputHDF5.h.tsv) | 2 | 0 | 0 | 0 |
+| [ChUtilsHDF5.h](ChUtilsHDF5.h.tsv) | 3 | 0 | 0 | 0 |
 | [ChUtilsInputOutput.h](ChUtilsInputOutput.h.tsv) | 7 | 2 | 4 | 0 |
 | [ChWriterCSV.h](ChWriterCSV.h.tsv) | 16 | 1 | 1 | 0 |
 | [ChParticleEmitter.h](ChParticleEmitter.h.tsv) | 22 | 2 | 2 | 2 |
@@ -372,7 +376,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 8394 | 2102 | 2321 | 2106 |
+| **All reviewed declarations** | 8413 | 2104 | 2326 | 2109 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
