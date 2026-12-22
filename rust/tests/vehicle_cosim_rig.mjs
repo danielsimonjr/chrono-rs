@@ -62,7 +62,8 @@ if (!isMainThread) {
     const options = { tireJSON: d.tireJSON, tireOBJ: d.tireOBJ };
     if (d.rank === 0 && d.physics.rig) options.rig = { location: [1, 0, 0.425], mass: 100 };
     if (d.rank === 1 && d.physics.terrain) {
-        options.rigidTerrain = { spec: d.spec, length: 6, width: 2, stepSize: 1e-3, compiledQuirks: true };
+        const spec = d.physics.refuse ? d.spec.replace("\"OneStep\"", "\"MultiStep\"") : d.spec;
+        options.rigidTerrain = { spec, length: 6, width: 2, stepSize: 1e-3, compiledQuirks: true };
     }
     if (d.rank === 1 && d.physics.scm) options.scmTerrain = { spec: d.scmSpec, length: 6, width: 2, stepSize: 1e-3 };
     const cosim = await createCosimReplay(d.wasm, d.physics.scm ? d.scmTrace : d.trace, d.rank, options);
@@ -96,14 +97,25 @@ if (!isMainThread) {
                 }
             }
         }
-        return Promise.all(ranks.map(rank => new Promise((resolve, reject) => {
+        const workers = [];
+        const ended = [];
+        const done = Promise.all(ranks.map(rank => new Promise((resolve, reject) => {
             const worker = new Worker(new URL(import.meta.url), {
                 workerData: { wasm, rank, ranks, ports: ports[rank], trace, scmTrace, tireJSON, tireOBJ, spec, scmSpec, physics },
                 transferList: transfer[rank],
             });
+            workers.push(worker);
+            ended.push(new Promise(end => worker.once("exit", end)));
             worker.once("message", resolve);
             worker.once("error", reject);
+            // A worker that ends without its result fails the run.
+            worker.once("exit", code => reject(new Error(`rank ${rank} ended with code ${code}`)));
         })));
+        // A failed rank ends every worker: the others would wait for its messages.
+        return Object.assign(done.catch(async e => {
+            await Promise.all(workers.map(w => w.terminate()));
+            throw e;
+        }), { ended: Promise.all(ended) });
     };
     const within = (name, e, tol) => {
         assert.ok(e.call === undefined, `${name}: call ${e.call} differs`);
@@ -143,6 +155,13 @@ if (!isMainThread) {
     out = await run({ rig: true, scm: true });
     for (const r of ranks) within(`SCM rank ${r}`, out[r].errors, SCM);
     for (const r of ranks) assert.ok(out[r].memory < 96 * MIB, `rank ${r}: ${out[r].memory} bytes`);
+
+    // A rank that refuses its options fails the run, and every worker ends at once.
+    const refused = run({ terrain: true, refuse: true });
+    const start = Date.now();
+    await assert.rejects(refused);
+    await refused.ended;
+    assert.ok(Date.now() - start < 10000, `workers ended after ${Date.now() - start} ms`);
 
     // Rejections leave the node as it was.
     const node = (rank, options = {}) => createCosimReplay(wasm, trace, rank, { tireJSON, tireOBJ, ...options });
