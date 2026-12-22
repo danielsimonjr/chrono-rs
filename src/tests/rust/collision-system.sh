@@ -17,7 +17,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 # 12 bodies with the hybrid, MPR and PRIMS algorithms; 3 the cluster with
 # fixed bodies, a family mask, an active bounding box and a density grid;
 # 4 a box rotated 45 degrees on a box (eight edge crossings) with a ball on
-# top, a ball and a capsule on a mesh floor; 5 the cluster after SetBroadphaseGridSize; 6 a
+# top, a ball, a capsule and a cylinder on a mesh floor; 5 the cluster after SetBroadphaseGridSize; 6 a
 # capsule and a convex hull offset on rotated bodies. Rows:
 #   scene,0,body,pos,quat,active,collide
 #   scene,1,body,group,mask,type,pos,quat,count,parameters (one shape)
@@ -322,9 +322,21 @@ int main() {
         top->AddCollisionShape(chrono_types::make_shared<ChCollisionShapeSphere>(s.mat, 0.1));
         s.head(5, top, 0, o, ChQuaterniond(1, 0, 0, 0), 1);
         std::cout << ",0.10000000000000001\n";
+        auto cyl = s.body(ChVector3d(0.6, -0.5, 0.3), ChQuaterniond(1, 0, 0, 0));
+        cyl->AddCollisionShape(chrono_types::make_shared<ChCollisionShapeCylinder>(s.mat, 0.1, 0.4));
+        s.head(6, cyl, 4, o, ChQuaterniond(1, 0, 0, 0), 2);
+        std::cout << ",0.10000000000000001,0.40000000000000002\n";
         s.run(2, 0.01, 0, ChVector3d(3, 3, 2), false, o, o);
         for (int i = 0; i < 8; i++)
             s.ray(ChVector3d(-0.9 + 0.25 * i, 0.4 - 0.1 * i, 1.5), ChVector3d(-0.9 + 0.25 * i, 0.4 - 0.1 * i, -0.5));
+        // Cylinder caps and side (C++ takes the axis on Y), starts inside a
+        // ball and a box, and a ray ending short of the floor.
+        s.ray(ChVector3d(0.6, 0.2, 0.3), ChVector3d(0.6, -1, 0.3));
+        s.ray(ChVector3d(0.62, -1.0, 0.31), ChVector3d(0.62, 0.0, 0.31));
+        s.ray(ChVector3d(0.6, -0.5, 1.0), ChVector3d(0.6, -0.5, 0.0));
+        s.ray(ChVector3d(-0.5, 0.4, 0.1), ChVector3d(-0.5, 0.4, 1.0));
+        s.ray(ChVector3d(0.05, 0.05, 0.2), ChVector3d(1.0, 0.05, 0.2));
+        s.ray(ChVector3d(-0.8, -0.8, 1.0), ChVector3d(-0.8, -0.8, 0.05));
     }
     {
         Scene s(5);

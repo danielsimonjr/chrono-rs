@@ -23,7 +23,7 @@ GetTimerCollisionBroad()	117	missing	missing	missing — No timers.
 GetTimerCollisionNarrow()	120	missing	missing	missing — No timers.
 ReportContacts(ChContactContainer* contact_container)	125	rust/src/collision/system.rs CollisionOutcome::contacts	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — The contact list in report order; no narrowphase callback.
 ReportProximities(ChProximityContainer* proximity_container)	131	missing	missing	missing — Empty in C++.
-RayHit(const ChVector3d& from, const ChVector3d& to, ChRayhitResult& result)	134	rust/src/collision/ray.rs ray_hit	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — 48 rays.
+RayHit(const ChVector3d& from, const ChVector3d& to, ChRayhitResult& result)	134	rust/src/collision/ray.rs ray_hit	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — 54 rays.
 Visualize(int flags)	147	missing	missing	missing — No visualization callback.
 GetOverlappingPairs()	150	rust/src/collision/broadphase.rs GridOutcome::pairs	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Every pair.
 ArchiveOut(ChArchiveOut& archive_out)	153	missing	missing	missing — No archive of the collision system.

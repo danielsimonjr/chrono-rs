@@ -717,7 +717,11 @@ impl CollisionSystem {
     // ProcessRigidRigid with the dispatch of the selected algorithm, in pair
     // order. PreprocessCount reserves 8 slots for a box pair while box_box
     // declares up to 24 contacts; the face contacts are the vertices of the
-    // intersection of two rectangles, at most 8, so the slots suffice.
+    // intersection of two rectangles, at most 8 (a sweep of 10^5 poses in
+    // the tests), so the slots suffice. A box and a triangle get 6 slots
+    // (ChNarrowphase.cpp:129) but triangle_box writes up to 10; the result
+    // is discarded (not handled), yet on the last pair C++ writes past its
+    // arrays. Here nothing is written.
     fn narrowphase(
         &self,
         pairs: &[(usize, usize)],

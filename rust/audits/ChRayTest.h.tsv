@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-class ChApi ChRayTest	30	rust/src/collision/ray.rs ray_hit	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — 48 rays bit for bit.
+class ChApi ChRayTest	30	rust/src/collision/ray.rs ray_hit	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — 54 rays bit for bit.
 struct RayHitInfo	33	rust/src/collision/ray.rs RayHit	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — With the body of the shape.
 shapeID	34	rust/src/collision/ray.rs RayHit::shape	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — C++ names the last shape of the bin (compiled quirk).
 point	35	rust/src/collision/ray.rs RayHit::point	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Hit points.

@@ -13,6 +13,9 @@ use crate::math::{Quat, Vec3};
 
 /// Most rays of one [`ray_hits`] call.
 pub const MAX_RAYS: usize = 1 << 16;
+/// Most grid bins that one [`ray_hits`] call may visit: rays times the sum
+/// of the bins per axis.
+pub const MAX_RAY_BIN_STEPS: u64 = 1 << 26;
 
 /// `ChRayTest::RayHitInfo` with the body of the hit shape: hit shape and
 /// body, the point, the normal of the shape there, the distance from the
@@ -408,7 +411,9 @@ pub fn ray_hit(
     let mut normal = Vec3::ZERO;
     let mut best: Option<(usize, Vec3)> = None;
     let len = length2(ray).sqrt();
-    loop {
+    // A straight walk crosses each bin plane once: at most the sum of the
+    // bins per axis. The bound also stops a walk whose increments overflow.
+    for _ in 0..bins.iter().sum::<i64>() {
         let index = hash_index(bin, grid.bins_per_axis);
         let mut last = None;
         for &(_, shape) in range(index) {
@@ -442,6 +447,11 @@ pub fn ray_hit(
             + (usize::from(t_next[0] < t_next[2]) << 1)
             + usize::from(t_next[1] < t_next[2]);
         let a = [2, 1, 2, 1, 2, 2, 0, 0][k];
+        if step[a] == 0 {
+            // Every crossing is at infinity (a component below the
+            // smallest normal number): C++ loops here forever.
+            break;
+        }
         bin[a] += step[a];
         if bin[a] == exit[a] {
             break;
@@ -463,14 +473,18 @@ pub fn ray_hit(
 }
 
 /// [`ray_hit`] for several segments, `(start, end)` each. None for more
-/// than [`MAX_RAYS`] segments.
+/// than [`MAX_RAYS`] segments or a walk bound (rays times the sum of the bins
+/// per axis) above [`MAX_RAY_BIN_STEPS`].
 pub fn ray_hits(
     system: &CollisionSystem,
     state: &CollisionOutcome,
     rays: &[(Vec3, Vec3)],
     compiled_quirks: bool,
 ) -> Option<Vec<Option<RayHit>>> {
-    (rays.len() <= MAX_RAYS).then(|| {
+    let per_ray = state.grid.as_ref().map_or(0, |g| {
+        g.bins_per_axis.iter().map(|&b| u64::from(b)).sum::<u64>()
+    });
+    (rays.len() <= MAX_RAYS && rays.len() as u64 * per_ray <= MAX_RAY_BIN_STEPS).then(|| {
         rays.iter()
             .map(|&(s, e)| ray_hit(system, state, s, e, compiled_quirks))
             .collect()

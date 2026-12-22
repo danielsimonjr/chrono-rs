@@ -1,7 +1,7 @@
 //! Replay ChCollisionSystemMulticore (storage, AABBs, broadphase, the MPR,
 //! PRIMS and hybrid narrowphase, the active bounding box) and ChRayTest on
 //! the scenes of src/tests/rust/collision-system.sh.
-use chrono_rs::collision::ray::{ray_hit, ray_hits, MAX_RAYS};
+use chrono_rs::collision::ray::{ray_hit, ray_hits, MAX_RAYS, MAX_RAY_BIN_STEPS};
 use chrono_rs::collision::system::{
     BodyState, CollisionOutcome, CollisionSystem, ModelShape, Narrowphase, ShapeInstance,
 };
@@ -254,7 +254,7 @@ fn replays_the_compiled_collision_system() {
         rays += scene.rows.iter().filter(|r| r[1] == 7.).count();
     }
     assert!(
-        contacts >= 300 && rays == 48,
+        contacts >= 300 && rays == 54,
         "{contacts} contacts, {rays} rays"
     );
     println!("{values} values, {contacts} contacts, {rays} rays, largest error {worst:e}");
@@ -549,4 +549,115 @@ fn rejections_leave_the_system_unchanged() {
         ray_hits(&sys, &out, &rays[..MAX_RAYS], true).unwrap().len(),
         MAX_RAYS
     );
+}
+
+#[test]
+fn ray_walks_are_bounded() {
+    // Two balls 1000 m apart on a grid of 2^20 x 1 x 1 bins.
+    let mut sys = CollisionSystem::new(false);
+    sys.set_grid_resolution([1 << 20, 1, 1]).unwrap();
+    let ball = ShapeInstance {
+        shape: ModelShape::Sphere { radius: 0.1 },
+        position: Vec3::ZERO,
+        rotation: Quat::IDENTITY,
+    };
+    sys.add(0, 1, 0x7fff, std::slice::from_ref(&ball)).unwrap();
+    sys.add(1, 1, 0x7fff, &[ball]).unwrap();
+    let at = |x: f64| BodyState {
+        position: Vec3::new(x, 0., 0.),
+        rotation: Quat::IDENTITY,
+        active: true,
+        collide: true,
+    };
+    let out = sys.run(&[at(0.), at(1000.)]).unwrap();
+    // A direction below the smallest normal number: every crossing is at
+    // infinity; the walk stops (C++ never does).
+    let start = Vec3::new(500., 0.05, 0.05);
+    for quirks in [false, true] {
+        let tiny = ray_hit(&sys, &out, start, start + Vec3::new(1e-320, 0., 0.), quirks);
+        assert!(tiny.is_none());
+    }
+    // A full walk along the grid finds the far ball.
+    let h = ray_hit(
+        &sys,
+        &out,
+        Vec3::new(1.5, 0., 0.),
+        Vec3::new(2000., 0., 0.),
+        false,
+    )
+    .unwrap();
+    assert_eq!(h.body, 1);
+    // Rays times bins per axis: 63 rays pass, 64 are rejected.
+    let per = (1u64 << 20) + 2;
+    let most = (MAX_RAY_BIN_STEPS / per) as usize;
+    assert_eq!(most, 63);
+    let miss = vec![(Vec3::new(0., 5., 0.), Vec3::new(1., 5., 0.)); most + 1];
+    assert!(ray_hits(&sys, &out, &miss[..most], false).is_some());
+    assert!(ray_hits(&sys, &out, &miss, false).is_none());
+}
+
+#[test]
+fn box_pairs_fit_their_eight_slots() {
+    // PreprocessCount reserves 8 slots for a box pair. Sweep face-face poses:
+    // exact alignments and quarter turns on a 0.05 m lattice of offsets,
+    // then random turns about the face normal and small tilts, touching,
+    // penetrating and separated within the separation.
+    use chrono_rs::collision::prims::{prims_collision, ConvexBody, ConvexShape, PrimsOptions};
+    let mut seed = 0x9E3779B97F4A7C15u64;
+    let mut uniform = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / 9007199254740992.
+    };
+    let options = PrimsOptions {
+        separation: 0.02,
+        ..Default::default()
+    };
+    let mut worst = 0;
+    let mut poses = 0;
+    for k in 0..100_000 {
+        let (ha, hb) = if k % 3 == 0 {
+            (Vec3::new(0.2, 0.2, 0.2), Vec3::new(0.2, 0.2, 0.2))
+        } else {
+            (
+                Vec3::new(0.1 + 0.2 * uniform(), 0.1 + 0.2 * uniform(), 0.2),
+                Vec3::new(0.1 + 0.2 * uniform(), 0.1 + 0.2 * uniform(), 0.2),
+            )
+        };
+        let (angle, tilt, dx, dy) = if k < 20_000 {
+            let lattice = |x: f64| (x * 12.).floor() * 0.05 - 0.3;
+            (
+                (k % 4) as f64 * std::f64::consts::FRAC_PI_2,
+                0.,
+                lattice(uniform()),
+                lattice(uniform()),
+            )
+        } else {
+            (
+                uniform() * std::f64::consts::TAU,
+                (uniform() - 0.5) * 0.02,
+                (uniform() - 0.5) * 0.6,
+                (uniform() - 0.5) * 0.6,
+            )
+        };
+        let gap = [0., -0.002, 0.01, 1e-12][k % 4];
+        let turn = Quat::new((angle / 2.).cos(), 0., 0., (angle / 2.).sin());
+        let lean = Quat::new((tilt / 2.).cos(), (tilt / 2.).sin(), 0., 0.);
+        let a = ConvexBody {
+            shape: ConvexShape::Box { half: ha },
+            position: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+        };
+        let b = ConvexBody {
+            shape: ConvexShape::Box { half: hb },
+            position: Vec3::new(dx, dy, ha.z + hb.z + gap),
+            rotation: (turn * lean).normalized(),
+        };
+        let n = prims_collision(&a, &b, &options).unwrap().contacts.len();
+        worst = worst.max(n);
+        poses += usize::from(n > 0);
+    }
+    assert!(poses > 50_000, "{poses}");
+    assert!(worst <= 8, "{worst} contacts");
 }

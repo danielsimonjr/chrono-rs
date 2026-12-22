@@ -64,7 +64,7 @@ for (const s of scenes) {
     });
 }
 assert.equal(contacts, 311);
-assert.equal(rays, 48);
+assert.equal(rays, 54);
 console.log(`collision_system.mjs: ${contacts} contacts, ${rays} rays, largest difference ${worst}`);
 
 // Documented mode: a capsule of height 1 touches the floor with its cap.

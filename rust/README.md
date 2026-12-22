@@ -2318,7 +2318,7 @@ this collision system on seven scenes: a cluster of 30 shapes of every type
 on 12 bodies with each algorithm, with fixed bodies, family masks, an
 active box and a density grid, a box turned on a box on a mesh floor and
 offset hulls and capsules. It compares 311 contacts, every AABB, pair and
-active flag, and 48 rays; with `compiledQuirks` every value matches
+active flag, and 54 rays; with `compiledQuirks` every value matches
 exactly, natively and in Wasm. The default differs from Chrono where
 Chrono contradicts itself: a capsule keeps half its height as half-length
 (Chrono stores the radius) and its AABB lies along Z; a hull AABB uses the
