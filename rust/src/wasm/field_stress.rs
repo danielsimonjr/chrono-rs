@@ -6,9 +6,11 @@
 //! the linear or Newtonian viscous law and `[6, A…, B…]` for two materials
 //! in parallel.
 use super::geometry::{DATA, INPUT};
+use crate::field::deformation::{internal_loads, krm, FieldElement};
 use crate::field::stress::{
     Elastic, Ogden, StressMaterial, Viscous, MAX_OGDEN_TERMS, MAX_PARALLEL_DEPTH,
 };
+use crate::math::Vec3;
 
 /// Largest accepted input, in f64 values: the material list, F, a flag and l.
 pub const MAX_VALUES: usize = 4096;
@@ -162,6 +164,63 @@ pub extern "C" fn field_ogden_equivalent(young: f64, poisson: f64) -> usize {
     DATA.with_borrow_mut(|data| {
         data.clear();
         data.extend([c[0].0, c[1].0, c[0].1, c[1].1, o.kappa()]);
+        data.len()
+    })
+}
+
+/// ChFEModelDeformation on one element. Input: the node count (4 for
+/// Tetrahedron4, 8 for Hexahedron8), reference positions, positions and
+/// velocities (3n values each), then a material as above. `order` 0 uses
+/// the default quadrature. Output: the internal loads (3n) and
+/// k K + r R + m M row-major ((3n)²). Zero means rejected.
+#[no_mangle]
+pub extern "C" fn field_deformation_element(
+    k: f64,
+    r: f64,
+    m: f64,
+    order: usize,
+    compiled_quirks: bool,
+) -> usize {
+    let Some(out) = INPUT.with_borrow(|bytes| {
+        let (chunks, rest) = bytes.as_chunks::<8>();
+        if !rest.is_empty() || chunks.len() > MAX_VALUES {
+            return None;
+        }
+        let values: Vec<f64> = chunks.iter().map(|c| f64::from_le_bytes(*c)).collect();
+        let (&count, rest) = values.split_first()?;
+        let n = match count {
+            4. => 4,
+            8. => 8,
+            _ => return None,
+        };
+        let (vectors, mut cursor) = rest.split_at_checked(9 * n)?;
+        let material = parse(&mut cursor, 0, compiled_quirks)?;
+        if !cursor.is_empty() {
+            return None;
+        }
+        let points: Vec<Vec3> = vectors
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|c| Vec3::new(c[0], c[1], c[2]))
+            .collect();
+        let (reference, state) = points.split_at(n);
+        let (x, v) = state.split_at(n);
+        let element = if n == 4 {
+            FieldElement::Tetrahedron4(std::array::from_fn(|i| reference[i]))
+        } else {
+            FieldElement::Hexahedron8(std::array::from_fn(|i| reference[i]))
+        };
+        let order = (order != 0).then_some(order);
+        let mut out = internal_loads(&element, &material, x, v, order).ok()?;
+        out.extend(krm(&element, &material, x, v, k, r, m, order).ok()?);
+        Some(out)
+    }) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend(out);
         data.len()
     })
 }

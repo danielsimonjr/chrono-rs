@@ -1,0 +1,19 @@
+name	line	rust	js	evidence
+class ChFieldDataAuxiliaryDeformation	37	missing: F and S are not stored per point	missing	missing: postprocessing data
+class ChFEModelDeformation	52	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — Element-level functions; assembly into a system is not ported.
+ChFEModelDeformation(std::shared_ptr<ChFieldDisplacement3D> melasticfield)	67	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — The material is an argument.
+PointComputeInternalLoads(std::shared_ptr<ChFieldElement> melement	85	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — Summed over the default quadrature; 3.3e-15 scaled.
+PointComputeKRMmatrices(std::shared_ptr<ChFieldElement> melement	149	rust/src/field/deformation.rs krm	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — K without geometric stiffness, R with D, consistent M. The class passes no D for R = 0, which a viscous law dereferences; Rust always evaluates it.
+PointUpdateEndStep(std::shared_ptr<ChFieldElement> melement	244	missing: no ported material has end-of-step state	missing	missing: forwards to the material
+IntLoadResidual_F(const unsigned int off	263	missing: system assembly is not ported	missing	missing: see the class row
+LoadAutomaticGravity(ChVectorDynamic<>& R	273	missing: system assembly is not ported	missing	missing: see the class row
+SetAutomaticGravity(bool mg	315	missing: system assembly is not ported	missing	missing: see the class row
+GetAutomaticGravity()	322	missing: system assembly is not ported	missing	missing: see the class row
+class ExtractDeformationGradientF	330	missing: visual extractors are not ported	missing	missing: postprocessing
+class ExtractRightCauchyGreenC	337	missing: visual extractors are not ported	missing	missing: postprocessing
+class ExtractLeftCauchyGreenB	344	missing: visual extractors are not ported	missing	missing: postprocessing
+class ExtractGreenLagrangeStrain	351	missing: visual extractors are not ported	missing	missing: postprocessing
+class ExtractEulerAlmansiStrain	358	missing: visual extractors are not ported	missing	missing: postprocessing
+class ExtractStress2ndPiolaKirchhoff	365	missing: visual extractors are not ported	missing	missing: postprocessing
+class ExtractStressCauchy	374	missing: visual extractors are not ported	missing	missing: postprocessing
+ComputeB(ChMatrixRef B, ChMatrixConstRef dNdX, ChMatrixConstRef F)	385	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — Private strain_matrix; mutations of its rows fail the replay.

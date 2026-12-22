@@ -12761,6 +12761,21 @@ export async function createFieldStressMaterial(source) {
             const out = { shear: d[0], lameFirst: d[1], bulk: d[2], pWave: d[3], density: d[4] };
             return d.length > 5 ? { ...out, poisson: d[5], lameFirstAfterShear: d[6] } : out;
         },
+        // ChFEModelDeformation on a Tetrahedron4 (4 nodes) or Hexahedron8 (8
+        // nodes): reference, positions and velocities as [x, y, z] lists.
+        // Returns the internal loads (N, 3n) and k K + r R + m M as rows.
+        element(material, reference, positions, velocities, { k = 1, r = 0, m = 0, order = 0, compiledQuirks = false } = {}) {
+            const n = reference?.length;
+            check((n === 4 || n === 8) && [reference, positions, velocities].every(list =>
+                Array.isArray(list) && list.length === n && list.every(p => p?.length === 3)));
+            const values = [n, ...reference.flat(), ...positions.flat(), ...velocities.flat(), ...encode(material)];
+            check(values.length <= 4096 && values.every(v => typeof v === "number") && typeof compiledQuirks === "boolean");
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_deformation_element(k, r, m, order, compiledQuirks));
+            const size = 3 * n;
+            return { loads: Array.from(d.slice(0, size)),
+                jacobian: Array.from({ length: size }, (_, i) => Array.from(d.slice(size + size * i, size + size * (i + 1)))) };
+        },
         // SetAsEquivalentNeoHookean: Ogden terms [[mu, alpha], ...] and kappa.
         ogdenEquivalent(young, poisson) {
             const d = geometryResult(wasm, wasm.field_ogden_equivalent(young, poisson));

@@ -6562,6 +6562,19 @@ ChMaterial3DStressStVenant and ChMaterial3DStressNeoHookean multiplies by
 argument. The [field-materials](PARITY.md) replay compares 19,152 values
 natively and through WebAssembly.
 
+### Deformation on field elements
+
+`field::deformation::internal_loads` and `krm` evaluate one element of
+ChFEModelDeformation: the internal loads −Σ Bᵀ S w |J| and the Jacobian
+k K + r R + m M of a four-node tetrahedron or an eight-node hexahedron with
+any `StressMaterial`, at given positions and velocities. As in the class,
+K holds only the material tangent Bᵀ C B (no geometric stiffness), so it is
+exact at the reference state and approximate under stress. Elements with a
+nonpositive reference Jacobian are rejected. In JavaScript call
+`element(material, reference, positions, velocities, {k, r, m})` on
+`createFieldStressMaterial`. Assembly into a mesh and the time integration
+are not ported yet.
+
 ### Thermal materials and heat loads
 
 `field::heat` holds the conduction laws of the multiphysics framework:
