@@ -425,7 +425,8 @@ impl UnitSettings {
 // cbrt(m) on [1, 2] (relative error 6.4e-4) times cbrt(2^r) starts one Halley
 // step, y (y^3 + 2z) / (2y^3 + z), which leaves a relative error below 3e-10.
 // One Newton step then takes the residual z - y^3 in double-double arithmetic
-// and squares that error. No input of 3e6 random tests is beyond 0.5 ulp.
+// and squares that error. Of 3e6 random inputs, 154 lie beyond 0.5 ulp and
+// none beyond 0.501 ulp.
 fn cube_root(x: f64) -> f64 {
     if x == 0. || !x.is_finite() {
         // Zero keeps its sign, a NaN stays a NaN and an infinity stays.
