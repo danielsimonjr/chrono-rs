@@ -260,6 +260,7 @@ test evidence can still have an implementation.
 | [ChSensor.h](ChSensor.h.tsv) | 33 | 8 | 14 | 10 |
 | [ChTachometerSensor.h](ChTachometerSensor.h.tsv) | 8 | 0 | 4 | 0 |
 | [ChGPSUtils.h](ChGPSUtils.h.tsv) | 6 | 0 | 4 | 2 |
+| [ChSensorUtils.h](ChSensorUtils.h.tsv) | 6 | 6 | 6 | 6 |
 | [ChSensorUtilsJSON.h](ChSensorUtilsJSON.h.tsv) | 12 | 3 | 4 | 5 |
 | [ChSystem.i](ChSystem.i.tsv) | 22 | 16 | 16 | 16 |
 | [SynFlatBuffersManager.h](SynFlatBuffersManager.h.tsv) | 15 | 10 | 10 | 10 |
@@ -376,7 +377,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 8829 | 2364 | 2711 | 2451 |
+| **All reviewed declarations** | 8835 | 2370 | 2717 | 2457 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

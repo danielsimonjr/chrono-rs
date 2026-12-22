@@ -1,0 +1,7 @@
+name	line	rust	js	evidence
+CH_SENSOR_API std::string CameraLensModelTypeAsString(CameraLensModelType type)	40	missing: Lens is an enum; no display names	missing: lens options are already strings	missing: no test; display names only used in Chrono logs.
+CH_SENSOR_API std::string CameraNoiseModelTypeAsString(CameraNoiseModelType type)	41	missing: no display names	missing: no display names	missing: no test; display names only used in Chrono logs.
+CH_SENSOR_API std::string LightTypeAsString(LightType type)	42	missing: no display names	missing: no display names	missing: no test; display names only used in Chrono logs.
+CH_SENSOR_API std::string LidarReturnModeAsString(LidarReturnMode mode)	46	missing: ReturnMode is an enum; no display names	missing: beam.mode is already a string	missing: no test; display names only used in Chrono logs.
+CH_SENSOR_API std::string LidarNoiseModelTypeAsString(LidarNoiseModelType type)	47	missing: no display names	missing: no display names	missing: no test; display names only used in Chrono logs.
+CH_SENSOR_API std::string LocateSensorDirectory(const std::string& relative_path, const std::string& fallback_path, const std::string& required_entry = "")	54	missing: not needed; the crate loads no shader directory	missing: not needed; shaders are embedded	missing: no test; locates installed shader files on disk.

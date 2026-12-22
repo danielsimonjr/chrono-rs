@@ -608,6 +608,7 @@ for (const path of [
     "src/chrono_sensor/ChDynamicsManager.h",
     "src/chrono_sensor/utils/ChGPSUtils.h",
     "src/chrono_sensor/utils/ChSensorUtilsJSON.h",
+    "src/chrono_sensor/utils/ChSensorUtils.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));
