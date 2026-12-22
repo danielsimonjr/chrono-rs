@@ -1,6 +1,7 @@
 //! Particle transport corrections from ShiftingAccumulateNeighborContrib
 //! and Calc_Shifting_D in SphForceWCSPH.cu.
 use super::{Error, Fluid, Vec3};
+use crate::sph::shifting;
 
 /// Optional particle redistribution. Both models change the velocity
 /// used to move particles, leaving physical velocity and momentum alone.
@@ -101,14 +102,9 @@ impl ShiftSum {
                 if wall {
                     return;
                 }
-                let diameter = 1.241 * spacing;
                 let d = r.norm_squared().sqrt();
-                if d > 0. && d < 1.25 * diameter {
-                    let overlap = (diameter - d) / diameter;
-                    let beta = if overlap > 0. { push } else { pull };
-                    // The CUDA constants are single-precision literals
-                    // even when Chrono is compiled with double precision.
-                    self.sum += (beta * overlap.max(-0.1_f32 as f64)) * (r / d);
+                if d > 0. {
+                    self.sum += shifting::ppst_pair(spacing, push, pull, r, d);
                 }
             }
             Shifting::Diffusion { spacing, .. } => {
@@ -126,24 +122,14 @@ impl ShiftSum {
             return Err(Error::InvalidState);
         }
         let shift = match method {
-            Shifting::Ppst { .. } => {
-                let travel = self.speed * dt;
-                let displacement = travel * self.sum;
-                let cap = 0.05_f32 as f64 * travel;
-                let length = displacement.norm();
-                if length > cap {
-                    displacement * (cap / (length + 1e-9_f32 as f64)) / dt
-                } else {
-                    displacement / dt
-                }
-            }
+            Shifting::Ppst { .. } => shifting::ppst_limit(self.sum, self.speed, dt),
             Shifting::Diffusion {
                 coefficient,
                 lower,
                 upper,
                 ..
             } => {
-                let ramp = ((self.divergence - lower) / (upper - lower)).clamp(0., 1.);
+                let ramp = shifting::diffusion_taper(self.divergence, lower, upper);
                 -coefficient * h * self.sum * self.speed * ramp
             }
         };

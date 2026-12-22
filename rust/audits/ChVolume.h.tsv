@@ -1,0 +1,14 @@
+name	line	rust	js	evidence
+class ChApi ChVolume	28	missing — No common base type	missing — No common base type	missing — Cuboid, Sphere, Cylinder, Capsule, Cone, Ellipsoid and the rounded shapes carry the queries.
+ChVolume()	30	missing — No base value	missing — No base value	missing — Not needed.
+ChVolume(other)	31	missing — No base value	missing — No base value	missing — Not needed.
+~ChVolume()	32	missing — Rust and JS lifetimes	missing — Rust and JS lifetimes	missing — Destructor plumbing; not needed.
+GetVolume	38	rust/src/geometry.rs Cuboid::volume	solidProperties.volume	rust/tests/core_solids.rs + rust/tests/core_solids.mjs + rust/tests/quadric_solids.rs
+GetGyration	41	rust/src/geometry.rs Cuboid::gyration	solidProperties.gyration	rust/tests/core_solids.rs + rust/tests/core_solids.mjs + rust/tests/quadric_solids.rs
+Evaluate	46	rust/src/geometry.rs Cuboid::evaluate	solidProperties.point	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Only ChBox and ChRoundedBox implement it; the others are C++ TODOs.
+IsClosedU	49	missing — Constant false	missing — Not exposed	missing — Not needed: no volume is periodic.
+IsClosedV	52	missing — Constant false	missing — Not exposed	missing — Not needed.
+IsClosedW	55	missing — Constant false	missing — Not exposed	missing — Not needed.
+GetManifoldDimension	59	missing — Static property	missing — Not exposed	missing — Not needed: always 3.
+ArchiveOut	62	missing — Per-shape archives	missing — Per-shape archives	missing — Not needed in the base.
+ArchiveIn	65	missing — Per-shape archives	missing — Per-shape archives	missing — Not needed in the base.

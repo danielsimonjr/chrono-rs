@@ -1,6 +1,4 @@
 name	line	rust	js	evidence
-class ChApi ChOutputASCII	33	rust/src/exchange_output.rs AsciiOutput	writeOutputAscii	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — Returns the text; does not write files.
-ChOutputASCII(const std::string& out_dir, const std::string& out_file_stem, Mode mode)	37	rust/src/exchange_output.rs file_name	missing	rust/src/exchange_output.rs — The caller writes the text to file_name(dir, stem, mode).
-ChOutputASCII(std::ostream& stream, Mode mode)	40	rust/src/exchange_output.rs AsciiOutput::new	writeOutputAscii	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — Text accumulates in the writer.
-~ChOutputASCII()	42	rust/src/exchange_output.rs AsciiOutput::finish	writeOutputAscii	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — Prints the series buffers as the destructor does.
-WriteBuffers()	63	rust/src/exchange_output.rs AsciiOutput::finish	writeOutputAscii SERIES	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — Counts, time row and one block per item; empty writer unit-tested.
+ChOutputASCII(const std::string& out_dir, const std::string& out_file_stem, Mode mode)	37	rust/src/chrono_io/output_ascii.rs OutputAscii::new + rust/src/chrono_io/output.rs file_name	createOutput format "ascii"	rust/tests/output_hdf5.rs + rust/tests/output_hdf5.mjs — The text is returned by finish; the caller writes <stem>.<MODE>.txt.
+ChOutputASCII(std::ostream& stream, Mode mode)	40	rust/src/chrono_io/output_ascii.rs OutputAscii::new	createOutput format "ascii"	rust/tests/output_hdf5.rs + rust/tests/output_hdf5.mjs — The text equals the C++ stream byte for byte.
+~ChOutputASCII()	42	rust/src/chrono_io/output_ascii.rs OutputAscii::finish	finish	rust/tests/output_hdf5.rs + rust/tests/output_hdf5.mjs — The SERIES buffers are written at the end, as the C++ destructor does.

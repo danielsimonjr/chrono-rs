@@ -1,5 +1,9 @@
 //! Robot models of `src/chrono_models/robot`.
 pub mod actuation;
 pub mod copter;
+pub mod curiosity;
+pub mod part;
+pub mod rover;
 pub mod turtlebot;
+pub mod viper;
 pub use actuation::{ActuationError, Phase, RobotActuation};

@@ -1,15 +1,11 @@
 //! Restricted block mappings, block sequences and flow sequences.
 //!
-//! One reader builds a [`Node`] tree. Two consumers share it: [`parse`] maps the
-//! tree onto the bounded JSON reader of the vehicle files (numbers, typed arrays and
-//! duplicate keys), and [`At`] reads the tree with the conversion rules of
-//! yaml-cpp (`as<double>`, `as<int>`, `as<bool>`, `as<std::string>`).
+//! One reader builds a [`Node`] tree, and [`At`] reads the tree with the conversion
+//! rules of yaml-cpp (`as<double>`, `as<int>`, `as<bool>`, `as<std::string>`).
 //! This is deliberately not a general YAML loader: no tags, anchors, aliases,
 //! flow mappings, multiline scalars, escape sequences or multiple documents.
-use crate::vehicle_json::Object;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
-use std::fmt::Write;
 
 struct Line {
     indent: usize,
@@ -76,130 +72,6 @@ fn lines(text: &str) -> Option<Vec<Line>> {
         }
     }
     (nesting == 0).then_some(lines)
-}
-
-// Reject underflow before numeric parsing can turn nonzero products of
-// inertia, offsets or other unsupported inputs into zero.
-fn number(token: &str) -> Option<()> {
-    let value = token.parse::<f64>().ok()?;
-    let mantissa = token.split(['e', 'E']).next()?;
-    (value.is_normal() || (value == 0. && !mantissa.bytes().any(|b| matches!(b, b'1'..=b'9'))))
-        .then_some(())
-}
-
-// yaml-cpp reads +1, .5 and 5. as numbers, but they are not JSON numbers.
-// Rewrite only those three forms. Every other token reaches the JSON reader as written.
-fn json_number(token: &str) -> std::borrow::Cow<'_, str> {
-    let (mantissa, exponent) = token.split_at(token.find(['e', 'E']).unwrap_or(token.len()));
-    let (sign, digits) = match mantissa.strip_prefix('-') {
-        Some(rest) => ("-", rest),
-        None => ("", mantissa.strip_prefix('+').unwrap_or(mantissa)),
-    };
-    let (whole, fraction) = digits.split_once('.').unzip();
-    let whole = whole.unwrap_or(digits);
-    let fixed = format!(
-        "{sign}{}{}{exponent}",
-        if whole.is_empty() { "0" } else { whole },
-        match fraction {
-            Some("") => ".0".to_owned(),
-            Some(f) => format!(".{f}"),
-            None => String::new(),
-        }
-    );
-    if fixed == token {
-        token.into()
-    } else {
-        fixed.into()
-    }
-}
-
-// Apply [json_number] to every token of a flow array, keeping the separators.
-fn json_numbers(array: &str) -> String {
-    let mut out = String::with_capacity(array.len());
-    let mut start = None;
-    for (i, c) in array.char_indices() {
-        if matches!(c, '[' | ']' | ',' | ' ') {
-            if let Some(s) = start.take() {
-                out.push_str(&json_number(&array[s..i]));
-            }
-            out.push(c);
-        } else {
-            start.get_or_insert(i);
-        }
-    }
-    if let Some(s) = start {
-        out.push_str(&json_number(&array[s..]));
-    }
-    out
-}
-
-fn string(value: &str, out: &mut String) -> Option<()> {
-    let quote = value.chars().next()?;
-    let quoted = matches!(quote, '"' | '\'');
-    let token = if quoted {
-        value.strip_prefix(quote)?.strip_suffix(quote)?
-    } else {
-        if value.eq_ignore_ascii_case("null") {
-            return None;
-        }
-        value
-    };
-    if token.trim().is_empty()
-        || !token
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b) || (quoted && b == b' '))
-    {
-        return None;
-    }
-    write!(out, "\"{token}\"").ok()
-}
-
-fn scalar(key: &str, value: &str, out: &mut String) -> Option<()> {
-    // yaml-cpp converts these fields directly to strings. A name such as
-    // 01 must not alias 1. Likewise, Chrono checks the version by component.
-    if matches!(
-        key,
-        "name" | "body1" | "body2" | "material" | "chrono-version" | "section" | "mesh" | "body"
-    ) {
-        return string(value, out);
-    }
-    // Reject fractional and exponential tokens before conversion to f64.
-    if matches!(key, "max_iterations" | "num_elements" | "index")
-        && !value.bytes().all(|b| b.is_ascii_digit())
-    {
-        return None;
-    }
-    if value.starts_with('[') {
-        if !value
-            .bytes()
-            .all(|c| c.is_ascii_digit() || b"[] ,.+-eE".contains(&c))
-        {
-            return None;
-        }
-        for token in value.split(['[', ']', ',', ' ']).filter(|s| !s.is_empty()) {
-            number(token)?;
-        }
-        let value = &json_numbers(value);
-        if key == "data" {
-            // Verify exactly two columns before feeding a flat list to the
-            // vehicle reader. No other field accepts nested flow arrays.
-            let table = Object::parse_tabulated(&format!("{{\"data\":{value}}}"))?;
-            table.pairs("data")?;
-            out.push('[');
-            out.extend(value.chars().filter(|c| !matches!(c, '[' | ']')));
-            out.push(']');
-        } else {
-            out.push_str(value);
-        }
-    } else if value.parse::<f64>().is_ok() {
-        number(value)?;
-        out.push_str(&json_number(value));
-    } else if matches!(value, "true" | "false") {
-        out.push_str(value);
-    } else {
-        string(value, out)?;
-    }
-    Some(())
 }
 
 /// One node of a parsed document. Mappings keep the order of the file and
@@ -375,86 +247,6 @@ pub(crate) fn tree(text: &str) -> Option<Node> {
     let mut input = lines.as_slice();
     let root = node(&mut input, 0, false)?;
     (input.is_empty() && matches!(root, Node::Map(_))).then_some(root)
-}
-
-// The flow text of a sequence, as the JSON scalar rules read it.
-fn flow_text(node: &Node, out: &mut String) {
-    match node {
-        Node::Seq { items, .. } => {
-            out.push('[');
-            for (i, item) in items.iter().enumerate() {
-                if i > 0 {
-                    out.push_str(", ");
-                }
-                flow_text(item, out);
-            }
-            out.push(']');
-        }
-        Node::Scalar { text, quote } => {
-            let q: String = quote.iter().collect();
-            let _ = write!(out, "{q}{text}{q}");
-        }
-        _ => {}
-    }
-}
-
-fn to_json(node: &Node, key: &str, out: &mut String) -> Option<()> {
-    match node {
-        Node::Null => return None,
-        Node::Scalar { .. } => {
-            let mut raw = String::new();
-            flow_text(node, &mut raw);
-            scalar(key, &raw, out)?;
-        }
-        Node::Seq { flow: true, .. } => {
-            let mut raw = String::new();
-            flow_text(node, &mut raw);
-            scalar(key, &raw, out)?;
-        }
-        Node::Seq { items, flow: false } => {
-            out.push('[');
-            for (i, item) in items.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                if matches!(item, Node::Scalar { .. } | Node::Null) {
-                    return None;
-                }
-                to_json(item, key, out)?;
-            }
-            out.push(']');
-        }
-        Node::Map(entries) => {
-            out.push('{');
-            for (i, (k, v)) in entries.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                write!(out, "\"{k}\":").ok()?;
-                to_json(v, k, out)?;
-            }
-            out.push('}');
-        }
-    }
-    Some(())
-}
-
-pub(super) fn parse(text: &str) -> Option<Object> {
-    let root = tree(text)?;
-    let mut json = String::new();
-    to_json(&root, "", &mut json)?;
-    let root = Object::parse_vehicle(&json)?;
-    let mut parts = root.string("chrono-version")?.split('.');
-    if parts.next()? != "11" || parts.next()? != "0" {
-        return None;
-    }
-    if let Some(patch) = parts.next() {
-        if patch.is_empty() || !patch.bytes().all(|b| b.is_ascii_digit()) || parts.next().is_some()
-        {
-            return None;
-        }
-    }
-    Some(root)
 }
 
 // ---------------------------------------------------------------------------
@@ -839,14 +631,5 @@ mod tests {
         at.opt("a").unwrap();
         at.opt("b").unwrap().opt("c").unwrap();
         assert_eq!(ctx.unread("doc", &root), ["doc.b.d", "doc.e"]);
-    }
-
-    #[test]
-    fn the_json_path_still_reads_the_same_documents() {
-        let o = parse("chrono-version: 11.0\nmodel:\n  name: m\n  v: [1, 2]\n").unwrap();
-        assert_eq!(o.object("model").unwrap().numbers("v"), Some(&[1., 2.][..]));
-        assert!(parse("chrono-version: 11.1\n").is_none());
-        assert!(parse("chrono-version: 11.0\nname: has space\n").is_none());
-        assert!(parse("chrono-version: 11.0\nk:\n").is_none());
     }
 }

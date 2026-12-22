@@ -8,6 +8,7 @@
 | Granular dynamics | `shaders/dem.wgsl` | `chrono_gpu::dem::Dem` | `rust/web/dem-gpu.mjs` | `chrono_rs::dem::Dem` |
 | Display scenes | `shaders/render.wgsl` | `chrono_gpu::render::Renderer` | `rust/web/render-gpu.mjs` | `chrono_rs::render::Scene` packs the buffers |
 | Ray-traced sensors | `shaders/rays.wgsl` | `chrono_gpu::rays::Tracer` | `rust/web/ray-tracer.mjs` | `chrono_rs::rays::Scene` |
+| SPH fluid rates and shifting | `shaders/sph.wgsl` | `chrono_gpu::sph::Sph` | `rust/web/sph-gpu.mjs` | `chrono_rs::sph::cfd`, `chrono_rs::sph::shifting` |
 
 ```rust,no_run
 use chrono_gpu::{dem::Dem, Gpu, Options};
