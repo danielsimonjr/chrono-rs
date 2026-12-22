@@ -5,8 +5,9 @@
 //!
 //! Tolerance, declared before the comparison: each record passes when
 //! `max|got - want| <= 1e-11 * max(1, max|want|)`. The finite-difference tangent divides stress differences by the
-//! step 1e-6, which turns a rounding of one ulp of the stress into about `|stress| 2e-10` in the tangent; the tangent
-//! entries are four or more orders of magnitude above the stresses here, so the bound holds.
+//! step 1e-6, which turns a rounding of one ulp of the stress into about `|stress| 2e-10` in the tangent. In the plastic
+//! records the largest tangent entry is only 20 to 50 times the capped stress (about 9e4 against 2e3 to 4e3), so this
+//! noise reaches about 5e-12 of the record scale: the measured worst error is 5.1e-12, half the bound.
 use chrono_rs::shell_reissner::{
     finite_difference_tangent, Elasticity, Error, InternalData, Material, Matrix12, Plasticity,
     Strain12, RETURN_ITERATIONS, RETURN_TOLERANCE,
