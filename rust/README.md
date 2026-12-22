@@ -1781,6 +1781,16 @@ The iteration uses the start vectors and restarts of Chrono, but
 rounding differs. Compare eigenvalues, residuals and subspaces. Do not
 compare signs, phases or the basis of a repeated eigenvalue.
 
+### Undamped modes by the Lanczos method
+
+`modal.lanczosModes(system, options)` takes the arguments and returns the
+result of `undampedModes`, for symmetric mass and stiffness matrices, as
+`ChGeneralizedEigenSolverLanczos::SolveUndamped` does. The eigenvalues are
+real and the vectors real, orthonormal in the mass matrix. Chrono relies on
+Spectra for the iteration; here a thick-restart Lanczos method with full
+reorthogonalization replaces it, so compare eigenvalues, residuals and
+subspaces, not iterates.
+
 ### Damped modes by Krylov-Schur
 
 `modal.dampedModes(system, options)` solves

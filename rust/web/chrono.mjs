@@ -4948,6 +4948,22 @@ export async function createModalEigen(source) {
                 vectors: Array.from({ length: count }, (_, i) => pairs(1 + 2 * count + 2 * i * length, length)),
             };
         },
+        // The modes of undampedModes for symmetric matrices, by the Lanczos method. The eigenvalues
+        // are real, the vectors orthonormal in the mass matrix (positions), as [re, im] pairs.
+        lanczosModes(system, { requests, scaleConstraints = true, positionsOnly = false,
+            tolerance = 1e-6, maxIterations = 500 } = {}) {
+            check(Array.isArray(requests) && requests.length <= 1000 && tolerance > 0);
+            check(requests.every(r => r?.length === 2 && Number.isInteger(r[0]) && r[0] >= 0 && Number.isFinite(r[1])));
+            check(Number.isInteger(maxIterations) && maxIterations > 0);
+            const v = run(4, system, [Number(scaleConstraints), Number(positionsOnly), tolerance,
+                maxIterations, requests.length], requests.flat());
+            const count = v[0], length = system.size + (positionsOnly ? 0 : system.constraints ?? 0);
+            const pairs = (start, n) => Array.from({ length: n }, (_, i) => [v[start + 2 * i], v[start + 2 * i + 1]]);
+            return {
+                eigenvalues: pairs(1, count),
+                vectors: Array.from({ length: count }, (_, i) => pairs(1 + 2 * count + 2 * i * length, length)),
+            };
+        },
         // Modes of (lambda^2 M + lambda R + K) u + Cq' mu = 0, Cq u = 0 closest to each request
         // [count, frequency]; the eigenvalue of an undamped mode with angular frequency w is i w.
         // Eigenvalues and vectors are [re, im] pairs, by increasing |lambda|, with the natural

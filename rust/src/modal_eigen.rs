@@ -14,6 +14,7 @@ mod complex;
 mod damped;
 mod dense;
 mod krylov_schur;
+mod lanczos;
 mod problem;
 mod rigid;
 mod search;
@@ -28,7 +29,7 @@ pub use krylov_schur::{
 };
 pub use problem::{ModalProblem, SparseMatrix};
 pub use rigid::RigidBodyModes;
-pub use search::{KrylovSchurSolver, ModalSolution, ModeRequest};
+pub use search::{KrylovSchurSolver, LanczosSolver, ModalSolution, ModeRequest};
 
 use crate::distribution::Random;
 

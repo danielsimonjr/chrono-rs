@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-ChModeSearch(const ChSparseMatrix& M, const ChSparseMatrix& K, const ChSparseMatrix& Cq, bool scale_constraints, double tolerance, int max_iterations)	59	rust/src/modal_eigen/search.rs UndampedKrylovSearch::new	missing	rust/tests/modal_krylov.rs + rust/tests/modal_krylov.mjs — Internal to the solver.
+ChModeSearch(const ChSparseMatrix& M, const ChSparseMatrix& K, const ChSparseMatrix& Cq, bool scale_constraints, double tolerance, int max_iterations)	59	rust/src/modal_eigen/search.rs UndampedSearch::new	missing	rust/tests/modal_krylov.rs + rust/tests/modal_krylov.mjs — Internal to the solver.
 Setup()	65	rust/src/modal_eigen/search.rs ModeSearch::setup	missing	rust/tests/modal_krylov.rs + rust/tests/modal_krylov.mjs
 FindModes(std::list<std::pair<int, double>> requests, bool with_multipliers, bool verbose)	68	rust/src/modal_eigen/search.rs find_modes	missing	rust/tests/modal_krylov.rs + rust/tests/modal_krylov.mjs — Requests sorted by frequency; each mode once. No verbose output.
 GetRigidBodyModes()	93	missing	missing	missing — The rigid-body modes are exposed by RigidBodyModes.

@@ -1,110 +1,29 @@
-//! Replay of `ChGeneralizedEigenSolverKrylovSchur::SolveUndamped` on 17 requests.
-//!
-//! Declared tolerances, with `tol` the iteration tolerance of the row (1e-10, one row 1e-6):
-//! eigenvalues within `100 tol` of the largest magnitude found; the span of each cluster of
-//! eigenvectors (eigenvalues within 1e-6 of the largest magnitude) within `1e4 tol` plus 100 times the
-//! equation residual of Chrono's vectors (the copies of repeated eigenvalues reach only 6e-8) (sine of the
-//! angle, positions only, insensitive to sign, phase and the basis of repeated eigenvalues);
-//! the equations of the system, with the multipliers, within `1e3 tol` of the norms of the terms.
-//! Iterates differ from Chrono's, so only these converged quantities are compared.
-use chrono_rs::modal_eigen::{KrylovSchurSolver, ModalError, ModeRequest, SparseMatrix, C64};
+//! Replay of `ChGeneralizedEigenSolverKrylovSchur::SolveUndamped` on 17 requests, with the
+//! declared tolerances of [modal_support::replay_undamped]: iterates differ from Chrono's, so only
+//! converged quantities are compared (eigenvalues, the span of each cluster of eigenvectors and the
+//! residuals of the equations). The copies of a repeated eigenvalue reach only 6e-8 in Chrono's
+//! residual, which the declared span bound includes.
+use chrono_rs::modal_eigen::{KrylovSchurSolver, ModalError, ModeRequest, SparseMatrix};
 
 #[path = "common/modal.rs"]
 mod modal_support;
-use modal_support::{residual, worst_span, Row};
-
-fn residual_ok(
-    m: &SparseMatrix,
-    k: &SparseMatrix,
-    cq: &SparseMatrix,
-    lambda: C64,
-    x: &[C64],
-    bound: f64,
-) {
-    let (equation, constraint) = residual(m, k, cq, lambda, x);
-    assert!(
-        equation <= bound && constraint <= bound,
-        "residuals {equation} and {constraint}"
-    );
-}
 
 #[test]
 fn chrono_modes_converged_quantities() {
-    let text = include_str!("modal-krylov.csv");
-    assert_eq!(text.lines().count(), 17);
-    let mut worst_value = 0f64;
-    let mut worst_vector = 0f64;
-    for line in text.lines() {
-        let mut row = Row::new(line);
-        let id = row.count();
-        let _system = row.count();
-        let scale = row.next() != 0.;
-        let positions_only = row.next() != 0.;
-        let tol = row.next();
-        let requests = row.requests();
-        let (n, c) = (row.count(), row.count());
-        let (m, _r, k, cq) = (
-            row.sparse(n, n),
-            row.sparse(n, n),
-            row.sparse(n, n),
-            row.sparse(c, n),
-        );
-        let count = row.next() as i64;
-        let solver = KrylovSchurSolver {
-            tolerance: tol,
-            max_iterations: 500,
-        };
-        let result = solver.solve_undamped(&m, &k, &cq, &requests, scale, positions_only);
-        if count < 0 {
-            assert_eq!(result.unwrap_err(), ModalError::InaccurateMode, "case {id}");
-            continue;
-        }
-        let solution = result.unwrap_or_else(|e| panic!("case {id}: {e:?}"));
-        let count = count as usize;
-        assert_eq!(solution.eigenvalues.len(), count, "case {id}");
-        let reference: Vec<C64> = (0..count).map(|_| row.complex()).collect();
-        let vectors = row.vectors(count);
-        let magnitude = reference.iter().fold(1e-300f64, |s, z| s.max(z.abs()));
-        for (a, b) in solution.eigenvalues.iter().zip(&reference) {
-            let d = (*a - *b).abs() / magnitude;
-            worst_value = worst_value.max(d / tol);
-            assert!(d <= 100. * tol, "case {id}: {a:?} vs {b:?}");
-        }
-        for v in &solution.eigenvectors {
-            assert_eq!(v.len(), n + if positions_only { 0 } else { c });
-        }
-        if !positions_only {
-            for (lambda, v) in solution.eigenvalues.iter().zip(&solution.eigenvectors) {
-                residual_ok(&m, &k, &cq, *lambda, v, 1e3 * tol);
+    let (value, vector) = modal_support::replay_undamped(
+        include_str!("modal-krylov.csv"),
+        17,
+        &|tolerance, m, k, cq, requests, scale, positions_only| {
+            KrylovSchurSolver {
+                tolerance,
+                max_iterations: 500,
             }
-        }
-        // Chrono's own residual limits the comparison: the error of a vector is about its residual
-        // over the relative gap to the next eigenvalue, at least 1e-2 in these systems.
-        let mut theirs = 0.;
-        if !positions_only {
-            theirs = reference
-                .iter()
-                .zip(&vectors)
-                .map(|(l, v)| residual(&m, &k, &cq, *l, v).0)
-                .fold(0., f64::max);
-            let ours = solution
-                .eigenvalues
-                .iter()
-                .zip(&solution.eigenvectors)
-                .map(|(l, v)| residual(&m, &k, &cq, *l, v).0)
-                .fold(0., f64::max);
-            eprintln!("case {id}: equation residual of Chrono {theirs:.2e}, of Rust {ours:.2e}");
-        }
-        // Clusters of equal eigenvalues are compared as subspaces of the positions.
-        let (left, start, end) =
-            worst_span(&reference, magnitude, &solution.eigenvectors, &vectors, n);
-        worst_vector = worst_vector.max(left / tol);
-        assert!(
-            left <= 1e4 * tol + 100. * theirs,
-            "case {id}: cluster {start}..{end} left {left}"
-        );
-    }
-    eprintln!("worst eigenvalue difference {worst_value:.3e} tol, worst subspace difference {worst_vector:.3e} tol");
+            .solve_undamped(m, k, cq, requests, scale, positions_only)
+        },
+    );
+    eprintln!(
+        "worst eigenvalue difference {value:.3e} tol, worst subspace difference {vector:.3e} tol"
+    );
 }
 
 #[test]

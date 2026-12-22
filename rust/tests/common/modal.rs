@@ -1,7 +1,9 @@
 //! Support shared by the replays of the modal solvers: the reader of a fixture row and the
 //! comparison of the span of eigenvectors that belong to one cluster of eigenvalues.
 #![allow(dead_code)]
-use chrono_rs::modal_eigen::{dotc, norm, ModeRequest, SparseMatrix, C64};
+use chrono_rs::modal_eigen::{
+    dotc, norm, ModalError, ModalSolution, ModeRequest, SparseMatrix, C64,
+};
 
 /// One comma-separated row of a fixture, read value by value.
 pub struct Row {
@@ -142,4 +144,101 @@ fn remove_span(w: &mut [C64], basis: &[Vec<C64>]) {
         let d = dotc(b, w);
         w.iter_mut().zip(b).for_each(|(x, y)| *x -= d * *y);
     }
+}
+
+/// Solver under test: iteration tolerance, M, K, Cq, requests, scale constraints, positions only.
+pub type Solve<'a> = dyn Fn(
+        f64,
+        &SparseMatrix,
+        &SparseMatrix,
+        &SparseMatrix,
+        &[ModeRequest],
+        bool,
+        bool,
+    ) -> Result<ModalSolution, ModalError>
+    + 'a;
+
+fn residual_ok(
+    m: &SparseMatrix,
+    k: &SparseMatrix,
+    cq: &SparseMatrix,
+    lambda: C64,
+    x: &[C64],
+    bound: f64,
+) {
+    let (equation, constraint) = residual(m, k, cq, lambda, x);
+    assert!(
+        equation <= bound && constraint <= bound,
+        "residuals {equation} and {constraint}"
+    );
+}
+
+/// Replay the rows of an undamped fixture (case, system, scale constraints, positions only,
+/// tolerance, requests, system, then the count, eigenvalues and eigenvectors of Chrono; a count
+/// of -1 is a request that Chrono rejects). Declared tolerances, with `tol` the iteration tolerance
+/// of the row: eigenvalues within `100 tol` of the largest magnitude found; the span of each cluster
+/// of eigenvectors within `1e4 tol` plus 100 times the equation residual of Chrono's vectors; the
+/// equations of the system with the multipliers within `1e3 tol` of the norms of the terms; a
+/// rejected request must give `InaccurateMode`. Returns the largest eigenvalue and span
+/// differences in units of `tol`.
+pub fn replay_undamped(text: &str, rows: usize, solve: &Solve) -> (f64, f64) {
+    assert_eq!(text.lines().count(), rows);
+    let (mut worst_value, mut worst_vector) = (0f64, 0f64);
+    for line in text.lines() {
+        let mut row = Row::new(line);
+        let id = row.count();
+        let _system = row.count();
+        let scale = row.next() != 0.;
+        let positions_only = row.next() != 0.;
+        let tol = row.next();
+        let requests = row.requests();
+        let (n, c) = (row.count(), row.count());
+        let (m, _r, k, cq) = (
+            row.sparse(n, n),
+            row.sparse(n, n),
+            row.sparse(n, n),
+            row.sparse(c, n),
+        );
+        let count = row.next() as i64;
+        let result = solve(tol, &m, &k, &cq, &requests, scale, positions_only);
+        if count < 0 {
+            assert_eq!(result.unwrap_err(), ModalError::InaccurateMode, "case {id}");
+            continue;
+        }
+        let solution = result.unwrap_or_else(|e| panic!("case {id}: {e:?}"));
+        let count = count as usize;
+        assert_eq!(solution.eigenvalues.len(), count, "case {id}");
+        let reference: Vec<C64> = (0..count).map(|_| row.complex()).collect();
+        let vectors = row.vectors(count);
+        let magnitude = reference.iter().fold(1e-300f64, |s, z| s.max(z.abs()));
+        for (a, b) in solution.eigenvalues.iter().zip(&reference) {
+            let d = (*a - *b).abs() / magnitude;
+            worst_value = worst_value.max(d / tol);
+            assert!(d <= 100. * tol, "case {id}: {a:?} vs {b:?}");
+        }
+        for v in &solution.eigenvectors {
+            assert_eq!(v.len(), n + if positions_only { 0 } else { c });
+        }
+        // Chrono's own residual limits the comparison of vectors.
+        let mut theirs = 0.;
+        if !positions_only {
+            for (lambda, v) in solution.eigenvalues.iter().zip(&solution.eigenvectors) {
+                residual_ok(&m, &k, &cq, *lambda, v, 1e3 * tol);
+            }
+            theirs = reference
+                .iter()
+                .zip(&vectors)
+                .map(|(l, v)| residual(&m, &k, &cq, *l, v).0)
+                .fold(0., f64::max);
+        }
+        // Clusters of equal eigenvalues are compared as subspaces of the positions.
+        let (left, start, end) =
+            worst_span(&reference, magnitude, &solution.eigenvectors, &vectors, n);
+        worst_vector = worst_vector.max(left / tol);
+        assert!(
+            left <= 1e4 * tol + 100. * theirs,
+            "case {id}: cluster {start}..{end} left {left}"
+        );
+    }
+    (worst_value, worst_vector)
 }

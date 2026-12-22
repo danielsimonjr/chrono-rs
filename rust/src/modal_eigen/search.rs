@@ -315,7 +315,18 @@ fn is_undamped_mode(lambda: C64, sigma: f64, limit: f64) -> bool {
 
 /// Search for the modes of an undamped system `(K + λ M) u + Cqᵀ μ = 0`, `Cq u = 0`
 /// with the Krylov-Schur method and complex shifted factorizations.
-pub(super) struct UndampedKrylovSearch {
+/// How the elastic modes of an undamped system are found.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Method {
+    /// Krylov-Schur iteration on complex shifted factorizations.
+    KrylovSchur,
+    /// Lanczos iteration on the real factorization of the modal problem, whose shift `low_shift`
+    /// (squared angular frequency) is that of the rigid-body modes.
+    Lanczos { low_shift: f64 },
+}
+
+pub(super) struct UndampedSearch {
+    method: Method,
     problem: ModalProblem,
     rigid: Option<RigidBodyModes>,
     rigid_modes: Vec<Vec<f64>>,
@@ -324,7 +335,7 @@ pub(super) struct UndampedKrylovSearch {
     sigma: f64,
 }
 
-impl UndampedKrylovSearch {
+impl UndampedSearch {
     pub fn new(
         m: &SparseMatrix,
         k: &SparseMatrix,
@@ -332,11 +343,13 @@ impl UndampedKrylovSearch {
         scale_constraints: bool,
         tolerance: f64,
         max_iterations: usize,
+        method: Method,
     ) -> Result<Self, ModalError> {
         if !(tolerance > 0.) || max_iterations == 0 {
             return Err(ModalError::InvalidInput);
         }
         Ok(Self {
+            method,
             problem: ModalProblem::new(m, k, cq, scale_constraints)?,
             rigid: None,
             rigid_modes: Vec::new(),
@@ -350,7 +363,35 @@ impl UndampedKrylovSearch {
         self.rigid.as_ref().expect("setup before the search")
     }
 
+    // The shift of the rigid-body modes: their factorization serves the elastic modes of lowest
+    // frequency as well. For the Krylov-Schur iteration it is a shift farther from zero.
+    fn low_shift(&self) -> f64 {
+        match self.method {
+            Method::KrylovSchur => -self.rigid().shift_distance(0.),
+            Method::Lanczos { low_shift } => low_shift,
+        }
+    }
+
+    // Product of the operator of the iteration with a vector, to measure its growth.
+    fn apply_operator(&mut self, x: &[C64]) -> Result<Vec<C64>, ModalError> {
+        match self.method {
+            Method::KrylovSchur => self.operator.as_mut().expect("operator").apply(x),
+            Method::Lanczos { .. } => {
+                let real: Vec<f64> = x.iter().map(|z| z.re).collect();
+                let mut y = self.problem.solve(&self.problem.mass().multiply(&real))?;
+                y.truncate(self.problem.num_coordinates());
+                Ok(y.into_iter().map(C64::real).collect())
+            }
+        }
+    }
+
     fn setup_operator(&mut self, shift: f64) -> Result<(), ModalError> {
+        if let Method::Lanczos { .. } = self.method {
+            if !self.problem.is_factorized(shift) {
+                self.problem.factorize(shift)?;
+            }
+            return Ok(());
+        }
         if self.operator.is_some() && self.sigma == -shift {
             return Ok(());
         }
@@ -385,7 +426,7 @@ impl UndampedKrylovSearch {
                     for _ in 0..2 {
                         let nrm = mass_norm(&self.problem, &x);
                         let scaled: Vec<C64> = x.iter().map(|z| *z / nrm).collect();
-                        x = self.operator.as_mut().expect("operator").apply(&scaled)?;
+                        x = self.apply_operator(&scaled)?;
                         growth = mass_norm(&self.problem, &x);
                     }
                     if growth * distance < 1. || attempt == max_attempts {
@@ -557,12 +598,24 @@ impl UndampedKrylovSearch {
         w2: f64,
         modes: &mut Vec<Mode>,
     ) -> Result<(), ModalError> {
+        if let Method::Lanczos { .. } = self.method {
+            return super::lanczos::find_elastic_modes(
+                &self.problem,
+                &self.rigid_modes,
+                self.core.tolerance,
+                self.core.max_iterations,
+                num_modes,
+                num_elastic,
+                w2,
+                modes,
+            );
+        }
         self.add_closest_modes(C64::real(-w2), num_modes, num_elastic, modes)?;
         self.make_shapes_real(w2, modes)
     }
 }
 
-impl ModeSearch for UndampedKrylovSearch {
+impl ModeSearch for UndampedSearch {
     fn setup(&mut self) -> Result<(), ModalError> {
         let rigid = RigidBodyModes::find(&mut self.problem)?;
         let mut modes = rigid.scaled_modes().to_vec();
@@ -605,8 +658,13 @@ impl ModeSearch for UndampedKrylovSearch {
             .map(|c| c.iter().map(|&v| C64::real(v)).collect())
             .collect();
         self.rigid = Some(rigid);
-        let n = self.problem.num_coordinates();
-        self.core.set_known_subspace(n, subspace);
+        match &mut self.method {
+            Method::KrylovSchur => {
+                let n = self.problem.num_coordinates();
+                self.core.set_known_subspace(n, subspace);
+            }
+            Method::Lanczos { low_shift } => *low_shift = self.problem.shift(),
+        }
         Ok(())
     }
 
@@ -630,7 +688,7 @@ impl ModeSearch for UndampedKrylovSearch {
                 num_modes as i64
             };
             if num_elastic > 0 {
-                let low = -self.rigid().shift_distance(0.);
+                let low = self.low_shift();
                 self.setup_operator(low)?;
                 self.find_elastic_modes(num_modes, num_elastic as usize, w2, &mut modes)?;
             }
@@ -649,6 +707,11 @@ impl ModeSearch for UndampedKrylovSearch {
     }
 
     fn multipliers(&mut self, mode: &Mode) -> Result<Vec<C64>, ModalError> {
+        if let Method::Lanczos { .. } = self.method {
+            let u: Vec<f64> = mode.u.iter().map(|z| z.re).collect();
+            let mu = self.problem.multipliers(mode.lambda.re, &u)?;
+            return Ok(mu.into_iter().map(C64::real).collect());
+        }
         let Some(op) = &self.operator else {
             // There were requests for rigid-body modes only.
             let u: Vec<f64> = mode.u.iter().map(|z| z.re).collect();
@@ -675,6 +738,9 @@ impl ModeSearch for UndampedKrylovSearch {
 
     fn eigenvector(&self, mode: &Mode, positions_only: bool) -> Vec<C64> {
         let x = scaled_eigenvector(&self.problem, mode, positions_only);
+        if let Method::Lanczos { .. } = self.method {
+            return x;
+        }
         let nrm = norm(&x);
         x.into_iter().map(|z| z / nrm).collect()
     }
@@ -711,13 +777,14 @@ impl KrylovSchurSolver {
         scale_constraints: bool,
         positions_only: bool,
     ) -> Result<ModalSolution, ModalError> {
-        let mut search = UndampedKrylovSearch::new(
+        let mut search = UndampedSearch::new(
             m,
             k,
             cq,
             scale_constraints,
             self.tolerance,
             self.max_iterations,
+            Method::KrylovSchur,
         )?;
         solve_modes(&mut search, requests, positions_only)
     }
@@ -771,5 +838,55 @@ impl KrylovSchurSolver {
                 }
             })
             .collect()
+    }
+}
+
+/// Eigenvalue solver for undamped systems with symmetric matrices by the Lanczos method
+/// (`ChGeneralizedEigenSolverLanczos`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LanczosSolver {
+    /// Convergence tolerance of the iteration, relative to each eigenvalue.
+    pub tolerance: f64,
+    pub max_iterations: usize,
+}
+
+impl Default for LanczosSolver {
+    fn default() -> Self {
+        Self {
+            tolerance: 1e-6,
+            max_iterations: 500,
+        }
+    }
+}
+
+impl LanczosSolver {
+    /// Natural frequencies `sqrt(|λ|) / 2π` (Hz) of undamped eigenvalues
+    /// (`ChGeneralizedEigenSolverSym::GetNaturalFrequencies`).
+    pub fn natural_frequencies(eigenvalues: &[C64]) -> Vec<f64> {
+        eigenvalues.iter().map(|z| z.abs().sqrt() / TAU).collect()
+    }
+
+    /// Modes of `(K + λ M) u + Cqᵀ μ = 0`, `Cq u = 0` with `λ = -w²`, closest to each request, for
+    /// symmetric `M` and `K`. The vectors are real and orthonormal in `M` (positions only); the
+    /// multipliers are appended unless `positions_only`.
+    pub fn solve_undamped(
+        &self,
+        m: &SparseMatrix,
+        k: &SparseMatrix,
+        cq: &SparseMatrix,
+        requests: &[ModeRequest],
+        scale_constraints: bool,
+        positions_only: bool,
+    ) -> Result<ModalSolution, ModalError> {
+        let mut search = UndampedSearch::new(
+            m,
+            k,
+            cq,
+            scale_constraints,
+            self.tolerance,
+            self.max_iterations,
+            Method::Lanczos { low_shift: 0. },
+        )?;
+        solve_modes(&mut search, requests, positions_only)
     }
 }
