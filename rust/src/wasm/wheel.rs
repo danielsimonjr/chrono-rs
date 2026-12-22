@@ -7,13 +7,14 @@ use super::{
 use crate::{
     math::{Frame, Quat, Vec3},
     terrain::{DiscMethod, Terrain},
-    wheel::{FialaTire, HandlingModel, Side, TMeasyModel, WheelSpec},
+    wheel::{FialaTire, HandlingModel, RigidTire, Side, TMeasyModel, WheelSpec},
 };
 use std::cell::RefCell;
 
 thread_local! {
     static WHEEL: RefCell<Option<WheelSpec>> = const { RefCell::new(None) };
     static TIR: RefCell<Option<String>> = const { RefCell::new(None) };
+    static MESH: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 fn parse_input<T>(parse: impl FnOnce(&str) -> Option<T>) -> Option<T> {
@@ -105,6 +106,37 @@ fn handling_tire(flags: u32) -> Option<(HandlingModel, Side)> {
     };
     let model = parse_input(|text| HandlingModel::from_json_with(text, flags & 2 != 0, |_| tir))?;
     Some((model, side))
+}
+
+/// Stage the Wavefront text of the contact mesh of the next rigid tire. The file
+/// name inside the tire description is ignored. One add call consumes the text.
+#[no_mangle]
+pub extern "C" fn wheel_stage_mesh() -> bool {
+    let text = parse_input(|text| Some(text.to_owned()));
+    let valid = text.is_some();
+    MESH.set(text);
+    valid
+}
+
+/// Consume the pending wheel and mount a RigidTire. Bit 0 of the flags places
+/// the cylinder as the compiled C++ does.
+#[no_mangle]
+pub extern "C" fn wheel_add_rigid(spindle: usize, offset: f64, flags: u32) -> i32 {
+    let Some(spec) = WHEEL.take() else {
+        return -1;
+    };
+    let mesh = MESH.take();
+    let Some((mut tire, collision)) = parse_input(|text| RigidTire::from_json(text, |_| mesh))
+    else {
+        return -1;
+    };
+    tire.compiled_quirks = flags & 1 != 0;
+    WORLD.with_borrow_mut(|world| {
+        world
+            .add_rigid_wheel(spindle, spec, offset, tire, collision)
+            .and_then(|id| i32::try_from(id).ok())
+            .unwrap_or(-1)
+    })
 }
 
 /// Consume the pending wheel and mount a Pac89, Pac02 or TMsimple tire.

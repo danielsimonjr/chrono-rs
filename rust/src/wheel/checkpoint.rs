@@ -2,8 +2,8 @@
 //! Recreate only the mounts and tire parameters on restore.
 use super::handling::{read_state, write_state};
 use super::{
-    DiscMethod, FialaTire, HandlingModel, TMeasyModel, TMeasyState, TMeasyTire, Terrain, Tire,
-    Wheel,
+    DiscMethod, FialaTire, HandlingModel, RigidTire, TMeasyModel, TMeasyState, TMeasyTire, Terrain,
+    Tire, Wheel,
 };
 use crate::{
     archive::{Reader, Writer},
@@ -44,6 +44,16 @@ impl Wheel {
         } else {
             None
         };
+        if tag & 3 == 3 {
+            let tire = RigidTire::read(r)?;
+            return Some(Self {
+                method,
+                spindle,
+                offset,
+                road,
+                tire: Some(Tire::Rigid(tire)),
+            });
+        }
         let model = HandlingModel::read(tag & 3, r)?;
         let state = read_state(r, model.radius())?;
         Some(Self {
@@ -64,6 +74,7 @@ impl Wheel {
             None => 0,
             Some(Tire::Fiala(_)) => 1,
             Some(Tire::Handling(model, _)) => HANDLING | model.kind(),
+            Some(Tire::Rigid(_)) => HANDLING | 3,
             Some(Tire::TMeasy(t, old)) => {
                 let radius = if old.radius == t.design.radius {
                     0
@@ -87,6 +98,7 @@ impl Wheel {
                 road.write(w)?;
             }
             let t = match tire {
+                Tire::Rigid(t) => return t.write(w),
                 Tire::Handling(model, old) => {
                     model.write(w)?;
                     return write_state(w, old);

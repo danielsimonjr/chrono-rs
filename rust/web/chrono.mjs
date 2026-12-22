@@ -1738,9 +1738,9 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // Mount a Pac89, Pac02 or TMsimple tire (the JSON Template selects the
         // model) on a wheel. A Pac02 description with a TIR Specification File
         // needs the text of that file in `tir`. `side` ("left" or "right") picks
-        // the mirroring of an asymmetric Pac02 tire. `compiled` selects the Pac02
+        // the mirroring of an asymmetric Pac02 tire. `compiledQuirks` selects the Pac02
         // library as built instead of the documented behaviour.
-        addHandlingWheel(spindle, wheelJSON, tireJSON, { offset = 0, side = "left", tir, compiled = false } = {}) {
+        addHandlingWheel(spindle, wheelJSON, tireJSON, { offset = 0, side = "left", tir, compiledQuirks = false } = {}) {
             id(spindle);
             check(Number.isFinite(offset) && (side === "left" || side === "right"));
             writeText(wasm, wheelJSON);
@@ -1750,19 +1750,37 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 check(wasm.wheel_stage_tir());
             }
             writeText(wasm, tireJSON);
-            const handle = wasm.wheel_add_handling(spindle, offset, (side === "right") | (compiled ? 2 : 0));
+            const handle = wasm.wheel_add_handling(spindle, offset, (side === "right") | (compiledQuirks ? 2 : 0));
+            check(handle >= 0);
+            return handle;
+        },
+        // Mount a RigidTire. The tire becomes a cylinder, or the triangle mesh given as
+        // Wavefront text in `mesh` when the description has a Contact Mesh section, on the
+        // spindle. The contact solver then makes the wheel load, so wheelState reports no
+        // force. `compiledQuirks` places the cylinder as the compiled C++ does.
+        addRigidWheel(spindle, wheelJSON, tireJSON, { offset = 0, mesh, compiledQuirks = false } = {}) {
+            id(spindle);
+            check(Number.isFinite(offset));
+            writeText(wasm, wheelJSON);
+            check(wasm.wheel_stage());
+            if (mesh !== undefined) {
+                writeText(wasm, mesh);
+                check(wasm.wheel_stage_mesh());
+            }
+            writeText(wasm, tireJSON);
+            const handle = wasm.wheel_add_rigid(spindle, offset, compiledQuirks ? 1 : 0);
             check(handle >= 0);
             return handle;
         },
         // Fit a handling tire to a bare wheel, e.g. a vehicle assembly rim.
-        fitHandling(handle, tireJSON, { side = "left", tir, compiled = false } = {}) {
+        fitHandling(handle, tireJSON, { side = "left", tir, compiledQuirks = false } = {}) {
             check(side === "left" || side === "right");
             if (tir !== undefined) {
                 writeText(wasm, tir);
                 check(wasm.wheel_stage_tir());
             }
             writeText(wasm, tireJSON);
-            check(wasm.wheel_fit_handling(index(handle, 2 ** 31), (side === "right") | (compiled ? 2 : 0)));
+            check(wasm.wheel_fit_handling(index(handle, 2 ** 31), (side === "right") | (compiledQuirks ? 2 : 0)));
         },
         // Committed longitudinal and lateral bristle deflections of a handling tire, in metres.
         handlingBristles(handle) {

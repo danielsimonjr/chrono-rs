@@ -5,7 +5,7 @@
 //! aligning moments and a Dahl bristle at low speed.
 //!
 //! The compiled C++ loses information in four places. With
-//! [Pac02Tire::compiled] false the documented behaviour applies:
+//! [Pac02Tire::compiled_quirks] false the documented behaviour applies:
 //! 1. `ChPac02Tire::Synchronize` clamps `m_states.gamma` but never assigns the
 //!    camber angle to it (the assignment was dropped in commit 744013c891), so
 //!    camber never reaches the force law. Here the contact-frame camber is
@@ -19,7 +19,7 @@
 //!    uninitialized before the first contact and 1 after a separation. Here the
 //!    pressure ratio follows from the parameters.
 //!
-//! With `compiled` true the model reproduces the library as built.
+//! With `compiled_quirks` true the model reproduces the library as built.
 use super::handling::{
     blend, dahl, interpolate, read_numbers, reported, signum, valid_table, write_numbers, Contact,
     HandlingKinematics, Inputs, Rule,
@@ -145,7 +145,7 @@ pub struct Pac02Tire {
     pub bottoming: Vec<[f64; 2]>,
     /// Reproduce the compiled C++ including the four defects of the module
     /// documentation, instead of the documented behaviour.
-    pub compiled: bool,
+    pub compiled_quirks: bool,
     /// Gravity magnitude in m/s² for the rolling resistance speed scale.
     pub gravity: f64,
     /// True after [Pac02Tire::mounted] flipped the asymmetric coefficients.
@@ -321,7 +321,7 @@ impl Tir {
 
 impl Pac02Tire {
     /// Build a tire from the text of an ADAMS/Car TIR file, applying the unit
-    /// conversions of its `[UNITS]` section. `compiled` selects the library
+    /// conversions of its `[UNITS]` section. `compiled_quirks` selects the library
     /// as built, see the module documentation. Returns None for an unknown
     /// file format, a missing numeric value or invalid parameters.
     pub fn from_tir(
@@ -329,7 +329,7 @@ impl Pac02Tire {
         mass: f64,
         inertia: Vec3,
         friction: f64,
-        compiled: bool,
+        compiled_quirks: bool,
     ) -> Option<Self> {
         let tir = Tir::new(text);
         let mut units = Units::default();
@@ -354,7 +354,7 @@ impl Pac02Tire {
             nominal_pressure: 200000.,
             coefficients: Pac02Coefficients::default(),
             bottoming: Vec::new(),
-            compiled,
+            compiled_quirks,
             gravity: 9.81,
             mirrored: false,
         };
@@ -430,7 +430,7 @@ impl Pac02Tire {
             };
             for (key, value) in pairs {
                 // The C++ TIR reader never loads PDX3.
-                let skipped = compiled && key == "PDX3";
+                let skipped = compiled_quirks && key == "PDX3";
                 if names.contains(&key.as_str()) && !skipped {
                     *t.coefficients.slot(&key)? = number(&value)?;
                 }
@@ -480,7 +480,7 @@ impl Pac02Tire {
                 t.bottoming = scaled;
             }
         }
-        let found = if compiled {
+        let found = if compiled_quirks {
             false
         } else {
             conditions.0 && conditions.1
@@ -500,10 +500,10 @@ impl Pac02Tire {
     }
 
     /// Parse a Pac02Tire description. `tir` maps the `TIR Specification File`
-    /// name to the text of that file. `compiled` selects the library as built.
+    /// name to the text of that file. `compiled_quirks` selects the library as built.
     pub fn from_json_with(
         text: &str,
-        compiled: bool,
+        compiled_quirks: bool,
         tir: impl FnOnce(&str) -> Option<String>,
     ) -> Option<Self> {
         let p = Object::parse_tabulated(text)?;
@@ -517,7 +517,7 @@ impl Pac02Tire {
         let friction = p.number("Coefficient of Friction")?;
         if p.contains("TIR Specification File") {
             let file = tir(p.string("TIR Specification File")?)?;
-            return Self::from_tir(&file, mass, inertia, friction, compiled);
+            return Self::from_tir(&file, mass, inertia, friction, compiled_quirks);
         }
         let dim = p.object("Dimension")?;
         let vertical = p.object("Vertical")?;
@@ -539,7 +539,7 @@ impl Pac02Tire {
             nominal_pressure: 200000.,
             coefficients: Pac02Coefficients::default(),
             bottoming: Vec::new(),
-            compiled,
+            compiled_quirks,
             gravity: 9.81,
             mirrored: false,
         };
@@ -801,7 +801,7 @@ impl Pac02Tire {
                 let (rx, ry) = (mu_x_c / mu_x_act, mu_y_c / mu_y_act);
                 // The reduction is a ratio of two vanishing terms at exactly zero
                 // slip. The documented behaviour leaves the force unreduced.
-                let (fx, fy) = if self.compiled || (rx.is_finite() && ry.is_finite()) {
+                let (fx, fy) = if self.compiled_quirks || (rx.is_finite() && ry.is_finite()) {
                     (fx0 * rx, fy0 * ry)
                 } else {
                     (fx0, fy0)
@@ -895,7 +895,7 @@ impl Pac02Tire {
         let dpi_now = (self.pressure - pi0p) / pi0p;
         // The compiled tire evaluates the vertical force with the pressure
         // ratio and camber that the previous step left behind.
-        let (gamma, dpi_used) = if self.compiled {
+        let (gamma, dpi_used) = if self.compiled_quirks {
             (0., old.dpi)
         } else {
             (i.camber.clamp(-self.gamma_limit, self.gamma_limit), dpi_now)
@@ -985,7 +985,7 @@ impl Pac02Tire {
         w.bool(self.measured_right)?;
         w.bool(self.allow_mirroring)?;
         w.bool(self.friction_ellipse)?;
-        w.bool(self.compiled)?;
+        w.bool(self.compiled_quirks)?;
         w.bool(self.mirrored)?;
         w.u8(u8::try_from(self.use_mode).ok()?)?;
         let mut values = vec![
@@ -1009,7 +1009,7 @@ impl Pac02Tire {
 
     pub(super) fn read(r: &mut Reader<'_>) -> Option<Self> {
         let inertia = r.vec3()?;
-        let (measured_right, allow_mirroring, friction_ellipse, compiled, mirrored) =
+        let (measured_right, allow_mirroring, friction_ellipse, compiled_quirks, mirrored) =
             (r.bool()?, r.bool()?, r.bool()?, r.bool()?, r.bool()?);
         let use_mode = i32::from(r.u8()?);
         let count = Pac02Coefficients::default().values().len();
@@ -1038,7 +1038,7 @@ impl Pac02Tire {
             nominal_pressure: v[9],
             coefficients,
             bottoming,
-            compiled,
+            compiled_quirks,
             gravity: v[10],
             mirrored,
         })

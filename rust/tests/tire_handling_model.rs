@@ -18,8 +18,8 @@ const VAN_FULL: &str =
     include_str!("../../data/vehicle/VW_microbus/json/van_TMsimpleTireFull.json");
 const VAN_LOAD: &str = include_str!("../../data/vehicle/VW_microbus/json/van_TMsimpleTire.json");
 
-fn hmmwv02(compiled: bool) -> Pac02Tire {
-    Pac02Tire::from_json_with(PAC02, compiled, |name| {
+fn hmmwv02(compiled_quirks: bool) -> Pac02Tire {
+    Pac02Tire::from_json_with(PAC02, compiled_quirks, |name| {
         (name == "hmmwv/tire/HMMWV_Pac02Tire.tir").then(|| HMMWV_TIR.to_owned())
     })
     .unwrap()
@@ -98,16 +98,16 @@ fn bundled_parameter_files() {
     assert_eq!(TMsimpleTire::max_load(0), 45. * 9.81);
 
     // The TIR reader applies the file's units and the loader zeroing.
-    let compiled = hmmwv02(true);
+    let compiled_quirks = hmmwv02(true);
     let documented = hmmwv02(false);
-    assert_eq!(compiled.unloaded_radius, documented.unloaded_radius);
-    assert!(compiled.nominal_load > 1000.);
-    assert_eq!(compiled.coefficients.QSY1, 0.);
+    assert_eq!(compiled_quirks.unloaded_radius, documented.unloaded_radius);
+    assert!(compiled_quirks.nominal_load > 1000.);
+    assert_eq!(compiled_quirks.coefficients.QSY1, 0.);
     assert_eq!(documented.coefficients.QSY1, 0.008);
-    assert_eq!(compiled.coefficients.PDX3, 0.);
-    assert!(compiled.gamma_limit > 0.);
+    assert_eq!(compiled_quirks.coefficients.PDX3, 0.);
+    assert!(compiled_quirks.gamma_limit > 0.);
     assert_eq!(
-        (compiled.pressure, compiled.nominal_pressure),
+        (compiled_quirks.pressure, compiled_quirks.nominal_pressure),
         (800000., 800000.)
     );
     // A mirrored tire flips the asymmetric terms once.

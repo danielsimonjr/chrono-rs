@@ -273,10 +273,10 @@ impl HandlingModel {
     }
 
     /// As [HandlingModel::from_json]. `tir` maps the TIR file name of a Pac02
-    /// description to its text, and `compiled` selects the Pac02 library as built.
+    /// description to its text, and `compiled_quirks` selects the Pac02 library as built.
     pub fn from_json_with(
         text: &str,
-        compiled: bool,
+        compiled_quirks: bool,
         tir: impl FnOnce(&str) -> Option<String>,
     ) -> Option<Self> {
         let template = crate::vehicle_json::Object::parse_tabulated(text)?
@@ -285,7 +285,7 @@ impl HandlingModel {
         match template.as_str() {
             "TMsimpleTire" => TMsimpleTire::from_json(text).map(Self::from),
             "Pac89Tire" => Pac89Tire::from_json(text).map(Self::from),
-            "Pac02Tire" => Pac02Tire::from_json_with(text, compiled, tir).map(Self::from),
+            "Pac02Tire" => Pac02Tire::from_json_with(text, compiled_quirks, tir).map(Self::from),
             _ => None,
         }
     }
@@ -367,7 +367,7 @@ impl HandlingModel {
             forward: old.forward,
             dpi: match self {
                 // ChPac02Tire stores 1 after separation, see Pac02Tire::contact.
-                Self::Pac02(t) if t.compiled => 1.,
+                Self::Pac02(t) if t.compiled_quirks => 1.,
                 _ => 0.,
             },
             ..self.unloaded_state()
