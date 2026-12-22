@@ -136,13 +136,17 @@ impl Piece {
     /// ChLineSegment::GetFrame: the midpoint, with the segment direction as Z.
     /// The X and Y columns come from GetDirectionAxesAsX with the direction as
     /// X, so the matrix holds the C++ columns (Y, Z, X) of that construction.
-    /// A zero-length segment uses the X axis as its direction. None for arcs.
+    /// A zero-length segment uses the X axis as its direction. None for arcs
+    /// and where the midpoint `(A + B) / 2` overflows.
     pub fn segment_frame(self) -> Option<Frame> {
         let Self::Segment { start, end } = self.checked()? else {
             return None;
         };
         let [w, u, v] = (end - start).direction_axes_as_x(None)?;
-        Some(Frame::new((end + start) * 0.5, Quat::from_axes(u, v, w)))
+        let middle = (end + start) * 0.5;
+        middle
+            .is_finite()
+            .then(|| Frame::new(middle, Quat::from_axes(u, v, w)))
     }
 }
 
