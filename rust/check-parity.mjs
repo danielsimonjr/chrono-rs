@@ -296,6 +296,7 @@ for (const path of [
     "src/chrono/core/ChTemplateExpressions.h",
     "src/chrono/core/ChTypes.h",
     "src/chrono/physics/ChShaftBodyConstraint.h",
+    "src/chrono/timestepper/ChTimestepper.h",
     "src/chrono/timestepper/ChTimestepperHHT.h",
     "src/chrono/particlefactory/ChParticleEmitter.h",
     "src/chrono/particlefactory/ChParticleProcessor.h",

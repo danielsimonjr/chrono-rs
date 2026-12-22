@@ -1,0 +1,35 @@
+name	line	rust	js	evidence
+Type	38	rust/src/timestepper/explicit.rs ExplicitMethod, rust/src/constrained_hht/implicit.rs ImplicitMethod and rust/src/constrained_hht.rs AdaptiveHht	timestepperType	rust/tests/explicit_archive.rs + rust/tests/implicit_archive.rs + rust/tests/hht_archive.rs — Six explicit, five implicit and the HHT types. NEWMARK has a stepper (rust/src/newmark.rs) but no type value. CUSTOM is only an archive name.
+~ChTimestepper()	55	missing	missing	missing — Steppers are values. Not needed in Rust.
+GetType() const	58	rust/src/timestepper/explicit.rs ExplicitMethod::name, rust/src/constrained_hht/implicit.rs ImplicitMethod::name and AdaptiveHht::timestepper_type	timestepperType	rust/tests/explicit_archive.rs + rust/tests/implicit_archive.rs + rust/tests/hht_archive.rs — Each concrete stepper reports its Chrono type name.
+GetIntegrable() const	61	missing	missing	missing — No raw integrable handle. Each stepper receives its system per call.
+Advance(double dt)	64	rust/src/timestepper.rs Method::step and SecondOrderMethod::step, rust/src/physics.rs System::step	world.step	rust/src/timestepper.rs tests + rust/tests/joint_screw.rs + rust/tests/joint_screw.mjs — System::step follows ChTimestepperEulerImplicitLinearized and replays the C++ rows. The concrete steppers have their own audits.
+GetLagrangeMultipliers()	67	missing	missing	missing — Multipliers stay inside each step. Reactions are read per joint, for example System::universal_reaction.
+GetTime() const	70	rust/src/physics.rs System::time	world.time	rust/tests/joint_screw.rs + rust/tests/joint_screw.mjs — Compared with ChSystem::GetChTime in the time column.
+SetTime(double mt)	73	rust/src/physics/checkpoint.rs System::from_checkpoint	world.restore	rust/tests/restore_equal.rs — Time is set only by stepping or by a restore. No direct setter.
+SetVerbose(bool verb)	76	missing	missing	missing — No console diagnostics. Step failures are returned as values (System::step_failure).
+SaveInternalState(ChCheckpointWriter& writer) const	81	rust/src/physics/checkpoint.rs System::checkpoint	world.checkpoint	rust/tests/restore_equal.rs — The base class saves nothing. The rigid checkpoint holds the full state including contact history.
+LoadInternalState(ChCheckpointReader& reader)	84	rust/src/physics/checkpoint.rs System::from_checkpoint	world.restore	rust/tests/restore_equal.rs — Restored worlds step bitwise equal to the live world.
+ArchiveOut(ChArchiveOut& archive)	87	rust/src/chrono_archive/hht.rs ImplicitArchive::to_json and HhtArchive::to_json	writeImplicitArchive and writeHhtArchive	rust/tests/implicit_archive.rs + rust/tests/hht_archive.rs — The base record travels with the concrete HHT and implicit records. Rust keeps no verbose flag.
+ArchiveIn(ChArchiveIn& archive)	90	rust/src/chrono_archive/hht.rs ImplicitArchive::from_json and HhtArchive::from_json	readImplicitArchive and readHhtArchive	rust/tests/implicit_archive.rs + rust/tests/hht_archive.rs — The base record is read with the concrete records. verbose has no effect in Rust.
+GetTypeAsString() const	93	rust/src/timestepper/explicit.rs ExplicitMethod::name and rust/src/constrained_hht/implicit.rs ImplicitMethod::name	timestepperType	rust/tests/explicit_archive.rs + rust/tests/implicit_archive.rs + rust/tests/hht_archive.rs — Same strings as Chrono.
+GetTypeAsString(Type type) [static]	96	rust/src/timestepper/explicit.rs ExplicitMethod::name and rust/src/constrained_hht/implicit.rs ImplicitMethod::name	timestepperType	rust/tests/explicit_archive.rs + rust/tests/implicit_archive.rs + rust/tests/hht_archive.rs — No NEWMARK string. Unknown values cannot be expressed in the Rust enums.
+ChTimestepper(ChIntegrable* intgr = nullptr) [protected]	99	missing	missing	missing — Each stepper has its own constructor. Not needed in Rust.
+verbose	101	missing	missing	missing — No console diagnostics.
+T	102	rust/src/physics.rs System::time	world.time	rust/tests/joint_screw.rs + rust/tests/joint_screw.mjs — Compared with the C++ time column.
+L	103	missing	missing	missing — Multipliers stay inside each step.
+Qc_do_clamp	104	rust/src/physics.rs System::set_max_penetration_recovery_speed	setMaxPenetrationRecoverySpeed	rust/tests/bushing_contact.rs — The clamp is on when a recovery speed is set.
+Qc_clamping	105	rust/src/physics.rs System::set_max_penetration_recovery_speed	setMaxPenetrationRecoverySpeed	rust/tests/bushing_contact.rs — Recovery speed in m/s, 0.6 in the comparison.
+~ChTimestepperIorder()	113	missing	missing	missing — Value lifetime. Not needed in Rust.
+GetState()	116	rust/src/timestepper.rs Method::step state argument	missing	rust/src/timestepper.rs tests — The state is passed in and returned by value.
+GetStateDt()	119	rust/src/timestepper.rs Method::step derivative callback	missing	rust/src/timestepper.rs tests — Derivatives come from the callback.
+SetIntegrable(ChIntegrable* intgr)	122	missing	missing	missing — The derivative callback is passed to each step.
+GetIntegrableIorder() const	125	missing	missing	missing — No integrable handle.
+ChTimestepperIorder(ChIntegrable* intgr = nullptr) [protected]	128	missing	missing	missing — Not needed in Rust.
+~ChTimestepperIIorder()	140	missing	missing	missing — Value lifetime. Not needed in Rust.
+GetStatePos()	143	rust/src/timestepper.rs State::position	missing	rust/src/timestepper.rs tests — Positions of the second-order state.
+GetStateVel()	146	rust/src/timestepper.rs State::velocity	missing	rust/src/timestepper.rs tests — Velocities of the second-order state.
+GetStateAcc()	149	rust/src/timestepper.rs State::acceleration	missing	rust/src/timestepper.rs tests — Last evaluated acceleration, reused by leapfrog.
+SetIntegrable(ChIntegrableIIorder* intgr)	152	missing	missing	missing — The acceleration callback is passed to each step.
+GetIntegrableIIorder() const	155	missing	missing	missing — No integrable handle.
+ChTimestepperIIorder(ChIntegrableIIorder* intgr = nullptr) [protected]	158	missing	missing	missing — Not needed in Rust.
