@@ -1,0 +1,19 @@
+name	line	rust	js	evidence
+class ChApi ChFunctionRepeat	36	rust/src/function_operator.rs Operator::Repeat	createFunctionOperator("repeat")	rust/tests/core_operator.rs + rust/tests/core_operator.mjs — Periodic slice of the first operand.
+ChFunctionRepeat()	38	rust/src/function_operator.rs Operator::Repeat	createFunctionOperator("repeat")	rust/tests/core_operator.rs + rust/tests/core_operator.mjs — JS defaults start 0, width 1, shift 0 as in C++. The operand callback is always supplied.
+ChFunctionRepeat(std::shared_ptr<ChFunction> func, double start = 0, double length = 1, double phase = 0)	39	rust/src/function_operator.rs Operator::Repeat	createFunctionOperator("repeat", f, null, {start, width, shift})	rust/tests/core_operator.rs + rust/tests/core_operator.mjs — Start −0.25, width 1.5 and shift 0.25 replayed.
+ChFunctionRepeat(const ChFunctionRepeat& other)	40	rust/src/function_operator.rs Operator::Repeat	missing	missing — Operator is a Copy value. No copy is compared.
+~ChFunctionRepeat()	41	missing	missing	missing — not needed: owned values use normal lifetime management.
+Clone()	44	rust/src/function_operator.rs Operator::Repeat	missing	missing — Operator is a Copy value. No clone is compared.
+GetType()	46	missing	missing	missing — No runtime ChFunction type discriminator.
+GetVal(double x)	48	rust/src/function_operator.rs Operator::value	createFunctionOperator f(x)	rust/tests/core_operator.rs + rust/tests/core_operator.mjs — start + fmod(x + shift, width), negative remainders included. Width not positive gives NaN; C++ accepts a negative width.
+SetSliceStart(double start)	51	rust/src/function_operator.rs Operator::Repeat	createFunctionOperator options.start	rust/tests/core_operator.rs + rust/tests/core_operator.mjs — Replayed.
+GetSliceStart()	54	rust/src/function_operator.rs Operator::Repeat	missing	missing — Public enum field. No read-back test.
+SetSliceWidth(double length)	57	rust/src/function_operator.rs Operator::Repeat	createFunctionOperator options.width	rust/tests/core_operator.rs + rust/tests/core_operator.mjs — Replayed. JS rejects a width that is not positive.
+GetSliceWidth()	60	rust/src/function_operator.rs Operator::Repeat	missing	missing — Public enum field. No read-back test.
+SetSliceShift(double phase)	63	rust/src/function_operator.rs Operator::Repeat	createFunctionOperator options.shift	rust/tests/core_operator.rs + rust/tests/core_operator.mjs — Replayed.
+GetSliceShift()	66	rust/src/function_operator.rs Operator::Repeat	missing	missing — Public enum field. No read-back test.
+SetRepeatedFunction(std::shared_ptr<ChFunction> func)	69	rust/src/function_operator.rs Operator::value	createFunctionOperator first	rust/tests/core_operator.rs + rust/tests/core_operator.mjs — The repeated function is the first callback.
+GetRepeatedFunction()	72	missing	missing	missing — not needed: the caller keeps the operand closure.
+ArchiveOut(ChArchiveOut& archive)	75	missing	missing	missing — FunctionLibrary does not write ChFunctionRepeat.
+ArchiveIn(ChArchiveIn& archive)	78	missing	missing	missing — FunctionLibrary does not read ChFunctionRepeat.

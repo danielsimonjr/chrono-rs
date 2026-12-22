@@ -8,9 +8,16 @@ use std::sync::Arc;
 mod checkpoint;
 mod disc;
 mod obstacle;
+mod random_surface;
+mod rigid;
 pub use disc::{DiscContact, DiscError, DiscMethod};
 use obstacle::Obstacle;
 pub use obstacle::ObstacleDimensions;
+pub use random_surface::{
+    RandomSurface, RandomSurfaceMesh, RandomSurfacePreset, MAX_LENGTH as RANDOM_SURFACE_MAX_LENGTH,
+};
+use rigid::MeshPatch;
+pub use rigid::GRAY_RANGE;
 
 /// Vertical intersection and material at one horizontal location.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -80,13 +87,18 @@ enum Surface {
     },
     Grid(Heightfield),
     Obstacle(Obstacle),
+    Mesh(Box<MeshPatch>),
 }
 
 impl Surface {
-    fn sample(&self, x: f64, y: f64) -> Option<(f64, Vec3)> {
+    /// Surface point and normal below a horizontal location. Mesh patches
+    /// cast a ray down from height `z`, or from 1 m above their highest
+    /// vertex when `z` is `None`; the other patches ignore `z`.
+    fn sample(&self, x: f64, y: f64, z: Option<f64>) -> Option<(Vec3, Vec3)> {
         let intersection = |p: Vec3, n: Vec3| p.z - ((x - p.x) * n.x + (y - p.y) * n.y) / n.z;
+        let point = |(h, n): (f64, Vec3)| (Vec3::new(x, y, h), n);
         match self {
-            Self::Plane { point, normal } => Some((intersection(*point, *normal), *normal)),
+            Self::Plane { point: p, normal } => Some(point((intersection(*p, *normal), *normal))),
             Self::Rectangle {
                 frame,
                 half_length,
@@ -96,10 +108,11 @@ impl Surface {
                 let height = intersection(frame.position, normal);
                 let local = frame.inverse_transform_point(Vec3::new(x, y, height));
                 (local.x.abs() <= *half_length && local.y.abs() <= *half_width)
-                    .then_some((height, normal))
+                    .then_some(point((height, normal)))
             }
-            Self::Grid(grid) => grid.sample(x, y),
-            Self::Obstacle(p) => Some(p.sample(x, y)),
+            Self::Grid(grid) => grid.sample(x, y).map(point),
+            Self::Obstacle(p) => Some(point(p.sample(x, y))),
+            Self::Mesh(m) => m.find(Vec3::new(x, y, z.unwrap_or(m.top() + 1.0))),
         }
     }
 }
@@ -131,6 +144,25 @@ fn valid_size(length: f64, width: f64) -> bool {
 }
 
 impl Terrain {
+    /// Most patches of one terrain. Each query visits every patch.
+    pub const MAX_PATCHES: usize = 4096;
+    /// Most triangles over all mesh and height-map patches: eight collision
+    /// meshes at their element limit, about 55 MB.
+    pub const MAX_MESH_FACES: usize = 1 << 19;
+
+    /// True when one more patch with `faces` mesh triangles fits.
+    fn has_room(&self, faces: usize) -> bool {
+        let used: usize = self
+            .patches
+            .iter()
+            .map(|(p, _)| match p {
+                Surface::Mesh(m) => m.faces(),
+                _ => 0,
+            })
+            .sum();
+        self.patches.len() < Self::MAX_PATCHES && faces <= Self::MAX_MESH_FACES - used
+    }
+
     /// Set the elevation and friction returned outside all patches.
     pub fn flat(height: f64, friction: f64) -> Option<Self> {
         (height.is_finite() && valid_friction(friction)).then_some(Self {
@@ -140,9 +172,15 @@ impl Terrain {
         })
     }
 
-    /// Infinite plane passing through a point, with an upward normal.
+    /// Infinite plane passing through a point, with an upward normal. Every
+    /// `add_*` call fails once the terrain holds [Terrain::MAX_PATCHES]
+    /// patches or the mesh patches hold [Terrain::MAX_MESH_FACES] triangles.
     pub fn add_plane(&mut self, point: Vec3, normal: Vec3, friction: f64) -> Option<()> {
-        if !point.is_finite() || !normal.is_finite() || !valid_friction(friction) {
+        if !point.is_finite()
+            || !normal.is_finite()
+            || !valid_friction(friction)
+            || !self.has_room(0)
+        {
             return None;
         }
         let normal = normal.normalized();
@@ -168,6 +206,7 @@ impl Terrain {
             || frame.rotation.norm() < f64::MIN_POSITIVE
             || !valid_size(length * 0.5, width * 0.5)
             || !valid_friction(friction)
+            || !self.has_room(0)
         {
             return None;
         }
@@ -186,7 +225,9 @@ impl Terrain {
         Some(())
     }
 
-    /// Axis-aligned grid of vertex elevations relative to center.z. Heights
+    /// Axis-aligned grid of vertex elevations relative to center.z. This is
+    /// a port-only f64 sampler; [Terrain::add_height_map_patch] is the
+    /// RigidTerrain height map, a triangle mesh hit by the Bullet ray. Heights
     /// start at the lower-left corner (-X,-Y), X varying fastest, with at
     /// least two rows and columns. Reverse image rows before importing.
     pub fn add_heightfield(
@@ -207,6 +248,7 @@ impl Terrain {
             || length / (cols - 1) as f64 == 0.0
             || width / (heights.len() / cols - 1) as f64 == 0.0
             || heights.iter().any(|&z| !(center.z + z).is_finite())
+            || !self.has_room(0)
         {
             return None;
         }
@@ -225,28 +267,45 @@ impl Terrain {
 
     /// Select the highest patch, keeping the first on a tie. The fallback
     /// does not mask patches below it. Invalid coordinates return None.
+    /// Mesh patches are probed from above their highest vertex; use
+    /// [Terrain::query] to cast from a given height as RigidTerrain does.
     pub fn sample(&self, x: f64, y: f64) -> Option<Sample> {
         if !x.is_finite() || !y.is_finite() {
             return None;
         }
-        let mut best = None;
+        Some(
+            self.locate(x, y, None)?
+                .unwrap_or_else(|| self.fallback(x, y)),
+        )
+    }
+
+    fn fallback(&self, x: f64, y: f64) -> Sample {
+        Sample {
+            point: Vec3::new(x, y, self.height),
+            height: self.height,
+            normal: Vec3::Z,
+            friction: self.friction,
+        }
+    }
+
+    fn locate(&self, x: f64, y: f64, z: Option<f64>) -> Option<Option<Sample>> {
+        let mut best: Option<Sample> = None;
         for (patch, friction) in &self.patches {
-            if let Some((z, n)) = patch.sample(x, y) {
-                if !z.is_finite() || !n.is_finite() {
+            if let Some((p, n)) = patch.sample(x, y, z) {
+                if !p.is_finite() || !n.is_finite() {
                     return None;
                 }
-                if best.is_none_or(|(height, _, _)| z > height) {
-                    best = Some((z, n, *friction));
+                if best.is_none_or(|b| p.z > b.height) {
+                    best = Some(Sample {
+                        point: p,
+                        height: p.z,
+                        normal: n,
+                        friction: *friction,
+                    });
                 }
             }
         }
-        let (height, normal, friction) = best.unwrap_or((self.height, Vec3::Z, self.friction));
-        Some(Sample {
-            point: Vec3::new(x, y, height),
-            height,
-            normal,
-            friction,
-        })
+        Some(best)
     }
 }
 

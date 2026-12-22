@@ -118,6 +118,15 @@ pub extern "C" fn turtlebot_motor(speed: f64, side: usize) -> bool {
 }
 
 #[no_mangle]
+pub extern "C" fn turtlebot_sweeps(sweeps: u32) -> bool {
+    ROBOT.with_borrow_mut(|state| {
+        state
+            .as_mut()
+            .is_some_and(|robot| robot.set_solver_sweeps(sweeps as usize))
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn turtlebot_step(dt: f64) -> usize {
     ROBOT.with_borrow_mut(|state| {
         let Some(robot) = state.as_mut() else {

@@ -1,0 +1,21 @@
+name	line	rust	js	evidence
+class ChApi ChFunctionInterp	30	rust/src/functions.rs Interpolator	createScalarFunctions.interpolate	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Immutable sorted table; fixture ids 9 to 13.
+ChFunctionInterp()	32	rust/src/functions.rs Interpolator::new	createScalarFunctions.interpolate	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — An empty table gives 0, as in C++. Extrapolation off by default in C++; Rust takes it as an argument.
+ChFunctionInterp(const ChFunctionInterp& other)	33	rust/src/functions.rs Interpolator::clone	missing	missing — Derived Clone without a dedicated test.
+~ChFunctionInterp()	34	missing	missing	missing — not needed: automatic cleanup.
+operator=(const ChFunctionInterp& other)	37	rust/src/functions.rs Interpolator::clone	missing	missing — Derived Clone without a dedicated test.
+Clone()	40	rust/src/functions.rs Interpolator::clone	missing	missing — Derived Clone without a dedicated test.
+GetType()	42	missing	missing	missing — No runtime ChFunction type discriminator.
+GetVal(double x)	44	rust/src/functions.rs Interpolator::sample	createScalarFunctions.interpolate	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Clamped and extrapolated tables, one point, empty table, large abscissas.
+GetDer(double x)	45	rust/src/functions.rs Interpolator::sample	createScalarFunctions.interpolate	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Segment slope, zero outside without extrapolation.
+GetDer2(double x)	46	rust/src/functions.rs Interpolator::sample	createScalarFunctions.interpolate	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Forward difference of the slope, as in C++.
+AddPoint(double x, double y, bool overwrite_if_existing = false)	51	rust/src/functions.rs Interpolator::new	createScalarFunctions.interpolate	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — All points at construction. A repeated abscissa is rejected, as C++ throws without overwrite; overwrite is missing.
+Reset()	54	missing	missing	missing — Build a new table instead.
+GetTable()	57	missing	missing	missing — The points are private.
+GetStart()	60	missing	missing	missing — The points are private.
+GetEnd()	63	missing	missing	missing — The points are private.
+GetMax()	66	missing	missing	missing — The points are private.
+GetMin()	69	missing	missing	missing — The points are private.
+SetExtrapolate(bool extrapolate)	75	rust/src/functions.rs Interpolator::new	createScalarFunctions.interpolate	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Constructor argument; fixture ids 9 and 10 differ only by it.
+ArchiveOut(ChArchiveOut& archive_out)	78	missing	missing	missing — No archive reader or writer for this class.
+ArchiveIn(ChArchiveIn& archive_in)	81	missing	missing	missing — No archive reader or writer for this class.

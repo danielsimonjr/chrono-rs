@@ -45,7 +45,10 @@ export async function rayTracer(host, providedDevice) {
 
     // Trace the rays of a job and return the bytes of its image.
     async function run(entry, job) {
-        const compute = await pipeline(entry);
+        // An entry point with a state runs after `trace` in each pass.
+        const names = job.state ? ["trace", entry] : [entry];
+        const bindings = job.state ? [[0, 1, 2, 3, 6, 9], [0, 2, 3, 4, 5, 6, 7, 8, 9]] : [[0, 1, 2, 3, 4, 5, 6, 7, 8]];
+        const pipelines = await Promise.all(names.map(pipeline));
         queue.writeBuffer(scene[0], 0, job.nodes);
         queue.writeBuffer(scene[1], 0, job.objects);
         const size = 4 * job.rays * job.stride;
@@ -55,20 +58,42 @@ export async function rayTracer(host, providedDevice) {
             own.push(image);
             const readback = allocate(size, usage.MAP_READ | usage.COPY_DST);
             own.push(readback);
-            const group = device.createBindGroup({
+            // Four words, which start with the number of complete rays and of passes, then the state of each ray.
+            const state = allocate(16 + 4 * job.state * Math.min(job.chunk, job.rays), usage.STORAGE | usage.COPY_SRC | usage.COPY_DST);
+            own.push(state);
+            const complete = allocate(8, usage.MAP_READ | usage.COPY_DST);
+            own.push(complete);
+            const buffers = [own[0], ...scene.slice(0, 5), own[1], image, scene[5], state];
+            const groups = pipelines.map((compute, i) => device.createBindGroup({
                 layout: compute.getBindGroupLayout(0),
-                entries: [own[0], ...scene.slice(0, 5), own[1], image, scene[5]].map((buffer, binding) => ({ binding, resource: { buffer } })),
-            });
+                entries: bindings[i].map(binding => ({ binding, resource: { buffer: buffers[binding] } })),
+            }));
             for (let first = 0; first < job.rays; first += job.chunk) {
+                const count = Math.min(job.chunk, job.rays - first);
                 queue.writeBuffer(own[0], 4, new Uint32Array([first]));
-                const encoder = device.createCommandEncoder();
-                const pass = encoder.beginComputePass();
-                pass.setPipeline(compute);
-                pass.setBindGroup(0, group);
-                pass.dispatchWorkgroups(Math.ceil(Math.min(job.chunk, job.rays - first) / 64));
-                pass.end();
-                if (first + job.chunk >= job.rays) encoder.copyBufferToBuffer(image, 0, readback, 0, size);
-                queue.submit([encoder.finish()]);
+                for (let ready = 0, start = true; ready < count; start = false) {
+                    const encoder = device.createCommandEncoder();
+                    if (start) encoder.clearBuffer(state);
+                    const pass = encoder.beginComputePass();
+                    for (let i = 0; i < job.passes * pipelines.length; i++) {
+                        pass.setPipeline(pipelines[i % pipelines.length]);
+                        pass.setBindGroup(0, groups[i % pipelines.length]);
+                        pass.dispatchWorkgroups(Math.ceil(count / 64));
+                    }
+                    pass.end();
+                    encoder.copyBufferToBuffer(state, 0, complete, 0, 8);
+                    if (first + count >= job.rays) encoder.copyBufferToBuffer(image, 0, readback, 0, size);
+                    queue.submit([encoder.finish()]);
+                    ready = count;
+                    if (job.state) {
+                        await complete.mapAsync(GPUMapMode.READ);
+                        const [finished, passes] = new Uint32Array(complete.getMappedRange());
+                        // An invalid buffer or command does not reject a promise.
+                        if (passes === 0) throw new Error("The GPU refused the passes of the camera");
+                        ready = finished;
+                        complete.unmap();
+                    }
+                }
             }
             await readback.mapAsync(GPUMapMode.READ);
             const data = new Uint8Array(readback.getMappedRange()).slice();

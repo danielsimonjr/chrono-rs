@@ -1,0 +1,20 @@
+name	line	rust	js	evidence
+class ChApi ChLineArc	29	rust/src/line_path.rs Piece::Arc	createLinePath({type: "arc"})	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — A single arc of duration 1 is the standalone line.
+origin	31	rust/src/line_path.rs Piece::Arc.origin	createLinePath arc center + rotation	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — A frame with a unit quaternion.
+radius	32	rust/src/line_path.rs Piece::Arc.radius	createLinePath arc radius	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Positive radius; zero or negative rejected.
+angle1	33	rust/src/line_path.rs Piece::Arc.angle1	createLinePath arc angle1	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Radians.
+angle2	34	rust/src/line_path.rs Piece::Arc.angle2	createLinePath arc angle2	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Radians.
+counterclockwise	35	rust/src/line_path.rs Piece::Arc.counterclockwise	createLinePath arc counterclockwise	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Both wrap directions replayed.
+ChLineArc(morigin,mradius,mangle1,mangle2,mcounterclockwise)	38	rust/src/line_path.rs Piece::DEFAULT_ARC	createLinePath arc defaults	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Radius 1, 2 pi to 0, clockwise. C++ CSYSNULL has a zero quaternion and maps p to -p; Rust uses the identity origin and the test checks the sign.
+ChLineArc(source)	39	rust/src/line_path.rs Piece::Copy	createLinePath	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Value copy.
+~ChLineArc()	40	missing — Rust lifetime	missing — JS lifetime	missing — Destructor plumbing; not needed.
+Clone	43	rust/src/line_path.rs Piece::Clone	createLinePath	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Value copy.
+GetType	46	missing — Enum variant replaces the tag	missing — Piece type string	missing — Not needed: Piece::Arc names the type.
+GetComplexity	48	rust/src/line_path.rs Piece::complexity	missing — Not exposed	rust/tests/core_line_pieces.rs — Constant 2, used by the projection sampling.
+Evaluate	51	rust/src/line_path.rs Piece::evaluate	createLinePath.evaluate	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Five arcs, both wraps, zero sweep, 1e-12.
+Length	54	rust/src/line_path.rs Piece::length	createLinePath.length	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Defect: C++ drops the direction wrap. Default is the swept length; length(true) and compiledQuirks give the C++ value.
+SetCounterclockwise	57	rust/src/line_path.rs Piece::Arc.counterclockwise	createLinePath arc counterclockwise	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs
+SetAngle1deg	60	rust/src/line_path.rs Piece::arc_degrees	createLinePath arc degrees	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Degrees times pi/180, stored in radians.
+SetAngle2deg	63	rust/src/line_path.rs Piece::arc_degrees	createLinePath arc degrees	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Degrees times pi/180, stored in radians.
+ArchiveOut	66	missing — No line archive	missing — No line archive	missing — The arc is rebuilt from its fields.
+ArchiveIn	69	missing — No line archive	missing — No line archive	missing — The arc is rebuilt from its fields.

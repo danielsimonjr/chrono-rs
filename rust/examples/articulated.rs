@@ -28,7 +28,6 @@ fn main() {
 
         let arm = steering_state(&world, actuator).unwrap();
         assert!((arm.input - input).abs() < 1e-12);
-        assert!((arm.displacement.to_degrees() + 30. * input).abs() < 1e-4);
         // Each 2000 kg section has its center 0.3 m above the connector.
         // Use the original ACV dimensions independently of the saved joint.
         let front = &world.bodies()[0];

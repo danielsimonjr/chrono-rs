@@ -1,0 +1,44 @@
+name	line	rust	js	evidence
+class ChApi ChElementTetraCorot_10	33	rust/src/tetra10/corot.rs Corotational	createCorotationalTetra10 element	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Three elements (straight, curved, nu = 0) in four states each. The reference-configuration assembly of rust/src/tetra10.rs stays for meshes.
+using ShapeVector	38	rust/src/tetra10/corot.rs shape_functions	missing	rust/tests/fea_tetra10_corot.rs — Ten values.
+ChElementTetraCorot_10()	40	rust/src/tetra10/corot.rs Corotational::new	createCorotationalTetra10 element	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Material and reference at construction.
+~ChElementTetraCorot_10()	41	rust/src/tetra10/corot.rs Corotational drop	createCorotationalTetra10	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Automatic cleanup.
+GetNumNodes()	43	rust/src/tetra10/corot.rs Corotational::new	element	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Ten nodes.
+GetNumCoordsPosLevel()	44	rust/src/tetra10/corot.rs Corotational::krm	element.state	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — 30 coordinates.
+GetNodeNumCoordsPosLevel(unsigned int n)	45	rust/src/tetra10/corot.rs Corotational::krm	element.state	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Three per node.
+GetVolume()	47	rust/src/tetra10/corot.rs Corotational::volume	element.volume	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Volume of the corner tetrahedron, even for curved edges.
+GetNode(unsigned int n)	49	missing — positions are passed to each call	missing	missing — No node objects in Rust.
+GetTetrahedronNode(unsigned int n)	52	missing — positions are passed to each call	missing	missing — No node objects in Rust.
+SetNodes(std::shared_ptr<ChNodeFEAxyz> nodeA,	54	rust/src/tetra10/corot.rs Corotational::new	element(reference)	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Corners then edges 01, 12, 02, 03, 13, 23.
+Update()	70	rust/src/tetra10/corot.rs Corotational::rotation	element.state	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — The rotation is computed from the positions of each call.
+ShapeFunctions(ShapeVector& N, double r, double s, double t)	77	rust/src/tetra10/corot.rs shape_functions	element.load	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Quadratic shape functions at (0.2, 0.3, 0.1).
+GetStateBlock(ChVectorDynamic<>& mD)	82	rust/src/tetra10/corot.rs Corotational::internal_forces	element.state	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Local displacements A^T p - X0.
+ComputeVolume()	86	rust/src/tetra10/corot.rs Corotational::new	element.volume	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — |det| / 6 of the corner edges.
+ComputeJacobian(ChMatrixDynamic<>& Jacobian, double zeta1, double zeta2, double zeta3, double zeta4)	91	rust/src/tetra10/compiled.rs jacobian	element(…,{compiledQuirks:true})	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Transcribed with its integer division zeta - 1 / 4 = zeta (ChElementTetraCorot_10.cpp:118-141) and the current positions (pos, not X0). Straight elements are unaffected; curved ones fail the patch test (strain error 7.8e-5 for strains of 0.01). The default uses the isoparametric map of rust/src/quadratic.rs.
+ComputeMatrB(ChMatrixDynamic<>& mmatrB,	96	rust/src/tetra10/compiled.rs matrix_b	element(…,{compiledQuirks:true})	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Mechanical transcription; rows xx, yy, zz, xy, yz, xz with engineering shear, doubled at the end as in C++.
+ComputeStiffnessMatrix()	106	rust/src/tetra10/corot.rs Corotational::stiffness	element.stiffness	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Four-point rule. Chrono types the points with eight digits ('Exact Integration'); the default uses exact points (relative change 1e-9 to 1e-8 for straight edges), compiled_quirks the typed ones.
+GetParameterForNodeID(const int nodeID, double& z1, double& z2, double& z3, double& z4)	109	rust/src/tetra10/corot.rs Corotational::strain_stress	element.strain	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Node 5 is evaluated at (0, 0.5, 0.5, 0) in the replay.
+GetStrain(double z1, double z2, double z3, double z4)	113	rust/src/tetra10/corot.rs Corotational::strain_stress	element.strain	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Documented as in the undeformed non-rotated reference, but compiled with the B matrix of the current shape (ChElementTetraCorot_10.cpp:506); compiled_quirks reproduces it. Chrono's ChStrainTensor names entries 3 and 5 YZ and XY although B puts xy in row 3 and xz in row 5.
+GetStress(double z1, double z2, double z3, double z4)	117	rust/src/tetra10/corot.rs Corotational::strain_stress	element.strain	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — D times the strain.
+UpdateRotation()	120	rust/src/tetra10/corot.rs Corotational::rotation	element.state().rotation	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Polar factor of the corner gradient via rust/src/fea/polar.rs at 1e-6, negated for a reflection (inverted state 3).
+ComputeKRMmatricesGlobal(ChMatrixRef H,	124	rust/src/tetra10/corot.rs Corotational::krm	element.state(…,k,r,m).matrix	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — (k + r beta) C K C^T plus (m + r alpha) times the lumped mass V rho / 10.
+ComputeInternalForces(ChVectorDynamic<>& Fi)	131	rust/src/tetra10/corot.rs Corotational::internal_forces	element.state().forces	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Elastic, stiffness-proportional and mass-proportional damping forces, rotated back.
+SetMaterial(std::shared_ptr<ChContinuumElastic> my_material)	138	rust/src/tetra10/corot.rs Material	element(…,material)	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Young's modulus, Poisson ratio, density, Rayleigh alpha and beta.
+GetMaterial()	139	missing — a constructor argument	missing	missing — No accessor.
+GetMatrB(int n)	142	rust/src/tetra10/compiled.rs matrix_b	missing	rust/tests/fea_tetra10_corot.rs — Internal; the strain at the first Gauss point replays B of point 0.
+GetStiffnessMatrix()	143	rust/src/tetra10/corot.rs Corotational::stiffness	element.stiffness	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — 30 x 30 row-major.
+GetLoadableNumCoordsPosLevel()	154	rust/src/tetra10/corot.rs Corotational::load	element.load	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — 30.
+GetLoadableNumCoordsVelLevel()	157	rust/src/tetra10/corot.rs Corotational::load	element.load	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — 30.
+LoadableGetStateBlockPosLevel(int block_offset, ChState& mD)	160	missing — no global state vector	missing	missing — Positions are passed to each call.
+LoadableGetStateBlockVelLevel(int block_offset, ChStateDelta& mD)	163	missing — no global state vector	missing	missing — Velocities are passed to each call.
+LoadableStateIncrement(const unsigned int off_x,	166	missing — no global state vector	missing	missing — Solver plumbing.
+GetNumFieldCoords()	173	rust/src/tetra10/corot.rs Corotational::load	element.load	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Three.
+GetNumSubBlocks()	176	missing — no global state vector	missing	missing — Solver plumbing.
+GetSubBlockOffset(unsigned int nblock)	179	missing — no global state vector	missing	missing — Solver plumbing.
+GetSubBlockSize(unsigned int nblock)	184	missing — no global state vector	missing	missing — Solver plumbing.
+IsSubBlockActive(unsigned int nblock)	187	missing — no global state vector	missing	missing — Solver plumbing.
+LoadableGetVariables(std::vector<ChVariables*>& mvars)	190	missing — no solver variables	missing	missing — Solver plumbing.
+ComputeNF(const double U, V, W, Qi, detJ, F, state_x, state_w)	196	rust/src/tetra10/corot.rs Corotational::load	element.load	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — N^T F at volume coordinates in 0..1, detJ = 6 V.
+GetDensity()	207	rust/src/tetra10/corot.rs Material::density	element(…,{density})	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — kg/m³.
+IsTetrahedronIntegrationNeeded()	211	rust/src/tetra10/corot.rs Corotational::load	element.load	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Volume coordinates in 0..1.
+SetupInitial(ChSystem* system)	214	rust/src/tetra10/corot.rs Corotational::new	element	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Volume and stiffness from the reference positions.

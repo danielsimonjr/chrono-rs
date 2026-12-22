@@ -39,6 +39,14 @@ pub fn symmetric_eigen(matrix: [[f64; 3]; 3]) -> Option<([f64; 3], [[f64; 3]; 3]
             if off.abs() <= f64::EPSILON * f64::EPSILON * a[p][p].abs().max(a[q][q].abs()) {
                 continue;
             }
+            // An entry that cannot change either diagonal value is dropped: rotating it among
+            // nearly equal diagonals would only move it to another off-diagonal position forever.
+            let g = 100. * off.abs();
+            if a[p][p].abs() + g == a[p][p].abs() && a[q][q].abs() + g == a[q][q].abs() {
+                a[p][q] = 0.;
+                a[q][p] = 0.;
+                continue;
+            }
             done = false;
             let gap = a[q][q] - a[p][p];
             // Scale only this pivot, preserving tiny independent blocks.
@@ -88,4 +96,27 @@ pub fn symmetric_eigen(matrix: [[f64; 3]; 3]) -> Option<([f64; 3], [[f64; 3]; 3]
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::symmetric_eigen;
+
+    #[test]
+    fn nearly_equal_diagonals_with_sub_ulp_coupling_converge() {
+        // Off-diagonal entries below the spacing of the diagonal values used to circulate without end.
+        let b = [
+            [1.0, 3.851859888774472e-34, -2.7755575615628914e-17],
+            [3.851859888774472e-34, 1.0, -2.7755575615628914e-17],
+            [-2.7755575615628914e-17, -2.7755575615628914e-17, 1.0],
+        ];
+        let (values, axes) = symmetric_eigen(b).expect("converges");
+        assert!(values.iter().all(|v| (v - 1.).abs() < 1e-15));
+        for i in 0..3 {
+            for j in 0..3 {
+                let dot: f64 = (0..3).map(|k| axes[k][i] * axes[k][j]).sum();
+                assert!((dot - f64::from(i == j)).abs() < 1e-14);
+            }
+        }
+    }
 }

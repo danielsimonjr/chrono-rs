@@ -1,0 +1,68 @@
+// The same models and ChParserMbsYAML trace as mbs_yaml_build.rs, through Wasm.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { parseMbsYaml } from "../web/chrono.mjs";
+
+const source = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const read = path => readFile(new URL(path, import.meta.url), "utf8");
+// Declared before comparing; see mbs_yaml_build.rs for the two velocity gaps and their causes.
+const TOLERANCE = 2e-11;
+const VELOCITY_GAPS = { cylindrical_joint: 5e-11, synthetic: 3e-9 };
+// The table also holds the framed model (index 6), which the reference places with a
+// model frame: parseMbsYaml builds at the identity frame, so only the native test replays it.
+const wrappers = ["slider_crank_reduced", "cylindrical_joint", "bushing", "inverted_pendulum_load",
+    "inverted_pendulum_motor", "synthetic"];
+const rows = (await read("mbs-yaml-build.csv")).trim().split("\n").map(line => line.split(","));
+for (const [index, name] of wrappers.entries()) {
+    const scene = await read(`mbs-build-${name}.yaml`);
+    const catalog = {};
+    for (const line of scene.split("\n")) {
+        const match = /^(?:model|solver): "(.*)"$/.exec(line);
+        if (match) catalog[match[1]] = await read(match[1]);
+    }
+    const mine = rows.filter(r => r[0] === String(index));
+    // A row with step -1 marks a model whose first step the C++ solver refused.
+    if (mine.some(r => r[1] === "-1")) {
+        await assert.rejects(parseMbsYaml(source, scene, catalog, { compiledQuirks: true }),
+            { message: /^joint 'bushing': / });
+        continue;
+    }
+    const sim = await parseMbsYaml(source, scene, catalog, { compiledQuirks: true });
+    let next = 0, worst = 0;
+    for (let step = 0; step <= 400; step++) {
+        let state;
+        if (step) {
+            const t = sim.state().time;
+            if (sim.controllers.includes("cart_controller")) sim.setLoad("cart_controller", [10 * Math.sin(20 * t), 0, 0]);
+            if (sim.motors.some(m => m.name === "cart_controller")) sim.setActuation("cart_controller", 5 * Math.cos(10 * t));
+            state = sim.step();
+        } else state = sim.state();
+        if (step % 20) continue;
+        for (let k = 0; k < sim.bodies.length; k++) {
+            const row = mine[next++];
+            assert.equal(row[1], String(step));
+            const b = state.bodies[Number(row[2])];
+            const actual = [state.time, ...b.position, ...b.rotation, ...b.velocity, ...b.angularVelocity];
+            actual.forEach((value, column) => {
+                const tolerance = column >= 8 && VELOCITY_GAPS[name] ? VELOCITY_GAPS[name] : TOLERANCE;
+                const error = Math.abs(value - Number(row[3 + column]));
+                worst = Math.max(worst, error);
+                assert.ok(error <= tolerance, [name, step, row[2], column, value, row[3 + column]].join(","));
+            });
+        }
+    }
+    assert.equal(next, mine.length);
+    console.log(`${name}: ${next} body samples, largest error ${worst}`);
+}
+// The documented build refuses an unknown joint type, which the C++ reads as LOCK.
+{
+    const scene = await read("mbs-build-synthetic.yaml");
+    const model = (await read("mbs-build-synthetic-model.yaml")).replace("type: LOCK", "type: WELD");
+    const catalog = { "mbs-build-synthetic-model.yaml": model,
+        "../../data/yaml/mbs/solver_nonstiff.yaml": await read("../../data/yaml/mbs/solver_nonstiff.yaml") };
+    await assert.rejects(parseMbsYaml(source, scene, catalog), /unknown joint type/);
+    await assert.rejects(parseMbsYaml(source, scene, catalog, { compiledQuirks: 1 }));
+    assert.equal((await parseMbsYaml(source, scene, catalog, { compiledQuirks: true })).bodies.length, 5);
+}
+console.log("mbs_yaml_build.mjs: ok");

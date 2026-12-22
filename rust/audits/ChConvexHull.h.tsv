@@ -1,0 +1,10 @@
+name	line	rust	js	evidence
+class ChApi ChConvexHull2D	35	rust/src/math/planar.rs PlanarHull	createPlanarMath.jarvis	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — 53 point sets from ChConvexHull2D replayed, order included.
+enum Method	37	rust/src/math/planar.rs PlanarHull::jarvis	createPlanarMath.jarvis	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Only the default wrapping method has a Rust counterpart.
+JARVIS	38	rust/src/math/planar.rs PlanarHull::jarvis	createPlanarMath.jarvis	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Collinear edge points kept in input order, 1e-10 orientation threshold.
+GRAHAM	39	missing — Graham scan not ported; Jarvis gives the same hull up to point order.	missing	missing — No Graham scan reference.
+ChConvexHull2D(std::vector<ChVector2d>& points, Method method = JARVIS)	43	rust/src/math/planar.rs PlanarHull::jarvis	createPlanarMath.jarvis	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Empty, nonfinite or overflowing input returns None.
+~ChConvexHull2D()	45	missing — not needed: owned value	missing	missing — not needed: automatic cleanup.
+GetHull()	48	rust/src/math/planar.rs PlanarHull::points	createPlanarMath.jarvis().points	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Larger hulls repeat the first point at the end, as in C++.
+GetPerimeter()	51	rust/src/math/planar.rs PlanarHull::perimeter	createPlanarMath.jarvis().perimeter	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Two points count the segment once.
+GetArea()	54	rust/src/math/planar.rs PlanarHull::area	createPlanarMath.jarvis().area	rust/tests/core_planar.rs + rust/tests/core_planar.mjs — Compared for all 53 sets.

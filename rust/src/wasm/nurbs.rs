@@ -154,6 +154,62 @@ pub extern "C" fn nurbs_length() -> f64 {
         .unwrap_or(f64::NAN)
 }
 
+/// ChLineBSpline::SetClosed or ChLineNurbs::SetClosed on the current curve.
+#[no_mangle]
+pub extern "C" fn line_spline_set_closed(closed: bool) -> bool {
+    CURVE.with_borrow_mut(|curve| match curve {
+        Some(Curve::Polynomial(p)) => p.set_closed(closed),
+        Some(Curve::Rational(n)) => {
+            n.set_closed(closed);
+            true
+        }
+        _ => false,
+    })
+}
+
+/// GetOrder, point count, IsClosed, GetComplexity, then the knots.
+#[no_mangle]
+pub extern "C" fn line_spline_layout() -> usize {
+    CURVE.with_borrow(|curve| {
+        let (basis, count) = match curve {
+            Some(Curve::Polynomial(p)) => (p.basis(), p.points().len()),
+            Some(Curve::Rational(n)) => (n.basis(), n.points().len()),
+            _ => return 0,
+        };
+        let closed = curve.as_ref().is_some_and(|c| c.line().is_closed());
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend([
+                basis.degree() as f64,
+                count as f64,
+                f64::from(closed),
+                count as f64,
+            ]);
+            data.extend_from_slice(basis.knots());
+            data.len()
+        })
+    })
+}
+
+/// ComputeKnotUfromU, or ComputeUfromKnotU with `inverse`.
+#[no_mangle]
+pub extern "C" fn line_spline_knot_map(value: f64, inverse: bool) -> f64 {
+    CURVE
+        .with_borrow(|curve| {
+            let basis = match curve.as_ref()? {
+                Curve::Polynomial(p) => p.basis(),
+                Curve::Rational(n) => n.basis(),
+                _ => return None,
+            };
+            if inverse {
+                basis.u_from_knot(value)
+            } else {
+                basis.knot_from_u(value)
+            }
+        })
+        .unwrap_or(f64::NAN)
+}
+
 #[no_mangle]
 pub extern "C" fn line_sampled_length(sampling: usize) -> f64 {
     CURVE

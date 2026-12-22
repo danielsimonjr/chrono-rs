@@ -1,0 +1,11 @@
+name	line	rust	js	evidence
+AttachDrawbarPullRig(std::shared_ptr<ChVehicleCosimDBPRig> rig)	51	rust/src/vehicle_cosim/nodes.rs TrackedMbsNode::dbp	missing: no JavaScript counterpart	missing: no tracked trace
+virtual void Initialize() override final	59	rust/src/vehicle_cosim/nodes.rs TrackedMbsNode deliver keys Dims, PathCount, Path	missing: no JavaScript counterpart	missing: no tracked trace; the wheeled trace covers the shared messages
+virtual void Synchronize(int step_number, double time) override final	69	rust/src/vehicle_cosim/nodes.rs TrackedMbsNode::synchronize	missing: no JavaScript counterpart	missing: no tracked trace
+virtual void Advance(double step_size) override final	75	rust/src/vehicle_cosim/nodes.rs TrackedMbsNode advance	missing: no JavaScript counterpart	missing: no tracked trace
+virtual utils::ChBodyGeometry GetTrackShoeContactGeometry() const = 0	95	rust/src/vehicle_cosim/nodes.rs TrackedMbs::shoe_geometry	missing: no JavaScript counterpart	missing: no tracked trace
+virtual double GetTrackShoeMass() const = 0	98	rust/src/vehicle_cosim/nodes.rs TrackedMbs::shoe_mass	missing: no JavaScript counterpart	missing: no tracked trace
+virtual void ApplyTrackShoeForce(int track_id, int shoe_id, const TerrainForce& force) = 0	114	rust/src/vehicle_cosim/nodes.rs TrackedMbs::apply_shoe_force	missing: no JavaScript counterpart	missing: no tracked trace
+virtual size_t GetNumTrackShoes(int track_id) const = 0	120	rust/src/vehicle_cosim/nodes.rs TrackedMbs::initialize_mbs returns the shoe counts	missing: no JavaScript counterpart	missing: no tracked trace
+virtual BodyState GetTrackShoeState(int track_id, int shoe_id) const = 0	129	rust/src/vehicle_cosim/nodes.rs TrackedMbs::shoe_state	missing: no JavaScript counterpart	missing: no tracked trace
+virtual double GetSprocketAddendumRadius() const = 0	135	rust/src/vehicle_cosim/nodes.rs TrackedMbs::sprocket_addendum_radius	missing: no JavaScript counterpart	missing: no tracked trace

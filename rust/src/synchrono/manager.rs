@@ -13,6 +13,7 @@
 //! therefore delivers them to `process_message` (`initialize` does not call it).
 //! A message from an unknown source is skipped and counted.
 use super::messages::{decode_buffer, encode_buffer, AgentKey, Envelope, MessageError, Payload};
+pub use super::zombie::{Zombie, ZombieBudget, ZombieKind};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ManagerError {
@@ -26,6 +27,9 @@ pub enum ManagerError {
     Exchange(String),
     /// SynAgentFactory::CreateAgent does not support the message.
     Unsupported,
+    /// A description with a negative or too large count, or one whose zombie
+    /// would pass the budget of the zombie set ([ZombieBudget]).
+    InvalidDescription,
 }
 
 /// SynAgent: what the manager calls on an agent of this node.
@@ -48,61 +52,6 @@ pub trait Agent {
 /// return their packets in rank order.
 pub trait Communicator {
     fn synchronize(&mut self, packet: &[u8]) -> Result<Vec<Vec<u8>>, ManagerError>;
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ZombieKind {
-    Wheeled,
-    Tracked,
-    Copter,
-    Scm,
-    Environment,
-}
-
-/// The stand-in for an agent of another node, made from its description.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Zombie {
-    pub key: AgentKey,
-    pub kind: ZombieKind,
-    pub description: Payload,
-    /// The last state message of a matching kind (SynchronizeZombie).
-    pub state: Option<Payload>,
-}
-
-impl Zombie {
-    /// SynAgentFactory::CreateAgent.
-    pub fn create(description: &Envelope) -> Result<Self, ManagerError> {
-        let kind = match &description.payload {
-            Payload::WheeledDescription(_) => ZombieKind::Wheeled,
-            Payload::TrackedDescription(_) => ZombieKind::Tracked,
-            Payload::CopterDescription(_) => ZombieKind::Copter,
-            Payload::Scm(_) => ZombieKind::Scm,
-            Payload::Environment(_) | Payload::EnvironmentDescription => ZombieKind::Environment,
-            _ => return Err(ManagerError::Unsupported),
-        };
-        Ok(Self {
-            key: description.source,
-            kind,
-            description: description.payload.clone(),
-            state: None,
-        })
-    }
-
-    /// SynchronizeZombie: only a state message of the kind of the zombie
-    /// changes it.
-    pub fn synchronize(&mut self, message: &Envelope) {
-        let matches = matches!(
-            (self.kind, &message.payload),
-            (ZombieKind::Wheeled, Payload::WheeledState(_))
-                | (ZombieKind::Tracked, Payload::TrackedState(_))
-                | (ZombieKind::Copter, Payload::CopterState(_))
-                | (ZombieKind::Scm, Payload::Scm(_))
-                | (ZombieKind::Environment, Payload::Environment(_))
-        );
-        if matches {
-            self.state = Some(message.payload.clone());
-        }
-    }
 }
 
 pub struct SynChronoManager<C: Communicator> {
@@ -265,12 +214,14 @@ impl<C: Communicator> SynChronoManager<C> {
         }
         let incoming = self.exchange(&descriptions)?;
         self.receive(incoming);
-        // CreateAgentsFromDescriptions: a message that the factory refuses is skipped.
+        // CreateAgentsFromDescriptions: a message that the factory refuses is
+        // skipped, and so is a zombie that would pass the budget of the set.
         let work: Vec<(AgentKey, Vec<Envelope>)> = self.inbox.clone();
+        let mut used = ZombieBudget::of(&self.zombies);
         for (to, messages) in work {
             for message in messages {
                 if self.zombie(message.source).is_none() {
-                    match Zombie::create(&message) {
+                    match Zombie::create_within(&message, &mut used) {
                         Ok(zombie) => self.insert_zombie(zombie),
                         Err(_) => continue,
                     }
@@ -300,13 +251,15 @@ impl<C: Communicator> SynChronoManager<C> {
         let incoming = self.exchange(&outgoing)?;
         self.receive(incoming);
         // DistributeMessages
+        let mut used = ZombieBudget::of(&self.zombies);
         for (to, messages) in &self.inbox {
             for message in messages {
                 let Some(zombie) = self.zombies.iter_mut().find(|z| z.key == message.source) else {
                     self.skipped += 1;
                     continue;
                 };
-                zombie.synchronize(message);
+                // A refused state (more poses than bodies) changes nothing but is still delivered.
+                zombie.synchronize_within(message, &mut used);
                 if let Some((_, agent)) = self.agents.iter_mut().find(|(k, _)| k == to) {
                     agent.process_message(message);
                 }

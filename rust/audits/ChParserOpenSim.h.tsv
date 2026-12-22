@@ -1,0 +1,25 @@
+name	line	rust	js	evidence
+ChParserOpenSim	40	rust/src/opensim.rs Model	parseOpenSim	rust/tests/parser_opensim.rs replays the parsed chain; rust/tests/parser_opensim_actuators.rs replays the actuators.
+VisType	42	missing: visualization assets	missing	missing — Visual shapes are not modeled.
+Report	45	rust/src/opensim.rs Model fields bodies, joints and actuators	parseOpenSim result	rust/tests/parser_opensim.rs checks the parsed names.
+JointInfo	48	rust/src/opensim.rs Attachment	parseOpenSim joints	rust/tests/parser_opensim.rs checks the joint kinds.
+ForceInfo	55	rust/src/opensim.rs Actuator	parseOpenSim actuators	rust/tests/parser_opensim_actuators.rs checks the actuator names.
+Print	65	missing: console report	missing	missing — The report is returned as data.
+GetBody	71	rust/src/opensim.rs Model.bodies	parseOpenSim bodies	rust/tests/parser_opensim.rs checks the parsed bodies.
+GetJoint	76	rust/src/opensim.rs Model.joints	parseOpenSim joints	rust/tests/parser_opensim.rs checks the parsed joints.
+GetForce	81	rust/src/opensim.rs Model.actuators	parseOpenSim actuators	rust/tests/parser_opensim_actuators.rs checks the actuator loads.
+ChParserOpenSim()	84	rust/src/opensim.rs Model::parse	parseOpenSim	rust/tests/parser_opensim.rs parses the reference deck.
+SetContactFrictionCoefficient	89	missing: contact	missing	missing — Contact and collision shapes are not modeled.
+SetContactRestitutionCoefficient	93	missing: contact	missing	missing — Contact and collision shapes are not modeled.
+SetContactMaterialProperties	99	missing: contact	missing	missing — Contact and collision shapes are not modeled.
+SetContactMaterialCoefficients	107	missing: contact	missing	missing — Contact and collision shapes are not modeled.
+EnableCollision	114	missing: contact	missing	missing — Contact and collision shapes are not modeled.
+SetCollisionFamilies	118	missing: contact	missing	missing — Contact and collision shapes are not modeled.
+SetVisualizationType	123	missing: visualization assets	missing	missing — Visual shapes are not modeled.
+SetVerbose	126	missing: console output	missing	missing — Parsing reports failure by returning None.
+ActivateActuators	133	rust/src/opensim.rs Model::apply_actuators	applyActuators	rust/tests/parser_opensim_actuators.rs case 1 applies unit excitations.
+Parse(ChSystem&)	136	rust/src/opensim.rs Model::system	importWorld	rust/tests/parser_opensim.rs steps the built system.
+Parse(filename)	143	rust/src/opensim.rs Model::parse	parseOpenSim	rust/tests/parser_opensim.rs parses the deck text.
+GetReport	149	rust/src/opensim.rs Model	parseOpenSim result	rust/tests/parser_opensim.rs reads the model fields.
+PrintReport	152	missing: console report	missing	missing — The report is returned as data.
+SetExcitationFunction	156	rust/src/opensim.rs Model::apply_actuators excitations	applyActuators	rust/tests/parser_opensim_actuators.rs case 0 applies ramped excitations.
