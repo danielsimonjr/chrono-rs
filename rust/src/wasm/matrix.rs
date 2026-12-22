@@ -106,11 +106,6 @@ pub extern "C" fn dense_matrix_save(rows: usize, columns: usize, column_major: u
 }
 
 #[no_mangle]
-pub extern "C" fn dense_matrix_stream(rows: usize, columns: usize) -> i32 {
-    dense_matrix_stream_precision(rows, columns, 6)
-}
-
-#[no_mangle]
 pub extern "C" fn dense_matrix_stream_precision(
     rows: usize,
     columns: usize,

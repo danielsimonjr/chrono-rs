@@ -49,8 +49,9 @@ impl Random {
         true
     }
 
-    // Advance one word of the MT19937 recurrence in a circular buffer.
-    fn word(&mut self) -> u32 {
+    /// Advance one word of the MT19937 recurrence in a circular buffer: the raw
+    /// output of `std::mt19937`.
+    pub(crate) fn word(&mut self) -> u32 {
         let i = self.cursor;
         self.cursor = (i + 1) % N;
         let joined = (self.state[i] & 0x8000_0000) | (self.state[self.cursor] & 0x7fff_ffff);

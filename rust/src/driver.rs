@@ -4,12 +4,19 @@
 //! `src/chrono_vehicle/utils/{ChSpeedController,ChSteeringController}.cpp`.
 
 use crate::{
-    controller::{PathSteering, SteeringSample},
+    controller::{SteeringController, SteeringSample},
     curve::BezierCurve,
     kinematics::MovingFrame,
     math::{Frame, Vec3},
 };
 use std::sync::Arc;
+
+mod acc;
+mod ai;
+mod human;
+pub use acc::{AccDriver, AdaptiveSpeedController};
+pub use ai::AiDriver;
+pub use human::{HumanDriver, HumanOutput};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DriverInputs {
@@ -256,6 +263,7 @@ impl PathFollower {
             speed,
             steering,
             startup(time, self.hold, self.ramp),
+            0.2,
         );
         next.throttle = inputs.throttle;
         self.state = next;
@@ -277,12 +285,14 @@ fn pedals(
     speed: f64,
     steering: f64,
     alpha: f64,
+    threshold: f64,
 ) -> DriverInputs {
     // ChClosedLoopDriver first reduces throttle when the previous command
-    // exceeded 0.2. Only the next low-throttle step can engage the brakes.
+    // exceeded the threshold, 0.2 by default. Only the next low-throttle step
+    // can engage the brakes.
     let (throttle, brake) = if target_speed * speed > 0. {
         (speed.abs(), 0.)
-    } else if previous_throttle > 0.2 {
+    } else if previous_throttle > threshold {
         (1.0 - speed.abs(), 0.)
     } else {
         (0., speed.abs())
@@ -305,26 +315,28 @@ pub struct DriverFeedback {
     pub tracking: Option<SteeringSample>,
 }
 
-/// Full-frame ChClosedLoopDriver with ChSpeedControllerPID and
-/// ChPathSteeringControllerPID. The caller supplies absolute simulation
+/// Full-frame ChClosedLoopDriver with ChSpeedControllerPID and any one of the
+/// path steering controllers (PID, XT, SR, Stanley or pure pursuit). The
+/// caller supplies absolute simulation
 /// time and a moving chassis reference frame, e.g. via
 /// [crate::chassis::Chassis::reference_moving_frame]. Keep the controller
 /// alongside the simulation when restoring a vehicle checkpoint.
 #[derive(Clone, Debug)]
 pub struct ClosedLoopDriver {
-    steering: PathSteering,
+    steering: SteeringController,
     speed: Pid,
     speed_gains: [f64; 3],
     target_speed: f64,
     throttle: f64,
     hold: f64,
+    throttle_threshold: f64,
     ramp: f64,
 }
 
 impl ClosedLoopDriver {
     /// Specify target speed in m/s, P/I/D gains and hold/ramp times in seconds.
     pub fn new(
-        steering: PathSteering,
+        steering: impl Into<SteeringController>,
         target_speed: f64,
         speed_gains: [f64; 3],
         hold: f64,
@@ -339,14 +351,24 @@ impl ClosedLoopDriver {
             return None;
         }
         Some(Self {
-            steering,
+            steering: steering.into(),
             speed: Pid::default(),
             speed_gains,
             target_speed,
             throttle: 0.,
             hold,
+            throttle_threshold: 0.2,
             ramp,
         })
+    }
+
+    /// Throttle above which a slow-down reduces the throttle rather than braking.
+    pub fn set_throttle_threshold(&mut self, threshold: f64) -> bool {
+        if !threshold.is_finite() {
+            return false;
+        }
+        self.throttle_threshold = threshold;
+        true
     }
 
     pub fn set_target_speed(&mut self, target_speed: f64) -> bool {
@@ -403,13 +425,14 @@ impl ClosedLoopDriver {
         }
         let mut speed = self.speed;
         let command = speed.advance(self.target_speed - forward_speed, dt, self.speed_gains)?;
-        let tracking = self.steering.advance(reference.frame, dt)?;
+        let tracking = self.steering.advance(reference, time, dt)?;
         let inputs = pedals(
             self.target_speed,
             self.throttle,
             command,
             tracking.steering,
             startup(time, self.hold, self.ramp),
+            self.throttle_threshold,
         );
         self.speed = speed;
         self.throttle = inputs.throttle;
