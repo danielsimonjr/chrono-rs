@@ -12,7 +12,7 @@
 //! rad/s, directions in degrees (the C++ field `direction_deg`), the regular wave phase in
 //! radians whatever `angle_degrees` says (the C++ copies it unconverted).
 use super::sph::{
-    choice, listed, missing, sibling, unread_by_cpp, Document, ReadOptions, COLOR_MAPS,
+    choice, listed, missing, name_of, sibling, unread_by_cpp, Document, ReadOptions, COLOR_MAPS,
 };
 use super::syntax::At;
 use super::utils::{read_vec3, FileHandler, OutputSettings, Res, Rows, VisualSettings};
@@ -68,13 +68,6 @@ const WAVES: [(&str, &str); 3] = [
     ("REGULAR", "regular"),
     ("IRREGULAR", "irregular"),
 ];
-
-fn name_of<T: PartialEq + Copy>(table: &[(&'static str, T)], value: T) -> &'static str {
-    table
-        .iter()
-        .find(|(_, v)| *v == value)
-        .map_or("?", |(n, _)| n)
-}
 
 /// `ChTdpfSpectrum` and `ChTdpfSpreading` of one `ChTdpfSeaStatePartition`.
 #[derive(Clone, Debug, PartialEq)]
