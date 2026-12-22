@@ -19,6 +19,14 @@
 #   7, manager, collision, body A, body B, point A xyz, point B xyz, normal xyz, distance, OnNarrowphase result.
 #   8, manager, load, body, force xyz, point xyz (after ApplyForces).
 #   9, body, part tag, fixed flag, position xyz, rotation e0..e3 (bodies of the collision manager).
+#  10, rig case, body, position xyz, rotation e0..e3 (bodies of a ChTrackTestRig: chassis, sprocket gear, idler wheel,
+#      the shoes, the first two road wheels, post 0, a ground).
+#  11, rig case, side, create track flag, shoe count, monitored shoe index, collect flag.
+#  12, rig case, step, flags added before the step.
+#  13, rig case, step, then the fields of kind 4 from the time on.
+#  14, rig case, step, flags after Process(ChTrackTestRig*), InContact of NONE, the 11 flags and ALL, the sprocket
+#      resistive torque of the rig side xyz, the counts of the 7 lists, 1 if Process wrote a row else 0, the row.
+# The rig cases come last, so the earlier records keep their seeded numbers.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -44,6 +52,7 @@ cat > "$out/contact.cpp" <<'CPP'
 #include "chrono/physics/ChSystemNSC.h"
 #include "chrono_vehicle/ChVehicleDataPath.h"
 #include "chrono_vehicle/tracked_vehicle/ChTrackContactManager.h"
+#include "chrono_vehicle/tracked_vehicle/test_rig/ChTrackTestRig.h"
 #include "chrono_vehicle/tracked_vehicle/vehicle/TrackedVehicle.h"
 
 using namespace chrono;
@@ -294,12 +303,139 @@ static void CollisionManager() {
     }
 }
 
+// Process(ChTrackTestRig*) on real rigs: a left rig with its track and a right rig without one. The rig clears the
+// chassis flag and the flags of the other side; the other side has no sprocket, so its torque is not read.
+static void RigManager() {
+    struct RigCase {
+        std::string file;
+        bool track;
+        int shoe;
+        bool collect;
+        std::vector<int> add;
+    };
+    const std::vector<RigCase> cases = {
+        {"M113/track_assembly/M113_TrackAssemblySinglePin_Left.json", true, 4, true,
+         {TrackedCollisionFlag::ALL, 0, 0, 0, 0, 0}},
+        {"M113/track_assembly/M113_TrackAssemblySinglePin_Right.json", false, 0, true,
+         {TrackedCollisionFlag::CHASSIS, TrackedCollisionFlag::SPROCKET_LEFT | TrackedCollisionFlag::IDLER_LEFT,
+          TrackedCollisionFlag::SPROCKET_RIGHT | TrackedCollisionFlag::WHEELS_RIGHT, 0,
+          TrackedCollisionFlag::IDLER_RIGHT | TrackedCollisionFlag::ROLLERS_RIGHT, 0}},
+        {"M113/track_assembly/M113_TrackAssemblyDoublePin_Right.json", true, 7, false,
+         {TrackedCollisionFlag::SHOES_RIGHT | TrackedCollisionFlag::SPROCKET_RIGHT | TrackedCollisionFlag::SHOES_LEFT, 0,
+          0, TrackedCollisionFlag::IDLER_RIGHT, 0, 0}},
+    };
+    const int flags[] = {TrackedCollisionFlag::NONE,          TrackedCollisionFlag::CHASSIS,
+                         TrackedCollisionFlag::SPROCKET_LEFT, TrackedCollisionFlag::SPROCKET_RIGHT,
+                         TrackedCollisionFlag::IDLER_LEFT,    TrackedCollisionFlag::IDLER_RIGHT,
+                         TrackedCollisionFlag::WHEELS_LEFT,   TrackedCollisionFlag::WHEELS_RIGHT,
+                         TrackedCollisionFlag::SHOES_LEFT,    TrackedCollisionFlag::SHOES_RIGHT,
+                         TrackedCollisionFlag::ROLLERS_LEFT,  TrackedCollisionFlag::ROLLERS_RIGHT,
+                         TrackedCollisionFlag::ALL};
+    for (size_t k = 0; k < cases.size(); k++) {
+        const auto& cs = cases[k];
+        ChTrackTestRig rig(GetVehicleDataFile(cs.file), cs.track, ChContactMethod::NSC);
+        auto container = chrono_types::make_shared<ListContainer>();
+        rig.GetSystem()->SetContactContainer(container);
+        auto T = rig.GetTrackAssembly();
+        const int side = T->GetVehicleSide() == LEFT ? 0 : 1;
+        std::vector<ChBody*> bodies = {rig.GetChassisBody().get(), T->GetSprocket()->GetGearBody().get(),
+                                       T->GetIdler()->GetIdlerWheel()->GetBody().get()};
+        int shoes = 0;
+        for (size_t i = 0; i < T->GetNumTrackShoes(); i++) {
+            if (!T->GetTrackShoe(i)->GetShoeBody())
+                break;
+            bodies.push_back(T->GetTrackShoe(i)->GetShoeBody().get());
+            shoes++;
+        }
+        bodies.push_back(T->GetRoadWheel(0)->GetBody().get());
+        bodies.push_back(T->GetRoadWheel(1)->GetBody().get());
+        bodies.push_back(rig.m_post[0].get());
+        auto ground = chrono_types::make_shared<ChBody>();
+        bodies.push_back(ground.get());
+        for (size_t i = 0; i < bodies.size(); i++) {
+            csv << 10 << ',' << k << ',' << i;
+            Out(bodies[i]->GetPos());
+            Out(bodies[i]->GetRot());
+            csv << '\n';
+        }
+        ChTrackContactManager m;
+        if (side == 0)
+            m.SetTrackShoeIndexLeft(cs.shoe);
+        else
+            m.SetTrackShoeIndexRight(cs.shoe);
+        m.SetContactCollection(cs.collect);
+        m.m_csv.Stream() << std::setprecision(17);
+        csv << 11 << ',' << k << ',' << side << ',' << int(cs.track) << ',' << shoes << ',' << cs.shoe << ','
+            << int(cs.collect) << '\n';
+        // The chassis, the sprocket, the idler, the monitored shoe and another shoe (if any), the road wheels, the
+        // post and the ground.
+        std::vector<int> pool = {0, 1, 2};
+        if (shoes > 0) {
+            pool.push_back(3 + cs.shoe % shoes);
+            pool.push_back(3 + (cs.shoe + 1) % shoes);
+        }
+        for (int i = 0; i < 4; i++)
+            pool.push_back(3 + shoes + i);
+        for (int step = 0; step < 6; step++) {
+            m.MonitorContacts(cs.add[step]);
+            csv << 12 << ',' << k << ',' << step << ',' << cs.add[step] << '\n';
+            container->list.clear();
+            const double time = 0.01 * step + 0.1 * k;
+            const int n = step == 3 ? 0 : 6 + Pick(14);
+            for (int i = 0; i < n; i++) {
+                Reported c;
+                int a = pool[Pick((int)pool.size())], b = pool[Pick((int)pool.size())];
+                if (shoes > 0 && Uniform() < 0.25) {  // shoe-sprocket pairs
+                    a = 1;
+                    b = 3 + cs.shoe % shoes;
+                    if (Uniform() < 0.5)
+                        std::swap(a, b);
+                }
+                c.a = bodies[a];
+                c.b = bodies[b];
+                c.pA = bodies[a]->GetPos() + Vec(0.3);
+                c.pB = c.pA + Vec(0.01);
+                c.plane = ChMatrix33<>(Rot());
+                const double u = Uniform();
+                c.distance = u < 0.15 ? 0.0 : (u < 0.3 ? Range(0, 0.002) : -Range(0, 0.01));
+                c.force = Uniform() < 0.15 ? VNULL : Vec(500);
+                c.torque = Uniform() < 0.5 ? VNULL : Vec(20);
+                container->list.push_back(c);
+                csv << 13 << ',' << k << ',' << step << ',' << time << ',' << a << ',' << b;
+                Out(c.pA);
+                Out(c.pB);
+                Out(c.plane.GetAxisX());
+                Out(c.plane.GetAxisY());
+                Out(c.plane.GetAxisZ());
+                csv << ',' << c.distance;
+                Out(c.force);
+                Out(c.torque);
+                csv << '\n';
+            }
+            rig.GetSystem()->SetChTime(time);
+            const size_t before = m.m_csv.Stream().str().size();
+            m.Process(&rig);
+            const std::string text = m.m_csv.Stream().str().substr(before);
+            csv << 14 << ',' << k << ',' << step << ',' << m.m_flags;
+            for (int f : flags) csv << ',' << int(m.InContact(TrackedCollisionFlag::Enum(f)));
+            Out(m.GetSprocketResistiveTorque(side == 0 ? LEFT : RIGHT));
+            csv << ',' << m.m_chassis_contacts.size() << ',' << m.m_sprocket_L_contacts.size() << ','
+                << m.m_sprocket_R_contacts.size() << ',' << m.m_idler_L_contacts.size() << ','
+                << m.m_idler_R_contacts.size() << ',' << m.m_shoe_L_contacts.size() << ','
+                << m.m_shoe_R_contacts.size() << ',' << int(!text.empty());
+            if (!text.empty()) csv << ',' << text.substr(0, text.size() - 2);  // drop the trailing ",\n"
+            csv << '\n';
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     csv.open(argv[1]);
     csv << std::setprecision(17);
     SetVehicleDataPath(std::string(argv[2]) + "/vehicle/");
     ContactManager();
     CollisionManager();
+    RigManager();
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG $abi -fno-access-control -I"$root/src" -I"$here" -I"$build" \

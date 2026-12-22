@@ -61,6 +61,40 @@ for (const c of rows.filter(r => r[0] === 2)) {
 assert.equal(steps, 24);
 console.log(`track contact manager: ${steps} steps, ${written} rows, largest relative error ${worst.toExponential(3)}`);
 
+// Process(ChTrackTestRig*) on real rigs. Chrono builds every assembly of a JSON file on the left side.
+steps = 0;
+for (const h of rows.filter(r => r[0] === 11)) {
+    const k = h[1], side = h[2], shoes = h[4];
+    const frames = rows.filter(r => r[0] === 10 && r[1] === k).map(r => ({ position: r.slice(3, 6), rotation: r.slice(6, 10) }));
+    const pair = v => (side === 0 ? [v, null] : [null, v]);
+    const parts = { chassis: 0, sprocket: pair(1), idler: pair(2),
+        shoes: side === 0 ? [range(3, shoes), []] : [[], range(3, shoes)] };
+    const script = rows.filter(r => r[0] === 12 && r[1] === k).map(r => ({
+        add: r[3], time: 0.01 * r[2] + 0.1 * k,
+        contacts: rows.filter(q => q[0] === 13 && q[1] === k && q[2] === r[2]).map(q => ({
+            a: q[4], b: q[5], pointA: q.slice(6, 9), pointB: q.slice(9, 12),
+            plane: [q.slice(12, 15), q.slice(15, 18), q.slice(18, 21)], distance: q[21],
+            force: q.slice(22, 25), torque: q.slice(25, 28) })) }));
+    const shoeIndex = side === 0 ? [h[5], 0] : [0, h[5]];
+    const expected = rows.filter(r => r[0] === 14 && r[1] === k);
+    const result = world.trackContactManager({ mode: side === 0 ? "rigLeft" : "rigRight", compiledQuirks: true,
+        shoeIndex, collect: h[6] === 1, frames, parts }, script);
+    assert.equal(result.length, expected.length);
+    result.forEach((got, i) => {
+        const e = expected[i], what = `rig ${k} step ${i}`;
+        assert.equal(got.flags, e[3], what);
+        assert.deepEqual(got.inContact, e.slice(4, 17).map(v => v === 1), what);
+        assert.equal(got.sprocketTorque[1 - side], null, what);
+        got.sprocketTorque[side].forEach((v, n) => close(v, e[17 + n], what));
+        assert.deepEqual(got.counts, e.slice(20, 27), what);
+        assert.equal(got.row !== null, e[27] === 1, what);
+        if (got.row) got.row.forEach((v, n) => close(v, e[28 + n], what));
+        steps++;
+    });
+}
+assert.equal(steps, 18);
+console.log(`track rig contact manager: ${steps} steps, largest relative error ${worst.toExponential(3)}`);
+
 // ChTrackCollisionManager and the loads of ChTrackCustomContact.
 const bodies = rows.filter(r => r[0] === 9).map(r => ({ tag: r[2], fixed: r[3] === 1, rotation: r.slice(7, 11) }));
 const force = (kind, c) => {

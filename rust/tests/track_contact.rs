@@ -13,7 +13,7 @@
 //! with the rotation matrix of a frame, the port with its quaternion; both round
 //! differently in the last bits. Counts, flags and booleans must be equal.
 use chrono_rs::driveline::track::{
-    custom_contact_forces, flag, Collision, ReportedContact, TrackCollisionManager,
+    custom_contact_forces, flag, Collision, MonitoredPart, ReportedContact, TrackCollisionManager,
     TrackContactManager, TrackCustomContact, TrackParts,
 };
 use chrono_rs::math::{Frame, Quat, Vec3};
@@ -459,3 +459,104 @@ fn sprocket_torque_does_not_depend_on_the_body_order() {
     assert!((quirk + expected).norm() < 1e-12, "{quirk:?}");
 }
 
+/// `Process(ChTrackTestRig*)` on real rigs (records 10 to 14 of the table): a left
+/// single-pin rig with its track, and two rigs from the right assembly files, one
+/// without a track. Chrono builds every assembly of a JSON file on the left side, so
+/// the side comes from the table.
+#[test]
+fn rig_manager_matches_the_real_class() {
+    let rows = rows();
+    let (mut worst, mut steps, mut written) = (0f64, 0, 0);
+    for head in rows.iter().filter(|r| r[0] == 11.) {
+        let case = head[1];
+        let side = head[2] as usize;
+        let shoes = head[4] as usize;
+        let frames: Vec<Frame> = rows
+            .iter()
+            .filter(|r| r[0] == 10. && r[1] == case)
+            .map(|r| Frame {
+                position: v(&r[3..]),
+                rotation: Quat::new(r[6], r[7], r[8], r[9]),
+            })
+            .collect();
+        assert_eq!(frames.len(), 3 + shoes + 4);
+        let mut parts = TrackParts {
+            chassis: 0,
+            ..TrackParts::default()
+        };
+        parts.sprocket[side] = Some(1);
+        parts.idler[side] = Some(2);
+        parts.shoes[side] = (3..3 + shoes).collect();
+        let mut manager = TrackContactManager::new();
+        manager.compiled_quirks = true;
+        manager
+            .set_track_shoe_index(side, head[5] as usize)
+            .unwrap();
+        manager.set_contact_collection(head[6] != 0.);
+        let mut contacts = Vec::new();
+        for r in rows.iter().filter(|r| r[1] == case && r[0] >= 12.) {
+            match r[0] as u8 {
+                12 => manager.monitor_contacts(r[3] as u32),
+                13 => contacts.push(ReportedContact {
+                    body_a: r[4] as usize,
+                    body_b: r[5] as usize,
+                    point_a: v(&r[6..]),
+                    point_b: v(&r[9..]),
+                    plane: [v(&r[12..]), v(&r[15..]), v(&r[18..])],
+                    distance: r[21],
+                    force: v(&r[22..]),
+                    torque: v(&r[25..]),
+                }),
+                _ => {
+                    let time = 0.01 * r[2] + 0.1 * case;
+                    let before = manager.rows().len();
+                    manager
+                        .process_rig(side, time, &parts, &frames, &contacts)
+                        .unwrap();
+                    contacts.clear();
+                    let what = format!("rig {case} step {}", r[2]);
+                    assert_eq!(manager.flags(), r[3] as u32, "{what}");
+                    for (k, f) in FLAGS.iter().enumerate() {
+                        assert_eq!(manager.in_contact(*f), r[4 + k] != 0., "{what} flag {f}");
+                    }
+                    let torque = manager
+                        .sprocket_resistive_torque(side, frames[1].position)
+                        .unwrap();
+                    for (k, got) in [torque.x, torque.y, torque.z].into_iter().enumerate() {
+                        compare(&mut worst, got, r[17 + k], &what);
+                    }
+                    let lists = [
+                        MonitoredPart::Chassis,
+                        MonitoredPart::SprocketLeft,
+                        MonitoredPart::SprocketRight,
+                        MonitoredPart::IdlerLeft,
+                        MonitoredPart::IdlerRight,
+                        MonitoredPart::ShoeLeft,
+                        MonitoredPart::ShoeRight,
+                    ];
+                    for (k, part) in lists.into_iter().enumerate() {
+                        assert_eq!(
+                            manager.contacts(part).len(),
+                            r[20 + k] as usize,
+                            "{what} list {k}"
+                        );
+                    }
+                    let wrote = r[27] != 0.;
+                    assert_eq!(manager.rows().len(), before + usize::from(wrote), "{what}");
+                    if wrote {
+                        let row = manager.rows().last().unwrap();
+                        assert_eq!(row.len(), r.len() - 28, "{what}");
+                        for (got, expected) in row.iter().zip(&r[28..]) {
+                            compare(&mut worst, *got, *expected, &what);
+                        }
+                        written += 1;
+                    }
+                    steps += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(steps, 18);
+    assert!(written >= 8, "{written} rows");
+    println!("track rig contact manager: {steps} steps, {written} rows, largest error {worst:e}");
+}
