@@ -11,7 +11,26 @@ use std::f64::consts::FRAC_PI_2;
 const WHEEL: &str = include_str!("../../data/vehicle/hmmwv/wheel/HMMWV_Wheel.json");
 const CYLINDER: &str = include_str!("../../data/vehicle/hmmwv/tire/HMMWV_RigidTire.json");
 const MESH: &str = include_str!("../../data/vehicle/hmmwv/tire/HMMWV_RigidMeshTire.json");
-const TIRE_OBJ: &str = include_str!("../../data/vehicle/hmmwv/hmmwv_tire_fine.obj");
+
+/// A closed 12-sided prism with the tire radius and width and the axis along Y.
+/// The crate package holds no tire mesh, and these tests do not depend on the
+/// shape of the tread.
+fn tire_obj() -> String {
+    let mut text = String::new();
+    for side in [-0.127, 0.127] {
+        for i in 0..12 {
+            let a = f64::from(i) * std::f64::consts::TAU / 12.;
+            text += &format!("v {} {side} {}\n", 0.4699 * a.cos(), 0.4699 * a.sin());
+        }
+    }
+    text += "v 0 -0.127 0\nv 0 0.127 0\n";
+    for i in 1..=12 {
+        let j = i % 12 + 1;
+        text += &format!("f {i} {j} {}\nf {j} {} {}\n", j + 12, j + 12, i + 12);
+        text += &format!("f 25 {j} {i}\nf 26 {} {}\n", i + 12, j + 12);
+    }
+    text
+}
 
 fn tire(quirks: bool) -> RigidTire {
     let (mut t, mesh) = RigidTire::from_json(CYLINDER, |_| None).unwrap();
@@ -42,7 +61,7 @@ fn parameter_files() {
     let mut asked = None;
     let (m, mesh) = RigidTire::from_json(MESH, |name| {
         asked = Some(name.to_owned());
-        Some(TIRE_OBJ.to_owned())
+        Some(tire_obj())
     })
     .unwrap();
     assert_eq!(asked.as_deref(), Some("hmmwv/hmmwv_tire_fine.obj"));
@@ -109,7 +128,7 @@ fn mounting_gives_the_spindle_the_shape() {
 
 #[test]
 fn mesh_tire_moves_with_the_offset() {
-    let (t, mesh) = RigidTire::from_json(MESH, |_| Some(TIRE_OBJ.to_owned())).unwrap();
+    let (t, mesh) = RigidTire::from_json(MESH, |_| Some(tire_obj())).unwrap();
     let rim = WheelSpec::from_json(WHEEL).unwrap();
     for (offset, moved) in [(0.0005, false), (0.1, true)] {
         let mut world = System::new(Vec3::ZERO);

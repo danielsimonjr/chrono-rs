@@ -10,7 +10,24 @@ const read = path => readFile(new URL("../../data/vehicle/" + path, import.meta.
 const rim = await read("hmmwv/wheel/HMMWV_Wheel.json");
 const cylinder = await read("hmmwv/tire/HMMWV_RigidTire.json");
 const meshTire = await read("hmmwv/tire/HMMWV_RigidMeshTire.json");
-const obj = await read("hmmwv/hmmwv_tire_fine.obj");
+// A closed 12-sided prism with the tire radius and width and the axis along Y. The crate
+// package holds no tire mesh, and this test does not depend on the shape of the tread.
+const obj = (() => {
+    const lines = [];
+    for (const side of [-0.127, 0.127]) {
+        for (let i = 0; i < 12; i++) {
+            const a = i * Math.PI / 6;
+            lines.push(`v ${0.4699 * Math.cos(a)} ${side} ${0.4699 * Math.sin(a)}`);
+        }
+    }
+    lines.push("v 0 -0.127 0", "v 0 0.127 0");
+    for (let i = 1; i <= 12; i++) {
+        const j = i % 12 + 1;
+        lines.push(`f ${i} ${j} ${j + 12}`, `f ${j} ${j + 12} ${i + 12}`,
+            `f 25 ${j} ${i}`, `f 26 ${i + 12} ${j + 12}`);
+    }
+    return lines.join("\n") + "\n";
+})();
 
 for (const [json, options] of [[cylinder, {}], [cylinder, { compiledQuirks: true, offset: 0.1 }],
     [meshTire, { mesh: obj, offset: 0.1 }]]) {

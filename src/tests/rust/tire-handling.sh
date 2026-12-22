@@ -13,15 +13,15 @@
 #             friction ellipse, 0; 10 HMMWV left, 11 HMMWV right, 12 HMMWV
 #             USE_MODE 4 without the friction ellipse, all documented.
 # Usage: bash tire-handling.sh BUILD OUT
-# The vehicle data path is the data/vehicle directory of this worktree.
+# The vehicle data path is data/vehicle of the source tree that the build came from.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 build=$(realpath "${1:?Provide the Chrono shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
-data=$(cd "$here/../../../data/vehicle" && pwd)
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
+data="$root/data/vehicle"
 compiler=$(setting CMAKE_CXX_COMPILER)
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/tire-handling.XXXXXXXX")
@@ -31,23 +31,12 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include <sstream>
 #include <string>
 #include "tire-handling-rig.h"
-// The vehicle library is not linked: the sources of the classes under test and of their
-// bases are compiled into this program, as in tire-tmeasy.sh.
-#include "chrono_vehicle/ChPart.cpp"
-#include "chrono_vehicle/ChSubsysDefs.cpp"
-#include "chrono_vehicle/ChVehicleDataPath.cpp"
-#include "chrono_vehicle/ChWorldFrame.cpp"
-#include "chrono_vehicle/ChTerrain.cpp"
-#include "chrono_vehicle/wheeled_vehicle/ChSpindle.cpp"
-#include "chrono_vehicle/wheeled_vehicle/ChWheel.cpp"
-#include "chrono_vehicle/wheeled_vehicle/ChTire.cpp"
-#include "chrono_vehicle/wheeled_vehicle/tire/ChForceElementTire.cpp"
-#include "chrono_vehicle/wheeled_vehicle/tire/ChPac89Tire.cpp"
-#include "chrono_vehicle/wheeled_vehicle/tire/Pac89Tire.cpp"
-#include "chrono_vehicle/wheeled_vehicle/tire/ChPac02Tire.cpp"
-#include "chrono_vehicle/wheeled_vehicle/tire/Pac02Tire.cpp"
-#include "chrono_vehicle/wheeled_vehicle/tire/ChTMsimpleTire.cpp"
-#include "chrono_vehicle/wheeled_vehicle/tire/TMsimpleTire.cpp"
+// The classes under test come from the vehicle library: the runner links it when the compile
+// line lists a source of chrono_vehicle.
+#include "chrono_vehicle/ChVehicleDataPath.h"
+#include "chrono_vehicle/wheeled_vehicle/tire/Pac89Tire.h"
+#include "chrono_vehicle/wheeled_vehicle/tire/Pac02Tire.h"
+#include "chrono_vehicle/wheeled_vehicle/tire/TMsimpleTire.h"
 #include "chrono_thirdparty/rapidjson/document.h"
 
 using namespace chrono;
@@ -177,7 +166,7 @@ static std::string tire_file(const std::string& data, const std::string& rel) {
 
 int main(int, char** argv) {
     const std::string data = argv[4];
-    SetVehicleDataPath(data);
+    SetVehicleDataPath(data + "/");
     std::ofstream pac89(argv[1]), tms(argv[2]), pac02(argv[3]);
     for (auto* f : {&pac89, &tms, &pac02})
         *f << std::setprecision(17);
@@ -243,5 +232,6 @@ int main(int, char** argv) {
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$here" -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
+    "$root/src/chrono_vehicle/wheeled_vehicle/ChTire.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
 "$tmp/reference" "$out/pac89.csv" "$out/tmsimple.csv" "$out/pac02.csv" "$data"
