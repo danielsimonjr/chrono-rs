@@ -2585,6 +2585,73 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         universalReactions(handle) {
             return anchorReactions(wasm.universal_reactions, handle);
         },
+        // ChLinkRevoluteTranslational from world-space geometry. The pivot and
+        // the axis belong to A. The point, directionX and directionY belong to B.
+        // Omit distance to keep the initial separation along directionX.
+        addRevoluteTranslational(a, b, { pivot, axis, point, directionX, directionY, distance }) {
+            const given = distance !== undefined;
+            check(!given || Number.isFinite(distance));
+            check(wasm.revolute_translational_joint(id(a), id(b), given ? 1 : 0, given ? distance : 0,
+                ...vector(pivot), ...vector(axis), ...vector(point), ...vector(directionX),
+                ...vector(directionY)));
+            return wasm.joint_count() - 1;
+        },
+        // ChLinkLockLinActuator: the distance between a point on A and a point on B follows
+        // law(t) + offset metres. The law is {kind: "constant" | "ramp" | "sine", ...}.
+        // C++ defaults the offset to 0.1. Returns the joint handle.
+        addLinActuator(a, b, pointA, pointB, law, offset = 0.1) {
+            check(Number.isFinite(offset));
+            check(wasm.lin_actuator_joint(id(a), id(b), ...vector(pointA), ...vector(pointB),
+                ...modulationArguments(law), offset));
+            return wasm.joint_count() - 1;
+        },
+        // ChLinkLockTrajectory. localA is marker 1 in A's axes. The line runs between two
+        // points in B's axes, parameter s(t) = law(t), reduced modulo one when modulo is true.
+        addTrajectory(a, b, localA, line, law, modulo = false) {
+            check(line?.length === 2 && typeof modulo === "boolean");
+            check(wasm.trajectory_joint(id(a), id(b), ...vector(localA), ...vector(line[0]),
+                ...vector(line[1]), ...modulationArguments(law), modulo ? 1 : 0));
+            return wasm.joint_count() - 1;
+        },
+        // ChLinkLockPulley with the belt length held. Each shaft is a world point and a world axis
+        // (C++ shaft frame Z) on its body. The belt runs on the upper tangent of the two radii.
+        addPulley(a, b, { pointA, axisA, pointB, axisB, radiusA, radiusB }) {
+            check(Number.isFinite(radiusA) && Number.isFinite(radiusB));
+            check(wasm.pulley_joint(id(a), id(b), ...vector(pointA), ...vector(axisA),
+                ...vector(pointB), ...vector(axisB), radiusA, radiusB));
+            return wasm.joint_count() - 1;
+        },
+        // ChLinkMotionImposed. Each frame is a world pose {position, rotation: [w, x, y, z]} on its
+        // body. position and angles are three laws each (frame 2 axes, metres and radians), and
+        // sequence is "euler-zxz", "cardan-zxy", "cardan-zyx" or "cardan-xyz" (the C++ default).
+        addMotionImposed(a, b, frameA, frameB, position, angles, sequence = "cardan-xyz") {
+            const codes = { "euler-zxz": 0, "cardan-zxy": 1, "cardan-zyx": 2, "cardan-xyz": 3 };
+            check(position?.length === 3 && angles?.length === 3 && sequence in codes);
+            [...position, ...angles].forEach((law, slot) => check(wasm.motion_imposed_law(slot, ...modulationArguments(law))));
+            check(wasm.motion_imposed_joint(id(a), id(b), ...vector(frameA.position), ...frameA.rotation,
+                ...vector(frameB.position), ...frameB.rotation, codes[sequence]));
+            return wasm.joint_count() - 1;
+        },
+        // ChLinkLockPointSpline. point is marker 1 in world axes. The line runs between two
+        // points in B's axes. The tolerance is C++'s nearest-point tolerance (default 1e-6).
+        addPointSpline(a, b, point, line, tolerance = 1e-6) {
+            check(line?.length === 2 && Number.isFinite(tolerance));
+            check(wasm.point_spline_joint(id(a), id(b), ...vector(point), ...vector(line[0]),
+                ...vector(line[1]), tolerance));
+            return wasm.joint_count() - 1;
+        },
+        // Last step's multiplier of each row of a joint with its own rows,
+        // divided by the step (force per row, in the order of the C++ rows).
+        linkMultipliers(handle) {
+            const count = wasm.link_multipliers(index(handle, wasm.joint_count()));
+            check(count > 0);
+            return Array.from(geometryResult(wasm, count));
+        },
+        // World loads on A and B of a joint with its own rows. Each torque is
+        // about that body's anchor and centerTorque is about its mass center.
+        linkReactions(handle) {
+            return anchorReactions(wasm.link_reactions, handle);
+        },
         addRevolutePrismatic(a, b, point, slide, hinge) {
             check(wasm.compound_joint(2, id(a), id(b), ...vector(point), ...vector(slide), ...vector(hinge)));
         },

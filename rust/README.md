@@ -7934,6 +7934,68 @@ Speed, torque and angle motors already exist as `Drive::rotation`,
 [mesh replay](tests/body_mesh_load.rs) covers 24 steps with a changing set.
 These loads use checkpoint section `LL01`.
 
+### Linear actuator
+
+`world.addLinActuator(a, b, pointA, pointB, law, offset)` follows `ChLinkLockLinActuator`. Marker 1 is
+a point of body A and marker 2 a point of body B. The distance between the markers follows
+`law(t) + offset` metres, where the law is `{kind: "constant" | "ramp" | "sine", ...}` and `t`
+is the time at the start of the step. The default C++ offset is 0.1 m. The row is a rod
+whose end speed is `law'(t)`. Only C/dt is clamped at the recovery speed. In Rust, use
+`Joint::lin_actuator`. `world.linkMultipliers` and `world.linkReactions` return the multiplier
+and the world loads, as for the revolute-translational joint. The [replay](tests/joint_lin_actuator.rs)
+covers three scenes. C++ refuses a checkpoint of this link; Rust restarts exactly because
+the marker orientation does not enter the row.
+
+### Trajectory and point-on-spline links
+
+`world.addTrajectory(a, b, localA, line, law, modulo)` follows `ChLinkLockTrajectory`. Marker 1 is a point of
+body A in A's axes. Marker 2 is body B's frame. `line` is two points in B's axes (`ChLineSegment`), and `law`
+gives the parameter `s(t)`. C++ does not clamp `s`. With `modulo` it reduces `s` by one with `fmod`
+first. The rate of the line point is the central difference of C++ over 2e-4 s. In Rust, use `Joint::trajectory`.
+`world.addPointSpline(a, b, point, line, tolerance)` follows `ChLinkLockPointSpline`. Marker 1 is a world
+point on A. Marker 2 sits on the nearest point of the line, with X along the finite-difference tangent,
+and two rows hold marker 1 on the line (`Joint::point_spline`). The nearest-point search, the tangent
+and the axis choice copy `ChLine` and `ChVector3::GetDirectionAxesAsX`. Only a segment line is stored:
+`Joint` is `Copy`, so Bezier and path lines need a separate table (open). The
+[replay](tests/joint_marker_lines.rs) covers six scenes and the multipliers and loads of both links.
+
+### Imposed motion link
+
+`world.addMotionImposed(a, b, frameA, frameB, position, angles, sequence)` follows `ChLinkMotionImposed`. Each frame
+is a world pose `{position, rotation}` on its body. A moving frame M rides on frame B with the position laws
+`position` (three of constant, ramp or sine, metres in frame B axes) and the angle laws `angles` (radians, in the
+sequence `"cardan-xyz"` (the C++ default), `"cardan-zxy"`, `"cardan-zyx"` or `"euler-zxz"`). Six rows hold frame A on
+M: three position rows and three rows on the vector part of the relative quaternion, with the C++ Jacobians. The
+laws and their rates are taken at the start time of the step, as C++ does (`Joint::motion_imposed`). The position
+and rotation functions of the C++ link are open types, so only the scalar-law forms are exposed. The
+[replay](tests/joint_motion_imposed.rs) uses the shared helper `tests/common/link_replay.rs`.
+
+### Pulley link
+
+`world.addPulley(a, b, {pointA, axisA, pointB, axisB, radiusA, radiusB})` follows `ChLinkLockPulley` for an
+open belt. Each shaft is a world point and axis. The row sets the speeds of the two upper belt tangent points
+along the belt equal, and it places the tangent points again from the body poses at every step. C++ never
+holds the belt length: `ChLinkLockLock::UpdateTime` resets `deltaC.pos` to zero after `ChLinkLockPulley::Update`
+sets it, so the compiled link pulls the tangent points together at the recovery speed. The Rust link holds the
+length, as documented. The [replay](tests/joint_lock_pulley.rs) compares it with a C++ link that restores
+the length in `UpdateTime`. A step fails when the shafts are closer than the radius difference. The enforce-phase
+option is not supported (`Joint::pulley`).
+
+### Revolute-translational joint
+
+`world.addRevoluteTranslational(a, b, {pivot, axis, point, directionX, directionY, distance})`
+follows `ChLinkRevoluteTranslational`. The pivot and the axis belong to body A. The point and the two
+guide directions belong to body B. Four rows keep the guide directions perpendicular to the axis, the
+point in the plane of the pivot, and the connector at `distance` metres. Omit `distance` to keep the
+initial separation. In Rust, use `Joint::revolute_translational` (one frame) or
+`Joint::revolute_translational_at` (world points and directions).
+Each row clamps C/dt at the system recovery speed, 0.6 m/s unless set.
+C++ returns zero from `GetReaction1` and `GetReaction2`, because the
+reaction code is a TODO. `world.linkMultipliers(joint)` returns the four multipliers, divided by the
+step, and `world.linkReactions(joint)` returns the real world wrench on each body. The
+[replay](tests/joint_revolute_translational.rs) compares the multipliers with C++ in three scenes and checks the
+wrench against the momentum change.
+
 ### Section loads and display geometry
 
 `createTaperedTimoshenko` accepts a section mass matrix or a mass

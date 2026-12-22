@@ -1,0 +1,34 @@
+name	line	rust	js	evidence
+ChLinkRevoluteTranslational()	31	rust/src/joints/rev_trans.rs Joint::revolute_translational	world.addRevoluteTranslational	rust/tests/joint_revolute_translational.rs — Three scenes, 153 rows, native and Wasm.
+ChLinkRevoluteTranslational(const ChLinkRevoluteTranslational& other)	32	missing	missing	missing — No individual copy API.
+~ChLinkRevoluteTranslational()	33	missing	missing	missing — Rust and Wasm own assembly lifetimes.
+Clone() const	36	missing	missing	missing — No virtual clone API.
+GetNumConstraintsBilateral()	39	rust/src/physics.rs System::link_reaction	world.linkMultipliers	rust/tests/joint_revolute_translational.rs — Four multipliers per step.
+GetImposedDistance() const	42	missing	missing	missing — The distance is fixed when the joint is created.
+GetCurrentDistance() const	45	missing	missing	missing — No accessor. The distance row is replayed through the state.
+GetPoint1Abs() const	48	missing	missing	missing — The anchors appear in the loads of System::link_reaction.
+GetDirZ1Abs() const	51	missing	missing	missing — No direction accessor.
+GetPoint2Abs() const	54	missing	missing	missing — The anchors appear in the loads of System::link_reaction.
+GetDirX2Abs() const	58	missing	missing	missing — No direction accessor.
+GetDirY2Abs() const	62	missing	missing	missing — No direction accessor.
+GetFrame1Rel() const	67	missing	missing	missing — No link frame accessor.
+GetFrame2Rel() const	70	missing	missing	missing — No link frame accessor.
+GetReaction1() const	74	rust/src/joints/link.rs LinkReaction	world.linkReactions	rust/tests/joint_revolute_translational.rs — C++ returns zero (TODO). Rust returns the real wrench and the replay checks Newton and Euler balance.
+GetReaction2() const	78	rust/src/joints/link.rs LinkReaction	world.linkReactions	rust/tests/joint_revolute_translational.rs — Same as GetReaction1 for body B.
+GetConstraintViolation() const	81	missing	missing	missing — The violations are inside the bias of each row.
+Initialize(std::shared_ptr<ChBody> body1, std::shared_ptr<ChBody> body2, const ChCoordsys<>& csys, double distance)	90	rust/src/joints/rev_trans.rs Joint::revolute_translational	world.addRevoluteTranslational	rust/tests/joint_revolute_translational.rs — Native replay of three scenes.
+Initialize(std::shared_ptr<ChBody> body1, std::shared_ptr<ChBody> body2, bool local, const ChVector3d& p1, const ChVector3d& dirZ1, const ChVector3d& p2, const ChVector3d& dirX2, const ChVector3d& dirY2, bool auto_distance, double distance)	103	rust/src/joints/rev_trans.rs Joint::revolute_translational_at	world.addRevoluteTranslational	rust/tests/joint_revolute_translational.mjs — World-space points only. Wasm replay of three scenes.
+Update(double time, UpdateFlags update_flags)	117	rust/src/joints/rev_trans.rs append	world.step	rust/tests/joint_revolute_translational.rs — Rows par1, par2, dot and dist at the start of the step.
+ArchiveOut(ChArchiveOut& archive_out)	120	rust/src/joints/checkpoint.rs Joint::write	world.checkpoint	rust/tests/joint_revolute_translational.rs — Restart at step 250 of each scene.
+ArchiveIn(ChArchiveIn& archive_in)	123	rust/src/joints/checkpoint.rs Joint::read	world.restore	rust/tests/joint_revolute_translational.rs — Restore through the system checkpoint.
+IntStateGatherReactions(const unsigned int off_L, ChVectorDynamic<>& L)	151	rust/src/physics.rs System::link_reaction	world.linkMultipliers	rust/tests/joint_revolute_translational.rs — Compared with the C++ multipliers.
+IntStateScatterReactions(const unsigned int off_L, const ChVectorDynamic<>& L)	152	rust/src/joints/link.rs reaction	world.linkReactions	rust/tests/joint_revolute_translational.rs — C++ stores zero force and torque (TODO). Rust stores the real wrench.
+IntLoadResidual_CqL(const unsigned int off_L, ChVectorDynamic<>& R, const ChVectorDynamic<>& L, const double c)	153	rust/src/solver.rs Constraint	world.step	rust/tests/joint_revolute_translational.rs — Transposed Jacobian through the joint solver.
+IntLoadConstraint_C(const unsigned int off, ChVectorDynamic<>& Qc, const double c, const double c_vel, bool do_clamp, double recovery_clamp)	157	rust/src/joints/rev_trans.rs append	world.step	rust/tests/joint_revolute_translational.rs — C/dt clamped per row at 0.6, with a scene that starts far from the constraints.
+IntToDescriptor(const unsigned int off_v, const ChStateDelta& v, const ChVectorDynamic<>& R, const unsigned int off_L, const ChVectorDynamic<>& L, const ChVectorDynamic<>& Qc)	163	missing	missing	missing — No descriptor exchange for this joint.
+IntFromDescriptor(const unsigned int off_v, ChStateDelta& v, const unsigned int off_L, ChVectorDynamic<>& L)	169	missing	missing	missing — No descriptor exchange for this joint.
+InjectConstraints(ChSystemDescriptor& descriptor)	174	missing	missing	missing — The rows go straight to the joint solver.
+ConstraintsBiReset()	175	missing	missing	missing — No legacy descriptor hook.
+ConstraintsBiLoad_C(double factor, double recovery_clamp, bool do_clamp)	176	rust/src/joints/rev_trans.rs append	world.step	rust/tests/joint_revolute_translational.rs — Same clamp as IntLoadConstraint_C.
+LoadConstraintJacobians()	177	missing	missing	missing — The Jacobians are built in append.
+ConstraintsFetch_react(double factor)	178	rust/src/joints/link.rs reaction	world.linkReactions	rust/tests/joint_revolute_translational.rs — Impulse over the step. C++ discards it (TODO).
