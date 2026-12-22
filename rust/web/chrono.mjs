@@ -18742,15 +18742,19 @@ export async function dumpStep(source, text) {
     return new TextDecoder().decode(Uint8Array.from(geometryResult(wasm, count)));
 }
 
-// Select a solid-bearing leaf by parseStep index. Positions are in local
-// metres so its frame can be used directly as the collision shape pose.
-export async function tessellateStep(source, text, index, segments = 64) {
+// Closed mesh of the shape at a parseStep index, with its components, as
+// ChCascadeMeshTools with ChCascadeTriangulate settings: deflection in
+// metres (or a fraction of the shape size when relative) and angular
+// deflection in radians. Positions are in the frame of the shape, so its
+// frame can be used directly as the collision shape pose.
+export async function tessellateStep(source, text, index, { deflection = 0.05, relative = false, angular = 0.5 } = {}) {
     check(typeof text === "string" && text.length <= 16777216 && !/[^\x00-\x7f]/.test(text));
     check(Number.isInteger(index) && index >= 0 && index < 4096);
-    check(Number.isInteger(segments) && segments >= 8 && segments <= 256);
+    check(Number.isFinite(deflection) && deflection >= 1e-7 && deflection <= 1e3);
+    check(typeof relative === "boolean" && Number.isFinite(angular) && angular >= 0.01 && angular <= Math.PI);
     const wasm = await geometryInput(source, text);
     check(typeof wasm.tessellate_step === "function");
-    return surfaceData(geometryResult(wasm, wasm.tessellate_step(index, segments)));
+    return surfaceData(geometryResult(wasm, wasm.tessellate_step(index, deflection, relative, angular)));
 }
 
 const admmPolicies = ["none", "balanced-unscaled", "balanced-fast", "balanced-range"];
