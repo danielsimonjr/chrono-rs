@@ -222,6 +222,8 @@ pub extern "C" fn sine(
 }
 
 mod adams;
+mod ancf_hexa3813;
+mod ancf_hexa3813_9;
 mod ancf_shell;
 mod ancf_solid;
 mod antiroll;

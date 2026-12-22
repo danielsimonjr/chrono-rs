@@ -58,6 +58,9 @@ test evidence can still have an implementation.
 | [ChElementBeamIGA.h](ChElementBeamIGA.h.tsv) | 50 | 10 | 11 | 10 |
 | [ChElementBeamTaperedTimoshenko.h](ChElementBeamTaperedTimoshenko.h.tsv) | 12 | 0 | 0 | 0 |
 | [ChElementBeamTaperedTimoshenkoFPM.h](ChElementBeamTaperedTimoshenkoFPM.h.tsv) | 19 | 4 | 5 | 4 |
+| [ChElementHexaANCF_3813.h](ChElementHexaANCF_3813.h.tsv) | 63 | 16 | 16 | 16 |
+| [ChElementHexaANCF_3813_9.h](ChElementHexaANCF_3813_9.h.tsv) | 80 | 33 | 33 | 33 |
+| [ChElementHexaANCF_3843.h](ChElementHexaANCF_3843.h.tsv) | 90 | 15 | 15 | 15 |
 | [ChElementHexaCorot_20.h](ChElementHexaCorot_20.h.tsv) | 43 | 6 | 7 | 6 |
 | [ChElementHexaCorot_8.h](ChElementHexaCorot_8.h.tsv) | 43 | 6 | 7 | 6 |
 | [ChElementHexahedron.h](ChElementHexahedron.h.tsv) | 4 | 0 | 0 | 0 |
@@ -193,7 +196,9 @@ test evidence can still have an implementation.
 | [ChMumpsEngine.h](ChMumpsEngine.h.tsv) | 20 | 12 | 12 | 12 |
 | [ChSolverMumps.h](ChSolverMumps.h.tsv) | 9 | 4 | 4 | 4 |
 | [ChSolverPardisoMKL.h](ChSolverPardisoMKL.h.tsv) | 13 | 10 | 10 | 10 |
-| [ChParserMbsYAML.h](ChParserMbsYAML.h.tsv) | 79 | 46 | 46 | 46 |
+| [ChParserMbsYAML.h](ChParserMbsYAML.h.tsv) | 79 | 36 | 36 | 36 |
+| [ChParserVehicleYAML.h](ChParserVehicleYAML.h.tsv) | 15 | 6 | 6 | 6 |
+| [ChParserWheelRigYAML.h](ChParserWheelRigYAML.h.tsv) | 29 | 9 | 9 | 9 |
 | [ChBlender.h](ChBlender.h.tsv) | 50 | 11 | 11 | 11 |
 | [ChGnuPlot.h](ChGnuPlot.h.tsv) | 44 | 2 | 4 | 0 |
 | [ChROSHandler.h](ChROSHandler.h.tsv) | 8 | 3 | 3 | 3 |
@@ -320,7 +325,7 @@ test evidence can still have an implementation.
 | [Pac89Tire.h](Pac89Tire.h.tsv) | 9 | 2 | 2 | 2 |
 | [RigidTire.h](RigidTire.h.tsv) | 7 | 2 | 2 | 2 |
 | [TMsimpleTire.h](TMsimpleTire.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 7601 | 1951 | 2163 | 1955 |
+| **All reviewed declarations** | 7878 | 2020 | 2232 | 2024 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

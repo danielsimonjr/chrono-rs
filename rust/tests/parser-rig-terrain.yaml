@@ -1,0 +1,12 @@
+chrono-version: 11.0
+type: GRANULAR
+patch:
+  length: 6
+  width: 2
+  depth: 0.4
+granular:
+  radius: 0.03
+  density: 1800
+  friction: 0.7
+  cohesion: 10
+  Young_modulus: 5e6

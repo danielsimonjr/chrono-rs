@@ -143,7 +143,7 @@ impl Material {
         Ok(self)
     }
 
-    fn validate(&self) -> Result<(), Error> {
+    pub(crate) fn validate(&self) -> Result<(), Error> {
         let valid = self.young.is_finite()
             && self.young > 0.
             && self.poisson.is_finite()
