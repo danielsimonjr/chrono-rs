@@ -7247,6 +7247,23 @@ method needs. A boundary marker has the code 0 (wall) or 1 (moving solid) and ca
 Helpers: `strainRate`, `tensorNorm`, `symmetricTensorNorm`, `inertiaNumber`, `frictionCoefficient`,
 `herschelBulkleyStress` and `herschelBulkleyViscosity`.
 
+The boundary (BCE) markers of ChFsiFluidSystemSPH come from the same object. `bceShape(shape, options)` returns the
+markers of a "plate", "container", "box", "sphere", "cylinder", "cone" or "annulus" in its local frame, `bceMesh(vertices,
+faces, spacing)` the grid points inside a closed triangle mesh, and `bceCable` and `bceShell` the markers of a cable and a
+shell with their element coordinates:
+
+```js
+const wall = sph.bceShape("cylinder", { radius: 0.4, height: 1, spacing: 0.1, layers: 3, exterior: true, polar: false });
+const fiber = sph.bceCable(nodes, [{ nodes: [0, 1], owns: [true, true] }], { spacing: 0.1, layers: 3, pattern: "star" });
+// fiber[i] = { position, coords: [t, y, z], element }
+```
+
+The generators repeat the upstream loops, so marker count and order match the C++ (`sph-bce` replays 105 clouds). A
+length shorter than half the spacing where the C++ divides by its division count is rejected (the C++ returns NaN
+markers). Where the C++ rounds to a NaN inside a loop (the top level of a Cartesian sphere when the adjusted spacing times
+its count exceeds the radius, a cone level without radial divisions), the compiled code emits nothing for that level and
+so does the port. One call returns at most 2^20 markers (2^19 for cables and shells).
+
 ### Fluid boundaries and rigid bodies
 
 Use `createCoupledSystem` for stationary walls and moving rigid bodies. The fluid options also set rigid-body gravity. Both systems share a clock and advance together. A failed step leaves both states and the previous reaction loads intact.
@@ -7266,7 +7283,7 @@ console.log(tank.fluidLoad(wall));
 ```
 
 - Both fluid factories provide `seed(options)`. Use full `size` for a box, `radius` for a sphere, or `radius` and full `height` for a Z-axis cylinder. Choose a `pattern` of "grid", "hcp" or "poisson". Optional fields include velocity, density and a 32-bit seed. Poisson uses a local random sequence that can differ from C++. Wasm limits each sampling grid to 4,194,304 cells. Large particle clouds can exhaust memory earlier.
-- `attachMarker(id, localPosition)` adds one boundary point. `attachShape` accepts a "plate" with XY size, a "box" or "container" with XYZ size, or a "sphere" with radius. All dimensions are full lengths in metres. Layers default to one. Container face codes for X, Y and Z are −1 for negative, 1 for positive, 2 for both, 0 for neither. The default [2, 2, −1] leaves the top open. Generated points retain Chrono's shared-edge repetitions.
+- `attachMarker(id, localPosition)` adds one boundary point. `attachShape` accepts a "plate" with XY size, a "box" or "container" with XYZ size, a "sphere" with radius, a Z-axis "cylinder" with radius and height, a "cone" with radius, `tipRadius` and height (base at z = 0) or an "annulus" with `innerRadius`, radius and height. All dimensions are full lengths in metres. Layers default to one. Container face codes for X, Y and Z are −1 for negative, 1 for positive, 2 for both, 0 for neither. The default [2, 2, −1] leaves the top open. Generated points retain Chrono's shared-edge repetitions.
 - Moving bodies use the same rigid-body operations as `createSystem`. Marker coordinates follow body motion. `fluidLoad(id)` gives world force and torque about the center. The explicit coupling uses previous accelerations to extrapolate wall pressure and midpoint fluid reactions to advance bodies. Use small steps for light bodies. Boundary markers do not add a rigid collision shape.
 
 ### Triangular shells
