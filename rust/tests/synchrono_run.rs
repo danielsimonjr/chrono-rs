@@ -121,3 +121,62 @@ fn two_nodes_on_threads_match_the_cpp_zombies() {
 fn three_nodes_on_threads_match_the_cpp_zombies() {
     run(3, 3);
 }
+
+/// A communicator that returns scripted peer packets, one list per exchange.
+struct Script(std::collections::VecDeque<Vec<Vec<u8>>>);
+
+impl chrono_rs::synchrono::manager::Communicator for Script {
+    fn synchronize(
+        &mut self,
+        _packet: &[u8],
+    ) -> Result<Vec<Vec<u8>>, chrono_rs::synchrono::manager::ManagerError> {
+        Ok(self.0.pop_front().unwrap_or_default())
+    }
+}
+
+#[test]
+fn agents_that_join_or_leave_during_a_run() {
+    let packets = packets();
+    let encode = |list: &[Envelope]| encode_buffer(list).unwrap();
+    // Run 2, node 0 (wheeled) seen from a third node: its description, then
+    // its states. The tracked agent of node 1 joins after the start.
+    let (d0, d1) = (&packets[&(2, 0, 0)], &packets[&(2, 1, 0)]);
+    let state = |node, step| encode(&packets[&(2, node, step)]);
+    let script = Script(
+        [
+            vec![encode(d0)],
+            vec![state(0, 1), encode(d1), state(1, 1)],
+            vec![state(1, 2)],
+            vec![vec![1, 2, 3, 4, 5, 6, 7, 8]],
+            vec![state(0, 3)],
+        ]
+        .into(),
+    );
+    let mut manager = SynChronoManager::new(2, 3, Some(script));
+    let agent = StateAgent::new(packets[&(3, 2, 0)][0].payload.clone()).unwrap();
+    manager.add_agent(Box::new(agent)).unwrap();
+    assert!(manager.initialize().unwrap());
+    let key = d0[0].source;
+    let frames = |m: &SynChronoManager<Script>| {
+        m.zombies()
+            .iter()
+            .map(|z| (z.key, z.bodies[0].reference))
+            .collect::<Vec<_>>()
+    };
+    assert!(manager.synchronize(0.).unwrap());
+    let after_one = frames(&manager);
+    // The late descriptions and states (tracked and copter) have no zombie:
+    // skipped, as in C++.
+    assert_eq!(after_one.len(), 1);
+    assert_eq!(manager.skipped(), 4);
+    // Node 0 sends nothing: its zombie keeps its last frame.
+    assert!(manager.synchronize(0.01).unwrap());
+    assert_eq!(frames(&manager), after_one);
+    assert_eq!(manager.skipped(), 6);
+    // A bad packet is an error; the heartbeat is not used and the next one runs.
+    assert!(manager.synchronize(0.02).is_err());
+    assert_eq!(frames(&manager), after_one);
+    assert!(manager.synchronize(0.02).unwrap());
+    assert_ne!(frames(&manager), after_one);
+    assert_eq!(manager.zombie(key).unwrap().key, key);
+}
