@@ -8,6 +8,7 @@ use crate::{
 };
 
 mod components;
+mod damper;
 mod double_pin;
 mod drive;
 mod json;
@@ -16,6 +17,7 @@ mod single_pin;
 pub use components::{
     m113_components, AxialLoad, M113Components, M113Idler, M113Side, M113Suspension, M113Travel,
 };
+pub use damper::{ArmPose, DamperLoads, DamperSuspension, RateLaw, Shock};
 pub use double_pin::{
     DoublePinBodies, DoublePinFeature, DoublePinFrames, DoublePinHit, DoublePinJoint,
     DoublePinLayout, DoublePinPins, DoublePinShoe, DoublePinSpec, DoublePinSprocket,

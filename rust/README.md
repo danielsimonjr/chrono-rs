@@ -3350,6 +3350,24 @@ reproduces it as compiled. Chrono also writes past its shoe list when fewer
 than one plus half the teeth of shoes exist, and the Rust call returns
 nothing for that count.
 
+### Track damper suspensions
+
+`driveline::track::DamperSuspension::from_json` reads a Chrono
+RotationalDamperSuspension or TranslationalDamperSuspension file: the trailing
+arm, the torsional spring with its free angle, preload and constant or curve
+data, and the shock as a rotational damper or a translational damper between
+two points. `arm_pose(chassis, location)` places the arm. Its x axis runs
+from the chassis pin to the wheel pin, and the joint frame has z along the
+suspension Y axis. `loads(angle, angle_rate, shock_rate)` returns the spring
+torque, including the optional spring damper of the translational type, and
+the shock torque or force.
+
+In JavaScript call `world.trackDamperSuspension(json, chassisPose, location)`
+and `world.trackDamperLoads(json, angle, angleRate, shockRate)`. A curve holds
+its end values outside its range. An arm of zero length, or along the suspension
+Y axis, has no direction, and the call fails where Chrono substitutes the X axis.
+The arm and joint are not solved here, so the carrier angle is an input.
+
 ### Wheel and track hub brakes
 
 Attach a simple brake to a revolute joint in a rigid world or the `world` of a shaft-coupled system. The hub axis follows the first body. The second body is the wheel or sprocket. For a wheel with optional locking, use

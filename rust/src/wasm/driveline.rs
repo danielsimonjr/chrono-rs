@@ -437,6 +437,71 @@ pub extern "C" fn track_double_pin_contacts(lateral: u32) -> usize {
     })
 }
 
+/// Place the trailing arm of a damper suspension. The text input is a Chrono
+/// Rotational- or TranslationalDamperSuspension file. The numbers are the
+/// chassis pose (xyz, wxyz) and the suspension location. Return 34 numbers: the
+/// translational flag, the arm pose, the chassis and wheel pins, the joint pose,
+/// the two shock points (zero when rotational), the shock length, the arm mass,
+/// the arm inertia, the rest angle and the preload.
+#[no_mangle]
+pub extern "C" fn track_damper_arm() -> usize {
+    let Some(s) = read_json(track::DamperSuspension::from_json) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        let &[x, y, z, w, i, j, k, lx, ly, lz] = data.as_slice() else {
+            return 0;
+        };
+        let Some(pose) = s.arm_pose(
+            super::geometry::pose([x, y, z, w, i, j, k]),
+            crate::math::Vec3::new(lx, ly, lz),
+        ) else {
+            return 0;
+        };
+        let translational = matches!(s.shock, track::Shock::Translational { .. });
+        data.clear();
+        data.push(f64::from(translational));
+        data.extend(super::geometry::fields(pose.arm));
+        for p in [pose.chassis_pin, pose.wheel_pin] {
+            data.extend([p.x, p.y, p.z]);
+        }
+        data.extend(super::geometry::fields(pose.joint));
+        for p in pose.shock.unwrap_or([crate::math::Vec3::ZERO; 2]) {
+            data.extend([p.x, p.y, p.z]);
+        }
+        let inertia = s.arm_inertia;
+        data.extend([
+            pose.shock_length(),
+            s.arm_mass,
+            inertia.x,
+            inertia.y,
+            inertia.z,
+            s.rest_angle,
+            s.preload,
+        ]);
+        data.len()
+    })
+}
+
+/// Spring torque and shock load of a damper suspension from the carrier angle,
+/// the angle rate and the shock length rate. Return the spring torque in N·m
+/// and the shock torque in N·m, or the shock force in N when translational.
+#[no_mangle]
+pub extern "C" fn track_damper_loads() -> usize {
+    let Some(s) = read_json(track::DamperSuspension::from_json) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        let &[angle, angle_rate, shock_rate] = data.as_slice() else {
+            return 0;
+        };
+        let loads = s.loads(angle, angle_rate, shock_rate);
+        data.clear();
+        data.extend([loads.spring_torque, loads.shock]);
+        data.len()
+    })
+}
+
 // Custom double-pin assembly: shoe count, topology (0 one connector, 1 two),
 // teeth, sprocket assembly radius, idler radius, road wheel radius, shoe length,
 // connector length, shoe width and shoe height, then the sprocket, idler and

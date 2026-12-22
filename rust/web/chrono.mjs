@@ -1726,6 +1726,32 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const kinds = ["revolute", "spherical", "universal"];
             return [kinds[Math.floor((code - 1) / 3)], kinds[(code - 1) % 3]];
         },
+        // Trailing arm of a Chrono Rotational- or TranslationalDamperSuspension
+        // file placed on a chassis pose at a suspension location in the chassis
+        // frame. The arm frame has x along the chassis and wheel pins.
+        trackDamperSuspension(json, chassis, location) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            writeVectors(wasm, wasm.mesh_values, ...manifoldPose(chassis), vector(location));
+            const d = Array.from(geometryResult(wasm, wasm.track_damper_arm()));
+            check(d.length === 34);
+            const pose = j => ({ position: d.slice(j, j + 3), orientation: d.slice(j + 3, j + 7) });
+            const translational = d[0] === 1;
+            return { template: translational ? "TranslationalDamperSuspension" : "RotationalDamperSuspension",
+                arm: pose(1), chassisPin: d.slice(8, 11), wheelPin: d.slice(11, 14), joint: pose(14),
+                shock: translational ? { chassis: d.slice(21, 24), arm: d.slice(24, 27), length: d[27] } : null,
+                armMass: d[28], armInertia: d.slice(29, 32), restAngle: d[32], preload: d[33] };
+        },
+        // Torque of the torsional spring and the shock load (torque, or force for a
+        // translational shock) at a carrier angle and the rates of the angle and the
+        // shock length. N·m, N, rad and rad/s.
+        trackDamperLoads(json, angle, angleRate = 0, shockRate = 0) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            writeVectors(wasm, wasm.mesh_values, [angle, angleRate, shockRate]);
+            const [springTorque, shock] = geometryResult(wasm, wasm.track_damper_loads());
+            return { springTorque, shock };
+        },
         // Seven pieces per tooth of a ChSprocketDoublePin gear outline, clockwise.
         // An arc keeps the angles that Chrono stores, without wrapping.
         doublePinSprocketProfile(sprocket = "m113") {
