@@ -22,4 +22,4 @@ git archive --format=tar.gz --prefix=chrono-rs/ HEAD -- \
     data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp data/vehicle/hmmwv/tire/HMMWV_Pac02Tire.tir \
     'data/vehicle/*[cC]ol*.obj' \
     data/vehicle/terrain/meshes/test_terrain_irregular.obj \
-    data/vehicle/generic/driver/Sample_Maneuver.txt data/fsi-tdpf/sphere_5.0/sphere.h5
+    data/vehicle/generic/driver/Sample_Maneuver.txt data/fsi-tdpf/sphere_5.0/sphere.h5 data/fsi-tdpf/sphere_0.12/sphere.h5

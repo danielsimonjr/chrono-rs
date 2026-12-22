@@ -1,5 +1,6 @@
 //! A single guided body and a separate coupled RM3 heave model per Wasm instance.
-use super::geometry::DATA;
+use super::geometry::{DATA, INPUT};
+use crate::tdpf::bemio::{Array, BemioData};
 use crate::tdpf::{Heave, HeaveConfig, HeaveModel, HeaveState};
 use std::cell::RefCell;
 
@@ -51,6 +52,74 @@ pub extern "C" fn heave_init(nw: usize, nk: usize) -> bool {
     };
     BODY.with(|slot| slot.replace(Some(body)));
     true
+}
+
+fn push_array<const N: usize>(out: &mut Vec<f64>, a: &Array<N>) {
+    out.extend(a.dims.iter().map(|&d| d as f64));
+    out.extend(&a.values);
+}
+
+/// Input: a BEMIO file. Output: rho, g, water depth, the direction count and
+/// directions, then per body the displaced volume, RIRF time step and, each preceded
+/// by its length, cg, cb, RIRF time, frequencies and excitation IRF time; then the
+/// arrays (dimensions, values): stiffness, added mass, RIRF, excitation magnitude,
+/// excitation phase and excitation IRF. Returns the output length, or -1.
+#[no_mangle]
+pub extern "C" fn bemio_read(bodies: usize) -> i32 {
+    let Some(data) = INPUT.with_borrow(|bytes| BemioData::read(bytes, bodies).ok()) else {
+        return -1;
+    };
+    let mut out = vec![
+        data.rho,
+        data.g,
+        data.water_depth,
+        data.wave_directions.len() as f64,
+    ];
+    out.extend(&data.wave_directions);
+    for b in &data.bodies {
+        out.extend([b.disp_vol, b.rirf_timestep]);
+        for v in [
+            &b.cg,
+            &b.cb,
+            &b.rirf_time,
+            &b.frequencies,
+            &b.excitation_irf_time,
+        ] {
+            out.push(v.len() as f64);
+            out.extend(v);
+        }
+        push_array(&mut out, &b.lin_matrix);
+        push_array(&mut out, &b.inf_added_mass);
+        push_array(&mut out, &b.rirf);
+        push_array(&mut out, &b.excitation_mag);
+        push_array(&mut out, &b.excitation_phase);
+        push_array(&mut out, &b.excitation_irf);
+    }
+    let Ok(len) = i32::try_from(out.len()) else {
+        return -1;
+    };
+    DATA.with(|slot| slot.replace(out));
+    len
+}
+
+/// Input: a BEMIO file with `bodies` bodies. Output: the heave model of `body` as
+/// `heave_init` reads it after the nine configuration values: reference z, buoyancy,
+/// stiffness, added mass, excitation rows, radiation rows; the row counts are the
+/// last two values. Returns the output length, or -1.
+#[no_mangle]
+pub extern "C" fn bemio_heave_model(bodies: usize, body: usize) -> i32 {
+    let model = INPUT
+        .with_borrow(|bytes| HeaveModel::from_bemio(&BemioData::read(bytes, bodies).ok()?, body));
+    let Some(m) = model else { return -1 };
+    let mut out = vec![m.reference_z, m.buoyancy, m.stiffness, m.added_mass];
+    out.extend(m.excitation.iter().flatten());
+    out.extend(m.radiation.iter().flatten());
+    out.extend([m.excitation.len() as f64, m.radiation.len() as f64]);
+    let Ok(len) = i32::try_from(out.len()) else {
+        return -1;
+    };
+    DATA.with(|slot| slot.replace(out));
+    len
 }
 
 fn row(state: HeaveState) -> [f64; 3] {

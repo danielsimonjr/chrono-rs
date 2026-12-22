@@ -16313,6 +16313,53 @@ export async function createPathView(source, { frames, dt, camera }) {
 // Single-heading hydrodynamics with velocity-history radiation damping.
 // The optional model holds dimensional heave coefficients. Excitation rows
 // are [omega, magnitude, phase], radiation rows are [time lag, kernel value].
+// Read a BEMIO hydrodynamic file (Uint8Array) as SEA-Stack's H5FileInfo::ReadH5Data:
+// added mass is multiplied by rho, excitation magnitude and impulse response by rho g,
+// directions are in radians. Arrays are { dims, values } in row-major order.
+export async function readBemio(source, bytes, { bodies = 1 } = {}) {
+    check(bytes instanceof Uint8Array && bytes.length > 0 && Number.isInteger(bodies) && bodies >= 0 && bodies <= 1024);
+    const wasm = await instantiate(source);
+    check(typeof wasm.bemio_read === "function");
+    writeBytes(wasm, bytes);
+    const data = geometryResult(wasm, wasm.bemio_read(bodies));
+    let at = 0;
+    const take = n => Array.from(data.subarray(at, at += n));
+    const list = () => take(data[at++]);
+    const array = rank => {
+        const dims = take(rank);
+        return { dims, values: take(dims.reduce((a, b) => a * b, 1)) };
+    };
+    const [rho, g, waterDepth] = take(3);
+    const out = { rho, g, waterDepth, waveDirections: list(), bodies: [] };
+    for (let b = 0; b < bodies; ++b) {
+        const [dispVol, rirfTimestep] = take(2);
+        const [cg, cb, rirfTime, frequencies, excitationIrfTime] = [list(), list(), list(), list(), list()];
+        out.bodies.push({
+            dispVol, rirfTimestep, cg, cb, rirfTime, frequencies, excitationIrfTime,
+            linMatrix: array(2), infAddedMass: array(2), rirf: array(3),
+            excitationMag: array(3), excitationPhase: array(3), excitationIrf: array(2),
+        });
+    }
+    check(at === data.length);
+    return out;
+}
+
+// Heave model of one body of a BEMIO file, in the form of createHeave's model option.
+export async function readBemioHeaveModel(source, bytes, { bodies = 1, body = 0 } = {}) {
+    check(bytes instanceof Uint8Array && bytes.length > 0 && Number.isInteger(bodies) && bodies >= 1 && bodies <= 1024);
+    check(Number.isInteger(body) && body >= 0 && body < bodies);
+    const wasm = await instantiate(source);
+    check(typeof wasm.bemio_heave_model === "function");
+    writeBytes(wasm, bytes);
+    const data = geometryResult(wasm, wasm.bemio_heave_model(bodies, body));
+    const [nw, nk] = data.subarray(-2);
+    const rows = (start, n, width) => Array.from({ length: n }, (_, i) => Array.from(data.subarray(start + i * width, start + (i + 1) * width)));
+    return {
+        referenceZ: data[0], buoyancy: data[1], stiffness: data[2], addedMass: data[3],
+        excitation: rows(4, nw, 3), radiation: rows(4 + 3 * nw, nk, 2),
+    };
+}
+
 export async function createHeave(source, options = {}) {
     const defaults = {
         mass: 261800, gravity: -9.81, position: -2, velocity: 0, damping: 1e5,
