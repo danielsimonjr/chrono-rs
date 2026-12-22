@@ -1,0 +1,42 @@
+name	line	rust	js	evidence
+class ChApi ChCheckpointASCII : public ChCheckpoint	35	rust/src/chrono_checkpoint.rs ComponentCheckpoint	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — ASCII COMPONENT text.
+ChCheckpointASCII(Type type)	37	rust/src/chrono_checkpoint.rs ComponentCheckpoint::default	writeChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — COMPONENT type only.
+~ChCheckpointASCII()	38	missing	missing	missing — not needed: owned value
+Initialize()	40	missing	missing	missing — not needed: the text is built in one call
+ReadFile(const std::string& filename)	42	rust/src/chrono_checkpoint.rs ComponentCheckpoint::parse	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Text in, the C++ file compared.
+WriteFile(const std::string& filename)	43	rust/src/chrono_checkpoint.rs ComponentCheckpoint::to_ascii	writeChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Text out, byte for byte with the C++ file.
+SaveState(ChSystem* sys)	48	missing — SYSTEM checkpoints are not ported	missing	missing — SYSTEM checkpoints are not ported
+SaveBodies(const std::vector<std::shared_ptr<ChBody>>& bodies)	50	rust/src/chrono_checkpoint.rs BodyState::from_body	writeChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — One line of 14 numbers per body.
+SaveShafts(const std::vector<std::shared_ptr<ChShaft>>& shafts)	51	rust/src/chrono_checkpoint.rs ComponentCheckpoint::shafts	writeChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — One line per shaft.
+SaveJoints(const std::vector<std::shared_ptr<ChLink>>& joints)	52	missing — only an empty indexed joint block	missing	missing — only an empty indexed joint block
+SaveCouples(const std::vector<std::shared_ptr<ChShaftsCouple>>& couples)	53	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+SaveLinSprings(const std::vector<std::shared_ptr<ChLinkTSDA>>& springs)	54	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+SaveRotSprings(const std::vector<std::shared_ptr<ChLinkRSDA>>& springs)	55	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+SaveBodyBodyLoads(const std::vector<std::shared_ptr<ChLoadBodyBody>>& loads)	56	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+SaveLinMotors(const std::vector<std::shared_ptr<ChLinkMotorLinear>>& motors)	57	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+SaveRotMotors(const std::vector<std::shared_ptr<ChLinkMotorRotation>>& motors)	58	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+SaveItems(const std::vector<std::shared_ptr<ChPhysicsItem>>& items)	59	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+SaveDouble(double value)	61	rust/src/chrono_checkpoint.rs ComponentCheckpoint::to_ascii	writeChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — 17 significant digits.
+SaveInteger(int value)	62	rust/src/chrono_checkpoint.rs ComponentCheckpoint::to_ascii	writeChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — 17 significant digits.
+SaveVector(const std::vector<double>& vector)	63	rust/src/chrono_checkpoint.rs ComponentCheckpoint::to_ascii	writeChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — 17 significant digits.
+SaveChVector3(const ChVector3d& vector)	64	rust/src/chrono_checkpoint.rs ComponentCheckpoint::to_ascii	writeChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — 17 significant digits.
+SaveChQuaternion(const ChQuaterniond& quat)	65	rust/src/chrono_checkpoint.rs ComponentCheckpoint::to_ascii	writeChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — 17 significant digits.
+LoadState(ChSystem* sys)	69	missing — SYSTEM checkpoints are not ported	missing	missing — SYSTEM checkpoints are not ported
+LoadBodies(std::vector<std::shared_ptr<ChBody>>& bodies)	71	rust/src/chrono_checkpoint.rs BodyState::apply	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Body states restored.
+LoadShafts(std::vector<std::shared_ptr<ChShaft>>& shafts)	72	rust/src/chrono_checkpoint.rs ComponentCheckpoint::shafts	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Shaft states read.
+LoadJoints(std::vector<std::shared_ptr<ChLink>>& joints)	73	missing — only an empty indexed joint block	missing	missing — only an empty indexed joint block
+LoadCouples(std::vector<std::shared_ptr<ChShaftsCouple>>& couples)	74	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+LoadLinSprings(std::vector<std::shared_ptr<ChLinkTSDA>>& springs)	75	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+LoadRotSprings(std::vector<std::shared_ptr<ChLinkRSDA>>& springs)	76	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+LoadBodyBodyLoads(std::vector<std::shared_ptr<ChLoadBodyBody>>& loads)	77	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+LoadLinMotors(std::vector<std::shared_ptr<ChLinkMotorLinear>>& motors)	78	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+LoadRotMotors(std::vector<std::shared_ptr<ChLinkMotorRotation>>& motors)	79	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+LoadItems(std::vector<std::shared_ptr<ChPhysicsItem>>& items)	80	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+LoadDouble(double& value)	82	rust/src/chrono_checkpoint.rs ComponentCheckpoint::parse	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Finite numbers only.
+LoadInteger(int& value)	83	rust/src/chrono_checkpoint.rs ComponentCheckpoint::parse	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Finite numbers only.
+LoadVector(std::vector<double>& vector)	84	rust/src/chrono_checkpoint.rs ComponentCheckpoint::parse	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Finite numbers only.
+LoadChVector3(ChVector3d& vector)	85	rust/src/chrono_checkpoint.rs ComponentCheckpoint::parse	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Finite numbers only.
+LoadChQuaternion(ChQuaterniond& quat)	86	rust/src/chrono_checkpoint.rs ComponentCheckpoint::parse	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Finite numbers only.
+CheckIfOpen()	88	rust/src/chrono_checkpoint.rs ComponentCheckpoint::parse	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Empty or truncated text is rejected.
+WriteBlock(const ChCheckpointWriter& block)	91	missing — no internal-state blocks	missing	missing — no internal-state blocks
+ParseBlock(const std::string& line)	94	missing — no internal-state blocks	missing	missing — no internal-state blocks

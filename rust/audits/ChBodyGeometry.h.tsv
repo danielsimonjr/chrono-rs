@@ -1,0 +1,70 @@
+name	line	rust	js	evidence
+enum class VisualizationType	46	rust/src/mbs_yaml/utils.rs VisualizationType	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Run visualization type of the YAML description.
+NONE	47	rust/src/mbs_yaml/utils.rs VisualizationType	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Read from YAML.
+PRIMITIVES	48	rust/src/mbs_yaml/utils.rs VisualizationType	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Read from YAML.
+MESH	49	rust/src/mbs_yaml/utils.rs VisualizationType	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Read from YAML.
+COLLISION	50	rust/src/mbs_yaml/utils.rs VisualizationType	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Read from YAML.
+class ChApi ChBodyGeometry	62	rust/src/mbs_yaml/utils.rs BodyGeometry	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Data as ReadBodyGeometry fills it; no cones or lines.
+ChBodyGeometry()	64	rust/src/mbs_yaml/utils.rs BodyGeometry::default	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Empty lists.
+struct ChApi BoxShape	67	rust/src/mbs_yaml/utils.rs BoxShape	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Position, rotation, dimensions, material, color.
+BoxShape(const ChVector3d& pos, const ChQuaternion<>& rot, const ChVector3d& dims, int matID = -1)	69	rust/src/mbs_yaml/utils.rs BoxShape	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Material index -1 when absent.
+BoxShape(const ChVector3d& pos, const ChQuaternion<>& rot, const ChBox& box, int matID = -1)	70	missing — built from dimensions only	missing	missing — no ChBox overload
+struct ChApi SphereShape	79	rust/src/mbs_yaml/utils.rs SphereShape	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Position, radius, material, color.
+SphereShape(const ChVector3d& pos, double radius, int matID = -1)	81	rust/src/mbs_yaml/utils.rs SphereShape	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Read from YAML.
+SphereShape(const ChVector3d& pos, const ChSphere& sphere, int matID = -1)	82	missing — built from the radius only	missing	missing — no ChSphere overload
+struct ChApi CylinderShape	90	rust/src/mbs_yaml/utils.rs CylinderShape	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Rotation takes Z to the axis.
+CylinderShape(const ChVector3d& pos, const ChVector3d& axis, double radius, double length, int matID = -1)	92	rust/src/mbs_yaml/utils.rs CylinderShape	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Axis read from YAML.
+CylinderShape(const ChVector3d& pos, const ChQuaternion<>& rot, double radius, double length, int matID = -1)	93	rust/src/mbs_yaml/utils.rs CylinderShape	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Stored rotation.
+CylinderShape(const ChVector3d& pos, const ChQuaternion<>& rot, const ChCylinder& cylinder, int matID = -1)	94	missing — no ChCylinder overload	missing	missing — no ChCylinder overload
+struct ChApi ConeShape	104	missing — no cone shape in BodyGeometry	missing	missing — no cone shape
+ConeShape(const ChVector3d& pos, const ChVector3d& axis, double radius, double length, int matID = -1)	106	missing — no cone shape	missing	missing — no cone shape
+ConeShape(const ChVector3d& pos, const ChQuaternion<>& rot, double radius, double length, int matID = -1)	107	missing — no cone shape	missing	missing — no cone shape
+ConeShape(const ChVector3d& pos, const ChQuaternion<>& rot, const ChCone& cone, int matID = -1)	108	missing — no cone shape	missing	missing — no cone shape
+struct ChApi TrimeshShape	118	rust/src/mbs_yaml/utils.rs MeshShape	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — File name, scale and contact radius; the mesh is not loaded.
+TrimeshShape(const ChVector3d& pos, const ChQuaternion<>& rot, const std::string& filename, double scale = 1, double radius = 0, int matID = -1)	120	rust/src/mbs_yaml/utils.rs MeshShape	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Scale 1 and radius 0 by default.
+TrimeshShape(const ChVector3d& pos, const ChQuaternion<>& rot, std::shared_ptr<ChTriangleMeshConnected> trimesh	121	missing — mesh held by file name only	missing	missing — no in-memory mesh overload
+TrimeshShape(const ChVector3d& pos,	123	missing — no interior point	missing	missing — no interior point
+TrimeshShape(const ChVector3d& pos,	130	missing — no interior point	missing	missing — no interior point
+struct ChApi LineShape	147	missing — no line shape in BodyGeometry	missing	missing — no line shape
+LineShape(const ChVector3d& pos, const ChQuaternion<>& rot, std::shared_ptr<ChLine> line)	149	missing — no line shape	missing	missing — no line shape
+struct ChApi ConvexHullsShape	156	rust/src/mbs_yaml/utils.rs HullShape	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — File name and material; hulls are not loaded.
+ConvexHullsShape(const std::string& filename, int matID = -1)	158	rust/src/mbs_yaml/utils.rs HullShape	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Read from YAML.
+CreateVisualizationAssets(std::shared_ptr<ChBody> body, VisualizationType vis = VisualizationType::PRIMITIVES, bool create_materials = true)	172	missing — geometry is read from YAML but not attached to a body	missing	missing — geometry is read from YAML but not attached to a body
+CreateVisualizationAssets(std::shared_ptr<ChBody> body, const ChFramed& frame	175	missing — geometry is read from YAML but not attached to a body	missing	missing — geometry is read from YAML but not attached to a body
+CreateCollisionShapes(std::shared_ptr<ChBody> body, int collision_family, ChContactMethod contact_method)	178	missing — geometry is read from YAML but not attached to a body	missing	missing — geometry is read from YAML but not attached to a body
+CreateCollisionShapes(std::shared_ptr<ChBody> body, const ChFramed& frame, int collision_family, ChContactMethod contact_method)	181	missing — geometry is read from YAML but not attached to a body	missing	missing — geometry is read from YAML but not attached to a body
+CalculateAABB()	184	missing — no bounding box of the shape lists	missing	missing — no bounding box
+HasCollision()	187	missing — caller checks the coll_* lists	missing	missing — no helper
+HasVisualizationPrimitives()	190	missing — caller checks the vis_* lists	missing	missing — no helper
+HasVisualizationMesh()	193	missing — caller checks vis_model_file	missing	missing — no helper
+GetVisualizationTypeAsString(VisualizationType type)	196	rust/src/mbs_yaml/utils.rs VisualizationType	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Names in the description rows.
+AddVisualizationCylinder(std::shared_ptr<ChBody> body,	200	missing — geometry is read from YAML but not attached to a body	missing	missing — geometry is read from YAML but not attached to a body
+Combine(std::vector<std::pair<ChFramed, ChBodyGeometry>> components)	207	missing — no geometry merge	missing	missing — no geometry merge
+materials	210	rust/src/mbs_yaml/utils.rs BodyGeometry::materials	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Contact materials of the body.
+coll_boxes	211	rust/src/mbs_yaml/utils.rs BodyGeometry::coll_boxes	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Read from YAML.
+coll_spheres	212	rust/src/mbs_yaml/utils.rs BodyGeometry::coll_spheres	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Read from YAML.
+coll_cylinders	213	rust/src/mbs_yaml/utils.rs BodyGeometry::coll_cylinders	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Read from YAML.
+coll_cones	214	missing — no cone list	missing	missing — no cone list
+coll_meshes	215	rust/src/mbs_yaml/utils.rs BodyGeometry::coll_meshes	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Read from YAML.
+coll_hulls	216	rust/src/mbs_yaml/utils.rs BodyGeometry::coll_hulls	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Read from YAML.
+vis_boxes	218	rust/src/mbs_yaml/utils.rs BodyGeometry::vis_boxes	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Read from YAML.
+vis_spheres	219	rust/src/mbs_yaml/utils.rs BodyGeometry::vis_spheres	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Read from YAML.
+vis_cylinders	220	rust/src/mbs_yaml/utils.rs BodyGeometry::vis_cylinders	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Read from YAML.
+vis_cones	221	missing — no cone list	missing	missing — no cone list
+vis_meshes	222	rust/src/mbs_yaml/utils.rs BodyGeometry::vis_meshes	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Read from YAML.
+vis_lines	223	missing — no line list	missing	missing — no line list
+color_boxes	225	missing — per-shape optional color only	missing	missing — no default colors
+color_spheres	226	missing — per-shape optional color only	missing	missing — no default colors
+color_cylinders	227	missing — per-shape optional color only	missing	missing — no default colors
+color_cones	228	missing — per-shape optional color only	missing	missing — no default colors
+color_meshes	229	missing — per-shape optional color only	missing	missing — no default colors
+vis_model_file	231	rust/src/mbs_yaml/utils.rs BodyGeometry::vis_model_file	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Optional file name.
+class ChApi ChTSDAGeometry	236	rust/src/mbs_yaml/description.rs Tsda::vis_spring	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Spring visualization parameters only.
+ChTSDAGeometry()	238	rust/src/mbs_yaml/description.rs Tsda::vis_spring	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — None by default.
+struct ChApi SegmentShape	241	missing — no segment flag	missing	missing — no segment shape
+struct ChApi SpringShape	244	rust/src/mbs_yaml/description.rs Tsda::vis_spring	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Radius, resolution and turns.
+SpringShape(double radius, int resolution, double turns)	245	rust/src/mbs_yaml/description.rs Tsda::vis_spring	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Tuple of the three values.
+vis_segment	251	missing — no segment flag	missing	missing — no segment shape
+vis_spring	252	rust/src/mbs_yaml/description.rs Tsda::vis_spring	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Optional tuple.
+color	253	missing — no TSDA color	missing	missing — no TSDA color
+CreateVisualizationAssets(std::shared_ptr<ChLinkTSDA> tsda)	256	missing — no TSDA visual assets	missing	missing — no TSDA visual assets

@@ -1,0 +1,47 @@
+name	line	rust	js	evidence
+class ChApiPostProcess ChPovRay	37	missing — ChPovRay scene and frame scripts not ported; only the mesh and curve include writers of ChUtilsInputOutput exist	missing	missing — ChPovRay scene and frame scripts not ported
+ChPovRay(ChSystem* system)	39	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+~ChPovRay()	40	missing — not needed: owned value	missing	missing — not needed: automatic cleanup
+enum class ContactSymbol	43	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+VECTOR_SCALELENGTH = 0	44	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+VECTOR_SCALERADIUS	45	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+VECTOR_NOSCALE	46	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+SPHERE_SCALERADIUS	47	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+SPHERE_NOSCALE	48	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+Add(std::shared_ptr<ChPhysicsItem> item)	53	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+Remove(std::shared_ptr<ChPhysicsItem> item)	56	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+AddAll()	59	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+RemoveAll()	62	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+SetCustomCommands(std::shared_ptr<ChPhysicsItem> item, const std::string& commands)	67	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+SetBasePath(const std::string& mpath)	84	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+SetTemplateFile(const std::string& filename)	88	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+SetOutputScriptFile(const std::string& filename)	92	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+SetPictureFilebase(const std::string& filename)	97	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+SetOutputDataFilebase(const std::string& filename)	106	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+SetPictureSize(unsigned int width, unsigned int height)	109	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+SetAntialiasing(bool active, unsigned int depth, double threshold)	115	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+SetCamera(ChVector3d location, ChVector3d aim, double angle, bool ortho = false)	122	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+SetLight(ChVector3d location, ChColor color, bool cast_shadow)	125	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+SetBackground(ChColor color)	128	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+SetAmbientLight(ChColor color)	131	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+SetShowCOGs(bool show, double msize = 0.04)	135	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+SetShowFrames(bool show, double msize = 0.05)	139	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+SetShowLinks(bool show, double msize = 0.04)	143	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+SetShowContacts(bool show,	151	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+SetWireframeThickness(const double wft)	163	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+GetWireframeThickness()	164	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+SetCustomPOVcommandsScript(const std::string& text)	170	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+GetCustomPOVcommandsScript()	171	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+SetCustomPOVcommandsData(const std::string& text)	177	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+GetCustomPOVcommandsData()	178	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+SetFramenumber(unsigned int fn)	183	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+ExportScript()	188	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+ExportScript(const std::string& filename)	191	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+ExportData()	198	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+ExportData(const std::string& filename)	201	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+SetUseSingleAssetFile(bool use)	207	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+UpdateRenderList()	210	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+ExportAssets(std::ofstream& assets_file)	211	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+ExportShapes(std::ofstream& assets_file, std::shared_ptr<ChPhysicsItem> item)	212	rust/src/chrono_io/utils.rs write_mesh_povray	writeMeshPovray	rust/tests/exchange_text.rs + rust/tests/exchange_text.mjs — Only the mesh include text of WriteMeshPovray; other shapes missing.
+ExportMaterials(std::ofstream& assets_file, const std::vector<std::shared_ptr<ChVisualMaterial>>& materials)	213	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+ExportObjData(std::ofstream& pov_file, std::shared_ptr<ChPhysicsItem> item, const ChFrame<>& parentframe)	214	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported

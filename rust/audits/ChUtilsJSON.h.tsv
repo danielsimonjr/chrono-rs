@@ -1,0 +1,21 @@
+name	line	rust	js	evidence
+ReadFileJSON(const std::string& filename, rapidjson::Document& d)	52	rust/src/vehicle_json.rs Object::parse	missing	rust/tests/chassis.rs — Text in; comments accepted as with kParseCommentsFlag.
+ReadVectorJSON(const rapidjson::Value& a)	57	rust/src/vehicle_json.rs Object::vector	missing	rust/tests/chassis.rs — Three-component arrays of vehicle files.
+ReadVector2JSON(const rapidjson::Value& a)	60	missing — no shared two-component reader	missing	missing — no shared two-component reader
+ReadQuaternionJSON(const rapidjson::Value& a)	63	rust/src/driveline/track/shoe.rs	missing	missing — Read inline where needed; no test names it.
+ReadCoordinateSystemJSON(const rapidjson::Value& a)	66	missing — no shared coordinate system reader	missing	missing — no shared coordinate system reader
+ReadFrameJSON(const rapidjson::Value& a)	69	missing — no shared frame reader	missing	missing — no shared frame reader
+ReadColorJSON(const rapidjson::Value& a)	72	missing — no shared color reader	missing	missing — no shared color reader
+ReadMaterialInfoJSON(const rapidjson::Value& mat)	76	rust/src/chassis/json.rs material	missing	missing — Reader exists; no test names the contact material.
+ReadBushingDataJSON(const rapidjson::Value& bd)	78	rust/src/driveline/track/description.rs BushingData	missing	rust/tests/axle_replay.rs — HMMWV suspension with bushings.
+ReadJointTypeJSON(const rapidjson::Value& a)	81	missing — no shared joint type reader	missing	missing — no shared joint type reader
+ReadBodyGeometryJSON(const rapidjson::Value& d)	89	missing — no shared body geometry reader; each vehicle part reads its own shapes	missing	missing — no shared body geometry reader; each vehicle part reads its own shapes
+ReadTSDAGeometryJSON(const rapidjson::Value& d)	92	missing — no TSDA visualization geometry	missing	missing — no TSDA visualization geometry
+ReadTSDAFunctorJSON(const rapidjson::Value& td, double& free_length)	96	rust/src/tsda.rs ForceLaw::from_json	missing	rust/tests/axle_replay.rs — Linear, curve, map and stop laws; unit tests in rust/src/tsda.rs.
+ReadRSDAFunctorJSON(const rapidjson::Value& td, double& free_angle)	97	missing — no shared RSDA functor reader	missing	missing — no shared RSDA functor reader
+class ChApi ChMapData	102	rust/src/vehicle_json.rs Object::pairs	missing	missing — Two-column tables are read inline by track and tire readers; no test names this helper.
+ChMapData()	105	missing	missing	missing — not needed: tables are read as values
+Read(const rapidjson::Value& a)	108	rust/src/vehicle_json.rs Object::pairs	missing	missing — Read inline; no test names this helper.
+Set(ChFunctionInterp& map, double x_factor = 1, double y_factor = 1)	112	missing — no scaled table helper	missing	missing — no scaled table helper
+Set(std::vector<std::pair<double, double>>& vec, double x_factor = 1, double y_factor = 1)	116	missing — no scaled table helper	missing	missing — no scaled table helper
+m_n	119	missing	missing	missing — not needed: length of the table vector
