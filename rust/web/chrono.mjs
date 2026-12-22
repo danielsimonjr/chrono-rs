@@ -15942,6 +15942,35 @@ export async function collideConvex(source, pairs, {compiledQuirks = false} = {}
     return results;
 }
 
+// Uniform-grid broadphase of the multicore collision system (ChBroadphase).
+// grid is {bins: [x, y, z]}, {binSize: [x, y, z]} or {density: k}; bodies are
+// {active, collide}; shapes are {body (null when inactive), family, mask,
+// min, max} with family and mask as 16-bit signed integers. Returns the grid
+// and the candidate shape pairs [lower, higher] in broadphase order.
+export async function gridBroadphase(source, {grid, bodies, shapes}, {compiledQuirks = false} = {}) {
+    const wasm = await instantiate(source);
+    check(grid && typeof grid === "object" && Array.isArray(bodies) && Array.isArray(shapes));
+    check(bodies.length <= 1 << 16 && shapes.length <= 1 << 16 && typeof compiledQuirks === "boolean");
+    const head = grid.bins ? [0, ...grid.bins] : grid.binSize ? [1, ...grid.binSize] : [2, grid.density, 0, 0];
+    check(head.length === 4);
+    const values = [...head, bodies.length];
+    for (const b of bodies) {
+        check(b && typeof b === "object");
+        values.push(b.active ? 1 : 0, b.collide ? 1 : 0);
+    }
+    for (const s of shapes) {
+        check(s && typeof s === "object" && s.min?.length === 3 && s.max?.length === 3);
+        values.push(s.body ?? -1, s.family ?? 1, s.mask ?? 0x7fff, ...s.min, ...s.max);
+    }
+    writeVectors(wasm, wasm.mesh_values, values);
+    const size = wasm.collision_grid(compiledQuirks);
+    check(size >= 0);
+    const out = geometryResult(wasm, size);
+    const pairs = [];
+    for (let i = 10; i < out.length; i += 2) pairs.push([out[i], out[i + 1]]);
+    return {binsPerAxis: [...out.subarray(0, 3)], binSize: [...out.subarray(3, 6)], origin: [...out.subarray(6, 9)], pairs};
+}
+
 // Compact column-major Mat33 batches, with no SIMD padding. Each method
 // returns a flat Float64Array. normalEquations returns 11,21,31,22,32,33.
 // Chrono's inverse and inverseTranspose return zero for determinant <= 0.

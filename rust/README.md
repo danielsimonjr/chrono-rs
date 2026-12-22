@@ -2244,6 +2244,21 @@ and matches every value exactly with `compiledQuirks`. Chrono's support
 function puts the capsule segment on local X. Chrono documents capsules
 along local Z, and the PRIMS routines use Z, so the default uses local Z.
 
+`gridBroadphase(module, {grid, bodies, shapes}, {compiledQuirks})` runs
+the uniform-grid broadphase of the same system (`ChBroadphase`), natively
+`collision::broadphase::grid_broadphase`. The grid spans the AABBs of
+shapes on colliding bodies, inflated by 1e-3 of its size, with a fixed
+resolution, a fixed bin size or a fixed density of shapes per bin. It
+returns the grid and the candidate shape pairs in Chrono's order: pairs of
+different bodies that both collide, at least one active, whose families
+pass each other's masks and whose AABBs overlap or touch. The [C++
+comparison](tests/collision_grid.rs) replays 30 scenes with 784 pairs and
+matches every pair and bin exactly in both modes. With `compiledQuirks`
+a flat AABB lying exactly on a bin boundary is stored in no bin and loses
+its pairs, as in Chrono; the default bins it where it lies (unit test in
+`collision::broadphase`). Requests are limited to 65536 shapes, 2^24 bins,
+2^20 shape–bin intersections and 2^21 shape pairs sharing a bin.
+
 ### Blender scene options
 
 To show mate axes, provide `frameLinks` with a list for each frame.

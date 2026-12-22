@@ -2,6 +2,7 @@
 //! counterpart elsewhere in the port: the narrowphase of the multicore
 //! collision system.
 
+pub mod broadphase;
 pub mod mpr;
 pub mod prims;
 
