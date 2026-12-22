@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+RTSCamera(irr::IrrlichtDevice* devicepointer	32	rust/src/render/camera.rs Orbit::new	createRenderScene.orbitCamera	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Equal motion for 88 images.
+virtual bool OnEvent(	44	rust/src/render/camera.rs Orbit::pointer, Orbit::button, Orbit::wheel, Orbit::key	createRenderScene.orbitCamera().pointer, button, wheel, key	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — One function for each kind of event.
+virtual void OnAnimate(	46	rust/src/render/camera.rs Orbit::animate	createRenderScene.orbitCamera().update	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — One call for each image.

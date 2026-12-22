@@ -6,6 +6,17 @@ const NONE = 0xffffffff;
 const SHAPES = ["box", "die", "sphere", "ellipsoid", "cylinder", "capsule", "cone", "roundedBox", "roundedCylinder", "barrel"];
 const SHADING = ["physical", "specularGlossiness", "phong", "unlit"];
 const MAPS = ["base", "normal", "occlusion", "emissive", "specular", "metalRough", "opacity"];
+const FRAMES = ["world", "body", "com", "link1", "link2"];
+const CONTACTS = ["normal", "distance", "normalForce", "force"];
+const CONTACT_LABELS = ["distance", "force", "normalForce", "tangentForce", "torque", "spinTorque", "rollTorque"];
+const LINK_LABELS = ["force", "forceX", "forceY", "forceZ", "torque", "torqueX", "torqueY", "torqueZ"];
+const MODES = ["chase", "follow", "track", "inside", "free", "fixed"];
+const KEYS = ["ArrowUp", "ArrowDown", "ArrowRight", "ArrowLeft", "PageUp", "PageDown"];
+const VALUES = ["none", "surface", "contactSurfaces", "loadSurfaces",
+    ...["displacement", "speed", "acceleration"].flatMap(name => ["", "X", "Y", "Z"].map(axis => name + axis)),
+    "strainVonMises", "stressVonMises", "strainHydrostatic", "stressHydrostatic",
+    "beamMx", "beamMy", "beamMz", "beamTx", "beamTy", "beamTz", "field", "cableAxial", "cableBending"];
+const QUANTITIES = ["none", "displacement", "vonMises", "beamTx", "beamTy", "beamTz", "beamMx", "beamMy", "beamMz"];
 const LIGHTS = ["ambient", "directional", "point", "spot"];
 
 function check(ok) {
@@ -91,8 +102,203 @@ export async function createRenderScene(source) {
             ...(kind === 3 ? [inner, outer] : [Number(shadows), 0]), 0];
     }
 
+    const flat = pose => poseOf(pose);
+    const bodyRow = ({ pose, com = pose, fixed = false }) => [...flat(pose), ...flat(com), Number(fixed)];
+    const linkRow = ({ frames, force = [0, 0, 0], torque = [0, 0, 0] }) => [...frames.flatMap(flat), ...vector(force), ...vector(torque)];
+    const contactRow = ({ points, plane = [1, 0, 0, 0], distance = 0, force = [0, 0, 0], torque = [0, 0, 0] }) =>
+        [...points.flat(), ...plane, distance, ...vector(force), ...vector(torque)];
+    const string = length => { check(length); return new TextDecoder().decode(bytes()); };
+    function look(count = 9) {
+        const [a, b, c, d, e, f, g, h, i, mode] = read(count);
+        return { eye: [a, b, c], target: [d, e, f], up: [g, h, i], ...mode !== undefined && { mode: MODES[mode] } };
+    }
+    function values(call, rows, name, names) {
+        const mode = names.indexOf(name);
+        check(mode >= 0);
+        write(rows);
+        check(call(mode));
+        return Array.from(read(rows.length / (names === LINK_LABELS ? 20 : 17)));
+    }
+    function sectionRow({ radius, resolution: count = 10, size, lines = [] } = {}) {
+        if (radius !== undefined) return [0, radius, count];
+        return size ? [1, ...size] : [2, lines.length, ...lines.flatMap(l => [l.length, ...l.flat()])];
+    }
+    function elementRow({ type, nodes, values, section, frames, points, triangle, resolution }) {
+        if (type === "tetrahedron") return [0, ...nodes, ...values ?? [NaN, 0, 0, 0]];
+        if (type === "hexahedron") return [1, ...nodes];
+        if (type === "beam") {
+            return [2, ...sectionRow(section), frames.length, ...frames.flatMap((f, i) => [...flat(f), values?.[i] ?? 0])];
+        }
+        if (type === "shell") return [3, Number(triangle), resolution, ...points.flatMap((p, i) => [...vector(p), values?.[i] ?? 0])];
+        check(type === "face");
+        return [4, ...points.flat()];
+    }
+
     return {
         layout,
+        /**
+         * A camera that follows a body, after ChChaseCamera. Its modes are chase, follow, track,
+         * inside, free and fixed. zoom, turn and raise take 1 or -1. update moves the camera for a
+         * time step and returns { eye, target, up, mode }.
+         */
+        chaseCamera({ body, target = [0, 0, 0], driver, distance = 5, height = 1, up = [0, 0, 1] } = {}) {
+            write(flat(body), vector(target), flat(driver), [distance, height], vector(up));
+            check(wasm.camera_chase());
+            const control = operation => value => check(wasm.camera_chase_control(operation, value));
+            return {
+                zoom: control(0), turn: control(1), raise: control(2), angle: control(4),
+                mode(name) { check(MODES.includes(name)); control(3)(MODES.indexOf(name)); },
+                gains([horizontal, vertical]) { control(5)(horizontal); control(6)(vertical); },
+                fix(position, target) { write(vector(position), target ? vector(target) : []); check(wasm.camera_chase_fix()); },
+                update(body, step) { write(flat(body)); check(wasm.camera_chase_update(step)); return look(10); },
+            };
+        },
+        /**
+         * A camera that the mouse and the keys move, after the Irrlicht camera of Chrono. pointer
+         * takes fractions of the window. update applies the input of one image.
+         */
+        orbitCamera({ eye, target = [0, 0, 0], yUp = false, limits = [.6, 2000], rotateSpeed = -160, zoomSpeed = 1, moveSpeed = .003 }) {
+            write(vector(eye), vector(target), limits, [rotateSpeed, zoomSpeed, moveSpeed]);
+            check(wasm.camera_orbit(yUp));
+            const event = (kind, a, b = 0) => check(wasm.camera_orbit_event(kind, a, b));
+            return {
+                pointer: (x, y) => event(0, x, y),
+                button: (button, down) => event(1, button, Number(down)),
+                wheel: step => event(2, step),
+                /** Set a key by its name in a KeyboardEvent. The result tells if the camera uses it. */
+                key(name, down) { const k = KEYS.indexOf(name); if (k >= 0) event(3, k, Number(down)); return k >= 0; },
+                rotate: degrees => event(4, degrees),
+                update() { check(wasm.camera_orbit_update()); return look(); },
+            };
+        },
+        /**
+         * Show the state of a system. bodies: { pose, com, fixed }. links: { frames, force, torque }.
+         * contacts: { points, plane, distance, force, torque }. OPTIONS: frames { world, body, com,
+         * link1, link2 } with sizes in m, comSymbol, contacts (normal, distance, normalForce or
+         * force), contactScale, linkLoad (force or torque) and linkScale. A size of zero hides.
+         */
+        symbols({ bodies = [], links = [], contacts = [] }, { frames = {}, comSymbol = 0, contacts: vectors, contactScale = 1, linkLoad = "force", linkScale = 0 } = {}) {
+            const kind = vectors ? CONTACTS.indexOf(vectors) : -1;
+            check((!vectors || kind >= 0) && Object.keys(frames).every(name => FRAMES.includes(name)) && ["force", "torque"].includes(linkLoad));
+            write(FRAMES.map(name => frames[name] ?? 0), [comSymbol, kind, contactScale, Number(linkLoad === "torque"), linkScale],
+                bodies.flatMap(bodyRow), links.flatMap(linkRow), contacts.flatMap(contactRow));
+            check(wasm.render_symbols(bodies.length, links.length, contacts.length));
+        },
+        /** The value of a label for each contact or link. */
+        contactValues: (contacts, name) => values(wasm.render_contact_values, contacts.flatMap(contactRow), name, CONTACT_LABELS),
+        linkValues: (links, name) => values(wasm.render_link_values, links.flatMap(linkRow), name, LINK_LABELS),
+        /** Stretch an object between points: { from, to, radius, color } for each segment, spring or cylinder. */
+        segments(object, list) {
+            write(list.flatMap(({ from, to, radius = 1, color = [1, 1, 1] }) => [...vector(from), ...vector(to), radius, ...vector(color)]));
+            check(wasm.render_segments(object));
+        },
+        /**
+         * Many segments in one draw call, after ChForceNetworkVSG. Segments over CAPACITY are not
+         * drawn. set takes segments { from, to, value, color, radius } and the options: lines,
+         * colormap or ramp [low color, high color], range of the values and radius, a number or
+         * the radius at both ends of the range. It returns { shown, dropped, totalDropped }.
+         */
+        forceNetwork({ capacity = 10000, divisions = 12 } = {}) {
+            const network = id(wasm.render_network(capacity, divisions));
+            return {
+                set(segments, { lines = false, colormap = "Jet", ramp, range = [0, 1], radius = 1e-3 } = {}) {
+                    const map = ramp ? NONE : layout.colormaps.indexOf(colormap);
+                    check(map >= 0);
+                    write([...range, ...[radius, radius].flat().slice(0, 2), ...ramp ? ramp.flat() : [0, 0, 0, 0, 0, 0]],
+                        segments.flatMap(({ from, to, value = 0, color = [-1, -1, -1], radius = -1 }) =>
+                            [...vector(from), ...vector(to), value, ...color, radius]));
+                    check(wasm.render_network_set(network, lines, map));
+                    check(wasm.render_network_counts(network));
+                    const [shown, dropped, totalDropped] = read(3);
+                    return { shown, dropped, totalDropped };
+                },
+                visible(visible) { check(wasm.render_network_visible(network, visible)); },
+            };
+        },
+        /**
+         * Motion of bodies in a vibration mode, after ChModalVisualizationVSG. modes: { frequency
+         * in Hz, real, imaginary } with 6 numbers for each body. show selects a mode from 1 and
+         * returns its number in the range. poses moves the start poses to a time.
+         */
+        modes(modes) {
+            const size = modes[0]?.real.length ?? 0;
+            write(modes.flatMap(({ frequency, real, imaginary = real.map(() => 0) }) => {
+                check(real.length === size && imaginary.length === size);
+                return [frequency, ...real, ...imaginary];
+            }));
+            check(wasm.render_modes(size));
+            return {
+                show({ mode = 1, amplitude = 1, speed = 1, fixedFrequency = false } = {}) {
+                    const shown = wasm.render_mode(mode, amplitude, speed, fixedFrequency);
+                    check(shown);
+                    return shown;
+                },
+                poses(start, time) {
+                    write(start.flatMap(flat));
+                    check(wasm.render_mode_poses(time));
+                    const v = Array.from(read(7 * start.length));
+                    return start.map((_, i) => ({ position: v.slice(7 * i, 7 * i + 3), rotation: v.slice(7 * i + 3, 7 * i + 7) }));
+                },
+            };
+        },
+        /**
+         * The surface and the beams of a reduced flexible body, after ChFfrfVisualizationVSG.
+         * positions, rows (3 or 6 for each node), psi (row by row), triangles, solids { nodes,
+         * stress (72) } and beams { nodes, rotation, stiffness (144), section }. show returns the
+         * mesh and the range of the colors. Pass the mesh to update it.
+         */
+        flexibleBody({ positions, rows, psi, coordinates, triangles = [], solids = [], beams = [] }, sections = 8) {
+            write([positions.length, coordinates, triangles.length, solids.length, beams.length],
+                positions.flatMap((p, i) => [...vector(p), rows[i]]), psi, triangles.flat(),
+                solids.flatMap(({ nodes, stress }) => [...nodes, ...stress]),
+                beams.flatMap(({ nodes, rotation, stiffness, section }) => [...nodes, ...rotation, ...stiffness, ...sectionRow(section)]));
+            const body = id(wasm.render_flexible(sections));
+            return {
+                show({ pose, q, quantity = "none", scale = 1, colormap = "Jet", range = [NaN, NaN] }, mesh = NONE) {
+                    const kind = QUANTITIES.indexOf(quantity), map = layout.colormaps.indexOf(colormap);
+                    check(kind >= 0 && map >= 0);
+                    write(flat(pose), q, range);
+                    mesh = id(wasm.render_flexible_show(body, mesh, kind, scale, map));
+                    return { mesh, range: Array.from(read(2)) };
+                },
+            };
+        },
+        /** A number in the format of the Chrono labels. */
+        label: value => string(wasm.render_label(value)),
+        /** Five texts for a color bar. */
+        legend: (low, high, bimodal = false) => string(wasm.render_legend(low, high, bimodal)).split("\n"),
+        /** A PNG file from RGBA8 pixels. */
+        png({ width, height, data }) {
+            const pointer = wasm.render_bytes(data.length) >>> 0;
+            check(pointer);
+            new Uint8Array(wasm.memory.buffer, pointer, data.length).set(data);
+            check(wasm.render_png(width, height));
+            return bytes().slice();
+        },
+        /** The point under a pixel that a dragged point moves to. */
+        dragPoint(camera, x, y, width, height, start) {
+            write(cameraOf(camera), [x, y], vector(start));
+            check(wasm.render_drag(width, height));
+            return Array.from(read(3));
+        },
+        /**
+         * Build a mesh of finite elements with colored values, or update MESH. nodes: { position,
+         * reference, speed, acceleration, field }. elements: { type, ... } with
+         *   tetrahedron: nodes, values [von Mises strain, stress, hydrostatic strain, stress];
+         *   hexahedron: nodes;
+         *   beam: frames, values, section { radius, resolution }, { size: [y, z] } or { lines };
+         *   shell: triangle, resolution, points, values;
+         *   face: points, for contactSurfaces and loadSurfaces.
+         */
+        elements({ nodes = [], elements, data = "surface", range = [0, 1], colormap = "Jet", color = [1, 1, 1], smooth = false, shrink = 0, undeformed = false }, mesh = NONE) {
+            const type = VALUES.indexOf(data), map = layout.colormaps.indexOf(colormap);
+            check(type >= 0 && map >= 0);
+            write([type, Number(smooth), shrink, Number(undeformed), ...range, map, ...vector(color), nodes.length],
+                nodes.flatMap(({ position, reference = position, speed = [0, 0, 0], acceleration = [0, 0, 0], field = 0 }) =>
+                    [...vector(position), ...vector(reference), ...vector(speed), ...vector(acceleration), field]),
+                [elements.length], elements.flatMap(elementRow));
+            return id(wasm.render_elements(mesh));
+        },
         buffer,
         /** Values of a texture level for upload. */
         textureLevel(texture, level = 0) {
@@ -155,9 +361,10 @@ export async function createRenderScene(source) {
             write(rows);
             check(wasm.render_poses());
         },
-        /** Draw an object once for each particle { pose, color, visible }. */
+        /** Draw an object once for each particle { pose, color, scale, visible }. */
         setParticles(object, particles) {
-            write(particles.flatMap(({ pose, color = [1, 1, 1], visible = true }) => [...poseOf(pose), ...vector(color), Number(visible)]));
+            write(particles.flatMap(({ pose, color = [1, 1, 1], scale = [1, 1, 1], visible = true }) =>
+                [...poseOf(pose), ...vector(color), Number(visible), ...vector(scale)]));
             check(wasm.render_particles(object));
         },
         /** Pack one image and return its clear color. */

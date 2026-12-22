@@ -12,6 +12,7 @@ test evidence can still have an implementation.
 | Header | Reviewed | Rust gaps | JavaScript gaps | No test evidence |
 | --- | ---: | ---: | ---: | ---: |
 | [ChGlyphs.h](ChGlyphs.h.tsv) | 20 | 7 | 7 | 7 |
+| [ChVisualShapeFEA.h](ChVisualShapeFEA.h.tsv) | 25 | 6 | 7 | 6 |
 | [ChVisualShapeLine.h](ChVisualShapeLine.h.tsv) | 15 | 11 | 11 | 11 |
 | [ChVisualShapePath.h](ChVisualShapePath.h.tsv) | 13 | 9 | 9 | 9 |
 | [ChVisualShapeSurface.h](ChVisualShapeSurface.h.tsv) | 16 | 7 | 7 | 7 |
@@ -173,9 +174,11 @@ test evidence can still have an implementation.
 | [ChFilters.h](ChFilters.h.tsv) | 136 | 8 | 1 | 8 |
 | [ChOpenMP.h](ChOpenMP.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChProfiler.h](ChProfiler.h.tsv) | 40 | 4 | 4 | 4 |
+| [ChUtilsChaseCamera.h](ChUtilsChaseCamera.h.tsv) | 23 | 0 | 1 | 0 |
 | [SphFluidDynamics.cu](SphFluidDynamics.cu.tsv) | 15 | 4 | 4 | 4 |
 | [SphForceWCSPH.cu](SphForceWCSPH.cu.tsv) | 21 | 2 | 2 | 2 |
 | [SphGeneral.cuh](SphGeneral.cuh.tsv) | 48 | 15 | 15 | 15 |
+| [ChIrrCamera.h](ChIrrCamera.h.tsv) | 3 | 0 | 0 | 0 |
 | [ChIrrNodeShape.h](ChIrrNodeShape.h.tsv) | 5 | 3 | 3 | 3 |
 | [ChRobotActuation.h](ChRobotActuation.h.tsv) | 21 | 2 | 2 | 2 |
 | [Copter.h](Copter.h.tsv) | 32 | 9 | 11 | 9 |
@@ -291,8 +294,11 @@ test evidence can still have an implementation.
 | [Pac89Tire.h](Pac89Tire.h.tsv) | 9 | 2 | 2 | 2 |
 | [RigidTire.h](RigidTire.h.tsv) | 7 | 2 | 2 | 2 |
 | [TMsimpleTire.h](TMsimpleTire.h.tsv) | 7 | 2 | 2 | 2 |
+| [ChFfrfVisualizationVSG.h](ChFfrfVisualizationVSG.h.tsv) | 14 | 0 | 1 | 0 |
+| [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
+| [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 7149 | 1712 | 1924 | 1715 |
+| **All reviewed declarations** | 7253 | 1718 | 1933 | 1721 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

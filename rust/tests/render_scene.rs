@@ -177,6 +177,7 @@ fn particles_draw_as_instances() {
         .map(|i| Particle {
             frame: at(i as f64, 0., 0.),
             color: Color::new(1., 0.5, 0.),
+            scale: Vec3::new(1., 1., 1.),
             visible: i != 2,
         })
         .collect();

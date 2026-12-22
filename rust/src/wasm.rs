@@ -290,6 +290,8 @@ mod quadrature;
 mod quadric;
 mod quaternion_rate;
 mod reissner;
+mod display;
+mod plugins;
 mod render;
 mod robot_actuation;
 mod ros;

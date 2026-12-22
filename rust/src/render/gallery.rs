@@ -2,8 +2,10 @@
 //! Example scenes that show each part of the renderer. All back-ends draw them from equal
 //! buffers, so their images can be compared.
 use super::{
+    fea::{self, DataType, Element, Node, Settings},
     scene::{Map, Shading},
     shapes::{self, Barrel, Segments},
+    symbols::{box_edges, stretched, BodyState, Contact, ContactDraw, LinkState, Options, Symbols},
     Camera, Lens, Light, Material, Object, Particle, Scene, Shape, Sun, Texture, View,
 };
 use crate::{
@@ -12,13 +14,15 @@ use crate::{
 };
 
 /// Names of the scenes.
-pub const NAMES: [&str; 6] = [
+pub const NAMES: [&str; 8] = [
     "shapes",
     "shadows",
     "textures",
     "lines",
     "particles",
     "transparency",
+    "symbols",
+    "elements",
 ];
 
 fn v(x: f64, y: f64, z: f64) -> Vec3 {
@@ -296,6 +300,7 @@ pub fn build(name: &str, size: [u32; 2]) -> Option<(Scene, View)> {
                 Particle {
                     frame: at(p[0], p[1], p[2]),
                     color: Colormap::Viridis.sample(f64::from(k[2]) / 9.),
+                    scale: v(1., 1., 1.),
                     visible: k.iter().sum::<i32>() < 22,
                 }
             });
@@ -345,6 +350,147 @@ pub fn build(name: &str, size: [u32; 2]) -> Option<(Scene, View)> {
             view.background = Color::new(0.85, 0.87, 0.9);
             view.camera.lens = Lens::Orthographic { height: 3.4 };
             view
+        }
+        "symbols" => {
+            let blue = s.add_material(metal(Color::new(0.35, 0.5, 0.75), 0.2, 0.5))?;
+            let ground = s.add_material(metal(gray, 0., 0.9))?;
+            place(
+                &mut s,
+                Shape::Box(v(6., 4., 0.1)),
+                ground,
+                at(0., 0., -0.05),
+            )?;
+            let turned = |x: f64, z: f64, angle: f64| {
+                Frame::new(v(x, 0., z), Quat::from_axis_angle(Vec3::Y, angle))
+            };
+            let frames = [turned(-1.3, 0.5, 0.), turned(0.2, 1.1, 0.4)];
+            for frame in frames {
+                place(&mut s, Shape::Box(v(1., 0.7, 1.)), blue, frame)?;
+            }
+            let bodies = frames.map(|frame| BodyState {
+                frame: frame * at(-0.5, -0.35, -0.5),
+                com: frame,
+                fixed: false,
+            });
+            let joint = frames[1] * at(0.5, 0., 0.5);
+            let links = [LinkState {
+                frames: [
+                    joint,
+                    joint * Frame::new(Vec3::ZERO, Quat::from_axis_angle(Vec3::X, 0.5)),
+                ],
+                force: v(400., 0., 900.),
+                torque: Vec3::ZERO,
+            }];
+            let contacts =
+                [(-1.8, -0.35), (-0.8, -0.35), (-0.8, 0.35), (-1.8, 0.35)].map(|(x, y)| Contact {
+                    points: [v(x, y, 0.), v(x, y, 0.)],
+                    plane: Quat::from_axis_angle(Vec3::Y, -std::f64::consts::FRAC_PI_2),
+                    distance: 0.,
+                    force: v(600. + 300. * x.signum() * y.signum(), 50., 0.),
+                    torque: Vec3::ZERO,
+                });
+            let options = Options {
+                frames: [1.5, 0.4, 0.3, 0.45, 0.3],
+                com: 0.25,
+                contacts: Some(ContactDraw::Force),
+                contact_scale: 1e-3,
+                link_torque: false,
+                link_scale: 1e-3,
+            };
+            let symbols = Symbols::new(&mut s)?;
+            symbols
+                .update(&mut s, &options, &bodies, &links, &contacts)
+                .then_some(())?;
+            let spring = s.add_lines(&shapes::unit_spring(200, 9.), &[])?;
+            let line = s.add_material(Material {
+                line_width: 2.,
+                ..Material::unlit(Color::new(0.9, 0.5, 0.2))
+            })?;
+            let spring = s.add_object(Object::new(spring, line))?;
+            let ends = [frames[0], frames[1]].map(|f| f.transform_point(v(0., 0., 0.5)));
+            let item = stretched(ends[0], ends[1], 0.12, Color::new(0.9, 0.5, 0.2));
+            s.set_particles(spring, vec![item]);
+            let box_ = box_edges(v(-0.5, -0.4, 0.4), v(0.9, 0.4, 1.8));
+            let box_ = s.add_lines(&box_, &[])?;
+            s.add_object(Object::new(box_, line))?;
+            View::new(
+                camera(v(1.5, -5.2, 2.6), v(0., 0., 0.7)),
+                size,
+                Sun::default(),
+            )
+        }
+        "elements" => {
+            let white = s.add_material(metal(Color::WHITE, 0., 0.8))?;
+            let mut show = |nodes: &[Node], elements: &[Element], settings: &Settings| {
+                let (g, colors) = fea::surface(nodes, elements, settings)?.geometry();
+                let mesh = s.add_geometry(&g, &colors)?;
+                s.add_object(Object {
+                    double_sided: true,
+                    ..Object::new(mesh, white)
+                })
+            };
+            // A bent bar of hexahedra with its displacement.
+            let mut nodes = vec![];
+            let mut bar = vec![];
+            for i in 0..=8usize {
+                for (y, z) in [(0., 0.), (0.4, 0.), (0.4, 0.4), (0., 0.4)] {
+                    let x = 0.4 * i as f64;
+                    let reference = v(x - 1.6, y + 0.9, z);
+                    nodes.push(Node {
+                        reference,
+                        position: reference - v(0., 0., 0.06 * x * x),
+                        ..Node::default()
+                    });
+                }
+                if i > 0 {
+                    let k = 4 * i - 4;
+                    bar.push(Element::Hexahedron([0, 4, 5, 1, 3, 7, 6, 2].map(|j| k + j)));
+                }
+            }
+            let mut settings = Settings {
+                data: DataType::DisplacementNorm,
+                range: [0., 0.6],
+                smooth: true,
+                ..Settings::default()
+            };
+            show(&nodes, &bar, &settings)?;
+            // A beam with its bending moment and a shell with its speed.
+            let frames: Vec<_> = (0..20)
+                .map(|i| {
+                    let a = 0.15 * f64::from(i) - 1.4;
+                    let turn = Quat::from_axis_angle(Vec3::Y, 0.35 * a);
+                    Frame::new(v(1.1 * a, 0., 0.3 - 0.2 * a * a), turn)
+                })
+                .collect();
+            let moment: Vec<_> = (0..20).map(|i| f64::from(i) / 19.).collect();
+            let beam = Element::Beam {
+                frames: &frames,
+                values: &moment,
+                section: &fea::circular_section(0.12, 16),
+            };
+            settings.data = DataType::BeamMz;
+            settings.range = [0., 1.];
+            show(&[], &[beam], &settings)?;
+            let wave = |i: usize| {
+                let (x, y) = ((i / 12) as f64 / 11., (i % 12) as f64 / 11.);
+                let z = 0.15 * (5. * x).sin() * (4. * y).cos();
+                (v(3. * x - 1.6, y - 1.7, z), 2. * z.abs() / 0.3)
+            };
+            let (points, speed): (Vec<_>, Vec<_>) = (0..144).map(wave).unzip();
+            let shell = Element::Shell {
+                triangle: false,
+                resolution: 12,
+                points: &points,
+                values: &speed,
+            };
+            settings.data = DataType::SpeedNorm;
+            settings.colormap = Colormap::Viridis;
+            show(&[], &[shell], &settings)?;
+            View::new(
+                camera(v(1., -5., 3.4), v(0., -0.2, 0.)),
+                size,
+                Sun::default(),
+            )
         }
         _ => return None,
     };

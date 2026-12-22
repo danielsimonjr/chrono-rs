@@ -317,6 +317,8 @@ pub struct Particle {
     pub frame: Frame,
     /// sRGB color.
     pub color: Color,
+    /// Factor of the object scale along the axes of the mesh.
+    pub scale: Vec3,
     pub visible: bool,
 }
 
@@ -752,9 +754,11 @@ impl Scene {
     pub fn set_particles(&mut self, id: usize, particles: Vec<Particle>) -> bool {
         if id >= self.objects.len()
             || particles.len() > MAX_INSTANCES
-            || particles
-                .iter()
-                .any(|p| !p.frame.position.is_finite() || !p.frame.rotation.is_finite())
+            || particles.iter().any(|p| {
+                !p.frame.position.is_finite()
+                    || !p.frame.rotation.is_finite()
+                    || !p.scale.is_finite()
+            })
         {
             return false;
         }
@@ -778,20 +782,30 @@ impl Scene {
         let mut all = Aabb::default();
         for (id, o) in self.objects.iter().enumerate() {
             if visible(&o) {
-                self.each_instance(id, o, |frame, _, _| {
-                    all = all.union(scaled(self.meshes[o.mesh].bounds, o.scale).transform(frame));
+                self.each_instance(id, o, |frame, scale, _, _| {
+                    all = all.union(scaled(self.meshes[o.mesh].bounds, scale).transform(frame));
                 });
             }
         }
         all
     }
 
-    fn each_instance(&self, id: usize, o: &Object, mut call: impl FnMut(Frame, Color, usize)) {
+    fn each_instance(
+        &self,
+        id: usize,
+        o: &Object,
+        mut call: impl FnMut(Frame, Vec3, Color, usize),
+    ) {
         match self.particles(id) {
-            None => call(o.frame, o.tint, 0),
+            None => call(o.frame, o.scale, o.tint, 0),
             Some(particles) => {
                 for (i, p) in particles.iter().enumerate().filter(|(_, p)| p.visible) {
-                    call(o.frame * p.frame, p.color, i);
+                    call(
+                        o.frame * p.frame,
+                        p.scale.component_mul(o.scale),
+                        p.color,
+                        i,
+                    );
                 }
             }
         }
@@ -806,9 +820,9 @@ impl Scene {
                 continue;
             }
             let triangles = self.indices[mesh.indices.clone()].as_chunks::<3>().0;
-            self.each_instance(id, o, |frame, _, i| {
+            self.each_instance(id, o, |frame, scale, _, i| {
                 let limit = best.map_or(f64::INFINITY, |b| b.2);
-                let bounds = scaled(mesh.bounds, o.scale).transform(frame);
+                let bounds = scaled(mesh.bounds, scale).transform(frame);
                 if !hits_box(bounds, start, direction, limit) {
                     return;
                 }
@@ -818,7 +832,7 @@ impl Scene {
                 for t in triangles {
                     let [a, b, c] = t.map(|k| {
                         let v = &self.vertices[k as usize * VERTEX_FLOATS..];
-                        point([v[0], v[1], v[2]]).component_mul(o.scale)
+                        point([v[0], v[1], v[2]]).component_mul(scale)
                     });
                     if let Some(s) = hits_triangle([a, b, c], p, d) {
                         if best.is_none_or(|b| s < b.2) {
@@ -875,8 +889,8 @@ impl Scene {
             let o = &self.objects[id];
             let mesh = &self.meshes[o.mesh];
             let first = instances.len() / INSTANCE_FLOATS;
-            self.each_instance(id, o, |frame, color, _| {
-                instances.extend(instance(frame, o.scale, origin, color));
+            self.each_instance(id, o, |frame, scale, color, _| {
+                instances.extend(instance(frame, scale, origin, color));
             });
             let count = instances.len() / INSTANCE_FLOATS - first;
             if count == 0 || mesh.indices.is_empty() {
@@ -918,8 +932,8 @@ impl Scene {
                     continue;
                 }
                 let first = instances.len() / INSTANCE_FLOATS;
-                self.each_instance(id, o, |frame, color, _| {
-                    instances.extend(instance(frame, o.scale, origin, color));
+                self.each_instance(id, o, |frame, scale, color, _| {
+                    instances.extend(instance(frame, scale, origin, color));
                 });
                 shadow_draws.push(Draw {
                     pipeline: Pipeline::Shadow,

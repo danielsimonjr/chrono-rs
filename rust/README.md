@@ -2139,6 +2139,16 @@ renderer.render({ width: 800, height: 600, camera: { eye: [2, -2, 1], target: [0
 - `samples: 4` smooths outlines. The default is one sample, as in Chrono.
 - Lights are `sun` and a list of ambient, directional, point and spot `lights`. `sun: { shadows: true }`
   adds shadow maps.
+- `symbols` shows frames, centers of mass, contacts and link loads of a system. `segments` stretches
+  a segment, spring or cylinder between two points.
+- `elements` builds a mesh of tetrahedra, hexahedra, beams and shells with a color for each value,
+  or updates it. `legend` gives the texts of the color bar.
+- `orbitCamera` applies mouse and key input. `chaseCamera` follows a body with the modes of the
+  Chrono vehicles. Both give the `camera` for `render`.
+- `pick` finds the object under a pixel ray. `dragPoint` gives the point that a dragged point follows.
+- `forceNetwork` draws many segments with one draw call and a fixed capacity. `modes` moves bodies
+  in a vibration mode. `flexibleBody` shows a reduced body with its deformation, stress or beam loads.
+- `png` makes an image file from the pixels of `render`.
 - `scene.gallery(name, width, height)` loads one of the examples in `scene.layout.gallery`.
 - `pack` writes the view uniform, the shadow views, the instances and the draw list. `buffer`
   returns them in place. Copy a buffer before the next call.

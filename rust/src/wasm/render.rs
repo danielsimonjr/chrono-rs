@@ -15,9 +15,11 @@ use crate::{
 use std::{cell::RefCell, fmt::Write};
 
 #[derive(Default)]
-struct State {
-    scene: Scene,
-    bytes: Vec<u8>,
+pub(super) struct State {
+    pub scene: Scene,
+    pub bytes: Vec<u8>,
+    pub display: super::display::Display,
+    pub plugins: super::plugins::Plugins,
     /// Packed data of the last image, one entry for each buffer of `render_buffer`.
     words: [Vec<u32>; 4],
     floats: [Vec<f32>; 3],
@@ -27,25 +29,25 @@ thread_local! {
     static STATE: RefCell<State> = RefCell::default();
 }
 
-const NONE: usize = usize::MAX;
+pub(super) const NONE: usize = usize::MAX;
 
-fn with<T>(call: impl FnOnce(&mut State, &mut Vec<f64>) -> T) -> T {
+pub(super) fn with<T>(call: impl FnOnce(&mut State, &mut Vec<f64>) -> T) -> T {
     STATE.with_borrow_mut(|state| DATA.with_borrow_mut(|data| call(state, data)))
 }
 
-fn id(value: Option<usize>) -> usize {
+pub(super) fn id(value: Option<usize>) -> usize {
     value.unwrap_or(NONE)
 }
 
-fn xyz(v: &[f64]) -> Vec3 {
+pub(super) fn xyz(v: &[f64]) -> Vec3 {
     Vec3::new(v[0], v[1], v[2])
 }
 
-fn rgb(v: &[f64]) -> Color {
+pub(super) fn rgb(v: &[f64]) -> Color {
     Color::new(v[0] as f32, v[1] as f32, v[2] as f32)
 }
 
-fn frame(v: &[f64]) -> Option<Frame> {
+pub(super) fn frame(v: &[f64]) -> Option<Frame> {
     Some(pose(v.get(..7)?.try_into().ok()?))
 }
 
@@ -77,10 +79,11 @@ pub extern "C" fn render_bytes(length: usize) -> *mut u8 {
 #[no_mangle]
 pub extern "C" fn render_layout() -> usize {
     let mut text = format!(
-        "{{\"gallery\":{:?},\"instanceFloats\":{INSTANCE_FLOATS},\"materialFloats\":{MATERIAL_FLOATS},\
+        "{{\"gallery\":{:?},\"colormaps\":{:?},\"instanceFloats\":{INSTANCE_FLOATS},\"materialFloats\":{MATERIAL_FLOATS},\
          \"viewFloats\":{VIEW_FLOATS},\"attributes\":[[0,3],[3,3],[6,2],[8,4]],\"maps\":{MAPS},\
          \"pipelines\":[",
-        gallery::NAMES
+        gallery::NAMES,
+        crate::color::Colormap::ALL.map(|c| format!("{c:?}"))
     );
     for (i, pipeline) in Pipeline::ALL.into_iter().enumerate() {
         let s = pipeline.state();
@@ -379,7 +382,7 @@ pub extern "C" fn render_poses() -> bool {
 #[no_mangle]
 pub extern "C" fn render_particles(object: usize) -> bool {
     with(|state, data| {
-        let (rows, rest) = data.as_chunks::<11>();
+        let (rows, rest) = data.as_chunks::<14>();
         let particles: Option<Vec<Particle>> = rows
             .iter()
             .map(|r| {
@@ -387,6 +390,7 @@ pub extern "C" fn render_particles(object: usize) -> bool {
                     frame: frame(r)?,
                     color: rgb(&r[7..]),
                     visible: r[10] != 0.,
+                    scale: xyz(&r[11..]),
                 })
             })
             .collect();
@@ -397,7 +401,7 @@ pub extern "C" fn render_particles(object: usize) -> bool {
 const CAMERA: usize = 13;
 
 /// Eye, target, up, lens (0 perspective, 1 orthographic), its angle or height, near and far.
-fn camera(v: &[f64]) -> Option<Camera> {
+pub(super) fn camera(v: &[f64]) -> Option<Camera> {
     let v = v.get(..CAMERA)?;
     let camera = Camera {
         eye: xyz(v),
