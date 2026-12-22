@@ -14507,6 +14507,14 @@ export async function createRoboSimian(source, options = {}) {
         motors() {
             return functions(geometryResult(wasm, wasm.robosimian_motors()));
         },
+        // GetMotorAngles (rad, counted over turns) and GetMotorOmegas (rad/s), eight per limb in FR, RR, RL, FL order:
+        // the parent joint frame relative to the child frame, which follows the motor function.
+        motorAngles() {
+            const r = geometryResult(wasm, wasm.robosimian_motor_angles());
+            check(r.length === 64);
+            const limbs = v => Array.from({ length: 4 }, (_, i) => Array.from(v.slice(8 * i, 8 * i + 8)));
+            return { angles: limbs(r.slice(0, 32)), omegas: limbs(r.slice(32)) };
+        },
         setFrictionCoefficients(sled, wheel) {
             check(Number.isFinite(sled) && Number.isFinite(wheel) && wasm.robosimian_friction(sled, wheel));
         },

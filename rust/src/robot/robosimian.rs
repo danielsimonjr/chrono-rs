@@ -415,6 +415,29 @@ pub struct RoboSimian {
     applied: [[f64; 8]; 4],
     // Sled and wheel friction of `SetFrictionCoefficients`.
     friction: (f32, f32),
+    // Body 1 (the parent) and body 2 (the child) of each motor, and the joint
+    // frame on each, in the center-of-mass frames of the bodies.
+    motor_frames: [[MotorFrames; 8]; 4],
+    // Multi-turn motor angle `mrot` of `ChLinkMotorRotation` after the last step.
+    motor_turns: [[f64; 8]; 4],
+}
+
+// Bodies and joint frames of a motor, see `RoboSimian::motor_frames`.
+#[derive(Clone, Copy, Debug)]
+struct MotorFrames {
+    bodies: (usize, usize),
+    first: Frame,
+    second: Frame,
+}
+
+impl Default for MotorFrames {
+    fn default() -> Self {
+        MotorFrames {
+            bodies: (0, 0),
+            first: Frame::IDENTITY,
+            second: Frame::IDENTITY,
+        }
+    }
 }
 
 /// Contact method of `ChContactMethod`.
@@ -582,6 +605,7 @@ impl RoboSimian {
         }
         system.joint_solver = Solver::BarzilaiBorwein;
         let mut drives = [[0; 8]; 4];
+        let mut motor_frames = [[MotorFrames::default(); 8]; 4];
         let mut assembled = Vec::with_capacity(32);
         let mut rows = Vec::with_capacity(80);
         for joint in &joints {
@@ -608,6 +632,11 @@ impl RoboSimian {
                 return Err(RoboSimianError::Assembly);
             };
             drives[limb as usize][motor] = rows.len();
+            motor_frames[limb as usize][motor] = MotorFrames {
+                bodies: (a, b),
+                first: bodies[a].frame().inverse() * frame,
+                second: bodies[b].frame().inverse() * frame,
+            };
             assembled.push(drive);
             rows.push(SystemJoint::Drive(drive));
         }
@@ -624,6 +653,8 @@ impl RoboSimian {
             stepped: false,
             applied: [[0.; 8]; 4],
             friction: (0.8, 0.8),
+            motor_frames,
+            motor_turns: [[0.; 8]; 4],
             setpoints: [[Setpoint::default(); 8]; 4],
             wheel_angles: [0.; 4],
             driver: None,
@@ -711,13 +742,72 @@ impl RoboSimian {
             }
         }
         system.step(step).map_err(|_| RoboSimianError::Step)?;
+        let mut turns = self.motor_turns;
+        for (limb, angles) in turns.iter_mut().enumerate() {
+            for (motor, angle) in angles.iter_mut().enumerate() {
+                let rotation = self
+                    .relative_motor_frame(&system, limb, motor)
+                    .ok_or(RoboSimianError::Step)?;
+                *angle = unwrap_turns(*angle, rotation.rotation_vector().map_or(0., |r| r.z));
+            }
+        }
         self.system = system;
+        self.motor_turns = turns;
         self.stepped = true;
         self.applied = setpoints.map(|limb| limb.map(|p| p.sample(0.).unwrap_or_default()[0]));
         if let Some(next) = next {
             self.commit(next);
         }
         Ok(())
+    }
+
+    // Rotation of the motor frame on body 1 relative to the frame on body 2
+    // (`aframe12` of `ChLinkMotorRotation::Update`).
+    fn relative_motor_frame(&self, system: &System, limb: usize, motor: usize) -> Option<Quat> {
+        let m = self.motor_frames.get(limb)?.get(motor)?;
+        let bodies = system.bodies();
+        let q1 = bodies.get(m.bodies.0)?.frame().rotation * m.first.rotation;
+        let q2 = bodies.get(m.bodies.1)?.frame().rotation * m.second.rotation;
+        let q = q2.conjugate() * q1;
+        q.is_finite().then_some(q)
+    }
+
+    /// `RS_Limb::GetMotorAngles`: `ChLinkMotorRotation::GetMotorAngle` of the
+    /// eight motors of `limb` in rad, the rotation of the joint frame on the
+    /// parent body relative to the frame on the child body about the joint
+    /// axis, counted over whole turns since the start. It is zero at
+    /// assembly and is updated at the end of each step, as the C++ `Update`
+    /// does; it follows the negated motor function.
+    pub fn motor_angles(&self, limb: Limb) -> [f64; 8] {
+        self.motor_turns[limb as usize]
+    }
+
+    /// `RS_Limb::GetMotorOmegas`: `ChLinkMotorRotation::GetMotorAngleDt` of
+    /// the eight motors of `limb` in rad/s, the angular velocity of the
+    /// parent body relative to the child body about the Z axis of the joint
+    /// frame on the parent. `None` when a body state is not finite.
+    pub fn motor_omegas(&self, limb: Limb) -> Option<[f64; 8]> {
+        let bodies = self.system.bodies();
+        let mut out = [0.; 8];
+        for (motor, omega) in out.iter_mut().enumerate() {
+            let m = self.motor_frames[limb as usize][motor];
+            let (a, b) = m.bodies;
+            let spin = |i: usize| {
+                bodies.get(i).map(|body| {
+                    if body.fixed {
+                        Vec3::ZERO
+                    } else {
+                        body.angular_velocity
+                    }
+                })
+            };
+            let q1 = bodies.get(a)?.frame().rotation * m.first.rotation;
+            *omega = q1.conjugate().rotate(spin(a)? - spin(b)?).z;
+            if !omega.is_finite() {
+                return None;
+            }
+        }
+        Some(out)
     }
 
     /// `SetFrictionCoefficients(sled_friction, wheel_friction)`, 0.8 and
@@ -1028,6 +1118,40 @@ impl RoboSimian {
     }
 }
 
+/// Multi-turn angle of `ChLinkMotorRotation::Update`: the new principal
+/// angle `rotation` in rad, taken modulo 2 pi, keeps the whole turns of
+/// `last` and moves by one turn when that is nearer to the last angle.
+fn unwrap_turns(last: f64, rotation: f64) -> f64 {
+    use std::f64::consts::TAU;
+    let last_rot = libm_remainder(last, TAU);
+    let turns = last - last_rot;
+    let new_rot = libm_remainder(rotation, TAU);
+    let mut angle = turns + new_rot;
+    if (new_rot + TAU - last_rot).abs() < (new_rot - last_rot).abs() {
+        angle = turns + new_rot + TAU;
+    }
+    if (new_rot - TAU - last_rot).abs() < (new_rot - last_rot).abs() {
+        angle = turns + new_rot - TAU;
+    }
+    angle
+}
+
+/// IEEE `remainder(x, y)` for a positive `y`: `x - n y` with `n` the
+/// integer nearest to `x / y`, ties to even. The truncated remainder is
+/// exact, and so is the shift by `y` (Sterbenz).
+fn libm_remainder(x: f64, y: f64) -> f64 {
+    let r = x % y;
+    let half = 0.5 * y;
+    let odd = |r: f64| ((x - r) / y).rem_euclid(2.) == 1.;
+    if r > half || (r == half && odd(r)) {
+        r - y
+    } else if r < -half || (r == -half && odd(r)) {
+        r + y
+    } else {
+        r
+    }
+}
+
 /// `RS_DriverCallback`: distance and time since the last start of the
 /// cycle phase. Feed it the phase changes that
 /// [`RoboSimian::update_actuation`] returns.
@@ -1087,6 +1211,25 @@ mod tests {
         let f = joint_frame(Frame::IDENTITY, -Vec3::Y).unwrap();
         assert!((f.rotation.rotate(Vec3::X) - Vec3::X).norm() < 1e-15);
         assert!(joint_frame(Frame::IDENTITY, Vec3::ZERO).is_none());
+    }
+
+    #[test]
+    fn motor_angles_count_whole_turns_as_chrono_motor_rotation_does() {
+        use std::f64::consts::{PI, TAU};
+        // IEEE remainder: nearest multiple, ties to even.
+        assert_eq!(libm_remainder(3.5 * TAU, TAU), -0.5 * TAU);
+        assert_eq!(libm_remainder(2.5 * TAU, TAU), 0.5 * TAU);
+        assert_eq!(libm_remainder(-0.75 * TAU, TAU), 0.25 * TAU);
+        assert_eq!(libm_remainder(0.25, TAU), 0.25);
+        // Crossing +pi keeps counting instead of jumping to -pi, both ways.
+        let past = unwrap_turns(PI - 0.1, -PI + 0.1);
+        assert!((past - (PI + 0.1)).abs() < 1e-15, "{past}");
+        let back = unwrap_turns(past, PI - 0.1);
+        assert!((back - (PI - 0.1)).abs() < 1e-15, "{back}");
+        let turns = unwrap_turns(3. * TAU + 0.2, 0.3);
+        assert!((turns - (3. * TAU + 0.3)).abs() < 1e-14, "{turns}");
+        let below = unwrap_turns(-PI + 0.05, PI - 0.05);
+        assert!((below - (-PI - 0.05)).abs() < 1e-15, "{below}");
     }
 
     #[test]

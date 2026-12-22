@@ -83,8 +83,9 @@ for (const [variant, driven, steps] of [[6, false, 400], [4, true, 60]]) {
         const { time, bodies } = robot.state();
         assert.equal(time, v[3]);
         const c = bodies[0];
+        assert.equal(v.length, 61, "every column of the row");
         near(`free ${variant} step ${v[2]}`, [...c.position, ...c.rotation, ...c.velocity, ...c.angularVelocity,
-            ...wheels.flatMap(i => bodies[i].com)], v.slice(4, 29), STEP_TOLERANCE);
+            ...wheels.flatMap(i => bodies[i].com), ...robot.motorAngles().angles.flat()], v.slice(4), STEP_TOLERANCE);
         samples++;
     }
 }

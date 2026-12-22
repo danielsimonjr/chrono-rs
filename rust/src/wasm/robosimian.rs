@@ -207,6 +207,23 @@ pub extern "C" fn robosimian_motors() -> usize {
     with_robot(|robot| Some(output(robot.motor_functions().into_iter().flatten()))).unwrap_or(0)
 }
 
+/// `GetMotorAngles` of the four limbs in rad (32 values, eight per limb in
+/// `LimbID` order), then `GetMotorOmegas` in rad/s (32 values).
+#[no_mangle]
+pub extern "C" fn robosimian_motor_angles() -> usize {
+    with_robot(|robot| {
+        let omegas = Limb::ALL.map(|limb| robot.motor_omegas(limb));
+        let omegas: Vec<[f64; 8]> = omegas.into_iter().collect::<Option<_>>()?;
+        Some(output(
+            Limb::ALL
+                .into_iter()
+                .flat_map(|limb| robot.motor_angles(limb))
+                .chain(omegas.into_iter().flatten()),
+        ))
+    })
+    .unwrap_or(0)
+}
+
 /// `DoStepDynamics(step)`: the driver update, the motor functions and one
 /// step of the robot system.
 #[no_mangle]

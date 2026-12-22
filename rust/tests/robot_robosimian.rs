@@ -276,6 +276,9 @@ fn free_values(robot: &RoboSimian) -> Vec<f64> {
         let p = bodies[robot.wheel_body(limb)].position;
         v.extend([p.x, p.y, p.z]);
     }
+    for limb in Limb::ALL {
+        v.extend(robot.motor_angles(limb));
+    }
     v
 }
 
@@ -301,7 +304,9 @@ fn free_flight(variant: f64, driven: bool, steps: usize, tolerance: f64) -> (f64
         robot.step(1e-3).unwrap();
 
         assert_eq!(robot.time(), row[3]);
-        for (i, (a, b)) in free_values(&robot).iter().zip(&row[4..]).enumerate() {
+        let values = free_values(&robot);
+        assert_eq!(values.len(), row.len() - 4, "every column of the row");
+        for (i, (a, b)) in values.iter().zip(&row[4..]).enumerate() {
             worst = worst.max((a - b).abs());
             assert!(
                 (a - b).abs() < tolerance,
@@ -432,11 +437,14 @@ fn contact_materials_match_the_cpp_override() {
 #[test]
 fn motors_follow_manual_activations() {
     // Fixed chassis, no gravity: after step n a joint angle equals the n-th activation, and a
-    // wheel speed motor turns link8 at the activated speed relative to link7.
+    // wheel speed motor turns link8 at the activated speed relative to link7. The motor angle
+    // and rate of ChLinkMotorRotation are those of the parent frame relative to the child
+    // frame: the motor function, which is the negated activation.
     let mut robot =
         RoboSimian::new(Vec3::ZERO, Quat::IDENTITY, true, ActuationMode::Speed).unwrap();
     robot.set_chassis_fixed(true);
     assert!(robot.set_gravity(Vec3::ZERO));
+    assert_eq!(robot.motor_angles(Limb::RearLeft), [0.; 8]);
     let dt = 1e-3;
     for n in 0..20 {
         let t = robot.time();
@@ -445,29 +453,8 @@ fn motors_follow_manual_activations() {
             .unwrap();
         robot.activate(Limb::FrontRight, 7, t, 2.0).unwrap();
         robot.step(dt).unwrap();
-        let joint = robot
-            .joints()
-            .iter()
-            .position(|j| j.limb == Some(Limb::RearLeft) && j.name == "joint4")
-            .unwrap();
-        let drives: Vec<_> = robot
-            .system()
-            .joints
-            .iter()
-            .filter_map(|j| match j {
-                chrono_rs::joints::Joint::Drive(d) => Some(d),
-                _ => None,
-            })
-            .collect();
-        let motors_before = robot.joints()[..joint]
-            .iter()
-            .filter(|j| j.kind != JointKind::Lock)
-            .count();
-        let angle = drives[motors_before]
-            .steering_state(robot.system().bodies())
-            .unwrap()
-            .displacement;
-        assert!((angle - 0.01 * n as f64).abs() < 1e-9, "step {n}: {angle}");
+        let angle = robot.motor_angles(Limb::RearLeft)[3];
+        assert!((angle + 0.01 * n as f64).abs() < 1e-9, "step {n}: {angle}");
         let bodies = robot.system().bodies();
         let wheel = robot.wheel_body(Limb::FrontRight);
         let axis = robot
@@ -480,5 +467,12 @@ fn motors_follow_manual_activations() {
             .rotate(Vec3::Z);
         let spin = (bodies[wheel].angular_velocity - bodies[wheel - 1].angular_velocity).dot(axis);
         assert!((spin - 2.0).abs() < 1e-6, "step {n}: wheel {spin}");
+        let omega = robot.motor_omegas(Limb::FrontRight).unwrap()[7];
+        assert!((omega + spin).abs() < 1e-12, "step {n}: omega {omega}");
+        let wheel_angle = robot.motor_angles(Limb::FrontRight)[7];
+        assert!(
+            (wheel_angle + 2.0 * dt * (n + 1) as f64).abs() < 1e-6,
+            "step {n}: wheel angle {wheel_angle}"
+        );
     }
 }
