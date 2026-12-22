@@ -61,6 +61,7 @@ const near = (a, e, what) => {
 };
 for (let c = 0; c < 34; c++) {
     const t = await build(c);
+    t.setCompiledQuirks(true);  // the table holds the compiled mesh and curves
     const mesh = t.mesh(), curves = t.curves(), s = t.summary();
     for (const r of rows.filter(r => r[0] === c)) {
         const what = `case ${c} kind ${r[1]} index ${r[2]}`;
@@ -95,5 +96,11 @@ t.initialize({ iri: 2.21 * Math.sqrt(5), correlation: false });
 const before = t.query(12.3, -0.7);
 assert.throws(() => t.initialize({ preset: 3, trackWidth: 0 }), RangeError);
 assert.deepEqual(t.query(12.3, -0.7), before);
+// The default mesh carries the height offset.
+const lifted = await createRandomSurfaceTerrain(module, { length: 20, height: 0.5 });
+lifted.initialize({ unevenness: 1e-4, correlation: false });
+const v = lifted.mesh().vertices[300];
+assert.ok(Math.abs(lifted.query(v[0], v[1]).height - v[2]) < 1e-14);
+assert.equal(lifted.curves().length, 201);
 const quirky = await createRandomSurfaceTerrain(module, { length: 30, compiledQuirks: true });
 assert.throws(() => quirky.initialize({ unevenness: 3e-6, correlation: true }), RangeError);

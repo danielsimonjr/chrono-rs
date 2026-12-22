@@ -2947,7 +2947,8 @@ console.log(road.summary().rms); // detrended RMS of both tracks, metres
 
 - `initialize` takes `{preset}` (a `SurfaceType` name or index), `{unevenness, waviness}` (m³, clamped to classes A to H) or `{iri}` (mm/m), with optional `trackWidth` and `correlation`. Correlation applies to classes A to E.
 - `mesh()` returns the `GenerateMesh` vertices, normals and faces, and `curves()` the boundary knots of the LINES visualization.
-- Each generation starts a new spectrum. `compiledQuirks: true` reproduces the compiled class instead: spectral lines accumulate across generations, and the correlated unevenness overload uses the previously stored unevenness and waviness.
+- `mesh()` vertices and `curves()` knots include the height offset; the left curve lies on the +Y edge, with one knot per node.
+- Each generation starts a new spectrum, and FLAT clears the RMS and IRI. `compiledQuirks: true` (or `setCompiledQuirks(true)`) reproduces the compiled class instead: spectral lines accumulate across generations, the correlated unevenness overload uses the previously stored unevenness and waviness, FLAT keeps the old statistics, and the mesh and curves drop the offset (the curves also swap sides and drop the end node).
 
 Native Rust provides `terrain::RandomSurface`. `rust/tests/terrain_random_surface.{rs,mjs}` replay 34 terrains from `src/tests/rust/terrain-random-surface.sh`.
 

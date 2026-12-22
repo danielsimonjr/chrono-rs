@@ -150,6 +150,8 @@ pub struct RandomSurfaceMesh {
 /// arguments; [RandomSurface::set_compiled_quirks] reproduces the compiled
 /// class, which appends spectral lines on every generation and lets the
 /// correlated overload read the previously stored unevenness and waviness.
+/// The FLAT preset then keeps the earlier RMS and IRI, and [RandomSurface::mesh]
+/// and [RandomSurface::curves] return the compiled geometry.
 #[derive(Clone, Debug)]
 pub struct RandomSurface {
     height: f64,
@@ -219,7 +221,9 @@ impl RandomSurface {
     /// Reproduce the compiled class on later generations: spectral lines
     /// accumulate across calls, and the correlated unevenness overload uses
     /// the stored unevenness and waviness, rejecting the call while none is
-    /// stored (the compiled class reads uninitialised members there).
+    /// stored (the compiled class reads uninitialised members there). The
+    /// FLAT preset keeps the previous RMS and IRI. The mesh and curves omit
+    /// the height offset, and the curves swap sides and drop the last node.
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.quirks = on;
     }
@@ -244,6 +248,9 @@ impl RandomSurface {
                 coherence.map(|[w, p, a]| [track_width, w, p, a]),
             );
             next.apply_amplitudes();
+        } else if !self.quirks {
+            next.rms = 0.0;
+            next.iri = None;
         }
         next.polynomials();
         *self = next;
@@ -451,8 +458,10 @@ impl RandomSurface {
         self.nx
     }
 
-    /// `GenerateMesh`: node grid relative to the zero offset (as in the
-    /// compiled class) with per-vertex normals from [RandomSurface::normal].
+    /// `GenerateMesh`: node grid with per-vertex normals from
+    /// [RandomSurface::normal]. Vertices include the height offset, so the
+    /// mesh coincides with [RandomSurface::height]; with compiled quirks they
+    /// do not (RandomSurfaceTerrain.cpp:475).
     pub fn mesh(&self) -> Option<RandomSurfaceMesh> {
         if self.coef.is_empty() {
             return None;
@@ -462,7 +471,8 @@ impl RandomSurface {
         for (i, row) in self.q.iter().enumerate() {
             let x = DX * i as f64;
             for (&y, &z) in self.y.iter().zip(row) {
-                vertices.push(Vec3::new(x, y, z));
+                let offset = if self.quirks { 0.0 } else { self.height };
+                vertices.push(Vec3::new(x, y, z + offset));
                 normals.push(self.normal(x, y)?);
             }
         }
@@ -481,23 +491,24 @@ impl RandomSurface {
         })
     }
 
-    /// `GenerateCurves`: knots of the right-side (knot 1) and left-side
-    /// (knot 5) boundary curves, one per cell, as `(left, right)` pairs.
-    /// The compiled class stores knot 1 as its left curve.
+    /// `GenerateCurves`: lane boundary knots as `(left, right)` pairs, the
+    /// left curve on the positive-Y track edge (knot 5) and the right one on
+    /// knot 1, one pair per node including the end, with the height offset.
+    /// Compiled quirks give the C++ curves (RandomSurfaceTerrain.cpp:441-443):
+    /// knot 1 as the left curve, no end node and no offset.
     pub fn curves(&self) -> Option<Vec<(Vec3, Vec3)>> {
         if self.coef.is_empty() {
             return None;
         }
-        let np = (self.xmax / DX) as usize;
+        let (count, left, right, offset) = if self.quirks {
+            ((self.xmax / DX) as usize, 1, 5, 0.0)
+        } else {
+            (self.nx, 5, 1, self.height)
+        };
+        let knot = |i: usize, j: usize| Vec3::new(i as f64 * DX, self.y[j], self.q[i][j] + offset);
         Some(
-            (0..np)
-                .map(|i| {
-                    let x = i as f64 * DX;
-                    (
-                        Vec3::new(x, self.y[1], self.q[i][1]),
-                        Vec3::new(x, self.y[5], self.q[i][5]),
-                    )
-                })
+            (0..count)
+                .map(|i| (knot(i, left), knot(i, right)))
                 .collect(),
         )
     }
@@ -562,6 +573,51 @@ mod tests {
     }
 
     #[test]
+    fn correlated_overload_matches_the_correlated_presets() {
+        use RandomSurfacePreset::*;
+        let cases = [
+            (1e-6, IsoACorr),
+            (4e-6, IsoBCorr),
+            (16e-6, IsoCCorr),
+            (64e-6, IsoDCorr),
+            (256e-6, IsoECorr),
+        ];
+        for (unevenness, preset) in cases {
+            let mut a = RandomSurface::new(64.0, 4.0, 0.0, 0.8).unwrap();
+            a.initialize(unevenness, 2.0, 1.7, true).unwrap();
+            let mut b = RandomSurface::new(64.0, 4.0, 0.0, 0.8).unwrap();
+            b.initialize_preset(preset, 1.7).unwrap();
+            assert_eq!(a.mesh(), b.mesh());
+            assert_eq!((a.rms(), a.iri()), (b.rms(), b.iri()));
+        }
+    }
+
+    #[test]
+    fn mesh_and_curves_follow_the_offset_surface() {
+        let mut t = RandomSurface::new(30.0, 4.0, 0.25, 0.8).unwrap();
+        t.initialize(2e-4, 2.0, 2.0, false).unwrap();
+        let mesh = t.mesh().unwrap();
+        for (v, n) in mesh.vertices.iter().zip(&mesh.normals).step_by(13) {
+            assert!((t.height(v.x, v.y).unwrap() - v.z).abs() < 1e-14);
+            assert_eq!(Some(*n), t.normal(v.x, v.y));
+        }
+        let curves = t.curves().unwrap();
+        assert_eq!(curves.len(), t.nodes());
+        let (left, right) = curves[t.nodes() - 1];
+        assert_eq!((left.x, left.y, right.y), (30.0, 1.8, -1.8));
+        assert!((left.z - 0.25).abs() < 1e-15);
+        let (l, r) = curves[77];
+        assert!((t.height(l.x, l.y).unwrap() - l.z).abs() < 1e-14);
+        assert!((t.height(r.x, r.y).unwrap() - r.z).abs() < 1e-14);
+        t.set_compiled_quirks(true);
+        assert!((t.mesh().unwrap().vertices[200].z - (mesh.vertices[200].z - 0.25)).abs() < 1e-15);
+        let compiled = t.curves().unwrap();
+        assert_eq!(compiled.len(), t.nodes() - 1);
+        assert_eq!(compiled[77].0.y, -1.8);
+        assert!((compiled[77].1.z - (l.z - 0.25)).abs() < 1e-15);
+    }
+
+    #[test]
     fn flat_preset_is_level_and_nodes_interpolate() {
         let mut t = RandomSurface::new(20.0, 3.0, -0.25, 0.6).unwrap();
         t.initialize_preset(RandomSurfacePreset::Flat, 2.0).unwrap();
@@ -572,10 +628,18 @@ mod tests {
         // Bilinear patches reproduce node heights; the lane centre stays flat.
         let mesh = t.mesh().unwrap();
         let node = mesh.vertices[7 * 123 + 1];
-        assert!((t.height(node.x, node.y).unwrap() + 0.25 - node.z).abs() < 1e-14);
+        assert!((t.height(node.x, node.y).unwrap() - node.z).abs() < 1e-14);
         assert!((t.height(12.34, 0.0).unwrap() + 0.25).abs() < 1e-14);
         assert_eq!(mesh.faces.len(), 12 * (t.nodes() - 1));
         // IRI 2.21·sqrt(Φ·1e6) for waviness 2.
         assert!((t.iri().unwrap() - 2.21 * 50f64.sqrt()).abs() < 1e-12);
+        // FLAT after a rough surface is level with no roughness statistics.
+        let rms = t.rms();
+        t.initialize_preset(RandomSurfacePreset::Flat, 2.0).unwrap();
+        assert_eq!((t.rms(), t.iri()), (0.0, None));
+        t.set_compiled_quirks(true);
+        t.initialize(5e-5, 2.0, 2.0, false).unwrap();
+        t.initialize_preset(RandomSurfacePreset::Flat, 2.0).unwrap();
+        assert!(t.rms() > rms && t.iri().is_some());
     }
 }

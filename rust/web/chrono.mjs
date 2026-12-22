@@ -8929,6 +8929,10 @@ export async function createRandomSurfaceTerrain(source, options = {}) {
         initialize(spec) {
             generate(spec);
         },
+        // Compiled behaviour of later generations, mesh() and curves().
+        setCompiledQuirks(on) {
+            check(typeof on === "boolean" && wasm.random_surface_compiled_quirks(on));
+        },
         summary() {
             const [lines, rms, iri, fftSize, nodes, friction] = geometryResult(wasm, wasm.random_surface_summary());
             return { lines, rms, iri: Number.isNaN(iri) ? undefined : iri, fftSize, nodes, friction };
@@ -8947,7 +8951,7 @@ export async function createRandomSurfaceTerrain(source, options = {}) {
                 faces: Array.from({ length: nf }, (_, i) => Array.from(data.subarray(2 + 6 * nv + 3 * i, 5 + 6 * nv + 3 * i))),
             };
         },
-        // Boundary knots as [left, right] point pairs.
+        // Boundary knots as [left, right] point pairs, left on +Y.
         curves() {
             const data = geometryResult(wasm, wasm.random_surface_curves());
             return Array.from({ length: data.length / 6 }, (_, i) =>

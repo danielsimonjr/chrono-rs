@@ -105,7 +105,9 @@ fn replays_the_compiled_random_surface_terrain() {
     assert_eq!(rows.len(), 9959);
     let (mut err, mut count) = (0.0f64, 0usize);
     for c in 0..34 {
-        let t = build(c);
+        let mut t = build(c);
+        // The table holds the compiled mesh and curves (no height offset).
+        t.set_compiled_quirks(true);
         let mesh = t.mesh().unwrap();
         let curves = t.curves().unwrap();
         for r in rows.iter().filter(|r| r[0] == c as f64) {
