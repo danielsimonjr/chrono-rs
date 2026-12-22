@@ -514,6 +514,7 @@ pub extern "C" fn mesh_self_contacts(nv: usize, nt: usize, sweep_radius: f64) ->
 }
 
 mod dem;
+mod exchange;
 mod driveline;
 mod driving;
 mod profiler;
