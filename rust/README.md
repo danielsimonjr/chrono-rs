@@ -6534,6 +6534,34 @@ const vtk = grid.fieldVtk(values, "temperature_K", "heat_flux_W_m2", -2);
 - `grid.gradients(values, bary)` samples each cell at the specified four barycentric coordinates, defaulting to its centroid. `fieldVtk` writes point values and scaled centroid gradients. Its default scale of −1 gives the electric field. Use negative conductivity for heat flux.
 - Native Rust exposes `field::Field::new`, `Field::solve`, `diffusion::gradient` and the `MeshData` methods `surface_flux`, `quadratic_surface_flux` and `field_vtk`.
 
+### Continuum stress materials
+
+`field::stress::StressMaterial` holds the stress laws of the multiphysics
+framework (ChMaterial3DStress): St Venant–Kirchhoff, Neo-Hookean, Ogden,
+the linear and Newtonian viscous laws and parallel sums of two laws. Each
+maps a deformation gradient F, and for viscous laws the spatial velocity
+gradient l, to the second Piola–Kirchhoff stress in Pa, Voigt order
+xx, yy, zz, yz, xz, xy. `tangent` returns C (dS = C dE) and the damping
+tangent D (dS = D dĖ) on engineering strain. `energy` returns the strain
+energy density of the hyperelastic laws, which the C++ classes lack; a unit
+test differentiates it against the stress. det F ≤ 0, ν outside (−1, 0.5),
+an Ogden term with μα ≤ 0, more than 64 Ogden terms and a missing l for a
+viscous law are rejected. `thermoelastic` evaluates its stress through the
+St Venant law.
+
+```js
+const { evaluate } = await createFieldStressMaterial(wasmBytes);
+const r = evaluate({ kind: "neohookean", young: 1e6, poisson: 0.45 },
+    [[1.1, 0.2, 0], [0, 0.95, 0], [0, 0, 1.05]]);
+// r.stress, r.C, r.D, r.differenceTangent, r.energy
+```
+
+`compiledQuirks` reproduces two compiled defects: the P-wave modulus of
+ChMaterial3DStressStVenant and ChMaterial3DStressNeoHookean multiplies by
+(1 − 2ν) instead of dividing, and their constructors ignore the density
+argument. The [field-materials](PARITY.md) replay compares 19,152 values
+natively and through WebAssembly.
+
 ### Natural frequencies and transient motion
 
 Run `node modes.mjs > modes.csv` from the extracted package to compare a 36-degree-of-freedom cantilever, its first vibration mode and the analytical solution. The two-metre beam starts with a 10 mm tip displacement in the first bending mode. That initial shape excites only the retained mode. For general loads, compare results with increasing mode counts to check convergence.

@@ -313,6 +313,7 @@ field-curved.csv	field-curved		field-curved.csv
 field-electrostatics.csv	field-electrostatics		field-electrostatics.csv
 field-plasticity.csv	field-plasticity		field-plasticity.csv
 field-thermal.csv	field-thermal		field-thermal.csv
+field-materials.csv	field-materials		cpp.csv
 field-thermoelastic.csv	field-thermoelastic		field-thermoelastic.csv
 fluid-piston.csv	fluid-piston		fluid-piston.csv
 fluid-tank.csv	fluid-piston	--tank	fluid-tank.csv

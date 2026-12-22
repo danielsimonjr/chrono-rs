@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 pub use crate::diffusion::CapacityMode;
 mod electrodes;
+pub mod stress;
 pub use electrodes::{electrostatics, ElectrostaticSolution};
 
 #[derive(Clone, Debug)]

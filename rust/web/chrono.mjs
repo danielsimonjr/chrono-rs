@@ -12707,6 +12707,68 @@ export async function createPolarDecomposition(source) {
     };
 }
 
+// Stress materials of the multiphysics FEA framework (ChMaterial3DStress):
+// St Venant, Neo-Hookean, Ogden, linear and Newtonian viscous laws and
+// parallel sums. A material is {kind: "stvenant" | "neohookean", young,
+// poisson, density}, {kind: "ogden", kappa, terms: [[mu, alpha], ...]},
+// {kind: "viscolinear" | "visconewton", volumetric, deviatoric} or
+// {kind: "parallel", a, b}. evaluate(material, F, l) takes F and the spatial
+// velocity gradient l as three rows each (l only for viscous laws) and returns
+// the PK2 stress in Voigt order xx, yy, zz, yz, xz, xy (Pa), the tangents C and
+// D on engineering strain, the forward-difference tangent (null unless
+// hyperelastic), the energy density (null unless hyperelastic), whether l is
+// needed and the density. compiledQuirks keeps the compiled density of 1000
+// kg/m^3 and the compiled P-wave modulus.
+export async function createFieldStressMaterial(source) {
+    const wasm = await instantiate(source);
+    const rows = (m, name) => (check(Array.isArray(m) && m.length === 3 && m.every(r => r?.length === 3), name),
+        m.flatMap(r => Array.from(r)));
+    const encode = (m, depth = 0) => {
+        check(m && typeof m === "object" && depth <= 8);
+        switch (m.kind) {
+        case "stvenant": case "neohookean":
+            return [m.kind === "stvenant" ? 1 : 2, m.young, m.poisson, m.density ?? 1000];
+        case "ogden":
+            check(Array.isArray(m.terms) && m.terms.length <= 64 && m.terms.every(t => t?.length === 2));
+            return [3, m.kappa, m.terms.length, ...m.terms.flat()];
+        case "viscolinear": case "visconewton":
+            return [m.kind === "viscolinear" ? 4 : 5, m.volumetric, m.deviatoric];
+        case "parallel":
+            return [6, ...encode(m.a, depth + 1), ...encode(m.b, depth + 1)];
+        default:
+            check(false, "material kind");
+        }
+    };
+    const matrix = (d, at) => Array.from({length: 6}, (_, i) => Array.from(d.slice(at + 6 * i, at + 6 * i + 6)));
+    return {
+        evaluate(material, F, l, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            const values = [...encode(material), ...rows(F, "F"),
+                ...(l === undefined || l === null ? [0] : [1, ...rows(l, "l")])];
+            check(values.length <= 4096 && values.every(v => typeof v === "number"));
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_stress_evaluate(compiledQuirks));
+            return { stress: Array.from(d.slice(0, 6)), C: matrix(d, 6), D: matrix(d, 42),
+                differenceTangent: Number.isNaN(d[78]) ? null : matrix(d, 78),
+                energy: Number.isNaN(d[114]) ? null : d[114],
+                needsVelocityGradient: d[115] === 1, density: d[116] };
+        },
+        // G, lambda, K, P-wave modulus and density; with shear > 0 also the
+        // Poisson ratio and lambda after SetShearModulus(shear).
+        moduli({ young, poisson, density = 1000, shear = 0 }, { compiledQuirks = false } = {}) {
+            check([young, poisson, density, shear].every(Number.isFinite) && typeof compiledQuirks === "boolean");
+            const d = geometryResult(wasm, wasm.field_elastic_moduli(young, poisson, density, shear, compiledQuirks));
+            const out = { shear: d[0], lameFirst: d[1], bulk: d[2], pWave: d[3], density: d[4] };
+            return d.length > 5 ? { ...out, poisson: d[5], lameFirstAfterShear: d[6] } : out;
+        },
+        // SetAsEquivalentNeoHookean: Ogden terms [[mu, alpha], ...] and kappa.
+        ogdenEquivalent(young, poisson) {
+            const d = geometryResult(wasm, wasm.field_ogden_equivalent(young, poisson));
+            return { terms: [[d[0], d[2]], [d[1], d[3]]], kappa: d[4] };
+        },
+    };
+}
+
 export async function createSpring(source) {
     const wasm = await instantiate(source);
     const pair = p => (check(Array.isArray(p) && p.length === 2 && p.every(v => v?.length === 3 && Array.from(v).every(Number.isFinite))), p.flat());
