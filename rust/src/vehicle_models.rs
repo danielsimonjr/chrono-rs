@@ -17,6 +17,12 @@
 //! `hmmwv/tire/HMMWV_FialaTire.json` has 7500 N.s/m and a curve to 0.08 m.
 //!
 //! The Pac02 classes load a TIR file of `data/vehicle`; [tir] returns its text.
+//!
+//! The descriptions leave out what the C++ classes also hold: the chassis
+//! contact shapes and their material, the `use_mesh` option of the rigid tires,
+//! the collision cylinder that `HMMWV_Wheel` adds to the spindle for the rim,
+//! and the visualization meshes. Suspensions, steering and drivelines have no
+//! description; the files of `data/vehicle` give them.
 
 /// The tables, one row per key: vehicle, class, key path with `|` between
 /// object levels, kind (`s` string, `n` number, `v` numeric array, `t`
@@ -183,6 +189,9 @@ mod tests {
     fn every_class_renders() {
         let names = classes();
         assert_eq!(names.len(), 28);
+        // [rows] skips a line that it cannot split, so count the lines.
+        let lines: usize = TABLES.iter().map(|t| t.lines().count()).sum();
+        assert_eq!(rows().count(), lines);
         for (_, class) in names {
             let text = json(class).unwrap();
             assert!(text.starts_with(&format!("{{\"Name\":\"{class}\",\"Type\":\"")));
@@ -193,6 +202,7 @@ mod tests {
     fn unknown_names_are_rejected() {
         assert_eq!(json("HMMWV_Unknown"), None);
         assert_eq!(json(""), None);
+        assert_eq!(json("Wheel"), None);
         assert_eq!(tir("hmmwv/tire/missing.tir"), None);
         assert!(tir("sedan/tire/Sedan_Pac02Tire.tir").is_some());
     }
@@ -219,6 +229,8 @@ mod tests {
         let leaf = |p: &'static str| (p.split('|').collect::<Vec<_>>(), "1".to_owned());
         assert_eq!(object(&[leaf("a"), leaf("a|b")], 0), None);
         assert_eq!(object(&[leaf("a"), leaf("b"), leaf("a")], 0), None);
+        assert_eq!(object(&[leaf("a"), leaf("a")], 0), None);
+        assert_eq!(object(&[leaf("a\"b")], 0), None);
         assert_eq!(
             object(&[leaf("a|b"), leaf("c")], 0).unwrap(),
             "{\"a\":{\"b\":1},\"c\":1}"
