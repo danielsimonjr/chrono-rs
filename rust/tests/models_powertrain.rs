@@ -4,7 +4,8 @@
 //! 2 CityBus), step, drive mode (0 forward, 1 neutral, 2 reverse), throttle,
 //! driveshaft speed [rad/s], then gear, gear ratio, motorshaft speed [rad/s],
 //! engine torque [N.m] and driveshaft torque [N.m]. Each pair is built from its
-//! descriptions in [chrono_rs::vehicle_models].
+//! descriptions in [chrono_rs::vehicle_models]. models-powertrain-shift.csv holds
+//! rows 1e-9 (relative) on each side of every shift point.
 //!
 //! Tolerance, declared before the comparison: 1e-11 relative to max(1, |value|).
 //! The descriptions hold speeds in RPM, as the templates read them, so the
@@ -27,9 +28,8 @@ fn powertrain(prefix: &str) -> ConfiguredPowertrain {
     ConfiguredPowertrain::from_json(&engine, &gearbox).unwrap()
 }
 
-#[test]
-fn model_powertrains_match_cpp() {
-    let text = include_str!("models-powertrain.csv");
+// Replay a table and return the number of forward gear changes.
+fn replay(text: &str) -> usize {
     let mut worst = 0_f64;
     let mut variant = usize::MAX;
     let mut seen = Vec::new();
@@ -73,12 +73,23 @@ fn model_powertrains_match_cpp() {
         }
     }
     assert_eq!(seen, vec![0, 1, 2]);
-    // The sweep shifts up and down through the forward gears of all three.
-    assert!(shifts >= 30, "{shifts} shifts");
     eprintln!(
         "{} rows, {shifts} shifts, largest relative error {worst:e}",
         text.lines().count()
     );
+    shifts
+}
+
+#[test]
+fn model_powertrains_match_cpp() {
+    // The sweep shifts up and down through the forward gears of all three.
+    assert_eq!(replay(include_str!("models-powertrain.csv")), 70);
+}
+
+#[test]
+fn model_shift_points_match_cpp() {
+    // Five upshifts and five downshifts of each gearbox.
+    assert_eq!(replay(include_str!("models-powertrain-shift.csv")), 30);
 }
 
 #[test]

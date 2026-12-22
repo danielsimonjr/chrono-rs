@@ -395,6 +395,7 @@ mixed-emitter.csv	mixed-emitter		cpp.csv
 modal-ffrf.csv	modal-ffrf		cpp.csv
 modal-slew.csv	modal-slew		cpp.csv
 models-parts.csv	models-parts		parts.csv
+models-powertrain-shift.csv	models-powertrain		shift.csv
 models-powertrain.csv	models-powertrain		powertrain.csv
 models-tires-deep.csv	models-tires		deep.csv
 models-tires-mount.csv	models-tires		mount.csv

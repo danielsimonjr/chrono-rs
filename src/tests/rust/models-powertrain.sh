@@ -12,8 +12,10 @@
 #    forward, 1 neutral, 2 reverse), throttle, driveshaft speed [rad/s], then
 #    after Synchronize: gear, gear ratio, motorshaft speed [rad/s], engine
 #    torque [N.m] and driveshaft torque [N.m].
+#  - shift.csv: the same columns with the engine speed 1e-9 (relative) below and
+#    above each upshift point, then above and below each downshift point.
 #  - roundtrip.csv: per variant, the largest difference, relative to
-#    max(1, |value|), between the sweep of the classes and the sweep of the C++
+#    max(1, |value|), between the rows of the classes and the rows of the C++
 #    JSON templates built from the exported keys.
 # The program reads private members of the compiled objects, so it is built
 # with -fno-access-control. The build needs Chrono_vehicle; the model sources
@@ -111,13 +113,36 @@ static std::vector<Row> sweep(double top) {
     return rows;
 }
 
-static std::string run(int variant, std::shared_ptr<ChEngine> e, std::shared_ptr<ChAutomaticTransmission> t, double top) {
+// Two rows on each side of every shift point. The gearbox compares the engine
+// speed of the row before, so the second row past a point has the new gear.
+static std::vector<Row> probe(const ChAutomaticTransmissionSimpleMap& t) {
+    std::vector<Row> rows;
+    const int gears = int(t.m_shift_points.size());
+    auto hold = [&](int gear, double speed) {
+        for (int i = 0; i < 2; i++)
+            rows.push_back({0, 0.5, t.m_gear_ratios[gear] * speed});
+    };
+    for (int g = 1; g < gears; g++) {
+        hold(g, t.m_shift_points[g - 1].second * (1 - 1e-9));
+        hold(g, t.m_shift_points[g - 1].second * (1 + 1e-9));
+    }
+    for (int g = gears; g > 1; g--) {
+        hold(g, t.m_shift_points[g - 1].first * (1 + 1e-9));
+        hold(g, t.m_shift_points[g - 1].first * (1 - 1e-9));
+    }
+    return rows;
+}
+
+static std::string run(int variant,
+                       std::shared_ptr<ChEngine> e,
+                       std::shared_ptr<ChAutomaticTransmission> t,
+                       const std::vector<Row>& rows) {
     auto p = chrono_types::make_shared<ChPowertrainAssembly>(e, t);
     p->Initialize(nullptr);
     std::ostringstream o;
     o << std::setprecision(17);
     int step = 0;
-    for (const Row& r : sweep(top)) {
+    for (const Row& r : rows) {
         t->SetDriveMode(r.mode == 0   ? ChAutomaticTransmission::DriveMode::FORWARD
                         : r.mode == 1 ? ChAutomaticTransmission::DriveMode::NEUTRAL
                                       : ChAutomaticTransmission::DriveMode::REVERSE);
@@ -142,6 +167,7 @@ static double difference(const std::string& a, const std::string& b) {
 int main(int, char** argv) {
     const std::string dir = argv[1];
     std::ofstream table(dir + "/models.tsv"), csv(dir + "/powertrain.csv"), trip(dir + "/roundtrip.csv");
+    std::ofstream shift(dir + "/shift.csv");
     trip << std::setprecision(17);
     int variant = 0;
     auto pair = [&](const std::string& vehicle, auto engine_class, auto gearbox_class, const std::string& en,
@@ -154,14 +180,21 @@ int main(int, char** argv) {
         de.tsv(table);
         dt.tsv(table);
         const double top = e->GetMaxEngineSpeed() * t->m_gear_ratios.back();
-        const std::string a = run(variant, std::make_shared<decltype(engine_class)>("engine"),
-                                  std::make_shared<decltype(gearbox_class)>("transmission"), top);
         std::ofstream(dir + "/engine.json") << de.json();
         std::ofstream(dir + "/transmission.json") << dt.json();
-        const std::string b = run(variant, std::make_shared<EngineSimpleMap>(dir + "/engine.json"),
-                                  std::make_shared<AutomaticTransmissionSimpleMap>(dir + "/transmission.json"), top);
-        csv << a;
-        trip << variant++ << ',' << vehicle << ',' << difference(a, b) << '\n';
+        double worst = 0;
+        auto both = [&](std::ostream& out, const std::vector<Row>& rows) {
+            const std::string a = run(variant, std::make_shared<decltype(engine_class)>("engine"),
+                                      std::make_shared<decltype(gearbox_class)>("transmission"), rows);
+            const std::string b =
+                run(variant, std::make_shared<EngineSimpleMap>(dir + "/engine.json"),
+                    std::make_shared<AutomaticTransmissionSimpleMap>(dir + "/transmission.json"), rows);
+            out << a;
+            worst = std::max(worst, difference(a, b));
+        };
+        both(csv, sweep(top));
+        both(shift, probe(*t));
+        trip << variant++ << ',' << vehicle << ',' << worst << '\n';
     };
     pair("hmmwv", hmmwv::HMMWV_EngineSimpleMap("e"), hmmwv::HMMWV_AutomaticTransmissionSimpleMap("t"),
          "HMMWV_EngineSimpleMap", "HMMWV_AutomaticTransmissionSimpleMap");
@@ -171,7 +204,7 @@ int main(int, char** argv) {
          "CityBus_EngineSimpleMap", "CityBus_AutomaticTransmissionSimpleMap");
     std::remove((dir + "/engine.json").c_str());
     std::remove((dir + "/transmission.json").c_str());
-    if (!table || !csv || !trip)
+    if (!table || !csv || !trip || !shift)
         throw std::runtime_error("failed to write the outputs");
 }
 CPP
