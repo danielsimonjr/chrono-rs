@@ -34,6 +34,11 @@ impl Reader<'_> {
         let v = self.number()?;
         (v >= 0. && v.fract() == 0. && v <= limit as f64).then_some(v as usize)
     }
+    /// A count of items of `width` numbers each that the rest of the input can hold.
+    fn items(&mut self, width: usize) -> Option<usize> {
+        let limit = (self.0.len().saturating_sub(1)) / width;
+        self.count(limit)
+    }
     /// A body index below `bodies`, or `None` for -1.
     fn body(&mut self, bodies: usize) -> Option<Option<usize>> {
         let v = self.number()?;
@@ -157,7 +162,7 @@ fn run_contact_manager(input: &[f64]) -> Option<Vec<f64>> {
         }
         manager.monitor_contacts(add as u32);
         let time = r.number()?;
-        let count = r.count(1 << 20)?;
+        let count = r.items(24)?;
         let mut contacts = Vec::with_capacity(count);
         for _ in 0..count {
             contacts.push(track::ReportedContact {
@@ -220,7 +225,7 @@ fn run_collision_manager(input: &[f64]) -> Option<Vec<f64>> {
     let mut r = Reader(input);
     let [idler, wheel, ground] = kinds(&mut r)?;
     let mut manager = track::TrackCollisionManager::new(idler, wheel, ground)?;
-    let bodies = r.count(1 << 20)?;
+    let bodies = r.items(5)?;
     let mut tags = Vec::with_capacity(bodies);
     let mut rotations = Vec::with_capacity(bodies);
     for _ in 0..bodies {
@@ -231,7 +236,7 @@ fn run_collision_manager(input: &[f64]) -> Option<Vec<f64>> {
     let mut out = Vec::new();
     while !r.done() {
         manager.reset();
-        let count = r.count(1 << 20)?;
+        let count = r.items(12)?;
         for _ in 0..count {
             let c = collision(&mut r, bodies)?;
             let (a, b) = (c.body_a, c.body_b);
@@ -289,11 +294,11 @@ pub extern "C" fn track_custom_contact_forces() -> usize {
 fn run_custom_forces(input: &[f64]) -> Option<Vec<f64>> {
     let mut r = Reader(input);
     let kinds = kinds(&mut r)?;
-    let bodies = r.count(1 << 20)?;
+    let bodies = r.items(1)?;
     let fixed = (0..bodies)
         .map(|_| Some(r.count(1)? == 1))
         .collect::<Option<Vec<_>>>()?;
-    let counts = [r.count(1 << 20)?, r.count(1 << 20)?, r.count(1 << 20)?];
+    let counts = [r.items(12)?, r.items(12)?, r.items(12)?];
     let mut lists = [Vec::new(), Vec::new(), Vec::new()];
     for (list, count) in lists.iter_mut().zip(counts) {
         for _ in 0..count {

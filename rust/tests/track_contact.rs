@@ -401,3 +401,16 @@ fn missing_shoe_and_rejections() {
     // Without collection there is no text.
     assert!(manager.write_contacts().is_none());
 }
+
+#[test]
+fn parts_must_be_distinct_bodies() {
+    let (mut parts, frames) = rig_parts();
+    parts.idler[0] = Some(0);
+    let mut manager = TrackContactManager::new();
+    manager.monitor_contacts(flag::ALL);
+    let before = manager.clone();
+    assert!(manager
+        .process_vehicle(0., &parts, &frames, &[contact(0, 9)])
+        .is_none());
+    assert_eq!(manager, before);
+}

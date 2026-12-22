@@ -227,7 +227,8 @@ impl TrackContactManager {
     /// `Process(ChTrackedVehicle*)`: read the contacts of a vehicle at `time` in s.
     /// `frames` holds the pose of each body by index, for the local points of a row.
     /// `None`, with the state unchanged, when a part or a contact names a body
-    /// without a frame.
+    /// without a frame or two monitored parts name the same body (in Chrono they
+    /// are distinct bodies).
     pub fn process_vehicle(
         &mut self,
         time: f64,
@@ -300,7 +301,17 @@ impl TrackContactManager {
             .chain(captured.idler.iter().flatten().copied())
             .chain(captured.shoe.iter().flatten().copied())
             .chain(contacts.iter().flat_map(|c| [c.body_a, c.body_b]));
+        let mut parts: Vec<usize> = [captured.chassis]
+            .into_iter()
+            .chain(captured.sprocket.iter().flatten().copied())
+            .chain(captured.idler.iter().flatten().copied())
+            .chain(captured.shoe.iter().flatten().copied())
+            .collect();
+        let count = parts.len();
+        parts.sort_unstable();
+        parts.dedup();
         let ok = time.is_finite()
+            && parts.len() == count
             && named.into_iter().all(|id| id < frames.len())
             && contacts.iter().all(|c| {
                 [c.point_a, c.point_b, c.force, c.torque]

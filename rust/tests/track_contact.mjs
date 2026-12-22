@@ -5,6 +5,14 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
 
+// Keep the instance, to call the raw exports and read the memory size.
+let instance;
+const instantiate = WebAssembly.instantiate.bind(WebAssembly);
+WebAssembly.instantiate = async (...a) => {
+    const r = await instantiate(...a);
+    instance = r instanceof WebAssembly.Instance ? r : r.instance;
+    return r;
+};
 const world = await createSystem(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const rows = (await readFile(new URL("track-contact.csv", import.meta.url), "utf8"))
@@ -93,3 +101,31 @@ assert.throws(() => world.trackCollisionManager({ idler: true }, bodies,
 assert.throws(() => world.trackContactManager({ frames, parts }, [{ time: NaN, contacts: [] }]));
 assert.throws(() => world.trackContactManager({ frames: frames.slice(0, 3), parts }, [{ time: 0, contacts: [] }]));
 console.log("track contact rejections: ok");
+
+// Hostile sizes through the raw exports: a count that the input cannot hold must not reserve memory, and parts must
+// name distinct bodies, so that one contact is stored at most twice.
+{
+    const ex = instance.exports;
+    const raw = (name, numbers) => {
+        const offset = ex.mesh_values(numbers.length) >>> 0;
+        new Float64Array(ex.memory.buffer, offset, numbers.length).set(numbers);
+        const before = ex.memory.buffer.byteLength;
+        const n = ex[name]();
+        return { n, grown: ex.memory.buffer.byteLength - before };
+    };
+    const MiB = 2 ** 20;
+    const frame = [0, 0, 0, 1, 0, 0, 0];
+    let r = raw("track_contact_manager", [0, 0, 0, 0, 1, ...frame, 0, -1, -1, -1, -1, 0, 0, 0, 0, 2 ** 20]);
+    assert.ok(r.n === 0 && r.grown < 8 * MiB, `contact count: ${r.n} numbers, ${r.grown / MiB} MiB`);
+    r = raw("track_collision_manager", [1, 0, 0, 2 ** 20]);
+    assert.ok(r.n === 0 && r.grown < 8 * MiB, `body count: ${r.n} numbers, ${r.grown / MiB} MiB`);
+    r = raw("track_collision_manager", [1, 0, 0, 1, 0xFF03, 1, 0, 0, 0, 2 ** 20]);
+    assert.ok(r.n === 0 && r.grown < 8 * MiB, `collision count: ${r.n} numbers, ${r.grown / MiB} MiB`);
+    r = raw("track_custom_contact_forces", [1, 0, 0, 1, 0, 2 ** 20, 0, 0]);
+    assert.ok(r.n === 0 && r.grown < 8 * MiB, `kept count: ${r.n} numbers, ${r.grown / MiB} MiB`);
+    // One body for every part.
+    const contact = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, -1e-3, 1, 0, 0, 0, 0, 0];
+    r = raw("track_contact_manager", [0, 0, 0, 1, 1, ...frame, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0xFFFF, 0, 1, ...contact]);
+    assert.equal(r.n, 0, "parts that share a body");
+    console.log("track contact hostile sizes: ok");
+}
