@@ -134,6 +134,33 @@ mod tests {
         assert_eq!(compiled[1..3], out[1..3]);
     }
 
+    // With the gain zero, the kernel multiplies the exposure -inf of a black
+    // byte and +inf of a white byte by zero. The NaN then becomes 1 in the
+    // fminf and fmaxf of CUDA (image_ops.cu:398-408), so these bytes become
+    // 255, while each other byte becomes the sigmoid of the offset zero.
+    #[test]
+    fn a_gain_of_zero_turns_black_and_white_bytes_white() {
+        let zero = ExposureCorrect {
+            a0: 0.,
+            a1: 0.,
+            a2: 0.,
+            b0: 0.,
+            b1: 0.,
+            b2: 0.,
+            ..filter()
+        };
+        for compiled_quirks in [false, true] {
+            let mut image = [0, 100, 255, 3, 100, 0, 255, 4];
+            ExposureCorrect {
+                compiled_quirks,
+                ..zero
+            }
+            .apply(&mut image)
+            .unwrap();
+            assert_eq!(image, [255, 127, 255, 3, 127, 255, 255, 4]);
+        }
+    }
+
     #[test]
     fn invalid_input_leaves_the_image() {
         let image = [10, 20, 30, 40];
