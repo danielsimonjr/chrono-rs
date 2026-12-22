@@ -2,10 +2,11 @@
 use chrono_rs::{
     geometry::CollisionMesh,
     joints::Solver,
-    math::Vec3,
+    math::{Quat, Vec3},
     physics::{Body, Nsc, System},
     surface::TriangleMesh,
 };
+use std::f64::consts::FRAC_PI_2;
 
 const E: f64 = 1. / 128.;
 const DT: f64 = 1. / 32.;
@@ -306,5 +307,162 @@ fn parallel_capsule_uses_bullet_support_order_for_the_moment_arm() {
         let impulse = 4.5 / (0.5 + arm * arm);
         assert!((system.contact_load(id).unwrap().force.z * dt - impulse).abs() < 1e-9);
         assert!((system.body(id).unwrap().angular_velocity.y + arm * impulse).abs() < 1e-9);
+    }
+}
+
+// Repeatable numbers in [0, 1).
+struct Sampler(u64);
+
+impl Sampler {
+    fn unit(&mut self) -> f64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    fn direction(&mut self) -> Vec3 {
+        let v = Vec3::new(self.unit(), self.unit(), self.unit()) * 2. - Vec3::new(1., 1., 1.);
+        v.normalized()
+    }
+}
+
+// Sphere, box, capsule or cylinder: radii or half extents, and half length.
+#[derive(Clone, Copy, Debug)]
+struct Solid {
+    kind: usize,
+    half: Vec3,
+}
+
+impl Solid {
+    fn body(self, position: Vec3, rotation: Quat) -> Body {
+        let Vec3 { x: r, z: h, .. } = self.half;
+        let mut body = match self.kind {
+            0 => Body::new(2., position).unwrap(),
+            1 => Body::cuboid(2., position, 2. * self.half).unwrap(),
+            2 => Body::capsule(2., position, r, 2. * h).unwrap(),
+            _ => Body::cylinder(2., position, r, 2. * h).unwrap(),
+        };
+        if self.kind == 0 {
+            body.radius = r;
+        }
+        body.orientation = rotation;
+        body
+    }
+
+    // Outermost point along a direction, both in local axes.
+    fn support(self, n: Vec3) -> Vec3 {
+        let end = |x: f64, h: f64| if x.abs() < 1e-12 { 0. } else { h * x.signum() };
+        let Vec3 { x: r, z: h, .. } = self.half;
+        match self.kind {
+            0 => r * n,
+            1 => Vec3::new(end(n.x, r), end(n.y, self.half.y), end(n.z, h)),
+            2 => r * n + end(n.z, h) * Vec3::Z,
+            _ => {
+                let d = n.x.hypot(n.y);
+                let s = if d < 1e-12 { 0. } else { r / d };
+                Vec3::new(s * n.x, s * n.y, end(n.z, h))
+            }
+        }
+    }
+
+    // Signed distance of a point to the surface, exact on the surface.
+    fn outside(self, p: Vec3) -> f64 {
+        let Vec3 { x: r, y, z: h } = self.half;
+        match self.kind {
+            0 => p.norm() - r,
+            1 => (p.x.abs() - r).max(p.y.abs() - y).max(p.z.abs() - h),
+            2 => p.x.hypot(p.y).hypot((p.z.abs() - h).max(0.)) - r,
+            _ => (p.x.hypot(p.y) - r).max(p.z.abs() - h),
+        }
+    }
+}
+
+// Tolerances: 1e-9 on each gap and on the offset between the witnesses, 1e-8 on
+// the distance of a witness to its surface and 1e-5 on the normal. The convex
+// search stops at a depth error of 1e-12. A shift s of a tangent point on a curve
+// of radius r changes the depth by s^2 / 2r, so the place of a touching contact
+// is known to 1e-6 only, and its gap to 1e-8.
+#[test]
+fn witnesses_of_every_pair_lie_on_the_shapes_across_the_envelope() {
+    let mut random = Sampler(0x9E37_79B9_7F4A_7C15);
+    let total = 2. * E;
+    for i in 0..4800 {
+        let mut solid = |kind| Solid {
+            kind,
+            half: Vec3::new(
+                0.2 + random.unit(),
+                0.2 + random.unit(),
+                0.2 + random.unit(),
+            ),
+        };
+        let (a, b) = (solid(i % 4), solid(i / 4 % 4));
+        // Random attitudes, and quarter turns that give flat faces.
+        let mut turn = |axis: Vec3| {
+            let quarter = Quat::from_axis_angle(axis, (3. * random.unit()).floor() * FRAC_PI_2);
+            if i % 32 < 16 {
+                quarter
+            } else {
+                Quat::from_axis_angle(random.direction(), 7. * random.unit()) * quarter
+            }
+        };
+        let (qa, qb) = (turn(Vec3::X), turn(Vec3::Y));
+        let n = match i % 5 {
+            0 => qa.rotate(Vec3::X),
+            1 => qa.rotate(-Vec3::Z),
+            2 => qb.rotate(Vec3::Z),
+            _ => random.direction(),
+        };
+        let pa = qa.rotate(a.support(qa.conjugate().rotate(n)));
+        let pb = qb.rotate(b.support(qb.conjugate().rotate(-n)));
+        for gap in [
+            -1e-4,
+            -1e-9,
+            0.,
+            1e-12,
+            1e-9,
+            1e-6,
+            1e-3,
+            0.9 * total,
+            1.01 * total,
+        ] {
+            // The planes through both points are normal to n, so the gap is
+            // the distance of the solids.
+            let position = pa + gap * n - pb;
+            let mut world = scene(a.body(Vec3::ZERO, qa), b.body(position, qb), false);
+            let hits = world.contacts().unwrap();
+            let name = format!("pair {i}, gap {gap}, {a:?} {qa:?}, {b:?} {qb:?}, n {n:?}");
+            assert_eq!(hits.is_empty(), gap > total, "{name}");
+            let mut nearest = f64::INFINITY;
+            let touching = gap <= 1e-6;
+            for hit in hits {
+                let c = hit.contact;
+                let (on_a, on_b, normal) = if hit.a == 0 {
+                    (c.point_a, c.point_b, c.normal)
+                } else {
+                    (c.point_b, c.point_a, -c.normal)
+                };
+                assert!(c.depth < total, "{name}: {c:?}");
+                assert!(
+                    (on_b - on_a - c.depth * normal).norm() < 1e-9,
+                    "{name}: {c:?}"
+                );
+                let off_a = a.outside(qa.conjugate().rotate(on_a));
+                let off_b = b.outside(qb.conjugate().rotate(on_b - position));
+                let limit = if touching { 1e-6 } else { 1e-8 };
+                assert!(
+                    off_a.abs().max(off_b.abs()) < limit,
+                    "{name}: {off_a:e} {off_b:e} {c:?}"
+                );
+                nearest = nearest.min(c.depth);
+                if gap >= 1e-3 && c.depth <= gap + 1e-9 {
+                    assert!((normal - n).norm() < 1e-5, "{name}: {c:?}");
+                }
+            }
+            if gap >= 0. && gap <= total {
+                let limit = if touching { 1e-8 } else { 1e-9 };
+                assert!((nearest - gap).abs() < limit, "{name}: nearest {nearest}");
+            }
+        }
     }
 }

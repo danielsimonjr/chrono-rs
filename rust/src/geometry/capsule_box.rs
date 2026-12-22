@@ -101,6 +101,17 @@ impl Cuboid {
     /// Parallel face or edge contact can produce two separated witnesses.
     /// An embedded centerline uses the least translation out of the box.
     pub fn contact_capsule(self, frame: Frame, other: Capsule, other_frame: Frame) -> Vec<Contact> {
+        self.capsule_manifold(frame, other, other_frame, 0.)
+    }
+
+    /// The same contacts, with pairs whose gap is less than the separation.
+    pub(super) fn capsule_manifold(
+        self,
+        frame: Frame,
+        other: Capsule,
+        other_frame: Frame,
+        separation: f64,
+    ) -> Vec<Contact> {
         let h = self.lengths() * 0.5;
         let radius = other.radius();
         // Subtract translations before adding the capsule's endpoint offsets
@@ -118,13 +129,13 @@ impl Cuboid {
         let tol = 64.0 * f64::EPSILON * scale;
         let (mut lo, mut hi) = closest(a, delta, h, tol);
         let center = a + delta * lo;
-        let separation = center - snap(center, h);
-        let distance = separation.norm();
-        if distance >= radius {
+        let offset = center - snap(center, h);
+        let distance = offset.norm();
+        if distance >= radius + separation {
             return Vec::new();
         }
         let (n, shift) = if distance > tol {
-            (separation / distance, -distance)
+            (offset / distance, -distance)
         } else {
             let (n, shift) = escape(a, b, h);
             (lo, hi) = closest(a + n * shift, delta, h, tol);
@@ -144,7 +155,8 @@ impl Cuboid {
             let depth = (center - surface).dot(n) - radius;
             let point_a = frame.transform_point(surface);
             let point_b = frame.transform_point(center - n * radius);
-            if depth < 0.0 && depth.is_finite() && point_a.is_finite() && point_b.is_finite() {
+            if depth < separation && depth.is_finite() && point_a.is_finite() && point_b.is_finite()
+            {
                 contacts.push(Contact {
                     normal,
                     point_a,

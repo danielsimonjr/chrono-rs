@@ -456,7 +456,13 @@ impl OrientedBox {
 
     // Clip the incident quadrilateral against the four sides of the reference
     // face. The remaining polygon has at most eight corners.
-    fn face_contacts(&self, axis: usize, outward: Vec3, other: &Self) -> Vec<Contact> {
+    fn face_contacts(
+        &self,
+        axis: usize,
+        outward: Vec3,
+        other: &Self,
+        separation: f64,
+    ) -> Vec<Contact> {
         let alignment = other.axes.map(|a| a.dot(outward).abs());
         let mut face = 0;
         for i in 1..3 {
@@ -507,7 +513,7 @@ impl OrientedBox {
             .into_iter()
             .filter_map(|point_b| {
                 let depth = (point_b - self.center).dot(outward) - self.half[axis];
-                (depth < 0.0).then_some(Contact {
+                (depth < separation).then_some(Contact {
                     normal: outward,
                     point_a: point_b - outward * depth,
                     point_b,
@@ -524,6 +530,18 @@ impl Cuboid {
     /// axis and feature approach of ChNarrowphasePRIMS::box_box. Frames must
     /// have unit rotations. No margin is applied to separated boxes.
     pub fn contact_cuboid(self, frame: Frame, other: Cuboid, other_frame: Frame) -> Vec<Contact> {
+        self.cuboid_manifold(frame, other, other_frame, 0.)
+    }
+
+    /// The same contacts, with all points of the facing features whose gap is
+    /// less than the separation. The points lie on the boxes.
+    pub(crate) fn cuboid_manifold(
+        self,
+        frame: Frame,
+        other: Cuboid,
+        other_frame: Frame,
+        separation: f64,
+    ) -> Vec<Contact> {
         enum Feature {
             FaceA(usize),
             FaceB(usize),
@@ -539,7 +557,7 @@ impl Cuboid {
             let offset = b.center.dot(axis);
             let radius = a.projection_radius(axis) + b.projection_radius(axis);
             let penetration = radius - offset.abs();
-            if !penetration.is_finite() || penetration <= 0.0 {
+            if !penetration.is_finite() || penetration <= -separation {
                 return false;
             }
             if penetration + 32.0 * f64::EPSILON * radius < best {
@@ -564,9 +582,9 @@ impl Cuboid {
             }
         }
         let mut contacts = match feature {
-            Feature::FaceA(i) => a.face_contacts(i, normal, &b),
+            Feature::FaceA(i) => a.face_contacts(i, normal, &b, separation),
             Feature::FaceB(i) => {
-                let mut contacts = b.face_contacts(i, -normal, &a);
+                let mut contacts = b.face_contacts(i, -normal, &a, separation);
                 for c in &mut contacts {
                     std::mem::swap(&mut c.point_a, &mut c.point_b);
                     c.normal = normal;
@@ -592,6 +610,19 @@ impl Cuboid {
                 }]
             }
         };
+        // Across a gap the separating axis gives the distance only when a
+        // witness attains it. Otherwise the nearest features are a corner or an
+        // edge beside the facing features.
+        let tolerance = 1e-10 * a.half.iter().chain(&b.half).fold(0., |m: f64, &h| m.max(h));
+        if separation > 0. && best <= tolerance {
+            let attained = contacts.iter().any(|c| {
+                c.depth <= tolerance - best
+                    && (c.point_b - c.point_a - c.normal * c.depth).norm() <= tolerance
+            });
+            if !attained {
+                return convex::nearest_cuboids(self, frame, other, other_frame, separation);
+            }
+        }
         for c in &mut contacts {
             c.point_a += frame.position;
             c.point_b += frame.position;

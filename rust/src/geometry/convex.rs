@@ -1,5 +1,8 @@
 //! Cylinder contact pairs. Use exact intersections for parallel extrusions
-//! and a support-mapped convex query for general orientations.
+//! and a support-mapped convex query for general orientations. Each pair also
+//! has a manifold with a separation: it then includes pairs whose gap is less
+//! than that distance. The witnesses always lie on the shapes, and a gap has a
+//! positive depth.
 use super::{Capsule, Contact, Cuboid, Cylinder, EDGE_RADIUS};
 use crate::math::{Frame, Vec3};
 
@@ -34,6 +37,17 @@ fn parallel(a: Frame, b: Frame) -> bool {
         <= EPS
 }
 
+/// The nearest points of two boxes, for features that no separating axis finds.
+pub(super) fn nearest_cuboids(
+    a: Cuboid,
+    fa: Frame,
+    b: Cuboid,
+    fb: Frame,
+    separation: f64,
+) -> Vec<Contact> {
+    epa::contacts(a.into(), fa, b.into(), fb, separation)
+}
+
 impl Cylinder {
     /// Penetrating contacts, with normals from the first cylinder to the second.
     pub fn contact_cylinder(
@@ -42,11 +56,21 @@ impl Cylinder {
         other: Cylinder,
         other_frame: Frame,
     ) -> Vec<Contact> {
+        self.cylinder_manifold(frame, other, other_frame, 0.)
+    }
+
+    pub(super) fn cylinder_manifold(
+        self,
+        frame: Frame,
+        other: Cylinder,
+        other_frame: Frame,
+        separation: f64,
+    ) -> Vec<Contact> {
         let Some((a, b)) = frames(frame, other_frame) else {
             return Vec::new();
         };
         if parallel(a, b) {
-            return parallel::cylinders(self, a, other, b);
+            return parallel::cylinders(self, a, other, b, separation);
         }
         // A canonical working frame gives the same facets on an A/B swap,
         // even if a deep overlap admits several equally short translations.
@@ -55,20 +79,29 @@ impl Cylinder {
             let v = f.rotation.rotate(Vec3::Z);
             [c.radius(), c.height(), p.x, p.y, p.z, v.x, v.y, v.z]
         };
-        let shape = |c: Cylinder| epa::Shape::Cylinder(c.radius(), c.height() * 0.5);
         if key(self, a) < key(other, b) {
-            let mut reverse = epa::contacts(other, b, shape(self), a);
+            let mut reverse = epa::contacts(other.into(), b, self.into(), a, separation);
             for hit in &mut reverse {
                 hit.normal = -hit.normal;
                 std::mem::swap(&mut hit.point_a, &mut hit.point_b);
             }
             return reverse;
         }
-        epa::contacts(self, a, shape(other), b)
+        epa::contacts(self.into(), a, other.into(), b, separation)
     }
 
     /// Penetrating contacts with a capsule. Its height excludes the caps.
     pub fn contact_capsule(self, frame: Frame, other: Capsule, other_frame: Frame) -> Vec<Contact> {
+        self.capsule_manifold(frame, other, other_frame, 0.)
+    }
+
+    pub(super) fn capsule_manifold(
+        self,
+        frame: Frame,
+        other: Capsule,
+        other_frame: Frame,
+        separation: f64,
+    ) -> Vec<Contact> {
         let Some((a, mut b)) = frames(frame, other_frame) else {
             return Vec::new();
         };
@@ -76,25 +109,30 @@ impl Cylinder {
             b.rotation = a.rotation;
         }
         if parallel(a, b) {
-            return parallel::capsule(self, a, other, b);
+            return parallel::capsule(self, a, other, b, separation);
         }
-        epa::contacts(
-            self,
-            a,
-            epa::Shape::Capsule(other.radius(), other.height() * 0.5),
-            b,
-        )
+        epa::contacts(self.into(), a, other.into(), b, separation)
     }
 
     /// Penetrating contacts with a box. A flat end on a parallel box face
     /// can have up to four witnesses spread over the common footprint.
     pub fn contact_cuboid(self, frame: Frame, other: Cuboid, other_frame: Frame) -> Vec<Contact> {
+        self.cuboid_manifold(frame, other, other_frame, 0.)
+    }
+
+    pub(super) fn cuboid_manifold(
+        self,
+        frame: Frame,
+        other: Cuboid,
+        other_frame: Frame,
+        separation: f64,
+    ) -> Vec<Contact> {
         let Some((a, b)) = frames(frame, other_frame) else {
             return Vec::new();
         };
-        if let Some(hits) = box_pair::aligned(self, a, other, b) {
+        if let Some(hits) = box_pair::aligned(self, a, other, b, separation) {
             return hits;
         }
-        epa::contacts(self, a, epa::Shape::Box(other.lengths() * 0.5), b)
+        epa::contacts(self.into(), a, other.into(), b, separation)
     }
 }

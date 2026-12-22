@@ -1,7 +1,8 @@
 //! Expanding polytope query for nonparallel convex pairs. Support samples
 //! retain both witnesses, so interpolation on a closest facet also gives
 //! the two contact points, including points in the interior of a flat face.
-use super::{Contact, Cylinder, Frame, Vec3, EDGE_RADIUS, EPS};
+use super::{Capsule, Contact, Cuboid, Cylinder, Frame, Vec3, EDGE_RADIUS, EPS};
+use crate::geometry::capsule_box::snap;
 use crate::math::Quat;
 
 // Largest difference between the depth of a hit and the bounds of the depth,
@@ -13,6 +14,10 @@ const AGREEMENT: f64 = 1e-10;
 // A ball of this radius swept over the difference puts these points on a
 // curved surface.
 const SWEEP: f64 = 1. / 64.;
+
+// Rounding breaks the facets of a much smaller ball. At this radius a corner
+// that touches the other shape still has a depth error below 1e-8.
+const LEAST_SWEEP: f64 = 1e-6;
 
 #[derive(Clone, Copy)]
 pub(super) enum Shape {
@@ -28,6 +33,24 @@ fn sign(x: f64) -> f64 {
         0.
     } else {
         x.signum()
+    }
+}
+
+impl From<Cylinder> for Shape {
+    fn from(c: Cylinder) -> Self {
+        Self::Cylinder(c.radius(), c.height() * 0.5)
+    }
+}
+
+impl From<Capsule> for Shape {
+    fn from(c: Capsule) -> Self {
+        Self::Capsule(c.radius(), c.height() * 0.5)
+    }
+}
+
+impl From<Cuboid> for Shape {
+    fn from(c: Cuboid) -> Self {
+        Self::Box(c.lengths() * 0.5)
     }
 }
 
@@ -84,6 +107,23 @@ impl Shape {
             }
         }
         hi
+    }
+
+    // Nearest point of the solid.
+    fn project(self, p: Vec3) -> Vec3 {
+        let end = |h: f64| p.z.clamp(-h, h);
+        match self {
+            Self::Cylinder(r, h) => {
+                let s = r / p.x.hypot(p.y).max(r);
+                Vec3::new(p.x * s, p.y * s, end(h))
+            }
+            Self::Capsule(r, h) => {
+                let center = Vec3::Z * end(h);
+                let arm = p - center;
+                center + arm * (r / arm.norm().max(r))
+            }
+            Self::Box(h) => snap(p, h),
+        }
     }
 
     fn outside(self, p: Vec3) -> f64 {
@@ -261,8 +301,56 @@ impl Pair {
         Some((hit, t.abs() + margin <= hb && s.abs() + ra <= ha))
     }
 
+    // The search bounds the gap to 1e-12, which leaves a small error in the
+    // direction. Projections from shape to shape remove it. They need one pass
+    // from the sharper feature, for example a corner, and more passes for two
+    // curves. The points are the nearest ones when their distance equals the
+    // separation of the shapes along their difference.
+    fn across(&self, mut hit: Contact) -> (Contact, bool) {
+        let on_a = |p: Vec3| self.a.project(p);
+        let on_b = |p: Vec3| {
+            let local = self.b.project(self.local_b(p));
+            self.offset + self.rotation.rotate(local)
+        };
+        let (from_a, from_b) = (on_b(hit.point_a), on_a(hit.point_b));
+        if (from_a - hit.point_a).norm() < (from_b - hit.point_b).norm() {
+            hit.point_b = from_a;
+        } else {
+            hit.point_a = from_b;
+            hit.point_b = on_b(from_b);
+        }
+        for _ in 0..64 {
+            let a = on_a(hit.point_b);
+            let moved = (a - hit.point_a).norm();
+            hit.point_a = a;
+            hit.point_b = on_b(a);
+            if moved <= EPS {
+                break;
+            }
+        }
+        let delta = hit.point_b - hit.point_a;
+        let distance = delta.norm();
+        hit.depth = hit.depth.min(distance);
+        if distance > 0. {
+            let normal = delta / distance;
+            let separation = self.margin - self.vertex(normal).p.dot(normal);
+            // Rounding hides the direction of a gap that is almost closed.
+            if distance - separation <= 1e-12 {
+                hit.normal = normal;
+                hit.depth = distance;
+                return (hit, true);
+            }
+        }
+        (self.aligned(hit), false)
+    }
+
     // A nonpositive support distance proves separation or tangency.
     fn support(&self, n: Vec3) -> Option<Vertex> {
+        let vertex = self.vertex(n);
+        (vertex.p.dot(n) > EPS).then_some(vertex)
+    }
+
+    fn vertex(&self, n: Vec3) -> Vertex {
         let a = self.a.support(n);
         let local = self.rotation.conjugate().rotate(-n);
         let b = self.offset + self.rotation.rotate(self.b.support(local));
@@ -270,7 +358,7 @@ impl Pair {
         if self.margin > 0. {
             p += n * self.margin;
         }
-        (p.dot(n) > EPS).then_some(Vertex { a, b, p })
+        Vertex { a, b, p }
     }
 
     // Grow a full-dimensional seed. The origin need not be inside yet:
@@ -502,13 +590,54 @@ fn expand(pair: &Pair) -> Option<Contact> {
     Some(pair.aligned(hit))
 }
 
-pub(super) fn contacts(cylinder: Cylinder, a: Frame, other: Shape, b: Frame) -> Vec<Contact> {
+// Nearest points of separated shapes within the given reach. The swept ball
+// closes the gap, and the same search then finds the nearest direction.
+fn nearest(pair: &Pair, reach: f64) -> Option<Contact> {
+    // Two sides whose feet lie on both shapes: the closed form is exact.
+    if let Some((hit, _)) = pair.barrels() {
+        return Some(hit);
+    }
+    let mut best: Option<Contact> = None;
+    let mut margin = reach;
+    // A corner or an edge under a ball that is much larger than the gap has
+    // almost the same depth in many directions. The bounds of the first
+    // searches give a smaller ball.
+    for _ in 0..8 {
+        let swept = Pair { margin, ..*pair };
+        let Some(search) = swept.grow(128) else {
+            break;
+        };
+        let settled = swept.settle(&search);
+        let (hit, exact) = swept.across(settled.unwrap_or_else(|| swept.boundary(search.hit)));
+        if exact || settled.is_some() {
+            return Some(hit);
+        }
+        best = Some(hit);
+        let spread = search.bound + search.hit.depth - margin;
+        let next = (search.hit.depth + 2. * spread).max(LEAST_SWEEP);
+        if next > 0.9 * margin {
+            break;
+        }
+        margin = next;
+    }
+    best
+}
+
+/// The nearest pair of points of two shapes, if they overlap or their gap is
+/// less than the separation.
+pub(super) fn contacts(
+    first: Shape,
+    a: Frame,
+    other: Shape,
+    b: Frame,
+    separation: f64,
+) -> Vec<Contact> {
     // Compute all support differences in A's frame with unit-scale lengths.
     // Large translations and underflow in cross products then disappear.
-    let first = Shape::Cylinder(cylinder.radius(), cylinder.height() * 0.5);
     let scale = first.size().max(other.size());
     let delta = (b.position - a.position) / scale;
-    if !delta.is_finite() || delta.norm() > 4. {
+    let reach = separation / scale;
+    if !delta.is_finite() || delta.norm() > 4. + reach {
         return Vec::new();
     }
     let inv = a.rotation.conjugate();
@@ -519,14 +648,18 @@ pub(super) fn contacts(cylinder: Cylinder, a: Frame, other: Shape, b: Frame) -> 
         offset: inv.rotate(delta),
         margin: 0.,
     };
-    let Some(mut hit) = expand(&pair) else {
+    let hit = expand(&pair).or_else(|| (reach > 0.).then(|| nearest(&pair, reach)).flatten());
+    let Some(mut hit) = hit else {
         return Vec::new();
     };
     hit.normal = a.rotation.rotate(hit.normal);
     hit.depth *= scale;
     hit.point_a = a.transform_point(hit.point_a * scale);
     hit.point_b = a.transform_point(hit.point_b * scale);
-    if hit.depth.is_finite() && hit.depth < 0. && hit.point_a.is_finite() && hit.point_b.is_finite()
+    if hit.depth.is_finite()
+        && hit.depth < separation
+        && hit.point_a.is_finite()
+        && hit.point_b.is_finite()
     {
         vec![hit]
     } else {

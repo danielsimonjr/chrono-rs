@@ -16,9 +16,13 @@ const times = (a, b) => [a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
     a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]];
 const aboutX = angle => [Math.cos(angle / 2), Math.sin(angle / 2), 0, 0];
 
-for (const [kase, tilt] of TILTS.entries()) {
+// The scalar mode follows the C++ drop to 1e-2 until step 1000. The analytic contacts of the default mode follow the
+// position to 2.5e-2 m until step 500. Both modes give the C++ outcome at step 1500.
+const drops = ["scalar", "auto"].flatMap(mode => TILTS.map((tilt, kase) => [mode, kase, tilt]));
+for (const [mode, kase, tilt] of drops) {
+    const [until, tolerance] = mode === "scalar" ? [1000, 1e-2] : [500, 2.5e-2];
     const world = await createSystem(module, [0, 0, -9.81]);
-    world.setMeshContactMode("scalar");
+    world.setMeshContactMode(mode);
     world.setJointSolver("chrono-psor");
     world.setNsc({ friction: 0.6, restitution: 0, bounceThreshold: 0.15 });
     world.addBody({ fixed: true, mass: 1, position: [0, 0, -0.5], box: [20, 20, 1] });
@@ -36,10 +40,11 @@ for (const [kase, tilt] of TILTS.entries()) {
         while (step < row[1]) { world.step(1e-3); step++; }
         const state = world.state(1);
         const q = state.rotation ?? state.orientation;
-        if (row[1] <= 1000) {
+        if (row[1] <= until) {
             const dp = Math.hypot(...state.position.map((x, i) => x - row[2 + i]));
             const dq = Math.max(...q.map((x, i) => Math.abs(x - row[5 + i])));
-            assert.ok(dp < 1e-2 && dq < 1e-2, `case ${kase} step ${row[1]}: ${dp} ${dq}`);
+            assert.ok(dp < tolerance, `${mode} case ${kase} step ${row[1]}: ${dp}`);
+            assert.ok(mode === "auto" || dq < tolerance, `case ${kase} step ${row[1]}: ${dq}`);
         }
         if (row[1] === 1500) {
             for (const z of [Math.abs(axisZ(q)), Math.abs(axisZ(row.slice(5, 9)))]) {
