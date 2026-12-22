@@ -63,6 +63,8 @@ body-applied.csv	body-applied		cpp.csv
 body-mesh-load.csv	body-mesh-load		cpp.csv
 bullet-queries.csv	bullet-queries		bullet-queries.csv
 cascade-inertia.csv	cascade-step	?	-
+cascade-lookup.csv	cascade-lookup	?	-
+cascade-mass.csv	cascade-mass	?	-
 cascade-step.csv	cascade-step	?	-
 cascade-tessellation.csv	cascade-step	?	-
 cascade-trim.csv	nurbs-trim	?	-

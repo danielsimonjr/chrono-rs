@@ -74,6 +74,16 @@ impl Nurbs {
         })
     }
 
+    /// Knot vector in knot coordinates.
+    pub fn knots(&self) -> &[f64] {
+        self.basis.knots()
+    }
+
+    /// Knot coordinates of the normalized parameters 0 and 1.
+    pub fn domain(&self) -> [f64; 2] {
+        self.basis.domain()
+    }
+
     /// World position at a normalized parameter, including both endpoints.
     pub fn evaluate(&self, t: f64) -> Option<Vec3> {
         Some(self.sample(self.knot(t)?, 0)?[0])

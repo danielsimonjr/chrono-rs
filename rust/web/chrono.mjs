@@ -18098,13 +18098,16 @@ function fmiComponent(wasm, variables) {
 // XYZ and WXYZ placement, volume in m³ and world volume centroid in metres.
 // Optional uniform density in kg/m³ adds centroidal tensors and principal
 // moments. Matrices are row-major with principal directions in columns.
-export async function parseStep(source, text, { density } = {}) {
-    check(typeof text === "string" && text.length <= 2097152 && !/[^\x00-\x7f]/.test(text));
+// With tree: true only names and placements are read (any solid item is
+// accepted) and volume and center are NaN.
+export async function parseStep(source, text, { density, tree = false } = {}) {
+    check(typeof text === "string" && text.length <= 16777216 && !/[^\x00-\x7f]/.test(text));
     const wasm = await geometryInput(source, text);
     if (density !== undefined) {
         check(Number.isFinite(density) && density > 0 && typeof wasm.parse_step_density === "function");
     }
-    const count = density === undefined ? wasm.parse_step() : wasm.parse_step_density(density);
+    check(typeof tree === "boolean" && !(tree && density !== undefined));
+    const count = tree ? wasm.parse_step_tree() : density === undefined ? wasm.parse_step() : wasm.parse_step_density(density);
     if (!count) throw new RangeError("Malformed or unsupported STEP assembly");
     const data = geometryResult(wasm, count);
     let cursor = 1;
@@ -18126,10 +18129,42 @@ export async function parseStep(source, text, { density } = {}) {
     return shapes;
 }
 
+// ChCascadeDoc::GetNamedShape: `/` separates levels, `*` and `?` are
+// wildcards and `#n` selects the n-th match of a level, counted over the
+// whole scan. Returns every match in scan order (the first is the single
+// result) with parseStep indices (of the tree: solids are not read) and
+// world XYZ and WXYZ, or the frame
+// relative to the parent assembly when locationToRoot is false. With
+// compiledQuirks the world frame is always returned, as the C++ does.
+export async function findStepShapes(source, text, pattern, { locationToRoot = true, compiledQuirks = false } = {}) {
+    check(typeof text === "string" && text.length <= 16777216 && !/[^\x00-\x7f]/.test(text));
+    check(typeof pattern === "string" && pattern.length <= 199 && !/[^\x01-\x7f]/.test(pattern));
+    check(typeof locationToRoot === "boolean" && typeof compiledQuirks === "boolean");
+    const wasm = await geometryInput(source, pattern + text);
+    check(typeof wasm.find_step_shapes === "function");
+    const count = wasm.find_step_shapes(pattern.length, locationToRoot, compiledQuirks);
+    if (!count) throw new RangeError("Malformed STEP assembly or invalid pattern");
+    const data = geometryResult(wasm, count);
+    return Array.from({ length: data[0] }, (_, i) => {
+        const v = Array.from(data.subarray(1 + 8 * i, 9 + 8 * i));
+        return { index: v[0], position: v.slice(1, 4), rotation: v.slice(4, 8) };
+    });
+}
+
+// ChCascadeDoc::Dump of a parseStep hierarchy.
+export async function dumpStep(source, text) {
+    check(typeof text === "string" && text.length <= 16777216 && !/[^\x00-\x7f]/.test(text));
+    const wasm = await geometryInput(source, text);
+    const count = wasm.dump_step();
+    if (!count) throw new RangeError("Malformed or unsupported STEP assembly");
+    // ASCII codes; decoding avoids spreading thousands of arguments.
+    return new TextDecoder().decode(Uint8Array.from(geometryResult(wasm, count)));
+}
+
 // Select a solid-bearing leaf by parseStep index. Positions are in local
 // metres so its frame can be used directly as the collision shape pose.
 export async function tessellateStep(source, text, index, segments = 64) {
-    check(typeof text === "string" && text.length <= 2097152 && !/[^\x00-\x7f]/.test(text));
+    check(typeof text === "string" && text.length <= 16777216 && !/[^\x00-\x7f]/.test(text));
     check(Number.isInteger(index) && index >= 0 && index < 4096);
     check(Number.isInteger(segments) && segments >= 8 && segments <= 256);
     const wasm = await geometryInput(source, text);

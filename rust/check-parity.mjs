@@ -303,6 +303,7 @@ for (const path of [
     "src/chrono/core/ChCubicSpline.h",
     "src/chrono/core/ChRandom.h",
     "src/chrono/geometry/ChTriangleMeshConnected.h",
+    "src/chrono_cascade/ChCascadeDoc.h",
     "src/chrono/physics/ChShaft.h",
     "src/chrono/solver/ChSolverBB.h",
     "src/chrono/core/ChBezierCurve.h",
