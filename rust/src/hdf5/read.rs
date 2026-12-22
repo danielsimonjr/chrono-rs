@@ -918,7 +918,9 @@ impl<'a> File<'a> {
         self.length(&mut h)?;
         let names = self.slice(self.offset(&mut h)?, size)?;
         let mut seen = HashSet::new();
-        self.group_node(tree, names, links, &mut seen, 0)
+        // Names of distinct links do not overlap, so together they fit in the heap.
+        let mut budget = names.len();
+        self.group_node(tree, names, links, &mut seen, &mut budget, 0)
     }
 
     fn group_node(
@@ -927,6 +929,7 @@ impl<'a> File<'a> {
         names: &[u8],
         links: &mut Vec<(String, u64)>,
         seen: &mut HashSet<u64>,
+        budget: &mut usize,
         depth: usize,
     ) -> Result<()> {
         if depth > MAX_DEPTH || !seen.insert(address) {
@@ -943,7 +946,7 @@ impl<'a> File<'a> {
             self.length(&mut c)?;
             let child = self.offset(&mut c)?;
             if level > 0 {
-                self.group_node(child, names, links, seen, depth + 1)?;
+                self.group_node(child, names, links, seen, budget, depth + 1)?;
                 continue;
             }
             let mut s = self.at(child)?;
@@ -959,7 +962,12 @@ impl<'a> File<'a> {
                 if cache == 2 {
                     return Err(Error::Unsupported("soft link"));
                 }
-                let name = cstr(names.get(name_at..).ok_or(Error::Truncated)?);
+                let raw = names.get(name_at..).ok_or(Error::Truncated)?;
+                let raw = &raw[..raw.iter().position(|&b| b == 0).unwrap_or(raw.len())];
+                let name = String::from_utf8_lossy(raw).into_owned();
+                *budget = budget
+                    .checked_sub(raw.len() + 1)
+                    .ok_or(Error::Limit("group link names"))?;
                 if links.len() >= MAX_MESSAGES {
                     return Err(Error::Limit("group links"));
                 }

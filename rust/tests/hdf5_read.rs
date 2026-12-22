@@ -400,3 +400,31 @@ fn fixed_array_entries_have_the_size_of_an_address() {
     let expected = f64::from_le_bytes(ok[96..104].try_into().unwrap());
     assert_eq!(f3.read_f64("d").unwrap(), [expected]);
 }
+
+#[test]
+fn group_link_names_stay_within_their_heap() {
+    // 300 links whose names run into each other: each name is copied up to the end
+    // of the 1.2 MiB name heap, 180 MiB in all.
+    let mut w = chrono_rs::hdf5::write::Writer::new();
+    for k in 0..300 {
+        w.create_group(&format!("{k:04}{}", "n".repeat(4092)))
+            .unwrap();
+    }
+    let mut bytes = w.finish();
+    let f = File::parse(&bytes).unwrap();
+    assert_eq!(f.group("/").unwrap().links.len(), 300);
+    let heaps: Vec<usize> = (0..bytes.len() - 4)
+        .filter(|&i| &bytes[i..i + 4] == b"HEAP")
+        .collect();
+    let field =
+        |b: &[u8], at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap()) as usize;
+    let root = *heaps.iter().max_by_key(|&&h| field(&bytes, h + 8)).unwrap();
+    let (size, data) = (field(&bytes, root + 8), field(&bytes, root + 24));
+    for b in &mut bytes[data + 8..data + size] {
+        if *b == 0 {
+            *b = b'a';
+        }
+    }
+    let f = File::parse(&bytes).unwrap();
+    assert!(matches!(f.group("/"), Err(Error::Limit(_))));
+}
