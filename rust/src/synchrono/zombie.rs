@@ -624,8 +624,8 @@ mod tests {
 
     #[test]
     fn a_small_description_cannot_make_a_huge_zombie() {
-        // 1852 bytes on the wire: 262145 bodies with 200-byte mesh names
-        // took 167 MiB before the budget.
+        // 1852 bytes on the wire ask for 262145 bodies with 200-byte mesh
+        // names, about 167 MiB.
         let name = "x".repeat(200);
         let d = TrackedDescription {
             track_shoe_vis_file: name.clone(),

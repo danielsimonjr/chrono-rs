@@ -246,8 +246,8 @@ mod tests {
 
     #[test]
     fn blank_approaches_stay_bounded() {
-        // Each lane at a new intersection and a far approach used to add
-        // 131072 blank approaches (4 MiB), with no limit over repeated calls.
+        // Each lane at a new intersection and a far approach asks for 131072
+        // blank approaches (4 MiB); repeated calls must stay bounded.
         let mut agent = EnvironmentAgent::new();
         let added = (0..30usize)
             .filter(|&i| agent.add_lane(i, 131_071, lane(), RED, vec![1.]).is_some())
