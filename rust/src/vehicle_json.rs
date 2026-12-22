@@ -603,18 +603,26 @@ impl Input<'_> {
         }
     }
 
+    // ReadFileJSON parses every vehicle file with kParseCommentsFlag: line
+    // and block comments may stand wherever whitespace may. ChArchiveInJSON
+    // uses the default flags. An unterminated block or a lone slash stays
+    // in place, so the next token check rejects the document.
     fn space(&mut self) {
         loop {
             self.rest = self.rest.trim_start_matches([' ', '\t', '\n', '\r']);
-            if !matches!(
-                self.mode,
-                Mode::Tabulated | Mode::Suspension | Mode::Vehicle
-            ) || !self.rest.starts_with("//")
-            {
+            if self.mode == Mode::Archive {
                 break;
             }
-            let end = self.rest.find(['\r', '\n']).unwrap_or(self.rest.len());
-            self.rest = &self.rest[end..];
+            if let Some(line) = self.rest.strip_prefix("//") {
+                self.rest = line.find('\n').map_or("", |end| &line[end..]);
+            } else if let Some(block) = self.rest.strip_prefix("/*") {
+                let Some(end) = block.find("*/") else {
+                    break;
+                };
+                self.rest = &block[end + 2..];
+            } else {
+                break;
+            }
         }
     }
 
@@ -965,15 +973,27 @@ mod tests {
 
     #[test]
     fn powertrain_comments_apply_between_tokens_only() {
-        let text = "// header\r\n{\"Name\":\"a//b\", // info\r \"map\": [[1, // y\n -3e2]]} // end";
+        let text =
+            "// header\r\n{\"Name\":\"a//b\", // info\r\n \"map\": [[1, // y\n -3e2]]} // end";
         let root = Object::parse_tabulated(text).unwrap();
+        // As in RapidJSON, only a line feed ends a line comment.
+        assert!(Object::parse_tabulated(&text.replace("\r\n \"map", "\r \"map")).is_none());
         assert_eq!(root.string("Name"), Some("a//b"));
         assert_eq!(root.pairs("map").unwrap(), &[[1., -300.]]);
         for strict in [Object::parse, Object::parse_nested] {
-            assert!(strict("{} // comment").is_none());
+            assert!(strict("{} // comment").is_some());
+            assert!(strict("{/* a */\"n\":/**/1} /* b */").is_some());
+            assert!(strict("{} /* open").is_none());
+            assert!(strict("{} / ").is_none());
             assert!(strict(r#"{"x":[[1,2]]}"#).is_none());
             assert!(strict(r#"{"x":[1,2]}"#).is_none());
         }
+        assert_eq!(
+            Object::parse_tabulated("{\"n\":/* a // b */ 2 /***/}")
+                .unwrap()
+                .number("n"),
+            Some(2.)
+        );
         assert!(Object::parse_tabulated("{\"n\":1e// comment\n2}").is_none());
         assert!(Object::parse_tabulated(r#"{"a":1,"\u0061":[2]}"#).is_none());
     }
