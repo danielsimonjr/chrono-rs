@@ -2,9 +2,10 @@
 //! triplets of M, K, R and Cq, then values that depend on the kind.
 //! Kind 0: rigid-body modes. Kind 1: scaled problem, shifted solve and multipliers.
 //! Kind 2: undamped modes by Krylov-Schur. Kind 3: damped modes by Krylov-Schur. Kind 4: undamped modes by the Lanczos method.
+//! Kind 5: generic problem A x = λ B x with A in the place of K and B in that of M.
 use super::geometry::DATA;
 use crate::modal_eigen::{
-    KrylovSchurSolver, LanczosSolver, ModalProblem, ModeRequest, RigidBodyModes, SparseMatrix,
+    KrylovSchurSolver, LanczosSolver, ModalProblem, ModeRequest, RigidBodyModes, SparseMatrix, C64,
 };
 
 const MAX_SIZE: usize = 5000;
@@ -75,6 +76,7 @@ pub extern "C" fn modal_eigen(
             2 => krylov(&sys, Solver::KrylovSchur),
             3 => krylov(&sys, Solver::Damped),
             4 => krylov(&sys, Solver::Lanczos),
+            5 => generic(&sys),
             _ => None,
         };
         out.map_or(0, |out| publish(data, out))
@@ -184,6 +186,45 @@ fn krylov(sys: &System, which: Solver) -> Option<Vec<f64>> {
             out.extend([natural[i], damped[i], ratios[i]]);
         }
     }
+    out.extend(
+        solution
+            .eigenvectors
+            .iter()
+            .flatten()
+            .flat_map(|z| [z.re, z.im]),
+    );
+    Some(out)
+}
+
+// Input after the matrices: solver (0 Krylov-Schur, 1 Lanczos), sort flag, number of modes, shift
+// (re, im), tolerance and maximum iterations. Output: mode count, eigenvalues as (re, im), then each
+// eigenvector as (re, im) pairs.
+fn generic(sys: &System) -> Option<Vec<f64>> {
+    let &[solver, sort, num_modes, re, im, tolerance, max_iterations] = sys.rest else {
+        return None;
+    };
+    let num_modes = flag_count(num_modes)?;
+    if max_iterations < 1. || max_iterations.fract() != 0. || max_iterations > 1e6 {
+        return None;
+    }
+    let max_iterations = max_iterations as usize;
+    let (a, b, sort) = (&sys.stiffness, &sys.mass, sort != 0.);
+    let solution = match solver {
+        0. => KrylovSchurSolver {
+            tolerance,
+            max_iterations,
+        }
+        .solve(a, b, num_modes, C64::new(re, im), sort),
+        1. if im == 0. => LanczosSolver {
+            tolerance,
+            max_iterations,
+        }
+        .solve(a, b, num_modes, re, sort),
+        _ => return None,
+    }
+    .ok()?;
+    let mut out = vec![solution.eigenvalues.len() as f64];
+    out.extend(solution.eigenvalues.iter().flat_map(|z| [z.re, z.im]));
     out.extend(
         solution
             .eigenvectors

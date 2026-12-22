@@ -565,7 +565,7 @@ enum SearchResult {
     NoMore,
 }
 
-fn random_vector(generator: &mut Random, size: usize) -> Column {
+pub(super) fn random_vector(generator: &mut Random, size: usize) -> Column {
     (0..size)
         .map(|_| {
             let re = uniform_signed(generator);

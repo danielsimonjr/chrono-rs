@@ -5589,6 +5589,24 @@ export async function createModalEigen(source) {
                 vectors: Array.from({ length: count }, (_, i) => pairs(1 + 2 * count + 2 * i * length, length)),
             };
         },
+        // Eigenpairs of A x = lambda B x closest to the shift [re, im], from Chrono's
+        // ChGeneralizedEigenSolverKrylovSchur::Solve or, with solver 'lanczos' (symmetric A,
+        // semidefinite B, real shift), ChGeneralizedEigenSolverLanczos::Solve. A and B are
+        // triplet lists of size x size. Eigenvalues and vectors are [re, im] pairs.
+        genericModes({ size, a, b }, { numModes, shift = [0, 0], solver = 'krylov', sort = true,
+            tolerance = 1e-6, maxIterations = 500 } = {}) {
+            check(Number.isInteger(numModes) && numModes >= 0 && tolerance > 0);
+            check(shift?.length === 2 && shift.every(Number.isFinite) && Number.isInteger(maxIterations) && maxIterations > 0);
+            check(solver === 'krylov' || (solver === 'lanczos' && shift[1] === 0));
+            const v = run(5, { size, mass: b, stiffness: a }, [solver === 'krylov' ? 0 : 1,
+                Number(sort), numModes, shift[0], shift[1], tolerance, maxIterations]);
+            const count = v[0];
+            const pairs = (start, n) => Array.from({ length: n }, (_, i) => [v[start + 2 * i], v[start + 2 * i + 1]]);
+            return {
+                eigenvalues: pairs(1, count),
+                vectors: Array.from({ length: count }, (_, i) => pairs(1 + 2 * count + 2 * i * size, size)),
+            };
+        },
         // Modes of (lambda^2 M + lambda R + K) u + Cq' mu = 0, Cq u = 0 closest to each request
         // [count, frequency]; the eigenvalue of an undamped mode with angular frequency w is i w.
         // Eigenvalues and vectors are [re, im] pairs, by increasing |lambda|, with the natural

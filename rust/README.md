@@ -1891,6 +1891,20 @@ Spectra for the iteration; here a thick-restart Lanczos method with full
 reorthogonalization replaces it, so compare eigenvalues, residuals and
 subspaces, not iterates.
 
+### Generic eigenvalue problems
+
+`modal.genericModes({ size, a, b }, options)` finds the `numModes`
+eigenpairs of `A x = λ B x` closest to `shift` (`[re, im]`), as
+`ChGeneralizedEigenSolverKrylovSchur::Solve` does, or with
+`solver: "lanczos"` (symmetric `A`, semidefinite `B`, real shift) as
+`ChGeneralizedEigenSolverLanczos::Solve` does. Natively these are
+`KrylovSchurSolver::solve` and `LanczosSolver::solve`. Unknowns that `B`
+does not multiply have infinite eigenvalues and are left out, which caps
+the number of modes. `sort: false` keeps the order of the iteration
+(`SetSortRitzPairs`). Chrono starts the Krylov-Schur iteration from a
+`std::rand` vector, so eigenvectors agree up to a complex factor; a shift
+on an eigenvalue fails.
+
 ### Damped modes by Krylov-Schur
 
 `modal.dampedModes(system, options)` solves

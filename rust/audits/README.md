@@ -146,8 +146,8 @@ test evidence can still have an implementation.
 | [ChArchiveXML.h](ChArchiveXML.h.tsv) | 40 | 2 | 2 | 0 |
 | [ChDirectSolverLS.h](ChDirectSolverLS.h.tsv) | 50 | 30 | 50 | 30 |
 | [ChDirectSolverLScomplex.h](ChDirectSolverLScomplex.h.tsv) | 19 | 10 | 19 | 10 |
-| [ChGeneralizedEigenSolver.h](ChGeneralizedEigenSolver.h.tsv) | 12 | 2 | 3 | 2 |
-| [ChGeneralizedEigenSolverSym.h](ChGeneralizedEigenSolverSym.h.tsv) | 10 | 5 | 7 | 5 |
+| [ChGeneralizedEigenSolver.h](ChGeneralizedEigenSolver.h.tsv) | 12 | 0 | 1 | 0 |
+| [ChGeneralizedEigenSolverSym.h](ChGeneralizedEigenSolverSym.h.tsv) | 10 | 3 | 5 | 3 |
 | [ChIterativeSolverLS.h](ChIterativeSolverLS.h.tsv) | 31 | 17 | 31 | 21 |
 | [ChIterativeSolverVI.h](ChIterativeSolverVI.h.tsv) | 18 | 5 | 5 | 5 |
 | [ChKRMBlock.h](ChKRMBlock.h.tsv) | 14 | 1 | 1 | 1 |
@@ -322,7 +322,7 @@ test evidence can still have an implementation.
 | [Pac89Tire.h](Pac89Tire.h.tsv) | 9 | 2 | 2 | 2 |
 | [RigidTire.h](RigidTire.h.tsv) | 7 | 2 | 2 | 2 |
 | [TMsimpleTire.h](TMsimpleTire.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 7750 | 1929 | 2141 | 1933 |
+| **All reviewed declarations** | 7750 | 1925 | 2137 | 1929 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
