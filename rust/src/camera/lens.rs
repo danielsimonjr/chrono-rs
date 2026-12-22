@@ -13,7 +13,7 @@ pub enum Lens {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Projection {
+pub(crate) struct Projection {
     tangent: f64,
     mapping: Mapping,
 }
@@ -26,7 +26,7 @@ enum Mapping {
 }
 
 impl Projection {
-    pub(super) fn new(fov: f64, lens: Lens) -> Option<Self> {
+    pub(crate) fn new(fov: f64, lens: Lens) -> Option<Self> {
         let tangent = (0.5 * fov).tan();
         if !(fov > 0. && fov < PI && tangent > 0.) {
             return None;
@@ -47,7 +47,7 @@ impl Projection {
 
     /// Aspect-corrected screen coordinates, positive right and up. The
     /// camera looks down +X, with +Y to its left and +Z above it.
-    pub(super) fn direction(&self, x: f64, y: f64) -> Option<Vec3> {
+    pub(crate) fn direction(&self, x: f64, y: f64) -> Option<Vec3> {
         let u = x * self.tangent;
         let v = y * self.tangent;
         let ratio = match &self.mapping {

@@ -24,7 +24,7 @@ const TURN: f64 = 2e-6;
 
 fn worlds() -> Vec<World> {
     let text = include_str!("../../tests/optix-sensors.csv");
-    table::read(text, true, |v| Material {
+    table::read(text, true, |_, v| Material {
         lidar_intensity: v[0],
         radar_backscatter: v[1],
         label: Label {

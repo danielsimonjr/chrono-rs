@@ -9,7 +9,7 @@ use crate::{
 mod lens;
 mod rgb;
 pub use lens::Lens;
-use lens::Projection;
+pub(crate) use lens::Projection;
 pub use rgb::Lighting;
 
 /// Semantic class and instance IDs for one body's collision geometry.

@@ -38,13 +38,17 @@ fn triple(v: &[f64]) -> [usize; 3] {
     [v[0] as usize, v[1] as usize, v[2] as usize]
 }
 
-/// `material` reads one `m` row. Without `offsets`, every face of a mesh has the
+/// `material` reads one `m` row, from the indices of its world and of the row. Without `offsets`, every face of a mesh has the
 /// first material of its object. This is what the lidar, radar, shadow and
 /// segmentation shaders see: material_shaders.cu reads the material before
 /// GetTriangleData adds the offset of the face.
-pub fn read(text: &str, offsets: bool, material: impl Fn(&[f64]) -> Material) -> Vec<World> {
+pub fn read(
+    text: &str,
+    offsets: bool,
+    material: impl Fn([usize; 2], &[f64]) -> Material,
+) -> Vec<World> {
     let mut worlds = Vec::new();
-    for part in text.split("w,").skip(1) {
+    for (index, part) in text.split("w,").skip(1).enumerate() {
         let rows: Vec<(&str, Vec<f64>)> = part
             .lines()
             .skip(1)
@@ -67,7 +71,7 @@ pub fn read(text: &str, offsets: bool, material: impl Fn(&[f64]) -> Material) ->
         };
         let materials = of("f").filter(|_| offsets).map(|v| v[9] as usize);
         let mesh = Arc::new(Mesh::with_channels(&surface, channels, materials.collect()).unwrap());
-        let objects = of("o")
+        let mut objects: Vec<Object> = of("o")
             .map(|v| {
                 let size = vector(&v[1..]);
                 let start = frame(&v[4..]);
@@ -87,6 +91,7 @@ pub fn read(text: &str, offsets: bool, material: impl Fn(&[f64]) -> Material) ->
                     start,
                     end: frame(&v[11..]),
                     material: v[18] as usize,
+                    blended: 1,
                     velocity: vector(&v[19..]),
                     spin: vector(&v[22..]),
                     body: Some(v[25] as usize),
@@ -94,10 +99,27 @@ pub fn read(text: &str, offsets: bool, material: impl Fn(&[f64]) -> Material) ->
                 }
             })
             .collect();
+        let mut count = 0;
+        for (tag, v) in &rows {
+            match *tag {
+                "o" => count += 1,
+                // The number of blended materials of the object before it.
+                "q" => objects[count - 1].blended = v[0] as usize,
+                _ => {}
+            }
+        }
         let time = |row: &[f64]| [row[17], row[18]];
         // The scene pads the times of the sensor itself.
         let window = of("s").next().map(time).unwrap();
-        let scene = Scene::new(objects, of("m").map(&material).collect(), window).unwrap();
+        let scene = Scene::new(
+            objects,
+            of("m")
+                .enumerate()
+                .map(|(i, v)| material([index, i], v))
+                .collect(),
+            window,
+        )
+        .unwrap();
         let keys = of("k").next().map(|v| [v[0], v[1]]).unwrap();
         let mut runs: Vec<Run> = Vec::new();
         for (tag, v) in &rows {

@@ -53,6 +53,7 @@ fn read_material(v: &[f64; MATERIAL]) -> Option<Material> {
             class_id: id(v[2])?,
             instance_id: id(v[3])?,
         },
+        ..Material::default()
     })
 }
 

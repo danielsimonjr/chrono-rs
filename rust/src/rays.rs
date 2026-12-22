@@ -7,15 +7,21 @@
 //! module traces in f64 and gives the reference values. The shader
 //! `rust/gpu/shaders/rays.wgsl` runs the same algorithm in f32, in a browser
 //! and on a native GPU.
+mod camera;
 pub mod device;
+mod light;
 mod material;
 mod mesh;
 mod random;
 mod scene;
 mod sensors;
+mod texture;
 mod tree;
-pub use material::Material;
+pub use camera::{Background, ColorCamera, ColorPixel, Integrator, Lighting};
+pub use light::Light;
+pub use material::{Hapke, Material, Reflectance, Textures};
 pub use mesh::Mesh;
 pub use random::Random;
 pub(crate) use scene::{blend, key_interval, valid_rotation, Inverse};
 pub use scene::{Geometry, Hit, Object, Ray, Scene, Shot, Surface};
+pub use texture::Texture;

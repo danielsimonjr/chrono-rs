@@ -21,13 +21,14 @@ const MOVE: f64 = 6e-6;
 const TURN: f64 = 2e-6;
 
 fn worlds() -> Vec<World> {
-    read(include_str!("optix-sensors.csv"), false, |v| Material {
+    read(include_str!("optix-sensors.csv"), false, |_, v| Material {
         lidar_intensity: v[0],
         radar_backscatter: v[1],
         label: Label {
             class_id: v[2] as u16,
             instance_id: v[3] as u16,
         },
+        ..Material::default()
     })
 }
 

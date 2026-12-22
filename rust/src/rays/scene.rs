@@ -51,6 +51,8 @@ pub struct Object {
     pub body: Option<usize>,
     /// Index of the first material.
     pub material: usize,
+    /// Number of materials from the first one that a camera blends.
+    pub blended: usize,
     /// World velocity in m/s of the point `center`, and spin in rad/s.
     pub velocity: Vec3,
     pub spin: Vec3,
@@ -67,6 +69,7 @@ impl Object {
             end: pose,
             body: Some(0),
             material: 0,
+            blended: 1,
             velocity: Vec3::ZERO,
             spin: Vec3::ZERO,
             center: Vec3::ZERO,
@@ -450,6 +453,7 @@ impl Scene {
                 end: pose,
                 body: Some(id),
                 material: if own { id } else { 0 },
+                blended: 1,
                 velocity: body.velocity,
                 spin: body.angular_velocity,
                 center: pose.inverse_transform_point(body.position),
@@ -716,11 +720,23 @@ impl Scene {
                 ),
             };
         }
-        // The transpose of the inverse transform includes the scale of a mesh.
-        surface.normal = match o.geometry {
-            Geometry::Mesh { scale, .. } => inverse.normal(quotient(surface.local, scale)),
-            _ => inverse.normal(surface.local),
-        };
+        let material = &self.materials[surface.material];
+        let mut scaled = matches!(o.geometry, Geometry::Mesh { .. });
+        if let Some(map) = &material.textures.normal {
+            let side = surface.local.cross(surface.tangent);
+            if side.norm() > 1e-9 {
+                let d = 2. * map.color(material.scaled(surface.uv)) - Vec3::splat(1.);
+                let normal = d.x * surface.tangent + d.y * side.normalized() + d.z * surface.local;
+                surface.local = normal.normalized();
+                scaled = true;
+            }
+        }
+        // The transpose of the inverse transform includes the size.
+        surface.normal = inverse.normal(if scaled {
+            quotient(surface.local, size)
+        } else {
+            surface.local
+        });
         (surface.normal.norm() > 0.5).then_some(surface)
     }
 }
