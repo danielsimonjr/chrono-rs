@@ -38,6 +38,7 @@ impl Default for Krm {
 }
 
 fn rotate_coupling(block: &mut Matrix, q: Quat, transpose: bool) {
+    #[allow(clippy::needless_range_loop)] // Column index shared by several rows.
     for j in 3..6 {
         let v = q.rotate(Vec3::new(block[0][j], block[1][j], block[2][j]));
         for (i, x) in [v.x, v.y, v.z].into_iter().enumerate() {
