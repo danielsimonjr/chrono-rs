@@ -556,7 +556,10 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
                 let end = atomicLoad(&grid[table + b + 1u]);
                 for (var e = atomicLoad(&grid[table + b]); e < end; e++) {
                     let j = atomicLoad(&grid[2u * table + 1u + e]);
-                    if (j == i || (isFixed && particles[j].velocity.w != 0.0) ||
+                    // A grain that failed earlier in the batch holds a zero
+                    // state and its failure code, not a position.
+                    if (j == i || particles[j].position.w != 0.0 ||
+                        (isFixed && particles[j].velocity.w != 0.0) ||
                         length(x - particles[j].position.xyz) >= diameter) {
                         continue;
                     }

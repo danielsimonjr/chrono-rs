@@ -570,6 +570,29 @@ fn a_thirteenth_partner_fails_and_twelve_fill_the_slots() {
     assert_eq!(grains.particles(), &before[..]);
 }
 
+// A failed grain leaves a zero state with its failure code. Later steps of
+// the batch must not count it as a partner: here it would be the thirteenth
+// partner of the grain at the origin and change NonFinite into TooLarge.
+#[test]
+fn a_failed_grain_keeps_its_reason_for_the_batch() {
+    let Some(gpu) = common::gpu() else { return };
+    let (min, max) = (v(-1., -1., -1.), v(1., 1., 1.));
+    let mut cpu = chrono_rs::dem::Dem::new(RADIUS, 0.5, 1e-9, 0., Vec3::ZERO, min, max).unwrap();
+    cpu.add_particle(Vec3::ZERO, Vec3::ZERO).unwrap();
+    for k in 0..12 {
+        let angle = std::f64::consts::TAU * k as f64 / 12.;
+        let at = v(angle.cos(), angle.sin(), 0.) * (1.8 * RADIUS);
+        cpu.add_particle(at, Vec3::ZERO).unwrap();
+    }
+    // Its next position overflows f32 in the first step.
+    cpu.add_particle(v(0.7, 0.7, 0.7), v(1e38, 0., 0.)).unwrap();
+    let mut grains = Dem::new(&gpu, cpu).unwrap();
+    let before = grains.particles().to_vec();
+    let result = grains.run(8., 3);
+    assert!(matches!(result, Err(Error::NonFinite)), "{result:?}");
+    assert_eq!(grains.particles(), &before[..]);
+}
+
 // The unit tests of chrono_rs::dem::device cover each rejected value.
 #[test]
 fn unusable_scenes_and_steps_are_rejected() {
