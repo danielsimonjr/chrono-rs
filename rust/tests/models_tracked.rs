@@ -242,3 +242,61 @@ fn unknown_and_broken_parts_are_rejected() {
         })
         .is_none());
 }
+
+/// The 127 shoes of M113_Vehicle_SinglePin after Initialize at the origin
+/// (models-tracked-shoes.csv: side, index, position, rotation e0..e3) against
+/// the single-pin chain that the track descriptions of the table lay out at the
+/// track offsets. Tolerance, declared before the comparison: 1e-12 m and 1e-12
+/// on the quaternion, with the sign of the quaternion fixed by e0.
+#[test]
+fn m113_single_pin_shoes_match_cpp() {
+    let rows: Vec<Vec<f64>> = include_str!("models-tracked-shoes.csv")
+        .lines()
+        .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect();
+    let parts = TrackedVehicleDescription::from_json(&read("M113_Vehicle_SinglePin").unwrap())
+        .unwrap()
+        .load(read)
+        .unwrap();
+    let mut worst = 0_f64;
+    let mut n = 0;
+    for side in 0..2 {
+        let origin = Vec3::new(0., parts.description.offsets[side], 0.);
+        let chain = parts.tracks[side]
+            .single_pin_spec(origin)
+            .unwrap()
+            .assemble()
+            .unwrap();
+        assert!(chain.missing_distance <= 0.);
+        for (i, shoe) in chain.shoes.iter().enumerate() {
+            let row = &rows[n];
+            n += 1;
+            assert_eq!((row[0] as usize, row[1] as usize), (side, i));
+            let q = shoe.rotation;
+            let sign = if (q.w >= 0.) == (row[5] >= 0.) {
+                1.
+            } else {
+                -1.
+            };
+            let actual = [
+                shoe.position.x,
+                shoe.position.y,
+                shoe.position.z,
+                sign * q.w,
+                sign * q.x,
+                sign * q.y,
+                sign * q.z,
+            ];
+            for (j, (a, e)) in actual.iter().zip(&row[2..]).enumerate() {
+                worst = worst.max((a - e).abs());
+                assert!(
+                    (a - e).abs() < 1e-12,
+                    "side {side} shoe {i} field {j}: {a} against {e}"
+                );
+            }
+        }
+    }
+    assert_eq!(n, rows.len());
+    assert_eq!(n, 63 + 64);
+    eprintln!("{n} shoes, largest difference {worst:e}");
+}

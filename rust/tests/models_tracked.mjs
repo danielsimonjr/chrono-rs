@@ -135,3 +135,38 @@ assert.throws(() => world.trackAssembly(left, missing));
 assert.throws(() => world.trackAssembly(left, { ...parts, M113_SprocketSinglePinLeft: models.json("M113_SprocketDoublePinLeft") }));
 assert.equal(world.trackAssembly(left, parts).shoes, 63);
 console.log("tracked model rejections: ok");
+
+// The 127 shoes of M113_Vehicle_SinglePin after Initialize at the origin (models-tracked-shoes.csv) against the
+// chain that singlePinTrack lays out from the table: the sprocket, idler and road wheel centres of each track
+// description at its offset, the sprocket and wheel radii and the shoe pitch and height.
+// Tolerance, declared before the comparison: 1e-12 m and 1e-12 on the quaternion, sign fixed by e0.
+const shoeRows = (await readFile(new URL("models-tracked-shoes.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+const vehicle = JSON.parse(models.json("M113_Vehicle_SinglePin"));
+let shoeWorst = 0, shoeCount = 0;
+for (const [side, track] of vehicle["Track Assemblies"].entries()) {
+    const offset = track.Offset, text = models.json(track["Input File"]), a = JSON.parse(text);
+    const numbers = world.trackAssembly(text, catalog(text)).numbers;
+    const shoe = world.trackShoe(models.json(a["Track Shoes"]["Input File"]));
+    const chassis = { position: [0, offset, 0], rotation: [1, 0, 0, 0] };
+    const roadWheels = a["Suspension Subsystems"].map(s =>
+        world.trackDamperSuspension(models.json(s["Input File"]), chassis, s.Location).wheelPin);
+    const n = a["Suspension Subsystems"].length, k = 22 + 3 * n;
+    const chain = world.singlePinTrack({ count: a["Track Shoes"]["Number Shoes"], sprocketRadius: numbers[k + 1],
+        idlerRadius: numbers[k + 2], wheelRadius: numbers[k + 3], pitch: shoe.pitch, height: shoe.height,
+        sprocket: a.Sprocket.Location.map((x, i) => x + chassis.position[i]),
+        idler: a.Idler.Location.map((x, i) => x + chassis.position[i]), roadWheels });
+    assert.ok(chain.missingDistance <= 0);
+    for (const [i, s] of chain.shoes.entries()) {
+        const row = shoeRows[shoeCount++];
+        assert.deepEqual(row.slice(0, 2), [side, i]);
+        const sign = (s.orientation[0] >= 0) === (row[5] >= 0) ? 1 : -1;
+        [...s.position, ...s.orientation.map(x => sign * x)].forEach((v, j) => {
+            const d = Math.abs(v - row[2 + j]);
+            shoeWorst = Math.max(shoeWorst, d);
+            assert.ok(d < 1e-12, `side ${side} shoe ${i} field ${j}: ${v} against ${row[2 + j]}`);
+        });
+    }
+}
+assert.equal(shoeCount, shoeRows.length);
+console.log(`M113 single-pin shoes: ${shoeCount}, largest difference ${shoeWorst.toExponential(2)}`);
