@@ -112,22 +112,22 @@ mod tests {
                 0.9 * p.z + 0.03 * p.x,
             )) + Vec3::new(2., -3., 1.)
         });
-        assert_tangent_matches_differences(&tetra, positions, 2e-7);
+        assert_tangent_matches_differences(&tetra, positions);
         // Mirrored in X: the polar factor is a negated reflection and the
-        // stretch is negative, yet the spin operator stays invertible. Its
-        // central differences differ by up to 2.0e-7 N/m (of 14 N/m) from
-        // the tangent, as the polar factor stops at Chrono's step 1e-6.
-        assert_tangent_matches_differences(
-            &tetra,
-            positions.map(|p| Vec3::new(-p.x, p.y, p.z)),
-            1e-6,
-        );
+        // stretch is negative, yet the spin operator stays invertible.
+        assert_tangent_matches_differences(&tetra, positions.map(|p| Vec3::new(-p.x, p.y, p.z)));
     }
 
-    fn assert_tangent_matches_differences(tetra: &Tetra, positions: [Vec3; 4], tolerance: f64) {
+    fn assert_tangent_matches_differences(tetra: &Tetra, positions: [Vec3; 4]) {
+        // Central differences with step 1e-5 m differ from the tangent by at
+        // most 4.8e-9 N/m (rotated) and 1.7e-8 N/m (mirrored) of entries up
+        // to 14 N/m: the h² truncation of the differences, not the polar
+        // tolerance 1e-6, whose replacement by 1e-15 leaves them unchanged.
+        // A step of 1e-6 m raises both to 2e-7 N/m through rounding.
+        const TOLERANCE: f64 = 5e-8;
         let (state, k) = tetra.corotated_tangent(positions).unwrap();
         assert_eq!(state.forces, tetra.corotated(positions).unwrap().forces);
-        let h = 1e-6;
+        let h = 1e-5;
         for col in 0..12 {
             let mut plus = positions;
             let mut minus = positions;
@@ -141,7 +141,7 @@ mod tests {
                 let expected = [df.x, df.y, df.z][row % 3];
                 assert_eq!(k[row][col], k[col][row]);
                 assert!(
-                    (k[row][col] - expected).abs() < tolerance,
+                    (k[row][col] - expected).abs() < TOLERANCE,
                     "{row},{col}: {} vs {expected}",
                     k[row][col]
                 );
