@@ -1053,7 +1053,7 @@ JavaScript use `writeCsv`, `writeMeshPovray`, `writeCurvePovray` and
 
 ### HDF5 files without the HDF5 library
 
-`hdf5::File::parse` reads an HDF5 file held in memory: superblock versions 0, 2
+`hdf5::File::parse` reads an HDF5 file held in memory: superblock versions 0 to 3
 and 3, symbol-table groups and compact link messages, compact, contiguous and
 chunked datasets (version 1 B-tree, single-chunk, implicit and unpaged
 fixed-array indexes), the deflate and shuffle filters, integers and IEEE floats

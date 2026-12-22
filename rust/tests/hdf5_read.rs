@@ -1,6 +1,6 @@
 //! HDF5 reader against files that h5py 3.10 (HDF5 2.0) wrote with libver earliest
 //! (superblock 0), v108 (superblock 2) and v110 (superblock 3); see
-//! src/tests/rust/hdf5-read.sh. Values are known in closed form, so they compare
+//! src/tests/rust/hdf5-utils.sh, which writes them. Values are known in closed form, so they compare
 //! exactly. Then truncated and mutated copies must fail without a panic.
 use chrono_rs::hdf5::{inflate, Datatype, Error, File, Object};
 
