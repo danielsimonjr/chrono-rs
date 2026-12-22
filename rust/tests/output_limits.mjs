@@ -23,15 +23,44 @@ const small = () => {
 const channels = (n, prefix = "c") => Array.from({ length: n }, (_, i) => ({ name: `${prefix}${i}`, units: "", value: 0 }));
 const joint = n => ({ joints: [{ id: 1, name: "j", values: Array(12).fill(0), violations: Array(n).fill(0) }] });
 
-// A document of exactly 1 MiB is written; one byte more is refused before it is copied.
+// A document of exactly 8 MiB is written; one byte more is refused before it is copied.
 {
     const out = await createOutput(module, { format: "ascii", mode: "frames" });
     const doc = units => [{ name: "c", units, value: 0 }];
     const base = JSON.stringify({ frame: 0, time: 0, sets: [], channels: doc("") }).length;
-    assert.equal(out.write(0, 0, [], doc("u".repeat(MiB - base))), true);
+    assert.equal(out.write(0, 0, [], doc("u".repeat(8 * MiB - base))), true);
     const before = out.finish();
-    assert.equal(out.write(0, 0, [], doc("u".repeat(MiB - base + 1))), false);
+    assert.equal(out.write(0, 0, [], doc("u".repeat(8 * MiB - base + 1))), false);
     assert.equal(out.finish(), before);
+    small();
+}
+
+// 4095 bodies and their set, every number printed with 17 digits and an exponent (the
+// widest JSON number), are written in each format and mode: the document limits hold
+// MAX_ITEMS components.
+{
+    const w = -1.2345678901234567e-300;
+    const frame = [w, w, w, 1, 0, 0, 0, ...Array(12).fill(w)];
+    const bodies = Array.from({ length: 4095 }, (_, i) => ({ id: i, name: `b${i}`, com: frame, ref: frame }));
+    for (const format of ["ascii", "hdf5"]) {
+        for (const mode of ["frames", "series"]) {
+            const out = await createOutput(module, { format, mode });
+            assert.equal(out.write(0, 0, [{ bodies }]), true, `${format} ${mode}`);
+            assert.equal(out.write(1, 1, [{ bodies }]), true, `${format} ${mode}`);
+            small();
+        }
+    }
+}
+
+// A document of 8 MiB of the densest JSON ("0,") is refused before it is parsed: the
+// memory grows by less than twice the document.
+{
+    const out = await createOutput(module, { format: "ascii", mode: "frames" });
+    const start = memory.buffer.byteLength;
+    const n = (8 * MiB - 200) >> 1;
+    assert.equal(out.write(0, 0, [joint(n)], []), false);
+    assert.equal(out.finish(), "");
+    assert.ok(memory.buffer.byteLength - start < 16 * MiB, `${(memory.buffer.byteLength - start) / MiB} MiB`);
     small();
 }
 

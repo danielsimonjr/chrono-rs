@@ -15472,7 +15472,7 @@ export async function readHdf5(source, bytes, path, { kind = "dataset", compiled
 // meshNodes: [{ mesh, nodes: [{ id, values: [6], rot: [7], slope: [3] }]}] } (a frame is
 // position, quaternion, linear and angular velocity and acceleration; values are SI) and
 // channels [{ name, units, value }]; it returns false, changing nothing, when refused:
-// changed SERIES counts, a non-unit rotation, a document above 1 MiB, more than 4096 sets,
+// changed SERIES counts, a non-unit rotation, a document above 8 MiB or 2^19 values, more than 4096 sets,
 // components, nodes and channels together, more than 65536 violations, SERIES buffers
 // above 2^20 numbers, or a FRAMES text or file above 16 MiB.
 // finish() gives the file text (ASCII) or bytes (HDF5). compiledQuirks reproduces the C++
@@ -15494,8 +15494,8 @@ export async function createOutput(source, { format = "hdf5", mode = "frames", c
             check(Number.isInteger(frame) && Number.isFinite(time) && Array.isArray(sets) && Array.isArray(channels));
             const json = JSON.stringify({ frame, time, sets, channels }, value).replaceAll('"\\u0000-0"', "-0.0");
             const bytes = new TextEncoder().encode(json);
-            // A document past 1 MiB (MAX_WRITE_BYTES) is refused before it is copied.
-            if (bytes.length > 1 << 20) return false;
+            // A document past 8 MiB (MAX_WRITE_BYTES) is refused before it is copied.
+            if (bytes.length > 8 << 20) return false;
             writeBytes(wasm, bytes);
             return wasm.output_write() === 1;
         },
