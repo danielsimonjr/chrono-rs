@@ -1,23 +1,15 @@
 //! Mechanical energy of a peridynamic solid and its rigid obstacles.
 use super::*;
+use crate::math::sum::Neumaier;
 
 // Neumaier summation preserves small terms even when a later contribution
 // cancels a much larger running total (notably for gravitational energy).
 #[derive(Default)]
-struct Sum {
-    value: f64,
-    correction: f64,
-}
+struct Sum(Neumaier);
 
 impl Sum {
     fn add(&mut self, x: f64) {
-        let next = self.value + x;
-        self.correction += if self.value.abs() >= x.abs() {
-            (self.value - next) + x
-        } else {
-            (x - next) + self.value
-        };
-        self.value = next;
+        self.0.add(x);
     }
 
     fn kinetic(&mut self, mass: f64, velocity: Vec3) {
@@ -33,7 +25,7 @@ impl Sum {
     }
 
     fn result(&self) -> Result<f64, Error> {
-        let result = self.value + self.correction;
+        let result = self.0.total();
         if result.is_finite() {
             Ok(result)
         } else {
@@ -76,8 +68,8 @@ impl System {
         // Keep the corrections through the final sum in case the component
         // totals also nearly cancel.
         for part in [&translation, &rotation, &potential] {
-            total.add(part.value);
-            total.add(part.correction);
+            total.add(part.0.value);
+            total.add(part.0.correction);
         }
         Ok(Energy {
             translation: translation.result()?,
