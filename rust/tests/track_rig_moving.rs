@@ -9,10 +9,11 @@
 //! velocity in rad/s): step 0 as track_rig_dynamics.rs (1e-13, 1e-11, 1e-10); step 1 4e-10, 2e-7
 //! and 4e-6; step 2 2e-8, 1e-5 and 2e-4. Measured: step 1 8.3e-11, 4.1e-8 and 7.0e-7; step 2
 //! 3.9e-9, 1.9e-6 and 2.9e-5. ChSolverBB stops at 150 iterations far from convergence (its error
-//! is 5 to 7), so a small difference in one row moves the whole iterate. The rows that still
-//! differ are those of the ChLinkLockSpherical of shoe 0, which the port builds as a spherical
-//! joint in world axes without the -omega_2 x C term of ChLinkLock; the largest errors of step 2
-//! are on shoes 0, 1 and 62 around it.
+//! is 5 to 7), so a small difference in one row moves the whole iterate. The largest errors of
+//! steps 1 and 2 are on shoes 0 and 1, the shoes of the spherical and universal joints; the
+//! ChLinkLockSpherical of shoe 0 is built in world axes without the -omega_2 x C term of
+//! ChLinkLock, which is a candidate cause that no test has confirmed. The table stops before
+//! step 3, which does not match (0.12 m/s; see PARITY.md).
 use chrono_rs::{
     driveline::track::{RigCommand, RigDynamics, TrackAssemblyDescription, TrackTestRig},
     geometry::Contact,

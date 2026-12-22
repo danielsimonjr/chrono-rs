@@ -4255,10 +4255,13 @@ construction matches every body to 2.8e-17 m, and one step from rest with the 20
 contacts matches every body to 1.2e-15 m, 6.6e-13 m/s and 4.2e-12 rad/s, though ChSolverBB
 stops far from convergence. `src/tests/rust/track-rig-moving.sh` takes three steps in a
 row, with shoes that bounce on the wheels: after step 1 the rig matches to 4.1e-8 m/s and
-7.0e-7 rad/s, after step 2 to 1.9e-6 m/s and 2.9e-5 rad/s. The rows that still differ are
-those of the `ChLinkLockSpherical` of shoe 0, built as a spherical joint in world axes
-without the -omega_2 x C term of `ChLinkLock`; the error grows with each step (0.12 m/s
-after step 3), so longer runs do not match yet.
+7.0e-7 rad/s, after step 2 to 1.9e-6 m/s and 2.9e-5 rad/s. The largest errors of steps 1 and 2 are on
+shoes 0 and 1, the shoes of the spherical and universal joints (the `ChLinkLockSpherical`
+of shoe 0 is built in world axes without the -omega_2 x C term of `ChLinkLock`; that this
+is the cause is not shown). Step 3 does not match: from the exact C++ state after step 2
+it differs by 0.12 m/s, because the normal forces of the four contacts between the idler
+wheel and shoe 49 differ by up to 6,100 N; with zero restitution the same step differs by
+3.2e-5 m/s. The cause is open.
 In JavaScript call `world.trackRigStep(json, parts, options)`: up to 64 steps in a row with
 up to 4,096 contacts in all.
 
