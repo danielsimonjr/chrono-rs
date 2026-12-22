@@ -600,6 +600,10 @@ fn reset_to_the_initial_state() {
     a.reset(false);
     assert_eq!(a.state(), (x0, v0));
     assert_eq!(a.full_state().0, a.initial_state());
+    // The floating frame is F0 again, at rest, with no residual.
+    let (f, residual) = a.floating_frame();
+    assert_eq!(f, a.initial_frame());
+    assert!(residual.iter().all(|&r| r == 0.));
 }
 
 // Boundary positions and rotations of the initial state moved by the rigid motion (t, r), with the
