@@ -61,6 +61,7 @@ mod replay;
 use replay::{rows, vec3};
 
 struct Case {
+    origin: Vec3,
     params: SearchParams,
     position: Vec<Vec3>,
     fluid: Vec<bool>,
@@ -79,6 +80,7 @@ fn cases() -> Vec<Case> {
                 let grid = Grid::new(vec3(&r[2..5]), vec3(&r[5..8]), size, periodic).unwrap();
                 let cells = (size[0] * size[1] * size[2]) as usize;
                 cases.push(Case {
+                    origin: vec3(&r[2..5]),
                     params: SearchParams {
                         grid,
                         h: r[14],
@@ -272,4 +274,27 @@ fn a_search_at_the_limits_stays_below_96_mib() {
     let used = PEAK.with(Cell::get) - base;
     assert_eq!(result, Err(SearchError::InvalidInput));
     assert!(used < 96 << 20, "{} MiB", used >> 20);
+}
+
+/// calcHashD: a fluid marker fails 40 h outside the domain and not closer; a boundary marker is
+/// binned into the edge cell however far out it lies.
+#[test]
+fn the_domain_margin_is_40_h_for_fluid_markers_only() {
+    let c = &cases()[0];
+    let p = &c.params;
+    let low = c.origin.x - 40.0 * p.h;
+    let fluid = c.active.iter().position(|&i| c.fluid[i as usize]).unwrap();
+    let index = c.active[fluid];
+    let mut moved = c.position.clone();
+    moved[index as usize].x = low + 1e-9;
+    assert!(neighbor_search(p, &moved, &c.fluid, &c.active).is_ok());
+    moved[index as usize].x = low - 1e-9;
+    assert_eq!(
+        neighbor_search(p, &moved, &c.fluid, &c.active),
+        Err(SearchError::OutOfDomain(index))
+    );
+    let wall = c.active.iter().position(|&i| !c.fluid[i as usize]).unwrap();
+    let mut far = c.position.clone();
+    far[c.active[wall] as usize].x = low - 100.0;
+    assert!(neighbor_search(p, &far, &c.fluid, &c.active).is_ok());
 }

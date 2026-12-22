@@ -227,3 +227,24 @@ fn empty_cross_sections_return_at_once() {
         Some(Vec::new())
     );
 }
+
+/// GetOrthogonalAxes switches to the world X axis beyond 0.9 on either side; GetProjectedAxes
+/// projects the normal while its normal part is at least 1e-3 long.
+#[test]
+fn axis_thresholds() {
+    for sign in [1.0, -1.0] {
+        let x = Vec3::new(0.4, sign * 0.92, 0.0);
+        let x = x * (1.0 / x.norm());
+        let (y, z) = bce::orthogonal_axes(x);
+        let near = |a: Vec3, b: Vec3| (a - b).norm() < 1e-15;
+        assert!(near(z, Vec3::new(0.0, 0.0, -sign)));
+        assert!(near(y, Vec3::new(sign * x.y, -sign * x.x, 0.0)));
+        let x = Vec3::new(0.45, sign * 0.89, 0.0);
+        let (_, z) = bce::orthogonal_axes(x * (1.0 / x.norm()));
+        assert!(near(z, Vec3::Z));
+    }
+    let (y, z) = bce::projected_axes(Vec3::X, Vec3::new(1.0, 0.0, 0.005));
+    assert_eq!((y, z), (Vec3::Z, -Vec3::Y));
+    let (y, z) = bce::projected_axes(Vec3::X, Vec3::new(1.0, 0.0, 0.0009));
+    assert_eq!((y, z), (Vec3::Y, Vec3::Z));
+}
