@@ -18109,6 +18109,35 @@ export async function createCosimTerrainTypes(source) {
     };
 }
 
+// One exchange of ChVehicleCosimViperNode or ChVehicleCosimCuriosityNode (rover
+// "viper", "curiosity" or "scarecrow") at initLoc (m) and initYaw (rad), with the rigid
+// terrain node of terrainSpec (RIGID JSON text) and a bypass tire node per wheel, all
+// computed in Wasm through the initialization and the step-0 synchronization, and
+// compared with `trace` (src/tests/rust/vehicle-cosim-rover.sh). `meshes` are the
+// rover's collision mesh texts in the order of RoverKind::mesh_count. Returns
+// { messages, pose, velocity, force, other } (largest differences) or { rank, call }
+// for the first differing call. Inputs above 16 MiB throw a RangeError.
+export async function cosimRoverExchange(source, { rover, initLoc, initYaw = 0, trace, terrainSpec, meshes,
+    tire = [10, 0.25, 0.2], length = 6, width = 2, pathLength = 4, stepSize = 1e-3 }) {
+    const wasm = await instantiate(source);
+    const kind = ["viper", "curiosity", "scarecrow"].indexOf(rover);
+    check(kind >= 0 && Array.isArray(meshes) && meshes.every(m => typeof m === "string") &&
+        typeof trace === "string" && typeof terrainSpec === "string");
+    const bytes = new TextEncoder().encode([trace, terrainSpec, ...meshes].join("\0"));
+    if (bytes.length > 16 * 2 ** 20) throw new RangeError("rover exchange input above 16 MiB");
+    const at = wasm.input_buffer(bytes.length) >>> 0;
+    check(at !== 0);
+    new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+    const n = wasm.cosim_rover_exchange(kind, ...initLoc, initYaw, ...tire, length, width, pathLength, stepSize);
+    if (n === -6) {
+        const [rank, call] = geometryResult(wasm, 2);
+        return { rank, call, memoryBytes: wasm.memory.buffer.byteLength };
+    }
+    if (n < 0) throw Object.assign(new RangeError(`rover exchange error ${n}`), { code: n });
+    const [pose, velocity, force, other] = geometryResult(wasm, 4);
+    return { messages: n, pose, velocity, force, other, memoryBytes: wasm.memory.buffer.byteLength };
+}
+
 // One rank of a recorded vehicle co-simulation (ChVehicleCosim* nodes), replayed
 // from the trace of src/tests/rust/vehicle-cosim.sh, with the rigid tire node built
 // from `tireJSON` and its Wavefront text `tireOBJ`, or a bypass tire node given

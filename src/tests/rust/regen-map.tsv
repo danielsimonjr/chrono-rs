@@ -699,6 +699,8 @@ vehicle-cosim-dbp.csv	vehicle-cosim		vehicle-cosim-dbp.csv
 vehicle-cosim-other.csv	vehicle-cosim		vehicle-cosim-other.csv
 vehicle-cosim-rigid.csv	vehicle-cosim		vehicle-cosim-rigid.csv
 vehicle-cosim-scm.csv	vehicle-cosim		vehicle-cosim-scm.csv
+vehicle-cosim-viper.csv	vehicle-cosim-rover		vehicle-cosim-viper.csv
+vehicle-cosim-curiosity.csv	vehicle-cosim-rover		vehicle-cosim-curiosity.csv
 vehicle-cosim-terrain-types.csv	vehicle-cosim-terrain-types		vehicle-cosim-terrain-types.csv
 vehicle-driver.csv	vehicle-steering	--driver	driver.csv
 vehicle-feedback.csv	vehicle-feedback		cpp.csv

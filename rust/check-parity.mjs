@@ -816,6 +816,8 @@ for (const path of [
     "src/chrono_vehicle/cosim/tire/ChVehicleCosimTireNodeBypass.h",
     "src/chrono_vehicle/cosim/tire/ChVehicleCosimTireNodeRigid.h",
     "src/chrono_vehicle/cosim/mbs/ChVehicleCosimRigNode.h",
+    "src/chrono_vehicle/cosim/mbs/ChVehicleCosimViperNode.h",
+    "src/chrono_vehicle/cosim/mbs/ChVehicleCosimCuriosityNode.h",
     "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeChrono.h",
     "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeRigid.h",
     "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeSCM.h",

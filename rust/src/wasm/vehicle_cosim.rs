@@ -272,6 +272,120 @@ pub extern "C" fn cosim_bytes() -> *const u8 {
     OUT.with_borrow(|b| b.as_ptr())
 }
 
+/// Largest INPUT of [cosim_rover_exchange], in bytes.
+pub const MAX_ROVER_INPUT: usize = 16 << 20;
+
+/// One exchange of `ChVehicleCosimViperNode` (`kind` 0) or
+/// `ChVehicleCosimCuriosityNode` (1 full rover, 2 scarecrow) at `(x, y, z)`
+/// m and `yaw` rad, with `ChVehicleCosimTerrainNodeRigid` (patch `length` x
+/// `width` m, straight path of `path_length` m, step `step` s) and one bypass
+/// tire node per wheel (`tire_mass` kg, radius and width m), all computed:
+/// initialization and the synchronization of step 0. INPUT holds the trace
+/// of src/tests/rust/vehicle-cosim-rover.sh, the RIGID specification and the
+/// rover's collision meshes, separated by NUL bytes, at most
+/// [MAX_ROVER_INPUT]. On success returns the number of messages and writes
+/// the largest pose, velocity, force and other differences from the trace to
+/// DATA; -6 with the rank and the first differing call in DATA; -3 for
+/// invalid input; the status codes of [status] for a node error.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn cosim_rover_exchange(
+    kind: u32,
+    x: f64,
+    y: f64,
+    z: f64,
+    yaw: f64,
+    tire_mass: f64,
+    tire_radius: f64,
+    tire_width: f64,
+    length: f64,
+    width: f64,
+    path_length: f64,
+    step: f64,
+) -> i32 {
+    use super::geometry::DATA;
+    use crate::robot::curiosity::Chassis;
+    use crate::vehicle_cosim::{RoverKind, RoverNode, Serial, TireNode};
+    let Some(&kind) = [
+        RoverKind::Viper,
+        RoverKind::Curiosity(Chassis::FullRover),
+        RoverKind::Curiosity(Chassis::Scarecrow),
+    ]
+    .get(kind as usize) else {
+        return -3;
+    };
+    let parsed = INPUT.with_borrow(|b| {
+        if b.len() > MAX_ROVER_INPUT {
+            return None;
+        }
+        let text = std::str::from_utf8(b).ok()?;
+        let mut parts = text.split('\0');
+        let trace = Trace::parse(parts.next()?)?;
+        let spec = parts.next()?.to_string();
+        let meshes: Vec<String> = parts.map(String::from).collect();
+        Some((trace, spec, meshes))
+    });
+    let Some((trace, spec, meshes)) = parsed else {
+        return -3;
+    };
+    let Some(mut rover) = RoverNode::new(kind, meshes) else {
+        return -3;
+    };
+    rover.init_loc = Vec3::new(x, y, z);
+    rover.init_yaw = yaw;
+    let Ok(mut terrain) = RigidTerrain::from_json(&spec, true) else {
+        return -3;
+    };
+    (terrain.length, terrain.width, terrain.step_size) = (length, width, step);
+    let (Some(mbs), Some(mut tnode)) = (
+        WheeledMbsNode::new(rover, step),
+        TerrainNode::new(terrain, length, width),
+    ) else {
+        return -3;
+    };
+    tnode.path = straight_path(path_length);
+    let Some(tire) = BypassTire::new(tire_mass, tire_radius, tire_width) else {
+        return -3;
+    };
+    let mut mbs = Recorder::new(mbs);
+    let mut tnode = Recorder::new(tnode);
+    let mut tires: Vec<_> = (0..kind.wheels() as u32)
+        .filter_map(|i| TireNode::new(tire.clone(), i).map(Recorder::new))
+        .collect();
+    let run = {
+        let mut nodes: Vec<&mut dyn Participant> = vec![&mut mbs, &mut tnode];
+        nodes.extend(tires.iter_mut().map(|t| t as &mut dyn Participant));
+        Serial::new(&nodes).and_then(|mut s| {
+            s.initialize(&mut nodes)?;
+            s.synchronize(&mut nodes, 0, 0.)
+        })
+    };
+    if let Err(e) = run {
+        return status(Err(e));
+    }
+    let mut traffic = vec![mbs.traffic, tnode.traffic];
+    traffic.extend(tires.into_iter().map(|t| t.traffic));
+    let mut worst = [0f64; 4];
+    let mut messages = 0;
+    for (r, got) in traffic.iter().enumerate() {
+        let want = trace.ranks.get(r).map_or(&[][..], Vec::as_slice);
+        match traffic_error(got, want) {
+            Ok(e) => worst = std::array::from_fn(|i| worst[i].max(e[i])),
+            Err(k) => {
+                DATA.with_borrow_mut(|d| *d = vec![r as f64, k as f64]);
+                return -6;
+            }
+        }
+        messages += got.len();
+    }
+    if trace.ranks.len() != traffic.len() {
+        DATA.with_borrow_mut(|d| *d = vec![traffic.len() as f64, 0.]);
+        return -6;
+    }
+    DATA.with_borrow_mut(|d| *d = worst.to_vec());
+    i32::try_from(messages).unwrap_or(i32::MAX)
+}
+
 /// `ChVehicleCosimTerrainNodeChrono::GetTypeAsString` of a type code (0 RIGID
 /// to 5 UNKNOWN), written to OUT; returns its length, 0 for another code.
 #[no_mangle]
