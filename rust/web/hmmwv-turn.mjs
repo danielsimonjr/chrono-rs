@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { createShaftCoupledSystem } from "./chrono.mjs";
+import { steeringLaw } from "./steering-law.mjs";
 
 export async function runTurn(install) {
     const bytes = await readFile(process.argv[2] ?? new URL("chrono_rs.wasm", import.meta.url));
@@ -37,6 +38,7 @@ export async function runTurn(install) {
     const measure = full ? "arm_deg" : "rack_mm";
     console.log(`time_s,x_m,y_m,z_m,speed_m_s,yaw_deg,steering_input,${measure},front_steer_deg,throttle,gear,brake,` +
         "fl_N,fr_N,rl_N,rr_N,fl_defl_mm,fr_defl_mm,rl_defl_mm,rr_defl_mm");
+    const law = steeringLaw(-30 / degrees, dt);
     for (let i = 0; i <= endStep; i++) {
         const time = i * dt;
         // Smooth steering ramp from 25 to 175 ms, then hold 12% left lock.
@@ -47,7 +49,10 @@ export async function runTurn(install) {
             system.controlShaftPowertrain(power, 0, 0);
             for (const id of brakes) world.setBraking(id, 0.2);
         }
-        if (i) advance(system, input);
+        if (i) {
+            advance(system, input);
+            law.step(input);
+        }
         if (replay) advance(replay, input);
         if (i === saveStep) {
             const checkpoint = system.checkpoint();
@@ -57,8 +62,9 @@ export async function runTurn(install) {
         }
 
         const steering = world.steeringState(actuator);
-        const lock = full ? 30 / degrees : 0.1 * (50 / degrees);
-        assert.ok(Math.abs(steering.displacement + lock * input) < 1e-6);
+        // The full model has a Pitman arm, the reduced one a rack that reaches its target in each step.
+        const expected = full ? law.angle : -0.1 * (50 / degrees) * input;
+        assert.ok(Math.abs(steering.displacement - expected) < (full ? 1e-9 : 1e-6));
         if (i % 20 !== 0) continue;
         if (replay) assert.deepEqual(replay.checkpoint(), system.checkpoint());
 
