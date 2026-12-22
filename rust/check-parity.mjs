@@ -530,6 +530,7 @@ for (const path of [
     "src/chrono_vehicle/wheeled_vehicle/tire/ChRigidTire.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/RigidTire.h",
     "src/chrono_vehicle/terrain/FlatTerrain.h",
+    "src/chrono_vehicle/terrain/ObsModTerrain.h",
     "src/chrono_vehicle/terrain/RandomSurfaceTerrain.h",
     "src/chrono_vehicle/terrain/RigidTerrain.h",
 ]) {
