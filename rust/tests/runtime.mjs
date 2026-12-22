@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 
 const dir = process.argv[2];
 assert.deepEqual((await readdir(dir)).sort(), [
-    "LICENSE", "chrono.mjs", "chrono_rs.wasm", "dem-gpu.mjs", "dem-shader.mjs",
+    "LICENSE", "chrono-net.mjs", "chrono.mjs", "chrono_rs.wasm", "dem-gpu.mjs", "dem-shader.mjs",
     "emitter.mjs", "image.mjs", "loads.mjs", "matrix-gpu.mjs",
 ]);
 const notices = await readFile(join(dir, "LICENSE"), "utf8");

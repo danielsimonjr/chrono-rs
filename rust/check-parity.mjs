@@ -92,6 +92,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid SynChrono message row");
             continue;
         }
+        if (name === "ros-handlers") {
+            const [label, index, size] = fields;
+            assert.ok(/^[a-z0-9_]+$/.test(label) && /^\d+$/.test(index) && /^\d+$/.test(size),
+                "Invalid chrono_ros handler row");
+            continue;
+        }
         if (name === "core-casting") {
             const [from, to, kind] = fields;
             const tag = x => /^Ch[A-Za-z0-9_]+(?:<double>)?$/.test(x);

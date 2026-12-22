@@ -1,0 +1,656 @@
+//! The chrono_ros handler messages against the chrono_ros core codec (C++, no
+//! ROS), the CDR codec and builder, the subscribing handlers, and handlers
+//! publishing through a net::Node.
+use chrono_rs::math::Vec3;
+use chrono_rs::net::{Config, Event, LocalHub, Qos, Runner};
+use chrono_rs::ros::*;
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+const HEX: &str = include_str!("ros-handlers.hex");
+const CSV: &str = include_str!("ros-handlers.csv");
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn cpp() -> BTreeMap<String, Vec<String>> {
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for line in HEX.lines() {
+        let (name, bytes) = line.split_once(' ').unwrap();
+        out.entry(name.to_owned())
+            .or_default()
+            .push(bytes.to_owned());
+    }
+    out
+}
+
+fn v(x: f64, y: f64, z: f64) -> Vec3 {
+    Vec3 { x, y, z }
+}
+
+fn bytes_of(p: &Publication) -> String {
+    hex(&p.bytes)
+}
+
+/// Every message that the Rust handlers write, by case name, in order.
+fn rust() -> BTreeMap<String, Vec<String>> {
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut put =
+        |name: &str, p: &Publication| out.entry(name.to_owned()).or_default().push(bytes_of(p));
+
+    let mut clock = ClockHandler::new(0., "/clock").unwrap();
+    put(
+        "clock",
+        &clock.advance(12.345678901, 0.01).unwrap().unwrap(),
+    );
+
+    let mut body = BodyHandler::new(0., "chassis", "~").unwrap();
+    let state = BodyState {
+        position: [1.5, -2.25, 0.75],
+        rotation: [0.5, 0.5, -0.5, 0.5],
+        linear_velocity: [0.1, 0.2, 0.3],
+        angular_velocity: [-0.4, 0.5, -0.6],
+        linear_acceleration: [7., 8., 9.],
+        angular_acceleration: [-1., -2., -3.],
+    };
+    let pubs = body.advance(3.25, 0.01, &state).unwrap();
+    for (name, p) in ["body_pose", "body_twist", "body_accel"]
+        .into_iter()
+        .zip(&pubs)
+    {
+        put(name, p);
+    }
+
+    let mut tf = TfHandler::new(0.).unwrap();
+    let transforms = [
+        Transform {
+            parent_frame: "base".into(),
+            child_frame: "wheel_fl".into(),
+            translation: [0.1, 0.2, 0.3],
+            rotation: [1., 0., 0., 0.],
+        },
+        Transform {
+            parent_frame: "base".into(),
+            child_frame: "lidar".into(),
+            translation: [1., 0., 2.],
+            rotation: [0.5, -0.5, 0.5, -0.5],
+        },
+    ];
+    put("tf", &tf.advance(3.25, 0.01, &transforms).unwrap().unwrap());
+
+    let samples = [
+        (
+            "accelerometer",
+            Axis3::Acceleration,
+            [(0.1, -9.81, 0.3), (0.2, -9.7, 0.35), (0.05, -9.9, 0.2)],
+        ),
+        (
+            "gyroscope",
+            Axis3::AngularVelocity,
+            [
+                (0.01, 0.02, -0.03),
+                (0.015, -0.02, 0.04),
+                (-0.01, 0.0, 0.05),
+            ],
+        ),
+        (
+            "magnetometer",
+            Axis3::MagneticField,
+            [
+                (2.1e-5, -1.2e-5, 4.0e-5),
+                (2.2e-5, -1.1e-5, 4.1e-5),
+                (2.0e-5, -1.3e-5, 3.9e-5),
+            ],
+        ),
+    ];
+    for (name, axis, values) in samples {
+        let mut h = SensorHandler::new(axis, 0., "imu_link", "/sensor").unwrap();
+        for (k, (x, y, z)) in values.into_iter().enumerate() {
+            let p = h
+                .advance(1.0 + 0.1 * k as f64, 0.1, Some(v(x, y, z)))
+                .unwrap()
+                .unwrap();
+            put(name, &p);
+        }
+    }
+
+    let mut gps = GpsHandler::new(0., "gps", "/gps", v(-89.4, 43.07, 260.0)).unwrap();
+    let fixes = [
+        (43.0701, -89.3999, 261.5, 0.5),
+        (43.0702, -89.3998, 262.0, 0.6),
+        (43.0699, -89.4002, 261.0, 0.7),
+    ];
+    for (latitude, longitude, altitude, time) in fixes {
+        let fix = GpsFix {
+            latitude,
+            longitude,
+            altitude,
+            time,
+        };
+        put("gps", &gps.advance(0.1, 0.1, Some(fix)).unwrap().unwrap());
+    }
+
+    let mut camera = CameraHandler::new(0., "camera", "/camera", 2, 2).unwrap();
+    let pixels: Vec<u8> = (0..16u32).map(|i| (i * 17) as u8).collect();
+    put(
+        "camera",
+        &camera.advance(2.5, 0.1, Some(&pixels), 1).unwrap().unwrap(),
+    );
+
+    let mut cloud = LidarHandler::new(
+        LidarMessage::PointCloud2,
+        0.,
+        10.,
+        "lidar",
+        "/cloud",
+        2,
+        1,
+        1.5707964,
+        25.,
+    )
+    .unwrap();
+    let xyzi = [1.0f32, 2.0, 3.0, 0.5, -1.5, 0.25, 8.0, 1.0];
+    put(
+        "lidar_cloud",
+        &cloud
+            .advance_cloud(2.5, 0.1, Some(&xyzi), 1)
+            .unwrap()
+            .unwrap(),
+    );
+
+    let mut scan = LidarHandler::new(
+        LidarMessage::LaserScan,
+        0.,
+        10.,
+        "lidar",
+        "/scan",
+        4,
+        1,
+        1.5707964,
+        25.,
+    )
+    .unwrap();
+    let ranges = [1.0f32, 2.5, 3.25, 25.0];
+    let intensities = [0.1f32, 0.2, 0.3, 0.4];
+    put(
+        "lidar_scan",
+        &scan
+            .advance_scan(2.5, 0.1, Some((&ranges, &intensities)), 1)
+            .unwrap()
+            .unwrap(),
+    );
+
+    let mut model = RobotModelHandler::new(
+        "<robot name=\"r\"><link name=\"a\"/></robot>",
+        "/robot_description",
+    );
+    put("robot_model", &model.advance().unwrap().unwrap());
+
+    let publication = |bytes| Publication {
+        topic: String::new(),
+        type_name: "",
+        qos: Qos::DEFAULT,
+        bytes,
+    };
+    put(
+        "driver_inputs",
+        &publication(driver_inputs_message(0.25, 0.5, 0.125).unwrap()),
+    );
+    put(
+        "viper",
+        &publication(viper_message(&[(0.1, 2), (-0.2, 4)], 0.3, (1.5, 1), (2.5, 4)).unwrap()),
+    );
+    out
+}
+
+#[test]
+fn handler_messages_equal_the_cpp_codec_bytes() {
+    let (c, r) = (cpp(), rust());
+    assert_eq!(c.keys().collect::<Vec<_>>(), r.keys().collect::<Vec<_>>());
+    for (name, expected) in &c {
+        assert_eq!(&r[name], expected, "{name}");
+    }
+    let rows = CSV.lines().count();
+    assert_eq!(rows, c.values().map(Vec::len).sum::<usize>());
+    // The csv records the size of every message.
+    for line in CSV.lines() {
+        let f: Vec<&str> = line.split(',').collect();
+        let bytes = &c[f[0]][f[1].parse::<usize>().unwrap()];
+        assert_eq!(bytes.len() / 2, f[2].parse::<usize>().unwrap(), "{line}");
+    }
+}
+
+#[test]
+fn cpp_messages_decode_to_the_set_values() {
+    let schema = Schema::standard();
+    let c = cpp();
+    let from = |case: &str, type_name: &str, i: usize| {
+        let bytes: Vec<u8> = (0..c[case][i].len())
+            .step_by(2)
+            .map(|k| u8::from_str_radix(&c[case][i][k..k + 2], 16).unwrap())
+            .collect();
+        schema.decode(type_name, &bytes).unwrap()
+    };
+    let clock = from("clock", "rosgraph_msgs/msg/Clock", 0);
+    assert_eq!(
+        (clock.i64("clock.sec"), clock.u64("clock.nanosec")),
+        (Some(12), Some(345_678_901))
+    );
+    let pose = from("body_pose", "geometry_msgs/msg/PoseStamped", 0);
+    assert_eq!(pose.string("header.frame_id"), Some("chassis"));
+    assert_eq!(pose.f64("pose.orientation.w"), Some(0.5));
+    assert_eq!(pose.f64("pose.position.y"), Some(-2.25));
+    let tf = from("tf", "tf2_msgs/msg/TFMessage", 0);
+    assert_eq!(tf.count("transforms"), Some(2));
+    assert_eq!(
+        tf.message("transforms", 1)
+            .unwrap()
+            .string("child_frame_id"),
+        Some("lidar")
+    );
+    assert_eq!(
+        tf.message("transforms", 1)
+            .unwrap()
+            .f64("transform.rotation.x"),
+        Some(-0.5)
+    );
+    assert!(tf.message("transforms", 2).is_none());
+    let image = from("camera", "sensor_msgs/msg/Image", 0);
+    assert_eq!(image.string("encoding"), Some("rgba8"));
+    assert_eq!(image.u64("step"), Some(8));
+    assert_eq!(image.blob("data").unwrap().len(), 16);
+    let cloud = from("lidar_cloud", "sensor_msgs/msg/PointCloud2", 0);
+    assert_eq!(cloud.count("fields"), Some(4));
+    assert_eq!(
+        cloud.message("fields", 3).unwrap().string("name"),
+        Some("intensity")
+    );
+    assert_eq!(cloud.bool("is_dense"), Some(true));
+    let gps = from("gps", "sensor_msgs/msg/NavSatFix", 2);
+    assert_eq!(gps.u64("position_covariance_type"), Some(1));
+    assert_eq!(gps.count("position_covariance"), Some(9));
+    // Truncated input never decodes.
+    let bytes: Vec<u8> = (0..c["tf"][0].len())
+        .step_by(2)
+        .map(|k| u8::from_str_radix(&c["tf"][0][k..k + 2], 16).unwrap())
+        .collect();
+    for cut in 0..bytes.len() {
+        assert!(
+            schema
+                .decode("tf2_msgs/msg/TFMessage", &bytes[..cut])
+                .is_err(),
+            "{cut}"
+        );
+    }
+}
+
+#[test]
+fn subscribing_handlers_read_the_cpp_messages() {
+    let c = cpp();
+    let get = |case: &str| -> Vec<u8> {
+        (0..c[case][0].len())
+            .step_by(2)
+            .map(|k| u8::from_str_radix(&c[case][0][k..k + 2], 16).unwrap())
+            .collect()
+    };
+    let mut driver = DriverInputsHandler::new(0., "/driver").unwrap();
+    assert_eq!(driver.advance(0., 0.1).unwrap(), Some([0., 0., 0.]));
+    driver.receive(&get("driver_inputs")).unwrap();
+    assert_eq!(driver.advance(0.1, 0.1).unwrap(), Some([0.25, 0.5, 0.125]));
+    // A message that is not a DriverInputs changes nothing.
+    assert!(driver.receive(&get("clock")).is_err());
+    assert!(driver.receive(&[1, 2, 3]).is_err());
+    assert_eq!(driver.advance(0.2, 0.1).unwrap(), Some([0.25, 0.5, 0.125]));
+    // The rate clock: 10 Hz at 40 ms steps.
+    let mut slow = DriverInputsHandler::new(10., "/driver").unwrap();
+    let due: Vec<bool> = (0..8)
+        .map(|i| slow.advance(i as f64 * 0.04, 0.04).unwrap().is_some())
+        .collect();
+    assert_eq!(due, [false, false, true, false, false, true, false, true]);
+
+    let mut viper = ViperHandler::new(0., "/viper").unwrap();
+    viper.receive(&get("viper")).unwrap();
+    let actions = viper.advance(0., 0.1).unwrap().unwrap();
+    assert_eq!(actions.steering, vec![(0.1, Some(2)), (-0.2, None)]);
+    assert_eq!(actions.lifting, 0.3);
+    assert_eq!(actions.stall_torque, vec![(1.5, 1)]);
+    assert_eq!(
+        actions.no_load_speed,
+        vec![(2.5, 0), (2.5, 1), (2.5, 2), (2.5, 3)]
+    );
+    assert!(viper.receive(&get("driver_inputs")).is_err());
+}
+
+#[test]
+fn handlers_follow_the_rules_of_the_cpp_classes() {
+    // Rate: ChROSHandler::Advance emits at most once and keeps the remainder.
+    let mut clock = ClockHandler::new(2., "/clock").unwrap();
+    let due: Vec<bool> = (0..6)
+        .map(|i| clock.advance(i as f64 * 0.25, 0.25).unwrap().is_some())
+        .collect();
+    assert_eq!(due, [false, true, false, true, false, true]);
+    // A late step emits once and the extra time stays: the clock never skips a tick.
+    let mut late = ClockHandler::new(2., "/clock").unwrap();
+    for i in 0..4 {
+        assert!(late.advance(f64::from(i), 0.75).unwrap().is_some());
+    }
+    assert!(late.advance(4., 0.).unwrap().is_some());
+    assert_eq!(
+        ClockHandler::new(-1., "/c").err(),
+        Some(HandlerError::Config)
+    );
+    assert_eq!(
+        clock.advance(f64::NAN, 0.01).err(),
+        Some(HandlerError::InvalidTime)
+    );
+    assert_eq!(
+        clock.advance(-1., 0.01).err(),
+        Some(HandlerError::InvalidTime)
+    );
+    assert_eq!(
+        clock.advance(1., -0.01).err(),
+        Some(HandlerError::InvalidTime)
+    );
+    assert_eq!(
+        BodyHandler::new(0., "", "~").err(),
+        Some(HandlerError::Config)
+    );
+
+    // Quality of service.
+    let mut clock = ClockHandler::new(0., "/clock").unwrap();
+    assert_eq!(clock.advance(1., 0.1).unwrap().unwrap().qos, Qos::CLOCK);
+    let mut model = RobotModelHandler::new("<robot/>", "/robot_description");
+    let first = model.advance().unwrap().unwrap();
+    assert_eq!(
+        (first.qos, first.type_name),
+        (Qos::LATCHED, "std_msgs/msg/String")
+    );
+    assert!(model.advance().unwrap().is_none());
+    let mut camera = CameraHandler::new(0., "camera", "/camera", 2, 2).unwrap();
+    let pixels = [0u8; 16];
+    assert_eq!(
+        camera
+            .advance(1., 0.1, Some(&pixels), 1)
+            .unwrap()
+            .unwrap()
+            .qos,
+        Qos::SENSOR_DATA
+    );
+    // No subscriber, no data yet, or data of the wrong size.
+    assert!(camera.advance(1., 0.1, Some(&pixels), 0).unwrap().is_none());
+    assert!(camera.advance(1., 0.1, None, 1).unwrap().is_none());
+    assert_eq!(
+        camera.advance(1., 0.1, Some(&pixels[..15]), 1).err(),
+        Some(HandlerError::InvalidSample)
+    );
+    // A sensor that has no sample yet counts the tick and publishes nothing.
+    let mut accel = SensorHandler::new(Axis3::Acceleration, 0., "a", "/a").unwrap();
+    assert!(accel.advance(1., 0.1, None).unwrap().is_none());
+    assert_eq!(accel.tick_count(), 1);
+    assert_eq!(
+        accel.advance(1., 0.1, Some(v(f64::NAN, 0., 0.))).err(),
+        Some(HandlerError::InvalidSample)
+    );
+    assert_eq!(accel.tick_count(), 1);
+    let p = accel
+        .advance(1., 0.1, Some(v(1., 2., 3.)))
+        .unwrap()
+        .unwrap();
+    assert_eq!(accel.latest().0, v(1., 2., 3.));
+    assert_eq!(p.type_name, "sensor_msgs/msg/Imu");
+    // The GPS stamp is the time of the fix, not the simulation time.
+    let mut gps = GpsHandler::new(0., "gps", "/gps", v(0., 0., 0.)).unwrap();
+    let fix = GpsFix {
+        latitude: 1.,
+        longitude: 2.,
+        altitude: 3.,
+        time: 7.5,
+    };
+    let p = gps.advance(100., 0.1, Some(fix)).unwrap().unwrap();
+    let m = Schema::standard().decode(p.type_name, &p.bytes).unwrap();
+    assert_eq!(m.i64("header.stamp.sec"), Some(7));
+    assert_eq!(m.i64("header.stamp.nanosec"), Some(500_000_000));
+    // A lidar publishes the message type that it was made for.
+    let mut scan =
+        LidarHandler::new(LidarMessage::LaserScan, 0., 10., "l", "/s", 2, 1, 1., 10.).unwrap();
+    assert_eq!(
+        scan.advance_cloud(1., 0.1, None, 1).err(),
+        Some(HandlerError::Config)
+    );
+    let row = ([1.0f32, 2.0], [0.0f32, 1.0]);
+    assert!(scan
+        .advance_scan(1., 0.1, Some((&row.0, &row.1)), 1)
+        .unwrap()
+        .is_some());
+    assert!(scan
+        .advance_scan(1., 0.1, Some((&row.0[..1], &row.1)), 1)
+        .is_err());
+}
+
+#[test]
+fn the_builder_checks_paths_kinds_ranges_and_strings() {
+    let mut m = MessageBuilder::standard("sensor_msgs/msg/NavSatFix").unwrap();
+    assert!(matches!(
+        m.set_f64("nothing", 1.),
+        Err(FieldError::UnknownField(_))
+    ));
+    assert!(matches!(
+        m.set_f64("header.nothing", 1.),
+        Err(FieldError::UnknownField(_))
+    ));
+    assert!(matches!(
+        m.set_f64("latitude.x", 1.),
+        Err(FieldError::Mismatch(_))
+    ));
+    assert!(matches!(
+        m.set_string("latitude", "x"),
+        Err(FieldError::Mismatch(_))
+    ));
+    assert!(matches!(
+        m.set_f64("position_covariance", 1.),
+        Err(FieldError::Mismatch(_))
+    ));
+    assert!(matches!(
+        m.set_u64("status.service", 70_000),
+        Err(FieldError::Range(_))
+    ));
+    assert!(matches!(
+        m.set_i64("status.status", 200),
+        Err(FieldError::Range(_))
+    ));
+    assert!(matches!(
+        m.set_f64("status.status", 1.),
+        Err(FieldError::Mismatch(_))
+    ));
+    assert!(matches!(
+        m.set_f64_slice("position_covariance", &[0.; 8]),
+        Err(FieldError::Range(_))
+    ));
+    assert!(matches!(
+        m.set_time("header.stamp", -1.),
+        Err(FieldError::Range(_))
+    ));
+    assert!(matches!(
+        m.set_time("header.stamp", f64::INFINITY),
+        Err(FieldError::Range(_))
+    ));
+    assert!(matches!(
+        m.set_time("header.stamp", 3e9),
+        Err(FieldError::Range(_))
+    ));
+    assert!(matches!(
+        MessageBuilder::standard("no/such/Type"),
+        Err(FieldError::UnknownType(_))
+    ));
+    m.set_string("header.frame_id", "a\0b").unwrap();
+    assert_eq!(m.encode().err(), Some(FieldError::Cdr(CdrError::String)));
+    m.set_string("header.frame_id", "fix").unwrap();
+    // Unset fields encode as zero, empty and nothing.
+    let bytes = m.encode().unwrap();
+    let back = Schema::standard()
+        .decode("sensor_msgs/msg/NavSatFix", &bytes)
+        .unwrap();
+    assert_eq!(back.f64("altitude"), Some(0.));
+    assert_eq!(back.i64("status.status"), Some(0));
+    assert_eq!(back.string("header.frame_id"), Some("fix"));
+    // A sequence of messages and a bounded sequence.
+    let mut tf = MessageBuilder::standard("tf2_msgs/msg/TFMessage").unwrap();
+    assert!(tf.append("transforms.header").is_err());
+    assert_eq!(
+        Schema::standard()
+            .decode("tf2_msgs/msg/TFMessage", &tf.encode().unwrap())
+            .unwrap()
+            .count("transforms"),
+        Some(0)
+    );
+    let bounded =
+        Schema::parse("type t/msg/B\n  uint8[<=2] a\n  string[] names\n  int32[2] fixed\n")
+            .unwrap();
+    let schema = std::sync::Arc::new(bounded);
+    let mut b = MessageBuilder::new(&schema, "t/msg/B").unwrap();
+    assert!(b.set_bytes("a", &[1, 2, 3]).is_err());
+    b.set_bytes("a", &[1, 2]).unwrap();
+    b.set_blob("fixed", &[1, 0, 0, 0, 2, 0, 0, 0], 2).unwrap();
+    assert!(b.set_blob("fixed", &[1, 0, 0, 0], 1).is_err());
+    let decoded = schema.decode("t/msg/B", &b.encode().unwrap()).unwrap();
+    assert_eq!(decoded.blob("a"), Some(&[1u8, 2][..]));
+    assert_eq!(decoded.blob("fixed").unwrap().len(), 8);
+    // A count that the data cannot hold is refused before memory is reserved.
+    let mut hostile = MessageBuilder::new(&schema, "t/msg/B")
+        .unwrap()
+        .encode()
+        .unwrap();
+    hostile[4] = 0xff;
+    hostile[5] = 0xff;
+    hostile[6] = 0xff;
+    hostile[7] = 0x7f;
+    assert!(schema.decode("t/msg/B", &hostile).is_err());
+    // Schema text errors.
+    assert!(Schema::parse("type a/msg/A\n  b/msg/Missing x\n").is_err());
+    assert!(Schema::parse("type a/msg/A\n  int32 x\ntype a/msg/A\n  int32 y\n").is_err());
+    assert!(Schema::parse("  int32 x\n").is_err());
+    assert!(Schema::parse("type a/msg/A\n  int32[x] y\n").is_err());
+}
+
+#[test]
+fn cdr_aligns_to_the_first_byte_after_the_header() {
+    let mut w = CdrWriter::new();
+    w.u8(1);
+    w.u32(2);
+    w.u8(3);
+    w.f64(4.);
+    w.string("ab").unwrap();
+    assert_eq!(w.string("a\0").err(), Some(CdrError::String));
+    let bytes = w.finish();
+    assert_eq!(&bytes[..4], &[0, 1, 0, 0]);
+    // 1, 3 padding, 4 for the u32, 1, 7 padding, 8 for the f64, 4 for the length and 3 text bytes.
+    assert_eq!(bytes.len(), 4 + 1 + 3 + 4 + 1 + 7 + 8 + 4 + 3);
+    let mut r = CdrReader::new(&bytes).unwrap();
+    assert_eq!(
+        (r.u8(), r.u32(), r.u8(), r.f64()),
+        (Ok(1), Ok(2), Ok(3), Ok(4.))
+    );
+    assert_eq!(r.string().unwrap(), "ab");
+    assert_eq!(r.remaining(), 0);
+    assert_eq!(r.u8(), Err(CdrError::Short));
+    assert_eq!(
+        CdrReader::new(&[0, 0, 0, 0]).err(),
+        Some(CdrError::Encapsulation)
+    );
+    assert_eq!(CdrReader::new(&[0, 1]).err(), Some(CdrError::Short));
+    // A string must end with its NUL and contain no other.
+    let mut bad = CdrWriter::new();
+    bad.u32(3);
+    bad.bytes(b"a\0b");
+    assert_eq!(
+        CdrReader::new(&bad.finish()).unwrap().string(),
+        Err(CdrError::String)
+    );
+}
+
+fn gather(runners: &mut [Runner<chrono_rs::net::LocalLink>; 2]) {
+    for _ in 0..20 {
+        for r in runners.iter_mut() {
+            r.pump(Duration::ZERO).unwrap();
+        }
+    }
+}
+
+#[test]
+fn handlers_publish_and_subscribe_through_a_node() {
+    let hub = LocalHub::new(256);
+    let mut runners = [0u32, 1]
+        .map(|rank| Runner::new(hub.join(rank).unwrap(), Config::new(rank, vec![0, 1])).unwrap());
+    gather(&mut runners);
+    // The simulation side publishes the clock and a scan, and subscribes to driver inputs.
+    runners[1].node.subscribe("/clock", 1).unwrap();
+    runners[1].node.subscribe("/scan", 5).unwrap();
+    runners[0].node.subscribe("/driver", 1).unwrap();
+    gather(&mut runners);
+    let mut clock = ClockHandler::new(0., "/clock").unwrap();
+    let mut scan = LidarHandler::new(
+        LidarMessage::LaserScan,
+        0.,
+        10.,
+        "lidar",
+        "/scan",
+        2,
+        1,
+        1.,
+        10.,
+    )
+    .unwrap();
+    for step in 0..3 {
+        let time = step as f64 * 0.1;
+        let p = clock.advance(time, 0.1).unwrap().unwrap();
+        assert_eq!(publish(&mut runners[0].node, &p).unwrap(), 1);
+        let row = ([1.0f32 + step as f32, 2.0], [0.5f32, 0.25]);
+        let p = scan
+            .advance_scan(
+                time,
+                0.1,
+                Some((&row.0, &row.1)),
+                runners[0].node.subscriber_count("/scan"),
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(publish(&mut runners[0].node, &p).unwrap(), 1);
+    }
+    // The remote side publishes driver inputs.
+    let message = driver_inputs_message(-0.5, 1., 0.).unwrap();
+    runners[1]
+        .node
+        .publish("/driver", DRIVER_INPUTS, Qos::DEFAULT, &message)
+        .unwrap();
+    gather(&mut runners);
+    let mut clocks = 0;
+    let mut scans = Vec::new();
+    while let Some(Event::Topic(sample)) =
+        std::iter::from_fn(|| runners[1].node.poll_event()).find(|e| matches!(e, Event::Topic(_)))
+    {
+        match sample.topic.as_str() {
+            "/clock" => clocks += 1,
+            "/scan" => scans.push(
+                Schema::standard()
+                    .decode(&sample.type_name, &sample.bytes)
+                    .unwrap()
+                    .count("ranges"),
+            ),
+            other => panic!("{other}"),
+        }
+    }
+    // Depth 1 keeps the last clock. Depth 5 keeps all three scans.
+    assert_eq!((clocks, scans.len()), (1, 3));
+    assert!(scans.iter().all(|n| *n == Some(2)));
+    let mut driver = DriverInputsHandler::new(0., "/driver").unwrap();
+    let sample = std::iter::from_fn(|| runners[0].node.poll_event())
+        .find_map(|e| match e {
+            Event::Topic(s) => Some(s),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(sample.type_name, DRIVER_INPUTS);
+    driver.receive(&sample.bytes).unwrap();
+    assert_eq!(driver.advance(0.3, 0.1).unwrap(), Some([-0.5, 1., 0.]));
+}

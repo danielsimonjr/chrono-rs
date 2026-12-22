@@ -47,7 +47,7 @@ sh rust/package.sh --runtime dist-runtime
 node rust/tests/runtime.mjs dist-runtime
 ```
 
-Deploy the nine files together. The entry point `chrono.mjs` imports `loads.mjs` and `image.mjs` at startup. Particle emission loads `emitter.mjs` on demand. Optional WebGPU acceleration uses `dem-gpu.mjs` and `dem-shader.mjs` for grains and `matrix-gpu.mjs` for rectangular products. Keep `chrono_rs.wasm` and `LICENSE` alongside the modules. Provide your own input files for simulations that load models.
+Deploy the ten files together. The entry point `chrono.mjs` imports `loads.mjs` and `image.mjs` at startup. `chrono-net.mjs` holds the network links of `createNetNode` and is not imported by `chrono.mjs`. Particle emission loads `emitter.mjs` on demand. Optional WebGPU acceleration uses `dem-gpu.mjs` and `dem-shader.mjs` for grains and `matrix-gpu.mjs` for rectangular products. Keep `chrono_rs.wasm` and `LICENSE` alongside the modules. Provide your own input files for simulations that load models.
 
 With Playwright and Chromium installed, `node rust/tests/runtime-browser.cjs dist-runtime rust/README.md` runs the following browser example and checks the optional imports without a GPU. Set `CHROMIUM_PATH` to use a system Chromium.
 
@@ -6468,6 +6468,18 @@ const drumCount = drums.step(dt, [options], [false]);
 - `synchrono::WheeledChannel` and `createWheeledChannel(source, { key: [0, 1], wheelCount: 4, heartbeat: 0.01 })` track one owner. Pass timestamped chassis and wheel frames to `synchronize` in order. This is an in-process vehicle replica.
 - `synchrono::messages` holds every SynMessage class: wheeled, tracked and copter states and descriptions, SCM terrain, SPAT, MAP with its approaches, the environment message and the simulation message. `encode_buffer` and `decode_buffer` write and read the size-prefixed buffer of SynFlatBuffersManager. The bytes equal the output of the C++ FlatBufferBuilder. In JS, `await createSynMessages(source)` gives `encode(messages)` and `decode(packet)` with plain objects as in `synchrono/messages_json.rs`. Decoding a top-level approach message fails, as the C++ factory does. A decoded tracked state carries `time`, which the C++ class drops.
 - `assets::BlenderExport` and `model.exportBlender(frames, { owners, up: "Y", startFrame: 0 })` produce shared meshes, materials and per-frame transforms. JS returns an array of `{ path, text }` records for the Chrono Blender add-on. Only run scripts generated from trusted input.
+
+### Network groups, relay and ROS topics
+
+The port replaces MPI, DDS and a ROS 2 installation with open web standards. The same code runs in a browser and in native Rust.
+
+- `net::Node` is a state machine with no input or output. It gives `start_round` (all-gather in rank order, and the barrier as an empty round), `send` and `broadcast` to one peer or all, `publish` and `subscribe` by topic with the ChROSQoS presets (`Qos::DEFAULT`, `SENSOR_DATA`, `LATCHED`, `CLOCK`), a keepalive and timeout for every peer, two-phase late join (`join`) and disconnect handling. A message above the frame limit (16 KiB) is split and joined again. Every queue has a limit.
+- A `net::Link` moves the frames of a node. `LocalHub` and `Runner` give in-process threads. `relay::WebSocketLink` connects through the relay. The WebSocket module (`net::websocket`) uses the standard library only (RFC 6455, SHA-1 and base64).
+- The relay is `cargo run --example net_relay -- --bind 127.0.0.1:8765 --origin https://page.example`. It binds to the loopback address unless `--bind` says otherwise. It limits message, queue, client and room sizes, drops a client that does not read reliable data, ends idle clients, refuses malformed frames and carries the WebRTC signalling.
+- In JavaScript, `await createNetNode(source, { rank, founders })` gives the node. `chrono-net.mjs` holds the links: `createSabLink` (SharedArrayBuffer rings and Atomics, for cross-origin isolated Web Workers), `createPortLink` (postMessage, when the page is not isolated), `createWebSocketLink` (the relay) and `createWebRtcLink` (one reliable ordered data channel and one unordered channel without retransmits for each pair, the relay as signalling and as fallback). `new NetRunner(node, link)` moves frames and gives `allGather(payload)`, `barrier()` and `until(condition)`. No public STUN or TURN server is set by default: pass `iceServers` to use one.
+- The chrono_ros handlers are message builders with the ROS 2 field layout, encoded as CDR (`ros::ClockHandler`, `BodyHandler`, `TfHandler`, `SensorHandler` for accelerometer, gyroscope and magnetometer, `GpsHandler`, `CameraHandler`, `LidarHandler`, `RobotModelHandler`, `DriverInputsHandler`, `ViperHandler` and `ImuHandler`). A handler returns a `Publication` with topic, type name, `Qos` and CDR bytes, and `ros::publish(&mut node, &publication)` sends it. A reliable topic uses the ordered reliable channel and a best-effort topic uses the unordered channel. In JavaScript, `await createRosHandler(source, { kind: "clock", rate: 10, topic: "/clock" })` gives `advance(call, payload)` and `receive(bytes)`.
+- Native WebRTC lives in the separate crate `rust/net` (package `chrono_net`) so that `chrono_rs` keeps no third-party package.
+- A ROS 2 robot or a ROS 2 installation uses DDS. It needs a WebRTC peer on its side to exchange topics with this port.
 
 ### ROS 2 IMU messages
 

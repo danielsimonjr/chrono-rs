@@ -58,6 +58,12 @@ jobs:
         with:
           name: chrono-wasm-runtime
           path: dist-runtime/
+      - name: Build the relay for the browser test
+        run: cargo build --locked --example net_relay
+      - uses: actions/upload-artifact@v4
+        with:
+          name: net-relay
+          path: target/debug/examples/net_relay
       - name: Verify native and WebAssembly checkpoint exchange
         run: |
           cargo run --locked --example checkpoint -- save target/native.bin
@@ -292,3 +298,12 @@ jobs:
           node rust/tests/runtime-browser.cjs dist-runtime rust/README.md
           node rust/tests/irrlicht-window.cjs dist-runtime/chrono_rs.wasm dist-runtime
           node rust/tests/viewer.cjs dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: net-relay
+          path: relay
+      - name: Run two browser pages over the relay and over WebRTC
+        run: |
+          chmod +x relay/net_relay
+          export CHROMIUM_PATH="$(command -v google-chrome)"
+          node rust/tests/net-browser.cjs dist-runtime relay/net_relay
