@@ -166,7 +166,7 @@ int main(int argc, char**) {
     }
     for (int scene = 0; scene < 6; ++scene)
         for (bool warm : {false, true})
-            for (auto [limit,tol] : {std::pair{1,0.}, {7,0.}, {12,10.}, {20,.1}}) {
+            for (auto [limit,tol] : {std::pair{1,0.}, {7,0.}, {12,10.}, {20,.1}, {50,0.}, {500,0.}}) {
                 run<ChSolverPJacobi>(scene, warm, limit, tol);
                 run<ChSolverPSOR>(scene, warm, limit, tol);
             }
