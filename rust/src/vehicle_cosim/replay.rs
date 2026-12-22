@@ -18,8 +18,8 @@ use super::message::{Datatype, Message};
 use super::nodes::{BypassTire, Terrain, TerrainSetup, Tire, WheeledMbs};
 use super::rigid_tire::RigidMeshTire;
 use super::{
-    BodyState, CosimError, InterfaceType, MeshContact, MeshState, Participant, Rank, TerrainForce,
-    TerrainNode, TireNode, WheeledMbsNode, MBS_NODE_RANK, TERRAIN_NODE_RANK,
+    BodyState, CosimError, InterfaceType, MeshContact, MeshState, OtherNode, Participant, Rank,
+    TerrainForce, TerrainNode, TireNode, WheeledMbsNode, MBS_NODE_RANK, TERRAIN_NODE_RANK,
 };
 use crate::math::Vec3;
 
@@ -445,10 +445,13 @@ pub enum RigReplayNode {
     Mbs(Recorder<WheeledMbsNode<TraceMbs>>),
     Terrain(Recorder<TerrainNode<TraceTerrain>>),
     Tire(Recorder<TireNode<ReplayTire>>),
+    /// `ChVehicleCosimOtherNode` on an extra terrain rank.
+    Other(Recorder<OtherNode>),
 }
 
 impl RigReplay {
-    /// The nodes in rank order: MBS, terrain, tire.
+    /// The nodes in rank order: MBS, terrain, tire. Extra terrain ranks of a
+    /// trace are [OtherNode]s ([RigReplayNode::other]).
     pub fn into_nodes(self) -> Vec<RigReplayNode> {
         vec![
             RigReplayNode::Mbs(Recorder::new(self.mbs)),
@@ -459,11 +462,20 @@ impl RigReplay {
 }
 
 impl RigReplayNode {
+    /// The `ChVehicleCosimOtherNode` of rank 3 or above.
+    pub fn other(rank: Rank) -> Option<Self> {
+        (rank > super::tire_node_rank(0))
+            .then(|| OtherNode::new(rank))
+            .flatten()
+            .map(|n| Self::Other(Recorder::new(n)))
+    }
+
     fn inner(&self) -> &dyn Participant {
         match self {
             Self::Mbs(n) => n,
             Self::Terrain(n) => n,
             Self::Tire(n) => n,
+            Self::Other(n) => n,
         }
     }
 
@@ -472,6 +484,7 @@ impl RigReplayNode {
             Self::Mbs(n) => n,
             Self::Terrain(n) => n,
             Self::Tire(n) => n,
+            Self::Other(n) => n,
         }
     }
 
@@ -480,6 +493,7 @@ impl RigReplayNode {
             Self::Mbs(n) => &n.traffic,
             Self::Terrain(n) => &n.traffic,
             Self::Tire(n) => &n.traffic,
+            Self::Other(n) => &n.traffic,
         }
     }
 }

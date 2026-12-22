@@ -1,7 +1,8 @@
 // Replays the recorded MPI co-simulation (vehicle-cosim-rigid.csv and
 // vehicle-cosim-scm.csv, vehicle-cosim-bypass.csv, src/tests/rust/vehicle-cosim.sh)
 // with one Web Worker per rank: rank 0 the rig node, rank 1 the terrain node,
-// rank 2 the rigid tire node (the bypass tire node in the bypass run).
+// rank 2 the rigid tire node (the bypass tire node in the bypass run); the other run
+// (vehicle-cosim-other.csv) adds ChVehicleCosimOtherNode as rank 3.
 // The workers talk over the group transport of chrono-net.mjs (MessagePort and,
 // where available, SharedArrayBuffer rings). Every rank's calls must equal the C++
 // trace (checked in Wasm), every sent frame must equal the recorded values (checked
@@ -71,7 +72,7 @@ async function drive(cosim, runner, net) {
 
 if (!isMainThread) {
     const data = workerData;
-    const net = await createNetNode(data.wasm, { rank: data.rank, founders: [0, 1, 2], keepaliveMs: 200, timeoutMs: 20000 });
+    const net = await createNetNode(data.wasm, { rank: data.rank, founders: data.ranks, keepaliveMs: 200, timeoutMs: 20000 });
     const link = data.transport === "sab" ? createSabLink(data.group, data.rank) : createPortLink(data.rank, data.ports);
     const runner = new NetRunner(net, link);
     const cosim = await createCosimReplay(data.wasm, data.trace, data.rank, data.bypass ? { bypassTire: [37.6, 0.4699, 0.254] } : { tireJSON: data.tireJSON, tireOBJ: data.tireOBJ });
@@ -82,10 +83,9 @@ if (!isMainThread) {
     parentPort.postMessage({ rank: data.rank, check: cosim.check(), sent, slip: cosim.filteredSlip(), dbp: cosim.filteredDbp() });
 } else {
     const wasm = readFileSync(process.argv[2]);
-    const ranks = [0, 1, 2];
     const tireJSON = readFileSync(new URL("../../data/vehicle/cosim/tire/RigidTire_mesh_coarse.json", here), "utf8");
     const tireOBJ = readFileSync(new URL("../../data/vehicle/cosim/tire/tire_coarse.obj", here), "utf8");
-    const run = (trace, transport, bypass) => {
+    const run = (trace, transport, bypass, ranks) => {
         const group = transport === "sab" ? createSabGroup(ranks) : null;
         const ports = Object.fromEntries(ranks.map(r => [r, {}]));
         const transfer = Object.fromEntries(ranks.map(r => [r, []]));
@@ -104,7 +104,7 @@ if (!isMainThread) {
         }
         return Promise.all(ranks.map(rank => new Promise((resolve, reject) => {
             const worker = new Worker(new URL(import.meta.url), {
-                workerData: { wasm, rank, transport, group, ports: ports[rank], trace, tireJSON, tireOBJ, bypass },
+                workerData: { wasm, rank, ranks, transport, group, ports: ports[rank], trace, tireJSON, tireOBJ, bypass },
                 transferList: transfer[rank],
             });
             worker.once("message", resolve);
@@ -188,11 +188,11 @@ if (!isMainThread) {
 
     const transports = sabAvailable() ? ["port", "sab"] : ["port"];
     let largest = 0;
-    for (const name of ["rigid", "scm", "bypass"]) {
+    for (const name of ["rigid", "scm", "bypass", "other"]) {
         const trace = readFileSync(new URL(`vehicle-cosim-${name}.csv`, here), "utf8");
         const last = trace.split("\n").filter(l => l.startsWith("D,")).at(-1).split(",").map(Number);
         for (const transport of transports) {
-            const results = await run(trace, transport, name === "bypass");
+            const results = await run(trace, transport, name === "bypass", name === "other" ? [0, 1, 2, 3] : [0, 1, 2]);
             for (const r of results) {
                 const calls = trace.split("\n").filter(l => l.startsWith(`M,${r.rank},`)).length;
                 assert.equal(r.check, calls, `${name} ${transport} rank ${r.rank}: first differing call ${-r.check - 1}`);

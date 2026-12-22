@@ -33,7 +33,8 @@ fn with(f: impl FnOnce(&mut RigReplayNode) -> Result<(), CosimError>) -> i32 {
     })
 }
 
-/// Open the node of `rank` replaying the trace in INPUT: the trace text, the
+/// Open the node of `rank` replaying the trace in INPUT (rank 3 and above are
+/// `ChVehicleCosimOtherNode`s): the trace text, the
 /// rigid tire JSON and its Wavefront mesh, separated by NUL bytes. The rig is an
 /// imposed-slip DBP rig (`actuation` 0 SET_LIN_VEL, 1 SET_ANG_VEL) with the
 /// given base speed, slip, filter windows and ramping intervals; the terrain
@@ -112,7 +113,13 @@ pub extern "C" fn cosim_replay_open(
     ) else {
         return false;
     };
-    let Some(node) = replay.into_nodes().into_iter().nth(rank as usize) else {
+    // Ranks above the tire rank are the other nodes of the trace.
+    if rank as usize >= trace.ranks.len() {
+        return false;
+    }
+    let node =
+        RigReplayNode::other(rank).or_else(|| replay.into_nodes().into_iter().nth(rank as usize));
+    let Some(node) = node else {
         return false;
     };
     let want = trace.ranks.get(rank as usize).cloned().unwrap_or_default();

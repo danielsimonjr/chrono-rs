@@ -415,3 +415,49 @@ fn counts_and_the_interface_char() {
         .all(|m| m.datatype != Datatype::Char && m.dest == 1));
     assert_eq!(sent.last().unwrap().as_doubles(), Some(vec![51.]));
 }
+
+// ChVehicleCosimOtherNode as rank 3 of the rigid run: it takes part in the
+// census only. The other ranks count two TERRAIN nodes and exchange the same
+// messages as in the three-rank run.
+#[test]
+fn other_node_trace() {
+    let trace = Trace::parse(include_str!("vehicle-cosim-other.csv")).unwrap();
+    assert_eq!(trace.ranks.len(), 4);
+    let tire = ReplayTire::Rigid(Box::new(rigid_tire()));
+    let r = rig_replay(
+        &trace,
+        Some(rig()),
+        tire,
+        0.,
+        [6., 2.],
+        straight_path(4.),
+        1e-3,
+    )
+    .unwrap();
+    let steps = r.steps;
+    let mut mbs = Recorder::new(r.mbs);
+    let mut terrain = Recorder::new(r.terrain);
+    let mut tire = Recorder::new(r.tire);
+    let mut other = Recorder::new(OtherNode::new(3).unwrap());
+    serial(
+        &mut [&mut mbs, &mut terrain, &mut tire, &mut other],
+        steps,
+        1e-3,
+    )
+    .unwrap();
+    let got = [
+        &mbs.traffic,
+        &terrain.traffic,
+        &tire.traffic,
+        &other.traffic,
+    ];
+    for (rank, got) in got.into_iter().enumerate() {
+        compare("other", rank, got, &trace.ranks[rank]);
+    }
+    assert_eq!(other.traffic.len(), 1);
+    let c = other.node.census().unwrap();
+    assert_eq!((c.wheeled_mbs, c.terrain, c.tire), (1, 2, 1));
+    assert!(!c.is_cosim_node(3, NodeType::Terrain) && c.is_cosim_node(1, NodeType::Terrain));
+    let one = Census::new(&[0, 2, 3]).unwrap();
+    assert!(one.is_cosim_node(3, NodeType::Terrain));
+}
