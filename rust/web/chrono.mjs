@@ -11007,6 +11007,101 @@ export async function createAncfHexa3813(source) {
     };
 }
 
+// ANCF brick ChElementHexaANCF_3813_9: eight corner nodes with three position coordinates (A, B, C, D of the bottom layer and
+// E, F, G, H above them, counter-clockwise) and a central node with nine curvature coordinates (rxx, ryy, rzz), 33 coordinates
+// in all. The material is ChContinuumElastic: { young, poisson, density } with the structural damping coefficient alpha.
+// This version has the Green-Lagrange strain formulation. element(coordinates, { lengthX, lengthY, lengthZ, young, poisson,
+// density, alpha }) and mesh(gravity); the mesh takes nodes of three or nine coordinates and an element is added on nine nodes
+// (the corners, then the central node).
+export async function createAncfHexa3813x9(source) {
+    const wasm = await instantiate(source);
+    const write = values => {
+        const data = Float64Array.from(values);
+        check(data.every(Number.isFinite));
+        writeBytes(wasm, new Uint8Array(data.buffer));
+    };
+    const read = count => geometryResult(wasm, count);
+    const values = ({ lengthX, lengthY, lengthZ, young, poisson, density, alpha = 0 }) => [lengthX, lengthY, lengthZ, young, poisson, density, alpha];
+    return {
+        element(coordinates, spec) {
+            write([...ancfList(coordinates, 33), ...values(spec)]);
+            check(wasm.ancf_hexa9_create() === 0);
+            return {
+                properties() {
+                    return { density: read(wasm.ancf_hexa9_properties())[0] };
+                },
+                // Internal forces, K and R (row-major, 33 x 33) of a state.
+                state(x, v = new Array(33).fill(0)) {
+                    write([...ancfList(x, 33), ...ancfList(v, 33)]);
+                    const d = read(wasm.ancf_hexa9_state());
+                    return { forces: d.slice(0, 33), stiffness: d.slice(33, 1122), damping: d.slice(1122, 2211) };
+                },
+                krm(k, r, m) {
+                    return read(wasm.ancf_hexa9_krm(k, r, m));
+                },
+                gravity(g) {
+                    return read(wasm.ancf_hexa9_gravity(...ancfList(g, 3)));
+                },
+                // Shape functions and their derivatives with respect to x, y and z (11 values each) at (u, v, w).
+                shape(point) {
+                    const d = read(wasm.ancf_hexa9_shape(...ancfList(point, 3)));
+                    return { n: d.slice(0, 11), nx: d.slice(11, 22), ny: d.slice(22, 33), nz: d.slice(33, 44) };
+                },
+                // Generalised force of a force at (u, v, w) in [-1, 1]^3 and the volume factor det(J); the moment is not used.
+                load(point, f) {
+                    write(ancfList(f, 6));
+                    const d = read(wasm.ancf_hexa9_load(...ancfList(point, 3)));
+                    return { generalizedForce: d.slice(0, 33), jacobian: d[33] };
+                },
+            };
+        },
+        mesh(gravity = [0, 0, 0]) {
+            check(wasm.ancf_hexa9_mesh_new(...ancfList(gravity, 3)));
+            const sizes = [];
+            return {
+                // coordinates: 3 (a corner) or 9 (a central node: rxx, ryy, rzz).
+                addNode({ coordinates, velocity, force = [0, 0, 0] }, fixed = false) {
+                    const size = coordinates.length;
+                    check(size === 3 || size === 9);
+                    write([...ancfList(coordinates, size), ...ancfList(velocity ?? new Array(size).fill(0), size), ...ancfList(force, 3)]);
+                    const id = wasm.ancf_hexa9_mesh_node(fixed ? 1 : 0);
+                    check(id >= 0);
+                    sizes.push(size);
+                    return id;
+                },
+                setVelocity(id, velocity) {
+                    write(ancfList(velocity, sizes[id]));
+                    check(wasm.ancf_hexa9_mesh_velocity(id));
+                },
+                // The element is set up on the current coordinates of its nodes: eight corners, then the central node.
+                addElement(nodes, spec) {
+                    check(Array.isArray(nodes) && nodes.length === 9 && nodes.every(Number.isInteger));
+                    write([...nodes, ...values(spec)]);
+                    check(wasm.ancf_hexa9_mesh_element() >= 0);
+                },
+                solveStatic() {
+                    check(wasm.ancf_hexa9_mesh_static());
+                },
+                step(dt) {
+                    check(Number.isFinite(dt) && wasm.ancf_hexa9_mesh_step(dt));
+                },
+                state() {
+                    const d = read(wasm.ancf_hexa9_mesh_state());
+                    let at = 1;
+                    return {
+                        time: d[0],
+                        nodes: sizes.map(size => {
+                            const node = { coordinates: d.slice(at, at + size), velocity: d.slice(at + size, at + 2 * size) };
+                            at += 2 * size;
+                            return node;
+                        }),
+                    };
+                },
+            };
+        },
+    };
+}
+
 // Mass-less spring-damper ChElementSpring between two nodes. Positions are
 // [[x, y, z], [x, y, z]] in metres, k in N/m and r in N s/m. Each instance
 // holds one spring; creating another replaces it.
