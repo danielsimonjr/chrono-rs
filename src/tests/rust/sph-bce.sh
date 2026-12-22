@@ -161,13 +161,13 @@ int main(int, char** argv) {
     shape(0, 0.1, 3, {1.0, 0.6});
     shape(0, 0.1, 1, {0.25, 0.33});
     shape(0, 0.07, 2, {0.5, 0.21});
-    shape(1, 0.1, 3, {1.0, 0.8, 0.6, 2, 2, -1});
+    shape(1, 0.1, 3, {0.5, 0.4, 0.3, 2, 2, -1});
     shape(1, 0.1, 2, {0.7, 0.45, 0.5, 1, -1, 2});
     shape(1, 0.12, 1, {0.5, 0.5, 0.5, 0, 0, 1});
     shape(1, 0.1, 2, {0.4, 0.3, 0.2, -1, 1, 0});
     for (int L : {1, 3}) {
-        shape(2, 0.1, L, {1.0, 0.8, 0.6});
-        shape(3, 0.1, L, {1.0, 0.8, 0.6});
+        shape(2, 0.1, L, {0.7, 0.6, 0.6});  // 7 points or more per axis: layered for L = 3
+        shape(3, 0.1, L, {0.5, 0.4, 0.3});
     }
     shape(2, 0.1, 2, {1.0, 0.3, 0.6});
     shape(2, 0.1, 2, {0.25, 0.65, 0.45});
@@ -178,21 +178,22 @@ int main(int, char** argv) {
         shape(4, 0.1, 3, {0.15, polar});
         shape(4, 0.1, 1, {0.3, polar});
         shape(4, 0.1, 1, {0.457, polar});  // 5 (0.457 / 5) rounds above the radius
-        shape(5, 0.1, 3, {0.4, polar});
+        shape(5, 0.1, 3, {0.3, polar});
         shape(5, 0.1, 2, {0.37, polar});
         shape(5, 0.1, 1, {0.25, polar});
-        shape(6, 0.1, 3, {0.4, 1.0, polar});
+        shape(5, 0.1, 1, {0.48, polar});  // the pole level of the inflated sphere rounds above its radius
+        shape(6, 0.1, 3, {0.4, 0.7, polar});
         shape(6, 0.1, 3, {0.2, 1.0, polar});
         shape(6, 0.1, 2, {0.43, 0.27, polar});
         shape(6, 0.1, 1, {0.35, 0.5, polar});
-        shape(7, 0.1, 3, {0.4, 1.0, polar});
+        shape(7, 0.1, 3, {0.3, 0.6, polar});
         shape(7, 0.1, 2, {0.33, 0.55, polar});
         shape(7, 0.1, 1, {0.25, 0.3, polar});
         shape(8, 0.1, 3, {0.5, 0.0, 0.8, polar});
         shape(8, 0.1, 2, {0.5, 0.2, 0.8, polar});
         shape(8, 0.1, 1, {0.33, 0.1, 0.45, polar});
         shape(8, 0.1, 1, {0.2, 0.0, 0.8, polar});
-        shape(9, 0.1, 3, {0.5, 0.0, 0.8, polar});
+        shape(9, 0.1, 3, {0.4, 0.0, 0.6, polar});
         shape(9, 0.1, 2, {0.5, 0.2, 0.8, polar});
         shape(9, 0.1, 1, {0.33, 0.1, 0.45, polar});
         shape(10, 0.1, 1, {0.3, 0.5, 0.6, polar});

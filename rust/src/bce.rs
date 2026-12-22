@@ -286,7 +286,9 @@ fn ring(cloud: &mut Cloud, width: f64, z: f64, count: i64, step: f64) -> Option<
 /// On the grid, the C++ code takes the square root of radius^2 - z^2 at the
 /// pole level z = n (radius / n), which rounds above the radius for some
 /// radii (0.457 with spacing 0.1): the root is NaN, the interior loop bound
-/// casts it to `int` and the pole pair is lost. By default the radicand is
+/// casts it to `int` and the pole pair is lost. The exterior sphere loses it
+/// the same way where its inflated pole level rounds above the inflated
+/// radius (0.48 with spacing 0.1 and one layer). By default the radicand is
 /// clamped at zero and the pole pair stays; `compiled_quirks` drops it as
 /// compiled.
 pub fn sphere(

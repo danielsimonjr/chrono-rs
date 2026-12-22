@@ -150,7 +150,7 @@ fn bce_markers_match_the_upstream_generators() {
         };
         compare(id, &actual, &c.points);
     }
-    assert_eq!(seen, [62, 3, 19, 24]);
+    assert_eq!(seen, [64, 3, 19, 24]);
     println!("largest relative error {:e}", REPLAY.largest());
 }
 
@@ -183,6 +183,24 @@ fn rejected_requests() {
         1
     )
     .is_none());
+}
+
+/// The exterior sphere inflates the radius and the count by the layers, and loses its poles where
+/// that pole level rounds above the inflated radius (0.48 with spacing 0.1 and one layer).
+#[test]
+fn exterior_sphere_poles_follow_the_rounding() {
+    for (radius, lost) in [(0.3_f64, false), (0.48, true)] {
+        let n = (radius / 0.1).round();
+        let delta = radius / n;
+        let top = (n + 1.0) * delta;
+        assert_eq!(top > radius + delta, lost);
+        let poles = |quirks| {
+            let p = bce::sphere(radius, 0.1, 1, true, false, quirks).unwrap();
+            [top, -top].map(|z| p.contains(&Vec3::new(0.0, 0.0, z)))
+        };
+        assert_eq!(poles(false), [true, true], "radius {radius}");
+        assert_eq!(poles(true), [!lost; 2], "radius {radius}");
+    }
 }
 
 /// A Cartesian sphere keeps both pole markers by default; the compiled code loses them where

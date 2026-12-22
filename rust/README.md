@@ -7262,12 +7262,12 @@ const fiber = sph.bceCable(nodes, [{ nodes: [0, 1], owns: [true, true] }], { spa
 // fiber[i] = { position, coords: [t, y, z], element }
 ```
 
-The generators repeat the upstream loops, so marker count and order match the C++ (`sph-bce` replays 108 clouds). A
+The generators repeat the upstream loops, so marker count and order match the C++ (`sph-bce` replays 110 clouds). A
 length shorter than half the spacing where the C++ divides by its division count is rejected. The C++ returns NaN
 markers there for a plate, an exterior box and a cylinder, cone or annulus height, an empty cloud for an annulus wall,
 an exterior Cartesian cylinder radius and a Cartesian cone radius, and only the tip for a polar cone height. So is a mesh whose coordinates one spacing cannot advance (the C++ loops never end). On a Cartesian sphere
 whose adjusted spacing times its count rounds above the radius (radius 0.457, spacing 0.1), the C++ takes the root of a
-negative number at the pole level and loses both pole markers; the port keeps them, and `{ compiledQuirks: true }` drops
+negative number at the pole level and loses both pole markers (an exterior sphere too, radius 0.48 with one layer); the port keeps them, and `{ compiledQuirks: true }` drops
 them as compiled. A polar cone level without radial divisions gives no markers in both (the C++ casts a NaN ring count). One call returns at most
 2^20 markers (2^19 for cables and shells).
 
