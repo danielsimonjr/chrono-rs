@@ -23,7 +23,9 @@
 //! outgoing queue of a client holds `queue_frames` messages and
 //! `queue_bytes` bytes, a client that does not read reliable data is
 //! disconnected, best-effort data is dropped for it, a client that is silent
-//! for `idle_timeout` is disconnected, a malformed message ends the connection.
+//! for `idle_timeout` or that needs longer than that for one frame is
+//! disconnected, a malformed message ends the connection. At most one ping and
+//! one answer to a ping wait for a client.
 //! The default address is the loopback address. A browser must be listed in
 //! `allowed_origins`.
 
@@ -31,7 +33,7 @@ use super::frame::{Channel, NetError, PeerId};
 use super::link::{Link, LinkEvent};
 use super::websocket::{self as ws, close_payload, Incoming, Reader, Role, WsError};
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::io::Write;
+use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
@@ -174,8 +176,13 @@ impl Outbox {
         if state.closed {
             return;
         }
-        if let Out::Close(..) = item {
-            state.closed = true;
+        // An unsent ping or answer is replaced, so a client that does not read cannot fill the
+        // queue. RFC 6455, 5.5.3 asks only for the answer to the last ping.
+        match item {
+            Out::Close(..) => state.closed = true,
+            Out::Ping => state.queue.retain(|queued| !matches!(queued, Out::Ping)),
+            Out::Pong(_) => state.queue.retain(|queued| !matches!(queued, Out::Pong(_))),
+            Out::Binary(_) => {}
         }
         state.queue.push_back(item);
         self.wake.notify_all();
@@ -340,6 +347,31 @@ fn write_loop(mut stream: TcpStream, outbox: Arc<Outbox>) {
     }
 }
 
+// The stream of a client during its handshake, which ends at `end` however the bytes arrive.
+struct Opening<'a> {
+    stream: &'a mut TcpStream,
+    end: Instant,
+}
+
+impl Read for Opening<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if Instant::now() >= self.end {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        self.stream.read(buf)
+    }
+}
+
+impl Write for Opening<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.stream.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
+}
+
 enum Fault {
     Protocol(&'static str),
 }
@@ -349,7 +381,11 @@ fn serve(shared: &Arc<Shared>, mut stream: TcpStream) {
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(config.handshake_timeout));
     let _ = stream.set_write_timeout(Some(config.idle_timeout));
-    if ws::accept(&mut stream, &config.allowed_origins).is_err() {
+    let mut opening = Opening {
+        stream: &mut stream,
+        end: Instant::now() + config.handshake_timeout,
+    };
+    if ws::accept(&mut opening, &config.allowed_origins).is_err() {
         shared.stats.rejected.fetch_add(1, Ordering::Relaxed);
         return;
     }
@@ -365,7 +401,8 @@ fn serve(shared: &Arc<Shared>, mut stream: TcpStream) {
         let outbox = outbox.clone();
         thread::spawn(move || write_loop(writer_stream, outbox))
     };
-    let mut reader = Reader::new(Role::Server, config.max_message);
+    let mut reader =
+        Reader::new(Role::Server, config.max_message).with_frame_limit(config.idle_timeout);
     let mut member: Option<(String, PeerId)> = None;
     let (born, mut last_rx, mut last_ping) = (Instant::now(), Instant::now(), Instant::now());
     loop {
@@ -650,6 +687,8 @@ impl Drop for RelayClient {
     fn drop(&mut self) {
         self.close();
         let _ = lock(&self.writer).shutdown(std::net::Shutdown::Both);
+        // The reader can wait for room in a full channel. Without a receiver its send fails.
+        drop(std::mem::replace(&mut self.events, sync_channel(0).1));
         if let Some(reader) = self.reader.take() {
             let _ = reader.join();
         }
@@ -768,4 +807,26 @@ impl Link for WebSocketLink {
     }
 
     fn close(&mut self, _peer: PeerId) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A client that sends pings and does not read must not grow the queue of its answers.
+    #[test]
+    fn unsent_answers_to_pings_do_not_pile_up() {
+        let outbox = Outbox::new(None);
+        for i in 0..10_000u32 {
+            outbox.push_control(Out::Pong(i.to_le_bytes().to_vec()));
+            outbox.push_control(Out::Ping);
+        }
+        let state = lock(&outbox.state);
+        assert!(state.queue.len() <= 2, "{} queued", state.queue.len());
+        // The answer that remains is the one to the last ping.
+        assert!(state
+            .queue
+            .iter()
+            .any(|item| matches!(item, Out::Pong(p) if *p == 9_999u32.to_le_bytes())));
+    }
 }

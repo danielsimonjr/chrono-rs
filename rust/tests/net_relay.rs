@@ -714,3 +714,83 @@ fn a_group_agrees_on_every_round_through_the_relay() {
     let local: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
     assert_eq!(local[0], results[0]);
 }
+
+fn masked(opcode: u8, payload: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    ws::write_frame(&mut bytes, opcode, payload, Some([9, 8, 7, 6])).unwrap();
+    bytes
+}
+
+#[test]
+fn a_frame_that_arrives_in_pieces_is_read() {
+    let relay = start(|_| {});
+    let (mut stream, mut reader) = raw(&relay);
+    // Every cut of the frame: inside the header, the mask and the payload.
+    let frame = masked(ws::OP_BINARY, &hello(4, "pieces"));
+    for piece in [&frame[..1], &frame[1..4], &frame[4..9], &frame[9..]] {
+        stream.write_all(piece).unwrap();
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    let mut peers = vec![PEERS];
+    peers.extend(0u32.to_le_bytes());
+    assert_eq!(reader.next(&mut stream), Ok(Incoming::Binary(peers)));
+    assert_eq!(relay.stats().malformed, 0);
+}
+
+#[test]
+fn a_frame_that_never_ends_is_given_up() {
+    let relay = start(|c| c.idle_timeout = Duration::from_millis(400));
+    let frame = masked(ws::OP_BINARY, &[0; 100]);
+    // A stop in the middle, and one byte at a time.
+    let (mut silent, mut reader) = raw(&relay);
+    silent.write_all(&frame[..20]).unwrap();
+    assert!(ends(&mut silent, &mut reader));
+    let (mut slow, _) = raw(&relay);
+    let begin = Instant::now();
+    for byte in &frame {
+        if slow.write_all(&[*byte]).is_err() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(begin.elapsed() < Duration::from_secs(3), "the relay waited");
+}
+
+#[test]
+fn a_handshake_that_never_ends_is_given_up() {
+    let relay = start(|c| c.handshake_timeout = Duration::from_millis(300));
+    let mut stream = TcpStream::connect(relay.addr()).unwrap();
+    let begin = Instant::now();
+    for _ in 0..60 {
+        if stream.write_all(b"G").is_err() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(begin.elapsed() < Duration::from_secs(2), "the relay waited");
+    assert_eq!(relay.stats().rejected, 1);
+}
+
+#[test]
+fn a_client_with_unread_messages_can_be_dropped() {
+    let relay = start(|c| c.queue_frames = 8192);
+    let sender = connect(&relay, "full", 0);
+    let receiver = connect(&relay, "full", 1);
+    assert_eq!(next(&sender, "receiver"), RelayEvent::PeerUp(1));
+    // More messages than the client holds: its reader waits for room.
+    for _ in 0..3000 {
+        sender.send_data(1, Channel::Reliable, &[1]).unwrap();
+    }
+    wait("forwarded", || {
+        (relay.stats().forwarded >= 3000).then_some(())
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    let (done, dropped) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        drop(receiver);
+        let _ = done.send(());
+    });
+    dropped
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the drop of the client hangs");
+}

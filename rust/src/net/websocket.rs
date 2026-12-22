@@ -12,7 +12,7 @@
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Read, Write};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 pub const OP_CONTINUATION: u8 = 0;
@@ -191,16 +191,48 @@ fn is_timeout(e: &io::Error) -> bool {
     )
 }
 
+// Fill `buf`. A read timeout of the stream ends the wait only after `end`, because the bytes of
+// one frame can arrive with pauses. Without `end` the first read timeout is an error.
+fn fill<R: Read>(r: &mut R, buf: &mut [u8], end: Option<Instant>) -> Result<(), WsError> {
+    let mut at = 0;
+    while at < buf.len() {
+        match r.read(&mut buf[at..]) {
+            Ok(0) => return Err(WsError::Closed),
+            Ok(n) => at += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) if is_timeout(&e) && end.is_some() => {}
+            Err(e) => return Err(e.into()),
+        }
+        if at < buf.len() && end.is_some_and(|end| Instant::now() >= end) {
+            return Err(WsError::Io(io::ErrorKind::TimedOut));
+        }
+    }
+    Ok(())
+}
+
 /// One frame. A frame beyond `max_payload` bytes is refused before its payload is read.
 pub fn read_frame<R: Read>(r: &mut R, role: Role, max_payload: usize) -> Result<Frame, WsError> {
+    read_frame_within(r, role, max_payload, None)
+}
+
+fn read_frame_within<R: Read>(
+    r: &mut R,
+    role: Role,
+    max_payload: usize,
+    limit: Option<Duration>,
+) -> Result<Frame, WsError> {
     let mut head = [0u8; 2];
     match r.read(&mut head[..1]) {
         Ok(0) => return Err(WsError::Closed),
         Ok(_) => {}
-        Err(e) if is_timeout(&e) => return Err(WsError::Idle),
+        Err(e) if is_timeout(&e) || e.kind() == io::ErrorKind::Interrupted => {
+            return Err(WsError::Idle)
+        }
         Err(e) => return Err(e.into()),
     }
-    r.read_exact(&mut head[1..])?;
+    // The time starts with the first byte of the frame.
+    let end = limit.map(|limit| Instant::now() + limit);
+    fill(r, &mut head[1..], end)?;
     let (fin, rsv, opcode) = (head[0] & 0x80 != 0, head[0] & 0x70, head[0] & 0x0f);
     let masked = head[1] & 0x80 != 0;
     if rsv != 0 {
@@ -219,7 +251,7 @@ pub fn read_frame<R: Read>(r: &mut R, role: Role, max_payload: usize) -> Result<
     let len = match head[1] & 0x7f {
         126 => {
             let mut b = [0u8; 2];
-            r.read_exact(&mut b)?;
+            fill(r, &mut b, end)?;
             let n = u64::from(u16::from_be_bytes(b));
             if n < 126 {
                 return Err(WsError::Protocol("length not minimal"));
@@ -228,7 +260,7 @@ pub fn read_frame<R: Read>(r: &mut R, role: Role, max_payload: usize) -> Result<
         }
         127 => {
             let mut b = [0u8; 8];
-            r.read_exact(&mut b)?;
+            fill(r, &mut b, end)?;
             let n = u64::from_be_bytes(b);
             if n >> 63 != 0 {
                 return Err(WsError::Protocol("length top bit"));
@@ -248,10 +280,10 @@ pub fn read_frame<R: Read>(r: &mut R, role: Role, max_payload: usize) -> Result<
     }
     let mut key = [0u8; 4];
     if masked {
-        r.read_exact(&mut key)?;
+        fill(r, &mut key, end)?;
     }
     let mut payload = vec![0u8; len as usize];
-    r.read_exact(&mut payload)?;
+    fill(r, &mut payload, end)?;
     if masked {
         for (i, b) in payload.iter_mut().enumerate() {
             *b ^= key[i % 4];
@@ -310,6 +342,7 @@ pub enum Incoming {
 pub struct Reader {
     role: Role,
     max_message: usize,
+    frame_limit: Option<Duration>,
     partial: Option<(u8, Vec<u8>)>,
 }
 
@@ -318,13 +351,21 @@ impl Reader {
         Self {
             role,
             max_message,
+            frame_limit: None,
             partial: None,
         }
     }
 
+    /// For a stream with a read timeout: the time in which a frame must arrive after its first
+    /// byte. Without it a pause of one read timeout inside a frame is an error.
+    pub fn with_frame_limit(mut self, limit: Duration) -> Self {
+        self.frame_limit = Some(limit);
+        self
+    }
+
     pub fn next<R: Read>(&mut self, r: &mut R) -> Result<Incoming, WsError> {
         loop {
-            let frame = read_frame(r, self.role, self.max_message)?;
+            let frame = read_frame_within(r, self.role, self.max_message, self.frame_limit)?;
             match frame.opcode {
                 OP_PING => return Ok(Incoming::Ping(frame.payload)),
                 OP_PONG => return Ok(Incoming::Pong(frame.payload)),
