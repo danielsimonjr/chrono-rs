@@ -1,0 +1,157 @@
+//! Replays sph-grid.csv, the host build of the neighbor search of SphCollisionSystem.cu
+//! (src/tests/rust/sph-grid.sh, 64-bit Real): fillActiveListD, calcHashD, the stable sort by
+//! cell, findCellStartEndD, OriginalToSortedD, neighborSearchNum and neighborSearchID on a closed
+//! box (with walls and solids below and beside the domain, a boundary marker three cells outside
+//! the x axis and inactive markers) and on a domain with a periodic x axis.
+//!
+//! Tolerance, declared before the comparison: every value is an integer (cell hash, index,
+//! offset or list entry) and must be equal. The replay uses `compiled_quirks`, which the
+//! outside marker needs; the documented lists are checked against it.
+use chrono_rs::{
+    math::Vec3,
+    sph::grid::{neighbor_search, Grid, Neighbors, SearchError, SearchParams},
+};
+
+// Only the CSV helpers: every value of this replay is an integer.
+#[allow(dead_code)]
+#[path = "common/sph_replay.rs"]
+mod replay;
+use replay::{rows, vec3};
+
+struct Case {
+    params: SearchParams,
+    position: Vec<Vec3>,
+    fluid: Vec<bool>,
+    active: Vec<u32>,
+    expected: Neighbors,
+}
+
+fn cases() -> Vec<Case> {
+    let mut cases: Vec<Case> = Vec::new();
+    for r in rows(include_str!("sph-grid.csv")) {
+        let int = |x: f64| x as u32;
+        match r[0] as u32 {
+            70 => {
+                let size = [r[8] as i32, r[9] as i32, r[10] as i32];
+                let periodic = [r[11] != 0.0, r[12] != 0.0, r[13] != 0.0];
+                let grid = Grid::new(vec3(&r[2..5]), vec3(&r[5..8]), size, periodic).unwrap();
+                let cells = (size[0] * size[1] * size[2]) as usize;
+                cases.push(Case {
+                    params: SearchParams {
+                        grid,
+                        h: r[14],
+                        h_multiplier: r[15],
+                        eps_min_dis: r[16],
+                        box_dims: vec3(&r[17..20]),
+                        compiled_quirks: true,
+                    },
+                    position: Vec::new(),
+                    fluid: Vec::new(),
+                    active: Vec::new(),
+                    expected: Neighbors {
+                        order: Vec::new(),
+                        hashes: Vec::new(),
+                        cell_start: vec![0; cells],
+                        cell_end: vec![0; cells],
+                        start: Vec::new(),
+                        list: Vec::new(),
+                    },
+                });
+            }
+            71 => {
+                let c = cases.last_mut().unwrap();
+                c.position.push(vec3(&r[3..6]));
+                c.fluid.push(r[6] < -0.5);
+                if r[7] == 1.0 {
+                    c.active.push(int(r[2]));
+                }
+            }
+            72 => {
+                let e = &mut cases.last_mut().unwrap().expected;
+                e.hashes.push(int(r[3]));
+                e.order.push(int(r[4]));
+            }
+            73 => {
+                let e = &mut cases.last_mut().unwrap().expected;
+                e.cell_start[r[2] as usize] = int(r[3]);
+                e.cell_end[r[2] as usize] = int(r[4]);
+            }
+            74 => {
+                let e = &mut cases.last_mut().unwrap().expected;
+                e.start.push(int(r[3]));
+                e.list.extend(r[4..].iter().map(|&x| int(x)));
+            }
+            tag => panic!("unknown row {tag}"),
+        }
+    }
+    cases
+}
+
+#[test]
+fn neighbor_search_matches_the_upstream_kernels() {
+    let cases = cases();
+    assert_eq!(cases.len(), 2);
+    let mut pairs = 0;
+    for (id, c) in cases.iter().enumerate() {
+        let got = neighbor_search(&c.params, &c.position, &c.fluid, &c.active).unwrap();
+        let e = &c.expected;
+        assert_eq!(got.hashes, e.hashes, "case {id}: hashes");
+        assert_eq!(got.order, e.order, "case {id}: sorted order");
+        assert_eq!(got.cell_start, e.cell_start, "case {id}: cell start");
+        assert_eq!(got.cell_end, e.cell_end, "case {id}: cell end");
+        assert_eq!(got.start, e.start, "case {id}: offsets");
+        assert_eq!(got.list, e.list, "case {id}: lists");
+        pairs += got.list.len();
+    }
+    assert!(pairs > 10_000);
+}
+
+/// The documented lists differ from the compiled ones only for the marker outside the grid: it
+/// keeps itself and its last neighbor.
+#[test]
+fn documented_lists_keep_every_marker() {
+    let c = &cases()[0];
+    let quirks = neighbor_search(&c.params, &c.position, &c.fluid, &c.active).unwrap();
+    let p = SearchParams {
+        compiled_quirks: false,
+        ..c.params
+    };
+    let fixed = neighbor_search(&p, &c.position, &c.fluid, &c.active).unwrap();
+    let outside = (c.position.len() - 1) as u32;
+    let k = fixed.order.iter().position(|&i| i == outside).unwrap();
+    let list =
+        |n: &Neighbors, k: usize| n.list[n.start[k] as usize..n.start[k + 1] as usize].to_vec();
+    assert_eq!(list(&fixed, k)[0], k as u32);
+    assert_eq!(list(&fixed, k).len(), list(&quirks, k).len() + 1);
+    for m in (0..fixed.order.len()).filter(|&m| m != k) {
+        assert_eq!(list(&fixed, m), list(&quirks, m));
+        assert_eq!(list(&fixed, m)[0], m as u32);
+    }
+}
+
+#[test]
+fn rejected_searches() {
+    let c = &cases()[0];
+    let mut far = c.position.clone();
+    let fluid = c.active.iter().position(|&i| c.fluid[i as usize]).unwrap();
+    let index = c.active[fluid];
+    far[index as usize].x = -1.0;
+    assert_eq!(
+        neighbor_search(&c.params, &far, &c.fluid, &c.active),
+        Err(SearchError::OutOfDomain(index))
+    );
+    far[index as usize].x = f64::NAN;
+    assert_eq!(
+        neighbor_search(&c.params, &far, &c.fluid, &c.active),
+        Err(SearchError::NonFinite(index))
+    );
+    let bad = [c.position.len() as u32];
+    assert_eq!(
+        neighbor_search(&c.params, &c.position, &c.fluid, &bad),
+        Err(SearchError::InvalidInput)
+    );
+    assert_eq!(
+        neighbor_search(&c.params, &c.position, &c.fluid[1..], &c.active),
+        Err(SearchError::InvalidInput)
+    );
+}

@@ -5143,6 +5143,34 @@ export async function createSph(source) {
             const id = finite(wasm.sph_grid_cell_id(...integers(size, 3), ...integers(cell, 3)));
             return id < size[0] * size[1] * size[2] ? id : null;
         },
+        // Neighbor search of SphCollisionSystem.cu: hash the active markers, sort them by cell (stable),
+        // find the cell ranges and list the neighbors of each sorted marker (itself first). grid holds
+        // origin, cellSize, size, periodic, h, hMultiplier, minDistance (over h) and boxDims. A marker is
+        // { position, fluid }. Returns { order, hashes, cells: [[cell, start, end]], start, list } for at most
+        // 2^17 markers, 2^20 cells and 2^20 list entries; a marker with a non-finite position or a fluid marker
+        // 40 h outside the domain throws a RangeError naming it.
+        neighborSearch(markers, active, { origin, cellSize, size, periodic = [false, false, false], h, hMultiplier = 2,
+                                          minDistance = 0.01, boxDims }, { compiledQuirks = false } = {}) {
+            const n = markers?.length;
+            check(Number.isInteger(n) && n <= 2 ** 17 && active?.length <= n && typeof compiledQuirks === "boolean");
+            check(active.every(Number.isInteger) && markers.every(m => typeof m.fluid === "boolean"));
+            const head = [...vector(origin), ...vector(cellSize), ...integers(size, 3), ...(flags(periodic), periodic.map(Number)), h, hMultiplier, minDistance,
+                ...vector(boxDims)];
+            writeVectors(wasm, wasm.mesh_values, head, markers.flatMap(m => [...vector(m.position), Number(m.fluid)]), active);
+            const out = geometryResult(wasm, wasm.sph_neighbor_search(n, active.length, compiledQuirks));
+            if (out.length === 1) {
+                const code = -1 - out[0];
+                throw new RangeError(code < n ? `marker ${code} has a non-finite position` : `fluid marker ${code - n} is outside the domain`);
+            }
+            const m = out[0], k = active.length;
+            const pairs = Array.from({ length: k }, (_, i) => [out[1 + 2 * i], out[2 + 2 * i]]);
+            const at = 1 + 2 * k, cellsAt = at + k + 1, listAt = cellsAt + 3 * m;
+            return {
+                order: pairs.map(p => p[0]), hashes: pairs.map(p => p[1]), start: Array.from(out.subarray(at, cellsAt)),
+                cells: Array.from({ length: m }, (_, i) => Array.from(out.subarray(cellsAt + 3 * i, cellsAt + 3 * i + 3))),
+                list: Array.from(out.subarray(listAt)),
+            };
+        },
         reduceIndex(i, n, periodic) {
             check(typeof periodic === "boolean");
             return finite(wasm.sph_reduce_index(...integers([i, n], 2), periodic));

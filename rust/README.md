@@ -7268,6 +7268,12 @@ markers). Where the C++ rounds to a NaN inside a loop (the top level of a Cartes
 its count exceeds the radius, a cone level without radial divisions), the compiled code emits nothing for that level and
 so does the port. One call returns at most 2^20 markers (2^19 for cables and shells).
 
+`neighborSearch(markers, active, grid)` replays the neighbor search of SphCollisionSystem.cu: the cell hash of each active
+marker, a stable sort by cell, the cell ranges and the neighbor list of each sorted marker, itself first. The lists use
+sorted indices; `order` maps them back. The C++ code does not count a marker whose own cell lies more than one cell
+outside a non-periodic axis, yet writes it into its list, so the last entry spills into the next list; `{ compiledQuirks:
+true }` reproduces that, the default lists every marker with all its neighbors.
+
 ### Fluid boundaries and rigid bodies
 
 Use `createCoupledSystem` for stationary walls and moving rigid bodies. The fluid options also set rigid-body gravity. Both systems share a clock and advance together. A failed step leaves both states and the previous reaction loads intact.
