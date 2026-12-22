@@ -289,6 +289,55 @@ pub extern "C" fn descriptor_vector(kind: u32, scale: f64, index: usize, split: 
     })
 }
 
+/// ChIterativeSolverLS::Setup and Solve on the stored descriptor: method 0
+/// GMRES, 1 BiCGSTAB, 2 MINRES. A zero `max_iterations` and a tolerance of
+/// -1 keep the Chrono defaults. Flags: 1 preconditioner, 2 warm start,
+/// 4 compiled quirks. Writes [iterations, error, converged, residual]; 0 on
+/// rejection.
+#[no_mangle]
+pub extern "C" fn descriptor_iterative_ls(
+    method: u32,
+    max_iterations: usize,
+    tolerance: f64,
+    flags: u32,
+    restart: usize,
+) -> usize {
+    use crate::linear::{IterativeLsMethod, IterativeLsOptions};
+    let method = match method {
+        0 => IterativeLsMethod::Gmres,
+        1 => IterativeLsMethod::Bicgstab,
+        2 => IterativeLsMethod::Minres,
+        _ => return 0,
+    };
+    if flags > 7 {
+        return 0;
+    }
+    let options = IterativeLsOptions {
+        method,
+        max_iterations: (max_iterations > 0).then_some(max_iterations),
+        tolerance: (tolerance != -1.).then_some(tolerance),
+        precondition: flags & 1 != 0,
+        warm_start: flags & 2 != 0,
+        compiled_quirks: flags & 4 != 0,
+        restart,
+    };
+    let Some(report) = DESCRIPTOR.with_borrow_mut(|d| options.solve_descriptor(d.as_mut()?).ok())
+    else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([
+            4.,
+            report.iterations as f64,
+            report.error,
+            f64::from(u8::from(report.converged)),
+            report.residual,
+        ]);
+        data.len()
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn descriptor_assemble(scale: f64) -> usize {
     let Some(m) = DESCRIPTOR.with_borrow(|d| d.as_ref()?.matrix(scale).ok()) else {

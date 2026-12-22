@@ -408,6 +408,33 @@ Armijo window and retry limit. Set `recordViolation` to inspect the
 iteration histories. Use the dedicated contact wrapper for contact triples
 alone.
 
+### Krylov linear solvers of ChIterativeSolverLS
+
+`linear::IterativeLsOptions::solve_descriptor` and the descriptor method
+`solveIterativeLS` run ChSolverGMRES, ChSolverBiCGSTAB or ChSolverMINRES
+on a `SystemDescriptor`. They follow the Eigen 3.4 iterations that Chrono
+wraps and scatter the unknowns `[q; -lambda]`. Unset `maxIterations` and
+`tolerance` keep the Chrono defaults: twice the dimension and the machine
+epsilon. `solver_krylov.rs` replays 504 C++ solves. The table also
+records how far C++ moves when the right-hand side moves by 4 units in
+the last place. The 375 rows where C++ moves at most 1e-12 agree within
+5.9e-13 with the same error and result, and with the same iteration count
+where the error is above 1e-9 or the right-hand side is zero. The 42 other
+finite rows stay within 26 times that C++ change. Below an error of 1e-9
+the iteration count depends on the order of the sums: the same C++
+compiled with `EIGEN_DONT_VECTORIZE` stops after 89 instead of 86
+BiCGSTAB iterations on the contact stack and after 20 instead of 17
+MINRES iterations on the KRM problem, where the replay takes 75 and 22.
+On singular systems the replay diverges as C++ does. The report keeps
+the Eigen estimate as `error` and adds `residual`, measured on the
+returned iterate. After 500 iterations on a loop with a redundant joint,
+C++ GMRES reports error 0 and success for unknowns near 1e29, whose
+residual is above 1e12. By default such a solve is not `converged`: the
+measured residual must also be at most the tolerance or 2^-26.
+`compiledQuirks` gives the C++ result. A non-finite iterate is rejected
+unless `compiledQuirks` is set: C++ returns NaN for MINRES on compliant
+rows, whose preconditioner is negative.
+
 ### Exchanging ADMM solver settings
 
 Rust `chrono_archive::AdmmArchive` and JavaScript `readAdmmArchive` and
