@@ -410,6 +410,16 @@ test evidence can still have an implementation.
 | [Copter.h](Copter.h.tsv) | 32 | 9 | 11 | 9 |
 | [Little_Hexy.h](Little_Hexy.h.tsv) | 14 | 4 | 4 | 4 |
 | [Curiosity.h](Curiosity.h.tsv) | 89 | 28 | 32 | 28 |
+| [IndustrialKinematics.h](IndustrialKinematics.h.tsv) | 5 | 4 | 4 | 4 |
+| [IndustrialKinematics6dofSpherical.h](IndustrialKinematics6dofSpherical.h.tsv) | 13 | 3 | 4 | 4 |
+| [IndustrialKinematicsNdofNumerical.h](IndustrialKinematicsNdofNumerical.h.tsv) | 9 | 2 | 2 | 2 |
+| [IndustrialKinematicsSCARA.h](IndustrialKinematicsSCARA.h.tsv) | 9 | 3 | 3 | 3 |
+| [IndustrialRobot.h](IndustrialRobot.h.tsv) | 34 | 26 | 26 | 26 |
+| [IndustrialRobot6dof.h](IndustrialRobot6dof.h.tsv) | 30 | 10 | 11 | 10 |
+| [IndustrialRobot6dofCAD.h](IndustrialRobot6dofCAD.h.tsv) | 6 | 6 | 6 | 6 |
+| [IndustrialRobotSCARA.h](IndustrialRobotSCARA.h.tsv) | 24 | 12 | 11 | 11 |
+| [IndustrialRobotSCARA_CAD.h](IndustrialRobotSCARA_CAD.h.tsv) | 6 | 6 | 6 | 6 |
+| [TrajectoryInterpolator.h](TrajectoryInterpolator.h.tsv) | 34 | 12 | 12 | 12 |
 | [Turtlebot.h](Turtlebot.h.tsv) | 77 | 26 | 26 | 26 |
 | [Viper.h](Viper.h.tsv) | 90 | 26 | 28 | 26 |
 | [CityBus_AutomaticTransmissionSimpleMap.h](CityBus_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 0 |
@@ -725,7 +735,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15613 | 4834 | 5812 | 5198 |
+| **All reviewed declarations** | 15783 | 4918 | 5897 | 5282 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
