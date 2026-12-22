@@ -6591,6 +6591,11 @@ CFD. With `consistentGradient` and `consistentLaplacian` both set, the corrected
 where the stencil passes the upstream checks. `cfdCorrections` returns the matrices G and L (`null` where the 6x6
 system is singular). As in the C++ code, both matrices pass through `float` before use, and a fluid marker
 without acceleration gets an infinite `accelerationStep`.
+`shiftingVelocities(parameters, markers, neighbors)` gives the shifting velocity of Calc_Shifting_D for `ppst`, `xsph`,
+`ppst_xsph`, `diffusion` and `diffusion_xsph`; the diffusion methods read each marker's `positionDivergence`. The
+compiled `diffusion_xsph` drops its XSPH term; the documented sum is the default and `compiledQuirks: true` gives the
+compiled result. `reinitializedDensities` gives the Shepard density that calcRho_kernel writes. Upstream the kernel
+only writes when its counter argument is zero, which the solver passes only if the re-initialisation interval is zero.
 `boundaryUpdate(method, problem, parameters, markers, { start, list })` runs the Adami or Holmes
 extrapolation on every boundary marker (`method` is `adami` or `holmes`, `problem` is `cfd` or `crm`) and returns the new
 velocity, density, pressure and stress of each marker. `boundarySupport` returns the kernel support sums that the Holmes

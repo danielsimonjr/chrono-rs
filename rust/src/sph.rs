@@ -13,6 +13,7 @@ pub mod boundary;
 pub mod cfd;
 pub mod crm;
 pub mod grid;
+pub mod shifting;
 
 /// `INVPI` of SphGeneral.cuh: 1/pi cut at 14 digits. It differs from the exact
 /// value by 2.1e-15 in relative terms.

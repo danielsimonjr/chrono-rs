@@ -4619,6 +4619,25 @@ function cfdWrite(wasm, parameters, markers, { start, list }) {
     return n;
 }
 
+// Parameter block of the shifting and density functions, in the layout of shifting::Params::from_values.
+const SHIFTING_METHODS = ["ppst", "xsph", "ppst_xsph", "diffusion", "diffusion_xsph"];
+function shiftingWrite(wasm, {
+    method = "ppst", kernel = "cubic", h, hMultiplier = 2, d0, markerMass, minDistance = 0.01, xsphEps = 0.5,
+    ppstPush = 3, ppstPull = 1, diffusionA = 1, afsm = 2.9, afst = 2, dt, periods = [0, 0, 0], compiledQuirks = false,
+}, markers, { start, list }) {
+    const codes = [SHIFTING_METHODS.indexOf(method) + 1, SPH_KERNELS.indexOf(kernel)];
+    const n = markers?.length;
+    check(codes[0] > 0 && codes[1] >= 0 && typeof compiledQuirks === "boolean" && Number.isInteger(n) && n > 0
+        && start?.length === n + 1 && list?.length > 0 && [...start, ...list].every(Number.isInteger));
+    const block = [...codes, h, hMultiplier, d0, markerMass, minDistance, xsphEps, ppstPush, ppstPull, diffusionA, afsm, afst, dt,
+        ...vector(periods), Number(compiledQuirks)];
+    check(block.length === 18 && block.every(Number.isFinite));
+    const body = markers.flatMap(m => [...vector(m.position), ...vector(m.velocity), m.density, m.pressure ?? 0,
+        m.viscosity ?? 0, m.code, m.positionDivergence ?? 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    writeVectors(wasm, wasm.mesh_values, block, body, start, list);
+    return n;
+}
+
 // Stateless kernels, equations of state and grid helpers of SphGeneral.cuh in
 // 64-bit arithmetic. Kernel and equation names follow KernelType and EosType.
 // A rejected input or a non-finite result throws a RangeError.
@@ -4779,6 +4798,21 @@ export async function createSph(source) {
                 const r = out.slice(i * 19, i * 19 + 19);
                 return { gradient: Array.from(r.slice(0, 9)), laplacian: r[9] === 1 ? Array.from(r.slice(10, 19)) : null };
             });
+        },
+        // Shifting velocity of every marker (Calc_Shifting_D), zero for markers that are not fluid.
+        // method is ppst, xsph, ppst_xsph, diffusion or diffusion_xsph. The diffusion methods read
+        // positionDivergence of each marker. compiledQuirks drops the XSPH term of diffusion_xsph,
+        // as the compiled C++ code does.
+        shiftingVelocities(parameters, markers, neighbors) {
+            const n = shiftingWrite(wasm, parameters, markers, neighbors);
+            const out = geometryResult(wasm, wasm.sph_shifting(n));
+            return Array.from({ length: n }, (_, i) => Array.from(out.slice(3 * i, 3 * i + 3)));
+        },
+        // Density of every marker after calcRho_kernel (Shepard sum over the other SPH markers, with
+        // the regularizer 1e-7). Markers that are not SPH markers keep their density.
+        reinitializedDensities(parameters, markers, neighbors) {
+            const n = shiftingWrite(wasm, { method: "ppst", ...parameters }, markers, neighbors);
+            return Array.from(geometryResult(wasm, wasm.sph_density_reinit(n)));
         },
         // One explicit stress update (TauEulerStep).
         crmStressStep(parameters, { dt, closeToSurface = false, rateDiagonal, rateOffDiagonal, densityRate, tauDiagonal, tauOffDiagonal, density, pressure, consolidation }) {
