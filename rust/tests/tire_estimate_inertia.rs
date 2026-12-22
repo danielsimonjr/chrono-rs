@@ -60,4 +60,21 @@ fn estimated_inertia_rejects_invalid_and_unreachable_tires() {
     assert!(estimate_inertia(315., 80., 22.5, 1e9, 2., true).is_none());
     assert!(estimate_inertia(315., 80., 22.5, 70., f64::INFINITY, true).is_none());
     assert!(estimate_inertia(315., 80., -22.5, 70., 2., true).is_none());
+    // A rim of 1e200 in overflows the squared radii: no finite moments.
+    assert!(estimate_inertia(315., 80., 1e200, 70., 2., true).is_none());
+}
+
+#[test]
+fn estimated_inertia_search_limits() {
+    // 315/400 R22.5, factor 1: the mass peaks at 1917 kg before the
+    // sidewalls meet (2t = width at t = 0.1575 m), then climbs to 2201 kg
+    // over a tread of negative height. The documented mode stops at the
+    // width; the compiled search returns the later thickness.
+    assert!(estimate_inertia(315., 400., 22.5, 2000., 1., false).is_none());
+    assert!(estimate_inertia(315., 400., 22.5, 2000., 1., true).is_some());
+    assert!(estimate_inertia(315., 400., 22.5, 1900., 1., false).is_some());
+    // 315/80 R22.5, factor 2: the cubic terms reach 3.0478e7 kg at a
+    // sidewall of 10 m (MAX_QUIRK_THICKNESS), the longest accepted search.
+    assert!(estimate_inertia(315., 80., 22.5, 3.04e7, 2., true).is_some());
+    assert!(estimate_inertia(315., 80., 22.5, 3.06e7, 2., true).is_none());
 }
