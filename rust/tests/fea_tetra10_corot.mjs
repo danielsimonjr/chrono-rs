@@ -56,4 +56,10 @@ const ok = tetra.element(ref, steel);
 assert.throws(() => ok.strain(ref, 0.6, 0.6, 0.6));
 assert.throws(() => ok.state(ref, ref, NaN));
 assert.ok(ok.state(ref, ref.map(() => [0, 0, 0])).forces.every(f => Math.abs(f) < 1e-3));
+// Two elements of one instance keep their own material and reference.
+const before = ok.state(ref, ref.map(() => [0, 0, 0]), 1, 0, 1);
+const other = tetra.element(ref.map(([x, y, z]) => [2 * x, 2 * y, 2 * z]), { ...steel, density: 1 });
+assert.notDeepEqual(other.state(ref, ref.map(() => [0, 0, 0]), 1, 0, 1), before);
+assert.deepEqual(ok.state(ref, ref.map(() => [0, 0, 0]), 1, 0, 1), before);
+assert.equal(ok.volume, tetra.element(ref, steel).volume);
 console.log(`tetra10 corotational: ${compared} values compared through WebAssembly, largest scaled error ${worst.toExponential(2)}`);

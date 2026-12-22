@@ -32,17 +32,9 @@ const group = (label, actual, expected, tolerance, floor = Number.MIN_VALUE) => 
 };
 const block = v => [0, 1, 2, 3].map(i => v.slice(3 * i, 3 * i + 3));
 const stateOf = (c, s) => rows.find(r => r[0] === 1 && r[1] === c && r[2] === s);
-// Each element call replaces the single element of the instance, so make
-// the element of a case again when the case changes.
+// One element per case; the reference is the state-0 record of the case.
 const elements = [];
-let current = -1;
-const use = c => {
-    if (current !== c) {
-        elements[c] = cable.element(sections[c], block(stateOf(c, 0).slice(3, 15)));
-        current = c;
-    }
-    return elements[c];
-};
+const use = c => (elements[c] ??= cable.element(sections[c], block(stateOf(c, 0).slice(3, 15))));
 for (const row of rows) {
     const [kind, c] = row;
     const e = use(c);
@@ -86,4 +78,11 @@ assert.throws(() => ok.section(1.5, r, r));
 assert.throws(() => ok.krm(r, r, NaN));
 assert.throws(() => ok.forces(r, [[0, 0, 0]]));
 assert.deepEqual(ok.forces(r, [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]]), Array(12).fill(0));
+// Two elements of one instance keep their own section and reference.
+const g = [0.2, -9.81, 0.3];
+const before = ok.gravity(g);
+const other = cable.element(sections[1], [[0, 0, 0], [1, 0, 0], [2, 0, 0], [1, 0, 0]]);
+assert.notDeepEqual(other.gravity(g), before);
+assert.deepEqual(ok.gravity(g), before);
+assert.deepEqual(ok.forces(r, r.map(() => [0, 0, 0])), Array(12).fill(0));
 console.log(`cable element: ${compared} values compared through WebAssembly, largest scaled error ${worst[0].toExponential(2)} (closed form), ${worst[1].toExponential(2)} (KRM)`);

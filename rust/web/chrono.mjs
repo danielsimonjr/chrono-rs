@@ -19406,30 +19406,42 @@ export async function createCorotationalTetra10(source) {
         writeVectors(wasm, wasm.mesh_values, data);
         return geometryResult(wasm, wasm.tetra10_corot_query(kind, a, b, c));
     };
+    let active = null;
     return {
         element(reference, material, { compiledQuirks = false } = {}) {
             check(material && typeof material === "object" && typeof compiledQuirks === "boolean");
             const { young, poisson, density, rayleighAlpha = 0, rayleighBeta = 0, ...unknown } = material;
             check(Object.keys(unknown).length === 0);
             check([young, poisson, density, rayleighAlpha, rayleighBeta].every(Number.isFinite));
-            writeVectors(wasm, wasm.mesh_values, points(reference));
-            check(wasm.tetra10_corot_create(young, poisson, density, rayleighAlpha, rayleighBeta, compiledQuirks));
-            const info = query(0, []);
+            const nodes = points(reference);
+            // The instance holds one element: make this one again when another
+            // element of the same instance has replaced it.
+            const token = {};
+            const own = (...args) => {
+                if (active !== token) {
+                    writeVectors(wasm, wasm.mesh_values, nodes);
+                    check(wasm.tetra10_corot_create(young, poisson, density, rayleighAlpha, rayleighBeta,
+                                                    compiledQuirks));
+                    active = token;
+                }
+                return query(...args);
+            };
+            const info = own(0, []);
             return {
                 volume: info[0],
                 stiffness: Array.from(info.slice(1)),
                 state(positions, velocities, kFactor = 1, rFactor = 0, mFactor = 0) {
-                    const d = query(1, [...points(positions), ...points(velocities)], kFactor, rFactor, mFactor);
+                    const d = own(1, [...points(positions), ...points(velocities)], kFactor, rFactor, mFactor);
                     return { rotation: Array.from(d.slice(0, 9)), forces: Array.from(d.slice(9, 39)),
                              matrix: Array.from(d.slice(39)) };
                 },
                 // Volume coordinates r, s, t of nodes 1, 2, 3.
                 strain(positions, r, s, t) {
-                    const d = query(2, points(positions), r, s, t);
+                    const d = own(2, points(positions), r, s, t);
                     return { strain: Array.from(d.slice(0, 6)), stress: Array.from(d.slice(6)) };
                 },
                 load(u, v, w, force) {
-                    const d = query(3, vector(force), u, v, w);
+                    const d = own(3, vector(force), u, v, w);
                     return { forces: Array.from(d.slice(0, 30)), detJ: d[30] };
                 },
             };
@@ -19449,6 +19461,7 @@ export async function createCableElement(source) {
         writeVectors(wasm, wasm.mesh_values, data);
         return geometryResult(wasm, wasm.ancf_cable_element_query(kind, a, b, c));
     };
+    let active = null;
     return {
         // ChBeamSectionCableANCF defaults after SetDiameter, then options.
         section(diameter, options = {}) {
@@ -19463,25 +19476,35 @@ export async function createCableElement(source) {
             check(section && typeof section === "object");
             const { area, inertia, young, density, rayleighDamping = 0.01, alpha = 0, ...unknown } = section;
             check(Object.keys(unknown).length === 0);
-            writeVectors(wasm, wasm.mesh_values, [area, inertia, young, density, rayleighDamping, alpha], block(reference));
-            check(wasm.ancf_cable_element_create());
-            const info = query(0, []);
+            const input = [[area, inertia, young, density, rayleighDamping, alpha], block(reference)];
+            // The instance holds one element: make this one again when another
+            // element of the same instance has replaced it.
+            const token = {};
+            const own = (...args) => {
+                if (active !== token) {
+                    writeVectors(wasm, wasm.mesh_values, ...input);
+                    check(wasm.ancf_cable_element_create());
+                    active = token;
+                }
+                return query(...args);
+            };
+            const info = own(0, []);
             return {
                 restLength: info[0],
                 usesDamping: info[1] === 1,
                 mass: Array.from(info.slice(2)),
-                gravity: g => Array.from(query(1, vector(g))),
-                forces: (q, v) => Array.from(query(2, [...block(q), ...block(v)])),
+                gravity: g => Array.from(own(1, vector(g))),
+                forces: (q, v) => Array.from(own(2, [...block(q), ...block(v)])),
                 krm: (q, v, kFactor = 1, rFactor = 0, mFactor = 0) =>
-                    Array.from(query(3, [...block(q), ...block(v)], kFactor, rFactor, mFactor)),
+                    Array.from(own(3, [...block(q), ...block(v)], kFactor, rFactor, mFactor)),
                 section(eta, q, v) {
-                    const d = query(4, [...block(q), ...block(v)], eta);
+                    const d = own(4, [...block(q), ...block(v)], eta);
                     return { point: Array.from(d.slice(0, 3)), rotation: Array.from(d.slice(3, 7)),
                              velocity: Array.from(d.slice(7, 10)), strain: d[10], curvature: d[11] };
                 },
                 load(u, force, volume = false) {
                     check(typeof volume === "boolean");
-                    const d = query(5, vector(force), u, +volume);
+                    const d = own(5, vector(force), u, +volume);
                     return { forces: Array.from(d.slice(0, 12)), detJ: d[12] };
                 },
             };
