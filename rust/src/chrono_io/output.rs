@@ -13,7 +13,7 @@
 //! number of components grows; both are refused here.
 //!
 //! Limits keep a database and one write below 96 MiB of memory, also in WebAssembly
-//! (`tests/output_limits.mjs` measures at most 75 MiB): one write holds at most
+//! (`tests/output_limits.mjs` measures at most 76 MiB): one write holds at most
 //! [MAX_ITEMS] component sets, components, FEA nodes and channels together (a mesh
 //! of 126 x 126 nodes) and at most [MAX_VIOLATIONS] constraint violations; the
 //! `SERIES` buffers hold at most [MAX_SERIES_VALUES] numbers. A write past a limit
