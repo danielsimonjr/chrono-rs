@@ -227,8 +227,9 @@ pub struct BuiltController {
     pub spec: BodyLoad,
     /// The last vector set by the controller, in the frame that `local_load` chose.
     value: Vec3,
-    /// The vector of the previous step, which the compiled C++ applies (see [`Model::compiled_quirks`]).
-    previous: Vec3,
+    /// The vector of the previous step, which the compiled C++ applies (see
+    /// [`Model::compiled_quirks`]); `None` before the first step.
+    previous: Option<Vec3>,
 }
 
 /// A multibody model built from YAML files, ready to step with the solver and
@@ -255,7 +256,9 @@ pub struct Model {
     /// `ChParserMbsYAML::DoStepDynamics` (ChParserMbsYAML.cpp:1814) a load controller sets
     /// the force of a `ChLoadBodyForce` after the loads were last updated, and
     /// `ChSystem::AdvanceDynamics` (ChSystem.cpp:1670) updates them again only for an
-    /// out-of-date system: the value set at the start of a step acts one step later.
+    /// out-of-date system: the value set at the start of a step acts one step later. The
+    /// system is out of date before its first step, so the first value acts in the first
+    /// two steps.
     /// By default the value acts in the step that it was set for, as the parser
     /// documents ("applied ... in ChParserMbsYAML::DoStepDynamics").
     pub compiled_quirks: bool,
@@ -745,7 +748,7 @@ impl Builder<'_> {
                 load,
                 spec: l.clone(),
                 value: Vec3::ZERO,
-                previous: Vec3::ZERO,
+                previous: None,
             });
         }
         Ok(out)
@@ -1010,10 +1013,9 @@ impl Model {
         }
         let mut trial = self.system.clone();
         for c in &self.controllers {
-            let value = if self.compiled_quirks {
-                c.previous
-            } else {
-                c.value
+            let value = match c.previous {
+                Some(previous) if self.compiled_quirks => previous,
+                _ => c.value,
             };
             let load = trial.loads.get_mut(c.load)?;
             load.vector = if c.spec.local_load {
@@ -1050,7 +1052,7 @@ impl Model {
         }
         self.system = trial;
         for c in &mut self.controllers {
-            c.previous = c.value;
+            c.previous = Some(c.value);
         }
         Some(())
     }

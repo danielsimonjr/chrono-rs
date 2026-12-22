@@ -157,7 +157,8 @@ fn models_move_as_the_cpp_parser_builds_them() {
 }
 
 /// A free body pushed by a load controller: documented timing by default, the
-/// one-step lag of the compiled C++ with `compiled_quirks`.
+/// one-step lag of the compiled C++ with `compiled_quirks`. The C++ system is out of
+/// date before its first step, so the first value acts in the first step too.
 #[test]
 fn load_controller_timing() {
     let scene = "chrono-version: 11.0\ntype: MBS\nmodel: m.yaml\nsolver: s.yaml\nsimulation:\n  end_time: 1\n  gravity: [0, 0, 0]\n";
@@ -173,9 +174,13 @@ fn load_controller_timing() {
         m.step().unwrap();
         // v = F / m * dt in the step that the force was set for.
         let v = m.system().bodies()[0].velocity.x;
-        assert!((v - if quirks { 0. } else { 2e-3 }).abs() < 1e-15, "{v}");
+        assert!((v - 2e-3).abs() < 1e-15, "{v}");
         m.set_load("push", Vec3::ZERO).unwrap();
         m.step().unwrap();
-        assert!((m.system().bodies()[0].velocity.x - 2e-3).abs() < 1e-15);
+        let v = m.system().bodies()[0].velocity.x;
+        assert!((v - if quirks { 4e-3 } else { 2e-3 }).abs() < 1e-15, "{v}");
+        m.step().unwrap();
+        let v = m.system().bodies()[0].velocity.x;
+        assert!((v - if quirks { 4e-3 } else { 2e-3 }).abs() < 1e-15, "{v}");
     }
 }
