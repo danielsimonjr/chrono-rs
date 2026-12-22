@@ -301,6 +301,10 @@ impl DynamicSensor {
 /// Largest lag queue of one sensor, in readings.
 pub const MAX_LAG_BUFFERS: usize = 1_000_000;
 
+/// Largest number of keyframes that one collection window holds: about
+/// 44 MB. Each call of [DynamicsManager::update] inside a window adds one.
+pub const MAX_KEYFRAMES: usize = 500_000;
+
 /// ChDynamicsManager: launches each sensor on its own schedule after a
 /// simulation step.
 #[derive(Clone, Debug, Default)]
@@ -347,14 +351,16 @@ impl DynamicsManager {
     /// step and the system gravity in m/s². A sensor collects a keyframe once
     /// its launch time has passed and runs its filters when the collection
     /// window has also passed. Returns None, with every sensor unchanged, if
-    /// a parent index is out of range, a body state is not finite or a noise
-    /// model fails.
+    /// a parent index is out of range, a body state is not finite, a noise
+    /// model fails or a sensor already holds [MAX_KEYFRAMES] keyframes of an
+    /// unfinished window. The cost is linear in the number of sensors.
     pub fn update(&mut self, time: f64, gravity: Vec3, bodies: &[Body]) -> Option<()> {
         if !time.is_finite() || !gravity.is_finite() {
             return None;
         }
-        let mut next = self.sensors.clone();
-        for sensor in &mut next {
+        // Which sensors collect and which launch, before any change.
+        let mut steps = Vec::with_capacity(self.sensors.len());
+        for sensor in &self.sensors {
             let body = bodies.get(sensor.parent)?;
             let state = [
                 body.position,
@@ -367,13 +373,40 @@ impl DynamicsManager {
                 return None;
             }
             let start = sensor.launches as f32 / sensor.rate;
-            if time <= f64::from(start) - 1e-7 {
+            let collect = time > f64::from(start) - 1e-7;
+            let launch = collect && time > f64::from(start + sensor.window) - 1e-7;
+            if collect && !launch && sensor.keyframes.len() >= MAX_KEYFRAMES {
+                return None;
+            }
+            steps.push((collect, launch));
+        }
+        // Run the filters of the launching sensors on a copy of their noise
+        // state and undo the keyframe, so that a failure changes nothing.
+        let mut readings = Vec::new();
+        for (sensor, &(_, launch)) in self.sensors.iter_mut().zip(&steps) {
+            if !launch {
                 continue;
             }
+            let body = &bodies[sensor.parent];
+            let noise = sensor.noise;
             sensor.push_keyframe(body, time, gravity);
-            if time > f64::from(start + sensor.window) - 1e-7 {
+            sensor.launches += 1;
+            let reading = sensor.apply(body, time);
+            let advanced = std::mem::replace(&mut sensor.noise, noise);
+            sensor.launches -= 1;
+            sensor.keyframes.pop();
+            readings.push((reading?, advanced));
+        }
+        let mut readings = readings.into_iter();
+        for (sensor, (collect, launch)) in self.sensors.iter_mut().zip(steps) {
+            if !collect {
+                continue;
+            }
+            sensor.push_keyframe(&bodies[sensor.parent], time, gravity);
+            if launch {
+                let (reading, noise) = readings.next()?;
                 sensor.launches += 1;
-                let reading = sensor.apply(body, time)?;
+                sensor.noise = noise;
                 sensor.lag_buffers.push_back(reading);
                 while sensor.lag_buffers.len() > sensor.max_lag_buffers {
                     sensor.lag_buffers.pop_front();
@@ -381,7 +414,6 @@ impl DynamicsManager {
                 sensor.keyframes.clear();
             }
         }
-        self.sensors = next;
         Some(())
     }
 
@@ -475,6 +507,46 @@ mod tests {
             DynamicSensor::new(Kind::Gyroscope, 0, 1000., Frame::IDENTITY, None, 0.).unwrap();
         assert!(s.set_lag(999.));
         assert_eq!(m.add(s), Some(0));
+    }
+
+    #[test]
+    fn keyframes_of_one_window_are_bounded() {
+        let mut m = DynamicsManager::new();
+        let mut s =
+            DynamicSensor::new(Kind::Gyroscope, 0, 1e-3, Frame::IDENTITY, None, 0.).unwrap();
+        assert!(s.set_collection_window(1000.));
+        let id = m.add(s).unwrap();
+        let bodies = [body()];
+        for _ in 0..MAX_KEYFRAMES {
+            m.update(1., Vec3::ZERO, &bodies).unwrap();
+        }
+        let before = m.sensor(id).unwrap().keyframes.len();
+        assert_eq!(m.update(1., Vec3::ZERO, &bodies), None);
+        assert_eq!(m.sensor(id).unwrap().keyframes.len(), before);
+        // The end of the window still launches and empties the keyframes.
+        m.update(1001., Vec3::ZERO, &bodies).unwrap();
+        let r = m.most_recent_buffer(id, 1001.).unwrap();
+        assert_eq!(r.launched, 1);
+        // The sum of 500001 equal values rounds by up to n eps pi, 3e-10.
+        assert!((r.values.unwrap()[2] - std::f64::consts::PI).abs() < 1e-9);
+        assert!(m.sensor(id).unwrap().keyframes.is_empty());
+    }
+
+    #[test]
+    fn failed_noise_keeps_every_sensor() {
+        // The second sensor fails: its walk needs too many substeps.
+        let walk = NoiseModel::random_walks_default(1, 0., 1., 1e6).unwrap();
+        let gps = Kind::Gps {
+            reference: Vec3::ZERO,
+        };
+        let mut m = DynamicsManager::new();
+        m.add(DynamicSensor::new(Kind::Gyroscope, 0, 10., Frame::IDENTITY, None, 0.).unwrap())
+            .unwrap();
+        m.add(DynamicSensor::new(gps, 0, 1e-3, Frame::IDENTITY, Some(walk), 0.).unwrap())
+            .unwrap();
+        let before = format!("{m:?}");
+        assert_eq!(m.update(100., Vec3::ZERO, &[body()]), None);
+        assert_eq!(format!("{m:?}"), before);
     }
 
     #[test]
