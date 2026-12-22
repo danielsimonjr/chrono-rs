@@ -1151,29 +1151,41 @@ impl<'a> File<'a> {
                 .collect()),
             Datatype::VarString { padding, .. } => {
                 let mut out = Vec::new();
-                for e in value.bytes.chunks_exact(8 + self.offset_size) {
-                    let mut c = Cursor::new(e);
-                    let len = c.u32()?;
-                    let collection = self.offset(&mut c)?;
-                    let index = c.u32()?;
-                    let data = if len == 0 {
-                        &[][..]
-                    } else {
-                        self.heap_object(collection, index, len)?
-                    };
-                    out.push(strip(data, padding));
-                }
+                self.var_strings(&value.bytes, |data| out.push(strip(data, padding)))?;
                 Ok(out)
             }
             _ => Err(Error::Type("expected a string datatype")),
         }
     }
 
+    /// Visit the heap bytes of each variable-length string reference. Many references
+    /// may name one heap object, so the text of all of them together is limited to
+    /// [MAX_DATA] bytes.
+    fn var_strings(&self, references: &[u8], mut visit: impl FnMut(&'a [u8])) -> Result<()> {
+        let mut total = 0usize;
+        for e in references.chunks_exact(8 + self.offset_size) {
+            let mut c = Cursor::new(e);
+            let len = c.u32()?;
+            let collection = self.offset(&mut c)?;
+            let index = c.u32()?;
+            total = total
+                .checked_add(len as usize)
+                .filter(|&t| t <= MAX_DATA)
+                .ok_or(Error::Limit("variable-length string data"))?;
+            visit(if len == 0 {
+                &[][..]
+            } else {
+                self.heap_object(collection, index, len)?
+            });
+        }
+        Ok(())
+    }
+
     /// Check variable-length string references now, so that a [Value] never refers to
-    /// a missing heap object.
+    /// a missing heap object or to more text than [MAX_DATA].
     fn resolve(&self, value: Value) -> Result<Value> {
         if matches!(value.datatype, Datatype::VarString { .. }) {
-            self.strings(&value)?;
+            self.var_strings(&value.bytes, |_| {})?;
         }
         Ok(value)
     }

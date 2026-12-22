@@ -243,6 +243,22 @@ fn string_references(count: usize, strings: usize, length: usize, index: u32) ->
 }
 
 #[test]
+fn shared_string_references_stay_within_the_data_limit() {
+    // 2000 references to one 64 KiB string would decode to 125 MiB of text.
+    let bytes = string_references(2000, 1, 1 << 16, 1);
+    let f = File::parse(&bytes).unwrap();
+    let set = f.dataset("d").unwrap();
+    assert!(matches!(f.read(&set), Err(Error::Limit(_))));
+    // The same references to a short string decode.
+    let bytes = string_references(2000, 1, 3, 1);
+    let f = File::parse(&bytes).unwrap();
+    let value = f.read(&f.dataset("d").unwrap()).unwrap();
+    let strings = f.strings(&value).unwrap();
+    assert_eq!(strings.len(), 2000);
+    assert!(strings.iter().all(|s| s == "xxx"));
+}
+
+#[test]
 fn unallocated_data_sets_stay_within_the_data_limit() {
     // A 33 KiB file declares 20 MiB of doubles without storage (fill value): one
     // call would allocate them, and 8 bytes per element again for `to_f64`.
