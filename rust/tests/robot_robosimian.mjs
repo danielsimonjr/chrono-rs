@@ -72,9 +72,12 @@ for (const [variant, wheelMode] of [[2, "speed"], [3, "angle"]]) {
 }
 assert.equal(samples, 166 + 1600);
 
-// Free flight: 400 steps without a driver and the first 60 driven steps (see robot_robosimian.rs).
+// Free flight: 400 steps without a driver and 400 driven steps. Near the fastest swing of the Pose phase
+// (steps 100 to 159) and at the rate jump from Hold to Start (step 301) a second-order term of the motor rows that
+// is not isolated leaves up to 7.0e-10 (see robot_robosimian.rs).
 const STEP_TOLERANCE = 1e-11;
-for (const [variant, driven, steps] of [[6, false, 400], [4, true, 60]]) {
+const SWING_TOLERANCE = 1e-9;
+for (const [variant, driven, steps] of [[6, false, 400], [4, true, 400]]) {
     const robot = await createRoboSimian(module, { position: [0.5, -0.25, 1.5], rotation: mul(turn([0, 0, 1], 0.5), turn([0, 1, 0], 0.1)) });
     if (driven) await robot.setDriver({ start, cycle, stop, pose: 0.25, hold: 0.05 });
     const wheels = [11, 21, 31, 41];
@@ -85,11 +88,12 @@ for (const [variant, driven, steps] of [[6, false, 400], [4, true, 60]]) {
         const c = bodies[0];
         assert.equal(v.length, 61, "every column of the row");
         near(`free ${variant} step ${v[2]}`, [...c.position, ...c.rotation, ...c.velocity, ...c.angularVelocity,
-            ...wheels.flatMap(i => bodies[i].com), ...robot.motorAngles().angles.flat()], v.slice(4), STEP_TOLERANCE);
+            ...wheels.flatMap(i => bodies[i].com), ...robot.motorAngles().angles.flat()], v.slice(4),
+            driven && ((v[2] >= 100 && v[2] < 160) || v[2] === 301) ? SWING_TOLERANCE : STEP_TOLERANCE);
         samples++;
     }
 }
-assert.equal(samples, 1766 + 460);
+assert.equal(samples, 1766 + 800);
 {
     // A rejected step keeps the state.
     const robot = await createRoboSimian(module);
@@ -124,7 +128,7 @@ assert.equal(samples, 1766 + 460);
     assert.throws(() => robot.overrideContact(0, 1, { ...input, cohesion: Number.NaN }));
     assert.equal(robot.overrideContact(null, 1, input).material.slidingFriction, Math.fround(0.6));
 }
-assert.equal(samples, 1766 + 460 + 58);
+assert.equal(samples, 1766 + 800 + 58);
 
 // Rejections keep the state.
 const robot = await createRoboSimian(module, { wheelMode: "angle" });

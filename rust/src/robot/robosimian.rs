@@ -25,16 +25,17 @@
 //! joint axis (`calcJointFrame`). The first joint of a limb connects the
 //! chassis to `link1`. Units are meters, kilograms, seconds and radians.
 //!
-//! [`RoboSimian::step`] advances the robot in the air: welds are locks,
+//! [`RoboSimian::step`] advances the robot in the air: each weld is a
+//! revolute lock with a held rotation about its axis (the ChLinkLock rows),
 //! each motor a revolute lock with a drive row. Without a driver the motion
 //! matches the C++ to 1e-11 over 400 steps of 1 ms. The C++ angle motor
 //! takes its position residual from the last `Update`, after the previous
 //! step, so it holds the previous setpoint while the rate is the backward
 //! difference of the current one; the port feeds the drive that pair. With
-//! the driving tables the replay holds to 1e-11 for 60 steps of the pose
-//! phase; from step 70 the difference grows to 5.1e-7 near step 131 and stays
-//! at 1.2e-7 through `Hold`, `Start` and `Cycle`. The cause is not isolated. Contact and the
-//! collision shapes are not modeled; [`RoboSimian::override_contact`] and
+//! the driving tables the replay holds to 1e-11 except near the fastest
+//! swing of the pose phase (steps 110 to 140), where the chassis velocity
+//! differs by up to 7.0e-10 through a second-order term that is not
+//! isolated. Contact and the collision shapes are not modeled; [`RoboSimian::override_contact`] and
 //! [`default_contact_material`] give the contact materials.
 //!
 //! The C++ `RoboSimian::GetMass` dereferences the sled body without a check,
@@ -613,10 +614,20 @@ impl RoboSimian {
             let (a, b, frame) = (joint.first, joint.second, joint.frame);
             let axis = frame.rotation.rotate(Vec3::Z);
             if joint.kind == JointKind::Lock {
+                // ChLinkLockLock is the ChLinkLockRevolute rows and a held
+                // rotation about frame Z. `Joint::weld_at` leaves the
+                // -omega_B x C term out of its translation rows, which the
+                // ChLinkLock rows and `Joint::lock_revolute` have; the
+                // force-torque welds of a swinging limb then leave the C++
+                // motion by 5e-7.
                 rows.push(
-                    SystemJoint::weld_at(a, b, frame.position, bodies)
+                    SystemJoint::lock_revolute(a, b, frame, bodies)
                         .ok_or(RoboSimianError::Assembly)?,
                 );
+                rows.push(SystemJoint::Drive(
+                    Drive::angular_constant(a, b, axis, MAX_MOTOR_ANGLE, bodies)
+                        .ok_or(RoboSimianError::Assembly)?,
+                ));
                 continue;
             }
             rows.push(
@@ -682,7 +693,8 @@ impl RoboSimian {
     }
 
     /// The rigid-body system of the robot: bodies in creation order, each
-    /// weld as a lock, each motor as a revolute lock with a drive row. The
+    /// weld as a revolute lock with a held rotation row, each motor as a
+    /// revolute lock with a drive row. The
     /// solve of the drive rows has no iteration limit, so the converged
     /// result of the C++ iterative solver is the reference.
     pub fn system(&self) -> &System {

@@ -282,8 +282,9 @@ fn free_values(robot: &RoboSimian) -> Vec<f64> {
     v
 }
 
-// Replays the free flight of variant `variant` for `steps` steps and returns the largest error.
-fn free_flight(variant: f64, driven: bool, steps: usize, tolerance: f64) -> (f64, usize) {
+// Replays the 400 steps of the free flight of variant `variant`, holds step `k` to
+// `tolerance(k)` and returns the largest error.
+fn free_flight(variant: f64, driven: bool, tolerance: impl Fn(usize) -> f64) -> f64 {
     let rotation = Quat::from_axis_angle(Vec3::Z, 0.5) * Quat::from_axis_angle(Vec3::Y, 0.1);
     let mut robot = RoboSimian::new(
         Vec3::new(0.5, -0.25, 1.5),
@@ -300,12 +301,12 @@ fn free_flight(variant: f64, driven: bool, steps: usize, tolerance: f64) -> (f64
     let mut worst = 0f64;
     let rows = rows(4., variant);
     assert_eq!(rows.len(), 400);
-    for row in &rows[..steps] {
+    for row in &rows {
         robot.step(1e-3).unwrap();
-
         assert_eq!(robot.time(), row[3]);
         let values = free_values(&robot);
         assert_eq!(values.len(), row.len() - 4, "every column of the row");
+        let tolerance = tolerance(row[2] as usize);
         for (i, (a, b)) in values.iter().zip(&row[4..]).enumerate() {
             worst = worst.max((a - b).abs());
             assert!(
@@ -315,24 +316,35 @@ fn free_flight(variant: f64, driven: bool, steps: usize, tolerance: f64) -> (f64
             );
         }
     }
-    (worst, steps)
+    worst
 }
 
 #[test]
 fn free_robot_in_the_air_matches_the_converged_cpp_motion() {
-    // The C++ BB solve converges to 2e-12 at 20000 iterations; the Rust solve stops at a
-    // velocity violation of 1e-10. Positions, quaternions and velocities.
+    // The C++ BB solve at 20000 iterations is within 1.2e-11 of a direct SparseQR solve of the
+    // same steps; the Rust solve stops at a velocity violation of 1e-10. Positions,
+    // quaternions, velocities and motor angles.
     const STEP_TOLERANCE: f64 = 1e-11;
     // Without a driver the motors hold the design pose while the robot falls and turns.
-    let (still, n) = free_flight(6., false, 400, STEP_TOLERANCE);
-    // With the driving tables the limbs move to the first pose. The replay holds to 1e-11
-    // for the first 60 steps; from step 70 the difference grows to 5.1e-7 near step 131 and
-    // stays at 1.2e-7 through Hold, Start and Cycle, where the wheels turn. The cause is
-    // not isolated; the whole run is held to twice the measured 5.1e-7. A wrong wheel
-    // speed sign gives 2.8e-4.
-    let (driven, m) = free_flight(4., true, 60, STEP_TOLERANCE);
-    let (whole, _) = free_flight(4., true, 400, 1e-6);
-    println!("free flight: {n} steps without a driver, largest error {still:e}; {m} driven steps, {driven:e}; 400 driven steps, {whole:e}");
+    let still = free_flight(6., false, |_| STEP_TOLERANCE);
+    // With the driving tables the limbs swing to the first pose: the logistic rate of the Pose
+    // phase peaks at half its 0.25 s, step 125, and the rates jump at the change from Hold to
+    // Start at 0.3 s, step 301. There the chassis velocity differs by up to 7.0e-10 (step 123)
+    // and 2.6e-11. Neither solve explains it: the C++ direct solve gives the same difference,
+    // and a Rust stop at 1e-12 changes it by less than 1e-12. It is a second-order term of the
+    // motor rows that is not isolated. Every other step, the wheels turning in Start and Cycle
+    // included, holds to the step tolerance. A ChLinkLockLock weld without the -omega_B x C
+    // term of its translation rows gives 5.1e-7; a wrong wheel speed sign gives 2.8e-4.
+    const SWING_TOLERANCE: f64 = 1e-9;
+    let fastest = |step: usize| (100..160).contains(&step) || step == 301;
+    let driven = free_flight(4., true, |step| {
+        if fastest(step) {
+            SWING_TOLERANCE
+        } else {
+            STEP_TOLERANCE
+        }
+    });
+    println!("free flight: 400 steps without a driver, largest error {still:e}; 400 driven steps, {driven:e}");
 }
 
 #[test]
