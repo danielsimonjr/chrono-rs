@@ -143,13 +143,16 @@ pub struct Kernel {
     pub entry: &'static str,
 }
 
+// Empty until the first compilation is complete. Its lock makes other threads wait.
+type Slot = Arc<Mutex<Option<wgpu::ComputePipeline>>>;
+
 /// An open device with its queue and compiled pipelines. Clones share all three.
 #[derive(Clone, Debug)]
 pub struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     info: wgpu::AdapterInfo,
-    pipelines: Arc<Mutex<HashMap<Kernel, wgpu::ComputePipeline>>>,
+    pipelines: Arc<Mutex<HashMap<Kernel, Slot>>>,
     // The first failure that no error scope covers, such as a device reset.
     fault: Arc<Mutex<Option<Error>>>,
 }
@@ -285,7 +288,9 @@ impl Gpu {
 
     /// Compile a kernel once per device.
     pub fn pipeline(&self, kernel: Kernel) -> Result<wgpu::ComputePipeline, Error> {
-        if let Some(pipeline) = lock(&self.pipelines).get(&kernel) {
+        let slot = lock(&self.pipelines).entry(kernel).or_default().clone();
+        let mut slot = lock(&slot);
+        if let Some(pipeline) = &*slot {
             return Ok(pipeline.clone());
         }
         let pipeline = self.scope(|| {
@@ -305,7 +310,7 @@ impl Gpu {
                     cache: None,
                 })
         })?;
-        lock(&self.pipelines).insert(kernel, pipeline.clone());
+        *slot = Some(pipeline.clone());
         Ok(pipeline)
     }
 
