@@ -566,6 +566,7 @@ step-control.csv	step-control		step-control.csv
 synchrono-controller.csv	synchrono-controller		synchrono-controller.csv (build configured with CH_ENABLE_MODULE_VEHICLE)
 synchrono-environment.csv	synchrono-environment		synchrono-environment.csv and synchrono-environment.hex (build configured with CH_ENABLE_MODULE_VEHICLE)
 synchrono-zombies.csv	synchrono-zombies		synchrono-zombies.csv and synchrono-zombies.hex (build configured with CH_ENABLE_MODULE_VEHICLE)
+synchrono-run.csv	synchrono-run		synchrono-run.csv and synchrono-run.hex (build configured with CH_ENABLE_MODULE_VEHICLE)
 synchrono-mpi.csv	synchrono-mpi	?	-
 synchrono-wheeled.csv	synchrono-wheeled		cpp.csv
 system-assembly.csv	slider-assembly	--system-assembly	system-assembly.csv
