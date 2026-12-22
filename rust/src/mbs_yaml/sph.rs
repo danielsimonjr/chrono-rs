@@ -1129,15 +1129,8 @@ impl SphDescription {
                     return Err(v.error(format!("more than {MAX_PROFILE_POINTS} points")));
                 }
                 // ChFunctionInterp::AddPoint keeps the points sorted and throws for a
-                // repeated abscissa.
-                let mut points: Vec<[f64; 2]> = Vec::new();
-                for p in read_points(&v, "profile")? {
-                    match points.binary_search_by(|q| q[0].total_cmp(&p[0])) {
-                        Ok(_) => return Err(v.error(format!("repeated abscissa {}", p[0]))),
-                        Err(i) => points.insert(i, p),
-                    }
-                }
-                tank.profile = Some(points);
+                // repeated abscissa, as read_points does.
+                tank.profile = Some(read_points(&v, "profile")?);
             }
             tank.actuation = read_function(&actuation, self.use_degrees)?;
             if let Some(v) = actuation.opt("delay") {
