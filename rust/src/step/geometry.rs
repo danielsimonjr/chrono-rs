@@ -87,6 +87,46 @@ impl Curve {
     }
 }
 
+/// A surface at a fixed U (see [Surface::column]).
+pub(super) enum Column<'a> {
+    Surface(&'a Surface, f64),
+    /// V basis, index of the first V control point kept, then per V
+    /// control point the homogeneous position and weight and their U
+    /// derivatives.
+    Spline(&'a crate::bspline::Basis, usize, Vec<([Vec3; 2], [f64; 2])>),
+}
+
+impl Column<'_> {
+    /// Position and the two partial derivatives, as [Surface::eval].
+    pub fn eval(&self, v: f64) -> Option<[Vec3; 3]> {
+        let (basis, offset, curve) = match self {
+            Self::Surface(s, u) => return s.eval(*u, v),
+            Self::Spline(basis, offset, curve) => (basis, offset, curve),
+        };
+        let [a, b] = basis.domain();
+        let v = v.clamp(0., 1.);
+        let knot = if v == 1. { b } else { a + v * (b - a) };
+        let (first, rows) = basis.evaluate(knot, 1)?;
+        let (mut p, mut w) = ([Vec3::ZERO; 3], [0.; 3]);
+        for (c, (n, dn)) in rows[0].iter().zip(&rows[1]).enumerate() {
+            let ([h, hu], [x, xu]) = curve.get((first + c).checked_sub(*offset)?)?;
+            let dn = dn * (b - a);
+            p[0] += *h * *n;
+            p[1] += *hu * *n;
+            p[2] += *h * dn;
+            w[0] += x * n;
+            w[1] += xu * n;
+            w[2] += x * dn;
+        }
+        if w[0] <= 0. || !w[0].is_finite() {
+            return None;
+        }
+        let s = p[0] / w[0];
+        let out = [s, (p[1] - s * w[1]) / w[0], (p[2] - s * w[2]) / w[0]];
+        out.iter().all(|x| x.is_finite()).then_some(out)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) enum Surface {
     Plane(Frame),
@@ -143,12 +183,62 @@ impl Surface {
                 let w = rot(p - *o);
                 [*o + w, n.cross(w), rot(t)]
             }
-            Self::Spline(s) => {
+            Self::Spline(_) => {
                 let (u, v) = (u.clamp(0., 1.), v.clamp(0., 1.));
-                let d = s.derivatives(u, v)?;
-                [s.evaluate(u, v)?, d.du, d.dv]
+                return self.column(u, [v, v])?.eval(v);
             }
         })
+    }
+    /// Position only: a spline skips its derivatives.
+    pub fn point(&self, u: f64, v: f64) -> Option<Vec3> {
+        match self {
+            Self::Spline(s) => s.evaluate(u.clamp(0., 1.), v.clamp(0., 1.)),
+            _ => Some(self.eval(u, v)?[0]),
+        }
+    }
+    /// The surface along V at a fixed U, for repeated evaluation at that
+    /// U and at V between the two given values.
+    pub fn column(&self, u: f64, v: [f64; 2]) -> Option<Column<'_>> {
+        let Self::Spline(s) = self else {
+            return Some(Column::Surface(self, u));
+        };
+        // Control columns of the V spans from v[0] to v[1].
+        let along = s.basis(crate::nurbs_surface::Axis::V);
+        let span = |v: f64| {
+            let [a, b] = along.domain();
+            let v = v.clamp(0., 1.);
+            let knot = if v == 1. { b } else { a + v * (b - a) };
+            Some(along.evaluate(knot, 0)?.0)
+        };
+        let (lo, hi) = (span(v[0].min(v[1]))?, span(v[0].max(v[1]))?);
+        let range = lo..hi + along.degree() + 1;
+        // Homogeneous control points of the V curve and of its U derivative:
+        // the U basis row of the tensor product, evaluated once.
+        let basis = s.basis(crate::nurbs_surface::Axis::U);
+        let [a, b] = basis.domain();
+        let knot = if u >= 1. { b } else { a + u.max(0.) * (b - a) };
+        let (first, rows) = basis.evaluate(knot, 1)?;
+        let [_, columns] = s.size();
+        let (points, weights) = (s.points(), s.weights());
+        let mut scale = 0f64;
+        for r in 0..rows[0].len() {
+            for w in weights.get((first + r) * columns..)?.get(range.clone())? {
+                scale = scale.max(*w);
+            }
+        }
+        let mut curve = vec![([Vec3::ZERO; 2], [0.; 2]); range.len()];
+        for (r, (n, dn)) in rows[0].iter().zip(&rows[1]).enumerate() {
+            let k = (first + r) * columns + range.start;
+            for (c, (p, w)) in curve.iter_mut().enumerate() {
+                let x = weights[k + c] / scale;
+                let point = points[k + c] * x;
+                p[0] += point * *n;
+                p[1] += point * (dn * (b - a));
+                w[0] += x * n;
+                w[1] += x * dn * (b - a);
+            }
+        }
+        Some(Column::Spline(along, range.start, curve))
     }
     /// Period of U, or of V for a torus.
     pub fn periods(&self) -> [Option<f64>; 2] {
@@ -200,6 +290,21 @@ impl Surface {
         matches!(self, Self::Plane(_) | Self::Cone(..) | Self::Extrusion(..))
     }
 
+    /// Gauss nodes per V span. On a ruled surface and on a polynomial
+    /// spline of V degree d (all weights equal) the second-moment
+    /// integrand is a polynomial of degree 4 or 5d - 1 in V, so 4 or
+    /// ceil(5d / 2) nodes are exact; other surfaces use 16.
+    pub fn inner_nodes(&self) -> usize {
+        match self {
+            _ if self.is_ruled() => 4,
+            Self::Spline(s) if s.weights().windows(2).all(|w| w[0] == w[1]) => {
+                let d = s.basis(crate::nurbs_surface::Axis::V).degree();
+                (5 * d).div_ceil(2).min(16)
+            }
+            _ => 16,
+        }
+    }
+
     /// Closest parameters to p, near `hint` when given. Periodic values
     /// are returned in (-π, π] and unwrapped by the caller.
     /// Each surface evaluation is charged to `work`.
@@ -234,13 +339,22 @@ impl Surface {
         // A hint can lead a spline to a distant local minimum: restart from
         // a grid only when the result is not stationary, since edges of
         // exported files lie off their surfaces by the model tolerance.
+        // A spline point clamped to the border of its patch is a minimum
+        // over the patch when the residual points outward there.
         let [q, su, sv] = self.eval(uv[0], uv[1])?;
         let r = p - q;
-        let skew = |t: Vec3| r.dot(t).abs() > 1e-6 * r.norm() * t.norm();
-        if hint.is_some() && r.norm() > 1e-12 * (1. + p.norm()) && (skew(su) || skew(sv)) {
+        let spline = matches!(self, Self::Spline(_));
+        let floor = 1e-12 * (1. + p.norm());
+        let skew = |x: f64, t: Vec3| {
+            let g = r.dot(t);
+            let outward = (x <= 0. && g < 0.) || (x >= 1. && g > 0.);
+            // The residual carries the rounding of S, about 1e-16 |p|.
+            !(spline && outward) && g.abs() > (1e-6 * r.norm() + floor) * t.norm()
+        };
+        if hint.is_some() && r.norm() > floor && (skew(uv[0], su) || skew(uv[1], sv)) {
             if let Some(start) = self.coarse(p, work) {
                 let alt = self.newton(p, start, work)?;
-                if (self.eval(alt[0], alt[1])?[0] - p).norm() < r.norm() {
+                if (self.point(alt[0], alt[1])? - p).norm() < r.norm() {
                     uv = alt;
                 }
             }
@@ -274,7 +388,7 @@ impl Surface {
                     lo[0] + (hi[0] - lo[0]) * i as f64 / n as f64,
                     lo[1] + (hi[1] - lo[1]) * j as f64 / n as f64,
                 ];
-                let d = (self.eval(uv[0], uv[1])?[0] - p).norm_squared();
+                let d = (self.point(uv[0], uv[1])? - p).norm_squared();
                 if d < best.0 {
                     best = (d, uv);
                 }

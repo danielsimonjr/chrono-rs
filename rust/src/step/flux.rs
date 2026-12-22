@@ -11,7 +11,7 @@
 //! where an edge meets a degenerate side, such as a collapsed spline row,
 //! invert to different parameters; the straight gap between them is part
 //! of the domain boundary and is integrated as such.
-use super::geometry::{Curve, Surface};
+use super::geometry::{Column, Curve, Surface};
 use super::moments::{square, Measure};
 use super::Vec3;
 use crate::quadrature::GaussLegendre;
@@ -52,8 +52,9 @@ impl Face<'_> {
         *self.budget = self.budget.checked_sub(1)?;
         self.surface.eval(u, v)
     }
-    fn integrand(&mut self, u: f64, v: f64) -> Option<Measure> {
-        let [s, su, sv] = self.eval(u, v)?;
+    fn integrand(&mut self, column: &Column, v: f64) -> Option<Measure> {
+        *self.budget = self.budget.checked_sub(1)?;
+        let [s, su, sv] = column.eval(v)?;
         let x = s - self.origin;
         let g = x.dot(su.cross(sv));
         Some(Measure {
@@ -116,13 +117,15 @@ impl Face<'_> {
     fn primitive(&mut self, u: f64, from: f64, v: f64) -> Option<Measure> {
         let mut total = Measure::default();
         let mut a = from;
-        let breaks = self.surface.v_breaks(from, v);
+        let surface = self.surface;
+        let breaks = surface.v_breaks(from, v);
+        let column = surface.column(u, [from, v])?;
         for b in breaks.into_iter().chain([v]) {
             let (mid, half) = ((a + b) / 2., (b - a) / 2.);
             if half != 0. {
                 for k in 0..self.rules.inner.points().len() {
                     let [x, w] = self.rules.inner.points()[k];
-                    total.add(scaled(&self.integrand(u, mid + half * x)?, w * half));
+                    total.add(scaled(&self.integrand(&column, mid + half * x)?, w * half));
                 }
             }
             a = b;
@@ -159,7 +162,7 @@ pub(super) fn face(
     budget: &mut usize,
 ) -> Option<Measure> {
     let rules = Rules {
-        inner: GaussLegendre::new(if surface.is_ruled() { 4 } else { 16 })?,
+        inner: GaussLegendre::new(surface.inner_nodes())?,
         outer: GaussLegendre::new(16)?,
     };
     let periods = surface.periods();
