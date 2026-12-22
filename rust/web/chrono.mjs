@@ -1270,6 +1270,14 @@ function pitmanHandles([link, arm, hinge, actuator, universal, idler]) {
     return { link, arm, hinge, actuator, universal, idler };
 }
 
+// The clipping distance 1e-3 (float) of ChLidarSensor.h:103 and ChRadarSensor.h:76.
+const CLIP_NEAR = Math.fround(1e-3);
+// The velocities of a compiled back-end of ChRadarSensor: false, "optix" or "vulkan".
+function radarQuirks(compiledQuirks = false) {
+    const code = [false, "optix", "vulkan"].indexOf(compiledQuirks);
+    if (code < 0) throw new RangeError("compiledQuirks of a radar is false, \"optix\" or \"vulkan\"");
+    return code;
+}
 function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, coupled, importedBodies } = {}) {
     const counts = coupled ?? { bodies: 0 };
     const id = (i) => {
@@ -1288,7 +1296,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         return [...vector(position), ...rotation, mount === undefined ? (vehicleMounted ? -2 : -1) : id(mount)];
     }
     function lidarArgs({ width = 1, height = 1, fov = 0, minElevation = 0, maxElevation = 0,
-                         near = 0, far = 100, position, rotation, mount, beam } = {}) {
+                         near = CLIP_NEAR, far = 100, position, rotation, mount, beam } = {}) {
         check([fov, minElevation, maxElevation, near, far].every(Number.isFinite));
         const args = [width, height, fov, minElevation, maxElevation, near, far,
             ...sensorPose(width, height, position, rotation, mount)];
@@ -1296,8 +1304,10 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         if (beam !== undefined) {
             check(beam && typeof beam === "object" && !Array.isArray(beam));
             const { sampleRadius = 1, horizontal = 0.003, vertical = 0.003,
-                shape = "rectangular", mode = "mean", formulas = "cpu" } = beam;
-            const shapeCode = ["rectangular", "elliptical"].indexOf(shape);
+                shape = "rectangular", mode = "mean", formulas = "cpu", compiledQuirks = false } = beam;
+            check(typeof compiledQuirks === "boolean");
+            const shapeIndex = ["rectangular", "elliptical"].indexOf(shape);
+            const shapeCode = shapeIndex < 0 ? -1 : shapeIndex + 2 * Number(compiledQuirks);
             const modeCode = ["mean", "first", "last", "strongest", "dual"].indexOf(mode);
             const formulaCode = ["cpu", "cuda"].indexOf(formulas);
             check(shapeCode >= 0 && modeCode >= 0 && formulaCode >= 0);
@@ -3598,13 +3608,15 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 },
                 // The options and the frame of `radar`, with `from`. The materials hold the backscatter.
                 radar(options = {}) {
-                    const { width = 1, height = 1, fov = 0, verticalFov = 0, near = 0, far = 100, velocity, backscatter } = options;
+                    const { width = 1, height = 1, fov = 0, verticalFov = 0, near = CLIP_NEAR, far = 100, velocity, backscatter,
+                        compiledQuirks } = options;
+                    const quirks = radarQuirks(compiledQuirks);
                     check([fov, verticalFov, near, far].every(Number.isFinite) && backscatter === undefined);
                     check(velocity === undefined || options.mount === undefined);
                     const speed = velocity === undefined ? [0, 0, 0] : vector(velocity);
                     return image("surfaces", gpu => {
                         place(options);
-                        return wasm.rays_radar(width, height, fov, verticalFov, near, far, ...speed, gpu);
+                        return wasm.rays_radar(width, height, fov, verticalFov, near, far, ...speed, quirks, gpu);
                     }).then(data => radarFrame(wasm, data, width, height));
                 },
                 // The options and the frame of `surfaceCamera`, with `from`. The materials hold the
@@ -3622,10 +3634,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 // encodes the color: 2.2 as in ChCameraSensor; use 1 for ChPhysCameraSensor. A light has one of the types point, spot, directional,
                 // rectangle, disk and environment.
                 colorCamera(options = {}) {
-                    const { factor = 1, gamma = 2.2, integrator = "legacy", indirect = false, fog = false, seed = 0 } = options;
+                    const { factor = 1, gamma = 2.2, integrator = "legacy", indirect = false, fog = false, seed = 0,
+                        compiledQuirks = false } = options;
+                    check(typeof compiledQuirks === "boolean");
                     check(["legacy", "path"].includes(integrator) && Number.isInteger(factor) && factor > 0 && Number.isFinite(gamma));
                     check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
-                    const flags = Number(integrator === "path") + 2 * Number(indirect) + 4 * Number(fog);
+                    const flags = Number(integrator === "path") + 2 * Number(indirect) + 4 * Number(fog) + 8 * Number(compiledQuirks);
                     const [width, height, fov, , , ...lens] = cameraArgs(options).slice(0, 9);
                     const lighting = rayLighting(options);
                     return image(integrator, gpu => {
@@ -3640,8 +3654,9 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             };
         },
         // Input velocity is world-space. Returns are sensor-relative, positive for recession.
-        radar({ width = 1, height = 1, fov = 0, verticalFov = 0, near = 0, far = 100,
-                position, rotation, mount, velocity, backscatter } = {}) {
+        radar({ width = 1, height = 1, fov = 0, verticalFov = 0, near = CLIP_NEAR, far = 100,
+                position, rotation, mount, velocity, backscatter, compiledQuirks } = {}) {
+            const quirks = radarQuirks(compiledQuirks);
             check([fov, verticalFov, near, far].every(Number.isFinite));
             check(velocity === undefined || (!vehicleMounted && mount === undefined));
             const pose = sensorPose(width, height, position, rotation, mount);
@@ -3651,7 +3666,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 for (let i = 0; i < counts.bodies; i++) check(backscatter[i] >= 0);
             }
             writeVectors(wasm, wasm.mesh_values, backscatter ?? []);
-            const size = wasm.radar(width, height, fov, verticalFov, near, far, ...pose, ...speed);
+            const size = wasm.radar(width, height, fov, verticalFov, near, far, ...pose, ...speed, quirks);
             check(size === width * height * 9);
             return radarFrame(wasm, geometryResult(wasm, size), width, height);
         },
@@ -9395,13 +9410,14 @@ export async function encodeSensorFile(source, kind, data, { width = 0, height =
     const kinds = ["png", "rgba16", "depth", "csv"];
     check(kinds.includes(kind) && typeof flip === "boolean");
     check([width, height, channels].every(n => Number.isInteger(n) && n >= 0));
+    // The limits of the export: 8 MiB of image and 2^20 values of a CSV file.
     if (kind === "csv") {
-        check(Array.isArray(data) && data.every(r => r?.length === channels));
-        writeVectors(wasm, wasm.mesh_values, ...data);
+        check(Array.isArray(data) && data.length * channels <= 2 ** 20 && data.every(r => r?.length === channels));
+        writeVectors(wasm, wasm.mesh_values, data.flat());
     } else {
         const typed = kind === "png" ? data instanceof Uint8Array : kind === "rgba16"
             ? data instanceof Uint16Array : data instanceof Float32Array;
-        check(typed);
+        check(typed && data.byteLength <= 2 ** 23);
         const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
         writeBytes(wasm, bytes);
     }
@@ -9416,7 +9432,34 @@ export async function encodeSensorFile(source, kind, data, { width = 0, height =
 export async function createDynamicsManager(source) {
     const wasm = await instantiate(source);
     const kinds = ["gps", "accelerometer", "gyroscope", "magnetometer", "tachometer"];
+    // The code, the seed and the parameters of a noise model for the exports.
+    function noiseParameters(noise) {
+        const { model = "none", seed = 0 } = noise ?? {};
+        check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
+        const params = model === "none" ? [] : model === "normal" ? [...vector(noise.mean), ...vector(noise.stdev)]
+            : model === "drift" ? [noise.rate, ...vector(noise.mean), ...vector(noise.stdev), noise.bias, noise.tau]
+            : model === "walk" ? [noise.mean ?? 0, noise.sigma, noise.rate, noise.maxVelocity ?? 0.03,
+                noise.maxAcceleration ?? 0.005] : null;
+        check(params !== null);
+        return { model: ["none", "normal", "drift", "walk"].indexOf(model), seed, params };
+    }
     return {
+        // A ChNoiseModel on its own, with the `noise` of addSensor: `add(data, lastTime, time)`
+        // returns the vector with noise. At most 1024 models.
+        addNoiseModel(noise, { compiledQuirks = false } = {}) {
+            const { model, seed, params } = noiseParameters(noise);
+            check(typeof compiledQuirks === "boolean");
+            writeVectors(wasm, wasm.mesh_values, params);
+            const id = wasm.noise_add(model, seed, compiledQuirks);
+            check(id >= 0);
+            return {
+                add(data, lastTime, time) {
+                    check(Number.isFinite(lastTime) && Number.isFinite(time));
+                    check(wasm.noise_apply(id, ...vector(data), lastTime, time) === 3);
+                    return geometryResult(wasm, 3);
+                },
+            };
+        },
         // `noise` is null or { model: "normal", seed, mean, stdev },
         // { model: "drift", seed, rate, mean, stdev, bias, tau } or
         // { model: "walk", seed, mean, sigma, rate, maxVelocity = 0.03, maxAcceleration = 0.005 }.
@@ -9425,16 +9468,11 @@ export async function createDynamicsManager(source) {
             const { position = [0, 0, 0], rotation = [1, 0, 0, 0] } = offset;
             check(kinds.includes(kind) && [0, 1, 2].includes(axis) && Number.isInteger(parent) && parent >= 0);
             check([rate, time, collectionWindow, lag].every(Number.isFinite) && typeof compiledQuirks === "boolean");
-            const { model = "none", seed = 0 } = noise ?? {};
-            check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
-            const params = model === "none" ? [] : model === "normal" ? [...vector(noise.mean), ...vector(noise.stdev)]
-                : model === "drift" ? [noise.rate, ...vector(noise.mean), ...vector(noise.stdev), noise.bias, noise.tau]
-                : model === "walk" ? [noise.mean ?? 0, noise.sigma, noise.rate, noise.maxVelocity ?? 0.03,
-                    noise.maxAcceleration ?? 0.005] : null;
-            check(params !== null && rotation?.length === 4);
+            const { model, seed, params } = noiseParameters(noise);
+            check(rotation?.length === 4);
             writeVectors(wasm, wasm.mesh_values, vector(position), rotation, vector(reference), params);
             const id = wasm.dynamics_add(kinds.indexOf(kind), axis, parent, rate, time, collectionWindow, lag,
-                compiledQuirks, ["none", "normal", "drift", "walk"].indexOf(model), seed);
+                compiledQuirks, model, seed);
             check(id >= 0);
             return id;
         },

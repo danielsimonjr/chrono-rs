@@ -123,12 +123,11 @@ rich.dispose();
         const [, width, height] = v;
         const [fov, minElevation, maxElevation, near, far, sampleRadius, shape, horizontal, vertical] = v.slice(19);
         const frame = await sensors.lidar({
-            width, height, fov: Math.min(fov, 2 * Math.PI), minElevation, maxElevation, near, far: 1.5 * far,
+            width, height, fov: Math.min(fov, 2 * Math.PI), minElevation, maxElevation, near, far,
             position: v.slice(3, 6), rotation: v.slice(6, 10),
-            // The shader traces to 1.5 times the distance of the sensor.
             // One nearest sample per beam. The reduction is another filter.
             ...(sampleRadius > 1 ? { beam: { sampleRadius, horizontal, vertical,
-                shape: ["elliptical", "rectangular"][shape], mode: "first" } } : {}),
+                shape: ["rectangular", "elliptical"][shape], compiledQuirks: true, mode: "first" } } : {}),
         });
         const samples = (2 * sampleRadius - 1) ** 2;
         assert.equal(returns.length, samples * width * height);
@@ -143,6 +142,73 @@ rich.dispose();
         }
     }
     assert.ok(count > 200, `${count} C++ returns`);
+    sensors.dispose();
+}
+
+// The clipping defaults of ChLidarSensor.h:103 and ChRadarSensor.h:76: rays
+// start at 1e-3 (float), so a sensor inside a sphere of 0.5 mm sees nothing.
+{
+    const tiny = await createSystem(source, [0, 0, 0]);
+    tiny.addBody({ fixed: true, radius: 5e-4 });
+    const sensors = await tiny.raySensors();
+    const views = [
+        options => tiny.scan(options).hit(0, 0),
+        options => tiny.radar(options).hit(0),
+        async options => (await sensors.lidar(options)).hit(0, 0),
+        async options => (await sensors.radar(options)).hit(0),
+    ];
+    for (const view of views) {
+        assert.equal(await view({}), null);
+        const hit = await view({ near: 0 });
+        assert.ok(Math.abs(hit.range - 5e-4) < 1e-12, `${hit.range}`);
+        assert.equal(await view({ near: Math.fround(1e-3) }), null);
+    }
+    sensors.dispose();
+}
+// lidar_raygen.cu:61 and radar_raygen.cu:62 trace to 1.5 times the maximum distance.
+{
+    const far = await createSystem(source, [0, 0, 0]);
+    far.addBody({ fixed: true, position: [121, 0, 0], box: [2, 100, 100] });
+    const sensors = await far.raySensors();
+    assert.ok(Math.abs((await sensors.lidar({ far: 100 })).hit(0, 0).range - 120) < 1e-9);
+    assert.ok(Math.abs((await sensors.radar({ far: 100 })).hit(0).range - 120) < 1e-9);
+    assert.equal((await sensors.lidar({ far: 79 })).hit(0, 0), null);
+    assert.equal((await sensors.radar({ far: 79 })).hit(0), null);
+    sensors.dispose();
+}
+// The velocities of the compiled back-ends of ChRadarSensor. A body at the origin moves
+// at 0.5 m/s along X and spins at 2 rad/s about Z. Its radar sits at 1 m along X, turned
+// by 90 degrees about X. A sphere 9 m ahead moves at 1 m/s along X, and one 4 m behind
+// it is at rest.
+{
+    const world = await createSystem(source, [0, 0, 0]);
+    const base = world.addBody({ radius: 0.1 });
+    world.setVelocity(base, [0.5, 0, 0]);
+    world.setAngularVelocity(base, [0, 0, 2]);
+    const target = world.addBody({ position: [11, 0, 0], radius: 1 });
+    world.setVelocity(target, [1, 0, 0]);
+    const rotation = [Math.SQRT1_2, Math.SQRT1_2, 0, 0];
+    const sensors = await world.raySensors();
+    const expected = { false: [0.5, 0, 2], optix: [0.5, -2, 0], vulkan: [0.5, 0, 0] };
+    for (const [quirks, velocity] of Object.entries(expected)) {
+        const compiledQuirks = quirks === "false" ? false : quirks;
+        const options = { position: [1, 0, 0], rotation, mount: base, compiledQuirks };
+        for (const hit of [world.radar(options).hit(0), (await sensors.radar(options)).hit(0)]) {
+            assert.ok(Math.abs(hit.range - 9) < 1e-9, `${hit.range}`);
+            hit.velocity.forEach((v, k) => assert.ok(Math.abs(v - velocity[k]) < 1e-9, `${quirks}: ${hit.velocity}`));
+        }
+    }
+    // A target at rest has no velocity in the compiled back-ends.
+    world.setVelocity(target, [0, 0, 0]);
+    sensors.advance();
+    for (const compiledQuirks of [false, "optix", "vulkan"]) {
+        const options = { velocity: [3, 0, 0], position: [1, 0, 0], compiledQuirks };
+        for (const hit of [world.radar(options).hit(0), (await sensors.radar(options)).hit(0)]) {
+            assert.equal(hit.radialSpeed, compiledQuirks ? 0 : -3);
+        }
+    }
+    assert.throws(() => world.radar({ compiledQuirks: "metal" }), RangeError);
+    await assert.rejects(async () => sensors.radar({ compiledQuirks: true }), RangeError);
     sensors.dispose();
 }
 console.log(`ray sensors: ${hits} hits`);

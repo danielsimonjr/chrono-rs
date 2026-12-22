@@ -39,6 +39,11 @@ pub struct Beam {
     pub vertical: f64,
     pub shape: BeamShape,
     pub mode: ReturnMode,
+    /// `lidar_raygen.cu:97-114` gives `LidarBeamShape::ELLIPTICAL` the grid
+    /// and `RECTANGULAR` the rings, with the column index on the elevation and
+    /// the row index on the azimuth. `true` gives these compiled footprints;
+    /// the default gives each shape its name.
+    pub compiled_quirks: bool,
 }
 
 impl Default for Beam {
@@ -49,6 +54,7 @@ impl Default for Beam {
             vertical: 0.003,
             shape: BeamShape::Rectangular,
             mode: ReturnMode::Mean,
+            compiled_quirks: false,
         }
     }
 }
@@ -72,8 +78,17 @@ impl Beam {
         let center = (side / 2) as f64;
         let width = side as f64;
         let (a, b) = (self.horizontal, self.vertical);
+        if self.compiled_quirks && self.shape == BeamShape::Rectangular {
+            for row in 0..side {
+                for col in 0..side {
+                    offsets.push(compiled_ring(col, row, side, a, b));
+                }
+            }
+            return Some(offsets);
+        }
+        let grid = self.compiled_quirks && self.shape == BeamShape::Elliptical;
         // A zero divergence collapses the grid to one line or one point.
-        let ellipse = self.shape == BeamShape::Elliptical && a > 0. && b > 0.;
+        let ellipse = self.shape == BeamShape::Elliptical && !grid && a > 0. && b > 0.;
         for row in 0..side {
             let y = row as f64 - center;
             for col in 0..side {
@@ -92,6 +107,32 @@ impl Beam {
         }
         Some(offsets)
     }
+}
+
+// The (azimuth, elevation) offset of the branch `else` of `lidar_raygen.cu:103-114`
+// in f64. The angle of the ray from the column `fx` and the row `fy` sets the
+// elevation by its cosine and the azimuth by its sine. Where the shader divides
+// zero by zero, with one zero divergence on the axis of the ray, the offset is zero.
+fn compiled_ring(
+    col: usize,
+    row: usize,
+    side: usize,
+    horizontal: f64,
+    vertical: f64,
+) -> (f64, f64) {
+    let fraction = |i: usize| (i as f64 + 0.5) / side as f64 * 2. - 1.;
+    let (fx, fy) = (fraction(col), fraction(row));
+    let angle = fy.atan2(fx);
+    let ring = fx.abs().max(fy.abs());
+    let (ax, ay) = (vertical / 2. * ring, horizontal / 2. * ring);
+    let (sin, cos) = angle.sin_cos();
+    let denominator = (ax * ax * sin * sin + ay * ay * cos * cos).sqrt();
+    let radius = if denominator > 0. {
+        ax * ay / denominator
+    } else {
+        0.
+    };
+    (radius * sin, radius * cos)
 }
 
 #[cfg(test)]
@@ -214,5 +255,35 @@ mod tests {
             .offsets(1)
             .is_none());
         }
+    }
+
+    #[test]
+    fn compiled_quirks_swap_the_shapes_of_the_shader() {
+        let rings = Beam {
+            compiled_quirks: true,
+            ..beam(BeamShape::Rectangular)
+        };
+        let offsets = rings.offsets(1).unwrap();
+        // Row 0, column 2: fx = 2/3, fy = -2/3, radius 0.02 / sqrt(0.025).
+        let r = 0.02 / 0.025_f64.sqrt();
+        let (theta, phi) = offsets[2];
+        assert!((theta + r / 2_f64.sqrt()).abs() < 1e-15 && (phi - r / 2_f64.sqrt()).abs() < 1e-15);
+        assert_eq!(offsets[4], (0., 0.));
+        // The named ellipse has the same ray with the indices transposed.
+        let ellipse = beam(BeamShape::Elliptical).offsets(1).unwrap();
+        assert!((ellipse[2].0 + theta).abs() < 1e-15 && (ellipse[2].1 + phi).abs() < 1e-15);
+        // The compiled ELLIPTICAL is the named grid.
+        let grid = Beam {
+            compiled_quirks: true,
+            ..beam(BeamShape::Elliptical)
+        };
+        assert_eq!(grid.offsets(1), beam(BeamShape::Rectangular).offsets(1));
+        // A zero divergence on one axis gives the rings the radius zero; the
+        // shader divides zero by zero on the other axis.
+        let flat = Beam {
+            vertical: 0.,
+            ..rings
+        };
+        assert!(flat.offsets(1).unwrap().iter().all(|&o| o == (0., 0.)));
     }
 }

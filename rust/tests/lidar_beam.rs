@@ -17,6 +17,7 @@ fn beam(mode: ReturnMode) -> Beam {
         vertical: 0.9,
         shape: BeamShape::Rectangular,
         mode,
+        compiled_quirks: false,
     }
 }
 
@@ -124,6 +125,7 @@ fn zero_divergence_repeats_one_ray_without_inflating_the_intensity() {
             vertical: 0.,
             shape,
             mode: ReturnMode::Mean,
+            compiled_quirks: false,
         };
         let scan = sensor(1, 0.)
             .scan_beam(&world, Frame::IDENTITY, None, beam)

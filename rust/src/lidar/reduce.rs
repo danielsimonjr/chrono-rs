@@ -66,10 +66,14 @@ fn weighted(samples: &[Return], mut hit: Return) -> Return {
     hit
 }
 
+// Every sample is a candidate, also one without intensity of its own, as in
+// ReduceStrongest of ChFilterLidarReduce.cpp:66-98 and strong_reduce_kernel of
+// lidar_reduce.cu:80-108. Such a sample can only tie the strongest return, on a
+// flat top of the weighted intensities, and wins when it comes first.
 fn strongest(samples: &[Return]) -> Option<Return> {
     if samples.len() <= 32 {
         let mut best = Return::default();
-        for &hit in samples.iter().filter(|s| s.intensity > 0.) {
+        for &hit in samples {
             let candidate = weighted(samples, hit);
             if candidate.intensity > best.intensity {
                 best = candidate;
@@ -80,10 +84,7 @@ fn strongest(samples: &[Return]) -> Option<Return> {
 
     let mut order = Vec::new();
     order.try_reserve_exact(samples.len()).ok()?;
-    order.extend((0..samples.len()).filter(|&i| samples[i].intensity > 0.));
-    if order.is_empty() {
-        return Some(Return::default());
-    }
+    order.extend(0..samples.len());
     order.sort_unstable_by(|&i, &j| {
         samples[i]
             .range
@@ -106,7 +107,12 @@ fn strongest(samples: &[Return]) -> Option<Return> {
             best = Some(i);
         }
     }
-    best.map(|i| weighted(samples, samples[i]))
+    let best = best.map_or_else(Return::default, |i| weighted(samples, samples[i]));
+    Some(if best.intensity > 0. {
+        best
+    } else {
+        Return::default()
+    })
 }
 
 // Each pair contributes once, where its endpoints first fall on opposite
@@ -262,5 +268,27 @@ mod tests {
                 Some(0)
             );
         }
+    }
+
+    // ChFilterLidarReduce.cpp:66-98 compiled with the beam below reports the
+    // range 5.01999998 and the intensity 0.0666667074: the sample without
+    // intensity ties the two returns and comes first.
+    #[test]
+    fn a_sample_without_intensity_wins_a_tie_when_it_comes_first() {
+        let mut samples = [Return::default(); 9];
+        samples[0] = hit(5.02, 0., 1);
+        samples[1] = hit(5.0, 0.5, 1);
+        samples[2] = hit(5.04, 0.5, 1);
+        let out = reduce(&samples, ReturnMode::Strongest, Vec3::X).unwrap()[0];
+        assert!((out.range - 5.02).abs() < 1e-12, "{out:?}");
+        assert!((out.intensity - 0.6 / 9.).abs() < 1e-12);
+        // The same tie in the sweep of large beams.
+        let mut large = [Return::default(); 49];
+        large[..3].copy_from_slice(&samples[..3]);
+        let out = reduce(&large, ReturnMode::Strongest, Vec3::X).unwrap()[0];
+        assert!((out.range - 5.02).abs() < 1e-12, "{out:?}");
+        // Without returns the beam stays empty.
+        let out = reduce(&[Return::default(); 9], ReturnMode::Strongest, Vec3::X).unwrap()[0];
+        assert_eq!(out, Return::default());
     }
 }

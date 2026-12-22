@@ -3,7 +3,7 @@
 
 use crate::{
     lidar::{ray, valid_grid, Scene, MAX_RAYS},
-    math::{Frame, Vec3},
+    math::{Frame, Quat, Vec3},
     physics::System,
 };
 use std::f64::consts::{FRAC_PI_2, PI};
@@ -135,6 +135,38 @@ pub fn process(returns: &[Return], epsilon: f64, min_neighbors: usize) -> Option
     })
 }
 
+/// The velocities of a compiled back-end of ChRadarSensor, for
+/// [Radar::compiled_quirks]. Both report a target at rest, without velocity
+/// and spin, with the velocity zero, also for a moving radar
+/// (`radar_raygen.cu:66-72`, `ChFilterVulkanRTRender.cpp:3691`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompiledRadar {
+    /// `ChOptixEngine.cpp:784-788` takes the world angular velocity of the body
+    /// times the offset in body axes and turns it by the offset rotation.
+    Optix,
+    /// `ChFilterVulkanRTRender.cpp:3670` takes the velocity of the body only.
+    Vulkan,
+}
+
+/// The world velocity in m/s of a radar at `offset` on a body with the world
+/// velocity `velocity`, the world angular velocity `spin` in rad/s and the
+/// rotation `rotation`. `None` gives the velocity of the origin of the radar.
+pub fn mount_velocity(
+    compiled: Option<CompiledRadar>,
+    velocity: Vec3,
+    spin: Vec3,
+    rotation: Quat,
+    offset: Frame,
+) -> Vec3 {
+    match compiled {
+        None => velocity + spin.cross(rotation.rotate(offset.position)),
+        Some(CompiledRadar::Optix) => {
+            velocity + offset.rotation.rotate(spin.cross(offset.position))
+        }
+        Some(CompiledRadar::Vulkan) => velocity,
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Radar {
     pub(crate) width: usize,
@@ -143,6 +175,9 @@ pub struct Radar {
     vertical_fov: f64,
     pub(crate) near: f64,
     pub(crate) far: f64,
+    /// `None` reports every velocity relative to the radar. A back-end gives
+    /// the velocity zero to a target at rest, as that back-end of Chrono does.
+    pub compiled_quirks: Option<CompiledRadar>,
 }
 
 impl Radar {
@@ -166,7 +201,19 @@ impl Radar {
             vertical_fov,
             near,
             far,
+            compiled_quirks: None,
         })
+    }
+
+    /// The velocity of a return from a target with the world velocity
+    /// `target` at the hit point, relative to the radar with the world velocity
+    /// `velocity`. `at_rest` marks a target without velocity and spin.
+    pub(crate) fn relative(&self, target: Vec3, velocity: Vec3, at_rest: bool) -> Vec3 {
+        if at_rest && self.compiled_quirks.is_some() {
+            Vec3::ZERO
+        } else {
+            target - velocity
+        }
     }
 
     pub(crate) fn ray(&self, column: usize, row: usize) -> (f64, f64, Vec3) {
@@ -217,7 +264,10 @@ impl Radar {
                     // Work relative to the sensor origin to avoid adding a small
                     // range to a large world position and subtracting it again.
                     let arm = rotation.rotate(hit.point) - (body.position - pose.position);
-                    let relative = body.velocity + body.angular_velocity.cross(arm) - velocity;
+                    let at_rest =
+                        body.velocity == Vec3::ZERO && body.angular_velocity == Vec3::ZERO;
+                    let target = body.velocity + body.angular_velocity.cross(arm);
+                    let relative = self.relative(target, velocity, at_rest);
                     sample.velocity = rotation.conjugate().rotate(relative);
                     sample.radial_speed = sample.velocity.dot(ray);
                     if !sample.velocity.is_finite() || !sample.radial_speed.is_finite() {
@@ -237,7 +287,7 @@ impl Radar {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{math::Quat, physics::Body};
+    use crate::physics::Body;
     use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 
     fn sphere(position: Vec3) -> Body {
@@ -335,5 +385,52 @@ mod tests {
         assert!(Radar::new(1, 1, 0., PI + 0.01, 0., 1.).is_none());
         assert!(Radar::new(1, 1, 0., 0., 1., 1.).is_none());
         assert!(Radar::new(1, 1, f64::NAN, 0., 0., 1.).is_none());
+    }
+
+    // A body at the origin turned by 90 degrees about Z and spinning at 2 rad/s
+    // about Z, with a radar at 1 m along its X axis turned by 90 degrees about X.
+    #[test]
+    fn the_compiled_back_ends_give_their_mount_velocities() {
+        let rotation = Quat::from_axis_angle(Vec3::Z, FRAC_PI_2);
+        let offset = Frame::new(Vec3::X, Quat::from_axis_angle(Vec3::X, FRAC_PI_2));
+        let (v, w) = (Vec3::new(0.5, 0., 0.), Vec3::new(0., 0., 2.));
+        let close = |a: Vec3, b: Vec3| (a - b).norm() < 1e-15;
+        // The arm is world Y, so the spin adds -2 along world X.
+        assert!(close(
+            mount_velocity(None, v, w, rotation, offset),
+            Vec3::new(-1.5, 0., 0.)
+        ));
+        // w x offset is +2 along Y, which the offset rotation turns to +Z.
+        let optix = mount_velocity(Some(CompiledRadar::Optix), v, w, rotation, offset);
+        assert!(close(optix, Vec3::new(0.5, 0., 2.)), "{optix:?}");
+        assert_eq!(
+            mount_velocity(Some(CompiledRadar::Vulkan), v, w, rotation, offset),
+            v
+        );
+    }
+
+    #[test]
+    fn the_compiled_back_ends_report_targets_at_rest_without_velocity() {
+        let mut system = System::default();
+        system.add_body(sphere(Vec3::new(10., 0., 0.)));
+        let mut radar = Radar::new(1, 1, 0., 0., 0., 100.).unwrap();
+        let velocity = Vec3::new(3., 0., 0.);
+        let scan = |radar: &Radar, system: &System| {
+            radar
+                .scan(system, Frame::IDENTITY, velocity, None, &[])
+                .unwrap()[0]
+        };
+        assert_eq!(scan(&radar, &system).radial_speed, -3.);
+        for quirks in [CompiledRadar::Optix, CompiledRadar::Vulkan] {
+            radar.compiled_quirks = Some(quirks);
+            let hit = scan(&radar, &system);
+            assert_eq!(
+                (hit.range, hit.velocity, hit.radial_speed),
+                (9., Vec3::ZERO, 0.)
+            );
+        }
+        // A moving target keeps its relative velocity.
+        system.body_mut(0).unwrap().velocity = Vec3::new(1., 0., 0.);
+        assert_eq!(scan(&radar, &system).radial_speed, -2.);
     }
 }

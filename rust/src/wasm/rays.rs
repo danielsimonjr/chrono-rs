@@ -2,14 +2,14 @@
 //! `ray-tracer.mjs`. The wrapper `raySensors` owns the call order.
 use super::{
     geometry::{DATA, INPUT},
-    sensors::{decode_beam, decode_lens, pack_lidar, pack_radar, sensor_pose},
+    sensors::{compiled_radar, decode_beam, decode_lens, pack_lidar, pack_radar, sensor_pose},
     WORLD,
 };
 use crate::{
     camera::{DepthCamera, Label, SurfacePixel},
     lidar::{Beam, Lidar, LidarWindow, Return, ReturnMode},
     math::{f32_from_bytes, Frame, Quat, Vec3},
-    radar::Radar,
+    radar::{mount_velocity, Radar},
     rays::{
         device::{self, Error, Job, Setup, Words},
         Background, ColorCamera, ColorPixel, Hapke, Integrator, Light, Lighting, Material,
@@ -35,8 +35,9 @@ struct State {
     first: Vec<Frame>,
     time: f64,
     shot: Shot,
-    // World velocity of a mounted sensor.
+    // World velocity of a mounted sensor, and its offset on the body.
     velocity: Vec3,
+    offset: Frame,
     request: Option<Request>,
 }
 
@@ -221,6 +222,7 @@ pub extern "C" fn rays_create() -> i32 {
             time: window.time,
             shot: Shot::still(Frame::IDENTITY, window.time, None),
             velocity: Vec3::ZERO,
+            offset: Frame::IDENTITY,
             request: None,
         })
     });
@@ -300,6 +302,7 @@ pub extern "C" fn rays_pose(
             ignore,
         };
         state.velocity = velocity;
+        state.offset = offset;
         Some(())
     };
     RAYS.with_borrow_mut(|slot| slot.as_mut().and_then(place).is_some().into())
@@ -416,7 +419,8 @@ pub extern "C" fn rays_lidar(
 }
 
 /// Trace a radar with the velocity of its mount plus the given world velocity,
-/// on the CPU or as the job of the entry point `surfaces`.
+/// on the CPU or as the job of the entry point `surfaces`. `quirks` is the code
+/// of the export `radar`.
 #[no_mangle]
 pub extern "C" fn rays_radar(
     width: usize,
@@ -428,16 +432,30 @@ pub extern "C" fn rays_radar(
     x: f64,
     y: f64,
     z: f64,
+    quirks: u32,
     gpu: bool,
 ) -> i32 {
     RAYS.with_borrow_mut(|slot| {
-        let (Some(state), Some(radar)) = (
+        let (Some(state), Some(mut radar), Some(compiled)) = (
             slot,
             Radar::new(width, height, fov, vertical_fov, near, far),
+            compiled_radar(quirks),
         ) else {
             return 0;
         };
-        let velocity = state.velocity + Vec3::new(x, y, z);
+        radar.compiled_quirks = compiled;
+        let mut velocity = state.velocity;
+        if let (Some(id), Some(_)) = (state.shot.ignore, compiled) {
+            let Some((v, w, q)) = WORLD.with_borrow(|world| {
+                world
+                    .body(id)
+                    .map(|b| (b.velocity, b.angular_velocity, b.orientation))
+            }) else {
+                return 0;
+            };
+            velocity = mount_velocity(compiled, v, w, q, state.offset);
+        }
+        let velocity = velocity + Vec3::new(x, y, z);
         if !velocity.is_finite() {
             return 0;
         }
@@ -494,8 +512,8 @@ fn pack_surface(q: SurfacePixel) -> [f64; 6] {
 
 /// Render colors, distance, material color and normal of each pixel on the CPU,
 /// or prepare the job of the entry point `camera`. The shared input holds the
-/// lighting. `flags` holds the path integrator, the indirect light and the fog
-/// in bits 0 to 2.
+/// lighting. `flags` holds the path integrator, the indirect light, the fog and
+/// [ColorCamera::compiled_quirks] in bits 0 to 3.
 #[no_mangle]
 pub extern "C" fn rays_color(
     width: usize,
@@ -527,6 +545,10 @@ pub extern "C" fn rays_color(
         }
         camera.indirect = flags & 2 != 0;
         camera.fog = flags & 4 != 0;
+        camera.compiled_quirks = flags & 8 != 0;
+        if flags > 15 {
+            return 0;
+        }
         if gpu {
             let Some(setup) = &state.setup else { return 0 };
             let job = device::color(setup, &state.scene, &state.shot, &camera, &lighting, seed);

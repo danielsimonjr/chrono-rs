@@ -46,7 +46,7 @@ for (const [tag, ...cells] of table) {
         const [fov, , , , , factor, gamma, integrator, indirect, fog, seed] = v.slice(19);
         run = { i: 0 };
         frame = await sensors.colorCamera({ ...lighting, width: v[1], height: v[2], fov, factor, gamma, seed,
-            integrator: integrator === 0 ? "path" : "legacy", indirect: indirect === 1, fog: fog === 1,
+            integrator: integrator === 0 ? "path" : "legacy", indirect: indirect === 1, fog: fog === 1, compiledQuirks: v[0] === 7,
             position: triple(v, 3), rotation: v.slice(6, 10) });
     } else if (tag === "r") {
         const at = [run.i % frame.width, Math.floor(run.i++ / frame.width)];

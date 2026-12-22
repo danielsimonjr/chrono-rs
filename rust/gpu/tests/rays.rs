@@ -222,14 +222,15 @@ fn lidar_matches_the_cpu() {
             let p = &run.parameters;
             // Four times the resolution of the C++ image.
             let (width, height) = (4 * run.width, 4 * run.height);
-            let far = 1.5 * p[4];
+            let far = p[4];
             let lidar = Lidar::new(width, height, p[0].min(TAU), p[1], p[2], p[3], far).unwrap();
             let beam = Beam {
                 sample_radius: p[5] as usize,
                 horizontal: p[7],
                 vertical: p[8],
-                shape: [BeamShape::Elliptical, BeamShape::Rectangular][p[6] as usize],
+                shape: [BeamShape::Rectangular, BeamShape::Elliptical][p[6] as usize],
                 mode: ReturnMode::Strongest,
+                compiled_quirks: true,
             };
             compare_lidar(&mut tally, &tracer, &world.scene, &run.shot, &lidar, beam);
         }
@@ -248,7 +249,7 @@ fn radar_matches_the_cpu() {
         for run in world.runs.iter().filter(|r| r.sensor == 2) {
             let p = &run.parameters;
             let (width, height) = (4 * run.width, 4 * run.height);
-            let radar = Radar::new(width, height, p[0], p[1], p[2], 1.5 * p[3]).unwrap();
+            let radar = Radar::new(width, height, p[0], p[1], p[2], p[3]).unwrap();
             let velocity = Vec3::new(p[4], p[5], p[6]);
             let images: Vec<_> = (turned(&run.shot, TURN).iter())
                 .map(|shot| radar.scan_scene(scene, shot, velocity).unwrap())

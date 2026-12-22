@@ -95,4 +95,38 @@ for (const rate of [Infinity, -10]) {
     const [, latitude] = manager.buffer(gps, 0.5).values;
     assert.ok(Math.abs(Math.abs(latitude) - 0.00125 / 6371000 * 180 / Math.PI) < 1e-15);
 }
+// The noise models called directly (rows 3 of the table), with the models of noise_models_match_cpp.
+{
+    const manager = await createDynamicsManager(module);
+    const models = [
+        { model: "normal", seed: 21, mean: [1, 2, 3], stdev: [0.1, 1, 10] },
+        { model: "drift", seed: 22, rate: 10, mean: [-1, 0, 1], stdev: [2, 0.5, 0.25], bias: 3, tau: 0.2 },
+        { model: "walk", seed: 23, mean: 5, sigma: 3, rate: 7, maxVelocity: 1.5, maxAcceleration: 2.5 },
+        { model: "walk", seed: 24, mean: 0, sigma: 0.7, rate: 1000 },
+        { model: "normal", seed: 25, mean: [0, 0, 0], stdev: [0, 0, 0] },
+        null,
+    ].map(noise => manager.addNoiseModel(noise));
+    let calls = 0;
+    for (const r of rows.filter(r => r[0] === 3)) {
+        // Rejected models and calls in the middle of the replay leave the models as they are.
+        if (calls === 21) {
+            assert.throws(() => manager.addNoiseModel({ model: "normal", mean: [0, 0, 0], stdev: [-1, 0, 0] }), RangeError);
+            assert.throws(() => manager.addNoiseModel({ model: "walk", sigma: 1, rate: 0 }), RangeError);
+            assert.throws(() => manager.addNoiseModel({ model: "pink" }), RangeError);
+            for (const model of models) assert.throws(() => model.add([NaN, 0, 0], 0, 1), RangeError);
+        }
+        const c = r[2];
+        const value = models[r[1]].add([0.5 * c, -c, 2], r[3], r[4]);
+        value.forEach((v, i) => {
+            const d = Math.abs(v - r[5 + i]);
+            assert.ok(d <= TOLERANCE, `model ${r[1]} call ${c}: ${v} != ${r[5 + i]}`);
+            worst = Math.max(worst, d);
+        });
+        calls++;
+    }
+    assert.equal(calls, 42);
+    const extra = await createDynamicsManager(module);
+    for (let i = 0; i < 1024; i++) extra.addNoiseModel(null);
+    assert.throws(() => extra.addNoiseModel(null), RangeError);
+}
 console.log(`${checked} readings, largest difference ${worst}`);
