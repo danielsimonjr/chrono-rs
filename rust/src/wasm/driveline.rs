@@ -27,15 +27,6 @@ fn install(model: u32, chassis: usize, axles: &[usize]) -> Option<ShaftDriveline
     })
 }
 
-/// Install the HMMWV driveline using four existing wheel shafts.
-/// Return the first gearbox coupling index, or -1 for invalid input.
-#[no_mangle]
-pub extern "C" fn hmmwv_4wd(chassis: usize, fl: usize, fr: usize, rl: usize, rr: usize) -> i32 {
-    let drive = install(0, chassis, &[fl, fr, rl, rr]);
-    LAST.set(drive);
-    driveline_id(6, 0)
-}
-
 /// Model 0 is HMMWV and model 1 is MROLE. Read only the first count
 /// wheel shafts, in left/right pairs from front to rear.
 #[no_mangle]
