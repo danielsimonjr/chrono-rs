@@ -237,6 +237,7 @@ test evidence can still have an implementation.
 | [SynSimulationMessage.h](SynSimulationMessage.h.tsv) | 6 | 1 | 1 | 1 |
 | [SynTrackedVehicleMessage.h](SynTrackedVehicleMessage.h.tsv) | 30 | 1 | 1 | 1 |
 | [SynWheeledVehicleMessage.h](SynWheeledVehicleMessage.h.tsv) | 20 | 1 | 2 | 2 |
+| [SynGPSTools.h](SynGPSTools.h.tsv) | 13 | 2 | 2 | 3 |
 | [ChPowertrainAssembly.h](ChPowertrainAssembly.h.tsv) | 8 | 4 | 4 | 4 |
 | [ChAIDriver.h](ChAIDriver.h.tsv) | 8 | 1 | 1 | 0 |
 | [ChHumanDriver.h](ChHumanDriver.h.tsv) | 18 | 1 | 1 | 1 |
@@ -328,7 +329,7 @@ test evidence can still have an implementation.
 | [Pac89Tire.h](Pac89Tire.h.tsv) | 9 | 2 | 2 | 2 |
 | [RigidTire.h](RigidTire.h.tsv) | 7 | 2 | 2 | 2 |
 | [TMsimpleTire.h](TMsimpleTire.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 7826 | 1932 | 2173 | 1940 |
+| **All reviewed declarations** | 7839 | 1934 | 2175 | 1943 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

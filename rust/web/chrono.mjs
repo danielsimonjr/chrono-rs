@@ -15890,6 +15890,62 @@ export async function createSynEnvironment(source) {
     };
 }
 
+// SynGPSTools about origin { lat, lon, alt } (degrees, metres): x east and y
+// north in metres. terrain(point) gives the height at [x, y, 0] (default 0);
+// toCartesian adds `height` (C++ default 0.5). curveFromGps and curveFromText
+// return the knots [[point, inControl, outControl], ...] of the Bezier path.
+// A three- or nine-column file honours `closed` unless compiledQuirks is set
+// (the C++ code ignores it). The altitude counts only in the closure test.
+export async function createSynGps(source, origin) {
+    const wasm = await instantiate(source);
+    check(origin && [origin.lat, origin.lon, origin.alt ?? 0].every(Number.isFinite));
+    function cartesian(points, height, terrain) {
+        check(Array.isArray(points) && Number.isFinite(height) && typeof terrain === "function");
+        writeVectors(wasm, wasm.mesh_values, ...points.map(g => [g.lat, g.lon]));
+        const n = wasm.syn_gps_points(origin.lat, origin.lon, origin.alt ?? 0);
+        check(n === 2 * points.length);
+        const xy = Array.from(geometryResult(wasm, n));
+        return points.map((_, i) => {
+            const [x, y] = xy.slice(2 * i, 2 * i + 2);
+            return [x, y, terrain([x, y, 0]) + height];
+        });
+    }
+    function knots(n) {
+        check(n > 0);
+        const d = Array.from(geometryResult(wasm, 9 * n));
+        return Array.from({ length: n }, (_, i) => [0, 1, 2].map(k => d.slice(9 * i + 3 * k, 9 * i + 3 * k + 3)));
+    }
+    const bezier = points => {
+        writeVectors(wasm, wasm.mesh_values, ...points);
+        return knots(wasm.syn_gps_bezier(false, false));
+    };
+    const gap = (a, b) => Math.sqrt(a.reduce((s, v, k) => s + (v - b[k]) ** 2, 0));
+    return {
+        toCartesian: (gps, height = 0.5, terrain = () => 0) => cartesian([gps], height, terrain)[0],
+        curveFromGps(points, offset = 0, closed = false, terrain = () => 0) {
+            check(Array.isArray(points) && points.length > 0);
+            const xyz = cartesian(points, offset, terrain);
+            const [a, b] = [points[0], points.at(-1)].map(g => [g.lat, g.lon, g.alt ?? 0]);
+            if (closed && gap(b, a) >= 1e-6) xyz.push(xyz[0]);
+            return bezier(xyz);
+        },
+        curveFromText(text, offset = 0, closed = false, { compiledQuirks = false, terrain = () => 0 } = {}) {
+            check(typeof text === "string");
+            const [count, columns] = text.split("\n")[0].trim().split(/\s+/).map(Number);
+            if (columns === 2) {
+                const rows = text.split("\n").slice(1, 1 + count).map(l => l.trim().split(/\s+/).map(Number));
+                check(rows.length === count);
+                const xyz = cartesian(rows.map(([lat, lon]) => ({ lat, lon })), offset, terrain);
+                if (closed && gap(xyz.at(-1), xyz[0]) >= 1e-6) xyz.push(xyz[0]);
+                return bezier(xyz);
+            }
+            check(columns === 3 || columns === 9);
+            writeBytes(wasm, new TextEncoder().encode(text));
+            return knots(wasm.syn_gps_bezier(true, closed && !compiledQuirks));
+        },
+    };
+}
+
 // SynChrono zombies (SynAgentFactory, InitializeZombie and SynchronizeZombie of
 // the wheeled, tracked, copter, SCM and environment agents) as plain data.
 // create(packet) makes one zombie per description of a size-prefixed packet,

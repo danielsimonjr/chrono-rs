@@ -100,6 +100,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid SynChrono controller row");
             continue;
         }
+        if (name === "synchrono-gps") {
+            const [label, ...numbers] = fields;
+            assert.ok(/^(point|count|curve)$/.test(label) && numbers.every(x => x.trim() && Number.isFinite(Number(x))),
+                "Invalid SynGPSTools row");
+            continue;
+        }
         if (name === "synchrono-zombies") {
             // body rows carry the mesh names (file stems joined by ;) before the frames.
             const [label, ...rest] = fields;
@@ -518,6 +524,7 @@ for (const path of [
     "src/chrono_synchrono/agent/SynTrackedVehicleAgent.h",
     "src/chrono_synchrono/agent/SynCopterAgent.h",
     "src/chrono_synchrono/agent/SynSCMTerrainAgent.h",
+    "src/chrono_synchrono/utils/SynGPSTools.h",
     "src/chrono_ros/handlers/ChROSClockHandler.h",
     "src/chrono_ros/handlers/ChROSBodyHandler.h",
     "src/chrono_ros/handlers/ChROSTFHandler.h",

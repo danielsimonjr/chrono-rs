@@ -6,6 +6,7 @@
 pub mod agents;
 pub mod environment;
 mod fb;
+pub mod gps;
 pub mod lanes;
 pub mod manager;
 pub mod messages;

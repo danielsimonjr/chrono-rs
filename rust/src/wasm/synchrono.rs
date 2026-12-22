@@ -6,6 +6,7 @@ use crate::{
     synchrono::{
         decode_messages, encode_messages,
         environment::EnvironmentAgent,
+        gps::{GpsCoord, GpsTools},
         lanes::{self, LaneHit, LaneMatch},
         manager::{Agent, Zombie},
         messages::{AgentKey, ApproachLane, MapState, Payload, SpatState},
@@ -478,6 +479,65 @@ pub extern "C" fn syn_zombies_json() -> usize {
     let n = text.len();
     INPUT.with(|slot| slot.replace(text.into_bytes()));
     n
+}
+
+/// SynGPSTools::To3DCartesian on a terrain of height zero for the
+/// (lat, lon) pairs in the data buffer, which becomes the (x, y) pairs.
+/// Returns the value count, or 0 for bad input. JavaScript adds its terrain
+/// height to z, as the C++ code does.
+#[no_mangle]
+pub extern "C" fn syn_gps_points(lat: f64, lon: f64, alt: f64) -> usize {
+    let Some(tools) = GpsTools::new(GpsCoord::new(lat, lon, alt)) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        let (pairs, []) = data.as_chunks::<2>() else {
+            return 0;
+        };
+        let Some(xy) = pairs
+            .iter()
+            .map(|&[lat, lon]| tools.to_cartesian(GpsCoord::new(lat, lon, 0.), 0., &|_| 0.))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return 0;
+        };
+        data.clear();
+        data.extend(xy.iter().flat_map(|p| [p.x, p.y]));
+        data.len()
+    })
+}
+
+/// The Bezier path of SynGPSTools::CurveFromGPS: through the xyz points in
+/// the data buffer (`text` false), or read from the three- or nine-column
+/// file text in the byte buffer (`text` true) with `closed`. Writes point,
+/// in and out control points (9 values) per knot; returns the knot count or 0.
+#[no_mangle]
+pub extern "C" fn syn_gps_bezier(text: bool, closed: bool) -> usize {
+    let curve = if text {
+        INPUT.with_borrow(|bytes| {
+            crate::curve::BezierCurve::parse(std::str::from_utf8(bytes).ok()?, closed)
+        })
+    } else {
+        DATA.with_borrow(|data| {
+            let (xyz, []) = data.as_chunks::<3>() else {
+                return None;
+            };
+            crate::curve::BezierCurve::new(
+                xyz.iter().map(|&[x, y, z]| Vec3::new(x, y, z)).collect(),
+                false,
+            )
+        })
+    };
+    let Some(curve) = curve else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        for knot in curve.knots() {
+            data.extend(knot.iter().flat_map(|v| [v.x, v.y, v.z]));
+        }
+    });
+    curve.knots().len()
 }
 
 /// The MAP and SPAT of the first map, SPAT or environment message of the
