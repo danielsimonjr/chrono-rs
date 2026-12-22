@@ -184,7 +184,7 @@ impl Mesh {
         let forces = self.forces()?;
         let rhs = Self::free_vector(&offsets, size, &forces);
         let k = self.assemble(&offsets, size, [1., 0., 0.])?;
-        let dx = solve_dense(k, rhs, size)?;
+        let dx = solve(k, rhs, size)?;
         for (node, offset) in self.nodes.iter_mut().zip(&offsets) {
             if let Some(o) = offset {
                 node.position += Vec3::new(dx[*o], dx[*o + 1], dx[*o + 2]);
@@ -225,7 +225,7 @@ impl Mesh {
             rhs[i] = mv + dt * f[i];
         }
         let h = self.assemble(&offsets, size, [dt * dt, dt, 1.])?;
-        let v = solve_dense(h, rhs, size)?;
+        let v = solve(h, rhs, size)?;
         for (node, offset) in self.nodes.iter_mut().zip(&offsets) {
             if let Some(o) = offset {
                 node.velocity = Vec3::new(v[*o], v[*o + 1], v[*o + 2]);
@@ -239,45 +239,7 @@ impl Mesh {
     }
 }
 
-/// Gaussian elimination with partial pivoting on a row-major `n x n` matrix.
-fn solve_dense(mut a: Vec<f64>, mut b: Vec<f64>, n: usize) -> Result<Vec<f64>, Error> {
-    for col in 0..n {
-        let mut pivot = col;
-        for row in col + 1..n {
-            if a[row * n + col].abs() > a[pivot * n + col].abs() {
-                pivot = row;
-            }
-        }
-        let p = a[pivot * n + col];
-        if p == 0. || !p.is_finite() {
-            return Err(Error::SolveFailed);
-        }
-        if pivot != col {
-            for k in 0..n {
-                a.swap(col * n + k, pivot * n + k);
-            }
-            b.swap(col, pivot);
-        }
-        for row in col + 1..n {
-            let factor = a[row * n + col] / p;
-            if factor != 0. {
-                for k in col..n {
-                    a[row * n + k] -= factor * a[col * n + k];
-                }
-                b[row] -= factor * b[col];
-            }
-        }
-    }
-    for row in (0..n).rev() {
-        let mut s = b[row];
-        for k in row + 1..n {
-            s -= a[row * n + k] * b[k];
-        }
-        b[row] = s / a[row * n + row];
-    }
-    if b.iter().all(|v| v.is_finite()) {
-        Ok(b)
-    } else {
-        Err(Error::SolveFailed)
-    }
+/// Dense solve shared with the other finite element meshes.
+fn solve(a: Vec<f64>, b: Vec<f64>, n: usize) -> Result<Vec<f64>, Error> {
+    crate::ancf_core::solve_dense(a, b, n).map_err(|_| Error::SolveFailed)
 }

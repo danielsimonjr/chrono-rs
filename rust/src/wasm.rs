@@ -213,6 +213,7 @@ pub extern "C" fn sine(
 }
 
 mod adams;
+mod ancf_shell;
 mod antiroll;
 mod assembly;
 mod assets;

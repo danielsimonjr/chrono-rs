@@ -19,6 +19,10 @@ use chrono_rs::{
     shell_reissner::{Elasticity, Element, Error, Layer, Material, Mesh, Node},
 };
 
+#[path = "common/csv.rs"]
+mod csv;
+use csv::rows;
+
 const TOLERANCE: f64 = 1e-11;
 const MESH_TOLERANCE: f64 = 1e-8;
 
@@ -41,12 +45,6 @@ impl Report {
         self.worst = self.worst.max(error);
         assert!(error <= tolerance, "{label}: relative error {error}");
     }
-}
-
-fn rows(csv: &str) -> Vec<Vec<f64>> {
-    csv.lines()
-        .map(|line| line.split(',').map(|v| v.parse().unwrap()).collect())
-        .collect()
 }
 
 fn generic_matrix() -> [[f64; 12]; 12] {

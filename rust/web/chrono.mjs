@@ -9830,6 +9830,123 @@ export async function createReissnerShell(source) {
     };
 }
 
+// ANCF shell ChElementShellANCF_3423 with the layer material ChMaterialShellANCF. The 24
+// coordinates of an element are the position and slope vector of the nodes A, B, C and D.
+export async function createAncfShell(source) {
+    const wasm = await instantiate(source);
+    const write = values => {
+        const data = Float64Array.from(values);
+        check(data.every(Number.isFinite));
+        writeBytes(wasm, new Uint8Array(data.buffer));
+    };
+    const read = count => geometryResult(wasm, count);
+    const list = (v, n) => (check(v?.length === n && Array.from(v).every(Number.isFinite)), Array.from(v));
+    // { type: "isotropic", density, young, poisson } or
+    // { type: "orthotropic", density, e: [Ex, Ey, Ez], nu: [nuXY, nuXZ, nuYZ], g: [Gxy, Gxz, Gyz] }
+    const materialValues = m => {
+        check(m?.type === "isotropic" || m?.type === "orthotropic");
+        if (m.type === "isotropic") return { kind: 0, density: m.density, values: [m.young, 0, 0, m.poisson, 0, 0, 0, 0, 0] };
+        return { kind: 1, density: m.density, values: [...list(m.e, 3), ...list(m.nu, 3), ...list(m.g, 3)] };
+    };
+    const layerValues = layers => {
+        check(Array.isArray(layers) && layers.length > 0);
+        return layers.flatMap(({ thickness, angle = 0, material }) => {
+            const { kind, density, values } = materialValues(material);
+            return [thickness, angle, kind, density, ...values];
+        });
+    };
+    const elementValues = (lengthX, lengthY, alpha, layers) => [lengthX, lengthY, alpha, ...layerValues(layers)];
+    return {
+        // The 6 x 6 matrix of elastic coefficients (strain order xx, yy, xy, zz, xz, yz).
+        material(spec) {
+            const { kind, density, values } = materialValues(spec);
+            write([density, ...values]);
+            return read(wasm.ancf_shell_material(kind));
+        },
+        // coordinates: the 24 reference coordinates; layers are listed from bottom to top.
+        element(coordinates, { lengthX, lengthY, alpha = 0, layers }) {
+            write([...list(coordinates, 24), ...elementValues(lengthX, lengthY, alpha, layers)]);
+            check(wasm.ancf_shell_create(layers.length) === 0);
+            return {
+                properties() {
+                    const d = read(wasm.ancf_shell_properties());
+                    return { density: d[0], thickness: d[1], lengthX: d[2], lengthY: d[3], layers: d[4] };
+                },
+                // Internal forces, K, R and M of a state, and the EAS parameters of the layers.
+                state(x, v = new Array(24).fill(0)) {
+                    write([...list(x, 24), ...list(v, 24)]);
+                    const d = read(wasm.ancf_shell_state());
+                    return {
+                        forces: d.slice(0, 24),
+                        stiffness: d.slice(24, 600),
+                        damping: d.slice(600, 1176),
+                        mass: d.slice(1176, 1752),
+                        eas: d.slice(1752),
+                    };
+                },
+                krm(k, r, m) {
+                    return read(wasm.ancf_shell_krm(k, r, m));
+                },
+                gravity(g) {
+                    return read(wasm.ancf_shell_gravity(...list(g, 3)));
+                },
+                shape(x, y, z = 0) {
+                    const d = read(wasm.ancf_shell_shape(x, y, z));
+                    return { n: d.slice(0, 8), nx: d.slice(8, 16), ny: d.slice(16, 24), nz: d.slice(24, 32), detJ0: d[32] };
+                },
+                // Generalised force of a force and moment at (u, v) of the mid-surface, or at (u, v, w) with volume.
+                load(x, u, v, f, { w = 0, volume = false } = {}) {
+                    write([...list(x, 24), ...list(f, 6)]);
+                    const d = read(wasm.ancf_shell_load(u, v, w, volume ? 1 : 0));
+                    return { generalizedForce: d.slice(0, 24), jacobian: d[24] };
+                },
+                normal(x, u, v) {
+                    write(list(x, 24));
+                    return read(wasm.ancf_shell_normal(u, v));
+                },
+                // Strain and stress of a layer at a point of the last evaluated state.
+                section(layer, point) {
+                    const d = read(wasm.ancf_shell_section(layer, ...list(point, 3)));
+                    return { strain: d.slice(0, 6), stress: d.slice(6, 12) };
+                },
+            };
+        },
+        mesh(gravity = [0, 0, 0]) {
+            check(wasm.ancf_shell_mesh_new(...list(gravity, 3)));
+            return {
+                addNode({ coordinates, velocity = new Array(6).fill(0), force = [0, 0, 0] }, fixed = false) {
+                    write([...list(coordinates, 6), ...list(velocity, 6), ...list(force, 3)]);
+                    const id = wasm.ancf_shell_mesh_node(fixed ? 1 : 0);
+                    check(id >= 0);
+                    return id;
+                },
+                setVelocity(id, velocity) {
+                    write(list(velocity, 6));
+                    check(wasm.ancf_shell_mesh_velocity(id));
+                },
+                // The element is set up on the current coordinates of its nodes A, B, C, D.
+                addElement(nodes, { lengthX, lengthY, alpha = 0, layers }) {
+                    check(Array.isArray(nodes) && nodes.length === 4 && nodes.every(Number.isInteger));
+                    write(elementValues(lengthX, lengthY, alpha, layers));
+                    const id = wasm.ancf_shell_mesh_element(...nodes, layers.length);
+                    check(id >= 0);
+                    return id;
+                },
+                solveStatic() {
+                    check(wasm.ancf_shell_mesh_static());
+                },
+                step(dt) {
+                    check(Number.isFinite(dt) && wasm.ancf_shell_mesh_step(dt));
+                },
+                state() {
+                    const d = read(wasm.ancf_shell_mesh_state());
+                    return { time: d[0], nodes: Array.from({ length: (d.length - 1) / 12 }, (_, i) => ({ coordinates: d.slice(1 + 12 * i, 7 + 12 * i), velocity: d.slice(7 + 12 * i, 13 + 12 * i) })) };
+                },
+            };
+        },
+    };
+}
+
 // Mass-less spring-damper ChElementSpring between two nodes. Positions are
 // [[x, y, z], [x, y, z]] in metres, k in N/m and r in N s/m. Each instance
 // holds one spring; creating another replaces it.

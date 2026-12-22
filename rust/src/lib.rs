@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 pub mod adams;
+pub mod ancf_core;
 pub mod antiroll;
 mod archive;
 pub mod assembly;
@@ -121,6 +122,7 @@ pub mod sequence;
 pub mod setpoint;
 pub mod shaft;
 pub mod shell;
+pub mod shell_ancf;
 pub mod shell_material;
 pub mod shell_reissner;
 pub mod slew;

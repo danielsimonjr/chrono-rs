@@ -5055,6 +5055,33 @@ const mesh = shell.mesh(); // addNode, addElement, setLoad, setVelocity, solveSt
 - The enhanced assumed strain of the C++ class is compiled out there and not ported. The shell has no rigid-motion
   invariance on a warped element: the average rotation comes from the mean of the nodal rotation matrices.
 
+### ANCF shell
+
+`createAncfShell` wraps `ChElementShellANCF_3423`, the four-node layered shell with the position and one
+slope vector at each node (24 coordinates), and the layer material of `ChMaterialShellANCF`. The element
+has assumed natural strain for the thickness and transverse-shear strains, enhanced assumed strain with
+five parameters per layer, structural damping and gravity. The module `ancf_core` holds the Gauss-Legendre
+quadrature, the dense solver and the mesh that the other ANCF elements share.
+
+```js
+const shell = await createAncfShell(source);
+const steel = { type: "isotropic", density: 7800, young: 2.1e11, poisson: 0.3 };
+const e = shell.element(reference, { lengthX: 0.5, lengthY: 0.3, alpha: 0.01, layers: [{ thickness: 0.01, material: steel }] });
+const { forces, stiffness, damping, mass, eas } = e.state(coordinates, velocities);
+const h = e.krm(1, 0, 0);                                  // Kfactor K + Rfactor R + Mfactor M of that state
+const mesh = shell.mesh([0, 0, -9.81]); // addNode, addElement, setVelocity, solveStatic, step, state
+```
+
+- Strain and stress use the order xx, yy, xy, zz, xz, yz. A layer lists thickness, fibre angle and material from
+  the bottom to the top.
+- Chrono keeps the EAS parameters and their Jacobians between evaluations: the next evaluation starts from
+  them, and `krm` uses the geometry and EAS data of the last `state` call. Call `state` first.
+- Chrono reads `strainD_til(5)` where the zz strain derivative of each column needs `strainD_til(5, ii)`. The
+  port keeps this. It changes results only when the slope vector is not normal to the mid-surface, and then a
+  rigid motion of a damped element gives a small force.
+- `Mesh` solves one linear static step and advances the linearized implicit Euler scheme with dense systems.
+  The generalised gravity force and the applied node forces are included. A fixed node keeps its state.
+
 ### Heat flow and electrostatics
 
 Use `grid.solveField` on imported four- or ten-node tetrahedra.
