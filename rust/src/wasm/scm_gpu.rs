@@ -117,8 +117,9 @@ pub extern "C" fn scm_gpu_unpack(count: usize) -> usize {
 pub extern "C" fn scm_cpu_contact(count: usize) -> usize {
     let out = DATA.with_borrow(|v| {
         let (soil, dt, body) = block(v)?;
-        let mut out = Vec::with_capacity(7 * count);
-        for (mut node, contact) in hits(body, count)? {
+        let hits = hits(body, count)?;
+        let mut out = Vec::with_capacity(7 * hits.len());
+        for (mut node, contact) in hits {
             let s = node.step(&soil, contact, dt).ok()?;
             out.extend([
                 s.pressure,

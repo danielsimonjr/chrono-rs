@@ -49,5 +49,21 @@ block(2 ** 18);
 assert.equal(w.scm_cpu_contact(2 ** 18), 7 * 2 ** 18);
 block(2 ** 18 + 1);
 assert.equal(w.scm_gpu_pack(2 ** 18 + 1), 0);
+assert.equal(w.scm_cpu_contact(2 ** 18 + 1), 0);
+for (const count of [2 ** 24, 0xffffffff]) {
+    assert.equal(w.scm_cpu_contact(count), 0);
+    assert.equal(w.scm_gpu_pack(count), 0);
+    assert.equal(w.scm_gpu_unpack(count), 0);
+}
+// The largest readback check: 8 floats per hit, then the hits.
+{
+    const n = 2 ** 18, offset = w.mesh_values(16 * n) >>> 0;
+    const values = new Float64Array(w.memory.buffer, offset, 16 * n);
+    for (let i = 0; i < n; i++) {
+        values.set([1, 2, 3, 4, 5, 6, 7, 1], 8 * i);
+        values.set([0.01, -0.1, 0.2, 0.04, 0.8, 0, 0, 0], 8 * n + 8 * i);
+    }
+    assert.equal(w.scm_gpu_unpack(n), 7 * n);
+}
 assert.ok(w.memory.buffer.byteLength < 96 * 2 ** 20, `${w.memory.buffer.byteLength} bytes`);
 console.log(`SCM contact host: 262,144 hits packed and stepped, Wasm memory ${w.memory.buffer.byteLength} bytes`);
