@@ -56,7 +56,8 @@ fn settings(c: &[f64]) -> Option<UnitSettings> {
 
 /// Derive the units from 40 little-endian doubles in the input buffer. Writes
 /// the six conversion factors, the SU parameters and the partition, as in
-/// `rust/tests/dem-units.csv`, and returns their count, or 0.
+/// `rust/tests/dem-units.csv`, and returns their count, or 0. A rejected input
+/// keeps the units of the last accepted call for `dem_units_local`.
 #[no_mangle]
 pub extern "C" fn dem_units() -> usize {
     let units = INPUT.with_borrow(|input| {
@@ -68,8 +69,8 @@ pub extern "C" fn dem_units() -> usize {
         }
         SimulationUnits::new(&settings(&words)?)
     });
-    UNITS.with(|slot| slot.replace(units));
     let Some(u) = units else { return 0 };
+    UNITS.with(|slot| slot.replace(Some(u)));
     DATA.with_borrow_mut(|out| {
         out.clear();
         out.extend([u.mass, u.time, u.length, u.velocity, u.force, u.torque]);

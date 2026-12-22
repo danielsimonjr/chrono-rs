@@ -117,6 +117,30 @@ await assert.rejects(createDemUnits(module, { ...base, gravity: [0, 0, 0] }), Ra
 await assert.rejects(createDemUnits(module, { ...base, radius: -1 }), RangeError);
 await assert.rejects(createDemUnits(module, { ...base, psi: [0, 16, 1] }), RangeError);
 await assert.rejects(createDemUnits(module, { ...base, minLength: 1 }), RangeError);
+// A rejected call of the raw export leaves the units of the last accepted
+// call in place.
+{
+    const { exports: wasm } = await WebAssembly.instantiate(module);
+    const derive = inputs => {
+        const offset = wasm.input_buffer(8 * inputs.length) >>> 0;
+        const view = new DataView(wasm.memory.buffer, offset, 8 * inputs.length);
+        inputs.forEach((v, k) => view.setFloat64(8 * k, v, true));
+        return wasm.dem_units();
+    };
+    const read = count => Array.from(new Float64Array(wasm.memory.buffer, wasm.output_buffer() >>> 0, count));
+    const valid = [...rows[0].slice(2, 41).map(Number), 0];
+    assert.equal(derive(valid), 43);
+    const units = read(43);
+    assert.equal(wasm.dem_units_local(1, 2, 3), 10);
+    const local = read(10);
+    const zeroGravity = valid.map((v, k) => (k >= 8 && k < 11 ? 0 : v));
+    assert.equal(derive(zeroGravity), 0);
+    assert.equal(derive(valid.slice(0, 39)), 0);
+    assert.equal(wasm.dem_units_local(1, 2, 3), 10);
+    assert.deepEqual(read(10), local);
+    assert.equal(derive(valid), 43);
+    assert.deepEqual(read(43), units);
+}
 const box = await createDemUnits(module, base);
 assert.equal(box.units.subdomainCount, 1920);
 assert.throws(() => box.local([0, 0, 26]), RangeError);
