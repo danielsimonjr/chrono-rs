@@ -2,7 +2,8 @@
 // models_tires.rs. Generator: src/tests/rust/models-tires.sh, columns in
 // src/tests/rust/tire-handling-rig.h. Each tire is built from the description that
 // createVehicleModels returns. The C++ sweeps contain no row with a NaN or infinity.
-// Tolerance, declared before the comparison: 1e-11 relative to max(1, |value|).
+// Tolerance: 1e-12 relative to max(1, |value|), and for a force or a moment also relative to
+// the vertical load. models_tires.rs gives the reason.
 // The Pac02 tires replay the library as built (compiledQuirks).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -13,7 +14,7 @@ const module = await WebAssembly.compile(await readFile(
 const read = path => readFile(new URL(path, import.meta.url), "utf8");
 const rim = await read("../../data/vehicle/hmmwv/wheel/HMMWV_Wheel.json");
 const models = await createVehicleModels(module);
-const tolerance = 1e-11;
+const tolerance = 1e-12;
 
 // Variant numbers of models-tires.sh.
 const variants = ["HMMWV_FialaTire", "HMMWV_TMeasyTire", "HMMWV_TMsimpleTire", "HMMWV_Pac89Tire",
@@ -69,7 +70,9 @@ for (const [n, row] of rows.entries()) {
     else assert.deepEqual(row.slice(21), [0, 0, 0, 0, 0], `${name} row ${n}`);
     actual.forEach((a, i) => {
         const e = row[11 + i];
-        const error = Math.abs(a - e) / Math.max(1, Math.abs(e));
+        // Columns 12 to 17 are the force and the moment, column 14 is the vertical force.
+        const load = i >= 1 && i <= 6 ? row[14] : 0;
+        const error = Math.abs(a - e) / Math.max(1, Math.abs(e), load);
         worst = Math.max(worst, error);
         assert.ok(error < tolerance, [name, n, 11 + i, a, e].join(" "));
     });

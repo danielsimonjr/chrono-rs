@@ -3,10 +3,13 @@
 //! src/tests/rust/tire-handling-rig.h. Each tire is built from its description
 //! in [chrono_rs::vehicle_models], which the generator read from the compiled class.
 //!
-//! Tolerance, declared before the comparison: 1e-11 relative to max(1, |value|),
-//! as for the JSON-built tires of tire_handling.rs. The Pac02 tires replay the
-//! library as built (compiled quirks, see rust/src/wheel/pac02.rs). The C++
-//! sweeps contain no row with a NaN or infinity; the replay asserts that.
+//! Tolerance: 1e-12 relative to max(1, |value|), and for a force or a moment
+//! also relative to the vertical load. The side force of a Pac02 tire can be a small
+//! difference of terms as large as the load: the C++ classes with the math library
+//! of Windows and with that of Linux give 0.29 N under 7 kN with a difference of
+//! 6e-10 N, which is 8.4e-14 of the load. The Pac02 tires replay the library as
+//! built (compiled quirks, see rust/src/wheel/pac02.rs). The C++ sweeps contain
+//! no row with a NaN or infinity; the replay asserts that.
 use chrono_rs::{
     math::{Quat, Vec3},
     physics::{Body, System},
@@ -16,7 +19,10 @@ use chrono_rs::{
 
 const WHEEL: &str = include_str!("../../data/vehicle/hmmwv/wheel/HMMWV_Wheel.json");
 const COLUMNS: usize = 26;
-const TOLERANCE: f64 = 1e-11;
+const TOLERANCE: f64 = 1e-12;
+/// Columns of the force and moment, and of the vertical force.
+const WRENCH: std::ops::Range<usize> = 12..18;
+const LOAD: usize = 14;
 
 /// Variant numbers of models-tires.sh.
 const VARIANTS: [&str; 10] = [
@@ -157,7 +163,12 @@ fn model_tires_match_cpp() {
         let mut compare = |first: usize, values: &[f64]| {
             for (i, a) in values.iter().enumerate() {
                 let e = row[first + i];
-                let err = (a - e).abs() / e.abs().max(1.);
+                let load = if WRENCH.contains(&(first + i)) {
+                    row[LOAD]
+                } else {
+                    0.
+                };
+                let err = (a - e).abs() / e.abs().max(load).max(1.);
                 worst = worst.max(err);
                 assert!(
                     err < TOLERANCE,
