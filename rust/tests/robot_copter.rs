@@ -211,8 +211,43 @@ fn drag_acts_unless_compiled_quirks() {
     };
     let (applied, compiled) = (fall(false), fall(true));
     assert!(compiled < applied && applied < 0., "{applied} {compiled}");
-    // Free fall for 62 steps with the compiled quirk: the loads of `update` lag one step and the first is zero.
+    // Free fall for 64 steps of 1/256 s with the compiled quirk: the propellers stay at rest and nothing else acts.
     assert!((compiled + 9.81 * 0.25).abs() < 1e-12, "{compiled}");
+}
+
+// The default drag in numbers: the momentum of the whole copter changes by gravity and by the drag on the chassis
+// only (the motors are internal). The drag of a step is `0.5 Cd S rho v^2` against the chassis velocity that `update`
+// saw before the previous step, as `step` documents. The tolerance is that of the rounding of the momentum sums.
+#[test]
+fn default_drag_changes_the_momentum_by_its_value() {
+    const TOLERANCE: f64 = 1e-11;
+    let mut copter = hexy();
+    let dt = 1. / 256.;
+    let momentum = |c: &Copter| {
+        c.bodies()
+            .iter()
+            .fold(Vec3::ZERO, |sum, b| sum + b.velocity * b.mass())
+    };
+    let mass: f64 = copter.bodies().iter().map(|b| b.mass()).sum();
+    let (mut pending, mut worst, mut largest) = (Vec3::ZERO, 0f64, 0f64);
+    for _ in 0..64 {
+        copter.update();
+        let v = copter.bodies()[0].velocity;
+        let drag = 0.5 * 0.5 * 0.4 * 1.225 * v.dot(v);
+        assert!((copter.loads().2 - drag).abs() <= 1e-15 * drag.max(1.));
+        let next = if v.norm() > 0. {
+            -v / v.norm() * drag
+        } else {
+            Vec3::ZERO
+        };
+        let expected = momentum(&copter) + (Vec3::new(0., 0., -9.81) * mass + pending) * dt;
+        copter.step(dt).unwrap();
+        worst = worst.max((momentum(&copter) - expected).norm());
+        largest = largest.max(pending.norm());
+        pending = next;
+    }
+    assert!(largest > 0.5, "{largest}");
+    assert!(worst < TOLERANCE, "{worst:e}");
 }
 
 #[test]
