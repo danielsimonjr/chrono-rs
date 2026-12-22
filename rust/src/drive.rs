@@ -14,9 +14,6 @@ use crate::{
 /// (`max_penetration_recovery`, 0.6 by default).
 const ANGULAR_RECOVERY_SPEED: f64 = 0.6;
 
-/// Half-angle residual in radians below which a held steering setpoint uses the first-order terms of the sine and the cosine.
-const SMALL_RESIDUAL: f64 = 1e-4;
-
 /// The last setpoint of a steering motor and the length of the step that followed it, which is what the backward
 /// difference of ChFunctionSetpoint needs. A motor that did not step yet has a zero step and so a zero rate.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -606,16 +603,7 @@ impl Drive {
             };
             let half = 0.5 * (state.displacement - state.target);
             let limit = global_limit.unwrap_or(ANGULAR_RECOVERY_SPEED);
-            let speed = if rate == 0. && half.abs() < SMALL_RESIDUAL {
-                // A held setpoint with a residual below SMALL_RESIDUAL uses the first-order terms of the sine and the
-                // cosine. They differ from the exact law by a third-order term of the residual (6.7e-13 rad per step at the limit).
-                // With the exact law the Hendrickson PRIMAXX vehicle (steering input 1e-4, step 1e-4 s, drive torque
-                // 10 Nm) overshoots the target by 1.3e-14 rad in step 1 and its step 2 then fails inside the joint solver;
-                // the cause there is not isolated.
-                -2. * (half / dt).clamp(-limit, limit)
-            } else {
-                (rate - 2. * (half.sin() / dt).clamp(-limit, limit)) / half.cos()
-            };
+            let speed = (rate - 2. * (half.sin() / dt).clamp(-limit, limit)) / half.cos();
             if !speed.is_finite() {
                 return Err(());
             }

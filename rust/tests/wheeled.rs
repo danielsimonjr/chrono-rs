@@ -367,6 +367,57 @@ fn fiala_tires_and_pitman_arm_respond_to_a_smooth_command() {
     }
 }
 
+fn primaxx() -> Parts {
+    parts!(
+        "",
+        "generic/brake/BrakeSimple",
+        "generic/chassis/Chassis",
+        "generic/driveline/Driveline2WD",
+        "generic/steering/PitmanArm",
+        "generic/suspension/HendricksonPRIMAXX",
+        "generic/wheel/WheelSimple",
+    )
+}
+
+/// The 126 free rows of this vehicle are redundant, and the projected solver leaves them 1e-2 m/s off. The correction must
+/// reach the absolute tolerance from every such start: with one linear solution per step, 13 of 100 inputs fail.
+#[test]
+fn primaxx_steering_holds_a_command_under_drive_torque() {
+    let text = vehicle!("generic/vehicle/Vehicle_HendricksonPRIMAXX");
+    let spec = VehicleSpec::from_json(text, &primaxx()).unwrap();
+    let mut world = System::new(Vec3::ZERO);
+    world.joint_solver = Solver::BarzilaiBorwein;
+    let mut train = Train::default();
+    let mut links = Couplings::default();
+    let vehicle = spec
+        .install(
+            &mut world,
+            &mut train,
+            &mut links,
+            Frame::IDENTITY,
+            0.,
+            [1., 2., 3., 4.],
+        )
+        .unwrap();
+    let actuator = vehicle.steering.actuator();
+    train.shafts[vehicle.line.drive].torque = 10.;
+    for i in 0..20 {
+        let input = 1e-4 * (1. + 1e-3 * i as f64);
+        let (mut world, mut train, mut links) = (world.clone(), train.clone(), links.clone());
+        assert!(set_steering(&mut world, actuator, input));
+        for step in 1..=3 {
+            links
+                .step(&mut world, &mut train, 1e-4)
+                .unwrap_or_else(|e| {
+                    panic!("input {i} step {step}: {e:?}, {:?}", world.step_failure())
+                });
+            // The exact motor law ends step 1 past the target by a third-order term of the residual, 2 (tan h - h).
+            let steering = steering_state(&world, actuator).unwrap();
+            assert!((steering.displacement - steering.target).abs() < 1e-13);
+        }
+    }
+}
+
 #[test]
 fn failed_install_does_not_append_parts_to_an_existing_vehicle() {
     let mut spec = VehicleSpec::from_json(FOUR, &hmmwv()).unwrap();
