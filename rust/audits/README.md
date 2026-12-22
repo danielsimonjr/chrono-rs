@@ -181,7 +181,8 @@ test evidence can still have an implementation.
 | [ChOpenMP.h](ChOpenMP.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChProfiler.h](ChProfiler.h.tsv) | 40 | 4 | 4 | 4 |
 | [ChUtilsChaseCamera.h](ChUtilsChaseCamera.h.tsv) | 23 | 0 | 1 | 0 |
-| [SphFluidDynamics.cu](SphFluidDynamics.cu.tsv) | 15 | 4 | 4 | 4 |
+| [SphExactLinearSolvers.cuh](SphExactLinearSolvers.cuh.tsv) | 1 | 0 | 0 | 0 |
+| [SphFluidDynamics.cu](SphFluidDynamics.cu.tsv) | 15 | 0 | 0 | 0 |
 | [SphForceWCSPH.cu](SphForceWCSPH.cu.tsv) | 21 | 2 | 2 | 2 |
 | [SphGeneral.cuh](SphGeneral.cuh.tsv) | 48 | 15 | 15 | 15 |
 | [ChIrrCamera.h](ChIrrCamera.h.tsv) | 3 | 0 | 0 | 0 |
@@ -366,7 +367,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 8291 | 2101 | 2317 | 2105 |
+| **All reviewed declarations** | 8292 | 2097 | 2313 | 2101 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

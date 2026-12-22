@@ -4820,6 +4820,52 @@ function crmBlock({
     return block;
 }
 
+// Parameter block of the fluid (CFD) functions, in the layout of cfd::Params::from_values.
+function cfdBlock({
+    kernel = "cubic", viscosity = "laminar", deltaSph = false, consistentGradient = false, consistentLaplacian = false,
+    h, hMultiplier = 2, markerMass, volume0, restDensity, viscosityCoefficient = 0, soundSpeed, densityDelta = 0.1,
+    minDistance = 0.01, artificialViscosity = 0.02, freeSurfaceThreshold = 2.4, gravity = [0, 0, 0],
+    bodyForce = [0, 0, 0], periods = [0, 0, 0],
+}) {
+    const codes = [SPH_KERNELS.indexOf(kernel), ["laminar", "unilateral"].indexOf(viscosity)];
+    const flags = [deltaSph, consistentGradient, consistentLaplacian];
+    check(codes.every(c => c >= 0) && flags.every(f => typeof f === "boolean"));
+    const block = [...codes, ...flags.map(Number), h, hMultiplier, markerMass, volume0, restDensity, viscosityCoefficient,
+        soundSpeed, densityDelta, minDistance, artificialViscosity, freeSurfaceThreshold, ...vector(gravity),
+        ...vector(bodyForce), ...vector(periods)];
+    check(block.length === 25 && block.every(Number.isFinite));
+    return block;
+}
+
+function cfdWrite(wasm, parameters, markers, { start, list }) {
+    const n = markers?.length;
+    check(Number.isInteger(n) && n > 0 && start?.length === n + 1 && list?.length > 0);
+    const body = markers.flatMap(m => [...vector(m.position), ...vector(m.velocity), m.density, m.pressure,
+        m.viscosity ?? 0, m.code, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    check([...start, ...list].every(Number.isInteger));
+    writeVectors(wasm, wasm.mesh_values, cfdBlock(parameters), body, start, list);
+    return n;
+}
+
+// Parameter block of the shifting and density functions, in the layout of shifting::Params::from_values.
+const SHIFTING_METHODS = ["ppst", "xsph", "ppst_xsph", "diffusion", "diffusion_xsph"];
+function shiftingWrite(wasm, {
+    method = "ppst", kernel = "cubic", h, hMultiplier = 2, d0, markerMass, minDistance = 0.01, xsphEps = 0.5,
+    ppstPush = 3, ppstPull = 1, diffusionA = 1, afsm = 2.9, afst = 2, dt, periods = [0, 0, 0], compiledQuirks = false,
+}, markers, { start, list }) {
+    const codes = [SHIFTING_METHODS.indexOf(method) + 1, SPH_KERNELS.indexOf(kernel)];
+    const n = markers?.length;
+    check(codes[0] > 0 && codes[1] >= 0 && typeof compiledQuirks === "boolean" && Number.isInteger(n) && n > 0
+        && start?.length === n + 1 && list?.length > 0 && [...start, ...list].every(Number.isInteger));
+    const block = [...codes, h, hMultiplier, d0, markerMass, minDistance, xsphEps, ppstPush, ppstPull, diffusionA, afsm, afst, dt,
+        ...vector(periods), Number(compiledQuirks)];
+    check(block.length === 18 && block.every(Number.isFinite));
+    const body = markers.flatMap(m => [...vector(m.position), ...vector(m.velocity), m.density, m.pressure ?? 0,
+        m.viscosity ?? 0, m.code, m.positionDivergence ?? 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    writeVectors(wasm, wasm.mesh_values, block, body, start, list);
+    return n;
+}
+
 // Stateless kernels, equations of state and grid helpers of SphGeneral.cuh in
 // 64-bit arithmetic. Kernel and equation names follow KernelType and EosType.
 // A rejected input or a non-finite result throws a RangeError.
@@ -4955,6 +5001,127 @@ export async function createSph(source) {
                     stressRateOffDiagonal: Array.from(r.slice(7, 10)), volumetricRate: r[10], freeSurface: r[11] === 1,
                     positionDivergence: r[12], courantStep: r[13], accelerationStep: r[14],
                 };
+            });
+        },
+        // Rates of the fluid markers (CfdCalcRHS_D). A marker has position, velocity, density,
+        // pressure, viscosity and code (-1 fluid, 0 wall, 1 solid). The neighbor lists hold the
+        // marker itself first. accelerationStep is Infinity for a fluid marker without acceleration.
+        cfdRates(parameters, markers, neighbors) {
+            const n = cfdWrite(wasm, parameters, markers, neighbors);
+            const out = geometryResult(wasm, wasm.sph_cfd_rates(n));
+            return Array.from({ length: n }, (_, i) => {
+                const r = out.slice(i * 8, i * 8 + 8);
+                return {
+                    acceleration: Array.from(r.slice(0, 3)), densityRate: r[3], freeSurface: r[4] === 1,
+                    positionDivergence: r[5], courantStep: r[6], accelerationStep: r[7],
+                };
+            });
+        },
+        // Correction matrices of the consistent operators (calc_G_Matrix, calc_L_Matrix), row-major.
+        // laplacian is null for a marker without neighbors outside one coordinate plane, where the C++ gives NaN.
+        cfdCorrections(parameters, markers, neighbors) {
+            const n = cfdWrite(wasm, parameters, markers, neighbors);
+            const out = geometryResult(wasm, wasm.sph_cfd_corrections(n));
+            return Array.from({ length: n }, (_, i) => {
+                const r = out.slice(i * 19, i * 19 + 19);
+                return { gradient: Array.from(r.slice(0, 9)), laplacian: r[9] === 1 ? Array.from(r.slice(10, 19)) : null };
+            });
+        },
+        // Shifting velocity of every marker (Calc_Shifting_D), zero for markers that are not fluid.
+        // method is ppst, xsph, ppst_xsph, diffusion or diffusion_xsph. The diffusion methods read
+        // positionDivergence of each marker. compiledQuirks drops the XSPH term of diffusion_xsph,
+        // as the compiled C++ code does.
+        shiftingVelocities(parameters, markers, neighbors) {
+            const n = shiftingWrite(wasm, parameters, markers, neighbors);
+            const out = geometryResult(wasm, wasm.sph_shifting(n));
+            return Array.from({ length: n }, (_, i) => Array.from(out.slice(3 * i, 3 * i + 3)));
+        },
+        // Density of every marker after calcRho_kernel (Shepard sum over the other SPH markers, with
+        // the regularizer 1e-7). Markers that are not SPH markers keep their density.
+        reinitializedDensities(parameters, markers, neighbors) {
+            const n = shiftingWrite(wasm, { method: "ppst", ...parameters }, markers, neighbors);
+            return Array.from(geometryResult(wasm, wasm.sph_density_reinit(n)));
+        },
+        // Host half of rust/web/sph-gpu.mjs: the f32 buffers of sph.wgsl for a fluid state, with
+        // shifting parameters for the shifting kernel. Throws a RangeError for parameters or values
+        // without a usable f32 approximation, and for the consistent operators, which the GPU lacks.
+        gpuPack(parameters, shiftingParameters, markers, neighbors) {
+            const n = markers?.length;
+            check(Number.isInteger(n) && n > 0 && neighbors?.start?.length === n + 1 && neighbors?.list?.length > 0);
+            const { start, list } = neighbors;
+            const head = [...cfdBlock(parameters)];
+            if (shiftingParameters) {
+                const { method = "ppst", compiledQuirks = false } = shiftingParameters;
+                const codes = [SHIFTING_METHODS.indexOf(method) + 1, SPH_KERNELS.indexOf(parameters.kernel ?? "cubic")];
+                check(codes[0] > 0 && typeof compiledQuirks === "boolean");
+                const { xsphEps = 0.5, ppstPush = 3, ppstPull = 1, diffusionA = 1, afsm = 2.9, afst = 2, d0, dt } = shiftingParameters;
+                const { h, hMultiplier = 2, markerMass, minDistance = 0.01, periods = [0, 0, 0] } = parameters;
+                head.push(...codes, h, hMultiplier, d0, markerMass, minDistance, xsphEps, ppstPush, ppstPull, diffusionA, afsm, afst, dt,
+                    ...vector(periods), Number(compiledQuirks));
+                check(head.every(Number.isFinite));
+            }
+            const body = markers.flatMap(m => [...vector(m.position), ...vector(m.velocity), m.density, m.pressure,
+                m.viscosity ?? 0, m.code, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            check([...start, ...list].every(Number.isInteger));
+            writeVectors(wasm, wasm.mesh_values, head, body, start, list);
+            const out = Float32Array.from(geometryResult(wasm, wasm.sph_gpu_pack(n, Boolean(shiftingParameters))));
+            const at = [32, 32 + 4 * n, 32 + 8 * n, 32 + 12 * n];
+            return {
+                count: n, parameters: out.slice(0, at[0]), position: out.slice(at[0], at[1]), velocity: out.slice(at[1], at[2]),
+                rhoPresMu: out.slice(at[2], at[3]), neighbors: out.slice(at[3]),
+            };
+        },
+        // Check a rates readback of sph.wgsl (8 count floats) and return the rates of cfdRates.
+        gpuRates(readback, count) {
+            check(readback?.length >= 8 * count);
+            writeVectors(wasm, wasm.mesh_values, Array.from(readback.subarray(0, 8 * count)));
+            const out = geometryResult(wasm, wasm.sph_gpu_rates(count));
+            return Array.from({ length: count }, (_, i) => {
+                const r = out.slice(i * 8, i * 8 + 8);
+                return {
+                    acceleration: Array.from(r.slice(0, 3)), densityRate: r[3], freeSurface: r[4] === 1,
+                    positionDivergence: r[5], courantStep: r[6], accelerationStep: r[7],
+                };
+            });
+        },
+        // Check a shifting readback of sph.wgsl (4 count floats) and return one velocity per marker.
+        gpuShifts(readback, count) {
+            check(readback?.length >= 4 * count);
+            writeVectors(wasm, wasm.mesh_values, Array.from(readback.subarray(0, 4 * count)));
+            const out = geometryResult(wasm, wasm.sph_gpu_shifts(count));
+            return Array.from({ length: count }, (_, i) => Array.from(out.slice(3 * i, 3 * i + 3)));
+        },
+        // Per-marker kernels of SphFluidDynamics.cu: kernel is "activity" (UpdateActivityD), "euler" (EulerStep_D),
+        // "midpoint" (MidpointStep_D), "inlet" (ApplyInletBoundaryX_D) or "periodicX", "periodicY", "periodicZ".
+        // A marker has position, velocity, density, pressure, viscosity, code and, for the steps, xsph,
+        // acceleration, densityRate and activity. Active domains have inverted, activeMin, activeMax,
+        // extendedMin and extendedMax. The steps need dt. Returns the updated fields of each marker.
+        fluidUpdate(kernel, {
+            eos = "tait", restDensity, soundSpeed, basePressure = 0, dt, time = 0, freeFlowDuration = 0, periodic = [false, false, false],
+            origin = [0, 0, 0], size = [0, 0, 0], min = [0, 0, 0], max = [0, 0, 0], pressureJump = [0, 0, 0], inletVelocity = 0, inletX = 0,
+            activeDomains = null,
+        }, markers) {
+            const op = ["activity", "euler", "midpoint", "inlet", "periodicX", "periodicY", "periodicZ"].indexOf(kernel);
+            const code = ["tait", "isothermal"].indexOf(eos);
+            const n = markers?.length;
+            check(op >= 0 && code >= 0 && Number.isInteger(n) && n > 0 && periodic.length === 3 && periodic.every(p => typeof p === "boolean"));
+            const domains = activeDomains ?? [];
+            const step = op === 1 || op === 2 ? dt : 1;
+            const settings = [code, restDensity, soundSpeed, basePressure, step, time, Number(activeDomains !== null), freeFlowDuration,
+                ...periodic.map(Number), ...vector(origin), ...vector(size), ...vector(min), ...vector(max), ...vector(pressureJump), inletVelocity, inletX,
+                domains.length, ...domains.flatMap(d => [Number(Boolean(d.inverted)), ...vector(d.activeMin), ...vector(d.activeMax),
+                    ...vector(d.extendedMin), ...vector(d.extendedMax)])];
+            const body = markers.flatMap(m => [...vector(m.position), ...vector(m.velocity), m.density, m.pressure, m.viscosity ?? 0, m.code,
+                ...vector(m.xsph ?? [0, 0, 0]), ...vector(m.acceleration ?? [0, 0, 0]), m.densityRate ?? 0, m.activity ?? 1]);
+            writeVectors(wasm, wasm.mesh_values, settings, body);
+            const out = geometryResult(wasm, wasm.sph_dynamics(n, op));
+            const width = out.length / n;
+            return Array.from({ length: n }, (_, i) => {
+                const r = Array.from(out.slice(width * i, width * i + width));
+                if (op === 0) return { activity: r[0], extendedActivity: r[1], velocity: r.slice(2, 5) };
+                if (op <= 2) return { position: r.slice(0, 3), velocity: r.slice(3, 6), density: r[6], pressure: r[7] };
+                if (op === 3) return { position: r.slice(0, 3), velocity: r.slice(3, 6), pressure: r[6] };
+                return { position: r.slice(0, 3), pressure: r[3] };
             });
         },
         // One explicit stress update (TauEulerStep).

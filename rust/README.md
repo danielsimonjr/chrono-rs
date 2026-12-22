@@ -51,7 +51,7 @@ sh rust/package.sh --runtime dist-runtime
 node rust/tests/runtime.mjs dist-runtime
 ```
 
-Deploy the eighteen files together. The entry point `chrono.mjs` imports `loads.mjs` and `image.mjs` at startup. `chrono-net.mjs` holds the network links of `createNetNode` and is not imported by `chrono.mjs`. Particle emission loads `emitter.mjs` on demand. Optional WebGPU acceleration uses `dem-gpu.mjs` and `dem-shader.mjs` for grains and `matrix-gpu.mjs` and `matrix-shader.mjs` for rectangular products. `ray-tracer.mjs` and `rays-shader.mjs` trace the rays of `raySensors`. `render.mjs` holds the [display scenes](#display-scenes). `render-gpu.mjs` draws them with the shaders of `render-shader.mjs` and `render-glsl.mjs`. `controls.mjs` holds their panels, keys and mouse input. Keep `chrono_rs.wasm` and `LICENSE` alongside the modules. Provide your own input files for simulations that load models.
+Deploy the twenty files together. The entry point `chrono.mjs` imports `loads.mjs` and `image.mjs` at startup. `chrono-net.mjs` holds the network links of `createNetNode` and is not imported by `chrono.mjs`. Particle emission loads `emitter.mjs` on demand. Optional WebGPU acceleration uses `dem-gpu.mjs` and `dem-shader.mjs` for grains, `sph-gpu.mjs` and `sph-shader.mjs` for SPH fluid rates and shifting, and `matrix-gpu.mjs` and `matrix-shader.mjs` for rectangular products. `ray-tracer.mjs` and `rays-shader.mjs` trace the rays of `raySensors`. `render.mjs` holds the [display scenes](#display-scenes). `render-gpu.mjs` draws them with the shaders of `render-shader.mjs` and `render-glsl.mjs`. `controls.mjs` holds their panels, keys and mouse input. Keep `chrono_rs.wasm` and `LICENSE` alongside the modules. Provide your own input files for simulations that load models.
 
 With Playwright and Chromium installed, `node rust/tests/runtime-browser.cjs dist-runtime rust/README.md` runs the following browser example and checks the optional imports without a GPU. Set `CHROMIUM_PATH` to use a system Chromium.
 
@@ -6728,6 +6728,40 @@ const next = sph.crmStressStep(parameters, { dt: 1e-4, rateDiagonal, rateOffDiag
 The upstream code writes some constants as `float` literals in 64-bit code and takes two square roots with `sqrtf`.
 The port keeps those single-precision values. `effectiveViscosity` returns the capped value that the upstream
 comment describes. Pass `{ upstream: true }` for the larger-of-two value that the compiled function returns.
+The fluid (CFD) right-hand side has the same shape. `cfdRates(parameters, markers, { start, list })` runs
+CfdCalcRHS_D on every marker and returns the acceleration, density rate, free-surface flag, position divergence and
+the two time-step estimates. `viscosity` is `laminar` or `unilateral`; the upstream system rejects `bilateral` for
+CFD. With `consistentGradient` and `consistentLaplacian` both set, the corrected operators replace the pair rates
+where the stencil passes the upstream checks. `cfdCorrections` returns the matrices G and L (`null` for a marker
+without neighbors outside one coordinate plane, where the C++ gives NaN). As in the C++ code, both matrices pass through `float` before use, and a fluid marker
+without acceleration gets an infinite `accelerationStep`.
+`shiftingVelocities(parameters, markers, neighbors)` gives the shifting velocity of Calc_Shifting_D for `ppst`, `xsph`,
+`ppst_xsph`, `diffusion` and `diffusion_xsph`; the diffusion methods read each marker's `positionDivergence`. The
+compiled `diffusion_xsph` drops its XSPH term; the documented sum of both methods is the default and `compiledQuirks: true` gives the
+compiled result. `reinitializedDensities` gives the Shepard density that calcRho_kernel writes. Upstream the kernel
+only writes when its counter argument is zero, which the solver passes only if the re-initialisation interval is zero.
+`fluidUpdate(kernel, settings, markers)` runs the per-marker kernels of SphFluidDynamics.cu: `activity` (active domains
+and the zombie test outside the fluid box), `euler` and `midpoint` (position, velocity and density with the equation of
+state), `inlet` and `periodicX`, `periodicY`, `periodicZ`. As compiled, the inlet kernel zeroes the pressure of every
+marker with x above `-inletX`: `inletX` is a negative position in a box that is symmetric about x = 0. Upstream has no
+caller of the inlet kernel.
+
+On WebGPU, `gpuSph(sph, parameters, shiftingParameters, markers, neighbors, device)` from `sph-gpu.mjs` runs the
+same fluid rates and shifting in single precision (`sph-shader.mjs`, also the shader of `chrono_gpu::sph::Sph`):
+
+```js
+import { gpuSph } from "./sph-gpu.mjs";
+const gpu = await gpuSph(sph, parameters, { method: "ppst", d0: 0.02, dt: 1e-4 }, markers, { start, list });
+const rates = await gpu.rates();     // the form of cfdRates
+const shifts = await gpu.shifts();   // shifting with the divergence of the last rates, or shifts(divergences)
+gpu.dispose();
+```
+
+The Wasm module packs the buffers and checks the readback (`gpuPack`, `gpuRates`, `gpuShifts`). The consistent operators
+are not available on the GPU and are rejected. A rate is a sum of pair terms that cancel. The shader adds an error of
+some 10 roundings (6e-7) of the sum of their magnitudes. The rounding of the positions to f32 adds more when the state
+is large: a block of 20 spacings has errors of 5e-6 of its largest rate, 2e-5 of its largest acceleration step and 4e-5
+of its largest shift. Choose an origin near the markers.
 `boundaryUpdate(method, problem, parameters, markers, { start, list })` runs the Adami or Holmes
 extrapolation on every boundary marker (`method` is `adami` or `holmes`, `problem` is `cfd` or `crm`) and returns the new
 velocity, density, pressure and stress of each marker. `boundarySupport` returns the kernel support sums that the Holmes
