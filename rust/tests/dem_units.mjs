@@ -62,6 +62,11 @@ assert.equal(sim.countAtOrAbove(0, -0.75), 3);
 assert.throws(() => sim.countAtOrAbove(3, 0), RangeError);
 assert.throws(() => sim.countAtOrAbove(2, NaN), RangeError);
 assert.throws(() => sim.particleRange(-1), RangeError);
+const pair = await createDem(module, { radius: 0.05, mass: 0.1, stiffness: 1e4, damping: 0, gravity: [0, 0, 0],
+    min: [-1, -1, -1], max: [1, 1, 1], particles: [0, 0.09, 0.18, 0.5].map(x => ({ position: [x, 0, 0] })) });
+assert.equal(pair.contactCount(), 0);
+await pair.step(1e-4);
+assert.equal(pair.contactCount(), 2);
 
 // Rejections: zero gravity gives a zero length unit, positions outside the
 // big domain have no owner, and malformed options are range errors.

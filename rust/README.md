@@ -2220,7 +2220,8 @@ rejected. `compiledQuirks` takes the wall compliance of the material law
 from the Poisson ratio of the spheres, as the compiled base class does.
 `local(position).query` gives the coordinates that the C++ height queries
 compare. On a solver, `particleRange(axis)` and `countAtOrAbove(axis,
-value)` answer `GetMaxParticleZ` and `GetNumParticleAboveZ` along any axis.
+value)` answer `GetMaxParticleZ` and `GetNumParticleAboveZ` along any axis,
+and `contactCount()` the touching grain pairs of the last step.
 
 ### Granular solver on WebGPU
 

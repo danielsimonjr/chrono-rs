@@ -21,6 +21,14 @@ impl Dem {
         range
     }
 
+    /// `GetNumContacts`: the grain pairs that touched in the last step, pairs
+    /// of two fixed grains excluded. The C++ solver counts its partner lists,
+    /// which it fills only with friction. Zero before the first step and
+    /// after a checkpoint is loaded.
+    pub fn contact_count(&self) -> usize {
+        self.pair_contacts
+    }
+
     /// The grains whose centre lies at or above `value` (m) along an axis.
     /// Returns `None` without grains, for an axis above 2 or a NaN value.
     pub fn count_at_or_above(&self, axis: usize, value: f64) -> Option<usize> {
@@ -57,5 +65,21 @@ mod tests {
         assert_eq!(d.count_at_or_above(3, 0.), None);
         assert_eq!(d.count_at_or_above(2, f64::NAN), None);
         assert_eq!(d.particle_range(3), None);
+    }
+
+    #[test]
+    fn contacts_count_touching_pairs_of_the_last_step() {
+        let corner = Vec3::new(1., 1., 1.);
+        let mut d = Dem::new(0.05, 0.1, 1e4, 0., Vec3::ZERO, -corner, corner).unwrap();
+        for x in [0., 0.09, 0.18, 0.5] {
+            d.add_particle(Vec3::new(x, 0., 0.), Vec3::ZERO).unwrap();
+        }
+        assert_eq!(d.contact_count(), 0);
+        d.step(1e-4).unwrap();
+        assert_eq!(d.contact_count(), 2);
+        // Two fixed grains do not interact.
+        assert!(d.set_fixed(0, true) && d.set_fixed(1, true));
+        d.step(1e-4).unwrap();
+        assert_eq!(d.contact_count(), 1);
     }
 }

@@ -397,6 +397,10 @@ fn a_packed_lattice_matches_the_cpu() {
             cpu.step(dt).unwrap();
         }
         let (actual, expected) = (state!(grains.state().unwrap()), state!(&cpu));
+        // Every interior grain touches six neighbors.
+        let contacts = grains.state().unwrap().contact_count();
+        assert_eq!(contacts, cpu.contact_count());
+        assert!(contacts >= 3 * 15 * 16 * 16, "{contacts}");
         let n = cpu.particles().len();
         for (field, limit) in limits.into_iter().enumerate() {
             let pick = |v: &[Vec3]| {

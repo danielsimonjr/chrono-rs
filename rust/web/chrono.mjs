@@ -9256,6 +9256,11 @@ function demApi(wasm, gpu, data) {
             check(!busy && !disposed && [0, 1, 2].includes(axis));
             return Array.from(geometryResult(wasm, wasm.dem_particle_range(axis)));
         },
+        // GetNumContacts: touching grain pairs of the last step, in every mode.
+        contactCount() {
+            check(!busy && !disposed);
+            return Number(wasm.dem_contact_count());
+        },
         // GetNumParticleAboveZ and GetNumParticleAboveX: centres at or above.
         countAtOrAbove(axis, value) {
             check(!busy && !disposed && [0, 1, 2].includes(axis) && typeof value === "number" && !Number.isNaN(value));

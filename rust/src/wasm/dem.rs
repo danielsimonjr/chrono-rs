@@ -428,6 +428,12 @@ pub extern "C" fn dem_particle_range(axis: usize) -> usize {
     })
 }
 
+/// Touching grain pairs of the last step.
+#[no_mangle]
+pub extern "C" fn dem_contact_count() -> i64 {
+    SYSTEM.with_borrow(|slot| slot.as_ref().map_or(-1, |sim| sim.contact_count() as i64))
+}
+
 /// Grains at or above a coordinate along an axis, or -1.
 #[no_mangle]
 pub extern "C" fn dem_count_at_or_above(axis: usize, value: f64) -> i64 {

@@ -340,6 +340,9 @@ impl Batch {
                 (dem.mesh_forces[i], dem.mesh_torques[i]) = (*force, *torque);
             }
         }
+        // Each touching pair appears in the lists of both grains.
+        let partners: usize = grains.iter().map(|p| p[19] as usize).sum();
+        dem.pair_contacts = partners / 2;
         for (i, p) in grains.iter().enumerate() {
             // A fixed grain keeps its f64 inputs.
             if !dem.fixed[i] {

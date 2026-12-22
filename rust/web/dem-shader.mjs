@@ -15,7 +15,7 @@ struct Particle {
     velocity: vec4<f32>, // w is nonzero for a fixed grain
     spin: vec4<f32>,
     acceleration: vec4<f32>, // w is the dispatch index within this batch
-    angularAcceleration: vec4<f32>,
+    angularAcceleration: vec4<f32>, // w is the number of touching grains
 }
 
 struct Boundary {
@@ -827,6 +827,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         // Prescribed velocities and spins still drive slip at all contacts.
         var pinned = particles[i];
         pinned.acceleration.w = nextStep;
+        pinned.angularAcceleration.w = f32(found);
         outputParticles[i] = pinned;
         return;
     }
@@ -868,6 +869,6 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     outputParticles[i] = Particle(vec4<f32>(nextPosition, 0.0), vec4<f32>(nextVelocity, 0.0),
                                   vec4<f32>(nextSpin, 0.0), vec4<f32>(acceleration, nextStep),
-                                  vec4<f32>(angularAcceleration, 0.0));
+                                  vec4<f32>(angularAcceleration, f32(found)));
 }
 `;

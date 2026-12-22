@@ -122,6 +122,8 @@ pub struct Dem {
     mesh_torques: Vec<Vec3>,
     trial_boundary_forces: Vec<Vec3>,
     grid: NeighborGrid,
+    // Touching grain pairs of the last step.
+    pair_contacts: usize,
     positions: Vec<Vec3>,
     forces: Vec<Vec3>,
     next: Vec<Particle>,
@@ -196,6 +198,7 @@ impl Dem {
             mesh_torques: Vec::new(),
             trial_boundary_forces: Vec::new(),
             grid: NeighborGrid::default(),
+            pair_contacts: 0,
             positions: Vec::new(),
             forces: Vec::new(),
             next: Vec::new(),
@@ -441,6 +444,7 @@ impl Dem {
             history: &self.history,
             next_history: &mut next_history,
         };
+        let mut pair_contacts = 0;
         for &(i, j) in pairs {
             if self.fixed[i] && self.fixed[j] {
                 continue;
@@ -452,6 +456,7 @@ impl Dem {
             if distance >= diameter {
                 continue;
             }
+            pair_contacts += 1;
             // The grid always returns i < j. Break exact coincidence
             // deterministically with equal and opposite forces along X.
             let normal = if distance == 0. {
@@ -649,6 +654,7 @@ impl Dem {
         std::mem::swap(&mut self.spins, &mut self.trial_spins);
         std::mem::swap(&mut self.previous, &mut self.trial_accelerations);
         self.history = next_history;
+        self.pair_contacts = pair_contacts;
         self.time = time;
         self.wall_forces = reactions;
         translate(&mut self.planes, &mut self.cylinders, &mut self.cones, dt);
