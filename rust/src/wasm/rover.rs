@@ -54,10 +54,7 @@ fn mode(code: u32, wheels: usize, ramp: f64, speed: f64) -> Option<DriveMode> {
     match code {
         0 => Some(DriveMode::Direct),
         1 => Some(DriveMode::Speed { ramp, speed }),
-        2 => Some(DriveMode::DcMotor {
-            stall_torque: vec![300.; wheels],
-            no_load_speed: vec![std::f64::consts::PI; wheels],
-        }),
+        2 => Some(RoverControl::dc_motor_defaults(wheels)),
         _ => None,
     }
 }
