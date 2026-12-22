@@ -74,7 +74,8 @@ fn volume_properties_against_cascade_doc() {
             // OCCT's inertia error shows across the tensor: on IRB…-4 its two
             // rules differ by 8e-5 relative on Ixx and by 1.5e-6 on Iyy,
             // where both miss the port by 6.4e-6. The port's closed forms
-            // and its general integrator agree there within 1e-13 relative,
+            // and its general integrator agreed there within 1e-13 relative
+            // in a one-off check (forcing every face, too slow for a test),
             // so the bound uses the largest spread of the six entries.
             let scale = r[17..23].iter().fold(0f64, |m, x| m.max(x.abs()));
             let spread = (0..6).fold(0f64, |m, k| m.max((r[7 + k] - r[17 + k]).abs()));
