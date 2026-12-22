@@ -2551,6 +2551,14 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 ...vector(line[1]), ...modulationArguments(law), modulo ? 1 : 0));
             return wasm.joint_count() - 1;
         },
+        // ChLinkLockPulley with the belt length held. Each shaft is a world point and a world axis
+        // (C++ shaft frame Z) on its body. The belt runs on the upper tangent of the two radii.
+        addPulley(a, b, { pointA, axisA, pointB, axisB, radiusA, radiusB }) {
+            check(Number.isFinite(radiusA) && Number.isFinite(radiusB));
+            check(wasm.pulley_joint(id(a), id(b), ...vector(pointA), ...vector(axisA),
+                ...vector(pointB), ...vector(axisB), radiusA, radiusB));
+            return wasm.joint_count() - 1;
+        },
         // ChLinkLockPointSpline. point is marker 1 in world axes. The line runs between two
         // points in B's axes. The tolerance is C++'s nearest-point tolerance (default 1e-6).
         addPointSpline(a, b, point, line, tolerance = 1e-6) {

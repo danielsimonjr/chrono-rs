@@ -365,6 +365,7 @@ for (const path of [
     "src/chrono/physics/ChLinkLockLinActuator.h",
     "src/chrono/physics/ChLinkLockTrajectory.h",
     "src/chrono/physics/ChLinkLockPointSpline.h",
+    "src/chrono/physics/ChLinkLockPulley.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));

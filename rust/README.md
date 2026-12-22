@@ -7802,6 +7802,17 @@ and the axis choice copy `ChLine` and `ChVector3::GetDirectionAxesAsX`. Only a s
 `Joint` is `Copy`, so Bezier and path lines need a separate table (open). The
 [replay](tests/joint_marker_lines.rs) covers six scenes and the multipliers and loads of both links.
 
+### Pulley link
+
+`world.addPulley(a, b, {pointA, axisA, pointB, axisB, radiusA, radiusB})` follows `ChLinkLockPulley` for an
+open belt. Each shaft is a world point and axis. The row sets the speeds of the two upper belt tangent points
+along the belt equal, and it places the tangent points again from the body poses at every step. C++ never
+holds the belt length: `ChLinkLockLock::UpdateTime` resets `deltaC.pos` to zero after `ChLinkLockPulley::Update`
+sets it, so the compiled link pulls the tangent points together at the recovery speed. The Rust link holds the
+length, as documented. The [replay](tests/joint_lock_pulley.rs) compares it with a C++ link that restores
+the length in `UpdateTime`. A step fails when the shafts are closer than the radius difference. The enforce-phase
+option is not supported (`Joint::pulley`).
+
 ### Revolute-translational joint
 
 `world.addRevoluteTranslational(a, b, {pivot, axis, point, directionX, directionY, distance})`

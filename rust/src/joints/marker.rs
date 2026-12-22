@@ -131,6 +131,25 @@ pub enum MarkerRule {
     /// ChLinkLockPointSpline. Marker 2 sits at the line point nearest to
     /// marker 1, with X along the tangent. Marker 1 is held on the line.
     PointSpline { line: LineSegment, tolerance: f64 },
+    /// ChLinkLockPulley. The shafts are points and axes in the body axes.
+    /// Marker 1 and marker 2 sit on the upper belt tangent points of the two
+    /// pulleys, re-placed from the body poses at every step, with X along the
+    /// belt. The row holds the belt length: the speeds of the two tangent
+    /// points along the belt are equal.
+    ///
+    /// C++ never holds that length. `ChLinkLockLock::UpdateTime` resets
+    /// `deltaC.pos` to the motion function (zero) after
+    /// `ChLinkLockPulley::Update` sets it to minus the belt length, so the
+    /// compiled link drives the tangent points together at the recovery speed.
+    /// This rule implements the documented constraint.
+    Pulley {
+        shaft_a: Vec3,
+        axis_a: Vec3,
+        shaft_b: Vec3,
+        axis_b: Vec3,
+        radius_a: f64,
+        radius_b: f64,
+    },
 }
 
 /// Marker pair of a ChLinkLock subclass with imposed relative position.
@@ -155,6 +174,28 @@ impl MarkerLink {
                     && self.p2 == Vec3::ZERO
                     && line.is_finite()
                     && law.sample(0.).is_some()
+            }
+            MarkerRule::Pulley {
+                shaft_a,
+                axis_a,
+                shaft_b,
+                axis_b,
+                radius_a,
+                radius_b,
+            } => {
+                self.mask == [true, false, false]
+                    && self.p1 == shaft_a
+                    && self.p2 == shaft_b
+                    && shaft_a.is_finite()
+                    && shaft_b.is_finite()
+                    && axis_a.is_finite()
+                    && axis_b.is_finite()
+                    && axis_a.norm() > 0.
+                    && axis_b.norm() > 0.
+                    && radius_a.is_finite()
+                    && radius_b.is_finite()
+                    && radius_a > 0.
+                    && radius_b > 0.
             }
             MarkerRule::PointSpline { line, tolerance } => {
                 self.mask == [false, true, true]
@@ -222,6 +263,46 @@ impl Joint {
         link.valid().then_some(Self::Marker(link))
     }
 
+    /// ChLinkLockPulley with the belt length held (see `MarkerRule::Pulley`).
+    /// Each shaft is a world point and axis (the Z axis of the C++ shaft
+    /// frame) on its body. `radius_a` and `radius_b` are the pulley radii in
+    /// metres. The step fails when the shafts are closer than the radius
+    /// difference, because no open belt exists then. C++ `SetEnforcePhase`
+    /// is not supported.
+    #[allow(clippy::too_many_arguments)]
+    pub fn pulley(
+        a: usize,
+        b: usize,
+        shaft_a: Vec3,
+        axis_a: Vec3,
+        shaft_b: Vec3,
+        axis_b: Vec3,
+        radius_a: f64,
+        radius_b: f64,
+        bodies: &[Body],
+    ) -> Option<Self> {
+        let (first, second) = pair(a, b, bodies)?;
+        if !(axis_a.is_finite() && axis_b.is_finite() && axis_a.norm() > 0. && axis_b.norm() > 0.) {
+            return None;
+        }
+        let link = MarkerLink {
+            a,
+            b,
+            p1: first.point_to_local(shaft_a),
+            p2: second.point_to_local(shaft_b),
+            mask: [true, false, false],
+            rule: MarkerRule::Pulley {
+                shaft_a: first.point_to_local(shaft_a),
+                axis_a: first.direction_to_local(axis_a).normalized(),
+                shaft_b: second.point_to_local(shaft_b),
+                axis_b: second.direction_to_local(axis_b).normalized(),
+                radius_a,
+                radius_b,
+            },
+        };
+        link.valid().then_some(Self::Marker(link))
+    }
+
     /// ChLinkLockPointSpline. Marker 1 is the world point `point_a` on A.
     /// The line is in B's axes. `tolerance` is the nearest-point tolerance in
     /// metres (C++ default 1e-6). Rows Y and Z hold marker 1 on the line.
@@ -261,8 +342,8 @@ pub(super) fn append(
     }
     let (first, second) = pair(link.a, link.b, previous).ok_or(())?;
     let (qa, qb) = (first.frame().rotation, second.frame().rotation);
-    let r1 = qa.rotate(link.p1);
-    let p = first.position + r1;
+    let mut r1 = qa.rotate(link.p1);
+    let mut p = first.position + r1;
     // Marker 2 offset from body B's center, its axes, the imposed position
     // delta (C++ deltaC.pos) and its time derivative (deltaC_dt.pos).
     let (r2, axes, delta, rate) = match link.rule {
@@ -298,6 +379,35 @@ pub(super) fn append(
                     let v = (after - before) * (1. / (2. * h));
                     [v.x, v.y, v.z]
                 },
+            )
+        }
+        MarkerRule::Pulley {
+            shaft_a,
+            axis_a,
+            shaft_b,
+            axis_b: _,
+            radius_a,
+            radius_b,
+        } => {
+            // ChLinkLockPulley::Update: belt tangent points on the upper side.
+            let s1 = first.position + qa.rotate(shaft_a);
+            let s2 = second.position + qb.rotate(shaft_b);
+            let z1 = qa.rotate(axis_a).normalized();
+            let across = s2 - s1;
+            let d21 = across - z1 * z1.dot(across);
+            let dir = d21.normalized();
+            let gamma = ((radius_a - radius_b) / d21.norm()).acos();
+            let upper = dir * gamma.cos() + z1.cross(dir) * gamma.sin();
+            let up1 = s1 + upper * radius_a;
+            let up2 = s1 + d21 + upper * radius_b;
+            r1 = up1 - first.position;
+            p = up1;
+            let belt = up2 - up1;
+            (
+                up2 - second.position,
+                [belt.normalized(), Vec3::ZERO, Vec3::ZERO],
+                [-belt.norm(), 0., 0.],
+                [0.; 3],
             )
         }
         MarkerRule::PointSpline { line, tolerance } => {

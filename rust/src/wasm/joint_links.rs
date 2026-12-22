@@ -132,3 +132,44 @@ pub extern "C" fn point_spline_joint(
         true
     })
 }
+
+/// ChLinkLockPulley with the belt length held. Shaft A is the world point
+/// (ax, ay, az) with axis (dax, day, daz) on body A, shaft B likewise on body B.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn pulley_joint(
+    a: usize,
+    b: usize,
+    ax: f64,
+    ay: f64,
+    az: f64,
+    dax: f64,
+    day: f64,
+    daz: f64,
+    bx: f64,
+    by: f64,
+    bz: f64,
+    dbx: f64,
+    dby: f64,
+    dbz: f64,
+    radius_a: f64,
+    radius_b: f64,
+) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        let Some(joint) = Joint::pulley(
+            a,
+            b,
+            Vec3::new(ax, ay, az),
+            Vec3::new(dax, day, daz),
+            Vec3::new(bx, by, bz),
+            Vec3::new(dbx, dby, dbz),
+            radius_a,
+            radius_b,
+            world.bodies(),
+        ) else {
+            return false;
+        };
+        world.joints.push(joint);
+        true
+    })
+}

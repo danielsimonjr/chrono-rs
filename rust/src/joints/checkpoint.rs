@@ -221,6 +221,21 @@ impl Joint {
                         }
                         w.u8(u8::from(modulo))
                     }
+                    MarkerRule::Pulley {
+                        shaft_a,
+                        axis_a,
+                        shaft_b,
+                        axis_b,
+                        radius_a,
+                        radius_b,
+                    } => {
+                        w.u8(3)?;
+                        for v in [shaft_a, axis_a, shaft_b, axis_b] {
+                            w.vec3(v)?;
+                        }
+                        w.f64(radius_a)?;
+                        w.f64(radius_b)
+                    }
                     MarkerRule::PointSpline { line, tolerance } => {
                         w.u8(2)?;
                         w.vec3(line.a)?;
@@ -426,6 +441,14 @@ impl Joint {
                             modulo,
                         }
                     }
+                    3 => MarkerRule::Pulley {
+                        shaft_a: r.vec3()?,
+                        axis_a: r.vec3()?,
+                        shaft_b: r.vec3()?,
+                        axis_b: r.vec3()?,
+                        radius_a: r.f64()?,
+                        radius_b: r.f64()?,
+                    },
                     2 => MarkerRule::PointSpline {
                         line: LineSegment {
                             a: r.vec3()?,
