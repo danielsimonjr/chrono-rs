@@ -24,6 +24,7 @@ impl System {
         dt: f64,
         stepper: ExplicitStepper,
     ) -> Result<ExplicitReport, Error> {
+        self.step_failure = None;
         let report = self.advance_explicit(dt, stepper, None)?;
         Ok(ExplicitReport {
             solve_calls: report.solve_calls,
@@ -40,6 +41,7 @@ impl System {
         stepper: ExplicitStepper,
         projection: Projection,
     ) -> Result<ProjectedReport, Error> {
+        self.step_failure = None;
         let limit = projection.solver.max_iterations;
         if !projection.valid()
             || limit > 100_000

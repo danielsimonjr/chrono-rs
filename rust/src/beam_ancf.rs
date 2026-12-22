@@ -11,9 +11,11 @@
 //! - `ChMaterialBeamANCF.cpp` (`Calc_D0_Dv`, `D0(4) = G.y * k1` and `D0(5) = G.x * k2`) pairs the
 //!   shear correction factor `k1` (documented along the beam local y axis) with the shear modulus of
 //!   the xz plane and `k2` (local z axis) with the shear modulus of the xy plane. `Calc_E_eps` of the same
-//!   class pairs `k1` with `G_xy` and `k2` with `G_xz`, as the documentation says. This port uses the
-//!   documented pairing everywhere: `D0 = (E_x, E_y, E_z, G_yz, k2 G_xz, k1 G_xy)`. The results are
+//!   class pairs `k1` with `G_xy` and `k2` with `G_xz`, as the documentation says. By default this port uses
+//!   the documented pairing everywhere: `D0 = (E_x, E_y, E_z, G_yz, k2 G_xz, k1 G_xy)`. The results are
 //!   the same as Chrono's for `k1 == k2`; for `k1 != k2` the entries `D0(4)` and `D0(5)` differ.
+//!   [`MaterialBeamAncf::with_shear_pairing`] with [`ShearPairing::Chrono`] gives `D0` as the compiled class
+//!   computes it, `(E_x, E_y, E_z, G_yz, k1 G_xz, k2 G_xy)`; the element fixtures of the beams use it.
 //! - Chrono divides by `k = 1 - nu_23 nu_32 - nu_12 nu_21 - nu_13 nu_31 - nu_12 nu_23 nu_31 -
 //!   nu_21 nu_32 nu_13` and by `delta` of `Calc_E_eps_Nu` without a check. A material with `k <= 0` or
 //!   `delta <= 0` (for example an isotropic one with `nu = 0.5`, where `k = 0`) gives infinite entries
@@ -31,10 +33,23 @@ use crate::ancf_core::solid::{
 pub use crate::ancf_core::Error;
 use std::sync::Arc;
 
+/// Which shear correction factor scales which shear modulus in `D0(4)` and `D0(5)`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShearPairing {
+    /// As documented: `k1` acts along the local y axis and scales `G_xy`, `k2` acts along z and scales `G_xz`.
+    #[default]
+    Documented,
+    /// As `Calc_D0_Dv` of the compiled class: `D0(4) = G_xz k1` and `D0(5) = G_xy k2`.
+    Chrono,
+}
+
 /// Beam material `ChMaterialBeamANCF`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MaterialBeamAncf {
     density: f64,
+    shear_moduli: [f64; 3],
+    shear_factors: [f64; 2],
+    pairing: ShearPairing,
     d0: [f64; 6],
     dv: [[f64; 3]; 3],
     e_eps: [[f64; 6]; 6],
@@ -123,11 +138,32 @@ impl MaterialBeamAncf {
         e_eps_nu[3][1] = e[2] * (nu[2] + nu[1] * nu[0] * e[1] / e[0]) / delta;
         Ok(Self {
             density,
+            shear_moduli: g,
+            shear_factors: [k1, k2],
+            pairing: ShearPairing::Documented,
             d0,
             dv,
             e_eps,
             e_eps_nu,
         })
+    }
+
+    /// The material with `D0(4)` and `D0(5)` paired as selected. `Dv` and `E_eps` do not depend on the pairing.
+    pub fn with_shear_pairing(mut self, pairing: ShearPairing) -> Self {
+        let (g, [k1, k2]) = (self.shear_moduli, self.shear_factors);
+        let (xz, xy) = match pairing {
+            ShearPairing::Documented => (g[1] * k2, g[0] * k1),
+            ShearPairing::Chrono => (g[1] * k1, g[0] * k2),
+        };
+        self.d0[4] = xz;
+        self.d0[5] = xy;
+        self.pairing = pairing;
+        self
+    }
+
+    /// The pairing of the shear factors in `D0`.
+    pub fn shear_pairing(&self) -> ShearPairing {
+        self.pairing
     }
 
     /// Density.

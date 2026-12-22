@@ -20,7 +20,11 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
-fn resolve<'a>(part: &Object, key: &str, parts: &BTreeMap<&str, &'a str>) -> Option<&'a str> {
+pub(super) fn resolve<'a>(
+    part: &Object,
+    key: &str,
+    parts: &BTreeMap<&str, &'a str>,
+) -> Option<&'a str> {
     let name = part.string(key)?;
     if name.is_empty() || name.contains('\0') {
         return None;
@@ -148,18 +152,20 @@ impl SuspensionSpec {
     }
 }
 
-enum Mount {
+pub(super) enum Mount {
     Main(Option<usize>),
     ArticulatedFront,
     ArticulatedRear,
     WalkingRear(Option<Vec3>),
 }
 
-fn axle<B>(
+/// Parse one axle entry. `absent` gives the brake of an axle without brake files, for a trailer without brakes.
+pub(super) fn axle<B>(
     part: &Object,
     parts: &BTreeMap<&str, &str>,
     mount: Mount,
     brake: fn(&str) -> Option<B>,
+    absent: Option<fn() -> B>,
 ) -> Option<AxleSpec<B>> {
     let (steering_index, chassis_index) = match mount {
         Mount::Main(link) => (link.map_or(-1., |i| i as f64), -1.),
@@ -295,10 +301,18 @@ fn axle<B>(
         location: part.vector("Suspension Location")?,
         wheels,
         dual,
-        brakes: [
-            brake(input("Left Brake Input File")?)?,
-            brake(input("Right Brake Input File")?)?,
-        ],
+        brakes: match absent {
+            Some(none)
+                if !part.contains("Left Brake Input File")
+                    && !part.contains("Right Brake Input File") =>
+            {
+                [none(), none()]
+            }
+            _ => [
+                brake(input("Left Brake Input File")?)?,
+                brake(input("Right Brake Input File")?)?,
+            ],
+        },
     })
 }
 
@@ -510,7 +524,7 @@ impl<D> MultiAxleDefinition<D> {
                 -1. => None,
                 value => Some(index(value, steering.len())?),
             };
-            axles.push(axle(entry, parts, Mount::Main(link), brake_part)?);
+            axles.push(axle(entry, parts, Mount::Main(link), brake_part, None)?);
             steering_indices.push(link);
         }
         let wheelbase = root.number_or(
@@ -576,9 +590,9 @@ impl WalkingBeamSpec {
         let drive = root.object("Driveline")?;
         let (line, wheels) = shaft_line(resolve(drive, "Input File", parts)?)?;
         let axles = vec![
-            axle(front, parts, Mount::Main(Some(0)), brake_part)?,
-            axle(middle, parts, Mount::WalkingRear(inertia), brake_part)?,
-            axle(last, parts, Mount::WalkingRear(inertia), brake_part)?,
+            axle(front, parts, Mount::Main(Some(0)), brake_part, None)?,
+            axle(middle, parts, Mount::WalkingRear(inertia), brake_part, None)?,
+            axle(last, parts, Mount::WalkingRear(inertia), brake_part, None)?,
         ];
         let spacing = axles[0].location.x - (main.rear.x - rear.front?.x + axles[2].location.x);
         let result = Self {
@@ -643,8 +657,8 @@ impl<D, B> VehicleDefinition<D, B> {
             (Mount::Main(Some(0)), Mount::Main(None))
         };
         let axles = [
-            axle(front, parts, front_mount, brake)?,
-            axle(rear, parts, rear_mount, brake)?,
+            axle(front, parts, front_mount, brake, None)?,
+            axle(rear, parts, rear_mount, brake, None)?,
         ];
         // Compare suspension mounts in the main chassis frame at zero yaw.
         let rear_origin = match &steering {

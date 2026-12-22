@@ -1,5 +1,5 @@
 // Replay of the element records of the compact-shape ANCF fixtures through WebAssembly; the record layouts
-// are described in common/solid_replay.rs. Every record is compared as a whole,
+// are described in common/solid_replay.rs (codes 13 and 14 belong to the bricks). Every record is compared as a whole,
 // max|a - b| <= tolerance max(1, max|expected|, scale), where scale is the largest internal force of the case.
 import assert from "node:assert/strict";
 import { check, matVec, maxAbs, probe, rows } from "./replay.mjs";
@@ -103,6 +103,20 @@ export async function replayElements(url, cls) {
                 check(`case ${id} point`, e.point(x, [r[1], r[2], 0]), r.slice(3, 6), 0, TOLERANCE);
                 check(`case ${id} velocity`, e.point(v, [r[1], r[2], 0]), r.slice(6, 9), 0, TOLERANCE);
                 check(`case ${id} normal`, e.normal(x, r[1], r[2]), r.slice(9, 12), 0, TOLERANCE);
+                break;
+            }
+            case 13: {
+                const [x] = states[`${id},0,2`];
+                const volume = elements[id][0].load(x, r.slice(1, 4), r.slice(4, 10), { volume: true });
+                check("Qi", volume.generalizedForce, r.slice(10, 10 + n), 0, TOLERANCE);
+                check("detJ", [volume.jacobian], r.slice(10 + n, 11 + n), 0, TOLERANCE);
+                break;
+            }
+            case 14: {
+                const [x, v] = states[`${id},0,2`];
+                const e = elements[id][0];
+                check(`case ${id} point`, e.point(x, r.slice(1, 4)), r.slice(4, 7), 0, TOLERANCE);
+                check(`case ${id} velocity`, e.point(v, r.slice(1, 4)), r.slice(7, 10), 0, TOLERANCE);
                 break;
             }
             default:

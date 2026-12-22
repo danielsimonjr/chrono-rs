@@ -26,6 +26,7 @@ mod balancer;
 mod json;
 mod simple;
 mod tandem;
+mod trailer;
 mod walking;
 mod xwd;
 pub use balancer::{Balancer, BalancerSpec};
@@ -34,6 +35,7 @@ pub use tandem::{
     MultiAxleAssembly, MultiAxleDefinition, MultiAxleSpec, MultiAxleVehicle, XwdVehicle,
     XwdVehicleSpec,
 };
+pub use trailer::{TrailerAssembly, TrailerSpec};
 pub use walking::{WalkingBeamSpec, WalkingBeamVehicle};
 pub use xwd::XwdDrive;
 

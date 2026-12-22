@@ -115,6 +115,17 @@ impl From<DeviceError> for Error {
     }
 }
 
+impl From<chrono_rs::rays::device::Error> for Error {
+    fn from(error: chrono_rs::rays::device::Error) -> Self {
+        use chrono_rs::rays::device::Error as Rays;
+        match error {
+            Rays::Range(what) | Rays::Size(what) => Self::InvalidInput(what),
+            Rays::Input => Self::InvalidInput("sensor exposure"),
+            Rays::NonFinite => Self::NonFinite,
+        }
+    }
+}
+
 impl From<wgpu::Error> for Error {
     fn from(error: wgpu::Error) -> Self {
         match error {
@@ -254,10 +265,17 @@ impl Gpu {
 
     /// Queue a write that precedes the next submission. The offset is in bytes.
     pub fn write(&self, buffer: &wgpu::Buffer, offset: u64, data: &[f32]) -> Result<(), Error> {
-        self.scope(|| {
-            self.queue
-                .write_buffer(buffer, offset, &f32_to_bytes([data]))
-        })
+        self.write_bytes(buffer, offset, &f32_to_bytes([data]))
+    }
+
+    /// Like [Gpu::write], for any data. The length must be a multiple of 4.
+    pub fn write_bytes(
+        &self,
+        buffer: &wgpu::Buffer,
+        offset: u64,
+        data: &[u8],
+    ) -> Result<(), Error> {
+        self.scope(|| self.queue.write_buffer(buffer, offset, data))
     }
 
     /// Compile a kernel once per device.
