@@ -544,6 +544,23 @@ fn insert<T>(list: &mut Vec<(String, T)>, name: String, value: T, at: &At, what:
     }
 }
 
+/// `ChParserYAML::ReadFrameAcceleration` of a `simulation` block.
+pub(super) fn read_frame_acceleration(sim: &At) -> Res<Option<FrameAcceleration>> {
+    let Some(f) = sim.opt("frame_acceleration") else {
+        return Ok(None);
+    };
+    let direction = vec3_key(&f, "direction")?;
+    let function = f.must("function")?;
+    let length = direction.norm();
+    if length.is_nan() || length <= 0. {
+        return Err(f.error("the direction has no length"));
+    }
+    Ok(Some(FrameAcceleration {
+        direction: unit_or_x(direction),
+        function: read_function(&function, true)?,
+    }))
+}
+
 pub(super) fn string_key(a: &At, key: &str) -> Res<String> {
     a.must(key)?.string()
 }
@@ -1099,18 +1116,7 @@ impl MbsDescription {
             if let Some(v) = sim.opt("gravity") {
                 d.sim.gravity = read_vec3(&v)?;
             }
-            if let Some(f) = sim.opt("frame_acceleration") {
-                let direction = vec3_key(&f, "direction")?;
-                let function = f.must("function")?;
-                let length = direction.norm();
-                if length.is_nan() || length <= 0. {
-                    return Err(f.error("the direction has no length"));
-                }
-                d.sim.frame_acceleration = Some(FrameAcceleration {
-                    direction: unit_or_x(direction),
-                    function: read_function(&function, true)?,
-                });
-            }
+            d.sim.frame_acceleration = read_frame_acceleration(&sim)?;
             if let Some(nt) = sim.opt("num_threads") {
                 for (i, key) in ["chrono", "collision", "eigen", "pardiso"]
                     .iter()

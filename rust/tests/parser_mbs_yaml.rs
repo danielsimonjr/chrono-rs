@@ -6,6 +6,7 @@
 //! Values copied from the file are bit-equal in practice; the bound is for the
 //! rotations that the parser derives with trigonometric functions.
 use chrono_rs::mbs_yaml::description::MbsDescription;
+use chrono_rs::mbs_yaml::fsi::FsiDescription;
 use chrono_rs::mbs_yaml::vehicle::{VehicleDescription, WheelRigDescription};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -85,6 +86,16 @@ files! {
     "data/yaml/fsi/wave_tank/mbs.yaml" => "data/yaml/fsi/wave_tank/mbs.yaml",
     "data/yaml/fsi/wave_tank/mbs_model.yaml" => "data/yaml/fsi/wave_tank/mbs_model.yaml",
     "data/yaml/fsi/wave_tank/mbs_solver.yaml" => "data/yaml/fsi/wave_tank/mbs_solver.yaml",
+    "data/yaml/fsi/baffle_flow/fsi_baffle_flow.yaml" => "data/yaml/fsi/baffle_flow/fsi_baffle_flow.yaml",
+    "data/yaml/fsi/cylinder_drop/fsi_cylinder_drop.yaml" => "data/yaml/fsi/cylinder_drop/fsi_cylinder_drop.yaml",
+    "data/yaml/fsi/dam_break/fsi_dam_break.yaml" => "data/yaml/fsi/dam_break/fsi_dam_break.yaml",
+    "data/yaml/fsi/flexible_cable/fsi_flexible_cable_cfd.yaml" => "data/yaml/fsi/flexible_cable/fsi_flexible_cable_cfd.yaml",
+    "data/yaml/fsi/flexible_cable/fsi_flexible_cable_crm.yaml" => "data/yaml/fsi/flexible_cable/fsi_flexible_cable_crm.yaml",
+    "data/yaml/fsi/flexible_cable_shaking_tank/fsi_flexible_cable_shaking_tank.yaml" => "data/yaml/fsi/flexible_cable_shaking_tank/fsi_flexible_cable_shaking_tank.yaml",
+    "data/yaml/fsi/sphere_decay/fsi_sphere_decay.yaml" => "data/yaml/fsi/sphere_decay/fsi_sphere_decay.yaml",
+    "data/yaml/fsi/sphere_drop/fsi_sphere_drop.yaml" => "data/yaml/fsi/sphere_drop/fsi_sphere_drop.yaml",
+    "data/yaml/fsi/sphere_regular_waves/fsi_sphere_regular_waves.yaml" => "data/yaml/fsi/sphere_regular_waves/fsi_sphere_regular_waves.yaml",
+    "data/yaml/fsi/wave_tank/fsi_wave_tank.yaml" => "data/yaml/fsi/wave_tank/fsi_wave_tank.yaml",
     "rust/tests/parser-mbs-sim.yaml" => "rust/tests/parser-mbs-sim.yaml",
     "rust/tests/parser-mbs-model.yaml" => "rust/tests/parser-mbs-model.yaml",
     "rust/tests/parser-mbs-solver.yaml" => "rust/tests/parser-mbs-solver.yaml",
@@ -150,12 +161,14 @@ fn rows_of(kind: &str, label: &str) -> Result<Vec<(String, String)>, String> {
     let folder = label.rsplit_once('/').map_or("", |(f, _)| f);
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
     // The caller reads the files: the YAML files of the same folder come from the
-    // embedded list, the JSON files of the data folder from the disk.
+    // embedded list, the fluid files of an FSI wrapper and the JSON files of the data
+    // folder from the disk.
     let read = |name: &str| {
         FILES
             .iter()
             .find(|(l, _)| *l == format!("{folder}/{name}"))
             .map(|(_, t)| (*t).to_owned())
+            .or_else(|| std::fs::read_to_string(format!("{root}/{folder}/{name}")).ok())
             .or_else(|| std::fs::read_to_string(format!("{root}/{name}")).ok())
     };
     let exists = |name: &str| std::path::Path::new(&format!("{root}/{name}")).is_file();
@@ -166,13 +179,18 @@ fn rows_of(kind: &str, label: &str) -> Result<Vec<(String, String)>, String> {
         "wheelrig" => WheelRigDescription::load(text(label), &read, folder, &exists)
             .map(|d| d.rows().0)
             .map_err(|e| e.to_string()),
+        "fsi" => FsiDescription::load(text(label), &read, folder, &exists)
+            .map(|d| d.rows().0)
+            .map_err(|e| e.to_string()),
         _ => describe(kind, label).map(|d| d.rows().0),
     }
 }
 
 fn kind_of(label: &str) -> &'static str {
     let name = label.rsplit('/').next().unwrap();
-    if name == "vehicle.yaml" || name.starts_with("parser-vehicle-sim") {
+    if name.starts_with("fsi_") {
+        "fsi"
+    } else if name == "vehicle.yaml" || name.starts_with("parser-vehicle-sim") {
         "vehicle"
     } else if name.contains("wheel_rig")
         || name.contains("wheel_suspension_rig")
@@ -241,10 +259,15 @@ fn every_file_matches_the_members_of_the_cpp_parser() {
         // The reference library has no HDF5 writer. The C++ reader then turns an HDF5
         // request into no output, with the default mode and rate. The description keeps
         // the request of the file; apply the same rule to compare.
-        if ours.get("output.format").is_some_and(|f| f == "HDF5") {
-            ours.insert("output.format".into(), "NONE".into());
-            ours.insert("output.mode".into(), "FRAMES".into());
-            ours.insert("output.fps".into(), "100".into());
+        for prefix in ["", "fsi."] {
+            if ours
+                .get(&format!("{prefix}output.format"))
+                .is_some_and(|f| f == "HDF5")
+            {
+                ours.insert(format!("{prefix}output.format"), "NONE".into());
+                ours.insert(format!("{prefix}output.mode"), "FRAMES".into());
+                ours.insert(format!("{prefix}output.fps"), "100".into());
+            }
         }
         let theirs: BTreeMap<&str, &str> = rows.iter().copied().collect();
         assert_eq!(theirs.len(), rows.len(), "{label}: repeated row paths");
@@ -320,4 +343,57 @@ fn keys_that_the_cpp_never_reads_are_reported_not_rejected() {
             model.notes
         );
     }
+}
+
+#[test]
+fn fsi_wrappers_that_the_cpp_rejects_are_rejected_here() {
+    let base =
+        text("data/yaml/fsi/flexible_cable_shaking_tank/fsi_flexible_cable_shaking_tank.yaml");
+    let folder = "data/yaml/fsi/flexible_cable_shaking_tank";
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+    let fluid = std::cell::Cell::new("type: SPH\n");
+    let read = |name: &str| match name {
+        "bad_fluid.yaml" => Some(fluid.get().to_owned()),
+        _ => std::fs::read_to_string(format!("{root}/{folder}/{name}")).ok(),
+    };
+    let load = |t: &str| FsiDescription::load(t, &read, folder, &|_| false);
+    let accepted = load(base).expect("the wrapper as written");
+    assert_eq!(accepted.meshes[0].bce_pattern_1d, "STAR");
+    assert!(accepted.frame_acceleration.is_some());
+    for (from, to, needle) in [
+        ("type: FSI", "type: MBS", "not of type FSI"),
+        (
+            "bce_pattern_1D: STAR",
+            "bce_pattern_1D: RING",
+            "1-D BCE pattern",
+        ),
+        (
+            "remove_center: false",
+            "bce_pattern_2D: SIDE",
+            "2-D BCE pattern",
+        ),
+        (
+            "node_directions: NONE",
+            "node_directions: SOME",
+            "node directions",
+        ),
+        ("  time_step: 1e-4\n", "", "time_step"),
+        ("chrono-version: 11.0", "chrono-version: 9.0", "version"),
+        (
+            "    - name: cable\n",
+            "    - bce_pattern_2D: INWARD\n",
+            "name",
+        ),
+    ] {
+        assert!(base.contains(from), "{from}");
+        let error = load(&base.replacen(from, to, 1)).unwrap_err().to_string();
+        assert!(error.contains(needle), "{needle}: {error}");
+    }
+    let wrapper = base.replacen("fluid: \"sph.yaml\"", "fluid: \"bad_fluid.yaml\"", 1);
+    assert!(load(&wrapper).is_ok());
+    fluid.set("type: LBM\n");
+    let error = load(&wrapper).unwrap_err().to_string();
+    assert!(error.contains("not a known fluid"), "{error}");
+    let missing = base.replacen("mbs:   \"mbs.yaml\"", "mbs:   \"none.yaml\"", 1);
+    assert!(load(&missing).is_err());
 }

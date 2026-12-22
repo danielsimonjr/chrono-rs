@@ -4,6 +4,7 @@
 pub mod build;
 pub mod cable;
 pub mod description;
+pub mod fsi;
 mod syntax;
 pub mod utils;
 pub mod vehicle;

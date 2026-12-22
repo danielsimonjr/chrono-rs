@@ -373,12 +373,14 @@ fn motion_state(spatial: bool) -> usize {
 /// Read one multibody YAML document into the typed description and list it as rows.
 ///
 /// INPUT holds `kind NUL reference NUL label NUL text`, followed by `NUL name NUL text`
-/// for every file that the document names. `kind` is `wrapper`, `model` or `solver`.
+/// for every file that the document names. `kind` is `wrapper`, `model`, `solver`,
+/// `vehicle`, `wheelrig` or `fsi`.
 /// A name in the catalog is a file that exists. On return INPUT holds `ok` or `error`
 /// on its first line, then one `path,value` row per line, then `!note,text` and
 /// `!ignored,path` lines. The result is the byte length of INPUT, or 0 for bad input.
 fn describe() -> Option<String> {
     use crate::mbs_yaml::description::MbsDescription;
+    use crate::mbs_yaml::fsi::FsiDescription;
     use crate::mbs_yaml::vehicle::{VehicleDescription, WheelRigDescription};
     INPUT.with_borrow(|input| {
         if input.len() > 4 * 1024 * 1024 {
@@ -412,6 +414,8 @@ fn describe() -> Option<String> {
                 .map(|d| (d.rows(), d.mbs.notes, d.mbs.ignored)),
             "wheelrig" => WheelRigDescription::load(text, &read, reference, &exists)
                 .map(|d| (d.rows(), d.mbs.notes, d.mbs.ignored)),
+            "fsi" => FsiDescription::load(text, &read, reference, &exists)
+                .map(|d| (d.rows(), d.notes, d.ignored)),
             _ => return None,
         };
         Some(match result {
