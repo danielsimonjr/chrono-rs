@@ -576,6 +576,7 @@ tapered-frames.csv	tapered-fpm		tapered-frames.csv
 tapered-lumped.csv	tapered-fpm		tapered-lumped.csv
 tdpf-heave.csv	tdpf-heave	?	-
 tdpf-rm3.csv	tdpf-rm3	?	-
+terrain-random-surface.csv	terrain-random-surface		terrain-random-surface.csv
 thermal-element.csv	thermal-element		thermal-element.csv
 thermal-implicit.csv	thermal-implicit		thermal-implicit.csv
 thermal-prescribed.csv	thermal-prescribed		thermal-prescribed.csv

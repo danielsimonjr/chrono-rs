@@ -8891,6 +8891,71 @@ export async function createSoilNode(source, options) {
     };
 }
 
+// RandomSurfaceTerrain: an ISO 8608 lane from X = 0 to floor(length) on a
+// plane at `height`. `preset` is a SurfaceType name or index; otherwise give
+// `unevenness` (m^3, with `waviness`) or `iri` (mm/m). Lengths are metres.
+const RANDOM_SURFACE_PRESETS = ["FLAT", "ISO8608_A_NOCORR", "ISO8608_B_NOCORR", "ISO8608_C_NOCORR",
+    "ISO8608_D_NOCORR", "ISO8608_E_NOCORR", "ISO8608_F_NOCORR", "ISO8608_G_NOCORR", "ISO8608_H_NOCORR",
+    "ISO8608_A_CORR", "ISO8608_B_CORR", "ISO8608_C_CORR", "ISO8608_D_CORR", "ISO8608_E_CORR",
+    "MAJOR_ROAD_ASPHALTIC_CONCRETE", "MAJOR_ROAD_CONCRETE", "MAIN_ROAD_ASPHALTIC_CONCRETE_ON_PAVEMENT",
+    "MAIN_ROAD_ASPHALTIC_CONCRETE", "TRACK_TILED_CONCRETE_PAVEMENT"];
+
+export async function createRandomSurfaceTerrain(source, options = {}) {
+    check(options && typeof options === "object" && !Array.isArray(options) &&
+        Object.keys(options).every(k => ["length", "width", "height", "friction", "compiledQuirks"].includes(k)));
+    const { length = 300, width = 5, height = 0, friction = 0.8, compiledQuirks = false } = options;
+    check(typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    check(wasm.random_surface_new(length, width, height, friction));
+    check(wasm.random_surface_compiled_quirks(compiledQuirks));
+    const generate = spec => {
+        check(spec && typeof spec === "object" && !Array.isArray(spec));
+        const { trackWidth = 2, correlation = true } = spec;
+        check(typeof correlation === "boolean");
+        if (spec.preset !== undefined) {
+            const preset = typeof spec.preset === "string" ? RANDOM_SURFACE_PRESETS.indexOf(spec.preset) : spec.preset;
+            check(Number.isInteger(preset) && preset >= 0 && preset < RANDOM_SURFACE_PRESETS.length);
+            check(wasm.random_surface_preset(preset, trackWidth));
+        } else if (spec.iri !== undefined) {
+            check(wasm.random_surface_initialize_iri(spec.iri, trackWidth, correlation));
+        } else {
+            const { unevenness, waviness = 2 } = spec;
+            check(wasm.random_surface_initialize(unevenness, waviness, trackWidth, correlation));
+        }
+    };
+    return {
+        // `{preset}`, `{unevenness, waviness}` or `{iri}`, with optional
+        // `trackWidth` and `correlation`, as the three Initialize overloads.
+        initialize(spec) {
+            generate(spec);
+        },
+        summary() {
+            const [lines, rms, iri, fftSize, nodes, friction] = geometryResult(wasm, wasm.random_surface_summary());
+            return { lines, rms, iri: Number.isNaN(iri) ? undefined : iri, fftSize, nodes, friction };
+        },
+        query(x, y) {
+            const [height, ...normal] = geometryResult(wasm, wasm.random_surface_query(x, y));
+            return { height, normal };
+        },
+        mesh() {
+            const data = geometryResult(wasm, wasm.random_surface_mesh());
+            const [nv, nf] = data;
+            const v = data.subarray(2, 2 + 6 * nv);
+            return {
+                vertices: Array.from({ length: nv }, (_, i) => Array.from(v.subarray(6 * i, 6 * i + 3))),
+                normals: Array.from({ length: nv }, (_, i) => Array.from(v.subarray(6 * i + 3, 6 * i + 6))),
+                faces: Array.from({ length: nf }, (_, i) => Array.from(data.subarray(2 + 6 * nv + 3 * i, 5 + 6 * nv + 3 * i))),
+            };
+        },
+        // Boundary knots as [left, right] point pairs.
+        curves() {
+            const data = geometryResult(wasm, wasm.random_surface_curves());
+            return Array.from({ length: data.length / 6 }, (_, i) =>
+                [Array.from(data.subarray(6 * i, 6 * i + 3)), Array.from(data.subarray(6 * i + 3, 6 * i + 6))]);
+        },
+    };
+}
+
 function demMaterial(material) {
     check(material !== null && typeof material === "object");
     const values = [material.young, material.poisson, material.restitution];

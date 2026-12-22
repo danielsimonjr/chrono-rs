@@ -529,6 +529,7 @@ for (const path of [
     "src/chrono_vehicle/wheeled_vehicle/tire/Pac02Tire.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/ChRigidTire.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/RigidTire.h",
+    "src/chrono_vehicle/terrain/RandomSurfaceTerrain.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));

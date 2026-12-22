@@ -2934,6 +2934,23 @@ Run these examples from the extracted package.
 - `node wheel.mjs chrono_rs.wasm wheel.bin > wheel.csv` records a bouncing and braking wheel. Use a fresh checkpoint filename. From the repository root, run `cargo run --locked --example wheel -- path/to/wheel.bin path/to/wheel.csv` to compare all 241 samples and resume from the WebAssembly checkpoint mid-braking.
 - `node rolling-road.mjs > rolling-road.csv` drives four wheels on two generic rigid suspensions through the HMMWV shaft powertrain and then brakes while crossing a low-friction strip. A longitudinal guide holds the chassis at a fixed height. The example checks the tire impulse against the change in speed and replays a checkpoint on the strip.
 
+### Random road surfaces
+
+`createRandomSurfaceTerrain(source, {length, width, height, friction})` ports Chrono's `RandomSurfaceTerrain`: a plane at `height` with an uneven lane from X = 0 to `floor(length)` m and |Y| ≤ `ceil(width / 2)` m. Two tracks follow ISO 8608 spectra as cosine sums whose phases come from libstdc++'s `std::default_random_engine`, so a surface matches Chrono built with GCC.
+
+```js
+const road = await createRandomSurfaceTerrain(source, { length: 120, width: 4 });
+road.initialize({ preset: "ISO8608_C_CORR", trackWidth: 1.6 });
+const { height, normal } = road.query(42.5, -0.8);
+console.log(road.summary().rms); // detrended RMS of both tracks, metres
+```
+
+- `initialize` takes `{preset}` (a `SurfaceType` name or index), `{unevenness, waviness}` (m³, clamped to classes A to H) or `{iri}` (mm/m), with optional `trackWidth` and `correlation`. Correlation applies to classes A to E.
+- `mesh()` returns the `GenerateMesh` vertices, normals and faces, and `curves()` the boundary knots of the LINES visualization.
+- Each generation starts a new spectrum. `compiledQuirks: true` reproduces the compiled class instead: spectral lines accumulate across generations, and the correlated unevenness overload uses the previously stored unevenness and waviness.
+
+Native Rust provides `terrain::RandomSurface`. `rust/tests/terrain_random_surface.{rs,mjs}` replay 34 terrains from `src/tests/rust/terrain-random-surface.sh`.
+
 ### Pac89, Pac02 and TMsimple tires
 
 The handling tires of Chrono mount on the same wheel and rigid terrain as the Fiala and TMeasy tires. The tire description is the text of a `Pac89Tire`, `Pac02Tire` or `TMsimpleTire` file. Its `Template` selects the model.

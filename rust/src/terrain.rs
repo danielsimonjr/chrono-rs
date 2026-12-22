@@ -8,9 +8,11 @@ use std::sync::Arc;
 mod checkpoint;
 mod disc;
 mod obstacle;
+mod random_surface;
 pub use disc::{DiscContact, DiscError, DiscMethod};
 use obstacle::Obstacle;
 pub use obstacle::ObstacleDimensions;
+pub use random_surface::{RandomSurface, RandomSurfaceMesh, RandomSurfacePreset};
 
 /// Vertical intersection and material at one horizontal location.
 #[derive(Clone, Copy, Debug, PartialEq)]
