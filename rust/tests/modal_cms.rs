@@ -192,7 +192,7 @@ fn parse_model(line: &str) -> Input {
     }
 }
 
-fn read_model(line: &str, check: &mut Check) -> Model {
+fn read_model(line: &str, check: &mut Check, compiled_quirks: bool) -> Model {
     let Input {
         id,
         kind,
@@ -205,6 +205,10 @@ fn read_model(line: &str, check: &mut Check) -> Model {
         scale_cq,
         rest: mut r,
     } = parse_model(line);
+    let settings = CmsSettings {
+        quirks: CmsQuirks { compiled_quirks },
+        ..settings
+    };
     let a = CmsAssembly::reduce_with_modes(&model, settings, &damping, modes).unwrap();
     let tol = 1e-8;
     let tag = |s: &str| format!("model {id} {s}");
@@ -306,16 +310,20 @@ fn replay_state(model: &mut Model, line: &str, check: &mut Check) {
 #[test]
 fn reductions_and_states_match_chrono() {
     let mut check = Check::new();
-    let mut lines = include_str!("modal-cms.csv").lines();
-    let mut models = 0;
-    while let Some(line) = lines.next() {
-        let mut model = read_model(line, &mut check);
-        for _ in 0..3 {
-            replay_state(&mut model, lines.next().unwrap(), &mut check);
+    // Chrono's iteration of the floating frame converges on every state of the fixture, so the
+    // default iteration, which starts with it, gives the same frame.
+    for compiled_quirks in [true, false] {
+        let mut lines = include_str!("modal-cms.csv").lines();
+        let mut models = 0;
+        while let Some(line) = lines.next() {
+            let mut model = read_model(line, &mut check, compiled_quirks);
+            for _ in 0..3 {
+                replay_state(&mut model, lines.next().unwrap(), &mut check);
+            }
+            models += 1;
         }
-        models += 1;
+        assert_eq!(models, 7);
     }
-    assert_eq!(models, 7);
     eprintln!(
         "worst fraction of the tolerance {:.3e} ({})",
         check.worst, check.name

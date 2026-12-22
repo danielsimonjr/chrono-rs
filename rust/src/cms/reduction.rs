@@ -688,57 +688,26 @@ impl CmsAssembly {
 
     // Newton iteration for C_F = 0 (UpdateFloatingFrameOfReference): at most 10 full increments,
     // stop below 1e-8 |M_red|. Chrono's Jacobian -U0ᵀ M_red U P_Fᵀ takes the rotation rows of the
-    // boundary modes as the derivative of the elastic rotations, which is exact only for zero
-    // elastic rotation, and its full increments overshoot when the rotational block is nearly
-    // singular, as for a flat shell; the iteration then diverges or stops unconverged. By default
-    // the rotation rows are multiplied by the inverse right Jacobian of SO(3) at the elastic
-    // rotation (the exact derivative), each increment is halved until the residual decreases, up
-    // to 50 increments are taken, and an iteration that does not converge is an error;
-    // `compiled_quirks` keeps Chrono's iteration and accepts its last iterate.
+    // boundary modes as the derivative of the elastic rotations, which is exact at zero elastic
+    // rotation, that is at the root of a rigid motion; it converges in a few increments for large
+    // rigid motions. Its full increments overshoot when the rotational block is nearly singular,
+    // as for a flat shell rotated by 0.3 rad in one step: Chrono then accepts a diverged frame
+    // (ChCmsAssembly.cpp:379-407). By default Chrono's iteration runs first; if it does not
+    // converge, the iteration restarts from the frame of the last update with the rotation rows
+    // multiplied by the inverse right Jacobian of SO(3) at the elastic rotation (the exact
+    // derivative at the current frame), each increment halved until the residual decreases, for up
+    // to 50 increments; an iteration that does not converge then is an error. `compiled_quirks`
+    // keeps Chrono's iteration alone and accepts its last iterate.
     fn update_floating_frame(&mut self) -> Result<(), CmsError> {
         if self.tol_cf == 0. {
             self.tol_cf = 1e-8 * self.m_red.norm();
         }
         let quirks = self.settings.quirks.compiled_quirks;
         let saved = (self.f, self.p_f.clone(), self.res_cf.clone());
-        let mut iterations = 0;
-        let mut converged = false;
-        let max_iterations = if quirks { 10 } else { 50 };
-        while !converged && iterations < max_iterations {
-            let (c, e) = self.frame_residual_and_elastic();
-            let mut u = self.boundary_modes();
-            if !quirks {
-                for i in 0..self.nb {
-                    let j = inverse_right_jacobian(vec3(&e[6 * i + 3..]));
-                    let rows = u.block(6 * i + 3, 0, 3, 6);
-                    u.set_block(6 * i + 3, 0, &m3(&j).mul(&rows));
-                }
-            }
-            let jac = self
-                .u0
-                .tr_mul(&self.m_red.mul(&u))
-                .mul(&self.p_f.transpose())
-                .scale(-1.);
-            let rhs = Mat::from_rows(6, 1, &c.iter().map(|v| -v).collect::<Vec<_>>())
-                .ok_or(CmsError::InvalidInput)?;
-            converged = norm(&c) < self.tol_cf;
-            let Some(delta) = jac.solve(&rhs) else {
-                (self.f, self.p_f, self.res_cf) = saved;
-                return Err(CmsError::Singular);
-            };
-            let d = delta.data();
-            let start = self.f;
-            let mut step = 1.;
-            loop {
-                self.f.position = start.position + vec3(d) * step;
-                self.f.rotation = start.rotation * from_rot_vec(vec3(&d[3..]) * step);
-                // Backtrack until the residual decreases (not in Chrono).
-                if quirks || step < 1e-3 || norm(&self.frame_residual()) < norm(&c) {
-                    break;
-                }
-                step *= 0.5;
-            }
-            iterations += 1;
+        let mut converged = self.frame_newton(false, 10);
+        if !converged && !quirks {
+            (self.f, self.p_f, self.res_cf) = saved.clone();
+            converged = self.frame_newton(true, 50);
         }
         // The frame velocity uses the rotation matrix of the last residual, before the last increment.
         let w = self.q0.mul_vec(&self.local_velocities());
@@ -758,6 +727,50 @@ impl CmsAssembly {
                 CmsError::Singular
             })
         }
+    }
+
+    // Increments of the floating frame until the residual is below the tolerance, at most
+    // `max_iterations`: Chrono's full increments, or with `exact` the exact Jacobian and halved
+    // increments. Returns whether the residual converged; the frame is left at the last iterate.
+    fn frame_newton(&mut self, exact: bool, max_iterations: usize) -> bool {
+        let mut iterations = 0;
+        let mut converged = false;
+        while !converged && iterations < max_iterations {
+            let (c, e) = self.frame_residual_and_elastic();
+            let mut u = self.boundary_modes();
+            if exact {
+                for i in 0..self.nb {
+                    let j = inverse_right_jacobian(vec3(&e[6 * i + 3..]));
+                    let rows = u.block(6 * i + 3, 0, 3, 6);
+                    u.set_block(6 * i + 3, 0, &m3(&j).mul(&rows));
+                }
+            }
+            let jac = self
+                .u0
+                .tr_mul(&self.m_red.mul(&u))
+                .mul(&self.p_f.transpose())
+                .scale(-1.);
+            let rhs = Mat::from_rows(6, 1, &c.iter().map(|v| -v).collect::<Vec<_>>());
+            converged = norm(&c) < self.tol_cf;
+            let Some(delta) = rhs.and_then(|rhs| jac.solve(&rhs)) else {
+                // A non-finite residual or a singular Jacobian: no further increment.
+                return false;
+            };
+            let d = delta.data();
+            let start = self.f;
+            let mut step = 1.;
+            loop {
+                self.f.position = start.position + vec3(d) * step;
+                self.f.rotation = start.rotation * from_rot_vec(vec3(&d[3..]) * step);
+                // Backtrack until the residual decreases (not in Chrono).
+                if !exact || step < 1e-3 || norm(&self.frame_residual()) < norm(&c) {
+                    break;
+                }
+                step *= 0.5;
+            }
+            iterations += 1;
+        }
+        converged
     }
 
     // C_F = U0ᵀ M_red e, with the transformation matrices of the current frame.
