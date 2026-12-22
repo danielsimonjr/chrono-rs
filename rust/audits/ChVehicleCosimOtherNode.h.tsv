@@ -1,0 +1,3 @@
+name	line	rust	js	evidence
+ChVehicleCosimOtherNode()	37	rust/src/vehicle_cosim/nodes.rs OtherNode::new	missing: no JavaScript counterpart	missing: no test
+virtual NodeType GetNodeType() const override final	41	rust/src/vehicle_cosim/nodes.rs OtherNode node type TERRAIN	missing: no JavaScript counterpart	missing: no test

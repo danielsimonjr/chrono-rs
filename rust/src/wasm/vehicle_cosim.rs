@@ -1,0 +1,317 @@
+//! Wasm exports of the vehicle co-simulation nodes ([crate::vehicle_cosim]).
+//! One instance holds one node, as one MPI rank: a Web Worker owns an
+//! instance and moves the node's frames over a [crate::net] link. The node is
+//! a replay of a recorded single-wheel rig run (`rig_replay`). Input goes
+//! through the shared INPUT buffer; output comes back in OUT (`cosim_bytes`).
+use super::geometry::INPUT;
+use crate::vehicle_cosim::replay::{rig_replay, RigReplayNode, Trace, Traffic};
+use crate::vehicle_cosim::{
+    straight_path, CosimError, DbpRig, DbpRigKind, ImposedSlipActuation, Input, Message, Op,
+    Participant,
+};
+use std::cell::RefCell;
+
+thread_local! {
+    static NODE: RefCell<Option<(RigReplayNode, Vec<Traffic>)>> = const { RefCell::new(None) };
+    static OUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+fn status(r: Result<(), CosimError>) -> i32 {
+    match r {
+        Ok(()) => 0,
+        Err(CosimError::Mismatch { .. }) => -1,
+        Err(CosimError::Census(_)) => -2,
+        Err(CosimError::Invalid(_)) => -3,
+        Err(CosimError::Phase(_)) => -4,
+    }
+}
+
+fn with(f: impl FnOnce(&mut RigReplayNode) -> Result<(), CosimError>) -> i32 {
+    NODE.with_borrow_mut(|n| match n {
+        Some((node, _)) => status(f(node)),
+        None => -5,
+    })
+}
+
+/// Open the node of `rank` replaying the trace text in INPUT. The rig is an
+/// imposed-slip DBP rig (`actuation` 0 SET_LIN_VEL, 1 SET_ANG_VEL) with the
+/// given base speed, slip, filter windows and ramping intervals; the terrain
+/// has initial height `height`, patch `length` x `width` and the straight path
+/// of a patch `path_length` long. Returns false for a malformed trace or
+/// setting.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn cosim_replay_open(
+    rank: u32,
+    actuation: u32,
+    base_vel: f64,
+    slip: f64,
+    dbp_window: f64,
+    slip_window: f64,
+    delay: f64,
+    ramp: f64,
+    height: f64,
+    length: f64,
+    width: f64,
+    path_length: f64,
+    step_size: f64,
+) -> bool {
+    let Some(trace) = INPUT.with_borrow(|b| Trace::parse(std::str::from_utf8(b).ok()?)) else {
+        return false;
+    };
+    let actuation = match actuation {
+        0 => ImposedSlipActuation::SetLinVel,
+        1 => ImposedSlipActuation::SetAngVel,
+        _ => ImposedSlipActuation::Unknown,
+    };
+    let Some(mut rig) = DbpRig::new(DbpRigKind::ImposedSlip {
+        actuation,
+        base_vel,
+        slip,
+    }) else {
+        return false;
+    };
+    rig.dbp_filter_window = dbp_window;
+    rig.slip_filter_window = slip_window;
+    if !rig.set_ramping_intervals(delay, ramp) {
+        return false;
+    }
+    let path = straight_path(path_length);
+    let Ok(replay) = rig_replay(&trace, Some(rig), height, [length, width], path, step_size) else {
+        return false;
+    };
+    let Some(node) = replay.into_nodes().into_iter().nth(rank as usize) else {
+        return false;
+    };
+    let want = trace.ranks.get(rank as usize).cloned().unwrap_or_default();
+    NODE.with(|n| n.replace(Some((node, want))));
+    true
+}
+
+/// `Initialize` of the open node: 0, or a negative status (-1 mismatch,
+/// -2 census, -3 invalid, -4 phase, -5 no node).
+#[no_mangle]
+pub extern "C" fn cosim_initialize() -> i32 {
+    with(|n| n.initialize())
+}
+
+#[no_mangle]
+pub extern "C" fn cosim_synchronize(step: i32, time: f64) -> i32 {
+    with(|n| n.synchronize(step, time))
+}
+
+#[no_mangle]
+pub extern "C" fn cosim_advance(step_size: f64) -> i32 {
+    with(|n| n.advance(step_size))
+}
+
+#[no_mangle]
+pub extern "C" fn cosim_bytes() -> *const u8 {
+    OUT.with_borrow(|b| b.as_ptr())
+}
+
+/// The next operation, written to OUT; returns its length, 0 when the phase
+/// is over. Layout: kind (0 send, 1 receive, 2 all-gather), peer (u32),
+/// tag (i32), then for a send the frame of [Message::encode], for a receive
+/// the datatype code and the count (-1 for any), for an all-gather the value.
+#[no_mangle]
+pub extern "C" fn cosim_poll() -> usize {
+    let op = NODE.with_borrow_mut(|n| n.as_mut().and_then(|(node, _)| node.poll()));
+    let mut out = Vec::new();
+    match op {
+        None => {}
+        Some(Op::Send(m)) => {
+            out.push(0);
+            out.extend(m.dest.to_le_bytes());
+            out.extend(m.tag.to_le_bytes());
+            out.extend(m.encode());
+        }
+        Some(Op::Recv(w)) => {
+            out.push(1);
+            out.extend(w.source.to_le_bytes());
+            out.extend(w.tag.to_le_bytes());
+            out.push(w.datatype.code());
+            let count = match w.count {
+                crate::vehicle_cosim::Count::Exact(n) => i32::try_from(n).unwrap_or(i32::MAX),
+                crate::vehicle_cosim::Count::Probe => -1,
+            };
+            out.extend(count.to_le_bytes());
+        }
+        Some(Op::AllGather(v)) => {
+            out.push(2);
+            out.extend(0u32.to_le_bytes());
+            out.extend((-1i32).to_le_bytes());
+            out.extend(v.to_le_bytes());
+        }
+    }
+    let len = out.len();
+    OUT.with(|b| b.replace(out));
+    len
+}
+
+/// Deliver the frame in INPUT, received from `source`, for the posted receive.
+#[no_mangle]
+pub extern "C" fn cosim_deliver(source: u32) -> i32 {
+    let Some(m) = INPUT.with_borrow(|b| {
+        let me = NODE.with_borrow(|n| n.as_ref().map(|(node, _)| node.rank()))?;
+        Message::decode(source, me, b)
+    }) else {
+        return -3;
+    };
+    with(|n| n.deliver(Input::Message(m)))
+}
+
+/// Deliver the gathered node types (i32 per rank) in INPUT.
+#[no_mangle]
+pub extern "C" fn cosim_deliver_gathered() -> i32 {
+    let all: Vec<i32> = INPUT.with_borrow(|b| {
+        b.chunks_exact(4)
+            .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect()
+    });
+    with(|n| n.deliver(Input::Gathered(all)))
+}
+
+/// Compare the node's traffic with the trace of its rank: the number of
+/// calls when every call matches, else -(1 + index of the first difference).
+#[no_mangle]
+pub extern "C" fn cosim_check() -> i64 {
+    NODE.with_borrow(|n| {
+        let Some((node, want)) = n else {
+            return i64::MIN;
+        };
+        let got = node.traffic();
+        match got.iter().zip(want).position(|(g, w)| g != w) {
+            Some(k) => -1 - k as i64,
+            None if got.len() == want.len() => got.len() as i64,
+            None => -1 - got.len().min(want.len()) as i64,
+        }
+    })
+}
+
+/// Filtered slip and drawbar pull of the MBS node's rig, NaN on other ranks.
+#[no_mangle]
+pub extern "C" fn cosim_dbp_filtered(which: u32) -> f64 {
+    NODE.with_borrow(|n| match n {
+        Some((RigReplayNode::Mbs(r), _)) => r.node.dbp.as_ref().map_or(f64::NAN, |rig| {
+            if which == 0 {
+                rig.filtered_slip()
+            } else {
+                rig.filtered_dbp()
+            }
+        }),
+        _ => f64::NAN,
+    })
+}
+
+thread_local! {
+    static RIG: RefCell<Option<DbpRig>> = const { RefCell::new(None) };
+}
+
+/// A drawbar-pull rig. `kind` 0: imposed slip with `actuation` (0
+/// SET_LIN_VEL, 1 SET_ANG_VEL, else UNKNOWN), base speed `a` and slip `b`;
+/// kind 1: imposed angular speed `a` and force rate `b`. Returns false for
+/// invalid settings; the previous rig is then kept.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn dbp_rig_new(
+    kind: u32,
+    actuation: u32,
+    a: f64,
+    b: f64,
+    dbp_window: f64,
+    slip_window: f64,
+    delay: f64,
+    ramp: f64,
+    compiled_quirks: bool,
+) -> bool {
+    let kind = if kind == 0 {
+        let actuation = match actuation {
+            0 => ImposedSlipActuation::SetLinVel,
+            1 => ImposedSlipActuation::SetAngVel,
+            _ => ImposedSlipActuation::Unknown,
+        };
+        DbpRigKind::ImposedSlip {
+            actuation,
+            base_vel: a,
+            slip: b,
+        }
+    } else {
+        DbpRigKind::ImposedAngVel {
+            ang_vel: a,
+            force_rate: b,
+        }
+    };
+    let Some(mut rig) = DbpRig::new(kind) else {
+        return false;
+    };
+    rig.dbp_filter_window = dbp_window;
+    rig.slip_filter_window = slip_window;
+    rig.compiled_quirks = compiled_quirks;
+    if !rig.set_ramping_intervals(delay, ramp) {
+        return false;
+    }
+    RIG.with(|r| r.replace(Some(rig)));
+    true
+}
+
+fn rig<T>(f: impl FnOnce(&mut DbpRig) -> T, none: T) -> T {
+    RIG.with_borrow_mut(|r| r.as_mut().map_or(none, f))
+}
+
+#[no_mangle]
+pub extern "C" fn dbp_rig_initialize(radius: f64, step_size: f64) -> bool {
+    rig(|r| r.initialize(radius, step_size).is_ok(), false)
+}
+
+/// 0 nominal wheel speed, 1 initial carrier speed, 2 time delay, 3 filtered
+/// slip, 4 filtered drawbar pull.
+#[no_mangle]
+pub extern "C" fn dbp_rig_value(which: u32) -> f64 {
+    rig(
+        |r| match which {
+            0 => r.ang_vel(),
+            1 => r.initial_carrier_speed(),
+            2 => r.time_delay(),
+            3 => r.filtered_slip(),
+            4 => r.filtered_dbp(),
+            _ => f64::NAN,
+        },
+        f64::NAN,
+    )
+}
+
+/// Motor function at `t`: 0 value, 1 derivative, 2 and 3 the same of the
+/// compiled `Clone()`.
+#[no_mangle]
+pub extern "C" fn dbp_rig_motor(which: u32, t: f64) -> f64 {
+    rig(
+        |r| {
+            let f = r.motor_function();
+            let c = f.clone_compiled();
+            match which {
+                0 => f.value(t),
+                1 => f.derivative(t),
+                2 => c.value(t),
+                3 => c.derivative(t),
+                _ => f64::NAN,
+            }
+        },
+        f64::NAN,
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn dbp_rig_slip(lin_vel: f64) -> f64 {
+    rig(|r| r.slip(lin_vel), f64::NAN)
+}
+
+#[no_mangle]
+pub extern "C" fn dbp_rig_raw_dbp(motor_force: f64, time: f64) -> f64 {
+    rig(|r| r.raw_dbp(motor_force, time), f64::NAN)
+}
+
+#[no_mangle]
+pub extern "C" fn dbp_rig_advance(lin_vel: f64, dbp: f64) -> bool {
+    rig(|r| r.advance(lin_vel, dbp), false)
+}

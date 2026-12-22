@@ -1,0 +1,176 @@
+// Replays the recorded MPI co-simulation (vehicle-cosim-rigid.csv and
+// vehicle-cosim-scm.csv, src/tests/rust/vehicle-cosim.sh) with one Web Worker per
+// rank: rank 0 the rig node, rank 1 the terrain node, rank 2 the rigid tire node.
+// The workers talk over the group transport of chrono-net.mjs (MessagePort and,
+// where available, SharedArrayBuffer rings). Every rank's calls must equal the C++
+// trace (checked in Wasm), every sent frame must equal the recorded values (checked
+// here from the CSV), and the rig's filtered slip and drawbar pull must equal the
+// last C++ values. Usage: node rust/tests/vehicle_cosim.mjs chrono_rs.wasm
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { MessageChannel, Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
+import { createCosimReplay, createDbpRig, createNetNode } from "../web/chrono.mjs";
+import { NetRunner, createPortLink, createSabGroup, createSabLink, sabAvailable } from "../web/chrono-net.mjs";
+
+const STEPS = 300, DT = 1e-3;
+const here = new URL(".", import.meta.url);
+const TOL = 1e-11; // the filtered drawbar pull and slip are running means of at most 50 terms
+
+// Recorded frames of a rank: [dest, tag, payload bytes].
+function recordedSends(text, rank) {
+    const out = [];
+    for (const line of text.split("\n")) {
+        const f = line.split(",");
+        if (f[0] !== "M" || Number(f[1]) !== rank || f[3] !== "0") continue;
+        const values = f.slice(8).map(s => (s === "-nan" || s === "nan" ? NaN : Number(s)));
+        const array = [Int32Array, Float32Array, Float64Array, Uint8Array][Number(f[6])];
+        out.push([Number(f[4]), Number(f[5]), new Uint8Array(array.from(values).buffer)]);
+    }
+    return out;
+}
+
+async function drive(cosim, runner, net) {
+    const mailbox = [];
+    const sent = [];
+    const take = async want => {
+        for (;;) {
+            for (const e of runner.events.splice(0)) {
+                if (e.kind === "message") mailbox.push({ from: e.from, frame: e.bytes });
+            }
+            const at = mailbox.findIndex(m => m.from === want.source && new DataView(m.frame.buffer).getInt32(0, true) === want.tag);
+            if (at >= 0) return mailbox.splice(at, 1)[0];
+            await runner.until(() => runner.events.length > 0, { timeoutMs: 30000 });
+        }
+    };
+    const phase = async () => {
+        for (let op = cosim.poll(); op !== null; op = cosim.poll()) {
+            if (op.kind === "send") {
+                net.send(op.dest, op.frame);
+                runner.flush();
+                sent.push([op.dest, op.tag, op.frame.slice(5)]);
+            } else if (op.kind === "gather") {
+                const round = await runner.allGather(new Uint8Array(new Int32Array([op.value]).buffer));
+                cosim.deliverGathered(round.packets.map(p => new DataView(p.bytes.buffer).getInt32(0, true)));
+            } else {
+                const m = await take(op);
+                cosim.deliver(m.from, m.frame);
+            }
+        }
+    };
+    cosim.initialize();
+    await phase();
+    for (let step = 0; step < STEPS; step++) {
+        cosim.synchronize(step, step * DT);
+        await phase();
+        cosim.advance(DT);
+    }
+    await runner.barrier();
+    return sent;
+}
+
+if (!isMainThread) {
+    const data = workerData;
+    const net = await createNetNode(data.wasm, { rank: data.rank, founders: [0, 1, 2], keepaliveMs: 200, timeoutMs: 20000 });
+    const link = data.transport === "sab" ? createSabLink(data.group, data.rank) : createPortLink(data.rank, data.ports);
+    const runner = new NetRunner(net, link);
+    const cosim = await createCosimReplay(data.wasm, data.trace, data.rank);
+    const sent = await drive(cosim, runner, net);
+    await new Promise(resolve => setTimeout(resolve, 200));
+    runner.shutdown();
+    net.close();
+    parentPort.postMessage({ rank: data.rank, check: cosim.check(), sent, slip: cosim.filteredSlip(), dbp: cosim.filteredDbp() });
+} else {
+    const wasm = readFileSync(process.argv[2]);
+    const ranks = [0, 1, 2];
+    const run = (trace, transport) => {
+        const group = transport === "sab" ? createSabGroup(ranks) : null;
+        const ports = Object.fromEntries(ranks.map(r => [r, {}]));
+        const transfer = Object.fromEntries(ranks.map(r => [r, []]));
+        if (transport === "port") {
+            for (const a of ranks) {
+                for (const b of ranks) {
+                    if (a < b) {
+                        const { port1, port2 } = new MessageChannel();
+                        ports[a][b] = port1;
+                        ports[b][a] = port2;
+                        transfer[a].push(port1);
+                        transfer[b].push(port2);
+                    }
+                }
+            }
+        }
+        return Promise.all(ranks.map(rank => new Promise((resolve, reject) => {
+            const worker = new Worker(new URL(import.meta.url), {
+                workerData: { wasm, rank, transport, group, ports: ports[rank], trace },
+                transferList: transfer[rank],
+            });
+            worker.once("message", resolve);
+            worker.once("error", reject);
+        })));
+    };
+    // vehicle-cosim-dbp.csv: the rig logic alone.
+    const dbp = readFileSync(new URL("vehicle-cosim-dbp.csv", here), "utf8").trimEnd().split("\n").map(l => l.split(","));
+    const num = s => ({ nan: NaN, "-nan": NaN, inf: Infinity, "-inf": -Infinity })[s] ?? Number(s);
+    const same = (a, b) => (Number.isNaN(a) && Number.isNaN(b)) || a === b || Math.abs(a - b) <= TOL;
+    const functions = (rig, id) => {
+        const rows = dbp.filter(r => r[0] === "F" && r[1] === id);
+        for (const r of rows) {
+            rig.motor(num(r[2])).forEach((v, i) => assert.ok(same(v, num(r[3 + i])), `function ${id} ${r}`));
+        }
+        assert.equal(rows.length, 21);
+    };
+    const actuations = ["SET_LIN_VEL", "SET_ANG_VEL", "UNKNOWN"];
+    let rigs = 0;
+    for (const r of dbp.filter(r => r[0] === "S")) {
+        const [id, act, base, slip, radius] = [r[1], Number(r[2]), num(r[3]), num(r[4]), num(r[5])];
+        const odd = Number(id) % 2 === 1;
+        const options = { actuation: actuations[act], baseVel: base, slip, ...(odd ? { delay: 0.1, ramp: 0.3 } : {}) };
+        let rig = await createDbpRig(wasm, options);
+        if (!rig.initialize(radius, 1e-3)) {
+            assert.ok(act === 0 && radius * (1 - slip) === 0);
+            rig = await createDbpRig(wasm, { ...options, compiledQuirks: true });
+            assert.ok(rig.initialize(radius, 1e-3));
+        }
+        const got = [rig.angVel, rig.carrierSpeed, rig.slip(rig.carrierSpeed), rig.timeDelay];
+        got.forEach((v, i) => assert.ok(same(v, num(r[6 + i])), `rig ${id}: ${got} vs ${r.slice(6)}`));
+        functions(rig, id);
+        rigs++;
+    }
+    assert.equal(rigs, 54);
+    for (const [k, id] of ["100", "101"].entries()) {
+        const rig = await createDbpRig(wasm, { type: "angVel", angVel: 3, forceRate: 40, compiledQuirks: true, ...(k ? { delay: 0.05, ramp: 0.1 } : {}) });
+        assert.ok(rig.initialize(0.5, 1e-3));
+        functions(rig, id);
+        const rows = dbp.filter(r => r[0] === "G" && r[1] === id);
+        assert.equal(rows.length, 1000);
+        for (const r of rows) {
+            const [time, lin, , slip, fslip, force, fdbp] = r.slice(3).map(num);
+            const raw = rig.rawDbp(0, time);
+            assert.ok(same(raw, force) && rig.advance(lin, raw), `${id} ${time}`);
+            assert.ok(same(rig.slip(lin), slip) && same(rig.filteredSlip, fslip) && same(rig.filteredDbp, fdbp), `${id} ${time}`);
+        }
+    }
+    console.log("vehicle cosim dbp rigs ok");
+
+    const transports = sabAvailable() ? ["port", "sab"] : ["port"];
+    for (const name of ["rigid", "scm"]) {
+        const trace = readFileSync(new URL(`vehicle-cosim-${name}.csv`, here), "utf8");
+        const last = trace.split("\n").filter(l => l.startsWith("D,")).at(-1).split(",").map(Number);
+        for (const transport of transports) {
+            const results = await run(trace, transport);
+            for (const r of results) {
+                const calls = trace.split("\n").filter(l => l.startsWith(`M,${r.rank},`)).length;
+                assert.equal(r.check, calls, `${name} ${transport} rank ${r.rank}: first differing call ${-r.check - 1}`);
+                const want = recordedSends(trace, r.rank);
+                assert.equal(r.sent.length, want.length, `${name} rank ${r.rank}`);
+                r.sent.forEach(([dest, tag, bytes], k) => {
+                    assert.deepEqual([dest, tag, Array.from(bytes)], [want[k][0], want[k][1], Array.from(want[k][2])], `${name} rank ${r.rank} send ${k}`);
+                });
+            }
+            const mbs = results[0];
+            assert.ok(Math.abs(mbs.slip - last[7]) <= TOL && Math.abs(mbs.dbp - last[9]) <= TOL, `${name}: ${mbs.slip} ${mbs.dbp} vs ${last[7]} ${last[9]}`);
+            assert.ok(Number.isNaN(results[1].slip) && Number.isNaN(results[2].dbp));
+        }
+        console.log(`vehicle cosim ${name} ok ${transports.join("+")}`);
+    }
+}

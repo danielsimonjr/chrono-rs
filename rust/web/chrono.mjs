@@ -15973,6 +15973,86 @@ export async function createNetNode(source, config) {
         close: () => wasm.net_close(id),
     };
 }
+// One rank of a recorded vehicle co-simulation (ChVehicleCosim* nodes), replayed
+// from the trace of src/tests/rust/vehicle-cosim.sh. A worker drives it with
+// poll/deliver over a net link: sends go out with node.send, receives match
+// messages by source and tag (MPI's rule), the node census is an allGather.
+export async function createCosimReplay(source, trace, rank, options = {}) {
+    const wasm = await instantiate(source);
+    const {
+        actuation = 1, baseVel = 2, slip = 0.25, dbpWindow = 0.02, slipWindow = 0.05, delay = 0.05, ramp = 0.1,
+        height = 0, length = 6, width = 2, pathLength = 4, stepSize = 1e-3,
+    } = options;
+    const put = bytes => {
+        const at = wasm.input_buffer(bytes.length) >>> 0;
+        check(at !== 0 || bytes.length === 0);
+        new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+    };
+    put(new TextEncoder().encode(trace));
+    check(wasm.cosim_replay_open(rank, actuation, baseVel, slip, dbpWindow, slipWindow, delay, ramp, height, length, width, pathLength, stepSize));
+    const status = code => {
+        if (code !== 0) throw Object.assign(new Error(`cosim error ${code}`), { code });
+    };
+    return {
+        rank,
+        initialize: () => status(wasm.cosim_initialize()),
+        synchronize: (step, time) => status(wasm.cosim_synchronize(step, time)),
+        advance: dt => status(wasm.cosim_advance(dt)),
+        /** { kind: "send", dest, tag, frame } | { kind: "recv", source, tag, datatype, count } | { kind: "gather", value } | null */
+        poll() {
+            const length = wasm.cosim_poll();
+            if (length === 0) return null;
+            const bytes = new Uint8Array(wasm.memory.buffer, wasm.cosim_bytes() >>> 0, length).slice();
+            const view = new DataView(bytes.buffer);
+            const peer = view.getUint32(1, true), tag = view.getInt32(5, true);
+            if (bytes[0] === 0) return { kind: "send", dest: peer, tag, frame: bytes.slice(9) };
+            if (bytes[0] === 1) return { kind: "recv", source: peer, tag, datatype: bytes[9], count: view.getInt32(10, true) };
+            return { kind: "gather", value: view.getInt32(9, true) };
+        },
+        /** A frame from `source` (tag, datatype code, payload) for the posted receive. */
+        deliver(source, frame) {
+            put(frame);
+            status(wasm.cosim_deliver(source));
+        },
+        deliverGathered(values) {
+            put(new Uint8Array(new Int32Array(values).buffer));
+            status(wasm.cosim_deliver_gathered());
+        },
+        /** Calls that match the trace of this rank, or -(1 + first differing call). */
+        check: () => Number(wasm.cosim_check()),
+        filteredSlip: () => wasm.cosim_dbp_filtered(0),
+        filteredDbp: () => wasm.cosim_dbp_filtered(1),
+    };
+}
+
+// ChVehicleCosimDBPRig logic: { type: "slip", actuation: "SET_ANG_VEL", baseVel, slip }
+// or { type: "angVel", angVel, forceRate }, with dbpWindow, slipWindow (s), delay,
+// ramp (s) and compiledQuirks. The MBS model supplies carrier speed and drawbar pull.
+export async function createDbpRig(source, options = {}) {
+    const wasm = await instantiate(source);
+    const {
+        type = "slip", actuation = "SET_ANG_VEL", baseVel = 0, slip = 0, angVel = 0, forceRate = 0,
+        dbpWindow = 0.1, slipWindow = 0.1, delay = 0.2, ramp = 0.5, compiledQuirks = false,
+    } = options;
+    const act = { SET_LIN_VEL: 0, SET_ANG_VEL: 1 }[actuation] ?? 2;
+    const slipRig = type === "slip";
+    check(wasm.dbp_rig_new(slipRig ? 0 : 1, act, slipRig ? baseVel : angVel, slipRig ? slip : forceRate,
+        dbpWindow, slipWindow, delay, ramp, compiledQuirks));
+    return {
+        /** False for a window below half a step, a bad step or an infinite imposed speed. */
+        initialize: (radius, stepSize) => wasm.dbp_rig_initialize(radius, stepSize),
+        get angVel() { return wasm.dbp_rig_value(0); },
+        get carrierSpeed() { return wasm.dbp_rig_value(1); },
+        get timeDelay() { return wasm.dbp_rig_value(2); },
+        get filteredSlip() { return wasm.dbp_rig_value(3); },
+        get filteredDbp() { return wasm.dbp_rig_value(4); },
+        motor: t => [0, 1, 2, 3].map(i => wasm.dbp_rig_motor(i, t)),
+        slip: linVel => wasm.dbp_rig_slip(linVel),
+        rawDbp: (motorForce, time) => wasm.dbp_rig_raw_dbp(motorForce, time),
+        advance: (linVel, dbp) => wasm.dbp_rig_advance(linVel, dbp),
+    };
+}
+
 // Isolated in-process imposed-slip rig. Sample once, then advance the prescribed
 // +X spindle motion by dt seconds. Loads on the road are at the contact point.
 export async function createSlipRig(source, tireJSON, options) {

@@ -1,0 +1,144 @@
+//! Replays the MPI traffic of the real co-simulation nodes, recorded by
+//! src/tests/rust/vehicle-cosim.sh: ChVehicleCosimRigNode with an imposed-slip
+//! drawbar-pull rig (rank 0), the rigid and SCM terrain nodes (rank 1) and the
+//! rigid tire node (rank 2), 300 steps of 1 ms each. The Rust nodes take the
+//! rig motion and the terrain forces from the trace and compute the rest; the
+//! messages of every rank must equal the C++ messages byte for byte, in order,
+//! in one loop and over threads. vehicle-cosim-dbp.csv checks the rig logic.
+use chrono_rs::vehicle_cosim::replay::{self, rig_replay, Recorder, Trace, Traffic};
+use chrono_rs::vehicle_cosim::*;
+use std::time::Duration;
+
+// Messages are copied or recomputed with the same operations: no tolerance.
+// The drawbar-pull values are closed-form sums of at most 50 terms.
+const DBP_TOL: f64 = 1e-11;
+
+fn close(a: f64, b: f64) -> bool {
+    (a.is_nan() && b.is_nan()) || a == b || (a - b).abs() <= DBP_TOL
+}
+
+fn rig() -> DbpRig {
+    let mut rig = DbpRig::new(DbpRigKind::ImposedSlip {
+        actuation: ImposedSlipActuation::SetAngVel,
+        base_vel: 2.0,
+        slip: 0.25,
+    })
+    .unwrap();
+    rig.dbp_filter_window = 0.02;
+    rig.slip_filter_window = 0.05;
+    assert!(rig.set_ramping_intervals(0.05, 0.1));
+    rig
+}
+
+fn compare(name: &str, rank: usize, got: &[Traffic], want: &[Traffic]) {
+    for (k, (g, w)) in got.iter().zip(want).enumerate() {
+        assert_eq!(g, w, "{name} rank {rank} call {k}");
+    }
+    assert_eq!(got.len(), want.len(), "{name} rank {rank}: number of calls");
+}
+
+fn check_dbp(
+    name: &str,
+    node: &WheeledMbsNode<replay::TraceMbs>,
+    trace: &Trace,
+    rig_steps: &[(f64, f64, f64)],
+) {
+    assert_eq!(rig_steps.len(), trace.dbp.len(), "{name}");
+    for ((slip, fs, fd), d) in rig_steps.iter().zip(&trace.dbp) {
+        assert!(
+            close(*slip, d.slip),
+            "{name} step {}: slip {slip} vs {}",
+            d.step,
+            d.slip
+        );
+        assert!(
+            close(*fs, d.filtered_slip),
+            "{name} step {}: {fs} vs {}",
+            d.step,
+            d.filtered_slip
+        );
+        assert!(
+            close(*fd, d.filtered_dbp),
+            "{name} step {}: {fd} vs {}",
+            d.step,
+            d.filtered_dbp
+        );
+        assert_eq!(d.ang_vel, node.dbp.as_ref().unwrap().ang_vel());
+    }
+}
+
+fn replay(name: &str, text: &str) {
+    let trace = Trace::parse(text).unwrap();
+    assert_eq!(trace.ranks.len(), 3);
+    assert_eq!(trace.dbp.len(), 300);
+    let r = rig_replay(&trace, Some(rig()), 0., [6., 2.], straight_path(4.), 1e-3).unwrap();
+    assert_eq!(r.steps, 300);
+    let steps = r.steps;
+
+    // One loop, stepping the DBP rig output after every exchange.
+    let mut mbs = Recorder::new(r.mbs);
+    let mut terrain = Recorder::new(r.terrain);
+    let mut tire = Recorder::new(r.tire);
+    serial(&mut [&mut mbs, &mut terrain, &mut tire], steps, 1e-3).unwrap();
+    for (rank, got) in [&mbs.traffic, &terrain.traffic, &tire.traffic]
+        .into_iter()
+        .enumerate()
+    {
+        compare(name, rank, got, &trace.ranks[rank]);
+    }
+    let (m, t, w) = (&mbs.node, &terrain.node, &tire.node);
+    assert_eq!(m.census().unwrap().tire, 1);
+    assert_eq!(m.terrain_dims(), [0.05, 6., 2.]);
+    // The C++ rigid tire node reports the mass of its ChPart, which the
+    // co-simulation never initializes: 0 instead of 37.6 kg.
+    assert_eq!(m.tire_info(), &[[0., 0.4699, 0.254]]);
+    let setup = t.physics.setup.as_ref().unwrap();
+    assert!(setup.wheeled && setup.interface == Some(InterfaceType::Body));
+    assert_eq!(setup.load_mass, vec![w.spindle_load() + w.physics.mass()]);
+    assert_eq!(setup.geometry[0].meshes.len(), 1);
+    assert_eq!(t.physics.states, w.physics.states);
+    assert_eq!(t.physics.chassis.len(), 300);
+    assert_eq!(w.physics.forces.len(), 300);
+    assert_eq!(m.physics.forces.len(), 300);
+    assert_eq!(m.physics.forces[0].force, chrono_rs::math::Vec3::ZERO);
+
+    // The rig filters, fed with the carrier speed and the motor force.
+    let mut alone = rig();
+    alone.initialize(0.4699, 1e-3).unwrap();
+    let steps_out: Vec<_> = trace
+        .dbp
+        .iter()
+        .map(|d| {
+            assert!(alone.advance(d.lin_vel, d.dbp));
+            (
+                alone.slip(d.lin_vel),
+                alone.filtered_slip(),
+                alone.filtered_dbp(),
+            )
+        })
+        .collect();
+    check_dbp(name, m, &trace, &steps_out);
+    let node_rig = m.dbp.as_ref().unwrap();
+    assert_eq!(node_rig.filtered_dbp(), alone.filtered_dbp());
+    assert_eq!(node_rig.filtered_slip(), alone.filtered_slip());
+    // Spindle speed command at the end of the run.
+    assert_eq!(node_rig.motor_function().value(0.3), 2.0);
+
+    // Threads over the group transport.
+    let r = rig_replay(&trace, Some(rig()), 0., [6., 2.], straight_path(4.), 1e-3).unwrap();
+    let done = run::threads(r.into_nodes(), steps, 1e-3, Duration::from_secs(60)).unwrap();
+    assert_eq!(done.len(), 3);
+    for (rank, node) in done.iter().enumerate() {
+        compare(name, rank, node.traffic(), &trace.ranks[rank]);
+    }
+}
+
+#[test]
+fn rigid_terrain_trace() {
+    replay("rigid", include_str!("vehicle-cosim-rigid.csv"));
+}
+
+#[test]
+fn scm_terrain_trace() {
+    replay("scm", include_str!("vehicle-cosim-scm.csv"));
+}

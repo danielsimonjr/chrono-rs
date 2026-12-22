@@ -321,6 +321,7 @@ mod tdpf;
 mod tensor;
 mod triangle;
 mod turtlebot;
+mod vehicle_cosim;
 pub(crate) use mesh::projection_limit;
 mod admm_warm;
 mod mesh_io;

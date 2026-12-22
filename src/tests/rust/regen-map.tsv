@@ -606,6 +606,9 @@ track-wheels.csv	track-drive	?	-
 triangle-soup.csv	triangle-soup		triangle-soup.csv
 triangle-sweep.csv	triangle-sweep		triangle-sweep.csv
 universal-swing.csv	universal-swing		cpp.csv
+vehicle-cosim-dbp.csv	vehicle-cosim	?	-
+vehicle-cosim-rigid.csv	vehicle-cosim	?	-
+vehicle-cosim-scm.csv	vehicle-cosim	?	-
 vehicle-driver.csv	vehicle-steering	--driver	driver.csv
 vehicle-feedback.csv	vehicle-feedback		cpp.csv
 vehicle-free.csv	vehicle-steering	--free	free.csv
