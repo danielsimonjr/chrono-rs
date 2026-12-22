@@ -10,10 +10,15 @@
 //! Every input is rounded to f32 before the CPU step, as the packing does, so
 //! both sides read the same numbers and only the arithmetic of the shader
 //! differs. Tolerance: for each output kind, |gpu - cpu| <= 1e-5 times the
-//! largest |cpu| of that kind over the hits of a soil. The Bekker power of
-//! WGSL (`pow`, built from exp2 and log2) is the largest term, a relative
-//! error of some 1e-6 that the subtraction of the plastic sinkage and the
-//! difference of the plastic flow raise by up to ten.
+//! largest |cpu| of that kind over the hits of a soil. Two terms set it.
+//! The Bekker power of WGSL (`pow`, exp2 of n log2 s) has a relative error
+//! of 3 + 2 |n log2 s| ulp of exp2 plus 3 ulp of log2 times |n log2 s|,
+//! below 3e-6 for these sinkages; measured, 4e-7. The plastic sinkage
+//! s - p / E is rounded to f32, so the elastic sinkage s - (s - p / E) is off
+//! by half an f32 spacing of s, 2^-25 s, which is 2^-25 E s / p of the
+//! elastic sinkage p / E; measured, 2.6e-6 on the cohesive soil, where
+//! E s / p is near 100. `the_elastic_sinkage_error_is_half_an_f32_spacing_of_the_sinkage`
+//! shows that the bound fails when E s / p passes some 300.
 mod common;
 use chrono_gpu::scm::contact;
 use chrono_rs::soil::{Contact, Node, Soil, Stress};
@@ -24,12 +29,14 @@ fn f(x: f64) -> f64 {
     f64::from(x as f32)
 }
 
-fn hits(soil: &Soil) -> Vec<(Node, Contact)> {
+/// Hits with sinkages scaled by `depth`: 1 gives 2 to 62 mm, 20 gives 4 cm
+/// to 1.24 m.
+fn hits(soil: &Soil, depth: f64) -> Vec<(Node, Contact)> {
     let stiffness = soil.elastic.max(soil.k_phi);
     let mut out = Vec::new();
     for k in 0..3000 {
         let t = k as f64;
-        let sinkage = 0.002 + 0.06 * (0.37 * t).sin().abs();
+        let sinkage = depth * (0.002 + 0.06 * (0.37 * t).sin().abs());
         let slip = [0.0, 1e-4, 0.3, 2.0][k % 4];
         let speed = [-0.2, 0.0, 0.15][k % 3];
         let (area, perimeter) = if k % 5 == 0 {
@@ -41,6 +48,9 @@ fn hits(soil: &Soil) -> Vec<(Node, Contact)> {
         let bekker = soil.k_phi * sinkage.powf(soil.n);
         let (plastic, yield_pressure, sinkage) = match k % 6 {
             // Separation: below the surface or rebounded above the plastic sinkage.
+            // A node whose plastic sinkage lies above the undeformed level
+            // (a large k_c term can put it there) and a hit between the two.
+            0 if k % 12 == 6 => (-0.02 * sinkage, 0.0, -0.01 * sinkage),
             0 => (0.0, 0.0, -0.01 * sinkage),
             1 => (sinkage + 0.001, 2. * bekker, sinkage),
             // Elastic reloading below the yield pressure.
@@ -95,10 +105,19 @@ fn contact_matches_the_cpu() {
             elastic: 2e8,
             damping: 3e4,
         },
+        // Stiff Bekker soil whose elastic modulus lies below k_phi, so that
+        // k_phi unloads, with large sinkages.
+        Soil {
+            k_phi: 6e6,
+            k_c: 5e4,
+            n: 1.3,
+            elastic: 1e5,
+            ..Soil::default()
+        },
     ];
     let dt = f(2.5e-3);
-    for soil in soils {
-        let hits = hits(&soil);
+    for (soil, depth) in soils.into_iter().zip([1., 1., 20.]) {
+        let hits = hits(&soil, depth);
         let cpu: Vec<_> = hits
             .iter()
             .map(|&(node, c)| {
@@ -143,7 +162,7 @@ fn contact_matches_the_cpu() {
 fn rejects_what_the_cpu_rejects() {
     let Some(gpu) = common::gpu() else { return };
     let soil = Soil::default();
-    let hit = hits(&soil)[2];
+    let hit = hits(&soil, 1.)[2];
     assert!(contact(&gpu, &soil, 1e-3, &[]).is_err());
     assert!(contact(&gpu, &soil, -1e-3, &[hit]).is_err());
     let bad = Soil { n: 0., ..soil };
@@ -233,4 +252,42 @@ fn a_pressed_and_sheared_plate_matches_the_f64_step() {
     }
     assert!(loaded >= 30, "{loaded}");
     println!("scm plate: 40 steps, largest relative load error {worst:e}");
+}
+
+/// The elastic sinkage is the difference of the sinkage and of the plastic
+/// sinkage, which the kernel rounds to f32. Its error is therefore half the
+/// f32 spacing of the sinkage, about 2^-25 s, and relative to the largest
+/// elastic sinkage p/E of a soil it is about 2^-25 s E / p. The bound 1e-5
+/// of `contact_matches_the_cpu` holds while E s / p stays below some 300
+/// (2^-25 x 300 = 9e-6). With E / k_phi = 50,000 and n = 1 the error is
+/// 2^-25 x 50,000 = 1.5e-3 of the largest elastic sinkage, and still within
+/// half an f32 spacing of each sinkage.
+#[test]
+fn the_elastic_sinkage_error_is_half_an_f32_spacing_of_the_sinkage() {
+    let Some(gpu) = common::gpu() else { return };
+    let soil = Soil {
+        k_phi: 2e5,
+        k_c: 0.,
+        n: 1.,
+        elastic: 1e10,
+        ..Soil::default()
+    };
+    let hits = hits(&soil, 1.);
+    let out = contact(&gpu, &soil, f(2.5e-3), &hits).unwrap();
+    let (mut largest, mut worst, mut relative) = (0f64, 0f64, 0f64);
+    for ((node, contact), (_, gpu_stress)) in hits.iter().zip(&out) {
+        let mut next = *node;
+        let cpu = next.step(&soil, *contact, f(2.5e-3)).unwrap();
+        let err = (gpu_stress.elastic_sinkage - cpu.elastic_sinkage).abs();
+        let spacing = f64::from((contact.sinkage as f32).abs()) * f64::from(f32::EPSILON);
+        assert!(err <= spacing / 2. * (1. + 1e-6), "{err} vs {spacing}");
+        largest = largest.max(cpu.elastic_sinkage.abs());
+        worst = worst.max(err);
+        relative = relative.max(err / spacing);
+    }
+    println!(
+        "scm stiff soil: elastic sinkage error {:e} of the largest, {relative} f32 spacings",
+        worst / largest
+    );
+    assert!(worst / largest > 1e-5);
 }
