@@ -4251,7 +4251,7 @@ runs the C++ rig with the Bullet collision system of `demo_VEH_TrackTestRig` (ca
 `track-test-rig.sh` has none, so no contact). The construction matches every body to
 2.8e-17 m, and one step from rest with the 209 C++ contacts (at most 4,096 in Wasm) matches every body to
 1.2e-15 m, 6.6e-13 m/s and 4.2e-12 rad/s, though ChSolverBB stops far from convergence.
-From the second step the joints are displaced and the steps differ (see PARITY.md).
+A step from a moving C++ state does not match yet (see PARITY.md).
 In JavaScript call `world.trackRigStep(json, parts, options)`.
 
 `TestRigInteractiveDriver` is `ChTrackTestRigInteractiveDriver`, the keyboard
