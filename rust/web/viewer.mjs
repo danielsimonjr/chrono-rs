@@ -1,127 +1,94 @@
-import { createColormap, palettes } from "./chrono.mjs";
+import { colorBar, createControls, recorder, symbolOptions } from "./controls.mjs";
 import { panel } from "./panel.mjs";
+import { createRenderer } from "./render-gpu.mjs";
+import { createRenderScene } from "./render.mjs";
 
 const $ = name => document.querySelector(name);
 const canvas = $("canvas");
 const error = e => { $("#error").textContent = e.message; };
+const HOME = { eye: [1.6, -2.5, 1.5], target: [0, 0, -.12] };
+/** Vertical displacement in m of the last color. */
+const LIMIT = .3;
 
-// Fixed topology, streamed nodal positions and colors, indexed surface and edges.
-function renderer() {
-    const gl = canvas.getContext("webgl2", { antialias: true });
-    if (!gl) throw new Error("This viewer requires WebGL 2. Enable hardware acceleration and reload.");
-    const program = gl.createProgram();
-    function shader(type, source) {
-        const shader = gl.createShader(type);
-        gl.shaderSource(shader, "#version 300 es\n" + source);
-        gl.compileShader(shader);
-        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
-        gl.attachShader(program, shader);
-        gl.deleteShader(shader);
-    }
-    shader(gl.VERTEX_SHADER, `
-        layout(location=0) in vec3 position;
-        layout(location=1) in vec3 color;
-        uniform vec2 scale;
-        uniform vec2 angle;
-        out vec3 rgb;
-        void main() {
-            vec2 axis = vec2(cos(angle.x),sin(angle.x));
-            float x = dot(position.xy,axis);
-            float y = dot(position.xy,vec2(-axis.y,axis.x));
-            float z = position.z + 0.1;
-            float height = y*sin(angle.y)+z*cos(angle.y);
-            float depth = y*cos(angle.y)-z*sin(angle.y);
-            gl_Position = vec4(scale*vec2(x,height),depth*0.25,1.);
-            rgb = color;
-        }`);
-    shader(gl.FRAGMENT_SHADER, `
-        precision highp float;
-        in vec3 rgb;
-        uniform bool wire;
-        out vec4 pixel;
-        void main() { pixel = vec4(wire ? rgb*0.56 : rgb,1.); }`);
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
-    gl.useProgram(program);
-    gl.enable(gl.DEPTH_TEST);
-    const vertex = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, vertex);
-    for (let i = 0; i < 2; i++) {
-        gl.enableVertexAttribArray(i);
-        gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 24, 12*i);
-    }
-    function elements(indices) {
-        const buffer = gl.createBuffer();
-        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffer);
-        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), gl.STATIC_DRAW);
-        return buffer;
-    }
-    const uniform = name => gl.getUniformLocation(program, name);
-    const scale = uniform("scale"), angle = uniform("angle"), wire = uniform("wire");
-    let faces, lines, count;
-    return {
-        topology(indices) {
-            const edges = [];
-            for (let i = 0; i < indices.length; i += 3) {
-                const [a,b,c] = indices.slice(i, i+3);
-                edges.push(a,b,b,c,c,a);
-            }
-            count = indices.length;
-            faces = elements(indices);
-            lines = elements(edges);
-        },
-        draw(data, yaw, elevation) {
-            const ratio = Math.min(devicePixelRatio, 2);
-            const w = Math.round(canvas.clientWidth * ratio), h = Math.round(canvas.clientHeight * ratio);
-            if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-            gl.viewport(0, 0, w, h);
-            gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-            const size = Math.min(w * 0.67, h / (Math.abs(Math.sin(elevation))*1.42+0.32));
-            gl.uniform2f(scale, size/w, size/h);
-            gl.uniform2f(angle, yaw, elevation);
-            gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
-            gl.uniform1i(wire, 0);
-            gl.enable(gl.POLYGON_OFFSET_FILL);
-            gl.polygonOffset(1, 1);
-            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, faces);
-            gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, 0);
-            gl.disable(gl.POLYGON_OFFSET_FILL);
-            gl.uniform1i(wire, 1);
-            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, lines);
-            gl.drawElements(gl.LINES, count*2, gl.UNSIGNED_SHORT, 0);
-        },
-    };
+function download(blob, name) {
+    const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: name });
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 }
 
 async function start() {
     const response = await fetch("./chrono_rs.wasm");
     if (!response.ok) throw new Error("Place chrono_rs.wasm next to index.html and serve over HTTP.");
     const module = await WebAssembly.compile(await response.arrayBuffer());
-    const color = await createColormap(module);
-    const scene = renderer();
+    const scene = await createRenderScene(module);
+    const renderer = await createRenderer(scene, { canvas, samples: 4 });
+    renderer.lost.then(message => error(new Error(`The GPU context is lost. Reload the page. ${message}`)));
     let { shell, vertices, indices } = await panel(module);
-    scene.topology(indices);
-    const data = new Float32Array(vertices.length * 6);
-    const palette = $("#palette");
-    for (const name of palettes) palette.add(new Option(name, name));
+    const triangles = Array.from({ length: indices.length / 3 }, (_, i) => indices.slice(3 * i, 3 * i + 3));
+
+    // An inner edge belongs to two triangles, one for each direction.
+    const directed = new Set(triangles.flatMap(([a, b, c]) => [`${a} ${b}`, `${b} ${c}`, `${c} ${a}`]));
+    const boundary = (a, b) => !directed.has(`${b} ${a}`);
+
+    // The surface has the colors of the palette without light, so they agree with the color bar.
+    let surface, edges, object, lines;
+    const palette = $("#palette"), bar = colorBar($("#scale"), scene);
+    for (const name of scene.layout.colormaps) palette.add(new Option(name, name));
     palette.value = "Viridis";
-    let yaw = 0.53, elevation = 0.5, running = false;
-    function draw() {
-        for (let i = 0; i < vertices.length; i++) {
-            const p = shell.node(i).position;
-            const rgb = color(palette.value, Math.min(1, Math.abs(p[2])/0.3));
-            data.set(p, 6*i);
-            data.set([(rgb>>16)/255, ((rgb>>8)&255)/255, (rgb&255)/255], 6*i+3);
+    function shape() {
+        const nodes = vertices.map((_, i) => shell.node(i).position);
+        const rgb = nodes.map(p => scene.color(palette.value, Math.min(1, Math.abs(p[2]) / LIMIT))
+            .match(/[0-9a-f]{2}/g).map(v => parseInt(v, 16) / 255));
+        const positions = new Float32Array(nodes.flat());
+        const normals = new Float32Array(positions.map((_, i) => Number(i % 3 === 2)));
+        const colors = new Float32Array(rgb.flatMap(c => [...c, 1]));
+        const segments = triangles.flatMap(t => t.flatMap((a, i) => {
+            const b = t[(i + 1) % 3];
+            return a < b || boundary(a, b) ? [...nodes[a], ...nodes[b], ...rgb[a].map(v => .56 * v), ...rgb[b].map(v => .56 * v)] : [];
+        }));
+        if (surface === undefined) {
+            surface = scene.mesh({ positions, normals, colors, indices: new Uint32Array(indices) });
+            edges = scene.lines(segments);
+            object = scene.object(surface, scene.material({ shading: "unlit" }), { doubleSided: true });
+            lines = scene.object(edges, scene.material({ shading: "unlit" }));
+        } else {
+            scene.updateMesh(surface, { positions, normals, colors });
+            scene.updateLines(edges, segments);
         }
-        scene.draw(data, yaw, elevation);
         $("#time").value = shell.time.toFixed(3) + " s";
-        $("#height").value = (1000 * shell.node((vertices.length-1)/2).position[2]).toFixed(2) + " mm";
+        $("#height").value = (1000 * nodes[(nodes.length - 1) / 2][2]).toFixed(2) + " mm";
+        dirty = true;
     }
-    palette.onchange = () => {
-        const stops = Array.from({length: 32}, (_, i) => "#" + color(palette.value,i/31).toString(16).padStart(6,"0"));
-        $("#scale").style.background = "linear-gradient(to right," + stops.join(",") + ")";
-        draw();
-    };
+
+    let dirty = true, running = false, last = "", images = 0, frames = 0, since = performance.now(), wall = 0, simulated = 0;
+    const camera = scene.orbitCamera(HOME), video = recorder(canvas);
+    const settings = view => ({
+        width: canvas.width, height: canvas.height, camera: view, background: [.957, .965, .973],
+    });
+    const controls = createControls({
+        parent: $("#panels"), canvas, scene, camera,
+        actions: {
+            quit: () => toggle(false),
+            flag: () => toggle(!running),
+            async image() {
+                const image = await renderer.render(settings(controls.update()), { read: true });
+                download(new Blob([scene.png(image)], { type: "image/png" }), `img_${String(images++).padStart(5, "0")}.png`);
+            },
+            async record() {
+                const blob = await video.toggle();
+                if (blob) download(blob, "chrono.webm");
+            },
+        },
+        changed() {
+            const { meshes } = controls.options;
+            scene.setObject(object, { visible: meshes });
+            scene.setObject(lines, { visible: meshes });
+            scene.symbols({}, symbolOptions(controls.options, .5));
+            dirty = true;
+        },
+    });
+    controls.element.hidden = true;
+
     function toggle(on) {
         running = on;
         $("#play").textContent = on ? "Pause" : "Play";
@@ -129,42 +96,54 @@ async function start() {
     }
     function advance(n) {
         try {
-            for (let i = 0; i < n; i++) shell.step(0.001);
-            draw();
+            for (let i = 0; i < n; i++) shell.step(.001);
+            simulated += .001 * n;
+            shape();
         } catch (e) { toggle(false); error(e); }
     }
+    function draw() {
+        const ratio = Math.min(devicePixelRatio, 2);
+        const width = Math.round(canvas.clientWidth * ratio), height = Math.round(canvas.clientHeight * ratio);
+        const view = controls.update(), next = JSON.stringify([view, width, height]);
+        if (!dirty && next === last) return;
+        Object.assign(canvas, canvas.width !== width || canvas.height !== height ? { width, height } : {});
+        renderer.render(settings(view));
+        [dirty, last] = [false, next];
+        frames++;
+    }
+    palette.onchange = () => {
+        bar.show({ low: 0, high: 100 * LIMIT, colormap: palette.value });
+        shape();
+    };
     $("#play").onclick = () => toggle(!running);
     $("#step").onclick = () => advance(1);
     $("#reset").onclick = async () => {
         toggle(false);
         shell = (await panel(module)).shell;
         $("#error").textContent = "";
-        draw();
+        shape();
     };
-    $("#view").onclick = () => { yaw = 0.53; elevation = 0.5; draw(); };
-    function orbit(dx,dy) {
-        yaw += dx;
-        elevation = Math.max(-1.55, Math.min(1.55, elevation + dy));
-        draw();
-    }
-    canvas.onpointerdown = e => canvas.setPointerCapture(e.pointerId);
-    canvas.onpointermove = e => {
-        if (canvas.hasPointerCapture(e.pointerId)) orbit(e.movementX*0.01, e.movementY*0.01);
-    };
-    canvas.onkeydown = e => {
-        if (!e.key.startsWith("Arrow")) return;
-        e.preventDefault();
-        orbit((e.key==="ArrowLeft")*0.1-(e.key==="ArrowRight")*0.1,
-              (e.key==="ArrowUp")*0.1-(e.key==="ArrowDown")*0.1);
-    };
+    $("#view").onclick = () => camera.set(HOME.eye, HOME.target);
+    $("#show").onclick = () => { controls.element.hidden = !controls.element.hidden; };
     // Start paused near maximum deflection so the initial surface is inspectable.
     advance(220);
     palette.onchange();
-    new ResizeObserver(draw).observe(canvas);
-    function frame() {
+    $("#backend").textContent = `WebAssembly · ${renderer.backend === "webgpu" ? "WebGPU" : "WebGL 2"}`;
+    simulated = 0;
+    function frame(now) {
         if (running) advance(3);
+        draw();
+        const elapsed = (now - since) / 1000;
+        if (elapsed > .5) {
+            wall += elapsed;
+            controls.show({
+                time: shell.time, wallTime: wall, realTimeFactor: simulated ? elapsed / simulated : 0,
+                fps: frames / elapsed, meshes: 1, states: 6 * vertices.length,
+            });
+            [frames, simulated, since] = [0, 0, now];
+        }
         requestAnimationFrame(frame);
     }
-    frame();
+    requestAnimationFrame(frame);
 }
 start().catch(error);

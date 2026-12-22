@@ -13,24 +13,27 @@ canvas{display:block;width:100%;height:clamp(290px,52vh,580px);touch-action:none
 canvas:active{cursor:grabbing}nav{justify-content:flex-start}button,select{background:#fff;color:inherit;border:1px solid #a6b8c1;border-radius:6px;font:inherit;padding:10px 16px;cursor:pointer;min-height:44px}
 button:hover,select:hover{border-color:#087675}button:disabled{opacity:.5}#play{color:white;background:#006e67;border-color:#006e67;min-width:95px}
 output{font:16px ui-monospace,monospace;font-variant-numeric:tabular-nums}footer{margin-top:20px;border-top:1px solid #cbd4da;padding-top:16px}
-#scale + small{text-transform:none}#scale{display:inline-block;height:9px;width:clamp(110px,18vw,230px);border-radius:3px}#error{color:#9e2118}
+#scale{width:clamp(190px,30vw,320px);font:12px ui-monospace,monospace}figure{margin:0}#stage{position:relative}.controls{display:flex;flex-wrap:wrap;gap:12px;margin-top:12px}.controls[hidden]{display:none}
+.panel{border:1px solid #cbd4da;border-radius:6px;padding:12px;font-size:14px}.panel h2{font-size:15px;margin:0 0 8px}.panel label{display:block;margin:5px 0}.panel input[type=range]{vertical-align:middle}.panel button{margin:8px 8px 0 0}
+dl{margin:0}dl div{display:flex;justify-content:space-between;gap:16px}dl div[hidden]{display:none}dd{margin:0;font-variant-numeric:tabular-nums}summary{cursor:pointer;margin:6px 0}#error{color:#9e2118}
 @media(max-width:620px){main{padding:18px}button,select{padding:8px 11px}.row{gap:8px}canvas{height:340px}nav{gap:7px}}
 </style>
 <main>
-<header><strong>Chrono / Rust</strong><small>WebAssembly · FEA</small></header>
+<header><strong>Chrono / Rust</strong><small id="backend">WebAssembly</small></header>
 <h1>Shell deflection</h1>
 <p>A 2 m square panel falls under gravity with all four edges pinned.</p>
 <p id="error" role="alert"></p>
-<canvas tabindex="0" aria-label="Simulated triangular shell. Drag or use arrow keys to rotate."></canvas>
+<div id="stage"><canvas tabindex="0" aria-label="Simulated triangular shell. Drag to rotate. Use the arrow keys to move."></canvas></div>
 <div class="row">
 <label>Palette <select id="palette"></select></label>
-<div class="row"><span>Vertical displacement</span><small>0</small><span id="scale"></span><small>≥ 300 mm</small></div>
+<div class="row"><span>Vertical displacement in cm</span><div id="scale"></div></div>
 </div>
 <footer>
-<nav><button id="play">Play</button><button id="step">Step 1 ms</button><button id="reset">Reset</button><button id="view">Home view</button></nav>
+<nav><button id="play">Play</button><button id="step">Step 1 ms</button><button id="reset">Reset</button><button id="view">Home view</button><button id="show">Panels</button></nav>
 <div class="row"><span class="label">Time</span><output id="time">—</output><span class="label">Center Z</span><output id="height">—</output></div>
 </footer>
-<p>Drag or use arrow keys to orbit. Colors show absolute vertical displacement. Geometry is shown at true scale.</p>
+<div id="panels"></div>
+<p>Drag to rotate, drag with the right button to move and use the wheel to zoom. The arrow keys move the camera, F2 and F4 rotate it and F3 stops it. The space bar starts and stops the simulation. M shows the panels. Colors show absolute vertical displacement. Geometry is shown at true scale.</p>
 </main>
 <script type="module" src="viewer.mjs"></script>
 </html>

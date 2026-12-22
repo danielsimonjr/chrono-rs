@@ -32,7 +32,7 @@ The build embeds the original palette CSV files in `data/colormaps` and HMMWV co
 
 ## Browser viewer
 
-Serve the extracted package with `python3 -m http.server 3000 --bind 127.0.0.1` and open [the viewer](http://127.0.0.1:3000/). The standalone viewer uses WebGL 2 to draw a 512-triangle shell simulated by Rust in WebAssembly. It opens paused at 0.220 s. Reset returns to the undeformed panel. Drag or use arrow keys to orbit. Play advances three 1 ms steps per display frame, so simulation time can differ from wall time.
+Serve the extracted package with `python3 -m http.server 3000 --bind 127.0.0.1` and open [the viewer](http://127.0.0.1:3000/). The viewer draws a 512-triangle shell simulated by Rust in WebAssembly. It uses the renderer and the controls of the [display scenes](#display-scenes), with WebGPU or, without WebGPU, with WebGL 2. It opens paused at 0.220 s. Reset returns to the undeformed panel. Drag to rotate, drag with the right button to move and use the wheel to zoom. The arrow keys move the camera. M shows the panels. Play advances three 1 ms steps per display frame, so simulation time can differ from wall time.
 
 Build the standalone package from the repository root with the Wasm target installed. The script compiles the module, creates a native checkpoint and copies the viewer, examples, license and data files into the selected directory.
 
@@ -51,7 +51,7 @@ sh rust/package.sh --runtime dist-runtime
 node rust/tests/runtime.mjs dist-runtime
 ```
 
-Deploy the thirteen files together. The entry point `chrono.mjs` imports `loads.mjs` and `image.mjs` at startup. `chrono-net.mjs` holds the network links of `createNetNode` and is not imported by `chrono.mjs`. Particle emission loads `emitter.mjs` on demand. Optional WebGPU acceleration uses `dem-gpu.mjs` and `dem-shader.mjs` for grains and `matrix-gpu.mjs` and `matrix-shader.mjs` for rectangular products. `ray-tracer.mjs` and `rays-shader.mjs` trace the rays of `raySensors`. Keep `chrono_rs.wasm` and `LICENSE` alongside the modules. Provide your own input files for simulations that load models.
+Deploy the eighteen files together. The entry point `chrono.mjs` imports `loads.mjs` and `image.mjs` at startup. `chrono-net.mjs` holds the network links of `createNetNode` and is not imported by `chrono.mjs`. Particle emission loads `emitter.mjs` on demand. Optional WebGPU acceleration uses `dem-gpu.mjs` and `dem-shader.mjs` for grains and `matrix-gpu.mjs` and `matrix-shader.mjs` for rectangular products. `ray-tracer.mjs` and `rays-shader.mjs` trace the rays of `raySensors`. `render.mjs` holds the [display scenes](#display-scenes). `render-gpu.mjs` draws them with the shaders of `render-shader.mjs` and `render-glsl.mjs`. `controls.mjs` holds their panels, keys and mouse input. Keep `chrono_rs.wasm` and `LICENSE` alongside the modules. Provide your own input files for simulations that load models.
 
 With Playwright and Chromium installed, `node rust/tests/runtime-browser.cjs dist-runtime rust/README.md` runs the following browser example and checks the optional imports without a GPU. Set `CHROMIUM_PATH` to use a system Chromium.
 
@@ -2114,6 +2114,80 @@ with and without OpenMP. Host processor counts are machine dependent.
   call `renderVsgPerspective(width, height, camera)`. Supply `eye`, `target`
   and `up` triples together with `fovYDeg`, `near` and `far`. The result
   contains `rgba` and `depth` arrays. Both modes omit lighting and textures.
+
+### Display scenes
+
+A display scene holds the shapes, materials, poses and lights of `chrono_vsg` and packs them for a
+GPU. Import the scene from `render.mjs`:
+
+```js
+import { createRenderScene } from "./render.mjs";
+import { createRenderer } from "./render-gpu.mjs";
+const scene = await createRenderScene(module);
+const steel = scene.material({ diffuse: [.6, .6, .65], metallic: 1, roughness: .4 });
+const wheel = scene.shape("cylinder", [.3, .1], steel);
+scene.setObject(wheel, { pose: { position: [0, 0, .3], rotation: [1, 0, 0, 0] } });
+const renderer = await createRenderer(scene, { canvas });
+renderer.render({ width: 800, height: 600, camera: { eye: [2, -2, 1], target: [0, 0, 0] } });
+```
+
+- Use `shape` for boxes, spheres, ellipsoids, cylinders, capsules, cones, barrels and rounded
+  shapes. All sizes of a unit shape share one vertex buffer.
+- Use `mesh` for triangles and `lines` for segments. Add an `object` for each place of a mesh.
+- Use `setPoses` for the poses of a time step. A pose changes only the instance buffer.
+- Use `setParticles` to draw one object for each particle of a cloud.
+- `createRenderer` uses WebGPU, and WebGL2 where WebGPU is not available. `backend` selects one.
+  Without a `canvas`, `render(settings, { read: true })` gives the pixels of an offscreen image.
+- `renderer.lost` is a promise of a message when the browser drops the GPU context. `render` throws
+  after that. Create a new renderer for the same scene on a new canvas to draw again.
+- `samples: 4` smooths outlines. The default is one sample, as in Chrono.
+- Lights are `sun` and a list of ambient, directional, point and spot `lights`. `sun: { shadows: true }`
+  adds shadow maps.
+- `symbols` shows frames, centers of mass, contacts and link loads of a system. `segments` stretches
+  a segment, spring or cylinder between two points.
+- `elements` builds a mesh of tetrahedra, hexahedra, beams and shells with a color for each value,
+  or updates it. `legend` gives the texts of the color bar.
+- `orbitCamera` applies mouse and key input. `chaseCamera` follows a body with the modes of the
+  Chrono vehicles. Both give the `camera` for `render`.
+- `pick` finds the object under a pixel ray. `dragPoint` gives the point that a dragged point follows.
+- `forceNetwork` draws many segments with one draw call and a fixed capacity. `modes` moves bodies
+  in a vibration mode. `flexibleBody` shows a reduced body with its deformation, stress or beam loads.
+- `png` makes an image file from the pixels of `render`.
+- `scene.gallery(name, width, height)` loads one of the examples in `scene.layout.gallery`.
+- `pack` writes the view uniform, the shadow views, the instances and the draw list. `buffer`
+  returns them in place. Copy a buffer before the next call.
+- `project`, `ray` and `pick` convert between pixels and world points and find an object.
+- A camera far from the world origin keeps its precision: the packed positions are relative to a
+  point near the camera.
+
+`controls.mjs` connects a page to a scene. It makes plain HTML elements without styles:
+
+- `createControls({ parent, canvas, scene, camera, actions, moved, changed })` adds the panels of the
+  Chrono windows and handles the keys and the mouse. Call `update()` for each image to get the camera,
+  `show(statistics)` for the counters and `labels(items)` for texts over the image.
+- `symbolOptions(controls.options)` gives the options for `scene.symbols`.
+- `modesPanel` and `flexiblePanel` are the panels of `modes` and `flexibleBody`. `colorBar` shows a
+  color map with its labels, `recorder(canvas)` records a video and `form` makes other panels.
+
+| Input | Effect |
+| --- | --- |
+| Left drag, right drag, wheel | Rotate, move, zoom |
+| Shift and left drag | Select a point of an object and drag it (`moved`) |
+| Arrow keys, page up, page down | Move the camera. With a `chaseCamera`: turn, zoom and raise |
+| 1 to 5 | Mode of a `chaseCamera` |
+| F2, F4, F3 | Rotate left, rotate right, stop |
+| M, N, I, O | Show the panels, the camera, the options, the statistics |
+| Space, F6, F7, F8, Escape | Actions `flag`, `matrices` (once, each image), `archive`, `quit` |
+
+`node rust/tests/controls.cjs dist-runtime` checks the controls in Chromium.
+
+In Rust, use `chrono_rs::render` for the scene and `chrono_gpu::render::Renderer` for native images.
+Both browser back-ends and the native renderer run `rust/gpu/shaders/render.wgsl`. The material model
+follows the physically based and Phong shaders of `chrono_vsg`. To compare the back-ends, set
+`CHROMIUM_PATH` and run `node rust/tests/render-gpu.cjs dist-runtime`.
+
+The capsule has hemispheres at its ends for all sizes. The C++
+scales one unit capsule, so its ends are ellipsoids unless the length is two times the radius.
 
 ### Checkpoints, co-simulation and tracked motion
 
