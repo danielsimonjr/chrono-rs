@@ -690,6 +690,7 @@ pub struct System {
     springs: Vec<SpringLink>,
     torsion: Vec<crate::links::Link>,
     pub(crate) loads: Vec<BodyLoad>,
+    pub(crate) link_loads: Vec<crate::loads::LinkLoad>,
     pub(crate) bushings: Vec<Bushing>,
     // Plastic history is committed only after the constraint solve succeeds.
     trial_plastic: Vec<Vec3>,
@@ -749,6 +750,7 @@ impl System {
             springs: Vec::new(),
             torsion: Vec::new(),
             loads: Vec::new(),
+            link_loads: Vec::new(),
             bushings: Vec::new(),
             trial_plastic: Vec::new(),
             scm: None,
@@ -1011,6 +1013,157 @@ impl System {
         }
         self.loads.push(load);
         Some(self.loads.len() - 1)
+    }
+
+    /// Register the force terms of a guide joint: a persistent spring, damper and
+    /// actuator (ChLinkForce) plus a cushion (ChLinkLimit) on the travel of the
+    /// prismatic joint `joint`, as `ChLinkLockPrismatic::ForceZ` and `LimitZ`.
+    /// Returns the load index, or None for a joint that is not a prismatic guide.
+    pub fn add_slide_load(
+        &mut self,
+        joint: usize,
+        force: crate::links::LinkForce,
+        limit: crate::links::LinkLimit,
+    ) -> Option<usize> {
+        self.add_link_load(crate::loads::LinkLoad::Slide {
+            joint,
+            force,
+            limit,
+        })
+    }
+
+    /// Register a ChLinkMotorLinearForce: `modulation(t)` newtons along the world
+    /// axis of the guide body `guide`, acting on `slider` at `point` (m) and on the
+    /// guide with the opposite sign. The axis follows the guide.
+    pub fn add_linear_motor_force(
+        &mut self,
+        guide: usize,
+        slider: usize,
+        point: Vec3,
+        axis: Vec3,
+        modulation: crate::loads::Modulation,
+    ) -> Option<usize> {
+        if !axis.is_finite() || axis.norm() < f64::MIN_POSITIVE {
+            return None;
+        }
+        let (g, s) = (self.bodies.get(guide)?, self.bodies.get(slider)?);
+        self.add_link_load(crate::loads::LinkLoad::MotorForce {
+            guide,
+            slider,
+            axis: g.direction_to_local(axis.normalized()),
+            point: s.point_to_local(point),
+            modulation,
+        })
+    }
+
+    fn add_link_load(&mut self, load: crate::loads::LinkLoad) -> Option<usize> {
+        if !load.valid(&self.joints, &self.bodies) {
+            return None;
+        }
+        self.link_loads.push(load);
+        Some(self.link_loads.len() - 1)
+    }
+
+    /// Attach a triangle mesh to a body (ChLoadBodyMesh). Vertices are in the
+    /// body frame in metres; triangle entries index the vertex list. No force acts
+    /// until [System::set_mesh_forces] is called.
+    pub fn add_body_mesh(
+        &mut self,
+        body: usize,
+        vertices: Vec<Vec3>,
+        triangles: Vec<[usize; 3]>,
+    ) -> Option<usize> {
+        self.add_link_load(crate::loads::LinkLoad::Mesh {
+            body,
+            vertices,
+            triangles,
+            forces: Vec::new(),
+        })
+    }
+
+    /// Mesh vertices and their velocities in the world frame at the current state
+    /// (ChLoadBodyMesh::OutputSimpleMesh). Triangles are in [System::link_loads].
+    pub fn mesh_state(&self, id: usize) -> Option<(Vec<Vec3>, Vec<Vec3>)> {
+        let crate::loads::LinkLoad::Mesh { body, vertices, .. } = self.link_loads.get(id)? else {
+            return None;
+        };
+        let b = self.bodies.get(*body)?;
+        let positions: Vec<Vec3> = vertices.iter().map(|&v| b.point_to_world(v)).collect();
+        let velocities = positions
+            .iter()
+            .map(|&p| {
+                if b.fixed {
+                    Vec3::ZERO
+                } else {
+                    b.velocity + b.angular_velocity.cross(p - b.position)
+                }
+            })
+            .collect();
+        Some((positions, velocities))
+    }
+
+    /// Replace the vertex forces of a mesh load (ChLoadBodyMesh::InputSimpleForces).
+    /// Each force is in newtons in world axes and acts at the vertex `indices[i]`.
+    /// An empty list removes every force. A length mismatch, an index outside
+    /// the mesh or a non-finite force is rejected and leaves the load unchanged.
+    pub fn set_mesh_forces(&mut self, id: usize, forces: &[Vec3], indices: &[usize]) -> bool {
+        let Some(crate::loads::LinkLoad::Mesh {
+            vertices,
+            forces: stored,
+            ..
+        }) = self.link_loads.get_mut(id)
+        else {
+            return false;
+        };
+        if forces.len() != indices.len()
+            || indices.iter().any(|&i| i >= vertices.len())
+            || forces.iter().any(|f| !f.is_finite())
+        {
+            return false;
+        }
+        *stored = indices
+            .iter()
+            .copied()
+            .zip(forces.iter().copied())
+            .collect();
+        true
+    }
+
+    /// Link loads in registration order.
+    pub fn link_loads(&self) -> &[crate::loads::LinkLoad] {
+        &self.link_loads
+    }
+
+    /// Replace the force term of a slide load. The limit and joint stay.
+    pub fn set_slide_load(
+        &mut self,
+        id: usize,
+        force: crate::links::LinkForce,
+        limit: crate::links::LinkLimit,
+    ) -> bool {
+        let Some(&crate::loads::LinkLoad::Slide { joint, .. }) = self.link_loads.get(id) else {
+            return false;
+        };
+        self.link_loads[id] = crate::loads::LinkLoad::Slide {
+            joint,
+            force,
+            limit,
+        };
+        true
+    }
+
+    /// Change the force law of a linear motor load; other loads are unchanged.
+    pub fn set_linear_motor_force(&mut self, id: usize, law: crate::loads::Modulation) -> bool {
+        if law.value(0.).is_none() {
+            return false;
+        }
+        match self.link_loads.get_mut(id) {
+            Some(crate::loads::LinkLoad::MotorForce { modulation, .. }) => {
+                *modulation = law;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Connect two distinct bodies at local anchors (m). Their current distance
@@ -1626,6 +1779,10 @@ impl System {
             load.apply(&mut self.next, self.time)
                 .ok_or(Error::InvalidBody)?;
         }
+        for load in &self.link_loads {
+            load.apply(&self.joints, &mut self.next, self.time)
+                .ok_or(Error::InvalidBody)?;
+        }
         let uncoupled = (!self.wheels.is_empty())
             .then(|| self.next.iter().map(|b| (b.force, b.torque)).collect());
         let mut bristles = Vec::new();
@@ -1732,7 +1889,13 @@ impl System {
         });
         let projection = if !self.joints.is_empty() || contacts.is_some() || shafts.is_some() {
             let reactions = crate::joints::project(
-                (self.joint_solver, self.solver_settings),
+                (
+                    self.joint_solver,
+                    crate::joints::SolverSettings {
+                        time: self.time,
+                        ..self.solver_settings
+                    },
+                ),
                 (&self.joints, &self.reactions),
                 shafts,
                 contacts,

@@ -144,6 +144,7 @@ mod tests {
         let qr = factor(rows, 3, usize::MAX).unwrap();
         assert_eq!(qr.pivots[0], 1);
         for r in &qr.rotations {
+            #[allow(clippy::needless_range_loop)] // Column index shared by several rows.
             for j in 0..3 {
                 let a = dense[r.pivot][j];
                 let b = dense[r.row][j];

@@ -60,5 +60,7 @@ pub struct Response {
 mod body;
 mod bushing;
 mod checkpoint;
+mod link;
+pub use link::LinkLoad;
 mod relative;
 use relative::relative;

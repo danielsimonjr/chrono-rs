@@ -2562,6 +2562,64 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Number.isFinite(dx));
             return dx;
         },
+        // ChLinkForce (ForceZ) and ChLinkLimit (LimitZ cushion) on a prismatic joint.
+        // Configure through the setters below; they use the names of createLinkForce and createLinkLimit.
+        addSlideLoad(joint) {
+            const handle = wasm.slide_load_add(index(joint, 2 ** 31));
+            check(handle >= 0);
+            return handle;
+        },
+        setSlideForce(handle, name, value) {
+            const field = { active: 0, actuator: 1, stiffness: 2, damping: 3 }[name];
+            check(field !== undefined && (name === "active" ? typeof value === "boolean" : Number.isFinite(value)));
+            check(wasm.slide_load_force(index(handle, 2 ** 31), field, Number(value)));
+        },
+        setSlideForceModulation(handle, name, modulation) {
+            const target = { actuator: 0, spring: 1, damper: 2 }[name];
+            check(target !== undefined);
+            check(wasm.slide_load_force_modulation(index(handle, 2 ** 31), target, ...modulationArguments(modulation)));
+        },
+        setSlideLimit(handle, name, value) {
+            const flag = LINK_LIMIT_FLAGS[name], op = flag ?? LINK_LIMIT_SETTERS[name];
+            check(op !== undefined && (flag !== undefined ? typeof value === "boolean" : Number.isFinite(value)));
+            check(wasm.slide_load_limit(index(handle, 2 ** 31), op, Number(value)));
+        },
+        setSlideLimitModulation(handle, name, modulation) {
+            const target = LINK_LIMIT_MODULATIONS[name];
+            check(target !== undefined);
+            check(wasm.slide_load_limit_modulation(index(handle, 2 ** 31), target, ...modulationArguments(modulation)));
+        },
+        slideLoad(handle) {
+            const [active, actuator, stiffness, damping, min, max, minCushion, maxCushion, limitActive, penalty,
+                lowerRow, upperRow] = geometryResult(wasm, wasm.slide_load_state(index(handle, 2 ** 31)));
+            return { force: { active: !!active, actuator, stiffness, damping },
+                limit: { min, max, minCushion, maxCushion, active: !!limitActive, penalty: !!penalty,
+                    lowerRow: !!lowerRow, upperRow: !!upperRow } };
+        },
+        // ChLoadBodyMesh: a triangle mesh in the body frame (flat vertex array and flat index array).
+        addBodyMesh(body, vertices, triangles) {
+            check(vertices?.length > 0 && vertices.length % 3 === 0 && triangles?.length % 3 === 0);
+            writeVectors(wasm, wasm.mesh_values, [vertices.length / 3, triangles.length / 3],
+                Array.from(vertices), Array.from(triangles));
+            const handle = wasm.body_mesh_add(id(body));
+            check(handle >= 0);
+            return handle;
+        },
+        // Vertex positions and velocities in world axes, as flat arrays.
+        bodyMeshState(handle) {
+            const out = geometryResult(wasm, wasm.body_mesh_state(index(handle, 2 ** 31)));
+            const n = out.length / 2;
+            return { positions: Array.from(out.slice(0, n)), velocities: Array.from(out.slice(n)) };
+        },
+        bodyMeshTriangles(handle) {
+            return Array.from(geometryResult(wasm, wasm.body_mesh_triangles(index(handle, 2 ** 31))));
+        },
+        // Replace the vertex forces (flat array of newtons in world axes) at the listed vertices.
+        setBodyMeshForces(handle, forces, indices) {
+            check(forces?.length === 3 * indices?.length);
+            writeVectors(wasm, wasm.mesh_values, Array.from(forces), Array.from(indices));
+            check(wasm.body_mesh_forces(index(handle, 2 ** 31), indices.length));
+        },
         // Last step's world force and torque on A about its updated guide anchor.
         prismaticReaction(handle) {
             return jointReaction(wasm.prismatic_reaction, handle);
@@ -2608,6 +2666,25 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const value = wasm.linear_motor_target(index(handle, 2 ** 31));
             check(Number.isFinite(value));
             return value;
+        },
+        // ChLinkMotorLinearPosition with a free guide: hold B at law(t) metres along A's axis.
+        // The law is a constant, ramp or sine (see createLinkForce). Add a prismatic guide separately.
+        addLinearPositionMotor(a, b, point, axis, law, recoverySpeed = .6) {
+            check(Number.isFinite(recoverySpeed));
+            const handle = wasm.motor_position_add(id(a), id(b), ...vector(point), ...vector(axis),
+                ...modulationArguments(law), recoverySpeed);
+            check(handle >= 0);
+            return handle;
+        },
+        // ChLinkMotorLinearForce: law(t) newtons along the guide's axis, applied at the point.
+        addLinearMotorForce(guide, slider, point, axis, law) {
+            const handle = wasm.motor_force_add(id(guide), id(slider), ...vector(point), ...vector(axis),
+                ...modulationArguments(law));
+            check(handle >= 0);
+            return handle;
+        },
+        setLinearMotorForce(handle, law) {
+            check(wasm.motor_force_law(index(handle, 2 ** 31), ...modulationArguments(law)));
         },
         addGear: (a, b, axisA, axisB, ratio) => drive(2, a, b, axisA, axisB, ratio),
         // World directions for the pinion shaft and rack travel. Radius in metres, angles in radians.
@@ -9553,6 +9630,176 @@ export async function gaussPoints(source, domain, count) {
     });
 }
 
+// Corotational hexahedra ChElementHexaCorot_8 ("hexa8") and ChElementHexaCorot_20
+// ("hexa20"), with a hexahedron mesh. Each instance holds one element and one
+// mesh; creating another replaces it. Matrices are flat row-major arrays. Units
+// are metres, pascals, kg/m^3, newtons and seconds. The material is
+// {young, poisson, density, alpha = 0, beta = 0} with Rayleigh damping.
+export async function createHexahedra(source) {
+    const wasm = await instantiate(source);
+    const nodeCounts = { hexa8: 8, hexa20: 20 };
+    const finiteVector = (v, n) => check(Array.isArray(v) && v.length === n && v.every(Number.isFinite));
+    const vector3 = v => finiteVector(v, 3);
+    const write = values => {
+        const data = Float64Array.from(values);
+        check(data.every(Number.isFinite));
+        writeBytes(wasm, new Uint8Array(data.buffer));
+    };
+    const read = count => geometryResult(wasm, count);
+    const family = name => {
+        check(Object.hasOwn(nodeCounts, name));
+        return [name === "hexa8" ? 0 : 1, nodeCounts[name]];
+    };
+    const materialArgs = ({ young, poisson, density, alpha = 0, beta = 0 }) => {
+        check([young, poisson, density, alpha, beta].every(Number.isFinite));
+        return [young, poisson, density, alpha, beta];
+    };
+    const points = (n = 0) => (check(Number.isInteger(n) && n >= 0 && n <= 64), n);
+    return {
+        element(name, reference, material, rule = 0) {
+            const [code, n] = family(name);
+            check(Array.isArray(reference) && reference.length === n);
+            reference.forEach(vector3);
+            write(reference.flat());
+            check(wasm.hexa_create(code, points(rule), ...materialArgs(material)) === 0);
+            return {
+                nodes: n,
+                shape(z) {
+                    vector3(z);
+                    const d = read(wasm.hexa_shape(...z));
+                    return {
+                        functions: d.slice(0, n),
+                        jacobian: d.slice(n, n + 9),
+                        derivatives: d.slice(n + 9, 4 * n + 9),
+                        determinant: d[4 * n + 9],
+                        strainMatrix: d.slice(4 * n + 10),
+                    };
+                },
+                stiffness() {
+                    const d = read(wasm.hexa_stiffness());
+                    return { volume: d[0], nodeMass: d[1], matrix: d.slice(2) };
+                },
+                state(positions, velocities) {
+                    check(positions.length === n && velocities.length === n);
+                    write([...positions.flat(), ...velocities.flat()]);
+                    const d = read(wasm.hexa_state());
+                    return {
+                        rotation: d.slice(0, 9),
+                        displacement: d.slice(9, 9 + 3 * n),
+                        forces: d.slice(9 + 3 * n),
+                    };
+                },
+                strain(z) {
+                    vector3(z);
+                    const d = read(wasm.hexa_strain(...z));
+                    return { strain: d.slice(0, 6), stress: d.slice(6) };
+                },
+                krm(kFactor, rFactor, mFactor) {
+                    check([kFactor, rFactor, mFactor].every(Number.isFinite));
+                    return read(wasm.hexa_krm(kFactor, rFactor, mFactor));
+                },
+                load(z, force) {
+                    vector3(z);
+                    vector3(force);
+                    const d = read(wasm.hexa_load(...z, ...force));
+                    return { loads: d.slice(0, 3 * n), determinant: d[3 * n] };
+                },
+                gravity(rule, g) {
+                    vector3(g);
+                    check(Number.isInteger(rule) && rule >= 1 && rule <= 64);
+                    return read(wasm.hexa_gravity(rule, ...g));
+                },
+                // Pressure on face 0..5 of the stored state. The load sums to pressure x area.
+                // { chrono: true } reproduces ChHexahedronFace, whose Jacobian is four times too large.
+                face(face, rule, pressure, { chrono = false } = {}) {
+                    check(Number.isInteger(face) && Number.isFinite(pressure) && typeof chrono === "boolean");
+                    return read(wasm.hexa_face(face, points(rule), pressure, chrono ? 1 : 0));
+                },
+                faceGeometry(face, u, v) {
+                    check(Number.isInteger(face) && Number.isFinite(u) && Number.isFinite(v));
+                    const d = read(wasm.hexa_face_geometry(face, u, v));
+                    return { determinant: d[0], normal: d.slice(1) };
+                },
+            };
+        },
+        // Elasticity matrix of ChMaterialHexaANCF as 36 row-major values. Pass
+        // scalars for an isotropic material or [x, y, z] triples for an orthotropic
+        // one: young (E_x, E_y, E_z), poisson (nu_xy, nu_xz, nu_yz), shear (G_xy, G_xz, G_yz).
+        ancfMaterial({ density, young, poisson, shear }) {
+            const triple = (v, f = x => x) => (Array.isArray(v) ? (vector3(v), v) : (check(Number.isFinite(v)), [f(v), f(v), f(v)]));
+            const e = triple(young);
+            const g = shear === undefined ? triple(0.5 * young / (1 + poisson)) : triple(shear);
+            check(Number.isFinite(density));
+            write([density, ...e, ...triple(poisson), ...g]);
+            return read(wasm.hexa_ancf_material());
+        },
+        mesh(gravity = [0, 0, 0]) {
+            vector3(gravity);
+            check(wasm.hexa_mesh_new(...gravity));
+            const ids = [];
+            return {
+                addNode(position, fixed = false) {
+                    vector3(position);
+                    const id = wasm.hexa_mesh_node(...position, fixed ? 1 : 0);
+                    check(id >= 0);
+                    return id;
+                },
+                addElement(name, nodes, material, rule = 0) {
+                    const [code, n] = family(name);
+                    check(Array.isArray(nodes) && nodes.length === n);
+                    write(nodes);
+                    const id = wasm.hexa_mesh_element(code, points(rule), ...materialArgs(material));
+                    check(id >= 0);
+                    ids.push(id);
+                    return id;
+                },
+                setLoad(node, force) {
+                    vector3(force);
+                    check(Number.isInteger(node) && wasm.hexa_mesh_load(node, ...force));
+                },
+                solveStatic(tolerance = 1e-12, maxIterations = 10000) {
+                    check(wasm.hexa_mesh_static(tolerance, maxIterations));
+                },
+                step(dt, tolerance = 1e-12, maxIterations = 10000) {
+                    check(Number.isFinite(dt) && wasm.hexa_mesh_step(dt, tolerance, maxIterations));
+                },
+                state() {
+                    const d = read(wasm.hexa_mesh_state());
+                    const nodes = [];
+                    for (let i = 1; i + 5 < d.length; i += 6) {
+                        nodes.push({ position: d.slice(i, i + 3), velocity: d.slice(i + 3, i + 6) });
+                    }
+                    return { time: d[0], nodes };
+                },
+            };
+        },
+    };
+}
+
+// Mass-less spring-damper ChElementSpring between two nodes. Positions are
+// [[x, y, z], [x, y, z]] in metres, k in N/m and r in N s/m. Each instance
+// holds one spring; creating another replaces it.
+export async function createSpring(source) {
+    const wasm = await instantiate(source);
+    const pair = p => (check(Array.isArray(p) && p.length === 2 && p.every(v => v?.length === 3 && Array.from(v).every(Number.isFinite))), p.flat());
+    const write = values => writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+    return {
+        spring(stiffness, damping, reference) {
+            check(Number.isFinite(stiffness) && Number.isFinite(damping));
+            write(pair(reference));
+            check(wasm.spring_create(stiffness, damping));
+            return {
+                evaluate(positions, velocities, kFactor = 1, rFactor = 0, mFactor = 0) {
+                    check([kFactor, rFactor, mFactor].every(Number.isFinite));
+                    write([...pair(positions), ...pair(velocities)]);
+                    const d = geometryResult(wasm, wasm.spring_evaluate(kFactor, rFactor, mFactor));
+                    return { force: d[0], forces: d.slice(1, 7), matrix: d.slice(7) };
+                },
+            };
+        },
+    };
+}
+
 // Dynamic f64 matrices are {rows, columns, data} with flat row-major values.
 // ChMatrix JSON lacks a storage-order field. Pass "column" when the C++
 // destination or source uses Eigen::ColMajor, such as ChMatrixDynamic_col.
@@ -12591,6 +12838,96 @@ export async function createRectangularBatch(source, {
         dispose() {
             if (!disposed) gpu?.dispose();
             disposed = true;
+        },
+    };
+}
+
+const MODULATION_KINDS = ["constant", "ramp", "sine", "sineStep"];
+
+// A modulation is { kind: "constant", value } | { kind: "ramp", intercept, slope } |
+// { kind: "sine", amplitude, frequencyHz, phase, shift } | { kind: "sineStep", start, end, from, to }.
+function modulationArguments(modulation) {
+    check(modulation && typeof modulation === "object" && !Array.isArray(modulation));
+    const kind = MODULATION_KINDS.indexOf(modulation.kind);
+    check(kind >= 0);
+    const fields = [["value"], ["intercept", "slope"], ["amplitude", "frequencyHz", "phase", "shift"],
+        ["start", "end", "from", "to"]][kind];
+    check(Object.keys(modulation).length === fields.length + 1);
+    const values = fields.map(name => modulation[name]);
+    check(values.every(Number.isFinite));
+    return [kind, ...values, 0, 0, 0].slice(0, 5);
+}
+
+// ChLinkForce: actuator, spring and damper terms of one link coordinate.
+export async function createLinkForce(source, { active = false, actuator = 0, stiffness = 0, damping = 0,
+    actuatorModulation, springModulation, damperModulation } = {}) {
+    check(typeof active === "boolean" && [actuator, stiffness, damping].every(Number.isFinite));
+    const wasm = await instantiate(source);
+    wasm.link_force_init();
+    const set = (field, value) => check(wasm.link_force_set(field, value));
+    const modulate = (target, modulation) =>
+        check(wasm.link_force_modulation(target, ...modulationArguments(modulation)));
+    const object = {
+        setActive(value) { check(typeof value === "boolean"); set(0, Number(value)); },
+        setActuatorForceTorque(value) { check(Number.isFinite(value)); set(1, value); },
+        setSpringCoefficient(value) { check(Number.isFinite(value)); set(2, value); },
+        setDampingCoefficient(value) { check(Number.isFinite(value)); set(3, value); },
+        setActuatorModulation(modulation) { modulate(0, modulation); },
+        setSpringModulation(modulation) { modulate(1, modulation); },
+        setDamperModulation(modulation) { modulate(2, modulation); },
+        evaluate(x, xDt, t) {
+            check([x, xDt, t].every(Number.isFinite));
+            const [actuator, spring, damper, total] = geometryResult(wasm, wasm.link_force_eval(x, xDt, t));
+            return { actuator, spring, damper, total };
+        },
+    };
+    object.setActive(active);
+    object.setActuatorForceTorque(actuator);
+    object.setSpringCoefficient(stiffness);
+    object.setDampingCoefficient(damping);
+    if (actuatorModulation) object.setActuatorModulation(actuatorModulation);
+    if (springModulation) object.setSpringModulation(springModulation);
+    if (damperModulation) object.setDamperModulation(damperModulation);
+    return object;
+}
+
+const LINK_LIMIT_SETTERS = { max: 0, min: 1, maxCushion: 2, minCushion: 3, springMax: 4, springMin: 5,
+    dampingMax: 6, dampingMin: 7 };
+const LINK_LIMIT_FLAGS = { active: 8, penalty: 9, lowerRow: 10, upperRow: 11 };
+const LINK_LIMIT_MODULATIONS = { springMax: 0, springMin: 1, damperMax: 2, damperMin: 3, polarMax: 4 };
+
+// ChLinkLimit: bounds, cushions and the penalty law of one link coordinate.
+// Setters run in call order, as in Chrono: SetMax can move the minimum and the cushions.
+export async function createLinkLimit(source) {
+    const wasm = await instantiate(source);
+    wasm.link_limit_init();
+    return {
+        set(name, value) {
+            const op = LINK_LIMIT_SETTERS[name];
+            check(op !== undefined && Number.isFinite(value));
+            check(wasm.link_limit_set(op, value));
+        },
+        setFlag(name, value) {
+            const op = LINK_LIMIT_FLAGS[name];
+            check(op !== undefined && typeof value === "boolean");
+            check(wasm.link_limit_set(op, Number(value)));
+        },
+        setModulation(name, modulation) {
+            const target = LINK_LIMIT_MODULATIONS[name];
+            check(target !== undefined);
+            check(wasm.link_limit_modulation(target, ...modulationArguments(modulation)));
+        },
+        state() {
+            const [min, max, minCushion, maxCushion, active, penalty, lowerRow, upperRow] =
+                geometryResult(wasm, wasm.link_limit_state());
+            return { min, max, minCushion, maxCushion, active: !!active, penalty: !!penalty,
+                lowerRow: !!lowerRow, upperRow: !!upperRow };
+        },
+        evaluate(x, xDt, polar = 0) {
+            check([x, xDt, polar].every(Number.isFinite));
+            const [violation, force, polarMax, polarForce] =
+                geometryResult(wasm, wasm.link_limit_eval(x, xDt, polar));
+            return { violation, force, polarMax, polarForce };
         },
     };
 }

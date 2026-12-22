@@ -340,6 +340,12 @@ for (const path of [
     "src/chrono/assets/ChVisualShapePath.h",
     "src/chrono/physics/ChAssembly.h",
     "src/chrono/fea/ChElementBeamTaperedTimoshenko.h",
+    "src/chrono/fea/ChElementHexaCorot_8.h",
+    "src/chrono/fea/ChElementHexaCorot_20.h",
+    "src/chrono/fea/ChElementHexahedron.h",
+    "src/chrono/fea/ChHexahedronFace.h",
+    "src/chrono/fea/ChElementSpring.h",
+    "src/chrono/fea/ChMaterialHexaANCF.h",
     "src/chrono/fea/ChBeamSectionTaperedTimoshenko.h",
     "src/chrono/assets/ChGlyphs.h",
     "src/chrono/assets/ChVisualShapeTriangleMesh.h",
@@ -352,6 +358,10 @@ for (const path of [
     "src/chrono_models/vehicle/m113/powertrain/M113_AutomaticTransmissionSimpleMap.h",
     "src/chrono/physics/ChLinkLimit.h",
     "src/chrono/utils/ChFilters.h",
+    "src/chrono/physics/ChLinkForce.h",
+    "src/chrono/physics/ChLinkMotorLinearForce.h",
+    "src/chrono/physics/ChLinkMotorLinearPosition.h",
+    "src/chrono/physics/ChLoadBodyMesh.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));
