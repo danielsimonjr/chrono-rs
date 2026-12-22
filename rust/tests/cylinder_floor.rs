@@ -188,3 +188,11 @@ fn rolling_manifold_points_match_bit_for_bit() {
         assert!(diff < TOLERANCE, "scenario {scenario} step {k}: {diff:e}");
     });
 }
+
+// The Wasm replay runs the same sequences: the persistent manifold must keep growing beyond one point.
+#[test]
+fn rolling_sequences_grow_a_manifold_of_three_or_more_points() {
+    let mut most = [0usize; 2];
+    replay_rolling(|scenario, _, rust, _| most[scenario] = most[scenario].max(rust.len()));
+    assert!(most.iter().all(|&m| m >= 3), "{most:?}");
+}

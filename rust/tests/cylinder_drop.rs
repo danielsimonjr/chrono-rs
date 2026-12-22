@@ -6,8 +6,9 @@
 //! The Rust bodies use the scalar contact mode, the Chrono PSOR solver, the envelope 0.03 m and the margin 0.01 m.
 //!
 //! Tolerances, declared before the comparison:
-//! - position and rotation until step 1000: 1e-2 (m and quaternion component). The measured differences are 4e-3
-//!   or less. The motion is chaotic after the topple of case 2, so no later step is compared in value;
+//! - position and rotation until step 1000: 1e-2 (m and quaternion component). The measured largest differences of
+//!   the three cases are 5.6e-3, 2.4e-3 and 5.1e-3. The motion is chaotic after the topple of case 2, so no later
+//!   step is compared in value;
 //! - outcome at step 1500: the axis of the cylinder is vertical (|z| > 0.99) in case 2 and horizontal (|z| < 0.1) in
 //!   cases 0 and 1, for C++ and Rust alike.
 use chrono_rs::{
