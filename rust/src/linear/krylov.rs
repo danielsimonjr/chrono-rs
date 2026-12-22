@@ -18,7 +18,8 @@ pub struct KrylovOptions {
     pub tolerance: f64,
     /// Total iteration budget, including all restart cycles.
     pub max_iterations: usize,
-    /// Apply right diagonal (Jacobi) preconditioning.
+    /// Apply the diagonal (Jacobi) preconditioner of ChIterativeSolverLS:
+    /// on the left for GMRES, on the right for BiCGSTAB.
     pub precondition: bool,
 }
 
@@ -113,15 +114,6 @@ impl CsrMatrix {
             }
             KrylovMethod::Bicgstab => (IterativeLsMethod::Bicgstab, 30),
         };
-        let solver = IterativeLsOptions {
-            method,
-            max_iterations: Some(max_iterations),
-            tolerance: Some(tolerance),
-            precondition,
-            warm_start: true,
-            restart,
-            compiled_quirks: false,
-        };
         let mut apply = |x: &[f64], y: &mut [f64]| -> Result<(), LinearError> {
             self.multiply(x, y);
             for value in y.iter_mut() {
@@ -129,25 +121,96 @@ impl CsrMatrix {
             }
             Ok(())
         };
-        let (mut x, report) = solver.solve_operator(&mut apply, &b, &inv_diag, Some(&x))?;
-        let iterations = report.iterations;
-        for value in &mut x {
-            *value *= factor;
-            if !value.is_finite() {
+        // Eigen stops on its own estimate: GMRES on the preconditioned
+        // residual relative to the initial one, BiCGSTAB on a recursive
+        // residual. Restart from the current iterate until the true residual
+        // meets the tolerance or the budget is spent.
+        let mut z = x;
+        let mut iterations = 0;
+        let mut relative_residual = error;
+        loop {
+            let solver = IterativeLsOptions {
+                method,
+                max_iterations: Some(max_iterations - iterations),
+                // GMRES: the target relative to the current residual.
+                tolerance: Some(match method {
+                    IterativeLsMethod::Gmres => tolerance / relative_residual,
+                    _ => tolerance,
+                }),
+                precondition,
+                warm_start: true,
+                restart,
+                compiled_quirks: false,
+            };
+            let (next, report) = solver.solve_operator(&mut apply, &b, &inv_diag, Some(&z))?;
+            iterations += report.iterations.min(max_iterations - iterations);
+            let x: Vec<_> = next.iter().map(|v| v * factor).collect();
+            if x.iter().any(|v| !v.is_finite()) {
                 return Err(LinearError::NumericalBreakdown);
             }
+            relative_residual = residual(&x);
+            if !relative_residual.is_finite() {
+                return Err(LinearError::NumericalBreakdown);
+            }
+            if relative_residual <= tolerance {
+                return Ok(KrylovSolution {
+                    x,
+                    iterations,
+                    relative_residual,
+                });
+            }
+            if report.iterations == 0 || iterations >= max_iterations {
+                return Err(LinearError::NoConvergence);
+            }
+            z = next;
         }
-        let relative_residual = residual(&x);
-        if !relative_residual.is_finite() {
-            return Err(LinearError::NumericalBreakdown);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tridiagonal(n: usize, diagonal: impl Fn(usize) -> f64) -> CsrMatrix {
+        let mut t = vec![];
+        for i in 0..n {
+            t.push((i, i, diagonal(i)));
+            if i + 1 < n {
+                t.push((i, i + 1, 0.3));
+                t.push((i + 1, i, -0.2));
+            }
         }
-        if relative_residual > tolerance {
-            return Err(LinearError::NoConvergence);
+        CsrMatrix::from_triplets(n, t).unwrap()
+    }
+
+    #[test]
+    fn true_residual_restarts_after_a_bad_guess_or_a_disparate_diagonal() {
+        // A guess of 1e6 makes the initial residual 1e5 times the load, and a
+        // diagonal from 1 to 1e8 makes the left-preconditioned GMRES residual
+        // far smaller than the true one. Eigen stops on its estimate in both;
+        // the wrapper restarts until ||b - A x|| / ||b|| <= 1e-10.
+        let n = 40;
+        let b: Vec<_> = (0..n).map(|i| 1. + (i % 7) as f64).collect();
+        let guess = vec![1e6; n];
+        // Unpreconditioned GMRES(5) stagnates on the disparate diagonal.
+        let cases = [
+            (tridiagonal(n, |i| 4. + (i % 3) as f64), Some(&guess[..]), 5),
+            (tridiagonal(n, |i| 10_f64.powi((i % 9) as i32)), None, 30),
+        ];
+        for (a, initial, restart) in &cases {
+            let restart = *restart;
+            for method in [KrylovMethod::Gmres { restart }, KrylovMethod::Bicgstab] {
+                for precondition in [false, true] {
+                    let options = KrylovOptions {
+                        method,
+                        precondition,
+                        ..Default::default()
+                    };
+                    let r = a.solve_krylov(&b, *initial, options);
+                    let r = r.unwrap_or_else(|e| panic!("{method:?} {precondition} {e:?}"));
+                    assert!(r.relative_residual <= 1e-10 && r.iterations <= 1000);
+                }
+            }
         }
-        Ok(KrylovSolution {
-            x,
-            iterations,
-            relative_residual,
-        })
     }
 }
