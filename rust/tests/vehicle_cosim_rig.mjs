@@ -16,6 +16,7 @@ const here = new URL(".", import.meta.url);
 const RIG = { pose: 1e-12, velocity: 2e-9, force: 0, other: 1e-12 };
 const TERRAIN = { pose: 0, velocity: 0, force: 1e-10, other: 0 };
 const CLOSED = { pose: 2e-12, velocity: 2e-9, force: 1e-5, other: 2e-12 };
+const SCM = { pose: 6e-5, velocity: 5e-3, force: 140, other: 6e-5 };
 const MIB = 1 << 20;
 
 async function drive(cosim, runner, net) {
@@ -63,7 +64,8 @@ if (!isMainThread) {
     if (d.rank === 1 && d.physics.terrain) {
         options.rigidTerrain = { spec: d.spec, length: 6, width: 2, stepSize: 1e-3, compiledQuirks: true };
     }
-    const cosim = await createCosimReplay(d.wasm, d.trace, d.rank, options);
+    if (d.rank === 1 && d.physics.scm) options.scmTerrain = { spec: d.scmSpec, length: 6, width: 2, stepSize: 1e-3 };
+    const cosim = await createCosimReplay(d.wasm, d.physics.scm ? d.scmTrace : d.trace, d.rank, options);
     await drive(cosim, runner, net);
     await new Promise(resolve => setTimeout(resolve, 200));
     runner.shutdown();
@@ -75,6 +77,8 @@ if (!isMainThread) {
     const tireJSON = readFileSync(new URL("../../data/vehicle/cosim/tire/RigidTire_mesh_coarse.json", here), "utf8");
     const tireOBJ = readFileSync(new URL("../../data/vehicle/cosim/tire/tire_coarse.obj", here), "utf8");
     const spec = readFileSync(new URL("../../data/vehicle/cosim/terrain/rigid.json", here), "utf8");
+    const scmTrace = readFileSync(new URL("vehicle-cosim-scm.csv", here), "utf8");
+    const scmSpec = readFileSync(new URL("../../data/vehicle/cosim/terrain/scm_soft.json", here), "utf8");
     const ranks = [0, 1, 2];
     const run = physics => {
         const ports = Object.fromEntries(ranks.map(r => [r, {}]));
@@ -92,7 +96,7 @@ if (!isMainThread) {
         }
         return Promise.all(ranks.map(rank => new Promise((resolve, reject) => {
             const worker = new Worker(new URL(import.meta.url), {
-                workerData: { wasm, rank, ranks, ports: ports[rank], trace, tireJSON, tireOBJ, spec, physics },
+                workerData: { wasm, rank, ranks, ports: ports[rank], trace, scmTrace, tireJSON, tireOBJ, spec, scmSpec, physics },
                 transferList: transfer[rank],
             });
             worker.once("message", resolve);
@@ -121,6 +125,11 @@ if (!isMainThread) {
     for (const r of ranks) within(`closed rank ${r}`, out[r].errors, CLOSED);
     for (const r of ranks) assert.ok(out[r].memory < 96 * MIB, `rank ${r}: ${out[r].memory} bytes`);
     assert.ok(Math.abs(out[0].slip - 0.25) < 1e-6, `${out[0].slip}`);
+    // The same over SCM terrain (vehicle_cosim_scm.rs: edge crossings of the
+    // tire mesh leave 6e-5 m, 5e-3 m/s and 140 N).
+    out = await run({ rig: true, scm: true });
+    for (const r of ranks) within(`SCM rank ${r}`, out[r].errors, SCM);
+    for (const r of ranks) assert.ok(out[r].memory < 96 * MIB, `rank ${r}: ${out[r].memory} bytes`);
 
     // Rejections leave the node as it was.
     const node = (rank, options = {}) => createCosimReplay(wasm, trace, rank, { tireJSON, tireOBJ, ...options });
@@ -162,6 +171,14 @@ if (!isMainThread) {
     assert.ok(!x.cosim_use_rig(1, 0, 0.425, 100));
     assert.ok(x.cosim_use_rigid_terrain(6, 2, 1e-3, false));
     assert.ok(!x.cosim_use_rigid_terrain(6, 2, 1e-3, false));
+    // The largest SCM grid, 511 x 511 nodes, and one above the 2^18 limit.
+    const fine = readFileSync(new URL("../../data/vehicle/cosim/terrain/scm_soft.json", here), "utf8").replace('"Grid spacing": 0.1', '"Grid spacing": 0.01');
+    open(1);
+    put(fine);
+    assert.ok(!x.cosim_use_scm_terrain(5.12, 5.12, 1e-3));
+    assert.ok(x.cosim_use_scm_terrain(5.1, 5.1, 1e-3));
+    assert.ok(x.memory.buffer.byteLength < 96 * MIB, `${x.memory.buffer.byteLength}`);
+    assert.ok(!x.cosim_use_scm_terrain(5.1, 5.1, 1e-3));
     assert.equal(x.cosim_initialize(), 0);
     assert.ok(Number.isNaN(x.cosim_traffic_error(4)));
     assert.ok(x.memory.buffer.byteLength < 96 * MIB);

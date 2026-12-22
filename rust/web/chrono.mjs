@@ -17607,9 +17607,10 @@ export async function createNetNode(source, config) {
 // messages by source and tag (MPI's rule), the node census is an allGather.
 // `rig: { location: [x, y, z], mass }` gives rank 0 the physics of ChVehicleCosimRigNode,
 // `rigidTerrain: { spec, length, width, stepSize, compiledQuirks }` gives rank 1 that of
-// ChVehicleCosimTerrainNodeRigid (spec: the JSON text); errors() then measures them
-// against the recording.
-export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ, bypassTire, rig, rigidTerrain, ...options } = {}) {
+// ChVehicleCosimTerrainNodeRigid (spec: the JSON text), `scmTerrain: { spec, length, width,
+// stepSize }` that of ChVehicleCosimTerrainNodeSCM; errors() then measures them against
+// the recording.
+export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ, bypassTire, rig, rigidTerrain, scmTerrain, ...options } = {}) {
     const wasm = await instantiate(source);
     const {
         actuation = 1, baseVel = 2, slip = 0.25, dbpWindow = 0.02, slipWindow = 0.05, delay = 0.05, ramp = 0.1,
@@ -17633,6 +17634,12 @@ export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ
         check(typeof t.spec === "string");
         put(new TextEncoder().encode(t.spec));
         check(wasm.cosim_use_rigid_terrain(t.length, t.width, t.stepSize, t.compiledQuirks === true));
+    }
+    if (scmTerrain !== undefined) {
+        const t = scmTerrain;
+        check(typeof t.spec === "string");
+        put(new TextEncoder().encode(t.spec));
+        check(wasm.cosim_use_scm_terrain(t.length, t.width, t.stepSize));
     }
     const status = code => {
         if (code !== 0) throw Object.assign(new Error(`cosim error ${code}`), { code });

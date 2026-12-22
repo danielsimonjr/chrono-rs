@@ -2,8 +2,9 @@
 //! One instance holds one node, as one MPI rank: a Web Worker owns an
 //! instance and moves the node's frames over a [crate::net] link. The node is
 //! a replay of a recorded single-wheel rig run (`rig_replay`), or computes the
-//! physics of the rig (`cosim_use_rig`) or rigid terrain
-//! (`cosim_use_rigid_terrain`) and compares with the recording. Input goes
+//! physics of the rig (`cosim_use_rig`), rigid terrain
+//! (`cosim_use_rigid_terrain`) or SCM terrain (`cosim_use_scm_terrain`) and
+//! compares with the recording. Input goes
 //! through the shared INPUT buffer; output comes back in OUT (`cosim_bytes`).
 use super::geometry::INPUT;
 use crate::math::Vec3;
@@ -12,7 +13,8 @@ use crate::vehicle_cosim::replay::{
 };
 use crate::vehicle_cosim::{
     straight_path, BypassTire, CosimError, DbpRig, DbpRigKind, ImposedSlipActuation, Input,
-    Message, Op, Participant, RigidMeshTire, RigidTerrain, TerrainNode, TestRig, WheeledMbsNode,
+    Message, Op, Participant, RigidMeshTire, RigidTerrain, ScmTerrain, TerrainNode, TestRig,
+    WheeledMbsNode,
 };
 use std::cell::RefCell;
 
@@ -200,6 +202,49 @@ pub extern "C" fn cosim_use_rigid_terrain(
         node.path = old.node.path.clone();
         if let Some((slot, _)) = n {
             *slot = RigReplayNode::RigidTerrain(Recorder::new(node));
+        }
+        true
+    })
+}
+
+/// Give rank 1, before `cosim_initialize`, the physics of
+/// `ChVehicleCosimTerrainNodeSCM` from the specification text in INPUT (at
+/// most 64 KiB), with patch `length` x `width` m and the terrain step size in
+/// s; the path stays that of `cosim_replay_open`. The grid may hold up to
+/// 2^18 nodes. False on another rank, after initialization or for an invalid
+/// specification; the node is then unchanged.
+#[no_mangle]
+pub extern "C" fn cosim_use_scm_terrain(length: f64, width: f64, step_size: f64) -> bool {
+    let Some(mut terrain) = INPUT.with_borrow(|b| {
+        let text = std::str::from_utf8(b).ok()?;
+        ScmTerrain::from_json(text).ok()
+    }) else {
+        return false;
+    };
+    let positive = |v: f64| v.is_finite() && v > 0.;
+    if !(positive(length) && positive(width) && positive(step_size)) {
+        return false;
+    }
+    terrain.length = length;
+    terrain.width = width;
+    terrain.step_size = step_size;
+    // Refuse a grid above the node limit now rather than at initialization.
+    if terrain.grid().is_err() {
+        return false;
+    }
+    NODE.with_borrow_mut(|n| {
+        let Some((RigReplayNode::Terrain(old), _)) = n else {
+            return false;
+        };
+        if !old.traffic.is_empty() {
+            return false;
+        }
+        let Some(mut node) = TerrainNode::new(terrain, length, width) else {
+            return false;
+        };
+        node.path = old.node.path.clone();
+        if let Some((slot, _)) = n {
+            *slot = RigReplayNode::ScmTerrain(Box::new(Recorder::new(node)));
         }
         true
     })
