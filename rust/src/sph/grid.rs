@@ -5,22 +5,19 @@
 //! outputs, so a GPU port can compare against it directly. Lengths are in m.
 //! A period of zero marks an axis without periodic boundary conditions.
 
-use crate::math::Vec3;
+use crate::{math::Vec3, neighbors::image};
 
 /// MinimumImageShift: the shift that brings a marker onto the periodic image
 /// nearest to another one along one axis, for a separation `dist` and a box
 /// length `period`. Returns 0 for a non-periodic axis (`period <= 0`) and for
 /// a separation within half a period. The shift reduces any number of periods,
-/// with ties to the even multiple (C++ `rint`).
+/// with ties to the even multiple (C++ `rint`). The reduction is the periodic
+/// image of the neighbor search (`neighbors::image`).
 pub fn min_image_shift(dist: f64, period: f64) -> f64 {
     if period.is_nan() || period <= 0.0 {
         return 0.0;
     }
-    let half = 0.5 * period;
-    if dist <= half && dist >= -half {
-        return 0.0;
-    }
-    period * (dist / period).round_ties_even()
+    dist - image(dist, 0.0, period)
 }
 
 /// Modify_Local_PosB and Distance: the separation a - b, with b moved to the
@@ -29,12 +26,18 @@ pub fn min_image_shift(dist: f64, period: f64) -> f64 {
 /// position of b. `periods` holds the box length of each periodic axis and
 /// zero for the other axes. `min_distance` is `epsMinMarkersDis * h`.
 pub fn periodic_distance(a: Vec3, b: Vec3, periods: Vec3, min_distance: f64) -> (Vec3, Vec3) {
-    let mut b = b;
-    let mut dist = a - b;
-    b.x += min_image_shift(dist.x, periods.x);
-    b.y += min_image_shift(dist.y, periods.y);
-    b.z += min_image_shift(dist.z, periods.z);
-    dist = a - b;
+    let axis = |a: f64, b: f64, period: f64| {
+        if period > 0.0 {
+            image(a, b, period)
+        } else {
+            a - b
+        }
+    };
+    let mut dist = Vec3::new(
+        axis(a.x, b.x, periods.x),
+        axis(a.y, b.y, periods.y),
+        axis(a.z, b.z, periods.z),
+    );
     let squared = dist.x * dist.x + dist.y * dist.y + dist.z * dist.z;
     if squared < min_distance * min_distance {
         dist = Vec3::new(min_distance, 0.0, 0.0);
@@ -198,7 +201,7 @@ mod tests {
         assert_eq!(d, Vec3::new(0.01, 0.0, 0.0));
         assert_eq!(b, a - d);
         let (d, b) = periodic_distance(a, Vec3::new(4.9, 2.0, 3.0), Vec3::new(5.0, 0.0, 0.0), 0.01);
-        assert!((d.x - 0.2).abs() < 1e-12 && d.y == 0.0 && d.z == 0.0);
+        assert!((d.x - 1.1).abs() < 1e-12 && d.y == 0.0 && d.z == 0.0);
         assert!((b.x + 0.1).abs() < 1e-12);
     }
 

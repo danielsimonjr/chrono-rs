@@ -4,16 +4,15 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSph } from "../web/chrono.mjs";
+import { replay, rows as parse } from "./common/sph_replay.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const sph = await createSph(module);
-const csv = await readFile(new URL("sph-kernels.csv", import.meta.url), "utf8");
-const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
+const rows = parse(await readFile(new URL("sph-kernels.csv", import.meta.url), "utf8"));
 const KERNELS = ["quadratic", "cubic", "quintic", "wendland"];
 const EOS = ["tait", "isothermal"];
-const close = (a, b, what) => assert.ok(Math.abs(a - b) <= 1e-12 * Math.max(1, Math.abs(b)), `${what}: ${a} vs ${b}`);
-const all = (a, b, what) => a.forEach((x, i) => close(x, b[i], what));
+const { close, all, largest } = replay(1e-12);
 const seen = new Set();
 
 for (const [tag, ...v] of rows) {
@@ -50,6 +49,7 @@ for (const [tag, ...v] of rows) {
     default: assert.fail(what);
     }
 }
+console.log(`largest error of ${rows.length} rows: ${largest().toExponential()}`);
 assert.equal(seen.size, 15);
 assert.equal(rows.length, 1593);
 

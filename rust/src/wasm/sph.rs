@@ -3,6 +3,7 @@
 //! result comes one component at a time through the trailing index. Integer
 //! results are exact in a double. A rejected input yields NaN.
 
+use super::geometry::{index, DATA};
 use crate::{
     math::Vec3,
     sph::{
@@ -11,6 +12,61 @@ use crate::{
         Eos, Kernel,
     },
 };
+
+/// Values per marker in the input block of the granular and boundary kernels: position, velocity,
+/// density, pressure, viscosity, marker code, then three vectors that depend on the kernel.
+pub(super) const MARKER: usize = 19;
+
+/// The marker body and the neighbor list of an input block: `params` values, `count` markers,
+/// `count + 1` neighbor offsets, then the neighbor list.
+pub(super) struct Block<'a> {
+    pub(super) body: &'a [f64],
+    pub(super) start: Vec<u32>,
+    pub(super) list: Vec<u32>,
+}
+
+pub(super) fn block(values: &[f64], params: usize, count: usize) -> Option<Block<'_>> {
+    let body_end = params.checked_add(count.checked_mul(MARKER)?)?;
+    let head = body_end.checked_add(count)?.checked_add(1)?;
+    let indices = |v: &[f64]| -> Option<Vec<u32>> {
+        v.iter()
+            .map(|&x| index(x).and_then(|i| u32::try_from(i).ok()))
+            .collect()
+    };
+    Some(Block {
+        body: values.get(params..body_end)?,
+        start: indices(values.get(body_end..head)?)?,
+        list: indices(values.get(head..)?)?,
+    })
+}
+
+pub(super) fn vec3(v: &[f64]) -> Vec3 {
+    Vec3::new(v[0], v[1], v[2])
+}
+
+/// The vector at `offset` inside each of the `count` markers of a body.
+pub(super) fn marker_vectors(body: &[f64], count: usize, offset: usize) -> Vec<Vec3> {
+    (0..count)
+        .map(|i| vec3(&body[i * MARKER + offset..]))
+        .collect()
+}
+
+/// Density, pressure, viscosity and marker code of each marker.
+pub(super) fn marker_rho_pres_mu(body: &[f64], count: usize) -> Vec<[f64; 4]> {
+    (0..count)
+        .map(|i| {
+            let b = &body[i * MARKER + 6..];
+            [b[0], b[1], b[2], b[3]]
+        })
+        .collect()
+}
+
+/// Store a result block for `output_buffer` and return its length.
+pub(super) fn publish(out: Vec<f64>) -> usize {
+    let count = out.len();
+    DATA.with_borrow_mut(|data| *data = out);
+    count
+}
 
 const KERNELS: [Kernel; 4] = [
     Kernel::Quadratic,

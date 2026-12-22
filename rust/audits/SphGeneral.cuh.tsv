@@ -30,3 +30,20 @@ calcGridHash(int3 gridPos)	404	rust/src/sph/grid.rs Grid::hash	createSph().gridH
 calcCellID(int3 cellPos)	412	rust/src/sph/grid.rs Grid::cell_id	createSph().gridCellId	rust/tests/sph_kernels.rs + rust/tests/sph_kernels.mjs — Rust returns None where C++ prints and returns the cell count.
 getCellPos(int trialCellPos, int ub)	423	rust/src/sph/grid.rs cell_pos	createSph().cellPosition	rust/tests/sph_kernels.rs + rust/tests/sph_kernels.mjs — One period of shift.
 getCenterCellID(const uint* numPartsInCenterCells, const uint threadID)	434	rust/src/sph/grid.rs center_cell_id	createSph().centerCellId	rust/tests/sph_kernels.rs + rust/tests/sph_kernels.mjs — Binary search over the eight counts.
+Strain_Rate(Real3 grad_ux, Real3 grad_uy, Real3 grad_uz)	454	rust/src/sph/crm.rs strain_rate	createSph().strainRate	rust/tests/sph_crm.rs + rust/tests/sph_crm.mjs — 40 random gradients.
+Tensor_Norm(Real* T)	471	rust/src/sph/crm.rs tensor_norm	createSph().tensorNorm	rust/tests/sph_crm.rs + rust/tests/sph_crm.mjs — 40 random tensors.
+Sym_Tensor_Norm(Real3 xx_yy_zz, Real3 xy_xz_yz)	479	rust/src/sph/crm.rs sym_tensor_norm	createSph().symmetricTensorNorm	rust/tests/sph_crm.rs + rust/tests/sph_crm.mjs — 40 random tensors.
+Inertia_num(Real Strain_rate, Real rho, Real p, Real diam)	484	rust/src/sph/crm.rs inertia_number	createSph().inertiaNumber	rust/tests/sph_crm.rs + rust/tests/sph_crm.mjs — Rates over six decades and pressures at and below the floor.
+mu_I(Real Strain_rate, Real I)	489	rust/src/sph/crm.rs mu_of_i	createSph().frictionCoefficient	rust/tests/sph_crm.rs + rust/tests/sph_crm.mjs — All three friction laws. The NONLINEAR branch is linear in I and the LINEAR branch saturates.
+mu_eff(Real Strain_rate, Real p, Real mu_I)	501	rust/src/sph/crm.rs effective_viscosity_upstream	createSph().effectiveViscosity	rust/tests/sph_crm.rs + rust/tests/sph_crm.mjs — The compiled max is reproduced as upstream. The capped form effective_viscosity is the documented intent. No upstream call site.
+Herschel_Bulkley_stress(Real Strain_rate, Real k, Real n, Real tau0)	505	rust/src/sph/crm.rs herschel_bulkley_stress	createSph().herschelBulkleyStress	rust/tests/sph_crm.rs + rust/tests/sph_crm.mjs — Random laws.
+Herschel_Bulkley_mu_eff(Real Strain_rate, Real k, Real n, Real tau0)	510	rust/src/sph/crm.rs herschel_bulkley_mu_eff	createSph().herschelBulkleyViscosity	rust/tests/sph_crm.rs + rust/tests/sph_crm.mjs — Random laws with the viscosity cap.
+calc_A_tensor(Real* A_tensor, Real* G_tensor, Real4* sortedPosRad, Real4* sortedRhoPreMu, Real* sumWij_inv, uint* cellStart,	516	missing	missing	missing — Implicit SPH kernel is not ported.
+calc_L_tensor(Real* A_tensor,	518	missing	missing	missing — Implicit SPH kernel is not ported.
+calcRho_kernel(Real4* sortedPosRad,  // input: sorted positions	528	missing	missing	missing — Implicit SPH summation density is not ported. The WCSPH one is in fluid/density.rs.
+calcNormalizedRho_Gi_fillInMatrixIndices(Real4* sortedPosRad,  // input: sorted positions	535	missing	missing	missing — Implicit SPH kernel is not ported.
+Function_Gradient_Laplacian_Operator(Real4* sortedPosRad,  // input: sorted positions	545	missing	missing	missing — Implicit SPH kernel is not ported.
+Jacobi_SOR_Iter(Real4* sortedRhoPreMu,	558	missing	missing	missing — Implicit SPH linear solver iteration is not ported.
+Update_AND_Calc_Res(Real4* sortedRhoPreMu, Real3* V_old, Real3* V_new, Real* q_old, Real* q_new, Real* Residuals, bool _3dvector, volatile bool* error_flag)	571	missing	missing	missing — Implicit SPH linear solver residual is not ported.
+Initialize_Variables(Real4* sortedRhoPreMu, Real* p_old, Real3* sortedVelMas, Real3* V_new, volatile bool* error_flag)	573	missing	missing	missing — Implicit SPH kernel is not ported.
+UpdateDensity(Real3* vis_vel,	575	missing	missing	missing — Implicit SPH kernel is not ported.

@@ -14,7 +14,12 @@ use chrono_rs::{
     },
 };
 
+#[path = "common/sph_replay.rs"]
+mod replay;
+use replay::{vec3, Replay};
+
 const TOLERANCE: f64 = 1e-12;
+static REPLAY: Replay = Replay::new(TOLERANCE);
 const KERNELS: [Kernel; 4] = [
     Kernel::Quadratic,
     Kernel::CubicSpline,
@@ -24,21 +29,11 @@ const KERNELS: [Kernel; 4] = [
 const EOS: [Eos; 2] = [Eos::Tait, Eos::Isothermal];
 
 fn rows() -> Vec<Vec<f64>> {
-    include_str!("sph-kernels.csv")
-        .lines()
-        .map(|line| line.split(',').map(|x| x.parse().unwrap()).collect())
-        .collect()
+    replay::rows(include_str!("sph-kernels.csv"))
 }
 
 fn close(actual: f64, expected: f64, what: &str) {
-    assert!(
-        (actual - expected).abs() <= TOLERANCE * expected.abs().max(1.),
-        "{what}: {actual} against {expected}"
-    );
-}
-
-fn vec3(v: &[f64]) -> Vec3 {
-    Vec3::new(v[0], v[1], v[2])
+    REPLAY.close(actual, expected, what);
 }
 
 #[test]
@@ -138,6 +133,11 @@ fn replays_every_reference_row() {
             _ => panic!("unknown tag in {what}"),
         }
     }
+    eprintln!(
+        "largest error of {} rows: {:e}",
+        rows().len(),
+        REPLAY.largest()
+    );
     // Every group of the reference is present.
     assert_eq!(
         counts[1..].iter().filter(|&&n| n == 0).count(),

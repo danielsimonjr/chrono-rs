@@ -5909,6 +5909,27 @@ Kernels are `quadratic`, `cubic`, `quintic` and `wendland`. Equations are `tait`
 `gridCellId` returns `null` outside the grid, where the C++ code prints and returns the cell count.
 An invalid input or a non-finite result throws a `RangeError`.
 
+The granular (CRM) functions of the same object take plain arrays, so a GPU port can check each kernel alone:
+
+```js
+const parameters = { rheology: "mcc", viscosity: "bilateral", kernel: "cubic", d0: 0.02, h: 0.024,
+    markerMass: 13.6e-3, restDensity: 1700, soundSpeed: 40, shearModulus: 7.7e5, bulkModulus: 1.67e6,
+    poisson: 0.3, muS: 0.7, mu2: 0.95, i0: 0.04, diameter: 0.005 };
+// Markers have position, velocity, density, pressure, code (-1 granular, 0 wall, 1 rigid),
+// tauDiagonal, tauOffDiagonal and consolidation [pc, volumetric rate, specific volume].
+// The lists of neighbors start with the marker itself.
+const rates = sph.crmRates(parameters, markers, { start, list });   // CrmCalcRHS_D per marker
+const next = sph.crmStressStep(parameters, { dt: 1e-4, rateDiagonal, rateOffDiagonal, densityRate,
+    tauDiagonal, tauOffDiagonal, density, pressure, consolidation }); // TauEulerStep
+```
+
+`rheology` is `mu_of_i` or `mcc` and `viscosity` is `laminar`, `unilateral` or `bilateral`.
+The upstream code writes some constants as `float` literals in 64-bit code and takes two square roots with `sqrtf`.
+The port keeps those single-precision values. `effectiveViscosity` returns the capped value that the upstream
+comment describes. Pass `{ upstream: true }` for the larger-of-two value that the compiled function returns.
+Helpers: `strainRate`, `tensorNorm`, `symmetricTensorNorm`, `inertiaNumber`, `frictionCoefficient`,
+`herschelBulkleyStress` and `herschelBulkleyViscosity`.
+
 ### Fluid boundaries and rigid bodies
 
 Use `createCoupledSystem` for stationary walls and moving rigid bodies. The fluid options also set rigid-body gravity. Both systems share a clock and advance together. A failed step leaves both states and the previous reaction loads intact.

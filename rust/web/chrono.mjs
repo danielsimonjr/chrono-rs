@@ -4147,6 +4147,25 @@ function adaptiveFluidStep(advance, maxDt, ...args) {
     return used;
 }
 
+// Parameter block of the granular (CRM) functions, in the layout of Params::from_values.
+const CRM_RHEOLOGY = ["mu_of_i", "mcc"];
+const CRM_VISCOSITY = ["laminar", "unilateral", "bilateral"];
+const CRM_FRICTION = ["constant", "linear", "nonlinear"];
+function crmBlock({
+    rheology = "mu_of_i", viscosity = "unilateral", kernel = "cubic", deltaSph = false, d0, h, hMultiplier = 2,
+    markerMass, restDensity, soundSpeed, densityDelta = 0.1, minDistance = 0.01, artificialViscosity = 0.02,
+    shearModulus, bulkModulus, poisson, muS, mu2, i0, diameter, cohesion = 0, mccM = 1, mccKappa = 0.01,
+    mccLambda = 0.1, freeSurfaceThreshold = 2.4, gravity = [0, 0, 0], bodyForce = [0, 0, 0], periods = [0, 0, 0],
+}) {
+    const codes = [CRM_RHEOLOGY.indexOf(rheology), CRM_VISCOSITY.indexOf(viscosity), SPH_KERNELS.indexOf(kernel)];
+    check(codes.every(c => c >= 0) && typeof deltaSph === "boolean");
+    const block = [...codes, Number(deltaSph), d0, h, hMultiplier, markerMass, restDensity, soundSpeed, densityDelta,
+        minDistance, artificialViscosity, shearModulus, bulkModulus, poisson, muS, mu2, i0, diameter, cohesion, mccM,
+        mccKappa, mccLambda, freeSurfaceThreshold, ...vector(gravity), ...vector(bodyForce), ...vector(periods)];
+    check(block.length === 34 && block.every(Number.isFinite));
+    return block;
+}
+
 // Stateless kernels, equations of state and grid helpers of SphGeneral.cuh in
 // 64-bit arithmetic. Kernel and equation names follow KernelType and EosType.
 // A rejected input or a non-finite result throws a RangeError.
@@ -4241,6 +4260,68 @@ export async function createSph(source) {
         },
         inverseRotate(q, r) {
             return sample(wasm.sph_inverse_rotate, 3, ...quaternion(q), ...vector(r));
+        },
+        // Rates of the granular markers (CrmCalcRHS_D). A marker has position, velocity,
+        // density, pressure, viscosity, code (-1 granular, 0 wall, 1 rigid), tauDiagonal,
+        // tauOffDiagonal and consolidation [pc, volumetric rate, specific volume]. The
+        // neighbor lists hold the marker itself first.
+        crmRates(parameters, markers, { start, list }) {
+            const n = markers?.length;
+            check(Number.isInteger(n) && n > 0 && start?.length === n + 1 && list?.length > 0);
+            const block = crmBlock(parameters);
+            const body = markers.flatMap(m => [...vector(m.position), ...vector(m.velocity), m.density, m.pressure,
+                m.viscosity ?? 0, m.code, ...vector(m.tauDiagonal), ...vector(m.tauOffDiagonal), ...vector(m.consolidation)]);
+            check([...start, ...list].every(Number.isInteger));
+            writeVectors(wasm, wasm.mesh_values, block, body, start, list);
+            const out = geometryResult(wasm, wasm.sph_crm_rates(n));
+            return Array.from({ length: n }, (_, i) => {
+                const r = out.slice(i * 15, i * 15 + 15);
+                return {
+                    acceleration: Array.from(r.slice(0, 3)), densityRate: r[3], stressRateDiagonal: Array.from(r.slice(4, 7)),
+                    stressRateOffDiagonal: Array.from(r.slice(7, 10)), volumetricRate: r[10], freeSurface: r[11] === 1,
+                    positionDivergence: r[12], courantStep: r[13], accelerationStep: r[14],
+                };
+            });
+        },
+        // One explicit stress update (TauEulerStep).
+        crmStressStep(parameters, { dt, closeToSurface = false, rateDiagonal, rateOffDiagonal, densityRate, tauDiagonal, tauOffDiagonal, density, pressure, consolidation }) {
+            check(typeof closeToSurface === "boolean");
+            writeVectors(wasm, wasm.mesh_values, crmBlock(parameters), [dt, Number(closeToSurface)], vector(rateDiagonal),
+                vector(rateOffDiagonal), [densityRate], vector(tauDiagonal), vector(tauOffDiagonal), [density, pressure], vector(consolidation));
+            const r = geometryResult(wasm, wasm.sph_crm_tau_step());
+            return {
+                tauDiagonal: Array.from(r.slice(0, 3)), tauOffDiagonal: Array.from(r.slice(3, 6)), density: r[6], pressure: r[7],
+                consolidation: Array.from(r.slice(8, 11)), failed: r[11] === 1,
+            };
+        },
+        strainRate(gradX, gradY, gradZ) {
+            return finite(wasm.sph_crm_strain_rate(...vector(gradX), ...vector(gradY), ...vector(gradZ)));
+        },
+        tensorNorm(t) {
+            check(t?.length === 9);
+            return finite(wasm.sph_crm_tensor_norm(...scalars(...t)));
+        },
+        symmetricTensorNorm(diagonal, offDiagonal) {
+            return finite(wasm.sph_crm_sym_tensor_norm(...vector(diagonal), ...vector(offDiagonal)));
+        },
+        inertiaNumber(rate, density, pressure, diameter) {
+            return finite(wasm.sph_crm_inertia(...scalars(rate, density, pressure, diameter)));
+        },
+        frictionCoefficient(law, inertia, { muS, mu2, i0, b = 0 }) {
+            const code = CRM_FRICTION.indexOf(law);
+            check(code >= 0);
+            return finite(wasm.sph_crm_mu_i(code, ...scalars(inertia, muS, mu2, i0, b)));
+        },
+        // The capped value mu_I max(p, 0) / rate, or the upstream `max` with { upstream: true }.
+        effectiveViscosity(rate, pressure, frictionCoefficient, maxViscosity, { upstream = false } = {}) {
+            check(typeof upstream === "boolean");
+            return finite(wasm.sph_crm_mu_eff(...scalars(rate, pressure, frictionCoefficient, maxViscosity), upstream));
+        },
+        herschelBulkleyStress(rate, k, n, yieldStress) {
+            return finite(wasm.sph_crm_hb_stress(...scalars(rate, k, n, yieldStress)));
+        },
+        herschelBulkleyViscosity(rate, k, n, yieldStress, maxViscosity) {
+            return finite(wasm.sph_crm_hb_mu_eff(...scalars(rate, k, n, yieldStress, maxViscosity)));
         },
     };
 }

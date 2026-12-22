@@ -297,6 +297,7 @@ mod soup;
 mod sparse_archive;
 mod sparsity;
 mod sph;
+mod sph_crm;
 mod spherical_arm;
 mod spline_function;
 mod spring;

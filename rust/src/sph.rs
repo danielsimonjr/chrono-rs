@@ -9,6 +9,7 @@
 
 use crate::math::Vec3;
 
+pub mod crm;
 pub mod grid;
 
 /// `INVPI` of SphGeneral.cuh: 1/pi cut at 14 digits. It differs from the exact
@@ -28,8 +29,19 @@ fn quintic(a: f64) -> f64 {
     a * a * a * a * a
 }
 
-fn length(v: Vec3) -> f64 {
+/// `length` of SphCustomMath.cuh: the square root of the dot product, not a hypot.
+pub(crate) fn length(v: Vec3) -> f64 {
     (v.x * v.x + v.y * v.y + v.z * v.z).sqrt()
+}
+
+/// IsFluidParticle of SphMarkerType.cuh for the marker code in `rhoPresMu.w`.
+pub(crate) fn is_fluid(code: f64) -> bool {
+    code < -0.5
+}
+
+/// IsBceMarker of SphMarkerType.cuh.
+pub(crate) fn is_bce(code: f64) -> bool {
+    code > -0.5
 }
 
 /// Kernel types in the order of `KernelType` in ChFsiDefinitionsSPH.h.
