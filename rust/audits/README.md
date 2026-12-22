@@ -273,7 +273,12 @@ test evidence can still have an implementation.
 | [ChUtilsGeometry.h](ChUtilsGeometry.h.tsv) | 10 | 5 | 6 | 6 |
 | [ChUtilsSamplers.h](ChUtilsSamplers.h.tsv) | 45 | 19 | 25 | 18 |
 | [ChValidation.h](ChValidation.h.tsv) | 33 | 2 | 12 | 2 |
+| [ChBodyEasyCascade.h](ChBodyEasyCascade.h.tsv) | 8 | 5 | 5 | 5 |
 | [ChCascadeDoc.h](ChCascadeDoc.h.tsv) | 12 | 4 | 5 | 4 |
+| [ChCascadeIrrMeshTools.h](ChCascadeIrrMeshTools.h.tsv) | 2 | 1 | 1 | 1 |
+| [ChCascadeMeshTools.h](ChCascadeMeshTools.h.tsv) | 3 | 2 | 2 | 2 |
+| [ChCascadeTriangulate.h](ChCascadeTriangulate.h.tsv) | 4 | 0 | 0 | 0 |
+| [ChVisualShapeCascade.h](ChVisualShapeCascade.h.tsv) | 5 | 5 | 5 | 5 |
 | [ChDemHelpers.cuh](ChDemHelpers.cuh.tsv) | 10 | 0 | 0 | 0 |
 | [ChDemSMC.cuh](ChDemSMC.cuh.tsv) | 23 | 0 | 0 | 0 |
 | [ChSystemDem_impl.h](ChSystemDem_impl.h.tsv) | 12 | 0 | 0 | 0 |
@@ -551,7 +556,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 12306 | 3587 | 4274 | 3762 |
+| **All reviewed declarations** | 12328 | 3600 | 4287 | 3775 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

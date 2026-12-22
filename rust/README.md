@@ -2493,10 +2493,19 @@ time and current state. `hhtParameters` applies Chrono's damping limits.
 - `parseCableYaml` takes a wrapper and a catalog of YAML strings. It
   supports initially horizontal cables and the first vertical gravity
   response from rest. Node and body IDs are zero-based after import.
-- `tessellateStep(source, text, index, segments)` selects one solid leaf
-  by preorder index. Apply its shape frame to move local metre coordinates
-  into world space. Curved analytic surfaces use 64 segments per circle
-  by default. Trimmed spline faces remain unsupported.
+- `tessellateStep(source, text, index, { deflection, relative, angular })`
+  meshes the shape at a preorder index, with its components, as
+  ChCascadeMeshTools with ChCascadeTriangulate (defaults 0.05 m, absolute,
+  0.5 rad). Apply its shape frame to move local metre coordinates into
+  world space. Every face type that the reader measures is meshed: planes,
+  cylinders, cones, spheres, tori, extrusions, revolutions and rational
+  B-splines with line, conic and spline trims. Faces share the vertices of
+  their edges, so a solid's mesh is closed, unlike Chrono's, which gives
+  each face its own vertices. The surface lies within the deflection of
+  each triangle at seven probes per triangle; the test measures this on
+  exact primitives and bounds the volume of every data-file mesh by area ×
+  deflection. A cavity faces inward. A shell used several times is meshed
+  once. More than 262,144 vertices or triangles are refused.
 - `arm.torqueDrive(gravity)` starts a fixed-base six-axis arm from rest.
   Pass six motor torques in N m to `step(dt, torques)`. The payload needs
   three positive principal moments. One JavaScript drive can be active per arm.

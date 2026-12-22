@@ -436,6 +436,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [slider-assembly-step](tests/slider-assembly-step.csv) | 764 × 63 | Stepwise Jacobian reuse, factorization and solve counts for both slider formulations | [Rust](tests/slider_assembly.rs) · [Wasm](tests/slider_assembly.mjs) | [Generator](../src/tests/rust/slider-assembly.sh) |
 | [solver-schur](tests/solver-schur.csv) | 6 × 25/26/34 | Scalar Schur systems with local and supplied inverse mass, diagonal, state increments and feasibility | [Rust](tests/solver_schur.rs) · [Wasm](tests/solver_schur.mjs) | [Generator](../src/tests/rust/solver-schur.sh) |
 | [solver-dump](tests/solver-dump.csv) | 109 × 3/42/51/60/61/67/74/80/99/119/139/143/158/166/190/215/378/405/588/658/706/1010 | Bytes of the block, assembled and matrix-free diagnostic files at both index bases, and descriptor JSON | [Rust](tests/solver_descriptor.rs) · [Wasm](tests/solver_descriptor.mjs) | [Generator](../src/tests/rust/solver-descriptor.sh) |
+| [cascade-mesh](tests/cascade-mesh.csv) | 129 × 11 | ChCascadeMeshTools::FillTriangleMeshFromCascade at three ChCascadeTriangulate settings on every occurrence of assembly.stp and the robot, with BRepGProp area and volume; the Rust and Wasm meshes are closed and within area × deflection of the volume | [Rust](tests/cascade_mesh.rs) · [Wasm](tests/cascade_mesh.mjs) | [Generator](../src/tests/rust/cascade-mesh.sh) |
 | [cascade-inertia](tests/cascade-inertia.csv) | 3 × 65 | STEP component and assembly inertia tensors and principal moments at the demo density | [Rust](tests/cascade_step.rs) · [Wasm](tests/cascade_step.mjs) | [Generator](../src/tests/rust/cascade-step.sh) |
 | [cascade-tessellation](tests/cascade-tessellation.csv) | 11 × 10 | OpenCascade intersections with trimmed planar and curved faces | [Rust](tests/cascade_step.rs) · [Wasm](tests/cascade_step.mjs) | [Generator](../src/tests/rust/cascade-step.sh) |
 | [hht-archive](tests/hht-archive.csv) | 48 × 31 | HHT parameters, inherited Newton settings and dynamics after reloading six C++ JSON records | [Rust](tests/hht_archive.rs) · [Wasm](tests/hht_archive.mjs) | [Generator](../src/tests/rust/hht-archive.sh) |
@@ -756,7 +757,7 @@ These rows track the named C++ interface. A different solver or browser renderer
 | chrono_multicore | Partial P2 | Solvers | [Free box assembly](tests/multicore_assembly.rs) and [rotating boundaries](tests/multicore_resistance.rs) include full inertia and direct contact couples. | Compare large dense piles, rolling contacts and scaling across native thread counts. |
 | chrono_mumps | Partial P2 | Solvers | [Ordered direct solves](tests/direct_ordered.rs) and [diagnostics](#direct-solver-diagnostics) use portable sparse LU. | Compare automatic ordering and numerical pivot behavior. Raw MUMPS controls and distributed solves remain open. |
 | chrono_pardisomkl | Partial P2 | Solvers | [Refined solves](tests/direct_pardiso.rs) compare portable sparse LU to real LP64 PARDISO. | Check the complex adapter, internal permutations and diagnostics on ill-conditioned systems. |
-| chrono_cascade | Partial P2 | Geometry | `step::parse` and `cascade_step.rs` compare analytic solid measures and mapped placements; `step::find_named` and `step::dump` replay ChCascadeDoc lookups; `cascade_mass.rs` measures the robot's trimmed B-spline solids. | Tessellate B-spline and extruded faces with the ChCascadeTriangulate deflection settings; tessellateStep covers analytic faces only. |
+| chrono_cascade | Partial P2 | Geometry | `step::parse` and `cascade_step.rs` compare analytic solid measures and mapped placements; `step::find_named` and `step::dump` replay ChCascadeDoc lookups; `cascade_mass.rs` measures the robot's trimmed B-spline solids; `step::tessellate` meshes every face type with ChCascadeTriangulate settings (`cascade_mesh.rs`). | ChBodyEasyCascadeProfile (prisms from ChLinePath profiles) and ChVisualShapeCascade; tessellation is closed and bounded on every face type of the data files, but its triangles differ from BRepMesh's. |
 | chrono_irrlicht | Partial P2 | Geometry | [Irrlicht window](tests/irrlicht_window.rs), [browser events](tests/irrlicht-window.cjs) and RGBA marker frames. [Mouse camera](tests/vsg_display.rs), contact and link symbols and labels. | Check the property tree and shadow maps of the window. |
 | chrono_vsg | Partial P2 | Geometry | [Draw buffers](tests/vsg_offscreen.rs), [wave](tests/vsg_wave.rs) and [perspective frames](tests/vsg_perspective.rs) with depth. [Display shapes](tests/vsg_shapes.rs) and [packed scenes](tests/render_scene.rs). [Cameras, symbols and element meshes](tests/vsg_display.rs). [Force networks, modes and flexible bodies](tests/vsg_plugins.rs). [WebGPU and WebGL2 images](tests/render-gpu.cjs) and [native images](gpu/tests/render.rs) with materials, lights and shadow maps. [Panels, keys and mouse input](tests/controls.cjs). | Check the page controls against a live VSG window. |
 | chrono_postprocess, importer_blender | Partial P2 | Exchange | `assets::BlenderExport`, `blender_export.rs` supply shared mesh and frame files for the existing Blender add-on. `chrono_postprocess::gnuplot` builds the ChGnuPlot script text and `exchange_povray` the ChPovRay files. | Check unsupported link types and material changes during repeated playback. |
@@ -1356,9 +1357,17 @@ steps. The maximum relative stroke difference was below 2.9 × 10⁻¹² m.
 Only vertical motion is retained.
 
 [STEP shape tests](tests/cascade_step.rs) cover two parts, their assembly
-inertia and 11 OpenCascade line intersection references. At 128 segments
-per circle the two solid meshes have 2,548 and 12,816 triangles. The
-maximum relative volume error was below 2.4 × 10⁻⁴.
+inertia and 11 OpenCascade line intersection references. At a deflection
+of 10 µm the two solid meshes are within 3 × 10⁻⁴ of the volume and area
+of BRepMesh's fine mesh and meet the same line intersections.
+[STEP tessellation tests](tests/cascade_mesh.rs) replay 129 settings of
+ChCascadeMeshTools on every occurrence of both data files, the robot
+included: every mesh is closed (each edge in two triangles, in opposite
+directions) and its volume is within 0.17 of area × deflection of the
+BRepGProp volume (Chrono's own meshes: 0.16; 87 of its 129 are open after
+merging coincident vertices). On a can and a dome written in metres,
+millimetres and inches, the largest distance of seven probes per triangle
+from the exact faces stays below the deflection.
 
 A second [slewing beam](tests/modal_slew.rs) comparison used the original
 2 ms grid and default HHT settings. Across 12,501 samples the peak motion

@@ -65,6 +65,7 @@ bullet-queries.csv	bullet-queries		bullet-queries.csv
 cascade-inertia.csv	cascade-step	?	-
 cascade-lookup.csv	cascade-lookup	?	-
 cascade-mass.csv	cascade-mass	?	-
+cascade-mesh.csv	cascade-mesh	?	-
 cascade-step.csv	cascade-step	?	-
 cascade-tessellation.csv	cascade-step	?	-
 cascade-trim.csv	nurbs-trim	?	-
