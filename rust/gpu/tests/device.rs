@@ -92,6 +92,26 @@ fn an_empty_search_reports_no_adapter() {
     assert!(matches!(error, Error::NoAdapter(_)), "{error}");
 }
 
+// The compilation of a large kernel takes long. A second one is a waste.
+#[test]
+fn threads_compile_a_kernel_once() {
+    let Some(_) = common::gpu() else { return };
+    let gpu = Gpu::new(Options::from_env().unwrap()).unwrap();
+    let start = std::sync::Barrier::new(8);
+    let compile = || {
+        start.wait();
+        gpu.pipeline(SUM).unwrap()
+    };
+    let pipelines = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..8).map(|_| scope.spawn(compile)).collect();
+        threads
+            .into_iter()
+            .map(|t| t.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert!(pipelines.iter().all(|pipeline| *pipeline == pipelines[0]));
+}
+
 // A poll in one thread can take the readback callback of another thread and
 // call it after the other thread has finished its own poll.
 #[test]

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { createShaftCoupledSystem } from "./chrono.mjs";
+import { steeringLaw } from "./steering-law.mjs";
 
 const bytes = await readFile(process.argv[2] ?? new URL("chrono_rs.wasm", import.meta.url));
 const read = path => readFile(process.argv[4] ? join(process.argv[4], path)
@@ -35,13 +36,14 @@ function advance(scene, input) {
     scene.step(0.0002);
 }
 
+const laws = [39, 28.37].map(degrees => steeringLaw(-degrees * Math.PI / 180, 0.0002));
 let replay;
 const corners = ["1l", "1r", "2l", "2r", "3l", "3r", "4l", "4r"];
 console.log(["time_s", "input", "arm1_deg", "arm2_deg", "drive_Nm", "drive_rad_s",
     ...corners.map(c => "wheel" + c + "_rad_s"), ...corners.map(c => "spindle" + c + "_Nm")].join(","));
 for (let i = 0; i <= 120; i++) {
     const input = 0.04 * Math.sin(Math.PI * i / 120) ** 2;
-    if (i) advance(sim, input);
+    if (i) advance(sim, input), laws.forEach(law => law.step(input));
     if (replay) advance(replay, input);
 
     // Synchronize at the sample time. These loads act over the next step.
@@ -56,8 +58,7 @@ for (let i = 0; i <= 120; i++) {
     }
     if (i % 3 !== 0) continue;
     const angles = steering.map(a => world.steeringState(a.actuator).displacement * 180 / Math.PI);
-    near(angles[0], -39 * input, 1e-4);
-    near(angles[1], -28.37 * input, 1e-4);
+    laws.forEach((law, j) => near(angles[j], law.angle * 180 / Math.PI, 1e-7));
     const rates = wheels.map(id => world.wheelState(id).omega);
     const shafts = line.axles.map(id => train.state(id).speed);
     near(speed, shafts.reduce((a, b) => a + b) / 8);
