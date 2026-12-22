@@ -66,6 +66,7 @@ for (const bad of [
     [{a: ball, b: ball, edgeRadius: 0}],
     [{a: {type: "triangle", vertices: [[0, 0, 0], [1, 0, 0], [2, 0, 0]]}, b: ball}],
     [{a: {type: "roundedBox", half: [0.1, 1, 1], sweep: 0.2}, b: ball}],
+    [{a: {type: "box", half: [0.5, 0.5, 0.5]}, b: {type: "box", position: [0.1, 0, 0.45], half: [0.3, 0, 0]}}],
     Array(4097).fill({a: ball, b: ball}),
 ]) {
     await assert.rejects(collidePrimitives(module, bad), RangeError);

@@ -1284,7 +1284,8 @@ fn primitive(shape: &ConvexShape) -> ConvexShape {
 pub(super) fn valid(body: &ConvexBody) -> bool {
     let pos = |x: f64| x.is_finite() && x > 0.;
     let non_neg = |x: f64| x.is_finite() && x >= 0.;
-    let half = |h: Vec3| non_neg(h.x) && non_neg(h.y) && non_neg(h.z);
+    // A zero half-dimension gives box edges of zero length (NaN in box_box).
+    let half = |h: Vec3| pos(h.x) && pos(h.y) && pos(h.z);
     body.position.is_finite()
         && unit(body.rotation)
         && match body.shape {
@@ -1331,9 +1332,9 @@ pub(super) fn valid(body: &ConvexBody) -> bool {
 
 /// `ChNarrowphase::PRIMSCollision` for two posed shapes. Returns None for
 /// invalid input: non-finite values, a rotation that is not a unit
-/// quaternion, a nonpositive radius, negative sizes, a sweep radius larger
-/// than the outer sizes, a degenerate triangle, a negative separation or a
-/// nonpositive edge radius. Otherwise the outcome matches the C++ flag and
+/// quaternion, a nonpositive radius or box half-dimension, negative sizes,
+/// a sweep radius larger than the outer sizes, a degenerate triangle, a
+/// negative separation or a nonpositive edge radius. Otherwise the outcome matches the C++ flag and
 /// the contacts in their order. When the shapes swap roles the points swap
 /// and the normals flip, as in the C++ dispatch.
 pub fn prims_collision(

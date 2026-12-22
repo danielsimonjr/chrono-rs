@@ -175,6 +175,23 @@ fn rejections() {
         ..sphere(1.)
     };
     assert!(prims_collision(&thick, &sphere(1.), &ok).is_none());
+    // A box with a zero half-dimension has edges of zero length: Chrono's
+    // segment_vs_edge divides zero by zero and box_box reports NaN contacts.
+    let cube = ConvexBody {
+        shape: ConvexShape::Box {
+            half: Vec3::new(0.5, 0.5, 0.5),
+        },
+        ..sphere(1.)
+    };
+    let plate = ConvexBody {
+        shape: ConvexShape::Box {
+            half: Vec3::new(0.3, 0., 0.),
+        },
+        position: Vec3::new(0.1, 0., 0.45),
+        ..sphere(1.)
+    };
+    assert!(prims_collision(&cube, &plate, &ok).is_none());
+    assert!(prims_collision(&plate, &sphere(1.), &ok).is_none());
     let rim = ConvexBody {
         shape: ConvexShape::RoundedCylinder {
             radius: 0.5,
