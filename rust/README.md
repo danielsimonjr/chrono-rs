@@ -1337,6 +1337,40 @@ console.log(state.left.speed, robot.parts()[0].mass, robot.links().length);
 
 Native Rust provides `robot::turtlebot::Turtlebot`.
 
+### Copter
+
+`createCopter` builds a multirotor of `Copter<nop>`: a chassis and one
+propeller body per rotor on speed motors. The default model is `Little_Hexy`
+with six propellers. A custom model gives the chassis mass and inertia, the
+propeller data and the propeller positions.
+
+```js
+import { createCopter } from "./chrono.mjs";
+
+const hexy = await createCopter(source, {
+    position: [0, 0, 3], drag: { coefficient: 0.5, surface: 0.4 },
+    air: { initialAltitude: 100, groundTemperature: 290, temperature: 290 },
+});
+hexy.controlIncremental([0.5, 0.5, 0.5, 0.5, 0.5, 0.5]);
+const state = hexy.step(1 / 256);
+console.log(state.thrusts, state.altitude, state.chassis.position);
+```
+
+- `controlIncremental(values)` adds to the fraction of the maximum speed of
+  each propeller and `controlAbsolute(values)` sets it. Both clamp to [-1, 1]
+  and reject a wrong length or a non-finite value.
+- `step(dt)` sets the thrust `Ct rho rps^2 Dp^4`, the back torque
+  `Cp rho rps^2 Dp^5 / 2 pi` and the drag from the current speeds, and then
+  advances the copter. A load acts from the next step, as a force object of the
+  C++ does. `laws({ speeds, velocity, position })` evaluates the same laws for
+  given motor speeds without a step.
+- The air density stays at 1.225 kg/m^3 as in the C++. Temperature and
+  pressure follow the altitude.
+- The replay against the C++ covers the assembly and the laws. The stepped
+  motion is listed in the [inventory](PARITY.md#simulation-modules-and-models).
+
+Native Rust provides `robot::copter::Copter`.
+
 ### URDF robot kinematics and dynamics
 
 Run `node robot.mjs > robot.csv` in the package to exercise the 47 links and 32 moving joints of RoboSimian. The example prescribes an eight-second motion and checks the velocities of all four limb tips against centered differences of their world poses. It also checks the total mass, center of mass and central inertia at the home pose.

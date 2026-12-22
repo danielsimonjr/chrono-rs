@@ -234,6 +234,7 @@ mod constant_jerk;
 mod constrained_hht;
 mod contact_solver;
 mod controller;
+mod copter;
 mod coupled;
 mod coupling;
 mod cubic_spline;

@@ -11588,6 +11588,82 @@ export async function createNumericalArm(source, frames) {
     };
 }
 
+// Copter<nop>: a chassis with propellers on speed motors. Thrust and back torque follow
+// Ct rho rps^2 Dp^4 and Cp rho rps^2 Dp^5 / 2 pi. The model "littleHexy" is Little_Hexy.
+export async function createCopter(source, options = {}) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const { model = "littleHexy", position = [0, 0, 0], gravity = -9.81, drag, air, ...unknown } = options;
+    check(!Object.keys(unknown).length && (model === "littleHexy" || Object.prototype.toString.call(model) === "[object Object]") &&
+        Number.isFinite(gravity));
+    const [x, y, z] = vector(position);
+    const wasm = await instantiate(source);
+    if (model === "littleHexy") {
+        check(wasm.copter_init(0, x, y, z, gravity));
+    } else {
+        const { chassisMass, chassisInertia, propeller, positions, clockwise, zUp = true } = model;
+        check(propeller && Array.isArray(positions) && positions.length > 0 && positions.length <= 64 &&
+            Array.isArray(clockwise) && clockwise.length === positions.length && typeof zUp === "boolean" &&
+            clockwise.every(c => typeof c === "boolean"));
+        const { mass, inertia, diameter, thrustCoeff, powerCoeff, maxRpm } = propeller;
+        const values = [chassisMass, ...vector(chassisInertia), mass, ...vector(inertia), diameter, thrustCoeff, powerCoeff,
+            maxRpm, Number(zUp), ...positions.flatMap((p, i) => [...vector(p), Number(clockwise[i])])];
+        writeVectors(wasm, wasm.mesh_values, values);
+        check(wasm.copter_init(1, x, y, z, gravity));
+    }
+    if (drag !== undefined || air !== undefined) {
+        const { coefficient = 0, surface = 0 } = drag ?? {};
+        const { initialAltitude = 0, groundTemperature = 298, temperature = 298, groundPressure = 101325 } = air ?? {};
+        check(wasm.copter_air(coefficient, surface, initialAltitude, groundTemperature, temperature, groundPressure));
+    }
+    const control = (values, absolute) => {
+        check(Array.isArray(values));
+        writeVectors(wasm, wasm.mesh_values, values);
+        check(wasm.copter_control(absolute));
+    };
+    return {
+        // Bodies (chassis first): mass, position, rotation, principal inertia; and the world frame of each motor.
+        model() {
+            const data = geometryResult(wasm, wasm.copter_model());
+            const n = (data.length / 18) | 0;
+            check(data.length === 11 * (n + 1) + 7 * n);
+            const bodies = Array.from({ length: n + 1 }, (_, i) => data.subarray(11 * i, 11 * i + 11)).map(r => ({
+                mass: r[0], position: Array.from(r.slice(1, 4)), rotation: Array.from(r.slice(4, 8)), inertia: Array.from(r.slice(8, 11)),
+            }));
+            const motors = Array.from({ length: n }, (_, i) => data.subarray(11 * (n + 1) + 7 * i, 11 * (n + 1) + 7 * i + 7))
+                .map(r => ({ position: Array.from(r.slice(0, 3)), rotation: Array.from(r.slice(3, 7)) }));
+            return { bodies, motors };
+        },
+        // Thrusts, back torques, air data and drag for given motor speeds, chassis velocity and position.
+        laws({ speeds, velocity, position }) {
+            check(Array.isArray(speeds));
+            const [vx, vy, vz] = vector(velocity), [px, py, pz] = vector(position);
+            writeVectors(wasm, wasm.mesh_values, speeds);
+            const n = speeds.length;
+            const r = geometryResult(wasm, wasm.copter_laws(vx, vy, vz, px, py, pz));
+            check(r.length === 3 * n + 5);
+            const at = k => Array.from(r.slice(k * n, (k + 1) * n));
+            return { fractions: at(0), thrusts: at(1), torques: at(2), altitude: r[3 * n], temperature: r[3 * n + 1],
+                pressure: r[3 * n + 2], density: r[3 * n + 3], drag: r[3 * n + 4] };
+        },
+        controlIncremental: values => control(values, false),
+        controlAbsolute: values => control(values, true),
+        step(dt) {
+            check(Number.isFinite(dt) && dt > 0);
+            const r = geometryResult(wasm, wasm.copter_step(dt));
+            const n = (r.length - 19) / 4;
+            check(Number.isInteger(n) && n > 0);
+            const at = k => Array.from(r.slice(1 + k * n, 1 + (k + 1) * n));
+            const t = 1 + 4 * n;
+            return {
+                time: r[0], fractions: at(0), thrusts: at(1), torques: at(2), speeds: at(3),
+                altitude: r[t], temperature: r[t + 1], pressure: r[t + 2], density: r[t + 3], drag: r[t + 4],
+                chassis: { position: Array.from(r.slice(t + 5, t + 8)), rotation: Array.from(r.slice(t + 8, t + 12)),
+                    speed: Array.from(r.slice(t + 12, t + 15)), angularVelocity: Array.from(r.slice(t + 15, t + 18)) },
+            };
+        },
+    };
+}
+
 const ROBOT_PHASES = ["pose", "hold", "start", "cycle", "stop"];
 
 // ChRobotActuation: Pose, Hold, Start, Cycle and Stop phases over text tables
