@@ -576,6 +576,7 @@ mod shafts;
 mod slew;
 mod steering;
 mod timer;
+mod tire_fea;
 mod track_contact;
 mod track_parts;
 mod urdf;

@@ -982,6 +982,17 @@ for (const path of [
     "src/chrono_vehicle/chassis/ChassisConnectorTorsion.h",
     "src/chrono_vehicle/chassis/ChassisConnectorArticulated.h",
     "src/chrono_vehicle/wheeled_vehicle/test_rig/ChWheelTestRig.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/ChDeformableTire.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/ChFEATire.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/ChANCFTire.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/ANCFTire.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/ANCFToroidalTire.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/ChReissnerTire.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/ReissnerTire.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/ReissnerToroidalTire.h",
+    "src/chrono_models/vehicle/hmmwv/tire/HMMWV_ANCFTire.h",
+    "src/chrono_models/vehicle/hmmwv/tire/HMMWV_ANCF4LumpedTire.h",
+    "src/chrono_models/vehicle/hmmwv/tire/HMMWV_ReissnerTire.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));

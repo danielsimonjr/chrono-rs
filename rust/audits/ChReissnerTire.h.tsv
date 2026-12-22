@@ -1,0 +1,7 @@
+name	line	rust	js	evidence
+ChReissnerTire()	34	rust/src/tire_fea.rs TireSpec	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Reissner tires.
+~ChReissnerTire()	36	rust/src/tire_fea.rs drop	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Automatic cleanup.
+GetTemplateName()	39	missing	missing	missing
+CreatePressureLoad()	43	rust/src/tire_fea/analysis.rs pressure_forces	createFeaTire pressure	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — 150 kPa, two Gauss points.
+CreateContactSurface()	46	missing — contact surfaces of the fea lane are not used	missing	missing
+CreateRimConnections()	49	rust/src/tire_fea/mesh.rs TireMesh::rim_nodes	createFeaTire links	missing — the links are not built in a system

@@ -1,0 +1,211 @@
+use super::*;
+use crate::math::{Quat, Vec3};
+
+fn moving_frame() -> WheelFrame {
+    WheelFrame {
+        position: Vec3::new(0.3, -0.2, 0.6),
+        rotation: Quat::from_axis_angle(Vec3::new(1., 2., 3.).normalized(), 0.4),
+        velocity: Vec3::new(1.5, -0.25, 0.1),
+        angular_velocity: Vec3::new(0.2, 7.0, -0.3),
+    }
+}
+
+fn small_reissner() -> TireSpec {
+    let mut s = TireSpec::hmmwv_reissner();
+    s.set_divisions(6, 1, 1, 1).unwrap();
+    s
+}
+
+#[test]
+fn rejected_changes_leave_the_specification_unchanged() {
+    let mut s = TireSpec::hmmwv_ancf(false);
+    let before = s.clone();
+    assert_eq!(s.set_divisions(2, 1, 1, 1), Err(Error::InvalidInput));
+    assert_eq!(
+        s.set_divisions(MAX_DIVISIONS_CIRCUMFERENCE + 1, 1, 1, 1),
+        Err(Error::TooLarge)
+    );
+    assert_eq!(
+        s.set_divisions(4, MAX_DIVISIONS_WIDTH, 1, 1),
+        Err(Error::TooLarge)
+    );
+    assert_eq!(
+        s.set_toroidal(0.3, 0.1, 0.01, 6, 4),
+        Err(Error::InvalidInput)
+    );
+    assert_eq!(s, before);
+    let mut t = TireSpec::ancf_toroidal();
+    let before = t.clone();
+    assert_eq!(
+        t.set_toroidal(0.3, -0.1, 0.01, 6, 4),
+        Err(Error::InvalidInput)
+    );
+    assert_eq!(
+        t.set_toroidal(0.3, 0.1, 0., 6, 4),
+        Err(Error::InvalidSection)
+    );
+    assert_eq!(
+        t.set_toroidal(0.3, 0.1, 0.01, 6, 0),
+        Err(Error::InvalidInput)
+    );
+    assert_eq!(t, before);
+    // The largest accepted mesh and one division more.
+    let mut big = TireSpec::ancf_toroidal();
+    assert!(big
+        .set_toroidal(0.3, 0.1, 0.01, 77, MAX_DIVISIONS_WIDTH)
+        .is_ok());
+    assert_eq!(
+        big.set_toroidal(0.3, 0.1, 0.01, 78, MAX_DIVISIONS_WIDTH),
+        Err(Error::TooLarge)
+    );
+}
+
+#[test]
+fn invalid_input_is_refused() {
+    let s = TireSpec::ancf_toroidal();
+    let mut frame = WheelFrame::default();
+    frame.position.x = f64::NAN;
+    assert_eq!(s.build(&frame, false), Err(Error::InvalidInput));
+    frame = WheelFrame {
+        rotation: Quat::new(2., 0., 0., 0.),
+        ..WheelFrame::default()
+    };
+    assert_eq!(s.build(&frame, false), Err(Error::InvalidInput));
+    assert_eq!(TireSpec::from_json("{"), Err(Error::InvalidInput));
+    assert_eq!(
+        TireSpec::from_json(&" ".repeat(MAX_JSON_BYTES + 1)),
+        Err(Error::TooLarge)
+    );
+    let text = include_str!("../../../data/vehicle/hmmwv/tire/HMMWV_ANCF4Tire.json");
+    let bad_id = text.replacen("[ 2 , 1 , 1 , 0 ]", "[ 2 , 1 , 3 , 0 ]", 1);
+    assert_ne!(bad_id, text);
+    assert_eq!(
+        TireSpec::from_ancf_json(&bad_id),
+        Err(Error::InvalidSection)
+    );
+    assert_eq!(TireSpec::from_reissner_json(text), Err(Error::InvalidInput));
+    let mesh = s.build(&WheelFrame::default(), false).unwrap();
+    assert_eq!(
+        analysis::pressure_forces(&mesh, &mesh.nodes[1..], 1e5),
+        Err(Error::InvalidInput)
+    );
+    let mut state = mesh.nodes.clone();
+    state[3].velocity.y = f64::INFINITY;
+    assert_eq!(
+        analysis::internal_forces(&mesh, &state, false),
+        Err(Error::InvalidInput)
+    );
+    assert_eq!(
+        analysis::pressure_forces(&mesh, &mesh.nodes, f64::NAN),
+        Err(Error::InvalidInput)
+    );
+}
+
+#[test]
+fn reissner_node_frames_follow_the_wheel_by_default() {
+    let frame = moving_frame();
+    let s = small_reissner();
+    let compiled = s.build(&frame, true).unwrap();
+    let fixed = s.build(&frame, false).unwrap();
+    let identity = s.build(&WheelFrame::default(), false).unwrap();
+    let mut largest = 0f64;
+    for k in 0..compiled.nodes.len() {
+        // The compiled frame ignores the wheel rotation: it equals the frame of
+        // a wheel at rest at the origin.
+        let (a, b) = (compiled.nodes[k].rotation, identity.nodes[k].rotation);
+        assert!((a.w - b.w).abs() + (a.vector() - b.vector()).norm() < 1e-15);
+        let want = frame.rotation * b;
+        let got = fixed.nodes[k].rotation;
+        assert!((got.w - want.w).abs() + (got.vector() - want.vector()).norm() < 1e-14);
+        // The X axis of the node is the profile tangent, which the positions confirm.
+        largest = largest.max((a.w - got.w).abs());
+    }
+    assert!(largest > 1e-3, "the rotated wheel must change the frames");
+}
+
+#[test]
+fn reissner_mass_is_lumped_by_default_and_zero_as_compiled() {
+    let mut reissner = TireSpec::reissner_toroidal();
+    reissner.set_toroidal(0.3, 0.15, 0.012, 24, 8).unwrap();
+    let mut ancf = TireSpec::ancf_toroidal();
+    ancf.set_toroidal(0.3, 0.15, 0.012, 24, 8).unwrap();
+    let frame = moving_frame();
+    let r = reissner.build(&frame, false).unwrap();
+    let a = ancf.build(&frame, false).unwrap();
+    let compiled = analysis::mass_properties(&r, true).unwrap();
+    assert_eq!(compiled.mass, 0.);
+    let lumped = analysis::mass_properties(&r, false).unwrap();
+    let exact = analysis::mass_properties(&a, false).unwrap();
+    // The toroidal mesh covers the outer half of the torus, of area
+    // 2 pi r (pi R + 2 r). The bilinear facets are inscribed, so the lumped
+    // Reissner mass is a little below rho t A; the ANCF mass integrates the
+    // same facets through the thickness and agrees within a few percent.
+    let (big, small) = (0.3, 0.15);
+    let half = 2.
+        * std::f64::consts::PI
+        * small
+        * (std::f64::consts::PI * big + 2. * small)
+        * 500.
+        * 0.012;
+    assert!(
+        lumped.mass < half && lumped.mass > 0.98 * half,
+        "{} vs {half}",
+        lumped.mass
+    );
+    assert!((lumped.mass - exact.mass).abs() < 0.03 * exact.mass);
+    // The centre of mass is the wheel centre for a full ring.
+    assert!((lumped.com - frame.position).norm() < 1e-12);
+}
+
+#[test]
+fn shared_reissner_damping_differs_from_per_layer_damping() {
+    let frame = moving_frame();
+    let mesh = small_reissner().build(&frame, false).unwrap();
+    let mut state = mesh.nodes.clone();
+    for (k, n) in state.iter_mut().enumerate() {
+        n.velocity += Vec3::new(0.01 * k as f64, -0.02, 0.03);
+        n.angular_velocity = Vec3::new(0.1, -0.2 * k as f64, 0.05);
+    }
+    let own = analysis::internal_forces(&mesh, &state, false).unwrap();
+    let shared = analysis::internal_forces(&mesh, &state, true).unwrap();
+    let diff = own
+        .iter()
+        .zip(&shared)
+        .fold(0f64, |m, (a, b)| m.max((a - b).abs()));
+    assert!(
+        diff > 1e-6,
+        "layers of a shared material have their own damping"
+    );
+    // A single-material, single-layer tire has nothing to share.
+    let toroidal = TireSpec::reissner_toroidal().build(&frame, false).unwrap();
+    let mut state = toroidal.nodes.clone();
+    for n in &mut state {
+        n.velocity += Vec3::new(0.1, 0.2, -0.1);
+    }
+    assert_eq!(
+        analysis::internal_forces(&toroidal, &state, false).unwrap(),
+        analysis::internal_forces(&toroidal, &state, true).unwrap()
+    );
+}
+
+#[test]
+fn rim_nodes_and_pressure_resultant() {
+    let s = TireSpec::hmmwv_ancf4_lumped(8, 1, 1, 2);
+    let mesh = s.build(&WheelFrame::default(), false).unwrap();
+    // The first and the last node of every ring.
+    assert_eq!(mesh.rim_nodes.len(), 16);
+    for (k, &n) in mesh.rim_nodes.iter().enumerate() {
+        let ring = k / 2;
+        assert_eq!(n, ring * 9 + if k % 2 == 0 { 0 } else { 8 });
+    }
+    // A pressure on a closed ring of shells has no net force along the axis
+    // when the profile is symmetric, and none in the wheel plane.
+    let q = analysis::pressure_forces(&mesh, &mesh.nodes, 2e5).unwrap();
+    let (offsets, _) = mesh.offsets();
+    let mut net = Vec3::ZERO;
+    for &o in &offsets {
+        net += Vec3::new(q[o], q[o + 1], q[o + 2]);
+    }
+    let scale = q.iter().fold(0f64, |m, v| m.max(v.abs()));
+    assert!(net.norm() < 1e-9 * scale, "net pressure force {net:?}");
+}

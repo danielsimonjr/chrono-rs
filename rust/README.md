@@ -3467,6 +3467,24 @@ Native Rust provides `wheel::HandlingModel::from_json`, `System::add_handling_wh
 
 `addRigidWheel(spindle, wheelJSON, tireJSON, { offset, mesh, compiledQuirks })` mounts a `RigidTire`. The tire has no force law: it adds its mass and inertia to the spindle and gives the spindle a cylinder, or the triangle mesh in `mesh` (Wavefront text) when the description has a `Contact Mesh` section. The solver of the world then makes the wheel load, and `wheelState` reports zero force. The spindle takes collision family 1 and the contact material of the tire. A spindle that already has a collision shape is rejected. In Rust use `RigidTire::from_json(text, mesh_loader)` and `System::add_rigid_wheel(spindle, spec, offset, tire, mesh)`. The cylinder centre is `offset` along the spindle Y axis. `compiledQuirks: true` places it along the spindle Z axis, as `ChRigidTire` does in the library as built. A mesh moves by `offset` along Y only when the offset exceeds 1 mm.
 
+### Deformable FEA tires
+
+`tire_fea` builds the meshes of the deformable tires of Chrono::Vehicle: `ANCFTire` (4-node `ChElementShellANCF_3423` or 8-node `ChElementShellANCF_3833` shells), `ReissnerTire` (`ChElementShellReissner4`, with the lugs of `ChElementHexaCorot_8` and their `ChLinkNodeFace` stitches), `ANCFToroidalTire`, `ReissnerToroidalTire`, and the HMMWV classes `HMMWV_ANCFTire`, `HMMWV_ANCF4LumpedTire` and `HMMWV_ReissnerTire`. `TireSpec::from_json` reads the JSON files; `TireSpec::build(frame, compiled_quirks)` creates the nodes (positions, slopes or frames, velocities of the moving wheel), the elements with their bead, sidewall and tread layers, and the rim nodes of `GetConnectedNodes`. `analysis::mass_properties` is `ChMesh::ComputeMassProperties`, `analysis::pressure_forces` the generalised loads of `CreatePressureLoad`, `analysis::internal_forces` the internal forces of the shells.
+
+```js
+const tire = await createFeaTire(wasm, "hmmwv-ancf4");   // or the text of an ANCFTire / ReissnerTire file
+tire.setDivisions(30, 2, 4, 6);                            // fewer elements around the tire
+tire.build({ position: [0, 0, 0.5], angularVelocity: [0, 10, 0] });
+const { mass, inertia } = tire.mass();
+const load = tire.pressure(200e3);                        // N and N m per node coordinate
+```
+
+- `tests/tire_fea.{rs,mjs}` replay `tests/tire-fea.csv` from `src/tests/rust/tire-fea.sh` (3761 rows, ten tires in a rotated, moving wheel frame): node states, element layers and lengths, rim nodes, lug links, mass and inertia, node and element masses, the pressure load at 150 kPa and the internal forces at a perturbed state. The largest difference is 3e-13 relative to the largest value of a tire.
+- One of the 40 lug nodes of the replay lies on an edge shared by two shells; both triangles fit it equally and rounding picks one. The test accepts the other triangle only when its fit value is the same within 1e-12.
+- Defaults that differ from the compiled library (`compiled_quirks: true` restores it): the node frames of `ReissnerTire` and `HMMWV_ReissnerTire` turn with the wheel; Reissner tires have the mass of their lumped mass matrix where `ChMesh::ComputeMassProperties` gives zero; every Reissner layer is damped with its own stiffness where the shared `ChDampingReissnerRayleigh` keeps the matrix of its first layer.
+- Limits: 512 circumferential and 256 transversal divisions, 20000 nodes, 16 layers per section, 64 materials, 4096 profile and lug points, 1 MiB of JSON. The largest mesh stays below 96 MiB of Wasm memory.
+- Not ported: `SolidFEATire` and `ChSolidFEATire` (Abaqus mesh, `ChMeshSurface` pressure), the contact surfaces and rim links in a running system, `ChVehicleCosimTireNodeFlexible`, and a tire pressed on a plane.
+
 ### Vehicle model classes
 
 The tire classes of `chrono_models/vehicle` set their numbers in code, and the files of `data/vehicle` do not always hold the same numbers (`HMMWV_FialaTire` has a vertical damping of 75 N·s/m, `hmmwv/tire/HMMWV_FialaTire.json` 7500). `src/tests/rust/models-tires.sh` reads the parameters of each compiled class after `Initialize` and writes them in the JSON schema of its template. The table is `src/vehicle_models/tires.tsv`: HMMWV Fiala, TMeasy, TMsimple, Pac89, Pac02 and rigid, Sedan TMeasy, TMsimple, Pac02 and rigid, CityBus TMeasy, Pac02 and rigid.

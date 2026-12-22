@@ -409,9 +409,12 @@ test evidence can still have an implementation.
 | [HMMWV_PitmanArmShafts.h](HMMWV_PitmanArmShafts.h.tsv) | 16 | 0 | 0 | 0 |
 | [HMMWV_RackPinion.h](HMMWV_RackPinion.h.tsv) | 9 | 0 | 0 | 0 |
 | [HMMWV_DoubleWishbone.h](HMMWV_DoubleWishbone.h.tsv) | 58 | 0 | 0 | 0 |
+| [HMMWV_ANCF4LumpedTire.h](HMMWV_ANCF4LumpedTire.h.tsv) | 11 | 1 | 2 | 1 |
+| [HMMWV_ANCFTire.h](HMMWV_ANCFTire.h.tsv) | 9 | 0 | 1 | 0 |
 | [HMMWV_FialaTire.h](HMMWV_FialaTire.h.tsv) | 10 | 3 | 3 | 3 |
 | [HMMWV_Pac02Tire.h](HMMWV_Pac02Tire.h.tsv) | 8 | 3 | 3 | 3 |
 | [HMMWV_Pac89Tire.h](HMMWV_Pac89Tire.h.tsv) | 10 | 3 | 3 | 3 |
+| [HMMWV_ReissnerTire.h](HMMWV_ReissnerTire.h.tsv) | 9 | 0 | 1 | 0 |
 | [HMMWV_RigidTire.h](HMMWV_RigidTire.h.tsv) | 6 | 0 | 0 | 0 |
 | [HMMWV_TMeasyTire.h](HMMWV_TMeasyTire.h.tsv) | 9 | 4 | 4 | 4 |
 | [HMMWV_TMsimpleTire.h](HMMWV_TMsimpleTire.h.tsv) | 9 | 4 | 4 | 4 |
@@ -679,16 +682,24 @@ test evidence can still have an implementation.
 | [ChToeBarPushPipeAxle.h](ChToeBarPushPipeAxle.h.tsv) | 32 | 3 | 3 | 1 |
 | [ChToeBarRigidPanhardAxle.h](ChToeBarRigidPanhardAxle.h.tsv) | 36 | 3 | 3 | 1 |
 | [ChWheelTestRig.h](ChWheelTestRig.h.tsv) | 52 | 50 | 50 | 50 |
+| [ANCFTire.h](ANCFTire.h.tsv) | 11 | 0 | 1 | 0 |
+| [ANCFToroidalTire.h](ANCFToroidalTire.h.tsv) | 17 | 2 | 4 | 2 |
+| [ChANCFTire.h](ChANCFTire.h.tsv) | 8 | 2 | 2 | 3 |
+| [ChDeformableTire.h](ChDeformableTire.h.tsv) | 21 | 10 | 14 | 12 |
+| [ChFEATire.h](ChFEATire.h.tsv) | 20 | 9 | 9 | 10 |
 | [ChFialaTire.h](ChFialaTire.h.tsv) | 28 | 2 | 2 | 2 |
 | [ChForceElementTire.h](ChForceElementTire.h.tsv) | 29 | 7 | 7 | 7 |
 | [ChPac02Tire.h](ChPac02Tire.h.tsv) | 34 | 2 | 2 | 2 |
 | [ChPac89Tire.h](ChPac89Tire.h.tsv) | 18 | 1 | 1 | 1 |
+| [ChReissnerTire.h](ChReissnerTire.h.tsv) | 6 | 2 | 2 | 3 |
 | [ChRigidTire.h](ChRigidTire.h.tsv) | 17 | 5 | 5 | 5 |
 | [ChTMeasyTire.h](ChTMeasyTire.h.tsv) | 50 | 3 | 3 | 3 |
 | [ChTMsimpleTire.h](ChTMsimpleTire.h.tsv) | 20 | 1 | 1 | 1 |
 | [FialaTire.h](FialaTire.h.tsv) | 26 | 8 | 8 | 8 |
 | [Pac02Tire.h](Pac02Tire.h.tsv) | 7 | 2 | 2 | 2 |
 | [Pac89Tire.h](Pac89Tire.h.tsv) | 9 | 2 | 2 | 2 |
+| [ReissnerTire.h](ReissnerTire.h.tsv) | 11 | 0 | 1 | 0 |
+| [ReissnerToroidalTire.h](ReissnerToroidalTire.h.tsv) | 17 | 2 | 4 | 2 |
 | [RigidTire.h](RigidTire.h.tsv) | 7 | 2 | 2 | 2 |
 | [TMeasyTire.h](TMeasyTire.h.tsv) | 17 | 8 | 8 | 8 |
 | [TMsimpleTire.h](TMsimpleTire.h.tsv) | 7 | 2 | 2 | 2 |
@@ -698,7 +709,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 14942 | 4600 | 5429 | 4893 |
+| **All reviewed declarations** | 15082 | 4628 | 5470 | 4926 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
