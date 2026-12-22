@@ -1471,8 +1471,8 @@ console.log(phase, motors[0], robot.masses().robot, robot.links().length);
   functions and one step of the bodies, welds and joint motors, with gravity
   along -z (`setGravity`, `setChassisFixed`). `state()` returns every body.
   Without a driver 400 steps match the C++ to 1e-11; with the driving tables
-  the first 60 steps do, then the motion departs from the C++ (see
-  `PARITY.md`). An angle motor reaches at most 3 rad.
+  the first 60 steps do and 400 steps stay within 5.1e-7. An angle motor,
+  and in angle mode the wheel, reaches at most 3 rad.
 - `overrideContact(a, b, material)` applies the NSC composite material
   override of the C++ callback (sled friction for the sled, else wheel
   friction for a wheel, with cohesion, restitution and compliance cleared);

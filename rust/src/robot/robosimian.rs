@@ -31,10 +31,9 @@
 //! takes its position residual from the last `Update`, after the previous
 //! step, so it holds the previous setpoint while the rate is the backward
 //! difference of the current one; the port feeds the drive that pair. With
-//! the driving tables the replay holds for 60 steps of the pose phase and
-//! then departs (1.3e-8 at step 99): the C++ motor rows are those of
-//! `ChLinkMateGeneric`, and the C++ speed motor corrects the drift of its
-//! integrated angle, which the velocity drive does not. Contact and the
+//! the driving tables the replay holds to 1e-11 for 60 steps of the pose
+//! phase; from step 70 the difference grows to 5.1e-7 near step 131 and stays
+//! at 1.2e-7 through `Hold`, `Start` and `Cycle`. The cause is not isolated. Contact and the
 //! collision shapes are not modeled; [`RoboSimian::override_contact`] and
 //! [`default_contact_material`] give the contact materials.
 //!
@@ -412,6 +411,8 @@ pub struct RoboSimian {
     assembled: Vec<Drive>,
     // True after the first step.
     stepped: bool,
+    // Motor function values of the last step, which the C++ residual holds.
+    applied: [[f64; 8]; 4],
     // Sled and wheel friction of `SetFrictionCoefficients`.
     friction: (f32, f32),
 }
@@ -621,6 +622,7 @@ impl RoboSimian {
             drives,
             assembled,
             stepped: false,
+            applied: [[0.; 8]; 4],
             friction: (0.8, 0.8),
             setpoints: [[Setpoint::default(); 8]; 4],
             wheel_angles: [0.; 4],
@@ -680,7 +682,9 @@ impl RoboSimian {
                 let [value, rate, _] = setpoints[limb][motor].sample(0.).unwrap_or_default();
                 let mut drive = self.assembled[8 * limb + motor];
                 let accepted = if motor == 7 && self.wheel_mode == ActuationMode::Speed {
-                    drive.set_speed(value)
+                    // The speed motor turns frame 2 at f about frame 1 Z in the
+                    // opposite sense of the drive, as the angle motor does.
+                    drive.set_speed(-value)
                 } else {
                     // ChLinkMotorRotationAngle turns frame 1 by -f about Z, so the
                     // joint angle is the negated motor function. The residual is the
@@ -689,7 +693,7 @@ impl RoboSimian {
                     // is the backward difference of the current setpoint. The drive
                     // takes both from a history of two inputs one step apart.
                     let held = if self.stepped {
-                        self.setpoints[limb][motor].sample(0.).unwrap_or_default()[0]
+                        self.applied[limb][motor]
                     } else {
                         value
                     };
@@ -709,6 +713,7 @@ impl RoboSimian {
         system.step(step).map_err(|_| RoboSimianError::Step)?;
         self.system = system;
         self.stepped = true;
+        self.applied = setpoints.map(|limb| limb.map(|p| p.sample(0.).unwrap_or_default()[0]));
         if let Some(next) = next {
             self.commit(next);
         }

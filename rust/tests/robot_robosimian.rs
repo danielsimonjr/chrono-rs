@@ -299,6 +299,7 @@ fn free_flight(variant: f64, driven: bool, steps: usize, tolerance: f64) -> (f64
     assert_eq!(rows.len(), 400);
     for row in &rows[..steps] {
         robot.step(1e-3).unwrap();
+
         assert_eq!(robot.time(), row[3]);
         for (i, (a, b)) in free_values(&robot).iter().zip(&row[4..]).enumerate() {
             worst = worst.max((a - b).abs());
@@ -320,11 +321,13 @@ fn free_robot_in_the_air_matches_the_converged_cpp_motion() {
     // Without a driver the motors hold the design pose while the robot falls and turns.
     let (still, n) = free_flight(6., false, 400, STEP_TOLERANCE);
     // With the driving tables the limbs move to the first pose. The replay holds to 1e-11
-    // for the first 60 steps; from there the difference grows about fourfold every five
-    // steps with the joint speeds of the pose phase (1.3e-8 at step 99, 1.2e-7 through
-    // Hold and 1.7e-4 once the wheel speed motors turn in Start).
+    // for the first 60 steps; from step 70 the difference grows to 5.1e-7 near step 131 and
+    // stays at 1.2e-7 through Hold, Start and Cycle, where the wheels turn. The cause is
+    // not isolated; the whole run is held to twice the measured 5.1e-7. A wrong wheel
+    // speed sign gives 2.8e-4.
     let (driven, m) = free_flight(4., true, 60, STEP_TOLERANCE);
-    println!("free flight: {n} steps without a driver, largest error {still:e}; {m} driven steps, {driven:e}");
+    let (whole, _) = free_flight(4., true, 400, 1e-6);
+    println!("free flight: {n} steps without a driver, largest error {still:e}; {m} driven steps, {driven:e}; 400 driven steps, {whole:e}");
 }
 
 #[test]
@@ -424,4 +427,58 @@ fn contact_materials_match_the_cpp_override() {
     assert!(!bare.override_contact(None, Some(1), &mut c));
     assert!(bare.override_contact(Some(10), None, &mut c));
     assert_eq!(c.static_friction, 0.8);
+}
+
+#[test]
+fn motors_follow_manual_activations() {
+    // Fixed chassis, no gravity: after step n a joint angle equals the n-th activation, and a
+    // wheel speed motor turns link8 at the activated speed relative to link7.
+    let mut robot =
+        RoboSimian::new(Vec3::ZERO, Quat::IDENTITY, true, ActuationMode::Speed).unwrap();
+    robot.set_chassis_fixed(true);
+    assert!(robot.set_gravity(Vec3::ZERO));
+    let dt = 1e-3;
+    for n in 0..20 {
+        let t = robot.time();
+        robot
+            .activate(Limb::RearLeft, 3, t, 0.01 * n as f64)
+            .unwrap();
+        robot.activate(Limb::FrontRight, 7, t, 2.0).unwrap();
+        robot.step(dt).unwrap();
+        let joint = robot
+            .joints()
+            .iter()
+            .position(|j| j.limb == Some(Limb::RearLeft) && j.name == "joint4")
+            .unwrap();
+        let drives: Vec<_> = robot
+            .system()
+            .joints
+            .iter()
+            .filter_map(|j| match j {
+                chrono_rs::joints::Joint::Drive(d) => Some(d),
+                _ => None,
+            })
+            .collect();
+        let motors_before = robot.joints()[..joint]
+            .iter()
+            .filter(|j| j.kind != JointKind::Lock)
+            .count();
+        let angle = drives[motors_before]
+            .steering_state(robot.system().bodies())
+            .unwrap()
+            .displacement;
+        assert!((angle - 0.01 * n as f64).abs() < 1e-9, "step {n}: {angle}");
+        let bodies = robot.system().bodies();
+        let wheel = robot.wheel_body(Limb::FrontRight);
+        let axis = robot
+            .joints()
+            .iter()
+            .find(|j| j.limb == Some(Limb::FrontRight) && j.name == "joint8")
+            .unwrap()
+            .frame
+            .rotation
+            .rotate(Vec3::Z);
+        let spin = (bodies[wheel].angular_velocity - bodies[wheel - 1].angular_velocity).dot(axis);
+        assert!((spin - 2.0).abs() < 1e-6, "step {n}: wheel {spin}");
+    }
 }
