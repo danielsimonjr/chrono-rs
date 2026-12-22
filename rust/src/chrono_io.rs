@@ -1,6 +1,7 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
-//! Text writers of `chrono/input_output`. They return named text buffers instead of
-//! writing files: [csv] for ChWriterCSV and [utils] for ChUtilsInputOutput. ChOutputHDF5
-//! needs the native HDF5 library and has no Rust port.
+//! Writers and readers of `chrono/input_output`. They return named text or byte buffers
+//! instead of writing files: [csv] for ChWriterCSV, [utils] for ChUtilsInputOutput and
+//! [utils_hdf5] for ChUtilsHDF5 on the library-free reader of [crate::hdf5].
 pub mod csv;
 pub mod utils;
+pub mod utils_hdf5;

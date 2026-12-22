@@ -1049,7 +1049,26 @@ ChUtilsInputOutput text: body checkpoints, `WriteMeshPovray` and
 script. These types return text and never write files or start processes.
 `cxx_text` prints reals as `ostream` and `std::to_chars` print them. In
 JavaScript use `writeCsv`, `writeMeshPovray`, `writeCurvePovray` and
-`writeGnuPlot`. ChOutputHDF5 needs the native HDF5 library and has no Rust port.
+`writeGnuPlot`.
+
+### HDF5 files without the HDF5 library
+
+`hdf5::File::parse` reads an HDF5 file held in memory: superblock versions 0, 2
+and 3, symbol-table groups and compact link messages, compact, contiguous and
+chunked datasets (version 1 B-tree, single-chunk, implicit and unpaged
+fixed-array indexes), the deflate and shuffle filters, integers and IEEE floats
+of either byte order, fixed and variable-length strings, compound types and
+attributes. Anything else, such as dense link storage (groups of more than 8
+links written with `libver` v108 or later), soft links or szip, is refused with
+`hdf5::Error::Unsupported` naming the structure. The bytes are untrusted: every
+offset and count is checked against the file length, decoded data is limited to
+1 GiB, and loops in headers and B-trees are refused.
+
+`chrono_io::utils_hdf5` holds ChUtilsHDF5's `ReadDouble`, `ReadVector` and
+`ReadMatrix`. The C++ sizes its buffers from a two-element `dims` array, so a
+scalar or rank-1 dataset gives an empty result after a buffer overrun. Here such
+a dataset is a vector or a one-column matrix; `Quirks { compiled: true }` returns
+the empty C++ result. In JavaScript use `readHdf5(source, bytes, path, { kind })`.
 
 ### JSON motor archives
 

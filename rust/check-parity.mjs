@@ -439,6 +439,7 @@ for (const path of [
     "src/chrono/serialization/ChArchiveBinary.h",
     "src/chrono/input_output/ChWriterCSV.h",
     "src/chrono/input_output/ChUtilsInputOutput.h",
+    "src/chrono/input_output/ChUtilsHDF5.h",
     "src/chrono_postprocess/ChGnuPlot.h",
     "src/chrono_models/robot/ChRobotActuation.h",
     "src/chrono_models/robot/turtlebot/Turtlebot.h",

@@ -291,6 +291,7 @@ fluid-piston.csv	fluid-piston		fluid-piston.csv
 fluid-tank.csv	fluid-piston	--tank	fluid-tank.csv
 fmi-drive.csv	fmi-drive	?	-
 fmi-vehicle.csv	fmi-drive	?	-
+hdf5-utils.csv	hdf5-utils		cpp.csv
 hht-archive.csv	hht-archive		hht-archive.csv
 hht-checkpoint.csv	slider-assembly	--checkpoint	hht-checkpoint.csv
 hht-frames.csv	slider-assembly	--hht-frames	hht-frames.csv

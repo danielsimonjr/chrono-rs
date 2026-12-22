@@ -259,6 +259,7 @@ mod function_operator;
 mod gauss_rule;
 mod geometry;
 mod glyphs;
+mod hdf5;
 mod hexa;
 mod hmmwv;
 mod hull;

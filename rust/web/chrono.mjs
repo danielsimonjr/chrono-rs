@@ -14164,6 +14164,32 @@ export async function readMathArchiveBinary(source, name, kind, bytes, { longByt
     return exchangeText(wasm, wasm.exchange_math_binary_read(MATH_BINARY_KINDS.indexOf(kind), longBytes));
 }
 
+const HDF5_READS = ["double", "vector", "matrix", "dataset"];
+
+// Read one dataset of an HDF5 file (Uint8Array) without the HDF5 library. kind "double",
+// "vector" and "matrix" are ChUtilsHDF5's ReadDouble, ReadVector and ReadMatrix and give
+// { rows, columns, values }; "dataset" gives { shape, values } for any numeric dataset.
+// compiledQuirks reproduces the C++ results for scalar, rank-1 and multi-element reads.
+export async function readHdf5(source, bytes, path, { kind = "dataset", compiledQuirks = false } = {}) {
+    check(typeof path === "string" && path.length > 0 && !path.includes("\0") && !/[\uD800-\uDFFF]/u.test(path));
+    check(bytes instanceof Uint8Array && bytes.length > 0 && HDF5_READS.includes(kind) && typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    check(typeof wasm.hdf5_read === "function");
+    const head = new TextEncoder().encode(path);
+    const all = new Uint8Array(head.length + 1 + bytes.length);
+    all.set(head);
+    all.set(bytes, head.length + 1);
+    writeBytes(wasm, all);
+    const count = wasm.hdf5_read(HDF5_READS.indexOf(kind), compiledQuirks);
+    check(count >= 2);
+    const data = Array.from(new Float64Array(wasm.memory.buffer, wasm.output_buffer() >>> 0, count));
+    if (kind === "dataset") {
+        const rank = data[0];
+        return { shape: data.slice(1, 1 + rank), values: data.slice(1 + rank) };
+    }
+    return { rows: data[0], columns: data[1], values: data.slice(2) };
+}
+
 // Build the script of ChGnuPlot. An operation is [name, ...arguments], for example
 // ["title", "Speed"], ["plot", "v", " with lines ", [0, 1], [2, 3]] or ["grid", true, 1, 0, 0, 0].
 // The result is text. Nothing starts gnuplot.
