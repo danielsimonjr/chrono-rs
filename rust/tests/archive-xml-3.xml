@@ -1,0 +1,19 @@
+<tool_frame>
+	<_version_N6chrono7ChFrameIdEE>0</_version_N6chrono7ChFrameIdEE>
+	<m_csys>
+		<_version_N6chrono10ChCoordsysIdEE>0</_version_N6chrono10ChCoordsysIdEE>
+		<pos>
+			<_version_N6chrono9ChVector3IdEE>0</_version_N6chrono9ChVector3IdEE>
+			<x>-1.25</x>
+			<y>2</y>
+			<z>0.75</z>
+		</pos>
+		<rot>
+			<_version_N6chrono12ChQuaternionIdEE>0</_version_N6chrono12ChQuaternionIdEE>
+			<e0>-0.5</e0>
+			<e1>0.5</e1>
+			<e2>-0.5</e2>
+			<e3>-0.5</e3>
+		</rot>
+	</m_csys>
+</tool_frame>
