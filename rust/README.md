@@ -2990,6 +2990,16 @@ The templates read speeds in RPM, so each knot and shift point passes through on
 
 Twelve of the 28 descriptions hold the numbers of their file in `data/vehicle`: the three Pac02 tires, the HMMWV rigid tire, the CityBus transmission, the HMMWV and CityBus chassis, the HMMWV and Sedan wheels and the three brakes. The others differ or have no file: for example the Sedan chassis has 1515 kg in the class and 1550 kg in the file.
 
+The table has no suspension, steering or driveline. To build a vehicle, take these parts and the manifest from `data/vehicle` and give the class descriptions for the chassis, the wheels and the brakes. Then fit the tires:
+
+```js
+const car = system.addWheeledVehicle(manifest, { ...files,
+    "sedan/chassis/Sedan_Chassis.json": models.json("Sedan_Chassis"),
+    "sedan/wheel/Sedan_Wheel.json": models.json("Sedan_Wheel"),
+    "sedan/brake/Sedan_BrakeSimple.json": models.json("Sedan_BrakeSimple") });
+for (const wheel of car.wheels) system.world.fitTMeasy(wheel, models.json("Sedan_TMeasyTire"));
+```
+
 The descriptions leave out the contact shapes of the chassis, the `use_mesh` option of the rigid tires, the collision cylinder that `HMMWV_Wheel` adds for the rim, and the visualization meshes.
 
 ### Rigid suspensions and pivoting axles

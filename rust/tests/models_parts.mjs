@@ -1,11 +1,13 @@
 // The chassis, wheel and simple brake classes of the HMMWV, Sedan and CityBus
 // models against the descriptions that createVehicleModels returns through Wasm:
 // the same CSV as models_parts.rs. Generator: src/tests/rust/models-parts.sh.
-// Each chassis and wheel description is also mounted with addChassis and addWheel.
+// The mass, center and inertia of a chassis and of a wheel are read back from the world that
+// holds them. The brakes are read back from three vehicles of data/vehicle whose chassis, wheel
+// and brake files are replaced by the class descriptions.
 // Tolerance, declared before the comparison: 1e-12 relative to max(1, |value|).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createSystem, createVehicleModels } from "../web/chrono.mjs";
+import { createShaftCoupledSystem, createSystem, createVehicleModels } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -28,17 +30,19 @@ for (const [n, row] of rows.entries()) {
         assert.equal(d.Components.length, 1);
         assert.equal(c.Void, false);
         assert.deepEqual(c["Centroidal Frame"].Orientation, [1, 0, 0, 0]);
-        const [xx, yy, zz] = c["Moments of Inertia"], [xy, xz, yz] = c["Products of Inertia"];
-        actual = [c.Mass, ...c["Centroidal Frame"].Location, xx, xy, xz, xy, yy, yz, xz, yz, zz,
-            ...d["Driver Position"].Location, ...d["Driver Position"].Orientation, ...d["Rear Connector Location"]];
         const world = await createSystem(module, [0, 0, -9.81]);
-        const handles = world.addChassis(json);
-        assert.ok(Number.isInteger(handles.body), classes[variant]);
+        world.addChassis(json);
+        const { mass, center, inertia } = world.massProperties();
+        actual = [mass, ...center, ...inertia.flat(),
+            ...d["Driver Position"].Location, ...d["Driver Position"].Orientation, ...d["Rear Connector Location"]];
     } else if (kind === 1) {
-        actual = [d.Mass, ...d.Inertia, d.Visualization.Radius, d.Visualization.Width];
         const world = await createSystem(module, [0, 0, -9.81]);
         const id = world.addBody({ mass: 10, position: [0, 0, 1] });
-        assert.ok(Number.isInteger(world.addWheel(id, json)), classes[variant]);
+        const bare = world.massProperties();
+        world.addWheel(id, json);
+        const { mass, inertia } = world.massProperties();
+        actual = [mass - bare.mass, ...[0, 1, 2].map(i => inertia[i][i] - bare.inertia[i][i]),
+            d.Visualization.Radius, d.Visualization.Width];
     } else {
         actual = [d["Maximum Torque"]];
     }
@@ -52,3 +56,39 @@ for (const [n, row] of rows.entries()) {
     });
 }
 console.log(`${count} values, largest relative error ${worst.toExponential(2)}`);
+
+// Suspensions, steering and driveline are not in the table: they come from the data files.
+const names = new Set(models.classes().map(c => c.name));
+const torque = { HMMWV: 4000, Sedan: 2000, CityBus: 10000 };
+for (const [file, prefix, wheelCount] of [["hmmwv/vehicle/HMMWV_Vehicle_4WD.json", "HMMWV", 4],
+    ["sedan/vehicle/Sedan_Vehicle.json", "Sedan", 4], ["citybus/vehicle/CityBus_Vehicle.json", "CityBus", 6]]) {
+    const read = name => readFile(new URL(`../../data/vehicle/${name}`, import.meta.url), "utf8");
+    const manifest = await read(file), parts = {}, replaced = new Set();
+    for (const [, name] of manifest.matchAll(/Input File"\s*:\s*"([^"]+)"/g)) {
+        const part = name.match(/([^/]+)\.json$/)[1].replace(/_(Front|Rear)$/, "");
+        if (names.has(part)) replaced.add(part);
+        parts[name] = names.has(part) ? models.json(part) : await read(name);
+    }
+    assert.deepEqual([...replaced].sort(), ["BrakeSimple", "Chassis", "Wheel"].map(p => `${prefix}_${p}`));
+    const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    const { world } = system;
+    const car = system.addWheeledVehicle(manifest, parts, { position: [0, 0, 1] });
+    for (const id of car.brakes) {
+        world.setBraking(id, 1);
+        assert.equal(world.brakeState(id).capacity, torque[prefix], file);
+    }
+    // Each wheel takes the class tire. At rest 2 cm of depth give the load of its spring.
+    const tire = models.json(`${prefix}_TMeasyTire`), { Design: size, Parameters: p } = JSON.parse(tire);
+    const wheels = [...car.wheels, ...(car.outerWheels ?? []).filter(Boolean).flat()];
+    assert.equal(wheels.length, wheelCount, file);
+    const spindles = [...car.front.spindles, ...car.rear.spindles];
+    for (const [i, wheel] of wheels.entries()) {
+        world.fitTMeasy(wheel, tire);
+        const z = world.state(spindles[i < 4 ? i : i - 2]).position[2];
+        world.setWheelRoad(wheel, [0, 0, z - size["Unloaded Radius [m]"] + 0.02], [0, 0, 1], 0.8);
+        const load = world.wheelState(wheel).force[2], spring = 0.02 * p.Vertical["Vertical Tire Stiffness [N/m]"];
+        assert.ok(Math.abs(load - spring) < 1e-9 * spring, [file, i, load, spring].join(" "));
+    }
+    system.step(1e-4);
+    assert.ok(world.state(car.chassis.body).velocity.every(Number.isFinite), file);
+}
