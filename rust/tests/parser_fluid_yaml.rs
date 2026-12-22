@@ -10,9 +10,12 @@
 //! Every file has a mode in rust/tests/parser-fluid-yaml.list: `ok` files give the C++
 //! rows with and without `compiled_quirks`; `quirks` files give them with it and are
 //! rejected or read differently without it; `error` files are rejected by both.
+use chrono_rs::mbs_yaml::fsi::FsiDescription;
 use chrono_rs::mbs_yaml::sph::{cyl_side, ReadOptions, SphDescription, MAX_PROFILE_POINTS};
 use chrono_rs::mbs_yaml::tdpf::TdpfDescription;
 use chrono_rs::mbs_yaml::utils::Rows;
+use chrono_rs::mbs_yaml::Part;
+use chrono_rs::tdpf::{Heave, HeaveConfig, HeaveModel};
 use std::collections::BTreeMap;
 
 const CSV: &str = include_str!("parser-fluid-yaml.csv");
@@ -293,4 +296,133 @@ fn tdpf_ranges_and_limits() {
     assert!(tdpf(mixed, "", true).is_ok());
     let fraction = "radiation:\n  taper:\n    start_fraction: 1.5\n";
     assert!(tdpf("", fraction, true).is_err());
+}
+
+/// Load an FSI wrapper of data/yaml/fsi, with `edit` applied to the text of each file.
+fn fsi(dir: &str, file: &str, edit: &dyn Fn(&str, String) -> String) -> FsiDescription {
+    let folder = format!("data/yaml/fsi/{dir}");
+    let root = root();
+    let read = |name: &str| {
+        std::fs::read_to_string(format!("{root}/{folder}/{name}"))
+            .ok()
+            .map(|t| edit(name, t))
+    };
+    let text = read(file).expect("wrapper");
+    FsiDescription::load(&text, &read, &folder, &|_| false).expect("wrapper")
+}
+
+#[test]
+fn tdpf_wrapper_builds_the_heave_model() {
+    let same = |_: &str, t: String| t;
+    let d = fsi(
+        "sphere_regular_waves",
+        "fsi_sphere_regular_waves.yaml",
+        &same,
+    );
+    let c = d.heave_config().expect("heave settings");
+    // Body1 of mbs_model.yaml at z = -1 with 261800 kg, a wave of height 3 m and
+    // period 5 s, the FSI gravity of -9.8 m/s², and the TSDA of zero coefficients.
+    let expected = HeaveConfig {
+        mass: 261800.,
+        gravity: -9.8,
+        position: -1.,
+        velocity: 0.,
+        damping: 0.,
+        amplitude: 1.5,
+        period: 5.,
+        phase: 0.,
+        ramp_duration: 0.,
+    };
+    let values = |c: &HeaveConfig| {
+        [
+            c.mass,
+            c.gravity,
+            c.position,
+            c.velocity,
+            c.damping,
+            c.amplitude,
+            c.period,
+            c.phase,
+            c.ramp_duration,
+        ]
+    };
+    assert_eq!(values(&c), values(&expected));
+    let mut built = d.heave().unwrap();
+    let mut by_hand = Heave::new(HeaveModel::sphere_5m(), expected).unwrap();
+    for _ in 0..300 {
+        assert_eq!(built.step(d.step), by_hand.step(d.step));
+    }
+    assert!(built.state().position != -1.);
+    // A damper of the TSDA becomes the damping to ground; a spring is refused.
+    let damped = fsi(
+        "sphere_regular_waves",
+        "fsi_sphere_regular_waves.yaml",
+        &|n, t| {
+            if n == "mbs_model.yaml" {
+                t.replace("damping_coefficient: 0.0", "damping_coefficient: 2.5e4")
+            } else {
+                t
+            }
+        },
+    );
+    assert_eq!(damped.heave_config().unwrap().damping, 2.5e4);
+    for (file, from, to, part) in [
+        (
+            "mbs_model.yaml",
+            "spring_coefficient: 0.0",
+            "spring_coefficient: 10.0",
+            Part::Tsda,
+        ),
+        (
+            "mbs_model.yaml",
+            "axis: [0, 0, 1]",
+            "axis: [0, 1, 0]",
+            Part::Joint,
+        ),
+        (
+            "tdpf_model.yaml",
+            "direction: 0.0",
+            "direction: 30.0",
+            Part::Fluid,
+        ),
+        ("tdpf_model.yaml", "sphere_5.0", "sphere_0.12", Part::Fluid),
+        (
+            "tdpf_solver.yaml",
+            "truncation_time: 0",
+            "truncation_time: 5",
+            Part::Fluid,
+        ),
+        (
+            "tdpf_solver.yaml",
+            "interpolation: CARTESIAN",
+            "interpolation: POLAR",
+            Part::Fluid,
+        ),
+        (
+            "fsi_sphere_regular_waves.yaml",
+            "gravity: [0, 0, -9.8]",
+            "gravity: [0.1, 0, -9.8]",
+            Part::Fluid,
+        ),
+    ] {
+        let d = fsi(
+            "sphere_regular_waves",
+            "fsi_sphere_regular_waves.yaml",
+            &|n, t| {
+                if n == file {
+                    assert!(t.contains(from), "{from}");
+                    t.replacen(from, to, 1)
+                } else {
+                    t
+                }
+            },
+        );
+        let e = d.heave().unwrap_err();
+        assert_eq!(e.part, part, "{to}: {e}");
+    }
+    // The decay test names the 0.12 m sphere, which is not embedded; SPH is no TDPF.
+    let decay = fsi("sphere_decay", "fsi_sphere_decay.yaml", &same);
+    assert!(decay.heave().unwrap_err().reason.contains("sphere_5.0"));
+    let sph = fsi("dam_break", "fsi_dam_break.yaml", &same);
+    assert!(sph.heave().unwrap_err().reason.contains("TDPF"));
 }

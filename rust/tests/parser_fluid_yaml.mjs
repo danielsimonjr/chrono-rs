@@ -5,7 +5,7 @@
 // equal to 1e-15 relative (absolute below one).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { describeMbsYaml } from "../web/chrono.mjs";
+import { createHeave, createHeaveFromYaml, describeMbsYaml } from "../web/chrono.mjs";
 
 const source = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -124,3 +124,21 @@ const loose = await describeMbsYaml(source, "sph", "x/sim.yaml", sim + "extra: 1
 assert.deepEqual(loose.ignored, ["x/sim.yaml.extra"]);
 await assert.rejects(describeMbsYaml(source, "model", "m", "a", {}, ".", { compiledQuirks: true }));
 console.log(`parser-fluid-yaml: ${values} values, largest relative error ${worst}`);
+
+// The heave model of a TDPF wrapper, against the same model built by hand.
+{
+    const dir = "data/yaml/fsi/sphere_regular_waves";
+    const names = ["mbs.yaml", "mbs_model.yaml", "mbs_solver.yaml", "tdpf.yaml", "tdpf_model.yaml", "tdpf_solver.yaml"];
+    const catalog = {};
+    for (const name of names) catalog[name] = await readFile(root(`${dir}/${name}`), "utf8");
+    const wrapper = await readFile(root(`${dir}/fsi_sphere_regular_waves.yaml`), "utf8");
+    const built = await createHeaveFromYaml(source, wrapper, catalog, dir);
+    assert.equal(built.timeStep, 0.01);
+    const byHand = await createHeave(source, {
+        mass: 261800, gravity: -9.8, position: -1, velocity: 0, damping: 0, amplitude: 1.5, period: 5, phase: 0,
+    });
+    for (let i = 0; i < 300; i++) assert.deepEqual(built.step(built.timeStep), byHand.step(0.01));
+    assert.notEqual(built.state().position, -1);
+    const bad = { ...catalog, "tdpf_model.yaml": catalog["tdpf_model.yaml"].replace("sphere_5.0", "sphere_0.12") };
+    await assert.rejects(createHeaveFromYaml(source, wrapper, bad, dir), /sphere_5\.0/);
+}

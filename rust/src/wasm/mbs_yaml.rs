@@ -375,8 +375,9 @@ fn motion_state(spatial: bool) -> usize {
 ///
 /// INPUT holds `kind NUL reference NUL label NUL text`, followed by `NUL name NUL text`
 /// for every file that the document names. `kind` is `wrapper`, `model`, `solver`,
-/// `vehicle`, `wheelrig`, `fsi`, `sph` or `tdpf`; `fsi+quirks`, `sph+quirks` and
-/// `tdpf+quirks` read the fluid files with `compiled_quirks`.
+/// `vehicle`, `wheelrig`, `fsi`, `sph`, `tdpf` or `heave` (the heave settings that a TDPF
+/// wrapper builds); `fsi+quirks`, `sph+quirks` and `tdpf+quirks` read the fluid files with
+/// `compiled_quirks`.
 /// A name in the catalog is a file that exists. On return INPUT holds `ok` or `error`
 /// on its first line, then one `path,value` row per line, then `!note,text` and
 /// `!ignored,path` lines. The result is the byte length of INPUT, or 0 for bad input.
@@ -419,6 +420,32 @@ fn describe() -> Option<String> {
                 .map(|d| (d.rows(), d.mbs.notes, d.mbs.ignored)),
             "wheelrig" => WheelRigDescription::load(text, &read, reference, &exists)
                 .map(|d| (d.rows(), d.mbs.notes, d.mbs.ignored)),
+            // The settings of the heave model that a TDPF wrapper builds, and its step (s).
+            "heave" => FsiDescription::load(text, &read, reference, &exists)
+                .map_err(|e| e.to_string())
+                .and_then(|d| {
+                    let c = d.heave_config().map_err(|e| e.to_string())?;
+                    let mut rows = Rows::default();
+                    for (key, v) in [
+                        ("mass", c.mass),
+                        ("gravity", c.gravity),
+                        ("position", c.position),
+                        ("velocity", c.velocity),
+                        ("damping", c.damping),
+                        ("amplitude", c.amplitude),
+                        ("period", c.period),
+                        ("phase", c.phase),
+                        ("rampDuration", c.ramp_duration),
+                        ("step", d.step),
+                    ] {
+                        rows.num(&format!("heave.{key}"), v);
+                    }
+                    Ok((rows, d.notes, d.ignored))
+                })
+                .map_err(|reason| crate::mbs_yaml::YamlError {
+                    path: label.into(),
+                    message: reason,
+                }),
             "fsi" | "fsi+quirks" => {
                 let options = ReadOptions {
                     compiled_quirks: kind == "fsi+quirks",

@@ -329,10 +329,10 @@ test evidence can still have an implementation.
 | [ChSolverMumps.h](ChSolverMumps.h.tsv) | 9 | 4 | 4 | 4 |
 | [ChSolverPardisoMKL.h](ChSolverPardisoMKL.h.tsv) | 13 | 10 | 10 | 10 |
 | [ChParserOpenSim.h](ChParserOpenSim.h.tsv) | 24 | 11 | 11 | 11 |
-| [ChParserFsiYAML.h](ChParserFsiYAML.h.tsv) | 17 | 7 | 7 | 7 |
+| [ChParserFsiYAML.h](ChParserFsiYAML.h.tsv) | 17 | 6 | 6 | 6 |
 | [ChParserMbsYAML.h](ChParserMbsYAML.h.tsv) | 79 | 32 | 32 | 32 |
 | [ChParserSphYAML.h](ChParserSphYAML.h.tsv) | 17 | 5 | 5 | 6 |
-| [ChParserTdpfYAML.h](ChParserTdpfYAML.h.tsv) | 13 | 5 | 5 | 6 |
+| [ChParserTdpfYAML.h](ChParserTdpfYAML.h.tsv) | 13 | 4 | 4 | 5 |
 | [ChParserVehicleYAML.h](ChParserVehicleYAML.h.tsv) | 15 | 6 | 6 | 6 |
 | [ChParserWheelRigYAML.h](ChParserWheelRigYAML.h.tsv) | 29 | 9 | 9 | 9 |
 | [ChBlender.h](ChBlender.h.tsv) | 50 | 11 | 11 | 11 |
@@ -553,7 +553,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 12336 | 3597 | 4284 | 3774 |
+| **All reviewed declarations** | 12336 | 3595 | 4282 | 3772 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -48,6 +48,8 @@ pub enum Part {
     Motor,
     FeaBeam,
     FeaConstraint,
+    /// The fluid file or the coupling of an FSI wrapper.
+    Fluid,
 }
 
 impl Part {
@@ -68,6 +70,7 @@ impl Part {
             Self::Motor => "motor",
             Self::FeaBeam => "FEA beam",
             Self::FeaConstraint => "FEA constraint",
+            Self::Fluid => "fluid",
         }
     }
 }

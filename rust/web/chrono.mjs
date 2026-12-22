@@ -18105,6 +18105,19 @@ export async function createHeave(source, options = {}) {
     };
 }
 
+// The heave model that a Chrono::FSI-TDPF wrapper describes (FsiDescription::heave in Rust): one FSI
+// body guided along Z, with the embedded 5 m sphere data. `catalog` maps the names of the multibody and
+// fluid files, as for describeMbsYaml with kind "fsi"; `reference` is the folder of the wrapper. Returns
+// the object of createHeave and `timeStep`, the co-simulation step of the wrapper (s). Throws with the
+// reason when the wrapper holds a part that the heave model does not represent.
+export async function createHeaveFromYaml(source, wrapper, catalog = {}, reference = ".") {
+    const { rows } = await describeMbsYaml(source, "heave", "fsi.yaml", wrapper, catalog, reference);
+    const value = key => Number(rows.get(`heave.${key}`));
+    const keys = ["mass", "gravity", "position", "velocity", "damping", "amplitude", "period", "phase", "rampDuration"];
+    const heave = await createHeave(source, Object.fromEntries(keys.map(key => [key, value(key)])));
+    return { ...heave, timeStep: value("step") };
+}
+
 // FMI 2.0 co-simulation subset for the fixed HMMWV driveline. These are the
 // same value references as the optional packaged FMU. No FMU loader is needed.
 export async function createFmiDrive(source) {
@@ -19109,7 +19122,7 @@ export async function parseMbsYaml(source, scene, catalog, options = {}) {
 export async function describeMbsYaml(source, kind, label, text, catalog = {}, reference = ".", options = {}) {
     const field = value => typeof value === "string" && value.length > 0 && !value.includes("\0");
     const quirks = options?.compiledQuirks ?? false;
-    check(["wrapper", "model", "solver", "vehicle", "wheelrig", "fsi", "sph", "tdpf"].includes(kind) && field(label) &&
+    check(["wrapper", "model", "solver", "vehicle", "wheelrig", "fsi", "sph", "tdpf", "heave"].includes(kind) && field(label) &&
         field(text) && field(reference) && catalog && typeof catalog === "object" && !Array.isArray(catalog) &&
         typeof quirks === "boolean" && (!quirks || ["sph", "tdpf", "fsi"].includes(kind)));
     const parts = Object.entries(catalog);

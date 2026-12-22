@@ -6,15 +6,19 @@
 //! [`TdpfDescription`]), as `ChParserFsiYAML::LoadFile` constructs a `ChParserSphYAML` or
 //! a `ChParserTdpfYAML`. FSI bodies keep their collision shapes, FSI meshes their BCE
 //! settings. Times are in seconds, gravity in m/s².
+use super::build::{BuildError, Part};
 use super::description::{read_frame_acceleration, FrameAcceleration, MbsDescription};
+use super::description::{JointType, TsdaForce};
 use super::sph::{ReadOptions, SphDescription};
 use super::syntax::{tree, At, Context, YamlError};
-use super::tdpf::TdpfDescription;
+use super::tdpf::{ExcitationInterpolation, ExcitationMethod, RadiationMethod, TdpfDescription};
 use super::utils::{
     read_collision_geometry, read_vec3, BodyGeometry, FileHandler, GeometryContext, OutputSettings,
     Res, Rows, VisualSettings,
 };
 use crate::math::Vec3;
+use crate::tdpf::{Heave, HeaveConfig, HeaveModel};
+use std::f64::consts::TAU;
 
 /// `ChParserCfdYAML::FluidSystemType`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -337,5 +341,179 @@ impl FsiDescription {
         self.visual.rows("fsi.visual", &mut out);
         self.output.rows("fsi.output", &mut out);
         out
+    }
+}
+
+/// The `h5_file` of the hydrodynamic data that [`HeaveModel::sphere_5m`] embeds.
+pub const SPHERE_5M_H5: &str = "fsi-tdpf/sphere_5.0/sphere.h5";
+
+fn fluid_refusal<T>(name: &str, reason: impl Into<String>) -> Result<T, BuildError> {
+    Err(BuildError {
+        part: Part::Fluid,
+        name: name.into(),
+        reason: reason.into(),
+    })
+}
+
+impl FsiDescription {
+    /// The settings of the one-axis heave model ([`Heave`]) that a TDPF wrapper describes:
+    /// one FSI body of the multibody model, guided along Z by a prismatic joint to a fixed
+    /// body, optionally with a linear TSDA damper along Z, in still water or a regular wave
+    /// of heading 0 from the hydrodynamic file of [`SPHERE_5M_H5`]. Position (m) and
+    /// velocity (m/s) are those of the center of mass, gravity (m/s²) that of the wrapper,
+    /// which governs both phases in `ChParserFsiYAML::CreateFsiSystem`. Anything that the
+    /// heave model does not represent is refused, never approximated: another
+    /// hydrodynamic file, reference points, a water depth, irregular waves, radiation or
+    /// excitation settings other than the unprocessed RIRF convolution and the Cartesian
+    /// frequency-domain excitation, FSI meshes, a frame acceleration, and every other
+    /// multibody part.
+    pub fn heave_config(&self) -> Result<HeaveConfig, BuildError> {
+        let FluidModel::Tdpf(t) = &self.fluid_model else {
+            return fluid_refusal(&self.fluid_file, "not a TDPF fluid");
+        };
+        let f = &self.fluid_file;
+        if t.h5_file != SPHERE_5M_H5 {
+            return fluid_refusal(f, format!("only {SPHERE_5M_H5} is embedded"));
+        }
+        if !t.h5_reference_points.is_empty() {
+            return fluid_refusal(f, "reference points are not supported");
+        }
+        let s = &t.sea_state;
+        if !matches!(s.kind.as_str(), "none" | "regular") || s.direction_deg != 0. || s.depth != 0.
+        {
+            return fluid_refusal(
+                f,
+                "only still water or a regular wave of heading 0 at the file depth",
+            );
+        }
+        let r = &t.radiation;
+        if r.method != RadiationMethod::RirfConvolution
+            || r.truncation_time != 0.
+            || r.smoothing_type != "none"
+            || r.taper_enabled
+        {
+            return fluid_refusal(f, "only the unprocessed RIRF convolution is supported");
+        }
+        if t.excitation_method == ExcitationMethod::IrfConvolution
+            || t.excitation_interpolation != ExcitationInterpolation::Cartesian
+        {
+            return fluid_refusal(
+                f,
+                "only the Cartesian frequency-domain excitation is supported",
+            );
+        }
+        if !self.meshes.is_empty() || self.frame_acceleration.is_some() {
+            return fluid_refusal(
+                f,
+                "FSI meshes and a frame acceleration are not supported with TDPF",
+            );
+        }
+        if self.gravity.x != 0. || self.gravity.y != 0. {
+            return fluid_refusal("gravity", "gravity must be vertical");
+        }
+        let m = &self.mbs;
+        let [(name, _)] = self.bodies.as_slice() else {
+            return fluid_refusal("fsi_bodies", "exactly one FSI body is needed");
+        };
+        let refuse = |part: Part, what: &str, reason: &str| -> Result<HeaveConfig, BuildError> {
+            Err(BuildError {
+                part,
+                name: what.into(),
+                reason: reason.into(),
+            })
+        };
+        let Some((_, body)) = m.bodies.iter().find(|(n, _)| n == name) else {
+            return refuse(Part::Body, name, "no multibody body of that name");
+        };
+        let fixed = |n: &str| m.bodies.iter().any(|(b, d)| b == n && d.fixed);
+        if body.fixed || m.bodies.iter().any(|(n, d)| n != name && !d.fixed) {
+            return refuse(
+                Part::Body,
+                name,
+                "the FSI body must be the only moving body",
+            );
+        }
+        let other = |a: &str, b: &str| (a == name && fixed(b)) || (b == name && fixed(a));
+        let guided = m.joints.iter().all(|(_, j)| {
+            let z = j.frame.rotation.rotate(Vec3::Z);
+            j.kind == JointType::Prismatic
+                && j.bushing.is_none()
+                && other(&j.body1, &j.body2)
+                && z.x == 0.
+                && z.y == 0.
+        });
+        if m.joints.len() != 1 || !guided {
+            return refuse(
+                Part::Joint,
+                name,
+                "one prismatic joint along Z to a fixed body is needed",
+            );
+        }
+        if !(m.constraints.is_empty()
+            && m.rsdas.is_empty()
+            && m.body_loads.is_empty()
+            && m.load_controllers.is_empty()
+            && m.motors.is_empty()
+            && m.fea_beams.is_empty())
+            || m.tsdas.len() > 1
+        {
+            return refuse(
+                Part::Body,
+                name,
+                "the heave model has no other multibody parts",
+            );
+        }
+        let mut damping = 0.;
+        if let Some((tname, tsda)) = m.tsdas.first() {
+            let (k, c, preload) = match tsda.force {
+                Some(TsdaForce::LinearSpringDamper { k, c, preload }) => (k, c, preload),
+                Some(TsdaForce::LinearDamper { c }) => (0., c, 0.),
+                _ => return refuse(Part::Tsda, tname, "only a linear damper is supported"),
+            };
+            let d = tsda.point2 - tsda.point1;
+            if k != 0.
+                || preload != 0.
+                || tsda.stops.is_some()
+                || !other(&tsda.body1, &tsda.body2)
+                || d.x != 0.
+                || d.y != 0.
+                || d.z == 0.
+            {
+                return refuse(
+                    Part::Tsda,
+                    tname,
+                    "only a vertical damper to a fixed body is supported",
+                );
+            }
+            damping = c;
+        }
+        let com = body.pos + body.rot.rotate(body.com.position);
+        let config = HeaveConfig {
+            mass: body.mass,
+            gravity: self.gravity.z,
+            position: com.z,
+            velocity: body.lin_vel.z,
+            damping,
+            amplitude: if s.kind == "regular" { s.amplitude } else { 0. },
+            period: if s.kind == "regular" {
+                TAU / s.omega
+            } else {
+                1.
+            },
+            phase: s.phase_rad,
+            ramp_duration: t.ramp_duration,
+        };
+        Ok(config)
+    }
+
+    /// The running heave model of [`FsiDescription::heave_config`] with the hydrodynamic
+    /// data of [`SPHERE_5M_H5`]; step it with [`FsiDescription::step`].
+    pub fn heave(&self) -> Result<Heave, BuildError> {
+        let config = self.heave_config()?;
+        Heave::new(HeaveModel::sphere_5m(), config).ok_or_else(|| BuildError {
+            part: Part::Fluid,
+            name: self.fluid_file.clone(),
+            reason: "invalid heave settings".into(),
+        })
     }
 }
