@@ -389,6 +389,58 @@ mod tests {
     }
 
     #[test]
+    fn far_queries_ignore_pressed_edge_nodes() {
+        let map = HeightMap {
+            width: 2,
+            height: 2,
+            pixels: &[0, 255, 0, 255],
+            min: 0.,
+            max: 1.,
+        };
+        let mut g = Grid::centered_height_map(2., 2., 1., Soil::default(), map).unwrap();
+        // Press the west and the east edge node of the middle row.
+        g.state.cells[3].level -= 0.25;
+        g.state.cells[5].level -= 0.25;
+        // Two nodes or more beyond the edge both neighbours of the normal
+        // clamp to the undeformed edge, on either side.
+        for x in [-2., -50., -1e300, 2., 50., 1e300] {
+            let q = g.terrain_query(Vec3::new(x, 0., 9.)).unwrap();
+            let edge = if x < 0. { 0. } else { 1. };
+            assert_eq!((q.height, q.initial_height), (edge, edge), "{x}");
+            if x.abs() > 2. {
+                assert_eq!((q.normal, q.initial_normal), (Vec3::Z, Vec3::Z), "{x}");
+            }
+        }
+    }
+
+    #[test]
+    fn grids_off_the_frame_lattice_take_the_nearest_node() {
+        // The origin lies 0.03 m off the 0.1 m lattice of the frame origin;
+        // the level of each node is its column index.
+        let levels = [0., 1., 2., 3., 0., 1., 2., 3.];
+        let g = Grid::from_heights(
+            Vec3::new(0.03, -0.01, 0.),
+            4,
+            2,
+            0.1,
+            Soil::default(),
+            &levels,
+        )
+        .unwrap();
+        for (x, column) in [
+            (-1., 0.),
+            (0.07, 0.),
+            (0.09, 1.),
+            (0.27, 2.),
+            (0.29, 3.),
+            (0.5, 3.),
+        ] {
+            let q = g.terrain_query(Vec3::new(x, 0.02, 9.)).unwrap();
+            assert_eq!(q.height, column, "{x}");
+        }
+    }
+
+    #[test]
     fn the_last_node_of_a_50_pixel_image_reads_its_last_pixel() {
         // SCMLoader computes ceil(1.0 / (1 / 49.0)) = 50 for the last node
         // and reads one pixel past the image; the integer intervals stop at 49.
