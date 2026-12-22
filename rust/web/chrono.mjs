@@ -9676,6 +9676,160 @@ export async function createHexahedra(source) {
     };
 }
 
+// Reissner shell ChElementShellReissner4 with layers of ChMaterialShellReissner. Each instance
+// holds one element and one mesh; creating another replaces it. Matrices are flat row-major
+// arrays; the 24 element degrees of freedom are the position and the rotation about the node
+// axes of the nodes A, B, C, D. Units are metres, pascals, kg/m^3, newtons and seconds.
+// A node is {position, rotation: [w, x, y, z], velocity = [0, 0, 0], angularVelocity = [0, 0, 0]},
+// the angular velocity in the node frame. A layer is {thickness, angle = 0, material} with a material
+// {type: "isotropic", young, poisson}, {type: "orthotropic", ex, ey, nuXY, gXY, gXZ, gYZ},
+// {type: "orthotropicIsotropic", young, poisson} or {type: "generic", matrix: [144 values]},
+// each with density, shearFactor = 1, torqueFactor = 0.1 and damping = 0 (Rayleigh beta).
+export async function createReissnerShell(source) {
+    const wasm = await instantiate(source);
+    const write = values => {
+        const data = Float64Array.from(values);
+        check(data.every(Number.isFinite));
+        writeBytes(wasm, new Uint8Array(data.buffer));
+    };
+    const read = count => geometryResult(wasm, count);
+    const triple = (v, name) => (check(v?.length === 3 && Array.from(v).every(Number.isFinite), name), Array.from(v));
+    const nodeValues = ({ position, rotation, velocity = [0, 0, 0], angularVelocity = [0, 0, 0] }) => {
+        check(rotation?.length === 4);
+        return [...triple(position), ...Array.from(rotation), ...triple(velocity), ...triple(angularVelocity)];
+    };
+    const kinds = { isotropic: 0, orthotropic: 1, orthotropicIsotropic: 2, generic: 3 };
+    const materialValues = m => {
+        check(Object.hasOwn(kinds, m?.type));
+        const { density, shearFactor = 1, torqueFactor = 0.1, damping = 0 } = m;
+        const p = new Array(8).fill(0);
+        let extra = [];
+        if (m.type === "isotropic" || m.type === "orthotropicIsotropic") {
+            [p[0], p[2]] = [m.young, m.poisson];
+        } else if (m.type === "orthotropic") {
+            [p[0], p[1], p[2], p[3], p[4], p[5]] = [m.ex, m.ey, m.nuXY, m.gXY, m.gXZ, m.gYZ];
+        } else {
+            check(m.matrix?.length === 144);
+            extra = Array.from(m.matrix);
+        }
+        [p[6], p[7]] = [shearFactor, torqueFactor];
+        return { kind: kinds[m.type], p, density, damping, extra };
+    };
+    const layerValues = layers => {
+        check(Array.isArray(layers) && layers.length > 0);
+        return layers.flatMap(({ thickness, angle = 0, material }) => {
+            const { kind, p, density, damping, extra } = materialValues(material);
+            return [thickness, angle, kind, ...p, density, damping, ...extra];
+        });
+    };
+    const bottom = ({ zBottom } = {}) => (zBottom === undefined ? [0, 0] : (check(Number.isFinite(zBottom)), [1, zBottom]));
+    return {
+        // Stress, tangent matrix and damping of a layer between z levels zInf and zSup for a
+        // strain [eps_u, eps_v, kur_u, kur_v] (12 values) and a strain rate.
+        material(spec, { zInf, zSup, angle = 0, strain, rate = new Array(12).fill(0) }) {
+            check(strain?.length === 12 && rate?.length === 12 && [zInf, zSup, angle].every(Number.isFinite));
+            const { kind, p, density, damping, extra } = materialValues(spec);
+            write([...p, density, damping, zInf, zSup, angle, ...strain, ...rate, ...extra]);
+            const d = read(wasm.reissner_material(kind));
+            return {
+                stress: d.slice(0, 12),
+                stiffness: d.slice(12, 156),
+                dampingStress: d.slice(156, 168),
+                dampingMatrix: d.slice(168, 312),
+            };
+        },
+        element(reference, layers, options = {}) {
+            check(Array.isArray(reference) && reference.length === 4);
+            const [hasBottom, z] = bottom(options);
+            write([...reference.flatMap(nodeValues), ...layerValues(layers)]);
+            check(wasm.reissner_create(layers.length, hasBottom, z) === 0);
+            return {
+                properties() {
+                    const d = read(wasm.reissner_properties());
+                    return { thickness: d[0], density: d[1], lengthX: d[2], lengthY: d[3] };
+                },
+                // Evaluates and stores the state of the four nodes. Returns internal forces and the K, R, M matrices.
+                state(nodes) {
+                    check(Array.isArray(nodes) && nodes.length === 4);
+                    write(nodes.flatMap(nodeValues));
+                    const d = read(wasm.reissner_state());
+                    return {
+                        forces: d.slice(0, 24),
+                        stiffness: d.slice(24, 600),
+                        damping: d.slice(600, 1176),
+                        mass: d.slice(1176, 1752),
+                    };
+                },
+                krm(kFactor, rFactor, mFactor) {
+                    check([kFactor, rFactor, mFactor].every(Number.isFinite));
+                    return read(wasm.reissner_krm(kFactor, rFactor, mFactor));
+                },
+                shape(x, y) {
+                    check(Number.isFinite(x) && Number.isFinite(y));
+                    const d = read(wasm.reissner_shape(x, y));
+                    return { functions: d.slice(0, 4), derivativeX: d.slice(4, 8), derivativeY: d.slice(8, 12), normal: d.slice(12, 15) };
+                },
+                // Nodal load of a force and torque (6 values) at (u, v): the surface load and the volume load.
+                load(u, v, force) {
+                    check(Number.isFinite(u) && Number.isFinite(v) && force?.length === 6);
+                    write(force);
+                    const d = read(wasm.reissner_load(u, v));
+                    return { surface: { loads: d.slice(0, 24), determinant: d[24] }, volume: { loads: d.slice(25, 49), determinant: d[49] } };
+                },
+                strain(point) {
+                    check(Number.isInteger(point) && point >= 0 && point < 4);
+                    return read(wasm.reissner_strain(point));
+                },
+            };
+        },
+        mesh() {
+            check(wasm.reissner_mesh_new());
+            return {
+                addNode(node, fixed = false) {
+                    write(nodeValues(node));
+                    const id = wasm.reissner_mesh_node(fixed ? 1 : 0);
+                    check(id >= 0);
+                    return id;
+                },
+                // The element is set up on the current states of its nodes A, B, C, D.
+                addElement(nodes, layers, options = {}) {
+                    check(Array.isArray(nodes) && nodes.length === 4 && nodes.every(Number.isInteger));
+                    const [hasBottom, z] = bottom(options);
+                    write(layerValues(layers));
+                    const id = wasm.reissner_mesh_element(...nodes, layers.length, hasBottom, z);
+                    check(id >= 0);
+                    return id;
+                },
+                setLoad(node, force, torque = [0, 0, 0]) {
+                    check(Number.isInteger(node) && wasm.reissner_mesh_load(node, ...triple(force), ...triple(torque)));
+                },
+                setVelocity(node, velocity, angularVelocity) {
+                    check(Number.isInteger(node) && wasm.reissner_mesh_velocity(node, ...triple(velocity), ...triple(angularVelocity)));
+                },
+                solveStatic() {
+                    check(wasm.reissner_mesh_static());
+                },
+                step(dt) {
+                    check(Number.isFinite(dt) && wasm.reissner_mesh_step(dt));
+                },
+                state() {
+                    const d = read(wasm.reissner_mesh_state());
+                    const nodes = [];
+                    for (let i = 1; i + 12 < d.length; i += 13) {
+                        nodes.push({
+                            position: d.slice(i, i + 3),
+                            rotation: d.slice(i + 3, i + 7),
+                            velocity: d.slice(i + 7, i + 10),
+                            angularVelocity: d.slice(i + 10, i + 13),
+                        });
+                    }
+                    return { time: d[0], nodes };
+                },
+            };
+        },
+    };
+}
+
 // Mass-less spring-damper ChElementSpring between two nodes. Positions are
 // [[x, y, z], [x, y, z]] in metres, k in N/m and r in N s/m. Each instance
 // holds one spring; creating another replaces it.

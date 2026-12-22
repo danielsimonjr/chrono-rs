@@ -4988,6 +4988,38 @@ const mesh = hexa.mesh([0, 0, -9.81]);
 - `ChHexahedronFace::ComputeNF` returns the face area as the Jacobian determinant of a rectangle, which is four times the true value for natural coordinates in [-1, 1], so a Chrono pressure load sums to four times the pressure times the area. `face` returns the correct load by default. `face(…, { chrono: true })` and Rust `Jacobian::Chrono` reproduce Chrono.
 - `ancfMaterial` returns the 6 x 6 matrix of `ChMaterialHexaANCF`. `createSpring` wraps `ChElementSpring`. Its geometric stiffness divides by the rest length, as Chrono. Rust refuses a spring whose reference nodes coincide.
 
+### Reissner shell
+
+`createReissnerShell` wraps `ChElementShellReissner4`, the four-node shell with geometrically exact
+kinematics, and the layer materials of `ChMaterialShellReissner`. Each Wasm instance holds one
+element and one mesh. A node is `{position, rotation: [w, x, y, z], velocity, angularVelocity}` with the
+angular velocity in the node frame. Matrices are flat, row-major arrays of 24 degrees of freedom (three
+positions and three rotations about the node axes for each of the nodes A, B, C, D).
+
+```js
+const shell = await createReissnerShell(source);
+const steel = { type: "isotropic", young: 2.1e11, poisson: 0.3, density: 7800, damping: 1e-4 };
+const e = shell.element(nodes, [{ thickness: 0.01, material: steel }]);
+const { forces, stiffness, damping, mass } = e.state(currentNodes); // forces first, then K, R, M of that state
+const h = e.krm(1, 0, 0);                                        // Kfactor K + Rfactor R + Mfactor M
+const mesh = shell.mesh(); // addNode, addElement, setLoad, setVelocity, solveStatic, step, state
+```
+
+- `Elasticity` has the isotropic, orthotropic (with the isotropic special case) and generic laws. `Material`
+  adds the density and a stiffness-proportional Rayleigh coefficient. Plasticity is not ported.
+- The isotropic law has two branches in Chrono, chosen by `z_inf == -z_sup`. They disagree by a factor 2 on
+  the transverse-shear and drilling stiffness and by the sign of the Poisson coupling of the curvatures. Both
+  are reproduced as compiled. Build layers with a bottom level of `-t/2` carefully: a rounding error flips the branch.
+- Chrono caches the damping stiffness at the first call and, when the damping matrix is read first, uses an
+  uninitialised matrix. Each Rust material owns its damping and caches at the first use of either.
+- Like Chrono, the matrices use the orientations that the last force evaluation left. Call `state` first.
+  The geometric stiffness has blocks that Chrono never fills, so `K` is not symmetric once the element is stressed.
+- `Mesh::solve_static_linear` is one step `K dx = F`, and `Mesh::step_chrono_implicit` is linearized implicit
+  Euler, as the hexahedra. Both solve dense systems with partial pivoting. Rotations advance by right multiplication
+  with the node-frame rotation vector.
+- The enhanced assumed strain of the C++ class is compiled out there and not ported. The shell has no rigid-motion
+  invariance on a warped element: the average rotation comes from the mean of the nodal rotation matrices.
+
 ### Heat flow and electrostatics
 
 Use `grid.solveField` on imported four- or ten-node tetrahedra.

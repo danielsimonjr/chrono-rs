@@ -118,6 +118,7 @@ pub mod setpoint;
 pub mod shaft;
 pub mod shell;
 pub mod shell_material;
+pub mod shell_reissner;
 pub mod slew;
 pub mod soil;
 pub mod solid_modes;

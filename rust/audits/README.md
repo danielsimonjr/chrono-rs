@@ -59,11 +59,13 @@ test evidence can still have an implementation.
 | [ChElementHexaCorot_20.h](ChElementHexaCorot_20.h.tsv) | 43 | 6 | 7 | 6 |
 | [ChElementHexaCorot_8.h](ChElementHexaCorot_8.h.tsv) | 43 | 6 | 7 | 6 |
 | [ChElementHexahedron.h](ChElementHexahedron.h.tsv) | 4 | 0 | 0 | 0 |
+| [ChElementShellReissner4.h](ChElementShellReissner4.h.tsv) | 62 | 14 | 14 | 14 |
 | [ChElementSpring.h](ChElementSpring.h.tsv) | 16 | 3 | 3 | 3 |
 | [ChElementTetraCorot_4.h](ChElementTetraCorot_4.h.tsv) | 35 | 9 | 9 | 9 |
 | [ChHexahedronFace.h](ChHexahedronFace.h.tsv) | 19 | 6 | 6 | 6 |
 | [ChLoadsBeam.h](ChLoadsBeam.h.tsv) | 19 | 8 | 8 | 8 |
 | [ChMaterialHexaANCF.h](ChMaterialHexaANCF.h.tsv) | 5 | 0 | 0 | 0 |
+| [ChMaterialShellReissner.h](ChMaterialShellReissner.h.tsv) | 61 | 11 | 11 | 11 |
 | [ChFunctionBase.h](ChFunctionBase.h.tsv) | 26 | 5 | 5 | 5 |
 | [ChFunctionDerivative.h](ChFunctionDerivative.h.tsv) | 12 | 4 | 6 | 4 |
 | [ChFunctionIntegral.h](ChFunctionIntegral.h.tsv) | 22 | 4 | 6 | 4 |
@@ -173,7 +175,7 @@ test evidence can still have an implementation.
 | [ChTrackAssemblySinglePin.h](ChTrackAssemblySinglePin.h.tsv) | 8 | 3 | 3 | 3 |
 | [ChTrackShoeSinglePin.h](ChTrackShoeSinglePin.h.tsv) | 15 | 4 | 4 | 4 |
 | [ChSpindle.h](ChSpindle.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 4420 | 1146 | 1204 | 1164 |
+| **All reviewed declarations** | 4543 | 1171 | 1229 | 1189 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
