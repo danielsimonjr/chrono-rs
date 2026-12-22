@@ -1092,13 +1092,20 @@ pub fn povray_from_program(program: &str) -> Option<String> {
             }
             ["shape", id, kind, rest @ ..] if rest.len() >= 8 => {
                 let a = nums(&rest[..7])?;
-                let refs: Option<Vec<Material>> = rest[7]
+                // Each reference copies the material, texture name included: charge the
+                // copies to the file budget before making them.
+                let ids: Option<Vec<u64>> = rest[7]
                     .split_ascii_whitespace()
-                    .map(|m| materials.get(&m.parse().ok()?).cloned())
+                    .map(|m| m.parse().ok())
                     .collect();
-                // Each reference copies the material, texture name included.
-                let refs = refs?;
-                size += refs.iter().map(|m| m.texture.len() + 64).sum::<usize>();
+                let ids = ids?;
+                for id in &ids {
+                    size += materials.get(id)?.texture.len() + 64;
+                    if size > MAX_OUTPUT_BYTES {
+                        return None;
+                    }
+                }
+                let refs: Vec<Material> = ids.iter().map(|id| materials[id].clone()).collect();
                 let p = nums(&rest[8..])?;
                 let geometry = match (*kind, p.len()) {
                     ("sphere", 1) => Geometry::Sphere { radius: p[0] },
