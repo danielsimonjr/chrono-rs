@@ -1,0 +1,7 @@
+# One Rust version for every machine and for CI. A newer clippy can reject code that an older one accepts, so
+# change the version in its own commit and run all checks.
+[toolchain]
+channel = "1.100.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]
+targets = ["wasm32-unknown-unknown"]
