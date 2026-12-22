@@ -5,6 +5,7 @@
 use crate::{math::Vec3, tetra::Rayleigh};
 
 mod edge;
+pub mod polar;
 mod projection;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use projection::sum_triangle_reactions;
@@ -619,6 +620,14 @@ impl Mesh {
     pub fn bar_state(&self, id: usize) -> Result<BarState, Error> {
         let bar = self.bars.get(id).ok_or(Error::InvalidBar)?;
         Ok(bar.evaluate(&self.nodes)?.1)
+    }
+
+    /// Internal forces on nodes A and B of a bar, `ChElementBar::ComputeInternalForces`:
+    /// the axial force along the unit vector from A to B, positive in tension.
+    pub fn bar_forces(&self, id: usize) -> Result<[Vec3; 2], Error> {
+        let bar = self.bars.get(id).ok_or(Error::InvalidBar)?;
+        let (axis, state) = bar.evaluate(&self.nodes)?;
+        Ok([axis * state.force, -axis * state.force])
     }
 
     /// Element matrix k*K + r*R + m*M in global XYZ order for A then B.

@@ -5,9 +5,15 @@
 //! `string`) or a type name, with an optional `[]` (sequence), `[N]` (array)
 //! or `[<=N]` (bounded sequence). The field order is the order on the wire.
 //!
-//! The standard types follow the ROS 2 interface packages. The
-//! `chrono_ros_interfaces` types follow the field names that the two
-//! subscribing handlers read; the package is not part of the source tree.
+//! Every type matches its public `.msg` file field for field: the standard
+//! types those of `common_interfaces` (`std_msgs`, `geometry_msgs`,
+//! `sensor_msgs`), `rcl_interfaces` (`builtin_interfaces`, `rosgraph_msgs`)
+//! and `geometry2` (`tf2_msgs`); the `chrono_ros_interfaces` types those of
+//! the `chrono_ros_interfaces` package (`msg/vehicle/DriverInputs.msg`,
+//! `msg/robot/viper/*.msg`), which is not part of the source tree. Constants
+//! and default values of a `.msg` file do not change the layout and are left
+//! out: a field that is not set encodes as zero or empty, as in the chrono_ros
+//! core codec.
 
 pub(crate) const TEXT: &str = r#"
 type builtin_interfaces/msg/Time
@@ -118,23 +124,25 @@ type sensor_msgs/msg/LaserScan
   float32[] ranges
   float32[] intensities
 type chrono_ros_interfaces/msg/DriverInputs
+  std_msgs/msg/Header header
   float64 steering
   float64 throttle
   float64 braking
-type chrono_ros_interfaces/msg/ViperWheelAngle
+  float64 clutch
+type chrono_ros_interfaces/msg/ViperSteeringCommand
   float64 angle
   uint8 wheel_id
-type chrono_ros_interfaces/msg/ViperDriverCommands
-  chrono_ros_interfaces/msg/ViperWheelAngle[] steering_list
+type chrono_ros_interfaces/msg/ViperDriver
+  chrono_ros_interfaces/msg/ViperSteeringCommand[<=4] steering_list
   float64 lifting
-type chrono_ros_interfaces/msg/ViperWheelTorque
+type chrono_ros_interfaces/msg/ViperMotorStallTorque
   float64 torque
   uint8 wheel_id
-type chrono_ros_interfaces/msg/ViperWheelSpeed
+type chrono_ros_interfaces/msg/ViperMotorNoLoadSpeed
   float64 speed
   uint8 wheel_id
 type chrono_ros_interfaces/msg/ViperDCMotorControl
-  chrono_ros_interfaces/msg/ViperDriverCommands driver_commands
-  chrono_ros_interfaces/msg/ViperWheelTorque stall_torque
-  chrono_ros_interfaces/msg/ViperWheelSpeed no_load_speed
+  chrono_ros_interfaces/msg/ViperDriver driver_commands
+  chrono_ros_interfaces/msg/ViperMotorStallTorque stall_torque
+  chrono_ros_interfaces/msg/ViperMotorNoLoadSpeed no_load_speed
 "#;

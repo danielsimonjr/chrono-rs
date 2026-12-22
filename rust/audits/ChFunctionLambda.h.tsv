@@ -1,0 +1,10 @@
+name	line	rust	js	evidence
+class ChFunctionLambda	28	rust/src/functions.rs ScalarFunction	createFunctionLambda	rust/tests/core_lambda.rs + rust/tests/core_lambda.mjs — Any Fn(f64) -> f64 implements the trait.
+ChFunctionLambda()	30	missing	missing	missing — not needed: a closure is required; C++ calls an empty std::function.
+ChFunctionLambda(std::function<double(double)> function)	31	rust/src/functions.rs sample	createFunctionLambda	rust/tests/core_lambda.rs + rust/tests/core_lambda.mjs — Three closures, 24 rows.
+~ChFunctionLambda()	32	missing	missing	missing — not needed: automatic cleanup.
+Clone()	34	missing	missing	missing — not needed: closures are owned by the caller.
+SetFunction(std::function<double(double)> function)	36	missing	missing	missing — not needed: pass a different closure.
+GetFunction()	38	missing	missing	missing — not needed: the caller owns the closure.
+GetVal(double x)	40	rust/src/functions.rs ScalarFunction::value	createFunctionLambda	rust/tests/core_lambda.rs + rust/tests/core_lambda.mjs — Value column. Derivatives are nested forward differences, as in C++.
+GetType()	42	missing	missing	missing — No runtime ChFunction type discriminator.

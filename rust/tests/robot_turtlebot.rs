@@ -105,7 +105,7 @@ fn replays_assembly() {
                 &mut worst,
             );
             counts[0] += 1;
-        } else {
+        } else if v[0] == 1. {
             let link = robot.links()[v[1] as usize];
             let kind = [LinkKind::Lock, LinkKind::Revolute, LinkKind::Motor][v[2] as usize];
             let bodies = (link.first, link.second);
@@ -136,53 +136,63 @@ fn replays_assembly() {
         }
     }
     assert_eq!(counts, [26, 40]);
-    println!(
-        "robot-turtlebot: {} samples, largest error {worst:e}",
-        CSV.lines().count()
-    );
+    println!("robot-turtlebot assembly: 66 samples, largest error {worst:e}");
 }
 
-// Relative angular velocity of a driven wheel about the chassis y axis.
-fn spin(robot: &Turtlebot, wheel: Wheel) -> f64 {
-    let y = robot.chassis_frame().rotation.rotate(Vec3::Y);
-    (robot.wheel_angular_velocity(wheel) - robot.chassis_velocity().1).dot(y)
-}
+// The C++ run uses ChSolverPSOR with 40000 sweeps. The rigid joints are
+// redundant, so a PSOR iterate that has not converged depends on the row
+// formulation: at 2000 sweeps the C++ itself moves by 5e-4 when the sweeps
+// rise, and the Rust and C++ iterates differ by 1.5e-4. The C++ at 20000
+// sweeps is still 1.6e-8 from its limit; at 40000 it is within 4e-12 of the
+// run at 80000. The Rust replay uses 20000 sweeps, which leave 2.3e-9 to its
+// own limit at 80000 sweeps in the first step; that limit is within 2.2e-11
+// of the C++. The tolerance covers the Rust residual at 20000 sweeps.
+const STEP_TOLERANCE: f64 = 5e-9;
 
-// The replay of the stepped motion is open: after one step the C++ and the
-// Rust wheel speeds differ by 2e-6 m/s with 2000 PSOR sweeps. This test checks
-// the direction and size of the motor speed, which the constraint sets to
-// -pi about the link axis, and free fall of the base. The tolerance of 2 %
-// of pi covers the residual of the redundant rigid joints.
 #[test]
-fn motors_turn_the_wheels_in_the_c_plus_plus_direction() {
+fn replays_stepped_motion() {
     let mut robot = robot();
-    for _ in 0..8 {
+    assert!(robot.set_solver_sweeps(20000));
+    let mut worst = 0f64;
+    let mut steps = 0;
+    for (row, line) in CSV.lines().enumerate() {
+        let v: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
+        if v[0] != 2. {
+            continue;
+        }
+        if v[1] == 24. {
+            let pi = std::f64::consts::PI;
+            assert!(robot.set_motor_speed(-2.5 * pi, Wheel::Left));
+            assert!(robot.set_motor_speed(0.75 * pi, Wheel::Right));
+        }
         robot.step(1. / 512.).unwrap();
+        let mut actual = vec![robot.time()];
+        for wheel in [Wheel::Left, Wheel::Right] {
+            let (s, w) = (
+                robot.wheel_speed(wheel),
+                robot.wheel_angular_velocity(wheel),
+            );
+            actual.extend([s.x, s.y, s.z, w.x, w.y, w.z]);
+        }
+        let frame = robot.chassis_frame();
+        let (p, q) = (frame.position, frame.rotation);
+        actual.extend([p.x, p.y, p.z]);
+        actual.extend(same_sign([q.w, q.x, q.y, q.z], &v[18..22]));
+        let (s, w) = robot.chassis_velocity();
+        actual.extend([s.x, s.y, s.z, w.x, w.y, w.z]);
+        close("step", row, &actual, &v[2..], STEP_TOLERANCE, &mut worst);
+        steps += 1;
     }
-    let pi = std::f64::consts::PI;
-    for wheel in [Wheel::Left, Wheel::Right] {
-        assert!(
-            (spin(&robot, wheel) - pi).abs() < 0.02 * pi,
-            "{}",
-            spin(&robot, wheel)
-        );
-    }
-    let fall = -9.81 * 8. / 512.;
-    assert!((robot.chassis_velocity().0.z - fall).abs() < 1e-3);
-    assert!(robot.set_motor_speed(pi, Wheel::Left));
-    assert!(robot.set_motor_speed(-0.5 * pi, Wheel::Right));
-    for _ in 0..24 {
-        robot.step(1. / 512.).unwrap();
-    }
-    assert!((spin(&robot, Wheel::Left) + pi).abs() < 0.02 * pi);
-    assert!((spin(&robot, Wheel::Right) - 0.5 * pi).abs() < 0.02 * pi);
-    assert_eq!(robot.time(), 32. / 512.);
+    assert_eq!(steps, 64);
+    println!("robot-turtlebot steps: {steps} samples, largest error {worst:e}");
 }
 
 #[test]
 fn rejects_invalid_input_without_a_state_change() {
     let mut robot = robot();
     assert!(!robot.set_motor_speed(f64::NAN, Wheel::Left));
+    assert!(!robot.set_solver_sweeps(0));
+    assert!(!robot.set_solver_sweeps(100_001));
     assert!(robot.step(0.).is_err());
     assert!(robot.step(f64::INFINITY).is_err());
     assert_eq!(robot.time(), 0.);

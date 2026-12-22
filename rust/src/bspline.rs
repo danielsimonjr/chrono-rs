@@ -29,12 +29,7 @@ impl Basis {
                 }
                 knots
             }
-            None => {
-                let spans = count - degree;
-                (0..len)
-                    .map(|i| i.saturating_sub(degree).min(spans) as f64 / spans as f64)
-                    .collect()
-            }
+            None => uniform_knots(count, degree, true, [0., 1.])?,
         };
         Some(Self { degree, knots })
     }
@@ -133,6 +128,92 @@ impl Basis {
     }
 }
 
+/// Knot vector for `count` controls of a degree `degree` B-spline over
+/// `[start, end]`, as ChBasisToolsBSpline::ComputeKnotUniformMultipleEnds
+/// (`clamped`) or ComputeKnotUniform. Clamped knots repeat each end degree + 1
+/// times with uniform interior knots; unclamped knots are all uniform. The
+/// count must exceed the degree, and the range must be finite and ordered.
+pub fn uniform_knots(
+    count: usize,
+    degree: usize,
+    clamped: bool,
+    range: [f64; 2],
+) -> Option<Vec<f64>> {
+    let [start, end] = range;
+    if count <= degree
+        || count > 1_000_000
+        || degree > 128
+        || !start.is_finite()
+        || !(end - start).is_finite()
+        || start > end
+    {
+        return None;
+    }
+    let len = count + degree + 1;
+    // C++ evaluates start + (i / last) * (end - start) for each uniform knot.
+    let uniform = |i: usize, last: usize| start + (i as f64 / last as f64) * (end - start);
+    Some(if clamped {
+        let spans = count - degree;
+        (0..len)
+            .map(|i| match i {
+                i if i < degree => start,
+                i if i >= len - degree => end,
+                i => uniform(i - degree, spans),
+            })
+            .collect()
+    } else {
+        (0..len).map(|i| uniform(i, len - 1)).collect()
+    })
+}
+
+impl Basis {
+    /// ChBasisToolsNurbs::BasisEvaluate and BasisEvaluateDeriv: rational basis
+    /// functions `R_i = N_i w_i / W` and their first and second derivatives in
+    /// the knot coordinate, for `derivatives` up to 2. `weights` holds one
+    /// positive weight per control. Returns the first active control and one
+    /// row per derivative order, with the C++ arithmetic.
+    pub fn rational(
+        &self,
+        u: f64,
+        weights: &[f64],
+        derivatives: usize,
+    ) -> Option<(usize, Vec<Vec<f64>>)> {
+        let count = self.knots.len() - self.degree - 1;
+        if derivatives > 2
+            || weights.len() != count
+            || !weights.iter().all(|&w| w.is_finite() && w > 0.)
+        {
+            return None;
+        }
+        let (first, n) = self.evaluate(u, derivatives)?;
+        let w = &weights[first..first + self.degree + 1];
+        let mut sums = [0.; 3];
+        for (row, sum) in n.iter().zip(&mut sums) {
+            *sum = row.iter().zip(w).map(|(n, w)| n * w).fold(0., |a, b| a + b);
+        }
+        let [big_w, dw, ddw] = sums;
+        let mut rows = vec![vec![0.; w.len()]; derivatives + 1];
+        for (i, &wi) in w.iter().enumerate() {
+            rows[0][i] = n[0][i] * wi / big_w;
+            if derivatives > 0 {
+                let fac = wi / (big_w * big_w);
+                rows[1][i] = (n[1][i] * big_w - n[0][i] * dw) * fac;
+            }
+            if derivatives > 1 {
+                rows[2][i] = wi
+                    * (n[2][i] / big_w
+                        - 2. * n[1][i] * dw / big_w / big_w
+                        - n[0][i] * ddw / big_w / big_w
+                        + 2. * n[0][i] * dw * dw / big_w / big_w / big_w);
+            }
+        }
+        rows.iter()
+            .flatten()
+            .all(|v| v.is_finite())
+            .then_some((first, rows))
+    }
+}
+
 impl Basis {
     /// Construct the common control layout of ChLineBSpline and
     /// ChFunctionRotationBSpline. Closing replaces any original knot spacing
@@ -155,19 +236,31 @@ impl Basis {
         if n + degree > 1_000_000 {
             return None;
         }
-        let last = n + 2 * degree;
-        let uniform = (0..=last).map(|i| i as f64 / last as f64).collect();
+        let uniform = uniform_knots(n + degree, degree, false, [0., 1.])?;
         let basis = Self::new(degree, n + degree, Some(uniform))?;
         controls.extend_from_within(..degree);
         Some(basis)
     }
 
-    /// Preserve the signed remainder of C++ fmod for parameters before zero.
-    pub(crate) fn curve_parameter(&self, t: f64, closed: bool) -> Option<f64> {
-        let t = if closed { t % 1. } else { t };
+    /// ComputeKnotUfromU of ChLineBSpline and ChLineNurbs: map a normalized
+    /// parameter to the knot coordinate, `t (b - a) + a` over the domain
+    /// `[a, b]`, without clamping.
+    pub fn knot_from_u(&self, t: f64) -> Option<f64> {
         let [a, b] = self.domain();
         let u = t * (b - a) + a;
         u.is_finite().then_some(u)
+    }
+
+    /// ComputeUfromKnotU: the inverse map `(u - a) / (b - a)`, without clamping.
+    pub fn u_from_knot(&self, u: f64) -> Option<f64> {
+        let [a, b] = self.domain();
+        let t = (u - a) / (b - a);
+        t.is_finite().then_some(t)
+    }
+
+    /// Preserve the signed remainder of C++ fmod for parameters before zero.
+    pub(crate) fn curve_parameter(&self, t: f64, closed: bool) -> Option<f64> {
+        self.knot_from_u(if closed { t % 1. } else { t })
     }
 }
 

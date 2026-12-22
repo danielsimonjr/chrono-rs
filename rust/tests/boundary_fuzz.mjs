@@ -410,7 +410,7 @@ async function runList(env, iter, list, options = {}, first = null) {
     const { exports } = inst;
     const stateCheck = options.stateCheck && typeof exports.checkpoint_save === "function";
     const mem = exports.memory;
-    const limit = env.memoryBytes;
+    let limit = env.memoryBytes;
     const baseline = mem.buffer.byteLength;
     const watched = inst.scene === "system" && typeof exports.body_count === "function" && typeof exports.state === "function";
     for (let i = 0; i < list.length; i++) {
@@ -434,6 +434,9 @@ async function runList(env, iter, list, options = {}, first = null) {
                 if (stateCheck) before = snapshot(exports);
                 const args = evalArgs(call.src);
                 result = call.k === "raw" ? exports[call.name](...args) : await inst.objects[call.obj].api[call.name](...args);
+                // An allocator that returns a block may grow the memory by the size that the call asked for.
+                const item = call.k === "raw" && result ? STAGERS.find(([name]) => name === call.name)?.[1] : undefined;
+                if (item) limit += item * (Number(args[0]) >>> 0);
             } catch (e) { thrown = e; }
         }
         if (thrown) {

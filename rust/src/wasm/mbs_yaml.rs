@@ -14,25 +14,33 @@ fn xyz(v: Vec3) -> [f64; 3] {
     [v.x, v.y, v.z]
 }
 
-fn load() -> Option<usize> {
+fn load(compiled_quirks: bool) -> Result<usize, String> {
     let model = INPUT.with_borrow(|input| {
         if input.len() > 4 * 1024 * 1024 {
-            return None;
+            return Err("input too large".to_owned());
         }
-        let mut fields = std::str::from_utf8(input).ok()?.split('\0');
-        let scene = fields.next()?;
-        let parts = read_parts(fields.take(5))?;
+        let mut fields = std::str::from_utf8(input)
+            .map_err(|e| e.to_string())?
+            .split('\0');
+        let scene = fields.next().ok_or("missing wrapper")?;
+        let parts = read_parts(fields.take(5)).ok_or("bad catalog")?;
         if parts.len() != 2 {
-            return None;
+            return Err("the catalog must hold the model and the solver file".to_owned());
         }
-        Model::parse(scene, &parts)
+        Model::parse_with(scene, &parts, compiled_quirks).map_err(|e| e.to_string())
     })?;
-    let n = model.body_names.len();
-    let m = model.joints.len();
+    let d = &model.description;
     let mut names = model.name.clone();
+    let mut push_name = |name: &str| {
+        names.push('\n');
+        names.push_str(name);
+    };
     let mut out = vec![
-        n as f64,
-        m as f64,
+        model.body_names.len() as f64,
+        d.joints.len() as f64,
+        model.motors.len() as f64,
+        model.tsdas.len() as f64,
+        model.controllers.len() as f64,
         0.,
         model.timestep(),
         model.end_time(),
@@ -40,8 +48,7 @@ fn load() -> Option<usize> {
     ];
     out.extend(xyz(model.system().gravity));
     for (name, b) in model.body_names.iter().zip(model.system().bodies()) {
-        names.push('\n');
-        names.push_str(name);
+        push_name(name);
         out.extend([b.fixed as u8 as f64, b.mass()]);
         out.extend(xyz(b.inertia));
         out.extend(xyz(b.position));
@@ -52,67 +59,135 @@ fn load() -> Option<usize> {
             b.material.restitution.unwrap_or(-1.),
         ]);
     }
-    for link in model.joints.iter().chain(std::iter::once(model.motor())) {
-        names.push('\n');
-        names.push_str(&link.name);
+    let index = |name: &str| {
+        model
+            .body_names
+            .iter()
+            .position(|n| n == name)
+            .map_or(-1., |i| i as f64)
+    };
+    for (name, j) in &d.joints {
+        push_name(name);
         out.extend([
-            link.kind as u8 as f64,
-            link.first as f64,
-            link.second as f64,
+            j.kind as u8 as f64,
+            j.bushing.is_some() as u8 as f64,
+            index(&j.body1),
+            index(&j.body2),
         ]);
-        out.extend(xyz(link.location));
-        out.extend(xyz(link.axis));
-        out.extend(xyz(link.axis2));
+        out.extend(xyz(j.frame.position));
+        out.extend(xyz(j.frame.rotation.rotate(Vec3::X)));
+        out.extend(xyz(j.frame.rotation.rotate(Vec3::Z)));
     }
-    let s = &model.spring;
-    names.push('\n');
-    names.push_str(&model.spring_name);
-    out.extend([
-        s.a as f64,
-        s.b as f64,
-        s.rest_length,
-        s.stiffness,
-        s.damping,
-    ]);
-    out.extend(xyz(s.local_a));
-    out.extend(xyz(s.local_b));
-    out[2] = names.len() as f64;
+    for m in &model.motors {
+        push_name(&m.name);
+        out.extend([m.linear as u8 as f64, m.body1 as f64, m.body2 as f64]);
+        out.extend(xyz(m.axis));
+    }
+    for ((name, _), (_, t)) in model.tsdas.iter().zip(&d.tsdas) {
+        push_name(name);
+        out.push(t.free_length);
+    }
+    for c in &model.controllers {
+        push_name(&c.name);
+    }
+    out[5] = names.len() as f64;
     let size = out.len();
     DATA.with(|slot| slot.replace(out));
     INPUT.with(|slot| slot.replace(names.into_bytes()));
     MODEL.with(|slot| slot.replace(Some(model)));
-    Some(size)
+    Ok(size)
 }
 
-/// On success INPUT contains newline-separated names and DATA the model report.
+/// Build the world of an MBS wrapper (`ChParserMbsYAML::CreateSystem` and `Populate`),
+/// as documented or, with `compiled_quirks`, as the compiled C++ does. On success INPUT holds newline-separated names and DATA the model report. On
+/// failure the result is minus the byte length of the message of the refusal, which
+/// INPUT then holds.
 #[no_mangle]
-pub extern "C" fn parse_mbs_yaml() -> usize {
-    load().unwrap_or_default()
+pub extern "C" fn parse_mbs_yaml(compiled_quirks: bool) -> isize {
+    match load(compiled_quirks) {
+        Ok(size) => size as isize,
+        Err(message) => {
+            let size = message.len().max(1) as isize;
+            INPUT.with(|slot| slot.replace(message.into_bytes()));
+            -size
+        }
+    }
 }
 
+/// Command of a motor at time `t`: its function value, or its last controller actuation.
 #[no_mangle]
-pub extern "C" fn mbs_yaml_speed(t: f64) -> f64 {
+pub extern "C" fn mbs_yaml_command(motor: usize, t: f64) -> f64 {
     MODEL
-        .with_borrow(|slot| slot.as_ref()?.speed(t))
+        .with_borrow(|slot| {
+            let model = slot.as_ref()?;
+            model.command(model.motors.get(motor)?, t)
+        })
         .unwrap_or(f64::NAN)
+}
+
+/// Set the actuation of a motor driven by a controller.
+#[no_mangle]
+pub extern "C" fn mbs_yaml_set_actuation(motor: usize, value: f64) -> bool {
+    MODEL.with_borrow_mut(|slot| {
+        let Some(model) = slot.as_mut() else {
+            return false;
+        };
+        let Some(name) = model.motors.get(motor).map(|m| m.name.clone()) else {
+            return false;
+        };
+        model.set_actuation(&name, value).is_some()
+    })
+}
+
+/// Reproduce the load lag of the compiled C++ at each step (see
+/// `mbs_yaml::Model::compiled_quirks`); the build-time choices are made by `parse_mbs_yaml`.
+#[no_mangle]
+pub extern "C" fn mbs_yaml_set_compiled_quirks(on: bool) -> bool {
+    MODEL.with_borrow_mut(|slot| match slot.as_mut() {
+        Some(model) => {
+            model.compiled_quirks = on;
+            true
+        }
+        None => false,
+    })
+}
+
+/// Set the vector of a load controller.
+#[no_mangle]
+pub extern "C" fn mbs_yaml_set_load(controller: usize, x: f64, y: f64, z: f64) -> bool {
+    MODEL.with_borrow_mut(|slot| {
+        let Some(model) = slot.as_mut() else {
+            return false;
+        };
+        let Some(name) = model.controllers.get(controller).map(|c| c.name.clone()) else {
+            return false;
+        };
+        model.set_load(&name, Vec3::new(x, y, z)).is_some()
+    })
 }
 
 fn snapshot(step: bool) -> Option<usize> {
     MODEL.with_borrow_mut(|slot| {
         let model = slot.as_mut()?;
-        let size = 4 + 13 * model.system().bodies().len();
+        let size =
+            1 + 3 * model.motors.len() + model.tsdas.len() + 13 * model.system().bodies().len();
         let mut out = Vec::new();
         out.try_reserve_exact(size).ok()?;
         if step {
             model.step()?;
         }
         let system = model.system();
-        out.extend([
-            system.time(),
-            model.motor_speed(),
-            model.motor_torque(),
-            system.spring_state(0)?.length,
-        ]);
+        out.push(system.time());
+        for m in &model.motors {
+            out.extend([
+                model.motor_speed(m),
+                model.motor_reaction(m),
+                model.command(m, system.time()).unwrap_or(f64::NAN),
+            ]);
+        }
+        for (_, id) in &model.tsdas {
+            out.push(system.spring_state(*id)?.length);
+        }
         for b in system.bodies() {
             out.extend(fields(b.frame()));
             out.extend(xyz(b.velocity));
@@ -299,12 +374,14 @@ fn motion_state(spatial: bool) -> usize {
 /// Read one multibody YAML document into the typed description and list it as rows.
 ///
 /// INPUT holds `kind NUL reference NUL label NUL text`, followed by `NUL name NUL text`
-/// for every file that the document names. `kind` is `wrapper`, `model` or `solver`.
+/// for every file that the document names. `kind` is `wrapper`, `model`, `solver`,
+/// `vehicle`, `wheelrig` or `fsi`.
 /// A name in the catalog is a file that exists. On return INPUT holds `ok` or `error`
 /// on its first line, then one `path,value` row per line, then `!note,text` and
 /// `!ignored,path` lines. The result is the byte length of INPUT, or 0 for bad input.
 fn describe() -> Option<String> {
     use crate::mbs_yaml::description::MbsDescription;
+    use crate::mbs_yaml::fsi::FsiDescription;
     use crate::mbs_yaml::vehicle::{VehicleDescription, WheelRigDescription};
     INPUT.with_borrow(|input| {
         if input.len() > 4 * 1024 * 1024 {
@@ -338,6 +415,8 @@ fn describe() -> Option<String> {
                 .map(|d| (d.rows(), d.mbs.notes, d.mbs.ignored)),
             "wheelrig" => WheelRigDescription::load(text, &read, reference, &exists)
                 .map(|d| (d.rows(), d.mbs.notes, d.mbs.ignored)),
+            "fsi" => FsiDescription::load(text, &read, reference, &exists)
+                .map(|d| (d.rows(), d.notes, d.ignored)),
             _ => return None,
         };
         Some(match result {

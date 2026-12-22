@@ -40,6 +40,18 @@ pub extern "C" fn setpoint_mode(kind: u32) -> i32 {
     })
 }
 
+/// Position only (`kind` 1): sample the position as the compiled C++ GetPos when `on`
+/// (see `MotionSetpoint::compiled_quirks`). Other kinds return false.
+#[no_mangle]
+pub extern "C" fn setpoint_compiled_quirks(kind: u32, on: bool) -> bool {
+    STATE.with_borrow_mut(|s| {
+        kind == 1 && {
+            s.position.compiled_quirks = on;
+            true
+        }
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn setpoint_set_mode(kind: u32, mode: usize) -> bool {
     let Some(&mode) = MODES.get(mode) else {

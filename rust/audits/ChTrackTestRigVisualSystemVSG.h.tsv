@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+ChTrackTestRigVisualSystemVSG(	34	missing	missing	missing — not needed: VSG window, keyboard and drawing; the browser renderer of the render lane takes this role (rust/src/render*, rust/web).
+~ChTrackTestRigVisualSystemVSG(	36	missing	missing	missing — not needed: C++ object destruction.
+Initialize(	39	missing	missing	missing — not needed: VSG window, keyboard and drawing; the browser renderer of the render lane takes this role (rust/src/render*, rust/web).
+AttachTTR(	42	missing	missing	missing — not needed: VSG window, keyboard and drawing; the browser renderer of the render lane takes this role (rust/src/render*, rust/web).

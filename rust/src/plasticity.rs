@@ -1,4 +1,5 @@
-//! Small-strain von Mises and Drucker–Prager plasticity for isotropic materials.
+//! Small-strain von Mises and Drucker–Prager plasticity for isotropic materials, and in [`hencky`] the
+//! principal-space return mappings of the Hencky strain formulation of `ChElementHexaANCF_3813_9`.
 //!
 //! Supply total strain (or increments for the von Mises increment methods)
 //! in xx, yy, zz, xy, yz, xz order. Shear strains
@@ -10,6 +11,7 @@ use return_map::{equivalent_stress, project};
 
 mod drucker;
 pub use drucker::DruckerPrager;
+pub mod hencky;
 mod return_map;
 mod tangent;
 

@@ -13,7 +13,7 @@ use std::cell::RefCell;
 thread_local! {
     pub(super) static INPUT:RefCell<Vec<u8>>=const {RefCell::new(Vec::new())};
     pub(super) static DATA:RefCell<Vec<f64>>=const {RefCell::new(Vec::new())};
-    static PATH:RefCell<Option<BezierCurve>>=const {RefCell::new(None)};
+    pub(super) static PATH:RefCell<Option<BezierCurve>>=const {RefCell::new(None)};
 }
 
 pub(super) fn index(value: f64) -> Option<usize> {
