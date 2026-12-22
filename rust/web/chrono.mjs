@@ -12263,6 +12263,188 @@ export async function createNumericalArm(source, frames) {
     };
 }
 
+// Copter<nop>: a chassis with propellers on speed motors. Thrust and back torque follow
+// Ct rho rps^2 Dp^4 and Cp rho rps^2 Dp^5 / 2 pi. The model "littleHexy" is Little_Hexy.
+export async function createCopter(source, options = {}) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const { model = "littleHexy", position = [0, 0, 0], gravity = -9.81, drag, air, ...unknown } = options;
+    check(!Object.keys(unknown).length && (model === "littleHexy" || Object.prototype.toString.call(model) === "[object Object]") &&
+        Number.isFinite(gravity));
+    const [x, y, z] = vector(position);
+    const wasm = await instantiate(source);
+    if (model === "littleHexy") {
+        check(wasm.copter_init(0, x, y, z, gravity));
+    } else {
+        const { chassisMass, chassisInertia, propeller, positions, clockwise, zUp = true } = model;
+        check(propeller && Array.isArray(positions) && positions.length > 0 && positions.length <= 64 &&
+            Array.isArray(clockwise) && clockwise.length === positions.length && typeof zUp === "boolean" &&
+            clockwise.every(c => typeof c === "boolean"));
+        const { mass, inertia, diameter, thrustCoeff, powerCoeff, maxRpm } = propeller;
+        const values = [chassisMass, ...vector(chassisInertia), mass, ...vector(inertia), diameter, thrustCoeff, powerCoeff,
+            maxRpm, Number(zUp), ...positions.flatMap((p, i) => [...vector(p), Number(clockwise[i])])];
+        writeVectors(wasm, wasm.mesh_values, values);
+        check(wasm.copter_init(1, x, y, z, gravity));
+    }
+    if (drag !== undefined || air !== undefined) {
+        const { coefficient = 0, surface = 0 } = drag ?? {};
+        const { initialAltitude = 0, groundTemperature = 298, temperature = 298, groundPressure = 101325 } = air ?? {};
+        check(wasm.copter_air(coefficient, surface, initialAltitude, groundTemperature, temperature, groundPressure));
+    }
+    const control = (values, absolute) => {
+        check(Array.isArray(values));
+        writeVectors(wasm, wasm.mesh_values, values);
+        check(wasm.copter_control(absolute));
+    };
+    return {
+        // Bodies (chassis first): mass, position, rotation, principal inertia; and the world frame of each motor.
+        model() {
+            const data = geometryResult(wasm, wasm.copter_model());
+            const n = (data.length / 18) | 0;
+            check(data.length === 11 * (n + 1) + 7 * n);
+            const bodies = Array.from({ length: n + 1 }, (_, i) => data.subarray(11 * i, 11 * i + 11)).map(r => ({
+                mass: r[0], position: Array.from(r.slice(1, 4)), rotation: Array.from(r.slice(4, 8)), inertia: Array.from(r.slice(8, 11)),
+            }));
+            const motors = Array.from({ length: n }, (_, i) => data.subarray(11 * (n + 1) + 7 * i, 11 * (n + 1) + 7 * i + 7))
+                .map(r => ({ position: Array.from(r.slice(0, 3)), rotation: Array.from(r.slice(3, 7)) }));
+            return { bodies, motors };
+        },
+        // Thrusts, back torques, air data and drag for given motor speeds, chassis velocity and position.
+        laws({ speeds, velocity, position }) {
+            check(Array.isArray(speeds));
+            const [vx, vy, vz] = vector(velocity), [px, py, pz] = vector(position);
+            writeVectors(wasm, wasm.mesh_values, speeds);
+            const n = speeds.length;
+            const r = geometryResult(wasm, wasm.copter_laws(vx, vy, vz, px, py, pz));
+            check(r.length === 3 * n + 5);
+            const at = k => Array.from(r.slice(k * n, (k + 1) * n));
+            return { fractions: at(0), thrusts: at(1), torques: at(2), altitude: r[3 * n], temperature: r[3 * n + 1],
+                pressure: r[3 * n + 2], density: r[3 * n + 3], drag: r[3 * n + 4] };
+        },
+        controlIncremental: values => control(values, false),
+        controlAbsolute: values => control(values, true),
+        step(dt) {
+            check(Number.isFinite(dt) && dt > 0);
+            const r = geometryResult(wasm, wasm.copter_step(dt));
+            const n = (r.length - 19) / 4;
+            check(Number.isInteger(n) && n > 0);
+            const at = k => Array.from(r.slice(1 + k * n, 1 + (k + 1) * n));
+            const t = 1 + 4 * n;
+            return {
+                time: r[0], fractions: at(0), thrusts: at(1), torques: at(2), speeds: at(3),
+                altitude: r[t], temperature: r[t + 1], pressure: r[t + 2], density: r[t + 3], drag: r[t + 4],
+                chassis: { position: Array.from(r.slice(t + 5, t + 8)), rotation: Array.from(r.slice(t + 8, t + 12)),
+                    speed: Array.from(r.slice(t + 12, t + 15)), angularVelocity: Array.from(r.slice(t + 15, t + 18)) },
+            };
+        },
+    };
+}
+
+const ROBOT_PHASES = ["pose", "hold", "start", "cycle", "stop"];
+
+// ChRobotActuation: Pose, Hold, Start, Cycle and Stop phases over text tables
+// of "time value..." lines. Every update returns the phase, the phase change
+// of the call ({ from, to } or null) and the actuation of each motor.
+export async function createRobotActuation(source, options) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const { motors, start, cycle, stop, repeat = false, driven = false, offsets, ...unknown } = options;
+    const table = text => check(text === undefined || (typeof text === "string" && text.length > 0 &&
+        !text.includes("\0")));
+    table(start);
+    table(stop);
+    check(!Object.keys(unknown).length && Number.isInteger(motors) && motors > 0 && motors <= 65536 &&
+        typeof cycle === "string" && cycle.length > 0 && !cycle.includes("\0") &&
+        typeof repeat === "boolean" && typeof driven === "boolean" &&
+        (offsets === undefined || (Array.isArray(offsets) && offsets.length === 2)));
+    const wasm = await geometryInput(source, [start ?? "", cycle, stop ?? ""].join("\0"));
+    check(wasm.robot_actuation_init(motors, repeat));
+    if (offsets !== undefined) {
+        check(offsets.every(Number.isFinite) && wasm.robot_actuation_offsets(...offsets));
+    }
+    check(wasm.robot_actuation_driven(driven));
+    const phaseName = i => ROBOT_PHASES[i];
+    return {
+        update(time) {
+            check(Number.isFinite(time));
+            const out = geometryResult(wasm, wasm.robot_actuation_update(time));
+            return {
+                phase: phaseName(out[0]),
+                change: out[1] < 0 ? null : { from: phaseName(out[1]), to: phaseName(out[2]) },
+                actuation: Array.from(out.slice(3)),
+            };
+        },
+        setActuation(values) {
+            check(Array.isArray(values) && values.length === motors);
+            writeVectors(wasm, wasm.mesh_values, values);
+            check(wasm.robot_actuation_set());
+        },
+        setPhase(name) {
+            check(ROBOT_PHASES.includes(name) && wasm.robot_actuation_phase(ROBOT_PHASES.indexOf(name)));
+        },
+        setDrivingMode(on) {
+            check(typeof on === "boolean" && wasm.robot_actuation_driven(on));
+        },
+    };
+}
+
+const TURTLEBOT_MESHES = ["chassis", "activeWheel", "passiveWheel", "rodShort", "rodLong", "plate1", "plate2", "plate3"];
+const TURTLEBOT_LINKS = ["lock", "revolute", "motor"];
+
+// TurtleBot: 26 bodies with mass properties from the eight OBJ meshes, 40 links and
+// two wheel speed motors. Meshes are the OBJ texts of data/robot/turtlebot.
+// The base pose is the chassis reference frame. Gravity acts along z.
+export async function createTurtlebot(source, meshes, options = {}) {
+    check(Object.prototype.toString.call(meshes) === "[object Object]" &&
+        Object.prototype.toString.call(options) === "[object Object]");
+    const { position = [0, 0, 0], rotation = [1, 0, 0, 0], gravity = -9.81, ...unknown } = options;
+    const texts = TURTLEBOT_MESHES.map(name => meshes[name]);
+    check(!Object.keys(unknown).length && Object.keys(meshes).length === 8 &&
+        texts.every(t => typeof t === "string" && t.length > 0 && !t.includes("\0")) &&
+        Number.isFinite(gravity) && position?.length === 3 && rotation?.length === 4);
+    const [x, y, z] = vector(position);
+    const q = Array.from(rotation);
+    check(q.every(Number.isFinite) && Math.hypot(...q) > 0);
+    const wasm = await geometryInput(source, texts.join("\0"));
+    check(wasm.turtlebot_init(x, y, z, ...q, gravity));
+    const table = (count, width) => {
+        const data = geometryResult(wasm, count);
+        check(data.length % width === 0);
+        return Array.from({ length: data.length / width }, (_, i) => Array.from(data.subarray(i * width, (i + 1) * width)));
+    };
+    const side = name => {
+        check(name === "left" || name === "right");
+        return name === "left" ? 0 : 1;
+    };
+    return {
+        // Mass, reference frame, center of mass and world inertia (xx, yy, zz, xy, xz, yz).
+        parts() {
+            return table(wasm.turtlebot_parts(), 17).map(r => ({
+                mass: r[0], position: r.slice(1, 4), rotation: r.slice(4, 8), com: r.slice(8, 11), inertia: r.slice(11, 17),
+            }));
+        },
+        links() {
+            return table(wasm.turtlebot_links(), 10).map(r => ({
+                kind: TURTLEBOT_LINKS[r[0]], first: r[1], second: r[2], position: r.slice(3, 6), rotation: r.slice(6, 10),
+            }));
+        },
+        setMotorSpeed(speed, wheel) {
+            check(Number.isFinite(speed) && wasm.turtlebot_motor(speed, side(wheel)));
+        },
+        step(dt) {
+            check(Number.isFinite(dt) && dt > 0);
+            const r = geometryResult(wasm, wasm.turtlebot_step(dt));
+            return {
+                time: r[0],
+                left: { speed: Array.from(r.slice(1, 4)), angularVelocity: Array.from(r.slice(4, 7)) },
+                right: { speed: Array.from(r.slice(7, 10)), angularVelocity: Array.from(r.slice(10, 13)) },
+                chassis: {
+                    position: Array.from(r.slice(13, 16)), rotation: Array.from(r.slice(16, 20)),
+                    speed: Array.from(r.slice(20, 23)), angularVelocity: Array.from(r.slice(23, 26)),
+                },
+            };
+        },
+    };
+}
+
 // Chrono joint trajectories yield displacements relative to waypoint zero.
 // The sequence is unclamped and returns zero from its final boundary onward.
 export async function createJointTrajectory(source, options) {

@@ -1274,6 +1274,103 @@ The final boundary is excluded. At the end of the sequence, joint
 displacements return to zero and tool motion returns to its first pose.
 See the [reference comparisons](PARITY.md#industrial-robot-comparisons).
 
+### Robot actuation
+
+`createRobotActuation` follows `ChRobotActuation`. It drives the motors of a
+robot from text tables. Each table line holds a time in seconds and one value
+per motor.
+
+```js
+import { createRobotActuation } from "./chrono.mjs";
+
+const driver = await createRobotActuation(source, {
+    motors: 3, start, cycle, stop, repeat: true, offsets: [0.5, 0.75],
+});
+for (let t = 0; t <= 8; t += 1 / 16) {
+    const { phase, change, actuation } = driver.update(t);
+    if (change) console.log(t, change.from, "to", change.to);
+}
+```
+
+- The phases are `pose`, `hold`, `start`, `cycle` and `stop`. `pose` scales the
+  first table line by a logistic function. `hold` keeps that line.
+  `start` and `cycle` interpolate linearly. `stop` keeps the last interval.
+- `cycle` is required. `start` and `stop` are optional. A table must have two
+  lines or more, the same number of values on each line, finite numbers and
+  increasing times. The constructor rejects other tables.
+- `offsets` is `[pose, hold]` in seconds. The default is `[1, 1]`.
+- `repeat: true` restarts the cycle table at its end. `change` then has
+  `from` and `to` equal to `cycle`.
+- `setDrivingMode(true)` and `setActuation(values)` replace the table values
+  with external actuations. `setPhase(name)` forces a phase.
+- A table that ends in a newline ends the stream one read later than a table
+  without one. The driver reproduces this effect.
+
+Native Rust provides `robot::RobotActuation`. See the
+[reference comparison](PARITY.md#reference-replays) `robot-actuation`.
+
+### Turtlebot
+
+`createTurtlebot` builds the Turtlebot 2 of `TurtleBot`: 26 bodies, 40 links
+and two wheel speed motors. The mass, center of mass and inertia of each body
+come from its OBJ mesh at the part density.
+
+```js
+import { createTurtlebot } from "./chrono.mjs";
+
+const robot = await createTurtlebot(source, { chassis, activeWheel, passiveWheel, rodShort, rodLong, plate1, plate2, plate3 },
+    { position: [0, 0, 0.05], gravity: -9.81 });
+robot.setMotorSpeed(-Math.PI, "left");
+const state = robot.step(1 / 512);
+console.log(state.left.speed, robot.parts()[0].mass, robot.links().length);
+```
+
+- Each mesh option holds the text of a file in `data/robot/turtlebot`.
+- `parts()` lists the bodies in C++ order with the mass, reference frame,
+  center of mass and world inertia. `links()` lists the 40 links with their
+  world frames.
+- `step(dt)` advances the robot with a PSOR solver and returns the wheel and
+  chassis motion. The replay against the C++ covers the assembly. The stepped
+  motion keeps a small difference from the C++, listed in the
+  [inventory](PARITY.md#simulation-modules-and-models).
+- Collision shapes are not modeled.
+
+Native Rust provides `robot::turtlebot::Turtlebot`.
+
+### Copter
+
+`createCopter` builds a multirotor of `Copter<nop>`: a chassis and one
+propeller body per rotor on speed motors. The default model is `Little_Hexy`
+with six propellers. A custom model gives the chassis mass and inertia, the
+propeller data and the propeller positions.
+
+```js
+import { createCopter } from "./chrono.mjs";
+
+const hexy = await createCopter(source, {
+    position: [0, 0, 3], drag: { coefficient: 0.5, surface: 0.4 },
+    air: { initialAltitude: 100, groundTemperature: 290, temperature: 290 },
+});
+hexy.controlIncremental([0.5, 0.5, 0.5, 0.5, 0.5, 0.5]);
+const state = hexy.step(1 / 256);
+console.log(state.thrusts, state.altitude, state.chassis.position);
+```
+
+- `controlIncremental(values)` adds to the fraction of the maximum speed of
+  each propeller and `controlAbsolute(values)` sets it. Both clamp to [-1, 1]
+  and reject a wrong length or a non-finite value.
+- `step(dt)` sets the thrust `Ct rho rps^2 Dp^4`, the back torque
+  `Cp rho rps^2 Dp^5 / 2 pi` and the drag from the current speeds, and then
+  advances the copter. A load acts from the next step, as a force object of the
+  C++ does. `laws({ speeds, velocity, position })` evaluates the same laws for
+  given motor speeds without a step.
+- The air density stays at 1.225 kg/m^3 as in the C++. Temperature and
+  pressure follow the altitude.
+- The replay against the C++ covers the assembly and the laws. The stepped
+  motion is listed in the [inventory](PARITY.md#simulation-modules-and-models).
+
+Native Rust provides `robot::copter::Copter`.
+
 ### URDF robot kinematics and dynamics
 
 Run `node robot.mjs > robot.csv` in the package to exercise the 47 links and 32 moving joints of RoboSimian. The example prescribes an eight-second motion and checks the velocities of all four limb tips against centered differences of their world poses. It also checks the total mass, center of mass and central inertia at the home pose.
