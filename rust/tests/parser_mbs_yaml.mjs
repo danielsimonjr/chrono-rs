@@ -25,10 +25,12 @@ const number = text => {
     if (special) return special[2].toLowerCase() === "nan" ? NaN : special[1] === "-" ? -Infinity : Infinity;
     return /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(text) ? Number(text) : null;
 };
-const same = (a, b) => {
+// Cylinder rotations come from ChMatrix33::GetQuaternion without trigonometry: bit-equal.
+const same = (path, a, b) => {
     const x = number(a), y = number(b);
     if (x === null || y === null) return a === b;
     if (Number.isNaN(x) || Number.isNaN(y)) return Number.isNaN(x) && Number.isNaN(y);
+    if (path.includes("_cylinders.") && path.includes(".rot.")) return x === y;
     return x === y || Math.abs(x - y) <= 1e-15 * Math.max(Math.abs(x), Math.abs(y), 1);
 };
 
@@ -36,6 +38,7 @@ const basename = label => label.slice(label.lastIndexOf("/") + 1);
 const folder = label => label.slice(0, label.lastIndexOf("/"));
 const kindOf = label => {
     const name = basename(label);
+    if (name.startsWith("fsi_")) return "fsi";
     if (name === "vehicle.yaml" || name.startsWith("parser-vehicle-sim")) return "vehicle";
     if (/wheel_rig|wheel_suspension_rig|^parser-rig-sim/.test(name)) return "wheelrig";
     return name.includes("solver") ? "solver" : name.includes("model") ? "model" : "wrapper";
@@ -73,9 +76,9 @@ const texts = new Map();
 for (const label of reference.keys()) texts.set(label, await readFile(root(label), "utf8"));
 const describe = async label => {
     const kind = kindOf(label);
-    const catalog = kind === "wrapper" || kind === "vehicle" || kind === "wheelrig" ? await catalogOf(label) : {};
+    const catalog = ["wrapper", "vehicle", "wheelrig", "fsi"].includes(kind) ? await catalogOf(label) : {};
     return describeMbsYaml(source, kind, label, texts.get(label), catalog,
-        kind === "vehicle" || kind === "wheelrig" ? folder(label) : "<ref>");
+        ["vehicle", "wheelrig", "fsi"].includes(kind) ? folder(label) : "<ref>");
 };
 
 let compared = 0;
@@ -96,16 +99,18 @@ for (const [label, theirs] of reference) {
     const ours = new Map([...rows].filter(([path]) => keep(path)));
     // The reference library has no HDF5 writer: the original reader then drops an HDF5
     // request. The description keeps the request of the file, so apply the same rule.
-    if (ours.get("output.format") === "HDF5") {
-        ours.set("output.format", "NONE");
-        ours.set("output.mode", "FRAMES");
-        ours.set("output.fps", "100");
+    for (const prefix of ["", "fsi."]) {
+        if (ours.get(`${prefix}output.format`) === "HDF5") {
+            ours.set(`${prefix}output.format`, "NONE");
+            ours.set(`${prefix}output.mode`, "FRAMES");
+            ours.set(`${prefix}output.fps`, "100");
+        }
     }
     const missing = [...theirs.keys()].filter(path => !ours.has(path)).slice(0, 8);
     const extra = [...ours.keys()].filter(path => !theirs.has(path)).slice(0, 8);
     assert.deepEqual([missing, extra], [[], []], `${label}: rows only in the original, rows only here`);
     for (const [path, value] of theirs) {
-        assert.ok(same(ours.get(path), value), `${label}: ${path}: here ${ours.get(path)} against ${value}`);
+        assert.ok(same(path, ours.get(path), value), `${label}: ${path}: here ${ours.get(path)} against ${value}`);
         compared++;
     }
 }
@@ -121,5 +126,6 @@ assert.ok(model.notes.some(note => note.includes("repeated body name")), String(
 await assert.rejects(describeMbsYaml(source, "model", "m.yaml", "chrono-version: 11.0\nmodel: [\n"));
 await assert.rejects(describeMbsYaml(source, "solver", "s.yaml", "chrono-version: 11.0\n"), /contact_method/);
 await assert.rejects(describeMbsYaml(source, "unknown", "s.yaml", "chrono-version: 11.0\n"));
+await assert.rejects(describeMbsYaml(source, "fsi", "f.yaml", "chrono-version: 11.0\ntype: MBS\n"), /FSI/);
 
 console.log(`parser_mbs_yaml: ${reference.size} files, ${compared} values`);
