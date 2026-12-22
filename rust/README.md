@@ -2554,6 +2554,17 @@ In Rust, use the `filters`, `shock` and `vibration` modules. The C++
 classes divide 0 by 0 for the crest factor and severity when the start ramp
 holds the input at zero. The Rust logger returns 0 in that case.
 
+### Point samplers
+
+`sampling::grid`, `sampling::hcp` and `sampling::poisson` port ChGridSampler,
+ChHCPSampler and ChPDSampler for boxes, spheres and cylinders along X, Y or Z,
+with sizes measured from the center. The grid adjusts the spacing on each
+axis to reach both faces. The acceptance test uses the C++ fuzz and
+formulas, so the grid and HCP points equal the C++ points exactly. The
+Poisson sampler uses a local seeded generator, so its points differ from
+the C++ global engine. In JavaScript use `samplePoints(source, { sampler,
+center, volume, separation, seed })`.
+
 ### Validating results against reference data
 
 `utils_validation` ports utils::ChValidation. `Data::parse` reads a data

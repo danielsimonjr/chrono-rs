@@ -240,7 +240,7 @@ test evidence can still have an implementation.
 | [ChUtilsCreators.h](ChUtilsCreators.h.tsv) | 23 | 15 | 23 | 15 |
 | [ChUtilsGenerators.h](ChUtilsGenerators.h.tsv) | 38 | 38 | 38 | 38 |
 | [ChUtilsGeometry.h](ChUtilsGeometry.h.tsv) | 10 | 5 | 6 | 6 |
-| [ChUtilsSamplers.h](ChUtilsSamplers.h.tsv) | 45 | 19 | 31 | 18 |
+| [ChUtilsSamplers.h](ChUtilsSamplers.h.tsv) | 45 | 19 | 25 | 18 |
 | [ChValidation.h](ChValidation.h.tsv) | 33 | 2 | 12 | 2 |
 | [SphFluidDynamics.cu](SphFluidDynamics.cu.tsv) | 15 | 4 | 4 | 4 |
 | [SphForceWCSPH.cu](SphForceWCSPH.cu.tsv) | 21 | 2 | 2 | 2 |
@@ -401,7 +401,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 9847 | 2915 | 3321 | 2966 |
+| **All reviewed declarations** | 9847 | 2915 | 3315 | 2966 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

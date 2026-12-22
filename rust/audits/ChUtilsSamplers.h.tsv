@@ -5,22 +5,22 @@ struct Types	82	missing — not needed: C++ typedefs	missing	missing — not nee
 typedef Types<double>::PointVector PointVectorD	88	rust/src/sampling.rs grid	missing	rust/src/sampling.rs unit tests — Vec<Vec3> of f64.
 typedef Types<float>::PointVector PointVectorF	89	missing — not needed: single precision variant	missing	missing — not needed: f64 only.
 enum class SamplingType	95	missing — selection is a function choice (grid, poisson, hcp)	createSph.seed({pattern})	rust/tests/fluid_options.mjs — Pattern string grid, hcp or poisson.
-REGULAR_GRID	96	rust/src/sampling.rs grid	createSph.seed({pattern: "grid"})	rust/src/sampling.rs unit tests + rust/tests/fluid_options.mjs — Analytic counts only, no C++ table.
+REGULAR_GRID	96	rust/src/sampling.rs grid	samplePoints({sampler: "grid"})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — 11 grid cases equal to C++.
 POISSON_DISK	97	rust/src/sampling.rs poisson	createSph.seed({pattern: "poisson"})	rust/src/sampling.rs unit tests — Separation and containment checked; no C++ table.
-HCP_PACK	98	rust/src/sampling.rs hcp	createSph.seed({pattern: "hcp"})	rust/src/sampling.rs unit tests — Staggered rows and layers checked analytically.
-class ChSampler	103	rust/src/sampling.rs Volume	missing	rust/src/sampling.rs unit tests — Free functions take the center and Volume.
+HCP_PACK	98	rust/src/sampling.rs hcp	samplePoints({sampler: "hcp"})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — 7 HCP cases equal to C++.
+class ChSampler	103	rust/src/sampling.rs Volume	samplePoints	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — Free functions take the center and Volume.
 virtual ~ChSampler()	110	missing — not needed: owned value	missing	missing — not needed: automatic cleanup.
-SampleBox(const ChVector3<T>& center, const ChVector3<T>& halfDim)	113	rust/src/sampling.rs Volume::Box	createSph.seed({shape: "box"})	rust/src/sampling.rs unit tests + rust/tests/fluid_options.mjs — Half dimensions in Rust; the Wasm seed takes full sizes.
-SampleSphere(const ChVector3<T>& center, T radius)	121	rust/src/sampling.rs Volume::Sphere	createSph.seed({shape: "sphere"})	rust/src/sampling.rs unit tests — Sphere clipping counted.
-SampleCylinderX(const ChVector3<T>& center, T radius, T halfHeight)	129	rust/src/sampling.rs Volume::Cylinder Axis::X	missing	rust/src/sampling.rs unit tests — Disk counts per axis.
-SampleCylinderY(const ChVector3<T>& center, T radius, T halfHeight)	137	rust/src/sampling.rs Volume::Cylinder Axis::Y	missing	rust/src/sampling.rs unit tests — Disk counts per axis.
-SampleCylinderZ(const ChVector3<T>& center, T radius, T halfHeight)	145	rust/src/sampling.rs Volume::Cylinder Axis::Z	createSph.seed({shape: "cylinder"})	rust/src/sampling.rs unit tests — Disk counts per axis.
+SampleBox(const ChVector3<T>& center, const ChVector3<T>& halfDim)	113	rust/src/sampling.rs Volume::Box	samplePoints({volume: {box}})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — Boxes, flat boxes and a single-point box.
+SampleSphere(const ChVector3<T>& center, T radius)	121	rust/src/sampling.rs Volume::Sphere	samplePoints({volume: {sphere}})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — Points on the sphere surface included.
+SampleCylinderX(const ChVector3<T>& center, T radius, T halfHeight)	129	rust/src/sampling.rs Volume::Cylinder Axis::X	samplePoints({volume: {cylinder, axis: "x"}})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — Grid and HCP.
+SampleCylinderY(const ChVector3<T>& center, T radius, T halfHeight)	137	rust/src/sampling.rs Volume::Cylinder Axis::Y	samplePoints({volume: {cylinder, axis: "y"}})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — Boundary points on the radius.
+SampleCylinderZ(const ChVector3<T>& center, T radius, T halfHeight)	145	rust/src/sampling.rs Volume::Cylinder Axis::Z	samplePoints({volume: {cylinder, axis: "z"}})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — Cylinders and a disk.
 GetSeparation()	153	missing — spacing is an argument	missing	missing — No sampler object.
 SetSeparation(T separation)	156	missing — spacing is an argument	missing	missing — No sampler object.
 enum VolumeType	159	rust/src/sampling.rs Volume	missing	rust/src/sampling.rs unit tests — Box, sphere and cylinder on three axes.
 ChSampler(T separation)	161	missing — no sampler object	missing	missing — Free functions.
-Sample(VolumeType t)	165	rust/src/sampling.rs grid	missing	rust/src/sampling.rs unit tests — One function per method.
-accept(VolumeType t, const ChVector3<T>& p)	168	rust/src/sampling.rs Volume::contains	missing	rust/src/sampling.rs unit tests — Private helper; fuzz tolerance applied in bounds.
+Sample(VolumeType t)	165	rust/src/sampling.rs grid	samplePoints	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — One function per method.
+accept(VolumeType t, const ChVector3<T>& p)	168	rust/src/sampling.rs Volume::contains	samplePoints	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — C++ fuzz, length and squared radial test.
 SetFuzz()	197	rust/src/sampling.rs Volume::contains	missing	rust/src/sampling.rs unit tests — Same rule, 1e-6 times min(half x, 1), by inspection; no C++ table.
 class ChPDGrid	202	rust/src/sampling.rs poisson	missing	rust/src/sampling.rs unit tests — Internal background grid uses a hash map.
 ChPDGrid()	206	missing — not needed: internal grid	missing	missing — not needed: internal storage.
@@ -38,9 +38,9 @@ ChPDSampler(T separation, int pointsPerIteration = m_ppi_default)	264	rust/src/s
 SetRandomEngineSeed(unsigned int seed)	272	rust/src/sampling.rs poisson	createSph.seed({seed})	rust/src/sampling.rs unit tests — Seed argument; repeatability checked. C++ seeds a global engine with 0 in the constructor.
 enum Direction2D	275	rust/src/sampling.rs poisson	missing	rust/src/sampling.rs unit tests — Thin axis chosen in the order z, y, x as in C++.
 ChPDLayerSamplerBox(ChVector3<T> center,	458	missing — layered Poisson box fill not ported	missing	missing — No reference.
-class ChGridSampler	491	rust/src/sampling.rs grid	createSph.seed({pattern: "grid"})	rust/src/sampling.rs unit tests + rust/tests/fluid_options.mjs — Spacing adjusted to reach both faces.
-ChGridSampler(T separation)	496	rust/src/sampling.rs grid	createSph.seed({spacing})	rust/src/sampling.rs unit tests — Scalar spacing expands to three equal components.
-ChGridSampler(const ChVector3<T>& separation)	497	rust/src/sampling.rs grid	missing	rust/src/sampling.rs unit tests — Per-axis spacing; Wasm takes one value.
+class ChGridSampler	491	rust/src/sampling.rs grid	samplePoints({sampler: "grid"})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — Spacing adjusted to reach both faces.
+ChGridSampler(T separation)	496	rust/src/sampling.rs grid	samplePoints({separation: s})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — Scalar spacing expands to three components.
+ChGridSampler(const ChVector3<T>& separation)	497	rust/src/sampling.rs grid	samplePoints({separation: [sx, sy, sz]})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — Uneven spacing case.
 SetSeparation(T separation) override	500	missing — spacing is an argument	missing	missing — No sampler object.
-class ChHCPSampler	541	rust/src/sampling.rs hcp	createSph.seed({pattern: "hcp"})	rust/src/sampling.rs unit tests — Lattice offsets dy/3 and dx/2 checked analytically.
-ChHCPSampler(T separation)	546	rust/src/sampling.rs hcp	createSph.seed({spacing})	rust/src/sampling.rs unit tests — Spacing argument.
+class ChHCPSampler	541	rust/src/sampling.rs hcp	samplePoints({sampler: "hcp"})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — Lattice offsets dy/3 and dx/2.
+ChHCPSampler(T separation)	546	rust/src/sampling.rs hcp	samplePoints({sampler: "hcp", separation})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — Spacing argument.

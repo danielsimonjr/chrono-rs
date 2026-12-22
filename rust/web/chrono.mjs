@@ -567,6 +567,30 @@ export async function createRosImu(source, { rate = 100, frameId = "imu" } = {})
     };
 }
 
+// utils::ChGridSampler, ChHCPSampler and ChPDSampler. volume is { box: [hx, hy, hz] },
+// { sphere: r }, or { cylinder: r, halfHeight, axis: "x" | "y" | "z" }, sizes measured from
+// the center. separation is a number, or [sx, sy, sz] for the grid. Returns [x, y, z] points.
+export async function samplePoints(source, { sampler = "grid", center = [0, 0, 0], volume, separation, seed = 0 }) {
+    const kind = ["grid", "hcp", "poisson"].indexOf(sampler);
+    check(kind >= 0 && volume && typeof volume === "object" && Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
+    const sep = typeof separation === "number" ? [separation, separation, separation] : vector(separation);
+    check(kind === 0 || sep.every(s => s === sep[0]));
+    let shape;
+    if (volume.box) shape = [0, ...vector(volume.box)];
+    else if (volume.sphere !== undefined) shape = [1, volume.sphere, 0, 0];
+    else {
+        const axis = ["x", "y", "z"].indexOf(volume.axis ?? "z");
+        check(axis >= 0 && volume.cylinder !== undefined);
+        shape = [2 + axis, volume.cylinder, volume.halfHeight, 0];
+    }
+    check(shape.every(Number.isFinite));
+    const wasm = await instantiate(source);
+    const n = wasm.sample_points(kind, shape[0], ...vector(center), ...shape.slice(1), ...sep, seed);
+    check(n >= 0);
+    const out = n ? geometryResult(wasm, n) : [];
+    return Array.from({ length: n / 3 }, (_, i) => [out[3 * i], out[3 * i + 1], out[3 * i + 2]]);
+}
+
 export async function createEmitter(source, config) {
     const emitter = await import("./emitter.mjs");
     return emitter.createEmitter(source, config);
