@@ -197,6 +197,7 @@ For scalar mesh contacts with `bb-contact`, `pjacobi`, `chrono-psor` or `apgd`, 
 | `MP01`–`MP04` | The complete sequence of nearby body pairs. Single triangles use `MP01` for moving–fixed pairs or `MP02` if two movers also form a pair. The largest mesh in the recorded pairs selects `MP03` for two faces or `MP04` for more. |
 | `MD01` | The order of body pairs with allocated contact manifolds. |
 | `MD02` or `MD03` | The order of individual manifolds across those pairs, including empty slots. `MD03` uses 64-bit child IDs when any dispatched pair contains a mesh with more than two faces. |
+| `RH01` | The live pair orders, child caches and fixed slots, written only when a body edit since the last step left entries that the sections above omit. The next step releases those entries in Bullet order, so the restored world steps exactly like the live one. |
 
 Two-body scalar mesh worlds now save the tree so adding a third body preserves collision order. Older readers that require three tree leaves cannot read these checkpoints. Older checkpoints remain readable, but pair order alone cannot recover earlier interleaving. Readers must support all sections present in a checkpoint. See the [comparison with fresh C++ worlds](PARITY.md#restarting-both-implementations-from-the-same-state).
 
