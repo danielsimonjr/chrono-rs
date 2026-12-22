@@ -264,6 +264,28 @@ mod tests {
     }
 
     #[test]
+    fn tiny_faces_keep_their_normal() {
+        // ChVector3::Normalize falls back to (1, 0, 0) only below DBL_MIN.
+        // A face of area 5e-201 m² still has its own normal: 6 Pa push each
+        // node of the base by 1e-200 N along +Z.
+        let scale = 1e-100;
+        let tiny = [
+            Vec3::ZERO,
+            Vec3::X * scale,
+            Vec3::Y * scale,
+            Vec3::Z * scale,
+        ];
+        let pressure = Pressure {
+            pressure: 6.,
+            ..Pressure::default()
+        };
+        let q = pressure.tetra_face_forces(tiny, 3).unwrap();
+        for f in &q[..3] {
+            assert!((*f - Vec3::Z * 1e-200).norm() < 1e-214, "{f:?}");
+        }
+    }
+
+    #[test]
     fn rejects_bad_rules_faces_and_values() {
         let unit = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z];
         for points in [0, 6] {
