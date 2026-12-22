@@ -44,6 +44,10 @@ pub struct HydroOptions {
     pub excitation_truncation_time: f64,
     /// `SetGravitationalAcceleration` of the fluid system (m/s²), (0, 0, -9.8) by default.
     pub gravity: Vec3,
+    /// Wave numbers with the gravity that the compiled C++ uses: the gravity of the file
+    /// whenever it differs from 9.81 m/s², also when the sea state gives another (see
+    /// [HydroModel::new]). By default a nonzero `sea_state.g` is used, as documented.
+    pub compiled_quirks: bool,
 }
 
 impl Default for HydroOptions {
@@ -65,6 +69,7 @@ impl HydroOptions {
             ramp_duration: d.ramp_duration,
             excitation_truncation_time: d.excitation_truncation_time,
             gravity: d.gravity,
+            compiled_quirks: false,
         }
     }
 }
@@ -478,14 +483,24 @@ impl HydroModel {
             if def.depth == 0. {
                 def.depth = data.water_depth;
             }
-            if def.g == 0. || def.g == 9.81 {
-                def.g = data.g;
-            }
-            // ApplySimulationEnvironment recomputes the wave numbers with the gravity of
-            // the file unless it equals the 9.81 m/s² of WaveBase.
-            let g_wave = if (data.g - 9.81).abs() > 1e-12 {
-                data.g
+            // ChTdpfSeaState::g documents 0 as "take the value of the file". The compiled
+            // builder also replaces 9.81 (hydro_model_builder.cpp:319), and
+            // LinearDirectionalWaveField::ApplySimulationEnvironment then recomputes the
+            // wave numbers with the gravity of the file unless it equals the 9.81 m/s² of
+            // WaveBase (linear_directional_wave_field.cpp:283-292).
+            let g_wave = if options.compiled_quirks {
+                if def.g == 0. || def.g == 9.81 {
+                    def.g = data.g;
+                }
+                if (data.g - 9.81).abs() > 1e-12 {
+                    data.g
+                } else {
+                    def.g
+                }
             } else {
+                if def.g == 0. {
+                    def.g = data.g;
+                }
                 def.g
             };
             let components = match (&options.eta_record, def.eta_file_path.is_empty()) {

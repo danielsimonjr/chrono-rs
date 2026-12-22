@@ -128,6 +128,7 @@ pub fn scene(index: usize) -> (&'static str, usize, HydroOptions) {
             o.sea_state.omega_max = 2.5;
             o.sea_state.direction_deg = 10.;
             o.sea_state.g = 9.5;
+            o.compiled_quirks = true;
             o.sea_state.depth = 25.;
             o.excitation_method = ExcitationMethod::FrequencyDomain;
         }
@@ -362,4 +363,32 @@ fn invalid_models_are_refused() {
     o = options.clone();
     o.gravity = Vec3::new(0., f64::NAN, -9.8);
     refuse(&o, 1);
+}
+
+/// The gravity of the wave numbers: a nonzero sea state gravity as documented, the gravity
+/// of the file as compiled when it differs from 9.81 m/s².
+#[test]
+fn wave_gravity_follows_the_documentation_unless_compiled() {
+    let (mut data, mut o) = sphere();
+    data.g = 9.80665;
+    o.sea_state = chrono_rs::mbs_yaml::tdpf::SeaState {
+        kind: "regular".into(),
+        amplitude: 1.,
+        omega: 1.3,
+        depth: 2000.,
+        ..Default::default()
+    };
+    let k = |o: &HydroOptions| HydroModel::new(&data, 1, o).unwrap().wave().components[0].k;
+    for (g, quirks, expected) in [
+        (0., false, 9.80665),
+        (0., true, 9.80665),
+        (9.5, false, 9.5),
+        (9.5, true, 9.80665),
+        (9.81, false, 9.81),
+        (9.81, true, 9.80665),
+    ] {
+        o.sea_state.g = g;
+        o.compiled_quirks = quirks;
+        assert_eq!(k(&o), 1.3 * 1.3 / expected, "g {g} quirks {quirks}");
+    }
 }

@@ -248,7 +248,7 @@ use crate::tdpf::waves::MAX_ETA_SAMPLES;
 /// Largest number of sea state partitions passed to `tdpf_hydro_init`.
 const MAX_PARTITIONS: usize = 64;
 /// Values before the partitions in `tdpf_hydro_init`.
-const HYDRO_HEAD: usize = 28;
+const HYDRO_HEAD: usize = 29;
 
 thread_local! {
     static HYDRO: RefCell<Option<HydroModel>> = const { RefCell::new(None) };
@@ -264,7 +264,8 @@ fn code(value: f64, names: &[&'static str]) -> Option<&'static str> {
 /// omega_max, seed, partition count P, record length E; radiation truncation, smoothing
 /// (0 none, 1 sg, 2 moving_average), window, taper (0 or 1), start, end and final
 /// amplitude; excitation method (0 auto, 1 IRF, 2 frequency domain), interpolation (0
-/// Cartesian, 1 polar), ramp, excitation truncation, gravity x, y, z; then P × (spectrum
+/// Cartesian, 1 polar), ramp, excitation truncation, gravity x, y, z, compiled quirks (0
+/// or 1); then P × (spectrum
 /// (0 jonswap, 1 pierson_moskowitz), Hs, Tp, gamma, spreading (0 none, 1 cos2s), mean
 /// direction (deg), s) and E × (time, elevation).
 fn hydro_options(data: &[f64]) -> Option<HydroOptions> {
@@ -311,6 +312,7 @@ fn hydro_options(data: &[f64]) -> Option<HydroOptions> {
     o.ramp_duration = head[23];
     o.excitation_truncation_time = head[24];
     o.gravity = Vec3::new(head[25], head[26], head[27]);
+    o.compiled_quirks = code(head[28], &["off", "on"])? == "on";
     let rest = &data[HYDRO_HEAD..];
     for p in rest[..7 * partitions].as_chunks::<7>().0 {
         sea.partitions.push(Partition {

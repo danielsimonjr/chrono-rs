@@ -18630,7 +18630,8 @@ export async function createHeave(source, options = {}) {
 // "pierson_moskowitz", hs, tp, gamma, spreading: "none" | "cos2s", meanDirectionDeg, s }], etaRecord:
 // [[time, elevation], ...] }, radiation { truncationTime, smoothing: "none" | "sg" | "moving_average",
 // window, taper, taperStart, taperEnd, taperFinal }, excitationMethod: "auto" | "irf" | "fd",
-// interpolation: "cartesian" | "polar", rampDuration, excitationTruncationTime, gravity [x, y, z].
+// interpolation: "cartesian" | "polar", rampDuration, excitationTruncationTime, gravity [x, y, z],
+// compiledQuirks (wave numbers with the gravity of the file as compiled, see HydroOptions in Rust).
 // Loads are in N and N·m at the body reference, states in m, m/s and rad/s (absolute frame).
 export async function createTdpfHydro(source, bytes, bodies = 1, options = {}) {
     check(bytes instanceof Uint8Array && bytes.length > 0 && Number.isInteger(bodies) && bodies >= 1 && bodies <= 64);
@@ -18656,7 +18657,7 @@ export async function createTdpfHydro(source, bytes, bodies = 1, options = {}) {
         radiation.window ?? 5, radiation.taper ? 1 : 0, radiation.taperStart ?? 0.8, radiation.taperEnd ?? 1,
         radiation.taperFinal ?? 0, pick(options.excitationMethod, ["auto", "irf", "fd"], "auto"),
         pick(options.interpolation, ["cartesian", "polar"], "cartesian"), options.rampDuration ?? 0,
-        options.excitationTruncationTime ?? 0, ...gravity,
+        options.excitationTruncationTime ?? 0, ...gravity, options.compiledQuirks ? 1 : 0,
     ];
     const parts = partitions.flatMap(p => [
         pick(p.spectrum, ["jonswap", "pierson_moskowitz"], "jonswap"), p.hs ?? 0, p.tp ?? 0, p.gamma ?? 3.3,

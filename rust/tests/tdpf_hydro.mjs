@@ -28,7 +28,7 @@ const scenes = [
     [oswec, 2, { seaState: { type: "irregular", nOmega: 40, nTheta: 3, partitions: [{ hs: 1.2, tp: 9, spreading: "cos2s", meanDirectionDeg: 200, s: 6 }] },
         excitationMethod: "fd" }],
     [sphere, 1, { seaState: { type: "irregular", etaRecord: record, nOmega: 30, omegaMin: 0.4, omegaMax: 2.5, directionDeg: 10, g: 9.5, depth: 25 },
-        excitationMethod: "fd" }],
+        excitationMethod: "fd", compiledQuirks: true }],
 ];
 
 // ChQuaternion::SetFromCardanAnglesXYZ.
