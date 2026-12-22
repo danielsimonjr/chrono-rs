@@ -1,0 +1,23 @@
+name	line	rust	js	evidence
+class CH_VEHICLE_API ChRotaryArm : public ChSteering {	46	rust/src/steering/rotary.rs RotarySpec::install	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — One arm body with a hinge motor on a fixed tilted chassis.
+virtual ~ChRotaryArm();	48	missing	missing	missing — Empty destructor of an owned system part. Rust bodies and joints follow System ownership.
+virtual std::string GetTemplateName() const override { return "RotaryArm"; }	51	rust/src/steering/rotary.rs RotarySpec::from_json	addRotaryArm	rust/src/steering/rotary.rs — Only the RotaryArm template is accepted.
+virtual void Construct(std::shared_ptr<ChChassis> chassis,	57	rust/src/steering/rotary.rs RotarySpec::install	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Arm frame at the middle of the arm and hinge frame at the pivot.
+virtual void AddVisualizationAssets(VisualizationType vis) override;	64	missing	missing	missing — Visualization shapes are not modeled.
+virtual void RemoveVisualizationAssets() override;	67	missing	missing	missing — Visualization shapes are not modeled.
+virtual void Synchronize(double time,	72	rust/src/steering.rs set_steering	setSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — The setpoint is the maximum angle times the input; the arm holds the backward difference of the setpoint.
+virtual void LogConstraintViolations() override;	77	missing	missing	missing — Constraint violations are not logged.
+enum PointId {	81	rust/src/steering/rotary.rs RotarySpec	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Pivot and drag link point in the steering frame.
+enum DirectionId {	88	rust/src/steering/rotary.rs RotarySpec	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Axis of rotation in the steering frame.
+ChRotaryArm(const std::string& name,	94	rust/src/steering/rotary.rs RotarySpec::from_json	addRotaryArm	rust/src/steering/rotary.rs — Inertia in the vehicle frame is rejected.
+void SetVehicleFrameInertiaFlag(bool val) { m_vehicle_frame_inertia = val; }	102	rust/src/steering/rotary.rs RotarySpec::from_json	addRotaryArm	rust/src/steering/rotary.rs — Only inertia in the body frame is accepted; the Rust reader rejects Vehicle-Frame Inertia true.
+virtual void InitializeInertiaProperties() override;	104	missing	missing	missing — The mass properties of the subsystem are not reported.
+virtual void UpdateInertiaProperties() override;	105	missing	missing	missing — The mass properties of the subsystem are not reported.
+virtual const ChVector3d getLocation(PointId which) = 0;	109	rust/src/steering/rotary.rs RotarySpec	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Two hardpoints in the steering frame.
+virtual const ChVector3d getDirection(DirectionId which) = 0;	112	rust/src/steering/rotary.rs RotarySpec	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — One joint axis in the steering frame.
+virtual double getPitmanArmMass() const = 0;	115	rust/src/steering/rotary.rs RotarySpec::from_json	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Arm mass.
+virtual const ChVector3d& getPitmanArmInertiaMoments() const = 0;	118	rust/src/steering/rotary.rs RotarySpec::from_json	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Arm moments of inertia.
+virtual const ChVector3d& getPitmanArmInertiaProducts() const = 0;	120	rust/src/steering/rotary.rs RotarySpec::from_json	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Arm products of inertia, including nonzero products through the principal axes.
+virtual double getPitmanArmRadius() const = 0;	123	rust/src/steering/rotary.rs RotarySpec	addRotaryArm	rust/src/steering/rotary.rs — Visualization radius, kept in the spec.
+virtual double getMaxAngle() const = 0;	126	rust/src/steering/rotary.rs RotarySpec::from_json	setSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Maximum arm angle in radians.
+virtual void PopulateComponentList() override;	131	missing	missing	missing — The list of components is not exposed.

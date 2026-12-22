@@ -1,0 +1,7 @@
+name	line	rust	js	evidence
+class CH_VEHICLE_API WheeledTrailer : public ChWheeledTrailer {	31	rust/src/wheeled/trailer.rs TrailerSpec	addTrailer	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Concrete trailer read from a manifest.
+WheeledTrailer(ChSystem* system, const std::string& filename, bool create_tires = true);	35	rust/src/wheeled/trailer.rs TrailerSpec::from_json	addTrailer	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Reads Chassis, Connector and Axles; rejects a wrong template, an unknown key, a missing file and an empty axle list.
+~WheeledTrailer() {}	37	missing	missing	missing — Empty destructor of an owned system part.
+virtual unsigned int GetNumberAxles() const override { return m_num_axles; }	39	rust/src/wheeled/trailer.rs TrailerAssembly::axles	addTrailer	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Axle count of the installed trailer.
+virtual void Initialize(std::shared_ptr<ChChassis> frontChassis) override;	41	rust/src/wheeled/trailer.rs TrailerSpec::install	addTrailer	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Initializes chassis, connector and the axles on the rear chassis; wheel spins are a parameter.
+void Create(const std::string& filename, bool create_tires);	44	rust/src/wheeled/trailer.rs TrailerSpec::from_json	addTrailer	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Create reads the JSON; the Rust reader works on text and a map of part texts, with no file access.

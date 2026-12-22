@@ -73,6 +73,8 @@ const driver = await createRosHandler(wasm, { kind: "driverInputs", rate: 0, top
 assert.equal(driver.receive(bytes("driver_inputs")), true);
 assert.deepEqual(driver.advance({ time: 0, dt: 0.1 }).inputs, [0.25, 0.5, 0.125]);
 assert.equal(driver.receive(bytes("clock")), false);
+assert.equal(driver.receive(bytes("driver_inputs_full")), true);
+assert.deepEqual(driver.advance({ time: 0.1, dt: 0.1 }).inputs, [-0.75, 1, 0.0625]);
 const viper = await createRosHandler(wasm, { kind: "viper", rate: 0, topic: "/viper" });
 assert.equal(viper.receive(bytes("viper")), true);
 const actions = viper.advance({ time: 0, dt: 0.1 }).actions;
@@ -80,7 +82,7 @@ assert.deepEqual(actions.steering, [[0.1, 2], [-0.2, null]]);
 assert.deepEqual(actions.stallTorque, [[1.5, 1]]);
 assert.deepEqual(actions.noLoadSpeed.map(([, wheel]) => wheel), [0, 1, 2, 3]);
 
-for (const name of ["driver_inputs", "viper"]) got.set(name, cpp.get(name));
+for (const name of ["driver_inputs", "driver_inputs_full", "viper"]) got.set(name, cpp.get(name));
 assert.deepEqual([...got.keys()].sort(), [...cpp.keys()].sort());
 for (const [name, expected] of cpp) assert.deepEqual(got.get(name), expected, name);
 // No subscriber: the camera builds nothing.

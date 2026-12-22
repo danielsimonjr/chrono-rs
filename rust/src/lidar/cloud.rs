@@ -98,6 +98,19 @@ impl Lidar {
 /// Returns None on invalid scan data, negative or nonfinite parameters,
 /// allocation failure or nonfinite output.
 pub fn point_cloud(scan: &[Return], threshold: f64, noise: Noise, seed: u32) -> Option<Cloud> {
+    compact(scan, threshold, noise, seed, |p, i, seed| {
+        noise.apply(p, i, seed)
+    })
+}
+
+// `apply` adds the noise to a point and its intensity and advances the seed.
+pub(crate) fn compact(
+    scan: &[Return],
+    threshold: f64,
+    noise: Noise,
+    seed: u32,
+    apply: impl Fn(Vec3, f64, &mut u32) -> Option<(Vec3, f64)>,
+) -> Option<Cloud> {
     if scan.len() > MAX_RAYS || !threshold.is_finite() || threshold < 0. || !noise.valid() {
         return None;
     }
@@ -110,7 +123,7 @@ pub fn point_cloud(scan: &[Return], threshold: f64, noise: Noise, seed: u32) -> 
         if hit.intensity == 0. || hit.intensity < threshold {
             continue;
         }
-        let (position, intensity) = noise.apply(hit.point, hit.intensity, &mut next_seed)?;
+        let (position, intensity) = apply(hit.point, hit.intensity, &mut next_seed)?;
         points.try_reserve(1).ok()?;
         points.push(Point {
             source,

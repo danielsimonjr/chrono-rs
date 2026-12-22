@@ -299,6 +299,16 @@ int main(int argc, char** argv) {
         m.SetDouble("throttle", 0.5);
         m.SetDouble("braking", 0.125);
         emit("driver_inputs", m);
+        // Every DriverInputs field: stamp, odd-length frame_id and clutch.
+        auto f = make("chrono_ros_interfaces/msg/DriverInputs");
+        f.SetInt("header.stamp.sec", 7);
+        f.SetUInt("header.stamp.nanosec", 250000000);
+        f.SetString("header.frame_id", "wheel");
+        f.SetDouble("steering", -0.75);
+        f.SetDouble("throttle", 1);
+        f.SetDouble("braking", 0.0625);
+        f.SetDouble("clutch", 0.375);
+        emit("driver_inputs_full", f);
         auto v = make("chrono_ros_interfaces/msg/ViperDCMotorControl");
         auto& a = v.AppendMessage("driver_commands.steering_list");
         a.SetDouble("angle", 0.1);
