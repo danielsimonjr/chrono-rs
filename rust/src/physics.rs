@@ -1301,11 +1301,11 @@ impl System {
     /// `ChSystem::RegisterCustomCollisionCallback` registers adds them to the contact
     /// container: the caller computes them from the state before the step. Each names two
     /// distinct bodies, with world witness points, a unit normal from A to B and a signed
-    /// distance (negative for penetration). They take the materials of their bodies and,
-    /// like detected contacts, pass the registered narrow-phase callbacks and filters of
-    /// the step. An accepted step clears them; a failed step keeps them. A checkpoint does
-    /// not store them. Returns false, with the pending list unchanged, for an invalid
-    /// contact or more than 1,048,576 contacts.
+    /// distance (negative for penetration). They take the materials of their bodies. As
+    /// in Chrono, the broadphase and narrowphase callbacks and the filters of
+    /// [Self::step_filtered] do not see them. An accepted step clears them; a failed
+    /// step keeps them. A checkpoint does not store them. Returns false, with the
+    /// pending list unchanged, for an invalid contact or more than 1,048,576 contacts.
     pub fn set_custom_contacts(&mut self, hits: &[Hit]) -> bool {
         const MAX: usize = 1 << 20;
         let n = self.bodies.len();
@@ -1955,15 +1955,16 @@ impl System {
             self.mesh_contact_mode,
             &self.child_pairs,
         )?;
-        // ChSystem::ComputeCollisions runs the custom collision callbacks after the
-        // collision system.
-        self.hits.extend_from_slice(&self.custom_hits);
         // As in ReportContacts, filter solver input after generating the
         // persistent geometry and before allocating per-contact reactions.
         select(
             &mut self.hits,
             self.sweep.callbacks.as_deref().unwrap_or_default(),
         )?;
+        // ChSystem::ComputeCollisions runs the custom collision callbacks after the
+        // collision system has reported its contacts: the broadphase and narrowphase
+        // callbacks of the collision system do not see them.
+        self.hits.extend_from_slice(&self.custom_hits);
         // Most mechanisms have no collision geometry. Use an empty load
         // buffer in contact-free steps, including the first after separation.
         self.trial_contact_loads.clear();

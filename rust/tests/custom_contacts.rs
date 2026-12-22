@@ -97,3 +97,19 @@ fn chrono_bb_refuses_rolling_resistance_and_keeps_the_state() {
     // A failed step keeps the custom contacts for the next attempt.
     assert_eq!(world.custom_contacts(), &[hit]);
 }
+
+// ChSystem::ComputeCollisions runs the custom collision callbacks after the collision
+// system has reported its contacts, so the broadphase and narrowphase callbacks of the
+// collision system never see a custom contact: rejecting every pair keeps it.
+#[test]
+fn custom_contacts_skip_the_collision_callbacks() {
+    use chrono_rs::joints::Solver;
+    use std::sync::Arc;
+    let (mut world, hit) = resting(Solver::ChronoBb);
+    world.register_broadphase_callback(Some(Arc::new(|_, _| false)));
+    world.register_narrowphase_callback(Some(Arc::new(|_, _, _| false)));
+    assert!(world.set_custom_contacts(&[hit]));
+    world.step(1e-3).unwrap();
+    assert_eq!(world.contact_reports().len(), 1);
+    assert!(world.body(1).unwrap().velocity.norm() < 1e-12);
+}
