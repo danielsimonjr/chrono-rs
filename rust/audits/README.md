@@ -162,6 +162,19 @@ test evidence can still have an implementation.
 | [ChBlender.h](ChBlender.h.tsv) | 50 | 11 | 11 | 11 |
 | [ChGnuPlot.h](ChGnuPlot.h.tsv) | 44 | 2 | 4 | 0 |
 | [ChSystem.i](ChSystem.i.tsv) | 22 | 16 | 16 | 16 |
+| [SynFlatBuffersManager.h](SynFlatBuffersManager.h.tsv) | 15 | 10 | 10 | 10 |
+| [SynApproachMessage.h](SynApproachMessage.h.tsv) | 11 | 0 | 0 | 0 |
+| [SynCopterMessage.h](SynCopterMessage.h.tsv) | 17 | 0 | 0 | 0 |
+| [SynEnvironmentMessage.h](SynEnvironmentMessage.h.tsv) | 6 | 0 | 0 | 0 |
+| [SynMAPMessage.h](SynMAPMessage.h.tsv) | 8 | 0 | 1 | 0 |
+| [SynMessage.h](SynMessage.h.tsv) | 14 | 4 | 5 | 4 |
+| [SynMessageFactory.h](SynMessageFactory.h.tsv) | 2 | 0 | 0 | 0 |
+| [SynMessageUtils.h](SynMessageUtils.h.tsv) | 18 | 1 | 8 | 5 |
+| [SynSCMMessage.h](SynSCMMessage.h.tsv) | 5 | 0 | 0 | 0 |
+| [SynSPATMessage.h](SynSPATMessage.h.tsv) | 14 | 0 | 1 | 0 |
+| [SynSimulationMessage.h](SynSimulationMessage.h.tsv) | 6 | 1 | 1 | 1 |
+| [SynTrackedVehicleMessage.h](SynTrackedVehicleMessage.h.tsv) | 30 | 1 | 1 | 1 |
+| [SynWheeledVehicleMessage.h](SynWheeledVehicleMessage.h.tsv) | 20 | 1 | 2 | 2 |
 | [ChPowertrainAssembly.h](ChPowertrainAssembly.h.tsv) | 8 | 4 | 4 | 4 |
 | [FMU_WheeledVehicle.h](FMU_WheeledVehicle.h.tsv) | 14 | 4 | 4 | 4 |
 | [ChAutomaticTransmissionSimpleMap.h](ChAutomaticTransmissionSimpleMap.h.tsv) | 15 | 9 | 9 | 9 |
@@ -178,7 +191,7 @@ test evidence can still have an implementation.
 | [ChTrackAssemblySinglePin.h](ChTrackAssemblySinglePin.h.tsv) | 8 | 3 | 3 | 3 |
 | [ChTrackShoeSinglePin.h](ChTrackShoeSinglePin.h.tsv) | 15 | 4 | 4 | 4 |
 | [ChSpindle.h](ChSpindle.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 4567 | 1158 | 1222 | 1164 |
+| **All reviewed declarations** | 4733 | 1176 | 1251 | 1187 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

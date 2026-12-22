@@ -372,6 +372,19 @@ for (const path of [
     "src/chrono/physics/ChLinkMotorLinearForce.h",
     "src/chrono/physics/ChLinkMotorLinearPosition.h",
     "src/chrono/physics/ChLoadBodyMesh.h",
+    "src/chrono_synchrono/flatbuffer/message/SynMessageUtils.h",
+    "src/chrono_synchrono/flatbuffer/message/SynMessage.h",
+    "src/chrono_synchrono/flatbuffer/message/SynWheeledVehicleMessage.h",
+    "src/chrono_synchrono/flatbuffer/message/SynTrackedVehicleMessage.h",
+    "src/chrono_synchrono/flatbuffer/message/SynCopterMessage.h",
+    "src/chrono_synchrono/flatbuffer/message/SynSCMMessage.h",
+    "src/chrono_synchrono/flatbuffer/message/SynSPATMessage.h",
+    "src/chrono_synchrono/flatbuffer/message/SynApproachMessage.h",
+    "src/chrono_synchrono/flatbuffer/message/SynMAPMessage.h",
+    "src/chrono_synchrono/flatbuffer/message/SynEnvironmentMessage.h",
+    "src/chrono_synchrono/flatbuffer/message/SynSimulationMessage.h",
+    "src/chrono_synchrono/flatbuffer/message/SynMessageFactory.h",
+    "src/chrono_synchrono/flatbuffer/SynFlatBuffersManager.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));
