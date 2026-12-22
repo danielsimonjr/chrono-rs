@@ -7777,6 +7777,21 @@ Speed, torque and angle motors already exist as `Drive::rotation`,
 [mesh replay](tests/body_mesh_load.rs) covers 24 steps with a changing set.
 These loads use checkpoint section `LL01`.
 
+### Revolute-translational joint
+
+`world.addRevoluteTranslational(a, b, {pivot, axis, point, directionX, directionY, distance})`
+follows `ChLinkRevoluteTranslational`. The pivot and the axis belong to body A. The point and the two
+guide directions belong to body B. Four rows keep the guide directions perpendicular to the axis, the
+point in the plane of the pivot, and the connector at `distance` metres. Omit `distance` to keep the
+initial separation. In Rust, use `Joint::revolute_translational` (one frame) or
+`Joint::revolute_translational_at` (world points and directions).
+Each row clamps C/dt at the system recovery speed, 0.6 m/s unless set.
+C++ returns zero from `GetReaction1` and `GetReaction2`, because the
+reaction code is a TODO. `world.linkMultipliers(joint)` returns the four multipliers, divided by the
+step, and `world.linkReactions(joint)` returns the real world wrench on each body. The
+[replay](tests/joint_revolute_translational.rs) compares the multipliers with C++ in three scenes and checks the
+wrench against the momentum change.
+
 ### Section loads and display geometry
 
 `createTaperedTimoshenko` accepts a section mass matrix or a mass

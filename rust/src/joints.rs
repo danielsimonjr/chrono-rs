@@ -110,6 +110,20 @@ pub enum Joint {
         axis_a: Vec3,
         length: f64,
     },
+    /// ChLinkRevoluteTranslational. A revolute pivot `p1` with axis `z1` on A
+    /// is joined to a point `p2` on B that keeps `distance` along the
+    /// direction `x2` and stays in the plane of `x2` and `y2`. All
+    /// vectors are body-local and the directions are unit vectors.
+    RevoluteTranslational {
+        a: usize,
+        b: usize,
+        p1: Vec3,
+        z1: Vec3,
+        p2: Vec3,
+        x2: Vec3,
+        y2: Vec3,
+        distance: f64,
+    },
     Drive(crate::drive::Drive),
     /// Constrain the center to a fixed line, leaving rotation free.
     Guide {
@@ -548,6 +562,7 @@ pub(crate) struct Projection {
     pub sliders: Vec<(usize, [AnchorReaction; 2])>,
     pub universals: Vec<(usize, [UniversalReaction; 2])>,
     pub distances: Vec<(usize, DistanceSample)>,
+    pub links: Vec<(usize, LinkReaction)>,
     pub stats: Option<SolveStats>,
     pub bb_trace: Option<crate::solver::BbContactTrace>,
 }
@@ -602,6 +617,9 @@ pub(crate) fn project(
     let mut sliders = Vec::new();
     let mut universals = Vec::new();
     let mut distances = Vec::new();
+    let mut links = Vec::new();
+    // ChLink rows clamp C/dt at the system recovery speed, 0.6 by default.
+    let link_speed = settings.recovery_speed.unwrap_or(0.6);
     for (index, &joint) in joints.iter().enumerate() {
         let start = constraints.len();
         match joint {
@@ -710,6 +728,16 @@ pub(crate) fn project(
             }
             Joint::RevoluteSpherical { .. } => {
                 rev_sph::append(joint, previous, dt, &mut constraints)?
+            }
+            Joint::RevoluteTranslational { .. } => {
+                rev_trans::append(joint, previous, dt, link_speed, &mut constraints)?;
+                links.push(link::LinkRows {
+                    index,
+                    start,
+                    count: constraints.len() - start,
+                });
+                // The rows are already clamped like ChLink::IntLoadConstraint_C.
+                continue;
             }
             Joint::Drive(drive) => {
                 // The last successful step selects the loaded flank on angled
@@ -1078,6 +1106,17 @@ pub(crate) fn project(
             ],
         ));
     }
+    for rows in links {
+        let reaction = link::reaction(
+            rows,
+            joints[rows.index],
+            previous,
+            bodies,
+            &constraints[rows.start..],
+            dt,
+        )?;
+        result.links.push((rows.index, reaction));
+    }
     for (index, start) in universals {
         let loads =
             universal::reactions(joints[index], bodies, &constraints[start..start + 4], dt)?;
@@ -1108,11 +1147,14 @@ mod checkpoint;
 pub(crate) mod contact;
 #[cfg(test)]
 mod distance_tests;
+mod link;
 mod prismatic;
 mod rev_sph;
+mod rev_trans;
 mod screw;
 mod slide;
 mod universal;
+pub use link::LinkReaction;
 pub use AnchorReaction as UniversalReaction;
 
 #[cfg(test)]

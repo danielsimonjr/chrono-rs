@@ -2523,6 +2523,29 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         universalReactions(handle) {
             return anchorReactions(wasm.universal_reactions, handle);
         },
+        // ChLinkRevoluteTranslational from world-space geometry. The pivot and
+        // the axis belong to A. The point, directionX and directionY belong to B.
+        // Omit distance to keep the initial separation along directionX.
+        addRevoluteTranslational(a, b, { pivot, axis, point, directionX, directionY, distance }) {
+            const given = distance !== undefined;
+            check(!given || Number.isFinite(distance));
+            check(wasm.revolute_translational_joint(id(a), id(b), given ? 1 : 0, given ? distance : 0,
+                ...vector(pivot), ...vector(axis), ...vector(point), ...vector(directionX),
+                ...vector(directionY)));
+            return wasm.joint_count() - 1;
+        },
+        // Last step's multiplier of each row of a joint with its own rows,
+        // divided by the step (force per row, in the order of the C++ rows).
+        linkMultipliers(handle) {
+            const count = wasm.link_multipliers(index(handle, wasm.joint_count()));
+            check(count > 0);
+            return Array.from(geometryResult(wasm, count));
+        },
+        // World loads on A and B of a joint with its own rows. Each torque is
+        // about that body's anchor and centerTorque is about its mass center.
+        linkReactions(handle) {
+            return anchorReactions(wasm.link_reactions, handle);
+        },
         addRevolutePrismatic(a, b, point, slide, hinge) {
             check(wasm.compound_joint(2, id(a), id(b), ...vector(point), ...vector(slide), ...vector(hinge)));
         },

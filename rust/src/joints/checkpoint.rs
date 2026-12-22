@@ -188,6 +188,24 @@ impl Joint {
                 w.vec3(axis_a)?;
                 w.f64(length)
             }
+            Self::RevoluteTranslational {
+                a,
+                b,
+                p1,
+                z1,
+                p2,
+                x2,
+                y2,
+                distance,
+            } => {
+                w.u8(11)?;
+                w.usize(a)?;
+                w.usize(b)?;
+                for v in [p1, z1, p2, x2, y2] {
+                    w.vec3(v)?;
+                }
+                w.f64(distance)
+            }
             Self::Screw {
                 a,
                 b,
@@ -334,6 +352,28 @@ impl Joint {
                     axis_a,
                     length,
                 }
+            }
+            11 => {
+                let (a, b) = read_pair(r, bodies)?;
+                let p1 = r.vec3()?;
+                let z1 = axis(r)?;
+                let p2 = r.vec3()?;
+                let x2 = axis(r)?;
+                let y2 = axis(r)?;
+                let joint = Self::RevoluteTranslational {
+                    a,
+                    b,
+                    p1,
+                    z1,
+                    p2,
+                    x2,
+                    y2,
+                    distance: r.f64()?,
+                };
+                if !joint.rev_trans_valid() {
+                    return None;
+                }
+                joint
             }
             7 => {
                 let (a, b) = read_pair(r, bodies)?;
