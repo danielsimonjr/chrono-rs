@@ -1,7 +1,8 @@
 // Replays terrain-scm-geometry.csv (src/tests/rust/terrain-scm-geometry.sh)
 // through Wasm: SCMTerrain GetHeight, GetNormal, GetInitHeight, GetInitNormal
 // and GetPoint of a bump64.bmp height map and a flat patch in a raised, yawed
-// and rolled reference frame, inside the patch and beyond its edge.
+// and rolled reference frame, inside the patch and beyond its edge, and a
+// height map in the identity frame queried exactly halfway between nodes.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
@@ -13,7 +14,7 @@ const module = await WebAssembly.compile(await readFile(
 const TOL = 1e-11;
 const rows = (await readFile(new URL("terrain-scm-geometry.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(rows.length, 300);
+assert.equal(rows.length, 340);
 
 // bump64.bmp: 8-bit gray palette, rows stored bottom-up, top row first here.
 const bmp = await readFile(new URL("../../data/vehicle/terrain/height_maps/bump64.bmp", import.meta.url));
@@ -35,9 +36,12 @@ function lattice(sizeX, sizeY, delta) {
     const spacing = sizeX / (2 * nx);
     return { origin: [-nx * spacing, -ny * spacing, 0], columns: 2 * nx + 1, rows: 2 * ny + 1, spacing };
 }
+const heightMap = { width, height, pixels, min: -0.3, max: 0.5 };
 const terrains = [
-    { ...lattice(6.1, 4.3, 0.125), heightMap: { width, height, pixels, min: -0.3, max: 0.5 } },
-    lattice(5, 3, 0.1),
+    { ...lattice(6.1, 4.3, 0.125), heightMap, referenceFrame },
+    { ...lattice(5, 3, 0.1), referenceFrame },
+    // Identity frame, for queries exactly halfway between nodes.
+    { ...lattice(6, 4, 0.125), heightMap },
 ];
 
 const world = await createSystem(module);
@@ -48,7 +52,7 @@ let worst = 0, current = -1;
 for (const r of rows) {
     if (r[0] !== current) {
         current = r[0];
-        world.setScm({ ...terrains[current], referenceFrame, bodies: [probe] });
+        world.setScm({ ...terrains[current], bodies: [probe] });
     }
     const s = world.scmTerrainQuery(r.slice(2, 5), true);
     const actual = [s.height, ...s.normal, s.initialHeight, ...s.initialNormal, ...s.point];
@@ -61,6 +65,32 @@ for (const r of rows) {
     assert.ok(Math.abs(world.scmTerrainQuery(r.slice(2, 5)).point[2] - r[5]) <= TOL);
 }
 console.log(`SCMTerrain geometry Wasm: ${rows.length} queries, largest error ${worst}`);
+
+// After one step a plate has pressed node (1, 1) of a sloped 3 x 3 grid (the
+// scene of scm_heights.mjs): the current and the initial fields now differ,
+// and each matches the node geometry that scmWorldSurface reports.
+{
+    const plate = world.addBody({ fixed: true, position: [2.5, -0.5, 13 / 16], box: [0.2, 0.2, 0.25] });
+    const heightMap = { width: 2, height: 2, pixels: [64, 192, 0, 128], min: -3 / 16, max: -3 / 16 + 255 / 512 };
+    world.setScm({ columns: 3, rows: 3, spacing: 0.5, origin: [2, -1, 0.75], heightMap,
+        soil: { kPhi: 1000, n: 1, elastic: 10000 }, bodies: [plate] });
+    world.step(0.01);
+    let pressed = 0, tilted = 0;
+    for (let row = 0; row < 3; row++) for (let column = 0; column < 3; column++) {
+        const node = world.scmWorldSurface(column, row);
+        const q = world.scmTerrainQuery([node.position[0], node.position[1], 5]);
+        assert.equal(q.height, node.position[2]);
+        assert.equal(q.initialHeight, node.initialPosition[2]);
+        assert.deepEqual(q.normal, node.normal);
+        assert.deepEqual(q.initialNormal, node.initialNormal);
+        assert.deepEqual(q.point, node.position);
+        if (q.height !== q.initialHeight) pressed++;
+        if (q.normal.some((v, i) => v !== q.initialNormal[i])) tilted++;
+    }
+    assert.equal(pressed, 1);
+    assert.equal(tilted, 4);
+}
+world.setScm({ ...terrains[1], bodies: [probe] });
 
 // Rejected queries leave the terrain unchanged.
 const before = world.checkpoint();

@@ -2,7 +2,8 @@
 //! (src/tests/rust/terrain-scm-geometry.sh): GetHeight, GetNormal,
 //! GetInitHeight, GetInitNormal and GetPoint of a bump64.bmp height map and
 //! a flat patch in a raised, yawed and rolled reference frame, inside the
-//! patch and beyond its edge.
+//! patch and beyond its edge, and a height map in the identity frame queried
+//! exactly halfway between nodes.
 use chrono_rs::{
     math::{Frame, Quat, Vec3},
     scm::{Grid, HeightMap},
@@ -49,7 +50,7 @@ fn frame() -> Frame {
     Frame::new(Vec3::new(1.0, -2.0, 0.5), yaw * roll)
 }
 
-fn grids() -> [Grid; 2] {
+fn grids() -> [Grid; 3] {
     let (width, height, pixels) = bump64();
     let map = HeightMap {
         width,
@@ -60,13 +61,16 @@ fn grids() -> [Grid; 2] {
     };
     let bump = Grid::centered_height_map(6.1, 4.3, 0.125, Soil::default(), map).unwrap();
     let flat = Grid::centered(5.0, 3.0, 0.1, Soil::default()).unwrap();
-    [bump, flat].map(|g| g.with_reference_frame(frame()).unwrap())
+    let [bump, flat] = [bump, flat].map(|g| g.with_reference_frame(frame()).unwrap());
+    // Identity frame, for queries exactly halfway between nodes.
+    let ties = Grid::centered_height_map(6.0, 4.0, 0.125, Soil::default(), map).unwrap();
+    [bump, flat, ties]
 }
 
 #[test]
 fn replays_compiled_scm_geometry() {
     let rows = rows();
-    assert_eq!(rows.len(), 300);
+    assert_eq!(rows.len(), 340);
     let grids = grids();
     let (mut worst, mut off_surface, mut beyond) = (0f64, 0f64, 0);
     for r in &rows {
@@ -102,7 +106,7 @@ fn replays_compiled_scm_geometry() {
         assert_eq!(on.height, q.height);
         assert!((on.point.z - r[5]).abs() <= TOL);
         off_surface = off_surface.max((q.point.z - r[5]).abs());
-        let local = frame().inverse_transform_point(p);
+        let local = g.reference_frame().inverse_transform_point(p);
         let [columns, rows] = g.dimensions();
         let half = |n: usize| (n - 1) as f64 / 2. * g.spacing();
         if local.x.abs() > half(columns) || local.y.abs() > half(rows) {

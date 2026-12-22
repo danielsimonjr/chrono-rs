@@ -173,41 +173,8 @@ impl Grid {
     }
 
     pub(super) fn normal(&self, i: usize, initial: bool) -> Option<Vec3> {
-        let Some(levels) = &self.initial else {
-            return Some(Vec3::Z);
-        };
-        // Outside the finite patch a lookup falls back to the clamped
-        // undeformed height, even when the edge node itself is depressed.
-        let level = |j: usize| {
-            if initial {
-                levels[j]
-            } else {
-                self.state.cells[j].level
-            }
-        };
-        let column = i % self.columns;
-        let west = if column == 0 { levels[i] } else { level(i - 1) };
-        let east = if column + 1 == self.columns {
-            levels[i]
-        } else {
-            level(i + 1)
-        };
-        let south = if i < self.columns {
-            levels[i]
-        } else {
-            level(i - self.columns)
-        };
-        let north = if i + self.columns >= levels.len() {
-            levels[i]
-        } else {
-            level(i + self.columns)
-        };
-        let n = Vec3::new(west - east, south - north, 2. * self.spacing);
-        if !n.is_finite() {
-            return None;
-        }
-        let n = n.normalized();
-        (n.z > 0.).then_some(n)
+        let node = [(i % self.columns) as i64, (i / self.columns) as i64];
+        self.lattice_normal(node, initial)
     }
 
     /// Retrieve one node's heights and normals. Flat grids initialized by
@@ -286,20 +253,27 @@ impl Grid {
         }
     }
 
-    // SCMLoader::GetNormal and GetInitNormal of a lattice index. Flat grids
-    // keep +Z, as the FLAT patch type does.
+    // SCMLoader::GetNormal and GetInitNormal of a lattice index. Outside the
+    // finite patch a neighbour falls back to the clamped undeformed level,
+    // even when the edge node itself is depressed. Flat grids keep +Z, as the
+    // FLAT patch type does. Even finite levels can overflow the differences.
     fn lattice_normal(&self, [c, r]: [i64; 2], initial: bool) -> Option<Vec3> {
         if self.initial.is_none() {
             return Some(Vec3::Z);
         }
         let h = |dc: i64, dr: i64| self.lattice_level([c + dc, r + dr], initial);
         let n = Vec3::new(h(-1, 0) - h(1, 0), h(0, -1) - h(0, 1), 2. * self.spacing);
-        n.is_finite().then(|| n.normalized())
+        if !n.is_finite() {
+            return None;
+        }
+        let n = n.normalized();
+        (n.z > 0.).then_some(n)
     }
 
     /// `SCMTerrain::GetHeight`, `GetNormal`, `GetInitHeight`,
     /// `GetInitNormal` and `GetPoint` below a world `location`, from the
-    /// nearest node (ties go to the higher index). Beyond the grid the
+    /// nearest node, halfway points rounded away from the frame origin as
+    /// `std::round` does. Beyond the grid the
     /// compiled SCMLoader clamps the node to the edge for heights and for
     /// each neighbour of a normal; so does this query. The compiled
     /// `GetPoint` uses the world height from `GetHeight` as the
@@ -309,9 +283,17 @@ impl Grid {
     pub fn terrain_query(&self, location: Vec3, compiled_quirks: bool) -> Option<TerrainQuery> {
         let frame = self.placement();
         let local = frame.inverse_transform_point(location);
-        // Indices more than one node beyond the edge clamp alike.
+        // SCMLoader numbers nodes from the frame origin and rounds halfway
+        // points away from it. A grid whose origin is no node of that lattice
+        // takes the nearest node, ties to the higher index. Indices more than
+        // one node beyond the edge clamp alike.
         let index = |p: f64, base: f64, n: usize| {
-            let t = ((p - base) / self.spacing).round();
+            let anchor = (base / self.spacing).round();
+            let t = if anchor * self.spacing == base {
+                (p / self.spacing).round() - anchor
+            } else {
+                ((p - base) / self.spacing).round()
+            };
             t.is_finite().then(|| t.clamp(-2., n as f64 + 1.) as i64)
         };
         let node = [
@@ -400,5 +382,27 @@ mod tests {
         assert_eq!((beyond.height, beyond.initial_height), (1., 1.));
         assert_eq!(beyond.normal, Vec3::new(-0.25, 0., 2.).normalized());
         assert_eq!(beyond.initial_normal, Vec3::Z);
+    }
+
+    #[test]
+    fn the_last_node_of_a_50_pixel_image_reads_its_last_pixel() {
+        // SCMLoader computes ceil(1.0 / (1 / 49.0)) = 50 for the last node
+        // and reads one pixel past the image; the integer intervals stop at 49.
+        let mut pixels = [0u8; 100];
+        pixels[49] = 255;
+        pixels[99] = 255;
+        let map = HeightMap {
+            width: 50,
+            height: 2,
+            pixels: &pixels,
+            min: 0.,
+            max: 1.,
+        };
+        let g = Grid::centered_height_map(2., 2., 0.5, Soil::default(), map).unwrap();
+        let [columns, rows] = [g.columns, g.rows];
+        for row in 0..rows {
+            assert_eq!(g.surface(columns - 1, row).unwrap().initial_level, 1.);
+            assert_eq!(g.surface(columns - 2, row).unwrap().initial_level, 0.);
+        }
     }
 }

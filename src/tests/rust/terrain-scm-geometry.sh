@@ -8,6 +8,9 @@
 # from -0.3 to 0.5 m with 0.125 m spacing; the flat patch spans 5 x 3 m with
 # 0.1 m. Queries 0 to 119 lie inside the patch; queries 120 to 149 reach 1.6
 # times as far, where SCMLoader clamps the node index of the height map.
+# Terrain 2 is bump64.bmp on 6 x 4 m at 0.125 m in the identity frame, with
+# 40 queries exactly halfway between nodes, where std::round rounds away
+# from the frame origin.
 # The node records use double storage (CH_USE_SCM_DOUBLE=ON), as the Rust grid
 # does; the default float storage rounds every stored level.
 set -euo pipefail
@@ -49,8 +52,24 @@ int main(int argc, char** argv) {
     ChSystemSMC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     ChCoordsys<> frame(ChVector3d(1, -2, 0.5), QuatFromAngleZ(20 * CH_DEG_TO_RAD) * QuatFromAngleX(3 * CH_DEG_TO_RAD));
-    for (int kind = 0; kind < 2; kind++) {
+    for (int kind = 0; kind < 3; kind++) {
         SCMTerrain t(&sys, false);
+        if (kind == 2) {
+            t.Initialize(std::string(argv[1]) + "/vehicle/terrain/height_maps/bump64.bmp", 6, 4, -0.3, 0.5, 0.125);
+            for (int k = 0; k < 40; k++) {
+                double sx = (k % 2) ? -1 : 1, sy = (k % 4 < 2) ? -1 : 1;
+                ChVector3d p(sx * ((k % 23) + 0.5) * 0.125, sy * ((k % 15) + 0.5) * 0.125, 1);
+                std::cout << kind << ',' << k;
+                W(p);
+                std::cout << ',' << t.GetHeight(p);
+                W(t.GetNormal(p));
+                std::cout << ',' << t.GetInitHeight(p);
+                W(t.GetInitNormal(p));
+                W(t.GetPoint(p));
+                std::cout << '\n';
+            }
+            continue;
+        }
         t.SetReferenceFrame(frame);
         double hx, hy;
         if (kind == 0) {
