@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { createShaftCoupledSystem } from "./chrono.mjs";
+import { steeringLaw } from "./steering-law.mjs";
 
 const bytes = await readFile(process.argv[2] ?? new URL("chrono_rs.wasm", import.meta.url));
 const read = path => readFile(process.argv[4] ? join(process.argv[4], path)
@@ -36,12 +37,13 @@ function heading(spindle) {
     return Math.atan2(-x, y) * 180 / Math.PI;
 }
 
+const law = steeringLaw(-12.5 * Math.PI / 180, dt);
 let replay;
 console.log("time_s,input,left_load_N,arm_deg,left_yaw_deg,right_yaw_deg,fl_mm,fr_mm,rl_mm,rr_mm,fl_spring_N,fl_shock_N");
 for (let i = 0; i <= 160; i++) {
     const input = 0.12 * Math.sin(Math.PI * i / 160) ** 2;
     const load = i > 32 && i <= 128 ? 9000 : 0;
-    if (i) advance(sim, input, load);
+    if (i) advance(sim, input, load), law.step(input);
     if (replay) advance(replay, input, load);
     if (i === 64) {
         const saved = sim.checkpoint();
@@ -51,7 +53,7 @@ for (let i = 0; i <= 160; i++) {
     }
     if (i % 4 !== 0) continue;
     const angle = world.steeringState(steering.actuator).displacement * 180 / Math.PI;
-    near(angle, -12.5 * input, 1e-4);
+    near(angle, law.angle * 180 / Math.PI, 1e-7);
     const [left, right] = front.spindles.map(heading);
     const springs = [...front.springs, ...rear.springs].map(id => world.springState(id));
     const shock = world.springState(front.shocks[0]);
