@@ -12,6 +12,8 @@ To get just the Rust workspace, examples and data, download the `chrono-rust-sou
 
 On Linux, run `sh rust/check-portable.sh` after installing the Wasm target to check the standalone build. It copies the Rust library, embedded assets and JavaScript entry points into a temporary directory. Cargo builds both targets offline with an empty cache and C++, CMake and CUDA tools disabled. It checks native runtime dependencies with `readelf`, verifies the Wasm import list and checks a falling sphere, a color camera, deformable terrain, height maps, periodic flow, adaptive stepping, consistent gradients and Laplacians, density correction, particle diagnostics, particle shifting, fluid stabilization, granular attraction, moving planes, curved boundaries and triangle meshes in Node.js. This check uses GNU core utilities, binutils and the normal Rust host linker.
 
+`rust-toolchain.toml` sets the Rust version, its components and the WebAssembly target for every machine and for CI. rustup installs that version at the first build.
+
 From the repository root, with Rust installed through rustup and Node.js 20 or newer available, run
 
 ```sh
@@ -1844,6 +1846,65 @@ C++ MINRES limit from 200 to 2,000 and tightened its tolerance to 10⁻¹³.
 The previous limit left about 5.5 × 10⁻⁶ m difference from sparse LU.
 With the tighter solve the largest node position error was below
 5 × 10⁻¹² m. A C++ sparse QR solve independently confirmed the motion.
+
+### Modal problems and rigid-body modes
+
+`createModalEigen(source)` returns `rigidBodyModes(system)` and
+`modalProblem(system, options)`. A system holds `size`, `constraints`
+and the triplet lists `mass`, `stiffness`, `damping` and `jacobian`.
+Units are SI. Frequencies are in rad/s.
+
+`rigidBodyModes` finds the motions without elastic force, as
+`ChRigidBodyModes` does. It uses block subspace iteration with the same
+start vectors as `std::mt19937`. The result has the count, the lowest
+frequencies, the rounding error and the modes. Compare modes as subspaces.
+
+`modalProblem` scales the coordinates to unit mass and the constraints
+to unit rows, as `ChModalProblem` does. It returns the scale factors,
+a shifted constrained solution and the multipliers of a mode. Multipliers
+of redundant constraints are not unique. Compare the constraint force.
+
+### Undamped modes by Krylov-Schur
+
+`modal.undampedModes(system, options)` solves `(K + λ M) u + Cqᵀ μ = 0`
+with `Cq u = 0` and `λ = -w²`, as `ChGeneralizedEigenSolverKrylovSchur`
+does. `options.requests` lists `[count, frequency]` pairs. Each request
+returns the modes with eigenvalues closest to `-frequency²`, rigid-body
+modes included. Overlapping requests return each mode once.
+
+The result holds eigenvalues and vectors as `[re, im]` pairs, by
+increasing `|λ|`. A vector holds the positions, then the multipliers
+unless `positionsOnly` is set. The solver rejects a mode that does not
+satisfy the equations of the system.
+
+The iteration uses the start vectors and restarts of Chrono, but
+rounding differs. Compare eigenvalues, residuals and subspaces. Do not
+compare signs, phases or the basis of a repeated eigenvalue.
+
+### Undamped modes by the Lanczos method
+
+`modal.lanczosModes(system, options)` takes the arguments and returns the
+result of `undampedModes`, for symmetric mass and stiffness matrices, as
+`ChGeneralizedEigenSolverLanczos::SolveUndamped` does. The eigenvalues are
+real and the vectors real, orthonormal in the mass matrix. Chrono relies on
+Spectra for the iteration; here a thick-restart Lanczos method with full
+reorthogonalization replaces it, so compare eigenvalues, residuals and
+subspaces, not iterates.
+
+### Damped modes by Krylov-Schur
+
+`modal.dampedModes(system, options)` solves
+`(λ² M + λ R + K) u + Cqᵀ μ = 0` with `Cq u = 0`, as
+`ChGeneralizedEigenSolverKrylovSchur::SolveQuadratic` does. The system
+holds `mass`, `damping`, `stiffness` and `jacobian` triplets, and the
+options are those of `undampedModes`. An undamped mode with angular
+frequency `w` has eigenvalue `i w`.
+
+The result lists the eigenvalues with non-negative imaginary part by
+increasing magnitude, with the natural frequency `|λ| / 2π`, the damped
+frequency `Im λ / 2π` (Hz) and the damping ratio `-Re λ / |λ|` of each
+mode. A vector holds the positions or, unless `positionsOnly` is set,
+the state `[u; λ u; μ]`, normalized.
 
 ### Shaft solver sweeps
 

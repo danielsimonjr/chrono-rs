@@ -5406,6 +5406,124 @@ export async function factorHarmonic(source, { size, stiffness, mass, frequency,
     return complexFactor(wasm, size, count);
 }
 
+// Modes of linear systems with constraints, from Chrono's ChModalProblem and
+// ChRigidBodyModes. Matrices are lists of [row, column, value] with SI units;
+// `jacobian` has `constraints` rows. Frequencies are in rad/s.
+function modalSystem({ size, constraints = 0, mass, stiffness, damping = [], jacobian = [] } = {}) {
+    check(Number.isInteger(size) && size > 0 && Number.isInteger(constraints) && constraints >= 0);
+    check(size + constraints <= 5000);
+    const flat = (entries, rows, cols) => {
+        check(Array.isArray(entries) && entries.length <= 250000);
+        return entries.flatMap(e => {
+            check(e?.length === 3 && Number.isInteger(e[0]) && e[0] >= 0 && e[0] < rows);
+            check(Number.isInteger(e[1]) && e[1] >= 0 && e[1] < cols && Number.isFinite(e[2]));
+            return [e[0], e[1], e[2]];
+        });
+    };
+    return {
+        size, constraints,
+        parts: [flat(mass, size, size), flat(stiffness, size, size), flat(damping, size, size),
+            flat(jacobian, constraints, size)],
+    };
+}
+
+export async function createModalEigen(source) {
+    const wasm = await instantiate(source);
+    const run = (kind, system, ...extra) => {
+        const { size, constraints, parts } = modalSystem(system);
+        writeVectors(wasm, wasm.mesh_values, ...parts, ...extra);
+        const count = wasm.modal_eigen(kind, size, constraints, ...parts.map(p => p.length / 3));
+        return geometryResult(wasm, count);
+    };
+    const columns = (values, length) => Array.from({ length: values.length / length },
+        (_, i) => Array.from(values.slice(i * length, (i + 1) * length)));
+    return {
+        // Count, rounding error, lowest frequencies, and the modes by columns,
+        // in the scaled and in the original coordinates.
+        rigidBodyModes(system) {
+            const v = run(0, system);
+            const n = system.size, count = v[0], nf = v[2];
+            const start = 3 + nf;
+            return {
+                count, roundingError: v[1], frequencies: Array.from(v.slice(3, start)),
+                scaledModes: columns(v.slice(start, start + count * n), n),
+                modes: columns(v.slice(start + count * n), n),
+            };
+        },
+        // Modes of (K + lambda M) u + Cq' mu = 0, Cq u = 0 with lambda = -w^2, closest to each
+        // request [count, frequency]. Eigenvalues and vectors are [re, im] pairs; a vector holds
+        // the positions and, unless positionsOnly, the multipliers. By increasing |lambda|.
+        undampedModes(system, { requests, scaleConstraints = true, positionsOnly = false,
+            tolerance = 1e-6, maxIterations = 500 } = {}) {
+            check(Array.isArray(requests) && requests.length <= 1000 && tolerance > 0);
+            check(requests.every(r => r?.length === 2 && Number.isInteger(r[0]) && r[0] >= 0 && Number.isFinite(r[1])));
+            check(Number.isInteger(maxIterations) && maxIterations > 0);
+            const v = run(2, system, [Number(scaleConstraints), Number(positionsOnly), tolerance,
+                maxIterations, requests.length], requests.flat());
+            const count = v[0], length = system.size + (positionsOnly ? 0 : system.constraints ?? 0);
+            const pairs = (start, n) => Array.from({ length: n }, (_, i) => [v[start + 2 * i], v[start + 2 * i + 1]]);
+            return {
+                eigenvalues: pairs(1, count),
+                vectors: Array.from({ length: count }, (_, i) => pairs(1 + 2 * count + 2 * i * length, length)),
+            };
+        },
+        // The modes of undampedModes for symmetric matrices, by the Lanczos method. The eigenvalues
+        // are real, the vectors orthonormal in the mass matrix (positions), as [re, im] pairs.
+        lanczosModes(system, { requests, scaleConstraints = true, positionsOnly = false,
+            tolerance = 1e-6, maxIterations = 500 } = {}) {
+            check(Array.isArray(requests) && requests.length <= 1000 && tolerance > 0);
+            check(requests.every(r => r?.length === 2 && Number.isInteger(r[0]) && r[0] >= 0 && Number.isFinite(r[1])));
+            check(Number.isInteger(maxIterations) && maxIterations > 0);
+            const v = run(4, system, [Number(scaleConstraints), Number(positionsOnly), tolerance,
+                maxIterations, requests.length], requests.flat());
+            const count = v[0], length = system.size + (positionsOnly ? 0 : system.constraints ?? 0);
+            const pairs = (start, n) => Array.from({ length: n }, (_, i) => [v[start + 2 * i], v[start + 2 * i + 1]]);
+            return {
+                eigenvalues: pairs(1, count),
+                vectors: Array.from({ length: count }, (_, i) => pairs(1 + 2 * count + 2 * i * length, length)),
+            };
+        },
+        // Modes of (lambda^2 M + lambda R + K) u + Cq' mu = 0, Cq u = 0 closest to each request
+        // [count, frequency]; the eigenvalue of an undamped mode with angular frequency w is i w.
+        // Eigenvalues and vectors are [re, im] pairs, by increasing |lambda|, with the natural
+        // frequency |lambda| / 2 pi, the damped frequency Im lambda / 2 pi (Hz) and the damping
+        // ratio of each mode. A vector holds the positions or, unless positionsOnly, the state
+        // [u; lambda u; mu].
+        dampedModes(system, { requests, scaleConstraints = true, positionsOnly = false,
+            tolerance = 1e-6, maxIterations = 500 } = {}) {
+            check(Array.isArray(requests) && requests.length <= 1000 && tolerance > 0);
+            check(requests.every(r => r?.length === 2 && Number.isInteger(r[0]) && r[0] >= 0 && Number.isFinite(r[1])));
+            check(Number.isInteger(maxIterations) && maxIterations > 0);
+            const v = run(3, system, [Number(scaleConstraints), Number(positionsOnly), tolerance,
+                maxIterations, requests.length], requests.flat());
+            const count = v[0], m = system.constraints ?? 0;
+            const length = positionsOnly ? system.size : 2 * system.size + m;
+            const pairs = (start, n) => Array.from({ length: n }, (_, i) => [v[start + 2 * i], v[start + 2 * i + 1]]);
+            const helpers = 1 + 2 * count;
+            const column = k => Array.from({ length: count }, (_, i) => v[helpers + 3 * i + k]);
+            return {
+                eigenvalues: pairs(1, count),
+                naturalFrequencies: column(0), dampedFrequencies: column(1), dampingRatios: column(2),
+                vectors: Array.from({ length: count }, (_, i) => pairs(helpers + 3 * count + 2 * i * length, length)),
+            };
+        },
+        // Scale factors, the solution of [K - shift M, Cq'; Cq, 0] [u; mu] = [force; 0] in
+        // scaled coordinates, and the multipliers of a mode with eigenvalue `lambda`.
+        modalProblem(system, { shift, lambda, force, shape }) {
+            const n = system.size, m = system.constraints ?? 0;
+            check(Number.isFinite(shift) && Number.isFinite(lambda) && force?.length === n && shape?.length === n);
+            const v = run(1, system, [shift, lambda], force, shape);
+            return {
+                numMasses: v[0], meanStiffness: v[1],
+                coordinateScales: Array.from(v.slice(2, 2 + n)),
+                constraintScales: Array.from(v.slice(2 + n, 2 + n + m)),
+                solution: Array.from(v.slice(2 + n + m, 2 + 2 * n + 2 * m)),
+                multipliers: Array.from(v.slice(2 + 2 * n + 2 * m)),
+            };
+        },
+    };
+}
+
 // The input allocation can grow Wasm memory. Take a view only afterwards.
 function writeVectors(wasm, allocate, ...vectors) {
     const size = vectors.reduce((n, v) => n + v.length, 0);
