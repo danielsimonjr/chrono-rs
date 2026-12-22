@@ -464,6 +464,7 @@ robot-reversal.csv	robot-reversal		cpp.csv
 robot-scara.csv	robot-scara		cpp.csv
 robot-spherical.csv	robot-spherical		cpp.csv
 robot-torque.csv	robot-torque	?	-
+ros-handlers.csv	ros-handlers	rust/src/ros/interfaces.rs	ros-handlers.csv and ros-handlers.hex
 ros-imu.csv	ros-imu	?	-
 ros-vehicle.csv	ros-vehicle	?	-
 rotating-mesh-sweep.csv	rotating-mesh-sweep		rotating-mesh-sweep.csv
