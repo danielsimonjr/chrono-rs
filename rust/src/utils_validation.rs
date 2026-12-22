@@ -28,6 +28,9 @@
 /// Most columns of a data file read by [`Data::parse`].
 pub const MAX_COLUMNS: usize = 4096;
 
+/// Most values of one table (columns × rows), 16 MiB of numbers.
+pub const MAX_VALUES: usize = 1 << 21;
+
 /// The default of `utils::GetValidationDataPath`.
 pub const DEFAULT_VALIDATION_DATA_PATH: &str = "../data/";
 
@@ -106,10 +109,12 @@ pub struct Data {
 
 impl Data {
     /// `ChValidation::CreateData`: columns of equal length with empty headers.
-    /// Rejects an empty list, a list without rows, ragged columns and non-finite values.
+    /// Rejects an empty list, a list without rows, ragged columns, non-finite values and
+    /// more than [`MAX_VALUES`] values.
     pub fn from_columns(columns: Vec<Vec<f64>>) -> Option<Self> {
         let rows = columns.first()?.len();
         if rows == 0
+            || rows.saturating_mul(columns.len()) > MAX_VALUES
             || columns
                 .iter()
                 .any(|c| c.len() != rows || c.iter().any(|v| !v.is_finite()))
@@ -132,7 +137,10 @@ impl Data {
         }
         let headers: Vec<String> = header.split_ascii_whitespace().map(str::to_owned).collect();
         let mut columns = vec![Vec::new(); headers.len()];
-        for line in lines {
+        for (row, line) in lines.enumerate() {
+            if row.saturating_mul(columns.len()) >= MAX_VALUES {
+                return None;
+            }
             let mut values = line.split_ascii_whitespace();
             for column in &mut columns {
                 column.push(values.next()?.parse::<f64>().ok()?);
@@ -300,6 +308,15 @@ mod tests {
             validation_data_file(DEFAULT_VALIDATION_DATA_PATH, "a.txt"),
             "../data/a.txt"
         );
+    }
+
+    #[test]
+    fn large_tables_are_rejected() {
+        // 32 MB of columns grew the Wasm memory by 77 MiB with their copies.
+        assert!(Data::from_columns(vec![vec![0.; MAX_VALUES / 2 + 1]; 2]).is_none());
+        assert!(Data::from_columns(vec![vec![0.; MAX_VALUES / 2]; 2]).is_some());
+        let rows = "0 0\n".repeat(MAX_VALUES / 2 + 1);
+        assert!(Data::parse(&format!("t x\n{rows}")).is_none());
     }
 
     #[test]
