@@ -282,18 +282,6 @@ fn q4(q: Quat) -> String {
     )
 }
 
-/// `ChQuaternion::GetCardanAnglesXYZ` (rad) of a unit quaternion. The roll and yaw come
-/// from `Quat::cardan_xyz`. The pitch is evaluated as the C++ writes it,
-/// `-asin(2 (x z - w y))`, so that a zero pitch prints as `-0` as in the C++ text.
-fn cardan_xyz(q: Quat) -> Option<Vec3> {
-    let angles = q.cardan_xyz()?;
-    Some(Vec3::new(
-        angles.x,
-        -(2. * (q.x * q.z - q.w * q.y)).asin(),
-        angles.z,
-    ))
-}
-
 fn push3(column: &mut Vec<f64>, v: Vec3) {
     column.extend([v.x, v.y, v.z]);
 }
@@ -460,12 +448,12 @@ impl AsciiOutput {
         // Validate every input before touching the buffers.
         let mut angles = Vec::new();
         for b in components.iter().flat_map(|c| &c.bodies) {
-            angles.push(cardan_xyz(b.reference.rot)?);
+            angles.push(b.reference.rot.cardan_xyz()?);
         }
         let mut node_angles = Vec::new();
         for (_, _, s) in &nodes {
             if let NodeState::XyzRot { rot, .. } = s {
-                node_angles.push(cardan_xyz(*rot)?);
+                node_angles.push(rot.cardan_xyz()?);
             }
         }
         let fresh = self.series.is_none();
