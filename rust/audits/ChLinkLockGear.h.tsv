@@ -39,7 +39,7 @@ SetTeethStiffnessTangential(double mstiffness_tang)	183	missing	missing	missing 
 GetTeethStiffness()	187	missing	missing	missing — Compliant teeth are not ported.
 SetTeethDamping(double damping)	192	missing	missing	missing — Compliant teeth are not ported.
 GetTeethDamping()	196	missing	missing	missing — Compliant teeth are not ported.
-GetContactForce()	199	rust/src/physics.rs System::link_reaction multipliers	linkMultipliers	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Multiplier of the X row (react_force.x is its opposite), 1e-9 against the unconverged C++ solver.
+GetContactForce()	199	rust/src/physics.rs System::link_reaction multipliers	linkMultipliers	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Multiplier of the X row (react_force.x is its opposite), 1e-9: an impulse divided by the 1 ms step.
 IntLoadResidual_F(const unsigned int off,	205	missing	missing	missing — Compliant teeth only.
 IntLoadConstraint_C(const unsigned int off,	212	rust/src/joints/marker.rs append	step	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Rigid teeth: the residual of the X row, clamped at the recovery speed.
 IntLoadResidual_CqL(const unsigned int off_L,	220	rust/src/joints/marker.rs append	step	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Rigid teeth: the Jacobian of the X row with rigid markers.

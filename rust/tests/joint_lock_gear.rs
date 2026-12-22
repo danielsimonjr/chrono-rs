@@ -6,8 +6,9 @@
 //! each gear on a
 //! ChLinkLockRevolute to a fixed truss and driven by a torque that changes sign at step 41. The tolerance, declared
 //! before the comparison, is 1e-11 relative to the larger of one and the expected value; the C++ PSOR solver runs 2000
-//! sweeps with tolerance zero. The multiplier of the gear row has 1e-9: the C++ value moves by 4.5e-10 when its solver
-//! runs 20000 sweeps, while every other field moves by less than 1e-13.
+//! sweeps with tolerance zero. The multiplier of the gear row has 1e-9: it is an impulse divided by the step of 1 ms,
+//! so the 1e-12 agreement of the velocities becomes about 1e-9 in the multiplier. The largest gap (5e-10) stays when
+//! both solvers run 20000 sweeps, so it is rounding, not convergence.
 use chrono_rs::{
     joints::{GearSpec, Joint, Solver},
     math::{Frame, Quat, Vec3},

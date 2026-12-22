@@ -1,6 +1,6 @@
 // ChLinkLockGear through Wasm: the table of joint_lock_gear.rs. Tolerance 1e-11 relative to the larger of one and the
-// expected value, and 1e-9 for the multiplier of the gear row, whose C++ value moves by 4.5e-10 when its PSOR solver
-// runs 20000 sweeps instead of 2000.
+// expected value, and 1e-9 for the multiplier of the gear row: an impulse divided by the step of 1 ms, so the 1e-12
+// agreement of the velocities becomes about 1e-9 there (the gap stays when both solvers run 20000 sweeps).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
