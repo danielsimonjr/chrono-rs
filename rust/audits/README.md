@@ -100,12 +100,14 @@ test evidence can still have an implementation.
 | [ChLinePath.h](ChLinePath.h.tsv) | 26 | 4 | 9 | 4 |
 | [ChLinePoly.h](ChLinePoly.h.tsv) | 16 | 2 | 2 | 2 |
 | [ChLineSegment.h](ChLineSegment.h.tsv) | 15 | 4 | 5 | 4 |
+| [ChProperty.h](ChProperty.h.tsv) | 25 | 6 | 6 | 6 |
 | [ChRoundedBox.h](ChRoundedBox.h.tsv) | 25 | 2 | 2 | 2 |
 | [ChRoundedCylinder.h](ChRoundedCylinder.h.tsv) | 22 | 3 | 3 | 3 |
 | [ChSphere.h](ChSphere.h.tsv) | 23 | 6 | 6 | 6 |
 | [ChSurface.h](ChSurface.h.tsv) | 13 | 5 | 5 | 5 |
 | [ChSurfaceNurbs.h](ChSurfaceNurbs.h.tsv) | 20 | 1 | 1 | 1 |
 | [ChTriangle.h](ChTriangle.h.tsv) | 25 | 5 | 5 | 5 |
+| [ChTriangleMesh.h](ChTriangleMesh.h.tsv) | 15 | 3 | 3 | 3 |
 | [ChTriangleMeshConnected.h](ChTriangleMeshConnected.h.tsv) | 62 | 2 | 2 | 2 |
 | [ChTriangleMeshSoup.h](ChTriangleMeshSoup.h.tsv) | 18 | 0 | 0 | 0 |
 | [ChVolume.h](ChVolume.h.tsv) | 13 | 10 | 10 | 10 |
@@ -354,7 +356,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 8519 | 2172 | 2400 | 2176 |
+| **All reviewed declarations** | 8559 | 2181 | 2409 | 2185 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
