@@ -77,7 +77,7 @@ for (let first = 0; first < lines.length; first += 4) {
         mass: m.data, stiffness: k.data, damping: rr.data, jacobian: cq.data, positions, framePosition, frameRotation,
     }, {
         reduction: herting ? "herting" : "craig-bampton", staticCorrection: correction,
-        internalNodesUpdate: correction || kind === 1, automaticGravity: kind === 1, damping,
+        internalNodesUpdate: correction || kind === 1, automaticGravity: kind === 1, damping, compiledQuirks: true,
         modes: { eigenvalues, vectors: columns }, gravity, states,
     });
     const tag = s => `model ${id} ${s}`;
@@ -114,5 +114,26 @@ for (let first = 0; first < lines.length; first += 4) {
         compare(t("full positions"), s.fullPositions, x.fullPositions, tol);
         compare(t("internal speeds"), s.fullVelocities.subarray(6 * nb), x.internalSpeeds, tol);
     });
+}
+// Invalid inputs are rejected: a Herting basis with five modes, a mode of the wrong length and a
+// state of the wrong length.
+{
+    const r = reader(lines[4]);
+    const values = [r.next(), r.next(), r.next(), r.next(), r.next(), r.next(), r.next(), r.next()];
+    assert.equal(values[2], 1);
+    r.vec(); r.vec();
+    const [nb, ni] = [r.next(), r.next(), r.next(), r.next()];
+    const [m, k] = [r.mat(), r.mat()];
+    r.mat(); r.mat(); r.mat(); r.mat();
+    const framePosition = r.vec(), frameRotation = r.vec(), positions = r.vec();
+    const eigenvalues = r.vec(), vectors = r.mat();
+    const columns = Array.from({ length: eigenvalues.length },
+        (_, j) => Array.from({ length: vectors.rows }, (_, i) => vectors.data[i * vectors.cols + j]));
+    const model = { boundaryItems: nb, internalItems: ni, mass: m.data, stiffness: k.data, positions, framePosition, frameRotation };
+    const run = (modes, states = []) => reduceCms(module, model, { reduction: "herting", modes, states });
+    await run({ eigenvalues, vectors: columns });
+    await assert.rejects(run({ eigenvalues: eigenvalues.slice(0, 5), vectors: columns.slice(0, 5) }));
+    await assert.rejects(run({ eigenvalues, vectors: columns.map((c, j) => j ? c : c.slice(1)) }));
+    await assert.rejects(run({ eigenvalues, vectors: columns }, [{ x: [1], v: [0] }]));
 }
 console.log(`modal-cms: 7 reductions, 21 states; worst fraction of the tolerance ${worst.toExponential(3)} (${worstName})`);

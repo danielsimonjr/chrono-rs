@@ -10,8 +10,7 @@
 //! 1e-8 relative is declared for the reduction, the Herting basis and the states (the largest
 //! error measured is 8e-11, on the mass matrix of the free floating beam).
 use chrono_rs::cms::{
-    CmsAssembly, CmsDamping, CmsError, CmsSettings, DampingQuirks, FullModel, Mat, Modes,
-    ReductionType,
+    CmsAssembly, CmsDamping, CmsError, CmsQuirks, CmsSettings, FullModel, Mat, Modes, ReductionType,
 };
 use chrono_rs::math::{Quat, Vec3};
 use chrono_rs::modal_eigen::KrylovSchurSolver;
@@ -150,7 +149,10 @@ fn parse_model(line: &str) -> Input {
         static_correction: correction,
         internal_nodes_update: correction || kind == 1,
         automatic_gravity: kind == 1,
-        quirks: DampingQuirks::default(),
+        // Chrono's Jacobian of the floating frame; no damping input of the fixture is rejected.
+        quirks: CmsQuirks {
+            compiled_quirks: true,
+        },
     };
     let damping = match damping_kind {
         0 => CmsDamping::None,
@@ -491,13 +493,26 @@ fn invalid_inputs_are_rejected() {
 fn damping_quirks() {
     let all = inputs();
     let quirks = |on: bool, s: CmsSettings| CmsSettings {
-        quirks: DampingQuirks {
+        quirks: CmsQuirks {
             compiled_quirks: on,
         },
         ..s
     };
     let floating = &all[5];
     assert_eq!(floating.id, 5);
+    let undamped = CmsAssembly::reduce_with_modes(
+        &floating.model,
+        floating.settings,
+        &CmsDamping::None,
+        floating.modes.clone(),
+    )
+    .unwrap();
+    assert!(undamped
+        .reduced_matrices()
+        .2
+        .data()
+        .iter()
+        .all(|&v| v == 0.));
     let nb6 = 6 * floating.model.boundary_items;
     let n = floating.modes.eigenvalues.len();
     for damping in [
@@ -563,4 +578,157 @@ fn reset_to_the_initial_state() {
     a.reset(false);
     assert_eq!(a.state(), (x0, v0));
     assert_eq!(a.full_state().0, a.initial_state());
+}
+
+// Boundary positions and rotations of the initial state moved by the rigid motion (t, r), with the
+// rotation of boundary item 0 turned by `extra` more (in its own frame), and zero modal coordinates.
+fn moved_state(a: &CmsAssembly, t: Vec3, r: Quat, extra: Quat) -> (Vec<f64>, Vec<f64>) {
+    let nb = a.sizes().0;
+    let (mut x, v) = a.state();
+    let x0 = a.initial_state();
+    for i in 0..nb {
+        let p = r.rotate(Vec3::new(x0[7 * i], x0[7 * i + 1], x0[7 * i + 2])) + t;
+        let mut q = r * Quat::new(x0[7 * i + 3], x0[7 * i + 4], x0[7 * i + 5], x0[7 * i + 6]);
+        if i == 0 {
+            q = q * extra;
+        }
+        x[7 * i..7 * i + 7].copy_from_slice(&[p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+    }
+    (x, v)
+}
+
+// The motion (r, t) in ten equal steps of the rotation angle and of the translation, as a time
+// integrator moves the frame: the residual has other roots far from the initial frame.
+fn steps(r: Quat, t: Vec3) -> Vec<(Quat, Vec3)> {
+    let (axis, angle) = (
+        Vec3::new(r.x, r.y, r.z).normalized(),
+        2. * r.w.clamp(-1., 1.).acos(),
+    );
+    (1..=10)
+        .map(|k| {
+            let s = k as f64 / 10.;
+            (Quat::from_axis_angle(axis, s * angle), t * s)
+        })
+        .collect()
+}
+
+fn shell(compiled_quirks: bool) -> CmsAssembly {
+    let input = inputs().remove(6);
+    assert_eq!(input.kind, 2);
+    let settings = CmsSettings {
+        quirks: CmsQuirks { compiled_quirks },
+        ..input.settings
+    };
+    CmsAssembly::reduce_with_modes(&input.model, settings, &input.damping, input.modes).unwrap()
+}
+
+// A rigid motion of the boundary moves the frame with it and leaves no deformation: F = T F0,
+// e = 0 and the full positions T x0. The iteration stops below 1e-8 |M_red|, which bounds the error
+// of F; 1e-8 relative is declared.
+#[test]
+fn rigid_motion_of_the_shell() {
+    let tol = 1e-8;
+    let mut check = Check::new();
+    for quirks in [false, true] {
+        let mut a = shell(quirks);
+        let f0 = a.initial_frame();
+        let r = Quat::from_axis_angle(Vec3::new(0.3, 0.5, 0.8).normalized(), 2.5);
+        let t = Vec3::new(1., -2., 0.5);
+        let mut x = vec![];
+        for (r, t) in steps(r, t) {
+            let v;
+            (x, v) = moved_state(&a, t, r, Quat::IDENTITY);
+            a.set_state(&x, &v).unwrap();
+            a.update().unwrap();
+        }
+        let (f, _) = a.floating_frame();
+        let p = r.rotate(f0.position) + t;
+        let q = r * f0.rotation;
+        let tag = |s: &str| format!("quirks {quirks} {s}");
+        check.compare(
+            &tag("F position"),
+            &[f.position.x, f.position.y, f.position.z],
+            &[p.x, p.y, p.z],
+            tol,
+        );
+        let sign = if f.rotation.w * q.w < 0. { -1. } else { 1. };
+        let fq = [f.rotation.w, f.rotation.x, f.rotation.y, f.rotation.z].map(|c| sign * c);
+        check.compare(&tag("F rotation"), &fq, &[q.w, q.x, q.y, q.z], tol);
+        let e = a.local_deformations().elastic;
+        let scale = x.iter().fold(0_f64, |s, v| s.max(v.abs()));
+        assert!(e.iter().all(|v| v.abs() <= tol * scale), "{e:?}");
+        a.update_internal_state();
+        let x0 = a.initial_state().to_vec();
+        let full = a.full_state().0;
+        for i in 0..x0.len() / 7 {
+            let p = r.rotate(Vec3::new(x0[7 * i], x0[7 * i + 1], x0[7 * i + 2])) + t;
+            check.compare(
+                &tag("full positions"),
+                &full[7 * i..7 * i + 3],
+                &[p.x, p.y, p.z],
+                tol,
+            );
+        }
+    }
+    eprintln!(
+        "worst fraction of the tolerance {:.3e} ({})",
+        check.worst, check.name
+    );
+}
+
+// Chrono's iteration diverges for a rigid rotation of the shell by 0.3 rad in one step (its full
+// increments overshoot in the nearly singular rotational block) and accepts the diverged frame;
+// the default iteration finds F = T F0 with zero deformation. Larger single steps reach another
+// root of the residual, so the rigid motion above is taken in steps.
+#[test]
+fn rigid_rotation_of_the_shell_in_one_step() {
+    let r = Quat::from_axis_angle(Vec3::new(0.3, 0.5, 0.8).normalized(), 0.3);
+    let t = Vec3::new(1., -2., 0.5);
+    let mut chrono = shell(true);
+    let (x, v) = moved_state(&chrono, t, r, Quat::IDENTITY);
+    chrono.set_state(&x, &v).unwrap();
+    let threshold = 1e-8 * chrono.reduced_matrices().0.norm();
+    let norm = |v: &[f64]| v.iter().map(|x| x * x).sum::<f64>().sqrt();
+    assert!(norm(chrono.floating_frame().1) > 1e6 * threshold);
+    let mut a = shell(false);
+    let f0 = a.initial_frame();
+    a.set_state(&x, &v).unwrap();
+    let (f, residual) = a.floating_frame();
+    assert!(norm(residual) < threshold);
+    let p = r.rotate(f0.position) + t;
+    let tol = 1e-8;
+    let mut check = Check::new();
+    check.compare(
+        "F position",
+        &[f.position.x, f.position.y, f.position.z],
+        &[p.x, p.y, p.z],
+        tol,
+    );
+    let e = a.local_deformations().elastic;
+    assert!(e.iter().all(|v| v.abs() <= tol), "{e:?}");
+}
+
+// A large elastic rotation of one boundary node, reached in steps: the default iteration
+// converges at every step. An iteration that does not converge is an error and leaves the state.
+#[test]
+fn large_boundary_rotation_of_the_shell() {
+    let r = Quat::from_axis_angle(Vec3::new(0.3, 0.5, 0.8).normalized(), 2.5);
+    let t = Vec3::new(1., -2., 0.5);
+    let axis = Vec3::new(1., 0.2, -0.4).normalized();
+    let mut a = shell(false);
+    let threshold = 1e-8 * a.reduced_matrices().0.norm();
+    for (k, (r, t)) in steps(r, t).into_iter().enumerate() {
+        let extra = Quat::from_axis_angle(axis, 0.12 * (k + 1) as f64);
+        let (x, v) = moved_state(&a, t, r, extra);
+        a.set_state(&x, &v).unwrap();
+        let residual = a.floating_frame().1;
+        assert!(residual.iter().map(|v| v * v).sum::<f64>().sqrt() < threshold);
+    }
+    let before = (a.state(), a.floating_frame().0);
+    let (mut x, v) = a.state();
+    // A boundary node far away: no frame satisfies the residual within 50 increments.
+    x[0] += 1e9;
+    let result = a.set_state(&x, &v);
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!((a.state(), a.floating_frame().0), before);
 }

@@ -17,9 +17,7 @@
 //! forces, Psi, M_red, K_red, the modal M, K, R, and the full positions and velocities.
 use super::geometry::DATA;
 use crate::{
-    cms::{
-        CmsAssembly, CmsDamping, CmsSettings, DampingQuirks, FullModel, Mat, Modes, ReductionType,
-    },
+    cms::{CmsAssembly, CmsDamping, CmsQuirks, CmsSettings, FullModel, Mat, Modes, ReductionType},
     math::{Quat, Vec3},
 };
 
@@ -29,8 +27,10 @@ const MAX_STATES: usize = 100;
 
 fn reduce_and_replay(input: &[f64], sizes: [usize; 6], flags: u32) -> Option<Vec<f64>> {
     let [nb, ni, ncb, nci, num_modes, states] = sizes;
-    if nb + ni > MAX_ITEMS
-        || ncb + nci > MAX_CONSTRAINTS
+    if nb > MAX_ITEMS
+        || ni > MAX_ITEMS - nb
+        || ncb > MAX_CONSTRAINTS
+        || nci > MAX_CONSTRAINTS - ncb
         || states > MAX_STATES
         || num_modes > 6 * (nb + ni)
     {
@@ -70,7 +70,7 @@ fn reduce_and_replay(input: &[f64], sizes: [usize; 6], flags: u32) -> Option<Vec
         static_correction: flags & 2 != 0,
         internal_nodes_update: flags & 4 != 0,
         automatic_gravity: flags & 8 != 0,
-        quirks: DampingQuirks {
+        quirks: CmsQuirks {
             compiled_quirks: flags & 16 != 0,
         },
     };
@@ -191,7 +191,7 @@ fn reduce_and_replay(input: &[f64], sizes: [usize; 6], flags: u32) -> Option<Vec
 
 /// Reduce the model on DATA and replay its reduced states; replace DATA by the results. `flags`:
 /// 1 Herting, 2 static correction, 4 update of the internal nodes, 8 automatic gravity,
-/// 16 compiled quirks. Returns the number of results, or zero for invalid input or a failed
+/// 16 compiled quirks (damping inputs and the floating frame iteration of Chrono). Returns the number of results, or zero for invalid input or a failed
 /// reduction.
 #[no_mangle]
 pub extern "C" fn cms_reduce(

@@ -7,7 +7,7 @@
 //! frame) and 7 position coordinates (position, unit quaternion WXYZ). The rows of the constraint
 //! Jacobian hold the boundary constraints first, then the internal ones. SI units.
 use super::{
-    damping::{CmsDamping, DampingQuirks},
+    damping::{CmsDamping, CmsQuirks},
     matrix::Mat,
 };
 use crate::{
@@ -42,6 +42,8 @@ pub enum CmsError {
     Singular,
     /// The eigenvalue solver failed.
     Modes(ModalError),
+    /// The Newton iteration of the floating frame did not converge in 10 increments.
+    NotConverged,
 }
 
 /// Full model of the assembly: the inputs of `DoModalReduction(full_M, full_K, full_Cq, ...)`.
@@ -76,7 +78,7 @@ pub struct CmsSettings {
     pub internal_nodes_update: bool,
     /// Gravity on all items in the reduced state (`SetModalAutomaticGravity`).
     pub automatic_gravity: bool,
-    pub quirks: DampingQuirks,
+    pub quirks: CmsQuirks,
 }
 
 /// Undamped modes of the reduction: eigenvalues `-w²` and the position parts of the eigenvectors.
@@ -160,6 +162,25 @@ fn quat(x: &[f64]) -> Quat {
 
 fn put(v: &mut [f64], at: usize, x: Vec3) {
     v[at..at + 3].copy_from_slice(&[x.x, x.y, x.z]);
+}
+
+fn norm(v: &[f64]) -> f64 {
+    v.iter().map(|x| x * x).sum::<f64>().sqrt()
+}
+
+// Inverse right Jacobian of SO(3) at the rotation vector p: d log(R exp(d)) = J⁻¹ d.
+fn inverse_right_jacobian(p: Vec3) -> M3 {
+    let t = p.norm();
+    let k = star(p);
+    let k2 = k.mul(&k);
+    // 1/t² - (1 + cos t) / (2 t sin t), with its series below 1e-4.
+    let c = if t < 1e-4 {
+        1. / 12. + t * t / 720.
+    } else {
+        1. / (t * t) - (1. + t.cos()) / (2. * t * t.sin())
+    };
+    let j = Mat::identity(3).add(&k.scale(0.5)).add(&k2.scale(c));
+    [0, 1, 2].map(|a| [0, 1, 2].map(|b| j.get(a, b)))
 }
 
 // Rotation vector of a unit quaternion by angle and axis (ChQuaternion::GetAngleAxis).
@@ -665,15 +686,34 @@ impl CmsAssembly {
         v
     }
 
+    // Newton iteration for C_F = 0 (UpdateFloatingFrameOfReference): at most 10 full increments,
+    // stop below 1e-8 |M_red|. Chrono's Jacobian -U0ᵀ M_red U P_Fᵀ takes the rotation rows of the
+    // boundary modes as the derivative of the elastic rotations, which is exact only for zero
+    // elastic rotation, and its full increments overshoot when the rotational block is nearly
+    // singular, as for a flat shell; the iteration then diverges or stops unconverged. By default
+    // the rotation rows are multiplied by the inverse right Jacobian of SO(3) at the elastic
+    // rotation (the exact derivative), each increment is halved until the residual decreases, up
+    // to 50 increments are taken, and an iteration that does not converge is an error;
+    // `compiled_quirks` keeps Chrono's iteration and accepts its last iterate.
     fn update_floating_frame(&mut self) -> Result<(), CmsError> {
         if self.tol_cf == 0. {
             self.tol_cf = 1e-8 * self.m_red.norm();
         }
+        let quirks = self.settings.quirks.compiled_quirks;
+        let saved = (self.f, self.p_f.clone(), self.res_cf.clone());
         let mut iterations = 0;
         let mut converged = false;
-        while !converged && iterations < 10 {
-            let c = self.frame_residual();
-            let u = self.boundary_modes();
+        let max_iterations = if quirks { 10 } else { 50 };
+        while !converged && iterations < max_iterations {
+            let (c, e) = self.frame_residual_and_elastic();
+            let mut u = self.boundary_modes();
+            if !quirks {
+                for i in 0..self.nb {
+                    let j = inverse_right_jacobian(vec3(&e[6 * i + 3..]));
+                    let rows = u.block(6 * i + 3, 0, 3, 6);
+                    u.set_block(6 * i + 3, 0, &m3(&j).mul(&rows));
+                }
+            }
             let jac = self
                 .u0
                 .tr_mul(&self.m_red.mul(&u))
@@ -681,11 +721,23 @@ impl CmsAssembly {
                 .scale(-1.);
             let rhs = Mat::from_rows(6, 1, &c.iter().map(|v| -v).collect::<Vec<_>>())
                 .ok_or(CmsError::InvalidInput)?;
-            let delta = jac.solve(&rhs).ok_or(CmsError::Singular)?;
+            converged = norm(&c) < self.tol_cf;
+            let Some(delta) = jac.solve(&rhs) else {
+                (self.f, self.p_f, self.res_cf) = saved;
+                return Err(CmsError::Singular);
+            };
             let d = delta.data();
-            self.f.position += vec3(d);
-            self.f.rotation = self.f.rotation * from_rot_vec(vec3(&d[3..]));
-            converged = c.iter().map(|v| v * v).sum::<f64>().sqrt() < self.tol_cf;
+            let start = self.f;
+            let mut step = 1.;
+            loop {
+                self.f.position = start.position + vec3(d) * step;
+                self.f.rotation = start.rotation * from_rot_vec(vec3(&d[3..]) * step);
+                // Backtrack until the residual decreases (not in Chrono).
+                if quirks || step < 1e-3 || norm(&self.frame_residual()) < norm(&c) {
+                    break;
+                }
+                step *= 0.5;
+            }
             iterations += 1;
         }
         // The frame velocity uses the rotation matrix of the last residual, before the last increment.
@@ -694,18 +746,29 @@ impl CmsAssembly {
         self.f.velocity = vec3(&vel);
         self.f.angular_velocity = vec3(&vel[3..]);
         self.res_cf = self.frame_residual();
-        if self.res_cf.iter().all(|v| v.is_finite()) && self.f.rotation.is_finite() {
+        let finite = self.res_cf.iter().all(|v| v.is_finite()) && self.f.rotation.is_finite();
+        let accepted = converged || quirks;
+        if finite && accepted {
             Ok(())
         } else {
-            Err(CmsError::Singular)
+            (self.f, self.p_f, self.res_cf) = saved;
+            Err(if finite {
+                CmsError::NotConverged
+            } else {
+                CmsError::Singular
+            })
         }
     }
 
     // C_F = U0ᵀ M_red e, with the transformation matrices of the current frame.
     fn frame_residual(&mut self) -> Vec<f64> {
+        self.frame_residual_and_elastic().0
+    }
+
+    fn frame_residual_and_elastic(&mut self) -> (Vec<f64>, Vec<f64>) {
         self.p_f = self.frame_matrix();
         let e = self.local_deformations().elastic;
-        self.u0.tr_mul_vec(&self.m_red.mul_vec(&e))
+        (self.u0.tr_mul_vec(&self.m_red.mul_vec(&e)), e)
     }
 
     /// Local deformations of the reduced state (`GetLocalDeformations`).

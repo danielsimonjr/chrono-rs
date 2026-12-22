@@ -9,7 +9,7 @@ mod damping;
 mod matrix;
 mod reduction;
 
-pub use damping::{CmsDamping, DampingQuirks};
+pub use damping::{CmsDamping, CmsQuirks};
 pub use matrix::Mat;
 pub use reduction::{
     CmsAssembly, CmsError, CmsSettings, FloatingFrame, FullModel, LocalDeformations, Modes,

@@ -29,15 +29,17 @@ pub enum CmsDamping {
     Custom { reduced: Vec<f64> },
 }
 
-/// Options for the defects of the compiled damping models.
+/// Options for the defects of compiled Chrono in the damping models and the floating frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DampingQuirks {
+pub struct CmsQuirks {
     /// Reject the inputs on which Chrono reads past its vectors: an empty list of damping factors
     /// (ChCmsDamping.cpp reads the factor at index -1) and the factors with a static correction
     /// mode (the frequencies have one entry less than the factors), and the reduction of a full
     /// damping matrix with internal constraints (ChCmsDamping.h multiplies it with all rows of
     /// `Psi`, the multipliers included). Without it, the missing factor and the static correction
     /// mode get zero damping, and the reduction uses the rows of the velocity coordinates.
+    /// Keep also Chrono's Jacobian of the floating frame iteration and accept its last iterate
+    /// without convergence (see [crate::cms::CmsAssembly::update]).
     pub compiled_quirks: bool,
 }
 
@@ -53,7 +55,7 @@ impl CmsDamping {
         psi: &Mat,
         velocity_rows: usize,
         frequencies: &[f64],
-        quirks: DampingQuirks,
+        quirks: CmsQuirks,
     ) -> Option<Mat> {
         let n = m.rows();
         let modal = n - boundary;

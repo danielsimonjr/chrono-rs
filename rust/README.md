@@ -1925,9 +1925,13 @@ matrices with corotation and gyroscopic terms, and the full state
 recovered from the reduced one. `compiledQuirks` rejects the damping
 inputs on which Chrono reads past its vectors; `reset(true)` keeps
 Chrono's `SetFullStateReset`, which does nothing in the reduced state.
-Chrono's Newton iteration for the floating frame uses rigid-body modes as
-its Jacobian, which diverges when boundary rotations are large; the
-port keeps that iteration.
+Chrono's Newton iteration for the floating frame takes the rigid-body
+modes as its Jacobian and full increments; for the shell it diverges
+even for a rigid rotation of 0.3 rad. By default the port uses the exact
+Jacobian, halves increments until the residual decreases and reports an
+unconverged frame as an error; `compiledQuirks` keeps Chrono's iteration.
+The residual has other roots: move the boundary in steps, as an
+integrator does.
 
 ### Damped modes by Krylov-Schur
 
