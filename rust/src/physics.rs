@@ -9,8 +9,11 @@ mod collision_bounds;
 mod contact;
 mod contact_work;
 mod hydraulic_implicit;
+pub use hydraulic_implicit::HydraulicMarkers;
+mod callbacks;
 mod impact;
 mod proximity;
+pub use callbacks::{BroadphaseCallback, NarrowphaseCallback};
 mod ray;
 pub use ray::{RayFilter, RayHit};
 mod mesh_step;
@@ -695,6 +698,7 @@ pub struct System {
     next: Vec<Body>,
     sweep: Sweep,
     proximity: proximity::Proximities,
+    callbacks: callbacks::Callbacks,
     hits: Vec<Hit>,
     contact_loads: Vec<ContactLoad>,
     contact_moments: Vec<contact::Moments>,
@@ -749,6 +753,7 @@ impl System {
             next: Vec::new(),
             sweep: Sweep::default(),
             proximity: proximity::Proximities::default(),
+            callbacks: callbacks::Callbacks::default(),
             hits: Vec::new(),
             contact_loads: Vec::new(),
             contact_moments: Vec::new(),
@@ -1528,7 +1533,8 @@ impl System {
         apply: impl FnOnce(&mut [Body]),
         shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
     ) -> Result<(), Error> {
-        self.step_selected(dt, apply, shafts, |_| Ok(()))
+        let callbacks = self.callbacks.clone();
+        self.step_selected(dt, apply, shafts, |hits| callbacks.apply(hits))
     }
 
     /// Advance using per-step vetoes for rigid contacts. Call `pair` on
@@ -1536,6 +1542,7 @@ impl System {
     /// `point` on each witness of accepted pairs. Returning false excludes
     /// the corresponding reactions, without dropping manifold history.
     /// Pairs with no geometric witness do not invoke either callback.
+    /// These per-step filters replace registered callbacks for this step.
     pub fn step_filtered(
         &mut self,
         dt: f64,
@@ -1866,6 +1873,8 @@ impl System {
 }
 
 mod checkpoint;
+mod distance;
+pub use distance::DistanceRow;
 mod explicit;
 mod residuals;
 mod solve;

@@ -1,9 +1,9 @@
-//! ChLinkMateGeneric and ChLinkMotorRotation rows for displaced markers and archived solvers.
+//! ChLinkMateGeneric, ChLinkRevolute and ChLinkMotorRotation rows for displaced markers and archived solvers.
 //! Speed and angle motors contribute six rows. Torque drives and hinges use five.
 //! A moving carrier contributes to every incident link, so its reaction
 //! changes the velocity seen by the next link.
 
-use super::{Link, SystemSolver};
+use super::{Formulation, Link, SystemSolver};
 use crate::{
     math::{Frame, Quat, Vec3, Wrench},
     physics::Body,
@@ -57,6 +57,23 @@ impl Link {
         let arm_a = p.rotation.rotate(self.local[0].position);
         let arm_b = q.rotation.rotate(self.local[1].position);
         let gap = (p.position + arm_a) - (q.position + arm_b);
+        let scale = first.velocity.norm().max(second.velocity.norm()).max(1.);
+        if !scale.is_finite() {
+            return None;
+        }
+        if self.formulation == Formulation::Revolute {
+            // ChLinkRevolute differentiates p2 - p1 in fixed world axes.
+            let relative = (first.velocity + first.angular_velocity.cross(arm_a))
+                - (second.velocity + second.angular_velocity.cross(arm_b));
+            for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+                let bias = gap.dot(axis) / dt;
+                let residual = relative.dot(axis) + bias.clamp(-recovery, recovery);
+                if !bias.is_finite() || !residual.is_finite() || residual.abs() > 1e-10 * scale {
+                    return None;
+                }
+            }
+            return Some(());
+        }
         // Differentiating the gap in marker 2's rotating axes adds
         // omega_2 cross gap to the second marker's point velocity.
         let v1 = first.velocity + first.angular_velocity.cross(arm_a);
@@ -64,8 +81,7 @@ impl Link {
         let local = (q.rotation * self.local[1].rotation).conjugate();
         let rate = local.rotate(v1 - v2);
         let c = local.rotate(gap) / dt;
-        let scale = first.velocity.norm().max(second.velocity.norm()).max(1.);
-        if !rate.is_finite() || !c.is_finite() || !scale.is_finite() {
+        if !rate.is_finite() || !c.is_finite() {
             return None;
         }
         // The markers start coincident along the common fixed axis. A
@@ -259,7 +275,11 @@ impl Anchor {
         let local_a = bodies[first].orientation.conjugate();
         let local_b = bodies[second].orientation.conjugate();
         let arm_a = self.link.local[0].position;
-        let arm_b = self.link.local[1].position + local_b.rotate(error);
+        let direct = self.link.formulation == Formulation::Revolute;
+        let mut arm_b = self.link.local[1].position;
+        if !direct {
+            arm_b += local_b.rotate(error);
+        }
         let axes = [Vec3::X, Vec3::Y, Vec3::Z];
         let correction = |c: f64| (c / dt).clamp(-recovery, recovery);
         let capacity = if bodies[first].fixed || bodies[second].fixed {
@@ -268,7 +288,12 @@ impl Anchor {
             12
         };
         for axis in axes {
-            let n = b.rotation.rotate(axis);
+            // The direct hinge uses world XYZ components of p2 - p1.
+            let n = if direct {
+                -axis
+            } else {
+                b.rotation.rotate(axis)
+            };
             let mut jac = Vec::with_capacity(capacity);
             if !bodies[first].fixed {
                 append_block(&mut jac, offsets[first], n, arm_a.cross(local_a.rotate(n)));
@@ -284,7 +309,18 @@ impl Anchor {
             rows.push(Constraint::bilateral(jac, correction(error.dot(n))));
         }
         for &axis in &axes[..self.width() - 3] {
-            let w = b.rotation.rotate(project(q, axis));
+            let (w, bias) = if direct {
+                // Dot constraints X1·Z2 and Y1·Z2. Their derivatives are
+                // (omega1 - omega2)·(axis1 × Z2).
+                let u = a.rotation.rotate(axis);
+                let z = b.rotation.rotate(Vec3::Z);
+                (u.cross(z), correction(u.dot(z)))
+            } else {
+                (
+                    b.rotation.rotate(project(q, axis)),
+                    correction(q.vector().dot(axis)) - 0.5 * command.rate * axis.z,
+                )
+            };
             let mut jac = Vec::with_capacity(capacity);
             if !bodies[first].fixed {
                 append_block(&mut jac, offsets[first], Vec3::ZERO, local_a.rotate(w));
@@ -292,7 +328,6 @@ impl Anchor {
             if !bodies[second].fixed {
                 append_block(&mut jac, offsets[second], Vec3::ZERO, -local_b.rotate(w));
             }
-            let bias = correction(q.vector().dot(axis)) - 0.5 * command.rate * axis.z;
             rows.push(Constraint::bilateral(jac, bias));
         }
 
@@ -381,6 +416,20 @@ impl Anchor {
         // ChLinkMate scatters its reaction in the updated second marker,
         // including the moment of the force due to the remaining gap.
         let (a, b, q) = self.markers(bodies, command.outgoing);
+        if self.link.formulation == Formulation::Revolute {
+            // IntStateScatterReactions reports the wrench on body 2
+            // about joint frame 2. Its own application point was used
+            // for the Jacobian, so the residual gap adds no moment.
+            let local = b.rotation.conjugate();
+            let force =
+                local.rotate(Vec3::new(rows[0].lambda, rows[1].lambda, rows[2].lambda)) / dt;
+            let axes = a
+                .rotation
+                .rotate(Vec3::new(rows[3].lambda, rows[4].lambda, 0.));
+            let torque = Vec3::Z.cross(local.rotate(axes)) / dt;
+            self.reaction = Wrench { force, torque };
+            return (force.is_finite() && torque.is_finite()).then_some(());
+        }
         let gap = b.rotation.conjugate().rotate(a.position - b.position);
         // GetReaction2 uses minus the multipliers, including the moment
         // arm caused by a residual gap. Passive mates omit the Rz row.

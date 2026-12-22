@@ -1091,6 +1091,24 @@ pub extern "C" fn accumulate_force(
 }
 
 #[no_mangle]
+pub extern "C" fn accumulate_frame_force(
+    id: usize,
+    slot: usize,
+    fx: f64,
+    fy: f64,
+    fz: f64,
+    px: f64,
+    py: f64,
+    pz: f64,
+) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        world.body_mut(id).is_some_and(|body| {
+            body.accumulate_frame_force(slot, Vec3::new(fx, fy, fz), Vec3::new(px, py, pz))
+        })
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn accumulate_torque(
     id: usize,
     slot: usize,
@@ -1415,14 +1433,17 @@ fn write_hit(out: &mut Vec<f64>, hit: &crate::physics::Hit) {
 
 /// Recheck the full geometry and time after JS callbacks. The buffer
 /// contains one 13-scalar record per contact followed by the mask vector.
+/// Registered callbacks can append 11 replacement scalars per witness.
 #[no_mangle]
 pub extern "C" fn step_filtered(dt: f64, time: f64, count: usize) -> bool {
     WORLD.with_borrow_mut(|world| {
         DATA.with_borrow(|data| {
-            if world.time() != time || count.checked_mul(14) != Some(data.len()) {
+            let editing = count.checked_mul(25) == Some(data.len());
+            if world.time() != time || (!editing && count.checked_mul(14) != Some(data.len())) {
                 return false;
             }
-            let (points, mask) = data.split_at(count * 13);
+            let (points, rest) = data.split_at(count * 13);
+            let (mask, edits) = rest.split_at(count);
             if !mask.iter().all(|&m| m == 0. || m == 1.) {
                 return false;
             }
@@ -1439,6 +1460,25 @@ pub extern "C" fn step_filtered(dt: f64, time: f64, count: usize) -> bool {
                                 .all(|(hit, point)| hit_record(hit) == *point)
                         {
                             return Err(crate::physics::Error::InvalidStep);
+                        }
+                        if editing {
+                            for ((hit, keep), row) in
+                                hits.iter_mut().zip(mask).zip(edits.as_chunks::<11>().0)
+                            {
+                                if *keep == 0. {
+                                    continue;
+                                }
+                                let vec = |i: usize| Vec3::new(row[i], row[i + 1], row[i + 2]);
+                                if !hit.set_edited_contact(crate::geometry::Contact {
+                                    depth: row[0],
+                                    effective_radius: row[1],
+                                    normal: vec(2),
+                                    point_a: vec(5),
+                                    point_b: vec(8),
+                                }) {
+                                    return Err(crate::physics::Error::InvalidBody);
+                                }
+                            }
                         }
                         let mut decisions = mask.iter();
                         hits.retain(|_| decisions.next() == Some(&1.));

@@ -16,7 +16,8 @@ pub use components::{
     m113_components, AxialLoad, M113Components, M113Idler, M113Side, M113Suspension, M113Travel,
 };
 pub use drive::{
-    M113Chassis, M113Track, M113TrackPair, ShoeLoad, ShoeState, TrackBelt, TrackState,
+    M113Carrier, M113Chassis, M113Track, M113TrackPair, M113Wheel, M113WheelMounts, ShoeLoad,
+    ShoeState, TrackBelt, TrackState,
 };
 pub use simple::{brake_inputs, simple_split};
 pub use single_pin::{

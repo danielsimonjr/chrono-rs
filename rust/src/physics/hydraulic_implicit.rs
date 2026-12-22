@@ -4,6 +4,7 @@
 mod anchors;
 mod linearized;
 use super::{applied::Applied, Body, Error, Mount, Quat, State, System, Vec3};
+pub use anchors::HydraulicMarkers;
 
 fn components(state: State) -> [f64; 4] {
     let [a, b, c] = state.pressure;
@@ -200,7 +201,8 @@ impl System {
 
     /// World reaction on body A about its joint anchor, indexed by the
     /// zero-based position in [Self::joints]. Available only after a successful
-    /// [Self::step_implicit_hydraulics] or [Self::step_linearized_hydraulics]
+    /// [Self::step_implicit_hydraulics], [Self::step_linearized_hydraulics],
+    /// [Self::step_sparse_qr_hydraulics] or [Self::step_marker_hydraulics]
     /// until another step or checkpoint restore.
     pub fn hydraulic_joint_reaction(&self, id: usize) -> Option<crate::joints::JointReaction> {
         let (joint, reaction) = self.hydraulic_reactions.get(id)?;

@@ -3,7 +3,9 @@
 # C++ M113 single-pin rigs. Reuse the actual ChTrackAssemblySinglePin
 # assembly fixture and the original analytic callback, with the gear,
 # shaft constraint and pin joints used by ChSprocket and ChTrackShoeSinglePin.
-# No road wheels, suspension or bending springs. The first two runs use a fixed chassis.
+# No bending springs. The first two runs use a fixed chassis.
+# Pass --wheels as third argument to generate only wheels.csv on locked arms.
+# Pass --suspension for suspension.csv with dynamic arm and idler carriers.
 # cpp.csv uses a free chain without gravity or terrain.
 # Output side,step,time,count,shaft speed,gear angle,gear speed,gear force xz,
 # gear torque y,chassis force xz,then for each sampled shoe (0,1,4,last)
@@ -18,6 +20,14 @@
 # contacts, gear center XZ, velocity XZ, angle, speed, shaft speed, gear force XZ,
 # torque Y about incoming gear center, bearing reaction XZ. For shoes 0 and 49:
 # position XZ, velocity XZ, speed Y, tension.
+# wheels.csv uses the same first 75 columns (including total sprocket-only count).
+# Append, for each side, five road wheels then the idler. Per wheel: contacts,
+# position XZ, velocity XZ, angle, speed, force XZ, torque Y about incoming
+# center, chassis bearing reaction XZ.
+# suspension.csv follows wheels.csv but the bearing reaction acts on each
+# carrier. Append per carrier: XZ position and velocity, pitch from initial
+# orientation and speed, torsion spring torque, shock or tensioner length,
+# extension rate and force, pivot or prismatic reaction XZ on the chassis.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -49,9 +59,12 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_vehicle/ChSubsysDefs.h"
 #include "chrono/physics/ChJoint.h"
 #include "chrono/physics/ChLinkLock.h"
+#include "chrono/physics/ChLinkRSDA.h"
+#include "chrono/physics/ChLinkTSDA.h"
 #include "chrono/physics/ChShaftBodyConstraint.h"
 #include "chrono/physics/ChSystemSMC.h"
 #include "chrono/solver/ChDirectSolverLS.h"
+#include "chrono/multicore_math/utility.h"
 using namespace chrono;
 using chrono::vehicle::TerrainForces;
 
@@ -94,6 +107,18 @@ sed -n '/^void ChTrackAssembly::Synchronize(double time, double braking, const T
     "$vehicle/ChTrackAssembly.cpp" >> "$tmp/reference.cpp"
 sed -n '/^class SprocketSinglePinContactCB :/,/^ChSprocketSinglePin::ChSprocketSinglePin(/{ /^ChSprocketSinglePin::ChSprocketSinglePin(/!p; }' \
     "$vehicle/sprocket/ChSprocketSinglePin.cpp" >> "$tmp/reference.cpp"
+# Extract the original double-precision PRIMS test with its dependencies.
+echo 'namespace chrono {' >> "$tmp/reference.cpp"
+sed -n '/^inline uint snap_to_box(/,/^}/p' \
+    "$root/src/chrono/collision/multicore/ChCollisionUtils.h" >> "$tmp/reference.cpp"
+sed -n '/^static real edge_radius/p; /^bool box_sphere(/,/^}/p' \
+    "$root/src/chrono/collision/multicore/ChNarrowphasePRIMS.cpp" >> "$tmp/reference.cpp"
+echo '} // namespace chrono' >> "$tmp/reference.cpp"
+# Actual M113 spring, shock and tensioner force functors.
+m113="$root/src/chrono_models/vehicle/m113"
+sed -n '/^class M113_SpringTorque :/,/^};/p; /^class M113_ShockForce :/,/^};/p' \
+    "$m113/M113_Suspension.cpp" >> "$tmp/reference.cpp"
+sed -n '/^class M113_TensionerForce :/,/^};/p' "$m113/M113_Idler.cpp" >> "$tmp/reference.cpp"
 cat >> "$tmp/reference.cpp" <<'CPP'
 void xz(ChVector3d p) { std::cout << ',' << p.x() << ',' << p.z(); }
 // External terrain. Sample four corners of the M113 lower pad (0.11 by
@@ -288,8 +313,156 @@ void run(int side, const char* file, bool belt) {
     }
     if (!belt && (sys.GetNumContacts()!=6 || axle->GetPosDt()<=0)) throw std::runtime_error("no reversal");
 }
-// Report the contact count of each gear. All contacts come from the two
-// analytic sprocket callbacks. The belt loads are external forces.
+// ChTranslationalDamperSuspension::Construct and ChTranslationalIdler::Construct
+// in nominal pose. The carrier body's initial rotation defines its local inertia.
+struct Carrier {
+    std::shared_ptr<ChBody> body;
+    std::shared_ptr<ChLinkLock> joint;
+    std::shared_ptr<ChLinkRSDA> spring;
+    std::shared_ptr<ChLinkTSDA> axial;
+    ChQuaterniond initial;
+    void mount(Rig& sys, const std::shared_ptr<ChBody>& chassis, ChVector3d base, int k) {
+        body=std::make_shared<ChBody>();
+        double sign=base.y()>0 ? 1 : -1;
+        if(k==5){
+            body->SetMass(10.);
+            body->SetInertiaXX({.04,.04,.04});
+            body->SetPos(base+ChVector3d(0,-.1*sign,0));
+            sys.AddBody(body);
+            auto guide=std::make_shared<ChLinkLockPrismatic>();
+            auto anchor=base+ChVector3d(0,-.2*sign,0);
+            guide->Initialize(chassis,body,ChFramed(anchor,QuatFromAngleY(CH_PI_2)));
+            joint=guide;
+            sys.AddLink(joint);
+            axial=std::make_shared<ChLinkTSDA>();
+            axial->Initialize(chassis,body,false,anchor+ChVector3d(.5,0,0),anchor);
+            axial->RegisterForceFunctor(std::make_shared<M113_TensionerForce>(1e6,1.4e4,2e4));
+            axial->SetRestLength(.75);
+            sys.AddLink(axial);
+        } else {
+            auto p=[&](double x,double z){return base+ChVector3d(x,-.12*sign,z);};
+            ChVector3d u=(p(0,0)-p(.288,.134)).GetNormalized();
+            ChVector3d w=Vcross(u,VECT_Y).GetNormalized();
+            ChMatrix33<> rot;
+            rot.SetFromDirectionAxes(u,Vcross(w,u),w);
+            body->SetMass(75.26);
+            body->SetInertiaXX({.37,.77,.77});
+            body->SetPos(p(.144,.067));
+            body->SetRot(rot);
+            sys.AddBody(body);
+            auto pivot=ChFramed(p(.288,.134),QuatFromAngleX(-CH_PI_2));
+            auto bearing=std::make_shared<ChLinkLockRevolute>();
+            bearing->Initialize(chassis,body,pivot);
+            joint=bearing;
+            sys.AddLink(joint);
+            spring=std::make_shared<ChLinkRSDA>();
+            spring->Initialize(chassis,body,pivot);
+            spring->SetRestAngle(0.);
+            spring->RegisterTorqueFunctor(std::make_shared<M113_SpringTorque>(2.5e4,5e2,-1e4));
+            sys.AddLink(spring);
+            if(k==0 || k==1 || k==4) {
+                axial=std::make_shared<ChLinkTSDA>();
+                axial->Initialize(chassis,body,false,p(-.3,.3),p(.184,-.106));
+                axial->RegisterForceFunctor(std::make_shared<M113_ShockForce>(1e2));
+                sys.AddLink(axial);
+            }
+        }
+        initial=body->GetRot();
+    }
+    void report() const {
+        xz(body->GetPos());
+        xz(body->GetPosDt());
+        auto q=body->GetRot()*initial.GetConjugate();
+        std::cout << ',' << 2*std::atan2(q.e2(),q.e0()) << ',' << body->GetAngVelLocal().y()
+                  << ',' << (spring ? spring->GetTorque() : 0.);
+        if(axial)
+            std::cout << ',' << axial->GetLength() << ',' << axial->GetVelocity() << ',' << axial->GetForce();
+        else
+            std::cout << ",0,0,0";
+        xz(joint->GetFrame1Abs().TransformDirectionLocalToParent(joint->GetReaction1().force));
+    }
+};
+
+// Two lateral bands per ChDoubleTrackWheel. Resolve the planar cross-section
+// at each band's center using Chrono PRIMS against M113 box_top. Y is inside
+// the box, so all directions and gaps are radial in XZ. This sampling choice
+// does not use Bullet's finite cylinder contact manifold.
+struct Wheels : ChSystem::CustomCollisionCallback {
+    ChTrackAssembly& track;
+    std::shared_ptr<ChBody> body[6];
+    std::shared_ptr<ChLinkLockRevolute> bearing[6];
+    Carrier carriers[6];
+    int contacts[6]={};
+    std::shared_ptr<ChContactMaterial> pad, rubber;
+    Wheels(ChTrackAssembly& track, Rig& sys, const std::shared_ptr<ChBody>& chassis, int side, bool suspended) : track(track) {
+        ChContactMaterialData m;
+        m.Y=1e7f;
+        m.cr=.75f;
+        m.mu=.8f;
+        pad=m.CreateMaterial(ChContactMethod::SMC);
+        m.mu=.4f;
+        rubber=m.CreateMaterial(ChContactMethod::SMC);
+        const double xs[2][5]={{-.655,-1.322,-1.989,-2.656,-3.322},
+                               {-.740,-1.407,-2.074,-2.740,-3.407}};
+        const double y=side ? -1.0795 : 1.0795;
+        for (int k=0;k<6;k++) {
+            ChVector3d center(-3.95,y,-.12);
+            auto parent=chassis;
+            if(suspended){
+                if(k<5) center=ChVector3d(xs[side][k],y,-.215);
+                carriers[k].mount(sys,chassis,center,k);
+                parent=carriers[k].body;
+            } else if(k==5){
+                center.x()-=.004;
+            } else {
+                const double angle = k==4 ? (side ? .03 : .02) : (side ? -.1 : -.03);
+                ChVector3d pivot(.288,0,.134);
+                center = ChVector3d(xs[side][k],y,-.215) + pivot - QuatFromAngleY(angle).Rotate(pivot);
+            }
+            auto wheel=body[k]=std::make_shared<ChBody>();
+            wheel->SetMass(k==5 ? 25.76 : 35.56);
+            wheel->SetInertiaXX(k==5 ? ChVector3d(.618,1.12,.618) : ChVector3d(1.14,2.16,1.14));
+            wheel->SetPos(center);
+            wheel->AddCollisionModel(std::make_shared<ChCollisionModel>());
+            wheel->EnableCollision(true);
+            sys.AddBody(wheel);
+            auto link=bearing[k]=std::make_shared<ChLinkLockRevolute>();
+            link->Initialize(parent,wheel,ChFramed(center,QuatFromAngleX(CH_PI_2)));
+            sys.AddLink(link);
+        }
+    }
+    void OnCustomCollision(ChSystem* sys) override {
+        for(int k=0;k<6;k++){
+            contacts[k]=0;
+            auto wheel=body[k];
+            for(auto& entry:track.shoes){
+                auto shoe=entry->body;
+                auto c=shoe->TransformPointLocalToParent({0,0,.015});
+                if ((wheel->GetPos()-c).Length2()>.25) continue;
+                for(double offset:{-.058,.058}){
+                    real3 normal,p,q;
+                    real gap,radius;
+                    if (!box_sphere(FromChVector(c),FromChQuaternion(shoe->GetRot()),real3(.05,.09,.015),
+                        FromChVector(wheel->GetPos()+ChVector3d(0,offset,0)),k==5 ? .255 : .305,
+                        0.,normal,gap,p,q,radius)) continue;
+                    ChCollisionInfo info;
+                    info.modelA=shoe->GetCollisionModel().get();
+                    info.modelB=wheel->GetCollisionModel().get();
+                    info.shapeA=nullptr;
+                    info.shapeB=nullptr;
+                    info.vN=ToChVector(normal);
+                    info.vpA=ToChVector(p);
+                    info.vpB=ToChVector(q);
+                    info.distance=gap;
+                    info.eff_radius=radius;
+                    sys->GetContactContainer()->AddContact(info,pad,rubber);
+                    contacts[k]++;
+                }
+            }
+        }
+    }
+};
+// Count sprocket contacts separately from wheel contacts and external belt loads.
 struct Counts : ChContactContainer::ReportContactCallback {
     ChBody* gear[2];
     int contacts[2]={};
@@ -301,7 +474,7 @@ struct Counts : ChContactContainer::ReportContactCallback {
     }
 };
 
-void pair_run(const char* file) {
+void pair_run(const char* file,bool supported,bool suspended) {
     constexpr double dt=.000125;
     Rig sys(dt);
     sys.SetSolver(std::make_shared<ChSolverSparseLU>());
@@ -321,8 +494,13 @@ void pair_run(const char* file) {
     sys.AddLink(plane);
     Chain chains[2];
     for(int i=0;i<2;i++) mount_side(chains[i],sys,chassis,i,file,true);
+    std::shared_ptr<Wheels> wheels[2];
+    if(supported) for(int i=0;i<2;i++) {
+        wheels[i]=std::make_shared<Wheels>(chains[i].track,sys,chassis,i,suspended);
+        sys.RegisterCustomCollisionCallback(wheels[i]);
+    }
     double height[]={-.5828,-.6058};
-    for(int step=1;step<=48;step++) {
+    for(int step=1;step<=(suspended ? 64 : 48);step++) {
         const double torque[2]={step<=24 ? 600. : -200.,step<=24 ? 120. : 400.};
         const auto v=step<=32 ? ChVector3d(-1.2,0,.4) : ChVector3d(.85,0,-.55);
         const float mu[]={.4f,.925f};
@@ -338,14 +516,20 @@ void pair_run(const char* file) {
             chain.track.Synchronize(sys.GetChTime(),0.,loads[i]);
             chain.axle->SetAppliedLoad(torque[i]);
         }
+        ChVector3d centers[2][6];
+        if(supported) for(int i=0;i<2;i++) for(int j=0;j<6;j++)
+            centers[i][j]=wheels[i]->body[j]->GetPos();
         sys.ForceUpdate();
         sys.DoStepDynamics(dt);
         sys.GetContactContainer()->ComputeContactForces();
         sys.GetContactContainer()->ReportAllContacts(counts);
-        if (counts->contacts[0]+counts->contacts[1]!=sys.GetNumContacts())
+        const auto sprocket_count=counts->contacts[0]+counts->contacts[1];
+        int wheel_count=0;
+        if(supported) for(auto& w:wheels) for(int m:w->contacts) wheel_count+=m;
+        if (sprocket_count+wheel_count!=sys.GetNumContacts())
             throw std::runtime_error("unexpected contact");
         auto angle=[](ChQuaterniond q){return 2*std::atan2(q.e2(),q.e0());};
-        std::cout << step << ',' << sys.GetChTime() << ',' << sys.GetNumContacts();
+        std::cout << step << ',' << sys.GetChTime() << ',' << sprocket_count;
         xz(chassis->GetPos());
         std::cout << ',' << angle(chassis->GetRot());
         xz(chassis->GetPosDt());
@@ -382,14 +566,28 @@ void pair_run(const char* file) {
             }
             height[i]+=dt*v.z();
         }
+        if(supported) for (int i=0;i<2;i++) for(int j=0;j<6;j++){
+            auto wheel=wheels[i]->body[j];
+            auto bearing=wheels[i]->bearing[j];
+            std::cout << ',' << wheels[i]->contacts[j];
+            xz(wheel->GetPos());
+            xz(wheel->GetPosDt());
+            std::cout << ',' << angle(wheel->GetRot()) << ',' << wheel->GetAngVelLocal().y();
+            xz(wheel->GetContactForce());
+            auto arm=wheel->GetPos()-centers[i][j];
+            std::cout << ',' << (wheel->GetContactTorque()+Vcross(arm,wheel->GetContactForce())).y();
+            xz(bearing->GetFrame1Abs().TransformDirectionLocalToParent(bearing->GetReaction1().force));
+        }
+        if(suspended) for(auto& w:wheels) for(auto& carrier:w->carriers) carrier.report();
         std::cout << '\n';
     }
 }
 
 int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
-    if (argc==3 && std::string(argv[2])=="--pair") {
-        pair_run(argv[1]);
+    if (argc==3 && std::string(argv[2])!="--belt") {
+        std::string mode(argv[2]);
+        pair_run(argv[1],mode!="--pair",mode=="--suspension");
         return 0;
     }
     run(0,argv[1],argc>2);
@@ -399,8 +597,13 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -ffunction-sections -fdata-sections -Wl,--gc-sections \
     -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
+    "$root/src/chrono/multicore_math/real3.cpp" "$root/src/chrono/multicore_math/real4.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
 layout="$(dirname "$0")/../../../rust/tests/track-single-pin.csv"
+if [[ ${3:-} == --wheels || ${3:-} == --suspension ]]; then
+    "$tmp/reference" "$layout" "$3" > "$out/${3#--}.csv"
+    exit 0
+fi
 "$tmp/reference" "$layout" > "$out/cpp.csv"
 "$tmp/reference" "$layout" --belt > "$out/belt.csv"
 "$tmp/reference" "$layout" --pair > "$out/pair.csv"

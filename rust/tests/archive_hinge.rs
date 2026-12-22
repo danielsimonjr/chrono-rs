@@ -94,6 +94,28 @@ const MARKER_RESUME: [&str; 3] = [
     include_str!("archive-marker-resume-2.json"),
 ];
 
+const REVOLUTE: [&str; 3] = [
+    include_str!("archive-revolute-0.json"),
+    include_str!("archive-revolute-1.json"),
+    include_str!("archive-revolute-2.json"),
+];
+const REVOLUTE_RESUME: [&str; 3] = [
+    include_str!("archive-revolute-resume-0.json"),
+    include_str!("archive-revolute-resume-1.json"),
+    include_str!("archive-revolute-resume-2.json"),
+];
+
+const LOCK: [&str; 3] = [
+    include_str!("archive-lock-0.json"),
+    include_str!("archive-lock-1.json"),
+    include_str!("archive-lock-2.json"),
+];
+const LOCK_RESUME: [&str; 3] = [
+    include_str!("archive-lock-resume-0.json"),
+    include_str!("archive-lock-resume-1.json"),
+    include_str!("archive-lock-resume-2.json"),
+];
+
 const TORQUE: [&str; 3] = [
     include_str!("archive-torque-0.json"),
     include_str!("archive-torque-1.json"),
@@ -164,7 +186,8 @@ fn compare(
             "loads" => 49,
             "spring" => 53,
             "torque" => 56,
-            "tsda" => 63,
+            "tsda" | "revolute" => 63,
+            "lock" => 139,
             "smc" => 69,
             "auxref" => 101,
             "marker" => 177,
@@ -204,7 +227,7 @@ fn compare(
     assert!(sim.applied_load(sim.bodies().len()).is_none());
     if matches!(
         name,
-        "loads" | "spring" | "torque" | "tsda" | "smc" | "auxref" | "marker"
+        "loads" | "spring" | "torque" | "tsda" | "smc" | "auxref" | "marker" | "revolute" | "lock"
     ) {
         let load = sim.applied_load(sim.bodies().len() - 1).unwrap();
         let (f, t) = (load.force, load.torque);
@@ -212,7 +235,7 @@ fn compare(
     }
     if matches!(
         name,
-        "spring" | "torque" | "tsda" | "smc" | "auxref" | "marker"
+        "spring" | "torque" | "tsda" | "smc" | "auxref" | "marker" | "revolute" | "lock"
     ) {
         let s = sim.spring_state(0).unwrap();
         values.extend([s.angle, s.deformation, s.speed, s.torque]);
@@ -223,7 +246,10 @@ fn compare(
         assert_eq!(sim.torque(i), Some(motor.torque));
         values.extend([motor.torque, motor.angle, motor.speed]);
     }
-    if matches!(name, "tsda" | "smc" | "auxref" | "marker") {
+    if matches!(
+        name,
+        "tsda" | "smc" | "auxref" | "marker" | "revolute" | "lock"
+    ) {
         let s = sim.linear_spring_state(0).unwrap();
         values.extend([s.length, s.deformation, s.speed, s.force]);
         for p in s.points {
@@ -248,8 +274,8 @@ fn compare(
             push_motion(sim.reference_frame(index).unwrap());
         }
     }
-    if name == "marker" {
-        for i in 0..3 {
+    if matches!(name, "marker" | "lock") {
+        for i in 0..if name == "lock" { 2 } else { 3 } {
             let (local, world) = sim.marker_frame(i).unwrap();
             push_motion(local);
             push_motion(world);
@@ -433,13 +459,16 @@ fn replay(name: &str, initial: &[&str], snapshots: &[&str], data: &str) {
             model.spring_count(),
             usize::from(matches!(
                 name,
-                "spring" | "torque" | "tsda" | "smc" | "auxref" | "marker"
+                "spring" | "torque" | "tsda" | "smc" | "auxref" | "marker" | "revolute" | "lock"
             ))
         );
         assert!(model.spring_ids(model.spring_count()).is_none());
         assert_eq!(
             model.linear_spring_count(),
-            usize::from(matches!(name, "tsda" | "smc" | "auxref" | "marker"))
+            usize::from(matches!(
+                name,
+                "tsda" | "smc" | "auxref" | "marker" | "revolute" | "lock"
+            ))
         );
         assert!(model
             .linear_spring_ids(model.linear_spring_count())
@@ -896,4 +925,123 @@ fn reject_inconsistent_marker_owner_motion_or_rotation_rate() {
     let broken = format!(r#"{before}"m_name":"carrier"{after}"#);
     assert_ne!(broken, saved);
     assert!(SystemArchive::from_checkpoint(&broken).is_none());
+}
+
+#[test]
+fn direct_revolute_uses_world_rows_and_the_second_marker_reaction() {
+    replay(
+        "revolute",
+        &REVOLUTE,
+        &REVOLUTE_RESUME,
+        include_str!("archive-revolute.csv"),
+    );
+    let model = SystemArchive::parse(REVOLUTE[2]).unwrap();
+    let [hinge, _, _] = model.hinge_ids(0).unwrap();
+    assert_eq!(model.item(hinge).unwrap().class.name, "ChLinkRevolute");
+    let mut sim = model.simulation().unwrap();
+    for _ in 0..8 {
+        sim.step(DT).unwrap();
+        // The application point is frame 2 even at nonzero drift. There
+        // is no axial torque from a force applied at a different point.
+        let reaction = sim.hinge_reaction(0).unwrap();
+        assert!(reaction.torque.z.abs() < 1e-12);
+    }
+}
+
+#[test]
+fn direct_revolute_rejects_masks_and_inconsistent_orbits() {
+    let raw = REVOLUTE[0].split_whitespace().collect::<String>();
+    for (old, new) in [
+        (r#""_version_ChLinkRevolute":0,"#, ""),
+        (
+            r#""_version_ChLinkRevolute":0,"#,
+            r#""_version_ChLinkRevolute":0,"c_rz":false,"#,
+        ),
+        (
+            r#""_version_ChLinkRevolute":0,"#,
+            r#""_version_ChLinkRevolute":0,"mrot":0,"#,
+        ),
+        (
+            r#""_type":"ChLinkRevolute""#,
+            r#""_type":"ChLinkMateGeneric""#,
+        ),
+    ] {
+        let invalid = raw.replacen(old, new, 1);
+        assert_ne!(invalid, raw);
+        assert!(SystemArchive::parse(&invalid).is_none(), "{old}");
+    }
+    let saved = REVOLUTE_RESUME[0].split_whitespace().collect::<String>();
+    let invalid = saved.replacen(
+        r#""m_frame1":{"m_csys":{"pos":{"x":-0.375"#,
+        r#""m_frame1":{"m_csys":{"pos":{"x":-0.25"#,
+        1,
+    );
+    assert_ne!(invalid, saved);
+    assert!(SystemArchive::from_checkpoint(&invalid).is_none());
+}
+
+#[test]
+fn lock_revolute_preserves_marker_order_and_mask() {
+    replay(
+        "lock",
+        &LOCK,
+        &LOCK_RESUME,
+        include_str!("archive-lock.csv"),
+    );
+    for (case, text) in LOCK.iter().enumerate() {
+        let model = SystemArchive::parse(text).unwrap();
+        assert_eq!(model.marker_count(), 2);
+        let [id, a, b] = model.hinge_ids(0).unwrap();
+        assert_eq!(model.item(id).unwrap().class.name, "ChLinkLockRevolute");
+        let markers = model.hinge_marker_ids(0).unwrap();
+        let first = usize::from(case != 2);
+        assert_eq!(model.marker_ids(first), Some([markers[0], a]));
+        assert_eq!(model.marker_ids(1 - first), Some([markers[1], b]));
+        assert_eq!(model.hinge_marker_ids(1), None);
+        let mut sim = model.simulation().unwrap();
+        sim.step(DT).unwrap();
+        let saved = SystemArchive::from_checkpoint(&sim.checkpoint_json().unwrap()).unwrap();
+        assert_eq!(saved.hinge_marker_ids(0), Some(markers));
+        let uses = inspect_archive(text).unwrap();
+        let count = |name: &str| {
+            uses.iter()
+                .find(|u| u.class.name == name)
+                .unwrap()
+                .definitions
+        };
+        assert_eq!(count("ChConstraintTwoBodies"), 7);
+        assert_eq!(count("ChLinkLockRevolute"), 1);
+        assert_eq!(count("ChMarker"), 2);
+    }
+    for text in [REVOLUTE[0], INITIAL[0]] {
+        assert!(SystemArchive::parse(text)
+            .unwrap()
+            .hinge_marker_ids(0)
+            .is_none());
+    }
+}
+
+#[test]
+fn lock_revolute_rejects_moving_reparented_or_nonstandard_constraints() {
+    let raw = LOCK[0].split_whitespace().collect::<String>();
+    for (old, new) in [
+        (r#""_version_ChLinkLock":0,"#, ""),
+        (r#""_version_ChLinkMaskLF":0,"#, ""),
+        (r#""_version_ChConstraintTwoBodies":0,"#, ""),
+        (
+            r#""marker1":{"_type":"ChMarker","_reference_ID":1000000008}"#,
+            r#""marker1":{"_type":"ChMarker","_reference_ID":1000000002}"#,
+        ),
+        (r#""link_type":"REVOLUTE""#, r#""link_type":"SPHERICAL""#),
+        (r#""cfm_i":0"#, r#""cfm_i":0.25"#),
+        (r#""redundant":false"#, r#""redundant":true"#),
+        (r#""mode":"FREE""#, r#""mode":"LOCK""#),
+        (r#""mode":"LOCK""#, r#""mode":"FREE""#),
+        (r#""m_constant":0"#, r#""m_constant":0.125"#),
+        (r#""d_restlength":0"#, r#""d_restlength":1"#),
+    ] {
+        let invalid = raw.replacen(old, new, 1);
+        assert_ne!(invalid, raw);
+        assert!(SystemArchive::parse(&invalid).is_none(), "{old}");
+    }
 }

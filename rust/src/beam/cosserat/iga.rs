@@ -9,8 +9,11 @@ use crate::{
     quadrature::GaussLegendre,
 };
 
+use std::sync::Arc;
 mod krm;
+mod motion;
 pub use krm::{Acceleration, Krm};
+pub use motion::{Motion, Projection};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Node {
@@ -111,7 +114,7 @@ pub struct Iga {
     basis: Basis,
     samples: Vec<Sample>,
     length: f64,
-    section: Section,
+    section: Arc<Section>,
     inertia: Inertia,
     options: Options,
     history: Vec<PlasticState>,
@@ -127,6 +130,16 @@ impl Iga {
         reference: &[Frame],
         knots: Option<Vec<f64>>,
         section: Section,
+        inertia: Inertia,
+        options: Options,
+    ) -> Option<Self> {
+        Self::with_section(reference, knots, Arc::new(section), inertia, options)
+    }
+
+    fn with_section(
+        reference: &[Frame],
+        knots: Option<Vec<f64>>,
+        section: Arc<Section>,
         inertia: Inertia,
         options: Options,
     ) -> Option<Self> {

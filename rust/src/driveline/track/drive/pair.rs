@@ -6,6 +6,13 @@ use super::{
     Cholesky, M113Track, Quat, ShoeLoad, TrackBelt, TrackState, Vec3, GEAR_INERTIA, GEAR_MASS,
 };
 
+mod dynamics;
+mod wheels;
+pub use dynamics::M113Carrier;
+use dynamics::Suspension;
+use wheels::Wheels;
+pub use wheels::{M113Wheel, M113WheelMounts};
+
 /// World positions (m), pitch (rad) and their time derivatives. Sprocket
 /// centers and velocities are in left, right order.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -18,14 +25,16 @@ pub struct M113Chassis {
     pub gear_velocities: [Vec3; 2],
 }
 
-/// Both single-pin chains and independent shafts. As in [M113Track], the
-/// shoes have no idler, road wheel or suspension support. The chassis and
-/// gears can now translate, and pitch changes both bearing velocities.
+/// Both single-pin chains and independent shafts. The chassis and gears
+/// translate, and pitch changes the bearing velocities. Optional freely
+/// spinning wheels on fixed mounts or moving carriers support the upper pads.
 /// All paired inputs are ordered left then right.
 #[derive(Clone, Debug)]
 pub struct M113TrackPair {
     tracks: [M113Track; 2],
     chassis: M113Chassis,
+    wheels: Option<Box<Wheels>>,
+    suspension: Option<Box<Suspension>>,
 }
 
 impl M113TrackPair {
@@ -43,7 +52,47 @@ impl M113TrackPair {
             gear_positions: [tracks[0].mount, tracks[1].mount],
             gear_velocities: [Vec3::ZERO; 2],
         };
-        Some(Self { tracks, chassis })
+        Some(Self {
+            tracks,
+            chassis,
+            wheels: None,
+            suspension: None,
+        })
+    }
+
+    /// Assemble five spinning road wheels and one idler per side. Arms
+    /// and carriers are held at prescribed offsets, with no additional
+    /// mass. Each band samples the upper shoe pad at its center plane.
+    /// Require |arm angle| < π and |idler position| < 0.5 m.
+    pub fn with_wheels(
+        angles: [f64; 2],
+        speeds: [f64; 2],
+        mounts: [M113WheelMounts; 2],
+    ) -> Option<Self> {
+        let mut pair = Self::new(angles, speeds)?;
+        pair.wheels = Some(Box::new(wheels::assemble(&wheels::parts(mounts)?)));
+        Some(pair)
+    }
+
+    /// Start at nominal arm and idler travel. Ten torsion springs, six
+    /// shocks and two prismatic idler tensioners couple the 12 rotating
+    /// wheels to the planar chassis. Uses rigid joints without bushings.
+    pub fn suspended(angles: [f64; 2], speeds: [f64; 2]) -> Option<Self> {
+        let mut pair = Self::new(angles, speeds)?;
+        let parts = wheels::parts([M113WheelMounts::default(); 2])?;
+        pair.wheels = Some(Box::new(wheels::assemble(&parts)));
+        pair.suspension = Some(Box::new(Suspension::new(&parts)));
+        Some(pair)
+    }
+
+    /// Five moving trailing arms, then the idler carrier, for each side.
+    pub fn carriers(&self) -> Option<&[[M113Carrier; 6]; 2]> {
+        self.suspension.as_deref().map(|s| &s.carriers)
+    }
+
+    /// Five road wheels front to rear, then the idler, for each side.
+    pub fn wheels(&self) -> Option<&[[M113Wheel; 6]; 2]> {
+        self.wheels.as_deref()
     }
 
     pub fn chassis(&self) -> &M113Chassis {
@@ -84,11 +133,28 @@ impl M113TrackPair {
         loads: [Option<&[ShoeLoad]>; 2],
     ) -> Option<&M113Chassis> {
         let mut chassis = self.chassis;
-        let advance = |k: usize| {
-            self.tracks[k].advance(dt, shafts[k], gravity, loads[k], chassis.gear_velocities[k])
+        let mut wheels = self.wheels.clone();
+        let mut advance = |k: usize| {
+            let combined;
+            let loads = if let Some(w) = &mut wheels {
+                combined = wheels::shoe_loads(&mut w[k], &self.tracks[k], loads[k], dt)?;
+                Some(combined.as_slice())
+            } else {
+                loads[k]
+            };
+            self.tracks[k].advance(dt, shafts[k], gravity, loads, chassis.gear_velocities[k])
         };
         let mut states = [advance(0)?, advance(1)?];
-        chassis.solve_bearings(dt, gravity, &mut states)?;
+        let mut suspension = self.suspension.clone();
+        chassis.solve_bearings(
+            dt,
+            gravity,
+            &mut states,
+            wheels.as_deref_mut(),
+            suspension.as_deref_mut(),
+        )?;
+        self.suspension = suspension;
+        self.wheels = wheels;
         for (k, (track, state)) in self.tracks.iter_mut().zip(states).enumerate() {
             track.mount = chassis.gear_positions[k];
             track.state = state;
@@ -104,67 +170,42 @@ impl M113Chassis {
         dt: f64,
         gravity: Vec3,
         states: &mut [TrackState; 2],
+        wheels: Option<&mut Wheels>,
+        suspension: Option<&mut Suspension>,
     ) -> Option<()> {
-        let rotation = Quat::from_axis_angle(Vec3::Y, self.pitch);
-        self.velocity += gravity * dt;
-        let mut rhs = [0.; 4];
-        let mut pitch = [0.; 4];
-        let mut spin = [0.; 4];
+        // Gears and free rollers share the same revolute bearing equations.
+        // Each rotor already includes its unconstrained spin increment.
+        let mut rotors = Vec::with_capacity(if wheels.is_some() { 14 } else { 2 });
         for (k, gear) in states.iter().enumerate() {
-            self.gear_velocities[k] += (gravity + gear.gear_force / GEAR_MASS) * dt;
-            let center = self.gear_positions[k];
-            let arm = rotation.rotate(Vec3::Y * center.y - CHASSIS_COM);
-            let gap = self.position + arm - center;
-            // ChLinkLockRevolute differentiates the position gap in the
-            // rotating frame of the gear (marker 2). Project both axes back
-            // into world XZ before assembling the joint rows.
-            for (d, axis) in [Vec3::X, Vec3::Z].into_iter().enumerate() {
-                let i = 2 * k + d;
-                pitch[i] = axis.dot(Vec3::Y.cross(arm));
-                spin[i] = -axis.dot(Vec3::Y.cross(gap));
-                rhs[i] = -axis.dot(gap) / dt
-                    - axis.dot(self.velocity - self.gear_velocities[k])
-                    - pitch[i] * self.speed
-                    - spin[i] * gear.speed;
-            }
+            let position = self.gear_positions[k];
+            rotors.push(M113Wheel {
+                mount: Vec3::Y * position.y,
+                position,
+                velocity: self.gear_velocities[k],
+                mass: GEAR_MASS,
+                inertia: GEAR_INERTIA,
+                angle: gear.angle,
+                speed: gear.speed,
+                contact_force: gear.gear_force,
+                ..M113Wheel::default()
+            });
         }
-        // J M^-1 J^T. Every bearing sees the same moving chassis, with the
-        // gear translation and spin blocks local to its own two rows.
-        let mut gram = [0.; 16];
-        for i in 0..4 {
-            for j in 0..4 {
-                let parallel = if i % 2 == j % 2 { 1. } else { 0. };
-                gram[4 * i + j] = parallel / CHASSIS_MASS + pitch[i] * pitch[j] / CHASSIS_MOMENTS.y;
-                if i / 2 == j / 2 {
-                    gram[4 * i + j] += parallel / GEAR_MASS + spin[i] * spin[j] / GEAR_INERTIA;
-                }
-            }
+        if let Some(w) = wheels.as_deref() {
+            rotors.extend_from_slice(w.as_flattened());
         }
-        let lambda = Cholesky::new(&gram).ok()?.solve(&rhs).ok()?;
+        dynamics::project(dt, gravity, self, &mut rotors, suspension)?;
         for (k, gear) in states.iter_mut().enumerate() {
-            let i = 2 * k;
-            let impulse = Vec3::new(lambda[i], 0., lambda[i + 1]);
-            self.velocity += impulse / CHASSIS_MASS;
-            self.speed += (pitch[i] * impulse.x + pitch[i + 1] * impulse.z) / CHASSIS_MOMENTS.y;
-            self.gear_velocities[k] -= impulse / GEAR_MASS;
-            self.gear_positions[k] += self.gear_velocities[k] * dt;
-            let correction = (spin[i] * impulse.x + spin[i + 1] * impulse.z) / GEAR_INERTIA;
-            gear.speed += correction;
-            gear.shaft_speed = -gear.speed;
-            gear.angle += correction * dt;
-            // Report GetReaction1 in world coordinates at the advanced pose.
-            gear.chassis_force =
-                Quat::from_axis_angle(Vec3::Y, dt * gear.speed).rotate(impulse / dt);
-            if !self.gear_positions[k].is_finite()
-                || !gear.angle.is_finite()
-                || !gear.speed.is_finite()
-                || !gear.chassis_force.is_finite()
-            {
-                return None;
-            }
+            let rotor = rotors[k];
+            self.gear_positions[k] = rotor.position;
+            self.gear_velocities[k] = rotor.velocity;
+            gear.angle = rotor.angle;
+            gear.speed = rotor.speed;
+            gear.shaft_speed = -rotor.speed;
+            gear.chassis_force = rotor.chassis_force;
         }
-        self.position += self.velocity * dt;
-        self.pitch += self.speed * dt;
-        (self.position.is_finite() && self.pitch.is_finite()).then_some(())
+        if let Some(w) = wheels {
+            w.as_flattened_mut().copy_from_slice(&rotors[2..]);
+        }
+        Some(())
     }
 }

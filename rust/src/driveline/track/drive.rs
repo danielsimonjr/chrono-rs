@@ -1,5 +1,5 @@
-//! M113 single-pin drive on a fixed or planar chassis. No suspension, guide
-//! wheels or bending springs. External loads must retain reflection symmetry
+//! M113 single-pin drive on a fixed or planar chassis. Optional road
+//! wheels and idlers. No bending springs. External loads must retain reflection symmetry
 //! about the shoe center plane, leaving three degrees of freedom per shoe.
 use super::{
     components::{GEAR_MASS, GEAR_MOMENTS, SHOE_MASS, SHOE_MOMENTS},
@@ -16,7 +16,7 @@ use crate::{
 };
 
 mod pair;
-pub use pair::{M113Chassis, M113TrackPair};
+pub use pair::{M113Carrier, M113Chassis, M113TrackPair, M113Wheel, M113WheelMounts};
 
 const INERTIA: f64 = SHOE_MOMENTS.y;
 const HALF_PITCH: f64 = 0.077;

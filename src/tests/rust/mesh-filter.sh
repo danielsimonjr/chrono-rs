@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bash mesh-filter.sh BUILD OUT
+# bash mesh-filter.sh BUILD OUT [--edit]
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -25,19 +25,26 @@ using V = ChVector3d;
 struct Filter : ChCollisionSystem::BroadphaseCallback, ChCollisionSystem::NarrowphaseCallback {
     std::map<ChCollisionModel*, int> ids;
     int mode = 0, broad = 0, narrow = 0;
+    bool edit = false;
     bool OnBroadphase(ChCollisionModel* a, ChCollisionModel* b) override {
         ++broad;
         return !(mode & 1) || std::max(ids.at(a),ids.at(b)) != 2;
     }
     bool OnNarrowphase(ChCollisionInfo& c) override {
         ++narrow;
+        if (edit) {
+            const double shift = c.vpA.y()+c.vpB.y() > 0 ? .03125 : -.0625;
+            c.vpA.x() += shift;
+            c.vpB.x() += shift;
+            c.distance = -1./1048576.;
+        }
         return !(mode & 2) || c.vpA.y()+c.vpB.y() > 0;
     }
 };
 
 void vector_out(V v) { std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z(); }
 
-void run(int phase, bool reverse) {
+void run(int phase, bool reverse, bool edit) {
     ChSystemNSC sys;
     sys.SetMaxPenetrationRecoverySpeed(.01);
     sys.SetSolverType(ChSolver::Type::PSOR);
@@ -46,6 +53,7 @@ void run(int phase, bool reverse) {
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     sys.SetGravitationalAcceleration({0,0,-4});
     auto filter=std::make_shared<Filter>();
+    filter->edit=edit;
     sys.GetCollisionSystem()->RegisterBroadphaseCallback(filter);
     sys.GetCollisionSystem()->RegisterNarrowphaseCallback(filter);
     auto mat=std::make_shared<ChContactMaterialNSC>();
@@ -87,11 +95,15 @@ void run(int phase, bool reverse) {
         std::cout<<'\n';
     }
 }
-int main(){
+int main(int argc, char** argv){
     std::cout << std::setprecision(17);
-    for(int i=0;i<4;++i) for(bool reverse:{false,true}) run(i,reverse);
+    for(int i=0;i<4;++i) for(bool reverse:{false,true}) run(i,reverse,argc==2);
 }
 CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build" -isystem "$eigen" \
     "$tmp/reference.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-"$tmp/reference" >"$out/mesh-filter.csv"
+case ${3:-} in
+    '') "$tmp/reference" >"$out/mesh-filter.csv" ;;
+    --edit) "$tmp/reference" --edit >"$out/mesh-callback.csv" ;;
+    *) exit 2 ;;
+esac

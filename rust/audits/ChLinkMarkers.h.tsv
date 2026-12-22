@@ -1,0 +1,33 @@
+name	line	rust	js	evidence
+~ChLinkMarkers()	30	missing	missing	missing
+Clone()	33	missing	missing	missing
+GetMarker1()	36	rust/src/chrono_archive.rs SystemArchive::hinge_marker_ids	hingeMarkers	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Marker 1 archive identity in endpoint order.
+GetMarker2()	39	rust/src/chrono_archive.rs SystemArchive::hinge_marker_ids	hingeMarkers	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Marker 2 archive identity in endpoint order.
+GetFrame1Rel()	43	rust/src/chrono_archive/simulation.rs Simulation::marker_frame	markerFrame	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Local pose of marker 1 by index.
+GetFrame2Rel()	47	rust/src/chrono_archive/simulation.rs Simulation::marker_frame	markerFrame	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Local pose of marker 2 by index.
+GetRelCoordsys()	52	missing	missing	missing
+GetRelCoordsysDt()	55	missing	missing	missing
+GetRelCoordsysDt2()	58	missing	missing	missing
+GetRelAngle()	61	missing	missing	missing
+GetRelAxis()	64	missing	missing	missing
+GetRelAngleAxis()	66	missing	missing	missing
+GetRelativeAngVel()	69	missing	missing	missing
+GetRelativeAngAcc()	72	missing	missing	missing
+GetDistance()	75	missing	missing	missing
+GetDistanceDt()	78	missing	missing	missing
+GetAccumulatedForce()	83	missing	missing	missing
+GetAccumulatedTorque()	84	missing	missing	missing
+SetupMarkers()	87	rust/src/chrono_archive/lock.rs lock::read	loadSystemArchive	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Resolve two body-owned fixed marker references on import only.
+Initialize(markers)	92	missing	missing	missing
+Initialize(bodies and frame)	100	missing	missing	missing
+Initialize(bodies and frames)	109	missing	missing	missing
+GetVisualModelFrame()	119	missing	missing	missing
+UpdateRelMarkerCoords()	122	missing	missing	missing
+UpdateForces()	127	missing	missing	missing
+Update()	130	missing	missing	missing
+IntLoadResidual_F()	135	missing	missing	missing
+ConstraintsFbLoadForces()	145	missing	missing	missing
+ArchiveOut()	148	rust/src/chrono_archive/simulation.rs Simulation::checkpoint_json	checkpointJson	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Preserves the two references and marker state for lock revolutes.
+ArchiveIn()	151	rust/src/chrono_archive/lock.rs lock::read	loadSystemArchive	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Restore standard revolute mask and shared marker references.
+ChLinkMarkers()	155	missing	missing	missing
+ChLinkMarkers(copy)	156	missing	missing	missing

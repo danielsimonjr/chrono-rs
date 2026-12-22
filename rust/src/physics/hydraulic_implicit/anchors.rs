@@ -1,10 +1,12 @@
 //! Bilateral corrections for hydraulic assemblies. The actuator Jacobian
 //! acts only on the hydraulic block, so the body Schur matrix is J M⁻¹ Jᵀ.
 mod descriptor;
+mod markers;
 use super::{Body, Rates, Vec3};
 use crate::dense::Cholesky;
 use crate::joints::{Joint, JointReaction, Rotation};
 pub(super) use descriptor::Descriptor;
+pub use markers::HydraulicMarkers;
 
 const MAX_ROWS: usize = 48;
 
@@ -40,6 +42,7 @@ impl Row {
 pub(super) struct Anchors {
     rows: Vec<Row>,
     forces: Vec<f64>,
+    marker_order: bool,
 }
 
 impl Anchors {
@@ -135,6 +138,7 @@ impl Anchors {
 
     pub(super) fn refresh(&mut self, joints: &[Joint], bodies: &[Body]) -> Option<()> {
         self.rows.clear();
+        self.marker_order = false;
         for &joint in joints {
             self.append(joint, bodies)?;
         }

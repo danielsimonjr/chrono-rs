@@ -110,6 +110,18 @@ impl Marker {
         })
     }
 
+    // A marker-based hinge may only reuse a fixed transform when the
+    // functions are identically zero, not just stationary at load time.
+    pub(super) fn fixed_to_body(&self, functions: &Functions) -> bool {
+        self.functions
+            .iter()
+            .all(|id| functions.constant(*id) == Some(0.))
+            && self.local.velocity == Vec3::ZERO
+            && self.local.angular_velocity == Vec3::ZERO
+            && self.local.acceleration == Vec3::ZERO
+            && self.local.angular_acceleration == Vec3::ZERO
+    }
+
     pub(super) fn advance(
         &self,
         old: &Body,

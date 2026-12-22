@@ -1,117 +1,182 @@
 // Two bearing-coupled sprockets, 127 shoes and a planar M113 chassis.
-// See src/tests/rust/track-drive.sh pair.csv.
+// See src/tests/rust/track-drive.sh pair.csv, wheels.csv and suspension.csv.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createM113TrackPair } from "../web/chrono.mjs";
 
 const wasm = new WebAssembly.Module(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
-const rows = (await readFile(new URL("track-pair.csv", import.meta.url), "utf8"))
-    .trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(rows.length, 48);
 const dt = .000125, gravity = [0, 0, -9.81];
-const pair = await createM113TrackPair(wasm, {angles: [.055, .055], speeds: [8, 8]});
-const initial = pair.state();
-const heights = [-.5828, -.6058];
-const peaks = Array(6).fill(0), contacts = [0, 0], supports = [0, 0];
 function momentum(s, i) {
     let p = 7819.24 * s.chassis.velocity[i];
     for (const side of [s.left, s.right]) {
         p += 27.68 * side.gearVelocity[i];
+        for (const c of side.carriers ?? []) p += c.mass * c.velocity[i];
+        for (const wheel of side.wheels ?? []) p += wheel.mass * wheel.velocity[i];
         for (const shoe of side.shoes) p += 18.02 * shoe.velocity[i];
     }
     return p;
 }
 
-let state = initial;
-for (let step = 1; step <= 48; ++step) {
-    const row = rows[step - 1];
-    assert.equal(row.length, 75);
-    assert.equal(row[0], step);
-    const shafts = step <= 24 ? [600, 120] : [-200, 400];
-    const v = step <= 32 ? [-1.2, 0, .4] : [.85, 0, -.55];
-    const belts = heights.map((height, i) => ({
-        span: [-3.055, -.92], height, velocity: v, friction: [.4, .925][i],
-    }));
-    const loads = pair.beltLoads(dt, belts);
-    assert.deepEqual(loads.map(side => side.length), [63, 64]);
-    const sums = loads.map(side => side.reduce((f, l) => f.map((x, i) => x + l.force[i]), [0, 0, 0]));
-    const old = state;
-    if (step === 15) {
-        for (const bad of [null, [], [loads[0]], loads.slice().reverse()]) {
-            assert.throws(() => pair.stepLoaded(dt, shafts, gravity, bad), RangeError);
+async function replay(wheels, suspension = false) {
+    const supported = suspension || !!wheels, wheelCounts = Array(12).fill(0);
+    const carrierMass = suspension ? 10 * 75.26 + 2 * 10 : 0;
+    const wheelMass = supported ? 35.56 * 10 + 25.76 * 2 : 0;
+    const filename = suspension ? "track-suspension.csv" : supported ? "track-wheels.csv" : "track-pair.csv";
+    const rows = (await readFile(new URL(filename, import.meta.url), "utf8"))
+        .trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(rows.length, suspension ? 64 : 48);
+    const pair = await createM113TrackPair(wasm, {angles: [.055, .055], speeds: [8, 8], wheels, suspension});
+    const initial = pair.state();
+    const heights = [-.5828, -.6058];
+    const peaks = Array(10).fill(0), contacts = [0, 0], supports = [0, 0];
+    let state = initial;
+    for (let step = 1; step <= rows.length; ++step) {
+        const row = rows[step - 1];
+        assert.equal(row.length, suspension ? 363 : supported ? 219 : 75);
+        assert.equal(row[0], step);
+        const shafts = step <= 24 ? [600, 120] : [-200, 400];
+        const v = step <= 32 ? [-1.2, 0, .4] : [.85, 0, -.55];
+        const belts = heights.map((height, i) => ({
+            span: [-3.055, -.92], height, velocity: v, friction: [.4, .925][i],
+        }));
+        const loads = pair.beltLoads(dt, belts);
+        assert.deepEqual(loads.map(side => side.length), [63, 64]);
+        const sums = loads.map(side => side.reduce((f, l) => f.map((x, i) => x + l.force[i]), [0, 0, 0]));
+        const old = state;
+        if (step === 15) {
+            for (const bad of [null, [], [loads[0]], loads.slice().reverse()]) {
+                assert.throws(() => pair.stepLoaded(dt, shafts, gravity, bad), RangeError);
+            }
+            const invalid = structuredClone(loads);
+            invalid[1][63].moment[0] = 1;
+            assert.throws(() => pair.stepLoaded(dt, shafts, gravity, invalid), RangeError);
+            assert.throws(() => pair.step(dt, [1, NaN]), RangeError);
+            assert.throws(() => pair.step(dt, shafts, [0, 1, 0]), RangeError);
+            assert.throws(() => pair.beltLoads(dt, [belts[0], {...belts[1], height: NaN}]), RangeError);
+            assert.deepEqual(pair.state(), old);
         }
-        const invalid = structuredClone(loads);
-        invalid[1][63].moment[0] = 1;
-        assert.throws(() => pair.stepLoaded(dt, shafts, gravity, invalid), RangeError);
-        assert.throws(() => pair.step(dt, [1, NaN]), RangeError);
-        assert.throws(() => pair.step(dt, shafts, [0, 1, 0]), RangeError);
-        assert.throws(() => pair.beltLoads(dt, [belts[0], {...belts[1], height: NaN}]), RangeError);
-        assert.deepEqual(pair.state(), old);
-    }
-    state = pair.stepLoaded(dt, shafts, gravity, loads);
-    for (const i of [0, 2]) {
-        const force = gravity[i] * (7819.24 + 2 * 27.68 + 127 * 18.02) + sums[0][i] + sums[1][i];
-        assert.ok(Math.abs(momentum(state, i) - momentum(old, i) - dt * force) < 1e-9);
-    }
-    const {chassis, left, right, time} = state;
-    assert.equal(time, left.time);
-    assert.equal(time, right.time);
-    assert.equal(left.contacts + right.contacts, row[2]);
-    const check = (i, value, group) => {
-        const error = Math.abs(value - row[i]);
-        peaks[group] = Math.max(peaks[group], error);
-        assert.ok(error < [1e-12, 5e-10, 1e-6, 1e-4, 1e-7, 1e-5][group],
-            `step ${step} column ${i}: ${value} vs ${row[i]}`);
-    };
-    const xz = (i, value, group) => {
-        check(i, value[0], group);
-        check(i + 1, value[2], group);
-    };
-    check(1, time, 0);
-    xz(3, chassis.position, 0);
-    check(5, chassis.pitch, 0);
-    xz(6, chassis.velocity, 1);
-    check(8, chassis.speed, 1);
-    for (const [k, s] of [left, right].entries()) {
-        const j = 9 + k * 33;
-        const active = loads[k].filter(l => l.force[2] > 0).length;
-        supports[k] += active;
-        contacts[k] += s.contacts;
-        assert.deepEqual(row.slice(j, j + 6),
-            [shafts[k], heights[k], v[0], v[2], Math.fround(belts[k].friction), active]);
-        heights[k] += dt * v[2];
-        xz(j + 6, sums[k], 4);
-        assert.equal(s.contacts, row[j + 8]);
-        xz(j + 9, s.gearPosition, 0);
-        xz(j + 11, s.gearVelocity, 1);
-        check(j + 13, s.angle, 0);
-        check(j + 14, s.speed, 1);
-        check(j + 15, s.shaftSpeed, 1);
-        xz(j + 16, s.gearForce, 2);
-        check(j + 18, s.gearTorque, 2);
-        xz(j + 19, s.chassisForce, 5);
-        for (const [n, index] of [0, 49].entries()) {
-            const i = j + 21 + n * 6, shoe = s.shoes[index];
-            xz(i, shoe.position, 0);
-            xz(i + 2, shoe.velocity, 1);
-            check(i + 4, shoe.speed, 1);
-            check(i + 5, shoe.tension, 3);
+        state = pair.stepLoaded(dt, shafts, gravity, loads);
+        for (const i of [0, 2]) {
+            const force = gravity[i] * (7819.24 + 2 * 27.68 + 127 * 18.02 + wheelMass + carrierMass) + sums[0][i] + sums[1][i];
+            assert.ok(Math.abs(momentum(state, i) - momentum(old, i) - dt * force) < 1e-9);
+        }
+        const {chassis, left, right, time} = state;
+        assert.equal(time, left.time);
+        assert.equal(time, right.time);
+        assert.equal(left.contacts + right.contacts, row[2]);
+        const check = (i, value, group) => {
+            const error = Math.abs(value - row[i]);
+            peaks[group] = Math.max(peaks[group], error);
+            assert.ok(error < [1e-12, 5e-10, 1e-6, 1e-4, 1e-7, 1e-5, 1e-6, 1e-5, 1e-6, 4e-5][group],
+                `step ${step} column ${i}: ${value} vs ${row[i]}`);
+        };
+        const xz = (i, value, group) => {
+            check(i, value[0], group);
+            check(i + 1, value[2], group);
+        };
+        check(1, time, 0);
+        xz(3, chassis.position, 0);
+        check(5, chassis.pitch, 0);
+        xz(6, chassis.velocity, 1);
+        check(8, chassis.speed, 1);
+        for (const [k, s] of [left, right].entries()) {
+            const j = 9 + k * 33;
+            const active = loads[k].filter(l => l.force[2] > 0).length;
+            supports[k] += active;
+            contacts[k] += s.contacts;
+            assert.deepEqual(row.slice(j, j + 6),
+                [shafts[k], heights[k], v[0], v[2], Math.fround(belts[k].friction), active]);
+            heights[k] += dt * v[2];
+            xz(j + 6, sums[k], 4);
+            assert.equal(s.contacts, row[j + 8]);
+            xz(j + 9, s.gearPosition, 0);
+            xz(j + 11, s.gearVelocity, 1);
+            check(j + 13, s.angle, 0);
+            check(j + 14, s.speed, 1);
+            check(j + 15, s.shaftSpeed, 1);
+            xz(j + 16, s.gearForce, 2);
+            check(j + 18, s.gearTorque, 2);
+            xz(j + 19, s.chassisForce, 5);
+            for (const [n, index] of [0, 49].entries()) {
+                const i = j + 21 + n * 6, shoe = s.shoes[index];
+                xz(i, shoe.position, 0);
+                xz(i + 2, shoe.velocity, 1);
+                check(i + 4, shoe.speed, 1);
+                check(i + 5, shoe.tension, 3);
+            }
+            if (supported) {
+                assert.equal(s.wheels.length, 6);
+                for (const [index, wheel] of s.wheels.entries()) {
+                    const station = k * 6 + index;
+                    const i = 75 + station * 12;
+                    assert.deepEqual([wheel.mass, wheel.inertia, wheel.radius],
+                        index === 5 ? [25.76, 1.12, .255] : [35.56, 2.16, .305]);
+                    assert.equal(wheel.contacts, row[i]);
+                    wheelCounts[station] += wheel.contacts;
+                    xz(i + 1, wheel.position, 0);
+                    xz(i + 3, wheel.velocity, 1);
+                    check(i + 5, wheel.angle, 0);
+                    check(i + 6, wheel.speed, 1);
+                    xz(i + 7, wheel.contactForce, 6);
+                    check(i + 9, wheel.contactTorque, 6);
+                    if (suspension) {
+                        assert.deepEqual(wheel.chassisForce, [0, 0, 0]);
+                        const c = s.carriers[index];
+                        assert.deepEqual([c.mass, c.inertia], index === 5 ? [10, .04] : [75.26, .77]);
+                        xz(i + 10, c.wheelForce, 7);
+                        const j = 219 + 12 * station;
+                        xz(j, c.position, 0);
+                        xz(j + 2, c.velocity, 1);
+                        check(j + 4, c.angle, 0);
+                        check(j + 5, c.speed, 1);
+                        check(j + 6, c.springTorque, 8);
+                        if (index === 2 || index === 3) {
+                            assert.equal(c.axial, null);
+                            assert.deepEqual(row.slice(j + 7, j + 10), [0, 0, 0]);
+                        } else {
+                            check(j + 7, c.axial.length, 0);
+                            check(j + 8, c.axial.velocity, 1);
+                            check(j + 9, c.axial.force, 8);
+                        }
+                        xz(j + 10, c.chassisForce, 9);
+                    } else {
+                        xz(i + 10, wheel.chassisForce, 7);
+                    }
+                }
+            }
         }
     }
+    assert.deepEqual(contacts, suspension ? [180, 158] : [166, 152]);
+    assert.deepEqual(supports, suspension ? [868, 284] : supported ? [720, 368] : [720, 285]);
+    if (suspension) {
+        assert.deepEqual(wheelCounts, [62, 76, 56, 80, 218, 628, 0, 0, 0, 0, 256, 628]);
+    } else if (supported) {
+        assert.deepEqual(wheelCounts, [128, 96, 96, 124, 96, 288, 96, 96, 192, 96, 96, 288]);
+    }
+    pair.reset();
+    assert.deepEqual(pair.state(), initial);
+    if (!supported) {
+        const flight = pair.step(dt);
+        assert.ok(Math.abs(flight.chassis.velocity[2] + 9.81 * dt) < 1e-14);
+        assert.ok(Math.abs(flight.chassis.speed) < 1e-14);
+    }
+    console.log("Moving track pair peak position, speed, gear loads, tension, external force, bearing, wheel loads, wheel bearings, springs and carrier reaction errors", peaks);
 }
-assert.deepEqual(contacts, [166, 152]);
-assert.deepEqual(supports, [720, 285]);
-pair.reset();
-assert.deepEqual(pair.state(), initial);
-const flight = pair.step(dt);
-assert.ok(Math.abs(flight.chassis.velocity[2] + 9.81 * dt) < 1e-14);
-assert.ok(Math.abs(flight.chassis.speed) < 1e-14);
-for (const bad of [{angles: [1]}, {speeds: [0, Infinity]}, {unknown: 1}]) {
+
+await replay();
+await replay(undefined, true);
+await replay([
+    {armAngles: [-.03, -.03, -.03, -.03, .02], idlerPosition: -.004},
+    {armAngles: [-.1, -.1, -.1, -.1, .03], idlerPosition: -.004},
+]);
+for (const wheels of [[], [{}], [{}, {idlerPosition: .5}], [{}, {idlerPosition: -Infinity}],
+    [{}, {armAngles: [1]}], [{}, {armAngles: [0, 0, 0, 0, Math.PI]}], [{}, {unknown: 0}]]) {
+    await assert.rejects(createM113TrackPair(wasm, {wheels}), RangeError);
+}
+for (const bad of [{suspension: 1}, {suspension: true, wheels: [{}, {}]}, {angles: [1]}, {speeds: [0, Infinity]}, {unknown: 1}]) {
     await assert.rejects(createM113TrackPair(wasm, bad), RangeError);
 }
-console.log("Moving track pair peak position, speed, gear loads, tension, external force, bearing errors", peaks);
-
 const single = await createM113TrackPair(wasm, {angles: [.055, .055], speeds: [8, 0]});
 for (let i = 0; i < 3; ++i) single.step(dt, [0, 0], [0, 0, 0]);
 const {left, right, chassis} = single.state();

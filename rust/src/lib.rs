@@ -61,6 +61,7 @@ pub mod joints;
 pub mod kinematics;
 pub mod lidar;
 pub mod line_path;
+pub mod line_poly;
 pub mod line_spline;
 pub mod linear;
 pub mod links;

@@ -203,3 +203,63 @@ pub extern "C" fn system_explicit(dt: f64, method: usize, stiffness: f64, dampin
         data.len()
     })
 }
+
+/// Row header is mode, current distance, signed gap and entry count.
+/// Each sparse entry is a velocity index followed by its coefficient.
+#[no_mangle]
+pub extern "C" fn system_distance_rows() -> usize {
+    let Ok(rows) = super::WORLD.with_borrow(|world| world.load_constraint_jacobians()) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.push(rows.len() as f64);
+        for row in rows {
+            use crate::joints::Mode;
+            let kind = match row.mode {
+                Mode::Rod => 0.,
+                Mode::MaxDistance => 1.,
+                Mode::MinDistance => 2.,
+            };
+            data.extend([kind, row.distance, row.gap, row.jacobian.len() as f64]);
+            for (index, value) in row.jacobian {
+                data.extend([index as f64, value]);
+            }
+        }
+        data.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn system_distance_residual(
+    op: u32,
+    width: usize,
+    scale: f64,
+    parameter: f64,
+    enabled: bool,
+) -> usize {
+    super::WORLD.with_borrow(|world| {
+        DATA.with_borrow_mut(|data| {
+            let Some((out, operand)) = data.split_at_mut_checked(width) else {
+                return 0;
+            };
+            let result = match op {
+                0 if operand.is_empty() => {
+                    world.load_constraint_c(out, scale, enabled.then_some(parameter))
+                }
+                1 if operand.is_empty() => world.load_constraint_ct(out, scale),
+                2 => world.load_constraint_cqv(out, operand, scale),
+                3 => world.load_residual_cql(out, operand, scale),
+                4 if operand.is_empty() => {
+                    world.load_constraint_bias(out, scale, parameter, enabled)
+                }
+                _ => return 0,
+            };
+            if result.is_err() {
+                return 0;
+            }
+            data.truncate(width);
+            data.len() + 1
+        })
+    })
+}

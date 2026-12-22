@@ -5,7 +5,7 @@
 //! store solver settings separately from simulation state. See also the HHT timestepper archive.
 //!
 //! Read initial angle, speed or torque motor assemblies, including displaced
-//! anchors and passive revolute mates in grounded rotor trees. The marker
+//! anchors and passive ChLinkMateGeneric and ChLinkRevolute hinges in grounded rotor trees. The marker
 //! Z axes on each moving body must be parallel, but can be oblique to inertia axes.
 //! ChForce records can apply off-center forces and torques with independently
 //! modulated components, points and magnitudes in body or world axes.
@@ -33,6 +33,7 @@ mod factory;
 mod force;
 mod functions;
 mod hht;
+mod lock;
 mod lumped;
 mod marker;
 mod math_archive;
@@ -248,6 +249,7 @@ impl<'a> Metadata<'a> {
         // each concrete version at the first instance of that type.
         for class in [
             "ChLinkRSDA",
+            "ChLinkRevolute",
             "ChLinkTSDA",
             "ChLinkMotorRotationSpeed",
             "ChLinkMotorRotationAngle",
@@ -264,8 +266,36 @@ impl<'a> Metadata<'a> {
                 "_version_N6chrono10ChLinkBaseE",
             ],
         )?;
-        let mate = links.iter().find(|o| !is_load_link(o))?;
-        require(mate, &["_version_ChLinkMateGeneric", "_version_ChLinkMate"])?;
+        // ChLinkLockRevolute inherits ChLinkLock's archive implementation.
+        // Only the base class, mask and row types write versions.
+        if let Some(lock) = links
+            .iter()
+            .find(|o| o.string("_type") == Some("ChLinkLockRevolute"))
+        {
+            require(
+                lock,
+                &["_version_ChLinkLock", "_version_N6chrono13ChLinkMarkersE"],
+            )?;
+            let mask = lock.object("mask")?;
+            require(mask, &["_version_ChLinkMaskLF", "_version_ChLinkMask"])?;
+            require(
+                mask.objects("constraints")?.first()?,
+                &[
+                    "_version_ChConstraintTwoBodies",
+                    "_version_N6chrono15ChConstraintTwoE",
+                    "_version_N6chrono12ChConstraintE",
+                ],
+            )?;
+        }
+        if let Some(mate) = links.iter().find(|o| {
+            !is_load_link(o)
+                && !matches!(
+                    o.string("_type"),
+                    Some("ChLinkRevolute" | "ChLinkLockRevolute")
+                )
+        }) {
+            require(mate, &["_version_ChLinkMateGeneric", "_version_ChLinkMate"])?;
+        }
         if let Some(marker) = bodies.iter().find_map(|b| b.objects("markers")?.first()) {
             require(marker, &["_version_ChMarker"])?;
         }
@@ -423,8 +453,16 @@ struct AngleMotor {
     offset: f64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Formulation {
+    Mate,
+    Revolute,
+    Lock([u32; 2]),
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Link {
+    formulation: Formulation,
     local: [Frame; 2],
     id: u32,
     first: usize,
@@ -473,10 +511,15 @@ impl Link {
         indices: &BTreeMap<u32, usize>,
         bodies: &[Body],
         functions: &mut Functions,
+        markers: &[marker::Marker],
         time: f64,
     ) -> Option<Self> {
         check_item(o, time)?;
-        let hinge = o.string("_type")? == "ChLinkMateGeneric";
+        if o.string("_type")? == "ChLinkLockRevolute" {
+            return lock::read(o, indices, markers, functions, time);
+        }
+        let direct = o.string("_type")? == "ChLinkRevolute";
+        let hinge = direct || o.string("_type")? == "ChLinkMateGeneric";
         let torque_drive = o.string("_type")? == "ChLinkMotorRotationTorque";
         if !fields(
             o,
@@ -509,10 +552,17 @@ impl Link {
         ) || o.boolean("disabled")?
             || !o.boolean("valid")?
             || o.boolean("broken")?
-            || o.boolean("c_rz")? == (hinge || torque_drive)
-            || !["c_x", "c_y", "c_z", "c_rx", "c_ry"]
-                .iter()
-                .all(|k| o.boolean(k) == Some(true))
+        {
+            return None;
+        }
+        let mask = ["c_x", "c_y", "c_z", "c_rx", "c_ry"];
+        if direct {
+            // ChLinkRevolute has no configurable constraint mask.
+            if o.contains("c_rz") || mask.iter().any(|k| o.contains(k)) {
+                return None;
+            }
+        } else if o.boolean("c_rz")? == (hinge || torque_drive)
+            || !mask.iter().all(|k| o.boolean(k) == Some(true))
         {
             return None;
         }
@@ -535,6 +585,11 @@ impl Link {
                 return None;
             }
             return Some(Self {
+                formulation: if direct {
+                    Formulation::Revolute
+                } else {
+                    Formulation::Mate
+                },
                 id: o.id("_object_ID")?,
                 first,
                 second,
@@ -583,6 +638,7 @@ impl Link {
             return None;
         }
         Some(Self {
+            formulation: Formulation::Mate,
             id: o.id("_object_ID")?,
             first,
             second,
@@ -746,7 +802,7 @@ impl SystemArchive {
         }
         let links = links
             .iter()
-            .map(|o| Link::read(o, &indices, &bodies, &mut functions, time))
+            .map(|o| Link::read(o, &indices, &bodies, &mut functions, &markers, time))
             .collect::<Option<Vec<_>>>()?;
         loads.springs = spring::Spring::read_all(link_records, &indices, &links, &bodies, time)?;
         loads.linear_springs = link_records
@@ -857,14 +913,22 @@ impl SystemArchive {
         let m = self.links.get(*self.motor_slots.get(index)?)?;
         Some([m.id, self.ids[m.first], self.ids[m.second], m.function?])
     }
-    /// Number of passive revolute mates, excluding all motors.
+    /// Number of passive hinges, excluding all motors.
     pub fn hinge_count(&self) -> usize {
         self.hinge_slots.len()
     }
-    /// Mate ID and the two body IDs in archive endpoint order.
+    /// Hinge ID and the two body IDs in archive endpoint order.
     pub fn hinge_ids(&self, index: usize) -> Option<[u32; 3]> {
         let h = self.links.get(*self.hinge_slots.get(index)?)?;
         Some([h.id, self.ids[h.first], self.ids[h.second]])
+    }
+    /// Body-owned marker IDs used by ChLinkLockRevolute, in hinge endpoint
+    /// order. Mate and direct hinges have embedded frames and return None.
+    pub fn hinge_marker_ids(&self, index: usize) -> Option<[u32; 2]> {
+        match self.links.get(*self.hinge_slots.get(index)?)?.formulation {
+            Formulation::Lock(ids) => Some(ids),
+            _ => None,
+        }
     }
 
     /// Number of nonstiff rotational spring-damper-actuators in link order.

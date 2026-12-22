@@ -5,7 +5,7 @@
 //! global sparse QR and amplify pressure differences with an open valve.
 use super::{
     anchors::{Anchors, Descriptor},
-    components, state, Body, Error, Mount, Quat, Rates, State, System, Vec3,
+    components, state, Body, Error, HydraulicMarkers, Mount, Quat, Rates, State, System, Vec3,
 };
 use crate::{
     joints::contact::{local_spin, rotation, scatter},
@@ -119,7 +119,7 @@ fn circuit(
 }
 
 // Keep the order in ChQuaternion::Cross for attachment point velocities.
-fn product(a: Quat, b: Quat) -> Quat {
+pub(super) fn product(a: Quat, b: Quat) -> Quat {
     Quat::new(
         a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
         a.w * b.x + a.x * b.w - a.z * b.y + a.y * b.z,
@@ -150,7 +150,13 @@ fn point(body: &Body, anchor: Vec3) -> (Vec3, Vec3) {
     (p, body.velocity + speed.vector() * 2.)
 }
 
-fn transfer(m: &Mount, bodies: &[Body], loads: &mut [Rates], dt: f64) -> Option<[f64; 3]> {
+fn transfer(
+    m: &Mount,
+    bodies: &[Body],
+    loads: &mut [Rates],
+    dt: f64,
+    initial: f64,
+) -> Option<[f64; 3]> {
     let a = bodies.get(m.a)?;
     let b = bodies.get(m.b)?;
     let (pa, va) = point(a, m.anchor_a);
@@ -162,7 +168,7 @@ fn transfer(m: &Mount, bodies: &[Body], loads: &mut [Rates], dt: f64) -> Option<
     }
     let dir = d * length.recip();
     let speed = dir.dot(va - vb);
-    let stroke = length - m.initial_length;
+    let stroke = length - initial;
     let f = dir
         * m.actuator
             .cylinder
@@ -242,7 +248,7 @@ impl System {
     /// difference pressure Jacobian is sensitive to sparse solver ordering,
     /// so pressure and reaction histories can differ from full-system QR.
     pub fn step_linearized_hydraulics(&mut self, dt: f64) -> Result<(), Error> {
-        self.linearized_hydraulic_step(dt, false)
+        self.linearized_hydraulic_step(dt, false, None)
     }
 
     /// As [Self::step_linearized_hydraulics], solving one full assembly
@@ -250,19 +256,39 @@ impl System {
     /// includes six rates per non-fixed body, three or four states per
     /// circuit and one multiplier per joint row. Requires full rank.
     pub fn step_sparse_qr_hydraulics(&mut self, dt: f64) -> Result<(), Error> {
-        self.linearized_hydraulic_step(dt, true)
+        self.linearized_hydraulic_step(dt, true, None)
     }
 
-    fn linearized_hydraulic_step(&mut self, dt: f64, ordered: bool) -> Result<(), Error> {
+    /// Full QR with local joint frames and zero-stroke lengths from
+    /// [Self::hydraulic_markers]. Uses the ChLinkRevolute and ChLinkLock
+    /// marker Jacobians, including the quaternion-rate transform.
+    pub fn step_marker_hydraulics(
+        &mut self,
+        dt: f64,
+        markers: &HydraulicMarkers,
+    ) -> Result<(), Error> {
+        markers.check(self).ok_or(Error::ConstraintFailure)?;
+        self.linearized_hydraulic_step(dt, true, Some(markers))
+    }
+
+    fn linearized_hydraulic_step(
+        &mut self,
+        dt: f64,
+        ordered: bool,
+        markers: Option<&HydraulicMarkers>,
+    ) -> Result<(), Error> {
         let time = self.time + dt;
         if !time.is_finite() || time <= self.time {
             return Err(Error::InvalidStep);
         }
         self.validate_hydraulic_assembly()?;
         let mut constraints = Anchors::default();
-        constraints
-            .refresh(&self.joints, &self.bodies)
-            .ok_or(Error::ConstraintFailure)?;
+        if let Some(markers) = markers {
+            constraints.refresh_markers(&self.joints, &self.bodies, markers)
+        } else {
+            constraints.refresh(&self.joints, &self.bodies)
+        }
+        .ok_or(Error::ConstraintFailure)?;
         let mut descriptor = if ordered {
             Some(
                 Descriptor::new(&self.bodies, &self.hydraulics, &constraints)
@@ -290,8 +316,14 @@ impl System {
         self.trial_hydraulics.clone_from(&self.hydraulics);
         let mut samples = Vec::with_capacity(self.hydraulics.len());
         for (i, m) in self.trial_hydraulics.iter_mut().enumerate() {
-            let sample =
-                transfer(m, &self.bodies, &mut loads, dt).ok_or(Error::InvalidHydraulic)?;
+            let sample = transfer(
+                m,
+                &self.bodies,
+                &mut loads,
+                dt,
+                markers.map_or(m.initial_length, |x| x.lengths[i]),
+            )
+            .ok_or(Error::InvalidHydraulic)?;
             samples.push(sample);
             let previous = self
                 .hydraulic_samples
@@ -347,9 +379,12 @@ impl System {
         }
         // ChSystem scatters the new pose before reporting the solved
         // multipliers in the updated joint marker frames.
-        constraints
-            .refresh(&self.joints, &self.next)
-            .ok_or(Error::ConstraintFailure)?;
+        if let Some(markers) = markers {
+            constraints.refresh_markers(&self.joints, &self.next, markers)
+        } else {
+            constraints.refresh(&self.joints, &self.next)
+        }
+        .ok_or(Error::ConstraintFailure)?;
         let reactions = constraints
             .reactions(&self.joints, &self.next)
             .ok_or(Error::ConstraintFailure)?;

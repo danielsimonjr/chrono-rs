@@ -3,21 +3,25 @@
 use chrono_rs::{
     hydraulic::{Actuator, Cylinder, State},
     joints::Joint,
-    math::{Quat, Vec3},
-    physics::{Body, System},
+    math::{Frame, Quat, Vec3},
+    physics::{Body, HydraulicMarkers, System},
 };
 use std::f64::consts::FRAC_PI_6;
 
 const DT: f64 = 5e-4;
 
 fn crane() -> System {
+    crane_at(FRAC_PI_6)
+}
+
+fn crane_at(angle: f64) -> System {
     let mut world = System::new(-Vec3::Z * 9.8);
     let mut ground = Body::new(1., Vec3::ZERO).unwrap();
     ground.fixed = true;
     world.add_body(ground);
-    let center = Vec3::new(FRAC_PI_6.cos(), 0., FRAC_PI_6.sin()) * 0.5;
+    let center = Vec3::new(angle.cos(), 0., angle.sin()) * 0.5;
     let mut boom = Body::new(500., center).unwrap();
-    boom.orientation = Quat::from_axis_angle(Vec3::Y, -FRAC_PI_6);
+    boom.orientation = Quat::from_axis_angle(Vec3::Y, -angle);
     world.add_body(boom);
     let tip = center * 2.;
     let mut ball = Body::new(100., tip - Vec3::Z * 0.3).unwrap();
@@ -221,16 +225,30 @@ fn a_sixteenth_spherical_anchor_fits_the_48_row_limit() {
 
 // Linearized Euler uses the incoming actuator load in the momentum solve.
 // Reporting occurs after advancing the poses, pressures and valve state.
-fn linearized_step(world: &mut System, row: &[f64], replay: bool, ordered: bool) {
-    let advance = if ordered {
-        System::step_sparse_qr_hydraulics
-    } else {
-        System::step_linearized_hydraulics
+fn linearized_step(
+    world: &mut System,
+    row: &[f64],
+    replay: bool,
+    ordered: bool,
+    markers: Option<&HydraulicMarkers>,
+) {
+    let advance = |world: &mut System, dt| {
+        if let Some(setup) = markers {
+            world.step_marker_hydraulics(dt, setup)
+        } else if ordered {
+            world.step_sparse_qr_hydraulics(dt)
+        } else {
+            world.step_linearized_hydraulics(dt)
+        }
     };
     assert!(world.set_hydraulic_command(0, row[2]));
     let ball = world.body_mut(2).unwrap();
     assert!(ball.empty_accumulator(0));
-    assert!(ball.accumulate_force(0, Vec3::Y * row[3], Vec3::ZERO, true));
+    if markers.is_some() {
+        assert!(ball.accumulate_frame_force(0, Vec3::Y * row[3], Vec3::ZERO));
+    } else {
+        assert!(ball.accumulate_force(0, Vec3::Y * row[3], Vec3::ZERO, true));
+    }
     let side = ball.orientation.rotate(Vec3::Y * row[3]);
     let boom = world.body(1).unwrap();
     let line = boom.position - Vec3::X * (3f64.sqrt() / 2.);
@@ -265,10 +283,29 @@ fn linearized_step(world: &mut System, row: &[f64], replay: bool, ordered: bool)
     assert!(((net - momentum_rate) * DT).norm() < tolerance);
 }
 
-fn replay_linearized_crane(scatter: bool, ordered: bool) {
+fn placement(world: &System) -> [Frame; 2] {
+    [
+        Frame {
+            position: Vec3::ZERO,
+            rotation: Quat::from_axis_angle(Vec3::X, std::f64::consts::FRAC_PI_2),
+        },
+        Frame {
+            position: world.body(1).unwrap().position * 2.,
+            rotation: Quat::IDENTITY,
+        },
+    ]
+}
+
+fn replay_linearized_crane(scatter: bool, ordered: bool, framed: bool) {
     let mut rows = include_str!("hydraulic-crane-linearized.csv").lines();
     for scene in 0..3 {
-        let mut world = crane();
+        // Match C++ CH_PI/6 (one ULP below FRAC_PI_6).
+        let mut world = if framed {
+            crane_at(std::f64::consts::PI / 6.)
+        } else {
+            crane()
+        };
+        let markers = framed.then(|| world.hydraulic_markers(&placement(&world)).unwrap());
         if scene == 2 {
             world.body_mut(2).unwrap().position.y += 1e-4;
             assert!(world.set_max_penetration_recovery_speed(Some(0.125)));
@@ -283,7 +320,13 @@ fn replay_linearized_crane(scatter: bool, ordered: bool) {
             assert_eq!(row.len(), 61);
             assert_eq!(&row[..2], &[scene as f64, step as f64]);
             assert_eq!(row[4], 1.);
-            linearized_step(&mut world, &row, step == 17 && !scatter, ordered);
+            linearized_step(
+                &mut world,
+                &row,
+                step == 17 && !scatter,
+                ordered,
+                markers.as_ref(),
+            );
             if ordered && step == 1 {
                 assert_eq!(world.hydraulic_state(0).unwrap().0.spool, row[5]);
             }
@@ -317,7 +360,13 @@ fn replay_linearized_crane(scatter: bool, ordered: bool) {
                     49..=51 | 55..=57 => (5e-6, 150.),
                     _ => (2e-6, 0.015),
                 };
-                let limit = if coupled { drift } else { tight };
+                let limit = if framed {
+                    marker_bound(i)
+                } else if coupled {
+                    drift
+                } else {
+                    tight
+                };
                 assert!(
                     (value - row[i]).abs() <= limit,
                     "scatter={scatter} scene={scene} step {step} field {i}: {value} vs {}",
@@ -331,14 +380,14 @@ fn replay_linearized_crane(scatter: bool, ordered: bool) {
 
 #[test]
 fn linearized_crane_evolves_chambers_and_joints() {
-    replay_linearized_crane(false, false);
-    replay_linearized_crane(false, true);
+    replay_linearized_crane(false, false, false);
+    replay_linearized_crane(false, true, false);
 }
 
 #[test]
 fn linearized_crane_with_supplied_pressures_isolates_constraint_response() {
-    replay_linearized_crane(true, false);
-    replay_linearized_crane(true, true);
+    replay_linearized_crane(true, false, false);
+    replay_linearized_crane(true, true, false);
 }
 
 #[test]
@@ -382,6 +431,97 @@ fn linearized_recovery_speed_is_per_row_and_can_be_disabled() {
             };
             let velocity = body.velocity + body.angular_velocity.cross(arm);
             assert!((velocity - Vec3::new(0., -speed, speed)).norm() < 1e-12);
+        }
+    }
+}
+
+#[test]
+fn absolute_marker_placement_matches_all_crane_pressure_samples() {
+    replay_linearized_crane(false, true, true);
+}
+
+#[test]
+fn marker_and_frame_force_validation_is_transactional() {
+    let mut world = crane();
+    let frames = placement(&world);
+    let setup = world.hydraulic_markers(&frames).unwrap();
+    assert_eq!(setup.joints.len(), 2);
+    assert_eq!(setup.lengths.len(), 1);
+    let before = world.checkpoint().unwrap();
+    assert!(world.hydraulic_markers(&frames[..1]).is_err());
+    for rotation in [
+        Quat::IDENTITY,
+        Quat::new(0., 0., 0., 0.),
+        Quat::new(f64::NAN, 0., 0., 0.),
+    ] {
+        assert!(world
+            .hydraulic_markers(&[
+                Frame {
+                    rotation,
+                    ..frames[0]
+                },
+                frames[1]
+            ])
+            .is_err());
+    }
+    for change in 0..6 {
+        let mut malformed = setup.clone();
+        match change {
+            0 => malformed.joints.clear(),
+            1 => malformed.joints[0][1].position.x += 0.01,
+            2 => malformed.joints[1][0].rotation.w = f64::NAN,
+            3 => malformed.joints[0][0].rotation = Quat::IDENTITY,
+            4 => malformed.lengths[0] = 1.,
+            _ => malformed.lengths.clear(),
+        }
+        assert!(world.step_marker_hydraulics(DT, &malformed).is_err());
+    }
+    assert!(world.step_marker_hydraulics(0., &setup).is_err());
+    assert_eq!(before, world.checkpoint().unwrap());
+    let boom = world.body_mut(1).unwrap();
+    let slot = boom.add_accumulator().unwrap();
+    assert!(boom.accumulate_frame_force(slot, Vec3::Y, Vec3::X));
+    let saved = boom.accumulator(slot).unwrap();
+    assert!((saved.force - Vec3::Y).norm() < 1e-14 && (saved.torque - Vec3::Z).norm() < 1e-14);
+    assert!(!boom.accumulate_frame_force(slot, Vec3::X * f64::INFINITY, Vec3::ZERO));
+    assert_eq!(boom.accumulator(slot), Some(saved));
+    world.step_marker_hydraulics(DT, &setup).unwrap();
+}
+
+fn marker_bound(i: usize) -> f64 {
+    match i {
+        5..=7 => 0.,
+        8 | 9 | 11..=23 | 30..=42 => 2e-14,
+        _ => 1e-10,
+    }
+}
+
+#[test]
+fn oblique_spherical_marker_clamps_two_components() {
+    let mut world = crane_at(std::f64::consts::PI / 6.);
+    let mut frames = placement(&world);
+    frames[1].rotation = Quat::from_axis_angle(Vec3::Z, std::f64::consts::FRAC_PI_4);
+    let markers = world.hydraulic_markers(&frames).unwrap();
+    world.body_mut(2).unwrap().position.y += 1e-4;
+    assert!(world.set_max_penetration_recovery_speed(Some(0.125)));
+    let rows = include_str!("hydraulic-crane-markers.csv").lines();
+    assert_eq!(rows.clone().count(), 8);
+    for (step, line) in (1..).zip(rows) {
+        let row: Vec<_> = line.split(',').map(|v| v.parse::<f64>().unwrap()).collect();
+        assert_eq!(row.len(), 61);
+        assert_eq!(&row[..2], &[2., f64::from(step)]);
+        linearized_step(&mut world, &row, step == 2, true, Some(&markers));
+        for (i, value) in (5..).zip(measure(&world)) {
+            assert!(
+                (value - row[i]).abs() <= marker_bound(i),
+                "tilted step {step} field {i}: {value} vs {}",
+                row[i]
+            );
+        }
+        if step == 1 {
+            let b = world.body(2).unwrap();
+            let speed = b.velocity.y - 0.3 * b.angular_velocity.x;
+            assert!((speed + 0.125 * std::f64::consts::SQRT_2).abs() < 1e-9);
         }
     }
 }

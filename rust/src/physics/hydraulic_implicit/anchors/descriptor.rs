@@ -106,13 +106,17 @@ impl Descriptor {
         // Convert signs and tangent order from the shared anchor rows.
         for joint in joints {
             let at = labels.len();
-            if matches!(
+            let hinge = matches!(
                 joint,
                 Joint::Anchored {
                     rotation: Rotation::Hinge { .. },
                     ..
                 }
-            ) {
+            );
+            if anchors.marker_order {
+                let n = if hinge { 5 } else { 3 };
+                labels.extend((at..at + n).map(|i| (i, 1.)));
+            } else if hinge {
                 labels.extend([
                     (at, -1.),
                     (at + 1, -1.),
@@ -136,8 +140,12 @@ impl Descriptor {
                     }
                 }
             }
-            self.rhs
-                .push((-sign * row.gap / dt).clamp(-recovery, recovery));
+            let rhs = if anchors.marker_order {
+                -row.gap * dt.recip()
+            } else {
+                -sign * row.gap / dt
+            };
+            self.rhs.push(rhs.clamp(-recovery, recovery));
         }
         let x = solve_ordered_qr(self.entries, &self.rhs).ok()?.x;
         for (&start, load) in self.active.iter().zip(loads) {

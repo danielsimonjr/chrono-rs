@@ -1,6 +1,7 @@
-//! One immutable parametric curve per Wasm instance.
-use super::geometry::DATA;
+//! One parametric curve per Wasm instance.
+use super::geometry::{DATA, INPUT};
 use crate::{
+    line_poly::LinePoly,
     line_spline::{distance_pass, distance_samples, DistancePass, Line, LineBSpline},
     math::Vec3,
     nurbs::Nurbs,
@@ -10,6 +11,7 @@ use std::cell::RefCell;
 enum Curve {
     Rational(Nurbs),
     Polynomial(LineBSpline),
+    Polyline(LinePoly),
 }
 
 impl Curve {
@@ -17,6 +19,7 @@ impl Curve {
         match self {
             Self::Rational(n) => n,
             Self::Polynomial(p) => p,
+            Self::Polyline(p) => p,
         }
     }
 }
@@ -76,6 +79,7 @@ pub extern "C" fn nurbs_sample(t: f64, tangent: bool) -> usize {
         match curve {
             Curve::Rational(n) => n.tangent(t),
             Curve::Polynomial(p) => p.tangent(t),
+            Curve::Polyline(p) => p.tangent(t),
         }
     });
     write_vector(value)
@@ -85,7 +89,7 @@ pub extern "C" fn nurbs_sample(t: f64, tangent: bool) -> usize {
 pub extern "C" fn nurbs_second_derivative(t: f64) -> usize {
     write_vector(CURVE.with_borrow(|curve| match curve.as_ref()? {
         Curve::Rational(n) => n.second_derivative(t),
-        Curve::Polynomial(_) => None,
+        Curve::Polynomial(_) | Curve::Polyline(_) => None,
     }))
 }
 
@@ -105,7 +109,7 @@ pub extern "C" fn nurbs_curvature(t: f64) -> f64 {
     CURVE
         .with_borrow(|curve| match curve.as_ref()? {
             Curve::Rational(n) => n.curvature(t),
-            Curve::Polynomial(_) => None,
+            Curve::Polynomial(_) | Curve::Polyline(_) => None,
         })
         .unwrap_or(f64::NAN)
 }
@@ -114,7 +118,7 @@ pub extern "C" fn nurbs_curvature(t: f64) -> f64 {
 pub extern "C" fn nurbs_project(x: f64, y: f64, z: f64, tolerance: f64) -> usize {
     let result = CURVE.with_borrow(|curve| match curve.as_ref()? {
         Curve::Rational(n) => n.project(Vec3::new(x, y, z), tolerance),
-        Curve::Polynomial(_) => None,
+        Curve::Polynomial(_) | Curve::Polyline(_) => None,
     });
     let Some(best) = result else {
         return 0;
@@ -140,7 +144,7 @@ pub extern "C" fn nurbs_length() -> f64 {
     CURVE
         .with_borrow(|curve| match curve.as_ref()? {
             Curve::Rational(n) => n.arc_length(),
-            Curve::Polynomial(_) => None,
+            Curve::Polynomial(_) | Curve::Polyline(_) => None,
         })
         .unwrap_or(f64::NAN)
 }
@@ -280,5 +284,72 @@ pub extern "C" fn nurbs_remove_knot(u: f64) -> usize {
     export_curves(|n, data| {
         pack_curve(data, &n.remove_knot(u)?);
         Some(())
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn line_poly_new(archive: bool, closed: bool) -> usize {
+    let line = if archive {
+        INPUT.with_borrow(|bytes| LinePoly::from_archive(std::str::from_utf8(bytes).ok()?))
+    } else {
+        DATA.with_borrow(|data| {
+            let (xyz, rest) = data.as_chunks::<3>();
+            if !rest.is_empty() || xyz.len() > LinePoly::MAX_POINTS {
+                return None;
+            }
+            LinePoly::new(
+                xyz.iter().map(|&[x, y, z]| Vec3::new(x, y, z)).collect(),
+                closed,
+            )
+        })
+    };
+    let Some(line) = line else {
+        return 0;
+    };
+    let count = line.complexity();
+    CURVE.set(Some(Curve::Polyline(line)));
+    count
+}
+
+#[no_mangle]
+pub extern "C" fn line_poly_closed() -> bool {
+    CURVE.with_borrow(|c| matches!(c,Some(Curve::Polyline(p)) if p.is_closed()))
+}
+
+#[no_mangle]
+pub extern "C" fn line_poly_close(closed: bool) {
+    CURVE.with_borrow_mut(|c| {
+        if let Some(Curve::Polyline(p)) = c {
+            p.set_closed(closed)
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn line_poly_point(i: usize) -> usize {
+    write_vector(CURVE.with_borrow(|c| match c {
+        Some(Curve::Polyline(p)) => p.points().get(i).copied(),
+        _ => None,
+    }))
+}
+
+#[no_mangle]
+pub extern "C" fn line_poly_set(i: usize, x: f64, y: f64, z: f64) -> bool {
+    CURVE.with_borrow_mut(|c| match c {
+        Some(Curve::Polyline(p)) => p.set_point(i, Vec3::new(x, y, z)),
+        _ => false,
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn line_poly_archive() -> usize {
+    CURVE.with_borrow(|c| {
+        let Some(Curve::Polyline(p)) = c else {
+            return 0;
+        };
+        let text = p.to_archive();
+        let n = text.len();
+        INPUT.set(text.into_bytes());
+        n
     })
 }
