@@ -538,6 +538,7 @@ test evidence can still have an implementation.
 | [ChToeBarLeafspringAxle.h](ChToeBarLeafspringAxle.h.tsv) | 28 | 3 | 3 | 1 |
 | [ChToeBarPushPipeAxle.h](ChToeBarPushPipeAxle.h.tsv) | 32 | 3 | 3 | 1 |
 | [ChToeBarRigidPanhardAxle.h](ChToeBarRigidPanhardAxle.h.tsv) | 36 | 3 | 3 | 1 |
+| [ChFialaTire.h](ChFialaTire.h.tsv) | 28 | 2 | 2 | 2 |
 | [ChPac02Tire.h](ChPac02Tire.h.tsv) | 34 | 2 | 2 | 2 |
 | [ChPac89Tire.h](ChPac89Tire.h.tsv) | 18 | 1 | 1 | 1 |
 | [ChRigidTire.h](ChRigidTire.h.tsv) | 17 | 5 | 5 | 5 |
@@ -551,7 +552,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 12306 | 3587 | 4274 | 3762 |
+| **All reviewed declarations** | 12334 | 3589 | 4276 | 3764 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

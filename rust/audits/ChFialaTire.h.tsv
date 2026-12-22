@@ -1,0 +1,29 @@
+name	line	rust	js	evidence
+ChFialaTire(const std::string& name)	41	rust/src/wheel/fiala.rs FialaTire	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Built from FialaTire JSON; the name is not stored.
+virtual ~ChFialaTire()	43	rust/src/wheel/fiala.rs drop	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Automatic cleanup.
+GetTemplateName()	46	rust/src/wheel/json.rs FialaTire::from_json Template FialaTire	addWheel	rust/src/wheel/json.rs tests bundled_tires and rejects — Another template is rejected.
+GetRadius()	50	rust/src/wheel/fiala.rs FialaTire::radius	addWheel	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Unloaded radius in m, read from the compiled HMMWV class and from JSON.
+GetWidth()	53	rust/src/tire.rs Fiala::width	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Width in m sets the four-point and envelope contact span and the Mz lever.
+GetVisualizationWidth()	56	missing (visualization is out of scope)	missing	missing: Only display; FialaTire reads it and the port ignores it.
+GetSlipAngle_internal()	60	rust/src/wheel.rs System::fiala_kinematics internal_angle	fialaKinematics	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — atan2(vy, abs vx) on the loaded radius; zero below the joint velocity tolerance where C++ tests abs vx != 0.
+GetLongitudinalSlip_internal()	65	rust/src/wheel.rs System::fiala_kinematics internal_slip	fialaKinematics	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — (omega (R - depth) - vx) / abs vx.
+GetCamberAngle_internal()	70	rust/src/wheel.rs System::fiala_kinematics camber	fialaKinematics	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — ChTire camber angle in rad.
+GetDeflection()	73	rust/src/wheel.rs WheelState::depth	wheelState	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Penetration depth in m from the disc contact method.
+GetTireOmega()	75	rust/src/wheel.rs WheelState::omega	wheelState	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — C++ stores zero out of contact; the port reports the spindle spin always.
+WritePlots(const std::string& plFileName, const std::string& plTireFormat)	79	missing: gnuplot file output is not ported	missing	missing: Diagnostic plot of FialaPatchForces at Fz = 1 N; Fiala::patch_forces gives the same values.
+SetFialaParams() = 0	83	rust/src/wheel/json.rs FialaTire::from_json	addWheel	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — The HMMWV class parameters are read from the compiled class and from HMMWV_FialaTire.json.
+FialaPatchForces(double& fx, double& fy, double& mz, double kappa, double alpha, double fz)	86	rust/src/tire.rs Fiala::patch_forces	addWheel	rust/src/tire.rs test agrees_with_cpp_patch_forces + rust/tests/models_tires.rs — Adhesion and sliding branches in both signs; the critical slip and angle use the friction before the mu/mu_0 scale, as compiled. At Fz = 0 with kappa = 0 or alpha = 0 C++ evaluates 0/0 (ChFialaTire.cpp:163 and :169); the port returns zero forces.
+m_unloaded_radius	90	rust/src/wheel/fiala.rs FialaTire::radius	addWheel	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — See GetRadius.
+m_width	91	rust/src/tire.rs Fiala::width	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — See GetWidth.
+m_rolling_resistance	92	rust/src/wheel/fiala.rs FialaTire::rolling_resistance	addWheel	rust/src/wheel/fiala.rs test linear_models_and_rolling_resistance_ramp + rust/tests/models_tires.rs — My = -step(abs vx; 0.125, 0.5) rr Fz sign(omega), both spin signs and zero spin.
+m_c_slip	93	rust/src/tire.rs Fiala::c_slip	addWheel	rust/src/tire.rs test agrees_with_cpp_patch_forces — N per unit slip.
+m_c_alpha	94	rust/src/tire.rs Fiala::c_alpha	addWheel	rust/src/tire.rs test agrees_with_cpp_patch_forces — N/rad.
+m_u_min	95	rust/src/tire.rs Fiala::u_min	addWheel	rust/src/tire.rs test agrees_with_cpp_patch_forces — Sliding friction; u_min above u_max is rejected.
+m_u_max	96	rust/src/tire.rs Fiala::u_max	addWheel	rust/src/tire.rs test agrees_with_cpp_patch_forces — Friction at zero slip.
+m_mu	99	rust/src/wheel.rs FialaTire::patch_wrench friction	addWheelPatch friction	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Terrain friction rounded to float (rust/src/terrain/disc.rs) and clamped to [0.1, 1] as in Synchronize.
+m_mu_0	100	rust/src/tire.rs Fiala::mu_0	addWheel	rust/src/wheel/json.rs test bundled_tires — Coefficient of Friction, default 0.8.
+m_time	102	rust/src/physics.rs System time	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Stored by Synchronize and unused by the force law.
+Initialize(std::shared_ptr<ChWheel> wheel)	105	rust/src/wheel.rs System::add_wheel	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Mounting resets the slip states; the area-depth table is built by the terrain disc contact.
+Synchronize(double time, const ChTerrain& terrain)	108	rust/src/wheel.rs FialaTire::patch_wrench	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Contact frame, normal force clamped at zero, transport speed and slip velocities on single, four-point and envelope contact.
+Advance(double step)	113	rust/src/wheel/fiala.rs FialaTire::contact_validated	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Memoryless: forces follow from the synchronized state; zero out of contact.
+struct TireStates	115	rust/src/wheel.rs FialaKinematics	fialaKinematics	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — kappa, alpha, transport speed and slip velocities; disc_normal is debug only.
