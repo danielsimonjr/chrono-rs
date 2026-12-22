@@ -2133,6 +2133,24 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 idler: d.slice(7, 10), rsda: d[10] === 1 ? { stiffness: d[11], damping: d[12] } : null,
                 bushing: d[13] === 1 ? d.slice(14, 22) : null, numbers: d };
         },
+        // Tracked vehicle of a Chrono TrackedVehicle file, placed at the chassis reference frame
+        // { position, rotation [e0, e1, e2, e3] }. parts maps each file name that the vehicle
+        // lists, and each file that those files name in turn, to its text. The result holds the
+        // track offsets in m, the chassis mass in kg, the driveline (template and parameters)
+        // and, per side, the shoe count and the world positions of the sprocket gear and of the
+        // idler wheel.
+        trackedVehicle(json, parts, chassis = { position: [0, 0, 0], rotation: [1, 0, 0, 0] }) {
+            writePartCatalog(wasm, json, parts);
+            writeVectors(wasm, wasm.mesh_values, chassis.position, chassis.rotation);
+            const d = Array.from(geometryResult(wasm, wasm.track_vehicle()));
+            check(d.length > 0);
+            const bds = d[3] === 1, k = bds ? 8 : 5;
+            const driveline = bds
+                ? { template: "TrackDrivelineBDS", driveshaftInertia: d[4], boxInertia: d[5], ratio: d[6], lockingLimit: d[7] }
+                : { template: "SimpleTrackDriveline", bias: d[4] };
+            const side = j => ({ shoes: d[j], sprocket: d.slice(j + 1, j + 4), idlerWheel: d.slice(j + 4, j + 7) });
+            return { offsets: d.slice(0, 2), chassisMass: d[2], driveline, left: side(k), right: side(k + 7), numbers: d };
+        },
         // Seven pieces per tooth of a ChSprocketDoublePin gear outline, clockwise.
         // An arc keeps the angles that Chrono stores, without wrapping.
         doublePinSprocketProfile(sprocket = "m113") {

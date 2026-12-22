@@ -606,6 +606,7 @@ track-rig-interactive.csv	track-rig-interactive		cpp.csv
 track-single-pin.csv	track-single-pin		cpp.csv
 track-sprocket.csv	track-sprocket		cpp.csv
 track-suspension.csv	track-drive	?	-
+track-vehicle.csv	track-vehicle		cpp.csv
 track-wheels.csv	track-drive	?	-
 triangle-soup.csv	triangle-soup		triangle-soup.csv
 triangle-sweep.csv	triangle-sweep		triangle-sweep.csv

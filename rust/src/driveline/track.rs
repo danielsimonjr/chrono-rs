@@ -33,7 +33,8 @@ pub use contact::{
 pub use damper::{ArmPose, DamperLoads, DamperSuspension, RateLaw, Shock};
 pub use description::{
     BushingData, ChainKind, PartRef, ShoeRef, SuspensionParts, SuspensionRef,
-    TrackAssemblyDescription, TrackAssemblyParts, TrackBrake,
+    TrackAssemblyDescription, TrackAssemblyParts, TrackBrake, TrackDriveline,
+    TrackedVehicleDescription, TrackedVehicleParts,
 };
 pub use double_pin::{
     DoublePinBodies, DoublePinFeature, DoublePinFrames, DoublePinHit, DoublePinJoint,

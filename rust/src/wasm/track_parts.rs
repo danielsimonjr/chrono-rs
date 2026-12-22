@@ -262,3 +262,47 @@ pub extern "C" fn track_assembly() -> usize {
     });
     parts.map_or(0, |parts| publish(parts.to_numbers()))
 }
+
+/// Read a Chrono TrackedVehicle file and every part file that it names, and place
+/// the vehicle. The text input is the vehicle file followed by pairs of file name
+/// and file text, all separated by NUL, as for [track_assembly]. The numbers are
+/// the chassis reference frame: position xyz and rotation e0 e1 e2 e3. Return the
+/// left and right offsets, the chassis mass, the numbers of
+/// [track::TrackDriveline::to_numbers], and per side the shoe count and the world
+/// positions of the sprocket gear and of the idler wheel.
+#[no_mangle]
+pub extern "C" fn track_vehicle() -> usize {
+    let pose = DATA.with_borrow(|data| data.clone());
+    let &[x, y, z, e0, e1, e2, e3] = pose.as_slice() else {
+        return 0;
+    };
+    let chassis = crate::math::Frame {
+        position: crate::math::Vec3::new(x, y, z),
+        rotation: crate::math::Quat::new(e0, e1, e2, e3),
+    };
+    let parts = parse(|text| {
+        let mut fields = text.split('\0');
+        let description = track::TrackedVehicleDescription::from_json(fields.next()?)?;
+        let rest: Vec<&str> = fields.collect();
+        let (pairs, odd) = rest.as_chunks::<2>();
+        let files: BTreeMap<&str, &str> = pairs.iter().map(|&[name, text]| (name, text)).collect();
+        if !odd.is_empty() || files.len() != pairs.len() {
+            return None;
+        }
+        description.load(|name| files.get(name).map(|&text| text.to_owned()))
+    });
+    let Some(parts) = parts else {
+        return 0;
+    };
+    let Some(placed) = parts.placed(chassis) else {
+        return 0;
+    };
+    let offsets = parts.description.offsets;
+    let mut out = vec![offsets[0], offsets[1], parts.chassis.properties.mass];
+    out.extend(parts.driveline.to_numbers());
+    for (side, [gear, wheel]) in placed.into_iter().enumerate() {
+        out.push(parts.tracks[side].description.shoes.count as f64);
+        out.extend([gear.x, gear.y, gear.z, wheel.x, wheel.y, wheel.z]);
+    }
+    publish(out)
+}

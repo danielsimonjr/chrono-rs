@@ -256,6 +256,8 @@ test evidence can still have an implementation.
 | [TrackBrakeSimple.h](TrackBrakeSimple.h.tsv) | 5 | 1 | 1 | 1 |
 | [ChSimpleTrackDriveline.h](ChSimpleTrackDriveline.h.tsv) | 10 | 3 | 3 | 3 |
 | [ChTrackDrivelineBDS.h](ChTrackDrivelineBDS.h.tsv) | 17 | 4 | 4 | 4 |
+| [SimpleTrackDriveline.h](SimpleTrackDriveline.h.tsv) | 6 | 1 | 1 | 1 |
+| [TrackDrivelineBDS.h](TrackDrivelineBDS.h.tsv) | 8 | 1 | 1 | 1 |
 | [ChDistanceIdler.h](ChDistanceIdler.h.tsv) | 17 | 9 | 9 | 9 |
 | [ChTranslationalIdler.h](ChTranslationalIdler.h.tsv) | 18 | 9 | 9 | 9 |
 | [DistanceIdler.h](DistanceIdler.h.tsv) | 10 | 1 | 1 | 1 |
@@ -299,6 +301,7 @@ test evidence can still have an implementation.
 | [ChSingleTrackWheel.h](ChSingleTrackWheel.h.tsv) | 7 | 5 | 5 | 5 |
 | [DoubleTrackWheel.h](DoubleTrackWheel.h.tsv) | 11 | 2 | 2 | 2 |
 | [SingleTrackWheel.h](SingleTrackWheel.h.tsv) | 10 | 2 | 2 | 2 |
+| [TrackedVehicle.h](TrackedVehicle.h.tsv) | 6 | 1 | 1 | 1 |
 | [ChAdaptiveSpeedController.h](ChAdaptiveSpeedController.h.tsv) | 12 | 5 | 5 | 5 |
 | [ChSteeringController.h](ChSteeringController.h.tsv) | 48 | 10 | 7 | 8 |
 | [ChSpindle.h](ChSpindle.h.tsv) | 7 | 2 | 2 | 2 |
@@ -340,7 +343,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 8167 | 2067 | 2286 | 2072 |
+| **All reviewed declarations** | 8187 | 2070 | 2289 | 2075 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

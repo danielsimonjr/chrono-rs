@@ -3880,6 +3880,19 @@ message names the active post; the C++ message always names post 0, which
 `{ action, count, arg }` runs. `src/tests/rust/track-rig-interactive.sh` runs the
 real class through the same script.
 
+### Tracked vehicle files
+
+`TrackedVehicleDescription::from_json` reads a Chrono `TrackedVehicle` file: the
+chassis file, the left and right track assembly files with the lateral offset of
+each assembly, and the driveline file. `load` reads every part through a file
+reader, as for a track assembly, and returns `TrackedVehicleParts` with the
+chassis, both assemblies and a `TrackDriveline` (`SimpleTrackDriveline` or
+`TrackDrivelineBDS`). `placed` gives the world positions of each sprocket gear and
+idler wheel for a chassis reference frame, as `TrackedVehicle::Initialize` places
+them. The ANCF band assembly is not read. In JavaScript call
+`world.trackedVehicle(json, parts, chassis)`. `src/tests/rust/track-vehicle.sh`
+loads the M113 files with the real file constructor.
+
 ### Track contact managers
 
 `TrackContactManager` is `ChTrackContactManager`. It reads the contacts that a
