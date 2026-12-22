@@ -295,7 +295,97 @@ fn tdpf_ranges_and_limits() {
     assert!(tdpf(mixed, "", false).unwrap_err().contains("unknown key"));
     assert!(tdpf(mixed, "", true).is_ok());
     let fraction = "radiation:\n  taper:\n    start_fraction: 1.5\n";
-    assert!(tdpf("", fraction, true).is_err());
+    assert!(tdpf("", fraction, false).is_err());
+}
+
+/// A model text, a solver text, the value read and the value expected.
+type Case<'a, T> = (&'a str, &'a str, &'a dyn Fn(&T) -> f64, f64);
+
+#[test]
+fn quirks_keep_the_values_outside_the_schema_ranges() {
+    // The C++ readers check no range: with compiled_quirks every value is kept.
+    let sph_cases: [Case<SphDescription>; 9] = [
+        ("", "boundary_conditions:\n  num_bce_layers: 0\n", &|d| f64::from(d.sph.num_bce_layers), 0.),
+        ("", "kernel:\n  initial_spacing: -0.1\n", &|d| d.sph.initial_spacing, -0.1),
+        ("", "integration:\n  time_step: -1\n", &|d| d.time_step, -1.),
+        ("", "sph:\n  density_reinit_steps: -5\n", &|d| f64::from(d.sph.density_reinit_steps), -5.),
+        ("", "proximity_search:\n  num_proximity_search_steps: 0\n", &|d| f64::from(d.sph.num_proximity_search_steps), 0.),
+        ("", "viscosity:\n  artificial_viscosity: -0.5\n", &|d| d.sph.artificial_viscosity, -0.5),
+        ("  fluid_properties:\n    density: -1\n", "", &|d| d.fluid_props.density, -1.),
+        ("  soil_properties:\n    Young_modulus: -2\n", "", &|d| d.soil_props.young_modulus, -2.),
+        ("  wave_tank:\n    type: PISTON\n    tank_dimensions: [1, 1, 1]\n    water_depth: -0.5\n    actuation_function:\n      type: CONSTANT\n      value: 0\n", "", &|d| d.wave_tank.as_ref().unwrap().depth, -0.5),
+    ];
+    for (model, solver, value, expected) in sph_cases {
+        let model = if model.contains("wave_tank") {
+            format!("model:\n  physics_problem: CFD\n  geometry_type: CARTESIAN\n{model}")
+        } else {
+            format!("{BOX}{model}")
+        };
+        assert!(sph(&model, solver, false).is_err(), "{model}{solver}");
+        let d = sph(&model, solver, true).unwrap_or_else(|e| panic!("{model}{solver}: {e}"));
+        assert_eq!(value(&d), expected, "{model}{solver}");
+    }
+    let tdpf_cases: [Case<TdpfDescription>; 9] = [
+        (
+            "",
+            "radiation:\n  taper:\n    start_fraction: 1.5\n",
+            &|d| d.radiation.taper_start_fraction,
+            1.5,
+        ),
+        (
+            "",
+            "radiation:\n  truncation_time: -1\n",
+            &|d| d.radiation.truncation_time,
+            -1.,
+        ),
+        (
+            "",
+            "radiation:\n  state_space:\n    r2_threshold: 2\n",
+            &|d| d.radiation.r2_threshold,
+            2.,
+        ),
+        (
+            "",
+            "radiation:\n  state_space:\n    max_order: 0\n",
+            &|d| f64::from(d.radiation.max_order),
+            0.,
+        ),
+        (
+            "",
+            "excitation:\n  truncation_time: -2\n",
+            &|d| d.excitation_truncation_time,
+            -2.,
+        ),
+        (
+            "  waves:\n    type: REGULAR\n    height: -1\n    period: 5\n",
+            "",
+            &|d| d.sea_state.amplitude,
+            -0.5,
+        ),
+        (
+            "  waves:\n    type: REGULAR\n    height: 1\n    period: -5\n",
+            "",
+            &|d| d.sea_state.omega,
+            -std::f64::consts::TAU / 5.,
+        ),
+        (
+            "  waves:\n    type: NONE\n    depth: -3\n",
+            "",
+            &|d| d.sea_state.depth,
+            -3.,
+        ),
+        (
+            "  waves:\n    type: IRREGULAR\n    height: 1\n    period: 5\n    nfrequencies: 0\n",
+            "",
+            &|d| f64::from(d.sea_state.n_omega),
+            0.,
+        ),
+    ];
+    for (model, solver, value, expected) in tdpf_cases {
+        assert!(tdpf(model, solver, false).is_err(), "{model}{solver}");
+        let d = tdpf(model, solver, true).unwrap_or_else(|e| panic!("{model}{solver}: {e}"));
+        assert_eq!(value(&d), expected, "{model}{solver}");
+    }
 }
 
 /// Load an FSI wrapper of data/yaml/fsi, with `edit` applied to the text of each file.

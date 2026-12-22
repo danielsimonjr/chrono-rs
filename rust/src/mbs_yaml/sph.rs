@@ -6,10 +6,10 @@
 //! The simulation file names a model file (`fsisph_model.schema`) and a solver file
 //! (`fsisph_solver.schema`), both relative to it. Every value keeps the default of the C++
 //! structure unless the file sets it. Keys that neither the schema nor the C++ reader
-//! knows, and values outside the enumerations of the schema, are errors; with
+//! knows, and values outside the enumerations and ranges of the schema, are errors; with
 //! `compiled_quirks` they are kept as the compiled C++ keeps them (unknown keys ignored,
-//! unknown names replaced by the default of the reader) and listed in `ignored` and
-//! `notes`. Lengths are in metres, times in seconds, densities in kg/m³, pressures and
+//! unknown names replaced by the default of the reader, numbers kept whatever their
+//! range) and listed in `ignored` and `notes`. Lengths are in metres, times in seconds, densities in kg/m³, pressures and
 //! moduli in Pa, viscosities in Pa·s.
 use super::description::{read_frame_acceleration, FrameAcceleration};
 use super::syntax::{tree, At, Context, YamlError};
@@ -196,17 +196,20 @@ pub(super) fn choice<T: Copy>(
     Err(a.error(format!("unknown value '{text}'")))
 }
 
-fn non_negative(a: &At) -> Res<f64> {
+/// A number of a schema with `minimum: 0`. The C++ reader checks no range, so
+/// `compiled_quirks` keeps any number.
+fn non_negative(a: &At, options: ReadOptions) -> Res<f64> {
     let v = a.f64()?;
-    if v < 0. {
+    if v < 0. && !options.compiled_quirks {
         return Err(a.error("must not be negative"));
     }
     Ok(v)
 }
 
-fn at_least(a: &At, min: i32) -> Res<i32> {
+/// An integer of a schema with a `minimum`; any integer with `compiled_quirks`.
+fn at_least(a: &At, min: i32, options: ReadOptions) -> Res<i32> {
     let v = a.i32()?;
-    if v < min {
+    if v < min && !options.compiled_quirks {
         return Err(a.error(format!("must be at least {min}")));
     }
     Ok(v)
@@ -289,7 +292,7 @@ impl SoilProperties {
             ("mcc_v_lambda", &mut p.mcc_v_lambda),
         ] {
             if let Some(v) = a.opt(key) {
-                *slot = non_negative(&v)?;
+                *slot = non_negative(&v, options)?;
             }
         }
         if let Some(v) = a.opt("Poisson_ratio") {
@@ -420,11 +423,11 @@ impl SphParameters {
                 ("min_distance_coefficient", &mut p.min_distance_coefficient),
             ] {
                 if let Some(v) = a.opt(key) {
-                    *slot = non_negative(&v)?;
+                    *slot = non_negative(&v, options)?;
                 }
             }
             if let Some(v) = a.opt("density_reinit_steps") {
-                p.density_reinit_steps = at_least(&v, 0)?;
+                p.density_reinit_steps = at_least(&v, 0, options)?;
             }
             if let Some(v) = a.opt("use_density_based_projection") {
                 p.use_density_based_projection = v.bool()?;
@@ -442,7 +445,7 @@ impl SphParameters {
                 ("d0_multiplier", &mut p.d0_multiplier),
             ] {
                 if let Some(v) = a.opt(key) {
-                    *slot = non_negative(&v)?;
+                    *slot = non_negative(&v, options)?;
                 }
             }
         }
@@ -459,12 +462,12 @@ impl SphParameters {
                 p.boundary_method = choice(&v, options, &BOUNDARIES, BoundaryMethod::Adami)?;
             }
             if let Some(v) = a.opt("num_bce_layers") {
-                p.num_bce_layers = at_least(&v, 1)?;
+                p.num_bce_layers = at_least(&v, 1, options)?;
             }
         }
         let mut step = None;
         if let Some(a) = yaml.opt("integration") {
-            step = Some(non_negative(&a.must("time_step")?)?);
+            step = Some(non_negative(&a.must("time_step")?, options)?);
             if let Some(v) = a.opt("integration_scheme") {
                 p.integration_scheme = choice(&v, options, &SCHEMES, IntegrationScheme::Rk2)?;
             }
@@ -474,7 +477,7 @@ impl SphParameters {
         }
         if let Some(a) = yaml.opt("proximity_search") {
             if let Some(v) = a.opt("num_proximity_search_steps") {
-                p.num_proximity_search_steps = at_least(&v, 1)?;
+                p.num_proximity_search_steps = at_least(&v, 1, options)?;
             }
         }
         if let Some(a) = yaml.opt("particle_shifting") {
@@ -507,7 +510,7 @@ impl SphParameters {
                     choice(&v, options, &VISCOSITIES, Viscosity::ArtificialUnilateral)?;
             }
             if let Some(v) = a.opt("artificial_viscosity") {
-                p.artificial_viscosity = non_negative(&v)?;
+                p.artificial_viscosity = non_negative(&v, options)?;
             }
         }
         Ok(step)
@@ -1053,7 +1056,7 @@ impl SphDescription {
                 ("characteristic_length", &mut p.char_length),
             ] {
                 if let Some(v) = a.opt(key) {
-                    *slot = non_negative(&v)?;
+                    *slot = non_negative(&v, options)?;
                 }
             }
         }
@@ -1080,7 +1083,7 @@ impl SphDescription {
             }
             let kind = a.must("type")?;
             let dimensions = read_vec3(&a.must("tank_dimensions")?)?;
-            let depth = non_negative(&a.must("water_depth")?)?;
+            let depth = non_negative(&a.must("water_depth")?, options)?;
             let actuation = a.must("actuation_function")?;
             let mut tank = WaveTank {
                 kind: choice(&kind, options, &WAVEMAKERS, Wavemaker::Piston)?,

@@ -265,17 +265,20 @@ impl Default for TdpfDescription {
     }
 }
 
-fn in_range(a: &At, lo: f64, hi: f64) -> Res<f64> {
+/// A number of a schema with a `minimum` and a `maximum`. The C++ reader checks no range,
+/// so `compiled_quirks` keeps any number.
+fn in_range(a: &At, lo: f64, hi: f64, options: ReadOptions) -> Res<f64> {
     let v = a.f64()?;
-    if !(lo..=hi).contains(&v) {
+    if !(lo..=hi).contains(&v) && !options.compiled_quirks {
         return Err(a.error(format!("must be between {lo} and {hi}")));
     }
     Ok(v)
 }
 
-fn positive_int(a: &At) -> Res<i32> {
+/// An integer of a schema with `minimum: 1`; any integer with `compiled_quirks`.
+fn positive_int(a: &At, options: ReadOptions) -> Res<i32> {
     let v = a.i32()?;
-    if v < 1 {
+    if v < 1 && !options.compiled_quirks {
         return Err(a.error("must be at least 1"));
     }
     Ok(v)
@@ -311,7 +314,7 @@ impl TdpfDescription {
             if a.must("type")?.upper()? != "TDPF" {
                 return Err(a.error("the file is not of type TDPF"));
             }
-            d.read_sim_data(a)?;
+            d.read_sim_data(a, options)?;
             d.model_file = a.must("model")?.string()?;
             d.solver_file = a.must("solver")?.string()?;
             Ok(())
@@ -328,7 +331,7 @@ impl TdpfDescription {
     }
 
     /// `ChParserTdpfYAML::LoadSimData`.
-    fn read_sim_data(&mut self, a: &At) -> Res<()> {
+    fn read_sim_data(&mut self, a: &At, options: ReadOptions) -> Res<()> {
         if let Some(v) = a.opt("output") {
             self.output = OutputSettings::read(&v)?;
         }
@@ -336,7 +339,7 @@ impl TdpfDescription {
             self.visual = VisualSettings::read(&v)?;
             let t = &mut self.tdpf_visual;
             if let Some(x) = v.opt("update_fps") {
-                t.update_fps = in_range(&x, 0., f64::MAX)?;
+                t.update_fps = in_range(&x, 0., f64::MAX, options)?;
             }
             if let Some(c) = v.opt("color_map") {
                 t.color_type = listed(&c.must("type")?, &["NONE", "HEIGHT", "VELOCITY"])?;
@@ -391,7 +394,7 @@ impl TdpfDescription {
         };
         // A zero period gives an infinite angular frequency in the C++.
         let period = |v: &At| -> Res<f64> {
-            let t = in_range(v, 0., f64::MAX)?;
+            let t = in_range(v, 0., f64::MAX, options)?;
             if t == 0. && !quirks {
                 return Err(v.error("the period must be positive"));
             }
@@ -400,7 +403,7 @@ impl TdpfDescription {
         s.kind = choice(&waves.must("type")?, options, &WAVES, "none")?.into();
         match s.kind.as_str() {
             "regular" => {
-                let height = in_range(&waves.must("height")?, 0., f64::MAX)?;
+                let height = in_range(&waves.must("height")?, 0., f64::MAX, options)?;
                 let t = period(&waves.must("period")?)?;
                 s.amplitude = 0.5 * height;
                 s.omega = TAU / t;
@@ -416,7 +419,7 @@ impl TdpfDescription {
             }
             "irregular" => {
                 let mut p = Partition {
-                    hs: in_range(&waves.must("height")?, 0., f64::MAX)?,
+                    hs: in_range(&waves.must("height")?, 0., f64::MAX, options)?,
                     tp: period(&waves.must("period")?)?,
                     ..Partition::default()
                 };
@@ -445,14 +448,14 @@ impl TdpfDescription {
                     s.omega_max = TAU * v.f64()?;
                 }
                 if let Some(v) = waves.opt("nfrequencies") {
-                    s.n_omega = positive_int(&v)?;
+                    s.n_omega = positive_int(&v, options)?;
                 }
                 if let Some(dsc) = waves.opt("discretization") {
                     if let Some(v) = dsc.opt("n_omega") {
-                        s.n_omega = positive_int(&v)?;
+                        s.n_omega = positive_int(&v, options)?;
                     }
                     if let Some(v) = dsc.opt("n_theta") {
-                        s.n_theta = positive_int(&v)?;
+                        s.n_theta = positive_int(&v, options)?;
                     }
                 }
                 if i64::from(s.n_omega) * i64::from(s.n_theta) > MAX_WAVE_COMPONENTS {
@@ -470,7 +473,7 @@ impl TdpfDescription {
             _ => {}
         }
         if let Some(v) = waves.opt("depth") {
-            s.depth = in_range(&v, 0., f64::MAX)?;
+            s.depth = in_range(&v, 0., f64::MAX, options)?;
         }
         if let Some(v) = waves.opt("ramp_duration") {
             self.ramp_duration = v.f64()?;
@@ -487,7 +490,7 @@ impl TdpfDescription {
                 r.method = choice(&v, options, &RADIATION, RadiationMethod::RirfConvolution)?;
             }
             if let Some(v) = rad.opt("truncation_time") {
-                r.truncation_time = in_range(&v, 0., f64::MAX)?;
+                r.truncation_time = in_range(&v, 0., f64::MAX, options)?;
             }
             if let Some(sm) = rad.opt("smoothing") {
                 if let Some(v) = sm.opt("type") {
@@ -510,7 +513,7 @@ impl TdpfDescription {
                     ("final_amplitude", &mut r.taper_final_amplitude),
                 ] {
                     if let Some(v) = t.opt(key) {
-                        *slot = in_range(&v, 0., 1.)?;
+                        *slot = in_range(&v, 0., 1., options)?;
                     }
                 }
                 if let Some(v) = t.opt("enabled") {
@@ -524,11 +527,11 @@ impl TdpfDescription {
                     ("r2_num_samples", &mut r.r2_num_samples),
                 ] {
                     if let Some(v) = ss.opt(key) {
-                        *slot = positive_int(&v)?;
+                        *slot = positive_int(&v, options)?;
                     }
                 }
                 if let Some(v) = ss.opt("r2_threshold") {
-                    r.r2_threshold = in_range(&v, 0., 1.)?;
+                    r.r2_threshold = in_range(&v, 0., 1., options)?;
                 }
             }
             if let Some(dg) = rad.opt("diagnostics") {
@@ -550,7 +553,7 @@ impl TdpfDescription {
                 )?;
             }
             if let Some(v) = exc.opt("truncation_time") {
-                self.excitation_truncation_time = in_range(&v, 0., f64::MAX)?;
+                self.excitation_truncation_time = in_range(&v, 0., f64::MAX, options)?;
             }
         }
         if let Some(dg) = yaml.opt("diagnostics") {
