@@ -2,6 +2,7 @@
 //! Each case mounts one data file on a fixed, tilted chassis and compares the assembled bodies, joints and spring-dampers,
 //! then four load phases at the wheel centers. Row layout: see src/tests/rust/axle-assembly.sh.
 use chrono_rs::{
+    antiroll::AntirollBarSpec,
     coupled::Couplings,
     joints::{Joint, Rotation, Solver},
     math::{Quat, Vec3},
@@ -21,7 +22,29 @@ const FORCE: f64 = 0.1;
 const DT: f64 = 1e-3;
 const LOADS: [f64; 4] = [0., 2000., -1000., 3500.];
 
+/// Data files with one text replacement, named as in the VARIANT table of axle-assembly.sh: (name, source, old text, new text).
+const VARIANTS: [(&str, &str, &str, &str); 2] = [
+    (
+        "arm-level",
+        "gator/json/Gator_SingleWishboneFront.json",
+        "\"Location Upright\": [ 0, 0.48, -0.02 ]",
+        "\"Location Upright\": [ 0, 0.48, 0 ]",
+    ),
+    (
+        "univ-unit",
+        "generic/suspension/MultiLink.json",
+        "\"Universal Joint Axis Chassis\": [-0.272, 0.962, 0.0]",
+        "\"Universal Joint Axis Chassis\": [-0.28, 0.96, 0.0]",
+    ),
+];
+
 fn data(path: &str) -> String {
+    if let Some(name) = path.strip_prefix("variant:") {
+        let (_, source, old, new) = VARIANTS.iter().find(|v| v.0 == name).expect("variant");
+        let text = data(source);
+        assert!(text.contains(old), "{name}: nothing to replace");
+        return text.replace(old, new);
+    }
     let file = format!("{}/../data/vehicle/{path}", env!("CARGO_MANIFEST_DIR"));
     std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{file}: {e}"))
 }
@@ -181,6 +204,15 @@ impl Worst {
     }
 }
 
+impl Worst {
+    fn print(&mut self, family: &str) {
+        eprintln!("{family} largest errors:");
+        for (name, error, tolerance, context) in self.entries.drain(..) {
+            eprintln!("  {name}: {error:e} (tolerance {tolerance:e}) at {context}");
+        }
+    }
+}
+
 struct Stand {
     world: System,
     train: Train,
@@ -188,7 +220,11 @@ struct Stand {
     axle: Axle,
 }
 
+/// A file name of the form "suspension.json+bar.json" also installs an anti-roll bar at (1.4, 0, -0.1) in chassis coordinates.
 fn stand(file: &str, spin: [f64; 2]) -> Option<Stand> {
+    let (file, bar) = file
+        .split_once('+')
+        .map_or((file, None), |(a, b)| (a, Some(b)));
     let spec = SuspensionSpec::from_json(&data(file)).unwrap_or_else(|| panic!("{file}: not read"));
     let (position, orientation) = pose();
     let mut world = System::new(Vec3::new(0., 0., -9.81));
@@ -208,6 +244,15 @@ fn stand(file: &str, spin: [f64; 2]) -> Option<Stand> {
         spin,
         None,
     )?;
+    if let Some(bar) = bar {
+        let bar = AntirollBarSpec::from_json(&data(bar))?;
+        bar.install(
+            &mut world,
+            chassis,
+            axle.antiroll_supports()?,
+            Vec3::new(1.4, 0., -0.1),
+        )?;
+    }
     Some(Stand {
         world,
         train,
@@ -270,13 +315,7 @@ fn sort_springs(list: &mut [[f64; 3]]) {
     });
 }
 
-fn compare_assembly(
-    rows: &[Vec<f64>],
-    stand: &Stand,
-    worst: &mut Worst,
-    file: &str,
-    rotation: f64,
-) {
+fn compare_assembly(rows: &[Vec<f64>], stand: &Stand, worst: &mut Worst, file: &str) {
     let summary = rows.iter().find(|r| r[1] == 0.).unwrap();
     let world = &stand.world;
     // The fixed chassis is body 0.
@@ -307,11 +346,19 @@ fn compare_assembly(
             .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap())
             .unwrap_or_else(|| panic!("{file}: no body of mass {}", row[2]));
         let body = &world.bodies()[free.swap_remove(slot)];
+        if !worst.strict {
+            eprintln!(
+                "body mass {} position {:e} rotation {:e}",
+                row[2],
+                distance,
+                rotation_error(body.orientation, q)
+            );
+        }
         worst.check("body position", distance, ASSEMBLY);
         worst.check(
             "body rotation",
             rotation_error(body.orientation, q),
-            rotation,
+            ASSEMBLY,
         );
         if row[13..16].iter().all(|v| v.abs() < 1e-12) {
             let local = [body.inertia.x, body.inertia.y, body.inertia.z];
@@ -322,6 +369,7 @@ fn compare_assembly(
     }
 
     // Spring-dampers match by unordered end points and rest length. Linear coefficients are compared when Chrono has them.
+    let verbose = !worst.strict;
     let mut free: Vec<usize> = (0..world.spring_count()).collect();
     for row in rows.iter().filter(|r| r[1] == 3.) {
         let ends = [
@@ -337,6 +385,15 @@ fn compare_assembly(
                 let b = world_point(&world.bodies()[s.b], s.local_b);
                 let straight = (a - ends[0]).norm().max((b - ends[1]).norm());
                 let swapped = (a - ends[1]).norm().max((b - ends[0]).norm());
+                if verbose {
+                    eprintln!(
+                        "spring {k}: anchors {:e} rest {:e} (rust {} chrono {})",
+                        straight.min(swapped),
+                        (s.rest_length - row[8]).abs(),
+                        s.rest_length,
+                        row[8]
+                    );
+                }
                 (k, straight.min(swapped) + (s.rest_length - row[8]).abs())
             })
             .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap())
@@ -392,6 +449,14 @@ fn compare_assembly(
             .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap())
             .unwrap();
         let joint = ours.swap_remove(k);
+        if verbose {
+            eprintln!(
+                "joint code {code}: anchor error {distance:e} chrono {p:?} rust {:?} axis chrono {:?} rust {:?}",
+                joint.1,
+                [row[6], row[7], row[8]],
+                joint.2.map(|a| a.normalized())
+            );
+        }
         worst.check("joint anchor", distance, ASSEMBLY);
         if code == 3 {
             worst.check("rod length", (joint.3.unwrap().1 - row[12]).abs(), ASSEMBLY);
@@ -456,6 +521,11 @@ fn compare_samples(rows: &[Vec<f64>], stand: &mut Stand, worst: &mut Worst, file
     for load in LOADS {
         for k in 1..=40 {
             for id in spindles {
+                let load = if id == spindles[1] && file.contains('+') {
+                    load * -0.5
+                } else {
+                    load
+                };
                 stand
                     .world
                     .body_mut(id)
@@ -478,14 +548,17 @@ fn compare_samples(rows: &[Vec<f64>], stand: &mut Stand, worst: &mut Worst, file
 }
 
 fn replay(family: &str, csv: &str, files: &[&str]) {
-    replay_with(family, csv, files, ASSEMBLY);
+    replay_cases(family, csv, files, &(0..files.len()).collect::<Vec<_>>());
 }
 
-/// `rotation` bounds the body orientation difference at assembly.
-fn replay_with(family: &str, csv: &str, files: &[&str], rotation: f64) {
+/// Replays the listed cases of a table. The others are data files that Chrono reads into a frame that is not a rotation.
+fn replay_cases(family: &str, csv: &str, files: &[&str], cases: &[usize]) {
     let table = rows(csv);
     let mut worst = Worst::default();
     for (case, file) in files.iter().enumerate() {
+        if !cases.contains(&case) {
+            continue;
+        }
         let rows: Vec<Vec<f64>> = table
             .iter()
             .filter(|r| r[0] as usize == case)
@@ -494,14 +567,16 @@ fn replay_with(family: &str, csv: &str, files: &[&str], rotation: f64) {
         assert!(!rows.is_empty(), "{file}: no reference rows");
         let mut stand = stand(file, [4., -6.]).unwrap_or_else(|| panic!("{file}: not installed"));
         worst.context = file.to_string();
-        compare_assembly(&rows, &stand, &mut worst, file, rotation);
+        compare_assembly(&rows, &stand, &mut worst, file);
         compare_samples(&rows, &mut stand, &mut worst, file);
+        // Report mode lists the largest errors of each file separately.
+        if !worst.strict {
+            worst.print(family);
+        }
     }
     assert_eq!(table.last().unwrap()[0] as usize + 1, files.len());
     eprintln!("{family}: {} rows", table.len());
-    for (name, error, tolerance, context) in worst.entries {
-        eprintln!("  {name}: largest error {error:e} (tolerance {tolerance:e}) at {context}");
-    }
+    worst.print(family);
 }
 
 const RIGID: [&str; 4] = [
@@ -670,7 +745,7 @@ fn rust_joint_projection_fails_on_two_files_that_chrono_solves() {
         assert_eq!(rows.iter().filter(|r| r[1] == 5.).count(), 13, "{file}");
         let mut stand = stand(file, [4., -6.]).unwrap();
         worst.context = file.to_string();
-        compare_assembly(&rows, &stand, &mut worst, file, ASSEMBLY);
+        compare_assembly(&rows, &stand, &mut worst, file);
         let failed = (1..=40).find_map(|k| {
             stand
                 .links
@@ -683,4 +758,170 @@ fn rust_joint_projection_fails_on_two_files_that_chrono_solves() {
             "{file}: the Rust solver now completes 40 steps"
         );
     }
+}
+
+const SINGLE: [&str; 2] = [
+    "gator/json/Gator_SingleWishboneFront.json",
+    "variant:arm-level",
+];
+
+#[test]
+fn single_wishbone_matches_chrono_vehicle() {
+    replay_cases("single", include_str!("axle-single.csv"), &SINGLE, &[1]);
+}
+
+/// ChSingleWishbone.cpp:144-154 builds the control arm rotation from v = unit arm direction, u = v x up and w = u x v. For a
+/// slanted arm u and w are shorter than one, ChMatrix33::GetQuaternion returns a quaternion of length below one, and
+/// ChFrame::SetRot (documented as "must be already normalized") keeps it, so every marker that Chrono places in the arm frame
+/// is skewed. Rust builds the orthonormal frame that the source comment describes. This test reproduces the Chrono quaternion
+/// in closed form from the hardpoints, then shows the Chrono joint anchors at the arm pivot off the hardpoint while the Rust
+/// anchors sit on it. The unskewed variant of the same data file matches in single_wishbone_matches_chrono_vehicle.
+#[test]
+fn single_wishbone_arm_frame_of_chrono_is_not_a_rotation() {
+    let table = rows(include_str!("axle-single.csv"));
+    let table: Vec<_> = table.iter().filter(|r| r[0] == 0.).collect();
+    let stand = stand(SINGLE[0], [4., -6.]).unwrap();
+    let (position, orientation) = pose();
+    let point = |p: Vec3| position + orientation.rotate(Vec3::new(1.3, 0., 0.05) + p);
+    let (pivot, outer) = (
+        point(Vec3::new(0., 0.06, 0.)),
+        point(Vec3::new(0., 0.48, -0.02)),
+    );
+    let v = (outer - pivot).normalized();
+    let u = v.cross(orientation.rotate(Vec3::Z));
+    let w = u.cross(v);
+    let trace = u.x + v.y + w.z;
+    assert!(trace >= 0.);
+    let s = (trace + 1.).sqrt();
+    let q = [
+        0.5 * s,
+        (v.z - w.y) * 0.5 / s,
+        (w.x - u.z) * 0.5 / s,
+        (u.y - v.x) * 0.5 / s,
+    ];
+    let norm2: f64 = q.iter().map(|x| x * x).sum();
+    assert!((norm2 - 1.).abs() > 4e-4, "{norm2}");
+    // The left arm of Chrono is the heavy body nearest to the arm centre.
+    let centre = point(Vec3::new(0., 0.21, -0.01));
+    let arm = table
+        .iter()
+        .filter(|r| r[1] == 1. && r[2] == 4.)
+        .min_by(|a, b| {
+            let d = |r: &Vec<f64>| (Vec3::new(r[3], r[4], r[5]) - centre).norm();
+            d(a).partial_cmp(&d(b)).unwrap()
+        })
+        .unwrap();
+    for (a, b) in q.iter().zip(&arm[6..10]) {
+        assert!((a - b).abs() < 1e-12, "{a} {b}");
+    }
+    let ours = stand
+        .world
+        .bodies()
+        .iter()
+        .filter(|b| b.mass() == 4.)
+        .min_by(|a, b| {
+            (a.position - centre)
+                .norm()
+                .partial_cmp(&(b.position - centre).norm())
+                .unwrap()
+        })
+        .unwrap();
+    assert!((ours.orientation.norm() - 1.).abs() < 1e-15);
+    let unit = Quat::new(q[0], q[1], q[2], q[3]).normalized();
+    assert!(rotation_error(ours.orientation, unit) < 1e-4);
+    // Chrono: pivot anchor off the hardpoint. Rust: on it.
+    let nearest = |anchors: Vec<Vec3>| {
+        anchors
+            .into_iter()
+            .map(|p| (p - pivot).norm())
+            .fold(f64::MAX, f64::min)
+    };
+    let chrono = table
+        .iter()
+        .filter(|r| r[1] == 2. && r[2] == 0.)
+        .map(|r| Vec3::new(r[3], r[4], r[5]))
+        .collect();
+    let rust = joints(&stand.world)
+        .into_iter()
+        .filter(|j| j.0 == 0)
+        .map(|j| j.1)
+        .collect();
+    let (chrono, rust) = (nearest(chrono), nearest(rust));
+    assert!(
+        chrono > 1e-4 && rust < 1e-12,
+        "chrono {chrono:e} rust {rust:e}"
+    );
+}
+
+const MULTILINK: [&str; 3] = [
+    "generic/suspension/MultiLink.json",
+    "audi/json/audi_MultiLink.json",
+    "variant:univ-unit",
+];
+
+#[test]
+fn multilink_matches_chrono_vehicle() {
+    replay_cases(
+        "multilink",
+        include_str!("axle-multilink.csv"),
+        &MULTILINK,
+        &[2],
+    );
+}
+
+/// ChMultiLink.cpp:254-260 builds the frame of the trailing-link universal joint from the data axis (-0.272, 0.962, 0), whose
+/// length is 0.99971, and w = u x v. The quaternion of that matrix is shorter than one and ChFrame keeps it, so the joint
+/// frame of Chrono is skewed and Chrono removes the resulting constraint violation as a velocity in the first step. Rust uses
+/// unit axes. Both data files agree with Rust at assembly and differ in the velocity of the first gravity step by more than
+/// the load-phase bound; with a unit axis (variant:univ-unit) the whole replay agrees. The assertion turns into a failure when
+/// Chrono is fixed.
+#[test]
+fn multilink_data_with_a_non_unit_universal_axis_makes_chrono_skew_the_joint_frame() {
+    let table = rows(include_str!("axle-multilink.csv"));
+    for case in [0, 1] {
+        let file = MULTILINK[case];
+        let rows: Vec<Vec<f64>> = table
+            .iter()
+            .filter(|r| r[0] as usize == case)
+            .cloned()
+            .collect();
+        let mut stand = stand(file, [4., -6.]).unwrap();
+        let mut worst = Worst {
+            context: file.to_string(),
+            ..Worst::default()
+        };
+        compare_assembly(&rows, &stand, &mut worst, file);
+        stand
+            .links
+            .step(&mut stand.world, &mut stand.train, DT)
+            .unwrap();
+        let reference = rows.iter().find(|r| r[1] == 5. && r[2] == 1.).unwrap();
+        let ours = sample(&stand);
+        let gap = (0..2)
+            .flat_map(|side| (7..13).map(move |k| (side, k)))
+            .map(|(side, k)| (ours[13 * side + k] - reference[5 + 13 * side + k]).abs())
+            .fold(0., f64::max);
+        assert!((VELOCITY..0.1).contains(&gap), "{file}: velocity gap {gap}");
+    }
+    assert!(0.272f64.powi(2) + 0.962f64.powi(2) < 1. - 5e-4);
+}
+
+const THREE: [&str; 3] = [
+    "generic/suspension/ThreeLinkIRS.json",
+    "hmmwv/suspension/HMMWV_ThreeLinkIRS.json",
+    "Polaris/Polaris_Rear_TrailingArm.json",
+];
+
+#[test]
+fn three_link_suspensions_match_chrono_vehicle() {
+    replay("three", include_str!("axle-three.csv"), &THREE);
+}
+
+#[test]
+fn semi_trailing_arm_matches_chrono_vehicle() {
+    replay(
+        "semi",
+        include_str!("axle-semi.csv"),
+        &["generic/suspension/SemiTrailingArm.json"],
+    );
 }

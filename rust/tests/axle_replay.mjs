@@ -33,10 +33,21 @@ const families = {
         "hmmwv/suspension/HMMWV_DoubleWishboneRear.json", "hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json",
         "hmmwv/suspension/HMMWV_DoubleWishboneReducedRear.json"],
     strut: ["generic/suspension/MacPhersonStrut.json"],
+    // A null entry is a data file of the table that only the native replay checks (axle_replay.rs explains why).
+    single: [null, "variant:arm-level"],
+    multilink: [null, null, "variant:univ-unit"],
+    three: ["generic/suspension/ThreeLinkIRS.json", "hmmwv/suspension/HMMWV_ThreeLinkIRS.json", "Polaris/Polaris_Rear_TrailingArm.json"],
+    semi: ["generic/suspension/SemiTrailingArm.json"],
+};
+// Data files with one text replacement, as in the VARIANT table of axle-assembly.sh: [source, old text, new text].
+const variants = {
+    "arm-level": ["gator/json/Gator_SingleWishboneFront.json", '"Location Upright": [ 0, 0.48, -0.02 ]', '"Location Upright": [ 0, 0.48, 0 ]'],
+    "univ-unit": ["generic/suspension/MultiLink.json", '"Universal Joint Axis Chassis": [-0.272, 0.962, 0.0]', '"Universal Joint Axis Chassis": [-0.28, 0.96, 0.0]'],
 };
 const tables = {
     rigid: "axle-rigid.csv", leaf: "axle-leaf.csv", sae: "axle-sae.csv", guided: "axle-guided.csv", truck: "axle-truck.csv",
     solid: "axle-solid.csv", generic: "axle-generic.csv", double: "axle-double.csv", strut: "axle-strut.csv",
+    single: "axle-single.csv", multilink: "axle-multilink.csv", three: "axle-three.csv", semi: "axle-semi.csv",
 };
 // Data files that Chrono solves and the Rust joint solver rejects (see axle_replay.rs).
 const unsolved = ["hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json", "VW_microbus/json/van_SemiTrailingArm.json"];
@@ -74,8 +85,17 @@ function check(name, error, tolerance) {
     worst[name] = Math.max(worst[name] ?? 0, error);
 }
 
-async function stand(file) {
-    const json = await readFile(new URL("../../data/vehicle/" + file, import.meta.url), "utf8");
+// "suspension.json+bar.json" also installs an anti-roll bar at (1.4, 0, -0.1) and loads the right spindle with -0.5 times the left load.
+async function stand(spec) {
+    const [file, barFile] = spec.split("+");
+    const read = name => readFile(new URL("../../data/vehicle/" + name, import.meta.url), "utf8");
+    let json;
+    if (file.startsWith("variant:")) {
+        const [source, old, replacement] = variants[file.slice(8)];
+        json = await read(source);
+        assert.ok(json.includes(old), `${file}: nothing to replace`);
+        json = json.replace(old, replacement);
+    } else json = await read(file);
     const template = json.match(/"Template"\s*:\s*"([^"]+)"/)[1];
     const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
     const { world } = system;
@@ -83,7 +103,11 @@ async function stand(file) {
     const chassis = world.addBody({ mass: 2000, position, fixed: true });
     world.setOrientation(chassis, orientation);
     const axle = system[methods[template]](chassis, json, [1.3, 0, 0.05], [4, -6]);
-    return { system, world, axle };
+    if (barFile) {
+        const supports = file.includes("Reduced") ? axle.uprights : axle.lower;
+        world.addAntirollBar(chassis, supports, await read(barFile), [1.4, 0, -0.1]);
+    }
+    return { system, world, axle, scale: barFile ? -0.5 : 1 };
 }
 
 // Bodies and spring-dampers are listed until the handle is out of range.
@@ -154,7 +178,7 @@ function compareSample(row, stand, tolerance) {
 }
 
 function step(stand, load) {
-    for (const id of stand.axle.spindles) stand.world.applyForce(id, [0, 0, load]);
+    stand.axle.spindles.forEach((id, side) => stand.world.applyForce(id, [0, 0, side === 1 ? load * stand.scale : load]));
     stand.system.step(DT);
 }
 
@@ -163,6 +187,7 @@ async function replay(family, files, rotationTolerance = ASSEMBLY) {
         .trim().split("\n").map(line => line.split(",").map(Number));
     assert.equal(table.at(-1)[0] + 1, files.length);
     for (const [index, file] of files.entries()) {
+        if (file === null) continue;
         const rows = table.filter(r => r[0] === index);
         const s = await stand(file);
         context = file;

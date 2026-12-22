@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash axle-assembly.sh BUILD OUT [FAMILY]   (FAMILY: rigid leaf sae guided truck solid generic double strut multilink three semi single unsolved; default all)
+# Usage: bash axle-assembly.sh BUILD OUT [FAMILY]   (FAMILY: rigid leaf sae guided truck solid generic double arb strut multilink three semi single unsolved; default all)
 # Real chrono_vehicle suspensions read with ReadSuspensionJSON, mounted without a steering subsystem on a fixed rigid
 # chassis (tilted pose), with initial wheel spins 4 and -6 rad/s. Output: OUT/axle-FAMILY.csv.
 # Every row starts with the case index (the position of the data file in the FILES list below) and a kind:
@@ -33,11 +33,21 @@ FILES[solid]="generic/suspension/SolidAxle.json"
 FILES[generic]="generic/suspension/HendricksonPRIMAXX.json"
 FILES[double]="generic/suspension/DoubleWishbone.json generic/suspension/DoubleWishboneCurve.json hmmwv/suspension/HMMWV_DoubleWishboneFront.json hmmwv/suspension/HMMWV_DoubleWishboneFront_mapShock.json hmmwv/suspension/HMMWV_DoubleWishboneRear.json hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json hmmwv/suspension/HMMWV_DoubleWishboneReducedRear.json"
 FILES[strut]="generic/suspension/MacPhersonStrut.json"
-FILES[multilink]="generic/suspension/MultiLink.json audi/json/audi_MultiLink.json"
+FILES[multilink]="generic/suspension/MultiLink.json audi/json/audi_MultiLink.json variant:univ-unit"
 FILES[three]="generic/suspension/ThreeLinkIRS.json hmmwv/suspension/HMMWV_ThreeLinkIRS.json Polaris/Polaris_Rear_TrailingArm.json"
 FILES[semi]="generic/suspension/SemiTrailingArm.json"
-FILES[single]="gator/json/Gator_SingleWishboneFront.json"
+FILES[arb]="generic/suspension/DoubleWishbone.json+generic/antirollbar/AntirollBarRSD.json hmmwv/suspension/HMMWV_DoubleWishboneFront.json+generic/antirollbar/AntirollBarRSD.json hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json+generic/antirollbar/AntirollBarRSD.json"
+FILES[single]="gator/json/Gator_SingleWishboneFront.json variant:arm-level"
 FILES[unsolved]="hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json VW_microbus/json/van_SemiTrailingArm.json"
+# "variant:NAME" is a data file with one text replacement (source file | old text | new text). The Rust tests carry the same table.
+# arm-level: ChSingleWishbone builds the arm rotation from the axes v, u = v x up and w = u x v of a slanted arm, which are not unit
+#   vectors, and stores a quaternion of length below one: Chrono then holds an arm frame that is not a rotation. A horizontal arm
+#   gives unit axes.
+# univ-unit: ChMultiLink builds the frame of a universal joint from u, v and w = u x v; the chassis axis (-0.272, 0.962, 0) is
+#   not a unit vector, which has the same effect. (-0.28, 0.96, 0) is one.
+declare -A VARIANT
+VARIANT[arm-level]='gator/json/Gator_SingleWishboneFront.json|"Location Upright": [ 0, 0.48, -0.02 ]|"Location Upright": [ 0, 0.48, 0 ]'
+VARIANT[univ-unit]='generic/suspension/MultiLink.json|"Universal Joint Axis Chassis": [-0.272, 0.962, 0.0]|"Universal Joint Axis Chassis": [-0.28, 0.96, 0.0]'
 [[ $families == all ]] && families="${!FILES[*]}"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/axle-assembly.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
@@ -64,6 +74,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_vehicle/ChVehicle.h"
 #include "chrono_vehicle/utils/ChVehicleUtilsJSON.h"
 #include "chrono_vehicle/wheeled_vehicle/ChSuspension.h"
+#include "chrono_vehicle/wheeled_vehicle/ChAntirollBar.h"
 
 using namespace chrono;
 using namespace chrono::vehicle;
@@ -101,10 +112,22 @@ int main(int argc, char** argv) {
         auto chassis = ReadChassisJSON(argv[1]);
         chassis->Initialize(&bench, pose, 0.0);
         chassis->SetFixed(true);
-        auto susp = ReadSuspensionJSON(argv[c]);
+        // "suspension.json+antirollbar.json" adds an anti-roll bar and loads the right spindle with -0.5 times the left load.
+        std::string spec = argv[c], barFile;
+        if (auto plus = spec.find('+'); plus != std::string::npos) {
+            barFile = spec.substr(plus + 1);
+            spec = spec.substr(0, plus);
+        }
+        const double rightScale = barFile.empty() ? 1.0 : -0.5;
+        auto susp = ReadSuspensionJSON(spec);
         new std::shared_ptr<ChSuspension>(susp);
         new std::shared_ptr<ChChassis>(chassis);
         susp->Initialize(chassis, nullptr, nullptr, ChVector3d(1.3, 0, 0.05), 4.0, -6.0);
+        if (!barFile.empty()) {
+            auto bar = ReadAntirollbarJSON(barFile);
+            new std::shared_ptr<ChAntirollBar>(bar);
+            bar->Initialize(chassis, susp, ChVector3d(1.4, 0, -0.1));
+        }
         sys.Update();
         const int id = c - 2;
 
@@ -203,7 +226,7 @@ int main(int argc, char** argv) {
         for (double load : loads) {
             for (int k = 1; k <= 40; ++k) {
                 for (int s = 0; s < 2; ++s) {
-                    push[s]->SetForce(ChVector3d(0, 0, load), false);
+                    push[s]->SetForce(ChVector3d(0, 0, s == 1 ? load * rightScale : load), false);
                     push[s]->SetApplicationPoint(spindle[s]->GetPos(), false);
                 }
                 sys.Update(UpdateFlags::UPDATE_ALL_NO_VISUAL);
@@ -221,6 +244,14 @@ CPP
 for family in $families; do
     [[ -n ${FILES[$family]:-} ]] || { echo "unknown family: $family" >&2; exit 2; }
     files=()
-    for f in ${FILES[$family]}; do files+=("$data/$f"); done
+    for f in ${FILES[$family]}; do
+        if [[ $f == variant:* ]]; then
+            IFS='|' read -r source old new <<< "${VARIANT[${f#variant:}]}"
+            text=$(<"$data/$source")
+            printf '%s\n' "${text//"$old"/"$new"}" > "$tmp/${f#variant:}.json"
+            files+=("$tmp/${f#variant:}.json")
+            continue
+        fi
+        if [[ $f == *+* ]]; then files+=("$data/${f%%+*}+$data/${f#*+}"); else files+=("$data/$f"); fi; done
     "$tmp/reference" "$data/generic/chassis/Chassis.json" "${files[@]}" > "$out/axle-$family.csv" || echo "family $family stopped" >&2
 done
