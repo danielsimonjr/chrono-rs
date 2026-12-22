@@ -81,6 +81,7 @@ export function undampedResidual(sys, lambda, x) {
 // 1e4 tol plus 100 times the equation residual of Chrono's vectors, equations within 1e3 tol, and a
 // rejected request (count -1) throws a RangeError.
 export function replayUndamped(lines, solve, assert) {
+    let worstValue = 0, worstVector = 0;
     for (const line of lines) {
         const row = reader(line);
         const id = row.next();
@@ -100,7 +101,11 @@ export function replayUndamped(lines, solve, assert) {
         const reference = row.complex(count);
         const vectors = row.vectors(count);
         const magnitude = Math.max(1e-300, ...reference.map(z => Math.hypot(...z)));
-        result.eigenvalues.forEach((a, i) => assert.ok(Math.hypot(a[0] - reference[i][0], a[1] - reference[i][1]) / magnitude <= 100 * tol, `case ${id}`));
+        result.eigenvalues.forEach((a, i) => {
+            const d = Math.hypot(a[0] - reference[i][0], a[1] - reference[i][1]) / magnitude;
+            worstValue = Math.max(worstValue, d / tol);
+            assert.ok(d <= 100 * tol, `case ${id}`);
+        });
         let theirs = 0;
         if (!positionsOnly) {
             result.eigenvalues.forEach((l, i) => {
@@ -110,6 +115,8 @@ export function replayUndamped(lines, solve, assert) {
             theirs = Math.max(...reference.map((l, i) => undampedResidual(system, l, vectors[i])[0]));
         }
         const { left, start, end } = worstSpan(reference, magnitude, result.vectors, vectors, n);
+        worstVector = Math.max(worstVector, left / tol);
         assert.ok(left <= 1e4 * tol + 100 * theirs, `case ${id}: cluster ${start}..${end} left ${left}`);
     }
+    return { worstValue, worstVector };
 }

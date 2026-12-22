@@ -9,7 +9,8 @@ const module = await WebAssembly.compile(await readFile(
 const modal = await createModalEigen(module);
 const lines = (await readFile(new URL("modal-krylov.csv", import.meta.url), "utf8")).trim().split("\n");
 assert.equal(lines.length, 17);
-replayUndamped(lines, (system, options) => modal.undampedModes(system, options), assert);
+const worst = replayUndamped(lines, (system, options) => modal.undampedModes(system, options), assert);
+console.log(`worst eigenvalue difference ${worst.worstValue.toExponential(3)} tol, worst subspace difference ${worst.worstVector.toExponential(3)} tol`);
 const one = { size: 2, mass: [[0, 0, 1], [1, 1, 1]], stiffness: [[0, 0, 2], [0, 1, -1], [1, 0, -1], [1, 1, 2]] };
 assert.equal(modal.undampedModes(one, { requests: [[1, 1]], positionsOnly: true }).eigenvalues.length, 1);
 assert.throws(() => modal.undampedModes(one, { requests: [[1, NaN]] }), RangeError);

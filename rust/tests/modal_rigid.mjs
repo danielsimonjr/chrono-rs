@@ -10,10 +10,14 @@ const modal = await createModalEigen(module);
 const lines = (await readFile(new URL("modal-rigid.csv", import.meta.url), "utf8")).trim().split("\n");
 assert.equal(lines.length, 13);
 
+let worstClose = 0, worstFrequency = 0, worstElastic = 0, worstSubspace = 0, worstMassless = 0;
 const close = (a, b, tol) => {
     assert.equal(a.length, b.length);
     const scale = b.reduce((s, x) => Math.max(s, Math.abs(x)), 1e-300);
-    a.forEach((x, i) => assert.ok(Math.abs(x - b[i]) <= tol * scale, `${x} vs ${b[i]}`));
+    a.forEach((x, i) => {
+        worstClose = Math.max(worstClose, Math.abs(x - b[i]) / scale / tol);
+        assert.ok(Math.abs(x - b[i]) <= tol * scale, `${x} vs ${b[i]}`);
+    });
 };
 const dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
 
@@ -48,8 +52,11 @@ for (const line of lines) {
     assert.equal(r.count, count, `case ${id}`);
     assert.equal(r.frequencies.length, freqs.length);
     // First elastic frequency: 1e-5 relative; the later estimates carry the roundoff of the dominant mode: 1e-3.
-    r.frequencies.forEach((a, i) => assert.ok(
-        Math.abs(a - freqs[i]) <= (i === count ? 1e-5 : 1e-3) * Math.max(Math.abs(freqs[i]), 1e-3), `case ${id} frequency ${i}`));
+    r.frequencies.forEach((a, i) => {
+        const relative = Math.abs(a - freqs[i]) / Math.max(Math.abs(freqs[i]), 1e-3);
+        if (i === count) worstElastic = Math.max(worstElastic, relative); else worstFrequency = Math.max(worstFrequency, relative);
+        assert.ok(relative <= (i === count ? 1e-5 : 1e-3), `case ${id} frequency ${i}`);
+    });
     assert.ok(error === 0 || (r.roundingError < 10 * error && error < 10 * r.roundingError));
     const scaled = Array.from({ length: count }, vector);
     const modes = Array.from({ length: count }, vector);
@@ -73,10 +80,13 @@ for (const line of lines) {
             const w = [...c];
             for (const b of basis) { const d = dot(w, b); w.forEach((x, i) => { w[i] = x - d * b[i]; }); }
             // A massless coordinate limits the accuracy of the mode in both programs.
-            assert.ok(Math.sqrt(dot(w, w)) <= (id === 7 ? 2e-4 : 1e-8) * Math.sqrt(dot(c, c)), `case ${id}`);
+            const left = Math.sqrt(dot(w, w)) / Math.sqrt(dot(c, c));
+            if (id === 7) worstMassless = Math.max(worstMassless, left); else worstSubspace = Math.max(worstSubspace, left);
+            assert.ok(left <= (id === 7 ? 2e-4 : 1e-8), `case ${id}`);
         }
     }
 }
+console.log(`worst relative scale or solve difference ${worstClose.toExponential(3)} of its tolerance; first elastic frequency ${worstElastic.toExponential(3)}, later frequencies ${worstFrequency.toExponential(3)}; subspace ${worstSubspace.toExponential(3)}, massless case ${worstMassless.toExponential(3)}`);
 assert.throws(() => modal.rigidBodyModes({ size: 2, mass: [[0, 0, 1]], stiffness: [[0, 0, 1]] }), RangeError);
 assert.throws(() => modal.rigidBodyModes({ size: 2, mass: [[2, 0, 1]], stiffness: [] }), RangeError);
 assert.throws(() => modal.rigidBodyModes({ size: 0, mass: [], stiffness: [] }), RangeError);
