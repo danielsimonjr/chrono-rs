@@ -4159,6 +4159,29 @@ mod tests {
         assert_eq!(restored.checkpoint(), world.checkpoint());
     }
 
+    // Without contacts the stale tree is the only state that RH01 adds.
+    // A later edit that restores the collider makes the tree fit again.
+    #[test]
+    fn raw_history_keeps_a_stale_tree_without_contacts() {
+        let mut world = child_pair_scene();
+        for (i, body) in world.bodies.iter_mut().enumerate() {
+            body.position = Vec3::X * (10. * i as f64);
+        }
+        assert!(world.set_nsc(Some(Nsc::default())));
+        world.joint_solver = Solver::ChronoPsor;
+        world.step(0.005).unwrap();
+        assert!(world.child_pairs.is_empty() && world.sweep.mesh_order.is_empty());
+        let mesh = world.bodies[2].mesh.take();
+        world.bodies[2].mesh_sweep_radius = 0.;
+        let mut restored = restores_live(&world);
+        assert!(restored.sweep.mesh_tree.is_some());
+        for system in [&mut world, &mut restored] {
+            system.bodies[2].mesh = mesh.clone();
+            system.bodies[2].mesh_sweep_radius = 0.01;
+        }
+        assert_eq!(restored.checkpoint(), world.checkpoint());
+    }
+
     // Mutated raw records either fail to load or load into a world that
     // saves and steps without a panic.
     #[test]
