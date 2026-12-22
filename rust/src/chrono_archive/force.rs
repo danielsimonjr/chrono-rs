@@ -79,78 +79,80 @@ impl Applied {
 }
 
 impl Loads {
-    pub(super) fn read(records: &[Object], time: f64, functions: &mut Functions) -> Option<Self> {
-        let mut loads = Self::default();
-        for (body, record) in records.iter().enumerate() {
-            for force in record.objects("forces")? {
-                check_item(force, time)?;
-                if force.string("_type")? != "ChForce"
-                    || !fields(
-                        force,
-                        &[
-                            "_type",
-                            "_object_ID",
-                            "m_name",
-                            "m_tag",
-                            "ChTime",
-                            "visual_model",
-                            "cameras",
-                            "force_type",
-                            "reference_frame_type",
-                            "alignment_frame_type",
-                            "app_point_rel",
-                            "app_point_abs",
-                            "move_x",
-                            "move_y",
-                            "move_z",
-                            "restpos",
-                            "f_x",
-                            "f_y",
-                            "f_z",
-                            "force_magnitude",
-                            "f_time",
-                            "vreldir",
-                            "vdir",
-                        ],
-                    )
-                {
-                    return None;
-                }
-                let torque = match force.string("force_type")? {
-                    "TORQUE" => true,
-                    "FORCE" => false,
-                    _ => return None,
-                };
-                let world_point = match force.string("reference_frame_type")? {
-                    "WORLD" => true,
-                    "BODY" => false,
-                    _ => return None,
-                };
-                let world_dir = match force.string("alignment_frame_type")? {
-                    "WORLD_DIR" => true,
-                    "BODY_DIR" => false,
-                    _ => return None,
-                };
-                let direction =
-                    vector(force.object(if world_dir { "vdir" } else { "vreldir" })?)?;
-                if (direction.norm() - 1.).abs() > 1e-12 {
-                    return None;
-                }
-                for key in LAWS {
-                    loads.functions.push(functions.read(force.object(key)?)?);
-                }
-                loads.items.push(Force {
-                    body,
-                    torque,
-                    world_point,
-                    world_dir,
-                    rest: vector(force.object("restpos")?)?,
-                    direction,
-                    magnitude: force.number("force_magnitude")?,
-                });
+    pub(super) fn read_body(
+        &mut self,
+        body: usize,
+        record: &Object,
+        time: f64,
+        functions: &mut Functions,
+    ) -> Option<()> {
+        for force in record.objects("forces")? {
+            check_item(force, time)?;
+            if force.string("_type")? != "ChForce"
+                || !fields(
+                    force,
+                    &[
+                        "_type",
+                        "_object_ID",
+                        "m_name",
+                        "m_tag",
+                        "ChTime",
+                        "visual_model",
+                        "cameras",
+                        "force_type",
+                        "reference_frame_type",
+                        "alignment_frame_type",
+                        "app_point_rel",
+                        "app_point_abs",
+                        "move_x",
+                        "move_y",
+                        "move_z",
+                        "restpos",
+                        "f_x",
+                        "f_y",
+                        "f_z",
+                        "force_magnitude",
+                        "f_time",
+                        "vreldir",
+                        "vdir",
+                    ],
+                )
+            {
+                return None;
             }
+            let torque = match force.string("force_type")? {
+                "TORQUE" => true,
+                "FORCE" => false,
+                _ => return None,
+            };
+            let world_point = match force.string("reference_frame_type")? {
+                "WORLD" => true,
+                "BODY" => false,
+                _ => return None,
+            };
+            let world_dir = match force.string("alignment_frame_type")? {
+                "WORLD_DIR" => true,
+                "BODY_DIR" => false,
+                _ => return None,
+            };
+            let direction = vector(force.object(if world_dir { "vdir" } else { "vreldir" })?)?;
+            if (direction.norm() - 1.).abs() > 1e-12 {
+                return None;
+            }
+            for key in LAWS {
+                self.functions.push(functions.read(force.object(key)?)?);
+            }
+            self.items.push(Force {
+                body,
+                torque,
+                world_point,
+                world_dir,
+                rest: vector(force.object("restpos")?)?,
+                direction,
+                magnitude: force.number("force_magnitude")?,
+            });
         }
-        Some(loads)
+        Some(())
     }
 
     pub(super) fn is_empty(&self) -> bool {

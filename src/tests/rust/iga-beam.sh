@@ -3,6 +3,8 @@
 # Rows: trial, step, node count, integration points, rest length, mass,
 # 13 inputs/node (position, quaternion, velocity, local spin), 6 internal
 # loads/node, 12 values/point (strain6, stress6), then SaveInternalState.
+# iga-krm.csv: trial,step,n,Delta, world acceleration and local angular
+# acceleration per node, gravity loads, then row-major M,K,R,M+R/64+K/4096.
 set -euo pipefail
 build=$(realpath "${1:?Provide a shared Chrono_core build}")
 mkdir -p "${2:?Provide an output directory}"
@@ -14,6 +16,7 @@ eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 tmp=$(mktemp -d "$out/iga.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 cat > "$tmp/probe.cpp" <<'CPP'
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <memory>
@@ -23,7 +26,9 @@ cat > "$tmp/probe.cpp" <<'CPP'
 using namespace chrono;
 using namespace chrono::fea;
 
-int main() {
+int main(int argc, char** argv) {
+    std::ofstream matrices(argv[1]);
+    matrices << std::setprecision(17);
     std::cout << std::setprecision(17);
     auto vec=[](ChVector3d v){std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();};
     for (int trial=0;trial<5;++trial) {
@@ -57,6 +62,9 @@ int main() {
         k->Ematrix().setZero();
         for (int i=0;i<6;++i) k->Ematrix()(i,i)=(64+32*i)*(trial==4 ? 512 : 1);
         auto m=std::make_shared<ChInertiaCosseratMassref>(7,-.04,.1,-.56,.35,.09);
+        m->compute_inertia_damping_matrix=trial!=0;
+        m->compute_inertia_stiffness_matrix=trial!=1;
+        m->compute_Ri_Ki_by_num_diff=trial==3;
         auto r=std::make_shared<ChDampingCosseratLinear>();
         r->SetDampingCoefficientsRe({1,2,3});
         r->SetDampingCoefficientsRk({.25,.375,.5});
@@ -87,6 +95,33 @@ int main() {
                 for (int j=0;j<4;++j) std::cout << ',' << q[j];
                 vec(v); vec(w);
             }
+            if (step==3 || (trial==4 && step==6)) {
+                // Keep Chrono's default on the linear span, take larger
+                // differences to resolve the much stiffer plastic case.
+                ChElementBeamIGA::Delta=trial==0 ? 1e-10 : 1e-6;
+                matrices << trial << ',' << step << ',' << n << ',' << ChElementBeamIGA::Delta;
+                for (int i=0;i<n;++i) {
+                    ChVector3d a(.125*i,-.5,.25*(i+1)), alpha(-.25*i,.75,.125);
+                    nodes[i]->SetPosDt2(a);
+                    nodes[i]->SetAngAccLocal(alpha);
+                    for (double x:{a.x(),a.y(),a.z(),alpha.x(),alpha.y(),alpha.z()}) matrices << ',' << x;
+                }
+                ChVectorDynamic<> gravity(6*n);
+                beam->ComputeGravityForces(gravity,{1.25,-9.81,.5});
+                for (int i=0;i<6*n;++i) matrices << ',' << gravity(i);
+                auto emit = [&](double k,double r,double m) {
+                    ChMatrixDynamic<> H(6*n,6*n);
+                    beam->ComputeKRMmatricesGlobal(H,k,r,m);
+                    for (int i=0;i<6*n;++i)
+                        for (int j=0;j<6*n;++j)
+                            matrices << ',' << H(i,j);
+                };
+                emit(0,0,1);
+                emit(1,0,0);
+                emit(0,1,0);
+                emit(1./4096,1./64,1);
+                matrices << '\n';
+            }
             ChVectorDynamic<> Fi(n*6);
             beam->ComputeInternalForces(Fi);
             for (int i=0;i<n*6;++i) std::cout << ',' << Fi(i);
@@ -107,5 +142,6 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/probe.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/probe"
-"$tmp/probe" > "$out/iga-beam.csv"
+"$tmp/probe" "$out/iga-krm.csv" > "$out/iga-beam.csv"
 awk -F, 'NF!=7+19*$3+12*$4+($1==4?26*$4:0) || /nan|inf/ {exit 1} END {if (NR!=55) exit 1}' "$out/iga-beam.csv"
+awk -F, 'NF!=4+12*$3+144*$3*$3 || /nan|inf/ {exit 1} END {if (NR!=6) exit 1}' "$out/iga-krm.csv"

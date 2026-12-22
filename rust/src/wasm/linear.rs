@@ -326,3 +326,27 @@ pub extern "C" fn sparse_complex_solve(adjoint: bool) -> i32 {
         })
         .unwrap_or_else(error_code)
 }
+
+/// Solve a bounded full-rank square system. INPUT = triplets then RHS.
+/// DATA = solution in original order followed by zero-based pivot columns.
+#[no_mangle]
+pub extern "C" fn sparse_ordered_qr(n: usize, nnz: usize) -> i32 {
+    if !(1..=crate::linear::ORDERED_QR_LIMIT).contains(&n) || nnz > 65536 {
+        return -1;
+    }
+    INPUT
+        .with_borrow(|input| {
+            if input.len() != 8 * (3 * nnz + n) {
+                return Err(LinearError::InvalidInput);
+            }
+            let (matrix, vector) = input.split_at(24 * nnz);
+            let entries = read_entries(matrix, n, n)?;
+            let result = crate::linear::solve_ordered_qr(entries, &read_vectors(vector)?)?;
+            DATA.with_borrow_mut(|out| {
+                *out = result.x;
+                out.extend(result.columns.into_iter().map(|i| i as f64));
+                Ok(out.len() as i32)
+            })
+        })
+        .unwrap_or_else(error_code)
+}

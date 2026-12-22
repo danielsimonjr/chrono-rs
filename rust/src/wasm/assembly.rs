@@ -1390,12 +1390,64 @@ fn contact_data<T>(rows: &[T], width: usize, write: impl Fn(&mut Vec<f64>, &T)) 
     })
 }
 
-fn write_hit(out: &mut Vec<f64>, hit: &crate::physics::Hit) {
+fn hit_record(hit: &crate::physics::Hit) -> [f64; 13] {
     let c = hit.contact;
-    out.extend([hit.a as f64, hit.b as f64, c.depth, c.effective_radius]);
-    for v in [c.normal, c.point_a, c.point_b] {
-        out.extend([v.x, v.y, v.z]);
-    }
+    [
+        hit.a as f64,
+        hit.b as f64,
+        c.depth,
+        c.effective_radius,
+        c.normal.x,
+        c.normal.y,
+        c.normal.z,
+        c.point_a.x,
+        c.point_a.y,
+        c.point_a.z,
+        c.point_b.x,
+        c.point_b.y,
+        c.point_b.z,
+    ]
+}
+
+fn write_hit(out: &mut Vec<f64>, hit: &crate::physics::Hit) {
+    out.extend(hit_record(hit));
+}
+
+/// Recheck the full geometry and time after JS callbacks. The buffer
+/// contains one 13-scalar record per contact followed by the mask vector.
+#[no_mangle]
+pub extern "C" fn step_filtered(dt: f64, time: f64, count: usize) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        DATA.with_borrow(|data| {
+            if world.time() != time || count.checked_mul(14) != Some(data.len()) {
+                return false;
+            }
+            let (points, mask) = data.split_at(count * 13);
+            if !mask.iter().all(|&m| m == 0. || m == 1.) {
+                return false;
+            }
+            world
+                .step_selected(
+                    dt,
+                    |_| {},
+                    None,
+                    |hits| {
+                        if hits.len() != count
+                            || !hits
+                                .iter()
+                                .zip(points.as_chunks::<13>().0)
+                                .all(|(hit, point)| hit_record(hit) == *point)
+                        {
+                            return Err(crate::physics::Error::InvalidStep);
+                        }
+                        let mut decisions = mask.iter();
+                        hits.retain(|_| decisions.next() == Some(&1.));
+                        Ok(())
+                    },
+                )
+                .is_ok()
+        })
+    })
 }
 
 /// Return 13 scalars per active witness, zero for no contact and -1 on error.

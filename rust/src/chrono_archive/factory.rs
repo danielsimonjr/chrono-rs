@@ -87,6 +87,7 @@ pub const ARCHIVE_CLASSES: &[ArchiveClass] = &[
     ArchiveClass::tagged("ChLinkMotorRotationTorque"),
     ArchiveClass::tagged("ChLinkRSDA"),
     ArchiveClass::tagged("ChLinkTSDA"),
+    ArchiveClass::tagged("ChMarker"),
     ArchiveClass::tagged("ChPhysicsItem"),
     ArchiveClass::new("ChSolverADMM"),
     ArchiveClass::new("ChSolverAPGD"),

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# bash hydraulic-crane.sh BUILD OUT [--linearized]
+# bash hydraulic-crane.sh BUILD OUT [--linearized|--descriptor]
 # Hydraulic crane geometry and actuator from demo_MBS_hydraulic_crane.cpp.
 # Apply a shorter reversal program, then repeat with a transverse payload force.
 set -euo pipefail
-[[ $# == 2 || ($# == 3 && $3 == --linearized) ]] || exit 2
+[[ $# == 2 || ($# == 3 && ($3 == --linearized || $3 == --descriptor)) ]] || exit 2
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
@@ -27,17 +27,36 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <string>
 using namespace chrono;
 
 void xyz(ChVector3d v) {
     std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
 }
 
-void run(int scene, bool linearized) {
+// Preserve explicit zero entries. Omitting them can change the structural
+// ordering and hence the floating-point result in the pressure columns.
+void dump(ChSolverSparseQR& solver, int scene, int step) {
+    auto& matrix = solver.A();
+    Eigen::SparseQR<ChSparseMatrix, Eigen::COLAMDOrdering<int>> qr;
+    qr.compute(matrix);
+    if (qr.info() != Eigen::Success || qr.rank() != matrix.cols())
+        throw std::runtime_error("invalid QR reference");
+    for (int j=0; j<matrix.outerSize(); ++j)
+        for (ChSparseMatrix::InnerIterator it(matrix,j); it; ++it)
+            std::cout << scene << ',' << step << ',' << it.row() << ',' << it.col() << ','
+                      << it.value() << ",0,0\n";
+    for (int i=0; i<matrix.rows(); ++i)
+        std::cout << scene << ',' << step << ',' << i << ",-1," << solver.b()(i) << ','
+                  << solver.x()(i) << ',' << qr.colsPermutation().indices()(i) << '\n';
+}
+
+void run(int scene, bool linearized, bool descriptor) {
     constexpr double dt = 5e-4;
     ChSystemSMC sys;
     sys.SetGravitationalAcceleration({0,0,-9.8});
-    sys.SetSolver(std::make_shared<ChSolverSparseQR>());
+    auto qr = std::make_shared<ChSolverSparseQR>();
+    sys.SetSolver(qr);
     sys.SetTimestepperType(linearized ? ChTimestepper::Type::EULER_IMPLICIT_LINEARIZED
                                     : ChTimestepper::Type::EULER_IMPLICIT);
     auto solver = std::static_pointer_cast<ChTimestepperImplicit>(sys.GetTimestepper());
@@ -59,10 +78,14 @@ void run(int scene, bool linearized) {
         sys.AddBody(body);
     auto pin = std::make_shared<ChLinkRevolute>();
     pin->Initialize(ground,boom,ChFrame<>(VNULL,QuatFromAngleX(CH_PI_2)));
-    sys.AddLink(pin);
+    if (scene != 4)
+        sys.AddLink(pin);
     auto sphere = std::make_shared<ChLinkLockSpherical>();
     sphere->Initialize(boom,ball,ChFrame<>(2*center,QUNIT));
-    sys.AddLink(sphere);
+    if (scene == 3)
+        ball->SetFixed(true);
+    else
+        sys.AddLink(sphere);
 
     auto input = std::make_shared<ChFunctionConst>(0.);
     auto actuator = std::make_shared<ChHydraulicActuator2>();
@@ -85,11 +108,16 @@ void run(int scene, bool linearized) {
     for (int step=1;step<=40;++step) {
         const double command = scene == 2 ? 0 : step<=16 ? .6 : step<=36 ? -1 : 0;
         input->SetConstant(command);
-        const double side = scene ? (step<=20 ? 128. : -96.) : 0;
+        const double side = (scene == 1 || scene == 2) ? (step<=20 ? 128. : -96.) : 0;
         ball->EmptyAccumulator(slot);
         ball->AccumulateForce(slot,{0,side,0},VNULL,true);
         if (!sys.DoStepDynamics(dt))
             throw std::runtime_error("failed actuator step");
+        if (descriptor) {
+            if (step == 1 || step == 2 || step == 17 || step == 40)
+                dump(*qr, scene, step);
+            continue;
+        }
         auto delta = actuator->GetPoint2Abs()-actuator->GetPoint1Abs();
         double speed = Vdot(delta.GetNormalized(),boom->GetPosDt());
         auto pressure = actuator->GetCylinderPressures();
@@ -119,12 +147,13 @@ void run(int scene, bool linearized) {
     }
 }
 
-int main(int argc, char**) {
+int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
-    run(0, argc > 1);
-    run(1, argc > 1);
-    if (argc > 1)
-        run(2, true);
+    const bool descriptor = argc > 1 && std::string(argv[1]) == "--descriptor";
+    // Full pin/spherical crane, pin alone, spherical alone.
+    const int scenes = descriptor ? 5 : argc > 1 ? 3 : 2;
+    for (int i=0; i<scenes; ++i)
+        run(i, argc > 1, descriptor);
 }
 CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$build" -isystem "$eigen" \

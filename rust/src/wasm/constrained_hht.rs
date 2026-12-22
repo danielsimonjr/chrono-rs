@@ -717,7 +717,7 @@ pub extern "C" fn slider_implicit(
     .unwrap_or(0)
 }
 
-fn explicit_stepper(method: usize, ck: f64, cr: f64) -> Option<ExplicitStepper> {
+pub(super) fn explicit_stepper(method: usize, ck: f64, cr: f64) -> Option<ExplicitStepper> {
     let mut stepper = ExplicitStepper {
         method: *ExplicitMethod::ALL.get(method)?,
         ..Default::default()

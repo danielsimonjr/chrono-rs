@@ -9,6 +9,9 @@ use crate::{
     math::{Frame, Quat, Vec3},
 };
 
+pub(super) const CHASSIS_COM: Vec3 = Vec3::new(-2.006, 0., 0.406);
+pub(super) const CHASSIS_MASS: f64 = 7819.24;
+pub(super) const CHASSIS_MOMENTS: Vec3 = Vec3::new(13983.08, 27287.61, 28805.57);
 pub(super) const SHOE_MASS: f64 = 18.02;
 pub(super) const SHOE_MOMENTS: Vec3 = Vec3::new(0.22, 0.04, 0.25);
 pub(super) const GEAR_MASS: f64 = 27.68;
@@ -233,9 +236,9 @@ pub fn m113_components(
     }
     let reference = Frame::new(reference.position, q);
     let chassis = solid(
-        reference * Frame::new(Vec3::new(-2.006, 0., 0.406), Quat::IDENTITY),
-        7819.24,
-        Vec3::new(13983.08, 27287.61, 28805.57),
+        reference * Frame::new(CHASSIS_COM, Quat::IDENTITY),
+        CHASSIS_MASS,
+        CHASSIS_MOMENTS,
     );
     let driver = reference * Frame::new(Vec3::new(0., 0.5, 1.2), Quat::IDENTITY);
     let mut parts = vec![chassis];

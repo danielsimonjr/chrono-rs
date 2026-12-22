@@ -1,4 +1,4 @@
-//! M113 single-pin drive on a fixed chassis. No suspension, guide
+//! M113 single-pin drive on a fixed or planar chassis. No suspension, guide
 //! wheels or bending springs. External loads must retain reflection symmetry
 //! about the shoe center plane, leaving three degrees of freedom per shoe.
 use super::{
@@ -15,10 +15,14 @@ use crate::{
     },
 };
 
+mod pair;
+pub use pair::{M113Chassis, M113TrackPair};
+
 const INERTIA: f64 = SHOE_MOMENTS.y;
 const HALF_PITCH: f64 = 0.077;
 
-const SHAFT_INERTIA: f64 = 0.4;
+// Shaft inertia of 0.4 kg m² reflected through the coaxial constraint.
+const GEAR_INERTIA: f64 = GEAR_MOMENTS.y + 0.4;
 
 /// One external terrain load, following Chrono Vehicle's TerrainForce.
 /// All vectors are world coordinates. Use a zero load for an unsupported shoe.
@@ -87,7 +91,7 @@ pub struct TrackState {
     /// Net contact force on the gear (world N) and moment about its axis (N m).
     pub gear_force: Vec3,
     pub gear_torque: f64,
-    /// Revolute joint reaction on the fixed chassis in world coordinates, N.
+    /// Revolute joint reaction on the chassis in world coordinates, N.
     pub chassis_force: Vec3,
     pub shoes: Vec<ShoeState>,
 }
@@ -234,9 +238,6 @@ impl M113Track {
         gravity: Vec3,
         loads: &[ShoeLoad],
     ) -> Option<&TrackState> {
-        if !gravity.is_finite() || gravity.y != 0. || loads.len() != self.state.shoes.len() {
-            return None;
-        }
         self.integrate(dt, shaft_load, gravity, Some(loads))
     }
 
@@ -247,7 +248,27 @@ impl M113Track {
         gravity: Vec3,
         loads: Option<&[ShoeLoad]>,
     ) -> Option<&TrackState> {
+        self.state = self.advance(dt, shaft_load, gravity, loads, Vec3::ZERO)?;
+        Some(&self.state)
+    }
+
+    // Both rigs solve the pin rows independently of the bearings. SMC uses
+    // incoming motion for the gear and shoe velocities at each witness.
+    fn advance(
+        &self,
+        dt: f64,
+        shaft_load: f64,
+        gravity: Vec3,
+        loads: Option<&[ShoeLoad]>,
+        gear_velocity: Vec3,
+    ) -> Option<TrackState> {
         let state = &self.state;
+        if !gravity.is_finite()
+            || gravity.y != 0.
+            || loads.is_some_and(|v| v.len() != state.shoes.len())
+        {
+            return None;
+        }
         let time = state.time + dt;
         if !time.is_finite() || time <= state.time || !shaft_load.is_finite() {
             return None;
@@ -270,7 +291,8 @@ impl M113Track {
                 let r_a = c.point_a - self.mount;
                 let r_b = c.point_b - shoe.frame.position;
                 let relative = shoe.velocity + Vec3::Y.cross(r_b) * shoe.speed
-                    - Vec3::Y.cross(r_a) * state.speed;
+                    - Vec3::Y.cross(r_a) * state.speed
+                    - gear_velocity;
                 let force = surface_force(Smc::default(), &a, &b, c, relative, dt)?;
                 contacts += 1;
                 gear_force -= force;
@@ -285,8 +307,7 @@ impl M113Track {
             shoe.speed += torque * dt / INERTIA;
         }
         // Eliminate the shaft-body equality: the shaft spins about -Y.
-        let speed =
-            state.speed + (gear_torque - shaft_load) * dt / (GEAR_MOMENTS.y + SHAFT_INERTIA);
+        let speed = state.speed + (gear_torque - shaft_load) * dt / GEAR_INERTIA;
         let angle = state.angle + speed * dt;
         if !angle.is_finite() || !gear_force.is_finite() {
             return None;
@@ -299,7 +320,7 @@ impl M113Track {
             return None;
         }
         project(&mut shoes, dt)?;
-        self.state = TrackState {
+        Some(TrackState {
             time,
             angle,
             speed,
@@ -309,8 +330,7 @@ impl M113Track {
             gear_torque,
             chassis_force,
             shoes,
-        };
-        Some(&self.state)
+        })
     }
 }
 

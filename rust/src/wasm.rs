@@ -278,6 +278,7 @@ mod path_view;
 mod pose_trajectory;
 mod position_law;
 mod quadrature;
+mod quadric;
 mod quaternion_rate;
 mod ros;
 mod rotation;

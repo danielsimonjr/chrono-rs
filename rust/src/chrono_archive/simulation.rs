@@ -45,6 +45,7 @@ pub struct TorqueMotorState {
 #[derive(Clone, Debug)]
 pub struct Simulation {
     system: System,
+    pub(super) markers: Vec<super::marker::Marker>,
     pub(super) auxiliary: BTreeMap<usize, CachedAcceleration>,
     loads: Loads,
     applied: Vec<Applied>,
@@ -268,6 +269,7 @@ impl Simulation {
             hinge_slots,
             applied: vec![Applied::default(); system.bodies().len()],
             auxiliary: BTreeMap::new(),
+            markers: Vec::new(),
             system,
             loads,
             anchors,
@@ -391,6 +393,20 @@ impl Simulation {
         Some(())
     }
 
+    fn next_markers(&self, bodies: &[Body], time: f64) -> Option<Vec<super::marker::Marker>> {
+        self.markers
+            .iter()
+            .map(|m| {
+                m.advance(
+                    &self.bodies()[m.body],
+                    &bodies[m.body],
+                    &self.functions,
+                    time,
+                )
+            })
+            .collect()
+    }
+
     fn next_auxiliary(&self, bodies: &[Body]) -> Option<BTreeMap<usize, CachedAcceleration>> {
         self.auxiliary
             .keys()
@@ -465,12 +481,16 @@ impl Simulation {
             for body in bodies {
                 system.add_body(body);
             }
+            self.markers = self.next_markers(system.bodies(), end)?;
             self.loads.springs = springs;
             self.auxiliary = auxiliary;
             self.applied = applied;
             self.anchors = Some(trial);
             self.system = system;
-        } else if self.angle_drives.is_empty() && self.auxiliary.is_empty() {
+        } else if self.angle_drives.is_empty()
+            && self.auxiliary.is_empty()
+            && self.markers.is_empty()
+        {
             Self::advance(&mut self.system, &self.drives, &speeds, dt)?;
         } else {
             let ids = self.angle_drives.iter().map(|&(i, _)| self.commands[i]);
@@ -494,7 +514,9 @@ impl Simulation {
                     return None;
                 }
             }
-            self.auxiliary = self.next_auxiliary(trial.bodies())?;
+            let auxiliary = self.next_auxiliary(trial.bodies())?;
+            self.markers = self.next_markers(trial.bodies(), end)?;
+            self.auxiliary = auxiliary;
             self.torque_scales = scales;
             self.system = trial;
         }
@@ -525,6 +547,13 @@ impl Simulation {
 
     pub fn bodies(&self) -> &[Body] {
         self.system.bodies()
+    }
+
+    /// ChMarker motion in local COM axes and world axes, respectively.
+    /// The world acceleration follows the same update order as reference_frame.
+    pub fn marker_frame(&self, index: usize) -> Option<(MovingFrame, MovingFrame)> {
+        let marker = self.markers.get(index)?;
+        Some((marker.local, marker.world))
     }
 
     /// Report GetFrameRefToAbs in body order. ChBodyAuxRef caches its

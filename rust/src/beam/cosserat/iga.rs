@@ -9,6 +9,9 @@ use crate::{
     quadrature::GaussLegendre,
 };
 
+mod krm;
+pub use krm::{Acceleration, Krm};
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Node {
     pub frame: Frame,
@@ -88,8 +91,7 @@ fn pair(a: Vec3, b: Vec3) -> [f64; 6] {
 impl Sample {
     // Chrono interpolates the signed angle-axis vectors relative to
     // node zero. Curvature uses a second pass relative to this cut.
-    fn geometry(&self, nodes: &[Node]) -> Option<(Quat, Vec3, [f64; 6])> {
-        let q0 = nodes[0].frame.rotation;
+    fn geometry(&self, nodes: &[Node], q0: Quat) -> Option<(Quat, Vec3, [f64; 6])> {
         let q = q0 * Quat::from_rotation_vector(twist(nodes, &self.values, q0)?)?;
         let dr = weighted(nodes, &self.derivatives, |n| n.frame.position) / self.jacobian;
         let k = twist(nodes, &self.derivatives, q)? / self.jacobian;
@@ -163,7 +165,7 @@ impl Iga {
                 weight: w * half,
                 reference: [0.; 6],
             };
-            sample.reference = sample.geometry(&nodes)?.2;
+            sample.reference = sample.geometry(&nodes, nodes[0].frame.rotation)?.2;
             length += w * jacobian * half;
             samples.push(sample);
         }
@@ -223,12 +225,17 @@ impl Iga {
             return None;
         }
         Self::validate(nodes)?;
+        self.evaluate(nodes, nodes[0].frame.rotation)
+    }
+
+    // The first interpolation frame stays fixed while differentiating.
+    fn evaluate(&self, nodes: &[Node], q0: Quat) -> Option<Response> {
         let mass = self.inertia.section_mass();
         let spin = |node: &Node| node.frame.rotation.rotate(node.spin);
         let mut loads = vec![Load::default(); nodes.len()];
         let mut points = Vec::with_capacity(self.samples.len());
         for (index, g) in self.samples.iter().enumerate() {
-            let (q, dr, raw) = g.geometry(nodes)?;
+            let (q, dr, raw) = g.geometry(nodes, q0)?;
             let strain = std::array::from_fn(|i| raw[i] - g.reference[i]);
             let (stress, plastic) = if let Some(law) = self.options.plasticity {
                 let t = law.trial(&self.section, self.history[index], strain)?;

@@ -34,7 +34,7 @@ function sample(w, two) {
         ...body.angularVelocity, ...applied.force, ...applied.torque];
 }
 
-function replay(w, data, two, throttle = false) {
+function replay(w, data, solver, two, throttle = false) {
     assert.equal(data.length, 24);
     const circuits = two ? 12 : 7;
     for (let step = 1; step <= data.length; ++step) {
@@ -54,7 +54,7 @@ function replay(w, data, two, throttle = false) {
             w.restore(saved);
             assert.deepEqual(w.checkpoint(), saved);
         }
-        w.stepLinearizedHydraulics(dt);
+        w.stepLinearizedHydraulics(dt, solver);
         assert.equal(w.time, step * dt);
         const values = sample(w, two);
         assert.equal(values.length, row.length - 3);
@@ -70,9 +70,23 @@ function replay(w, data, two, throttle = false) {
 }
 
 const single = await rows("hydraulic-applied.csv");
-replay(await setup(module, false), single.slice(0, 24), false);
-replay(await setup(module, true), single.slice(24), false, true);
-replay(await triple(), await rows("hydraulic-linearized.csv"), true);
+for (const solver of ["reduced", "sparse-qr"]) {
+    replay(await setup(module, false), single.slice(0, 24), solver, false);
+    replay(await setup(module, true), single.slice(24), solver, false, true);
+    replay(await triple(), await rows("hydraulic-linearized.csv"), solver, true);
+}
+
+// 21 moving bodies and three ODE states exceed the QR limit by one.
+{
+    const world = await setup(module, false);
+    for (let i = 2; i <= 20; ++i) world.addBody({ position: [i, 0, 0] });
+    const before = world.checkpoint();
+    for (const invalid of ["sparse-qr", "qr", 1, null, {}]) {
+        assert.throws(() => world.stepLinearizedHydraulics(dt, invalid), RangeError);
+        assert.deepEqual(world.checkpoint(), before);
+    }
+    world.stepLinearizedHydraulics(dt);
+}
 
 // Bad time, chamber collapse, invalid history and unsupported assemblies are atomic.
 {

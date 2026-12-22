@@ -105,6 +105,7 @@ for (const duplicate of [true, false]) {
     assert.throws(() => world.stepImplicitHydraulics(dt, 50, 1e-4), RangeError);
     assert.deepEqual(world.checkpoint(), before);
     assert.throws(() => world.stepLinearizedHydraulics(dt), RangeError);
+    assert.throws(() => world.stepLinearizedHydraulics(dt, "sparse-qr"), RangeError);
     assert.deepEqual(world.checkpoint(), before);
 }
 
@@ -129,6 +130,7 @@ for (const duplicate of [true, false]) {
     assert.throws(() => world.stepImplicitHydraulics(dt), RangeError);
     assert.deepEqual(world.checkpoint(), before);
     assert.throws(() => world.stepLinearizedHydraulics(dt), RangeError);
+    assert.throws(() => world.stepLinearizedHydraulics(dt, "sparse-qr"), RangeError);
     assert.deepEqual(world.checkpoint(), before);
 }
 
@@ -138,7 +140,7 @@ const linearCsv = await readFile(new URL("hydraulic-crane-linearized.csv", impor
 const linearRows = linearCsv.trim().split("\n").map(line => line.split(",").map(Number));
 assert.equal(linearRows.length, 120);
 
-function linearizedStep(world, row, replay) {
+function linearizedStep(world, row, replay, solver) {
     const localSide = [0, row[3], 0];
     world.setHydraulicCommand(0, row[2]);
     world.emptyAccumulator(2, 0);
@@ -152,15 +154,15 @@ function linearizedStep(world, row, replay) {
     // Restore the pending command at the valve reversal and retry after
     // an overflowing solve. Reactions survive failure but not a restore.
     const before = replay ? world.checkpoint() : null;
-    world.stepLinearizedHydraulics(dt);
+    world.stepLinearizedHydraulics(dt, solver);
     if (replay) {
         const after = world.checkpoint(), values = measure(world);
-        assert.throws(() => world.stepLinearizedHydraulics(Number.MAX_VALUE), RangeError);
+        assert.throws(() => world.stepLinearizedHydraulics(Number.MAX_VALUE, solver), RangeError);
         assert.deepEqual(world.checkpoint(), after);
         assert.deepEqual(measure(world), values);
         world.restore(before);
         assert.throws(() => world.hydraulicJointReaction(1), RangeError);
-        world.stepLinearizedHydraulics(dt);
+        world.stepLinearizedHydraulics(dt, solver);
         assert.deepEqual(world.checkpoint(), after);
         assert.deepEqual(measure(world), values);
     }
@@ -169,23 +171,24 @@ function linearizedStep(world, row, replay) {
     const boom = world.acceleration(1), ball = world.acceleration(2);
     applied.forEach((f, i) => {
         const residual = f - pin[i] - 500 * boom[i] - 100 * ball[i];
-        assert.ok(Math.abs(residual * dt) < 1e-11);
+        // The original full QR reaches 1.45e-9 N s on this balance.
+        assert.ok(Math.abs(residual * dt) < (solver === "sparse-qr" ? 3e-9 : 1e-11));
     });
 }
 
-function linearBound(i, coupled) {
-    // A different QR order affects the 1e-8 finite differences on an open
+function linearBound(i, coupled, ordered) {
+    // QR ordering and marker geometry affect the 1e-8 finite differences on an open
     // valve. The closed-valve and pressure-supplied checks remain tight.
     if (i === 5) return coupled ? 5e-9 : 1e-14;
-    if (i <= 7) return coupled ? 3.5e4 : 1e-4;
-    if (i === 8 || i >= 11 && i <= 17 || i >= 30 && i <= 36) return coupled ? 8e-6 : 1e-13;
-    if (i === 9 || i >= 18 && i <= 23 || i >= 37 && i <= 42) return coupled ? 3e-3 : 1e-10;
+    if (i <= 7) return coupled ? (ordered ? 5e4 : 3.5e4) : 1e-4;
+    if (i === 8 || i >= 11 && i <= 17 || i >= 30 && i <= 36) return coupled ? (ordered ? 1.1e-5 : 8e-6) : 1e-13;
+    if (i === 9 || i >= 18 && i <= 23 || i >= 37 && i <= 42) return coupled ? (ordered ? 4.5e-3 : 3e-3) : 1e-10;
     if (i <= 48) return coupled ? 250 : 5e-7;
     if ((i - 49) % 6 < 3) return coupled ? 150 : 5e-6;
     return coupled ? .015 : 2e-6;
 }
 
-for (const scatter of [false, true]) {
+async function replayLinear(solver, scatter) {
     for (const scene of [0, 1, 2]) {
         const world = await crane();
         if (scene === 2) {
@@ -197,7 +200,8 @@ for (const scatter of [false, true]) {
             assert.equal(row.length, 61);
             assert.deepEqual(row.slice(0, 2), [scene, step]);
             assert.equal(row[4], 1);
-            linearizedStep(world, row, !scatter && step === 17);
+            linearizedStep(world, row, !scatter && step === 17, solver);
+            if (solver === "sparse-qr" && step === 1) assert.ok(world.hydraulicState(0).spool === row[5]);
             if (scene === 2 && step === 1) {
                 const ball = world.state(2);
                 const vy = ball.velocity[1] - .3 * ball.angularVelocity[0];
@@ -212,11 +216,16 @@ for (const scatter of [false, true]) {
             const coupled = !scatter && scene !== 2 && step > 1;
             measure(world).forEach((v, i) => {
                 const col = i + 5;
-                assert.ok(Math.abs(v - row[col]) <= linearBound(col, coupled),
+                assert.ok(Math.abs(v - row[col]) <= linearBound(col, coupled, solver === "sparse-qr"),
                     `scatter=${scatter} scene=${scene} step ${step} field ${col}: ${v} vs ${row[col]}`);
             });
         }
     }
+}
+
+for (const solver of ["reduced", "sparse-qr"]) {
+    await replayLinear(solver, false);
+    await replayLinear(solver, true);
 }
 
 // Recovery limits apply independently in each row, with Chrono's 0.6

@@ -4,7 +4,8 @@
 //! joints are present, the reduced solve can round differently from the
 //! global sparse QR and amplify pressure differences with an open valve.
 use super::{
-    anchors::Anchors, components, state, Body, Error, Mount, Quat, Rates, State, System, Vec3,
+    anchors::{Anchors, Descriptor},
+    components, state, Body, Error, Mount, Quat, Rates, State, System, Vec3,
 };
 use crate::{
     joints::contact::{local_spin, rotation, scatter},
@@ -58,7 +59,11 @@ fn solve(matrix: &mut [[f64; 5]; 4], n: usize) -> Option<()> {
     Some(())
 }
 
-fn circuit(mount: &Mount, [stroke, speed, command]: [f64; 3], dt: f64) -> Option<State> {
+fn circuit(
+    mount: &Mount,
+    [stroke, speed, command]: [f64; 3],
+    dt: f64,
+) -> Option<([[f64; 5]; 4], usize)> {
     let a = &mount.actuator;
     let volume = a.cylinder.volumes(stroke).ok()?;
     let area = a.cylinder.areas().ok()?;
@@ -110,8 +115,7 @@ fn circuit(mount: &Mount, [stroke, speed, command]: [f64; 3], dt: f64) -> Option
             matrix[i][j] = (i == j) as u8 as f64 - dt * ((shifted[i] - rhs[i]) * 1e8);
         }
     }
-    solve(&mut matrix, n)?;
-    Some(state(matrix.map(|r| r[4])))
+    Some((matrix, n))
 }
 
 // Keep the order in ChQuaternion::Cross for attachment point velocities.
@@ -238,6 +242,18 @@ impl System {
     /// difference pressure Jacobian is sensitive to sparse solver ordering,
     /// so pressure and reaction histories can differ from full-system QR.
     pub fn step_linearized_hydraulics(&mut self, dt: f64) -> Result<(), Error> {
+        self.linearized_hydraulic_step(dt, false)
+    }
+
+    /// As [Self::step_linearized_hydraulics], solving one full assembly
+    /// with [crate::linear::solve_ordered_qr]. The limit of 128 unknowns
+    /// includes six rates per non-fixed body, three or four states per
+    /// circuit and one multiplier per joint row. Requires full rank.
+    pub fn step_sparse_qr_hydraulics(&mut self, dt: f64) -> Result<(), Error> {
+        self.linearized_hydraulic_step(dt, true)
+    }
+
+    fn linearized_hydraulic_step(&mut self, dt: f64, ordered: bool) -> Result<(), Error> {
         let time = self.time + dt;
         if !time.is_finite() || time <= self.time {
             return Err(Error::InvalidStep);
@@ -247,6 +263,14 @@ impl System {
         constraints
             .refresh(&self.joints, &self.bodies)
             .ok_or(Error::ConstraintFailure)?;
+        let mut descriptor = if ordered {
+            Some(
+                Descriptor::new(&self.bodies, &self.hydraulics, &constraints)
+                    .ok_or(Error::ConstraintFailure)?,
+            )
+        } else {
+            None
+        };
         let mut loads = Vec::with_capacity(self.bodies.len());
         for b in &self.bodies {
             let mut force = b.force + self.gravity * b.mass;
@@ -274,18 +298,36 @@ impl System {
                 .get(i)
                 .copied()
                 .unwrap_or([0., 0., m.command]);
-            m.state = circuit(m, previous, dt).ok_or(Error::InvalidHydraulic)?;
+            let (mut matrix, n) = circuit(m, previous, dt).ok_or(Error::InvalidHydraulic)?;
+            if let Some(full) = &mut descriptor {
+                full.circuit(&matrix, n);
+            } else {
+                solve(&mut matrix, n).ok_or(Error::InvalidHydraulic)?;
+                m.state = state(matrix.map(|r| r[4]));
+            }
         }
         // Solve for absolute velocities at the incoming configuration.
         // The hydraulic tangent contributes only to the actuator block.
-        body_momenta(&self.bodies, &mut loads, self.joints.is_empty());
-        for (rate, body) in loads.iter_mut().zip(&self.bodies) {
-            *rate = rate.inv_mass(body);
-        }
+        body_momenta(&self.bodies, &mut loads, !ordered && self.joints.is_empty());
         let recovery = self.max_penetration_recovery_speed().unwrap_or(0.6);
-        constraints
-            .solve(&self.bodies, dt, &mut loads, false, recovery)
+        if let Some(full) = descriptor {
+            full.solve(
+                &mut loads,
+                &mut self.trial_hydraulics,
+                &self.joints,
+                &mut constraints,
+                dt,
+                recovery,
+            )
             .ok_or(Error::ConstraintFailure)?;
+        } else {
+            for (rate, body) in loads.iter_mut().zip(&self.bodies) {
+                *rate = rate.inv_mass(body);
+            }
+            constraints
+                .solve(&self.bodies, dt, &mut loads, false, recovery)
+                .ok_or(Error::ConstraintFailure)?;
+        }
         self.next.clone_from(&self.bodies);
         for ((old, body), rates) in self.bodies.iter().zip(&mut self.next).zip(loads) {
             if old.fixed {

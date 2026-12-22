@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bash archive-hinge.sh [--tilted|--loads|--spring|--torque|--tsda|--smc|--auxref] BUILD OUT [REWRITTEN_CHECKPOINT_DIR]
+# bash archive-hinge.sh [--tilted|--loads|--spring|--torque|--tsda|--smc|--auxref|--marker] BUILD OUT [REWRITTEN_CHECKPOINT_DIR]
 # Passive XYZ + RX + RY ChLinkMateGeneric with both link orientations.
 # 0 pendulum, 1 driven carrier, 2 driven carrier with passive link added first.
 # --tilted uses a common oblique marker axis, unequal principal inertias and
@@ -10,6 +10,8 @@
 # deformation, relative speed and torque on the second body.
 # --tsda adds an off-center nonstiff ChLinkTSDA to --spring, appending
 # length, deformation, length rate, signed force and both world endpoints.
+# --marker extends --tsda with three body markers. Each adds a local
+# and absolute frame in body/marker order with the same fields as --auxref.
 # --auxref replaces both reported bodies with ChBodyAuxRef in --tsda,
 # appending reference-frame pose, velocity, spin and linear/angular
 # acceleration for each (world axes). The simulated body states remain COMs.
@@ -25,7 +27,7 @@
 # driver torque (zero in case 0), GetReaction2 force and torque in marker 2.
 set -euo pipefail
 mode=hinge
-if [[ ${1:-} == --tilted || ${1:-} == --loads || ${1:-} == --spring || ${1:-} == --torque || ${1:-} == --tsda || ${1:-} == --smc || ${1:-} == --auxref ]]; then
+if [[ ${1:-} == --tilted || ${1:-} == --loads || ${1:-} == --spring || ${1:-} == --torque || ${1:-} == --tsda || ${1:-} == --smc || ${1:-} == --auxref || ${1:-} == --marker ]]; then
     mode=${1#--}
     shift
 fi
@@ -54,6 +56,8 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/functions/ChFunctionRamp.h"
 #include "chrono/physics/ChBody.h"
 #include "chrono/physics/ChBodyAuxRef.h"
+#include "chrono/physics/ChMarker.h"
+#include "chrono/functions/ChFunctionSine.h"
 #include "chrono/physics/ChForce.h"
 #include "chrono/physics/ChLinkRSDA.h"
 #include "chrono/physics/ChLinkTSDA.h"
@@ -179,8 +183,7 @@ void replay(int id, const std::string& path, const std::string& save_at, bool re
             vec(probe.torque + Vcross(ChVector3d(0,0,-.5), probe.force));
         }
         for (const auto& body : sys.GetBodies()) {
-            if (auto aux = std::dynamic_pointer_cast<ChBodyAuxRef>(body)) {
-                const auto& ref = aux->GetFrameRefToAbs();
+            const auto motion = [&](const ChFrameMoving<>& ref) {
                 vec(ref.GetPos());
                 auto q = ref.GetRot();
                 field(q.e0()); field(q.e1()); field(q.e2()); field(q.e3());
@@ -188,6 +191,11 @@ void replay(int id, const std::string& path, const std::string& save_at, bool re
                 vec(ref.GetAngVelParent());
                 vec(ref.GetPosDt2());
                 vec(ref.GetAngAccParent());
+            };
+            if (auto aux = std::dynamic_pointer_cast<ChBodyAuxRef>(body)) motion(aux->GetFrameRefToAbs());
+            for (const auto& marker : body->GetMarkers()) {
+                motion(*marker);
+                motion(marker->GetAbsFrame());
             }
         }
         std::cout << '\n';
@@ -252,7 +260,30 @@ void generate(int argc, char** argv) {
             bob->SetInertiaXX({.35,.45,.4});
         }
         sys.AddBody(bob);
-        const bool axial = mode == "tsda" || mode == "smc" || mode == "auxref";
+        if (mode == "marker") {
+            auto shared = std::make_shared<ChFunctionRamp>(.125, -.625);
+            auto moving = std::make_shared<ChMarker>();
+            carrier->AddMarker(moving);
+            moving->SetName("carrier");
+            moving->SetMotionX(shared);
+            moving->SetMotionY(std::make_shared<ChFunctionSine>(.25, 3., -.3));
+            moving->ImposeRelativeTransform(ChFramed({.25,-.125,.5}, QuatFromAngleX(-.35)));
+            auto stationary = std::make_shared<ChMarker>();
+            bob->AddMarker(stationary);
+            stationary->SetName("fixed on bob");
+            stationary->ImposeRelativeTransform(ChFramed({.25,.125,-.375}, QuatFromAngleY(.32)));
+            auto turning = std::make_shared<ChMarker>();
+            bob->AddMarker(turning);
+            turning->SetName("turning");
+            turning->SetMotionZ(shared);
+            turning->SetMotionAngle(std::make_shared<ChFunctionSine>(.45, 4., -.125));
+            turning->SetMotionAxis(VECT_Y);
+            // The last case distinguishes the order of multiplication in
+            // ArchiveIn (inverse on right) and UpdateTime (motion on left).
+            const auto orientation = id == 2 ? QuatFromAngleX(.25) : QuatFromAngleY(.125);
+            turning->ImposeRelativeTransform(ChFramed({-.25,.375,.125}, orientation));
+        }
+        const bool axial = mode == "marker" || mode == "tsda" || mode == "smc" || mode == "auxref";
         const bool rotational = axial || mode == "spring" || mode == "torque";
         if (mode == "loads" || rotational) {
             auto load = std::make_shared<ChForce>();

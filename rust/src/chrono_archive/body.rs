@@ -220,7 +220,6 @@ pub(super) fn body(o: &Object, time: f64) -> Option<Body> {
         || !null_reference(o.object("visual_model")?)
         || !null_reference(o.object("collision_model")?)
         || !o.empty_array("cameras")
-        || !o.empty_array("markers")
     {
         return None;
     }

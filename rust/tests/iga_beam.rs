@@ -1,7 +1,7 @@
 use chrono_rs::{
     beam::cosserat::{
-        iga::{Iga, Node, Options},
-        Axes, Damping, Inertia, Plasticity, Section,
+        iga::{Acceleration, Iga, Krm, Node, Options},
+        Axes, Damping, Inertia, InertiaOptions, Plasticity, Section,
     },
     math::{Frame, Quat, Vec3},
 };
@@ -38,8 +38,75 @@ fn init(trial: usize, reference: &[Frame]) -> Option<Iga> {
     Iga::new(reference, knots, section, inertia, options)
 }
 
+fn operators(beam: &Iga, nodes: &[Node], line: &str) {
+    let row: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
+    let n = nodes.len();
+    assert_eq!(row[2], n as f64);
+    let trial = row[0] as usize;
+    let delta = row[3];
+    let acceleration = row[4..4 + 6 * n]
+        .as_chunks::<6>()
+        .0
+        .iter()
+        .map(|&[x, y, z, i, j, k]| Acceleration {
+            linear: Vec3::new(x, y, z),
+            angular: Vec3::new(i, j, k),
+        })
+        .collect::<Vec<_>>();
+    let mut offset = 4 + 6 * n;
+    let mut compare = |values: Vec<f64>, tol: f64| {
+        for value in values {
+            let expected = row[offset];
+            assert!(
+                (value - expected).abs() < tol,
+                "trial {trial}, entry {offset}: {value} vs {expected}"
+            );
+            offset += 1;
+        }
+    };
+    let gravity = beam.gravity(nodes, Vec3::new(1.25, -9.81, 0.5)).unwrap();
+    compare(
+        gravity
+            .iter()
+            .flat_map(|load| {
+                let (f, t) = (load.force, load.torque);
+                [f.x, f.y, f.z, t.x, t.y, t.z]
+            })
+            .collect(),
+        1e-12,
+    );
+    compare(beam.krm(nodes, &[], Krm::default()).unwrap(), 1e-13);
+    let inertia = InertiaOptions {
+        damping: trial != 0,
+        stiffness: trial != 1,
+        numerical: trial == 3,
+    };
+    // The default 1e-10 step and the much stiffer plastic span
+    // amplify roundoff when differencing the Q vectors.
+    let tol = match trial {
+        0 => 1e-3,
+        4 => 3e-5,
+        _ => 5e-7,
+    };
+    for (stiffness, damping, mass) in [(1., 0., 0.), (0., 1., 0.), (1. / 4096., 1. / 64., 1.)] {
+        let params = Krm {
+            stiffness,
+            damping,
+            mass,
+            delta,
+            inertia,
+        };
+        compare(
+            beam.krm(nodes, &acceleration, params).unwrap(),
+            (stiffness + damping) * tol + 1e-13,
+        );
+    }
+    assert_eq!(offset, row.len());
+}
+
 #[test]
 fn element_loads_and_history() {
+    let mut matrices = include_str!("iga-krm.csv").lines();
     let mut rows = include_str!("iga-beam.csv").lines();
     for trial in 0..5 {
         let n = (trial + 2).min(4);
@@ -68,6 +135,12 @@ fn element_loads_and_history() {
             assert!((b.length() - row[4]).abs() < 1e-13);
             assert!((b.mass() - row[5]).abs() < 1e-12);
             let before = b.checkpoint();
+            assert_eq!(b.nodal_mass(), b.mass() / n as f64);
+            if step == 3 || (trial == 4 && step == 6) {
+                let line = matrices.next().unwrap();
+                assert!(line.starts_with(&format!("{trial},{step},")));
+                operators(b, &nodes, line);
+            }
             let prediction = b.trial(&nodes).unwrap();
             assert_eq!(before, b.checkpoint());
             let r = b.advance(&nodes).unwrap();
@@ -107,6 +180,7 @@ fn element_loads_and_history() {
         }
     }
     assert!(rows.next().is_none());
+    assert!(matrices.next().is_none());
 }
 
 #[test]
@@ -119,4 +193,48 @@ fn degenerate_spans() {
     let mut b = init(0, &[origin, end]).unwrap();
     assert!(b.advance(&[Node::default()]).is_none());
     assert!(b.restore(&[]).is_none());
+}
+
+#[test]
+fn straight_operators_and_validation() {
+    let reference = [Frame::IDENTITY, Frame::new(Vec3::X, Quat::IDENTITY)];
+    let beam = init(0, &reference).unwrap();
+    let nodes = reference.map(|frame| Node {
+        frame,
+        ..Default::default()
+    });
+    let mut params = Krm {
+        stiffness: 1.,
+        mass: 0.,
+        delta: 1. / 65536.,
+        ..Default::default()
+    };
+    let k = beam.krm(&nodes, &[], params).unwrap();
+    assert_eq!([k[0], k[6], k[72], k[78]], [64., -64., -64., 64.]);
+    let force = beam.gravity(&nodes, -Vec3::X * 2.).unwrap();
+    for l in force {
+        assert_eq!(l.force, -Vec3::X * 7.);
+        assert!((l.torque - Vec3::new(0., -0.7, -0.28)).norm() < 1e-14);
+    }
+    assert!(beam.krm(&nodes[..1], &[], params).is_none());
+    assert!(beam
+        .krm(&nodes, &[Acceleration::default()], params)
+        .is_none());
+    assert!(beam
+        .gravity(&nodes, Vec3::new(0., 0., f64::INFINITY))
+        .is_none());
+    params.stiffness = f64::MAX;
+    assert!(beam.krm(&nodes, &[], params).is_none());
+    for delta in [0., -1., f64::NAN, f64::INFINITY] {
+        assert!(beam
+            .krm(
+                &nodes,
+                &[],
+                Krm {
+                    delta,
+                    ..Default::default()
+                }
+            )
+            .is_none());
+    }
 }

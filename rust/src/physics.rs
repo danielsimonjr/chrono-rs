@@ -1528,6 +1528,43 @@ impl System {
         apply: impl FnOnce(&mut [Body]),
         shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
     ) -> Result<(), Error> {
+        self.step_selected(dt, apply, shafts, |_| Ok(()))
+    }
+
+    /// Advance using per-step vetoes for rigid contacts. Call `pair` on
+    /// the first witness of each body pair in detection order, then
+    /// `point` on each witness of accepted pairs. Returning false excludes
+    /// the corresponding reactions, without dropping manifold history.
+    /// Pairs with no geometric witness do not invoke either callback.
+    pub fn step_filtered(
+        &mut self,
+        dt: f64,
+        mut pair: impl FnMut(usize, usize) -> bool,
+        mut point: impl FnMut(&Hit) -> bool,
+    ) -> Result<(), Error> {
+        let mut decisions = std::collections::BTreeMap::new();
+        self.step_selected(
+            dt,
+            |_| {},
+            None,
+            |hits| {
+                hits.retain(|hit| {
+                    let (a, b) = (hit.a, hit.b);
+                    let key = (a.min(b), a.max(b));
+                    *decisions.entry(key).or_insert_with(|| pair(a, b)) && point(hit)
+                });
+                Ok(())
+            },
+        )
+    }
+
+    pub(crate) fn step_selected(
+        &mut self,
+        dt: f64,
+        apply: impl FnOnce(&mut [Body]),
+        shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
+        select: impl FnOnce(&mut Vec<Hit>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         let time = self.time + dt;
         if !time.is_finite() || time <= self.time {
             return Err(Error::InvalidStep);
@@ -1606,6 +1643,9 @@ impl System {
             self.mesh_contact_mode,
             &self.child_pairs,
         )?;
+        // As in ReportContacts, filter solver input after generating the
+        // persistent geometry and before allocating per-contact reactions.
+        select(&mut self.hits)?;
         // Most mechanisms have no collision geometry. Use an empty load
         // buffer in contact-free steps, including the first after separation.
         self.trial_contact_loads.clear();
@@ -1826,7 +1866,9 @@ impl System {
 }
 
 mod checkpoint;
+mod explicit;
 mod residuals;
+mod solve;
 mod state;
 pub use state::RigidState;
 

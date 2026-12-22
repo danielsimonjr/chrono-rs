@@ -2,6 +2,8 @@
 
 This experimental port runs the same Rust simulation on native platforms and in a browser or Node.js. It builds without third-party Rust dependencies, CUDA, CMake, a C++ compiler or a JavaScript build step. Existing CMake builds and bindings are unchanged.
 
+See [distribution licenses](LICENSES.md) for the terms that apply to individual components. The application package includes the covered Rust QR source and notices in LICENSE.
+
 See [port progress](PARITY.md#port-progress) for the developer inventory, paired C++ reference data and outstanding comparisons. The [source and test index](PARITY_SOURCES.md) links the implementations and tests for each area.
 
 ## Build and verify
@@ -2079,6 +2081,19 @@ The edit algorithms are Rust extensions.
   A surface closer than the near limit can hide a farther object.
 - `createEmitter` accepts a moving box `collector` and reports the reaction
   and family counts. Dense packing with persistent contact is unverified.
+
+### Filtering a rigid step
+
+Use `world.stepFiltered(dt, {broadphase, narrowphase})` on a standalone
+rigid system. Both functions are optional. Return a synchronous boolean
+from each. The first receives two body IDs once per pair with a witness.
+The second receives a contact as returned by `contacts()` for each
+accepted pair. Return `false` to omit a pair or a point from the solve.
+Geometry history survives vetoes. In Rust use
+`System::step_filtered(dt, pair, point)`. The JS wrapper checks time and
+the complete witness list again before stepping. Callbacks should be
+read-only. Mutations made by user code remain in effect. Editing a JS
+contact copy cannot change solver inputs.
 
 ### Reporting overlapping bodies
 
@@ -7592,3 +7607,19 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 JavaScript exposes the simulation operations listed above. Rust callers can also use the individual numerical modules. The inclined slider test adapts the setup in `src/tests/unit_tests/physics/utest_CH_prismatic_spring.cpp` and checks an independent scalar equation. The test suite does not establish full numerical equivalence with C++.
 
 Other core APIs and finite elements, full vehicle and sensor systems, the original visualization backends, CUDA backends and existing language bindings still use C++. Keep using the original build for those features.
+
+## Additional rigid and sparse operations
+
+`world.stateSolveA`, `world.stateSolve` and `world.stateSolveCorrection`
+apply the unconstrained principal-axis mass equations. See the
+[solve replay](tests/system_solve.mjs) for scatter controls.
+`world.stepExplicit(dt, type, options)` uses the same six methods as
+the [explicit replay](tests/system_explicit.mjs) for free rigid bodies.
+
+For linearized hydraulic steps the optional second argument
+`"sparse-qr"` to `world.stepLinearizedHydraulics` selects full ordered
+sparse QR. Up to 128 rows are supported. Use
+`await solveOrderedQr(module, {entries, rhs})` to solve a supplied real
+system. See the [matrix replay](tests/hydraulic_qr.mjs) and
+[crane comparison](tests/hydraulic_crane.mjs) for the distinction
+between a single solve and accumulated pressure differences.

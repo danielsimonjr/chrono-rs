@@ -250,3 +250,9 @@ pub extern "C" fn hydraulic_step_implicit(dt: f64, iterations: usize, tolerance:
 pub extern "C" fn hydraulic_step_linearized(dt: f64) -> bool {
     WORLD.with_borrow_mut(|world| world.step_linearized_hydraulics(dt).is_ok())
 }
+
+/// Linearized implicit Euler using the full, column-ordered QR descriptor.
+#[no_mangle]
+pub extern "C" fn hydraulic_step_sparse_qr(dt: f64) -> bool {
+    WORLD.with_borrow_mut(|world| world.step_sparse_qr_hydraulics(dt).is_ok())
+}

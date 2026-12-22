@@ -21,11 +21,11 @@ GetStressM()	110	rust/src/beam/cosserat/iga.rs Iga::trial	beam.trial(nodes).poin
 GetStrainE()	114	rust/src/beam/cosserat/iga.rs Iga::trial	beam.trial(nodes).points	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Total strain and section resultants before damping, descending Gauss parameter.
 GetStrainK()	118	rust/src/beam/cosserat/iga.rs Iga::trial	beam.trial(nodes).points	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Total strain and section resultants before damping, descending Gauss parameter.
 GetStateBlock(...)	122	missing	missing	missing — No standalone state-vector packing API. Caller supplies explicit frames and rates.
-ComputeNodalMass()	132	missing	missing	missing — No global mass or tangent assembly yet.
-ComputeKRMmatricesGlobal(...)	136	missing	missing	missing — No global mass or tangent assembly yet.
+ComputeNodalMass()	132	rust/src/beam/cosserat/iga/krm.rs Iga::nodal_mass	beam.nodalMass	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Element contribution to each control node, equal shares even when using the consistent mass matrix.
+ComputeKRMmatricesGlobal(...)	136	rust/src/beam/cosserat/iga/krm.rs Iga::krm	beam.krm(nodes, options)	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Dense span M, K, R or weighted combination. Lumped or consistent mixed coordinates, inertial tangents and forward force differences. Zero damping matrix represents no material damper.
 ComputeInternalForces(...)	143	rust/src/beam/cosserat/iga.rs Iga::trial	beam.trial(nodes)	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Generalized force from local stresses, viscous terms and optional lumped or consistent quadratic inertia. Uses incoming nodal rotations.
 ComputeInternalForces_impl(...)	145	rust/src/beam/cosserat/iga.rs Iga::trial	beam.trial(nodes)	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Generalized force from local stresses, viscous terms and optional lumped or consistent quadratic inertia. Uses incoming nodal rotations.
-ComputeGravityForces(...)	152	missing	missing	missing — No global mass or tangent assembly yet.
+ComputeGravityForces(...)	152	rust/src/beam/cosserat/iga/krm.rs Iga::gravity	beam.gravity(nodes, acceleration)	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Uniform world acceleration through M, including the torque from an offset section.
 EvaluateSectionDisplacement(...)	163	missing	missing	missing — No operational upstream implementation in this header.
 EvaluateSectionPoint(...)	171	missing	missing	missing — No arbitrary station queries.
 EvaluateSectionFrame(...)	192	missing	missing	missing — No arbitrary station queries.
@@ -38,7 +38,7 @@ GetLoadableNumCoordsPosLevel()	251	rust/src/beam/cosserat/iga.rs Iga::basis	beam
 GetLoadableNumCoordsVelLevel()	254	rust/src/beam/cosserat/iga.rs Iga::basis	beam.knots	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Degree plus one controls. Seven pose and six velocity coordinates per node. No runtime descriptor objects.
 LoadableGetStateBlockPosLevel(...)	257	missing	missing	missing — No standalone state-vector packing API. Caller supplies explicit frames and rates.
 LoadableGetStateBlockVelLevel(...)	265	missing	missing	missing — No standalone state-vector packing API. Caller supplies explicit frames and rates.
-LoadableStateIncrement(...)	273	missing	missing	missing — No solver variable bindings, constraints or increment dispatch.
+LoadableStateIncrement(...)	273	rust/src/beam/cosserat/iga/krm.rs Iga::krm	beam.krm(nodes, options)	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Local exponential rotation and world translation increments used during stiffness assembly only. No standalone state dispatcher.
 GetNumFieldCoords()	285	rust/src/beam/cosserat/iga.rs Iga::basis	beam.knots	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Degree plus one controls. Seven pose and six velocity coordinates per node. No runtime descriptor objects.
 GetNumSubBlocks()	288	rust/src/beam/cosserat/iga.rs Iga::basis	beam.knots	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Degree plus one controls. Seven pose and six velocity coordinates per node. No runtime descriptor objects.
 GetSubBlockOffset(...)	291	missing	missing	missing — No solver variable bindings, constraints or increment dispatch.

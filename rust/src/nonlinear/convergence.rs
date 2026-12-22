@@ -1,5 +1,4 @@
 //! The last ChTimestepperImplicit Newton convergence check.
-use crate::default_float::general;
 use crate::linear::LinearError;
 
 /// Residuals are measured before applying the current correction. The update
@@ -52,8 +51,15 @@ impl Convergence {
 }
 
 fn compare(value: f64, limit: f64) -> String {
-    let op = if value < limit { "<" } else { ">=" };
-    format!("{} {op} {}", general(value), general(limit))
+    let op = if value < limit { " < " } else { " >= " };
+    let mut out = String::new();
+    for (prefix, x) in [("", value), (op, limit)] {
+        out.push_str(prefix);
+        // Keep the existing diagnostic spelling for both signs of NaN.
+        let x = if x.is_nan() { f64::NAN } else { x };
+        crate::math::stream::write_number(&mut out, x, 6).unwrap();
+    }
+    out
 }
 
 pub(crate) struct Update<'a> {
@@ -116,5 +122,21 @@ impl ConvergenceHistory {
         };
         self.last = Some(report);
         Ok(report.converged())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compare;
+
+    #[test]
+    fn report_precision_and_notation_follow_rounded_exponents() {
+        assert_eq!(compare(-0., 0.00009999995), "-0 < 0.0001");
+        assert_eq!(compare(999999.5, 1e-8), "1e+06 >= 1e-08");
+        assert_eq!(
+            compare(f64::from_bits(1), f64::INFINITY),
+            "4.94066e-324 < inf"
+        );
+        assert_eq!(compare(-f64::NAN, f64::NEG_INFINITY), "nan >= -inf");
     }
 }
