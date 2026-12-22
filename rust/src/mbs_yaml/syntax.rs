@@ -11,6 +11,8 @@ struct Line {
 }
 
 fn lines(text: &str) -> Option<Vec<Line>> {
+    // yaml-cpp reads a leading UTF-8 byte order mark as part of the encoding.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     if text.len() > 1024 * 1024 {
         return None;
     }

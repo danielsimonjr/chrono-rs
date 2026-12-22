@@ -136,6 +136,22 @@ fn follows_catalog_and_preserves_final_state() {
 }
 
 #[test]
+fn accepts_a_byte_order_mark_like_yaml_cpp() {
+    let base = parse(SCENE, MODEL, SOLVER).unwrap();
+    // yaml-cpp skips a UTF-8 byte order mark at the start of any of the three files.
+    let bom = |text: &str| format!("\u{feff}{text}");
+    for (scene, model, solver) in [
+        (bom(SCENE), MODEL.to_owned(), SOLVER.to_owned()),
+        (SCENE.to_owned(), bom(MODEL), SOLVER.to_owned()),
+        (SCENE.to_owned(), MODEL.to_owned(), bom(SOLVER)),
+    ] {
+        let model = parse(&scene, &model, &solver).unwrap();
+        assert_eq!(model.timestep(), base.timestep());
+        assert_eq!(model.body_names, base.body_names);
+    }
+}
+
+#[test]
 fn rejects_malformed_input_and_unsupported_mechanisms() {
     assert!(Model::parse(SCENE, &BTreeMap::new()).is_none());
     for (key, replacement) in [
