@@ -249,6 +249,9 @@ verify hardware GPU results or establish convergence across all systems.
 | [mesh-impact](tests/mesh-impact.csv) | 48 × 75 | Predicted contact times, poses and witness speeds on two moving mesh bodies | [Rust](tests/mesh_impact.rs) · [Wasm](tests/mesh_impact.mjs) | [Generator](../src/tests/rust/mesh-impact.sh) |
 | [solver-remap](tests/solver-remap.csv) | 22 × 97/148/199 | ADMM warm starts across moving and reordered contacts with a persistent joint | [Rust](tests/solver_remap.rs) · [Wasm](tests/solver_remap.mjs) | [Generator](../src/tests/rust/solver-remap.sh) |
 | [archive-math](tests/archive-math.csv) | 12 × 35 | Named planar and spatial vectors, raw coordinates, non-unit quaternions, frames and moving frames in Chrono JSON | [Rust](tests/archive_math.rs) · [Wasm](tests/archive_math.mjs) | [Generator](../src/tests/rust/archive-math.sh) |
+| [archive-xml](tests/archive-xml.csv) | 12 × 35 | The same twelve values in ChArchiveOutXML, read by name and rewritten for a second C++ read | [Rust](tests/archive_xml.rs) · [Wasm](tests/archive_xml.mjs) | [Generator](../src/tests/rust/archive-xml.sh) |
+| [archive-binary](tests/archive-binary.csv) | 12 × 35 | The same twelve values in ChArchiveOutBinary, decoded and re-encoded byte for byte | [Rust](tests/archive_binary.rs) · [Wasm](tests/archive_binary.mjs) | [Generator](../src/tests/rust/archive-binary.sh) |
+| [exchange-path-samples](tests/exchange-path-samples.csv) | 42 × 5 | Bezier curve samples behind the PovRay sphere sweep. The same scene compares the ChWriterCSV, mesh, curve and body checkpoint text byte for byte | [Rust](tests/exchange_text.rs) · [Wasm](tests/exchange_text.mjs) | [Generator](../src/tests/rust/exchange-text.sh) |
 | [thermal-implicit](tests/thermal-implicit.csv) | 108 × 43 | Implicit heating and cooling with temperature-dependent conductivity | [Rust](tests/thermal_implicit.rs) · [Wasm](tests/thermal_implicit.mjs) | [Generator](../src/tests/rust/thermal-implicit.sh) |
 | [vehicle-locking](tests/vehicle-locking.csv) | 160 × 137 | Slip, lock and release of the powered rear differential with split traction | [Rust](tests/vehicle_free.rs) · [Wasm](tests/vehicle_free.mjs) | [Generator](../src/tests/rust/vehicle-steering.sh) |
 | [core-frame](tests/core-frame.csv) | 8 × 126 | Static frame composition, points, directions, lever arms and wrench transforms | [Rust](tests/core_frame.rs) · [Wasm](tests/core_frame.mjs) | [Generator](../src/tests/rust/core-frame.sh) |
@@ -566,7 +569,7 @@ Each row refers to a directory under `src/chrono`. Cross-cutting areas have mult
 | collision, physics contact | Partial P0 | Geometry | [Mesh pairs](#mesh-pair-reference-check), [sliding and release](#rigid-mesh-slide-and-release), [free meshes](#moving-meshes-at-a-shared-edge), `fea_smc`, `fea_smc_laws`, `mesh_contact.rs`, `nsc.rs`, [rotating impact](#impact-at-a-shared-vertex), `triangle_sweep.rs`, `mesh_sweep.rs`, `rotating_sweep.rs`, `rotating_mesh_sweep.rs`, `mesh_impact.rs`, `mesh_response.rs`, `mesh_group.rs`, `mesh_connected.rs`, `mesh_edit.rs`, `mesh_refine.rs` | Check debug contacts retained by the scalar detector outside the reporting threshold. |
 | solver | Partial P0 | Solvers | `solver`, `linear`, `solver_descriptor.rs`, `solver_schur.rs`, `solver_lumped_archive.rs`, `sparsity`, sparse LU and QR, [PSOR stacks](#sequential-projected-sor-in-a-spinning-mesh-stack), [Jacobi](#projected-jacobi-with-a-spinning-mesh-stack), [APGD](#sequential-apgd-rigid-contacts), `solver_stack.rs`, `solver_admm.rs`, `solver_mixed.rs`, `solver_precondition.rs`, `solver_blocks.rs`, `solver_steps.rs`, `solver_remap.rs`, `solver_history.rs`, `solver_archive.rs`, `solver_bb.rs`, `solver_bb_archive.rs`, `solver_apgd_archive.rs` | Broaden direct sparse solver coverage to rank and pattern changes. |
 | timestepper | Partial P0 | Solvers | [Constrained HHT](#constrained-hht-refinement), `step_control.rs`, `slider_control.rs`, `slider_assembly.rs`, `newmark`, `hht.rs`, `transient_accuracy.rs` and implicit Euler for coupled mesh systems. Standalone `physics::System` uses semi-implicit Euler. | Compare descriptor exchange on coupled distance and rotational constraints. |
-| input_output, serialization | Partial P0 | Exchange | [JSON motor archives and restarts](#system-archive-exchange), [ASCII component exchange](#component-checkpoint-exchange), `archive`, `checkpoint.rs` example, `checkpoint.mjs`, `grains.mjs` and `archive_anchor.rs`, `archive_anchor_restart.rs`, `archive_profiles.rs`, `archive_math.rs` | Import distance constraints in assembled systems and replay reactions. |
+| input_output, serialization | Partial P0 | Exchange | [JSON motor archives and restarts](#system-archive-exchange), [ASCII component exchange](#component-checkpoint-exchange), [XML, binary, CSV and PovRay text](#archive-formats-and-text-writers), `archive`, `checkpoint.rs` example, `checkpoint.mjs`, `grains.mjs` and `archive_anchor.rs`, `archive_anchor_restart.rs`, `archive_profiles.rs`, `archive_math.rs`, `archive_xml.rs`, `archive_binary.rs`, `exchange_text.rs` | Add binary shapes for system classes, ChArchiveOutASCII, ChObjectExplorer, ChOutput, ChOutputASCII, ChCheckpoint blocks and WriteVisualizationAssets. ChOutputHDF5 needs the native HDF5 library and has no Rust port. |
 | physics, shafts and hydraulics | Partial P1 | Core | `shaft`, `coupled`, `hydraulic`, `shaft_chain.rs`, `shaft_drive.rs`, `shaft_body.rs`, `shaft_power.rs`, `shaft_branch.rs`, `shaft_clutch.rs`, `shaft_gearbox.rs`, `shaft_motion.rs`, `shaft_phase.rs`, `shaft_torque.rs`, `shaft_gear.rs`, `gearbox.rs`, `hydraulic.rs` | Compare a sliding rack with compliant stops and hydraulic pressure. |
 | geometry | Partial P1 | Geometry | `geometry`, `curve`, `mesh_inertia.rs`, [splines and surfaces](#core-source-map), `nurbs_projection.rs` and `curve_distance.rs`, `nurbs_split.rs` | Check shared visual materials and changing shape attributes. |
 | fea, structures | Partial P1 | Continuum | `gauss_rule` and `core_gauss.rs`, `beam`, `beam_sections.rs`, `beam_spin.rs`, `beam_transient.rs`, `shell`, `tetra`, `tetra10`, `hexa`, `hexa_ancf`, `spring`, `truss`, `fea_hexa.rs`, `fea_spring.rs`, `fea_static_bodies`, `fea_dynamic_bodies`, `fea_gravity` and [triangle contact loads](#triangle-contact-loads) | Port the ANCF hexahedra ChElementHexaANCF_3813, ChElementHexaANCF_3813_9 and ChElementHexaANCF_3843. Check moving-frame tangent operators and loaded beam trajectories. |
@@ -607,7 +610,7 @@ These rows track the named C++ interface. A different solver or browser renderer
 | chrono_cascade | Partial P2 | Geometry | `step::parse` and `cascade_step.rs` compare analytic solid measures and mapped placements. | Read trimmed B-spline surfaces from multi-part STEP files and preserve edge adjacency. |
 | chrono_irrlicht | Partial P2 | Geometry | [Irrlicht window](tests/irrlicht_window.rs), [browser events](tests/irrlicht-window.cjs) and RGBA marker frames. | Check particle cloud instance transforms and visibility. |
 | chrono_vsg | Partial P2 | Geometry | [Draw buffers](tests/vsg_offscreen.rs), [wave](tests/vsg_wave.rs) and [perspective frames](tests/vsg_perspective.rs) with depth. | Check materials, lighting, shadow maps, GUI and interactive camera controls. |
-| chrono_postprocess, importer_blender | Partial P2 | Exchange | `assets::BlenderExport`, `blender_export.rs` supply shared mesh and frame files for the existing Blender add-on. | Check unsupported link types and material changes during repeated playback. |
+| chrono_postprocess, importer_blender | Partial P2 | Exchange | `assets::BlenderExport`, `blender_export.rs` supply shared mesh and frame files for the existing Blender add-on. `chrono_postprocess::gnuplot` builds the ChGnuPlot script text. | Check unsupported link types and material changes during repeated playback. |
 | chrono_fmi, chrono_vehicle/fmi | Partial P2 | Exchange | The [Linux FMUs](fmi2/README.md) wrap Rust dynamometer and rolling chassis models. | Compare double-wishbone suspension, steering geometry and asynchronous road loads. FMI 3 and Model Exchange remain open. |
 | chrono_precice | Partial P2 | Continuum | `coupling::SphereDrop`, `coupling_buoyancy.rs` cover serial explicit participant exchange in process. External transport is missing. | Run independently hosted preCICE participants and verify negotiated window limits and rollback. |
 | chrono_vehicle/cosim | Partial P2 | Dynamics | `wheel::SlipRig` and `wheel_rig.rs` compare fixed-height imposed slip with an in-process tire and terrain exchange. | Check MPI transport, transient tires and deformable terrain with independent clocks. |
@@ -1457,6 +1460,35 @@ sequence editing and exhaustive input coverage remain open.
   1 can leave its reported duration at 0. Rust keeps every interval positive
   and recomputes cumulative times. Position, length and projection are
   compared with the rebuilt C++ schedule in both open and closed paths.
+
+### Archive formats and text writers
+
+- The `archive-xml` and `archive-binary` fixtures use the twelve values of
+  `archive-math`. C++ writes each value, reads it back and prints the CSV. The
+  CSV equals `archive-math.csv`. Rust reads the C++ file and compares every
+  component with zero tolerance. The Rust writer output is read by C++ again.
+  Binary streams are also re-encoded and compared byte for byte.
+- `archive-math-3.json` names its value `tool frame`. A space is not valid in
+  an XML name, so the XML scene uses `tool_frame`. C++ also writes the space,
+  and rapidxml then misreads the element.
+- The `exchange-text` generator writes ChWriterCSV, `WriteMeshPovray`,
+  `WriteCurvePovray` and `WriteBodyShapesCheckpoint` text with the real C++
+  classes. The text is compared byte for byte, except for the curve. The
+  reference core uses fused multiply-add, which moves two numbers of the curve
+  text by one unit in the sixth digit. The 17-digit samples agree to 1e-15.
+- C++ defects: `WriteCurvePovray` writes the first point as `<x, z, x>`
+  (`ChUtilsInputOutput.cpp`, the first `ofile` line after `linear_spline`). Every
+  other point is `<x, z, y>`. `ReadBodyShapesCheckpoint` reads `radius, height`
+  where the writer wrote `radius, radius, height`, so a cylinder, cone or
+  capsule loses its height. `ChGnuPlot::SetColorSequence(2)` sets linetype 6
+  twice and never sets linetype 7. `ChGnuPlot::StartSubplot` with a skipped
+  index leaves a gap in the plot map, and `FlushPlots` throws.
+  `ChArchiveInXML::in(bool)` compares with `strncmp(value, "true", value_size)`,
+  so an empty value and `t` read as true. `ChArchiveInBinary` reads an array
+  size without a bound.
+- Remaining: binary shapes for system classes, ChArchiveOutASCII,
+  ChObjectExplorer, ChOutput, ChOutputASCII, ChCheckpoint blocks,
+  WriteVisualizationAssets and the ChPovRay scene and frame scripts.
 
 ### System archive exchange
 
