@@ -740,3 +740,187 @@ fn large_boundary_rotation_of_the_shell() {
     assert!(result.is_err(), "{result:?}");
     assert_eq!((a.state(), a.floating_frame().0), before);
 }
+
+// One step of the linearized implicit Euler method of Chrono (EULER_IMPLICIT_LINEARIZED) for
+// M a = f(x, v) with the tangent stiffness K = -df/dx and damping R = -df/dv:
+// (M + h R + h² K) dv = h f - h² K v, then v += dv and x += h v.
+fn implicit_euler_increment(m: &Mat, r: &Mat, k: &Mat, f: &[f64], v: &[f64], h: f64) -> Vec<f64> {
+    let a = m.add(&r.scale(h)).add(&k.scale(h * h));
+    let kv = k.mul_vec(v);
+    let rhs: Vec<f64> = f
+        .iter()
+        .zip(&kv)
+        .map(|(f, kv)| h * f - h * h * kv)
+        .collect();
+    let rhs = Mat::from_rows(rhs.len(), 1, &rhs).unwrap();
+    a.solve(&rhs).unwrap().data().to_vec()
+}
+
+// The reduced beam of model 0 (5 Euler elements, both end nodes on the boundary, no constraint,
+// free in space) and its full linear model M u'' + K u = 0 move from the same initial velocities:
+// a rigid drift of 0.02 m/s and an elastic part. Both take the same steps of the linearized
+// implicit Euler method of Chrono (h = 0.2 ms, 150 steps, about 1.4 periods of the first bending
+// mode), the reduced one with its tangent matrices and forces and the floating frame found at each
+// step. The positions of all nodes of the reduced beam come from the recovery of the internal
+// items. The elastic displacements stay below 1e-7 m, so the geometric nonlinearity of the floating
+// frame changes them by about 1e-7 of their size.
+// - With all 24 modes of the internal items, the reduction is a change of coordinates of the full
+//   linear model. 1e-6 of the elastic amplitude is declared: the nonlinearity and the roundoff of
+//   positions of 1 m over 150 steps (about 1e-14 m). Measured: 2.4e-7.
+// - With the 6 modes of Chrono's fixture, the initial velocity is the first free-free bending mode
+//   of the full model, which the Craig-Bampton basis approximates as a Rayleigh-Ritz basis does.
+//   1e-3 of the elastic amplitude is declared for the truncation. Measured: 2.1e-4.
+#[test]
+fn reduced_beam_moves_as_the_full_model() {
+    let input = inputs().remove(0);
+    assert_eq!(
+        (
+            input.kind,
+            input.model.boundary_items,
+            input.model.internal_items
+        ),
+        (0, 2, 4)
+    );
+    let model = &input.model;
+    let n = 36;
+    let full_m = Mat::from_rows(n, n, &model.mass).unwrap();
+    let full_k = Mat::from_rows(n, n, &model.stiffness).unwrap();
+    let zero = Mat::zeros(n, n);
+    let x0 = model.positions.clone();
+    let settings = CmsSettings {
+        internal_nodes_update: true,
+        static_correction: false,
+        automatic_gravity: false,
+        ..input.settings
+    };
+    let solver = KrylovSchurSolver {
+        tolerance: 1e-12,
+        max_iterations: 500,
+    };
+    let (h, steps) = (2e-4, 150);
+    let drift = Vec3::new(0.02, 0., 0.);
+    for (num_modes, tol) in [(24, 1e-6), (6, 1e-3)] {
+        let mut a =
+            CmsAssembly::reduce(model, settings, &CmsDamping::None, num_modes, &solver).unwrap();
+        // Velocity of the full model in the frame F0 from the reduced one: v = Psi v_red.
+        let f0 = a.initial_frame().rotation;
+        let (x, mut v) = a.state();
+        let psi = a.reduction_matrix().block(0, 0, n, 12 + num_modes);
+        let to_full = |v_red_local: &[f64]| -> Vec<f64> {
+            let mut u = psi.mul_vec(v_red_local);
+            for i in 0..6 {
+                let t = f0.rotate(Vec3::new(u[6 * i], u[6 * i + 1], u[6 * i + 2]));
+                u[6 * i..6 * i + 3].copy_from_slice(&[t.x, t.y, t.z]);
+            }
+            u
+        };
+        // Elastic part of the initial velocity: the first bending mode for the truncated basis,
+        // a combination of all modes otherwise; then a rigid drift of all items.
+        let mut elastic_full = if num_modes == 24 {
+            let mut v_loc = vec![0.; 12 + num_modes];
+            for (k, q) in v_loc[12..].iter_mut().enumerate() {
+                *q = if k % 2 == 0 { 1. } else { -0.5 } / (k + 1) as f64;
+            }
+            to_full(&v_loc)
+        } else {
+            let modes = chrono_rs::modal::modes(&model.stiffness, &model.mass, 8).unwrap();
+            let first = modes.iter().find(|m| m.frequency > 1.).unwrap();
+            first.shape.clone()
+        };
+        let peak = elastic_full.iter().fold(0_f64, |s, x| s.max(x.abs()));
+        let scale = 1e-7 / (peak / 300.);
+        elastic_full.iter_mut().for_each(|x| *x *= scale);
+        let mut v_full = elastic_full.clone();
+        for i in 0..6 {
+            for (c, d) in [drift.x, drift.y, drift.z].into_iter().enumerate() {
+                v_full[6 * i + c] += d;
+            }
+        }
+        // Reduced velocities: the boundary items take the full velocities; the modal ones follow
+        // from the internal velocities by the mass-weighted least squares of the dynamic modes.
+        v[..12].copy_from_slice(&v_full[..12]);
+        let mut rhs_full = v_full.clone();
+        for i in 0..6 {
+            let t = f0.conjugate().rotate(Vec3::new(
+                rhs_full[6 * i],
+                rhs_full[6 * i + 1],
+                rhs_full[6 * i + 2],
+            ));
+            rhs_full[6 * i..6 * i + 3].copy_from_slice(&[t.x, t.y, t.z]);
+        }
+        let pd = psi.block(12, 12, 24, num_modes);
+        let ps = psi.block(12, 0, 24, 12);
+        let vi: Vec<f64> = rhs_full[12..]
+            .iter()
+            .zip(ps.mul_vec(&rhs_full[..12]))
+            .map(|(a, b)| a - b)
+            .collect();
+        let ptp = pd.tr_mul(&pd);
+        let ptv = Mat::from_rows(num_modes, 1, &pd.tr_mul_vec(&vi)).unwrap();
+        let qd = ptp.solve(&ptv).unwrap();
+        v[12..].copy_from_slice(qd.data());
+        a.set_state(&x, &v).unwrap();
+        // The full model starts from the velocities that the reduced basis represents.
+        let v_red_local = a.local_velocities();
+        let mut v_full = to_full(&v_red_local);
+        let mut u_full = vec![0.; n];
+        let (mut worst, mut amplitude) = (0_f64, 0_f64);
+        for _ in 0..steps {
+            // Reduced step.
+            let t = a.tangent_matrices(1., 1., 1.).unwrap();
+            let f = a.forces(Vec3::ZERO, &[0.; 24]).unwrap();
+            let (mut x, mut v) = a.state();
+            let dv = implicit_euler_increment(&t.mass, &t.damping, &t.stiffness, &f, &v, h);
+            v.iter_mut().zip(&dv).for_each(|(v, d)| *v += d);
+            for i in 0..2 {
+                for c in 0..3 {
+                    x[7 * i + c] += h * v[6 * i + c];
+                }
+                let w = Vec3::new(v[6 * i + 3], v[6 * i + 4], v[6 * i + 5]) * h;
+                let q = Quat::new(x[7 * i + 3], x[7 * i + 4], x[7 * i + 5], x[7 * i + 6]);
+                let q = if w.norm() > 0. {
+                    q * Quat::from_axis_angle(w.normalized(), w.norm())
+                } else {
+                    q
+                };
+                let q = q.normalized();
+                x[7 * i + 3..7 * i + 7].copy_from_slice(&[q.w, q.x, q.y, q.z]);
+            }
+            for k in 0..num_modes {
+                x[14 + k] += h * v[12 + k];
+            }
+            a.set_state(&x, &v).unwrap();
+            // Full step.
+            let ku = full_k.mul_vec(&u_full);
+            let f: Vec<f64> = ku.iter().map(|x| -x).collect();
+            let dv = implicit_euler_increment(&full_m, &zero, &full_k, &f, &v_full, h);
+            v_full.iter_mut().zip(&dv).for_each(|(v, d)| *v += d);
+            u_full
+                .iter_mut()
+                .zip(&v_full)
+                .for_each(|(u, v)| *u += h * v);
+            // Positions of all nodes, without the rigid drift.
+            let full = a.full_state().0.to_vec();
+            for i in 0..6 {
+                for c in 0..3 {
+                    let reduced = full[7 * i + c];
+                    let linear = x0[7 * i + c] + u_full[6 * i + c];
+                    worst = worst.max((reduced - linear).abs());
+                }
+            }
+            let rigid: Vec<f64> = (0..6)
+                .flat_map(|i| (0..3).map(move |c| (i, c)))
+                .map(|(i, c)| (u_full[6 * i + c] - u_full[c]).abs())
+                .collect();
+            amplitude = amplitude.max(rigid.iter().fold(0_f64, |s, x| s.max(*x)));
+        }
+        eprintln!(
+            "{num_modes} modes: largest position difference {worst:.3e} m, elastic amplitude {amplitude:.3e} m, ratio {:.3e}",
+            worst / amplitude
+        );
+        assert!(
+            worst <= tol * amplitude,
+            "{num_modes} modes: {worst:e} above {tol:e} of {amplitude:e}"
+        );
+    }
+}
