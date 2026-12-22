@@ -9,15 +9,16 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const rows = (await readFile(new URL("joint-lock-gear.csv", import.meta.url), "utf8")).trim().split("\n")
     .map(l => l.split(",").map(Number));
-assert.equal(rows.length, 320);
-const id = [1, 0, 0, 0], yTurn = [Math.cos(-Math.PI / 4), 0, Math.sin(-Math.PI / 4), 0];
+assert.equal(rows.length, 400);
+const id = [1, 0, 0, 0], yTurn = a => [Math.cos(a / 2), 0, Math.sin(a / 2), 0];
 const scenes = [
     { x2: [0.6, 0, 0], rot2: id, shaft1: [0, 0, 0.05], w1: 1,
       gear: { ratio: 0.5, pressureAngle: 0.35 } },
     { x2: [0.3, 0.1, 0], rot2: id, shaft1: [0, 0, 0], w1: -0.5,
       gear: { ratio: 0.25, pressureAngle: 0.3, helixAngle: 0.2, epicyclic: true, enforcePhase: true, automaticPhase: true } },
-    { x2: [0.4, 0, 0.4], rot2: yTurn, shaft1: [0, 0, 0], w1: 0.3, gear: { ratio: 0.8, pressureAngle: 0.2 } },
+    { x2: [0.4, 0, -0.4], rot2: yTurn(Math.PI / 2), shaft1: [0, 0, 0], w1: 0.3, gear: { ratio: 0.8, pressureAngle: 0.2 } },
     { x2: [0, 0.5, 0], rot2: id, shaft1: [0, 0, 0], w1: 0, gear: { ratio: 1.5, enforcePhase: true, phase: 0.2 } },
+    { x2: [0.4, 0, 0.4], rot2: yTurn(-Math.PI / 2), shaft1: [0, 0, 0], w1: 0.3, gear: { ratio: 0.8, pressureAngle: 0.2 } },
 ];
 const rotate = (q, v) => {
     const [w, x, y, z] = q, [a, b, c] = v;
@@ -40,11 +41,12 @@ for (const [k, s] of scenes.entries()) {
     world.addLockRevolute(b1, truss, [0, 0, 0], id);
     world.addLockRevolute(b2, truss, s.x2, s.rot2);
     const definition = { shaftA: { position: s.shaft1, rotation: id }, shaftB: { position: s.x2, rotation: s.rot2 },
-        compiledQuirks: true, ...s.gear };
+        ...s.gear };
     assert.throws(() => world.addLockGear(b1, b2, { ...definition, ratio: 0 }), RangeError);
     assert.throws(() => world.addLockGear(b1, b2, { ...definition, epicyclic: 1 }), RangeError);
     assert.throws(() => world.addLockGear(b1, b2, { ...definition, extra: 1 }), RangeError);
     assert.throws(() => world.addLockGear(b1, b2, { ...definition, shaftB: definition.shaftA }), RangeError);
+    assert.throws(() => world.addLockGear(b1, b2, { ...definition, ratio: 1, epicyclic: true }), RangeError);
     const gear = world.addLockGear(b1, b2, definition);
     assert.equal(gear, 2);
     assert.throws(() => world.gearReport(0), RangeError);

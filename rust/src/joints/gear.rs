@@ -9,11 +9,8 @@
 //! their X axis along the tooth force (turned by the helix angle about Y and by the pressure angle about Z, on the
 //! flank that the reaction of the step before loaded), rotates marker 1 about shaft 1 to restore the phase when it is
 //! enforced, and moves shaft 1 along its axis onto the plane of the contact point.
-//!
-//! The shift of shaft 1 is also applied to bevel gears in the C++ (`ChLinkLockGear.cpp:330-333`), where the contact point
-//! is not on a plane of shaft 1, so the shaft jumps between two positions at every step and the contact point with it.
-//! The header documents the shift for spur gears only (bevel gears keep the same sphere), so bevel gears keep their
-//! shaft here unless `compiled_quirks`.
+//! Bevel gears whose shaft axes point away from the common apex settle after one shift. With both axes pointing toward
+//! the apex the radii come out negative and the shift moves shaft 1 back and forth at every step, as in the C++.
 //!
 //! The compliant teeth (`SetTeethCompliant`) are not ported. C++ body 1 is A and C++ body 2 is B.
 use super::{marker::MarkerRule, pair, Joint, MarkerLink};
@@ -40,8 +37,6 @@ pub struct GearSpec {
     pub phase: f64,
     /// `SetPhaseAutomatically`: take the phase of the first update.
     pub automatic_phase: bool,
-    /// Shift shaft 1 of bevel gears too, as compiled.
-    pub compiled_quirks: bool,
 }
 
 impl Default for GearSpec {
@@ -54,7 +49,6 @@ impl Default for GearSpec {
             enforce_phase: false,
             phase: 0.,
             automatic_phase: false,
-            compiled_quirks: false,
         }
     }
 }
@@ -211,7 +205,7 @@ impl GearState {
                 + pos1;
         }
         let offset = dir1.dot(contact - pos1);
-        if offset.abs() > 0.0001 && (!bevel || s.compiled_quirks) {
+        if offset.abs() > 0.0001 {
             self.shaft_a.position += frame_a.rotation.conjugate().rotate(dir1 * offset);
         }
         let axis_b = frame_b.rotation.conjugate().rotate(axes.rotate(Vec3::X));
@@ -269,6 +263,7 @@ impl Joint {
                 )
             })
         };
+        // An internal gear of ratio one divides by zero in the radius (`tau - 1`); the update rejects it.
         let mut state = GearState {
             spec: GearSpec {
                 ratio: spec.ratio.abs(),

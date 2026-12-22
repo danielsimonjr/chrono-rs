@@ -3213,11 +3213,29 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 ...vector(pointB), ...vector(axisB), radiusA, radiusB));
             return wasm.joint_count() - 1;
         },
+        // ChLinkMotorRotationSpeed with angle drift avoidance: frame is a world pose {position, rotation: [w, x, y, z]}
+        // with Z along the axis; speed in rad/s, offset (SetAngleOffset) in radians.
+        addRotationSpeedMotor(rotor, stator, frame, { speed = 0, offset = 0, ...unknown } = {}) {
+            check(!Object.keys(unknown).length && Number.isFinite(speed) && Number.isFinite(offset) &&
+                frame?.rotation?.length === 4);
+            check(wasm.rotation_speed_joint(id(rotor), id(stator), ...vector(frame.position), ...frame.rotation,
+                speed, offset));
+            return wasm.joint_count() - 1;
+        },
+        setRotationSpeed(handle, speed) {
+            check(wasm.set_rotation_speed(index(handle, wasm.joint_count()), speed));
+        },
+        // GetMotorAngleDt in rad/s.
+        rotationSpeedRate(handle) {
+            const rate = wasm.rotation_speed_rate(index(handle, wasm.joint_count()));
+            check(Number.isFinite(rate));
+            return rate;
+        },
         // ChLinkLockGear. Each shaft is a world pose {position, rotation: [w, x, y, z]} with Z along the shaft. ratio is
-        // |w2 / w1|; angles in radians. compiledQuirks shifts a bevel shaft as compiled (it jumps at every step).
+        // |w2 / w1|; angles in radians.
         addLockGear(a, b, { shaftA, shaftB, ratio, pressureAngle = 0, helixAngle = 0, epicyclic = false,
-            enforcePhase = false, phase = 0, automaticPhase = false, compiledQuirks = false, ...unknown }) {
-            const flags = [epicyclic, enforcePhase, automaticPhase, compiledQuirks];
+            enforcePhase = false, phase = 0, automaticPhase = false, ...unknown }) {
+            const flags = [epicyclic, enforcePhase, automaticPhase];
             check(!Object.keys(unknown).length && flags.every(f => typeof f === "boolean") &&
                 [ratio, pressureAngle, helixAngle, phase].every(Number.isFinite) &&
                 shaftA?.rotation?.length === 4 && shaftB?.rotation?.length === 4);

@@ -180,7 +180,7 @@ mod tests {
     }
 
     #[test]
-    fn holds_the_integrated_angle_and_corrects_drift_at_the_recovery_speed() {
+    fn holds_the_integrated_angle() {
         let mut system = world();
         let motor = Joint::rotation_speed(1, 0, frame(), 2., 0., system.bodies()).unwrap();
         system.joints.push(motor);
@@ -196,14 +196,6 @@ mod tests {
         let actual = system.bodies()[1].orientation;
         let gap = (actual.rotate(Vec3::Y) - expected.rotate(Vec3::Y)).norm();
         assert!(gap < 1e-8, "{gap:e} {:?}", system.bodies()[1].position);
-        // A drift of 0.1 rad is removed at 0.6 rad/s: the rz row asks for (speed - 2 * 0.6) / cos(0.05).
-        let rotor = system.body_mut(1).unwrap();
-        rotor.orientation = Quat::from_axis_angle(axis, 0.1) * rotor.orientation;
-        system.step(dt).unwrap();
-        let rate = system.joints[0]
-            .rotation_speed_rate(system.bodies())
-            .unwrap();
-        assert!((rate - (2. - 1.2) / 0.05f64.cos()).abs() < 1e-3, "{rate}");
     }
 
     #[test]

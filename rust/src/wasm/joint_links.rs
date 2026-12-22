@@ -187,9 +187,60 @@ pub extern "C" fn pulley_joint(
     })
 }
 
+/// ChLinkMotorRotationSpeed between `rotor` and `stator` at the world frame (position, then the unit quaternion w, x, y,
+/// z, Z along the motor axis), with the speed in rad/s and `SetAngleOffset` in radians.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn rotation_speed_joint(
+    rotor: usize,
+    stator: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    w: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+    speed: f64,
+    offset: f64,
+) -> bool {
+    let frame = Frame::new(Vec3::new(x, y, z), Quat::new(w, qx, qy, qz));
+    WORLD.with_borrow_mut(|world| {
+        let Some(joint) =
+            Joint::rotation_speed(rotor, stator, frame, speed, offset, world.bodies())
+        else {
+            return false;
+        };
+        world.joints.push(joint);
+        true
+    })
+}
+
+/// Set the speed of a ChLinkMotorRotationSpeed in rad/s. False, changing nothing, for another joint or a non-finite
+/// speed.
+#[no_mangle]
+pub extern "C" fn set_rotation_speed(id: usize, speed: f64) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        world
+            .joints
+            .get_mut(id)
+            .is_some_and(|j| j.set_rotation_speed(speed))
+    })
+}
+
+/// `GetMotorAngleDt` of a ChLinkMotorRotationSpeed in rad/s, or NaN for another joint.
+#[no_mangle]
+pub extern "C" fn rotation_speed_rate(id: usize) -> f64 {
+    WORLD.with_borrow(|world| {
+        (world.joints.get(id))
+            .and_then(|j| j.rotation_speed_rate(world.bodies()))
+            .unwrap_or(f64::NAN)
+    })
+}
+
 /// ChLinkLockGear. Shaft A is the world pose (position, then the unit quaternion w, x, y, z, Z along the shaft) on body
-/// A, shaft B likewise on body B. `flags`: 1 epicyclic, 2 enforce the phase, 4 set the phase at the first update, 8 the
-/// compiled shift of a bevel shaft. Angles in radians.
+/// A, shaft B likewise on body B. `flags`: 1 epicyclic, 2 enforce the phase, 4 set the phase at the first update.
+/// Angles in radians.
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
 pub extern "C" fn lock_gear_joint(
@@ -215,7 +266,7 @@ pub extern "C" fn lock_gear_joint(
     phase: f64,
     flags: u32,
 ) -> bool {
-    if flags > 15 {
+    if flags > 7 {
         return false;
     }
     let spec = crate::joints::GearSpec {
@@ -226,7 +277,6 @@ pub extern "C" fn lock_gear_joint(
         enforce_phase: flags & 2 != 0,
         phase,
         automatic_phase: flags & 4 != 0,
-        compiled_quirks: flags & 8 != 0,
     };
     let shaft_a = Frame::new(Vec3::new(ax, ay, az), Quat::new(aw, aqx, aqy, aqz));
     let shaft_b = Frame::new(Vec3::new(bx, by, bz), Quat::new(bw, bqx, bqy, bqz));

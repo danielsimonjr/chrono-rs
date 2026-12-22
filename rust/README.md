@@ -9422,20 +9422,30 @@ length, as documented. The [replay](tests/joint_lock_pulley.rs) compares it with
 the length in `UpdateTime`. A step fails when the shafts are closer than the radius difference. The enforce-phase
 option is not supported (`Joint::pulley`).
 
+### Rotation speed motor
+
+`world.addRotationSpeedMotor(rotor, stator, frame, {speed, offset})` follows `ChLinkMotorRotationSpeed` with its
+default angle drift avoidance (`Joint::rotation_speed` in Rust). The frame is a world pose with Z along the axis. The
+motor holds the mate rows and three rotation rows on a frame that turns back by the integrated angle plus the offset,
+so the rotor is held at the angle that the speed integrates and a drift is removed at the recovery speed (0.6 rad/s by
+default). `setRotationSpeed(motor, speed)` changes the speed from the next step and `rotationSpeedRate(motor)` is
+`GetMotorAngleDt`. The [replay](tests/motor_rotation_speed.rs) covers a fixed and a free stator, an offset at the clamp
+and a speed reversal; the Little_Hexy copter uses the same joint. Drift avoidance off is not ported.
+
 ### Gear link
 
 `world.addLockGear(a, b, {shaftA, shaftB, ratio, pressureAngle, helixAngle, epicyclic, enforcePhase, phase,
-automaticPhase, compiledQuirks})` follows `ChLinkLockGear` (`Joint::lock_gear` in Rust). Each shaft is a world pose
+automaticPhase})` follows `ChLinkLockGear` (`Joint::lock_gear` in Rust). Each shaft is a world pose
 with Z along the shaft. One row holds the tangential speeds of the two pitch circles equal at the contact point, so
 `w2 = -ratio w1` (`+ratio w1` with internal teeth); crossed shafts make bevel gears. As in the C++, the markers are
 placed again at the end of each step and stay rigid on their bodies in between: the update counts the total rotations,
 sets the radii from the shaft distance, turns the marker axes by the helix angle and by the pressure angle on the flank
 that the reaction of the step before loaded, rotates marker 1 to restore the phase (by at most 45 degrees per update),
 and moves shaft 1 along its axis onto the plane of the contact point. `world.gearReport(gear)` returns the rotations,
-radii, markers, marker axis and shaft 1 of the last update. The C++ also moves the shaft of bevel gears, where the
-contact point is not on such a plane, so the shaft and the contact point jump at every step; here bevel gears keep
-their shaft unless `compiledQuirks`. The compliant teeth are not ported. The [replay](tests/joint_lock_gear.rs) covers
-four scenes of 80 steps.
+radii, markers, marker axis and shaft 1 of the last update. Bevel gears settle after one shift when their shaft axes
+point away from the common apex; with both axes toward the apex the radii are negative and shaft 1 moves back and
+forth at every step, in the C++ as here. An internal gear of ratio one has no radius and is rejected. The compliant
+teeth are not ported. The [replay](tests/joint_lock_gear.rs) covers five scenes of 80 steps.
 
 ### Revolute-translational joint
 

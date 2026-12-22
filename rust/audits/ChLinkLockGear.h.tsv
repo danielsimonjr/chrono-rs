@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-ChLinkLockGear()	52	rust/src/joints/gear.rs Joint::lock_gear	addLockGear	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Four scenes; markers placed at construction as by the Update before the first step.
+ChLinkLockGear()	52	rust/src/joints/gear.rs Joint::lock_gear	addLockGear	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Five scenes; markers placed at construction as by the Update before the first step.
 ChLinkLockGear(const ChLinkLockGear& other)	53	rust/src/joints/gear.rs GearState (Copy)	missing	rust/tests/joint_lock_gear.rs — Value copy compared after a checkpoint round trip.
 ~ChLinkLockGear()	54	missing	missing	missing — Rust and Wasm own the system lifetime.
 Clone()	57	rust/src/joints/gear.rs GearState (Copy)	missing	missing — No virtual clone API.
@@ -15,15 +15,15 @@ GetPhase()	87	rust/src/joints/gear.rs GearReport::phase	gearReport().phase	rust/
 SetPhase(double mset)	90	rust/src/joints/gear.rs GearSpec::phase	addLockGear phase	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Fixed phase 0.2 from a misaligned start: the correction saturates at 45 degrees.
 SetPhaseAutomatically()	95	rust/src/joints/gear.rs GearSpec::automatic_phase	addLockGear automaticPhase	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Phase taken at the first update.
 GetEpicyclic()	98	rust/src/joints/gear.rs GearSpec::epicyclic	missing	missing — Input only.
-SetEpicyclic(bool mset)	101	rust/src/joints/gear.rs GearSpec::epicyclic	addLockGear epicyclic	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Internal gear radii and the inverted flank rule.
+SetEpicyclic(bool mset)	101	rust/src/joints/gear.rs GearSpec::epicyclic	addLockGear epicyclic	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Internal gear radii and the inverted flank rule; ratio one (division by tau - 1 = 0 in the C++) rejected.
 SetEnforcePhase(bool mset)	112	rust/src/joints/gear.rs GearSpec::enforce_phase	addLockGear enforcePhase	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Phase loop stable as in the C++; a halved correction fails.
 GetEnforcePhase()	114	rust/src/joints/gear.rs GearSpec::enforce_phase	missing	missing — Input only.
 GetRotation1()	117	rust/src/joints/gear.rs GearReport::rotations	gearReport().rotations	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Total rotation unwrapped against the last update.
 GetRotation2()	120	rust/src/joints/gear.rs GearReport::rotations	gearReport().rotations	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Including the branch jumps of the bevel scene.
 ResetRotations()	123	missing	missing	missing — No reset of the counted turns.
-GetRadius1()	126	rust/src/joints/gear.rs GearReport::radii	gearReport().radii	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Spur, internal and bevel radii.
-GetRadius2()	129	rust/src/joints/gear.rs GearReport::radii	gearReport().radii	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Spur, internal and bevel radii.
-GetFrameShaft1()	133	rust/src/joints/gear.rs GearReport::shaft_a (position)	gearReport().shaftA	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Shaft moved onto the contact plane, and jumping in the bevel scene.
+GetRadius1()	126	rust/src/joints/gear.rs GearReport::radii	gearReport().radii	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Spur, internal and bevel radii, negative with bevel shafts toward the apex.
+GetRadius2()	129	rust/src/joints/gear.rs GearReport::radii	gearReport().radii	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Spur, internal and bevel radii, negative with bevel shafts toward the apex.
+GetFrameShaft1()	133	rust/src/joints/gear.rs GearReport::shaft_a (position)	gearReport().shaftA	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Shaft moved onto the contact plane once, and at every step with bevel shafts toward the apex.
 SetFrameShaft1(ChFrame<double> mf)	140	rust/src/joints/gear.rs Joint::lock_gear shaft_a	addLockGear shaftA	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Given as a world pose at construction.
 GetFrameShaft2()	144	missing	missing	missing — Shaft 2 is an input and does not move.
 SetFrameShaft2(ChFrame<double> mf)	148	rust/src/joints/gear.rs Joint::lock_gear shaft_b	addLockGear shaftB	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Rotated shaft 2 of the bevel scene.

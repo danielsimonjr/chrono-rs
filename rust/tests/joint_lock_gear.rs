@@ -1,5 +1,6 @@
-//! Replay ChLinkLockGear: four scenes of 80 steps of 1 ms (external spur gears with a shaft offset, an internal gear
-//! with pressure and helix angles and an automatic phase, bevel gears, spur gears with an enforced phase), each gear on a
+//! Replay ChLinkLockGear: five scenes of 80 steps of 1 ms (external spur gears with a shaft offset, an internal gear
+//! with pressure and helix angles and an automatic phase, bevel gears with outward shafts, spur gears with an enforced
+//! phase, bevel gears with shafts toward the apex whose shaft 1 moves at every step), each gear on a
 //! ChLinkLockRevolute to a fixed truss and driven by a torque that changes sign at step 41. The tolerance, declared
 //! before the comparison, is 1e-11 relative to the larger of one and the expected value; the C++ PSOR solver runs 2000
 //! sweeps with tolerance zero. The multiplier of the gear row has 1e-9: the C++ value moves by 4.5e-10 when its solver
@@ -24,7 +25,7 @@ struct Scene {
     w1: f64,
 }
 
-fn scenes() -> [Scene; 4] {
+fn scenes() -> [Scene; 5] {
     let id = Quat::IDENTITY;
     let spec =
         |ratio, pressure_angle, helix_angle, epicyclic, enforce_phase, automatic_phase, phase| {
@@ -36,7 +37,6 @@ fn scenes() -> [Scene; 4] {
                 enforce_phase,
                 phase,
                 automatic_phase,
-                compiled_quirks: true,
             }
         };
     [
@@ -55,8 +55,8 @@ fn scenes() -> [Scene; 4] {
             w1: -0.5,
         },
         Scene {
-            x2: Vec3::new(0.4, 0., 0.4),
-            shaft_rot2: Quat::from_axis_angle(Vec3::Y, -FRAC_PI_2),
+            x2: Vec3::new(0.4, 0., -0.4),
+            shaft_rot2: Quat::from_axis_angle(Vec3::Y, FRAC_PI_2),
             shaft1: Vec3::ZERO,
             spec: spec(0.8, 0.2, 0., false, false, false, 0.),
             w1: 0.3,
@@ -67,6 +67,13 @@ fn scenes() -> [Scene; 4] {
             shaft1: Vec3::ZERO,
             spec: spec(1.5, 0., 0., false, true, false, 0.2),
             w1: 0.,
+        },
+        Scene {
+            x2: Vec3::new(0.4, 0., 0.4),
+            shaft_rot2: Quat::from_axis_angle(Vec3::Y, -FRAC_PI_2),
+            shaft1: Vec3::ZERO,
+            spec: spec(0.8, 0.2, 0., false, false, false, 0.),
+            w1: 0.3,
         },
     ]
 }
@@ -119,7 +126,7 @@ fn replays_the_cpp_gears() {
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), 320);
+    assert_eq!(rows.len(), 400);
     let mut worst = [0f64; 2];
     for (k, scene) in scenes().iter().enumerate() {
         let mut w = world(scene);
@@ -180,31 +187,29 @@ fn replays_the_cpp_gears() {
     );
 }
 
-// The header documents the shift of shaft 1 for spur gears; bevel gears keep their shaft by default, so the contact
-// point stays put, while the compiled shift makes it jump at every step.
+// Bevel gears with outward shafts settle after one shift of shaft 1; with shafts toward the apex the radii are negative
+// and shaft 1 jumps back and forth at every step, as in the C++.
 #[test]
-fn bevel_gears_keep_their_shaft_unless_compiled_quirks() {
-    let contact = |quirks: bool| {
-        let mut scene = scenes().into_iter().nth(2).unwrap();
-        scene.spec.compiled_quirks = quirks;
-        let mut w = world(&scene);
+fn bevel_shaft_settles_only_with_outward_axes() {
+    let shafts = |k: usize| {
+        let mut w = world(&scenes()[k]);
         let mut heights = Vec::new();
         for _ in 0..4 {
             w.body_mut(1).unwrap().apply_torque(Vec3::new(0., 0., 2.));
             w.step(1e-3).unwrap();
             let report = w.joints[2].gear_report(w.bodies()).unwrap();
-            heights.push((report.markers[1].z, report.shaft_a.z));
+            assert_eq!(report.radii[0] > 0., k == 2);
+            heights.push(report.shaft_a.z);
         }
         heights
     };
-    let kept = contact(false);
-    assert!(kept.iter().all(|&(_, shaft)| shaft == 0.));
+    let outward = shafts(2);
+    assert!(outward.windows(2).all(|p| p[0] == p[1]), "{outward:?}");
+    let inward = shafts(4);
     assert!(
-        kept.windows(2).all(|p| (p[0].0 - p[1].0).abs() < 1e-12),
-        "{kept:?}"
+        inward.windows(2).all(|p| (p[0] - p[1]).abs() > 0.9),
+        "{inward:?}"
     );
-    let jumping = contact(true);
-    assert!((jumping[0].0 - jumping[1].0).abs() > 0.9, "{jumping:?}");
 }
 
 #[test]
