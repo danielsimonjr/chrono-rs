@@ -5610,6 +5610,22 @@ const { forces, detJ } = e.load(0, [0, 0, -10]); // line load N^T F, detJ = L / 
 - `strain` is `|r'|² - 1` (twice the Green strain), as `EvaluateSectionStrain`. `EvaluateSectionDisplacement` returns zeros and `EvaluateSectionForceTorque` is empty in Chrono; neither is ported.
 - The tangent is a forward difference. On a straight cable `|r' × r''|` is rounding noise, so the curvature direction and the damping block of the tangent depend on rounding in Chrono as in Rust.
 
+### Corotational ten-node tetrahedron
+
+`createCorotationalTetra10` wraps `ChElementTetraCorot_10` with its
+`ChContinuumElastic` material. Rust: `tetra10::Corotational`. Nodes are the
+corners, then the edges 01, 12, 02, 03, 13, 23.
+
+```js
+const tetra = await createCorotationalTetra10(source);
+const e = tetra.element(reference, { young: 2e9, poisson: 0.3, density: 7800, rayleighBeta: 0.01 });
+const { rotation, forces, matrix } = e.state(positions, velocities, 1, 0.1, 0.01);
+const { strain, stress } = e.strain(positions, 0.25, 0.25, 0.25); // xx, yy, zz, xy, yz, xz
+```
+
+- The rotation is the polar factor of the corner gradient, negated for a reflection as in Chrono. Mass is lumped, `V rho / 10` per node.
+- Chrono's Jacobian writes `zeta - 1 / 4`, an integer division, and reads the current node positions. Straight elements are unaffected, but a curved element fails the patch test and `GetStrain` mixes the current shape with reference displacements. Chrono also types the Gauss points with eight digits. The default is the isoparametric element with exact points; `{ compiledQuirks: true }` reproduces the compiled class.
+
 ### Polar decomposition
 
 `createPolarDecomposition` wraps `ChPolarDecomposition`, the scaled Newton

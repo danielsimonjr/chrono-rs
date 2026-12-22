@@ -19393,6 +19393,50 @@ export async function createAncfCable(source, options) {
     };
 }
 
+// One ChElementTetraCorot_10 (corners, then edges 01, 12, 02, 03, 13, 23)
+// with the isotropic ChContinuumElastic material and Rayleigh damping, SI
+// units. compiledQuirks reproduces the compiled Jacobian, B matrix and
+// eight-digit Gauss rule; the default is the isoparametric element.
+// Matrices are flat, row-major 30 x 30 arrays.
+export async function createCorotationalTetra10(source) {
+    const wasm = await instantiate(source);
+    const points = p => (check(Array.isArray(p) && p.length === 10), p.flatMap(vector));
+    const query = (kind, data, a = 0, b = 0, c = 0) => {
+        check([a, b, c].every(Number.isFinite));
+        writeVectors(wasm, wasm.mesh_values, data);
+        return geometryResult(wasm, wasm.tetra10_corot_query(kind, a, b, c));
+    };
+    return {
+        element(reference, material, { compiledQuirks = false } = {}) {
+            check(material && typeof material === "object" && typeof compiledQuirks === "boolean");
+            const { young, poisson, density, rayleighAlpha = 0, rayleighBeta = 0, ...unknown } = material;
+            check(Object.keys(unknown).length === 0);
+            check([young, poisson, density, rayleighAlpha, rayleighBeta].every(Number.isFinite));
+            writeVectors(wasm, wasm.mesh_values, points(reference));
+            check(wasm.tetra10_corot_create(young, poisson, density, rayleighAlpha, rayleighBeta, compiledQuirks));
+            const info = query(0, []);
+            return {
+                volume: info[0],
+                stiffness: Array.from(info.slice(1)),
+                state(positions, velocities, kFactor = 1, rFactor = 0, mFactor = 0) {
+                    const d = query(1, [...points(positions), ...points(velocities)], kFactor, rFactor, mFactor);
+                    return { rotation: Array.from(d.slice(0, 9)), forces: Array.from(d.slice(9, 39)),
+                             matrix: Array.from(d.slice(39)) };
+                },
+                // Volume coordinates r, s, t of nodes 1, 2, 3.
+                strain(positions, r, s, t) {
+                    const d = query(2, points(positions), r, s, t);
+                    return { strain: Array.from(d.slice(0, 6)), stress: Array.from(d.slice(6)) };
+                },
+                load(u, v, w, force) {
+                    const d = query(3, vector(force), u, v, w);
+                    return { forces: Array.from(d.slice(0, 30)), detJ: d[30] };
+                },
+            };
+        },
+    };
+}
+
 // One ChElementCableANCF with a ChBeamSectionCableANCF (SI units). The
 // coordinates q and their rates v are [positionA, slopeA, positionB,
 // slopeB]. Matrices are flat, row-major 12 x 12 arrays. rayleighDamping is

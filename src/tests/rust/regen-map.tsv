@@ -283,6 +283,7 @@ fea-tetra-implicit.csv	fea-tetra-implicit		cpp.csv
 fea-tetra-relax.csv	fea-tetra-relax		cpp.csv
 fea-tetra-static.csv	fea-tetra-static		cpp.csv
 fea-tetra-step.csv	fea-tetra-step		cpp.csv
+fea-tetra10-corot.csv	fea-tetra10-corot		cpp.csv
 fea-triangle.csv	fea-plane	--triangle	cpp.csv
 field-boundary.csv	field-boundary	?	-
 field-curved.csv	field-curved		field-curved.csv
