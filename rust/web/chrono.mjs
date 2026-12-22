@@ -13999,18 +13999,22 @@ export async function createPositionXYZ(source, options = {}) {
     return positionLaw(source, 1, t => samples(t).map(s => s[0]), samples);
 }
 
-// Accept a LinePath, LineBSpline or Nurbs object. ChFunctionPositionLine
-// differences the original line at t for acceleration, even with a space law.
+// Accept a LinePath, LineBSpline or Nurbs object and a space law t -> [u, u', u''].
 export async function createPositionLine(source, options = {}) {
     check(Object.prototype.toString.call(options) === "[object Object]");
     const zero = () => [0, 0, 0];
-    const { line = { evaluate: zero, tangent: zero }, space = t => [t, 1, 0], ...unknown } = options;
-    check(!Object.keys(unknown).length && typeof space === "function" &&
+    const { line = { evaluate: zero, tangent: zero }, space = t => [t, 1, 0], compiledQuirks = false, ...unknown } = options;
+    check(!Object.keys(unknown).length && typeof space === "function" && typeof compiledQuirks === "boolean" &&
         typeof line?.evaluate === "function" && typeof line.tangent === "function");
     const at = u => vector(line.evaluate(u));
-    return positionLaw(source, 2, t => at(positionScalar(space, t)[0]), t => {
-        const [u, speed] = positionScalar(space, t);
-        return [at(u), vector(line.tangent(u)), [speed], at(t - 1e-4), at(t), at(t + 1e-4)];
+    // The acceleration p''(u) u'^2 + p'(u) u'', with p'' differenced around u; compiledQuirks differences the line
+    // around the time and ignores the space function, as ChFunctionPositionLine::GetLinAcc does.
+    return positionLaw(source, compiledQuirks ? 2 : 3, t => at(positionScalar(space, t)[0]), t => {
+        const [u, speed, acceleration] = positionScalar(space, t);
+        const c = compiledQuirks ? t : u;
+        const around = [at(c - 1e-4), at(c), at(c + 1e-4)];
+        return compiledQuirks ? [at(u), vector(line.tangent(u)), [speed], ...around]
+            : [at(u), vector(line.tangent(u)), [speed, acceleration], ...around];
     });
 }
 

@@ -15,16 +15,23 @@ fn sample(mode: u32, values: &[f64]) -> Option<PositionSample> {
             xyz(values),
             xyz(&values[3..]),
             values[6],
-            xyz(&values[7..]),
-            xyz(&values[10..]),
-            xyz(&values[13..]),
+            None,
+            [xyz(&values[7..]), xyz(&values[10..]), xyz(&values[13..])],
+        ),
+        (3, 17) => PositionSample::along(
+            xyz(values),
+            xyz(&values[3..]),
+            values[6],
+            Some(values[7]),
+            [xyz(&values[8..]), xyz(&values[11..]), xyz(&values[14..])],
         ),
         _ => None,
     }
 }
 
-/// Modes 0–2 read three positions, three scalar jets, or position, tangent,
-/// speed and three unmapped curve positions. Return three XYZ vectors.
+/// Modes 0–3 read three positions, three scalar jets, position, tangent, speed and the three curve positions around
+/// the time (the compiled ChFunctionPositionLine), or position, tangent, speed, parameter acceleration and the three
+/// curve positions around the parameter. Return three XYZ vectors.
 #[no_mangle]
 pub extern "C" fn position_law_sample(mode: u32) -> usize {
     DATA.with_borrow_mut(|values| {

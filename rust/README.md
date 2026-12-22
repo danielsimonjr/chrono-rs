@@ -8488,9 +8488,14 @@ console.log(move.evaluate(2.5)); // X position 5.5 and X velocity -1
 - `position_law` and `createPositionFunction(source, callback)` support
   a callback returning XYZ. `createPositionXYZ` takes separate scalar
   samples. `createPositionLine(source, { line, space })` accepts a spline
-  or timed path. The space law controls position and velocity, while
-  acceleration uses the unmodified curve at time t and t ± 0.0001.
-  For a bounded curve these arguments must stay inside its domain.
+  or timed path. The space law `[u, u', u'']` maps time to the line
+  parameter; the acceleration is `p''(u) u'² + p'(u) u''`, with `p''` the
+  second difference of the line at u ± 0.0001, the derivative of the motion
+  as the class documents it. ChFunctionPositionLine.cpp:62-73 differences
+  the line at t ± 0.0001 and ignores the space law; `compiledQuirks: true`
+  (`PositionLine::with_compiled_quirks`) gives that value, which the
+  core-position table holds. For a bounded curve these arguments must stay
+  inside its domain.
 - `cam::Cam` and `createCam(source, options)` support `translatingInline`,
   `translatingOffset`, `translatingFlat`, `oscillatingRoller` and
   `oscillatingFlat` follower types. The `motion` callback receives radians.

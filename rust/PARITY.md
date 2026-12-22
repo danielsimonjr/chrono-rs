@@ -1587,7 +1587,9 @@ sequence editing and exhaustive input coverage remain open.
   right side of joins and the clamped final value.
 - For `ChFunctionPositionLine`, the space law affects position and
   velocity. Chrono takes the acceleration difference directly on
-  the original line at the given time. Tests exercise this distinction.
+  the original line at the given time; the port gives the derivative of
+  the motion by default and the compiled value with `compiled_quirks`.
+  Tests exercise this distinction against a closed-form cubic.
   Cam samples compare position, pressure angle and curvature radius.
 
 ### Core math and sampling
