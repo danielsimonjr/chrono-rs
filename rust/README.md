@@ -2044,7 +2044,7 @@ and animated material values for the host importer.
 
 `stepWaveTank` reports piston and fixed wall forces and optionally bins
 the free surface. `meshContacts` and `particlesKineticEnergy` expose DEM
-contact witnesses and grain energy in the Wasm backend. For peridynamics,
+contact witnesses and grain energy. For peridynamics,
 `contact.fragmentEnvelopes` configures node and wall detection distances
 and a box safety margin. The reference uses frictionless scalar contacts.
 
@@ -5710,6 +5710,46 @@ Run `node shear.mjs > shear.csv` to compare both friction laws after a small hor
 - For WebGPU add `backend: "webgpu"` and optionally a `device` to the options. Serve both `dem-gpu.mjs` and `dem-shader.mjs` beside the wrapper on HTTPS or localhost. Wasm validates inputs. The shader evaluates all pairs in single precision, with quadratic work. Both backends report reactions on all boundaries. Initialization fails if WebGPU is unavailable. Disposal leaves a caller-provided device intact.
 - Run `node rust/tests/webgpu.cjs dist` with Playwright and Chromium to compare the two backends on a particle bed, spinning pairs, sliding contacts, adhesive walls, planes, cylinders, cones, boundary spheres, prescribed meshes and fixed grains with all four integrators. The test enables software rendering.
 
+#### The same kernels in browsers and native programs
+
+One WGSL file per kernel serves both platforms. Browsers run it with WebGPU. Native programs run it with the [`chrono_gpu` crate](gpu/README.md), which uses the open-source WebGPU implementation `wgpu` with Vulkan, Direct3D 12 or Metal. No vendor toolkit is necessary. In both cases the CPU solver `dem::Dem` checks the scene and holds the state in f64, and the GPU runs the steps in f32.
+
+In a browser:
+
+```js
+const grains = await createDem(source, {
+    radius: 0.05, mass: 0.1, stiffness: 10000, damping: 20,
+    min: [-1, -1, -1], max: [1, 1, 1],
+    particles: [{ position: [0, 0, -0.95] }], backend: "webgpu",
+});
+await grains.step(0.0001, 100);
+console.log(grains.wallForces().slice(12, 15));
+```
+
+In a native program:
+
+```rust,ignore
+let corner = Vec3::new(1., 1., 1.);
+let mut grains = chrono_rs::dem::Dem::new(
+    0.05, 0.1, 10000., 20., -9.81 * Vec3::Z, -corner, corner,
+).ok_or("invalid solver")?;
+grains.add_particle(Vec3::new(0., 0., -0.95), Vec3::ZERO).ok_or("invalid grain")?;
+
+let gpu = chrono_gpu::Gpu::new(chrono_gpu::Options::default())?;
+let mut grains = chrono_gpu::dem::Dem::new(&gpu, grains)?;
+grains.run(0.0001, 100)?;
+println!("{:?}", grains.state()?.wall_forces()[4]);
+```
+
+| Task | Browser | Native |
+| --- | --- | --- |
+| Granular solver | `createDem(source, { backend: "webgpu" })` | `chrono_gpu::dem::Dem` |
+| Rectangular matrix products | `createRectangularBatch(source, { backend: "webgpu", precision: "f32" })` | `chrono_gpu::matrix::rectangular` |
+| Select an adapter | Pass a `GPUDevice` as `device` | `chrono_gpu::Options` |
+| Checkpoint | Use the Wasm backend | `Dem::state` returns the CPU solver, which can save a checkpoint or continue the run |
+
+The native crate has its own workspace. The main crate has no third-party packages.
+
 ### Fluid particles
 
 ```js
@@ -7695,7 +7735,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes, capsules and cylinders from fixed or moving sources. Up to 2,048 active particles. |
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors, gears and rack-and-pinion drives | Standalone rigid bodies use diagonal local inertia. Coupled mesh bodies support full tensors. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | hydraulics | Two- and three-volume actuators, directional valve, throttle and cylinder end stops | Prescribed motion, one translating load or two rigid-body anchors. Explicit coupling requires small steps. |
-| gpu, multicore_math | [Double-precision Mat33 batches](#batched-33-matrices), serial and threaded CPU execution | No general GPU runtime or multicore dynamics solver. |
+| gpu, multicore_math | [Double-precision Mat33 batches](#batched-33-matrices), serial and threaded CPU execution, [rectangular products on native and browser GPUs](gpu/README.md) | No multicore dynamics solver. Its GPU operations are limited to the rectangular products. |
 | solver | Projected SOR, projected Jacobi, APGD, Coulomb contact, projected Barzilai–Borwein, MINRES, restarted GMRES, BiCGSTAB, real and complex sparse LU, sparse QR, reusable sparsity patterns | Rigid solvers use diagonal inverse mass. MINRES requires a symmetric matrix. |
 | timestepper | Explicit integrators and implicit Newmark and HHT for linear structures, cubic spring networks, 3D trusses and corotational solids | Standalone rigid bodies use semi-implicit Euler. XYZ meshes can use linearized implicit Euler with node, face or rigid-body links. |
 | fea, XYZ contact | [Smooth contact](#smooth-contact-between-deforming-triangles) and projected contact on swept triangles | The smooth solver accepts one material pair per step. No multi-step slip history. |
@@ -7703,7 +7743,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | modal | Natural frequencies, mode shapes, harmonic response, modal superposition and Craig–Bampton assemblies | Dense models allow 256 coordinates per component and assembly. Sparse harmonic analysis accepts up to 50,000 in Wasm subject to fill-in. No floating reference frames or nonlinear static correction. |
 | chrono_fsi | Weakly compressible SPH, periodic and open axes, four kernels, two pressure laws, laminar and unilateral artificial viscosity, adaptive explicit steps, Euler, midpoint RK2 and symplectic integration, consistent gradients and Laplacians, δ-SPH density diffusion, Shepard filtering, density summation, particle diagnostics and box queries, XSPH, PPST and diffusion shifting | CPU fluid solver with Adami boundaries and separate rigid-body or shell coupling. No implicit SPH or granular continuum solver. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
-| chrono_dem | Equal spheres with material or coefficient contacts, friction history, Schwartz rolling resistance, cohesion and wall adhesion in Rust, Wasm and WebGPU | Four integration methods, fixed grains, six box walls and up to 64 planes, Z cylinders, Z cones, fixed or dynamic boundary spheres and prescribed meshes in total. Meshes share a 4,096-triangle limit. Twisting resistance remains unsupported. |
+| chrono_dem | Equal spheres with material or coefficient contacts, friction history, Schwartz rolling resistance, cohesion and wall adhesion in Rust, Wasm, browser WebGPU and [native GPUs](gpu/README.md) | Four integration methods, fixed grains, six box walls and up to 64 planes, Z cylinders, Z cones, fixed or dynamic boundary spheres and prescribed meshes in total. Meshes share a 4,096-triangle limit. Twisting resistance remains unsupported. |
 | chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, MTV walking beams with a torsion-connected rear chassis, SAE leaf springs, generic suspension assemblies, the partial PRIMAXX model, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM soil nodes, bulldozing, spatial soil maps, terrain meshes, height maps and oriented deformable grids with rigid body coupling, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and Fiala tire coupling to deformable soil remain external. |
 | chrono_parsers | Adams and OpenSim rigid mechanisms with the limits described above. URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | URDF uses a single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision supports primitive pairs and attached meshes against primitives. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, diffuse color, depth, normal and segmentation cameras, portable image filters, noise and sampling delay | Collision geometry only. No scan motion distortion or full OptiX renderer. |

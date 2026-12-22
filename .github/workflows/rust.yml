@@ -270,6 +270,36 @@ jobs:
         with:
           name: chrono-wasm
           path: dist/
+  gpu:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, backend: vulkan, adapter: software }
+          - { os: windows-latest, backend: dx12, adapter: software }
+          - { os: macos-latest, backend: metal, adapter: any }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust/gpu
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the Mesa lavapipe adapter
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends mesa-vulkan-drivers libvulkan1
+      - run: node shaders.mjs
+      - run: cargo fmt --check
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Compare the kernels with the CPU and the recorded browser results
+        env:
+          CHRONO_GPU_REQUIRED: 1
+          CHRONO_GPU_ADAPTER: ${{ matrix.adapter }}
+          WGPU_BACKEND: ${{ matrix.backend }}
+        run: cargo test --locked -- --nocapture
   browser:
     needs: test
     runs-on: ubuntu-latest
@@ -292,3 +322,4 @@ jobs:
           node rust/tests/runtime-browser.cjs dist-runtime rust/README.md
           node rust/tests/irrlicht-window.cjs dist-runtime/chrono_rs.wasm dist-runtime
           node rust/tests/viewer.cjs dist
+          node rust/tests/webgpu.cjs dist

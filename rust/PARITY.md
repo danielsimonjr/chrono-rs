@@ -575,7 +575,7 @@ Each row refers to a directory under `src/chrono`. Cross-cutting areas have mult
 | particlefactory | Partial P1 | Core | `particle`, `emission.mjs`, `moving_emitter.rs` and `mixed_emitter.rs` | Compare dense piles, persistent manifolds and recycling of mixed nonspherical families. |
 | utils | Partial P1 | Core | `controller`, `driver`, `sampling`, `driving.rs`, `controller_steering.rs` and `controller_loop.rs`, `vehicle_feedback.rs`, `core_planar.rs` | Check scheduling inside nested regions and parallel solver reductions. Extend the steering controller beyond the test lane. |
 | assets | Partial P2 | Geometry | `assets::VisualModel`, `asset_instances.rs`, `color`, `image`, `camera`, `viewer.cjs` | Load texture image data and verify full animated material and light trees. |
-| gpu, multicore_math | Partial P2 | Solvers | [27 CPU operations](tests/multicore_matrix.rs), signed SVD and polar factors, [four rectangular products](tests/multicore_rectangular.rs) on CPU and WebGPU. | Check hardware GPU output and mixed decompositions against CUDA if its missing header is recovered. |
+| gpu, multicore_math | Partial P2 | Solvers | [27 CPU operations](tests/multicore_matrix.rs), signed SVD and polar factors, [four rectangular products](tests/multicore_rectangular.rs) on CPU, [native GPUs](gpu/tests/matrix.rs) and browser WebGPU. | Check mixed decompositions against CUDA if its missing header is recovered. |
 
 ## Simulation modules and models
 
@@ -592,7 +592,7 @@ Paths in this and the following table are under `src`.
 | chrono_modal | Partial P1 | Solvers | `modal`, `cms`, `ffrf`, `components.rs`, `modal_ffrf.rs` | Compare coupled reduced components with the full slewing beam. Check repeated-mode subspaces and offline reduction. |
 | chrono_fsi/sph | Partial P1 | Continuum | `fluid`, `fsi`, `flex`, `fluid_periodic.rs`, `fluid_piston.rs` | Compare full-size waves and flexible coupling against CUDA. Check incompressible flow and impulse conservation. |
 | chrono_fsi/tdpf | Partial P2 | Continuum | `tdpf::Heave` and `tdpf_heave.rs` cover single-axis response with radiation memory. | Compare irregular waves, multiple headings and full six-axis motion. |
-| chrono_dem | Partial P1 | Continuum | `dem`, `dem_history.rs`, `dem_meshes.rs`, `dem_mesh_rolling.rs`, `webgpu.cjs` | Compare mesh spin decay and unit conversion against a device run with multiple simultaneous contacts. |
+| chrono_dem | Partial P1 | Continuum | `dem`, `dem_history.rs`, `dem_meshes.rs`, `dem_mesh_rolling.rs`, `webgpu.cjs`, [native GPU](gpu/tests/dem.rs) | Compare mesh spin decay and unit conversion against a device run with multiple simultaneous contacts. |
 | chrono_peridynamics | Partial P1 | Continuum | `peridynamics`, `bond_energy.rs`, `peri_linear.rs`, `fragment_contact.rs` and `peri_fracture.rs` | Compare the full fracture demo with friction and persistent manifolds on a floor. |
 | chrono_sensor | Partial P1 | Geometry | `sensor`, `camera`, `lidar`, `radar`, `depth_camera.rs`, `radar_process.rs`, `lidar_window.rs` | Compare CPU occlusion and timing against OptiX with the same moving meshes and near clipping. |
 
@@ -6125,6 +6125,17 @@ Wasm color channels differed by one level. The wave frames matched
 exactly. The comparisons use an unlit pass, with no GUI or PBR pipeline.
 The [rectangular kernels](tests/multicore_rectangular.mjs) also ran on
 Dawn with SwiftShader. Neither run establishes hardware GPU parity.
+
+The [native GPU tests](gpu/tests) run the same WGSL on hardware through
+Vulkan and Direct3D 12, on NVIDIA Pascal and Intel UHD 630 GPUs. No matrix
+entry differed from the compiled single-precision C++ products by more than
+2.4 × 10⁻⁷, scaled by the larger of 1 and the entry. Over the [granular
+scenes](gpu/tests/common/scenes.rs), positions, velocities and
+spins differed from the CPU solver by at most 3.1 × 10⁻⁶ and loads by at most
+6.3 × 10⁻⁴ in the units of the scene. The [browser
+recording](gpu/tests/dem-browser.csv) from the same NVIDIA GPU differed by at
+most 7.5 × 10⁻⁹ in motion and 1.2 × 10⁻⁷ in loads. There is no comparison with
+the CUDA solvers.
 
 ## Middleware and exports
 
