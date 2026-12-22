@@ -394,6 +394,13 @@ mesh-vertex-spin.csv	mesh-vertex-spin		mesh-vertex-spin.csv
 mixed-emitter.csv	mixed-emitter		cpp.csv
 modal-ffrf.csv	modal-ffrf		cpp.csv
 modal-slew.csv	modal-slew		cpp.csv
+models-parts.csv	models-parts		parts.csv
+models-powertrain-shift.csv	models-powertrain		shift.csv
+models-powertrain.csv	models-powertrain		powertrain.csv
+models-tires-deep.csv	models-tires		deep.csv
+models-tires-mount.csv	models-tires		mount.csv
+models-tires-right.csv	models-tires		right.csv
+models-tires.csv	models-tires		tires.csv
 motor-linear.csv	motor-linear		cpp.csv
 moving-emitter.csv	moving-emitter		cpp.csv
 multicore-assembly.csv	multicore-assembly	?	-

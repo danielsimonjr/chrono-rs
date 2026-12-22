@@ -190,12 +190,40 @@ test evidence can still have an implementation.
 | [Copter.h](Copter.h.tsv) | 32 | 9 | 11 | 9 |
 | [Little_Hexy.h](Little_Hexy.h.tsv) | 14 | 4 | 4 | 4 |
 | [Turtlebot.h](Turtlebot.h.tsv) | 77 | 26 | 26 | 26 |
+| [CityBus_AutomaticTransmissionSimpleMap.h](CityBus_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 0 |
+| [CityBus_BrakeSimple.h](CityBus_BrakeSimple.h.tsv) | 3 | 0 | 0 | 0 |
+| [CityBus_Chassis.h](CityBus_Chassis.h.tsv) | 3 | 0 | 0 | 0 |
+| [CityBus_EngineSimpleMap.h](CityBus_EngineSimpleMap.h.tsv) | 3 | 0 | 0 | 0 |
+| [CityBus_Pac02Tire.h](CityBus_Pac02Tire.h.tsv) | 8 | 3 | 3 | 3 |
+| [CityBus_RigidTire.h](CityBus_RigidTire.h.tsv) | 6 | 0 | 0 | 0 |
+| [CityBus_TMeasyTire.h](CityBus_TMeasyTire.h.tsv) | 9 | 4 | 4 | 4 |
+| [CityBus_Wheel.h](CityBus_Wheel.h.tsv) | 6 | 0 | 0 | 0 |
+| [HMMWV_Chassis.h](HMMWV_Chassis.h.tsv) | 4 | 0 | 0 | 0 |
+| [HMMWV_Wheel.h](HMMWV_Wheel.h.tsv) | 7 | 1 | 1 | 1 |
+| [HMMWV_BrakeSimple.h](HMMWV_BrakeSimple.h.tsv) | 3 | 0 | 0 | 0 |
+| [HMMWV_AutomaticTransmissionSimpleMap.h](HMMWV_AutomaticTransmissionSimpleMap.h.tsv) | 4 | 0 | 0 | 0 |
+| [HMMWV_EngineSimpleMap.h](HMMWV_EngineSimpleMap.h.tsv) | 3 | 0 | 0 | 0 |
+| [HMMWV_FialaTire.h](HMMWV_FialaTire.h.tsv) | 10 | 3 | 3 | 3 |
+| [HMMWV_Pac02Tire.h](HMMWV_Pac02Tire.h.tsv) | 8 | 3 | 3 | 3 |
+| [HMMWV_Pac89Tire.h](HMMWV_Pac89Tire.h.tsv) | 10 | 3 | 3 | 3 |
+| [HMMWV_RigidTire.h](HMMWV_RigidTire.h.tsv) | 6 | 0 | 0 | 0 |
+| [HMMWV_TMeasyTire.h](HMMWV_TMeasyTire.h.tsv) | 9 | 4 | 4 | 4 |
+| [HMMWV_TMsimpleTire.h](HMMWV_TMsimpleTire.h.tsv) | 9 | 4 | 4 | 4 |
 | [M113_BrakeShafts.h](M113_BrakeShafts.h.tsv) | 4 | 1 | 1 | 1 |
 | [M113_BrakeSimple.h](M113_BrakeSimple.h.tsv) | 3 | 1 | 1 | 1 |
 | [M113_DrivelineBDS.h](M113_DrivelineBDS.h.tsv) | 6 | 1 | 1 | 1 |
 | [M113_SimpleDriveline.h](M113_SimpleDriveline.h.tsv) | 3 | 1 | 1 | 1 |
 | [M113_AutomaticTransmissionSimpleMap.h](M113_AutomaticTransmissionSimpleMap.h.tsv) | 4 | 1 | 1 | 1 |
 | [M113_EngineSimple.h](M113_EngineSimple.h.tsv) | 5 | 1 | 1 | 1 |
+| [Sedan_AutomaticTransmissionSimpleMap.h](Sedan_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 0 |
+| [Sedan_BrakeSimple.h](Sedan_BrakeSimple.h.tsv) | 3 | 0 | 0 | 0 |
+| [Sedan_Chassis.h](Sedan_Chassis.h.tsv) | 4 | 0 | 0 | 0 |
+| [Sedan_EngineSimpleMap.h](Sedan_EngineSimpleMap.h.tsv) | 3 | 0 | 0 | 0 |
+| [Sedan_Pac02Tire.h](Sedan_Pac02Tire.h.tsv) | 8 | 3 | 3 | 3 |
+| [Sedan_RigidTire.h](Sedan_RigidTire.h.tsv) | 6 | 0 | 0 | 0 |
+| [Sedan_TMeasyTire.h](Sedan_TMeasyTire.h.tsv) | 9 | 4 | 4 | 4 |
+| [Sedan_TMsimpleTire.h](Sedan_TMsimpleTire.h.tsv) | 9 | 4 | 4 | 4 |
+| [Sedan_Wheel.h](Sedan_Wheel.h.tsv) | 6 | 0 | 0 | 0 |
 | [ChMumpsEngine.h](ChMumpsEngine.h.tsv) | 20 | 12 | 12 | 12 |
 | [ChSolverMumps.h](ChSolverMumps.h.tsv) | 9 | 4 | 4 | 4 |
 | [ChSolverPardisoMKL.h](ChSolverPardisoMKL.h.tsv) | 13 | 10 | 10 | 10 |
@@ -338,7 +366,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 8126 | 2065 | 2281 | 2069 |
+| **All reviewed declarations** | 8291 | 2101 | 2317 | 2105 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

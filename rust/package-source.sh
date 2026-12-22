@@ -19,6 +19,7 @@ git archive --format=tar.gz --prefix=chrono-rs/ HEAD -- \
     'data/robot/turtlebot/*.obj' data/cascade/assembly.stp data/fea/electrostatics.INP 'data/fea/*.mesh' 'data/colormaps/*.csv' \
     data/models/cube.obj 'data/vehicle/*.json' 'data/vehicle/paths/*.txt' 'data/vehicle/*/test_rig/*.dat' \
     data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp data/vehicle/hmmwv/tire/HMMWV_Pac02Tire.tir \
+    data/vehicle/sedan/tire/Sedan_Pac02Tire.tir data/vehicle/citybus/tire/CityBus_Pac02Tire.tir \
     'data/vehicle/*[cC]ol*.obj' \
     data/vehicle/terrain/meshes/test_terrain_irregular.obj \
     data/vehicle/generic/driver/Sample_Maneuver.txt

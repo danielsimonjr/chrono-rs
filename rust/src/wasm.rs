@@ -561,6 +561,7 @@ mod timer;
 mod track_parts;
 mod urdf;
 mod variables;
+mod vehicle_models;
 mod wheel;
 mod wheeled;
 

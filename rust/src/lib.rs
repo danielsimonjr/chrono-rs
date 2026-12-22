@@ -172,6 +172,7 @@ pub mod urdf;
 pub mod variables;
 pub mod vehicle;
 mod vehicle_json;
+pub mod vehicle_models;
 pub mod vibration;
 pub mod wheel;
 pub mod wheeled;
