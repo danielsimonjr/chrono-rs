@@ -8,9 +8,9 @@
 // Forces: the Spring and Shock objects of each description are installed by
 // addTsda between a fixed body and a free body at the sampled length, moving
 // apart at the sampled speed; springState gives the force, which must be that
-// of the C++ template built from the description (column 6). Where the class
-// force (column 5) differs, the sample lies in one of the two template gaps
-// that models_wishbones.rs locates.
+// of the class (column 5), with the port keys for the stop curves of
+// Sedan_DoubleWishbone and for HMMWV_ShockForce. Column 6, the force of the
+// C++ template, is not compared.
 // Tolerance, declared before the comparison: 1e-12 relative to max(1, |value|).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -73,8 +73,8 @@ for (const [variant, element, length, velocity, cls, template] of forces) {
     const state = world.springState(id);
     close(state.length, length, "sample length");
     close(state.velocity, velocity, "sample velocity");
-    close(state.force, template, `${classes[variant]} element ${element} at ${length} m, ${velocity} m/s`);
+    close(state.force, cls, `${classes[variant]} element ${element} at ${length} m, ${velocity} m/s`);
     if (Math.abs(cls - template) > tolerance * Math.max(1, Math.abs(cls))) gaps++;
 }
-assert.equal(gaps, 50);
-console.log(`${count} values, largest relative error ${worst.toExponential(2)}; ${gaps} template gap samples`);
+assert.equal(forces.length, 268);
+console.log(`${count} values, largest relative error ${worst.toExponential(2)}; ${gaps} samples where the C++ template differs`);

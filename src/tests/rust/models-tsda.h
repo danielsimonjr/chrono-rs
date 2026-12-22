@@ -1,9 +1,9 @@
 // Spring and shock force functors of the chrono_models suspension classes as
 // the keys of ReadTSDAFunctorJSON, for the models-*.sh generators. Needs
 // -fno-access-control to read the protected members of the functors.
-// A functor that the JSON keys cannot express exactly is written as close as
-// they allow and reported by exact() = false; the generators then flag the
-// samples in the region that differs.
+// Stop curves other than those of enable_stops (set_stops) are written with
+// the port keys "Bump Stop Curve Data" and "Rebound Stop Curve Data", which
+// the C++ JSON template ignores: it applies the curve of enable_stops.
 #pragma once
 
 #include <memory>
@@ -29,8 +29,8 @@ inline bool default_stops(const utils::SpringForce& s) {
     return table(s.m_bump) == table(probe.m_bump) && table(s.m_rebound) == table(probe.m_rebound);
 }
 
-// Spring keys: rest length, coefficient or curve, preload and stops.
-// Returns false when the stops have tables that the keys cannot hold.
+// Spring keys: rest length, coefficient or curve, preload, stops and their
+// curves. Returns false when the stop curves are not those of enable_stops.
 inline bool spring(Doc& d, const std::string& p, ChLinkTSDA::ForceFunctor* f, double rest) {
     auto* s = dynamic_cast<utils::SpringForce*>(f);
     if (!s)
@@ -46,7 +46,11 @@ inline bool spring(Doc& d, const std::string& p, ChLinkTSDA::ForceFunctor* f, do
     if (s->m_stops) {
         d.n(p + "|Minimum Length", s->m_min_length);
         d.n(p + "|Maximum Length", s->m_max_length);
-        return default_stops(*s);
+        if (default_stops(*s))
+            return true;
+        d.t(p + "|Bump Stop Curve Data", table(s->m_bump));
+        d.t(p + "|Rebound Stop Curve Data", table(s->m_rebound));
+        return false;
     }
     return true;
 }

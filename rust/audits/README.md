@@ -296,7 +296,7 @@ test evidence can still have an implementation.
 | [CityBus_Chassis.h](CityBus_Chassis.h.tsv) | 3 | 0 | 0 | 0 |
 | [CityBus_Driveline2WD.h](CityBus_Driveline2WD.h.tsv) | 6 | 0 | 0 | 0 |
 | [CityBus_EngineSimpleMap.h](CityBus_EngineSimpleMap.h.tsv) | 3 | 0 | 0 | 0 |
-| [CityBus_LeafspringAxle.h](CityBus_LeafspringAxle.h.tsv) | 15 | 1 | 1 | 1 |
+| [CityBus_LeafspringAxle.h](CityBus_LeafspringAxle.h.tsv) | 15 | 0 | 0 | 0 |
 | [CityBus_Pac02Tire.h](CityBus_Pac02Tire.h.tsv) | 8 | 3 | 3 | 3 |
 | [CityBus_RackPinion.h](CityBus_RackPinion.h.tsv) | 9 | 0 | 0 | 0 |
 | [CityBus_RigidTire.h](CityBus_RigidTire.h.tsv) | 6 | 0 | 0 | 0 |
@@ -314,7 +314,7 @@ test evidence can still have an implementation.
 | [HMMWV_PitmanArm.h](HMMWV_PitmanArm.h.tsv) | 13 | 0 | 0 | 0 |
 | [HMMWV_PitmanArmShafts.h](HMMWV_PitmanArmShafts.h.tsv) | 16 | 0 | 0 | 0 |
 | [HMMWV_RackPinion.h](HMMWV_RackPinion.h.tsv) | 9 | 0 | 0 | 0 |
-| [HMMWV_DoubleWishbone.h](HMMWV_DoubleWishbone.h.tsv) | 58 | 2 | 2 | 2 |
+| [HMMWV_DoubleWishbone.h](HMMWV_DoubleWishbone.h.tsv) | 58 | 0 | 0 | 0 |
 | [HMMWV_FialaTire.h](HMMWV_FialaTire.h.tsv) | 10 | 3 | 3 | 3 |
 | [HMMWV_Pac02Tire.h](HMMWV_Pac02Tire.h.tsv) | 8 | 3 | 3 | 3 |
 | [HMMWV_Pac89Tire.h](HMMWV_Pac89Tire.h.tsv) | 10 | 3 | 3 | 3 |
@@ -330,7 +330,7 @@ test evidence can still have an implementation.
 | [Sedan_AutomaticTransmissionSimpleMap.h](Sedan_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 0 |
 | [Sedan_BrakeSimple.h](Sedan_BrakeSimple.h.tsv) | 3 | 0 | 0 | 0 |
 | [Sedan_Chassis.h](Sedan_Chassis.h.tsv) | 4 | 0 | 0 | 0 |
-| [Sedan_DoubleWishbone.h](Sedan_DoubleWishbone.h.tsv) | 25 | 1 | 1 | 1 |
+| [Sedan_DoubleWishbone.h](Sedan_DoubleWishbone.h.tsv) | 25 | 0 | 0 | 0 |
 | [Sedan_Driveline2WD.h](Sedan_Driveline2WD.h.tsv) | 6 | 0 | 0 | 0 |
 | [Sedan_EngineSimpleMap.h](Sedan_EngineSimpleMap.h.tsv) | 3 | 0 | 0 | 0 |
 | [Sedan_MultiLink.h](Sedan_MultiLink.h.tsv) | 24 | 0 | 0 | 0 |
@@ -566,7 +566,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 12530 | 3591 | 4278 | 3766 |
+| **All reviewed declarations** | 12530 | 3587 | 4274 | 3762 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

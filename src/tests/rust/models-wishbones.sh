@@ -5,14 +5,16 @@
 #  - models.tsv: their parameters, as the JSON keys of the DoubleWishbone
 #    template (see models-doc.h for the columns). This is
 #    rust/src/vehicle_models/wishbones.tsv. The spring and shock functors are
-#    written with models-tsda.h. HMMWV_ShockForce, a damper whose rates change
-#    with the direction of motion and with the length (hydraulic bump outside
-#    12.76 to 16.48 in), has no JSON form: its midstroke rates are written as
-#    a damping curve through (-10, -10 c), (0, 0) and (10, 10 r) m/s, which
-#    matches the class between the bump lengths for speeds up to 10 m/s. The
-#    linear bump stops of Sedan_DoubleWishbone (set_stops with twice the spring
-#    rate) have no JSON form either: the description keeps the stop lengths,
-#    which the template fills with the default stop curve.
+#    written with models-tsda.h. Two class laws have no key of the C++ JSON
+#    template and take port keys of rust/src/tsda.rs: HMMWV_ShockForce, a
+#    damper whose rates change with the direction of motion and with the
+#    length (hydraulic bump outside 12.76 to 16.48 in), takes the six
+#    arguments of its constructor ("Midstroke Compression Coefficient" ...
+#    "Bumpstop Maximum Length"); the linear stops of Sedan_DoubleWishbone
+#    (set_stops with twice the spring rate) take their bump and rebound
+#    tables. The C++ template is built from a second description in which
+#    the HMMWV shock is its midstroke rates as a damping curve through
+#    (-10, -10 c), (0, 0) and (10, 10 r) m/s; it ignores the stop tables.
 #  - wishbones.csv: the values of each class, from its getters. Columns:
 #    variant, then 88 values: for the spindle mass [kg], COM xyz [m], inertia
 #    xyz [kg.m2], radius and width [m]; for the upright, the upper and the
@@ -30,9 +32,11 @@
 #    element (0 spring, 1 shock), length [m], velocity [m/s], force of the
 #    class functor, force of the functor that the C++ JSON template builds
 #    from the description. The spring is sampled at rest from 0.25 m below to
-#    0.25 m above its free length, across both stops; the shock at nine
-#    speeds from -1 to 1 m/s and at the lengths 0.30, 0.37 and 0.45 m, below,
-#    inside and above the bump window of the HMMWV.
+#    0.25 m above its free length, across both stops, and at each stop length
+#    and the next double on each side; the shock at nine speeds from -1 to
+#    1 m/s and at -15 and 15 m/s, at the lengths 0.30, 0.37 and 0.45 m,
+#    below, inside and above the bump window of the HMMWV, and at each window
+#    length and the next double outside it.
 #  - roundtrip.csv: per variant, the largest difference, relative to
 #    max(1, |value|), between the geometry of the class and that of the C++
 #    JSON template built from the exported keys.
@@ -74,7 +78,9 @@ static void body(Doc& d, const std::string& p, double mass, const ChVector3d& co
     d.n(p + "|Radius", radius);
 }
 
-static Doc wishbone_doc(const std::string& vehicle, const std::string& name, W& x) {
+// port: the description of the table, with the port keys of HMMWV_ShockForce;
+// otherwise the description that the C++ template can read.
+static Doc wishbone_doc(const std::string& vehicle, const std::string& name, W& x, bool port) {
     Doc d;
     modeldoc::header(d, vehicle, name, "Suspension", "DoubleWishbone");
     d.b("Vehicle-Frame Inertia", x.m_vehicle_frame_inertia);
@@ -112,7 +118,15 @@ static Doc wishbone_doc(const std::string& vehicle, const std::string& name, W& 
     d.v3("Shock|Location Chassis", x.getLocation(W::SHOCK_C));
     d.v3("Shock|Location Arm", x.getLocation(W::SHOCK_A));
     auto shock = x.getShockForceFunctor();
-    if (auto* h = dynamic_cast<hmmwv::HMMWV_ShockForce*>(shock.get()))
+    auto* h = dynamic_cast<hmmwv::HMMWV_ShockForce*>(shock.get());
+    if (h && port) {
+        d.n("Shock|Midstroke Compression Coefficient", h->m_ms_compr);
+        d.n("Shock|Midstroke Rebound Coefficient", h->m_ms_rebound);
+        d.n("Shock|Bumpstop Compression Coefficient", h->m_bs_compr);
+        d.n("Shock|Bumpstop Rebound Coefficient", h->m_bs_rebound);
+        d.n("Shock|Bumpstop Minimum Length", h->m_min_length);
+        d.n("Shock|Bumpstop Maximum Length", h->m_max_length);
+    } else if (h)
         d.t("Shock|Damping Curve Data", {{-10, -10 * h->m_ms_compr}, {0, 0}, {10, 10 * h->m_ms_rebound}});
     else
         modeldoc::damper(d, "Shock", shock.get());
@@ -176,9 +190,8 @@ int main(int, char** argv) {
     const std::string file = dir + "/part.json";
     ChLinkTSDA link;
     auto record = [&](const std::string& vehicle, const std::string& name, W& x) {
-        Doc d = wishbone_doc(vehicle, name, x);
-        d.tsv(table);
-        std::ofstream(file) << d.json();
+        wishbone_doc(vehicle, name, x, true).tsv(table);
+        std::ofstream(file) << wishbone_doc(vehicle, name, x, false).json();
         DoubleWishbone j(file);
         const auto v = values(x);
         if (v.size() != 88)
@@ -200,9 +213,22 @@ int main(int, char** argv) {
             throw std::runtime_error("spring free length differs");
         for (int i = -10; i <= 10; i++)
             sample(0, rest, rest + 0.025 * i, 0);
-        for (double length : {0.30, 0.37, 0.45})
+        auto* s = dynamic_cast<utils::SpringForce*>(x.getSpringForceFunctor().get());
+        if (!s || !s->m_stops)
+            throw std::runtime_error("unexpected spring functor");
+        for (double stop : {s->m_min_length, s->m_max_length})
+            for (double length : {std::nextafter(stop, 0.0), stop, std::nextafter(stop, 1e9)})
+                sample(0, rest, length, 0);
+        std::vector<double> lengths{0.30, 0.37, 0.45};
+        if (auto* h = dynamic_cast<hmmwv::HMMWV_ShockForce*>(x.getShockForceFunctor().get()))
+            lengths.insert(lengths.end(), {std::nextafter(h->m_min_length, 0.0), h->m_min_length, h->m_max_length,
+                                           std::nextafter(h->m_max_length, 1e9)});
+        for (double length : lengths) {
             for (int i = -4; i <= 4; i++)
                 sample(1, x.getShockRestLength(), length, 0.25 * i);
+            for (double vel : {-15.0, 15.0})
+                sample(1, x.getShockRestLength(), length, vel);
+        }
         variant++;
     };
     sedan::Sedan_DoubleWishbone sedan("front");

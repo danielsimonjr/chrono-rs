@@ -30,13 +30,14 @@
 //! and the visualization meshes. `HMMWV_PitmanArmShafts` has no JSON template:
 //! its description is the `PitmanArm` of its arm and link, with the arm limit
 //! (the steering wheel limit over the column gear ratio); the column is
-//! [crate::hmmwv::pitman_arm_shafts]. Two suspension force laws have no JSON
-//! form: the linear bump stops of `Sedan_DoubleWishbone` (twice the spring
-//! rate, where the template applies its default stop curve) and the hydraulic
-//! bumps of `HMMWV_ShockForce` (other damping rates outside 12.76 to 16.48 in);
-//! the descriptions hold the stop lengths and the midstroke rates. The stop
-//! curve of `CityBus_LeafspringAxle` ends at 12500 N for 0.05 m, where the
-//! default curve of the template rises to 125000 N at 0.06 m.
+//! [crate::hmmwv::pitman_arm_shafts], which reads its arm from this table.
+//! Three suspension force laws have no key of the C++ JSON template and take
+//! port keys of [crate::tsda]: the linear stops of `Sedan_DoubleWishbone`
+//! (twice the spring rate) and the stop curve of `CityBus_LeafspringAxle`,
+//! which ends at 12500 N for 0.05 m, as "Bump Stop Curve Data" and "Rebound
+//! Stop Curve Data"; `HMMWV_ShockForce` (other damping rates outside 12.76 to
+//! 16.48 in) as its six constructor arguments. The C++ template ignores the
+//! stop tables and applies its default curve.
 
 /// The tables, one row per key: vehicle, class, key path with `|` between
 /// object levels, kind (`s` string, `n` number, `v` numeric array, `t`

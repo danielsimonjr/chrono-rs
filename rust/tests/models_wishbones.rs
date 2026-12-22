@@ -6,13 +6,12 @@
 //! shock), length, velocity, force of the class functor and force of the
 //! functor that the C++ JSON template builds from the description.
 //!
-//! The port force law must give the template force at every sample. Where the
-//! class and the template differ, the difference is a gap of the template, not
-//! of the port, and the test checks that it occurs only where the generator
-//! says it does: beyond the stops of Sedan_DoubleWishbone (linear stops of
-//! twice the spring rate, against the default stop curve of the template) and
-//! for the HMMWV shocks outside the bump window of HMMWV_ShockForce at nonzero
-//! speed.
+//! The port force law must give the class force at every sample. The table
+//! holds the two class laws that the C++ JSON template cannot express in the
+//! port keys of [chrono_rs::tsda]: the stop curves of Sedan_DoubleWishbone
+//! (set_stops with twice the spring rate) and HMMWV_ShockForce (other rates
+//! outside 12.76 to 16.48 in). The template force, column 6, is reported
+//! where it differs from the class; it is not compared.
 //!
 //! Tolerance, declared before the comparison: geometry exact (the numbers are
 //! copied); forces 1e-12 relative to max(1, |force|), for the interpolation
@@ -25,8 +24,6 @@ const CLASSES: [&str; 3] = [
     "HMMWV_DoubleWishboneRear",
 ];
 const TOLERANCE: f64 = 1e-12;
-// The bump window of HMMWV_ShockForce, 12.76 to 16.48 in.
-const WINDOW: [f64; 2] = [12.76 * 0.0254, 16.48 * 0.0254];
 
 fn spec(variant: usize) -> DoubleSpec {
     DoubleSpec::from_json(&vehicle_models::json(CLASSES[variant]).unwrap()).unwrap()
@@ -95,7 +92,7 @@ fn model_wishbones_match_cpp() {
 }
 
 #[test]
-fn model_wishbone_forces_match_the_template() {
+fn model_wishbone_forces_match_cpp() {
     let text = include_str!("models-wishbones-forces.csv");
     let specs: Vec<DoubleSpec> = (0..CLASSES.len()).map(spec).collect();
     let (mut worst, mut gaps, mut count) = (0_f64, 0, 0);
@@ -111,30 +108,16 @@ fn model_wishbone_forces_match_the_template() {
             &s.shock.law
         };
         let force = law.force(length, velocity);
-        let err = (force - template).abs() / template.abs().max(1.);
+        let err = (force - class).abs() / class.abs().max(1.);
         worst = worst.max(err);
         assert!(
             err < TOLERANCE,
-            "{} element {element} at {length} m, {velocity} m/s: {force} against {template}",
+            "{} element {element} at {length} m, {velocity} m/s: {force} against {class}",
             CLASSES[variant]
         );
         count += 1;
-        // Where the template cannot express the class.
-        let expected_gap = match (variant, element) {
-            (0, 0) => law
-                .stops
-                .is_some_and(|[min, max]| length < min || length > max),
-            (1 | 2, 1) => velocity != 0. && !(WINDOW[0]..=WINDOW[1]).contains(&length),
-            _ => false,
-        };
-        let gap = (class - template).abs() > TOLERANCE * class.abs().max(1.);
-        assert_eq!(
-            gap, expected_gap,
-            "{} element {element} at {length} m, {velocity} m/s",
-            CLASSES[variant]
-        );
-        gaps += usize::from(gap);
+        gaps += usize::from((class - template).abs() > TOLERANCE * class.abs().max(1.));
     }
-    assert!(gaps > 0);
-    eprintln!("{count} forces, largest relative error {worst:e}; {gaps} samples where the template differs from the class");
+    assert_eq!(count, 268);
+    eprintln!("{count} forces, largest relative error {worst:e}; the C++ template differs at {gaps} samples");
 }

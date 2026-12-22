@@ -9,8 +9,8 @@
 // Forces: the Spring and Shock objects of the description are installed by
 // addTsda between a fixed body and a free body at the sampled length, moving
 // apart at the sampled speed; springState gives the force, which must be that
-// of the C++ template built from the description (column 6). The class
-// differs from it at the 10 spring samples past the end of its stop curve.
+// of the class (column 5), with the stop curve of CityBus_SpringForceRear in
+// the port keys. Column 6, the force of the C++ template, is not compared.
 // Tolerance, declared before the comparison: 1e-12 relative to max(1, |value|).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -59,8 +59,8 @@ for (const [, element, length, velocity, cls, template] of forces) {
     w.setVelocity(b, [0, 0, velocity]);
     const state = w.springState(w.addTsda(a, b, [0, 0, 0], [0, 0, 0], laws[element]));
     close(state.velocity, velocity, "sample velocity");
-    close(state.force, template, `element ${element} at ${length} m, ${velocity} m/s`);
+    close(state.force, cls, `element ${element} at ${length} m, ${velocity} m/s`);
     if (Math.abs(cls - template) > tolerance * Math.max(1, Math.abs(cls))) gaps++;
 }
-assert.equal(gaps, 10);
-console.log(`${count} values, largest relative error ${worst.toExponential(2)}; ${gaps} template gap samples`);
+assert.equal(forces.length, 65);
+console.log(`${count} values, largest relative error ${worst.toExponential(2)}; ${gaps} samples where the C++ template differs`);

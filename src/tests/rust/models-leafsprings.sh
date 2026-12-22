@@ -5,8 +5,10 @@
 #    template (see models-doc.h for the columns). This is
 #    rust/src/vehicle_models/leafsprings.tsv. CityBus_SpringForceRear, a
 #    linear spring with bump and rebound stops, is written as a linear spring
-#    with its stop lengths: its stop curve ends at 12500 N for 0.05 m, where
-#    the default curve of the template rises to 125000 N at 0.06 m.
+#    with its stop lengths and its stop curve in the port keys "Bump Stop
+#    Curve Data" and "Rebound Stop Curve Data" of rust/src/tsda.rs. The
+#    curve ends at 12500 N for 0.05 m; the C++ JSON template ignores these
+#    keys and applies the default curve, which rises to 125000 N at 0.06 m.
 #    CityBus_ShockForceRear is the formula of DegressiveDamperForce and is
 #    written with the degressive damper keys.
 #  - leafsprings.csv: the values of the class, from its getters, on one row:
@@ -20,7 +22,9 @@
 #    length [m], velocity [m/s], force of the class functor, force of the
 #    functor that the C++ JSON template builds from the description. The
 #    spring is sampled at rest every 0.01 m from 0.1 m below to 0.1 m above
-#    each stop length, the shock at 13 speeds from -3 to 3 m/s.
+#    each stop length and at each stop length and the next double on each
+#    side, the shock at 13 speeds from -3 to 3 m/s and at -15, -0.001, 0.001
+#    and 15 m/s.
 #  - roundtrip.csv: the largest difference, relative to max(1, |value|),
 #    between the values of the class and of the C++ JSON template.
 # The build needs Chrono_vehicle; the model source is compiled here.
@@ -40,6 +44,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include <fstream>
 #include <iomanip>
 #include "models-doc.h"
+#include "models-tsda.h"
 
 #include "chrono_vehicle/wheeled_vehicle/suspension/LeafspringAxle.h"
 // The spring and shock functors are declared in the source file only.
@@ -73,6 +78,9 @@ static Doc leaf_doc(const std::string& vehicle, const std::string& name, A& x) {
     d.n("Spring|Spring Coefficient", s->m_spring_constant);
     d.n("Spring|Minimum Length", s->m_min_length);
     d.n("Spring|Maximum Length", s->m_max_length);
+    // The class applies its one curve in bump and in rebound.
+    d.t("Spring|Bump Stop Curve Data", modeldoc::table(s->m_bump));
+    d.t("Spring|Rebound Stop Curve Data", modeldoc::table(s->m_bump));
     d.v3("Shock|Location Chassis", x.getLocation(A::SHOCK_C));
     d.v3("Shock|Location Axle", x.getLocation(A::SHOCK_A));
     auto* c = dynamic_cast<citybus::CityBus_ShockForceRear*>(x.getShockForceFunctor().get());
@@ -146,8 +154,13 @@ int main(int, char** argv) {
     for (double stop : {s->m_min_length, s->m_max_length})
         for (int i = -10; i <= 10; i++)
             sample(0, x.getSpringRestLength(), stop + 0.01 * i, 0);
+    for (double stop : {s->m_min_length, s->m_max_length})
+        for (double length : {std::nextafter(stop, 0.0), stop, std::nextafter(stop, 1e9)})
+            sample(0, x.getSpringRestLength(), length, 0);
     for (int i = -6; i <= 6; i++)
         sample(1, x.getShockRestLength(), 0.5, 0.5 * i);
+    for (double vel : {-1e-3, 1e-3, -15.0, 15.0})
+        sample(1, x.getShockRestLength(), 0.5, vel);
     std::remove(file.c_str());
     if (!table || !csv || !forces || !trip)
         throw std::runtime_error("failed to write the outputs");

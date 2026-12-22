@@ -6,10 +6,12 @@
 //! functor and force of the functor that the C++ JSON template builds from
 //! the description.
 //!
-//! The port force law must give the template force at every sample. The class
-//! differs from the template only where its stop curve has ended: more than
-//! 0.05 m past a stop length, where CityBus_SpringForceRear holds 12500 N and
-//! the default curve of the template rises to 125000 N at 0.06 m.
+//! The port force law must give the class force at every sample. The stop
+//! curve of CityBus_SpringForceRear, which ends at 12500 N for 0.05 m, is in
+//! the port keys "Bump Stop Curve Data" and "Rebound Stop Curve Data" of
+//! [chrono_rs::tsda]; the C++ JSON template ignores them and applies its
+//! default curve, which rises to 125000 N at 0.06 m. The template force,
+//! column 6, is reported where it differs; it is not compared.
 //!
 //! Tolerance, declared before the comparison: geometry exact (the numbers are
 //! copied); forces 1e-12 relative to max(1, |force|).
@@ -61,9 +63,8 @@ fn model_leafspring_matches_cpp() {
 }
 
 #[test]
-fn model_leafspring_forces_match_the_template() {
+fn model_leafspring_forces_match_cpp() {
     let s = spec();
-    let [min, max] = s.spring.law.stops.unwrap();
     let text = include_str!("models-leafsprings-forces.csv");
     let (mut worst, mut gaps) = (0_f64, 0);
     for line in text.lines() {
@@ -76,21 +77,18 @@ fn model_leafspring_forces_match_the_template() {
             &s.shock.law
         };
         let force = law.force(length, velocity);
-        let err = (force - template).abs() / template.abs().max(1.);
+        let err = (force - class).abs() / class.abs().max(1.);
         worst = worst.max(err);
         assert!(
             err < TOLERANCE,
-            "element {} at {length} m, {velocity} m/s: {force} against {template}",
+            "element {} at {length} m, {velocity} m/s: {force} against {class}",
             row[1]
         );
-        let past_curve = row[1] == 0. && (min - length > 0.05 + 1e-9 || length - max > 0.05 + 1e-9);
-        let gap = (class - template).abs() > TOLERANCE * class.abs().max(1.);
-        assert_eq!(gap, past_curve, "at {length} m, {velocity} m/s");
-        gaps += usize::from(gap);
+        gaps += usize::from((class - template).abs() > TOLERANCE * class.abs().max(1.));
     }
-    assert_eq!(gaps, 10);
+    assert_eq!(text.lines().count(), 65);
     eprintln!(
-        "{} forces, largest relative error {worst:e}; {gaps} past the class stop curve",
+        "{} forces, largest relative error {worst:e}; the C++ template differs at {gaps} samples",
         text.lines().count()
     );
 }
