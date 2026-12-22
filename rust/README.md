@@ -5652,7 +5652,9 @@ const mesh = hexa.mesh([0, 0, -9.81]);                                          
 (logarithmic) strain with J2, Drucker-Prager or Drucker-Prager-cap plasticity in principal stress space
 (`plasticity::hencky`). As in Chrono, every force evaluation performs the return mapping of each Gauss point from its
 stored state and stores the result, so a Newton iteration that evaluates forces several times in one step also advances
-the plastic state; a failed evaluation leaves the state unchanged. `plasticState`, `checkpoint` and `restore` read and
+the plastic state; a failed evaluation of an element leaves its state unchanged, and a failed step of the Wasm mesh
+restores the whole mesh. The native `Mesh` steps (`solve_static_linear`, `step_chrono_implicit`) do not: their force
+evaluation stores the plastic state before the assembly or the solve can fail. `plasticState`, `checkpoint` and `restore` read and
 write the plastic state (`SaveInternalState` / `LoadInternalState`); `mesh.addElement(nodes, spec, formulation)` takes the
 same formulation. The Jacobian uses the elastic material matrix, as the
 compiled C++ does. The Hencky branch measures strain from the box of the element dimensions, not from the reference
