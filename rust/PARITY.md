@@ -664,7 +664,7 @@ Paths in this and the following table are under `src`.
 | chrono_modal | Partial P1 | Solvers | `modal`, `cms`, `ffrf`, `components.rs`, `modal_ffrf.rs`, `modal_eigen` ([problem scaling and rigid-body modes](tests/modal_rigid.rs), [Krylov-Schur modes](tests/modal_krylov.rs), [damped modes](tests/modal_damped.rs), [Lanczos modes](tests/modal_lanczos.rs)) | Add the generic (A, B) solvers, then the `ChCmsAssembly` options. Compare coupled reduced components with the full slewing beam. |
 | chrono_fsi/sph | Partial P1 | Continuum | `fluid`, `fsi`, `flex`, `sph`, `sph_kernels.rs`, `sph_crm.rs`, `sph_boundary.rs`, `fluid_periodic.rs`, `fluid_piston.rs` | Compare full-size waves and flexible coupling against CUDA. Check incompressible flow and impulse conservation. Calc_Shifting_D, the density re-initialisation and the corrected operators of the fluid path still lack values from the upstream functions. Implicit SPH, Verlet integration, active domains, the inlet boundary and the cylinder, cone and cable markers are missing. The fluid solver builds its wall ghosts from the same weighted sums as the Adami kernels (`sph::boundary::AdamiSums`). |
 | chrono_fsi/tdpf | Partial P2 | Continuum | `tdpf::Heave` and `tdpf_heave.rs` cover single-axis response with radiation memory. | Compare irregular waves, multiple headings and full six-axis motion. |
-| chrono_dem | Partial P1 | Continuum | `dem`, `dem_units.rs`, `dem_history.rs`, `dem_meshes.rs`, `dem_mesh_rolling.rs`, `webgpu.cjs`, [native GPU](gpu/tests/dem.rs) | Replace the all-pairs GPU contact loop and dense shear history with a cell broadphase, then compare mesh spin decay against a device run with multiple simultaneous contacts. |
+| chrono_dem | Partial P1 | Continuum | `dem`, `dem_units.rs`, `dem_history.rs`, `dem_meshes.rs`, `dem_mesh_rolling.rs`, `webgpu.cjs`, [native GPU](gpu/tests/dem.rs) | Port the height and abscissa occupancy queries, contact lists and boundary enable, offset and rotation functions, then compare mesh spin decay against a device run with multiple simultaneous contacts. |
 | chrono_peridynamics | Partial P1 | Continuum | `peridynamics`, `bond_energy.rs`, `peri_linear.rs`, `fragment_contact.rs` and `peri_fracture.rs` | Compare the full fracture demo with friction and persistent manifolds on a floor. |
 | chrono_sensor | Partial P1 | Geometry | `sensor`, `camera`, `lidar`, `radar`, `depth_camera.rs`, `radar_process.rs`, `lidar_window.rs` | Compare CPU occlusion and timing against OptiX with the same moving meshes and near clipping. |
 
@@ -6211,6 +6211,20 @@ spins differed from the CPU solver by at most 3.1 × 10⁻⁶ and loads by at mo
 recording](gpu/tests/dem-browser.csv) from the same NVIDIA GPU differed by at
 most 7.5 × 10⁻⁹ in motion and 1.2 × 10⁻⁷ in loads. There is no comparison with
 the CUDA solvers.
+
+The granular kernel bins grains in a hash grid with cells of 1.001
+diameters and keeps one shear spring per partner, up to the twelve of
+`MAX_SPHERES_TOUCHED_BY_SPHERE`. A thirteenth partner fails the step, where
+CUDA aborts. On Mesa llvmpipe (LLVM 20.1.2, four threads) a step took 1.8 ms
+for 4,096 grains and 14.3 ms for 32,768. A packed lattice of 4,096 grains with
+multi-step friction differed from the CPU solver after 64 steps by 1.5 × 10⁻⁶
+m, 1.5 × 10⁻⁴ m/s and 6.1 × 10⁻⁴ rad/s, from the f32 resolution of
+positions against 5 mm overlaps. Positions are stored relative to the centre
+of a box away from the origin, in place of the integer subdomain positions of
+CUDA: the same lattice differed by 1.0 × 10⁻⁵ at every offset up to 65 km,
+against 0.31 at 65 km with absolute f32 positions. The
+[audits](audits/ChDemSMC.cuh.tsv) list each kernel of `ChDemSMC.cuh` and
+`ChDemHelpers.cuh` with its CPU and WGSL counterpart.
 
 ## Middleware and exports
 

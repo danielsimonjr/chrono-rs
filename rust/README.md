@@ -2219,6 +2219,16 @@ that C++ reads back. Zero gravity and positions outside the box are
 rejected. `compiledQuirks` takes the wall compliance of the material law
 from the Poisson ratio of the spheres, as the compiled base class does.
 
+### Granular solver on WebGPU
+
+The WebGPU backend of `createDem` and `chrono_gpu::dem::Dem` bin the grains
+in a hash grid each step, so the cost grows linearly with the grain count.
+A grain keeps one tangential spring per partner, up to twelve partners as
+in the C++ solver; a step in which a grain touches more fails and leaves
+the state unchanged. A box away from the world origin is simulated
+relative to its centre, so f32 positions resolve the box size, not the
+distance from the origin.
+
 ### Matrix diagnostics and settings
 
 `SystemDescriptor::diagnostic` produces Chrono-compatible text. In

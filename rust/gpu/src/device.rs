@@ -111,6 +111,7 @@ impl From<DeviceError> for Error {
             DeviceError::Step => Self::InvalidInput("DEM step duration or count"),
             DeviceError::History => Self::TooLarge("DEM shear history above 64 MiB"),
             DeviceError::NonFinite => Self::NonFinite,
+            DeviceError::Crowded => Self::TooLarge("more than 12 DEM grains touching one grain"),
         }
     }
 }

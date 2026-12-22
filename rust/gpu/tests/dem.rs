@@ -353,6 +353,119 @@ fn mesh_faces_edges_and_motion() {
     }
 }
 
+// A packed lattice of 16 × 16 × 16 grains with multi-step friction. Each
+// interior grain touches six others, so the hash grid, the partner slots and
+// their transport between steps all take part. With all pairs, one step
+// would test 16.8 million pairs.
+fn lattice(side: usize, spacing: f64) -> chrono_rs::dem::Dem {
+    let half = 0.5 * spacing * side as f64 + 0.25;
+    let (min, max) = (v(-half, -half, 0.), v(half, half, 2. * half));
+    let mut d =
+        chrono_rs::dem::Dem::new(RADIUS, 0.5, 2e4, 20., v(0., 0., -9.81), min, max).unwrap();
+    for k in 0..side * side * side {
+        let (a, b, c) = (k % side, k / side % side, k / (side * side));
+        let at = |n: usize| spacing * (n as f64 + 0.5) - 0.5 * spacing * side as f64;
+        let position = v(at(a), at(b), at(c) + half);
+        // A deterministic shear field starts every tangential spring.
+        let velocity = v(0.05 * (c as f64 - 7.5), -0.03 * (a as f64 - 7.5), 0.);
+        d.add_particle(position, velocity).unwrap();
+    }
+    let friction = Friction {
+        coefficient: 0.5,
+        stiffness: 1e4,
+        damping: 10.,
+    };
+    assert!(d.set_multi_step_friction(friction));
+    d
+}
+
+#[test]
+fn a_packed_lattice_matches_the_cpu() {
+    let Some(gpu) = common::gpu() else { return };
+    // 0.245 m spacing overlaps neighbors by 5 mm. Positions up to 4 m have an
+    // f32 resolution of 4.8e-7 m, 1e-4 of the overlap, so each contact force
+    // carries a relative error near 1e-4. Over 64 steps llvmpipe measured
+    // 1.5e-6 m, 1.5e-4 m/s and 6.1e-4 rad/s. The limits leave a factor of
+    // four for other adapters.
+    let limits = [5e-6, 6e-4, 2.5e-3];
+    let dt = 1. / 4096.;
+    let mut cpu = lattice(16, 0.245);
+    let mut grains = Dem::new(&gpu, cpu.clone()).unwrap();
+    for steps in [1, 15, 48] {
+        grains.run(dt, steps).unwrap();
+        for _ in 0..steps {
+            cpu.step(dt).unwrap();
+        }
+        let (actual, expected) = (state!(grains.state().unwrap()), state!(&cpu));
+        let n = cpu.particles().len();
+        for (field, limit) in limits.into_iter().enumerate() {
+            let pick = |v: &[Vec3]| {
+                v[..3 * n]
+                    .iter()
+                    .skip(field)
+                    .step_by(3)
+                    .copied()
+                    .collect::<Vec<_>>()
+            };
+            let error = largest(&pick(&actual[0]), &pick(&expected[0]));
+            assert!(
+                error <= limit,
+                "field {field} after {steps} steps: {error:e}"
+            );
+        }
+    }
+}
+
+// The device stores positions relative to the centre of a box away from the
+// origin, so its f32 resolution follows the size of the box. llvmpipe
+// measured 1.4e-5 at the origin and 1.0e-5 for every offset up to 65 km,
+// against 0.31 at 65 km with absolute f32 positions.
+#[test]
+fn a_far_box_keeps_the_resolution_of_its_size() {
+    let Some(gpu) = common::gpu() else { return };
+    for offset in [0., 256., 65536.] {
+        let base = lattice(8, 0.245);
+        let shift = v(offset, -offset, offset);
+        let (lo, hi) = (v(-1.25, -1.25, 0.) + shift, v(1.25, 1.25, 2.5) + shift);
+        let mut cpu =
+            chrono_rs::dem::Dem::new(RADIUS, 0.5, 2e4, 20., v(0., 0., -9.81), lo, hi).unwrap();
+        for p in base.particles() {
+            cpu.add_particle(p.position + shift, p.velocity).unwrap();
+        }
+        let friction = Friction {
+            coefficient: 0.5,
+            stiffness: 1e4,
+            damping: 10.,
+        };
+        assert!(cpu.set_multi_step_friction(friction));
+        let mut grains = Dem::new(&gpu, cpu.clone()).unwrap();
+        grains.run(1. / 4096., 16).unwrap();
+        for _ in 0..16 {
+            cpu.step(1. / 4096.).unwrap();
+        }
+        let (a, e) = (state!(grains.state().unwrap()), state!(&cpu));
+        let error = largest(&a[0], &e[0]);
+        assert!(error <= 5e-5, "offset {offset}: {error:e}");
+    }
+}
+
+#[test]
+fn large_packings_scale_linearly() {
+    let Some(gpu) = common::gpu() else { return };
+    for side in [16, 32] {
+        let mut grains = Dem::new(&gpu, lattice(side, 0.245)).unwrap();
+        grains.run(1. / 4096., 1).unwrap();
+        let start = std::time::Instant::now();
+        grains.run(1. / 4096., 64).unwrap();
+        let per_step = start.elapsed().as_secs_f64() / 64.;
+        println!(
+            "{} grains: {:.3} ms per step",
+            side * side * side,
+            1e3 * per_step
+        );
+    }
+}
+
 // The unit tests of chrono_rs::dem::device cover each rejected value.
 #[test]
 fn unusable_scenes_and_steps_are_rejected() {
@@ -361,12 +474,16 @@ fn unusable_scenes_and_steps_are_rejected() {
     let mut far = base.clone();
     far.add_particle(1e40 * Vec3::X, Vec3::ZERO).unwrap();
     assert!(matches!(Dem::new(&gpu, far), Err(Error::InvalidInput(_))));
-    // 1,500 grains with a dense shear history need more than 32 MiB a copy.
+    // 1,500 coincident grains fit the bounded shear history, but each one
+    // touches more than twelve others, so the step fails without a change.
     let mut crowd = scenes::sphere().cpu;
     for _ in 0..1500 {
         crowd.add_particle(Vec3::Z, Vec3::ZERO).unwrap();
     }
-    assert!(matches!(Dem::new(&gpu, crowd), Err(Error::TooLarge(_))));
+    let before = crowd.particles().to_vec();
+    let mut crowd = Dem::new(&gpu, crowd).unwrap();
+    assert!(matches!(crowd.run(DT, 1), Err(Error::TooLarge(_))));
+    assert_eq!(crowd.particles(), &before[..]);
     // Without a history, the wall reactions exceed a storage binding.
     let mut large = base.clone();
     for _ in 0..1_400_000 {

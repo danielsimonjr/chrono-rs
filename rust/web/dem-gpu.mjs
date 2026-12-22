@@ -19,7 +19,7 @@ export async function gpuSolver(host, providedDevice) {
     }
     try {
         const { limits, queue } = device;
-        const binding = Math.max(layout.state, layout.walls, layout.history);
+        const binding = Math.max(layout.state, layout.walls, layout.history, layout.grid);
         if (binding > limits.maxStorageBufferBindingSize
             || Math.max(binding, layout.readback) > limits.maxBufferSize
             || layout.groups > limits.maxComputeWorkgroupsPerDimension) {
@@ -32,18 +32,25 @@ export async function gpuSolver(host, providedDevice) {
             entries: entries.map(([binding, buffer]) => ({ binding, resource: { buffer } })),
         });
         const pipeline = await build("main");
+        const cellPipelines = await Promise.all(["countCells", "scanCells", "fillCells"].map(build));
         const spherePipeline = layout.prefix > layout.spheres ? await build("updateSpheres") : null;
         const usage = GPUBufferUsage, storage = usage.STORAGE | usage.COPY_DST | usage.COPY_SRC;
         const states = [0, 1].map(() => allocate(layout.state, storage));
         const parameters = allocate(layout.parameters, usage.UNIFORM | usage.COPY_DST);
         const walls = allocate(layout.walls, storage);
         const readback = allocate(layout.readback, usage.MAP_READ | usage.COPY_DST);
+        // A new buffer is zero, which is the state that main leaves behind.
+        const grid = allocate(layout.grid, storage);
         // Only the committed copy matters before the first run.
         const histories = Array.from({ length: layout.histories }, () => allocate(layout.history, storage));
         for (const copy of histories) queue.writeBuffer(copy, 0, history);
         queue.writeBuffer(walls, layout.triangles, triangles);
         const bindings = histories.map(copy => states.map((state, i) => bind(pipeline,
-            [[0, state], [1, states[1 - i]], [2, parameters], [3, copy], [4, walls]])));
+            [[0, state], [1, states[1 - i]], [2, parameters], [3, copy], [4, walls], [5, grid]])));
+        // scanCells takes only the number of grains from the state and does
+        // not read the parameters.
+        const cellBindings = cellPipelines.map((cells, k) => states.map(state =>
+            bind(cells, k === 1 ? [[0, state], [5, grid]] : [[0, state], [2, parameters], [5, grid]])));
         // The shader takes only the number of grains from the state.
         const sphereBindings = spherePipeline && bind(spherePipeline, [[0, states[0]], [2, parameters], [4, walls]]);
 
@@ -71,6 +78,11 @@ export async function gpuSolver(host, providedDevice) {
                 }
                 if (start === 0) updateSpheres();
                 for (let i = start; i < end; i++) {
+                    cellPipelines.forEach((cells, k) => {
+                        pass.setPipeline(cells);
+                        pass.setBindGroup(0, cellBindings[k][i % 2]);
+                        pass.dispatchWorkgroups(k === 1 ? 1 : layout.groups);
+                    });
                     pass.setPipeline(pipeline);
                     pass.setBindGroup(0, bindings[trial][i % 2]);
                     pass.dispatchWorkgroups(layout.groups);

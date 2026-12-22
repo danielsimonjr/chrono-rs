@@ -10,7 +10,8 @@
 //! 1. writes the four parts of a [Batch],
 //! 2. with multi-step friction, copies the committed history to the other copy,
 //! 3. dispatches `updateSpheres` once if there are boundary spheres,
-//! 4. dispatches `main` for each step, followed by `updateSpheres`,
+//! 4. for each step dispatches `countCells`, `scanCells` (one workgroup),
+//!    `fillCells` and `main`, followed by `updateSpheres`,
 //! 5. reads the last state, the first [Layout::prefix] bytes of the wall
 //!    buffer and the mesh loads, and passes them to [Batch::finish].
 //!
@@ -21,7 +22,7 @@ use super::{
     Mesh, Particle, Plane, Vec3,
 };
 use crate::math::{Quatf, Vec3f};
-use std::{array::from_fn, fmt};
+use std::{array::from_fn, collections::BTreeMap, fmt};
 
 /// Steps in one batch.
 pub const MAX_STEPS: usize = 4096;
@@ -39,6 +40,13 @@ const PARAMETERS: usize = MESHES + 64 * MESH;
 // Contact tests in one submission. The operating system resets a GPU that
 // works on a submission for some seconds.
 const TESTS: usize = 1 << 27;
+// Grains that one grain can touch, MAX_SPHERES_TOUCHED_BY_SPHERE in
+// ChDemDefines.h. Each grain has one shear slot per partner.
+pub const MAX_PARTNERS: usize = 12;
+// Candidates per grain in the 27 cells of the broadphase, for the chunk size.
+const CANDIDATES: usize = 128;
+// A partner index plus one is stored in an f32.
+const MAX_GRAINS: usize = 1 << 24;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeviceError {
@@ -52,6 +60,8 @@ pub enum DeviceError {
     Step,
     /// The state or a load left the finite range during the batch.
     NonFinite,
+    /// More than [MAX_PARTNERS] grains touched one grain.
+    Crowded,
 }
 
 impl fmt::Display for DeviceError {
@@ -62,6 +72,7 @@ impl fmt::Display for DeviceError {
             Self::History => f.write_str("WebGPU multi-step DEM history exceeds 64 MiB"),
             Self::Step => f.write_str("Invalid DEM step count or duration"),
             Self::NonFinite => f.write_str("Nonfinite DEM result"),
+            Self::Crowded => write!(f, "More than {MAX_PARTNERS} DEM grains touch one grain"),
         }
     }
 }
@@ -93,15 +104,20 @@ pub struct Layout {
     pub samples: usize,
     /// The state, the prefix and the mesh loads.
     pub readback: usize,
-    /// Workgroups of `main`.
+    /// Workgroups of `main`, `countCells` and `fillCells`.
     pub groups: usize,
     /// The most steps in one submission.
     pub chunk: usize,
+    /// The broadphase buffer, binding 5: the counts and starts of a hash
+    /// table of [Layout::cells] cells and the sorted grains. A driver zeroes
+    /// it once at creation.
+    pub grid: usize,
+    pub cells: usize,
 }
 
 impl Layout {
     /// The fields in order, for a caller outside Rust.
-    pub fn values(self) -> [usize; 13] {
+    pub fn values(self) -> [usize; 15] {
         [
             self.state,
             self.parameters,
@@ -116,6 +132,8 @@ impl Layout {
             self.readback,
             self.groups,
             self.chunk,
+            self.grid,
+            self.cells,
         ]
     }
 }
@@ -145,12 +163,13 @@ pub struct Batch {
     cylinders: Vec<Cylinder>,
     cones: Vec<Cone>,
     time: f64,
+    origin: Vec3,
 }
 
 impl Setup {
     pub fn new(dem: &Dem) -> Result<Self, DeviceError> {
         let count = dem.particles.len();
-        if count == 0 {
+        if count == 0 || count > MAX_GRAINS {
             return Err(DeviceError::Size("particle count"));
         }
         let (spheres, meshes) = (dem.spheres.len(), dem.meshes.len());
@@ -179,7 +198,8 @@ impl Setup {
         let mesh_loads = prefix + 32 * count * spheres;
         let triangle_offset = mesh_loads + 32 * count * meshes;
         let samples = triangle_offset + 4 * triangles.len();
-        let tests = count * (count + triangles.len() / 12);
+        let tests = count * (CANDIDATES + triangles.len() / 12);
+        let cells = (2 * count).next_power_of_two().max(64);
         Ok(Self {
             layout: Layout {
                 state,
@@ -195,6 +215,8 @@ impl Setup {
                 readback: state + prefix + 32 * count * meshes,
                 groups: count.div_ceil(64),
                 chunk: (TESTS / tests).max(1),
+                grid: 4 * (2 * cells + 1 + count),
+                cells,
             },
             triangles,
             history: if multi {
@@ -232,6 +254,7 @@ impl Batch {
             cylinders: dem.cylinders.clone(),
             cones: dem.cones.clone(),
             time,
+            origin: dem.device_origin().ok_or(DeviceError::Range("box"))?,
         };
         for _ in 0..steps {
             batch.sample()?;
@@ -257,11 +280,11 @@ impl Batch {
             .chain(self.cylinders.iter().map(|c| c.center))
             .chain(self.cones.iter().map(|c| c.tip));
         for origin in origins {
-            let [x, y, z] = vector(origin).ok_or(DeviceError::NonFinite)?;
+            let [x, y, z] = vector(origin - self.origin).ok_or(DeviceError::NonFinite)?;
             self.samples.extend([x, y, z, 0.]);
         }
         for cone in &self.cones {
-            let [low, high] = clip(*cone).ok_or(DeviceError::NonFinite)?;
+            let [low, high] = clip(*cone, self.origin.z).ok_or(DeviceError::NonFinite)?;
             self.samples.extend([low, high, 0., 0.]);
         }
         Ok(())
@@ -286,6 +309,9 @@ impl Batch {
             spheres.as_chunks::<SPHERE>().0,
         );
         // The shader marks a failure in a fourth component.
+        if grains.iter().any(|p| p[3] == 2.) {
+            return Err(DeviceError::Crowded);
+        }
         if !readback.iter().all(|v| v.is_finite())
             || grains.iter().any(|p| p[3] != 0.)
             || spheres.iter().any(|s| s[3] != 0. || s[7] != 0.)
@@ -318,7 +344,7 @@ impl Batch {
             // A fixed grain keeps its f64 inputs.
             if !dem.fixed[i] {
                 dem.particles[i] = Particle {
-                    position: wide(p),
+                    position: wide(p) + self.origin,
                     velocity: wide(&p[4..]),
                 };
                 dem.spins[i] = wide(&p[8..]);
@@ -333,7 +359,7 @@ impl Batch {
         for (i, s) in spheres.iter().enumerate() {
             let sphere = &mut dem.spheres[i];
             if !sphere.fixed {
-                sphere.center = wide(s);
+                sphere.center = wide(s) + self.origin;
                 sphere.velocity = wide(&s[4..]);
                 sphere.angular_velocity = wide(&s[8..]);
             }
@@ -360,33 +386,44 @@ pub fn restore_history(dem: &mut Dem, data: &[f32]) -> Result<(), DeviceError> {
         return Err(DeviceError::NonFinite);
     }
     let keys = dem.history_keys();
-    dem.history = (data.as_chunks::<4>().0.iter().enumerate())
-        .filter(|(_, v)| v[..3] != [0.; 3])
-        .filter_map(|(k, v)| Some((keys(k / row, k % row)?, wide(v))))
-        .collect();
+    let mut history = BTreeMap::new();
+    for (k, v) in data.as_chunks::<4>().0.iter().enumerate() {
+        let (i, slot) = (k / row, k % row);
+        let key = if slot < MAX_PARTNERS {
+            // A pair has a slot of opposite sign in each grain. Keep the one
+            // of the lower index.
+            let partner = v[3] as usize;
+            if v[3] != partner as f32 || partner > count {
+                return Err(DeviceError::Size("history partner"));
+            }
+            (partner > i + 1).then(|| Contact::Pair(i, partner - 1))
+        } else {
+            keys(i, slot - MAX_PARTNERS)
+        };
+        if let Some(key) = key.filter(|_| v[..3] != [0.; 3]) {
+            history.insert(key, wide(v));
+        }
+    }
+    dem.history = history;
     Ok(())
 }
 
 impl Dem {
-    // Slots of one grain: the grains, box faces and planes, cylinders, cones
-    // (which have no friction), spheres and meshes.
+    // Slots of one grain: the partners, then the box faces and planes,
+    // cylinders, cones (which have no friction), spheres and meshes.
     fn history_row(&self) -> usize {
-        self.particles.len() + 6 + self.boundary_count()
+        MAX_PARTNERS + 6 + self.boundary_count()
     }
 
-    // The contact that owns a slot. A pair has two slots of opposite sign and
-    // its key belongs to the one of the first grain.
+    // The contact that owns a boundary slot, counted after the partners.
     fn history_keys(&self) -> impl Fn(usize, usize) -> Option<Contact> {
-        let count = self.particles.len();
-        let cylinders = count + 6 + self.planes.len();
+        let cylinders = 6 + self.planes.len();
         let cones = cylinders + self.cylinders.len();
         let spheres = cones + self.cones.len();
         let meshes = spheres + self.spheres.len();
         move |i, slot| {
-            if slot < count {
-                (i < slot).then_some(Contact::Pair(i, slot))
-            } else if slot < cylinders {
-                Some(Contact::Wall(i, slot - count))
+            if slot < cylinders {
+                Some(Contact::Wall(i, slot))
             } else if slot < cones {
                 Some(Contact::Cylinder(i, slot - cylinders))
             } else if slot < spheres {
@@ -397,6 +434,19 @@ impl Dem {
                 Some(Contact::Mesh(i, slot - meshes))
             }
         }
+    }
+
+    // The device stores positions relative to this point, so that the f32
+    // resolution follows the size of the box, not its distance from the
+    // world origin. A box that contains the world origin keeps it. Otherwise
+    // the point is the centre of the box rounded to f32, which makes the
+    // conversion of an f32 position back to f64 exact in most cases.
+    fn device_origin(&self) -> Option<Vec3> {
+        let inside = (0..3).all(|k| self.min[k] <= 0. && self.max[k] >= 0.);
+        if inside {
+            return Some(Vec3::ZERO);
+        }
+        vector(0.5 * self.min + 0.5 * self.max).map(|c| wide(&c))
     }
 
     fn coefficient(&self) -> f64 {
@@ -412,17 +462,33 @@ impl Dem {
         let (count, row) = (self.particles.len(), self.history_row());
         let keys = self.history_keys();
         let mut data = vec![0f32; 4 * count * row];
+        let mut partners = vec![0usize; count];
+        let shear = |v: Vec3| vector(v).ok_or(DeviceError::Range("shear history"));
+        // Pairs in key order fill the slots of each grain by partner index.
+        for (&key, &v) in &self.history {
+            let Contact::Pair(i, j) = key else { continue };
+            let v = shear(v)?;
+            for (a, b, sign) in [(i, j, 1f32), (j, i, -1f32)] {
+                let slot = partners[a];
+                if slot == MAX_PARTNERS {
+                    return Err(DeviceError::Crowded);
+                }
+                partners[a] += 1;
+                let k = 4 * (a * row + slot);
+                data[k..k + 4].copy_from_slice(&[
+                    sign * v[0],
+                    sign * v[1],
+                    sign * v[2],
+                    (b + 1) as f32,
+                ]);
+            }
+        }
         for i in 0..count {
-            for slot in 0..row {
+            for slot in 0..row - MAX_PARTNERS {
                 let Some(key) = keys(i, slot) else { continue };
-                if let Some(&shear) = self.history.get(&key) {
-                    let v = vector(shear).ok_or(DeviceError::Range("shear history"))?;
-                    let k = 4 * (i * row + slot);
-                    data[k..k + 3].copy_from_slice(&v);
-                    if let Contact::Pair(i, j) = key {
-                        let k = 4 * (j * row + i);
-                        data[k..k + 3].copy_from_slice(&v.map(|x| -x));
-                    }
+                if let Some(&v) = self.history.get(&key) {
+                    let k = 4 * (i * row + MAX_PARTNERS + slot);
+                    data[k..k + 3].copy_from_slice(&shear(v)?);
                 }
             }
         }
@@ -432,11 +498,12 @@ impl Dem {
     // The f32 state came from the device, so this conversion is exact for
     // every grain that moved there.
     fn pack_state(&self) -> Result<Vec<f32>, DeviceError> {
+        let origin = self.device_origin().ok_or(DeviceError::Range("box"))?;
         let mut data = Vec::with_capacity(PARTICLE * self.particles.len());
         for (i, p) in self.particles.iter().enumerate() {
             let previous = self.previous.get(i).copied().unwrap_or_default();
             for (v, w) in [
-                (p.position, 0.),
+                (p.position - origin, 0.),
                 (p.velocity, f32::from(self.fixed[i])),
                 (self.spins[i], 0.),
                 (previous.linear, 0.),
@@ -450,10 +517,11 @@ impl Dem {
     }
 
     fn pack_spheres(&self) -> Result<Vec<f32>, DeviceError> {
+        let origin = self.device_origin().ok_or(DeviceError::Range("box"))?;
         let mut data = Vec::with_capacity(SPHERE * self.spheres.len());
         for (i, s) in self.spheres.iter().enumerate() {
             for v in [
-                s.center,
+                s.center - origin,
                 s.velocity,
                 s.angular_velocity,
                 self.sphere_forces[i],
@@ -479,7 +547,8 @@ impl Dem {
         let grain = grain().ok_or(DeviceError::Range("radius, mass, stiffness or damping"))?;
         let radius = grain[0];
         let bounds = || {
-            let (low, high) = (vector(self.min)?, vector(self.max)?);
+            let origin = self.device_origin()?;
+            let (low, high) = (vector(self.min - origin)?, vector(self.max - origin)?);
             let fits = (0..3).all(|i| high[i] - low[i] >= 2. * radius);
             fits.then_some((low, high))
         };
@@ -546,10 +615,11 @@ impl Dem {
             .ok_or(DeviceError::Range("boundary"))?;
         data[BOUNDARIES..BOUNDARIES + shapes.len()].copy_from_slice(&shapes);
 
+        let origin = self.device_origin().ok_or(DeviceError::Range("box"))?;
         let mut faces = 0;
         for (i, mesh) in self.meshes.iter().enumerate() {
             let k = MESHES + i * MESH;
-            let packed = self.pack_mesh(mesh, faces);
+            let packed = self.pack_mesh(mesh, faces, origin);
             data[k..k + MESH].copy_from_slice(&packed.ok_or(DeviceError::Range("mesh"))?);
             faces += mesh.surface.faces().len();
         }
@@ -560,6 +630,7 @@ impl Dem {
     }
 
     fn pack_boundaries(&self) -> Option<Vec<f32>> {
+        let origin = self.device_origin()?;
         let mut data = Vec::new();
         let mut put = |shape: [f32; 4], velocity: Vec3| -> Option<()> {
             let [x, y, z] = vector(velocity)?;
@@ -568,18 +639,18 @@ impl Dem {
             Some(())
         };
         for p in &self.planes {
-            vector(p.position)?;
+            vector(p.position - origin)?;
             let [x, y, z] = vector(p.normal)?;
             put([x, y, z, narrow(p.spin)?], p.velocity)?;
         }
         for c in &self.cylinders {
-            vector(c.center)?;
+            vector(c.center - origin)?;
             let sign = if c.outward { 1. } else { -1. };
             put([positive(c.radius)?, sign, 0., narrow(c.spin)?], c.velocity)?;
         }
         for c in &self.cones {
-            vector(c.tip)?;
-            clip(*c)?;
+            vector(c.tip - origin)?;
+            clip(*c, origin.z)?;
             positive(c.slope.abs())?;
             // Radial and vertical components of the unit normal. The
             // orientation reverses only the spring, never the damping.
@@ -614,8 +685,8 @@ impl Dem {
         Some(data)
     }
 
-    fn pack_mesh(&self, mesh: &Mesh, start: usize) -> Option<[f32; MESH]> {
-        let [x, y, z] = vector(mesh.frame.position)?;
+    fn pack_mesh(&self, mesh: &Mesh, start: usize, origin: Vec3) -> Option<[f32; MESH]> {
+        let [x, y, z] = vector(mesh.frame.position - origin)?;
         let Quatf([qw, qx, qy, qz]) = mesh.frame.rotation.into();
         let [u, v, w] = vector(mesh.velocity)?;
         let [a, b, c] = vector(mesh.angular_velocity)?;
@@ -670,8 +741,8 @@ fn wide(v: &[f32]) -> Vec3 {
     Vec3f([v[0], v[1], v[2]]).into()
 }
 
-fn clip(cone: Cone) -> Option<[f32; 2]> {
-    let (low, high) = (narrow(cone.hmin)?, narrow(cone.hmax)?);
+fn clip(cone: Cone, origin: f64) -> Option<[f32; 2]> {
+    let (low, high) = (narrow(cone.hmin - origin)?, narrow(cone.hmax - origin)?);
     (low < high).then_some([low, high])
 }
 
@@ -835,9 +906,11 @@ mod tests {
             assert!(before.contains_key(&key), "{key:?}");
         }
         let data = Setup::new(&d).unwrap().history;
-        // The second grain of a pair has the opposite spring.
-        let (pair, opposite) = (4, 4 * d.history_row());
+        // Each grain of a pair holds the spring in its first partner slot,
+        // with opposite signs and the partner index plus one.
+        let (pair, opposite) = (0, 4 * d.history_row());
         assert_ne!(data[pair..pair + 3], [0.; 3]);
+        assert_eq!([data[pair + 3], data[opposite + 3]], [2., 1.]);
         for k in 0..3 {
             assert_eq!(data[pair + k], -data[opposite + k]);
         }
@@ -880,11 +953,21 @@ mod tests {
         }
         let empty = Dem::new(1., 2., 100., 4., Vec3::Z, -CORNER, CORNER).unwrap();
         assert!(Setup::new(&empty).is_err());
+        // The history grows linearly: 100,000 grains need more than 32 MiB.
         let mut crowd = good.clone();
-        for _ in 0..1500 {
+        for _ in 0..100_000 {
             crowd.add_particle(Vec3::ZERO, Vec3::ZERO).unwrap();
         }
         assert_eq!(Setup::new(&crowd).unwrap_err(), DeviceError::History);
+        // A CPU history with more partners than slots cannot move.
+        let mut busy = good.clone();
+        for j in 0..13 {
+            busy.add_particle(Vec3::new(0.01 * j as f64, 0., 0.), Vec3::ZERO)
+                .unwrap();
+            let partner = busy.particles.len() - 1;
+            busy.history.insert(Contact::Pair(0, partner), Vec3::X);
+        }
+        assert_eq!(Setup::new(&busy).unwrap_err(), DeviceError::Crowded);
         // A material law without friction needs no history.
         let hard = Material {
             young: 1e6,

@@ -8989,9 +8989,9 @@ function demHost(wasm) {
         setup() {
             const count = accept(wasm.dem_device_setup?.());
             const [state, parameters, history, histories, walls, spheres, prefix, meshLoads,
-                triangles, samples, readback, groups, chunk] = geometryResult(wasm, count);
+                triangles, samples, readback, groups, chunk, grid, cells] = geometryResult(wasm, count);
             layout = { state, parameters, history, histories, walls, spheres, prefix, meshLoads,
-                triangles, samples, readback, groups, chunk };
+                triangles, samples, readback, groups, chunk, grid, cells };
             const size = samples - triangles;
             const total = size + (histories === 2 ? history : 0);
             const [faces, shear] = total ? parts(total, size) : [new Uint8Array(), new Uint8Array()];
