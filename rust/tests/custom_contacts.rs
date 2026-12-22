@@ -137,3 +137,15 @@ fn chrono_bb_solves_contact_free_steps() {
     assert_eq!(stats.iterations, 1);
     assert!(!stats.converged);
 }
+
+// One step with 16,384 custom contacts stays near 31 MiB (about 1.6 KiB per contact); a
+// longer list is refused before it is copied, so one call stays below 96 MiB.
+#[test]
+fn custom_contacts_are_limited_to_16384() {
+    use chrono_rs::joints::Solver;
+    let (mut world, hit) = resting(Solver::ChronoBb);
+    assert!(world.set_custom_contacts(&vec![hit; 16_384]));
+    assert_eq!(world.custom_contacts().len(), 16_384);
+    assert!(!world.set_custom_contacts(&vec![hit; 16_385]));
+    assert_eq!(world.custom_contacts().len(), 16_384);
+}

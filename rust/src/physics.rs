@@ -1305,9 +1305,10 @@ impl System {
     /// in Chrono, the broadphase and narrowphase callbacks and the filters of
     /// [Self::step_filtered] do not see them. An accepted step clears them; a failed
     /// step keeps them. A checkpoint does not store them. Returns false, with the
-    /// pending list unchanged, for an invalid contact or more than 1,048,576 contacts.
+    /// pending list unchanged, for an invalid contact or more than 16,384 contacts (a
+    /// step takes about 1.6 KiB per contact).
     pub fn set_custom_contacts(&mut self, hits: &[Hit]) -> bool {
-        const MAX: usize = 1 << 20;
+        const MAX: usize = 16_384;
         let n = self.bodies.len();
         let valid = hits.len() <= MAX
             && hits.iter().all(|h| {
