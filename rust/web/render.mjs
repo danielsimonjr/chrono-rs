@@ -161,13 +161,24 @@ export async function createRenderScene(source) {
             check(wasm.render_particles(object));
         },
         /** Pack one image and return its clear color. */
-        pack({ width, height, camera, background = [.1, .2, .3], sun = {}, shadowMaps = {}, lights = [], decode = true }) {
+        pack({ width, height, input, camera, background = [.1, .2, .3], sun = {}, shadowMaps = {}, lights = [], decode = true }) {
             const { intensity = 1, azimuth = .75 * Math.PI, elevation = .25 * Math.PI, yUp = false, shadows = false } = sun || {};
             const { cascades = 4, size = 2048, bias = .002, distance = 500 } = shadowMaps;
-            write(cameraOf(camera), vector(background), [intensity, azimuth, elevation, yUp, shadows].map(Number),
+            if (input) write(input);
+            else write(cameraOf(camera), vector(background), [intensity, azimuth, elevation, yUp, shadows].map(Number),
                 [cascades, size, bias, distance, Number(decode), Number(!!sun)], lights.flatMap(lightOf));
             check(wasm.render_pack(width, height));
             return Array.from(read(4));
+        },
+        /**
+         * Replace the scene by an example of layout.gallery. The result is the settings for pack
+         * and render.
+         */
+        gallery(name, width, height) {
+            const count = wasm.render_gallery(layout.gallery.indexOf(name), width, height);
+            check(count);
+            flags.clear();
+            return { width, height, input: read(count) };
         },
         /** Pixel position and distance along the view for each point. NaN marks a point behind the camera. */
         project(camera, points, width, height) {

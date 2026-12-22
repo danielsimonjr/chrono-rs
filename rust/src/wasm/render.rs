@@ -5,6 +5,7 @@ use crate::{
     color::Color,
     math::{Frame, Vec3},
     render::{
+        gallery,
         scene::{Draw, Map, Object, Pipeline, Shading, INSTANCE_FLOATS, MAPS, MATERIAL_FLOATS},
         shapes::{Barrel, Geometry, Segments},
         view::{Shadows, VIEW_FLOATS},
@@ -76,9 +77,10 @@ pub extern "C" fn render_bytes(length: usize) -> *mut u8 {
 #[no_mangle]
 pub extern "C" fn render_layout() -> usize {
     let mut text = format!(
-        "{{\"instanceFloats\":{INSTANCE_FLOATS},\"materialFloats\":{MATERIAL_FLOATS},\
+        "{{\"gallery\":{:?},\"instanceFloats\":{INSTANCE_FLOATS},\"materialFloats\":{MATERIAL_FLOATS},\
          \"viewFloats\":{VIEW_FLOATS},\"attributes\":[[0,3],[3,3],[6,2],[8,4]],\"maps\":{MAPS},\
-         \"pipelines\":["
+         \"pipelines\":[",
+        gallery::NAMES
     );
     for (i, pipeline) in Pipeline::ALL.into_iter().enumerate() {
         let s = pipeline.state();
@@ -509,8 +511,86 @@ pub extern "C" fn render_pack(width: u32, height: u32) -> bool {
     })
 }
 
+/// Load an example scene by its index. The output is the input of `render_pack` for its view.
+#[no_mangle]
+pub extern "C" fn render_gallery(index: usize, width: u32, height: u32) -> usize {
+    with(|state, data| {
+        data.clear();
+        let name = gallery::NAMES.get(index);
+        let Some((scene, view)) = name.and_then(|name| gallery::build(name, [width, height]))
+        else {
+            return 0;
+        };
+        *state = State {
+            scene,
+            ..State::default()
+        };
+        view_input(&view, data);
+        data.len()
+    })
+}
+
+fn view_input(view: &View, data: &mut Vec<f64>) {
+    let xyz = |v: Vec3| [v.x, v.y, v.z];
+    let c = view.camera;
+    data.extend([c.eye, c.target, c.up].into_iter().flat_map(xyz));
+    data.extend(match c.lens {
+        Lens::Perspective { fov_y_deg } => [0., fov_y_deg],
+        Lens::Orthographic { height } => [1., height],
+    });
+    data.extend([c.near, c.far]);
+    data.extend([view.background.r, view.background.g, view.background.b].map(f64::from));
+    // The list below holds all lights, so there is no separate sun.
+    data.extend([0.; 5]);
+    let s = view.shadows;
+    data.extend([s.cascades as f64, f64::from(s.size), s.bias, s.distance]);
+    data.extend([f64::from(view.decode), 0.]);
+    for light in &view.lights {
+        let head = |kind: f64, color: [f32; 3], intensity: f32| {
+            let [r, g, b] = color.map(f64::from);
+            [kind, r, g, b, f64::from(intensity)]
+        };
+        let (head, place, direction, tail) = match *light {
+            Light::Ambient { color, intensity } => {
+                (head(0., color, intensity), Vec3::ZERO, Vec3::ZERO, [0.; 2])
+            }
+            Light::Directional {
+                color,
+                intensity,
+                direction,
+                shadows,
+            } => {
+                let tail = [f64::from(shadows), 0.];
+                (head(1., color, intensity), direction, Vec3::ZERO, tail)
+            }
+            Light::Point {
+                color,
+                intensity,
+                position,
+            } => (head(2., color, intensity), position, Vec3::ZERO, [0.; 2]),
+            Light::Spot {
+                color,
+                intensity,
+                position,
+                direction,
+                inner,
+                outer,
+            } => {
+                let tail = [inner, outer];
+                (head(3., color, intensity), position, direction, tail)
+            }
+        };
+        data.extend(head);
+        data.extend(xyz(place));
+        data.extend(xyz(direction));
+        data.extend(tail);
+        data.push(0.);
+    }
+}
+
 /// Address of a buffer: 0 view, 1 shadow views, 2 instances, 3 draws, 4 shadow draws,
-/// 5 materials, 6 vertices, 7 indices, 8 bytes. The output holds the number of its elements.
+/// 5 materials, 6 vertices, 7 indices, 8 bytes, 9 texture IDs of the materials. The output holds
+/// the number of its elements.
 #[no_mangle]
 pub extern "C" fn render_buffer(kind: usize) -> *const u8 {
     with(|state, data| {
@@ -535,6 +615,11 @@ pub extern "C" fn render_buffer(kind: usize) -> *const u8 {
             6 => part(data, state.scene.vertices()),
             7 => part(data, state.scene.indices()),
             8 => part(data, &state.bytes),
+            9 => {
+                let maps = state.scene.materials().iter().flat_map(|m| m.maps);
+                state.words[3] = maps.map(|id| id.map_or(u32::MAX, |id| id as u32)).collect();
+                part(data, &state.words[3])
+            }
             _ => std::ptr::null(),
         }
     })

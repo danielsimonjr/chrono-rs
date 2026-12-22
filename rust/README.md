@@ -49,7 +49,7 @@ sh rust/package.sh --runtime dist-runtime
 node rust/tests/runtime.mjs dist-runtime
 ```
 
-Deploy the twelve files together. The entry point `chrono.mjs` imports `loads.mjs` and `image.mjs` at startup. `chrono-net.mjs` holds the network links of `createNetNode` and is not imported by `chrono.mjs`. Particle emission loads `emitter.mjs` on demand. Optional WebGPU acceleration uses `dem-gpu.mjs` and `dem-shader.mjs` for grains and `matrix-gpu.mjs` and `matrix-shader.mjs` for rectangular products. `render.mjs` holds the [display scenes](#display-scenes). Keep `chrono_rs.wasm` and `LICENSE` alongside the modules. Provide your own input files for simulations that load models.
+Deploy the fifteen files together. The entry point `chrono.mjs` imports `loads.mjs` and `image.mjs` at startup. `chrono-net.mjs` holds the network links of `createNetNode` and is not imported by `chrono.mjs`. Particle emission loads `emitter.mjs` on demand. Optional WebGPU acceleration uses `dem-gpu.mjs` and `dem-shader.mjs` for grains and `matrix-gpu.mjs` and `matrix-shader.mjs` for rectangular products. `render.mjs` holds the [display scenes](#display-scenes). `render-gpu.mjs` draws them with the shaders of `render-shader.mjs` and `render-glsl.mjs`. Keep `chrono_rs.wasm` and `LICENSE` alongside the modules. Provide your own input files for simulations that load models.
 
 With Playwright and Chromium installed, `node rust/tests/runtime-browser.cjs dist-runtime rust/README.md` runs the following browser example and checks the optional imports without a GPU. Set `CHROMIUM_PATH` to use a system Chromium.
 
@@ -2120,12 +2120,13 @@ GPU. Import the scene from `render.mjs`:
 
 ```js
 import { createRenderScene } from "./render.mjs";
+import { createRenderer } from "./render-gpu.mjs";
 const scene = await createRenderScene(module);
 const steel = scene.material({ diffuse: [.6, .6, .65], metallic: 1, roughness: .4 });
 const wheel = scene.shape("cylinder", [.3, .1], steel);
 scene.setObject(wheel, { pose: { position: [0, 0, .3], rotation: [1, 0, 0, 0] } });
-scene.pack({ width: 800, height: 600, camera: { eye: [2, -2, 1], target: [0, 0, 0] } });
-const instances = scene.buffer(2, Float32Array);
+const renderer = await createRenderer(scene, { canvas });
+renderer.render({ width: 800, height: 600, camera: { eye: [2, -2, 1], target: [0, 0, 0] } });
 ```
 
 - Use `shape` for boxes, spheres, ellipsoids, cylinders, capsules, cones, barrels and rounded
@@ -2133,13 +2134,24 @@ const instances = scene.buffer(2, Float32Array);
 - Use `mesh` for triangles and `lines` for segments. Add an `object` for each place of a mesh.
 - Use `setPoses` for the poses of a time step. A pose changes only the instance buffer.
 - Use `setParticles` to draw one object for each particle of a cloud.
+- `createRenderer` uses WebGPU, and WebGL2 where WebGPU is not available. `backend` selects one.
+  Without a `canvas`, `render(settings, { read: true })` gives the pixels of an offscreen image.
+- `samples: 4` smooths outlines. The default is one sample, as in Chrono.
+- Lights are `sun` and a list of ambient, directional, point and spot `lights`. `sun: { shadows: true }`
+  adds shadow maps.
+- `scene.gallery(name, width, height)` loads one of the examples in `scene.layout.gallery`.
 - `pack` writes the view uniform, the shadow views, the instances and the draw list. `buffer`
   returns them in place. Copy a buffer before the next call.
 - `project`, `ray` and `pick` convert between pixels and world points and find an object.
 - A camera far from the world origin keeps its precision: the packed positions are relative to a
   point near the camera.
 
-In Rust, use `chrono_rs::render`. The capsule has hemispheres at its ends for all sizes. The C++
+In Rust, use `chrono_rs::render` for the scene and `chrono_gpu::render::Renderer` for native images.
+Both browser back-ends and the native renderer run `rust/gpu/shaders/render.wgsl`. The material model
+follows the physically based and Phong shaders of `chrono_vsg`. To compare the back-ends, set
+`CHROMIUM_PATH` and run `node rust/tests/render-gpu.cjs dist-runtime`.
+
+The capsule has hemispheres at its ends for all sizes. The C++
 scales one unit capsule, so its ends are ellipsoids unless the length is two times the radius.
 
 ### Checkpoints, co-simulation and tracked motion

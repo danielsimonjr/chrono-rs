@@ -353,6 +353,7 @@ jobs:
           node rust/tests/irrlicht-window.cjs dist-runtime/chrono_rs.wasm dist-runtime
           node rust/tests/viewer.cjs dist
           node rust/tests/webgpu.cjs dist
+          node rust/tests/render-gpu.cjs dist-runtime
       - uses: actions/download-artifact@v4
         with:
           name: net-relay

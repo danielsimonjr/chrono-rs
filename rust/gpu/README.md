@@ -6,6 +6,7 @@
 | --- | --- | --- | --- | --- |
 | Rectangular matrix products | `shaders/matrix.wgsl` | `chrono_gpu::matrix::rectangular` | `rust/web/matrix-gpu.mjs` | `chrono_rs::multicore_math::Rectangular` |
 | Granular dynamics | `shaders/dem.wgsl` | `chrono_gpu::dem::Dem` | `rust/web/dem-gpu.mjs` | `chrono_rs::dem::Dem` |
+| Display scenes | `shaders/render.wgsl` | `chrono_gpu::render::Renderer` | `rust/web/render-gpu.mjs` | `chrono_rs::render::Scene` packs the buffers |
 
 ```rust,no_run
 use chrono_gpu::{dem::Dem, Gpu, Options};
@@ -44,6 +45,10 @@ The crate has its own workspace and lock file. The root workspace has no third-p
 6. Compare the native result with the CPU in `tests/<name>.rs`. State the tolerance and its reason.
 7. Add the browser comparison to a test that the `browser` job of the workflow runs.
 8. Add the generated module and the driver to `rust/package.sh`, `rust/tests/runtime.mjs` and `rust/README.md`.
+
+The shader of the display scenes also runs with WebGL2. `tests/glsl.rs` derives
+`rust/web/render-glsl.mjs` from it. After a change of the shader, run
+`CHRONO_WRITE_GLSL=1 cargo test --test glsl` and commit the result.
 
 ## Buffer layout
 
