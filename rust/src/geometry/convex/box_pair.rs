@@ -2,7 +2,13 @@
 //! is a rounded rectangle extruded over the sum of the axial spans.
 use super::{Contact, Cuboid, Cylinder, Frame, Vec3, EDGE_RADIUS, EPS};
 
-pub(super) fn aligned(cyl: Cylinder, a: Frame, cuboid: Cuboid, b: Frame) -> Option<Vec<Contact>> {
+pub(super) fn aligned(
+    cyl: Cylinder,
+    a: Frame,
+    cuboid: Cuboid,
+    b: Frame,
+    separation: f64,
+) -> Option<Vec<Contact>> {
     let dirs = [Vec3::X, Vec3::Y, Vec3::Z].map(|v| b.rotation.rotate(v));
     let axis = a.rotation.rotate(Vec3::Z);
     let k = dirs.iter().position(|v| v.cross(axis).norm() <= EPS)?;
@@ -16,14 +22,14 @@ pub(super) fn aligned(cyl: Cylinder, a: Frame, cuboid: Cuboid, b: Frame) -> Opti
     let (x, y, z) = (delta.dot(u), delta.dot(v), delta.dot(w));
     let axial = l + hz - z.abs();
     let mut hits = Vec::new();
-    if !axial.is_finite() || axial <= EPS * l.max(hz) {
+    if !axial.is_finite() || axial + separation <= EPS * l.max(hz) {
         return Some(hits);
     }
     // Nearest point on the rectangle to the center of the disk.
     let px = x - x.clamp(-hx, hx);
     let py = y - y.clamp(-hy, hy);
     let dist = px.hypot(py);
-    if !dist.is_finite() || r - dist <= EPS * r {
+    if !dist.is_finite() || r - dist + separation <= EPS * r {
         return Some(hits);
     }
     let (n, radial) = if dist > 0. {
@@ -33,7 +39,22 @@ pub(super) fn aligned(cyl: Cylinder, a: Frame, cuboid: Cuboid, b: Frame) -> Opti
     } else {
         (v * y.signum(), r + (hy - y.abs()))
     };
-    if axial <= radial {
+    if axial < 0. && radial < 0. {
+        // The rim faces an edge or a corner across a gap.
+        let gap = axial.hypot(radial);
+        let normal = n * (-radial / gap) + w * (z.signum() * (-axial / gap));
+        let point_a = a.position + (n * r + w * (z.signum() * l));
+        let point_b = point_a + normal * gap;
+        if gap < separation && point_a.is_finite() && point_b.is_finite() {
+            hits.push(Contact {
+                normal,
+                point_a,
+                point_b,
+                depth: gap,
+                effective_radius: EDGE_RADIUS * 0.5,
+            });
+        }
+    } else if axial <= radial {
         let normal = w * z.signum();
         // At each extremum of the common footprint take the midpoint
         // of the clipped chord, including the zero-length tangent case.

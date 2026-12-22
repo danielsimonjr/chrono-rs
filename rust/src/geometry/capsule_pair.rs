@@ -9,6 +9,17 @@ impl Capsule {
     /// overlap. Exact tangency and coincident centers with no unique normal
     /// are excluded using the same thresholds as sphere contacts.
     pub fn contact_capsule(self, frame: Frame, other: Capsule, other_frame: Frame) -> Vec<Contact> {
+        self.capsule_manifold(frame, other, other_frame, 0.)
+    }
+
+    /// The same contacts, with pairs whose gap is less than the separation.
+    pub(super) fn capsule_manifold(
+        self,
+        frame: Frame,
+        other: Capsule,
+        other_frame: Frame,
+        separation: f64,
+    ) -> Vec<Contact> {
         let mut contacts = Vec::new();
         let delta = other_frame.position - frame.position;
         if !delta.is_finite() {
@@ -17,7 +28,7 @@ impl Capsule {
         // Work relative to A so a large common translation does not affect
         // the distance between nearby witnesses.
         let mut witness = |a: Vec3, b: Vec3| {
-            if let Some(mut c) = sphere_sphere(a, self.radius(), b, other.radius(), 0.) {
+            if let Some(mut c) = sphere_sphere(a, self.radius(), b, other.radius(), separation) {
                 c.point_a += frame.position;
                 c.point_b += frame.position;
                 if c.point_a.is_finite() && c.point_b.is_finite() {

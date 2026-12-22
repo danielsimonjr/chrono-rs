@@ -24,7 +24,8 @@ mod window;
 pub use beam::{Beam, BeamShape, ReturnMode};
 pub use window::{LidarWindow, WindowScan};
 
-fn ray(azimuth: f64, elevation: f64) -> Vec3 {
+/// Unit direction for an azimuth about +Z from +X and an elevation from the XY plane.
+pub(crate) fn ray(azimuth: f64, elevation: f64) -> Vec3 {
     let (s, c) = azimuth.sin_cos();
     let (z, xy) = elevation.sin_cos();
     Vec3::new(xy * c, xy * s, z)
@@ -32,6 +33,17 @@ fn ray(azimuth: f64, elevation: f64) -> Vec3 {
 
 /// Bound storage for the row-major output, including on wasm32.
 pub const MAX_RAYS: usize = 1 << 21;
+
+/// Shared bounds of a ray grid: a bounded ray count, a horizontal field of
+/// view up to one turn, and a finite far distance beyond the near distance.
+pub(crate) fn valid_grid(width: usize, height: usize, h_fov: f64, near: f64, far: f64) -> bool {
+    width
+        .checked_mul(height)
+        .is_some_and(|rays| (1..=MAX_RAYS).contains(&rays))
+        && (0.0..=TAU).contains(&h_fov)
+        && far.is_finite()
+        && (0.0..far).contains(&near)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Return {
@@ -68,12 +80,9 @@ impl Lidar {
         near: f64,
         far: f64,
     ) -> Option<Self> {
-        if !(1..=MAX_RAYS).contains(&width.checked_mul(height)?)
-            || !(0.0..=TAU).contains(&h_fov)
+        if !valid_grid(width, height, h_fov, near, far)
             || !(-FRAC_PI_2..=FRAC_PI_2).contains(&min_elevation)
             || !(min_elevation..=FRAC_PI_2).contains(&max_elevation)
-            || !far.is_finite()
-            || !(0.0..far).contains(&near)
         {
             return None;
         }

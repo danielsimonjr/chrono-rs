@@ -233,3 +233,120 @@ fn sliver_facets_do_not_grow_the_horizon_on_pair_reversal() {
     assert_eq!(hit.point_a, reverse.point_b);
     assert_eq!(hit.point_b, reverse.point_a);
 }
+
+// Repeatable numbers in [0, 1).
+struct Sampler(u64);
+
+impl Sampler {
+    fn unit(&mut self) -> f64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    fn vector(&mut self) -> Vec3 {
+        Vec3::new(self.unit(), self.unit(), self.unit()) * 2. - Vec3::new(1., 1., 1.)
+    }
+
+    fn rotation(&mut self) -> Quat {
+        let v = self.vector();
+        Quat::new(v.x, v.y, v.z, self.unit() + 0.1).normalized()
+    }
+}
+
+#[test]
+fn a_barrel_on_a_cap_gives_the_cap_normal_in_every_pose() {
+    // The flat faces of the pair give coplanar support points at equal
+    // distances, so rounding decides the order of the search. Each shift along
+    // a symmetry axis changes the rounding.
+    let mut random = Sampler(0x9E37_79B9_7F4A_7C15);
+    let cap = Cylinder::new(1., 3.).unwrap();
+    let barrel = Cylinder::new(0.5, 2.).unwrap();
+    let mut wrong = 0;
+    for i in 0..8000 {
+        let axis = if i % 2 == 0 { Vec3::X } else { Vec3::Y };
+        let angle = if i % 4 < 2 { FRAC_PI_2 } else { -FRAC_PI_2 };
+        let normal = if i % 8 < 4 { Vec3::Z } else { -Vec3::Z };
+        let along = if i % 16 < 8 { Vec3::X } else { Vec3::Y };
+        let shift = along * (1.5 * random.unit() - 0.75);
+        let fb = Frame::new(shift + 1.9 * normal, Quat::from_axis_angle(axis, angle));
+        // The pair moves as one body. A turn by 0 keeps the exact symmetry.
+        let common = Frame::new(
+            2. * random.vector(),
+            Quat::from_axis_angle(random.vector().normalized(), 7. * random.unit()),
+        );
+        for pose in [Frame::IDENTITY, common] {
+            let (a, b) = (pose, pose * fb);
+            let hits = cap.contact_cylinder(a, barrel, b);
+            assert_eq!(hits.len(), 1);
+            let hit = hits[0];
+            check(hit);
+            on_cylinder(a.inverse_transform_point(hit.point_a), cap);
+            on_cylinder(b.inverse_transform_point(hit.point_b), barrel);
+            let turned = (hit.normal - pose.rotation.rotate(normal)).norm();
+            wrong += usize::from(turned >= 1e-9 || (hit.depth + 0.1).abs() >= 1e-9);
+        }
+    }
+    assert_eq!(wrong, 0, "poses with a wrong normal or depth");
+}
+
+#[test]
+fn the_depth_is_the_least_support_distance_of_random_pairs() {
+    let mut random = Sampler(0x2545_F491_4F6C_DD1D);
+    for i in 0..6000 {
+        let c = Cylinder::new(0.3 + random.unit(), 0.3 + 2. * random.unit()).unwrap();
+        let (r, l) = (0.3 + random.unit(), 0.3 + 2. * random.unit());
+        let tube = Cylinder::new(r, l).unwrap();
+        let capsule = Capsule::new(r, l).unwrap();
+        let size = Vec3::new(r, l, 0.3 + random.unit());
+        let block = Cuboid::new(size).unwrap();
+        // Quarter turns give flat faces and parallel edges.
+        let mut turn = || (3. * random.unit()).floor() * FRAC_PI_2;
+        let square =
+            Quat::from_axis_angle(Vec3::X, turn()) * Quat::from_axis_angle(Vec3::Y, turn());
+        let q = match i / 3 % 3 {
+            0 => square,
+            1 => Quat::from_axis_angle(Vec3::Y, 1e-3 * random.unit()) * square,
+            _ => random.rotation(),
+        };
+        let extent = |n: Vec3| {
+            let m = q.conjugate().rotate(n);
+            c.radius() * n.x.hypot(n.y)
+                + 0.5 * c.height() * n.z.abs()
+                + match i % 3 {
+                    0 => r * m.x.hypot(m.y) + 0.5 * l * m.z.abs(),
+                    1 => r + 0.5 * l * m.z.abs(),
+                    _ => 0.5 * (size.x * m.x.abs() + size.y * m.y.abs() + size.z * m.z.abs()),
+                }
+        };
+        // Penetrate along a coordinate axis with a lateral shift, or anywhere.
+        let n = if random.unit() < 0.5 {
+            [Vec3::X, -Vec3::Y, Vec3::Z, -Vec3::Z][(4. * random.unit()) as usize]
+        } else {
+            random.vector().normalized()
+        };
+        let lateral = random.vector();
+        let position = n * (extent(n) - 10f64.powf(-5. * random.unit()))
+            + (lateral - n * lateral.dot(n)) * (0.5 * (2. * random.unit()).floor());
+        let distance = |n: Vec3| extent(n) - position.dot(n);
+        let b = Frame::new(position, q);
+        let hits = match i % 3 {
+            0 => c.contact_cylinder(Frame::IDENTITY, tube, b),
+            1 => c.contact_capsule(Frame::IDENTITY, capsule, b),
+            _ => c.contact_cuboid(Frame::IDENTITY, block, b),
+        };
+        for hit in hits {
+            check(hit);
+            let error = distance(hit.normal) + hit.depth;
+            assert!(error.abs() < 1e-9, "pair {i}: {error:e} at {hit:?}");
+            for _ in 0..100 {
+                let far = random.vector().normalized();
+                let near = (hit.normal + 0.1 * far).normalized();
+                for n in [far, near] {
+                    assert!(distance(n) > -hit.depth - 1e-9, "pair {i}: {n:?}, {hit:?}");
+                }
+            }
+        }
+    }
+}

@@ -154,14 +154,17 @@ pub fn hcp(center: Vec3, volume: Volume, spacing: f64) -> Option<Vec<Vec3>> {
     Some(out)
 }
 
-// SplitMix64 gives a local reproducible stream, including for seed zero.
-struct Random(u64);
-impl Random {
-    fn unit(&mut self) -> f64 {
-        self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15);
+/// SplitMix64 gives a local reproducible stream, including for seed zero.
+/// The samplers and the particle emitter share this one definition.
+#[derive(Clone, Debug)]
+pub(crate) struct SplitMix64(pub(crate) u64);
+impl SplitMix64 {
+    /// Uniform double in `[0, 1)`.
+    pub(crate) fn unit(&mut self) -> f64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         ((z ^ (z >> 31)) >> 11) as f64 / (1_u64 << 53) as f64
     }
 
@@ -216,7 +219,7 @@ pub fn poisson(center: Vec3, volume: Volume, spacing: f64, seed: u64) -> Option<
         [q.x.floor() as i64, q.y.floor() as i64, q.z.floor() as i64]
     };
 
-    let mut rng = Random(seed);
+    let mut rng = SplitMix64(seed);
     let first = loop {
         let p = center
             + Vec3::new(

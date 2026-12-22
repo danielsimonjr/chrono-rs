@@ -2,12 +2,24 @@
 //! distance to the boundary of a cylinder (with rounded rims for a capsule).
 use super::{Capsule, Contact, Cylinder, Frame, Vec3, EDGE_RADIUS, EPS};
 
-pub(super) fn cylinders(a: Cylinder, fa: Frame, b: Cylinder, fb: Frame) -> Vec<Contact> {
-    contacts(a, fa, b.radius(), b.height() * 0.5, fb, false)
+pub(super) fn cylinders(
+    a: Cylinder,
+    fa: Frame,
+    b: Cylinder,
+    fb: Frame,
+    separation: f64,
+) -> Vec<Contact> {
+    contacts(a, fa, [b.radius(), b.height() * 0.5], fb, false, separation)
 }
 
-pub(super) fn capsule(a: Cylinder, fa: Frame, b: Capsule, fb: Frame) -> Vec<Contact> {
-    contacts(a, fa, b.radius(), b.height() * 0.5, fb, true)
+pub(super) fn capsule(
+    a: Cylinder,
+    fa: Frame,
+    b: Capsule,
+    fb: Frame,
+    separation: f64,
+) -> Vec<Contact> {
+    contacts(a, fa, [b.radius(), b.height() * 0.5], fb, true, separation)
 }
 
 // Orient an unoriented line consistently when one cylinder is flipped.
@@ -26,7 +38,14 @@ fn tangent(axis: Vec3) -> Vec3 {
     axis.cross(basis.cross(axis)).normalized()
 }
 
-fn contacts(a: Cylinder, fa: Frame, rb: f64, hb: f64, fb: Frame, rounded: bool) -> Vec<Contact> {
+fn contacts(
+    a: Cylinder,
+    fa: Frame,
+    [rb, hb]: [f64; 2],
+    fb: Frame,
+    rounded: bool,
+    separation: f64,
+) -> Vec<Contact> {
     let (ra, ha) = (a.radius(), a.height() * 0.5);
     let u = fa.rotation.rotate(Vec3::Z);
     let v = fb.rotation.rotate(Vec3::Z);
@@ -44,8 +63,8 @@ fn contacts(a: Cylinder, fa: Frame, rb: f64, hb: f64, fb: Frame, rounded: bool) 
     let offset = if rounded { rb } else { 0. };
     if !d.is_finite()
         || !z.is_finite()
-        || axial - offset >= -EPS * ha.max(hb).max(offset)
-        || radial - offset >= -EPS * ra.max(rb)
+        || axial - offset >= separation - EPS * ha.max(hb).max(offset)
+        || radial - offset >= separation - EPS * ra.max(rb)
     {
         return hits;
     }
@@ -81,14 +100,15 @@ fn contacts(a: Cylinder, fa: Frame, rb: f64, hb: f64, fb: Frame, rounded: bool) 
             });
         }
     };
-    if rounded && axial > 0. && radial > 0. {
+    if axial > 0. && radial > 0. {
+        // Rim against a spherical cap, or against the rim across a gap.
         let distance = axial.hypot(radial);
-        if distance - rb < -EPS * rb {
+        if distance - offset < separation - EPS * rb {
             let normal = side * (radial / distance) + face * (axial / distance);
             emit(
                 side * ra + face * ha,
                 normal,
-                distance - rb,
+                distance - offset,
                 reduced(EDGE_RADIUS),
             );
         }
@@ -178,8 +198,8 @@ mod tests {
             (0.25, 1.125, Vec3::Z, -0.375, EDGE_RADIUS, 4),
         ] {
             let fb = Frame::new(fa.transform_point(Vec3::new(x, 0., z)), flipped);
-            let hits = cylinders(a, fa, b, fb);
-            let reverse = cylinders(b, fb, a, fa);
+            let hits = cylinders(a, fa, b, fb, 0.);
+            let reverse = cylinders(b, fb, a, fa, 0.);
             assert_eq!(hits.len(), count);
             assert_eq!(reverse.len(), count);
             for hit in hits {
@@ -199,14 +219,14 @@ mod tests {
     #[test]
     fn coaxial_cap_pairs_are_balanced_and_stable_under_spin_and_tiny_offsets() {
         let a = Cylinder::new(1., 2.).unwrap();
-        let hits = cylinders(a, Frame::IDENTITY, a, at(0., 1.75));
+        let hits = cylinders(a, Frame::IDENTITY, a, at(0., 1.75), 0.);
         assert_eq!(hits.len(), 4);
         for offset in [Vec3::X, Vec3::Y, -Vec3::Y] {
             let fb = Frame::new(
                 Vec3::Z * 1.75 + offset * 1e-12,
                 Quat::from_axis_angle(Vec3::Z, 1.),
             );
-            let moved = cylinders(a, Frame::IDENTITY, a, fb);
+            let moved = cylinders(a, Frame::IDENTITY, a, fb, 0.);
             assert_eq!(moved.len(), 4);
             for (i, pair) in moved.as_chunks::<2>().0.iter().enumerate() {
                 near(
@@ -224,7 +244,7 @@ mod tests {
     fn capsule_spine_overlap_and_hemisphere_witnesses() {
         let a = Cylinder::new(1., 2.).unwrap();
         let b = Capsule::new(0.625, 1.).unwrap();
-        let side = capsule(a, Frame::IDENTITY, b, at(1.5, 0.75));
+        let side = capsule(a, Frame::IDENTITY, b, at(1.5, 0.75), 0.);
         assert_eq!(side.len(), 2);
         for (hit, z) in side.into_iter().zip([1., 0.25]) {
             check(hit, Vec3::X, -0.125, 5. / 13.);
@@ -238,7 +258,7 @@ mod tests {
             (1.5, 1.5, Vec3::X, -0.125, 5. / 13.),
         ] {
             let fb = at(x, z);
-            let hits = capsule(a, Frame::IDENTITY, b, fb);
+            let hits = capsule(a, Frame::IDENTITY, b, fb, 0.);
             assert_eq!(hits.len(), 1);
             let hit = hits[0];
             check(hit, n, depth, radius);
@@ -256,7 +276,7 @@ mod tests {
             let sphere = a
                 .contact_sphere(Frame::IDENTITY, fb.position, b.radius(), 0.)
                 .unwrap();
-            let hits = capsule(a, Frame::IDENTITY, b, fb);
+            let hits = capsule(a, Frame::IDENTITY, b, fb, 0.);
             assert_eq!(hits.len(), 1);
             check(
                 hits[0],
@@ -276,11 +296,11 @@ mod tests {
             let c = Cylinder::new(scale, 2. * scale).unwrap();
             let b = Capsule::new(0.5 * scale, scale).unwrap();
             let frame = |x, z| Frame::new(q.rotate(Vec3::new(x, 0., z) * scale), q);
-            assert!(cylinders(c, fa, c, frame(2., 1.5)).is_empty());
-            assert!(capsule(c, fa, b, frame(1.3, 1.9)).is_empty());
+            assert!(cylinders(c, fa, c, frame(2., 1.5), 0.).is_empty());
+            assert!(capsule(c, fa, b, frame(1.3, 1.9), 0.).is_empty());
             // Half a radius of overlap in each direction. Tiny projection
             // differences should not switch a face patch to a pair of points.
-            let hits = cylinders(c, fa, c, frame(1.5, 1.5));
+            let hits = cylinders(c, fa, c, frame(1.5, 1.5), 0.);
             assert_eq!(hits.len(), 4);
             for hit in hits {
                 near(hit.normal, q.rotate(Vec3::Z));
@@ -295,10 +315,10 @@ mod tests {
         let a = Cylinder::new(1., 2.).unwrap();
         let b = Capsule::new(0.625, 1.).unwrap();
         for fb in [at(2., 0.), at(0., -2.), at(2., 2.)] {
-            assert!(cylinders(a, Frame::IDENTITY, a, fb).is_empty());
+            assert!(cylinders(a, Frame::IDENTITY, a, fb, 0.).is_empty());
         }
         for fb in [at(1.625, 0.), at(0., -2.125), at(1.375, 2.), at(1.4, 2.)] {
-            assert!(capsule(a, Frame::IDENTITY, b, fb).is_empty());
+            assert!(capsule(a, Frame::IDENTITY, b, fb, 0.).is_empty());
         }
     }
 }

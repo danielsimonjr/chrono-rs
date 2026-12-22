@@ -49,7 +49,7 @@ sh rust/package.sh --runtime dist-runtime
 node rust/tests/runtime.mjs dist-runtime
 ```
 
-Deploy the ten files together. The entry point `chrono.mjs` imports `loads.mjs` and `image.mjs` at startup. `chrono-net.mjs` holds the network links of `createNetNode` and is not imported by `chrono.mjs`. Particle emission loads `emitter.mjs` on demand. Optional WebGPU acceleration uses `dem-gpu.mjs` and `dem-shader.mjs` for grains and `matrix-gpu.mjs` for rectangular products. Keep `chrono_rs.wasm` and `LICENSE` alongside the modules. Provide your own input files for simulations that load models.
+Deploy the eleven files together. The entry point `chrono.mjs` imports `loads.mjs` and `image.mjs` at startup. `chrono-net.mjs` holds the network links of `createNetNode` and is not imported by `chrono.mjs`. Particle emission loads `emitter.mjs` on demand. Optional WebGPU acceleration uses `dem-gpu.mjs` and `dem-shader.mjs` for grains and `matrix-gpu.mjs` and `matrix-shader.mjs` for rectangular products. Keep `chrono_rs.wasm` and `LICENSE` alongside the modules. Provide your own input files for simulations that load models.
 
 With Playwright and Chromium installed, `node rust/tests/runtime-browser.cjs dist-runtime rust/README.md` runs the following browser example and checks the optional imports without a GPU. Set `CHROMIUM_PATH` to use a system Chromium.
 
@@ -458,7 +458,7 @@ const result = world.solveContactRows([1, 1, 1], [-1, 3, 0], rows, [[1, 0, 0]]);
 
 Use `world.setCollisionEnvelope(id, metres)` and `world.collisionEnvelope(id)` or set `Body::collision_envelope` in Rust. Each body defaults to zero. Checkpoints preserve this finite, nonnegative distance even when NSC is disabled. Penalty contact ignores it.
 
-The two distances add. For a positive sum, sphere–sphere and sphere–box pairs include the outer limit. Connected triangle pairs require a gap strictly smaller than the sum. Mesh sweep radii still define the physical surface. Witnesses and signed depth exclude the envelope. A stationary, noncohesive pair at a positive gap experiences no repulsion. A closing pair can receive an impulse before overlap to limit closure during this step. Fast bodies can still cross the entire detection range between steps.
+The two distances add. For a positive sum, sphere–sphere and sphere–box pairs include the outer limit. Connected triangle pairs and all pairs of boxes, capsules and cylinders require a gap strictly smaller than the sum. The witnesses of these pairs lie on the original shapes. If the nearest features are two corners or edges, the normal is the direction between them. Mesh sweep radii still define the physical surface. Witnesses and signed depth exclude the envelope. A stationary, noncohesive pair at a positive gap experiences no repulsion. A closing pair can receive an impulse before overlap to limit closure during this step. Fast bodies can still cross the entire detection range between steps.
 
 #### Cohesion in non-smooth contacts
 
@@ -782,7 +782,7 @@ const meshReaction = shellWorld.contactLoad(testBall).force[2];
 - With smooth contact (SMC), `world.setMeshContactMode("scalar")` also tracks contact points between rigid primitives across steps. Both primitives need positive margins for scalar contact. Spheres and capsules use their radii. Boxes and cylinders use their configured rounding margins. A sharp box or cylinder keeps the analytical contact calculation. SMC ignores NSC envelopes and reports only penetrating points, including points that carry zero load during separation.
 - For coupled NSC, use `world.setMeshContactMode("scalar")` with `world.setJointSolver("bb-contact")` to track contact order across mesh bodies. The global tree requires at least two colliders drawn from nonempty meshes, spheres, capsules, boxes and cylinders. Bodies without collision geometry, such as joint anchors, do not occupy tree leaves. Older readers cannot load the new `MT04` tree records for scenes containing those bodies. A [mesh with one box or cylinder](PARITY.md#a-box-and-cylinder-sharing-one-mesh) keeps its tree when another collider joins. Older readers reject checkpoints with these two-body tree records. Earlier versions also reject primitive-only tree checkpoints. For the [rolling and sliding sphere replay](PARITY.md#sustained-mixed-friction), set `world.setMeshBoxMargin(floor, 0.01)` and keep both envelopes at zero. The tree supports [all pairings of boxes, cylinders, spheres and capsules](PARITY.md#direct-contacts-with-spheres-and-capsules). Collision masks control which pairs can make contact. The [rounded stack tests](PARITY.md#rounded-stacks-on-a-four-face-floor) compare free motion and simultaneous contacts against C++ over 3,584 steps. The tree also supports a single mesh with [one sphere or capsule](PARITY.md#moving-mesh-with-a-sphere-and-a-capsule). Older readers cannot load the mixed tree records. Meshes with a zero collision mask still influence tree order without producing contacts. Older readers reject tree records containing those meshes. A fixed-only scene also preserves the tree for later insertions. Fixed compound meshes retain child manifolds without producing solver hits. Older readers that require a mover cannot load fixed-only tree records or dispatcher entries for two fixed meshes. Meshes can have different face counts. Two faces meeting at a seam may each report the same corner. Combining those contacts or grouping them by body pair changes the solver rows. In eight [four-face floor replays](PARITY.md#stack-impacts-on-a-four-face-floor), native Rust and Wasm match all 15,790 ordered C++ contacts and all 8,192 iteration counts. Other mixed scenes use approximate global order.
 - Use `world.setMeshContactMode("scalar")` or `system.mesh_contact_mode = MeshContactMode::Scalar` to reproduce scalar Bullet contacts between a mesh and spheres, capsules, boxes or cylinders. Each step generates and refreshes at most one candidate per triangle, then passes the reported contacts to the active solver. For a new contact on a multi-face mesh, the primitive and triangle bounds must overlap in both mesh and world coordinates. The two faces of a two-triangle mesh are visited in reverse insertion order. For larger meshes, the local bounding-volume tree determines the initial order. Single precision can change whether a near-tangent contact survives. Single triangles follow body order and compound triangles dispatch mesh first. For spheres and capsules, scalar mode includes the collision envelope in the radius and uses Bullet’s single-precision contact refresh. The default `auto` mode retains the analytical distance tests. Each visited triangle replaces its previous contact. A triangle skipped by the local tree can keep a contact while its world bounds still overlap the primitive. Steps and checkpoints preserve [the order of overlapping triangles](PARITY.md#scalar-boxes-and-cylinders-on-a-four-face-fan), including empty slots. Older readers cannot load checkpoints with the new `PC01` section.
-- To reproduce the motion of a Chrono NSC scene with the Bullet collision system, set the scalar mode, a coupled solver (`chrono-psor`, `apgd`, `pjacobi` or `bb-contact`), the collision envelope `0.03` and the rounding margin `0.01` on every box and cylinder (`setCollisionEnvelope`, `setMeshBoxMargin`, `setMeshCylinderMargin`). Bullet reports one witness per pair and keeps up to four in a persistent manifold. On a tire-sized cylinder on a box floor this setting equals the compiled C++ contacts to 2e-16 on 30 static poses ([cylinder-floor](PARITY.md#reference-replays)) and follows the C++ drop of a tilted cylinder, including its topple, to 6e-3 until step 1000 ([cylinder-drop](PARITY.md#reference-replays)). The default `auto` mode with the default solver reports one witness per corner of the contact patch (two at the rim of a cylinder on its side, up to four on a flat face). Its rest heights equal the C++ values (0.467009 against 0.467000 m for the cylinder, 0.474899 against 0.474900 m for a 12-sided prism wheel), but with an envelope and `chrono-psor` it widens a cylinder by the envelope at the rim and a 0.3 rad tilted cylinder then does not topple as the C++ cylinder does.
+- To reproduce the motion of a Chrono NSC scene with the Bullet collision system, set the scalar mode, a coupled solver (`chrono-psor`, `apgd`, `pjacobi` or `bb-contact`), the collision envelope `0.03` and the rounding margin `0.01` on every box and cylinder (`setCollisionEnvelope`, `setMeshBoxMargin`, `setMeshCylinderMargin`). Bullet reports one witness per pair and keeps up to four in a persistent manifold. On a tire-sized cylinder on a box floor this setting equals the compiled C++ contacts to 2e-16 on 30 static poses ([cylinder-floor](PARITY.md#reference-replays)) and follows the C++ drop of a tilted cylinder, including its topple, to 6e-3 until step 1000 ([cylinder-drop](PARITY.md#reference-replays)). The default `auto` mode with the default solver reports one witness per corner of the contact patch (two at the rim of a cylinder on its side, up to four on a flat face). Its rest heights equal the C++ values (0.467009 against 0.467000 m for the cylinder, 0.474899 against 0.474900 m for a 12-sided prism wheel), and a cylinder dropped with its axis tilted by 0.3 rad topples as in C++, with or without an envelope. Its position differs from the C++ position by up to 1.8e-2 m until step 500. Unlike Bullet, this mode has no rounded rim and keeps no older witnesses.
 - For smooth contact with Chrono’s independent triangle children, use `world.setMeshContactMode("per-triangle")`. Each penetrating triangle contributes a force with a reported effective radius of 0.1 m. The SMC radius override still takes precedence for forces. A sphere centered over a shared edge can receive two forces. Use `patch` to merge shared supports. Only NSC admits contacts at zero or positive gaps.
 - Against a primitive, both faces of the surface can collide. A body entirely inside a closed shell can move freely until it touches the surface. Choose a short enough step to avoid crossing a thin surface between samples. The mesh is body A, and penetration gives a negative `depth`. By default a box or cylinder can receive up to four contacts per connected coplanar patch. On concave patches the shared normal is approximate. The mesh witness is offset from the triangle by any applicable physical sweep.
 - For spheres, `sweepRadius` offsets both sides of the mesh and rounds the perimeter. Patch mode merges shared witnesses and uses the sphere radius as the effective radius. Per-triangle mode tests each triangle independently, includes exact tangency under NSC, and uses Chrono’s default effective radius of 0.1 m. A square split into two triangles can give two contacts on the diagonal in that mode. With overlapping triangle and sphere bounds, per-triangle NSC can also admit oblique contacts beyond the nominal detection range. Bullet’s extra distance is 30% of the smaller of the mesh sweep plus its envelope and the sphere radius plus its envelope.
@@ -2203,7 +2203,7 @@ and animated material values for the host importer.
 
 `stepWaveTank` reports piston and fixed wall forces and optionally bins
 the free surface. `meshContacts` and `particlesKineticEnergy` expose DEM
-contact witnesses and grain energy in the Wasm backend. For peridynamics,
+contact witnesses and grain energy. For peridynamics,
 `contact.fragmentEnvelopes` configures node and wall detection distances
 and a box safety margin. The reference uses frictionless scalar contacts.
 
@@ -5544,6 +5544,66 @@ const mesh = shell.mesh([0, 0, -9.81]); // addNode, addElement, setVelocity, sol
 - `Mesh` solves one linear static step and advances the linearized implicit Euler scheme with dense systems.
   The generalised gravity force and the applied node forces are included. A fixed node keeps its state.
 
+### ANCF shell 3443
+
+`createAncfShell3443` wraps `ChElementShellANCF_3443`, the four-node layered shell with the position and three
+slope vectors at each node (48 coordinates), a midsurface offset and structural damping. The layers use
+`ChMaterialShellANCF` as in `createAncfShell`. The element is a `Solid` of `ancf_core::solid`, the continuum
+evaluator that the next ANCF elements share: Green-Lagrange strain, a Kelvin-Voigt stress and Gauss integration over
+groups of points. The `method` option `"continuous"` or `"pre"` selects the internal force style of Chrono; both
+sum over the same points and agree to rounding. Chrono computes the mass matrix and the gravity force of a
+multi-layer element with two different offsets (`ChElementShellANCF_3443.cpp:863` and `:867`); the Rust element
+keeps that, so a laminate of two identical layers differs slightly from the single layer of the same thickness.
+
+```js
+const shell = await createAncfShell3443(source);
+const steel = { type: "isotropic", density: 7800, young: 2.1e11, poisson: 0.3 };
+const e = shell.element(reference, { lengthX: 0.5, lengthY: 0.3, alpha: 0.01, method: "pre", layers: [{ thickness: 0.01, material: steel }] });
+const { forces, stiffness, damping, mass } = e.state(coordinates, velocities);   // 48 coordinates, row-major 48 x 48 matrices
+const { stress, vonMises } = e.stress(coordinates, velocities, 0, [0, 0, 1]);      // layer 0 at layer coordinates
+const mesh = shell.mesh([0, 0, -9.81]);                                          // nodes with 12 coordinates
+```
+
+### ANCF shell 3833
+
+`createAncfShell3833` wraps `ChElementShellANCF_3833`, the eight-node layered shell with the position, the thickness
+gradient and the thickness curvature at each node (72 coordinates). The nodes A, B, C, D are the corners in
+counter-clockwise order and E, F, G, H are the mid-edge nodes of the edges AB, BC, CD and DA. The element is a
+`Solid` of `ancf_core::solid`, like the shell 3443, with the same layers, damping, midsurface offset and
+`method` option. The shape functions do not depend on the element lengths, so the element takes none. The mass
+matrix of a multi-layer element and the `PreInt` damping Jacobian below the damping threshold follow Chrono
+(`ChElementShellANCF_3833.cpp:923` against `:927`, and `:2472` against `:1554`).
+
+```js
+const shell = await createAncfShell3833(source);
+const e = shell.element(reference, { alpha: 0.01, method: "continuous", layers: [{ thickness: 0.01, material: steel }] });
+const { forces, stiffness, damping, mass } = e.state(coordinates, velocities);   // 72 coordinates, row-major 72 x 72 matrices
+const mesh = shell.mesh([0, 0, -9.81]);                                          // nodes with 9 coordinates
+```
+
+### ANCF beams
+
+`createAncfBeam3243` wraps `ChElementBeamANCF_3243` (two nodes with the position and three gradients, 24 coordinates)
+and `createAncfBeam3333` wraps `ChElementBeamANCF_3333` (nodes A, B and the middle node with the position and two
+gradients, 27 coordinates). Both use the material `ChMaterialBeamANCF`, which splits the elastic coefficients into a
+diagonal part integrated on a full rule and a block for the Poisson effect integrated on a reduced rule, so each
+element is a `Solid` of `ancf_core::solid` with two integration groups. The `method` option works as for the shells.
+Line and volume loads, the section point and velocity and the axis tangent are available.
+
+The material takes the shear correction factors `shearFactorY` and `shearFactorZ`. Chrono pairs them with the
+shear moduli of `D0` the other way round than its documentation and than its own `Calc_E_eps`; this port follows
+the documentation, so the results differ from Chrono only when the two factors differ. Chrono divides by zero for a
+material whose `k` is zero (an isotropic one with `nu = 0.5`); this port refuses it.
+
+```js
+const beam = await createAncfBeam3243(source);
+const steel = { type: "isotropic", density: 7800, young: 2.1e11, poisson: 0.3, shearFactorY: 0.83, shearFactorZ: 0.83 };
+const e = beam.element(reference, { lengthX: 0.8, thicknessY: 0.05, thicknessZ: 0.03, alpha: 0.01, method: "pre", material: steel });
+const { forces, stiffness, damping, mass } = e.state(coordinates, velocities);   // 24 coordinates, row-major 24 x 24 matrices
+const { generalizedForce, jacobian } = e.lineLoad(coordinates, 0.2, [0, 0, -1, 0, 0, 0]);
+const { d0, dv } = beam.material(steel);                                          // matrices of the material
+```
+
 ### Heat flow and electrostatics
 
 Use `grid.solveField` on imported four- or ten-node tetrahedra.
@@ -6230,6 +6290,46 @@ Run `node shear.mjs > shear.csv` to compare both friction laws after a small hor
 - Await each batch of 1–4096 steps before starting the next. `snapshot()` copies XYZ positions followed by XYZ velocities per particle. The default Wasm solver uses double precision and a neighbor grid. `wallForces()` returns XYZ reactions in newtons for the lower and upper X, Y and Z walls in sequence.
 - For WebGPU add `backend: "webgpu"` and optionally a `device` to the options. Serve both `dem-gpu.mjs` and `dem-shader.mjs` beside the wrapper on HTTPS or localhost. Wasm validates inputs. The shader evaluates all pairs in single precision, with quadratic work. Both backends report reactions on all boundaries. Initialization fails if WebGPU is unavailable. Disposal leaves a caller-provided device intact.
 - Run `node rust/tests/webgpu.cjs dist` with Playwright and Chromium to compare the two backends on a particle bed, spinning pairs, sliding contacts, adhesive walls, planes, cylinders, cones, boundary spheres, prescribed meshes and fixed grains with all four integrators. The test enables software rendering.
+
+#### The same kernels in browsers and native programs
+
+One WGSL file per kernel serves both platforms. Browsers run it with WebGPU. Native programs run it with the [`chrono_gpu` crate](gpu/README.md), which uses the open-source WebGPU implementation `wgpu` with Vulkan, Direct3D 12 or Metal. No vendor toolkit is necessary. In both cases the CPU solver `dem::Dem` checks the scene and holds the state in f64, and the GPU runs the steps in f32.
+
+In a browser:
+
+```js
+const grains = await createDem(source, {
+    radius: 0.05, mass: 0.1, stiffness: 10000, damping: 20,
+    min: [-1, -1, -1], max: [1, 1, 1],
+    particles: [{ position: [0, 0, -0.95] }], backend: "webgpu",
+});
+await grains.step(0.0001, 100);
+console.log(grains.wallForces().slice(12, 15));
+```
+
+In a native program:
+
+```rust,ignore
+let corner = Vec3::new(1., 1., 1.);
+let mut grains = chrono_rs::dem::Dem::new(
+    0.05, 0.1, 10000., 20., -9.81 * Vec3::Z, -corner, corner,
+).ok_or("invalid solver")?;
+grains.add_particle(Vec3::new(0., 0., -0.95), Vec3::ZERO).ok_or("invalid grain")?;
+
+let gpu = chrono_gpu::Gpu::new(chrono_gpu::Options::default())?;
+let mut grains = chrono_gpu::dem::Dem::new(&gpu, grains)?;
+grains.run(0.0001, 100)?;
+println!("{:?}", grains.state()?.wall_forces()[4]);
+```
+
+| Task | Browser | Native |
+| --- | --- | --- |
+| Granular solver | `createDem(source, { backend: "webgpu" })` | `chrono_gpu::dem::Dem` |
+| Rectangular matrix products | `createRectangularBatch(source, { backend: "webgpu", precision: "f32" })` | `chrono_gpu::matrix::rectangular` |
+| Select an adapter | Pass a `GPUDevice` as `device` | `chrono_gpu::Options` |
+| Checkpoint | Use the Wasm backend | `Dem::state` returns the CPU solver, which can save a checkpoint or continue the run |
+
+The native crate has its own workspace. The main crate has no third-party packages.
 
 ### Fluid particles
 
@@ -8278,7 +8378,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes, capsules and cylinders from fixed or moving sources. Up to 2,048 active particles. |
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors, gears and rack-and-pinion drives | Standalone rigid bodies use diagonal local inertia. Coupled mesh bodies support full tensors. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | hydraulics | Two- and three-volume actuators, directional valve, throttle and cylinder end stops | Prescribed motion, one translating load or two rigid-body anchors. Explicit coupling requires small steps. |
-| gpu, multicore_math | [Double-precision Mat33 batches](#batched-33-matrices), serial and threaded CPU execution | No general GPU runtime or multicore dynamics solver. |
+| gpu, multicore_math | [Double-precision Mat33 batches](#batched-33-matrices), serial and threaded CPU execution, [rectangular products on native and browser GPUs](gpu/README.md) | No multicore dynamics solver. Its GPU operations are limited to the rectangular products. |
 | solver | Projected SOR, projected Jacobi, APGD, Coulomb contact, projected Barzilai–Borwein, MINRES, restarted GMRES, BiCGSTAB, real and complex sparse LU, sparse QR, reusable sparsity patterns | Rigid solvers use diagonal inverse mass. MINRES requires a symmetric matrix. |
 | timestepper | Explicit integrators and implicit Newmark and HHT for linear structures, cubic spring networks, 3D trusses and corotational solids | Standalone rigid bodies use semi-implicit Euler. XYZ meshes can use linearized implicit Euler with node, face or rigid-body links. |
 | fea, XYZ contact | [Smooth contact](#smooth-contact-between-deforming-triangles) and projected contact on swept triangles | The smooth solver accepts one material pair per step. No multi-step slip history. |
@@ -8286,7 +8386,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | modal | Natural frequencies, mode shapes, harmonic response, modal superposition and Craig–Bampton assemblies | Dense models allow 256 coordinates per component and assembly. Sparse harmonic analysis accepts up to 50,000 in Wasm subject to fill-in. No floating reference frames or nonlinear static correction. |
 | chrono_fsi | Weakly compressible SPH, periodic and open axes, four kernels, two pressure laws, laminar and unilateral artificial viscosity, adaptive explicit steps, Euler, midpoint RK2 and symplectic integration, consistent gradients and Laplacians, δ-SPH density diffusion, Shepard filtering, density summation, particle diagnostics and box queries, XSPH, PPST and diffusion shifting | CPU fluid solver with Adami boundaries and separate rigid-body or shell coupling. No implicit SPH or granular continuum solver. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
-| chrono_dem | Equal spheres with material or coefficient contacts, friction history, Schwartz rolling resistance, cohesion and wall adhesion in Rust, Wasm and WebGPU | Four integration methods, fixed grains, six box walls and up to 64 planes, Z cylinders, Z cones, fixed or dynamic boundary spheres and prescribed meshes in total. Meshes share a 4,096-triangle limit. Twisting resistance remains unsupported. |
+| chrono_dem | Equal spheres with material or coefficient contacts, friction history, Schwartz rolling resistance, cohesion and wall adhesion in Rust, Wasm, browser WebGPU and [native GPUs](gpu/README.md) | Four integration methods, fixed grains, six box walls and up to 64 planes, Z cylinders, Z cones, fixed or dynamic boundary spheres and prescribed meshes in total. Meshes share a 4,096-triangle limit. Twisting resistance remains unsupported. |
 | chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, MTV walking beams with a torsion-connected rear chassis, SAE leaf springs, generic suspension assemblies, the partial PRIMAXX model, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM soil nodes, bulldozing, spatial soil maps, terrain meshes, height maps and oriented deformable grids with rigid body coupling, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and Fiala tire coupling to deformable soil remain external. |
 | chrono_parsers | Adams and OpenSim rigid mechanisms with the limits described above. URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | URDF uses a single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision supports primitive pairs and attached meshes against primitives. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, diffuse color, depth, normal and segmentation cameras, portable image filters, noise and sampling delay | Collision geometry only. No scan motion distortion or full OptiX renderer. |
