@@ -1,5 +1,5 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
-//! Typed settings in initial ChSystemNSC motor assembly documents.
+//! Typed settings in initial ChSystemNSC and ChSystemSMC motor assembly documents.
 use super::{
     AdmmArchive, ApgdArchive, BbArchive, ChronoPsorArchive, HhtArchive, Metadata, Object,
     PJacobiArchive, SystemArchive, MAX_BYTES,
@@ -58,6 +58,7 @@ impl SystemSolver {
 #[derive(Clone, Debug)]
 pub struct SystemSettingsArchive {
     root: Object,
+    smc: Option<crate::physics::Smc>,
     solver: SystemSolver,
     timestepper: Option<HhtArchive>,
 }
@@ -95,13 +96,14 @@ impl SystemSettingsArchive {
         } else {
             None
         };
-        SystemArchive::read_model(
+        let model = SystemArchive::read_model(
             Object::archive_record([("sys", sys.clone())]),
             false,
             solver,
         )?;
         let settings = Self {
             root,
+            smc: model.smc(),
             solver,
             timestepper,
         };
@@ -113,6 +115,30 @@ impl SystemSettingsArchive {
     pub fn to_json(&self) -> Option<String> {
         let json = self.root.to_archive()?;
         (json.len() <= MAX_BYTES).then_some(json)
+    }
+
+    /// Effective smooth contact law. NSC documents return None.
+    pub fn smc(&self) -> Option<crate::physics::Smc> {
+        self.smc
+    }
+
+    /// Edit a ChSystemSMC law without switching contact methods. Chrono
+    /// does not archive a per-system effective radius override.
+    pub fn set_smc(&mut self, settings: crate::physics::Smc) -> bool {
+        if self.smc.is_none() {
+            return false;
+        }
+        let mut root = self.root.clone();
+        let Some(updated) = root
+            .object_mut("sys")
+            .and_then(|sys| super::smc::write(sys, settings))
+            .and_then(|()| root.to_archive())
+            .and_then(|text| Self::from_json(&text))
+        else {
+            return false;
+        };
+        *self = updated;
+        true
     }
 
     pub fn solver(&self) -> SystemSolver {

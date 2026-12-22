@@ -197,12 +197,8 @@ impl TMeasyTire {
         let slip = self.slip(patch.depth, vx, vy, state.omega)?;
         // ChTMeasyTire::Synchronize calls ChTire::CalculateKinematics
         // before updating R_eff for its internal transport speed.
-        let longitudinal_slip = if vx.abs() > 1e-4 {
-            (state.omega * previous_radius - vx) / vx.abs()
-        } else {
-            0.
-        };
-        longitudinal_slip.is_finite().then_some(TMeasyKinematics {
+        let longitudinal_slip = reported_slip(vx, state.omega, previous_radius)?;
+        Some(TMeasyKinematics {
             in_contact: true,
             longitudinal_slip,
             depth: patch.depth,
@@ -257,6 +253,7 @@ impl TMeasyModel {
         if fz <= 0. {
             return Some(TMeasyState {
                 bristles: old,
+                forward,
                 radius,
             });
         }
@@ -292,9 +289,19 @@ impl TMeasyModel {
             + (patch.point - state.position).cross(state.force);
         (state.force.is_finite() && state.moment.is_finite()).then_some(TMeasyState {
             bristles: next,
+            forward,
             radius,
         })
     }
+}
+
+pub(super) fn reported_slip(vx: f64, omega: f64, previous_radius: f64) -> Option<f64> {
+    let slip = if vx.abs() > 1e-4 {
+        (omega * previous_radius - vx) / vx.abs()
+    } else {
+        0.
+    };
+    (vx.is_finite() && slip.is_finite()).then_some(slip)
 }
 
 fn bristles(old: [f64; 2], slip: [f64; 2], limit: f64, dt: f64) -> Option<([f64; 2], [f64; 2])> {

@@ -200,7 +200,8 @@ impl System {
 
     /// World reaction on body A about its joint anchor, indexed by the
     /// zero-based position in [Self::joints]. Available only after a successful
-    /// [Self::step_implicit_hydraulics] until another step or checkpoint restore.
+    /// [Self::step_implicit_hydraulics] or [Self::step_linearized_hydraulics]
+    /// until another step or checkpoint restore.
     pub fn hydraulic_joint_reaction(&self, id: usize) -> Option<crate::joints::JointReaction> {
         let (joint, reaction) = self.hydraulic_reactions.get(id)?;
         (joint == self.joints.get(id)?).then_some(*reaction)
@@ -291,7 +292,13 @@ impl System {
                 norm = norm.max(r);
             }
             constraints
-                .solve(&self.next, dt, &mut correction, norm < tolerance)
+                .solve(
+                    &self.next,
+                    dt,
+                    &mut correction,
+                    norm < tolerance,
+                    f64::INFINITY,
+                )
                 .ok_or(Error::ConstraintFailure)?;
             if norm < tolerance {
                 let reactions = constraints

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# bash hydraulic-crane.sh BUILD OUT
+# bash hydraulic-crane.sh BUILD OUT [--linearized]
 # Hydraulic crane geometry and actuator from demo_MBS_hydraulic_crane.cpp.
 # Apply a shorter reversal program, then repeat with a transverse payload force.
 set -euo pipefail
+[[ $# == 2 || ($# == 3 && $3 == --linearized) ]] || exit 2
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
@@ -32,13 +33,14 @@ void xyz(ChVector3d v) {
     std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
 }
 
-void run(bool lateral) {
+void run(int scene, bool linearized) {
     constexpr double dt = 5e-4;
     ChSystemSMC sys;
     sys.SetGravitationalAcceleration({0,0,-9.8});
     sys.SetSolver(std::make_shared<ChSolverSparseQR>());
-    sys.SetTimestepperType(ChTimestepper::Type::EULER_IMPLICIT);
-    auto solver = std::static_pointer_cast<ChTimestepperEulerImplicit>(sys.GetTimestepper());
+    sys.SetTimestepperType(linearized ? ChTimestepper::Type::EULER_IMPLICIT_LINEARIZED
+                                    : ChTimestepper::Type::EULER_IMPLICIT);
+    auto solver = std::static_pointer_cast<ChTimestepperImplicit>(sys.GetTimestepper());
     solver->SetMaxIters(50);
     solver->SetAbsTolerances(1e-4,1e2);
     solver->AcceptTerminatedStep(false);
@@ -73,11 +75,17 @@ void run(bool lateral) {
     actuator->SetActuatorInitialLength(initial);
     actuator->Initialize(ground,boom,true,base,VNULL);
     sys.Add(actuator);
+    // Closed valve, displaced payload. The first correction is limited
+    // to 0.125 m/s, then removes the remaining joint gap on the next step.
+    if (scene == 2) {
+        sys.SetMaxPenetrationRecoverySpeed(.125);
+        ball->SetPos(ball->GetPos() + ChVector3d(0,.0001,0));
+    }
     auto slot = ball->AddAccumulator();
     for (int step=1;step<=40;++step) {
-        const double command = step<=16 ? .6 : step<=36 ? -1 : 0;
+        const double command = scene == 2 ? 0 : step<=16 ? .6 : step<=36 ? -1 : 0;
         input->SetConstant(command);
-        const double side = lateral ? (step<=20 ? 128. : -96.) : 0;
+        const double side = scene ? (step<=20 ? 128. : -96.) : 0;
         ball->EmptyAccumulator(slot);
         ball->AccumulateForce(slot,{0,side,0},VNULL,true);
         if (!sys.DoStepDynamics(dt))
@@ -85,7 +93,7 @@ void run(bool lateral) {
         auto delta = actuator->GetPoint2Abs()-actuator->GetPoint1Abs();
         double speed = Vdot(delta.GetNormalized(),boom->GetPosDt());
         auto pressure = actuator->GetCylinderPressures();
-        std::cout << lateral << ',' << step << ',' << command << ',' << side << ',' << solver->GetNumStepIterations()
+        std::cout << scene << ',' << step << ',' << command << ',' << side << ',' << solver->GetNumStepIterations()
                   << ',' << actuator->GetValvePosition() << ',' << pressure[0] << ',' << pressure[1]
                   << ',' << delta.Length()-initial << ',' << speed << ',' << actuator->GetActuatorForce();
         for (auto body : {boom,ball}) {
@@ -97,12 +105,12 @@ void run(bool lateral) {
             xyz(body->GetAppliedForce());
             xyz(body->GetAppliedTorque());
         }
-        auto reaction = [](const auto& joint) {
+        auto reaction = [&](const auto& joint) {
             auto first = joint->GetFrame1Abs();
             auto load = joint->GetReaction1();
             xyz(first.TransformDirectionLocalToParent(load.force));
             xyz(first.TransformDirectionLocalToParent(load.torque));
-            if ((first.GetPos()-joint->GetFrame2Abs().GetPos()).Length() > 1e-8)
+            if ((first.GetPos()-joint->GetFrame2Abs().GetPos()).Length() > (scene == 2 && step == 1 ? 4e-5 : 1e-8))
                 throw std::runtime_error("joint drift");
         };
         reaction(pin);
@@ -111,12 +119,14 @@ void run(bool lateral) {
     }
 }
 
-int main() {
+int main(int argc, char**) {
     std::cout << std::setprecision(17);
-    run(false);
-    run(true);
+    run(0, argc > 1);
+    run(1, argc > 1);
+    if (argc > 1)
+        run(2, true);
 }
 CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$build" -isystem "$eigen" \
     "$tmp/reference.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-"$tmp/reference" > "$out/cpp.csv"
+"$tmp/reference" "${@:3}" > "$out/cpp.csv"

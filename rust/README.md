@@ -553,8 +553,10 @@ springs and compliant contact. Constraint reactions are excluded.
 Independent checks of mounted wheels and terrain are pending.
 
 Use `world.stepLinearizedHydraulics(dt)` for linearized implicit
-Euler on free and fixed bodies with diagonal inertia and no contacts
-or joints. Each circuit uses the previous incoming command, stroke and
+Euler on free and fixed bodies with diagonal inertia, no contacts
+and up to 48 independent revolute or spherical rows. See the
+[pressure error measurements](PARITY.md#hydraulic-beam-and-mesh-comparisons)
+for the coupled crane. Each circuit uses the previous incoming command, stroke and
 stroke rate after initialization. The optional HY02 checkpoint block
 preserves these values across restarts. Adding a mount, setting pressures
 externally or switching integrators successfully clears that history.
@@ -1069,6 +1071,9 @@ cargo run --locked --offline --example system_archive < rust/tests/core-archive-
   half a turn. For a torque motor use `torqueMotorState(index)` to
   read the command and spindle reaction separately. `linearSpringState(index)`
   reads a nonstiff `ChLinkTSDA` between distinct attachment points.
+  For collision-free `ChSystemSMC` assemblies, `smc()` reads the
+  contact settings and the settings editor exposes `setSmc`. An
+  imported law can be tested independently on a sphere pair.
   Custom torque functions, collisions, visual models,
   shafts and meshes are excluded.
 - `sample(id, time)` returns the value and three derivatives for constants,
@@ -1726,6 +1731,15 @@ phase, rate)` changes the two auxiliary values without moving the shaft.
 A nonzero auxiliary rate uses train checkpoint tag 13. Existing tag 12
 records load with zero rate.
 
+### Packed position and velocity states
+
+Use `createStateLayout(module, {velocitySize, bodyOffsets})` to describe
+additive entries and rigid blocks. Each body offset indexes the velocity
+vector. A position block has XYZ and a quaternion in WXYZ order. Its
+six-component increment uses world translation and local rotation.
+See [state operations](tests/core_state.mjs) for split and combined
+states, update order and differencing.
+
 ### Cosserat sections
 
 `createCosseratSection(module, options)` returns a linear section
@@ -1733,6 +1747,11 @@ law with `evaluate(strain, rate)`, stiffness and damping. A mesh
 section uses Y/Z vertices, triangle indices and either one material
 or one per vertex. `vertexStresses(strain)` returns elastic xx, xy
 and xz stresses in pascals. Overlapping triangles contribute repeatedly.
+Use `createCosseratInertia(module, definition)` for moment transport,
+coupling and inertial tangents. A material point created with
+`section.plasticity(options)` stores its own history. Use `trial` to
+preview and `advance` to commit a successful correction. The 13 values
+from `checkpoint()` require the same section and law on restore.
 See the [section examples](tests/cosserat_section.mjs).
 
 ### Three-dimensional Euler beams
@@ -2064,7 +2083,12 @@ fraction measures distance to the envelope as a proportion of segment
 length. The world point is shifted inward along the normal by the
 envelope width. The ray excludes the far endpoint and ignores entry
 into a layer containing the start. Body insertion order breaks ties
-between models. This query builds fresh bounds without advancing time.
+between models. This query uses the current reference pose without advancing
+time. Bodies sharing a mesh reuse a local triangle tree when their
+envelope and sweep agree. Query `world.modelBounds(id, local = false)`
+for one rigid model and `world.collisionBounds()` for the union. The
+latter includes fixed and filtered bodies, excluding historical
+broadphase expansion. Local bounds include unused vertices.
 
 ### Inspecting collision assets
 
@@ -7053,6 +7077,15 @@ After stepping, `planetaryTorques(link)` returns the three torques in shaft orde
 Run `node differential.mjs > differential.csv` in the package to drive two unequally loaded wheels through an open differential. The carrier follows the mean wheel speed. A 6 N·m clutch engages at 1 s, locks the wheels together at 1.5 s and releases at 2 s. From the repository root, run `cargo run --locked --example differential -- path/to/differential.csv` to compare all 500 steps with the native model using t = −1.
 
 ### Driving a vehicle
+
+`world.addWheelObstacle(origin, approachDegrees, length, relief, friction)`
+adds a road mound or trench. Check the returned effective dimensions
+because short mounds expand to accommodate a crest. Use
+`world.tmeasyReportedSlip(wheel)` to read nominal slip including the
+retained contact direction in flight. WH01 flag `0x40` saves that
+direction when it differs from the default world X axis. This flag and
+obstacle terrain records require an updated reader.
+
 
 `world.tmeasyKinematics(wheel).longitudinalSlip` uses the previous
 effective radius and vanishes below the forward speed threshold or

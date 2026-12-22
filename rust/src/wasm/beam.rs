@@ -255,6 +255,14 @@ fn write_wrench(data: &mut Vec<f64>, r: Reaction) {
     data.extend([f.x, f.y, f.z, t.x, t.y, t.z]);
 }
 
+fn write_inertia(data: &mut Vec<f64>, r: beam::SectionInertia) {
+    write_wrench(data, r.quadratic);
+    write_wrench(data, r.total);
+    for matrix in [r.mass, r.damping, r.stiffness] {
+        data.extend(matrix.into_iter().flatten());
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn beam_section_inertia() -> usize {
     DATA.with_borrow_mut(|data| {
@@ -275,11 +283,7 @@ pub extern "C" fn beam_section_inertia() -> usize {
             return 0;
         };
         data.clear();
-        write_wrench(data, r.quadratic);
-        write_wrench(data, r.total);
-        for matrix in [r.mass, r.damping, r.stiffness] {
-            data.extend(matrix.into_iter().flatten());
-        }
+        write_inertia(data, r);
         data.len()
     })
 }

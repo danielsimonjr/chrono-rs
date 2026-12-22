@@ -101,7 +101,7 @@ replay(await triple(), await rows("hydraulic-linearized.csv"), true);
     w.restore(saved);
     w.stepLinearizedHydraulics(dt);
     assert.deepEqual(w.checkpoint(), after);
-    w.addSpherical(0, 1, [0, 0, 0]);
+    w.addLockRevolute(0, 1, [0, 0, 0], [1, 0, 0, 0]);
     const joined = w.checkpoint();
     assert.throws(() => w.stepLinearizedHydraulics(dt), RangeError);
     assert.deepEqual(w.checkpoint(), joined);

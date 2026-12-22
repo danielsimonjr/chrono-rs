@@ -193,6 +193,34 @@ pub extern "C" fn wheel_terrain_grid(
 }
 
 #[no_mangle]
+pub extern "C" fn wheel_terrain_obstacle(
+    x: f64,
+    y: f64,
+    z: f64,
+    approach: f64,
+    length: f64,
+    relief: f64,
+    mu: f64,
+) -> usize {
+    WORLD.with_borrow_mut(|world| {
+        let Some(obstacle) = world.wheel_terrain_mut().add_obstacle(
+            Vec3::new(x, y, z),
+            approach,
+            length,
+            relief,
+            mu,
+        ) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend([obstacle.end_x, obstacle.effective_length]);
+            data.len()
+        })
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn wheel_terrain_sample(x: f64, y: f64) -> usize {
     WORLD.with_borrow(|world| sample_terrain(world.wheel_terrain(), x, y))
 }
@@ -416,6 +444,11 @@ pub extern "C" fn slip_rig_advance(dt: f64) -> usize {
             .and_then(|r| r.advance(dt))
             .map_or(0, |state| rig_output(state, None))
     })
+}
+
+#[no_mangle]
+pub extern "C" fn wheel_tmeasy_reported_slip(id: usize) -> f64 {
+    WORLD.with_borrow(|world| world.tmeasy_reported_slip(id).unwrap_or(f64::NAN))
 }
 
 #[no_mangle]

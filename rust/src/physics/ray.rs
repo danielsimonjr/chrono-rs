@@ -66,7 +66,7 @@ impl System {
             let hit = if let Some(mesh) = &body.mesh {
                 ray.cast(
                     mesh,
-                    body.frame(),
+                    body.collision_frame(),
                     body.mesh_sweep_radius,
                     body.collision_envelope,
                 )
@@ -83,8 +83,14 @@ impl System {
                 } else {
                     continue;
                 };
-                primitive_ray(from, to, body.frame(), shape, body.collision_envelope)
-                    .map_err(|_| Error::InvalidBody)?
+                primitive_ray(
+                    from,
+                    to,
+                    body.collision_frame(),
+                    shape,
+                    body.collision_envelope,
+                )
+                .map_err(|_| Error::InvalidBody)?
             };
             let Some(hit) = hit else { continue };
             if closest.is_none_or(|old| hit.fraction < old.fraction) {

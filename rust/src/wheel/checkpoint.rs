@@ -3,6 +3,7 @@
 use super::{DiscMethod, FialaTire, TMeasyModel, TMeasyState, TMeasyTire, Terrain, Tire, Wheel};
 use crate::{
     archive::{Reader, Writer},
+    math::Vec3,
     physics::Body,
     tire::Fiala,
 };
@@ -13,6 +14,9 @@ const RADIUS: u8 = 0x10;
 // Bit 5 appends five vertical coefficients and 13 pairs of measured
 // handling values after the existing TMeasy record, including any radius.
 const FULL: u8 = 0x20;
+// Bit 6 saves the last forward axis for ChTire's in-flight slip report.
+// Older checkpoints begin with the same +X heading as a newly fitted tire.
+const HEADING: u8 = 0x40;
 
 impl Wheel {
     pub(crate) const MIN_BYTES: usize = 4 + 8 + 1;
@@ -32,7 +36,8 @@ impl Wheel {
                     RADIUS
                 };
                 let full = if t.is_full() { FULL } else { 0 };
-                2 | radius | full
+                let heading = if old.forward == Vec3::X { 0 } else { HEADING };
+                2 | radius | full | heading
             }
         };
         let method = match self.method {
@@ -69,6 +74,9 @@ impl Wheel {
                     if kind & RADIUS != 0 {
                         w.f64(old.radius)?;
                     }
+                    if kind & HEADING != 0 {
+                        w.vec3(old.forward)?;
+                    }
                     return model.write_parameters(w);
                 }
             };
@@ -103,11 +111,12 @@ impl Wheel {
         let offset = r.f64()?;
         let tag = r.u8()?;
         let saved_radius = tag & RADIUS != 0;
-        if tag & (FULL | RADIUS) != 0 && (tag & 3) != 2 {
+        if tag & (FULL | RADIUS | HEADING) != 0 && (tag & 3) != 2 {
             return None;
         }
         let full = tag & FULL != 0;
-        let method = match (tag & !(FULL | RADIUS)) >> 2 {
+        let saved_heading = tag & HEADING != 0;
+        let method = match (tag & !(FULL | RADIUS | HEADING)) >> 2 {
             0 => DiscMethod::Single,
             1 => DiscMethod::FourPoints,
             2 => DiscMethod::Envelope,
@@ -149,12 +158,24 @@ impl Wheel {
                 if radius <= 0. || radius > t.radius {
                     return None;
                 }
+                let forward = if saved_heading { r.vec3()? } else { Vec3::X };
+                // Single-point contact uses unnormalized tangents under camber.
+                if forward == Vec3::ZERO || forward.norm() > 1. + 1e-10 {
+                    return None;
+                }
                 let model = if full {
                     TMeasyModel::read_parameters(t, r)?
                 } else {
                     t.into()
                 };
-                wheel.tire = Some(Tire::TMeasy(model, TMeasyState { bristles, radius }));
+                wheel.tire = Some(Tire::TMeasy(
+                    model,
+                    TMeasyState {
+                        bristles,
+                        radius,
+                        forward,
+                    },
+                ));
                 return Some(wheel);
             }
             let mut tire = FialaTire {

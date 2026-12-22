@@ -1,5 +1,5 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
-//! Chrono JSON archives of math values, commands and ChSystemNSC motor assemblies.
+//! Chrono JSON archives of math values, commands and ChSystemNSC and ChSystemSMC motor assemblies.
 //! See [MathArchive] for by-value data and [SequenceArchive] for shared motion laws.
 //! [AdmmArchive], [ApgdArchive], [BbArchive], [ProjectedSweepArchive] and [LumpedArchive]
 //! store solver settings separately from simulation state. See also the HHT timestepper archive.
@@ -13,6 +13,8 @@
 //! mate on the same axis. Each step must turn less than pi radians.
 //! Nonstiff ChLinkTSDA links apply built-in axial loads at body-local points.
 //! Their endpoints must remain distinct.
+//! Both system types require collision-free body records. Smooth contact laws
+//! can be extracted for a separate rigid-body system through [SystemArchive::smc].
 //! Resume these assemblies from a completed step.
 //! Object identities and shared command functions survive export. A simulation
 //! is independent of the saved assembly. Use [SystemArchive::to_json] to
@@ -35,6 +37,7 @@ mod math_archive;
 mod sequence;
 mod settings;
 mod simulation;
+mod smc;
 mod spring;
 mod sweep;
 mod tsda;
@@ -46,7 +49,7 @@ use self::{
 };
 use crate::{
     math::{Frame, Quat, Vec3},
-    physics::Body,
+    physics::{Body, Smc},
     vehicle_json::Object,
 };
 pub use admm::AdmmArchive;
@@ -179,10 +182,13 @@ impl<'a> Metadata<'a> {
                 .all(|&tag| record.contains(tag) && meta.versions.remove(tag))
                 .then_some(())
         };
-        require(
-            sys,
-            &["_version_ChSystemNSC", "_version_N6chrono8ChSystemE"],
-        )?;
+        let version = if sys.contains("_version_ChSystemSMC") {
+            "_version_ChSystemSMC"
+        } else {
+            "_version_ChSystemNSC"
+        };
+        // A second system version, if present, is rejected as unconsumed.
+        require(sys, &[version, "_version_N6chrono8ChSystemE"])?;
         require(
             assembly,
             &[
@@ -306,7 +312,7 @@ fn check_item(o: &Object, time: f64) -> Option<()> {
     .then_some(())
 }
 
-fn check_system(sys: &Object, checkpoint: bool) -> Option<f64> {
+fn check_system(sys: &Object, checkpoint: bool) -> Option<(f64, Option<Smc>)> {
     let time = sys.number("ch_time")?;
     let dt = sys.number("step")?;
     let steps = sys.id("stepcount")?;
@@ -320,22 +326,24 @@ fn check_system(sys: &Object, checkpoint: bool) -> Option<f64> {
     } else if time != 0. || steps != 0 {
         return None;
     }
-    if !fields(
-        sys,
-        &[
-            "assembly",
-            "G_acc",
-            "ch_time",
-            "step",
-            "stepcount",
-            "write_matrix",
-            "use_sleeping",
-            "descriptor",
-            "solver",
-            "max_penetration_recovery_speed",
-            "composition_strategy",
-        ],
-    ) || sys.boolean("write_matrix")?
+    let smooth = sys.contains("_version_ChSystemSMC");
+    let settings = if smooth { Some(smc::read(sys)?) } else { None };
+    let common = [
+        "assembly",
+        "G_acc",
+        "ch_time",
+        "step",
+        "stepcount",
+        "write_matrix",
+        "use_sleeping",
+        "descriptor",
+        "solver",
+        "max_penetration_recovery_speed",
+        "composition_strategy",
+    ];
+    if !sys.keys().all(|k| {
+        k.starts_with("_version_") || common.contains(&k) || (smooth && smc::FIELDS.contains(&k))
+    }) || sys.boolean("write_matrix")?
         || sys.boolean("use_sleeping")?
         || sys.number("max_penetration_recovery_speed")? < 0.
         || !sys.object("composition_strategy")?.only_keys(&[])
@@ -370,7 +378,7 @@ fn check_system(sys: &Object, checkpoint: bool) -> Option<f64> {
     ) && a.empty_array("shafts")
         && a.empty_array("meshes")
         && a.empty_array("other_physics_items"))
-    .then_some(time)
+    .then_some((time, settings))
 }
 
 /// Units of a motor's command function, independent of its function class.
@@ -585,6 +593,7 @@ pub struct SystemArchive {
     hinge_slots: Vec<usize>,
     functions: Functions,
     loads: force::Loads,
+    smc: Option<Smc>,
     solver: SystemSolver,
 }
 
@@ -658,7 +667,7 @@ impl SystemArchive {
         }
         Metadata::validate(&source)?;
         let sys = source.object("sys")?;
-        let time = check_system(sys, checkpoint)?;
+        let (time, smc) = check_system(sys, checkpoint)?;
         let gravity = vector(sys.object("G_acc")?)?;
         let assembly = sys.object("assembly")?;
         let records = assembly.objects("bodies")?;
@@ -761,6 +770,7 @@ impl SystemArchive {
             hinge_slots,
             functions,
             loads,
+            smc,
             solver,
         })
     }
@@ -770,6 +780,13 @@ impl SystemArchive {
         let json = self.source.to_archive()?;
         (json.len() <= MAX_BYTES).then_some(json)
     }
+    /// Return the effective ChSystemSMC law, or None for ChSystemNSC.
+    /// MultiStep currently evaluates as OneStep in Chrono. The original
+    /// tangential model name survives export and checkpoint continuation.
+    pub fn smc(&self) -> Option<Smc> {
+        self.smc
+    }
+
     pub fn body_ids(&self) -> &[u32] {
         &self.ids
     }

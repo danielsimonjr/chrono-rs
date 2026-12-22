@@ -3,6 +3,10 @@
 # Each row: case, sample, strain6, rate6, force3, moment3, viscous force3,
 # viscous moment3, K36, R36 (row major). FPM also appends transform36.
 # Mesh rows: trial, sample, strain6, force3, moment3.
+# Plastic rows: trial, sample, total strain6, stress6, elastic strain6,
+# checkpoint13, elastoplastic tangent36 (row major).
+# Inertia rows: trial, sample, mass, reference Jyy Jzz Jyz, principal Jyy
+# Jzz angle, omega3 alpha3 acceleration3, quadratic6 total6, Mi36 Ri36 Ki36.
 set -euo pipefail
 build=$(realpath "${1:?Provide a shared Chrono_core build}")
 mkdir -p "${2:?Provide an output directory}"
@@ -19,6 +23,8 @@ cat > "$tmp/probe.cpp" <<'CPP'
 #include <iostream>
 #include <memory>
 #include "chrono/fea/ChBeamSectionCosserat.h"
+#include "chrono/functions/ChFunctionRamp.h"
+#include "chrono/input_output/ChCheckpointBlock.h"
 using namespace chrono;
 using namespace chrono::fea;
 
@@ -72,8 +78,117 @@ static void mesh_cases(std::ostream& out) {
     }
 }
 
+static void inertia_cases(std::ostream& out) {
+    out << std::setprecision(17);
+    for (int trial=0;trial<8;++trial) {
+        ChInertiaCosseratSimple uniform(16,.25,.015625,.03125);
+        ChInertiaCosseratAdvanced ref;
+        ChInertiaCosseratMassref principal(7,-.04,.1,-.56,.35,.09);
+        ChInertiaCosserat* section;
+        double yy,zz,phi;
+        if (trial<3) {
+            if (trial==0) uniform.SetAsRectangularSection(.04,.025,2000);
+            if (trial==1) uniform.SetAsCircularSection(.035,2700);
+            section=&uniform;
+            yy=uniform.GetInertiaJyyPerUnitLength();
+            zz=uniform.GetInertiaJzzPerUnitLength();
+            phi=0;
+        } else if (trial==3) {
+            section=&principal;
+            principal.GetMainInertiasInMassReference(yy,zz,phi);
+        } else {
+            ref.SetMassPerUnitLength(4);
+            ref.SetCenterOfMass(.125,-.25);
+            if (trial==4) ref.SetInertiasPerUnitLength(.75,.25,-.1875);
+            if (trial==5) ref.SetInertiasPerUnitLength(.5,.3125,-.125); // isotropic at COM
+            if (trial==6) ref.SetInertiasPerUnitLength(.3125,.625,.0125);
+            if (trial==7) ref.SetMainInertiasInMassReference(.075,.35,.65);
+            section=&ref;
+            ref.GetMainInertiasInMassReference(yy,zz,phi);
+        }
+        for (int sample=0;sample<5;++sample) {
+            ChVector3d w(2.125,-.5,1.25),alpha(-.25,.5,-1),acc(1,2,-3);
+            if (sample==0) w=VNULL;
+            if (sample==3) w=-w;
+            if (sample==4) alpha=acc=VNULL;
+            section->compute_Ri_Ki_by_num_diff=sample==2;
+            section->compute_inertia_damping_matrix=sample!=3;
+            section->compute_inertia_stiffness_matrix=sample!=4;
+            ChMatrix66d M,R,K;
+            ChVector3d f,t,F,T;
+            section->ComputeInertiaMatrix(M);
+            section->ComputeInertiaDampingMatrix(R,w);
+            section->ComputeInertiaStiffnessMatrix(K,w,alpha,acc);
+            section->ComputeQuadraticTerms(f,t,w);
+            section->ComputeInertialForce(F,T,w,alpha,acc);
+            out << trial << ',' << sample << ',' << section->GetMassPerUnitLength()
+                << ',' << M(4,4) << ',' << M(5,5) << ',' << -M(4,5)
+                << ',' << yy << ',' << zz << ',' << phi;
+            for (auto v:{w,alpha,acc,f,t,F,T})
+                out << ',' << v.x() << ',' << v.y() << ',' << v.z();
+            for (auto m:{&M,&R,&K})
+                for (int i=0;i<6;++i) for (int j=0;j<6;++j) out << ',' << (*m)(i,j);
+            out << '\n';
+        }
+    }
+}
+
+static void plastic_cases(std::ostream& out) {
+    out << std::setprecision(17);
+    for (int trial=0; trial<3; ++trial) {
+        auto p=std::make_shared<ChPlasticityCosseratLumped>();
+        auto m=std::make_shared<ChInertiaCosseratSimple>();
+        auto k=std::make_shared<ChElasticityCosseratGeneric>();
+        k->Ematrix().setZero();
+        for (int i=0;i<6;++i) k->Ematrix()(i,i)=(64+32*i)*(trial ? 1 : 256);
+        if (trial==2) k->Ematrix()(0,1)=k->Ematrix()(1,0)=.5;
+        if (trial) {
+            int i=0;
+            for (auto a:{&p->n_yeld_x,&p->n_yeld_y,&p->n_yeld_z,&p->n_yeld_Mx,&p->n_yeld_My,&p->n_yeld_Mz}) {
+                *a=std::make_shared<ChFunctionRamp>(2.+i,4.+i);
+                ++i;
+            }
+            i=0;
+            for (auto a:{&p->n_beta_x,&p->n_beta_y,&p->n_beta_z,&p->n_beta_Mx,&p->n_beta_My,&p->n_beta_Mz}) {
+                *a=std::make_shared<ChFunctionRamp>(0.,1.+i);
+                ++i;
+            }
+            p->nr_yeld_maxiters=15;
+        }
+        ChBeamSectionCosserat section(m,k,p);
+        std::vector<std::unique_ptr<ChBeamMaterialInternalData>> states;
+        p->CreatePlasticityData(2, states);
+        int sample=0;
+        for (double level:{0.,.5,1.,2.,3.,2.,1.,0.,-1.,-2.,-3.,-2.,0.,2.,3.,0.}) {
+            const double a=level/32.;
+            ChVector3d e(a,-2*a,1.25*a),curvature(-1.125*a,1.5*a,-.875*a),f,t,ee,ek;
+            ChMatrix66d tangent;
+            section.ComputeStiffnessMatrix(tangent,e,curvature,states[0].get());
+            // Chrono writes the active channels and leaves the others as-is.
+            states[1]->Copy(*states[0]);
+            p->ComputeStressWithReturnMapping(f,t,ee,ek,*states[1],e,curvature,*states[0]);
+            ChCheckpointWriter writer;
+            states[1]->SaveCheckpoint(writer);
+            ChCheckpointReader reader(writer.GetEntries());
+            states[0]->LoadCheckpoint(reader);
+            out << trial << ',' << sample++;
+            for (auto v:{e,curvature,f,t,ee,ek})
+                out << ',' << v.x() << ',' << v.y() << ',' << v.z();
+            for (const auto& item:writer.GetEntries()) out << ',' << item.value;
+            for (int i=0;i<6;++i) for (int j=0;j<6;++j) out << ',' << tangent(i,j);
+            out << '\n';
+        }
+    }
+}
+
 int main(int argc,char** argv) {
-    if (argc!=2) return 1;
+    if (argc!=4) return 1;
+    std::ofstream plastic(argv[3]);
+    if (!plastic) return 1;
+    plastic_cases(plastic);
+    std::ofstream inertia(argv[2]);
+    if (!inertia) return 1;
+    inertia_cases(inertia);
     std::ofstream mesh(argv[1]);
     if (!mesh) return 1;
     mesh_cases(mesh);
@@ -160,6 +275,8 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/probe.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/probe"
-"$tmp/probe" "$out/cosserat-mesh.csv" > "$out/cosserat-section.csv"
+"$tmp/probe" "$out/cosserat-mesh.csv" "$out/cosserat-inertia.csv" "$out/cosserat-plastic.csv" > "$out/cosserat-section.csv"
 awk -F, 'NF!=($1==5 ? 134 : 98) || /nan|inf/ {exit 1} END {if (NR!=48) exit 1}' "$out/cosserat-section.csv"
 awk -F, 'NF!=14 || /nan|inf/ {exit 1} END {if (NR!=48) exit 1}' "$out/cosserat-mesh.csv"
+awk -F, 'NF!=138 || /nan|inf/ {exit 1} END {if (NR!=40) exit 1}' "$out/cosserat-inertia.csv"
+awk -F, 'NF!=69 || /nan|inf/ {exit 1} END {if (NR!=48) exit 1}' "$out/cosserat-plastic.csv"

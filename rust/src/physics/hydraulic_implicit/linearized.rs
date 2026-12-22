@@ -1,7 +1,11 @@
 //! ChTimestepperEulerImplicitLinearized solves for the next absolute state.
 //! The 1e-8 finite differences in the chamber equations see pressures of
-//! several MPa. Preserve both evaluation and factorization order here.
-use super::{components, state, Body, Error, Mount, Quat, Rates, State, System, Vec3};
+//! several MPa. Preserve evaluation and circuit factorization order. When
+//! joints are present, the reduced solve can round differently from the
+//! global sparse QR and amplify pressure differences with an open valve.
+use super::{
+    anchors::Anchors, components, state, Body, Error, Mount, Quat, Rates, State, System, Vec3,
+};
 use crate::{
     joints::contact::{local_spin, rotation, scatter},
     rotation::raw_quat_matrix,
@@ -176,18 +180,25 @@ fn transfer(m: &Mount, bodies: &[Body], loads: &mut [Rates], dt: f64) -> Option<
 // additions and subtractions. Even a one-ULP change of angular momentum can
 // select a different 1e-8 pressure difference at the next ODE evaluation.
 // The three coordinate permutations are identical, so process XYZ at once.
-fn body_momenta(bodies: &[Body], loads: &mut [Rates]) {
+fn body_momenta(bodies: &[Body], loads: &mut [Rates], unconstrained: bool) {
     let mut rows = Vec::new();
     let mut active = Vec::new();
-    for (id, (b, load)) in bodies.iter().zip(loads.iter()).enumerate() {
+    for (id, (b, load)) in bodies.iter().zip(loads.iter_mut()).enumerate() {
         if b.fixed {
             continue;
         }
-        active.push(id);
         let w = local_spin(b, b.angular_velocity);
         let i = b.inertia;
         let linear = load.linear + b.velocity * b.mass;
         let angular = load.spin + Vec3::new(i.x * w.x, i.y * w.y, i.z * w.z);
+        if !unconstrained {
+            *load = Rates {
+                linear,
+                spin: angular,
+            };
+            continue;
+        }
+        active.push(id);
         rows.push((rows.len(), linear, 1.));
         rows.push((rows.len(), angular, 1.));
     }
@@ -217,18 +228,25 @@ fn body_momenta(bodies: &[Body], loads: &mut [Rates]) {
 
 impl System {
     /// One linearized implicit Euler step for free or fixed rigid bodies with
-    /// mounted hydraulic actuators. As in ChSystem, the ODE uses the command
+    /// mounted hydraulic actuators. Supports the same direct revolute and
+    /// spherical joints as [Self::step_implicit_hydraulics]. Each constraint
+    /// row uses the system's recovery speed override (default 0.6).
+    /// As in ChSystem, the ODE uses the command
     /// and attachment kinematics latched by the previous step. The first
     /// solve uses the current command and zero stroke and extension speed.
+    /// Joints use a reduced mass solve. With an open valve, the finite
+    /// difference pressure Jacobian is sensitive to sparse solver ordering,
+    /// so pressure and reaction histories can differ from full-system QR.
     pub fn step_linearized_hydraulics(&mut self, dt: f64) -> Result<(), Error> {
         let time = self.time + dt;
         if !time.is_finite() || time <= self.time {
             return Err(Error::InvalidStep);
         }
         self.validate_hydraulic_assembly()?;
-        if !self.joints.is_empty() {
-            return Err(Error::InvalidEnvironment);
-        }
+        let mut constraints = Anchors::default();
+        constraints
+            .refresh(&self.joints, &self.bodies)
+            .ok_or(Error::ConstraintFailure)?;
         let mut loads = Vec::with_capacity(self.bodies.len());
         for b in &self.bodies {
             let mut force = b.force + self.gravity * b.mass;
@@ -258,16 +276,24 @@ impl System {
                 .unwrap_or([0., 0., m.command]);
             m.state = circuit(m, previous, dt).ok_or(Error::InvalidHydraulic)?;
         }
-        body_momenta(&self.bodies, &mut loads);
+        // Solve for absolute velocities at the incoming configuration.
+        // The hydraulic tangent contributes only to the actuator block.
+        body_momenta(&self.bodies, &mut loads, self.joints.is_empty());
+        for (rate, body) in loads.iter_mut().zip(&self.bodies) {
+            *rate = rate.inv_mass(body);
+        }
+        let recovery = self.max_penetration_recovery_speed().unwrap_or(0.6);
+        constraints
+            .solve(&self.bodies, dt, &mut loads, false, recovery)
+            .ok_or(Error::ConstraintFailure)?;
         self.next.clone_from(&self.bodies);
-        for ((old, body), load) in self.bodies.iter().zip(&mut self.next).zip(loads) {
+        for ((old, body), rates) in self.bodies.iter().zip(&mut self.next).zip(loads) {
             if old.fixed {
                 body.velocity = Vec3::ZERO;
                 body.angular_velocity = Vec3::ZERO;
                 body.rotation_state = None;
                 continue;
             }
-            let rates = load.inv_mass(body);
             let solved = rates.spin;
             body.velocity = rates.linear;
             body.position += body.velocity * dt;
@@ -277,8 +303,16 @@ impl System {
         for m in &self.trial_hydraulics {
             m.sample(&self.next).ok_or(Error::InvalidHydraulic)?;
         }
+        // ChSystem scatters the new pose before reporting the solved
+        // multipliers in the updated joint marker frames.
+        constraints
+            .refresh(&self.joints, &self.next)
+            .ok_or(Error::ConstraintFailure)?;
+        let reactions = constraints
+            .reactions(&self.joints, &self.next)
+            .ok_or(Error::ConstraintFailure)?;
         self.commit_hydraulic_step(time, dt)?;
-        self.hydraulic_reactions.clear();
+        self.hydraulic_reactions = reactions;
         self.hydraulic_samples = samples;
         Ok(())
     }

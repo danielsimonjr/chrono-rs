@@ -24,6 +24,7 @@ pub use tmeasy::{TMeasyKinematics, TMeasyModel, TMeasyTire, TMeasyVertical};
 pub(crate) struct TMeasyState {
     bristles: [f64; 2],
     radius: f64,
+    forward: Vec3,
 }
 
 impl TMeasyState {
@@ -31,6 +32,7 @@ impl TMeasyState {
         Self {
             bristles: [0.; 2],
             radius: tire.radius,
+            forward: Vec3::X,
         }
     }
 }
@@ -203,7 +205,10 @@ impl Wheel {
                 old.bristles,
                 dt,
             )?),
-            (Tire::TMeasy(tire, _), None) => Some(TMeasyState::unloaded(&tire.design)),
+            (Tire::TMeasy(tire, old), None) => Some(TMeasyState {
+                forward: old.forward,
+                ..TMeasyState::unloaded(&tire.design)
+            }),
         };
         Some((state, next))
     }
@@ -527,6 +532,24 @@ impl System {
         };
         let axes = contact_axes(state.orientation.rotate(Vec3::Y), hit, wheel.method);
         tire.design.kinematics(&state, hit, axes, old.radius)
+    }
+
+    /// Reproduce ChTire's longitudinal slip readout even in flight.
+    /// When there is no contact the direction comes from the last accepted
+    /// step with geometric contact (world +X before the first contact).
+    /// The previous rolling radius is used on the first airborne step.
+    /// This diagnostic leaves the force model and the zero-on-separation
+    /// convention of [Self::tmeasy_kinematics] unchanged.
+    pub fn tmeasy_reported_slip(&self, id: usize) -> Option<f64> {
+        let wheel = self.wheels.get(id)?;
+        let Tire::TMeasy(_, old) = wheel.tire.as_ref()? else {
+            return None;
+        };
+        let (state, patch) = wheel.probe(self.bodies(), &self.wheel_terrain)?;
+        let forward = patch.map_or(old.forward, |hit| {
+            contact_axes(state.orientation.rotate(Vec3::Y), hit, wheel.method)[0]
+        });
+        tmeasy::reported_slip(state.velocity.dot(forward), state.omega, old.radius)
     }
 
     /// Compare ChTire::CalculateKinematics with the mounted Fiala force law.

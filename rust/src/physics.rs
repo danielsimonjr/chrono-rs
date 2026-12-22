@@ -5,6 +5,7 @@
 mod accumulator;
 mod applied;
 pub use accumulator::BodyAccumulator;
+mod collision_bounds;
 mod contact;
 mod contact_work;
 mod hydraulic_implicit;

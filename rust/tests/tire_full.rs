@@ -66,10 +66,13 @@ fn prescribed_spindle_motion_matches_full_parameter_tmeasy() {
             let saved = world.checkpoint().unwrap();
             let k = world.tmeasy_kinematics(wheel).unwrap();
             let s = world.wheel_state(wheel).unwrap();
+            let reported = world.tmeasy_reported_slip(wheel).unwrap();
+            assert!((reported - row[11]).abs() < 1e-12);
             assert_eq!(world.checkpoint().unwrap(), saved);
             world = System::from_checkpoint(&saved).unwrap();
             assert_eq!(world.tmeasy_model(wheel), Some(&model));
             assert_eq!(world.wheel_state(wheel), Some(s));
+            assert_eq!(world.tmeasy_reported_slip(wheel), Some(reported));
             assert_eq!(world.tmeasy_kinematics(wheel), Some(k));
             world.step(row[2]).unwrap();
             let f = s.force;

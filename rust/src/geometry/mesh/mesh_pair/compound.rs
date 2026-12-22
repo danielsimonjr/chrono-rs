@@ -66,7 +66,32 @@ fn build(mesh: &CollisionMesh, ma: [f32; 2], remaining: &mut usize) -> Option<Ve
     Some(tree)
 }
 
+// One local tree per shared surface. Index only on the first ray that
+// reaches the proxy. Another body sharing this geometry may have a
+// different envelope or sweep, which needs a separate temporary tree.
+pub(in crate::geometry::mesh) struct RayIndex {
+    margins: [f32; 2],
+    nodes: Option<Vec<Node>>,
+}
+
+impl std::fmt::Debug for RayIndex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RayIndex")
+            .field("margins", &self.margins)
+            .field("nodes", &self.nodes.as_ref().map(Vec::len))
+            .finish()
+    }
+}
+
 impl CollisionMesh {
+    pub(super) fn cached_ray_bounds(&self, margins: [f32; 2]) -> Option<Aabb> {
+        let cached = self.0.ray_index.get()?;
+        if cached.margins != margins {
+            return None;
+        }
+        Some(cached.nodes.as_ref()?.first()?.bounds)
+    }
+
     // cbtDbvt::rayTest visits child 1 first. The first hit at a tied
     // scalar fraction determines the normal at a crease or a vertex.
     pub(in crate::geometry) fn ray_faces(
@@ -78,7 +103,17 @@ impl CollisionMesh {
             return Some(vec![0]);
         }
         let mut remaining = 1 << 24;
-        let tree = build(self, margins, &mut remaining)?;
+        let index = self.0.ray_index.get_or_init(|| RayIndex {
+            margins,
+            nodes: build(self, margins, &mut remaining),
+        });
+        let temporary;
+        let tree = if index.margins == margins {
+            index.nodes.as_ref()?
+        } else {
+            temporary = build(self, margins, &mut remaining)?;
+            &temporary
+        };
         let mut stack = vec![0];
         let mut faces = Vec::new();
         while let Some(i) = stack.pop() {

@@ -8,8 +8,12 @@ use super::euler::Shape;
 use crate::math::Vec3;
 use std::array::from_fn;
 
+mod inertia;
+pub use inertia::{Inertia, InertiaOptions};
 mod mesh;
+mod plastic;
 pub use mesh::Material;
+pub use plastic::{PlasticState, PlasticTrial, Plasticity};
 
 pub type Matrix = [[f64; 6]; 6];
 
@@ -97,6 +101,11 @@ fn diagonal(values: [f64; 6]) -> Matrix {
 
 fn multiply(a: &Matrix, b: &Matrix) -> Matrix {
     from_fn(|i| from_fn(|j| (0..6).map(|k| a[i][k] * b[k][j]).sum()))
+}
+
+fn apply(m: &Matrix, x: [f64; 6]) -> Option<[f64; 6]> {
+    let out = m.map(|row| row.into_iter().zip(x).map(|(k, s)| k * s).sum::<f64>());
+    out.into_iter().all(f64::is_finite).then_some(out)
 }
 
 impl Section {
@@ -198,13 +207,10 @@ impl Section {
     /// Evaluate the two contributions separately. The last three
     /// components of each input are derivatives of angle per length.
     pub fn evaluate(&self, strain: [f64; 6], rate: [f64; 6]) -> Option<Resultants> {
-        fn apply(m: &Matrix, x: [f64; 6]) -> Option<(Vec3, Vec3)> {
-            let [a, b, c, d, e, f] = m.map(|row| row.into_iter().zip(x).map(|(k, s)| k * s).sum());
-            let (n, t) = (Vec3::new(a, b, c), Vec3::new(d, e, f));
-            (n.is_finite() && t.is_finite()).then_some((n, t))
-        }
-        let (force, torque) = apply(&self.stiffness, strain)?;
-        let (damping_force, damping_torque) = apply(&self.damping, rate)?;
+        let [a, b, c, d, e, f] = apply(&self.stiffness, strain)?;
+        let (force, torque) = (Vec3::new(a, b, c), Vec3::new(d, e, f));
+        let [a, b, c, d, e, f] = apply(&self.damping, rate)?;
+        let (damping_force, damping_torque) = (Vec3::new(a, b, c), Vec3::new(d, e, f));
         Some(Resultants {
             force,
             torque,

@@ -79,3 +79,22 @@ assert.equal(world.rayHit(b,a).body,0);
 world.step(.25);
 assert.equal(world.rayHit(a,b).body,1);
 assert.deepEqual(world.contactReports(),[]);
+
+// The local tree may be reused across frame changes. Its bounds depend
+// on both the envelope and the sweep radius.
+const cubeCenter=[0,0,0];
+scene(0);
+const above=[0,0,1], below=[0,0,-1];
+const initial=world.rayHit(above,below);
+const initialBounds=world.collisionBounds();
+world.setCollisionEnvelope(0,.04);
+assert.ok(world.rayHit(above,below).fraction < initial.fraction);
+world.setCollisionEnvelope(0,0);
+assert.deepEqual(world.rayHit(above,below),initial);
+assert.deepEqual(world.collisionBounds(),initialBounds);
+world.setOrientation(0,[1,0,0,0]);
+assert.ok(Math.abs(world.rayHit(above,below).point[2]-.1)<1e-6);
+assert.ok(Math.abs(world.rayHit(cubeCenter,above).point[2]-.1)<1e-6);
+world.setReferenceToCom(0,{position:[3,0,0]});
+assert.equal(world.rayHit(above,below),null);
+assert.equal(world.rayHit([3,0,1],[3,0,-1]).body,0);

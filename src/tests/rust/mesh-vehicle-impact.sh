@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bash mesh-vehicle-impact.sh BUILD OUT [--edge]
+# bash mesh-vehicle-impact.sh BUILD OUT [--edge|--wedge]
 set -euo pipefail
 build=$(realpath "${1:?Supply a Chrono_core shared build directory}")
 mkdir -p "${2:?Supply an output directory}"
@@ -22,7 +22,8 @@ using V=ChVector3d;
 void print(V v) { std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z(); }
 
 int main(int argc, char** argv){
-    const bool seam=argc==2 && std::string(argv[1])=="--edge";
+    const bool wedge=argc==2 && std::string(argv[1])=="--wedge";
+    const bool seam=wedge || (argc==2 && std::string(argv[1])=="--edge");
     int id=0;
     std::string path;
     std::cout << std::setprecision(17);
@@ -63,8 +64,15 @@ int main(int argc, char** argv){
             const V y=n.Cross(x);
             const V p1=(x+4*n)*radius, p2=(y+4*n)*radius;
             auto probe=std::make_shared<ChTriangleMeshConnected>();
-            probe->GetCoordsVertices()={VNULL,p1,p2};
-            probe->GetIndicesVertices()={{0,1,2}};
+            const V p3=-0.75*radius*x+0.25*radius*y;
+            if(wedge) {
+                // A closed tetrahedron. The two lowest tips start at equal height.
+                probe->GetCoordsVertices()={VNULL,p1,p2,p3};
+                probe->GetIndicesVertices()={{0,2,1},{0,1,3},{0,3,2},{1,2,3}};
+            } else {
+                probe->GetCoordsVertices()={VNULL,p1,p2};
+                probe->GetIndicesVertices()={{0,1,2}};
+            }
             auto plate=make(mesh,true), tip=make(probe,false);
             // Start inside the largest face and move toward the midpoint of its first edge.
             const V pos=seam ? (a+b)*.5 + radius*(1.25*y+1.9*n)
@@ -80,9 +88,11 @@ int main(int argc, char** argv){
                 std::cout<<id<<','<<(seam?step:k)<<','<<(big-faces.begin())<<','<<radius;
                 print(p1);print(p2);print(pos);print(vel);
                 if(seam) print(-4*n);
+                if(wedge) print(p3);
                 std::cout<<','<<sys.GetContactContainer()->GetNumContacts();
                 print(tip->GetPos());print(tip->GetPosDt());print(tip->GetAngVelParent());
                 print(tip->GetContactForce());
+                if(wedge) print(tip->GetContactTorque());
                 std::cout << '\n';
             }
         }
@@ -94,7 +104,7 @@ CPP
     "$out/impact.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/impact"
 cd "$root"
 case "${3:-}" in
-    --edge) "$out/impact" --edge ;;
+    --edge|--wedge) "$out/impact" "$3" ;;
     "") "$out/impact" ;;
-    *) echo "Expected --edge or no mode" >&2; exit 2 ;;
+    *) echo "Expected --edge, --wedge or no mode" >&2; exit 2 ;;
 esac < rust/tests/mesh-vehicles.txt > "$out/cpp.csv"

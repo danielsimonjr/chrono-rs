@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
-import {createCosseratSection} from "../web/chrono.mjs";
+import {createCosseratInertia, createCosseratSection, createBeamInertia} from "../web/chrono.mjs";
 
 const source = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -144,3 +144,132 @@ for (const params of [[0,3,1,2], [0,3,0,1], [3,3,1,1], [0,2**32-1,1,1]]) {
 write(pointStrain);
 assert.equal(wasm.cosserat_vertex_stresses(), 9);
 assert.deepEqual(Array.from(new Float64Array(wasm.memory.buffer, wasm.output_buffer(), 9)), pointStresses.flat());
+
+const inertiaCsv = await readFile(new URL("cosserat-inertia.csv", import.meta.url), "utf8");
+const inertiaRows = inertiaCsv.trim().split("\n").map(line => line.split(",").map(Number));
+const offsetMass = {massPerLength: 4, massCenter: [.125,-.25]};
+const inertiaCases = [
+    {density: 2000, widthY: .04, widthZ: .025},
+    {density: 2700, diameter: .035},
+    {density: 16, area: .25, iyy: .015625, izz: .03125},
+    {massPerLength: 7, massCenter: [-.04,.1], principal: [.35,.09,-.56]},
+    {...offsetMass, reference: [.75,.25,-.1875]},
+    {...offsetMass, reference: [.5,.3125,-.125]},
+    {...offsetMass, reference: [.3125,.625,.0125]},
+    {...offsetMass, principal: new Float64Array([.075,.35,.65])},
+];
+for (const [trial, definition] of inertiaCases.entries()) {
+    const section = await createCosseratInertia(source, definition);
+    assert.deepEqual(section.sectionMass.massCenter, definition.massCenter ?? [0,0]);
+    const beam = await createBeamInertia(source, section.sectionMass);
+    for (let sample = 0; sample < 5; ++sample) {
+        const row = inertiaRows.shift();
+        assert.equal(row.length, 138);
+        assert.deepEqual(row.slice(0,2), [trial, sample]);
+        const state = [row.slice(9,12), row.slice(12,15), row.slice(15,18)];
+        const modes = sample === 1 ? {} :
+            {numerical: sample === 2, damping: sample !== 3, stiffness: sample !== 4};
+        const r = section.evaluate(...state, modes);
+        if (sample === 1) assert.deepEqual(beam.section(...state), r);
+        const actual = [section.massPerLength, ...section.reference, ...section.principal,
+            ...state.flat(), ...r.quadratic.force, ...r.quadratic.torque, ...r.total.force, ...r.total.torque,
+            ...r.mass, ...r.damping, ...r.stiffness];
+        assert.equal(actual.length, 136);
+        actual.forEach((x, i) => {
+            const y = row[i+2];
+            // Forward differences amplify roundoff by 1e8.
+            const tol = sample === 2 && i >= 64 ? 5e-7 : 1e-13*(1+Math.abs(y));
+            assert.ok(Math.abs(x-y) < tol, [trial,sample,i,x,y].join(", "));
+        });
+    }
+}
+assert.equal(inertiaRows.length, 0);
+const centered = await createCosseratInertia(source, inertiaCases[2]);
+const rayleigh = await createBeamInertia(source, {massPerLength: 4, polarInertiaPerLength: .75,
+    transverseInertiaPerLength: [.25,.5,0]});
+const state = [[1,2,3], [0,1,2], [3,2,1]];
+assert.deepEqual(centered.evaluate(...state), rayleigh.section(...state));
+for (const bad of [null, {}, {density: -1, diameter: 1}, {density: 1, widthY: 1},
+    {...inertiaCases[0], diameter: 1}, {...inertiaCases[1], massPerLength: 1},
+    {...inertiaCases[2], iyy: 0}, {...inertiaCases[3], reference: [1,2,0]},
+    {...inertiaCases[3], massCenter: [0]}, {...offsetMass, principal: [1,1,NaN]},
+    {...offsetMass, principal: [0,1,0]}, {...offsetMass, reference: [.25,.5,0]},
+    {...offsetMass, reference: [1,1,2]}, {...offsetMass, reference: [1,1,0], angle: 1}]) {
+    await assert.rejects(createCosseratInertia(source, bad), RangeError);
+}
+for (const bad of [null, {numerical: 1}, {stiffness: null}, {damping: 0}, {unknown: true}]) {
+    assert.throws(() => centered.evaluate(...state, bad), RangeError);
+}
+assert.throws(() => centered.evaluate([1,2,Infinity], state[1], state[2]), RangeError);
+for (const [kind, flags, properties] of [[0,8,[1,1]], [5,0,[1,1]], [0,3,[1]], [3,3,[1,0,0,1,1,NaN]]]) {
+    write([...properties, ...state.flat()]);
+    assert.equal(wasm.cosserat_inertia(kind, flags), 0);
+}
+
+const plasticCsv = await readFile(new URL("cosserat-plastic.csv", import.meta.url), "utf8");
+const plasticRows = plasticCsv.trim().split("\n").map(line => line.split(",").map(Number));
+const six = fn => Array.from({length: 6}, (_,i) => fn(i));
+const hardening = {yieldLimits: six(i => i+2), isotropic: six(i => i+4), kinematic: six(i => i+1), maxIterations: 15};
+const plasticMatrix = trial => six(i => six(j =>
+    i === j ? (64+32*i)*(trial ? 1 : 256) : trial === 2 && i+j === 1 ? .5 : 0));
+for (let trial = 0; trial < 3; ++trial) {
+    const section = await createCosseratSection(source, {matrix: plasticMatrix(trial)});
+    const law = trial ? hardening : {};
+    const point = section.plasticity(law);
+    const resumed = section.plasticity(law);
+    for (let sample = 0; sample < 16; ++sample) {
+        const row = plasticRows.shift();
+        assert.equal(row.length, 69);
+        assert.deepEqual(row.slice(0,2), [trial,sample]);
+        const strain = row.slice(2,8);
+        const incoming = point.checkpoint();
+        const proposed = point.trial(strain);
+        const k = point.stiffness(strain);
+        assert.deepEqual(point.checkpoint(), incoming);
+        const r = point.advance(strain);
+        assert.deepEqual(r, proposed);
+        const block = point.checkpoint();
+        assert.deepEqual(Array.from(block), [r.totalFlow,...r.accumulated,...r.plastic]);
+        assert.ok(block[0] >= incoming[0]);
+        assert.equal(r.accumulated[1], 0); // Chrono's inactive shear Y branch.
+        if (trial === 0 && sample === 4) assert.equal(r.force[1], -4608);
+        if (sample === 7) {
+            assert.ok(r.force[0] < 0); // Residual stress after unloading to zero total strain.
+            resumed.restore(row.slice(20,33)); // Restart from the original C++ checkpoint.
+        }
+        if (sample > 7) assert.deepEqual(resumed.advance(strain), r);
+        const actual = [...r.force,...r.torque,...r.elastic,...block,...k.flat()];
+        actual.forEach((x,i) => {
+            const y = row[i+8];
+            assert.ok(Math.abs(x-y) < (i < 25 ? 1e-12 : 1e-6), [trial,sample,i,x,y].join(", "));
+        });
+    }
+    point.reset();
+    assert.deepEqual(point.checkpoint(), new Float64Array(13));
+    assert.ok(resumed.checkpoint()[0] > 0);
+}
+assert.equal(plasticRows.length, 0);
+
+const coupled = await createCosseratSection(source, {matrix: plasticMatrix(2)});
+for (const bad of [null, {yieldLimits: [1]}, {isotropic: six(() => -1)}, {kinematic: six(() => NaN)},
+    {tolerance: -1}, {maxIterations: 0}, {maxIterations: 1.5}, {maxIterations: 1001}, {foo: 1}]) {
+    assert.throws(() => coupled.plasticity(bad), RangeError);
+}
+const limited = coupled.plasticity({...hardening, maxIterations: 1});
+limited.advance([0,0,.125,0,0,0]);
+const frozen = limited.checkpoint();
+assert.ok(frozen[0] > 0);
+for (const bad of [[.1,.2,0,0,0,0], [0,0,Infinity,0,0,0], [0,0,0], Array(6).fill(Number.MAX_VALUE)]) {
+    assert.throws(() => limited.advance(bad), RangeError);
+    assert.throws(() => limited.stiffness(bad), RangeError);
+    assert.deepEqual(limited.checkpoint(), frozen);
+}
+for (const bad of [Array(12).fill(0), [1,...Array(12).fill(0)], [...Array(12).fill(0),1]]) {
+    assert.throws(() => limited.restore(bad), RangeError);
+    assert.deepEqual(limited.checkpoint(), frozen);
+}
+const rawLaw = [...hardening.yieldLimits, ...zeros, ...zeros, 1e-7, 5];
+for (const [mode, payload] of [[0,[...frozen,0]], [1,frozen], [2,[...frozen,0]], [3,[...frozen,...zeros]]]) {
+    write([...rawLaw, ...payload]);
+    assert.equal(wasm.cosserat_plastic(mode), 0);
+}

@@ -1,5 +1,7 @@
 use chrono_rs::beam::{
-    cosserat::{Axes, Damping, Material, Matrix, Section},
+    cosserat::{
+        Axes, Damping, Inertia, InertiaOptions, Material, Matrix, PlasticState, Plasticity, Section,
+    },
     euler::Shape,
 };
 use std::array::from_fn;
@@ -265,4 +267,221 @@ fn vertex_stresses_and_mesh_validation() {
     )
     .is_none());
     assert!(make(&v, &vec![t[0]; Section::MAX_MESH_ITEMS + 1], &[m]).is_none());
+}
+
+#[test]
+fn sectional_inertia() {
+    use chrono_rs::math::Vec3;
+    let c = [0.125, -0.25];
+    let models = [
+        Inertia::solid(
+            Shape::Rectangular {
+                width_y: 0.04,
+                width_z: 0.025,
+            },
+            2000.,
+        ),
+        Inertia::solid(Shape::Circular { diameter: 0.035 }, 2700.),
+        Inertia::uniform(16., 0.25, 0.015625, 0.03125),
+        Inertia::from_principal(7., [-0.04, 0.1], [0.35, 0.09, -0.56]),
+        Inertia::from_reference(4., c, [0.75, 0.25, -0.1875]),
+        Inertia::from_reference(4., c, [0.5, 0.3125, -0.125]),
+        Inertia::from_reference(4., c, [0.3125, 0.625, 0.0125]),
+        Inertia::from_principal(4., c, [0.075, 0.35, 0.65]),
+    ];
+    let mut rows = include_str!("cosserat-inertia.csv").lines();
+    for (trial, model) in models.into_iter().enumerate() {
+        let model = model.unwrap();
+        let mass = model.section_mass();
+        let recovered =
+            Inertia::from_reference(mass.mass_per_length, mass.mass_center, model.reference())
+                .unwrap();
+        let back = Inertia::from_principal(
+            mass.mass_per_length,
+            mass.mass_center,
+            recovered.principal(),
+        )
+        .unwrap();
+        for (a, b) in model.reference().into_iter().zip(back.reference()) {
+            assert!((a - b).abs() < 1e-15);
+        }
+        for sample in 0..5 {
+            let row = rows
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|x| x.parse::<f64>().unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(row.len(), 138);
+            assert_eq!(row[..2], [trial as f64, sample as f64]);
+            let vector = |i: usize| Vec3::new(row[i], row[i + 1], row[i + 2]);
+            let options = InertiaOptions {
+                damping: sample != 3,
+                stiffness: sample != 4,
+                numerical: sample == 2,
+            };
+            let r = model
+                .evaluate(vector(9), vector(12), vector(15), options)
+                .unwrap();
+            let mut actual = vec![mass.mass_per_length];
+            actual.extend(model.reference());
+            actual.extend(model.principal());
+            actual.extend_from_slice(&row[9..18]);
+            for v in [
+                r.quadratic.force,
+                r.quadratic.torque,
+                r.total.force,
+                r.total.torque,
+            ] {
+                actual.extend([v.x, v.y, v.z]);
+            }
+            for m in [r.mass, r.damping, r.stiffness] {
+                actual.extend_from_slice(m.as_flattened());
+            }
+            assert_eq!(actual.len(), 136);
+            for (i, (x, y)) in actual.into_iter().zip(&row[2..]).enumerate() {
+                let tol = if options.numerical && i >= 64 {
+                    5e-7
+                } else {
+                    1e-13 * (1. + y.abs())
+                };
+                assert!((x - y).abs() < tol, "{trial} {sample} [{i}]: {x} vs {y}");
+            }
+        }
+    }
+    assert!(rows.next().is_none());
+}
+
+#[test]
+fn inertia_limits() {
+    use chrono_rs::math::Vec3;
+    let thin = Inertia::from_reference(1., [0.; 2], [1e-20, 1., 0.]).unwrap();
+    assert_eq!(thin.principal(), [1e-20, 1., 0.]);
+    assert!(thin
+        .evaluate(
+            (Vec3::X + Vec3::Y) * f64::MAX,
+            Vec3::Y,
+            Vec3::Z,
+            InertiaOptions {
+                numerical: true,
+                ..Default::default()
+            }
+        )
+        .is_none());
+    assert!(Inertia::from_reference(1., [0.; 2], [1., 4., 2.]).is_none());
+    assert!(Inertia::from_reference(4., [1., 0.], [1., 3., 0.]).is_none());
+    assert!(Inertia::from_principal(1., [0.; 2], [1., -1., 1.]).is_none());
+    assert!(Inertia::from_principal(1., [0.; 2], [1., 1., f64::NAN]).is_none());
+    assert!(Inertia::from_principal(1., [0., f64::MAX], [1., 1., 0.]).is_none());
+    assert!(Inertia::uniform(-1., -1., -1., -1.).is_none());
+}
+
+fn plastic_model(trial: usize) -> (Section, Plasticity) {
+    let k = from_fn(|i| {
+        from_fn(|j| {
+            if i == j {
+                (64. + 32. * i as f64) * if trial == 0 { 256. } else { 1. }
+            } else if trial == 2 && i + j == 1 {
+                0.5
+            } else {
+                0.
+            }
+        })
+    });
+    let section = Section::full(k, Axes::default(), Damping::Rayleigh(0.)).unwrap();
+    let law = if trial == 0 {
+        Plasticity::default()
+    } else {
+        Plasticity {
+            yield_limits: from_fn(|i| 2. + i as f64),
+            isotropic: from_fn(|i| 4. + i as f64),
+            kinematic: from_fn(|i| 1. + i as f64),
+            max_iterations: 15,
+            ..Default::default()
+        }
+    };
+    (section, law)
+}
+
+#[test]
+fn cyclic_plasticity() {
+    let mut rows = include_str!("cosserat-plastic.csv").lines();
+    for trial in 0..3 {
+        let (section, law) = plastic_model(trial);
+        let mut state = PlasticState::default();
+        let mut resumed = PlasticState::default();
+        for sample in 0..16 {
+            let row = rows
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|v| v.parse::<f64>().unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(row.len(), 69);
+            assert_eq!(row[..2], [trial as f64, sample as f64]);
+            let strain = row[2..8].try_into().unwrap();
+            let previous = state;
+            let proposal = law.trial(&section, state, strain).unwrap();
+            let k = law.stiffness(&section, state, strain).unwrap();
+            let step = law.advance(&section, &mut state, strain).unwrap();
+            assert_eq!(proposal, step);
+            assert_eq!(step.state, state);
+            let block = state.checkpoint();
+            assert_eq!(PlasticState::from_checkpoint(block), Some(state));
+            assert_eq!(state.accumulated()[1], 0.); // Chrono leaves shear Y elastic.
+            assert!(block[0] >= previous.checkpoint()[0]);
+            for (i, value) in strain.into_iter().enumerate() {
+                assert!((step.elastic[i] + state.plastic()[i] - value).abs() < 1e-13);
+                assert!(state.accumulated()[i] >= previous.accumulated()[i]);
+            }
+            if sample == 7 {
+                // Restart after unloading to zero: stress and strain history persist.
+                assert!(step.stress[0] < 0.);
+                resumed = PlasticState::from_checkpoint(row[20..33].try_into().unwrap()).unwrap();
+            } else if sample > 7 {
+                assert_eq!(law.advance(&section, &mut resumed, strain), Some(step));
+            }
+            for (i, (x, y)) in step
+                .stress
+                .into_iter()
+                .chain(step.elastic)
+                .chain(block)
+                .chain(k.into_iter().flatten())
+                .zip(&row[8..])
+                .enumerate()
+            {
+                let tol = if i < 25 { 1e-12 } else { 1e-6 };
+                assert!((x - y).abs() < tol, "{trial} {sample} [{i}]: {x} vs {y}");
+            }
+        }
+    }
+    assert!(rows.next().is_none());
+}
+
+#[test]
+fn failed_plastic_trials_preserve_flow() {
+    let (section, mut law) = plastic_model(2);
+    law.max_iterations = 1;
+    let mut state = PlasticState::default();
+    law.advance(&section, &mut state, [0., 0., 0.125, 0., 0., 0.])
+        .unwrap();
+    let frozen = state;
+    assert!(frozen.accumulated()[2] > 0.);
+    for bad in [[0.1, 0.2, 0., 0., 0., 0.], [f64::NAN; 6], [f64::MAX; 6]] {
+        assert!(law.advance(&section, &mut state, bad).is_none());
+        assert!(law.stiffness(&section, state, bad).is_none());
+        assert_eq!(state, frozen);
+    }
+    for (i, x) in [(0, 0.), (1, -1.), (6, f64::NAN), (9, 1.)] {
+        let mut block = frozen.checkpoint();
+        block[i] = x;
+        assert!(PlasticState::from_checkpoint(block).is_none());
+    }
+    law.max_iterations = 15;
+    assert!(law
+        .advance(&section, &mut state, [0.1, 0.2, 0., 0., 0., 0.])
+        .is_some());
+    assert!(state.accumulated()[0] > 0.);
+    law.isotropic[3] = -0.01;
+    assert!(!law.is_valid());
 }
