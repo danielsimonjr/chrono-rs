@@ -15857,26 +15857,36 @@ async function systemArchive(source, text, checkpoint) {
 // is ignored) and nothing for "other". Returns per pair {handled, contacts},
 // contacts as {normal, pointA, pointB, depth, effectiveRadius}, normals from
 // a to b. compiledQuirks reproduces three defects of the C++ code.
-export async function collidePrimitives(source, pairs, {compiledQuirks = false} = {}) {
-    const wasm = await instantiate(source);
-    check(Array.isArray(pairs) && pairs.length <= 4096 && typeof compiledQuirks === "boolean");
-    const codes = {sphere: 0, other: 1, box: 2, roundedBox: 3, cylinder: 4, roundedCylinder: 5, capsule: 6, triangle: 12};
+// Shape record of the multicore narrowphase: type, position, rotation,
+// dimensions, sweep and triangle vertices; with points, the hull points or
+// tetrahedron nodes follow their count.
+const convexCodes = {sphere: 0, ellipsoid: 1, box: 2, roundedBox: 3, cylinder: 4, roundedCylinder: 5, capsule: 6,
+    hull: 7, triangle: 12, cone: 14, tetrahedron: 15, other: 19};
+function convexRecord(s, points) {
     const vec = v => {
         check(Array.isArray(v) && v.length === 3);
         return v;
     };
-    const shape = s => {
-        check(s && Object.hasOwn(codes, s.type));
-        const r = s.radius ?? 0, h = s.halfLength ?? 0;
-        const dims = {sphere: [r, 0, 0], capsule: [r, h, 0], cylinder: [r, r, h], roundedCylinder: [r, r, h],
-            box: s.half, roundedBox: s.half, triangle: [0, 0, 0], other: [0, 0, 0]}[s.type];
-        const tri = s.type === "triangle" ? s.vertices : [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
-        check(Array.isArray(tri) && tri.length === 3);
-        const rotation = s.rotation ?? [1, 0, 0, 0];
-        check(Array.isArray(rotation) && rotation.length === 4);
-        return [codes[s.type], ...vec(s.position ?? [0, 0, 0]), ...rotation, ...vec(dims), s.sweep ?? 0,
-            ...tri.flatMap(vec)];
-    };
+    check(s && Object.hasOwn(convexCodes, s.type));
+    const r = s.radius ?? 0, h = s.halfLength ?? s.halfHeight ?? 0;
+    const dims = {sphere: [r, 0, 0], capsule: [r, h, 0], cylinder: [r, r, h], roundedCylinder: [r, r, h],
+        cone: [r, r, h], box: s.half, roundedBox: s.half, ellipsoid: s.semiAxes}[s.type] ?? [0, 0, 0];
+    const tri = s.type === "triangle" ? s.vertices : [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+    check(Array.isArray(tri) && tri.length === 3);
+    const rotation = s.rotation ?? [1, 0, 0, 0];
+    check(Array.isArray(rotation) && rotation.length === 4);
+    const record = [convexCodes[s.type], ...vec(s.position ?? [0, 0, 0]), ...rotation, ...vec(dims), s.sweep ?? 0,
+        ...tri.flatMap(vec)];
+    if (!points) return record;
+    const extra = s.type === "hull" ? s.points : s.type === "tetrahedron" ? s.nodes : [];
+    check(Array.isArray(extra) && extra.length <= 4096);
+    return [...record, extra.length, ...extra.flatMap(vec)];
+}
+
+export async function collidePrimitives(source, pairs, {compiledQuirks = false} = {}) {
+    const wasm = await instantiate(source);
+    check(Array.isArray(pairs) && pairs.length <= 4096 && typeof compiledQuirks === "boolean");
+    const shape = s => convexRecord(s, false);
     const records = pairs.flatMap(p => {
         check(p && typeof p === "object");
         return [p.edgeRadius ?? 0.1, p.separation ?? 0, ...shape(p.a), ...shape(p.b)];
@@ -15896,6 +15906,38 @@ export async function collidePrimitives(source, pairs, {compiledQuirks = false} 
                 depth: c[9], effectiveRadius: c[10]});
         }
         results.push({handled, contacts});
+    }
+    return results;
+}
+
+// ChNarrowphase::MPRCollision (Minkowski portal refinement) on convex pairs
+// {a, b, envelope = 0}. Shapes as in collidePrimitives, plus "ellipsoid"
+// with semiAxes, "cone" with radius and halfHeight, "hull" with local points
+// and "tetrahedron" with four global nodes. Returns per pair null or
+// {normal, pointA, pointB, depth}. compiledQuirks puts the capsule axis on
+// local X as Chrono's support function does; the default is local Z.
+export async function collideConvex(source, pairs, {compiledQuirks = false} = {}) {
+    const wasm = await instantiate(source);
+    check(Array.isArray(pairs) && pairs.length <= 4096 && typeof compiledQuirks === "boolean");
+    const records = pairs.flatMap(p => {
+        check(p && typeof p === "object");
+        return [p.envelope ?? 0, ...convexRecord(p.a, true), ...convexRecord(p.b, true)];
+    });
+    check(records.length <= 1 << 20);
+    writeVectors(wasm, wasm.mesh_values, records);
+    const size = wasm.collision_mpr(compiledQuirks);
+    check(size >= 0);
+    const out = size ? geometryResult(wasm, size) : new Float64Array();
+    const results = [];
+    for (let i = 0; i < out.length;) {
+        if (out[i++] !== 1) {
+            results.push(null);
+            continue;
+        }
+        const c = out.subarray(i, i + 10);
+        i += 10;
+        results.push({normal: [...c.subarray(0, 3)], pointA: [...c.subarray(3, 6)], pointB: [...c.subarray(6, 9)],
+            depth: c[9]});
     }
     return results;
 }

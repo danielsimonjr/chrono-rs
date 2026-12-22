@@ -15,15 +15,20 @@ pub const DEFAULT_EDGE_RADIUS: f64 = 0.1;
 /// Largest number of contacts that one pair can produce (box face pairs).
 pub const MAX_CONTACTS: usize = 24;
 
-/// A convex primitive as `ConvexShapeCustom` presents it to PRIMS.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum PrimsShape {
+/// A convex shape of the multicore collision system, as `ConvexShapeCustom`
+/// and the other `ConvexBase` classes of ChConvexShape.h present it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ConvexShape {
     /// `ChCollisionShape::Type::SPHERE`.
     Sphere { radius: f64 },
-    /// `CAPSULE` along local Z: radius and half-length of the axis.
+    /// `ELLIPSOID` with semi-axes along local X, Y and Z (MPR only).
+    Ellipsoid { semi_axes: Vec3 },
+    /// `CAPSULE`: radius and half-length of the axis, local Z in PRIMS.
     Capsule { radius: f64, half_length: f64 },
     /// `CYLINDER` along local Z: radius and half-length.
     Cylinder { radius: f64, half_length: f64 },
+    /// `CONE` along local Z: base radius and half-height (MPR only).
+    Cone { radius: f64, half_height: f64 },
     /// `ROUNDEDCYL`: outer radius and half-length, and the sweep radius.
     RoundedCylinder {
         radius: f64,
@@ -34,16 +39,23 @@ pub enum PrimsShape {
     Box { half: Vec3 },
     /// `ROUNDEDBOX` with outer half-dimensions and the sweep radius.
     RoundedBox { half: Vec3, sweep: f64 },
+    /// `CONVEXHULL`: local points, at most [`MAX_HULL_POINTS`] (MPR only).
+    ConvexHull(Vec<Vec3>),
     /// `TRIANGLE` with global vertices. The pose of the shape is ignored.
     Triangle([Vec3; 3]),
-    /// A type without a PRIMS routine (ellipsoid, cone, hull, ...).
+    /// `TETRAHEDRON` with global nodes (MPR only). The pose is ignored.
+    Tetrahedron([Vec3; 4]),
+    /// A type without a narrowphase routine (barrel, mesh, path, ...).
     Other,
 }
 
+/// Largest point count of a convex hull.
+pub const MAX_HULL_POINTS: usize = 4096;
+
 /// A shape with its global pose (`ConvexBase::A()` and `R()`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PrimsBody {
-    pub shape: PrimsShape,
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConvexBody {
+    pub shape: ConvexShape,
     pub position: Vec3,
     pub rotation: Quat,
 }
@@ -1261,23 +1273,40 @@ fn unit(q: Quat) -> bool {
     n.is_finite() && (n - 1.).abs() <= 1e-9
 }
 
-fn valid(body: &PrimsBody) -> bool {
+// The PRIMS dispatch without heap-backed shapes, which it never handles.
+fn primitive(shape: &ConvexShape) -> ConvexShape {
+    match shape {
+        ConvexShape::ConvexHull(_) => ConvexShape::Other,
+        other => other.clone(),
+    }
+}
+
+pub(super) fn valid(body: &ConvexBody) -> bool {
     let pos = |x: f64| x.is_finite() && x > 0.;
     let non_neg = |x: f64| x.is_finite() && x >= 0.;
     let half = |h: Vec3| non_neg(h.x) && non_neg(h.y) && non_neg(h.z);
     body.position.is_finite()
         && unit(body.rotation)
         && match body.shape {
-            PrimsShape::Sphere { radius } => pos(radius),
-            PrimsShape::Capsule {
+            ConvexShape::Sphere { radius } => pos(radius),
+            ConvexShape::Ellipsoid { semi_axes: h } => pos(h.x) && pos(h.y) && pos(h.z),
+            ConvexShape::Cone {
+                radius,
+                half_height,
+            } => pos(radius) && pos(half_height),
+            ConvexShape::ConvexHull(ref p) => {
+                !p.is_empty() && p.len() <= MAX_HULL_POINTS && p.iter().all(|x| x.is_finite())
+            }
+            ConvexShape::Tetrahedron(ref v) => v.iter().all(|x| x.is_finite()),
+            ConvexShape::Capsule {
                 radius,
                 half_length,
             }
-            | PrimsShape::Cylinder {
+            | ConvexShape::Cylinder {
                 radius,
                 half_length,
             } => pos(radius) && non_neg(half_length),
-            PrimsShape::RoundedCylinder {
+            ConvexShape::RoundedCylinder {
                 radius,
                 half_length,
                 sweep,
@@ -1288,15 +1317,15 @@ fn valid(body: &PrimsBody) -> bool {
                     && radius >= sweep
                     && half_length >= sweep
             }
-            PrimsShape::Box { half: h } => half(h),
-            PrimsShape::RoundedBox { half: h, sweep } => {
+            ConvexShape::Box { half: h } => half(h),
+            ConvexShape::RoundedBox { half: h, sweep } => {
                 pos(sweep) && half(h) && h.x >= sweep && h.y >= sweep && h.z >= sweep
             }
-            PrimsShape::Triangle(v) => {
+            ConvexShape::Triangle(ref v) => {
                 let n = (v[1] - v[0]).cross(v[2] - v[0]);
                 v.iter().all(|p| p.is_finite()) && n.dot(n) > 0. && n.dot(n).is_finite()
             }
-            PrimsShape::Other => true,
+            ConvexShape::Other => true,
         }
 }
 
@@ -1308,11 +1337,11 @@ fn valid(body: &PrimsBody) -> bool {
 /// the contacts in their order. When the shapes swap roles the points swap
 /// and the normals flip, as in the C++ dispatch.
 pub fn prims_collision(
-    a: &PrimsBody,
-    b: &PrimsBody,
+    a: &ConvexBody,
+    b: &ConvexBody,
     options: &PrimsOptions,
 ) -> Option<PrimsOutcome> {
-    use PrimsShape as S;
+    use ConvexShape as S;
     let sep = options.separation;
     let er = options.edge_radius;
     if !(sep.is_finite() && sep >= 0. && er.is_finite() && er > 0. && valid(a) && valid(b)) {
@@ -1325,7 +1354,7 @@ pub fn prims_collision(
             .collect::<Vec<_>>()
     };
     let (pa, qa, pb, qb) = (a.position, a.rotation, b.position, b.rotation);
-    let (handled, contacts) = match (a.shape, b.shape) {
+    let (handled, contacts) = match (primitive(&a.shape), primitive(&b.shape)) {
         (S::Sphere { radius: ra }, S::Sphere { radius: rb }) => {
             (true, one(sphere_sphere(pa, ra, pb, rb, sep)))
         }

@@ -69,6 +69,7 @@ cascade-step.csv	cascade-step	?	-
 cascade-tessellation.csv	cascade-step	?	-
 cascade-trim.csv	nurbs-trim	?	-
 collision-bounds.csv	collision-bounds		collision-bounds.csv
+collision-mpr.csv	collision-prims		collision-mpr.csv
 collision-prims.csv	collision-prims		collision-prims.csv
 collision-proximities.csv	collision-proximities		collision-proximities.csv
 connected-wavefront.csv	connected-wavefront		connected-wavefront.csv

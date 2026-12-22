@@ -2233,6 +2233,17 @@ Chrono normalizes the roundoff difference. Each case has a unit test, and
 the table holds rows of the first and third case. The multicore sphere
 and box contacts of `multicore_contact` use these routines.
 
+`collideConvex(module, pairs, {compiledQuirks})` runs the MPR narrowphase
+(Minkowski portal refinement) of the same system, natively
+`collision::mpr::mpr_collision`. It also accepts ellipsoids, cones, convex
+hulls with local points and tetrahedra with global nodes. The envelope is
+swept around both shapes. A pair gives no contact or one contact with a
+normal, a point on each shape and a signed depth. The [C++
+comparison](tests/collision_mpr.rs) replays 850 pairs, 553 with contact,
+and matches every value exactly with `compiledQuirks`. Chrono's support
+function puts the capsule segment on local X. Chrono documents capsules
+along local Z, and the PRIMS routines use Z, so the default uses local Z.
+
 ### Blender scene options
 
 To show mate axes, provide `frameLinks` with a list for each frame.

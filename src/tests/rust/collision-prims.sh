@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bash collision-prims.sh BUILD OUT
+# bash collision-prims.sh BUILD OUT (writes collision-prims.csv and collision-mpr.csv)
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -18,8 +18,10 @@ trap 'rm -rf -- "$tmp"' EXIT
 # depth and effective radius.
 cat >"$tmp/reference.cpp" <<'CPP'
 #include <cmath>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <sstream>
 #include <vector>
 #include "chrono/collision/multicore/ChNarrowphase.h"
 #include "chrono/collision/multicore/ChConvexShape.h"
@@ -150,6 +152,111 @@ static Shape fixed(int type, real3 p, quaternion q, real3 d, real r = 0) {
 static Shape tri(real3 a, real3 b, real3 c) {
     Shape s{T::TRIANGLE, real3(0), quaternion(1, 0, 0, 0), real3(0), 0, {a, b, c}};
     return s;
+}
+
+// MPR table: case, envelope, then per shape the 21 values above, the count
+// of extra points and the points (local hull points or global tetrahedron
+// nodes); then the return flag and the normal, points on A and B and depth.
+struct Hull : public ConvexBase {
+    real3 p;
+    quaternion q;
+    std::vector<real3> pts;
+    int Type() const override { return T::CONVEXHULL; }
+    real3 A() const override { return p; }
+    quaternion R() const override { return q; }
+    int Size() const override { return (int)pts.size(); }
+    const real3* Convex() const override { return pts.data(); }
+};
+struct Mpr {
+    Shape s;
+    std::vector<real3> extra;
+};
+static Mpr make_mpr(int type, real3 p, quaternion q) {
+    Mpr m;
+    if (type == T::CONVEXHULL || type == T::TETRAHEDRON) {
+        m.s = Shape{type, p, q, real3(0), 0, {real3(0), real3(0), real3(0)}};
+        int count = type == T::TETRAHEDRON ? 4 : 4 + (int)(uniform() * 9);
+        for (int i = 0; i < count; i++) {
+            real3 x(range(-0.5, 0.5), range(-0.5, 0.5), range(-0.5, 0.5));
+            m.extra.push_back(type == T::TETRAHEDRON ? p + Rotate(x, q) : x);
+        }
+        if (type == T::TETRAHEDRON) {
+            m.s.p = real3(0);
+            m.s.q = quaternion(1, 0, 0, 0);
+        }
+        return m;
+    }
+    m.s = make(type, p, q);
+    if (type == T::ELLIPSOID)
+        m.s.d = real3(range(0.1, 0.5), range(0.1, 0.5), range(0.1, 0.5));
+    if (type == T::CONE)
+        m.s.d = real3(range(0.1, 0.5), 0, range(0.1, 0.5));
+    return m;
+}
+static ConvexBase* mpr_base(Mpr& m, real3* nodes) {
+    if (m.s.type == T::CONVEXHULL) {
+        Hull* h = new Hull();
+        h->p = m.s.p;
+        h->q = m.s.q;
+        h->pts = m.extra;
+        return h;
+    }
+    if (m.s.type == T::TETRAHEDRON) {
+        for (int i = 0; i < 4; i++)
+            nodes[i] = m.extra[i];
+        return new ConvexShapeTetrahedron(_make_uvec4(0, 1, 2, 3), nodes);
+    }
+    return base(m.s);
+}
+static void put_mpr(std::ostream& o, const Mpr& m) {
+    std::ostringstream text;
+    text << std::setprecision(17);
+    std::streambuf* old = std::cout.rdbuf(text.rdbuf());
+    put(m.s);
+    std::cout.rdbuf(old);
+    o << text.str() << ',' << m.extra.size();
+    for (auto& x : m.extra)
+        o << ',' << x.x << ',' << x.y << ',' << x.z;
+}
+static int mpr_id = 0;
+static void run_mpr(std::ostream& o, Mpr a, Mpr b, double envelope) {
+    real3 na[4], nb[4];
+    ConvexBase* A = mpr_base(a, na);
+    ConvexBase* B = mpr_base(b, nb);
+    real3 n(0), pa(0), pb(0);
+    real depth = 0;
+    bool flag = ChNarrowphase::MPRCollision(A, B, envelope, n, pa, pb, depth);
+    o << mpr_id++ << ',' << envelope;
+    put_mpr(o, a);
+    put_mpr(o, b);
+    o << ',' << (flag ? 1 : 0);
+    if (flag)
+        o << ',' << n.x << ',' << n.y << ',' << n.z << ',' << pa.x << ',' << pa.y << ',' << pa.z << ',' << pb.x << ','
+          << pb.y << ',' << pb.z << ',' << depth;
+    o << '\n';
+    delete A;
+    delete B;
+}
+static void mpr_table(std::ostream& o) {
+    o << std::setprecision(17);
+    const int types[] = {T::SPHERE,     T::ELLIPSOID,  T::BOX,        T::CYLINDER, T::CONE,       T::CAPSULE,
+                         T::ROUNDEDBOX, T::ROUNDEDCYL, T::CONVEXHULL, T::TRIANGLE, T::TETRAHEDRON};
+    const quaternion I(1, 0, 0, 0);
+    // Coincident centers (portal cases 1 and 2), then exact sphere touch.
+    run_mpr(o, make_mpr(T::SPHERE, real3(0), I), make_mpr(T::SPHERE, real3(0), I), 0);
+    run_mpr(o, make_mpr(T::BOX, real3(0), I), make_mpr(T::BOX, real3(0), I), 0.01);
+    run_mpr(o, make_mpr(T::SPHERE, real3(0), I), make_mpr(T::CYLINDER, real3(0), I), 0.02);
+    for (int ta : types) {
+        for (int tb : types) {
+            for (int k = 0; k < 7; k++) {
+                Mpr a = make_mpr(ta, real3(0), pick_rotation());
+                real3 dir(range(-1, 1), range(-1, 1), range(-1, 1));
+                double l = range(0.1, 1.0);
+                Mpr b = make_mpr(tb, real3(dir.x * l, dir.y * l, dir.z * l), pick_rotation());
+                run_mpr(o, a, b, k % 3 == 0 ? 0 : range(0, 0.05));
+            }
+        }
+    }
 }
 
 int main() {
@@ -291,6 +398,8 @@ int main() {
             run(a, b, sep, k % 4 == 0 ? 0.05 : 0.1);
         }
     }
+    std::ofstream mpr(getenv("MPR_OUT"));
+    mpr_table(mpr);
     return 0;
 }
 CPP
@@ -300,7 +409,7 @@ CPP
 mkdir -p "$tmp/shim/chrono/multicore_math"
 printf '#include "chrono/multicore_math/types.h"\n#include "chrono/multicore_math/utility.h"\n' >"$tmp/shim/chrono/multicore_math/thrust.h"
 "$compiler" -std=c++17 -O2 -DNDEBUG -ffp-contract=off -I"$tmp/shim" -I"$root/src" -I"$build" -isystem "$eigen" \
-    "$tmp/reference.cpp" "$root/src/chrono/collision/multicore/"{ChNarrowphasePRIMS,ChCollisionUtilsPRIMS}.cpp \
+    "$tmp/reference.cpp" "$root/src/chrono/collision/multicore/"{ChNarrowphasePRIMS,ChCollisionUtilsPRIMS,ChNarrowphaseMPR,ChCollisionUtilsMPR}.cpp \
     "$root/src/chrono/multicore_math/"{real2,real3,real4,matrix}.cpp \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-"$tmp/reference" >"$out/collision-prims.csv"
+MPR_OUT="$out/collision-mpr.csv" "$tmp/reference" >"$out/collision-prims.csv"

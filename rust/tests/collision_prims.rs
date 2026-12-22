@@ -1,6 +1,6 @@
 //! Replay ChNarrowphase::PRIMSCollision on every pair of primitive shapes.
 use chrono_rs::{
-    collision::prims::{prims_collision, PrimsBody, PrimsOptions, PrimsShape},
+    collision::prims::{prims_collision, ConvexBody, ConvexShape, PrimsOptions},
     math::{Quat, Vec3},
 };
 
@@ -14,32 +14,32 @@ fn v(r: &[f64]) -> Vec3 {
 
 // Type, position, rotation, dimensions, sweep radius and triangle vertices,
 // in the layout of ConvexShapeCustom.
-fn body(r: &[f64]) -> PrimsBody {
+fn body(r: &[f64]) -> ConvexBody {
     let d = v(&r[8..11]);
     let shape = match r[0] as i32 {
-        0 => PrimsShape::Sphere { radius: d.x },
-        6 => PrimsShape::Capsule {
+        0 => ConvexShape::Sphere { radius: d.x },
+        6 => ConvexShape::Capsule {
             radius: d.x,
             half_length: d.y,
         },
-        4 => PrimsShape::Cylinder {
+        4 => ConvexShape::Cylinder {
             radius: d.x,
             half_length: d.z,
         },
-        5 => PrimsShape::RoundedCylinder {
+        5 => ConvexShape::RoundedCylinder {
             radius: d.x,
             half_length: d.z,
             sweep: r[11],
         },
-        2 => PrimsShape::Box { half: d },
-        3 => PrimsShape::RoundedBox {
+        2 => ConvexShape::Box { half: d },
+        3 => ConvexShape::RoundedBox {
             half: d,
             sweep: r[11],
         },
-        12 => PrimsShape::Triangle([v(&r[12..15]), v(&r[15..18]), v(&r[18..21])]),
-        _ => PrimsShape::Other,
+        12 => ConvexShape::Triangle([v(&r[12..15]), v(&r[15..18]), v(&r[18..21])]),
+        _ => ConvexShape::Other,
     };
-    PrimsBody {
+    ConvexBody {
         shape,
         position: v(&r[1..4]),
         rotation: Quat::new(r[4], r[5], r[6], r[7]),
@@ -131,8 +131,8 @@ fn documented_mode_differs_only_on_two_defects() {
 
 #[test]
 fn rejections() {
-    let sphere = |radius| PrimsBody {
-        shape: PrimsShape::Sphere { radius },
+    let sphere = |radius| ConvexBody {
+        shape: ConvexShape::Sphere { radius },
         position: Vec3::ZERO,
         rotation: Quat::IDENTITY,
     };
@@ -157,26 +157,26 @@ fn rejections() {
     ] {
         assert!(prims_collision(&sphere(1.), &sphere(1.), &options).is_none());
     }
-    let tilted = PrimsBody {
+    let tilted = ConvexBody {
         rotation: Quat::new(1., 0.1, 0., 0.),
         ..sphere(1.)
     };
     assert!(prims_collision(&tilted, &sphere(1.), &ok).is_none());
-    let flat = PrimsBody {
-        shape: PrimsShape::Triangle([Vec3::ZERO, Vec3::X, Vec3::X * 2.]),
+    let flat = ConvexBody {
+        shape: ConvexShape::Triangle([Vec3::ZERO, Vec3::X, Vec3::X * 2.]),
         ..sphere(1.)
     };
     assert!(prims_collision(&flat, &sphere(1.), &ok).is_none());
-    let thick = PrimsBody {
-        shape: PrimsShape::RoundedBox {
+    let thick = ConvexBody {
+        shape: ConvexShape::RoundedBox {
             half: Vec3::new(0.1, 0.5, 0.5),
             sweep: 0.2,
         },
         ..sphere(1.)
     };
     assert!(prims_collision(&thick, &sphere(1.), &ok).is_none());
-    let rim = PrimsBody {
-        shape: PrimsShape::RoundedCylinder {
+    let rim = ConvexBody {
+        shape: ConvexShape::RoundedCylinder {
             radius: 0.5,
             half_length: 0.1,
             sweep: 0.2,
