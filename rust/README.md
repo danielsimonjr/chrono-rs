@@ -1274,6 +1274,41 @@ The final boundary is excluded. At the end of the sequence, joint
 displacements return to zero and tool motion returns to its first pose.
 See the [reference comparisons](PARITY.md#industrial-robot-comparisons).
 
+### Robot actuation
+
+`createRobotActuation` follows `ChRobotActuation`. It drives the motors of a
+robot from text tables. Each table line holds a time in seconds and one value
+per motor.
+
+```js
+import { createRobotActuation } from "./chrono.mjs";
+
+const driver = await createRobotActuation(source, {
+    motors: 3, start, cycle, stop, repeat: true, offsets: [0.5, 0.75],
+});
+for (let t = 0; t <= 8; t += 1 / 16) {
+    const { phase, change, actuation } = driver.update(t);
+    if (change) console.log(t, change.from, "to", change.to);
+}
+```
+
+- The phases are `pose`, `hold`, `start`, `cycle` and `stop`. `pose` scales the
+  first table line by a logistic function. `hold` keeps that line.
+  `start` and `cycle` interpolate linearly. `stop` keeps the last interval.
+- `cycle` is required. `start` and `stop` are optional. A table must have two
+  lines or more, the same number of values on each line, finite numbers and
+  increasing times. The constructor rejects other tables.
+- `offsets` is `[pose, hold]` in seconds. The default is `[1, 1]`.
+- `repeat: true` restarts the cycle table at its end. `change` then has
+  `from` and `to` equal to `cycle`.
+- `setDrivingMode(true)` and `setActuation(values)` replace the table values
+  with external actuations. `setPhase(name)` forces a phase.
+- A table that ends in a newline ends the stream one read later than a table
+  without one. The driver reproduces this effect.
+
+Native Rust provides `robot::RobotActuation`. See the
+[reference comparison](PARITY.md#reference-replays) `robot-actuation`.
+
 ### URDF robot kinematics and dynamics
 
 Run `node robot.mjs > robot.csv` in the package to exercise the 47 links and 32 moving joints of RoboSimian. The example prescribes an eight-second motion and checks the velocities of all four limb tips against centered differences of their world poses. It also checks the total mass, center of mass and central inertia at the home pose.

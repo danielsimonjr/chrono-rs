@@ -283,6 +283,7 @@ mod position_law;
 mod quadrature;
 mod quadric;
 mod quaternion_rate;
+mod robot_actuation;
 mod ros;
 mod rotation;
 mod rotation_law;

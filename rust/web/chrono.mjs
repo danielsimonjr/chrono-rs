@@ -11588,6 +11588,53 @@ export async function createNumericalArm(source, frames) {
     };
 }
 
+const ROBOT_PHASES = ["pose", "hold", "start", "cycle", "stop"];
+
+// ChRobotActuation: Pose, Hold, Start, Cycle and Stop phases over text tables
+// of "time value..." lines. Every update returns the phase, the phase change
+// of the call ({ from, to } or null) and the actuation of each motor.
+export async function createRobotActuation(source, options) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const { motors, start, cycle, stop, repeat = false, driven = false, offsets, ...unknown } = options;
+    const table = text => check(text === undefined || (typeof text === "string" && text.length > 0 &&
+        !text.includes("\0")));
+    table(start);
+    table(stop);
+    check(!Object.keys(unknown).length && Number.isInteger(motors) && motors > 0 && motors <= 65536 &&
+        typeof cycle === "string" && cycle.length > 0 && !cycle.includes("\0") &&
+        typeof repeat === "boolean" && typeof driven === "boolean" &&
+        (offsets === undefined || (Array.isArray(offsets) && offsets.length === 2)));
+    const wasm = await geometryInput(source, [start ?? "", cycle, stop ?? ""].join("\0"));
+    check(wasm.robot_actuation_init(motors, repeat));
+    if (offsets !== undefined) {
+        check(offsets.every(Number.isFinite) && wasm.robot_actuation_offsets(...offsets));
+    }
+    check(wasm.robot_actuation_driven(driven));
+    const phaseName = i => ROBOT_PHASES[i];
+    return {
+        update(time) {
+            check(Number.isFinite(time));
+            const out = geometryResult(wasm, wasm.robot_actuation_update(time));
+            return {
+                phase: phaseName(out[0]),
+                change: out[1] < 0 ? null : { from: phaseName(out[1]), to: phaseName(out[2]) },
+                actuation: Array.from(out.slice(3)),
+            };
+        },
+        setActuation(values) {
+            check(Array.isArray(values) && values.length === motors);
+            writeVectors(wasm, wasm.mesh_values, values);
+            check(wasm.robot_actuation_set());
+        },
+        setPhase(name) {
+            check(ROBOT_PHASES.includes(name) && wasm.robot_actuation_phase(ROBOT_PHASES.indexOf(name)));
+        },
+        setDrivingMode(on) {
+            check(typeof on === "boolean" && wasm.robot_actuation_driven(on));
+        },
+    };
+}
+
 // Chrono joint trajectories yield displacements relative to waypoint zero.
 // The sequence is unclamped and returns zero from its final boundary onward.
 export async function createJointTrajectory(source, options) {

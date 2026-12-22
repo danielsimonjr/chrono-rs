@@ -131,7 +131,7 @@ function checkMap(prefix, directory, sources) {
         const [, cpp, rust, entry, ref] = line.split("|").map(value => value.trim());
         const mappedSources = [];
         for (const link of cpp.split(" · ")) {
-            const path = /\(\.\.\/(src\/(?:chrono|chrono_models\/robot\/industrial)\/[\w/]+\.(?:cpp|h))\)/.exec(link)?.[1];
+            const path = /\(\.\.\/(src\/(?:chrono|chrono_models\/robot(?:\/industrial)?)\/[\w/]+\.(?:cpp|h))\)/.exec(link)?.[1];
             assert.ok(path?.startsWith(directory) && (!full || existsSync(file(path))), `Invalid C++ source in ${line}`);
             cppFiles.add(path);
             mappedSources.push(path);
@@ -159,7 +159,7 @@ function checkMap(prefix, directory, sources) {
 }
 
 const { cppFiles, samples } = checkMap("core", "src/chrono/", sources);
-const robots = checkMap("robot", "src/chrono_models/robot/industrial/",
+const robots = checkMap("robot", "src/chrono_models/robot/",
     section("## Industrial robot comparisons", "## Mesh-pair reference check"));
 
 // A mapped source has a paired regression for at least one operation.
@@ -353,6 +353,7 @@ for (const path of [
     "src/chrono/input_output/ChWriterCSV.h",
     "src/chrono/input_output/ChUtilsInputOutput.h",
     "src/chrono_postprocess/ChGnuPlot.h",
+    "src/chrono_models/robot/ChRobotActuation.h",
     "src/chrono/assets/ChVisualShapeTriangleMesh.h",
     "src/chrono_irrlicht/ChIrrNodeShape.h",
     "src/chrono_vehicle/ChPowertrainAssembly.h",
