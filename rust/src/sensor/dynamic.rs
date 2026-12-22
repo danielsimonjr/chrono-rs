@@ -494,6 +494,53 @@ mod tests {
     }
 
     #[test]
+    fn lag_queue_keeps_the_newest_readings() {
+        // 10 Hz with a lag of 0.25 s holds 1 + ceil(2.5) = 4 readings.
+        let mut m = DynamicsManager::new();
+        let mut s = DynamicSensor::new(Kind::Gyroscope, 0, 10., Frame::IDENTITY, None, 0.).unwrap();
+        assert!(s.set_lag(0.25));
+        let id = m.add(s).unwrap();
+        let bodies = [body()];
+        for k in 0..=10 {
+            m.update(f64::from(k) / 10., Vec3::ZERO, &bodies).unwrap();
+        }
+        // Readings 0.7 to 1.0 remain; reading 0.6 was dropped, so nothing is
+        // ready 0.25 s after it.
+        assert_eq!(m.most_recent_buffer(id, 0.86).unwrap(), EMPTY);
+        let r = m.most_recent_buffer(id, 0.96).unwrap();
+        assert_eq!((r.launched, r.time_stamp), (8, 0.7));
+    }
+
+    #[test]
+    fn setters_change_the_schedule_and_the_pose() {
+        let mut m = DynamicsManager::new();
+        let mut s = DynamicSensor::new(Kind::Gyroscope, 0, 10., Frame::IDENTITY, None, 0.).unwrap();
+        assert!(s.set_update_rate(20.) && !s.set_update_rate(f32::INFINITY));
+        let fast = m.add(s).unwrap();
+        let gps = Kind::Gps {
+            reference: Vec3::ZERO,
+        };
+        let mut s = DynamicSensor::new(gps, 0, 10., Frame::IDENTITY, None, 0.).unwrap();
+        let shifted = Frame::new(Vec3::new(0., 6_371_000. * 0.01, 0.), Quat::IDENTITY);
+        assert!(s.set_offset_pose(shifted));
+        let scaled = Frame {
+            position: Vec3::ZERO,
+            rotation: Quat::new(2., 0., 0., 0.),
+        };
+        assert!(!s.set_offset_pose(scaled));
+        let gps = m.add(s).unwrap();
+        let mut b = body();
+        b.position = Vec3::ZERO;
+        m.update(0., Vec3::ZERO, &[b.clone()]).unwrap();
+        m.update(0.05, Vec3::ZERO, &[b]).unwrap();
+        // The second launch of a 20 Hz sensor starts at 0.05 s.
+        assert_eq!(m.sensor(fast).unwrap().num_launches(), 2);
+        // 0.01 rad of latitude north of the reference.
+        let latitude = m.most_recent_buffer(gps, 0.05).unwrap().values.unwrap()[1];
+        assert!((latitude - 0.01f64.to_degrees()).abs() < 1e-12);
+    }
+
+    #[test]
     fn unbounded_lag_queue_is_rejected() {
         let mut m = DynamicsManager::new();
         for (lag, rate) in [(f32::INFINITY, 10.), (3e38, 10.), (1e6, 1000.)] {
