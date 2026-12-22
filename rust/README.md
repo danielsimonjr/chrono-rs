@@ -1894,7 +1894,8 @@ subspaces, not iterates.
 ### Generic eigenvalue problems
 
 `modal.genericModes({ size, a, b }, options)` finds the `numModes`
-eigenpairs of `A x = λ B x` closest to `shift` (`[re, im]`), as
+(at most 100, for a size of at most 1000 in Wasm) eigenpairs of
+`A x = λ B x` closest to `shift` (`[re, im]`), as
 `ChGeneralizedEigenSolverKrylovSchur::Solve` does, or with
 `solver: "lanczos"` (symmetric `A`, semidefinite `B`, real shift) as
 `ChGeneralizedEigenSolverLanczos::Solve` does. Natively these are
@@ -1910,28 +1911,37 @@ on an eigenvalue fails.
 `reduceCms(source, model, options)` reduces a flexible part as
 `ChCmsAssembly::DoModalReduction` does and replays reduced states on it;
 natively `cms::CmsAssembly::reduce` (modes from `KrylovSchurSolver`) or
-`reduce_with_modes` (given modes). The model holds the full mass,
-stiffness and damping matrices and the constraint Jacobian in the frame of
-the items (6 coordinates per item, boundary items first), the item
-positions and rotations and the floating frame F0. Options choose the
-Craig-Bampton or Herting basis, the static correction mode, the update of
-the internal nodes, automatic gravity and one of the damping models of
-`ChCmsDamping` (`none`, `rayleigh`, `factor-rmm`, `factor-rayleigh`,
-`reduction-r`, `custom`). Each state sets the reduced positions and
-velocities (boundary items, then modal coordinates) and the loads on the
-internal items; the result gives the floating frame and its residual, the
-local deformations, quadratic velocity terms, reduced forces, tangent
-matrices with corotation and gyroscopic terms, and the full state
-recovered from the reduced one. `compiledQuirks` rejects the damping
-inputs on which Chrono reads past its vectors; `reset(true)` keeps
-Chrono's `SetFullStateReset`, which does nothing in the reduced state.
-Chrono's Newton iteration for the floating frame takes the rigid-body
-modes as its Jacobian and full increments; for the shell it diverges
-even for a rigid rotation of 0.3 rad. By default the port uses the exact
-Jacobian, halves increments until the residual decreases and reports an
-unconverged frame as an error; `compiledQuirks` keeps Chrono's iteration.
-The residual has other roots: move the boundary in steps, as an
-integrator does.
+`reduce_with_modes` (given modes). The model holds the full mass and
+stiffness matrices and the constraint Jacobian in the frame of the items
+(6 coordinates per item, boundary items first, at most 120 items and 720
+constraints in Wasm), the item positions and rotations and the floating
+frame F0. Options choose the Craig-Bampton or Herting basis, the static
+correction mode, the update of the internal nodes, automatic gravity and
+one of the damping models of `ChCmsDamping` (`none`, `rayleigh`,
+`factor-rmm`, `factor-rayleigh`, `reduction-r` with a full damping
+matrix, `custom`). Each state sets the reduced positions and velocities
+(boundary items, then modal coordinates) and the loads on the internal
+items; the result gives the floating frame and its residual, the local
+deformations, quadratic velocity terms, reduced forces, tangent matrices
+with corotation and gyroscopic terms, and the full state recovered from
+the reduced one. `compiledQuirks` rejects the damping inputs on which
+Chrono reads past its vectors; `reset(true)` keeps Chrono's
+`SetFullStateReset`, which does nothing in the reduced state.
+
+The floating frame comes from Chrono's Newton iteration, whose Jacobian
+takes the rigid-body modes of the boundary: it is exact at the root of a
+rigid motion and converges in a few increments even for a rotation of
+2.5 rad. Its full increments overshoot when the rotational block is
+nearly singular: for the clamped shell rotated by 0.3 rad in one step,
+compiled Chrono stops with a residual of 4.5e9 and keeps that frame. When
+Chrono's iteration does not converge, the port restarts from the frame of
+the last update with the exact Jacobian (the inverse right Jacobian of
+SO(3) at the elastic rotation) and halved increments, and reports a frame
+that still does not converge as an error. `compiledQuirks` keeps Chrono's
+iteration alone. A reduced beam moves in time as its full linear model
+(`reduced_beam_moves_as_the_full_model`): with all modes the node
+positions agree to 2.4e-7 of the elastic amplitude, with 6 modes to
+2.1e-4.
 
 ### Damped modes by Krylov-Schur
 
