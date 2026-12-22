@@ -1781,6 +1781,21 @@ The iteration uses the start vectors and restarts of Chrono, but
 rounding differs. Compare eigenvalues, residuals and subspaces. Do not
 compare signs, phases or the basis of a repeated eigenvalue.
 
+### Damped modes by Krylov-Schur
+
+`modal.dampedModes(system, options)` solves
+`(λ² M + λ R + K) u + Cqᵀ μ = 0` with `Cq u = 0`, as
+`ChGeneralizedEigenSolverKrylovSchur::SolveQuadratic` does. The system
+holds `mass`, `damping`, `stiffness` and `jacobian` triplets, and the
+options are those of `undampedModes`. An undamped mode with angular
+frequency `w` has eigenvalue `i w`.
+
+The result lists the eigenvalues with non-negative imaginary part by
+increasing magnitude, with the natural frequency `|λ| / 2π`, the damped
+frequency `Im λ / 2π` (Hz) and the damping ratio `-Re λ / |λ|` of each
+mode. A vector holds the positions or, unless `positionsOnly` is set,
+the state `[u; λ u; μ]`, normalized.
+
 ### Shaft solver sweeps
 
 `createShaftSystem` provides `stepSweep(dt, options)` with `solver` set

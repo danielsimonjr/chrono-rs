@@ -1,7 +1,7 @@
 //! Modal eigenvalue solvers. DATA input holds the (row, column, value)
 //! triplets of M, K, R and Cq, then values that depend on the kind.
 //! Kind 0: rigid-body modes. Kind 1: scaled problem, shifted solve and multipliers.
-//! Kind 2: undamped modes by Krylov-Schur.
+//! Kind 2: undamped modes by Krylov-Schur. Kind 3: damped modes by Krylov-Schur.
 use super::geometry::DATA;
 use crate::modal_eigen::{
     KrylovSchurSolver, ModalProblem, ModeRequest, RigidBodyModes, SparseMatrix,
@@ -23,6 +23,7 @@ fn triplets(input: &mut &[f64], count: usize, rows: usize, cols: usize) -> Optio
 
 struct System<'a> {
     mass: SparseMatrix,
+    damping: SparseMatrix,
     stiffness: SparseMatrix,
     jacobian: SparseMatrix,
     rest: &'a [f64],
@@ -35,10 +36,11 @@ fn system(data: &[f64], n: usize, m: usize, counts: [usize; 4]) -> Option<System
     let mut input = data;
     let mass = triplets(&mut input, counts[0], n, n)?;
     let stiffness = triplets(&mut input, counts[1], n, n)?;
-    triplets(&mut input, counts[2], n, n)?; // damping: not used by the kinds so far
+    let damping = triplets(&mut input, counts[2], n, n)?;
     let jacobian = triplets(&mut input, counts[3], m, n)?;
     Some(System {
         mass,
+        damping,
         stiffness,
         jacobian,
         rest: input,
@@ -70,7 +72,8 @@ pub extern "C" fn modal_eigen(
         let out = match kind {
             0 => rigid_modes(&sys),
             1 => problem(&sys),
-            2 => undamped_krylov(&sys),
+            2 => krylov(&sys, false),
+            3 => krylov(&sys, true),
             _ => None,
         };
         out.map_or(0, |out| publish(data, out))
@@ -108,9 +111,10 @@ fn problem(sys: &System) -> Option<Vec<f64>> {
 }
 
 // Input after the matrices: scale constraints, positions only, tolerance, maximum iterations,
-// request count and (count, frequency) pairs. Output: mode count, eigenvalues as (re, im),
-// then each eigenvector as (re, im) pairs.
-fn undamped_krylov(sys: &System) -> Option<Vec<f64>> {
+// request count and (count, frequency) pairs. Output: mode count, eigenvalues as (re, im), for a
+// damped system the natural frequency, damped frequency and damping ratio of each mode, then each
+// eigenvector as (re, im) pairs.
+fn krylov(sys: &System, damped: bool) -> Option<Vec<f64>> {
     let (&[scale, positions, tolerance, max_iterations, count], rest) =
         sys.rest.split_first_chunk::<5>()?;
     let count = flag_count(count)?;
@@ -133,8 +137,18 @@ fn undamped_krylov(sys: &System) -> Option<Vec<f64>> {
         tolerance,
         max_iterations: max_iterations as usize,
     };
-    let solution = solver
-        .solve_undamped(
+    let solution = if damped {
+        solver.solve_quadratic(
+            &sys.mass,
+            &sys.damping,
+            &sys.stiffness,
+            &sys.jacobian,
+            &requests,
+            scale != 0.,
+            positions != 0.,
+        )
+    } else {
+        solver.solve_undamped(
             &sys.mass,
             &sys.stiffness,
             &sys.jacobian,
@@ -142,9 +156,19 @@ fn undamped_krylov(sys: &System) -> Option<Vec<f64>> {
             scale != 0.,
             positions != 0.,
         )
-        .ok()?;
+    }
+    .ok()?;
     let mut out = vec![solution.eigenvalues.len() as f64];
     out.extend(solution.eigenvalues.iter().flat_map(|z| [z.re, z.im]));
+    if damped {
+        let values = &solution.eigenvalues;
+        let natural = KrylovSchurSolver::natural_frequencies(values);
+        let damped = KrylovSchurSolver::damped_frequencies(values);
+        let ratios = KrylovSchurSolver::damping_ratios(values);
+        for i in 0..values.len() {
+            out.extend([natural[i], damped[i], ratios[i]]);
+        }
+    }
     out.extend(
         solution
             .eigenvectors

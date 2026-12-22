@@ -4948,6 +4948,30 @@ export async function createModalEigen(source) {
                 vectors: Array.from({ length: count }, (_, i) => pairs(1 + 2 * count + 2 * i * length, length)),
             };
         },
+        // Modes of (lambda^2 M + lambda R + K) u + Cq' mu = 0, Cq u = 0 closest to each request
+        // [count, frequency]; the eigenvalue of an undamped mode with angular frequency w is i w.
+        // Eigenvalues and vectors are [re, im] pairs, by increasing |lambda|, with the natural
+        // frequency |lambda| / 2 pi, the damped frequency Im lambda / 2 pi (Hz) and the damping
+        // ratio of each mode. A vector holds the positions or, unless positionsOnly, the state
+        // [u; lambda u; mu].
+        dampedModes(system, { requests, scaleConstraints = true, positionsOnly = false,
+            tolerance = 1e-6, maxIterations = 500 } = {}) {
+            check(Array.isArray(requests) && requests.length <= 1000 && tolerance > 0);
+            check(requests.every(r => r?.length === 2 && Number.isInteger(r[0]) && r[0] >= 0 && Number.isFinite(r[1])));
+            check(Number.isInteger(maxIterations) && maxIterations > 0);
+            const v = run(3, system, [Number(scaleConstraints), Number(positionsOnly), tolerance,
+                maxIterations, requests.length], requests.flat());
+            const count = v[0], m = system.constraints ?? 0;
+            const length = positionsOnly ? system.size : 2 * system.size + m;
+            const pairs = (start, n) => Array.from({ length: n }, (_, i) => [v[start + 2 * i], v[start + 2 * i + 1]]);
+            const helpers = 1 + 2 * count;
+            const column = k => Array.from({ length: count }, (_, i) => v[helpers + 3 * i + k]);
+            return {
+                eigenvalues: pairs(1, count),
+                naturalFrequencies: column(0), dampedFrequencies: column(1), dampingRatios: column(2),
+                vectors: Array.from({ length: count }, (_, i) => pairs(helpers + 3 * count + 2 * i * length, length)),
+            };
+        },
         // Scale factors, the solution of [K - shift M, Cq'; Cq, 0] [u; mu] = [force; 0] in
         // scaled coordinates, and the multipliers of a mode with eigenvalue `lambda`.
         modalProblem(system, { shift, lambda, force, shape }) {

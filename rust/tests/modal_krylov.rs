@@ -9,68 +9,9 @@
 //! Iterates differ from Chrono's, so only these converged quantities are compared.
 use chrono_rs::modal_eigen::{KrylovSchurSolver, ModalError, ModeRequest, SparseMatrix, C64};
 
-struct Row {
-    v: Vec<f64>,
-    at: usize,
-}
-
-impl Row {
-    fn next(&mut self) -> f64 {
-        self.at += 1;
-        self.v[self.at - 1]
-    }
-    fn count(&mut self) -> usize {
-        self.next() as usize
-    }
-    fn sparse(&mut self, rows: usize, cols: usize) -> SparseMatrix {
-        let n = self.count();
-        let entries: Vec<_> = (0..n)
-            .map(|_| (self.count(), self.count(), self.next()))
-            .collect();
-        SparseMatrix::from_triplets(rows, cols, entries).unwrap()
-    }
-    fn complex(&mut self) -> C64 {
-        C64::new(self.next(), self.next())
-    }
-}
-
-fn dot(a: &[C64], b: &[C64]) -> C64 {
-    chrono_rs::modal_eigen::dotc(a, b)
-}
-
-fn nrm(a: &[C64]) -> f64 {
-    chrono_rs::modal_eigen::norm(a)
-}
-
-// Relative residual of the equations of the mode (positions and multipliers), and of the constraints.
-fn residual(
-    m: &SparseMatrix,
-    k: &SparseMatrix,
-    cq: &SparseMatrix,
-    lambda: C64,
-    x: &[C64],
-) -> (f64, f64) {
-    let n = m.rows();
-    let (u, mu) = x.split_at(n);
-    let mu_t: Vec<C64> = {
-        let mut out = vec![C64::ZERO; n];
-        for (i, j, v) in cq.entries() {
-            out[j] += mu[i].scale(v);
-        }
-        out
-    };
-    let ku = k.multiply_complex(u);
-    let mu_u = m.multiply_complex(u);
-    let mut r = 0.;
-    for i in 0..n {
-        r += (ku[i] + lambda * mu_u[i] + mu_t[i]).norm_sqr();
-    }
-    // Norms of the terms, so that a mode with vanishing forces (rigid body) is judged in absolute terms.
-    let scale = (k.norm() + lambda.abs() * m.norm()) * nrm(u) + cq.norm() * nrm(mu);
-    let cu = cq.multiply_complex(u);
-    let cscale = nrm(u) * cq.norm();
-    (r.sqrt() / scale, nrm(&cu) / cscale.max(1e-300))
-}
+#[path = "common/modal.rs"]
+mod modal_support;
+use modal_support::{residual, worst_span, Row};
 
 fn residual_ok(
     m: &SparseMatrix,
@@ -94,22 +35,13 @@ fn chrono_modes_converged_quantities() {
     let mut worst_value = 0f64;
     let mut worst_vector = 0f64;
     for line in text.lines() {
-        let mut row = Row {
-            v: line.split(',').map(|x| x.parse().unwrap()).collect(),
-            at: 0,
-        };
+        let mut row = Row::new(line);
         let id = row.count();
         let _system = row.count();
         let scale = row.next() != 0.;
         let positions_only = row.next() != 0.;
         let tol = row.next();
-        let nreq = row.count();
-        let requests: Vec<ModeRequest> = (0..nreq)
-            .map(|_| ModeRequest {
-                count: row.count(),
-                frequency: row.next(),
-            })
-            .collect();
+        let requests = row.requests();
         let (n, c) = (row.count(), row.count());
         let (m, _r, k, cq) = (
             row.sparse(n, n),
@@ -131,12 +63,7 @@ fn chrono_modes_converged_quantities() {
         let count = count as usize;
         assert_eq!(solution.eigenvalues.len(), count, "case {id}");
         let reference: Vec<C64> = (0..count).map(|_| row.complex()).collect();
-        let vectors: Vec<Vec<C64>> = (0..count)
-            .map(|_| {
-                let len = row.count();
-                (0..len).map(|_| row.complex()).collect()
-            })
-            .collect();
+        let vectors = row.vectors(count);
         let magnitude = reference.iter().fold(1e-300f64, |s, z| s.max(z.abs()));
         for (a, b) in solution.eigenvalues.iter().zip(&reference) {
             let d = (*a - *b).abs() / magnitude;
@@ -169,40 +96,13 @@ fn chrono_modes_converged_quantities() {
             eprintln!("case {id}: equation residual of Chrono {theirs:.2e}, of Rust {ours:.2e}");
         }
         // Clusters of equal eigenvalues are compared as subspaces of the positions.
-        let mut start = 0;
-        while start < count {
-            let mut end = start + 1;
-            while end < count && (reference[end] - reference[start]).abs() <= 1e-6 * magnitude {
-                end += 1;
-            }
-            let mut basis: Vec<Vec<C64>> = Vec::new();
-            for v in &solution.eigenvectors[start..end] {
-                let mut w = v[..n].to_vec();
-                for _ in 0..2 {
-                    for b in &basis {
-                        let d = dot(b, &w);
-                        w.iter_mut().zip(b).for_each(|(x, y)| *x -= d * *y);
-                    }
-                }
-                let norm = nrm(&w);
-                basis.push(w.into_iter().map(|z| z / norm).collect());
-            }
-            for v in &vectors[start..end] {
-                let mut w = v[..n].to_vec();
-                let norm = nrm(&w);
-                for b in &basis {
-                    let d = dot(b, &w);
-                    w.iter_mut().zip(b).for_each(|(x, y)| *x -= d * *y);
-                }
-                let left = nrm(&w) / norm;
-                worst_vector = worst_vector.max(left / tol);
-                assert!(
-                    left <= 1e4 * tol + 100. * theirs,
-                    "case {id}: cluster {start}..{end} left {left}"
-                );
-            }
-            start = end;
-        }
+        let (left, start, end) =
+            worst_span(&reference, magnitude, &solution.eigenvectors, &vectors, n);
+        worst_vector = worst_vector.max(left / tol);
+        assert!(
+            left <= 1e4 * tol + 100. * theirs,
+            "case {id}: cluster {start}..{end} left {left}"
+        );
     }
     eprintln!("worst eigenvalue difference {worst_value:.3e} tol, worst subspace difference {worst_vector:.3e} tol");
 }

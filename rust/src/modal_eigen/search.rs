@@ -1,6 +1,7 @@
 //! Search for the modes closest to requested frequencies (Chrono `ChModeSearch`,
 //! `ChUndampedModeSearch` and the Krylov-Schur searches of
 //! `ChGeneralizedEigenSolverKrylovSchur`).
+use super::damped::DampedKrylovSearch;
 use super::{
     complex::{dotc, norm, C64},
     dense::symmetric_eigen,
@@ -9,6 +10,7 @@ use super::{
 };
 use crate::dense::Cholesky;
 use crate::distribution::Random;
+use std::f64::consts::TAU;
 
 /// Request for `count` modes with the eigenvalues closest to that of a mode with
 /// the angular frequency `frequency` (rad/s), the base frequency.
@@ -175,17 +177,149 @@ pub(super) fn mass_norm(problem: &ModalProblem, x: &[C64]) -> f64 {
     mass_dot(problem, x, x).abs().sqrt()
 }
 
+/// Known invariant subspace, start vectors and the Krylov-Schur iteration shared by the undamped
+/// and damped searches (`KrylovSchurModeSearch` of `ChGeneralizedEigenSolver.cpp`).
+pub(super) struct KrylovCore {
+    pub tolerance: f64,
+    pub max_iterations: usize,
+    /// Orthonormal columns of the invariant subspace of the operator for the rigid-body modes.
+    pub known_subspace: Vec<Vec<C64>>,
+    pub random_vector: Vec<C64>,
+    pub start_vector: Vec<C64>,
+}
+
+impl KrylovCore {
+    pub fn new(tolerance: f64, max_iterations: usize) -> Self {
+        Self {
+            tolerance,
+            max_iterations,
+            known_subspace: Vec::new(),
+            random_vector: Vec::new(),
+            start_vector: Vec::new(),
+        }
+    }
+
+    /// Set the known subspace of vectors with `rows` entries. This also sets the start vector, random
+    /// but not the first one of [KrylovSchur], whose own start vectors for the search of further
+    /// copies of a repeated eigenvalue must be different.
+    pub fn set_known_subspace(&mut self, rows: usize, s: Vec<Vec<C64>>) {
+        let mut generator = Random::new(1);
+        self.random_vector = (0..rows)
+            .map(|_| {
+                let re = uniform_signed(&mut generator);
+                let im = uniform_signed(&mut generator);
+                C64::new(re, im)
+            })
+            .collect();
+        self.start_vector = self.random_vector.clone();
+        self.known_subspace = s;
+    }
+
+    /// `x - S Sᴴ x`: the part of a vector outside the known subspace.
+    pub fn project_out(&self, x: &[C64]) -> Vec<C64> {
+        let mut y = x.to_vec();
+        for s in &self.known_subspace {
+            let d = dotc(s, x);
+            y.iter_mut().zip(s).for_each(|(v, p)| *v -= d * *p);
+        }
+        y
+    }
+
+    /// Find the modes with the eigenvalues closest to `target`, with an operator for the shift
+    /// `sigma`, and add them to `modes`, which holds the rigid-body modes: as many as necessary for
+    /// the `num_modes` closest ones to be among all these, and then some. The first `n` entries of
+    /// an eigenvector of the operator are the positions. The iteration finds the eigenvalues
+    /// closest to the shift, `num_eigs` of them first, and goes on until it has every eigenvalue that can
+    /// be as close to the target as the last mode wanted, which may be farther from the shift.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_closest_modes(
+        &self,
+        op: &mut dyn Operator,
+        is_mode: &dyn Fn(C64) -> bool,
+        sigma: C64,
+        target: C64,
+        n: usize,
+        num_modes: usize,
+        num_eigs: usize,
+        modes: &mut Vec<Mode>,
+    ) -> Result<(), ModalError> {
+        let known = self.known_subspace.len();
+        let size = self.start_vector.len() - known;
+        if size < 1 {
+            return Ok(());
+        }
+        let offset = (sigma - target).abs();
+        let known_distances: Vec<f64> = modes.iter().map(|m| m.distance).collect();
+        let wanted = |theta: &[C64]| {
+            let mut distances = known_distances.clone();
+            for t in theta {
+                let lambda = sigma + C64::ONE / *t;
+                if is_mode(lambda) {
+                    distances.push((lambda - target).abs());
+                }
+            }
+            if distances.len() < num_modes {
+                return 0.;
+            }
+            distances.sort_by(f64::total_cmp);
+            (1. + 1e-9) / (distances[num_modes - 1] + offset)
+        };
+        let mut num_eigs = num_eigs;
+        let mut subspace_size = (2 * num_eigs).max(30);
+        if 3 * subspace_size > 2 * size {
+            num_eigs = size;
+            subspace_size = size;
+        }
+        let mut ks = KrylovSchur::default();
+        ks.max_iterations = self.max_iterations;
+        ks.tolerance = self.tolerance;
+        ks.invariant_subspace = self.known_subspace.clone();
+        let mut result =
+            ks.solve_wanted(op, &self.start_vector, num_eigs, subspace_size, &wanted)?;
+        if !result.converged && size <= 400 {
+            result = ks.solve_wanted(op, &self.start_vector, size, size, &wanted)?;
+        }
+        for (theta, vector) in result.eigenvalues.iter().zip(&result.eigenvectors) {
+            let lambda = sigma + C64::ONE / *theta;
+            if is_mode(lambda) {
+                let u = &vector[..n];
+                let nrm = norm(u);
+                modes.push(Mode {
+                    lambda,
+                    distance: (lambda - target).abs(),
+                    rigid_body_mode: -1,
+                    u: u.iter().map(|z| *z / nrm).collect(),
+                    mu: Vec::new(),
+                });
+            }
+        }
+        if !result.converged {
+            let complete = 1. / ks.complete_magnitude() - offset;
+            modes.retain(|m| m.distance <= complete);
+        }
+        Ok(())
+    }
+}
+
+// True if an eigenvalue is real, up to its error, which grows with the distance from the shift.
+fn is_real_eigenvalue(lambda: C64, sigma: f64) -> bool {
+    lambda.im.abs() <= 1e-3 * (lambda - C64::real(sigma)).abs()
+}
+
+// Of a conjugate pair, which an unsymmetric stiffness matrix can have, the eigenvalue with
+// positive imaginary part counts. Infinite eigenvalues due to constraints and massless
+// coordinates, which roundoff makes finite, do not.
+fn is_undamped_mode(lambda: C64, sigma: f64, limit: f64) -> bool {
+    lambda.abs() <= limit && (lambda.im >= 0. || is_real_eigenvalue(lambda, sigma))
+}
+
 /// Search for the modes of an undamped system `(K + λ M) u + Cqᵀ μ = 0`, `Cq u = 0`
 /// with the Krylov-Schur method and complex shifted factorizations.
 pub(super) struct UndampedKrylovSearch {
     problem: ModalProblem,
     rigid: Option<RigidBodyModes>,
     rigid_modes: Vec<Vec<f64>>,
-    tolerance: f64,
-    max_iterations: usize,
-    known_subspace: Vec<Vec<C64>>,
-    random_vector: Vec<C64>,
-    start_vector: Vec<C64>,
+    core: KrylovCore,
     operator: Option<ConstrainedShiftInvertOperator>,
     sigma: f64,
 }
@@ -206,11 +340,7 @@ impl UndampedKrylovSearch {
             problem: ModalProblem::new(m, k, cq, scale_constraints)?,
             rigid: None,
             rigid_modes: Vec::new(),
-            tolerance,
-            max_iterations,
-            known_subspace: Vec::new(),
-            random_vector: Vec::new(),
-            start_vector: Vec::new(),
+            core: KrylovCore::new(tolerance, max_iterations),
             operator: None,
             sigma: 0.,
         })
@@ -218,20 +348,6 @@ impl UndampedKrylovSearch {
 
     fn rigid(&self) -> &RigidBodyModes {
         self.rigid.as_ref().expect("setup before the search")
-    }
-
-    fn set_known_subspace(&mut self, s: Vec<Vec<C64>>) {
-        let n = self.problem.num_coordinates();
-        let mut generator = Random::new(1);
-        self.random_vector = (0..n)
-            .map(|_| {
-                let re = uniform_signed(&mut generator);
-                let im = uniform_signed(&mut generator);
-                C64::new(re, im)
-            })
-            .collect();
-        self.start_vector = self.random_vector.clone();
-        self.known_subspace = s;
     }
 
     fn setup_operator(&mut self, shift: f64) -> Result<(), ModalError> {
@@ -285,21 +401,14 @@ impl UndampedKrylovSearch {
     }
 
     fn is_real(&self, lambda: C64) -> bool {
-        lambda.im.abs() <= 1e-3 * (lambda - C64::real(self.sigma)).abs()
-    }
-
-    // Of a conjugate pair, which an unsymmetric stiffness matrix can have, the eigenvalue with
-    // positive imaginary part counts. Infinite eigenvalues due to constraints and massless
-    // coordinates, which roundoff makes finite, do not.
-    fn is_mode(&self, lambda: C64) -> bool {
-        lambda.abs() <= self.problem.frequency_limit() && (lambda.im >= 0. || self.is_real(lambda))
+        is_real_eigenvalue(lambda, self.sigma)
     }
 
     fn is_accurate(&self, mode: &Mode) -> bool {
         let mass = mass_dot(&self.problem, &mode.u, &mode.u);
         let stiffness = dotc(&mode.u, &self.problem.stiffness().multiply_complex(&mode.u));
         (stiffness + mode.lambda * mass).abs()
-            <= (100. * self.tolerance * (mode.lambda.abs() + mode.distance)
+            <= (100. * self.core.tolerance * (mode.lambda.abs() + mode.distance)
                 + 10. * self.rigid().rounding_error())
                 * mass.abs()
     }
@@ -312,71 +421,21 @@ impl UndampedKrylovSearch {
         num_eigs: usize,
         modes: &mut Vec<Mode>,
     ) -> Result<(), ModalError> {
-        let known = self.known_subspace.len();
-        let size = self.start_vector.len() - known;
-        if size < 1 {
-            return Ok(());
-        }
-        let sigma = C64::real(self.sigma);
-        let offset = (sigma - target).abs();
-        let known_distances: Vec<f64> = modes.iter().map(|m| m.distance).collect();
         let limit = self.problem.frequency_limit();
-        let sigma_re = self.sigma;
-        let is_mode = move |lambda: C64| {
-            lambda.abs() <= limit
-                && (lambda.im >= 0.
-                    || lambda.im.abs() <= 1e-3 * (lambda - C64::real(sigma_re)).abs())
-        };
-        let wanted = |theta: &[C64]| {
-            let mut distances = known_distances.clone();
-            for t in theta {
-                let lambda = sigma + C64::ONE / *t;
-                if is_mode(lambda) {
-                    distances.push((lambda - target).abs());
-                }
-            }
-            if distances.len() < num_modes {
-                return 0.;
-            }
-            distances.sort_by(f64::total_cmp);
-            (1. + 1e-9) / (distances[num_modes - 1] + offset)
-        };
-        let mut num_eigs = num_eigs;
-        let mut subspace_size = (2 * num_eigs).max(30);
-        if 3 * subspace_size > 2 * size {
-            num_eigs = size;
-            subspace_size = size;
-        }
-        let mut ks = KrylovSchur::default();
-        ks.max_iterations = self.max_iterations;
-        ks.tolerance = self.tolerance;
-        ks.invariant_subspace = self.known_subspace.clone();
-        let op: &mut dyn Operator = self.operator.as_mut().expect("operator");
-        let mut result =
-            ks.solve_wanted(op, &self.start_vector, num_eigs, subspace_size, &wanted)?;
-        if !result.converged && size <= 400 {
-            result = ks.solve_wanted(op, &self.start_vector, size, size, &wanted)?;
-        }
+        let sigma = self.sigma;
+        let is_mode = move |lambda: C64| is_undamped_mode(lambda, sigma, limit);
         let n = self.problem.num_coordinates();
-        for (theta, vector) in result.eigenvalues.iter().zip(&result.eigenvectors) {
-            let lambda = sigma + C64::ONE / *theta;
-            if self.is_mode(lambda) {
-                let u = &vector[..n];
-                let nrm = norm(u);
-                modes.push(Mode {
-                    lambda,
-                    distance: (lambda - target).abs(),
-                    rigid_body_mode: -1,
-                    u: u.iter().map(|z| *z / nrm).collect(),
-                    mu: Vec::new(),
-                });
-            }
-        }
-        if !result.converged {
-            let complete = 1. / ks.complete_magnitude() - offset;
-            modes.retain(|m| m.distance <= complete);
-        }
-        Ok(())
+        let op: &mut dyn Operator = self.operator.as_mut().expect("operator");
+        self.core.add_closest_modes(
+            op,
+            &is_mode,
+            C64::real(self.sigma),
+            target,
+            n,
+            num_modes,
+            num_eigs,
+            modes,
+        )
     }
 
     // Make the shapes of the modes with real eigenvalues real, and those of a repeated eigenvalue
@@ -406,7 +465,7 @@ impl UndampedKrylovSearch {
                         .max(mode_a.lambda.abs());
                     if !grouped[b]
                         && (mode_a.lambda.re - modes[b].lambda.re).abs()
-                            <= 10. * self.tolerance * size
+                            <= 10. * self.core.tolerance * size
                     {
                         grouped[b] = true;
                         group.push(b);
@@ -462,7 +521,7 @@ impl UndampedKrylovSearch {
                 }
                 let size = modes[i].lambda.abs() + modes[i].distance;
                 if !(diff.sqrt()
-                    <= 100. * self.tolerance * size + 10. * self.rigid().rounding_error())
+                    <= 100. * self.core.tolerance * size + 10. * self.rigid().rounding_error())
                 {
                     continue;
                 }
@@ -546,7 +605,8 @@ impl ModeSearch for UndampedKrylovSearch {
             .map(|c| c.iter().map(|&v| C64::real(v)).collect())
             .collect();
         self.rigid = Some(rigid);
-        self.set_known_subspace(subspace);
+        let n = self.problem.num_coordinates();
+        self.core.set_known_subspace(n, subspace);
         Ok(())
     }
 
@@ -610,7 +670,7 @@ impl ModeSearch for UndampedKrylovSearch {
 
     fn are_close(&self, a: &Mode, b: &Mode) -> bool {
         (a.lambda - b.lambda).abs()
-            <= 10. * self.tolerance * a.distance.max(b.distance).max(a.lambda.abs())
+            <= 10. * self.core.tolerance * a.distance.max(b.distance).max(a.lambda.abs())
     }
 
     fn eigenvector(&self, mode: &Mode, positions_only: bool) -> Vec<C64> {
@@ -660,5 +720,56 @@ impl KrylovSchurSolver {
             self.max_iterations,
         )?;
         solve_modes(&mut search, requests, positions_only)
+    }
+
+    /// Modes of `(λ² M + λ R + K) u + Cqᵀ μ = 0`, `Cq u = 0` closest to each request. The eigenvalue of
+    /// an undamped mode with angular frequency `w` is `i w`. Returns the eigenvalues with
+    /// non-negative imaginary part, by increasing magnitude, and the vectors of positions or, unless
+    /// `positions_only`, the states `[u; λ u; μ]`, normalized.
+    #[allow(clippy::too_many_arguments)]
+    pub fn solve_quadratic(
+        &self,
+        m: &SparseMatrix,
+        r: &SparseMatrix,
+        k: &SparseMatrix,
+        cq: &SparseMatrix,
+        requests: &[ModeRequest],
+        scale_constraints: bool,
+        positions_only: bool,
+    ) -> Result<ModalSolution, ModalError> {
+        let mut search = DampedKrylovSearch::new(
+            m,
+            r,
+            k,
+            cq,
+            scale_constraints,
+            self.tolerance,
+            self.max_iterations,
+        )?;
+        solve_modes(&mut search, requests, positions_only)
+    }
+
+    /// Natural frequencies `|λ| / 2π` (Hz) of eigenvalues (`ChGeneralizedEigenSolver::GetNaturalFrequencies`).
+    pub fn natural_frequencies(eigenvalues: &[C64]) -> Vec<f64> {
+        eigenvalues.iter().map(|z| z.abs() / TAU).collect()
+    }
+
+    /// Damped frequencies `Im λ / 2π` (Hz) (`ChGeneralizedEigenSolver::GetDampedFrequencies`).
+    pub fn damped_frequencies(eigenvalues: &[C64]) -> Vec<f64> {
+        eigenvalues.iter().map(|z| z.im / TAU).collect()
+    }
+
+    /// Damping ratios `-Re λ / |λ|`, zero for a zero eigenvalue (`ChGeneralizedEigenSolver::GetDampingRatios`).
+    pub fn damping_ratios(eigenvalues: &[C64]) -> Vec<f64> {
+        eigenvalues
+            .iter()
+            .map(|z| {
+                if z.re == 0. && z.im == 0. {
+                    0.
+                } else {
+                    -z.re / z.abs()
+                }
+            })
+            .collect()
     }
 }
