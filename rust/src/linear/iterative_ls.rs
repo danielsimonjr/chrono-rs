@@ -76,7 +76,8 @@ impl Default for IterativeLsOptions {
     }
 }
 
-/// GetIterations, GetError and the boolean that Solve returns.
+/// GetIterations, GetError, the Success that Solve returns (see `converged`)
+/// and the residual of the returned iterate.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IterativeLsReport {
     pub iterations: usize,
