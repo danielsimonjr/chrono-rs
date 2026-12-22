@@ -200,7 +200,7 @@ async function replay(family, files, rotationTolerance = ASSEMBLY) {
         context = `${file} step 0`;
         compareSample(samples.next().value, s, ASSEMBLY);
         // The front wishbone of the HMMWV with an anti-roll bar reaches a dead centre of its droplink at step 33 (axle_replay.rs).
-        const steps = file.startsWith("hmmwv/suspension/HMMWV_DoubleWishboneFront.json+") ? 10 : file.endsWith("_bushings.json") ? 1 : 160;
+        const steps = file.startsWith("hmmwv/suspension/HMMWV_DoubleWishboneFront.json+") ? 10 : 160;
         let done = 0;
         for (const load of LOADS) {
             for (let k = 1; k <= 40 && done < steps; k++) {

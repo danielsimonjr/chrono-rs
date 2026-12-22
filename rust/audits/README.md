@@ -106,6 +106,7 @@ test evidence can still have an implementation.
 | [ChLinkForce.h](ChLinkForce.h.tsv) | 24 | 1 | 10 | 9 |
 | [ChLinkLimit.h](ChLinkLimit.h.tsv) | 40 | 2 | 12 | 3 |
 | [ChLinkLock.h](ChLinkLock.h.tsv) | 130 | 110 | 115 | 110 |
+| [ChLinkLockClearance.h](ChLinkLockClearance.h.tsv) | 26 | 18 | 18 | 18 |
 | [ChLinkLockLinActuator.h](ChLinkLockLinActuator.h.tsv) | 12 | 5 | 5 | 5 |
 | [ChLinkLockPointSpline.h](ChLinkLockPointSpline.h.tsv) | 10 | 4 | 4 | 4 |
 | [ChLinkLockPulley.h](ChLinkLockPulley.h.tsv) | 34 | 24 | 24 | 24 |
@@ -113,8 +114,10 @@ test evidence can still have an implementation.
 | [ChLinkMarkers.h](ChLinkMarkers.h.tsv) | 32 | 25 | 25 | 25 |
 | [ChLinkMate.h](ChLinkMate.h.tsv) | 12 | 7 | 7 | 7 |
 | [ChLinkMotionImposed.h](ChLinkMotionImposed.h.tsv) | 15 | 8 | 8 | 8 |
+| [ChLinkMotorLinearDriveline.h](ChLinkMotorLinearDriveline.h.tsv) | 53 | 37 | 37 | 37 |
 | [ChLinkMotorLinearForce.h](ChLinkMotorLinearForce.h.tsv) | 12 | 4 | 6 | 4 |
 | [ChLinkMotorLinearPosition.h](ChLinkMotorLinearPosition.h.tsv) | 14 | 6 | 7 | 6 |
+| [ChLinkMotorRotationDriveline.h](ChLinkMotorRotationDriveline.h.tsv) | 49 | 36 | 36 | 36 |
 | [ChLinkMotorRotationTorque.h](ChLinkMotorRotationTorque.h.tsv) | 12 | 5 | 5 | 5 |
 | [ChLinkRSDA.h](ChLinkRSDA.h.tsv) | 33 | 15 | 15 | 15 |
 | [ChLinkRevolute.h](ChLinkRevolute.h.tsv) | 24 | 6 | 11 | 7 |
@@ -322,7 +325,7 @@ test evidence can still have an implementation.
 | [Pac89Tire.h](Pac89Tire.h.tsv) | 9 | 2 | 2 | 2 |
 | [RigidTire.h](RigidTire.h.tsv) | 7 | 2 | 2 | 2 |
 | [TMsimpleTire.h](TMsimpleTire.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 7750 | 1929 | 2141 | 1933 |
+| **All reviewed declarations** | 7878 | 2020 | 2232 | 2024 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

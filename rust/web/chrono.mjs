@@ -582,6 +582,12 @@ async function instantiate(source) {
 const check = (ok) => {
     if (!ok) throw new RangeError("Invalid Chrono input or failed simulation step");
 };
+// Report the result of a rigid step. A failed step leaves the state unchanged, and the message names its cause.
+const checkStep = (wasm, ok) => {
+    const size = ok ? 0 : wasm.step_failure_text?.() ?? 0;
+    if (size > 0) throw new RangeError(`Failed simulation step: ${matrixText(wasm, size)}`);
+    check(ok);
+};
 const vector = (v) => {
     check(v?.length === 3);
     const values = Array.from(v);
@@ -1439,7 +1445,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 }
             }
             writeVectors(wasm, wasm.mesh_values, rows, mask, changes);
-            check(wasm.step_filtered(dt, time, hits.length));
+            checkStep(wasm, wasm.step_filtered(dt, time, hits.length));
             return;
         }
         const size=wasm.contact_geometry();
@@ -1456,7 +1462,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             return Number(decisions.get(key) && (!narrowphase || accept(narrowphase(hit))));
         });
         writeVectors(wasm, wasm.mesh_values, rows, mask);
-        check(wasm.step_filtered(dt, time, hits.length));
+        checkStep(wasm, wasm.step_filtered(dt, time, hits.length));
     }
     const reset = (g = [0, 0, 0]) => {
         check(wasm.reset(...vector(g)));
@@ -1476,7 +1482,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                         narrowphase: registeredPoint ?? undefined,
                     }, true);
                 } else {
-                    check(Number.isFinite(dt) && wasm.step(dt));
+                    check(Number.isFinite(dt));
+                    checkStep(wasm, wasm.step(dt));
                 }
             },
         }),
@@ -2429,6 +2436,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Number.isFinite(value));
             return value;
         },
+        // Sphere collider around the center of mass, in metres. Zero removes it.
+        // A body with another collider rejects a radius.
+        setCollisionRadius(body, radius) {
+            check(Number.isFinite(radius) && wasm.set_collision_radius?.(id(body), radius));
+        },
         // Extra contact detection distance in metres, active only in NSC mode.
         setCollisionEnvelope(body, length) {
             check(Number.isFinite(length) && wasm.set_collision_envelope?.(id(body), length));
@@ -2884,6 +2896,15 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Number.isFinite(offset));
             check(wasm.lin_actuator_joint(id(a), id(b), ...vector(pointA), ...vector(pointB),
                 ...modulationArguments(law), offset));
+            return wasm.joint_count() - 1;
+        },
+        // ChLinkLockClearance: a pin of A in a hole of B. Each frame is a world pose {position, rotation}
+        // with Z along the axis. clearance is the difference of the radii (C++ default 0.1 m).
+        // linkMultipliers returns the two axis moments and the normal force of the wall.
+        addClearance(a, b, pin, hole, clearance = 0.1) {
+            check(pin?.rotation?.length === 4 && hole?.rotation?.length === 4 && Number.isFinite(clearance));
+            check(wasm.clearance_joint(id(a), id(b), ...vector(pin.position), ...pin.rotation,
+                ...vector(hole.position), ...hole.rotation, clearance));
             return wasm.joint_count() - 1;
         },
         // ChLinkLockTrajectory. localA is marker 1 in A's axes. The line runs between two
@@ -7759,6 +7780,17 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         check(new Set(ids).size === n);
         return ids;
     }
+    function drivelineMotor(linear, a, b, frameA, frameB, hold, direction, inertia) {
+        check(hold >= 0 && frameA?.rotation?.length === 4 && frameB?.rotation?.length === 4);
+        const first = counts.shafts, n = 2 + linear;
+        const coupling = wasm.driveline_motor(linear, index(a, counts.bodies), index(b, counts.bodies),
+            ...vector(frameA.position), ...frameA.rotation, ...vector(frameB.position), ...frameB.rotation,
+            hold, ...vector(direction), ...vector(inertia));
+        check(coupling >= 0);
+        refreshTrain();
+        const range = start => Array.from({ length: n }, (_, i) => start + i);
+        return { joint: wasm.joint_count() - 1, shafts: range(first), couplings: range(coupling) };
+    }
     function refreshTrain() {
         counts.shafts = wasm.shaft_count();
         counts.links = wasm.shaft_link_count();
@@ -8360,6 +8392,23 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             }
             return torques;
         },
+        // ChLinkMotorRotationDriveline: the motor effort comes from the shafts that you connect to the two
+        // inner shafts (shaft 1 on A, shaft 2 on B). Each frame is a world pose {position, rotation}. The motor
+        // turns A about Z of frameB. spindle: "free", "revolute", "cylindrical" or "oldham".
+        // Returns {joint, shafts, couplings}. reaction(couplings[0]) is the torque on shaft 1.
+        addRotationDriveline(a, b, frameA, frameB, { spindle = "revolute", inertia = [1, 1], ...other } = {}) {
+            const hold = ["free", "revolute", "cylindrical", "oldham"].indexOf(spindle);
+            check(inertia?.length === 2 && Object.keys(other).length === 0);
+            return drivelineMotor(0, a, b, frameA, frameB, hold, [0, 0, 1], [...inertia, 1]);
+        },
+        // ChLinkMotorLinearDriveline: the motor moves A along Z of frameB. The three inner shafts are the linear
+        // shaft 1 on A, the linear shaft 2 on B (kg, m), and the rotational shaft 2 on B about direction in
+        // frameB (kg m^2). guide: "free", "prismatic" or "spherical". Returns {joint, shafts, couplings}.
+        addLinearDriveline(a, b, frameA, frameB, { guide = "prismatic", direction = [0, 0, 1], inertia = [1, 1, 1], ...other } = {}) {
+            const hold = ["free", "prismatic", "spherical"].indexOf(guide);
+            check(inertia?.length === 3 && Object.keys(other).length === 0);
+            return drivelineMotor(1, a, b, frameA, frameB, hold, direction, inertia);
+        },
         reaction(id) {
             const value = wasm.coupling_read(index(id, 2 ** 31));
             check(Number.isFinite(value));
@@ -8371,7 +8420,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             check(Number.isFinite(dt) && Object.prototype.toString.call(options) === "[object Object]");
             const { warmStart = false, ...other } = options;
             check(typeof warmStart === "boolean" && Object.keys(other).length === 0);
-            check(warmStart ? wasm.shaft_coupled_step_warm(dt) : wasm.shaft_coupled_step(dt));
+            checkStep(wasm, warmStart ? wasm.shaft_coupled_step_warm(dt) : wasm.shaft_coupled_step(dt));
         },
         checkpoint: () => saveCheckpoint(wasm, 4),
         restore(bytes) {
