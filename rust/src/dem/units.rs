@@ -165,7 +165,8 @@ impl SimulationUnits {
             .all(positive)
             && origin.iter().chain(&gravity).all(|v| v.is_finite())
             && psi_t > 0
-            && psi_l > 0;
+            && psi_l > 0
+            && s.finite_coefficients();
         if !ok {
             return None;
         }
@@ -365,6 +366,28 @@ impl SimulationUnits {
 }
 
 impl UnitSettings {
+    // Stiffness, damping, attraction, rolling and material inputs that C++
+    // only scales must still be finite.
+    fn finite_coefficients(&self) -> bool {
+        let materials = self
+            .materials
+            .iter()
+            .chain(self.mesh.as_ref().map(|(_, m)| m));
+        let mut values = [
+            self.normal_stiffness,
+            self.tangential,
+            self.normal_damping,
+            self.tangential_damping,
+            self.rolling,
+            [self.cohesion, self.adhesion],
+        ]
+        .into_iter()
+        .flatten()
+        .chain(self.mesh.map(|(k, _)| k))
+        .chain(materials.flat_map(|m| [m.young, m.poisson, m.restitution]));
+        values.all(f64::is_finite)
+    }
+
     // get_max_K of ChSystemDem_impl, or of ChSystemDemMesh_impl with a mesh.
     fn max_stiffness(&self, radius: f32) -> Option<f64> {
         let [sphere, wall] = self.materials;
@@ -532,6 +555,18 @@ mod tests {
             },
             UnitSettings {
                 size: Vec3::new(1., -1., 1.),
+                ..settings()
+            },
+            UnitSettings {
+                cohesion: f64::NAN,
+                ..settings()
+            },
+            UnitSettings {
+                normal_damping: [0., f64::INFINITY],
+                ..settings()
+            },
+            UnitSettings {
+                rolling: [f64::NAN, 0.],
                 ..settings()
             },
         ] {
