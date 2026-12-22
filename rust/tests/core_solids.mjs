@@ -63,4 +63,12 @@ await assert.rejects(solidProperties(module, { type: "torus", radius: 1 }), Rang
 await assert.rejects(solidProperties(module, { type: "capsule", radius: 1, height: -1 }), RangeError);
 assert.throws(() => tools.fromGrid({ min: [0.5, 0, 0], max: [1, 1, 1] }, 1), RangeError);
 assert.throws(() => tools.transform(a, { rotation: [0, 0, 0, 0] }), RangeError);
+{
+    // A long operand list is rejected without a copy: the memory does not grow.
+    const { exports: wasm } = await WebAssembly.instantiate(module);
+    assert.notEqual(wasm.mesh_values(6_000_000), 0);
+    const bytes = wasm.memory.buffer.byteLength;
+    for (let op = 0; op < 12; op++) assert.equal(wasm.aabb_query(op), 0);
+    assert.ok(wasm.memory.buffer.byteLength - bytes < 1 << 20, `${wasm.memory.buffer.byteLength - bytes}`);
+}
 console.log("core-solids Wasm replay passed");

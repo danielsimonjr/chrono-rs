@@ -128,7 +128,10 @@ fn int_out(b: IntAabb) -> usize {
 /// IsInverted flag; tests write one flag.
 #[no_mangle]
 pub extern "C" fn aabb_query(op: u32) -> usize {
-    let data = DATA.with_borrow(|d| d.clone());
+    // At most 13 operands: copy only a short list.
+    let Some(data) = DATA.with_borrow(|d| (d.len() <= 13).then(|| d.clone())) else {
+        return 0;
+    };
     if !data.iter().all(|x| x.is_finite()) {
         return 0;
     }
