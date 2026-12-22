@@ -23,7 +23,12 @@ macro_rules! part {
     };
 }
 
-/// Reduced wishbones and a rack mounted as in HMMWV_VehicleReduced.cpp.
+/// Reduced wishbones and a rack from the data/vehicle/hmmwv part files,
+/// mounted at the HMMWV_VehicleReduced.cpp locations. No C++ vehicle file
+/// uses these reduced suspension files, and their values differ from the
+/// chrono_models classes: the front shock damps at 60068 N·s/m where
+/// HMMWV_DoubleWishboneReducedFront uses 128.25 lbf·s/in (about 22460 N·s/m),
+/// and the JSON Fiala tire damps at 7500 N·s/m where HMMWV_FialaTire uses 75.
 /// Component IDs to retain alongside a [Couplings] checkpoint.
 /// Each four-element array is ordered front left, front right, rear left, rear right.
 #[derive(Clone, Copy, Debug, PartialEq)]
