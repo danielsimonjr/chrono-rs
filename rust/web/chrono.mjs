@@ -12050,6 +12050,23 @@ export async function createHexahedra(source) {
     };
 }
 
+// LU_factor and LU_solve of ChUtilsFEA.h: Crout's decomposition with implicit scaling and partial pivoting, for
+// orders 1 to 8. matrix is an array of n rows of n numbers. Returns { pivoting, lu (row-major), pivots, solution },
+// or null when a row of the matrix is zero (LU_factor returns false). A zero pivot becomes 1e-20, as in C++.
+export async function luSolve(source, matrix, b) {
+    const wasm = await instantiate(source);
+    const n = matrix?.length;
+    check(Number.isInteger(n) && n >= 1 && n <= 8 && Array.isArray(b) && b.length === n);
+    check(matrix.every(row => Array.isArray(row) && row.length === n && row.every(Number.isFinite)));
+    check(b.every(Number.isFinite));
+    writeBytes(wasm, new Uint8Array(Float64Array.from([...matrix.flat(), ...b]).buffer));
+    const count = wasm.fea_lu_solve(n);
+    if (count === 0) return null;
+    const d = Array.from(geometryResult(wasm, count));
+    return { pivoting: d[0] === 1, lu: d.slice(1, 1 + n * n), pivots: d.slice(1 + n * n, 1 + n * n + n),
+        solution: d.slice(1 + n * n + n) };
+}
+
 // The finite-rotation functions of chrono::fea::rotutils (ChRotUtils.h), adapted from MBDyn, used by the Reissner
 // shell. evaluate(phi, a) takes a rotation vector in radians and returns the coefficients a..f of each count
 // (coefficients[count - 1]), the starred coefficients, and the row-major 3x3 matrices of Rot, DRot (G), DRot_I,
@@ -19567,6 +19584,16 @@ export async function reduceCms(source, model, options = {}) {
     });
     check(offset === size);
     return result;
+}
+
+// ffrf_rotation of ChFfrfRotation.h at the rotation vector theta (rad): the coefficients a and b of the inverse
+// SO(3) left Jacobian I - [theta]/2 + a [theta]^2 (da = b theta . dtheta), and the row-major matrices skew and
+// inverseLeft.
+export async function ffrfRotationMaps(source, theta) {
+    const wasm = await instantiate(source);
+    check(Array.isArray(theta) && theta.length === 3 && theta.every(Number.isFinite));
+    const d = Array.from(geometryResult(wasm, wasm.ffrf_rotation_maps(...theta)));
+    return { a: d[0], b: d[1], skew: d.slice(2, 11), inverseLeft: d.slice(11, 20) };
 }
 
 // Evaluate a reduced floating-frame component. All matrices are flat and

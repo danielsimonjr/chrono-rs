@@ -6335,6 +6335,29 @@ const { q, s, det } = decompose([[1, 2, 0.5], [-0.3, 1.5, 0.2], [0.4, -0.7, 2]],
 - `det` is the determinant of the last iterate before its update, as Chrono returns it, not exactly ±1.
 - `ChPolarDecomposition::Compute` drops its `tolerance` argument and always iterates to 1e-6. For a singular matrix it prints a warning and returns `Q = M`, `S = sym(M^T M)` and 0. Both are reproduced only with `compiledQuirks: true`; otherwise the tolerance is honored and a singular or non-finite matrix is rejected. The iteration stops after 100 steps.
 
+### Dense LU of ChUtilsFEA
+
+`fea::lu` ports `LU_factor` and `LU_solve` of ChUtilsFEA.h: Crout's LU
+decomposition with implicit row scaling and partial pivoting on a fixed-size
+matrix (`lu_factor::<N>` and `LuFactor::solve`). `luSolve` in
+`web/chrono.mjs` takes orders 1 to 8.
+
+```js
+import { luSolve } from "./web/chrono.mjs";
+const { solution, pivots } = await luSolve(source, [[0, 2, 1], [1, 1, 0], [3, 0, 1]], [3, 2, 4]);
+```
+
+- A zero row gives `None` (`null` in JavaScript), as `LU_factor` returns
+  false. A zero pivot becomes 1e-20, so a singular matrix with nonzero rows
+  factorizes as compiled; the header documents false for a "(close to)
+  singular" matrix without a criterion.
+- The header does not compile as written: it includes the missing
+  `chrono/core/ChMatrixNM.h` (ChUtilsFEA.h:24), and its `ChMatrixNM<T, N, 1>`
+  arguments are row-major column vectors that Eigen rejects. The generator
+  supplies a shim header and column-major vectors and keeps the algorithms.
+- [fea_lu.rs](tests/fea_lu.rs) and [fea_lu.mjs](tests/fea_lu.mjs) replay 18
+  compiled factorizations and solutions bitwise.
+
 ### Finite-rotation utilities
 
 `fea::rotutils` ports `chrono::fea::rotutils` (ChRotUtils.h, adapted from
@@ -8294,6 +8317,7 @@ LD_LIBRARY_PATH="$PWD/target/debug" bash rust/bindings/checkpoint-exchange.sh \
 
 - `beam::solve_sections` and `solveFrameSections(source, nodes, beams)` return static displacements and support reactions. Supply local YZ `centroid` and `shearCenter` pairs and a `rotation` in radians under each JS beam’s `section`. For linear dynamics use `beam::assemble_lumped` and `beam::lumped_reactions` or set `beamMass: "lumped"` in `createDynamics`. Supply each beam’s section, `massPerLength`, `polarInertiaPerLength` and optional `massCenter: [My, Mz]` in the reference YZ plane. Inertias refer to the mass center. Set `transverseInertiaPerLength: [Jyy, Jzz, Jyz]` for Rayleigh sections with Jxx = Jyy + Jzz. Omit it for the Euler approximation. `reactions()` returns forces and torques at stationary supports after initialization.
 - `ffrf::Model::evaluate` and `createFfrf(source, model)` evaluate reduced floating-frame mass, forces and mean-axis constraints for a supplied state. Provide the boundary configuration and reduced matrices from a consistent offline reduction. See [the model layout](tests/modal_ffrf.mjs) for the flat row-major format.
+- `ffrf::skew`, `ffrf::left_coefficients`, `ffrf::inverse_left` and `ffrfRotationMaps(source, theta)` port `ffrf_rotation` of ChFfrfRotation.h, the inverse SO(3) left Jacobian `I - [theta]/2 + a [theta]^2` with a series below 0.1 rad; `ffrf::measured_limit` gives the text of `ffrf_tolerances::MeasuredLimit`. [fea_ffrf_rotation.rs](tests/fea_ffrf_rotation.rs) and [fea_ffrf_rotation.mjs](tests/fea_ffrf_rotation.mjs) replay 42 compiled rotation vectors to 3.5e-16 relative and eight texts exactly. The functions accept any finite vector as C++ does; `Model::evaluate` keeps the rejection of a nodal rotation of pi or more that ChFfrfBody applies first.
 - `driveline::differential_power` and `train.differentialPower(differential, clutch)` report `input`, `outputs` and `lockLoss` in watts for a symmetric planetary link and its locking clutch. Read the powers immediately after stepping. Positive loss means dissipation.
 - `thermal::ThermalMesh` and `createThermalMesh` support changing temperature constraints. Mark a node with `set_fixed` or `setFixed`. Prescribe endpoint values with `step_prescribed`, `step_direct_prescribed` or `stepPrescribed(dt, new Map([[id, temperature]]), {direct: true})`. Omitted fixed nodes hold their temperatures. Released nodes retain their temperatures and applied power. The report includes rates, reservoir reactions in watts and thermal energy in joules.
 - `System::fiala_kinematics(id)` and `world.fialaKinematics(id)` report the mounted Fiala tire’s contact flag, nominal longitudinal slip, slip angle, camber and the internal slip and angle used by its force law. Read the values before stepping to compare with the loads for that step. Clear wheels report zeros. Angles use radians.

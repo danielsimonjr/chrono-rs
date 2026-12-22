@@ -264,6 +264,7 @@ mod eigen3;
 mod element_load;
 mod emitter;
 mod explicit;
+mod fea_lu;
 mod ffrf;
 mod filters;
 mod fluid;
