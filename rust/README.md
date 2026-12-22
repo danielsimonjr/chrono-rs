@@ -8569,6 +8569,16 @@ The normal is undefined for degenerate patches.
   and optional `inertiaXY: [xy, xz, yz]` as signed matrix entries.
   `position` and `rotation` locate each centroid. Set `isVoid: true` to
   subtract a component with positive mass. The caller checks containment.
+  Unlike the incremental C++ class, whose COM stays NaN once a void
+  cancels the mass, the batch combines all components at once.
+- `composite::rotate_inertia`, `translate_inertia`, `inertia_from_cluster`
+  and `inertia_shift_matrix`, with `rotateInertia(source, J, R)`,
+  `translateInertia(source, J, offset, mass)`, `inertiaFromCluster(source,
+  bodies)` and `inertiaShiftMatrix(source, v)`, are the ChInertiaUtils and
+  CompositeInertia helpers. Tensors are 3×3 arrays of rows. A cluster takes
+  1 to 100000 bodies with positive masses and accumulates the barycenter
+  one body at a time; [core_mass_properties.rs](tests/core_mass_properties.rs)
+  compares 79 rows within 1e-12 of the row scale.
 - `sparsity::SparsityPattern::learn` and `createSparsity(source, rows, columns, entries)`
   learn a fixed pattern from zero-based index pairs. `assemble(values)`
   clears prior values and adds duplicate writes in the original order.

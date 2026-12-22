@@ -13375,6 +13375,51 @@ export async function compositeInertia(source, components) {
         axes: matrix(16), orientation: result.slice(25, 29), referenceInertia: matrix(29) };
 }
 
+// 3×3 arrays of rows for the ChInertiaUtils helpers.
+const tensorValues = m => {
+    check(Array.isArray(m) && m.length === 3 && m.every(r => Array.isArray(r) && r.length === 3));
+    return m.flat();
+};
+const tensorRows = v => [0, 3, 6].map(i => Array.from(v.slice(i, i + 3)));
+async function inertiaCall(source, name, values, count) {
+    const wasm = await instantiate(source);
+    check(typeof wasm[name] === "function");
+    writeVectors(wasm, wasm.mesh_values, values);
+    const n = count === undefined ? wasm[name]() : wasm[name](count);
+    check(n > 0);
+    return geometryResult(wasm, n);
+}
+
+// ChInertiaUtils::RotateInertia: R J Rᵀ for any finite matrix R.
+export async function rotateInertia(source, inertia, rotation) {
+    return tensorRows(await inertiaCall(source, "inertia_rotate", [...tensorValues(inertia), ...tensorValues(rotation)]));
+}
+
+// ChInertiaUtils::TranslateInertia: the Huygens-Steiner shift of a mass at `offset`.
+export async function translateInertia(source, inertia, offset, mass) {
+    check(Number.isFinite(mass));
+    return tensorRows(await inertiaCall(source, "inertia_translate", [...tensorValues(inertia), ...vector(offset), mass]));
+}
+
+// CompositeInertia::InertiaShiftMatrix: |v|² I - v vᵀ.
+export async function inertiaShiftMatrix(source, v) {
+    return tensorRows(await inertiaCall(source, "inertia_shift", vector(v)));
+}
+
+// ChInertiaUtils::InertiaFromCluster for bodies { position, rotation (3×3), inertia (3×3), mass }.
+export async function inertiaFromCluster(source, bodies) {
+    check(Array.isArray(bodies) && bodies.length > 0 && bodies.length <= 100000);
+    const data = new Float64Array(22 * bodies.length);
+    for (const [i, body] of bodies.entries()) {
+        check(Object.prototype.toString.call(body) === "[object Object]");
+        const { position, rotation, inertia, mass, ...unknown } = body;
+        check(Object.keys(unknown).length === 0 && Number.isFinite(mass) && mass > 0);
+        data.set([...vector(position), ...tensorValues(rotation), ...tensorValues(inertia), mass], 22 * i);
+    }
+    const out = await inertiaCall(source, "inertia_from_cluster", data, bodies.length);
+    return { mass: out[0], center: Array.from(out.slice(1, 4)), inertia: tensorRows(out.slice(4)) };
+}
+
 // ChContactMaterialNSC and ChContactMaterialSMC fields in the order of their
 // declarations; ChContactMaterialData fields mu, cr, Y, nu, kn, gn, kt, gt.
 const CONTACT_MATERIAL_FIELDS = {
