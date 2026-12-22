@@ -98,3 +98,12 @@ fn save_filters_match_cpp() {
         assert_eq!(row[3], hex(file), "case {case}");
     }
 }
+
+#[test]
+fn invalid_buffers_are_rejected() {
+    assert!(png(&[0; 5], 2, 2, 1, false).is_none());
+    assert!(png(&[], 0, 0, 1, false).is_none());
+    assert!(png(&[0; 10], 2, 1, 5, false).is_none());
+    assert!(rgba16_binary(2, 1, &[0; 7]).is_none());
+    assert!(float_binary(2, 2, &[0.0; 3]).is_none());
+}
