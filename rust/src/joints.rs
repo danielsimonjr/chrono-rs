@@ -368,7 +368,8 @@ pub enum Solver {
     /// Sequential accelerated projected gradient descent for joint and NSC rows.
     Apgd,
     /// ChSolverBB with its defaults (diagonal preconditioning, tolerance zero) for
-    /// joint and NSC contact rows, as Chrono Vehicle sets it up: the iteration count of
+    /// joint and NSC contact rows of every step, with or without contacts, as Chrono
+    /// Vehicle sets it up: the iteration count of
     /// [crate::physics::BbContactSettings], the best iterate at exhaustion, sliding
     /// friction only.
     ChronoBb,
@@ -1027,7 +1028,8 @@ pub(crate) fn project_stiff(
         };
         (result.velocity, Some(diagnostics))
     } else {
-        let solution = if coupled && solver == Solver::ChronoBb {
+        // ChSolverBB solves every step of a Chrono vehicle, with or without contacts.
+        let solution = if solver == Solver::ChronoBb {
             chrono_bb(
                 settings.bb_contact.max_iterations,
                 &inv,
@@ -1085,7 +1087,8 @@ pub(crate) fn project_stiff(
             .solve(&inv, &free, rows)
         }
         .map_err(StepFailure::Solver)?;
-        let stats = coupled.then_some(SolveStats::Bb(ContactSolveStats {
+        let chrono_bb_solve = solver == Solver::ChronoBb;
+        let stats = (coupled || chrono_bb_solve).then_some(SolveStats::Bb(ContactSolveStats {
             iterations: solution.iterations,
             relative_residual: solution.max_violation,
             converged: solution.converged,
@@ -1093,6 +1096,7 @@ pub(crate) fn project_stiff(
         // Coupled BB returns the best candidate even at exhaustion. Stacked
         // faces in the disk solver may stall just above the target of 1e-9.
         let velocity = if coupled
+            || chrono_bb_solve
             || settings.bb_iterations.is_some()
             || solution.converged
             || (contacts.is_some() && solution.max_violation <= 1e-7)

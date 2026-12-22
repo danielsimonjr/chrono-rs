@@ -113,3 +113,27 @@ fn custom_contacts_skip_the_collision_callbacks() {
     assert_eq!(world.contact_reports().len(), 1);
     assert!(world.body(1).unwrap().velocity.norm() < 1e-12);
 }
+
+// A Chrono vehicle solves every step with ChSolverBB, also a step without contacts: a
+// pendulum on a revolute reports the BB solve, stopped at the iteration limit.
+#[test]
+fn chrono_bb_solves_contact_free_steps() {
+    use chrono_rs::{
+        joints::{Joint, Solver},
+        physics::BbContactSettings,
+    };
+    let (mut world, _) = resting(Solver::ChronoBb);
+    assert!(world.set_bb_contact_settings(BbContactSettings {
+        max_iterations: 1,
+        record_violation: false,
+    }));
+    let pendulum = world.body_mut(1).unwrap();
+    pendulum.position = Vec3::new(0.5, 0., 0.);
+    pendulum.velocity = Vec3::new(0., 0., 1.);
+    let joint = Joint::revolute(0, 1, Vec3::ZERO, Vec3::Y, world.bodies()).unwrap();
+    world.joints.push(joint);
+    world.step(1e-3).unwrap();
+    let stats = world.contact_solve_stats().unwrap();
+    assert_eq!(stats.iterations, 1);
+    assert!(!stats.converged);
+}

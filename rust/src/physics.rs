@@ -1590,8 +1590,9 @@ impl System {
         self.bb_trace.as_ref()
     }
 
-    /// Coupled BB diagnostics for the last successful step, absent on
-    /// other steps and after restoring a checkpoint.
+    /// Coupled BB diagnostics for the last successful step, and those of
+    /// every [crate::joints::Solver::ChronoBb] step, with or without contacts;
+    /// absent on other steps and after restoring a checkpoint.
     pub fn contact_solve_stats(&self) -> Option<ContactSolveStats> {
         match self.contact_stats {
             Some(SolveStats::Bb(stats)) => Some(stats),
