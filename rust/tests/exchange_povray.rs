@@ -180,6 +180,13 @@ fn hostile_programs_are_rejected() {
     );
     assert!(program.len() < MAX_OUTPUT_BYTES / 100);
     assert!(povray_from_program(&program).is_none());
+    // One shape that lists a material with a 100 kB texture name 5000 times: 500 MB of
+    // copies from a 110 kB program. A million items: 17 MB of program.
+    let texture = "t".repeat(100_000);
+    let ids = "9 ".repeat(5000);
+    let copies = format!("items\nitem,1,other,1,0\nmaterial,9,1,1,1,1,{texture}\nshape,1,sphere,0,0,0,1,0,0,0,{ids},1\n");
+    assert!(povray_from_program(&copies).is_none());
+    assert!(povray_from_program(&"item,1,other,1,0\n".repeat(1_000_000)).is_none());
     // Lines past the limit were dropped before.
     let long = "items\n".repeat(MAX_PROGRAM_LINES + 1);
     assert!(povray_from_program(&long).is_none());

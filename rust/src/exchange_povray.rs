@@ -913,7 +913,9 @@ fn is_identity(f: &Frame) -> bool {
 
 /// Most lines of a ChPovRay program.
 pub const MAX_PROGRAM_LINES: usize = 1_000_000;
-/// Most bytes of the files that one ChPovRay program writes.
+/// Most bytes of a ChPovRay program: about 180 bytes of item records per 17-byte line.
+pub const MAX_PROGRAM_BYTES: usize = 4 << 20;
+/// Most bytes of the files that one ChPovRay program writes, material copies included.
 pub const MAX_OUTPUT_BYTES: usize = 24 << 20;
 
 fn frame_size(f: &FrameFiles) -> usize {
@@ -941,11 +943,12 @@ fn unescape(text: &str) -> String {
 /// `mesh` or `other`; mesh rows `vertex|normal|color,x,y,z`, `uv,u,v`,
 /// `face|nface|uvface,a,b,c`; `camera,location,aim,up,angle,ortho` and `commands,text`
 /// for the last item; `contact,point,plane(9, row by row),force`; `script` and `data`.
-/// Returns `None` for a malformed line, more than [`MAX_PROGRAM_LINES`] lines or files
+/// Returns `None` for a malformed line, more than [`MAX_PROGRAM_BYTES`] bytes or
+/// [`MAX_PROGRAM_LINES`] lines, or files
 /// longer than [`MAX_OUTPUT_BYTES`] in total.
 pub fn povray_from_program(program: &str) -> Option<String> {
     use std::collections::BTreeMap;
-    if program.lines().nth(MAX_PROGRAM_LINES).is_some() {
+    if program.len() > MAX_PROGRAM_BYTES || program.lines().nth(MAX_PROGRAM_LINES).is_some() {
         return None;
     }
     fn nums(fields: &[&str]) -> Option<Vec<f64>> {
@@ -1093,6 +1096,9 @@ pub fn povray_from_program(program: &str) -> Option<String> {
                     .split_ascii_whitespace()
                     .map(|m| materials.get(&m.parse().ok()?).cloned())
                     .collect();
+                // Each reference copies the material, texture name included.
+                let refs = refs?;
+                size += refs.iter().map(|m| m.texture.len() + 64).sum::<usize>();
                 let p = nums(&rest[8..])?;
                 let geometry = match (*kind, p.len()) {
                     ("sphere", 1) => Geometry::Sphere { radius: p[0] },
@@ -1112,7 +1118,7 @@ pub fn povray_from_program(program: &str) -> Option<String> {
                     id: id.parse().ok()?,
                     geometry,
                     frame: frame(&a),
-                    materials: refs?,
+                    materials: refs,
                 });
             }
             [kind @ ("vertex" | "normal" | "color" | "uv" | "face" | "nface" | "uvface"), rest @ ..] =>
