@@ -43,6 +43,10 @@ for (const [solver, row] of [["minres", 0], ["minres", 1], ["chrono-psor", 4]]) 
     assert.ok(position <= POSITION && velocity <= VELOCITY, `${solver} row ${row}: ${position} ${velocity}`);
     console.log(`pitman-solvers row ${row} (${solver}): position ${position.toExponential(2)}, velocity ${velocity.toExponential(2)}`);
 }
+// "minres" selects the exact projection of "bb": the same state to the bit. The sweeps of "psor" end about 1e-10 away.
+const [bb, minres, psor] = [await step("bb"), await step("minres"), await step("psor")];
+assert.deepEqual(minres, bb);
+assert.notDeepEqual(psor, bb);
 const world = await createSystem(module);
 assert.throws(() => world.setJointSolver("gmres"), RangeError);
 console.log("pitman_solvers.mjs: all checks passed");
