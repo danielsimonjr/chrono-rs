@@ -631,9 +631,34 @@ mod tests {
         assert!(mesh.add_element(&nodes, element(0.)).is_err());
         nodes[8] = full;
         assert!(mesh.add_element(&nodes, element(0.)).is_ok());
-        // The cantilever sags under gravity: the free nodes move down.
         mesh.solve_static_linear().unwrap();
-        let (top, _) = mesh.node(ids[6]).unwrap();
-        assert!(top.iter().all(|v| v.is_finite()) && (top[2] - L[2]).abs() < 1e-3);
+    }
+
+    /// A brick that is clamped at its face x = 0 sags as a beam of constant curvature: the element cannot hold
+    /// the parabolic moment of the weight, so its curvature is the mean w L^2 / (6 E I) and the tip sinks by
+    /// w L^4 / (12 E I), plus the shear part w L^2 / (2 G A).
+    #[test]
+    fn a_clamped_brick_sags_under_its_weight() {
+        let mut mesh = Mesh::new_mixed([0., 0., -9.81]).unwrap();
+        let x = reference();
+        let mut nodes: Vec<usize> = (0..8)
+            .map(|i| {
+                mesh.add_node(&x[3 * i..3 * i + 3], &[0.; 3], [0, 3, 4, 7].contains(&i))
+                    .unwrap()
+            })
+            .collect();
+        nodes.push(mesh.add_node(&x[24..33], &[0.; 9], false).unwrap());
+        mesh.add_element(&nodes, element(0.)).unwrap();
+        mesh.solve_static_linear().unwrap();
+        let (young, shear, weight) = (2.0e7, 2.0e7 / 2.6, 1200. * 9.81);
+        let want =
+            weight * L[0].powi(4) / (young * L[2] * L[2]) + weight * L[0] * L[0] / (2. * shear);
+        for i in [1, 2, 5, 6] {
+            let sag = x[3 * i + 2] - mesh.node(nodes[i]).unwrap().0[2];
+            assert!(
+                (sag - want).abs() < 0.05 * want,
+                "node {i}: {sag} against {want}"
+            );
+        }
     }
 }
