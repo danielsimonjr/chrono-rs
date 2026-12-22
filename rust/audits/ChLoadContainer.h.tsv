@@ -1,0 +1,20 @@
+name	line	rust	js	evidence
+class ChApi ChLoadContainer	26	rust/src/physics.rs System (loads, bushings and link_loads lists)	world.addLoad, addBushing	rust/tests/loads.rs + rust/web/test.mjs — Persistent loads live in the System; no separate container item.
+ChLoadContainer()	28	missing — No container object.	missing	missing — No container object.
+ChLoadContainer(const ChLoadContainer& other)	29	missing — No polymorphic copy; Rust values are cloned with Clone where they derive it.	missing	missing — No polymorphic copy; Rust values are cloned with Clone where they derive it.
+~ChLoadContainer()	30	missing — Rust and Wasm own the system lifetime; no explicit destruction.	missing	missing — Rust and Wasm own the system lifetime; no explicit destruction.
+Clone() const	33	missing — No polymorphic copy; Rust values are cloned with Clone where they derive it.	missing	missing — No polymorphic copy; Rust values are cloned with Clone where they derive it.
+Add(std::shared_ptr<ChLoadBase> newload)	36	rust/src/physics.rs System::add_load, System::add_bushing	world.addLoad, addBushing	rust/tests/loads.rs + rust/web/test.mjs — Validated on insertion; invalid loads return None or throw.
+Add(std::shared_ptr<ChLoader> loader)	40	missing — Element loaders return nodal forces to the caller; see rust/src/element_load.rs.	missing	missing — No loader container.
+GetLoadList()	43	rust/src/physics.rs System::link_loads, System::bushing	world.bushingState	missing — Link loads and bushings readable by index; body loads are not listed. No dedicated test.
+GetNumLoads() const	46	missing — No count accessor.	missing	missing — No count accessor.
+Setup()	48	missing — No setup phase.	missing	missing — No setup phase.
+Update(double time, UpdateFlags update_flags)	50	rust/src/physics/applied.rs (loads evaluated at the step start)	world.step	rust/web/test.mjs — Modulations sampled at the step start time.
+IntLoadResidual_F(const unsigned int off, ChVectorDynamic<>& R, const double c)	52	rust/src/physics/residuals.rs System::load_residual_f	world.loadResidualF	missing — Loads and bushings included through rust/src/physics/applied.rs; rust/tests/system_residuals.rs adds neither.
+IntLoadResidual_Mv(const unsigned int off, ChVectorDynamic<>& R, const ChVectorDynamic<>& w, const double c)	57	missing — Rust loads carry no mass.	missing	missing — Rust loads carry no mass.
+IntLoadLumpedMass_Md(const unsigned int off, ChVectorDynamic<>& Md, double& err, const double c)	62	missing — Rust loads carry no mass.	missing	missing — Rust loads carry no mass.
+InjectKRMMatrices(ChSystemDescriptor& descriptor)	69	rust/src/loads/bushing.rs Bushing::implicit_terms (crate-visible)	missing	rust/tests/bushing_contact.rs + rust/tests/bushing_contact.mjs — Bushing K and R only.
+LoadKRMMatrices(double Kfactor, double Rfactor, double Mfactor)	75	rust/src/loads/bushing.rs Bushing::implicit_terms (crate-visible)	missing	rust/tests/bushing_contact.rs + rust/tests/bushing_contact.mjs — Bushing K and R only.
+SupportsCheckpoint() const	78	rust/src/physics/checkpoint.rs System::checkpoint	world.checkpoint	rust/web/test.mjs — Body loads and bushings saved; restored copies step identically.
+ArchiveOut(ChArchiveOut& archive_out)	81	missing — No ChLoadContainer class in rust/src/chrono_archive/factory.rs.	missing	missing — Not archived.
+ArchiveIn(ChArchiveIn& archive_in)	84	missing — No ChLoadContainer class in rust/src/chrono_archive/factory.rs.	missing	missing — Not archived.
