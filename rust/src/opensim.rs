@@ -3,6 +3,9 @@
 //! The document specifies joint frames relative to reference frames, not
 //! centers of mass. Angles are in radians and follow intrinsic XYZ order.
 //! The model is at rest and has no collision or display geometry.
+//! `PointActuator` and `TorqueActuator` records become [Actuator] loads
+//! that [Model::apply_actuators] places on the bodies before a step, as the
+//! `ChLoadBodyForce` and `ChLoadBodyBodyTorque` of ChParserOpenSim do.
 use crate::joints::{Joint, Solver};
 use crate::math::{Frame, Quat, Vec3};
 use crate::physics::{Body, System};
@@ -39,6 +42,37 @@ pub struct Attachment {
     pub frame: Frame,
 }
 
+/// Load of an OpenSim actuator at full activation, in N or N m.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ActuatorLoad {
+    /// `PointActuator`: the force `optimal_force * direction` on `body` at
+    /// `point`. A local point is in the body reference frame, as OpenSim
+    /// documents it; a local force is in the body axes.
+    Point {
+        body: usize,
+        point: Vec3,
+        point_global: bool,
+        force: Vec3,
+        force_global: bool,
+    },
+    /// `TorqueActuator`: the torque `optimal_force * axis` on `body_a` and
+    /// its opposite on `body_b`, about an axis in the axes of `body_a` unless
+    /// global.
+    Torque {
+        body_a: usize,
+        body_b: usize,
+        torque: Vec3,
+        global: bool,
+    },
+}
+
+/// A named actuator of the ForceSet.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Actuator {
+    pub name: String,
+    pub load: ActuatorLoad,
+}
+
 #[derive(Clone, Debug)]
 pub struct Model {
     pub name: String,
@@ -47,6 +81,25 @@ pub struct Model {
     pub joints: Vec<Attachment>,
     /// ChParserOpenSim does not install CoordinateActuator loads.
     pub ignored_coordinate_actuators: Vec<String>,
+    /// Point and torque actuators in document order.
+    pub actuators: Vec<Actuator>,
+    /// Set to true for the compiled C++ result. ChLoadBodyForce places a
+    /// local `PointActuator` point in the frame of the center of mass
+    /// (ChParserOpenSim.cpp:270), not in the body reference frame that
+    /// OpenSim documents; the two differ by the `mass_center` offset.
+    /// ChLoadBodyBodyTorque (ChParserOpenSim.cpp:290) applies the torque in a
+    /// world-aligned frame that body A carries from its pose at assembly
+    /// (ChLoadsBody.cpp:303), so a local axis turns by `R(t) R0^T` instead of
+    /// `R(t)`, and a global axis becomes `R(t) R0^T R(t)^T axis`.
+    pub compiled_quirks: bool,
+}
+
+fn flag(node: &Node, key: &str) -> Option<bool> {
+    match text(find(node, key)?)? {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
 }
 
 // Only a small, explicit set of fields can affect the equations. Reject
@@ -243,6 +296,8 @@ impl Model {
             bodies: vec![],
             joints: vec![],
             ignored_coordinate_actuators: vec![],
+            actuators: vec![],
+            compiled_quirks: false,
         };
         let bodies = objects(find(model, "BodySet")?)?;
         if !(1..=4096).contains(&bodies.len()) {
@@ -352,27 +407,150 @@ impl Model {
         }
         if let Some(set) = find(model, "ForceSet") {
             let mut actuators = BTreeSet::new();
+            let body = |f: &Node, key: &str| indices.get(text(find(f, key)?)?).copied();
             for f in objects(set)? {
-                fields(
-                    f,
-                    &[
-                        "isDisabled",
-                        "min_control",
-                        "max_control",
-                        "coordinate",
-                        "optimal_force",
-                    ],
-                )?;
-                if f.name != "CoordinateActuator"
-                    || !actuators.insert(name(f)?)
-                    || coordinate_counts.get(text(find(f, "coordinate")?)?) != Some(&1)
-                {
+                if !actuators.insert(name(f)?) {
                     return None;
                 }
-                result.ignored_coordinate_actuators.push(name(f)?.into());
+                let load = match f.name.as_str() {
+                    "PointActuator" => {
+                        let keys = ["body", "point", "point_is_global", "direction", "force_is_global", "optimal_force"];
+                        fields(f, &keys)?;
+                        if f.children.len() != keys.len() {
+                            return None;
+                        }
+                        ActuatorLoad::Point {
+                            body: body(f, "body")?,
+                            point: vector(f, "point")?,
+                            point_global: flag(f, "point_is_global")?,
+                            force: vector(f, "direction")? * number(f, "optimal_force")?,
+                            force_global: flag(f, "force_is_global")?,
+                        }
+                    }
+                    "TorqueActuator" => {
+                        let keys = ["bodyA", "bodyB", "torque_is_global", "axis", "optimal_force"];
+                        fields(f, &keys)?;
+                        if f.children.len() != keys.len() {
+                            return None;
+                        }
+                        let (body_a, body_b) = (body(f, "bodyA")?, body(f, "bodyB")?);
+                        if body_a == body_b {
+                            return None;
+                        }
+                        ActuatorLoad::Torque {
+                            body_a,
+                            body_b,
+                            torque: vector(f, "axis")? * number(f, "optimal_force")?,
+                            global: flag(f, "torque_is_global")?,
+                        }
+                    }
+                    "CoordinateActuator" => {
+                        fields(
+                            f,
+                            &[
+                                "isDisabled",
+                                "min_control",
+                                "max_control",
+                                "coordinate",
+                                "optimal_force",
+                            ],
+                        )?;
+                        if coordinate_counts.get(text(find(f, "coordinate")?)?) != Some(&1) {
+                            return None;
+                        }
+                        result.ignored_coordinate_actuators.push(name(f)?.into());
+                        continue;
+                    }
+                    _ => return None,
+                };
+                let finite = match load {
+                    ActuatorLoad::Point { point, force, .. } => point.is_finite() && force.is_finite(),
+                    ActuatorLoad::Torque { torque, .. } => torque.is_finite(),
+                };
+                if !finite {
+                    return None;
+                }
+                result.actuators.push(Actuator {
+                    name: name(f)?.into(),
+                    load,
+                });
             }
         }
         Some(result)
+    }
+
+    /// Place the actuator loads on the bodies of `world`, built by
+    /// [Self::system], for its next step. `excitations` holds one modulation
+    /// per actuator in document order: the value of its excitation function
+    /// at the start time of the step (ChParserOpenSim uses 0 unless the
+    /// actuators are activated, then 1). The loads use the body poses at the
+    /// start of the step. Loads on the fixed base have no effect. Returns
+    /// false and changes nothing for a wrong count, a modulation that is not
+    /// finite or a world with other bodies.
+    pub fn apply_actuators(&self, world: &mut System, excitations: &[f64]) -> bool {
+        if excitations.len() != self.actuators.len()
+            || !excitations.iter().all(|e| e.is_finite())
+            || world.bodies().len() != self.bodies.len()
+        {
+            return false;
+        }
+        let mut loads = vec![(Vec3::ZERO, Vec3::ZERO); self.bodies.len()];
+        for (actuator, &scale) in self.actuators.iter().zip(excitations) {
+            let bodies = world.bodies();
+            match actuator.load {
+                ActuatorLoad::Point {
+                    body,
+                    point,
+                    point_global,
+                    force,
+                    force_global,
+                } => {
+                    let b = &bodies[body];
+                    let com = Frame::new(b.position, b.orientation);
+                    let force = if force_global { force } else { com.rotation.rotate(force) } * scale;
+                    let at = if point_global {
+                        point
+                    } else if self.compiled_quirks {
+                        com.transform_point(point)
+                    } else {
+                        b.reference_moving_frame().frame.transform_point(point)
+                    };
+                    loads[body].0 += force;
+                    loads[body].1 += (at - b.position).cross(force);
+                }
+                ActuatorLoad::Torque {
+                    body_a,
+                    body_b,
+                    torque,
+                    global,
+                } => {
+                    let now = bodies[body_a].orientation;
+                    let torque = if self.compiled_quirks {
+                        // ChLoadBodyBody carries a world-aligned frame on body A from
+                        // its pose at assembly: R(t) R0^T, applied to the local axis,
+                        // or to R(t)^T times a global one.
+                        let carried = now * self.bodies[body_a].reference.rotation.conjugate();
+                        carried.rotate(if global { now.conjugate().rotate(torque) } else { torque })
+                    } else if global {
+                        torque
+                    } else {
+                        now.rotate(torque)
+                    } * scale;
+                    loads[body_a].1 += torque;
+                    loads[body_b].1 -= torque;
+                }
+            }
+        }
+        if !loads.iter().all(|(f, t)| f.is_finite() && t.is_finite()) {
+            return false;
+        }
+        for (i, (force, torque)) in loads.into_iter().enumerate() {
+            if let Some(body) = world.body_mut(i).filter(|b| !b.fixed) {
+                body.apply_force(force);
+                body.apply_torque(torque);
+            }
+        }
+        true
     }
 
     /// Build a new collision-free, gravity-loaded world. The fixed base

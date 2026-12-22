@@ -16198,7 +16198,7 @@ async function importWorld(source, text, parse, limit, bodySize, jointSize) {
     const frame = () => ({ position: vector(), rotation: [read(), read(), read(), read()] });
     const gravity = vector();
     const world = rigidApi(wasm, gravity, { standalone: true, importedBodies: n });
-    return { name, gravity, world, n, m, ids, read, vector, frame };
+    return { name, gravity, world, n, m, ids, read, vector, frame, wasm };
 }
 
 // ADAMS/View rigid SI deck. IDs are strings, first and second index parts
@@ -16219,9 +16219,10 @@ export async function parseAdams(source, text) {
 }
 
 // OpenSim 30000 rigid tree. Reference and joint frames are initial world
-// poses. massCenter is expressed in the body's reference frame.
+// poses. massCenter is expressed in the body's reference frame. actuators
+// names the point and torque actuators that applyActuators loads.
 export async function parseOpenSim(source, text) {
-    const { name, gravity, world, n, m, ids, read, vector, frame } =
+    const { name, gravity, world, n, m, ids, read, vector, frame, wasm } =
         await importWorld(source, text, "parse_opensim", 8 * 1024 * 1024, 14, 10);
     const bodies = Array.from({ length: n }, (_, i) => {
         const mass = read();
@@ -16231,7 +16232,17 @@ export async function parseOpenSim(source, text) {
     const joints = Array.from({ length: m }, (_, i) => ({
         name: ids[n + i], kind: kinds[read()], parent: read(), child: read(), frame: frame(),
     }));
-    return { name, gravity, bodies, joints, ignoredCoordinateActuators: ids.slice(n + m), world };
+    const count = wasm.opensim_actuator_count();
+    const actuators = ids.slice(ids.length - count);
+    // Place the PointActuator and TorqueActuator loads for the next step: one
+    // modulation per actuator, the excitation value at the step start time.
+    // compiledQuirks reproduces the frames of the compiled C++ loads.
+    function applyActuators(excitations, { compiledQuirks = false } = {}) {
+        check(excitations?.length === count && typeof compiledQuirks === "boolean");
+        writeVectors(wasm, wasm.mesh_values, Array.from(excitations));
+        check(wasm.opensim_apply(compiledQuirks));
+    }
+    return { name, gravity, bodies, joints, ignoredCoordinateActuators: ids.slice(n + m, ids.length - count), actuators, applyActuators, world };
 }
 
 // Marker playback of absolute body poses, one array per fixed time step.

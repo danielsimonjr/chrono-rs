@@ -423,6 +423,7 @@ parser-cable-motion.csv	parser-cable	?	-
 parser-cable-spatial.csv	parser-cable	?	-
 parser-cable.csv	parser-cable	?	-
 parser-opensim.csv	parser-opensim		cpp.csv
+parser-opensim-actuators.csv	parser-opensim-actuators		cpp.csv
 parser-yaml.csv	parser-yaml	?	-
 peri-fracture.csv	peri-fracture		peri-fracture.csv
 peri-fragments.csv	peri-fragments		peri-fragments.csv
