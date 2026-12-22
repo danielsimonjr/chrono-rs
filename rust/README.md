@@ -2954,6 +2954,17 @@ Run `node three-link.mjs chrono_rs.wasm three-link.bin > three-link.csv` in the 
 
 Run the generator with `bash ref.sh src/tests/rust/axle-assembly.sh OUT [family]`. The browser replay compares body and spring states only, because the browser API does not report joints. Chrono caches the force of a `ChLoadBodyForce` until the next `Update`, so the generator calls `Update` after it sets the force. The family `unsolved` holds two data files. `HMMWV_DoubleWishboneFront_bushings.json` has stiff bushings, which Chrono integrates implicitly: the step solves `(M + dt R + dt² K) v = M v0 + dt f`, with `R` and `K` from forward differences of the bushing force. Rust applies the same terms (`joints/implicit.rs`) when the world has bushings and no contact. The replay agrees with Chrono in the first step and stops there, because the two codes drift apart afterwards (1e-5 m at step 40, cause not known). `van_SemiTrailingArm.json` has a spring of 55 kN/m and a damper of 8.3 kN s/m on a 3 kg arm. Both codes diverge there after step 3, so only the first steps are comparable and a test checks that the speeds grow in Rust as in Chrono.
 
+### Steering replays against chrono_vehicle
+
+`steering-assembly.sh` builds ChRackPinion, ChPitmanArm and ChRotaryArm from their data files with `ReadSteeringJSON`, mounts each on a fixed chassis with a tilted pose at a rotated steering frame and writes one table per family. `steering_replay.rs` and `steering_replay.mjs` read the same files with `RackSpec`, `PitmanSpec` and `RotarySpec`, install them and compare:
+
+- Assembly: body count, total mass, each body's center, rotation and inertia tensor, and each joint's type, anchor and axis. The Pitman and rotary hinge is a rotation motor in Chrono; the linear actuator of the rack is the drive of the Rust rack.
+- 160 steps of 1 ms: the steering input ramps to 0.5, holds, ramps to full lock and returns, while 0, 400, −250 and 600 N act at a body point of the steering link. The tables hold the position, rotation, velocity and angular velocity of the link and of the Pitman arm at steps 1, 10 and 40 of each phase.
+
+The rack follows Chrono to 4e-13 m, 1e-13 rad and 3e-11 m/s. The Pitman and rotary arms follow it to 1.3e-6 m, 7e-8 rad, 1.9e-3 m/s and 1.2e-4 rad/s. The linear velocity and the position differ because the center of an arm drifts outward by half the squared rotation rate times the radius times the squared step, and the cause of the remaining difference is not isolated.
+
+A Pitman or rotary steering follows a `ChFunctionSetpoint`: in each step the arm holds the setpoint of the step plus the backward difference of the setpoint times the step, and the residual is removed at no more than 0.6 per second (`ChLinkMotorRotationAngle`). A rack follows a constant displacement, so its target is the position at the end of the step, and the correction is clamped by `set_rack_speed_limit(…, Some(0.6))`. Run the generator with `bash ref.sh src/tests/rust/steering-assembly.sh OUT [family]`.
+
 ### Rack-and-pinion steering
 
 Mount a Chrono `RackPinion` steering link before attaching a reduced front suspension. The example uses the front suspension origin as the chassis origin. Both the rack position and its optional scalar-first quaternion are chassis-local.

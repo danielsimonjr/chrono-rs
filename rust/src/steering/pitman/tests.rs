@@ -111,18 +111,25 @@ fn rotated_parallelogram_closes_at_both_locks_and_during_reversal() {
     let idler = frame.transform_point(-0.325 * Vec3::Y);
     let axis = frame.rotation.rotate(Vec3::Z);
     let dt = 0.001;
-    let mut previous = 0.;
+    // The motor holds the setpoint plus its backward difference times the step (ChFunctionSetpoint).
+    let mut before = None::<f64>;
+    let mut held = 0.;
     for i in 1..=1200 {
         let input = (PI * i as f64 / 600.).sin();
-        let angle = -input * PI / 6.;
+        let target = -input * PI / 6.;
         assert!(set_steering(&mut world, steering.actuator, input));
         world.step(dt).unwrap();
         let state = steering_state(&world, steering.actuator).unwrap();
+        let rate = before.map_or(0., |t| (target - t) / dt);
+        let half = 0.5 * (held - target);
+        let speed = (rate - 2. * (half.sin() / dt).clamp(-0.6, 0.6)) / half.cos();
+        held += dt * speed;
+        before = Some(target);
+        let angle = held;
         assert_eq!(state.input, input);
-        assert!((state.target - angle).abs() < 1e-12);
+        assert!((state.target - target).abs() < 1e-12);
         assert!((state.displacement - angle).abs() < 1e-7);
-        assert!((state.velocity - (angle - previous) / dt).abs() < 1e-5);
-        previous = angle;
+        assert!((state.velocity - speed).abs() < 1e-5);
 
         // The HMMWV's equal length arms form a parallelogram. In the
         // continuous solution both ends of the link trace the same arc.
@@ -145,7 +152,8 @@ fn rotated_parallelogram_closes_at_both_locks_and_during_reversal() {
         );
         near(joint - pivot, 0.129 * radial, 1e-6);
         near(tip - idler, 0.129 * radial, 2e-6);
-        assert!(((tip - idler).norm() - 0.129).abs() < 1e-6);
+        // The start of the motion is clamped, then the setpoint rate jumps: the rod keeps its length to the same second-order error as the line above.
+        assert!(((tip - idler).norm() - 0.129).abs() < 2e-6);
         assert!((tip - idler).dot(axis).abs() < 1e-7);
     }
 }
