@@ -13,7 +13,7 @@ thread_local! {
     static MODEL: RefCell<MeshData> = RefCell::new(MeshData::default());
 }
 
-fn text(value: String) -> i32 {
+pub(super) fn text(value: String) -> i32 {
     let len = value.len();
     INPUT.with(|slot| slot.replace(value.into_bytes()));
     len as i32

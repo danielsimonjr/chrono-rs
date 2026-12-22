@@ -1,4 +1,6 @@
 //! Standalone steering linkages must solve without a shaft train or a solver override.
+#[path = "common/motor.rs"]
+mod motor;
 use chrono_rs::{
     math::{Frame, Quat, Vec3},
     physics::{Body, System},
@@ -37,15 +39,14 @@ fn default_solver_drives_standalone_pitman_linkages() {
         let spec = PitmanSpec::from_json(text).unwrap();
         let steering = spec.install(&mut world, chassis, mount).unwrap();
         let dt = 0.01;
-        let mut previous = 0.;
+        let mut motor = motor::Motor::new(dt);
         for input in [0.01, 0.01, -0.01] {
             assert!(set_steering(&mut world, steering.actuator, input));
             world.step(dt).unwrap();
             let state = steering_state(&world, steering.actuator).unwrap();
-            let target = -input * spec.max_angle;
-            assert!((state.displacement - target).abs() < 1e-9);
-            assert!((state.velocity - (target - previous) / dt).abs() < 1e-8);
-            previous = target;
+            let angle = motor.step(-input * spec.max_angle);
+            assert!((state.displacement - angle).abs() < 1e-9);
+            assert!((state.velocity - motor.speed).abs() < 1e-8);
         }
     }
 }

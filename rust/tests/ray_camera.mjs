@@ -1,0 +1,82 @@
+// `raySensors().colorCamera` against the C++ programs, optix-camera.csv.
+// Usage: node rust/tests/ray_camera.mjs [path/to/chrono_rs.wasm]
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createSystem } from "../web/chrono.mjs";
+import { photo, rayWorld } from "./ray-scene.mjs";
+
+const source = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const text = await readFile(new URL("optix-camera.csv", import.meta.url), "utf8");
+// The last scene has boxes and spheres only.
+const table = text.slice(text.lastIndexOf("\nw,") + 1).trim().split("\n").slice(1).map(row => row.split(","));
+const rows = tag => table.filter(row => row[0] === tag).map(row => row.slice(1).map(Number));
+const triple = (v, i) => v.slice(i, i + 3);
+const palette = rows("m").map(v => ({
+    color: triple(v, 0), specular: triple(v, 3), emissive: triple(v, 6), emissivePower: v[9], opacity: v[10],
+    roughness: v[11], metallic: v[12], specularWorkflow: v[13] === 1,
+}));
+const world = await createSystem(source);
+world.reset([0, 0, 0]);
+const materials = [];
+for (const [kind, ...v] of rows("o")) {
+    const body = world.addBody({ ...(kind === 0 ? { box: triple(v, 0) } : { radius: v[0] }), position: triple(v, 3) });
+    world.setOrientation(body, v.slice(6, 10));
+    world.setCollisionFilter(body, 0, 0);
+    materials.push(palette[v[17]]);
+}
+const lights = rows("l").map(([type, constant, ...v]) => {
+    const light = { constant: constant === 1, position: triple(v, 0), color: triple(v, 3), range: v[6] };
+    return [
+        () => ({ type: "point", ...light }),
+        () => ({ type: "spot", ...light, direction: triple(v, 7), falloffStart: v[10], width: v[11] }),
+        () => ({ type: "directional", color: light.color, elevation: v[7], azimuth: v[8] }),
+        () => ({ type: "rectangle", ...light, edges: [triple(v, 7), triple(v, 10)] }),
+        () => ({ type: "disk", ...light, direction: triple(v, 7), radius: v[10] }),
+    ][type]();
+});
+const [b] = rows("b");
+const lighting = { lights, background: { zenith: triple(b, 1), horizon: triple(b, 4) }, ambient: triple(b, 8),
+    fogColor: triple(b, 11), fogScattering: b[14] };
+const sensors = await world.raySensors({ materials });
+let run, frame, pixels = 0, differ = 0;
+for (const [tag, ...cells] of table) {
+    const v = cells.map(Number);
+    if (tag === "s") {
+        const [fov, , , , , factor, gamma, integrator, indirect, fog, seed] = v.slice(19);
+        run = { i: 0 };
+        frame = await sensors.colorCamera({ ...lighting, width: v[1], height: v[2], fov, factor, gamma, seed,
+            integrator: integrator === 0 ? "path" : "legacy", indirect: indirect === 1, fog: fog === 1,
+            position: triple(v, 3), rotation: v.slice(6, 10) });
+    } else if (tag === "r") {
+        const at = [run.i % frame.width, Math.floor(run.i++ / frame.width)];
+        const actual = [...frame.color(...at), ...frame.albedo(...at), ...frame.normal(...at)];
+        const expected = [...triple(v, 0), ...v.slice(4)];
+        pixels++;
+        // The bound of optix_camera.rs without the turned images. A ray at an edge can
+        // hit another surface in f32.
+        differ += !actual.every((x, k) => Math.abs(x - expected[k]) <= 2e-4 * Math.max(Math.abs(expected[k]), 1));
+    }
+}
+assert.equal(pixels, 616);
+assert.ok(differ <= 6, `${differ} pixels differ`);
+sensors.dispose();
+
+// Images, a sky and a seed in the wrapper.
+const other = await rayWorld(createSystem, source);
+const { options, ...studio } = photo;
+const camera = await other.raySensors(studio);
+const [first, again, seeded] = [await camera.colorCamera(options), await camera.colorCamera(options),
+    await camera.colorCamera({ ...options, seed: 9 })];
+assert.deepEqual(first.data, again.data);
+assert.notDeepEqual(first.data, seeded.data);
+assert.equal(first.rgba().length, 4 * options.width * options.height);
+assert.ok(first.data.every(Number.isFinite));
+const plain = await camera.colorCamera({ ...options, fog: false, background: [0.25, 0.5, 1], gamma: 2 });
+assert.ok(plain.data.some((v, i) => i % 10 === 0 && Math.abs(v - 0.5) < 1e-12));
+for (const bad of [{ integrator: "mitsuba" }, { lights: [{ type: "laser" }] }, { lights: [{ type: "environment", map: 7 }] },
+    { factor: 0 }, { gamma: 0 }, { maxDepth: 10 }, { fogScattering: -1 }]) {
+    await assert.rejects(async () => camera.colorCamera({ ...options, ...bad }), RangeError);
+}
+await assert.rejects(other.raySensors({ materials: [{ textures: { diffuse: 0 } }] }), RangeError);
+console.log(`ray camera: ${pixels} C++ pixels, ${differ} at an edge`);

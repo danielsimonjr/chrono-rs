@@ -1,0 +1,3 @@
+name	line	rust	js	evidence
+ChOutputHDF5(const std::string& out_dir, const std::string& out_file_stem, Mode mode)	45	rust/src/chrono_io/output_hdf5.rs OutputHdf5::new + rust/src/hdf5/write.rs Writer	createOutput format "hdf5"	rust/tests/output_hdf5.rs + rust/tests/output_hdf5.mjs — Written without the HDF5 library; h5diff and h5py find the files equal to the C++ files. compiled_quirks reuses the first set's data set over several component sets, as compiled.
+~ChOutputHDF5()	47	rust/src/chrono_io/output_hdf5.rs OutputHdf5::finish	finish	rust/tests/output_hdf5.rs + rust/tests/output_hdf5.mjs — The SERIES buffers are written at the end, as the C++ destructor does.
