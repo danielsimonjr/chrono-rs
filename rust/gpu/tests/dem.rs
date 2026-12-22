@@ -277,7 +277,11 @@ fn boundary_rounding_does_not_create_forces() {
     d.step(DT).unwrap();
     let load = 2048. * RADIUS / 10f64.sqrt();
     for (force, x) in d.state().unwrap().cone_forces().iter().zip([3., -3.]) {
-        assert!((*force - load * v(x, 0., -1.)).norm() < 1e-4);
+        assert!(
+            (*force - load * v(x, 0., -1.)).norm() < 1e-4,
+            "{force:?} {:?}",
+            load * v(x, 0., -1.)
+        );
     }
 }
 
@@ -353,6 +357,477 @@ fn mesh_faces_edges_and_motion() {
     }
 }
 
+// A packed lattice of 16 × 16 × 16 grains with multi-step friction. Each
+// interior grain touches six others, so the hash grid, the partner slots and
+// their transport between steps all take part. With all pairs, one step
+// would test 16.8 million pairs.
+fn lattice(side: usize, spacing: f64) -> chrono_rs::dem::Dem {
+    lattice_of(RADIUS, side, spacing)
+}
+
+fn lattice_of(radius: f64, side: usize, spacing: f64) -> chrono_rs::dem::Dem {
+    let half = 0.5 * spacing * side as f64 + 0.25;
+    let (min, max) = (v(-half, -half, 0.), v(half, half, 2. * half));
+    let mut d =
+        chrono_rs::dem::Dem::new(radius, 0.5, 2e4, 20., v(0., 0., -9.81), min, max).unwrap();
+    for k in 0..side * side * side {
+        let (a, b, c) = (k % side, k / side % side, k / (side * side));
+        let at = |n: usize| spacing * (n as f64 + 0.5) - 0.5 * spacing * side as f64;
+        let position = v(at(a), at(b), at(c) + half);
+        // A deterministic shear field starts every tangential spring.
+        let velocity = v(0.05 * (c as f64 - 7.5), -0.03 * (a as f64 - 7.5), 0.);
+        d.add_particle(position, velocity).unwrap();
+    }
+    let friction = Friction {
+        coefficient: 0.5,
+        stiffness: 1e4,
+        damping: 10.,
+    };
+    assert!(d.set_multi_step_friction(friction));
+    d
+}
+
+#[test]
+fn a_packed_lattice_matches_the_cpu() {
+    let Some(gpu) = common::gpu() else { return };
+    // 0.245 m spacing overlaps neighbors by 5 mm. Positions up to 4 m have an
+    // f32 resolution of 4.8e-7 m, 1e-4 of the overlap, so each contact force
+    // carries a relative error near 1e-4. Over 64 steps llvmpipe measured
+    // 1.5e-6 m, 1.5e-4 m/s and 6.1e-4 rad/s. The limits leave a factor of
+    // four for other adapters.
+    let limits = [5e-6, 6e-4, 2.5e-3];
+    let dt = 1. / 4096.;
+    let mut cpu = lattice(16, 0.245);
+    let mut grains = Dem::new(&gpu, cpu.clone()).unwrap();
+    for steps in [1, 15, 48] {
+        grains.run(dt, steps).unwrap();
+        for _ in 0..steps {
+            cpu.step(dt).unwrap();
+        }
+        let (actual, expected) = (state!(grains.state().unwrap()), state!(&cpu));
+        // Every interior grain touches six neighbors.
+        let contacts = grains.state().unwrap().contact_count();
+        assert_eq!(contacts, cpu.contact_count());
+        assert!(contacts >= 3 * 15 * 16 * 16, "{contacts}");
+        let n = cpu.particles().len();
+        for (field, limit) in limits.into_iter().enumerate() {
+            let pick = |v: &[Vec3]| {
+                v[..3 * n]
+                    .iter()
+                    .skip(field)
+                    .step_by(3)
+                    .copied()
+                    .collect::<Vec<_>>()
+            };
+            let error = largest(&pick(&actual[0]), &pick(&expected[0]));
+            assert!(
+                error <= limit,
+                "field {field} after {steps} steps: {error:e}"
+            );
+        }
+    }
+}
+
+// The device stores positions relative to the centre of a box away from the
+// origin, as cell indices and offsets, so its f32 resolution follows the size
+// of a cell; absolute f32 positions gave 0.31 at 65 km.
+#[test]
+fn a_far_box_keeps_the_resolution_of_its_size() {
+    let Some(gpu) = common::gpu() else { return };
+    for offset in [0., 256., 65536.] {
+        let base = lattice(8, 0.245);
+        let shift = v(offset, -offset, offset);
+        let (lo, hi) = (v(-1.25, -1.25, 0.) + shift, v(1.25, 1.25, 2.5) + shift);
+        let mut cpu =
+            chrono_rs::dem::Dem::new(RADIUS, 0.5, 2e4, 20., v(0., 0., -9.81), lo, hi).unwrap();
+        for p in base.particles() {
+            cpu.add_particle(p.position + shift, p.velocity).unwrap();
+        }
+        let friction = Friction {
+            coefficient: 0.5,
+            stiffness: 1e4,
+            damping: 10.,
+        };
+        assert!(cpu.set_multi_step_friction(friction));
+        let mut grains = Dem::new(&gpu, cpu.clone()).unwrap();
+        grains.run(1. / 4096., 16).unwrap();
+        for _ in 0..16 {
+            cpu.step(1. / 4096.).unwrap();
+        }
+        let (a, e) = (state!(grains.state().unwrap()), state!(&cpu));
+        let error = largest(&a[0], &e[0]);
+        assert!(error <= 5e-5, "offset {offset}: {error:e}");
+    }
+}
+
+// With dyadic positions the cells and offsets of a lattice mirrored in X are
+// exact, so after one step the velocities and spins mirror bit for bit.
+#[test]
+fn a_mirrored_lattice_gives_the_mirrored_bits() {
+    let Some(gpu) = common::gpu() else { return };
+    let spacing = 251. / 1024.;
+    let base = lattice(8, spacing);
+    let flip = |u: Vec3| v(-u.x, u.y, u.z);
+    // The box of lattice(8, spacing), symmetric in X.
+    let half = 0.5 * spacing * 8. + 0.25;
+    let (min, max) = (v(-half, -half, 0.), v(half, half, 2. * half));
+    let mut mirror =
+        chrono_rs::dem::Dem::new(RADIUS, 0.5, 2e4, 20., v(0., 0., -9.81), min, max).unwrap();
+    for p in base.particles() {
+        mirror
+            .add_particle(flip(p.position), flip(p.velocity))
+            .unwrap();
+    }
+    let friction = Friction {
+        coefficient: 0.5,
+        stiffness: 1e4,
+        damping: 10.,
+    };
+    assert!(mirror.set_multi_step_friction(friction));
+    let (mut a, mut b) = (
+        Dem::new(&gpu, base).unwrap(),
+        Dem::new(&gpu, mirror).unwrap(),
+    );
+    a.run(1. / 4096., 1).unwrap();
+    b.run(1. / 4096., 1).unwrap();
+    let (a, b) = (a.state().unwrap().clone(), b.state().unwrap().clone());
+    assert!(a.contact_count() > 1000);
+    for i in 0..a.particles().len() {
+        let (p, q) = (a.particles()[i], b.particles()[i]);
+        assert_eq!(p.velocity, flip(q.velocity));
+        // Angular velocity is an axial vector.
+        let (s, t) = (
+            a.angular_velocity(i).unwrap(),
+            b.angular_velocity(i).unwrap(),
+        );
+        assert_eq!(s, v(t.x, -t.y, -t.z));
+    }
+}
+
+// A wide box keeps its centre at the origin, so a grain near a wall sits
+// one half-width from the f32 origin. Cell indices keep the resolution of a
+// cell there. llvmpipe measured 2.0e-7 m in position and 1.1e-5 in any field
+// at every width; f32 positions in the box frame gave 1.8e-4, 2.5e-3 and
+// 0.20 in any field. The limits leave a factor of four for other adapters.
+// A grain sums its partners in index order, not in the order in which it
+// visits their cells. Each cluster puts three partners of grain c in three
+// cells that c visits in increasing index order (dz = -1, then dz = 0 with
+// dx = +1, then dz = +1); the mirror in Z keeps the indices and reverses the
+// visiting order. Cells are unit cubes for this radius and every position is
+// dyadic, so the mirror splits each position into cells and offsets exactly.
+// A sum in visiting order gives (f2 + f1) + f0 in the mirror, which differs
+// in the last bits from the mirror of (f0 + f1) + f2.
+#[test]
+fn partners_in_reversed_cells_give_the_mirrored_bits() {
+    let Some(gpu) = common::gpu() else { return };
+    let radius = 0.3;
+    let flip = |u: Vec3| v(u.x, u.y, -u.z);
+    let scene = |mirrored: bool| {
+        let (min, max) = (v(-1., -2., -4.), v(24., 2., 4.));
+        let mut d = chrono_rs::dem::Dem::new(radius, 0.5, 2e4, 20., Vec3::ZERO, min, max).unwrap();
+        for k in 0..7 {
+            let t = k as f64 / 128.;
+            let c = v(3. * k as f64 + 0.5, 0.5, 0.5);
+            for offset in [
+                Vec3::ZERO,
+                v(0.0625 + t, 0.125, -0.53125),
+                v(0.5625, -0.09375 + 0.5 * t, 0.0625),
+                v(-0.125, 0.03125, 0.53125 - 0.5 * t),
+            ] {
+                let p = c + offset;
+                let p = if mirrored { flip(p) } else { p };
+                d.add_particle(p, Vec3::ZERO).unwrap();
+            }
+        }
+        d
+    };
+    let (mut a, mut b) = (
+        Dem::new(&gpu, scene(false)).unwrap(),
+        Dem::new(&gpu, scene(true)).unwrap(),
+    );
+    a.run(1. / 4096., 1).unwrap();
+    b.run(1. / 4096., 1).unwrap();
+    let (a, b) = (a.state().unwrap().clone(), b.state().unwrap().clone());
+    // Three contacts per cluster: each partner touches only c.
+    assert_eq!(a.contact_count(), 21);
+    for i in 0..a.particles().len() {
+        let (p, q) = (a.particles()[i], b.particles()[i]);
+        assert_ne!(p.velocity, Vec3::ZERO);
+        // The offsets o and 1 - o of a mirrored position round apart after
+        // a move, so only the velocities, which hold the force sums, mirror
+        // bit for bit.
+        assert_eq!(p.velocity, flip(q.velocity), "grain {i}");
+    }
+}
+
+#[test]
+fn a_wide_box_keeps_the_resolution_of_a_cell() {
+    let Some(gpu) = common::gpu() else { return };
+    for half in [16., 256., 65536.] {
+        let base = lattice(8, 0.245);
+        // The lattice touches the high X and Y walls.
+        let shift = v(half - 1.23, half - 1.23, 0.);
+        let (lo, hi) = (v(-half, -half, 0.), v(half, half, 2.46));
+        let mut cpu =
+            chrono_rs::dem::Dem::new(RADIUS, 0.5, 2e4, 20., v(0., 0., -9.81), lo, hi).unwrap();
+        for p in base.particles() {
+            cpu.add_particle(p.position + shift, p.velocity).unwrap();
+        }
+        let friction = Friction {
+            coefficient: 0.5,
+            stiffness: 1e4,
+            damping: 10.,
+        };
+        assert!(cpu.set_multi_step_friction(friction));
+        let mut grains = Dem::new(&gpu, cpu.clone()).unwrap();
+        grains.run(1. / 4096., 16).unwrap();
+        for _ in 0..16 {
+            cpu.step(1. / 4096.).unwrap();
+        }
+        let (a, e) = (state!(grains.state().unwrap()), state!(&cpu));
+        let n = 3 * cpu.particles().len();
+        let position = |m: &[Vec3]| m[..n].iter().step_by(3).copied().collect::<Vec<_>>();
+        let error = largest(&position(&a[0]), &position(&e[0]));
+        let all = largest(&a[0], &e[0]);
+        println!("half-width {half} m: position {error:e} m, any field {all:e}");
+        assert!(
+            error <= 1e-6 && all <= 5e-5,
+            "half-width {half} m: {error:e}, {all:e}"
+        );
+    }
+}
+
+// A radius just under a power of two gives cells of 1.0016 diameters, the
+// tightest the broadphase allows: touching grains often sit in adjacent
+// cells, and the shear field moves grains across cell faces in both
+// directions. llvmpipe measured 6.0e-5 after 64 steps. The mirrored lattice
+// must give the mirrored bits after one step.
+#[test]
+fn tight_cells_match_the_cpu_and_mirror_exactly() {
+    let Some(gpu) = common::gpu() else { return };
+    let (radius, spacing) = (0.1248, 250. / 1024.);
+    let mut cpu = lattice_of(radius, 8, spacing);
+    let mut grains = Dem::new(&gpu, cpu.clone()).unwrap();
+    for steps in [1, 63] {
+        grains.run(1. / 4096., steps).unwrap();
+        for _ in 0..steps {
+            cpu.step(1. / 4096.).unwrap();
+        }
+        let (a, e) = (state!(grains.state().unwrap()), state!(&cpu));
+        assert_eq!(grains.state().unwrap().contact_count(), cpu.contact_count());
+        let error = largest(&a[0], &e[0]);
+        assert!(error <= 2e-4, "after {steps} steps: {error:e}");
+    }
+    let base = lattice_of(radius, 8, spacing);
+    let flip = |u: Vec3| v(-u.x, u.y, u.z);
+    let half = 0.5 * spacing * 8. + 0.25;
+    let (min, max) = (v(-half, -half, 0.), v(half, half, 2. * half));
+    let mut mirror =
+        chrono_rs::dem::Dem::new(radius, 0.5, 2e4, 20., v(0., 0., -9.81), min, max).unwrap();
+    for p in base.particles() {
+        mirror
+            .add_particle(flip(p.position), flip(p.velocity))
+            .unwrap();
+    }
+    let friction = Friction {
+        coefficient: 0.5,
+        stiffness: 1e4,
+        damping: 10.,
+    };
+    assert!(mirror.set_multi_step_friction(friction));
+    let (mut a, mut b) = (
+        Dem::new(&gpu, base).unwrap(),
+        Dem::new(&gpu, mirror).unwrap(),
+    );
+    a.run(1. / 4096., 1).unwrap();
+    b.run(1. / 4096., 1).unwrap();
+    let (a, b) = (a.state().unwrap().clone(), b.state().unwrap().clone());
+    for i in 0..a.particles().len() {
+        assert_eq!(a.particles()[i].velocity, flip(b.particles()[i].velocity));
+        let (s, t) = (
+            a.angular_velocity(i).unwrap(),
+            b.angular_velocity(i).unwrap(),
+        );
+        assert_eq!(s, v(t.x, -t.y, -t.z));
+    }
+}
+
+// The corners of this box are not on cell faces, so each gap to a low face
+// needs the offset of the lower corner. A grain that leaves the range of
+// exact cell indices fails the step.
+#[test]
+fn low_faces_off_the_cell_grid_and_the_cell_range() {
+    let Some(gpu) = common::gpu() else { return };
+    let (min, max) = (v(-1.1, -1.15, 0.3), v(1.3, 1.35, 2.9));
+    let mut cpu =
+        chrono_rs::dem::Dem::new(RADIUS, 0.5, 2e4, 20., v(0., 0., -9.81), min, max).unwrap();
+    // Each grain overlaps one low face by 5 mm.
+    for (k, velocity) in [v(-0.1, 0.02, 0.), v(0.03, -0.1, 0.), v(0.01, 0.02, -0.1)]
+        .into_iter()
+        .enumerate()
+    {
+        let mut at = v(0., 0.1, 1.6);
+        at[k] = min[k] + RADIUS - 0.005;
+        cpu.add_particle(at, velocity).unwrap();
+    }
+    let mut grains = Dem::new(&gpu, cpu.clone()).unwrap();
+    grains.run(1. / 4096., 16).unwrap();
+    for _ in 0..16 {
+        cpu.step(1. / 4096.).unwrap();
+    }
+    let (a, e) = (state!(grains.state().unwrap()), state!(&cpu));
+    let error = largest(&a[0], &e[0]).max(largest(&a[1], &e[1]) / 100.);
+    assert!(error <= 1e-5, "{error:e}");
+
+    // 2^24 cells of 0.5 m are 8,389 km.
+    let mut far = scenes::solver(2000., 0., Vec3::ZERO);
+    far.add_particle(v(0., 0., 1.), v(1e9, 0., 0.)).unwrap();
+    let mut grains = Dem::new(&gpu, far).unwrap();
+    let before = grains.particles().to_vec();
+    assert!(matches!(grains.run(0.01, 1), Err(Error::NonFinite)));
+    assert_eq!(grains.particles(), &before[..]);
+}
+
+// Print the time per step. Every grain of the lattice keeps its six
+// neighbors, which the partner counts confirm.
+#[test]
+fn large_packings_scale_linearly() {
+    let Some(gpu) = common::gpu() else { return };
+    for side in [16, 32] {
+        let mut grains = Dem::new(&gpu, lattice(side, 0.245)).unwrap();
+        grains.run(1. / 4096., 1).unwrap();
+        let start = std::time::Instant::now();
+        grains.run(1. / 4096., 16).unwrap();
+        let per_step = start.elapsed().as_secs_f64() / 16.;
+        println!(
+            "{} grains: {:.3} ms per step",
+            side * side * side,
+            1e3 * per_step
+        );
+        let contacts = grains.state().unwrap().contact_count();
+        assert_eq!(contacts, 3 * (side - 1) * side * side);
+    }
+}
+
+// Grain 1 keeps a loaded spring with grain 2 while grain 0 arrives, touches
+// and leaves. The new partner takes the first slot of grain 1, so the spring
+// with grain 2 moves to the second slot and back, and must follow its
+// partner index.
+#[test]
+fn springs_follow_their_partner_when_slots_shift() {
+    let Some(gpu) = common::gpu() else { return };
+    let (min, max) = (v(-2., -2., 0.), v(2., 2., 3.));
+    let mut cpu = chrono_rs::dem::Dem::new(RADIUS, 0.5, 2000., 4., Vec3::ZERO, min, max).unwrap();
+    for (position, velocity) in [
+        (v(-0.31, 0., 1.), v(2., 0.01, 0.)),
+        (v(0., 0., 1.), v(0., -0.05, 0.)),
+        (v(0.24, 0., 1.), v(0., 0.05, 0.)),
+    ] {
+        cpu.add_particle(position, velocity).unwrap();
+    }
+    let friction = Friction {
+        coefficient: 0.5,
+        stiffness: 1000.,
+        damping: 2.,
+    };
+    assert!(cpu.set_multi_step_friction(friction));
+    let mut probe = cpu.clone();
+    let mut touched = false;
+    for _ in 0..96 {
+        probe.step(1. / 1024.).unwrap();
+        touched |= probe.contact_count() == 2;
+    }
+    assert!(
+        touched && probe.contact_count() == 1,
+        "grain 0 must arrive and leave"
+    );
+    let scene = Scene {
+        name: "partners",
+        cpu,
+        dt: 1. / 1024.,
+        batches: &[1, 31, 32, 32],
+        state: 1e-5,
+        load: 1e-4,
+    };
+    compare(&gpu, scene, 0);
+}
+
+// Grain 0 sits in a ring of touching grains, next to two fixed grains.
+// Twelve partners fill every slot of grain 0; a thirteenth must fail the step
+// without a change, never drop a spring. The fixed pair touches but does not
+// interact, so it counts in neither solver; a fixed grain that touches a free
+// one counts in both.
+#[test]
+fn a_thirteenth_partner_fails_and_twelve_fill_the_slots() {
+    let Some(gpu) = common::gpu() else { return };
+    let ring = |n: usize| {
+        let (min, max) = (v(-1., -1., 0.), v(1., 1., 2.));
+        let mut cpu =
+            chrono_rs::dem::Dem::new(RADIUS, 0.5, 2e4, 20., Vec3::ZERO, min, max).unwrap();
+        cpu.add_particle(v(0., 0., 1.), v(0.01, 0., 0.)).unwrap();
+        for k in 0..n {
+            let angle = std::f64::consts::TAU * k as f64 / n as f64;
+            let at = v(angle.cos(), angle.sin(), 0.) * (1.8 * RADIUS);
+            cpu.add_particle(at + v(0., 0., 1.), v(0., 0.02, 0.))
+                .unwrap();
+        }
+        // Two fixed grains outside the ring touch each other, and the first
+        // touches the ring grain on the X axis.
+        cpu.add_particle(v(0.43, 0., 1.), Vec3::ZERO).unwrap();
+        cpu.add_particle(v(0.63, 0., 1.), Vec3::ZERO).unwrap();
+        let count = cpu.particles().len();
+        assert!(cpu.set_fixed(count - 2, true) && cpu.set_fixed(count - 1, true));
+        let friction = Friction {
+            coefficient: 0.5,
+            stiffness: 1e4,
+            damping: 10.,
+        };
+        assert!(cpu.set_multi_step_friction(friction));
+        cpu
+    };
+    let mut cpu = ring(12);
+    let mut grains = Dem::new(&gpu, cpu.clone()).unwrap();
+    for _ in 0..4 {
+        cpu.step(DT / 64.).unwrap();
+    }
+    grains.run(DT / 64., 4).unwrap();
+    let expected = cpu.contact_count();
+    // Twelve spokes, two neighbors on each side of each ring grain, and the
+    // fixed grain that touches the ring.
+    assert_eq!(expected, 37);
+    assert_eq!(grains.state().unwrap().contact_count(), expected);
+    let (a, e) = (state!(grains.state().unwrap()), state!(&cpu));
+    assert!(largest(&a[0], &e[0]) < 1e-5);
+
+    let mut grains = Dem::new(&gpu, ring(13)).unwrap();
+    let before = grains.particles().to_vec();
+    assert!(matches!(grains.run(DT / 64., 2), Err(Error::TooLarge(_))));
+    assert_eq!(grains.particles(), &before[..]);
+}
+
+// A failed grain leaves a zero state with its failure code. Later steps of
+// the batch must not count it as a partner: here it would be the thirteenth
+// partner of the grain at the origin and change NonFinite into TooLarge.
+#[test]
+fn a_failed_grain_keeps_its_reason_for_the_batch() {
+    let Some(gpu) = common::gpu() else { return };
+    let (min, max) = (v(-1., -1., -1.), v(1., 1., 1.));
+    let mut cpu = chrono_rs::dem::Dem::new(RADIUS, 0.5, 1e-9, 0., Vec3::ZERO, min, max).unwrap();
+    cpu.add_particle(Vec3::ZERO, Vec3::ZERO).unwrap();
+    for k in 0..12 {
+        let angle = std::f64::consts::TAU * k as f64 / 12.;
+        let at = v(angle.cos(), angle.sin(), 0.) * (1.8 * RADIUS);
+        cpu.add_particle(at, Vec3::ZERO).unwrap();
+    }
+    // Its next position overflows f32 in the first step.
+    cpu.add_particle(v(0.7, 0.7, 0.7), v(1e38, 0., 0.)).unwrap();
+    let mut grains = Dem::new(&gpu, cpu).unwrap();
+    let before = grains.particles().to_vec();
+    let result = grains.run(8., 3);
+    assert!(matches!(result, Err(Error::NonFinite)), "{result:?}");
+    assert_eq!(grains.particles(), &before[..]);
+}
+
 // The unit tests of chrono_rs::dem::device cover each rejected value.
 #[test]
 fn unusable_scenes_and_steps_are_rejected() {
@@ -361,18 +836,32 @@ fn unusable_scenes_and_steps_are_rejected() {
     let mut far = base.clone();
     far.add_particle(1e40 * Vec3::X, Vec3::ZERO).unwrap();
     assert!(matches!(Dem::new(&gpu, far), Err(Error::InvalidInput(_))));
-    // 1,500 grains with a dense shear history need more than 32 MiB a copy.
+    // 1,500 coincident grains fit the bounded shear history, but each one
+    // touches more than twelve others, so the step fails without a change.
     let mut crowd = scenes::sphere().cpu;
     for _ in 0..1500 {
         crowd.add_particle(Vec3::Z, Vec3::ZERO).unwrap();
     }
-    assert!(matches!(Dem::new(&gpu, crowd), Err(Error::TooLarge(_))));
+    let before = crowd.particles().to_vec();
+    let mut crowd = Dem::new(&gpu, crowd).unwrap();
+    // Later steps of a batch keep the reason of the failure.
+    assert!(matches!(crowd.run(DT, 3), Err(Error::TooLarge(_))));
+    assert!(matches!(crowd.run(DT, 1), Err(Error::TooLarge(_))));
+    assert_eq!(crowd.particles(), &before[..]);
     // Without a history, the wall reactions exceed a storage binding.
     let mut large = base.clone();
     for _ in 0..1_400_000 {
         large.add_particle(Vec3::Z, Vec3::ZERO).unwrap();
     }
     assert!(matches!(Dem::new(&gpu, large), Err(Error::TooLarge(_))));
+    // Fixed grains do not separate: a grain near 257 of them at one point
+    // would scan them all in each step.
+    let mut fixed = base.clone();
+    for _ in 0..=chrono_rs::dem::MAX_FIXED_PER_CELL {
+        let id = fixed.add_particle(Vec3::Z, Vec3::ZERO).unwrap();
+        assert!(fixed.set_fixed(id, true));
+    }
+    assert!(matches!(Dem::new(&gpu, fixed), Err(Error::TooLarge(_))));
 
     let mut d = Dem::new(&gpu, base).unwrap();
     for (dt, steps) in [(0., 1), (f64::NAN, 1), (1e-80, 1), (DT, 0), (DT, 4097)] {

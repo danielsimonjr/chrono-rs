@@ -424,6 +424,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [sph-shifting](tests/sph-shifting.csv) | 2000 × 5/6/14/22 | PPST, XSPH, PPST_XSPH, DIFFUSION and DIFFUSION_XSPH shifting velocities and the Shepard density re-initialisation on five configurations (four kernels, a periodic axis, limited and unlimited PPST shifts), from the upstream Calc_Shifting_D and calcRho_kernel on the host | [Rust](tests/sph_shifting.rs) · [Wasm](tests/sph_shifting.mjs) | [Generator](../src/tests/rust/sph-shifting.sh) |
 | [sph-dynamics](tests/sph-dynamics.csv) | 1449 × 7/8/10/11/15/21/30 | Active domains, Euler and midpoint fluid steps, the inlet and the periodic boundaries on three configurations (Tait with and without base pressure, isothermal, periodic axes, before and after the free-flow time, three inlet positions), from the upstream kernels of SphFluidDynamics.cu on the host | [Rust](tests/sph_dynamics.rs) · [Wasm](tests/sph_dynamics.mjs) | [Generator](../src/tests/rust/sph-dynamics.sh) |
 | [dem-mesh-seam](tests/dem-mesh-seam.csv) | 202 × 24/32/40 | Seam crossings and rolling decay on two facets in both input orders | [Rust](tests/dem_mesh_seam.rs) · [Wasm](tests/dem_mesh_seam.mjs) | [Generator](../src/tests/rust/dem-mesh-rolling.sh) |
+| [dem-units](tests/dem-units.csv) | 168 × 7/14/84 | Simulation units, subdomain partition, integer positions and height and abscissa queries of ChSystemDem_impl for both contact laws, meshes and the minimum length unit | [Rust](tests/dem_units.rs) · [Wasm](tests/dem_units.mjs) | [Generator](../src/tests/rust/dem-units.sh) |
 | [step-control-policy](tests/step-control-policy.csv) | 40 × 9 | Spring network with adaptive growth, retry factors and fixed-step termination | [Rust](tests/step_policy.rs) · [Wasm](tests/step_policy.mjs) | [Generator](../src/tests/rust/step-control.sh) |
 | [slider-control-policy](tests/slider-control-policy.csv) | 137 × 26 | Reduced slider with adaptive growth, retry factors and fixed-step termination | [Rust](tests/step_policy.rs) · [Wasm](tests/step_policy.mjs) | [Generator](../src/tests/rust/slider-control.sh) |
 | [slider-assembly-policy](tests/slider-assembly-policy.csv) | 132 × 64 | Full slider assembly with adaptive growth, retry factors and fixed-step termination | [Rust](tests/step_policy.rs) · [Wasm](tests/step_policy.mjs) | [Generator](../src/tests/rust/slider-assembly.sh) |
@@ -707,7 +708,7 @@ Paths in this and the following table are under `src`.
 | chrono_modal | Partial P1 | Solvers | `modal`, `cms`, `ffrf`, `components.rs`, `modal_ffrf.rs`, `modal_eigen` ([problem scaling and rigid-body modes](tests/modal_rigid.rs), [Krylov-Schur modes](tests/modal_krylov.rs), [damped modes](tests/modal_damped.rs), [Lanczos modes](tests/modal_lanczos.rs), [generic problems](tests/modal_generic.rs), [component mode synthesis](tests/modal_cms.rs)) | Couple `CmsAssembly` parts to joints and the HHT integrator to compare the reduced slewing beam with the full one in time; compute the mass-center frame and archive reduced models. |
 | chrono_fsi/sph | Partial P1 | Continuum | `fluid`, `fsi`, `flex`, `sph`, `sph_kernels.rs`, `sph_crm.rs`, `sph_boundary.rs`, `sph_cfd.rs`, `sph_shifting.rs`, `sph_dynamics.rs`, `fluid_periodic.rs`, `fluid_piston.rs` | Compare full-size waves and flexible coupling against CUDA. Check incompressible flow and impulse conservation. The fluid right-hand side with its corrected operators (`sph::cfd`), Calc_Shifting_D and the density re-initialisation (`sph::shifting`) replay the upstream kernels. Upstream, DIFFUSION_XSPH drops its XSPH term and ForceSPH never lets calcRho_kernel write; `compiled_quirks` and the documentation of `sph::shifting` cover both. The fluid rates and the shifting also run in WGSL (`rust/gpu/shaders/sph.wgsl`, native and browser) against the f64 kernels; the GPU still lacks the hash grid and neighbor lists, the boundary kernels, the corrected operators, CRM and the integration steps. The per-marker kernels of SphFluidDynamics.cu (active domains, Euler and midpoint steps, inlet and periodic boundaries) replay in `sph::dynamics`. Implicit SPH (SphForceISPH.cu), the cylinder, cone and cable markers and the sorted-array bookkeeping (CopySortedToOriginal, CheckActivityArrayResize) are missing; `IntegrationScheme::VERLET` is documented as velocity Verlet, but `SphFluidDynamics::DoStepDynamics` has no case for it, so the compiled step leaves the fluid unchanged; the schemes that run are Euler, RK2 and symplectic, built from the Euler and midpoint kernels. The fluid solver builds its wall ghosts from the same weighted sums as the Adami kernels (`sph::boundary::AdamiSums`). |
 | chrono_fsi/tdpf | Partial P2 | Continuum | `tdpf::Heave` and `tdpf_heave.rs` cover single-axis response with radiation memory. `tdpf::bemio` reads BEMIO files without the HDF5 library (`tdpf_bemio.rs`). | Compare irregular waves, multiple headings and full six-axis motion. |
-| chrono_dem | Partial P1 | Continuum | `dem`, `dem_history.rs`, `dem_meshes.rs`, `dem_mesh_rolling.rs`, `webgpu.cjs`, [native GPU](gpu/tests/dem.rs) | Compare mesh spin decay and unit conversion against a device run with multiple simultaneous contacts. |
+| chrono_dem | Partial P1 | Continuum | `dem`, `dem_units.rs`, `dem_history.rs`, `dem_meshes.rs`, `dem_mesh_rolling.rs`, `webgpu.cjs`, [native GPU](gpu/tests/dem.rs) | Port contact lists, linear accelerations and the boundary enable, offset and rotation functions, then compare mesh spin decay against a device run with multiple simultaneous contacts. |
 | chrono_peridynamics | Partial P1 | Continuum | `peridynamics`, `bond_energy.rs`, `peri_linear.rs`, `fragment_contact.rs` and `peri_fracture.rs` | Compare the full fracture demo with friction and persistent manifolds on a floor. |
 | chrono_sensor | Partial P1 | Geometry | `sensor`, `camera`, `lidar`, `radar`, `depth_camera.rs`, `radar_process.rs`, `lidar_window.rs`, [`rays`](tests/optix_sensors.rs) on the CPU, [native GPUs](gpu/tests/rays.rs) and [browser WebGPU](tests/webgpu-rays.cjs) | Port the colour cameras, the path tracer and the volumetric shader to `rays`. |
 
@@ -6283,6 +6284,26 @@ spins differed from the CPU solver by at most 3.1 × 10⁻⁶ and loads by at mo
 recording](gpu/tests/dem-browser.csv) from the same NVIDIA GPU differed by at
 most 7.5 × 10⁻⁹ in motion and 1.2 × 10⁻⁷ in loads. There is no comparison with
 the CUDA solvers.
+
+The granular kernel bins grains in a hash grid with cells of the smallest
+power of two above 1.001 diameters. A grain position is an integer cell and an
+f32 offset inside it, in place of the integer subdomain positions of CUDA, so
+pair separations and the gaps to the box faces keep the resolution of one cell
+at any distance from the origin. A box that reaches more than 2²³ cells
+from the device origin fails. Curved
+boundaries, planes, spheres and meshes still see an f32 position in the frame
+of the box centre. It keeps one shear spring per partner, up to the twelve of
+`MAX_SPHERES_TOUCHED_BY_SPHERE`. A thirteenth partner fails the step, where
+CUDA aborts. On Mesa llvmpipe (LLVM 20.1.2, four threads, debug build) a step
+took 5.4 ms for 4,096 grains and 44 ms for 32,768. A packed lattice of 4,096
+grains of 0.25 m with 5 mm overlaps and multi-step friction stays within the
+limits of the native tests against the CPU solver. Placed against the walls of
+boxes of 16, 256 and 65,536 m half-width, a lattice of 512 grains differed
+after 16 steps by 2.0 × 10⁻⁷ m in position and 1.1 × 10⁻⁵ in any field at
+every width, where f32 positions in the box frame gave 1.8 × 10⁻⁴, 2.5 × 10⁻³
+and 0.20. The
+[audits](audits/ChDemSMC.cuh.tsv) list each kernel of `ChDemSMC.cuh` and
+`ChDemHelpers.cuh` with its CPU and WGSL counterpart.
 
 ## Middleware and exports
 
