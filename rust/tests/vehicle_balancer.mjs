@@ -1,7 +1,7 @@
 // Replay vehicle-balancer.csv (ChBalancer placement) through Wasm.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { placeBalancer } from "../web/chrono.mjs";
+import { placeBalancer, swingBalancer } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -63,3 +63,27 @@ await assert.rejects(placeBalancer(module, FMTV, MTV, { location: [NaN, 0, 0] })
 await assert.rejects(placeBalancer(module, FMTV, MTV, { location, rotation: [0, 0, 0, 0] }), RangeError);
 await assert.rejects(placeBalancer(module, FMTV, MTV, { location, rotation: [1, 0, 0, 1] }), RangeError);
 console.log(`vehicle-balancer: ${beams} beams, largest error ${worst}`);
+// vehicle-balancer-stop.csv: the left beam swung into the LimitRz of Chrono.
+// Same bounds as the native replay: 1e-12 for pose, 1e-12 rad/s for the rate.
+const stop = (await read("vehicle-balancer-stop.csv")).trim().split("\n").map(l => l.split(",").map(Number));
+assert.equal(stop.length, 128);
+let stopWorst = 0;
+for (const compiledQuirks of [false, true]) {
+    for (const [scene, rate] of [[0, 2], [1, -3]]) {
+        const expected = stop.filter(r => r[0] === scene);
+        const got = await swingBalancer(module, FMTV, MTV, { location, compiledQuirks, rate, steps: 64, step: 1 / 256 });
+        got.forEach((g, i) => {
+            const r = expected[i];
+            const sign = g.rotation.reduce((a, x, k) => a + x * r[2 + k], 0) < 0 ? -1 : 1;
+            [...g.rotation.map(x => sign * x), ...g.angularVelocity, ...g.position].forEach((a, k) => {
+                const err = Math.abs(a - r[2 + k]);
+                assert.ok(err <= 1e-12, `stop ${compiledQuirks} ${scene} step ${i + 1} field ${k}: ${a} vs ${r[2 + k]}`);
+                stopWorst = Math.max(stopWorst, err);
+            });
+        });
+    }
+}
+await assert.rejects(swingBalancer(module, FMTV, MTV, { location, rate: 1, steps: 4097, step: 0.01 }), RangeError);
+await assert.rejects(swingBalancer(module, FMTV, MTV, { location, rate: 1, steps: 1, step: 0 }), RangeError);
+console.log(`vehicle-balancer-stop: 256 steps, largest error ${stopWorst}`);
+

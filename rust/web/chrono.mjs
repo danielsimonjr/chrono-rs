@@ -7993,6 +7993,26 @@ export async function placeBalancer(source, chassisJson, balancerJson,
     }));
 }
 
+// Swing the left beam of a ChBalancer into its pitch stop on a fixed chassis:
+// pitch `rate` (rad/s) about the chassis Y axis, then `steps` NSC steps of
+// `step` seconds under gravity along -Z (at most 4096). Returns per step the
+// beam rotation, angular velocity and position.
+export async function swingBalancer(source, chassisJson, balancerJson,
+    { position = [0, 0, 0], rotation = [1, 0, 0, 0], location, compiledQuirks = false, rate, steps, step } = {}) {
+    check([chassisJson, balancerJson].every(t => typeof t === "string" && t.length > 0 && !t.includes("\0")));
+    check(typeof compiledQuirks === "boolean" && Number.isFinite(rate) && Number.isInteger(steps) &&
+        steps > 0 && steps <= 4096 && Number.isFinite(step) && step > 0 && rotation?.length === 4 &&
+        Array.from(rotation).every(Number.isFinite) && Math.abs(Math.hypot(...rotation) - 1) <= 1e-9);
+    const wasm = await geometryInput(source, `${chassisJson}\0${balancerJson}`);
+    const n = wasm.balancer_swing(...vector(position), ...rotation, ...vector(location), compiledQuirks, rate, steps, step);
+    check(n === 10 * steps);
+    const d = Array.from(geometryResult(wasm, n));
+    return Array.from({ length: steps }, (_, i) => ({
+        rotation: d.slice(10 * i, 10 * i + 4), angularVelocity: d.slice(10 * i + 4, 10 * i + 7),
+        position: d.slice(10 * i + 7, 10 * i + 10),
+    }));
+}
+
 // Both the coupling axis and the translation anchor are body-local.
 export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
     const wasm = await instantiate(source);

@@ -180,3 +180,69 @@ fn documented_hinge_follows_the_chassis_and_the_quirk_doubles_its_yaw() {
         assert!((axis - expected).norm() < 1e-14, "{quirks}: {axis:?}");
     }
 }
+
+/// Replay `src/tests/rust/vehicle-balancer-stop.sh`: the left beam swings
+/// into the LimitRz of its Chrono revolute joint. The port holds the beam
+/// with a maximum-distance stop on a chord of the beam; both restrict
+/// sin(pitch / 2), so the beam stops at the same angle in the same step.
+#[test]
+fn balancer_stop_matches_the_chrono_rotation_limit() {
+    use chrono_rs::{joints::Solver, physics::Nsc, solver::ChronoPsor};
+    // Measured: 7.1e-16 for the rotation and position, 1.4e-13 rad/s for
+    // the rate, which settles to 1e-14 rad/s instead of 1e-77 rad/s.
+    const RATE_TOL: f64 = 1e-12;
+    let rows: Vec<Vec<f64>> = include_str!("vehicle-balancer-stop.csv")
+        .lines()
+        .map(|l| l.split(',').map(|s| s.parse().unwrap()).collect())
+        .collect();
+    assert_eq!(rows.len(), 128);
+    for quirks in [false, true] {
+        for (scene, rate) in [(0., 2.), (1., -3.)] {
+            let mut world = System::new(Vec3::new(0., 0., -9.81));
+            assert!(world.set_nsc(Some(Nsc::default())));
+            world.joint_solver = Solver::ChronoPsor;
+            assert!(world.set_chrono_psor_settings(ChronoPsor {
+                max_iterations: 100,
+                ..Default::default()
+            }));
+            assert!(world.set_max_penetration_recovery_speed(Some(0.6)));
+            let chassis = ChassisSpec::from_json(FMTV)
+                .unwrap()
+                .install(&mut world, Frame::new(Vec3::ZERO, Quat::IDENTITY), 0., true)
+                .unwrap();
+            let b = BalancerSpec::from_json(MTV)
+                .unwrap()
+                .install_with(&mut world, chassis, LOCATION, quirks)
+                .unwrap();
+            world.body_mut(b.beams[0]).unwrap().angular_velocity = Vec3::new(0., rate, 0.);
+            let mut worst = [0.0f64; 2];
+            for row in rows.iter().filter(|r| r[0] == scene) {
+                world.step(1. / 256.).unwrap();
+                let beam = world.body(b.beams[0]).unwrap();
+                let what = format!("quirks {quirks}, scene {scene}, step {}", row[1]);
+                let pose = quat(beam.orientation, &row[2..6]).into_iter().chain([
+                    beam.position.x,
+                    beam.position.y,
+                    beam.position.z,
+                ]);
+                let expected = row[2..6].iter().chain(&row[9..12]);
+                for (a, e) in pose.zip(expected) {
+                    assert!((a - e).abs() <= TOL, "{what}: {a} vs {e}");
+                    worst[0] = worst[0].max((a - e).abs());
+                }
+                let w = beam.angular_velocity;
+                for (a, e) in [w.x, w.y, w.z].into_iter().zip(&row[6..9]) {
+                    assert!((a - e).abs() <= RATE_TOL, "{what}: rate {a} vs {e}");
+                    worst[1] = worst[1].max((a - e).abs());
+                }
+            }
+            // The beam ends on the stop: sin(pitch / 2) = sin(0.07).
+            let q = world.body(b.beams[0]).unwrap().orientation;
+            assert!((q.y.abs() - 0.07f64.sin()).abs() < 1e-12);
+            eprintln!(
+                "stop, quirks {quirks}, scene {scene}: pose {:e}, rate {:e}",
+                worst[0], worst[1]
+            );
+        }
+    }
+}
