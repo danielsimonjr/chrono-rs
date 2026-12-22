@@ -264,6 +264,7 @@ fea-edge.csv	fea-edge		cpp.csv
 fea-envelope.csv	fea-bullet		envelope.csv
 fea-explicit.csv	fea-explicit		cpp.csv
 fea-gravity.csv	fea-gravity		cpp.csv
+fea-element-load.csv	fea-element-load		cpp.csv
 fea-hexa-ancf-material.csv	fea-hexa-corot		hexa-ancf-material.csv
 fea-hexa20-mesh.csv	fea-hexa-corot		hexa20-mesh.csv
 fea-hexa20.csv	fea-hexa-corot		hexa20.csv

@@ -11500,6 +11500,42 @@ export async function gaussPoints(source, domain, count) {
 // mesh; creating another replaces it. Matrices are flat row-major arrays. Units
 // are metres, pascals, kg/m^3, newtons and seconds. The material is
 // {young, poisson, density, alpha = 0, beta = 0} with Rayleigh damping.
+// ChLoaderGravity and ChLoaderPressure on a ChElementTetraCorot_4 and its
+// ChTetrahedronFace faces (0..3, nodes [2,1,3], [3,0,2], [3,1,0], [0,1,2]).
+// Each call returns four [x, y, z] nodal loads in N. Gravity defaults follow
+// the C++ constructor: g = [0, -9.8, 0], one point, density -1 (keep the
+// element density). A density of 0 also keeps it unless compiledQuirks is
+// set, as in the compiled class. Pressure follows the current positions and
+// acts against the outward normal; compiledQuirks uses the node-order normal
+// of ChTetrahedronFace, which points inward on a right-handed element.
+export async function createElementLoads(source) {
+    const wasm = await instantiate(source);
+    const order = points => check(Number.isInteger(points) && points >= 1 && points <= 5);
+    const result = count => {
+        const d = geometryResult(wasm, count);
+        return [0, 1, 2, 3].map(i => Array.from(d.slice(3 * i, 3 * i + 3)));
+    };
+    return {
+        tetraGravity({ volume, elementDensity, acceleration = [0, -9.8, 0], points = 1, density = -1,
+            compiledQuirks = false }) {
+            order(points);
+            check(Array.isArray(acceleration) && acceleration.length === 3 && typeof compiledQuirks === "boolean");
+            check([volume, elementDensity, density, ...acceleration].every(Number.isFinite) && volume > 0);
+            return result(wasm.element_load_tetra_gravity(points, ...acceleration, density,
+                compiledQuirks ? 1 : 0, volume, elementDensity));
+        },
+        tetraPressure(positions, face, pressure, { points = 1, compiledQuirks = false } = {}) {
+            order(points);
+            check(typeof compiledQuirks === "boolean");
+            check(Number.isInteger(face) && face >= 0 && face <= 3 && Number.isFinite(pressure));
+            check(Array.isArray(positions) && positions.length === 4
+                && positions.every(p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite)));
+            return result(wasm.element_load_tetra_pressure(face, points, pressure,
+                compiledQuirks ? 1 : 0, ...positions.flat()));
+        },
+    };
+}
+
 export async function createHexahedra(source) {
     const wasm = await instantiate(source);
     const nodeCounts = { hexa8: 8, hexa20: 20 };

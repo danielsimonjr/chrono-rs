@@ -6047,6 +6047,37 @@ const { forces, detJ } = e.load(0, [0, 0, -10]); // line load N^T F, detJ = L / 
 - `strain` is `|r'|² - 1` (twice the Green strain), as `EvaluateSectionStrain`. `EvaluateSectionDisplacement` returns zeros and `EvaluateSectionForceTorque` is empty in Chrono; neither is ported.
 - The tangent is a forward difference. On a straight cable `|r' × r''|` is rounding noise, so the curvature direction and the damping block of the tangent depend on rounding in Chrono as in Rust.
 
+### Gravity and pressure loaders on tetrahedra
+
+`element_load::Gravity` and `element_load::Pressure` integrate
+`ChLoaderGravity` on a `ChElementTetraCorot_4` and `ChLoaderPressure` on
+one of its `ChTetrahedronFace` faces with the tetrahedron and triangle
+tables of orders 1 to 5. The results are four nodal forces in N.
+
+```js
+import { createElementLoads } from "./web/chrono.mjs";
+const loads = await createElementLoads(source);
+// Defaults of the C++ constructor: g = [0, -9.8, 0], one point, density -1.
+const weight = loads.tetraGravity({ volume: 1 / 6, elementDensity: 7.5 });
+// Face 3 (nodes 0, 1, 2) of the current shape, 2.5 Pa, three points.
+const push = loads.tetraPressure([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], 3, 2.5, { points: 3 });
+```
+
+- An overriding `density` keeps the element density when it is not
+  positive, as the header documents. The compiled class also lets 0
+  override and gives no load (ChLoaderGravity.cpp:31);
+  `compiledQuirks: true` reproduces it.
+- The pressure acts against the outward normal of the current positions,
+  as `ChTetrahedronFace` documents. Its compiled normal follows the node
+  order and points into a right-handed element (positive
+  `det[p1 - p0, p2 - p0, p3 - p0]`); `compiledQuirks: true` reproduces it,
+  and the replay uses it for the right-handed fixture element.
+  The C++ constructor leaves the pressure uninitialized; Rust starts at 0.
+- Orders outside 1 to 5 are rejected; C++ only asserts the table size.
+- [fea_element_load.rs](tests/fea_element_load.rs) and
+  [fea_element_load.mjs](tests/fea_element_load.mjs) replay 70 compiled
+  evaluations with a largest error of 2.3e-16 N.
+
 ### Corotational ten-node tetrahedron
 
 `createCorotationalTetra10` wraps `ChElementTetraCorot_10` with its
