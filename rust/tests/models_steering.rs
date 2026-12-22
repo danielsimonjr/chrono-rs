@@ -101,20 +101,10 @@ fn model_steering_matches_cpp() {
         let class = CLASSES[variant];
         let (mut actual, angle) = values(kind, &vehicle_models::json(class).unwrap());
         if kind == 3 {
-            // The column of the built-in HMMWV_PitmanArmShafts description.
-            // It takes the 30 degree limit of the data file, the class 780/26.
+            // The built-in HMMWV_PitmanArmShafts reads its arm from this
+            // description and adds the column of the class.
             let (arm, column) = hmmwv::pitman_arm_shafts(false).unwrap();
-            let builtin = pitman_values(&arm).0;
-            for (i, (b, a)) in builtin.iter().zip(&actual).enumerate() {
-                if i == angle {
-                    assert!(
-                        (b - a).abs() < ANGLE_TOLERANCE * a,
-                        "{class} angle: {b} against {a}"
-                    );
-                } else {
-                    assert_eq!(b, a, "{class} value {i}");
-                }
-            }
+            assert_eq!(pitman_values(&arm).0, actual, "{class}");
             actual.extend([column.ratio, column.inertia, column.stiffness.unwrap()]);
             assert_eq!(hmmwv::pitman_arm_shafts(true).unwrap().1.stiffness, None);
         }
