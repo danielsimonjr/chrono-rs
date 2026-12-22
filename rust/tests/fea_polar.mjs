@@ -37,4 +37,14 @@ assert.throws(() => decompose(eye, { tolerance: NaN }));
 assert.throws(() => decompose([[1, 0, 0], [0, NaN, 0], [0, 0, 1]]));
 assert.throws(() => decompose([[1, 0], [0, 1]]));
 assert.deepEqual(decompose(eye).q, eye);
+{
+    // A raw input of the wrong length is rejected before it is copied: one
+    // call must not grow the memory by the size of a large input.
+    const { exports: wasm } = await WebAssembly.instantiate(await WebAssembly.compile(await readFile(
+        process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm")));
+    assert.notEqual(wasm.input_buffer(64 << 20), 0);
+    const before = wasm.memory.buffer.byteLength;
+    assert.equal(wasm.fea_polar_decomposition(1e-6, false), 0);
+    assert.ok(wasm.memory.buffer.byteLength - before < 1 << 20, `${wasm.memory.buffer.byteLength - before} bytes`);
+}
 console.log(`polar: ${compared} values compared through WebAssembly, largest scaled error ${worst.toExponential(2)}`);
