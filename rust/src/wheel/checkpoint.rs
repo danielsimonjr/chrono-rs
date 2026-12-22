@@ -1,6 +1,10 @@
 //! Wheel mass properties are already part of the serialized spindle.
 //! Recreate only the mounts and tire parameters on restore.
-use super::{DiscMethod, FialaTire, TMeasyModel, TMeasyState, TMeasyTire, Terrain, Tire, Wheel};
+use super::handling::{read_state, write_state};
+use super::{
+    DiscMethod, FialaTire, HandlingModel, RigidTire, TMeasyModel, TMeasyState, TMeasyTire, Terrain,
+    Tire, Wheel,
+};
 use crate::{
     archive::{Reader, Writer},
     math::Vec3,
@@ -18,8 +22,48 @@ const FULL: u8 = 0x20;
 // Older checkpoints begin with the same +X heading as a newly fitted tire.
 const HEADING: u8 = 0x40;
 
+// Bit 7 marks a Pac89, Pac02 or TMsimple tire. Bits 0..1 then give the model
+// and bits 2..3 the geometry sampler. Records of the other tires never set it.
+const HANDLING: u8 = 0x80;
+
 impl Wheel {
     pub(crate) const MIN_BYTES: usize = 4 + 8 + 1;
+
+    fn read_handling(r: &mut Reader<'_>, spindle: usize, offset: f64, tag: u8) -> Option<Self> {
+        if tag & 0x70 != 0 {
+            return None;
+        }
+        let method = match (tag & 0x0c) >> 2 {
+            0 => DiscMethod::Single,
+            1 => DiscMethod::FourPoints,
+            2 => DiscMethod::Envelope,
+            _ => return None,
+        };
+        let road = if r.bool()? {
+            Some(Terrain::read(r)?)
+        } else {
+            None
+        };
+        if tag & 3 == 3 {
+            let tire = RigidTire::read(r)?;
+            return Some(Self {
+                method,
+                spindle,
+                offset,
+                road,
+                tire: Some(Tire::Rigid(tire)),
+            });
+        }
+        let model = HandlingModel::read(tag & 3, r)?;
+        let state = read_state(r, model.radius())?;
+        Some(Self {
+            method,
+            spindle,
+            offset,
+            road,
+            tire: Some(Tire::Handling(model, state)),
+        })
+    }
 
     pub(crate) fn write(&self, w: &mut Writer) -> Option<()> {
         w.usize(self.spindle)?;
@@ -29,6 +73,8 @@ impl Wheel {
         let kind = match &self.tire {
             None => 0,
             Some(Tire::Fiala(_)) => 1,
+            Some(Tire::Handling(model, _)) => HANDLING | model.kind(),
+            Some(Tire::Rigid(_)) => HANDLING | 3,
             Some(Tire::TMeasy(t, old)) => {
                 let radius = if old.radius == t.design.radius {
                     0
@@ -52,6 +98,11 @@ impl Wheel {
                 road.write(w)?;
             }
             let t = match tire {
+                Tire::Rigid(t) => return t.write(w),
+                Tire::Handling(model, old) => {
+                    model.write(w)?;
+                    return write_state(w, old);
+                }
                 Tire::Fiala(t) => t,
                 Tire::TMeasy(model, old) => {
                     let t = &model.design;
@@ -110,6 +161,9 @@ impl Wheel {
         bodies.get(spindle)?;
         let offset = r.f64()?;
         let tag = r.u8()?;
+        if tag & HANDLING != 0 {
+            return Self::read_handling(r, spindle, offset, tag);
+        }
         let saved_radius = tag & RADIUS != 0;
         if tag & (FULL | RADIUS | HEADING) != 0 && (tag & 3) != 2 {
             return None;
@@ -174,6 +228,7 @@ impl Wheel {
                         bristles,
                         radius,
                         forward,
+                        dpi: 0.,
                     },
                 ));
                 return Some(wheel);

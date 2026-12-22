@@ -1,0 +1,447 @@
+2,hmmwv/tire/HMMWV_Pac02Tire.json,conditions found,0
+2,hmmwv/tire/HMMWV_Pac02Tire.json,QSY1 loaded,0
+2,hmmwv/tire/HMMWV_Pac02Tire.json,QSY1 in the TIR file,0.0080000000000000002
+2,hmmwv/tire/HMMWV_Pac02Tire.json,QSY2 loaded,0
+2,hmmwv/tire/HMMWV_Pac02Tire.json,QSY2 in the TIR file,0
+2,hmmwv/tire/HMMWV_Pac02Tire.json,QSY8 loaded,0
+2,hmmwv/tire/HMMWV_Pac02Tire.json,QSY8 in the TIR file,0
+2,hmmwv/tire/HMMWV_Pac02Tire.json,QPFZ1 loaded,0
+2,hmmwv/tire/HMMWV_Pac02Tire.json,QPFZ1 in the TIR file,nan
+2,hmmwv/tire/HMMWV_Pac02Tire.json,PPX1 loaded,0
+2,hmmwv/tire/HMMWV_Pac02Tire.json,PPX1 in the TIR file,0
+2,hmmwv/tire/HMMWV_Pac02Tire.json,PPY1 loaded,0
+2,hmmwv/tire/HMMWV_Pac02Tire.json,PPY1 in the TIR file,0
+3,hmmwv/tire/HMMWV_Pac02Tire.json,PDX3 loaded,0
+3,hmmwv/tire/HMMWV_Pac02Tire.json,PDX3 in the TIR file,-0.00015908
+1,hmmwv/tire/HMMWV_Pac02Tire.json,gamma before the step,0
+1,hmmwv/tire/HMMWV_Pac02Tire.json,ChTire camber of the step,0.074999999999999983
+1,hmmwv/tire/HMMWV_Pac02Tire.json,gamma state after the step,0
+4,hmmwv/tire/HMMWV_Pac02Tire.json,dpi after Initialize,0
+4,hmmwv/tire/HMMWV_Pac02Tire.json,Fz of loaded step 0,11047.500000000009
+4,hmmwv/tire/HMMWV_Pac02Tire.json,dpi after loaded step 0,0
+4,hmmwv/tire/HMMWV_Pac02Tire.json,Fz of loaded step 1,11047.500000000009
+4,hmmwv/tire/HMMWV_Pac02Tire.json,dpi after loaded step 1,0
+4,hmmwv/tire/HMMWV_Pac02Tire.json,Fz of loaded step 2,11047.500000000009
+4,hmmwv/tire/HMMWV_Pac02Tire.json,dpi after loaded step 2,0
+4,hmmwv/tire/HMMWV_Pac02Tire.json,dpi after the flight step,1
+4,hmmwv/tire/HMMWV_Pac02Tire.json,Fz of step 0 after the flight,11047.500000000009
+4,hmmwv/tire/HMMWV_Pac02Tire.json,Fz of step 1 after the flight,11047.500000000009
+2,citybus/tire/CityBus_Pac02Tire.json,conditions found,0
+2,citybus/tire/CityBus_Pac02Tire.json,QSY1 loaded,0
+2,citybus/tire/CityBus_Pac02Tire.json,QSY1 in the TIR file,0.0080000000000000002
+2,citybus/tire/CityBus_Pac02Tire.json,QSY2 loaded,0
+2,citybus/tire/CityBus_Pac02Tire.json,QSY2 in the TIR file,0
+2,citybus/tire/CityBus_Pac02Tire.json,QSY8 loaded,0
+2,citybus/tire/CityBus_Pac02Tire.json,QSY8 in the TIR file,0
+2,citybus/tire/CityBus_Pac02Tire.json,QPFZ1 loaded,0
+2,citybus/tire/CityBus_Pac02Tire.json,QPFZ1 in the TIR file,nan
+2,citybus/tire/CityBus_Pac02Tire.json,PPX1 loaded,0
+2,citybus/tire/CityBus_Pac02Tire.json,PPX1 in the TIR file,0
+2,citybus/tire/CityBus_Pac02Tire.json,PPY1 loaded,0
+2,citybus/tire/CityBus_Pac02Tire.json,PPY1 in the TIR file,0
+3,citybus/tire/CityBus_Pac02Tire.json,PDX3 loaded,0
+3,citybus/tire/CityBus_Pac02Tire.json,PDX3 in the TIR file,-0.00015908
+1,citybus/tire/CityBus_Pac02Tire.json,gamma before the step,0
+1,citybus/tire/CityBus_Pac02Tire.json,ChTire camber of the step,0.074999999999999983
+1,citybus/tire/CityBus_Pac02Tire.json,gamma state after the step,0
+4,citybus/tire/CityBus_Pac02Tire.json,dpi after Initialize,0
+4,citybus/tire/CityBus_Pac02Tire.json,Fz of loaded step 0,25000.000000000015
+4,citybus/tire/CityBus_Pac02Tire.json,dpi after loaded step 0,0
+4,citybus/tire/CityBus_Pac02Tire.json,Fz of loaded step 1,25000.000000000015
+4,citybus/tire/CityBus_Pac02Tire.json,dpi after loaded step 1,0
+4,citybus/tire/CityBus_Pac02Tire.json,Fz of loaded step 2,25000.000000000015
+4,citybus/tire/CityBus_Pac02Tire.json,dpi after loaded step 2,0
+4,citybus/tire/CityBus_Pac02Tire.json,dpi after the flight step,1
+4,citybus/tire/CityBus_Pac02Tire.json,Fz of step 0 after the flight,25000.000000000015
+4,citybus/tire/CityBus_Pac02Tire.json,Fz of step 1 after the flight,25000.000000000015
+2,sedan/tire/Sedan_Pac02Tire.json,conditions found,0
+2,sedan/tire/Sedan_Pac02Tire.json,QSY1 loaded,0
+2,sedan/tire/Sedan_Pac02Tire.json,QSY1 in the TIR file,nan
+2,sedan/tire/Sedan_Pac02Tire.json,QSY2 loaded,0
+2,sedan/tire/Sedan_Pac02Tire.json,QSY2 in the TIR file,nan
+2,sedan/tire/Sedan_Pac02Tire.json,QSY8 loaded,0
+2,sedan/tire/Sedan_Pac02Tire.json,QSY8 in the TIR file,nan
+2,sedan/tire/Sedan_Pac02Tire.json,QPFZ1 loaded,0
+2,sedan/tire/Sedan_Pac02Tire.json,QPFZ1 in the TIR file,nan
+2,sedan/tire/Sedan_Pac02Tire.json,PPX1 loaded,0
+2,sedan/tire/Sedan_Pac02Tire.json,PPX1 in the TIR file,nan
+2,sedan/tire/Sedan_Pac02Tire.json,PPY1 loaded,0
+2,sedan/tire/Sedan_Pac02Tire.json,PPY1 in the TIR file,nan
+3,sedan/tire/Sedan_Pac02Tire.json,PDX3 loaded,0
+3,sedan/tire/Sedan_Pac02Tire.json,PDX3 in the TIR file,nan
+1,sedan/tire/Sedan_Pac02Tire.json,gamma before the step,0
+1,sedan/tire/Sedan_Pac02Tire.json,ChTire camber of the step,0.074999999999999983
+1,sedan/tire/Sedan_Pac02Tire.json,gamma state after the step,0
+4,sedan/tire/Sedan_Pac02Tire.json,dpi after Initialize,0
+4,sedan/tire/Sedan_Pac02Tire.json,Fz of loaded step 0,7020.8823525000053
+4,sedan/tire/Sedan_Pac02Tire.json,dpi after loaded step 0,0
+4,sedan/tire/Sedan_Pac02Tire.json,Fz of loaded step 1,7020.8823525000053
+4,sedan/tire/Sedan_Pac02Tire.json,dpi after loaded step 1,0
+4,sedan/tire/Sedan_Pac02Tire.json,Fz of loaded step 2,7020.8823525000053
+4,sedan/tire/Sedan_Pac02Tire.json,dpi after loaded step 2,0
+4,sedan/tire/Sedan_Pac02Tire.json,dpi after the flight step,1
+4,sedan/tire/Sedan_Pac02Tire.json,Fz of step 0 after the flight,7020.8823525000053
+4,sedan/tire/Sedan_Pac02Tire.json,Fz of step 1 after the flight,7020.8823525000053
+2,uaz/tire/UAZBUS_Pac02Tire.json,conditions found,0
+2,uaz/tire/UAZBUS_Pac02Tire.json,QSY1 loaded,0
+2,uaz/tire/UAZBUS_Pac02Tire.json,QSY1 in the TIR file,0.01
+2,uaz/tire/UAZBUS_Pac02Tire.json,QSY2 loaded,0
+2,uaz/tire/UAZBUS_Pac02Tire.json,QSY2 in the TIR file,0
+2,uaz/tire/UAZBUS_Pac02Tire.json,QSY8 loaded,0
+2,uaz/tire/UAZBUS_Pac02Tire.json,QSY8 in the TIR file,nan
+2,uaz/tire/UAZBUS_Pac02Tire.json,QPFZ1 loaded,0
+2,uaz/tire/UAZBUS_Pac02Tire.json,QPFZ1 in the TIR file,nan
+2,uaz/tire/UAZBUS_Pac02Tire.json,PPX1 loaded,0
+2,uaz/tire/UAZBUS_Pac02Tire.json,PPX1 in the TIR file,nan
+2,uaz/tire/UAZBUS_Pac02Tire.json,PPY1 loaded,0
+2,uaz/tire/UAZBUS_Pac02Tire.json,PPY1 in the TIR file,nan
+3,uaz/tire/UAZBUS_Pac02Tire.json,PDX3 loaded,0
+3,uaz/tire/UAZBUS_Pac02Tire.json,PDX3 in the TIR file,-2.2141999999999999e-05
+1,uaz/tire/UAZBUS_Pac02Tire.json,gamma before the step,0
+1,uaz/tire/UAZBUS_Pac02Tire.json,ChTire camber of the step,0.074999999999999983
+1,uaz/tire/UAZBUS_Pac02Tire.json,gamma state after the step,0
+4,uaz/tire/UAZBUS_Pac02Tire.json,dpi after Initialize,0
+4,uaz/tire/UAZBUS_Pac02Tire.json,Fz of loaded step 0,5573.8636375000051
+4,uaz/tire/UAZBUS_Pac02Tire.json,dpi after loaded step 0,0
+4,uaz/tire/UAZBUS_Pac02Tire.json,Fz of loaded step 1,5573.8636375000051
+4,uaz/tire/UAZBUS_Pac02Tire.json,dpi after loaded step 1,0
+4,uaz/tire/UAZBUS_Pac02Tire.json,Fz of loaded step 2,5573.8636375000051
+4,uaz/tire/UAZBUS_Pac02Tire.json,dpi after loaded step 2,0
+4,uaz/tire/UAZBUS_Pac02Tire.json,dpi after the flight step,1
+4,uaz/tire/UAZBUS_Pac02Tire.json,Fz of step 0 after the flight,5573.8636375000051
+4,uaz/tire/UAZBUS_Pac02Tire.json,Fz of step 1 after the flight,5573.8636375000051
+2,audi/json/audi_Pac02Tire.json,conditions found,0
+2,audi/json/audi_Pac02Tire.json,QSY1 loaded,0
+2,audi/json/audi_Pac02Tire.json,QSY1 in the TIR file,nan
+2,audi/json/audi_Pac02Tire.json,QSY2 loaded,0
+2,audi/json/audi_Pac02Tire.json,QSY2 in the TIR file,nan
+2,audi/json/audi_Pac02Tire.json,QSY8 loaded,0
+2,audi/json/audi_Pac02Tire.json,QSY8 in the TIR file,nan
+2,audi/json/audi_Pac02Tire.json,QPFZ1 loaded,0
+2,audi/json/audi_Pac02Tire.json,QPFZ1 in the TIR file,nan
+2,audi/json/audi_Pac02Tire.json,PPX1 loaded,0
+2,audi/json/audi_Pac02Tire.json,PPX1 in the TIR file,nan
+2,audi/json/audi_Pac02Tire.json,PPY1 loaded,0
+2,audi/json/audi_Pac02Tire.json,PPY1 in the TIR file,nan
+3,audi/json/audi_Pac02Tire.json,PDX3 loaded,0
+3,audi/json/audi_Pac02Tire.json,PDX3 in the TIR file,nan
+1,audi/json/audi_Pac02Tire.json,gamma before the step,0
+1,audi/json/audi_Pac02Tire.json,ChTire camber of the step,0.074999999999999983
+1,audi/json/audi_Pac02Tire.json,gamma state after the step,0
+4,audi/json/audi_Pac02Tire.json,dpi after Initialize,0
+4,audi/json/audi_Pac02Tire.json,Fz of loaded step 0,7020.8823525000053
+4,audi/json/audi_Pac02Tire.json,dpi after loaded step 0,0
+4,audi/json/audi_Pac02Tire.json,Fz of loaded step 1,7020.8823525000053
+4,audi/json/audi_Pac02Tire.json,dpi after loaded step 1,0
+4,audi/json/audi_Pac02Tire.json,Fz of loaded step 2,7020.8823525000053
+4,audi/json/audi_Pac02Tire.json,dpi after loaded step 2,0
+4,audi/json/audi_Pac02Tire.json,dpi after the flight step,1
+4,audi/json/audi_Pac02Tire.json,Fz of step 0 after the flight,7020.8823525000053
+4,audi/json/audi_Pac02Tire.json,Fz of step 1 after the flight,7020.8823525000053
+2,Polaris/Polaris_Pac02Tire.json,conditions found,0
+2,Polaris/Polaris_Pac02Tire.json,QSY1 loaded,0
+2,Polaris/Polaris_Pac02Tire.json,QSY1 in the TIR file,0.01
+2,Polaris/Polaris_Pac02Tire.json,QSY2 loaded,0
+2,Polaris/Polaris_Pac02Tire.json,QSY2 in the TIR file,0
+2,Polaris/Polaris_Pac02Tire.json,QSY8 loaded,0
+2,Polaris/Polaris_Pac02Tire.json,QSY8 in the TIR file,nan
+2,Polaris/Polaris_Pac02Tire.json,QPFZ1 loaded,0
+2,Polaris/Polaris_Pac02Tire.json,QPFZ1 in the TIR file,nan
+2,Polaris/Polaris_Pac02Tire.json,PPX1 loaded,0
+2,Polaris/Polaris_Pac02Tire.json,PPX1 in the TIR file,nan
+2,Polaris/Polaris_Pac02Tire.json,PPY1 loaded,0
+2,Polaris/Polaris_Pac02Tire.json,PPY1 in the TIR file,nan
+3,Polaris/Polaris_Pac02Tire.json,PDX3 loaded,0
+3,Polaris/Polaris_Pac02Tire.json,PDX3 in the TIR file,-2.2141999999999999e-05
+1,Polaris/Polaris_Pac02Tire.json,gamma before the step,0
+1,Polaris/Polaris_Pac02Tire.json,ChTire camber of the step,0.074999999999999983
+1,Polaris/Polaris_Pac02Tire.json,gamma state after the step,0
+4,Polaris/Polaris_Pac02Tire.json,dpi after Initialize,0
+4,Polaris/Polaris_Pac02Tire.json,Fz of loaded step 0,2067.8887795000014
+4,Polaris/Polaris_Pac02Tire.json,dpi after loaded step 0,0
+4,Polaris/Polaris_Pac02Tire.json,Fz of loaded step 1,2067.8887795000014
+4,Polaris/Polaris_Pac02Tire.json,dpi after loaded step 1,0
+4,Polaris/Polaris_Pac02Tire.json,Fz of loaded step 2,2067.8887795000014
+4,Polaris/Polaris_Pac02Tire.json,dpi after loaded step 2,0
+4,Polaris/Polaris_Pac02Tire.json,dpi after the flight step,1
+4,Polaris/Polaris_Pac02Tire.json,Fz of step 0 after the flight,2067.8887795000014
+4,Polaris/Polaris_Pac02Tire.json,Fz of step 1 after the flight,2067.8887795000014
+2,VW_microbus/json/van_Pac02Tire.json,conditions found,0
+2,VW_microbus/json/van_Pac02Tire.json,QSY1 loaded,0
+2,VW_microbus/json/van_Pac02Tire.json,QSY2 loaded,0
+2,VW_microbus/json/van_Pac02Tire.json,QSY8 loaded,0
+2,VW_microbus/json/van_Pac02Tire.json,QPFZ1 loaded,0
+2,VW_microbus/json/van_Pac02Tire.json,PPX1 loaded,0
+2,VW_microbus/json/van_Pac02Tire.json,PPY1 loaded,0
+3,VW_microbus/json/van_Pac02Tire.json,PDX3 loaded,9.9375999999999995e-06
+1,VW_microbus/json/van_Pac02Tire.json,gamma before the step,0
+1,VW_microbus/json/van_Pac02Tire.json,ChTire camber of the step,0.074999999999999983
+1,VW_microbus/json/van_Pac02Tire.json,gamma state after the step,0
+4,VW_microbus/json/van_Pac02Tire.json,dpi after Initialize,0
+4,VW_microbus/json/van_Pac02Tire.json,Fz of loaded step 0,8318.4200000000073
+4,VW_microbus/json/van_Pac02Tire.json,dpi after loaded step 0,0
+4,VW_microbus/json/van_Pac02Tire.json,Fz of loaded step 1,8318.4200000000073
+4,VW_microbus/json/van_Pac02Tire.json,dpi after loaded step 1,0
+4,VW_microbus/json/van_Pac02Tire.json,Fz of loaded step 2,8318.4200000000073
+4,VW_microbus/json/van_Pac02Tire.json,dpi after loaded step 2,0
+4,VW_microbus/json/van_Pac02Tire.json,dpi after the flight step,1
+4,VW_microbus/json/van_Pac02Tire.json,Fz of step 0 after the flight,8318.4200000000073
+4,VW_microbus/json/van_Pac02Tire.json,Fz of step 1 after the flight,8318.4200000000073
+2,VW_microbus/json/van_Pac02Tire_extTIR.json,conditions found,0
+2,VW_microbus/json/van_Pac02Tire_extTIR.json,QSY1 loaded,0
+2,VW_microbus/json/van_Pac02Tire_extTIR.json,QSY1 in the TIR file,0.01
+2,VW_microbus/json/van_Pac02Tire_extTIR.json,QSY2 loaded,0
+2,VW_microbus/json/van_Pac02Tire_extTIR.json,QSY2 in the TIR file,0
+2,VW_microbus/json/van_Pac02Tire_extTIR.json,QSY8 loaded,0
+2,VW_microbus/json/van_Pac02Tire_extTIR.json,QSY8 in the TIR file,nan
+2,VW_microbus/json/van_Pac02Tire_extTIR.json,QPFZ1 loaded,0
+2,VW_microbus/json/van_Pac02Tire_extTIR.json,QPFZ1 in the TIR file,nan
+2,VW_microbus/json/van_Pac02Tire_extTIR.json,PPX1 loaded,0
+2,VW_microbus/json/van_Pac02Tire_extTIR.json,PPX1 in the TIR file,nan
+2,VW_microbus/json/van_Pac02Tire_extTIR.json,PPY1 loaded,0
+2,VW_microbus/json/van_Pac02Tire_extTIR.json,PPY1 in the TIR file,nan
+3,VW_microbus/json/van_Pac02Tire_extTIR.json,PDX3 loaded,0
+3,VW_microbus/json/van_Pac02Tire_extTIR.json,PDX3 in the TIR file,9.9375999999999995e-06
+1,VW_microbus/json/van_Pac02Tire_extTIR.json,gamma before the step,0
+1,VW_microbus/json/van_Pac02Tire_extTIR.json,ChTire camber of the step,0.074999999999999983
+1,VW_microbus/json/van_Pac02Tire_extTIR.json,gamma state after the step,0
+4,VW_microbus/json/van_Pac02Tire_extTIR.json,dpi after Initialize,0
+4,VW_microbus/json/van_Pac02Tire_extTIR.json,Fz of loaded step 0,4375.0000000000036
+4,VW_microbus/json/van_Pac02Tire_extTIR.json,dpi after loaded step 0,0
+4,VW_microbus/json/van_Pac02Tire_extTIR.json,Fz of loaded step 1,4375.0000000000036
+4,VW_microbus/json/van_Pac02Tire_extTIR.json,dpi after loaded step 1,0
+4,VW_microbus/json/van_Pac02Tire_extTIR.json,Fz of loaded step 2,4375.0000000000036
+4,VW_microbus/json/van_Pac02Tire_extTIR.json,dpi after loaded step 2,0
+4,VW_microbus/json/van_Pac02Tire_extTIR.json,dpi after the flight step,1
+4,VW_microbus/json/van_Pac02Tire_extTIR.json,Fz of step 0 after the flight,4375.0000000000036
+4,VW_microbus/json/van_Pac02Tire_extTIR.json,Fz of step 1 after the flight,4375.0000000000036
+5,Pac89,finite,0
+5,Pac89,Fx,nan
+5,Pac89,Fy,nan
+5,Pac89,Fz,nan
+5,Pac89,Mz,nan
+5,TMsimple,spring force at the probe depth,5886.3767281106057
+5,TMsimple,residual load at the solved speed,0
+5,TMsimple,exact zero vertical load found,1
+5,TMsimple,finite,0
+5,TMsimple,Fx,nan
+5,TMsimple,Fy,nan
+5,TMsimple,Fz,nan
+5,TMsimple,Mz,nan
+5,Pac02,finite,0
+5,Pac02,Fx,nan
+5,Pac02,Fy,nan
+5,Pac02,Fz,nan
+5,Pac02,Mz,nan
+6,hmmwv/tire/HMMWV_TMsimpleTire.json,Fx at an exact zero on the first step,nan
+6,hmmwv/tire/HMMWV_TMsimpleTire.json,Fz at an exact zero on the first step,nan
+6,hmmwv/tire/HMMWV_TMsimpleTire.json,slip ratio at an exact zero on the first step,-0
+6,hmmwv/tire/HMMWV_TMsimpleTire.json,R_eff at an exact zero on the first step,0.46156666666666668
+6,hmmwv/tire/HMMWV_TMsimpleTire.json,R_eff of the probe step on the first step,0.46156666666666668
+6,hmmwv/tire/HMMWV_TMsimpleTire.json,spins with vx - omega R_eff exactly 0 on the first step,1
+6,hmmwv/tire/HMMWV_TMsimpleTire.json,of these with a non-finite force on the first step,1
+6,hmmwv/tire/HMMWV_TMsimpleTire.json,first such spin [rad/s] on the first step,6.499602802050986
+6,hmmwv/tire/HMMWV_TMsimpleTire.json,Fx at an exact zero after a warm-up step,nan
+6,hmmwv/tire/HMMWV_TMsimpleTire.json,Fz at an exact zero after a warm-up step,nan
+6,hmmwv/tire/HMMWV_TMsimpleTire.json,slip ratio at an exact zero after a warm-up step,-0
+6,hmmwv/tire/HMMWV_TMsimpleTire.json,R_eff at an exact zero after a warm-up step,0.46156666666666668
+6,hmmwv/tire/HMMWV_TMsimpleTire.json,R_eff of the probe step after a warm-up step,0.46156666666666668
+6,hmmwv/tire/HMMWV_TMsimpleTire.json,spins with vx - omega R_eff exactly 0 after a warm-up step,1
+6,hmmwv/tire/HMMWV_TMsimpleTire.json,of these with a non-finite force after a warm-up step,1
+6,hmmwv/tire/HMMWV_TMsimpleTire.json,first such spin [rad/s] after a warm-up step,6.499602802050986
+6,VW_microbus/json/van_TMsimpleTire.json,Fx at an exact zero on the first step,nan
+6,VW_microbus/json/van_TMsimpleTire.json,Fz at an exact zero on the first step,nan
+6,VW_microbus/json/van_TMsimpleTire.json,slip ratio at an exact zero on the first step,-0
+6,VW_microbus/json/van_TMsimpleTire.json,R_eff at an exact zero on the first step,0.36766666666666664
+6,VW_microbus/json/van_TMsimpleTire.json,R_eff of the probe step on the first step,0.36766666666666664
+6,VW_microbus/json/van_TMsimpleTire.json,spins with vx - omega R_eff exactly 0 on the first step,1
+6,VW_microbus/json/van_TMsimpleTire.json,of these with a non-finite force on the first step,1
+6,VW_microbus/json/van_TMsimpleTire.json,first such spin [rad/s] on the first step,8.1595648232094291
+6,VW_microbus/json/van_TMsimpleTire.json,Fx at an exact zero after a warm-up step,nan
+6,VW_microbus/json/van_TMsimpleTire.json,Fz at an exact zero after a warm-up step,nan
+6,VW_microbus/json/van_TMsimpleTire.json,slip ratio at an exact zero after a warm-up step,-0
+6,VW_microbus/json/van_TMsimpleTire.json,R_eff at an exact zero after a warm-up step,0.36766666666666664
+6,VW_microbus/json/van_TMsimpleTire.json,R_eff of the probe step after a warm-up step,0.36766666666666664
+6,VW_microbus/json/van_TMsimpleTire.json,spins with vx - omega R_eff exactly 0 after a warm-up step,1
+6,VW_microbus/json/van_TMsimpleTire.json,of these with a non-finite force after a warm-up step,1
+6,VW_microbus/json/van_TMsimpleTire.json,first such spin [rad/s] after a warm-up step,8.1595648232094291
+7,hmmwv/tire/HMMWV_Pac02Tire.json,standstill finite on the first step,1
+7,hmmwv/tire/HMMWV_Pac02Tire.json,standstill Fx on the first step,0
+7,hmmwv/tire/HMMWV_Pac02Tire.json,standstill Fy on the first step,0
+7,hmmwv/tire/HMMWV_Pac02Tire.json,standstill Fz on the first step,11047.500000000009
+7,hmmwv/tire/HMMWV_Pac02Tire.json,standstill Mx on the first step,0
+7,hmmwv/tire/HMMWV_Pac02Tire.json,standstill My on the first step,0
+7,hmmwv/tire/HMMWV_Pac02Tire.json,standstill Mz on the first step,4.8896991141593986
+7,hmmwv/tire/HMMWV_Pac02Tire.json,standstill finite after a warm-up step,1
+7,hmmwv/tire/HMMWV_Pac02Tire.json,standstill Fx after a warm-up step,-3.5462846645397899
+7,hmmwv/tire/HMMWV_Pac02Tire.json,standstill Fy after a warm-up step,-9.9954761366880529
+7,hmmwv/tire/HMMWV_Pac02Tire.json,standstill Fz after a warm-up step,11047.500000000009
+7,hmmwv/tire/HMMWV_Pac02Tire.json,standstill Mx after a warm-up step,-4.4469873332125145
+7,hmmwv/tire/HMMWV_Pac02Tire.json,standstill My after a warm-up step,1.5777420472537524
+7,hmmwv/tire/HMMWV_Pac02Tire.json,standstill Mz after a warm-up step,4.8896991141593986
+7,hmmwv/tire/HMMWV_Pac02Tire.json,zero-slip spins on the first step,1
+7,hmmwv/tire/HMMWV_Pac02Tire.json,of these with a non-finite force on the first step,0
+7,hmmwv/tire/HMMWV_Pac02Tire.json,zero-slip spins after a warm-up step,1
+7,hmmwv/tire/HMMWV_Pac02Tire.json,of these with a non-finite force after a warm-up step,0
+7,citybus/tire/CityBus_Pac02Tire.json,standstill finite on the first step,1
+7,citybus/tire/CityBus_Pac02Tire.json,standstill Fx on the first step,0
+7,citybus/tire/CityBus_Pac02Tire.json,standstill Fy on the first step,0
+7,citybus/tire/CityBus_Pac02Tire.json,standstill Fz on the first step,25000.000000000015
+7,citybus/tire/CityBus_Pac02Tire.json,standstill Mx on the first step,0
+7,citybus/tire/CityBus_Pac02Tire.json,standstill My on the first step,0
+7,citybus/tire/CityBus_Pac02Tire.json,standstill Mz on the first step,3.7185374714422585
+7,citybus/tire/CityBus_Pac02Tire.json,standstill finite after a warm-up step,1
+7,citybus/tire/CityBus_Pac02Tire.json,standstill Fx after a warm-up step,-3.0411775439477737
+7,citybus/tire/CityBus_Pac02Tire.json,standstill Fy after a warm-up step,-9.9980003999498077
+7,citybus/tire/CityBus_Pac02Tire.json,standstill Fz after a warm-up step,25000.000000000015
+7,citybus/tire/CityBus_Pac02Tire.json,standstill Mx after a warm-up step,-5.2289542091737493
+7,citybus/tire/CityBus_Pac02Tire.json,standstill My after a warm-up step,1.5905358554846858
+7,citybus/tire/CityBus_Pac02Tire.json,standstill Mz after a warm-up step,3.7185374714422585
+7,citybus/tire/CityBus_Pac02Tire.json,zero-slip spins on the first step,1
+7,citybus/tire/CityBus_Pac02Tire.json,of these with a non-finite force on the first step,0
+7,citybus/tire/CityBus_Pac02Tire.json,zero-slip spins after a warm-up step,1
+7,citybus/tire/CityBus_Pac02Tire.json,of these with a non-finite force after a warm-up step,0
+7,sedan/tire/Sedan_Pac02Tire.json,standstill finite on the first step,1
+7,sedan/tire/Sedan_Pac02Tire.json,standstill Fx on the first step,0
+7,sedan/tire/Sedan_Pac02Tire.json,standstill Fy on the first step,0
+7,sedan/tire/Sedan_Pac02Tire.json,standstill Fz on the first step,7020.8823525000053
+7,sedan/tire/Sedan_Pac02Tire.json,standstill Mx on the first step,0
+7,sedan/tire/Sedan_Pac02Tire.json,standstill My on the first step,0
+7,sedan/tire/Sedan_Pac02Tire.json,standstill Mz on the first step,4.9577726639386617
+7,sedan/tire/Sedan_Pac02Tire.json,standstill finite after a warm-up step,1
+7,sedan/tire/Sedan_Pac02Tire.json,standstill Fx after a warm-up step,-4.8432901147055318
+7,sedan/tire/Sedan_Pac02Tire.json,standstill Fy after a warm-up step,-9.9928834562341233
+7,sedan/tire/Sedan_Pac02Tire.json,standstill Fz after a warm-up step,7020.8823525000053
+7,sedan/tire/Sedan_Pac02Tire.json,standstill Mx after a warm-up step,-3.1877298225386848
+7,sedan/tire/Sedan_Pac02Tire.json,standstill My after a warm-up step,1.5450095465910645
+7,sedan/tire/Sedan_Pac02Tire.json,standstill Mz after a warm-up step,4.9577726639386617
+7,sedan/tire/Sedan_Pac02Tire.json,zero-slip spins on the first step,1
+7,sedan/tire/Sedan_Pac02Tire.json,of these with a non-finite force on the first step,0
+7,sedan/tire/Sedan_Pac02Tire.json,zero-slip spins after a warm-up step,1
+7,sedan/tire/Sedan_Pac02Tire.json,of these with a non-finite force after a warm-up step,0
+7,uaz/tire/UAZBUS_Pac02Tire.json,standstill finite on the first step,1
+7,uaz/tire/UAZBUS_Pac02Tire.json,standstill Fx on the first step,0
+7,uaz/tire/UAZBUS_Pac02Tire.json,standstill Fy on the first step,0
+7,uaz/tire/UAZBUS_Pac02Tire.json,standstill Fz on the first step,5573.8636375000051
+7,uaz/tire/UAZBUS_Pac02Tire.json,standstill Mx on the first step,0
+7,uaz/tire/UAZBUS_Pac02Tire.json,standstill My on the first step,0
+7,uaz/tire/UAZBUS_Pac02Tire.json,standstill Mz on the first step,12.046888412128045
+7,uaz/tire/UAZBUS_Pac02Tire.json,standstill finite after a warm-up step,1
+7,uaz/tire/UAZBUS_Pac02Tire.json,standstill Fx after a warm-up step,-4.3958033297239743
+7,uaz/tire/UAZBUS_Pac02Tire.json,standstill Fy after a warm-up step,-9.9910376014714704
+7,uaz/tire/UAZBUS_Pac02Tire.json,standstill Fz after a warm-up step,5573.8636375000051
+7,uaz/tire/UAZBUS_Pac02Tire.json,standstill Mx after a warm-up step,-3.5368273109209003
+7,uaz/tire/UAZBUS_Pac02Tire.json,standstill My after a warm-up step,1.5561143787222869
+7,uaz/tire/UAZBUS_Pac02Tire.json,standstill Mz after a warm-up step,12.046888412128045
+7,uaz/tire/UAZBUS_Pac02Tire.json,zero-slip spins on the first step,0
+7,uaz/tire/UAZBUS_Pac02Tire.json,of these with a non-finite force on the first step,0
+7,uaz/tire/UAZBUS_Pac02Tire.json,zero-slip spins after a warm-up step,0
+7,uaz/tire/UAZBUS_Pac02Tire.json,of these with a non-finite force after a warm-up step,0
+7,audi/json/audi_Pac02Tire.json,standstill finite on the first step,1
+7,audi/json/audi_Pac02Tire.json,standstill Fx on the first step,0
+7,audi/json/audi_Pac02Tire.json,standstill Fy on the first step,0
+7,audi/json/audi_Pac02Tire.json,standstill Fz on the first step,7020.8823525000053
+7,audi/json/audi_Pac02Tire.json,standstill Mx on the first step,0
+7,audi/json/audi_Pac02Tire.json,standstill My on the first step,0
+7,audi/json/audi_Pac02Tire.json,standstill Mz on the first step,4.9577726639386617
+7,audi/json/audi_Pac02Tire.json,standstill finite after a warm-up step,1
+7,audi/json/audi_Pac02Tire.json,standstill Fx after a warm-up step,-4.8432901147055318
+7,audi/json/audi_Pac02Tire.json,standstill Fy after a warm-up step,-9.9928834562341233
+7,audi/json/audi_Pac02Tire.json,standstill Fz after a warm-up step,7020.8823525000053
+7,audi/json/audi_Pac02Tire.json,standstill Mx after a warm-up step,-3.1877298225386848
+7,audi/json/audi_Pac02Tire.json,standstill My after a warm-up step,1.5450095465910645
+7,audi/json/audi_Pac02Tire.json,standstill Mz after a warm-up step,4.9577726639386617
+7,audi/json/audi_Pac02Tire.json,zero-slip spins on the first step,1
+7,audi/json/audi_Pac02Tire.json,of these with a non-finite force on the first step,0
+7,audi/json/audi_Pac02Tire.json,zero-slip spins after a warm-up step,1
+7,audi/json/audi_Pac02Tire.json,of these with a non-finite force after a warm-up step,0
+7,Polaris/Polaris_Pac02Tire.json,standstill finite on the first step,1
+7,Polaris/Polaris_Pac02Tire.json,standstill Fx on the first step,0
+7,Polaris/Polaris_Pac02Tire.json,standstill Fy on the first step,0
+7,Polaris/Polaris_Pac02Tire.json,standstill Fz on the first step,2067.8887795000014
+7,Polaris/Polaris_Pac02Tire.json,standstill Mx on the first step,0
+7,Polaris/Polaris_Pac02Tire.json,standstill My on the first step,0
+7,Polaris/Polaris_Pac02Tire.json,standstill Mz on the first step,3.4895635787547437
+7,Polaris/Polaris_Pac02Tire.json,standstill finite after a warm-up step,1
+7,Polaris/Polaris_Pac02Tire.json,standstill Fx after a warm-up step,-4.5203503177079751
+7,Polaris/Polaris_Pac02Tire.json,standstill Fy after a warm-up step,-9.9758790728421065
+7,Polaris/Polaris_Pac02Tire.json,standstill Fz after a warm-up step,2067.8887795000014
+7,Polaris/Polaris_Pac02Tire.json,standstill Mx after a warm-up step,-3.4247192857066953
+7,Polaris/Polaris_Pac02Tire.json,standstill My after a warm-up step,1.5518362640691479
+7,Polaris/Polaris_Pac02Tire.json,standstill Mz after a warm-up step,3.4895635787547437
+7,Polaris/Polaris_Pac02Tire.json,zero-slip spins on the first step,1
+7,Polaris/Polaris_Pac02Tire.json,of these with a non-finite force on the first step,0
+7,Polaris/Polaris_Pac02Tire.json,zero-slip spins after a warm-up step,1
+7,Polaris/Polaris_Pac02Tire.json,of these with a non-finite force after a warm-up step,0
+7,VW_microbus/json/van_Pac02Tire.json,standstill finite on the first step,1
+7,VW_microbus/json/van_Pac02Tire.json,standstill Fx on the first step,0
+7,VW_microbus/json/van_Pac02Tire.json,standstill Fy on the first step,0
+7,VW_microbus/json/van_Pac02Tire.json,standstill Fz on the first step,8318.4200000000073
+7,VW_microbus/json/van_Pac02Tire.json,standstill Mx on the first step,0
+7,VW_microbus/json/van_Pac02Tire.json,standstill My on the first step,0
+7,VW_microbus/json/van_Pac02Tire.json,standstill Mz on the first step,13.740596539673824
+7,VW_microbus/json/van_Pac02Tire.json,standstill finite after a warm-up step,1
+7,VW_microbus/json/van_Pac02Tire.json,standstill Fx after a warm-up step,-4.4314434251539145
+7,VW_microbus/json/van_Pac02Tire.json,standstill Fy after a warm-up step,-9.993992853988459
+7,VW_microbus/json/van_Pac02Tire.json,standstill Fz after a warm-up step,8318.4200000000073
+7,VW_microbus/json/van_Pac02Tire.json,standstill Mx after a warm-up step,-3.5078914917499491
+7,VW_microbus/json/van_Pac02Tire.json,standstill My after a warm-up step,1.555436642229024
+7,VW_microbus/json/van_Pac02Tire.json,standstill Mz after a warm-up step,13.740596539673824
+7,VW_microbus/json/van_Pac02Tire.json,zero-slip spins on the first step,1
+7,VW_microbus/json/van_Pac02Tire.json,of these with a non-finite force on the first step,0
+7,VW_microbus/json/van_Pac02Tire.json,zero-slip spins after a warm-up step,1
+7,VW_microbus/json/van_Pac02Tire.json,of these with a non-finite force after a warm-up step,0
+7,VW_microbus/json/van_Pac02Tire_extTIR.json,standstill finite on the first step,1
+7,VW_microbus/json/van_Pac02Tire_extTIR.json,standstill Fx on the first step,0
+7,VW_microbus/json/van_Pac02Tire_extTIR.json,standstill Fy on the first step,0
+7,VW_microbus/json/van_Pac02Tire_extTIR.json,standstill Fz on the first step,4375.0000000000036
+7,VW_microbus/json/van_Pac02Tire_extTIR.json,standstill Mx on the first step,0
+7,VW_microbus/json/van_Pac02Tire_extTIR.json,standstill My on the first step,0
+7,VW_microbus/json/van_Pac02Tire_extTIR.json,standstill Mz on the first step,11.335989759553097
+7,VW_microbus/json/van_Pac02Tire_extTIR.json,standstill finite after a warm-up step,1
+7,VW_microbus/json/van_Pac02Tire_extTIR.json,standstill Fx after a warm-up step,-4.4303797468688959
+7,VW_microbus/json/van_Pac02Tire_extTIR.json,standstill Fy after a warm-up step,-9.988584475055756
+7,VW_microbus/json/van_Pac02Tire_extTIR.json,standstill Fz after a warm-up step,4375.0000000000036
+7,VW_microbus/json/van_Pac02Tire_extTIR.json,standstill Mx after a warm-up step,-3.5059931507445703
+7,VW_microbus/json/van_Pac02Tire_extTIR.json,standstill My after a warm-up step,1.5550632911509823
+7,VW_microbus/json/van_Pac02Tire_extTIR.json,standstill Mz after a warm-up step,11.335989759553097
+7,VW_microbus/json/van_Pac02Tire_extTIR.json,zero-slip spins on the first step,1
+7,VW_microbus/json/van_Pac02Tire_extTIR.json,of these with a non-finite force on the first step,0
+7,VW_microbus/json/van_Pac02Tire_extTIR.json,zero-slip spins after a warm-up step,1
+7,VW_microbus/json/van_Pac02Tire_extTIR.json,of these with a non-finite force after a warm-up step,0
+7,HMMWV history,standstill Fx after 1 sweep rows,0
+7,HMMWV history,standstill My after 1 sweep rows,0
+7,HMMWV history,standstill Mz after 1 sweep rows,4.8896991141593986
+7,HMMWV history,standstill Fx after 3 sweep rows,0
+7,HMMWV history,standstill My after 3 sweep rows,0
+7,HMMWV history,standstill Mz after 3 sweep rows,4.8896991141593986
+7,HMMWV history,standstill Fx after 6 sweep rows,99.062428423644349
+7,HMMWV history,standstill My after 6 sweep rows,-44.072874405679364
+7,HMMWV history,standstill Mz after 6 sweep rows,4.8896991141593986
+11,mu_scale,non-finite force or moment after a NaN before the first step,0
+11,mu_road,non-finite force or moment after a NaN before the first step,0
+11,grip_sat_x,non-finite force or moment after a NaN before the first step,0
+11,grip_sat_y,non-finite force or moment after a NaN before the first step,0
+11,kappa,non-finite force or moment after a NaN before the first step,0
+11,alpha,non-finite force or moment after a NaN before the first step,0
+11,gamma,non-finite force or moment after a NaN before the first step,1
+11,vx,non-finite force or moment after a NaN before the first step,0
+11,Fz0_prime,non-finite force or moment after a NaN before the first step,0
+11,dfz0,non-finite force or moment after a NaN before the first step,0
+11,Pi0_prime,non-finite force or moment after a NaN before the first step,0
+11,dpi,non-finite force or moment after a NaN before the first step,1
+8,VW_microbus/json/van_TMsimpleTireFull.json,force at depth 0.000000,10000.000000000009
+8,VW_microbus/json/van_TMsimpleTireFull.json,force at depth 0.005000,12969.444444444453
+8,VW_microbus/json/van_TMsimpleTireFull.json,force at depth 0.020000,21911.11111111112
+8,VW_microbus/json/van_TMsimpleTireFull.json,force at depth 0.050000,39944.444444444453
+8,hmmwv/tire/HMMWV_TMsimpleTire.json,force at depth 0.000000,0
+8,hmmwv/tire/HMMWV_TMsimpleTire.json,force at depth 0.005000,1177.2753456221201
+8,hmmwv/tire/HMMWV_TMsimpleTire.json,force at depth 0.020000,4709.1013824884803
+8,hmmwv/tire/HMMWV_TMsimpleTire.json,force at depth 0.050000,11772.753456221202
+10,PDY1 = 1.25$c,PDY1 loaded,1.2
+7,HMMWV without shifts,shift parameters set to 0,11
+7,HMMWV without shifts,standstill finite,0
+7,HMMWV without shifts,standstill Fx,nan
+7,HMMWV without shifts,standstill Mz,nan
+7,HMMWV without shifts,zero-slip spins,1
+7,HMMWV without shifts,of these with a non-finite force,1
