@@ -177,6 +177,26 @@ impl Document<'_> {
     }
 }
 
+/// Accept `key` of `a`, which the schema allows but the C++ reader does not read where it
+/// stands (`context`): the whole value counts as read, with a note, instead of an unknown
+/// key.
+pub(super) fn unread_by_cpp(a: &At, key: &str, context: &str) {
+    fn touch(a: &At) {
+        for (_, child) in a.entries() {
+            touch(&child);
+        }
+        for i in 0..if a.is_seq() { a.len() } else { 0 } {
+            if let Some(item) = a.at(i) {
+                touch(&item);
+            }
+        }
+    }
+    if let Some(v) = a.opt(key) {
+        touch(&v);
+        v.note(&format!("not read by the C++ {context}"));
+    }
+}
+
 /// An enumeration value by its upper-case name. An unknown name is an error, or with
 /// `compiled_quirks` the C++ `fallback`, with a note.
 pub(super) fn choice<T: Copy>(
@@ -1124,6 +1144,9 @@ impl SphDescription {
                 tank.actuation_delay = v.f64()?;
             }
             self.wave_tank = Some(tank);
+            for key in ["fluid_domain", "container", "computational_domain"] {
+                unread_by_cpp(&model, key, "with a wave tank");
+            }
             return Ok(());
         }
         let geometry = self.geometry_type;

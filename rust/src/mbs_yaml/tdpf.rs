@@ -11,7 +11,9 @@
 //! purpose are accepted. Lengths are in metres, times in seconds, angular frequencies in
 //! rad/s, directions in degrees (the C++ field `direction_deg`), the regular wave phase in
 //! radians whatever `angle_degrees` says (the C++ copies it unconverted).
-use super::sph::{choice, listed, missing, sibling, Document, ReadOptions, COLOR_MAPS};
+use super::sph::{
+    choice, listed, missing, sibling, unread_by_cpp, Document, ReadOptions, COLOR_MAPS,
+};
 use super::syntax::At;
 use super::utils::{read_vec3, FileHandler, OutputSettings, Res, Rows, VisualSettings};
 use crate::math::Vec3;
@@ -401,6 +403,15 @@ impl TdpfDescription {
             Ok(t)
         };
         s.kind = choice(&waves.must("type")?, options, &WAVES, "none")?.into();
+        // The schema allows these keys for every wave type.
+        let unread: &[&str] = match s.kind.as_str() {
+            "regular" => &[],
+            "irregular" => &["phase", "stretching"],
+            _ => &["height", "period", "phase", "stretching"],
+        };
+        for key in unread {
+            unread_by_cpp(&waves, key, "for this wave type");
+        }
         match s.kind.as_str() {
             "regular" => {
                 let height = in_range(&waves.must("height")?, 0., f64::MAX, options)?;

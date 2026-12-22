@@ -240,6 +240,18 @@ fn unknown_keys_and_names_are_rejected_unless_quirks() {
 }
 
 #[test]
+fn a_wave_tank_accepts_the_domains_of_the_schema() {
+    // The schema allows the domains beside a wave tank; the C++ does not read them.
+    let model = "model:\n  physics_problem: CFD\n  geometry_type: CARTESIAN\n  wave_tank:\n    type: PISTON\n    tank_dimensions: [1, 1, 1]\n    water_depth: 0.5\n    actuation_function:\n      type: CONSTANT\n      value: 0\n  fluid_domain:\n    dimensions: [1, 1, 1]\n    box_walls:\n      x: [true, true]\n      y: [true, true]\n      z: [true, false]\n  computational_domain:\n    aabb_min: [0, 0, 0]\n    aabb_max: [1, 1, 1]\n";
+    for quirks in [false, true] {
+        let d = sph(model, "", quirks).unwrap();
+        assert!(d.wave_tank.is_some() && d.fluid_domain.is_none());
+        assert!(d.computational_domain.is_none());
+        assert_eq!(d.notes.len(), 2, "{:?}", d.notes);
+    }
+}
+
+#[test]
 fn profile_size_is_limited() {
     let tank = |n: usize| {
         let points: Vec<String> = (0..n).map(|i| format!("[{i}, 0]")).collect();
@@ -290,10 +302,19 @@ fn tdpf_ranges_and_limits() {
     assert!(tdpf(&bins((1 << 18) + 1), "", false)
         .unwrap_err()
         .contains("bins"));
-    // A key of another wave type is not read by the C++.
-    let mixed = "  waves:\n    type: NONE\n    height: 1\n";
-    assert!(tdpf(mixed, "", false).unwrap_err().contains("unknown key"));
-    assert!(tdpf(mixed, "", true).is_ok());
+    // The schema allows height, period, phase and stretching for every wave type; the C++
+    // reads them only for some types. Such a key is accepted with a note.
+    let mixed = "  waves:\n    type: NONE\n    height: 1\n    period: 5\n    phase: 0.5\n    stretching: false\n";
+    for quirks in [false, true] {
+        let d = tdpf(mixed, "", quirks).unwrap();
+        assert_eq!(d.sea_state.amplitude, 0.);
+        assert_eq!(d.notes.len(), 4, "{:?}", d.notes);
+    }
+    let irregular = "  waves:\n    type: IRREGULAR\n    height: 1\n    period: 5\n    phase: 0.5\n";
+    assert_eq!(tdpf(irregular, "", false).unwrap().sea_state.phase_rad, 0.);
+    // A key outside the schema of another wave type stays an error.
+    let other = "  waves:\n    type: NONE\n    gamma: 2\n";
+    assert!(tdpf(other, "", false).unwrap_err().contains("unknown key"));
     let fraction = "radiation:\n  taper:\n    start_fraction: 1.5\n";
     assert!(tdpf("", fraction, false).is_err());
 }
