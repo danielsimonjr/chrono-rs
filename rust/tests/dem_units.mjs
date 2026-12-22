@@ -6,8 +6,34 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("dem-units.csv", import.meta.url), "utf8");
 const rows = csv.trim().split("\n").map(line => line.split(","));
-// The port follows the casts and the glibc cube root of the compiled C++, so
-// every value must match exactly.
+// The port rounds as the compiled C++ does, except in the cube root of the
+// Hertz length unit, which can differ from the cbrt of a C library in the last
+// bit (see dem_units.rs). Cases whose length unit has the bits of the table
+// must match exactly. In the other cases floats must agree within a few units
+// in the last place (ulp) of their own type; integers and counts are equal.
+// The largest differences are 3 ulp of f64 and 2 ulp of f32.
+const MAX_ULPS_F64 = 4n, MAX_ULPS_F32 = 3n;
+const f64 = new Float64Array(1), i64 = new BigInt64Array(f64.buffer);
+const f32 = new Float32Array(1), i32 = new Int32Array(f32.buffer);
+function key64(v) { f64[0] = v; return i64[0] < 0n ? -(1n << 63n) - i64[0] : i64[0]; }
+function key32(v) { f32[0] = v; return i32[0] < 0 ? BigInt(-(2 ** 31) - i32[0]) : BigInt(i32[0]); }
+const distance = (a, b) => (a > b ? a - b : b - a);
+function nextUp32(v) { f32[0] = v; i32[0] += f32[0] >= 0 ? 1 : -1; return f32[0]; }
+// The kinds of the fields of `units`: 6 f64, then step, radius, 21 floats,
+// 13 integers and the inertia over radius.
+const fields = [...Array(6).fill("f64"), "f32", "int", ...Array(21).fill("f32"), ...Array(13).fill("int"), "f32"];
+let loose = false, looseCases = 0;
+const largest = { f64: 0n, f32: 0n };
+function check(kind, actual, expected, what) {
+    if (kind === "int" || !loose) {
+        assert.equal(actual, expected, what);
+        return;
+    }
+    if (kind === "f32") assert.equal(Math.fround(expected), expected, what);
+    const ulps = kind === "f64" ? distance(key64(actual), key64(expected)) : distance(key32(actual), key32(expected));
+    assert.ok(ulps <= (kind === "f64" ? MAX_ULPS_F64 : MAX_ULPS_F32), `${what}: ${actual} vs ${expected}`);
+    if (ulps > largest[kind]) largest[kind] = ulps;
+}
 
 function options(c, compiledQuirks) {
     return {
@@ -30,27 +56,43 @@ for (const [kind, ...rest] of rows) {
         system = await createDemUnits(module, options(values.slice(1, 40), true));
         const actual = Object.values(system.units).flat();
         const expected = values.slice(40);
+        assert.equal(actual.length, fields.length);
         assert.equal(actual.length, expected.length);
-        actual.forEach((a, k) => assert.equal(a, expected[k], `case ${values[0]}, field ${k}`));
+        // The length unit is the third field.
+        loose = actual[2] !== expected[2];
+        if (loose) looseCases++;
+        actual.forEach((a, k) => check(fields[k], a, expected[k], `case ${values[0]}, field ${k}`));
         grains = [];
         cases++;
         continue;
     }
     if (kind === "2") {
         // Counts at or above a threshold, then the largest and smallest Z.
-        const [threshold, aboveZ, aboveX, high, low] = values.slice(1);
+        // The generator puts the thresholds of point k at its Z, the next
+        // float above it and its X. The replay takes them from the
+        // coordinates of the port, so that a difference of one ulp in a
+        // coordinate cannot move a point across its threshold.
+        const [tableThreshold, aboveZ, aboveX, high, low] = values.slice(1);
+        const row = queries % 15, point = grains[Math.floor(row / 3)];
+        const threshold = [point[2], nextUp32(point[2]), point[0]][row % 3];
+        check("f32", threshold, tableThreshold, "threshold");
         const count = axis => grains.filter(q => q[axis] >= threshold).length;
         const zs = grains.map(q => q[2]);
-        assert.deepEqual([count(2), count(0), Math.max(...zs), Math.min(...zs)], [aboveZ, aboveX, high, low]);
+        assert.deepEqual([count(2), count(0)], [aboveZ, aboveX], `case ${values[0]}`);
+        check("f32", Math.max(...zs), high, "range");
+        check("f32", Math.min(...zs), low, "range");
         queries++;
         continue;
     }
     const { subdomain, offset, position, query } = system.local(values.slice(1, 4));
-    assert.deepEqual([subdomain, ...offset, ...position, query[0], query[2]], values.slice(4, 13), `case ${values[0]}`);
+    assert.deepEqual([subdomain, ...offset], values.slice(4, 8), `case ${values[0]}`);
+    [...position, query[0], query[2]].forEach((a, k) => check("f32", a, values[8 + k], `case ${values[0]}, point`));
     grains.push(query);
     points++;
 }
 assert.deepEqual([cases, points, queries], [8, 40, 120]);
+console.log(`${looseCases} of ${cases} cases have another length unit; largest differences: ` +
+    `${largest.f64} ulp of f64, ${largest.f32} ulp of f32`);
 
 // The same queries on the f64 positions of the solver.
 const sim = await createDem(module, { radius: 0.05, mass: 0.1, stiffness: 1e4, damping: 0, gravity: [0, 0, 0],

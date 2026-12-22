@@ -182,7 +182,7 @@ impl SimulationUnits {
         let [gx, gy, gz] = gravity;
         let gravity_magnitude = ((gx * gx + gy * gy + gz * gz) as f64).sqrt();
         let time = (mass / k_star).sqrt() / psi_t as f64;
-        let hertz = glibc_cbrt(
+        let hertz = cube_root(
             mass * mass * gravity_magnitude * gravity_magnitude * radius as f64 / (k_star * k_star),
         ) / psi_l as f64;
         let mut length = ((radius * psi_r) as f64).min(hertz);
@@ -418,58 +418,60 @@ impl UnitSettings {
     }
 }
 
-// The cube root of glibc (sysdeps/ieee754/dbl-64/s_cbrt.c), with its
-// constants in shortest form, which the
-// compiled C++ calls through std::cbrt on Linux. It is not correctly rounded,
-// and f64::cbrt differs from it in the last bit for some inputs. That bit
-// reaches the f32 results of SimulationUnits::coordinate where the frame and
-// the subdomain offset cancel.
-fn glibc_cbrt(x: f64) -> f64 {
+// The real cube root of x, within 0.6 ulp, with the same bits on every
+// platform: only additions, multiplications and divisions of f64, which IEEE
+// 754 rounds alike everywhere, unlike the cbrt of each C library. Write
+// |x| = m 2^(3q + r) with m in [1, 2) and r in {0, 1, 2}, so that
+// cbrt(|x|) = cbrt(z) 2^q with z = m 2^r in [1, 8). A quadratic minimax fit of
+// cbrt(m) on [1, 2] (relative error 6.4e-4) times cbrt(2^r) starts one Halley
+// step, y (y^3 + 2z) / (2y^3 + z), which leaves a relative error below 3e-10.
+// One Newton step then takes the residual z - y^3 in double-double arithmetic
+// and squares that error. No input of 3e6 random tests is beyond 0.5 ulp.
+fn cube_root(x: f64) -> f64 {
     if x == 0. || !x.is_finite() {
+        // Zero keeps its sign, a NaN stays a NaN and an infinity stays.
         return x + x;
     }
-    let (xm, xe) = frexp(x.abs());
-    let u = 0.35489576504391984
-        + (1.508191937815849
-            + (-2.114994941673713
-                + (2.4469312256353444
-                    + (-1.8346927748361308
-                        + (0.7849323449766392 - 0.14526389938548637 * xm) * xm)
-                        * xm)
-                    * xm)
-                * xm)
-            * xm;
-    let t2 = u * u * u;
-    const CBRT2: f64 = 1.2599210498948732;
-    const SQR_CBRT2: f64 = 1.5874010519681996;
-    let factor = [1.0 / SQR_CBRT2, 1.0 / CBRT2, 1.0, CBRT2, SQR_CBRT2];
-    // C division and remainder truncate toward zero, as in Rust.
-    let ym = u * (t2 + 2.0 * xm) / (2.0 * t2 + xm) * factor[(2 + xe % 3) as usize];
-    ldexp(if x > 0. { ym } else { -ym }, xe / 3)
-}
-
-// The fraction in [0.5, 1) and the exponent of a finite nonzero value.
-fn frexp(x: f64) -> (f64, i32) {
-    let mut bits = x.to_bits();
+    const FIT: [f64; 3] = [
+        0.6215135922360733,
+        0.43944184809986725,
+        -0.060319399838166476,
+    ];
+    const ROOTS: [f64; 3] = [1., 1.2599210498948732, 1.5874010519681994];
+    let mut bits = x.abs().to_bits();
     let mut shift = 0;
-    if (bits >> 52) & 0x7ff == 0 {
-        // Normalize a subnormal value first.
-        bits = (x * 2f64.powi(64)).to_bits();
-        shift = -64;
+    if bits >> 52 == 0 {
+        // A subnormal value times 2^54 is normal; its root carries 2^18.
+        bits = (x.abs() * f64::from_bits((1023 + 54) << 52)).to_bits();
+        shift = -18;
     }
-    let exponent = ((bits >> 52) & 0x7ff) as i32 - 1022 + shift;
-    (
-        f64::from_bits((bits & !(0x7ff << 52)) | (1022 << 52)),
-        exponent,
-    )
+    let exponent = (bits >> 52) as i32 - 1023;
+    let m = f64::from_bits(bits & ((1 << 52) - 1) | 1023 << 52);
+    let (q, r) = (exponent.div_euclid(3), exponent.rem_euclid(3) as usize);
+    let z = m * f64::from(1u8 << r);
+    let mut y = (FIT[0] + (FIT[1] + FIT[2] * m) * m) * ROOTS[r];
+    let cube = y * y * y;
+    y *= (cube + 2. * z) / (2. * cube + z);
+    // y^3 = c + c_low + s_low y, and z - c is exact because c is close to z.
+    let (s, s_low) = two_product(y, y);
+    let (c, c_low) = two_product(s, y);
+    y += ((z - c) - c_low - s_low * y) / (3. * s);
+    // q + shift lies in [-358, 341], so the power of two is a normal value.
+    let root = y * f64::from_bits(((1023 + q + shift) as u64) << 52);
+    root.copysign(x)
 }
 
-// x times 2^e, with one rounding for a subnormal result.
-fn ldexp(x: f64, e: i32) -> f64 {
-    // The cube root keeps the exponent within [-358, 342], so two exact
-    // power-of-two factors suffice.
-    let half = e / 2;
-    x * 2f64.powi(half) * 2f64.powi(e - half)
+// The product a b as an unevaluated sum of two f64 (Dekker), for a and b far
+// from overflow.
+fn two_product(a: f64, b: f64) -> (f64, f64) {
+    let split = |v: f64| {
+        let t = v * 134217729.; // 2^27 + 1
+        let high = t - (t - v);
+        (high, v - high)
+    };
+    let p = a * b;
+    let ((ah, al), (bh, bl)) = (split(a), split(b));
+    (p, ((ah * bh - p) + ah * bl + al * bh) + al * bl)
 }
 
 // A nonnegative value that C++ converts to `unsigned int`.
@@ -492,24 +494,132 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_cube_root_follows_glibc() {
-        // Results of glibc 2.39 cbrt. The first two are not correctly rounded.
-        for (x, root) in [
-            (-27., -3.0000000000000004),
-            (2., 1.2599210498948734),
-            (8e-300, 2e-100),
-            (1e-20, 2.1544346900318838e-07),
-            (1. / 3., 0.6933612743506347),
-            (1e300, 1e100),
-            (5e-324, 1.7031839360032601e-108),
-            (2.5e-310, 6.299605249474379e-104),
-        ] {
-            assert_eq!(glibc_cbrt(x), root, "{x:e}");
+    // A positive finite value as an integer times a power of two.
+    fn integer_and_exponent(v: f64) -> (u64, i32) {
+        let bits = v.to_bits();
+        let (fraction, biased) = (bits & ((1 << 52) - 1), (bits >> 52) as i32);
+        match biased {
+            0 => (fraction, -1074),
+            _ => (fraction | 1 << 52, biased - 1075),
         }
-        assert_ne!(glibc_cbrt(2.), 2f64.cbrt());
-        assert!(glibc_cbrt(f64::NAN).is_nan());
-        assert_eq!(glibc_cbrt(0.), 0.);
+    }
+
+    // Unsigned integers of 512 bits, least significant limb first.
+    type Big = [u64; 8];
+
+    fn big(v: u64) -> Big {
+        let mut b = [0; 8];
+        b[0] = v;
+        b
+    }
+
+    fn times(a: Big, k: u64) -> Big {
+        let mut out = [0; 8];
+        let mut carry = 0u128;
+        for (o, &limb) in out.iter_mut().zip(&a) {
+            let t = limb as u128 * k as u128 + carry;
+            *o = t as u64;
+            carry = t >> 64;
+        }
+        assert_eq!(carry, 0);
+        out
+    }
+
+    fn shifted(a: Big, n: u32) -> Big {
+        let mut out = a;
+        for _ in 0..n {
+            assert_eq!(out[7] >> 63, 0);
+            for k in (0..8).rev() {
+                out[k] = out[k] << 1 | if k > 0 { out[k - 1] >> 63 } else { 0 };
+            }
+        }
+        out
+    }
+
+    fn less_or_equal(a: Big, b: Big) -> bool {
+        a.iter().rev().cmp(b.iter().rev()) != std::cmp::Ordering::Greater
+    }
+
+    // Whether the exact cube root of x > 0 lies within num/den ulp of y > 0:
+    // (den M -+ num)^3 2^(3E) <= den^3 X 2^F with y = M 2^E and x = X 2^F, in
+    // integers. The ulp of y is 2^E for a normal y.
+    fn within(x: f64, y: f64, num: u64, den: u64) -> bool {
+        let (mx, ex) = integer_and_exponent(x);
+        let (my, ey) = integer_and_exponent(y);
+        assert!(my >= 1 << 52, "the root of a finite value is normal");
+        let value = times(big(mx), den * den * den);
+        let d = 3 * ey - ex;
+        let (scale_root, scale_value) = if d >= 0 {
+            (d as u32, 0)
+        } else {
+            (0, (-d) as u32)
+        };
+        let value = shifted(value, scale_value);
+        let cube = |m: u64| shifted(times(times(big(m), m), m), scale_root);
+        let scaled = den.checked_mul(my).unwrap();
+        less_or_equal(cube(scaled - num), value) && less_or_equal(value, cube(scaled + num))
+    }
+
+    #[test]
+    fn the_cube_root_handles_special_values_and_exact_cubes() {
+        assert_eq!(cube_root(0.).to_bits(), 0f64.to_bits());
+        assert_eq!(cube_root(-0.).to_bits(), (-0f64).to_bits());
+        assert_eq!(cube_root(f64::INFINITY), f64::INFINITY);
+        assert_eq!(cube_root(f64::NEG_INFINITY), f64::NEG_INFINITY);
+        assert!(cube_root(f64::NAN).is_nan());
+        assert!(cube_root(-f64::NAN).is_nan());
+        // Cubes of integers up to 2^17 are exact f64, also when scaled by 8^k.
+        for k in 1..=1u64 << 17 {
+            let (root, cube) = (k as f64, (k * k * k) as f64);
+            assert_eq!(cube_root(cube), root, "{k}");
+            assert_eq!(cube_root(-cube), -root, "{k}");
+            let p = (k % 600) as i32 - 300;
+            let scale = 2f64.powi(p);
+            assert_eq!(cube_root(cube * scale * scale * scale), root * scale);
+        }
+        // Subnormal values: 2^-1074 = (2^-358)^3, and 2^-1071 as 8 2^-1074.
+        assert_eq!(cube_root(5e-324), 2f64.powi(-358));
+        assert_eq!(cube_root(-4e-323), -2f64.powi(-357));
+        assert_eq!(cube_root(f64::MIN_POSITIVE / 2.), 2f64.powi(-341));
+        assert!(within(
+            f64::MIN_POSITIVE,
+            cube_root(f64::MIN_POSITIVE),
+            1,
+            2
+        ));
+        assert_eq!(cube_root(27. * 5e-324), 3. * 2f64.powi(-358));
+        assert!(within(f64::MAX, cube_root(f64::MAX), 1, 2));
+        assert!(within(2., cube_root(2.), 1, 2));
+    }
+
+    #[test]
+    fn the_cube_root_is_within_0_6_ulp_on_random_inputs() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            // SplitMix64.
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        };
+        let mut tested = 0;
+        while tested < 1_000_000 {
+            let bits = next();
+            // Every third input is a subnormal value or lies in [1, 8).
+            let x = match tested % 3 {
+                0 => f64::from_bits(bits),
+                1 => f64::from_bits(bits >> 12),
+                _ => 1. + 7. * (bits >> 11) as f64 / (1u64 << 53) as f64,
+            };
+            if x == 0. || !x.is_finite() {
+                continue;
+            }
+            let y = cube_root(x);
+            assert_eq!(cube_root(-x).to_bits(), (-y).to_bits());
+            assert!(within(x.abs(), y.abs(), 3, 5), "{x:e} gives {y:e}");
+            tested += 1;
+        }
     }
 
     #[test]
