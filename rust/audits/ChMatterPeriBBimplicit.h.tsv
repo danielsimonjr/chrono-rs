@@ -1,0 +1,33 @@
+name	line	rust	js	evidence
+class ChApiPeridynamics ChMatterDataPerBondBBimplicit	31	rust/src/peridynamics.rs Bond (fractured, broken)	state().bonds	rust/tests/implicit_bond.rs + rust/tests/peri_fracture.rs — analytic; no compiled table for this class yet
+enum class bond_state	33	rust/src/peridynamics.rs Bond::fractured and Bond::broken	state().bonds[].fractured, broken	rust/tests/implicit_bond.rs + rust/tests/peri_fracture.rs
+force_density_val	40	missing — postprocessing value	missing — no JavaScript counterpart	missing — not compared
+d_zeta	41	rust/src/peridynamics/implicit.rs (bond elongation residual)	createPeridynamics implicit	rust/tests/implicit_bond.rs + rust/tests/peri_fracture.rs
+Km	42	rust/src/peridynamics/implicit.rs (compliance of each bond row)	createPeridynamics implicit	rust/tests/implicit_bond.rs + rust/tests/peri_fracture.rs
+Initialize(ChNodePeri* mA, ChNodePeri* mB) override	47	rust/src/peridynamics/implicit.rs (unbounded rows until fracture)	createPeridynamics implicit	rust/tests/implicit_bond.rs + rust/tests/peri_fracture.rs
+class ChApiPeridynamics ChMatterPeriBBimplicit	59	rust/src/peridynamics.rs System::new_implicit	createPeridynamics implicit	rust/tests/implicit_bond.rs + rust/tests/peri_fracture.rs
+SetYoungModulus(double mE)	64	rust/src/peridynamics.rs Material::young	createPeridynamics young	rust/tests/implicit_bond.rs + rust/tests/peri_fracture.rs
+k_bulk	67	rust/src/peridynamics.rs Material::young times 2/3	missing — no JavaScript counterpart	missing — set through young only
+damping	70	rust/src/peridynamics.rs Material::damping	createPeridynamics damping	rust/tests/implicit_bond.rs + rust/tests/peri_fracture.rs
+max_stretch_fracture	73	rust/src/peridynamics.rs Material::max_stretch	createPeridynamics maxStretch	rust/tests/implicit_bond.rs + rust/tests/peri_fracture.rs
+max_stretch_break	76	rust/src/peridynamics.rs Implicit::break_stretch	createPeridynamics implicit.breakStretch	rust/tests/implicit_bond.rs + rust/tests/peri_fracture.rs
+ChMatterPeriBBimplicit()	78	rust/src/peridynamics.rs System::new_implicit	missing — no JavaScript counterpart	missing — defaults live in createPeridynamics
+VolumeCorrection(double dist, double horizon, double vol_size)	83	missing — every call is commented out	missing — no JavaScript counterpart	missing — dead code
+ComputeForces()	87	rust/src/peridynamics/implicit.rs advance	sim.step	rust/tests/implicit_bond.rs + rust/tests/peri_fracture.rs
+GetNumConstraints()	89	rust/src/peridynamics/implicit.rs (one row per unbroken bond)	missing — no JavaScript counterpart	rust/tests/implicit_bond.rs + rust/tests/peri_fracture.rs
+Setup()	91	rust/src/peridynamics/implicit.rs	missing — no JavaScript counterpart	rust/tests/implicit_bond.rs + rust/tests/peri_fracture.rs
+IntLoadResidual_CqL(const unsigned int off_L,	93	rust/src/peridynamics/implicit.rs	sim.step	rust/tests/implicit_bond.rs + rust/tests/peri_fracture.rs
+IntLoadConstraint_C(const unsigned int off,	101	rust/src/peridynamics/implicit.rs	sim.step	rust/tests/implicit_bond.rs + rust/tests/peri_fracture.rs
+InjectConstraints(ChSystemDescriptor& descriptor)	110	rust/src/peridynamics/implicit.rs	sim.step	rust/tests/implicit_bond.rs + rust/tests/peri_fracture.rs
+LoadConstraintJacobians()	113	rust/src/peridynamics/implicit.rs	sim.step	rust/tests/implicit_bond.rs + rust/tests/peri_fracture.rs
+IntToDescriptor(const unsigned int off_v,	115	missing — Chrono's descriptor and state-vector plumbing; System::step integrates nodes directly	missing — no JavaScript counterpart	missing — copies
+IntFromDescriptor(const unsigned int off_v,	122	missing — Chrono's descriptor and state-vector plumbing; System::step integrates nodes directly	missing — no JavaScript counterpart	missing — copies
+class /*ChApiPeridynamics*/ ChVisualPeriBBimplicit	132	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state()	missing — visualization only
+AttachVelocity(double min = 0, double max = 1, std::string mname = "Velocity")	138	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state()	missing — visualization only
+AttachAcceleration(double min = 0, double max = 1, std::string mname = "Acceleration")	147	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state()	missing — visualization only
+draw_colliding	155	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state()	missing — visualization only
+draw_noncolliding	156	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state()	missing — visualization only
+class /*ChApiPeridynamics*/ ChVisualPeriBBimplicitBonds	195	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state().bonds	missing — visualization only
+draw_broken	202	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state()	missing — visualization only
+draw_active	203	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state()	missing — visualization only
+draw_fractured	204	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state()	missing — visualization only

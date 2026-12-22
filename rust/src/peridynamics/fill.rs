@@ -12,6 +12,8 @@ const MAX_NODES: usize = 100_000;
 #[derive(Debug, Clone, Copy)]
 pub enum Shape<'a> {
     /// Full lengths. Randomness is a fraction of spacing from zero to one inclusive.
+    /// The jitter draws come from ChRandom restarted with
+    /// `ChRandom::SetSeed(seed)`, three per node in z, y, x order.
     Box {
         lengths: Vec3,
         randomness: f64,

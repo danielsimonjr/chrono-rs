@@ -6581,7 +6581,7 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     check(Array.isArray(nodes) && nodes.length > 0 && nodes.length <= 100000);
     check(normalization === "intact" || normalization === "reference");
     check([density, horizon].every(x => Number.isFinite(x) && x > 0));
-    let properties, constructor;
+    let properties, constructor, liquidQuirks;
     const useImplicit = implicit !== undefined;
     const linear = linearElastic !== undefined;
     const fluid = liquid !== undefined;
@@ -6593,8 +6593,10 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     }
     if (fluid) {
         check(springs === undefined && liquid && typeof liquid === "object" && !Array.isArray(liquid));
-        const { viscosity = 0.01, pressureStiffness = 100 } = liquid;
+        const { viscosity = 0.01, pressureStiffness = 100, compiledQuirks = false } = liquid;
         check([viscosity, pressureStiffness].every(x => Number.isFinite(x) && x >= 0));
+        check(typeof compiledQuirks === "boolean");
+        liquidQuirks = compiledQuirks ? 1 : 0;
         constructor = "peri_new_liquid";
         properties = [density, horizon, viscosity, pressureStiffness];
     } else if (springs !== undefined) {
@@ -6620,6 +6622,7 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
         properties = [young, density, horizon, damping, maxStretch];
     }
     properties.push(...vector(gravity));
+    if (fluid) properties.push(liquidQuirks);
     if (useImplicit) {
         check(implicit && typeof implicit === "object" && !Array.isArray(implicit));
         const { breakStretch = maxStretch, tolerance = 1e-10, maxIterations = 200 } = implicit;

@@ -145,7 +145,10 @@ pub struct Springs {
     pub max_stretch: Option<f64>,
 }
 
-/// Experimental weakly compressible liquid inspired by ChMatterPeriLiquid.
+/// Weakly compressible liquid after ChMatterPeriLiquid, whose header marks
+/// it as not ready. By default the forces are a symmetric SPH form: poly6
+/// density with the self term, spiky pressure gradient along the unit
+/// separation, and a viscous force that pulls neighbor velocities together.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Liquid {
     /// Reference density (kg/m³).
@@ -154,6 +157,14 @@ pub struct Liquid {
     pub viscosity: f64,
     /// Pressure change per unit density change (m²/s²).
     pub pressure_stiffness: f64,
+    /// Reproduce ChMatterPeriLiquid::ComputeForces as compiled: density
+    /// without the self term and with the node's own mass, a pressure
+    /// gradient along the unnormalized separation, endpoint forces that
+    /// differ when volumes differ, and a viscous force along
+    /// `v_a - v_b` on node `a` (the lower index), which separates the
+    /// velocities. A node without neighbors has zero volume and no force;
+    /// the C++ divides zero by zero when such a node keeps a stale bond.
+    pub compiled_quirks: bool,
 }
 
 /// Current liquid properties. Reference volumes and particle masses stay fixed.

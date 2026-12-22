@@ -129,11 +129,16 @@ pub extern "C" fn peri_new_liquid(
     gx: f64,
     gy: f64,
     gz: f64,
+    compiled_quirks: i32,
 ) -> i32 {
+    if !matches!(compiled_quirks, 0 | 1) {
+        return -1;
+    }
     let material = Liquid {
         density,
         viscosity,
         pressure_stiffness,
+        compiled_quirks: compiled_quirks == 1,
     };
     create(|nodes| System::new_liquid(nodes, material, horizon, Vec3::new(gx, gy, gz)))
 }
