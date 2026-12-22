@@ -6,14 +6,16 @@ use super::{polar_rotation, to_local, to_world, Corotated, Error, Tetra, Vec3};
 
 /// For `F = R U` and `dR = R [ω]×`, differentiating the symmetry of U gives
 /// (tr(U) I − U) ω = axial(Rᵀ dF − dFᵀ R). Return the rows of the inverse
-/// of this three-by-three operator, shared by all twelve variations.
+/// of this three-by-three operator, shared by all twelve variations. A
+/// mirrored element has a negative U, for which the operator stays
+/// invertible; only a singular operator is rejected.
 fn spin_inverse([a, b, c]: [Vec3; 3]) -> Result<[Vec3; 3], Error> {
     let x = Vec3::new(b.y + c.z, -a.y, -a.z);
     let y = Vec3::new(-b.x, a.x + c.z, -b.z);
     let z = Vec3::new(-c.x, -c.y, a.x + b.y);
     let cofactors = [y.cross(z), z.cross(x), x.cross(y)];
     let det = x.dot(cofactors[0]);
-    if !det.is_finite() || det <= 0. {
+    if !det.is_finite() || det == 0. {
         return Err(Error::NumericalFailure);
     }
     Ok(cofactors.map(|v| v / det))
@@ -110,6 +112,19 @@ mod tests {
                 0.9 * p.z + 0.03 * p.x,
             )) + Vec3::new(2., -3., 1.)
         });
+        assert_tangent_matches_differences(&tetra, positions, 2e-7);
+        // Mirrored in X: the polar factor is a negated reflection and the
+        // stretch is negative, yet the spin operator stays invertible. Its
+        // central differences differ by up to 2.0e-7 N/m (of 14 N/m) from
+        // the tangent, as the polar factor stops at Chrono's step 1e-6.
+        assert_tangent_matches_differences(
+            &tetra,
+            positions.map(|p| Vec3::new(-p.x, p.y, p.z)),
+            1e-6,
+        );
+    }
+
+    fn assert_tangent_matches_differences(tetra: &Tetra, positions: [Vec3; 4], tolerance: f64) {
         let (state, k) = tetra.corotated_tangent(positions).unwrap();
         assert_eq!(state.forces, tetra.corotated(positions).unwrap().forces);
         let h = 1e-6;
@@ -126,7 +141,7 @@ mod tests {
                 let expected = [df.x, df.y, df.z][row % 3];
                 assert_eq!(k[row][col], k[col][row]);
                 assert!(
-                    (k[row][col] - expected).abs() < 2e-7,
+                    (k[row][col] - expected).abs() < tolerance,
                     "{row},{col}: {} vs {expected}",
                     k[row][col]
                 );
@@ -135,14 +150,13 @@ mod tests {
     }
 
     #[test]
-    fn invalid_orientation_has_no_tangent() {
+    fn singular_orientation_has_no_tangent() {
         let element = Tetra::new(UNIT, 1., 100., 0.25).unwrap();
         let mut positions = UNIT;
         positions.swap(1, 2);
-        assert_eq!(
-            element.corotated_tangent(positions).unwrap_err(),
-            Error::Inverted
-        );
+        // Chrono negates the reflection of a swapped element instead of
+        // rejecting it.
+        assert!(element.corotated_tangent(positions).is_ok());
         positions[3] = positions[2];
         assert_eq!(
             element.corotated_tangent(positions).unwrap_err(),

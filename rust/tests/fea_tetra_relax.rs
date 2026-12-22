@@ -4,7 +4,8 @@ use chrono_rs::{fea::Mesh, math::Vec3};
 #[test]
 fn corotated_tetra_response_after_relaxation_matches_chrono() {
     let mut rows = include_str!("fea-tetra-relax.csv").lines();
-    for case in 0..5 {
+    // Cases 5 and 6 are inverted; ChElementTetraCorot_4 negates the reflection.
+    for case in 0..7 {
         let mut mesh = Mesh::new(Vec3::ZERO);
         for p in [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z] {
             mesh.add_node(p, false).unwrap();

@@ -7,7 +7,8 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("fea-tetra-relax.csv", import.meta.url), "utf8");
 const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
-const cases = ["stretch", "rotation", "shear", "translation", "mixed"];
+// The last two cases are inverted: ChElementTetraCorot_4 negates the reflection.
+const cases = ["stretch", "rotation", "shear", "translation", "mixed", "mirror", "swap"];
 const setup = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]];
 assert.equal(rows.length, cases.length * 3);
 

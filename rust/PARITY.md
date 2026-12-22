@@ -5100,9 +5100,12 @@ The C++ contact comparison above covers bars and point masses.
 
 Run `bash src/tests/rust/fea-tetra-relax.sh BUILD OUT` with a shared
 FEA build and compare `OUT/cpp.csv` with `rust/tests/fea-tetra-relax.csv`.
-Rust and WebAssembly replay five motions (stretch, quarter turn, shear,
-translation and a combination) before and after `ChMesh::Relax` and
-after a further displacement. Each of the 15 states checks six strain
+Rust and WebAssembly replay seven motions (stretch, quarter turn, shear,
+translation, a combination, a mirror in X and an exchange of two nodes)
+before and after `ChMesh::Relax` and after a further displacement. The
+two inverted motions follow `UpdateRotation`, which negates the reflection
+of the polar factor (ChElementTetraCorot_4.cpp:179-181) and so gives the
+forces of a compressed element. Each of the 21 states checks six strain
 components, six stresses and twelve world force components against
 `ChElementTetraCorot_4` with absolute tolerance 1e-9.
 

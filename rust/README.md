@@ -4527,7 +4527,9 @@ a live tetrahedron without stepping. The result contains element-frame
 yz, xz order, and four world-space elastic `forces` (N) in input node
 order. The rotation uses the original shape gradients even after
 `relax()`, so a relaxed rotation can leave residual stress. The query
-rejects collapsed or inverted elements. It leaves linear stress and
+rejects collapsed elements. An inverted element gets the negated
+reflection of the polar factor, as ChElementTetraCorot_4::UpdateRotation,
+and so the forces of a compressed one. It leaves linear stress and
 the mesh stepping law unchanged.
 
 Call `mesh.setCorotated(true)` or Rust `Mesh::set_corotated(true)` to use
@@ -4603,7 +4605,7 @@ unchanged. Free velocities become zero. Fixed nodes retain their
 positions and velocities, so their speeds can contribute damping.
 Every free force component must be below tolerance. A failed solve
 preserves the original state, including velocities. Apply large loads
-in smaller increments if a full correction would invert a solid.
+in smaller increments if a full correction would collapse a solid.
 
 To advance linked nodes together by one linearized implicit Euler step,
 call `mesh.stepChronoLinks(dt, [[a, b]])` or Rust
@@ -6421,7 +6423,7 @@ const { strain, stress, forces, dampingForces, totalForces, strainEnergyDensity 
 
 - Use the truss network conventions for supports, loads, time stepping and state. Each tetrahedron contributes one quarter of its mass to each vertex. Optional `bars` add their own mass and forces. Wasm accepts up to 4,096 elements in total, 4,096 nodes and 85 free nodes.
 - `solid(i)` uses the index within `tetrahedra`. Strain and stress are in the rotating element frame in xx, yy, zz, xy, yz, xz order, with engineering shear strains and stress in Pa. The arrays `forces`, `dampingForces` and `totalForces` contain the elastic forces, damping forces and their sum. Each holds four world XYZ vectors in connectivity order. Multiply `strainEnergyDensity` in J/m³ by the undeformed volume for elastic energy.
-- Solids use small strains in the rotating frame. They are isotropic and elastic by default. Set an equivalent strain limit to enable perfect plasticity. Degenerate or inverted configurations cause an error and preserve the previous state. Reduce the time step if an intermediate iterate reverses orientation.
+- Solids use small strains in the rotating frame. They are isotropic and elastic by default. Set an equivalent strain limit to enable perfect plasticity. Degenerate configurations cause an error and preserve the previous state. An inverted solid follows ChElementTetraCorot_4, which negates the reflection of its polar factor and continues; reduce the time step if an intermediate iterate reverses orientation.
 - Native Rust exposes `nonlinear::Network::from_mesh`, `Network::solid_state`, `tetra::Corotated::strain_energy_density` and `Tetra::corotated_tangent`. The latter returns the response and the negative derivative of the restoring forces with respect to the twelve position coordinates.
 
 Run `node solid-motion.mjs > solid-motion.csv` to simulate a regular tetrahedron rotated by 60 degrees and translating at constant speed. It expands and contracts uniformly. The example checks its stress, vertex forces, energy and motion at three time resolutions.
