@@ -128,6 +128,14 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
     }
 }
 assert.ok(fixtures.size > 0);
+if (full) {
+    // A table without a reference row must name its generator in the map, so that a fresh run can check it.
+    const mapped = new Set(read("src/tests/rust/regen-map.tsv").split(/\r?\n/).map(line => line.split("\t")[0]));
+    for (const table of readdirSync(file("rust/tests")).filter(name => name.endsWith(".csv"))) {
+        assert.ok(fixtures.has(table.slice(0, -4)) || mapped.has(table),
+            `Add a reference row or a regen-map line for ${table}`);
+    }
+}
 
 // Every core and robot replay has a source mapping in the developer guide. Check the
 // user-facing entry point as well as the Rust source in standalone archives.
@@ -421,6 +429,9 @@ for (const path of [
     "src/chrono/fea/ChMaterialBeamANCF.h",
     "src/chrono/fea/ChElementBeamANCF_3243.h",
     "src/chrono/fea/ChElementBeamANCF_3333.h",
+    "src/chrono/fea/ChElementHexaANCF_3813.h",
+    "src/chrono/fea/ChElementHexaANCF_3813_9.h",
+    "src/chrono/fea/ChElementHexaANCF_3843.h",
     "src/chrono/fea/ChBeamSectionTaperedTimoshenko.h",
     "src/chrono/assets/ChGlyphs.h",
     "src/chrono/serialization/ChArchiveXML.h",

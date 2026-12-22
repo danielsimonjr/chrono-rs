@@ -5594,7 +5594,9 @@ Line and volume loads, the section point and velocity and the axis tangent are a
 
 The material takes the shear correction factors `shearFactorY` and `shearFactorZ`. Chrono pairs them with the
 shear moduli of `D0` the other way round than its documentation and than its own `Calc_E_eps`; this port follows
-the documentation, so the results differ from Chrono only when the two factors differ. Chrono divides by zero for a
+the documentation by default, so the results differ from Chrono only when the two factors differ. The material option
+`shearPairing: "chrono"` (Rust: `MaterialBeamAncf::with_shear_pairing(ShearPairing::Chrono)`) reproduces the compiled
+class: `D0(4) = G_xz k1` and `D0(5) = G_xy k2`. Chrono divides by zero for a
 material whose `k` is zero (an isotropic one with `nu = 0.5`); this port refuses it.
 
 ```js
@@ -5604,6 +5606,40 @@ const e = beam.element(reference, { lengthX: 0.8, thicknessY: 0.05, thicknessZ: 
 const { forces, stiffness, damping, mass } = e.state(coordinates, velocities);   // 24 coordinates, row-major 24 x 24 matrices
 const { generalizedForce, jacobian } = e.lineLoad(coordinates, 0.2, [0, 0, -1, 0, 0, 0]);
 const { d0, dv } = beam.material(steel);                                          // matrices of the material
+```
+
+### ANCF bricks
+
+`createAncfHexa3843` wraps `ChElementHexaANCF_3843`: eight nodes (A, B, C, D of the bottom layer and E, F, G, H above
+them, counter-clockwise) with the position and three position gradients each (96 coordinates, twelve per node). The
+material is `ChMaterialHexaANCF` (see `ancfMaterial`), the element lengths `lengthX`, `lengthY` and `lengthZ` scale the
+gradient shape functions, and the `method` option works as for the shells. The element is a `Solid` of
+`ancf_core::solid` with one integration group on a 4 x 4 x 4 rule. Chrono has only the volume form of the load and no
+sections, so `stress(x, v, 0, point)` takes the single section 0.
+
+```js
+const brick = await createAncfHexa3843(source);
+const rubber = { type: "isotropic", density: 1000, young: 1e7, poisson: 0.3 };
+const e = brick.element(reference, { lengthX: 0.4, lengthY: 0.2, lengthZ: 0.1, alpha: 0.01, method: "pre", material: rubber });
+const { forces, stiffness, damping, mass } = e.state(coordinates, velocities);          // 96 coordinates, row-major 96 x 96 matrices
+const { generalizedForce, jacobian } = e.load(coordinates, [0.2, 0.1, 0], [0, 0, -1, 0, 0, 0], { volume: true });
+const mesh = brick.mesh([0, 0, -9.81]);                                                  // nodes with 12 coordinates
+```
+
+`createAncfHexa3813` wraps `ChElementHexaANCF_3813`: the same eight-node brick with three position coordinates per
+node (24 coordinates), trilinear shape functions and the isotropic material `ChContinuumElastic`. Nine enhanced-assumed-strain
+parameters belong to the element and carry from one force evaluation to the next, as `m_stock_alpha_EAS` does (`setEas`
+writes them, `state` reports them). The stress law is linear elastic or Mooney-Rivlin (`law: { type: "mooneyRivlin", c1, c2 }`);
+the Mooney-Rivlin tangent is a forward difference as in Chrono. The element is not a `Solid`: it implements `ancf_core::Element`
+and runs in `ancf_core::Mesh`. The enhanced-strain iteration stops after 100 steps with an error where Chrono loops for ever.
+
+```js
+const hexa = await createAncfHexa3813(source);
+const spec = { lengthX: 0.4, lengthY: 0.2, lengthZ: 0.1, young: 1e7, poisson: 0.3, density: 1000, beta: 0.002, law: { type: "linear" } };
+const e = hexa.element(reference, spec);                                         // 24 reference coordinates
+const { forces, stiffness, damping, eas } = e.state(coordinates, velocities);    // row-major 24 x 24 matrices, 9 parameters
+const mass = e.krm(0, 0, 1);                                                     // available before the first state
+const mesh = hexa.mesh([0, 0, -9.81]);                                           // nodes with 3 coordinates
 ```
 
 ### Heat flow and electrostatics
