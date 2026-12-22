@@ -320,6 +320,7 @@ mod scara;
 mod scara_model;
 mod sequence;
 mod setpoint;
+mod solids;
 mod soup;
 mod sparse_archive;
 mod sparsity;

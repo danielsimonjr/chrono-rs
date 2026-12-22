@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+class ChApi ChBasisToolsNurbs	31	rust/src/bspline.rs Basis::rational	createBSplineBasis.rational	rust/tests/core_basis_tools.rs + rust/tests/core_basis_tools.mjs
+BasisEvaluate	37	rust/src/bspline.rs Basis::rational(u, w, 0)	createBSplineBasis.rational(u, w, 0)	rust/tests/core_basis_tools.rs + rust/tests/core_basis_tools.mjs — Quadratic and cubic, both extensions, a repeated interior knot.
+BasisEvaluateDeriv(R,dRdu)	67	rust/src/bspline.rs Basis::rational(u, w, 1)	createBSplineBasis.rational(u, w, 1)	rust/tests/core_basis_tools.rs + rust/tests/core_basis_tools.mjs
+BasisEvaluateDeriv(R,dRdu,ddRddu)	108	rust/src/bspline.rs Basis::rational(u, w, 2)	createBSplineBasis.rational(u, w, 2)	rust/tests/core_basis_tools.rs + rust/tests/core_basis_tools.mjs
+class ChApi ChBasisToolsNurbsSurfaces	153	rust/src/nurbs_surface.rs NurbsSurface	createNurbsSurface	rust/tests/core_surface.rs — Rational tensor products formed inside the surface evaluation.
+BasisEvaluate(surface)	160	missing — Inline in NurbsSurface	missing — Not exposed	missing — Checked only through surface points in rust/tests/core_surface.rs.
+BasisEvaluateDeriv(surface first)	200	missing — Inline in NurbsSurface derivatives	missing — Not exposed	missing — Checked only through surface derivatives.
+BasisEvaluateDeriv(surface second)	252	missing — Inline in NurbsSurface derivatives	missing — Not exposed	missing — Checked only through surface derivatives.

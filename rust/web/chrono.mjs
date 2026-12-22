@@ -10652,7 +10652,28 @@ export async function createBSplineBasis(source, { degree, count, knots } = {}) 
                 Array.from(result.subarray(1 + i * width, 1 + (i + 1) * width)));
             return { first: result[0], rows };
         },
+        // ChBasisToolsNurbs: rational bases and up to two derivatives, one positive weight per control.
+        rational(u, weights, derivatives = 0) {
+            check(Number.isFinite(u) && Number.isInteger(derivatives) && derivatives >= 0 && derivatives <= 2);
+            check((Array.isArray(weights) || ArrayBuffer.isView(weights)) && weights.length === count);
+            writeVectors(wasm, wasm.mesh_values, weights);
+            const result = geometryResult(wasm, wasm.bspline_basis_rational(u, derivatives));
+            const width = degree + 1;
+            const rows = Array.from({ length: derivatives + 1 }, (_, i) =>
+                Array.from(result.subarray(1 + i * width, 1 + (i + 1) * width)));
+            return { first: result[0], rows };
+        },
     };
+}
+
+// ChBasisToolsBSpline::ComputeKnotUniformMultipleEnds (clamped) or ComputeKnotUniform
+// for `count` controls over [start, end].
+export async function uniformKnots(source, { count, degree, clamped = true, start = 0, end = 1 } = {}) {
+    check(Number.isInteger(degree) && degree >= 0 && degree <= 128 && Number.isInteger(count) &&
+        count > degree && count <= 1000000 && typeof clamped === "boolean" &&
+        Number.isFinite(start) && Number.isFinite(end) && start <= end);
+    const wasm = await instantiate(source);
+    return Array.from(geometryResult(wasm, wasm.bspline_uniform_knots(count, degree, clamped, start, end)));
 }
 
 // Gauss quadrature for finite scalars, vectors and rectangular matrices.
@@ -10909,17 +10930,20 @@ function registerCurve(wasm, line) {
 }
 
 // The public input is normalized. GetTangent returns dP/du in knot coordinates.
-export async function createNurbs(source, options) {
+// Without options both give the C++ default: a linear segment from (-1,0,0) to (1,0,0).
+// A closed NURBS keeps its controls; only the projection wrap and length use the flag.
+export async function createNurbs(source, options = {}) {
     return buildSplineCurve(source, options, true);
 }
 
-export async function createLineBSpline(source, options) {
+export async function createLineBSpline(source, options = {}) {
     return buildSplineCurve(source, options, false);
 }
 
-async function buildSplineCurve(source, { degree, points, knots, weights, closed = false }, rational) {
+async function buildSplineCurve(source, { degree = 1, points = [[-1, 0, 0], [1, 0, 0]], knots, weights,
+    closed = false }, rational) {
     check(Number.isInteger(degree) && degree >= 1 && degree <= 128);
-    check(typeof closed === "boolean" && (!rational || !closed));
+    check(typeof closed === "boolean");
     check(Array.isArray(points) && points.length > degree && points.length <= 1_000_000);
     const count = points.length;
     check(knots === undefined || knots?.length === count + degree + 1);
@@ -10929,7 +10953,8 @@ async function buildSplineCurve(source, { degree, points, knots, weights, closed
     const module = source instanceof WebAssembly.Module ? source : await WebAssembly.compile(source);
     const wasm = await instantiate(module);
     writeVectors(wasm, wasm.mesh_values, xyz, knots ?? [], weights ?? []);
-    if (rational) check(wasm.nurbs_new(degree, count, knots !== undefined, weights !== undefined));
+    if (rational) check(wasm.nurbs_new(degree, count, knots !== undefined, weights !== undefined) &&
+        wasm.line_spline_set_closed(closed));
     else check(wasm.line_bspline_new(degree, count, knots !== undefined, closed));
     return splineApi(wasm, module, rational);
 }
@@ -10967,7 +10992,29 @@ function splineApi(wasm, module, rational) {
             check(Number.isFinite(tolerance) && tolerance >= 0);
             const [parameter, ok] = geometryResult(wasm, wasm.line_nearest(...vector(point), tolerance));
             return { parameter, converged: Boolean(ok) };
-        }
+        },
+        // ChLineBSpline::SetClosed rebuilds the controls and knots; see createNurbs for NURBS.
+        setClosed(flag) {
+            check(typeof flag === "boolean" && wasm.line_spline_set_closed(flag));
+        },
+        // GetOrder, Points().size(), IsClosed, GetComplexity and Knots.
+        layout() {
+            const [degree, pointCount, closed, complexity, ...knots] = geometryResult(wasm, wasm.line_spline_layout());
+            return { degree, pointCount, closed: Boolean(closed), complexity, knots };
+        },
+        // ComputeKnotUfromU and ComputeUfromKnotU, without clamping.
+        knotFromU(t) {
+            check(Number.isFinite(t));
+            const u = wasm.line_spline_knot_map(t, false);
+            check(Number.isFinite(u));
+            return u;
+        },
+        uFromKnot(u) {
+            check(Number.isFinite(u));
+            const t = wasm.line_spline_knot_map(u, true);
+            check(Number.isFinite(t));
+            return t;
+        },
     };
     if (rational) Object.assign(line, {
         // Return a detached set of createNurbs options including all weights.
@@ -13079,9 +13126,22 @@ export async function createRotationAxis(source, options = {}) {
     });
 }
 
-// ChLinePath times use the sum of the piece durations. Arc angles are radians.
-export async function createLinePath(source, { pieces, closed = false }) {
-    check(typeof closed === "boolean" && Array.isArray(pieces) &&
+// ChLineSegment::GetFrame: the midpoint, with the segment direction as the Z axis.
+// The rotation is a row-major 3x3 matrix.
+export async function lineSegmentFrame(source, start, end) {
+    const wasm = await instantiate(source);
+    const out = geometryResult(wasm, wasm.line_segment_frame(...vector(start), ...vector(end)));
+    check(out.length === 12);
+    return { position: Array.from(out.subarray(0, 3)),
+        rotation: [0, 1, 2].map(i => Array.from(out.subarray(3 + 3 * i, 6 + 3 * i))) };
+}
+
+// ChLinePath times use the sum of the piece durations. Arc angles are radians, or
+// degrees with `degrees: true` as ChLineArc::SetAngle1deg. A single piece of
+// duration 1 is a standalone ChLineSegment or ChLineArc. `compiledQuirks` selects
+// the compiled C++ edits, arc length and closing gap (see LinePath in Rust).
+export async function createLinePath(source, { pieces, closed = false, compiledQuirks = false }) {
+    check(typeof closed === "boolean" && typeof compiledQuirks === "boolean" && Array.isArray(pieces) &&
         pieces.length >= 1 && pieces.length <= 100_000);
     function encode(piece) {
         const data = new Float64Array(13);
@@ -13106,12 +13166,13 @@ export async function createLinePath(source, { pieces, closed = false }) {
             return row;
         } else {
             check(type === "arc");
-            const { center = [0, 0, 0], rotation = [1, 0, 0, 0], radius = 1,
-                angle1 = 2 * Math.PI, angle2 = 0, counterclockwise = false } = piece;
-            check([radius, angle1, angle2].every(Number.isFinite) &&
+            const { center = [0, 0, 0], rotation = [1, 0, 0, 0], radius = 1, degrees = false,
+                angle1 = degrees ? 360 : 2 * Math.PI, angle2 = 0, counterclockwise = false } = piece;
+            check([radius, angle1, angle2].every(Number.isFinite) && typeof degrees === "boolean" &&
                 radius > 0 && typeof counterclockwise === "boolean");
+            const scale = degrees ? Math.PI / 180 : 1;
             data.set([1, duration, ...vector(center), ...vehicleRotation(rotation),
-                radius, angle1, angle2, Number(counterclockwise)]);
+                radius, angle1 * scale, angle2 * scale, Number(counterclockwise)]);
         }
         return data;
     }
@@ -13125,7 +13186,7 @@ export async function createLinePath(source, { pieces, closed = false }) {
     const validIndex = i => Number.isInteger(i) && i >= 0 && i < 100_000;
     const wasm = await instantiate(source);
     writeVectors(wasm, wasm.mesh_values, data);
-    check(wasm.line_path_new(closed));
+    check(wasm.line_path_new(closed) && wasm.line_path_set_compiled_quirks(compiledQuirks));
     function sample(t, tangent) {
         check(Number.isFinite(t));
         return Array.from(geometryResult(wasm, wasm.line_path_sample(t, tangent)));
@@ -13158,6 +13219,10 @@ export async function createLinePath(source, { pieces, closed = false }) {
             check(validIndex(i) && Number.isFinite(duration) && wasm.line_path_retime(i, duration));
         },
         continuityMaxError: () => wasm.line_path_info(2),
+        endPoints: () => [[3, 4, 5], [6, 7, 8]].map(f => f.map(i => wasm.line_path_info(i))),
+        setCompiledQuirks(flag) {
+            check(typeof flag === "boolean" && wasm.line_path_set_compiled_quirks(flag));
+        },
         setDuration(total) {
             check(Number.isFinite(total) && total > 0 && wasm.line_path_set_duration(total));
         },
@@ -21107,6 +21172,59 @@ function roundedProperties(wasm, kind, uvw) {
         sphereRadius: data[4], effectiveRadius: data[5], volume: data[6],
         boundingRadius: data[7], gyration: xyz(8), bounds: {min: xyz(11), max: xyz(14)},
         center: xyz(17), archive,
+    };
+}
+
+// ChBox, ChSphere, ChCylinder and ChCapsule: { type: "box", lengths } or { type, radius,
+// height }. `point` is ChBox::Evaluate(uvw) from corner to corner; `compiledQuirks`
+// gives the C++ result, which covers only the central half of each side.
+export async function solidProperties(source, { type, lengths = [0, 0, 0], radius = 0, height = 0,
+    uvw = [0.5, 0.5, 0.5], compiledQuirks = false }) {
+    const kind = ["box", "sphere", "cylinder", "capsule"].indexOf(type);
+    check(kind >= 0 && typeof compiledQuirks === "boolean");
+    const dims = kind === 0 ? vector(lengths) : [radius, height, 0];
+    const wasm = await instantiate(source);
+    const d = geometryResult(wasm, wasm.solid_properties(kind, ...dims, ...vector(uvw), compiledQuirks));
+    const xyz = i => Array.from(d.slice(i, i + 3));
+    return { volume: d[0], gyration: xyz(1), bounds: { min: xyz(4), max: xyz(7) }, boundingRadius: d[10],
+        point: kind === 0 ? xyz(11) : null };
+}
+
+// ChAABB, ChIntAABB and ChOverlapTestAABB. Boxes are { min, max }. isInverted
+// follows C++: all three axes inverted. transform follows ChAABB::Transform.
+// Integer boxes take integer corners.
+export async function createAabbTools(source) {
+    const wasm = await instantiate(source);
+    const flat = b => [...vector(b.min), ...vector(b.max)];
+    function run(op, ...parts) {
+        writeVectors(wasm, wasm.mesh_values, parts.flat());
+        return geometryResult(wasm, wasm.aabb_query(op));
+    }
+    const box = d => ({ min: Array.from(d.slice(0, 3)), max: Array.from(d.slice(3, 6)), isInverted: Boolean(d[6]) });
+    return {
+        transform: (b, { position = [0, 0, 0], rotation = [1, 0, 0, 0] } = {}) =>
+            box(run(0, flat(b), vector(position), Array.from(rotation))),
+        contains: (b, point) => Boolean(run(1, flat(b), vector(point))[0]),
+        // An empty box overlaps nothing; compiledQuirks gives the six C++ comparisons.
+        overlaps(a, b, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            return Boolean(run(2, flat(a), flat(b), [Number(compiledQuirks)])[0]);
+        },
+        union: (a, b) => box(run(3, flat(a), flat(b))),
+        include: (b, point) => box(run(4, flat(b), vector(point))),
+        inflate: (b, amount) => box(run(5, flat(b), vector(amount))),
+        centerSize(b) {
+            const d = run(6, flat(b));
+            return { center: Array.from(d.slice(0, 3)), size: Array.from(d.slice(3, 6)), isInverted: Boolean(d[6]) };
+        },
+        fromGrid: (b, spacing) => box(run(7, flat(b), [spacing])),
+        intUnion: (a, b) => box(run(8, flat(a), flat(b))),
+        intInclude: (b, point) => box(run(9, flat(b), vector(point))),
+        // ChGeometry::InflateBoundingBox; compiledQuirks keeps its Vmin on the max corner.
+        inflateBy(b, geometry, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            return box(run(10, flat(b), flat(geometry), [Number(compiledQuirks)]));
+        },
     };
 }
 

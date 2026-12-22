@@ -8080,7 +8080,7 @@ console.log(drive.evaluate(turn.duration / 2));
   `createSquad(source, { rotations, knots, closed })` interpolate signed
   unit quaternion controls with spherical quadrangles. Optional knots
   must increase strictly. Both support `orientation(t)` and `evaluate(t)`.
-- `line_path::LinePath` and `createLinePath(source, { pieces, closed })`
+- `line_path::LinePath` and `createLinePath(source, { pieces, closed, compiledQuirks })`
   chain up to 100,000 segments, arcs and B-splines. A segment has
   `type: "segment"`, `start` and `end`. An arc has `type: "arc"`, `center`,
   `rotation`, `radius`, `angle1`, `angle2` and `counterclockwise`.
@@ -8097,6 +8097,51 @@ console.log(drive.evaluate(turn.duration / 2));
   `nearest(point, tolerance = 1e-4)` returns a parameter and convergence
   flag. Chrono searches path times from zero to one. Set the total
   duration to one to search the whole path.
+- `solidProperties(source, { type, lengths | radius, height, uvw, compiledQuirks })`
+  returns the volume, gyration, bounds and bounding radius of ChBox,
+  ChSphere, ChCylinder and ChCapsule (`Cuboid`, `Sphere`, `Cylinder` and
+  `Capsule` in Rust). `Cuboid::evaluate` maps `uvw` from corner to corner;
+  the compiled ChBox::Evaluate covers only the central half of each side.
+  `createAabbTools(source)` gives ChAABB union, include, inflate, transform,
+  ChOverlapTestAABB contains and overlaps, ChIntAABB (`IntAabb`) and
+  InflateBoundingBox (`Aabb::inflate_by`), whose compiled form keeps the
+  C++ minimum on the maximum corner. ChAABB::IsInverted requires all three
+  axes inverted (`Aabb::is_inverted_all_axes`). `overlaps(a, b)` reports no
+  overlap for an empty box; with `{ compiledQuirks: true }` it makes only the
+  six C++ comparisons, which an inverted box can pass
+  (`Aabb::overlaps_as_compiled`). `transform` follows ChAABB::Transform
+  (`Aabb::transform_as_compiled`); the native `Aabb::transform` and
+  `Aabb::overlaps` treat a box inverted on any axis as empty.
+- `bspline::uniform_knots(count, degree, clamped, [start, end])` and
+  `uniformKnots(source, { count, degree, clamped, start, end })` port
+  ComputeKnotUniformMultipleEnds and ComputeKnotUniform. `Basis::rational`
+  and `createBSplineBasis(...).rational(u, weights, derivatives)` give the
+  ChBasisToolsNurbs bases R, dR/du and d2R/du2 in the knot coordinate.
+- `LineBSpline::default()` and `Nurbs::default()`, or `createLineBSpline(source)`
+  and `createNurbs(source)` without options, give the C++ default linear
+  segment from (-1,0,0) to (1,0,0). `set_closed` and `setClosed(flag)`
+  follow ChLineBSpline::SetClosed: closing appends the first degree
+  controls with uniform knots, and reopening drops them with clamped
+  knots. A closed NURBS keeps its controls; the flag affects projection and
+  sampled length only. `Basis::knot_from_u` and `u_from_knot`, or
+  `knotFromU(t)` and `uFromKnot(u)`, are ComputeKnotUfromU and
+  ComputeUfromKnotU. `layout()` returns the degree, control count, closed
+  flag, complexity and knots.
+- A single segment or arc of duration one is a standalone ChLineSegment
+  or ChLineArc; `Piece` also implements `Line` directly. An arc length
+  follows the swept angle after the direction wrap, and a closed path
+  measures its closing gap from the last end to the first start.
+  `LinePath::set_compiled_quirks(true)` and `compiledQuirks: true` select
+  the compiled C++ results instead: ChLineArc::Length drops the wrap, the
+  closing gap compares the first end with the last start, and
+  SetSubLineDurationN, InsertSubLine and EraseSubLine write the shifted
+  schedule of the C++ loops. Switching the quirks off rebuilds the end
+  times from the durations; it fails, with the path unchanged, while a
+  compiled edit has left a zero duration. `endPoints()` gives GetEndA and
+  GetEndB.
+  `Piece::arc_degrees` and `degrees: true` take degrees as SetAngle1deg.
+  `Piece::segment_frame` and `lineSegmentFrame(source, start, end)` give
+  ChLineSegment::GetFrame: the midpoint with the direction as Z.
 - `setpoint` and `createSetpoint(source, kind)` support `"scalar"`,
   `"position"` and `"rotation"`. Use `set(value, time)` to update history,
   `setWithDerivatives(value, velocity, acceleration)` to supply rates and
