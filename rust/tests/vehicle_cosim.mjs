@@ -153,6 +153,10 @@ if (!isMainThread) {
             assert.ok(same(rig.slip(lin), slip) && same(rig.filteredSlip, fslip) && same(rig.filteredDbp, fdbp), `${id} ${time}`);
         }
     }
+    // A window of 10^9 steps would need 8 GB of samples: refused, not a trap.
+    const long = await createDbpRig(wasm, { baseVel: 2, slip: 0.25, dbpWindow: 1e6 });
+    assert.equal(long.initialize(0.5, 1e-3), false);
+    assert.ok(Number.isNaN(long.angVel) || long.angVel === 0);
     console.log("vehicle cosim dbp rigs ok");
 
     const transports = sabAvailable() ? ["port", "sab"] : ["port"];

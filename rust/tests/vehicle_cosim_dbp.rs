@@ -170,6 +170,10 @@ fn rejected_settings_leave_the_rig_unchanged() {
     rig.dbp_filter_window = 6e-4;
     assert!(rig.initialize(0.5, 0.).is_err());
     assert!(rig.initialize(f64::NAN, 1e-3).is_err());
+    // A window of 10^7 steps would hold 80 MB of samples per filter: refused.
+    rig.slip_filter_window = 1e4;
+    assert!(rig.initialize(0.5, 1e-3).is_err());
+    rig.slip_filter_window = 0.1;
     assert_eq!(rig.ang_vel(), 0.);
     rig.initialize(0.5, 1e-3).unwrap();
     assert_eq!(rig.ang_vel(), 2.);

@@ -8,6 +8,10 @@
 use super::CosimError;
 use crate::filters::RunningAverage;
 
+/// Most samples in one drawbar-pull or slip filter: 2^20 values, 8 MiB. The
+/// C++ `ChRunningAverage` stores one double per step of its window.
+pub const MAX_FILTER_SAMPLES: usize = 1 << 20;
+
 /// The `ConstantFunction` of `ChVehicleCosimDBPRig.cpp`: zero up to `delay`,
 /// a linear ramp to `max_value` over `ramp`, then constant.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -205,7 +209,8 @@ impl DbpRig {
     /// `Initialize(chassis, wheel_radius, step_size)`. A filter window of
     /// less than half a step rounds to zero samples, on which the C++
     /// `ChRunningAverage` takes a modulo by zero; that is an error here, as is
-    /// a nonpositive step. On error the rig is unchanged.
+    /// a nonpositive step and a window of more than [MAX_FILTER_SAMPLES]
+    /// steps. On error the rig is unchanged.
     pub fn initialize(&mut self, wheel_radius: f64, step_size: f64) -> Result<(), CosimError> {
         if step_size.partial_cmp(&0.) != Some(std::cmp::Ordering::Greater)
             || !wheel_radius.is_finite()
@@ -216,7 +221,7 @@ impl DbpRig {
         }
         let window = |w: f64| {
             let n = (w / step_size).round();
-            (n >= 1. && n <= u32::MAX as f64)
+            (n >= 1. && n <= MAX_FILTER_SAMPLES as f64)
                 .then(|| RunningAverage::new(n as usize))
                 .flatten()
         };
@@ -225,7 +230,7 @@ impl DbpRig {
             window(self.slip_filter_window),
         ) else {
             return Err(CosimError::Invalid(
-                "DBP rig filter window shorter than half a step",
+                "DBP rig filter window shorter than half a step or longer than 2^20 steps",
             ));
         };
         let (lin, ang) = match self.kind {
