@@ -488,3 +488,38 @@ fn chunks_are_decoded_once_and_within_the_data_limit() {
     let f = File::parse(&bytes).unwrap();
     assert_eq!(f.read_f64("d").unwrap(), vec![0.; 2000]);
 }
+
+#[test]
+fn object_header_continuations_may_not_overlap() {
+    // The root header continues into a block of 4000 continuation messages, the
+    // message at byte 24 k naming the rest of the block from there. Each block then
+    // lists the later ones again: 8 million pending blocks before the cycle limit.
+    let mut w = chrono_rs::hdf5::write::Writer::new();
+    w.attribute_f64("/", "a", 1.).unwrap();
+    let mut bytes = w.finish();
+    let block = bytes.len() as u64;
+    let n = 4000u64;
+    let message = |at: u64| {
+        let mut m = vec![0x10, 0, 16, 0, 0, 0, 0, 0];
+        m.extend((block + 24 * at).to_le_bytes());
+        m.extend((24 * (n - at)).to_le_bytes());
+        m
+    };
+    let at = (0..bytes.len() - 12)
+        .find(|&i| bytes[i..i + 2] == [0x0c, 0] && bytes[i + 8..i + 12] == [1, 0, 2, 0])
+        .unwrap();
+    // Keep the message size: only the type and the first 16 data bytes change.
+    bytes[at] = 0x10;
+    bytes[at + 8..at + 24].copy_from_slice(&message(0)[8..]);
+    for k in 1..n {
+        bytes.extend(message(k));
+    }
+    bytes.extend([0; 24]);
+    let start = std::time::Instant::now();
+    let f = File::parse(&bytes).unwrap();
+    assert_eq!(
+        f.group("/").err(),
+        Some(Error::Format("object header continuations overlap"))
+    );
+    assert!(start.elapsed().as_secs_f64() < 1.);
+}

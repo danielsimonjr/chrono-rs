@@ -749,11 +749,18 @@ impl<'a> File<'a> {
                 push(m, &mut blocks, &mut out)?;
             }
         }
+        // Continuation blocks do not overlap, so together they fit in the file. Without
+        // this bound, blocks that list each other's tails make the work quadratic.
+        let mut continued = 0u64;
         let mut next = 0;
         while let Some(&(addr, len)) = blocks.get(next) {
             next += 1;
             if !seen.insert(addr) || seen.len() > 4096 {
                 return Err(Error::Format("object header continuation cycle"));
+            }
+            continued = continued.saturating_add(len);
+            if continued > self.bytes.len() as u64 {
+                return Err(Error::Format("object header continuations overlap"));
             }
             let block = self.slice(addr, len)?;
             let found = if v2 {
