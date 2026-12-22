@@ -1,9 +1,9 @@
 name	line	rust	js	evidence
-ChLinkLockGear()	52	rust/src/joints/gear.rs Joint::lock_gear	addLockGear	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Five scenes; markers placed at construction as by the Update before the first step.
+ChLinkLockGear()	52	rust/src/joints/gear.rs Joint::lock_gear	addLockGear	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Ten scenes; markers placed at construction, where the C++ needs a ChSystem::Update call before the first step.
 ChLinkLockGear(const ChLinkLockGear& other)	53	rust/src/joints/gear.rs GearState (Copy)	missing	rust/tests/joint_lock_gear.rs — Value copy compared after a checkpoint round trip.
 ~ChLinkLockGear()	54	missing	missing	missing — Rust and Wasm own the system lifetime.
 Clone()	57	rust/src/joints/gear.rs GearState (Copy)	missing	missing — No virtual clone API.
-Update(double time, UpdateFlags update_flags)	60	rust/src/joints/gear.rs GearState::update, Joint::advance_gear	step	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Rotations, radii, marker frames, flank, phase and shaft shift after every step; five mutations fail the replay.
+Update(double time, UpdateFlags update_flags)	60	rust/src/joints/gear.rs GearState::update, Joint::advance_gear	step	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Rotations, radii, marker frames, flank, phase and shaft shift after every step, in ten scenes that reach every branch of the update.
 GetTransmissionRatio()	64	rust/src/joints/gear.rs GearSpec::ratio	missing	missing — The ratio is an input; no getter on the joint.
 SetTransmissionRatio(double mset)	68	rust/src/joints/gear.rs GearSpec::ratio (absolute value)	addLockGear ratio	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Ratios 0.5, 0.25, 0.8 and 1.5; a negative ratio is stored as its absolute value.
 SetTransmissionRatio(double mz1, double mz2)	72	missing	missing	missing — Pass mz1 / mz2 as the ratio.
@@ -11,7 +11,7 @@ GetPressureAngle()	75	rust/src/joints/gear.rs GearSpec::pressure_angle	missing	m
 SetPressureAngle(double mset)	78	rust/src/joints/gear.rs GearSpec::pressure_angle	addLockGear pressureAngle	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Turned by the transpose of SetFromCardanAnglesXYZ on the flank of the reaction of the step before; flips at the torque reversal.
 GetPitchAngle()	81	rust/src/joints/gear.rs GearSpec::helix_angle	missing	missing — Input only.
 SetPitchAngle(double mset)	84	rust/src/joints/gear.rs GearSpec::helix_angle	addLockGear helixAngle	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Helix angle 0.2 in the internal gear scene; its sign mutation fails.
-GetPhase()	87	rust/src/joints/gear.rs GearReport::phase	gearReport().phase	rust/tests/joint_lock_gear.mjs — Phase after the automatic setup.
+GetPhase()	87	rust/src/joints/gear.rs GearReport::phase	gearReport().phase	rust/tests/joint_lock_gear.rs — Phase after the automatic setup, constant over the steps.
 SetPhase(double mset)	90	rust/src/joints/gear.rs GearSpec::phase	addLockGear phase	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Fixed phase 0.2 from a misaligned start: the correction saturates at 45 degrees.
 SetPhaseAutomatically()	95	rust/src/joints/gear.rs GearSpec::automatic_phase	addLockGear automaticPhase	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Phase taken at the first update.
 GetEpicyclic()	98	rust/src/joints/gear.rs GearSpec::epicyclic	missing	missing — Input only.

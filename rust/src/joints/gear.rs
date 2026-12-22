@@ -243,9 +243,11 @@ pub struct GearReport {
 
 impl Joint {
     /// ChLinkLockGear between A (C++ body 1) and B (C++ body 2). `shaft_a` and `shaft_b` are the shaft frames in world
-    /// axes at the current poses, with Z along the shaft (`SetFrameShaft1/2`). The markers are placed at once, as the
-    /// `Update` that the C++ system runs before its first step. Rejects a ratio that is not positive and finite, angles
-    /// or a phase that are not finite, and a geometry without a contact point (coincident shafts).
+    /// axes at the current poses, with Z along the shaft (`SetFrameShaft1/2`). The markers are placed at once. The C++
+    /// places them only in an `Update` with the VISUAL_ASSETS flag: a C++ system that steps without a `ChSystem::Update`
+    /// call first takes its first step with the markers of `Initialize`, so the reference calls it before the first
+    /// step. Rejects a ratio that is not positive and finite, angles or a phase that are not finite, and a geometry
+    /// without a contact point (coincident shafts, or a shaft along the line between the shafts).
     pub fn lock_gear(
         a: usize,
         b: usize,
