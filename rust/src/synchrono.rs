@@ -11,6 +11,7 @@ pub mod lanes;
 pub mod manager;
 pub mod messages;
 mod messages_json;
+pub mod multipath;
 mod wire;
 pub mod zombie;
 use crate::{

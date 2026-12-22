@@ -525,6 +525,7 @@ for (const path of [
     "src/chrono_synchrono/agent/SynCopterAgent.h",
     "src/chrono_synchrono/agent/SynSCMTerrainAgent.h",
     "src/chrono_synchrono/utils/SynGPSTools.h",
+    "src/chrono_synchrono/controller/driver/SynMultiPathDriver.h",
     "src/chrono_ros/handlers/ChROSClockHandler.h",
     "src/chrono_ros/handlers/ChROSBodyHandler.h",
     "src/chrono_ros/handlers/ChROSTFHandler.h",

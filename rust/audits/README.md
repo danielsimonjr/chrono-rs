@@ -224,6 +224,7 @@ test evidence can still have an implementation.
 | [SynSCMTerrainAgent.h](SynSCMTerrainAgent.h.tsv) | 17 | 2 | 15 | 3 |
 | [SynTrackedVehicleAgent.h](SynTrackedVehicleAgent.h.tsv) | 16 | 1 | 7 | 2 |
 | [SynControllerFunctions.h](SynControllerFunctions.h.tsv) | 9 | 0 | 0 | 0 |
+| [SynMultiPathDriver.h](SynMultiPathDriver.h.tsv) | 22 | 10 | 11 | 11 |
 | [SynFlatBuffersManager.h](SynFlatBuffersManager.h.tsv) | 15 | 10 | 10 | 10 |
 | [SynApproachMessage.h](SynApproachMessage.h.tsv) | 11 | 0 | 0 | 0 |
 | [SynCopterMessage.h](SynCopterMessage.h.tsv) | 17 | 0 | 0 | 0 |
@@ -329,7 +330,7 @@ test evidence can still have an implementation.
 | [Pac89Tire.h](Pac89Tire.h.tsv) | 9 | 2 | 2 | 2 |
 | [RigidTire.h](RigidTire.h.tsv) | 7 | 2 | 2 | 2 |
 | [TMsimpleTire.h](TMsimpleTire.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 7839 | 1934 | 2175 | 1943 |
+| **All reviewed declarations** | 7861 | 1944 | 2186 | 1954 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -1,6 +1,7 @@
-use super::geometry::{DATA, INPUT};
+use super::geometry::{pose as frame_of, DATA, INPUT};
 use crate::json::Value;
 use crate::{
+    curve::BezierCurve,
     kinematics::MovingFrame,
     math::{Frame, Quat, Vec3},
     synchrono::{
@@ -10,6 +11,7 @@ use crate::{
         lanes::{self, LaneHit, LaneMatch},
         manager::{Agent, Zombie},
         messages::{AgentKey, ApproachLane, MapState, Payload, SpatState},
+        multipath::MultiPathSteering,
         Message, VehicleState, WheeledChannel, WheeledReceiver,
     },
 };
@@ -481,6 +483,129 @@ pub extern "C" fn syn_zombies_json() -> usize {
     n
 }
 
+thread_local! {
+    static MULTIPATH: RefCell<Option<MultiPathSteering>> = const { RefCell::new(None) };
+    static PENDING_PATHS: RefCell<Vec<BezierCurve>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A path for ChMultiplePathSteeringController through the xyz points in the
+/// data buffer (ChBezierCurve spline constructor). Before
+/// `syn_multipath_init` it joins the paths of the next controller; after,
+/// addPath. Returns the path index, or -1 for bad input.
+#[no_mangle]
+pub extern "C" fn syn_multipath_path(closed: bool) -> isize {
+    let Some(path) = DATA.with_borrow(|data| {
+        let (xyz, []) = data.as_chunks::<3>() else {
+            return None;
+        };
+        BezierCurve::new(
+            xyz.iter().map(|&[x, y, z]| Vec3::new(x, y, z)).collect(),
+            closed,
+        )
+    }) else {
+        return -1;
+    };
+    MULTIPATH.with_borrow_mut(|state| match state {
+        Some(c) => c.add_path(path) as isize,
+        None => PENDING_PATHS.with_borrow_mut(|paths| {
+            paths.push(path);
+            paths.len() as isize - 1
+        }),
+    })
+}
+
+/// A controller on the pending paths, tracking `lane`, with the look-ahead
+/// distance (m) and PID gains. False, keeping the pending paths, for bad input.
+#[no_mangle]
+pub extern "C" fn syn_multipath_init(
+    lane: usize,
+    lookahead: f64,
+    kp: f64,
+    ki: f64,
+    kd: f64,
+    rear: bool,
+) -> bool {
+    let paths = PENDING_PATHS.with_borrow(Clone::clone);
+    let Some(mut c) = MultiPathSteering::new(paths, lane) else {
+        return false;
+    };
+    if !c.set_look_ahead_distance(lookahead) || !c.set_gains(kp, ki, kd) {
+        return false;
+    }
+    c.set_rear_steering(rear);
+    PENDING_PATHS.with_borrow_mut(Vec::clear);
+    MULTIPATH.with(|state| state.replace(Some(c)));
+    true
+}
+
+/// changePath (0), SetGains (1, from the three data values) or
+/// SetLookAheadDistance (2, from the first data value). False for bad input.
+#[no_mangle]
+pub extern "C" fn syn_multipath_set(what: u32, lane: usize) -> bool {
+    MULTIPATH.with_borrow_mut(|state| {
+        let Some(c) = state.as_mut() else {
+            return false;
+        };
+        DATA.with_borrow(|v| match (what, v.as_slice()) {
+            (0, _) => c.change_path(lane),
+            (1, &[kp, ki, kd]) => c.set_gains(kp, ki, kd),
+            (2, &[d]) => c.set_look_ahead_distance(d),
+            _ => false,
+        })
+    })
+}
+
+/// Reset at the pose (position, rotation wxyz) in the data buffer.
+#[no_mangle]
+pub extern "C" fn syn_multipath_reset() -> bool {
+    MULTIPATH.with_borrow_mut(|state| {
+        DATA.with_borrow(|v| {
+            let Ok(frame) = v.as_slice().try_into() else {
+                return false;
+            };
+            state
+                .as_mut()
+                .is_some_and(|c| c.reset(frame_of(frame)).is_some())
+        })
+    })
+}
+
+/// Advance by `step` seconds at the pose in the data buffer. Writes sentinel,
+/// target, output, clamped steering, error, integral and derivative (11
+/// values); returns the count, or 0 for bad input.
+#[no_mangle]
+pub extern "C" fn syn_multipath_advance(step: f64) -> usize {
+    MULTIPATH.with_borrow_mut(|state| {
+        DATA.with_borrow_mut(|v| {
+            let Ok(frame) = v.as_slice().try_into() else {
+                return 0;
+            };
+            let Some(c) = state.as_mut() else {
+                return 0;
+            };
+            let Some(s) = c.advance(frame_of(frame), step) else {
+                return 0;
+            };
+            let [e, i, d] = c.errors();
+            v.clear();
+            v.extend([
+                s.sentinel.x,
+                s.sentinel.y,
+                s.sentinel.z,
+                s.target.x,
+                s.target.y,
+                s.target.z,
+                s.raw,
+                s.steering,
+                e,
+                i,
+                d,
+            ]);
+            v.len()
+        })
+    })
+}
+
 /// SynGPSTools::To3DCartesian on a terrain of height zero for the
 /// (lat, lon) pairs in the data buffer, which becomes the (x, y) pairs.
 /// Returns the value count, or 0 for bad input. JavaScript adds its terrain
@@ -514,15 +639,13 @@ pub extern "C" fn syn_gps_points(lat: f64, lon: f64, alt: f64) -> usize {
 #[no_mangle]
 pub extern "C" fn syn_gps_bezier(text: bool, closed: bool) -> usize {
     let curve = if text {
-        INPUT.with_borrow(|bytes| {
-            crate::curve::BezierCurve::parse(std::str::from_utf8(bytes).ok()?, closed)
-        })
+        INPUT.with_borrow(|bytes| BezierCurve::parse(std::str::from_utf8(bytes).ok()?, closed))
     } else {
         DATA.with_borrow(|data| {
             let (xyz, []) = data.as_chunks::<3>() else {
                 return None;
             };
-            crate::curve::BezierCurve::new(
+            BezierCurve::new(
                 xyz.iter().map(|&[x, y, z]| Vec3::new(x, y, z)).collect(),
                 false,
             )

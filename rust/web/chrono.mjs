@@ -15890,6 +15890,60 @@ export async function createSynEnvironment(source) {
     };
 }
 
+// ChMultiplePathSteeringController of SynChrono: a PID steering controller
+// over several lanes, each a Bezier path through [x, y, z] points (metres).
+// options: lane (default 0), lookahead (m, default 0), gains [Kp, Ki, Kd]
+// (default zero), rear, closed. Poses are { position, rotation wxyz }. The PID
+// error is shared by the lanes; a path added later is tracked from its first
+// segment until the next reset, as in C++.
+export async function createSynMultiPath(source, paths, options = {}) {
+    check(Array.isArray(paths) && paths.length > 0 && options && typeof options === "object" &&
+        Object.keys(options).every(k => ["lane", "lookahead", "gains", "rear", "closed"].includes(k)));
+    const { lane = 0, lookahead = 0, gains = [0, 0, 0], rear = false, closed = false } = options;
+    check(Number.isInteger(lane) && lane >= 0 && typeof rear === "boolean" && typeof closed === "boolean");
+    const wasm = await instantiate(source);
+    const addPath = points => {
+        check(Array.isArray(points) && points.every(p => Array.isArray(p) && p.length === 3));
+        writeVectors(wasm, wasm.mesh_values, ...points);
+        const index = wasm.syn_multipath_path(closed);
+        check(index >= 0);
+        return index;
+    };
+    paths.forEach(addPath);
+    check(wasm.syn_multipath_init(lane, lookahead, ...vector(gains)));
+    const writePose = pose => writeVectors(wasm, wasm.mesh_values, packArmPose(pose));
+    let current = lane;
+    return {
+        addPath,
+        lane: () => current,
+        changePath(target) {
+            check(Number.isInteger(target) && target >= 0 && wasm.syn_multipath_set(0, target));
+            current = target;
+        },
+        setGains(kp, ki, kd) {
+            writeVectors(wasm, wasm.mesh_values, [kp, ki, kd]);
+            check(wasm.syn_multipath_set(1, 0));
+        },
+        setLookAheadDistance(distance) {
+            writeVectors(wasm, wasm.mesh_values, [distance]);
+            check(wasm.syn_multipath_set(2, 0));
+        },
+        reset(pose) {
+            writePose(pose);
+            check(wasm.syn_multipath_reset());
+        },
+        advance(pose, step) {
+            check(Number.isFinite(step) && step > 0);
+            writePose(pose);
+            const out = geometryResult(wasm, wasm.syn_multipath_advance(step));
+            return {
+                sentinel: Array.from(out.slice(0, 3)), target: Array.from(out.slice(3, 6)),
+                raw: out[6], steering: out[7], error: out[8], integral: out[9], derivative: out[10],
+            };
+        },
+    };
+}
+
 // SynGPSTools about origin { lat, lon, alt } (degrees, metres): x east and y
 // north in metres. terrain(point) gives the height at [x, y, 0] (default 0);
 // toCartesian adds `height` (C++ default 0.5). curveFromGps and curveFromText
