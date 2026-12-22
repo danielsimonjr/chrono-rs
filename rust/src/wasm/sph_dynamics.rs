@@ -54,10 +54,12 @@ pub extern "C" fn sph_dynamics(count: usize, op: u32) -> usize {
             inlet_x: s[27],
         };
         let k = *v.get(SETTINGS)? as usize;
-        let head = SETTINGS + 1 + k.checked_mul(DOMAIN)?;
+        let head = k.checked_mul(DOMAIN)?.checked_add(SETTINGS + 1)?;
         let domains: Vec<ActiveDomain> = v
             .get(SETTINGS + 1..head)?
-            .chunks_exact(DOMAIN)
+            .as_chunks::<DOMAIN>()
+            .0
+            .iter()
             .map(|d| ActiveDomain {
                 inverted: flag(d[0]),
                 active_min: vec3(&d[1..]),
@@ -74,7 +76,7 @@ pub extern "C" fn sph_dynamics(count: usize, op: u32) -> usize {
             return None;
         }
         let mut out = Vec::new();
-        for b in body.chunks_exact(MARKER) {
+        for b in body.as_chunks::<MARKER>().0 {
             let mut m = Marker {
                 position: vec3(b),
                 velocity: vec3(&b[3..]),

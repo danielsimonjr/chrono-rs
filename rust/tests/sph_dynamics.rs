@@ -5,11 +5,12 @@
 //! periodic axes), EulerStep_D and MidpointStep_D (Tait with and without a base
 //! pressure, isothermal, active, asleep and outside markers), the inlet kernel
 //! ApplyInletBoundaryX_D and the periodic kernels ApplyPeriodicBoundaryX/Y/Z_D.
-//! The scene has fluid, wall and solid markers inside and outside the box, one
-//! on a face and one on a box corner.
+//! The scene has fluid, ghost, wall and solid markers inside and outside the box,
+//! one on a face and one on a box corner. The three inlet positions zero the
+//! pressure everywhere, in half of the box and nowhere.
 //!
 //! Tolerance, declared before the comparison: |value - reference| is at most
-//! 1e-11 max(1, |reference|). The port keeps the operation order of the C++
+//! 1e-13 max(1, |reference|). The port keeps the operation order of the C++
 //! kernels; only pow() inside the equation of state can differ in the last digit.
 use chrono_rs::{
     math::Vec3,
@@ -23,7 +24,7 @@ use chrono_rs::{
 mod replay;
 use replay::{vec3, Replay};
 
-const TOLERANCE: f64 = 1e-11;
+const TOLERANCE: f64 = 1e-13;
 static REPLAY: Replay = Replay::new(TOLERANCE);
 
 fn close(actual: f64, expected: f64, what: &str) {

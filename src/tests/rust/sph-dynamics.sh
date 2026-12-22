@@ -39,7 +39,7 @@ done
 echo '}}}'
 sph_host_epilogue
 cat <<'CPP'
-struct Cfg { EosType eos; double base, time; bool has_ad, px, py, pz; };
+struct Cfg { EosType eos; double base, time; bool has_ad, px, py, pz; double x_in; };
 int main(int, char** argv) {
     csv.open(argv[1]);
     csv << std::setprecision(17);
@@ -51,7 +51,7 @@ int main(int, char** argv) {
     for (int i = 0; i < n; ++i) {
         pos[i] = mR4(rnd.in(-0.15, 1.15), rnd.in(-0.15, 1.15), rnd.in(-0.15, 1.15), 0.012);
         vel[i] = mR3(rnd.in(-1, 1), rnd.in(-1, 1), rnd.in(-1, 1));
-        const double code = i % 6 == 4 ? 0 : (i % 6 == 5 ? 1 : -1);
+        const double code = i % 6 == 4 ? 0 : (i % 6 == 5 ? 1 : (i % 12 == 3 ? -2 : -1));
         rpm[i] = mR4(1000 * (1 + rnd.in(-0.02, 0.02)), rnd.in(-500, 3000), 0, code);
         xsph[i] = mR3(rnd.in(-0.05, 0.05), rnd.in(-0.05, 0.05), rnd.in(-0.05, 0.05));
         deriv[i] = mR4(rnd.in(-20, 20), rnd.in(-20, 20), rnd.in(-20, 20), rnd.in(-3000, 3000));
@@ -81,9 +81,9 @@ int main(int, char** argv) {
     countersD.numFsiNodes1D = n1;
     countersD.numFsiNodes2D = n2;
     countersD.numAllMarkers = n;
-    const Cfg cfgs[] = {{EosType::TAIT, 0, 1.0, true, false, false, false},
-                        {EosType::ISOTHERMAL, 0, 0.1, true, true, false, true},
-                        {EosType::TAIT, 101325, 1.0, false, false, true, false}};
+    const Cfg cfgs[] = {{EosType::TAIT, 0, 1.0, true, false, false, false, 0.2},
+                        {EosType::ISOTHERMAL, 0, 0.1, true, true, false, true, -0.5},
+                        {EosType::TAIT, 101325, 1.0, false, false, true, false, -2}};
     int id = 0;
     blockDim.x = 1;
     for (const Cfg& c : cfgs) {
@@ -102,10 +102,10 @@ int main(int, char** argv) {
         paramsD.cMax = mR3(1, 1, 1);
         paramsD.delta_pressure = mR3(5, 6, 7);
         paramsD.V_in = mR3(0.3, 0, 0);
-        paramsD.x_in = 0.2;
+        paramsD.x_in = c.x_in;  // the kernel keeps the pressure of the markers below -x_in
         const double dT = 1e-3;
         row(70, {double(id), double(int(c.eos)), paramsD.rho0, paramsD.Cs, c.base, dT, paramsD.free_flow_duration, c.time, double(c.has_ad), double(c.px), double(c.py),
-                 double(c.pz), 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1, 5, 6, 7, 0.3, 0.2});
+                 double(c.pz), 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1, 5, 6, 7, 0.3, c.x_in});
         for (int i = 0; i < n; ++i)
             row(72, {double(id), double(i), pos[i].x, pos[i].y, pos[i].z, vel[i].x, vel[i].y, vel[i].z, rpm[i].x, rpm[i].y, rpm[i].z, rpm[i].w, xsph[i].x, xsph[i].y,
                      xsph[i].z, deriv[i].x, deriv[i].y, deriv[i].z, deriv[i].w, double(act[i])});

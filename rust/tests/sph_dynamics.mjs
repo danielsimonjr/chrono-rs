@@ -1,5 +1,5 @@
 // Run from the repository root after building the Wasm module. Replays sph-dynamics.csv through the
-// Wasm exports with the tolerance of the native replay: |value - reference| <= 1e-11 max(1, |reference|).
+// Wasm exports with the tolerance of the native replay: |value - reference| <= 1e-13 max(1, |reference|).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSph } from "../web/chrono.mjs";
@@ -9,7 +9,7 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const sph = await createSph(module);
 const rows = parse(await readFile(new URL("sph-dynamics.csv", import.meta.url), "utf8"));
-const { all, largest } = replay(1e-11);
+const { all, largest } = replay(1e-13);
 const domains = [], cases = [];
 for (const r of rows) {
     if (r[0] === 71) {
@@ -49,5 +49,11 @@ for (let tag = 70; tag < 80; tag++) assert.ok(seen.has(tag), `no rows with tag $
 const c = cases[0];
 assert.throws(() => sph.fluidUpdate("verlet", c.settings, c.markers));
 assert.throws(() => sph.fluidUpdate("euler", { ...c.settings, dt: 0 }, c.markers));
+for (const kernel of ["euler", "midpoint"]) assert.throws(() => sph.fluidUpdate(kernel, { ...c.settings, dt: undefined }, c.markers), kernel);
 assert.throws(() => sph.fluidUpdate("euler", { ...c.settings, dt: 1e300 }, [{ ...c.markers[2], acceleration: [1e300, 0, 0], activity: 1 }]));
+// Raw exports: a domain count whose block size overflows 32 bits is a rejection, not a trap.
+const { exports: wasm } = await WebAssembly.instantiate(module);
+const offset = wasm.mesh_values(29) >>> 0;
+new Float64Array(wasm.memory.buffer, offset, 29).fill(1).set([Math.floor((2 ** 32 - 1) / 13)], 28);
+assert.equal(wasm.sph_dynamics(1, 0), 0);
 console.log(`sph-dynamics: ${rows.length} rows, largest error ${largest()}`);

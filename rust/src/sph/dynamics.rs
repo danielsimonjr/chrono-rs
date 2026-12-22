@@ -11,10 +11,12 @@
 //! steps updates the stress with [super::crm::tau_euler_step]; these functions
 //! cover the fluid (CFD) branch.
 //!
-//! The inlet kernel sets the pressure of every marker with x > -x_in to zero
-//! and the velocity of every marker with x < x_in to the inlet velocity. With a
-//! positive inlet length that zeroes the pressure in most of the domain. The
-//! port keeps the compiled behavior, which has no documentation to compare to.
+//! The inlet kernel sets the velocity of every marker with x < x_in to the inlet
+//! velocity and the pressure of every marker with x > -x_in to zero: the outlet
+//! is the mirror image of the inlet position x_in, so the kernel needs a box that
+//! is symmetric about x = 0 and a negative x_in. Upstream has no caller: the call
+//! in ApplyBoundaryConditions (SphFluidDynamics.cu:1012) is commented out, and
+//! `BCType::INLET_OUTLET` thus has no effect there.
 
 use super::{is_bce, is_fluid, Eos};
 use crate::math::Vec3;
@@ -181,7 +183,8 @@ pub struct Bounds {
     pub inlet_x: f64,
 }
 
-/// ApplyInletBoundaryX_D for one marker. Boundary markers stay unchanged.
+/// ApplyInletBoundaryX_D for one marker. Boundary markers stay unchanged. See
+/// the module documentation for the outlet position.
 pub fn apply_inlet_x(m: &mut Marker, b: &Bounds) {
     if is_bce(m.rho_pres_mu[3]) {
         return;

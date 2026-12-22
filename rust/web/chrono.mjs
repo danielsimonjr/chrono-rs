@@ -4790,7 +4790,7 @@ export async function createSph(source) {
             });
         },
         // Correction matrices of the consistent operators (calc_G_Matrix, calc_L_Matrix), row-major.
-        // laplacian is null where the 6x6 system of inv6xdelta_mn is singular.
+        // laplacian is null for a marker without neighbors outside one coordinate plane, where the C++ gives NaN.
         cfdCorrections(parameters, markers, neighbors) {
             const n = cfdWrite(wasm, parameters, markers, neighbors);
             const out = geometryResult(wasm, wasm.sph_cfd_corrections(n));
@@ -4867,9 +4867,9 @@ export async function createSph(source) {
         // "midpoint" (MidpointStep_D), "inlet" (ApplyInletBoundaryX_D) or "periodicX", "periodicY", "periodicZ".
         // A marker has position, velocity, density, pressure, viscosity, code and, for the steps, xsph,
         // acceleration, densityRate and activity. Active domains have inverted, activeMin, activeMax,
-        // extendedMin and extendedMax. Returns the updated fields of each marker.
+        // extendedMin and extendedMax. The steps need dt. Returns the updated fields of each marker.
         fluidUpdate(kernel, {
-            eos = "tait", restDensity, soundSpeed, basePressure = 0, dt = 1, time = 0, freeFlowDuration = 0, periodic = [false, false, false],
+            eos = "tait", restDensity, soundSpeed, basePressure = 0, dt, time = 0, freeFlowDuration = 0, periodic = [false, false, false],
             origin = [0, 0, 0], size = [0, 0, 0], min = [0, 0, 0], max = [0, 0, 0], pressureJump = [0, 0, 0], inletVelocity = 0, inletX = 0,
             activeDomains = null,
         }, markers) {
@@ -4878,7 +4878,8 @@ export async function createSph(source) {
             const n = markers?.length;
             check(op >= 0 && code >= 0 && Number.isInteger(n) && n > 0 && periodic.length === 3 && periodic.every(p => typeof p === "boolean"));
             const domains = activeDomains ?? [];
-            const settings = [code, restDensity, soundSpeed, basePressure, dt, time, Number(activeDomains !== null), freeFlowDuration,
+            const step = op === 1 || op === 2 ? dt : 1;
+            const settings = [code, restDensity, soundSpeed, basePressure, step, time, Number(activeDomains !== null), freeFlowDuration,
                 ...periodic.map(Number), ...vector(origin), ...vector(size), ...vector(min), ...vector(max), ...vector(pressureJump), inletVelocity, inletX,
                 domains.length, ...domains.flatMap(d => [Number(Boolean(d.inverted)), ...vector(d.activeMin), ...vector(d.activeMax),
                     ...vector(d.extendedMin), ...vector(d.extendedMax)])];
