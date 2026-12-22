@@ -3753,13 +3753,16 @@ and interpolates each column with a cubic spline that starts one second before t
 first row at zero. `TestRigRoadDriver` is `ChTrackTestRigRoadDriver`: it reads a
 road profile and moves it past the posts at a constant speed. `synchronize` sets
 the inputs for a time, and `inputs` returns the displacement and speed of each
-post, the throttle and the started and ended flags. Chrono reads an empty
+post, the throttle and the started and ended flags. The road driver gives each
+speed as the rate of change of the displacement, and zero off the profile. The C++
+code gives the slope of the road instead, and keeps the last slope off the profile;
+`compiled_quirks` (`compiledQuirks` in JavaScript) selects those values. Chrono reads an empty
 container for an empty table, a table with equal times or a profile that does not
 increase; the Rust constructors reject these. The rig itself, with its posts and
 actuators on a moving track assembly, is not ported.
 
 In JavaScript call `world.trackRigData(text, posts, delay, times)` and
-`world.trackRigRoad(text, speed, delay, locations, times)`. The generator
+`world.trackRigRoad(text, speed, delay, locations, times, options)`. The generator
 `src/tests/rust/track-rig.sh` runs the real classes on the rig files of the
 M113 and M113_RS vehicles.
 

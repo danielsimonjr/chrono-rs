@@ -287,6 +287,12 @@ fn band_sprocket_outline_is_closed_and_rejects_bad_files() {
     let wide =
         TrackSprocket::from_json(&sprocket_text(&[17., 0.24, 0.6, 0.0133, 0.0402, 0.264])).unwrap();
     assert!(wide.band_profile().is_none());
+    // Teeth that overlap, and a count that no machine can hold, have no outline either.
+    for (teeth, base) in [(40., 0.055), (2147483647., 0.055), (2147483647., 1e-300)] {
+        let text = sprocket_text(&[teeth, 0.24, base, 0.0133, 0.0402, 0.264]);
+        let sprocket = TrackSprocket::from_json(&text).unwrap();
+        assert!(sprocket.band_profile().is_none(), "{teeth} {base}");
+    }
 }
 
 #[test]

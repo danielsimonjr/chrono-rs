@@ -122,13 +122,14 @@ pub extern "C" fn track_rig_data() -> usize {
 }
 
 /// Run a track test rig road driver over a road profile. The text input is the
-/// profile. The numbers are the speed, the delay, the post count, the post
+/// profile. The numbers are the speed, the delay, 1 for the speeds of the C++ code
+/// ([track::TestRigRoadDriver::compiled_quirks]) or 0, the post count, the post
 /// locations and then the times of the calls in order. The result has the format
 /// of [track_rig_data].
 #[no_mangle]
 pub extern "C" fn track_rig_road() -> usize {
     let input = DATA.with_borrow(|data| data.clone());
-    let [speed, delay, posts, rest @ ..] = input.as_slice() else {
+    let [speed, delay, quirks, posts, rest @ ..] = input.as_slice() else {
         return 0;
     };
     if posts.fract() != 0. || *posts < 1. || *posts > rest.len() as f64 {
@@ -140,6 +141,7 @@ pub extern "C" fn track_rig_road() -> usize {
     else {
         return 0;
     };
+    driver.compiled_quirks = *quirks != 0.;
     let mut out = Vec::new();
     for &time in times {
         if driver.synchronize(time).is_none() {

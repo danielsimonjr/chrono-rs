@@ -14,6 +14,12 @@
 //!   unspecified order.
 //! * A road profile whose positions do not increase is rejected.
 //! * A number must be plain decimal text: `inf`, `nan` and letters are rejected.
+//!
+//! Chrono documents the post speed as the rate of change of the displacement, but its
+//! road driver stores the slope of the road, and keeps the last slope of a post that
+//! is off the profile. The road driver here gives the rate of change, which is the
+//! slope times the road speed and zero off the profile.
+//! [TestRigRoadDriver::compiled_quirks] selects the values of the C++ code.
 
 use crate::cubic_spline::CubicSpline;
 
@@ -174,6 +180,9 @@ impl TestRigDataDriver {
 /// `ChTrackTestRigRoadDriver`.
 #[derive(Clone, Debug)]
 pub struct TestRigRoadDriver {
+    /// Report the speeds as the C++ code does: the slope of the road, and the last
+    /// slope for a post off the profile. False by default.
+    pub compiled_quirks: bool,
     road: CubicSpline,
     min: f64,
     max: f64,
@@ -197,6 +206,7 @@ impl TestRigRoadDriver {
         let table = rows(text, 2);
         let (x, z): (Vec<f64>, Vec<f64>) = table.iter().map(|r| (r[0], r[1])).unzip();
         Some(Self {
+            compiled_quirks: false,
             road: CubicSpline::new(&x, &z)?,
             min: *x.first()?,
             max: *x.last()?,
@@ -207,10 +217,9 @@ impl TestRigRoadDriver {
         })
     }
 
-    /// Set the inputs for `time`. The displacements are zero outside the profile.
-    /// A speed keeps its last value until its post is inside the profile again,
-    /// and the throttle is always zero. The driver has ended when every post is
-    /// past the last position of the profile.
+    /// Set the inputs for `time`. The displacements and the speeds are zero outside
+    /// the profile and before the delay, and the throttle is always zero. The driver
+    /// has ended when every post is past the last position of the profile.
     pub fn synchronize(&mut self, time: f64) -> Option<()> {
         if !time.is_finite() {
             return None;
@@ -218,6 +227,9 @@ impl TestRigRoadDriver {
         let inputs = &mut self.inputs;
         inputs.time = time;
         inputs.displacement.fill(0.);
+        if !self.compiled_quirks {
+            inputs.speed.fill(0.);
+        }
         inputs.throttle = 0.;
         if time < self.delay {
             return Some(());
@@ -234,7 +246,11 @@ impl TestRigRoadDriver {
             }
             let [value, slope, _] = self.road.evaluate(x)?;
             inputs.displacement[i] = value;
-            inputs.speed[i] = slope;
+            inputs.speed[i] = if self.compiled_quirks {
+                slope
+            } else {
+                slope * self.speed
+            };
         }
         Some(())
     }

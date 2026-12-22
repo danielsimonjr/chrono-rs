@@ -188,9 +188,10 @@ impl TrackAssemblyDescription {
                 data.number("Stiffness Rotational")?,
                 data.number("Damping Rotational")?,
             ];
-            pair.into_iter()
-                .all(|v| v.is_finite() && v >= 0.)
-                .then_some(pair)
+            if !pair.into_iter().all(|v| v.is_finite() && v >= 0.) {
+                return None;
+            }
+            Some(pair)
         } else {
             None
         };

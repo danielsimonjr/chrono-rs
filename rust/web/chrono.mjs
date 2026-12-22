@@ -1880,11 +1880,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         // Run a ChTrackTestRigRoadDriver on the text of its road profile, with the speed of
         // the road in m/s and the location of each post along the road. The results are
-        // those of trackRigData.
-        trackRigRoad(text, speed, delay, locations, times) {
+        // those of trackRigData. compiledQuirks gives the speeds of the C++ code: the slope
+        // of the road, and the last slope for a post off the profile.
+        trackRigRoad(text, speed, delay, locations, times, { compiledQuirks = false } = {}) {
             check(typeof text === "string" && text.length > 0 && locations.length > 0);
             writeText(wasm, text);
-            writeVectors(wasm, wasm.mesh_values, [speed, delay, locations.length], locations, times);
+            writeVectors(wasm, wasm.mesh_values, [speed, delay, compiledQuirks ? 1 : 0, locations.length], locations, times);
             return rigRows(geometryResult(wasm, wasm.track_rig_road()), locations.length, times.length);
         },
         // Track brake of a Chrono TrackBrakeSimple or TrackBrakeShafts file: the maximum

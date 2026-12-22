@@ -53,7 +53,9 @@ fn drivers_match_the_real_classes() {
                 ))
             } else {
                 let text = data(ROADS[file]);
-                let driver = TestRigRoadDriver::from_text(&text, r[3], &LOCATIONS, r[4]).unwrap();
+                let mut driver =
+                    TestRigRoadDriver::from_text(&text, r[3], &LOCATIONS, r[4]).unwrap();
+                driver.compiled_quirks = true;
                 Driver::Road(Box::new(driver))
             }
         });
@@ -135,14 +137,40 @@ fn road_driver_holds_the_documented_behaviour() {
     assert_eq!(inputs.displacement[2], 0.);
     assert!(!inputs.ended);
     assert_eq!(inputs.throttle, 0.);
-    // A speed keeps its last value when its post leaves the profile.
-    let last = driver.inputs().speed[0];
+    // The speeds are zero when the posts are off the profile.
+    assert!(driver.inputs().speed[0] != 0.);
     driver.synchronize(100.).unwrap();
-    assert_eq!(driver.inputs().speed[0], last);
+    assert_eq!(driver.inputs().speed, [0.; 3]);
     assert!(driver.inputs().ended);
     // The end flag follows the posts: it clears again for an earlier time.
     driver.synchronize(1.).unwrap();
     assert!(!driver.inputs().ended);
+}
+
+/// The speed is the rate of change of the displacement. The C++ code gives the slope of the
+/// road, which is the same number only at a road speed of 1 m/s, and keeps it off the profile.
+#[test]
+fn road_driver_speed_is_the_rate_of_the_displacement() {
+    let road = "0 0\n1 1\n2 0\n3 -1\n4 0\n";
+    let h = 1e-6;
+    for speed in [2.5, -1.5] {
+        let start = if speed > 0. { 0.3 } else { 3.25 };
+        let mut driver = TestRigRoadDriver::from_text(road, speed, &[start], 0.).unwrap();
+        let mut at = |time: f64| {
+            driver.synchronize(time).unwrap();
+            (driver.inputs().displacement[0], driver.inputs().speed[0])
+        };
+        let rate = (at(0.5 + h).0 - at(0.5 - h).0) / (2. * h);
+        assert!((at(0.5).1 - rate).abs() < 1e-8 && rate.abs() > 0.1);
+        assert_eq!(at(100.), (0., 0.));
+        let mut quirk = driver.clone();
+        quirk.compiled_quirks = true;
+        quirk.synchronize(0.5).unwrap();
+        let slope = quirk.inputs().speed[0];
+        assert!((slope * speed - rate).abs() < 1e-8);
+        quirk.synchronize(100.).unwrap();
+        assert_eq!(quirk.inputs().speed[0], slope);
+    }
 }
 
 #[test]

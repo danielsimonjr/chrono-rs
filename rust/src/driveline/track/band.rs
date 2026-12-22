@@ -444,6 +444,9 @@ impl TrackSprocket {
         let entire = TAU / self.teeth as f64;
         let half_base = ((base_width / 2.) / outer_radius).asin();
         let outer_arc = entire - 2. * half_base;
+        if outer_arc.is_nan() || outer_arc < 0. {
+            return None;
+        }
         let unit = |v: [f64; 2]| {
             let l = (v[0] * v[0] + v[1] * v[1]).sqrt();
             if l < f64::MIN_POSITIVE {
@@ -463,7 +466,8 @@ impl TrackSprocket {
             angle2: a2,
             counterclockwise: ccw,
         };
-        let mut pieces = Vec::with_capacity(4 * self.teeth);
+        let mut pieces = Vec::new();
+        pieces.try_reserve_exact(self.teeth.checked_mul(4)?).ok()?;
         for i in 0..self.teeth {
             let ctr = -(i as f64) * entire;
             let radial = [ctr.cos(), ctr.sin()];

@@ -29,7 +29,8 @@ for (const [key, list] of groups) {
     const times = list.map(r => r[head]);
     const result = group === 0
         ? world.trackRigData(await data(INPUTS[first[1]]), posts, first[3], times)
-        : world.trackRigRoad(await data(ROADS[first[1]]), first[3], first[4], LOCATIONS, times);
+        : world.trackRigRoad(await data(ROADS[first[1]]), first[3], first[4], LOCATIONS, times,
+            { compiledQuirks: true });
     assert.equal(result.length, list.length, key);
     list.forEach((r, i) => {
         counts[group]++;
@@ -44,6 +45,17 @@ for (const [key, list] of groups) {
 }
 assert.deepEqual(counts, [160, 192]);
 console.log(`track rig: ${counts} rows, largest relative error ${worst.toExponential(3)}`);
+
+// By default a road driver gives the rate of change of the displacement, and zero off the road.
+{
+    const road = "0 0\n1 1\n2 0\n3 -1\n4 0\n", h = 1e-6;
+    const [a, b, c, off] = world.trackRigRoad(road, 2.5, 0, [0.3], [0.5 - h, 0.5, 0.5 + h, 100]);
+    const [quirk] = world.trackRigRoad(road, 2.5, 0, [0.3], [0.5], { compiledQuirks: true });
+    const rate = (c.numbers[4] - a.numbers[4]) / (2 * h);
+    assert.ok(Math.abs(b.numbers[5] - rate) < 1e-8 && Math.abs(rate) > 0.1);
+    assert.ok(Math.abs(b.numbers[5] - 2.5 * quirk.numbers[5]) < 1e-14);
+    assert.equal(off.numbers[5], 0);
+}
 
 // Rejections.
 for (const text of ["", "a b c\n", "1 inf 3\n", "0 0 0\n0 1 1\n"]) {

@@ -429,6 +429,16 @@ fn assembly_rejects_bad_descriptions_and_parts() {
     ] {
         assert!(TrackAssemblyDescription::from_json(&bad).is_none(), "{bad}");
     }
+    // Bad spring data between the shoes is an error, not a track without springs.
+    let block = r#""RSDA Data": {"Stiffness Rotational": 500, "Damping Rotational": 5}, "#;
+    let shoes = r#""Number Shoes":"#;
+    let with = mutate(&text, shoes, &format!("{block}{shoes}"));
+    let read = TrackAssemblyDescription::from_json(&with).unwrap();
+    assert_eq!(read.shoes.rsda, Some([500., 5.]));
+    for bad in ["-500", "1e999"] {
+        let bad = with.replace("500", bad);
+        assert!(TrackAssemblyDescription::from_json(&bad).is_none(), "{bad}");
+    }
     // A part that is missing, of the wrong layout, or of the wrong kind.
     assert!(description.load(|_| None).is_none());
     // A band chain with the pin sprocket and shoe of the file loads nothing.
