@@ -1,13 +1,18 @@
 //! Wasm exports of the vehicle co-simulation nodes ([crate::vehicle_cosim]).
 //! One instance holds one node, as one MPI rank: a Web Worker owns an
 //! instance and moves the node's frames over a [crate::net] link. The node is
-//! a replay of a recorded single-wheel rig run (`rig_replay`). Input goes
+//! a replay of a recorded single-wheel rig run (`rig_replay`), or computes the
+//! physics of the rig (`cosim_use_rig`) or rigid terrain
+//! (`cosim_use_rigid_terrain`) and compares with the recording. Input goes
 //! through the shared INPUT buffer; output comes back in OUT (`cosim_bytes`).
 use super::geometry::INPUT;
-use crate::vehicle_cosim::replay::{rig_replay, ReplayTire, RigReplayNode, Trace, Traffic};
+use crate::math::Vec3;
+use crate::vehicle_cosim::replay::{
+    rig_replay, traffic_error, Recorder, ReplayTire, RigReplayNode, Trace, Traffic,
+};
 use crate::vehicle_cosim::{
     straight_path, BypassTire, CosimError, DbpRig, DbpRigKind, ImposedSlipActuation, Input,
-    Message, Op, Participant, RigidMeshTire,
+    Message, Op, Participant, RigidMeshTire, RigidTerrain, TerrainNode, TestRig, WheeledMbsNode,
 };
 use std::cell::RefCell;
 
@@ -127,6 +132,79 @@ pub extern "C" fn cosim_replay_open(
     true
 }
 
+/// Give rank 0, before `cosim_initialize`, the physics of
+/// `ChVehicleCosimRigNode` in place of the recorded motion: spindle at
+/// (x, y, z) m above the terrain, total mass in kg, with the drawbar-pull rig
+/// and step size of `cosim_replay_open`. False on another rank, after
+/// initialization or for nonfinite values; the node is then unchanged.
+#[no_mangle]
+pub extern "C" fn cosim_use_rig(x: f64, y: f64, z: f64, total_mass: f64) -> bool {
+    NODE.with_borrow_mut(|n| {
+        let Some((RigReplayNode::Mbs(old), _)) = n else {
+            return false;
+        };
+        if old.node.census().is_some() || !old.traffic.is_empty() {
+            return false;
+        }
+        let Some(rig) = TestRig::new(Vec3::new(x, y, z), total_mass) else {
+            return false;
+        };
+        let Some(mut node) = WheeledMbsNode::new(rig, old.node.step_size) else {
+            return false;
+        };
+        node.dbp = old.node.dbp.clone();
+        if let Some((slot, _)) = n {
+            *slot = RigReplayNode::Rig(Recorder::new(node));
+        }
+        true
+    })
+}
+
+/// Give rank 1, before `cosim_initialize`, the physics of
+/// `ChVehicleCosimTerrainNodeRigid` from the specification text in INPUT (at
+/// most 64 KiB), with patch `length` x `width` m (`SetDimensions`) and the
+/// terrain step size in s; the path stays that of `cosim_replay_open`.
+/// `compiled_quirks` reads "PlainCoulomb" as Hertz, as the C++ does. False on
+/// another rank, after initialization or for an invalid specification; the
+/// node is then unchanged.
+#[no_mangle]
+pub extern "C" fn cosim_use_rigid_terrain(
+    length: f64,
+    width: f64,
+    step_size: f64,
+    compiled_quirks: bool,
+) -> bool {
+    let Some(mut terrain) = INPUT.with_borrow(|b| {
+        let text = std::str::from_utf8(b).ok()?;
+        RigidTerrain::from_json(text, compiled_quirks).ok()
+    }) else {
+        return false;
+    };
+    let positive = |v: f64| v.is_finite() && v > 0.;
+    if !(positive(length) && positive(width) && positive(step_size)) {
+        return false;
+    }
+    terrain.length = length;
+    terrain.width = width;
+    terrain.step_size = step_size;
+    NODE.with_borrow_mut(|n| {
+        let Some((RigReplayNode::Terrain(old), _)) = n else {
+            return false;
+        };
+        if !old.traffic.is_empty() {
+            return false;
+        }
+        let Some(mut node) = TerrainNode::new(terrain, length, width) else {
+            return false;
+        };
+        node.path = old.node.path.clone();
+        if let Some((slot, _)) = n {
+            *slot = RigReplayNode::RigidTerrain(Recorder::new(node));
+        }
+        true
+    })
+}
+
 /// `Initialize` of the open node: 0, or a negative status (-1 mismatch,
 /// -2 census, -3 invalid, -4 phase, -5 no node).
 #[no_mangle]
@@ -230,17 +308,40 @@ pub extern "C" fn cosim_check() -> i64 {
     })
 }
 
+/// Largest difference between the node's traffic and the trace of its rank
+/// for `slot` 0 spindle poses, 1 spindle velocities, 2 terrain forces and
+/// 3 other doubles (see `traffic_error`), or -(1 + k) when call k differs in
+/// kind, peer, tag, type, count or integer data. NaN for an unknown slot or
+/// without a node.
+#[no_mangle]
+pub extern "C" fn cosim_traffic_error(slot: u32) -> f64 {
+    NODE.with_borrow(|n| {
+        let Some((node, want)) = n else {
+            return f64::NAN;
+        };
+        if slot > 3 {
+            return f64::NAN;
+        }
+        match traffic_error(node.traffic(), want) {
+            Ok(e) => e.get(slot as usize).copied().unwrap_or(f64::NAN),
+            Err(k) => -1. - k as f64,
+        }
+    })
+}
+
 /// Filtered slip and drawbar pull of the MBS node's rig, NaN on other ranks.
 #[no_mangle]
 pub extern "C" fn cosim_dbp_filtered(which: u32) -> f64 {
+    let pick = |rig: &DbpRig| {
+        if which == 0 {
+            rig.filtered_slip()
+        } else {
+            rig.filtered_dbp()
+        }
+    };
     NODE.with_borrow(|n| match n {
-        Some((RigReplayNode::Mbs(r), _)) => r.node.dbp.as_ref().map_or(f64::NAN, |rig| {
-            if which == 0 {
-                rig.filtered_slip()
-            } else {
-                rig.filtered_dbp()
-            }
-        }),
+        Some((RigReplayNode::Mbs(r), _)) => r.node.dbp.as_ref().map_or(f64::NAN, pick),
+        Some((RigReplayNode::Rig(r), _)) => r.node.dbp.as_ref().map_or(f64::NAN, pick),
         _ => f64::NAN,
     })
 }

@@ -17605,7 +17605,11 @@ export async function createNetNode(source, config) {
 // `bypassTire: [mass, radius, width]`. A worker drives it with
 // poll/deliver over a net link: sends go out with node.send, receives match
 // messages by source and tag (MPI's rule), the node census is an allGather.
-export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ, bypassTire, ...options } = {}) {
+// `rig: { location: [x, y, z], mass }` gives rank 0 the physics of ChVehicleCosimRigNode,
+// `rigidTerrain: { spec, length, width, stepSize, compiledQuirks }` gives rank 1 that of
+// ChVehicleCosimTerrainNodeRigid (spec: the JSON text); errors() then measures them
+// against the recording.
+export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ, bypassTire, rig, rigidTerrain, ...options } = {}) {
     const wasm = await instantiate(source);
     const {
         actuation = 1, baseVel = 2, slip = 0.25, dbpWindow = 0.02, slipWindow = 0.05, delay = 0.05, ramp = 0.1,
@@ -17620,6 +17624,16 @@ export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ
     check(bypass ? tireJSON === undefined : typeof tireJSON === "string" && typeof tireOBJ === "string" && tireJSON !== "");
     put(new TextEncoder().encode(bypass ? `${trace}\0\0${bypassTire.join(",")}` : `${trace}\0${tireJSON}\0${tireOBJ}`));
     check(wasm.cosim_replay_open(rank, actuation, baseVel, slip, dbpWindow, slipWindow, delay, ramp, height, length, width, pathLength, stepSize));
+    if (rig !== undefined) {
+        const [x, y, z] = rig.location;
+        check(wasm.cosim_use_rig(x, y, z, rig.mass));
+    }
+    if (rigidTerrain !== undefined) {
+        const t = rigidTerrain;
+        check(typeof t.spec === "string");
+        put(new TextEncoder().encode(t.spec));
+        check(wasm.cosim_use_rigid_terrain(t.length, t.width, t.stepSize, t.compiledQuirks === true));
+    }
     const status = code => {
         if (code !== 0) throw Object.assign(new Error(`cosim error ${code}`), { code });
     };
@@ -17650,8 +17664,15 @@ export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ
         },
         /** Calls that match the trace of this rank, or -(1 + first differing call). */
         check: () => Number(wasm.cosim_check()),
+        /** Largest differences from the trace: { pose, velocity, force, other }, or { call } for the first differing call. */
+        errors() {
+            const e = [0, 1, 2, 3].map(k => wasm.cosim_traffic_error(k));
+            if (e[0] < 0) return { call: -1 - e[0] };
+            return { pose: e[0], velocity: e[1], force: e[2], other: e[3] };
+        },
         filteredSlip: () => wasm.cosim_dbp_filtered(0),
         filteredDbp: () => wasm.cosim_dbp_filtered(1),
+        memoryBytes: () => wasm.memory.buffer.byteLength,
     };
 }
 
