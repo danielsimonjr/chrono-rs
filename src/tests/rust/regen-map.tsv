@@ -1,0 +1,626 @@
+# table	generator	options	output file
+# Run: bash src/tests/rust/<generator>.sh BUILD OUT <options>, then compare OUT/<output file> with rust/tests/<table>.
+# archive-free, archive-hinge, archive-multi and archive-restart take the option before BUILD.
+# A line with ? and - has no fresh output: its generator needs a module, a Wasm runtime or a post-processing step that the build ship does not have.
+ancf-cable.csv	ancf-cable		ancf-cable.csv
+apgd-contact.csv	apgd		apgd-contact.csv
+apgd-first.csv	pjacobi-multiple	--apgd-first	cpp.csv
+apgd-history.csv	apgd		apgd-history.csv
+apgd-mixed-wall.csv	pjacobi-multiple	--apgd-mixed-wall	cpp.csv
+apgd-mixed.csv	pjacobi-multiple	--apgd-mixed	cpp.csv
+apgd-multiple.csv	pjacobi-multiple	--apgd	cpp.csv
+apgd-rigid-resistance.csv	apgd-rigid	--resistance	cpp.csv
+apgd-rigid.csv	apgd-rigid		cpp.csv
+apgd-stack-custom.csv	pjacobi-stack	--apgd-custom	cpp.csv
+apgd-stack.csv	pjacobi-stack	--apgd	cpp.csv
+apgd.csv	apgd		apgd.csv
+archive-anchor-restart.csv	archive-anchor-restart		corrected.csv
+archive-anchor.csv	archive-anchor		cpp.csv
+archive-angle.csv	archive-angle		cpp.csv
+archive-auxref.csv	archive-hinge	--auxref	cpp.csv
+archive-binary.csv	archive-binary		cpp.csv
+archive-chain.csv	archive-multi	--chain	cpp.csv
+archive-frames.csv	archive-frames		cpp.csv
+archive-free.csv	archive-free		cpp.csv
+archive-hinge.csv	archive-hinge		cpp.csv
+archive-loads.csv	archive-hinge	--loads	cpp.csv
+archive-lock.csv	archive-hinge	--lock	cpp.csv
+archive-marker.csv	archive-hinge	--marker	cpp.csv
+archive-math.csv	archive-math		cpp.csv
+archive-moving.csv	archive-free	--moving	cpp.csv
+archive-multi.csv	archive-multi		cpp.csv
+archive-orbit.csv	archive-orbit		cpp.csv
+archive-pjacobi.csv	archive-pjacobi		cpp.csv
+archive-profiles.csv	archive-profiles		cpp.csv
+archive-psor.csv	archive-multi	--psor	cpp.csv
+archive-restart.csv	archive-restart		corrected.csv
+archive-revolute.csv	archive-hinge	--revolute	cpp.csv
+archive-slider.csv	archive-hinge	--slider	cpp.csv
+archive-smc.csv	archive-hinge	--smc	cpp.csv
+archive-spherical.csv	archive-hinge	--spherical	cpp.csv
+archive-spring.csv	archive-hinge	--spring	cpp.csv
+archive-tilted.csv	archive-hinge	--tilted	cpp.csv
+archive-torque.csv	archive-hinge	--torque	cpp.csv
+archive-tsda.csv	archive-hinge	--tsda	cpp.csv
+archive-xml.csv	archive-xml		cpp.csv
+assembly-analysis.csv	slider-assembly	--assembly	assembly-analysis.csv
+asset-instances.csv	asset-instances		cpp.csv
+asset-tree.csv	asset-tree		cpp.csv
+automatic-static.csv	automatic-static		automatic-static.csv
+beam-inertia.csv	beam-spin		beam-inertia.csv
+beam-sections.csv	beam-sections		beam-sections.csv
+beam-spin.csv	beam-spin		beam-spin.csv
+beam-transient.csv	beam-transient		beam-transient.csv
+binding-pendulum.csv	binding-pendulum		binding-pendulum.csv
+blender-contacts.csv	blender-contacts		blender-contacts.csv
+blender-deform.csv	blender-deform		blender-deform.csv
+blender-export.csv	blender-export		cpp.csv
+blender-links.csv	blender-links		blender-links.csv
+blender-list.csv	blender-list		blender-list.csv
+blender-maps.csv	blender-maps		blender-maps.csv
+blender-scene.csv	blender-scene		blender-scene.csv
+body-applied.csv	body-applied		cpp.csv
+body-mesh-load.csv	body-mesh-load		cpp.csv
+bullet-queries.csv	bullet-queries		bullet-queries.csv
+cascade-inertia.csv	cascade-step	?	-
+cascade-step.csv	cascade-step	?	-
+cascade-tessellation.csv	cascade-step	?	-
+cascade-trim.csv	nurbs-trim	?	-
+collision-bounds.csv	collision-bounds		collision-bounds.csv
+collision-proximities.csv	collision-proximities		collision-proximities.csv
+connected-wavefront.csv	connected-wavefront		connected-wavefront.csv
+controller-loop.csv	controller-loop		cpp.csv
+controller-steering.csv	controller-steering		cpp.csv
+core-analysis.csv	core-analysis		cpp.csv
+core-angles.csv	core-angles		cpp.csv
+core-archive.csv	core-archive		cpp.csv
+core-basis.csv	core-basis		cpp.csv
+core-basis3.csv	core-basis3		cpp.csv
+core-bezier.csv	core-bezier		cpp.csv
+core-bspline.csv	core-bspline		cpp.csv
+core-calculus.csv	core-calculus		cpp.csv
+core-cam.csv	core-cam		cpp.csv
+core-casting.csv	core-casting		cpp.csv
+core-checkpoint.csv	core-checkpoint		cpp.csv
+core-coordsys.csv	core-coordsys		cpp.csv
+core-cubic-live.csv	core-cubic-live		cpp.csv
+core-cubic.csv	core-cubic		cpp.csv
+core-data-path.csv	core-data-path		core-data-path.csv
+core-data-samples.csv	core-data-path		core-data-samples.csv
+core-delaunay.csv	core-delaunay		core-delaunay.csv
+core-edits.csv	core-edits		cpp.csv
+core-eigen.csv	core-eigen		cpp.csv
+core-factory-samples.csv	core-factory		sample.csv
+core-factory.csv	core-factory		cpp.csv
+core-frame.csv	core-frame		cpp.csv
+core-function.csv	core-function		cpp.csv
+core-gauss.csv	core-gauss		cpp.csv
+core-inertia.csv	core-inertia		cpp.csv
+core-integral.csv	core-integral		cpp.csv
+core-jerk.csv	core-jerk		cpp.csv
+core-lambda.csv	core-lambda		cpp.csv
+core-line.csv	core-line		cpp.csv
+core-mapped.csv	core-mapped		cpp.csv
+core-matrix-single.csv	core-matrix-single		cpp.csv
+core-matrix.csv	core-matrix		cpp.csv
+core-matrix33-raw.csv	core-matrix33-raw		cpp.csv
+core-matrix33.csv	core-matrix33		cpp.csv
+core-mbd-products.csv	core-mbd-products		cpp.csv
+core-mbd.csv	core-mbd		cpp.csv
+core-members.csv	core-members		core-members.csv
+core-moving.csv	core-moving		cpp.csv
+core-nurbs.csv	core-nurbs		cpp.csv
+core-operator.csv	core-operator		cpp.csv
+core-orientation.csv	core-orientation		cpp.csv
+core-path.csv	core-path		cpp.csv
+core-planar.csv	core-planar		core-planar.csv
+core-position.csv	core-position		cpp.csv
+core-profile.csv	core-profile		cpp.csv
+core-quadrature-points.csv	core-quadrature-values		points.csv
+core-quadrature-report.csv	core-quadrature	?	-
+core-quadrature-values.csv	core-quadrature-values		values.csv
+core-quadrature.csv	core-quadrature		cpp.csv
+core-quaternion-constants.csv	core-quaternion-ops		core-quaternion-constants.csv
+core-quaternion-ops.csv	core-quaternion-ops		cpp.csv
+core-quaternion.csv	core-quaternion		cpp.csv
+core-random-parameters.csv	core-random-parameters		cpp.csv
+core-random.csv	core-random		cpp.csv
+core-rebind-defaults.csv	core-rebind		core-rebind-defaults.csv
+core-rebind.csv	core-rebind		core-rebind.csv
+core-rotation-rates.csv	core-rotation-rates		cpp.csv
+core-rotation.csv	core-rotation		cpp.csv
+core-scalar.csv	core-scalar		cpp.csv
+core-sequence-live.csv	core-sequence-live		cpp.csv
+core-sequence-splice.csv	core-sequence-splice		cpp.csv
+core-sequence.csv	core-sequence		cpp.csv
+core-setpoint.csv	core-setpoint		cpp.csv
+core-single-frames.csv	core-single-frames		cpp.csv
+core-single.csv	core-single		cpp.csv
+core-sparse-archive.csv	core-sparse-archive		cpp.csv
+core-sparsity.csv	core-sparsity		cpp.csv
+core-squad.csv	core-squad		cpp.csv
+core-state.csv	core-state		core-state.csv
+core-stream.csv	core-stream		cpp.csv
+core-surface.csv	core-surface		cpp.csv
+core-tensor-ops.csv	core-tensor-ops		cpp.csv
+core-tensor.csv	core-tensor		cpp.csv
+core-timer.csv	core-timer		cpp.csv
+core-triangle.csv	core-triangle		core-triangle.csv
+core-values.csv	core-values		cpp.csv
+core-vector3.csv	core-vector3		core-vector3.csv
+cosserat-inertia.csv	cosserat-section		cosserat-inertia.csv
+cosserat-mesh.csv	cosserat-section		cosserat-mesh.csv
+cosserat-plastic.csv	cosserat-section		cosserat-plastic.csv
+cosserat-section.csv	cosserat-section		cosserat-section.csv
+coupling-buoyancy.csv	coupling-buoyancy		coupling-buoyancy.csv
+coupling-implicit.csv	coupling-buoyancy		coupling-implicit.csv
+coupling-map.csv	coupling-buoyancy		coupling-map.csv
+curve-distance.csv	curve-distance		cpp.csv
+curve-segment.csv	curve-segment		cpp.csv
+dem-mesh-rolling.csv	dem-mesh-rolling	?	-
+dem-mesh-seam.csv	dem-mesh-rolling	?	-
+direct-diagnostics.csv	direct-diagnostics		cpp.csv
+distance-constraints.csv	distance-constraints		distance-constraints.csv
+distance-descriptor.csv	distance-constraints	--descriptor	distance-descriptor.csv
+distance-links.csv	distance-constraints	--links	distance-links.csv
+distance-projected.csv	distance-constraints	--projected	distance-projected.csv
+distance-solve.csv	distance-constraints	--solve	distance-solve.csv
+emitter-collector.csv	emitter-collector		emitter-collector.csv
+emitter-detector.csv	mixed-emitter		detector.csv
+euler-beam-offset.csv	euler-beam		euler-beam-offset.csv
+euler-beam-rayleigh.csv	euler-beam		euler-beam-rayleigh.csv
+euler-beam-sections.csv	euler-beam		euler-beam-sections.csv
+euler-beam-tangent.csv	euler-beam		euler-beam-tangent.csv
+euler-beam.csv	euler-beam		euler-beam.csv
+euler-frame.csv	euler-frame		euler-frame.csv
+euler-hinge.csv	euler-frame		euler-hinge.csv
+euler-pivot.csv	euler-frame		euler-pivot.csv
+euler-spring.csv	euler-frame		euler-spring.csv
+euler-stiff.csv	euler-frame		euler-stiff.csv
+euler-support.csv	euler-frame		euler-support.csv
+euler-winding.csv	euler-frame		euler-winding.csv
+exchange-path-samples.csv	exchange-text		path-samples.csv
+explicit-archive.csv	explicit-archive		explicit-archive.csv
+explicit-slider-bias.csv	slider-assembly	--explicit	explicit-slider-bias.csv
+explicit-slider.csv	slider-assembly	--explicit	explicit-slider.csv
+fea-bar-fixed-velocity.csv	fea-bar-fixed-velocity		cpp.csv
+fea-bullet-array.csv	fea-bullet-history		array.csv
+fea-bullet-bounce.csv	fea-bullet		bounce.csv
+fea-bullet-cohesive.csv	fea-bullet-cohesive		cpp.csv
+fea-bullet-compliant.csv	fea-bullet-compliant		cpp.csv
+fea-bullet-history.csv	fea-bullet-history		cpp.csv
+fea-bullet-mobile-bounce.csv	fea-bullet-rigid		mobile-bounce.csv
+fea-bullet-mobile-compound.csv	fea-bullet-rigid		mobile-compound.csv
+fea-bullet-mobile-envelope.csv	fea-bullet-rigid		mobile-envelope.csv
+fea-bullet-mobile-materials.csv	fea-bullet-mobile-patches		materials.csv
+fea-bullet-mobile-patches.csv	fea-bullet-mobile-patches		cpp.csv
+fea-bullet-mobile-self.csv	fea-bullet-mobile-patches		self.csv
+fea-bullet-mobile.csv	fea-bullet-rigid		mobile.csv
+fea-bullet-multiple-compound.csv	fea-bullet-multiple		compound.csv
+fea-bullet-multiple-materials.csv	fea-bullet-multiple		materials.csv
+fea-bullet-multiple-self.csv	fea-bullet-multiple		self.csv
+fea-bullet-multiple.csv	fea-bullet-multiple		cpp.csv
+fea-bullet-patches.csv	fea-bullet		patches.csv
+fea-bullet-rebound.csv	fea-bullet		rebound.csv
+fea-bullet-resistance.csv	fea-bullet-resistance		cpp.csv
+fea-bullet-reuse.csv	fea-bullet-reuse		cpp.csv
+fea-bullet-rigid.csv	fea-bullet-rigid		cpp.csv
+fea-bullet-seam.csv	fea-bullet		seam.csv
+fea-bullet-stack-cohesion.csv	fea-bullet-stack		cohesion.csv
+fea-bullet-stack-compliance.csv	fea-bullet-stack		compliance.csv
+fea-bullet-stack-compound.csv	fea-bullet-stack		compound.csv
+fea-bullet-stack-compounds.csv	fea-bullet-stack		compounds.csv
+fea-bullet-stack-face-live.csv	fea-bullet-stack		face-live.csv
+fea-bullet-stack-face-margins.csv	fea-bullet-stack		face-margins.csv
+fea-bullet-stack-face-materials.csv	fea-bullet-stack		face-materials.csv
+fea-bullet-stack-faces.csv	fea-bullet-stack		faces.csv
+fea-bullet-stack-filtered.csv	fea-bullet-stack		filtered.csv
+fea-bullet-stack-fixed.csv	fea-bullet-stack		fixed.csv
+fea-bullet-stack-kinematic.csv	fea-bullet-stack		kinematic.csv
+fea-bullet-stack-linked.csv	fea-bullet-stack		linked.csv
+fea-bullet-stack-live-mass.csv	fea-bullet-stack		live-mass.csv
+fea-bullet-stack-live.csv	fea-bullet-stack		live.csv
+fea-bullet-stack-margins.csv	fea-bullet-stack		margins.csv
+fea-bullet-stack-pin.csv	fea-bullet-stack		pin.csv
+fea-bullet-stack-point-mass.csv	fea-bullet-stack		point-mass.csv
+fea-bullet-stack-position.csv	fea-bullet-stack		position.csv
+fea-bullet-stack-relax.csv	fea-bullet-stack		relax.csv
+fea-bullet-stack-resistance-linked.csv	fea-bullet-stack		resistance-linked.csv
+fea-bullet-stack-resistance.csv	fea-bullet-stack		resistance.csv
+fea-bullet-stack-retain.csv	fea-bullet-stack		retain.csv
+fea-bullet-stack-rotating.csv	fea-bullet-stack		rotating.csv
+fea-bullet-stack-seam-margins.csv	fea-bullet-stack		seam-margins.csv
+fea-bullet-stack-seam.csv	fea-bullet-stack		seam.csv
+fea-bullet-stack-self.csv	fea-bullet-stack		self.csv
+fea-bullet-stack-three.csv	fea-bullet-stack		three.csv
+fea-bullet-stack-velocity.csv	fea-bullet-stack		velocity.csv
+fea-bullet-stack.csv	fea-bullet-stack		cpp.csv
+fea-bullet-twist.csv	fea-bullet-twist		cpp.csv
+fea-bullet.csv	fea-bullet		cpp.csv
+fea-dynamic-bodies.csv	fea-dynamic-bodies		cpp.csv
+fea-dynamic-body.csv	fea-dynamic-body		cpp.csv
+fea-dynamic-face.csv	fea-dynamic-face		cpp.csv
+fea-dynamic-links.csv	fea-dynamic-links		cpp.csv
+fea-edge-radii.csv	fea-edge	--radii	cpp.csv
+fea-edge-rebound.csv	fea-edge	--rebound	cpp.csv
+fea-edge.csv	fea-edge		cpp.csv
+fea-envelope.csv	fea-bullet		envelope.csv
+fea-explicit.csv	fea-explicit		cpp.csv
+fea-gravity.csv	fea-gravity		cpp.csv
+fea-hexa-ancf-material.csv	fea-hexa-corot		hexa-ancf-material.csv
+fea-hexa20-mesh.csv	fea-hexa-corot		hexa20-mesh.csv
+fea-hexa20.csv	fea-hexa-corot		hexa20.csv
+fea-hexa8-mesh.csv	fea-hexa-corot		hexa8-mesh.csv
+fea-hexa8.csv	fea-hexa-corot		hexa8.csv
+fea-manifold.csv	fea-bullet		manifold.csv
+fea-materials.csv	fea-mixed	--materials	cpp.csv
+fea-mixed-radii.csv	fea-mixed	--radii	cpp.csv
+fea-mixed-rebound.csv	fea-mixed	--rebound	cpp.csv
+fea-mixed.csv	fea-mixed		cpp.csv
+fea-node-face.csv	fea-node-face		cpp.csv
+fea-node-rebound.csv	fea-node-face	--rebound	cpp.csv
+fea-plane.csv	fea-plane		cpp.csv
+fea-projected.csv	fea-projected		cpp.csv
+fea-rebound.csv	fea-plane	--rebound	cpp.csv
+fea-seam.csv	fea-seam		cpp.csv
+fea-smc-face.csv	fea-smc-face		cpp.csv
+fea-smc-laws.csv	fea-smc-laws		cpp.csv
+fea-smc-linked.csv	fea-smc-linked		cpp.csv
+fea-smc.csv	fea-smc		cpp.csv
+fea-spring.csv	fea-spring		cpp.csv
+fea-static-bodies.csv	fea-static-bodies		cpp.csv
+fea-static-body.csv	fea-static-body		cpp.csv
+fea-static-face.csv	fea-static-face		cpp.csv
+fea-static-frame.csv	fea-static-frame		cpp.csv
+fea-static-links.csv	fea-static-links		cpp.csv
+fea-surface-pair.csv	fea-surface-pair		cpp.csv
+fea-tetra-correction.csv	fea-tetra-static	--correction	cpp.csv
+fea-tetra-damped.csv	fea-tetra-implicit	--damped	cpp.csv
+fea-tetra-implicit.csv	fea-tetra-implicit		cpp.csv
+fea-tetra-relax.csv	fea-tetra-relax		cpp.csv
+fea-tetra-static.csv	fea-tetra-static		cpp.csv
+fea-tetra-step.csv	fea-tetra-step		cpp.csv
+fea-triangle.csv	fea-plane	--triangle	cpp.csv
+field-boundary.csv	field-boundary	?	-
+field-curved.csv	field-curved		field-curved.csv
+field-electrostatics.csv	field-electrostatics		field-electrostatics.csv
+field-plasticity.csv	field-plasticity		field-plasticity.csv
+field-thermal.csv	field-thermal		field-thermal.csv
+field-thermoelastic.csv	field-thermoelastic		field-thermoelastic.csv
+fluid-piston.csv	fluid-piston		fluid-piston.csv
+fluid-tank.csv	fluid-piston	--tank	fluid-tank.csv
+fmi-drive.csv	fmi-drive	?	-
+fmi-vehicle.csv	fmi-drive	?	-
+hht-archive.csv	hht-archive		hht-archive.csv
+hht-checkpoint.csv	slider-assembly	--checkpoint	hht-checkpoint.csv
+hht-frames.csv	slider-assembly	--hht-frames	hht-frames.csv
+hydraulic-applied.csv	hydraulic-applied		cpp.csv
+hydraulic-arm.csv	hydraulic-arm		cpp.csv
+hydraulic-crane-linearized.csv	hydraulic-crane-linearized		cpp.csv
+hydraulic-crane-markers.csv	hydraulic-crane-markers		cpp.csv
+hydraulic-crane.csv	hydraulic-crane		cpp.csv
+hydraulic-implicit.csv	hydraulic-implicit		cpp.csv
+hydraulic-linearized.csv	hydraulic-linearized		cpp.csv
+hydraulic-qr.csv	hydraulic-qr		cpp.csv
+hydraulic-rack.csv	hydraulic-rack		cpp.csv
+iga-beam.csv	iga-beam		iga-beam.csv
+iga-curve.csv	iga-motion		iga-curve.csv
+iga-krm.csv	iga-beam		iga-krm.csv
+iga-motion.csv	iga-motion		iga-motion.csv
+iga-project.csv	iga-motion		iga-project.csv
+iga-sections.csv	iga-motion		iga-sections.csv
+iga-supports.csv	iga-motion		iga-supports.csv
+implicit-archive.csv	implicit-archive		implicit-archive.csv
+incremental-static.csv	static-analysis	--incremental	incremental-static.csv
+irrlicht-glyphs.csv	irrlicht-glyphs	?	-
+irrlicht-line.csv	irrlicht-line	?	-
+irrlicht-mesh.csv	irrlicht-mesh	?	-
+irrlicht-paths.csv	irrlicht-paths		cpp.csv
+irrlicht-surface.csv	irrlicht-surface	?	-
+irrlicht-window.csv	irrlicht-window	?	-
+joint-driven-loop.csv	joint-driven-loop		cpp.csv
+joint-limited-loop.csv	joint-driven-loop	--limited	cpp.csv
+joint-loop.csv	joint-loop		joint-loop.csv
+joint-power.csv	joint-power		cpp.csv
+joint-prismatic-limits.csv	joint-prismatic-limits		cpp.csv
+joint-prismatic.csv	joint-prismatic		cpp.csv
+joint-slider-loop.csv	joint-loop		joint-slider-loop.csv
+joint-universal.csv	joint-universal		cpp.csv
+lidar-occlusion.csv	lidar-occlusion	?	-
+lidar-window.csv	lidar-window		lidar-window.csv
+line-bezier.csv	line-bezier		line-bezier.csv
+line-poly.csv	line-poly		line-poly.csv
+link-force-prismatic.csv	link-force-prismatic		cpp.csv
+link-force.csv	link-force		cpp.csv
+lumped-history.csv	lumped		lumped-history.csv
+lumped-psor.csv	lumped		lumped-psor.csv
+lumped-scalar.csv	lumped		lumped-scalar.csv
+lumped.csv	lumped		lumped.csv
+m113-components.csv	m113-components		cpp.csv
+mesh-balance.csv	mesh-balance		cpp.csv
+mesh-bb-history.csv	mesh-bb-trace		history.csv
+mesh-bb-trace.csv	mesh-bb-trace		cpp.csv
+mesh-bullet-hull.csv	mesh-bullet-hull		mesh-bullet-hull.csv
+mesh-callback.csv	mesh-filter	--edit	mesh-callback.csv
+mesh-channel-split.csv	mesh-channel-split		mesh-channel-split.csv
+mesh-channels.csv	mesh-channels		mesh-channels.csv
+mesh-connected.csv	mesh-connected		mesh-connected.csv
+mesh-debug.csv	mesh-manifolds	--debug	mesh-debug.csv
+mesh-direct-rounded.csv	mesh-direct-rounded		rounded.csv
+mesh-direct-special.csv	mesh-direct-special		special.csv
+mesh-edit.csv	mesh-edit	?	-
+mesh-filter.csv	mesh-filter		mesh-filter.csv
+mesh-free-seam.csv	mesh-free-slide		mesh-free-seam.csv
+mesh-free-slide.csv	mesh-free-slide		mesh-free-slide.csv
+mesh-grazing.csv	mesh-grazing		cpp.csv
+mesh-group.csv	mesh-group		mesh-group.csv
+mesh-hull.csv	mesh-hull		mesh-hull.csv
+mesh-impact.csv	mesh-impact		mesh-impact.csv
+mesh-import.csv	mesh-import	?	-
+mesh-manifolds.csv	mesh-manifolds		mesh-manifolds.csv
+mesh-mixed-boxes.csv	mesh-mixed-direct		boxes-anchors.csv
+mesh-mixed-cylinders.csv	mesh-mixed-direct		cylinders-anchors.csv
+mesh-mixed-direct.csv	mesh-mixed-direct		direct-anchors.csv
+mesh-mixed-jump.csv	mesh-mixed-direct		jump-anchors.csv
+mesh-mixed-repeat.csv	mesh-mixed-repeat		mixed.csv
+mesh-power-group.csv	mesh-power-group		cpp.csv
+mesh-power.csv	mesh-power		cpp.csv
+mesh-primitive-order.csv	mesh-primitive-order		order.csv
+mesh-primitive-repeat.csv	mesh-primitive-repeat		repeat.csv
+mesh-ray.csv	mesh-ray		mesh-ray.csv
+mesh-refine.csv	mesh-refine		mesh-refine.csv
+mesh-repair.csv	mesh-repair		mesh-repair.csv
+mesh-response.csv	mesh-response		mesh-response.csv
+mesh-rounded-drop-cohesive.csv	mesh-rounded-drop	--cohesive	summary.csv (python3 src/tests/rust/mesh-rounded-drop.py OUT --fixture OUT/summary.csv)
+mesh-rounded-drop-compliant.csv	mesh-rounded-drop	--compliant	summary.csv (python3 src/tests/rust/mesh-rounded-drop.py OUT --fixture OUT/summary.csv)
+mesh-rounded-drop-filtered.csv	mesh-rounded-drop	--filtered	summary.csv (python3 src/tests/rust/mesh-rounded-drop.py OUT --fixture OUT/summary.csv)
+mesh-rounded-drop-mixed-resistance.csv	mesh-rounded-drop	--mixed-resistance	summary.csv (python3 src/tests/rust/mesh-rounded-drop.py OUT --fixture OUT/summary.csv)
+mesh-rounded-drop-mobile.csv	mesh-rounded-drop	--mobile	summary.csv (python3 src/tests/rust/mesh-rounded-drop.py OUT --fixture OUT/summary.csv)
+mesh-rounded-drop-resistance.csv	mesh-rounded-drop	--resistance	summary.csv (python3 src/tests/rust/mesh-rounded-drop.py OUT --fixture OUT/summary.csv)
+mesh-rounded-drop.csv	mesh-rounded-drop		summary.csv (python3 src/tests/rust/mesh-rounded-drop.py OUT --fixture OUT/summary.csv)
+mesh-rounded-repeat.csv	mesh-rounded-repeat		rounded.csv
+mesh-slide-release.csv	mesh-slide-release		mesh-slide-release.csv
+mesh-sweep.csv	mesh-sweep		mesh-sweep.csv
+mesh-torque.csv	mesh-torque		cpp.csv
+mesh-vehicle-edge.csv	mesh-vehicle-impact	--edge	cpp.csv
+mesh-vehicle-impact.csv	mesh-vehicle-impact		cpp.csv
+mesh-vehicle-surfaces.csv	mesh-vehicles		surfaces.csv
+mesh-vehicle-wedge.csv	mesh-vehicle-impact	--wedge	cpp.csv
+mesh-vehicles.csv	mesh-vehicles		cpp.csv
+mesh-vertex-flat-resistance.csv	mesh-vertex-spin	--resistance	mesh-vertex-flat-resistance.csv
+mesh-vertex-flat.csv	mesh-vertex-spin		mesh-vertex-flat.csv
+mesh-vertex-resistance.csv	mesh-vertex-spin	--resistance	mesh-vertex-resistance.csv
+mesh-vertex-spin.csv	mesh-vertex-spin		mesh-vertex-spin.csv
+mixed-emitter.csv	mixed-emitter		cpp.csv
+modal-ffrf.csv	modal-ffrf		cpp.csv
+modal-slew.csv	modal-slew		cpp.csv
+motor-linear.csv	motor-linear		cpp.csv
+moving-emitter.csv	moving-emitter		cpp.csv
+multicore-assembly.csv	multicore-assembly	?	-
+multicore-balls.csv	multicore-balls	?	-
+multicore-bin.csv	multicore-bin	?	-
+multicore-contact.csv	multicore-contact	?	-
+multicore-inertia.csv	multicore-inertia	?	-
+multicore-matrix.csv	multicore-matrix	?	-
+multicore-mixed.csv	multicore-rectangular	?	-
+multicore-rectangular.csv	multicore-rectangular	?	-
+multicore-resistance.csv	multicore-resistance	?	-
+multicore-svd.csv	multicore-svd	?	-
+mumps-engine.csv	mumps-engine	?	-
+mumps-ordered.csv	mumps-ordered	?	-
+newmark-archive.csv	newmark-archive		newmark-archive.csv
+newmark-linear.csv	newmark-archive		newmark-linear.csv
+newmark-slider.csv	slider-control	--newmark	newmark-slider.csv
+nurbs-adaptive.csv	nurbs-adaptive		nurbs-adaptive.csv
+nurbs-archive.csv	nurbs-archive		nurbs-archive.csv
+nurbs-elevate.csv	nurbs-elevate		cpp.csv
+nurbs-projection.csv	nurbs-projection		cpp.csv
+nurbs-split.csv	nurbs-split		cpp.csv
+nurbs-trim.csv	nurbs-trim		cpp.csv
+pardiso-direct.csv	pardiso-direct	?	-
+parser-adams.csv	parser-adams		cpp.csv
+parser-cable-motion.csv	parser-cable	?	-
+parser-cable-spatial.csv	parser-cable	?	-
+parser-cable.csv	parser-cable	?	-
+parser-opensim.csv	parser-opensim		cpp.csv
+parser-yaml.csv	parser-yaml	?	-
+peri-fracture.csv	peri-fracture		peri-fracture.csv
+peri-fragments.csv	peri-fragments		peri-fragments.csv
+pjacobi-boxed.csv	pjacobi		boxed.csv
+pjacobi-contact.csv	pjacobi-contact		cpp.csv
+pjacobi-custom.csv	pjacobi-multiple	--custom	cpp.csv
+pjacobi-early.csv	pjacobi-multiple	--early	cpp.csv
+pjacobi-mixed-wall.csv	pjacobi-multiple	--mixed-wall	cpp.csv
+pjacobi-mixed.csv	pjacobi-multiple	--mixed	cpp.csv
+pjacobi-multiple.csv	pjacobi-multiple		cpp.csv
+pjacobi-resistance.csv	pjacobi-resistance		cpp.csv
+pjacobi-rigid-resistance.csv	pjacobi-rigid	--resistance	cpp.csv
+pjacobi-rigid.csv	pjacobi-rigid		cpp.csv
+pjacobi-stack.csv	pjacobi-stack		cpp.csv
+pjacobi.csv	pjacobi		cpp.csv
+planar-hull.csv	core-planar		planar-hull.csv
+primitive-debug.csv	primitive-debug		primitive-debug.csv
+primitive-ray.csv	primitive-ray		primitive-ray.csv
+profile-cursor.csv	profile	?	-
+profile.csv	profile	?	-
+projected-slider.csv	slider-assembly	--projected	projected-slider.csv
+psor-boxed.csv	pjacobi	--psor	boxed.csv
+psor-contact.csv	pjacobi-contact	--psor	cpp.csv
+psor-mixed-wall.csv	pjacobi-multiple	--psor-mixed-wall	cpp.csv
+psor-mixed.csv	pjacobi-multiple	--psor-mixed	cpp.csv
+psor-multiple.csv	pjacobi-multiple	--psor	cpp.csv
+psor-resistance.csv	pjacobi-resistance	--psor	cpp.csv
+psor-scalar.csv	pjacobi	--psor	cpp.csv
+psor-stack-custom.csv	pjacobi-stack	--psor-custom	cpp.csv
+psor-stack.csv	pjacobi-stack	--psor	cpp.csv
+quadric-solids.csv	quadric-solids		quadric-solids.csv
+rheonomic-static.csv	static-analysis	--rheonomic	rheonomic-static.csv
+robot-arm.csv	robot-arm		cpp.csv
+robot-gravity.csv	robot-gravity	?	-
+robot-joints.csv	robot-joints		cpp.csv
+robot-numerical.csv	robot-numerical		cpp.csv
+robot-pose.csv	robot-pose		cpp.csv
+robot-reversal.csv	robot-reversal		cpp.csv
+robot-scara.csv	robot-scara		cpp.csv
+robot-spherical.csv	robot-spherical		cpp.csv
+robot-torque.csv	robot-torque	?	-
+ros-imu.csv	ros-imu	?	-
+ros-vehicle.csv	ros-vehicle	?	-
+rotating-mesh-sweep.csv	rotating-mesh-sweep		rotating-mesh-sweep.csv
+rotating-sweep.csv	rotating-sweep		rotating-sweep.csv
+rounded-solids.csv	rounded-solids		rounded-solids.csv
+scalar-cohesion.csv	nsc-cohesion		contacts.csv
+scalar-compliance.csv	nsc-compliance	- --scalar	contacts.csv without the rows whose first field is exact (needs the Wasm runtime)
+scalar-mixed.csv	nsc-mixed	- --scalar	contacts.csv without the rows whose first field is exact (needs the Wasm runtime)
+sequence-edit.csv	sequence-edit		cpp.csv
+sequence-fillet.csv	sequence-edit		fillet.csv
+sequence-motion.csv	sequence-motion		cpp.csv
+sequence-operator.csv	sequence-edit		operator.csv
+sequence-splice.csv	sequence-splice		cpp.csv
+sequence-xyz.csv	sequence-xyz		cpp.csv
+shaft-body.csv	shaft-body		cpp.csv
+shaft-branch.csv	shaft-branch		cpp.csv
+shaft-chain.csv	shaft-chain		cpp.csv
+shaft-clutch.csv	shaft-clutch		cpp.csv
+shaft-coupled-sweep.csv	shaft-coupled-sweep		cpp.csv
+shaft-drive.csv	shaft-drive		cpp.csv
+shaft-gear.csv	shaft-gear		cpp.csv
+shaft-gearbox.csv	shaft-gearbox		cpp.csv
+shaft-motion.csv	shaft-motion		cpp.csv
+shaft-phase.csv	shaft-phase		cpp.csv
+shaft-power.csv	shaft-power		cpp.csv
+shaft-speed-reference.csv	shaft-speed-reference		cpp.csv
+shaft-sweep.csv	shaft-sweep		cpp.csv
+shaft-torque.csv	shaft-torque		cpp.csv
+shell-box-flat-seam.csv	shell-cylinder-pair	--box	cpp.csv
+shell-box-impact.csv	shell-cylinder-pair	--box-impact	cpp.csv
+shell-box-tilted-seam.csv	shell-cylinder-pair	--box-tilted	cpp.csv
+shell-box.csv	shell-rigid-mesh	--box	cpp.csv
+shell-capsule-seam.csv	shell-cylinder-pair	--capsule	cpp.csv
+shell-capsule.csv	shell-rigid-mesh	--capsule	cpp.csv
+shell-combined.csv	shell-self-contact	--combined	cpp.csv
+shell-contact-materials.csv	shell-self-contact	--materials	cpp.csv
+shell-contact-pair.csv	shell-self-contact	--pair	cpp.csv
+shell-contact.csv	shell-contact		shell-contact.csv
+shell-cylinder-cap.csv	shell-rigid-mesh	--cylinder-cap	cpp.csv
+shell-cylinder-impact.csv	shell-cylinder-pair	--impact	cpp.csv
+shell-cylinder-pair.csv	shell-cylinder-pair		cpp.csv
+shell-cylinder-side.csv	shell-rigid-mesh	--cylinder-side	cpp.csv
+shell-cylinder-tip.csv	shell-rigid-mesh	--cylinder-tip	cpp.csv
+shell-cylinder-two.csv	shell-cylinder-pair	--two	cpp.csv
+shell-cylinder.csv	shell-rigid-mesh	--cylinder	cpp.csv
+shell-filtered-reverse.csv	shell-self-contact	--filtered-reverse	cpp.csv
+shell-filtered.csv	shell-self-contact	--filtered	cpp.csv
+shell-group-forces.csv	shell-self-contact	--group	forces.csv
+shell-group-reverse-forces.csv	shell-self-contact	--group-reverse	forces.csv
+shell-group-reverse.csv	shell-self-contact	--group-reverse	cpp.csv
+shell-group.csv	shell-self-contact	--group	cpp.csv
+shell-horizontal.csv	shell-rigid-mesh	--horizontal	cpp.csv
+shell-mesh-impact.csv	shell-cylinder-pair	--mesh-impact	cpp.csv
+shell-mesh-seam.csv	shell-cylinder-pair	--mesh	cpp.csv
+shell-mixed.csv	shell-sphere	--self	cpp.csv
+shell-rigid-combined.csv	shell-rigid-mesh	--sphere	cpp.csv
+shell-rigid-mesh.csv	shell-rigid-mesh		cpp.csv
+shell-seam.csv	shell-sphere	--seam	cpp.csv
+shell-self-contact-fold.csv	shell-self-contact	--fold	cpp.csv
+shell-self-contact-multi.csv	shell-self-contact	--multi	cpp.csv
+shell-self-contact-slide.csv	shell-self-contact	--slide	cpp.csv
+shell-self-contact.csv	shell-self-contact		cpp.csv
+shell-smc.csv	smc	--shell-fixture	standard output (needs the Wasm runtime)
+shell-sphere-group.csv	shell-sphere	--group	cpp.csv
+shell-sphere.csv	shell-sphere		cpp.csv
+slider-assembly-jacobian.csv	slider-assembly	--jacobian	slider-assembly-jacobian.csv
+slider-assembly-policy.csv	slider-assembly	--policy	slider-assembly-policy.csv
+slider-assembly-step.csv	slider-assembly		slider-assembly-step.csv
+slider-assembly.csv	slider-assembly		slider-assembly.csv
+slider-control-policy.csv	slider-control	--policy	slider-control-policy.csv
+slider-control.csv	slider-control		slider-control.csv
+slider-hht.csv	slider-hht		slider-hht.csv
+solver-admm.csv	solver-admm		cpp.csv
+solver-apgd-archive.csv	solver-apgd-archive		cpp.csv
+solver-archive.csv	solver-archive		cpp.csv
+solver-bb-archive.csv	solver-bb-archive		cpp.csv
+solver-bb.csv	solver-bb		cpp.csv
+solver-blocks.csv	solver-blocks		cpp.csv
+solver-descriptor.csv	solver-descriptor		cpp.csv
+solver-dump.csv	solver-descriptor	?	-
+solver-edit.csv	solver-edit		cpp.csv
+solver-history.csv	solver-history		cpp.csv
+solver-insertion.csv	solver-insertion		cpp.csv
+solver-lumped-archive.csv	solver-lumped-archive		cpp.csv
+solver-mixed.csv	solver-mixed		cpp.csv
+solver-precondition.csv	solver-precondition		cpp.csv
+solver-projection.csv	solver-sweep	--project	projection.csv
+solver-remap.csv	solver-remap		cpp.csv
+solver-schur.csv	solver-schur		cpp.csv
+solver-stack.csv	solver-stack		cpp.csv
+solver-steps.csv	solver-steps		cpp.csv
+solver-sweep-archive.csv	solver-sweep-archive		cpp.csv
+solver-sweep.csv	solver-sweep		cpp.csv
+solver-variables.csv	solver-variables		cpp.csv
+static-analysis.csv	static-analysis		static-analysis.csv
+static-relaxing.csv	slider-assembly	--relaxing	static-relaxing.csv
+step-control-policy.csv	step-control	--policy	step-control-policy.csv
+step-control.csv	step-control		step-control.csv
+synchrono-mpi.csv	synchrono-mpi	?	-
+synchrono-wheeled.csv	synchrono-wheeled		cpp.csv
+system-assembly.csv	slider-assembly	--system-assembly	system-assembly.csv
+system-dynamics.csv	slider-assembly	--dynamics	system-dynamics.csv
+system-explicit.csv	system-residuals	--explicit	system-explicit.csv
+system-kinematics.csv	slider-assembly	--kinematics	system-kinematics.csv
+system-residuals.csv	system-residuals		system-residuals.csv
+system-solve.csv	system-residuals	--solve	system-solve.csv
+system-state.csv	system-state		system-state.csv
+tapered-fpm.csv	tapered-fpm		tapered-fpm.csv
+tapered-frames.csv	tapered-fpm		tapered-frames.csv
+tapered-lumped.csv	tapered-fpm		tapered-lumped.csv
+tdpf-heave.csv	tdpf-heave	?	-
+tdpf-rm3.csv	tdpf-rm3	?	-
+thermal-element.csv	thermal-element		thermal-element.csv
+thermal-implicit.csv	thermal-implicit		thermal-implicit.csv
+thermal-prescribed.csv	thermal-prescribed		thermal-prescribed.csv
+thread-team.csv	thread-team	?	-
+tire-braking.csv	tire-tmeasy	?	-
+tire-defects.csv	tire-defects		defects.csv
+tire-edge.csv	tire-sweep		edge.csv
+tire-full.csv	tire-full	?	-
+tire-locking.csv	tire-tmeasy	?	-
+tire-methods.csv	tire-tmeasy	?	-
+tire-obstacle.csv	tire-full	?	-
+tire-pac02.csv	tire-handling		pac02.csv
+tire-pac89.csv	tire-handling		pac89.csv
+tire-rigid.csv	tire-rigid		rigid.csv
+tire-sweep.csv	tire-sweep		cpp.csv
+tire-tmeasy.csv	tire-tmeasy	?	-
+tire-tmsimple.csv	tire-handling		tmsimple.csv
+track-bds.csv	track-drive	?	-
+track-belt.csv	track-drive	?	-
+track-brakes.csv	track-drive	?	-
+track-drive.csv	track-drive	?	-
+track-pair.csv	track-drive	?	-
+track-powertrain.csv	track-drive	?	-
+track-single-pin.csv	track-single-pin		cpp.csv
+track-sprocket.csv	track-sprocket		cpp.csv
+track-suspension.csv	track-drive	?	-
+track-wheels.csv	track-drive	?	-
+triangle-soup.csv	triangle-soup		triangle-soup.csv
+triangle-sweep.csv	triangle-sweep		triangle-sweep.csv
+universal-swing.csv	universal-swing		cpp.csv
+vehicle-driver.csv	vehicle-steering	--driver	driver.csv
+vehicle-feedback.csv	vehicle-feedback		cpp.csv
+vehicle-free.csv	vehicle-steering	--free	free.csv
+vehicle-lane.csv	vehicle-steering	--lane	lane.csv
+vehicle-limited.csv	vehicle-steering	--free	limited.csv
+vehicle-locking.csv	vehicle-steering	?	-
+vehicle-powered.csv	vehicle-steering	?	-
+vehicle-ramp.csv	vehicle-steering	--ramp	ramp.csv
+vehicle-road.csv	vehicle-steering	?	-
+vehicle-steering.csv	vehicle-steering		cpp.csv
+vehicle-stop.csv	vehicle-steering	--stop	stop.csv
+vsg-buffers.csv	vsg-offscreen	?	-
+vsg-offscreen.csv	vsg-offscreen	?	-
+vsg-perspective.csv	vsg-offscreen	?	-
+vsg-wave-pixels.csv	vsg-offscreen	?	-
+vsg-wave.csv	vsg-wave		cpp.csv
+wheel-carrier.csv	wheel-rig	?	-
+wheel-rig.csv	wheel-rig	?	-
