@@ -180,4 +180,23 @@ console.log(`${exact} rows within ${worst}, ${loose} rounding-limited, ${diverge
     const grown = wasm.memory.buffer.byteLength;
     assert.ok(grown < 96 << 20 && grown - bytes > 30 << 20, `${bytes} ${grown}`);
 }
+{
+    // One coordinate admits restart 4 Mi - 1 under the basis check. The
+    // workspace follows the dimension, so memory does not grow. Counts of
+    // 2^32 - 1 are refused without wrapping.
+    const { exports: wasm } = await WebAssembly.instantiate(module);
+    const data = [1, 1, 0, 0, 0, 2, 3];
+    const offset = wasm.mesh_values(data.length) >>> 0;
+    new Float64Array(wasm.memory.buffer, offset, data.length).set(data);
+    assert.ok(wasm.descriptor_new(1, 0, 0, 1));
+    const bytes = wasm.memory.buffer.byteLength;
+    assert.ok(wasm.descriptor_iterative_ls(0, 0, -1, 0, 4194303) > 0);
+    assert.ok(wasm.memory.buffer.byteLength - bytes < 1 << 20, `${wasm.memory.buffer.byteLength - bytes}`);
+    assert.equal(wasm.descriptor_iterative_ls(0, 0, -1, 0, 4194304), 0);
+    for (const method of [0, 1, 2]) {
+        assert.equal(wasm.descriptor_iterative_ls(method, 4294967295, -1, 1, 30), 0);
+        assert.equal(wasm.descriptor_iterative_ls(method, 0, -1, 1, 4294967295), 0);
+        assert.equal(wasm.descriptor_iterative_ls(method, 0, -1, 4294967295, 30), 0);
+    }
+}
 console.log("solver_krylov.mjs passed");

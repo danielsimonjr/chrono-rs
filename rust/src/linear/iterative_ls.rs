@@ -355,6 +355,9 @@ impl Problem<'_, '_> {
         if r0_norm == 0. {
             return Ok((0, 0.));
         }
+        // Eigen stops at k == m, so a cycle never passes the dimension: a
+        // longer restart gives the same iterates. Size the workspace by both.
+        let restart = restart.min(m);
         let cols = restart + 1;
         // Column-major Hessenberg and Householder storage, m × (restart + 1).
         let mut h = vec![0.; m * cols];
@@ -597,6 +600,32 @@ mod tests {
         let mut v = [3., 4.];
         rotate(&mut v, 0, (c, s));
         assert!(v[1].abs() < 1e-15 && (v[0].abs() - 5.).abs() < 1e-14);
+    }
+
+    #[test]
+    fn restart_beyond_the_dimension_changes_nothing() {
+        // A nonsymmetric 3 × 3 operator: GMRES stops at k == 3 in each case.
+        let a = [[4., 1., 0.], [-1., 3., 1.], [0., 2., 5.]];
+        let mut apply = |x: &[f64], y: &mut [f64]| -> Result<(), LinearError> {
+            for (y, row) in y.iter_mut().zip(&a) {
+                *y = dot(row, x);
+            }
+            Ok(())
+        };
+        let b = [6., 8., 19.];
+        let d = [0.25, 1. / 3., 0.2];
+        let solve = |restart| IterativeLsOptions {
+            restart,
+            ..Default::default()
+        };
+        let three = solve(3).solve_operator(&mut apply, &b, &d, None).unwrap();
+        // The basis check admits 3 × (restart + 1) <= 4 Mi; the workspace
+        // follows the dimension, not the restart length.
+        let long = solve(ITERATIVE_LS_MAX_BASIS / 3 - 1);
+        assert_eq!(
+            long.solve_operator(&mut apply, &b, &d, None).unwrap(),
+            three
+        );
     }
 
     #[test]
