@@ -29,7 +29,7 @@ use crate::{
     wheel::FialaTire,
     wheeled::{
         Axle, MultiAxleAssembly, MultiAxleSpec, ShaftVehicleSpec, SimpleDrive, SimpleVehicleSpec,
-        Steering, VehicleAssembly, VehicleSpec, WalkingBeamSpec, WheelBrake, XwdDrive,
+        Steering, TrailerSpec, VehicleAssembly, VehicleSpec, WalkingBeamSpec, WheelBrake, XwdDrive,
         XwdVehicleSpec,
     },
 };
@@ -278,6 +278,71 @@ pub extern "C" fn wheeled_with_brakes_add(
         },
         write_brake,
         save_driveline,
+    )
+}
+
+/// INPUT holds NUL-separated UTF-8 fields: the WheeledTrailer file, an empty tire field, then filename/asset pairs.
+/// The parent reference frame and the rear connector are local to the parent body. The record starts with the body
+/// count and the axle count, then the rear chassis (23 values), the connector joint and actuator (-1 if passive),
+/// then per axle a length-prefixed suspension record, two inner wheels, one brake triple (hub, -1, -1; or -1 for
+/// all three without a brake) per side and six anti-roll bar IDs (-1 if absent).
+#[no_mangle]
+pub extern "C" fn trailer_add(
+    body: usize,
+    px: f64,
+    py: f64,
+    pz: f64,
+    qw: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+    rx: f64,
+    ry: f64,
+    rz: f64,
+    spin_left: f64,
+    spin_right: f64,
+) -> usize {
+    let front = Chassis {
+        body,
+        reference: Frame {
+            position: Vec3::new(px, py, pz),
+            rotation: Quat::new(qw, qx, qy, qz),
+        },
+        rear: Vec3::new(rx, ry, rz),
+        driver: None,
+        front: None,
+    };
+    let Some((spec, tire)) = parse(0, TrailerSpec::from_json, TrailerSpec::from_json) else {
+        return 0;
+    };
+    let mut spec = spec;
+    spec.tire = tire;
+    assemble(
+        2 + 25 + spec.axles.len() * (MAX_AXLE + 2 + 6 + 6),
+        |world, train, couplings| {
+            spec.install(world, train, couplings, &front, [spin_left, spin_right])
+        },
+        |data, trailer| {
+            data.push(trailer.axles.len() as f64);
+            write_chassis(data, trailer.chassis);
+            data.extend([
+                trailer.joint as f64,
+                trailer.actuator.map_or(-1., |id| id as f64),
+            ]);
+            let axles = trailer.axles.into_iter();
+            for (((axle, wheels), brakes), bar) in axles
+                .zip(trailer.wheels)
+                .zip(trailer.brakes)
+                .zip(trailer.bars)
+            {
+                write_axle(data, axle);
+                data.extend(wheels.map(|id| id as f64));
+                for brake in brakes {
+                    data.extend(brake.map_or([-1.; 3], |id| [id as f64, -1., -1.]));
+                }
+                write_bars(data, [bar]);
+            }
+        },
     )
 }
 

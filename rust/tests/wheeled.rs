@@ -1,4 +1,6 @@
 //! Assemble Chrono vehicle manifests with caller-supplied parts.
+#[path = "common/motor.rs"]
+mod motor;
 use chrono_rs::{
     brake::brake_state,
     coupled::Couplings,
@@ -348,12 +350,16 @@ fn fiala_tires_and_pitman_arm_respond_to_a_smooth_command() {
     let actuator = vehicle.steering.actuator();
     let link = vehicle.steering.link();
     let start = world.body(link).unwrap().position;
+    let mut motor = motor::Motor::new(0.00005);
     for i in 1..=80 {
         let input = 0.005 * (1. - (std::f64::consts::PI * i as f64 / 80.).cos());
         assert!(set_steering(&mut world, actuator, input));
         links.step(&mut world, &mut train, 0.00005).unwrap();
         let steering = steering_state(&world, actuator).unwrap();
-        close(steering.displacement, -input * std::f64::consts::PI / 6.);
+        close(
+            steering.displacement,
+            motor.step(-input * std::f64::consts::PI / 6.),
+        );
     }
     assert!(world.body(link).unwrap().position.y < start.y - 0.0001);
     for id in vehicle.front.spindles() {

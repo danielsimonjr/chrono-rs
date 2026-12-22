@@ -1,15 +1,20 @@
 //! Suspension assemblies replayed against the chrono_vehicle classes that axle-assembly.sh loads with ReadSuspensionJSON.
 //! Each case mounts one data file on a fixed, tilted chassis and compares the assembled bodies, joints and spring-dampers,
 //! then four load phases at the wheel centers. Row layout: see src/tests/rust/axle-assembly.sh.
+#[path = "common/assembly.rs"]
+mod assembly;
+use assembly::{joints, pose, rotation_error, rows, world_point, Worst};
 use chrono_rs::{
     antiroll::AntirollBarSpec,
+    chassis::{ChassisSpec, ConnectorSpec},
     coupled::Couplings,
-    joints::{Joint, Rotation, Solver},
-    math::{Quat, Vec3},
+    joints::{Joint, Solver},
+    math::{Frame, Quat, Vec3},
     physics::{Body, System},
     shaft::checkpoint::Train,
-    wheeled::{Axle, SuspensionSpec},
+    wheeled::{Axle, SuspensionSpec, TrailerSpec},
 };
+use std::collections::BTreeMap;
 
 // Tolerances, declared before the comparison. Assembly values are closed form from the same hardpoints.
 const ASSEMBLY: f64 = 1e-9;
@@ -49,179 +54,90 @@ fn data(path: &str) -> String {
     std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{file}: {e}"))
 }
 
-fn pose() -> (Vec3, Quat) {
-    (
-        Vec3::new(0.7, -0.4, 0.3),
-        Quat::from_axis_angle(Vec3::Z, 0.4)
-            * Quat::from_axis_angle(Vec3::Y, -0.05)
-            * Quat::from_axis_angle(Vec3::X, 0.05),
-    )
-}
-
-fn rotation_error(a: Quat, b: Quat) -> f64 {
-    2. * (a * b.conjugate()).vector().norm()
-}
-
-fn world_point(body: &Body, local: Vec3) -> Vec3 {
-    body.position + body.orientation.rotate(local)
-}
-
-/// Joint code, anchor, optional axis, second anchor and length of a distance rod.
-type Summary = (u8, Vec3, Option<Vec3>, Option<(Vec3, f64)>);
-
-fn joints(world: &System) -> Vec<Summary> {
-    let bodies = world.bodies();
-    let mut out = Vec::new();
-    for joint in &world.joints {
-        let entry = match *joint {
-            Joint::Anchored {
-                a,
-                local_a,
-                rotation,
-                ..
-            } => {
-                let body = &bodies[a];
-                let dir = |v: Vec3| body.orientation.rotate(v);
-                let (code, axis) = match rotation {
-                    Rotation::Free => (1, None),
-                    Rotation::Hinge { axis_a, .. } => (0, Some(dir(axis_a))),
-                    Rotation::LockRevolute { marker_a, .. } => {
-                        (0, Some(dir(marker_a.rotate(Vec3::Z))))
-                    }
-                    Rotation::Universal { .. } => (2, None),
-                    Rotation::Locked(_) => (7, None),
-                };
-                (code, world_point(body, local_a), axis, None)
-            }
-            Joint::Distance { a, b, length, .. } => (
-                3,
-                bodies[a].position,
-                None,
-                Some((bodies[b].position, length)),
-            ),
-            Joint::DistanceAt {
-                a,
-                b,
-                local_a,
-                local_b,
-                length,
-                ..
-            } => (
-                3,
-                world_point(&bodies[a], local_a),
-                None,
-                Some((world_point(&bodies[b], local_b), length)),
-            ),
-            Joint::Prismatic {
-                a, local_a, axis_a, ..
-            }
-            | Joint::LimitedPrismatic {
-                a, local_a, axis_a, ..
-            } => (
-                5,
-                world_point(&bodies[a], local_a),
-                Some(bodies[a].orientation.rotate(axis_a)),
-                None,
-            ),
-            Joint::Slide {
-                a,
-                local_a,
-                axis_a,
-                axis_b,
-                plane,
-                ..
-            } => (
-                match (plane, axis_b.is_some()) {
-                    (true, true) => 6,
-                    (false, true) => 4,
-                    (true, false) => 10,
-                    (false, false) => 11,
-                },
-                world_point(&bodies[a], local_a),
-                Some(bodies[a].orientation.rotate(axis_a)),
-                None,
-            ),
-            Joint::RevolutePrismatic {
-                a,
-                local_a,
-                hinge_a,
-                ..
-            } => (
-                8,
-                world_point(&bodies[a], local_a),
-                Some(bodies[a].orientation.rotate(hinge_a)),
-                None,
-            ),
-            Joint::RevoluteSpherical { a, local_a, .. } => {
-                (12, world_point(&bodies[a], local_a), None, None)
-            }
-            _ => continue,
-        };
-        out.push(entry);
-    }
-    out
-}
-
-fn rows(csv: &str) -> Vec<Vec<f64>> {
-    csv.lines()
-        .map(|line| line.split(',').map(|v| v.parse().unwrap()).collect())
-        .collect()
-}
-
-/// Largest error per compared quantity. AXLE_REPLAY_REPORT=1 records instead of asserting.
-struct Worst {
-    entries: Vec<(&'static str, f64, f64, String)>,
-    context: String,
-    strict: bool,
-}
-
-impl Default for Worst {
-    fn default() -> Self {
-        Self {
-            entries: Vec::new(),
-            context: String::new(),
-            strict: std::env::var_os("AXLE_REPLAY_REPORT").is_none(),
-        }
-    }
-}
-
-impl Worst {
-    fn check(&mut self, name: &'static str, error: f64, tolerance: f64) {
-        assert!(
-            !self.strict || error <= tolerance,
-            "{}: {name}: error {error:e} above {tolerance:e}",
-            self.context
-        );
-        if !self.strict && matches!(name, "spindle position" | "spring force") {
-            eprintln!("    {} {name} {error:e}", self.context);
-        }
-        let context = &self.context;
-        match self.entries.iter_mut().find(|e| e.0 == name) {
-            Some(e) if error > e.1 => (e.1, e.3) = (error, context.clone()),
-            Some(_) => {}
-            None => self.entries.push((name, error, tolerance, context.clone())),
-        }
-    }
-}
-
-impl Worst {
-    fn print(&mut self, family: &str) {
-        eprintln!("{family} largest errors:");
-        for (name, error, tolerance, context) in self.entries.drain(..) {
-            eprintln!("  {name}: {error:e} (tolerance {tolerance:e}) at {context}");
-        }
-    }
-}
-
 struct Stand {
     world: System,
     train: Train,
     links: Couplings,
     axle: Axle,
+    /// The trailer chassis body of a trailer case.
+    rear: Option<usize>,
+    /// Hub brakes of a trailer. Chrono adds a brake link to the spindle revolute joint of each one, at the same anchor.
+    brakes: usize,
+}
+
+/// The manifest of a trailer file and the text of every input file that it or a file that it names mentions, to two levels.
+/// A mesh counts where the file exists: visual meshes are not part of the data.
+fn trailer_files(file: &str) -> (String, BTreeMap<String, String>) {
+    let text = data(file);
+    let mut parts = BTreeMap::new();
+    let mut queue = vec![text.clone()];
+    while let Some(source) = queue.pop() {
+        for field in source.split('"').skip(1).step_by(2) {
+            if parts.contains_key(field) || !(field.ends_with(".json") || field.ends_with(".obj")) {
+                continue;
+            }
+            if field.ends_with(".obj")
+                && !std::path::Path::new(&format!(
+                    "{}/../data/vehicle/{field}",
+                    env!("CARGO_MANIFEST_DIR")
+                ))
+                .exists()
+            {
+                continue;
+            }
+            let body = data(field);
+            if field.ends_with(".json") {
+                queue.push(body.clone());
+            }
+            parts.insert(field.to_string(), body);
+        }
+    }
+    (text, parts)
+}
+
+/// "trailer:path" mounts the WheeledTrailer file on the fixed HMMWV chassis. "trailer:fifth:path" replaces its connector by a fifth wheel.
+/// The trailer axles start at rest, as in Chrono.
+fn trailer_stand(file: &str) -> Option<Stand> {
+    let (fifth, file) = file
+        .strip_prefix("fifth:")
+        .map_or((false, file), |f| (true, f));
+    let (text, owned) = trailer_files(file);
+    let parts: BTreeMap<&str, &str> = owned
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    let mut spec = TrailerSpec::from_json(&text, &parts)?;
+    if fifth {
+        spec.connector = ConnectorSpec::FifthWheel;
+    }
+    let (position, orientation) = pose();
+    let mut world = System::new(Vec3::new(0., 0., -9.81));
+    world.joint_solver = Solver::BarzilaiBorwein;
+    let front = ChassisSpec::from_json(&data("hmmwv/chassis/HMMWV_Chassis.json"))?
+        .install_without_contact(&mut world, Frame::new(position, orientation), 0., true)?;
+    let mut train = Train::default();
+    let mut links = Couplings::default();
+    let mut trailer = spec.install(&mut world, &mut train, &mut links, &front, [0., 0.])?;
+    Some(Stand {
+        world,
+        train,
+        links,
+        axle: trailer.axles.remove(0),
+        rear: Some(trailer.chassis.body),
+        brakes: trailer
+            .brakes
+            .iter()
+            .flat_map(|pair| pair.iter())
+            .filter(|brake| brake.is_some())
+            .count(),
+    })
 }
 
 /// A file name of the form "suspension.json+bar.json" also installs an anti-roll bar at (1.4, 0, -0.1) in chassis coordinates.
 fn stand(file: &str, spin: [f64; 2]) -> Option<Stand> {
+    if let Some(trailer) = file.strip_prefix("trailer:") {
+        return trailer_stand(trailer);
+    }
     let (file, bar) = file
         .split_once('+')
         .map_or((file, None), |(a, b)| (a, Some(b)));
@@ -258,6 +174,8 @@ fn stand(file: &str, spin: [f64; 2]) -> Option<Stand> {
         train,
         links,
         axle,
+        rear: None,
+        brakes: 0,
     })
 }
 
@@ -418,12 +336,17 @@ fn compare_assembly(rows: &[Vec<f64>], stand: &Stand, worst: &mut Worst, file: &
     let mut ours = joints(world);
     let theirs: Vec<&Vec<f64>> = rows.iter().filter(|r| r[1] == 2.).collect();
     for code in [0u8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] {
-        let a = ours.iter().filter(|j| j.0 == code).count();
+        let a =
+            ours.iter().filter(|j| j.0 == code).count() + if code == 9 { stand.brakes } else { 0 };
         let b = theirs.iter().filter(|r| r[2] as u8 == code).count();
         assert_eq!(a, b, "{file}: joints of code {code}");
     }
     for row in theirs {
         let code = row[2] as u8;
+        // The brake links have no joint record in Rust: the hub brake is a torque element.
+        if code == 9 && stand.brakes > 0 {
+            continue;
+        }
         let p = Vec3::new(row[3], row[4], row[5]);
         let (k, distance) = ours
             .iter()
@@ -523,6 +446,23 @@ fn compare_samples(rows: &[Vec<f64>], stand: &mut Stand, worst: &mut Worst, file
                 VELOCITY.max(tolerance),
             );
             worst.check("spring force", (a[2] - b[2]).abs(), FORCE);
+        }
+        if let Some(rear) = stand.rear {
+            // The 13 values of the trailer chassis follow the springs.
+            let at = 37 + 3 * count;
+            let (expected, body) = (&row[at..at + 13], stand.world.body(rear).unwrap());
+            let p = Vec3::new(expected[0], expected[1], expected[2]);
+            worst.check("trailer position", (body.position - p).norm(), tolerance);
+            let q = Quat::new(expected[3], expected[4], expected[5], expected[6]);
+            worst.check(
+                "trailer rotation",
+                rotation_error(body.orientation, q),
+                tolerance,
+            );
+            let (v, w) = (body.velocity, body.angular_velocity);
+            for (a, b) in [v.x, v.y, v.z, w.x, w.y, w.z].iter().zip(&expected[7..]) {
+                worst.check("trailer velocity", (a - b).abs(), VELOCITY.max(tolerance));
+            }
         }
     };
     let first = samples.next().unwrap();
@@ -624,6 +564,96 @@ const LEAF: [&str; 8] = [
 #[test]
 fn leaf_suspensions_match_chrono_vehicle() {
     replay("leaf", include_str!("axle-leaf.csv"), &LEAF);
+}
+
+const TRAILER: [&str; 2] = [
+    "trailer:ultra_tow/UT_Trailer.json",
+    "trailer:utv_trailer/UTV_Trailer.json",
+];
+const TRAILER_FIFTH: [&str; 2] = [
+    "trailer:fifth:ultra_tow/UT_Trailer.json",
+    "trailer:fifth:utv_trailer/UTV_Trailer.json",
+];
+
+#[test]
+fn trailers_with_a_hitch_match_chrono_vehicle() {
+    replay("trailer-hitch", include_str!("trailer-hitch.csv"), &TRAILER);
+}
+
+#[test]
+fn trailers_with_a_fifth_wheel_match_chrono_vehicle() {
+    replay(
+        "trailer-fifth",
+        include_str!("trailer-fifth.csv"),
+        &TRAILER_FIFTH,
+    );
+}
+
+#[test]
+fn trailers_reject_bad_files_and_mounts_without_a_change() {
+    let (text, owned) = trailer_files("ultra_tow/UT_Trailer.json");
+    let parts: BTreeMap<&str, &str> = owned
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    assert!(TrailerSpec::from_json(&text, &parts).is_some());
+    let edits = [
+        (
+            "\"Template\": \"WheeledTrailer\"",
+            "\"Template\": \"WheeledVehicle\"",
+        ),
+        ("\"Type\": \"Trailer\"", "\"Type\": \"Vehicle\""),
+        (
+            "\"Suspension Location\": [ 0, 0, -0.25 ]",
+            "\"Suspension Location\": [ 0, 0, \"x\" ]",
+        ),
+        (
+            "\"Name\": \"Ultra Tow 40x48\"",
+            "\"Name\": \"Ultra Tow 40x48\", \"Spare\": 1",
+        ),
+        ("\"Axles\": [", "\"Axles\": [ ], \"Unused\": ["),
+    ];
+    for (old, new) in edits {
+        assert!(text.contains(old), "{old}");
+        assert!(
+            TrailerSpec::from_json(&text.replace(old, new), &parts).is_none(),
+            "{old}"
+        );
+    }
+    // A missing input file and a connector that is not a connector.
+    let mut without = parts.clone();
+    without.remove("ultra_tow/UT_Hitch.json");
+    assert!(TrailerSpec::from_json(&text, &without).is_none());
+    let mut wrong = parts.clone();
+    let hitch =
+        owned["ultra_tow/UT_Hitch.json"].replace("ChassisConnectorHitch", "ChassisConnectorBall");
+    wrong.insert("ultra_tow/UT_Hitch.json", &hitch);
+    assert!(TrailerSpec::from_json(&text, &wrong).is_none());
+    // A bad mount or a bad spin leaves the world, the shafts and the couplings unchanged.
+    let spec = TrailerSpec::from_json(&text, &parts).unwrap();
+    let mut world = System::new(Vec3::new(0., 0., -9.81));
+    let (position, orientation) = pose();
+    let front = ChassisSpec::from_json(&data("hmmwv/chassis/HMMWV_Chassis.json"))
+        .unwrap()
+        .install_without_contact(&mut world, Frame::new(position, orientation), 0., true)
+        .unwrap();
+    let (mut train, mut links) = (Train::default(), Couplings::default());
+    let before = world.checkpoint().unwrap();
+    for spin in [[f64::NAN, 0.], [0., f64::INFINITY]] {
+        assert!(spec
+            .install(&mut world, &mut train, &mut links, &front, spin)
+            .is_none());
+    }
+    let mut detached = front;
+    detached.rear = Vec3::new(f64::NAN, 0., 0.);
+    assert!(spec
+        .install(&mut world, &mut train, &mut links, &detached, [0., 0.])
+        .is_none());
+    assert_eq!(world.checkpoint().unwrap(), before);
+    assert!(train.shafts.is_empty());
+    assert!(spec
+        .install(&mut world, &mut train, &mut links, &front, [0., 0.])
+        .is_some());
 }
 
 const SAE: [&str; 2] = [

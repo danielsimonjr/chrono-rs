@@ -1,4 +1,6 @@
 //! The ACV steers by rotating its two chassis halves at the connector.
+#[path = "common/motor.rs"]
+mod motor;
 use chrono_rs::{
     brake::{brake_state, set_braking},
     coupled::Couplings,
@@ -139,21 +141,23 @@ fn front_drive_and_rear_brakes_during_articulation() {
         assert_eq!(brake_state(&world, id).unwrap().capacity, 100.);
     }
     let actuator = car.steering.actuator();
+    let mut motor = motor::Motor::constant(0.001);
     for i in 1..=10 {
         assert!(set_steering(&mut world, actuator, i as f64 * 0.001));
         links.step(&mut world, &mut train, 0.001).unwrap();
+        motor.step(-(i as f64) * 0.001 * 30_f64.to_radians());
     }
     let angle = -0.01 * 30_f64.to_radians();
     let state = steering_state(&world, actuator).unwrap();
     assert!((state.target - angle).abs() < 1e-12);
-    assert!((state.displacement - angle).abs() < 1e-7);
+    assert!((state.displacement - motor.angle).abs() < 1e-7);
     let front = car.chassis.reference_frame(&world).unwrap();
     let rear = car.rear_chassis.unwrap().reference_frame(&world).unwrap();
     let forward = front
         .rotation
         .conjugate()
         .rotate(rear.rotation.rotate(Vec3::X));
-    assert!((forward.y.atan2(forward.x) - angle).abs() < 1e-7);
+    assert!((forward.y.atan2(forward.x) - motor.angle).abs() < 1e-7);
     for id in car.front.shafts() {
         assert!(train.shafts[id].speed < -10.);
     }

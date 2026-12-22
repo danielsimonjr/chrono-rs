@@ -8268,6 +8268,36 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         addSimpleVehicle(manifestJson, parts, options = {}) {
             return installVehicle(manifestJson, parts, options, "simple");
         },
+        // A WheeledTrailer on the rear connector of `parent`, a chassis record of this system. The manifest names its
+        // chassis, connector and axle files, which `parts` supplies by exact key. Spins are the initial rates of the
+        // left and right wheels in rad/s. Returns the rear chassis, the connector joint and actuator, and per axle
+        // the suspension, the inner wheels, the hub brakes (null without a brake) and the anti-roll bar.
+        addTrailer(parent, manifestJson, parts, options = {}) {
+            check(Number.isInteger(parent?.body) && parent.body >= 0);
+            const { spin = [0, 0], ...rest } = options;
+            check(Array.isArray(spin) && spin.length === 2 && spin.every(Number.isFinite));
+            writePartCatalog(wasm, manifestJson, parts, rest);
+            const size = wasm.trailer_add(parent.body, ...vector(parent.reference?.position),
+                ...vehicleRotation(parent.reference.rotation), ...vector(parent.rear), ...spin);
+            check(size > 0);
+            const data = Array.from(geometryResult(wasm, size));
+            counts.bodies = data[0];
+            const count = data[1];
+            const chassis = chassisHandles(data.slice(2, 25));
+            const [joint, actuator] = data.slice(25, 27);
+            let offset = 27;
+            const take = n => data.slice(offset, offset += n);
+            const axles = [];
+            for (let i = 0; i < count; i++) {
+                const axle = axleHandles(take(take(1)[0]));
+                const wheels = take(2);
+                const brakes = [take(3), take(3)].map(([hub]) => hub < 0 ? null : hub);
+                const bar = antirollHandles(take(6));
+                axles.push({ axle, wheels, brakes, bar });
+            }
+            check(offset === data.length);
+            return { chassis, joint, actuator: actuator < 0 ? null : actuator, axles };
+        },
         // Commands below 20 Nm in magnitude leave all four previous shaft loads in place.
         applySimpleTorque(line, torque) {
             check(Number.isFinite(torque));

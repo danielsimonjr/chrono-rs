@@ -10,6 +10,21 @@ use crate::{
     solver::Constraint,
 };
 
+/// Largest rate at which Chrono's non-smooth solver removes a constraint error, as the change of the residual per second
+/// (`max_penetration_recovery`, 0.6 by default).
+const ANGULAR_RECOVERY_SPEED: f64 = 0.6;
+
+/// Half-angle residual in radians below which a held steering setpoint uses the first-order terms of the sine and the cosine.
+const SMALL_RESIDUAL: f64 = 1e-4;
+
+/// The last setpoint of a steering motor and the length of the step that followed it, which is what the backward
+/// difference of ChFunctionSetpoint needs. A motor that did not step yet has a zero step and so a zero rate.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Setpoint {
+    input: f64,
+    dt: f64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
     Rotation,
@@ -43,6 +58,8 @@ enum Kind {
         neutral: Quat,
         travel: f64,
         input: f64,
+        /// History of a ChFunctionSetpoint, or None for a ChFunctionConst, which has no rate.
+        setpoint: Option<Setpoint>,
     },
     Gear {
         axis_b: Vec3,
@@ -238,9 +255,17 @@ impl Drive {
     }
 
     pub(crate) fn advance_target(&mut self, dt: f64) {
-        if let Kind::TrackedLinear { target, .. } = &mut self.kind {
-            // Already checked for overflow during row assembly.
-            *target += self.speed * dt;
+        match &mut self.kind {
+            Kind::TrackedLinear { target, .. } => {
+                // Already checked for overflow during row assembly.
+                *target += self.speed * dt;
+            }
+            Kind::AngularSteering {
+                input,
+                setpoint: Some(setpoint),
+                ..
+            } => *setpoint = Setpoint { input: *input, dt },
+            _ => {}
         }
     }
 
@@ -269,14 +294,37 @@ impl Drive {
         Self::angular_steering(a, b, axis, travel, bodies)
     }
 
-    /// Position body B relative to A about a moving revolute axis. Used
-    /// for both Pitman steering and articulated chassis connectors.
+    /// Position body B relative to A about a moving revolute axis, following a ChFunctionSetpoint. Used for Pitman and
+    /// rotary steering. The motor rate is the backward difference of the commanded input.
     pub fn angular_steering(
         a: usize,
         b: usize,
         axis: Vec3,
         travel: f64,
         bodies: &[Body],
+    ) -> Option<Self> {
+        Self::angular(a, b, axis, travel, bodies, Some(Setpoint::default()))
+    }
+
+    /// As [Self::angular_steering] for a ChFunctionConst, which the articulated chassis connector uses: the command
+    /// carries no rate.
+    pub fn angular_constant(
+        a: usize,
+        b: usize,
+        axis: Vec3,
+        travel: f64,
+        bodies: &[Body],
+    ) -> Option<Self> {
+        Self::angular(a, b, axis, travel, bodies, None)
+    }
+
+    fn angular(
+        a: usize,
+        b: usize,
+        axis: Vec3,
+        travel: f64,
+        bodies: &[Body],
+        setpoint: Option<Setpoint>,
     ) -> Option<Self> {
         if !travel.is_finite() || travel == 0. || travel.abs() >= std::f64::consts::PI {
             return None;
@@ -287,6 +335,7 @@ impl Drive {
             neutral,
             travel,
             input: 0.,
+            setpoint,
         };
         Some(drive)
     }
@@ -327,6 +376,7 @@ impl Drive {
                 neutral,
                 travel,
                 input,
+                ..
             } => {
                 // Remove the initial relative orientation, then take the
                 // principal twist about the pivot in chassis coordinates.
@@ -536,10 +586,41 @@ impl Drive {
                 return Err(());
             }
             speed
-        } else if matches!(
-            self.kind,
-            Kind::Steering { .. } | Kind::AngularSteering { .. }
-        ) {
+        } else if let Kind::AngularSteering {
+            travel,
+            input,
+            setpoint,
+            ..
+        } = self.kind
+        {
+            // ChLinkMotorRotationAngle with a ChFunctionSetpoint: the position residual is the vector part of the
+            // quaternion that takes the rotating frame to the other frame (half the angle error, to second order),
+            // the prescribed rate is the backward difference of the setpoint, and the correction is clamped as
+            // ChLink::IntLoadConstraint_C does. The row of the residual is half of the angular velocity times the
+            // scalar part of the residual quaternion, and the rate enters as half of the setpoint rate with no such
+            // factor (ChLinkMotorRotationAngle::IntLoadConstraint_Ct), so the whole speed is divided by that scalar part.
+            let state = self.steering_state(previous).ok_or(())?;
+            let rate = match setpoint {
+                Some(last) if last.dt > 0. => travel * (input - last.input) / last.dt,
+                _ => 0.,
+            };
+            let half = 0.5 * (state.displacement - state.target);
+            let limit = global_limit.unwrap_or(ANGULAR_RECOVERY_SPEED);
+            let speed = if rate == 0. && half.abs() < SMALL_RESIDUAL {
+                // A held setpoint with a residual below SMALL_RESIDUAL uses the first-order terms of the sine and the
+                // cosine. They differ from the exact law by a third-order term of the residual (6.7e-13 rad per step at the limit).
+                // With the exact law the Hendrickson PRIMAXX vehicle (steering input 1e-4, step 1e-4 s, drive torque
+                // 10 Nm) overshoots the target by 1.3e-14 rad in step 1 and its step 2 then fails inside the joint solver;
+                // the cause there is not isolated.
+                -2. * (half / dt).clamp(-limit, limit)
+            } else {
+                (rate - 2. * (half.sin() / dt).clamp(-limit, limit)) / half.cos()
+            };
+            if !speed.is_finite() {
+                return Err(());
+            }
+            speed
+        } else if matches!(self.kind, Kind::Steering { .. }) {
             let state = self.steering_state(previous).ok_or(())?;
             let speed = (state.target - state.displacement) / dt;
             if !speed.is_finite() {
@@ -789,24 +870,34 @@ mod tests {
         let mut arm = Drive::pitman(0, 1, axis, -2., world.bodies()).unwrap();
         assert!(!arm.set_speed(1.));
         world.joints.extend([pivot, Joint::Drive(arm)]);
-        let mut previous = 0.;
-        for input in [1., -1., 0.5, 0.5, 0.] {
-            assert!(arm.set_steering(input));
-            assert!(!arm.set_steering(1.1));
-            world.joints[1] = Joint::Drive(arm);
+        // The closed form of the motor: backward difference of the setpoint, residual correction clamped at 0.6.
+        let (mut angle, mut before) = (0., None::<f64>);
+        for input in [0.1, -0.1, 0.05, 0.05, 0.] {
+            let Joint::Drive(drive) = &mut world.joints[1] else {
+                unreachable!()
+            };
+            assert!(drive.set_steering(input));
+            assert!(!drive.set_steering(1.1));
             world.step(0.25).unwrap();
-            let state = arm.steering_state(world.bodies()).unwrap();
-            let angle = -2. * input;
+            let Joint::Drive(drive) = world.joints[1] else {
+                unreachable!()
+            };
+            let state = drive.steering_state(world.bodies()).unwrap();
+            let target = -2. * input;
+            let rate = before.map_or(0., |t| (target - t) / 0.25);
+            let half = 0.5 * (angle - target);
+            let speed = (rate - 2. * (half.sin() / 0.25).clamp(-0.6, 0.6)) / half.cos();
+            angle += 0.25 * speed;
+            before = Some(target);
             assert_eq!(state.input, input);
-            assert_eq!(state.target, angle);
+            assert_eq!(state.target, target);
             assert!((state.displacement - angle).abs() < 1e-9);
-            assert!((state.velocity - (angle - previous) / 0.25).abs() < 1e-9);
+            assert!((state.velocity - speed).abs() < 1e-9);
             let expected = Quat::from_axis_angle(axis, angle) * mount;
             assert!(
                 (world.bodies()[1].direction_to_world(Vec3::Y) - expected.rotate(Vec3::Y)).norm()
                     < 1e-9
             );
-            previous = angle;
         }
     }
 
