@@ -233,8 +233,8 @@ impl RandomSurface {
     /// stored (the compiled class reads uninitialised members there). The
     /// FLAT preset keeps the previous RMS and IRI. The mesh and curves omit
     /// the height offset, and the curves swap sides and drop the last node.
-    /// A generation that would exceed [MAX_LINES] spectral lines or
-    /// [MAX_TERMS] cosine terms is rejected and the surface is kept.
+    /// A generation that would exceed `MAX_LINES` spectral lines or
+    /// `MAX_TERMS` cosine terms is rejected and the surface is kept.
     /// The mesh is built from the current surface: the compiled
     /// `GenerateMesh` returns early once a mesh exists, so a MESH
     /// visualization or a collision mesh keeps the first surface's mesh.

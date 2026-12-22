@@ -951,7 +951,7 @@ function rayHost(wasm) {
     }
     return {
         setup: () => parts(wasm.rays_setup(), ["nodes", "triangles", "corners", "materials", "texels"], ["objects"]),
-        job: count => parts(count, ["parameters", "nodes", "objects", "table"], ["rays", "stride", "chunk"]),
+        job: count => parts(count, ["parameters", "nodes", "objects", "table"], ["rays", "stride", "chunk", "state", "passes"]),
         finish(image) {
             writeBytes(wasm, image);
             const size = wasm.rays_finish();
@@ -3475,7 +3475,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                     const flags = Number(integrator === "path") + 2 * Number(indirect) + 4 * Number(fog);
                     const [width, height, fov, , , ...lens] = cameraArgs(options).slice(0, 9);
                     const lighting = rayLighting(options);
-                    return image("camera", gpu => {
+                    return image(integrator, gpu => {
                         place(options);
                         writeVectors(wasm, wasm.mesh_values, ...lighting);
                         return wasm.rays_color(width, height, fov, ...lens, factor, gamma, flags, seed, gpu);
