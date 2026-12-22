@@ -597,7 +597,7 @@ impl System {
             impulses: Vec::new(),
         };
         if elapsed > 0. {
-            trial.step(elapsed).map_err(Dynamics)?;
+            self.step_copy(&mut trial, elapsed).map_err(Dynamics)?;
             // An old scalar manifold or float-rounded hit must never
             // silently move the pair under impulse for a long free flight.
             if trial
@@ -637,7 +637,7 @@ impl System {
                     }
                     candidates.work_steps -= 1;
                     let mut proposal = trial.clone();
-                    proposal.step(h).map_err(Dynamics)?;
+                    self.step_copy(&mut proposal, h).map_err(Dynamics)?;
                     candidates.check_travel(&proposal, h)?;
                     if !check.skipped(&candidates, &trial, &proposal, h)? {
                         trial = proposal;
@@ -657,7 +657,7 @@ impl System {
                 return Err(InvalidInput);
             }
             if !loaded {
-                trial.step(h).map_err(Dynamics)?;
+                self.step_copy(&mut trial, h).map_err(Dynamics)?;
                 candidates.check_travel(&trial, h)?;
             }
             candidates.observe(&trial, elapsed, h, &mut report.impulses)?;

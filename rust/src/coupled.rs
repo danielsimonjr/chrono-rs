@@ -2,7 +2,7 @@
 //! These constrain velocities. They do not align axes or correct position drift.
 use crate::{
     math::Vec3,
-    physics::{Body, System},
+    physics::{Body, StepFailure, System},
     shaft::{checkpoint::Train, Error, Shaft},
     solver::Constraint,
 };
@@ -102,6 +102,7 @@ impl Couplings {
     }
 
     /// Advance both systems atomically, including any rigid contact constraints.
+    /// [System::step_failure] of `world` names the cause of a constraint failure.
     pub fn step(&mut self, world: &mut System, train: &mut Train, dt: f64) -> Result<(), Error> {
         self.step_impl(world, train, dt, false)
     }
@@ -138,11 +139,14 @@ impl Couplings {
     ) -> Result<(), Error> {
         // The shaft integrator can still reject an overflowing angle or a
         // freewheel history update after rigid integration has succeeded.
+        world.step_failure = None;
         let mut trial = world.clone();
         let mut reactions = Vec::with_capacity(self.links.len());
-        if self.links.is_empty() {
-            trial.step(dt).map_err(Error::World)?;
-            train.step(dt)?;
+        let result = if self.links.is_empty() {
+            trial
+                .step(dt)
+                .map_err(Error::World)
+                .and_then(|()| train.step(dt))
         } else {
             train.step_with(
                 dt,
@@ -152,8 +156,11 @@ impl Couplings {
                     reactions: &mut reactions,
                     previous: warm.then(|| (train.reactions.clone(), self.reactions.as_slice())),
                 }),
-            )?;
-        }
+            )
+        };
+        // The failed copy goes away. Its cause stays with the caller.
+        world.step_failure = trial.step_failure;
+        result?;
         *world = trial;
         self.reactions = reactions;
         Ok(())
@@ -241,7 +248,7 @@ impl ShaftRows<'_> {
         inv: &mut Vec<f64>,
         free: &mut Vec<f64>,
         constraints: &mut Vec<Constraint>,
-    ) -> Result<(), ()> {
+    ) -> Result<(), StepFailure> {
         let offset = free.len();
         inv.extend_from_slice(self.inverse);
         free.extend_from_slice(self.free);
@@ -249,7 +256,7 @@ impl ShaftRows<'_> {
         for (index, link) in self.links.iter().enumerate() {
             let (mut row, scale) = link
                 .row_scaled(bodies, self.shafts, offset, self.normalize)
-                .ok_or(())?;
+                .ok_or(StepFailure::Coupling(index))?;
             // Undo the reaction conversion in finish, including the
             // normalization of the currently mounted gearbox Jacobian.
             if let Some(reaction) = self.previous.and_then(|v| v.get(index)) {
@@ -266,20 +273,22 @@ impl ShaftRows<'_> {
         velocity: &[f64],
         constraints: &[Constraint],
         dt: f64,
-    ) -> Result<(), ()> {
+    ) -> Result<(), StepFailure> {
         self.velocity.extend_from_slice(velocity);
         let (rows, rest) = constraints.split_at(self.rows.len());
         for (row, solved) in self.rows.iter_mut().zip(rows) {
             row.lambda = solved.lambda;
         }
-        for ((&link, &scale), row) in self.links.iter().zip(&self.scales).zip(rest) {
+        for (index, ((&link, &scale), row)) in
+            self.links.iter().zip(&self.scales).zip(rest).enumerate()
+        {
             let reaction = (row.lambda / dt) / scale;
             if !reaction.is_finite()
                 || (row.lambda != 0. && reaction == 0. && scale != 1.)
                 || (matches!(link, Coupling::Gearbox { .. })
                     && link.gearbox_torques(reaction).is_none())
             {
-                return Err(());
+                return Err(StepFailure::Coupling(index));
             }
             self.reactions.push(reaction);
         }

@@ -675,6 +675,7 @@ pub struct System {
     // Only accepted steps advance Bullet's compound child allocation order.
     child_pairs: contact::ChildPairs,
     contact_stats: Option<SolveStats>,
+    pub(crate) step_failure: Option<StepFailure>,
     bb_trace: Option<crate::solver::BbContactTrace>,
     pub gravity: Vec3,
     pub mesh_contact_mode: MeshContactMode,
@@ -748,6 +749,7 @@ impl System {
             link_reactions: Vec::new(),
             child_pairs: contact::ChildPairs::new(),
             contact_stats: None,
+            step_failure: None,
             bb_trace: None,
             contact_stiffness: 1e4,
             contact_damping: 10.0,
@@ -1720,11 +1722,26 @@ impl System {
         Ok((!stiffness.is_empty()).then_some(stiffness))
     }
 
+    /// Cause of the last step if it returned [Error::ConstraintFailure], for the step functions of joints, contacts, shaft
+    /// couplings and mesh groups. None after a step that succeeded, after an error of another kind, and after the explicit,
+    /// implicit and linearized hydraulic steps, which have no named cause. Checkpoints do not hold this value.
+    pub fn step_failure(&self) -> Option<StepFailure> {
+        self.step_failure
+    }
+
+    /// Step a copy of this system. The cause of a failure stays here when the caller drops the copy.
+    fn step_copy(&mut self, copy: &mut Self, dt: f64) -> Result<(), Error> {
+        let result = copy.step(dt);
+        self.step_failure = copy.step_failure;
+        result
+    }
+
     /// Advance by semi-implicit Euler. Choose a step small enough to resolve the
     /// fastest spring or contact oscillation. Errors leave the state unchanged.
     /// Bushings enter the system matrix of the step as linearised implicit terms
     /// (see `joints::implicit`), as in Chrono's implicit Euler step, with joints,
-    /// shafts and contacts alike.
+    /// shafts and contacts alike. [Self::step_failure] names the cause of a
+    /// constraint failure.
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
         self.step_with_loads(dt, |_| {})
     }
@@ -1794,6 +1811,7 @@ impl System {
         shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
         select: impl FnOnce(&mut Vec<Hit>, &[ContactManifold]) -> Result<(), Error>,
     ) -> Result<(), Error> {
+        self.step_failure = None;
         let time = self.time + dt;
         if !time.is_finite() || time <= self.time {
             return Err(Error::InvalidStep);
@@ -1952,7 +1970,10 @@ impl System {
                 &mut self.next,
                 dt,
             )
-            .map_err(|_| Error::ConstraintFailure)?;
+            .map_err(|cause| {
+                self.step_failure = Some(cause);
+                Error::ConstraintFailure
+            })?;
             for body in &self.next {
                 body.validate()?;
             }
@@ -2057,12 +2078,8 @@ impl System {
             return Err(Error::InvalidBody);
         }
         let contact_meter = self.trial_contact_work(dt)?;
-        crate::drive::work::commit_motor_work(
-            &mut self.joints,
-            &self.next,
-            &projection.drives,
-            dt,
-        )?;
+        crate::drive::work::commit_motor_work(&mut self.joints, &self.next, &projection.drives, dt)
+            .inspect_err(|_| self.step_failure = Some(StepFailure::NotFinite))?;
         self.applied = Some(applied);
         self.contact_meter = contact_meter;
         for (id, next) in bristles {
@@ -2118,6 +2135,8 @@ mod checkpoint;
 mod distance;
 pub use distance::{DistanceLink, DistanceRow};
 mod explicit;
+mod failure;
+pub use failure::StepFailure;
 mod residuals;
 mod solve;
 mod state;

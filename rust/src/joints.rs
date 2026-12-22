@@ -5,7 +5,7 @@ use crate::{
     math::{Frame, Quat, Vec3},
     physics::{
         ApgdSolveStats, Body, ContactLoad, ContactSolveStats, Hit, JacobiSolveStats, Nsc,
-        SolveStats,
+        SolveStats, StepFailure,
     },
     solver::{Bb, Constraint, Psor},
 };
@@ -583,7 +583,7 @@ pub(crate) fn project(
     previous: &[Body],
     bodies: &mut [Body],
     dt: f64,
-) -> Result<Projection, ()> {
+) -> Result<Projection, StepFailure> {
     project_stiff(
         solver,
         (reactions.0, reactions.1, None),
@@ -605,7 +605,7 @@ pub(crate) fn project_stiff(
     previous: &[Body],
     bodies: &mut [Body],
     dt: f64,
-) -> Result<Projection, ()> {
+) -> Result<Projection, StepFailure> {
     let mut result = Projection {
         drives: vec![0.; joints.len()],
         ..Projection::default()
@@ -616,7 +616,7 @@ pub(crate) fn project_stiff(
     let mut inv = Vec::with_capacity(6 * bodies.len());
     let coupled = contacts.is_some() && solver.coupled_contacts();
     let mut free = Vec::with_capacity(6 * bodies.len());
-    let initial = |id: usize| previous.get(id).map(|body| body.position).ok_or(());
+    let initial = |id: usize| previous.get(id).map(|body| body.position);
     for (id, (body, old)) in bodies.iter().zip(previous).enumerate() {
         if body.fixed {
             free.extend([0.; 6]);
@@ -651,17 +651,18 @@ pub(crate) fn project_stiff(
     let link_speed = settings.recovery_speed.unwrap_or(0.6);
     for (index, &joint) in joints.iter().enumerate() {
         let start = constraints.len();
+        let fail = StepFailure::Joint(index);
         match joint {
             Joint::Distance { a, b, length, mode }
             | Joint::DistanceAt {
                 a, b, length, mode, ..
             } => {
-                let mut delta = initial(a)? - initial(b)?;
+                let mut delta = initial(a).ok_or(fail)? - initial(b).ok_or(fail)?;
                 let anchors = if let Joint::DistanceAt {
                     local_a, local_b, ..
                 } = joint
                 {
-                    let (first, second) = pair(a, b, previous).ok_or(())?;
+                    let (first, second) = pair(a, b, previous).ok_or(fail)?;
                     delta += first.direction_to_world(local_a) - second.direction_to_world(local_b);
                     Some((local_a, local_b))
                 } else {
@@ -669,12 +670,12 @@ pub(crate) fn project_stiff(
                 };
                 let d = delta.norm();
                 if a == b || !length.is_finite() || length <= 0.0 || !d.is_finite() {
-                    return Err(());
+                    return Err(fail);
                 }
                 let sign = if mode == Mode::MaxDistance { -1.0 } else { 1.0 };
                 let n = if d == 0.0 {
                     if mode != Mode::MaxDistance {
-                        return Err(());
+                        return Err(fail);
                     }
                     let mut trial = bodies[a].position - bodies[b].position;
                     if let Some((ra, rb)) = anchors {
@@ -714,7 +715,7 @@ pub(crate) fn project_stiff(
                 local_b,
                 rotation,
             } => {
-                let (first, second) = pair(a, b, previous).ok_or(())?;
+                let (first, second) = pair(a, b, previous).ok_or(fail)?;
                 let qa = first.frame().rotation;
                 let qb = second.frame().rotation;
                 let ra = qa.rotate(local_a);
@@ -730,7 +731,7 @@ pub(crate) fn project_stiff(
                         .iter()
                         .all(|q| (q.norm() - 1.).abs() <= 1e-10)
                     {
-                        return Err(());
+                        return Err(fail);
                     }
                     // Differentiating the separation in rotating marker B axes
                     // adds -omega_B x error to the relative point velocity.
@@ -749,14 +750,17 @@ pub(crate) fn project_stiff(
                     ));
                     constraints.push(Constraint::bilateral(jac, error.dot(n) / dt));
                 }
-                angular_rows(rotation, [a, b], [qa, qb], dt, &mut constraints)?;
+                angular_rows(rotation, [a, b], [qa, qb], dt, &mut constraints)
+                    .map_err(|()| fail)?;
             }
-            Joint::Screw { .. } => screw::append(joint, previous, dt, &mut constraints)?,
+            Joint::Screw { .. } => {
+                screw::append(joint, previous, dt, &mut constraints).map_err(|()| fail)?
+            }
             Joint::Slide { .. } | Joint::RevolutePrismatic { .. } => {
-                slide::append(joint, previous, dt, &mut constraints)?
+                slide::append(joint, previous, dt, &mut constraints).map_err(|()| fail)?
             }
             Joint::RevoluteSpherical { .. } => {
-                rev_sph::append(joint, previous, dt, &mut constraints)?
+                rev_sph::append(joint, previous, dt, &mut constraints).map_err(|()| fail)?
             }
             Joint::MotionImposed(link) => {
                 motion_imposed::append(
@@ -766,7 +770,8 @@ pub(crate) fn project_stiff(
                     dt,
                     link_speed,
                     &mut constraints,
-                )?;
+                )
+                .map_err(|()| fail)?;
                 links.push(link::LinkRows {
                     index,
                     start,
@@ -782,7 +787,8 @@ pub(crate) fn project_stiff(
                     dt,
                     link_speed,
                     &mut constraints,
-                )?;
+                )
+                .map_err(|()| fail)?;
                 links.push(link::LinkRows {
                     index,
                     start,
@@ -791,7 +797,8 @@ pub(crate) fn project_stiff(
                 continue;
             }
             Joint::RevoluteTranslational { .. } => {
-                rev_trans::append(joint, previous, dt, link_speed, &mut constraints)?;
+                rev_trans::append(joint, previous, dt, link_speed, &mut constraints)
+                    .map_err(|()| fail)?;
                 links.push(link::LinkRows {
                     index,
                     start,
@@ -804,16 +811,18 @@ pub(crate) fn project_stiff(
                 // The last successful step selects the loaded flank on angled
                 // racks. Newly added drives have no reaction history yet.
                 let prior = previous_reactions.get(index).copied().unwrap_or_default();
-                drive.append(
-                    previous,
-                    prior,
-                    settings.time,
-                    dt,
-                    settings.recovery_speed,
-                    &mut constraints,
-                )?;
+                drive
+                    .append(
+                        previous,
+                        prior,
+                        settings.time,
+                        dt,
+                        settings.recovery_speed,
+                        &mut constraints,
+                    )
+                    .map_err(|()| fail)?;
                 if constraints.len() != start + 1 {
-                    return Err(());
+                    return Err(fail);
                 }
                 drives.push((index, start));
                 // The drive has already limited its position error. Its
@@ -828,9 +837,9 @@ pub(crate) fn project_stiff(
                 axis_a,
                 relative,
             } if settings.recovery_speed.is_none() => {
-                let (first, second) = pair(a, b, previous).ok_or(())?;
+                let (first, second) = pair(a, b, previous).ok_or(fail)?;
                 if !axis_a.is_finite() || axis_a.norm() < f64::MIN_POSITIVE {
-                    return Err(());
+                    return Err(fail);
                 }
                 let qa = first.frame().rotation;
                 let qb = second.frame().rotation;
@@ -856,17 +865,19 @@ pub(crate) fn project_stiff(
                     [qa, qb],
                     dt,
                     &mut constraints,
-                )?;
+                )
+                .map_err(|()| fail)?;
             }
             Joint::LimitedPrismatic { .. } | Joint::Prismatic { .. } => {
                 // The five lock rows use the same marker and default
                 // ChSystem recovery clamp as the axial stop rows.
-                let (basis, marker) = prismatic::append(joint, previous, dt, &mut constraints)?;
+                let (basis, marker) =
+                    prismatic::append(joint, previous, dt, &mut constraints).map_err(|()| fail)?;
                 sliders.push((index, start, basis, Some(marker)));
                 let speed = settings.recovery_speed.unwrap_or(0.6);
                 for (i, c) in constraints[start..].iter_mut().enumerate() {
                     if !c.bias.is_finite() {
-                        return Err(());
+                        return Err(fail);
                     }
                     // A distant stop must retain all positive slack.
                     c.bias = if i < 5 {
@@ -878,9 +889,9 @@ pub(crate) fn project_stiff(
                 continue;
             }
             Joint::Guide { body, origin, axis } => {
-                let offset = initial(body)? - origin;
+                let offset = initial(body).ok_or(fail)? - origin;
                 if !origin.is_finite() || !axis.norm().is_finite() || axis.norm() == 0.0 {
-                    return Err(());
+                    return Err(fail);
                 }
                 let axis = axis.normalized();
                 for n in perpendiculars(axis) {
@@ -901,7 +912,7 @@ pub(crate) fn project_stiff(
             };
             for row in &mut constraints[start..] {
                 if !row.bias.is_finite() {
-                    return Err(());
+                    return Err(fail);
                 }
                 row.bias = row.bias.clamp(-limit, upper);
             }
@@ -926,7 +937,8 @@ pub(crate) fn project_stiff(
         friction.reserve(hits.len());
         for hit in hits {
             let coefficients =
-                contact::append(hit, material, previous, dt, &mut constraints, coupled)?;
+                contact::append(hit, material, previous, dt, &mut constraints, coupled)
+                    .map_err(|()| StepFailure::Contact([hit.a, hit.b]))?;
             if coupled {
                 if contact_bodies.is_empty() {
                     contact_bodies.resize(bodies.len(), false);
@@ -951,7 +963,7 @@ pub(crate) fn project_stiff(
         Some(stiffness) => Some(
             stiffness
                 .reduce(&inv, &mut free, &mut constraints, contact_start)
-                .ok_or(())?,
+                .ok_or(StepFailure::SingularSystem)?,
         ),
         None => None,
     };
@@ -961,7 +973,7 @@ pub(crate) fn project_stiff(
     };
     if stiffness.is_some() && solver == Solver::Apgd && !rows.is_empty() {
         // The line search of the accelerated descent needs a symmetric matrix. Chrono refuses this combination too.
-        return Err(());
+        return Err(StepFailure::UnsupportedSolver);
     }
     let (velocity, stats) = if rows.is_empty() {
         (free, None)
@@ -969,7 +981,7 @@ pub(crate) fn project_stiff(
         let result = settings
             .apgd
             .solve_rigid(&inv, &free, rows, first_contact, &friction)
-            .map_err(|_| ())?;
+            .map_err(StepFailure::Solver)?;
         let stats = ApgdSolveStats {
             iterations: result.iterations,
             residual: result.residual,
@@ -986,7 +998,7 @@ pub(crate) fn project_stiff(
                 .jacobi
                 .solve_resistance(&inv, &free, rows, first_contact, &friction)
         }
-        .map_err(|_| ())?;
+        .map_err(StepFailure::Solver)?;
         let stats = JacobiSolveStats {
             iterations: result.iterations,
             max_violation: result.max_violation,
@@ -1047,7 +1059,7 @@ pub(crate) fn project_stiff(
             }
             .solve(&inv, &free, rows)
         }
-        .map_err(|_| ())?;
+        .map_err(StepFailure::Solver)?;
         let stats = coupled.then_some(SolveStats::Bb(ContactSolveStats {
             iterations: solution.iterations,
             relative_residual: solution.max_violation,
@@ -1063,9 +1075,10 @@ pub(crate) fn project_stiff(
             solution.velocity
         } else if contacts.is_none() {
             // Refine near-redundant linkage and shaft rows only.
-            crate::solver::refine(&inv, &free, rows, VELOCITY_TOLERANCE).ok_or(())?
+            crate::solver::refine(&inv, &free, rows, VELOCITY_TOLERANCE)
+                .ok_or(StepFailure::NoSolution)?
         } else {
-            return Err(());
+            return Err(StepFailure::ContactNotConverged);
         };
         (velocity, stats)
     };
@@ -1104,7 +1117,7 @@ pub(crate) fn project_stiff(
             let omega = Vec3::new(v[3], v[4], v[5]);
             let angle = omega.norm() * dt;
             if !angle.is_finite() {
-                return Err(());
+                return Err(StepFailure::NotFinite);
             }
             if scatter_rotation {
                 contact::scatter(body, q, omega, dt);
@@ -1114,7 +1127,7 @@ pub(crate) fn project_stiff(
             }
             body.velocity = velocity;
             if !body.position.is_finite() {
-                return Err(());
+                return Err(StepFailure::NotFinite);
             }
         }
     }
@@ -1123,7 +1136,7 @@ pub(crate) fn project_stiff(
     for (index, row) in drives {
         let effort = constraints[row].lambda / dt;
         if !effort.is_finite() {
-            return Err(());
+            return Err(StepFailure::NotFinite);
         }
         result.drives[index] = effort;
     }
@@ -1132,7 +1145,7 @@ pub(crate) fn project_stiff(
     for (index, row) in distances {
         let tension = row.map_or(0., |(start, sign)| -sign * constraints[start].lambda / dt);
         if !tension.is_finite() {
-            return Err(());
+            return Err(StepFailure::NotFinite);
         }
         result
             .distances
@@ -1177,8 +1190,10 @@ pub(crate) fn project_stiff(
         result.sliders.push((
             index,
             [
-                AnchorReaction::new(pa, bodies[a].position, force, at(pa))?,
-                AnchorReaction::new(pb, bodies[b].position, -force, -at(pb))?,
+                AnchorReaction::new(pa, bodies[a].position, force, at(pa))
+                    .map_err(|()| StepFailure::NotFinite)?,
+                AnchorReaction::new(pb, bodies[b].position, -force, -at(pb))
+                    .map_err(|()| StepFailure::NotFinite)?,
             ],
         ));
     }
@@ -1190,12 +1205,13 @@ pub(crate) fn project_stiff(
             bodies,
             &constraints[rows.start..],
             dt,
-        )?;
+        )
+        .map_err(|()| StepFailure::NotFinite)?;
         result.links.push((rows.index, reaction));
     }
     for (index, start) in universals {
-        let loads =
-            universal::reactions(joints[index], bodies, &constraints[start..start + 4], dt)?;
+        let loads = universal::reactions(joints[index], bodies, &constraints[start..start + 4], dt)
+            .map_err(|()| StepFailure::NotFinite)?;
         result.universals.push((index, loads));
     }
     if let Some(ContactStep {
@@ -1213,7 +1229,8 @@ pub(crate) fn project_stiff(
             dt,
             (loads, reactions),
             coupled,
-        )?;
+        )
+        .map_err(|()| StepFailure::NotFinite)?;
     }
     result.stats = stats;
     Ok(result)

@@ -339,4 +339,28 @@ mod tests {
         let sum = |r: &[Constraint]| r[0].lambda + 2. * r[3].lambda;
         assert!((sum(&rows) - sum(&full)).abs() < 1e-12);
     }
+
+    #[test]
+    fn a_singular_system_matrix_is_the_named_cause() {
+        use crate::{
+            joints::{project_stiff, Solver, SolverSettings},
+            math::Vec3,
+            physics::{Body, StepFailure},
+        };
+        let previous = [Vec3::ZERO, Vec3::X].map(|p| Body::new(1., p).unwrap());
+        let mut terms = NO_TERMS;
+        terms.matrix[0][0] = -1.;
+        let mut stiffness = Stiffness::default();
+        stiffness.add([0, 1], [false; 2], &terms);
+        let result = project_stiff(
+            (Solver::Psor, SolverSettings::default()),
+            (&[], &[], Some(&stiffness)),
+            None,
+            None,
+            &previous,
+            &mut previous.clone(),
+            0.01,
+        );
+        assert_eq!(result.err(), Some(StepFailure::SingularSystem));
+    }
 }

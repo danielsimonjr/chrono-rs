@@ -582,6 +582,12 @@ async function instantiate(source) {
 const check = (ok) => {
     if (!ok) throw new RangeError("Invalid Chrono input or failed simulation step");
 };
+// Report the result of a rigid step. A failed step leaves the state unchanged, and the message names its cause.
+const checkStep = (wasm, ok) => {
+    const size = ok ? 0 : wasm.step_failure_text?.() ?? 0;
+    if (size > 0) throw new RangeError(`Failed simulation step: ${matrixText(wasm, size)}`);
+    check(ok);
+};
 const vector = (v) => {
     check(v?.length === 3);
     const values = Array.from(v);
@@ -1419,7 +1425,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 }
             }
             writeVectors(wasm, wasm.mesh_values, rows, mask, changes);
-            check(wasm.step_filtered(dt, time, hits.length));
+            checkStep(wasm, wasm.step_filtered(dt, time, hits.length));
             return;
         }
         const size=wasm.contact_geometry();
@@ -1436,7 +1442,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             return Number(decisions.get(key) && (!narrowphase || accept(narrowphase(hit))));
         });
         writeVectors(wasm, wasm.mesh_values, rows, mask);
-        check(wasm.step_filtered(dt, time, hits.length));
+        checkStep(wasm, wasm.step_filtered(dt, time, hits.length));
     }
     const reset = (g = [0, 0, 0]) => {
         check(wasm.reset(...vector(g)));
@@ -1456,7 +1462,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                         narrowphase: registeredPoint ?? undefined,
                     }, true);
                 } else {
-                    check(Number.isFinite(dt) && wasm.step(dt));
+                    check(Number.isFinite(dt));
+                    checkStep(wasm, wasm.step(dt));
                 }
             },
         }),
@@ -7752,7 +7759,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             check(Number.isFinite(dt) && Object.prototype.toString.call(options) === "[object Object]");
             const { warmStart = false, ...other } = options;
             check(typeof warmStart === "boolean" && Object.keys(other).length === 0);
-            check(warmStart ? wasm.shaft_coupled_step_warm(dt) : wasm.shaft_coupled_step(dt));
+            checkStep(wasm, warmStart ? wasm.shaft_coupled_step_warm(dt) : wasm.shaft_coupled_step(dt));
         },
         checkpoint: () => saveCheckpoint(wasm, 4),
         restore(bytes) {

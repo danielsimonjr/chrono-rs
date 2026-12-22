@@ -7,7 +7,7 @@ use chrono_rs::{
     joints::{Joint, Solver},
     loads::Bushing,
     math::{Frame, Quat, Vec3},
-    physics::{BbContactSettings, Body, Nsc, System},
+    physics::{BbContactSettings, Body, Nsc, StepFailure, System},
     shaft::checkpoint::Train,
     solver::{Apgd, ChronoPsor, PJacobi},
     wheeled::SuspensionSpec,
@@ -318,6 +318,10 @@ fn accelerated_descent_refuses_contacts_on_stiff_bushings() {
         airborne += 1;
     }
     assert_eq!(airborne, 0, "{airborne}");
+    assert_eq!(
+        scene.world.step_failure(),
+        Some(StepFailure::UnsupportedSolver)
+    );
 }
 
 /// The default solver uses a friction disk instead of the cone of Chrono, so only the size of the motion compares.
