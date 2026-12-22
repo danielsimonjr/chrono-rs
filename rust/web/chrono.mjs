@@ -2137,6 +2137,63 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                     speed: r.slice(7 + posts), numbers: r };
             });
         },
+        // Run a ChSuspensionTestRigDataDriver on the text of its table (at most 1 MiB) for 1 to 64
+        // axles. The delay in s is the one the rig gives (0.5 with a ride height, else 0). times
+        // are the times of the calls in order. Each result holds the time, the started and ended
+        // flags, the steering, and per axle the left and right inputs and their rates.
+        suspensionRigData(text, axles, delay, times) {
+            check(typeof text === "string" && text.length > 0 && Number.isInteger(axles) && axles > 0);
+            writeText(wasm, text);
+            writeVectors(wasm, wasm.mesh_values, [axles, delay], times);
+            return suspensionRigRows(geometryResult(wasm, wasm.suspension_rig_data()), axles, times.length, 0);
+        },
+        // Run a ChSuspensionTestRigInteractiveDriver through a script of runs { action, count, arg }:
+        // action 0 next axle, 1 previous axle, 2/3 increment/decrement left, 4/5 increment/decrement
+        // right, 6/7 increment/decrement steering, 8 synchronize at time arg in s, 9 set the
+        // displacement step, 10 set the steering step, 11 SetDisplacementLeft(active axle, arg,
+        // -0.5, 0.5), 12 SetDisplacementRight(active axle, arg), 13 SetSteering(arg, -0.3, 0.8).
+        // Each result holds the active axle, its left and right inputs, and the fields of
+        // suspensionRigData.
+        suspensionRigInteractive(axles, delay, script) {
+            check(Number.isInteger(axles) && axles > 0 && Array.isArray(script));
+            writeVectors(wasm, wasm.mesh_values, [axles, delay],
+                script.flatMap(({ action, count = 1, arg = 0 }) => [action, count, arg]));
+            return suspensionRigRows(geometryResult(wasm, wasm.suspension_rig_interactive()), axles,
+                script.length, 3);
+        },
+        // Build a ChSuspensionTestRigPlatform (kind "platform") or ChSuspensionTestRigPushrod
+        // ("pushrod") on axles [{ spindles: [[x, y, z] left, right], tireRadius }] at the design
+        // configuration and run its input stage. options: limit in m, rideHeight in m (none if not
+        // positive), compiledQuirks (wheel travel from the design spindle heights, as the C++ code).
+        // Each step is { time, after (time after the step), steering, axles: [{ left, right,
+        // leftSpeed, rightSpeed, spindleZ: [l, r] before the step, postZ: [l, r] before the step,
+        // spindleZAfter: [l, r], rideHeights: [l, r] (posts or spindles), tireRadius }] }, with the
+        // driver inputs before its synchronization. The result holds the delay, per axle the offset
+        // and posts, and per step the steering passed to the vehicle and per axle the inputs kept,
+        // setpoints and rates [l, r], wheel travel [l, r], ride height and terrain heights [l, r].
+        suspensionTestRig(kind, axles, steps, { limit = 0, rideHeight = -1, compiledQuirks = false } = {}) {
+            check((kind === "platform" || kind === "pushrod") && Array.isArray(axles) && axles.length > 0);
+            const n = axles.length;
+            writeVectors(wasm, wasm.mesh_values, [kind === "pushrod" ? 1 : 0, compiledQuirks ? 1 : 0, n, limit,
+                rideHeight], axles.flatMap(a => [...a.spindles[0], ...a.spindles[1], a.tireRadius]),
+            steps.flatMap(s => [s.time, s.after, s.steering, ...s.axles.flatMap(a => [a.left, a.right, a.leftSpeed,
+                a.rightSpeed, ...a.spindleZ, ...a.postZ, ...a.spindleZAfter, ...a.rideHeights, a.tireRadius])]));
+            const d = Array.from(geometryResult(wasm, wasm.suspension_test_rig()));
+            check(d.length === 1 + 7 * n + steps.length * (1 + 11 * n));
+            const layout = Array.from({ length: n }, (_, i) => d.slice(1 + 7 * i, 8 + 7 * i));
+            let k = 1 + 7 * n;
+            const results = steps.map(() => {
+                const r = d.slice(k, k + 1 + 11 * n);
+                k += 1 + 11 * n;
+                return { steering: r[0], axles: Array.from({ length: n }, (_, i) => {
+                    const a = r.slice(1 + 11 * i, 12 + 11 * i);
+                    return { inputs: a.slice(0, 2), setpoint: a.slice(2, 4), setpointSpeed: a.slice(4, 6),
+                        travel: a.slice(6, 8), rideHeight: a[8], terrain: a.slice(9, 11) };
+                }) };
+            });
+            return { delay: d[0], offsets: layout.map(a => a[0]),
+                posts: layout.map(a => [a.slice(1, 4), a.slice(4, 7)]), steps: results };
+        },
         // Run a ChTrackContactManager over steps of reported contacts. setup holds mode
         // ("vehicle", "rigLeft" or "rigRight"), compiledQuirks (the sprocket torque of the C++
         // code, which adds the forces on body B where the sprocket is body A), shoeIndex
@@ -6473,6 +6530,19 @@ export async function createModalEigen(source) {
 }
 
 // The input allocation can grow Wasm memory. Take a view only afterwards.
+function suspensionRigRows(data, axles, count, head) {
+    const width = head + 4 + 4 * axles;
+    check(data.length === width * count);
+    return Array.from({ length: count }, (_, i) => {
+        const row = Array.from(data.slice(i * width, (i + 1) * width));
+        const r = row.slice(head);
+        const axle = j => Array.from({ length: axles }, (_, a) => r[4 + 4 * a + j]);
+        const result = { time: r[0], started: r[1] === 1, ended: r[2] === 1, steering: r[3], left: axle(0),
+            right: axle(1), leftSpeed: axle(2), rightSpeed: axle(3), numbers: row };
+        return head ? { activeAxle: row[0], activeLeft: row[1], activeRight: row[2], ...result } : result;
+    });
+}
+
 function rigRows(data, posts, count) {
     const width = 4 + 2 * posts;
     check(data.length === width * count);

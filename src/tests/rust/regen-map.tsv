@@ -681,6 +681,8 @@ track-drive.csv	track-drive	?	-
 track-pair.csv	track-drive	?	-
 track-powertrain.csv	track-drive	?	-
 track-rig-interactive.csv	track-rig-interactive		cpp.csv
+suspension-rig-drivers.csv	suspension-rig-drivers		cpp.csv
+suspension-test-rig.csv	suspension-test-rig		cpp.csv
 track-single-pin.csv	track-single-pin		cpp.csv
 track-sprocket.csv	track-sprocket		cpp.csv
 track-suspension.csv	track-drive	?	-

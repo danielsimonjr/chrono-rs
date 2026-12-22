@@ -4430,6 +4430,48 @@ message names the active post; the C++ message always names post 0, which
 `{ action, count, arg }` runs. `src/tests/rust/track-rig-interactive.sh` runs the
 real class through the same script.
 
+### Suspension test rig drivers
+
+`wheeled::SuspensionRigDataDriver` is `ChSuspensionTestRigDataDriver`: it reads a
+table of time, steering and the left and right post input of each axle (further
+columns are ignored, a row with too few numbers ends the read), sorts it by time and
+interpolates each column with a cubic spline that starts one second before the
+first row at zero. Before the delay every input is zero; after the last row the
+inputs keep their last values with zero rates and the driver has ended for good.
+The steering is not clamped. `SuspensionRigInteractiveDriver` is
+`ChSuspensionTestRigInteractiveDriver`: key presses step the steering (1/250) and
+the posts of the active axle (1/100), clamped to [-1, 1]. `SuspensionRigInputs`
+holds the inputs of both and the clamped setters of `ChSuspensionTestRigDriver`;
+`log_line` gives the text of `Log`, whose columns (time, steering, then left and
+right per axle) do not follow the header that `LogInit` writes. An empty table, equal
+times, a time before the first knot and a clamp range whose minimum is above its
+maximum are rejected with the state unchanged.
+
+In JavaScript call `world.suspensionRigData(text, axles, delay, times)` and
+`world.suspensionRigInteractive(axles, delay, script)`. The generator
+`src/tests/rust/suspension-rig-drivers.sh` runs the real classes; the replay matches
+every number exactly.
+
+`wheeled::SuspensionTestRig` is the layout and input stage of
+`ChSuspensionTestRigPlatform` and `ChSuspensionTestRigPushrod` (`SuspensionRigKind`).
+`new` takes the tested axles at the design configuration (spindle positions and tire
+radius), the displacement limit and the ride height; with a ride height above zero the
+delay is 0.5 s and each actuator offset brings the left post (platform: the spindle
+less the tire radius) to minus the ride height, or the spindle to the tire radius
+less the ride height (pushrod). `advance` turns the driver inputs read before the
+driver's synchronization into the steering passed to the vehicle and the actuator
+setpoints and rates, ramped to the offsets during the delay. `wheel_travel`,
+`ride_height` and `terrain_height` follow `GetWheelTravel`, `GetRideHeight` and the
+terrain under the tires. Chrono's `Advance` appends the spindle heights of the delay
+phase behind the design heights, so `GetWheelTravel` measures from the design
+configuration and the list grows every step; the rig here measures from the heights
+at the end of the delay, and `compiled_quirks` keeps the C++ reference.
+`SuspensionRigSpec::from_json` reads a `SuspensionTestRig` file. The vehicle on the
+rig, its dynamics and the actuator forces are not part of it. In JavaScript call
+`world.suspensionTestRig(kind, axles, steps, options)`;
+`src/tests/rust/suspension-test-rig.sh` advances the real rigs with their dynamics,
+and the input stage matches every number exactly.
+
 ### Tracked vehicle files
 
 `TrackedVehicleDescription::from_json` reads a Chrono `TrackedVehicle` file: the

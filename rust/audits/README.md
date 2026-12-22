@@ -678,6 +678,10 @@ test evidence can still have an implementation.
 | [ChToeBarLeafspringAxle.h](ChToeBarLeafspringAxle.h.tsv) | 28 | 3 | 3 | 1 |
 | [ChToeBarPushPipeAxle.h](ChToeBarPushPipeAxle.h.tsv) | 32 | 3 | 3 | 1 |
 | [ChToeBarRigidPanhardAxle.h](ChToeBarRigidPanhardAxle.h.tsv) | 36 | 3 | 3 | 1 |
+| [ChSuspensionTestRig.h](ChSuspensionTestRig.h.tsv) | 41 | 20 | 24 | 22 |
+| [ChSuspensionTestRigDataDriver.h](ChSuspensionTestRigDataDriver.h.tsv) | 3 | 1 | 1 | 1 |
+| [ChSuspensionTestRigDriver.h](ChSuspensionTestRigDriver.h.tsv) | 13 | 1 | 3 | 1 |
+| [ChSuspensionTestRigInteractiveDriver.h](ChSuspensionTestRigInteractiveDriver.h.tsv) | 15 | 1 | 1 | 1 |
 | [ChWheelTestRig.h](ChWheelTestRig.h.tsv) | 52 | 50 | 50 | 50 |
 | [ChFialaTire.h](ChFialaTire.h.tsv) | 28 | 2 | 2 | 2 |
 | [ChForceElementTire.h](ChForceElementTire.h.tsv) | 29 | 7 | 7 | 7 |
@@ -698,7 +702,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 14942 | 4600 | 5429 | 4893 |
+| **All reviewed declarations** | 15014 | 4623 | 5458 | 4918 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

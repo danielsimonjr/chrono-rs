@@ -575,6 +575,7 @@ mod shaft_powertrain;
 mod shafts;
 mod slew;
 mod steering;
+mod suspension_rig;
 mod timer;
 mod track_contact;
 mod track_parts;
