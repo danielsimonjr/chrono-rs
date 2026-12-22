@@ -66,7 +66,7 @@ impl Friction {
 }
 
 // mM / (m + M), avoiding overflow in the product or sum.
-fn reduced_mass(m: f64, other: f64) -> f64 {
+pub(super) fn reduced_mass(m: f64, other: f64) -> f64 {
     let smaller = m.min(other);
     smaller / (1. + smaller / m.max(other))
 }

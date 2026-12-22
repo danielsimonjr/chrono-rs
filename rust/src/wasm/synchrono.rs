@@ -154,6 +154,8 @@ fn read_messages(mut data: &[f64]) -> Option<Vec<Message>> {
         data = rest;
         if n == -1. && a == -1. && t == 0. && w == 0. {
             list.push(Message::Quit);
+        } else if n == -2. && a == -2. && t == 0. && w == 0. {
+            list.push(Message::Continue);
         } else {
             let source = [n as u32, a as u32];
             let wheels = w as usize;
@@ -222,6 +224,7 @@ pub extern "C" fn syn_receive(exchange: bool) -> usize {
             match message {
                 Message::Wheeled(state) => write_state(data, state)?,
                 Message::Quit => data.extend([-1., -1., 0., 0.]),
+                Message::Continue => data.extend([-2., -2., 0., 0.]),
             }
         }
         Some(data.len())
@@ -257,4 +260,34 @@ pub extern "C" fn syn_receiver_control(action: u32) -> bool {
         }
         true
     })
+}
+
+/// The packet in the input buffer becomes its JSON text (see
+/// `synchrono::messages_json`). Returns the byte count, or 0 for a bad packet.
+#[no_mangle]
+pub extern "C" fn syn_messages_to_json() -> usize {
+    let Some(text) = INPUT.with_borrow(|bytes| {
+        let list = crate::synchrono::messages::decode_buffer(bytes).ok()?;
+        Some(crate::synchrono::envelopes_to_json(&list))
+    }) else {
+        return 0;
+    };
+    let n = text.len();
+    INPUT.with(|slot| slot.replace(text.into_bytes()));
+    n
+}
+
+/// The JSON text in the input buffer becomes a size-prefixed packet. Returns
+/// the byte count, or 0 for text that is not a valid list of messages.
+#[no_mangle]
+pub extern "C" fn syn_messages_from_json() -> usize {
+    let Some(packet) = INPUT.with_borrow(|bytes| {
+        let list = crate::synchrono::envelopes_from_json(std::str::from_utf8(bytes).ok()?)?;
+        crate::synchrono::messages::encode_buffer(&list)
+    }) else {
+        return 0;
+    };
+    let n = packet.len();
+    INPUT.with(|slot| slot.replace(packet));
+    n
 }

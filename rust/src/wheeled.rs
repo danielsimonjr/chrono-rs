@@ -609,19 +609,24 @@ struct MountedWheels {
     outer: Option<[usize; 2]>,
 }
 
-impl<B> AxleSpec<B> {
-    fn install_suspension(
+impl SuspensionSpec {
+    /// Install the suspension on the chassis body `body` at `origin`, an
+    /// offset in the body frame in metres. `rates` are the initial left and
+    /// right wheel spins in rad/s. A steering link body takes the tie rods of
+    /// steerable suspensions. Rigid, three-link and semi-trailing suspensions
+    /// have no steering connection and return None when given one.
+    #[allow(clippy::too_many_arguments)]
+    pub fn install(
         &self,
         scene: &mut System,
         shafts: &mut Train,
         links: &mut Couplings,
-        support: Chassis,
+        body: usize,
+        origin: Vec3,
         rates: [f64; 2],
         link: Option<usize>,
     ) -> Option<Axle> {
-        let body = support.body;
-        let origin = support.reference.transform_point(self.location);
-        Some(match &self.suspension {
+        Some(match self {
             SuspensionSpec::Rigid(s) if link.is_none() => {
                 Axle::Rigid(s.install(scene, shafts, links, body, origin, rates)?)
             }
@@ -668,6 +673,22 @@ impl<B> AxleSpec<B> {
                 return None
             }
         })
+    }
+}
+
+impl<B> AxleSpec<B> {
+    fn install_suspension(
+        &self,
+        scene: &mut System,
+        shafts: &mut Train,
+        links: &mut Couplings,
+        support: Chassis,
+        rates: [f64; 2],
+        link: Option<usize>,
+    ) -> Option<Axle> {
+        let origin = support.reference.transform_point(self.location);
+        self.suspension
+            .install(scene, shafts, links, support.body, origin, rates, link)
     }
 
     fn install_wheels(

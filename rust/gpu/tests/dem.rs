@@ -1,0 +1,413 @@
+//! The granular solver on a GPU against the CPU solver. The tolerance of each
+//! scene is in `common/scenes.rs`.
+mod common;
+#[path = "common/scenes.rs"]
+mod scenes;
+use chrono_gpu::{dem::Dem, Error, Gpu};
+use chrono_rs::{
+    dem::{Cone, Friction, Integrator, Plane},
+    math::{Frame, Quat, Vec3},
+};
+use scenes::{v, Scene, DT, GAP, RADIUS};
+
+// Both solvers have the same accessors. Return the motion, then the loads.
+macro_rules! state {
+    ($dem:expr) => {{
+        let d = $dem;
+        let mut motion = Vec::new();
+        for (i, p) in d.particles().iter().enumerate() {
+            motion.extend([p.position, p.velocity, d.angular_velocity(i).unwrap()]);
+        }
+        motion.extend(d.planes().iter().map(|p| p.position));
+        motion.extend(d.cylinders().iter().map(|c| c.center));
+        motion.extend(
+            d.cones()
+                .iter()
+                .flat_map(|c| [c.tip, v(c.hmin, c.hmax, 0.)]),
+        );
+        for s in d.spheres() {
+            motion.extend([s.center, s.velocity, s.angular_velocity]);
+        }
+        let loads = [
+            &d.wall_forces()[..],
+            d.plane_forces(),
+            d.cylinder_forces(),
+            d.cone_forces(),
+            d.sphere_forces(),
+            d.sphere_torques(),
+            d.mesh_forces(),
+            d.mesh_torques(),
+        ]
+        .concat();
+        [motion, loads]
+    }};
+}
+
+fn largest(a: &[Vec3], b: &[Vec3]) -> f64 {
+    assert_eq!(a.len(), b.len());
+    assert!(a.iter().chain(b).all(|v| v.is_finite()));
+    a.iter()
+        .zip(b)
+        .flat_map(|(a, b)| [a.x - b.x, a.y - b.y, a.z - b.z])
+        .fold(0., |m, x| x.abs().max(m))
+}
+
+fn compare(gpu: &Gpu, scene: Scene, warmup: usize) {
+    let Scene {
+        name, mut cpu, dt, ..
+    } = scene;
+    for _ in 0..warmup {
+        cpu.step(dt).unwrap();
+    }
+    let mut grouped = Dem::new(gpu, cpu.clone()).unwrap();
+    let mut single = Dem::new(gpu, cpu.clone()).unwrap();
+    let mut peaks = [0f64; 2];
+    for &steps in scene.batches {
+        grouped.run(dt, steps).unwrap();
+        for _ in 0..steps {
+            cpu.step(dt).unwrap();
+            single.step(dt).unwrap();
+        }
+        assert!((grouped.time() - cpu.time()).abs() < 1e-14);
+        let (actual, expected) = (state!(grouped.state().unwrap()), state!(&cpu));
+        assert_eq!(
+            actual,
+            state!(single.state().unwrap()),
+            "{name}: grouping of steps"
+        );
+        for (k, limit) in [scene.state, scene.load].into_iter().enumerate() {
+            let error = largest(&actual[k], &expected[k]);
+            assert!(error <= limit, "{name}, warmup {warmup}: {error:e}");
+            peaks[k] = peaks[k].max(error);
+        }
+        // A free grain overflows in the second step of this run. The next run
+        // must continue from the committed state, history and accelerations.
+        let time = grouped.time();
+        assert_eq!(grouped.run(1e12, 2), Err(Error::NonFinite), "{name}");
+        assert_eq!(
+            (grouped.time(), state!(grouped.state().unwrap())),
+            (time, actual),
+            "{name}"
+        );
+    }
+    println!(
+        "{name}, warmup {warmup}: motion {:.1e}, loads {:.1e}",
+        peaks[0], peaks[1]
+    );
+}
+
+#[test]
+fn scenes_match_the_cpu() {
+    let Some(gpu) = common::gpu() else { return };
+    for scene in scenes::all() {
+        compare(&gpu, scene, 0);
+    }
+}
+
+// dem-browser.cjs recorded the f64 Wasm solver and the f32 WebGPU solver of
+// the browser modules, which use the same WGSL.
+#[test]
+fn native_results_match_the_browser() {
+    let Some(gpu) = common::gpu() else { return };
+    let rows: Vec<(&str, Vec<Vec3>)> = include_str!("dem-browser.csv")
+        .lines()
+        .map(|line| {
+            let mut fields = line.splitn(3, ',');
+            let [name, _, values] = std::array::from_fn(|_| fields.next().unwrap());
+            let values: Vec<f64> = values.split(',').map(|v| v.parse().unwrap()).collect();
+            let vectors = values
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|&[x, y, z]| v(x, y, z));
+            (name, vectors.collect())
+        })
+        .collect();
+    let recorded = [
+        scenes::bed(),
+        scenes::sphere(),
+        scenes::mixed(false),
+        scenes::mixed(true),
+    ];
+    assert_eq!(rows.len(), 2 * recorded.len());
+    for (mut scene, [wasm, browser]) in recorded.into_iter().zip(rows.as_chunks().0) {
+        let name = scene.name;
+        assert_eq!([wasm.0, browser.0], [name; 2]);
+        let mut native = Dem::new(&gpu, scene.cpu.clone()).unwrap();
+        for &steps in scene.batches {
+            native.run(scene.dt, steps).unwrap();
+            for _ in 0..steps {
+                scene.cpu.step(scene.dt).unwrap();
+            }
+        }
+        // Equal f64 results show that both files describe the same scene.
+        let cpu = state!(&scene.cpu);
+        assert!(largest(&cpu.concat(), &wasm.1) < 1e-11, "{name}");
+        // Two f32 devices can differ from each other by twice the tolerance.
+        let [motion, loads] = state!(native.state().unwrap());
+        let (browser_motion, browser_loads) = browser.1.split_at(motion.len());
+        let state = largest(&motion, browser_motion);
+        let load = largest(&loads, browser_loads);
+        println!("{name}: motion {state:.1e}, loads {load:.1e} from the browser");
+        assert!(
+            state <= 2. * scene.state && load <= 2. * scene.load,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_running_cpu_solver_continues_on_the_gpu() {
+    let Some(gpu) = common::gpu() else { return };
+    for scene in scenes::all() {
+        compare(&gpu, scene, 1);
+    }
+}
+
+#[test]
+fn long_runs_split_into_several_submissions() {
+    let Some(gpu) = common::gpu() else { return };
+    let mut cpu = scenes::sphere().cpu;
+    for i in 0..240u32 {
+        let (x, y) = (f64::from(i % 16) - 7.5, f64::from(i / 16) - 7.);
+        cpu = scenes::grain(cpu, v(x / 4., y / 4., 0.5), Vec3::ZERO, Vec3::ZERO, true);
+    }
+    // 370 grains reach the limit of one submission after 980 steps.
+    let mut long = Dem::new(&gpu, cpu.clone()).unwrap();
+    let mut short = Dem::new(&gpu, cpu.clone()).unwrap();
+    long.run(1e-4, 1000).unwrap();
+    for _ in 0..4 {
+        short.run(1e-4, 250).unwrap();
+    }
+    assert_eq!(
+        state!(long.state().unwrap()),
+        state!(short.state().unwrap())
+    );
+    assert!(long.state().unwrap().spheres()[0].center.z < 0.98);
+}
+
+#[test]
+fn integrators_match_the_closed_form() {
+    let Some(gpu) = common::gpu() else { return };
+    // The first contact gives accelerations of (-4, 0, 64) m/s² and
+    // (0, 60, 0) rad/s². The grain leaves the floor within one step.
+    for (integrator, beta, gamma) in [
+        (Integrator::CenteredDifference, 1., 1.),
+        (Integrator::ForwardEuler, 0., 1.),
+        (Integrator::ExtendedTaylor, 0.5, 1.),
+        (Integrator::Chung, 28. / 27., 1.5),
+    ] {
+        let mut d = Dem::new(&gpu, scenes::impact(integrator)).unwrap();
+        d.step(DT).unwrap();
+        let velocity = v(1. - 4. * gamma * DT, 0., 5. + 64. * gamma * DT);
+        let position = v(0., 0., GAP) + DT * v(1., 0., 5.) + beta * DT * DT * v(-4., 0., 64.);
+        let s = d.state().unwrap();
+        let p = s.particles()[0];
+        assert!((p.velocity - velocity).norm() < 1e-6, "{integrator:?}");
+        assert!((p.position - position).norm() < 1e-7, "{integrator:?}");
+        assert!((s.angular_velocity(0).unwrap() - 60. * gamma * DT * Vec3::Y).norm() < 1e-6);
+        assert!((s.wall_forces()[4] - v(2., 0., -32.)).norm() < 1e-5);
+        d.step(DT).unwrap();
+        assert_eq!(d.state().unwrap().wall_forces(), &[Vec3::ZERO; 6]);
+    }
+}
+
+#[test]
+fn boundary_rounding_does_not_create_forces() {
+    let Some(gpu) = common::gpu() else { return };
+    let (min, max) = (v(-8., -8., -8.), v(8., 8., 8.));
+    let solver = |damping: f64, position: Vec3| {
+        let gravity = -10. * Vec3::Z;
+        let d = chrono_rs::dem::Dem::new(1., 0.5, 2000., damping, gravity, min, max).unwrap();
+        scenes::grain(d, position, Vec3::ZERO, Vec3::ZERO, true)
+    };
+    // The plane starts at a coordinate that rounds to the f32 value 1. One
+    // f64 increment crosses the midpoint to the next f32 value, so the
+    // contact and its adhesion start in the second step.
+    let mut cpu = solver(7., 2. * Vec3::X);
+    assert!(cpu.set_attraction(0., 1.));
+    cpu.add_plane(Plane {
+        position: (1. + 4e-8) * Vec3::X,
+        normal: Vec3::X,
+        velocity: 4e-6 * Vec3::X,
+        spin: 0.,
+    })
+    .unwrap();
+    let mut d = Dem::new(&gpu, cpu.clone()).unwrap();
+    d.step(0.01).unwrap();
+    assert_eq!(d.state().unwrap().plane_forces(), [Vec3::ZERO]);
+    d.step(0.01).unwrap();
+    assert!((d.state().unwrap().plane_forces()[0] - 5. * Vec3::X).norm() < 1e-5);
+
+    // Large damping would amplify a normal component of the surface speed.
+    let mut cpu = solver(10000., v(1., 4., -2.));
+    for spin in [0., 1000.] {
+        cpu.add_plane(Plane {
+            position: Vec3::ZERO,
+            normal: v(1., 2., 3.),
+            velocity: Vec3::ZERO,
+            spin,
+        })
+        .unwrap();
+    }
+    let mut d = Dem::new(&gpu, cpu.clone()).unwrap();
+    d.step(0.01).unwrap();
+    let load = 2000. * (1. - 3. / 14f64.sqrt()).powf(1.5);
+    let expected = -load * v(1., 2., 3.).normalized();
+    assert!((d.state().unwrap().plane_forces()[0] - expected).norm() < 1e-3);
+    let forces = d.state().unwrap().plane_forces();
+    assert_eq!(forces[0], forces[1]);
+
+    // This grain center is on both cones. Rounding of the normal must not
+    // move it to the other side.
+    let mut cpu = scenes::solver(2048., 0., Vec3::ZERO);
+    cpu = scenes::grain(cpu, v(0.5, 0., 1.5), Vec3::ZERO, Vec3::ZERO, true);
+    for slope in [3., -3.] {
+        cpu.add_cone(Cone {
+            tip: v(0., 0., 1.5 - slope / 2.),
+            slope,
+            hmin: 0.,
+            hmax: 3.,
+            outward: false,
+            velocity: Vec3::ZERO,
+        })
+        .unwrap();
+    }
+    let mut d = Dem::new(&gpu, cpu.clone()).unwrap();
+    d.step(DT).unwrap();
+    let load = 2048. * RADIUS / 10f64.sqrt();
+    for (force, x) in d.state().unwrap().cone_forces().iter().zip([3., -3.]) {
+        assert!((*force - load * v(x, 0., -1.)).norm() < 1e-4);
+    }
+}
+
+#[test]
+fn mesh_faces_edges_and_motion() {
+    let Some(gpu) = common::gpu() else { return };
+    // Both sides of a face, a vertex and an exact touch, then the outside of
+    // the edges and corners. These reach every region of both triangles.
+    let mut offsets = vec![
+        v(0.25, 0.125, GAP),
+        v(0.25, 0.125, -GAP),
+        Vec3::ZERO,
+        v(0.25, 0.125, -RADIUS),
+    ];
+    let (low, middle, high) = (-3. / 64., 0.25, 0.5 + 3. / 64.);
+    for x in [low, middle, high] {
+        for y in [low, middle, high] {
+            offsets.push(v(x, y, 4. / 64.));
+        }
+    }
+    for offset in offsets {
+        let mut cpu = scenes::solver(2048., 0., Vec3::ZERO);
+        cpu = scenes::grain(cpu, Vec3::Z + offset, Vec3::ZERO, Vec3::ZERO, true);
+        cpu.add_mesh(scenes::plate(Vec3::ZERO)).unwrap();
+        let mut d = Dem::new(&gpu, cpu.clone()).unwrap();
+        cpu.step(DT).unwrap();
+        d.step(DT).unwrap();
+        let [_, expected] = state!(&cpu);
+        let [_, actual] = state!(d.state().unwrap());
+        assert!(largest(&actual, &expected) < 2e-4, "{offset:?}");
+    }
+
+    for sliding in [false, true] {
+        // A cyclic rotation turns the plate, given by a scaled quaternion.
+        let mut cpu = scenes::solver(2048., 8., -8. * Vec3::Z);
+        assert!(cpu.set_attraction(0., 1.) && cpu.set_mesh_rolling_resistance(Some(1. / 64.)));
+        let position = v(0.25 + GAP, -0.375, 1.125);
+        if sliding {
+            // The torque acts at the full radius, not at the overlap midpoint.
+            assert!(cpu.set_multi_step_friction(Friction {
+                coefficient: 0.6,
+                stiffness: 128.,
+                damping: 0.,
+            }));
+        }
+        cpu = scenes::grain(cpu, position, Vec3::ZERO, Vec3::Z, false);
+        cpu.add_mesh(scenes::plate(Vec3::ZERO)).unwrap();
+        let mut d = Dem::new(&gpu, cpu.clone()).unwrap();
+        let frame = Frame {
+            position: v(0.25, -0.5, 1.),
+            rotation: Quat::new(2., 2., 2., 2.),
+        };
+        let (velocity, spin) = (v(0.75, 0.5, 0.), 2. * Vec3::Z);
+        assert!(cpu.set_mesh_motion(0, frame, velocity, spin));
+        assert!(d.set_mesh_motion(0, frame, velocity, spin));
+        for _ in 0..3 {
+            cpu.step(DT / 4.).unwrap();
+            d.step(DT / 4.).unwrap();
+            let (actual, expected) = (state!(d.state().unwrap()), state!(&cpu));
+            assert!(largest(&actual[0], &expected[0]) < 1e-5);
+            assert!(largest(&actual[1], &expected[1]) < 5e-4);
+            assert!(actual[1][6].norm() > 1.);
+        }
+
+        // A motion outside the f32 range fails the next run, without a change.
+        let time = d.time();
+        assert!(d.set_mesh_motion(0, frame, 1e40 * Vec3::X, spin));
+        assert!(matches!(d.step(DT), Err(Error::InvalidInput(_))));
+        assert_eq!(d.time(), time);
+        assert!(!d.set_mesh_motion(1, frame, velocity, spin));
+        assert!(d.set_mesh_motion(0, frame, velocity, spin));
+        d.step(DT).unwrap();
+    }
+}
+
+// The unit tests of chrono_rs::dem::device cover each rejected value.
+#[test]
+fn unusable_scenes_and_steps_are_rejected() {
+    let Some(gpu) = common::gpu() else { return };
+    let base = scenes::impact(Integrator::CenteredDifference);
+    let mut far = base.clone();
+    far.add_particle(1e40 * Vec3::X, Vec3::ZERO).unwrap();
+    assert!(matches!(Dem::new(&gpu, far), Err(Error::InvalidInput(_))));
+    // 1,500 grains with a dense shear history need more than 32 MiB a copy.
+    let mut crowd = scenes::sphere().cpu;
+    for _ in 0..1500 {
+        crowd.add_particle(Vec3::Z, Vec3::ZERO).unwrap();
+    }
+    assert!(matches!(Dem::new(&gpu, crowd), Err(Error::TooLarge(_))));
+    // Without a history, the wall reactions exceed a storage binding.
+    let mut large = base.clone();
+    for _ in 0..1_400_000 {
+        large.add_particle(Vec3::Z, Vec3::ZERO).unwrap();
+    }
+    assert!(matches!(Dem::new(&gpu, large), Err(Error::TooLarge(_))));
+
+    let mut d = Dem::new(&gpu, base).unwrap();
+    for (dt, steps) in [(0., 1), (f64::NAN, 1), (1e-80, 1), (DT, 0), (DT, 4097)] {
+        assert!(matches!(d.run(dt, steps), Err(Error::InvalidInput(_))));
+    }
+    assert_eq!(d.time(), 0.);
+    d.run(1e-6, 4096).unwrap();
+}
+
+#[test]
+fn the_state_continues_on_the_cpu() {
+    let Some(gpu) = common::gpu() else { return };
+    for mut scene in [scenes::sphere(), scenes::mixed(true)] {
+        let mut d = Dem::new(&gpu, scene.cpu.clone()).unwrap();
+        d.run(scene.dt, 3).unwrap();
+        let mut resumed = d.state().unwrap().clone();
+        assert!(resumed.checkpoint().is_some());
+        for _ in 0..3 {
+            scene.cpu.step(scene.dt).unwrap();
+        }
+        // Steps on the CPU use the shear springs that the GPU loaded.
+        for _ in 0..3 {
+            scene.cpu.step(scene.dt).unwrap();
+            resumed.step(scene.dt).unwrap();
+        }
+        let (actual, expected) = (state!(&resumed), state!(&scene.cpu));
+        assert!(
+            largest(&actual[0], &expected[0]) < scene.state,
+            "{}",
+            scene.name
+        );
+        assert!(
+            largest(&actual[1], &expected[1]) < scene.load,
+            "{}",
+            scene.name
+        );
+    }
+}

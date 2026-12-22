@@ -78,12 +78,13 @@ for (const invalid of [
 }
 assert.equal(codec.exchange(later).length, 2);
 for (const invalid of [
-    null, [null], [{ quit: false }], [{ ...held, source: [0xffffffff, 1] }],
+    null, [null], [{ quit: 1 }], [{ ...held, source: [0xffffffff, 1] }],
     [{ ...held, time: -1 }], [{ ...held, wheels: [] }],
     [{ ...held, chassis: { ...held.chassis, orientation: [0, 0, 0, 0] } }],
     Array(513).fill({ quit: true }),
 ]) assert.throws(() => codec.encode(invalid), RangeError);
 assert.deepEqual(codec.decode(codec.encode([])), []);
 assert.deepEqual(codec.decode(codec.encode([{ quit: true }])), [{ quit: true }]);
+assert.deepEqual(codec.decode(codec.encode([{ quit: false }, { quit: true }])), [{ quit: false }, { quit: true }]);
 await assert.rejects(createWheeledReceiver(wasm, { rank: 3, ranks: 3 }), RangeError);
 console.log(`SynChrono MPI replay, ${rows.length} deliveries, maximum absolute error ${peak}`);
