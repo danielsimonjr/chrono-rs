@@ -5131,6 +5131,23 @@ const { stress, vonMises } = e.stress(coordinates, velocities, 0, [0, 0, 1]);   
 const mesh = shell.mesh([0, 0, -9.81]);                                          // nodes with 12 coordinates
 ```
 
+### ANCF shell 3833
+
+`createAncfShell3833` wraps `ChElementShellANCF_3833`, the eight-node layered shell with the position, the thickness
+gradient and the thickness curvature at each node (72 coordinates). The nodes A, B, C, D are the corners in
+counter-clockwise order and E, F, G, H are the mid-edge nodes of the edges AB, BC, CD and DA. The element is a
+`Solid` of `ancf_core::solid`, like the shell 3443, with the same layers, damping, midsurface offset and
+`method` option. The shape functions do not depend on the element lengths, so the element takes none. The mass
+matrix of a multi-layer element and the `PreInt` damping Jacobian below the damping threshold follow Chrono
+(`ChElementShellANCF_3833.cpp:923` against `:927`, and `:2472` against `:1554`).
+
+```js
+const shell = await createAncfShell3833(source);
+const e = shell.element(reference, { alpha: 0.01, method: "continuous", layers: [{ thickness: 0.01, material: steel }] });
+const { forces, stiffness, damping, mass } = e.state(coordinates, velocities);   // 72 coordinates, row-major 72 x 72 matrices
+const mesh = shell.mesh([0, 0, -9.81]);                                          // nodes with 9 coordinates
+```
+
 ### Heat flow and electrostatics
 
 Use `grid.solveField` on imported four- or ten-node tetrahedra.

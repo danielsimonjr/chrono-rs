@@ -124,6 +124,7 @@ pub mod shaft;
 pub mod shell;
 pub mod shell_ancf;
 pub mod shell_ancf_3443;
+pub mod shell_ancf_3833;
 pub mod shell_material;
 pub mod shell_reissner;
 pub mod slew;

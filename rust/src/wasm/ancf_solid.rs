@@ -1,5 +1,5 @@
 //! WebAssembly access to the ANCF elements of `crate::ancf_core::solid`
-//! (`ChElementShellANCF_3443`). One element and one mesh live in each instance.
+//! (`ChElementShellANCF_3443` and `ChElementShellANCF_3833`). One element and one mesh live in each instance.
 //! Arrays cross the boundary as little-endian f64 values in the shared input
 //! buffer; results are read from the shared output buffer. A count of zero
 //! means the call failed and left the stored state unchanged.
@@ -11,11 +11,13 @@
 //! (0 isotropic from `E_x` and `nu_xy`, 1 orthotropic), density, three
 //! moduli, three Poisson ratios and three shear moduli. The element
 //! specification of the shell 3443 is `len_x`, `len_y`, the damping
-//! coefficient, the midsurface offset and the layers.
+//! coefficient, the midsurface offset and the layers; that of the shell 3833
+//! is the damping coefficient, the midsurface offset and the layers.
 use super::ancf_shell::{code, input, layers, publish, take};
 use crate::ancf_core::solid::{Mesh, Method, Slab, Solid};
 use crate::ancf_core::Error;
 use crate::shell_ancf_3443;
+use crate::shell_ancf_3833;
 use std::cell::RefCell;
 
 thread_local! {
@@ -24,6 +26,7 @@ thread_local! {
 }
 
 const SHELL_3443: u32 = 3443;
+const SHELL_3833: u32 = 3833;
 
 fn method(code: u32) -> Result<Method, Error> {
     match code {
@@ -47,6 +50,11 @@ fn build(
             let l = layers(data, layer_count)?;
             shell_3443(reference, head, &l, method)
         }
+        SHELL_3833 => {
+            let head = take(data, 2).ok_or(Error::InvalidGeometry)?;
+            let l = layers(data, layer_count)?;
+            shell_ancf_3833::new(reference, &l, head[0], head[1], method)
+        }
         _ => Err(Error::InvalidInput),
     }
 }
@@ -63,6 +71,7 @@ fn shell_3443(
 fn coordinates(kind: u32) -> usize {
     match kind {
         SHELL_3443 => 48,
+        SHELL_3833 => 72,
         _ => 0,
     }
 }

@@ -10015,6 +10015,15 @@ const ancfLayerValues = layers => {
         return [thickness, angle, kind, density, ...values];
     });
 };
+const ANCF_SHELL_3833 = {
+    id: 3833,
+    coordinates: 72,
+    nodeDofs: 9,
+    nodes: 8,
+    layers: spec => spec.layers.length,
+    // alpha (structural damping), offset (of the midsurface) and the layers, bottom to top.
+    values: ({ alpha = 0, offset = 0, layers }) => [alpha, offset, ...ancfLayerValues(layers)],
+};
 const ANCF_SHELL_3443 = {
     id: 3443,
     coordinates: 48,
@@ -10138,6 +10147,14 @@ async function ancfSolidApi(source, kind) {
 // element(coordinates, { lengthX, lengthY, alpha, offset, method, layers }) and mesh(gravity).
 export async function createAncfShell3443(source) {
     return ancfSolidApi(source, ANCF_SHELL_3443);
+}
+
+// ANCF shell ChElementShellANCF_3833: eight nodes (four corners, then the mid-edge nodes of AB, BC, CD and DA) with
+// position, thickness gradient and thickness curvature (72 coordinates).
+// element(coordinates, { alpha, offset, method, layers }) and mesh(gravity). The shape functions do not depend on the
+// element lengths, so none are passed.
+export async function createAncfShell3833(source) {
+    return ancfSolidApi(source, ANCF_SHELL_3833);
 }
 
 // Mass-less spring-damper ChElementSpring between two nodes. Positions are
