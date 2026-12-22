@@ -8,12 +8,17 @@ use crate::{
 };
 
 mod components;
+mod double_pin;
 mod drive;
 mod json;
 mod simple;
 mod single_pin;
 pub use components::{
     m113_components, AxialLoad, M113Components, M113Idler, M113Side, M113Suspension, M113Travel,
+};
+pub use double_pin::{
+    DoublePinBodies, DoublePinFeature, DoublePinHit, DoublePinShoe, DoublePinSprocket,
+    DoublePinTopology,
 };
 pub use drive::{
     M113Bds, M113BdsControls, M113Carrier, M113Chassis, M113Clutch, M113Controls, M113Drive,

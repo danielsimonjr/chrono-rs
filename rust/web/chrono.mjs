@@ -1253,6 +1253,23 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         }
         return [p, q];
     }
+    // ChSprocketDoublePin parameters: "m113" or the named fields, in metres.
+    function doublePinSprocketValues(sprocket) {
+        if (sprocket === "m113") return [10, 0.2715, 0.0223, 0.2371, 0.0464, 0.242, 0.02];
+        check(sprocket && typeof sprocket === "object");
+        const { teeth, outerRadius, arcRadius, arcCenterHeight, arcCenterOffset, assemblyRadius,
+            backlash, ...unknown } = sprocket;
+        check(!Object.keys(unknown).length);
+        return [teeth, outerRadius, arcRadius, arcCenterHeight, arcCenterOffset, assemblyRadius, backlash];
+    }
+    // ChTrackShoeDoublePin contact geometry: "m113" (one connector) or the named fields.
+    function doublePinShoeValues(shoe) {
+        if (shoe === "m113") return [0, 0.2781, 0.054, 0.02, 0.045, 0, 0.0375];
+        check(shoe && typeof shoe === "object");
+        const { topology, width, connectorLength, connectorRadius, guidePin, ...unknown } = shoe;
+        check(!Object.keys(unknown).length && (topology === "oneConnector" || topology === "twoConnectors"));
+        return [topology === "oneConnector" ? 0 : 1, width, connectorLength, connectorRadius, ...vector(guidePin)];
+    }
     function contactInput(first, second, third, a, b) {
         writeVectors(wasm, wasm.mesh_values, vector(first), vector(second), vector(third),
             ...manifoldPose(a), ...manifoldPose(b));
@@ -1662,6 +1679,40 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 const points = Array.from({ length: 4 }, (_, k) => data.slice(j + k * 2, j + k * 2 + 2));
                 return { points, center: data.slice(j + 8, j + 10), radius: data[j + 10],
                     angles: data.slice(j + 11, j + 13) };
+            });
+        },
+        // Seven pieces per tooth of a ChSprocketDoublePin gear outline, clockwise.
+        // An arc keeps the angles that Chrono stores, without wrapping.
+        doublePinSprocketProfile(sprocket = "m113") {
+            writeVectors(wasm, wasm.mesh_values, doublePinSprocketValues(sprocket));
+            const data = Array.from(geometryResult(wasm, wasm.track_double_pin_profile()));
+            check(data.length % 8 === 0);
+            return Array.from({ length: data.length / 8 }, (_, i) => {
+                const j = 8 * i;
+                return data[j] === 0
+                    ? { type: "segment", start: data.slice(j + 1, j + 4), end: data.slice(j + 4, j + 7) }
+                    : { type: "arc", origin: data.slice(j + 1, j + 4), radius: data[j + 4],
+                        angle1: data[j + 5], angle2: data[j + 6], counterclockwise: Boolean(data[j + 7]) };
+            });
+        },
+        // Raw SprocketDoublePinContactCB candidates in callback order. A is the gear.
+        // The right concave arc is tested between its true end points; Chrono's
+        // compiled callback never reports it (feature "arcRight"). bodies holds the
+        // poses of shoe, connectorLeft and, for two connectors, connectorRight.
+        doublePinSprocketContacts(sprocket, shoe, gear, bodies, lateral = true) {
+            check(typeof lateral === "boolean" && bodies && typeof bodies === "object");
+            const { shoe: shoeBody, connectorLeft, connectorRight = connectorLeft, ...unknown } = bodies;
+            check(!Object.keys(unknown).length);
+            writeVectors(wasm, wasm.mesh_values, doublePinSprocketValues(sprocket), doublePinShoeValues(shoe),
+                ...[gear, shoeBody, connectorLeft, connectorRight].flatMap(manifoldPose));
+            const data = Array.from(geometryResult(wasm, wasm.track_double_pin_contacts(lateral)));
+            check(data.length === 1 + 12 * data[0]);
+            const features = ["arcLeft", "arcRight", "segmentLeft", "segmentRight", "segmentBottom", "guidePin"];
+            return Array.from({ length: data[0] }, (_, i) => {
+                const j = 1 + 12 * i;
+                return { feature: features[data[j]], guide: data[j] === 5, depth: data[j + 1],
+                    effectiveRadius: data[j + 2], normal: data.slice(j + 3, j + 6),
+                    pointA: data.slice(j + 6, j + 9), pointB: data.slice(j + 9, j + 12) };
             });
         },
         // Local Z is the axis. Height spans the flat faces of a cylinder

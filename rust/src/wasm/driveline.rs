@@ -6,6 +6,7 @@ use super::{
     WORLD,
 };
 use crate::driveline::{self, track, ShaftDriveline, ShaftSpec, SimpleDriveline};
+use crate::line_path::Piece;
 use std::cell::RefCell;
 
 thread_local! {
@@ -316,6 +317,118 @@ pub extern "C" fn track_m113_contacts(lateral: u32) -> usize {
         for hit in hits {
             let c = hit.contact;
             data.extend([f64::from(hit.guide), c.depth, c.effective_radius]);
+            for p in [c.normal, c.point_a, c.point_b] {
+                data.extend([p.x, p.y, p.z]);
+            }
+        }
+        data.len()
+    })
+}
+
+// Sprocket values: teeth, addendum radius, arc radius, arc centre height,
+// arc centre offset, assembly radius and lateral backlash.
+fn read_double_pin_sprocket(data: &[f64]) -> Option<track::DoublePinSprocket> {
+    let &[teeth, outer_radius, arc_radius, arc_center_height, arc_center_offset, assembly_radius, backlash] =
+        data
+    else {
+        return None;
+    };
+    let sprocket = track::DoublePinSprocket {
+        teeth: super::geometry::index(teeth)?,
+        outer_radius,
+        arc_radius,
+        arc_center_height,
+        arc_center_offset,
+        assembly_radius,
+        backlash,
+    };
+    sprocket.valid().then_some(sprocket)
+}
+
+/// Gear outline of a double-pin sprocket from seven sprocket values. Return
+/// eight numbers per piece: 0 and the end points of a segment, or 1, the arc
+/// origin, radius, two angles and the counterclockwise flag.
+#[no_mangle]
+pub extern "C" fn track_double_pin_profile() -> usize {
+    DATA.with_borrow_mut(|data| {
+        let Some(pieces) = read_double_pin_sprocket(data).and_then(|s| s.profile()) else {
+            return 0;
+        };
+        data.clear();
+        for piece in pieces {
+            match piece {
+                Piece::Segment { start, end } => {
+                    data.extend([0., start.x, start.y, start.z, end.x, end.y, end.z, 0.]);
+                }
+                Piece::Arc {
+                    origin,
+                    radius,
+                    angle1,
+                    angle2,
+                    counterclockwise,
+                } => {
+                    let p = origin.position;
+                    data.extend([1., p.x, p.y, p.z, radius, angle1, angle2]);
+                    data.push(f64::from(counterclockwise));
+                }
+            }
+        }
+        data.len()
+    })
+}
+
+/// Candidate contacts of one double-pin shoe with the gear. The input is
+/// seven sprocket values, the topology (0 one connector, 1 two connectors),
+/// shoe width, connector length, connector radius, the guide pin centre, and
+/// the gear, shoe and left and right connector poses. Return the hit count and
+/// 12 numbers per hit: feature, depth, effective radius, normal, points A and B.
+#[no_mangle]
+pub extern "C" fn track_double_pin_contacts(lateral: u32) -> usize {
+    DATA.with_borrow_mut(|data| {
+        let Some((sprocket, rest)) = data.split_at_checked(7) else {
+            return 0;
+        };
+        let Some(sprocket) = read_double_pin_sprocket(sprocket) else {
+            return 0;
+        };
+        let Some((&[topology, width, connector_length, connector_radius, px, py, pz], rest)) =
+            rest.split_first_chunk::<7>()
+        else {
+            return 0;
+        };
+        let ([gear, shoe, left, right], []) = rest.as_chunks::<7>() else {
+            return 0;
+        };
+        let topology = match topology {
+            0. => track::DoublePinTopology::OneConnector,
+            1. => track::DoublePinTopology::TwoConnectors,
+            _ => return 0,
+        };
+        let spec = track::DoublePinShoe {
+            topology,
+            width,
+            connector_length,
+            connector_radius,
+            guide_pin: crate::math::Vec3::new(px, py, pz),
+        };
+        let bodies = track::DoublePinBodies {
+            shoe: super::geometry::pose(*shoe),
+            connector_left: super::geometry::pose(*left),
+            connector_right: super::geometry::pose(*right),
+        };
+        if lateral > 1 {
+            return 0;
+        }
+        let Some(hits) =
+            sprocket.contacts(&spec, super::geometry::pose(*gear), &bodies, lateral != 0)
+        else {
+            return 0;
+        };
+        data.clear();
+        data.push(hits.len() as f64);
+        for hit in hits {
+            let c = hit.contact;
+            data.extend([hit.feature as u8 as f64, c.depth, c.effective_radius]);
             for p in [c.normal, c.point_a, c.point_b] {
                 data.extend([p.x, p.y, p.z]);
             }

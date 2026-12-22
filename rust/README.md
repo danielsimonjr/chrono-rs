@@ -3269,6 +3269,30 @@ and optional guide contacts. Each record includes the normal and both
 world witnesses. Positive signed gaps within the roller envelopes can
 appear. These queries leave the simulation unchanged.
 
+### Double-pin sprocket profile and contacts
+
+`driveline::track::DoublePinSprocket::M113` holds the seven numbers of a
+ChSprocketDoublePin gear: teeth, addendum radius, arc radius, arc center
+height, arc center offset, assembly radius and lateral backlash.
+`profile()` returns seven pieces per tooth as `line_path::Piece` values.
+`contacts(&shoe, gear, &bodies, lateral)` returns the candidates of
+SprocketDoublePinContactCB for one `DoublePinShoe`: the front and rear cap
+of each connector shape against the two concave arcs, the two flanks and
+the seat, then the guide pin. A one-connector shoe tests its single body
+twice, with the shapes offset by half the shoe width.
+
+In JavaScript call `world.doublePinSprocketProfile("m113")` and
+`world.doublePinSprocketContacts("m113", "m113", gear, { shoe,
+connectorLeft, connectorRight }, lateral = true)`. Pass an object with the
+same fields as the Rust types to describe another gear or shoe. Each hit
+names its `feature`.
+
+The compiled C++ never reports the right concave arc, because its call
+passes the arc center as an end point. The Rust query reports that arc
+and tags it `arcRight`. Remove those hits to obtain the compiled behavior.
+A cap center that lies exactly on a flank or seat segment divides by zero in
+Chrono, and the query returns nothing for it.
+
 ### Wheel and track hub brakes
 
 Attach a simple brake to a revolute joint in a rigid world or the `world` of a shaft-coupled system. The hub axis follows the first body. The second body is the wheel or sprocket. For a wheel with optional locking, use

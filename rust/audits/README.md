@@ -169,11 +169,12 @@ test evidence can still have an implementation.
 | [ChTrackBrakeSimple.h](ChTrackBrakeSimple.h.tsv) | 8 | 3 | 3 | 3 |
 | [ChSimpleTrackDriveline.h](ChSimpleTrackDriveline.h.tsv) | 10 | 3 | 3 | 3 |
 | [ChTrackDrivelineBDS.h](ChTrackDrivelineBDS.h.tsv) | 17 | 4 | 4 | 4 |
+| [ChSprocketDoublePin.h](ChSprocketDoublePin.h.tsv) | 9 | 2 | 2 | 2 |
 | [ChSprocketSinglePin.h](ChSprocketSinglePin.h.tsv) | 8 | 2 | 2 | 2 |
 | [ChTrackAssemblySinglePin.h](ChTrackAssemblySinglePin.h.tsv) | 8 | 3 | 3 | 3 |
 | [ChTrackShoeSinglePin.h](ChTrackShoeSinglePin.h.tsv) | 15 | 4 | 4 | 4 |
 | [ChSpindle.h](ChSpindle.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 4420 | 1146 | 1204 | 1164 |
+| **All reviewed declarations** | 4429 | 1148 | 1206 | 1166 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

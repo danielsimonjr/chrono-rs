@@ -322,6 +322,7 @@ for (const path of [
     "src/chrono_vehicle/tracked_vehicle/track_assembly/ChTrackAssemblySinglePin.h",
     "src/chrono_vehicle/tracked_vehicle/track_shoe/ChTrackShoeSinglePin.h",
     "src/chrono_vehicle/tracked_vehicle/sprocket/ChSprocketSinglePin.h",
+    "src/chrono_vehicle/tracked_vehicle/sprocket/ChSprocketDoublePin.h",
     "src/chrono_vehicle/tracked_vehicle/ChDrivelineTV.h",
     "src/chrono_vehicle/tracked_vehicle/driveline/ChSimpleTrackDriveline.h",
     "src/chrono_vehicle/tracked_vehicle/brake/ChTrackBrakeSimple.h",
