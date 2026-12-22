@@ -9,11 +9,12 @@ use chrono_rs::{
     steering::{set_steering, steering_state, PitmanSpec},
 };
 
-// Tolerances, declared before the comparison. Both sides solve the bilateral rows exactly, but Rust and Chrono state
-// the rows in different axes (the steering replay finds the same difference, 1e-9 m/s at 1 ms steps), and one step of
-// 10 ms with a constraint error of 5.2e-3 rad scales it up: the exact solves differ by up to 2.1e-9 m in position and
-// 2.6e-6 m/s or rad/s in velocity, the same for SparseQR and MINRES, so the gap is in the rows and not in the solver.
-// The PSOR sweeps run on those rows and differ by up to 5.1e-7 more.
+// Tolerances, declared before the comparison. The exact solves differ from SparseQR and MINRES by up to 5.0e-9 m in
+// position and 2.6e-6 m/s or rad/s in velocity, and the PSOR sweeps by up to 5.3e-9 m and 2.6e-6. The gap does not come
+// from the motor step: it is the same with the steering input 0.01, 0.001 and 0.0001 (pitman-solvers.sh run with these
+// inputs). It is the motion of the steering link in the first step: Chrono gives the link an angular velocity of
+// 2.57e-6 rad/s about Y and 5e-7 m/s, which Rust does not, as when the step closes a small violation of the initial
+// assembly that Rust does not see in its rows. The motor angle agrees to 2e-10 rad.
 const POSITION: f64 = 1e-8;
 const VELOCITY: f64 = 5e-6;
 const STEERING: f64 = 0.01;
