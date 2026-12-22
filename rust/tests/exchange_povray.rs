@@ -230,11 +230,7 @@ fn camera_up_turns_with_its_frame() {
         let text =
             povray_from_program(&program.replace("set,quirks,1", &format!("set,quirks,{quirks}")))
                 .unwrap();
-        let line = text
-            .lines()
-            .filter(|l| l.starts_with(" sky <"))
-            .last()
-            .unwrap();
+        let line = text.lines().rfind(|l| l.starts_with(" sky <")).unwrap();
         let v: Vec<f64> = line[6..line.find('>').unwrap()]
             .split(',')
             .map(|x| x.parse().unwrap())
