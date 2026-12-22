@@ -8047,6 +8047,20 @@ The `image` module implements the following operations in Rust on both targets. 
 | `gaussianRgba(rgba, w, h, factor)` | Separable blur with standard deviation `factor / 4` pixels, integer factor 1 to 16. Uses independent passes and normalized weights to avoid in-place races and preserve constant colors. |
 | `gaussianNoise(rgba, mean, stdev, seed)`, `pixelNoise(rgba, slope, intercept, seed)` | Perturb RGB on [0, 1] with fixed Gaussian parameters or variance `slope * channel + intercept`. Preserve alpha. Use a new unsigned 32-bit seed per frame. The portable Box–Muller stream differs from cuRAND. |
 
+#### Optics and electronics of a real camera
+
+These methods of `createImageFilters` follow the filters of `ChPhysCameraSensor`. They take RGBA floats with the distance in the fourth channel. Apply them in this order to the linear colors of `raySensors().colorCamera`. In Rust, use `image::physical`.
+
+| JavaScript method | Result |
+| --- | --- |
+| `defocus(rgbd, w, h, { focalLength, focusDistance, fNumber, pixelSize, gain, bias })` | Gaussian blur with the diameter of the circle of confusion of each pixel. Distances of zero stay sharp. Sets the fourth channel to 1. |
+| `vignette(rgbd, w, h, { focalLength, sensorWidth, gain })` | Loss of light with the fourth power of the cosine of the field angle. |
+| `expose(rgbd, w, h, { fNumber, time, pixelSize, light, efficiencies, gain })` | Electrons of each pixel after the exposure. |
+| `electronNoise(rgbd, w, h, { time, darkCurrents, gains, readNoise, seed })` | Dark current, shot noise and read noise from normal distributions. |
+| `response(rgbd, w, h, { curve, iso, gains, biases, gamma })` | Digital values from the curve `"gamma"`, `"sigmoid"` or `"linear"`. |
+
+The C++ blur reads one column and one row after the image. The Rust blur ends at the border.
+
 #### Formulas of the two C++ back-ends
 
 Some filters of `chrono_sensor` have one formula in the CUDA kernel and another formula in the code for Vulkan, Metal and the CPU. The option `formulas` selects `"cuda"` or `"cpu"`. In Rust, use the methods of `sensor::Formulas`. The random numbers come from the same portable generator on both sides.

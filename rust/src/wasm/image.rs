@@ -1,6 +1,10 @@
 //! Reusable typed transfer buffers for standalone image filters.
 use crate::{
-    image::{self, CameraNoise, Layout},
+    image::{
+        self,
+        physical::{vignette, Curve, Defocus, Electrons, Exposure, Response},
+        CameraNoise, Layout,
+    },
     lidar::MAX_RAYS,
     sensor::Formulas,
 };
@@ -133,4 +137,73 @@ pub extern "C" fn image_sample(
         ),
         _ => 0,
     }
+}
+
+/// Apply one filter of the physics-based camera to RGBA floats, with the
+/// distance in the fourth channel: 0 defocus, 1 vignette, 2 exposure, 3 noise,
+/// 4 gamma, 5 sigmoid and 6 linear response. The ten parameters have the order
+/// of the kernels in `phys_cam_ops.cu`.
+#[no_mangle]
+pub extern "C" fn image_physical(
+    kind: u32,
+    width: usize,
+    height: usize,
+    a: f32,
+    b: f32,
+    c: f32,
+    d: f32,
+    e: f32,
+    f: f32,
+    g: f32,
+    h: f32,
+    i: f32,
+    j: f32,
+    seed: u32,
+) -> usize {
+    if kind == 0 {
+        let blur = Defocus {
+            focal_length: a,
+            focus_distance: b,
+            f_number: c,
+            pixel_size: d,
+            gain: e,
+            bias: f,
+        };
+        return replace(
+            &FLOATS,
+            FLOATS.with_borrow(|v| blur.apply(v, width, height)),
+        );
+    }
+    let response = |curve| Response {
+        curve,
+        iso: a,
+        gains: [b, c, d],
+        biases: [e, f, g],
+    };
+    FLOATS.with_borrow_mut(|v| {
+        match kind {
+            1 => vignette(v, width, height, a, b, c),
+            2 => Exposure {
+                f_number: a,
+                time: b,
+                pixel_size: c,
+                light: d,
+                efficiencies: [e, f, g],
+                gain: h,
+            }
+            .apply(v),
+            3 => Electrons {
+                time: a,
+                dark_currents: [b, c, d],
+                gains: [e, f, g],
+                read_noise: [h, i, j],
+            }
+            .apply(v, seed),
+            4 => response(Curve::Gamma(h)).apply(v),
+            5 => response(Curve::Sigmoid).apply(v),
+            6 => response(Curve::Linear).apply(v),
+            _ => None,
+        }
+        .map_or(0, |_| v.len())
+    })
 }

@@ -1,6 +1,10 @@
 //! Both branches of the chrono_sensor filters, src/tests/rust/sensor-formulas.sh.
 use chrono_rs::{
-    image::{self, CameraNoise},
+    image::{
+        self,
+        physical::{vignette, Curve, Defocus, Electrons, Exposure, Response},
+        CameraNoise,
+    },
     lidar::{self, Beam, Lidar, Noise, Return, ReturnMode},
     math::{Frame, Vec3},
     physics::System,
@@ -211,4 +215,104 @@ fn camera_filters_match_both_branches() {
             .camera_noise(noise, &mut input.clone(), 1)
             .is_none());
     }
+}
+
+#[test]
+fn physical_filters_match_the_kernels() {
+    let single = |v: &[f64]| v.iter().map(|&v| v as f32).collect::<Vec<_>>();
+    let mut input = Vec::new();
+    let (mut seed, mut width, mut height) = (0, 0, 0);
+    let mut runs = 0;
+    for row in table() {
+        if row[0] == 7. {
+            seed = row[1] as u32;
+            [width, height] = [row[2], row[3]].map(|v| v as usize);
+            input = single(&row[4..]);
+        }
+        if row[0] != 8. {
+            continue;
+        }
+        runs += 1;
+        let p: [f32; 10] = std::array::from_fn(|i| row[2 + i] as f32);
+        let expected = single(&row[12..]);
+        let mut image = input.clone();
+        let three = |i: usize| [p[i], p[i + 1], p[i + 2]];
+        // Pixels near the right and the lower border, where the kernel of the blur
+        // reads the next row.
+        let mut border = vec![false; width * height];
+        let curve = [Curve::Gamma(p[7]), Curve::Sigmoid, Curve::Linear];
+        match row[1] as usize {
+            0 => {
+                let blur = Defocus {
+                    focal_length: p[0],
+                    focus_distance: p[1],
+                    f_number: p[2],
+                    pixel_size: p[3],
+                    gain: p[4],
+                    bias: p[5],
+                };
+                let sizes: Vec<_> = input
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|q| blur.kernel(q[3]))
+                    .collect();
+                assert!(sizes.contains(&0) && sizes.iter().any(|&s| s >= 7));
+                for (i, size) in sizes.iter().enumerate() {
+                    let (x, y) = (i % width + size / 2, i / width + size / 2);
+                    border[i] = *size > 1 && (x >= width || y >= height);
+                }
+                image = blur.apply(&input, width, height).unwrap();
+                assert!(blur.apply(&input, width, height + 1).is_none());
+            }
+            1 => vignette(&mut image, width, height, p[0], p[1], p[2]).unwrap(),
+            2 => Exposure {
+                f_number: p[0],
+                time: p[1],
+                pixel_size: p[2],
+                light: p[3],
+                efficiencies: three(4),
+                gain: p[7],
+            }
+            .apply(&mut image)
+            .unwrap(),
+            3 => Electrons {
+                time: p[0],
+                dark_currents: three(1),
+                gains: three(4),
+                read_noise: three(7),
+            }
+            .apply(&mut image, seed)
+            .unwrap(),
+            kind => Response {
+                curve: curve[kind - 4],
+                iso: p[0],
+                gains: three(1),
+                biases: three(4),
+            }
+            .apply(&mut image)
+            .unwrap(),
+        }
+        let mut differ = 0;
+        for (i, (a, b)) in image.iter().zip(&expected).enumerate() {
+            // The sigmoid kernel sets the fourth channel to one.
+            if i % 4 == 3 && row[1] == 5. {
+                assert_eq!(*b, 1.);
+                continue;
+            }
+            // A dark pixel has no logarithm.
+            if !b.is_finite() {
+                assert!(!a.is_finite());
+                continue;
+            }
+            let same = (a - b).abs() <= 2e-6 * b.abs().max(1.);
+            if border[i / 4] {
+                differ += usize::from(!same);
+            } else {
+                assert!(same, "filter {} value {i}: {a} {b}", row[1]);
+            }
+        }
+        assert_eq!(differ > 0, row[1] == 0., "filter {}", row[1]);
+    }
+    assert_eq!(runs, 8);
 }

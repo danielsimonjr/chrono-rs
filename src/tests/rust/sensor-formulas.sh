@@ -10,6 +10,9 @@
 #   4,seed,(r,g,b,a)...                                  an image
 #   5,formulas,model,a,b,(r,g,b,a)...                    the image with noise: constant (mean, sigma), pixel (slope, intercept)
 #   6,formulas,gray...                                   the image in gray
+#   7,seed,width,height,(r,g,b,distance)...              an image of the physics-based camera
+#   8,filter,parameters (10),(r,g,b,a)...                its image after one filter: 0 defocus, 1 vignette, 2 exposure,
+#                                                        3 noise, 4 gamma, 5 sigmoid and 6 linear response
 # formulas: 0 CUDA, 1 the other back-ends. mode: LidarReturnMode.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
@@ -29,7 +32,7 @@ cut_from() { awk -v p="$2" -v n="$3" 'index($0, p) { if (++k == n) on = 1 } on {
         awk -v p="^struct Pixel$type " '$0 ~ p { on = 1 } on { print } on && /^};/ { exit }' "$sensor/sensors/ChSensorBuffer.h"
     done
 } > "$tmp/types.inc"
-for file in lidar_reduce lidar_noise camera_noise grayscale; do sed -n '/^__global__/,/^}/p' "$sensor/cuda/$file.cu"; done > "$tmp/kernels.inc"
+for file in lidar_reduce lidar_noise camera_noise grayscale phys_cam_ops; do sed -n '/^__global__/,/^}/p' "$sensor/cuda/$file.cu"; done > "$tmp/kernels.inc"
 sed -n '/^namespace {/,/^}  \/\/ namespace$/p' "$sensor/filters/ChFilterLidarReduce.cpp" > "$tmp/reduce.inc"
 cut_from filters/ChFilterLidarReduce.cpp 'void ChFilterLidarReduce::Apply()' 1 > "$tmp/apply.inc"
 cut_from filters/ChFilterLidarNoise.cpp 'void ChFilterLidarNoiseXYZI::Apply()' 1 >> "$tmp/apply.inc"
@@ -41,6 +44,9 @@ for n in 1 2; do
     done; } >> "$tmp/$file.inc"
 done
 sed -i 's/std::mt19937/Engine/; s/std::normal_distribution<float>/Normal/' "$tmp"/{apply,cpu}.inc
+# The body of Gaussian1D, which is not a kernel.
+awk '/Gaussian1D\(int x/ { on = 1; next } on && /^}/ { exit } on { print }' "$sensor/cuda/phys_cam_ops.cu" > "$tmp/gaussian.inc"
+grep -q expf "$tmp/gaussian.inc"
 cat > "$tmp/main.cpp" <<'CPP'
 #include <algorithm>
 #include <cmath>
@@ -114,6 +120,20 @@ using Rng = std::shared_ptr<curandState_t>;
 struct Index { int x; } blockDim{0}, blockIdx{0}, threadIdx{0};
 float curand_normal(curandState_t*) { return gaussian(); }
 float clamp(float v, float low, float high) { return std::max(low, std::min(v, high)); }
+// The buffers of the physics-based camera hold half floats. f32 values show more digits of the formulas.
+using __half = float;
+inline float __half2float(__half v) { return v; }
+inline __half __float2half(float v) { return v; }
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+inline __half Gaussian1D(int x, int kernel_size, float sigma) {
+#include "gaussian.inc"
+}
+#define __syncthreads()
+using std::max, std::min;
+// CUDA compares a mixed pair as unsigned.
+unsigned int min(unsigned int a, int b) { return std::min(a, (unsigned int)b); }
 #include "kernels.inc"
 template <class F>
 void launch(int n, F kernel) {
@@ -238,6 +258,49 @@ int main(int, char** argv) {
         0, pixels, 8, 6, 11, {{0, .05f, .1f}, {0, -.1f, 0}, {1, .01f, .0004f}});
     image<cpu::ChFilterCameraNoiseConstNormal, cpu::ChFilterCameraNoisePixDep, cpu::ChFilterGrayscale>(
         1, pixels, 8, 6, 11, {{0, 5, 12}, {0, -20, 0}, {1, 30, 2}});
+    {   // Filters that exist in CUDA only.
+        const int w = 16, h = 12;
+        // One more row for the reads after the image.
+        std::vector<float> image(4 * w * (h + 2), 0.f);
+        engine.seed(77);
+        fprintf(out, "7,%d,%d,%d", 99, w, h);
+        for (int i = 0; i < 4 * w * h; i++) {
+            float v = float(engine() % 1000) / 1000;
+            image[i] = i % 4 < 3 ? v : i % 28 == 3 ? 0 : .3f + 9 * v;
+            fprintf(out, ",%.9g", image[i]);
+        }
+        fputc('\n', out);
+        auto filter = [&](int kind, std::vector<float> p, bool copied) {
+            std::vector<float> from = image, to(image.size());
+            engine.seed(99);
+            p.resize(10);
+            float* in = from.data();
+            cuda::curandState_t states[w * h];
+            cuda::launch(w * h, [&] {
+                using namespace cuda;
+                if (kind == 0) cuda_phys_cam_defocus_blur_kernel(in, to.data(), w, h, p[0], p[1], p[2], p[3], p[4], p[5]);
+                if (kind == 1) cuda_phys_cam_vignetting_kernel(in, w, h, p[0], p[1], p[2]);
+                if (kind == 2) cuda_phys_cam_aggregator_kernel(in, w, h, p[0], p[1], p[2], p[3], &p[4], p[7]);
+                if (kind == 3) cuda_phys_cam_noise_kernel(in, w, h, p[0], &p[1], &p[4], &p[7], states, states);
+                if (kind == 4) cuda_phys_cam_expsr2dv_kernel_gamma(in, to.data(), w, h, p[0], &p[1], &p[4], p[7]);
+                if (kind == 5) cuda_phys_cam_expsr2dv_kernel_sigmoid(in, to.data(), w, h, p[0], &p[1], &p[4]);
+                if (kind == 6) cuda_phys_cam_expsr2dv_kernel_linear(in, to.data(), w, h, p[0], &p[1], &p[4]);
+            });
+            fprintf(out, "8,%d", kind);
+            for (float v : p) fprintf(out, ",%.9g", v);
+            const std::vector<float>& result = copied ? to : from;
+            for (int i = 0; i < 4 * w * h; i++) fprintf(out, ",%.9g", result[i]);
+            fputc('\n', out);
+        };
+        filter(0, {.05f, 2, 1.8f, 5e-5f, 1, 0}, true);
+        filter(0, {.05f, 2, 1.8f, 5e-5f, .4f, 1.5f}, true);
+        filter(1, {.02f, .012f, .8f}, false);
+        filter(2, {2.8f, .01f, 4e-6f, 5e9f, .4f, .55f, .3f, 1e3f}, false);
+        filter(3, {.5f, .1f, .2f, .05f, .3f, .2f, .1f, .02f, .01f, .03f}, false);
+        filter(4, {4000, .01f, .012f, .009f, .05f, .02f, 0, 1.4f}, true);
+        filter(5, {2, 1.5f, 2, 1, -1, -2, .5f}, true);
+        filter(6, {.5f, 1, 2, 3, .1f, 0, -.1f}, true);
+    }
     fclose(out);
 }
 CPP

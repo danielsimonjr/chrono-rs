@@ -45,9 +45,31 @@ export async function createImageFilters(source) {
         check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
         return run(rgba, Uint8Array, Uint8Array, wasm.image_noise, mode, a, b, seed, cpu(options));
     }
+    // Filters of a physics-based camera on RGBA floats with the distance in the fourth channel.
+    function physical(kind, rgbd, width, height, parameters, seed = 0) {
+        check(size(width) && size(height) && rgbd?.length === 4 * width * height);
+        check(parameters.length <= 10 && parameters.every(Number.isFinite));
+        check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
+        const list = [...parameters, ...new Array(10 - parameters.length).fill(0)];
+        return run(rgbd, Float32Array, Float32Array, wasm.image_physical, kind, width, height, ...list, seed);
+    }
+    const rgb = (v, fill) => v === undefined ? [fill, fill, fill] : Array.from(v);
     const bytes = (values, format, min = 0, max = 0) =>
         run(values, Float32Array, Uint8Array, wasm.image_bytes, format, min, max);
     return {
+        defocus: (rgbd, width, height, { focalLength, focusDistance, fNumber, pixelSize, gain = 1, bias = 0 }) =>
+            physical(0, rgbd, width, height, [focalLength, focusDistance, fNumber, pixelSize, gain, bias]),
+        vignette: (rgbd, width, height, { focalLength, sensorWidth, gain = 1 }) =>
+            physical(1, rgbd, width, height, [focalLength, sensorWidth, gain]),
+        expose: (rgbd, width, height, { fNumber, time, pixelSize, light = 1, efficiencies, gain = 1 }) =>
+            physical(2, rgbd, width, height, [fNumber, time, pixelSize, light, ...rgb(efficiencies, 1), gain]),
+        electronNoise: (rgbd, width, height, { time, darkCurrents, gains, readNoise, seed = 0 }) =>
+            physical(3, rgbd, width, height, [time, ...rgb(darkCurrents, 0), ...rgb(gains, 1), ...rgb(readNoise, 0)], seed),
+        response(rgbd, width, height, { curve = "linear", iso = 1, gains, biases, gamma = 1 }) {
+            const kind = ["gamma", "sigmoid", "linear"].indexOf(curve);
+            check(kind >= 0);
+            return physical(4 + kind, rgbd, width, height, [iso, ...rgb(gains, 1), ...rgb(biases, 0), gamma]);
+        },
         grayscale: (rgba, options) => run(rgba, Uint8Array, Uint8Array, wasm.image_grayscale, cpu(options)),
         rgbFloat: rgba => run(rgba, Uint8Array, Float32Array, wasm.image_float, 0),
         rgbaTensor: (rgba, layout = "hwc") => run(rgba, Uint8Array, Float32Array, wasm.image_float, layoutId(layout)),

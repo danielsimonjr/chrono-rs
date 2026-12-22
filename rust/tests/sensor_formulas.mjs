@@ -9,7 +9,7 @@ const source = await WebAssembly.compile(await readFile(
 const image = await createImageFilters(source);
 const text = await readFile(new URL("./sensor-formulas.csv", import.meta.url), "utf8");
 const names = ["cuda", "cpu"];
-let input, seed, compared = 0;
+let input, seed, compared = 0, physical, filtered = 0;
 for (const [kind, ...row] of text.trim().split("\n").map(line => line.split(",").map(Number))) {
     if (kind === 4) {
         seed = row[0];
@@ -26,6 +26,36 @@ for (const [kind, ...row] of text.trim().split("\n").map(line => line.split(",")
         if (row[0] === 0) assert.deepEqual([...image.grayscale(input)], row.slice(1));
         compared++;
     }
+}
+for (const [kind, ...row] of text.trim().split("\n").map(line => line.split(",").map(Number))) {
+    if (kind === 7) physical = { seed: row[0], width: row[1], height: row[2], data: Float32Array.from(row.slice(3)) };
+    // The defocus differs at the border, where the kernel reads the next row.
+    if (kind !== 8 || row[0] === 0) continue;
+    const { data, width, height } = physical, [filter, ...v] = row, three = i => v.slice(i, i + 3);
+    const response = curve => image.response(data, width, height, { curve, iso: v[0], gains: three(1), biases: three(4), gamma: v[7] });
+    const result = [
+        () => image.vignette(data, width, height, { focalLength: v[0], sensorWidth: v[1], gain: v[2] }),
+        () => image.expose(data, width, height, { fNumber: v[0], time: v[1], pixelSize: v[2], light: v[3], efficiencies: three(4), gain: v[7] }),
+        () => image.electronNoise(data, width, height, { time: v[0], darkCurrents: three(1), gains: three(4), readNoise: three(7), seed: physical.seed }),
+        () => response("gamma"), () => response("sigmoid"), () => response("linear"),
+    ][filter - 1]();
+    const expected = v.slice(10);
+    assert.equal(result.length, expected.length);
+    result.forEach((x, i) => i % 4 === 3 || !Number.isFinite(expected[i]) ||
+        assert.ok(Math.abs(x - expected[i]) <= 2e-6 * Math.max(Math.abs(expected[i]), 1), `filter ${filter} value ${i}: ${x} ${expected[i]}`));
+    filtered++;
+}
+assert.equal(filtered, 6);
+{
+    // One bright pixel out of focus spreads over its neighbors.
+    const point = new Float32Array(4 * 81).map((_, i) => i % 4 === 3 ? 0.5 : 0);
+    point.fill(1, 160, 163);
+    const lens = { focalLength: 0.05, focusDistance: 2, fNumber: 1.8, pixelSize: 1e-4 };
+    const blurred = image.defocus(point, 9, 9, lens);
+    assert.ok(blurred[160] < 0.2 && blurred[164] > 0 && blurred[160 + 36] > 0);
+    assert.throws(() => image.defocus(point, 9, 8, lens), RangeError);
+    assert.throws(() => image.defocus(point, 9, 9, { ...lens, focusDistance: 0.01 }), RangeError);
+    assert.throws(() => image.response(point, 9, 9, { curve: "log" }), RangeError);
 }
 assert.equal(compared, 8);
 assert.throws(() => image.grayscale(input, { formulas: "metal" }), RangeError);
@@ -60,4 +90,4 @@ for (let seed = 1; seed < 9; seed++) {
 }
 assert.ok(mirrored > 0);
 assert.throws(() => cloud("metal"), RangeError);
-console.log(`sensor formulas: ${compared} images, 5 return modes`);
+console.log(`sensor formulas: ${compared + filtered} images, 5 return modes`);

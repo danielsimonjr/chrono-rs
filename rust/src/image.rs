@@ -7,6 +7,7 @@ pub use filter::{downsample_f32, downsample_rgba, gaussian_rgba};
 pub use noise::CameraNoise;
 pub use tensor::{normalize, rgb_f32, rgba_tensor, tensor_rgba, Layout};
 
+pub mod physical;
 use crate::lidar::MAX_RAYS;
 
 pub(crate) fn pixels(len: usize, channels: usize) -> Option<usize> {
