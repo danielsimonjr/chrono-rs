@@ -12,7 +12,7 @@
 //! rejected or read differently without it; `error` files are rejected by both.
 use chrono_rs::mbs_yaml::fsi::FsiDescription;
 use chrono_rs::mbs_yaml::sph::{cyl_side, ReadOptions, SphDescription, MAX_PROFILE_POINTS};
-use chrono_rs::mbs_yaml::tdpf::TdpfDescription;
+use chrono_rs::mbs_yaml::tdpf::{TdpfDescription, MAX_REFERENCE_POINTS};
 use chrono_rs::mbs_yaml::utils::Rows;
 use chrono_rs::mbs_yaml::Part;
 use chrono_rs::tdpf::{Heave, HeaveConfig, HeaveModel};
@@ -710,4 +710,21 @@ fn heave_reads_the_phase_ramp_and_center_of_mass() {
 fn sph_step_defaults_to_that_of_the_cpp() {
     // ChParserSphYAML::SimParams: time_step(1e-4) when the solver has no integration block.
     assert_eq!(sph(BOX, "", false).unwrap().time_step, 1e-4);
+}
+
+#[test]
+fn reference_points_are_limited() {
+    // About 130,000 points fit in 1 MiB; their rows took 80 MiB of Wasm memory in one call.
+    let points = |n: usize| {
+        format!(
+            "  h5_reference_points: [{}]\n",
+            vec!["[0, 0, 1]"; n].join(", ")
+        )
+    };
+    for quirks in [false, true] {
+        let d = tdpf(&points(MAX_REFERENCE_POINTS), "", quirks).unwrap();
+        assert_eq!(d.h5_reference_points.len(), MAX_REFERENCE_POINTS);
+        let e = tdpf(&points(MAX_REFERENCE_POINTS + 1), "", quirks).unwrap_err();
+        assert!(e.contains("more than"), "{e}");
+    }
 }

@@ -123,6 +123,15 @@ const loose = await describeMbsYaml(source, "sph", "x/sim.yaml", sim + "extra: 1
     "x", { compiledQuirks: true });
 assert.deepEqual(loose.ignored, ["x/sim.yaml.extra"]);
 await assert.rejects(describeMbsYaml(source, "model", "m", "a", {}, ".", { compiledQuirks: true }));
+// At most 10,000 reference points: over 90,000 fit in 1 MiB, and 130,000 took 80 MiB of Wasm memory in one call.
+const tdpfSim = "chrono-version: 11.0\ntype: TDPF\nmodel: m.yaml\nsolver: s.yaml\n";
+const points = n => `chrono-version: 11.0\nmodel:\n  h5_file: a.h5\n  h5_reference_points: [${Array(n).fill("[0, 0, 1]").join(", ")}]\n`;
+const tdpfSolver = "chrono-version: 11.0\n";
+const most = await describeMbsYaml(source, "tdpf", "x/sim.yaml", tdpfSim, { "m.yaml": points(10000), "s.yaml": tdpfSolver }, "x");
+assert.equal(most.rows.get("tdpf.h5_reference_points.n"), "10000.0");
+for (const n of [10001, 90000])
+    await assert.rejects(describeMbsYaml(source, "tdpf", "x/sim.yaml", tdpfSim, { "m.yaml": points(n), "s.yaml": tdpfSolver }, "x"),
+        /more than 10000/);
 console.log(`parser-fluid-yaml: ${values} values, largest relative error ${worst}`);
 
 // The heave model of a TDPF wrapper, against the same model built by hand from the HDF5 file, with

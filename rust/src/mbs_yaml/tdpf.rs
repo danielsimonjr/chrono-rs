@@ -22,6 +22,10 @@ use std::f64::consts::{PI, TAU};
 /// Largest number of frequency times direction bins of an irregular sea state.
 pub const MAX_WAVE_COMPONENTS: i64 = 1 << 20;
 
+/// Largest number of `h5_reference_points` (one per body of the HDF5 file). The C++ reads
+/// any number; the limit holds the memory of one read (also with `compiled_quirks`).
+pub const MAX_REFERENCE_POINTS: usize = 10_000;
+
 /// `ChTdpfRadiationMethod`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RadiationMethod {
@@ -380,6 +384,9 @@ impl TdpfDescription {
         if let Some(points) = model.opt("h5_reference_points") {
             if !points.is_seq() {
                 return Err(points.error("expected a sequence of points"));
+            }
+            if points.len() > MAX_REFERENCE_POINTS {
+                return Err(points.error(format!("more than {MAX_REFERENCE_POINTS} points")));
             }
             for p in points.items()? {
                 self.h5_reference_points.push(read_vec3(&p)?);
