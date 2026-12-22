@@ -541,3 +541,41 @@ pub(super) fn find_elastic_modes(
         num += 4.max(num / 4);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::SimpleRandom;
+
+    /// Spectra's `next_long_rand` (Util/SimpleRandom.h), Carta's form of `16807 x mod (2³¹ − 1)`.
+    fn next_long_rand(seed: u64) -> u64 {
+        const M_MAX: u64 = 2_147_483_647;
+        let mut hi = 16807 * (seed >> 16);
+        let mut lo = 16807 * (seed & 0xFFFF);
+        lo += (hi & 0x7FFF) << 16;
+        if lo > M_MAX {
+            lo &= M_MAX;
+            lo += 1;
+        }
+        hi >>= 15;
+        lo += hi;
+        if lo > M_MAX {
+            lo &= M_MAX;
+            lo += 1;
+        }
+        lo
+    }
+
+    #[test]
+    fn start_vectors_follow_spectra() {
+        // The seeds of the solver: 2, 2000 and 1000 plus the missed modes. SimpleRandom(0) starts from one.
+        for seed in [0, 1, 2, 1000, 1001, 1017, 2000] {
+            let mut state = if seed == 0 { 1 } else { u64::from(seed) };
+            let mut random = SimpleRandom::new(seed);
+            for _ in 0..10_000 {
+                state = next_long_rand(state);
+                let expected = state as f64 / 2_147_483_647. - 0.5;
+                assert_eq!(random.next().to_bits(), expected.to_bits(), "{seed}");
+            }
+        }
+    }
+}
