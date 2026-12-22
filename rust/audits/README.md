@@ -181,6 +181,7 @@ test evidence can still have an implementation.
 | [ChLinkLockLinActuator.h](ChLinkLockLinActuator.h.tsv) | 12 | 5 | 5 | 5 |
 | [ChLinkLockPointSpline.h](ChLinkLockPointSpline.h.tsv) | 10 | 4 | 4 | 4 |
 | [ChLinkLockPulley.h](ChLinkLockPulley.h.tsv) | 34 | 24 | 24 | 24 |
+| [ChLinkLockScrew.h](ChLinkLockScrew.h.tsv) | 12 | 2 | 6 | 4 |
 | [ChLinkLockTrajectory.h](ChLinkLockTrajectory.h.tsv) | 13 | 5 | 5 | 5 |
 | [ChLinkMarkers.h](ChLinkMarkers.h.tsv) | 32 | 25 | 25 | 25 |
 | [ChLinkMate.h](ChLinkMate.h.tsv) | 12 | 7 | 7 | 7 |
@@ -215,6 +216,7 @@ test evidence can still have an implementation.
 | [ChShaftsTorqueConverter.h](ChShaftsTorqueConverter.h.tsv) | 26 | 3 | 3 | 3 |
 | [ChShaftsTorsionSpring.h](ChShaftsTorsionSpring.h.tsv) | 11 | 3 | 3 | 3 |
 | [ChSystem.h](ChSystem.h.tsv) | 51 | 0 | 0 | 0 |
+| [ChSystemNSC.h](ChSystemNSC.h.tsv) | 10 | 2 | 8 | 7 |
 | [ChSystemSMC.h](ChSystemSMC.h.tsv) | 26 | 9 | 9 | 9 |
 | [ChArchive.h](ChArchive.h.tsv) | 189 | 115 | 120 | 115 |
 | [ChArchiveASCII.h](ChArchiveASCII.h.tsv) | 22 | 22 | 22 | 22 |
@@ -249,6 +251,7 @@ test evidence can still have an implementation.
 | [ChIntegrable.h](ChIntegrable.h.tsv) | 46 | 2 | 2 | 2 |
 | [ChState.h](ChState.h.tsv) | 23 | 0 | 0 | 0 |
 | [ChStaticAnalysis.h](ChStaticAnalysis.h.tsv) | 46 | 4 | 4 | 4 |
+| [ChTimestepper.h](ChTimestepper.h.tsv) | 34 | 17 | 22 | 17 |
 | [ChTimestepperExplicit.h](ChTimestepperExplicit.h.tsv) | 52 | 7 | 7 | 7 |
 | [ChTimestepperHHT.h](ChTimestepperHHT.h.tsv) | 13 | 1 | 1 | 1 |
 | [ChTimestepperImplicit.h](ChTimestepperImplicit.h.tsv) | 81 | 6 | 6 | 6 |
@@ -489,7 +492,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 11261 | 3188 | 3722 | 3272 |
+| **All reviewed declarations** | 11317 | 3209 | 3758 | 3300 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

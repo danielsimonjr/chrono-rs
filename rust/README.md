@@ -159,12 +159,12 @@ The default contact model uses springs and dampers (10,000 N/m, 10 N s/m, no fri
 
 ```js
 world.setNsc({
-    friction: 0.5, restitution: 0, bounceThreshold: 0.1,
+    friction: 0.5, restitution: 0, bounceThreshold: 0.15,
     recovery: 0.2, maxRecoverySpeed: 0.6
 });
 ```
 
-- `setNsc()` uses the defaults above. They are a choice of this port. Chrono materials start with friction 0.6 and restitution 0.4, Chrono corrects the whole gap in one step (`recovery: 1`), and the minimum bounce speed of `ChContactContainerNSC` is never initialized in the C++ source. Pass every field to replay a C++ scene. `setNsc(null)` restores the previous penalty settings. Native Rust exposes `System::set_nsc(Some(Nsc::default()))` and `System::set_nsc(None)`. Rigid checkpoints preserve both sets of parameters. Files saved with NSC enabled require an NSC-aware reader.
+- `setNsc()` uses the defaults above. They are a choice of this port. Chrono materials start with friction 0.6 and restitution 0.4, Chrono corrects the whole gap in one step (`recovery: 1`), and the minimum bounce speed of `ChContactContainerNSC` is never initialized in the C++ source. The 0.15 m/s default is the value that `ChSystemNSC::SetMinBounceSpeed` documents. Pass every field to replay a C++ scene. `setNsc(null)` restores the previous penalty settings. Native Rust exposes `System::set_nsc(Some(Nsc::default()))` and `System::set_nsc(None)`. Rigid checkpoints preserve both sets of parameters. Files saved with NSC enabled require an NSC-aware reader.
 - These settings supply the defaults for rigid pairs. The friction coefficient is nonnegative and the same for sticking and sliding. Restitution and recovery are fractions from zero to one. In the default solver a closing speed above the bounce threshold activates restitution. Recovery requests separation over one step by the selected fraction of penetration beyond a 1 µm resting allowance. The solver uses the larger of the bounce speed and the capped recovery speed. All speeds are in m/s.
 - Each active contact adds a normal impulse and two tangential components. Without cohesion the solver limits their combined tangential magnitude to the friction coefficient times the normal impulse. The default `"psor"` and `"bb"` modes both use projected Gauss–Seidel for steps with active NSC contacts. They use their respective joint solvers on other steps. The projected Gauss–Seidel solver targets a maximum projected velocity residual of 1e-9 and accepts up to 1e-7 after 4,096 sweeps. Larger residuals fail the step without committing changes.
 - Collision detection checks overlap at the beginning of a step. With zero envelopes the default solver requires overlap. Coupled NSC (`bb-contact`, `pjacobi`, `chrono-psor` and `apgd`) accepts exact sphere tangency against spheres, boxes and triangle meshes. Choose small steps to avoid missing fast impacts. Deep stacks and redundant constraints can converge slowly.
@@ -197,6 +197,7 @@ For scalar mesh contacts with `bb-contact`, `pjacobi`, `chrono-psor` or `apgd`, 
 | `MP01`–`MP04` | The complete sequence of nearby body pairs. Single triangles use `MP01` for moving–fixed pairs or `MP02` if two movers also form a pair. The largest mesh in the recorded pairs selects `MP03` for two faces or `MP04` for more. |
 | `MD01` | The order of body pairs with allocated contact manifolds. |
 | `MD02` or `MD03` | The order of individual manifolds across those pairs, including empty slots. `MD03` uses 64-bit child IDs when any dispatched pair contains a mesh with more than two faces. |
+| `RH01` | The live pair orders, child caches and fixed slots, written only when a body edit since the last step left entries that the sections above omit. It also keeps a committed tree that no longer fits the bodies, with its filters and queued filter edits: the next step reads them to find rebound bodies. The next step releases the stale entries in Bullet order, so the restored world steps exactly like the live one. |
 
 Two-body scalar mesh worlds now save the tree so adding a third body preserves collision order. Older readers that require three tree leaves cannot read these checkpoints. Older checkpoints remain readable, but pair order alone cannot recover earlier interleaving. Readers must support all sections present in a checkpoint. See the [comparison with fresh C++ worlds](PARITY.md#restarting-both-implementations-from-the-same-state).
 
@@ -3040,6 +3041,8 @@ Joint geometry uses world coordinates at assembly. Each point or direction then 
 | `addRevoluteSpherical(a, b, pivot, axis, ball)` | `Joint::revolute_spherical` | A massless link holds a ball on B at a fixed radius from a pivot on A. The ball travels in a circle and B can spin freely. |
 
 Use distinct bodies and nonzero directions. Universal joint axes must start perpendicular. For a revolute-spherical joint, the initial pivot-to-ball vector must be nonzero and perpendicular to the pivot axis. When A rotates, the Rust implementation differentiates the moving axis in the plane constraint. Its angular Jacobian differs from the expression in `ChLinkRevoluteSpherical.cpp`, so moving-base results can differ. All six joints support rigid checkpoints. Older readers cannot load the new joint tags.
+
+The screw follows ChLinkLockScrew, with B as the nut (ChLinkLock body 1) and A as the screw. The lead is `SetThread`: travel in metres per positive turn, negative for a left-hand thread. ChLinkLockScrew defaults to 0.05 m. Rust has no default and rejects zero, subnormal and nonfinite leads. In [joint-screw](PARITY.md) gravity drives a nut along four threads for 0.5 s each with `ChronoPsor`. The fourth nut starts 2 mrad off the thread, so the joint must correct the coupling error. Rust and Wasm match C++ to 1.25e-11.
 
 ### Particle emission
 
@@ -6546,7 +6549,7 @@ For a cloud with 0.1 m spacing, add the following option to `createPeridynamics`
 ```js
 const contact = {
     radius: 0.049, friction: 0.5, restitution: 0.8,
-    bounceThreshold: 0.1, recovery: 0.2, maxRecoverySpeed: 0.6,
+    bounceThreshold: 0.15, recovery: 0.2, maxRecoverySpeed: 0.6,
 };
 ```
 

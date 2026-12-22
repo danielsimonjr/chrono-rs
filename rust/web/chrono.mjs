@@ -894,7 +894,7 @@ function solveContactRows(wasm, inverseMass, freeVelocity, rows, friction, optio
 
 function nscParameters(material) {
     check(material && typeof material === "object" && !Array.isArray(material));
-    const { friction = 0.5, restitution = 0, bounceThreshold = 0.1,
+    const { friction = 0.5, restitution = 0, bounceThreshold = 0.15,
         recovery = 0.2, maxRecoverySpeed = 0.6 } = material;
     const args = [friction, restitution, bounceThreshold, recovery, maxRecoverySpeed];
     check(args.every(x => Number.isFinite(x) && x >= 0) && restitution <= 1 && recovery <= 1);
