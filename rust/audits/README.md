@@ -191,6 +191,7 @@ test evidence can still have an implementation.
 | [ChSteeringController.h](ChSteeringController.h.tsv) | 48 | 10 | 7 | 8 |
 | [ChSpindle.h](ChSpindle.h.tsv) | 7 | 2 | 2 | 2 |
 | [ChSuspension.h](ChSuspension.h.tsv) | 14 | 4 | 4 | 1 |
+| [ChWheeledTrailer.h](ChWheeledTrailer.h.tsv) | 16 | 9 | 9 | 9 |
 | [ChPitmanArm.h](ChPitmanArm.h.tsv) | 27 | 7 | 7 | 7 |
 | [ChRackPinion.h](ChRackPinion.h.tsv) | 19 | 7 | 7 | 7 |
 | [ChRotaryArm.h](ChRotaryArm.h.tsv) | 22 | 7 | 7 | 7 |
@@ -221,7 +222,8 @@ test evidence can still have an implementation.
 | [Pac89Tire.h](Pac89Tire.h.tsv) | 9 | 2 | 2 | 2 |
 | [RigidTire.h](RigidTire.h.tsv) | 7 | 2 | 2 | 2 |
 | [TMsimpleTire.h](TMsimpleTire.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 5637 | 1346 | 1402 | 1310 |
+| [WheeledTrailer.h](WheeledTrailer.h.tsv) | 6 | 1 | 1 | 1 |
+| **All reviewed declarations** | 5659 | 1356 | 1412 | 1320 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
