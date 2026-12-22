@@ -10699,12 +10699,16 @@ const ancfLayerValues = layers => {
         return [thickness, angle, kind, density, ...values];
     });
 };
-// The 13 values of a ChMaterialBeamANCF: kind, density, three moduli, three Poisson ratios, three shear moduli and the
-// shear correction factors along the local y and z axes (shearFactorY, shearFactorZ).
+// The 14 values of a ChMaterialBeamANCF: kind, density, three moduli, three Poisson ratios, three shear moduli, the
+// shear correction factors along the local y and z axes (shearFactorY, shearFactorZ) and the pairing of the factors in
+// D0: "documented" (default; shearFactorY scales G_xy) or "chrono" (as the compiled class computes it: shearFactorY
+// scales G_xz and shearFactorZ scales G_xy).
 const ancfBeamMaterialValues = m => {
     const { kind, density, values } = ancfMaterialValues(m);
     check(Number.isFinite(m.shearFactorY) && Number.isFinite(m.shearFactorZ));
-    return [kind, density, ...values, m.shearFactorY, m.shearFactorZ];
+    const pairing = m.shearPairing ?? "documented";
+    check(pairing === "documented" || pairing === "chrono");
+    return [kind, density, ...values, m.shearFactorY, m.shearFactorZ, pairing === "chrono" ? 1 : 0];
 };
 const ANCF_BEAM_3243 = {
     id: 3243,

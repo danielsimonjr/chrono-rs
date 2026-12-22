@@ -15,15 +15,15 @@
 //! coefficient, the midsurface offset and the layers; that of the shell 3833
 //! is the damping coefficient, the midsurface offset and the layers. A beam has no layers: its
 //! specification is the dimensions (`len_x`, `thickness_y`, `thickness_z` for the 3243, the two
-//! thicknesses for the 3333), the damping coefficient and the 13 values of the material (kind,
+//! thicknesses for the 3333), the damping coefficient and the 14 values of the material (kind,
 //! density, three moduli, three Poisson ratios, three shear moduli, the shear correction factors
-//! `k1` and `k2`), so `layer_count` is zero. The brick 3843 has no layers either: its specification is
+//! `k1` and `k2` and the pairing of `D0`: 0 as documented, 1 as compiled in Chrono), so `layer_count` is zero. The brick 3843 has no layers either: its specification is
 //! the three element lengths, the damping coefficient and the 11 values of its material (kind, density, three
 //! moduli, three Poisson ratios and three shear moduli).
 use super::ancf_shell::{code, input, layers, publish, take};
 use crate::ancf_core::solid::{Mesh, Method, Slab, Solid};
 use crate::ancf_core::Error;
-use crate::beam_ancf::MaterialBeamAncf;
+use crate::beam_ancf::{MaterialBeamAncf, ShearPairing};
 use crate::beam_ancf_3243;
 use crate::beam_ancf_3333;
 use crate::hexa_ancf::MaterialHexaAncf;
@@ -120,11 +120,17 @@ fn hexa_material(data: &mut &[f64]) -> Result<MaterialHexaAncf, Error> {
     built.map_err(|_| Error::InvalidMaterial)
 }
 
-/// The beam material from 13 values: kind (0 isotropic from `E_x` and `nu_xy`, 1 orthotropic), density,
-/// three moduli, three Poisson ratios, three shear moduli and the shear correction factors.
+/// The beam material from 14 values: kind (0 isotropic from `E_x` and `nu_xy`, 1 orthotropic), density,
+/// three moduli, three Poisson ratios, three shear moduli, the shear correction factors and the pairing of
+/// the factors in `D0` (0 as documented, 1 as compiled in Chrono).
 fn beam_material(data: &mut &[f64]) -> Result<MaterialBeamAncf, Error> {
-    let v = take(data, 13).ok_or(Error::InvalidMaterial)?;
-    if v[0] == 0. {
+    let v = take(data, 14).ok_or(Error::InvalidMaterial)?;
+    let pairing = match v[13] {
+        0. => ShearPairing::Documented,
+        1. => ShearPairing::Chrono,
+        _ => return Err(Error::InvalidMaterial),
+    };
+    let material = if v[0] == 0. {
         MaterialBeamAncf::isotropic(v[1], v[2], v[5], v[11], v[12])
     } else if v[0] == 1. {
         MaterialBeamAncf::orthotropic(
@@ -137,7 +143,8 @@ fn beam_material(data: &mut &[f64]) -> Result<MaterialBeamAncf, Error> {
         )
     } else {
         Err(Error::InvalidMaterial)
-    }
+    };
+    material.map(|m| m.with_shear_pairing(pairing))
 }
 
 fn shell_3443(
@@ -296,7 +303,7 @@ pub extern "C" fn ancf_solid_tangent(xi: f64) -> usize {
     })
 }
 
-/// Input: the 13 values of a beam material (see the module description). Output: `D0` (6), `Dv`
+/// Input: the 14 values of a beam material (see the module description). Output: `D0` (6), `Dv`
 /// (9, row-major), `E_eps` (36) and `E_eps_Nu` (36), both row-major.
 #[no_mangle]
 pub extern "C" fn ancf_beam_material() -> usize {

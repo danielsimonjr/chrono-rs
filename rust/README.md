@@ -5509,7 +5509,9 @@ Line and volume loads, the section point and velocity and the axis tangent are a
 
 The material takes the shear correction factors `shearFactorY` and `shearFactorZ`. Chrono pairs them with the
 shear moduli of `D0` the other way round than its documentation and than its own `Calc_E_eps`; this port follows
-the documentation, so the results differ from Chrono only when the two factors differ. Chrono divides by zero for a
+the documentation by default, so the results differ from Chrono only when the two factors differ. The material option
+`shearPairing: "chrono"` (Rust: `MaterialBeamAncf::with_shear_pairing(ShearPairing::Chrono)`) reproduces the compiled
+class: `D0(4) = G_xz k1` and `D0(5) = G_xy k2`. Chrono divides by zero for a
 material whose `k` is zero (an isotropic one with `nu = 0.5`); this port refuses it.
 
 ```js
