@@ -2287,6 +2287,8 @@ renderer.render({ width: 800, height: 600, camera: { eye: [2, -2, 1], target: [0
 - Use `setParticles` to draw one object for each particle of a cloud.
 - `createRenderer` uses WebGPU, and WebGL2 where WebGPU is not available. `backend` selects one.
   Without a `canvas`, `render(settings, { read: true })` gives the pixels of an offscreen image.
+- `renderer.lost` is a promise of a message when the browser drops the GPU context. `render` throws
+  after that. Create a new renderer for the same scene on a new canvas to draw again.
 - `samples: 4` smooths outlines. The default is one sample, as in Chrono.
 - Lights are `sun` and a list of ambient, directional, point and spot `lights`. `sun: { shadows: true }`
   adds shadow maps.
@@ -2788,17 +2790,21 @@ cases.
   text that `createPathSteering` reads. In Rust use `straight_line_path`,
   `circle_path` and `double_lane_change_path` in `driver`. A line of zero
   length is rejected (the C++ code divides by zero).
-- `createDataDriver(source, data, {automatic, sorted})` is `ChDataDriver`.
-  `data` is the text of a driver file or an array of `[time, steering,
-  throttle, braking, clutch]` rows. A file has four columns with an automatic
-  transmission and five otherwise. As in Chrono, the first line that does
-  not hold these numbers ends the read, the rows before it are kept, and the
-  values are not clamped. With `sorted` (default `true`, as in C++) the
+- `createDataDriver(source, data, {automatic, sorted, compiledQuirks})` is
+  `ChDataDriver`. `data` is the text of a driver file or an array of
+  `[time, steering, throttle, braking, clutch]` rows. A file has four columns
+  with an automatic transmission and five otherwise. As in Chrono, the first
+  line that does not hold these numbers ends the read, the rows before it are
+  kept, and the values are not clamped. Empty lines are skipped, also the
+  empty line of a file with CRLF line ends, as the C++ comment states and as
+  Chrono reads the file on Windows. On Linux that line keeps its `\r`, and
+  the C++ read stops there; `compiledQuirks` gives that result. With `sorted` (default `true`, as in C++) the
   entries keep their order; with `false` they are sorted by time, and equal
   times keep their order (C++ `std::sort` does not keep it for more than 16
   entries). `synchronize(time)` interpolates with the `std::lower_bound`
   search and holds the end rows. At most 2^18 entries. In Rust use
-  `DataDriver::parse(text, automatic, sorted)` or
+  `DataDriver::parse(text, automatic, sorted)`,
+  `DataDriver::parse_with(text, automatic, sorted, compiled_quirks)` or
   `DataDriver::from_entries(entries, sorted)`.
 - `createSpeedController(source, {gains})` is `ChSpeedControllerPID`.
   `advance(frame, targetSpeed, time, step)` returns the unclamped output, the
@@ -3308,6 +3314,25 @@ console.log(road.summary().rms); // RMS of the node heights of both tracks, metr
 
 Native Rust provides `terrain::RandomSurface`. `rust/tests/terrain_random_surface.{rs,mjs}` replay 40 terrains from `src/tests/rust/terrain-random-surface.sh`.
 
+### Tire inertia estimate
+
+`tire::estimate_inertia` is the static `ChTire::EstimateInertia`: the
+principal moments (kg m^2, spin about Y) of a rubber tire from its width
+(mm), aspect ratio (%), rim diameter (inch) and mass (kg). The sidewall
+thickness grows in steps of 1 µm until the tread and both sidewalls reach the
+mass. Chrono computes the spin inertia of the tread with the inner radius
+r - 2t while its mass and tipping inertia use r - factor·t; the documented
+mode uses the factor in all three, and `compiled_quirks` gives the compiled
+moments. The documented mode rejects a mass that a solid tire of that size
+cannot reach; Chrono's search then runs on through negative volumes (315 mm,
+80 %, 22.5 in and 180 kg give a sidewall thicker than the section and, with
+factor 1, a negative spin inertia), which `compiled_quirks` reproduces up to
+a 10 m sidewall. Widths above 5000 mm are rejected.
+`estimateTireInertia(source, {width, aspectRatio, rimDiameter, mass,
+thicknessFactor, compiledQuirks})` exposes it. `tire-estimate-inertia.sh`
+compares 48 tires with factors 1 to 3 exactly in the compiled mode and,
+where the mass is reachable, with the default factor in both modes.
+
 ### Pac89, Pac02 and TMsimple tires
 
 The handling tires of Chrono mount on the same wheel and rigid terrain as the Fiala and TMeasy tires. The tire description is the text of a `Pac89Tire`, `Pac02Tire` or `TMsimpleTire` file. Its `Template` selects the model.
@@ -3570,6 +3595,19 @@ chord is `size.x` times sin(pitch / 2)), so the recovery speed clamp acts
 differently: a beam that starts 0.3 rad past a 0.14 rad stop returns at a
 pitch rate 0.35 rad/s lower than in Chrono. On a free chassis the impact
 differs by up to 1e-2 rad/s.
+
+`Balancer::inertia_properties` gives the composite mass, center of mass and
+inertia of both beams in the subchassis frame, as
+`ChBalancer::InitializeInertiaProperties` and `UpdateInertiaProperties`
+report them after the vehicle updates its chassis; `balancerInertia` takes
+the options of `placeBalancer`. `vehicle-balancer-inertia.sh` compares the
+twelve placements to 1.9e-12 kg m^2 in both modes.
+`AntirollBar::inertia_properties` does the same for the two arms of a
+`ChAntirollBarRSD`; both use `wheeled::part_inertia`, which expresses the
+composite of a list of bodies in a subsystem frame. The world method
+`antirollInertia(bar, chassis, location)` exposes it, and
+`antiroll-inertia.sh` compares the arms and the composite of the bar of
+`Vehicle_DoubleWishbones_ARB.json` on three chassis poses to 6.7e-15.
 
 ### Rack-and-pinion steering
 
@@ -6943,9 +6981,9 @@ Run `node shear.mjs > shear.csv` to compare both friction laws after a small hor
 - Set a particle's optional `angularVelocity` to a world-space XYZ vector in rad/s and read it with `grains.angularVelocity(id)`. The default is zero. In Rust use `Dem::set_friction` with `dem::Friction`, `set_angular_velocity` and `angular_velocity`.
 - Slip includes rotation at the midpoint of each pair or the projection of a center onto a wall. A single step uses slip times the step duration for tangential displacement, following the coefficient-based law in `ChDemHelpers.cuh`. The Hertz-scaled tangential spring and damper force is limited by the friction coefficient times the magnitude of the normal force, taken after adhesion for triangle meshes and before attraction otherwise. Both particles use solid-sphere inertia. The default `mode: "single"` discards spring displacement after each step.
 - Set `friction: { mode: "multi", coefficient: 0.35, stiffness: 5000, damping: 30 }` for persistent contact springs. This requires positive tangential stiffness. Each step adds the slip increment to the previous displacement, projects it onto the current contact plane and adjusts it if the Coulomb limit clips the force. Separation clears the spring when the solver next evaluates contacts. Changing the law with Rust's `Dem::set_friction` or `Dem::set_multi_step_friction` also clears all springs.
-- Rust and Wasm store only active contacts. With positive friction, WebGPU multi-step mode reserves two dense history buffers to allow a failed batch to roll back. Together these use `32 * n * (n + 6 + p)` bytes for `n` particles and `p` additional boundaries, capped at 64 MiB (1,445 particles without extra boundaries) and subject to device limits. Use Wasm for larger history-dependent simulations.
+- Rust and Wasm store only active contacts. With positive friction, WebGPU multi-step mode keeps two copies of a bounded history, so that a failed batch can roll back. Together they use `32 * n * (18 + p)` bytes for `n` particles and `p` additional boundaries. `createDem` refuses a scene whose history, batch or readback is larger than 16 MiB before it requests a device: 58,254 particles pass without extra boundaries. Use Wasm for larger history-dependent simulations.
 - Await each batch of 1–4096 steps before starting the next. `snapshot()` copies XYZ positions followed by XYZ velocities per particle. The default Wasm solver uses double precision and a neighbor grid. `wallForces()` returns XYZ reactions in newtons for the lower and upper X, Y and Z walls in sequence.
-- For WebGPU add `backend: "webgpu"` and optionally a `device` to the options. Serve both `dem-gpu.mjs` and `dem-shader.mjs` beside the wrapper on HTTPS or localhost. Wasm validates inputs. The shader evaluates all pairs in single precision, with quadratic work. Both backends report reactions on all boundaries. Initialization fails if WebGPU is unavailable. Disposal leaves a caller-provided device intact.
+- For WebGPU add `backend: "webgpu"` and optionally a `device` to the options. Serve both `dem-gpu.mjs` and `dem-shader.mjs` beside the wrapper on HTTPS or localhost. Wasm validates inputs. The shader works in single precision and finds the contacts in a hash grid, with linear work. Both backends report reactions on all boundaries. Initialization fails if WebGPU is unavailable. Disposal leaves a caller-provided device intact.
 - Run `node rust/tests/webgpu.cjs dist` with Playwright and Chromium to compare the two backends on a particle bed, spinning pairs, sliding contacts, adhesive walls, planes, cylinders, cones, boundary spheres, prescribed meshes and fixed grains with all four integrators. The test enables software rendering.
 
 #### The same kernels in browsers and native programs

@@ -111,16 +111,40 @@ impl DataDriver {
 
     /// The file constructor. Each line holds time, steering, throttle and
     /// braking, and a clutch value unless the transmission is `automatic`;
-    /// text after these values is ignored. Empty lines are skipped. The first
-    /// line that does not hold these numbers ends the read, and the entries
-    /// before it are kept, as in Chrono. Without `sorted` the entries are
-    /// then sorted by time (stable); with `sorted`, the default of the C++
-    /// constructor, they keep the file order. Returns `None` when no entry was read, and stops with `None`
-    /// at an entry past [MAX_DATA_ENTRIES].
+    /// text after these values is ignored. Empty lines are skipped, also an
+    /// empty line of a file with CRLF line ends, as the C++ comment states and
+    /// as Chrono reads such a file on Windows. The first line that does not
+    /// hold these numbers ends the read, and the entries before it are kept,
+    /// as in Chrono. Without `sorted` the entries are then sorted by time
+    /// (stable); with `sorted`, the default of the C++ constructor, they keep
+    /// the file order. Returns `None` when no entry was read, and stops with
+    /// `None` at an entry past [MAX_DATA_ENTRIES].
     pub fn parse(text: &str, automatic: bool, sorted: bool) -> Option<Self> {
+        Self::parse_with(text, automatic, sorted, false)
+    }
+
+    /// [DataDriver::parse], and with `compiled_quirks` the result of Chrono
+    /// on Linux: std::getline splits at '\n' only, so the empty line of a
+    /// CRLF file holds a '\r', is not empty and ends the read
+    /// (ChDataDriver.cpp:48 and :60), and the entries after it are dropped.
+    pub fn parse_with(
+        text: &str,
+        automatic: bool,
+        sorted: bool,
+        compiled_quirks: bool,
+    ) -> Option<Self> {
         let mut samples = Vec::new();
-        // std::getline splits at '\n' only, so a '\r' stays in the line.
-        for line in text.split_terminator('\n').filter(|line| !line.is_empty()) {
+        // A '\r' before the '\n' is white space to the number reads, so only
+        // the empty-line test sees it.
+        let lines = text.split_terminator('\n').filter(|line| {
+            let line = if compiled_quirks {
+                line
+            } else {
+                line.strip_suffix('\r').unwrap_or(line)
+            };
+            !line.is_empty()
+        });
+        for line in lines {
             let mut rest = line;
             let columns = if automatic { 4 } else { 5 };
             let mut values = [0.0; 5];

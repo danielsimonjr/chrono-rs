@@ -28,9 +28,9 @@ use crate::{
     shaft::checkpoint::Train,
     wheel::FialaTire,
     wheeled::{
-        Axle, BalancerSpec, MultiAxleAssembly, MultiAxleSpec, ShaftVehicleSpec, SimpleDrive,
-        SimpleVehicleSpec, Steering, TrailerSpec, VehicleAssembly, VehicleSpec, WalkingBeamSpec,
-        WheelBrake, XwdDrive, XwdVehicleSpec,
+        Axle, Balancer, BalancerSpec, MultiAxleAssembly, MultiAxleSpec, ShaftVehicleSpec,
+        SimpleDrive, SimpleVehicleSpec, Steering, TrailerSpec, VehicleAssembly, VehicleSpec,
+        WalkingBeamSpec, WheelBrake, XwdDrive, XwdVehicleSpec,
     },
 };
 use std::collections::BTreeMap;
@@ -448,6 +448,31 @@ pub extern "C" fn multi_axle_vehicle_add(
     )
 }
 
+/// Chassis and ChBalancer of [balancer_place] from INPUT, or None. The
+/// rotation must be a unit quaternion: it is checked before [Frame::new]
+/// normalizes it.
+fn place_balancer(
+    bytes: &[u8],
+    position: Vec3,
+    rotation: Quat,
+    speed: f64,
+    location: Vec3,
+    compiled_quirks: bool,
+) -> Option<(System, crate::chassis::Chassis, BalancerSpec, Balancer)> {
+    if (rotation.norm() - 1.).abs() > 1e-9 || !rotation.is_finite() {
+        return None;
+    }
+    let frame = Frame::new(position, rotation);
+    let text = std::str::from_utf8(bytes).ok()?;
+    let (chassis, balancer) = text.split_once('\0')?;
+    let spec = BalancerSpec::from_json(balancer)?;
+    let mut world = System::default();
+    let chassis = crate::chassis::ChassisSpec::from_json(chassis)?
+        .install(&mut world, frame, speed, false)?;
+    let placed = spec.install_with(&mut world, chassis, location, compiled_quirks)?;
+    Some((world, chassis, spec, placed))
+}
+
 /// Place a ChBalancer on its own: INPUT holds the chassis JSON, a NUL and the
 /// Balancer JSON. The chassis reference pose, forward speed and the balancer
 /// location in chassis axes are arguments. DATA receives, for the left and
@@ -471,19 +496,14 @@ pub extern "C" fn balancer_place(
     compiled_quirks: bool,
 ) -> usize {
     let placed = INPUT.with_borrow(|bytes| {
-        let text = std::str::from_utf8(bytes).ok()?;
-        let (chassis, balancer) = text.split_once('\0')?;
-        let spec = BalancerSpec::from_json(balancer)?;
-        let mut world = System::default();
-        let rotation = Quat::new(qw, qx, qy, qz);
-        if (rotation.norm() - 1.).abs() > 1e-9 || !rotation.is_finite() {
-            return None;
-        }
-        let frame = Frame::new(Vec3::new(x, y, z), rotation);
-        let chassis = crate::chassis::ChassisSpec::from_json(chassis)?
-            .install(&mut world, frame, speed, false)?;
-        let placed =
-            spec.install_with(&mut world, chassis, Vec3::new(lx, ly, lz), compiled_quirks)?;
+        let (world, _, spec, placed) = place_balancer(
+            bytes,
+            Vec3::new(x, y, z),
+            Quat::new(qw, qx, qy, qz),
+            speed,
+            Vec3::new(lx, ly, lz),
+            compiled_quirks,
+        )?;
         let mut out = Vec::with_capacity(50);
         for side in 0..2 {
             let beam = world.body(placed.beams[side])?;
@@ -517,6 +537,48 @@ pub extern "C" fn balancer_place(
     let Some(out) = placed else { return 0 };
     DATA.with_borrow_mut(|v| {
         *v = out;
+        v.len()
+    })
+}
+
+/// Composite mass properties of a ChBalancer placed as by [balancer_place]
+/// (same INPUT and arguments): DATA receives the subsystem mass (kg), the
+/// center of mass (m) and the row-major inertia about it (kg m^2), both in
+/// the subchassis frame, as UpdateInertiaProperties reports them. Returns 13,
+/// or 0 for invalid input.
+#[allow(clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn balancer_inertia(
+    x: f64,
+    y: f64,
+    z: f64,
+    qw: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+    speed: f64,
+    lx: f64,
+    ly: f64,
+    lz: f64,
+    compiled_quirks: bool,
+) -> usize {
+    let location = Vec3::new(lx, ly, lz);
+    let total = INPUT.with_borrow(|bytes| {
+        let (world, chassis, _, placed) = place_balancer(
+            bytes,
+            Vec3::new(x, y, z),
+            Quat::new(qw, qx, qy, qz),
+            speed,
+            location,
+            compiled_quirks,
+        )?;
+        placed.inertia_properties(&world, chassis, location)
+    });
+    let Some(total) = total else { return 0 };
+    DATA.with_borrow_mut(|v| {
+        v.clear();
+        v.extend([total.mass, total.com.x, total.com.y, total.com.z]);
+        v.extend(total.inertia.iter().flatten());
         v.len()
     })
 }
