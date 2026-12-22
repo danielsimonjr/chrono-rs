@@ -26,9 +26,11 @@
 # Variants count the classes from 0 in the order of main: the handling tires,
 # then the rigid tires, each in alphabetical order of the folder. On the left
 # side, except right.csv. Only mount.csv has rows of the rigid tires.
-# FEDA_Pac02Tire is left out: with its 40 psi TIR file (the class default of
-# 0 Pa) the C++ gives NaN forces at standstill on the sweep, which the
-# stateful replay cannot follow yet.
+# FEDA_Pac02Tire is left out. With the 40 psi TIR file of the class default
+# (0 Pa) and with the 60 psi file that FEDA sets, the combined slip of
+# ChPac02Tire.cpp:262-269 divides 0 by 0 at zero slip and gives NaN forces in
+# 16 standstill rows of the sweep (steps 7 to 21 and 61); the C++ advances its
+# state through them, so its later rows depend on the NaN steps.
 # The program reads private members of the compiled objects, so it is built
 # with -fno-access-control. The build needs Chrono_vehicle (CH_ENABLE_MODULE_VEHICLE);
 # the model sources are compiled here, with CH_ENABLE_MODULE_VEHICLE_MODELS in the cache.
