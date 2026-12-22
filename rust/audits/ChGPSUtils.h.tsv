@@ -1,0 +1,7 @@
+name	line	rust	js	evidence
+CH_SENSOR_API void Cartesian2GPS(ChVector3d& coords, ChVector3d& ref)	35	rust/src/sensor.rs cartesian_to_gps	createSystem toGps	rust/tests/sensor_dynamics.rs + rust/tests/sensor_dynamics.mjs + rust/src/sensor.rs gps_conversion — Every GPS reading of the replay. Rust also wraps longitudes beyond ±540 degrees.
+CH_SENSOR_API void GPS2Cartesian(ChVector3d& coords, ChVector3d& ref)	40	rust/src/sensor.rs gps_to_cartesian	createSystem fromGps	rust/src/sensor.rs gps_conversion + antenna_crosses_antimeridian — Rust takes the shortest longitude difference across the antimeridian; C++ subtracts the raw longitudes. No C++ table.
+CH_SENSOR_API void Cartesian2ENU(ChVector3d& coords, ChVector3d& ref)	45	rust/src/sensor.rs cartesian_to_enu	missing: no JavaScript function	rust/src/sensor.rs gps_conversion — Round trip only, no C++ table.
+CH_SENSOR_API void ENU2Cartesian(ChVector3d& coords, ChVector3d& ref)	50	rust/src/sensor.rs enu_to_cartesian	missing: no JavaScript function	rust/src/sensor.rs gps_conversion — Round trip only, no C++ table.
+CH_SENSOR_API void ENU2GPS(ChVector3d& coords, ChVector3d& ref)	55	rust/src/sensor.rs enu_to_gps	missing: no JavaScript function	missing: composition of tested conversions, no direct test
+CH_SENSOR_API void GPS2ENU(ChVector3d& coords, ChVector3d& ref)	60	rust/src/sensor.rs gps_to_enu	missing: no JavaScript function	missing: composition of tested conversions, no direct test

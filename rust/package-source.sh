@@ -16,7 +16,7 @@ git archive --format=tar.gz --prefix=chrono-rs/ HEAD -- \
     'data/testing/joints/adams_models/test_Cylindrical_Case0[1-3].adm' \
     'data/testing/joints/adams_models/test_Universal_Case0[1-3].adm' \
     data/urdf/meshes/box.obj 'data/urdf/*.urdf' 'data/fea/beam.*' \
-    'data/robot/turtlebot/*.obj' 'data/robot/curiosity/col/*.obj' 'data/robot/viper/col/*.obj' 'data/cascade/*.stp' data/fea/electrostatics.INP 'data/fea/*.mesh' 'data/colormaps/*.csv' \
+    'data/robot/turtlebot/*.obj' 'data/robot/curiosity/col/*.obj' 'data/robot/viper/col/*.obj' 'data/cascade/*.stp' 'data/sensor/json/generic/*.json' data/fea/electrostatics.INP 'data/fea/*.mesh' 'data/colormaps/*.csv' \
     data/models/cube.obj 'data/vehicle/*.json' 'data/vehicle/paths/*.txt' 'data/vehicle/*/test_rig/*.dat' \
     data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp data/vehicle/hmmwv/tire/HMMWV_Pac02Tire.tir \
     data/vehicle/sedan/tire/Sedan_Pac02Tire.tir data/vehicle/citybus/tire/CityBus_Pac02Tire.tir \

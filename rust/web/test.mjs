@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { fillPeridynamics, createPeridynamics, createDruckerPrager, createVonMises, createSpatialNetwork, createTrussNetwork, createSpringNetwork, createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createShaftCoupledSystem, createPowertrain, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse, factorSparse, factorSparseQr, factorComplex, factorHarmonic } from "./chrono.mjs";
+import { fillPeridynamics, createPeridynamics, createDruckerPrager, createVonMises, createSpatialNetwork, createTrussNetwork, createSpringNetwork, createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createDynamicsManager, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createShaftCoupledSystem, createPowertrain, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse, factorSparse, factorSparseQr, factorComplex, factorHarmonic } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -2212,6 +2212,8 @@ assert.throws(() => scene.scan({ width: 2 ** 32 }), RangeError);
     assert.throws(() => frame.depth(3), RangeError);
     assert.throws(() => frame.depth(0, -1), RangeError);
     near(scene.depthCamera({ mount, maxDepth: 3 }).depth(0), 3);
+    // A miss saturates at the 1000 m default of ChDepthCamera.
+    near(scene.depthCamera({ position: [8, 0, 0], rotation: [1, 0, 0, 0] }).depth(0), 1000);
     near(scene.depthCamera({ mount, position: [1, 0, 0], lens: "fov" }).depth(0), 3);
     near(scene.depthCamera({ ...optics, lens: "fov" }).depth(0), 20);
     const radial = scene.depthCamera({ ...optics, lens: "radial", radial: [0.1, 0, 0] });
@@ -2366,11 +2368,20 @@ assert.throws(() => scene.scan({ width: 2 ** 32 }), RangeError);
         assert.throws(() => world.radar(invalid), RangeError);
     }
 }
-const stream = await createSampler(module, { rate: 10, lag: 0.05 });
-assert.equal(stream.update(0, [1, 0, 0]), null);
-near(stream.update(0.05, [2, 0, 0]).value[0], 1);
-near(stream.update(0.16, [4.2, 0, 0]).value[0], 3);
-assert.throws(() => stream.update(0, [0, 0, 0]), RangeError);
+{
+    // A 10 Hz gyroscope with a 0.05 s lag on a body spinning at 2 rad/s about Z.
+    const dynamics = await createDynamicsManager(module);
+    const id = dynamics.addSensor({ kind: "gyroscope", rate: 10, lag: 0.05 });
+    const body = { position: [0, 0, 0], rotation: [1, 0, 0, 0], velocity: [0, 0, 0],
+        angularVelocity: [0, 0, 2], acceleration: [0, 0, 0], angularAcceleration: [0, 0, 0] };
+    dynamics.update(0.01, [0, 0, -9.81], [body]);
+    assert.equal(dynamics.buffer(id, 0.01).values, null);
+    const reading = dynamics.buffer(id, 0.07);
+    assert.equal(reading.launched, 1);
+    near(reading.values[2], 2);
+    assert.throws(() => dynamics.update(0.1, [0, 0, 0], []), RangeError);
+    assert.throws(() => dynamics.addSensor({ kind: "compass", rate: 10 }), RangeError);
+}
 {
     const config = { young: 1000, poisson: 0.25, elasticYield: 0.01 };
     const point = await createVonMises(module, config);

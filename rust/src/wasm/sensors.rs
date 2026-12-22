@@ -6,11 +6,10 @@ use crate::{
     camera::{DepthCamera, Label, Lens, Lighting},
     lidar::{Beam, BeamShape, Lidar, LidarWindow, ReturnMode, MAX_RAYS},
     math::{Frame, Quat, Vec3},
-    noise::{Noise, Sampler},
     physics::System,
     radar::{Radar, Return},
     sensor,
-    sensor::Formulas,
+    sensor::{dynamic::Axis, DynamicSensor, DynamicsManager, Formulas, NoiseModel},
 };
 use std::cell::RefCell;
 
@@ -705,57 +704,259 @@ pub extern "C" fn radar_process(epsilon: f64, min_neighbors: usize) -> usize {
 }
 
 thread_local! {
-    static STREAM:RefCell<Option<Sampler>>=const {RefCell::new(None)};
+    static DYNAMICS: RefCell<DynamicsManager> = RefCell::new(DynamicsManager::new());
 }
 
+/// Empty the ChDynamicsManager of this instance.
 #[no_mangle]
-pub extern "C" fn sampler_init(
-    rate: f64,
-    lag: f64,
-    seed: u32,
+pub extern "C" fn dynamics_reset() {
+    DYNAMICS.with_borrow_mut(|m| *m = DynamicsManager::new());
+}
+
+/// Add a dynamic sensor. `kind`: 0 GPS, 1 accelerometer, 2 gyroscope,
+/// 3 magnetometer, 4 tachometer about axis 0, 1 or 2. `noise`: 0 none,
+/// 1 normal, 2 normal drift, 3 random walks. DATA holds the offset position
+/// and wxyz rotation, the GPS reference and the noise parameters: mean xyz
+/// and standard deviation xyz; update rate, mean xyz, standard deviation xyz,
+/// drift bias and time constant; or mean, sigma, update rate, maximum speed
+/// and acceleration. `quirks` also lets the walk take an update rate of
+/// zero, as compiled. Returns the sensor index or -1.
+#[no_mangle]
+pub extern "C" fn dynamics_add(
     kind: u32,
-    x: f64,
-    y: f64,
-    z: f64,
-    sx: f64,
-    sy: f64,
-    sz: f64,
-    bias: f64,
-    tau: f64,
-    sigma: f64,
-    walk_rate: f64,
-    max_v: f64,
-    max_a: f64,
-) -> bool {
-    let mean = Vec3::new(x, y, z);
-    let stdev = Vec3::new(sx, sy, sz);
-    let noise = match kind {
-        0 => Ok(Noise::default()),
-        1 => Noise::normal(seed, mean, stdev),
-        2 => Noise::drift(seed, mean, stdev, bias, tau),
-        3 => Noise::random_walk(seed, sigma, walk_rate, max_v, max_a),
-        _ => return false,
-    };
-    let Ok(sampler) = noise.and_then(|n| Sampler::new(rate, lag, n)) else {
-        return false;
-    };
-    STREAM.with(|s| s.replace(Some(sampler)));
-    true
+    axis: u32,
+    parent: usize,
+    rate: f32,
+    time: f64,
+    window: f32,
+    lag: f32,
+    quirks: bool,
+    noise: u32,
+    seed: u32,
+) -> i32 {
+    let sensor = DATA.with_borrow(|d| {
+        let at = |i: usize| Vec3::new(d[i], d[i + 1], d[i + 2]);
+        let p = d.get(10..)?;
+        let model = match (noise, p.len()) {
+            (0, 0) => None,
+            (1, 6) => Some(NoiseModel::normal(seed, at(10), at(13))?),
+            (2, 9) => Some(NoiseModel::normal_drift(
+                seed,
+                p[0],
+                at(11),
+                at(14),
+                p[7],
+                p[8],
+            )?),
+            (3, 5) => Some(if quirks {
+                NoiseModel::random_walks_compiled
+            } else {
+                NoiseModel::random_walks
+            }(
+                seed, p[0] as f32, p[1] as f32, p[2] as f32, p[3], p[4]
+            )?),
+            _ => return None,
+        };
+        let reference = at(7);
+        let kind = match (kind, axis) {
+            (0, _) => sensor::dynamic::Kind::Gps { reference },
+            (1, _) => sensor::dynamic::Kind::Accelerometer,
+            (2, _) => sensor::dynamic::Kind::Gyroscope,
+            (3, _) => sensor::dynamic::Kind::Magnetometer { reference },
+            (4, 0) => sensor::dynamic::Kind::Tachometer { axis: Axis::X },
+            (4, 1) => sensor::dynamic::Kind::Tachometer { axis: Axis::Y },
+            (4, 2) => sensor::dynamic::Kind::Tachometer { axis: Axis::Z },
+            _ => return None,
+        };
+        let rotation = Quat::new(d[3], d[4], d[5], d[6]);
+        let offset = Frame {
+            position: at(0),
+            rotation,
+        };
+        let mut s = DynamicSensor::new(kind, parent, rate, offset, model, time)?;
+        (s.set_collection_window(window) && s.set_lag(lag)).then_some(())?;
+        s.set_compiled_quirks(quirks);
+        Some(s)
+    });
+    sensor.map_or(-1, |s| {
+        DYNAMICS.with_borrow_mut(|m| m.add(s).map_or(-1, |i| i as i32))
+    })
 }
 
+/// Add a dynamic sensor from the text of a ChSensorUtilsJSON file in INPUT.
+/// DATA holds the offset position and wxyz rotation. A non-empty
+/// `template` text after a NUL in INPUT selects the typed reader. Returns the
+/// sensor index, -1 for an invalid file and -2 for an unsupported template,
+/// noise model or filter.
 #[no_mangle]
-pub extern "C" fn sampler_update(time: f64, x: f64, y: f64, z: f64) -> i32 {
-    STREAM.with_borrow_mut(|s| {
-        let Some(stream) = s else { return -1 };
-        match stream.update(time, Vec3::new(x, y, z)) {
-            Err(_) => -1,
-            Ok(None) => 0,
-            Ok(Some(sample)) => DATA.with_borrow_mut(|d| {
-                let v = sample.value;
-                d.clear();
-                d.extend([sample.time, v.x, v.y, v.z]);
-                4
-            }),
+pub extern "C" fn dynamics_add_json(parent: usize, time: f64, seed: u32, quirks: bool) -> i32 {
+    let offset = DATA.with_borrow(|d| {
+        (d.len() == 7).then(|| Frame {
+            position: Vec3::new(d[0], d[1], d[2]),
+            rotation: Quat::new(d[3], d[4], d[5], d[6]),
+        })
+    });
+    let result = INPUT.with_borrow(|bytes| {
+        let text = std::str::from_utf8(bytes).map_err(|_| sensor::json::JsonError::Syntax)?;
+        let (text, template) = text
+            .split_once('\0')
+            .map_or((text, None), |(t, n)| (t, Some(n)));
+        let offset = offset.ok_or(sensor::json::JsonError::Invalid("offset"))?;
+        let s = sensor::json::read_sensor_json(text, template, parent, offset, seed, time)?;
+        if text.contains("\"Filters\"") {
+            sensor::json::check_filter_list_json(text, s.kind())?;
         }
-    })
+        Ok(s)
+    });
+    match result {
+        Ok(mut s) => {
+            s.set_compiled_quirks(quirks);
+            DYNAMICS.with_borrow_mut(|m| m.add(s).map_or(-1, |i| i as i32))
+        }
+        Err(sensor::json::JsonError::Unsupported(_)) => -2,
+        Err(_) => -1,
+    }
+}
+
+/// Sensor settings: kind, axis, parent, rate, lag, window, launch count,
+/// reference xyz, then the noise parameters of `NoiseModel::parameters`
+/// (-1 without a model). Returns the count, or 0.
+#[no_mangle]
+pub extern "C" fn dynamics_describe(index: usize) -> i32 {
+    let Some(values) = DYNAMICS.with_borrow(|m| {
+        let s = m.sensor(index)?;
+        let (kind, axis, reference) = match s.kind() {
+            sensor::dynamic::Kind::Gps { reference } => (0., 0., reference),
+            sensor::dynamic::Kind::Accelerometer => (1., 0., Vec3::ZERO),
+            sensor::dynamic::Kind::Gyroscope => (2., 0., Vec3::ZERO),
+            sensor::dynamic::Kind::Magnetometer { reference } => (3., 0., reference),
+            sensor::dynamic::Kind::Tachometer { axis } => (4., axis as u8 as f64, Vec3::ZERO),
+        };
+        let mut v = vec![kind, axis, s.parent() as f64];
+        v.extend([s.update_rate(), s.lag(), s.collection_window()].map(f64::from));
+        v.extend([
+            f64::from(s.num_launches()),
+            reference.x,
+            reference.y,
+            reference.z,
+        ]);
+        v.extend(s.noise().map_or(vec![-1.], |n| n.parameters()));
+        Some(v)
+    }) else {
+        return 0;
+    };
+    let n = values.len() as i32;
+    DATA.with_borrow_mut(|d| *d = values);
+    n
+}
+
+/// The file of a save filter, written over INPUT. `kind` 0: PNG of the
+/// INPUT pixels with 1 to 4 channels (ChFilterSave), `flip` writes the last
+/// row first; 1: RGBA16 dump of INPUT as little-endian `u16`; 2: depth dump
+/// of INPUT as little-endian `f32`; 3: CSV of DATA in rows of `channels`
+/// single precision values (ChFilterSavePtCloud, ChFilterRadarSavePC).
+/// Returns the file size or -1.
+#[no_mangle]
+pub extern "C" fn sensor_save(
+    kind: u32,
+    width: usize,
+    height: usize,
+    channels: usize,
+    flip: bool,
+) -> i32 {
+    use crate::sensor::save;
+    let file = INPUT.with_borrow(|bytes| match kind {
+        0 => save::png(bytes, width, height, channels, flip),
+        1 => {
+            let words: Vec<u16> = bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&b| u16::from_le_bytes(b))
+                .collect();
+            (bytes.len() % 2 == 0).then_some(())?;
+            save::rgba16_binary(width, height, &words)
+        }
+        2 => {
+            let floats: Vec<f32> = bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|&b| f32::from_le_bytes(b))
+                .collect();
+            (bytes.len() % 4 == 0).then_some(())?;
+            save::float_binary(width, height, &floats)
+        }
+        3 => DATA.with_borrow(|d| {
+            (channels > 0 && d.len() % channels == 0).then_some(())?;
+            let mut text = crate::chrono_io::csv::CsvWriter::new(",")?;
+            for row in d.chunks_exact(channels) {
+                for &v in row {
+                    text.real32(v as f32)?;
+                }
+                text.endl()?;
+            }
+            Some(text.as_text().as_bytes().to_vec())
+        }),
+        _ => None,
+    });
+    match file.filter(|f| f.len() < i32::MAX as usize) {
+        Some(f) => {
+            let n = f.len() as i32;
+            INPUT.with_borrow_mut(|b| *b = f);
+            n
+        }
+        None => -1,
+    }
+}
+
+/// Run `UpdateSensors` at `time`. DATA holds 19 values per body: position,
+/// wxyz rotation, velocity, angular velocity, acceleration and angular
+/// acceleration, all in world axes.
+#[no_mangle]
+pub extern "C" fn dynamics_update(time: f64, gx: f64, gy: f64, gz: f64) -> bool {
+    let bodies = DATA.with_borrow(|d| {
+        if d.len() % 19 != 0 {
+            return None;
+        }
+        d.as_chunks::<19>()
+            .0
+            .iter()
+            .map(|r| {
+                let v = |i: usize| Vec3::new(r[i], r[i + 1], r[i + 2]);
+                let mut b = crate::physics::Body::new(1., v(0)).ok()?;
+                b.orientation = Quat::new(r[3], r[4], r[5], r[6]);
+                b.velocity = v(7);
+                b.angular_velocity = v(10);
+                b.acceleration = v(13);
+                b.angular_acceleration = v(16);
+                Some(b)
+            })
+            .collect::<Option<Vec<_>>>()
+    });
+    let Some(bodies) = bodies else { return false };
+    DYNAMICS.with_borrow_mut(|m| m.update(time, Vec3::new(gx, gy, gz), &bodies).is_some())
+}
+
+/// `GetMostRecentBuffer` of a sensor at `time`: launch count, time stamp,
+/// one if data was delivered, and four values. Returns 7, or 0.
+#[no_mangle]
+pub extern "C" fn dynamics_buffer(index: usize, time: f64) -> i32 {
+    if !time.is_finite() {
+        return 0;
+    }
+    let Some(r) = DYNAMICS.with_borrow_mut(|m| m.most_recent_buffer(index, time)) else {
+        return 0;
+    };
+    let values = r.values.unwrap_or([0.; 4]);
+    DATA.with_borrow_mut(|d| {
+        d.clear();
+        d.extend([
+            f64::from(r.launched),
+            f64::from(r.time_stamp),
+            f64::from(u8::from(r.values.is_some())),
+        ]);
+        d.extend(values);
+    });
+    7
 }

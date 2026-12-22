@@ -509,6 +509,9 @@ rounded-solids.csv	rounded-solids		rounded-solids.csv
 scalar-cohesion.csv	nsc-cohesion		contacts.csv
 scalar-compliance.csv	nsc-compliance	- --scalar	contacts.csv without the rows whose first field is exact (needs the Wasm runtime)
 scalar-mixed.csv	nsc-mixed	- --scalar	contacts.csv without the rows whose first field is exact (needs the Wasm runtime)
+sensor-dynamics.csv	sensor-dynamics		cpp.csv
+sensor-json.csv	sensor-json		cpp.csv
+sensor-save.csv	sensor-save		cpp.csv
 sequence-edit.csv	sequence-edit		cpp.csv
 sequence-fillet.csv	sequence-edit		fillet.csv
 sequence-motion.csv	sequence-motion		cpp.csv

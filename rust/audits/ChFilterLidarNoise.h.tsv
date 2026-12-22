@@ -1,0 +1,16 @@
+name	line	rust	js	evidence
+enum class LidarNoiseModelType	38	rust/src/lidar/noise.rs Noise (one struct; all-zero means none)	pointCloud noise	rust/tests/lidar_cloud.rs — No enum: a zero deviation in every channel is the NONE model.
+NONE	39	rust/src/lidar/noise.rs Noise::default	pointCloud noise {} (default)	rust/tests/lidar_cloud.rs — The default Noise leaves returns intact and consumes no draws.
+CONST_NORMAL	40	rust/src/lidar/noise.rs Noise with positive deviations	pointCloud noise {range, horizontal, vertical, intensity}	rust/tests/lidar_cloud.rs + rust/tests/sensor_formulas.rs — Zero-mean Gaussian per channel.
+class CH_SENSOR_API ChFilterLidarNoiseXYZI	44	rust/src/lidar/noise.rs Noise; rust/src/lidar/cloud.rs point_cloud	frame pointCloud({noise, seed, formulas})	rust/tests/lidar_cloud.rs + rust/tests/sensor_formulas.rs + rust/tests/sensor_formulas.mjs — Applied while compacting the scan, after the threshold, like the C++ filter after ChFilterPCfromDepth.
+ChFilterLidarNoiseXYZI(float stdev_range,	52	rust/src/lidar/noise.rs Noise struct literal	pointCloud noise.range	rust/tests/lidar_cloud.rs — Named fields replace the positional order range, vertical, horizontal, intensity. Range deviation in metres.
+float stdev_v_angle,	53	rust/src/lidar/noise.rs Noise::vertical	pointCloud noise.vertical	rust/tests/lidar_cloud.rs — Radians. Second C++ argument, third Rust field.
+float stdev_h_angle,	54	rust/src/lidar/noise.rs Noise::horizontal	pointCloud noise.horizontal	rust/tests/lidar_cloud.rs — Radians. Third C++ argument, second Rust field.
+float stdev_intensity,	55	rust/src/lidar/noise.rs Noise::intensity	pointCloud noise.intensity	rust/tests/lidar_cloud.rs — Intensity clamps at zero as in C++.
+std::string name = "ChFilterLidarNoiseXYZI"	56	missing: not needed	missing: not needed	missing: filter names have no Rust counterpart.
+virtual void Apply()	58	rust/src/lidar/noise.rs Noise::apply via rust/src/lidar/cloud.rs point_cloud; rust/src/sensor/formulas.rs Formulas::lidar_noise	pointCloud	rust/tests/lidar_cloud.rs + rust/tests/sensor_formulas.rs + rust/tests/sensor_formulas.mjs — CPU branch: skips intensity <= 0 and range <= 1e-7, draws range, horizontal, vertical, intensity in the C++ order (ChFilterLidarNoise.cpp:94-101) and clamps range at 0. Formulas::Cuda follows the CUDA kernel. The generator is the crate's own, not mt19937 or curand, so values match in distribution only.
+virtual void Initialize(std::shared_ptr<ChSensor> pSensor, std::shared_ptr<SensorBuffer>& bufferInOut)	63	rust/src/lidar/cloud.rs point_cloud seed argument	pointCloud seed (default 1)	rust/tests/lidar_cloud.rs — The caller passes the seed and gets Cloud::next_seed back instead of GetDeterministicSeed.
+std::shared_ptr<curandState_t> m_rng	71	missing: not needed	missing: not needed	missing: CUDA generator state; the seed is a u32 argument.
+CUstream m_cuda_stream	72	missing: not needed	missing: not needed	missing: CUDA stream handle.
+std::mt19937 m_rng	74	missing: replaced by rust/src/noise.rs Generator	missing: not needed	missing: a different generator, so no bitwise replay of the C++ stream.
+std::shared_ptr<SensorDeviceXYZIBuffer> m_bufferInOut	76	missing: not needed	missing: not needed	missing: buffer plumbing; Rust returns a Cloud value.

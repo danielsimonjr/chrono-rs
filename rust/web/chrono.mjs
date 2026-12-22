@@ -1311,7 +1311,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         return { args, geometry: args.slice(0, 5), returnsPerBeam,
             multi: beam !== undefined, count: 6 * returnsPerBeam * width * height };
     }
-    function cameraArgs({ width = 1, height = 1, fov = Math.PI / 2, near = 0, maxDepth = 100,
+    function cameraArgs({ width = 1, height = 1, fov = Math.PI / 2, near = 0, maxDepth = 1000,
                           lens = "pinhole", radial = [0, 0, 0], position, rotation, mount }) {
         check([fov, near, maxDepth].every(Number.isFinite));
         const code = ["pinhole", "fov", "radial"].indexOf(lens);
@@ -3619,10 +3619,10 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                     }).then(data => cameraFrame(data, args[0], args[1], { stride: 6, depth: 0, normal: 1, label: 4 }));
                 },
                 // The color camera of OptiX. `factor` squared samples make a pixel, and `gamma`
-                // encodes the color. A light has one of the types point, spot, directional,
+                // encodes the color: 2.2 as in ChCameraSensor; use 1 for ChPhysCameraSensor. A light has one of the types point, spot, directional,
                 // rectangle, disk and environment.
                 colorCamera(options = {}) {
-                    const { factor = 1, gamma = 1, integrator = "legacy", indirect = false, fog = false, seed = 0 } = options;
+                    const { factor = 1, gamma = 2.2, integrator = "legacy", indirect = false, fog = false, seed = 0 } = options;
                     check(["legacy", "path"].includes(integrator) && Number.isInteger(factor) && factor > 0 && Number.isFinite(gamma));
                     check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
                     const flags = Number(integrator === "path") + 2 * Number(indirect) + 4 * Number(fog);
@@ -3655,7 +3655,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(size === width * height * 9);
             return radarFrame(wasm, geometryResult(wasm, size), width, height);
         },
-        // Bottom-up rows. A miss gives maxDepth metres, a zero world normal and IDs [0, 0].
+        // Bottom-up rows. A miss gives maxDepth metres (1000 by default, as ChDepthCamera), a zero
+        // world normal and IDs [0, 0].
         depthCamera: options => camera(wasm.depth_camera, { stride: 1, depth: 0 }, options),
         segmentationCamera: options => camera(wasm.segmentation_camera, { stride: 2, label: 0 }, options),
         normalCamera: options => camera(wasm.normal_camera, { stride: 3, normal: 0 }, options),
@@ -9385,20 +9386,93 @@ export async function createVehicle(source, { position = [0, 0, 0], yaw = 0, spe
     };
 }
 
-export async function createSampler(source, { rate, lag = 0, seed = 0, model = "ideal", mean = [0, 0, 0],
-    stdev = [0, 0, 0], bias = 0, tau = 1, sigma = 0, walkRate = rate, maxVelocity = 1, maxAcceleration = 1 }) {
+// The file that a ChFilterSave, ChFilterSavePtCloud or ChFilterRadarSavePC
+// would write, as bytes. `kind` is "png" (bytes of 1 to 4 channels, `flip`
+// for the last row first), "rgba16" (Uint16Array), "depth" (Float32Array)
+// or "csv" (rows of numbers rounded to single precision).
+export async function encodeSensorFile(source, kind, data, { width = 0, height = 0, channels = 4, flip = false } = {}) {
     const wasm = await instantiate(source);
-    check([rate, lag, bias, tau, sigma, walkRate, maxVelocity, maxAcceleration].every(Number.isFinite));
-    check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
-    check(wasm.sampler_init(rate, lag, seed, ["ideal", "normal", "drift", "walk"].indexOf(model),
-        ...vector(mean), ...vector(stdev), bias, tau, sigma, walkRate, maxVelocity, maxAcceleration));
+    const kinds = ["png", "rgba16", "depth", "csv"];
+    check(kinds.includes(kind) && typeof flip === "boolean");
+    check([width, height, channels].every(n => Number.isInteger(n) && n >= 0));
+    if (kind === "csv") {
+        check(Array.isArray(data) && data.every(r => r?.length === channels));
+        writeVectors(wasm, wasm.mesh_values, ...data);
+    } else {
+        const typed = kind === "png" ? data instanceof Uint8Array : kind === "rgba16"
+            ? data instanceof Uint16Array : data instanceof Float32Array;
+        check(typed);
+        const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+        writeBytes(wasm, bytes);
+    }
+    const size = wasm.sensor_save(kinds.indexOf(kind), width, height, channels, flip);
+    check(size > 0);
+    return readBytes(wasm, size);
+}
+
+// ChDynamicsManager with GPS, accelerometer, gyroscope, magnetometer and
+// tachometer sensors. Body states are { position, rotation (wxyz), velocity,
+// angularVelocity, acceleration, angularAcceleration } in world axes.
+export async function createDynamicsManager(source) {
+    const wasm = await instantiate(source);
+    const kinds = ["gps", "accelerometer", "gyroscope", "magnetometer", "tachometer"];
     return {
-        update(time, reading) {
-            check(Number.isFinite(time));
-            const count = wasm.sampler_update(time, ...vector(reading));
-            if (count === 0) return null;
-            const [timestamp, ...value] = geometryResult(wasm, count);
-            return { time: timestamp, value };
+        // `noise` is null or { model: "normal", seed, mean, stdev },
+        // { model: "drift", seed, rate, mean, stdev, bias, tau } or
+        // { model: "walk", seed, mean, sigma, rate, maxVelocity = 0.03, maxAcceleration = 0.005 }.
+        addSensor({ kind, parent = 0, rate, time = 0, offset = {}, reference = [0, 0, 0], axis = 0,
+            collectionWindow = 0, lag = 0, compiledQuirks = false, noise = null }) {
+            const { position = [0, 0, 0], rotation = [1, 0, 0, 0] } = offset;
+            check(kinds.includes(kind) && [0, 1, 2].includes(axis) && Number.isInteger(parent) && parent >= 0);
+            check([rate, time, collectionWindow, lag].every(Number.isFinite) && typeof compiledQuirks === "boolean");
+            const { model = "none", seed = 0 } = noise ?? {};
+            check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
+            const params = model === "none" ? [] : model === "normal" ? [...vector(noise.mean), ...vector(noise.stdev)]
+                : model === "drift" ? [noise.rate, ...vector(noise.mean), ...vector(noise.stdev), noise.bias, noise.tau]
+                : model === "walk" ? [noise.mean ?? 0, noise.sigma, noise.rate, noise.maxVelocity ?? 0.03,
+                    noise.maxAcceleration ?? 0.005] : null;
+            check(params !== null && rotation?.length === 4);
+            writeVectors(wasm, wasm.mesh_values, vector(position), rotation, vector(reference), params);
+            const id = wasm.dynamics_add(kinds.indexOf(kind), axis, parent, rate, time, collectionWindow, lag,
+                compiledQuirks, ["none", "normal", "drift", "walk"].indexOf(model), seed);
+            check(id >= 0);
+            return id;
+        },
+        // Read a ChSensorUtilsJSON file of a GPS, accelerometer, gyroscope or
+        // magnetometer; `template` selects the typed reader.
+        addSensorJson(text, { parent = 0, time = 0, offset = {}, seed = 0, template = "", compiledQuirks = false } = {}) {
+            const { position = [0, 0, 0], rotation = [1, 0, 0, 0] } = offset;
+            check(typeof text === "string" && !text.includes("\0") && typeof template === "string");
+            check(Number.isInteger(parent) && parent >= 0 && Number.isFinite(time) && rotation?.length === 4);
+            check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff && typeof compiledQuirks === "boolean");
+            const bytes = new TextEncoder().encode(template ? `${text}\0${template}` : text);
+            const at = wasm.input_buffer(bytes.length) >>> 0;
+            check(at !== 0);
+            new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+            writeVectors(wasm, wasm.mesh_values, vector(position), rotation);
+            const id = wasm.dynamics_add_json(parent, time, seed, compiledQuirks);
+            check(id >= 0);
+            return id;
+        },
+        // Kind, axis, parent, rate, lag, window, launch count, reference and noise parameters.
+        describe(id) {
+            check(Number.isInteger(id) && id >= 0);
+            const d = geometryResult(wasm, wasm.dynamics_describe(id));
+            return { kind: kinds[d[0]], axis: d[1], parent: d[2], rate: d[3], lag: d[4], collectionWindow: d[5],
+                launches: d[6], reference: Array.from(d.slice(7, 10)), noise: Array.from(d.slice(10)) };
+        },
+        update(time, gravity, bodies) {
+            check(Number.isFinite(time) && Array.isArray(bodies));
+            writeVectors(wasm, wasm.mesh_values, ...bodies.map(b => [...vector(b.position), ...b.rotation,
+                ...vector(b.velocity), ...vector(b.angularVelocity), ...vector(b.acceleration),
+                ...vector(b.angularAcceleration)]));
+            check(wasm.dynamics_update(time, ...vector(gravity)));
+        },
+        // The latest delivered buffer: values are null before the first one.
+        buffer(id, time) {
+            check(Number.isInteger(id) && id >= 0 && Number.isFinite(time));
+            const d = geometryResult(wasm, wasm.dynamics_buffer(id, time));
+            return { launched: d[0], timeStamp: d[1], values: d[2] ? Array.from(d.slice(3, 7)) : null };
         },
     };
 }
