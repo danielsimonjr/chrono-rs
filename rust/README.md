@@ -4962,6 +4962,32 @@ const output = grid.vtk({ displacement });
 - `node tire-static.mjs > tire.vtk` runs a larger example with the bundled HMMWV geometry. Some cells in the original file reverse orientation near corners. This example explicitly selects `"abaqus10-straight"` to move each edge node to the midpoint on an in-memory copy, preserving quadratic displacement interpolation. It clamps BC_CONN nodes and applies 1,000 Pa on BC_INT faces. The assumed homogeneous material has Young’s modulus 100 MPa and Poisson ratio 0.3. This simplified example demonstrates the numerical solver and does not predict actual tire performance.
 - Rust provides `MeshData::abaqus_quadratic`, `straighten_edges`, `quadratic_boundary` and `quadratic_pressure_load`. The `tetra10` module implements static, stiffness, mass and stress calculations. The formulations use reference geometry and small strains, without corotational updates.
 
+### Corotational hexahedra and springs
+
+`createHexahedra` wraps `ChElementHexaCorot_8` (`"hexa8"`, trilinear) and
+`ChElementHexaCorot_20` (`"hexa20"`, serendipity quadratic). Each Wasm instance
+holds one element and one mesh. Matrices are flat, row-major arrays. Units are
+metres, pascals, kg/m³, newtons and seconds.
+
+```js
+const hexa = await createHexahedra(source);
+const e = hexa.element("hexa8", corners, { young: 300, poisson: 0.3, density: 8, alpha: 0, beta: 0.01 });
+const { volume, nodeMass, matrix } = e.stiffness();
+const { rotation, forces } = e.state(positions, velocities); // world forces with Rayleigh damping
+const { strain, stress } = e.strain([0, 0, 0]);             // element frame, engineering shear
+const weight = e.gravity(1, [0, 0, -9.81]);                 // one Gauss point, as ChMesh gravity
+const pressure = e.face(5, 2, 1e3);                         // four corner forces of face 5, total = pressure x area
+const mesh = hexa.mesh([0, 0, -9.81]);
+// mesh.addNode, mesh.addElement, mesh.setLoad, mesh.solveStatic, mesh.step, mesh.state
+```
+
+- The element frame is built from the average edge directions of the first eight nodes, not from a polar decomposition. The rotation is `A = R_current R_reference^T`.
+- Mass is lumped, `V rho / n` on every node. Gravity integrates the shape functions with `detJ = V / 8`, so the 20-node element puts negative forces on its corner nodes when one Gauss point is used.
+- `Mesh::solve_static_linear` is one linear step `K dx = F` at the current shape, as `DoStaticLinear`. `Mesh::step_chrono_implicit` is linearized implicit Euler. Both assemble sparse matrices and solve with Jacobi conjugate gradients.
+- A second call of `ComputeStiffnessMatrix` doubles the matrix in Chrono. The Rust element builds the matrix once in its constructor.
+- `ChHexahedronFace::ComputeNF` returns the face area as the Jacobian determinant of a rectangle, which is four times the true value for natural coordinates in [-1, 1], so a Chrono pressure load sums to four times the pressure times the area. `face` returns the correct load by default. `face(…, { chrono: true })` and Rust `Jacobian::Chrono` reproduce Chrono.
+- `ancfMaterial` returns the 6 x 6 matrix of `ChMaterialHexaANCF`. `createSpring` wraps `ChElementSpring`. Its geometric stiffness divides by the rest length, as Chrono. Rust refuses a spring whose reference nodes coincide.
+
 ### Heat flow and electrostatics
 
 Use `grid.solveField` on imported four- or ten-node tetrahedra.
