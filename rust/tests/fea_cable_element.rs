@@ -1,9 +1,23 @@
 //! ChElementCableANCF and ChBeamSectionCableANCF against the compiled
 //! classes (`fea-cable-element.sh`). Closed-form records (mass, gravity,
 //! shape functions, section frames, strains, loads and internal forces):
-//! `|a - b| <= 1e-11 max|B|` over the record. The KRM matrices are forward
-//! differences with step 1e-8, which multiply the 1e-16 rounding of the
-//! forces by 1e8: `|a - b| <= 1e-6 max|H|`.
+//! `|a - b| <= 1e-11 max|B|` over the record.
+//!
+//! The KRM matrices are forward differences `(F0 - F1) / h` with `h = 1e-8`.
+//! The two implementations round the forces differently by a few units in
+//! the last place, and the quotient multiplies that by `1 / h`:
+//! `|a - b| <= 4 (eps / h) max|H|` (8.9e-8; measured 9.5e-9).
+//!
+//! On a straight cable the curvature is rounding noise, and Chrono takes the
+//! bending direction `r' x r'' / |r' x r''|` from that noise. With damping,
+//! the derivative of the bending force with respect to the velocities is
+//! `Rfactor alpha E I L sum w k_e k_e^T`, with `k_e` in the plane normal to
+//! the tangent but in a direction that rounding decides. Each block (I, J)
+//! of such a record can therefore differ by `2 B_IJ`, with
+//! `B_IJ = |Rfactor alpha| E I L sum_q w_q b_I b_J` and
+//! `b_I = (|Nd_I| |r''| + |r'| |Ndd_I|) / |r'|^3` at the three Gauss points
+//! of the bending integral. The block times the unit tangent, from either
+//! side, has no such term and keeps the step bound.
 use chrono_rs::{
     beam::ancf::{
         cable_shape, cable_shape_derivatives, cable_shape_derivatives2, CableElement, CableSection,
@@ -12,7 +26,8 @@ use chrono_rs::{
 };
 
 const CLOSED: f64 = 1e-11;
-const DIFFERENCE: f64 = 1e-6;
+const STEP: f64 = 1e-8;
+const DIFFERENCE: f64 = 4. * f64::EPSILON / STEP;
 
 fn sections() -> [CableSection; 4] {
     [
@@ -56,6 +71,59 @@ impl Compare {
         self.floored(label, actual, expected, tolerance, f64::MIN_POSITIVE);
     }
 
+    // Forward-difference matrix: entries within the step bound, or within it
+    // plus 2 B_IJ for a straight damped cable, whose blocks times the
+    // tangent stay within the step bound.
+    fn krm(
+        &mut self,
+        label: &str,
+        actual: &[[f64; 12]; 12],
+        expected: &[f64],
+        straight: Option<(Vec3, [[f64; 4]; 4])>,
+    ) {
+        let scale = expected
+            .iter()
+            .fold(f64::MIN_POSITIVE, |a, b| a.max(b.abs()));
+        let step = DIFFERENCE * scale;
+        let diff = |i: usize, j: usize| actual[i][j] - expected[12 * i + j];
+        for i in 0..12 {
+            for j in 0..12 {
+                let allowance = straight.map_or(0., |(_, b)| 2. * b[i / 3][j / 3]);
+                let error = diff(i, j).abs();
+                self.compared += 1;
+                if allowance == 0. {
+                    self.worst[1] = self.worst[1].max(error / scale);
+                }
+                assert!(
+                    error <= step + allowance,
+                    "{label} ({i}, {j}): {} vs {} (bound {step:e} + {allowance:e})",
+                    actual[i][j],
+                    expected[12 * i + j]
+                );
+            }
+        }
+        let Some((t, _)) = straight else {
+            return;
+        };
+        let t = [t.x, t.y, t.z];
+        for bi in 0..4 {
+            for bj in 0..4 {
+                for c in 0..3 {
+                    let right: f64 = (0..3).map(|d| diff(3 * bi + c, 3 * bj + d) * t[d]).sum();
+                    let left: f64 = (0..3).map(|d| t[d] * diff(3 * bi + d, 3 * bj + c)).sum();
+                    for (side, value) in [("H t", right), ("t H", left)] {
+                        self.compared += 1;
+                        self.worst[1] = self.worst[1].max(value.abs() / scale);
+                        assert!(
+                            value.abs() <= 2. * step,
+                            "{label} {side} block ({bi}, {bj}) {c}: {value:e}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     // Forces after a rigid motion, and strains and curvatures of a straight
     // cable, are rounding noise around zero; compare them against their
     // natural scales (E A, 1 and 1/L).
@@ -72,11 +140,51 @@ impl Compare {
         for (a, b) in actual.iter().zip(expected) {
             let error = (a - b).abs() / scale;
             self.compared += 1;
-            let slot = usize::from(tolerance != CLOSED);
-            self.worst[slot] = self.worst[slot].max(error);
+            self.worst[0] = self.worst[0].max(error);
             assert!(error <= tolerance, "{label}: {a} vs {b} (scale {scale})");
         }
     }
+}
+
+// Tangent and the bound B_IJ of the curvature-damping term (see the module
+// comment), or None when the cable is curved somewhere.
+fn straight_damping_bound(
+    q: [Vec3; 4],
+    l: f64,
+    section: &CableSection,
+    rfactor: f64,
+) -> Option<(Vec3, [[f64; 4]; 4])> {
+    let root = (3f64 / 5.).sqrt();
+    let points = [
+        (0.5 * (1. - root), 5. / 18.),
+        (0.5, 8. / 18.),
+        (0.5 * (1. + root), 5. / 18.),
+    ];
+    let mut bound = [[0.; 4]; 4];
+    let mut tangent = Vec3::ZERO;
+    for (x, w) in points {
+        let (nd, ndd) = (
+            cable_shape_derivatives(x, l),
+            cable_shape_derivatives2(x, l),
+        );
+        let rx = (0..4).fold(Vec3::ZERO, |a, i| a + q[i] * nd[i]);
+        let rxx = (0..4).fold(Vec3::ZERO, |a, i| a + q[i] * ndd[i]);
+        let speed = rx.norm();
+        if rx.cross(rxx).norm() / speed.powi(3) > 1e-9 / l {
+            return None;
+        }
+        tangent = rx / speed;
+        let b: [f64; 4] = std::array::from_fn(|i| {
+            (nd[i].abs() * rxx.norm() + speed * ndd[i].abs()) / speed.powi(3)
+        });
+        let scale = (rfactor * section.alpha).abs() * section.young * section.inertia * l * w;
+        for (i, row) in bound.iter_mut().enumerate() {
+            for (j, value) in row.iter_mut().enumerate() {
+                *value += scale * b[i] * b[j];
+            }
+        }
+    }
+    Some((tangent, bound))
 }
 
 #[test]
@@ -124,7 +232,16 @@ fn cable_element_matches_chrono() {
                 for (k, factors) in [[1., 0., 0.], [0.3, 0.7, 0.2]].iter().enumerate() {
                     let h = e.krm(q, v, factors[0], factors[1], factors[2]).unwrap();
                     let at = 39 + 144 * k;
-                    c.group("H", h.as_flattened(), &row[at..at + 144], DIFFERENCE);
+                    let expected = &row[at..at + 144];
+                    let straight = (e.uses_damping() && factors[1] != 0.)
+                        .then(|| straight_damping_bound(q, e.rest_length(), s, factors[1]))
+                        .flatten();
+                    c.krm(
+                        &format!("H case {case} state {}", row[2]),
+                        &h,
+                        expected,
+                        straight,
+                    );
                 }
             }
             2 => {
@@ -191,7 +308,7 @@ fn cable_element_matches_chrono() {
     assert!(!elements[2].as_ref().unwrap().uses_damping());
     assert!(elements[3].as_ref().unwrap().uses_damping());
     println!(
-        "cable element: {} values compared, largest scaled error {:e} (closed form), {:e} (KRM)",
+        "cable element: {} values compared, largest scaled error {:e} (closed form), {:e} (KRM outside the bending direction)",
         c.compared, c.worst[0], c.worst[1]
     );
 }
