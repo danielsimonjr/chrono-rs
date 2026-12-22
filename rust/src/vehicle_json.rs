@@ -53,14 +53,14 @@ impl Object {
         Self::document(text, Mode::Nested)
     }
 
-    /// Engine, transmission and tire maps also accept line comments, numeric lists and
-    /// two-column tables. The two strict document modes do not allow comments.
+    /// Engine, transmission and tire maps also accept numeric lists and
+    /// two-column tables. Every mode except archives skips comments.
     pub(crate) fn parse_tabulated(text: &str) -> Option<Self> {
         Self::document(text, Mode::Tabulated)
     }
 
     /// Suspension definitions mix hardpoint triples, scalar coefficients,
-    /// boolean flags, line comments, force curves and rectangular shock maps.
+    /// boolean flags, force curves and rectangular shock maps.
     /// Generic suspensions also contain component lists and sided body references.
     pub(crate) fn parse_suspension(text: &str) -> Option<Self> {
         Self::document(text, Mode::Suspension)
