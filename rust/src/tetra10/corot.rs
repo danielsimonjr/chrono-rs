@@ -342,13 +342,20 @@ impl Corotational {
         let a = self.rotation(positions)?;
         let u = Self::displacement(&a, positions, &self.reference);
         if self.compiled_quirks {
+            if !z.iter().all(|x| x.is_finite()) {
+                return Err(LinearError::InvalidInput);
+            }
             // ComputeJacobian reads the current node positions, so GetStrain
             // applies the B matrix of the deformed and rotated shape to the
             // displacements of the reference frame (ChElementTetraCorot_10.cpp:118, 506).
             let (b, _) = compiled::matrix_b(positions, z);
             let e: [f64; 6] = std::array::from_fn(|r| (0..30).map(|c| b[r][c] * u[c]).sum());
             let d = elasticity(self.material.young, self.material.poisson);
-            let s = std::array::from_fn(|r| (0..6).map(|c| d[r][c] * e[c]).sum());
+            let s: [f64; 6] = std::array::from_fn(|r| (0..6).map(|c| d[r][c] * e[c]).sum());
+            // A singular compiled Jacobian at these coordinates divides by zero.
+            if !e.iter().chain(&s).all(|x| x.is_finite()) {
+                return Err(LinearError::NumericalBreakdown);
+            }
             return Ok((e, s));
         }
         let g = quadratic::evaluate(&self.reference, z)?.gradient;

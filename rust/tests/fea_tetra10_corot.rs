@@ -235,6 +235,17 @@ fn corotational_tetra10_rejects_invalid_input() {
         .internal_forces(&x, &[Vec3::new(f64::NAN, 0., 0.); 10])
         .is_err());
     assert!(e.strain_stress(&x, [0.5, 0.5, 0.5, 0.5]).is_err());
+    // The compiled B matrix takes any finite volume coordinates, but no
+    // value that is not finite, and never returns one.
+    let compiled = Corotational::new(x, STEEL, true).unwrap();
+    for z in [
+        [f64::NAN, 0., 0., 1.],
+        [0., f64::INFINITY, 0., 0.],
+        [1e300, 1e300, -1e300, 0.],
+    ] {
+        assert!(compiled.strain_stress(&x, z).is_err(), "{z:?}");
+    }
+    assert!(compiled.strain_stress(&x, [0.4, 0.3, 0.2, 0.1]).is_ok());
     assert!(e.load(0.1, 0.1, f64::NAN, Vec3::X).is_none());
     // At rest in the reference the forces vanish.
     let f = e.internal_forces(&x, &[Vec3::ZERO; 10]).unwrap();
