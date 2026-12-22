@@ -72,12 +72,6 @@ fn interpolate(d: Block, n: [f64; 4]) -> Vec3 {
     d[0] * n[0] + d[1] * n[1] + d[2] * n[2] + d[3] * n[3]
 }
 
-fn derivative(x: f64, l: f64) -> [f64; 4] {
-    let xx = x * x;
-    let a = (6. * xx - 6. * x) / l;
-    [a, 1. - 4. * x + 3. * xx, -a, -2. * x + 3. * xx]
-}
-
 fn coordinates(states: &[State]) -> (Block, Block) {
     let a = states[0];
     let b = states[1];
@@ -185,7 +179,7 @@ impl Element {
         let mut bending = axial;
         let l = self.length;
         for &[point, weight] in rules.axial.points() {
-            let n = derivative(0.5 * (1. + point), l);
+            let n = cable_shape_derivatives(0.5 * (1. + point), l);
             let t = interpolate(q, n);
             let strain = 0.5 * (t.norm_squared() - 1.) + self.damping * t.dot(interpolate(v, n));
             for i in 0..4 {
@@ -194,9 +188,8 @@ impl Element {
         }
         for &[point, weight] in rules.bending.points() {
             let x = 0.5 * (1. + point);
-            let n = derivative(x, l);
-            let a = (12. * x - 6.) / (l * l);
-            let nn = [a, (-4. + 6. * x) / l, -a, (-2. + 6. * x) / l];
+            let n = cable_shape_derivatives(x, l);
+            let nn = cable_shape_derivatives2(x, l);
             let t = interpolate(q, n);
             let u = interpolate(q, nn);
             let cross = t.cross(u);
