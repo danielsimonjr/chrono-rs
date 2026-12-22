@@ -103,6 +103,11 @@ const CLASS_COHERENCE: [[f64; 2]; 5] = [[8.5, 3.5], [5.3, 2.2], [3.0, 1.3], [1.6
 const DX: f64 = 0.1;
 const LAMBDA_MAX: f64 = 20.0;
 const F_FFT_MAX: f64 = 10.0;
+/// Most spectral lines, and most lines times X nodes, of one surface. A
+/// fresh 1000 m lane has 9951 lines and 10001 nodes; compiled quirks append
+/// lines on every generation until a limit is reached.
+const MAX_LINES: usize = 1 << 15;
+const MAX_TERMS: usize = 100_000_000;
 /// Longest lane and widest lane in metres; the C++ class has no limit.
 pub const MAX_LENGTH: f64 = 1000.0;
 
@@ -228,6 +233,8 @@ impl RandomSurface {
     /// stored (the compiled class reads uninitialised members there). The
     /// FLAT preset keeps the previous RMS and IRI. The mesh and curves omit
     /// the height offset, and the curves swap sides and drop the last node.
+    /// A generation that would exceed [MAX_LINES] spectral lines or
+    /// [MAX_TERMS] cosine terms is rejected and the surface is kept.
     /// The mesh is built from the current surface: the compiled
     /// `GenerateMesh` returns early once a mesh exists, so a MESH
     /// visualization or a collision mesh keeps the first surface's mesh.
@@ -254,6 +261,9 @@ impl RandomSurface {
                 waviness,
                 coherence.map(|[w, p, a]| [track_width, w, p, a]),
             );
+            if !next.affordable() {
+                return None;
+            }
             next.apply_amplitudes();
         } else if !self.quirks {
             next.rms = 0.0;
@@ -300,6 +310,9 @@ impl RandomSurface {
                 next.waviness = Some(waviness);
                 next.spectrum(unevenness, waviness, None);
             }
+        }
+        if !next.affordable() {
+            return None;
         }
         next.apply_amplitudes();
         next.polynomials();
@@ -396,6 +409,12 @@ impl RandomSurface {
                 })
             })
             .collect();
+    }
+
+    /// True when the spectrum is within [MAX_LINES] lines and [MAX_TERMS]
+    /// cosine terms over the X nodes.
+    fn affordable(&self) -> bool {
+        self.ck.len() <= MAX_LINES && self.ck.len() * self.nx <= MAX_TERMS
     }
 
     /// True when the RMS, the IRI and every height and chord difference of
@@ -599,6 +618,30 @@ mod tests {
         }
         t.initialize(2e-5, 3.0, 2.0, false).unwrap();
         assert!(t.height(12.3, -0.9).unwrap().is_finite());
+    }
+
+    #[test]
+    fn compiled_quirks_stop_accumulating_lines() {
+        // Appended spectral lines make each compiled generation dearer than
+        // the last: stop at MAX_LINES lines or MAX_TERMS cosine terms.
+        let mut t = RandomSurface::new(1.0, 2.0, 0.0, 0.8).unwrap();
+        t.set_compiled_quirks(true);
+        t.initialize(1e-5, 2.0, 2.0, false).unwrap();
+        // One generation of a 1 m lane adds 10 lines: fill up to 8 below the
+        // limit, as about 3276 earlier generations would.
+        let fill = MAX_LINES - 8 - t.spectral_lines();
+        t.ck.extend(std::iter::repeat_n(0.0, fill));
+        t.omega.extend(std::iter::repeat_n(1.0, fill));
+        assert!(t.initialize(1e-5, 2.0, 2.0, false).is_none());
+        let before = (t.height(0.33, -0.4), t.spectral_lines());
+        assert!(t
+            .initialize_preset(RandomSurfacePreset::IsoACorr, 2.0)
+            .is_none());
+        assert_eq!((t.height(0.33, -0.4), t.spectral_lines()), before);
+        // A fresh generation of the longest lane stays under the term limit.
+        let lines = (MAX_LENGTH * F_FFT_MAX) as usize - (MAX_LENGTH / LAMBDA_MAX) as usize + 1;
+        assert!(lines * (MAX_LENGTH / DX + 1.0) as usize <= MAX_TERMS);
+        assert!(2 * lines * (MAX_LENGTH / DX + 1.0) as usize > MAX_TERMS);
     }
 
     #[test]
