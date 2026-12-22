@@ -77,7 +77,7 @@ pub enum Wavemaker {
 }
 
 /// Names in the order of the tables of the reader, for the listing.
-fn name_of<T: PartialEq + Copy>(table: &[(&'static str, T)], value: T) -> &'static str {
+pub(super) fn name_of<T: PartialEq + Copy>(table: &[(&'static str, T)], value: T) -> &'static str {
     table
         .iter()
         .find(|(_, v)| *v == value)
