@@ -13917,6 +13917,7 @@ export async function createWheeledReceiver(source, { rank, ranks } = {}) {
     function unpack(data, at) {
         const [node, agent, time, count] = data.slice(at, at + 4);
         if (node === -1) return { quit: true };
+        if (node === -2) return { quit: false };
         const chassis = synFrame(data, at + 4, true);
         const wheels = Array.from({ length: count }, (_, i) => synFrame(data, at + 4 + 27 * (i + 1), true));
         return { source: [node, agent], time, chassis, wheels };
@@ -13943,7 +13944,7 @@ export async function createWheeledReceiver(source, { rank, ranks } = {}) {
         for (let i = 0; i < data[0]; ++i) {
             const state = unpack(data, at);
             result.push(state);
-            at += 4 + (state.quit ? 0 : 27 * (1 + state.wheels.length));
+            at += 4 + (state.quit !== undefined ? 0 : 27 * (1 + state.wheels.length));
         }
         return result;
     }
@@ -13954,9 +13955,9 @@ export async function createWheeledReceiver(source, { rank, ranks } = {}) {
             let frames = 0;
             const data = [];
             for (const state of messages) {
-                if (state?.quit === true) {
+                if (typeof state?.quit === "boolean") {
                     check(Object.keys(state).length === 1);
-                    data.push(-1, -1, 0, 0);
+                    data.push(...(state.quit ? [-1, -1, 0, 0] : [-2, -2, 0, 0]));
                     continue;
                 }
                 check(state?.quit === undefined && Number.isFinite(state?.time) &&
@@ -13981,6 +13982,29 @@ export async function createWheeledReceiver(source, { rank, ranks } = {}) {
         connected: () => Boolean(wasm.syn_receiver_control(0)),
         disconnect() { check(wasm.syn_receiver_control(1)); },
         reset() { check(wasm.syn_receiver_control(2)); },
+    };
+}
+
+// Every SynChrono message class as plain objects, in the JSON form of
+// rust/src/synchrono/messages_json.rs. encode() writes the size-prefixed packet
+// that SynFlatBuffersManager writes. decode() reads one, as ProcessBuffer does.
+export async function createSynMessages(source) {
+    const wasm = await instantiate(source);
+    function run(bytes, call) {
+        check(bytes instanceof Uint8Array && bytes.length <= 16 * 1024 * 1024);
+        const at = wasm.input_buffer(bytes.length) >>> 0;
+        check(at !== 0 || bytes.length === 0);
+        new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+        const count = call();
+        check(count > 0);
+        return new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, count).slice();
+    }
+    return {
+        encode(messages) {
+            check(Array.isArray(messages));
+            return run(new TextEncoder().encode(JSON.stringify(messages)), () => wasm.syn_messages_from_json());
+        },
+        decode: packet => JSON.parse(new TextDecoder().decode(run(packet, () => wasm.syn_messages_to_json()))),
     };
 }
 

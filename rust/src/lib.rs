@@ -65,6 +65,7 @@ pub mod industrial_arm;
 pub mod integral;
 pub mod joint_trajectory;
 pub mod joints;
+pub mod json;
 pub mod kinematics;
 pub mod lidar;
 pub mod line_bezier;

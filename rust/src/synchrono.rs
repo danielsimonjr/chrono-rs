@@ -3,12 +3,16 @@
 //! Size-prefixed SynFlatBuffers state and quit messages can be exchanged
 //! through the in-process receiver or a caller-provided transport.
 
+mod fb;
+pub mod messages;
+mod messages_json;
 mod wire;
 use crate::{
     kinematics::MovingFrame,
     math::{Frame, Quat},
     rotation_spline::{from_rot_vec, rot_vec},
 };
+pub use messages_json::{envelopes_from_json, envelopes_to_json};
 pub use wire::{decode_messages, encode_messages, Message, WheeledReceiver};
 
 /// A local owner snapshot. The source is `[node_id, agent_id]` and time is in

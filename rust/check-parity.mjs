@@ -86,6 +86,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 numbers.every(x => x.trim() && Number.isFinite(Number(x))), "Invalid scalar constructor sample");
             continue;
         }
+        if (name === "synchrono-messages") {
+            const [label, index, kind] = fields;
+            assert.ok(/^[a-z0-9_]+$/.test(label) && /^\d+$/.test(index) && /^[a-z_]+$/.test(kind),
+                "Invalid SynChrono message row");
+            continue;
+        }
         if (name === "core-casting") {
             const [from, to, kind] = fields;
             const tag = x => /^Ch[A-Za-z0-9_]+(?:<double>)?$/.test(x);

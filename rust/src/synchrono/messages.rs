@@ -1,0 +1,955 @@
+//! The SynMessage family of SynChrono. Every message class of
+//! `chrono_synchrono/flatbuffer/message` is one [Payload] variant:
+//! SynWheeledVehicleStateMessage and SynWheeledVehicleDescriptionMessage,
+//! SynTrackedVehicleStateMessage and SynTrackedVehicleDescriptionMessage,
+//! SynCopterStateMessage and SynCopterDescriptionMessage,
+//! SynEnvironmentMessage, SynSCMMessage, SynSPATMessage, SynMAPMessage
+//! (with SynApproachMessage inside it) and SynSimulationMessage.
+//! [encode_buffer] is SynFlatBuffersManager::AddMessage and ::Finish with a
+//! size prefix, and [decode_buffer] is ::ProcessBuffer with
+//! SynMessageFactory::GenerateMessage. Time is in seconds and lengths are in
+//! metres. A [Pose] holds the raw SynPose wire fields.
+//!
+//! Differences from the C++ classes, which dereference every field and
+//! crash on a buffer that lacks one:
+//! - An absent vector or string decodes as empty.
+//! - A truncated or inconsistent buffer is an error.
+//! - Decoding a [Payload::TrackedState] reads `time`. SynTrackedVehicleStateMessage
+//!   never reads it, and its `SetState` assigns `time = time`.
+
+use super::fb::{Builder, Offset, Table};
+use crate::{
+    kinematics::MovingFrame,
+    math::{Frame, Quat, Vec3},
+    quaternion_rate::QuaternionRate,
+};
+
+pub const MAX_BYTES: usize = 2 * 1024 * 1024;
+const MAX_ITEMS: usize = 1 << 17;
+
+// SynFlatBuffers::Type
+const AGENT_STATE: u8 = 1;
+const AGENT_DESCRIPTION: u8 = 2;
+const SPAT_STATE: u8 = 3;
+const MAP_STATE: u8 = 4;
+const TERRAIN_STATE: u8 = 5;
+const SIMULATION_STATE: u8 = 7;
+// SynFlatBuffers::Agent::Type
+const WHEELED_STATE: u8 = 1;
+const WHEELED_DESCRIPTION: u8 = 2;
+const TRACKED_STATE: u8 = 3;
+const TRACKED_DESCRIPTION: u8 = 4;
+const ENVIRONMENT_STATE: u8 = 5;
+const ENVIRONMENT_DESCRIPTION: u8 = 6;
+const COPTER_STATE: u8 = 7;
+const COPTER_DESCRIPTION: u8 = 8;
+// SynFlatBuffers::Terrain::Type
+const SCM_STATE: u8 = 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MessageError {
+    /// The buffer is not a valid SynFlatBuffers buffer.
+    Malformed,
+    /// A valid buffer with a message type that SynMessageFactory does not
+    /// accept (for example a top-level Approach state).
+    Unsupported,
+}
+
+/// SynChrono AgentKey. The default key (-1, -1) means "everyone" for a
+/// destination and "no agent" for a source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AgentKey {
+    pub node: i32,
+    pub agent: i32,
+}
+
+impl Default for AgentKey {
+    fn default() -> Self {
+        Self::new(-1, -1)
+    }
+}
+
+impl AgentKey {
+    pub const fn new(node: i32, agent: i32) -> Self {
+        Self { node, agent }
+    }
+
+    /// AgentKey::GetUniqueID, the Szudzik pairing of the two ids. The C++
+    /// overflows silently for large ids. This returns `None` instead.
+    pub fn unique_id(&self) -> Option<i32> {
+        let (n, a) = (i64::from(self.node), i64::from(self.agent));
+        let id = if n >= a { n * n + n + a } else { a * a + n };
+        i32::try_from(id).ok()
+    }
+
+    /// AgentKey::GetKeyString.
+    pub fn key_string(&self) -> String {
+        format!("{}.{}", self.node, self.agent)
+    }
+
+    fn bytes(&self) -> [u8; 8] {
+        let mut out = [0; 8];
+        out[..4].copy_from_slice(&self.node.to_le_bytes());
+        out[4..].copy_from_slice(&self.agent.to_le_bytes());
+        out
+    }
+}
+
+/// SynPose: position, quaternion (e0..e3) and their first and second time
+/// derivatives, as ChFrameMoving stores them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pose {
+    pub pos: [f64; 3],
+    pub rot: [f64; 4],
+    pub pos_dt: [f64; 3],
+    pub rot_dt: [f64; 4],
+    pub pos_dt2: [f64; 3],
+    pub rot_dt2: [f64; 4],
+}
+
+impl Default for Pose {
+    fn default() -> Self {
+        Self {
+            pos: [0.; 3],
+            rot: [1., 0., 0., 0.],
+            pos_dt: [0.; 3],
+            rot_dt: [0.; 4],
+            pos_dt2: [0.; 3],
+            rot_dt2: [0.; 4],
+        }
+    }
+}
+
+impl Pose {
+    /// SynPose(ChFrameMoving): the quaternion derivatives come from the
+    /// angular velocity and acceleration of the frame.
+    pub fn from_moving(frame: &MovingFrame) -> Option<Self> {
+        if !frame.is_finite() {
+            return None;
+        }
+        let rate = frame.quaternion_rate()?;
+        let (q, d, d2) = (rate.rotation(), rate.dt(), rate.dt2());
+        let v = |v: Vec3| [v.x, v.y, v.z];
+        let w = |q: Quat| [q.w, q.x, q.y, q.z];
+        Some(Self {
+            pos: v(frame.frame.position),
+            rot: w(q),
+            pos_dt: v(frame.velocity),
+            rot_dt: w(d),
+            pos_dt2: v(frame.acceleration),
+            rot_dt2: w(d2),
+        })
+    }
+
+    /// The inverse of [Self::from_moving]. `None` when the quaternion
+    /// derivatives do not describe a rotation of a unit quaternion.
+    pub fn to_moving(&self) -> Option<MovingFrame> {
+        let finite = |a: &[f64]| a.iter().all(|v| v.is_finite());
+        if !(finite(&self.pos)
+            && finite(&self.rot)
+            && finite(&self.pos_dt)
+            && finite(&self.rot_dt)
+            && finite(&self.pos_dt2)
+            && finite(&self.rot_dt2))
+        {
+            return None;
+        }
+        let q = |a: [f64; 4]| Quat::new(a[0], a[1], a[2], a[3]);
+        let v = |a: [f64; 3]| Vec3::new(a[0], a[1], a[2]);
+        let rotation = q(self.rot);
+        let rate = QuaternionRate::from_derivatives(rotation, q(self.rot_dt), q(self.rot_dt2))?;
+        let (angular_velocity, angular_acceleration) = rate.parent();
+        let frame = MovingFrame {
+            frame: Frame {
+                position: v(self.pos),
+                rotation,
+            },
+            velocity: v(self.pos_dt),
+            acceleration: v(self.pos_dt2),
+            angular_velocity,
+            angular_acceleration,
+        };
+        frame.quaternion_rate()?;
+        Some(frame)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WheeledState {
+    pub time: f64,
+    pub chassis: Pose,
+    pub wheels: Vec<Pose>,
+}
+
+/// SynWheeledVehicleDescriptionMessage. A non-empty `json` replaces the
+/// visualization files on the wire.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WheeledDescription {
+    pub json: String,
+    pub chassis_vis_file: String,
+    pub wheel_vis_file: String,
+    pub tire_vis_file: String,
+    pub num_wheels: i32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TrackedState {
+    pub time: f64,
+    pub chassis: Pose,
+    pub track_shoes: Vec<Pose>,
+    pub sprockets: Vec<Pose>,
+    pub idlers: Vec<Pose>,
+    pub road_wheels: Vec<Pose>,
+}
+
+/// SynTrackedVehicleDescriptionMessage. A non-empty `json` replaces the
+/// visualization files and counts on the wire.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TrackedDescription {
+    pub json: String,
+    pub chassis_vis_file: String,
+    pub track_shoe_vis_file: String,
+    pub left_sprocket_vis_file: String,
+    pub right_sprocket_vis_file: String,
+    pub left_idler_vis_file: String,
+    pub right_idler_vis_file: String,
+    pub left_road_wheel_vis_file: String,
+    pub right_road_wheel_vis_file: String,
+    pub num_track_shoes: i32,
+    pub num_sprockets: i32,
+    pub num_idlers: i32,
+    pub num_road_wheels: i32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CopterState {
+    pub time: f64,
+    pub chassis: Pose,
+    pub propellers: Vec<Pose>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CopterDescription {
+    pub chassis_vis_file: String,
+    pub propeller_vis_file: String,
+    pub num_props: i32,
+}
+
+/// SCMTerrain::NodeLevel: a node of the integer grid and its level in metres.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NodeLevel {
+    pub x: i32,
+    pub y: i32,
+    pub level: f64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ScmState {
+    pub time: f64,
+    pub nodes: Vec<NodeLevel>,
+}
+
+pub const GREEN: i8 = 0;
+pub const YELLOW: i8 = 1;
+pub const RED: i8 = 2;
+
+/// IntersectionLane of SynSPATMessage. `color` is GREEN, YELLOW or RED.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SpatLane {
+    pub intersection: i32,
+    pub approach: i32,
+    pub lane: i32,
+    pub color: i8,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SpatState {
+    pub time: f64,
+    pub lanes: Vec<SpatLane>,
+}
+
+impl SpatState {
+    /// SynSPATMessage::SetColor: change every matching lane, or append one.
+    pub fn set_color(&mut self, intersection: i32, approach: i32, lane: i32, color: i8) {
+        let mut found = false;
+        for l in &mut self.lanes {
+            if (l.intersection, l.approach, l.lane) == (intersection, approach, lane) {
+                found = true;
+                l.color = color;
+            }
+        }
+        if !found {
+            self.lanes.push(SpatLane {
+                intersection,
+                approach,
+                lane,
+                color,
+            });
+        }
+    }
+}
+
+/// ApproachLane: a lane width in metres and its control points in metres.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ApproachLane {
+    pub width: f64,
+    pub control_points: Vec<[f64; 3]>,
+}
+
+/// SynApproachMessage. It travels only inside a [MapState].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ApproachState {
+    pub time: f64,
+    pub lanes: Vec<ApproachLane>,
+}
+
+/// SynMAPMessage: intersections, each a list of approaches.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MapState {
+    pub time: f64,
+    pub intersections: Vec<Vec<ApproachState>>,
+}
+
+impl MapState {
+    /// SynMAPMessage::AddLane. Blank intersections and approaches are added
+    /// up to the requested indices. Returns the index of the new lane.
+    pub fn add_lane(
+        &mut self,
+        intersection: usize,
+        approach: usize,
+        lane: ApproachLane,
+    ) -> Option<usize> {
+        if intersection >= MAX_ITEMS || approach >= MAX_ITEMS {
+            return None;
+        }
+        if self.intersections.len() <= intersection {
+            self.intersections.resize_with(intersection + 1, Vec::new);
+        }
+        let approaches = &mut self.intersections[intersection];
+        if approaches.len() <= approach {
+            approaches.resize_with(approach + 1, ApproachState::default);
+        }
+        let lanes = &mut approaches[approach].lanes;
+        lanes.push(lane);
+        Some(lanes.len() - 1)
+    }
+}
+
+/// A MAP or SPAT message that is carried inside an environment message
+/// together with its own keys.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Nested<T> {
+    pub source: AgentKey,
+    pub destination: AgentKey,
+    pub state: T,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EnvironmentState {
+    pub map: Nested<MapState>,
+    pub spat: Nested<SpatState>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Payload {
+    WheeledState(WheeledState),
+    WheeledDescription(WheeledDescription),
+    TrackedState(TrackedState),
+    TrackedDescription(TrackedDescription),
+    CopterState(CopterState),
+    CopterDescription(CopterDescription),
+    Environment(EnvironmentState),
+    /// The factory accepts it and the C++ class then ignores it.
+    EnvironmentDescription,
+    Scm(ScmState),
+    Spat(SpatState),
+    Map(MapState),
+    /// SynSimulationMessage: `quit` is `m_quit_sim`.
+    Simulation {
+        quit: bool,
+    },
+}
+
+/// One SynFlatBuffers::Message: a payload, the sender and the destination.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Envelope {
+    pub source: AgentKey,
+    pub destination: AgentKey,
+    pub payload: Payload,
+}
+
+// ---------------------------------------------------------------- encoding
+
+fn vector3(b: &mut Builder, v: [f64; 3]) -> Offset {
+    let start = b.start_table();
+    b.add_f64(8, v[2], 0.);
+    b.add_f64(6, v[1], 0.);
+    b.add_f64(4, v[0], 0.);
+    b.end_table(start)
+}
+
+fn quaternion(b: &mut Builder, q: [f64; 4]) -> Offset {
+    let start = b.start_table();
+    for (slot, value) in [(10, q[3]), (8, q[2]), (6, q[1]), (4, q[0])] {
+        b.add_f64(slot, value, 0.);
+    }
+    b.end_table(start)
+}
+
+// SynPose::ToFlatBuffers
+fn pose(b: &mut Builder, p: &Pose) -> Offset {
+    let pos = vector3(b, p.pos);
+    let rot = quaternion(b, p.rot);
+    let pos_dt = vector3(b, p.pos_dt);
+    let rot_dt = quaternion(b, p.rot_dt);
+    let pos_dt2 = vector3(b, p.pos_dt2);
+    let rot_dt2 = quaternion(b, p.rot_dt2);
+    let start = b.start_table();
+    for (slot, value) in [
+        (14, rot_dt2),
+        (12, pos_dt2),
+        (10, rot_dt),
+        (8, pos_dt),
+        (6, rot),
+        (4, pos),
+    ] {
+        b.add_offset(slot, value);
+    }
+    b.end_table(start)
+}
+
+fn poses(b: &mut Builder, list: &[Pose]) -> Vec<Offset> {
+    list.iter().map(|p| pose(b, p)).collect()
+}
+
+fn agent_state(b: &mut Builder, tag: u8, body: Offset) -> Offset {
+    let start = b.start_table();
+    b.add_offset(6, body);
+    b.add_u8(4, tag, 0);
+    b.end_table(start)
+}
+
+fn agent_description(b: &mut Builder, tag: u8, body: Offset, json: Offset) -> Offset {
+    let start = b.start_table();
+    b.add_offset(8, json);
+    b.add_offset(6, body);
+    b.add_u8(4, tag, 0);
+    b.end_table(start)
+}
+
+fn message(
+    b: &mut Builder,
+    tag: u8,
+    body: Offset,
+    source: AgentKey,
+    destination: AgentKey,
+) -> Offset {
+    let start = b.start_table();
+    b.add_struct(10, 4, &destination.bytes());
+    b.add_struct(8, 4, &source.bytes());
+    b.add_offset(6, body);
+    b.add_u8(4, tag, 0);
+    b.end_table(start)
+}
+
+fn strings(b: &mut Builder, list: &[&str]) -> Vec<Offset> {
+    list.iter().map(|s| b.create_string(s)).collect()
+}
+
+fn spat_state(b: &mut Builder, s: &SpatState) -> Offset {
+    let lanes: Vec<_> = s
+        .lanes
+        .iter()
+        .map(|l| {
+            let start = b.start_table();
+            b.add_i32(8, l.lane, 0);
+            b.add_i32(6, l.approach, 0);
+            b.add_i32(4, l.intersection, 0);
+            b.add_u8(10, l.color as u8, 0);
+            b.end_table(start)
+        })
+        .collect();
+    let lanes = b.create_vector_of_offsets(&lanes);
+    let start = b.start_table();
+    b.add_f64(4, s.time, 0.);
+    b.add_offset(6, lanes);
+    b.end_table(start)
+}
+
+fn approach_state(b: &mut Builder, a: &ApproachState) -> Offset {
+    let mut lanes = Vec::with_capacity(a.lanes.len());
+    for lane in &a.lanes {
+        let points: Vec<_> = lane.control_points.iter().map(|&p| vector3(b, p)).collect();
+        let points = b.create_vector_of_offsets(&points);
+        let start = b.start_table();
+        b.add_f64(4, lane.width, 0.);
+        b.add_offset(6, points);
+        lanes.push(b.end_table(start));
+    }
+    let lanes = b.create_vector_of_offsets(&lanes);
+    let start = b.start_table();
+    b.add_f64(4, a.time, 0.);
+    b.add_offset(6, lanes);
+    b.end_table(start)
+}
+
+fn map_state(b: &mut Builder, m: &MapState) -> Offset {
+    let mut intersections = Vec::with_capacity(m.intersections.len());
+    for approaches in &m.intersections {
+        let list: Vec<_> = approaches.iter().map(|a| approach_state(b, a)).collect();
+        let list = b.create_vector_of_offsets(&list);
+        let start = b.start_table();
+        b.add_offset(4, list);
+        intersections.push(b.end_table(start));
+    }
+    let intersections = b.create_vector_of_offsets(&intersections);
+    let start = b.start_table();
+    b.add_f64(4, m.time, 0.);
+    b.add_offset(6, intersections);
+    b.end_table(start)
+}
+
+fn vehicle_state(b: &mut Builder, time: f64, chassis: Offset, lists: &[(u16, Offset)]) -> Offset {
+    let start = b.start_table();
+    b.add_f64(4, time, 0.);
+    for &(slot, list) in lists {
+        b.add_offset(slot, list);
+    }
+    b.add_offset(6, chassis);
+    b.end_table(start)
+}
+
+fn encode_payload(b: &mut Builder, e: &Envelope) -> Option<Offset> {
+    let (source, destination) = (e.source, e.destination);
+    let agent = |b: &mut Builder, tag, body| {
+        let state = agent_state(b, tag, body);
+        message(b, AGENT_STATE, state, source, destination)
+    };
+    Some(match &e.payload {
+        Payload::WheeledState(s) => {
+            let chassis = pose(b, &s.chassis);
+            let wheels = poses(b, &s.wheels);
+            let wheels = b.create_vector_of_offsets(&wheels);
+            let state = vehicle_state(b, s.time, chassis, &[(8, wheels)]);
+            agent(b, WHEELED_STATE, state)
+        }
+        Payload::TrackedState(s) => {
+            let chassis = pose(b, &s.chassis);
+            let shoes = poses(b, &s.track_shoes);
+            let sprockets = poses(b, &s.sprockets);
+            let idlers = poses(b, &s.idlers);
+            let wheels = poses(b, &s.road_wheels);
+            let shoes = b.create_vector_of_offsets(&shoes);
+            let sprockets = b.create_vector_of_offsets(&sprockets);
+            let idlers = b.create_vector_of_offsets(&idlers);
+            let wheels = b.create_vector_of_offsets(&wheels);
+            let lists = [(14, wheels), (12, idlers), (10, sprockets), (8, shoes)];
+            let state = vehicle_state(b, s.time, chassis, &lists);
+            agent(b, TRACKED_STATE, state)
+        }
+        Payload::CopterState(s) => {
+            let chassis = pose(b, &s.chassis);
+            let props = poses(b, &s.propellers);
+            let props = b.create_vector_of_offsets(&props);
+            let state = vehicle_state(b, s.time, chassis, &[(8, props)]);
+            agent(b, COPTER_STATE, state)
+        }
+        Payload::WheeledDescription(d) => {
+            let json = b.create_string(&d.json);
+            let body = if d.json.is_empty() {
+                let s = strings(
+                    b,
+                    &[&d.chassis_vis_file, &d.wheel_vis_file, &d.tire_vis_file],
+                );
+                let start = b.start_table();
+                b.add_i32(10, d.num_wheels, 0);
+                b.add_offset(8, s[2]);
+                b.add_offset(6, s[1]);
+                b.add_offset(4, s[0]);
+                b.end_table(start)
+            } else {
+                Offset::NULL
+            };
+            let description = agent_description(b, WHEELED_DESCRIPTION, body, json);
+            message(b, AGENT_DESCRIPTION, description, source, destination)
+        }
+        Payload::TrackedDescription(d) => {
+            let json = b.create_string(&d.json);
+            let body = if d.json.is_empty() {
+                let s = strings(
+                    b,
+                    &[
+                        &d.chassis_vis_file,
+                        &d.track_shoe_vis_file,
+                        &d.left_sprocket_vis_file,
+                        &d.right_sprocket_vis_file,
+                        &d.left_idler_vis_file,
+                        &d.right_idler_vis_file,
+                        &d.left_road_wheel_vis_file,
+                        &d.right_road_wheel_vis_file,
+                    ],
+                );
+                let start = b.start_table();
+                b.add_i32(26, d.num_road_wheels, 0);
+                b.add_i32(24, d.num_idlers, 0);
+                b.add_i32(22, d.num_sprockets, 0);
+                b.add_i32(20, d.num_track_shoes, 0);
+                for (i, off) in s.iter().enumerate().rev() {
+                    b.add_offset(4 + 2 * i as u16, *off);
+                }
+                b.end_table(start)
+            } else {
+                Offset::NULL
+            };
+            let description = agent_description(b, TRACKED_DESCRIPTION, body, json);
+            message(b, AGENT_DESCRIPTION, description, source, destination)
+        }
+        Payload::CopterDescription(d) => {
+            let s = strings(b, &[&d.chassis_vis_file, &d.propeller_vis_file]);
+            let start = b.start_table();
+            b.add_i32(8, d.num_props, 0);
+            b.add_offset(6, s[1]);
+            b.add_offset(4, s[0]);
+            let body = b.end_table(start);
+            let description = agent_description(b, COPTER_DESCRIPTION, body, Offset::NULL);
+            message(b, AGENT_DESCRIPTION, description, source, destination)
+        }
+        Payload::EnvironmentDescription => {
+            let start = b.start_table();
+            let body = b.end_table(start);
+            let description = agent_description(b, ENVIRONMENT_DESCRIPTION, body, Offset::NULL);
+            message(b, AGENT_DESCRIPTION, description, source, destination)
+        }
+        Payload::Environment(s) => {
+            let map = map_state(b, &s.map.state);
+            let map = message(b, MAP_STATE, map, s.map.source, s.map.destination);
+            let spat = spat_state(b, &s.spat.state);
+            let spat = message(b, SPAT_STATE, spat, s.spat.source, s.spat.destination);
+            let start = b.start_table();
+            b.add_offset(6, spat);
+            b.add_offset(4, map);
+            let state = b.end_table(start);
+            agent(b, ENVIRONMENT_STATE, state)
+        }
+        Payload::Scm(s) => {
+            if s.nodes.len() > MAX_ITEMS {
+                return None;
+            }
+            let mut raw = Vec::with_capacity(16 * s.nodes.len());
+            for n in &s.nodes {
+                raw.extend(n.x.to_le_bytes());
+                raw.extend(n.y.to_le_bytes());
+                raw.extend(n.level.to_le_bytes());
+            }
+            let nodes = b.create_vector_of_structs(8, s.nodes.len(), &raw);
+            let start = b.start_table();
+            b.add_f64(4, s.time, 0.);
+            b.add_offset(6, nodes);
+            let scm = b.end_table(start);
+            let start = b.start_table();
+            b.add_offset(6, scm);
+            b.add_u8(4, SCM_STATE, 0);
+            let terrain = b.end_table(start);
+            message(b, TERRAIN_STATE, terrain, source, destination)
+        }
+        Payload::Spat(s) => {
+            let body = spat_state(b, s);
+            message(b, SPAT_STATE, body, source, destination)
+        }
+        Payload::Map(m) => {
+            let body = map_state(b, m);
+            message(b, MAP_STATE, body, source, destination)
+        }
+        Payload::Simulation { quit } => {
+            let start = b.start_table();
+            b.add_bool(4, *quit);
+            let body = b.end_table(start);
+            message(b, SIMULATION_STATE, body, source, destination)
+        }
+    })
+}
+
+/// SynFlatBuffersManager::AddMessage for each envelope, then Finish with a
+/// size prefix. The result is at most [MAX_BYTES] long.
+pub fn encode_buffer(messages: &[Envelope]) -> Option<Vec<u8>> {
+    let mut b = Builder::new();
+    let list: Vec<_> = messages
+        .iter()
+        .map(|e| encode_payload(&mut b, e))
+        .collect::<Option<_>>()?;
+    let list = b.create_vector_of_offsets(&list);
+    let start = b.start_table();
+    b.add_offset(4, list);
+    let root = b.end_table(start);
+    b.finish_size_prefixed(root)
+        .filter(|bytes| bytes.len() <= MAX_BYTES)
+}
+
+// ---------------------------------------------------------------- decoding
+
+fn vec3(t: &Table, slot: u16) -> Option<[f64; 3]> {
+    let v = t.table(slot)??;
+    Some([v.f64_or(4, 0.)?, v.f64_or(6, 0.)?, v.f64_or(8, 0.)?])
+}
+
+fn quat(t: &Table, slot: u16) -> Option<[f64; 4]> {
+    let q = t.table(slot)??;
+    Some([
+        q.f64_or(4, 0.)?,
+        q.f64_or(6, 0.)?,
+        q.f64_or(8, 0.)?,
+        q.f64_or(10, 0.)?,
+    ])
+}
+
+fn read_pose(t: &Table) -> Option<Pose> {
+    Some(Pose {
+        pos: vec3(t, 4)?,
+        rot: quat(t, 6)?,
+        pos_dt: vec3(t, 8)?,
+        rot_dt: quat(t, 10)?,
+        pos_dt2: vec3(t, 12)?,
+        rot_dt2: quat(t, 14)?,
+    })
+}
+
+// Elements of a vector of tables. An absent vector is empty.
+fn each<'a, T>(t: &Table<'a>, slot: u16, read: impl Fn(&Table<'a>) -> Option<T>) -> Option<Vec<T>> {
+    let Some(v) = t.vector(slot, 4, 4)? else {
+        return Some(Vec::new());
+    };
+    if v.len > MAX_ITEMS {
+        return None;
+    }
+    (0..v.len).map(|i| read(&t.element_table(v, i)?)).collect()
+}
+
+fn read_poses(t: &Table, slot: u16) -> Option<Vec<Pose>> {
+    each(t, slot, read_pose)
+}
+
+fn text(t: &Table, slot: u16) -> Option<String> {
+    Some(t.string(slot)?.unwrap_or_default().to_owned())
+}
+
+fn key(t: &Table, slot: u16) -> Option<AgentKey> {
+    let raw = t.inline_struct(slot, 8, 4)??;
+    Some(AgentKey::new(
+        i32::from_le_bytes(raw[..4].try_into().ok()?),
+        i32::from_le_bytes(raw[4..].try_into().ok()?),
+    ))
+}
+
+fn read_spat(t: &Table) -> Option<SpatState> {
+    Some(SpatState {
+        time: t.f64_or(4, 0.)?,
+        lanes: each(t, 6, |l| {
+            Some(SpatLane {
+                intersection: l.i32_or(4, 0)?,
+                approach: l.i32_or(6, 0)?,
+                lane: l.i32_or(8, 0)?,
+                color: l.u8_or(10, 0)? as i8,
+            })
+        })?,
+    })
+}
+
+fn read_approach(t: &Table) -> Option<ApproachState> {
+    Some(ApproachState {
+        time: t.f64_or(4, 0.)?,
+        lanes: each(t, 6, |lane| {
+            Some(ApproachLane {
+                width: lane.f64_or(4, 0.)?,
+                control_points: each(lane, 6, |p| {
+                    Some([p.f64_or(4, 0.)?, p.f64_or(6, 0.)?, p.f64_or(8, 0.)?])
+                })?,
+            })
+        })?,
+    })
+}
+
+fn read_map(t: &Table) -> Option<MapState> {
+    Some(MapState {
+        time: t.f64_or(4, 0.)?,
+        intersections: each(t, 6, |i| each(i, 4, read_approach))?,
+    })
+}
+
+fn nested_map(t: &Table) -> Option<Nested<MapState>> {
+    (t.u8_or(4, 0)? == MAP_STATE).then_some(())?;
+    Some(Nested {
+        source: key(t, 8)?,
+        destination: key(t, 10)?,
+        state: read_map(&t.table(6)??)?,
+    })
+}
+
+fn nested_spat(t: &Table) -> Option<Nested<SpatState>> {
+    (t.u8_or(4, 0)? == SPAT_STATE).then_some(())?;
+    Some(Nested {
+        source: key(t, 8)?,
+        destination: key(t, 10)?,
+        state: read_spat(&t.table(6)??)?,
+    })
+}
+
+fn read_scm(t: &Table) -> Option<ScmState> {
+    let nodes = match t.vector(6, 16, 8)? {
+        None => Vec::new(),
+        Some(v) if v.len <= MAX_ITEMS => (0..v.len)
+            .map(|i| {
+                let raw = t.element_bytes(v, 16, i)?;
+                Some(NodeLevel {
+                    x: i32::from_le_bytes(raw[..4].try_into().ok()?),
+                    y: i32::from_le_bytes(raw[4..8].try_into().ok()?),
+                    level: f64::from_le_bytes(raw[8..].try_into().ok()?),
+                })
+            })
+            .collect::<Option<_>>()?,
+        Some(_) => return None,
+    };
+    Some(ScmState {
+        time: t.f64_or(4, 0.)?,
+        nodes,
+    })
+}
+
+fn decode_message(m: &Table) -> Result<Envelope, MessageError> {
+    use MessageError::{Malformed as Bad, Unsupported};
+    let tag = m.u8_or(4, 0).ok_or(Bad)?;
+    let source = key(m, 8).ok_or(Bad)?;
+    let destination = key(m, 10).ok_or(Bad)?;
+    let value = m.table(6).ok_or(Bad)?.ok_or(Bad)?;
+    let payload = match tag {
+        AGENT_STATE => {
+            let sub = value.u8_or(4, 0).ok_or(Bad)?;
+            let body = value.table(6).ok_or(Bad)?.ok_or(Bad)?;
+            match sub {
+                WHEELED_STATE => Payload::WheeledState(WheeledState {
+                    time: body.f64_or(4, 0.).ok_or(Bad)?,
+                    chassis: read_pose(&body.table(6).ok_or(Bad)?.ok_or(Bad)?).ok_or(Bad)?,
+                    wheels: read_poses(&body, 8).ok_or(Bad)?,
+                }),
+                TRACKED_STATE => Payload::TrackedState(TrackedState {
+                    time: body.f64_or(4, 0.).ok_or(Bad)?,
+                    chassis: read_pose(&body.table(6).ok_or(Bad)?.ok_or(Bad)?).ok_or(Bad)?,
+                    track_shoes: read_poses(&body, 8).ok_or(Bad)?,
+                    sprockets: read_poses(&body, 10).ok_or(Bad)?,
+                    idlers: read_poses(&body, 12).ok_or(Bad)?,
+                    road_wheels: read_poses(&body, 14).ok_or(Bad)?,
+                }),
+                COPTER_STATE => Payload::CopterState(CopterState {
+                    time: body.f64_or(4, 0.).ok_or(Bad)?,
+                    chassis: read_pose(&body.table(6).ok_or(Bad)?.ok_or(Bad)?).ok_or(Bad)?,
+                    propellers: read_poses(&body, 8).ok_or(Bad)?,
+                }),
+                ENVIRONMENT_STATE => {
+                    let map = body.table(4).ok_or(Bad)?.ok_or(Bad)?;
+                    let spat = body.table(6).ok_or(Bad)?.ok_or(Bad)?;
+                    Payload::Environment(EnvironmentState {
+                        map: nested_map(&map).ok_or(Bad)?,
+                        spat: nested_spat(&spat).ok_or(Bad)?,
+                    })
+                }
+                _ => return Err(Unsupported),
+            }
+        }
+        AGENT_DESCRIPTION => {
+            let sub = value.u8_or(4, 0).ok_or(Bad)?;
+            let json = text(&value, 8).ok_or(Bad)?;
+            let body = value.table(6).ok_or(Bad)?;
+            match (sub, body) {
+                (WHEELED_DESCRIPTION, body) => {
+                    let mut d = WheeledDescription {
+                        json,
+                        ..Default::default()
+                    };
+                    if d.json.is_empty() {
+                        let t = body.ok_or(Bad)?;
+                        d.chassis_vis_file = text(&t, 4).ok_or(Bad)?;
+                        d.wheel_vis_file = text(&t, 6).ok_or(Bad)?;
+                        d.tire_vis_file = text(&t, 8).ok_or(Bad)?;
+                        d.num_wheels = t.i32_or(10, 0).ok_or(Bad)?;
+                    }
+                    Payload::WheeledDescription(d)
+                }
+                (TRACKED_DESCRIPTION, body) => {
+                    let mut d = TrackedDescription {
+                        json,
+                        ..Default::default()
+                    };
+                    if d.json.is_empty() {
+                        let t = body.ok_or(Bad)?;
+                        let files = [
+                            &mut d.chassis_vis_file,
+                            &mut d.track_shoe_vis_file,
+                            &mut d.left_sprocket_vis_file,
+                            &mut d.right_sprocket_vis_file,
+                            &mut d.left_idler_vis_file,
+                            &mut d.right_idler_vis_file,
+                            &mut d.left_road_wheel_vis_file,
+                            &mut d.right_road_wheel_vis_file,
+                        ];
+                        for (i, file) in files.into_iter().enumerate() {
+                            *file = text(&t, 4 + 2 * i as u16).ok_or(Bad)?;
+                        }
+                        d.num_track_shoes = t.i32_or(20, 0).ok_or(Bad)?;
+                        d.num_sprockets = t.i32_or(22, 0).ok_or(Bad)?;
+                        d.num_idlers = t.i32_or(24, 0).ok_or(Bad)?;
+                        d.num_road_wheels = t.i32_or(26, 0).ok_or(Bad)?;
+                    }
+                    Payload::TrackedDescription(d)
+                }
+                (COPTER_DESCRIPTION, body) => {
+                    let t = body.ok_or(Bad)?;
+                    Payload::CopterDescription(CopterDescription {
+                        chassis_vis_file: text(&t, 4).ok_or(Bad)?,
+                        propeller_vis_file: text(&t, 6).ok_or(Bad)?,
+                        num_props: t.i32_or(8, 0).ok_or(Bad)?,
+                    })
+                }
+                (ENVIRONMENT_DESCRIPTION, _) => Payload::EnvironmentDescription,
+                _ => return Err(Unsupported),
+            }
+        }
+        SPAT_STATE => Payload::Spat(read_spat(&value).ok_or(Bad)?),
+        MAP_STATE => Payload::Map(read_map(&value).ok_or(Bad)?),
+        TERRAIN_STATE => {
+            if value.u8_or(4, 0).ok_or(Bad)? != SCM_STATE {
+                return Err(Unsupported);
+            }
+            let scm = value.table(6).ok_or(Bad)?.ok_or(Bad)?;
+            Payload::Scm(read_scm(&scm).ok_or(Bad)?)
+        }
+        SIMULATION_STATE => Payload::Simulation {
+            quit: value.u8_or(4, 0).ok_or(Bad)? != 0,
+        },
+        _ => return Err(Unsupported),
+    };
+    Ok(Envelope {
+        source,
+        destination,
+        payload,
+    })
+}
+
+/// SynFlatBuffersManager::ProcessBuffer: decode a size-prefixed buffer.
+/// The C++ factory throws for a top-level Approach state and for any other
+/// unknown type. This returns [MessageError::Unsupported] for them.
+pub fn decode_buffer(data: &[u8]) -> Result<Vec<Envelope>, MessageError> {
+    if data.len() > MAX_BYTES {
+        return Err(MessageError::Malformed);
+    }
+    let root = Table::root(data).ok_or(MessageError::Malformed)?;
+    let list = match root.vector(4, 4, 4).ok_or(MessageError::Malformed)? {
+        None => return Ok(Vec::new()),
+        Some(v) if v.len <= MAX_ITEMS => v,
+        Some(_) => return Err(MessageError::Malformed),
+    };
+    (0..list.len)
+        .map(|i| {
+            let message = root.element_table(list, i).ok_or(MessageError::Malformed)?;
+            decode_message(&message)
+        })
+        .collect()
+}
