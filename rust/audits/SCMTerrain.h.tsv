@@ -36,7 +36,7 @@ enum class Backend	314	missing: CPU only	missing: CPU only	missing: GPU backends
 struct GpuSettings	321	missing: CPU only	missing: CPU only	missing: GPU backends are a design note.
 void SetBackend(Backend backend)	330	missing: CPU only	missing: CPU only	missing: Not ported.
 void SetRayCastBackend(Backend backend)	333	missing: CPU only	missing: CPU only	missing: Not ported.
-void SetContactForceBackend(Backend backend)	336	missing: CPU only	missing: CPU only	missing: Not ported.
+void SetContactForceBackend(Backend backend)	336	rust/src/scm.rs Grid::step_with takes the soil law of the hit nodes as an argument; chrono_gpu::scm::step passes the scm.wgsl kernel (wgpu), outside physics::System	missing: gpuSoilContact steps hits only; no WebGPU grid step, as System.step is synchronous	rust/gpu/tests/scm.rs — A pressed and sliding plate within 3.7e-6 of the f64 step; rust/src/scm.rs — One law call per soil, and rejected laws leave the grid unchanged.
 Backend GetRayCastBackend() const	339	missing: CPU only	missing: CPU only	missing: Not ported.
 Backend GetContactForceBackend() const	342	missing: CPU only	missing: CPU only	missing: Not ported.
 static bool IsGpuAvailable()	345	missing: CPU only	missing: CPU only	missing: Not ported.
