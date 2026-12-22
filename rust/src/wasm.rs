@@ -299,6 +299,7 @@ mod rotation;
 mod rotation_law;
 mod rotation_spline;
 mod rounded;
+mod rover;
 mod scalar;
 mod scara;
 mod scara_model;

@@ -1,0 +1,320 @@
+//! `Curiosity` and `Viper` exports. The input array holds the collision
+//! meshes separated by NUL bytes in the order of `robot::curiosity::Meshes`
+//! or `robot::viper::Meshes`. A drive mode code is 0 for direct control, 1
+//! for the speed driver and 2 for DC motor control. Part rows have 17 values
+//! and link rows 13: kind, body 1, body 2, frame position and rotation, and
+//! the second spring point. An update returns the value and two derivatives
+//! of each drive motor function (speed motors only), the four steering
+//! angles, the four lift angles and the shaft loads.
+use super::geometry::{DATA, INPUT};
+use crate::{
+    math::{Quat, Vec3},
+    robot::{
+        curiosity::{self, Chassis, Curiosity},
+        part::PartState,
+        rover::{DriveMode, Link, RoverControl},
+        viper::{self, Viper},
+    },
+};
+use std::cell::RefCell;
+
+enum Rover {
+    Curiosity(Curiosity),
+    Viper(Viper),
+}
+
+impl Rover {
+    fn parts(&self) -> &[PartState] {
+        match self {
+            Rover::Curiosity(r) => r.parts(),
+            Rover::Viper(r) => r.parts(),
+        }
+    }
+
+    fn links(&self) -> &[Link] {
+        match self {
+            Rover::Curiosity(r) => r.links(),
+            Rover::Viper(r) => r.links(),
+        }
+    }
+
+    fn control_mut(&mut self) -> &mut RoverControl {
+        match self {
+            Rover::Curiosity(r) => r.control_mut(),
+            Rover::Viper(r) => r.control_mut(),
+        }
+    }
+}
+
+thread_local! {
+    static ROVER: RefCell<Option<(Rover, Vec<f64>)>> = const { RefCell::new(None) };
+}
+
+fn mode(code: u32, wheels: usize, ramp: f64, speed: f64) -> Option<DriveMode> {
+    match code {
+        0 => Some(DriveMode::Direct),
+        1 => Some(DriveMode::Speed { ramp, speed }),
+        2 => Some(DriveMode::DcMotor {
+            stall_torque: vec![300.; wheels],
+            no_load_speed: vec![std::f64::consts::PI; wheels],
+        }),
+        _ => None,
+    }
+}
+
+fn meshes() -> Option<Vec<String>> {
+    INPUT.with_borrow(|bytes| {
+        let text = std::str::from_utf8(bytes).ok()?;
+        Some(text.split('\0').map(str::to_string).collect())
+    })
+}
+
+fn store(rover: Rover, wheels: usize) -> bool {
+    ROVER.with(|state| state.replace(Some((rover, vec![0.; wheels]))));
+    true
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn curiosity_init(
+    scarecrow: bool,
+    drive: u32,
+    ramp: f64,
+    speed: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+    w: f64,
+    i: f64,
+    j: f64,
+    k: f64,
+) -> bool {
+    let Some(texts) = meshes() else {
+        return false;
+    };
+    let [rocker_left, rocker_right, bogie_left, bogie_right, balancer, bar_left, bar_right] =
+        texts.as_slice()
+    else {
+        return false;
+    };
+    let meshes = curiosity::Meshes {
+        rocker_left,
+        rocker_right,
+        bogie_left,
+        bogie_right,
+        balancer,
+        bar_left,
+        bar_right,
+    };
+    let chassis = if scarecrow {
+        Chassis::Scarecrow
+    } else {
+        Chassis::FullRover
+    };
+    mode(drive, 6, ramp, speed)
+        .and_then(|mode| {
+            Curiosity::new(
+                &meshes,
+                chassis,
+                Vec3::new(x, y, z),
+                Quat::new(w, i, j, k),
+                mode,
+            )
+            .ok()
+        })
+        .is_some_and(|rover| store(Rover::Curiosity(rover), 6))
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn viper_init(
+    drive: u32,
+    ramp: f64,
+    speed: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+    w: f64,
+    i: f64,
+    j: f64,
+    k: f64,
+) -> bool {
+    let Some(texts) = meshes() else {
+        return false;
+    };
+    let [chassis, wheel, upper_left, upper_right, lower_left, lower_right, upright_left, upright_right] =
+        texts.as_slice()
+    else {
+        return false;
+    };
+    let meshes = viper::Meshes {
+        chassis,
+        wheel,
+        upper_left,
+        upper_right,
+        lower_left,
+        lower_right,
+        upright_left,
+        upright_right,
+    };
+    mode(drive, 4, ramp, speed)
+        .and_then(|mode| Viper::new(&meshes, Vec3::new(x, y, z), Quat::new(w, i, j, k), mode).ok())
+        .is_some_and(|rover| store(Rover::Viper(rover), 4))
+}
+
+#[no_mangle]
+pub extern "C" fn rover_parts() -> usize {
+    ROVER.with_borrow(|state| {
+        let Some((rover, _)) = state else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            for part in rover.parts() {
+                let (p, q, c) = (part.reference.position, part.reference.rotation, part.com);
+                out.extend([part.mass, p.x, p.y, p.z, q.w, q.x, q.y, q.z, c.x, c.y, c.z]);
+                out.extend(part.inertia);
+            }
+            out.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn rover_links() -> usize {
+    ROVER.with_borrow(|state| {
+        let Some((rover, _)) = state else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            for link in rover.links() {
+                let (p, q, e) = (link.frame.position, link.frame.rotation, link.end);
+                out.extend([
+                    link.kind as usize as f64,
+                    link.first as f64,
+                    link.second as f64,
+                ]);
+                out.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z, e.x, e.y, e.z]);
+            }
+            out.len()
+        })
+    })
+}
+
+/// Steering of one steered wheel (Curiosity: 0 to 5 by `CuriosityWheelID`;
+/// Viper: 0 to 3), or of all of them for `wheel` = -1.
+#[no_mangle]
+pub extern "C" fn rover_steering(angle: f64, wheel: i32) -> bool {
+    ROVER.with_borrow_mut(|state| {
+        let Some((rover, _)) = state.as_mut() else {
+            return false;
+        };
+        if wheel == -1 {
+            return rover.control_mut().set_steering(angle);
+        }
+        match rover {
+            Rover::Curiosity(r) => {
+                let ids = [
+                    curiosity::Wheel::LeftFront,
+                    curiosity::Wheel::RightFront,
+                    curiosity::Wheel::LeftMiddle,
+                    curiosity::Wheel::RightMiddle,
+                    curiosity::Wheel::LeftBack,
+                    curiosity::Wheel::RightBack,
+                ];
+                usize::try_from(wheel)
+                    .ok()
+                    .and_then(|w| ids.get(w))
+                    .is_some_and(|&id| r.set_steering(angle, id))
+            }
+            Rover::Viper(r) => {
+                let ids = [
+                    viper::Wheel::LeftFront,
+                    viper::Wheel::RightFront,
+                    viper::Wheel::LeftBack,
+                    viper::Wheel::RightBack,
+                ];
+                usize::try_from(wheel)
+                    .ok()
+                    .and_then(|w| ids.get(w))
+                    .is_some_and(|&id| r.set_steering(angle, id))
+            }
+        }
+    })
+}
+
+/// Viper lift angle of all four lift motors.
+#[no_mangle]
+pub extern "C" fn rover_lifting(angle: f64) -> bool {
+    ROVER.with_borrow_mut(|state| match state.as_mut() {
+        Some((Rover::Viper(r), _)) => r.set_lifting(angle),
+        _ => false,
+    })
+}
+
+/// Drive speed of one wheel under direct control.
+#[no_mangle]
+pub extern "C" fn rover_drive_speed(speed: f64, wheel: usize) -> bool {
+    ROVER.with_borrow_mut(|state| {
+        let Some((rover, _)) = state.as_mut() else {
+            return false;
+        };
+        let control = rover.control_mut();
+        if *control.mode() != DriveMode::Direct {
+            return false;
+        }
+        let mut speeds = control.drive_speeds().to_vec();
+        let Some(slot) = speeds.get_mut(wheel) else {
+            return false;
+        };
+        *slot = speed;
+        control.set_drive_speeds(&speeds)
+    })
+}
+
+/// `SetMotorStallTorque` (`which` = 0) or `SetMotorNoLoadSpeed` (`which` = 1).
+#[no_mangle]
+pub extern "C" fn rover_motor(which: u32, value: f64, wheel: usize) -> bool {
+    ROVER.with_borrow_mut(|state| {
+        let Some((rover, _)) = state.as_mut() else {
+            return false;
+        };
+        match which {
+            0 => rover.control_mut().set_stall_torque(value, wheel),
+            1 => rover.control_mut().set_no_load_speed(value, wheel),
+            _ => false,
+        }
+    })
+}
+
+/// Speed of one drive shaft in rad/s for the next update.
+#[no_mangle]
+pub extern "C" fn rover_shaft_speed(speed: f64, wheel: usize) -> bool {
+    ROVER.with_borrow_mut(|state| {
+        let Some((_, shafts)) = state.as_mut() else {
+            return false;
+        };
+        speed.is_finite() && shafts.get_mut(wheel).map(|s| *s = speed).is_some()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn rover_update(time: f64) -> usize {
+    ROVER.with_borrow_mut(|state| {
+        let Some((rover, shafts)) = state.as_mut() else {
+            return 0;
+        };
+        let Some(command) = rover.control_mut().update(time, shafts) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend(command.drive.iter().flatten());
+            out.extend(command.steer);
+            out.extend(command.lift);
+            out.extend(&command.shaft_load);
+            out.len()
+        })
+    })
+}

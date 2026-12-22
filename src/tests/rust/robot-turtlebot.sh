@@ -16,6 +16,7 @@ setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
+yaml=${YAML_CPP_INCLUDE_DIR:-$root/src/chrono_thirdparty/yaml-cpp/include}
 data=$(cygpath -m "$root/data" 2>/dev/null || echo "$root/data")
 cat > "$out/turtlebot.cpp" <<'CPP'
 #include <fstream>
@@ -113,7 +114,7 @@ int main(int, char** argv) {
 }
 CPP
 cd "$out"
-"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$build" -isystem "$eigen" \
+"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build" -isystem "$eigen" -isystem "$yaml" \
     "$out/turtlebot.cpp" "$root/src/chrono_models/robot/turtlebot/Turtlebot.cpp" \
     -Wl,--gc-sections -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/turtlebot"
 "$out/turtlebot" "$data" > "$out/cpp.csv"

@@ -1340,6 +1340,39 @@ console.log(state.left.speed, robot.parts()[0].mass, robot.links().length);
 
 Native Rust provides `robot::turtlebot::Turtlebot`.
 
+### Curiosity and Viper rovers
+
+`createCuriosity` and `createViper` build the rovers of `Curiosity` and
+`Viper`: the bodies with their mass properties, the links with their world
+frames, and the driver `Update` of the C++ classes. Mesh parts take their
+mass from the collision meshes at the part density, with the polynomial
+surface integrals of the C++ mesh class.
+
+```js
+import { createViper } from "./chrono.mjs";
+
+const rover = await createViper(source, { chassis, wheel, upperLeft, upperRight, lowerLeft, lowerRight, uprightLeft, uprightRight },
+    { position: [0, 0, 0.5], drive: "speed", ramp: 1, speed: Math.PI });
+rover.setSteering(0.2);
+const command = rover.update(0.5);
+console.log(command.drive[0], command.steer, rover.parts().length, rover.links().length);
+```
+
+- Each mesh option holds the text of a file in `data/robot/viper/col` or
+  `data/robot/curiosity/col`. Curiosity reads only the rocker, bogie and
+  differential meshes; its chassis, uprights and wheels have fixed masses.
+- `drive` is `"speed"` (a ramp to `speed` over `ramp` seconds), `"direct"`
+  (`setDriveSpeed`) or `"dcMotor"`, which returns a load for each drive shaft
+  from the shaft speeds passed to `update`.
+- `update(time)` returns each drive setpoint with its two backward
+  derivatives, the steering angles after the limit (85 degrees for
+  Curiosity, 30 for Viper), the Viper lift angles and the shaft loads.
+- Curiosity steers its back wheels through the bogie motors. The C++
+  `SetSteering(angle, C_LB)` writes past its four-element array instead.
+- Stepping, terrain contact and collision shapes are not modeled.
+
+Native Rust provides `robot::curiosity::Curiosity` and `robot::viper::Viper`.
+
 ### Copter
 
 `createCopter` builds a multirotor of `Copter<nop>`: a chassis and one

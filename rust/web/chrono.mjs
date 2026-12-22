@@ -13309,6 +13309,93 @@ export async function createTurtlebot(source, meshes, options = {}) {
     };
 }
 
+const CURIOSITY_MESHES = ["rockerLeft", "rockerRight", "bogieLeft", "bogieRight", "balancer", "barLeft", "barRight"];
+const VIPER_MESHES = ["chassis", "wheel", "upperLeft", "upperRight", "lowerLeft", "lowerRight", "uprightLeft", "uprightRight"];
+const ROVER_LINKS = ["revolute", "universal", "speedMotor", "angleMotor", "spring"];
+const ROVER_DRIVES = ["direct", "speed", "dcMotor"];
+
+// Curiosity and Viper rovers: parts, links and the driver Update of the C++ classes.
+// `drive` is "direct", "speed" (with `ramp` in s and `speed` in rad/s) or "dcMotor".
+async function createRover(source, kind, names, meshes, options) {
+    check(Object.prototype.toString.call(meshes) === "[object Object]" &&
+        Object.prototype.toString.call(options) === "[object Object]");
+    const { position = [0, 0, 0], rotation = [1, 0, 0, 0], drive = "speed", ramp = 0, speed = 0, chassis = "full", ...unknown } = options;
+    const texts = names.map(name => meshes[name]);
+    const code = ROVER_DRIVES.indexOf(drive);
+    check(!Object.keys(unknown).length && Object.keys(meshes).length === names.length && code >= 0 &&
+        texts.every(t => typeof t === "string" && t.length > 0 && !t.includes("\0")) &&
+        Number.isFinite(ramp) && ramp >= 0 && Number.isFinite(speed) && position?.length === 3 && rotation?.length === 4 &&
+        (kind === "curiosity" ? chassis === "full" || chassis === "scarecrow" : chassis === "full"));
+    const [x, y, z] = vector(position);
+    const q = Array.from(rotation);
+    check(q.every(Number.isFinite) && Math.hypot(...q) > 0);
+    const wasm = await geometryInput(source, texts.join("\0"));
+    check(kind === "curiosity" ? wasm.curiosity_init(chassis === "scarecrow", code, ramp, speed, x, y, z, ...q)
+        : wasm.viper_init(code, ramp, speed, x, y, z, ...q));
+    const wheels = kind === "curiosity" ? 6 : 4;
+    const table = (count, width) => {
+        const data = geometryResult(wasm, count);
+        check(data.length % width === 0);
+        return Array.from({ length: data.length / width }, (_, i) => Array.from(data.subarray(i * width, (i + 1) * width)));
+    };
+    const wheel = id => {
+        check(Number.isInteger(id) && id >= 0 && id < wheels);
+        return id;
+    };
+    return {
+        // Mass, reference frame, center of mass and world inertia (xx, yy, zz, xy, xz, yz).
+        parts() {
+            return table(wasm.rover_parts(), 17).map(r => ({
+                mass: r[0], position: r.slice(1, 4), rotation: r.slice(4, 8), com: r.slice(8, 11), inertia: r.slice(11, 17),
+            }));
+        },
+        // World frame 1 of each link; a spring has the two world points.
+        links() {
+            return table(wasm.rover_links(), 13).map(r => ({
+                kind: ROVER_LINKS[r[0]], first: r[1], second: r[2], position: r.slice(3, 6), rotation: r.slice(6, 10), end: r.slice(10, 13),
+            }));
+        },
+        // Steering angle of every steered wheel, or of one wheel by its C++ id.
+        setSteering(angle, id) {
+            check(Number.isFinite(angle) && wasm.rover_steering(angle, id === undefined ? -1 : wheel(id)));
+        },
+        setLifting(angle) {
+            check(kind === "viper" && Number.isFinite(angle) && wasm.rover_lifting(angle));
+        },
+        setDriveSpeed(value, id) {
+            check(Number.isFinite(value) && wasm.rover_drive_speed(value, wheel(id)));
+        },
+        setStallTorque(value, id) {
+            check(Number.isFinite(value) && wasm.rover_motor(0, value, wheel(id)));
+        },
+        setNoLoadSpeed(value, id) {
+            check(Number.isFinite(value) && value > 0 && wasm.rover_motor(1, value, wheel(id)));
+        },
+        // Update at `time` with the drive shaft speeds in rad/s (read by DC motor control).
+        update(time, shaftSpeeds = new Array(wheels).fill(0)) {
+            check(Number.isFinite(time) && shaftSpeeds?.length === wheels);
+            shaftSpeeds.forEach((s, i) => check(Number.isFinite(s) && wasm.rover_shaft_speed(s, i)));
+            const r = geometryResult(wasm, wasm.rover_update(time));
+            const n = drive === "dcMotor" ? 0 : 3 * wheels;
+            check(r.length === n + 8 + wheels);
+            return {
+                drive: Array.from({ length: n / 3 }, (_, i) => Array.from(r.slice(3 * i, 3 * i + 3))),
+                steer: Array.from(r.slice(n, n + 4)),
+                lift: Array.from(r.slice(n + 4, n + 8)),
+                shaftLoad: Array.from(r.slice(n + 8)),
+            };
+        },
+    };
+}
+
+export async function createCuriosity(source, meshes, options = {}) {
+    return createRover(source, "curiosity", CURIOSITY_MESHES, meshes, options);
+}
+
+export async function createViper(source, meshes, options = {}) {
+    return createRover(source, "viper", VIPER_MESHES, meshes, options);
+}
+
 // Chrono joint trajectories yield displacements relative to waypoint zero.
 // The sequence is unclamped and returns zero from its final boundary onward.
 export async function createJointTrajectory(source, options) {

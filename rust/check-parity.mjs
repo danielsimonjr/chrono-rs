@@ -442,6 +442,8 @@ for (const path of [
     "src/chrono_postprocess/ChGnuPlot.h",
     "src/chrono_models/robot/ChRobotActuation.h",
     "src/chrono_models/robot/turtlebot/Turtlebot.h",
+    "src/chrono_models/robot/curiosity/Curiosity.h",
+    "src/chrono_models/robot/viper/Viper.h",
     "src/chrono_models/robot/copters/Copter.h",
     "src/chrono_models/robot/copters/Little_Hexy.h",
     "src/chrono/assets/ChVisualShapeTriangleMesh.h",

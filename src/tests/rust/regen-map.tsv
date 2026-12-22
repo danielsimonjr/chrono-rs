@@ -456,6 +456,7 @@ psor-stack.csv	pjacobi-stack	--psor	cpp.csv
 quadric-solids.csv	quadric-solids		quadric-solids.csv
 rheonomic-static.csv	static-analysis	--rheonomic	rheonomic-static.csv
 robot-arm.csv	robot-arm		cpp.csv
+robot-curiosity.csv	robot-curiosity		cpp.csv
 robot-gravity.csv	robot-gravity	?	-
 robot-joints.csv	robot-joints		cpp.csv
 robot-numerical.csv	robot-numerical		cpp.csv
@@ -464,6 +465,7 @@ robot-reversal.csv	robot-reversal		cpp.csv
 robot-scara.csv	robot-scara		cpp.csv
 robot-spherical.csv	robot-spherical		cpp.csv
 robot-torque.csv	robot-torque	?	-
+robot-viper.csv	robot-viper		cpp.csv
 ros-imu.csv	ros-imu	?	-
 ros-vehicle.csv	ros-vehicle	?	-
 rotating-mesh-sweep.csv	rotating-mesh-sweep		rotating-mesh-sweep.csv

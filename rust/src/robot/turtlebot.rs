@@ -25,14 +25,16 @@
 //! The C++ robot enables mesh collision on every part, so a run on a floor is
 //! open.
 
+use super::part;
 use crate::{
     drive::Drive,
     joints::{Joint, Solver},
     math::{Frame, Quat, Vec3},
-    physics::{Body, Nsc, System},
+    physics::{Nsc, System},
     solver::ChronoPsor,
-    surface::{ConnectedAsset, MeshMassProperties},
 };
+
+pub use super::part::PartState;
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::fmt;
 
@@ -116,19 +118,6 @@ pub struct Link {
     pub frame: Frame,
 }
 
-/// Mass properties of one body in world axes.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PartState {
-    /// Mass in kg.
-    pub mass: f64,
-    /// Reference frame, the mesh origin, in the world.
-    pub reference: Frame,
-    /// Center of mass in the world.
-    pub com: Vec3,
-    /// Inertia about the center of mass in world axes in kg m^2: xx, yy, zz, xy, xz, yz.
-    pub inertia: [f64; 6],
-}
-
 const NAMES: [&str; 8] = [
     "chassis",
     "bottom_plate",
@@ -195,18 +184,11 @@ impl Turtlebot {
         rotation: Quat,
         gravity: Vec3,
     ) -> Result<Turtlebot, TurtlebotError> {
-        if !position.is_finite() || !gravity.is_finite() || !rotation.norm().is_normal() {
-            return Err(TurtlebotError::Pose);
-        }
-        let base = Frame::new(position, rotation.normalized());
+        let base = part::base_pose(position, rotation)
+            .filter(|_| gravity.is_finite())
+            .ok_or(TurtlebotError::Pose)?;
         let load = |text: &str, name: &'static str| {
-            ConnectedAsset::from_obj(text, false, false)
-                .ok()
-                .and_then(|asset| asset.mesh.welded(1e-9))
-                .and_then(|welded| welded.mesh.mass_properties_unchecked(true, 1.))
-                // The C++ does not test closure: support_rod_long.obj lists every
-                // face twice, so its mass is that of two coincident solids.
-                .ok_or(TurtlebotError::Mesh(name))
+            part::mesh_properties(text).ok_or(TurtlebotError::Mesh(name))
         };
         let props = [
             load(meshes.chassis, "chassis")?,
@@ -219,20 +201,9 @@ impl Turtlebot {
             load(meshes.plate_3, "plate_3")?,
         ];
         let [chassis, active, passive, short, long, p1, p2, p3] = props;
-        let body = |p: &MeshMassProperties, density: f64, offset: [f64; 3]| {
+        let body = |p, density: f64, offset: [f64; 3]| {
             let reference = base * Frame::new(v(offset), Quat::IDENTITY);
-            let j = |a: usize, b: usize| density * p.inertia[a][b];
-            let com = reference.transform_point(p.center);
-            let mut body = Body::from_local_inertia(
-                density * p.mass,
-                Frame::new(com, reference.rotation),
-                Vec3::new(j(0, 0), j(1, 1), j(2, 2)),
-                Vec3::new(j(0, 1), j(0, 2), j(1, 2)),
-            )
-            .map_err(|_| TurtlebotError::Assembly)?;
-            body.set_reference_to_com(body.frame().inverse() * reference)
-                .map_err(|_| TurtlebotError::Assembly)?;
-            Ok::<_, TurtlebotError>(body)
+            part::mesh_body(p, density, reference).ok_or(TurtlebotError::Assembly)
         };
         let mut system = System::new(gravity);
         if !system.set_nsc(Some(Nsc::default())) {
@@ -343,26 +314,7 @@ impl Turtlebot {
 
     /// Mass properties of body `index` in world axes.
     pub fn part(&self, index: usize) -> Option<PartState> {
-        let body = self.system.body(index)?;
-        let com = body.frame();
-        let mut inertia = [0.; 6];
-        let axes = [Vec3::X, Vec3::Y, Vec3::Z].map(|e| com.rotation.rotate(e));
-        let lambda = [body.inertia.x, body.inertia.y, body.inertia.z];
-        for (axis, l) in axes.iter().zip(lambda) {
-            let a = [axis.x, axis.y, axis.z];
-            for (slot, (i, j)) in [(0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2)]
-                .into_iter()
-                .enumerate()
-            {
-                inertia[slot] += l * a[i] * a[j];
-            }
-        }
-        Some(PartState {
-            mass: body.mass(),
-            reference: body.collision_frame(),
-            com: com.position,
-            inertia,
-        })
+        self.system.body(index).map(part::state)
     }
 
     /// `SetMotorSpeed`: angular speed of a driven wheel in rad/s. Returns
