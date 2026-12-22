@@ -60,6 +60,7 @@ fn xyz(v: Vec3) -> [f64; 3] {
 #[test]
 fn vertex_forces_replace_each_other_and_match_chrono() {
     let (mut w, id) = setup();
+    let mut worst = 0f64;
     let (rest, _) = w.mesh_state(id).unwrap();
     for (n, line) in include_str!("body-mesh-load.csv").lines().enumerate() {
         let step = n + 1;
@@ -90,11 +91,15 @@ fn vertex_forces_replace_each_other_and_match_chrono() {
         values.extend(xyz(velocities[7]));
         assert_eq!(values.len(), row.len());
         for (i, (value, expected)) in values.iter().zip(&row).enumerate() {
+            worst = worst.max((value - expected).abs());
             assert!(
                 (value - expected).abs() <= 1e-13,
                 "step {step}, column {i}: {value} vs {expected}"
             );
         }
+    }
+    if std::env::var_os("REPORT_ERRORS").is_some() {
+        eprintln!("body-mesh-load native worst error {worst:e}");
     }
 }
 

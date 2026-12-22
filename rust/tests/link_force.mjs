@@ -9,8 +9,11 @@ const module = await WebAssembly.compile(await readFile(
 const rows = (await readFile(new URL("link-force.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
 const TOL = 1e-11;
-const close = (label, actual, expected) =>
+let worst = 0;
+function close(label, actual, expected) {
+    worst = Math.max(worst, Math.abs(actual - expected));
     assert.ok(Math.abs(actual - expected) <= TOL, `${label}: ${actual} vs ${expected}`);
+}
 
 const ramp = (intercept, slope) => ({ kind: "ramp", intercept, slope });
 const sine = (amplitude, frequencyHz, phase, shift) => ({ kind: "sine", amplitude, frequencyHz, phase, shift });
@@ -139,3 +142,5 @@ assert.equal(limitRows, 8 * 3 * (65 + 4));
     assert.throws(() => l.evaluate(0, Infinity), RangeError);
     assert.deepEqual(l.state(), state);
 }
+
+if (process.env.REPORT_ERRORS) console.log("link-force wasm worst error", worst);

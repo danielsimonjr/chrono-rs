@@ -8,6 +8,7 @@ const module = await WebAssembly.compile(await readFile(
 const rows = (await readFile(new URL("body-mesh-load.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
 const dt = 1 / 128;
+let worst = 0;
 const vertices = [];
 for (let i = 0; i < 8; ++i) vertices.push(...[1, 2, 4].map(bit => (i & bit ? .25 : -.25)));
 const triangles = [0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3];
@@ -41,8 +42,8 @@ rows.forEach((row, n) => {
     const values = [step, step * dt, which.length, ...position, ...velocity, ...angularVelocity,
         ...after.positions.slice(0, 3), ...after.positions.slice(18, 21), ...after.velocities.slice(21, 24)];
     assert.equal(values.length, row.length);
-    values.forEach((value, i) => assert.ok(Math.abs(value - row[i]) <= 1e-13,
-        `step=${step} field=${i}: ${value} vs ${row[i]}`));
+    values.forEach((value, i) => (worst = Math.max(worst, Math.abs(value - row[i])), assert.ok(Math.abs(value - row[i]) <= 1e-13,
+        `step=${step} field=${i}: ${value} vs ${row[i]}`)));
 });
 
 {
@@ -60,3 +61,5 @@ rows.forEach((row, n) => {
     w.setBodyMeshForces(id, [], []);
     w.step(dt);
 }
+
+if (process.env.REPORT_ERRORS) console.log("body_mesh_load wasm worst error", worst);

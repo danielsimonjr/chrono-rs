@@ -128,6 +128,7 @@ fn motion(w: &System) -> (f64, f64) {
 #[test]
 fn force_and_position_motors_match_chrono() {
     let mut rows = include_str!("motor-linear.csv").lines();
+    let mut worst = 0f64;
     for scene in 0..4 {
         let (mut w, _, _) = setup(scene);
         let (force, _) = law(scene);
@@ -168,6 +169,7 @@ fn force_and_position_motors_match_chrono() {
             values.push(rate);
             assert_eq!(values.len(), row.len() - 4);
             for (i, value) in (4..).zip(values) {
+                worst = worst.max((value - row[i]).abs());
                 // Motor force and the two reactions use the looser tolerance.
                 let tol = if i == 4 || (22..28).contains(&i) {
                     1e-10
@@ -183,6 +185,9 @@ fn force_and_position_motors_match_chrono() {
         }
     }
     assert!(rows.next().is_none());
+    if std::env::var_os("REPORT_ERRORS").is_some() {
+        eprintln!("motor_linear native worst error {worst:e}");
+    }
 }
 
 #[test]

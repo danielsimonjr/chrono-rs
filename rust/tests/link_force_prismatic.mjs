@@ -9,6 +9,7 @@ const module = await WebAssembly.compile(await readFile(
 const rows = (await readFile(new URL("link-force-prismatic.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
 const dt = 1 / 128;
+let worst = 0;
 const ramp = (intercept, slope) => ({ kind: "ramp", intercept, slope });
 
 async function setup(scene) {
@@ -91,6 +92,7 @@ for (let scene = 0; scene < 4; ++scene) {
         assert.equal(values.length, row.length - 5);
         values.forEach((value, i) => {
             const col = i + 5, tol = col >= 23 && col < 29 ? 1e-10 : 1e-13;
+            worst = Math.max(worst, Math.abs(value - row[col]));
             assert.ok(Math.abs(value - row[col]) <= tol,
                 `scene=${scene} step=${step} field=${col}: ${value} vs ${row[col]}`);
         });
@@ -110,3 +112,5 @@ for (let scene = 0; scene < 4; ++scene) {
     assert.throws(() => world.slideLoad(3), RangeError);
     assert.deepEqual(world.checkpoint(), saved);
 }
+
+if (process.env.REPORT_ERRORS) console.log("link_force_prismatic wasm worst error", worst);

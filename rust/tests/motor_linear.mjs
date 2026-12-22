@@ -10,6 +10,7 @@ const module = await WebAssembly.compile(await readFile(
 const rows = (await readFile(new URL("motor-linear.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
 const dt = 1 / 128;
+let worst = 0;
 const laws = [
     { kind: "sine", amplitude: 8, frequencyHz: 2, phase: .3, shift: 1 },
     { kind: "ramp", intercept: 2, slope: -.5 },
@@ -58,6 +59,7 @@ for (let scene = 0; scene < 4; ++scene) {
         values.push(...guide.force, ...guide.torque);
         values.forEach((value, i) => {
             const col = i + 4, tol = col === 4 || (col >= 22 && col < 28) ? 1e-10 : 1e-13;
+            worst = Math.max(worst, Math.abs(value - row[col]));
             assert.ok(Math.abs(value - row[col]) <= tol,
                 `scene=${scene} step=${step} field=${col}: ${value} vs ${row[col]}`);
         });
@@ -76,3 +78,5 @@ for (let scene = 0; scene < 4; ++scene) {
     assert.throws(() => world.setLinearMotorForce(7, laws[0]), RangeError);
     assert.deepEqual(world.checkpoint(), saved);
 }
+
+if (process.env.REPORT_ERRORS) console.log("motor_linear wasm worst error", worst);

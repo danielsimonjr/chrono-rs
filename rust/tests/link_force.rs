@@ -111,7 +111,10 @@ fn limit(setup: usize) -> LinkLimit {
     l
 }
 
+thread_local!(static WORST: std::cell::Cell<f64> = const { std::cell::Cell::new(0.) });
+
 fn close(label: &str, actual: f64, expected: f64) {
+    WORST.set(WORST.get().max((actual - expected).abs()));
     assert!(
         (actual - expected).abs() <= TOL,
         "{label}: {actual} vs {expected}"
@@ -187,6 +190,9 @@ fn force_and_limit_terms_match_chrono() {
     }
     assert_eq!(forces, 4 * 5 * 3 * 3);
     assert_eq!(limits, 8 * 3 * (65 + 4));
+    if std::env::var_os("REPORT_ERRORS").is_some() {
+        eprintln!("link-force native worst error {:e}", WORST.get());
+    }
 }
 
 #[test]

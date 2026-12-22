@@ -117,6 +117,7 @@ fn xyz(v: Vec3) -> [f64; 3] {
 #[test]
 fn force_z_and_cushions_match_chrono() {
     let mut rows = include_str!("link-force-prismatic.csv").lines();
+    let mut worst = 0f64;
     for scene in 0..4 {
         let (mut w, axis) = setup(scene);
         for step in 1..=24 {
@@ -177,6 +178,7 @@ fn force_z_and_cushions_match_chrono() {
             values.push(violation);
             assert_eq!(values.len(), row.len() - 5);
             for (i, value) in (5..).zip(values) {
+                worst = worst.max((value - row[i]).abs());
                 let tol = if (23..29).contains(&i) { 1e-10 } else { 1e-13 };
                 assert!(
                     (value - row[i]).abs() <= tol,
@@ -187,6 +189,9 @@ fn force_z_and_cushions_match_chrono() {
         }
     }
     assert!(rows.next().is_none());
+    if std::env::var_os("REPORT_ERRORS").is_some() {
+        eprintln!("link_force_prismatic native worst error {worst:e}");
+    }
 }
 
 #[test]
