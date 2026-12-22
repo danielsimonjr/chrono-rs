@@ -1336,8 +1336,9 @@ console.log(state.left.speed, robot.parts()[0].mass, robot.links().length);
   chassis motion. `setSolverSweeps(n)` sets the PSOR sweeps (2000 by
   default). The rigid joints are redundant, so an unconverged iterate depends
   on the row formulation: at 2000 sweeps the C++ itself moves by 5e-4 when
-  the sweeps rise. The replay uses 20000 sweeps, where 64 steps match the
-  C++ to 2e-8.
+  the sweeps rise. Both converge to one result: at 80000 sweeps 64 steps
+  match the C++ to 2.2e-11. The replay uses 20000 sweeps, 2.3e-9 from that
+  result.
 - Collision shapes are not modeled.
 
 Native Rust provides `robot::turtlebot::Turtlebot`.

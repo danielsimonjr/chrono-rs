@@ -41,11 +41,12 @@ for (const [n, row] of rows.entries()) {
 }
 console.log(`robot-turtlebot assembly: 66 samples, largest error ${worst[0]}`);
 
-// The C++ run uses ChSolverPSOR with 20000 sweeps. The rigid joints are redundant,
-// so an unconverged PSOR iterate depends on the row formulation: at 2000 sweeps the
-// Rust and C++ iterates differ by 1.5e-4. At 20000 sweeps the largest difference is
-// 1.6e-8, in the first steps. The tolerance covers that residual of the iteration.
-const STEP_TOLERANCE = 5e-8;
+// The C++ run uses ChSolverPSOR with 40000 sweeps, within 4e-12 of its limit. The
+// rigid joints are redundant, so an unconverged PSOR iterate depends on the row
+// formulation: at 2000 sweeps the Rust and C++ iterates differ by 1.5e-4. The replay
+// uses 20000 sweeps, which leave 2.3e-9 to the converged Rust result in the first
+// step. The tolerance covers that residual of the iteration.
+const STEP_TOLERANCE = 5e-9;
 worst.push(0);
 robot.setSolverSweeps(20000);
 let steps = 0;

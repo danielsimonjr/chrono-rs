@@ -139,13 +139,15 @@ fn replays_assembly() {
     println!("robot-turtlebot assembly: 66 samples, largest error {worst:e}");
 }
 
-// The C++ run uses ChSolverPSOR with 20000 sweeps. The rigid joints are
+// The C++ run uses ChSolverPSOR with 40000 sweeps. The rigid joints are
 // redundant, so a PSOR iterate that has not converged depends on the row
 // formulation: at 2000 sweeps the C++ itself moves by 5e-4 when the sweeps
-// rise to 20000, and the Rust and C++ iterates differ by 1.5e-4. At 20000
-// sweeps both converge and the largest difference is 1.6e-8, in the first
-// steps. The tolerance covers that residual of the iteration.
-const STEP_TOLERANCE: f64 = 5e-8;
+// rise, and the Rust and C++ iterates differ by 1.5e-4. The C++ at 20000
+// sweeps is still 1.6e-8 from its limit; at 40000 it is within 4e-12 of the
+// run at 80000. The Rust replay uses 20000 sweeps, which leave 2.3e-9 to its
+// own limit at 80000 sweeps in the first step; that limit is within 2.2e-11
+// of the C++. The tolerance covers the Rust residual at 20000 sweeps.
+const STEP_TOLERANCE: f64 = 5e-9;
 
 #[test]
 fn replays_stepped_motion() {
@@ -190,6 +192,7 @@ fn rejects_invalid_input_without_a_state_change() {
     let mut robot = robot();
     assert!(!robot.set_motor_speed(f64::NAN, Wheel::Left));
     assert!(!robot.set_solver_sweeps(0));
+    assert!(!robot.set_solver_sweeps(100_001));
     assert!(robot.step(0.).is_err());
     assert!(robot.step(f64::INFINITY).is_err());
     assert_eq!(robot.time(), 0.);

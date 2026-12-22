@@ -23,9 +23,11 @@
 //! `ChLinkMotorRotationSpeed`; the port uses a revolute joint and a drive row.
 //! At the default 2000 sweeps the C++ itself has not converged after the
 //! first step of 1/512 s: its state moves by 5e-4 when the sweeps rise to
-//! 20000, and the Rust and C++ wheel speeds differ by 3e-6 m/s. At 20000 sweeps
-//! ([`Turtlebot::set_solver_sweeps`]) both converge and the stepped motion
-//! matches the C++ to 2e-8. Collision shapes are not modeled.
+//! 20000, and the Rust and C++ wheel speeds differ by 3e-6 m/s. Both
+//! iterations converge to one result as the sweeps rise
+//! ([`Turtlebot::set_solver_sweeps`]): at 80000 sweeps the Rust and C++ runs
+//! of 64 steps agree to 2.2e-11. At 20000 sweeps the Rust run is 2.3e-9 from
+//! that result and the C++ run 1.6e-8. Collision shapes are not modeled.
 //! The C++ robot enables mesh collision on every part, so a run on a floor is
 //! open.
 
@@ -307,7 +309,8 @@ impl Turtlebot {
     }
 
     /// Sweeps of the `ChSolverPSOR` solver, 2000 by default, with tolerance
-    /// zero. Returns false and changes nothing for zero sweeps.
+    /// zero. Returns false and changes nothing for zero sweeps or more than
+    /// 100000.
     pub fn set_solver_sweeps(&mut self, sweeps: usize) -> bool {
         sweeps > 0
             && self.system.set_chrono_psor_settings(ChronoPsor {

@@ -5,7 +5,7 @@
 #     world inertia xx yy zz xy xz yz (about the COM).
 #   kind 1, one row per link: 1, index, type (0 lock, 1 revolute, 2 speed motor), body index 1, body index 2,
 #     world frame of the link position xyz and rotation wxyz.
-#   kind 2, one row per step of 1/512 s with a PSOR solver of 20000 sweeps: 2, step, time, left and right driven wheel
+#   kind 2, one row per step of 1/512 s with a PSOR solver of 40000 sweeps: 2, step, time, left and right driven wheel
 #     COM speed xyz and angular velocity xyz, chassis REF position xyz and rotation wxyz, chassis COM velocity xyz
 #     and angular velocity xyz. The motor speeds change at step 24.
 set -euo pipefail
@@ -43,7 +43,7 @@ int main(int, char** argv) {
     sys.SetGravitationalAcceleration(ChVector3d(0, 0, -9.81));
     sys.SetTimestepperType(ChTimestepper::Type::EULER_IMPLICIT_LINEARIZED);
     sys.SetSolverType(ChSolver::Type::PSOR);
-    sys.GetSolver()->AsIterative()->SetMaxIterations(20000);
+    sys.GetSolver()->AsIterative()->SetMaxIterations(40000);
     sys.GetSolver()->AsIterative()->SetTolerance(0);
     const ChQuaternion<> rot = QuatFromAngleZ(0.5) * QuatFromAngleY(0.0625);
     turtlebot::TurtleBot robot(&sys, ChVector3d(0.125, -0.25, 0.375), rot);
