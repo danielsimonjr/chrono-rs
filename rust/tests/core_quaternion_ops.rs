@@ -177,3 +177,25 @@ fn indexed_components_use_scalar_first_order_and_copy_independently() {
     assert_eq!([q[0], q[1], q[2], q[3]], q.components());
     assert_eq!(identity, Quat::IDENTITY);
 }
+
+/// ChQuaternion::GetCardanAnglesXYZ writes the pitch as `-asin(2 (x z - w y))` and
+/// GetCardanAnglesZYX as `asin(-2 (x z - y w))`. The sign of a zero pitch follows these
+/// expressions: -0 for the identity, +0 when `x z` is -0 and `w y` is +0.
+#[test]
+fn cardan_pitch_keeps_the_cxx_sign_of_zero() {
+    let cases = [
+        (Quat::IDENTITY, -0.0_f64),
+        (Quat::from_axis_angle(Vec3::X, 0.3), -0.0),
+        (Quat::new(0.8, 0., 0., -0.6), 0.0),
+    ];
+    for (q, pitch) in cases {
+        let xyz = q.cardan_xyz().unwrap();
+        let zyx = q.cardan_zyx().unwrap();
+        assert_eq!(xyz.y.to_bits(), pitch.to_bits(), "{q:?}");
+        assert_eq!(zyx.x.to_bits(), pitch.to_bits(), "{q:?}");
+    }
+    // A nonzero pitch keeps its value and sign.
+    let q = Quat::from_axis_angle(Vec3::Y, 0.4);
+    assert!((q.cardan_xyz().unwrap().y - 0.4).abs() < 1e-15);
+    assert!((q.cardan_zyx().unwrap().x - 0.4).abs() < 1e-15);
+}

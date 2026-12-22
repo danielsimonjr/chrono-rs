@@ -3,11 +3,17 @@
 //! Size-prefixed SynFlatBuffers state and quit messages can be exchanged
 //! through the in-process receiver or a caller-provided transport.
 
+pub mod agents;
+pub mod environment;
 mod fb;
+pub mod gps;
+pub mod lanes;
 pub mod manager;
 pub mod messages;
 mod messages_json;
+pub mod multipath;
 mod wire;
+pub mod zombie;
 use crate::{
     kinematics::MovingFrame,
     math::{Frame, Quat},

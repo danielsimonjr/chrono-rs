@@ -58,18 +58,21 @@ impl Volume {
                     && d.y.abs() <= half.y + fuzz
                     && d.z.abs() <= half.z + fuzz
             }
-            Self::Sphere(r) => d.norm() <= r + fuzz,
+            // ChSampler::accept: the length of the offset as sqrt(x² + y² + z²), and the
+            // squared radial distance against the squared fuzzed radius, in the C++ order.
+            Self::Sphere(r) => (d.x * d.x + d.y * d.y + d.z * d.z).sqrt() <= r + fuzz,
             Self::Cylinder {
                 axis,
                 radius,
                 half_height,
             } => {
-                let (height, radial) = match axis {
-                    Axis::X => (d.x, d.y.hypot(d.z)),
-                    Axis::Y => (d.y, d.x.hypot(d.z)),
-                    Axis::Z => (d.z, d.x.hypot(d.y)),
+                let (height, radial2) = match axis {
+                    Axis::X => (d.x, d.y * d.y + d.z * d.z),
+                    Axis::Y => (d.y, d.z * d.z + d.x * d.x),
+                    Axis::Z => (d.z, d.x * d.x + d.y * d.y),
                 };
-                height.abs() <= half_height + fuzz && radial <= radius + fuzz
+                let r = radius + fuzz;
+                radial2 <= r * r && height.abs() <= half_height + fuzz
             }
         }
     }

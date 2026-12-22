@@ -1,0 +1,7 @@
+name	line	rust	js	evidence
+CityBus_RigidTire(const std::string& name, bool use_mesh = false)	36	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — The description holds the parameters of the constructed class. The use_mesh option is not in the description.
+~CityBus_RigidTire()	37	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Automatic cleanup.
+GetRadius()	39	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Compared after the mount (models-tires-mount.csv), with the contact material of the class.
+GetWidth()	40	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Compared after the mount (models-tires-mount.csv), with the contact material of the class.
+GetTireMass()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Compared as the mass and inertia of the spindle after the mount (models-tires-mount.csv).
+GetTireInertia()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Compared as the mass and inertia of the spindle after the mount (models-tires-mount.csv).

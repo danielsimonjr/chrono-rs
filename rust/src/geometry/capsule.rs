@@ -49,6 +49,16 @@ impl Capsule {
         Vec3::new(transverse, transverse, axial)
     }
 
+    /// ChCapsule::GetLength: the total length `h + 2 r` along Z.
+    pub fn length(self) -> f64 {
+        self.height + 2. * self.radius
+    }
+
+    /// ChCapsule::GetBoundingSphereRadius: `r + h / 2`.
+    pub fn bounding_radius(self) -> f64 {
+        self.radius + self.height / 2.
+    }
+
     /// World-space centers of the hemispheres in local -Z, +Z order.
     pub fn endpoints(self, frame: Frame) -> [Vec3; 2] {
         let arm = frame.rotation.rotate(Vec3::Z) * (0.5 * self.height);

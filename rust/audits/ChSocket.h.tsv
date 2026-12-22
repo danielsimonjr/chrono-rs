@@ -1,0 +1,67 @@
+name	line	rust	js	evidence
+enum class HostType	42	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+class ChApi ChSocketFramework	49	missing — not needed: Winsock start-up	missing	missing — not needed: Winsock start-up
+ChSocketFramework()	51	missing — not needed: Winsock start-up	missing	missing — not needed: Winsock start-up
+~ChSocketFramework()	52	missing — not needed: Winsock clean-up	missing	missing — not needed: Winsock clean-up
+class ChApi ChSocket	60	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+ChSocket(int port_number)	64	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+~ChSocket()	67	missing — not needed: owned value	missing	missing — not needed: automatic cleanup
+GetSocketId()	70	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+GetPortNumber()	73	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+SetDebug(int debug_toggle)	76	missing — not needed: socket option	missing	missing — not needed: socket option
+SetReuseAddr(int reuse_toggle)	77	missing — not needed: socket option	missing	missing — not needed: socket option
+SetKeepAlive(int alive_toggle)	78	missing — not needed: socket option	missing	missing — not needed: socket option
+SetLingerOnOff(bool linger_on)	79	missing — not needed: socket option	missing	missing — not needed: socket option
+SetSocketBlocking(int blocking_toggle)	80	missing — not needed: socket option	missing	missing — not needed: socket option
+SetLingerSeconds(int seconds)	83	missing — not needed: socket option	missing	missing — not needed: socket option
+GetDebug()	86	missing — not needed: socket option	missing	missing — not needed: socket option
+GetReuseAddr()	87	missing — not needed: socket option	missing	missing — not needed: socket option
+GetKeepAlive()	88	missing — not needed: socket option	missing	missing — not needed: socket option
+GetLingerOnOff()	89	missing — not needed: socket option	missing	missing — not needed: socket option
+GetLingerSeconds()	90	missing — not needed: socket option	missing	missing — not needed: socket option
+GetSocketBlocking()	91	missing — not needed: socket option	missing	missing — not needed: socket option
+SetSendBufSize(int sendbuff_size)	94	missing — not needed: socket option	missing	missing — not needed: socket option
+SetReceiveBufSize(int recvbuff_size)	95	missing — not needed: socket option	missing	missing — not needed: socket option
+GetSendBufSize()	98	missing — not needed: socket option	missing	missing — not needed: socket option
+GetReceiveBufSize()	99	missing — not needed: socket option	missing	missing — not needed: socket option
+operator<<(std::ostream& os, ChSocket& socket)	102	missing — not needed: console dump of options	missing	missing — not needed: console dump
+class ChApi ChSocketTCP	148	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+ChSocketTCP(int port_number)	158	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+BindSocket()	167	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+ListenToClient(int max_pending_connections = 5)	173	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+AcceptClient(std::string& client_host_name)	179	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+ConnectToServer(const std::string& server_name_or_addr, HostType host_type)	186	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+SendString(const std::string& message_out)	193	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+ReceiveString(std::string& message_in)	198	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+SendBuffer(const std::vector<char>& source_buffer)	203	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+ReceiveBuffer(std::vector<char>& destination_buffer, int byte_size)	209	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+EnqueueData(const T& data_to_send)	216	missing — not needed: raw byte copy of C++ objects; rust/net frames are explicit little-endian	missing	missing — not needed: raw byte copy
+ClearInternalSendDataBuffer()	223	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+SendDataBuffer()	227	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+ReceiveDataBuffer(int data_in_size)	233	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+ParseReceivedData(T& data_read, int byte_offset = 0)	238	missing — not needed: raw byte copy of C++ objects	missing	missing — not needed: raw byte copy
+SendData(DataInType data_in_1, DataInTypes... data_ins)	248	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+ReceiveData(DataInType& data_in_1, DataInTypes&... data_ins)	259	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+class ChApi ChSocketUDP	314	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+ChSocketUDP(int port_number)	321	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+~ChSocketUDP()	324	missing — not needed: owned value	missing	missing — not needed: automatic cleanup
+BindSocket()	330	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+SetDestinationHost(const std::string& server_name_or_addr, HostType host_type)	337	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+SetDestinationPort(int port_number)	340	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+SendString(const std::string& message_out)	346	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+ReceiveString(std::string& message_in, std::string& sender_host_name, int& sender_port_number)	351	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+SendBuffer(const std::vector<char>& source_buffer)	355	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+ReceiveBuffer(std::vector<char>& destination_buffer, int byte_size, std::string& sender_host_name, int& sender_port_number)	361	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+EnqueueData(const T& data_to_send)	368	missing — not needed: raw byte copy of C++ objects	missing	missing — not needed: raw byte copy
+ClearInternalSendDataBuffer()	375	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+SendDataBuffer()	379	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+ReceiveDataBuffer(int data_in_size, std::string& sender_host_name, int& sender_port_number)	386	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+ParseReceivedData(T& data_read, int byte_offset = 0)	391	missing — not needed: raw byte copy of C++ objects	missing	missing — not needed: raw byte copy
+SendData(const DataInType& data_in_1, const DataInTypes&... data_ins)	401	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+ReceiveData(DataInType& data_in_1, DataInTypes&... data_ins)	410	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links	missing	missing — raw TCP and UDP sockets: browser Wasm cannot open them; rust/net uses WebSocket and WebRTC links
+class ChApi ChSocketHostInfo	464	missing — not needed: host name resolution; browsers resolve names themselves	missing	missing — not needed: host name resolution
+ChSocketHostInfo()	467	missing — not needed: host name resolution	missing	missing — not needed: host name resolution
+ChSocketHostInfo(const std::string& host_name, HostType type)	470	missing — not needed: host name resolution	missing	missing — not needed: host name resolution
+~ChSocketHostInfo()	473	missing — not needed: owned value	missing	missing — not needed: automatic cleanup
+GetHostIPAddress()	476	missing — not needed: host name resolution	missing	missing — not needed: host name resolution
+GetHostName()	479	missing — not needed: host name resolution	missing	missing — not needed: host name resolution

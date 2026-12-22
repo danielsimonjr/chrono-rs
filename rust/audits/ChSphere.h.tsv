@@ -1,0 +1,24 @@
+name	line	rust	js	evidence
+class ChApi ChSphere	26	rust/src/geometry.rs Sphere	solidProperties({type: "sphere"})	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+ChSphere()	28	missing — Zero radius is rejected	missing — Zero radius is rejected	missing — The C++ default radius 0 has no valid mass properties.
+ChSphere(radius)	29	rust/src/geometry.rs Sphere::new	solidProperties radius	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Non-positive radii rejected.
+ChSphere(source)	30	rust/src/geometry.rs Sphere::Copy	solidProperties	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+~ChSphere()	31	missing — Rust and JS lifetimes	missing — Rust and JS lifetimes	missing — Destructor plumbing; not needed.
+Clone	34	rust/src/geometry.rs Sphere::Clone	solidProperties	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+GetType	37	missing — Static type	missing — type string	missing — Not needed.
+GetRadius	40	rust/src/geometry.rs Sphere::radius	solidProperties radius	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+GetVolume	43	rust/src/geometry.rs Sphere::volume	solidProperties.volume	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+GetGyration	46	rust/src/geometry.rs Sphere::gyration	solidProperties.gyration	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+GetGyrationXX	49	rust/src/geometry.rs Sphere::gyration	solidProperties.gyration	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+GetBoundingBox	52	rust/src/geometry.rs Sphere::bounds	solidProperties.bounds	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+GetBoundingSphereRadius	55	rust/src/geometry.rs Sphere::bounding_radius	solidProperties.boundingRadius	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+Barycenter	57	rust/src/geometry.rs Sphere::bounds().center	solidProperties.bounds	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — The local origin.
+Evaluate	60	missing — Upstream TODO returns zero	missing — Upstream TODO	missing — ChSphere.h:61 is a TODO that returns VNULL.
+ArchiveOut	66	missing — No sphere archive	missing — No sphere archive	missing — Rebuilt from the radius.
+ArchiveIn	69	missing — No sphere archive	missing — No sphere archive	missing — Rebuilt from the radius.
+CalcVolume	72	rust/src/geometry.rs Sphere::volume	solidProperties.volume	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+CalcGyration	75	rust/src/geometry.rs Sphere::gyration	solidProperties.gyration	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+CalcGyrationXX	78	rust/src/geometry.rs Sphere::gyration	solidProperties.gyration	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+CalcBoundingBox	81	rust/src/geometry.rs Sphere::bounds	solidProperties.bounds	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+CalcBoundingSphereRadius	84	rust/src/geometry.rs Sphere::bounding_radius	solidProperties.boundingRadius	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+rad	86	rust/src/geometry.rs Sphere::radius	solidProperties radius	rust/tests/core_solids.rs + rust/tests/core_solids.mjs

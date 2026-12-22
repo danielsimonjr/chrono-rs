@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { createSystem } from "./chrono.mjs";
+import { steeringLaw } from "./steering-law.mjs";
 
 const bytes = await readFile(process.argv[2] ?? new URL("chrono_rs.wasm", import.meta.url));
 const readPart = (arg, name) => readFile(process.argv[arg] ?? new URL(name, import.meta.url), "utf8");
@@ -29,12 +30,13 @@ function near(actual, expected, tolerance) {
 }
 near(distance(start.center, [-1, 0, 0.4]), 0, 1e-10);
 
+const law = steeringLaw(-limit, dt, { rate: false });
 let replay;
 console.log("time_s,input,target_deg,angle_deg,rate_rad_s,front_x_m,rear_x_m,hitch_y_m,hitch_gap_m,com_drift_m");
 for (let i = 0; i <= 2000; i++) {
     // Cubing the sine brings the drive smoothly to rest at both endpoints.
     const input = 0.8 * Math.sin(Math.PI * i / 1000) ** 3;
-    if (i) advance(world, input);
+    if (i) advance(world, input), law.step(input);
     if (replay) advance(replay, input);
     if (i === 800) {
         const saved = world.checkpoint();
@@ -46,7 +48,7 @@ for (let i = 0; i <= 2000; i++) {
     const state = world.steeringState(actuator);
     near(state.input, input, 1e-12);
     near(state.target, -limit * input, 1e-12);
-    near(state.displacement, state.target, 1e-6);
+    near(state.displacement, law.angle, 1e-9);
     // Both ACV inertia tensors are diagonal in their chassis frames. Project
     // the rear forward axis into the front frame even when the pair tilts.
     const rearX = world.directionToWorld(rear.body, [1, 0, 0]);

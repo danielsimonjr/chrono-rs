@@ -1,0 +1,21 @@
+name	line	rust	js	evidence
+class ChApi ChFunctionBSpline	27	rust/src/spline_function.rs BSpline	createBSplineFunction	rust/tests/core_bspline.rs + rust/tests/core_bspline.mjs — Immutable scalar B-spline. The C++ order p is the degree.
+ChFunctionBSpline(int p, const ChVectorDynamic<>& cpoints, ChVectorDynamic<>* knots = nullptr)	31	rust/src/spline_function.rs BSpline::new	createBSplineFunction	rust/tests/core_bspline.rs + rust/tests/core_bspline.mjs — Uniform clamped knots when none are given.
+ChFunctionBSpline(int p, const ChVectorDynamic<>& x_interp, const ChVectorDynamic<>& y_dN_interp, const ChVectorDynamic<int>& der_order, ChVectorDynamic<>* knots = nullptr)	40	rust/src/spline_function.rs BSpline::interpolate	createBSplineFunction	rust/tests/core_bspline.rs + rust/tests/core_bspline.mjs — Rows of abscissa, derivative order and value.
+ChFunctionBSpline(const ChFunctionBSpline& other)	47	rust/src/spline_function.rs BSpline::clone	missing	missing — Derived Clone without a dedicated test.
+~ChFunctionBSpline()	49	missing	missing	missing — not needed: automatic cleanup.
+Clone()	52	rust/src/spline_function.rs BSpline::clone	missing	missing — Derived Clone without a dedicated test.
+Setup(int p, ChVectorDynamic<> cpoints, ChVectorDynamic<>* knots)	55	rust/src/spline_function.rs BSpline::new	createBSplineFunction	rust/tests/core_bspline.rs + rust/tests/core_bspline.mjs — Builds a new spline; invalid knots are rejected.
+GetType()	58	missing	missing	missing — No runtime ChFunction type discriminator.
+GetOrder()	61	rust/src/spline_function.rs BSpline::degree	createBSplineFunction	rust/tests/core_bspline.rs + rust/tests/core_bspline.mjs — Knot count check.
+GetControlPoints()	64	rust/src/spline_function.rs BSpline::control_points	createBSplineFunction.controlPoints	rust/tests/core_bspline.rs + rust/tests/core_bspline.mjs — Compared per row.
+GetControlPointsAbscissae()	69	rust/src/spline_function.rs BSpline::abscissae	createBSplineFunction.abscissae	rust/tests/core_bspline.rs + rust/tests/core_bspline.mjs — Compared per row.
+GetKnots()	72	rust/src/spline_function.rs BSpline::knots	createBSplineFunction.knots	rust/tests/core_bspline.rs + rust/tests/core_bspline.mjs — Uniform and custom knots.
+GetBasisTool()	75	missing	missing	missing — not needed: basis evaluation is internal.
+GetVal(double x)	78	rust/src/spline_function.rs BSpline::evaluate	createBSplineFunction.evaluate	rust/tests/core_bspline.rs + rust/tests/core_bspline.mjs — Order 0.
+GetDer(double x)	81	rust/src/spline_function.rs BSpline::evaluate	createBSplineFunction.evaluate	rust/tests/core_bspline.rs + rust/tests/core_bspline.mjs — Order 1.
+GetDer2(double x)	84	rust/src/spline_function.rs BSpline::evaluate	createBSplineFunction.evaluate	rust/tests/core_bspline.rs + rust/tests/core_bspline.mjs — Order 2.
+GetDer3(double x)	87	rust/src/spline_function.rs BSpline::evaluate	createBSplineFunction.evaluate	rust/tests/core_bspline.rs + rust/tests/core_bspline.mjs — Order 3.
+ApplyInterpolationConstraints(int p, const ChVectorDynamic<>& x_interp, const ChVectorDynamic<>& y_dN_interp, const ChVectorDynamic<int> der_order, ChVectorDynamic<>* knots = 0)	91	rust/src/spline_function.rs BSpline::interpolate	createBSplineFunction	rust/tests/core_bspline.rs + rust/tests/core_bspline.mjs — Square constraint systems only; up to 4096 rows.
+ArchiveOut(ChArchiveOut& archive_out)	99	missing	missing	missing — No archive reader or writer for this class.
+ArchiveIn(ChArchiveIn& archive_in)	102	missing	missing	missing — No archive reader or writer for this class.

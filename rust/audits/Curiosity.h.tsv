@@ -1,0 +1,90 @@
+name	line	rust	js	evidence
+enum CuriosityWheelID	46	rust/src/robot/curiosity.rs Wheel	wheel id	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Wheel selector of the driver.
+C_LF	47	rust/src/robot/curiosity.rs Wheel	wheel id	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Wheel selector of the driver.
+C_RF	48	rust/src/robot/curiosity.rs Wheel	wheel id	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Wheel selector of the driver.
+C_LM	49	rust/src/robot/curiosity.rs Wheel	wheel id	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Wheel selector of the driver.
+C_RM	50	rust/src/robot/curiosity.rs Wheel	wheel id	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Wheel selector of the driver.
+C_LB	51	rust/src/robot/curiosity.rs Wheel	wheel id	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Wheel selector of the driver.
+C_RB	52	rust/src/robot/curiosity.rs Wheel	wheel id	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Wheel selector of the driver.
+enum class CuriosityChassisType	56	rust/src/robot/curiosity.rs Chassis	chassis option	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Chassis mass and inertia.
+enum class CuriosityWheelType	59	rust/src/robot/curiosity.rs Curiosity::new	missing	rust/tests/robot_curiosity.rs — The wheel type selects only the mesh; the wheel mass is analytic.
+class CH_MODELS_API CuriosityPart	64	rust/src/robot/part.rs PartState	createCuriosity parts()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Mass, reference frame, center of mass and world inertia of each body.
+GetName()	74	missing: names and visualization assets	missing	missing — Assets and names are not modeled.
+SetName()	77	missing: names and visualization assets	missing	missing — Assets and names are not modeled.
+SetVisualize()	80	missing: names and visualization assets	missing	missing — Assets and names are not modeled.
+EnableCollision()	83	missing: collision shapes	missing	missing — Mesh collision is not modeled.
+GetBody()	86	rust/src/robot/curiosity.rs Curiosity::parts	parts()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Reference frame of the body at assembly.
+GetPos()	90	rust/src/robot/curiosity.rs Curiosity::parts	parts()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Reference frame of the body at assembly.
+GetRot()	94	rust/src/robot/curiosity.rs Curiosity::parts	parts()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Reference frame of the body at assembly.
+GetLinVel()	98	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
+GetAngVel()	102	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
+GetLinAcc()	106	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
+GetAngAcc()	110	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
+Initialize()	113	rust/src/robot/curiosity.rs Curiosity::new	createCuriosity	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Part masses, frames and inertias and the link frames.
+CalcMassProperties()	117	rust/src/robot/curiosity.rs Curiosity::new	createCuriosity	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Part masses, frames and inertias and the link frames.
+Construct()	120	rust/src/robot/curiosity.rs Curiosity::new	createCuriosity	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Part masses, frames and inertias and the link frames.
+class CH_MODELS_API CuriosityChassis	142	rust/src/robot/part.rs PartState	createCuriosity parts()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Mass, reference frame, center of mass and world inertia of each body.
+Initialize()	151	rust/src/robot/curiosity.rs Curiosity::new	createCuriosity	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Part masses, frames and inertias and the link frames.
+class CH_MODELS_API CuriosityWheel	158	rust/src/robot/part.rs PartState	createCuriosity parts()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Mass, reference frame, center of mass and world inertia of each body.
+class CH_MODELS_API CuriosityRocker	171	rust/src/robot/part.rs PartState	createCuriosity parts()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Mass, reference frame, center of mass and world inertia of each body.
+class CH_MODELS_API CuriosityBogie	182	rust/src/robot/part.rs PartState	createCuriosity parts()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Mass, reference frame, center of mass and world inertia of each body.
+class CH_MODELS_API CuriosityUpright	193	rust/src/robot/part.rs PartState	createCuriosity parts()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Mass, reference frame, center of mass and world inertia of each body.
+class CH_MODELS_API CuriosityDifferentialBar	203	rust/src/robot/part.rs PartState	createCuriosity parts()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Mass, reference frame, center of mass and world inertia of each body.
+class CH_MODELS_API CuriosityDifferentialLink	213	rust/src/robot/part.rs PartState	createCuriosity parts()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Mass, reference frame, center of mass and world inertia of each body.
+class CH_MODELS_API Curiosity	230	rust/src/robot/curiosity.rs Curiosity	createCuriosity	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Parts, links and driver of the rover.
+Curiosity()	232	rust/src/robot/curiosity.rs Curiosity::new	createCuriosity	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Builds the parts and links at the chassis pose with the drive mode.
+GetSystem()	236	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
+SetDriver()	239	rust/src/robot/curiosity.rs Curiosity::new	createCuriosity	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Part masses, frames and inertias and the link frames.
+SetWheelContactMaterial()	242	missing: collision shapes	missing	missing — Mesh collision is not modeled.
+FixChassis()	246	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
+FixSuspension()	250	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
+SetChassisVisualization()	253	missing: names and visualization assets	missing	missing — Assets and names are not modeled.
+SetWheelVisualization()	256	missing: names and visualization assets	missing	missing — Assets and names are not modeled.
+SetSuspensionVisualization()	259	missing: names and visualization assets	missing	missing — Assets and names are not modeled.
+Initialize()	262	rust/src/robot/curiosity.rs Curiosity::new	createCuriosity	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Part masses, frames and inertias and the link frames.
+Update()	266	rust/src/robot/curiosity.rs Curiosity::update	update()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Driver update, steering limit and drive setpoints.
+GetChassis()	269	rust/src/robot/curiosity.rs Curiosity::parts	parts()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Reference frame of the body at assembly.
+GetWheel()	272	rust/src/robot/curiosity.rs Curiosity::parts	parts()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Reference frame of the body at assembly.
+GetWheels()	275	rust/src/robot/curiosity.rs Curiosity::parts	parts()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Reference frame of the body at assembly.
+GetDriveshaft()	278	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
+GetChassisPos()	281	rust/src/robot/curiosity.rs Curiosity::parts	parts()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Reference frame of the body at assembly.
+GetChassisRot()	284	rust/src/robot/curiosity.rs Curiosity::parts	parts()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Reference frame of the body at assembly.
+GetChassisVel()	287	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
+GetChassisAcc()	290	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
+GetWheelLinVel()	293	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
+GetWheelAngVel()	296	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
+GetWheelContactForce()	299	missing: collision shapes	missing	missing — Mesh collision is not modeled.
+GetWheelContactTorque()	302	missing: collision shapes	missing	missing — Mesh collision is not modeled.
+GetWheelAppliedForce()	305	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
+GetWheelAppliedTorque()	308	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
+GetWheelTracTorque()	311	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
+GetRoverMass()	314	rust/src/robot/curiosity.rs Curiosity::rover_mass	missing	rust/tests/robot_curiosity.rs — Sum of the part masses.
+GetWheelMass()	317	rust/src/robot/curiosity.rs Curiosity::wheel_mass	missing	rust/tests/robot_curiosity.rs — Mass of the first wheel.
+GetDriveMotorFunc()	320	rust/src/robot/rover.rs RoverCommand::drive	update()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Value and two derivatives of each setpoint function.
+GetRockerSteerMotorFunc()	322	rust/src/robot/rover.rs RoverCommand::steer	update()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Steering angle after the limit.
+GetBogieSteerMotorFunc()	324	rust/src/robot/rover.rs RoverCommand::steer	update()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Steering angle after the limit.
+GetDriveMotor()	327	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
+GetRockerSteerMotor()	329	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
+GetBogieSteerMotor()	331	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
+Create()	335	rust/src/robot/curiosity.rs Curiosity::new	createCuriosity	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Part masses, frames and inertias and the link frames.
+class CH_MODELS_API CuriosityDriver	377	rust/src/robot/rover.rs RoverControl	drive option	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Drive speeds, steering and lift angles.
+enum class DriveMotorType	380	rust/src/robot/rover.rs RoverControl::speed_motors	drive option	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Speed motors, or revolute joints and shaft loads under DC motor control.
+SPEED	381	rust/src/robot/rover.rs RoverControl::speed_motors	drive option	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Speed motors, or revolute joints and shaft loads under DC motor control.
+TORQUE	382	rust/src/robot/rover.rs RoverControl::speed_motors	drive option	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Speed motors, or revolute joints and shaft loads under DC motor control.
+CuriosityDriver()	385	rust/src/robot/rover.rs RoverControl	drive option	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Drive speeds, steering and lift angles.
+SetSteering()	390	rust/src/robot/curiosity.rs Curiosity::set_steering	setSteering()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Per-wheel steering; the middle wheels are ignored and the back wheels use the bogie slots.
+SetSteering()	394	rust/src/robot/curiosity.rs Curiosity::set_steering	setSteering()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Per-wheel steering; the middle wheels are ignored and the back wheels use the bogie slots.
+SetSteeringAngles()	397	rust/src/robot/rover.rs RoverControl::set_steering_angles	missing	rust/tests/robot_curiosity.rs — Four steering angles.
+SetDriveSpeeds()	400	rust/src/robot/rover.rs RoverControl::set_drive_speeds	setDriveSpeed()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Direct drive speeds.
+GetDriveMotorType()	403	rust/src/robot/rover.rs RoverControl::speed_motors	drive option	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Speed motors, or revolute joints and shaft loads under DC motor control.
+Update()	409	rust/src/robot/rover.rs RoverControl::update	update()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Ramp, DC motor torque line or direct speeds.
+class CH_MODELS_API CuriosityDCMotorControl	421	rust/src/robot/rover.rs DriveMode::DcMotor	drive dcMotor	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Torque-speed line of each drive shaft; a zero no-load speed is rejected.
+CuriosityDCMotorControl()	423	rust/src/robot/rover.rs DriveMode::DcMotor	drive dcMotor	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Torque-speed line of each drive shaft; a zero no-load speed is rejected.
+SetMotorStallTorque()	427	rust/src/robot/rover.rs RoverControl::set_stall_torque	setStallTorque()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Per-wheel stall torque.
+SetMotorNoLoadSpeed()	430	rust/src/robot/rover.rs RoverControl::set_no_load_speed	setNoLoadSpeed()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Per-wheel no-load speed, positive.
+GetDriveMotorType()	433	rust/src/robot/rover.rs RoverControl::speed_motors	drive option	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Speed motors, or revolute joints and shaft loads under DC motor control.
+Update()	434	rust/src/robot/rover.rs RoverControl::update	update()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Ramp, DC motor torque line or direct speeds.
+class CH_MODELS_API CuriositySpeedDriver	442	rust/src/robot/rover.rs DriveMode::Speed	drive speed	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Linear ramp of the drive speed.
+CuriositySpeedDriver()	444	rust/src/robot/rover.rs DriveMode::Speed	drive speed	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Linear ramp of the drive speed.
+GetDriveMotorType()	448	rust/src/robot/rover.rs RoverControl::speed_motors	drive option	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Speed motors, or revolute joints and shaft loads under DC motor control.
+Update()	449	rust/src/robot/rover.rs RoverControl::update	update()	rust/tests/robot_curiosity.rs + rust/tests/robot_curiosity.mjs — Ramp, DC motor torque line or direct speeds.
