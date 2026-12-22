@@ -2539,6 +2539,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         setFixed(body, fixed) {
             check(typeof fixed === "boolean" && wasm.body_set_fixed?.(id(body), fixed));
         },
+        // Move the center of mass in place, keeping velocities and orientation.
+        setPosition: (i, v) => set(i, 8, v),
         setVelocity: (i, v) => set(i, 0, v),
         setAngularVelocity: (i, v) => set(i, 1, v),
         setAcceleration: (i, v) => set(i, 6, v),
@@ -9663,6 +9665,22 @@ function scmBulldozingData(wasm, settings) {
     return [-2, erosionAngleDegrees, flowFactor, index(iterations, 17), index(propagations, 2 ** 18 + 1)];
 }
 
+// Oriented boxes carried by bodies (SCMTerrain::AddActiveDomain): center in
+// the body reference frame and full dimensions, in metres.
+function scmDomainData(domains) {
+    check(Array.isArray(domains) && domains.length >= 1 && domains.length <= 1024);
+    const values = [-3, domains.length];
+    for (const domain of domains) {
+        check(domain && Object.prototype.toString.call(domain) === "[object Object]");
+        const { body, center = [0, 0, 0], dimensions, ...extra } = domain;
+        check(Object.keys(extra).length === 0 && Number.isInteger(body) && body >= 0);
+        const size = vector(dimensions);
+        check(size.every(v => v >= 0));
+        values.push(body, ...vector(center), ...size);
+    }
+    return values;
+}
+
 function setScm(wasm, id, options) {
     if (options === null) {
         check(typeof wasm.scm_clear === "function" && wasm.scm_clear());
@@ -9710,6 +9728,10 @@ function setScm(wasm, id, options) {
     }
     if (options.referenceFrame !== undefined) values.push(...scmFrameData(wasm, options.referenceFrame));
     if (options.bulldozing !== undefined) values.push(...scmBulldozingData(wasm, options.bulldozing));
+    if (options.activeDomains !== undefined) values.push(...scmDomainData(options.activeDomains));
+    // Reproduce SCMTerrain.cpp where it contradicts the contact law (see scm::Grid).
+    check(options.compiledQuirks === undefined || typeof options.compiledQuirks === "boolean");
+    if (options.compiledQuirks) values.push(-4);
     // Heights are relative to local origin.z, with the lowest Y row first.
     // Grayscale image pixels start at the top left and are resampled by Rust.
     if (terrain) {
