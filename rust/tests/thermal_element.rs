@@ -127,7 +127,10 @@ fn apply_only_physical_loads_and_keep_earlier_snapshots() {
     let (mut mesh, xyz) = mesh(0);
     let before = mesh.element(0).unwrap();
     assert!(before.rotation([Vec3::ZERO; 4]).is_err());
-    assert!(before.rotation([xyz[1], xyz[0], xyz[2], xyz[3]]).is_err());
+    // A mirrored cell gets the negated reflection, a proper rotation, as
+    // ChElementTetraCorot_4_P::UpdateRotation.
+    let [a, b, c] = before.rotation([xyz[1], xyz[0], xyz[2], xyz[3]]).unwrap();
+    assert!((a.dot(b.cross(c)) - 1.).abs() < 1e-12);
     assert_eq!(before.rotation(xyz).unwrap(), [Vec3::X, Vec3::Y, Vec3::Z]);
     assert!(before.krm(1., 0., f64::NAN).is_err());
     assert!(before.load(Vec3::X, f64::INFINITY).is_err());

@@ -10,7 +10,6 @@ mod tangent;
 pub enum Error {
     InvalidMaterial,
     Degenerate,
-    Inverted,
     NumericalFailure,
 }
 
@@ -19,7 +18,6 @@ impl std::fmt::Display for Error {
         f.write_str(match self {
             Self::InvalidMaterial => "invalid density, elastic constants or damping coefficients",
             Self::Degenerate => "singular tetrahedron",
-            Self::Inverted => "tetrahedron orientation reversed during deformation",
             Self::NumericalFailure => "tetrahedron calculation failed or overflowed",
         })
     }
@@ -323,32 +321,28 @@ fn to_world([x, y, z]: [Vec3; 3], v: Vec3) -> Vec3 {
     x * v.x + y * v.y + z * v.z
 }
 
-// Newton polar iteration R' = (R + R^(-T))/2, using column cofactors.
-pub(crate) fn polar_rotation(mut columns: [Vec3; 3]) -> Result<[Vec3; 3], Error> {
-    for _ in 0..64 {
-        let [a, b, c] = columns;
-        let det = a.dot(b.cross(c));
-        if !det.is_finite() {
-            return Err(Error::NumericalFailure);
-        }
-        if det < 0.0 {
-            return Err(Error::Inverted);
-        }
-        if det == 0.0 {
-            return Err(Error::Degenerate);
-        }
-        let cofactor = [b.cross(c), c.cross(a), a.cross(b)];
-        let next: [Vec3; 3] = std::array::from_fn(|i| (columns[i] + cofactor[i] / det) * 0.5);
-        if next
-            .iter()
-            .zip(columns)
-            .all(|(&u, v)| (u - v).norm() < 1e-13)
-        {
-            return Ok(next);
-        }
-        columns = next;
+/// Rotation of the corotational frame, as `ChElementTetraCorot_4::UpdateRotation`
+/// (ChElementTetraCorot_4.cpp:179-181): the orthogonal factor of the polar
+/// decomposition of the deformation gradient at the compiled tolerance 1e-6
+/// (`fea::polar`), negated when the gradient has a negative determinant so
+/// that a mirrored element still gets a proper rotation. The input and the
+/// result are columns. A singular or non-finite gradient is rejected.
+pub(crate) fn polar_rotation(columns: [Vec3; 3]) -> Result<[Vec3; 3], Error> {
+    let [a, b, c] = columns;
+    let det = a.dot(b.cross(c));
+    if !det.is_finite() {
+        return Err(Error::NumericalFailure);
     }
-    Err(Error::NumericalFailure)
+    if det == 0.0 {
+        return Err(Error::Degenerate);
+    }
+    let m = std::array::from_fn(|i| std::array::from_fn(|j| columns[j][i]));
+    let polar = crate::fea::polar::polar_decomposition(&m, crate::fea::polar::Options::default())
+        .ok_or(Error::NumericalFailure)?;
+    let sign = if polar.det < 0.0 { -1.0 } else { 1.0 };
+    Ok(std::array::from_fn(|j| {
+        Vec3::new(polar.q[0][j], polar.q[1][j], polar.q[2][j]) * sign
+    }))
 }
 
 #[cfg(test)]
@@ -447,7 +441,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_flat_and_inverted_shapes_and_incompressible_material() {
+    fn rejects_flat_shapes_and_incompressible_material() {
         let mut bad = UNIT;
         bad[3] = Vec3::X + Vec3::Y;
         assert_eq!(Tetra::new(bad, 1., 1., 0.).unwrap_err(), Error::Degenerate);
@@ -455,7 +449,28 @@ mod tests {
             Tetra::new(UNIT, 1., 1., 0.5).unwrap_err(),
             Error::InvalidMaterial
         );
-        bad[3] = -Vec3::Z;
-        assert_eq!(element().corotated(bad).unwrap_err(), Error::Inverted);
+    }
+
+    #[test]
+    fn mirrored_element_is_rotated_like_chrono() {
+        // ChElementTetraCorot_4.cpp:179-181 negates the reflection, so a
+        // tetrahedron mirrored in X has the proper rotation -I composed with
+        // the stretch -I, which gives
+        // the forces of a compressed element rather than an error.
+        let mirrored = UNIT.map(|p| Vec3::new(-p.x, p.y, p.z));
+        let state = element().corotated(mirrored).unwrap();
+        let rotation = polar_rotation([-Vec3::X, Vec3::Y, Vec3::Z]).unwrap();
+        for (axis, expected) in rotation.iter().zip([Vec3::X, -Vec3::Y, -Vec3::Z]) {
+            assert!((*axis - expected).norm() < 1e-15, "{axis:?}");
+        }
+        // Local positions R^T (-x, y, z) = -(x, y, z) of the mirrored
+        // vertices give u = -2 x: strain -2 on each axis, no shear.
+        let expected = [-2., -2., -2., 0., 0., 0.];
+        for (s, e) in state.strain.iter().zip(expected) {
+            assert!((s - e).abs() < 1e-12, "{:?}", state.strain);
+        }
+        assert!(state.forces.iter().any(|f| f.norm() > 1.));
+        let sum = state.forces.iter().fold(Vec3::ZERO, |a, &f| a + f);
+        assert!(sum.norm() < 1e-12);
     }
 }

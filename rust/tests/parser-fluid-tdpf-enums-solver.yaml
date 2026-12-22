@@ -1,0 +1,6 @@
+chrono-version: 11.0
+radiation:
+  method: KERNEL
+excitation:
+  method: STEP
+  interpolation: SPLINE
