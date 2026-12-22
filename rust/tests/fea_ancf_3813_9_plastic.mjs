@@ -98,6 +98,7 @@ assert.deepEqual([sorted(0), sorted(1), sorted(2), sorted(3)], [[0], [0, 1], [0,
 // Invalid settings are refused.
 const e = await make(1, specs[1]);
 assert.throws(() => e.formulation({ law: "j2", iterations: 0 }));
+assert.throws(() => e.formulation({ law: "j2", iterations: 2 ** 32 - 1 }));
 assert.throws(() => e.formulation({ law: "cap", friction: 30, cone: 2, capBeta: 1, iterations: 5, table: { x: [0], y: [1] } }));
 assert.throws(() => e.restore(new Array(84).fill(0).map((_, i) => (i === 0 ? 7 : 0))));
 // A mesh element takes the formulation: at the stress-free box the Hencky and Green-Lagrange tangents agree, so one

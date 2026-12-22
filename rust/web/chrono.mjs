@@ -11154,7 +11154,7 @@ export async function createAncfHexa3813x9(source) {
                     return { density: read(wasm.ancf_hexa9_properties())[0] };
                 },
                 // strain: "greenLagrange" or "hencky"; law (Hencky only): "elastic", "j2", "druckerPrager" or "cap";
-                // yieldStress and hardeningSlope in Pa, iterations and tolerance of the Drucker-Prager Newton loops,
+                // yieldStress and hardeningSlope in Pa, iterations (1 to 100000) and tolerance of the Drucker-Prager Newton loops,
                 // friction and dilatancy in degrees, cone 1 tension, 2 compression, 3 shear, capBeta and the cap
                 // hardening table { x, y }. The plastic state returns to the stress-free state.
                 formulation(f = {}) {

@@ -19,6 +19,10 @@
 //! return [`Error::NumericalFailure`].
 use crate::tetra::Error;
 
+/// The largest iteration limit (`SetDPIterationNo`) accepted. Chrono takes any `int`; a Newton loop whose tolerance
+/// is below rounding runs to the limit, so a larger limit would let one force evaluation run for minutes.
+pub const MAX_ITERATIONS: usize = 100_000;
+
 /// Drucker-Prager hardening type of `SetDPType`: the matching of the cone to the Mohr-Coulomb surface.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConeMatch {
@@ -181,7 +185,7 @@ fn cone(friction: f64, dilatancy: f64, kind: ConeMatch) -> Cone {
 }
 
 impl HenckyPlasticity {
-    /// `iterations` must be at least one and `tolerance` positive; angles finite in `[0, 90)` degrees and `cap_beta`
+    /// `iterations` must be from one to [`MAX_ITERATIONS`] and `tolerance` positive; angles finite in `[0, 90)` degrees and `cap_beta`
     /// finite and non-zero.
     pub fn new(
         law: Law,
@@ -208,7 +212,7 @@ impl HenckyPlasticity {
         if !law_ok
             || !(yield_stress.is_finite() && yield_stress >= 0.)
             || !(hardening_slope.is_finite() && hardening_slope >= 0.)
-            || iterations == 0
+            || !(1..=MAX_ITERATIONS).contains(&iterations)
             || !(tolerance.is_finite() && tolerance > 0.)
         {
             return Err(Error::InvalidMaterial);
@@ -665,6 +669,9 @@ mod tests {
     #[test]
     fn invalid_settings_are_rejected() {
         assert!(HenckyPlasticity::new(Law::J2, 1., 0., 0, 1e-6).is_err());
+        // An iteration limit that a tolerance below rounding would run to without end is refused.
+        assert!(HenckyPlasticity::new(Law::J2, 1., 0., MAX_ITERATIONS, 1e-6).is_ok());
+        assert!(HenckyPlasticity::new(Law::J2, 1., 0., MAX_ITERATIONS + 1, 1e-6).is_err());
         assert!(HenckyPlasticity::new(Law::J2, -1., 0., 5, 1e-6).is_err());
         assert!(HenckyPlasticity::new(Law::J2, 1., 0., 5, 0.).is_err());
         let bad = Law::DruckerPrager {
