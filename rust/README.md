@@ -6584,6 +6584,13 @@ const next = sph.crmStressStep(parameters, { dt: 1e-4, rateDiagonal, rateOffDiag
 The upstream code writes some constants as `float` literals in 64-bit code and takes two square roots with `sqrtf`.
 The port keeps those single-precision values. `effectiveViscosity` returns the capped value that the upstream
 comment describes. Pass `{ upstream: true }` for the larger-of-two value that the compiled function returns.
+The fluid (CFD) right-hand side has the same shape. `cfdRates(parameters, markers, { start, list })` runs
+CfdCalcRHS_D on every marker and returns the acceleration, density rate, free-surface flag, position divergence and
+the two time-step estimates. `viscosity` is `laminar` or `unilateral`; the upstream system rejects `bilateral` for
+CFD. With `consistentGradient` and `consistentLaplacian` both set, the corrected operators replace the pair rates
+where the stencil passes the upstream checks. `cfdCorrections` returns the matrices G and L (`null` where the 6x6
+system is singular). As in the C++ code, both matrices pass through `float` before use, and a fluid marker
+without acceleration gets an infinite `accelerationStep`.
 `boundaryUpdate(method, problem, parameters, markers, { start, list })` runs the Adami or Holmes
 extrapolation on every boundary marker (`method` is `adami` or `holmes`, `problem` is `cfd` or `crm`) and returns the new
 velocity, density, pressure and stress of each marker. `boundarySupport` returns the kernel support sums that the Holmes

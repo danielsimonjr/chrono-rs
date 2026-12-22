@@ -1,0 +1,2 @@
+name	line	rust	js	evidence
+inv6xdelta_mn(Real* B, Real* L)	179	rust/src/sph/cfd.rs inv6xdelta_mn	createSph().cfdCorrections	rust/tests/sph_cfd.rs + rust/tests/sph_cfd.mjs — Host build of the upstream function through calc_L_Matrix. Elimination with partial pivoting replaces the expanded cofactors; the sum rule (identity above 100) is kept. solver2x2 is inside a comment upstream.

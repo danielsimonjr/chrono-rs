@@ -309,6 +309,7 @@ mod sparse_archive;
 mod sparsity;
 mod sph;
 mod sph_boundary;
+mod sph_cfd;
 mod sph_crm;
 mod spherical_arm;
 mod spline_function;

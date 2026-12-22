@@ -4592,6 +4592,33 @@ function crmBlock({
     return block;
 }
 
+// Parameter block of the fluid (CFD) functions, in the layout of cfd::Params::from_values.
+function cfdBlock({
+    kernel = "cubic", viscosity = "laminar", deltaSph = false, consistentGradient = false, consistentLaplacian = false,
+    h, hMultiplier = 2, markerMass, volume0, restDensity, viscosityCoefficient = 0, soundSpeed, densityDelta = 0.1,
+    minDistance = 0.01, artificialViscosity = 0.02, freeSurfaceThreshold = 2.4, gravity = [0, 0, 0],
+    bodyForce = [0, 0, 0], periods = [0, 0, 0],
+}) {
+    const codes = [SPH_KERNELS.indexOf(kernel), ["laminar", "unilateral"].indexOf(viscosity)];
+    const flags = [deltaSph, consistentGradient, consistentLaplacian];
+    check(codes.every(c => c >= 0) && flags.every(f => typeof f === "boolean"));
+    const block = [...codes, ...flags.map(Number), h, hMultiplier, markerMass, volume0, restDensity, viscosityCoefficient,
+        soundSpeed, densityDelta, minDistance, artificialViscosity, freeSurfaceThreshold, ...vector(gravity),
+        ...vector(bodyForce), ...vector(periods)];
+    check(block.length === 25 && block.every(Number.isFinite));
+    return block;
+}
+
+function cfdWrite(wasm, parameters, markers, { start, list }) {
+    const n = markers?.length;
+    check(Number.isInteger(n) && n > 0 && start?.length === n + 1 && list?.length > 0);
+    const body = markers.flatMap(m => [...vector(m.position), ...vector(m.velocity), m.density, m.pressure,
+        m.viscosity ?? 0, m.code, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    check([...start, ...list].every(Number.isInteger));
+    writeVectors(wasm, wasm.mesh_values, cfdBlock(parameters), body, start, list);
+    return n;
+}
+
 // Stateless kernels, equations of state and grid helpers of SphGeneral.cuh in
 // 64-bit arithmetic. Kernel and equation names follow KernelType and EosType.
 // A rejected input or a non-finite result throws a RangeError.
@@ -4727,6 +4754,30 @@ export async function createSph(source) {
                     stressRateOffDiagonal: Array.from(r.slice(7, 10)), volumetricRate: r[10], freeSurface: r[11] === 1,
                     positionDivergence: r[12], courantStep: r[13], accelerationStep: r[14],
                 };
+            });
+        },
+        // Rates of the fluid markers (CfdCalcRHS_D). A marker has position, velocity, density,
+        // pressure, viscosity and code (-1 fluid, 0 wall, 1 solid). The neighbor lists hold the
+        // marker itself first. accelerationStep is Infinity for a fluid marker without acceleration.
+        cfdRates(parameters, markers, neighbors) {
+            const n = cfdWrite(wasm, parameters, markers, neighbors);
+            const out = geometryResult(wasm, wasm.sph_cfd_rates(n));
+            return Array.from({ length: n }, (_, i) => {
+                const r = out.slice(i * 8, i * 8 + 8);
+                return {
+                    acceleration: Array.from(r.slice(0, 3)), densityRate: r[3], freeSurface: r[4] === 1,
+                    positionDivergence: r[5], courantStep: r[6], accelerationStep: r[7],
+                };
+            });
+        },
+        // Correction matrices of the consistent operators (calc_G_Matrix, calc_L_Matrix), row-major.
+        // laplacian is null where the 6x6 system of inv6xdelta_mn is singular.
+        cfdCorrections(parameters, markers, neighbors) {
+            const n = cfdWrite(wasm, parameters, markers, neighbors);
+            const out = geometryResult(wasm, wasm.sph_cfd_corrections(n));
+            return Array.from({ length: n }, (_, i) => {
+                const r = out.slice(i * 19, i * 19 + 19);
+                return { gradient: Array.from(r.slice(0, 9)), laplacian: r[9] === 1 ? Array.from(r.slice(10, 19)) : null };
             });
         },
         // One explicit stress update (TauEulerStep).
