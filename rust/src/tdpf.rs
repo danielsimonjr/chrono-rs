@@ -16,12 +16,15 @@ use std::{
 // (NLR). See rust/seastack-LICENSE for the MIT terms.
 
 pub mod bemio;
+pub mod floating;
+pub mod hydro;
 pub mod rm3;
 // Preserve exact decimal phases from the source BEMIO datasets.
 #[allow(clippy::approx_constant)]
 mod rm3_data;
 #[allow(clippy::approx_constant)]
 mod sphere;
+pub mod waves;
 
 /// Limit on retained velocity samples, including the extra interpolation
 /// point before the start of the kernel's time horizon.
