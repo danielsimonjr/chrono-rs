@@ -1,0 +1,10 @@
+name	line	rust	js	evidence
+class ChApi ChCollisionShapePoint	27	missing	missing	missing — No point collision shape. FEA node contacts in rust/src/fea/projection.rs carry a radius per contact pair.
+ChCollisionShapePoint()	29	missing	missing	missing — No point collision shape.
+ChCollisionShapePoint(material, point, radius)	30	missing	missing	missing — No point collision shape.
+~ChCollisionShapePoint()	32	missing	missing	missing — Managed by Rust and JS lifetimes.
+GetPoint	35	missing	missing	missing — No point collision shape.
+GetRadius	38	missing	missing	missing — No point collision shape.
+GetBoundingBox	41	missing	missing	missing — No point collision shape.
+ArchiveOut	44	missing	missing	missing — No collision shape archive output.
+ArchiveIn	47	missing	missing	missing — No collision shape archive input.

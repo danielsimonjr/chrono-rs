@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+class ChApi ChCollisionShapeEllipsoid	27	rust/src/collision/prims.rs ConvexShape::Ellipsoid	collideConvex type ellipsoid	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Narrowphase input only. A body cannot carry an ellipsoid.
+ChCollisionShapeEllipsoid()	29	missing	missing	missing — No empty shape. Every shape is built from its dimensions.
+ChCollisionShapeEllipsoid(material, axis_x, axis_y, axis_z)	30	rust/src/collision/prims.rs ConvexShape::Ellipsoid	collideConvex semiAxes	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Takes semi-axes, half of the C++ full axes. No material.
+ChCollisionShapeEllipsoid(material, axes)	31	rust/src/collision/prims.rs ConvexShape::Ellipsoid	collideConvex semiAxes	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Takes semi-axes, half of the C++ full axes. No material.
+ChCollisionShapeEllipsoid(material, ellipsoid)	32	missing	missing	missing — No conversion from rust/src/geometry/quadric.rs Ellipsoid.
+~ChCollisionShapeEllipsoid()	34	missing	missing	missing — Managed by Rust and JS lifetimes.
+GetGeometry	37	missing	missing	missing — The variant holds semi-axes, not a solid object.
+GetSemiaxes	40	rust/src/collision/prims.rs ConvexShape::Ellipsoid	collideConvex semiAxes	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Field semi_axes.
+GetAxes	43	rust/src/geometry/quadric.rs Ellipsoid::axes	ellipsoidProperties.axes	rust/tests/quadric_solids.rs — Solid type only. The narrowphase variant holds semi-axes.
+GetBoundingBox	46	rust/src/geometry/quadric.rs Ellipsoid::properties().bounds	ellipsoidProperties.bounds	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Solid type only. Local frame.
+ArchiveOut	49	missing	missing	missing — No collision shape archive output.
+ArchiveIn	52	missing	missing	missing — No collision shape archive input.

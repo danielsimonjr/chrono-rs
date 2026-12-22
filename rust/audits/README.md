@@ -38,9 +38,34 @@ test evidence can still have an implementation.
 | [ChVisualShapeTriangleMesh.h](ChVisualShapeTriangleMesh.h.tsv) | 21 | 11 | 11 | 11 |
 | [ChVisualShapes.h](ChVisualShapes.h.tsv) | 16 | 1 | 1 | 1 |
 | [ChVisualSystem.h](ChVisualSystem.h.tsv) | 74 | 35 | 40 | 42 |
+| [ChCollisionInfo.h](ChCollisionInfo.h.tsv) | 16 | 6 | 15 | 6 |
+| [ChCollisionModel.h](ChCollisionModel.h.tsv) | 45 | 21 | 29 | 23 |
+| [ChCollisionPair.h](ChCollisionPair.h.tsv) | 18 | 18 | 18 | 18 |
+| [ChCollisionShape.h](ChCollisionShape.h.tsv) | 37 | 17 | 17 | 17 |
+| [ChCollisionShapeArc2D.h](ChCollisionShapeArc2D.h.tsv) | 8 | 8 | 8 | 8 |
+| [ChCollisionShapeBarrel.h](ChCollisionShapeBarrel.h.tsv) | 12 | 12 | 12 | 12 |
+| [ChCollisionShapeBox.h](ChCollisionShapeBox.h.tsv) | 12 | 4 | 8 | 4 |
+| [ChCollisionShapeCapsule.h](ChCollisionShapeCapsule.h.tsv) | 12 | 4 | 9 | 6 |
+| [ChCollisionShapeCone.h](ChCollisionShapeCone.h.tsv) | 11 | 6 | 6 | 6 |
+| [ChCollisionShapeConnectedTriangle.h](ChCollisionShapeConnectedTriangle.h.tsv) | 20 | 18 | 18 | 18 |
 | [ChCollisionShapeConvexHull.h](ChCollisionShapeConvexHull.h.tsv) | 9 | 3 | 3 | 3 |
+| [ChCollisionShapeCylinder.h](ChCollisionShapeCylinder.h.tsv) | 11 | 4 | 8 | 4 |
+| [ChCollisionShapeEllipsoid.h](ChCollisionShapeEllipsoid.h.tsv) | 12 | 6 | 6 | 6 |
+| [ChCollisionShapePath2D.h](ChCollisionShapePath2D.h.tsv) | 8 | 8 | 8 | 8 |
+| [ChCollisionShapePoint.h](ChCollisionShapePoint.h.tsv) | 9 | 9 | 9 | 9 |
+| [ChCollisionShapeRoundedBox.h](ChCollisionShapeRoundedBox.h.tsv) | 13 | 6 | 6 | 6 |
+| [ChCollisionShapeRoundedCylinder.h](ChCollisionShapeRoundedCylinder.h.tsv) | 12 | 6 | 6 | 6 |
+| [ChCollisionShapeSegment.h](ChCollisionShapeSegment.h.tsv) | 11 | 11 | 11 | 11 |
+| [ChCollisionShapeSegment2D.h](ChCollisionShapeSegment2D.h.tsv) | 8 | 8 | 8 | 8 |
+| [ChCollisionShapeSphere.h](ChCollisionShapeSphere.h.tsv) | 10 | 6 | 7 | 6 |
+| [ChCollisionShapeTriangle.h](ChCollisionShapeTriangle.h.tsv) | 9 | 6 | 6 | 6 |
+| [ChCollisionShapeTriangleMesh.h](ChCollisionShapeTriangleMesh.h.tsv) | 11 | 6 | 8 | 6 |
+| [ChCollisionShapes.h](ChCollisionShapes.h.tsv) | 18 | 6 | 6 | 6 |
 | [ChCollisionSystem.h](ChCollisionSystem.h.tsv) | 57 | 20 | 20 | 20 |
+| [ChConvexDecomposition.h](ChConvexDecomposition.h.tsv) | 36 | 36 | 36 | 36 |
 | [ChCollisionUtilsBullet.h](ChCollisionUtilsBullet.h.tsv) | 12 | 0 | 0 | 0 |
+| [ChBroadphase.h](ChBroadphase.h.tsv) | 7 | 1 | 1 | 1 |
+| [ChConvexShape.h](ChConvexShape.h.tsv) | 71 | 26 | 28 | 26 |
 | [ChNarrowphase.h](ChNarrowphase.h.tsv) | 26 | 19 | 19 | 19 |
 | [ChAlignedAllocator.h](ChAlignedAllocator.h.tsv) | 39 | 39 | 39 | 39 |
 | [ChApiCE.h](ChApiCE.h.tsv) | 2 | 2 | 2 | 2 |
@@ -573,7 +598,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 12760 | 3797 | 4554 | 3990 |
+| **All reviewed declarations** | 13197 | 4056 | 4848 | 4253 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
