@@ -73,6 +73,12 @@ fn estimated_inertia_search_limits() {
     assert!(estimate_inertia(315., 400., 22.5, 2000., 1., false).is_none());
     assert!(estimate_inertia(315., 400., 22.5, 2000., 1., true).is_some());
     assert!(estimate_inertia(315., 400., 22.5, 1900., 1., false).is_some());
+    // 1000/10 R0, factor 0.5: without a rim the sidewalls keep a positive
+    // volume past t = section (19.8 kg there, 24 kg at t = 0.15 m). The
+    // documented mode stops where the sidewall fills the section.
+    assert!(estimate_inertia(1000., 10., 0., 22., 0.5, false).is_none());
+    assert!(estimate_inertia(1000., 10., 0., 22., 0.5, true).is_some());
+    assert!(estimate_inertia(1000., 10., 0., 19., 0.5, false).is_some());
     // 315/80 R22.5, factor 2: the cubic terms reach 3.0478e7 kg at a
     // sidewall of 10 m (MAX_QUIRK_THICKNESS), the longest accepted search.
     assert!(estimate_inertia(315., 80., 22.5, 3.04e7, 2., true).is_some());

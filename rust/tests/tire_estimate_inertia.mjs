@@ -46,6 +46,10 @@ await assert.rejects(estimateTireInertia(module, { ...wide, thicknessFactor: 0 }
 const tall = { width: 315, aspectRatio: 400, rimDiameter: 22.5, mass: 2000, thicknessFactor: 1 };
 await assert.rejects(estimateTireInertia(module, tall), RangeError);
 assert.equal((await estimateTireInertia(module, { ...tall, compiledQuirks: true })).length, 3);
+// Without a rim the documented search stops where the sidewall fills the section.
+const flat = { width: 1000, aspectRatio: 10, rimDiameter: 0, mass: 22, thicknessFactor: 0.5 };
+await assert.rejects(estimateTireInertia(module, flat), RangeError);
+assert.equal((await estimateTireInertia(module, { ...flat, compiledQuirks: true })).length, 3);
 const truck = { width: 315, aspectRatio: 80, rimDiameter: 22.5, compiledQuirks: true };
 assert.equal((await estimateTireInertia(module, { ...truck, mass: 3.04e7 })).length, 3);
 await assert.rejects(estimateTireInertia(module, { ...truck, mass: 3.06e7 }), RangeError);
