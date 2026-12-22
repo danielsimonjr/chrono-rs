@@ -277,3 +277,14 @@ fn rigid_tire_geometry_from_its_files() {
     assert_eq!(TireType::from_spec(ancf), TireType::Flexible);
     assert!(RigidMeshTire::from_json(ancf, obj).is_none());
 }
+
+// A rank number sizes the list of ranks: one beyond 2^16 ranks is refused
+// before anything is allocated, and the largest usize does not overflow.
+#[test]
+fn trace_ranks_are_bounded() {
+    let line = |rank: &str| format!("M,{rank},0,2,-1,-1,0,1,2,2\n");
+    assert_eq!(Trace::parse(&line("65535")).unwrap().ranks.len(), 65536);
+    assert!(Trace::parse(&line("65536")).is_none());
+    assert!(Trace::parse(&line("4000000000")).is_none());
+    assert!(Trace::parse(&line(&usize::MAX.to_string())).is_none());
+}

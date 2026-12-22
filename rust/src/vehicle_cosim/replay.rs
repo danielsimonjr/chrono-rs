@@ -46,6 +46,10 @@ pub struct DbpSample {
     pub filtered_dbp: f64,
 }
 
+/// Ranks a trace may name: `MPI_COMM_WORLD` of a co-simulation has the MBS,
+/// terrain and tire ranks and a few extra terrain ranks, far fewer than 2^16.
+pub const MAX_TRACE_RANKS: usize = 1 << 16;
+
 /// A parsed trace.
 #[derive(Clone, Debug, Default)]
 pub struct Trace {
@@ -83,7 +87,7 @@ fn message(source: Rank, dest: Rank, tag: i32, dt: Datatype, v: &[&str]) -> Opti
 }
 
 impl Trace {
-    /// `None` for a malformed line.
+    /// `None` for a malformed line or a rank of [MAX_TRACE_RANKS] or more.
     pub fn parse(text: &str) -> Option<Self> {
         let mut t = Self::default();
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
@@ -91,6 +95,9 @@ impl Trace {
             match *f.first()? {
                 "M" => {
                     let rank: usize = f.get(1)?.parse().ok()?;
+                    if rank >= MAX_TRACE_RANKS {
+                        return None;
+                    }
                     let op: u8 = f.get(3)?.parse().ok()?;
                     let peer: i64 = f.get(4)?.parse().ok()?;
                     let tag: i32 = f.get(5)?.parse().ok()?;

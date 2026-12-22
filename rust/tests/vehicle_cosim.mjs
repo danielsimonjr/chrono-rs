@@ -158,6 +158,8 @@ if (!isMainThread) {
     assert.equal(long.initialize(0.5, 1e-3), false);
     assert.ok(Number.isNaN(long.angVel) || long.angVel === 0);
     console.log("vehicle cosim dbp rigs ok");
+    // A trace naming rank 4e9 is refused before the list of ranks is sized.
+    await assert.rejects(createCosimReplay(wasm, "M,4000000000,0,2,-1,-1,0,1,2,2", 0, { bypassTire: [37.6, 0.4699, 0.254] }), RangeError);
 
     const transports = sabAvailable() ? ["port", "sab"] : ["port"];
     let largest = 0;
