@@ -379,6 +379,7 @@ test evidence can still have an implementation.
 | [ChIrrNodeShape.h](ChIrrNodeShape.h.tsv) | 5 | 3 | 3 | 3 |
 | [ChCmsAssembly.h](ChCmsAssembly.h.tsv) | 48 | 9 | 12 | 9 |
 | [ChCmsDamping.h](ChCmsDamping.h.tsv) | 9 | 0 | 0 | 0 |
+| [ChApiModels.h](ChApiModels.h.tsv) | 4 | 4 | 4 | 4 |
 | [ChRobotActuation.h](ChRobotActuation.h.tsv) | 21 | 2 | 2 | 2 |
 | [Copter.h](Copter.h.tsv) | 32 | 9 | 11 | 9 |
 | [Little_Hexy.h](Little_Hexy.h.tsv) | 14 | 4 | 4 | 4 |
@@ -528,6 +529,7 @@ test evidence can still have an implementation.
 | [SynTrackedVehicleMessage.h](SynTrackedVehicleMessage.h.tsv) | 30 | 1 | 1 | 1 |
 | [SynWheeledVehicleMessage.h](SynWheeledVehicleMessage.h.tsv) | 20 | 1 | 2 | 2 |
 | [SynGPSTools.h](SynGPSTools.h.tsv) | 13 | 2 | 2 | 3 |
+| [ChApiVehicle.h](ChApiVehicle.h.tsv) | 4 | 4 | 4 | 4 |
 | [ChPowertrainAssembly.h](ChPowertrainAssembly.h.tsv) | 8 | 4 | 4 | 4 |
 | [ChChassisConnectorArticulated.h](ChChassisConnectorArticulated.h.tsv) | 8 | 1 | 1 | 1 |
 | [ChChassisConnectorFifthWheel.h](ChChassisConnectorFifthWheel.h.tsv) | 6 | 1 | 1 | 1 |
@@ -698,7 +700,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 14942 | 4600 | 5429 | 4893 |
+| **All reviewed declarations** | 14950 | 4608 | 5437 | 4901 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

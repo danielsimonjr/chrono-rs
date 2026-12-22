@@ -729,6 +729,8 @@ for (const path of [
     "src/chrono_vsg/plugins/ChModalVisualizationVSG.h",
     "src/chrono_vsg/plugins/ChFfrfVisualizationVSG.h",
     "src/chrono_vehicle/ChPowertrainAssembly.h",
+    "src/chrono_vehicle/ChApiVehicle.h",
+    "src/chrono_models/ChApiModels.h",
     "src/chrono_vehicle/tracked_vehicle/ChTrackedVehicle.h",
     "src/chrono_vehicle/powertrain/ChEngineSimple.h",
     "src/chrono_models/vehicle/m113/powertrain/M113_EngineSimple.h",
