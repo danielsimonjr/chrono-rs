@@ -1,0 +1,11 @@
+name	line	rust	js	evidence
+RigidChassis(	36	rust/src/chassis/json.rs ChassisSpec::from_json	missing	missing — not compared with the compiled class.
+RigidChassis(	37	rust/src/chassis/json.rs ChassisSpec::from_json	missing	missing — not compared with the compiled class.
+~RigidChassis(	38	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
+GetLocalPosRearConnector(	41	rust/src/chassis/json.rs ChassisSpec rear connector point	missing	missing — not compared with the compiled class.
+GetLocalDriverCoordsys(	45	rust/src/chassis/json.rs ChassisSpec driver position	missing	missing — not compared with the compiled class.
+RigidChassisRear(	64	rust/src/chassis/json.rs ChassisSpec::from_json	missing	missing — not compared with the compiled class.
+RigidChassisRear(	65	rust/src/chassis/json.rs ChassisSpec::from_json	missing	missing — not compared with the compiled class.
+~RigidChassisRear(	66	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
+GetLocalPosFrontConnector(	69	rust/src/chassis/json.rs ChassisSpec front connector point	missing	missing — not compared with the compiled class.
+GetLocalPosRearConnector(	72	rust/src/chassis/json.rs ChassisSpec rear connector point	missing	missing — not compared with the compiled class.

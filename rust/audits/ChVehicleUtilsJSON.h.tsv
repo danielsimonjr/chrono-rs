@@ -1,0 +1,20 @@
+name	line	rust	js	evidence
+ReadChassisJSON(	51	rust/src/chassis/json.rs ChassisSpec::from_json	missing	missing — not compared with the compiled class; one reader per template family; the file is read from text, not from a path.
+ReadChassisRearJSON(	54	rust/src/chassis/json.rs ChassisSpec::from_json	missing	missing — not compared with the compiled class; one reader per template family; the file is read from text, not from a path.
+ReadChassisConnectorJSON(	57	rust/src/chassis/connector.rs ConnectorSpec::from_json	missing	missing — not compared with the compiled class; one reader per template family; the file is read from text, not from a path.
+ReadEngineJSON(	60	rust/src/powertrain/engine.rs EngineModel::from_json	missing	missing — not compared with the compiled class; one reader per template family; the file is read from text, not from a path.
+ReadTransmissionJSON(	63	rust/src/powertrain/configured.rs TransmissionModel::from_json	missing	missing — not compared with the compiled class; one reader per template family; the file is read from text, not from a path.
+ReadSuspensionJSON(	68	rust/src/wheeled.rs SuspensionSpec::from_json	addDoubleWishbone and the other suspension adders	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — The suspension files that axle-assembly.sh reads with ReadSuspensionJSON, dispatched on the template name.
+ReadSteeringJSON(	71	rust/src/steering/json.rs from_json	missing	missing — not compared with the compiled class; one reader per template family; the file is read from text, not from a path.
+ReadDrivelineWVJSON(	74	rust/src/driveline/json.rs ShaftSpec::from_json	missing	missing — not compared with the compiled class; one reader per template family; the file is read from text, not from a path.
+ReadAntirollbarJSON(	77	rust/src/antiroll.rs AntirollBarSpec::from_json	missing	missing — not compared with the compiled class; one reader per template family; the file is read from text, not from a path.
+ReadWheelJSON(	80	missing	missing	missing — Not ported as one dispatching reader.
+ReadSubchassisJSON(	83	missing	missing	missing — Not ported as one dispatching reader.
+ReadBrakeJSON(	86	missing	missing	missing — Not ported as one dispatching reader.
+ReadTireJSON(	89	missing	missing	missing — Not ported as one dispatching reader.
+ReadTrackAssemblyJSON(	94	rust/src/driveline/track/json.rs TrackSpec::from_json	missing	missing — not compared with the compiled class; one reader per template family; the file is read from text, not from a path.
+ReadDrivelineTVJSON(	97	missing	missing	missing — Not ported as one dispatching reader.
+ReadTrackBrakeJSON(	100	missing	missing	missing — Not ported as one dispatching reader.
+ReadIdlerJSON(	103	missing	missing	missing — Not ported as one dispatching reader.
+ReadTrackSuspensionJSON(	106	missing	missing	missing — Not ported as one dispatching reader.
+ReadTrackWheelJSON(	109	missing	missing	missing — Not ported as one dispatching reader.

@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+WheeledVehicle(	36	rust/src/wheeled/json.rs (WheeledVehicle manifest reader)	missing	missing — not compared with the compiled class.
+WheeledVehicle(	44	rust/src/wheeled/json.rs (WheeledVehicle manifest reader)	missing	missing — not compared with the compiled class.
+~WheeledVehicle(	49	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
+GetNumberAxles(	51	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
+GetWheelbase(	53	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
+GetMinTurningRadius(	54	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
+GetMaxSteeringAngle(	55	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
+Initialize(	57	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
