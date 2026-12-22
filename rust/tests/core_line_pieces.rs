@@ -263,3 +263,42 @@ fn invalid_input_is_rejected_unchanged() {
         assert!(!single.as_mut().unwrap().erase(0));
     }
 }
+
+#[test]
+fn leaving_compiled_quirks_restores_a_sorted_schedule() {
+    let three = || {
+        let mut path = LinePath::new(
+            vec![
+                (segment([0., 0., 0.], [1., 0., 0.]), 0.5),
+                (segment([1., 0., 0.], [1., 2., 0.]), 1.),
+                (segment([1., 2., 0.], [1., 2., 3.]), 1.5),
+            ],
+            false,
+        )
+        .unwrap();
+        assert!(path.set_compiled_quirks(true));
+        path
+    };
+    // A compiled retime leaves end times that disagree with the durations.
+    let mut path = three();
+    assert!(path.set_piece_duration(0, 0.25));
+    assert_eq!(path.end_times_raw(), &[0.75, 1.5, 3.]);
+    assert!(path.set_compiled_quirks(false));
+    assert_eq!(path.end_times_raw(), &[0.25, 1.25, 2.75]);
+    assert_eq!(path.duration(), 2.75);
+    near(path.evaluate(0.25).unwrap(), &[1., 0., 0.], TOL);
+    near(path.evaluate(2.).unwrap(), &[1., 2., 1.5], TOL);
+    // A compiled insert leaves a zero duration and unsorted end times: the
+    // documented schedule cannot hold them, so the switch is refused.
+    let mut path = three();
+    assert!(path.insert(1, segment([5., 5., 5.], [6., 5., 5.]), 2.));
+    assert_eq!(path.end_times_raw(), &[0.5, 6.5, 3., 0.]);
+    let before = path.clone();
+    assert!(!path.set_compiled_quirks(false));
+    assert_eq!(path, before);
+    // Giving the last sub-line a duration again allows the switch.
+    assert!(path.set_piece_duration(3, 1.));
+    assert!(path.set_compiled_quirks(false));
+    assert_eq!(path.end_times_raw(), &[0.5, 2.5, 4., 5.]);
+    assert_eq!(path.duration(), 5.);
+}

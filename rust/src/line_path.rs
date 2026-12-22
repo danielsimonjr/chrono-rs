@@ -299,12 +299,21 @@ impl LinePath {
         self.quirks
     }
 
-    /// Select the compiled C++ results listed on [LinePath]. Switching keeps
-    /// the current schedule; only later edits and the measures change.
+    /// Select the compiled C++ results listed on [LinePath]. Switching on
+    /// keeps the current schedule. Switching off rebuilds the end times from
+    /// the durations, so that the documented schedule is sorted again. It
+    /// fails, with the path unchanged, when a compiled edit left a zero
+    /// duration.
     pub fn set_compiled_quirks(&mut self, quirks: bool) -> bool {
         let Some((length, gap)) = Self::measure(&self.pieces, self.closed, quirks) else {
             return false;
         };
+        if !quirks {
+            let Some(ends) = Self::end_times(&self.pieces, 1.) else {
+                return false;
+            };
+            self.ends = ends;
+        }
         (self.quirks, self.length, self.gap) = (quirks, length, gap);
         true
     }

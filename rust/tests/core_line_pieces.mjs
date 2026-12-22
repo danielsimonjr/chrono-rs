@@ -82,10 +82,14 @@ for (const r of kind(3)) {
 }
 
 // Rejections leave the path unchanged.
+const durations0 = p => p.durations().includes(0);
 const before = path.durations();
 assert.throws(() => path.setPieceDuration(0, 0), RangeError);
 assert.throws(() => path.insert(9, seg([0, 0, 0], [1, 1, 1], 1)), RangeError);
 assert.throws(() => path.setCompiledQuirks(1), RangeError);
+// A compiled edit left a zero duration: the documented schedule cannot take it.
+assert.ok(durations0(path));
+assert.throws(() => path.setCompiledQuirks(false), RangeError);
 assert.deepEqual(path.durations(), before);
 await assert.rejects(createLinePath(module, { pieces: [{ type: "arc", degrees: 1 }] }), RangeError);
 await assert.rejects(createLinePath(module, { pieces: [{ type: "arc" }], compiledQuirks: "yes" }), RangeError);
