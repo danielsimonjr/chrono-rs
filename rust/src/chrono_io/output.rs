@@ -12,15 +12,16 @@
 //! from the first call (`ChAssertAlways`) and indexes past its buffers when the
 //! number of components grows; both are refused here.
 //!
-//! Limits keep a database below about 64 MiB of memory, also in WebAssembly: one
-//! write holds at most [MAX_ITEMS] component sets, components, FEA nodes and
-//! channels together and at most [MAX_VIOLATIONS] constraint violations; the
+//! Limits keep a database and one write below 96 MiB of memory, also in WebAssembly
+//! (`tests/output_limits.mjs` measures at most 75 MiB): one write holds at most
+//! [MAX_ITEMS] component sets, components, FEA nodes and channels together (a mesh
+//! of 126 x 126 nodes) and at most [MAX_VIOLATIONS] constraint violations; the
 //! `SERIES` buffers hold at most [MAX_SERIES_VALUES] numbers. A write past a limit
 //! is refused with [OutputError::Size].
 use crate::math::{Quat, Vec3};
 
 /// Most component sets, components, FEA nodes and channels of one write, together.
-pub const MAX_ITEMS: usize = 4096;
+pub const MAX_ITEMS: usize = 16_384;
 /// Most constraint violations of all joints of one write.
 pub const MAX_VIOLATIONS: usize = 65_536;
 /// Most numbers in the `SERIES` buffers, times included (8 MiB).

@@ -3,8 +3,8 @@
 //! with the file text or bytes. JSON `null` reads as NaN. A write document holds at
 //! most [MAX_WRITE_BYTES] bytes and [MAX_WRITE_VALUES] JSON values, checked before it
 //! is parsed, and [MAX_ITEMS] component sets, checked before they are built; the
-//! other limits are those of `chrono_io::output`. The limits admit [MAX_ITEMS]
-//! bodies with 17-digit numbers and [MAX_VIOLATIONS] violations in one document.
+//! other limits are those of `chrono_io::output`. One document holds 4096 bodies or
+//! 16000 FEA nodes with 17-digit numbers, or [MAX_VIOLATIONS] violations.
 use super::geometry::INPUT;
 use crate::chrono_io::output::*;
 use crate::chrono_io::output_ascii::OutputAscii;

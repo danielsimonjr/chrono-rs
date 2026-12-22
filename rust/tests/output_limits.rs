@@ -174,8 +174,10 @@ fn hdf5_frames_file() {
         ..Components::default()
     };
     let shapes: [(Components, Vec<Channel>); 4] = [
-        (Components::default(), channels(MAX_ITEMS - 1, "channel_")),
-        (mesh_nodes((MAX_ITEMS - 1) / 2), Vec::new()),
+        // 4095 channels and 2047 meshes, so that several frames fit: the count is
+        // about twice the bytes of a channel and 3.5 times those of a mesh data set.
+        (Components::default(), channels(4095, "channel_")),
+        (mesh_nodes(2047), Vec::new()),
         (Components::default(), Vec::new()),
         (shaft, channels(1, "c")),
     ];
@@ -197,5 +199,41 @@ fn hdf5_frames_file() {
             "{} bytes in {frame} frames",
             file.len()
         );
+    }
+}
+
+#[test]
+fn large_mesh_in_one_write() {
+    // A mesh of 16000 nodes (a 126 x 126 grid) is written in each format and mode;
+    // MAX_ITEMS bounds the text of one write near 12 MiB (bodies of 13-byte numbers).
+    let mesh = Components {
+        mesh_nodes: vec![MeshNodes {
+            mesh: "grid".into(),
+            nodes: (0..16_000)
+                .map(|i| NodeState {
+                    id: i,
+                    pos: Vec3::new(-1.2345678901234567e-300, 1., 2.),
+                    lin_vel: Vec3::default(),
+                    rot: None,
+                    slope: None,
+                })
+                .collect(),
+        }],
+        ..Components::default()
+    };
+    assert_eq!(MAX_ITEMS, 16_384);
+    for mode in [OutputMode::Frames, OutputMode::Series] {
+        let mut a = OutputAscii::new(mode);
+        let mut h = OutputHdf5::new(mode);
+        for frame in 0..2 {
+            assert_eq!(a.write(frame, 0., &[&mesh], &[]), Ok(()));
+            assert_eq!(h.write(frame, 0., &[&mesh], &[]), Ok(()));
+        }
+        let text = a.finish();
+        match mode {
+            OutputMode::Frames => assert_eq!(text.matches("'grid'").count(), 32_000),
+            OutputMode::Series => assert!(text.contains("Num FEA nodes:  16000\n")),
+        }
+        assert!(h.finish().is_ok());
     }
 }

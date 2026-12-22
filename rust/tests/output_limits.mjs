@@ -36,8 +36,8 @@ const joint = n => ({ joints: [{ id: 1, name: "j", values: Array(12).fill(0), vi
 }
 
 // 4095 bodies and their set, every number printed with 17 digits and an exponent (the
-// widest JSON number), are written in each format and mode: the document limits hold
-// MAX_ITEMS components.
+// widest JSON number), are written in each format and mode, and so is a mesh of 16000
+// nodes: the document limits hold them.
 {
     const w = -1.2345678901234567e-300;
     const frame = [w, w, w, 1, 0, 0, 0, ...Array(12).fill(w)];
@@ -47,6 +47,14 @@ const joint = n => ({ joints: [{ id: 1, name: "j", values: Array(12).fill(0), vi
             const out = await createOutput(module, { format, mode });
             assert.equal(out.write(0, 0, [{ bodies }]), true, `${format} ${mode}`);
             assert.equal(out.write(1, 1, [{ bodies }]), true, `${format} ${mode}`);
+            small();
+        }
+    }
+    const nodes = Array.from({ length: 16000 }, (_, id) => ({ id, values: [w, w, w, w, w, w] }));
+    for (const format of ["ascii", "hdf5"]) {
+        for (const mode of ["frames", "series"]) {
+            const out = await createOutput(module, { format, mode });
+            assert.equal(out.write(0, 0, [{ meshNodes: [{ mesh: "grid", nodes }] }]), true, `${format} ${mode}`);
             small();
         }
     }
@@ -68,11 +76,11 @@ const joint = n => ({ joints: [{ id: 1, name: "j", values: Array(12).fill(0), vi
 for (const format of ["ascii", "hdf5"]) {
     for (const mode of ["frames", "series"]) {
         const out = await createOutput(module, { format, mode });
-        assert.equal(out.write(0, 0, [{}], channels(4095)), true);
+        assert.equal(out.write(0, 0, [{}], channels(16383)), true);
         const before = out.finish();
-        assert.equal(out.write(1, 0, [{}], channels(4096)), false);
-        assert.equal(out.write(1, 0, Array(4097).fill({}), []), false);
-        assert.equal(out.write(1, 0, [joint(65537)], channels(4094)), false);
+        assert.equal(out.write(1, 0, [{}], channels(16384)), false);
+        assert.equal(out.write(1, 0, Array(16385).fill({}), []), false);
+        assert.equal(out.write(1, 0, [joint(65537)], channels(16382)), false);
         assert.deepEqual(out.finish(), before);
         small();
     }

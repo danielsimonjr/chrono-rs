@@ -15472,7 +15472,7 @@ export async function readHdf5(source, bytes, path, { kind = "dataset", compiled
 // meshNodes: [{ mesh, nodes: [{ id, values: [6], rot: [7], slope: [3] }]}] } (a frame is
 // position, quaternion, linear and angular velocity and acceleration; values are SI) and
 // channels [{ name, units, value }]; it returns false, changing nothing, when refused:
-// changed SERIES counts, a non-unit rotation, a document above 8 MiB or 2^19 values, more than 4096 sets,
+// changed SERIES counts, a non-unit rotation, a document above 8 MiB or 2^19 values, more than 16384 sets,
 // components, nodes and channels together, more than 65536 violations, SERIES buffers
 // above 2^20 numbers, or a FRAMES text or file above 16 MiB.
 // finish() gives the file text (ASCII) or bytes (HDF5). compiledQuirks reproduces the C++

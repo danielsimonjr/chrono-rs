@@ -1090,12 +1090,13 @@ is refused, where C++ aborts or reads past its buffers. Run
 `createOutput(source, { format, mode })`, then `write` and `finish`. The
 `exchange-output` tables (two meshes, one unnamed, an unsupported node left
 out, `-0` reactions, three frames) replay through the same writer, byte for
-byte. One write holds at most 4096 component sets, components, nodes and
+byte. One write holds at most 16384 component sets, components, nodes and
 channels and 65536 violations, the `SERIES` buffers at most 2^20 numbers, a
 `FRAMES` text or HDF5 file at most 16 MiB, and a Wasm write document at most
 8 MiB and 2^19 JSON values, counted before it is parsed (enough for 4096 bodies
-with 17-digit numbers); a write past a limit is refused with the database unchanged
-(`tests/output_limits.rs` and `.mjs`, which also read the Wasm memory).
+or 16000 FEA nodes with 17-digit numbers); a write past a limit is refused with
+the database unchanged (`tests/output_limits.rs` and `.mjs`, which also read the
+Wasm memory).
 
 `exchange_povray::PovRay` writes the ChPovRay files: the main script, the
 ini file, the asset file with materials and shapes (spheres, ellipsoids,
