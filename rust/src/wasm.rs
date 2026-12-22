@@ -296,6 +296,7 @@ mod motion_profile;
 mod multicore_contact;
 mod multicore_math;
 mod net;
+mod node_load;
 mod numerical_arm;
 mod nurbs;
 mod nurbs_surface;

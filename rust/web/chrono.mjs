@@ -11827,6 +11827,83 @@ export async function createElementLoads(source) {
     };
 }
 
+// Loads of ChLoadsNodeXYZRot.h on ChNodeFEAxyzrot nodes. A node is { position, rotation: [w, x, y, z], velocity,
+// spin } with the angular velocity `spin` in node axes. Q holds per node the world force, then the torque in the
+// axes of that node or body. forceAbs is ChLoadNodeXYZRotForceAbs after Update(time); its modulation is
+// { kind: "constant" | "ramp" | "sine" | "sineStep", values: [up to 4] } as in loads::Modulation. generalized is
+// ChLoadNodeXYZRot::ComputeQ of a world force and torque. bushing(law, frame, a, b, options) is one bushing of
+// law "spherical", "plastic", "mate" or "generic" between node A and node or body B ({ body: true });
+// evaluate(a, b) is one ComputeQ, which moves a plastic history, and response(a, b) leaves it. Creating a bushing
+// replaces the previous one of this instance. Units: N, N m, m, rad, s.
+export async function createNodeLoads(source) {
+    const wasm = await instantiate(source);
+    const finite = (v, n) => check(Array.isArray(v) && v.length === n && v.every(Number.isFinite));
+    const nodeValues = n => {
+        check(n && typeof n === "object");
+        const { position, rotation, velocity = [0, 0, 0], spin = [0, 0, 0] } = n;
+        [[position, 3], [rotation, 4], [velocity, 3], [spin, 3]].forEach(([v, k]) => finite(v, k));
+        return [...position, ...rotation, ...velocity, ...spin];
+    };
+    const write = values => {
+        const data = Float64Array.from(values);
+        check(data.every(Number.isFinite));
+        writeBytes(wasm, new Uint8Array(data.buffer));
+    };
+    const read = count => geometryResult(wasm, count);
+    const vector = v => (finite(v, 3), v);
+    const modulations = { constant: 0, ramp: 1, sine: 2, sineStep: 3 };
+    const laws = { spherical: 0, plastic: 1, mate: 2, generic: 3 };
+    const zero = Array(3).fill(0);
+    const diagonal = (a, b) => Array.from({ length: 36 }, (_, i) => i % 7 ? 0 : i < 18 ? a[i / 7] : b[i / 7 - 3]);
+    return {
+        forceAbs(node, force, time, { kind = "constant", values = [1] } = {}) {
+            check(Object.hasOwn(modulations, kind) && Array.isArray(values) && values.length <= 4);
+            finite([time], 1);
+            const params = [...values, 0, 0, 0, 0].slice(0, 4);
+            write([...vector(force), modulations[kind], ...params, time, ...nodeValues(node)]);
+            const d = read(wasm.node_load_force());
+            return { q: Array.from(d.slice(0, 6)), force: Array.from(d.slice(6, 9)) };
+        },
+        generalized(node, force, torque) {
+            write([...nodeValues(node), ...vector(force), ...vector(torque)]);
+            return Array.from(read(wasm.node_load_generalized()));
+        },
+        bushing(law, frame, a, b, options = {}) {
+            check(Object.hasOwn(laws, law) && frame && typeof frame === "object");
+            check(options && typeof options === "object" && Object.keys(options).every(k => ["body", "stiffness",
+                "damping", "yield", "rotationalStiffness", "rotationalDamping", "neutralForce", "neutralTorque",
+                "neutralFrame"].includes(k)));
+            const { body = false, stiffness, damping, yield: limit = zero, rotationalStiffness = zero,
+                rotationalDamping = zero, neutralForce = zero, neutralTorque = zero,
+                neutralFrame = { position: zero, rotation: [1, 0, 0, 0] } } = options;
+            check(typeof body === "boolean");
+            const matrices = law === "generic"
+                ? (finite(stiffness, 36), finite(damping, 36), [...stiffness, ...damping])
+                : [...diagonal(vector(stiffness), vector(rotationalStiffness)),
+                    ...diagonal(vector(damping), vector(rotationalDamping))];
+            finite(frame.position, 3);
+            finite(frame.rotation, 4);
+            finite(neutralFrame.position, 3);
+            finite(neutralFrame.rotation, 4);
+            write([laws[law], Number(body), ...frame.position, ...frame.rotation, ...nodeValues(a), ...nodeValues(b),
+                ...matrices, ...vector(limit), ...vector(neutralForce), ...vector(neutralTorque),
+                ...neutralFrame.position, ...neutralFrame.rotation]);
+            check(wasm.node_bushing_create() === 1);
+            const call = (a, b, commit) => {
+                write([...nodeValues(a), ...nodeValues(b)]);
+                const d = read(wasm.node_bushing_evaluate(commit));
+                const list = (i, n) => Array.from(d.slice(i, i + n));
+                return {
+                    q: list(0, 12), force: list(12, 3), torque: list(15, 3), plastic: list(18, 3),
+                    frameA: { position: list(21, 3), rotation: list(24, 4) },
+                    frameB: { position: list(28, 3), rotation: list(31, 4) },
+                };
+            };
+            return { evaluate: (a, b) => call(a, b, 1), response: (a, b) => call(a, b, 0) };
+        },
+    };
+}
+
 // Corotational hexahedra ChElementHexaCorot_8 ("hexa8") and ChElementHexaCorot_20
 // ("hexa20"), with a hexahedron mesh. Each instance holds one element and one
 // mesh; creating another replaces it. Matrices are flat row-major arrays. Units

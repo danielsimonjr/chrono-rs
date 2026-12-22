@@ -133,7 +133,7 @@ test evidence can still have an implementation.
 | [ChLoaderGravity.h](ChLoaderGravity.h.tsv) | 10 | 0 | 0 | 0 |
 | [ChLoaderPressure.h](ChLoaderPressure.h.tsv) | 10 | 0 | 2 | 0 |
 | [ChLoadsBeam.h](ChLoadsBeam.h.tsv) | 19 | 8 | 8 | 8 |
-| [ChLoadsNodeXYZRot.h](ChLoadsNodeXYZRot.h.tsv) | 106 | 106 | 106 | 106 |
+| [ChLoadsNodeXYZRot.h](ChLoadsNodeXYZRot.h.tsv) | 106 | 7 | 41 | 48 |
 | [ChMaterialBeamANCF.h](ChMaterialBeamANCF.h.tsv) | 10 | 0 | 0 | 0 |
 | [ChMaterialHexaANCF.h](ChMaterialHexaANCF.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChMaterialShellANCF.h](ChMaterialShellANCF.h.tsv) | 4 | 0 | 0 | 0 |
@@ -698,7 +698,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 14942 | 4600 | 5429 | 4893 |
+| **All reviewed declarations** | 14942 | 4501 | 5364 | 4835 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

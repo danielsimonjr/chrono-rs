@@ -5,6 +5,7 @@
 use crate::{math::Vec3, tetra::Rayleigh};
 
 mod edge;
+pub mod node_load;
 pub mod polar;
 mod projection;
 #[cfg(target_arch = "wasm32")]

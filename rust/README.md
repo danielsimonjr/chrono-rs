@@ -6268,6 +6268,42 @@ const push = loads.tetraPressure([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], 3
   face whose squared normal overflows (edges above about 1e77 m) is
   rejected where C++ returns NaN.
 
+### Loads on rotating FEA nodes
+
+`fea::node_load` ports ChLoadsNodeXYZRot.h on `ChNodeFEAxyzrot` nodes, whose
+state is `beam::euler::State`: `NodeForce` is `ChLoadNodeXYZRotForceAbs`,
+`node_load` the abstract `ChLoadNodeXYZRot` with a force law, and
+`NodeBushing` the spherical, plastic, mate and generic bushings between two
+nodes (`ChLoadNodeXYZRotNodeXYZRot*`) or between a node and a rigid body
+(`ChLoadNodeXYZRotBody*`). The bushing laws are those of `loads::Bushing`
+(ChLoadsBody.cpp), applied to two rigid frames built from the states.
+
+```js
+import { createNodeLoads } from "./web/chrono.mjs";
+const loads = await createNodeLoads(source);
+const a = { position: [0.6, 0, 0], rotation: [1, 0, 0, 0] };
+const b = { position: [0, 0, 0], rotation: [1, 0, 0, 0] };
+const mount = loads.bushing("plastic", { position: [0, 0, 0], rotation: [1, 0, 0, 0] }, a, b,
+    { stiffness: [100, 80, 60], damping: [1, 2, 3], yield: [3, 4, 5] });
+const { q, force, plastic } = mount.evaluate({ ...a, position: [0.7, 0, 0] }, b);
+```
+
+- `q` holds per node the world force and the torque in node (or body) axes,
+  as `load_Q`. `evaluate` is one `ComputeQ`: a plastic bushing moves its
+  history there, as the C++ class does; `response` leaves it.
+- A plastic law needs positive stiffness and yield force on each axis. The
+  C++ class divides by a zero stiffness when the damping force alone
+  reaches the yield limit; Rust rejects such a law and keeps the bushing.
+- `ComputeQ(nullptr, nullptr)` of `ChLoadNodeXYZRotNodeXYZRot` casts the
+  nodes to `ChBody` (ChLoadsNodeXYZRot.cpp:106) and dereferences the null
+  result: the generator records the crash. Rust always takes the states.
+- [fea_node_loads.rs](tests/fea_node_loads.rs) and
+  [fea_node_loads.mjs](tests/fea_node_loads.mjs) replay 264 compiled
+  `ComputeQ` calls: two modulated forces, a force law, and the four laws on
+  node pairs and on a node and a body, with relative rotations across pi,
+  negated quaternions and yield on both signs of each axis. The largest
+  error is below 1e-11.
+
 ### Corotational ten-node tetrahedron
 
 `createCorotationalTetra10` wraps `ChElementTetraCorot_10` with its
