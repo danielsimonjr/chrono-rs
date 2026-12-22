@@ -5,6 +5,7 @@ use chrono_rs::{
     math::{Quat, Vec3},
     physics::{Body, Error, Nsc, StepFailure, System},
     shaft::{checkpoint::Train, Shaft},
+    timestepper::{ExplicitStepper, Projection},
 };
 
 const DT: f64 = 0.01;
@@ -131,6 +132,45 @@ fn the_cause_survives_the_dropped_copy_of_a_coupled_step() {
     links.links[0] = link;
     links.step(&mut world, &mut train, DT).unwrap();
     assert_eq!(world.step_failure(), None);
+}
+
+/// These steps have no named cause, so they must not show the one of an earlier step. A step that returns an error of another
+/// kind clears it too.
+#[test]
+fn other_steps_clear_the_cause() {
+    type Step = fn(&mut System, f64) -> bool;
+    let steps: [(&str, Step); 5] = [
+        ("explicit", |w, dt| {
+            w.step_explicit(dt, ExplicitStepper::default()).is_ok()
+        }),
+        ("projected", |w, dt| {
+            let projection = Projection::default();
+            w.step_projected(dt, ExplicitStepper::default(), projection)
+                .is_ok()
+        }),
+        ("implicit hydraulics", |w, dt| {
+            w.step_implicit_hydraulics(dt, 20, 1e-9).is_ok()
+        }),
+        ("linearized hydraulics", |w, dt| {
+            w.step_linearized_hydraulics(dt).is_ok()
+        }),
+        ("ordinary", |w, dt| w.step(dt).is_ok()),
+    ];
+    for (name, step) in steps {
+        for dt in [DT, f64::NAN] {
+            let mut world = pair();
+            contradiction(&mut world);
+            fails(&mut world, StepFailure::NoSolution);
+            world.joints.clear();
+            let passed = step(&mut world, dt);
+            assert!(!passed || dt == DT, "{name}: a step of NaN passed");
+            assert_eq!(
+                world.step_failure(),
+                None,
+                "{name}, dt {dt}, passed {passed}"
+            );
+        }
+    }
 }
 
 #[test]

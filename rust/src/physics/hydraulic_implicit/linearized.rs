@@ -363,6 +363,7 @@ impl System {
         markers: Option<&HydraulicMarkers>,
         commands: Option<&[f64]>,
     ) -> Result<(), Error> {
+        self.step_failure = None;
         let time = self.time + dt;
         if !time.is_finite() || time <= self.time {
             return Err(Error::InvalidStep);
