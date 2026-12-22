@@ -1,0 +1,114 @@
+# GPU kernels from one WGSL source
+
+`chrono_gpu` runs Chrono kernels on native GPUs. It uses `wgpu`, the open-source WebGPU implementation, with Vulkan, Direct3D 12 and Metal. The browser modules in `rust/web` run the same WGSL with WebGPU. CUDA, OptiX and hand-written Vulkan are not necessary.
+
+| Kernel | Shader | Native | Browser | CPU reference |
+| --- | --- | --- | --- | --- |
+| Rectangular matrix products | `shaders/matrix.wgsl` | `chrono_gpu::matrix::rectangular` | `rust/web/matrix-gpu.mjs` | `chrono_rs::multicore_math::Rectangular` |
+| Granular dynamics | `shaders/dem.wgsl` | `chrono_gpu::dem::Dem` | `rust/web/dem-gpu.mjs` | `chrono_rs::dem::Dem` |
+
+```rust,no_run
+use chrono_gpu::{dem::Dem, Gpu, Options};
+use chrono_rs::math::Vec3;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let corner = Vec3::new(1., 1., 1.);
+    let mut grains = chrono_rs::dem::Dem::new(
+        0.05, 0.1, 10000., 20., -9.81 * Vec3::Z, -corner, corner,
+    ).ok_or("invalid solver")?;
+    grains.add_particle(Vec3::new(0., 0., -0.95), Vec3::ZERO).ok_or("invalid grain")?;
+
+    let gpu = Gpu::new(Options::default())?;
+    let mut grains = Dem::new(&gpu, grains)?;
+    grains.run(0.0001, 100)?;
+    println!("{:?} N on the floor", grains.state()?.wall_forces()[4]);
+    Ok(())
+}
+```
+
+The crate has its own workspace and lock file. The root workspace has no third-party packages and builds offline. The Rust version must support `wgpu` 31.
+
+## Parts of a kernel
+
+- **Shader:** `shaders/<name>.wgsl` is the only copy that you edit. Rust includes it with `include_str!`. `shaders.mjs` copies it to `rust/web/<name>-shader.mjs`.
+- **Host half:** input checks, packing and the update from the readback belong in `chrono_rs`. The browser calls this code through Wasm. For the granular solver see `rust/src/dem/device.rs`.
+- **Drivers:** the Rust module and the JavaScript module allocate buffers, record commands and read the result. They contain no solver option, validation rule or layout constant.
+
+## Add a kernel
+
+1. Write `shaders/<name>.wgsl`. Give the source file of the reference algorithm in a comment.
+2. Run `node shaders.mjs --write`. Commit the generated module with the shader.
+3. Put the host half in `chrono_rs` and add its unit tests there.
+4. Add `src/<name>.rs`. Get pipelines from `Gpu::pipeline`, buffers from `Gpu::buffer` and results from `Gpu::read`. `Gpu` returns each validation error as an `Error`.
+5. Add the driver in `rust/web`. Import the shader from the generated module.
+6. Compare the native result with the CPU in `tests/<name>.rs`. State the tolerance and its reason.
+7. Add the browser comparison to a test that the `browser` job of the workflow runs.
+8. Add the generated module and the driver to `rust/package.sh`, `rust/tests/runtime.mjs` and `rust/README.md`.
+
+## Buffer layout
+
+- WebGPU buffers are little-endian. `f32_to_bytes` and `f32_from_bytes` in `chrono_rs::math` convert them.
+- `vec3<f32>` has a size of 12 bytes and an alignment of 16 bytes. Use `vec4<f32>` in storage arrays and put a scalar in the fourth component.
+- In a uniform buffer, the stride of an array and the offset of a nested structure are multiples of 16 bytes.
+- Buffer sizes and copy offsets are multiples of 4 bytes. The offset of a storage or uniform binding is a multiple of 256 bytes. The present kernels bind whole buffers and pass offsets as parameters.
+- An integer in an f32 parameter is exact up to 2²⁴.
+- An automatic pipeline layout contains only the bindings that the entry point uses. Bind only these.
+
+## Guaranteed limits
+
+The device always gets the default WebGPU limits, also when the adapter has more. A kernel that runs here thus fits each browser with a core WebGPU adapter.
+
+| Limit | Value |
+| --- | ---: |
+| Bind groups | 4 |
+| Storage buffers per shader stage | 8 |
+| Uniform buffers per shader stage | 12 |
+| Storage buffer binding | 128 MiB |
+| Uniform buffer binding | 64 KiB |
+| Buffer | 256 MiB |
+| Workgroup storage | 16 KiB |
+| Invocations per workgroup | 256 |
+| Workgroup size in X and Y | 256 |
+| Workgroup size in Z | 64 |
+| Workgroups per dimension | 65,535 |
+
+WebGPU compatibility mode permits less: 128 invocations per workgroup and 16 KiB per uniform binding.
+
+An operating system can reset a GPU that works on one submission for some seconds. Divide long work into several submissions. `Layout::chunk` sets this division for the granular solver.
+
+Direct3D 12 can compile through FXC. FXC rejects a write to a local vector through a variable index. Write the whole vector as an alternative.
+
+## Tests
+
+Run the native tests in this directory:
+
+```sh
+node shaders.mjs
+cargo test --locked -- --nocapture
+```
+
+| Variable | Values |
+| --- | --- |
+| `CHRONO_GPU_ADAPTER` | `any`, `low-power`, `high-performance` or `software` |
+| `WGPU_BACKEND` | `vulkan`, `dx12` or `metal` |
+| `CHRONO_GPU_REQUIRED` | `1` makes a missing adapter a failure |
+
+A test prints a reason and skips only when no adapter exists. The `gpu` job of the workflow sets `CHRONO_GPU_REQUIRED=1`. It uses Mesa lavapipe on Linux, WARP on Windows and Metal on macOS. A software adapter needs no window, display server or GPU.
+
+Run the browser comparison from the root of the repository with Playwright and Chromium:
+
+```sh
+node rust/tests/webgpu.cjs dist
+```
+
+It uses SwiftShader. Set `HARDWARE=1` to use the GPU. `node rust/gpu/tests/dem-browser.cjs dist` records the browser results that the native tests compare in `tests/dem-browser.csv`.
+
+## Precision and determinism
+
+- The kernels calculate in f32. Compare them with the f64 reference through a tolerance, never through equal bits.
+- WGSL rounds `+`, `-` and `*` correctly. Division has an error of up to 2.5 units in the last place. The accuracy of `sqrt` and other functions is also limited.
+- A compiler can reorder or fuse operations. Two adapters, two drivers or two backends can thus give different last bits. Contact dynamics increases such differences with time.
+- A device can flush subnormal numbers to zero. Reject positive inputs below the smallest normal f32.
+- A shader can assume that no overflow, infinity or NaN occurs. A check in the shader is not sufficient. Check the readback on the host.
+- The order of invocations is not specified. Do not add floats from several invocations through shared memory. The granular solver returns the load of each grain, and the host adds the loads in a fixed order in f64.
+- Equal input on one adapter with one driver normally gives equal bits, but WebGPU does not guarantee it.

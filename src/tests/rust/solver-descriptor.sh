@@ -173,9 +173,9 @@ directory=Path(sys.argv[1])
 for system in range(6):
     for base in [0,1]:
         for i,name in enumerate(["H","Cq","E","f","b","Z","rhs","spmv_Z","spmv_rhs"]):
-            data=(directory/f"{system}_{base}_{name}.dat").read_bytes()
+            data=(directory/f"{system}_{base}_{name}.dat").read_bytes().replace(b"\r\n",b"\n")
             print(system,base,i,*data,sep=",")
-print(0,0,9,*(directory/"descriptor.json").read_bytes(),sep=",")
+print(0,0,9,*(directory/"descriptor.json").read_bytes().replace(b"\r\n",b"\n"),sep=",")
 PYDUMP
 if [[ -n ${3:-} ]]; then
     node "$(dirname "$0")/../../../rust/tests/solver_descriptor.mjs" "$3" "$out/cpp.csv" "$out/dump.csv"

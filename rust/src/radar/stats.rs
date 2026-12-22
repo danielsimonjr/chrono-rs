@@ -1,32 +1,10 @@
 use super::{Cluster, Point, Return};
-use crate::math::Vec3;
+use crate::math::{sum::Neumaier, Vec3};
 
-#[derive(Default)]
-struct Sum {
-    value: f64,
-    correction: f64,
-}
-
-impl Sum {
-    // Neumaier summation preserves a small contribution between large
-    // opposing coordinates or velocities.
-    fn add(&mut self, x: f64) {
-        let next = self.value + x;
-        self.correction += if self.value.abs() >= x.abs() {
-            (self.value - next) + x
-        } else {
-            (x - next) + self.value
-        };
-        self.value = next;
-    }
-
-    fn total(&self) -> f64 {
-        self.value + self.correction
-    }
-}
-
+// Neumaier summation preserves a small contribution between large
+// opposing coordinates or velocities.
 fn mean(values: impl Iterator<Item = f64> + Clone, count: usize) -> f64 {
-    let mut sum = Sum::default();
+    let mut sum = Neumaier::default();
     for x in values.clone() {
         sum.add(x);
     }
@@ -36,7 +14,7 @@ fn mean(values: impl Iterator<Item = f64> + Clone, count: usize) -> f64 {
     // A finite mean can have an unrepresentable sum. Retry in units of
     // a power of two to leave headroom without rounding normal inputs.
     let scale = 2. * count.next_power_of_two() as f64;
-    let mut scaled = Sum::default();
+    let mut scaled = Neumaier::default();
     for x in values {
         scaled.add(x / scale);
     }
@@ -70,7 +48,7 @@ pub(super) fn summarize(returns: &[Return], points: &[Point]) -> Option<Vec<Clus
         let members = std::iter::successors(Some(head), |&i| next.get(i).copied())
             .map_while(|i| points.get(i));
         let mut count = 0;
-        let mut amplitude = Sum::default();
+        let mut amplitude = Neumaier::default();
         for p in members.clone() {
             count += 1;
             amplitude.add(returns.get(p.ray)?.rcs);

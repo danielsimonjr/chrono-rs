@@ -1,0 +1,8 @@
+name	line	rust	js	evidence
+~ChTrackAssemblySegmented()	40	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
+EnableTrackBendingStiffness(	45	missing	missing	missing — Body, joint and force creation need physics::System links with the bodies of the assembly.
+GetTorqueFunctor()	49	rust/src/driveline/track/band.rs BendingSpring::torque	trackBendingTorque()	rust/tests/track_band.rs + rust/tests/track_band.mjs — The torque of the functor. Chrono maps an angle below -pi to the opposite angle; the Rust function wraps it by 2 pi as the comment of Chrono says.
+GetBushingData()	53	rust/src/driveline/track/description.rs TrackAssemblyDescription::from_json	trackAssembly().numbers	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — The bushing data of a pin assembly. A band assembly has none.
+TrackBendingFunctor(	59	rust/src/driveline/track/band.rs BendingSpring	trackBendingTorque()	rust/tests/track_band.rs + rust/tests/track_band.mjs — Stiffness, damping and preload.
+evaluate(	60	rust/src/driveline/track/band.rs BendingSpring::torque	trackBendingTorque()	rust/tests/track_band.rs + rust/tests/track_band.mjs — 336 evaluations of the real functor at angles between -7 and 7 rad. The rows below -pi differ from Rust by design.
+ChTrackAssemblySegmented(	72	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.

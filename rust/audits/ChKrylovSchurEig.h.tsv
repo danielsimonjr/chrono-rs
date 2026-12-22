@@ -1,0 +1,22 @@
+name	line	rust	js	evidence
+virtual ~Operator()	51	missing	missing	missing — Rust drops an operator with its owner.
+Apply(const ChVectorDynamic<std::complex<double>>& x, ChVectorDynamic<std::complex<double>>& y) = 0	55	rust/src/modal_eigen/krylov_schur.rs Operator::apply	missing	rust/tests/modal_krylov.rs + rust/tests/modal_krylov.mjs — A trait returning the product. Operators are internal to the search.
+ShiftInvertOperator(const ChSparseMatrix& As, const ChSparseMatrix& Bs, ...)	66	missing	missing	missing — The generic (A, B) shift-and-invert operator is not ported.
+Apply(const ChVectorDynamic<std::complex<double>>& x, ChVectorDynamic<std::complex<double>>& y) override	73	missing	missing	missing — Belongs to the generic (A, B) operator.
+ConstrainedSystem(const std::vector<std::pair<std::complex<double>, const ChSparseMatrix*>>& terms, ...)	87	rust/src/modal_eigen/krylov_schur.rs ConstrainedSystem::new	missing	rust/tests/modal_krylov.rs + rust/tests/modal_krylov.mjs — Portable complex LU (ComplexLu) in place of the pluggable ChDirectSolverLScomplex.
+Solve(const ChVectorDynamic<std::complex<double>>& f)	93	rust/src/modal_eigen/krylov_schur.rs ConstrainedSystem::solve	missing	rust/tests/modal_krylov.rs + rust/tests/modal_krylov.mjs
+GetPositions()	96	rust/src/modal_eigen/krylov_schur.rs ConstrainedSystem::positions	missing	rust/tests/modal_krylov.rs + rust/tests/modal_krylov.mjs
+GetMultipliers()	99	rust/src/modal_eigen/krylov_schur.rs ConstrainedSystem::multipliers	missing	rust/tests/modal_krylov.rs + rust/tests/modal_krylov.mjs — Multipliers scale with the constraint factor.
+ConstrainedShiftInvertOperator(const ChSparseMatrix& M, ...)	117	rust/src/modal_eigen/krylov_schur.rs ConstrainedShiftInvertOperator::new	missing	rust/tests/modal_krylov.rs + rust/tests/modal_krylov.mjs
+Apply(const ChVectorDynamic<std::complex<double>>& x, ChVectorDynamic<std::complex<double>>& y) override	125	rust/src/modal_eigen/krylov_schur.rs ConstrainedShiftInvertOperator::apply	missing	rust/tests/modal_krylov.rs + rust/tests/modal_krylov.mjs
+GetMultipliers(std::complex<double> lambda, const ChVectorDynamic<std::complex<double>>& u)	128	rust/src/modal_eigen/krylov_schur.rs ConstrainedShiftInvertOperator::multipliers	missing	rust/tests/modal_krylov.rs + rust/tests/modal_krylov.mjs
+ChKrylovSchurEig()	174	rust/src/modal_eigen/krylov_schur.rs KrylovSchur::default	missing	rust/tests/modal_krylov.rs + rust/tests/modal_krylov.mjs — Defaults: 500 iterations, tolerance 1e-6.
+SetMaxIterations(int max_iterations)	178	rust/src/modal_eigen/krylov_schur.rs KrylovSchur::max_iterations	createModalEigen.undampedModes({maxIterations})	rust/tests/modal_krylov.rs + rust/tests/modal_krylov.mjs
+SetTolerance(double tolerance)	181	rust/src/modal_eigen/krylov_schur.rs KrylovSchur::tolerance	createModalEigen.undampedModes({tolerance})	rust/tests/modal_krylov.rs + rust/tests/modal_krylov.mjs — Relative to each eigenvalue; the replay uses 1e-10 and 1e-6.
+SetInvariantSubspace(const ChMatrixDynamic<std::complex<double>>& S)	186	rust/src/modal_eigen/krylov_schur.rs KrylovSchur::invariant_subspace	missing	rust/tests/modal_krylov.rs + rust/tests/modal_krylov.mjs — The rigid-body modes of the search.
+Solve(Operator& op, const ChVectorDynamic<std::complex<double>>& v0, int num_eigs, int subspace_size, ChMatrixDynamic<std::complex<double>>& eigvects, ChVectorDynamic<std::complex<double>>& eigvals)	194	rust/src/modal_eigen/krylov_schur.rs KrylovSchur::solve	missing	missing — Exercised only through the wanted-magnitude overload.
+Solve(Operator& op, ..., const WantedMagnitude& wanted, ...)	208	rust/src/modal_eigen/krylov_schur.rs KrylovSchur::solve_wanted	missing	rust/tests/modal_krylov.rs + rust/tests/modal_krylov.mjs — Restarts, locking, the search for copies of repeated eigenvalues and the start vectors follow the C++ code. Iterates differ, so the replay compares converged quantities.
+GetNumConverged()	218	missing	missing	missing — The length of the returned eigenvalue list.
+GetNumIterations()	221	rust/src/modal_eigen/krylov_schur.rs KrylovSchur::num_iterations	missing	missing — Diagnostic count, not compared.
+GetCompleteMagnitude()	226	rust/src/modal_eigen/krylov_schur.rs KrylovSchur::complete_magnitude	missing	missing — Diagnostic, not compared.
+GetNumMissed()	230	rust/src/modal_eigen/krylov_schur.rs KrylovSchur::num_missed	missing	missing — Diagnostic, not compared.

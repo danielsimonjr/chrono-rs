@@ -1,0 +1,194 @@
+//! CDR (XCDR1, little endian) with the 4-byte encapsulation header, as in
+//! `core/ChROSCdr`. Alignment counts from the first byte after the header.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CdrError {
+    /// The data ends inside a value.
+    Short,
+    /// The encapsulation header is not CDR little endian.
+    Encapsulation,
+    /// A string with a NUL inside, without its NUL, or that is not UTF-8.
+    String,
+    /// A length that cannot fit the data or the length field.
+    Length,
+}
+
+const ENCAPSULATION: [u8; 4] = [0, 1, 0, 0];
+
+/// Appends values to a buffer that starts with the encapsulation header.
+#[derive(Debug, Clone)]
+pub struct CdrWriter {
+    out: Vec<u8>,
+}
+
+impl Default for CdrWriter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CdrWriter {
+    pub fn new() -> Self {
+        Self {
+            out: ENCAPSULATION.to_vec(),
+        }
+    }
+
+    pub fn align(&mut self, alignment: usize) {
+        let padded = (self.out.len() - 4).next_multiple_of(alignment) + 4;
+        self.out.resize(padded, 0);
+    }
+
+    fn scalar<const N: usize>(&mut self, bytes: [u8; N]) {
+        self.align(N);
+        self.out.extend(bytes);
+    }
+
+    pub fn bool(&mut self, v: bool) {
+        self.out.push(u8::from(v));
+    }
+    pub fn u8(&mut self, v: u8) {
+        self.out.push(v);
+    }
+    pub fn i8(&mut self, v: i8) {
+        self.out.push(v as u8);
+    }
+    pub fn u16(&mut self, v: u16) {
+        self.scalar(v.to_le_bytes());
+    }
+    pub fn i16(&mut self, v: i16) {
+        self.scalar(v.to_le_bytes());
+    }
+    pub fn u32(&mut self, v: u32) {
+        self.scalar(v.to_le_bytes());
+    }
+    pub fn i32(&mut self, v: i32) {
+        self.scalar(v.to_le_bytes());
+    }
+    pub fn u64(&mut self, v: u64) {
+        self.scalar(v.to_le_bytes());
+    }
+    pub fn i64(&mut self, v: i64) {
+        self.scalar(v.to_le_bytes());
+    }
+    pub fn f32(&mut self, v: f32) {
+        self.scalar(v.to_le_bytes());
+    }
+    pub fn f64(&mut self, v: f64) {
+        self.scalar(v.to_le_bytes());
+    }
+
+    /// Length (with the NUL), the bytes and the NUL. A NUL inside is refused.
+    pub fn string(&mut self, v: &str) -> Result<(), CdrError> {
+        if v.contains('\0') {
+            return Err(CdrError::String);
+        }
+        let length = u32::try_from(v.len() + 1).map_err(|_| CdrError::Length)?;
+        self.u32(length);
+        self.out.extend(v.as_bytes());
+        self.out.push(0);
+        Ok(())
+    }
+
+    /// Raw bytes with no alignment and no length.
+    pub fn bytes(&mut self, v: &[u8]) {
+        self.out.extend(v);
+    }
+
+    pub fn finish(self) -> Vec<u8> {
+        self.out
+    }
+}
+
+/// Reads values with bounds checks.
+#[derive(Debug, Clone)]
+pub struct CdrReader<'a> {
+    data: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> CdrReader<'a> {
+    pub fn new(data: &'a [u8]) -> Result<Self, CdrError> {
+        if data.len() < 4 {
+            return Err(CdrError::Short);
+        }
+        if data[..2] != ENCAPSULATION[..2] {
+            return Err(CdrError::Encapsulation);
+        }
+        Ok(Self { data, pos: 4 })
+    }
+
+    pub fn remaining(&self) -> usize {
+        self.data.len() - self.pos
+    }
+
+    pub fn align(&mut self, alignment: usize) -> Result<(), CdrError> {
+        let target = (self.pos - 4).next_multiple_of(alignment) + 4;
+        if target > self.data.len() {
+            return Err(CdrError::Short);
+        }
+        self.pos = target;
+        Ok(())
+    }
+
+    pub fn take(&mut self, n: usize) -> Result<&'a [u8], CdrError> {
+        let end = self.pos.checked_add(n).ok_or(CdrError::Length)?;
+        let slice = self.data.get(self.pos..end).ok_or(CdrError::Short)?;
+        self.pos = end;
+        Ok(slice)
+    }
+
+    fn scalar<const N: usize>(&mut self) -> Result<[u8; N], CdrError> {
+        self.align(N)?;
+        let mut out = [0u8; N];
+        out.copy_from_slice(self.take(N)?);
+        Ok(out)
+    }
+
+    pub fn bool(&mut self) -> Result<bool, CdrError> {
+        Ok(self.take(1)?[0] != 0)
+    }
+    pub fn u8(&mut self) -> Result<u8, CdrError> {
+        Ok(self.take(1)?[0])
+    }
+    pub fn i8(&mut self) -> Result<i8, CdrError> {
+        Ok(self.take(1)?[0] as i8)
+    }
+    pub fn u16(&mut self) -> Result<u16, CdrError> {
+        Ok(u16::from_le_bytes(self.scalar()?))
+    }
+    pub fn i16(&mut self) -> Result<i16, CdrError> {
+        Ok(i16::from_le_bytes(self.scalar()?))
+    }
+    pub fn u32(&mut self) -> Result<u32, CdrError> {
+        Ok(u32::from_le_bytes(self.scalar()?))
+    }
+    pub fn i32(&mut self) -> Result<i32, CdrError> {
+        Ok(i32::from_le_bytes(self.scalar()?))
+    }
+    pub fn u64(&mut self) -> Result<u64, CdrError> {
+        Ok(u64::from_le_bytes(self.scalar()?))
+    }
+    pub fn i64(&mut self) -> Result<i64, CdrError> {
+        Ok(i64::from_le_bytes(self.scalar()?))
+    }
+    pub fn f32(&mut self) -> Result<f32, CdrError> {
+        Ok(f32::from_le_bytes(self.scalar()?))
+    }
+    pub fn f64(&mut self) -> Result<f64, CdrError> {
+        Ok(f64::from_le_bytes(self.scalar()?))
+    }
+
+    pub fn string(&mut self) -> Result<String, CdrError> {
+        let length = self.u32()? as usize;
+        if length == 0 {
+            return Err(CdrError::String);
+        }
+        let bytes = self.take(length)?;
+        let (nul, text) = bytes.split_last().ok_or(CdrError::String)?;
+        if *nul != 0 || text.contains(&0) {
+            return Err(CdrError::String);
+        }
+        String::from_utf8(text.to_vec()).map_err(|_| CdrError::String)
+    }
+}

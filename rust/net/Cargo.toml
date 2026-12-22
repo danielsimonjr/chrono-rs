@@ -1,0 +1,17 @@
+[package]
+name = "chrono_net"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+description = "Native WebRTC data-channel link for the chrono_rs network groups"
+license-file = "../LICENSES.md"
+publish = false
+
+[dependencies]
+chrono_rs = { path = ".." }
+# Pure Rust DTLS, SCTP and ICE. The default features (aws-lc-rs, examples) are off:
+# they need a C toolchain and a web server that this crate does not use.
+str0m = { version = "=0.26.0", default-features = false, features = ["rust-crypto"] }
+
+# This crate is its own workspace, so the workspace of chrono_rs never builds it.
+[workspace]

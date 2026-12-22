@@ -113,11 +113,6 @@ pub extern "C" fn sparsity_paste(
 }
 
 #[no_mangle]
-pub extern "C" fn sparsity_stream(one_indexed: u32) -> i32 {
-    sparsity_stream_precision(one_indexed, 6)
-}
-
-#[no_mangle]
 pub extern "C" fn sparsity_stream_precision(one_indexed: u32, precision: usize) -> i32 {
     if one_indexed > 1 || precision > 17 {
         return -1;

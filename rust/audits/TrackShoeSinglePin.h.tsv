@@ -1,0 +1,15 @@
+name	line	rust	js	evidence
+TrackShoeSinglePin(filename)	37	rust/src/driveline/track/shoe.rs SinglePinShoe::from_json	trackShoe()	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Reads the file text. File input is the caller's job. Compared with the real file constructor on four description files.
+TrackShoeSinglePin(document)	38	rust/src/driveline/track/shoe.rs SinglePinShoe::from_json	trackShoe()	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Reads the shoe, guide pin, cylinder, material and shape sections. The visualisation section is not read.
+~TrackShoeSinglePin()	39	missing	missing	missing — C++ subsystem ownership and destruction have no standalone object in the value API.
+GetType()	41	rust/src/driveline/track/shoe.rs SinglePinShoe	trackShoe().template	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — A single-pin shoe always has a central guide pin.
+GetHeight()	44	rust/src/driveline/track/shoe.rs SinglePinShoe::height	trackShoe().height	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Read from the JSON description.
+GetPitch()	47	rust/src/driveline/track/shoe.rs SinglePinShoe::pitch	trackShoe().pitch	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Read from the JSON description.
+GetShoeMass()	50	rust/src/driveline/track/shoe.rs SinglePinShoe::mass	trackShoe().mass	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Read from the JSON description.
+GetShoeInertia()	52	rust/src/driveline/track/shoe.rs SinglePinShoe::inertia	trackShoe().inertia	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Read from the JSON description.
+GetFrontCylinderLoc()	55	rust/src/driveline/track/shoe.rs SinglePinShoe::front_offset	trackShoe().numbers	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Read from the JSON description.
+GetRearCylinderLoc()	57	rust/src/driveline/track/shoe.rs SinglePinShoe::rear_offset	trackShoe().numbers	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Read from the JSON description.
+GetCylinderRadius()	59	rust/src/driveline/track/shoe.rs SinglePinShoe::cylinder_radius	trackShoe().cylinderRadius	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Read from the JSON description.
+GetLateralContactPoint()	62	rust/src/driveline/track/shoe.rs SinglePinShoe::guide_pin	trackShoe().guidePin	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Read from the JSON description.
+GetGroundContactGeometry()	65	rust/src/driveline/track/shoe.rs ShoeContact::ground_shapes	trackShoe().numbers	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — The shapes with the ground flag, with their material indices. The ground flag of every shape is compared with the real object.
+Create()	68	rust/src/driveline/track/shoe.rs SinglePinShoe::from_json	trackShoe()	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Rejects a wrong template, missing sections, nonpositive height, pitch, mass or inertia, an unknown shape type, a material index out of range and a bad rotation or box size.

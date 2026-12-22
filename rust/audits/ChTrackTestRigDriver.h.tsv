@@ -1,0 +1,16 @@
+name	line	rust	js	evidence
+ChTrackTestRigDriver()	38	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
+~ChTrackTestRigDriver()	40	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
+GetDisplacement(	43	rust/src/driveline/track/test_rig.rs RigInputs::displacement	trackRigData().displacement	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — One value for each post after each call of Synchronize.
+GetDisplacementSpeed(	46	rust/src/driveline/track/test_rig.rs RigInputs::speed	trackRigData().speed	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — One value for each post after each call of Synchronize.
+GetThrottle()	49	rust/src/driveline/track/test_rig.rs RigInputs::throttle	trackRigData().throttle	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — The value after each call of Synchronize.
+Started()	53	rust/src/driveline/track/test_rig.rs RigInputs::started	trackRigData().started	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — Compared in every row: the time of the last call is past the delay.
+Ended()	56	rust/src/driveline/track/test_rig.rs RigInputs::ended	trackRigData().ended	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — Compared in every row, for both drivers.
+SetDisplacement(	60	missing	missing	missing — No driver of the two ported classes calls it.
+SetThrottle(	63	missing	missing	missing — No driver of the two ported classes calls it.
+Initialize(	66	rust/src/driveline/track/test_rig.rs TestRigDataDriver::from_text	trackRigData()	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — The posts and their locations are arguments of the Rust constructors.
+Synchronize(	69	rust/src/driveline/track/test_rig.rs TestRigDataDriver::synchronize	trackRigData()	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — Called once for each row of the fixture.
+LogInit(	72	missing	missing	missing — The driver log file is not ported: file output is the caller's job.
+Log(	75	missing	missing	missing — The driver log file is not ported: file output is the caller's job.
+SetTimeDelay(	79	rust/src/driveline/track/test_rig.rs TestRigDataDriver::delay	trackRigData()	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — The delay is an argument of the Rust constructors.
+GetInfoMessage()	82	missing	missing	missing — Text for the user interface of the rig.

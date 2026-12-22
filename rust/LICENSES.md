@@ -7,6 +7,9 @@ the following components carry additional or separate terms.
   includes work derived from [libccd](libccd-LICENSE).
 * The vertical potential-flow implementation incorporates work under the
   [SEA-Stack license](seastack-LICENSE).
+* The separate crate [net](net) (`chrono_net`, native WebRTC) depends on `str0m`
+  and the packages that Cargo resolves for it. They are not part of `chrono_rs`.
+  [net/LICENSES.md](net/LICENSES.md) lists every package with its licence.
 * [ordered.rs](src/linear/ordered.rs) adapts Eigen sparse QR and COLAMD
   under the [Mozilla Public License 2.0](MPL-2.0.txt) and the University
   of Florida notice in that source file. Keep the notices and make the

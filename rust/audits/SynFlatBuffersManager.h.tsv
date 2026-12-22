@@ -1,0 +1,16 @@
+name	line	rust	js	evidence
+typedef std::vector<flatbuffers::Offset<SynFlatBuffers::Message>> SynFlatBufferMessageList	33	missing	missing	missing — encode_buffer keeps its offsets in a local list. The list is not public.
+class SynAgentMessage	34	missing	missing	missing — A forward declaration of a class that no header defines. Nothing uses it.
+class SYN_API SynFlatBuffersManager	40	rust/src/synchrono/messages.rs encode_buffer + rust/src/synchrono/messages.rs decode_buffer	createSynMessages	rust/tests/synchrono_messages.rs + rust/tests/synchrono_messages.mjs — Two free functions replace the class. Rust keeps no builder or message list between calls.
+SynFlatBuffersManager(int msg_length = 1024)	44	rust/src/synchrono/messages.rs encode_buffer	createSynMessages.encode	rust/tests/synchrono_messages.rs + rust/tests/synchrono_messages.mjs — No manager object. The C++ constructor finishes an empty buffer first, which leaves dead bytes in the first packet. Rust does not write them (deadbytes_first_buffer).
+~SynFlatBuffersManager()	48	missing	missing	missing — There is no manager. Rust drops the value automatically.
+ProcessBuffer(std::vector<uint8_t>& data, SynMessageList& messages)	54	rust/src/synchrono/messages.rs decode_buffer	createSynMessages.decode	rust/tests/synchrono_messages.rs + rust/tests/synchrono_messages.mjs — Returns a new list instead of appending to one. Rejects a truncated buffer and a buffer over 2 MiB, where C++ trusts the buffer.
+AddMessage(std::shared_ptr<SynMessage> message)	59	rust/src/synchrono/messages.rs encode_buffer	createSynMessages.encode	rust/tests/synchrono_messages.rs + rust/tests/synchrono_messages.mjs — encode_buffer takes the whole list in one call. There is no incremental add.
+Finish(bool size_prefixed = true)	67	rust/src/synchrono/messages.rs encode_buffer	createSynMessages.encode	rust/tests/synchrono_messages.rs + rust/tests/synchrono_messages.mjs — Always writes the size prefix. Finish(false) has no counterpart. The result is at most 2 MiB.
+Reset()	71	missing	missing	missing — Each encode_buffer call starts with a new builder. Nothing needs a reset.
+ToMessageBuffer()	76	missing	missing	missing — encode_buffer returns an owned Vec<u8>. No stored builder exists to copy from.
+GetBuilder()	83	missing	missing	missing — The Rust Builder in fb.rs is private to the crate. encode_buffer owns one for each call.
+GetMessages()	88	missing	missing	missing — The manager keeps no message list. decode_buffer returns the list.
+GetFlatBufferMessageList()	93	missing	missing	missing — encode_buffer keeps its offsets local.
+GetSize()	102	missing	missing	missing — encode_buffer returns an owned Vec<u8>. Use its length.
+GetBufferPointer()	107	missing	missing	missing — encode_buffer returns an owned Vec<u8>. Use its slice.

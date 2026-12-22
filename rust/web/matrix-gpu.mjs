@@ -1,46 +1,8 @@
-// Optional f32 compute path for compact Chrono Mat32 records. Use storage
-// arrays, since a WGSL array of vec3 would introduce a fourth lane.
-const products = [
-    `let v = a0 * b[2*i] + a1 * b[2*i+1];
-     store3(3*i, v);`,
-    `let s = symmetric(a0, a1);
-     store3(j, s*b0);
-     store3(j+3, s*b1);`,
-    `lower(3*i, a0, a1, b0, b1);`,
-    `let s = symmetric(b0, b1);
-     lower(3*i, s*a0, s*a1, a0, a1);`,
-];
+// Optional f32 compute path for compact Chrono Mat32 records.
+import { shader } from "./matrix-shader.mjs";
 
-function shader(code) {
-    return `
-@group(0) @binding(0) var<storage, read> a: array<f32>;
-@group(0) @binding(1) var<storage, read> b: array<f32>;
-@group(0) @binding(2) var<storage, read_write> out: array<f32>;
-
-fn symmetric(p: vec3f, q: vec3f) -> mat3x3f {
-    return mat3x3f(p, vec3f(p.y, q.x, q.y), vec3f(p.z, q.y, q.z));
-}
-fn store3(j: u32, v: vec3f) {
-    out[j] = v.x;
-    out[j+1] = v.y;
-    out[j+2] = v.z;
-}
-fn lower(j: u32, x: vec3f, y: vec3f, u: vec3f, v: vec3f) {
-    store3(j, vec3f(dot(x, u), dot(y, u), dot(y, v)));
-}
-@compute @workgroup_size(64)
-fn main(@builtin(global_invocation_id) id: vec3u) {
-    let i = id.x;
-    let j = 6*i;
-    if (j >= arrayLength(&a)) { return; }
-    let a0 = vec3f(a[j], a[j+1], a[j+2]);
-    let a1 = vec3f(a[j+3], a[j+4], a[j+5]);
-    ${code === 0 ? "" : `
-    let b0 = vec3f(b[j], b[j+1], b[j+2]);
-    let b1 = vec3f(b[j+3], b[j+4], b[j+5]);`}
-    ${products[code]}
-}`;
-}
+// Entry points in the operation order of createRectangularBatch.
+const products = ["multiplyVector", "symmetricMultiply", "transposeProduct", "conjugate"];
 
 export async function rectangularGpu(device) {
     const owned = !device;
@@ -54,8 +16,9 @@ export async function rectangularGpu(device) {
     }
     let pipelines;
     try {
-        pipelines = await Promise.all(products.map((_, op) => device.createComputePipelineAsync({
-            layout: "auto", compute: { module: device.createShaderModule({ code: shader(op) }), entryPoint: "main" },
+        const module = device.createShaderModule({ code: shader });
+        pipelines = await Promise.all(products.map(entryPoint => device.createComputePipelineAsync({
+            layout: "auto", compute: { module, entryPoint },
         })));
     } catch (error) {
         dispose();
