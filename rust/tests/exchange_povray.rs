@@ -184,3 +184,28 @@ fn hostile_programs_are_rejected() {
     let long = "items\n".repeat(MAX_PROGRAM_LINES + 1);
     assert!(povray_from_program(&long).is_none());
 }
+
+/// Branches that the C++ scene does not reach (`ChPovRay.cpp`, ExportData and
+/// ExportShapes): a contact force along the third axis of the contact plane, a force just
+/// above and one below the 1e-8 threshold, and a mesh with fewer colors than vertices,
+/// which gets no texture list.
+#[test]
+fn contact_threshold_force_axes_and_partial_mesh_colors() {
+    let program = "set,contacts,1,0,0.01,0.001,0.1,1,0,10\nitems\nitem,1,other,1,0\n\
+        shape,5,mesh,0,0,0,1,0,0,0,\nvertex,0,0,0\nvertex,1,0,0\nvertex,0,1,0\n\
+        color,1,0,0\ncolor,0,1,0\nface,0,1,2\n\
+        contact,1,2,3,1,0,0,0,1,0,0,0,1,0,0,2\n\
+        contact,4,5,6,1,0,0,0,1,0,0,0,1,1e-7,0,0\n\
+        contact,7,8,9,1,0,0,0,1,0,0,0,1,1e-9,0,0\nscript\ndata\n";
+    let text = povray_from_program(program).unwrap();
+    let contacts = text
+        .split("// file: output/state00000.contacts\n")
+        .nth(1)
+        .unwrap();
+    assert_eq!(
+        contacts,
+        "1, 2, 3, 1, 0, 0, 0, 0, 2, \n4, 5, 6, 1, 0, 0, 1e-07, 0, 0, \n"
+    );
+    assert!(!text.contains("texture_list"));
+    assert!(text.contains(" face_indices {\n1,\n  <0,1,2>,\n }\n"));
+}
