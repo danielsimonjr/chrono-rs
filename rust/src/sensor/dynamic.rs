@@ -298,6 +298,9 @@ impl DynamicSensor {
     }
 }
 
+/// Largest lag queue of one sensor, in readings.
+pub const MAX_LAG_BUFFERS: usize = 1_000_000;
+
 /// ChDynamicsManager: launches each sensor on its own schedule after a
 /// simulation step.
 #[derive(Clone, Debug, Default)]
@@ -310,13 +313,18 @@ impl DynamicsManager {
         Self::default()
     }
 
-    /// `AssignSensor`. Sizes the lag queue as `1 + ceil((lag + window) rate)`.
-    /// Returns the sensor index.
-    pub fn add(&mut self, mut sensor: DynamicSensor) -> usize {
-        let count = ((sensor.lag + sensor.window) * sensor.rate).ceil();
+    /// `AssignSensor`. Sizes the lag queue as `1 + ceil((lag + window) rate)`
+    /// and returns the sensor index. Returns None, with the manager
+    /// unchanged, if the queue would hold more than [MAX_LAG_BUFFERS]
+    /// readings: Chrono casts an unbounded size to `unsigned int`.
+    pub fn add(&mut self, mut sensor: DynamicSensor) -> Option<usize> {
+        let count = f64::from(((sensor.lag + sensor.window) * sensor.rate).ceil());
+        if count.is_nan() || count >= MAX_LAG_BUFFERS as f64 {
+            return None;
+        }
         sensor.max_lag_buffers = 1 + count as usize;
         self.sensors.push(sensor);
-        self.sensors.len() - 1
+        Some(self.sensors.len() - 1)
     }
 
     pub fn len(&self) -> usize {
@@ -402,7 +410,7 @@ mod tests {
         assert_eq!(s.collection_window(), 0.1);
         assert!(s.set_collection_window(0.02));
         assert!(s.set_lag(0.05));
-        let id = m.add(s);
+        let id = m.add(s).unwrap();
         let bodies = [body()];
         // Launch 0 starts at t = 0 and completes after 0.02 s.
         m.update(0.01, Vec3::ZERO, &bodies).unwrap();
@@ -429,7 +437,7 @@ mod tests {
             for quirks in [false, true] {
                 let mut s = DynamicSensor::new(kind, 0, 100., Frame::IDENTITY, None, 0.).unwrap();
                 s.set_compiled_quirks(quirks);
-                m.add(s);
+                m.add(s).unwrap();
             }
         }
         let mut b = body();
@@ -454,6 +462,22 @@ mod tests {
     }
 
     #[test]
+    fn unbounded_lag_queue_is_rejected() {
+        let mut m = DynamicsManager::new();
+        for (lag, rate) in [(f32::INFINITY, 10.), (3e38, 10.), (1e6, 1000.)] {
+            let mut s =
+                DynamicSensor::new(Kind::Gyroscope, 0, rate, Frame::IDENTITY, None, 0.).unwrap();
+            assert!(s.set_lag(lag));
+            assert_eq!(m.add(s), None);
+        }
+        assert!(m.is_empty());
+        let mut s =
+            DynamicSensor::new(Kind::Gyroscope, 0, 1000., Frame::IDENTITY, None, 0.).unwrap();
+        assert!(s.set_lag(999.));
+        assert_eq!(m.add(s), Some(0));
+    }
+
+    #[test]
     fn invalid_input_keeps_state() {
         assert!(DynamicSensor::new(Kind::Gyroscope, 0, 0., Frame::IDENTITY, None, 0.).is_none());
         assert!(DynamicSensor::new(Kind::Gyroscope, 0, 10., Frame::IDENTITY, None, -1.).is_none());
@@ -468,8 +492,9 @@ mod tests {
             !s.set_lag(f32::NAN) && !s.set_update_rate(0.) && !s.set_collection_window(f32::NAN)
         );
         let mut m = DynamicsManager::new();
-        m.add(DynamicSensor::new(Kind::Gyroscope, 0, 10., Frame::IDENTITY, None, 0.).unwrap());
-        m.add(s);
+        m.add(DynamicSensor::new(Kind::Gyroscope, 0, 10., Frame::IDENTITY, None, 0.).unwrap())
+            .unwrap();
+        m.add(s).unwrap();
         let before = format!("{m:?}");
         assert_eq!(m.update(1., Vec3::ZERO, &[body()]), None);
         let mut bad = body();

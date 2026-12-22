@@ -34,5 +34,7 @@ assert.throws(() => dynamics.addSensorJson(files[0].replace('"ChNoiseNormal"', '
 assert.throws(() => dynamics.addSensorJson(files[0].replace('"GPS"', '"Camera"')), RangeError);
 assert.throws(() => dynamics.addSensorJson(files[0].replace("ChFilterGPSAccess", "ChFilterGyroAccess")), RangeError);
 assert.throws(() => dynamics.addSensorJson("{"), RangeError);
+// A lag that no queue can hold is rejected, not wrapped to an empty queue.
+assert.throws(() => dynamics.addSensorJson(files[0].replace('"Lag": 0.1', '"Lag": 1e30')), RangeError);
 assert.equal(dynamics.describe(dynamics.addSensorJson(files[3], { template: "Magnetometer" })).kind, "magnetometer");
 console.log(`${rows.length} rows matched`);

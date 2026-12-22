@@ -76,4 +76,5 @@ assert.throws(() => dynamics.addSensor({ kind: "tachometer", rate: 10, axis: 3 }
 assert.throws(() => dynamics.addSensor({ kind: "gyroscope", rate: 10, noise: { model: "normal", mean: [0, 0, 0], stdev: [-1, 0, 0] } }), RangeError);
 assert.throws(() => dynamics.update(0.4, [0, 0, 0], []), RangeError);
 assert.throws(() => dynamics.buffer(99, 0.4), RangeError);
+assert.throws(() => dynamics.addSensor({ kind: "gyroscope", rate: 10, lag: 3e38 }), RangeError);
 console.log(`${checked} readings, largest difference ${worst}`);

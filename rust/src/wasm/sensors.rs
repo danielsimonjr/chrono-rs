@@ -778,7 +778,9 @@ pub extern "C" fn dynamics_add(
         s.set_compiled_quirks(quirks);
         Some(s)
     });
-    sensor.map_or(-1, |s| DYNAMICS.with_borrow_mut(|m| m.add(s) as i32))
+    sensor.map_or(-1, |s| {
+        DYNAMICS.with_borrow_mut(|m| m.add(s).map_or(-1, |i| i as i32))
+    })
 }
 
 /// Add a dynamic sensor from the text of a ChSensorUtilsJSON file in INPUT.
@@ -809,7 +811,7 @@ pub extern "C" fn dynamics_add_json(parent: usize, time: f64, seed: u32, quirks:
     match result {
         Ok(mut s) => {
             s.set_compiled_quirks(quirks);
-            DYNAMICS.with_borrow_mut(|m| m.add(s) as i32)
+            DYNAMICS.with_borrow_mut(|m| m.add(s).map_or(-1, |i| i as i32))
         }
         Err(sensor::json::JsonError::Unsupported(_)) => -2,
         Err(_) => -1,

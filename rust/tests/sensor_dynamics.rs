@@ -118,7 +118,7 @@ fn dynamic_sensors_match_cpp() {
     let gravity = Vec3::new(0.3, -0.2, -9.81);
     let mut manager = DynamicsManager::new();
     for s in sensors(true, 0.) {
-        manager.add(s);
+        manager.add(s).unwrap();
     }
     let launches: Vec<u32> = rows
         .iter()
@@ -135,7 +135,7 @@ fn dynamic_sensors_match_cpp() {
         if step == 123 {
             for s in sensors(false, time) {
                 assert_eq!(s.num_launches(), launches[manager.len()]);
-                manager.add(s);
+                manager.add(s).unwrap();
             }
         }
         let bodies: Vec<Body> = bodies.iter().map(|r| body(r)).collect();
