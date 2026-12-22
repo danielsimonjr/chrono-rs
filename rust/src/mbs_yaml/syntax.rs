@@ -81,6 +81,52 @@ fn number(token: &str) -> Option<()> {
         .then_some(())
 }
 
+// yaml-cpp reads +1, .5 and 5. as numbers, but they are not JSON numbers.
+// Rewrite only those three forms. Every other token reaches the JSON reader as written.
+fn json_number(token: &str) -> std::borrow::Cow<'_, str> {
+    let (mantissa, exponent) = token.split_at(token.find(['e', 'E']).unwrap_or(token.len()));
+    let (sign, digits) = match mantissa.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", mantissa.strip_prefix('+').unwrap_or(mantissa)),
+    };
+    let (whole, fraction) = digits.split_once('.').unzip();
+    let whole = whole.unwrap_or(digits);
+    let fixed = format!(
+        "{sign}{}{}{exponent}",
+        if whole.is_empty() { "0" } else { whole },
+        match fraction {
+            Some("") => ".0".to_owned(),
+            Some(f) => format!(".{f}"),
+            None => String::new(),
+        }
+    );
+    if fixed == token {
+        token.into()
+    } else {
+        fixed.into()
+    }
+}
+
+// Apply [json_number] to every token of a flow array, keeping the separators.
+fn json_numbers(array: &str) -> String {
+    let mut out = String::with_capacity(array.len());
+    let mut start = None;
+    for (i, c) in array.char_indices() {
+        if matches!(c, '[' | ']' | ',' | ' ') {
+            if let Some(s) = start.take() {
+                out.push_str(&json_number(&array[s..i]));
+            }
+            out.push(c);
+        } else {
+            start.get_or_insert(i);
+        }
+    }
+    if let Some(s) = start {
+        out.push_str(&json_number(&array[s..]));
+    }
+    out
+}
+
 fn string(value: &str, out: &mut String) -> Option<()> {
     let quote = value.chars().next()?;
     let quoted = matches!(quote, '"' | '\'');
@@ -127,6 +173,7 @@ fn scalar(key: &str, value: &str, out: &mut String) -> Option<()> {
         for token in value.split(['[', ']', ',', ' ']).filter(|s| !s.is_empty()) {
             number(token)?;
         }
+        let value = &json_numbers(value);
         if key == "data" {
             // Verify exactly two columns before feeding a flat list to the
             // vehicle reader. No other field accepts nested flow arrays.
@@ -140,7 +187,7 @@ fn scalar(key: &str, value: &str, out: &mut String) -> Option<()> {
         }
     } else if value.parse::<f64>().is_ok() {
         number(value)?;
-        out.push_str(value);
+        out.push_str(&json_number(value));
     } else if matches!(value, "true" | "false") {
         out.push_str(value);
     } else {

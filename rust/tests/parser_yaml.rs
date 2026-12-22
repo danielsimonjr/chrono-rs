@@ -152,6 +152,38 @@ fn accepts_a_byte_order_mark_like_yaml_cpp() {
 }
 
 #[test]
+fn accepts_a_leading_plus_a_bare_fraction_and_a_trailing_point_like_yaml_cpp() {
+    let base = parse(SCENE, MODEL, SOLVER).unwrap();
+    // They read as the same numbers as the canonical spellings.
+    let model = parse(
+        SCENE,
+        &MODEL
+            .replace("mass: 1.0", "mass: +1.")
+            .replace("location: [-1, 0, 0]", "location: [-1., +0, .0]")
+            .replace("[1.0, 3.14]", "[+1.0, +3.14]"),
+        &SOLVER.replace("1e-4", ".0001"),
+    )
+    .unwrap();
+    assert_eq!(model.timestep(), 1e-4);
+    assert_eq!(model.system().bodies()[1].mass(), 1.);
+    assert_eq!(model.system().bodies()[1].position, Vec3::new(-1., 0., 0.));
+    for t in [0., 0.25, 0.5, 1.] {
+        assert_eq!(model.speed(t), base.speed(t));
+    }
+    // Spellings that are not numbers in either reader stay rejected.
+    for bad in [
+        "mass: +",
+        "mass: .",
+        "mass: e5",
+        "mass: 1e",
+        "mass: --1",
+        "mass: +-1",
+    ] {
+        assert!(parse(SCENE, &MODEL.replace("mass: 1.0", bad), SOLVER).is_none());
+    }
+}
+
+#[test]
 fn rejects_malformed_input_and_unsupported_mechanisms() {
     assert!(Model::parse(SCENE, &BTreeMap::new()).is_none());
     for (key, replacement) in [
