@@ -12,9 +12,10 @@
 
 use crate::{curve::BezierCurve, math::Vec3};
 
-/// Largest knot count a generated path may have (about 75 MB of knots).
-/// Larger requests return `None` instead of exhausting memory.
-pub const MAX_PATH_KNOTS: usize = 1 << 20;
+/// Largest knot count a generated path may have (4.5 MiB of knots, so two
+/// paths and a copy of the knots stay far below the 96 MiB budget of one
+/// WebAssembly call). Larger requests return `None` instead of allocating.
+pub const MAX_PATH_KNOTS: usize = 1 << 16;
 
 /// Straight line from `start` to `end` with `num_intermediate` equally spaced
 /// interior knots (C++ `StraightLinePath`). The handles lie on the line, one

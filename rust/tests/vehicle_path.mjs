@@ -59,8 +59,17 @@ await assert.rejects(vehiclePath(module, "circle", { start: origin, radius: 1, r
 await assert.rejects(vehiclePath(module, "laneChange", { start: origin, ramp: 1, width: Infinity }), RangeError);
 await assert.rejects(vehiclePath(module, "laneChange", { start: origin, turns: 1 }), RangeError);
 await assert.rejects(vehiclePath(module, "spiral", { start: origin }), RangeError);
-// More than 2^20 knots is rejected before allocating.
+// More than 2^16 knots is rejected before allocating.
 await assert.rejects(vehiclePath(module, "straight", { start: origin, end: [1, 0, 0], intermediate: 0x7fffffff }), RangeError);
 await assert.rejects(vehiclePath(module, "circle", { start: origin, radius: 1, run: 1, turns: 0x7fffffff }), RangeError);
-await assert.rejects(vehiclePath(module, "straight", { start: origin, end: [1, 0, 0], intermediate: 2 ** 20 - 1 }), RangeError);
+await assert.rejects(vehiclePath(module, "straight", { start: origin, end: [1, 0, 0], intermediate: 2 ** 16 - 1 }), RangeError);
+// Two paths of the largest knot count exist together while the export
+// replaces the slot: one call must stay under 96 MiB.
+{
+    const raw = (await WebAssembly.instantiate(module, {})).exports;
+    for (let i = 0; i < 2; ++i)
+        assert.equal(raw.vehicle_path(0, 0, 0, 0, 1, 0, 0, 0, true, 2 ** 16 - 2), 2 ** 16);
+    assert.equal(raw.vehicle_path(0, 0, 0, 0, 1, 0, 0, 0, true, 2 ** 16 - 1), 0);
+    assert.ok(raw.memory.buffer.byteLength <= 96 * 2 ** 20, `${raw.memory.buffer.byteLength} bytes`);
+}
 console.log(`vehicle-path: ${count} rows, largest error ${worst}`);
