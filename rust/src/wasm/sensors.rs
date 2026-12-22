@@ -719,7 +719,8 @@ pub extern "C" fn dynamics_reset() {
 /// and wxyz rotation, the GPS reference and the noise parameters: mean xyz
 /// and standard deviation xyz; update rate, mean xyz, standard deviation xyz,
 /// drift bias and time constant; or mean, sigma, update rate, maximum speed
-/// and acceleration. Returns the sensor index or -1.
+/// and acceleration. `quirks` also lets the walk take an update rate of
+/// zero, as compiled. Returns the sensor index or -1.
 #[no_mangle]
 pub extern "C" fn dynamics_add(
     kind: u32,
@@ -747,13 +748,12 @@ pub extern "C" fn dynamics_add(
                 p[7],
                 p[8],
             )?),
-            (3, 5) => Some(NoiseModel::random_walks(
-                seed,
-                p[0] as f32,
-                p[1] as f32,
-                p[2] as f32,
-                p[3],
-                p[4],
+            (3, 5) => Some(if quirks {
+                NoiseModel::random_walks_compiled
+            } else {
+                NoiseModel::random_walks
+            }(
+                seed, p[0] as f32, p[1] as f32, p[2] as f32, p[3], p[4]
             )?),
             _ => return None,
         };

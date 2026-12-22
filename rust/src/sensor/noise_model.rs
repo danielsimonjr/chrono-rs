@@ -202,6 +202,37 @@ impl NoiseModel {
         })
     }
 
+    /// [NoiseModel::random_walks] that also accepts an update rate of zero,
+    /// as compiled: Chrono divides by zero (ChNoiseModel.cpp:80 and 99), so
+    /// the step is infinite and each call integrates one step over its whole
+    /// interval. An infinite or negative rate still returns None: the C++
+    /// loop never ends (ChNoiseModel.cpp:118). A NaN rate also returns None:
+    /// the C++ walk is NaN.
+    pub fn random_walks_compiled(
+        seed: u32,
+        mean: f32,
+        sigma: f32,
+        update_rate: f32,
+        max_velocity: f64,
+        max_acceleration: f64,
+    ) -> Option<Self> {
+        if update_rate != 0. {
+            return Self::random_walks(
+                seed,
+                mean,
+                sigma,
+                update_rate,
+                max_velocity,
+                max_acceleration,
+            );
+        }
+        let mut model = Self::random_walks(seed, mean, sigma, 1., max_velocity, max_acceleration)?;
+        if let Kind::Walk { step, .. } = &mut model.kind {
+            *step = f64::INFINITY;
+        }
+        Some(model)
+    }
+
     /// The constructor without limits: 0.03 m/s and 0.005 m/s².
     pub fn random_walks_default(
         seed: u32,
@@ -385,11 +416,42 @@ mod tests {
         assert!(NoiseModel::random_walks_default(1, 0., -1., 10.).is_none());
         assert!(NoiseModel::random_walks_default(1, 0., 1., 0.).is_none());
         assert!(NoiseModel::random_walks_default(1, 0., 1., 1e-45).is_none());
+        for rate in [f32::INFINITY, -10., f32::NAN] {
+            assert!(NoiseModel::random_walks_default(1, 0., 1., rate).is_none());
+            assert!(NoiseModel::random_walks_compiled(1, 0., 1., rate, 0.03, 0.005).is_none());
+        }
         let mut walk = NoiseModel::random_walks_default(1, 0., 1., 1000.).unwrap();
         let before = walk;
         assert_eq!(walk.add_noise_interval(Vec3::ZERO, 0., f32::INFINITY), None);
         assert_eq!(walk.add_noise_interval(Vec3::ZERO, 0., 1e5), None);
         assert_eq!(walk, before);
+    }
+
+    #[test]
+    fn compiled_walk_with_zero_rate_takes_one_step_per_call() {
+        assert!(NoiseModel::random_walks(7, 0., 1., 0., 0.03, 0.005).is_none());
+        let mut walk = NoiseModel::random_walks_compiled(7, 0., 1., 0., 0.03, 0.005).unwrap();
+        // Sigma 1 saturates the 0.005 m/s² clamp: one step of 0.5 s moves
+        // each axis by 0.005 0.5², and a second step of 0.75 s by
+        // (0.005 0.5 ± 0.005 0.75) 0.75.
+        let p = walk.add_noise_interval(Vec3::ZERO, 0., 0.5).unwrap();
+        assert_eq!([p.x.abs(), p.y.abs(), p.z.abs()], [0.00125; 3]);
+        let q = walk.add_noise_interval(Vec3::ZERO, 0.5, 1.25).unwrap() - p;
+        for (a, b) in [(p.x, q.x), (p.y, q.y), (p.z, q.z)] {
+            let options = [0.0046875, -0.0009375];
+            assert!(options.iter().any(|o| (b * a.signum() - o).abs() < 1e-17));
+        }
+        // The values of the compiled class with the generator seeded with 7.
+        assert_eq!(
+            q + p,
+            Vec3::new(
+                0.005_937_500_000_000_001,
+                0.005_937_500_000_000_001,
+                -0.00031250000000000017
+            )
+        );
+        // No elapsed time, no step.
+        assert_eq!(walk.add_noise_interval(Vec3::ZERO, 1.25, 1.25), Some(q + p));
     }
 
     #[test]

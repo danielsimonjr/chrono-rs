@@ -77,4 +77,22 @@ assert.throws(() => dynamics.addSensor({ kind: "gyroscope", rate: 10, noise: { m
 assert.throws(() => dynamics.update(0.4, [0, 0, 0], []), RangeError);
 assert.throws(() => dynamics.buffer(99, 0.4), RangeError);
 assert.throws(() => dynamics.addSensor({ kind: "gyroscope", rate: 10, lag: 3e38 }), RangeError);
+// A walk with an update rate of zero exists only as compiled: one step per call.
+const walk = { model: "walk", seed: 7, sigma: 1, rate: 0 };
+assert.throws(() => dynamics.addSensor({ kind: "gps", rate: 2, noise: walk }), RangeError);
+for (const rate of [Infinity, -10]) {
+    assert.throws(() => dynamics.addSensor({ kind: "gps", rate: 2, compiledQuirks: true, noise: { ...walk, rate } }), RangeError);
+}
+{
+    const still = { position: [0, 0, 0], rotation: [1, 0, 0, 0], velocity: [0, 0, 0], angularVelocity: [0, 0, 0],
+        acceleration: [0, 0, 0], angularAcceleration: [0, 0, 0] };
+    const manager = await createDynamicsManager(module);
+    const gps = manager.addSensor({ kind: "gps", rate: 2, compiledQuirks: true, noise: walk });
+    manager.update(0, [0, 0, 0], [still]);
+    manager.update(0.5, [0, 0, 0], [still]);
+    // One step of 0.5 s at the 0.005 m/s² clamp moves each axis 0.00125 m: in degrees of latitude,
+    // 0.00125 / 6371000 rad.
+    const [, latitude] = manager.buffer(gps, 0.5).values;
+    assert.ok(Math.abs(Math.abs(latitude) - 0.00125 / 6371000 * 180 / Math.PI) < 1e-15);
+}
 console.log(`${checked} readings, largest difference ${worst}`);
