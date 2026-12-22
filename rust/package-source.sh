@@ -19,7 +19,7 @@ git archive --format=tar.gz --prefix=chrono-rs/ HEAD -- \
     data/urdf/meshes/box.obj 'data/urdf/*.urdf' 'data/fea/beam.*' \
     'data/robot/turtlebot/*.obj' data/cascade/assembly.stp data/fea/electrostatics.INP 'data/fea/*.mesh' 'data/colormaps/*.csv' \
     data/models/cube.obj 'data/vehicle/*.json' 'data/vehicle/paths/*.txt' \
-    data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp \
+    data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp data/vehicle/hmmwv/tire/HMMWV_Pac02Tire.tir \
     'data/vehicle/*[cC]ol*.obj' \
     data/vehicle/terrain/meshes/test_terrain_irregular.obj \
     data/vehicle/generic/driver/Sample_Maneuver.txt

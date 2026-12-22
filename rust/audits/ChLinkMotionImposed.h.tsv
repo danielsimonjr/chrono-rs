@@ -1,0 +1,16 @@
+name	line	rust	js	evidence
+ChLinkMotionImposed()	49	rust/src/joints/motion_imposed.rs Joint::motion_imposed	world.addMotionImposed	rust/tests/joint_motion_imposed.rs — Three scenes, 153 rows, native and Wasm.
+ChLinkMotionImposed(const ChLinkMotionImposed& other)	50	missing	missing	missing — No individual copy API.
+~ChLinkMotionImposed()	51	missing	missing	missing — Rust and Wasm own assembly lifetimes.
+Clone() const	54	missing	missing	missing — No virtual clone API.
+SetPositionFunction(std::shared_ptr<ChFunctionPosition> mf)	61	rust/src/joints/motion_imposed.rs Joint::motion_imposed	world.addMotionImposed	rust/tests/joint_motion_imposed.rs — Three scalar laws (constant, ramp, sine) as ChFunctionPositionXYZFunctions; other position functions are open.
+GetPositionFunction() const	64	missing	missing	missing — No law getter.
+SetRotationFunction(std::shared_ptr<ChFunctionRotation> mf)	71	rust/src/joints/motion_imposed.rs Joint::motion_imposed	world.addMotionImposed	rust/tests/joint_motion_imposed.rs — Three angle laws in the four Cardan and Euler sequences, as ChFunctionRotationABCFunctions; other rotation functions are open.
+GetRotationFunction() const	74	missing	missing	missing — No law getter.
+GetFrameM2()	78	missing	missing	missing — The moving frame is internal to the rows.
+GetFrame2Rel() const	81	missing	missing	missing — The moving frame is internal to the rows.
+LoadKRMMatrices(double Kfactor, double Rfactor, double Mfactor)	85	missing	missing	missing — The stiffness block is only for implicit integrators with KRM blocks in the descriptor.
+ArchiveOut(ChArchiveOut& archive_out)	88	rust/src/joints/checkpoint.rs Joint::write	world.checkpoint	rust/tests/joint_motion_imposed.rs — Restart at step 150 of each scene.
+ArchiveIn(ChArchiveIn& archive_in)	91	rust/src/joints/checkpoint.rs Joint::read	world.restore	rust/tests/joint_motion_imposed.rs — Restore through the system checkpoint.
+Update(double time, UpdateFlags update_flags)	99	rust/src/joints/motion_imposed.rs append	world.step	rust/tests/joint_motion_imposed.rs — Position rows from frame 1 in the moving frame, rotation rows from the quaternion vector part, exact C++ Jacobians.
+IntLoadConstraint_Ct(const unsigned int off, ChVectorDynamic<>& Qc, const double c, const double c_vel)	100	rust/src/joints/motion_imposed.rs append	world.step	rust/tests/joint_motion_imposed.rs — Rate terms: minus the law velocity in the moving frame axes, and half minus the angular velocity.

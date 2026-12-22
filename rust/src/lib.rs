@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 pub mod adams;
+pub mod ancf_core;
 pub mod antiroll;
 mod archive;
 pub mod assembly;
@@ -44,6 +45,7 @@ pub mod eigen3;
 pub mod fea;
 pub mod ffrf;
 pub mod field;
+pub mod filters;
 pub mod flex;
 pub mod fluid;
 pub mod fmi2;
@@ -122,7 +124,10 @@ pub mod sequence;
 pub mod setpoint;
 pub mod shaft;
 pub mod shell;
+pub mod shell_ancf;
 pub mod shell_material;
+pub mod shell_reissner;
+pub mod shock;
 pub mod slew;
 pub mod soil;
 pub mod solid_modes;
