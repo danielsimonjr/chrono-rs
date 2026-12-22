@@ -1,20 +1,31 @@
 #!/usr/bin/env bash
 # Usage: bash models-tires.sh BUILD OUT
 # Reads the compiled tire classes of chrono_models/vehicle (HMMWV, Sedan and
-# CityBus) and writes three files into OUT:
+# CityBus) and writes six files into OUT:
 #  - models.tsv: the parameters of each class after Initialize, as the JSON keys
 #    of its template (FialaTire, TMeasyTire, TMsimpleTire, Pac89Tire, Pac02Tire,
 #    RigidTire). Columns: vehicle, class, key path ('|' between levels), kind
 #    (s string, n number, v vector, t two-column table, flattened) and value.
-#    Numbers have 17 significant digits. This is rust/src/models/tires.tsv.
+#    Numbers have 17 significant digits. This is
+#    rust/src/vehicle_models/tires.tsv.
 #  - tires.csv: each handling class on the prescribed-state rig of
 #    tire-handling-rig.h; the first column is the variant below.
+#  - deep.csv: the same columns for the rows of rig::deep, which go past the vertical
+#    curves of the classes and onto the bottoming springs.
+#  - right.csv: the columns and rows of tires.csv for the Pac02 classes mounted on the right
+#    side, where the coefficients measured on the left side are mirrored.
+#  - mount.csv: each class mounted with a rim of 1 kg and 1 kg.m2 on a spindle of 10 kg
+#    and 1 kg.m2. Columns: variant, spindle mass [kg] and inertia XX, YY, ZZ [kg.m2], tire
+#    radius and width [m]. Rigid tires add their SMC material: friction, restitution, Young
+#    modulus [Pa], Poisson ratio, normal and tangential stiffness, normal and tangential
+#    damping, and the friction and restitution of their NSC material. Others have zeros.
 #  - roundtrip.csv: per variant, the largest difference, relative to max(1, |value|),
-#    between the sweep of the class and the sweep of the C++ JSON template built from the exported keys.
+#    between the rows of the class and the rows of the C++ JSON template built from the exported keys.
 #    Zero means that the description reproduces the class exactly.
 # Variants: 0 HMMWV_FialaTire, 1 HMMWV_TMeasyTire, 2 HMMWV_TMsimpleTire,
 # 3 HMMWV_Pac89Tire, 4 HMMWV_Pac02Tire, 5 Sedan_TMeasyTire, 6 Sedan_TMsimpleTire,
-# 7 Sedan_Pac02Tire, 8 CityBus_TMeasyTire, 9 CityBus_Pac02Tire. All on the left side.
+# 7 Sedan_Pac02Tire, 8 CityBus_TMeasyTire, 9 CityBus_Pac02Tire. On the left side, except right.csv.
+# mount.csv also has 10 HMMWV_RigidTire, 11 Sedan_RigidTire and 12 CityBus_RigidTire.
 # The program reads private members of the compiled objects, so it is built
 # with -fno-access-control. The build needs Chrono_vehicle (CH_ENABLE_MODULE_VEHICLE);
 # the model sources are compiled here, with CH_ENABLE_MODULE_VEHICLE_MODELS in the cache.
@@ -41,10 +52,12 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "tire-handling-rig.h"
 #include "models-doc.h"
 
+#include "chrono/physics/ChSystemSMC.h"
 #include "chrono_vehicle/ChVehicleDataPath.h"
 #include "chrono_vehicle/wheeled_vehicle/tire/FialaTire.h"
 #include "chrono_vehicle/wheeled_vehicle/tire/Pac02Tire.h"
 #include "chrono_vehicle/wheeled_vehicle/tire/Pac89Tire.h"
+#include "chrono_vehicle/wheeled_vehicle/tire/RigidTire.h"
 #include "chrono_vehicle/wheeled_vehicle/tire/TMeasyTire.h"
 #include "chrono_vehicle/wheeled_vehicle/tire/TMsimpleTire.h"
 #include "chrono_models/vehicle/citybus/CityBus_Pac02Tire.h"
@@ -247,9 +260,40 @@ static Doc rigid(const std::string& vehicle, const std::string& name, ChRigidTir
     return d;
 }
 
-// Sweep of one tire into text, with the bristles and internal slips the rig records.
+// One row of mount.csv.
+static std::string mount(int variant, std::shared_ptr<ChTire> tire) {
+    ChSystemSMC sys;
+    auto spindle = chrono_types::make_shared<ChSpindle>();
+    spindle->SetMass(10);
+    spindle->SetInertiaXX({1, 1, 1});
+    sys.AddBody(spindle);
+    auto rim = chrono_types::make_shared<rig::Rim>();
+    rim->Initialize(nullptr, spindle, LEFT);
+    tire->Initialize(rim);
+    const ChVector3d i = spindle->GetInertiaXX();
+    std::vector<double> v{spindle->GetMass(), i.x(), i.y(), i.z(), tire->GetRadius(), tire->GetWidth()};
+    if (auto rigid = std::dynamic_pointer_cast<ChRigidTire>(tire)) {
+        auto s = std::dynamic_pointer_cast<ChContactMaterialSMC>(rigid->m_material);
+        for (double x : {s->GetStaticFriction(), s->GetRestitution(), s->GetYoungModulus(), s->GetPoissonRatio(),
+                         s->GetKn(), s->GetKt(), s->GetGn(), s->GetGt()})
+            v.push_back(x);
+        rigid->CreateContactMaterial(ChContactMethod::NSC);
+        auto n = std::dynamic_pointer_cast<ChContactMaterialNSC>(rigid->m_material);
+        v.push_back(n->GetStaticFriction());
+        v.push_back(n->GetRestitution());
+    }
+    v.resize(16, 0.0);
+    std::ostringstream o;
+    o << std::setprecision(17) << variant;
+    for (double x : v)
+        o << ',' << x;
+    o << '\n';
+    return o.str();
+}
+
+// Rows of one tire as text, with the bristles and internal slips the rig records.
 template <class T>
-std::string sweep(int variant, std::shared_ptr<T> tire) {
+std::string sweep(int variant, std::shared_ptr<T> tire, std::vector<rig::Row> (*rows)(double), VehicleSide side) {
     std::ostringstream o;
     o << std::setprecision(17);
     auto bristles = [&] {
@@ -260,7 +304,7 @@ std::string sweep(int variant, std::shared_ptr<T> tire) {
     auto internal = [&] {
         return std::array<double, 2>{tire->GetLongitudinalSlip_internal(), tire->GetSlipAngle_internal()};
     };
-    rig::run(o, variant, tire, LEFT, bristles, internal);
+    rig::run(o, variant, tire, side, bristles, internal, rows);
     return o.str();
 }
 
@@ -277,17 +321,30 @@ int main(int, char** argv) {
     const std::string dir = argv[1];
     SetVehicleDataPath(std::string(argv[2]) + "/");
     std::ofstream table(dir + "/models.tsv"), csv(dir + "/tires.csv"), trip(dir + "/roundtrip.csv");
+    std::ofstream deep(dir + "/deep.csv"), right(dir + "/right.csv"), mounts(dir + "/mount.csv");
     trip << std::setprecision(17);
     int variant = 0;
     // Run the class, then the template built from the exported description.
     auto both = [&](const Doc& d, auto cls, auto build) {
+        using Class = typename decltype(cls)::element_type;
+        const std::string file = dir + "/doc.json";
         d.tsv(table);
-        const std::string a = sweep(variant, cls);
-        std::ofstream(dir + "/doc.json") << d.json();
-        const std::string b = sweep(variant, build(dir + "/doc.json"));
-        csv << a;
-        trip << variant << ',' << d.vehicle << ',' << d.name << ',' << difference(a, b) << '\n';
-        variant++;
+        std::ofstream(file) << d.json();
+        const std::string a = mount(variant, cls), b = mount(variant, build(file));
+        double worst = difference(a, b);
+        mounts << a;
+        if constexpr (!std::is_base_of_v<ChRigidTire, Class>) {
+            auto run = [&](std::ostream& out, std::vector<rig::Row> (*rows)(double), VehicleSide side) {
+                const std::string c = sweep(variant, std::make_shared<Class>("tire"), rows, side);
+                worst = std::max(worst, difference(c, sweep(variant, build(file), rows, side)));
+                out << c;
+            };
+            run(csv, rig::sweep, LEFT);
+            run(deep, rig::deep, LEFT);
+            if constexpr (std::is_base_of_v<ChPac02Tire, Class>)
+                run(right, rig::sweep, RIGHT);
+        }
+        trip << variant++ << ',' << d.vehicle << ',' << d.name << ',' << worst << '\n';
     };
     std::shared_ptr<ChSystemNSC> keep;
     using std::make_shared;
@@ -299,6 +356,7 @@ int main(int, char** argv) {
     struct TMsimpleT { using type = TMsimpleTire; };
     struct Pac89T { using type = Pac89Tire; };
     struct Pac02T { using type = Pac02Tire; };
+    struct RigidT { using type = RigidTire; };
     {
         auto t = initialized(make_shared<hmmwv::HMMWV_FialaTire>("tire"), keep);
         both(fiala("hmmwv", "HMMWV_FialaTire", *t), make_shared<hmmwv::HMMWV_FialaTire>("tire"), json(FialaT{}));
@@ -345,12 +403,15 @@ int main(int, char** argv) {
         both(pac02("citybus", "CityBus_Pac02Tire", *t, "citybus/tire/CityBus_Pac02Tire.tir"),
              make_shared<citybus::CityBus_Pac02Tire>("tire"), json(Pac02T{}));
     }
-    // Rigid tires have no force law of their own: parameters only.
-    rigid("hmmwv", "HMMWV_RigidTire", *make_shared<hmmwv::HMMWV_RigidTire>("tire")).tsv(table);
-    rigid("sedan", "Sedan_RigidTire", *make_shared<sedan::Sedan_RigidTire>("tire")).tsv(table);
-    rigid("citybus", "CityBus_RigidTire", *make_shared<citybus::CityBus_RigidTire>("tire")).tsv(table);
+    // Rigid tires have no force law of their own: the mounted values only.
+    auto stiff = [&](const std::string& vehicle, const std::string& name, auto cls) {
+        both(rigid(vehicle, name, *make_shared<typename decltype(cls)::element_type>("tire")), cls, json(RigidT{}));
+    };
+    stiff("hmmwv", "HMMWV_RigidTire", make_shared<hmmwv::HMMWV_RigidTire>("tire"));
+    stiff("sedan", "Sedan_RigidTire", make_shared<sedan::Sedan_RigidTire>("tire"));
+    stiff("citybus", "CityBus_RigidTire", make_shared<citybus::CityBus_RigidTire>("tire"));
     std::remove((dir + "/doc.json").c_str());
-    if (!table || !csv || !trip)
+    if (!table || !csv || !trip || !deep || !right || !mounts)
         throw std::runtime_error("failed to write the outputs");
 }
 CPP

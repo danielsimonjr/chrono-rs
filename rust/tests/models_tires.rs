@@ -10,14 +10,21 @@
 //! 6e-10 N, which is 8.4e-14 of the load. The Pac02 tires replay the library as
 //! built (compiled quirks, see rust/src/wheel/pac02.rs). The C++ sweeps contain
 //! no row with a NaN or infinity; the replay asserts that.
+//!
+//! models-tires-deep.csv holds rows at 0.5 to 0.7 of the radius in depth, past
+//! the vertical curves and onto the bottoming springs. models-tires-right.csv
+//! holds the sweep of the Pac02 classes on the right side, where the coefficients
+//! of the left side are mirrored. models-tires-mount.csv holds the mass, inertia,
+//! size and contact material of the 13 mounted tires.
 use chrono_rs::{
     math::{Quat, Vec3},
     physics::{Body, System},
     vehicle_models,
-    wheel::{FialaTire, Pac02Tire, Pac89Tire, Side, TMeasyModel, TMsimpleTire, WheelSpec},
+    wheel::{
+        FialaTire, Pac02Tire, Pac89Tire, RigidTire, Side, TMeasyModel, TMsimpleTire, WheelSpec,
+    },
 };
 
-const WHEEL: &str = include_str!("../../data/vehicle/hmmwv/wheel/HMMWV_Wheel.json");
 const COLUMNS: usize = 26;
 const TOLERANCE: f64 = 1e-12;
 /// Columns of the force and moment, and of the vertical force.
@@ -25,7 +32,7 @@ const WRENCH: std::ops::Range<usize> = 12..18;
 const LOAD: usize = 14;
 
 /// Variant numbers of models-tires.sh.
-const VARIANTS: [&str; 10] = [
+const VARIANTS: [&str; 13] = [
     "HMMWV_FialaTire",
     "HMMWV_TMeasyTire",
     "HMMWV_TMsimpleTire",
@@ -36,18 +43,31 @@ const VARIANTS: [&str; 10] = [
     "Sedan_Pac02Tire",
     "CityBus_TMeasyTire",
     "CityBus_Pac02Tire",
+    "HMMWV_RigidTire",
+    "Sedan_RigidTire",
+    "CityBus_RigidTire",
 ];
+/// The variants with a force law to sweep, and the Pac02 variants.
+const SWEPT: [usize; 10] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+const PAC02: [usize; 3] = [4, 7, 9];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Fiala(f64),
     TMeasy,
     Handling,
+    Rigid,
 }
 
-// Mount the class on a fresh world; returns the world and the tire kind.
-fn mount(class: &str) -> (System, Kind) {
-    let rim = WheelSpec::from_json(WHEEL).unwrap();
+// Mount the class on a fresh world, on a spindle and rim with the mass and inertia
+// of the C++ rig; returns the world and the tire kind.
+fn mount(class: &str, side: Side) -> (System, Kind) {
+    let rim = WheelSpec {
+        mass: 1.,
+        inertia: Vec3::new(1., 1., 1.),
+        radius: 0.,
+        width: 0.,
+    };
     let text = vehicle_models::json(class).unwrap();
     let mut world = System::new(Vec3::new(0., 0., -9.81));
     let id = world.add_body(Body::new(10., Vec3::Z).unwrap());
@@ -61,16 +81,19 @@ fn mount(class: &str) -> (System, Kind) {
             .add_tmeasy_wheel(id, rim, 0., TMeasyModel::from_json(&text).unwrap())
             .unwrap();
         Kind::TMeasy
+    } else if text.contains("\"Template\":\"RigidTire\"") {
+        let (tire, mesh) = RigidTire::from_json(&text, |_| None).unwrap();
+        world.add_rigid_wheel(id, rim, 0., tire, mesh).unwrap();
+        Kind::Rigid
     } else {
-        let left = Side::Left;
         let wheel = if text.contains("\"Template\":\"TMsimpleTire\"") {
-            world.add_handling_wheel(id, rim, 0., TMsimpleTire::from_json(&text).unwrap(), left)
+            world.add_handling_wheel(id, rim, 0., TMsimpleTire::from_json(&text).unwrap(), side)
         } else if text.contains("\"Template\":\"Pac89Tire\"") {
-            world.add_handling_wheel(id, rim, 0., Pac89Tire::from_json(&text).unwrap(), left)
+            world.add_handling_wheel(id, rim, 0., Pac89Tire::from_json(&text).unwrap(), side)
         } else {
             let tir = |file: &str| vehicle_models::tir(file).map(str::to_owned);
             let tire = Pac02Tire::from_json_with(&text, true, tir).unwrap();
-            world.add_handling_wheel(id, rim, 0., tire, left)
+            world.add_handling_wheel(id, rim, 0., tire, side)
         };
         wheel.unwrap();
         Kind::Handling
@@ -78,9 +101,7 @@ fn mount(class: &str) -> (System, Kind) {
     (world, kind)
 }
 
-#[test]
-fn model_tires_match_cpp() {
-    let text = include_str!("models-tires.csv");
+fn replay(text: &str, variants: &[usize], side: Side) {
     let mut worst = 0_f64;
     let mut variant = usize::MAX;
     let mut seen = Vec::new();
@@ -92,7 +113,7 @@ fn model_tires_match_cpp() {
         if row[0] as usize != variant {
             variant = row[0] as usize;
             seen.push(variant);
-            current = Some(mount(VARIANTS[variant]));
+            current = Some(mount(VARIANTS[variant], side));
         }
         let (world, kind) = current.as_mut().unwrap();
         let class = VARIANTS[variant];
@@ -141,10 +162,11 @@ fn model_tires_match_cpp() {
                 ];
                 (s, k.effective_radius)
             }
+            Kind::Rigid => panic!("{class} has no force law"),
         };
         world.step(dt).unwrap();
         let bristles = match *kind {
-            Kind::Fiala(_) => [0.; 2],
+            Kind::Fiala(_) | Kind::Rigid => [0.; 2],
             Kind::TMeasy => world.tmeasy_bristles(0).unwrap(),
             Kind::Handling => world.handling_bristles(0).unwrap(),
         };
@@ -185,7 +207,7 @@ fn model_tires_match_cpp() {
             assert_eq!(&row[21..], &[0.; 5], "{class} row {n}");
         }
     }
-    assert_eq!(seen, (0..VARIANTS.len()).collect::<Vec<_>>());
+    assert_eq!(seen, variants);
     eprintln!(
         "{} rows, largest relative error {worst:e}",
         text.lines().count()
@@ -193,22 +215,68 @@ fn model_tires_match_cpp() {
 }
 
 #[test]
-fn every_description_is_read() {
+fn model_tires_match_cpp() {
+    replay(include_str!("models-tires.csv"), &SWEPT, Side::Left);
+}
+
+#[test]
+fn deep_model_tires_match_cpp() {
+    replay(include_str!("models-tires-deep.csv"), &SWEPT, Side::Left);
+}
+
+#[test]
+fn right_pac02_model_tires_match_cpp() {
+    replay(include_str!("models-tires-right.csv"), &PAC02, Side::Right);
+}
+
+// Columns after the variant: spindle mass and inertia, tire radius and width, then
+// for a rigid tire its SMC material and the friction and restitution of its NSC material.
+#[test]
+fn mounted_tires_match_cpp() {
     let tires = vehicle_models::classes()
         .into_iter()
-        .filter(|(_, class)| class.ends_with("Tire"))
-        .collect::<Vec<_>>();
-    assert_eq!(tires.len(), 13);
-    for (_, class) in tires {
-        let text = vehicle_models::json(class).unwrap();
-        let ok = if text.contains("\"Template\":\"RigidTire\"") {
-            chrono_rs::wheel::RigidTire::from_json(&text, |_| None).is_some()
-        } else if VARIANTS.contains(&class) {
-            mount(class);
-            true
-        } else {
-            false
-        };
-        assert!(ok, "{class}");
+        .map(|(_, class)| class)
+        .filter(|class| class.ends_with("Tire"));
+    assert_eq!(tires.collect::<Vec<_>>(), VARIANTS);
+    let text = include_str!("models-tires-mount.csv");
+    assert_eq!(text.lines().count(), VARIANTS.len());
+    for (n, line) in text.lines().enumerate() {
+        let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
+        assert_eq!((row.len(), row[0] as usize), (17, n));
+        let class = VARIANTS[n];
+        let world = mount(class, Side::Left).0;
+        let body = world.body(0).unwrap();
+        let i = body.inertia;
+        let mut actual = vec![(1, body.mass()), (2, i.x), (3, i.y), (4, i.z)];
+        // The Fiala and TMeasy models keep no width; models_tires.mjs checks their descriptions.
+        if let Some(t) = world.handling_model(0) {
+            actual.extend([(5, t.radius()), (6, t.width())]);
+        }
+        if let Some(t) = world.rigid_tire(0) {
+            let (friction, restitution) = (t.material.friction, t.material.restitution);
+            let (friction, restitution) = (friction.unwrap(), restitution.unwrap());
+            let values = [
+                t.radius,
+                t.width,
+                friction,
+                restitution,
+                t.hertz.young,
+                t.hertz.poisson,
+                t.smc.kn,
+                t.smc.kt,
+                t.smc.gn,
+                t.smc.gt,
+                friction,
+                restitution,
+            ];
+            actual.extend(values.into_iter().enumerate().map(|(i, v)| (5 + i, v)));
+        }
+        for (column, a) in actual {
+            let e = row[column];
+            assert!(
+                (a - e).abs() <= 1e-15 * e.abs().max(1.),
+                "{class} column {column}: {a} against {e}"
+            );
+        }
     }
 }

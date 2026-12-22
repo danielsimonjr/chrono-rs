@@ -2975,7 +2975,7 @@ const wheel = world.addHandlingWheel(spindle, rim, models.json("CityBus_Pac02Tir
     { tir: models.tir("citybus/tire/CityBus_Pac02Tire.tir"), compiledQuirks: true });
 ```
 
-In Rust, `vehicle_models::json(class)` returns the text for the existing readers (`FialaTire::from_json`, `TMeasyModel::from_json`, `TMsimpleTire::from_json`, `Pac89Tire::from_json`, `Pac02Tire::from_json_with` with `vehicle_models::tir`, `RigidTire::from_json`). The generator checks every description: the C++ template built from it gives the sweep of the class to 1.2e-15. `HMMWV_FialaTire` extrapolates its curve with twice the slope of the last segment, which the template cannot express; the description carries that slope as one more curve point 0.05 m past the table. `tests/models_tires.{rs,mjs}` replay the ten force-element tires on the sweep of `tire-handling-rig.h` (1730 rows, largest relative error 1.1e-12); the Pac02 classes replay the library as built.
+In Rust, `vehicle_models::json(class)` returns the text for the existing readers (`FialaTire::from_json`, `TMeasyModel::from_json`, `TMsimpleTire::from_json`, `Pac89Tire::from_json`, `Pac02Tire::from_json_with` with `vehicle_models::tir`, `RigidTire::from_json`). The generator checks every description: the C++ template built from it gives the values of the class to 1.2e-14. `HMMWV_FialaTire` extrapolates its curve with twice the slope of the last segment, which the template cannot express; the description carries that slope as one more curve point 0.05 m past the table. `tests/models_tires.{rs,mjs}` replay the ten force-element tires on the sweep of `tire-handling-rig.h` (1730 rows), at depths past the curves and onto the bottoming springs (120 rows), and the Pac02 tires on the right side (519 rows). The largest difference is 8.4e-14, relative to the value or, for a force or a moment, to the wheel load. The Pac02 classes replay the library as built. The tests also compare the mass, inertia and size of all 13 mounted tires and the contact material of the rigid tires.
 
 Engines and gearboxes of the same three vehicles come from `src/tests/rust/models-powertrain.sh` into `src/vehicle_models/powertrain.tsv`, as `EngineSimpleMap` and `AutomaticTransmissionSimpleMap` descriptions for `ConfiguredPowertrain::from_json` and `createPowertrain`:
 
@@ -2987,6 +2987,10 @@ const power = await createPowertrain(source, models.json("CityBus_EngineSimpleMa
 The templates read speeds in RPM, so each knot and shift point passes through one RPM conversion; the C++ template built from a description gives the sweep of the classes to 1.2e-14. `tests/models_powertrain.{rs,mjs}` replay a `ChPowertrainAssembly` sweep with 70 automatic shifts, reverse, neutral and negative shaft speed (1068 rows, largest relative error 2.7e-14, gears exact).
 
 `src/tests/rust/models-parts.sh` writes the chassis, wheel and simple brake classes of the three vehicles into `src/vehicle_models/parts.tsv` as `RigidChassis` (one component at the center of mass), `Wheel` and `BrakeSimple` descriptions for `ChassisSpec::from_json`, `WheelSpec::from_json`, `SimpleBrakeSpec::from_json`, `addChassis` and `addWheel`. `tests/models_parts.{rs,mjs}` compare the 90 values that the readers return with the public getters of the classes: they agree exactly.
+
+Twelve of the 28 descriptions hold the numbers of their file in `data/vehicle`: the three Pac02 tires, the HMMWV rigid tire, the CityBus transmission, the HMMWV and CityBus chassis, the HMMWV and Sedan wheels and the three brakes. The others differ or have no file: for example the Sedan chassis has 1515 kg in the class and 1550 kg in the file.
+
+The descriptions leave out the contact shapes of the chassis, the `use_mesh` option of the rigid tires, the collision cylinder that `HMMWV_Wheel` adds for the rim, and the visualization meshes.
 
 ### Rigid suspensions and pivoting axles
 
