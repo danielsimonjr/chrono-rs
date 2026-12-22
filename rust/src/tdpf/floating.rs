@@ -73,7 +73,8 @@ fn transpose6(a: &[[f64; 6]; 6]) -> [[f64; 6]; 6] {
 impl FloatingSystem {
     /// `ChFsiSystemTDPF::Initialize` for the bodies of `model` (in order), with gravity
     /// `gravity` (m/s²) of the multibody system and the optional hydrodynamic reference
-    /// points (`SetHydroReferencePoints`, in body axes, m). `None` for a count mismatch, a
+    /// points (`SetHydroReferencePoints`, in body axes, m). `None` for a count mismatch, an
+    /// added mass that is not 6 × 6N for N bodies (`ChLoadHydrodynamics` throws), a
     /// nonpositive mass, an inertia that is not symmetric positive definite or nonfinite
     /// input.
     pub fn new(
@@ -134,12 +135,12 @@ impl FloatingSystem {
         for i in 0..n {
             let row = model.added_mass_row(i)?;
             let cols = row.len() / 6;
+            // ChLoadHydrodynamics throws for a block that is not 6 × 6N.
+            if cols != n6 {
+                return None;
+            }
             for j in 0..n {
-                // A 6×6 file block (one body) serves the diagonal only.
-                if cols == 6 && i != j {
-                    continue;
-                }
-                let c0 = if cols == 6 { 0 } else { 6 * j };
+                let c0 = 6 * j;
                 let a: [[f64; 6]; 6] =
                     std::array::from_fn(|r| std::array::from_fn(|c| row[r * cols + c0 + c]));
                 let a = if reference_points.is_empty() {

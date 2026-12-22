@@ -101,12 +101,35 @@ pub fn scene(index: usize) -> (&'static str, usize, HydroOptions) {
             o.sea_state.phase_rad = -0.4;
             return ("oswec/oswec.h5", 2, o);
         }
-        _ => {
+        5 => {
             o.sea_state.kind = "irregular".into();
-            o.sea_state.partitions = vec![partition("jonswap", 1.2, 9.)];
+            let mut p = partition("jonswap", 1.2, 9.);
+            p.spreading = "cos2s".into();
+            p.mean_direction_deg = 200.;
+            p.s = 6.;
+            o.sea_state.partitions = vec![p];
             o.sea_state.n_omega = 40;
+            o.sea_state.n_theta = 3;
             o.excitation_method = ExcitationMethod::FrequencyDomain;
             return ("oswec/oswec.h5", 2, o);
+        }
+        _ => {
+            // The elevation record that the generator writes, rebuilt from its rows.
+            let text: String = rows()
+                .iter()
+                .filter(|r| r[0] == 3.)
+                .map(|r| format!("{} : {}\n", r[2], r[3]))
+                .collect();
+            o.eta_text = Some(text);
+            o.sea_state.kind = "irregular".into();
+            o.sea_state.eta_file_path = "eta.txt".into();
+            o.sea_state.n_omega = 30;
+            o.sea_state.omega_min = 0.4;
+            o.sea_state.omega_max = 2.5;
+            o.sea_state.direction_deg = 10.;
+            o.sea_state.g = 9.5;
+            o.sea_state.depth = 25.;
+            o.excitation_method = ExcitationMethod::FrequencyDomain;
         }
     }
     ("sphere_5.0/sphere.h5", 1, o)
@@ -140,7 +163,7 @@ fn hydro_loads_match_chrono() {
     let rows = rows();
     let mut checked = [0usize; 3];
     let (mut worst_load, mut worst_wave) = (0f64, 0f64);
-    for index in 0..6 {
+    for index in 0..7 {
         let mut m = model(index);
         assert_eq!(
             m.excitation_by_impulse_response(),
@@ -162,7 +185,7 @@ fn hydro_loads_match_chrono() {
         let waves: Vec<&&Vec<f64>> = mine.iter().filter(|r| r[0] == 2.).collect();
         let last = printed.last().unwrap()[2] as usize;
         let dt = if index == 2 { 0.08 } else { 0.1 };
-        let motion = [1., 1., 1., 1., 0.3, 0.2][index];
+        let motion = [1., 1., 1., 1., 0.3, 0.2, 1.][index];
         for step in 0..=last {
             let t = step as f64 * dt;
             let here: Vec<&&&Vec<f64>> = printed.iter().filter(|r| r[2] as usize == step).collect();
@@ -210,7 +233,7 @@ fn hydro_loads_match_chrono() {
         }
     }
     eprintln!("largest relative load error {worst_load:e}, largest wave error {worst_wave:e}, {checked:?}");
-    assert_eq!(checked[0], 8);
+    assert_eq!(checked[0], 9);
     assert!(checked[1] > 400 && checked[2] > 250, "{checked:?}");
 }
 
@@ -249,4 +272,94 @@ fn prescribed(m: &HydroModel, body: usize, t: f64, motion: f64) -> BodyState {
                 0.03 * (0.3 * t).cos(),
             ),
     }
+}
+
+fn sphere() -> (BemioData, HydroOptions) {
+    let (file, _, options) = scene(2);
+    (BemioData::read(&bytes(file), 1).unwrap(), options)
+}
+
+fn still(m: &HydroModel, t: f64) -> BodyState {
+    let mut s = BodyState {
+        position: m.equilibrium(0).unwrap(),
+        ..BodyState::default()
+    };
+    s.position.z += 0.3 * t.sin();
+    s.velocity.z = 0.3 * t.cos();
+    s.angular_velocity.y = 0.01;
+    s
+}
+
+#[test]
+fn rejected_evaluations_leave_the_model_unchanged() {
+    let (data, options) = sphere();
+    let mut a = HydroModel::new(&data, 1, &options).unwrap();
+    let mut b = a.clone();
+    let mut bad = still(&a, 0.);
+    for t in [0., 0.1, 0.2] {
+        assert_eq!(
+            a.evaluate(&[still(&a, t)], t),
+            b.evaluate(&[still(&b, t)], t)
+        );
+    }
+    // Wrong body count, NaN inputs, a repeated or earlier time, an infinite time.
+    assert!(b.evaluate(&[], 0.3).is_none());
+    assert!(b.evaluate(&[still(&b, 0.3), still(&b, 0.3)], 0.3).is_none());
+    bad.velocity.x = f64::NAN;
+    assert!(b.evaluate(&[bad], 0.3).is_none());
+    bad = still(&b, 0.3);
+    bad.rotation.w = f64::INFINITY;
+    assert!(b.evaluate(&[bad], 0.3).is_none());
+    assert!(b.evaluate(&[still(&b, 0.2)], 0.2).is_none());
+    assert!(b.evaluate(&[still(&b, 0.2)], 0.15).is_none());
+    assert!(b.evaluate(&[still(&b, 0.3)], f64::INFINITY).is_none());
+    for t in [0.3, 0.4] {
+        let (x, y) = (
+            a.evaluate(&[still(&a, t)], t).unwrap(),
+            b.evaluate(&[still(&b, t)], t).unwrap(),
+        );
+        assert_eq!(x, y, "a rejection changed the model");
+    }
+}
+
+#[test]
+fn invalid_models_are_refused() {
+    let (data, options) = sphere();
+    let refuse = |o: &HydroOptions, bodies: usize| HydroModel::new(&data, bodies, o).unwrap_err();
+    assert!(refuse(&options, 0).contains("bodies"));
+    assert!(refuse(&options, 2).contains("bodies"));
+    let mut o = options.clone();
+    o.radiation.method = chrono_rs::mbs_yaml::tdpf::RadiationMethod::StateSpace;
+    assert!(refuse(&o, 1).contains("state-space"));
+    for n in [-1, chrono_rs::tdpf::waves::MAX_COMPONENTS as i32 + 1] {
+        let mut o = options.clone();
+        o.sea_state.n_omega = n;
+        refuse(&o, 1);
+    }
+    // No frequency bin: zero components and no excitation, as in the C++.
+    let mut o = options.clone();
+    o.sea_state.n_omega = 0;
+    let mut m = HydroModel::new(&data, 1, &o).unwrap();
+    assert!(m.wave().components.is_empty());
+    assert!(m.evaluate(&[still(&m, 0.)], 0.).is_some());
+    let mut o = options.clone();
+    o.sea_state.partitions[0].hs = 0.;
+    assert!(refuse(&o, 1).contains("Hs"));
+    o = options.clone();
+    o.sea_state.partitions[0].spectrum = "bretschneider".into();
+    assert!(refuse(&o, 1).contains("spectrum"));
+    o = options.clone();
+    o.sea_state.kind = "regular".into();
+    o.sea_state.omega = 1.;
+    assert!(refuse(&o, 1).contains("amplitude"));
+    o.sea_state.eta_file_path = "eta.txt".into();
+    o.sea_state.amplitude = 1.;
+    assert!(refuse(&o, 1).contains("elevation record"));
+    o.eta_text = Some("1 : 0.5\n".into());
+    assert!(refuse(&o, 1).contains("two samples"));
+    o.eta_text = Some("1 : 0.5\n2 ; 0.1\n".into());
+    assert!(refuse(&o, 1).contains("time : value"));
+    o = options.clone();
+    o.gravity = Vec3::new(0., f64::NAN, -9.8);
+    refuse(&o, 1);
 }

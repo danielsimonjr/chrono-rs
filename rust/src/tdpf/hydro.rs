@@ -11,7 +11,7 @@
 //! angular velocity in the absolute frame, as `ChFsiInterfaceTDPF::ExchangeSolidStates`
 //! passes them. The state-space radiation method (`STATE_SPACE`) and nonlinear
 //! hydrostatics are not ported and are refused.
-use super::bemio::BemioData;
+use super::bemio::{BemioBody, BemioData};
 use super::waves::{self, WaveComponent, WaveField};
 use crate::math::{Quat, Vec3};
 use crate::mbs_yaml::tdpf::{
@@ -23,9 +23,10 @@ use std::f64::consts::{PI, TAU};
 
 /// Largest number of bodies of one model.
 pub const MAX_BODIES: usize = 64;
-/// Largest number of values kept by the radiation history (6 per body and sample) and of
-/// entries of one kernel table (rows × columns × samples).
-pub const MAX_TABLE: usize = 4_000_000;
+/// Largest number of values of the radiation kernels (6N × 6N × samples), of the
+/// radiation history (6N + 4 per sample) and of the two excitation IRF tables
+/// (samples × components each): 16 MB each.
+pub const MAX_TABLE: usize = 2_000_000;
 
 /// Settings of `ChFsiFluidSystemTDPF` that the model reads at `Initialize`.
 #[derive(Clone, Debug, PartialEq)]
@@ -303,12 +304,12 @@ pub struct HydroModel {
 /// `InterpolateExcitationTransfer`.
 fn transfer(
     data: &BemioData,
+    files: &[BemioBody],
     components: &[WaveComponent],
     polar: bool,
 ) -> (Vec<Vec<f64>>, Vec<Vec<f64>>) {
     let n = components.len();
-    let freq = data
-        .bodies
+    let freq = files
         .first()
         .map(|b| b.frequencies.as_slice())
         .unwrap_or(&[]);
@@ -317,7 +318,7 @@ fn transfer(
     let nd = dirs.len();
     let mut re_all = Vec::new();
     let mut im_all = Vec::new();
-    for b in &data.bodies {
+    for b in files {
         let mut re = vec![0.; 6 * n];
         let mut im = vec![0.; 6 * n];
         for (ci, c) in components.iter().enumerate() {
@@ -427,10 +428,7 @@ impl HydroModel {
                 data.bodies.len()
             ));
         }
-        let data = BemioData {
-            bodies: data.bodies[..bodies].to_vec(),
-            ..data.clone()
-        };
+        let files = &data.bodies[..bodies];
         let g = options.gravity;
         if !g.is_finite() || !data.rho.is_finite() || !data.g.is_finite() {
             return Err("gravity and density must be finite".into());
@@ -441,7 +439,7 @@ impl HydroModel {
         let mut stiffness = Vec::new();
         let mut buoyancy = Vec::new();
         let mut added_mass = Vec::new();
-        for b in &data.bodies {
+        for b in files {
             let v3 = |v: &[f64]| (v.len() >= 3).then(|| Vec3::new(v[0], v[1], v[2]));
             let (Some(cg), Some(cb)) = (v3(&b.cg), v3(&b.cb)) else {
                 return Err("cg and cb need three components".into());
@@ -499,11 +497,11 @@ impl HydroModel {
             return Err("state-space radiation is not ported".into());
         }
         // Radiation: kernels truncated at the first time above the truncation time.
-        let times = data.bodies[0].rirf_time.clone();
+        let times = files[0].rirf_time.clone();
         if times.is_empty() {
             return Err("radiation is enabled but the RIRF data is empty".into());
         }
-        for b in &data.bodies[1..] {
+        for b in &files[1..] {
             if b.rirf_time
                 .iter()
                 .zip(&times)
@@ -527,7 +525,7 @@ impl HydroModel {
         }
         let process = options.radiation.smoothing_type != "none" || options.radiation.taper_enabled;
         let mut kernel = vec![0.; n6 * n6 * steps];
-        for (body, b) in data.bodies.iter().enumerate() {
+        for (body, b) in files.iter().enumerate() {
             if b.rirf.dims[0] != 6 || b.rirf.dims[1] < n6 || b.rirf.dims[2] < steps {
                 return Err("RIRF tensor must be 6 × 6N × steps".into());
             }
@@ -552,7 +550,7 @@ impl HydroModel {
             kernel,
             dofs: n6,
             history: VecDeque::new(),
-            limit: (MAX_TABLE / n6).max(2),
+            limit: (MAX_TABLE / (n6 + 4)).max(2),
         });
         // Excitation method (HydroModelBuilder::Build).
         let mut excitation = Excitation::None;
@@ -567,7 +565,7 @@ impl HydroModel {
                 m => m,
             };
             if resolved == ExcitationMethod::IrfConvolution {
-                let mut times = data.bodies[0].excitation_irf_time.clone();
+                let mut times = files[0].excitation_irf_time.clone();
                 let cut = options.excitation_truncation_time;
                 let keep = (cut > 0.)
                     .then(|| times.iter().position(|&t| t > cut))
@@ -575,12 +573,12 @@ impl HydroModel {
                     .unwrap_or(times.len());
                 times.truncate(keep);
                 let nt = times.len();
-                if nt.saturating_mul(comps.len()) > MAX_TABLE / 2 {
+                if nt.saturating_mul(comps.len()) > MAX_TABLE {
                     return Err(format!("the excitation tables exceed {MAX_TABLE} values"));
                 }
                 let mut kernel = Vec::new();
                 let mut widths_all = Vec::new();
-                for b in &data.bodies {
+                for b in files {
                     let t = &b.excitation_irf_time[..keep.min(b.excitation_irf_time.len())];
                     let w = match t.len() {
                         0 => Vec::new(),
@@ -622,14 +620,14 @@ impl HydroModel {
                     ramp,
                 };
             } else {
-                if comps.is_empty() || data.bodies[0].frequencies.is_empty() {
+                if comps.is_empty() || files[0].frequencies.is_empty() {
                     return Err(
                         "frequency-domain excitation needs wave components and excitation data"
                             .into(),
                     );
                 }
                 let polar = options.excitation_interpolation == ExcitationInterpolation::Polar;
-                let (re, im) = transfer(&data, comps, polar);
+                let (re, im) = transfer(data, files, comps, polar);
                 excitation = Excitation::Frequency { re, im, ramp };
             }
         }

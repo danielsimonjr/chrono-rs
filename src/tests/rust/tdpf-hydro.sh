@@ -10,6 +10,7 @@
 #   0,scene,body,<36 values of GetInfiniteFrequencyAddedMass, row-major>
 #   1,scene,step,time,body,x,y,z,qw,qx,qy,qz,vx,vy,vz,wx,wy,wz,fx,fy,fz,tx,ty,tz
 #   2,scene,step,time,elevation,u,v,w    (GetWaveElevation and GetWaveVelocity at (1.5,-2,-1))
+#   3,scene,time,elevation               (the elevation record of scene 6, "time : elevation")
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -201,14 +202,19 @@ int main(int argc, char** argv) {
         s.steps = 200;
         scenes.push_back(s);
     }
-    {   // 5: OSWEC in irregular waves forced to the frequency domain, finite depth from the file.
+    {   // 5: OSWEC in spread irregular waves forced to the frequency domain; headings around 200
+        //    degrees wrap past the last heading of the file.
         Scene s{"fsi-tdpf/oswec/oswec.h5", 2};
         s.sea.type = "irregular";
         ChTdpfSeaStatePartition p;
         p.spectrum.Hs = 1.2;
         p.spectrum.Tp = 9;
+        p.spreading.type = "cos2s";
+        p.spreading.mean_direction_deg = 200;
+        p.spreading.s = 6;
         s.sea.partitions = {p};
         s.sea.n_omega = 40;
+        s.sea.n_theta = 3;
         s.excitation = ChTdpfExcitationMethod::FREQUENCY_DOMAIN;
         s.motion = 0.2;
         s.steps = 120;
@@ -216,6 +222,29 @@ int main(int argc, char** argv) {
     }
     std::ofstream csv(argv[2]);
     csv << std::setprecision(17);
+    {   // 6: components from an elevation record (DFT), gravity 9.5 for the wave numbers, 25 m.
+        std::string eta = std::string(argv[2]) + ".eta.txt";
+        std::ofstream record(eta);
+        record << std::setprecision(17);
+        for (int j = 0; j < 400; ++j) {
+            const double t = 3 + 0.25 * j;
+            const double e = 0.6 * std::cos(0.9 * t + 0.2) + 0.25 * std::sin(1.7 * t) - 0.1 * std::cos(0.45 * t - 1);
+            record << t << " : " << e << '\n';
+            csv << 3 << ',' << 6 << ',' << t << ',' << e << '\n';
+        }
+        Scene s{"fsi-tdpf/sphere_5.0/sphere.h5", 1};
+        s.sea.type = "irregular";
+        s.sea.eta_file_path = eta;
+        s.sea.n_omega = 30;
+        s.sea.omega_min = 0.4;
+        s.sea.omega_max = 2.5;
+        s.sea.direction_deg = 10;
+        s.sea.g = 9.5;
+        s.sea.depth = 25;
+        s.excitation = ChTdpfExcitationMethod::FREQUENCY_DOMAIN;
+        s.steps = 120;
+        scenes.push_back(s);
+    }
     for (size_t i = 0; i < scenes.size(); ++i) run(data, (int)i, scenes[i], csv);
     csv.close();
     return csv ? 0 : 1;
@@ -227,3 +256,4 @@ CPP
     -I"$sea/libs/infrastructure/include" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_fsitdpf -lChrono_fsi -lChrono_core -o "$tmp/reference"
 "$tmp/reference" "$root/data/" "$out/tdpf-hydro.csv"
+rm -f "$out/tdpf-hydro.csv.eta.txt"

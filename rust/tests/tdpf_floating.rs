@@ -160,3 +160,53 @@ fn floating_bodies_match_chrono() {
     eprintln!("largest state error {worst_state:e}, largest relative load error {worst_load:e}, {checked} samples");
     assert!(checked > 150);
 }
+
+#[test]
+fn rejected_steps_leave_the_system_unchanged() {
+    let rows = rows();
+    let start: Vec<&Vec<f64>> = rows.iter().filter(|r| r[0] == 0. && r[1] == 0.).collect();
+    let (mut a, dt) = system(0, &start);
+    let mut b = a.clone();
+    assert_eq!(a.step(dt), b.step(dt));
+    for h in [0., -dt, f64::NAN, f64::INFINITY] {
+        assert!(b.step(h).is_none());
+    }
+    for _ in 0..3 {
+        let (x, y) = (a.step(dt).unwrap(), b.step(dt).unwrap());
+        assert_eq!(x, y, "a rejection changed the system");
+        assert_eq!(a.bodies(), b.bodies());
+    }
+    b.reset();
+    assert_eq!(b.time(), 0.);
+    let (mut c, _) = system(0, &start);
+    assert_eq!(b.step(dt), c.step(dt));
+}
+
+#[test]
+fn invalid_bodies_are_refused() {
+    let rows = rows();
+    let start: Vec<&Vec<f64>> = rows.iter().filter(|r| r[0] == 0. && r[1] == 0.).collect();
+    let (sys, _) = system(0, &start);
+    let model = sys.model().clone();
+    let body = sys.bodies()[0];
+    let g = Vec3::new(0., 0., -9.81);
+    let make = |b: FloatingBody| FloatingSystem::new(model.clone(), vec![b], g, &[]);
+    assert!(make(body).is_some());
+    assert!(FloatingSystem::new(model.clone(), vec![body, body], g, &[]).is_none());
+    assert!(FloatingSystem::new(model.clone(), vec![body], g, &[Vec3::X, Vec3::Y]).is_none());
+    assert!(
+        FloatingSystem::new(model.clone(), vec![body], Vec3::new(f64::NAN, 0., 0.), &[]).is_none()
+    );
+    for change in [
+        |b: &mut FloatingBody| b.mass = 0.,
+        |b: &mut FloatingBody| b.mass = f64::NAN,
+        |b: &mut FloatingBody| b.inertia[0][1] = 1.,
+        |b: &mut FloatingBody| b.inertia[2][2] = -1.,
+        |b: &mut FloatingBody| b.rotation.w = 2.,
+        |b: &mut FloatingBody| b.velocity.y = f64::INFINITY,
+    ] {
+        let mut b = body;
+        change(&mut b);
+        assert!(make(b).is_none());
+    }
+}

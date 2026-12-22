@@ -143,8 +143,8 @@ pub(crate) fn widths(x: &[f64]) -> Vec<f64> {
 /// `Eigen::VectorXd::LinSpaced(n, low, high)` of Eigen 3.4 for `0 < low < high`:
 /// `low + i·step` with the last value `high`; `low` alone for `n = 1`.
 fn lin_spaced(n: usize, low: f64, high: f64) -> Vec<f64> {
-    if n == 1 {
-        return vec![low];
+    if n <= 1 {
+        return vec![low; n];
     }
     let step = (high - low) / (n - 1) as f64;
     (0..n)
