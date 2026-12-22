@@ -1067,7 +1067,13 @@ links written with `libver` v108 or later), soft links or szip, is refused with
 `hdf5::Error::Unsupported` naming the structure. The bytes are untrusted: every
 offset and count is checked against the file length, decoded data is limited to
 16 MiB per data set (and to 2 Mi elements, so that the `f64` copy is
-bounded too), and loops in headers and B-trees are refused.
+bounded too), and loops in headers and B-trees are refused. The chunks of a grid
+are visited one at a time with one bit each to find a chunk stored twice, so a
+grid of one-element chunks costs no more than its data
+([hdf5_limits.mjs](tests/hdf5_limits.mjs): 18 MiB of Wasm memory for 16 MiB of
+data, 74 MiB before). A float type must place its sign at the top bit, and
+`Value::to_i64` refuses an unsigned 64-bit value above `i64::MAX`
+([hdf5_limits.rs](tests/hdf5_limits.rs)).
 
 `chrono_io::utils_hdf5` holds ChUtilsHDF5's `ReadDouble`, `ReadVector` and
 `ReadMatrix`. The C++ sizes its buffers from a two-element `dims` array, so a
