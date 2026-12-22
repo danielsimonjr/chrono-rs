@@ -89,6 +89,7 @@ struct Material {
 @group(0) @binding(7) var<storage, read_write> image: array<f32>;
 // Four words for each image (offset, width, height, 0), then their RGBA8 texels.
 @group(0) @binding(8) var<storage, read> texels: array<u32>;
+@group(0) @binding(9) var<storage, read_write> walks: Walks;
 
 struct Ray {
     origin: vec3f,
@@ -661,22 +662,28 @@ fn values(m: u32, blended: f32, raw: vec2f, linear: bool, scaled: bool) -> Value
     let uv = raw * materials[m].scale;
     var v = Values(materials[m].diffuse, materials[m].specular, materials[m].roughness, materials[m].metallic,
         materials[m].opacity, 1.0 / blended, (materials[m].kind & 4u) != 0u);
-    if (has(m, 0u)) {
-        v.albedo = mapped(m, 0u, select(raw, uv, scaled)).xyz;
-        if (!linear) { v.albedo = power(v.albedo, 2.2); }
+    for (var k = 0u; k < 7u; k++) {
+        if (k == 2u || !has(m, k)) { continue; }
+        let t = mapped(m, k, select(uv, raw, k == 6u || (k == 0u && !scaled)));
+        switch (k) {
+            case 0u: { v.albedo = select(power(t.xyz, 2.2), t.xyz, linear); }
+            case 1u: { v.specular = t.xyz; }
+            case 3u: { v.metallic = t.x; }
+            case 4u: { v.roughness = t.x; }
+            case 5u: { v.opacity = t.x; }
+            default: { v.weight = t.x; }
+        }
     }
-    if (has(m, 1u)) { v.specular = mapped(m, 1u, uv).xyz; }
-    if (has(m, 3u)) { v.metallic = mapped(m, 3u, uv).x; }
-    if (has(m, 4u)) { v.roughness = mapped(m, 4u, uv).x; }
-    if (has(m, 5u)) { v.opacity = mapped(m, 5u, uv).x; }
-    if (has(m, 6u)) { v.weight = mapped(m, 6u, raw).x; }
     return v;
 }
 
 fn opacity_at(m: u32, raw: vec2f) -> f32 {
-    let uv = raw * materials[m].scale;
-    if (has(m, 5u)) { return mapped(m, 5u, uv).x; }
-    if (has(m, 0u) && mapped(m, 0u, uv).w < 1e-6) { return 0.0; }
+    let k = select(0u, 5u, has(m, 5u));
+    if (has(m, k)) {
+        let t = mapped(m, k, raw * materials[m].scale);
+        if (k == 5u) { return t.x; }
+        if (t.w < 1e-6) { return 0.0; }
+    }
     return materials[m].opacity;
 }
 
@@ -778,9 +785,10 @@ struct Sample {
     cosine: f32,
     color: vec3f,
     density: f32,
+    range: f32,
 }
 
-const DARK = Sample(vec3f(0.0), -1.0, vec3f(0.0), 0.0);
+const DARK = Sample(vec3f(0.0), -1.0, vec3f(0.0), 0.0, 0.0);
 
 fn attenuation(l: Light, range: f32) -> f32 {
     return select(l.scale / (range * range), 1.0, l.constant);
@@ -824,7 +832,9 @@ fn find(first: u32, count: u32, value: u32) -> vec2f {
 
 fn threshold() -> u32 { return u32(random() * 65535.0); }
 
-fn sample_light(l: Light, ray: Ray, at: vec3f, normal: vec3f) -> Sample {
+// The ray to a light, before the test for a surface in between. Grains receive light
+// only from points, spots and directions.
+fn aim(l: Light, at: vec3f, normal: vec3f, grains: bool) -> Sample {
     var direction: vec3f;
     var range = FAR;
     var color = l.color;
@@ -833,7 +843,12 @@ fn sample_light(l: Light, ray: Ray, at: vec3f, normal: vec3f) -> Sample {
         let to = l.position - at;
         range = length(to);
         direction = to / range;
-        color *= attenuation(l, range);
+        if (l.kind == 0u && grains) {
+            let square = l.extent * l.extent;
+            color *= square / (dot(to, to) + square);
+        } else {
+            color *= attenuation(l, range);
+        }
         if (l.kind == 1u) {
             let part = cone(l, direction);
             if (part < 0.0) { return DARK; }
@@ -841,6 +856,8 @@ fn sample_light(l: Light, ray: Ray, at: vec3f, normal: vec3f) -> Sample {
         }
     } else if (l.kind == 2u) {
         direction = l.normal;
+    } else if (grains) {
+        return DARK;
     } else if (l.kind < 5u) {
         let to = l.position - at;
         let square = dot(to, to);
@@ -891,9 +908,8 @@ fn sample_light(l: Light, ray: Ray, at: vec3f, normal: vec3f) -> Sample {
         if (dot(normal, direction) <= 0.0 || density <= 0.0) { return DARK; }
     }
     let cosine = dot(normal, direction);
-    if (cosine < 0.0) { return DARK; }
-    if (search(Ray(at, direction, ray.key, float_row(2u).w, range, 0u), true).object != NONE) { return DARK; }
-    return Sample(direction, cosine, color * cosine, density);
+    if (cosine <= 0.0) { return DARK; }
+    return Sample(direction, cosine, color * cosine, density, range);
 }
 
 fn background(direction: vec3f) -> vec3f {
@@ -964,296 +980,6 @@ fn hapke(m: u32, normal: vec3f, view: vec3f, light: vec3f) -> f32 {
     return mu.x / (mu.x + mu.y) * porosity * w / (4.0 * PI) * (phase * (1.0 + opposition) + h.x * h.y - 1.0) * shadow / cos_i;
 }
 
-// The part of the light that passes all surfaces up to a range.
-fn passing(ray: Ray, at: vec3f, direction: vec3f, range: f32, first: u32) -> f32 {
-    var r = Ray(at, direction, ray.key, float_row(2u).w, range, 0u);
-    var part = 1.0;
-    for (var depth = first; ; depth++) {
-        let hit = search(r, false);
-        if (hit.object == NONE) { return part; }
-        let s = surface(r, hit);
-        part *= 1.0 - opacity_at(s.material, s.uv);
-        if (part <= float_row(3u).w || depth + 1u >= table[10].x) { return part; }
-        r.origin += direction * hit.range;
-        r.far -= hit.range;
-    }
-    return part;
-}
-
-fn granular(ray: Ray, s: Surface, at: vec3f, depth: u32) -> vec3f {
-    var color = vec3f(0.0);
-    for (var i = 0u; i < table[9].w; i++) {
-        let l = light_at(i);
-        var direction = l.normal;
-        var range = FAR;
-        var radiance = l.color;
-        if (l.kind > 2u) { continue; }
-        if (l.kind < 2u) {
-            let to = l.position - at;
-            range = length(to);
-            direction = to / range;
-            if (l.kind == 0u) {
-                let square = l.extent * l.extent;
-                radiance *= square / (dot(to, to) + square);
-            } else {
-                let part = cone(l, direction);
-                if (part < 0.0) { continue; }
-                radiance *= part * attenuation(l, range);
-            }
-        }
-        let cosine = dot(s.normal, direction);
-        if (cosine <= 0.0) { continue; }
-        let part = passing(ray, at, direction, range, depth + 1u);
-        if (part > 0.0) { color += radiance * part * cosine * hapke(s.material, s.normal, -ray.direction, direction); }
-    }
-    return color * materials[s.material].diffuse;
-}
-
-struct View {
-    color: vec3f,
-    range: f32,
-    albedo: vec3f,
-    normal: vec3f,
-}
-
-// A ray that waits. \`kind\` is 1 for the diffuse ray, whose share depends on the
-// light that the mirror ray before it finds. \`before\` is the color at its start.
-struct Pending {
-    origin: vec3f,
-    direction: vec3f,
-    contribution: vec3f,
-    before: vec3f,
-    state: u32,
-    depth: u32,
-    indirect: bool,
-    kind: u32,
-}
-
-fn legacy(first: Ray) -> View {
-    var view = View(vec3f(0.0), 0.0, vec3f(0.0), vec3f(0.0));
-    let limit = table[10].x;
-    let cutoff = float_row(3u).w;
-    let ambient = float_row(2u).xyz;
-    var stack: array<Pending, 16>;
-    var top = 1u;
-    stack[0] = Pending(first.origin, first.direction, vec3f(1.0), vec3f(0.0), state, 2u, table[9].y == 1u, 0u);
-    var total = vec3f(0.0);
-    // The numbers after the camera ray, for the next sample of the pixel.
-    var after = state;
-    var hazy = table[9].z == 1u && float_row(1u).w > 0.0;
-    while (top > 0u) {
-        top--;
-        var p = stack[top];
-        if (p.kind == 1u) {
-            if (all(total - p.before < vec3f(1e-6))) { p.contribution *= 0.5; }
-            if (luminance(p.contribution) <= cutoff) { continue; }
-        }
-        state = p.state;
-        var ray = Ray(p.origin, p.direction, first.key, float_row(2u).w, FAR, 0u);
-        if (p.depth == 2u) { ray = first; }
-        let hit = search(ray, false);
-        if (hit.object == NONE) {
-            var color = background(p.direction);
-            if (p.depth == 2u && hazy) { color = float_row(3u).xyz; hazy = false; }
-            total += color * p.contribution;
-            continue;
-        }
-        if (p.depth == 2u) { view.range = hit.range; }
-        let s = surface(ray, hit);
-        let at = ray.origin + ray.direction * hit.range;
-        if ((materials[s.material].kind & 3u) == 3u) {
-            total += granular(ray, s, at, p.depth);
-            if (p.depth == 2u) { hazy = false; }
-            continue;
-        }
-        let blended = u32(objects[hit.object].center[0].w);
-        let deeper = p.depth + 1u < limit;
-        if (blended == 1u && opacity_at(s.material, s.uv) < 1e-6) {
-            if (deeper) {
-                stack[top] = Pending(at, p.direction, p.contribution, vec3f(0.0), state, p.depth + 1u, false, 0u);
-                top++;
-            }
-            continue;
-        }
-        var cover = 0.0;
-        for (var b = 0u; b < blended; b++) {
-            let v = values(s.material + b, f32(blended), s.uv, false, true);
-            cover += v.weight * v.opacity;
-        }
-        if (cover < 1.0 - 1.0 / 255.0) {
-            let rest = p.contribution * (1.0 - cover);
-            if (largest(rest) > cutoff && deeper) {
-                stack[top] = Pending(at, p.direction, rest, vec3f(0.0), state, p.depth + 1u, false, 0u);
-                top++;
-            }
-        }
-        for (var i = 0u; i < table[9].w; i++) {
-            let l = sample_light(light_at(i), ray, at, s.normal);
-            let incoming = l.color * l.cosine;
-            if (l.cosine < 0.0 || l.density <= 0.0 || largest(incoming) <= 0.0) { continue; }
-            let a = angles(s.normal, p.direction, l.direction);
-            for (var b = 0u; b < blended; b++) {
-                let v = values(s.material + b, f32(blended), s.uv, false, true);
-                let f = fresnel(v, a);
-                total += ((vec3f(1.0) - f) * body_color(v) + f * lobe(v, a)) * incoming * p.contribution * (v.opacity * v.weight);
-            }
-        }
-        if (!p.indirect) {
-            let sky = -dot(s.normal, p.direction) + 0.5 * s.normal.z + 0.5;
-            for (var b = 0u; b < blended; b++) {
-                let v = values(s.material + b, f32(blended), s.uv, false, true);
-                total += ambient * sky * v.albedo * p.contribution * (v.opacity * v.weight);
-            }
-        }
-        // The first material holds the emission.
-        total += materials[s.material].emissive * (materials[s.material].power * abs(dot(s.normal, p.direction)));
-
-        let next = mirrored(p.direction, s.normal);
-        var a = angles(s.normal, p.direction, next);
-        var part = vec3f(0.0);
-        for (var b = 0u; b < blended; b++) {
-            let v = values(s.material + b, f32(blended), s.uv, false, false);
-            let sharp = (1.0 - v.roughness) * v.metallic;
-            let weight = v.opacity * v.weight * sharp * sharp * a.normal_light / (4.0 * PI) * select(1.0, 0.5, p.indirect);
-            part = saturated(part + saturated(fresnel(v, a) * lobe(v, a) * weight) * p.contribution);
-        }
-        let shiny = state;
-        if (p.indirect) {
-            let z1 = random();
-            let z2 = random();
-            let away = hemisphere(z1, z2, s.normal).xyz;
-            a = angles(s.normal, p.direction, away);
-            var spread = vec3f(0.0);
-            var albedo = vec3f(0.0);
-            for (var b = 0u; b < blended; b++) {
-                let v = values(s.material + b, f32(blended), s.uv, false, true);
-                let f = fresnel(v, a);
-                spread += (f * lobe(v, a) + (vec3f(1.0) - saturated(f)) * body_color(v)) * p.contribution
-                    * (v.opacity * v.weight * a.normal_light);
-                albedo += v.albedo * v.weight;
-            }
-            if (p.depth == 2u) {
-                view.albedo = albedo;
-                view.normal = s.normal;
-            }
-            if (deeper) {
-                stack[top] = Pending(at, away, spread, total, state, p.depth + 1u, true, 1u);
-                top++;
-            }
-        }
-        if (p.depth == 2u) { after = state; }
-        if (luminance(part) > cutoff && deeper) {
-            stack[top] = Pending(at, next, part, vec3f(0.0), shiny, p.depth + 1u, p.indirect, 0u);
-            top++;
-        }
-    }
-    if (hazy && view.range > 0.0) { total = mix(float_row(3u).xyz, total, clear(view.range)); }
-    view.color = total;
-    state = after;
-    return view;
-}
-
-fn path(first: Ray) -> View {
-    var view = View(vec3f(0.0), 0.0, vec3f(0.0), vec3f(0.0));
-    let limit = table[10].x;
-    let cutoff = float_row(3u).w;
-    let hazy = table[9].z == 1u && float_row(1u).w > 0.0;
-    var ray = first;
-    var contribution = vec3f(1.0);
-    var through = vec3f(1.0);
-    var after = state;
-    for (var depth = 2u; ; depth++) {
-        let hit = search(ray, false);
-        if (hit.object == NONE) {
-            var color = background(ray.direction);
-            if (hazy) { color = float_row(3u).xyz; }
-            view.color += through * color * contribution;
-            break;
-        }
-        if (depth == 2u) { view.range = hit.range; }
-        let s = surface(ray, hit);
-        let at = ray.origin + ray.direction * hit.range;
-        let kind = materials[s.material].kind & 3u;
-        if (kind == 3u) {
-            view.color += through * granular(ray, s, at, depth);
-            break;
-        }
-        if (depth == 2u) {
-            var nearest = MISS;
-            var shine = vec3f(0.0);
-            for (var i = 0u; i < table[9].w; i++) {
-                let l = light_at(i);
-                if (l.kind != 3u && l.kind != 4u) { continue; }
-                let range = face_range(l, ray.origin, ray.direction);
-                // The source keeps the surface of the last area light.
-                view.albedo = l.color;
-                view.normal = l.normal;
-                if (range < nearest) {
-                    nearest = range;
-                    shine = l.color * (max(-dot(l.normal, ray.direction), 0.0) * attenuation(l, range));
-                }
-            }
-            if (nearest < hit.range) {
-                view.color = shine;
-                return view;
-            }
-        }
-        let v = values(s.material, 1.0, s.uv, true, true);
-        var color = vec3f(0.0);
-        for (var i = 0u; i < table[9].w; i++) {
-            let l = sample_light(light_at(i), ray, at, s.normal);
-            color = vec3f(0.0);
-            if (l.cosine >= 0.0) { color = l.color * principled(v, angles(s.normal, ray.direction, l.direction)) / l.density; }
-        }
-        var next = vec3f(0.0);
-        var part = vec3f(0.0);
-        var gain = vec3f(0.0);
-        if (depth + 1u < limit) {
-            var cosine = 0.0;
-            var diffuse = table[9].y == 1u && kind != 2u;
-            if (diffuse && kind == 0u) { diffuse = random() <= 0.5; }
-            if (diffuse) {
-                let z1 = random();
-                let z2 = random();
-                let bounce = hemisphere(z1, z2, s.normal);
-                next = bounce.xyz;
-                cosine = bounce.w;
-            } else {
-                next = mirrored(ray.direction, s.normal);
-                cosine = dot(s.normal, next);
-            }
-            var a = angles(s.normal, ray.direction, next);
-            a.normal_light = cosine;
-            var share = principled(v, a);
-            if (!diffuse) {
-                let sharp = (1.0 - v.roughness) * v.metallic;
-                share *= sharp * sharp;
-            }
-            part = contribution * share;
-            if (depth > 3u && largest(part) < 0.1) {
-                let survive = clamp(largest(part), 0.05, 0.95);
-                part = select(part / survive, vec3f(0.0), random() > survive);
-            }
-            gain = share * (PI / a.normal_light);
-        }
-        color += float_row(2u).xyz * v.albedo;
-        var seen = 1.0;
-        if (hazy) { seen = clear(hit.range); }
-        view.color += through * mix(float_row(3u).xyz, color, seen);
-        if (depth == 2u) {
-            view.albedo = v.albedo;
-            view.normal = s.normal;
-            after = state;
-        }
-        if (luminance(part) <= cutoff) { break; }
-        through *= seen * gain;
-        contribution = part;
-        ray = Ray(at, next, ray.key, float_row(2u).w, FAR, 0u);
-    }
-    state = after;
-    return view;
-}
-
 // The direction in the sensor frame of a point of the image in pixels.
 fn through_lens(p: vec2f) -> vec3f {
     let optics = float_row(5u);
@@ -1275,39 +1001,495 @@ fn through_lens(p: vec2f) -> vec3f {
     return normalize(vec3f(1.0, -q.x * ratio, q.y * ratio));
 }
 
-// Linear color, range, material color and normal in view space of each pixel.
+// The camera renders in passes: \`trace\` finds the surface on the ray of each pixel, then
+// \`legacy\` or \`path\` shades it and makes the next ray. The state of the pixels stays in a
+// buffer. One kernel for the whole image is too large for the compilers of Direct3D.
+
+// What the next ray is for.
+// Start the pixel. A cleared buffer has this goal.
+const START = 0u;
+// Find the nearest surface.
+const VIEW = 1u;
+// Find any surface before a light.
+const SHADOW = 2u;
+// Pass the surfaces between grains and a light, one in each pass.
+const THROUGH = 3u;
+// No ray: shade the mirror ray, shade the diffuse ray, take a ray from the stack.
+const MIRROR = 4u;
+const SPREAD = 5u;
+const NEXT = 6u;
+const DONE = 7u;
+
+// A ray that waits. \`kind\` is 1 for the diffuse ray, whose share depends on the
+// light that the mirror ray before it finds. \`before\` is the color at its start.
+struct Pending {
+    origin: vec3f,
+    state: u32,
+    direction: vec3f,
+    depth: u32,
+    contribution: vec3f,
+    indirect: u32,
+    before: vec3f,
+    kind: u32,
+}
+
+struct Walk {
+    // The ray to search, then the start of the next one. The part \`gone\` of the range is complete.
+    at: vec3f,
+    gone: f32,
+    direction: vec3f,
+    far: f32,
+    // The result of the search.
+    data: vec3f,
+    range: f32,
+    object: u32,
+    face: u32,
+    goal: u32,
+    // The present sample, its fraction of the exposure and the fraction between the object keys.
+    sample: u32,
+    time: f32,
+    key: f32,
+    // Random numbers now, and after the camera ray for the next sample.
+    state: u32,
+    after: u32,
+    // The ray from the eye or the last surface, and the surface that it hits.
+    view: vec3f,
+    depth: u32,
+    normal: vec3f,
+    material: u32,
+    uv: vec2f,
+    blended: u32,
+    distance: f32,
+    // The present light, the part of it that passes to grains, and the surfaces on its way.
+    light: vec3f,
+    i: u32,
+    clearness: f32,
+    reach: u32,
+    // Whether the fog can cover the pixel, and whether the ray follows diffuse reflections.
+    hazy: u32,
+    indirect: u32,
+    contribution: vec3f,
+    // Rays on the stack.
+    top: u32,
+    // The light on grains, or the contribution of the mirror ray with its random numbers.
+    part: vec3f,
+    shiny: u32,
+    // The light of the sample, or of the surface of a path.
+    total: vec3f,
+    first: f32,
+    through: vec3f,
+}
+
+struct Record {
+    walk: Walk,
+    stack: array<Pending, 16>,
+}
+
+struct Walks {
+    // Pixels without further rays.
+    finished: atomic<u32>,
+    // Zero shows a driver that the GPU refused its commands.
+    passes: u32,
+    pixels: array<Record>,
+}
+
+fn walk_ray(w: Walk) -> Ray {
+    let camera = w.goal == VIEW && w.depth == 2u;
+    return Ray(w.at + w.direction * w.gone, w.direction, w.key, float_row(2u).w, w.far - w.gone, select(0u, params.ignore, camera));
+}
+
+// One search for each pixel.
 @compute @workgroup_size(64)
-fn camera(@builtin(global_invocation_id) id: vec3u) {
-    let i = params.first + id.x;
-    if (i >= params.rays) { return; }
-    let corner = vec2f(f32(i % params.width), f32(i / params.width));
-    state = params.seed + i * 0x9e3779b9u;
-    var color = vec3f(0.0);
-    var albedo = vec3f(0.0);
-    var last: View;
-    for (var k = 0u; k < params.samples; k++) {
-        let u = random();
-        var p = vec2f(0.5);
-        if (k + 1u < params.samples) {
-            p.x = random();
-            p.y = random();
-        }
-        var ray = emit(u, through_lens(corner + p));
-        ray.near = float_row(2u).w;
-        ray.far = FAR;
-        if (table[9].x == 1u) { last = path(ray); } else { last = legacy(ray); }
-        color += last.color;
-        albedo += last.albedo;
-        if (k + 1u == params.samples) {
-            // Undo the rotation of the sensor at this time.
-            let q = normalize(params.rotation[0] + (params.rotation[1] - params.rotation[0]) * u);
-            let n = rotate(vec4f(q.x, -q.yzw), last.normal);
-            last.normal = vec3f(-n.y, n.z, -n.x);
+fn trace(@builtin(global_invocation_id) id: vec3u) {
+    if (id.x == 0u) { walks.passes++; }
+    if (params.first + id.x >= params.rays) { return; }
+    let goal = walks.pixels[id.x].walk.goal;
+    if (goal != VIEW && goal != SHADOW && goal != THROUGH) { return; }
+    let hit = search(walk_ray(walks.pixels[id.x].walk), goal == SHADOW);
+    walks.pixels[id.x].walk.data = hit.data;
+    walks.pixels[id.x].walk.range = hit.range;
+    walks.pixels[id.x].walk.object = hit.object;
+    walks.pixels[id.x].walk.face = hit.face;
+}
+
+// The mean of the samples. The image starts with zeros.
+fn add(word: u32, value: vec3f) {
+    let share = value / f32(params.samples);
+    image[word] += share.x;
+    image[word + 1u] += share.y;
+    image[word + 2u] += share.z;
+}
+
+fn last(w: Walk) -> bool { return w.sample + 1u == params.samples; }
+
+// The color of a sample is linear. The normal is in view space.
+fn store_surface(w: Walk, pixel: u32, albedo: vec3f, normal: vec3f) {
+    add(10u * pixel + 4u, albedo);
+    if (last(w)) {
+        // Undo the rotation of the sensor at this time.
+        let q = normalize(params.rotation[0] + (params.rotation[1] - params.rotation[0]) * w.time);
+        let n = rotate(vec4f(q.x, -q.yzw), normal);
+        image[10u * pixel + 7u] = -n.y;
+        image[10u * pixel + 8u] = n.z;
+        image[10u * pixel + 9u] = -n.x;
+    }
+}
+
+// The camera ray of the next sample. The last one goes through the center of the pixel.
+fn start(w: ptr<function, Walk>, pixel: u32) {
+    if ((*w).goal == START) {
+        state = params.seed + pixel * 0x9e3779b9u;
+    } else {
+        (*w).sample++;
+        if ((*w).sample >= params.samples) {
+            (*w).goal = DONE;
+            atomicAdd(&walks.finished, 1u);
+            return;
         }
     }
-    let share = 1.0 / f32(params.samples);
-    let result = array<f32, 10>(color.x * share, color.y * share, color.z * share, last.range,
-        albedo.x * share, albedo.y * share, albedo.z * share, last.normal.x, last.normal.y, last.normal.z);
-    for (var k = 0u; k < 10u; k++) { image[10u * i + k] = result[k]; }
+    (*w).time = random();
+    var p = vec2f(0.5);
+    if (!last(*w)) {
+        p.x = random();
+        p.y = random();
+    }
+    let ray = emit((*w).time, through_lens(vec2f(f32(pixel % params.width), f32(pixel / params.width)) + p));
+    (*w).key = ray.key;
+    (*w).at = ray.origin;
+    (*w).view = ray.direction;
+    (*w).depth = 2u;
+    (*w).contribution = vec3f(1.0);
+    (*w).through = vec3f(1.0);
+    (*w).total = vec3f(0.0);
+    (*w).after = state;
+    (*w).hazy = select(0u, 1u, table[9].z == 1u && float_row(1u).w > 0.0);
+    (*w).indirect = table[9].y;
+    (*w).goal = VIEW;
+}
+
+// Search the view ray from the present point.
+fn look(w: ptr<function, Walk>) {
+    (*w).direction = (*w).view;
+    (*w).gone = 0.0;
+    (*w).far = FAR;
+    (*w).goal = VIEW;
+}
+
+// Make the ray to the light \`i\`. A light behind the surface is dark and needs no search.
+fn next_light(w: ptr<function, Walk>, grains: bool, legacy: bool) {
+    let l = aim(light_at((*w).i), (*w).at, (*w).normal, grains);
+    // The color holds the cosine. The legacy integrator applies it a second time, and no density.
+    let scale = select(1.0 / l.density, select(l.cosine, 1.0, grains), legacy);
+    (*w).light = select(vec3f(0.0), l.color * scale, l.cosine > 0.0);
+    (*w).direction = l.direction;
+    (*w).gone = 0.0;
+    (*w).far = select(-1.0, l.range, l.cosine > 0.0);
+    (*w).clearness = 1.0;
+    (*w).reach = (*w).depth + 1u;
+    (*w).goal = select(SHADOW, THROUGH, grains);
+}
+
+// The surface that the search found. Returns true while the ray goes on to grains.
+fn arrive(w: ptr<function, Walk>, pixel: u32) -> bool {
+    let hit = Hit((*w).range, (*w).object, (*w).face, (*w).data);
+    let found = surface(walk_ray(*w), hit);
+    let opacity = opacity_at(found.material, found.uv);
+    if ((*w).goal == VIEW) {
+        (*w).at += (*w).view * hit.range;
+        (*w).normal = found.normal;
+        (*w).material = found.material;
+        (*w).uv = found.uv;
+        (*w).blended = u32(objects[hit.object].center[0].w);
+        (*w).distance = hit.range;
+        (*w).clearness = opacity;
+        if ((*w).depth == 2u) {
+            (*w).first = hit.range;
+            if (last(*w)) { image[10u * pixel + 3u] = hit.range; }
+        }
+        return false;
+    }
+    (*w).clearness *= 1.0 - opacity;
+    (*w).reach++;
+    (*w).gone += hit.range;
+    return (*w).clearness > float_row(3u).w && (*w).reach < table[10].x;
+}
+
+fn push(w: ptr<function, Walk>, id: u32, ray: Pending) {
+    walks.pixels[id].stack[(*w).top] = ray;
+    (*w).top++;
+}
+
+// One pass of the legacy integrator.
+@compute @workgroup_size(64)
+fn legacy(@builtin(global_invocation_id) id: vec3u) {
+    let pixel = params.first + id.x;
+    if (pixel >= params.rays) { return; }
+    var w = walks.pixels[id.x].walk;
+    if (w.goal == DONE) { return; }
+    state = w.state;
+    if (w.goal == START) { start(&w, pixel); look(&w); } else { legacy_pass(&w, id.x, pixel); }
+    if (w.goal == NEXT) { legacy_next(&w, id.x, pixel); }
+    w.state = state;
+    walks.pixels[id.x].walk = w;
+}
+
+// Take a ray from the stack, or start the next sample.
+fn legacy_next(w: ptr<function, Walk>, id: u32, pixel: u32) {
+    if ((*w).top == 0u) {
+        var color = (*w).total;
+        if ((*w).hazy == 1u) { color = mix(float_row(3u).xyz, color, clear((*w).first)); }
+        add(10u * pixel, color);
+        state = (*w).after;
+        start(w, pixel);
+        if ((*w).goal != DONE) { look(w); }
+        return;
+    }
+    (*w).top--;
+    let p = walks.pixels[id].stack[(*w).top];
+    (*w).at = p.origin;
+    (*w).view = p.direction;
+    (*w).depth = p.depth;
+    (*w).contribution = p.contribution;
+    (*w).indirect = p.indirect;
+    state = p.state;
+    if (p.kind == 1u) {
+        if (all((*w).total - p.before < vec3f(1e-6))) { (*w).contribution *= 0.5; }
+        // The next pass takes another ray.
+        if (luminance((*w).contribution) <= float_row(3u).w) { return; }
+    }
+    look(w);
+}
+
+fn legacy_pass(w: ptr<function, Walk>, id: u32, pixel: u32) {
+    if ((*w).goal == NEXT) { return; }
+    let goal = (*w).goal;
+    let cutoff = float_row(3u).w;
+    let deeper = (*w).depth + 1u < table[10].x;
+    let open = (*w).object == NONE;
+    let bright = any((*w).light > vec3f(0.0));
+    var ray = Pending((*w).at, state, (*w).view, (*w).depth + 1u, vec3f(0.0), 0u, vec3f(0.0), 0u);
+    if (goal == VIEW && open) {
+        var color = background((*w).view);
+        if ((*w).depth == 2u && (*w).hazy == 1u) { color = float_row(3u).xyz; (*w).hazy = 0u; }
+        (*w).total += color * (*w).contribution;
+        (*w).goal = NEXT;
+        return;
+    }
+    if ((goal == VIEW || (goal == THROUGH && bright)) && !open) {
+        if (arrive(w, pixel)) { return; }
+        ray.origin = (*w).at;
+    }
+    let grains = (materials[(*w).material].kind & 3u) == 3u;
+    if (goal == VIEW && !grains && (*w).blended == 1u && (*w).clearness < 1e-6) {
+        ray.contribution = (*w).contribution;
+        if (deeper) { push(w, id, ray); }
+        (*w).goal = NEXT;
+        return;
+    }
+    if (!grains && (goal != SHADOW || (open && bright))) {
+        let a = angles((*w).normal, (*w).view, (*w).direction);
+        var cover = 0.0;
+        var sum = vec3f(0.0);
+        var albedo = vec3f(0.0);
+        for (var b = 0u; b < (*w).blended; b++) {
+            let v = values((*w).material + b, f32((*w).blended), (*w).uv, false, goal != MIRROR);
+            let share = v.opacity * v.weight;
+            let f = fresnel(v, a);
+            let shine = f * lobe(v, a);
+            cover += share;
+            albedo += v.albedo * v.weight;
+            if (goal == VIEW) {
+                sum += v.albedo * share;
+            } else if (goal == SHADOW) {
+                sum += ((vec3f(1.0) - f) * body_color(v) + shine) * share;
+            } else if (goal == MIRROR) {
+                let sharp = (1.0 - v.roughness) * v.metallic;
+                let weight = share * sharp * sharp * a.normal_light / (4.0 * PI) * select(1.0, 0.5, (*w).indirect == 1u);
+                sum = saturated(sum + saturated(shine * weight) * (*w).contribution);
+            } else {
+                sum += (shine + (vec3f(1.0) - saturated(f)) * body_color(v)) * (share * a.normal_light);
+            }
+        }
+        if (goal == VIEW) {
+            if (cover < 1.0 - 1.0 / 255.0) {
+                let rest = (*w).contribution * (1.0 - cover);
+                if (largest(rest) > cutoff) { ray.contribution = rest; }
+            }
+            if ((*w).indirect == 0u) {
+                let sky = -dot((*w).normal, (*w).view) + 0.5 * (*w).normal.z + 0.5;
+                (*w).total += float_row(2u).xyz * sky * sum * (*w).contribution;
+            }
+            // The first material holds the emission.
+            (*w).total += materials[(*w).material].emissive * (materials[(*w).material].power * abs(dot((*w).normal, (*w).view)));
+        } else if (goal == SHADOW) {
+            (*w).total += sum * (*w).light * (*w).contribution;
+        } else if (goal == MIRROR) {
+            (*w).part = sum;
+        } else {
+            ray = Pending((*w).at, state, (*w).direction, (*w).depth + 1u, sum * (*w).contribution, 1u, (*w).total, 1u);
+            if ((*w).depth == 2u) { store_surface(*w, pixel, albedo, (*w).normal); }
+        }
+        if (deeper && (goal == SPREAD || any(ray.contribution > vec3f(0.0)))) { push(w, id, ray); }
+    }
+    if (goal < MIRROR) {
+        if (goal == VIEW) {
+            (*w).i = 0u;
+            (*w).part = vec3f(0.0);
+        } else {
+            if (goal == THROUGH && bright && (*w).clearness > 0.0) {
+                (*w).part += (*w).light * (*w).clearness * hapke((*w).material, (*w).normal, -(*w).view, (*w).direction);
+            }
+            (*w).i++;
+        }
+        if ((*w).i < table[9].w) {
+            next_light(w, grains, true);
+        } else if (grains) {
+            (*w).total += (*w).part * materials[(*w).material].diffuse;
+            if ((*w).depth == 2u) { (*w).hazy = 0u; }
+            (*w).goal = NEXT;
+        } else {
+            (*w).direction = mirrored((*w).view, (*w).normal);
+            (*w).shiny = state;
+            (*w).goal = MIRROR;
+        }
+    } else if (goal == MIRROR && (*w).indirect == 1u) {
+        let z1 = random();
+        let z2 = random();
+        (*w).direction = hemisphere(z1, z2, (*w).normal).xyz;
+        (*w).goal = SPREAD;
+    } else {
+        if ((*w).depth == 2u) { (*w).after = state; }
+        if (luminance((*w).part) > cutoff && deeper) {
+            push(w, id, Pending((*w).at, (*w).shiny, mirrored((*w).view, (*w).normal), (*w).depth + 1u, (*w).part, (*w).indirect, vec3f(0.0), 0u));
+        }
+        (*w).goal = NEXT;
+    }
+}
+
+// One pass of the path integrator.
+@compute @workgroup_size(64)
+fn path(@builtin(global_invocation_id) id: vec3u) {
+    let pixel = params.first + id.x;
+    if (pixel >= params.rays) { return; }
+    var w = walks.pixels[id.x].walk;
+    if (w.goal == DONE) { return; }
+    state = w.state;
+    if (w.goal != START) { path_pass(&w, pixel); }
+    if (w.goal == NEXT) { state = w.after; }
+    if (w.goal == NEXT || w.goal == START) { start(&w, pixel); }
+    if (w.goal == VIEW) { look(&w); }
+    w.state = state;
+    walks.pixels[id.x].walk = w;
+}
+
+fn path_pass(w: ptr<function, Walk>, pixel: u32) {
+    let goal = (*w).goal;
+    let open = (*w).object == NONE;
+    let bright = any((*w).light > vec3f(0.0));
+    let hazy = (*w).hazy == 1u;
+    if (goal == VIEW && open) {
+        var color = background((*w).view);
+        if (hazy) { color = float_row(3u).xyz; }
+        add(10u * pixel, (*w).through * color * (*w).contribution);
+        (*w).goal = NEXT;
+        return;
+    }
+    let origin = (*w).at;
+    if ((goal == VIEW || (goal == THROUGH && bright)) && !open) {
+        if (arrive(w, pixel)) { return; }
+    }
+    let kind = materials[(*w).material].kind & 3u;
+    let v = values((*w).material, 1.0, (*w).uv, true, true);
+    if (goal == VIEW) {
+        if ((*w).depth == 2u && kind != 3u) {
+            var nearest = (*w).distance;
+            var shine = vec3f(0.0);
+            var lamp = 0u;
+            for (var k = 0u; k < table[9].w; k++) {
+                let l = light_at(k);
+                if (l.kind == 3u || l.kind == 4u) {
+                    lamp = HEAD + LIGHT * k;
+                    let range = face_range(l, origin, (*w).view);
+                    if (range < nearest) {
+                        nearest = range;
+                        shine = l.color * (max(-dot(l.normal, (*w).view), 0.0) * attenuation(l, range));
+                    }
+                }
+            }
+            if (nearest < (*w).distance) {
+                add(10u * pixel, shine);
+                // The source keeps the surface of the last area light.
+                store_surface(*w, pixel, float_row(lamp + 2u).xyz, float_row(lamp + 3u).xyz);
+                (*w).goal = NEXT;
+                return;
+            }
+        }
+        (*w).total = vec3f(0.0);
+        (*w).i = 0u;
+    } else {
+        if (kind != 3u) {
+            // The source keeps only the last light.
+            (*w).total = vec3f(0.0);
+            if (bright && open) { (*w).total = (*w).light * principled(v, angles((*w).normal, (*w).view, (*w).direction)); }
+        } else if (bright && (*w).clearness > 0.0) {
+            (*w).total += (*w).light * (*w).clearness * hapke((*w).material, (*w).normal, -(*w).view, (*w).direction);
+        }
+        (*w).i++;
+    }
+    if ((*w).i < table[9].w) {
+        next_light(w, kind == 3u, false);
+        return;
+    }
+    if (kind == 3u) {
+        add(10u * pixel, (*w).through * (*w).total * materials[(*w).material].diffuse);
+        (*w).goal = NEXT;
+        return;
+    }
+    var next = vec3f(0.0);
+    var part = vec3f(0.0);
+    var gain = vec3f(0.0);
+    if ((*w).depth + 1u < table[10].x) {
+        var cosine = 0.0;
+        var diffuse = table[9].y == 1u && kind != 2u;
+        if (diffuse && kind == 0u) { diffuse = random() <= 0.5; }
+        if (diffuse) {
+            let z1 = random();
+            let z2 = random();
+            let bounce = hemisphere(z1, z2, (*w).normal);
+            next = bounce.xyz;
+            cosine = bounce.w;
+        } else {
+            next = mirrored((*w).view, (*w).normal);
+            cosine = dot((*w).normal, next);
+        }
+        var a = angles((*w).normal, (*w).view, next);
+        a.normal_light = cosine;
+        var share = principled(v, a);
+        if (!diffuse) {
+            let sharp = (1.0 - v.roughness) * v.metallic;
+            share *= sharp * sharp;
+        }
+        part = (*w).contribution * share;
+        if ((*w).depth > 3u && largest(part) < 0.1) {
+            let survive = clamp(largest(part), 0.05, 0.95);
+            part = select(part / survive, vec3f(0.0), random() > survive);
+        }
+        gain = share * (PI / cosine);
+    }
+    var seen = 1.0;
+    if (hazy) { seen = clear((*w).distance); }
+    add(10u * pixel, (*w).through * mix(float_row(3u).xyz, (*w).total + float_row(2u).xyz * v.albedo, seen));
+    if ((*w).depth == 2u) {
+        store_surface(*w, pixel, v.albedo, (*w).normal);
+        (*w).after = state;
+    }
+    (*w).goal = NEXT;
+    if (luminance(part) > float_row(3u).w) {
+        (*w).through *= seen * gain;
+        (*w).contribution = part;
+        (*w).view = next;
+        (*w).depth++;
+        (*w).goal = VIEW;
+    }
 }
 `;

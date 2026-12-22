@@ -8,12 +8,14 @@ trap 'rm -rf -- "${tmp:?}"' EXIT
 trap 'exit 1' HUP INT TERM
 
 # lib.rs embeds the README, build.rs compiles palette tables and hmmwv.rs
-# embeds component JSON. No C++ tree, CMake files or integration tests.
+# embeds component JSON. vehicle_models.rs embeds its tables and three tire
+# files. No C++ tree, CMake files or integration tests.
 cp --parents Cargo.toml Cargo.lock rust/Cargo.toml rust/README.md rust/build.rs \
     data/colormaps/*-table-float-0512.csv data/vehicle/hmmwv/*/*.json \
+    data/vehicle/*/tire/*_Pac02Tire.tir \
     rust/web/chrono.mjs rust/web/loads.mjs rust/web/image.mjs \
     rust/web/periodic.mjs rust/examples/periodic.rs "$tmp"
-find rust/src -type f -name '*.rs' -exec cp --parents -t "$tmp" {} +
+find rust/src -type f \( -name '*.rs' -o -name '*.tsv' \) -exec cp --parents -t "$tmp" {} +
 
 # Resolve the active toolchain before isolating Cargo's cache and config.
 if command -v rustup >/dev/null 2>&1; then
