@@ -102,6 +102,9 @@ test evidence can still have an implementation.
 | [ChBeamSectionTaperedTimoshenkoFPM.h](ChBeamSectionTaperedTimoshenkoFPM.h.tsv) | 23 | 4 | 6 | 4 |
 | [ChBuilderBeam.h](ChBuilderBeam.h.tsv) | 45 | 37 | 37 | 37 |
 | [ChContactSurface.h](ChContactSurface.h.tsv) | 10 | 7 | 7 | 7 |
+| [ChContinuumElectrostatics.h](ChContinuumElectrostatics.h.tsv) | 8 | 0 | 2 | 0 |
+| [ChContinuumPoisson3D.h](ChContinuumPoisson3D.h.tsv) | 6 | 0 | 1 | 0 |
+| [ChContinuumThermal.h](ChContinuumThermal.h.tsv) | 10 | 0 | 2 | 0 |
 | [ChElementBar.h](ChElementBar.h.tsv) | 34 | 5 | 5 | 5 |
 | [ChElementBeamANCF_3243.h](ChElementBeamANCF_3243.h.tsv) | 75 | 14 | 14 | 14 |
 | [ChElementBeamANCF_3333.h](ChElementBeamANCF_3333.h.tsv) | 76 | 15 | 15 | 15 |
@@ -140,6 +143,11 @@ test evidence can still have an implementation.
 | [ChMaterialShellReissner.h](ChMaterialShellReissner.h.tsv) | 61 | 0 | 11 | 0 |
 | [ChMatrixCorotation.h](ChMatrixCorotation.h.tsv) | 5 | 2 | 2 | 2 |
 | [ChPolarDecomposition.h](ChPolarDecomposition.h.tsv) | 7 | 0 | 0 | 0 |
+| [ChFieldElementTetrahedron4Face.h](ChFieldElementTetrahedron4Face.h.tsv) | 16 | 5 | 5 | 5 |
+| [ChLoaderHeatConvection.h](ChLoaderHeatConvection.h.tsv) | 10 | 0 | 2 | 0 |
+| [ChLoaderHeatFlux.h](ChLoaderHeatFlux.h.tsv) | 8 | 0 | 1 | 0 |
+| [ChLoaderHeatRadiation.h](ChLoaderHeatRadiation.h.tsv) | 10 | 0 | 2 | 0 |
+| [ChLoaderHeatVolumetricSource.h](ChLoaderHeatVolumetricSource.h.tsv) | 9 | 0 | 1 | 0 |
 | [ChMaterial.h](ChMaterial.h.tsv) | 4 | 1 | 1 | 1 |
 | [ChMaterial3DDensity.h](ChMaterial3DDensity.h.tsv) | 5 | 0 | 1 | 0 |
 | [ChMaterial3DHyperelastic.h](ChMaterial3DHyperelastic.h.tsv) | 8 | 0 | 0 | 0 |
@@ -150,6 +158,11 @@ test evidence can still have an implementation.
 | [ChMaterial3DStressStVenant.h](ChMaterial3DStressStVenant.h.tsv) | 19 | 0 | 5 | 0 |
 | [ChMaterial3DStressViscoLinear.h](ChMaterial3DStressViscoLinear.h.tsv) | 12 | 2 | 4 | 2 |
 | [ChMaterial3DStressViscoNewton.h](ChMaterial3DStressViscoNewton.h.tsv) | 12 | 2 | 4 | 2 |
+| [ChMaterial3DThermal.h](ChMaterial3DThermal.h.tsv) | 6 | 0 | 0 | 0 |
+| [ChMaterial3DThermalLinear.h](ChMaterial3DThermalLinear.h.tsv) | 12 | 0 | 2 | 0 |
+| [ChMaterial3DThermalNonlinear.h](ChMaterial3DThermalNonlinear.h.tsv) | 14 | 0 | 2 | 0 |
+| [ChMaterial3DThermalStress.h](ChMaterial3DThermalStress.h.tsv) | 12 | 3 | 12 | 3 |
+| [ChMaterialPoisson.h](ChMaterialPoisson.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChFunction.h](ChFunction.h.tsv) | 22 | 1 | 1 | 1 |
 | [ChFunctionBSpline.h](ChFunctionBSpline.h.tsv) | 20 | 5 | 7 | 7 |
 | [ChFunctionBase.h](ChFunctionBase.h.tsv) | 26 | 5 | 5 | 5 |
@@ -708,7 +721,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15053 | 4613 | 5459 | 4906 |
+| **All reviewed declarations** | 15179 | 4621 | 5491 | 4914 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

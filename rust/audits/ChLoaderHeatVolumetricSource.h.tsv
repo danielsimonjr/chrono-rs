@@ -1,0 +1,10 @@
+name	line	rust	js	evidence
+class ChApi ChLoaderHeatVolumetricSource	34	rust/src/field/heat.rs tetra_volume_source	createFieldHeat volumeSource	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — On a tetrahedron.
+ChLoaderHeatVolumetricSource(std::shared_ptr<ChLoadableUVW> mloadable)	36	rust/src/field/heat.rs tetra_volume_source	createFieldHeat volumeSource	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Nodes given directly.
+ComputeF(double U	39	rust/src/field/heat.rs tetra_volume_source	createFieldHeat volumeSource	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Constant source.
+SetVolumeHeatFlux(double heat_flux)	48	rust/src/field/heat.rs tetra_volume_source	createFieldHeat volumeSource	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — W/m³.
+GetVolumeHeatFlux()	51	rust/src/field/heat.rs tetra_volume_source	missing: given by the caller	rust/src/field/heat/tests.rs — Argument.
+SetIntegrationPoints(int val)	53	rust/src/field/heat.rs tetra_volume_source	createFieldHeat volumeSource	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Orders 1, 2 and 3; signed det J as in the class.
+GetIntegrationPointsU()	54	rust/src/field/heat.rs tetra_volume_source	createFieldHeat volumeSource	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Order argument.
+GetIntegrationPointsV()	55	rust/src/field/heat.rs tetra_volume_source	createFieldHeat volumeSource	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Tetrahedron rules use the U order only.
+GetIntegrationPointsW()	56	rust/src/field/heat.rs tetra_volume_source	createFieldHeat volumeSource	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Tetrahedron rules use the U order only.

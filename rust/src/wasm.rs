@@ -265,6 +265,7 @@ mod element_load;
 mod emitter;
 mod explicit;
 mod ffrf;
+mod field_heat;
 mod field_stress;
 mod filters;
 mod fluid;

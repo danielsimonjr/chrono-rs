@@ -33,7 +33,8 @@ pub const DEFAULT_DENSITY: f64 = 1000.;
 pub enum Error {
     /// A modulus, ratio, coefficient or density outside its documented range.
     InvalidParameter,
-    /// A nonfinite F or l, det F ≤ 0, or a right Cauchy–Green tensor that is
+    /// A nonfinite state (F, l, temperature or node position), det F ≤ 0, a
+    /// degenerate element or face, or a right Cauchy–Green tensor that is
     /// not positive definite.
     InvalidDeformation,
     /// The material is viscous and no velocity gradient was given.

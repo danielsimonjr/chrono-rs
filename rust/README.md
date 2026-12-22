@@ -6562,6 +6562,26 @@ ChMaterial3DStressStVenant and ChMaterial3DStressNeoHookean multiplies by
 argument. The [field-materials](PARITY.md) replay compares 19,152 values
 natively and through WebAssembly.
 
+### Thermal materials and heat loads
+
+`field::heat` holds the conduction laws of the multiphysics framework:
+`ThermalMaterial::linear` (ChMaterial3DThermalLinear, also the older
+ChContinuumThermal) and `ThermalMaterial::nonlinear`, whose conductivity
+and specific heat follow interpolated temperature curves. `Continuum` covers
+ChContinuumPoisson3D and ChContinuumElectrostatics. `tetra_face_load`
+integrates an imposed flux, convection or radiation over a tetrahedron face
+with the triangle rules of ChLoaderUVdistributed and returns the heat of the
+three face nodes; `tetra_volume_source` does the same for a volumetric
+source. In JavaScript use `createFieldHeat`.
+
+`compiledQuirks` reproduces two compiled defects: the Jacobian of
+tetrahedron face 3 uses the edges of face 2, so a uniform flux on face 3 of
+the unit tetrahedron integrates over an area of 0.5 instead of √3/2, and
+radiation uses −εσ(T − T_env)⁴, which removes heat even when the
+environment is hotter. The default follows the Boltzmann law that the class
+documents, −εσ(T⁴ − T_env⁴). The volumetric source keeps the signed Jacobian
+of the class, so a negatively oriented tetrahedron receives the opposite heat.
+
 ### Natural frequencies and transient motion
 
 Run `node modes.mjs > modes.csv` from the extracted package to compare a 36-degree-of-freedom cantilever, its first vibration mode and the analytical solution. The two-metre beam starts with a 10 mm tip displacement in the first bending mode. That initial shape excites only the retained mode. For general loads, compare results with increasing mode counts to check convergence.

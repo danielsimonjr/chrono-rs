@@ -12769,6 +12769,62 @@ export async function createFieldStressMaterial(source) {
     };
 }
 
+// Thermal materials, scalar continua and heat loads of the multiphysics FEA
+// framework. material({density, conductivity, specificHeat}) takes numbers
+// or [[T, value], ...] curves (ChMaterial3DThermalLinear / Nonlinear) and
+// returns {flux(T, gradT), ...}. continuum("poisson" | "thermal" |
+// "electrostatics", ...) gives the matrix, Z and density of the older
+// ChContinuum classes. faceLoad(nodes, temperatures, face, load, order)
+// integrates {flux} | {convection, fluid} | {emissivity, environment} on a
+// tetrahedron face and returns {heat: [3 W], normal}; volumeSource(nodes, q,
+// order) returns the heat of the four nodes. compiledQuirks reproduces the
+// compiled face-3 Jacobian and the compiled radiation law.
+export async function createFieldHeat(source) {
+    const wasm = await instantiate(source);
+    const property = p => typeof p === "number" ? [0, p]
+        : (check(Array.isArray(p) && p.length >= 1 && p.length <= 1024 && p.every(q => q?.length === 2)), [p.length, ...p.flat()]);
+    const tet = (nodes, extra = []) => {
+        check(Array.isArray(nodes) && nodes.length === 4 && nodes.every(n => n?.length === 3));
+        writeBytes(wasm, new Uint8Array(Float64Array.from([...nodes.flat(), ...extra]).buffer));
+    };
+    const rows = d => [0, 1, 2].map(i => Array.from(d.slice(3 * i, 3 * i + 3)));
+    return {
+        material({ density = 1000, conductivity = 1, specificHeat = 1000 } = {}) {
+            const values = [density, ...property(conductivity), ...property(specificHeat)];
+            check(values.every(v => typeof v === "number"));
+            return {
+                // q = -k(T) grad T (W/m^2), the tangent k(T) I and rho c(T).
+                flux(temperature, gradient) {
+                    check(gradient?.length === 3);
+                    writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+                    const d = geometryResult(wasm, wasm.field_thermal_evaluate(temperature, ...gradient));
+                    return { flux: Array.from(d.slice(0, 3)), tangent: rows(d.slice(3, 12)), dtMultiplier: d[12] };
+                },
+            };
+        },
+        continuum(kind, { density = 1000, conductivity = 1, specificHeat = 1000, relativePermittivity = 1 } = {}) {
+            const args = { poisson: [1, density, 0, 0], thermal: [2, conductivity, specificHeat, density],
+                electrostatics: [3, relativePermittivity, 0, 0] }[kind];
+            check(args !== undefined);
+            const d = geometryResult(wasm, wasm.field_continuum(...args));
+            return { matrix: rows(d), dtMultiplier: d[9], density: d[10] };
+        },
+        faceLoad(nodes, temperatures, face, load, order = 1, { compiledQuirks = false } = {}) {
+            check(temperatures?.length === 4 && typeof compiledQuirks === "boolean");
+            const [kind, a, b] = load.flux !== undefined ? [1, load.flux, 0]
+                : load.convection !== undefined ? [2, load.convection, load.fluid]
+                : [3, load.emissivity, load.environment];
+            tet(nodes, Array.from(temperatures));
+            const d = geometryResult(wasm, wasm.field_heat_face_load(kind, face, order, a, b, compiledQuirks));
+            return { heat: Array.from(d.slice(0, 3)), normal: Array.from(d.slice(3, 6)) };
+        },
+        volumeSource(nodes, source, order = 1) {
+            tet(nodes);
+            return Array.from(geometryResult(wasm, wasm.field_heat_volume_source(source, order)));
+        },
+    };
+}
+
 export async function createSpring(source) {
     const wasm = await instantiate(source);
     const pair = p => (check(Array.isArray(p) && p.length === 2 && p.every(v => v?.length === 3 && Array.from(v).every(Number.isFinite))), p.flat());
