@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createShaftCoupledSystem } from "./chrono.mjs";
+import { steeringLaw } from "./steering-law.mjs";
 
 const bytes = await readFile(process.argv[2] ?? new URL("chrono_rs.wasm", import.meta.url));
 const part = (dir, file) => readFile(process.argv[4] ? join(process.argv[4], dir, file)
@@ -37,9 +38,9 @@ function advance(scene, input, load) {
 function near(actual, expected, tolerance) {
     assert.ok(Math.abs(actual - expected) < tolerance, `expected ${expected}, got ${actual}`);
 }
-function measure({ axle, steering, Spring, Shock }, input) {
+function measure({ axle, steering, Spring, Shock }) {
     const angle = world.steeringState(steering.actuator).displacement;
-    near(angle, -input * Math.PI / 6, 1e-6);
+    near(angle, law.angle, 1e-9);
     const spring = world.springState(axle.springs[0]);
     const shock = world.springState(axle.shocks[0]);
     near(spring.force, Spring["Spring Coefficient"] * (Spring["Free Length"] - spring.length), 1e-7);
@@ -49,13 +50,14 @@ function measure({ axle, steering, Spring, Shock }, input) {
     return [1000 * (left - right), Math.atan2(-x, y) * 180 / Math.PI, spring.force, shock.force];
 }
 
+const law = steeringLaw(-Math.PI / 6, dt);
 let replay;
 console.log("time_s,input,left_load_N,strut_delta_z_mm,strut_yaw_deg,strut_spring_N,strut_damper_N," +
     "multi_delta_z_mm,multi_yaw_deg,multi_spring_N,multi_damper_N");
 for (let i = 0; i <= 240; i++) {
     const input = 0.08 * Math.sin(Math.PI * i / 240) ** 2;
     const load = i > 40 && i <= 180 ? 3500 : 0;
-    if (i) advance(sim, input, load);
+    if (i) advance(sim, input, load), law.step(input);
     if (replay) advance(replay, input, load);
     if (i === 96) {
         const saved = sim.checkpoint();
@@ -64,7 +66,7 @@ for (let i = 0; i <= 240; i++) {
         replay.restore(saved);
     }
     if (i % 4 !== 0) continue;
-    const values = rigs.map(rig => measure(rig, input));
+    const values = rigs.map(measure);
     for (const [height, yaw] of values) {
         if (i === 120) assert.ok(yaw > 0.5);
         if (i === 180) assert.ok(height > 0.2);
