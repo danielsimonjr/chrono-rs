@@ -8,10 +8,10 @@
 //! `SetDimensions`; they scale the derivatives of the shape functions and the bubble functions. The strain vector
 //! is `(xx, yy, xy, zz, xz, yz)` with engineering shear strains.
 //!
-//! This module has the Green-Lagrange strain formulation (`StrainFormulation::GreenLagrange`) with Rayleigh-like
-//! damping through the strain rate (`SetAlphaDamp`). The forces come from a 2 x 2 x 2 Gauss rule, the mass
-//! matrix from a 3 x 3 x 3 rule and the gravity scale from a 2 x 2 x 2 rule, as in Chrono. The Hencky strain and the
-//! plasticity laws (J2, Drucker-Prager and Drucker-Prager with cap) are not ported yet.
+//! Both strain formulations of Chrono are ported ([`Formulation`]): Green-Lagrange, and Hencky (logarithmic) strain
+//! with an optional multiplicative plasticity law ([`HenckyPlasticity`]: J2, Drucker-Prager, Drucker-Prager with cap),
+//! all with Rayleigh-like damping through the strain rate (`SetAlphaDamp`). The forces come from a 2 x 2 x 2 Gauss rule,
+//! the mass matrix from a 3 x 3 x 3 rule and the gravity scale from a 2 x 2 x 2 rule, as in Chrono.
 //!
 //! The Jacobian is the one of the state of the last force evaluation (`m_d`, `m_ddT` and `m_d_dt` are members of the
 //! C++ class that `ComputeInternalForces` sets), so a stiffness request needs a force evaluation first. Before the
@@ -19,13 +19,25 @@
 //! or damping is requested and [`Error::NotEvaluated`] otherwise.
 //!
 //! Chrono behaviour that this port keeps: the Green-Lagrange force integrates with the reference determinant
-//! `detJ0` (the Hencky branch uses the current one), and `ComputeNF` uses only the three force components.
+//! `detJ0` while the Hencky branch uses the current one, and `ComputeNF` uses only the three force components. With
+//! plasticity, every force evaluation performs the return mapping from the stored plastic state of each Gauss point
+//! and stores the result (`m_Alpha_Plast`, `m_CCPinv_Plast`), as Chrono does inside `ComputeInternalForces`; a
+//! failed evaluation leaves the stored state unchanged. The Jacobian takes the material part from the elastic matrix
+//! `E_eps` even in a plastic step, because the flag `YieldFlagA` that selects the elastoplastic matrix `Dep` is never
+//! set in Chrono (ChElementHexaANCF_3813_9.cpp:1603 and :2553), and its geometric part from a second return mapping of
+//! the stored state, except for J2 whose Jacobian keeps the trial stress. Chrono starts the plastic state from
+//! `m_CCPinv_Plast = 0`, for which the elastic left Cauchy-Green tensor vanishes and the logarithmic strain is
+//! infinite unless `SetCCPInitial` is called; this port starts from the identity, the stress-free state.
+//! The Hencky branch takes the deformation gradient with respect to the box of the element dimensions (`DefF` is the
+//! current gradient of the shape functions, without the inverse reference gradient), so a skewed or curved reference
+//! configuration is already strained there, while the Green-Lagrange branch measures strain from the reference.
 #![allow(clippy::needless_range_loop)]
 
 use crate::ancf_core::solid::tensor_rule;
 use crate::ancf_core::Element;
 pub use crate::ancf_core::Error;
 pub use crate::hexa::Material;
+pub use crate::plasticity::hencky::{Branch, ConeMatch, HardeningTable, HenckyPlasticity, Law};
 
 /// Mesh of `ChElementHexaANCF_3813_9` elements; its nodes have three or nine coordinates.
 pub type Mesh = crate::ancf_core::Mesh<Hexa3813x9>;
@@ -71,6 +83,37 @@ fn triple(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
         - c[2] * a[1] * b[0]
 }
 
+fn mul(a: &Mat33, b: &Mat33) -> Mat33 {
+    std::array::from_fn(|i| {
+        std::array::from_fn(|j| a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j])
+    })
+}
+
+fn transpose(a: &Mat33) -> Mat33 {
+    std::array::from_fn(|i| std::array::from_fn(|j| a[j][i]))
+}
+
+/// Inverse of a 3 x 3 matrix by cofactors, `None` when it is singular.
+fn inverse3(a: &Mat33) -> Option<Mat33> {
+    let c = |i: usize, j: usize| {
+        let (r0, r1) = ((i + 1) % 3, (i + 2) % 3);
+        let (c0, c1) = ((j + 1) % 3, (j + 2) % 3);
+        a[r0][c0] * a[r1][c1] - a[r0][c1] * a[r1][c0]
+    };
+    let det = a[0][0] * c(0, 0) + a[0][1] * c(0, 1) + a[0][2] * c(0, 2);
+    if det == 0. || !det.is_finite() {
+        return None;
+    }
+    let inv = 1. / det;
+    Some(std::array::from_fn(|i| {
+        std::array::from_fn(|j| c(j, i) * inv)
+    }))
+}
+
+fn outer(e: [f64; 3]) -> Mat33 {
+    std::array::from_fn(|i| std::array::from_fn(|j| e[i] * e[j]))
+}
+
 /// `j0` of Chrono: the cofactors of the reference gradients divided by `detJ0`.
 fn inverse_gradient(x: [f64; 3], y: [f64; 3], z: [f64; 3], det: f64) -> Mat33 {
     [
@@ -110,10 +153,50 @@ struct Evaluated {
     d_dt: Vec<f64>,
 }
 
-/// An element `ChElementHexaANCF_3813_9` with the Green-Lagrange strain formulation.
+/// Strain formulation of `SetStrainFormulation`, with the plasticity of the Hencky branch (`SetPlasticity`,
+/// `SetPlasticityFormulation` and the parameters of the law). Chrono ignores the plasticity settings in the
+/// Green-Lagrange branch, so this port has none there.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Formulation {
+    /// `StrainFormulation::GreenLagrange`.
+    GreenLagrange,
+    /// `StrainFormulation::Hencky`, elastic with `None`.
+    Hencky(Option<HenckyPlasticity>),
+}
+
+/// Plastic state of one Gauss point: the hardening variable `alpha` (`m_Alpha_Plast`) and the inverse of the plastic
+/// right Cauchy-Green tensor `(F_p^T F_p)^-1` (`m_CCPinv_Plast`, row-major).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlasticPoint {
+    pub alpha: f64,
+    pub ccp_inverse: [f64; 9],
+}
+
+impl Default for PlasticPoint {
+    /// The stress-free state: `alpha = 0` and the identity.
+    fn default() -> Self {
+        Self {
+            alpha: 0.,
+            ccp_inverse: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
+        }
+    }
+}
+
+/// Per Gauss point: the stress vector, the strain derivative, the volume factor and the updated plastic state.
+struct PointResult {
+    stress: [f64; 6],
+    strain_d: Vec<[f64; N]>,
+    factor: f64,
+    plastic: Option<(PlasticPoint, Branch)>,
+}
+
+/// An element `ChElementHexaANCF_3813_9`.
 #[derive(Clone, Debug)]
 pub struct Hexa3813x9 {
     material: Material,
+    formulation: Formulation,
+    plastic: [PlasticPoint; 8],
+    branches: [Branch; 8],
     alpha: f64,
     scaling: f64,
     d0: [[f64; 3]; SHAPES],
@@ -203,6 +286,9 @@ impl Hexa3813x9 {
         }
         Ok(Self {
             material: *material,
+            formulation: Formulation::GreenLagrange,
+            plastic: [PlasticPoint::default(); 8],
+            branches: [Branch::Elastic; 8],
             alpha,
             scaling,
             d0,
@@ -217,6 +303,68 @@ impl Hexa3813x9 {
     /// Density in kg/m^3.
     pub fn density(&self) -> f64 {
         self.material.density
+    }
+
+    /// Select the strain formulation and the plasticity law. The plastic state returns to the stress-free state and
+    /// a new force evaluation is needed before the next stiffness request.
+    pub fn with_formulation(mut self, formulation: Formulation) -> Self {
+        self.formulation = formulation;
+        self.plastic = [PlasticPoint::default(); 8];
+        self.branches = [Branch::Elastic; 8];
+        self.state = None;
+        self
+    }
+
+    pub fn formulation(&self) -> &Formulation {
+        &self.formulation
+    }
+
+    /// The plastic state of the eight Gauss points, in the order of Chrono's integration loop (x outermost, z
+    /// innermost).
+    pub fn plastic_state(&self) -> &[PlasticPoint; 8] {
+        &self.plastic
+    }
+
+    /// The return taken at each Gauss point by the last force evaluation (all elastic without plasticity).
+    pub fn branches(&self) -> &[Branch; 8] {
+        &self.branches
+    }
+
+    /// Replace the plastic state (`SetCCPInitial` and the hardening variables). Non-finite values are refused.
+    pub fn set_plastic_state(&mut self, state: &[PlasticPoint; 8]) -> Result<(), Error> {
+        if !state
+            .iter()
+            .all(|p| p.alpha.is_finite() && p.ccp_inverse.iter().all(|v| v.is_finite()))
+        {
+            return Err(Error::InvalidInput);
+        }
+        self.plastic = *state;
+        Ok(())
+    }
+
+    /// The numbers that `SaveInternalState` writes: `m_Alpha_Plast` as an 8 x 1 matrix, then `m_CCPinv_Plast` as a
+    /// 9 x 8 matrix, each preceded by its dimensions and stored column by column (84 values).
+    pub fn checkpoint(&self) -> Vec<f64> {
+        let mut out = vec![8., 1.];
+        out.extend(self.plastic.iter().map(|p| p.alpha));
+        out.extend([9., 8.]);
+        for p in &self.plastic {
+            out.extend(p.ccp_inverse);
+        }
+        out
+    }
+
+    /// Restore what [`Self::checkpoint`] wrote (`LoadInternalState`). A wrong size, wrong dimensions or a non-finite
+    /// value leaves the state unchanged.
+    pub fn restore(&mut self, data: &[f64]) -> Result<(), Error> {
+        if data.len() != 84 || data[..2] != [8., 1.] || data[10..12] != [9., 8.] {
+            return Err(Error::InvalidInput);
+        }
+        let state: [PlasticPoint; 8] = std::array::from_fn(|i| PlasticPoint {
+            alpha: data[2 + i],
+            ccp_inverse: std::array::from_fn(|k| data[12 + 9 * i + k]),
+        });
+        self.set_plastic_state(&state)
     }
 
     /// The mass matrix (row-major, 33 x 33).
@@ -255,6 +403,143 @@ impl Hexa3813x9 {
             row_times(&nz, &self.d0),
         ) * (self.dimensions[0] * self.dimensions[1] * self.dimensions[2] / 8.);
         Ok(((0..N).map(|k| n[k / 3] * f[k % 3]).collect(), det))
+    }
+
+    /// Stress, strain derivative and volume factor of one Gauss point for the coordinates `d` and velocities `d_dt`.
+    /// `jacobian` selects the integrand of the Jacobian, which differs from the force in the J2 law only.
+    fn evaluate_point(
+        &self,
+        p: &Point,
+        d: &[[f64; 3]; SHAPES],
+        d_dt: &[f64],
+        plastic: &PlasticPoint,
+        jacobian: bool,
+    ) -> Result<PointResult, Error> {
+        let e_eps = self.coefficients();
+        let plasticity = match &self.formulation {
+            Formulation::GreenLagrange => {
+                let (mut strain, strain_d, rate) = self.strain_terms(p, d, d_dt);
+                for r in 0..6 {
+                    strain[r] += rate[r] * self.alpha;
+                }
+                let stress = std::array::from_fn(|r| (0..6).map(|c| e_eps[r][c] * strain[c]).sum());
+                return Ok(PointResult {
+                    stress,
+                    strain_d,
+                    factor: p.det0 * self.scaling,
+                    plastic: None,
+                });
+            }
+            Formulation::Hencky(plasticity) => plasticity.as_ref(),
+        };
+        let (gx, gy, gz) = (
+            row_times(&p.nx, d),
+            row_times(&p.ny, d),
+            row_times(&p.nz, d),
+        );
+        let det = triple(gx, gy, gz);
+        let def_f: Mat33 = std::array::from_fn(|r| [gx[r], gy[r], gz[r]]);
+        let ccp: Mat33 = if plasticity.is_some() {
+            std::array::from_fn(|r| std::array::from_fn(|c| plastic.ccp_inverse[3 * r + c]))
+        } else {
+            [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]
+        };
+        let betri = mul(&mul(&def_f, &ccp), &transpose(&def_f));
+        let (values, vectors) =
+            crate::eigen3::symmetric_eigen(betri).ok_or(Error::NumericalFailure)?;
+        let column = |c: usize| [vectors[0][c], vectors[1][c], vectors[2][c]];
+        // Chrono's order: e1 and e2 are the middle and the largest eigenvalue, e3 the smallest.
+        let mm = [outer(column(1)), outer(column(2)), outer(column(0))];
+        let log_strain = [
+            0.5 * values[1].ln(),
+            0.5 * values[2].ln(),
+            0.5 * values[0].ln(),
+        ];
+        let fi = inverse3(&def_f).ok_or(Error::NumericalFailure)?;
+        let strain_d = Self::hencky_strain_d(p, &fi);
+        let row = |r: usize| {
+            e_eps[r][0] * log_strain[0] + e_eps[r][1] * log_strain[1] + e_eps[r][3] * log_strain[2]
+        };
+        let mut principal = [row(0), row(1), row(3)];
+        let mut updated = None;
+        if let Some(law) = plasticity {
+            let r = law
+                .return_map(
+                    self.material.young,
+                    self.material.poisson,
+                    log_strain,
+                    principal,
+                    plastic.alpha,
+                )
+                .map_err(|_| Error::NumericalFailure)?;
+            if !(jacobian && matches!(law.law(), Law::J2)) {
+                principal = r.stress;
+            }
+            let mut point = *plastic;
+            if r.branch != Branch::Elastic {
+                let lambda = r.log_strain.map(|l| (2.0 * l).exp());
+                let beup: Mat33 = std::array::from_fn(|i| {
+                    std::array::from_fn(|j| {
+                        lambda[0] * mm[0][i][j] + lambda[1] * mm[1][i][j] + lambda[2] * mm[2][i][j]
+                    })
+                });
+                let c = mul(&mul(&fi, &beup), &transpose(&fi));
+                point = PlasticPoint {
+                    alpha: r.alpha,
+                    ccp_inverse: std::array::from_fn(|k| c[k / 3][k % 3]),
+                };
+            }
+            updated = Some((point, r.branch));
+        }
+        let tau: Mat33 = std::array::from_fn(|i| {
+            std::array::from_fn(|j| {
+                principal[0] * mm[0][i][j] + principal[1] * mm[1][i][j] + principal[2] * mm[2][i][j]
+            })
+        });
+        let rate: [f64; 6] =
+            std::array::from_fn(|r| (0..N).map(|k| strain_d[r][k] * d_dt[k]).sum());
+        let damp: [f64; 6] = std::array::from_fn(|r| {
+            self.alpha * (0..6).map(|c| e_eps[r][c] * rate[c]).sum::<f64>()
+        });
+        let stress = [
+            tau[0][0] + damp[0],
+            tau[1][1] + damp[1],
+            0.5 * (tau[1][0] + tau[0][1]) + damp[2],
+            tau[2][2] + damp[3],
+            0.5 * (tau[2][0] + tau[0][2]) + damp[4],
+            0.5 * (tau[2][1] + tau[1][2]) + damp[5],
+        ];
+        Ok(PointResult {
+            stress,
+            strain_d,
+            factor: det * self.scaling,
+            plastic: updated,
+        })
+    }
+
+    /// `ComputeStrainD_Brick9`: the derivative of the strain with respect to the coordinates in the Hencky branch,
+    /// from the inverse deformation gradient `fi` and the inverse reference gradient `j0`.
+    fn hencky_strain_d(p: &Point, fi: &Mat33) -> Vec<[f64; N]> {
+        let m = |r: usize, c: usize| {
+            fi[0][c] * p.j0[r][0] + fi[1][c] * p.j0[r][1] + fi[2][c] * p.j0[r][2]
+        };
+        let b: [Row; 3] = std::array::from_fn(|c| {
+            let (tx, ty, tz) = (m(0, c), m(1, c), m(2, c));
+            std::array::from_fn(|i| p.nx[i] * tx + p.ny[i] * ty + p.nz[i] * tz)
+        });
+        let mut strain_d = vec![[0.; N]; 6];
+        for i in 0..SHAPES {
+            strain_d[0][3 * i] = b[0][i];
+            strain_d[1][3 * i + 1] = b[1][i];
+            strain_d[2][3 * i] = b[1][i];
+            strain_d[2][3 * i + 1] = b[0][i];
+            strain_d[3][3 * i + 2] = b[2][i];
+            strain_d[4][3 * i] = b[2][i];
+            strain_d[4][3 * i + 2] = b[0][i];
+            strain_d[5][3 * i + 1] = b[2][i];
+            strain_d[5][3 * i + 2] = b[1][i];
+        }
+        strain_d
     }
 
     /// The matrix of elastic coefficients `E_eps` for the strain order `(xx, yy, xy, zz, xz, yz)`.
@@ -346,31 +631,37 @@ impl Element for Hexa3813x9 {
         }
     }
 
-    /// Internal forces `Fi` for the coordinates `x` and velocities `v` (33 each). Keeps the state for `krm`.
+    /// Internal forces `Fi` for the coordinates `x` and velocities `v` (33 each). Keeps the state for `krm` and,
+    /// with plasticity, stores the plastic state of the return mapping; on failure nothing changes.
     fn internal_forces(&mut self, x: &[f64], v: &[f64]) -> Result<Vec<f64>, Error> {
         if x.len() != N || v.len() != N || !x.iter().chain(v).all(|a| a.is_finite()) {
             return Err(Error::InvalidInput);
         }
         let d = coordinates(x);
-        let e_eps = self.coefficients();
         let mut result = vec![0.; N];
-        for p in &self.points {
-            let (mut strain, strain_d, rate) = self.strain_terms(p, &d, v);
-            for r in 0..6 {
-                strain[r] += rate[r] * self.alpha;
-            }
-            let stress: [f64; 6] =
-                std::array::from_fn(|r| (0..6).map(|c| e_eps[r][c] * strain[c]).sum());
-            let factor = p.det0 * self.scaling;
+        let mut plastic = self.plastic;
+        let mut branches = [Branch::Elastic; 8];
+        for (n, p) in self.points.iter().enumerate() {
+            let r = self.evaluate_point(p, &d, v, &self.plastic[n], false)?;
             for k in 0..N {
-                let g: f64 = (0..6).map(|r| strain_d[r][k] * stress[r]).sum();
-                result[k] += p.weight * (factor * g);
+                let g: f64 = (0..6).map(|q| r.strain_d[q][k] * r.stress[q]).sum();
+                result[k] += p.weight * (r.factor * g);
+            }
+            if let Some((point, branch)) = r.plastic {
+                plastic[n] = point;
+                branches[n] = branch;
             }
         }
         let fi: Vec<f64> = result.iter().map(|r| -r).collect();
-        if !fi.iter().all(|a| a.is_finite()) {
+        if !fi.iter().all(|a| a.is_finite())
+            || !plastic
+                .iter()
+                .all(|p| p.alpha.is_finite() && p.ccp_inverse.iter().all(|c| c.is_finite()))
+        {
             return Err(Error::NumericalFailure);
         }
+        self.plastic = plastic;
+        self.branches = branches;
         self.state = Some(Evaluated {
             d,
             d_dt: v.to_vec(),
@@ -390,13 +681,9 @@ impl Element for Hexa3813x9 {
         }
         let state = self.state.as_ref().ok_or(Error::NotEvaluated)?;
         let e_eps = self.coefficients();
-        for p in &self.points {
-            let (mut strain, strain_d, rate) = self.strain_terms(p, &state.d, &state.d_dt);
-            for q in 0..6 {
-                strain[q] += rate[q] * self.alpha;
-            }
-            let stress: [f64; 6] =
-                std::array::from_fn(|q| (0..6).map(|c| e_eps[q][c] * strain[c]).sum());
+        for (n, p) in self.points.iter().enumerate() {
+            let pr = self.evaluate_point(p, &state.d, &state.d_dt, &self.plastic[n], true)?;
+            let (stress, strain_d) = (pr.stress, &pr.strain_d);
             let sigma = [
                 [stress[0], stress[2], stress[4]],
                 [stress[2], stress[1], stress[5]],
@@ -413,7 +700,7 @@ impl Element for Hexa3813x9 {
                     std::array::from_fn(|col| (0..6).map(|c| e_eps[q][c] * strain_d[c][col]).sum())
                 })
                 .collect();
-            let factor = p.det0 * self.scaling;
+            let factor = pr.factor;
             for a in 0..N {
                 for b in 0..N {
                     let kte1: f64 = (0..6).map(|q| strain_d[q][a] * es[q][b]).sum();

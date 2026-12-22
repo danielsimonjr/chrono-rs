@@ -6,9 +6,17 @@
 //! The element specification is 7 values after the 33 reference coordinates: the element dimensions along x, y and z,
 //! Young's modulus, Poisson's ratio, the density and the structural damping coefficient. The mesh holds nodes with three
 //! coordinates (corners) and nodes with nine coordinates (central nodes).
+//!
+//! The formulation (`ancf_hexa9_formulation`) is given as `kind, yield, slope, iterations, tolerance, friction,
+//! dilatancy, cone, capBeta, n, x[n], y[n]`: kind 0 Green-Lagrange, 1 elastic Hencky, 2 J2, 3 Drucker-Prager, 4
+//! Drucker-Prager with cap; cone 1 tension, 2 compression, 3 shear (`SetDPType`); angles in degrees; `x` and `y` the
+//! cap hardening table (n = 0 for the other kinds).
 use super::ancf_shell::{code, input, publish, take};
 use crate::ancf_core::Error;
-use crate::hexa_ancf_3813_9::{Hexa3813x9, Material, Mesh};
+use crate::hexa_ancf_3813_9::{
+    Branch, ConeMatch, Formulation, HardeningTable, HenckyPlasticity, Hexa3813x9, Law, Material,
+    Mesh,
+};
 use std::cell::RefCell;
 
 thread_local! {
@@ -38,6 +46,102 @@ pub extern "C" fn ancf_hexa9_create() -> i32 {
         }
         Err(e) => code(e),
     }
+}
+
+fn formulation(v: &[f64]) -> Result<Formulation, Error> {
+    let bad = Error::InvalidMaterial;
+    let (head, rest) = v.split_at_checked(10).ok_or(Error::InvalidInput)?;
+    let count = |x: f64| (x.fract() == 0. && x >= 0.).then_some(x as usize);
+    let n = count(head[9]).ok_or(Error::InvalidInput)?;
+    if rest.len() != 2 * n {
+        return Err(Error::InvalidInput);
+    }
+    let cone = match head[7] {
+        1. => ConeMatch::Tension,
+        2. => ConeMatch::Compression,
+        3. => ConeMatch::Shear,
+        _ if head[0] >= 3. => return Err(bad),
+        _ => ConeMatch::Shear,
+    };
+    let (friction, dilatancy) = (head[5], head[6]);
+    let law = match head[0] {
+        0. => return Ok(Formulation::GreenLagrange),
+        1. => return Ok(Formulation::Hencky(None)),
+        2. => Law::J2,
+        3. => Law::DruckerPrager {
+            friction,
+            dilatancy,
+            cone,
+        },
+        4. => Law::DruckerPragerCap {
+            friction,
+            dilatancy,
+            cone,
+            cap_beta: head[8],
+            table: HardeningTable::new(rest[..n].to_vec(), rest[n..].to_vec()).map_err(|_| bad)?,
+        },
+        _ => return Err(Error::InvalidInput),
+    };
+    let iterations = count(head[3]).ok_or(bad)?;
+    let p = HenckyPlasticity::new(law, head[1], head[2], iterations, head[4]).map_err(|_| bad)?;
+    Ok(Formulation::Hencky(Some(p)))
+}
+
+/// Set the strain formulation and plasticity law of the current element (see the module notes for the input). The
+/// plastic state returns to the stress-free state. Returns zero or an error number.
+#[no_mangle]
+pub extern "C" fn ancf_hexa9_formulation() -> i32 {
+    let values = input();
+    let f = match formulation(&values) {
+        Ok(f) => f,
+        Err(e) => return code(e),
+    };
+    ELEMENT.with_borrow_mut(|slot| match slot.take() {
+        Some(e) => {
+            *slot = Some(e.with_formulation(f));
+            0
+        }
+        None => code(Error::InvalidInput),
+    })
+}
+
+/// Output: for the eight Gauss points the hardening variable `alpha` (8 values), the inverse plastic right
+/// Cauchy-Green tensors (8 x 9, row-major) and the return taken by the last force evaluation (8 values: 0 elastic, 1
+/// radial J2, 2 cone face, 3 apex, 4 cap, 5 cone-cap corner).
+#[no_mangle]
+pub extern "C" fn ancf_hexa9_plastic_state() -> usize {
+    ELEMENT.with_borrow(|slot| {
+        let Some(e) = slot.as_ref() else { return 0 };
+        let s = e.plastic_state();
+        let branch = |b: &Branch| match b {
+            Branch::Elastic => 0.,
+            Branch::Radial => 1.,
+            Branch::Face => 2.,
+            Branch::Apex => 3.,
+            Branch::Cap => 4.,
+            Branch::Transition => 5.,
+        };
+        publish(
+            s.iter()
+                .map(|p| p.alpha)
+                .chain(s.iter().flat_map(|p| p.ccp_inverse))
+                .chain(e.branches().iter().map(branch)),
+        )
+    })
+}
+
+/// Output: the 84 numbers of `SaveInternalState`.
+#[no_mangle]
+pub extern "C" fn ancf_hexa9_checkpoint() -> usize {
+    ELEMENT.with_borrow(|slot| slot.as_ref().map_or(0, |e| publish(e.checkpoint())))
+}
+
+/// Input: the 84 numbers of `SaveInternalState`. Restores the plastic state (`LoadInternalState`); false leaves it
+/// unchanged.
+#[no_mangle]
+pub extern "C" fn ancf_hexa9_restore() -> bool {
+    let values = input();
+    ELEMENT.with_borrow_mut(|slot| slot.as_mut().is_some_and(|e| e.restore(&values).is_ok()))
 }
 
 /// Input: coordinates and velocities (33 each). Evaluates and stores the state. Output: the internal forces (33) and the

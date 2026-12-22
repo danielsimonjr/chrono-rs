@@ -5640,6 +5640,26 @@ const mass = e.krm(0, 0, 1);                                                    
 const mesh = hexa.mesh([0, 0, -9.81]);                                           // nodes with 3 coordinates
 ```
 
+`createAncfHexa3813x9` wraps `ChElementHexaANCF_3813_9`: the eight corners and a central node with the curvature vectors
+`rxx`, `ryy` and `rzz` (33 coordinates). `formulation` selects the Green-Lagrange strain (the default) or the Hencky
+(logarithmic) strain with J2, Drucker-Prager or Drucker-Prager-cap plasticity in principal stress space
+(`plasticity::hencky`). As in Chrono, every force evaluation performs the return mapping of each Gauss point from its
+stored state and stores the result, so a Newton iteration that evaluates forces several times in one step also advances
+the plastic state; a failed evaluation leaves the state unchanged. `plasticState`, `checkpoint` and `restore` read and
+write the plastic state (`SaveInternalState` / `LoadInternalState`). The Jacobian uses the elastic material matrix, as the
+compiled C++ does. The Hencky branch measures strain from the box of the element dimensions, not from the reference
+coordinates, so a skewed or curved reference is already strained there.
+
+```js
+const brick = await createAncfHexa3813x9(source);
+const e = brick.element(reference, { lengthX: 0.2, lengthY: 0.2, lengthZ: 0.2, young: 2e8, poisson: 0.3, density: 7800 });
+e.formulation({ strain: "hencky", law: "j2", yieldStress: 4e5, hardeningSlope: 2e6 });
+const { forces, stiffness } = e.state(coordinates, velocities);   // updates the plastic state
+const { alpha, ccpInverse, branches } = e.plasticState();          // per Gauss point
+e.formulation({ law: "cap", yieldStress: 1e5, hardeningSlope: 1e6, iterations: 50, tolerance: 1e-8, friction: 30,
+                dilatancy: 20, cone: 2, capBeta: 1.2, table: { x: [0, 0.02, 0.1], y: [5e5, 8e5, 1.2e6] } });
+```
+
 ### Heat flow and electrostatics
 
 Use `grid.solveField` on imported four- or ten-node tetrahedra.
