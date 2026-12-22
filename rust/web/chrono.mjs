@@ -17793,7 +17793,7 @@ export async function createContactProjector(source, {
     const modes = ["normal", "sliding", "spinning"];
     const code = modes.indexOf(mode);
     check(code >= 0 && Number.isFinite(dt) && dt > 0 && Number.isFinite(alpha) && alpha >= 0);
-    check(Number.isFinite(recoverySpeed) && Array.isArray(contacts) && contacts.length <= 4096);
+    check(Number.isFinite(recoverySpeed) && Array.isArray(contacts) && contacts.length <= 65536);
     const data = new Float64Array(9 * contacts.length);
     const size = contacts.length * [1, 3, 6][code];
     for (let i = 0; i < contacts.length; i++) {
