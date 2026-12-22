@@ -250,10 +250,19 @@ impl WheeledMbs for TestRig {
         }
     }
 
+    /// Adds ground, carrier and their joints once, after
+    /// [WheeledMbs::initialize_mbs]. A second call or a failure leaves the
+    /// rig unchanged.
     fn initialize_dbp_rig(&mut self, rig: &DbpRig) -> Result<(), CosimError> {
-        let Some(sys) = &mut self.system else {
+        let Some(current) = &self.system else {
             return Err(CosimError::Phase("rig not initialized"));
         };
+        if current.bodies().len() != GROUND {
+            return Err(CosimError::Phase("drawbar-pull rig already attached"));
+        }
+        // Build on a copy, so that a refused joint leaves the rig as it was.
+        let mut next = current.clone();
+        let sys = &mut next;
         let chassis = sys.bodies()[CHASSIS].position;
         let mut ground = body(1., Vec3::ZERO, 1.)?;
         ground.fixed = true;
@@ -265,8 +274,9 @@ impl WheeledMbs for TestRig {
         );
         match rig.kind() {
             DbpRigKind::ImposedSlip { .. } => {
-                sys.body_mut(CARRIER).expect("carrier").velocity =
-                    Vec3::new(rig.initial_carrier_speed(), 0., 0.);
+                if let Some(carrier) = sys.body_mut(CARRIER) {
+                    carrier.velocity = Vec3::new(rig.initial_carrier_speed(), 0., 0.);
+                }
                 let guide = Joint::prismatic(GROUND, CARRIER, chassis, Vec3::X, sys.bodies())
                     .ok_or(CosimError::Invalid("rig carrier joint"))?;
                 let motor =
@@ -276,6 +286,8 @@ impl WheeledMbs for TestRig {
                 sys.joints.push(Joint::Drive(motor));
                 self.lin_motor = Some(sys.joints.len() - 1);
                 self.lin_func = rig.linear_motor_function();
+                self.dbp_load = None;
+                self.force_func = None;
             }
             DbpRigKind::ImposedAngVel { .. } => {
                 let guide = Joint::prismatic(CARRIER, GROUND, chassis, Vec3::X, sys.bodies())
@@ -293,9 +305,12 @@ impl WheeledMbs for TestRig {
                 };
                 self.dbp_load = Some(sys.add_load(load).ok_or(CosimError::Invalid("rig load"))?);
                 self.force_func = rig.force_function();
+                self.lin_motor = None;
+                self.lin_func = None;
             }
         }
         self.rot_func = rig.motor_function();
+        self.system = Some(next);
         Ok(())
     }
 }

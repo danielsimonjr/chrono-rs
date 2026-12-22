@@ -334,6 +334,19 @@ fn invalid_rigs_and_specifications_are_refused() {
     assert!(r.initialize_dbp_rig(&rig()).is_err());
     assert!(r.initialize_mbs([6., 2.], f64::NAN, &[]).is_err());
     assert!(r.system().is_none());
+    // The drawbar-pull mechanism is built once: a second call is refused and
+    // leaves the bodies and joints as they were.
+    let mut twice = test_rig();
+    twice.initialize_mbs([6., 2.], 0., &[]).unwrap();
+    twice.initialize_dbp_rig(&rig()).unwrap();
+    let count = |r: &TestRig| {
+        let s = r.system().unwrap();
+        (s.bodies().len(), s.joints.len())
+    };
+    let before = count(&twice);
+    assert_eq!(before.0, 4);
+    assert!(twice.initialize_dbp_rig(&rig()).is_err());
+    assert_eq!(count(&twice), before);
     // A total mass below 2 kg is raised to 2 kg, as in the C++.
     let mut light = TestRig::new(Vec3::ZERO, 0.5).unwrap();
     light.initialize_mbs([6., 2.], 0., &[]).unwrap();
