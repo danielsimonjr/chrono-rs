@@ -202,7 +202,8 @@ mod tests {
     fn unknown_names_are_rejected() {
         assert_eq!(json("HMMWV_Unknown"), None);
         assert_eq!(json(""), None);
-        assert_eq!(json("Wheel"), None);
+        assert_eq!(json("MMWV_Wheel"), None);
+        assert_eq!(json("HMMWV_Whee"), None);
         assert_eq!(tir("hmmwv/tire/missing.tir"), None);
         assert!(tir("sedan/tire/Sedan_Pac02Tire.tir").is_some());
     }
