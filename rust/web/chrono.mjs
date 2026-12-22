@@ -14310,12 +14310,13 @@ export async function createNumericalArm(source, frames) {
 }
 
 // Copter<nop>: a chassis with propellers on speed motors. Thrust and back torque follow
-// Ct rho rps^2 Dp^4 and Cp rho rps^2 Dp^5 / 2 pi. The model "littleHexy" is Little_Hexy.
+// Ct rho rps^2 Dp^4 and Cp rho rps^2 Dp^5 / 2 pi. The model "littleHexy" is Little_Hexy. The motors are
+// ChLinkMotorRotationSpeed joints that hold the integrated angle. With compiledQuirks the drag never acts, as compiled.
 export async function createCopter(source, options = {}) {
     check(Object.prototype.toString.call(options) === "[object Object]");
-    const { model = "littleHexy", position = [0, 0, 0], gravity = -9.81, drag, air, ...unknown } = options;
+    const { model = "littleHexy", position = [0, 0, 0], gravity = -9.81, drag, air, compiledQuirks = false, ...unknown } = options;
     check(!Object.keys(unknown).length && (model === "littleHexy" || Object.prototype.toString.call(model) === "[object Object]") &&
-        Number.isFinite(gravity));
+        Number.isFinite(gravity) && typeof compiledQuirks === "boolean");
     const [x, y, z] = vector(position);
     const wasm = await instantiate(source);
     if (model === "littleHexy") {
@@ -14336,6 +14337,7 @@ export async function createCopter(source, options = {}) {
         const { initialAltitude = 0, groundTemperature = 298, temperature = 298, groundPressure = 101325 } = air ?? {};
         check(wasm.copter_air(coefficient, surface, initialAltitude, groundTemperature, temperature, groundPressure));
     }
+    check(wasm.copter_compiled_quirks(Number(compiledQuirks)));
     const control = (values, absolute) => {
         check(Array.isArray(values));
         writeVectors(wasm, wasm.mesh_values, values);

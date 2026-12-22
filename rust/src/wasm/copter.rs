@@ -52,6 +52,17 @@ pub extern "C" fn copter_init(model: usize, x: f64, y: f64, z: f64, gravity_z: f
     true
 }
 
+// With a nonzero flag the drag never acts, as compiled (`Copter.h:258-261` never attaches it). False without a copter.
+#[no_mangle]
+pub extern "C" fn copter_compiled_quirks(flag: u32) -> bool {
+    COPTER.with_borrow_mut(|state| {
+        state
+            .as_mut()
+            .map(|c| c.set_compiled_quirks(flag != 0))
+            .is_some()
+    })
+}
+
 // Drag coefficient, drag surface, initial altitude, ground temperature,
 // temperature and ground pressure.
 #[no_mangle]

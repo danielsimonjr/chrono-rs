@@ -143,10 +143,78 @@ fn replays_assembly_and_laws() {
     );
 }
 
-// The stepped motion is open: the C++ speed motor holds an angle state and
-// constrains the rotation through half-angle rows, and the Rust drive does
-// not. After three steps the chassis speed differs by 5e-8 m/s. This test
-// checks Newton's law for the whole copter at constant thrust instead.
+// The stepped motion of the C++: commands, `Update` and one step of 1/256 s, then the motor speeds and the chassis
+// position, rotation, velocity and angular velocity of each kind-2 row. The C++ drag never acts (`Copter.h:258-261`),
+// so the copter runs with its compiled quirks. The tolerance is the one of the laws: the C++ table does not change
+// beyond 4e-12 rad/s when its PSOR solver runs 20000 sweeps instead of 2000, so the solver has converged.
+#[test]
+fn replays_the_stepped_motion() {
+    let mut copter = hexy();
+    copter.set_compiled_quirks(true);
+    let mut worst = 0f64;
+    let mut steps = 0;
+    for (row, v) in CSV
+        .lines()
+        .map(|l| {
+            l.split(',')
+                .map(|x| x.parse::<f64>().unwrap())
+                .collect::<Vec<_>>()
+        })
+        .enumerate()
+        .filter(|(_, v)| v[0] == 2.)
+    {
+        commands(&mut copter, v[1] as usize);
+        copter.update();
+        copter.step(1. / 256.).unwrap();
+        let rates: Vec<f64> = (0..6).map(|i| copter.motor_speed(i).unwrap()).collect();
+        let b = &copter.bodies()[0];
+        let (p, u, w) = (b.position, b.velocity, b.angular_velocity);
+        close(
+            "time",
+            row,
+            &[copter.time()],
+            &v[2..3],
+            TOLERANCE,
+            &mut worst,
+        );
+        close("rates", row, &rates, &v[21..27], TOLERANCE, &mut worst);
+        let motion = [p.x, p.y, p.z, u.x, u.y, u.z, w.x, w.y, w.z];
+        let expected = [&v[32..35], &v[39..45]].concat();
+        close("chassis", row, &motion, &expected, TOLERANCE, &mut worst);
+        let q = same_sign(b.orientation, &v[35..39]);
+        close(
+            "chassis rotation",
+            row,
+            &q,
+            &v[35..39],
+            TOLERANCE,
+            &mut worst,
+        );
+        steps += 1;
+    }
+    assert_eq!(steps, 240);
+    println!("robot-copter stepped: {steps} steps, largest error {worst:e}");
+}
+
+// The drag acts by default, against the velocity, as `SetLinearDragCoeff` documents: the falling copter then falls
+// more slowly than with the compiled quirk.
+#[test]
+fn drag_acts_unless_compiled_quirks() {
+    let fall = |quirks: bool| {
+        let mut copter = hexy();
+        copter.set_compiled_quirks(quirks);
+        for _ in 0..64 {
+            copter.update();
+            copter.step(1. / 256.).unwrap();
+        }
+        copter.bodies()[0].velocity.z
+    };
+    let (applied, compiled) = (fall(false), fall(true));
+    assert!(compiled < applied && applied < 0., "{applied} {compiled}");
+    // Free fall for 62 steps with the compiled quirk: the loads of `update` lag one step and the first is zero.
+    assert!((compiled + 9.81 * 0.25).abs() < 1e-12, "{compiled}");
+}
+
 #[test]
 fn climb_follows_the_net_force() {
     let mut copter = Copter::little_hexy(Vec3::ZERO, Vec3::new(0., 0., -9.81)).unwrap();

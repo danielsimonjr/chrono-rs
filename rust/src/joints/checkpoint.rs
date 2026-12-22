@@ -192,6 +192,13 @@ impl Joint {
                 w.vec3(axis_a)?;
                 w.f64(length)
             }
+            Self::RotationSpeed(link) => {
+                // Tag 15: the mate as a masked motion record, then the speed and the angle.
+                w.u8(15)?;
+                Self::MotionImposed(link.mate).write(w)?;
+                w.f64(link.speed)?;
+                w.f64(link.target)
+            }
             Self::MotionImposed(link) => {
                 // Tag 14 adds the row mask in front.
                 if link.mask == [true; 6] {
@@ -554,6 +561,20 @@ impl Joint {
                     return None;
                 }
                 Self::MotionImposed(link)
+            }
+            15 => {
+                let Self::MotionImposed(mate) = Self::read(r, bodies)? else {
+                    return None;
+                };
+                let link = super::RotationSpeedLink {
+                    mate,
+                    speed: r.f64()?,
+                    target: r.f64()?,
+                };
+                if !link.valid() {
+                    return None;
+                }
+                Self::RotationSpeed(link)
             }
             11 => {
                 let (a, b) = read_pair(r, bodies)?;

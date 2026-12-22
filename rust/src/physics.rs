@@ -2123,8 +2123,10 @@ impl System {
         self.store_contact_moments();
         std::mem::swap(&mut self.contact_loads, &mut self.trial_contact_loads);
         for joint in &mut self.joints {
-            if let crate::joints::Joint::Drive(drive) = joint {
-                drive.advance_target(dt);
+            match joint {
+                crate::joints::Joint::Drive(drive) => drive.advance_target(dt),
+                crate::joints::Joint::RotationSpeed(_) => joint.advance_rotation_speed(dt),
+                _ => {}
             }
         }
         self.reactions = projection.drives;

@@ -1468,8 +1468,15 @@ console.log(state.thrusts, state.altitude, state.chassis.position);
   given motor speeds without a step.
 - The air density stays at 1.225 kg/m^3 as in the C++. Temperature and
   pressure follow the altitude.
-- The replay against the C++ covers the assembly and the laws. The stepped
-  motion is listed in the [inventory](PARITY.md#simulation-modules-and-models).
+- The propeller motors are `ChLinkMotorRotationSpeed` joints
+  (`Joint::rotation_speed`): the mate rows and the rotation rows on a frame
+  that turns back by the integrated motor angle, so angle drift is corrected
+  as in the C++.
+- The C++ never attaches the drag force to the chassis (`Copter.h:258-261`),
+  so its drag is reported and does not act. Here it acts unless
+  `compiledQuirks: true` (`set_compiled_quirks(true)` in Rust).
+- The replay against the C++ covers the assembly, the laws and 240 stepped
+  steps of the motor speeds and the chassis motion with the compiled quirk.
 
 Native Rust provides `robot::copter::Copter`.
 
