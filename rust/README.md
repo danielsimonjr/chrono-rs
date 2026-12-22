@@ -2246,6 +2246,35 @@ follow the double lane change example. On a coupled shaft system,
 `shaftBodyState` distinguishes the Chrono reaction sign from the load
 applied to the body.
 
+### Time-domain filters and seat loggers
+
+These functions port `ChFilters.h`. Each filter works on one sample at a
+time and keeps its own history. A nonfinite input raises a `RangeError`
+and leaves the history unchanged.
+
+- `createFilter(source, kind, parameters)` builds one filter. The kinds are
+  `integral`, `derivative`, `pt1`, `pd1`, `pdt1`, `lowpass`, `highpass`,
+  `wk`, `wd`, `wf`, `absorbedPower`, `transition`, `transitionF3`,
+  `upwardStep` and `shockHorizontal`. The parameter names follow the C++
+  arguments (`step`, `ti`, `td`, `t1`, `gain`, `poles`, `fc`, `f3`, `f4`,
+  `q4`). Call `filter(u)` and `reset()`.
+- `createRunningAverage(source, span)` returns the mean of the last `span`
+  samples. `stdDev()` uses the stored samples only. `reset()` clears them.
+- `movingAverage(source, data, halfSpan)` smooths an array over
+  `2 * halfSpan + 1` points. The window shrinks at both ends.
+- `weightVertical(source, data)` applies the ISO 2631-5 vertical shock
+  weighting to a series sampled at 160 Hz.
+- `createMotionFilter(source, {order, vmax, amax, jmax, step})` limits the
+  velocity, acceleration and, for order 3, jerk of a set point.
+  `filter(position, velocity, acceleration)` returns the filtered state.
+- `createShockLogger(source, step)` collects seat accelerations.
+  `se()` gives the equivalent static spine stress and `legacyAz()` the
+  legacy vertical limit. `createSeatLogger` reports the ISO 2631-1 metrics.
+
+In Rust, use the `filters`, `shock` and `vibration` modules. The C++
+classes divide 0 by 0 for the crest factor and severity when the start ramp
+holds the input at zero. The Rust logger returns 0 in that case.
+
 ### Assembly and attached mesh data
 
 Use `await createDescriptor(module)` or `SystemDescriptor::default()`

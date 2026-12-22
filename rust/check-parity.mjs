@@ -351,6 +351,7 @@ for (const path of [
     "src/chrono_vehicle/powertrain/ChAutomaticTransmissionSimpleMap.h",
     "src/chrono_models/vehicle/m113/powertrain/M113_AutomaticTransmissionSimpleMap.h",
     "src/chrono/physics/ChLinkLimit.h",
+    "src/chrono/utils/ChFilters.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));

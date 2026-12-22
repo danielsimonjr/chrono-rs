@@ -845,6 +845,17 @@ from_controller!(
 );
 
 impl SteeringController {
+    /// Zero-based interval that the controller currently tracks.
+    pub fn segment(&self) -> usize {
+        match self {
+            Self::Pid(c) => c.tracked_segment(),
+            Self::Xt(c) => c.tracked_segment(),
+            Self::Sr(c) => c.interval(),
+            Self::Stanley(c) => c.tracked_segment(),
+            Self::Pp(c) => c.tracked_segment(),
+        }
+    }
+
     /// Reseed the tracker at the reference frame and clear the errors.
     pub fn reset(&mut self, frame: Frame) -> Option<()> {
         match self {

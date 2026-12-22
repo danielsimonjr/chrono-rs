@@ -1,12 +1,16 @@
 use super::geometry::{pose, DATA, INPUT};
 use crate::{
-    controller::{PathSteering, Pid},
+    controller::{
+        PathSteering, PathSteeringPp, PathSteeringSr, PathSteeringStanley, PathSteeringXt, Pid,
+        SteeringController,
+    },
     curve::BezierCurve,
 };
 use std::cell::RefCell;
 
 thread_local! {
-    static STEERING:RefCell<Option<PathSteering>> = const { RefCell::new(None) };
+    pub(super) static STEERING:RefCell<Option<PathSteering>> = const { RefCell::new(None) };
+    static PATHCTL:RefCell<Option<SteeringController>> = const { RefCell::new(None) };
     pub(super) static PID: RefCell<Pid> = RefCell::new(Pid::default());
 }
 
@@ -104,6 +108,127 @@ pub extern "C" fn path_steering_advance(dt: f64) -> usize {
         .unwrap_or(0)
 }
 
+/// Build one of the other steering controllers. Kinds: 1 XT, 2 SR, 3 Stanley,
+/// 4 pure pursuit. INPUT holds the path, or a JSON description, a NUL byte and
+/// the path when `json` is set. DATA holds [lookahead, p0, p1, p2, p3, p4]:
+/// XT (Kp, Wy, Wh, Wa, maximum wheel angle), SR (Klat, Kug, preview time,
+/// maximum wheel angle, axle space), Stanley (Kp, Ki, Kd, dead zone, maximum
+/// wheel angle), pure pursuit (Kdd, Vstart, maximum wheel angle, wheel base).
+/// A JSON description supplies the values that its file defines. `closed`
+/// closes the path and, for SR, joins its last point to the first.
+#[no_mangle]
+pub extern "C" fn path_controller_init(kind: u32, closed: bool, rear: bool, json: bool) -> bool {
+    let Some(controller) = (|| {
+        let [look, p0, p1, p2, p3, p4]: [f64; 6] =
+            DATA.with_borrow(|v| v.as_slice().try_into().ok())?;
+        INPUT.with_borrow(|bytes| {
+            let text = std::str::from_utf8(bytes).ok()?;
+            let (description, text) = match json {
+                true => text.split_once('\0').map(|(j, p)| (Some(j), p))?,
+                false => (None, text),
+            };
+            let path = BezierCurve::parse(text, closed)?;
+            Some(match kind {
+                1 => {
+                    let mut c = match description {
+                        Some(j) => PathSteeringXt::from_json(j, path, p4)?,
+                        None => {
+                            let mut c = PathSteeringXt::new(path, p4)?;
+                            (c.set_gains(p0, p1, p2, p3) && c.set_look_ahead_distance(look))
+                                .then_some(())?;
+                            c
+                        }
+                    };
+                    c.set_rear_steering(rear);
+                    SteeringController::from(c)
+                }
+                2 => {
+                    let mut c = match description {
+                        Some(j) => PathSteeringSr::from_json(j, path, closed, p3, p4)?,
+                        None => {
+                            let mut c = PathSteeringSr::new(path, closed, p3, p4)?;
+                            (c.set_gains(p0, p1) && c.set_preview_time(p2)).then_some(())?;
+                            c
+                        }
+                    };
+                    c.set_rear_steering(rear);
+                    c.into()
+                }
+                3 => {
+                    let mut c = match description {
+                        Some(j) => PathSteeringStanley::from_json(j, path, p4)?,
+                        None => {
+                            let mut c = PathSteeringStanley::new(path, p4)?;
+                            (c.set_gains(p0, p1, p2)
+                                && c.set_dead_zone(p3)
+                                && c.set_look_ahead_distance(look))
+                            .then_some(())?;
+                            c
+                        }
+                    };
+                    c.set_rear_steering(rear);
+                    c.into()
+                }
+                4 => {
+                    let mut c = match description {
+                        Some(j) => PathSteeringPp::from_json(j, path, p2, p3)?,
+                        None => {
+                            let mut c = PathSteeringPp::new(path, p2, p3)?;
+                            (c.set_gain(p0)
+                                && c.set_start_speed(p1)
+                                && c.set_preview_distance(look))
+                            .then_some(())?;
+                            c
+                        }
+                    };
+                    c.set_rear_steering(rear);
+                    c.into()
+                }
+                _ => return None,
+            })
+        })
+    })() else {
+        return false;
+    };
+    PATHCTL.set(Some(controller));
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn path_controller_segment() -> i32 {
+    PATHCTL.with_borrow(|s| s.as_ref().map_or(-1, |s| s.segment() as i32))
+}
+
+#[no_mangle]
+pub extern "C" fn path_controller_reset() -> bool {
+    DATA.with_borrow(|v| {
+        let Ok(frame) = v.as_slice().try_into() else {
+            return false;
+        };
+        PATHCTL.with_borrow_mut(|s| s.as_mut().is_some_and(|c| c.reset(pose(frame)).is_some()))
+    })
+}
+
+/// DATA supplies position, quaternion and reference-origin velocity. The
+/// result is the sentinel, the target, the error, the raw and the clipped output.
+#[no_mangle]
+pub extern "C" fn path_controller_advance(time: f64, dt: f64) -> usize {
+    DATA.with_borrow_mut(|v| {
+        let [x, y, z, w, i, j, k, vx, vy, vz]: [f64; 10] = v.as_slice().try_into().ok()?;
+        let frame = MovingFrame {
+            frame: pose([x, y, z, w, i, j, k]),
+            velocity: Vec3::new(vx, vy, vz),
+            ..MovingFrame::default()
+        };
+        let s = PATHCTL.with_borrow_mut(|c| c.as_mut()?.advance(frame, time, dt))?;
+        let (a, t) = (s.sentinel, s.target);
+        v.clear();
+        v.extend([a.x, a.y, a.z, t.x, t.y, t.z, s.error, s.raw, s.steering]);
+        Some(v.len())
+    })
+    .unwrap_or(0)
+}
+
 use crate::controller::LaneChangeMonitor;
 thread_local! {
     static LANE: RefCell<Option<LaneChangeMonitor>> = const { RefCell::new(None) };
@@ -163,13 +288,16 @@ pub extern "C" fn closed_loop_init(
     hold: f64,
     ramp: f64,
 ) -> bool {
-    let Some(driver) =
-        STEERING.with_borrow(|s| ClosedLoopDriver::new(s.clone()?, target, [p, i, d], hold, ramp))
+    let Some(driver) = STEERING
+        .with_borrow(|s| s.clone().map(SteeringController::from))
+        .or_else(|| PATHCTL.with_borrow(Clone::clone))
+        .and_then(|c| ClosedLoopDriver::new(c, target, [p, i, d], hold, ramp))
     else {
         return false;
     };
     DRIVER.set(Some(driver));
     STEERING.set(None);
+    PATHCTL.set(None);
     true
 }
 
