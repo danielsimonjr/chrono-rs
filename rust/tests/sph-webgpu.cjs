@@ -1,8 +1,9 @@
 // Compare the SPH kernels of sph.wgsl in a browser (WebGPU, SwiftShader by default) with the f64
 // Wasm functions cfdRates and shiftingVelocities, which replay the upstream C++ kernels.
 // The first argument is the directory of the packaged runtime (with sph-gpu.mjs and sph-shader.mjs).
-// Tolerance, declared before the comparison: for each output quantity, |gpu - cpu| <= 1e-4 times the
-// largest |cpu| of that quantity in the scene, as in rust/gpu/tests/sph.rs (f32 sums with cancellation).
+// Tolerance: for each output quantity, |gpu - cpu| <= 1e-5 times the largest |cpu| of that quantity in the
+// scene. The scenes span 4 spacings, so the f32 rounding of the positions adds at most 3e-6 to a result.
+// rust/gpu/tests/sph.rs checks the shader against the rounding of the pair terms of each marker.
 const withPage = require("./webgpu-page.cjs");
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
@@ -48,7 +49,7 @@ const csv = name => readFileSync(path.join(__dirname, name), "utf8");
                         }
                         const error = Math.abs(gpu[i][k] - c[k]) / scale;
                         worst = Math.max(worst, error);
-                        if (error > 1e-4) throw new Error(`${what} marker ${i} value ${k}: ${gpu[i][k]} vs ${c[k]}`);
+                        if (error > 1e-5) throw new Error(`${what} marker ${i} value ${k}: ${gpu[i][k]} vs ${c[k]}`);
                     });
                 }
             };
@@ -104,6 +105,9 @@ const csv = name => readFileSync(path.join(__dirname, name), "utf8");
                     const s = { ...c.shifting, compiledQuirks };
                     const cpu = sph.shiftingVelocities(s, c.markers, neighbors);
                     const gpu = await gpuSph(sph, c.fluid, s, c.markers, neighbors, device);
+                    const rejects = divergence => gpu.shifts(divergence).then(() => false, e => e instanceof RangeError);
+                    if (!await rejects()) throw new Error("shifts without a divergence on the device");
+                    if (!await rejects(c.markers.map(() => NaN))) throw new Error("shifts with a NaN divergence");
                     compare(`shifting ${s.method}`, await gpu.shifts(c.markers.map(m => m.positionDivergence)), cpu);
                     gpu.dispose();
                     shifted += c.markers.length;

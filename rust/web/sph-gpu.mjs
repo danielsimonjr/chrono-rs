@@ -64,20 +64,25 @@ export async function gpuSph(host, parameters, shiftingParameters, markers, neig
                 readback.unmap();
             }
         }
+        let held = false; // whether the rates buffer holds a position divergence
         // CfdCalcRHS_D for every marker, in the form of cfdRates.
         async function computeRates() {
-            return host.gpuRates(await run(ratesPipeline, ratesBindings, rates, 8 * n), n);
+            const readback = await run(ratesPipeline, ratesBindings, rates, 8 * n);
+            held = true;
+            return host.gpuRates(readback, n);
         }
-        // Calc_Shifting_D with the divergence of the last computeRates, or with the given
-        // divergence of each marker.
+        // Calc_Shifting_D with the given divergence of each marker, or with the divergence that the
+        // device holds from the last call of either function.
         async function computeShifts(divergence) {
             if (!shiftPipeline) throw new RangeError("No shifting parameters");
             if (divergence) {
-                if (divergence.length !== n) throw new RangeError("One divergence per marker");
                 const aux = new Float32Array(4 * n);
                 divergence.forEach((d, i) => { aux[4 * i + 1] = d; });
+                if (divergence.length !== n || !aux.every(Number.isFinite)) throw new RangeError("One finite divergence per marker");
                 queue.writeBuffer(rates, 16 * n, aux);
+                held = true;
             }
+            if (!held) throw new RangeError("No divergence on the device: call rates first");
             return host.gpuShifts(await run(shiftPipeline, shiftBindings, shifts, 4 * n), n);
         }
         return { rates: computeRates, shifts: computeShifts, dispose };

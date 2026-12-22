@@ -10,6 +10,7 @@ use chrono_rs::{
         shifting,
     },
 };
+use std::sync::atomic::{AtomicBool, Ordering};
 use wgpu::{BindGroup, Buffer, BufferUsages, ComputePipeline};
 
 const SOURCE: &str = include_str!("../shaders/sph.wgsl");
@@ -22,10 +23,14 @@ const SOURCE: &str = include_str!("../shaders/sph.wgsl");
 ///
 /// # Precision
 ///
-/// The kernels calculate in f32. Each input rounds to the nearest f32, so
-/// choose an origin near the markers. A rate is a sum over the neighbors with
-/// cancellation; expect an error of order 1e-5 of the largest rate in the
-/// state, not of each rate.
+/// The kernels calculate in f32. A rate is a sum of pair terms that cancel, and
+/// the shader adds an error of some 10 roundings (6e-7) of the sum of their
+/// magnitudes, not of the rate. The inputs round to f32 too, which changes a
+/// separation by the ratio of the coordinates to the spacing: this part is
+/// larger for a state of many spacings, so choose an origin near the markers.
+/// The block of 20 x 20 x 10 markers in `tests/sph.rs` has a total error of 5e-6
+/// of its largest rate, 2e-5 of its largest acceleration step and 4e-5 of its
+/// largest shift.
 #[derive(Debug)]
 pub struct Sph {
     gpu: Gpu,
@@ -37,6 +42,8 @@ pub struct Sph {
     rates: Buffer,
     shifts: Buffer,
     readback: Buffer,
+    // Whether the rates buffer holds a position divergence.
+    divergence: AtomicBool,
 }
 
 impl Sph {
@@ -117,6 +124,7 @@ impl Sph {
             rates,
             shifts,
             readback,
+            divergence: AtomicBool::new(false),
         })
     }
 
@@ -137,6 +145,7 @@ impl Sph {
     pub fn rates(&self) -> Result<Vec<Rates>, Error> {
         self.gpu
             .dispatch(&self.rates_pipeline, &self.rates_bindings, self.groups)?;
+        self.divergence.store(true, Ordering::Relaxed);
         Ok(device::rates(
             &self.read(&self.rates, 8 * self.count)?,
             self.count,
@@ -159,16 +168,21 @@ impl Sph {
             aux.extend([0., x, 0., 0.]);
         }
         self.gpu.write(&self.rates, 16 * self.count as u64, &aux)?;
+        self.divergence.store(true, Ordering::Relaxed);
         self.shifts_after_rates()
     }
 
-    /// Calc_Shifting_D for every marker with the divergence of the last
-    /// [Sph::rates], without a round trip through the host.
+    /// Calc_Shifting_D for every marker with the divergence that the device
+    /// holds, without a round trip through the host: that of the last
+    /// [Sph::rates] or [Sph::shifts]. Fails before the first of these calls.
     pub fn shifts_after_rates(&self) -> Result<Vec<Vec3>, Error> {
         let (pipeline, bindings) = self
             .shift
             .as_ref()
             .ok_or(Error::InvalidInput("SPH shifting parameters"))?;
+        if !self.divergence.load(Ordering::Relaxed) {
+            return Err(Error::InvalidInput("no SPH divergence on the device"));
+        }
         self.gpu.dispatch(pipeline, bindings, self.groups)?;
         Ok(device::shifts(
             &self.read(&self.shifts, 4 * self.count)?,

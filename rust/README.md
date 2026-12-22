@@ -6588,18 +6588,19 @@ The fluid (CFD) right-hand side has the same shape. `cfdRates(parameters, marker
 CfdCalcRHS_D on every marker and returns the acceleration, density rate, free-surface flag, position divergence and
 the two time-step estimates. `viscosity` is `laminar` or `unilateral`; the upstream system rejects `bilateral` for
 CFD. With `consistentGradient` and `consistentLaplacian` both set, the corrected operators replace the pair rates
-where the stencil passes the upstream checks. `cfdCorrections` returns the matrices G and L (`null` where the 6x6
-system is singular). As in the C++ code, both matrices pass through `float` before use, and a fluid marker
+where the stencil passes the upstream checks. `cfdCorrections` returns the matrices G and L (`null` for a marker
+without neighbors outside one coordinate plane, where the C++ gives NaN). As in the C++ code, both matrices pass through `float` before use, and a fluid marker
 without acceleration gets an infinite `accelerationStep`.
 `shiftingVelocities(parameters, markers, neighbors)` gives the shifting velocity of Calc_Shifting_D for `ppst`, `xsph`,
 `ppst_xsph`, `diffusion` and `diffusion_xsph`; the diffusion methods read each marker's `positionDivergence`. The
-compiled `diffusion_xsph` drops its XSPH term; the documented sum is the default and `compiledQuirks: true` gives the
+compiled `diffusion_xsph` drops its XSPH term; the documented sum of both methods is the default and `compiledQuirks: true` gives the
 compiled result. `reinitializedDensities` gives the Shepard density that calcRho_kernel writes. Upstream the kernel
 only writes when its counter argument is zero, which the solver passes only if the re-initialisation interval is zero.
 `fluidUpdate(kernel, settings, markers)` runs the per-marker kernels of SphFluidDynamics.cu: `activity` (active domains
 and the zombie test outside the fluid box), `euler` and `midpoint` (position, velocity and density with the equation of
 state), `inlet` and `periodicX`, `periodicY`, `periodicZ`. As compiled, the inlet kernel zeroes the pressure of every
-marker with x above `-inletX`.
+marker with x above `-inletX`: `inletX` is a negative position in a box that is symmetric about x = 0. Upstream has no
+caller of the inlet kernel.
 
 On WebGPU, `gpuSph(sph, parameters, shiftingParameters, markers, neighbors, device)` from `sph-gpu.mjs` runs the
 same fluid rates and shifting in single precision (`sph-shader.mjs`, also the shader of `chrono_gpu::sph::Sph`):
@@ -6608,12 +6609,15 @@ same fluid rates and shifting in single precision (`sph-shader.mjs`, also the sh
 import { gpuSph } from "./sph-gpu.mjs";
 const gpu = await gpuSph(sph, parameters, { method: "ppst", d0: 0.02, dt: 1e-4 }, markers, { start, list });
 const rates = await gpu.rates();     // the form of cfdRates
-const shifts = await gpu.shifts();   // shifting with the divergence of the last rates
+const shifts = await gpu.shifts();   // shifting with the divergence of the last rates, or shifts(divergences)
 gpu.dispose();
 ```
 
 The Wasm module packs the buffers and checks the readback (`gpuPack`, `gpuRates`, `gpuShifts`). The consistent operators
-are not available on the GPU and are rejected. Expect an error of order 1e-5 of the largest rate of a state.
+are not available on the GPU and are rejected. A rate is a sum of pair terms that cancel. The shader adds an error of
+some 10 roundings (6e-7) of the sum of their magnitudes. The rounding of the positions to f32 adds more when the state
+is large: a block of 20 spacings has errors of 5e-6 of its largest rate, 2e-5 of its largest acceleration step and 4e-5
+of its largest shift. Choose an origin near the markers.
 `boundaryUpdate(method, problem, parameters, markers, { start, list })` runs the Adami or Holmes
 extrapolation on every boundary marker (`method` is `adami` or `holmes`, `problem` is `cfd` or `crm`) and returns the new
 velocity, density, pressure and stress of each marker. `boundarySupport` returns the kernel support sums that the Holmes

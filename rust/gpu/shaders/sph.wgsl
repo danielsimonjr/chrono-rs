@@ -92,6 +92,9 @@ fn kernelValue(d: f32) -> f32 {
     return 0.0;
 }
 
+// GradW3h. The cubic spline for q in [1, 2) and the quintic spline for q < 1 use a factored and an
+// expanded polynomial: the forms of the C++ code cancel, and in f32 the quintic form loses all digits
+// when q goes to zero.
 fn kernelGradient(r: vec3<f32>) -> vec3<f32> {
     let invh = 1.0 / p[0].x;
     let q = length(r) * invh;
@@ -112,20 +115,21 @@ fn kernelGradient(r: vec3<f32>) -> vec3<f32> {
                 return r * (beta * (3.0 * q - 4.0));
             }
             if (q < 2.0) {
-                return r * (beta * (4.0 - q - 4.0 / q));
+                let b = 2.0 - q;
+                return r * (-beta * b * b / q);
             }
         }
         case 2u: {
             if (q < 1e-10) {
                 return vec3<f32>(0.0);
             }
-            let beta = -5.0 * INVPI * c / 120.0 / q;
+            let alpha = -5.0 * INVPI * c / 120.0;
+            if (q < 1.0) {
+                return r * (alpha * (24.0 + q * q * (10.0 * q - 24.0)));
+            }
+            let beta = alpha / q;
             let a = 3.0 - q;
             let b = 2.0 - q;
-            let e = 1.0 - q;
-            if (q < 1.0) {
-                return r * (beta * (a * a * a * a - 6.0 * b * b * b * b + 15.0 * e * e * e * e));
-            }
             if (q < 2.0) {
                 return r * (beta * (a * a * a * a - 6.0 * b * b * b * b));
             }
