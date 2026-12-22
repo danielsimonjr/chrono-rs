@@ -1,0 +1,79 @@
+// Replay ChDynamicsManager with the GPS, IMU and tachometer sensors through
+// Wasm. Same table and tolerance as sensor_dynamics.rs.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createDynamicsManager } from "../web/chrono.mjs";
+
+const module = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const csv = await readFile(new URL("sensor-dynamics.csv", import.meta.url), "utf8");
+const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
+const TOLERANCE = 1e-11;
+
+const axisAngle = (angle, [x, y, z]) => {
+    const n = Math.hypot(x, y, z), s = Math.sin(angle / 2) / n;
+    return [Math.cos(angle / 2), x * s, y * s, z * s];
+};
+const offset = { position: [0.1, 0.2, 0.3], rotation: axisAngle(0.4, [0, 0, 1]) };
+const tilted = { position: [-0.3, 0, 0.5], rotation: axisAngle(1.2, [1, 0, 0]) };
+const madison = [-89.4, 43.07, 260], meridian = [179.99, -33, 10], pole = [-72.68, 80.65, 0];
+const first = [
+    { kind: "gps", parent: 0, rate: 50, offset, reference: madison },
+    { kind: "gps", parent: 1, rate: 30, offset: tilted, reference: meridian, collectionWindow: 0.02, lag: 0.04,
+        noise: { model: "walk", seed: 11, sigma: 0.5, rate: 100 } },
+    { kind: "gps", parent: 0, rate: 1000, offset: tilted, reference: madison, collectionWindow: 0.005,
+        noise: { model: "walk", seed: 12, sigma: 2, rate: 230, maxVelocity: 0.05, maxAcceleration: 0.4 } },
+    { kind: "accelerometer", parent: 0, rate: 100, offset, collectionWindow: 0.004, lag: 0.01,
+        noise: { model: "normal", seed: 13, mean: [0.1, -0.2, 0.3], stdev: [0.01, 0.02, 0.04] } },
+    { kind: "accelerometer", parent: 1, rate: 1500, offset: tilted },
+    { kind: "gyroscope", parent: 1, rate: 200, offset, collectionWindow: 0.0035,
+        noise: { model: "drift", seed: 14, rate: 200, mean: [0, 0, 0.01], stdev: [0.001, 0.003, 0.002], bias: 0.01, tau: 0.5 } },
+    { kind: "gyroscope", parent: 0, rate: 77.7, offset: tilted, lag: 0.003,
+        noise: { model: "drift", seed: 15, rate: 77.7, mean: [0.5, 0, 0], stdev: [0.1, 0.2, 0.3], bias: 0.01, tau: 0 } },
+    { kind: "magnetometer", parent: 0, rate: 60, offset: tilted, reference: madison, collectionWindow: 0.01,
+        noise: { model: "normal", seed: 16, mean: [0, 0, 0], stdev: [1e-3, 2e-3, 3e-3] } },
+    { kind: "magnetometer", parent: 2, rate: 10, reference: pole },
+    { kind: "tachometer", parent: 1, rate: 25, offset, axis: 0, lag: 0.02 },
+    { kind: "tachometer", parent: 1, rate: 25, offset, axis: 1, collectionWindow: 0.01 },
+    { kind: "tachometer", parent: 0, rate: 400, offset: tilted, axis: 2 },
+];
+const later = [
+    { kind: "accelerometer", parent: 0, rate: 40, offset },
+    { kind: "gps", parent: 1, rate: 7, offset, reference: meridian, collectionWindow: 0.1, lag: 0.05 },
+];
+
+const dynamics = await createDynamicsManager(module);
+for (const s of first) dynamics.addSensor({ ...s, compiledQuirks: true });
+let checked = 0, worst = 0;
+for (let step = 1; step <= 300; step++) {
+    const bodies = rows.filter(r => r[0] === 0 && r[1] === step);
+    const time = bodies[0][2];
+    if (step === 123) for (const s of later) dynamics.addSensor({ ...s, time, compiledQuirks: true });
+    dynamics.update(time, [0.3, -0.2, -9.81], bodies.map(r => ({
+        position: r.slice(4, 7), rotation: r.slice(7, 11), velocity: r.slice(11, 14),
+        angularVelocity: r.slice(14, 17), acceleration: r.slice(17, 20), angularAcceleration: r.slice(20, 23),
+    })));
+    for (const r of rows.filter(r => r[0] === 1 && r[1] === step)) {
+        const b = dynamics.buffer(r[3], r[2]);
+        assert.equal(b.launched, r[4], `step ${step} sensor ${r[3]}`);
+        assert.equal(b.timeStamp, r[5], `step ${step} sensor ${r[3]}`);
+        assert.equal(b.values !== null, r[6] === 1);
+        (b.values ?? [0, 0, 0, 0]).forEach((v, i) => {
+            const e = r[7 + i];
+            if (Number.isNaN(e)) return assert.ok(Number.isNaN(v));
+            const d = Math.abs(v - e);
+            assert.ok(d <= TOLERANCE, `step ${step} sensor ${r[3]}: ${v} != ${e}`);
+            worst = Math.max(worst, d);
+        });
+        checked++;
+    }
+}
+assert.equal(checked, 300 * 12 + 178 * 2);
+
+// Rejections leave the manager usable.
+assert.throws(() => dynamics.addSensor({ kind: "gps", rate: 0 }), RangeError);
+assert.throws(() => dynamics.addSensor({ kind: "tachometer", rate: 10, axis: 3 }), RangeError);
+assert.throws(() => dynamics.addSensor({ kind: "gyroscope", rate: 10, noise: { model: "normal", mean: [0, 0, 0], stdev: [-1, 0, 0] } }), RangeError);
+assert.throws(() => dynamics.update(0.4, [0, 0, 0], []), RangeError);
+assert.throws(() => dynamics.buffer(99, 0.4), RangeError);
+console.log(`${checked} readings, largest difference ${worst}`);

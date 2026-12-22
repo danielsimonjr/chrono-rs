@@ -1,0 +1,481 @@
+//! ChGPSSensor, ChAccelerometerSensor, ChGyroscopeSensor,
+//! ChMagnetometerSensor and ChTachometerSensor with their update filters,
+//! the access filter that holds data back by the sensor lag, and the launch
+//! schedule of ChDynamicsManager. Rates are in Hz, times in seconds and kept
+//! in single precision where Chrono stores them as `float`.
+
+use super::{cartesian_to_gps, magnetic_field, noise_model::NoiseModel};
+use crate::math::{Frame, Vec3};
+use crate::physics::Body;
+use std::collections::VecDeque;
+
+/// Axis of ChTachometerSensor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Axis {
+    X,
+    Y,
+    Z,
+}
+
+/// The sensor class and its parameters. References are longitude and
+/// latitude in degrees and altitude in metres.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    /// Longitude, latitude, altitude and the keyframe time.
+    Gps { reference: Vec3 },
+    /// Point acceleration plus the rotated opposite of gravity, in m/s².
+    Accelerometer,
+    /// Body angular velocity in local axes, in rad/s.
+    Gyroscope,
+    /// Dipole field in gauss in sensor axes.
+    Magnetometer { reference: Vec3 },
+    /// Body angular speed about one local axis in rpm.
+    Tachometer { axis: Axis },
+}
+
+/// The buffer that `GetMostRecentBuffer` returns. `values` is None before the
+/// first delivery. GPS gives longitude, latitude, altitude and time; the
+/// vector sensors give x, y, z and zero; the tachometer gives rpm and zeros.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Reading {
+    pub launched: u32,
+    /// Simulation time at the end of collection, or as stated in [Kind].
+    pub time_stamp: f32,
+    pub values: Option<[f64; 4]>,
+}
+
+const EMPTY: Reading = Reading {
+    launched: 0,
+    time_stamp: 0.,
+    values: None,
+};
+
+#[derive(Clone, Copy, Debug)]
+struct Keyframe {
+    time: f32,
+    value: Vec3,
+    frame: Frame,
+}
+
+/// A ChDynamicSensor and its filter graph: the update filter of its class
+/// followed by the access filter.
+#[derive(Clone, Debug)]
+pub struct DynamicSensor {
+    kind: Kind,
+    parent: usize,
+    rate: f32,
+    offset: Frame,
+    lag: f32,
+    window: f32,
+    launches: u32,
+    noise: Option<NoiseModel>,
+    compiled_quirks: bool,
+    keyframes: Vec<Keyframe>,
+    max_lag_buffers: usize,
+    lag_buffers: VecDeque<Reading>,
+    user: Reading,
+}
+
+fn rotate_back(body: &Body, v: Vec3) -> Vec3 {
+    body.orientation.conjugate().rotate(v)
+}
+
+impl DynamicSensor {
+    /// Construct at simulation time `time`, as Chrono does inside a running
+    /// system: the launch counter starts at `trunc(time rate)`. `parent`
+    /// indexes the bodies passed to [DynamicsManager::update]. The rate must
+    /// be positive and the offset rotation a unit quaternion.
+    pub fn new(
+        kind: Kind,
+        parent: usize,
+        rate: f32,
+        offset: Frame,
+        noise: Option<NoiseModel>,
+        time: f64,
+    ) -> Option<Self> {
+        let launches = time * f64::from(rate);
+        let valid = rate.is_finite()
+            && rate > 0.
+            && (1. / rate).is_finite()
+            && launches >= 0.
+            && launches < f64::from(i32::MAX)
+            && offset.position.is_finite()
+            && (offset.rotation.norm() - 1.).abs() < 1e-9
+            && match kind {
+                Kind::Gps { reference } | Kind::Magnetometer { reference } => reference.is_finite(),
+                _ => true,
+            };
+        valid.then(|| Self {
+            kind,
+            parent,
+            rate,
+            offset,
+            lag: 0.,
+            window: 0.,
+            launches: launches as u32,
+            noise,
+            compiled_quirks: false,
+            keyframes: Vec::new(),
+            max_lag_buffers: 1,
+            lag_buffers: VecDeque::new(),
+            user: EMPTY,
+        })
+    }
+
+    /// `SetLag`: negative values become zero. Changes after the sensor joins
+    /// a manager delay delivery but keep the buffer capacity.
+    pub fn set_lag(&mut self, lag: f32) -> bool {
+        if lag.is_nan() {
+            return false;
+        }
+        self.lag = lag.max(0.);
+        true
+    }
+
+    /// `SetCollectionWindow`: clamped to `[0, 1 / rate]`. Keyframes collected
+    /// during the window are averaged (the GPS uses the last one).
+    pub fn set_collection_window(&mut self, window: f32) -> bool {
+        if window.is_nan() {
+            return false;
+        }
+        self.window = window.clamp(0., 1. / self.rate);
+        true
+    }
+
+    /// `SetUpdateRate`. The window keeps its value.
+    pub fn set_update_rate(&mut self, rate: f32) -> bool {
+        if !(rate.is_finite() && rate > 0. && (1. / rate).is_finite()) {
+            return false;
+        }
+        self.rate = rate;
+        true
+    }
+
+    /// Reproduce the compiled sensors where they contradict the buffer
+    /// documentation: the GPS stamps the previous keyframe time (zero
+    /// without a window), the tachometer never sets its stamp or launch
+    /// count, and the magnetometer divides by zero at the magnetic pole.
+    pub fn set_compiled_quirks(&mut self, on: bool) {
+        self.compiled_quirks = on;
+    }
+
+    pub fn set_offset_pose(&mut self, offset: Frame) -> bool {
+        if !offset.position.is_finite() || (offset.rotation.norm() - 1.).abs() >= 1e-9 {
+            return false;
+        }
+        self.offset = offset;
+        true
+    }
+
+    pub fn kind(&self) -> Kind {
+        self.kind
+    }
+    pub fn parent(&self) -> usize {
+        self.parent
+    }
+    pub fn offset_pose(&self) -> Frame {
+        self.offset
+    }
+    pub fn update_rate(&self) -> f32 {
+        self.rate
+    }
+    pub fn lag(&self) -> f32 {
+        self.lag
+    }
+    pub fn collection_window(&self) -> f32 {
+        self.window
+    }
+    pub fn num_launches(&self) -> u32 {
+        self.launches
+    }
+    pub fn noise(&self) -> Option<&NoiseModel> {
+        self.noise.as_ref()
+    }
+
+    fn push_keyframe(&mut self, body: &Body, time: f64, gravity: Vec3) {
+        let world = Frame::new(body.position, body.orientation);
+        let point = world.position + body.orientation.rotate(self.offset.position);
+        let value = match self.kind {
+            Kind::Gps { .. } => point,
+            Kind::Accelerometer => super::accelerometer(
+                body,
+                self.offset.position,
+                body.acceleration,
+                body.angular_acceleration,
+                gravity,
+            ),
+            Kind::Gyroscope | Kind::Tachometer { .. } => rotate_back(body, body.angular_velocity),
+            Kind::Magnetometer { .. } => point,
+        };
+        self.keyframes.push(Keyframe {
+            time: time as f32,
+            value,
+            frame: Frame::new(point, body.orientation * self.offset.rotation),
+        });
+    }
+
+    fn average(&self) -> Vec3 {
+        let sum = self.keyframes.iter().fold(Vec3::ZERO, |s, k| s + k.value);
+        sum / self.keyframes.len() as f64
+    }
+
+    // The update filter of the class. None if a noise model fails.
+    fn apply(&mut self, body: &Body, time: f64) -> Option<Reading> {
+        let mut reading = Reading {
+            launched: self.launches,
+            time_stamp: time as f32,
+            values: None,
+        };
+        let noisy =
+            |noise: &mut Option<NoiseModel>, v: Vec3| noise.as_mut().map_or(v, |n| n.add_noise(v));
+        let values = match self.kind {
+            Kind::Gps { reference } => {
+                let n = self.keyframes.len();
+                let current = self.keyframes[n - 1];
+                let last = if n == 1 {
+                    0.
+                } else {
+                    self.keyframes[n - 2].time
+                };
+                let coords = match &mut self.noise {
+                    Some(noise) => noise.add_noise_interval(current.value, last, current.time)?,
+                    None => current.value,
+                };
+                let gps = cartesian_to_gps(coords, reference);
+                if self.compiled_quirks {
+                    reading.time_stamp = last;
+                } else {
+                    reading.time_stamp = current.time;
+                }
+                [gps.x, gps.y, gps.z, f64::from(current.time)]
+            }
+            Kind::Accelerometer | Kind::Gyroscope => {
+                let average = self.average();
+                let v = noisy(&mut self.noise, average);
+                [v.x, v.y, v.z, 0.]
+            }
+            Kind::Magnetometer { reference } => {
+                let position = cartesian_to_gps(self.average(), reference);
+                let field = magnetic_field(position, self.compiled_quirks);
+                let v = noisy(
+                    &mut self.noise,
+                    self.keyframes[0].frame.rotation.rotate(field),
+                );
+                [v.x, v.y, v.z, 0.]
+            }
+            Kind::Tachometer { axis } => {
+                // The current body speed, not the keyframes.
+                let w = rotate_back(body, body.angular_velocity);
+                let w = match axis {
+                    Axis::X => w.x,
+                    Axis::Y => w.y,
+                    Axis::Z => w.z,
+                };
+                if self.compiled_quirks {
+                    reading.launched = 0;
+                    reading.time_stamp = 0.;
+                }
+                [f64::from((w * super::RAD_S_TO_RPM) as f32), 0., 0., 0.]
+            }
+        };
+        reading.values = Some(values);
+        Some(reading)
+    }
+
+    /// `GetMostRecentBuffer` at simulation time `time`: deliver every held
+    /// buffer whose stamp plus the lag has passed and return the newest one
+    /// delivered so far.
+    pub fn most_recent_buffer(&mut self, time: f64) -> Reading {
+        let now = f64::from(time as f32);
+        while let Some(front) = self.lag_buffers.front() {
+            if now <= f64::from(front.time_stamp + self.lag) - 1e-7 {
+                break;
+            }
+            self.user = *front;
+            self.lag_buffers.pop_front();
+        }
+        self.user
+    }
+}
+
+/// ChDynamicsManager: launches each sensor on its own schedule after a
+/// simulation step.
+#[derive(Clone, Debug, Default)]
+pub struct DynamicsManager {
+    sensors: Vec<DynamicSensor>,
+}
+
+impl DynamicsManager {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `AssignSensor`. Sizes the lag queue as `1 + ceil((lag + window) rate)`.
+    /// Returns the sensor index.
+    pub fn add(&mut self, mut sensor: DynamicSensor) -> usize {
+        let count = ((sensor.lag + sensor.window) * sensor.rate).ceil();
+        sensor.max_lag_buffers = 1 + count as usize;
+        self.sensors.push(sensor);
+        self.sensors.len() - 1
+    }
+
+    pub fn len(&self) -> usize {
+        self.sensors.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.sensors.is_empty()
+    }
+
+    pub fn sensor(&self, index: usize) -> Option<&DynamicSensor> {
+        self.sensors.get(index)
+    }
+
+    pub fn sensor_mut(&mut self, index: usize) -> Option<&mut DynamicSensor> {
+        self.sensors.get_mut(index)
+    }
+
+    /// `UpdateSensors` at simulation time `time` with the bodies after the
+    /// step and the system gravity in m/s². A sensor collects a keyframe once
+    /// its launch time has passed and runs its filters when the collection
+    /// window has also passed. Returns None, with every sensor unchanged, if
+    /// a parent index is out of range, a body state is not finite or a noise
+    /// model fails.
+    pub fn update(&mut self, time: f64, gravity: Vec3, bodies: &[Body]) -> Option<()> {
+        if !time.is_finite() || !gravity.is_finite() {
+            return None;
+        }
+        let mut next = self.sensors.clone();
+        for sensor in &mut next {
+            let body = bodies.get(sensor.parent)?;
+            let state = [
+                body.position,
+                body.velocity,
+                body.angular_velocity,
+                body.acceleration,
+                body.angular_acceleration,
+            ];
+            if !state.iter().all(|v| v.is_finite()) || !(body.orientation.norm() - 1.).is_finite() {
+                return None;
+            }
+            let start = sensor.launches as f32 / sensor.rate;
+            if time <= f64::from(start) - 1e-7 {
+                continue;
+            }
+            sensor.push_keyframe(body, time, gravity);
+            if time > f64::from(start + sensor.window) - 1e-7 {
+                sensor.launches += 1;
+                let reading = sensor.apply(body, time)?;
+                sensor.lag_buffers.push_back(reading);
+                while sensor.lag_buffers.len() > sensor.max_lag_buffers {
+                    sensor.lag_buffers.pop_front();
+                }
+                sensor.keyframes.clear();
+            }
+        }
+        self.sensors = next;
+        Some(())
+    }
+
+    /// The buffer of sensor `index` at time `time`, as `GetMostRecentBuffer`.
+    pub fn most_recent_buffer(&mut self, index: usize, time: f64) -> Option<Reading> {
+        Some(self.sensors.get_mut(index)?.most_recent_buffer(time))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Quat;
+
+    fn body() -> Body {
+        let mut b = Body::new(1., Vec3::new(1., 2., 3.)).unwrap();
+        b.angular_velocity = Vec3::new(0., 0., std::f64::consts::PI);
+        b
+    }
+
+    #[test]
+    fn schedule_window_and_lag() {
+        let mut m = DynamicsManager::new();
+        let mut s = DynamicSensor::new(Kind::Gyroscope, 0, 10., Frame::IDENTITY, None, 0.).unwrap();
+        assert!(s.set_collection_window(1.));
+        assert_eq!(s.collection_window(), 0.1);
+        assert!(s.set_collection_window(0.02));
+        assert!(s.set_lag(0.05));
+        let id = m.add(s);
+        let bodies = [body()];
+        // Launch 0 starts at t = 0 and completes after 0.02 s.
+        m.update(0.01, Vec3::ZERO, &bodies).unwrap();
+        assert_eq!(m.sensor(id).unwrap().num_launches(), 0);
+        m.update(0.03, Vec3::ZERO, &bodies).unwrap();
+        assert_eq!(m.sensor(id).unwrap().num_launches(), 1);
+        assert_eq!(m.most_recent_buffer(id, 0.03).unwrap(), EMPTY);
+        let r = m.most_recent_buffer(id, 0.081).unwrap();
+        assert_eq!((r.launched, r.time_stamp), (1, 0.03));
+        assert!((r.values.unwrap()[2] - std::f64::consts::PI).abs() < 1e-15);
+    }
+
+    #[test]
+    fn documented_stamps_and_pole_field() {
+        let mut m = DynamicsManager::new();
+        let gps = Kind::Gps {
+            reference: Vec3::ZERO,
+        };
+        let pole = Kind::Magnetometer {
+            reference: Vec3::new(-72.68, 80.65, 0.),
+        };
+        let tach = Kind::Tachometer { axis: Axis::Z };
+        for kind in [gps, pole, tach] {
+            for quirks in [false, true] {
+                let mut s = DynamicSensor::new(kind, 0, 100., Frame::IDENTITY, None, 0.).unwrap();
+                s.set_compiled_quirks(quirks);
+                m.add(s);
+            }
+        }
+        let mut b = body();
+        b.position = Vec3::ZERO;
+        b.orientation = Quat::from_axis_angle(Vec3::Z, 0.5);
+        m.update(0.5, Vec3::ZERO, &[b.clone()]).unwrap();
+        let read = |m: &mut DynamicsManager, i| m.most_recent_buffer(i, 0.5).unwrap();
+        assert_eq!(read(&mut m, 0).time_stamp, 0.5);
+        assert_eq!(read(&mut m, 1).time_stamp, 0.);
+        // At the pole the field is vertical: 2 B0 in body axes.
+        let field = read(&mut m, 2).values.unwrap();
+        let expected = b.orientation.rotate(Vec3::new(0., 0., 0.61));
+        assert!((Vec3::new(field[0], field[1], field[2]) - expected).norm() < 1e-12);
+        assert!(read(&mut m, 3).values.unwrap()[0].is_nan());
+        let tach = read(&mut m, 4);
+        assert_eq!((tach.launched, tach.time_stamp), (1, 0.5));
+        assert_eq!(tach.values.unwrap()[0], 30.);
+        assert_eq!(
+            (read(&mut m, 5).launched, read(&mut m, 5).time_stamp),
+            (0, 0.)
+        );
+    }
+
+    #[test]
+    fn invalid_input_keeps_state() {
+        assert!(DynamicSensor::new(Kind::Gyroscope, 0, 0., Frame::IDENTITY, None, 0.).is_none());
+        assert!(DynamicSensor::new(Kind::Gyroscope, 0, 10., Frame::IDENTITY, None, -1.).is_none());
+        let rotated = Frame {
+            position: Vec3::ZERO,
+            rotation: Quat::new(2., 0., 0., 0.),
+        };
+        assert!(DynamicSensor::new(Kind::Gyroscope, 0, 10., rotated, None, 0.).is_none());
+        let mut s =
+            DynamicSensor::new(Kind::Accelerometer, 1, 10., Frame::IDENTITY, None, 0.).unwrap();
+        assert!(
+            !s.set_lag(f32::NAN) && !s.set_update_rate(0.) && !s.set_collection_window(f32::NAN)
+        );
+        let mut m = DynamicsManager::new();
+        m.add(DynamicSensor::new(Kind::Gyroscope, 0, 10., Frame::IDENTITY, None, 0.).unwrap());
+        m.add(s);
+        let before = format!("{m:?}");
+        assert_eq!(m.update(1., Vec3::ZERO, &[body()]), None);
+        let mut bad = body();
+        bad.velocity.x = f64::NAN;
+        assert_eq!(m.update(1., Vec3::ZERO, &[bad.clone(), bad]), None);
+        assert_eq!(format!("{m:?}"), before);
+        assert_eq!(m.most_recent_buffer(2, 0.), None);
+    }
+}

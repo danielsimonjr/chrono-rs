@@ -3,12 +3,20 @@
 //! Local Cartesian coordinates are in metres. Like ChGPSUtils, this spherical
 //! approximation is for local motion away from the poles.
 
+pub mod dynamic;
 mod formulas;
+pub mod json;
+pub mod noise_model;
 
 use crate::math::{Frame, Vec3};
 use crate::physics::Body;
 
+pub use dynamic::{DynamicSensor, DynamicsManager};
 pub use formulas::Formulas;
+pub use noise_model::{Minstd, NoiseModel};
+
+/// CH_RAD_S_TO_RPM.
+pub(crate) const RAD_S_TO_RPM: f64 = 60. / std::f64::consts::TAU;
 
 pub const EARTH_RADIUS: f64 = 6_371_000.0;
 
@@ -101,36 +109,49 @@ pub fn accelerometer(
 /// ChFilterMagnetometerUpdate dipole model in gauss, at a world-space sensor pose.
 pub fn magnetometer(pose: Frame, reference: Vec3) -> Vec3 {
     let position = cartesian_to_gps(pose.position, reference);
-    let (sin_lat, cos_lat) = position.y.to_radians().sin_cos();
-    let (sin_pole, cos_pole) = 80.65_f64.to_radians().sin_cos();
-    let (sin_lon, cos_lon) = (position.x + 72.68).to_radians().sin_cos();
-    let cos_theta = (cos_lat * cos_pole + sin_lat * sin_pole * cos_lon).clamp(-1., 1.);
-    let sin_theta = (1. - cos_theta * cos_theta).sqrt();
+    pose.rotation.rotate(magnetic_field(position, false))
+}
+
+/// Dipole field of ChFilterMagnetometerUpdate in gauss at a GPS position
+/// (degrees, degrees, metres), in the axes before the sensor rotation. The
+/// pole lies at 80.65° N 72.68° W. At the magnetic pole the bearing of the
+/// horizontal component is undefined: Chrono divides by zero there and the
+/// rounding of `acos` and `asin` arguments can leave their domain. Without
+/// `compiled_quirks` both arguments are clamped and a zero horizontal
+/// component gets bearing zero.
+pub(crate) fn magnetic_field(position: Vec3, compiled_quirks: bool) -> Vec3 {
+    let (theta_0, phi_0, b_0) = (80.65_f64.to_radians(), (-72.68_f64).to_radians(), 0.305);
+    let phi = position.x.to_radians();
+    let theta = position.y.to_radians();
+    let mut cos_theta_m =
+        theta.cos() * theta_0.cos() + theta.sin() * theta_0.sin() * (phi - phi_0).cos();
+    if !compiled_quirks {
+        cos_theta_m = cos_theta_m.clamp(-1., 1.);
+    }
+    let sin_theta_m = cos_theta_m.acos().sin();
     let q = EARTH_RADIUS / (EARTH_RADIUS + position.z);
-    let field = 0.305 * q.powi(3).abs();
-    // Resolve the dipole components directly. At the pole the horizontal
-    // component vanishes, so the azimuth can be chosen arbitrarily.
-    let horizontal = field * sin_theta;
-    let sin_beta = if sin_theta == 0. {
+    let b_abs = (b_0 * (q * q * q) * (1. + 3. * cos_theta_m * cos_theta_m).sqrt()).abs();
+    let alpha = (2. * cos_theta_m).atan2(sin_theta_m);
+    let bearing = if cos_theta_m > theta_0.sin() {
+        (phi - phi_0).sin()
+    } else {
+        (phi - phi_0).cos()
+    };
+    let ratio = bearing * (theta_0.cos() / sin_theta_m);
+    let beta = if compiled_quirks {
+        ratio.asin()
+    } else if sin_theta_m == 0. {
         0.
     } else {
-        let bearing = if cos_theta > sin_pole {
-            sin_lon
-        } else {
-            cos_lon
-        };
-        (bearing * cos_pole / sin_theta).clamp(-1., 1.)
+        ratio.clamp(-1., 1.).asin()
     };
-    pose.rotation.rotate(Vec3::new(
-        horizontal * (1. - sin_beta * sin_beta).sqrt(),
-        horizontal * sin_beta,
-        2. * field * cos_theta,
-    ))
+    let h = b_abs * alpha.cos();
+    Vec3::new(h * beta.cos(), h * beta.sin(), b_abs * alpha.sin())
 }
 
 /// Local rotational speeds in rpm, following ChFilterTachometerUpdate.
 pub fn tachometer(body: &Body) -> Vec3 {
-    gyroscope(body) * (60. / std::f64::consts::TAU)
+    gyroscope(body) * RAD_S_TO_RPM
 }
 
 #[cfg(test)]

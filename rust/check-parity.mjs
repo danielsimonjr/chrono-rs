@@ -124,6 +124,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid sensor filter row");
             continue;
         }
+        if (name === "sensor-dynamics") {
+            // The compiled magnetometer divides by zero at the magnetic pole (sensor 8).
+            assert.ok(fields.every(x => (x.trim() && Number.isFinite(Number(x))) ||
+                (fields[0] === "1" && fields[3] === "8" && x === "-nan")), "Invalid dynamic sensor row");
+            continue;
+        }
         if (name.startsWith("optix-")) {
             const [kind, ...numbers] = fields;
             assert.ok(/^[a-z]$/.test(kind) && numbers.length > 0 &&
@@ -557,6 +563,16 @@ for (const path of [
     "src/chrono_vehicle/wheeled_vehicle/vehicle/WheeledTrailer.h",
     "src/chrono_vehicle/wheeled_vehicle/steering/ChRackPinion.h",
     "src/chrono_vehicle/wheeled_vehicle/steering/ChRotaryArm.h",
+    "src/chrono_sensor/sensors/ChNoiseModel.h",
+    "src/chrono_sensor/sensors/ChGPSSensor.h",
+    "src/chrono_sensor/sensors/ChIMUSensor.h",
+    "src/chrono_sensor/sensors/ChTachometerSensor.h",
+    "src/chrono_sensor/filters/ChFilterGPSUpdate.h",
+    "src/chrono_sensor/filters/ChFilterIMUUpdate.h",
+    "src/chrono_sensor/filters/ChFilterTachometerUpdate.h",
+    "src/chrono_sensor/ChDynamicsManager.h",
+    "src/chrono_sensor/utils/ChGPSUtils.h",
+    "src/chrono_sensor/utils/ChSensorUtilsJSON.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));

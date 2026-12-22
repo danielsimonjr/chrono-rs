@@ -1,0 +1,8 @@
+name	line	rust	js	evidence
+class ChSensor	30	missing: not needed	missing: not needed	missing: forward declaration
+class ChNoiseModel	31	missing: not needed	missing: not needed	missing: forward declaration
+class ChGPSSensor	32	missing: not needed	missing: not needed	missing: forward declaration
+class CH_SENSOR_API ChFilterGPSUpdate	38	rust/src/sensor/dynamic.rs DynamicSensor apply	createDynamicsManager buffer	rust/tests/sensor_dynamics.rs + rust/tests/sensor_dynamics.mjs — Last keyframe, random walk over the previous keyframe interval, then Cartesian2GPS.
+ChFilterGPSUpdate(ChVector3d gps_reference, std::shared_ptr<ChNoiseModel> noise_model)	43	rust/src/sensor/dynamic.rs DynamicSensor::new	createDynamicsManager addSensor gps	rust/tests/sensor_dynamics.rs + rust/tests/sensor_dynamics.mjs — Built with the sensor.
+virtual void Apply()	46	rust/src/sensor/dynamic.rs DynamicSensor apply	createDynamicsManager update	rust/tests/sensor_dynamics.rs + rust/tests/sensor_dynamics.mjs + rust/src/sensor/dynamic.rs unit tests — The C++ stamp is the previous keyframe time (zero without a window), against the buffer documentation. Default: keyframe time; compiled_quirks gives the C++ stamp, used by the replay.
+virtual void Initialize(std::shared_ptr<ChSensor> pSensor, std::shared_ptr<SensorBuffer>& bufferInOut)	51	rust/src/sensor/dynamic.rs DynamicsManager::add	createDynamicsManager addSensor	rust/tests/sensor_dynamics.rs + rust/tests/sensor_dynamics.mjs — The filter order is fixed, so the graph checks have no Rust counterpart.
