@@ -152,6 +152,9 @@ pub extern "C" fn track_rig_road() -> usize {
     publish(out)
 }
 
+/// The largest sum of the repeat counts of one [track_rig_interactive] call.
+const RIG_REPEAT_LIMIT: f64 = (1 << 24) as f64;
+
 /// Run a track test rig interactive driver through a script of key actions. The
 /// numbers are the post count, the delay, 1 for the info message of the C++ code
 /// ([track::TestRigInteractiveDriver::compiled_quirks]) or 0, and then one triple
@@ -161,7 +164,8 @@ pub extern "C" fn track_rig_road() -> usize {
 /// step and 8 set the throttle step. Return, after each run, the time, the started
 /// and ended flags, the throttle, the active post, its displacement, the post that
 /// the info message names, and the displacement and speed of each post; no numbers
-/// when an input is rejected.
+/// when an input is rejected, when the output would pass 2^22 numbers or when the
+/// repeat counts add up to more than 2^24.
 #[no_mangle]
 pub extern "C" fn track_rig_interactive() -> usize {
     let input = DATA.with_borrow(|data| data.clone());
@@ -175,8 +179,15 @@ pub extern "C" fn track_rig_interactive() -> usize {
         return 0;
     };
     driver.compiled_quirks = *quirks != 0.;
-    let mut out = Vec::new();
-    for &[op, count, arg] in script.as_chunks::<3>().0 {
+    // Bound the output (32 MiB) and the total repeat count of one call.
+    let runs = script.as_chunks::<3>().0;
+    let width = 7 + 2 * *posts as usize;
+    let repeats: f64 = runs.iter().map(|&[_, count, _]| count.abs()).sum();
+    if width.saturating_mul(runs.len()) > 1 << 22 || !(repeats <= RIG_REPEAT_LIMIT) {
+        return 0;
+    }
+    let mut out = Vec::with_capacity(width * runs.len());
+    for &[op, count, arg] in runs {
         if !(0. ..=1e6).contains(&count) || count.fract() != 0. || op.fract() != 0. {
             return 0;
         }

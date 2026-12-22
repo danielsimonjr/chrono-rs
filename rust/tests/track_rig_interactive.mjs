@@ -5,6 +5,14 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
 
+// Keep the instance, to call the raw export and read the memory size.
+let instance;
+const instantiate = WebAssembly.instantiate.bind(WebAssembly);
+WebAssembly.instantiate = async (...a) => {
+    const r = await instantiate(...a);
+    instance = r instanceof WebAssembly.Instance ? r : r.instance;
+    return r;
+};
 const world = await createSystem(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const rows = (await readFile(new URL("track-rig-interactive.csv", import.meta.url), "utf8"))
@@ -49,3 +57,22 @@ assert.throws(() => world.trackRigInteractive(1, 0, [{ action: 6, arg: NaN }]));
 assert.throws(() => world.trackRigInteractive(1, 0, [{ action: 9 }]));
 assert.throws(() => world.trackRigInteractive(1, 0, [{ action: 2, count: 1.5 }]));
 console.log("track rig interactive rejections: ok");
+
+// Hostile sizes: the output of one call and the repeat count of a script are bounded, so a short input can neither
+// fill the memory nor hang the call.
+{
+    const ex = instance.exports;
+    const raw = numbers => {
+        const offset = ex.mesh_values(numbers.length) >>> 0;
+        new Float64Array(ex.memory.buffer, offset, numbers.length).set(numbers);
+        const before = ex.memory.buffer.byteLength, start = Date.now();
+        const n = ex.track_rig_interactive();
+        return { n, grown: ex.memory.buffer.byteLength - before, seconds: (Date.now() - start) / 1000 };
+    };
+    const MiB = 2 ** 20;
+    let r = raw([1e6, 0, 0, ...Array.from({ length: 12 }, () => [4, 1, 0]).flat()]);
+    assert.ok(r.n === 0 && r.grown < 64 * MiB, `wide output: ${r.n} numbers, ${r.grown / MiB} MiB`);
+    r = raw([1, 0, 0, ...Array.from({ length: 2000 }, () => [4, 1e6, 0]).flat()]);
+    assert.ok(r.n === 0 && r.seconds < 5, `long script: ${r.n} numbers in ${r.seconds} s`);
+    console.log("track rig interactive hostile sizes: ok");
+}
