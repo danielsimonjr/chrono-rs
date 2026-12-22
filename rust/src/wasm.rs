@@ -6,10 +6,27 @@ use crate::{
     math::Vec3,
     physics::{Body, MeshContactMode, System},
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 thread_local! {
     static WORLD: RefCell<System> = RefCell::new(System::default());
+    // Number of the worlds that `reset` and the importers installed: an importer keeps the number of its world, so
+    // that its model acts on that world only.
+    static WORLD_SOURCE: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Install a new world from `reset` or an importer and return its number. A checkpoint restore keeps the number.
+pub(crate) fn install_world(world: System) -> u64 {
+    WORLD.with(|w| w.replace(world));
+    WORLD_SOURCE.with(|n| {
+        n.set(n.get() + 1);
+        n.get()
+    })
+}
+
+/// Number of the world that `reset` or an importer installed last.
+pub(crate) fn world_source() -> u64 {
+    WORLD_SOURCE.with(Cell::get)
 }
 
 #[no_mangle]
@@ -18,7 +35,7 @@ pub extern "C" fn reset(x: f64, y: f64, z: f64) -> bool {
     if !gravity.is_finite() {
         return false;
     }
-    WORLD.with(|w| w.replace(System::new(gravity)));
+    install_world(System::new(gravity));
     true
 }
 
@@ -243,6 +260,7 @@ mod checkpoint;
 mod chrono_archive;
 mod chrono_checkpoint;
 mod cms;
+mod collision;
 mod composite;
 mod connected;
 mod constant_jerk;
@@ -310,6 +328,7 @@ mod quaternion_rate;
 mod rays;
 mod reissner;
 mod render;
+mod robosimian;
 mod robot_actuation;
 mod ros;
 mod ros_handlers;

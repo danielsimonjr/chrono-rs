@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+class ChApi ChCollisionShapeCapsule	28	rust/src/physics.rs Body.capsule	createSystem.addBody capsule	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Capsule centered on the reference frame along local Z. Also rust/src/collision/prims.rs ConvexShape::Capsule.
+ChCollisionShapeCapsule()	30	missing	missing	missing — No empty shape. Every shape is built from its dimensions.
+ChCollisionShapeCapsule(material, radius, height)	31	rust/src/physics.rs Body::capsule	createSystem.addBody capsule	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Radius and cylindrical height. Material is set per body.
+ChCollisionShapeCapsule(material, cap)	32	rust/src/physics.rs Body.capsule	missing	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Assign a Capsule to the public field.
+~ChCollisionShapeCapsule()	34	missing	missing	missing — Managed by Rust and JS lifetimes.
+GetGeometry	37	rust/src/physics.rs Body.capsule	missing	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Public field.
+GetRadius	40	rust/src/geometry/capsule.rs Capsule::radius	missing	missing — Getter on Body.capsule. No test calls it.
+GetHeight	43	rust/src/geometry/capsule.rs Capsule::height	missing	missing — Length of the cylindrical part. No test calls the getter.
+GetLength	46	rust/src/geometry/capsule.rs Capsule::length	missing	rust/tests/core_solids.rs — Height plus two radii.
+GetBoundingBox	49	rust/src/physics/collision_bounds.rs System::model_bounds	createSystem.modelBounds	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Local bounds with local true. The shape is centered on the reference frame.
+ArchiveOut	52	missing	missing	missing — No collision shape archive output.
+ArchiveIn	55	missing	missing	missing — No collision shape archive input.

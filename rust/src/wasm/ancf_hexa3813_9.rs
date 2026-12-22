@@ -285,18 +285,9 @@ pub extern "C" fn ancf_hexa9_mesh_element() -> i32 {
     })
 }
 
-/// Run `step` on the mesh. The force evaluation of a step stores the plastic state of each element before the step can
-/// still fail, so a failed step restores a copy taken before it.
+/// Run `step` on the mesh; `Mesh` restores the plastic state of its elements when a step fails.
 fn advance(step: impl FnOnce(&mut Mesh) -> Result<(), Error>) -> bool {
-    MESH.with_borrow_mut(|slot| {
-        let Some(m) = slot.as_mut() else { return false };
-        let saved = m.clone();
-        if step(m).is_ok() {
-            return true;
-        }
-        *m = saved;
-        false
-    })
+    MESH.with_borrow_mut(|slot| slot.as_mut().is_some_and(|m| step(m).is_ok()))
 }
 
 /// One linear static step from the current state. A failure leaves the mesh unchanged.

@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+class ChApi ChCollisionShapeBox	27	rust/src/physics.rs Body.cuboid	createSystem.addBody box	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Box centered and aligned with the reference frame. Also rust/src/collision/prims.rs ConvexShape::Box.
+ChCollisionShapeBox()	29	missing	missing	missing — No empty shape. Every shape is built from its dimensions.
+ChCollisionShapeBox(material, length_x, length_y, length_z)	30	rust/src/physics.rs Body::cuboid	createSystem.addBody box	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Full side lengths as a vector. Material is set per body.
+ChCollisionShapeBox(material, lengths)	31	rust/src/physics.rs Body::cuboid	createSystem.addBody box	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Full side lengths.
+ChCollisionShapeBox(material, box)	32	rust/src/physics.rs Body.cuboid	missing	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Assign a Cuboid to the public field.
+~ChCollisionShapeBox()	34	missing	missing	missing — Managed by Rust and JS lifetimes.
+GetGeometry	37	rust/src/physics.rs Body.cuboid	missing	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Public field.
+GetHalflengths	40	rust/src/geometry.rs Cuboid::lengths	missing	rust/tests/parser_yaml.rs — Half of the stored full lengths. The test reads Body.cuboid lengths.
+GetLengths	43	rust/src/geometry.rs Cuboid::lengths	missing	rust/tests/parser_yaml.rs — Full lengths read from Body.cuboid.
+GetBoundingBox	46	rust/src/physics/collision_bounds.rs System::model_bounds	createSystem.modelBounds	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Local bounds with local true. The shape is centered on the reference frame.
+ArchiveOut	49	missing	missing	missing — No collision shape archive output.
+ArchiveIn	52	missing	missing	missing — No collision shape archive input.

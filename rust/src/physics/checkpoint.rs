@@ -232,21 +232,43 @@ fn write_response(w: &mut Writer, response: &Response) -> Option<()> {
             w.f64(*compression)?;
             w.f64(*expansion)
         }
+        Response::Banded {
+            window,
+            midstroke,
+            bump,
+        } => {
+            w.u8(4)?;
+            for &x in window.iter().chain(midstroke).chain(bump) {
+                w.f64(x)?;
+            }
+            Some(())
+        }
     }
+}
+
+fn write_curve(w: &mut Writer, points: &[[f64; 2]]) -> Option<()> {
+    w.usize(points.len())?;
+    for &[x, y] in points {
+        w.f64(x)?;
+        w.f64(y)?;
+    }
+    Some(())
+}
+
+fn read_curve(r: &mut Reader<'_>) -> Option<Vec<[f64; 2]>> {
+    let count = r.count(16)?;
+    let mut points = Vec::new();
+    points.try_reserve_exact(count).ok()?;
+    for _ in 0..count {
+        points.push([r.f64()?, r.f64()?]);
+    }
+    Some(points)
 }
 
 fn read_response(r: &mut Reader<'_>) -> Option<Response> {
     match r.u8()? {
         0 => Some(Response::Linear(r.f64()?)),
-        1 => {
-            let count = r.count(16)?;
-            let mut points = Vec::new();
-            points.try_reserve_exact(count).ok()?;
-            for _ in 0..count {
-                points.push([r.f64()?, r.f64()?]);
-            }
-            Some(Response::Curve(points))
-        }
+        1 => Some(Response::Curve(read_curve(r)?)),
         2 => {
             // Each column needs a deformation and at least two force values.
             let columns = r.count(3 * 8)?;
@@ -281,6 +303,17 @@ fn read_response(r: &mut Reader<'_>) -> Option<Response> {
             compression: r.f64()?,
             expansion: r.f64()?,
         }),
+        4 => {
+            let mut v = [0.; 6];
+            for x in &mut v {
+                *x = r.f64()?;
+            }
+            Some(Response::Banded {
+                window: [v[0], v[1]],
+                midstroke: [v[2], v[3]],
+                bump: [v[4], v[5]],
+            })
+        }
         _ => None,
     }
 }
@@ -2028,6 +2061,7 @@ impl System {
             Solver::PJacobi => 3,
             Solver::Apgd => 4,
             Solver::ChronoPsor => 5,
+            Solver::ChronoBb => 6,
         })?;
         w.usize(self.bodies.len())?;
         for body in &self.bodies {
@@ -2154,10 +2188,16 @@ impl System {
                 write_response(&mut w, &law.damper)?;
                 // Preserve the old 0/1 flag for absent and ordered stops.
                 // Tag 2 explicitly opts into overlapping leaf spring stops.
+                // Tags 3 and 4 add the bump and rebound stop curves.
                 if let Some([min, max]) = law.stops {
-                    w.u8(if law.stops_overlap() { 2 } else { 1 })?;
+                    let curves = u8::from(law.stop_curves.is_some()) * 2;
+                    w.u8(curves + if law.stops_overlap() { 2 } else { 1 })?;
                     w.f64(min)?;
                     w.f64(max)?;
+                    if let Some([bump, rebound]) = &law.stop_curves {
+                        write_curve(&mut w, bump)?;
+                        write_curve(&mut w, rebound)?;
+                    }
                 } else {
                     w.u8(0)?;
                 }
@@ -2453,6 +2493,7 @@ impl System {
             3 => Solver::PJacobi,
             4 => Solver::Apgd,
             5 => Solver::ChronoPsor,
+            6 => Solver::ChronoBb,
             _ => return None,
         };
 
@@ -2684,22 +2725,31 @@ impl System {
                         {
                             return None;
                         }
+                        let spring = read_response(&mut r)?;
+                        let damper = read_response(&mut r)?;
+                        let (stops, stop_curves) = match r.u8()? {
+                            0 => (None, None),
+                            tag @ 1..=4 => {
+                                let [min, max] = [r.f64()?, r.f64()?];
+                                if (tag % 2 == 0) != (min > max) {
+                                    return None;
+                                }
+                                let curves = if tag > 2 {
+                                    Some([read_curve(&mut r)?, read_curve(&mut r)?])
+                                } else {
+                                    None
+                                };
+                                (Some([min, max]), curves)
+                            }
+                            _ => return None,
+                        };
                         let law = ForceLaw {
                             rest_length: link.geometry.rest_length,
-                            spring: read_response(&mut r)?,
-                            damper: read_response(&mut r)?,
-                            stops: match r.u8()? {
-                                0 => None,
-                                tag @ (1 | 2) => {
-                                    let [min, max] = [r.f64()?, r.f64()?];
-                                    if (tag == 2) != (min > max) {
-                                        return None;
-                                    }
-                                    Some([min, max])
-                                }
-                                _ => return None,
-                            },
+                            spring,
+                            damper,
+                            stops,
                             preload: r.f64()?,
+                            stop_curves,
                         };
                         if !law.valid_with_overlap() {
                             return None;
@@ -3127,6 +3177,7 @@ mod tests {
             (3, Solver::PJacobi),
             (4, Solver::Apgd),
             (5, Solver::ChronoPsor),
+            (6, Solver::ChronoBb),
         ] {
             let bytes = archive(tag);
             let restored = System::from_checkpoint(&bytes).unwrap();
@@ -3137,7 +3188,7 @@ mod tests {
             assert!(restored.apgd_solve_stats().is_none());
             assert_eq!(restored.checkpoint().unwrap(), bytes);
         }
-        for tag in [6, u8::MAX] {
+        for tag in [7, u8::MAX] {
             assert!(System::from_checkpoint(&archive(tag)).is_none());
         }
     }
@@ -3439,6 +3490,7 @@ mod tests {
             damper: Response::Linear(0.5),
             stops: Some([0.5, 1.5]),
             preload: 4.,
+            stop_curves: None,
         };
         let a = system
             .add_tsda(0, 1, Vec3::ZERO, Vec3::X, law.clone())
@@ -3450,6 +3502,7 @@ mod tests {
             damper: curve,
             stops: None,
             preload: -1.,
+            stop_curves: None,
         };
         let b = system
             .add_tsda(0, 1, Vec3::ZERO, Vec3::Y, other.clone())
@@ -3524,7 +3577,56 @@ mod tests {
         assert!(record(1, 0.2, 0.1).is_none());
         assert!(record(2, 0.1, 0.2).is_none());
         assert!(record(2, 0.2, -0.1).is_none());
+        // Tags 3 and 4 need the two stop curves; 5 is unknown.
         assert!(record(3, 0.1, 0.2).is_none());
+        assert!(record(5, 0.1, 0.2).is_none());
+    }
+
+    #[test]
+    fn stop_curves_roundtrip_and_reject_bad_tables() {
+        let mut system = System::from_checkpoint(&legacy_springs(0., 0.).finish()).unwrap();
+        let curve = vec![[0., 0.], [0.05, 12500.]];
+        let mut law = ForceLaw {
+            rest_length: 1.,
+            spring: Response::Linear(10.),
+            damper: Response::Linear(0.),
+            stops: Some([0.5, 1.5]),
+            preload: 0.,
+            stop_curves: Some([curve.clone(), vec![[0., 0.], [0.06, 2.]]]),
+        };
+        let a = system
+            .add_tsda(0, 1, Vec3::ZERO, Vec3::X, law.clone())
+            .unwrap();
+        law.stops = Some([1.5, 0.5]);
+        let b = system
+            .add_tsda_allowing_overlap(0, 1, Vec3::ZERO, Vec3::Y, law.clone())
+            .unwrap();
+        let bytes = system.checkpoint().unwrap();
+        let restored = System::from_checkpoint(&bytes).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), bytes);
+        assert_eq!(restored.springs[a].law, system.springs[a].law);
+        assert_eq!(restored.springs[b].law.as_ref(), Some(&law));
+        // A curve with a repeated travel fails validation on restore.
+        let record = |points: &[[f64; 2]]| {
+            let mut w = legacy_springs(0., 0.);
+            for byte in TSDA_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(1).unwrap();
+            w.usize(0).unwrap();
+            write_response(&mut w, &Response::Linear(1.)).unwrap();
+            write_response(&mut w, &Response::Linear(0.)).unwrap();
+            w.u8(3).unwrap();
+            w.f64(0.1).unwrap();
+            w.f64(0.2).unwrap();
+            write_curve(&mut w, &curve).unwrap();
+            write_curve(&mut w, points).unwrap();
+            w.f64(0.).unwrap();
+            System::from_checkpoint(&w.finish())
+        };
+        assert!(record(&curve).is_some());
+        assert!(record(&[]).is_none());
+        assert!(record(&[[0., 0.], [0., 1.]]).is_none());
     }
 
     fn damper_map() -> Response {
@@ -3545,6 +3647,11 @@ mod tests {
                 compression: 0.5,
                 expansion: 0.25,
             },
+            Response::Banded {
+                window: [0.9, 1.1],
+                midstroke: [12., 20.],
+                bump: [5., 60.],
+            },
         ];
         for damper in &dampers {
             let law = ForceLaw {
@@ -3553,6 +3660,7 @@ mod tests {
                 damper: damper.clone(),
                 stops: None,
                 preload: 0.,
+                stop_curves: None,
             };
             system.add_tsda(0, 1, Vec3::ZERO, Vec3::X, law).unwrap();
         }

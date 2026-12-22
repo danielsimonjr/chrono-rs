@@ -1,0 +1,27 @@
+name	line	rust	js	evidence
+class ChApi ChVisualShape	32	rust/src/assets.rs VisualModel	createVisualModel	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Mesh shapes with one shared material and a visibility flag. Primitives are in rust/src/render/model.rs Shape.
+enum class Type	35	rust/src/render/model.rs Shape	createRenderScene.shape	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Primitive variants only. All values declared on one line.
+virtual ~ChVisualShape()	37	missing	missing	missing — Managed by Rust and JS lifetimes.
+GetType	40	rust/src/render/model.rs Shape	createRenderScene.shape	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Match on the variant.
+SetVisible	43	rust/src/assets.rs VisualModel::set_visible	createVisualModel.setVisible	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Applies to all instances of the mesh.
+IsVisible	46	rust/src/assets.rs Placement.visible	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Flag on each placement.
+SetColor	51	rust/src/assets.rs VisualModel::set_material	createVisualModel.setMaterial	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Edits the shared material, so every mesh that uses it changes.
+GetColor	55	rust/src/assets.rs Placement.appearance	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Diffuse color of the material.
+SetOpacity	60	rust/src/assets.rs VisualModel::set_material	createVisualModel.setMaterial	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Edits the shared material.
+GetOpacity	64	rust/src/assets.rs Placement.appearance	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Opacity of the material.
+SetTexture	69	rust/src/assets/tree.rs VisualModel::set_texture	createVisualModel.setTexture	rust/tests/asset_tree.rs + rust/tests/asset_tree.mjs — Diffuse texture of a material, not of a shape.
+GetTexture	73	rust/src/assets/tree.rs VisualModel::texture	createVisualModel.texture	rust/tests/asset_tree.rs + rust/tests/asset_tree.mjs — None when no texture is set.
+SetMutable	79	missing	missing	missing — Every mesh can be updated. No flag.
+IsMutable	82	missing	missing	missing — Every mesh can be updated. No flag.
+SetDoubleFaced	85	rust/src/render/scene.rs Object.double_sided	createRenderScene.setObject doubleSided	missing — No test sets it.
+IsDoubleFaced	88	rust/src/render/scene.rs Object.double_sided	missing	missing — Public field. No test reads it.
+AddMaterial	91	rust/src/assets.rs VisualModel::add_material	createVisualModel.addMaterial	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Materials belong to the model. Each mesh refers to one.
+SetMaterial	95	rust/src/assets.rs VisualModel::set_material	createVisualModel.setMaterial	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — By model material ID.
+GetMaterials	98	missing	missing	missing — One material per mesh.
+GetMaterial	101	rust/src/assets.rs Placement.material	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Material ID and appearance per placement.
+GetNumMaterials	104	missing	missing	missing — One material per mesh.
+GetBoundingBox	108	missing	missing	missing — Shape boxes are internal. Placement bounds are world boxes.
+ArchiveOut	111	missing	missing	missing — Visual asset serialization.
+ArchiveIn	114	missing	missing	missing — Visual asset deserialization.
+GetTypeAsString	117	missing	missing	missing — No type names.
+ReportUnsupported	122	missing	missing	missing — No backend diagnostics.

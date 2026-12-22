@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+ChCascadeTriangulate(double defl, bool is_rel, double ang)	25	rust/src/step/mesh.rs Triangulate::new checks deflection in [1e-7, 1e3] and angle in [0.01, π]; Default gives 0.05, absolute, 0.5	tessellateStep options deflection, relative, angular	rust/tests/cascade_mesh.rs + rust/tests/cascade_mesh.mjs — Invalid settings are rejected instead of reaching BRepMesh; a relative deflection is a fraction of the largest side of the shape's vertex box, not of each edge as in BRepMesh.
+bool deflection_is_relative	34	rust/src/step/mesh.rs Triangulate::relative	relative	rust/tests/cascade_mesh.rs — rejects_settings_and_indices_without_output compares a relative and the equal absolute setting.
+double deflection	35	rust/src/step/mesh.rs Triangulate::deflection, metres	deflection	rust/tests/cascade_mesh.rs — The chord error of seven probes per triangle stays below it on exact primitives.
+double angular_deflection	36	rust/src/step/mesh.rs Triangulate::angular: normal turn within a triangle and tangent turn along an edge segment	angular	rust/tests/cascade_mesh.rs — Replayed at 0.5 and 0.2 rad on the data files and 0.1 rad on primitives.

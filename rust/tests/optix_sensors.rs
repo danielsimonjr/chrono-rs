@@ -6,8 +6,8 @@ use chrono_rs::{
     camera::{DepthCamera, Label, Lens},
     lidar::{Beam, BeamShape, Lidar, ReturnMode},
     math::Vec3,
-    radar::Radar,
-    rays::{Geometry, Material, Random, Ray, Shot},
+    radar::{CompiledRadar, Radar},
+    rays::{Geometry, Material, Random, Ray, Shot, TRACE_FACTOR},
 };
 use common::{read, turned, Run, World};
 use std::f64::consts::TAU;
@@ -91,8 +91,9 @@ fn beam(run: &Run) -> Beam {
         horizontal: p[7],
         vertical: p[8],
         // The branches of lidar_raygen.cu are in the reverse order.
-        shape: [BeamShape::Elliptical, BeamShape::Rectangular][p[6] as usize],
+        shape: [BeamShape::Rectangular, BeamShape::Elliptical][p[6] as usize],
         mode: ReturnMode::Mean,
+        compiled_quirks: true,
     }
 }
 
@@ -103,7 +104,7 @@ fn lidar_images_match_the_shaders() {
         let World { scene, runs, .. } = &world;
         for run in runs.iter().filter(|r| r.sensor < 2) {
             let p = &run.parameters;
-            let (near, far) = (p[3], 1.5 * p[4]);
+            let (near, far) = (p[3], p[4]);
             let lidar = Lidar::new(run.width, run.height, p[0].min(TAU), p[1], p[2], near, far);
             let lidar = lidar.unwrap();
             let beam = beam(run);
@@ -116,18 +117,14 @@ fn lidar_images_match_the_shaders() {
                     let (x, y) = (i % (run.width * side), i / (run.width * side));
                     let (column, row) = (x / side, y / side);
                     let (dx, dy) = (x % side, y % side);
-                    // The elliptical branch swaps the two sample indices.
-                    let sample = match beam.shape {
-                        BeamShape::Elliptical => dx * side + dy,
-                        BeamShape::Rectangular => dy * side + dx,
-                    };
-                    let (theta, phi) = offsets[sample];
+                    // The compiled footprints keep the order of the samples.
+                    let (theta, phi) = offsets[dy * side + dx];
                     let (azimuth, elevation) = lidar.angles(column, row);
                     let (s, c) = (azimuth + theta).sin_cos();
                     let (z, xy) = (elevation + phi).sin_cos();
                     let u = column as f64 / run.width as f64;
                     let ray = shot
-                        .ray(u, Vec3::new(xy * c, xy * s, z), near, far)
+                        .ray(u, Vec3::new(xy * c, xy * s, z), near, TRACE_FACTOR * far)
                         .unwrap();
                     image.push(scene.nearest(&ray).map_or([0.; 3], |hit| {
                         let surface = scene.surface(&ray, &hit).unwrap();
@@ -175,7 +172,8 @@ fn radar_images_match_the_shader() {
         let World { scene, runs, .. } = &world;
         for run in runs.iter().filter(|r| r.sensor == 2) {
             let p = &run.parameters;
-            let radar = Radar::new(run.width, run.height, p[0], p[1], p[2], 1.5 * p[3]).unwrap();
+            let mut radar = Radar::new(run.width, run.height, p[0], p[1], p[2], p[3]).unwrap();
+            radar.compiled_quirks = Some(CompiledRadar::Optix);
             let velocity = Vec3::new(p[4], p[5], p[6]);
             let images: Vec<_> = (turned(&run.shot, TURN).iter())
                 .map(|shot| radar.scan_scene(scene, shot, velocity).unwrap())
@@ -202,15 +200,14 @@ fn radar_images_match_the_shader() {
                 if o.velocity == Vec3::ZERO && o.spin == Vec3::ZERO {
                     // The shader reports a target at rest without velocity,
                     // also for a moving sensor.
-                    assert_eq!(cpp, Vec3::ZERO);
-                    assert!((hit.velocity.norm() - velocity.norm()).abs() < 1e-12);
+                    assert_eq!((cpp, hit.velocity), (Vec3::ZERO, Vec3::ZERO));
                 } else {
                     assert!((cpp - hit.velocity).norm() < 1e-4 / hit.rcs.max(1e-2));
                 }
                 let (column, line) = (i % run.width, i / run.width);
                 let u = column as f64 / run.width as f64;
                 let local = radar.direction(column, line).unwrap();
-                let ray = run.shot.ray(u, local, p[2], 1.5 * p[3]).unwrap();
+                let ray = run.shot.ray(u, local, p[2], TRACE_FACTOR * p[3]).unwrap();
                 let hit_surface = scene.nearest(&ray).unwrap();
                 let material = scene.surface(&ray, &hit_surface).unwrap().material;
                 let cosine = hit.rcs / scene.materials()[material].radar_backscatter;

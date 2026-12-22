@@ -1,0 +1,14 @@
+name	line	rust	js	evidence
+class ChApi ChColormap	29	rust/src/color.rs Colormap	createColormap	rust/src/color.rs unit tests + rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Tables embedded at build time from data/colormaps.
+enum class Type	33	rust/src/color.rs Colormap::ALL	palettes	rust/src/color.rs unit tests — Twelve variants in the C++ order. All values declared on one line.
+struct Files	36	missing	missing	missing — Tables are embedded, so no data or image file names.
+ChColormap(Type type)	42	rust/src/color.rs Colormap	createColormap	rust/src/color.rs unit tests — A variant selects its table.
+Load(Type type)	46	rust/src/color.rs Colormap	createColormap	rust/src/color.rs unit tests — Nothing to load. Use another variant to change the table.
+Get(double value)	51	rust/src/color.rs Colormap::sample	createColormap	rust/src/color.rs unit tests + rust/web/test.mjs — Saturates out of range and returns black for NaN. No gray fallback since data is always present.
+Get(double value, double vmin, double vmax)	56	rust/src/color.rs Colormap::sample_range	missing	rust/src/color.rs unit tests — Reversed intervals reverse the palette.
+GetDataFilename	59	missing	missing	missing — Tables are embedded.
+GetImageFilename	62	missing	missing	missing — Tables are embedded.
+GetFilenames	65	missing	missing	missing — Tables are embedded.
+GetTypeAsString	68	rust/src/mbs_yaml/utils.rs COLORMAPS	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Same names, used to read a type from YAML. No type-to-name function.
+ArchiveOut	71	missing	missing	missing — Visual asset serialization.
+ArchiveIn	74	missing	missing	missing — Visual asset deserialization.

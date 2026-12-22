@@ -10,8 +10,24 @@ use super::{
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
-mod mesh;
-pub(super) use mesh::Builder;
+/// One edge of a face loop, in the direction of the loop.
+pub(super) struct Oriented {
+    pub edge: u32,
+    pub curve: u32,
+    pub start: u32,
+    pub end: u32,
+    /// The loop runs along the curve direction.
+    pub along: bool,
+    /// The loop runs from the first to the second EDGE_CURVE vertex.
+    pub positive: bool,
+}
+
+/// A face of a shell: surface, ADVANCED_FACE same_sense, edge loops.
+pub(super) struct Topology {
+    pub surface: u32,
+    pub same: bool,
+    pub rings: Vec<Vec<Oriented>>,
+}
 
 const EPS: f64 = 1e-9;
 /// Largest distance of a vertex from its edge curve, and of a trim from
@@ -20,7 +36,7 @@ const EPS: f64 = 1e-9;
 /// robot of demo_CAS_robot declares 1e-6 m, its vertices lie up to
 /// 9.0e-6 m off their B-spline edges and its trims up to 1.8e-6 m off
 /// their surfaces. The bound is 3.3 times the larger offset.
-const VERTEX: f64 = 3e-5;
+pub(super) const VERTEX: f64 = 3e-5;
 #[derive(Clone, Copy)]
 struct Arc {
     center: Vec3,
@@ -35,7 +51,7 @@ struct Edge {
 }
 
 impl Document<'_> {
-    fn vertex(&self, id: u32) -> Option<Vec3> {
+    pub(super) fn vertex(&self, id: u32) -> Option<Vec3> {
         let [Value::Text(_), point] = self.entity(id, "VERTEX_POINT")? else {
             return None;
         };
@@ -102,21 +118,15 @@ impl Document<'_> {
         })
     }
 
-    pub(super) fn solid(
-        &self,
-        id: u32,
-        budget: &mut usize,
-        flux_budget: &mut usize,
-        cavity: bool,
-        metres: f64,
-        mut mesh: Option<&mut Builder>,
-    ) -> Option<Solid> {
+    /// Faces of a CLOSED_SHELL with their oriented edge loops. Every edge
+    /// must be used once in each direction. Charges the loop sizes to
+    /// `budget`.
+    pub(super) fn shell(&self, id: u32, budget: &mut usize) -> Option<Vec<Topology>> {
         let [Value::Text(_), Value::List(faces)] = self.entity(id, "CLOSED_SHELL")? else {
             return None;
         };
         let mut incidence = BTreeMap::new();
-        let mut total = Measure::default();
-        let mut origin = None;
+        let mut out = Vec::with_capacity(faces.len().min(4096));
         for face in faces {
             let [Value::Text(_), Value::List(bounds), surface, same] =
                 self.entity(face.id()?, "ADVANCED_FACE")?
@@ -126,10 +136,7 @@ impl Document<'_> {
             if bounds.is_empty() {
                 return None;
             }
-            let mut edges = Vec::new();
-            // Oriented edge records for the general integrator.
-            let mut rings: Vec<Vec<(u32, u32, u32, bool)>> = vec![];
-            let mut analytic = true;
+            let mut rings: Vec<Vec<Oriented>> = vec![];
             for b in bounds {
                 let bound = self.call(b.id()?)?;
                 if !matches!(bound.name, "FACE_BOUND" | "FACE_OUTER_BOUND") {
@@ -147,9 +154,7 @@ impl Document<'_> {
                     return None;
                 }
                 *budget = budget.checked_sub(ids.len())?;
-                rings.push(vec![]);
-                let mut first = None;
-                let mut last = None;
+                let mut edges = vec![];
                 for j in 0..ids.len() {
                     let id = ids[if forward { j } else { ids.len() - 1 - j }].id()?;
                     let [Value::Text(_), Value::Token("*"), Value::Token("*"), e, oriented] =
@@ -173,52 +178,68 @@ impl Document<'_> {
                     } else {
                         (b.id()?, a.id()?)
                     };
-                    if last.is_some_and(|v| v != a) {
+                    if edges.last().is_some_and(|o: &Oriented| o.end != a) {
                         return None;
                     }
-                    first.get_or_insert(a);
-                    last = Some(b);
-                    let along = positive == sense.flag()?;
-                    rings.last_mut()?.push((curve.id()?, a, b, along));
-                    if !analytic {
-                        continue;
-                    }
-                    match self.edge(curve.id()?, a, b, along) {
-                        Some(edge) => {
-                            if let Some(builder) = mesh.as_deref_mut() {
-                                builder.edge(e, [a, b], &edge, j == 0)?;
-                            }
-                            edges.push(edge);
-                        }
-                        None if mesh.is_none() => analytic = false,
-                        None => return None,
-                    }
+                    edges.push(Oriented {
+                        edge: e,
+                        curve: curve.id()?,
+                        start: a,
+                        end: b,
+                        along: positive == sense.flag()?,
+                        positive,
+                    });
                 }
-                if last != first {
+                if edges.last()?.end != edges.first()?.start {
                     return None;
                 }
+                rings.push(edges);
             }
+            out.push(Topology {
+                surface: surface.id()?,
+                same: same.flag()?,
+                rings,
+            });
+        }
+        if incidence.values().any(|count| *count != 3) {
+            return None;
+        }
+        Some(out)
+    }
+
+    pub(super) fn solid(
+        &self,
+        id: u32,
+        budget: &mut usize,
+        flux_budget: &mut usize,
+        cavity: bool,
+        metres: f64,
+    ) -> Option<Solid> {
+        let mut total = Measure::default();
+        let mut origin = None;
+        for face in self.shell(id, budget)? {
             // Evaluate all face moments about the same nearby origin.
-            let (_, first_vertex, ..) = *rings.first()?.first()?;
-            let shift = *origin.get_or_insert(self.vertex(first_vertex)?);
-            let closed_form = if analytic && !tests::forced() {
-                self.closed_form(
-                    surface.id()?,
-                    same.flag()?,
-                    &mut edges,
-                    shift,
-                    mesh.as_deref_mut(),
-                )
-            } else {
+            let shift = *origin.get_or_insert(self.vertex(face.rings.first()?.first()?.start)?);
+            let mut edges = vec![];
+            for o in face.rings.iter().flatten() {
+                match self.edge(o.curve, o.start, o.end, o.along) {
+                    Some(edge) if !tests::forced() => edges.push(edge),
+                    _ => {
+                        edges.clear();
+                        break;
+                    }
+                }
+            }
+            let closed_form = if edges.is_empty() {
                 None
+            } else {
+                self.closed_form(face.surface, face.same, &mut edges, shift)
             };
             let m = match closed_form {
                 Some(m) => m,
-                None if mesh.is_some() => return None,
                 None => {
                     let tolerance = VERTEX / metres;
-                    let same = same.flag()?;
-                    self.general(surface.id()?, &rings, same, shift, tolerance, flux_budget)?
+                    self.general(&face, shift, tolerance, flux_budget)?
                 }
             };
             total.add(m);
@@ -231,62 +252,61 @@ impl Document<'_> {
                 second: total.second * -1.,
             };
         }
-        if incidence.values().any(|count| *count != 3)
-            || !(total.volume.is_finite() && total.volume > 0. && total.moment.is_finite())
-        {
+        if !(total.volume.is_finite() && total.volume > 0. && total.moment.is_finite()) {
             return None;
         }
         total.centered(origin?)
     }
 
+    /// Curve of an oriented edge and its parameters from start to end
+    /// vertex. Both vertices must lie within `tolerance` of the curve.
+    pub(super) fn trim(&self, o: &Oriented, tolerance: f64) -> Option<flux::Trim> {
+        let (x, y) = (self.vertex(o.start)?, self.vertex(o.end)?);
+        let curve = self.curve(o.curve, x, y)?;
+        let t = match &curve {
+            Curve::Line(..) => [0., 1.],
+            _ => {
+                let (ta, da) = curve.parameter(x)?;
+                let (tb, db) = curve.parameter(y)?;
+                if da.max(db) > tolerance {
+                    return None;
+                }
+                let conic = matches!(curve, Curve::Conic(..));
+                let period = if conic { TAU } else { 1. };
+                match (conic, o.start == o.end, o.along) {
+                    (true, true, true) => [ta, ta + TAU],
+                    (true, true, false) => [ta, ta - TAU],
+                    (true, false, true) => [ta, ta + (tb - ta).rem_euclid(period)],
+                    (true, false, false) => [ta, ta - (ta - tb).rem_euclid(period)],
+                    (false, true, true) => [0., 1.],
+                    (false, true, false) => [1., 0.],
+                    (false, false, _) => [ta, tb],
+                }
+            }
+        };
+        Some(flux::Trim { curve, t })
+    }
+
     // Trims of one face for the general integrator.
     fn general(
         &self,
-        surface: u32,
-        rings: &[Vec<(u32, u32, u32, bool)>],
-        same: bool,
+        face: &Topology,
         origin: Vec3,
         tolerance: f64,
         budget: &mut usize,
     ) -> Option<Measure> {
-        let surface = self.surface(surface, 0)?;
+        let surface = self.surface(face.surface, 0)?;
         let mut loops = vec![];
-        for ring in rings {
+        for ring in &face.rings {
             let mut trims = vec![];
-            for &(curve, a, b, along) in ring {
-                let (x, y) = (self.vertex(a)?, self.vertex(b)?);
-                let curve = self.curve(curve, x, y)?;
+            for o in ring {
                 // Projection of both vertices on a spline edge.
                 *budget = budget.checked_sub(4096)?;
-                let t = match &curve {
-                    Curve::Line(..) => [0., 1.],
-                    _ => {
-                        let (ta, da) = curve.parameter(x)?;
-                        let (tb, db) = curve.parameter(y)?;
-                        if da.max(db) > tolerance {
-                            return None;
-                        }
-                        let period = if matches!(curve, Curve::Conic(..)) {
-                            TAU
-                        } else {
-                            1.
-                        };
-                        match (matches!(curve, Curve::Conic(..)), a == b, along) {
-                            (true, true, true) => [ta, ta + TAU],
-                            (true, true, false) => [ta, ta - TAU],
-                            (true, false, true) => [ta, ta + (tb - ta).rem_euclid(period)],
-                            (true, false, false) => [ta, ta - (ta - tb).rem_euclid(period)],
-                            (false, true, true) => [0., 1.],
-                            (false, true, false) => [1., 0.],
-                            (false, false, _) => [ta, tb],
-                        }
-                    }
-                };
-                trims.push(flux::Trim { curve, t });
+                trims.push(self.trim(o, tolerance)?);
             }
             loops.push(trims);
         }
-        flux::face(&surface, &loops, same, origin, tolerance, budget)
+        flux::face(&surface, &loops, face.same, origin, tolerance, budget)
     }
 
     // The exact integrals below, or None when a trim or surface is outside them.
@@ -296,7 +316,6 @@ impl Document<'_> {
         same: bool,
         edges: &mut [Edge],
         shift: Vec3,
-        mesh: Option<&mut Builder>,
     ) -> Option<Measure> {
         {
             let s = self.call(surface)?;
@@ -325,14 +344,6 @@ impl Document<'_> {
                 }
                 _ => return None,
             };
-            if let Some(builder) = mesh {
-                let torus = if s.name == "TOROIDAL_SURFACE" {
-                    Some((params[0].number()?, params[1].number()?))
-                } else {
-                    None
-                };
-                builder.face(s.name == "PLANE", frame.position, axis, sense, torus)?;
-            }
             Some(m)
         }
     }

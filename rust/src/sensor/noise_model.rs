@@ -6,41 +6,14 @@
 
 use crate::math::Vec3;
 
-const MODULUS: u32 = 2_147_483_647;
+pub use crate::noise::Minstd;
+use crate::noise::MODULUS;
 // Largest number of random walk substeps in one call.
 const WALK_LIMIT: f64 = 1e7;
 
-/// `std::minstd_rand` with libstdc++'s `generate_canonical<double, 53>`,
-/// Marsaglia polar normals and the downscaling `uniform_int_distribution`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Minstd(u32);
-
+/// `std::minstd_rand` with libstdc++'s distributions: Marsaglia polar normals and the downscaling
+/// `uniform_int_distribution`.
 impl Minstd {
-    /// The state of `minstd_rand::seed(seed)`: a seed that is a multiple of
-    /// 2³¹ − 1 starts from one.
-    pub fn new(seed: u32) -> Self {
-        Self((seed % MODULUS).max(1))
-    }
-
-    /// Next raw value in `[1, 2³¹ − 2]`.
-    pub fn next_u32(&mut self) -> u32 {
-        self.0 = (u64::from(self.0) * 48_271 % u64::from(MODULUS)) as u32;
-        self.0
-    }
-
-    /// `generate_canonical<double, 53>`: two engine values make one double in `[0, 1)`.
-    pub fn canonical(&mut self) -> f64 {
-        const RANGE: f64 = (MODULUS - 1) as f64;
-        let low = f64::from(self.next_u32() - 1);
-        let high = f64::from(self.next_u32() - 1);
-        let value = (low + high * RANGE) / (RANGE * RANGE);
-        if value >= 1. {
-            1f64.next_down()
-        } else {
-            value
-        }
-    }
-
     /// Both variates of one Marsaglia polar draw: the returned one and the
     /// one that a `std::normal_distribution` object keeps for its next call.
     pub fn polar(&mut self) -> (f64, f64) {

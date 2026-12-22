@@ -18,24 +18,34 @@ pub struct Defocus {
     /// Correction of the diameter in pixels: `gain * diameter + bias`.
     pub gain: f32,
     pub bias: f32,
+    /// When the correction shrinks a blurred pixel to the size 1, a blur of
+    /// size 1 leaves the pixel as it is. `phys_cam_ops.cu:71-99` instead applies
+    /// its one unnormalized Gaussian tap, which multiplies the color by
+    /// `(6 / sqrt(2 pi))^2`, about 5.73. `true` gives that compiled result.
+    pub compiled_quirks: bool,
 }
 
 impl Defocus {
     /// The odd size in pixels of the kernel at a distance, 0 or 1 for a sharp
     /// pixel. The background has the distance zero and stays sharp.
     pub fn kernel(&self, distance: f32) -> usize {
+        let size = self.circle(distance);
+        if size <= 1 {
+            return size.max(0) as usize;
+        }
+        let size = ((self.gain * size as f32 + self.bias) as i32).max(1) as usize;
+        size | 1
+    }
+
+    // The diameter in pixels of the circle of confusion, rounded up.
+    fn circle(&self, distance: f32) -> i32 {
         if distance <= 1e-9 {
             return 0;
         }
         let (f, u) = (self.focal_length, self.focus_distance);
         let circle =
             f * f * (distance - u).abs() / (self.f_number * self.pixel_size * distance * (u - f));
-        let size = circle.ceil() as i32;
-        if size <= 1 {
-            return size.max(0) as usize;
-        }
-        let size = ((self.gain * size as f32 + self.bias) as i32).max(1) as usize;
-        size | 1
+        circle.ceil() as i32
     }
 
     /// The source also reads one column and one row after the image, which
@@ -56,7 +66,9 @@ impl Defocus {
         let mut out = Vec::with_capacity(rgbd.len());
         for (i, &[r, g, b, distance]) in source.iter().enumerate() {
             let size = self.kernel(distance);
-            if size <= 1 {
+            // A size of 1 after the correction of a blurred pixel.
+            let shrunk = size == 1 && self.compiled_quirks && self.circle(distance) > 1;
+            if size <= 1 && !shrunk {
                 out.extend([r, g, b, 1.]);
                 continue;
             }
@@ -196,7 +208,8 @@ pub struct Response {
 
 impl Response {
     /// The logarithm of the gamma curve has no value for a dark pixel. The
-    /// result is then not finite, as in the source.
+    /// result is then not finite, as in the source. The sigmoid curve sets the
+    /// fourth channel to 1, as `cuda_phys_cam_expsr2dv_kernel_sigmoid` does.
     pub fn apply(&self, rgbd: &mut [f32]) -> Option<()> {
         pixels(rgbd.len(), 4)?;
         let parameters = [self.gains, self.biases];
@@ -204,6 +217,10 @@ impl Response {
             return None;
         }
         for pixel in rgbd.as_chunks_mut::<4>().0 {
+            // The sigmoid kernel sets the fourth channel to 1, the two others keep it.
+            if self.curve == Curve::Sigmoid {
+                pixel[3] = 1.;
+            }
             for (c, value) in pixel[..3].iter_mut().enumerate() {
                 let (gain, bias) = (self.gains[c], self.biases[c]);
                 *value = match self.curve {
@@ -214,5 +231,60 @@ impl Response {
             }
         }
         Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A pixel 1 m in front of a lens focused at 3 m has a circle of about 21
+    // pixels, and the gain 0.01 shrinks it to 1.
+    #[test]
+    fn a_blur_shrunk_to_one_pixel_copies_it_or_applies_the_compiled_tap() {
+        let mut blur = Defocus {
+            focal_length: 0.012,
+            focus_distance: 3.,
+            f_number: 1.6,
+            pixel_size: 5.86e-6,
+            gain: 0.01,
+            bias: 0.,
+            compiled_quirks: false,
+        };
+        assert!(blur.circle(1.) > 1);
+        assert_eq!(blur.kernel(1.), 1);
+        let image = [0.25, 0.5, 1., 1.];
+        assert_eq!(blur.apply(&image, 1, 1).unwrap(), image);
+        blur.compiled_quirks = true;
+        let tap = 36. / std::f32::consts::TAU;
+        let out = blur.apply(&image, 1, 1).unwrap();
+        for c in 0..3 {
+            assert!((out[c] - tap * image[c]).abs() < 1e-5, "{out:?}");
+        }
+        assert_eq!(out[3], 1.);
+        // A sharp pixel stays a copy.
+        assert_eq!(
+            blur.apply(&[0.25, 0.5, 1., 0.], 1, 1).unwrap(),
+            [0.25, 0.5, 1., 1.]
+        );
+    }
+
+    #[test]
+    fn only_the_sigmoid_sets_the_fourth_channel() {
+        for (curve, alpha) in [
+            (Curve::Sigmoid, 1.),
+            (Curve::Linear, 7.),
+            (Curve::Gamma(1.), 7.),
+        ] {
+            let mut image = [2., 2., 2., 7.];
+            let response = Response {
+                curve,
+                iso: 1.,
+                gains: [1.; 3],
+                biases: [0.; 3],
+            };
+            response.apply(&mut image).unwrap();
+            assert_eq!(image[3], alpha);
+        }
     }
 }

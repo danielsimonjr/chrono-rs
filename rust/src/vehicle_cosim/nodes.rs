@@ -103,10 +103,15 @@ pub trait WheeledMbs {
     /// `GetChassisBody()->GetPos()`.
     fn chassis_position(&self) -> Vec3;
     /// `PreAdvance`, `DoStepDynamics(h)` and `PostAdvance`.
-    fn advance(&mut self, h: f64);
+    fn advance(&mut self, h: f64) -> Result<(), CosimError>;
     /// Carrier speed (m/s) and raw drawbar pull (N) of an attached DBP rig.
     fn dbp_inputs(&self) -> (f64, f64) {
         (0., 0.)
+    }
+    /// `OnInitializeDBPRig` with the mechanism of `ChVehicleCosimDBPRig::Initialize`,
+    /// after the rig took the tire radius. Models without a mechanism ignore it.
+    fn initialize_dbp_rig(&mut self, _rig: &DbpRig) -> Result<(), CosimError> {
+        Ok(())
     }
 }
 
@@ -221,6 +226,7 @@ impl<P: WheeledMbs> WheeledMbsNode<P> {
             // Chrono reads the radius of the first tire.
             let radius = self.tire_info.first().map_or(0., |t| t[1]);
             rig.initialize(radius, self.step_size)?;
+            self.physics.initialize_dbp_rig(rig)?;
         }
         Ok(())
     }
@@ -261,7 +267,7 @@ impl<P: WheeledMbs> Participant for WheeledMbsNode<P> {
             return Err(CosimError::Phase("advance during an exchange"));
         }
         for h in substeps(step_size, self.step_size)? {
-            self.physics.advance(h);
+            self.physics.advance(h)?;
             if let Some(rig) = &mut self.dbp {
                 let (v, dbp) = self.physics.dbp_inputs();
                 // Chrono passes the co-simulation step, not the substep.
@@ -901,7 +907,7 @@ pub trait Terrain {
     /// `OnSynchronize`, with the chassis location received last.
     fn on_synchronize(&mut self, _step: i32, _time: f64, _chassis: Vec3) {}
     /// `OnAdvance`.
-    fn advance(&mut self, step_size: f64);
+    fn advance(&mut self, step_size: f64) -> Result<(), CosimError>;
 }
 
 #[derive(Clone, Debug)]
@@ -1064,8 +1070,7 @@ impl<P: Terrain> Participant for TerrainNode<P> {
         if !self.script.idle() {
             return Err(CosimError::Phase("advance during an exchange"));
         }
-        self.physics.advance(step_size);
-        Ok(())
+        self.physics.advance(step_size)
     }
 
     fn poll(&mut self) -> Option<Op> {

@@ -389,9 +389,8 @@ pub fn symmetric_eigen(a: &[Vec<f64>]) -> Result<(Vec<f64>, Vec<Vec<f64>>), Moda
             flat[i * n + j] = 0.5 * (a[i][j] + a[j][i]);
         }
     }
-    let rows = crate::modal::diagonalize(&mut flat, n).map_err(|_| ModalError::NoConvergence)?;
-    let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by(|&i, &j| flat[i * n + i].total_cmp(&flat[j * n + j]));
+    let (rows, order) =
+        crate::modal::ascending_eigen(&mut flat, n).map_err(|_| ModalError::NoConvergence)?;
     Ok((
         order.iter().map(|&i| flat[i * n + i]).collect(),
         order

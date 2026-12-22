@@ -24,11 +24,10 @@ macro_rules! part {
 }
 
 /// Pitman arm and steering column of HMMWV_PitmanArmShafts and of mrole_PitmanArmShafts, which has the same numbers.
-/// Full lock is 780 degrees at the steering wheel and 30 degrees at the arm.
+/// Full lock is 780 degrees at the steering wheel and 30 degrees at the arm. The arm is the
+/// `HMMWV_PitmanArmShafts` description of [crate::vehicle_models], read from the compiled class.
 pub fn pitman_arm_shafts(rigid_column: bool) -> Option<(PitmanSpec, ColumnSpec)> {
-    let mut arm = PitmanSpec::from_json(part!("steering/HMMWV_PitmanArm"))?;
-    // The data file rounds the mass of the class.
-    arm.link.mass = 3.6814844109;
+    let arm = PitmanSpec::from_json(&crate::vehicle_models::json("HMMWV_PitmanArmShafts")?)?;
     let column = ColumnSpec {
         ratio: 26.,
         inertia: 0.05,

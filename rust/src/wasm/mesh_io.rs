@@ -119,6 +119,9 @@ fn read_faces<const N: usize>(data: &[f64]) -> Result<Vec<[usize; N]>, Error> {
 
 #[no_mangle]
 pub extern "C" fn mesh_values(len: usize) -> *mut f64 {
+    if len > super::geometry::MAX_INPUT_BYTES / 8 {
+        return std::ptr::null_mut();
+    }
     DATA.with_borrow_mut(|values| {
         values.clear();
         if values.try_reserve_exact(len).is_err() {

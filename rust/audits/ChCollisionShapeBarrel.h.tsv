@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+class ChApi ChCollisionShapeBarrel	32	missing	missing	missing — No barrel collision shape. Chrono's own collision systems do not support it either.
+ChCollisionShapeBarrel()	34	missing	missing	missing — No barrel collision shape.
+ChCollisionShapeBarrel(material, Y_low, Y_high, axis_vert, axis_hor, R_offset)	35	missing	missing	missing — No barrel collision shape.
+~ChCollisionShapeBarrel()	43	missing	missing	missing — Managed by Rust and JS lifetimes.
+GetBoundingBox	46	missing	missing	missing — No barrel collision shape.
+ArchiveOut	49	missing	missing	missing — No collision shape archive output.
+ArchiveIn	52	missing	missing	missing — No collision shape archive input.
+Y_low	54	missing	missing	missing — No barrel collision shape.
+Y_high	55	missing	missing	missing — No barrel collision shape.
+axis_vert	56	missing	missing	missing — No barrel collision shape.
+axis_hor	57	missing	missing	missing — No barrel collision shape.
+R_offset	58	missing	missing	missing — No barrel collision shape.

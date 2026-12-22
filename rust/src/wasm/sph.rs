@@ -8,7 +8,7 @@ use crate::{
     math::Vec3,
     sph::{
         self,
-        grid::{self, Grid},
+        grid::{self, neighbor_search_within, Grid, SearchError, SearchParams},
         Eos, Kernel,
     },
 };
@@ -288,4 +288,116 @@ pub extern "C" fn sph_inverse_rotate(
 ) -> f64 {
     let rows = grid::rotation_matrix([w, x, y, z]);
     component(grid::inverse_rotate(rows, Vec3::new(rx, ry, rz)), i)
+}
+
+/// Most markers, cells and list entries of one `sph_neighbor_search` call,
+/// which keep its Wasm memory below 64 MiB.
+pub const MAX_WASM_SEARCH: usize = 1 << 17;
+pub const MAX_WASM_CELLS: usize = 1 << 20;
+pub const MAX_WASM_PAIRS: usize = 1 << 20;
+
+/// The neighbor search of SphCollisionSystem.cu (`sph::grid::neighbor_search`).
+/// Input: origin, cell size, cell counts, periodic flags (0 or 1), h, h
+/// multiplier, minimum distance over h and the box dimensions (18 values),
+/// then x, y, z and the fluid flag (0 or 1) of `count` markers, then the
+/// `active` original indices. Result: the number m of nonempty cells, then
+/// for each of the n active markers in sorted order the original index and
+/// the cell hash, the n + 1 list offsets, m triples (cell, start, end) and
+/// the lists. Returns the number of result values, 0 for a rejected input
+/// (block unchanged), or 1 holding -1 - index for an active marker with a
+/// non-finite position and -1 - count - index for a fluid marker outside the
+/// domain.
+#[no_mangle]
+pub extern "C" fn sph_neighbor_search(count: usize, active: usize, compiled_quirks: bool) -> usize {
+    if count > MAX_WASM_SEARCH || active > count {
+        return 0;
+    }
+    let result = DATA.with_borrow(|v| -> Option<Result<Vec<f64>, f64>> {
+        let head: &[f64; 18] = v.get(..18)?.try_into().ok()?;
+        let int = |x: f64| -> Option<i32> {
+            (x.fract() == 0.0 && x.abs() <= f64::from(i32::MAX)).then_some(x as i32)
+        };
+        let flag = |x: f64| -> Option<bool> { (x == 0.0 || x == 1.0).then_some(x == 1.0) };
+        let size = [int(head[6])?, int(head[7])?, int(head[8])?];
+        let cells = size
+            .iter()
+            .try_fold(1usize, |acc, &n| acc.checked_mul(usize::try_from(n).ok()?))?;
+        if cells > MAX_WASM_CELLS {
+            return None;
+        }
+        let grid = Grid::new(
+            vec3(&head[0..3]),
+            vec3(&head[3..6]),
+            size,
+            [flag(head[9])?, flag(head[10])?, flag(head[11])?],
+        )?;
+        let p = SearchParams {
+            grid,
+            h: head[12],
+            h_multiplier: head[13],
+            eps_min_dis: head[14],
+            box_dims: vec3(&head[15..18]),
+            compiled_quirks,
+        };
+        let body = v.get(18..18 + 4 * count)?;
+        let position: Vec<Vec3> = body
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|m| Vec3::new(m[0], m[1], m[2]))
+            .collect();
+        let fluid = body
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|m| flag(m[3]))
+            .collect::<Option<Vec<_>>>()?;
+        let list = v.get(18 + 4 * count..)?;
+        if list.len() != active {
+            return None;
+        }
+        let ids = list
+            .iter()
+            .map(|&x| index(x).and_then(|i| u32::try_from(i).ok()))
+            .collect::<Option<Vec<_>>>()?;
+        Some(
+            match neighbor_search_within(&p, &position, &fluid, &ids, MAX_WASM_PAIRS) {
+                Ok(n) => {
+                    let filled: Vec<usize> = (0..n.cell_start.len())
+                        .filter(|&c| n.cell_start[c] < n.cell_end[c])
+                        .collect();
+                    let mut out = Vec::new();
+                    out.try_reserve_exact(
+                        1 + 3 * n.order.len() + 1 + 3 * filled.len() + n.list.len(),
+                    )
+                    .ok()?;
+                    out.push(filled.len() as f64);
+                    out.extend(
+                        n.order
+                            .iter()
+                            .zip(&n.hashes)
+                            .flat_map(|(&i, &h)| [f64::from(i), f64::from(h)]),
+                    );
+                    out.extend(n.start.iter().map(|&x| f64::from(x)));
+                    out.extend(filled.iter().flat_map(|&c| {
+                        [
+                            c as f64,
+                            f64::from(n.cell_start[c]),
+                            f64::from(n.cell_end[c]),
+                        ]
+                    }));
+                    out.extend(n.list.iter().map(|&x| f64::from(x)));
+                    Ok(out)
+                }
+                Err(SearchError::NonFinite(i)) => Err(-1.0 - f64::from(i)),
+                Err(SearchError::OutOfDomain(i)) => Err(-1.0 - count as f64 - f64::from(i)),
+                Err(SearchError::InvalidInput) => return None,
+            },
+        )
+    });
+    match result {
+        Some(Ok(out)) => publish(out),
+        Some(Err(code)) => publish(vec![code]),
+        None => 0,
+    }
 }
