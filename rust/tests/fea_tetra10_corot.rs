@@ -157,9 +157,25 @@ fn isoparametric_element_passes_the_patch_test_where_the_compiled_one_does_not()
             assert!((v - f64::from(u8::from(i == j))).abs() < 1e-12);
         }
     }
-    let (strain, _) = true_element.strain_stress(&p, z).unwrap();
+    let (strain, stress) = true_element.strain_stress(&p, z).unwrap();
     for (s, e) in strain.iter().zip(exact) {
         assert!((s - e).abs() < 1e-14, "{s} vs {e}");
+    }
+    // Hooke's law with the Lamé constants of E and nu: engineering shear
+    // strains, so the shear stress is mu times the strain.
+    let (young, nu) = (STEEL.young, STEEL.poisson);
+    let lambda = young * nu / ((1. + nu) * (1. - 2. * nu));
+    let mu = young / (2. * (1. + nu));
+    let trace = exact[0] + exact[1] + exact[2];
+    let hooke: [f64; 6] = std::array::from_fn(|i| {
+        if i < 3 {
+            lambda * trace + 2. * mu * exact[i]
+        } else {
+            mu * exact[i]
+        }
+    });
+    for (s, e) in stress.iter().zip(hooke) {
+        assert!((s - e).abs() < 1e-13 * young * 0.01, "{s} vs {e}");
     }
     // Chrono's integer-division Jacobian (and its use of the current shape)
     // breaks the patch test of a curved element: the largest strain error is
@@ -171,6 +187,46 @@ fn isoparametric_element_passes_the_patch_test_where_the_compiled_one_does_not()
         .zip(exact)
         .fold(0f64, |m, (s, e)| m.max((s - e).abs()));
     assert!(error > 5e-5, "{error}");
+}
+
+// Largest |K u| over the 30 rows, relative to max|K| max|u|.
+fn rigid_residual(stiffness: &[f64], u: &[f64; 30]) -> f64 {
+    let k_max = stiffness.iter().fold(0f64, |m, v| m.max(v.abs()));
+    let u_max = u.iter().fold(0f64, |m, v| m.max(v.abs()));
+    (0..30)
+        .map(|i| {
+            (0..30)
+                .map(|j| stiffness[i * 30 + j] * u[j])
+                .sum::<f64>()
+                .abs()
+        })
+        .fold(0f64, f64::max)
+        / (k_max * u_max)
+}
+
+#[test]
+fn isoparametric_stiffness_of_a_curved_element_has_the_rigid_null_space() {
+    // Three translations and three infinitesimal rotations u = w x X carry
+    // no strain, so K u = 0 for every node of a curved element. The compiled
+    // Jacobian breaks this for the rotations.
+    let x = curved();
+    let exact = Corotational::new(x, STEEL, false).unwrap();
+    let compiled = Corotational::new(x, STEEL, true).unwrap();
+    let mut worst_compiled = 0f64;
+    for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+        let translation: [f64; 30] = std::array::from_fn(|i| [axis.x, axis.y, axis.z][i % 3]);
+        let rotation: [f64; 30] = std::array::from_fn(|i| {
+            let w = axis.cross(x[i / 3]);
+            [w.x, w.y, w.z][i % 3]
+        });
+        for u in [&translation, &rotation] {
+            let r = rigid_residual(exact.stiffness(), u);
+            assert!(r < 1e-14, "{axis:?}: {r:e}");
+        }
+        assert!(rigid_residual(compiled.stiffness(), &translation) < 1e-14);
+        worst_compiled = worst_compiled.max(rigid_residual(compiled.stiffness(), &rotation));
+    }
+    assert!(worst_compiled > 1e-4, "{worst_compiled:e}");
 }
 
 #[test]
