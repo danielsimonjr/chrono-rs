@@ -280,12 +280,15 @@ fn tire_surface(body: &mut Body, m: &ContactMaterial) {
 }
 
 /// The proxy body of one tire geometry: a single triangle mesh, cylinder or
-/// sphere (the shapes of the rigid, flexible and bypass tire nodes).
+/// sphere (the shapes of the rigid, flexible and bypass tire nodes). The mass
+/// is the load of the object's shape, as `ChVehicleCosimTerrainNodeSCM` reads
+/// it: one per tire, or one for all track shoes. The rigid node reads
+/// `m_load_mass[i]`, past the end of the single shoe mass for shoe 1 on.
 pub(super) fn proxy_body(setup: &TerrainSetup, i: usize, radius: f64) -> Result<Body, CosimError> {
     let bad = CosimError::Invalid("unsupported proxy geometry");
     let shape = *setup.object_map.get(i).ok_or(bad.clone())?;
     let g = setup.geometry.get(shape).ok_or(bad.clone())?;
-    let mass = *setup.load_mass.get(i).ok_or(bad.clone())?;
+    let mass = *setup.load_mass.get(shape).ok_or(bad.clone())?;
     let location = setup.locations.get(i).copied().unwrap_or(Vec3::ZERO);
     let mut body = Body::new(mass, location).map_err(|_| bad.clone())?;
     let shapes = g.meshes.len() + g.cylinders.len() + g.spheres.len() + g.boxes.len();

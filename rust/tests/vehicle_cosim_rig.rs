@@ -509,3 +509,28 @@ fn initializing_the_rig_again_drops_the_drawbar_pull_mechanism() {
         assert!(r.initialize_dbp_rig(&dbp).is_ok());
     }
 }
+
+// A tracked MBS node sends one shoe geometry and one shoe mass for all shoes
+// (m_obj_map[i] = 0, one m_load_mass): every shoe gets a proxy of that mass.
+#[test]
+fn track_shoes_share_one_geometry_and_mass() {
+    let json = include_str!("../../data/vehicle/cosim/tire/RigidTire_mesh_coarse.json");
+    let obj = include_str!("../../data/vehicle/cosim/tire/tire_coarse.obj");
+    let setup = TerrainSetup {
+        wheeled: false,
+        interface: Some(InterfaceType::Body),
+        locations: vec![Vec3::new(1., 0., 1.), Vec3::new(2., 0., 1.)],
+        geometry: vec![RigidMeshTire::from_json(json, obj).unwrap().geometry()],
+        object_map: vec![0, 0],
+        load_mass: vec![5.],
+    };
+    let mut rigid = RigidTerrain::new(6., 2.).unwrap();
+    rigid.on_initialize(&setup).unwrap();
+    let s = rigid.system().unwrap();
+    for i in 0..2 {
+        assert_eq!(s.bodies()[rigid.proxy(i).unwrap()].mass(), 5.);
+    }
+    let mut scm = ScmTerrain::new(6., 2.).unwrap();
+    scm.on_initialize(&setup).unwrap();
+    assert_eq!(scm.system().unwrap().bodies().len(), 2);
+}
