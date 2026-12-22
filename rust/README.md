@@ -47,7 +47,7 @@ sh rust/package.sh --runtime dist-runtime
 node rust/tests/runtime.mjs dist-runtime
 ```
 
-Deploy the nine files together. The entry point `chrono.mjs` imports `loads.mjs` and `image.mjs` at startup. Particle emission loads `emitter.mjs` on demand. Optional WebGPU acceleration uses `dem-gpu.mjs` and `dem-shader.mjs` for grains and `matrix-gpu.mjs` for rectangular products. Keep `chrono_rs.wasm` and `LICENSE` alongside the modules. Provide your own input files for simulations that load models.
+Deploy the ten files together. The entry point `chrono.mjs` imports `loads.mjs` and `image.mjs` at startup. Particle emission loads `emitter.mjs` on demand. Optional WebGPU acceleration uses `dem-gpu.mjs` and `dem-shader.mjs` for grains and `matrix-gpu.mjs` and `matrix-shader.mjs` for rectangular products. Keep `chrono_rs.wasm` and `LICENSE` alongside the modules. Provide your own input files for simulations that load models.
 
 With Playwright and Chromium installed, `node rust/tests/runtime-browser.cjs dist-runtime rust/README.md` runs the following browser example and checks the optional imports without a GPU. Set `CHROMIUM_PATH` to use a system Chromium.
 
