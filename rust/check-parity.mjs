@@ -388,6 +388,12 @@ for (const path of [
     "src/chrono/physics/ChLinkMotorLinearForce.h",
     "src/chrono/physics/ChLinkMotorLinearPosition.h",
     "src/chrono/physics/ChLoadBodyMesh.h",
+    "src/chrono/physics/ChLinkRevoluteTranslational.h",
+    "src/chrono/physics/ChLinkLockLinActuator.h",
+    "src/chrono/physics/ChLinkLockTrajectory.h",
+    "src/chrono/physics/ChLinkMotionImposed.h",
+    "src/chrono/physics/ChLinkLockPointSpline.h",
+    "src/chrono/physics/ChLinkLockPulley.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/ChTMsimpleTire.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/TMsimpleTire.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/ChPac89Tire.h",
@@ -396,12 +402,6 @@ for (const path of [
     "src/chrono_vehicle/wheeled_vehicle/tire/Pac02Tire.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/ChRigidTire.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/RigidTire.h",
-    "src/chrono/physics/ChLinkRevoluteTranslational.h",
-    "src/chrono/physics/ChLinkLockLinActuator.h",
-    "src/chrono/physics/ChLinkLockTrajectory.h",
-    "src/chrono/physics/ChLinkMotionImposed.h",
-    "src/chrono/physics/ChLinkLockPointSpline.h",
-    "src/chrono/physics/ChLinkLockPulley.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));
