@@ -251,6 +251,7 @@ impl<C: Communicator> SynChronoManager<C> {
         let incoming = self.exchange(&outgoing)?;
         self.receive(incoming);
         // DistributeMessages
+        let mut used = ZombieBudget::of(&self.zombies);
         for (to, messages) in &self.inbox {
             for message in messages {
                 let Some(zombie) = self.zombies.iter_mut().find(|z| z.key == message.source) else {
@@ -258,7 +259,7 @@ impl<C: Communicator> SynChronoManager<C> {
                     continue;
                 };
                 // A refused state (more poses than bodies) changes nothing but is still delivered.
-                zombie.synchronize(message);
+                zombie.synchronize_within(message, &mut used);
                 if let Some((_, agent)) = self.agents.iter_mut().find(|(k, _)| k == to) {
                     agent.process_message(message);
                 }

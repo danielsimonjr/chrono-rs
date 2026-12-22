@@ -430,9 +430,13 @@ pub extern "C" fn syn_zombies_synchronize() -> i32 {
     };
     ZOMBIES.with_borrow_mut(|zombies| {
         let mut changed = 0;
+        let mut used = ZombieBudget::of(zombies);
+        let index: std::collections::BTreeMap<(i32, i32), usize> = (zombies.iter().enumerate())
+            .map(|(k, z)| ((z.key.node, z.key.agent), k))
+            .collect();
         for message in &list {
-            if let Some(z) = zombies.iter_mut().find(|z| z.key == message.source) {
-                changed += i32::from(z.synchronize(message));
+            if let Some(&k) = index.get(&(message.source.node, message.source.agent)) {
+                changed += i32::from(zombies[k].synchronize_within(message, &mut used));
             }
         }
         changed

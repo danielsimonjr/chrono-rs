@@ -32,6 +32,8 @@
 //!   bytes of mesh names): the counts are 32-bit numbers from a peer, so a
 //!   packet of a few hundred bytes could ask for millions of bodies. The C++
 //!   code allocates what the counts ask.
+//! - The SCM zombies of a set keep at most [MAX_ZOMBIE_NODES] node levels: a
+//!   message with more new nodes is refused. The C++ terrain takes every node.
 use super::manager::ManagerError;
 use super::messages::{AgentKey, Envelope, Payload, Pose};
 use crate::math::{Frame, Quat, Vec3};
@@ -72,12 +74,16 @@ pub const MAX_ZOMBIE_BODIES: usize = 1 << 14;
 /// The most bytes of mesh file names and names of a set of zombies.
 pub const MAX_ZOMBIE_MESH_BYTES: usize = 1 << 22;
 
-/// What a set of zombies holds: bodies (at least one per zombie) and bytes
-/// of mesh file names and names.
+/// The most SCM node levels that the zombies of a set keep.
+pub const MAX_ZOMBIE_NODES: usize = 1 << 17;
+
+/// What a set of zombies holds: bodies (at least one per zombie), bytes of
+/// mesh file names and names, and SCM node levels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ZombieBudget {
     pub bodies: usize,
     pub mesh_bytes: usize,
+    pub nodes: usize,
 }
 
 impl ZombieBudget {
@@ -86,6 +92,7 @@ impl ZombieBudget {
         let mut used = Self::default();
         for z in zombies {
             used.bodies += z.bodies.len().max(1);
+            used.nodes += z.nodes.len();
             for m in z.bodies.iter().flat_map(|b| &b.meshes) {
                 used.mesh_bytes += m.file.len() + m.name.len();
             }
@@ -98,6 +105,7 @@ impl ZombieBudget {
         let sum = Self {
             bodies: self.bodies.checked_add(bodies)?,
             mesh_bytes: self.mesh_bytes.checked_add(mesh_bytes)?,
+            nodes: self.nodes,
         };
         (sum.bodies <= MAX_ZOMBIE_BODIES && sum.mesh_bytes <= MAX_ZOMBIE_MESH_BYTES).then_some(sum)
     }
@@ -389,7 +397,16 @@ impl Zombie {
     /// changes it. Each list moves as many bodies as the message has poses.
     /// Returns false, with the zombie unchanged, for a message of another
     /// kind, with more poses than bodies or with a non-finite pose.
+    /// The zombie alone counts against [MAX_ZOMBIE_NODES].
     pub fn synchronize(&mut self, message: &Envelope) -> bool {
+        let mut used = ZombieBudget::of(std::slice::from_ref(self));
+        self.synchronize_within(message, &mut used)
+    }
+
+    /// [synchronize](Self::synchronize) as one zombie of a set that holds
+    /// `used`: an SCM message is refused, with the zombie unchanged, when its
+    /// new nodes would take the set past [MAX_ZOMBIE_NODES].
+    pub fn synchronize_within(&mut self, message: &Envelope, used: &mut ZombieBudget) -> bool {
         use ZombiePart::*;
         let lists: Vec<(ZombiePart, &[Pose])> = match (self.kind, &message.payload) {
             (ZombieKind::Wheeled, Payload::WheeledState(s)) => {
@@ -415,6 +432,15 @@ impl Zombie {
                 if s.nodes.iter().any(|n| !n.level.is_finite()) {
                     return false;
                 }
+                let fresh: std::collections::BTreeSet<(i32, i32)> = (s.nodes.iter())
+                    .map(|n| (n.x, n.y))
+                    .filter(|k| !self.nodes.contains_key(k))
+                    .collect();
+                let total = used.nodes.saturating_add(fresh.len());
+                if total > MAX_ZOMBIE_NODES {
+                    return false;
+                }
+                used.nodes = total;
                 for n in &s.nodes {
                     self.nodes.insert((n.x, n.y), n.level);
                 }
@@ -544,6 +570,42 @@ mod tests {
         assert!(scm.synchronize(&envelope(nodes(vec![level(0.5)]))));
         assert!(!scm.synchronize(&envelope(nodes(vec![level(-1.), level(f64::NAN)]))));
         assert_eq!(scm.nodes.get(&(1, 2)), Some(&0.5));
+    }
+
+    #[test]
+    fn scm_levels_stay_bounded() {
+        let mut scm = Zombie::create(&envelope(Payload::Scm(ScmState::default()))).unwrap();
+        let nodes = |from: i32, n: i32| {
+            envelope(Payload::Scm(ScmState {
+                time: 0.,
+                nodes: (from..from + n)
+                    .map(|x| NodeLevel {
+                        x,
+                        y: 0,
+                        level: 0.25,
+                    })
+                    .collect(),
+            }))
+        };
+        // Fresh nodes in every message: the levels stop at the budget.
+        let accepted = (0..4)
+            .filter(|&k| scm.synchronize(&nodes(k * 100_000, 100_000)))
+            .count();
+        assert!(
+            scm.nodes.len() <= MAX_ZOMBIE_NODES,
+            "{} nodes",
+            scm.nodes.len()
+        );
+        assert_eq!(accepted, 1);
+        let mut used = ZombieBudget::of(std::slice::from_ref(&scm));
+        assert_eq!(used.nodes, 100_000);
+        assert!(scm.synchronize_within(&nodes(100_000, 31_072), &mut used));
+        assert_eq!(used.nodes, MAX_ZOMBIE_NODES);
+        // At the budget, known nodes take new levels and a new node is refused.
+        let before = scm.clone();
+        assert!(!scm.synchronize(&nodes(131_071, 2)));
+        assert_eq!(scm, before);
+        assert!(scm.synchronize(&nodes(0, 5)));
     }
 
     #[test]

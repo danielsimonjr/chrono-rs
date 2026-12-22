@@ -79,4 +79,11 @@ assert.ok(attack.length < 4000);
 assert.equal(hostile.create(attack), 4);
 assert.deepEqual(hostile.zombies().map(z => z.bodies.length), [4096, 4096, 4096, 4096]);
 assert.ok(memory.buffer.byteLength < 96 * 2 ** 20, `${memory.buffer.byteLength} bytes`);
+// SCM levels with fresh nodes in every packet stop at MAX_ZOMBIE_NODES (131072).
+assert.equal(hostile.create(messages.encode([{ source: [3, 1], destination: [0, 0], type: "scm", time: 0, nodes: [] }])), 1);
+const fresh = k => messages.encode([{ source: [3, 1], destination: [0, 0], type: "scm", time: 0,
+    nodes: Array.from({ length: 100000 }, (_, i) => [k * 100000 + i, 0, 0.25]) }]);
+assert.deepEqual([0, 1, 2, 3].map(k => hostile.synchronize(fresh(k))), [1, 0, 0, 0]);
+assert.equal(hostile.zombies()[0].nodes.length, 100000);
+assert.ok(memory.buffer.byteLength < 96 * 2 ** 20, `${memory.buffer.byteLength} bytes`);
 console.log(`synchrono zombies ok ${rows} bodies, largest error ${worst}`);
