@@ -24,13 +24,22 @@ const SOURCE: &str = include_str!("../shaders/dem.wgsl");
 /// # Precision
 ///
 /// Particles, free spheres and contacts use f32. Each input rounds to the
-/// nearest f32. A position has a relative resolution of 6 × 10⁻⁸, so choose an
-/// origin near the particles and a contact overlap far above that resolution.
-/// Fixed particles and spheres keep their f64 inputs. Prescribed boundaries
-/// move in f64 and round to f32 once per step. Time is an f64 sum.
+/// nearest f32. A grain position is an integer cell of the broadphase and an
+/// f32 offset inside the cell, as the C++ solver stores integer positions
+/// inside a subdomain, so pair separations and the gaps to the box faces have
+/// a resolution of 6 × 10⁻⁸ times the cell edge at any distance from the
+/// origin. Curved boundaries, planes, spheres and meshes see the f32 position
+/// in the device frame, which is the world frame when the box contains the
+/// world origin and the frame of the box centre otherwise. Fixed particles
+/// and spheres keep
+/// their f64 inputs. Prescribed boundaries move in f64 and round to f32 once
+/// per step. Time is an f64 sum.
 ///
-/// The shader tests every pair, so the work grows with the square of the
-/// number of particles.
+/// Each step bins the grains in a hash grid with cells of the smallest power
+/// of two above 1.001 diameters, so
+/// the work grows linearly with the number of grains. A grain can touch at
+/// most [MAX_PARTNERS](chrono_rs::dem::device::MAX_PARTNERS) others; a step
+/// with more fails without a change.
 #[derive(Debug)]
 pub struct Dem {
     gpu: Gpu,
@@ -39,6 +48,8 @@ pub struct Dem {
     main: ComputePipeline,
     // [history copy][parity of the step]
     bindings: Vec<[BindGroup; 2]>,
+    // countCells, scanCells and fillCells, each with [parity of the step].
+    broadphase: [(ComputePipeline, [BindGroup; 2]); 3],
     spheres: Option<(ComputePipeline, BindGroup)>,
     states: [Buffer; 2],
     parameters: Buffer,
@@ -61,7 +72,7 @@ impl Dem {
             history,
         } = Setup::new(&state)?;
         let limits = gpu.device().limits();
-        let binding = layout.state.max(layout.walls).max(layout.history) as u64;
+        let binding = (layout.state.max(layout.walls).max(layout.history)).max(layout.grid) as u64;
         if binding > limits.max_storage_buffer_binding_size
             || binding.max(layout.readback as u64) > limits.max_buffer_size
             || layout.groups > limits.max_compute_workgroups_per_dimension as usize
@@ -83,6 +94,20 @@ impl Dem {
         ];
         let uniform = BufferUsages::UNIFORM | BufferUsages::COPY_DST;
         let parameters = buffer(layout.parameters, uniform)?;
+        // A new buffer is zero, which is the state that main leaves behind.
+        let grid = buffer(layout.grid, storage)?;
+        // The broadphase reads the cells of the grains and the grid only.
+        let cells = |entry| -> Result<_, Error> {
+            let pipeline = kernel(entry)?;
+            let bind = |state| gpu.bind(&pipeline, &[(0, state), (5, &grid)]);
+            let bindings = [bind(&states[0])?, bind(&states[1])?];
+            Ok((pipeline, bindings))
+        };
+        let broadphase = [
+            cells("countCells")?,
+            cells("scanCells")?,
+            cells("fillCells")?,
+        ];
         let walls = buffer(layout.walls, storage)?;
         gpu.write(&walls, layout.triangles as u64, &triangles)?;
         let readback = buffer(
@@ -103,6 +128,7 @@ impl Dem {
                     (2, &parameters),
                     (3, &copy),
                     (4, &walls),
+                    (5, &grid),
                 ];
                 gpu.bind(&main, &buffers)
             };
@@ -124,6 +150,7 @@ impl Dem {
             layout,
             main,
             bindings,
+            broadphase,
             spheres,
             states,
             parameters,
@@ -226,6 +253,13 @@ impl Dem {
                     update(&mut pass);
                 }
                 for step in start..end {
+                    for (k, (pipeline, bindings)) in self.broadphase.iter().enumerate() {
+                        pass.set_pipeline(pipeline);
+                        pass.set_bind_group(0, &bindings[step % 2], &[]);
+                        // scanCells is one workgroup.
+                        let groups = if k == 1 { 1 } else { self.layout.groups };
+                        pass.dispatch_workgroups(groups as u32, 1, 1);
+                    }
                     pass.set_pipeline(&self.main);
                     pass.set_bind_group(0, &self.bindings[self.trial][step % 2], &[]);
                     pass.dispatch_workgroups(self.layout.groups as u32, 1, 1);
