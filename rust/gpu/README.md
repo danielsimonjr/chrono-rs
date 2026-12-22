@@ -136,4 +136,5 @@ They use SwiftShader. Set `HARDWARE=1` to use the GPU. `node rust/gpu/tests/dem-
 - A device can flush subnormal numbers to zero. Reject positive inputs below the smallest normal f32.
 - A shader can assume that no overflow, infinity or NaN occurs. A check in the shader is not sufficient. Check the readback on the host.
 - The order of invocations is not specified. Do not add floats from several invocations through shared memory. The granular solver returns the load of each grain, and the host adds the loads in a fixed order in f64.
+- The granular broadphase fills its hash grid with atomic counters, so the order of the grains inside a cell varies. Each grain sorts its partners by index before it adds their forces, which keeps the sum independent of that order.
 - Equal input on one adapter with one driver normally gives equal bits, but WebGPU does not guarantee it.
