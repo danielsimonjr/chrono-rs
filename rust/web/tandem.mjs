@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { createShaftCoupledSystem } from "./chrono.mjs";
+import { steeringLaw } from "./steering-law.mjs";
 
 const bytes = await readFile(process.argv[2] ?? new URL("chrono_rs.wasm", import.meta.url));
 const read = path => readFile(process.argv[4] ? join(process.argv[4], path)
@@ -32,12 +33,13 @@ function advance(scene, i, input) {
     scene.step(0.00025);
 }
 
+const law = steeringLaw(-30 * Math.PI / 180, 0.00025);
 let replay;
 console.log("time_s,input,pitman_deg,drive_Nm,drive_rad_s,fl_rad_s,fr_rad_s,ml_rad_s,mr_rad_s," +
     "rl_rad_s,rr_rad_s,fl_Nm,fr_Nm,ml_Nm,mr_Nm");
 for (let i = 0; i <= 120; i++) {
     const input = 0.06 * Math.sin(Math.PI * i / 120) ** 2;
-    if (i) advance(sim, i, input);
+    if (i) advance(sim, i, input), law.step(input);
     if (replay) advance(replay, i, input);
     if (i === 48) {
         const saved = sim.checkpoint();
@@ -47,7 +49,7 @@ for (let i = 0; i <= 120; i++) {
     }
     if (i % 3 !== 0) continue;
     const angle = world.steeringState(actuator).displacement * 180 / Math.PI;
-    assert.ok(Math.abs(angle + 30 * input) < 1e-4);
+    assert.ok(Math.abs(angle - law.angle * 180 / Math.PI) < 1e-7);
     const speeds = car.wheels.map(id => world.wheelState(id).omega);
     const torques = i ? sim.spindleTorques(car.line) : [0, 0, 0, 0];
     assert.equal(torques.length, 4);
