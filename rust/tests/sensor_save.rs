@@ -20,6 +20,20 @@ pub fn pattern(width: usize, height: usize, channels: usize) -> Vec<u8> {
     bytes
 }
 
+/// The hashed bytes of case 8: rows from 80 on repeat the rows 78 above.
+pub fn hashed() -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(104 * 88 * 4);
+    for y in 0..88u32 {
+        for x in 0..104u32 {
+            for c in 0..4u32 {
+                let k = ((if y >= 80 { y - 78 } else { y }) * 104 + x) * 4 + c;
+                bytes.push((k.wrapping_mul(2_654_435_761) >> 24) as u8);
+            }
+        }
+    }
+    bytes
+}
+
 pub fn points() -> Vec<[f32; 4]> {
     // The generator negates the integer index, so zero stays positive.
     (0..6i16)
@@ -63,7 +77,7 @@ fn save_filters_match_cpp() {
         .lines()
         .map(|l| l.split(',').collect())
         .collect();
-    assert_eq!(rows.len(), 8);
+    assert_eq!(rows.len(), 9);
     let r8 = png(&pattern(37, 23, 1), 37, 23, 1, true).unwrap();
     let words: Vec<u16> = pattern(5, 3, 8)
         .as_chunks::<2>()
@@ -86,8 +100,11 @@ fn save_filters_match_cpp() {
         csv_rows(&points()).unwrap().into_bytes(),
         csv_rows(&radar()).unwrap().into_bytes(),
         r8,
+        png(&hashed(), 104, 88, 4, true).unwrap(),
     ];
-    let names = ["png", "png", "png", "bin", "bin", "csv", "csv", "png"];
+    let names = [
+        "png", "png", "png", "bin", "bin", "csv", "csv", "png", "png",
+    ];
     for row in &rows {
         let case: usize = row[0].parse().unwrap();
         let (file, extension) = (&files[case], names[case]);

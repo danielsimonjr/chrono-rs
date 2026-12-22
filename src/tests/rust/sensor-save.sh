@@ -8,7 +8,8 @@
 # Headerless cpp.csv rows: case, file name, size in bytes, bytes in hex.
 # Cases: 0 R8 PNG 37x23, 1 RGBA8 PNG 150x60, 2 semantic PNG 9x7,
 # 3 RGBA16 binary 5x3, 4 depth binary 7x4, 5 point cloud CSV, 6 radar CSV,
-# 7 second R8 frame (frame numbering).
+# 7 second R8 frame (frame numbering), 8 RGBA8 PNG 104x88 of hashed bytes whose
+# rows 81 to 87 repeat rows 3 to 9: Paeth ties and matches near the 32 KiB window.
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -40,6 +41,12 @@ unsigned char Pattern(int x, int y, int c) {
     if ((x / 16 + y / 10) % 3 == 0)
         return (unsigned char)(200 + c);
     return (unsigned char)((x * 37 + y * 11 + c * 101 + (x / 8) * (y / 5) * 3) % 256);
+}
+
+// Hashed bytes; rows from 80 on repeat the rows 78 above.
+unsigned char Hashed(int x, int y, int c) {
+    unsigned int k = ((y >= 80 ? y - 78 : y) * 104 + x) * 4 + c;
+    return (unsigned char)((k * 2654435761u) >> 24);
 }
 
 void Dump(int id, const std::string& path, const std::string& name) {
@@ -86,6 +93,15 @@ int main(int argc, char** argv) {
     }
     Save<SensorDeviceRGBA8Buffer>(1, dir + "rgba8/", Image<SensorDeviceRGBA8Buffer, PixelRGBA8>(150, 60, 4), "frame_0.png");
     Save<SensorHostSemanticBuffer>(2, dir + "semantic/", Image<SensorHostSemanticBuffer, PixelSemantic>(9, 7, 4), "frame_0.png");
+    {
+        auto hashed = Image<SensorDeviceRGBA8Buffer, PixelRGBA8>(104, 88, 4);
+        auto bytes = reinterpret_cast<unsigned char*>(hashed->Buffer.get());
+        for (int y = 0; y < 88; y++)
+            for (int x = 0; x < 104; x++)
+                for (int c = 0; c < 4; c++)
+                    bytes[(y * 104 + x) * 4 + c] = Hashed(x, y, c);
+        Save<SensorDeviceRGBA8Buffer>(8, dir + "hashed/", hashed, "frame_0.png");
+    }
     Save<SensorDeviceRGBA16Buffer>(3, dir + "rgba16/", Image<SensorDeviceRGBA16Buffer, PixelRGBA16>(5, 3, 8), "frame_0.bin");
     Save<SensorDeviceDepthBuffer>(4, dir + "depth/", Image<SensorDeviceDepthBuffer, PixelDepth>(7, 4, 4), "frame_0.bin");
     {
