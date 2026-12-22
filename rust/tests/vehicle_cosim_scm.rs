@@ -69,13 +69,17 @@ fn relative(got: &[Vec<f64>], want: &[Vec<f64>]) -> Vec<f64> {
         .collect()
 }
 
-// The C++ soil rays hit the tire mesh through Bullet's swept-sphere ray cast,
-// an iterative convex cast; ScmTerrain models the swept surface with faces
-// moved out by the proxy radius. Away from mesh edges they agree to 3e-4 of
-// the force (1e-6 typical on the normal force, 7e-5 on the tangential force
-// after a crossing). Three exchanges (steps 223, 224 and 287) cross an edge of the
-// coarse tire mesh, where the moved faces depart from Bullet's rounded edge:
-// force errors of 20 %, 19 % and 2.8 % of the recorded force there.
+// The C++ soil rays meet the tire mesh through cbtChTriangleShape::rayTest: each
+// face moved by the 2 mm proxy radius, a 2 mm cylinder around each edge and a
+// sphere at each vertex (ChSystemSMC sets no collision envelope). ScmTerrain
+// moves the faces only. Of the 5512 ray hits of the run 97 are on an edge
+// cylinder; there the ray of ScmTerrain meets the face itself, 2.1 to 2.5 mm
+// higher. Most of these nodes are in soil already pressed deeper; three
+// exchanges (223, 224 and 287) are not: force errors of 20 %, 19 % and 2.8 %.
+// Bullet returns hit points in single precision: before the first such
+// exchange the forces agree within 1e-4 (6.1e-5 measured), after it the
+// plastic sinkage of the edge nodes leaves 3e-4 (2.6e-4 measured).
+const BEFORE_TOL: f64 = 1e-4;
 const FACE_TOL: f64 = 3e-4;
 const EDGE_TOL: f64 = 0.21;
 
@@ -107,6 +111,7 @@ fn scm_terrain_against_recorded_spindle_states() {
         edges.iter().map(|&k| rel[k]).collect::<Vec<_>>()
     );
     assert!(edges.iter().all(|&k| rel[k] <= EDGE_TOL));
+    assert!(rel[..223].iter().all(|&r| r <= BEFORE_TOL));
     // Contact starts at the same exchange.
     let first = |f: &[Vec<f64>]| f.iter().position(|v| v[2] > 0.);
     assert_eq!(
