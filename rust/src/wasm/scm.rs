@@ -68,7 +68,8 @@ enum Elevation<'a> {
 // An optional -1 marker and reference frame (XYZ, WXYZ) follow the bodies.
 // Optional bulldozing uses -2 followed by angle, flow, iterations, propagations.
 // Optional active domains use -3, a count of 1 to 1024, then for each the
-// body ID, box center and box dimensions.
+// body ID, box center and box dimensions. A final -4 enables the compiled
+// quirks.
 // The soil map, if present, starts with a positive count. Heights come last.
 // Image pixels use INPUT bytes.
 fn grid(mut data: &[f64], count: usize, elevation: Elevation<'_>) -> Option<Grid> {
@@ -152,6 +153,10 @@ fn grid(mut data: &[f64], count: usize, elevation: Elevation<'_>) -> Option<Grid
                 return None;
             }
         }
+    }
+    if data.first() == Some(&-4.) {
+        data = &data[1..];
+        grid.set_compiled_quirks(true);
     }
     if !data.is_empty() && !grid.set_soil_map(Some(read_soil_map(data)?)) {
         return None;

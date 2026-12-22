@@ -192,6 +192,7 @@ pub struct Grid {
     initial: Option<Vec<f64>>,
     colliders: BTreeMap<usize, Collider>,
     domains: Vec<ActiveDomain>,
+    compiled_quirks: bool,
     vertices: usize,
     triangles: usize,
     state: State,
@@ -248,6 +249,7 @@ impl Grid {
             initial: None,
             colliders: BTreeMap::new(),
             domains: Vec::new(),
+            compiled_quirks: false,
             vertices: 0,
             triangles: 0,
             state: State {
@@ -391,6 +393,20 @@ impl Grid {
         let before = self.domains.len();
         self.domains.retain(|d| d.body != body);
         before - self.domains.len()
+    }
+
+    /// Reproduce the compiled SCMLoader where it contradicts the contact
+    /// law. Off by default: a node without tangential speed gives no
+    /// tangential force. On: SCMTerrain.cpp normalizes the zero tangent with
+    /// ChVector3::Normalize, which returns world +X, so a node with
+    /// accumulated shear displacement pushes the body along +X at the full
+    /// Janosi shear stress while it is pressed straight down.
+    pub fn set_compiled_quirks(&mut self, on: bool) {
+        self.compiled_quirks = on;
+    }
+
+    pub fn compiled_quirks(&self) -> bool {
+        self.compiled_quirks
     }
 
     /// Active domains in the order they were added.
@@ -648,7 +664,8 @@ impl Grid {
                 )
             };
             let v = body.velocity + body.angular_velocity.cross(arm);
-            let (normal_speed, slip, tangent) = elevation::velocities(normal, v);
+            let (normal_speed, slip, tangent) =
+                elevation::velocities(normal, v, self.compiled_quirks);
             let patch = patches[hit.patch];
             let contact = Contact {
                 sinkage,

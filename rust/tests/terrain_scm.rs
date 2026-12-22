@@ -142,6 +142,20 @@ fn dozer_pose(k: usize) -> Pose {
     )
 }
 
+fn slide_pose(k: usize) -> Pose {
+    let t = k.min(20) as f64 * DT;
+    (
+        Vec3::new(-0.3 + 0.5 * t, 0.1 + 0.2 * t, 0.05 - 0.001 * k as f64),
+        if k < 20 {
+            Vec3::new(0.5, 0.2, -0.1)
+        } else {
+            Vec3::new(0., 0., -0.1)
+        },
+        Vec3::ZERO,
+        Quat::from_axis_angle(Vec3::Z, 0.2),
+    )
+}
+
 fn impose(world: &mut System, id: usize, scm: Frame, (pos, vel, angvel, rot): Pose) {
     let body = world.body_mut(id).unwrap();
     body.orientation = scm.rotation * rot;
@@ -214,7 +228,8 @@ fn setup(scene: usize, grid_scale: f64) -> Run {
         };
         grid = grid.with_bulldozing(settings).unwrap();
     }
-    let shape = if scene == 4 {
+    grid.set_compiled_quirks(scene == 5);
+    let shape = if scene >= 4 {
         blade
     } else {
         wheel(0.3, 0.125, 20)
@@ -236,7 +251,7 @@ fn setup(scene: usize, grid_scale: f64) -> Run {
             domain(id, Vec3::new(0.05, 0., 0.), Vec3::new(0.2, 0.06, 0.3)),
             domain(id, Vec3::new(0., 0., -0.6), Vec3::new(0.4, 0.3, 0.2)),
         ]
-    } else if scene == 4 {
+    } else if scene >= 4 {
         vec![domain(0, Vec3::ZERO, Vec3::new(0.5, 0.4, 0.3))]
     } else {
         vec![domain(0, Vec3::ZERO, Vec3::new(0.8, 0.5, 0.8))]
@@ -268,10 +283,10 @@ fn step(run: &mut Run, scene: usize, k: usize) {
     } else {
         (-0.4, 0.05)
     };
-    let pose = if scene == 4 {
-        dozer_pose(k)
-    } else {
-        wheel_pose(k, x0, y0)
+    let pose = match scene {
+        4 => dozer_pose(k),
+        5 => slide_pose(k),
+        _ => wheel_pose(k, x0, y0),
     };
     impose(&mut run.world, run.bodies[0], scm, pose);
     match scene {
@@ -397,7 +412,7 @@ fn replay(scene: usize, rows: &[Vec<f64>], grid_scale: f64) -> f64 {
 fn compiled_scm_terrain_matches_every_step_and_node() {
     let rows = rows();
     assert_eq!(rows.len(), include_str!("terrain-scm.csv").lines().count());
-    for scene in 0..5 {
+    for scene in 0..6 {
         let worst = replay(scene, &rows, 1.);
         println!("scene {scene}: largest scaled error {worst:.3e}");
     }
@@ -486,4 +501,55 @@ fn domains_survive_a_checkpoint_and_a_missing_body_rejects_the_grid() {
     let before = run.world.checkpoint();
     assert!(!run.world.set_scm(Some(grid)));
     assert_eq!(run.world.checkpoint(), before);
+}
+
+#[test]
+fn without_quirks_a_pressed_node_with_shear_history_has_no_traction() {
+    let mut quirky = setup(5, 1.);
+    let mut plain = setup(5, 1.);
+    let mut grid = plain.world.scm().unwrap().clone();
+    assert!(grid.compiled_quirks());
+    grid.set_compiled_quirks(false);
+    assert!(plain.world.set_scm(Some(grid)));
+    for k in 0..30 {
+        step(&mut quirky, 5, k);
+        step(&mut plain, 5, k);
+        let a = quirky.world.scm_load(0).unwrap();
+        let b = plain.world.scm_load(0).unwrap();
+        if k < 20 {
+            assert_eq!((a.force, a.torque), (b.force, b.torque));
+            continue;
+        }
+        // Straight down: only the normal stress remains without quirks.
+        assert_eq!((b.force.x, b.force.y), (0., 0.));
+        assert!(b.force.z > 0.);
+        assert_eq!((a.force.y, a.force.z), (b.force.y, b.force.z));
+        // The compiled class pushes along +X with the full Janosi stress
+        // of every loaded node: tau = sigma tan(30°) (1 - exp(-j / 0.01)).
+        let grid = quirky.world.scm().unwrap();
+        let [columns, rows] = grid.dimensions();
+        let mut expected = 0.;
+        for row in 0..rows {
+            for column in 0..columns {
+                let cell = grid.node(column, row).unwrap();
+                if cell.body.is_some() {
+                    let j = cell.history.shear_displacement;
+                    assert!(j > 0.);
+                    expected += cell.stress.pressure
+                        * 30f64.to_radians().tan()
+                        * -(-j / 0.01f64).exp_m1()
+                        * DELTA
+                        * DELTA;
+                }
+            }
+        }
+        assert!((a.force.x - expected).abs() <= 1e-12 * expected, "{k}");
+        assert!(a.force.x > 1.);
+    }
+    let bytes = quirky.world.checkpoint().unwrap();
+    assert!(System::from_checkpoint(&bytes)
+        .unwrap()
+        .scm()
+        .unwrap()
+        .compiled_quirks());
 }

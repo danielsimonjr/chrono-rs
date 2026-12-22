@@ -28,6 +28,9 @@
 # Scene 4: bulldozing without erosion iterations under a yawing box that
 #          sinks while it slides: raised patch boundaries, the raised
 #          reference of nodes pressed later and the erosion domain count.
+# Scene 5: a box slides while it sinks, then stops and is pressed straight
+#          down: with no tangential speed the C++ normalizes a zero tangent
+#          to world +X and keeps pushing along +X (compiled quirk).
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -175,6 +178,16 @@ Pose DozerPose(int k) {
     return p;
 }
 
+Pose SlidePose(int k) {
+    double t = std::min(k, 20) * kDt;
+    Pose p;
+    p.pos = ChVector3d(-0.3 + 0.5 * t, 0.1 + 0.2 * t, 0.05 - 0.001 * k);
+    p.vel = k < 20 ? ChVector3d(0.5, 0.2, -0.1) : ChVector3d(0, 0, -0.1);
+    p.rot = QuatFromAngleZ(0.2);
+    p.angvel = VNULL;
+    return p;
+}
+
 void Impose(std::shared_ptr<ChBody> b, const ChFrame<>& scm, const Pose& p) {
     b->SetRot(scm.GetRot() * p.rot);
     b->SetPos(scm.TransformPointLocalToParent(p.pos));
@@ -202,7 +215,10 @@ void Scene(int scene) {
     terrain.EnableRaycastGpuReference(true);
 
     std::vector<std::shared_ptr<ChBody>> bodies;
-    if (scene == 4) {
+    if (scene == 5) {
+        bodies.push_back(Add(sys, Box(ChVector3d(0.15, 0.1, 0.05))));
+        terrain.AddActiveDomain(bodies[0], VNULL, ChVector3d(0.5, 0.4, 0.3));
+    } else if (scene == 4) {
         terrain.EnableBulldozing(true);
         terrain.SetBulldozingParameters(40, 1.2, 0, 2);
         bodies.push_back(Add(sys, Box(ChVector3d(0.15, 0.1, 0.05))));
@@ -215,7 +231,7 @@ void Scene(int scene) {
         bodies.push_back(Add(sys, Box(ChVector3d(0.15, 0.1, 0.05))));
         terrain.AddActiveDomain(bodies[1], ChVector3d(0.05, 0, 0), ChVector3d(0.2, 0.06, 0.3));
         terrain.AddActiveDomain(bodies[1], ChVector3d(0, 0, -0.6), ChVector3d(0.4, 0.3, 0.2));
-    } else if (scene != 4) {
+    } else if (scene < 4) {
         terrain.AddActiveDomain(bodies[0], VNULL, ChVector3d(0.8, 0.5, 0.8));
     }
     if (scene == 1) {
@@ -226,7 +242,9 @@ void Scene(int scene) {
     terrain.Initialize(2.5, 1.5, kDelta);
 
     for (int k = 0; k < 60; k++) {
-        if (scene == 4)
+        if (scene == 5)
+            Impose(bodies[0], scm, SlidePose(k));
+        else if (scene == 4)
             Impose(bodies[0], scm, DozerPose(k));
         else
             Impose(bodies[0], scm, WheelPose(k, scene == 1 ? 0.2 : -0.4, scene == 1 ? -0.3 : 0.05));
@@ -289,7 +307,7 @@ int main(int argc, char** argv) {
         throw std::runtime_error("usage: reference OUT");
     out.open(argv[1]);
     out << std::setprecision(17);
-    for (int scene = 0; scene < 5; scene++)
+    for (int scene = 0; scene < 6; scene++)
         Scene(scene);
     if (!out)
         throw std::runtime_error("cannot write the table");

@@ -8,7 +8,7 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("terrain-scm.csv", import.meta.url), "utf8");
 const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(rows.length, 9196);
+assert.equal(rows.length, 10245);
 // Same declaration and reasons as terrain_scm.rs.
 const TOL = 1e-11;
 const DELTA = 0.0625, DT = 0.01, ENVELOPE = 0.0078125, NX = 20, NY = 12;
@@ -80,6 +80,12 @@ function dozerPose(k) {
         axis([0, 0, 1], 0.3 + 0.2 * t)];
 }
 
+function slidePose(k) {
+    const t = Math.min(k, 20) * DT;
+    return [[-0.3 + 0.5 * t, 0.1 + 0.2 * t, 0.05 - 0.001 * k], k < 20 ? [0.5, 0.2, -0.1] : [0, 0, -0.1], [0, 0, 0],
+        axis([0, 0, 1], 0.2)];
+}
+
 const soils = [
     { kPhi: 2e5, kC: 0, n: 1.1, cohesion: 0, frictionDegrees: 30, janosi: 0.01, elastic: 4e7, damping: 3e4 },
     { kPhi: 3e5, kC: 5e4, n: 0.8, cohesion: 800, frictionDegrees: 25, janosi: 0.02, elastic: 2e7, damping: 2e4 },
@@ -90,19 +96,19 @@ const frames = [
 ];
 
 let nodes = 0;
-for (const scene of [0, 1, 2, 3, 4]) {
+for (const scene of [0, 1, 2, 3, 4, 5]) {
     const world = await createSystem(module);
     const frame = frames[scene === 2 ? 1 : 0];
     const soil = soils[scene === 1 ? 1 : 0];
     const bodies = [world.addBody({ mass: 1000 })];
-    const items = [{ body: bodies[0], mesh: scene === 4 ? cuboid([0.15, 0.1, 0.05]) : wheel(0.3, 0.125, 20) }];
+    const items = [{ body: bodies[0], mesh: scene >= 4 ? cuboid([0.15, 0.1, 0.05]) : wheel(0.3, 0.125, 20) }];
     let activeDomains = [{ body: bodies[0], dimensions: [0.8, 0.5, 0.8] }];
     if (scene === 1) {
         bodies.push(world.addBody({ mass: 1000 }));
         items.push({ body: bodies[1], mesh: cuboid([0.15, 0.1, 0.05]),
             material: { cohesion: 500, frictionDegrees: 25, janosi: 0.02, areaRatio: 0.4 } });
         activeDomains.push({ body: bodies[1], dimensions: [0.5, 0.4, 0.3] });
-    } else if (scene === 4) {
+    } else if (scene >= 4) {
         activeDomains = [{ body: bodies[0], dimensions: [0.5, 0.4, 0.3] }];
     } else if (scene === 3) {
         bodies.push(world.addBody({ mass: 1000 }));
@@ -116,7 +122,9 @@ for (const scene of [0, 1, 2, 3, 4]) {
     }
     world.setScm({ origin: [-NX * DELTA, -NY * DELTA, 0], columns: 2 * NX + 1, rows: 2 * NY + 1, spacing: DELTA,
         soil, bodies: items, referenceFrame: frame, activeDomains,
-        ...(scene === 4 ? { bulldozing: { erosionAngleDegrees: 40, flowFactor: 1.2, iterations: 0, propagations: 2 } } : {}) });
+        ...(scene === 4 ? { bulldozing: { erosionAngleDegrees: 40, flowFactor: 1.2, iterations: 0, propagations: 2 } } : {}),
+        // Scene 5 needs the world +X tangent of a zero tangential speed.
+        ...(scene === 5 ? { compiledQuirks: true } : {}) });
     const recorded = new Set();
     // Rotation first, then the velocities, as in the generator.
     const impose = (body, [pos, vel, angvel, rot]) => {
@@ -129,7 +137,8 @@ for (const scene of [0, 1, 2, 3, 4]) {
     for (const r of rows.filter(r => r[1] === scene)) {
         if (r[0] !== 3 && r[2] !== k) {
             k = r[2];
-            impose(bodies[0], scene === 4 ? dozerPose(k) : wheelPose(k, scene === 1 ? 0.2 : -0.4, scene === 1 ? -0.3 : 0.05));
+            impose(bodies[0], scene === 5 ? slidePose(k) : scene === 4 ? dozerPose(k)
+                : wheelPose(k, scene === 1 ? 0.2 : -0.4, scene === 1 ? -0.3 : 0.05));
             if (scene === 1) impose(bodies[1], boxPose(k));
             if (scene === 3) impose(bodies[1], guestPose(k));
             world.step(DT);
@@ -189,6 +198,8 @@ console.log(`terrain-scm: ${rows.length} rows, ${nodes} loaded nodes, largest sc
         assert.throws(() => world.setScm({ ...base, activeDomains }), RangeError);
         assert.deepEqual(world.checkpoint(), saved);
     }
+    assert.throws(() => world.setScm({ ...base, compiledQuirks: 1 }), RangeError);
+    assert.deepEqual(world.checkpoint(), saved);
     world.restore(saved);
     assert.deepEqual(world.checkpoint(), saved);
 }

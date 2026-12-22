@@ -9700,6 +9700,9 @@ function setScm(wasm, id, options) {
     if (options.referenceFrame !== undefined) values.push(...scmFrameData(wasm, options.referenceFrame));
     if (options.bulldozing !== undefined) values.push(...scmBulldozingData(wasm, options.bulldozing));
     if (options.activeDomains !== undefined) values.push(...scmDomainData(options.activeDomains));
+    // Reproduce SCMTerrain.cpp where it contradicts the contact law (see scm::Grid).
+    check(options.compiledQuirks === undefined || typeof options.compiledQuirks === "boolean");
+    if (options.compiledQuirks) values.push(-4);
     // Heights are relative to local origin.z, with the lowest Y row first.
     // Grayscale image pixels start at the top left and are resampled by Rust.
     if (terrain) {

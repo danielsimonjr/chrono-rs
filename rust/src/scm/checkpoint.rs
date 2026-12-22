@@ -16,6 +16,7 @@
 //! Active domains follow the soil map: a zero u32 and u32::MAX (an
 //! unsatisfiable height map in older archives), a count and, for each
 //! domain, the body ID, the box center and the box dimensions.
+//! A zero u32 and u32::MAX - 1 there enable the compiled quirks.
 
 use super::{
     ActiveDomain, Bulldozing, Cell, Grid, Material, Mesh, SoilMap, SoilMovement, MAX_DOMAINS,
@@ -23,6 +24,7 @@ use super::{
 };
 
 const DOMAINS: usize = u32::MAX as usize;
+const QUIRKS: usize = DOMAINS - 1;
 use crate::{
     archive::{Reader, Writer},
     math::Frame,
@@ -172,6 +174,10 @@ impl Grid {
                 w.usize(index)?;
             }
         }
+        if self.compiled_quirks {
+            w.usize(0)?;
+            w.usize(QUIRKS)?;
+        }
         if !self.domains.is_empty() {
             w.usize(0)?;
             w.usize(DOMAINS)?;
@@ -271,6 +277,7 @@ impl Grid {
         let mut soil_map = None;
         let mut levels = None;
         let mut domains: Option<Vec<ActiveDomain>> = None;
+        let mut quirks = false;
         // Optional frame, soil, domain and height sections occur at most
         // once each, heights last. Colliders have an ID and two flags.
         let count = loop {
@@ -282,6 +289,13 @@ impl Grid {
                 return None;
             }
             let n = r.usize()?;
+            if n == QUIRKS {
+                if quirks || domains.is_some() {
+                    return None;
+                }
+                quirks = true;
+                continue;
+            }
             if n == DOMAINS {
                 let count = r.count(4 + 6 * 8)?;
                 if domains.is_some() || !(1..=MAX_DOMAINS).contains(&count) {
@@ -344,6 +358,7 @@ impl Grid {
         if !grid.set_soil_map(soil_map) {
             return None;
         }
+        grid.set_compiled_quirks(quirks);
         for domain in domains.into_iter().flatten() {
             if !grid.add_active_domain(domain) {
                 return None;
