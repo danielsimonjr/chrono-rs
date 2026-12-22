@@ -1,0 +1,115 @@
+# Rotated bodies with offset mass centers and initial velocities, a spherical joint,
+# a lock joint, a revolute joint with a linear RSDA, a nonlinear TSDA, a modulated
+# body force, a body torque and a linear speed motor on a prismatic guide.
+chrono-version: 11.0
+model:
+  name: Synthetic
+  angle_degrees: true
+  bodies:
+    - name: ground
+      location: [0, 0, 0]
+      fixed: true
+    - name: arm
+      location: [0.2, 0.1, 0.3]
+      orientation: [10, 20, 30]
+      initial_linear_velocity: [0.1, -0.2, 0.05]
+      initial_angular_velocity: [0.3, -0.1, 0.2]
+      mass: 2.0
+      com:
+        location: [0.1, 0, -0.05]
+        orientation: [0, 0, 15]
+      inertia:
+        moments: [0.1, 0.2, 0.15]
+    - name: tip
+      location: [0.6, 0.1, 0.3]
+      orientation: [0, 0, 30]
+      mass: 0.5
+      inertia:
+        moments: [0.01, 0.02, 0.02]
+    - name: slider
+      location: [1, 0, -0.5]
+      mass: 1.5
+      inertia:
+        moments: [0.05, 0.05, 0.05]
+    - name: wheel
+      location: [0, 1, 0]
+      orientation: [0, 0, 0]
+      initial_angular_velocity: [0, 2, 0]
+      mass: 3.0
+      inertia:
+        moments: [0.2, 0.4, 0.2]
+  joints:
+    - name: ground_arm
+      type: SPHERICAL
+      body1: ground
+      body2: arm
+      location: [0.2, 0.1, 0.3]
+    - name: arm_tip
+      type: LOCK
+      body1: arm
+      body2: tip
+      location: [0.6, 0.1, 0.3]
+    - name: ground_wheel
+      type: REVOLUTE
+      body1: wheel
+      body2: ground
+      location: [0, 1, 0]
+      axis: [0, 1, 0]
+  tsdas:
+    - name: tip_slider
+      type: TSDA
+      body1: tip
+      body2: slider
+      point1: [0.6, 0.1, 0.3]
+      point2: [1, 0, -0.5]
+      free_length: 0.8
+      preload: 1.5
+      spring_curve_data:
+        - [-1, -200]
+        - [0, 0]
+        - [1, 250]
+      damping_curve_data:
+        - [-1, -8]
+        - [1, 9]
+  rsdas:
+    - name: wheel_spring
+      type: RSDA
+      body1: wheel
+      body2: ground
+      location: [0, 1, 0]
+      axis: [0, 1, 0]
+      free_angle: 10
+      spring_coefficient: 40
+      damping_coefficient: 0.5
+  body_loads:
+    - name: arm_push
+      type: FORCE
+      body: arm
+      load: [0, 3, 1]
+      local_load: true
+      point: [0.2, 0, 0]
+      local_point: true
+      modulation_function:
+        type: SINE
+        amplitude: 2
+        frequency: 5
+        phase: 0
+    - name: wheel_torque
+      type: TORQUE
+      body: wheel
+      load: [0, 1.5, 0]
+      local_load: false
+  motors:
+    - name: slider_drive
+      type: LINEAR
+      guide: PRISMATIC
+      body1: slider
+      body2: ground
+      location: [1, 0, -0.5]
+      axis: [1, 0, 0]
+      actuation_type: SPEED
+      actuation_function:
+        type: SINE
+        amplitude: 0.4
+        frequency: 2
+        phase: 0

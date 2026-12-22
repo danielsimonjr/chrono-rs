@@ -1,0 +1,8 @@
+# Wrapper for the mbs-yaml-build reference: the model of data/yaml/mbs with the
+# non-stiff solver file (SMC contact, linearized implicit Euler, Barzilai-Borwein).
+chrono-version: 11.0
+type: MBS
+model: "../../data/yaml/mbs/model_inverted_pendulum_load.yaml"
+solver: "../../data/yaml/mbs/solver_nonstiff.yaml"
+simulation:
+  end_time: 1

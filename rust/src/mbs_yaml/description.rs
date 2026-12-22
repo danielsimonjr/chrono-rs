@@ -553,7 +553,7 @@ pub(super) fn vec3_key(a: &At, key: &str) -> Res<Vec3> {
 }
 
 // ChVector3::Normalize gives (1, 0, 0) for a vector of zero length.
-fn unit_or_x(v: Vec3) -> Vec3 {
+pub(super) fn unit_or_x(v: Vec3) -> Vec3 {
     v.normalized()
 }
 

@@ -7,11 +7,12 @@
 //! [Motion::parse_spatial], which skips the planar initial-response query.
 
 mod motion;
-use super::{body_with_com, syntax};
+use super::description::{
+    Body, FeaBeamType, FeaConstraint, IntegratorType, MbsDescription, SolverType,
+};
 use crate::{
     dense::{Cholesky, MAX_DOF},
-    math::Vec3,
-    vehicle_json::Object,
+    math::{Quat, Vec3},
 };
 pub use motion::{BodyState, Motion, Reaction};
 use std::collections::{BTreeMap, BTreeSet};
@@ -61,57 +62,58 @@ pub struct Model {
     pub nodes: Vec<Node>,
 }
 
-fn positive(o: &Object, key: &str) -> Option<f64> {
-    let n = o.number(key)?;
-    (n > 0. && n.is_normal()).then_some(n)
-}
-
-fn settings(wrapper: &Object, solver: &Object) -> Option<(f64, Vec3)> {
-    let sim = wrapper.object("simulation")?;
-    let g = if sim.contains("gravity") {
-        sim.vector("gravity")?
-    } else {
-        Vec3::Z * -9.8
-    };
-    let int = solver.object("integrator")?;
-    let alg = solver.object("solver")?;
-    if !wrapper.only_keys(&[
-        "chrono-version",
-        "model",
-        "solver",
-        "type",
-        "simulation",
-        "visualization",
-        "output",
-    ]) || wrapper.string("type")? != "MBS"
-        || !sim.only_keys(&["end_time", "gravity", "enforce_realtime"])
-        || !solver.only_keys(&["chrono-version", "contact_method", "integrator", "solver"])
-        || solver.string("contact_method")? != "SMC"
-        || !int.only_keys(&["type", "time_step"])
-        || int.string("type")? != "Euler_implicit_linearized"
-        || !alg.only_keys(&[
-            "type",
-            "max_iterations",
-            "tolerance",
-            "enable_diagonal_preconditioner",
-            "warm_start",
-        ])
-        || alg.string("type")? != "MINRES"
-        || positive(alg, "max_iterations")? > i32::MAX as f64
-        || positive(sim, "end_time")? < positive(int, "time_step")?
+// A support body: no rotation, no collision shape, principal moments. The planar
+// profile needs the mass center at the reference point; the spatial profile moves
+// the reference point to the mass center. Returns the position of the center.
+fn support(b: &Body, spatial: bool) -> Option<Vec3> {
+    let g = &b.geometry;
+    let shapes = g.coll_spheres.len()
+        + g.coll_boxes.len()
+        + g.coll_cylinders.len()
+        + g.coll_meshes.len()
+        + g.coll_hulls.len();
+    if shapes != 0
+        || b.rot != Quat::IDENTITY
+        || b.lin_vel != Vec3::ZERO
+        || b.ang_vel != Vec3::ZERO
+        || (!b.fixed
+            && (b.com.rotation != Quat::IDENTITY
+                || b.inertia_products != Vec3::ZERO
+                || (!spatial && b.com.position != Vec3::ZERO)
+                || ![
+                    b.mass,
+                    b.inertia_moments.x,
+                    b.inertia_moments.y,
+                    b.inertia_moments.z,
+                ]
+                .iter()
+                .all(|v| *v > 0. && v.recip().is_finite())))
     {
         return None;
     }
-    positive(alg, "tolerance")?;
-    for k in ["enable_diagonal_preconditioner", "warm_start"] {
-        if alg.contains(k) {
-            alg.boolean(k)?;
-        }
-    }
-    if sim.contains("enforce_realtime") {
-        sim.boolean("enforce_realtime")?;
-    }
-    Some((positive(int, "time_step")?, g))
+    let p = if b.fixed {
+        b.pos
+    } else {
+        b.pos + b.com.position
+    };
+    p.is_finite().then_some(p)
+}
+
+// A linearized implicit Euler step with MINRES and SMC contact.
+fn settings(d: &MbsDescription) -> Option<(f64, Vec3)> {
+    let (s, i, v) = (&d.sim, &d.sim.integrator, &d.sim.solver);
+    let positive = |x: f64| x > 0. && x.is_normal();
+    (s.contact_method == "SMC"
+        && s.frame_acceleration.is_none()
+        && i.kind == IntegratorType::EulerImplicitLinearized
+        && v.kind == SolverType::Minres
+        && v.max_iterations > 0
+        && positive(v.tolerance)
+        && positive(i.time_step)
+        && positive(s.end_time)
+        && s.end_time >= i.time_step
+        && s.gravity.is_finite())
+    .then_some((i.time_step, s.gravity))
 }
 
 pub(crate) struct Geometry {
@@ -136,15 +138,10 @@ impl Model {
         catalog: &BTreeMap<&str, &str>,
         spatial: bool,
     ) -> Option<(Self, Geometry)> {
-        let wrapper = syntax::parse(scene)?;
-        let part = |key| {
-            let path = wrapper.string(key)?;
-            if path.contains(['/', '\\']) || !path.ends_with(".yaml") {
-                return None;
-            }
-            syntax::parse(catalog.get(path)?)
-        };
-        let (timestep, gravity) = settings(&wrapper, &part("solver")?)?;
+        let read = |name: &str| catalog.get(name).map(|text| (*text).to_owned());
+        let exists = |name: &str| catalog.contains_key(name);
+        let d = MbsDescription::load(scene, &read, ".", &exists).ok()?;
+        let (timestep, gravity) = settings(&d)?;
         if !spatial && (gravity.x != 0. || gravity.y != 0.) {
             return None;
         }
@@ -155,18 +152,19 @@ impl Model {
             slopes: vec![],
             axes: vec![],
         };
-        let file = part("model")?;
-        let model = file.object("model")?;
-        let fea = model.object("FEA")?;
-        if !file.only_keys(&["chrono-version", "model"])
-            || !model.only_keys(&["name", "angle_degrees", "data_path", "bodies", "FEA"])
-            || !model.boolean("angle_degrees")?
-            || !fea.only_keys(&["beam_sections", "beams", "constraints"])
+        // Only bodies, ANCF cables and their node constraints are modelled.
+        if !(d.joints.is_empty()
+            && d.constraints.is_empty()
+            && d.tsdas.is_empty()
+            && d.rsdas.is_empty()
+            && d.body_loads.is_empty()
+            && d.load_controllers.is_empty()
+            && d.motors.is_empty())
         {
             return None;
         }
         let mut result = Self {
-            name: model.string("name")?.into(),
+            name: d.name.clone(),
             timestep,
             gravity_z: gravity.z,
             bodies: vec![],
@@ -174,78 +172,43 @@ impl Model {
             nodes: vec![],
         };
         let mut ids = BTreeMap::new();
-        for o in model.objects("bodies")? {
-            let name = o.string("name")?;
-            if name.is_empty()
-                || o.contains("contact")
-                || ids.len() >= MAX_DOF / 2
-                || ids.insert(name, result.bodies.len()).is_some()
-            {
+        for (name, b) in &d.bodies {
+            if name.is_empty() || ids.len() >= MAX_DOF / 2 {
                 return None;
             }
-            let b = body_with_com(o, spatial)?;
-            geometry.inertia.push(b.inertia);
+            let position = support(b, spatial)?;
+            ids.insert(name.as_str(), result.bodies.len());
+            geometry.inertia.push(b.inertia_moments);
             result.bodies.push(Support {
-                name: name.into(),
-                position: b.position,
+                name: name.clone(),
+                position,
                 fixed: b.fixed,
-                mass: b.mass(),
-                inertia_y: b.inertia.y,
+                mass: if b.fixed { 1. } else { b.mass },
+                inertia_y: b.inertia_moments.y,
                 velocity_z: 0.,
                 omega_y: 0.,
             });
         }
-        let mut sections = BTreeMap::new();
-        for section in fea.objects("beam_sections")? {
-            let name = section.string("name")?;
-            if name.is_empty()
-                || !section.only_keys(&[
-                    "name",
-                    "type",
-                    "diameter",
-                    "Young_modulus",
-                    "density",
-                    "Rayleigh_damping",
-                ])
-                || section.string("type")? != "ANCF_CABLE"
-                || section.number_or("Rayleigh_damping", 0.)? != 0.
-                || sections
-                    .insert(
-                        name,
-                        (
-                            positive(section, "diameter")?,
-                            positive(section, "Young_modulus")?,
-                            positive(section, "density")?,
-                        ),
-                    )
-                    .is_some()
-            {
-                return None;
-            }
-        }
         let mut meshes = BTreeMap::new();
-        for beam in fea.objects("beams")? {
-            let name = beam.string("name")?;
-            let (diameter, young, density) = *sections.get(beam.string("section")?)?;
-            let start = beam.vector("start_point")?;
-            let delta = beam.vector("end_point")? - start;
-            let count = positive(beam, "num_elements")?;
+        for (name, beam) in &d.fea_beams {
+            let section = d
+                .fea_sections
+                .iter()
+                .find(|s| Some(&s.name) == beam.section.as_ref())?;
+            let start = beam.start;
+            let delta = beam.end - start;
+            let count = f64::from(beam.num_elements);
             if name.is_empty()
-                || !beam.only_keys(&[
-                    "name",
-                    "type",
-                    "num_elements",
-                    "start_point",
-                    "end_point",
-                    "section",
-                    "output_nodes",
-                    "visualization",
-                ])
-                || beam.string("type")? != "ANCF_CABLE"
+                || beam.kind != FeaBeamType::AncfCable
+                || section.rayleigh_damping != 0.
+                || ![section.diameter, section.young_modulus, section.density]
+                    .iter()
+                    .all(|v| *v > 0. && v.is_normal())
                 || (!spatial && (delta.x <= 0. || delta.y != 0. || delta.z != 0.))
                 || !delta.norm_squared().is_normal()
+                || count < 1.
                 || count > (MAX_DOF / 2) as f64
-                || meshes.insert(name, result.cables.len()).is_some()
+                || meshes.insert(name.as_str(), result.cables.len()).is_some()
             {
                 return None;
             }
@@ -271,33 +234,39 @@ impl Model {
                 });
             }
             result.cables.push(Cable {
-                name: name.into(),
+                name: name.clone(),
                 first_node,
                 elements,
-                diameter,
-                young,
-                density,
+                diameter: section.diameter,
+                young: section.young_modulus,
+                density: section.density,
             });
         }
         let mut names = BTreeSet::new();
-        for link in fea.objects("constraints")? {
-            let n = link.object("node")?;
-            let beam = &result.cables[*meshes.get(n.string("mesh")?)?];
-            let local = positive(n, "index")?;
-            let id = *ids.get(link.string("body")?)?;
-            let name = link.string("name")?;
-            if !n.only_keys(&["mesh", "index"])
-                || local > (beam.elements + 1) as f64
+        for (name, link) in &d.fea_constraints {
+            let (mesh, local, body, direction) = match link {
+                FeaConstraint::NodeFrame { mesh, index, body } => (mesh, *index, body, None),
+                FeaConstraint::NodeSlopeFrame {
+                    mesh,
+                    index,
+                    body,
+                    direction,
+                } => (mesh, *index, body, Some(*direction)),
+                FeaConstraint::NodeNode { .. } => return None,
+            };
+            let beam = &result.cables[*meshes.get(mesh.as_str())?];
+            let id = *ids.get(body.as_str())?;
+            if local < 1
+                || local as usize > beam.elements + 1
                 || name.is_empty()
                 || !names.insert(name)
-                || !link.only_keys(&["name", "type", "body", "node", "body_direction"])
             {
                 return None;
             }
             let index = beam.first_node + local as usize - 1;
             let node = &mut result.nodes[index];
-            let slot = match link.string("type")? {
-                "NODE_FRAME" if !link.contains("body_direction") => {
+            let slot = match direction {
+                None => {
                     let b = &result.bodies[id];
                     if !spatial
                         && !b.fixed
@@ -307,8 +276,7 @@ impl Model {
                     }
                     &mut node.position_body
                 }
-                "NODESLOPE_FRAME" => {
-                    let dir = link.vector("body_direction")?;
+                Some(dir) => {
                     if (!spatial && dir != Vec3::X) || !dir.norm_squared().is_normal() {
                         return None;
                     }
@@ -321,7 +289,6 @@ impl Model {
                     geometry.axes[index] = axes;
                     &mut node.slope_body
                 }
-                _ => return None,
             };
             if slot.replace(id).is_some() {
                 return None;

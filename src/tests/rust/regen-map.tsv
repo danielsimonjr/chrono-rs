@@ -424,6 +424,7 @@ parser-cable-spatial.csv	parser-cable	?	-
 parser-cable.csv	parser-cable	?	-
 parser-opensim.csv	parser-opensim		cpp.csv
 parser-yaml.csv	parser-yaml	?	-
+mbs-yaml-build.csv	mbs-yaml-build	?	mbs-yaml-build.csv
 peri-fracture.csv	peri-fracture		peri-fracture.csv
 peri-fragments.csv	peri-fragments		peri-fragments.csv
 pjacobi-boxed.csv	pjacobi		boxed.csv
