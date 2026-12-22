@@ -1,0 +1,201 @@
+//! Limits of `chrono_io::output`: for each, the largest accepted write and one above
+//! it, refused with `OutputError::Size` and the database unchanged.
+use chrono_rs::chrono_io::output::*;
+use chrono_rs::chrono_io::output_ascii::{self, OutputAscii};
+use chrono_rs::chrono_io::output_hdf5::{self, OutputHdf5};
+use chrono_rs::math::{Quat, Vec3};
+
+fn channels(n: usize, name: &str) -> Vec<Channel> {
+    (0..n)
+        .map(|i| Channel {
+            name: format!("{name}{i}"),
+            units: String::new(),
+            value: 0.,
+        })
+        .collect()
+}
+
+fn joint(violations: usize) -> Components {
+    Components {
+        joints: vec![JointState {
+            id: 1,
+            name: "j".into(),
+            force1: Vec3::default(),
+            torque1: Vec3::default(),
+            force2: Vec3::default(),
+            torque2: Vec3::default(),
+            violations: vec![-0.; violations],
+        }],
+        ..Components::default()
+    }
+}
+
+#[test]
+fn items_per_write() {
+    for mode in [OutputMode::Frames, OutputMode::Series] {
+        let mut a = OutputAscii::new(mode);
+        let mut h = OutputHdf5::new(mode);
+        let empty = Components::default();
+        // Sets count as items: one set and MAX_ITEMS - 1 channels.
+        let ok = channels(MAX_ITEMS - 1, "c");
+        assert_eq!(a.write(0, 0., &[&empty], &ok), Ok(()));
+        assert_eq!(h.write(0, 0., &[&empty], &ok), Ok(()));
+        let (a0, h0) = (a.clone(), h.clone());
+        let over = channels(MAX_ITEMS, "c");
+        assert_eq!(a.write(1, 0., &[&empty], &over), Err(OutputError::Size));
+        assert_eq!(h.write(1, 0., &[&empty], &over), Err(OutputError::Size));
+        let sets = vec![&empty; MAX_ITEMS + 1];
+        assert_eq!(a.write(1, 0., &sets, &[]), Err(OutputError::Size));
+        assert_eq!((&a, &h), (&a0, &h0));
+    }
+}
+
+#[test]
+fn violations_per_write() {
+    let mut a = OutputAscii::new(OutputMode::Frames);
+    assert_eq!(a.write(0, 0., &[&joint(MAX_VIOLATIONS)], &[]), Ok(()));
+    let before = a.clone();
+    assert_eq!(
+        a.write(1, 0., &[&joint(MAX_VIOLATIONS + 1)], &[]),
+        Err(OutputError::Size)
+    );
+    assert_eq!(a, before);
+    assert_eq!(a.finish().matches("-0 ").count(), MAX_VIOLATIONS);
+}
+
+#[test]
+fn series_values() {
+    // 1023 channels and the time: 1024 numbers per record.
+    let c = channels(1023, "c");
+    let records = MAX_SERIES_VALUES / 1024;
+    let mut a = OutputAscii::new(OutputMode::Series);
+    let mut h = OutputHdf5::new(OutputMode::Series);
+    for i in 0..records {
+        assert_eq!(a.write(0, i as f64, &[], &c), Ok(()));
+        assert_eq!(h.write(0, i as f64, &[], &c), Ok(()));
+    }
+    let (a0, h0) = (a.clone(), h.clone());
+    assert_eq!(a.write(0, 0., &[], &c), Err(OutputError::Size));
+    assert_eq!(h.write(0, 0., &[], &c), Err(OutputError::Size));
+    assert_eq!((&a, &h), (&a0, &h0));
+    let text = a.finish();
+    assert!(text.contains(&format!("Num time frames {records}\n")));
+    let file = h.finish().unwrap();
+    assert!(file.len() < 3 * MAX_SERIES_VALUES * 8, "{}", file.len());
+    // A first record above the limit leaves no buffers.
+    let mut fresh = OutputAscii::new(OutputMode::Series);
+    let body = BodyState {
+        id: 0,
+        name: "b".into(),
+        com: FrameState {
+            pos: Vec3::default(),
+            rot: Quat::new(1., 0., 0., 0.),
+            lin_vel: Vec3::default(),
+            ang_vel: Vec3::default(),
+            lin_acc: Vec3::default(),
+            ang_acc: Vec3::default(),
+        },
+        reference: FrameState {
+            pos: Vec3::default(),
+            rot: Quat::new(1., 0., 0., 0.),
+            lin_vel: Vec3::default(),
+            ang_vel: Vec3::default(),
+            lin_acc: Vec3::default(),
+            ang_acc: Vec3::default(),
+        },
+    };
+    let big = Components {
+        bodies: vec![body; MAX_ITEMS - 1],
+        ..Components::default()
+    };
+    // 1 + 12 * 4095 numbers per record: 21 records fit.
+    for _ in 0..MAX_SERIES_VALUES / (1 + 12 * (MAX_ITEMS - 1)) {
+        assert_eq!(fresh.write(0, 0., &[&big], &[]), Ok(()));
+    }
+    assert_eq!(fresh.write(0, 0., &[&big], &[]), Err(OutputError::Size));
+}
+
+#[test]
+fn ascii_frames_text() {
+    // One frame of exactly MAX_BYTES: head, then "Channel <name> []: 0\n".
+    let head = "=====================================\nTime: 0\n".len();
+    let line = "Channel  []: 0\n".len();
+    let name = "n".repeat(output_ascii::MAX_BYTES - head - line);
+    let at = [Channel {
+        name,
+        units: String::new(),
+        value: 0.,
+    }];
+    let mut a = OutputAscii::new(OutputMode::Frames);
+    assert_eq!(a.write(0, 0., &[], &at), Ok(()));
+    assert_eq!(a.finish().len(), output_ascii::MAX_BYTES);
+    let before = a.clone();
+    assert_eq!(a.write(1, 0., &[], &[]), Err(OutputError::Size));
+    assert_eq!(a, before);
+    let mut over = at.clone();
+    over[0].name.push('n');
+    let mut fresh = OutputAscii::new(OutputMode::Frames);
+    assert_eq!(fresh.write(0, 0., &[], &over), Err(OutputError::Size));
+    assert_eq!(fresh.finish(), "");
+}
+
+fn mesh_nodes(meshes: usize) -> Components {
+    Components {
+        mesh_nodes: (0..meshes)
+            .map(|m| MeshNodes {
+                mesh: format!("m{m}"),
+                nodes: vec![NodeState {
+                    id: 0,
+                    pos: Vec3::default(),
+                    lin_vel: Vec3::default(),
+                    rot: None,
+                    slope: None,
+                }],
+            })
+            .collect(),
+        ..Components::default()
+    }
+}
+
+#[test]
+fn hdf5_frames_file() {
+    // The count is an upper bound of the file for many small objects: channels
+    // (data set and attribute) and FEA meshes (a 17-member record type each).
+    // Empty frames and frames of one record and one channel: group overhead.
+    let shaft = Components {
+        shafts: vec![ShaftState {
+            id: 1,
+            name: "s".into(),
+            pos: 0.,
+            vel: 0.,
+            acc: 0.,
+            load: 0.,
+        }],
+        ..Components::default()
+    };
+    let shapes: [(Components, Vec<Channel>); 4] = [
+        (Components::default(), channels(MAX_ITEMS - 1, "channel_")),
+        (mesh_nodes((MAX_ITEMS - 1) / 2), Vec::new()),
+        (Components::default(), Vec::new()),
+        (shaft, channels(1, "c")),
+    ];
+    for (set, c) in shapes {
+        let mut h = OutputHdf5::new(OutputMode::Frames);
+        let mut frame = 0;
+        while h.write(frame, 0., &[&set], &c).is_ok() {
+            frame += 1;
+        }
+        assert!(frame > 0);
+        let before = h.clone();
+        assert_eq!(h.write(frame, 0., &[&set], &c), Err(OutputError::Size));
+        assert_eq!(h, before);
+        let file = h.finish().unwrap();
+        assert!(file.len() <= output_hdf5::MAX_BYTES, "{}", file.len());
+        // Every frame counts at least the objects written.
+        assert!(
+            file.len() > output_hdf5::MAX_BYTES / 4,
+            "{} bytes in {frame} frames",
+            file.len()
+        );
+    }
+}

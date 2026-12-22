@@ -1,6 +1,8 @@
 //! One ChOutputASCII or ChOutputHDF5 database per Wasm instance. Each write reads a
 //! JSON document from the input buffer; `output_finish` replaces the input buffer
-//! with the file text or bytes. JSON `null` reads as NaN.
+//! with the file text or bytes. JSON `null` reads as NaN. A write document holds at
+//! most [MAX_WRITE_BYTES] bytes and [MAX_ITEMS] component sets, checked before they
+//! are parsed or built; the other limits are those of `chrono_io::output`.
 use super::geometry::INPUT;
 use crate::chrono_io::output::*;
 use crate::chrono_io::output_ascii::OutputAscii;
@@ -8,6 +10,9 @@ use crate::chrono_io::output_hdf5::OutputHdf5;
 use crate::json::Value;
 use crate::math::{Quat, Vec3};
 use std::cell::RefCell;
+
+/// Most bytes of one write document.
+pub const MAX_WRITE_BYTES: usize = 1 << 20;
 
 enum Database {
     Ascii(OutputAscii),
@@ -219,15 +224,17 @@ fn components(set: &Value) -> Option<Components> {
 #[no_mangle]
 pub extern "C" fn output_write() -> i32 {
     let parsed = INPUT.with_borrow(|bytes| {
+        if bytes.len() > MAX_WRITE_BYTES {
+            return None;
+        }
         let doc = Value::parse(std::str::from_utf8(bytes).ok()?)?;
         let frame = i32::try_from(doc.get("frame")?.as_i64()?).ok()?;
         let time = doc.get("time")?.as_f64()?;
-        let sets = doc
-            .get("sets")?
-            .as_array()?
-            .iter()
-            .map(components)
-            .collect::<Option<Vec<_>>>()?;
+        let sets = doc.get("sets")?.as_array()?;
+        if sets.len() > MAX_ITEMS {
+            return None;
+        }
+        let sets = sets.iter().map(components).collect::<Option<Vec<_>>>()?;
         let channels = list(&doc, "channels", |c| {
             Some(Channel {
                 name: c.get("name")?.as_str()?.to_owned(),
