@@ -10,7 +10,19 @@
 
 use crate::math::Vec3;
 
+mod cdr;
+mod handlers;
+mod interfaces;
+mod message;
 mod vehicle;
+pub use cdr::{CdrError, CdrReader, CdrWriter};
+pub use handlers::{
+    driver_inputs_message, publish, viper_message, Axis3, BodyHandler, BodyState, CameraHandler,
+    ClockHandler, DriverInputsHandler, GpsFix, GpsHandler, HandlerError, LidarHandler,
+    LidarMessage, Publication, RobotModelHandler, SensorHandler, TfHandler, Transform,
+    ViperActions, ViperHandler, DRIVER_INPUTS, VIPER_DC_MOTOR_CONTROL, VIPER_WHEEL_UNDEFINED,
+};
+pub use message::{Decoded, Field, FieldError, Kind, MessageBuilder, Schema, Shape, TypeDef, Val};
 pub use vehicle::{BridgeError, BridgeUpdate, ScanConfig, VehicleBridge};
 
 fn valid_frame(frame: &str) -> bool {
@@ -24,19 +36,6 @@ fn stamp(time: f64) -> Option<[u32; 2]> {
     let nanos = (time.fract() * 1e9).round() as u32;
     let sec = (time as i32).checked_add((nanos / 1_000_000_000) as i32)?;
     Some([sec as u32, nanos % 1_000_000_000])
-}
-
-// Alignment is relative to the start of the payload after encapsulation.
-fn header(frame: &str, stamp: [u32; 2], alignment: usize, body_bytes: usize) -> Vec<u8> {
-    let padded = (12 + frame.len() + 1).next_multiple_of(alignment);
-    let mut out = Vec::with_capacity(4 + padded + body_bytes);
-    out.extend([0, 1, 0, 0]);
-    for value in [stamp[0], stamp[1], (frame.len() + 1) as u32] {
-        out.extend(value.to_le_bytes());
-    }
-    out.extend(frame.as_bytes());
-    out.resize(4 + padded, 0);
-    out
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -89,23 +88,23 @@ impl Reading {
     // The two C++ sensor handlers report this sample's outer product
     // about the updated mean, divided by max(previous_tick_count - 1, 1).
     // It is deliberately not a cumulative covariance estimator.
-    fn write(&mut self, value: Vec3, previous: u64, out: &mut Vec<u8>) -> Result<(), ImuError> {
+    fn update(&mut self, value: Vec3, previous: u64) -> Result<[f64; 9], ImuError> {
         let sample = [value.x, value.y, value.z];
         for (m, x) in self.mean.iter_mut().zip(sample) {
             *m += (x - *m) / (previous + 1) as f64;
-            out.extend(x.to_le_bytes());
         }
         let denominator = previous.saturating_sub(1).max(1) as f64;
+        let mut out = [0.; 9];
         for (i, &x) in sample.iter().enumerate() {
             for (j, &y) in sample.iter().enumerate() {
                 let covariance = (x - self.mean[i]) * (y - self.mean[j]) / denominator;
                 if !covariance.is_finite() {
                     return Err(ImuError::Overflow);
                 }
-                out.extend(covariance.to_le_bytes());
+                out[3 * i + j] = covariance;
             }
         }
-        Ok(())
+        Ok(out)
     }
 }
 
@@ -147,7 +146,7 @@ impl ImuHandler {
         acceleration: Vec3,
         gyro: Vec3,
     ) -> Result<Option<Vec<u8>>, ImuError> {
-        let stamp = stamp(time).ok_or(ImuError::InvalidTime)?;
+        stamp(time).ok_or(ImuError::InvalidTime)?;
         if !dt.is_finite() || dt < 0. {
             return Err(ImuError::InvalidTime);
         }
@@ -159,16 +158,33 @@ impl ImuHandler {
             self.clock = clock;
             return Ok(None);
         }
-        let mut out = header(&self.frame_id, stamp, 8, 37 * 8);
-        // Unset orientation and its covariance.
-        out.resize(out.len() + 13 * 8, 0);
         let mut g = self.gyro;
         let mut a = self.acceleration;
-        g.write(gyro, self.clock.ticks, &mut out)?;
-        a.write(acceleration, self.clock.ticks, &mut out)?;
+        let gyro_covariance = g.update(gyro, self.clock.ticks)?;
+        let acceleration_covariance = a.update(acceleration, self.clock.ticks)?;
+        // The orientation and its covariance stay unset, as in the C++ handler.
+        let packet = (|| {
+            let mut m = MessageBuilder::standard("sensor_msgs/msg/Imu")?;
+            m.set_string("header.frame_id", &self.frame_id)?;
+            m.set_time("header.stamp", time)?;
+            for (axis, v) in ["x", "y", "z"].into_iter().zip([gyro.x, gyro.y, gyro.z]) {
+                m.set_f64(&format!("angular_velocity.{axis}"), v)?;
+            }
+            m.set_f64_slice("angular_velocity_covariance", &gyro_covariance)?;
+            for (axis, v) in
+                ["x", "y", "z"]
+                    .into_iter()
+                    .zip([acceleration.x, acceleration.y, acceleration.z])
+            {
+                m.set_f64(&format!("linear_acceleration.{axis}"), v)?;
+            }
+            m.set_f64_slice("linear_acceleration_covariance", &acceleration_covariance)?;
+            m.encode()
+        })()
+        .map_err(|_: FieldError| ImuError::InvalidSample)?;
         self.clock = clock;
         self.gyro = g;
         self.acceleration = a;
-        Ok(Some(out))
+        Ok(Some(packet))
     }
 }

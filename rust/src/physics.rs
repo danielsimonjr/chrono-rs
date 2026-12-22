@@ -315,6 +315,11 @@ impl Body {
         self.torque += torque;
     }
 
+    /// Force and torque accumulated for this step, both in world axes.
+    pub(crate) fn accumulated_loads(&self) -> (Vec3, Vec3) {
+        (self.force, self.torque)
+    }
+
     pub fn apply_force_at(&mut self, force: Vec3, world_point: Vec3) {
         self.apply_force(force);
         self.apply_torque((world_point - self.position).cross(force));
@@ -559,6 +564,14 @@ impl SpringLink {
 }
 
 /// Non-smooth rigid contact parameters shared by all collision pairs.
+///
+/// [Nsc::default] is a choice of this crate. It differs from Chrono in four
+/// fields. ChContactMaterialNSC starts with friction 0.6 and restitution 0.4.
+/// ChSystemNSC documents a minimum bounce speed of 0.15 m/s, but
+/// ChContactContainerNSC never sets that member, so the C++ value is
+/// undefined until `SetMinBounceSpeed` is called. Chrono also corrects the
+/// whole gap in one step, which is `recovery = 1.0`. Its recovery speed limit
+/// of 0.6 m/s equals the default here. Set each field to replay a C++ scene.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Nsc {
     /// Coulomb coefficient for both sticking and sliding.
@@ -681,7 +694,9 @@ pub struct System {
     hydraulic_reactions: Vec<(crate::joints::Joint, crate::joints::JointReaction)>,
     prismatic_reactions: Vec<(usize, [crate::joints::AnchorReaction; 2])>,
     universal_reactions: Vec<(usize, [crate::joints::UniversalReaction; 2])>,
-    /// Normal Hooke penalty coefficients in N/m and N s/m.
+    link_reactions: Vec<(usize, crate::joints::LinkReaction)>,
+    /// Normal Hooke penalty coefficients in N/m and N s/m. A new world uses
+    /// 10,000 N/m and 10 N s/m. Neither value is a Chrono system default.
     pub contact_stiffness: f64,
     pub contact_damping: f64,
     friction: f64,
@@ -727,6 +742,17 @@ impl Default for System {
 }
 
 impl System {
+    /// Create an empty world. Gravity is in m/s² in world axes.
+    ///
+    /// A new world uses the linear penalty contact law: normal stiffness
+    /// 10,000 N/m, normal damping 10 N s/m, no sliding friction and no
+    /// static friction. This law is neither ChSystemNSC nor ChSystemSMC.
+    /// ChSystemNSC starts with impulse contacts, and ChSystemSMC starts with
+    /// Hertz forces and the ChContactMaterialSMC coefficients (stiffness
+    /// 200,000 N/m, damping 40 N s/m). Call [Self::set_nsc] or [Self::set_smc]
+    /// to select one of the two Chrono laws, and set every coefficient
+    /// explicitly when you compare with a C++ scene. The joint solver is
+    /// [crate::joints::Solver::Psor].
     pub fn new(gravity: Vec3) -> Self {
         Self {
             gravity,
@@ -739,6 +765,7 @@ impl System {
             hydraulic_reactions: Vec::new(),
             prismatic_reactions: Vec::new(),
             universal_reactions: Vec::new(),
+            link_reactions: Vec::new(),
             child_pairs: contact::ChildPairs::new(),
             contact_stats: None,
             bb_trace: None,
@@ -944,6 +971,17 @@ impl System {
             .binary_search_by_key(&id, |entry| entry.0)
             .ok()?;
         Some(self.universal_reactions[slot].1)
+    }
+
+    /// Row multipliers and body loads of a joint that appends its own
+    /// rows (ChLinkRevoluteTranslational and the classes that follow it).
+    /// Available after a successful step, cleared on checkpoint restore.
+    pub fn link_reaction(&self, id: usize) -> Option<&crate::joints::LinkReaction> {
+        let slot = self
+            .link_reactions
+            .binary_search_by_key(&id, |entry| entry.0)
+            .ok()?;
+        Some(&self.link_reactions[slot].1)
     }
 
     /// Signed force (N) in a distance constraint after stepping or scattering reactions.
@@ -1292,6 +1330,13 @@ impl System {
     /// Number of translational springs, including [Self::add_tsda] links.
     pub fn spring_count(&self) -> usize {
         self.springs.len()
+    }
+
+    /// Anchors, rest length and linear coefficients of a translational spring,
+    /// by insertion order. A spring with a force law keeps the geometry here
+    /// and the coefficients of its linear fallback.
+    pub fn spring(&self, id: usize) -> Option<&Spring> {
+        self.springs.get(id).map(|link| &link.geometry)
     }
 
     /// Sample a translational spring by zero-based insertion order without applying loads.
@@ -1679,8 +1724,23 @@ impl System {
         Ok(())
     }
 
+    // dt R + dt² K of the elastic bushings at the start of the step.
+    fn implicit_stiffness(&self, dt: f64) -> Option<crate::joints::implicit::Stiffness> {
+        let mut stiffness = crate::joints::implicit::Stiffness::default();
+        for mount in self.bushings.iter().filter(|m| m.yield_force.is_none()) {
+            let terms = mount.implicit_terms(&self.bodies, dt)?;
+            let fixed = [self.bodies[mount.a].fixed, self.bodies[mount.b].fixed];
+            stiffness.add([mount.a, mount.b], fixed, &terms);
+        }
+        (!stiffness.is_empty()).then_some(stiffness)
+    }
+
     /// Advance by semi-implicit Euler. Choose a step small enough to resolve the
     /// fastest spring or contact oscillation. Errors leave the state unchanged.
+    /// When the world has elastic bushings and no contact, the bushings enter the
+    /// joint projection as linearised implicit terms (see `joints::implicit`), as
+    /// in Chrono's implicit Euler step. A step with contact, a plastic bushing or
+    /// more than 192 coupled degrees of freedom treats them as explicit forces.
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
         self.step_with_loads(dt, |_| {})
     }
@@ -1880,6 +1940,9 @@ impl System {
             let spin = local_spins.get_mut(id).map(|out| (&self.bodies[id], out));
             body.advance(self.gravity, dt, spin)?;
         }
+        let stiffness = (!self.bushings.is_empty() && material.is_none())
+            .then(|| self.implicit_stiffness(dt))
+            .flatten();
         let contacts = material.map(|material| crate::joints::ContactStep {
             material,
             hits: &self.hits,
@@ -1888,7 +1951,7 @@ impl System {
             local_spins: &local_spins,
         });
         let projection = if !self.joints.is_empty() || contacts.is_some() || shafts.is_some() {
-            let reactions = crate::joints::project(
+            let reactions = crate::joints::project_stiff(
                 (
                     self.joint_solver,
                     crate::joints::SolverSettings {
@@ -1896,7 +1959,7 @@ impl System {
                         ..self.solver_settings
                     },
                 ),
-                (&self.joints, &self.reactions),
+                (&self.joints, &self.reactions, stiffness.as_ref()),
                 shafts,
                 contacts,
                 &self.bodies,
@@ -2047,6 +2110,7 @@ impl System {
         self.prismatic_reactions = projection.sliders;
         self.distance_reactions = projection.distances;
         self.universal_reactions = projection.universals;
+        self.link_reactions = projection.links;
         self.child_pairs = child_pairs;
         self.sweep.commit_order();
         self.contact_stats = projection.stats;

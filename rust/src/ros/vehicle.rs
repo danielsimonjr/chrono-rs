@@ -1,6 +1,6 @@
 //! In-process ChROSManager update loop, with a LaserScan publisher and
 //! a DriverInputs subscription. No discovery, network or DDS runtime.
-use super::{header, stamp, valid_frame, Clock};
+use super::{handlers::laser_scan, stamp, valid_frame, Clock};
 use crate::{driver::DriverInputs, lidar::Return};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -156,7 +156,7 @@ impl VehicleBridge {
         row: Option<&[Return]>,
     ) -> Result<BridgeUpdate, BridgeError> {
         self.open()?;
-        let stamp = stamp(time).ok_or(BridgeError::InvalidInput)?;
+        stamp(time).ok_or(BridgeError::InvalidInput)?;
         if !dt.is_finite()
             || dt < 0.
             || row.is_some_and(|v| {
@@ -186,7 +186,9 @@ impl VehicleBridge {
         }
         let mut published = false;
         if let Some(rays) = row.filter(|_| send && !self.subscribers.is_empty()) {
-            let packet = self.packet(stamp, rays);
+            let packet = self
+                .packet(time, rays)
+                .map_err(|_| BridgeError::InvalidInput)?;
             for queue in self.subscribers.values_mut() {
                 if queue.len() == KEEP_LAST {
                     queue.pop_front();
@@ -203,31 +205,23 @@ impl VehicleBridge {
         })
     }
 
-    fn packet(&self, stamp: [u32; 2], rays: &[Return]) -> Arc<[u8]> {
+    fn packet(&self, time: f64, rays: &[Return]) -> Result<Arc<[u8]>, super::FieldError> {
         let c = &self.config;
-        let mut out = header(&c.frame_id, stamp, 4, 36 + 8 * c.width);
-        let hfov = c.horizontal_fov as f32;
         // The ROS handler uses width even though the ray generator itself
         // includes both endpoints in the sampling grid.
-        for value in [
-            -hfov / 2.,
-            hfov / 2.,
-            hfov / c.width as f32,
-            0.,
-            (1. / c.sensor_rate) as f32,
-            0.,
-            c.max_distance as f32,
-        ] {
-            out.extend(value.to_le_bytes());
-        }
-        for intensity in [false, true] {
-            out.extend((c.width as u32).to_le_bytes());
-            for r in rays {
-                let value = if intensity { r.intensity } else { r.range };
-                out.extend((value as f32).to_le_bytes());
-            }
-        }
-        out.into()
+        let ranges: Vec<f32> = rays.iter().map(|r| r.range as f32).collect();
+        let intensities: Vec<f32> = rays.iter().map(|r| r.intensity as f32).collect();
+        let bytes = laser_scan(
+            &c.frame_id,
+            time,
+            c.horizontal_fov as f32,
+            c.width,
+            c.max_distance,
+            c.sensor_rate,
+            &ranges,
+            &intensities,
+        )?;
+        Ok(bytes.into())
     }
 
     /// Permanently stop updates and release all queued messages.

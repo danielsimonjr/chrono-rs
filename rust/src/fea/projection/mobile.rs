@@ -6,6 +6,7 @@ use super::{
 use crate::{
     geometry::{CollisionMesh, RigidXyzHistory, SurfacePair},
     math::{Frame, Quat},
+    rotation_spline::from_rot_vec,
 };
 use std::collections::BTreeSet;
 
@@ -353,19 +354,6 @@ impl Target for Pair {
     }
 }
 
-// Match ChBody::IntStateIncrement, including the small-angle branch.
-fn increment(v: Vec3) -> Quat {
-    let theta2 = v.norm_squared();
-    let (w, k) = if theta2 > 1e-30 {
-        let theta = theta2.sqrt();
-        let (s, c) = (0.5 * theta).sin_cos();
-        (c, s / theta)
-    } else {
-        (1., 0.5)
-    };
-    Quat::new(w, v.x * k, v.y * k, v.z * k)
-}
-
 fn validate_surface(radii: [f64; 2], envelopes: [f64; 2], friction: f64) -> Result<(), Error> {
     if radii
         .iter()
@@ -404,7 +392,7 @@ impl Motion {
         self.angular_velocity -= Vec3::new(gyro.x / i.x, gyro.y / i.y, gyro.z / i.z) * dt;
         self.velocity += gravity * dt;
         self.position += self.velocity * dt;
-        self.rotation = self.rotation * increment(self.angular_velocity * dt);
+        self.rotation = self.rotation * from_rot_vec(self.angular_velocity * dt);
         self.validate()
     }
 
@@ -420,7 +408,7 @@ impl Motion {
         let v = Vec3::new(values[0], values[1], values[2]);
         let w = Vec3::new(values[3], values[4], values[5]);
         self.position += (v - self.velocity) * dt;
-        self.rotation = self.rotation * increment((w - self.angular_velocity) * dt);
+        self.rotation = self.rotation * from_rot_vec((w - self.angular_velocity) * dt);
         self.velocity = v;
         self.angular_velocity = w;
         self.validate()

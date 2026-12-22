@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+ChMaterialShellANCF(double rho, double E, double nu)	34	rust/src/shell_ancf.rs Material::isotropic	createAncfShell.material({type: "isotropic"})	rust/tests/fea_ancf_shell.rs + rust/tests/fea_ancf_shell.mjs — Rejects a density, modulus or Poisson ratio that is not finite and admissible; G = E / (2 (1 + nu)). Matrix compared at four materials.
+ChMaterialShellANCF(double rho, ChVector3d E, ChVector3d nu, ChVector3d G)	40	rust/src/shell_ancf.rs Material::orthotropic	createAncfShell.material({type: "orthotropic"})	rust/tests/fea_ancf_shell.rs + rust/tests/fea_ancf_shell.mjs — Rejects moduli that are not positive and a Poisson-ratio set whose determinant is not positive.
+Get_E_eps()	48	rust/src/shell_ancf.rs Material::matrix	createAncfShell.material	rust/tests/fea_ancf_shell.rs + rust/tests/fea_ancf_shell.mjs — 6 x 6 matrix of elastic coefficients, strain order xx, yy, xy, zz, xz, yz.
+Calc_E_eps(...)	51	rust/src/shell_ancf.rs Material::orthotropic	createAncfShell.material	rust/tests/fea_ancf_shell.rs + rust/tests/fea_ancf_shell.mjs — Same formulas, compared entry by entry.

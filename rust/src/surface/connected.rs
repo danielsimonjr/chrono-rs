@@ -185,7 +185,22 @@ impl TriangleMesh {
     /// and positive. Chrono scales mass by s³ and inertia by s⁵, leaving
     /// center unchanged. No check for geometric self-intersections.
     pub fn mass_properties(&self, body_coords: bool, scale: f64) -> Option<MeshMassProperties> {
-        if !scale.is_finite() || scale <= 0. || !self.is_closed() {
+        if !self.is_closed() {
+            return None;
+        }
+        self.mass_properties_unchecked(body_coords, scale)
+    }
+
+    /// [Self::mass_properties] without the closure test, as the C++ computes
+    /// it. An open or repeated surface gives the signed integrals of its
+    /// faces, so two coincident solids count twice. Use it for assets that the
+    /// C++ models use as they are.
+    pub fn mass_properties_unchecked(
+        &self,
+        body_coords: bool,
+        scale: f64,
+    ) -> Option<MeshMassProperties> {
+        if !scale.is_finite() || scale <= 0. {
             return None;
         }
         // Signed tetrahedra about a nearby mesh vertex, not the world origin.
