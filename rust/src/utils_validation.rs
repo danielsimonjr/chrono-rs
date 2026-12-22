@@ -274,11 +274,20 @@ mod tests {
         let zeros = [-0.; 6];
         for n in 0..6 {
             let expected = if n == 0 { 0. } else { -0. };
-            assert_eq!(eigen_sum(&zeros[..n]).to_bits(), f64::to_bits(expected), "{n}");
+            assert_eq!(
+                eigen_sum(&zeros[..n]).to_bits(),
+                f64::to_bits(expected),
+                "{n}"
+            );
             let ones = [1.; 6];
-            assert_eq!(eigen_dot(&zeros[..n], &ones[..n]).to_bits(), f64::to_bits(expected));
+            assert_eq!(
+                eigen_dot(&zeros[..n], &ones[..n]).to_bits(),
+                f64::to_bits(expected)
+            );
         }
-        let a: Vec<f64> = (0..11).map(|i| 1e16_f64.powi(i % 3) * (i as f64 - 4.5)).collect();
+        let a: Vec<f64> = (0..11)
+            .map(|i| 1e16_f64.powi(i % 3) * (i as f64 - 4.5))
+            .collect();
         let b: Vec<f64> = (0..11).map(|i| 0.1 * i as f64 - 0.3).collect();
         let products: Vec<f64> = a.iter().zip(&b).map(|(x, y)| x * y).collect();
         assert_eq!(eigen_dot(&a, &b).to_bits(), eigen_sum(&products).to_bits());
