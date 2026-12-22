@@ -17528,8 +17528,9 @@ export async function createAdmmSequence(source) {
     };
 }
 
-// Component mode synthesis of ChCmsAssembly, for at most 120 items and 720 constraints. `model` is
-// the full model in the frame of the items:
+// Component mode synthesis of ChCmsAssembly, for at most 120 items, 720 constraints and 100 modes,
+// and an output of at most 2^20 values (fewer states for larger models). `model` is the full model
+// in the frame of the items:
 // flat row-major M, K (n x n with n = 6 (boundaryItems + internalItems)) and Cq (boundary
 // constraints first), item positions and rotations (x y z w qx qy qz each) and the frame F0.
 // `options.modes` holds the eigenvalues and mode shapes (of the internal items for Craig-Bampton,
@@ -17549,7 +17550,7 @@ export async function reduceCms(source, model, options = {}) {
     const flags = (herting ? 1 : 0) | (staticCorrection ? 2 : 0) | (internalNodesUpdate ? 4 : 0)
         | (automaticGravity ? 8 : 0) | (compiledQuirks ? 16 : 0);
     const count = modes?.eigenvalues?.length;
-    check(Number.isInteger(count) && count >= 1 && Array.isArray(modes.vectors) && modes.vectors.length === count);
+    check(Number.isInteger(count) && count >= 1 && count <= 100 && Array.isArray(modes.vectors) && modes.vectors.length === count);
     const rows = herting ? n : 6 * ni;
     const nm = count + (staticCorrection && internalNodesUpdate ? 1 : 0);
     const nRed = 6 * nb + nm;

@@ -144,8 +144,9 @@ for (let first = 0; first < lines.length; first += 4) {
     await assert.rejects(run({ eigenvalues, vectors: columns.map((c, j) => j ? c : c.slice(1)) }));
     await assert.rejects(run({ eigenvalues, vectors: columns }, [{ x: [1], v: [0] }]));
 }
-// Bounded work: at most 120 items and 720 constraints. The largest accepted model, 120 items
-// with 720 constraints, 4 modes and 2 states, stays below 96 MiB of Wasm memory in each call.
+// Bounded work: at most 120 items, 720 constraints, 100 modes and an output of 2^20 values. The
+// largest accepted models, 120 items with 720 constraints and either 100 modes with 3 states or
+// 4 modes with 59 states (the most of 2^20 values), stay below 96 MiB of Wasm memory in each call.
 {
     const model = (nb, ni, ncb, nci) => {
         const n = 6 * (nb + ni);
@@ -163,21 +164,24 @@ for (let first = 0; first < lines.length; first += 4) {
         return { boundaryItems: nb, internalItems: ni, boundaryConstraints: ncb, internalConstraints: nci,
             mass, stiffness, jacobian, positions, framePosition: [0, 0, 0], frameRotation: [1, 0, 0, 0] };
     };
-    const options = ni => {
+    const options = (ni, count, states) => {
         const rows = 6 * ni;
-        const modes = { eigenvalues: [-1, -2, -3, -4], vectors: [1, 2, 3, 4].map(j =>
-            Float64Array.from({ length: rows }, (_, i) => Math.sin((i + 1) * j))) };
-        const states = [1, 2].map(s => ({ x: [s, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0], v: Array(10).fill(0.01 * s) }));
-        return { modes, states };
+        const modes = { eigenvalues: Array.from({ length: count }, (_, j) => -1 - j), vectors: Array.from(
+            { length: count }, (_, j) => Float64Array.from({ length: rows }, (_, i) => Math.sin((i + 1) * (j + 1)))) };
+        return { modes, states: Array.from({ length: states }, (_, s) => ({ x: [s, 0, 0, 1, 0, 0, 0,
+            ...Array(count).fill(0)], v: Array(6 + count).fill(0.01 * s) })) };
     };
-    await assert.rejects(reduceCms(module, model(1, 120, 0, 0), options(120)), RangeError);
-    await assert.rejects(reduceCms(module, model(1, 119, 121, 600), options(119)), RangeError);
-    for (let call = 0; call < 2; ++call) {
-        const result = await reduceCms(module, model(1, 119, 120, 600), options(119));
-        assert.equal(result.states.length, 2);
+    await assert.rejects(reduceCms(module, model(1, 120, 0, 0), options(120, 4, 1)), RangeError);
+    await assert.rejects(reduceCms(module, model(1, 119, 121, 600), options(119, 4, 1)), RangeError);
+    await assert.rejects(reduceCms(module, model(1, 119, 120, 600), options(119, 101, 1)), RangeError);
+    await assert.rejects(reduceCms(module, model(1, 119, 120, 600), options(119, 4, 60)), RangeError);
+    await assert.rejects(reduceCms(module, model(1, 119, 120, 600), options(119, 100, 4)), RangeError);
+    for (const [count, states] of [[100, 3], [4, 59], [100, 3]]) {
+        const result = await reduceCms(module, model(1, 119, 120, 600), options(119, count, states));
+        assert.equal(result.states.length, states);
         const bytes = instances.at(-1).memory.buffer.byteLength;
         assert.ok(bytes < 96 * 2 ** 20, `${bytes} bytes`);
-        if (call === 1) console.log(`largest model: ${(bytes / 2 ** 20).toFixed(1)} MiB`);
+        console.log(`largest model, ${count} modes, ${states} states: ${(bytes / 2 ** 20).toFixed(1)} MiB`);
     }
 }
 console.log(`modal-cms: 7 reductions, 21 states; worst fraction of the tolerance ${worst.toExponential(3)} (${worstName})`);

@@ -21,11 +21,27 @@ use crate::{
     math::{Quat, Vec3},
 };
 
-// At 250 items and 1500 constraints one call took 242 MiB; the model of 120 items with 720
-// constraints takes 79 MiB, below the 96 MiB of one call.
+// Bounds of one call, below 96 MiB of Wasm memory: the dense matrices of the full model grow with
+// the square of the items and constraints, those of the reduced model with the square of the
+// modes, and the output with the states. 250 items, 700 modes or 100 states of a model of 120
+// items took 242 to 390 MiB.
 const MAX_ITEMS: usize = 120;
 const MAX_CONSTRAINTS: usize = 720;
+const MAX_MODES: usize = 100;
 const MAX_STATES: usize = 100;
+const MAX_OUTPUT: usize = 1 << 20;
+
+// Length of the output: the reduction, then each state (see the module documentation).
+fn output_length(nb: usize, ni: usize, nci: usize, nm: usize, states: usize) -> usize {
+    let items = nb + ni;
+    let n_red = 6 * nb + nm;
+    let square = 2 + n_red * n_red;
+    let psi = 2 + (6 * items + nci) * n_red;
+    let reduction = (1 + nm) + 1 + psi + 10 * square + (2 + 6 * n_red) + (2 + 9 * n_red);
+    let state =
+        19 + 5 * (1 + n_red) + (1 + 6 * ni) + psi + 5 * square + (1 + 7 * items) + (1 + 6 * items);
+    reduction + states * state
+}
 
 fn reduce_and_replay(input: &[f64], sizes: [usize; 6], flags: u32) -> Option<Vec<f64>> {
     let [nb, ni, ncb, nci, num_modes, states] = sizes;
@@ -34,7 +50,8 @@ fn reduce_and_replay(input: &[f64], sizes: [usize; 6], flags: u32) -> Option<Vec
         || ncb > MAX_CONSTRAINTS
         || nci > MAX_CONSTRAINTS - ncb
         || states > MAX_STATES
-        || num_modes > 6 * (nb + ni)
+        || num_modes > MAX_MODES.min(6 * (nb + ni))
+        || output_length(nb, ni, nci, num_modes + 1, states) > MAX_OUTPUT
     {
         return None;
     }
@@ -127,7 +144,7 @@ fn reduce_and_replay(input: &[f64], sizes: [usize; 6], flags: u32) -> Option<Vec
         out.push(v.len() as f64);
         out.extend_from_slice(v);
     };
-    let mut out = vec![];
+    let mut out = Vec::with_capacity(output_length(nb, ni, nci, n_red - 6 * nb, states));
     list(&mut out, a.frequencies());
     out.push(a.constraint_scale());
     push(&mut out, a.reduction_matrix());
