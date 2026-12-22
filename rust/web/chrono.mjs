@@ -15849,14 +15849,6 @@ async function systemArchive(source, text, checkpoint) {
     };
 }
 
-// ChNarrowphase::PRIMSCollision of the multicore collision system. Each pair
-// is {a, b, separation = 0, edgeRadius = 0.1}; a shape is {type, position,
-// rotation = [w, x, y, z]} with radius for "sphere", radius and halfLength for
-// "capsule" and "cylinder", plus sweep for "roundedCylinder", half for "box",
-// half and sweep for "roundedBox", vertices for "triangle" (global, the pose
-// is ignored) and nothing for "other". Returns per pair {handled, contacts},
-// contacts as {normal, pointA, pointB, depth, effectiveRadius}, normals from
-// a to b. compiledQuirks reproduces three defects of the C++ code.
 // Shape record of the multicore narrowphase: type, position, rotation,
 // dimensions, sweep and triangle vertices; with points, the hull points or
 // tetrahedron nodes follow their count.
@@ -15883,6 +15875,15 @@ function convexRecord(s, points) {
     return [...record, extra.length, ...extra.flatMap(vec)];
 }
 
+// ChNarrowphase::PRIMSCollision of the multicore collision system. Each pair
+// is {a, b, separation = 0, edgeRadius = 0.1}; a shape is {type, position,
+// rotation = [w, x, y, z]} with radius for "sphere", radius and halfLength for
+// "capsule" and "cylinder", plus sweep for "roundedCylinder", half for "box",
+// half and sweep for "roundedBox", vertices for "triangle" (global, the pose
+// is ignored) and nothing for "other". Returns per pair {handled, contacts},
+// contacts as {normal, pointA, pointB, depth, effectiveRadius}, normals from
+// a to b (from the triangle to the box for a box and a triangle).
+// compiledQuirks reproduces four defects of the C++ code.
 export async function collidePrimitives(source, pairs, {compiledQuirks = false} = {}) {
     const wasm = await instantiate(source);
     check(Array.isArray(pairs) && pairs.length <= 4096 && typeof compiledQuirks === "boolean");

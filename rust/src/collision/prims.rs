@@ -1606,6 +1606,32 @@ mod tests {
         assert_eq!(q.len(), 1);
         assert!((q[0].depth - (0.05f64.sqrt() - 0.35)).abs() < 1e-15);
         assert_eq!(q[0].normal.z, 0.);
+        // Mirrored: the second capsule below (pos.z < 0) with pos.y > 0.
+        // Nearest caps: z = -0.5 on the first and -1.2 + 0.5 on the second.
+        let below = |quirks| {
+            capsule_capsule(
+                Vec3::ZERO,
+                Quat::IDENTITY,
+                0.2,
+                0.5,
+                Vec3::new(0.1, 0.2, -1.2),
+                Quat::IDENTITY,
+                0.15,
+                0.5,
+                0.1,
+                quirks,
+            )
+        };
+        let c = below(false);
+        assert_eq!(c.len(), 1);
+        assert!((c[0].depth - (0.3 - 0.35)).abs() < 1e-15);
+        assert!((c[0].normal - Vec3::new(0.1, 0.2, -0.2) / 0.3).norm() < 1e-15);
+        assert!((c[0].point_a - Vec3::new(0., 0., -0.5) - c[0].normal * 0.2).norm() < 1e-15);
+        // pos.y > 0 selects locs[1] = -0.5, below the lower cap of the second.
+        let q = below(true);
+        assert_eq!(q.len(), 1);
+        assert!((q[0].depth - (0.05f64.sqrt() - 0.35)).abs() < 1e-15);
+        assert_eq!(q[0].normal.z, 0.);
     }
 
     #[test]
