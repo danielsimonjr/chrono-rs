@@ -78,6 +78,8 @@ vehicle-speed-controller.csv	vehicle-speed-controller		cpp.csv
 vehicle-data-driver.csv	vehicle-data-driver		cpp.csv
 vehicle-balancer.csv	vehicle-balancer		cpp.csv
 vehicle-balancer-stop.csv	vehicle-balancer-stop		cpp.csv
+vehicle-balancer-inertia.csv	vehicle-balancer-inertia		cpp.csv
+antiroll-inertia.csv	antiroll-inertia		cpp.csv
 core-analysis.csv	core-analysis		cpp.csv
 core-angles.csv	core-angles		cpp.csv
 core-archive.csv	core-archive		cpp.csv
@@ -264,6 +266,7 @@ fea-edge.csv	fea-edge		cpp.csv
 fea-envelope.csv	fea-bullet		envelope.csv
 fea-explicit.csv	fea-explicit		cpp.csv
 fea-gravity.csv	fea-gravity		cpp.csv
+fea-element-load.csv	fea-element-load		cpp.csv
 fea-hexa-ancf-material.csv	fea-hexa-corot		hexa-ancf-material.csv
 fea-hexa20-mesh.csv	fea-hexa-corot		hexa20-mesh.csv
 fea-hexa20.csv	fea-hexa-corot		hexa20.csv
@@ -633,6 +636,7 @@ tdpf-heave.csv	tdpf-heave	?	-
 tdpf-rm3.csv	tdpf-rm3	?	-
 terrain-random-surface.csv	terrain-random-surface		terrain-random-surface.csv
 terrain-rigid.csv	terrain-rigid		terrain-rigid.csv
+terrain-scm.csv	terrain-scm		terrain-scm.csv
 thermal-element.csv	thermal-element		thermal-element.csv
 thermal-implicit.csv	thermal-implicit		thermal-implicit.csv
 thermal-prescribed.csv	thermal-prescribed		thermal-prescribed.csv
@@ -649,6 +653,7 @@ tire-pac89.csv	tire-handling		pac89.csv
 tire-rigid.csv	tire-rigid		rigid.csv
 tire-sweep.csv	tire-sweep		cpp.csv
 tire-tmeasy.csv	tire-tmeasy		cpp.csv
+tire-estimate-inertia.csv	tire-estimate-inertia		cpp.csv
 tire-tmsimple.csv	tire-handling		tmsimple.csv
 track-bds.csv	track-drive	?	-
 track-belt.csv	track-drive	?	-

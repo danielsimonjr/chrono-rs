@@ -134,10 +134,19 @@ fn invalid_trial_or_final_geometry_preserves_the_accepted_step() {
     let mut initial = rotated(true);
     initial.set_corotated(true);
     initial.step(DT).unwrap();
-    // A full step crosses the opposite face. The Euler methods only
-    // encounter inversion at the end. RK4 reaches zero volume at half time.
-    initial.set_velocity(1, -Vec3::Y * 32.).unwrap();
     initial.set_load(1, Vec3::X).unwrap();
+    // A full step at 32 m/s crosses the opposite face. ChElementTetraCorot_4
+    // negates the reflection of the mirrored element, so the Euler methods,
+    // which only see the end of the step, accept it. RK4 reaches exactly
+    // zero volume at half time and rejects the step.
+    for method in METHODS {
+        let mut mesh = initial.clone();
+        mesh.set_velocity(1, -Vec3::Y * 32.).unwrap();
+        let flat = method == ExplicitMethod::RungeKutta;
+        assert_eq!(mesh.step_with(DT, method).is_err(), flat, "{method:?}");
+    }
+    // An overflowing trial geometry is rejected by every method.
+    initial.set_velocity(1, -Vec3::Y * 1e300).unwrap();
     for method in METHODS {
         let mut mesh = initial.clone();
         assert!(mesh.step_with(DT, method).is_err(), "{method:?}");
@@ -151,8 +160,10 @@ fn invalid_trial_or_final_geometry_preserves_the_accepted_step() {
             );
         }
         let mut control = initial.clone();
-        mesh.step_with(DT / 8., method).unwrap();
-        control.step_with(DT / 8., method).unwrap();
+        for m in [&mut mesh, &mut control] {
+            m.set_velocity(1, -Vec3::Y * 32.).unwrap();
+            m.step_with(DT / 8., method).unwrap();
+        }
         let (retry, clean) = (mesh.node(1).unwrap(), control.node(1).unwrap());
         assert_eq!(
             (retry.position, retry.velocity),

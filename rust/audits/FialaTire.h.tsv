@@ -1,0 +1,27 @@
+name	line	rust	js	evidence
+FialaTire(const std::string& filename)	36	rust/src/wheel/json.rs FialaTire::from_json	addWheel	rust/src/wheel/json.rs tests bundled_tires and rejects + rust/tests/tire_methods.mjs — Reads the file text; the caller loads the file.
+FialaTire(const rapidjson::Document& d)	37	rust/src/wheel/json.rs FialaTire::from_json	addWheel	rust/src/wheel/json.rs tests bundled_tires and rejects — Parsed document form.
+~FialaTire()	38	rust/src/wheel/fiala.rs drop	addWheel	rust/src/wheel/json.rs tests bundled_tires and rejects — Automatic cleanup.
+GetNormalStiffnessForce(double depth)	40	rust/src/wheel/fiala.rs FialaTire::contact_validated spring	addWheel	rust/src/wheel/fiala.rs test vertical_table_interpolates_and_continues_the_last_segment + rust/tests/models_tires.rs — Vertical Curve Data interpolated and extended with the slope of its last segment, or the linear stiffness.
+GetNormalDampingForce(double depth, double velocity)	41	rust/src/wheel/fiala.rs FialaTire::damping	addWheel	rust/src/wheel/fiala.rs test vertical_table_interpolates_and_continues_the_last_segment — Vertical Damping times the approach speed.
+SetFialaParams()	43	rust/src/wheel/json.rs FialaTire::from_json	addWheel	rust/src/wheel/json.rs tests bundled_tires and rejects — Parameters come from Create.
+GetTireMass()	44	rust/src/wheel/fiala.rs FialaTire::mass	addWheel	rust/src/wheel/json.rs tests bundled_tires and rejects — Mass in kg.
+GetTireInertia()	45	rust/src/wheel/fiala.rs FialaTire::inertia	addWheel	rust/src/wheel/json.rs tests bundled_tires and rejects — Inertia in kg m^2; a nonpositive moment is rejected.
+GetVisualizationWidth()	47	missing (visualization is out of scope)	missing	missing: Visualization Width is accepted and ignored.
+AddVisualizationAssets(VisualizationType vis)	49	missing (visualization is out of scope)	missing	missing: Mesh assets are never loaded.
+RemoveVisualizationAssets()	50	missing (visualization is out of scope)	missing	missing: Display only.
+Create(const rapidjson::Document& d)	53	rust/src/wheel/json.rs FialaTire::from_json	addWheel	rust/src/wheel/json.rs tests bundled_tires and rejects — All keys with Coefficient of Friction default 0.8; malformed numbers, a one-point curve and unknown visualization entries are rejected.
+m_has_vert_table	55	rust/src/wheel/fiala.rs FialaTire::curve	addWheel	rust/src/wheel/json.rs tests bundled_tires and rejects — An empty curve selects the linear stiffness.
+m_vert_map	56	rust/src/wheel/fiala.rs FialaTire::curve	addWheel	rust/src/wheel/json.rs tests bundled_tires and rejects — Knots in increasing depth.
+m_max_depth	57	rust/src/wheel/fiala.rs FialaTire::contact_validated end	addWheel	rust/src/wheel/fiala.rs test vertical_table_interpolates_and_continues_the_last_segment — Last knot depth.
+m_max_val	58	rust/src/wheel/fiala.rs FialaTire::contact_validated load	addWheel	rust/src/wheel/fiala.rs test vertical_table_interpolates_and_continues_the_last_segment — Last knot force.
+m_slope	59	rust/src/wheel/fiala.rs FialaTire::final_slope	addWheel	rust/src/wheel/fiala.rs test vertical_table_interpolates_and_continues_the_last_segment — Slope of the last segment.
+m_normalStiffness	61	rust/src/wheel/fiala.rs FialaTire::stiffness	addWheel	rust/src/wheel/json.rs tests bundled_tires and rejects — N/m.
+m_normalDamping	62	rust/src/wheel/fiala.rs FialaTire::damping	addWheel	rust/src/wheel/json.rs tests bundled_tires and rejects — N s/m.
+m_mass	64	rust/src/wheel/fiala.rs FialaTire::mass	addWheel	rust/src/wheel/json.rs tests bundled_tires and rejects — See GetTireMass.
+m_inertia	65	rust/src/wheel/fiala.rs FialaTire::inertia	addWheel	rust/src/wheel/json.rs tests bundled_tires and rejects — See GetTireInertia.
+m_has_mesh	67	missing (visualization is out of scope)	missing	missing: Mesh file names are accepted and ignored.
+m_meshFile_left	68	missing (visualization is out of scope)	missing	missing: See m_has_mesh.
+m_meshFile_right	69	missing (visualization is out of scope)	missing	missing: See m_has_mesh.
+m_trimesh_shape	70	missing (visualization is out of scope)	missing	missing: Display only.
+m_visualization_width	72	missing (visualization is out of scope)	missing	missing: See GetVisualizationWidth.

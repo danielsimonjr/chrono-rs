@@ -1,0 +1,7 @@
+name	line	rust	js	evidence
+ChChassisConnectorFifthWheel(const std::string& name)	35	rust/src/chassis/connector.rs ConnectorSpec::FifthWheel	addRearChassis	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — The name is not stored.
+~ChChassisConnectorFifthWheel()	36	rust/src/chassis/connector.rs drop	addRearChassis	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — The joint belongs to the System.
+GetTemplateName()	39	rust/src/chassis/connector.rs ConnectorSpec::from_json Template ChassisConnectorFifthWheel	addRearChassis	rust/tests/connectors.rs — Another template is rejected.
+Initialize(std::shared_ptr<ChChassis> front, std::shared_ptr<ChChassisRear> rear)	44	rust/src/chassis/connector.rs ChassisSpec::attach	addRearChassis	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Universal joint with Z rotated to X, allowing pitch and yaw; trailer-fifth.csv agrees to 6.2e-10 m and 6.7e-10 rad.
+PopulateComponentList()	49	missing: no component list output	missing	missing: Output of the joint in the vehicle JSON report.
+m_joint	51	rust/src/chassis/connector.rs ConnectedChassis::joint	addRearChassis	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Joint handle.

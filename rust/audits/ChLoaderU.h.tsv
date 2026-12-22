@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+ChLoaderU	23	rust/src/beam/euler/recovery.rs Motion::point_load, Motion::distributed_load	beam.pointLoad + beam.distributedLoad	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Line loads on Euler beams; see ChLoadsBeam.h.tsv.
+ChLoaderU(mloadable)	27	missing	missing	missing — No loader object: each Rust loader is a value type evaluated by a function of the loadable state.
+ComputeF(U,F,state_x,state_w)	33	rust/src/beam/euler/recovery.rs Motion::distributed_load	beam.distributedLoad	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Force and torque per unit length passed at query time.
+SetLoadable(mloadable)	39	missing	missing	missing — No loader object: each Rust loader is a value type evaluated by a function of the loadable state.
+GetLoadable()	40	missing	missing	missing — No loader object: each Rust loader is a value type evaluated by a function of the loadable state.
+GetLoadableU()	41	missing	missing	missing — No loader object: each Rust loader is a value type evaluated by a function of the loadable state.
+ChLoaderUdistributed	48	rust/src/beam/euler/recovery.rs Motion::distributed_load	beam.distributedLoad	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Gauss-Legendre over U in [-1, 1] with detJ of the beam.
+GetIntegrationPointsU()	53	rust/src/beam/euler/recovery.rs Motion::distributed_load	beam.distributedLoad	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Order of ChLoaderBeamWrenchDistributed.
+ComputeQ(state_x,state_w)	56	rust/src/beam/euler/recovery.rs Motion::distributed_load	beam.distributedLoad	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Sum of N^T F detJ w.
+ChLoaderUatomic	64	rust/src/beam/euler/recovery.rs Motion::point_load	beam.pointLoad	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Point wrench at one abscissa.
+ComputeQ(state_x,state_w)	70	rust/src/beam/euler/recovery.rs Motion::point_load	beam.pointLoad	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — N^T F at the application point.
+SetApplication(u)	75	rust/src/beam/euler/recovery.rs Motion::point_load	beam.pointLoad	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Abscissa in [-1, 1], default 0 as Pu(0).
