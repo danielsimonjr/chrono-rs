@@ -242,6 +242,11 @@ fn invalid_input_is_rejected_unchanged() {
         segment([f64::INFINITY, 0., 0.], [1., 0., 0.]).segment_frame(),
         None
     );
+    // The midpoint (A + B) / 2 of GetFrame overflows although both ends are finite.
+    assert_eq!(
+        segment([1e308, 0., 0.], [1e308, 1., 0.]).segment_frame(),
+        None
+    );
     for quirks in [false, true] {
         let mut path = summary_path(true);
         assert!(path.set_compiled_quirks(quirks));
