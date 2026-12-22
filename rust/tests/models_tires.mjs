@@ -20,7 +20,7 @@ const variants = ["HMMWV_FialaTire", "HMMWV_TMeasyTire", "HMMWV_TMsimpleTire", "
     "HMMWV_Pac02Tire", "Sedan_TMeasyTire", "Sedan_TMsimpleTire", "Sedan_Pac02Tire", "CityBus_TMeasyTire",
     "CityBus_Pac02Tire"];
 
-assert.equal(models.classes().length, 13);
+assert.equal(models.classes().filter(c => c.name.endsWith("Tire")).length, 13);
 assert.deepEqual(models.classes()[0], { vehicle: "hmmwv", name: "HMMWV_FialaTire" });
 assert.throws(() => models.json("HMMWV_Unknown"), RangeError);
 assert.throws(() => models.json(""), RangeError);

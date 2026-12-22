@@ -1,11 +1,14 @@
 //! Parameters of the vehicle model classes of chrono_models/vehicle (for
-//! example `hmmwv::HMMWV_TMeasyTire`, `sedan::Sedan_Pac02Tire`), read from the
-//! compiled C++ classes by `src/tests/rust/models-tires.sh` into one table, and
-//! rendered as descriptions in the JSON schema of the matching template
-//! (`FialaTire`, `TMeasyTire`, `TMsimpleTire`, `Pac89Tire`, `Pac02Tire`,
-//! `RigidTire`). The descriptions feed the existing readers, for example
-//! [crate::wheel::TMeasyTire::from_json], so each template keeps one
-//! implementation. Units are those named by the keys (SI throughout).
+//! example `hmmwv::HMMWV_TMeasyTire`, `sedan::Sedan_EngineSimpleMap`), read from
+//! the compiled C++ classes by the `src/tests/rust/models-*.sh` generators into
+//! tables, and rendered as descriptions in the JSON schema of the matching
+//! template: the tires `FialaTire`, `TMeasyTire`, `TMsimpleTire`, `Pac89Tire`,
+//! `Pac02Tire` and `RigidTire` (`models-tires.sh`), and `EngineSimpleMap` and
+//! `AutomaticTransmissionSimpleMap` (`models-powertrain.sh`). The descriptions
+//! feed the existing readers, for example [crate::wheel::TMeasyModel::from_json]
+//! or [crate::powertrain::ConfiguredPowertrain::from_json], so each template
+//! keeps one implementation. Units are those named by the keys; engine and
+//! shift speeds are in RPM, as the templates read them.
 //!
 //! The descriptions differ from the hand-written files of `data/vehicle`, which
 //! do not always hold the numbers of the classes: `HMMWV_FialaTire` has a
@@ -14,10 +17,13 @@
 //!
 //! The Pac02 classes load a TIR file of `data/vehicle`; [tir] returns its text.
 
-/// The table, one row per key: vehicle, class, key path with `|` between
+/// The tables, one row per key: vehicle, class, key path with `|` between
 /// object levels, kind (`s` string, `n` number, `v` numeric array, `t`
 /// two-column table flattened row by row) and value.
-const TIRES: &str = include_str!("vehicle_models/tires.tsv");
+const TABLES: [&str; 2] = [
+    include_str!("vehicle_models/tires.tsv"),
+    include_str!("vehicle_models/powertrain.tsv"),
+];
 
 /// TIR files named by the Pac02 descriptions, by their `data/vehicle` path.
 const TIR: [(&str, &str); 3] = [
@@ -45,7 +51,7 @@ struct Row<'a> {
 }
 
 fn rows() -> impl Iterator<Item = Row<'static>> {
-    TIRES.lines().filter_map(|line| {
+    TABLES.iter().flat_map(|t| t.lines()).filter_map(|line| {
         let mut f = line.split('\t');
         let row = Row {
             vehicle: f.next()?,
@@ -160,10 +166,10 @@ mod tests {
     #[test]
     fn every_class_renders() {
         let names = classes();
-        assert_eq!(names.len(), 13);
+        assert_eq!(names.len(), 19);
         for (_, class) in names {
             let text = json(class).unwrap();
-            assert!(text.starts_with(&format!("{{\"Name\":\"{class}\",\"Type\":\"Tire\"")));
+            assert!(text.starts_with(&format!("{{\"Name\":\"{class}\",\"Type\":\"")));
         }
     }
 

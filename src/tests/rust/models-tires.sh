@@ -39,6 +39,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include <utility>
 #include <vector>
 #include "tire-handling-rig.h"
+#include "models-doc.h"
 
 #include "chrono_vehicle/ChVehicleDataPath.h"
 #include "chrono_vehicle/wheeled_vehicle/tire/FialaTire.h"
@@ -63,105 +64,10 @@ cat > "$tmp/reference.cpp" <<'CPP'
 using namespace chrono;
 using namespace chrono::vehicle;
 
-static std::string num(double x) {
-    char b[32];
-    std::snprintf(b, sizeof b, "%.17g", x);
-    return b;
-}
-
-// One description: ordered rows of key path, kind and value text.
-struct Doc {
-    std::string vehicle, name;
-    struct Row {
-        std::vector<std::string> path;
-        char kind;
-        std::vector<double> v;
-        std::string s;
-    };
-    std::vector<Row> rows;
-    static std::vector<std::string> split(const std::string& p) {
-        std::vector<std::string> parts;
-        std::stringstream in(p);
-        for (std::string s; std::getline(in, s, '|');)
-            parts.push_back(s);
-        return parts;
-    }
-    void s(const std::string& p, const std::string& x) { rows.push_back({split(p), 's', {}, x}); }
-    void n(const std::string& p, double x) { rows.push_back({split(p), 'n', {x}, ""}); }
-    void v(const std::string& p, std::vector<double> x) { rows.push_back({split(p), 'v', x, ""}); }
-    void v3(const std::string& p, const ChVector3d& x) { v(p, {x.x(), x.y(), x.z()}); }
-    void t(const std::string& p, const std::vector<std::pair<double, double>>& x) {
-        std::vector<double> flat;
-        for (auto& q : x) {
-            flat.push_back(q.first);
-            flat.push_back(q.second);
-        }
-        rows.push_back({split(p), 't', flat, ""});
-    }
-    void tsv(std::ostream& o) const {
-        for (auto& r : rows) {
-            o << vehicle << '\t' << name << '\t';
-            for (size_t i = 0; i < r.path.size(); i++)
-                o << (i ? "|" : "") << r.path[i];
-            o << '\t' << r.kind << '\t';
-            if (r.kind == 's')
-                o << r.s;
-            for (size_t i = 0; i < r.v.size(); i++)
-                o << (i ? "," : "") << num(r.v[i]);
-            o << '\n';
-        }
-    }
-    // Nested JSON with objects in the order of their first key.
-    std::string json() const { return object(0, 0, rows.size()); }
-    std::string value(const Row& r) const {
-        switch (r.kind) {
-            case 's':
-                return '"' + r.s + '"';
-            case 'n':
-                return num(r.v[0]);
-            case 'v': {
-                std::string s = "[";
-                for (size_t i = 0; i < r.v.size(); i++)
-                    s += (i ? "," : "") + num(r.v[i]);
-                return s + "]";
-            }
-            default: {
-                std::string s = "[";
-                for (size_t i = 0; i < r.v.size(); i += 2)
-                    s += (i ? ",[" : "[") + num(r.v[i]) + "," + num(r.v[i + 1]) + "]";
-                return s + "]";
-            }
-        }
-    }
-    std::string object(size_t depth, size_t first, size_t last) const {
-        std::string s = "{";
-        std::vector<std::string> done;
-        for (size_t i = first; i < last; i++) {
-            const auto& key = rows[i].path[depth];
-            if (std::find(done.begin(), done.end(), key) != done.end())
-                continue;
-            done.push_back(key);
-            s += (done.size() > 1 ? "," : "") + ('"' + key + "\":");
-            if (rows[i].path.size() == depth + 1) {
-                s += value(rows[i]);
-                continue;
-            }
-            // Rows of one object are contiguous by construction.
-            size_t j = i;
-            while (j < last && rows[j].path.size() > depth + 1 && rows[j].path[depth] == key)
-                j++;
-            s += object(depth + 1, i, j);
-        }
-        return s + "}";
-    }
-};
+using modeldoc::Doc;
 
 static void header(Doc& d, const std::string& vehicle, const std::string& name, const std::string& templ) {
-    d.vehicle = vehicle;
-    d.name = name;
-    d.s("Name", name);
-    d.s("Type", "Tire");
-    d.s("Template", templ);
+    modeldoc::header(d, vehicle, name, "Tire", templ);
 }
 
 // Initialize a tire on a bare rim so that its Set*Params runs.

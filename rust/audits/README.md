@@ -184,9 +184,13 @@ test evidence can still have an implementation.
 | [Copter.h](Copter.h.tsv) | 32 | 9 | 11 | 9 |
 | [Little_Hexy.h](Little_Hexy.h.tsv) | 14 | 4 | 4 | 4 |
 | [Turtlebot.h](Turtlebot.h.tsv) | 77 | 26 | 26 | 26 |
+| [CityBus_AutomaticTransmissionSimpleMap.h](CityBus_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 0 |
+| [CityBus_EngineSimpleMap.h](CityBus_EngineSimpleMap.h.tsv) | 3 | 0 | 0 | 0 |
 | [CityBus_Pac02Tire.h](CityBus_Pac02Tire.h.tsv) | 8 | 3 | 3 | 3 |
 | [CityBus_RigidTire.h](CityBus_RigidTire.h.tsv) | 6 | 0 | 0 | 0 |
 | [CityBus_TMeasyTire.h](CityBus_TMeasyTire.h.tsv) | 9 | 4 | 4 | 4 |
+| [HMMWV_AutomaticTransmissionSimpleMap.h](HMMWV_AutomaticTransmissionSimpleMap.h.tsv) | 4 | 0 | 0 | 0 |
+| [HMMWV_EngineSimpleMap.h](HMMWV_EngineSimpleMap.h.tsv) | 3 | 0 | 0 | 0 |
 | [HMMWV_FialaTire.h](HMMWV_FialaTire.h.tsv) | 10 | 3 | 3 | 3 |
 | [HMMWV_Pac02Tire.h](HMMWV_Pac02Tire.h.tsv) | 8 | 3 | 3 | 3 |
 | [HMMWV_Pac89Tire.h](HMMWV_Pac89Tire.h.tsv) | 10 | 3 | 3 | 3 |
@@ -199,6 +203,8 @@ test evidence can still have an implementation.
 | [M113_SimpleDriveline.h](M113_SimpleDriveline.h.tsv) | 3 | 1 | 1 | 1 |
 | [M113_AutomaticTransmissionSimpleMap.h](M113_AutomaticTransmissionSimpleMap.h.tsv) | 4 | 1 | 1 | 1 |
 | [M113_EngineSimple.h](M113_EngineSimple.h.tsv) | 5 | 1 | 1 | 1 |
+| [Sedan_AutomaticTransmissionSimpleMap.h](Sedan_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 0 |
+| [Sedan_EngineSimpleMap.h](Sedan_EngineSimpleMap.h.tsv) | 3 | 0 | 0 | 0 |
 | [Sedan_Pac02Tire.h](Sedan_Pac02Tire.h.tsv) | 8 | 3 | 3 | 3 |
 | [Sedan_RigidTire.h](Sedan_RigidTire.h.tsv) | 6 | 0 | 0 | 0 |
 | [Sedan_TMeasyTire.h](Sedan_TMeasyTire.h.tsv) | 9 | 4 | 4 | 4 |
@@ -335,7 +341,7 @@ test evidence can still have an implementation.
 | [Pac89Tire.h](Pac89Tire.h.tsv) | 9 | 2 | 2 | 2 |
 | [RigidTire.h](RigidTire.h.tsv) | 7 | 2 | 2 | 2 |
 | [TMsimpleTire.h](TMsimpleTire.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 7857 | 1964 | 2176 | 1968 |
+| **All reviewed declarations** | 7876 | 1964 | 2176 | 1968 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

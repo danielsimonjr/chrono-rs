@@ -183,7 +183,12 @@ fn model_tires_match_cpp() {
 
 #[test]
 fn every_description_is_read() {
-    for (_, class) in vehicle_models::classes() {
+    let tires = vehicle_models::classes()
+        .into_iter()
+        .filter(|(_, class)| class.ends_with("Tire"))
+        .collect::<Vec<_>>();
+    assert_eq!(tires.len(), 13);
+    for (_, class) in tires {
         let text = vehicle_models::json(class).unwrap();
         let ok = if text.contains("\"Template\":\"RigidTire\"") {
             chrono_rs::wheel::RigidTire::from_json(&text, |_| None).is_some()

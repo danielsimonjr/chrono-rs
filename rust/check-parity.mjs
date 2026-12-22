@@ -542,6 +542,12 @@ for (const path of [
     "src/chrono_models/vehicle/citybus/CityBus_TMeasyTire.h",
     "src/chrono_models/vehicle/citybus/CityBus_Pac02Tire.h",
     "src/chrono_models/vehicle/citybus/CityBus_RigidTire.h",
+    "src/chrono_models/vehicle/hmmwv/powertrain/HMMWV_EngineSimpleMap.h",
+    "src/chrono_models/vehicle/hmmwv/powertrain/HMMWV_AutomaticTransmissionSimpleMap.h",
+    "src/chrono_models/vehicle/sedan/Sedan_EngineSimpleMap.h",
+    "src/chrono_models/vehicle/sedan/Sedan_AutomaticTransmissionSimpleMap.h",
+    "src/chrono_models/vehicle/citybus/CityBus_EngineSimpleMap.h",
+    "src/chrono_models/vehicle/citybus/CityBus_AutomaticTransmissionSimpleMap.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));

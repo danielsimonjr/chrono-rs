@@ -17790,10 +17790,11 @@ export async function createDataPaths(source, {readText, createDirectory} = {}) 
 }
 
 // Descriptions of the chrono_models/vehicle classes (HMMWV, Sedan and CityBus
-// tires), read from the compiled C++ classes, in the JSON schema of their
-// template. classes() lists { vehicle, name }; json(name) returns the text for
-// addWheel, fitTMeasy, addHandlingWheel or addRigidWheel; tir(file) returns the
-// TIR file that a Pac02 description names. Unknown names throw a RangeError.
+// tires, engines and transmissions), read from the compiled C++ classes, in the
+// JSON schema of their template. classes() lists { vehicle, name }; json(name)
+// returns the text for addWheel, fitTMeasy, addHandlingWheel, addRigidWheel or
+// createPowertrain; tir(file) returns the TIR file that a Pac02 description
+// names. Unknown names throw a RangeError.
 export async function createVehicleModels(source) {
     const wasm = await instantiate(source);
     check(typeof wasm.vehicle_model_get === "function");
