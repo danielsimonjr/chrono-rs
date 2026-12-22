@@ -49,7 +49,7 @@ impl std::fmt::Display for StepFailure {
                 write!(f, "solver row {row} is not valid")
             }
             Self::Solver(SolveError::SingularConstraint(row)) => {
-                write!(f, "solver row {row} moves no body")
+                write!(f, "solver row {row} has no positive effective mass")
             }
             Self::Solver(SolveError::NumericalOverflow) => {
                 f.write_str("the solver exceeded the range of numbers")

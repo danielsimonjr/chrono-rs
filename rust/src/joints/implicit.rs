@@ -5,7 +5,9 @@
 //! The solution is the one of a direct solver of Chrono (ChSolverSparseLU, ChSolverSparseQR) and, with contacts, of
 //! ChSolverADMM. The other solvers of Chrono refuse a system with `K` or `R`. A sparse LU factorization of `H` gives each row
 //! its response column `H⁻¹ Jᵀ`, which is `Eq` of ChConstraint. The bilateral rows then leave the system by a direct solution.
-//! Only limits, bounded rows and contacts remain for the solver of the world, with columns that contain the joints.
+//! Only limits, bounded rows and contacts remain for the solver of the world, with columns that contain the joints. When the
+//! joints hold the direction of such a row, no impulse of the row changes the motion: the row keeps its residual without a
+//! Jacobian and stays without load, or the joints violate it and the full system decides.
 use crate::{dense::solve_general, linear::CsrMatrix, loads::ImplicitTerms, solver::Constraint};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,6 +15,8 @@ use std::collections::{BTreeMap, BTreeSet};
 const MAX_ROWS: usize = 512;
 /// Accepted velocity residual of an eliminated row, as for the contact solution of the step.
 const RESIDUAL: f64 = 1e-7;
+/// A Schur diagonal below this multiple of its estimated error counts as zero: the eliminated rows hold that direction.
+const NOISE: f64 = 16.;
 
 /// Velocity per unit impulse of a row, as (degree of freedom, value).
 type Column = Vec<(usize, f64)>;
@@ -253,34 +257,50 @@ impl Reduced {
             }
         }
         let mut rows: Vec<_> = kept.iter().map(|&i| constraints[i].clone()).collect();
-        let mut touched = vec![false; free.len()];
+        // Sum of the magnitudes that make each entry of `work`.
+        let mut size = vec![0.; free.len()];
         for (j, (&at, column)) in coupled.iter().zip(&other).enumerate() {
             let i = kept[at];
             let mut used = Vec::new();
             let mut add = |column: &Column, factor: f64| {
                 for &(k, x) in column {
-                    if !touched[k] {
-                        touched[k] = true;
+                    if size[k] == 0. {
                         used.push(k);
                     }
                     work[k] += factor * x;
+                    // The smallest number marks an entry with a term of zero.
+                    size[k] += (factor * x).abs() + f64::MIN_POSITIVE;
                 }
             };
             add(column, 1.);
             let factors = gain.iter().skip(j + 1).step_by(m);
-            for (column, &factor) in own.iter().zip(factors) {
+            for (column, &factor) in own.iter().zip(factors.clone()) {
                 if factor != 0. {
                     add(column, factor);
                 }
             }
             let diagonal = product(i, &work);
+            // Rounding of the sum, and the error of the solution that the removed rows show.
+            let jacobian = constraints[i].jacobian().iter();
+            let rounding: f64 = jacobian.map(|&(k, x)| x.abs() * size[k]).sum();
+            let error: f64 = removed
+                .iter()
+                .zip(factors)
+                .map(|(&i, &x)| (x * (product(i, &work) + constraints[i].compliance * x)).abs())
+                .sum();
+            let noise = NOISE * (f64::EPSILON * rounding + error);
             used.sort_unstable();
             let sparse = used.iter().map(|&k| (k, work[k]));
             let sparse = sparse.filter(|&(_, x)| x != 0.).collect();
             for k in used {
-                (work[k], touched[k]) = (0., false);
+                (work[k], size[k]) = (0., 0.);
             }
-            rows[at].set_response(sparse, diagonal);
+            if diagonal + constraints[i].compliance > noise || diagonal < -noise {
+                rows[at].set_response(sparse, diagonal);
+            } else {
+                let residual = constraints[i].residual(&velocity, 0.).ok()?;
+                rows[at] = constraints[i].held(residual, rounding, RESIDUAL)?;
+            }
         }
         free.copy_from_slice(&velocity);
         Some(Self {
@@ -313,7 +333,7 @@ impl Reduced {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::solver::refine;
+    use crate::solver::{coulomb, refine, Bb, Psor};
 
     const NO_TERMS: ImplicitTerms = ImplicitTerms {
         matrix: [[0.; 12]; 12],
@@ -422,6 +442,289 @@ mod tests {
             0.01,
         );
         assert_eq!(result.err(), Some(StepFailure::SingularSystem));
+    }
+
+    // Uniform numbers in [-1, 1).
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> f64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 >> 11) as f64 / (1_u64 << 52) as f64 - 1.
+        }
+    }
+
+    struct Problem {
+        inverse: Vec<f64>,
+        free: Vec<f64>,
+        stiffness: Stiffness,
+        rows: Vec<Constraint>,
+        scalar: usize,
+        friction: Vec<[f64; 3]>,
+    }
+
+    // Four bodies, the first one fixed. Three bushings with unsymmetric matrices, two of them on one pair.
+    fn random_problem(
+        rng: &mut Rng,
+        stiff: f64,
+        contacts: usize,
+        spread: f64,
+        extra: bool,
+    ) -> Problem {
+        const BODIES: usize = 4;
+        let fixed = |id: usize| id == 0;
+        let (mut inverse, mut free) = (Vec::new(), Vec::new());
+        for id in 0..BODIES {
+            for _ in 0..6 {
+                let (m, v) = (10_f64.powf(spread * rng.next()), 2. * rng.next());
+                inverse.push(if fixed(id) { 0. } else { m });
+                free.push(if fixed(id) { 0. } else { v });
+            }
+        }
+        let mut stiffness = Stiffness::default();
+        for ids in [[0, 1], [1, 2], [2, 1]] {
+            let mut g = [[0.; 12]; 6];
+            g.iter_mut().flatten().for_each(|v| *v = rng.next());
+            let mut d = [[0.; 6]; 6];
+            for (i, row) in d.iter_mut().enumerate() {
+                for (j, v) in row.iter_mut().enumerate() {
+                    *v = stiff
+                        * if i == j {
+                            1.5 + rng.next()
+                        } else {
+                            0.15 * rng.next()
+                        };
+                }
+            }
+            let mut terms = NO_TERMS;
+            for i in 0..12 {
+                for j in 0..12 {
+                    for k in 0..6 {
+                        for l in 0..6 {
+                            terms.matrix[i][j] += g[k][i] * d[k][l] * g[l][j];
+                        }
+                    }
+                }
+            }
+            stiffness.add(ids, ids.map(fixed), &terms);
+        }
+        let row = |rng: &mut Rng| -> Vec<(usize, f64)> {
+            let a = 1 + ((rng.next() + 1.) * 1.5) as usize % 3;
+            let b = (a + 1 + ((rng.next() + 1.) * 1.5) as usize % 3) % BODIES;
+            (0..12)
+                .map(|k| (6 * [a, b][k / 6] + k % 6, rng.next()))
+                .collect()
+        };
+        let mut rows = Vec::new();
+        for i in 0..10 {
+            let (jac, bias) = (row(rng), rng.next());
+            rows.push(match i {
+                1 | 4 | 8 => Constraint::unilateral(jac, bias),
+                2 | 6 => {
+                    let limit = 0.2 + 0.2 * rng.next();
+                    Constraint::bounded(jac, bias, -limit, limit)
+                }
+                _ => Constraint::bilateral(jac, bias),
+            });
+        }
+        rows[3].compliance = 0.1;
+        // Rows in directions that the bilateral rows 0 and 5 hold: a sum of the two with the residual `rest`.
+        let held = |rng: &mut Rng, rest: f64, rows: &[Constraint]| {
+            let mut jac = vec![0.; 6 * BODIES];
+            let mut bias = rest;
+            for i in [0, 5] {
+                let weight = 1. + rng.next();
+                bias += weight * rows[i].bias;
+                for &(k, x) in rows[i].jacobian() {
+                    jac[k] += weight * x;
+                }
+            }
+            (jac.into_iter().enumerate().collect::<Vec<_>>(), bias)
+        };
+        if extra {
+            for (k, rest) in [0., 0.5, 0., 0.7, -0.7, -0.5].into_iter().enumerate() {
+                let (jac, bias) = held(rng, rest, &rows);
+                rows.push(match k {
+                    0 | 1 => Constraint::unilateral(jac, bias),
+                    5 => Constraint::bounded(jac, bias, f64::NEG_INFINITY, 0.),
+                    _ => Constraint::bounded(jac, bias, -0.3, 0.2),
+                });
+            }
+        }
+        let scalar = rows.len();
+        let mut friction = Vec::new();
+        for _ in 0..contacts {
+            rows.push(Constraint::unilateral(row(rng), rng.next()));
+            for _ in 0..2 {
+                rows.push(Constraint::bilateral(row(rng), 0.));
+            }
+            friction.push([0.5 + 0.4 * rng.next(), 0., 0.]);
+        }
+        if extra && contacts > 0 {
+            for rest in [0., 0.5] {
+                let (jac, bias) = held(rng, rest, &rows);
+                rows.push(Constraint::unilateral(jac, bias));
+                let (jac, bias) = held(rng, 0., &rows);
+                rows.push(Constraint::bilateral(jac, bias));
+                rows.push(Constraint::bilateral(row(rng), 0.));
+                friction.push([0.5, 0., 0.]);
+            }
+        }
+        Problem {
+            inverse,
+            free,
+            stiffness,
+            rows,
+            scalar,
+            friction,
+        }
+    }
+
+    // Largest violation of the momentum balance `M (v - v_free) + K v = Jᵀ λ` (as a velocity), of the scalar rows and of the
+    // contact rows with a friction disk.
+    fn violations(p: &Problem, rows: &[Constraint], v: &[f64]) -> [f64; 3] {
+        let mut balance: Vec<f64> = (0..v.len())
+            .map(|i| {
+                if p.inverse[i] == 0. {
+                    0.
+                } else {
+                    (v[i] - p.free[i]) / p.inverse[i]
+                }
+            })
+            .collect();
+        for (&(i, j), x) in &p.stiffness.entries {
+            balance[i] += x * v[j];
+        }
+        for row in rows {
+            for &(i, x) in row.jacobian() {
+                balance[i] -= x * row.lambda;
+            }
+        }
+        let momentum = balance.iter().zip(&p.inverse).map(|(b, m)| (b * m).abs());
+        let mut worst = [momentum.fold(0., f64::max), 0., 0.];
+        for (row, original) in rows[..p.scalar].iter().zip(&p.rows) {
+            let r = original.residual(v, row.lambda).unwrap();
+            let (lower, upper) = (
+                original.project(f64::NEG_INFINITY),
+                original.project(f64::INFINITY),
+            );
+            assert!(row.lambda >= lower && row.lambda <= upper);
+            let e = if row.lambda == lower && row.lambda < upper {
+                (-r).max(0.)
+            } else if row.lambda == upper {
+                r.max(0.)
+            } else {
+                r.abs()
+            };
+            worst[1] = f64::max(worst[1], e);
+        }
+        for (k, mu) in p.friction.iter().enumerate() {
+            let at = p.scalar + 3 * k;
+            let l = [0, 1, 2].map(|i| rows[at + i].lambda);
+            let r = [0, 1, 2].map(|i| p.rows[at + i].residual(v, 0.).unwrap());
+            assert!(l[0] >= 0.);
+            let normal = if l[0] > 0. {
+                r[0].abs()
+            } else {
+                (-r[0]).max(0.)
+            };
+            let (size, slip) = (l[1].hypot(l[2]), r[1].hypot(r[2]));
+            assert!(size <= mu[0] * l[0] * (1. + 1e-12) + 1e-14, "{l:?} {mu:?}");
+            // Slip opposes a saturated impulse. A smaller impulse stops the slip.
+            let slide = if size < mu[0] * l[0] * (1. - 1e-9) {
+                slip
+            } else {
+                (r[1] * l[1] + r[2] * l[2] + slip * size).abs() / size.max(1e-300)
+            };
+            worst[2] = f64::max(worst[2], normal.max(if l[0] > 0. { slide } else { 0. }));
+        }
+        worst
+    }
+
+    /// Stiffness, spread of the masses in powers of ten, and the limit for the momentum balance.
+    const SYSTEMS: [(f64, f64, f64); 4] = [
+        (0.1, 1., 1e-11),
+        (10., 1., 1e-10),
+        (1e4, 1., 1e-7),
+        (1e4, 3., 1e-5),
+    ];
+
+    #[test]
+    fn random_systems_satisfy_the_equations_of_motion() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        for (stiff, spread, limit) in SYSTEMS {
+            for (extra, contacts, sweeps) in [
+                (false, 0, true),
+                (false, 4, true),
+                (true, 0, true),
+                (true, 0, false),
+                (true, 4, true),
+            ] {
+                let mut solved = 0;
+                for _ in 0..40 {
+                    let p = random_problem(&mut rng, stiff, contacts, spread, extra);
+                    let (mut free, mut rows) = (p.free.clone(), p.rows.clone());
+                    let mut reduced = p
+                        .stiffness
+                        .reduce(&p.inverse, &mut free, &mut rows, p.scalar)
+                        .unwrap();
+                    assert_eq!(reduced.removed.len(), 5);
+                    // Exactly the rows on held directions lose their Jacobian.
+                    let held = reduced.rows.iter().filter(|r| r.jacobian().is_empty());
+                    let expected = if extra { 6 + contacts } else { 0 };
+                    assert_eq!(held.count(), expected, "{stiff} {spread}");
+                    let part = &mut reduced.rows;
+                    let solution = if contacts > 0 {
+                        let (at, mu) = (reduced.scalar, &p.friction);
+                        coulomb::solve_resistance(&p.inverse, &free, part, at, mu, 1e-9, 4096)
+                    } else if sweeps {
+                        let solver = Psor {
+                            tolerance: 1e-10,
+                            max_iterations: 768,
+                            ..Psor::default()
+                        };
+                        solver.solve(&p.inverse, &free, part)
+                    } else {
+                        Bb::default().solve(&p.inverse, &free, part)
+                    }
+                    .unwrap();
+                    let v = if solution.converged {
+                        solution.velocity
+                    } else if contacts == 0 {
+                        refine(&p.inverse, &free, part, 1e-10).unwrap()
+                    } else {
+                        // The sweeps can need more iterations for a stiff contact.
+                        continue;
+                    };
+                    solved += 1;
+                    reduced.finish(&mut rows);
+                    let [balance, scalar, contact] = violations(&p, &rows, &v);
+                    assert!(balance <= limit, "{stiff} {spread}: {balance:e}");
+                    assert!(scalar <= 1e-9 && contact <= 2e-9, "{scalar:e} {contact:e}");
+                }
+                assert!(solved >= 10, "{stiff} {spread} {contacts}: {solved}");
+            }
+        }
+    }
+
+    /// A bilateral row holds the direction of a one-sided row that has a residual of the wrong sign. No direct solution exists,
+    /// so the full system stays, and its refinement finds no velocity.
+    #[test]
+    fn a_violated_row_on_a_held_direction_has_no_solution() {
+        for (sign, lower, upper) in [(1., 0., f64::INFINITY), (-1., f64::NEG_INFINITY, 0.)] {
+            for (residual, solved) in [(0.1, true), (1e-9, true), (-1e-9, true), (-0.1, false)] {
+                let mut rows = [
+                    Constraint::bilateral(vec![(0, 1.)], 0.),
+                    Constraint::bounded(vec![(0, 1.)], sign * residual, lower, upper),
+                ];
+                let mut free = vec![1.; 12];
+                let reduced = coupled()
+                    .reduce(&[1.; 12], &mut free, &mut rows, 2)
+                    .unwrap();
+                assert_eq!(reduced.removed.is_empty(), !solved, "{sign} {residual}");
+            }
+        }
     }
 
     /// A hub with many bushings keeps sparse factors when it leaves the system last.
