@@ -1,0 +1,18 @@
+name	line	rust	js	evidence
+ChRigidTire(const std::string& name)	43	rust/src/wheel/rigid.rs RigidTire::from_json	addRigidWheel	rust/tests/tire_rigid_model.rs + rust/tests/tire_rigid_model.mjs — Parameter files.
+~ChRigidTire()	46	rust/src/wheel/rigid.rs drop	addRigidWheel	rust/tests/tire_rigid_model.rs + rust/tests/tire_rigid_model.mjs — Automatic cleanup.
+SetContactMesh(const std::string& mesh_file, double sweep_sphere_radius)	52	rust/src/wheel/rigid.rs RigidTire::from_json	addRigidWheel	rust/tests/tire_rigid.rs + rust/tests/tire_rigid.mjs — Mesh variants 2 and 3 of the replay.
+ReportTireForce(ChTerrain* terrain) const override	63	rust/src/wheel.rs System::wheel_state	wheelState	rust/tests/tire_rigid_model.rs + rust/tests/tire_rigid_model.mjs — Zero tire force: the contact solver makes the wheel load.
+ReportTireForceLocal(ChTerrain* terrain, ChCoordsys<>& tire_frame) const override	67	rust/src/wheel.rs System::wheel_state	wheelState	rust/tests/tire_rigid_model.rs + rust/tests/tire_rigid_model.mjs — Zero tire force: the contact solver makes the wheel load.
+AddVisualizationAssets(VisualizationType vis)	74	missing — render assets only	missing	missing — Visualization only; the Rust port has no render assets.
+RemoveVisualizationAssets()	77	missing — render assets only	missing	missing — Visualization only; the Rust port has no render assets.
+GetContactMesh() const	80	rust/src/wheel/rigid.rs RigidTire::from_json	addRigidWheel	rust/tests/tire_rigid_model.rs + rust/tests/tire_rigid_model.mjs — The mesh is returned with the tire.
+GetMeshVertexStates(std::vector<ChVector3d>& pos, std::vector<ChVector3d>& vel)	84	missing	missing	missing — Vertex positions and velocities of the mesh are not exported.
+CreateContactMaterial(ChContactMethod contact_method)	90	rust/src/wheel/rigid.rs RigidTire::from_json	addRigidWheel	rust/tests/tire_rigid_model.rs + rust/tests/tire_rigid_model.mjs — Material of the cylinder and of the mesh.
+InitializeInertiaProperties()	94	rust/src/wheel.rs System::add_rigid_wheel	addRigidWheel	rust/tests/tire_rigid.rs + rust/tests/tire_rigid.mjs — Mass and inertia rows.
+UpdateInertiaProperties()	95	missing	missing	missing — Updates a reference frame of the part for output.
+GetAddedMass() const override final	97	rust/src/wheel.rs System::add_rigid_wheel	addRigidWheel	rust/tests/tire_rigid.rs + rust/tests/tire_rigid.mjs — Mass rows.
+GetAddedInertia() const override final	98	rust/src/wheel.rs System::add_rigid_wheel	addRigidWheel	rust/tests/tire_rigid.rs + rust/tests/tire_rigid.mjs — Inertia rows.
+GetTireForce() const override final	104	rust/src/wheel.rs System::wheel_state	wheelState	rust/tests/tire_rigid_model.rs + rust/tests/tire_rigid_model.mjs — Zero tire force.
+Initialize(std::shared_ptr<ChWheel> wheel)	107	rust/src/wheel.rs System::add_rigid_wheel	addRigidWheel	rust/tests/tire_rigid.rs + rust/tests/tire_rigid.mjs — Shape, material and offset of the cylinder and mesh.
+Synchronize(double time, const ChTerrain& terrain)	110	missing	missing	missing — Slip kinematics of a rigid tire are not reported.

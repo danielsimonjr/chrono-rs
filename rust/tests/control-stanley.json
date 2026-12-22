@@ -1,0 +1,5 @@
+{
+  "Gains": { "Kp": 0.9, "Ki": 0.04, "Kd": 0.15 },
+  "Lookahead Distance": 4.5,
+  "Dead Zone": 0.2
+}
