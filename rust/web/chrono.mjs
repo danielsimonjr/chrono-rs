@@ -1253,6 +1253,23 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         }
         return [p, q];
     }
+    // ChSprocketDoublePin parameters: "m113" or the named fields, in metres.
+    function doublePinSprocketValues(sprocket) {
+        if (sprocket === "m113") return [10, 0.2715, 0.0223, 0.2371, 0.0464, 0.242, 0.02];
+        check(sprocket && typeof sprocket === "object");
+        const { teeth, outerRadius, arcRadius, arcCenterHeight, arcCenterOffset, assemblyRadius,
+            backlash, ...unknown } = sprocket;
+        check(!Object.keys(unknown).length);
+        return [teeth, outerRadius, arcRadius, arcCenterHeight, arcCenterOffset, assemblyRadius, backlash];
+    }
+    // ChTrackShoeDoublePin contact geometry: "m113" (one connector) or the named fields.
+    function doublePinShoeValues(shoe) {
+        if (shoe === "m113") return [0, 0.2781, 0.054, 0.02, 0.045, 0, 0.0375];
+        check(shoe && typeof shoe === "object");
+        const { topology, width, connectorLength, connectorRadius, guidePin, ...unknown } = shoe;
+        check(!Object.keys(unknown).length && (topology === "oneConnector" || topology === "twoConnectors"));
+        return [topology === "oneConnector" ? 0 : 1, width, connectorLength, connectorRadius, ...vector(guidePin)];
+    }
     function contactInput(first, second, third, a, b) {
         writeVectors(wasm, wasm.mesh_values, vector(first), vector(second), vector(third),
             ...manifoldPose(a), ...manifoldPose(b));
@@ -1662,6 +1679,164 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 const points = Array.from({ length: 4 }, (_, k) => data.slice(j + k * 2, j + k * 2 + 2));
                 return { points, center: data.slice(j + 8, j + 10), radius: data[j + 10],
                     angles: data.slice(j + 11, j + 13) };
+            });
+        },
+        // Read-only double-pin track layout. "left" and "right" select the M113
+        // one-connector tracks. A custom spec names count, topology
+        // ("oneConnector" or "twoConnectors"), teeth, sprocketRadius (assembly
+        // radius), idlerRadius, wheelRadius, shoeLength, connectorLength, width,
+        // height, sprocket, idler and roadWheels. Each shoe has the poses of its
+        // shoe and connector bodies and four pin locations. A positive
+        // missingDistance signals an open, undersized chain. A one-connector
+        // shoe repeats its connector as connectorRight.
+        doublePinTrack(spec) {
+            const model = spec === "left" ? 1 : spec === "right" ? 2 : 0;
+            if (!model) {
+                check(spec && typeof spec === "object");
+                const { count, topology, teeth, sprocketRadius, idlerRadius, wheelRadius, shoeLength,
+                    connectorLength, width, height, sprocket, idler, roadWheels, ...unknown } = spec;
+                check(!Object.keys(unknown).length && Array.isArray(roadWheels)
+                    && roadWheels.length >= 1 && roadWheels.length <= 4096
+                    && (topology === "oneConnector" || topology === "twoConnectors"));
+                writeVectors(wasm, wasm.mesh_values,
+                    [count, topology === "oneConnector" ? 0 : 1, teeth, sprocketRadius, idlerRadius,
+                        wheelRadius, shoeLength, connectorLength, width, height],
+                    vector(sprocket), vector(idler), ...Array.from(roadWheels, vector));
+            }
+            const data = Array.from(geometryResult(wasm, wasm.track_double_pin(model)));
+            const count = (data.length - 3) / 33;
+            check(Number.isInteger(count) && count > 0);
+            const body = j => ({ position: data.slice(j, j + 3), orientation: data.slice(j + 3, j + 7) });
+            const shoes = Array.from({ length: count }, (_, i) => {
+                const j = 3 + i * 33;
+                return { shoe: body(j), connectorLeft: body(j + 7), connectorRight: body(j + 14),
+                    pins: { shoeLeft: data.slice(j + 21, j + 24), shoeRight: data.slice(j + 24, j + 27),
+                        nextLeft: data.slice(j + 27, j + 30), nextRight: data.slice(j + 30, j + 33) } };
+            });
+            return { ccw: Boolean(data[0]), missingDistance: data[1], closureError: data[2], shoes };
+        },
+        // Joint kinds of Connect for a shoe: [shoe to connector, connector to next shoe].
+        // Without bushing data, only a one-connector shoe is valid and its first shoe
+        // uses a spherical and a universal joint. Others use revolutes.
+        doublePinJoints(topology, bushings, index) {
+            check(topology === "oneConnector" || topology === "twoConnectors");
+            check(typeof bushings === "boolean" && Number.isInteger(index) && index >= 0 && index < 2 ** 32);
+            const code = wasm.track_double_pin_joints(topology === "oneConnector" ? 0 : 1, Number(bushings), index);
+            if (code === 0) return null;
+            const kinds = ["revolute", "spherical", "universal"];
+            return [kinds[Math.floor((code - 1) / 3)], kinds[(code - 1) % 3]];
+        },
+        // Trailing arm of a Chrono Rotational- or TranslationalDamperSuspension
+        // file placed on a chassis pose at a suspension location in the chassis
+        // frame. The arm frame has x along the chassis and wheel pins.
+        trackDamperSuspension(json, chassis, location) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            writeVectors(wasm, wasm.mesh_values, ...manifoldPose(chassis), vector(location));
+            const d = Array.from(geometryResult(wasm, wasm.track_damper_arm()));
+            check(d.length === 34);
+            const pose = j => ({ position: d.slice(j, j + 3), orientation: d.slice(j + 3, j + 7) });
+            const translational = d[0] === 1;
+            return { template: translational ? "TranslationalDamperSuspension" : "RotationalDamperSuspension",
+                arm: pose(1), chassisPin: d.slice(8, 11), wheelPin: d.slice(11, 14), joint: pose(14),
+                shock: translational ? { chassis: d.slice(21, 24), arm: d.slice(24, 27), length: d[27] } : null,
+                armMass: d[28], armInertia: d.slice(29, 32), restAngle: d[32], preload: d[33] };
+        },
+        // Torque of the torsional spring and the shock load (torque, or force for a
+        // translational shock) at a carrier angle and the rates of the angle and the
+        // shock length. N·m, N, rad and rad/s.
+        trackDamperLoads(json, angle, angleRate = 0, shockRate = 0) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            writeVectors(wasm, wasm.mesh_values, [angle, angleRate, shockRate]);
+            const [springTorque, shock] = geometryResult(wasm, wasm.track_damper_loads());
+            return { springTorque, shock };
+        },
+        // Carrier of a Chrono DistanceIdler or TranslationalIdler file placed on a
+        // chassis pose at an idler location in the chassis frame. The tensioner
+        // points are the arm and carrier points of a distance idler, and the chassis
+        // and carrier points of a translational idler.
+        trackIdler(json, chassis, location) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            writeVectors(wasm, wasm.mesh_values, ...manifoldPose(chassis), vector(location));
+            const d = Array.from(geometryResult(wasm, wasm.track_idler_pose()));
+            check(d.length === 32);
+            const pose = j => ({ position: d.slice(j, j + 3), orientation: d.slice(j + 3, j + 7) });
+            const distance = d[0] === 1;
+            return { template: distance ? "DistanceIdler" : "TranslationalIdler",
+                carrier: pose(1), wheel: d.slice(8, 11), joint: pose(11),
+                tensioner: { points: [d.slice(18, 21), d.slice(21, 24)], length: d[24],
+                    ...(distance ? { time: d[30], distance: d[31] } : { freeLength: d[30], preload: d[31] }) },
+                carrierMass: d[25], carrierInertia: d.slice(26, 29), pitchAngle: d[29] };
+        },
+        // Force of the spring tensioner of a translational idler at a length and a
+        // rate of length, in N, m and m/s. A positive force pushes the points apart.
+        trackIdlerTension(json, length, rate = 0) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            writeVectors(wasm, wasm.mesh_values, [length, rate]);
+            const [force] = geometryResult(wasm, wasm.track_idler_tension());
+            return force;
+        },
+        // Target distance in m of the linear actuator of a distance idler at time t
+        // in s, ramping linearly from the assembled distance to the final distance.
+        trackIdlerExtension(json, initial, t) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            writeVectors(wasm, wasm.mesh_values, [initial, t]);
+            const [distance] = geometryResult(wasm, wasm.track_idler_extension());
+            return distance;
+        },
+        // Track wheel of a Chrono DoubleTrackWheel or SingleTrackWheel file placed on
+        // a chassis pose at a wheel location in the chassis frame. The cylinders are
+        // the contact shapes in the world frame, with their axis along the local z axis
+        // of each pose.
+        trackWheel(json, chassis, location) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            writeVectors(wasm, wasm.mesh_values, ...manifoldPose(chassis), vector(location));
+            const d = Array.from(geometryResult(wasm, wasm.track_wheel()));
+            check(d.length >= 25 && d.length === 25 + 9 * d[24]);
+            const pose = j => ({ position: d.slice(j, j + 3), orientation: d.slice(j + 3, j + 7) });
+            return { template: d[0] === 1 ? "DoubleTrackWheel" : "SingleTrackWheel",
+                radius: d[1], width: d[2], gap: d[3], mass: d[4], inertia: d.slice(5, 8),
+                friction: d[8], restitution: d[9], wheel: pose(10), joint: pose(17),
+                cylinders: Array.from({ length: d[24] }, (_, n) =>
+                    ({ ...pose(25 + 9 * n), radius: d[32 + 9 * n], height: d[33 + 9 * n] })) };
+        },
+        // Seven pieces per tooth of a ChSprocketDoublePin gear outline, clockwise.
+        // An arc keeps the angles that Chrono stores, without wrapping.
+        doublePinSprocketProfile(sprocket = "m113") {
+            writeVectors(wasm, wasm.mesh_values, doublePinSprocketValues(sprocket));
+            const data = Array.from(geometryResult(wasm, wasm.track_double_pin_profile()));
+            check(data.length % 8 === 0);
+            return Array.from({ length: data.length / 8 }, (_, i) => {
+                const j = 8 * i;
+                return data[j] === 0
+                    ? { type: "segment", start: data.slice(j + 1, j + 4), end: data.slice(j + 4, j + 7) }
+                    : { type: "arc", origin: data.slice(j + 1, j + 4), radius: data[j + 4],
+                        angle1: data[j + 5], angle2: data[j + 6], counterclockwise: Boolean(data[j + 7]) };
+            });
+        },
+        // Raw SprocketDoublePinContactCB candidates in callback order. A is the gear.
+        // The right concave arc is tested between its true end points; Chrono's
+        // compiled callback never reports it (feature "arcRight"). bodies holds the
+        // poses of shoe, connectorLeft and, for two connectors, connectorRight.
+        doublePinSprocketContacts(sprocket, shoe, gear, bodies, lateral = true) {
+            check(typeof lateral === "boolean" && bodies && typeof bodies === "object");
+            const { shoe: shoeBody, connectorLeft, connectorRight = connectorLeft, ...unknown } = bodies;
+            check(!Object.keys(unknown).length);
+            writeVectors(wasm, wasm.mesh_values, doublePinSprocketValues(sprocket), doublePinShoeValues(shoe),
+                ...[gear, shoeBody, connectorLeft, connectorRight].flatMap(manifoldPose));
+            const data = Array.from(geometryResult(wasm, wasm.track_double_pin_contacts(lateral)));
+            check(data.length === 1 + 12 * data[0]);
+            const features = ["arcLeft", "arcRight", "segmentLeft", "segmentRight", "segmentBottom", "guidePin"];
+            return Array.from({ length: data[0] }, (_, i) => {
+                const j = 1 + 12 * i;
+                return { feature: features[data[j]], guide: data[j] === 5, depth: data[j + 1],
+                    effectiveRadius: data[j + 2], normal: data.slice(j + 3, j + 6),
+                    pointA: data.slice(j + 6, j + 9), pointB: data.slice(j + 9, j + 12) };
             });
         },
         // Local Z is the axis. Height spans the flat faces of a cylinder

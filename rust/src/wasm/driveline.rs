@@ -6,6 +6,7 @@ use super::{
     WORLD,
 };
 use crate::driveline::{self, track, ShaftDriveline, ShaftSpec, SimpleDriveline};
+use crate::line_path::Piece;
 use std::cell::RefCell;
 
 thread_local! {
@@ -322,6 +323,434 @@ pub extern "C" fn track_m113_contacts(lateral: u32) -> usize {
         }
         data.len()
     })
+}
+
+// Sprocket values: teeth, addendum radius, arc radius, arc centre height,
+// arc centre offset, assembly radius and lateral backlash.
+fn read_double_pin_sprocket(data: &[f64]) -> Option<track::DoublePinSprocket> {
+    let &[teeth, outer_radius, arc_radius, arc_center_height, arc_center_offset, assembly_radius, backlash] =
+        data
+    else {
+        return None;
+    };
+    let sprocket = track::DoublePinSprocket {
+        teeth: super::geometry::index(teeth)?,
+        outer_radius,
+        arc_radius,
+        arc_center_height,
+        arc_center_offset,
+        assembly_radius,
+        backlash,
+    };
+    sprocket.valid().then_some(sprocket)
+}
+
+/// Gear outline of a double-pin sprocket from seven sprocket values. Return
+/// eight numbers per piece: 0 and the end points of a segment, or 1, the arc
+/// origin, radius, two angles and the counterclockwise flag.
+#[no_mangle]
+pub extern "C" fn track_double_pin_profile() -> usize {
+    DATA.with_borrow_mut(|data| {
+        let Some(pieces) = read_double_pin_sprocket(data).and_then(|s| s.profile()) else {
+            return 0;
+        };
+        data.clear();
+        for piece in pieces {
+            match piece {
+                Piece::Segment { start, end } => {
+                    data.extend([0., start.x, start.y, start.z, end.x, end.y, end.z, 0.]);
+                }
+                Piece::Arc {
+                    origin,
+                    radius,
+                    angle1,
+                    angle2,
+                    counterclockwise,
+                } => {
+                    let p = origin.position;
+                    data.extend([1., p.x, p.y, p.z, radius, angle1, angle2]);
+                    data.push(f64::from(counterclockwise));
+                }
+            }
+        }
+        data.len()
+    })
+}
+
+/// Candidate contacts of one double-pin shoe with the gear. The input is
+/// seven sprocket values, the topology (0 one connector, 1 two connectors),
+/// shoe width, connector length, connector radius, the guide pin centre, and
+/// the gear, shoe and left and right connector poses. Return the hit count and
+/// 12 numbers per hit: feature, depth, effective radius, normal, points A and B.
+#[no_mangle]
+pub extern "C" fn track_double_pin_contacts(lateral: u32) -> usize {
+    DATA.with_borrow_mut(|data| {
+        let Some((sprocket, rest)) = data.split_at_checked(7) else {
+            return 0;
+        };
+        let Some(sprocket) = read_double_pin_sprocket(sprocket) else {
+            return 0;
+        };
+        let Some((&[topology, width, connector_length, connector_radius, px, py, pz], rest)) =
+            rest.split_first_chunk::<7>()
+        else {
+            return 0;
+        };
+        let ([gear, shoe, left, right], []) = rest.as_chunks::<7>() else {
+            return 0;
+        };
+        let topology = match topology {
+            0. => track::DoublePinTopology::OneConnector,
+            1. => track::DoublePinTopology::TwoConnectors,
+            _ => return 0,
+        };
+        let spec = track::DoublePinShoe {
+            topology,
+            width,
+            connector_length,
+            connector_radius,
+            guide_pin: crate::math::Vec3::new(px, py, pz),
+        };
+        let bodies = track::DoublePinBodies {
+            shoe: super::geometry::pose(*shoe),
+            connector_left: super::geometry::pose(*left),
+            connector_right: super::geometry::pose(*right),
+        };
+        if lateral > 1 {
+            return 0;
+        }
+        let Some(hits) =
+            sprocket.contacts(&spec, super::geometry::pose(*gear), &bodies, lateral != 0)
+        else {
+            return 0;
+        };
+        data.clear();
+        data.push(hits.len() as f64);
+        for hit in hits {
+            let c = hit.contact;
+            data.extend([hit.feature as u8 as f64, c.depth, c.effective_radius]);
+            for p in [c.normal, c.point_a, c.point_b] {
+                data.extend([p.x, p.y, p.z]);
+            }
+        }
+        data.len()
+    })
+}
+
+/// Place the trailing arm of a damper suspension. The text input is a Chrono
+/// Rotational- or TranslationalDamperSuspension file. The numbers are the
+/// chassis pose (xyz, wxyz) and the suspension location. Return 34 numbers: the
+/// translational flag, the arm pose, the chassis and wheel pins, the joint pose,
+/// the two shock points (zero when rotational), the shock length, the arm mass,
+/// the arm inertia, the rest angle and the preload.
+#[no_mangle]
+pub extern "C" fn track_damper_arm() -> usize {
+    let Some(s) = read_json(track::DamperSuspension::from_json) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        let &[x, y, z, w, i, j, k, lx, ly, lz] = data.as_slice() else {
+            return 0;
+        };
+        let Some(pose) = s.arm_pose(
+            super::geometry::pose([x, y, z, w, i, j, k]),
+            crate::math::Vec3::new(lx, ly, lz),
+        ) else {
+            return 0;
+        };
+        let translational = matches!(s.shock, track::Shock::Translational { .. });
+        data.clear();
+        data.push(f64::from(translational));
+        data.extend(super::geometry::fields(pose.arm));
+        for p in [pose.chassis_pin, pose.wheel_pin] {
+            data.extend([p.x, p.y, p.z]);
+        }
+        data.extend(super::geometry::fields(pose.joint));
+        for p in pose.shock.unwrap_or([crate::math::Vec3::ZERO; 2]) {
+            data.extend([p.x, p.y, p.z]);
+        }
+        let inertia = s.arm_inertia;
+        data.extend([
+            pose.shock_length(),
+            s.arm_mass,
+            inertia.x,
+            inertia.y,
+            inertia.z,
+            s.rest_angle,
+            s.preload,
+        ]);
+        data.len()
+    })
+}
+
+/// Spring torque and shock load of a damper suspension from the carrier angle,
+/// the angle rate and the shock length rate. Return the spring torque in N·m
+/// and the shock torque in N·m, or the shock force in N when translational.
+#[no_mangle]
+pub extern "C" fn track_damper_loads() -> usize {
+    let Some(s) = read_json(track::DamperSuspension::from_json) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        let &[angle, angle_rate, shock_rate] = data.as_slice() else {
+            return 0;
+        };
+        let loads = s.loads(angle, angle_rate, shock_rate);
+        data.clear();
+        data.extend([loads.spring_torque, loads.shock]);
+        data.len()
+    })
+}
+
+/// Place the carrier of an idler. The text input is a Chrono DistanceIdler or
+/// TranslationalIdler file. The numbers are the chassis pose (xyz, wxyz) and the
+/// idler location in the chassis frame. Return 32 numbers: the distance flag,
+/// the carrier pose, the wheel centre, the joint pose, the two tensioner end
+/// points, their separation, the carrier mass and inertia, the pitch angle, then
+/// the ramp time and final distance (distance idler) or the free length and
+/// preload (translational idler).
+#[no_mangle]
+pub extern "C" fn track_idler_pose() -> usize {
+    let Some(idler) = read_json(track::Idler::from_json) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        let &[x, y, z, w, i, j, k, lx, ly, lz] = data.as_slice() else {
+            return 0;
+        };
+        let Some(pose) = idler.carrier_pose(
+            super::geometry::pose([x, y, z, w, i, j, k]),
+            crate::math::Vec3::new(lx, ly, lz),
+        ) else {
+            return 0;
+        };
+        let (distance, a, b) = match idler.tensioner {
+            track::Tensioner::Distance { time, distance, .. } => (1., time, distance),
+            track::Tensioner::Spring {
+                free_length,
+                preload,
+                ..
+            } => (0., free_length, preload),
+        };
+        data.clear();
+        data.push(distance);
+        data.extend(super::geometry::fields(pose.carrier));
+        data.extend([pose.wheel.x, pose.wheel.y, pose.wheel.z]);
+        data.extend(super::geometry::fields(pose.joint));
+        for p in pose.tensioner {
+            data.extend([p.x, p.y, p.z]);
+        }
+        let inertia = idler.carrier_inertia;
+        data.extend([
+            pose.tensioner_length(),
+            idler.carrier_mass,
+            inertia.x,
+            inertia.y,
+            inertia.z,
+            idler.pitch_angle,
+            a,
+            b,
+        ]);
+        data.len()
+    })
+}
+
+/// Force of the spring tensioner of a translational idler. The numbers are the
+/// tensioner length in m and its rate in m/s. Return the force in N, or 0
+/// numbers for a distance idler.
+#[no_mangle]
+pub extern "C" fn track_idler_tension() -> usize {
+    let Some(idler) = read_json(track::Idler::from_json) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        let &[length, rate] = data.as_slice() else {
+            return 0;
+        };
+        let Some(force) = idler.tension(length, rate) else {
+            return 0;
+        };
+        data.clear();
+        data.push(force);
+        1
+    })
+}
+
+/// Target distance of the linear actuator of a distance idler. The numbers are
+/// the assembled distance in m and the time in s. Return the distance in m, or 0
+/// numbers for a translational idler.
+#[no_mangle]
+pub extern "C" fn track_idler_extension() -> usize {
+    let Some(idler) = read_json(track::Idler::from_json) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        let &[initial, time] = data.as_slice() else {
+            return 0;
+        };
+        let Some(distance) = idler.actuator_distance(initial, time) else {
+            return 0;
+        };
+        data.clear();
+        data.push(distance);
+        1
+    })
+}
+
+/// Place a track wheel. The text input is a Chrono DoubleTrackWheel or
+/// SingleTrackWheel file. The numbers are the chassis pose (xyz, wxyz) and the
+/// wheel location in the chassis frame. Return the double flag, radius, width,
+/// gap, mass, inertia (3), friction and restitution, the wheel pose (7), the
+/// joint pose (7), the cylinder count, then nine numbers per cylinder: the
+/// pose (7), radius and height, in the world frame.
+#[no_mangle]
+pub extern "C" fn track_wheel() -> usize {
+    let Some(wheel) = read_json(track::TrackWheel::from_json) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        let &[x, y, z, w, i, j, k, lx, ly, lz] = data.as_slice() else {
+            return 0;
+        };
+        let Some(pose) = wheel.pose(
+            super::geometry::pose([x, y, z, w, i, j, k]),
+            crate::math::Vec3::new(lx, ly, lz),
+        ) else {
+            return 0;
+        };
+        data.clear();
+        let inertia = wheel.inertia;
+        data.extend([
+            f64::from(wheel.double),
+            wheel.radius,
+            wheel.width,
+            wheel.gap,
+            wheel.mass,
+            inertia.x,
+            inertia.y,
+            inertia.z,
+            wheel.material.friction.unwrap_or(0.),
+            wheel.material.restitution.unwrap_or(0.),
+        ]);
+        data.extend(super::geometry::fields(pose.wheel));
+        data.extend(super::geometry::fields(pose.joint));
+        data.push(pose.cylinders.len() as f64);
+        for c in &pose.cylinders {
+            data.extend(super::geometry::fields(c.frame));
+            data.extend([c.radius, c.height]);
+        }
+        data.len()
+    })
+}
+
+// Custom double-pin assembly: shoe count, topology (0 one connector, 1 two),
+// teeth, sprocket assembly radius, idler radius, road wheel radius, shoe length,
+// connector length, shoe width and shoe height, then the sprocket, idler and
+// road wheel centres.
+fn read_double_pin(data: &[f64]) -> Option<track::DoublePinSpec> {
+    let [count, topology, teeth, assembly_radius, idler_radius, wheel_radius, shoe_length, connector_length, width, shoe_height, coords @ ..] =
+        data
+    else {
+        return None;
+    };
+    let (points, extra) = coords.as_chunks::<3>();
+    if !extra.is_empty() || !(3..=4098).contains(&points.len()) {
+        return None;
+    }
+    let xyz = |&[x, y, z]: &[f64; 3]| crate::math::Vec3::new(x, y, z);
+    let base = track::DoublePinSpec::m113(true);
+    Some(track::DoublePinSpec {
+        sprocket: xyz(&points[0]),
+        idler: xyz(&points[1]),
+        road_wheels: points[2..].iter().map(xyz).collect(),
+        gear: track::DoublePinSprocket {
+            teeth: super::geometry::index(*teeth)?,
+            assembly_radius: *assembly_radius,
+            ..base.gear
+        },
+        shoe: track::DoublePinShoe {
+            topology: match *topology {
+                0. => track::DoublePinTopology::OneConnector,
+                1. => track::DoublePinTopology::TwoConnectors,
+                _ => return None,
+            },
+            width: *width,
+            connector_length: *connector_length,
+            ..base.shoe
+        },
+        shoe_length: *shoe_length,
+        shoe_height: *shoe_height,
+        idler_radius: *idler_radius,
+        wheel_radius: *wheel_radius,
+        count: super::geometry::index(*count)?,
+    })
+}
+
+/// Assemble a double-pin track. Model 0 reads the custom values, 1 and 2 are the
+/// M113 left and right tracks. Return the layout as the counterclockwise flag,
+/// the missing distance, the closure error and then 33 numbers per shoe: the
+/// shoe, left connector and right connector poses (xyz and wxyz) and the four
+/// pin locations.
+#[no_mangle]
+pub extern "C" fn track_double_pin(model: u32) -> usize {
+    let spec = match model {
+        0 => DATA.with_borrow(|data| read_double_pin(data)),
+        1 | 2 => Some(track::DoublePinSpec::m113(model == 1)),
+        _ => None,
+    };
+    let Some((spec, layout)) = spec.and_then(|s| Some((s.clone(), s.assemble()?))) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([
+            f64::from(layout.ccw),
+            layout.missing_distance,
+            layout.closure_error(),
+        ]);
+        for frames in &layout.shoes {
+            for frame in [frames.shoe, frames.connector_left, frames.connector_right] {
+                let (p, q) = (frame.position, frame.rotation);
+                data.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+            }
+            let pins = spec.shoe.pins(spec.shoe_length, frames, layout.ccw);
+            for p in [
+                pins.shoe_left,
+                pins.shoe_right,
+                pins.next_left,
+                pins.next_right,
+            ] {
+                data.extend([p.x, p.y, p.z]);
+            }
+        }
+        data.len()
+    })
+}
+
+/// Kinds of the shoe-to-connector and connector-to-next-shoe joints of a
+/// double-pin shoe, for a topology (0 one connector, 1 two), bushing data
+/// and shoe index. Return 0 for an invalid combination, otherwise
+/// `1 + 3 * first + second` with 0 revolute, 1 spherical and 2 universal.
+#[no_mangle]
+pub extern "C" fn track_double_pin_joints(topology: u32, bushings: u32, index: u32) -> u32 {
+    let shoe = track::DoublePinShoe {
+        topology: match topology {
+            0 => track::DoublePinTopology::OneConnector,
+            1 => track::DoublePinTopology::TwoConnectors,
+            _ => return 0,
+        },
+        ..track::DoublePinShoe::M113
+    };
+    if bushings > 1 {
+        return 0;
+    }
+    let kind = |k: track::DoublePinJoint| match k {
+        track::DoublePinJoint::Revolute => 0,
+        track::DoublePinJoint::Spherical => 1,
+        track::DoublePinJoint::Universal => 2,
+    };
+    shoe.joints(bushings != 0, index as usize)
+        .map_or(0, |[a, b]| 1 + 3 * kind(a) + kind(b))
 }
 
 thread_local! {

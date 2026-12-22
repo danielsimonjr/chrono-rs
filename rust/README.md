@@ -3426,6 +3426,95 @@ and optional guide contacts. Each record includes the normal and both
 world witnesses. Positive signed gaps within the roller envelopes can
 appear. These queries leave the simulation unchanged.
 
+### Double-pin sprocket profile and contacts
+
+`driveline::track::DoublePinSprocket::M113` holds the seven numbers of a
+ChSprocketDoublePin gear: teeth, addendum radius, arc radius, arc center
+height, arc center offset, assembly radius and lateral backlash.
+`profile()` returns seven pieces per tooth as `line_path::Piece` values.
+`contacts(&shoe, gear, &bodies, lateral)` returns the candidates of
+SprocketDoublePinContactCB for one `DoublePinShoe`: the front and rear cap
+of each connector shape against the two concave arcs, the two flanks and
+the seat, then the guide pin. A one-connector shoe tests its single body
+twice, with the shapes offset by half the shoe width.
+
+In JavaScript call `world.doublePinSprocketProfile("m113")` and
+`world.doublePinSprocketContacts("m113", "m113", gear, { shoe,
+connectorLeft, connectorRight }, lateral = true)`. Pass an object with the
+same fields as the Rust types to describe another gear or shoe. Each hit
+names its `feature`.
+
+The compiled C++ never reports the right concave arc, because its call
+passes the arc center as an end point. The Rust query reports that arc
+and tags it `arcRight`. Remove those hits to obtain the compiled behavior.
+A cap center that lies exactly on a flank or seat segment divides by zero in
+Chrono, and the query returns nothing for it.
+
+### Double-pin track geometry
+
+Use `driveline::track::DoublePinSpec::m113(true).assemble()` for the left
+M113 double-pin chain and `false` for the right. In JavaScript call
+`world.doublePinTrack("left")` or `world.doublePinTrack("right")`, or pass
+an object with `count`, `topology`, `teeth`, `sprocketRadius`, `idlerRadius`,
+`wheelRadius`, `shoeLength`, `connectorLength`, `width`, `height`,
+`sprocket`, `idler` and `roadWheels`. Each shoe has the poses of its shoe
+body and connector bodies. A one-connector shoe places its single connector
+midway between the two connector locations. Each shoe also reports the four
+pin locations that Chrono's `Connect` joins. Check `missingDistance` and
+`closureError` before connecting the last shoe of a custom assembly.
+`world.doublePinJoints(topology, bushings, index)` returns the joint kinds.
+Without bushing data, the first one-connector shoe uses a spherical joint
+and a universal joint.
+
+Chrono lays a clockwise chain, with the idler ahead of the sprocket, by the
+same code. Its source says that case needs fixes, and the Rust layout
+reproduces it as compiled. Chrono also writes past its shoe list when fewer
+than one plus half the teeth of shoes exist, and the Rust call returns
+nothing for that count.
+
+### Track damper suspensions
+
+`driveline::track::DamperSuspension::from_json` reads a Chrono
+RotationalDamperSuspension or TranslationalDamperSuspension file: the trailing
+arm, the torsional spring with its free angle, preload and constant or curve
+data, and the shock as a rotational damper or a translational damper between
+two points. `arm_pose(chassis, location)` places the arm. Its x axis runs
+from the chassis pin to the wheel pin, and the joint frame has z along the
+suspension Y axis. `loads(angle, angle_rate, shock_rate)` returns the spring
+torque, including the optional spring damper of the translational type, and
+the shock torque or force.
+
+In JavaScript call `world.trackDamperSuspension(json, chassisPose, location)`
+and `world.trackDamperLoads(json, angle, angleRate, shockRate)`. A curve holds
+its end values outside its range. An arm of zero length, or along the suspension
+Y axis, has no direction, and the call fails where Chrono substitutes the X axis.
+The arm and joint are not solved here, so the carrier angle is an input.
+
+### Track idlers and wheels
+
+`driveline::track::Idler::from_json` reads a Chrono DistanceIdler or
+TranslationalIdler file. `carrier_pose(chassis, location)` places the carrier,
+the wheel centre, the joint frame and the two tensioner points. A distance
+idler turns on a revolute pin, and `actuator_distance(initial, t)` ramps the
+linear actuator from its assembled length to the final distance in the ramp
+time. A translational idler slides on a prismatic joint, pitched from the X
+axis, and `tension(length, rate)` gives `preload - k (length - free) - c rate`,
+or the table form. A file mixes a spring coefficient with damper curve data
+only as a pair of coefficients or a pair of tables, as Chrono reads it.
+
+`driveline::track::TrackWheel::from_json` reads a DoubleTrackWheel or
+SingleTrackWheel file. `pose(chassis, location)` returns the wheel frame, the
+joint frame and the contact cylinders in world axes. A single wheel has one
+cylinder of the full width. A double wheel has two cylinders of width
+`(width - gap) / 2` at `+-(width + gap) / 4`. A gap that is not below the
+width is rejected.
+
+In JavaScript call `world.trackIdler(json, chassisPose, location)`,
+`world.trackIdlerTension(json, length, rate)`,
+`world.trackIdlerExtension(json, initial, t)` and
+`world.trackWheel(json, chassisPose, location)`. The joints and the idler
+wheel file name are not solved or read.
+
 ### Wheel and track hub brakes
 
 Attach a simple brake to a revolute joint in a rigid world or the `world` of a shaft-coupled system. The hub axis follows the first body. The second body is the wheel or sprocket. For a wheel with optional locking, use
