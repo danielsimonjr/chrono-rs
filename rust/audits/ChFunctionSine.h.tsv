@@ -20,5 +20,5 @@ GetFrequency()	62	missing	missing	missing — The stateless law takes the freque
 GetAngularRate()	64	missing	missing	missing — The stateless law takes the frequency as an argument.
 GetPhase()	66	missing	missing	missing — The stateless law takes the phase as an argument.
 GetShift()	68	missing	missing	missing — The stateless law takes the shift as an argument.
-ArchiveOut(ChArchiveOut& archive_out)	71	rust/src/chrono_archive/functions/library.rs Law::payload	missing	rust/tests/archive_angle.rs + rust/tests/archive_angle.mjs — Writes m_ampl, m_phase, m_shift and m_angular_rate.
+ArchiveOut(ChArchiveOut& archive_out)	71	rust/src/chrono_archive/functions/library.rs Law::payload	missing	rust/tests/archive_angle.rs + rust/tests/archive_angle.mjs — Writes m_ampl, m_phase, m_shift and m_angular_rate. Indirect: no test names it; the class runs only through the ChFunctionSine object in rust/tests/archive-angle-2.json.
 ArchiveIn(ChArchiveIn& archive_in)	74	rust/src/chrono_archive/functions.rs Functions::read	missing	rust/tests/archive_angle.rs + rust/tests/archive_angle.mjs — Reads m_ampl, m_phase, m_shift and m_angular_rate.

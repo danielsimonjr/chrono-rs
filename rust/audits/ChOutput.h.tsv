@@ -2,7 +2,7 @@ name	line	rust	js	evidence
 class ChApi ChOutput	37	rust/src/exchange_output.rs AsciiOutput	writeOutputAscii	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — One text writer. HDF5 output is another lane and needs the native library.
 enum class Format	41	rust/src/exchange_output.rs format_name	missing	rust/src/exchange_output.rs — Format numbers 0 NONE, 1 ASCII, 2 HDF5 named by format_name; the YAML settings keep the name.
 enum class Mode	52	rust/src/exchange_output.rs Mode	writeOutputAscii mode	rust/tests/exchange_output.rs + rust/tests/exchange_output.mjs — FRAMES and SERIES both replayed.
-struct ChApi Settings	58	rust/src/mbs_yaml/utils.rs OutputSettings	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Parsed from the YAML model description.
+struct ChApi Settings	58	rust/src/mbs_yaml/utils.rs OutputSettings	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Parsed from the YAML model description. Indirect: no test names it; the class runs only through the data/yaml/mbs models that parser_mbs_yaml loads.
 Settings()	59	rust/src/mbs_yaml/utils.rs OutputSettings::default	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — NONE, FRAMES, 100 fps as in C++.
 Settings(const Settings& other)	60	rust/src/mbs_yaml/utils.rs OutputSettings Clone	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Derived copy.
 Settings(const YAML::Node& a)	62	rust/src/mbs_yaml/utils.rs OutputSettings::read	missing	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Unknown format is NONE, unknown mode is FRAMES. HDF5 is kept as a name.

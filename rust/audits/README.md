@@ -188,10 +188,10 @@ test evidence can still have an implementation.
 | [ChShaftsTorsionSpring.h](ChShaftsTorsionSpring.h.tsv) | 11 | 3 | 3 | 3 |
 | [ChSystem.h](ChSystem.h.tsv) | 51 | 0 | 0 | 0 |
 | [ChSystemSMC.h](ChSystemSMC.h.tsv) | 26 | 9 | 9 | 9 |
-| [ChArchive.h](ChArchive.h.tsv) | 189 | 115 | 120 | 114 |
+| [ChArchive.h](ChArchive.h.tsv) | 189 | 115 | 120 | 115 |
 | [ChArchiveASCII.h](ChArchiveASCII.h.tsv) | 22 | 22 | 22 | 22 |
 | [ChArchiveBinary.h](ChArchiveBinary.h.tsv) | 40 | 5 | 7 | 0 |
-| [ChArchiveJSON.h](ChArchiveJSON.h.tsv) | 43 | 6 | 6 | 5 |
+| [ChArchiveJSON.h](ChArchiveJSON.h.tsv) | 43 | 6 | 6 | 7 |
 | [ChArchiveUtils.h](ChArchiveUtils.h.tsv) | 50 | 45 | 45 | 45 |
 | [ChArchiveXML.h](ChArchiveXML.h.tsv) | 40 | 2 | 2 | 0 |
 | [ChObjectExplorer.h](ChObjectExplorer.h.tsv) | 33 | 31 | 33 | 31 |
@@ -225,7 +225,7 @@ test evidence can still have an implementation.
 | [ChTimestepperHHT.h](ChTimestepperHHT.h.tsv) | 13 | 1 | 1 | 1 |
 | [ChTimestepperImplicit.h](ChTimestepperImplicit.h.tsv) | 81 | 6 | 6 | 6 |
 | [ChBenchmark.h](ChBenchmark.h.tsv) | 25 | 25 | 25 | 25 |
-| [ChBodyGeometry.h](ChBodyGeometry.h.tsv) | 69 | 34 | 69 | 34 |
+| [ChBodyGeometry.h](ChBodyGeometry.h.tsv) | 69 | 34 | 69 | 36 |
 | [ChConstants.h](ChConstants.h.tsv) | 14 | 13 | 14 | 13 |
 | [ChControllers.h](ChControllers.h.tsv) | 10 | 1 | 3 | 1 |
 | [ChConvexHull.h](ChConvexHull.h.tsv) | 9 | 2 | 2 | 2 |
@@ -401,7 +401,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 9847 | 2873 | 3281 | 2924 |
+| **All reviewed declarations** | 9847 | 2873 | 3281 | 2929 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

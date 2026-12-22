@@ -100,7 +100,7 @@ ExternalPointersMap()	988	rust/src/chrono_archive/functions/library.rs FunctionL
 ExternalTags()	993	missing — no tag-based external IDs	missing	missing — no tag-based external IDs
 SetEmptyShallowContainers(bool mcut)	1004	missing — no shallow container option	missing	missing — no shallow container option
 SetUseGetTagAsID(bool mt)	1014	missing — object IDs are sequential, not GetTag values	missing	missing — object IDs are sequential, not GetTag values
-PutPointer(ChValue& val, bool& already_stored, size_t& obj_ID)	1021	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — The first occurrence gets _object_ID, later ones _reference_ID.
+PutPointer(ChValue& val, bool& already_stored, size_t& obj_ID)	1021	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — The first occurrence gets _object_ID, later ones _reference_ID. Indirect: no test names it; the class runs only through the _object_ID/_reference_ID entries of rust/tests/archive-frames.json.
 out(ChNameValue<bool> bVal)	1029	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Scalar writer of each format: JSON, XML and binary.
 out(ChNameValue<int> bVal)	1030	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Scalar writer of each format: JSON, XML and binary.
 out(ChNameValue<double> bVal)	1031	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Scalar writer of each format: JSON, XML and binary.
@@ -121,9 +121,9 @@ out(ChNameValue<FunGetSet<unsigned int>> bVal)	1049	missing	missing	missing — 
 out(ChNameValue<FunGetSet<const char*>> bVal)	1050	missing	missing	missing — not needed: no-op in the base archive
 out(ChNameValue<FunGetSet<unsigned long>> bVal)	1051	missing	missing	missing — not needed: no-op in the base archive
 out(ChNameValue<FunGetSet<unsigned long long>> bVal)	1052	missing	missing	missing — not needed: no-op in the base archive
-out(ChValue& bVal, bool tracked, size_t obj_ID)	1055	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — Tracked objects with _object_ID.
-out_ref(ChValue& bVal, bool already_inserted, size_t obj_ID, size_t ext_ID)	1058	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — _reference_ID and _external_ID.
-out_ref_sharedptr(ChValue& bVal_wrapped, std::shared_ptr<void> bVal_shptr_wrapper, bool already_inserted, size_t obj_ID, size_t ext_ID)	1062	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — Shared objects are written as references.
+out(ChValue& bVal, bool tracked, size_t obj_ID)	1055	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — Tracked objects with _object_ID. Indirect: no test names it; the class runs only through the _object_ID/_reference_ID entries of rust/tests/archive-frames.json.
+out_ref(ChValue& bVal, bool already_inserted, size_t obj_ID, size_t ext_ID)	1058	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — _reference_ID and _external_ID. Indirect: no test names it; the class runs only through the _object_ID/_reference_ID entries of rust/tests/archive-frames.json.
+out_ref_sharedptr(ChValue& bVal_wrapped, std::shared_ptr<void> bVal_shptr_wrapper, bool already_inserted, size_t obj_ID, size_t ext_ID)	1062	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — Shared objects are written as references. Indirect: no test names it; the class runs only through the _object_ID/_reference_ID entries of rust/tests/archive-frames.json.
 out_array_pre(ChValue& bVal, size_t msize)	1067	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Arrays.
 out_array_between(ChValue& bVal, size_t msize)	1068	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Arrays.
 out_array_end(ChValue& bVal, size_t msize)	1069	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Arrays.
@@ -136,8 +136,8 @@ out(ChNameValue<std::complex<T>> bVal)	1145	missing — no std::complex members 
 out(ChNameValue<std::unordered_map<T, Tv>> bVal)	1153	missing — no map members in the ported archives	missing	missing — no map members in the ported archives
 out(ChNameValue<std::unordered_set<T>> bVal)	1177	missing — no set members in the ported archives	missing	missing — no set members in the ported archives
 out(ChNameValue<std::map<T, Tv>> bVal)	1196	missing — no map members in the ported archives	missing	missing — no map members in the ported archives
-out(ChNameValue<std::shared_ptr<T>> bVal)	1217	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — Shared objects with identity.
-out(ChNameValue<T*> bVal)	1254	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — Raw pointers as references.
+out(ChNameValue<std::shared_ptr<T>> bVal)	1217	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — Shared objects with identity. Indirect: no test names it; the class runs only through the _object_ID/_reference_ID entries of rust/tests/archive-frames.json.
+out(ChNameValue<T*> bVal)	1254	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — Raw pointers as references. Indirect: no test names it; the class runs only through the _object_ID/_reference_ID entries of rust/tests/archive-frames.json.
 out(ChNameValue<T> bVal)	1289	rust/src/vehicle_json.rs Object::to_archive	writeMathArchive	rust/tests/archive_math.rs + rust/tests/archive_math.mjs — Objects by value.
 operator<<(ChNameValue<T> bVal)	1309	missing	missing	missing — not needed: per-class writers
 VersionWrite(int iv)	1315	rust/src/vehicle_json.rs Object::archive_version_zero	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — _version_ keys.
@@ -153,9 +153,9 @@ SharedPointersMap()	1390	missing	missing	missing — not needed: shared pointer 
 SetOnExternalConflictRebind(bool mset)	1396	missing — an ID conflict with a binding is rejected	missing	missing — an ID conflict with a binding is rejected
 GetCounterExternalConflictRebind()	1399	missing — an ID conflict with a binding is rejected	missing	missing — an ID conflict with a binding is rejected
 CanTolerateMissingTokens()	1403	missing — readers are strict	missing	missing — readers are strict
-TryTolerateMissingTokens(bool try_tolerate)	1408	missing — readers are strict	missing	rust/tests/archive_frames.rs — Missing members and lost references are rejected.
+TryTolerateMissingTokens(bool try_tolerate)	1408	missing — readers are strict	missing	missing — no Rust reader has a tolerate-missing-tokens mode and no test runs one.
 GetTolerateMissingTokens()	1411	missing — readers are strict	missing	missing — readers are strict
-PutNewPointer(void* object, size_t obj_ID)	1418	rust/src/vehicle_json.rs Object::parse_archive	loadSystemArchive	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — _object_ID registered for later references; repeated IDs are rejected.
+PutNewPointer(void* object, size_t obj_ID)	1418	rust/src/vehicle_json.rs Object::parse_archive	loadSystemArchive	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — _object_ID registered for later references; repeated IDs are rejected. Indirect: no test names it; the class runs only through the _object_ID/_reference_ID entries of rust/tests/archive-frames.json.
 in(ChNameValue<bool> bVal)	1431	rust/src/vehicle_json.rs Object::parse_archive	loadSystemArchive	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Scalar reader of each format.
 in(ChNameValue<int> bVal)	1432	rust/src/vehicle_json.rs Object::parse_archive	loadSystemArchive	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Scalar reader of each format.
 in(ChNameValue<double> bVal)	1433	rust/src/vehicle_json.rs Object::parse_archive	loadSystemArchive	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Scalar reader of each format.
@@ -180,8 +180,8 @@ in(ChNameValue<std::complex<T>> bVal)	1531	missing — no std::complex members i
 in(ChNameValue<std::unordered_map<T, Tv>> bVal)	1539	missing — no map members in the ported archives	missing	missing — no map members in the ported archives
 in(ChNameValue<std::unordered_set<T>> bVal)	1558	missing — no set members in the ported archives	missing	missing — no set members in the ported archives
 in(ChNameValue<std::map<T, Tv>> bVal)	1577	missing — no map members in the ported archives	missing	missing — no map members in the ported archives
-in(ChNameValue<std::shared_ptr<T>> bVal)	1596	rust/src/vehicle_json.rs Object::parse_archive	loadSystemArchive	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — Shared objects keep identity after reload.
-in(ChNameValue<T*> bVal)	1648	rust/src/vehicle_json.rs Object::parse_archive	loadSystemArchive	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — References.
+in(ChNameValue<std::shared_ptr<T>> bVal)	1596	rust/src/vehicle_json.rs Object::parse_archive	loadSystemArchive	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — Shared objects keep identity after reload. Indirect: no test names it; the class runs only through the _object_ID/_reference_ID entries of rust/tests/archive-frames.json.
+in(ChNameValue<T*> bVal)	1648	rust/src/vehicle_json.rs Object::parse_archive	loadSystemArchive	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — References. Indirect: no test names it; the class runs only through the _object_ID/_reference_ID entries of rust/tests/archive-frames.json.
 in(ChNameValue<T> bVal)	1659	rust/src/vehicle_json.rs Object::parse_archive	loadMathArchive	rust/tests/archive_math.rs + rust/tests/archive_math.mjs — Objects by value.
 operator>>(ChNameValue<T> bVal)	1668	missing	missing	missing — not needed: per-class readers
 VersionRead()	1674	rust/src/chrono_archive/factory.rs inspect_archive	missing	rust/tests/archive_settings.rs + rust/tests/archive_settings.mjs — Versions checked against the registry.
