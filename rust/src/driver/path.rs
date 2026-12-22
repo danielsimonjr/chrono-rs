@@ -12,10 +12,18 @@
 
 use crate::{curve::BezierCurve, math::Vec3};
 
+/// Largest knot count a generated path may have (about 75 MB of knots).
+/// Larger requests return `None` instead of exhausting memory.
+pub const MAX_PATH_KNOTS: usize = 1 << 20;
+
 /// Straight line from `start` to `end` with `num_intermediate` equally spaced
 /// interior knots (C++ `StraightLinePath`). The handles lie on the line, one
-/// tenth of a segment from their knot.
+/// tenth of a segment from their knot. At most [MAX_PATH_KNOTS] knots.
 pub fn straight_line_path(start: Vec3, end: Vec3, num_intermediate: u32) -> Option<BezierCurve> {
+    let count = usize::try_from(num_intermediate).ok()?.checked_add(2)?;
+    if count > MAX_PATH_KNOTS {
+        return None;
+    }
     let mut dir = end - start;
     let mut len = dir.norm();
     if !(len > 0.0 && len.is_finite()) {
@@ -24,7 +32,7 @@ pub fn straight_line_path(start: Vec3, end: Vec3, num_intermediate: u32) -> Opti
     dir /= len;
     len /= f64::from(num_intermediate) + 1.0;
     let offset = len / 10.0;
-    let mut knots = Vec::with_capacity(num_intermediate as usize + 2);
+    let mut knots = Vec::with_capacity(count);
     knots.push([start, start, start + dir * offset]);
     for i in 1..=num_intermediate {
         let s = f64::from(i) * len;
@@ -41,7 +49,8 @@ pub fn straight_line_path(start: Vec3, end: Vec3, num_intermediate: u32) -> Opti
 /// Straight run of length `run` along X, followed by `num_turns` full circles
 /// of radius `radius`, to the left (+Y) or to the right (C++ `CirclePath`).
 /// The circle is drawn with four cubic arcs per turn. A turn count of zero or
-/// less leaves only the straight run, as in the C++ loop.
+/// less leaves only the straight run, as in the C++ loop. At most
+/// [MAX_PATH_KNOTS] knots.
 pub fn circle_path(
     start: Vec3,
     radius: f64,
@@ -49,7 +58,9 @@ pub fn circle_path(
     left_turn: bool,
     num_turns: i32,
 ) -> Option<BezierCurve> {
-    if !(start.is_finite() && radius.is_finite() && run.is_finite()) {
+    let turns = usize::try_from(num_turns.max(0)).ok()?;
+    let count = turns.checked_mul(4)?.checked_add(2)?;
+    if !(start.is_finite() && radius.is_finite() && run.is_finite()) || count > MAX_PATH_KNOTS {
         return None;
     }
     let left = if left_turn { 1.0 } else { -1.0 };
@@ -67,8 +78,7 @@ pub fn circle_path(
     let p4 = start + v(run - radius, left * radius);
     let k4 = [p4, p4 + v(0.0, left * factor), p4 + v(0.0, -left * factor)];
 
-    let turns = num_turns.max(0) as usize;
-    let mut knots = Vec::with_capacity(4 * turns + 2);
+    let mut knots = Vec::with_capacity(count);
     knots.push(k0);
     for _ in 0..turns {
         knots.extend([k1, k2, k3, k4]);
@@ -131,6 +141,26 @@ mod tests {
         assert_eq!(
             circle_path(o, 10.0, 5.0, true, -3).unwrap().knots().len(),
             2
+        );
+        // Knot counts beyond MAX_PATH_KNOTS are rejected before allocating.
+        assert!(straight_line_path(o, Vec3::ZERO, u32::MAX).is_none());
+        assert!(circle_path(o, 1.0, 1.0, true, i32::MAX).is_none());
+        let limit = (MAX_PATH_KNOTS - 2) as u32;
+        assert!(straight_line_path(o, Vec3::ZERO, limit + 1).is_none());
+        assert!(circle_path(o, 1.0, 1.0, true, (limit / 4 + 1) as i32).is_none());
+        assert_eq!(
+            circle_path(o, 1.0, 1.0, true, (limit / 4) as i32)
+                .unwrap()
+                .knots()
+                .len(),
+            4 * (limit / 4) as usize + 2
+        );
+        assert_eq!(
+            straight_line_path(o, Vec3::ZERO, limit)
+                .unwrap()
+                .knots()
+                .len(),
+            MAX_PATH_KNOTS
         );
     }
 }

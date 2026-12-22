@@ -18,7 +18,7 @@ mod speed;
 pub use acc::{AccDriver, AdaptiveSpeedController};
 pub use ai::AiDriver;
 pub use human::{HumanDriver, HumanOutput};
-pub use path::{circle_path, double_lane_change_path, straight_line_path};
+pub use path::{circle_path, double_lane_change_path, straight_line_path, MAX_PATH_KNOTS};
 pub use speed::SpeedController;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

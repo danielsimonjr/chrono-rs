@@ -58,7 +58,7 @@ static const char* TEXTS[] = {
     "0 0 0.5 0\r\n1 0.5 1 0\r\n\r\n2 1 1 1\r\n",
     // 6 manual: an overflowing value stops the read.
     "0 0 0 0 0\n1 0 1 0 1\n2 0 1e999 0 0\n3 0 0 0 0\n",
-    // 7 automatic: a repeated time and an unsorted tail, read with sorted = true.
+    // 7 automatic: a repeated time, read with sorted = true.
     "0 0 0 0\n1 0.2 0.4 0\n1 0.6 0.8 0.2\n2 1 1 1\n",
     // 8 manual: an exponent without digits stops the read.
     "0 0 0 0 0\n1 0 1 0 1\n2 0 1e 0 0\n3 0 0 0 0\n",

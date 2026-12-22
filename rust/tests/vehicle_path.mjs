@@ -59,4 +59,8 @@ await assert.rejects(vehiclePath(module, "circle", { start: origin, radius: 1, r
 await assert.rejects(vehiclePath(module, "laneChange", { start: origin, ramp: 1, width: Infinity }), RangeError);
 await assert.rejects(vehiclePath(module, "laneChange", { start: origin, turns: 1 }), RangeError);
 await assert.rejects(vehiclePath(module, "spiral", { start: origin }), RangeError);
+// More than 2^20 knots is rejected before allocating.
+await assert.rejects(vehiclePath(module, "straight", { start: origin, end: [1, 0, 0], intermediate: 0x7fffffff }), RangeError);
+await assert.rejects(vehiclePath(module, "circle", { start: origin, radius: 1, run: 1, turns: 0x7fffffff }), RangeError);
+await assert.rejects(vehiclePath(module, "straight", { start: origin, end: [1, 0, 0], intermediate: 2 ** 20 - 1 }), RangeError);
 console.log(`vehicle-path: ${count} rows, largest error ${worst}`);

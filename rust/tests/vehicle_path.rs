@@ -79,4 +79,6 @@ fn degenerate_paths_are_rejected() {
     assert!(circle_path(Vec3::new(f64::INFINITY, 0.0, 0.0), 1.0, 1.0, true, 1).is_none());
     assert!(circle_path(o, 1.0, f64::NAN, true, 1).is_none());
     assert!(double_lane_change_path(o, f64::NAN, 1.0, 1.0, 1.0, true).is_none());
+    assert!(straight_line_path(o, Vec3::ZERO, u32::MAX).is_none());
+    assert!(circle_path(o, 1.0, 1.0, false, i32::MAX).is_none());
 }
