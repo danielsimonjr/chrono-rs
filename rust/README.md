@@ -2243,6 +2243,10 @@ planes, spheres and meshes see an f32 position in the frame of the box
 centre. With
 multi-step friction both copies of the shear history must fit in 64 MiB,
 which by the row size allows about 116,000 grains without boundaries.
+Through WebAssembly one call moves at most 16 MiB (the shear history, a
+batch or a readback), so that the Wasm memory stays below 96 MiB: up to
+87,381 grains without boundaries, 58,254 with multi-step friction and
+13,797 with 64 planes. A larger scene is refused before anything is packed.
 
 ### Matrix diagnostics and settings
 

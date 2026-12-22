@@ -1,7 +1,7 @@
 use super::geometry::{DATA, INPUT};
 use crate::{
     dem::{
-        device::{Batch, DeviceError, Setup},
+        device::{largest_transfer, Batch, DeviceError, Setup},
         Cone, Cylinder, Dem, Friction, Integrator, Material, Mesh, Plane, Sphere, MAX_MESH_FACES,
         MAX_MESH_VERTICES,
     },
@@ -642,12 +642,34 @@ fn refuse(error: DeviceError) -> i32 {
     -(len as i32)
 }
 
+// The largest block that one device call moves through the Wasm memory: the
+// setup contents, a packed batch or a readback. A call holds two copies of it
+// at most, f32 values and their bytes, and the allocator keeps a third free.
+// The largest scene that passes, 87,381 grains with the Chung integrator,
+// runs within 75 MiB of Wasm memory (rust/tests/dem_units.mjs). A larger scene
+// is refused from its counts, before anything is packed.
+const MAX_TRANSFER: usize = 16 << 20;
+
+fn transfer_fits(sim: &Dem) -> Result<(), DeviceError> {
+    if largest_transfer(sim) > MAX_TRANSFER {
+        return Err(DeviceError::Size(
+            "scene: one transfer exceeds 16 MiB of Wasm memory",
+        ));
+    }
+    // The scratch bytes of the previous call are no longer needed.
+    INPUT.with(|input| input.replace(Vec::new()));
+    Ok(())
+}
+
 // Check the solver for a GPU. Publish the values of the layout and leave the
 // mesh triangles and the shear history as f32 bytes in checkpoint_buffer.
 #[no_mangle]
 pub extern "C" fn dem_device_setup() -> i32 {
     SYSTEM.with_borrow(|s| {
         let Some(sim) = s else { return 0 };
+        if let Err(error) = transfer_fits(sim) {
+            return refuse(error);
+        }
         let setup = match Setup::new(sim) {
             Ok(setup) => setup,
             Err(error) => return refuse(error),
@@ -668,6 +690,9 @@ pub extern "C" fn dem_device_setup() -> i32 {
 pub extern "C" fn dem_device_begin(dt: f64, steps: usize) -> i32 {
     SYSTEM.with_borrow(|s| {
         let Some(sim) = s else { return 0 };
+        if let Err(error) = transfer_fits(sim) {
+            return refuse(error);
+        }
         let batch = match Batch::new(sim, dt, steps) {
             Ok(batch) => batch,
             Err(error) => return refuse(error),
@@ -692,7 +717,8 @@ pub extern "C" fn dem_device_finish() -> i32 {
     let Some(batch) = BATCH.with(|slot| slot.take()) else {
         return 0;
     };
-    let readback = INPUT.with_borrow(|bytes| f32_from_bytes(bytes));
+    // Free the bytes before the solver update allocates.
+    let readback = INPUT.with(|bytes| f32_from_bytes(&bytes.take()));
     SYSTEM.with_borrow_mut(|s| {
         let Some(sim) = s else { return 0 };
         match batch.finish(sim, &readback) {

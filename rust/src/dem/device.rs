@@ -171,6 +171,28 @@ pub struct Batch {
     cells: (Vec3, f64),
 }
 
+/// The largest block, in bytes, that one call of a driver moves between the
+/// host and the device for this solver: the setup contents (triangles and
+/// shear history), a batch of [MAX_STEPS] steps or a readback. It follows
+/// from the counts alone, so a host with little memory can refuse a scene
+/// before it packs anything.
+pub fn largest_transfer(dem: &Dem) -> usize {
+    let count = dem.particles.len();
+    let prescribed = dem.planes.len() + dem.cylinders.len() + dem.cones.len();
+    let faces: usize = dem.meshes.iter().map(|m| m.surface.faces().len()).sum();
+    let history = if dem.keeps_shear() {
+        16 * count * dem.history_row()
+    } else {
+        0
+    };
+    let setup = 4 * 12 * faces + history;
+    let state = 4 * PARTICLE * count;
+    let spheres = 4 * SPHERE * dem.spheres.len();
+    let batch = 4 * PARAMETERS + state + spheres + 16 * (prescribed + dem.cones.len()) * MAX_STEPS;
+    let readback = state + 16 * count * (6 + prescribed) + spheres + 32 * count * dem.meshes.len();
+    setup.max(batch).max(readback)
+}
+
 impl Setup {
     pub fn new(dem: &Dem) -> Result<Self, DeviceError> {
         let count = dem.particles.len();
@@ -888,6 +910,62 @@ mod tests {
         })
         .unwrap();
         d
+    }
+
+    // The packed sizes of a scene, in bytes: setup, a batch of MAX_STEPS
+    // steps and a readback.
+    fn packed(d: &Dem) -> [usize; 3] {
+        let setup = Setup::new(d).unwrap();
+        let batch = Batch::new(d, 1e-6, MAX_STEPS).unwrap();
+        let parts = [
+            &batch.parameters,
+            &batch.state,
+            &batch.spheres,
+            &batch.samples,
+        ];
+        [
+            4 * (setup.triangles.len() + setup.history.len()),
+            4 * parts.iter().map(|p| p.len()).sum::<usize>(),
+            setup.layout.readback,
+        ]
+    }
+
+    #[test]
+    fn the_largest_transfer_follows_from_the_counts() {
+        let mut d = scene();
+        let vertices = vec![
+            Vec3::new(-4., -4., 4.),
+            Vec3::new(4., -4., 4.),
+            Vec3::new(-4., 4., 4.),
+        ];
+        let surface = crate::surface::TriangleMesh::new(vertices, vec![[0, 1, 2]]).unwrap();
+        d.add_mesh(super::super::Mesh {
+            surface: std::sync::Arc::new(surface),
+            frame: crate::math::Frame::IDENTITY,
+            mass: 6.,
+            velocity: Vec3::ZERO,
+            angular_velocity: Vec3::ZERO,
+        })
+        .unwrap();
+        for _ in 0..1000 {
+            d.add_particle(Vec3::new(0., 0., 2.), Vec3::ZERO).unwrap();
+        }
+        // With multi-step friction the shear history is the largest block;
+        // with a few grains, the samples of the batch; else the readback.
+        let sizes = packed(&d);
+        assert!(sizes[0] > sizes[1].max(sizes[2]), "{sizes:?}");
+        assert_eq!(largest_transfer(&d), sizes[0]);
+        let few = scene();
+        let sizes = packed(&few);
+        assert!(sizes[1] > sizes[0].max(sizes[2]), "{sizes:?}");
+        assert_eq!(largest_transfer(&few), sizes[1]);
+        let mut plain = Dem::new(1., 2., 100., 4., -9. * Vec3::Z, -CORNER, CORNER).unwrap();
+        for _ in 0..200 {
+            plain.add_particle(Vec3::ZERO, Vec3::ZERO).unwrap();
+        }
+        let sizes = packed(&plain);
+        assert!(sizes[2] > sizes[0].max(sizes[1]), "{sizes:?}");
+        assert_eq!(largest_transfer(&plain), sizes[2]);
     }
 
     #[test]

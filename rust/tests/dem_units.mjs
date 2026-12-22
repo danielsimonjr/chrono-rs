@@ -110,6 +110,53 @@ assert.equal(pair.contactCount(), 0);
 await pair.step(1e-4);
 assert.equal(pair.contactCount(), 2);
 
+// The device exports of the WebGPU backend move at most 16 MiB in one call
+// (setup contents, a packed batch or a readback). The largest scene that they
+// accept, with the integrator that keeps the most per grain, runs within
+// 96 MiB of Wasm memory. A larger one is refused before anything is packed,
+// and repeated batches do not grow the memory.
+{
+    const limit = 96 * 2 ** 20;
+    // A readback holds 192 bytes per grain without boundaries.
+    const largest = Math.floor((16 * 2 ** 20) / 192);
+    const scene = async count => {
+        const { exports: wasm } = await WebAssembly.instantiate(module);
+        assert.ok(wasm.dem_init(0.001, 1e-6, 1e4, 0, 0, 0, -9.81, -1, -1, -1, 1, 1, 1));
+        assert.ok(wasm.dem_set_integrator(3));
+        for (let k = 0; k < count; k++) {
+            const [x, y, z] = [k % 600, Math.floor(k / 600) % 600, Math.floor(k / 360000)];
+            assert.ok(wasm.dem_add(-0.9 + 0.003 * x, -0.9 + 0.003 * y, -0.9 + 0.003 * z, 0, 0, 0));
+        }
+        return wasm;
+    };
+    const bytes = (wasm, size) => new Uint8Array(wasm.memory.buffer, wasm.checkpoint_buffer() >>> 0, size).slice();
+    const batch = wasm => {
+        const count = wasm.dem_device_setup();
+        assert.ok(count > 0);
+        const layout = new Float64Array(wasm.memory.buffer, wasm.output_buffer() >>> 0, count).slice();
+        const [state, parameters, readback] = [layout[0], layout[1], layout[10]];
+        const packed = wasm.dem_device_begin(1e-5, 1);
+        assert.ok(packed > 0);
+        const reply = new Uint8Array(readback);
+        reply.set(bytes(wasm, packed).subarray(parameters, parameters + state));
+        const offset = wasm.input_buffer(readback) >>> 0;
+        new Uint8Array(wasm.memory.buffer, offset, readback).set(reply);
+        assert.ok(wasm.dem_device_finish() > 0);
+    };
+    const wasm = await scene(largest);
+    batch(wasm);
+    const used = wasm.memory.buffer.byteLength;
+    assert.ok(used <= limit, `${used} bytes of Wasm memory`);
+    batch(wasm);
+    batch(wasm);
+    assert.equal(wasm.memory.buffer.byteLength, used);
+    assert.ok(wasm.dem_add(0.9, 0.9, 0.9, 0, 0, 0));
+    assert.ok(wasm.dem_device_setup() < 0);
+    assert.ok(wasm.dem_device_begin(1e-5, 1) < 0);
+    assert.ok(wasm.memory.buffer.byteLength <= limit);
+    console.log(`${largest} grains: ${(used / 2 ** 20).toFixed(1)} MiB of Wasm memory`);
+}
+
 // Rejections: zero gravity gives a zero length unit, positions outside the
 // big domain have no owner, and malformed options are range errors.
 const base = options(rows[0].slice(2, 41).map(Number), false);
