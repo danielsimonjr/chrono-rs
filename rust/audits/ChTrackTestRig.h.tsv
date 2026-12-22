@@ -1,0 +1,21 @@
+name	line	rust	js	evidence
+ChTrackTestRig()	45	missing	missing	missing — ChTrackTestRig needs a moving track assembly on joints in physics::System with its posts, actuators and contact manager; the assembly motion is not ported.
+~ChTrackTestRig()	62	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
+GetDriver()	65	rust/src/driveline/track/test_rig.rs TestRigDataDriver	trackRigData()	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — The two drivers of the rig exist as standalone objects.
+SetDriver(	68	missing	missing	missing — ChTrackTestRig needs a moving track assembly on joints in physics::System with its posts, actuators and contact manager; the assembly motion is not ported.
+SetInitialRideHeight(	72	missing	missing	missing — ChTrackTestRig needs a moving track assembly on joints in physics::System with its posts, actuators and contact manager; the assembly motion is not ported.
+SetDisplacementLimit(	76	missing	missing	missing — ChTrackTestRig needs a moving track assembly on joints in physics::System with its posts, actuators and contact manager; the assembly motion is not ported.
+SetDisplacementDelay(	80	missing	missing	missing — ChTrackTestRig needs a moving track assembly on joints in physics::System with its posts, actuators and contact manager; the assembly motion is not ported.
+SetMaxTorque(	83	missing	missing	missing — ChTrackTestRig needs a moving track assembly on joints in physics::System with its posts, actuators and contact manager; the assembly motion is not ported.
+Initialize()	111	missing	missing	missing — ChTrackTestRig needs a moving track assembly on joints in physics::System with its posts, actuators and contact manager; the assembly motion is not ported.
+Advance(	114	missing	missing	missing — ChTrackTestRig needs a moving track assembly on joints in physics::System with its posts, actuators and contact manager; the assembly motion is not ported.
+GetThrottleInput()	149	missing	missing	missing — ChTrackTestRig needs a moving track assembly on joints in physics::System with its posts, actuators and contact manager; the assembly motion is not ported.
+GetDisplacementInput(	150	missing	missing	missing — ChTrackTestRig needs a moving track assembly on joints in physics::System with its posts, actuators and contact manager; the assembly motion is not ported.
+GetActuatorDisp(	152	missing	missing	missing — ChTrackTestRig needs a moving track assembly on joints in physics::System with its posts, actuators and contact manager; the assembly motion is not ported.
+GetActuatorForce(	153	missing	missing	missing — ChTrackTestRig needs a moving track assembly on joints in physics::System with its posts, actuators and contact manager; the assembly motion is not ported.
+GetActuatorMarkerDist(	154	missing	missing	missing — ChTrackTestRig needs a moving track assembly on joints in physics::System with its posts, actuators and contact manager; the assembly motion is not ported.
+GetMass()	158	missing	missing	missing — ChTrackTestRig needs a moving track assembly on joints in physics::System with its posts, actuators and contact manager; the assembly motion is not ported.
+GetTrackAssembly()	161	missing	missing	missing — ChTrackTestRig needs a moving track assembly on joints in physics::System with its posts, actuators and contact manager; the assembly motion is not ported.
+GetRideHeight()	165	missing	missing	missing — ChTrackTestRig needs a moving track assembly on joints in physics::System with its posts, actuators and contact manager; the assembly motion is not ported.
+LogDriverInputs()	168	missing	missing	missing — ChTrackTestRig needs a moving track assembly on joints in physics::System with its posts, actuators and contact manager; the assembly motion is not ported.
+SetPlotOutput(	175	missing	missing	missing — Plot output has no Rust counterpart.
