@@ -76,10 +76,6 @@ pub struct DynamicSensor {
     user: Reading,
 }
 
-fn rotate_back(body: &Body, v: Vec3) -> Vec3 {
-    body.orientation.conjugate().rotate(v)
-}
-
 impl DynamicSensor {
     /// Construct at simulation time `time`, as Chrono does inside a running
     /// system: the launch counter starts at `trunc(time rate)`. `parent`
@@ -204,7 +200,7 @@ impl DynamicSensor {
                 body.angular_acceleration,
                 gravity,
             ),
-            Kind::Gyroscope | Kind::Tachometer { .. } => rotate_back(body, body.angular_velocity),
+            Kind::Gyroscope | Kind::Tachometer { .. } => super::gyroscope(body),
             Kind::Magnetometer { .. } => point,
         };
         self.keyframes.push(Keyframe {
@@ -265,7 +261,7 @@ impl DynamicSensor {
             }
             Kind::Tachometer { axis } => {
                 // The current body speed, not the keyframes.
-                let w = rotate_back(body, body.angular_velocity);
+                let w = super::gyroscope(body);
                 let w = match axis {
                     Axis::X => w.x,
                     Axis::Y => w.y,
