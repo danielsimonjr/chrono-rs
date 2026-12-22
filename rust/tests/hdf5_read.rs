@@ -296,3 +296,107 @@ fn string_references_are_resolved_in_linear_time() {
     let seconds = start.elapsed().as_secs_f64();
     assert!(seconds < 2., "{seconds} s");
 }
+
+/// Jenkins lookup3 `hashlittle` with seed 0, the checksum of version 2 structures.
+fn lookup3(key: &[u8]) -> u32 {
+    let mut a = 0xdeadbeefu32.wrapping_add(key.len() as u32);
+    let (mut b, mut c) = (a, a);
+    let word = |s: &[u8]| {
+        let mut w = [0u8; 4];
+        w[..s.len()].copy_from_slice(s);
+        u32::from_le_bytes(w)
+    };
+    let mut rest = key;
+    while rest.len() > 12 {
+        a = a.wrapping_add(word(&rest[0..4]));
+        b = b.wrapping_add(word(&rest[4..8]));
+        c = c.wrapping_add(word(&rest[8..12]));
+        a = a.wrapping_sub(c) ^ c.rotate_left(4);
+        c = c.wrapping_add(b);
+        b = b.wrapping_sub(a) ^ a.rotate_left(6);
+        a = a.wrapping_add(c);
+        c = c.wrapping_sub(b) ^ b.rotate_left(8);
+        b = b.wrapping_add(a);
+        a = a.wrapping_sub(c) ^ c.rotate_left(16);
+        c = c.wrapping_add(b);
+        b = b.wrapping_sub(a) ^ a.rotate_left(19);
+        a = a.wrapping_add(c);
+        c = c.wrapping_sub(b) ^ b.rotate_left(4);
+        b = b.wrapping_add(a);
+        rest = &rest[12..];
+    }
+    if rest.is_empty() {
+        return c;
+    }
+    a = a.wrapping_add(word(&rest[..rest.len().min(4)]));
+    if rest.len() > 4 {
+        b = b.wrapping_add(word(&rest[4..rest.len().min(8)]));
+    }
+    if rest.len() > 8 {
+        c = c.wrapping_add(word(&rest[8..]));
+    }
+    c = (c ^ b).wrapping_sub(b.rotate_left(14));
+    a = (a ^ c).wrapping_sub(c.rotate_left(11));
+    b = (b ^ a).wrapping_sub(a.rotate_left(25));
+    c = (c ^ b).wrapping_sub(b.rotate_left(16));
+    a = (a ^ c).wrapping_sub(c.rotate_left(4));
+    b = (b ^ a).wrapping_sub(a.rotate_left(14));
+    (c ^ b).wrapping_sub(b.rotate_left(24))
+}
+
+/// A writer file whose one-element data set `d` uses a fixed-array chunk index with
+/// `count` entries of `entry` bytes (version 4 layout, chunks of one element).
+fn fixed_array(count: u64, entry: u8, page_bits: u8) -> Vec<u8> {
+    let mut w = chrono_rs::hdf5::write::Writer::new();
+    w.create_f64("d", &[1], &[0.5]).unwrap();
+    let mut bytes = w.finish();
+    let header = bytes.len() as u64;
+    let mut layout = vec![4, 2, 0, 2, 1, 1, 8, 3, page_bits];
+    layout.extend(header.to_le_bytes());
+    layout.resize(24, 0);
+    // The version 3 contiguous layout: message type 8 of 24 bytes.
+    let at = (0..bytes.len() - 10)
+        .find(|&i| bytes[i..i + 10] == [8, 0, 24, 0, 0, 0, 0, 0, 3, 1])
+        .unwrap();
+    bytes[at + 8..at + 32].copy_from_slice(&layout);
+    let mut fahd = b"FAHD".to_vec();
+    fahd.extend([0, 0, entry, page_bits]);
+    fahd.extend(count.to_le_bytes());
+    fahd.extend((header + 28).to_le_bytes());
+    fahd.extend(lookup3(&fahd).to_le_bytes());
+    let mut fadb = b"FADB".to_vec();
+    fadb.extend([0, 0]);
+    fadb.extend(header.to_le_bytes());
+    let data = 96u64; // any address: the entries are refused before they are read
+    for _ in 0..count.min(4) {
+        fadb.extend(data.to_le_bytes());
+        fadb.resize(fadb.len() + usize::from(entry).saturating_sub(8), 0);
+    }
+    fadb.extend(lookup3(&fadb).to_le_bytes());
+    bytes.extend(fahd);
+    bytes.extend(fadb);
+    bytes
+}
+
+#[test]
+fn fixed_array_entries_have_the_size_of_an_address() {
+    // Entries of 0 bytes passed `count * entry <= file length` for any count, and
+    // the index allocated `count` entries before reading them.
+    let bytes = fixed_array(1 << 40, 0, 64);
+    let f = File::parse(&bytes).unwrap();
+    let set = f.dataset("d").unwrap();
+    assert_eq!(set.chunks(), Some(&[1u64][..]));
+    assert!(matches!(f.read(&set), Err(Error::Format(_))));
+    // An unfiltered entry is one address.
+    let f2 = fixed_array(1, 9, 10);
+    let f2 = File::parse(&f2).unwrap();
+    assert!(matches!(
+        f2.read(&f2.dataset("d").unwrap()),
+        Err(Error::Format(_))
+    ));
+    // A valid index of one entry reads the double at address 96 of the file.
+    let ok = fixed_array(1, 8, 10);
+    let f3 = File::parse(&ok).unwrap();
+    let expected = f64::from_le_bytes(ok[96..104].try_into().unwrap());
+    assert_eq!(f3.read_f64("d").unwrap(), [expected]);
+}

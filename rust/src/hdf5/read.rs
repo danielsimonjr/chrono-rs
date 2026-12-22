@@ -1413,6 +1413,16 @@ impl<'a> File<'a> {
         if page_bits < 64 && count > 1u64 << page_bits {
             return Err(Error::Unsupported("paged fixed array chunk index"));
         }
+        // An entry is a chunk address, followed for filtered chunks by the chunk size
+        // (1 to 8 bytes) and the filter mask (4 bytes).
+        let entry_ok = if filtered {
+            (self.offset_size + 5..=self.offset_size + 12).contains(&entry)
+        } else {
+            entry == self.offset_size
+        };
+        if !entry_ok {
+            return Err(Error::Format("fixed array entry size"));
+        }
         let count = to_usize(count)?;
         if count
             .checked_mul(entry)
