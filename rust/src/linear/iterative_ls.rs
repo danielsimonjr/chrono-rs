@@ -615,6 +615,63 @@ mod tests {
     }
 
     #[test]
+    fn eigen_sign_conventions_at_zero_and_negative_pivots() {
+        // makeHouseholder: c0 = 0 counts as nonnegative, so beta = -|v|.
+        let mut e = [0.; 2];
+        assert_eq!(make_householder(&[0., 3., 4.], &mut e), (1., -5.));
+        assert_eq!(e, [0.6, 0.8]);
+        // makeGivens with p < 0 and |p| > |q|: u = -sqrt(1 + t^2), so c < 0.
+        let (c, s) = make_givens(-4., 3.);
+        assert!(
+            (c + 0.8).abs() < 1e-15 && (s + 0.6).abs() < 1e-15,
+            "{c} {s}"
+        );
+    }
+
+    #[test]
+    fn bicgstab_zero_t_and_warm_gmres_residual() {
+        // A = [[1, 1], [0, 0]], b = (1, 1): t = A s vanishes in the first
+        // step, so Eigen sets w = 0 and x = alpha y = (1, 1).
+        let mut singular = |x: &[f64], y: &mut [f64]| -> Result<(), LinearError> {
+            y.copy_from_slice(&[x[0] + x[1], 0.]);
+            Ok(())
+        };
+        let bicgstab = IterativeLsOptions {
+            method: IterativeLsMethod::Bicgstab,
+            max_iterations: Some(1),
+            ..Default::default()
+        };
+        let (x, r) = bicgstab
+            .solve_operator(&mut singular, &[1., 1.], &[1., 1.], None)
+            .unwrap();
+        assert_eq!((x, r.iterations, r.converged), (vec![1., 1.], 1, false));
+        // Warm GMRES: the residual is |D (b - A x)| / |D (b - A g)|.
+        let a = [[4., 1., 0.], [-1., 3., 1.], [0., 2., 5.]];
+        let mut apply = |x: &[f64], y: &mut [f64]| -> Result<(), LinearError> {
+            for (y, row) in y.iter_mut().zip(&a) {
+                *y = dot(row, x);
+            }
+            Ok(())
+        };
+        let (b, d, g) = ([6., 8., 19.], [0.25, 1. / 3., 0.2], [2., -1., 0.5]);
+        let one = IterativeLsOptions {
+            max_iterations: Some(1),
+            ..Default::default()
+        };
+        let (x, r) = one.solve_operator(&mut apply, &b, &d, Some(&g)).unwrap();
+        let measure = |x: &[f64]| -> f64 {
+            let r: Vec<_> = (0..3).map(|i| d[i] * (b[i] - dot(&a[i], x))).collect();
+            norm(&r)
+        };
+        let expected = measure(&x) / measure(&g);
+        assert!(
+            (r.residual - expected).abs() <= 1e-15 * expected,
+            "{r:?} {expected}"
+        );
+        assert!((r.error - expected).abs() <= 1e-12, "{r:?} {expected}");
+    }
+
+    #[test]
     fn restart_beyond_the_dimension_changes_nothing() {
         // A nonsymmetric 3 × 3 operator: GMRES stops at k == 3 in each case.
         let a = [[4., 1., 0.], [-1., 3., 1.], [0., 2., 5.]];
