@@ -859,6 +859,14 @@ for (const path of [
     "src/chrono_vehicle/powertrain/ChEngineSimpleMap.h",
     "src/chrono_vehicle/powertrain/EngineSimpleMap.h",
     "src/chrono_vehicle/powertrain/EngineSimple.h",
+    "src/chrono_vehicle/chassis/ChChassisConnectorHitch.h",
+    "src/chrono_vehicle/chassis/ChChassisConnectorFifthWheel.h",
+    "src/chrono_vehicle/chassis/ChChassisConnectorTorsion.h",
+    "src/chrono_vehicle/chassis/ChChassisConnectorArticulated.h",
+    "src/chrono_vehicle/chassis/ChassisConnectorHitch.h",
+    "src/chrono_vehicle/chassis/ChassisConnectorFifthWheel.h",
+    "src/chrono_vehicle/chassis/ChassisConnectorTorsion.h",
+    "src/chrono_vehicle/chassis/ChassisConnectorArticulated.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));
