@@ -1,17 +1,21 @@
 //! Steering subsystems replayed against the chrono_vehicle classes that steering-assembly.sh builds (ChRackPinion,
-//! ChPitmanArm and ChRotaryArm read with ReadSteeringJSON). Each case mounts one data file on a fixed, tilted chassis at a
-//! rotated steering frame and compares the assembled bodies and joints, then 160 steps of 1 ms with a steering input that
+//! ChPitmanArm and ChRotaryArm read with ReadSteeringJSON, and HMMWV_PitmanArmShafts). Each case mounts one steering on a
+//! fixed, tilted chassis at a rotated steering frame and compares the assembled bodies and joints, then 160 steps of 1 ms with a steering input that
 //! ramps, holds, reaches full lock and returns, under a force at a point of the steering link. Row layout: see
 //! src/tests/rust/steering-assembly.sh.
 #[path = "common/assembly.rs"]
 mod assembly;
 use assembly::{joints, pose, rotation_error, rows, Worst};
 use chrono_rs::{
+    coupled::Couplings,
+    hmmwv::pitman_arm_shafts,
     joints::Solver,
     math::{Frame, Quat, Vec3},
     physics::{Body, System},
+    shaft::checkpoint::Train,
     steering::{
-        set_rack_speed_limit, set_steering, steering_state, PitmanSpec, RackSpec, RotarySpec,
+        set_rack_speed_limit, set_steering, steering_state, PitmanColumn, PitmanSpec, RackSpec,
+        RotarySpec,
     },
 };
 
@@ -70,6 +74,14 @@ struct Stand {
     actuator: usize,
     bodies: Vec<usize>,
     offsets: Vec<Quat>,
+    line: Option<Line>,
+}
+
+/// The shafts of a steering column. The actuator of the stand is unused with a column.
+struct Line {
+    train: Train,
+    couplings: Couplings,
+    column: PitmanColumn,
 }
 
 fn stand(family: &str, text: &str) -> Option<Stand> {
@@ -81,7 +93,20 @@ fn stand(family: &str, text: &str) -> Option<Stand> {
     chassis.fixed = true;
     let chassis = world.add_body(chassis);
     let frame = mount_frame();
+    let mut line = None;
     let (bodies, actuator) = match family {
+        "shafts" => {
+            let (arm, column) = pitman_arm_shafts(text == "rigid")?;
+            let (mut train, mut couplings) = (Train::default(), Couplings::default());
+            let systems = (&mut world, &mut train, &mut couplings);
+            let column = column.install(&arm, systems, chassis, frame)?;
+            line = Some(Line {
+                train,
+                couplings,
+                column,
+            });
+            (vec![column.link, column.arm], usize::MAX)
+        }
         "rack" => {
             let rack = RackSpec::from_json(text)?.install(&mut world, chassis, frame)?;
             // Chrono clamps the correction of a constraint error at 0.6 m/s.
@@ -100,19 +125,44 @@ fn stand(family: &str, text: &str) -> Option<Stand> {
     };
     // Every steering body starts with the orientation of the steering frame in Chrono.
     let chrono = orientation * frame.rotation;
-    let offsets = bodies
+    let offsets: Vec<Quat> = bodies
         .iter()
         .map(|&id| world.bodies()[id].orientation.conjugate() * chrono)
         .collect();
+    if let Some(l) = &mut line {
+        // ChPitmanArmShafts gives ChShaftBodyRotation the hinge axis in world coordinates, but the class reads it in the axes
+        // of the body. On this chassis the two are 4.05 degrees apart. The replay uses the axis of Chrono.
+        let axis = offsets[1].rotate(chrono.rotate(Vec3::Z));
+        let id = l.column.coupling;
+        assert!(l.couplings.set_shaft_direction(id, axis, &world, &l.train));
+    }
     Some(Stand {
         world,
         actuator,
         bodies,
         offsets,
+        line,
     })
 }
 
 impl Stand {
+    fn steer(&mut self, input: f64) -> bool {
+        match &mut self.line {
+            Some(l) => l.column.set_steering(&mut l.train, input),
+            None => set_steering(&mut self.world, self.actuator, input),
+        }
+    }
+
+    fn step(&mut self) -> Result<(), String> {
+        match &mut self.line {
+            Some(l) => l
+                .couplings
+                .step(&mut self.world, &mut l.train, DT)
+                .map_err(|e| format!("{e:?}")),
+            None => self.world.step(DT).map_err(|e| format!("{e:?}")),
+        }
+    }
+
     fn chrono_orientation(&self, k: usize) -> Quat {
         self.world.bodies()[self.bodies[k]].orientation * self.offsets[k]
     }
@@ -256,6 +306,23 @@ fn compare_sample(row: &[f64], stand: &Stand, worst: &mut Worst, loaded: bool) {
             velocity,
         );
     }
+    if let Some(l) = &stand.line {
+        // The setpoint and its rate, the angles and the speeds of the four shafts, and the violations of the shaft links.
+        let motor = l.train.driven_motor_state(l.column.motor).unwrap();
+        worst.check("shaft command", (motor.command[0] - row[33]).abs(), 1e-14);
+        for (k, id) in l.column.shafts.into_iter().enumerate() {
+            let shaft = l.train.shafts[id];
+            let (angle, speed) = (row[35 + k], row[39 + k]);
+            worst.check("shaft angle", (shaft.angle - angle).abs(), tolerance);
+            worst.check("shaft speed", (shaft.speed - speed).abs(), velocity);
+        }
+        let violation = motor.violation.unwrap();
+        worst.check(
+            "shaft motor violation",
+            (violation - row[44]).abs(),
+            tolerance,
+        );
+    }
 }
 
 fn compare_samples(rows: &[Vec<f64>], stand: &mut Stand, worst: &mut Worst, file: &str) {
@@ -268,7 +335,7 @@ fn compare_samples(rows: &[Vec<f64>], stand: &mut Stand, worst: &mut Worst, file
     for (phase, load) in LOADS.into_iter().enumerate() {
         for k in 1..=40 {
             let input = input_at(phase, k);
-            assert!(set_steering(&mut stand.world, stand.actuator, input));
+            assert!(stand.steer(input));
             let link = stand.bodies[0];
             let local = Vec3::new(0.05, 0.1, 0.02);
             let point =
@@ -280,9 +347,8 @@ fn compare_samples(rows: &[Vec<f64>], stand: &mut Stand, worst: &mut Worst, file
                 .unwrap()
                 .apply_force_at(force, point);
             stand
-                .world
-                .step(DT)
-                .unwrap_or_else(|e| panic!("{file} load {load} step {k}: {e:?}"));
+                .step()
+                .unwrap_or_else(|e| panic!("{file} load {load} step {k}: {e}"));
             if [1, 10, 40].contains(&k) {
                 let row = samples.next().unwrap();
                 assert_eq!(row[4], input, "{file}: input of step {}", row[2]);
@@ -305,13 +371,20 @@ fn replay(family: &str, csv: &str, files: &[&str]) {
             .filter(|r| r[0] as usize == index)
             .cloned()
             .collect();
-        let mut stand = stand(family, &data(file)).unwrap_or_else(|| panic!("{file}: not read"));
+        let text = if family == "shafts" {
+            (*file).to_string()
+        } else {
+            data(file)
+        };
+        let mut stand = stand(family, &text).unwrap_or_else(|| panic!("{file}: not read"));
         worst.context = (*file).to_string();
         compare_assembly(&rows, &stand, &mut worst, family, file);
         compare_samples(&rows, &mut stand, &mut worst, file);
         // The steering state reads the motion of the actuator that the table implies.
-        let state = steering_state(&stand.world, stand.actuator).unwrap();
-        assert!((state.input - input_at(3, 40)).abs() < 1e-15);
+        if stand.line.is_none() {
+            let state = steering_state(&stand.world, stand.actuator).unwrap();
+            assert!((state.input - input_at(3, 40)).abs() < 1e-15);
+        }
     }
     eprintln!("{family}: {} rows", table.len());
     worst.print(family);
@@ -330,6 +403,12 @@ fn pitman_arm_matches_chrono_vehicle() {
 #[test]
 fn rotary_arm_matches_chrono_vehicle() {
     replay("rotary", include_str!("steering-rotary.csv"), &ROTARY);
+}
+
+#[test]
+fn steering_column_matches_chrono_vehicle() {
+    let table = include_str!("steering-shafts.csv");
+    replay("shafts", table, &["rigid", "compliant"]);
 }
 
 #[test]

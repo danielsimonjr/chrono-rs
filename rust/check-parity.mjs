@@ -521,6 +521,7 @@ for (const path of [
     "src/chrono_vehicle/wheeled_vehicle/tire/ChRigidTire.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/RigidTire.h",
     "src/chrono_vehicle/wheeled_vehicle/steering/ChPitmanArm.h",
+    "src/chrono_vehicle/wheeled_vehicle/steering/ChPitmanArmShafts.h",
     "src/chrono_vehicle/wheeled_vehicle/ChWheeledTrailer.h",
     "src/chrono_vehicle/wheeled_vehicle/vehicle/WheeledTrailer.h",
     "src/chrono_vehicle/wheeled_vehicle/steering/ChRackPinion.h",

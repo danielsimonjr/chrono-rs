@@ -8,9 +8,11 @@ use crate::{
     physics::{Body, System},
 };
 
+mod column;
 mod json;
 mod pitman;
 mod rotary;
+pub use column::{ColumnSpec, PitmanColumn};
 pub use pitman::{PitmanArm, PitmanPart, PitmanSpec};
 pub use rotary::{RotaryArm, RotarySpec};
 
@@ -39,6 +41,7 @@ fn moving_part(base: &Body, mount: Frame, com: Vec3, mass: f64, inertia: Vec3) -
 }
 
 /// The hinge rows of the ChLinkMotorRotationAngle that holds a steering arm: body 1 is the chassis and body 2 is the arm.
+/// The ChLinkLockRevolute of an arm with a steering column has the same rows.
 /// Chrono writes the position rows in the axes of the arm, so they turn with it. A gap `g` between the two pivots then adds
 /// `omega x g` to the velocity of the arm, against rows in world axes. Z is the axis of the motor and X points from the
 /// pivot to `toward`, both in world coordinates.

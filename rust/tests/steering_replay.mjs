@@ -1,5 +1,5 @@
 // Replay the chrono_vehicle steering tables of steering-assembly.sh through WebAssembly: ChRackPinion, ChPitmanArm and
-// ChRotaryArm read with ReadSteeringJSON, mounted on a fixed, tilted chassis at a rotated steering frame, then 160 steps
+// ChRotaryArm read with ReadSteeringJSON, and HMMWV_PitmanArmShafts, mounted on a fixed, tilted chassis at a rotated steering frame, then 160 steps
 // of 1 ms with a ramping steering input and a force at a point of the steering link. The native test (steering_replay.rs)
 // also checks the joints and the inertia; the browser API reports the body states, which this file compares.
 import assert from "node:assert/strict";
@@ -23,8 +23,10 @@ const families = {
     rotary: ["MAN/steering/MAN_10t_RotaryArm2.json", "MAN/steering/MAN_5t_RotaryArm.json", "citybus/steering/CityBus_RotaryArm.json",
         "duro/steering/duro_steering.json", "gclass/steering/G500_RotaryArm.json", "mtv/steering/FMTV_RotaryArm.json",
         "uaz/steering/UAZ469_RotaryArm.json", "uaz/steering/UAZBUS_RotaryArm.json"],
+    shafts: ["rigid", "compliant"],
 };
-const tables = { rack: "steering-rack.csv", pitman: "steering-pitman.csv", rotary: "steering-rotary.csv" };
+const tables = { rack: "steering-rack.csv", pitman: "steering-pitman.csv", rotary: "steering-rotary.csv",
+    shafts: "steering-shafts.csv" };
 const adders = { rack: "addSteering", pitman: "addPitmanArm", rotary: "addRotaryArm" };
 
 const qmul = (a, b) => [
@@ -57,23 +59,36 @@ function inputAt(phase, k) {
 }
 
 async function stand(family, file) {
-    const json = await readFile(new URL("../../data/vehicle/" + file, import.meta.url), "utf8");
+    const column = family === "shafts";
+    const path = column ? "hmmwv/steering/HMMWV_PitmanArm.json" : file;
+    let json = await readFile(new URL("../../data/vehicle/" + path, import.meta.url), "utf8");
     const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
     const { world } = system;
     world.setJointSolver("bb");
     const chassis = world.addBody({ mass: 2000, position, fixed: true });
     world.setOrientation(chassis, orientation);
-    const steering = world[adders[family]](chassis, json, MOUNT, mountRotation);
+    if (column) {
+        // The data file rounds the mass of the class.
+        const arm = JSON.parse(json);
+        arm["Steering Link"].Mass = 3.6814844109;
+        json = JSON.stringify(arm);
+    }
+    const steering = column
+        ? system.addPitmanColumn(chassis, json, { stiffness: file === "rigid" ? null : 360 / Math.PI }, MOUNT, mountRotation)
+        : world[adders[family]](chassis, json, MOUNT, mountRotation);
     // Chrono clamps the correction of a constraint error at 0.6 m/s.
     if (family === "rack") world.setRackSpeedLimit(steering.actuator, 0.6);
-    const ids = family === "pitman" ? [steering.link, steering.arm] : [steering.link];
+    const ids = steering.arm === undefined ? [steering.link] : [steering.link, steering.arm];
     // The frame of each Rust body differs from the Chrono frame by a constant rotation (principal axes of the inertia).
     const chrono = qmul(orientation, mountRotation);
     const offsets = ids.map(id => qmul(qconj(world.state(id).orientation), chrono));
-    return { system, world, steering, ids, offsets };
+    // ChPitmanArmShafts gives ChShaftBodyRotation the hinge axis in world coordinates, but the class reads it in the axes of
+    // the body. The replay uses the axis of Chrono.
+    if (column) system.setShaftDirection(steering.coupling, qrot(offsets[1], qrot(chrono, [0, 0, 1])));
+    return { system, world, steering, ids, offsets, column };
 }
 
-function compareSample(row, { world, ids, offsets }, position_tolerance) {
+function compareSample(row, { system, world, steering, ids, offsets, column }, position_tolerance) {
     ids.forEach((id, k) => {
         const b = row.slice(6 + 13 * k, 19 + 13 * k);
         const s = world.state(id);
@@ -83,6 +98,16 @@ function compareSample(row, { world, ids, offsets }, position_tolerance) {
         check("body velocity", norm(sub(s.velocity, b.slice(7, 10))), velocity);
         check("body angular velocity", norm(sub(s.angularVelocity, b.slice(10, 13))), velocity);
     });
+    if (!column) return;
+    const velocity = Math.max(bounds.velocity, position_tolerance);
+    steering.shafts.forEach((id, k) => {
+        const s = system.train.state(id);
+        check("shaft angle", Math.abs(s.angle - row[35 + k]), position_tolerance);
+        check("shaft speed", Math.abs(s.speed - row[39 + k]), velocity);
+    });
+    const motor = system.train.drivenMotorState(steering.motor);
+    check("shaft command", Math.abs(motor.command[0] - row[33]), 1e-14);
+    check("shaft motor violation", Math.abs(motor.violation - row[44]), position_tolerance);
 }
 
 async function replay(family, files) {
@@ -101,7 +126,8 @@ async function replay(family, files) {
         for (const [phase, load] of LOADS.entries()) {
             for (let k = 1; k <= 40; k++) {
                 const input = inputAt(phase, k);
-                s.world.setSteering(s.steering.actuator, input);
+                if (s.column) s.system.setColumnSteering(s.steering, input);
+                else s.world.setSteering(s.steering.actuator, input);
                 const force = qrot(orientation, [0.2 * load, load, 0.4 * load]);
                 const link = s.world.state(s.ids[0]);
                 const local = qrot(qmul(link.orientation, s.offsets[0]), [0.05, 0.1, 0.02]);

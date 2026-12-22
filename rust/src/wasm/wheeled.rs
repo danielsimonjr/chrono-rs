@@ -129,7 +129,7 @@ fn write_outer(data: &mut Vec<f64>, wheels: impl IntoIterator<Item = Option<[usi
 
 // Reserve the largest record before the world can be changed. Both vehicle
 // APIs publish the final body count and use the same coupled installation.
-fn assemble<V>(
+pub(super) fn assemble<V>(
     capacity: usize,
     build: impl FnOnce(&mut System, &mut Train, &mut Couplings) -> Option<V>,
     write: impl FnOnce(&mut Vec<f64>, V),

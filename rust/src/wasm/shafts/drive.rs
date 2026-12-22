@@ -44,6 +44,11 @@ pub extern "C" fn shaft_drive_function(
     decode(kind, [x, y, z, w])
         .is_some_and(|law| TRAIN.with_borrow_mut(|t| t.set_motor_function(id, law)))
 }
+/// Command a motor that follows a setpoint for the next step.
+#[no_mangle]
+pub extern "C" fn shaft_drive_setpoint(id: usize, value: f64) -> bool {
+    TRAIN.with_borrow_mut(|t| t.set_motor_setpoint(id, value))
+}
 #[no_mangle]
 pub extern "C" fn shaft_drive_offset(id: usize, offset: f64) -> bool {
     TRAIN.with_borrow_mut(|t| t.set_motor_offset(id, offset))
