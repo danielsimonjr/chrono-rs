@@ -394,6 +394,7 @@ mesh-vertex-spin.csv	mesh-vertex-spin		mesh-vertex-spin.csv
 mixed-emitter.csv	mixed-emitter		cpp.csv
 modal-ffrf.csv	modal-ffrf		cpp.csv
 modal-generic.csv	modal-generic		modal-generic.csv
+modal-cms.csv	modal-cms		modal-cms.csv
 modal-slew.csv	modal-slew		cpp.csv
 motor-linear.csv	motor-linear		cpp.csv
 moving-emitter.csv	moving-emitter		cpp.csv

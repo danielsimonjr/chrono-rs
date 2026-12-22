@@ -1905,6 +1905,30 @@ the number of modes. `sort: false` keeps the order of the iteration
 `std::rand` vector, so eigenvectors agree up to a complex factor; a shift
 on an eigenvalue fails.
 
+### Component mode synthesis
+
+`reduceCms(source, model, options)` reduces a flexible part as
+`ChCmsAssembly::DoModalReduction` does and replays reduced states on it;
+natively `cms::CmsAssembly::reduce` (modes from `KrylovSchurSolver`) or
+`reduce_with_modes` (given modes). The model holds the full mass,
+stiffness and damping matrices and the constraint Jacobian in the frame of
+the items (6 coordinates per item, boundary items first), the item
+positions and rotations and the floating frame F0. Options choose the
+Craig-Bampton or Herting basis, the static correction mode, the update of
+the internal nodes, automatic gravity and one of the damping models of
+`ChCmsDamping` (`none`, `rayleigh`, `factor-rmm`, `factor-rayleigh`,
+`reduction-r`, `custom`). Each state sets the reduced positions and
+velocities (boundary items, then modal coordinates) and the loads on the
+internal items; the result gives the floating frame and its residual, the
+local deformations, quadratic velocity terms, reduced forces, tangent
+matrices with corotation and gyroscopic terms, and the full state
+recovered from the reduced one. `compiledQuirks` rejects the damping
+inputs on which Chrono reads past its vectors; `reset(true)` keeps
+Chrono's `SetFullStateReset`, which does nothing in the reduced state.
+Chrono's Newton iteration for the floating frame uses rigid-body modes as
+its Jacobian, which diverges when boundary rotations are large; the
+port keeps that iteration.
+
 ### Damped modes by Krylov-Schur
 
 `modal.dampedModes(system, options)` solves
@@ -5922,7 +5946,7 @@ const [leftReal, rightReal] = model.expand(response.real);
 - Each part is a beam frame or tetrahedral mesh. List its local free coordinate indices in `boundary`. Match each to a global index in `connect`. Indices start at zero with no gaps globally. A global index may appear once per part. Shared indices enforce equality, so match the physical point, axis and units across parts.
 - Craig–Bampton reduction retains the boundary coordinates and `retain` fixed-interface vibration modes. Zero modes gives static Guyan condensation. Fixing the boundary must restrain every interior mechanism. Truncation can change the response to interior loads. Increase the retained count to check accuracy.
 - Each part before reduction and the final assembly support up to 256 coordinates apiece. Global vectors contain boundary coordinates by global index, then private modes in part order. `projectLoad([leftForce, rightForce])` converts full local load vectors to a global load, summing shared contributions. Apply a shared load once. `expand(globalVector)` returns one full free-coordinate vector per part.
-- The top-level `modes` count requests frequencies and mode shapes of the assembled system. The same Newmark, HHT and modal superposition API applies to these global coordinates. Rust callers can use `cms::Component`, `assembly::Assembly` and `harmonic::solve`.
+- The top-level `modes` count requests frequencies and mode shapes of the assembled system. The same Newmark, HHT and modal superposition API applies to these global coordinates. Rust callers can use `cms::Component`, `assembly::Assembly` and `harmonic::solve`; `cms::CmsAssembly` is the floating-frame reduction of `ChCmsAssembly`.
 
 ### Bond-based peridynamics
 

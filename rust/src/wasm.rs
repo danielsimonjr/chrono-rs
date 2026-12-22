@@ -250,6 +250,7 @@ mod double;
 mod eigen3;
 mod emitter;
 mod explicit;
+mod cms;
 mod ffrf;
 mod filters;
 mod fluid;

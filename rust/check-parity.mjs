@@ -303,6 +303,8 @@ for (const path of [
     "src/chrono/solver/ChKrylovSchurEig.h",
     "src/chrono/solver/ChGeneralizedEigenSolver.h",
     "src/chrono/solver/ChGeneralizedEigenSolverSym.h",
+    "src/chrono_modal/ChCmsAssembly.h",
+    "src/chrono_modal/ChCmsDamping.h",
     "src/chrono/solver/ChDirectSolverLScomplex.h",
     "src/chrono/solver/ChDirectSolverLS.h",
     "src/chrono/solver/ChIterativeSolverLS.h",

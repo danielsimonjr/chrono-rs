@@ -1,0 +1,215 @@
+//! Component mode synthesis (`ChCmsAssembly`). DATA input is the full model, the damping model,
+//! the modes, the gravity and the reduced states; the result replaces it. All dimensions are
+//! bounded before any matrix entry count is calculated.
+//!
+//! Input: M, K and R (n x n, n = 6 (boundary + internal items)), Cq (constraints x n), the
+//! positions and rotations of the items (7 each), the position and rotation of the frame F0
+//! (3 + 4), the damping model (kind, alpha, beta, factor count, factors, then the full damping
+//! matrix for kind 4 or the reduced one for kind 5), the eigenvalues and the mode shapes (one
+//! after the other), the gravity (3), then for each state the loads on the internal items (6 per
+//! item: force, torque) and the positions and velocities of the reduced state.
+//!
+//! Output, each vector preceded by its length and each matrix by its rows and columns (row-major):
+//! the frequencies, the constraint scale, Psi, M_red, K_red, R_red, Q_0, P_perp, the
+//! inertia invariants N_0, N_1, N_2 and C_red, the modal M, K, R of the initial state, then for
+//! each state the frame F (position, rotation, velocity, angular velocity), its residual, the
+//! local deformations u, e and edt, the quadratic velocity terms, the reduced forces, the internal
+//! forces, Psi, M_red, K_red, the modal M, K, R, and the full positions and velocities.
+use super::geometry::DATA;
+use crate::{
+    cms::{
+        CmsAssembly, CmsDamping, CmsSettings, DampingQuirks, FullModel, Mat, Modes, ReductionType,
+    },
+    math::{Quat, Vec3},
+};
+
+const MAX_ITEMS: usize = 250;
+const MAX_CONSTRAINTS: usize = 1500;
+const MAX_STATES: usize = 100;
+
+fn reduce_and_replay(input: &[f64], sizes: [usize; 6], flags: u32) -> Option<Vec<f64>> {
+    let [nb, ni, ncb, nci, num_modes, states] = sizes;
+    if nb + ni > MAX_ITEMS
+        || ncb + nci > MAX_CONSTRAINTS
+        || states > MAX_STATES
+        || num_modes > 6 * (nb + ni)
+    {
+        return None;
+    }
+    let n = 6 * (nb + ni);
+    let mut input = input;
+    let mut take = |k: usize| input.split_off(..k);
+    let mass = take(n * n)?.to_vec();
+    let stiffness = take(n * n)?.to_vec();
+    let damping = take(n * n)?.to_vec();
+    let jacobian = take((ncb + nci) * n)?.to_vec();
+    let positions = take(7 * (nb + ni))?.to_vec();
+    let &[px, py, pz, qw, qx, qy, qz] = take(7)? else {
+        return None;
+    };
+    let model = FullModel {
+        boundary_items: nb,
+        internal_items: ni,
+        boundary_constraints: ncb,
+        internal_constraints: nci,
+        mass,
+        stiffness,
+        damping,
+        jacobian,
+        positions,
+        frame_position: Vec3::new(px, py, pz),
+        frame_rotation: Quat::new(qw, qx, qy, qz),
+    };
+    let herting = flags & 1 != 0;
+    let settings = CmsSettings {
+        reduction: if herting {
+            ReductionType::Herting
+        } else {
+            ReductionType::CraigBampton
+        },
+        static_correction: flags & 2 != 0,
+        internal_nodes_update: flags & 4 != 0,
+        automatic_gravity: flags & 8 != 0,
+        quirks: DampingQuirks {
+            compiled_quirks: flags & 16 != 0,
+        },
+    };
+    let &[kind, alpha, beta, count] = take(4)? else {
+        return None;
+    };
+    if !(count >= 0. && count.fract() == 0. && count <= n as f64) {
+        return None;
+    }
+    let factors = take(count as usize)?.to_vec();
+    let nsc = usize::from(settings.static_correction && settings.internal_nodes_update);
+    let n_red = 6 * nb + num_modes + nsc;
+    let damping = match kind {
+        0. => CmsDamping::None,
+        1. => CmsDamping::Rayleigh { alpha, beta },
+        2. => CmsDamping::FactorRmm { factors },
+        3. => CmsDamping::FactorRayleigh {
+            factors,
+            alpha,
+            beta,
+        },
+        4. => CmsDamping::ReductionR {
+            full: take(n * n)?.to_vec(),
+        },
+        5. => CmsDamping::Custom {
+            reduced: take(n_red * n_red)?.to_vec(),
+        },
+        _ => return None,
+    };
+    let rows = if herting { n } else { 6 * ni };
+    let eigenvalues = take(num_modes)?.to_vec();
+    let vectors = (0..num_modes)
+        .map(|_| take(rows).map(<[f64]>::to_vec))
+        .collect::<Option<_>>()?;
+    let &[gx, gy, gz] = take(3)? else {
+        return None;
+    };
+    let gravity = Vec3::new(gx, gy, gz);
+    let mut a = CmsAssembly::reduce_with_modes(
+        &model,
+        settings,
+        &damping,
+        Modes {
+            eigenvalues,
+            vectors,
+        },
+    )
+    .ok()?;
+    let push = |out: &mut Vec<f64>, m: &Mat| {
+        out.extend([m.rows() as f64, m.cols() as f64]);
+        out.extend_from_slice(m.data());
+    };
+    let list = |out: &mut Vec<f64>, v: &[f64]| {
+        out.push(v.len() as f64);
+        out.extend_from_slice(v);
+    };
+    let mut out = vec![];
+    list(&mut out, a.frequencies());
+    out.push(a.constraint_scale());
+    push(&mut out, a.reduction_matrix());
+    let (m_red, k_red, r_red) = a.reduced_matrices();
+    for m in [m_red, k_red, r_red] {
+        push(&mut out, m);
+    }
+    let (q0, p_perp) = a.projections();
+    push(&mut out, q0);
+    push(&mut out, p_perp);
+    let (n_red_m, c_red) = a.inertia_invariants_matrices();
+    for m in n_red_m.iter().chain([c_red]) {
+        push(&mut out, m);
+    }
+    let t = a.modal_matrices();
+    for m in [&t.mass, &t.stiffness, &t.damping] {
+        push(&mut out, m);
+    }
+    let (x0, v0) = a.state();
+    for _ in 0..states {
+        let applied = take(6 * ni)?;
+        let x = take(x0.len())?;
+        let v = take(v0.len())?;
+        // As Chrono, update when the state is scattered and once more.
+        a.set_state(x, v).ok()?;
+        a.update().ok()?;
+        let (f, residual) = a.floating_frame();
+        let (p, q, u, w) = (f.position, f.rotation, f.velocity, f.angular_velocity);
+        out.extend([
+            p.x, p.y, p.z, q.w, q.x, q.y, q.z, u.x, u.y, u.z, w.x, w.y, w.z,
+        ]);
+        out.extend_from_slice(residual);
+        let d = a.local_deformations();
+        list(&mut out, &d.displacement);
+        list(&mut out, &d.elastic);
+        list(&mut out, &d.elastic_velocity);
+        list(
+            &mut out,
+            &a.quadratic_velocity_terms(&a.local_velocities()).ok()?,
+        );
+        list(&mut out, &a.forces(gravity, applied).ok()?);
+        list(&mut out, a.internal_forces());
+        let t = a.tangent_matrices(1., 1., 1.).ok()?;
+        push(&mut out, a.reduction_matrix());
+        let (m_red, k_red, _) = a.reduced_matrices();
+        push(&mut out, m_red);
+        push(&mut out, k_red);
+        for m in [&t.mass, &t.stiffness, &t.damping] {
+            push(&mut out, m);
+        }
+        // Without the update of the internal nodes, bring the full state up to date on request.
+        if !settings.internal_nodes_update {
+            a.update_internal_state();
+        }
+        let (full_x, full_v) = a.full_state();
+        list(&mut out, full_x);
+        list(&mut out, full_v);
+    }
+    input.is_empty().then_some(out)
+}
+
+/// Reduce the model on DATA and replay its reduced states; replace DATA by the results. `flags`:
+/// 1 Herting, 2 static correction, 4 update of the internal nodes, 8 automatic gravity,
+/// 16 compiled quirks. Returns the number of results, or zero for invalid input or a failed
+/// reduction.
+#[no_mangle]
+pub extern "C" fn cms_reduce(
+    nb: usize,
+    ni: usize,
+    ncb: usize,
+    nci: usize,
+    num_modes: usize,
+    states: usize,
+    flags: u32,
+) -> usize {
+    DATA.with_borrow_mut(|data| {
+        let Some(out) = reduce_and_replay(data, [nb, ni, ncb, nci, num_modes, states], flags)
+        else {
+            return 0;
+        };
+        data.clear();
+        data.extend(out);
+        data.len()
+    })
+}

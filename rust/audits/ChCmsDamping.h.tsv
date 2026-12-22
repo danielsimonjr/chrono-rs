@@ -1,0 +1,10 @@
+name	line	rust	js	evidence
+ChCmsDamping	35	rust/src/cms/damping.rs CmsDamping	reduceCms({damping})	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
+ComputeR(ChCmsAssembly& assembly, ...)	40	rust/src/cms/damping.rs CmsDamping (reduced)	reduceCms	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — Every model of the fixture uses one damping model.
+ChCmsDampingNone	48	rust/src/cms/damping.rs CmsDamping::None	reduceCms({damping: {kind: 'none'}})	missing — No model of the fixture is undamped; the reduced damping is the zero matrix.
+ChCmsDampingRayleigh(double malpha, double mbeta)	65	rust/src/cms/damping.rs CmsDamping::Rayleigh	reduceCms({damping: {kind: 'rayleigh'})	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
+ChCmsDampingFactorRmm(const ChVectorDynamic<>& factors)	88	rust/src/cms/damping.rs CmsDamping::FactorRmm	reduceCms({damping: {kind: 'factor-rmm'})	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — Empty factors read index -1 and factors with a static correction mode read past the frequencies (ChCmsDamping.cpp): rejected with compiled_quirks, zero damping by default.
+ChCmsDampingFactorRayleigh(const ChVectorDynamic<>& factors, double malpha, double mbeta)	110	rust/src/cms/damping.rs CmsDamping::FactorRayleigh	reduceCms({damping: {kind: 'factor-rayleigh'})	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
+ChCmsDampingReductionR(ChCmsAssembly& massembly)	130	rust/src/cms/damping.rs CmsDamping::ReductionR	reduceCms({damping: {kind: 'reduction-r'})	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — The full damping matrix of the assembly.
+ChCmsDampingReductionR(ChSparseMatrix& Rcustom)	135	rust/src/cms/damping.rs CmsDamping::ReductionR	reduceCms({damping: {kind: 'reduction-r'})	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — With internal constraints Chrono multiplies by the multiplier rows of Psi: rejected with compiled_quirks, velocity rows by default.
+ChCmsDampingCustom(ChSparseMatrix& Rcustom)	158	rust/src/cms/damping.rs CmsDamping::Custom	reduceCms({damping: {kind: 'custom'})	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs

@@ -17045,6 +17045,92 @@ export async function createAdmmSequence(source) {
     };
 }
 
+// Component mode synthesis of ChCmsAssembly. `model` is the full model in the frame of the items:
+// flat row-major M, K, R (n x n with n = 6 (boundaryItems + internalItems)) and Cq (boundary
+// constraints first), item positions and rotations (x y z w qx qy qz each) and the frame F0.
+// `options.modes` holds the eigenvalues and mode shapes (of the internal items for Craig-Bampton,
+// of all items for Herting). Each state gives the reduced positions and velocities and the loads
+// on the internal items; the results are those of the reduction and of each state.
+export async function reduceCms(source, model, options = {}) {
+    check(model && typeof model === "object" && options && typeof options === "object");
+    const { boundaryItems: nb, internalItems: ni, boundaryConstraints: ncb = 0, internalConstraints: nci = 0 } = model;
+    for (const k of [nb, ni, ncb, nci]) check(Number.isInteger(k) && k >= 0);
+    check(nb >= 1 && nb + ni <= 250 && ncb + nci <= 1500);
+    const n = 6 * (nb + ni);
+    const { reduction = "craig-bampton", staticCorrection = false, internalNodesUpdate = false,
+        automaticGravity = false, compiledQuirks = false, damping = { kind: "none" },
+        modes, gravity = [0, 0, 0], states = [] } = options;
+    check(reduction === "craig-bampton" || reduction === "herting");
+    const herting = reduction === "herting";
+    const flags = (herting ? 1 : 0) | (staticCorrection ? 2 : 0) | (internalNodesUpdate ? 4 : 0)
+        | (automaticGravity ? 8 : 0) | (compiledQuirks ? 16 : 0);
+    const count = modes?.eigenvalues?.length;
+    check(Number.isInteger(count) && count >= 1 && Array.isArray(modes.vectors) && modes.vectors.length === count);
+    const rows = herting ? n : 6 * ni;
+    const nm = count + (staticCorrection && internalNodesUpdate ? 1 : 0);
+    const nRed = 6 * nb + nm;
+    const input = [];
+    function append(values, length) {
+        check(values?.length === length);
+        for (let i = 0; i < length; ++i) input.push(values[i]);
+    }
+    append(model.mass, n * n);
+    append(model.stiffness, n * n);
+    append(model.damping ?? new Float64Array(n * n), n * n);
+    append(model.jacobian ?? [], (ncb + nci) * n);
+    append(model.positions, 7 * (nb + ni));
+    append(model.framePosition, 3);
+    append(model.frameRotation, 4);
+    const kinds = ["none", "rayleigh", "factor-rmm", "factor-rayleigh", "reduction-r", "custom"];
+    const kind = kinds.indexOf(damping?.kind);
+    check(kind >= 0);
+    const factors = damping.factors ?? [];
+    check(Array.isArray(factors) && factors.length <= n);
+    input.push(kind, damping.alpha ?? 0, damping.beta ?? 0, factors.length);
+    append(factors, factors.length);
+    if (kind === 4) append(damping.matrix, n * n);
+    if (kind === 5) append(damping.matrix, nRed * nRed);
+    append(modes.eigenvalues, count);
+    for (const v of modes.vectors) append(v, rows);
+    append(gravity, 3);
+    check(Array.isArray(states) && states.length <= 100);
+    for (const state of states) {
+        append(state.loads ?? new Float64Array(6 * ni), 6 * ni);
+        append(state.x, 7 * nb + nm);
+        append(state.v, 6 * nb + nm);
+    }
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, input);
+    const size = wasm.cms_reduce(nb, ni, ncb, nci, count, states.length, flags);
+    const data = geometryResult(wasm, size);
+    let offset = 0;
+    const read = length => data.subarray(offset, offset += length);
+    const list = () => read(data[offset++]);
+    const matrix = () => {
+        const r = data[offset], c = data[offset + 1];
+        offset += 2;
+        return { rows: r, cols: c, data: read(r * c) };
+    };
+    const tangent = () => ({ mass: matrix(), stiffness: matrix(), damping: matrix() });
+    const result = {
+        frequencies: list(), constraintScale: read(1)[0], psi: matrix(),
+        mass: matrix(), stiffness: matrix(), damping: matrix(), q0: matrix(), pPerp: matrix(),
+        inertiaInvariants: [matrix(), matrix(), matrix()], cRed: matrix(), modal: tangent(),
+    };
+    result.states = states.map(() => {
+        const f = read(13);
+        return {
+            frame: { position: f.subarray(0, 3), rotation: f.subarray(3, 7), velocity: f.subarray(7, 10),
+                angularVelocity: f.subarray(10, 13) },
+            residual: read(6), displacement: list(), elastic: list(), elasticVelocity: list(),
+            quadraticTerms: list(), forces: list(), internalForces: list(), psi: matrix(),
+            mass: matrix(), stiffness: matrix(), modal: tangent(), fullPositions: list(), fullVelocities: list(),
+        };
+    });
+    check(offset === size);
+    return result;
+}
+
 // Evaluate a reduced floating-frame component. All matrices are flat and
 // row-major. The model uses ChFfrfReducedModel's Kbar, Rbar, Gamma, M0, C, H.
 // Boundary positions are arrays of xyz, rotations are optional wxyz arrays.
