@@ -582,18 +582,18 @@ thermal-element.csv	thermal-element		thermal-element.csv
 thermal-implicit.csv	thermal-implicit		thermal-implicit.csv
 thermal-prescribed.csv	thermal-prescribed		thermal-prescribed.csv
 thread-team.csv	thread-team	?	-
-tire-braking.csv	tire-tmeasy	?	-
+tire-braking.csv	tire-tmeasy		braking.csv
 tire-defects.csv	tire-defects		defects.csv
 tire-edge.csv	tire-sweep		edge.csv
-tire-full.csv	tire-full	?	-
-tire-locking.csv	tire-tmeasy	?	-
-tire-methods.csv	tire-tmeasy	?	-
-tire-obstacle.csv	tire-full	?	-
+tire-full.csv	tire-full		full.csv
+tire-locking.csv	tire-tmeasy		locking.csv
+tire-methods.csv	tire-tmeasy		methods.csv
+tire-obstacle.csv	tire-full		obstacle.csv
 tire-pac02.csv	tire-handling		pac02.csv
 tire-pac89.csv	tire-handling		pac89.csv
 tire-rigid.csv	tire-rigid		rigid.csv
 tire-sweep.csv	tire-sweep		cpp.csv
-tire-tmeasy.csv	tire-tmeasy	?	-
+tire-tmeasy.csv	tire-tmeasy		cpp.csv
 tire-tmsimple.csv	tire-handling		tmsimple.csv
 track-bds.csv	track-drive	?	-
 track-belt.csv	track-drive	?	-
@@ -613,10 +613,10 @@ vehicle-feedback.csv	vehicle-feedback		cpp.csv
 vehicle-free.csv	vehicle-steering	--free	free.csv
 vehicle-lane.csv	vehicle-steering	--lane	lane.csv
 vehicle-limited.csv	vehicle-steering	--free	limited.csv
-vehicle-locking.csv	vehicle-steering	?	-
-vehicle-powered.csv	vehicle-steering	?	-
+vehicle-locking.csv	vehicle-steering	--locking	locking.csv
+vehicle-powered.csv	vehicle-steering	--powered	powered.csv
 vehicle-ramp.csv	vehicle-steering	--ramp	ramp.csv
-vehicle-road.csv	vehicle-steering	?	-
+vehicle-road.csv	vehicle-steering	--road	road.csv
 vehicle-steering.csv	vehicle-steering		cpp.csv
 vehicle-stop.csv	vehicle-steering	--stop	stop.csv
 vsg-buffers.csv	vsg-offscreen	?	-
@@ -624,5 +624,5 @@ vsg-offscreen.csv	vsg-offscreen	?	-
 vsg-perspective.csv	vsg-offscreen	?	-
 vsg-wave-pixels.csv	vsg-offscreen	?	-
 vsg-wave.csv	vsg-wave		cpp.csv
-wheel-carrier.csv	wheel-rig	?	-
-wheel-rig.csv	wheel-rig	?	-
+wheel-carrier.csv	wheel-rig	--carrier	cpp.csv
+wheel-rig.csv	wheel-rig		cpp.csv
