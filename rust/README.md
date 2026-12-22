@@ -2986,6 +2986,8 @@ const power = await createPowertrain(source, models.json("CityBus_EngineSimpleMa
 
 The templates read speeds in RPM, so each knot and shift point passes through one RPM conversion; the C++ template built from a description gives the sweep of the classes to 1.2e-14. `tests/models_powertrain.{rs,mjs}` replay a `ChPowertrainAssembly` sweep with 70 automatic shifts, reverse, neutral and negative shaft speed (1068 rows, largest relative error 2.7e-14, gears exact).
 
+`src/tests/rust/models-parts.sh` writes the chassis, wheel and simple brake classes of the three vehicles into `src/vehicle_models/parts.tsv` as `RigidChassis` (one component at the center of mass), `Wheel` and `BrakeSimple` descriptions for `ChassisSpec::from_json`, `WheelSpec::from_json`, `SimpleBrakeSpec::from_json`, `addChassis` and `addWheel`. `tests/models_parts.{rs,mjs}` compare the 90 values that the readers return with the public getters of the classes: they agree exactly.
+
 ### Rigid suspensions and pivoting axles
 
 On a shaft-coupled system, `addRigidAxle` reads a Chrono `RigidSuspension` or `RigidPinnedAxle` definition and installs both sides together. The first attaches two spindle hinges directly to the chassis. The second connects them to a tube that rolls about a longitudinal pin on the chassis. Both models omit steering, springs, dampers and collision shapes.

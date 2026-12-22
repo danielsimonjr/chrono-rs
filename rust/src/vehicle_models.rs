@@ -4,7 +4,8 @@
 //! tables, and rendered as descriptions in the JSON schema of the matching
 //! template: the tires `FialaTire`, `TMeasyTire`, `TMsimpleTire`, `Pac89Tire`,
 //! `Pac02Tire` and `RigidTire` (`models-tires.sh`), and `EngineSimpleMap` and
-//! `AutomaticTransmissionSimpleMap` (`models-powertrain.sh`). The descriptions
+//! `AutomaticTransmissionSimpleMap` (`models-powertrain.sh`), and `RigidChassis`,
+//! `Wheel` and `BrakeSimple` (`models-parts.sh`). The descriptions
 //! feed the existing readers, for example [crate::wheel::TMeasyModel::from_json]
 //! or [crate::powertrain::ConfiguredPowertrain::from_json], so each template
 //! keeps one implementation. Units are those named by the keys; engine and
@@ -19,10 +20,12 @@
 
 /// The tables, one row per key: vehicle, class, key path with `|` between
 /// object levels, kind (`s` string, `n` number, `v` numeric array, `t`
-/// two-column table flattened row by row) and value.
-const TABLES: [&str; 2] = [
+/// two-column table flattened row by row, `b` boolean) and value. A key that
+/// ends in `[]` holds an array with one object.
+const TABLES: [&str; 3] = [
     include_str!("vehicle_models/tires.tsv"),
     include_str!("vehicle_models/powertrain.tsv"),
+    include_str!("vehicle_models/parts.tsv"),
 ];
 
 /// TIR files named by the Pac02 descriptions, by their `data/vehicle` path.
@@ -96,6 +99,7 @@ fn list(values: impl Iterator<Item = String>) -> String {
 fn value(row: &Row) -> Option<String> {
     Some(match row.kind {
         b's' if !row.value.contains(['"', '\\']) => format!("\"{}\"", row.value),
+        b'b' if row.value == "true" || row.value == "false" => row.value.to_owned(),
         b'n' => match numbers(row.value)?[..] {
             [x] => format!("{x:?}"),
             _ => return None,
@@ -125,7 +129,14 @@ fn object(rows: &[(Vec<&str>, String)], depth: usize) -> Option<String> {
             .iter()
             .take_while(|(path, _)| path.get(depth) == Some(&key))
             .count();
+        let (name, array) = match key.strip_suffix("[]") {
+            Some(name) if !name.is_empty() => (name, true),
+            _ => (key, false),
+        };
         let text = if rows[i].0.len() == depth + 1 {
+            if array {
+                return None;
+            }
             if end != i + 1 {
                 return None;
             }
@@ -134,12 +145,17 @@ fn object(rows: &[(Vec<&str>, String)], depth: usize) -> Option<String> {
             if rows[i..end].iter().any(|(path, _)| path.len() == depth + 1) {
                 return None;
             }
-            object(&rows[i..end], depth + 1)?
+            let inner = object(&rows[i..end], depth + 1)?;
+            if array {
+                format!("[{inner}]")
+            } else {
+                inner
+            }
         };
-        if parts.iter().any(|(k, _)| *k == key) {
+        if parts.iter().any(|(k, _)| *k == name) {
             return None;
         }
-        parts.push((key, text));
+        parts.push((name, text));
         i = end;
     }
     let body: Vec<String> = parts.iter().map(|(k, v)| format!("\"{k}\":{v}")).collect();
@@ -166,7 +182,7 @@ mod tests {
     #[test]
     fn every_class_renders() {
         let names = classes();
-        assert_eq!(names.len(), 19);
+        assert_eq!(names.len(), 28);
         for (_, class) in names {
             let text = json(class).unwrap();
             assert!(text.starts_with(&format!("{{\"Name\":\"{class}\",\"Type\":\"")));
@@ -207,5 +223,10 @@ mod tests {
             object(&[leaf("a|b"), leaf("c")], 0).unwrap(),
             "{\"a\":{\"b\":1},\"c\":1}"
         );
+        assert_eq!(object(&[leaf("a[]|b")], 0).unwrap(), "{\"a\":[{\"b\":1}]}");
+        assert_eq!(object(&[leaf("a[]")], 0), None);
+        assert_eq!(object(&[leaf("a[]|b"), leaf("a|c")], 0), None);
+        assert_eq!(value(&row(b'b', "false")).unwrap(), "false");
+        assert_eq!(value(&row(b'b', "no")), None);
     }
 }

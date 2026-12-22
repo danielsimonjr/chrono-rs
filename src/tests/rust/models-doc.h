@@ -1,6 +1,7 @@
 // Description builder shared by the models-*.sh generators. A Doc holds the
 // rows of one class: key path ('|' between object levels), kind (s string,
-// n number, v numeric array, t two-column table flattened row by row) and value.
+// n number, v numeric array, t two-column table flattened row by row, b boolean)
+// and value. A key that ends in [] holds an array with one object.
 // tsv() writes the rows of rust/src/vehicle_models/*.tsv; json() writes the same
 // description as nested JSON for the C++ template readers.
 #pragma once
@@ -43,6 +44,7 @@ struct Doc {
     }
     void s(const std::string& p, const std::string& x) { rows.push_back({split(p), 's', {}, x}); }
     void n(const std::string& p, double x) { rows.push_back({split(p), 'n', {x}, ""}); }
+    void b(const std::string& p, bool x) { rows.push_back({split(p), 'b', {}, x ? "true" : "false"}); }
     void v(const std::string& p, std::vector<double> x) { rows.push_back({split(p), 'v', x, ""}); }
     void v3(const std::string& p, const ChVector3d& x) { v(p, {x.x(), x.y(), x.z()}); }
     void t(const std::string& p, const std::vector<std::pair<double, double>>& x) {
@@ -59,7 +61,7 @@ struct Doc {
             for (size_t i = 0; i < r.path.size(); i++)
                 o << (i ? "|" : "") << r.path[i];
             o << '\t' << r.kind << '\t';
-            if (r.kind == 's')
+            if (r.kind == 's' || r.kind == 'b')
                 o << r.s;
             for (size_t i = 0; i < r.v.size(); i++)
                 o << (i ? "," : "") << num(r.v[i]);
@@ -72,6 +74,8 @@ struct Doc {
         switch (r.kind) {
             case 's':
                 return '"' + r.s + '"';
+            case 'b':
+                return r.s;
             case 'n':
                 return num(r.v[0]);
             case 'v': {
@@ -96,7 +100,8 @@ struct Doc {
             if (std::find(done.begin(), done.end(), key) != done.end())
                 continue;
             done.push_back(key);
-            s += (done.size() > 1 ? "," : "") + ('"' + key + "\":");
+            const bool array = key.size() > 2 && key.compare(key.size() - 2, 2, "[]") == 0;
+            s += (done.size() > 1 ? "," : "") + ('"' + (array ? key.substr(0, key.size() - 2) : key) + "\":");
             if (rows[i].path.size() == depth + 1) {
                 s += value(rows[i]);
                 continue;
@@ -105,7 +110,7 @@ struct Doc {
             size_t j = i;
             while (j < last && rows[j].path.size() > depth + 1 && rows[j].path[depth] == key)
                 j++;
-            s += object(depth + 1, i, j);
+            s += array ? "[" + object(depth + 1, i, j) + "]" : object(depth + 1, i, j);
         }
         return s + "}";
     }
