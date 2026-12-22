@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+ChLinkMotorLinearForce()	31	rust/src/physics.rs System::add_linear_motor_force	world.addLinearMotorForce	rust/tests/motor_linear.rs — Force along the guide axis with the FREE guide. A prismatic joint supplies the guide.
+ChLinkMotorLinearForce(const ChLinkMotorLinearForce& other)	32	missing	missing	missing — No individual copy API.
+~ChLinkMotorLinearForce()	33	missing	missing	missing — Rust and Wasm own assembly lifetimes.
+Clone() const	36	missing	missing	missing — No virtual clone API.
+SetForceFunction(const std::shared_ptr<ChFunction> function)	39	rust/src/physics.rs System::set_linear_motor_force	world.setLinearMotorForce	rust/tests/motor_linear.rs — Constant, ramp, sine and sine-step laws.
+GetForceFunction() const	42	rust/src/physics.rs System::link_loads	missing	rust/tests/motor_linear.rs — Read through the load list. No JavaScript getter.
+GetMotorForce() const	45	rust/src/loads/link.rs LinkLoad::MotorForce	missing	rust/tests/motor_linear.rs — Law sampled at the end of the step, as in C++.
+ArchiveOut(ChArchiveOut& archive_out)	48	rust/src/loads/link.rs LinkLoad::write	world.checkpoint	rust/tests/motor_linear.rs — Restart at steps 3 and 11.
+ArchiveIn(ChArchiveIn& archive_in)	51	rust/src/loads/link.rs LinkLoad::read	world.restore	rust/tests/motor_linear.rs — Restore through the system checkpoint.
+Update(double time, UpdateFlags update_flags)	54	rust/src/physics.rs System::step	world.step	rust/tests/motor_linear.rs — The force law is read at the start of each step.
+IntLoadResidual_F(const unsigned int off, ChVectorDynamic<>& R, const double c)	55	rust/src/loads/link.rs LinkLoad::apply	world.step	rust/tests/motor_linear.rs — Equal and opposite force at the slider marker, 48 steps in two scenes.
+ConstraintsFbLoadForces(double factor = 1)	56	missing	missing	missing — No legacy descriptor hook.

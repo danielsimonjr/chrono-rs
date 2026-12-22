@@ -1,0 +1,6 @@
+name	line	rust	js	evidence
+class ChApi ChMaterialHexaANCF	30	rust/src/hexa_ancf.rs MaterialHexaAncf	createHexahedra ancfMaterial	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Elasticity matrix of the ANCF hexahedra.
+ChMaterialHexaANCF(double rho,	33	rust/src/hexa_ancf.rs MaterialHexaAncf::isotropic	createHexahedra ancfMaterial	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Isotropic constructor, G = E / (2 (1 + nu)).
+ChMaterialHexaANCF(double rho,	39	rust/src/hexa_ancf.rs MaterialHexaAncf::orthotropic	createHexahedra ancfMaterial	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Orthotropic constructor. A non-positive modulus or determinant factor is rejected; Chrono divides by it.
+Get_D()	45	rust/src/hexa_ancf.rs MaterialHexaAncf::stiffness	createHexahedra ancfMaterial	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — The 6 by 6 matrix, row-major.
+Calc_D(	49	rust/src/hexa_ancf.rs MaterialHexaAncf::orthotropic	createHexahedra ancfMaterial	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Computed in the constructors.

@@ -6,6 +6,7 @@
 use crate::{
     math::{Frame, Quat, Vec3},
     physics::Body,
+    shaft::MotorFunction,
     solver::Constraint,
 };
 
@@ -24,6 +25,12 @@ enum Kind {
         local_a: Vec3,
         local_b: Vec3,
         target: f64,
+        recovery_speed: f64,
+    },
+    PositionLinear {
+        local_a: Vec3,
+        local_b: Vec3,
+        law: MotorFunction,
         recovery_speed: f64,
     },
     Steering {
@@ -184,6 +191,39 @@ impl Drive {
             local_a,
             local_b,
             target: 0.,
+            recovery_speed,
+        };
+        Some(drive)
+    }
+
+    /// ChLinkMotorLinearPosition without a guide constraint (the FREE guide).
+    /// The two anchors coincide at the given world point and the axis follows A.
+    /// B is held at `law(t)` metres along the axis, where `t` is the simulation
+    /// time at the start of the step; the row also carries the law's rate.
+    /// The position error is corrected at most at `recovery_speed` m/s.
+    /// Add a separate prismatic guide to restrict the other five freedoms.
+    pub fn linear_position(
+        a: usize,
+        b: usize,
+        world_point: Vec3,
+        world_axis: Vec3,
+        law: MotorFunction,
+        recovery_speed: f64,
+        bodies: &[Body],
+    ) -> Option<Self> {
+        if !recovery_speed.is_finite() || recovery_speed < 0. || law.sample(0.).is_none() {
+            return None;
+        }
+        let mut drive = Self::rotation(a, b, world_axis, 0., None, bodies)?;
+        let local_a = bodies[a].point_to_local(world_point);
+        let local_b = bodies[b].point_to_local(world_point);
+        if !local_a.is_finite() || !local_b.is_finite() {
+            return None;
+        }
+        drive.kind = Kind::PositionLinear {
+            local_a,
+            local_b,
+            law,
             recovery_speed,
         };
         Some(drive)
@@ -452,6 +492,7 @@ impl Drive {
         &self,
         previous: &[Body],
         previous_force: f64,
+        time: f64,
         dt: f64,
         global_limit: Option<f64>,
         constraints: &mut Vec<Constraint>,
@@ -460,7 +501,24 @@ impl Drive {
         let (a, b) = (6 * self.a, 6 * self.b);
         let n = first.rotation.rotate(self.axis_a);
         let mut jac = Vec::with_capacity(12);
-        let speed = if let Kind::TrackedLinear {
+        let speed = if let Kind::PositionLinear {
+            local_a,
+            local_b,
+            law,
+            recovery_speed,
+        } = self.kind
+        {
+            // C = z - f(t) and Ct = -f'(t), both at the start of the step.
+            let [target, rate] = law.sample(time).ok_or(())?;
+            let error =
+                (second.transform_point(local_b) - first.transform_point(local_a)).dot(n) - target;
+            let limit = global_limit.unwrap_or(recovery_speed);
+            let speed = rate - (error / dt).clamp(-limit, limit);
+            if !error.is_finite() || !speed.is_finite() {
+                return Err(());
+            }
+            speed
+        } else if let Kind::TrackedLinear {
             local_a,
             local_b,
             target,
@@ -524,9 +582,14 @@ impl Drive {
             Kind::Rotation | Kind::Brake { .. } | Kind::AngularSteering { .. } => {
                 (-self.axis_a, second.rotation.conjugate().rotate(n))
             }
-            Kind::Linear { .. } | Kind::TrackedLinear { .. } | Kind::Steering { .. } => {
+            Kind::Linear { .. }
+            | Kind::TrackedLinear { .. }
+            | Kind::PositionLinear { .. }
+            | Kind::Steering { .. } => {
                 let local_b = match self.kind {
-                    Kind::Linear { local_b } | Kind::TrackedLinear { local_b, .. } => local_b,
+                    Kind::Linear { local_b }
+                    | Kind::TrackedLinear { local_b, .. }
+                    | Kind::PositionLinear { local_b, .. } => local_b,
                     _ => Vec3::ZERO,
                 };
                 jac.extend(components(a, -n));

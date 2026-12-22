@@ -74,6 +74,7 @@ const PJACOBI_TAG: [u8; 4] = *b"PJ01";
 const RECOVERY_TAG: [u8; 4] = *b"RC01";
 const CHRONO_PSOR_TAG: [u8; 4] = *b"PS01";
 const BB_CONTACT_TAG: [u8; 4] = *b"BC01";
+const LINK_LOAD_TAG: [u8; 4] = *b"LL01";
 
 fn write_sweep<const SEQUENTIAL: bool>(
     w: &mut Writer,
@@ -1933,6 +1934,15 @@ impl System {
             w.usize(bb.max_iterations)?;
             w.bool(bb.record_violation)?;
         }
+        if !self.link_loads.is_empty() {
+            for byte in LINK_LOAD_TAG {
+                w.u8(byte)?;
+            }
+            w.usize(self.link_loads.len())?;
+            for load in &self.link_loads {
+                load.write(&mut w)?;
+            }
+        }
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -2048,6 +2058,7 @@ impl System {
             CHRONO_PSOR_TAG,
             RECOVERY_TAG,
             BB_CONTACT_TAG,
+            LINK_LOAD_TAG,
         ]
         .into_iter();
         let mut pending_fixed = std::collections::BTreeSet::new();
@@ -2391,6 +2402,17 @@ impl System {
                 CHRONO_PSOR_TAG => {
                     if !system.set_chrono_psor_settings(read_sweep(&mut r)?) {
                         return None;
+                    }
+                }
+                LINK_LOAD_TAG => {
+                    let count = r.count(crate::loads::LinkLoad::MIN_BYTES)?;
+                    if count == 0 {
+                        return None;
+                    }
+                    for _ in 0..count {
+                        let load =
+                            crate::loads::LinkLoad::read(&mut r, &system.joints, &system.bodies)?;
+                        system.link_loads.push(load);
                     }
                 }
                 WHEEL_TAG => {

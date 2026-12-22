@@ -186,6 +186,10 @@ impl Link {
 }
 
 mod checkpoint;
+mod force;
+mod limit;
+pub use force::LinkForce;
+pub use limit::LinkLimit;
 
 #[cfg(test)]
 mod tests {
