@@ -8,8 +8,8 @@
 // rack link at its COM offset along Y and the rotary arm halfway between its
 // rotation and draglink points (as ChRotaryArm places it). At full input the
 // steering target is the maximum angle, or for a rack the pinion radius times
-// that angle, in magnitude (the sign follows the steering convention of each
-// mechanism). HMMWV_PitmanArmShafts is installed with addPitmanColumn and the
+// that angle, with the sign of the port convention below (the negative pinion
+// radius of the CityBus rack reverses it). HMMWV_PitmanArmShafts is installed with addPitmanColumn and the
 // column gear ratio, inertia and stiffness of the class; its full lock at the
 // steering wheel is the gear ratio times the arm limit (780 degrees).
 // Tolerance, declared before the comparison: 1e-12 relative to max(1, |value|).
@@ -73,11 +73,12 @@ for (const [n, row] of rows.entries()) {
     close(total - bare.mass, mass, `${name} mass`);
     center.forEach((x, k) => close((total * c[k] - bare.mass * bare.center[k]) / mass, x, `${name} center ${k}`));
     if (kind !== 3) {
+        // The port reports the target with the opposite sign of the setpoint that the C++ Synchronize
+        // gives its joint (input times the maximum angle, times the signed pinion radius for a rack).
         world.setSteering(handles.actuator, 1);
-        const lock = world.steeringState(handles.actuator).target;
-        close(Math.abs(lock), Math.abs(full), `${name} full lock`);
+        close(world.steeringState(handles.actuator).target, -full, `${name} full lock`);
         world.setSteering(handles.actuator, -1);
-        close(world.steeringState(handles.actuator).target, -lock, `${name} opposite lock`);
+        close(world.steeringState(handles.actuator).target, full, `${name} opposite lock`);
     }
 }
 console.log(`${count} values, largest relative error ${worst.toExponential(2)}`);
