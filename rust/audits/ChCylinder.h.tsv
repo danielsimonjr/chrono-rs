@@ -1,0 +1,26 @@
+name	line	rust	js	evidence
+class ChApi ChCylinder	27	rust/src/geometry/cylinder.rs Cylinder	solidProperties({type: "cylinder"})	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Axis along Z, centered.
+ChCylinder()	29	missing — Zero dimensions are rejected	missing — Zero dimensions are rejected	missing — The C++ default has no valid mass properties.
+ChCylinder(radius,height)	30	rust/src/geometry/cylinder.rs Cylinder::new	solidProperties radius + height	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+ChCylinder(source)	31	rust/src/geometry/cylinder.rs Cylinder::Copy	solidProperties	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+~ChCylinder()	32	missing — Rust and JS lifetimes	missing — Rust and JS lifetimes	missing — Destructor plumbing; not needed.
+Clone	35	rust/src/geometry/cylinder.rs Cylinder::Clone	solidProperties	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+GetType	38	missing — Static type	missing — type string	missing — Not needed.
+GetVolume	41	rust/src/geometry/cylinder.rs Cylinder::volume	solidProperties.volume	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+GetGyration	44	rust/src/geometry/cylinder.rs Cylinder::gyration	solidProperties.gyration	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+GetGyrationXX	47	rust/src/geometry/cylinder.rs Cylinder::gyration	solidProperties.gyration	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+GetBoundingBox	50	rust/src/geometry/cylinder.rs Cylinder::bounds(Frame::IDENTITY)	solidProperties.bounds	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Also posed bounds for any frame.
+GetBoundingSphereRadius	53	rust/src/geometry/cylinder.rs Cylinder::bounding_radius	solidProperties.boundingRadius	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+Barycenter	56	rust/src/geometry/cylinder.rs Cylinder::bounds	solidProperties.bounds	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — The local origin.
+Evaluate	59	missing — Upstream TODO returns zero	missing — Upstream TODO	missing — ChCylinder.h:60 is a TODO that returns VNULL.
+GetRadius	65	rust/src/geometry/cylinder.rs Cylinder::radius	solidProperties radius	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+GetHeight	68	rust/src/geometry/cylinder.rs Cylinder::height	solidProperties height	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+ArchiveOut	71	missing — No cylinder archive	missing — No cylinder archive	missing — Rebuilt from radius and height.
+ArchiveIn	74	missing — No cylinder archive	missing — No cylinder archive	missing — Rebuilt from radius and height.
+CalcVolume	77	rust/src/geometry/cylinder.rs Cylinder::volume	solidProperties.volume	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+CalcGyration	80	rust/src/geometry/cylinder.rs Cylinder::gyration	solidProperties.gyration	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+CalcGyrationXX	83	rust/src/geometry/cylinder.rs Cylinder::gyration	solidProperties.gyration	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+CalcBoundingBox	86	rust/src/geometry/cylinder.rs Cylinder::bounds	solidProperties.bounds	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+CalcBoundingSphereRadius	89	rust/src/geometry/cylinder.rs Cylinder::bounding_radius	solidProperties.boundingRadius	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+r	91	rust/src/geometry/cylinder.rs Cylinder::radius	solidProperties radius	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+h	92	rust/src/geometry/cylinder.rs Cylinder::height	solidProperties height	rust/tests/core_solids.rs + rust/tests/core_solids.mjs

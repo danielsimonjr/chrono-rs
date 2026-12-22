@@ -264,28 +264,7 @@ pub enum SolveError {
 // Eigen reduces a dynamic double vector in two alternating pairs on the
 // reference SSE2 build. Preserve that order even on Wasm. A one-bit change
 // in the BB2 denominator can change a later single-precision support point.
-fn dot(values: &[f64], other: &[f64]) -> f64 {
-    debug_assert_eq!(values.len(), other.len());
-    let mut lanes = [0.; 4];
-    let (groups, mut tail) = values.as_chunks::<4>();
-    let (rhs, mut rest) = other.as_chunks::<4>();
-    for (group, r) in groups.iter().zip(rhs) {
-        for ((lane, x), y) in lanes.iter_mut().zip(group).zip(r) {
-            *lane += x * y;
-        }
-    }
-    let mut even = lanes[0] + lanes[2];
-    let mut odd = lanes[1] + lanes[3];
-    if tail.len() >= 2 {
-        even += tail[0] * rest[0];
-        odd += tail[1] * rest[1];
-        tail = &tail[2..];
-        rest = &rest[2..];
-    }
-    tail.iter()
-        .zip(rest)
-        .fold(even + odd, |sum, (x, y)| sum + x * y)
-}
+use crate::utils_validation::eigen_dot as dot;
 
 // Each rigid body contributes a fixed-size six-component row. Eigen
 // reduces these in pairs with a different order from a dynamic vector.

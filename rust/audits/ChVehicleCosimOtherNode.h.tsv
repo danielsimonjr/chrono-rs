@@ -1,0 +1,3 @@
+name	line	rust	js	evidence
+ChVehicleCosimOtherNode()	37	rust/src/vehicle_cosim/nodes.rs OtherNode::new	createCosimReplay rank 3	rust/tests/vehicle_cosim.rs + rust/tests/vehicle_cosim.mjs — rank 3 of the four-rank C++ run vehicle-cosim-other.csv
+virtual NodeType GetNodeType() const override final	41	rust/src/vehicle_cosim/nodes.rs OtherNode node type TERRAIN	createCosimReplay rank 3	rust/tests/vehicle_cosim.rs + rust/tests/vehicle_cosim.mjs — the census value 2 of rank 3 equals the C++ all-gather; the C++ comment says TIRE

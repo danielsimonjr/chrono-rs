@@ -1,0 +1,24 @@
+name	line	rust	js	evidence
+AddSphereGeometry(	57	rust/src/chrono_io/utils.rs CollisionShape::Sphere	missing	rust/tests/exchange_text.rs — The C++ generator adds the shape with this function; the body checkpoint text replays its record.
+AddEllipsoidGeometry(	68	rust/src/chrono_io/utils.rs CollisionShape::Ellipsoid	missing	rust/tests/exchange_text.rs — The C++ generator adds the shape with this function; the body checkpoint text replays its record.
+AddBoxGeometry(	79	rust/src/chrono_io/utils.rs CollisionShape::Box	missing	rust/tests/exchange_text.rs — The C++ generator adds the shape with this function; the body checkpoint text replays its record.
+AddBiSphereGeometry(	90	missing — no bisphere shape	missing	missing — no bisphere shape
+AddCapsuleGeometry(	102	rust/src/chrono_io/utils.rs CollisionShape::Capsule	missing	rust/tests/exchange_text.rs — The C++ generator adds the shape with this function; the body checkpoint text replays its record.
+AddCylinderGeometry(radius, height, pos, rot)	114	rust/src/chrono_io/utils.rs CollisionShape::Cylinder	missing	rust/tests/exchange_text.rs — The C++ generator adds the shape with this function; the body checkpoint text replays its record.
+AddCylinderGeometry(radius, p1, p2)	126	missing — end-point form not ported	missing	missing — end-point form not ported
+AddConeGeometry(	137	rust/src/chrono_io/utils.rs CollisionShape::Cone	missing	rust/tests/exchange_text.rs — The C++ generator adds the shape with this function; the body checkpoint text replays its record.
+AddTriangleMeshGeometry(	149	missing — shape record only; the Rust bodies carry one built-in shape and no compound collision model	missing	missing — no mesh shape record
+AddTriangleMeshConvexDecomposition(ChBody* body,	161	missing — no HACD convex decomposition	missing	missing — no convex decomposition
+AddTriangleMeshConvexDecompositionV2(ChBody* body,	172	missing — no HACD v2 convex decomposition	missing	missing — no convex decomposition
+AddTriangleMeshConvexDecompositionSplit(ChSystem* system,	182	missing — no convex decomposition	missing	missing — no convex decomposition
+AddTriangleGeometry(	191	missing — no triangle shape record	missing	missing — no triangle shape
+AddRoundedBoxGeometry(	206	rust/src/chrono_io/utils.rs CollisionShape::RoundedBox	missing	rust/tests/exchange_text.rs — The C++ generator adds the shape with this function; the body checkpoint text replays its record.
+AddRoundedCylinderGeometry(	219	rust/src/chrono_io/utils.rs CollisionShape::RoundedCylinder	missing	rust/tests/exchange_text.rs — The C++ generator adds the shape with this function; the body checkpoint text replays its record.
+AddTorusGeometry(ChBody* body,	233	missing — no torus made of spheres	missing	missing — no torus geometry
+AddBoxContainer(	250	missing — no container walls for rigid bodies; bce::box_container builds SPH markers only	missing	missing — no container walls
+CreateBoxContainer(	263	missing — no container body	missing	missing — no container body
+CreateCylindricalContainerFromBoxes(ChSystem* system,	281	missing — no container body	missing	missing — no container body
+LoadConvexMesh(const std::string& file_name,	298	missing — no HACD	missing	missing — no convex decomposition
+LoadConvexHulls(const std::string& file_name,	312	missing — no convex hull file reader	missing	missing — no convex hull file reader
+AddConvexCollisionModel(std::shared_ptr<ChBody> body, HACD shape)	318	missing — no convex decomposition	missing	missing — no convex decomposition
+AddConvexCollisionModel(std::shared_ptr<ChBody> body, hull list)	329	missing — no compound convex collision model	missing	missing — no compound convex model

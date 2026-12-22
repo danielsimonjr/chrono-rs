@@ -1,0 +1,14 @@
+name	line	rust	js	evidence
+class ChApi ChFunctionMirror	30	rust/src/function_operator.rs Operator::Mirror	createFunctionOperator("mirror")	rust/tests/core_operator.rs + rust/tests/core_operator.mjs — Reflects arguments right of the axis to 2·axis − x, as compiled.
+ChFunctionMirror()	32	rust/src/function_operator.rs Operator::Mirror	createFunctionOperator("mirror")	rust/tests/core_operator.rs + rust/tests/core_operator.mjs — Default axis 0 as in C++ (JS option default). The operand callback is always supplied; C++ starts with a constant zero.
+ChFunctionMirror(const ChFunctionMirror& other)	33	rust/src/function_operator.rs Operator::Mirror	missing	missing — Operator is a Copy value and the caller keeps the operand closure. No copy is compared.
+~ChFunctionMirror()	34	missing	missing	missing — not needed: owned values use normal lifetime management.
+Clone()	37	rust/src/function_operator.rs Operator::Mirror	missing	missing — Operator is a Copy value. No clone is compared.
+GetType()	39	missing	missing	missing — No runtime ChFunction type discriminator.
+GetVal(double x)	41	rust/src/function_operator.rs Operator::value	createFunctionOperator f(x)	rust/tests/core_operator.rs + rust/tests/core_operator.mjs — Values and nested differences on both sides of axis 0.5. A nonfinite axis or result gives NaN.
+SetMirrorAxis(double axis)	44	rust/src/function_operator.rs Operator::Mirror	createFunctionOperator options.axis	rust/tests/core_operator.rs + rust/tests/core_operator.mjs — Axis 0.5 replayed.
+GetMirrorAxis()	47	rust/src/function_operator.rs Operator::Mirror	missing	missing — Public enum field. No read-back test.
+SetOperandFunction(std::shared_ptr<ChFunction> operand_fun)	49	rust/src/function_operator.rs Operator::value	createFunctionOperator first	rust/tests/core_operator.rs + rust/tests/core_operator.mjs — The operand is the first callback.
+GetOperandFunction()	50	missing	missing	missing — not needed: the caller keeps the operand closure.
+ArchiveOut(ChArchiveOut& archive_out)	53	missing	missing	missing — FunctionLibrary does not write ChFunctionMirror.
+ArchiveIn(ChArchiveIn& archive_in)	56	missing	missing	missing — FunctionLibrary does not read ChFunctionMirror.

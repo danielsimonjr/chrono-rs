@@ -27,10 +27,15 @@ use linalg::{
 mod linalg;
 mod material;
 mod mesh;
+mod plasticity;
 mod rotation;
 
 pub use material::{Elasticity, Material, Matrix12, Strain12};
 pub use mesh::Mesh;
+pub use plasticity::{
+    finite_difference_tangent, InternalData, Plasticity, RETURN_ITERATIONS, RETURN_TOLERANCE,
+    TANGENT_STEP,
+};
 
 /// A matrix of 24 rows and columns: the degrees of freedom of the nodes A, B, C, D in turn,
 /// each as a position and a rotation about the node axes.

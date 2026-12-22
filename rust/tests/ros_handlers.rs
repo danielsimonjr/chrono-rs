@@ -197,6 +197,19 @@ fn rust() -> BTreeMap<String, Vec<String>> {
         "driver_inputs",
         &publication(driver_inputs_message(0.25, 0.5, 0.125).unwrap()),
     );
+    let mut full = MessageBuilder::standard(DRIVER_INPUTS).unwrap();
+    full.set_i64("header.stamp.sec", 7).unwrap();
+    full.set_u64("header.stamp.nanosec", 250_000_000).unwrap();
+    full.set_string("header.frame_id", "wheel").unwrap();
+    for (path, value) in [
+        ("steering", -0.75),
+        ("throttle", 1.),
+        ("braking", 0.0625),
+        ("clutch", 0.375),
+    ] {
+        full.set_f64(path, value).unwrap();
+    }
+    put("driver_inputs_full", &publication(full.encode().unwrap()));
     put(
         "viper",
         &publication(viper_message(&[(0.1, 2), (-0.2, 4)], 0.3, (1.5, 1), (2.5, 4)).unwrap()),
@@ -298,6 +311,14 @@ fn subscribing_handlers_read_the_cpp_messages() {
     assert_eq!(driver.advance(0., 0.1).unwrap(), Some([0., 0., 0.]));
     driver.receive(&get("driver_inputs")).unwrap();
     assert_eq!(driver.advance(0.1, 0.1).unwrap(), Some([0.25, 0.5, 0.125]));
+    // Every DriverInputs field (the bytes are compared in the test above).
+    let full = get("driver_inputs_full");
+    let decoded = Schema::standard().decode(DRIVER_INPUTS, &full).unwrap();
+    assert_eq!(decoded.string("header.frame_id"), Some("wheel"));
+    assert_eq!(decoded.f64("clutch"), Some(0.375));
+    let mut wide = DriverInputsHandler::new(0., "/driver").unwrap();
+    wide.receive(&full).unwrap();
+    assert_eq!(wide.advance(0., 0.1).unwrap(), Some([-0.75, 1., 0.0625]));
     // A message that is not a DriverInputs changes nothing.
     assert!(driver.receive(&get("clock")).is_err());
     assert!(driver.receive(&[1, 2, 3]).is_err());
@@ -319,7 +340,23 @@ fn subscribing_handlers_read_the_cpp_messages() {
         actions.no_load_speed,
         vec![(2.5, 0), (2.5, 1), (2.5, 2), (2.5, 3)]
     );
-    assert!(viper.receive(&get("driver_inputs")).is_err());
+    // CDR carries no type: the 52 bytes of a DriverInputs (header, four
+    // doubles) also form a valid ViperDCMotorControl. A truncated one does not.
+    let inputs = get("driver_inputs");
+    assert!(viper.receive(&inputs[..inputs.len() - 9]).is_err());
+    // With a stamp of 7 s, the first word reads as seven steering commands,
+    // more than ViperDriver holds: that DriverInputs is refused.
+    assert!(viper.receive(&get("driver_inputs_full")).is_err());
+    // ViperDriver holds at most four steering commands.
+    let four = [(0.1, 0u8), (0.2, 1), (0.3, 2), (0.4, 3)];
+    assert!(viper_message(&four, 0.5, (1., 0), (2., 1)).is_ok());
+    let five = [(0.1, 0u8), (0.2, 1), (0.3, 2), (0.4, 3), (0.5, 4)];
+    assert!(viper_message(&five, 0.5, (1., 0), (2., 1)).is_err());
+    // Five commands on the wire: the count is checked before the items.
+    let mut over = vec![0, 1, 0, 0, 5, 0, 0, 0];
+    over.extend(std::iter::repeat_n(0u8, 5 * 16 + 48));
+    assert!(viper.receive(&over).is_err());
+    assert_eq!(viper.advance(0.1, 0.1).unwrap().unwrap(), actions);
 }
 
 #[test]

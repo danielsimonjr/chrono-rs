@@ -10,6 +10,8 @@ const csv = await readFile(new URL("core-setpoint.csv", import.meta.url), "utf8"
 const histories = await Promise.all(["scalar", "position", "rotation"].map(
     kind => createSetpoint(module, kind)
 ));
+// The table holds the compiled GetPos, without the factor one half.
+histories[1].setCompiledQuirks(true);
 const modes = ["zero", "first", "second", "override"];
 const counts = [0, 0, 0];
 for (const [line, text] of csv.trim().split("\n").entries()) {
@@ -70,6 +72,9 @@ assert.throws(() => position.set([Number.MAX_VALUE, 0, 0], 1.5), RangeError);
 assert.throws(() => position.sample(Number.MAX_VALUE), RangeError);
 position.set(new Float64Array([0, 1, 0]), 1);
 assert.deepEqual(position.sample(2).value, [0, 3, 0]);
+position.setCompiledQuirks(false);
+assert.deepEqual(position.sample(2).value, [0, 2.5, 0]);
+assert.throws(() => position.setCompiledQuirks(1), RangeError);
 rotation.reset();
 rotation.set([0, 1, 0, 0], 0);
 assert.throws(() => rotation.setMode("second"), RangeError);

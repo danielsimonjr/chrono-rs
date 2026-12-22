@@ -1,0 +1,350 @@
+// file: render_frames.pov
+//Headercomment#version3.7;#declarea=1;;global_settings {
+ ambient_light rgb<0.5,0.5,0.5>
+ assumed_gamma 1.0
+}
+
+
+background {
+ rgb <0.2,0.3,0.4> 
+}
+
+
+camera { 
+ right -x*image_width/image_height 
+ angle 35 
+ location <1,2,-5>
+ look_at <0,0.5,0>
+ sky <0,1,0> 
+}
+
+
+light_source {
+ <-2,4,-3>
+ color rgb<0.8,0.7,0.6> 
+ shadowless 
+}
+
+
+// Custom user-added script:
+
+light_source { <0,10,0> color White }
+
+// Include shape assets (triangle meshes):
+
+#include "render_frames.pov.assets"
+
+// Include POV code to for the n.th scene file:
+
+#declare scene_file = concat("output/state", str(frame_number,-5,0), ".pov") 
+#include scene_file
+
+// Load contacts and create objects to show them:
+
+#declare contacts_scale=0.02;
+#declare contacts_width=0.003;
+#declare contacts_maxsize=0.5;
+#declare contacts_do_colormap=0;
+#declare contacts_colormap_startscale=1;
+#declare contacts_colormap_endscale=20;
+#declare contacts_defaultcolor= rgb<0.0,0.9,0.2>; 
+#declare contacts_scale_mode=1;
+#declare draw_contacts_asspheres =1;
+#declare draw_contacts_ascylinders =0;
+
+#declare contacts_file = concat("output/state", str(frame_number,-5,0), ".contacts") 
+#fopen MyContactsFile contacts_file read 
+ 
+			union{
+				#read (MyContactsFile, apx, apy, apz, anx, any, anz,  afx, afy, afz ) 
+				#while (defined(MyContactsFile)) 
+					#read (MyContactsFile, apx, apy, apz, anx, any, anz,  afx, afy, afz ) 
+					make_contact(apx, apy, apz, anx, any, anz,  afx, afy, afz) 
+				#end  
+			} 
+// file: render_frames.pov.ini
+; Script for rendering an animation with POV-Ray. 
+; Generated automatically by Chrono.
+
+Version=3.7
+Antialias=On
+Antialias_Threshold=0.25
+Antialias_Depth=3
+Height=480
+Width =640
+Input_File_Name="render_frames.pov"
+Output_File_Name="anim/picture"
+Initial_Frame=0000
+Final_Frame=0999
+Initial_Clock=0
+Final_Clock=1
+Pause_when_Done=Off
+
+// file: render_frames.pov.assets
+// File containing meshes and objects for rendering POV scenes.
+// This file is automatically included by render_frames.pov.pov , 
+// and you should not modify it.
+
+#macro sh_8()
+sphere  {
+ <0,0,0>
+ 0.01
+}
+#end 
+#macro sh_9()
+sphere  {
+ <0,0,0>
+ 0.03
+}
+#end 
+#macro mt_10()
+pigment {color rgbt <0.9,0.1,0.2,0.25> }
+#end 
+#macro sh_11()
+sphere  {
+ <0,0,0>
+ 1
+ scale <0.15,0.1,0.05>
+mt_10()
+}
+#end 
+#macro mt_12()
+pigment {color rgbt <0.1,0.3,1,0> }
+#end 
+#macro sh_13()
+cylinder  {
+ <-0,0.4,-8.88178e-17>,
+ <0,-0.4,8.88178e-17>,
+ 0.05
+mt_10()
+mt_12()
+}
+#end 
+#macro sh_14()
+mesh2  {
+ vertex_vectors {
+4,
+  <0,0,0>,
+  <1,0,0>,
+  <0,1,0>,
+  <0,0,1e-05>,
+ }
+ normal_vectors {
+2,
+  <0,0,1>,
+  <0.6,0,0.8>,
+ }
+ uv_vectors {
+3,
+  <0,0>,
+  <1,0>,
+  <0,1>,
+ }
+ texture_list {
+4,
+ texture{pigment{rgb <1,0,0>}},
+ texture{pigment{rgb <0,1,0>}},
+ texture{pigment{rgb <0,0,1>}},
+ texture{pigment{rgb <0.5,0.5,0.5>}},
+ }
+ face_indices {
+2,
+  <0,1,2>0,1,2,
+  <0,2,3>0,2,3,
+ }
+ normal_indices {
+2,
+  <0,0,0>,
+  <1,1,1>,
+ }
+ uv_indices {
+1,
+  <0,1,2>,
+ }
+}
+#end 
+#macro cm_3()
+texture { Chrome }
+scale 1.1
+#end 
+#macro mt_15()
+texture { uv_mapping pigment { image_map {jpeg "/textures/grid.jpg" }}}
+#end 
+#macro sh_16()
+sphere  {
+ <0,0,0>
+ 0.2
+mt_15()
+}
+#end 
+#macro sh_17()
+box  {
+ <-2,-0.25,-2>
+ <2,0.25,2>
+ quatRotation(<1,0,0,0>) 
+ translate  <0,-0.25,0> 
+mt_12()
+}
+#end 
+#macro cm_3()
+texture { Chrome }
+scale 1.1
+#end 
+#macro sh_19()
+box  {
+ <-0.05,-0.1,-0.15>
+ <0.05,0.1,0.15>
+ quatRotation(<0.968912,0.247404,0,0>) 
+ translate  <0,0.1,0> 
+}
+#end 
+#macro cm_3()
+texture { Chrome }
+scale 1.1
+#end 
+// file: output/state00000.pov
+// Custom user-added script:
+
+// frame data
+#declare k = 2;
+
+#declare dat_file = "output/state00000.dat"
+#fopen MyDatFile dat_file read
+
+ 
+#declare Index = 0; 
+#while(Index < 3) 
+  #read (MyDatFile, apx, apy, apz, aq0, aq1, aq2, aq3) 
+  object{
+sh_8()
+  quatRotation(<aq0,aq1,aq2,aq3>)
+  translate(<apx,apy,apz>)
+  }
+  #declare Index = Index + 1; 
+#end 
+ 
+sh_csysFRM(0.5,1,4.16334e-17,0.995004,0,0,0.0998334,0.14)
+sh_csysFRM(0.5,1,0,0.995004,0,0,0.0998334,0.2)
+union{
+sh_11()
+ quatRotation(<1,0,0,0>) 
+ translate  <2,0.5,-1> 
+}
+sh_csysCOG(2,0.5,-1,1,0,0,0,0.07)
+sh_csysFRM(2,0.5,-1,1,0,0,0,0.11)
+union{
+sh_11()
+sh_13()
+sh_14()
+cm_3()
+ quatRotation(<0.980067,0,0.198669,0>) 
+ translate  <-1,1.5,0.125> 
+}
+sh_csysCOG(-0.723682,1.5,0.0081745,0.980067,0,0.198669,0,0.07)
+sh_csysFRM(-1,1.5,0.125,0.980067,0,0.198669,0,0.11)
+union{
+sh_16()
+ quatRotation(<1,-1.43971e-12,0,0>) 
+ translate  <0.5,0.2,0.25> 
+}
+sh_csysCOG(0.5,0.2,0.25,1,-1.43971e-12,0,0,0.07)
+sh_csysFRM(0.5,0.2,0.25,1,-1.43971e-12,0,0,0.11)
+sh_17()
+sh_csysCOG(0,0,0,1,0,0,0,0.07)
+sh_csysFRM(0,0,0,1,0,0,0,0.11)
+camera { 
+ orthographic 
+ right x * 3.20156 * tan ((( 45 *0.5)/180)*3.14) 
+ up y * image_height/image_width * 3.20156 * tan (((45*0.5)/180)*3.14) 
+ direction <1.62879e-05,-1e-05,2.56847e-05> 
+ location <-2.16826,2.5,-2.63818>
+ look_at <-0.53947,1.5,-0.0697092>
+ sky <-1,2.5,0.125> 
+}
+
+
+
+
+#fclose MyDatFile 
+// file: output/state00000.dat
+1, 2, 3, 1, 0, 0, 0, 
+-1, 0.5, 0, 0.988771, 0, 0, 0.149438, 
+0, 1e-06, 1.23457e+08, 1, 0, 0, 0, 
+// file: output/state00000.contacts
+0.5, 1.86265e-09, 0.25, -0, 1, 1.42595e-07, 0, 10.0004, 1.42024e-06, 
+// file: output/state00001.pov
+// Custom user-added script:
+
+// frame data
+#declare k = 2;
+
+#declare dat_file = "output/state00001.dat"
+#fopen MyDatFile dat_file read
+
+union{
+sh_19()
+ quatRotation(<1,0,0,0>) 
+ translate  <3,3,3> 
+}
+sh_csysCOG(3,3,3,1,0,0,0,0.07)
+sh_csysFRM(3,3,3,1,0,0,0,0.11)
+ 
+#declare Index = 0; 
+#while(Index < 3) 
+  #read (MyDatFile, apx, apy, apz, aq0, aq1, aq2, aq3) 
+  object{
+sh_8()
+  quatRotation(<aq0,aq1,aq2,aq3>)
+  translate(<apx,apy,apz>)
+  }
+  #declare Index = Index + 1; 
+#end 
+ 
+sh_csysFRM(0.5,1,4.16334e-17,0.995004,0,0,0.0998334,0.14)
+sh_csysFRM(0.5,1,0,0.995004,0,0,0.0998334,0.2)
+union{
+sh_11()
+ quatRotation(<1,0,0,0>) 
+ translate  <2,0.5,-1> 
+}
+sh_csysCOG(2,0.5,-1,1,0,0,0,0.07)
+sh_csysFRM(2,0.5,-1,1,0,0,0,0.11)
+union{
+sh_11()
+sh_13()
+sh_14()
+cm_3()
+ quatRotation(<0.980067,0,0.198669,0>) 
+ translate  <-1,1.5,0.125> 
+}
+sh_csysCOG(-0.723682,1.5,0.0081745,0.980067,0,0.198669,0,0.07)
+sh_csysFRM(-1,1.5,0.125,0.980067,0,0.198669,0,0.11)
+union{
+sh_16()
+ quatRotation(<1,-2.87943e-12,0,0>) 
+ translate  <0.5,0.201,0.25> 
+}
+sh_csysCOG(0.5,0.201,0.25,1,-2.87943e-12,0,0,0.07)
+sh_csysFRM(0.5,0.201,0.25,1,-2.87943e-12,0,0,0.11)
+sh_17()
+sh_csysCOG(0,0,0,1,0,0,0,0.07)
+sh_csysFRM(0,0,0,1,0,0,0,0.11)
+camera { 
+ orthographic 
+ right x * 3.20156 * tan ((( 45 *0.5)/180)*3.14) 
+ up y * image_height/image_width * 3.20156 * tan (((45*0.5)/180)*3.14) 
+ direction <1.62879e-05,-1e-05,2.56847e-05> 
+ location <-2.16826,2.5,-2.63818>
+ look_at <-0.53947,1.5,-0.0697092>
+ sky <-1,2.5,0.125> 
+}
+
+
+
+
+#fclose MyDatFile 
+// file: output/state00001.dat
+1, 2, 3, 1, 0, 0, 0, 
+-1, 0.5, 0, 0.988771, 0, 0, 0.149438, 
+0, 1e-06, 1.23457e+08, 1, 0, 0, 0, 
+// file: output/state00001.contacts

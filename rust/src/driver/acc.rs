@@ -1,14 +1,8 @@
 //! `ChAdaptiveSpeedController` and `ChPathFollowerACCDriver`: cruise control
 //! that slows the vehicle to keep a time gap to the vehicle ahead.
 
-use super::{pedals, DriverFeedback};
-use crate::{controller::PathSteering, kinematics::MovingFrame, math::Vec3, vehicle_json::Object};
-
-fn forward_speed(frame: &MovingFrame) -> f64 {
-    frame
-        .velocity
-        .dot(frame.frame.rotation.normalized().rotate(Vec3::X))
-}
+use super::{pedals, speed::forward_speed, DriverFeedback};
+use crate::{controller::PathSteering, kinematics::MovingFrame, vehicle_json::Object};
 
 /// Speed controller with a following-distance limit. Speeds are in m/s,
 /// distances in metres and times in seconds.
@@ -261,6 +255,7 @@ impl AccDriver {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
 
     fn moving(speed: f64) -> MovingFrame {
         MovingFrame {

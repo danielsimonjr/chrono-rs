@@ -43,7 +43,11 @@ fn example(closed: bool) -> LinePath {
             1.,
         ),
     ];
-    LinePath::new(pieces, closed).unwrap()
+    // The reference values come from the compiled ChLineArc::Length and
+    // closing-gap conventions.
+    let mut path = LinePath::new(pieces, closed).unwrap();
+    assert!(path.set_compiled_quirks(true));
+    path
 }
 
 #[test]
@@ -95,7 +99,10 @@ fn selects_left_piece_and_keeps_signed_remainder() {
         angle2: FRAC_PI_2,
         counterclockwise: false,
     };
-    let clockwise = LinePath::new(vec![(arc, 1.)], false).unwrap();
+    let mut clockwise = LinePath::new(vec![(arc, 1.)], false).unwrap();
+    // The clockwise arc sweeps 3 pi/2; ChLineArc::Length reports pi/2.
+    assert!((clockwise.length() - 3. * FRAC_PI_2).abs() < 1e-14);
+    assert!(clockwise.set_compiled_quirks(true));
     assert_eq!(clockwise.length(), FRAC_PI_2);
     assert!((clockwise.evaluate(1. / 3.).unwrap() + Vec3::Y).norm() < 1e-14);
 }
