@@ -134,7 +134,10 @@ impl CsrMatrix {
                 max_iterations: Some(max_iterations - iterations),
                 // GMRES: the target relative to the current residual.
                 tolerance: Some(match method {
-                    IterativeLsMethod::Gmres => tolerance / relative_residual,
+                    // A target below the smallest normal double stays positive.
+                    IterativeLsMethod::Gmres => {
+                        (tolerance / relative_residual).max(f64::MIN_POSITIVE)
+                    }
                     _ => tolerance,
                 }),
                 precondition,
@@ -193,12 +196,23 @@ mod tests {
         let b: Vec<_> = (0..n).map(|i| 1. + (i % 7) as f64).collect();
         let guess = vec![1e6; n];
         // Unpreconditioned GMRES(5) stagnates on the disparate diagonal.
+        // The base solvers took 13 to 24 iterations after the bad guess.
         let cases = [
-            (tridiagonal(n, |i| 4. + (i % 3) as f64), Some(&guess[..]), 5),
-            (tridiagonal(n, |i| 10_f64.powi((i % 9) as i32)), None, 30),
+            (
+                tridiagonal(n, |i| 4. + (i % 3) as f64),
+                Some(&guess[..]),
+                5,
+                30,
+            ),
+            (
+                tridiagonal(n, |i| 10_f64.powi((i % 9) as i32)),
+                None,
+                30,
+                1000,
+            ),
         ];
-        for (a, initial, restart) in &cases {
-            let restart = *restart;
+        for (a, initial, restart, limit) in &cases {
+            let (restart, limit) = (*restart, *limit);
             for method in [KrylovMethod::Gmres { restart }, KrylovMethod::Bicgstab] {
                 for precondition in [false, true] {
                     let options = KrylovOptions {
@@ -208,9 +222,32 @@ mod tests {
                     };
                     let r = a.solve_krylov(&b, *initial, options);
                     let r = r.unwrap_or_else(|e| panic!("{method:?} {precondition} {e:?}"));
-                    assert!(r.relative_residual <= 1e-10 && r.iterations <= 1000);
+                    assert!(
+                        r.relative_residual <= 1e-10 && r.iterations <= limit,
+                        "{r:?}"
+                    );
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_target_below_the_smallest_double_is_no_convergence() {
+        // tolerance / residual underflows to 0 for GMRES after the 1e6 guess.
+        let n = 40;
+        let a = tridiagonal(n, |i| 4. + (i % 3) as f64);
+        let b = vec![1.; n];
+        let options = KrylovOptions {
+            method: KrylovMethod::Gmres { restart: 5 },
+            tolerance: 1e-320,
+            max_iterations: 50,
+            precondition: true,
+        };
+        let guess = vec![1e6; n];
+        assert_eq!(
+            a.solve_krylov(&b, Some(&guess), options)
+                .map(|s| s.iterations),
+            Err(LinearError::NoConvergence)
+        );
     }
 }
