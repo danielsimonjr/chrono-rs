@@ -55,8 +55,8 @@ const bad = [
 for (const b of bad) await assert.rejects(gridBroadphase(module, b), RangeError);
 assert.equal((await gridBroadphase(module, s0)).pairs.length, s0.expected[9]);
 
-// Raw export: 2048 shapes on distinct bodies in one bin give the most pair
-// tests accepted (2048 * 2047 / 2 <= 2^21), all reported, below 96 MiB; one
+// Raw export: 1448 shapes on distinct bodies in one bin give the most pair
+// tests accepted (1448 * 1447 / 2 <= 2^20), all reported, below 96 MiB; one
 // shape more is rejected with the input left in place.
 const {exports: wasm} = await WebAssembly.instantiate(module);
 function load(count) {
@@ -67,10 +67,62 @@ function load(count) {
     new Float64Array(wasm.memory.buffer, offset, values.length).set(values);
     return values;
 }
-load(2048);
-assert.equal(wasm.collision_grid(false), 10 + 2048 * 2047);
+load(1448);
+assert.equal(wasm.collision_grid(false), 10 + 1448 * 1447);
 assert.ok(wasm.memory.buffer.byteLength < 96 * 2 ** 20, `${wasm.memory.buffer.byteLength}`);
-const values = load(2049);
+const values = load(1449);
 assert.equal(wasm.collision_grid(false), -1);
 assert.deepEqual([...new Float64Array(wasm.memory.buffer, wasm.output_buffer() >>> 0, values.length)], values);
+// Most shapes with the most bin entries: 65536 shapes on 65536 bodies, each
+// across all 16 bins along x and in one bin along y (zero thickness), give
+// 2^20 shape-bin entries and no pair. Repeated calls keep memory bounded.
+function lattice(shapes, bodies = shapes) {
+    const values = [0, 16, 2 ** 16, 1, bodies];
+    for (let i = 0; i < bodies; i++) values.push(1, 1);
+    for (let i = 0; i < shapes; i++) values.push(i % bodies, 1, 0x7fff, 0, i + 0.5, 0, 16, i + 0.5, 1);
+    const offset = wasm.mesh_values(values.length) >>> 0;
+    new Float64Array(wasm.memory.buffer, offset, values.length).set(values);
+    return values;
+}
+lattice(2 ** 16);
+assert.equal(wasm.collision_grid(false), 10);
+const used = wasm.memory.buffer.byteLength;
+assert.ok(used < 96 * 2 ** 20, `${used}`);
+for (let k = 0; k < 3; k++) {
+    lattice(2 ** 16);
+    assert.equal(wasm.collision_grid(false), 10);
+}
+assert.equal(wasm.memory.buffer.byteLength, used);
+// Both at once in a fresh instance: 63488 lattice shapes (1015808 entries)
+// and a crowd of 1448 identical AABBs in one bin (1047628 pairs, all
+// reported), all on distinct bodies. Each of three calls stays below 96 MiB.
+{
+    const {exports: wasm} = await WebAssembly.instantiate(module);
+    const lat = 63488, crowd = 1448, bodies = lat + crowd;
+    const values = [0, 16, 2 ** 16, 1, bodies];
+    for (let i = 0; i < bodies; i++) values.push(1, 1);
+    for (let i = 0; i < lat; i++) values.push(i, 1, 0x7fff, 0, i + 0.5, 0, 16, i + 0.5, 1);
+    for (let i = 0; i < crowd; i++) values.push(lat + i, 1, 0x7fff, 0, 65000.5, 0, 0.5, 65000.5, 1);
+    for (let k = 0; k < 3; k++) {
+        const offset = wasm.mesh_values(values.length) >>> 0;
+        new Float64Array(wasm.memory.buffer, offset, values.length).set(values);
+        assert.equal(wasm.collision_grid(false), 10 + 2 * (crowd * (crowd - 1) / 2));
+        assert.ok(wasm.memory.buffer.byteLength < 96 * 2 ** 20, `${wasm.memory.buffer.byteLength}`);
+    }
+    console.log(`collision_grid.mjs: ${wasm.memory.buffer.byteLength} bytes with 2^20 pairs as well`);
+}
+// One shape or one body more is rejected; so is a body count of 2^32 - 1,
+// whose flag length 2 * n would wrap in 32 bits.
+for (const [shapes, bodies] of [[2 ** 16 + 1, 2 ** 16], [2 ** 16, 2 ** 16 + 1]]) {
+    const values = lattice(shapes, bodies);
+    assert.equal(wasm.collision_grid(false), -1);
+    assert.deepEqual([...new Float64Array(wasm.memory.buffer, wasm.output_buffer() >>> 0, 5)], values.slice(0, 5));
+}
+{
+    const values = [0, 1, 1, 1, 2 ** 32 - 1, 1, 1];
+    const offset = wasm.mesh_values(values.length) >>> 0;
+    new Float64Array(wasm.memory.buffer, offset, values.length).set(values);
+    assert.equal(wasm.collision_grid(false), -1);
+}
+console.log(`collision_grid.mjs: ${used} bytes of memory at 2^20 entries`);
 console.log("collision_grid.mjs: ok");

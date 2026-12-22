@@ -2261,7 +2261,7 @@ matches every pair and bin exactly in both modes. With `compiledQuirks`
 a flat AABB lying exactly on a bin boundary is stored in no bin and loses
 its pairs, as in Chrono; the default bins it where it lies (unit test in
 `collision::broadphase`). Requests are limited to 65536 shapes, 2^24 bins,
-2^20 shape–bin intersections and 2^21 shape pairs sharing a bin.
+2^20 shape–bin intersections and 2^20 shape pairs sharing a bin.
 
 ### Blender scene options
 

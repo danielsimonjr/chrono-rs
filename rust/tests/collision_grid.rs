@@ -140,3 +140,35 @@ fn rejected_inputs() {
         assert!(grid_broadphase(&scene.shapes, &scene.bodies, grid, false).is_none());
     }
 }
+
+#[test]
+fn shape_and_body_limits() {
+    // 65536 shapes on 65536 bodies, one bin each along x: accepted. One
+    // shape or one body more: rejected.
+    let body = GridBody {
+        active: true,
+        collide: true,
+    };
+    let shape = |i: usize| GridShape {
+        aabb_min: Vec3::new(i as f64 + 0.25, 0., 0.),
+        aabb_max: Vec3::new(i as f64 + 0.75, 1., 1.),
+        body: Some(i),
+        family: 1,
+        mask: 0x7fff,
+    };
+    let n = 1 << 16;
+    let grid = GridType::FixedResolution([n as u32, 1, 1]);
+    let shapes: Vec<GridShape> = (0..n).map(shape).collect();
+    let bodies = vec![body; n];
+    let g = grid_broadphase(&shapes, &bodies, grid, false).unwrap();
+    assert_eq!((g.bins_per_axis, g.pairs.len()), ([n as u32, 1, 1], 0));
+    let mut more = shapes.clone();
+    more.push(GridShape {
+        body: Some(0),
+        ..shape(0)
+    });
+    assert!(grid_broadphase(&more, &bodies, grid, false).is_none());
+    let mut many = bodies.clone();
+    many.push(body);
+    assert!(grid_broadphase(&shapes, &many, grid, false).is_none());
+}

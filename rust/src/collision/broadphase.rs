@@ -17,8 +17,8 @@ pub const MAX_GRID_BINS: u64 = 1 << 24;
 /// Most shape–bin intersections, checked before they are stored.
 pub const MAX_BIN_ENTRIES: u64 = 1 << 20;
 /// Most shape pairs sharing a bin, checked before they are tested; it also
-/// bounds the pairs reported.
-pub const MAX_PAIR_TESTS: u64 = 1 << 21;
+/// bounds the pairs reported. With 2^21, repeated Wasm calls reached 110 MiB.
+pub const MAX_PAIR_TESTS: u64 = 1 << 20;
 
 /// Grid resolution rule, `ChBroadphase::GridType` with its parameter.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -252,8 +252,9 @@ pub fn grid_broadphase(
         return None;
     }
 
-    // f_Store_AABB_AABB_Intersection over the active bins.
-    let mut pairs = Vec::new();
+    // f_Store_AABB_AABB_Intersection over the active bins. The pair tests
+    // bound the pairs: reserve once instead of doubling.
+    let mut pairs = Vec::with_capacity(tests as usize);
     for group in entries.chunk_by(|a, b| a.0 == b.0) {
         let bin = group[0].0;
         for (i, &(_, a)) in group.iter().enumerate() {
@@ -435,9 +436,9 @@ mod tests {
         );
         many.push(point(0));
         assert!(grid_broadphase(&many, &bodies, r, false).is_none());
-        // 2048 shapes in one bin give 2048 * 2047 / 2 pair tests, within 2^21
-        // (all on one body, so none reported); 2049 give 2^21 + 1024.
-        let crowd: Vec<GridShape> = (0..2048)
+        // 1448 shapes in one bin give 1448 * 1447 / 2 pair tests, within 2^20
+        // (all on one body, so none reported); 1449 give 2^20 + 500.
+        let crowd: Vec<GridShape> = (0..1448)
             .map(|i| shape([i as f64 * 1e-4; 3], [1.; 3], 0))
             .collect();
         let one = GridType::FixedResolution([1, 1, 1]);
@@ -445,7 +446,7 @@ mod tests {
             grid_broadphase(&crowd, &bodies, one, false).map(|o| o.pairs.len()),
             Some(0)
         );
-        let crowd: Vec<GridShape> = (0..2049)
+        let crowd: Vec<GridShape> = (0..1449)
             .map(|i| shape([i as f64 * 1e-4; 3], [1.; 3], 0))
             .collect();
         assert!(grid_broadphase(&crowd, &bodies, one, false).is_none());

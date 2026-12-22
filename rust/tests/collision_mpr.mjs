@@ -93,6 +93,13 @@ assert.ok(wasm.memory.buffer.byteLength < 96 * 2 ** 20);
 load(record.slice(0, -1));
 assert.equal(wasm.collision_mpr(false), -1);
 assert.equal(new Float64Array(wasm.memory.buffer, wasm.output_buffer() >>> 0, 2)[1], 7);
+// A point count of 2^32 - 1, whose length 3 * n would wrap in 32 bits, and
+// one of 4097 are rejected with the input in place.
+for (const count of [2 ** 32 - 1, 4097]) {
+    load([0, ...hull.slice(0, 21), count, ...points.slice(0, 30)]);
+    assert.equal(wasm.collision_mpr(false), -1);
+    assert.equal(new Float64Array(wasm.memory.buffer, wasm.output_buffer() >>> 0, 23)[22], count);
+}
 const tooMany = new Array((1 << 20) + 1).fill(0);
 load(tooMany);
 assert.equal(wasm.collision_mpr(false), -1);
