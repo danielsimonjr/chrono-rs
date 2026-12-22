@@ -15788,7 +15788,10 @@ export async function readHdf5(source, bytes, path, { kind = "dataset", compiled
 // rsdas: [{ id, name, values: [3] }], linMotors / rotMotors: [{ id, name, values: [3] }],
 // meshNodes: [{ mesh, nodes: [{ id, values: [6], rot: [7], slope: [3] }]}] } (a frame is
 // position, quaternion, linear and angular velocity and acceleration; values are SI) and
-// channels [{ name, units, value }]; it returns false, changing nothing, when refused.
+// channels [{ name, units, value }]; it returns false, changing nothing, when refused:
+// changed SERIES counts, a non-unit rotation, a document above 8 MiB or 2^19 values, more than 16384 sets,
+// components, nodes and channels together, more than 65536 violations, SERIES buffers
+// above 2^20 numbers, or a FRAMES text or file above 16 MiB.
 // finish() gives the file text (ASCII) or bytes (HDF5). compiledQuirks reproduces the C++
 // HDF5 file of several component sets.
 export async function createOutput(source, { format = "hdf5", mode = "frames", compiledQuirks = false } = {}) {
@@ -15807,7 +15810,10 @@ export async function createOutput(source, { format = "hdf5", mode = "frames", c
         write(frame, time, sets, channels = []) {
             check(Number.isInteger(frame) && Number.isFinite(time) && Array.isArray(sets) && Array.isArray(channels));
             const json = JSON.stringify({ frame, time, sets, channels }, value).replaceAll('"\\u0000-0"', "-0.0");
-            writeBytes(wasm, new TextEncoder().encode(json));
+            const bytes = new TextEncoder().encode(json);
+            // A document past 8 MiB (MAX_WRITE_BYTES) is refused before it is copied.
+            if (bytes.length > 8 << 20) return false;
+            writeBytes(wasm, bytes);
             return wasm.output_write() === 1;
         },
         finish() {
@@ -15836,19 +15842,6 @@ export async function writeGnuPlot(source, operations) {
     const wasm = await geometryInput(source, operations.map(op => op.map(cell).join("\t")).join("\n") + "\n");
     check(typeof wasm.exchange_gnuplot === "function");
     return exchangeText(wasm, wasm.exchange_gnuplot());
-}
-
-// Build the text of ChOutputASCII from the state of a sequence of frames. program is the
-// CSV program of exchange-output-program.csv: assembly, body, shaft, joint, couple, bushing,
-// tsda, rsda, lin_motor, rot_motor, mesh, node and channel rows, closed by write,frame,time.
-// mode is "FRAMES" or "SERIES". Series buffers are printed after the last frame.
-export async function writeOutputAscii(source, program, mode = "FRAMES") {
-    check(typeof program === "string" && program.length > 0 && !/[\0\uD800-\uDFFF]/u.test(program));
-    const code = ["FRAMES", "SERIES"].indexOf(mode);
-    check(code >= 0);
-    const wasm = await geometryInput(source, program);
-    check(typeof wasm.exchange_output_ascii === "function");
-    return exchangeText(wasm, wasm.exchange_output_ascii(code));
 }
 
 // Build the files of postprocess::ChPovRay from a scene program (the CSV layout of

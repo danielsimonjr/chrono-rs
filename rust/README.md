@@ -1114,18 +1114,16 @@ frame holds every set and the padding is zero; `compiled_quirks(true)` keeps the
 compiled data sets. A channel or component count that changes in `SERIES` mode
 is refused, where C++ aborts or reads past its buffers. Run
 `bash src/tests/rust/output-hdf5.sh BUILD OUT [RUST]`. In JavaScript use
-`createOutput(source, { format, mode })`, then `write` and `finish`.
-
-`exchange_output::AsciiOutput` writes the ChOutputASCII text of a sequence of
-frames. A `Components` value lists bodies, shafts, joints, couples, bushings,
-TSDAs, RSDAs, motors and FEA nodes as plain records, so any model of the port
-can fill it. `Mode::Frames` appends a block per frame. `Mode::Series` keeps
-buffers of the reference frame of each body (position, Cardan XYZ angles,
-velocities) and of the other items, and prints them when the writer is
-finished, as the C++ destructor does. A series frame with other item counts
-than the first, or a non-unit rotation, is rejected with the buffers
-unchanged. `output_from_program` reads a CSV list of item states, the layout
-of `tests/exchange-output-program.csv`. In JavaScript use `writeOutputAscii`.
+`createOutput(source, { format, mode })`, then `write` and `finish`. The
+`exchange-output` tables (two meshes, one unnamed, an unsupported node left
+out, `-0` reactions, three frames) replay through the same writer, byte for
+byte. One write holds at most 16384 component sets, components, nodes and
+channels and 65536 violations, the `SERIES` buffers at most 2^20 numbers, a
+`FRAMES` text or HDF5 file at most 16 MiB, and a Wasm write document at most
+8 MiB and 2^19 JSON values, counted before it is parsed (enough for 4096 bodies
+or 16000 FEA nodes with 17-digit numbers); a write past a limit is refused with
+the database unchanged (`tests/output_limits.rs` and `.mjs`, which also read the
+Wasm memory).
 
 `exchange_povray::PovRay` writes the ChPovRay files: the main script, the
 ini file, the asset file with materials and shapes (spheres, ellipsoids,

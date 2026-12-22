@@ -23,6 +23,7 @@ use crate::{
     basis::Basis3,
     gauss_rule::{self, Domain},
     math::Vec3,
+    mbd_matrix::Matrix,
     quadrature::GaussLegendre,
     tetra::Rayleigh,
 };
@@ -475,7 +476,7 @@ impl Element {
             .iter()
             .zip(&self.reference)
             .flat_map(|(&p, &x0)| {
-                let q = transpose_apply(a, p);
+                let q = Matrix(*a).transpose() * p;
                 [q.x - x0.x, q.y - x0.y, q.z - x0.z]
             })
             .collect()
@@ -513,7 +514,7 @@ impl Element {
         let local_velocity: Vec<f64> = velocities
             .iter()
             .flat_map(|&v| {
-                let q = transpose_apply(&a, v);
+                let q = Matrix(a).transpose() * v;
                 [q.x, q.y, q.z]
             })
             .collect();
@@ -532,7 +533,7 @@ impl Element {
                     let c = 3 * i + k;
                     -(stiff[c] + (beta * damped[c] + lumped * alpha * local_velocity[c]))
                 });
-                apply_rotation(&a, Vec3::new(local[0], local[1], local[2]))
+                Matrix(a) * Vec3::new(local[0], local[1], local[2])
             })
             .collect();
         if !forces.iter().all(|f| f.is_finite()) {
@@ -656,22 +657,6 @@ impl Element {
         }
         Ok(result)
     }
-}
-
-fn transpose_apply(a: &Matrix3, v: Vec3) -> Vec3 {
-    Vec3::new(
-        a[0][0] * v.x + a[1][0] * v.y + a[2][0] * v.z,
-        a[0][1] * v.x + a[1][1] * v.y + a[2][1] * v.z,
-        a[0][2] * v.x + a[1][2] * v.y + a[2][2] * v.z,
-    )
-}
-
-fn apply_rotation(a: &Matrix3, v: Vec3) -> Vec3 {
-    Vec3::new(
-        a[0][0] * v.x + a[0][1] * v.y + a[0][2] * v.z,
-        a[1][0] * v.x + a[1][1] * v.y + a[1][2] * v.z,
-        a[2][0] * v.x + a[2][1] * v.y + a[2][2] * v.z,
-    )
 }
 
 #[cfg(test)]
