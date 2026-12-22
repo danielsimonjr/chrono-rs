@@ -1,0 +1,3 @@
+#pragma once
+#define CUDART_PI 3.1415926535897931e+0
+#define CUDART_PI_F 3.141592654f

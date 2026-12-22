@@ -28,7 +28,21 @@ pub struct Spec {
     pub state_tolerance: f64,
 }
 
+/// [replay_impacts] without a separate limit for impact rows.
+#[allow(dead_code)]
 pub fn replay(spec: &Spec, worlds: impl IntoIterator<Item = System>) {
+    replay_impacts(spec, None, worlds);
+}
+
+/// Replay the table. `impact` is the column of a one-sided multiplier and a velocity tolerance. That tolerance replaces
+/// `state_tolerance` for the velocities, multipliers and loads of an impact row: the multiplier is zero in the row before and
+/// not zero in this row. Returns the number of impact rows in each scene.
+pub fn replay_impacts(
+    spec: &Spec,
+    impact: Option<(usize, f64)>,
+    worlds: impl IntoIterator<Item = System>,
+) -> Vec<usize> {
+    let mut impacts = Vec::new();
     let mut rows = spec.csv.lines();
     let (mut worst, mut worst_load) = (0_f64, 0_f64);
     let mut failures = Vec::new();
@@ -36,11 +50,14 @@ pub fn replay(spec: &Spec, worlds: impl IntoIterator<Item = System>) {
         let max_mass = (0..2)
             .map(|i| world.body(i).unwrap().mass())
             .fold(0., f64::max);
-        let tolerance = |i: usize, expected: f64| match i {
+        let tolerance = |i: usize, expected: f64, velocity: f64| match i {
             0..=1 => 0.,
+            10..=15 | 23..=28 => velocity,
             2..=28 => spec.state_tolerance,
-            _ => spec.state_tolerance * max_mass / DT + 1e-11 * expected.abs(),
+            _ => velocity * max_mass / DT + 1e-11 * expected.abs(),
         };
+        let mut before = None;
+        impacts.push(0);
         assert!(world.link_reaction(0).is_none());
         let mut restarted: Option<System> = None;
         for step in 1..=spec.steps {
@@ -112,6 +129,14 @@ pub fn replay(spec: &Spec, worlds: impl IntoIterator<Item = System>) {
                 .map(|v| v.parse().unwrap())
                 .collect();
             assert_eq!(row.len(), values.len());
+            let mut velocity = spec.state_tolerance;
+            if let Some((wall, limit)) = impact {
+                if before == Some(0.) && row[wall] != 0. {
+                    velocity = limit;
+                    impacts[scene] += 1;
+                }
+                before = Some(row[wall]);
+            }
             let mut bad = Vec::new();
             for (i, (actual, expected)) in values.into_iter().zip(row).enumerate() {
                 let error = (actual - expected).abs();
@@ -120,7 +145,7 @@ pub fn replay(spec: &Spec, worlds: impl IntoIterator<Item = System>) {
                 } else if i > 28 {
                     worst_load = worst_load.max(error);
                 }
-                if error > tolerance(i, expected) {
+                if error > tolerance(i, expected, velocity) {
                     bad.push(format!("field {i}: {actual} vs {expected}"));
                 }
             }
@@ -142,4 +167,5 @@ pub fn replay(spec: &Spec, worlds: impl IntoIterator<Item = System>) {
         "{}",
         failures[..failures.len().min(5)].join("\n")
     );
+    impacts
 }

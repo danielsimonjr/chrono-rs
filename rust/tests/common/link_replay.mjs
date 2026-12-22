@@ -31,11 +31,16 @@ export async function loadTable(url, wasmPath) {
 /**
  * Replay `scenes`. `setup(world, scene)` adds the bodies and link 0, sets the start velocities and
  * returns [first, second]. `multipliers` is a count or a function of the scene index.
+ * `impact` is { wall, velocityTolerance }: the column of a one-sided multiplier, and the tolerance that
+ * replaces `stateTolerance` for the velocities, multipliers and loads of an impact row (the multiplier is
+ * zero in the row before and not zero in this row). Returns the number of impact rows in each scene.
  */
 export async function replayLinks({ name, module, rows, scenes, setup, multipliers, maxMass, steps = 300,
-    restart = 150, stride = 6, stateTolerance = 1e-11 }) {
-    const tolerance = (i, expected) => i < 2 ? 0 : i <= 28 ? stateTolerance
-        : stateTolerance * maxMass / dt + 1e-11 * Math.abs(expected);
+    restart = 150, stride = 6, stateTolerance = 1e-11, impact = null }) {
+    const isVelocity = i => (i >= 10 && i <= 15) || (i >= 23 && i <= 28);
+    const tolerance = (i, expected, velocity) => i < 2 ? 0 : isVelocity(i) ? velocity : i <= 28 ? stateTolerance
+        : velocity * maxMass / dt + 1e-11 * Math.abs(expected);
+    const impacts = scenes.map(() => 0);
     let row = 0, worst = 0, worstLoad = 0;
     for (const [scene, s] of scenes.entries()) {
         const world = await createSystem(module, [0, 0, g]);
@@ -44,7 +49,7 @@ export async function replayLinks({ name, module, rows, scenes, setup, multiplie
         world.setChronoPsorSettings({ maxIterations: 300, tolerance: dt * 1e-4 });
         const bodies = setup(world, s);
         const count = typeof multipliers === "function" ? multipliers(scene) : multipliers;
-        let replay;
+        let replay, before;
         for (let step = 1; step <= steps; step++) {
             const incoming = bodies.map(body => world.state(body).orientation);
             world.step(dt);
@@ -74,15 +79,24 @@ export async function replayLinks({ name, module, rows, scenes, setup, multiplie
             });
             const expected = rows[row++];
             assert.equal(sample.length, expected.length);
+            let velocity = stateTolerance;
+            if (impact) {
+                if (before === 0 && expected[impact.wall] !== 0) {
+                    velocity = impact.velocityTolerance;
+                    impacts[scene]++;
+                }
+                before = expected[impact.wall];
+            }
             const bad = [];
             sample.forEach((v, i) => {
                 if (i >= 2 && i <= 28) worst = Math.max(worst, Math.abs(v - expected[i]));
                 if (i > 28) worstLoad = Math.max(worstLoad, Math.abs(v - expected[i]));
-                if (!(Math.abs(v - expected[i]) <= tolerance(i, expected[i]))) bad.push(`field ${i}: ${v} vs ${expected[i]}`);
+                if (!(Math.abs(v - expected[i]) <= tolerance(i, expected[i], velocity))) bad.push(`field ${i}: ${v} vs ${expected[i]}`);
             });
             assert.equal(bad.length, 0, `scene ${scene}, step ${step}: ${bad.join("; ")}`);
         }
     }
     assert.equal(row, rows.length);
     if (process.env.REPORT_ERRORS) console.error(`${name} wasm worst error: state ${worst.toExponential()}, loads ${worstLoad.toExponential()}`);
+    return impacts;
 }

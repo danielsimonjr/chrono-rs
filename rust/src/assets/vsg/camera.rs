@@ -21,7 +21,7 @@ pub struct RenderedFrame {
 }
 
 impl Perspective {
-    pub(super) fn projection(&self, aspect: f64) -> Option<[[f64; 4]; 4]> {
+    pub(crate) fn projection(&self, aspect: f64) -> Option<[[f64; 4]; 4]> {
         let unit = |v: Vec3| {
             let n = v.norm();
             n.is_normal().then(|| v / n)

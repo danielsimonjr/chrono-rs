@@ -4,6 +4,22 @@ import assert from "node:assert/strict";
 // Parse a headerless CSV of numbers.
 export const rows = csv => csv.trim().split("\n").map(line => line.split(",").map(Number));
 
+// The offsets and the neighbor lists: each marker, then every other marker closer than the support
+// radius in index order, measured with the periodic distance.
+export function neighbors(sph, markers, { h, hMultiplier, minDistance, periods }) {
+    const start = [0], list = [], radius = hMultiplier * h;
+    markers.forEach((a, i) => {
+        list.push(i);
+        markers.forEach((b, j) => {
+            if (j === i) return;
+            const { separation: d } = sph.distance(a.position, b.position, { periods, minDistance: minDistance * h });
+            if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < radius * radius) list.push(j);
+        });
+        start.push(list.length);
+    });
+    return { start, list };
+}
+
 // Comparison with a tolerance relative to max(1, |reference|). `largest` is the largest relative error so far.
 export function replay(tolerance) {
     let worst = 0;

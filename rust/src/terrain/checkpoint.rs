@@ -40,6 +40,10 @@ impl Terrain {
                     w.f64(obs.length)?;
                     w.f64(obs.relief)?;
                 }
+                Surface::Mesh(mesh) => {
+                    w.u8(4)?;
+                    mesh.write(w)?;
+                }
                 Surface::Grid(grid) => {
                     w.u8(2)?;
                     w.vec3(grid.center)?;
@@ -112,8 +116,15 @@ impl Terrain {
                     terrain.add_obstacle(position, r.f64()?, r.f64()?, r.f64()?, friction)?;
                     continue;
                 }
+                4 => {
+                    super::MeshPatch::read(&mut terrain, r, position, friction)?;
+                    continue;
+                }
                 _ => return None,
             };
+            if !terrain.has_room(0) {
+                return None;
+            }
             terrain.patches.push((surface, friction));
         }
         Some(terrain)

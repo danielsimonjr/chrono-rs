@@ -683,6 +683,7 @@ pub struct System {
     // Only accepted steps advance Bullet's compound child allocation order.
     child_pairs: contact::ChildPairs,
     contact_stats: Option<SolveStats>,
+    pub(crate) step_failure: Option<StepFailure>,
     bb_trace: Option<crate::solver::BbContactTrace>,
     pub gravity: Vec3,
     pub mesh_contact_mode: MeshContactMode,
@@ -768,6 +769,7 @@ impl System {
             link_reactions: Vec::new(),
             child_pairs: contact::ChildPairs::new(),
             contact_stats: None,
+            step_failure: None,
             bb_trace: None,
             contact_stiffness: 1e4,
             contact_damping: 10.0,
@@ -1724,23 +1726,41 @@ impl System {
         Ok(())
     }
 
-    // dt R + dt² K of the elastic bushings at the start of the step.
-    fn implicit_stiffness(&self, dt: f64) -> Option<crate::joints::implicit::Stiffness> {
+    // dt R + dt² K of the bushings at the start of the step, on the bodies that made the forces of the bushings.
+    fn implicit_stiffness(
+        &self,
+        bodies: &[Body],
+        dt: f64,
+    ) -> Result<Option<crate::joints::implicit::Stiffness>, Error> {
         let mut stiffness = crate::joints::implicit::Stiffness::default();
-        for mount in self.bushings.iter().filter(|m| m.yield_force.is_none()) {
-            let terms = mount.implicit_terms(&self.bodies, dt)?;
-            let fixed = [self.bodies[mount.a].fixed, self.bodies[mount.b].fixed];
+        for mount in &self.bushings {
+            let terms = mount.implicit_terms(bodies, dt).ok_or(Error::InvalidBody)?;
+            let fixed = [bodies[mount.a].fixed, bodies[mount.b].fixed];
             stiffness.add([mount.a, mount.b], fixed, &terms);
         }
-        (!stiffness.is_empty()).then_some(stiffness)
+        Ok((!stiffness.is_empty()).then_some(stiffness))
+    }
+
+    /// Cause of the last step if it returned [Error::ConstraintFailure], for the step functions of joints, contacts, shaft
+    /// couplings and mesh groups. None after a step that succeeded, after an error of another kind, and after the explicit,
+    /// implicit and linearized hydraulic steps, which have no named cause. Checkpoints do not hold this value.
+    pub fn step_failure(&self) -> Option<StepFailure> {
+        self.step_failure
+    }
+
+    /// Step a copy of this system. The cause of a failure stays here when the caller drops the copy.
+    fn step_copy(&mut self, copy: &mut Self, dt: f64) -> Result<(), Error> {
+        let result = copy.step(dt);
+        self.step_failure = copy.step_failure;
+        result
     }
 
     /// Advance by semi-implicit Euler. Choose a step small enough to resolve the
     /// fastest spring or contact oscillation. Errors leave the state unchanged.
-    /// When the world has elastic bushings and no contact, the bushings enter the
-    /// joint projection as linearised implicit terms (see `joints::implicit`), as
-    /// in Chrono's implicit Euler step. A step with contact, a plastic bushing or
-    /// more than 192 coupled degrees of freedom treats them as explicit forces.
+    /// Bushings enter the system matrix of the step as linearised implicit terms
+    /// (see `joints::implicit`), as in Chrono's implicit Euler step, with joints,
+    /// shafts and contacts alike. [Self::step_failure] names the cause of a
+    /// constraint failure.
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
         self.step_with_loads(dt, |_| {})
     }
@@ -1810,6 +1830,7 @@ impl System {
         shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
         select: impl FnOnce(&mut Vec<Hit>, &[ContactManifold]) -> Result<(), Error>,
     ) -> Result<(), Error> {
+        self.step_failure = None;
         let time = self.time + dt;
         if !time.is_finite() || time <= self.time {
             return Err(Error::InvalidStep);
@@ -1936,13 +1957,11 @@ impl System {
             }
             local_spins.resize(self.bodies.len(), Vec3::ZERO);
         }
+        let stiffness = self.implicit_stiffness(&self.next, dt)?;
         for (id, body) in self.next.iter_mut().enumerate() {
             let spin = local_spins.get_mut(id).map(|out| (&self.bodies[id], out));
             body.advance(self.gravity, dt, spin)?;
         }
-        let stiffness = (!self.bushings.is_empty() && material.is_none())
-            .then(|| self.implicit_stiffness(dt))
-            .flatten();
         let contacts = material.map(|material| crate::joints::ContactStep {
             material,
             hits: &self.hits,
@@ -1950,7 +1969,11 @@ impl System {
             reactions: &mut self.trial_contact_reactions,
             local_spins: &local_spins,
         });
-        let projection = if !self.joints.is_empty() || contacts.is_some() || shafts.is_some() {
+        let projection = if !self.joints.is_empty()
+            || contacts.is_some()
+            || shafts.is_some()
+            || stiffness.is_some()
+        {
             let reactions = crate::joints::project_stiff(
                 (
                     self.joint_solver,
@@ -1966,7 +1989,10 @@ impl System {
                 &mut self.next,
                 dt,
             )
-            .map_err(|_| Error::ConstraintFailure)?;
+            .map_err(|cause| {
+                self.step_failure = Some(cause);
+                Error::ConstraintFailure
+            })?;
             for body in &self.next {
                 body.validate()?;
             }
@@ -2071,12 +2097,8 @@ impl System {
             return Err(Error::InvalidBody);
         }
         let contact_meter = self.trial_contact_work(dt)?;
-        crate::drive::work::commit_motor_work(
-            &mut self.joints,
-            &self.next,
-            &projection.drives,
-            dt,
-        )?;
+        crate::drive::work::commit_motor_work(&mut self.joints, &self.next, &projection.drives, dt)
+            .inspect_err(|_| self.step_failure = Some(StepFailure::NotFinite))?;
         self.applied = Some(applied);
         self.contact_meter = contact_meter;
         for (id, next) in bristles {
@@ -2132,6 +2154,8 @@ mod checkpoint;
 mod distance;
 pub use distance::{DistanceLink, DistanceRow};
 mod explicit;
+mod failure;
+pub use failure::StepFailure;
 mod residuals;
 mod solve;
 mod state;
