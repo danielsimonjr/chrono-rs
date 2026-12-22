@@ -84,13 +84,16 @@ fn hencky_plasticity_matches_chrono() {
     let mut elements: BTreeMap<u32, Hexa3813x9> = BTreeMap::new();
     let mut worst = [Report::default(), Report::default(), Report::default()];
     let mut counts = [0usize; 10];
-    let mut branches = BTreeSet::new();
+    // The returns taken, per law (0 elastic Hencky, 1 J2, 2 Drucker-Prager, 3 cap).
+    let mut branches: BTreeMap<u32, BTreeSet<Branch>> = BTreeMap::new();
+    let mut laws = BTreeMap::new();
     let material = |r: &[f64]| Material::new(r[2], r[3], r[4]).unwrap();
     for (code, r) in &rows {
         counts[*code as usize] += 1;
         let id = r[0] as u32;
         match code {
             1 => {
+                laws.insert(id, r[1] as u32);
                 settings.insert(id, (material(r), r[5], plasticity(r)));
             }
             2 => {
@@ -106,7 +109,10 @@ fn hencky_plasticity_matches_chrono() {
                 let f = e
                     .internal_forces(&r[2..35], &r[35..68])
                     .unwrap_or_else(|err| panic!("{label}: {err:?}"));
-                branches.extend(e.branches().iter().copied());
+                branches
+                    .entry(laws[&id])
+                    .or_default()
+                    .extend(e.branches().iter().copied());
                 close(
                     &format!("{label} Fi"),
                     &f,
@@ -130,6 +136,25 @@ fn hencky_plasticity_matches_chrono() {
                     0.,
                     TOL,
                     &mut worst[2],
+                );
+            }
+            6 => {
+                let Some(Formulation::Hencky(Some(p))) =
+                    elements.get(&id).map(|e| e.formulation().clone())
+                else {
+                    panic!("case {id}: no plasticity");
+                };
+                let Law::DruckerPragerCap { table, .. } = p.law() else {
+                    panic!("case {id}: not a cap law");
+                };
+                let (value, slope) = table.evaluate(r[1]);
+                close(
+                    &format!("case {id} hardening at {}", r[1]),
+                    &[value, slope],
+                    &r[2..4],
+                    0.,
+                    TOL,
+                    &mut worst[1],
                 );
             }
             9 => {
@@ -190,23 +215,21 @@ fn hencky_plasticity_matches_chrono() {
         w.finish();
     }
     assert_eq!(
-        (counts[1], counts[2], counts[3], counts[7], counts[8], counts[9]),
-        (8, 8, 60, 7, 7, 1)
+        (counts[1], counts[2], counts[3], counts[6], counts[7], counts[8], counts[9]),
+        (9, 9, 65, 14, 8, 8, 1)
     );
-    // Every return of the ported laws is exercised by the compiled reference.
-    let all = [
-        Branch::Elastic,
-        Branch::Radial,
-        Branch::Face,
-        Branch::Apex,
-        Branch::Cap,
-        Branch::Transition,
-    ];
-    assert_eq!(
-        branches,
-        all.into_iter().collect(),
-        "branches hit: {branches:?}"
-    );
+    // Every return of each law is exercised by the compiled reference.
+    use Branch::*;
+    let expected: BTreeMap<u32, BTreeSet<Branch>> = [
+        (0, vec![Elastic]),
+        (1, vec![Elastic, Radial]),
+        (2, vec![Elastic, Face, Apex]),
+        (3, vec![Elastic, Face, Apex, Cap, Transition]),
+    ]
+    .into_iter()
+    .map(|(law, b)| (law, b.into_iter().collect()))
+    .collect();
+    assert_eq!(branches, expected);
 }
 
 #[test]

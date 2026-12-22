@@ -11136,6 +11136,15 @@ export async function createAncfHexa3813x9(source) {
     };
     const read = count => geometryResult(wasm, count);
     const values = ({ lengthX, lengthY, lengthZ, young, poisson, density, alpha = 0 }) => [lengthX, lengthY, lengthZ, young, poisson, density, alpha];
+    const formulationValues = ({ strain = "hencky", law = "elastic", yieldStress = 0, hardeningSlope = 0, iterations = 1, tolerance = 1e-8,
+                                 friction = 0, dilatancy = 0, cone = 3, capBeta = 1, table = { x: [], y: [] } } = {}) => {
+        const kinds = { elastic: 1, j2: 2, druckerPrager: 3, cap: 4 };
+        const kind = strain === "greenLagrange" ? 0 : kinds[law];
+        check(kind !== undefined && (strain === "hencky" || strain === "greenLagrange"));
+        const n = table.x.length;
+        check(table.y.length === n);
+        return [kind, yieldStress, hardeningSlope, iterations, tolerance, friction, dilatancy, cone, capBeta, n, ...table.x, ...table.y];
+    };
     return {
         element(coordinates, spec) {
             write([...ancfList(coordinates, 33), ...values(spec)]);
@@ -11148,14 +11157,8 @@ export async function createAncfHexa3813x9(source) {
                 // yieldStress and hardeningSlope in Pa, iterations and tolerance of the Drucker-Prager Newton loops,
                 // friction and dilatancy in degrees, cone 1 tension, 2 compression, 3 shear, capBeta and the cap
                 // hardening table { x, y }. The plastic state returns to the stress-free state.
-                formulation({ strain = "hencky", law = "elastic", yieldStress = 0, hardeningSlope = 0, iterations = 1, tolerance = 1e-8,
-                              friction = 0, dilatancy = 0, cone = 3, capBeta = 1, table = { x: [], y: [] } } = {}) {
-                    const kinds = { elastic: 1, j2: 2, druckerPrager: 3, cap: 4 };
-                    const kind = strain === "greenLagrange" ? 0 : kinds[law];
-                    check(kind !== undefined && (strain === "hencky" || strain === "greenLagrange"));
-                    const n = table.x.length;
-                    check(table.y.length === n);
-                    write([kind, yieldStress, hardeningSlope, iterations, tolerance, friction, dilatancy, cone, capBeta, n, ...table.x, ...table.y]);
+                formulation(f = {}) {
+                    write(formulationValues(f));
                     check(wasm.ancf_hexa9_formulation() === 0);
                 },
                 // Per Gauss point: alpha, the inverse plastic right Cauchy-Green tensor (9, row-major) and the return
@@ -11217,9 +11220,10 @@ export async function createAncfHexa3813x9(source) {
                     check(wasm.ancf_hexa9_mesh_velocity(id));
                 },
                 // The element is set up on the current coordinates of its nodes: eight corners, then the central node.
-                addElement(nodes, spec) {
+                // formulation as for element().formulation; omitted, the element has the Green-Lagrange strain.
+                addElement(nodes, spec, formulation) {
                     check(Array.isArray(nodes) && nodes.length === 9 && nodes.every(Number.isInteger));
-                    write([...nodes, ...values(spec)]);
+                    write([...nodes, ...values(spec), ...(formulation ? formulationValues(formulation) : [])]);
                     check(wasm.ancf_hexa9_mesh_element() >= 0);
                 },
                 solveStatic() {

@@ -16,6 +16,7 @@
 #   9 case, step, x[33], v[33]          ComputeInternalForces threw; the case stops
 #   7 case, entries[84]                 SaveInternalState after the path
 #   8 case, x[33], v[33], Fi[33]        a new element after LoadInternalState of record 7, evaluated at the last state
+#   6 case, alpha, value, slope          ComputeHardening below, at and inside the table and above it (cap cases)
 set -euo pipefail
 if (( $# != 2 )); then
     echo "usage: $0 BUILD OUT" >&2
@@ -282,7 +283,13 @@ static std::vector<Case> Cases() {
                                   {2., 2e-3, 1e-3, 0.}};
         cases.push_back({1.0e8, 0.3, 2000., 0., 0.2, 0.2, 0.2, false, 1e-3, cap, path});
     }
-    // 7: the cap law with one iteration and a tolerance below rounding: Chrono throws in the cone return
+    // 7: Drucker-Prager with zero friction and dilatancy (eta and etab replaced by 1e-6), shear type
+    {
+        Law dp{2, 2.0e4, 1.0e6, 30, 1e-6, 0., 0., 3, 1., {}, {}};
+        std::vector<Step> path = {{0., 0., 0., 0.}, {1., 2e-3, -2e-3, 0.}, {2., 4e-3, -2e-3, 0.}, {0., 0., 0., 0.}, {1., 2e-3, 3e-3, 0.}};
+        cases.push_back({1.0e8, 0.3, 2000., 0., 0.2, 0.2, 0.2, false, 1e-3, dp, path});
+    }
+    // 8: the cap law with one iteration and a tolerance below rounding: Chrono throws in the cone return
     {
         Law cap{3, 1.0e5, 1.0e6, 1, 1e-30, 30., 20., 2, 1.2, {0., 0.02, 0.1}, {5.0e5, 8.0e5, 1.2e6}};
         std::vector<Step> path = {{0., 0., 0., 0.}, {3., 6e-3, 0., 0.}};
@@ -314,6 +321,13 @@ static void Run(std::ostream& out) {
             for (double v : x0)
                 row(v);
             row(k.a)(k.b)(k.c);
+        }
+        if (k.law.law == 3) {
+            for (double a : {-0.01, 0., 0.01, 0.02, 0.05, 0.1, 0.3}) {
+                double val = 0, der = 0;
+                el->ComputeHardening(a, val, der);
+                Row(out, 6)(double(ci))(a)(val)(der);
+            }
         }
         AX x{}, v{};
         bool failed = false;

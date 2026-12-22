@@ -45,12 +45,14 @@ async function make(id, s) {
 const specs = {};
 const elements = {};
 const counts = {};
-const branches = new Set();
+const branches = {};  // per law: 0 elastic Hencky, 1 J2, 2 Drucker-Prager, 3 cap
+const lawOf = {};
 for (const { code, r } of all) {
     counts[code] = (counts[code] ?? 0) + 1;
     const id = r[0];
     switch (code) {
         case 1:
+            lawOf[id] = r[1];
             specs[id] = settings(r);
             break;
         case 2:
@@ -62,11 +64,14 @@ for (const { code, r } of all) {
             const st = e.state(r.slice(2, 35), r.slice(35, 68));
             check(`${label} Fi`, st.forces, r.slice(68, 101), scale[id], TOLERANCE);
             const p = e.plasticState();
-            p.branches.forEach(b => branches.add(b));
+            p.branches.forEach(b => (branches[lawOf[id]] ??= new Set()).add(b));
             check(`${label} state`, [...p.alpha, ...p.ccpInverse], r.slice(101, 181), 0, TOLERANCE);
             check(`${label} H`, e.krm(1, 0.5, 0), r.slice(181, 181 + N * N), 0, TOLERANCE);
             break;
         }
+        case 6:
+            // The table has no Wasm call of its own; it acts through the cap returns of the same case.
+            break;
         case 9: {
             const e = elements[id];
             const before = e.plasticState();
@@ -87,11 +92,27 @@ for (const { code, r } of all) {
             assert.fail(`record ${code}`);
     }
 }
-assert.deepEqual([counts[1], counts[2], counts[3], counts[7], counts[8], counts[9]], [8, 8, 60, 7, 7, 1]);
-assert.deepEqual([...branches].sort(), [0, 1, 2, 3, 4, 5]);
+assert.deepEqual([counts[1], counts[2], counts[3], counts[6], counts[7], counts[8], counts[9]], [9, 9, 65, 14, 8, 8, 1]);
+const sorted = law => [...branches[law]].sort((a, b) => a - b);
+assert.deepEqual([sorted(0), sorted(1), sorted(2), sorted(3)], [[0], [0, 1], [0, 2, 3], [0, 2, 3, 4, 5]]);
 // Invalid settings are refused.
 const e = await make(1, specs[1]);
 assert.throws(() => e.formulation({ law: "j2", iterations: 0 }));
 assert.throws(() => e.formulation({ law: "cap", friction: 30, cone: 2, capBeta: 1, iterations: 5, table: { x: [0], y: [1] } }));
 assert.throws(() => e.restore(new Array(84).fill(0).map((_, i) => (i === 0 ? 7 : 0))));
+// A mesh element takes the formulation: at the stress-free box the Hencky and Green-Lagrange tangents agree, so one
+// linear static step of a clamped brick gives the same displacements (to rounding, 1e-9 relative).
+async function meshTip(formulation) {
+    const api = await createAncfHexa3813x9(wasm);
+    const mesh = api.mesh([0, 0, -9.81]);
+    const x0 = geometry[1].x0;
+    const ids = [];
+    for (let n = 0; n < 8; n++) ids.push(mesh.addNode({ coordinates: x0.slice(3 * n, 3 * n + 3) }, [0, 3, 4, 7].includes(n)));
+    ids.push(mesh.addNode({ coordinates: x0.slice(24, 33) }));
+    mesh.addElement(ids, { lengthX: 0.2, lengthY: 0.2, lengthZ: 0.2, young: 2e8, poisson: 0.3, density: 7800 }, formulation);
+    mesh.solveStatic();
+    return mesh.state().nodes.flatMap(n => Array.from(n.coordinates));
+}
+const greenLagrange = await meshTip();
+check("mesh Hencky against Green-Lagrange", await meshTip({ strain: "hencky", law: "j2", yieldStress: 4e5 }), greenLagrange, 0, 1e-9);
 console.log(`fea-ancf-3813-9-plastic: ${stats.compared} values, worst relative error ${stats.worst}`);

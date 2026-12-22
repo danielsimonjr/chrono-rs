@@ -155,10 +155,13 @@ pub extern "C" fn ancf_hexa9_state() -> usize {
         let (Some(x), Some(v)) = (values.get(..33), values.get(33..66)) else {
             return 0;
         };
+        // The force evaluation stores the plastic state; keep a copy so that a failure leaves the element unchanged.
+        let saved = e.clone();
         let Ok(forces) = e.internal_forces(x, v) else {
             return 0;
         };
         let (Ok(k), Ok(r)) = (e.krm(1., 0., 0.), e.krm(0., 1., 0.)) else {
+            *e = saved;
             return 0;
         };
         publish(forces.into_iter().chain(k).chain(r))
@@ -252,8 +255,8 @@ pub extern "C" fn ancf_hexa9_mesh_node(fixed: u32) -> i32 {
     })
 }
 
-/// Input: the 9 node numbers (eight corners, then the central node), then the 7 specification values. The element
-/// is set up on the current coordinates of its nodes. Returns the element number, or a negative error number.
+/// Input: the 9 node numbers (eight corners, then the central node), then the 7 specification values and optionally
+/// the formulation values of `ancf_hexa9_formulation`. The element is set up on the current coordinates of its nodes. Returns the element number, or a negative error number.
 #[no_mangle]
 pub extern "C" fn ancf_hexa9_mesh_element() -> i32 {
     let values = input();
@@ -266,9 +269,14 @@ pub extern "C" fn ancf_hexa9_mesh_element() -> i32 {
             return -code(Error::InvalidInput);
         };
         let ids: Vec<usize> = ids.iter().map(|&v| v as usize).collect();
+        // Optional formulation values (see the module notes) after the specification.
         let built = mesh
             .gather(&ids)
-            .and_then(|reference| build(&reference, &mut data));
+            .and_then(|reference| build(&reference, &mut data))
+            .and_then(|e| match data {
+                [] => Ok(e),
+                rest => formulation(rest).map(|f| e.with_formulation(f)),
+            });
         match built.and_then(|e| mesh.add_element(&ids, e)) {
             Ok(id) => id as i32,
             Err(e) => -code(e),
