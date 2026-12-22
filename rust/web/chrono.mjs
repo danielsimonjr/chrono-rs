@@ -16846,6 +16846,44 @@ export async function parseMbsYaml(source, scene, catalog) {
     };
 }
 
+// Read one multibody YAML document into its typed description. `kind` is "wrapper",
+// "model" or "solver". `catalog` maps the name of every other file the document
+// names to its text; a name in it is a file that exists. `reference` is the folder
+// of the document. Returns { rows, notes, ignored }: `rows` maps each member path to
+// its value as text, `notes` lists the silent fallbacks of the original parser and
+// `ignored` the keys it never reads. Throws with the original message when the
+// parser rejects the document.
+export async function describeMbsYaml(source, kind, label, text, catalog = {}, reference = ".") {
+    const field = value => typeof value === "string" && value.length > 0 && !value.includes("\0");
+    check(["wrapper", "model", "solver"].includes(kind) && field(label) && field(text) &&
+        field(reference) && catalog && typeof catalog === "object" && !Array.isArray(catalog));
+    const parts = Object.entries(catalog);
+    check(text.length <= 1024 * 1024 && parts.length <= 64 &&
+        parts.every(([name, body]) => field(name) && field(body) && body.length <= 1024 * 1024));
+    const wasm = await instantiate(source);
+    check(typeof wasm.parse_mbs_description === "function");
+    writeText(wasm, [kind, reference, label, text, ...parts.flat()].join("\0"));
+    const length = wasm.parse_mbs_description();
+    check(length > 0);
+    const lines = new TextDecoder().decode(
+        new Uint8Array(wasm.memory.buffer, wasm.diagnostic_buffer() >>> 0, length)).split("\n");
+    const status = lines.shift();
+    if (status !== "ok") throw new Error(lines.join("\n").trim());
+    lines.pop();
+    const rows = new Map(), notes = [], ignored = [];
+    for (const line of lines) {
+        const comma = line.indexOf(",");
+        const path = line.slice(0, comma), value = line.slice(comma + 1);
+        if (path === "!note") notes.push(value);
+        else if (path === "!ignored") ignored.push(value);
+        else {
+            check(!rows.has(path));
+            rows.set(path, value);
+        }
+    }
+    return { rows, notes, ignored };
+}
+
 // Pure translation of two rounded triangles. Returns the first contact
 // fraction in [0,1], or null on a miss. Does not advance a world.
 export async function triangleSweep(source, first, second, travel, radii) {
