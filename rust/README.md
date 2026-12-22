@@ -7792,6 +7792,16 @@ console.log(drive.evaluate(turn.duration / 2));
   `nearest(point, tolerance = 1e-4)` returns a parameter and convergence
   flag. Chrono searches path times from zero to one. Set the total
   duration to one to search the whole path.
+- `LineBSpline::default()` and `Nurbs::default()`, or `createLineBSpline(source)`
+  and `createNurbs(source)` without options, give the C++ default linear
+  segment from (-1,0,0) to (1,0,0). `set_closed` and `setClosed(flag)`
+  follow ChLineBSpline::SetClosed: closing appends the first degree
+  controls with uniform knots, and reopening drops them with clamped
+  knots. A closed NURBS keeps its controls; the flag affects projection and
+  sampled length only. `Basis::knot_from_u` and `u_from_knot`, or
+  `knotFromU(t)` and `uFromKnot(u)`, are ComputeKnotUfromU and
+  ComputeUfromKnotU. `layout()` returns the degree, control count, closed
+  flag, complexity and knots.
 - A single segment or arc of duration one is a standalone ChLineSegment
   or ChLineArc; `Piece` also implements `Line` directly. An arc length
   follows the swept angle after the direction wrap, and a closed path

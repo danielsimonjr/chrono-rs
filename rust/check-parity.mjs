@@ -427,6 +427,8 @@ for (const path of [
     "src/chrono/geometry/ChLineArc.h",
     "src/chrono/geometry/ChLineSegment.h",
     "src/chrono/geometry/ChLinePath.h",
+    "src/chrono/geometry/ChLineBSpline.h",
+    "src/chrono/geometry/ChLineNurbs.h",
     "src/chrono/assets/ChVisualShapeLine.h",
     "src/chrono/assets/ChVisualShapePath.h",
     "src/chrono/physics/ChAssembly.h",

@@ -162,12 +162,25 @@ impl Basis {
         Some(basis)
     }
 
-    /// Preserve the signed remainder of C++ fmod for parameters before zero.
-    pub(crate) fn curve_parameter(&self, t: f64, closed: bool) -> Option<f64> {
-        let t = if closed { t % 1. } else { t };
+    /// ComputeKnotUfromU of ChLineBSpline and ChLineNurbs: map a normalized
+    /// parameter to the knot coordinate, `t (b - a) + a` over the domain
+    /// `[a, b]`, without clamping.
+    pub fn knot_from_u(&self, t: f64) -> Option<f64> {
         let [a, b] = self.domain();
         let u = t * (b - a) + a;
         u.is_finite().then_some(u)
+    }
+
+    /// ComputeUfromKnotU: the inverse map `(u - a) / (b - a)`, without clamping.
+    pub fn u_from_knot(&self, u: f64) -> Option<f64> {
+        let [a, b] = self.domain();
+        let t = (u - a) / (b - a);
+        t.is_finite().then_some(t)
+    }
+
+    /// Preserve the signed remainder of C++ fmod for parameters before zero.
+    pub(crate) fn curve_parameter(&self, t: f64, closed: bool) -> Option<f64> {
+        self.knot_from_u(if closed { t % 1. } else { t })
     }
 }
 

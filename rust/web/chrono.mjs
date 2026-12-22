@@ -10530,17 +10530,20 @@ function registerCurve(wasm, line) {
 }
 
 // The public input is normalized. GetTangent returns dP/du in knot coordinates.
-export async function createNurbs(source, options) {
+// Without options both give the C++ default: a linear segment from (-1,0,0) to (1,0,0).
+// A closed NURBS keeps its controls; only the projection wrap and length use the flag.
+export async function createNurbs(source, options = {}) {
     return buildSplineCurve(source, options, true);
 }
 
-export async function createLineBSpline(source, options) {
+export async function createLineBSpline(source, options = {}) {
     return buildSplineCurve(source, options, false);
 }
 
-async function buildSplineCurve(source, { degree, points, knots, weights, closed = false }, rational) {
+async function buildSplineCurve(source, { degree = 1, points = [[-1, 0, 0], [1, 0, 0]], knots, weights,
+    closed = false }, rational) {
     check(Number.isInteger(degree) && degree >= 1 && degree <= 128);
-    check(typeof closed === "boolean" && (!rational || !closed));
+    check(typeof closed === "boolean");
     check(Array.isArray(points) && points.length > degree && points.length <= 1_000_000);
     const count = points.length;
     check(knots === undefined || knots?.length === count + degree + 1);
@@ -10550,7 +10553,8 @@ async function buildSplineCurve(source, { degree, points, knots, weights, closed
     const module = source instanceof WebAssembly.Module ? source : await WebAssembly.compile(source);
     const wasm = await instantiate(module);
     writeVectors(wasm, wasm.mesh_values, xyz, knots ?? [], weights ?? []);
-    if (rational) check(wasm.nurbs_new(degree, count, knots !== undefined, weights !== undefined));
+    if (rational) check(wasm.nurbs_new(degree, count, knots !== undefined, weights !== undefined) &&
+        wasm.line_spline_set_closed(closed));
     else check(wasm.line_bspline_new(degree, count, knots !== undefined, closed));
     return splineApi(wasm, module, rational);
 }
@@ -10588,7 +10592,29 @@ function splineApi(wasm, module, rational) {
             check(Number.isFinite(tolerance) && tolerance >= 0);
             const [parameter, ok] = geometryResult(wasm, wasm.line_nearest(...vector(point), tolerance));
             return { parameter, converged: Boolean(ok) };
-        }
+        },
+        // ChLineBSpline::SetClosed rebuilds the controls and knots; see createNurbs for NURBS.
+        setClosed(flag) {
+            check(typeof flag === "boolean" && wasm.line_spline_set_closed(flag));
+        },
+        // GetOrder, Points().size(), IsClosed, GetComplexity and Knots.
+        layout() {
+            const [degree, pointCount, closed, complexity, ...knots] = geometryResult(wasm, wasm.line_spline_layout());
+            return { degree, pointCount, closed: Boolean(closed), complexity, knots };
+        },
+        // ComputeKnotUfromU and ComputeUfromKnotU, without clamping.
+        knotFromU(t) {
+            check(Number.isFinite(t));
+            const u = wasm.line_spline_knot_map(t, false);
+            check(Number.isFinite(u));
+            return u;
+        },
+        uFromKnot(u) {
+            check(Number.isFinite(u));
+            const t = wasm.line_spline_knot_map(u, true);
+            check(Number.isFinite(t));
+            return t;
+        },
     };
     if (rational) Object.assign(line, {
         // Return a detached set of createNurbs options including all weights.
