@@ -27,8 +27,9 @@ pub use components::{
     m113_components, AxialLoad, M113Components, M113Idler, M113Side, M113Suspension, M113Travel,
 };
 pub use contact::{
-    custom_contact_forces, flag, part_tag, BodyForce, Collision, MonitoredPart, PartContact,
-    ReportedContact, TrackCollisionManager, TrackContactManager, TrackCustomContact, TrackParts,
+    custom_contact_forces, flag, part_tag, step_with_custom_contact, BodyForce, Collision,
+    ContactBody, MonitoredPart, PartContact, ReportedContact, TrackCollisionManager,
+    TrackContactManager, TrackCustomContact, TrackParts,
 };
 pub use damper::{ArmPose, DamperLoads, DamperSuspension, RateLaw, Shock};
 pub use description::{
@@ -55,7 +56,8 @@ pub use single_pin::{
 };
 pub use sprocket::{SprocketProfile, TrackSprocket};
 pub use test_rig::{
-    RigCommand, RigInputs, TestRigDataDriver, TestRigInteractiveDriver, TestRigRoadDriver, TrackTestRig,
+    RigCommand, RigInputs, TestRigDataDriver, TestRigInteractiveDriver, TestRigRoadDriver,
+    TrackTestRig,
 };
 pub use wheel::{TrackWheel, WheelCylinder, WheelPose};
 

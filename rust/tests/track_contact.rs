@@ -13,10 +13,11 @@
 //! with the rotation matrix of a frame, the port with its quaternion; both round
 //! differently in the last bits. Counts, flags and booleans must be equal.
 use chrono_rs::driveline::track::{
-    custom_contact_forces, flag, Collision, MonitoredPart, ReportedContact, TrackCollisionManager,
-    TrackContactManager, TrackCustomContact, TrackParts,
+    custom_contact_forces, flag, step_with_custom_contact, Collision, ContactBody, MonitoredPart,
+    ReportedContact, TrackCollisionManager, TrackContactManager, TrackCustomContact, TrackParts,
 };
 use chrono_rs::math::{Frame, Quat, Vec3};
+use chrono_rs::physics::{Body, System};
 use std::collections::BTreeMap;
 
 const TOLERANCE: f64 = 1e-12;
@@ -183,13 +184,13 @@ impl TrackCustomContact for Custom {
     fn overrides_ground_contact(&self) -> bool {
         self.0[2]
     }
-    fn idler_contact_force(&mut self, c: &Collision) -> Option<Vec3> {
+    fn idler_contact_force(&mut self, c: &Collision, _: [&ContactBody; 2]) -> Option<Vec3> {
         Self::force(c, 1e5)
     }
-    fn wheel_contact_force(&mut self, c: &Collision) -> Option<Vec3> {
+    fn wheel_contact_force(&mut self, c: &Collision, _: [&ContactBody; 2]) -> Option<Vec3> {
         Self::force(c, 2e5)
     }
-    fn ground_contact_force(&mut self, c: &Collision) -> Option<Vec3> {
+    fn ground_contact_force(&mut self, c: &Collision, _: [&ContactBody; 2]) -> Option<Vec3> {
         Self::force(c, 3e5)
     }
 }
@@ -239,8 +240,14 @@ fn collision_manager_matches_the_real_class() {
                     kept += 1;
                 }
             }
-            let got = custom_contact_forces(manager.collisions(), &mut custom, |id| bodies[id].1)
-                .unwrap();
+            let states: Vec<ContactBody> = bodies
+                .iter()
+                .map(|b| ContactBody {
+                    fixed: b.1,
+                    ..Default::default()
+                })
+                .collect();
+            let got = custom_contact_forces(manager.collisions(), &mut custom, &states).unwrap();
             let expected = loads.remove(&(case, round)).unwrap_or_default();
             assert_eq!(got.len(), expected.len(), "manager {case} round {round}");
             for (g, e) in got.iter().zip(expected) {
@@ -287,7 +294,12 @@ fn collision_manager_needs_an_override() {
     };
     use chrono_rs::driveline::track::part_tag::{SHOE, TRACK_WHEEL};
     assert!(!manager.on_narrowphase(&c, [TRACK_WHEEL, SHOE], [Quat::IDENTITY; 2]));
-    assert!(custom_contact_forces(manager.collisions(), &mut Missing, |_| false).is_none());
+    let states = [ContactBody::default(); 2];
+    assert!(custom_contact_forces(manager.collisions(), &mut Missing, &states).is_none());
+    // A collision with a body without a state is rejected.
+    assert!(
+        custom_contact_forces(manager.collisions(), &mut Custom([true; 3]), &states[..1]).is_none()
+    );
     // A shoe as body A is stored as body B, with the normal reversed.
     assert!(!manager.on_narrowphase(&c, [SHOE, TRACK_WHEEL], [Quat::IDENTITY; 2]));
     let stored = manager.collisions()[1][1];
@@ -559,4 +571,257 @@ fn rig_manager_matches_the_real_class() {
     assert_eq!(steps, 18);
     assert!(written >= 8, "{written} rows");
     println!("track rig contact manager: {steps} steps, {written} rows, largest error {worst:e}");
+}
+
+/// A penalty law along the collision normal, in N/m.
+struct Penalty(f64);
+
+impl TrackCustomContact for Penalty {
+    fn overrides_wheel_contact(&self) -> bool {
+        true
+    }
+    fn wheel_contact_force(&mut self, c: &Collision, _: [&ContactBody; 2]) -> Option<Vec3> {
+        Some(c.normal * (-c.distance * self.0))
+    }
+}
+
+/// A road wheel (body 0) and a shoe (body 1), two free spheres of 0.1 m that
+/// overlap by 1 cm and approach along X, without gravity.
+fn wheel_and_shoe() -> System {
+    let mut system = System::new(Vec3::ZERO);
+    let mut wheel = Body::new(3., Vec3::ZERO).unwrap();
+    wheel.radius = 0.1;
+    wheel.velocity = Vec3::new(0.5, 0.1, 0.);
+    let mut shoe = Body::new(2., Vec3::new(0.19, 0., 0.)).unwrap();
+    shoe.radius = 0.1;
+    shoe.velocity = Vec3::new(-0.5, 0., 0.02);
+    system.add_body(wheel);
+    system.add_body(shoe);
+    system
+}
+
+const TAGS: [u16; 2] = [
+    chrono_rs::driveline::track::part_tag::TRACK_WHEEL,
+    chrono_rs::driveline::track::part_tag::SHOE,
+];
+
+fn momentum(system: &System) -> Vec3 {
+    system
+        .bodies()
+        .iter()
+        .fold(Vec3::ZERO, |p, b| p + b.velocity * b.mass())
+}
+
+/// The custom contact pushes both bodies apart with equal and opposite forces, and
+/// the pair leaves the solver: the system reports no contact.
+#[test]
+fn custom_contact_conserves_momentum_and_leaves_the_solver() {
+    // Without the custom contact the pair is a contact of the solver.
+    let mut plain = wheel_and_shoe();
+    plain.step(1e-3).unwrap();
+    assert!(!plain.contact_reports().is_empty());
+
+    let mut system = wheel_and_shoe();
+    let start = momentum(&system);
+    let mut manager = TrackCollisionManager::for_contact(&Penalty(1e5)).unwrap();
+    let mut law = Penalty(1e5);
+    let mut pushes = 0;
+    for _ in 0..60 {
+        let loads =
+            step_with_custom_contact(&mut system, 1e-3, &TAGS, &mut manager, &mut law).unwrap();
+        assert!(system.contact_reports().is_empty());
+        if !loads.is_empty() {
+            pushes += 1;
+            // The shoe is body B of each kept collision; the wheel gets the opposite force.
+            assert_eq!(loads.len() % 2, 0);
+            for pair in loads.chunks(2) {
+                assert_eq!((pair[0].body, pair[1].body), (0, 1));
+                assert_eq!(pair[0].force, -pair[1].force);
+                assert!(pair[1].force.x > 0.);
+            }
+        }
+        let error = (momentum(&system) - start).norm();
+        assert!(
+            error <= 1e-12 * start.norm().max(1.),
+            "momentum error {error:e}"
+        );
+    }
+    assert!(pushes >= 5, "{pushes} steps with a custom force");
+    // The bodies separate.
+    let [wheel, shoe] = system.bodies() else {
+        panic!()
+    };
+    assert!(shoe.velocity.x - wheel.velocity.x > 0.);
+}
+
+/// A rejected input or force leaves the system unchanged.
+#[test]
+fn custom_contact_step_rejections() {
+    struct Bad;
+    impl TrackCustomContact for Bad {
+        fn overrides_wheel_contact(&self) -> bool {
+            true
+        }
+        fn wheel_contact_force(&mut self, _: &Collision, _: [&ContactBody; 2]) -> Option<Vec3> {
+            Some(Vec3::new(f64::NAN, 0., 0.))
+        }
+    }
+    let mut system = wheel_and_shoe();
+    let mut manager = TrackCollisionManager::for_contact(&Bad).unwrap();
+    let positions = |s: &System| s.bodies().iter().map(|b| b.position).collect::<Vec<_>>();
+    let before = positions(&system);
+    assert!(
+        step_with_custom_contact(&mut system, 1e-3, &TAGS[..1], &mut manager, &mut Bad).is_err()
+    );
+    assert!(step_with_custom_contact(&mut system, 1e-3, &TAGS, &mut manager, &mut Bad).is_err());
+    assert!(step_with_custom_contact(&mut system, -1., &TAGS, &mut manager, &mut Bad).is_err());
+    assert_eq!(positions(&system), before);
+    assert_eq!(system.time(), 0.);
+}
+
+/// The custom contact law of demo_VEH_M113 (`MyCustomContact::ComputeContactForce`):
+/// a Hertz normal force with damping, from the composite material E = 2e7 Pa and
+/// restitution 0.2, an effective radius of 0.1 m and the effective mass of the two
+/// bodies.
+struct M113Contact;
+
+impl TrackCustomContact for M113Contact {
+    fn overrides_wheel_contact(&self) -> bool {
+        true
+    }
+    fn wheel_contact_force(&mut self, c: &Collision, [a, b]: [&ContactBody; 2]) -> Option<Vec3> {
+        if c.distance >= 0. {
+            return Some(Vec3::ZERO);
+        }
+        let (e, cr) = (2e7f32 as f64, 0.2f32 as f64);
+        let delta = -c.distance;
+        let speed = (b.point_velocity(c.point_b) - a.point_velocity(c.point_a)).dot(c.normal);
+        let mass = a.mass * b.mass / (a.mass + b.mass);
+        let sn = 2. * e * (0.1 * delta).sqrt();
+        let loge = cr.ln();
+        let beta = loge / (loge * loge + std::f64::consts::PI * std::f64::consts::PI).sqrt();
+        let kn = 2. / 3. * sn;
+        let gn = -2. * (5f64 / 6.).sqrt() * beta * (sn * mass).sqrt();
+        let force = kn * delta - gn * speed;
+        Some(if force < 0. {
+            Vec3::ZERO
+        } else {
+            c.normal * force
+        })
+    }
+}
+
+/// One M113 single-pin shoe (the wheel contact box of its pad, its mass and inertia)
+/// at rest on a fixed M113 road wheel under gravity, with the custom contact of
+/// demo_VEH_M113: the custom forces carry the weight of the shoe, and the solver
+/// sees no contact.
+#[test]
+fn m113_shoe_rests_on_a_wheel_with_the_custom_contact() {
+    use chrono_rs::driveline::track::{TrackShoe, TrackWheel};
+    use chrono_rs::geometry::{Cuboid, Cylinder};
+    let shoe_spec = TrackShoe::from_json(include_str!(
+        "../../data/vehicle/M113/track_shoe/M113_TrackShoeSinglePin.json"
+    ))
+    .unwrap();
+    let wheel_spec = TrackWheel::from_json(include_str!(
+        "../../data/vehicle/M113/road_wheel/M113_DoubleRoadWheel_Left.json"
+    ))
+    .unwrap();
+    let g = 9.81;
+    let mut system = System::new(Vec3::new(0., 0., -g));
+    // The wheel turns about Y, as in Chrono; its cylinder lies along the Z axis of the
+    // collision frame.
+    let mut wheel = Body::new(wheel_spec.mass, Vec3::ZERO).unwrap();
+    wheel.fixed = true;
+    wheel.cylinder = Cylinder::new(wheel_spec.radius, wheel_spec.width);
+    wheel.reference_to_com = Frame {
+        position: Vec3::ZERO,
+        rotation: Quat::from_axis_angle(Vec3::X, -std::f64::consts::FRAC_PI_2),
+    };
+    // The pad box for wheel contact, 0.10 x 0.18 x 0.03 m in M113_TrackShoeSinglePin.json.
+    let half = 0.015;
+    let mut shoe = Body::new(
+        shoe_spec.mass(),
+        Vec3::new(0., 0., wheel_spec.radius + half - 1e-4),
+    )
+    .unwrap();
+    shoe.inertia = Vec3::new(0.22, 0.04, 0.25);
+    shoe.cuboid = Cuboid::new(Vec3::new(0.10, 0.18, 2. * half));
+    system.add_body(wheel);
+    system.add_body(shoe);
+    let mut manager = TrackCollisionManager::for_contact(&M113Contact).unwrap();
+    let weight = shoe_spec.mass() * g;
+    let mut lift = 0.;
+    for _ in 0..1500 {
+        let loads =
+            step_with_custom_contact(&mut system, 1e-3, &TAGS, &mut manager, &mut M113Contact)
+                .unwrap();
+        assert!(system.contact_reports().is_empty());
+        lift = loads
+            .iter()
+            .filter(|l| l.body == 1)
+            .map(|l| l.force.z)
+            .sum();
+    }
+    let shoe = &system.bodies()[1];
+    assert!(shoe.velocity.norm() < 1e-3, "{:?}", shoe.velocity);
+    assert!(
+        (lift - weight).abs() < 1e-2 * weight,
+        "{lift} N for a weight of {weight} N"
+    );
+    // The shoe rests on the top of the wheel.
+    let gap = shoe.position.z - half - wheel_spec.radius;
+    assert!(gap < 0. && gap > -1e-3, "penetration {gap}");
+}
+
+/// Each load acts at its collision point: from rest, one step turns each body by the
+/// moment of its load about its center (unit moments of inertia). A fixed road
+/// wheel still gets its load, as in Chrono; only a fixed ground body gets none.
+#[test]
+fn custom_contact_loads_act_at_the_collision_points() {
+    struct Shear;
+    impl TrackCustomContact for Shear {
+        fn overrides_wheel_contact(&self) -> bool {
+            true
+        }
+        fn wheel_contact_force(&mut self, _: &Collision, _: [&ContactBody; 2]) -> Option<Vec3> {
+            Some(Vec3::new(5., 0., 10.))
+        }
+    }
+    let mut system = {
+        let mut s = System::new(Vec3::ZERO);
+        for b in wheel_and_shoe().bodies() {
+            let mut b = b.clone();
+            b.velocity = Vec3::ZERO;
+            s.add_body(b);
+        }
+        s
+    };
+    let dt = 1e-3;
+    let mut manager = TrackCollisionManager::for_contact(&Shear).unwrap();
+    let loads = step_with_custom_contact(&mut system, dt, &TAGS, &mut manager, &mut Shear).unwrap();
+    assert_eq!(loads.len(), 2);
+    let centers = [Vec3::ZERO, Vec3::new(0.19, 0., 0.)];
+    for load in &loads {
+        let expected = (load.point - centers[load.body]).cross(load.force) * dt;
+        let got = system.bodies()[load.body].angular_velocity;
+        assert!(
+            (got - expected).norm() < 1e-12,
+            "body {}: {got:?} vs {expected:?}",
+            load.body
+        );
+        assert!(expected.norm() > 1e-4);
+    }
+    // A fixed wheel gets the load of a wheel collision.
+    let collision = manager.collisions()[1][0];
+    let states = [
+        ContactBody {
+            fixed: true,
+            ..Default::default()
+        },
+        ContactBody::default(),
+    ];
+    let lists: [&[Collision]; 3] = [&[], &[collision], &[]];
+    let loads = custom_contact_forces(lists, &mut Shear, &states).unwrap();
+    assert_eq!(loads.iter().map(|l| l.body).collect::<Vec<_>>(), [0, 1]);
 }

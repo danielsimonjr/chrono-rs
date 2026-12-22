@@ -42,6 +42,7 @@
 //!   [TrackContactManager::compiled_quirks] keeps that sum.
 
 use crate::math::{Frame, Vec3};
+use crate::physics::{Body, Error, System};
 
 /// `TrackedCollisionFlag`: bit flags of the monitored parts.
 pub mod flag {
@@ -659,13 +660,48 @@ pub struct BodyForce {
     pub point: Vec3,
 }
 
+/// The state of a body of a kept collision that a custom contact law reads, as the
+/// `ChBody` arguments of the C++ force methods give it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ContactBody {
+    /// Mass in kg.
+    pub mass: f64,
+    /// Center of mass in world coordinates, in m.
+    pub position: Vec3,
+    /// Velocity of the center of mass in world axes, in m/s.
+    pub velocity: Vec3,
+    /// Angular velocity in world axes, in rad/s.
+    pub angular_velocity: Vec3,
+    /// A fixed body gets no load from a ground collision.
+    pub fixed: bool,
+}
+
+impl ContactBody {
+    /// The state of a body of a [System].
+    pub fn of(body: &Body) -> Self {
+        Self {
+            mass: body.mass(),
+            position: body.position,
+            velocity: body.velocity,
+            angular_velocity: body.angular_velocity,
+            fixed: body.fixed,
+        }
+    }
+
+    /// `GetContactPointSpeed`: the velocity in m/s of the body point at `point` in
+    /// world coordinates.
+    pub fn point_velocity(&self, point: Vec3) -> Vec3 {
+        self.velocity + self.angular_velocity.cross(point - self.position)
+    }
+}
+
 /// `ChTrackCustomContact`: the contact forces between track shoes and idlers, road
 /// wheels or the ground in place of those of the contact container.
 ///
 /// A kind is replaced when its `overrides_*` method returns true; its force method
 /// then gives the force on the shoe, body B of the collision, at the shoe point, in
-/// world axes. A force method that is not provided returns `None`, where Chrono
-/// throws.
+/// world axes. `bodies` holds the states of bodies A and B of the collision. A force
+/// method that is not provided returns `None`, where Chrono throws.
 pub trait TrackCustomContact {
     fn overrides_idler_contact(&self) -> bool {
         false
@@ -677,15 +713,27 @@ pub trait TrackCustomContact {
         false
     }
     /// `ComputeIdlerContactForce`: the force on the shoe from an idler (body A).
-    fn idler_contact_force(&mut self, _collision: &Collision) -> Option<Vec3> {
+    fn idler_contact_force(
+        &mut self,
+        _collision: &Collision,
+        _bodies: [&ContactBody; 2],
+    ) -> Option<Vec3> {
         None
     }
     /// `ComputeWheelContactForce`: the force on the shoe from a road wheel (body A).
-    fn wheel_contact_force(&mut self, _collision: &Collision) -> Option<Vec3> {
+    fn wheel_contact_force(
+        &mut self,
+        _collision: &Collision,
+        _bodies: [&ContactBody; 2],
+    ) -> Option<Vec3> {
         None
     }
     /// `ComputeGroundContactForce`: the force on the shoe from the ground (body A).
-    fn ground_contact_force(&mut self, _collision: &Collision) -> Option<Vec3> {
+    fn ground_contact_force(
+        &mut self,
+        _collision: &Collision,
+        _bodies: [&ContactBody; 2],
+    ) -> Option<Vec3> {
         None
     }
 }
@@ -694,12 +742,13 @@ pub trait TrackCustomContact {
 /// [TrackCollisionManager] (see [TrackCollisionManager::collisions]), in the order
 /// idlers, road wheels, ground. Each collision gives the opposite force on
 /// body A at its point, then the force on the shoe at its point; a fixed ground
-/// body (`fixed` true) gets no load. `None` when a needed force method returns
-/// `None` or a force is not finite.
+/// body gets no load. `bodies` holds the state of each body by index. `None` when
+/// a collision names a body without a state, a needed force method returns `None`
+/// or a force is not finite.
 pub fn custom_contact_forces(
     collisions: [&[Collision]; 3],
     contact: &mut dyn TrackCustomContact,
-    fixed: impl Fn(usize) -> bool,
+    bodies: &[ContactBody],
 ) -> Option<Vec<BodyForce>> {
     let mut loads = Vec::new();
     let [idler, wheel, ground] = collisions;
@@ -713,13 +762,14 @@ pub fn custom_contact_forces(
             continue;
         }
         for c in list {
+            let pair = [bodies.get(c.body_a)?, bodies.get(c.body_b)?];
             let force = match kind {
-                0 => contact.idler_contact_force(c),
-                1 => contact.wheel_contact_force(c),
-                _ => contact.ground_contact_force(c),
+                0 => contact.idler_contact_force(c, pair),
+                1 => contact.wheel_contact_force(c, pair),
+                _ => contact.ground_contact_force(c, pair),
             }
             .filter(|f| f.x.is_finite() && f.y.is_finite() && f.z.is_finite())?;
-            if kind != 2 || !fixed(c.body_a) {
+            if kind != 2 || !pair[0].fixed {
                 loads.push(BodyForce {
                     body: c.body_a,
                     force: -force,
@@ -734,4 +784,97 @@ pub fn custom_contact_forces(
         }
     }
     Some(loads)
+}
+
+/// One step of a [System] with a custom contact, as `ChTrackedVehicle::EnableCustomContact`
+/// sets it up: the collision manager, registered as the narrow-phase callback, keeps
+/// the collisions of shoes with idlers, road wheels and the ground; the custom
+/// contact then applies its forces (see [custom_contact_forces]) to both bodies, at
+/// the two points of each collision, for this step; the kept collisions make no
+/// contact in the solver. `tags` holds the part tag ([part_tag]) of each body of
+/// the system. The manager is reset first, as `ChTrackedVehicle::Synchronize` does,
+/// and holds the kept collisions after the call. Returns the loads.
+///
+/// The collision normal is turned into the frame of the other body with its
+/// center-of-mass orientation, the frame of a `ChBody`.
+///
+/// Differences from Chrono:
+/// * Collision detection runs twice: once on a copy of the system, to give the
+///   custom contact its collisions before the step, and once in the step. Both see
+///   the same poses.
+/// * The registered broad-phase and narrow-phase callbacks of the system do not run
+///   in this step. Chrono replaces the narrow-phase callback with the manager.
+///
+/// On an error (a tag count other than the body count, a rejected force, or an
+/// error of the step) the system, the manager lists aside, is unchanged.
+pub fn step_with_custom_contact(
+    system: &mut System,
+    dt: f64,
+    tags: &[u16],
+    manager: &mut TrackCollisionManager,
+    contact: &mut dyn TrackCustomContact,
+) -> Result<Vec<BodyForce>, Error> {
+    let bodies = system.bodies();
+    if tags.len() != bodies.len() {
+        return Err(Error::InvalidBody);
+    }
+    manager.reset();
+    // Detection only: stop the step of the copy once the contacts are known.
+    let mut probe = system.clone();
+    let mut detected = None;
+    let result = probe.step_selected(
+        dt,
+        |_| {},
+        None,
+        |hits, _| {
+            detected = Some(hits.clone());
+            Err(Error::InvalidStep)
+        },
+    );
+    let Some(hits) = detected else {
+        // The copy failed before its collision detection.
+        return Err(result.err().unwrap_or(Error::InvalidStep));
+    };
+    let keep: Vec<bool> = hits
+        .iter()
+        .map(|hit| {
+            let collision = Collision {
+                body_a: hit.a,
+                body_b: hit.b,
+                point_a: hit.contact.point_a,
+                point_b: hit.contact.point_b,
+                normal: hit.contact.normal,
+                distance: hit.contact.depth,
+            };
+            let rotations = [bodies[hit.a].orientation, bodies[hit.b].orientation];
+            manager.on_narrowphase(&collision, [tags[hit.a], tags[hit.b]], rotations)
+        })
+        .collect();
+    let states: Vec<ContactBody> = bodies.iter().map(ContactBody::of).collect();
+    let loads =
+        custom_contact_forces(manager.collisions(), contact, &states).ok_or(Error::InvalidBody)?;
+    system.step_selected(
+        dt,
+        |next| {
+            for load in &loads {
+                next[load.body].apply_force_at(load.force, load.point);
+            }
+        },
+        None,
+        |next_hits, _| {
+            // The step detects the same contacts as the copy.
+            let same = next_hits.len() == hits.len()
+                && next_hits
+                    .iter()
+                    .zip(&hits)
+                    .all(|(n, h)| (n.a, n.b) == (h.a, h.b));
+            if !same {
+                return Err(Error::InvalidBody);
+            }
+            let mut decisions = keep.iter();
+            next_hits.retain(|_| decisions.next() == Some(&true));
+            Ok(())
+        },
+    )?;
+    Ok(loads)
 }

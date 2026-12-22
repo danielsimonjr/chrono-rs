@@ -249,7 +249,7 @@ test evidence can still have an implementation.
 | [ChSprocket.h](ChSprocket.h.tsv) | 32 | 11 | 11 | 11 |
 | [ChTrackAssembly.h](ChTrackAssembly.h.tsv) | 51 | 21 | 21 | 21 |
 | [ChTrackBrake.h](ChTrackBrake.h.tsv) | 9 | 5 | 5 | 5 |
-| [ChTrackContactManager.h](ChTrackContactManager.h.tsv) | 29 | 4 | 7 | 5 |
+| [ChTrackContactManager.h](ChTrackContactManager.h.tsv) | 29 | 3 | 7 | 4 |
 | [ChTrackShoe.h](ChTrackShoe.h.tsv) | 18 | 7 | 7 | 7 |
 | [ChTrackSuspension.h](ChTrackSuspension.h.tsv) | 28 | 11 | 13 | 11 |
 | [ChTrackWheel.h](ChTrackWheel.h.tsv) | 15 | 7 | 7 | 7 |
@@ -351,7 +351,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 8310 | 2127 | 2348 | 2132 |
+| **All reviewed declarations** | 8310 | 2126 | 2348 | 2131 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

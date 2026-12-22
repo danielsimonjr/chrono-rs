@@ -3916,23 +3916,36 @@ per side, selected by the `flag` bits. `process_vehicle` and `process_rig` take
 the time, the `TrackParts` body indices and the frame of each body; a rig clears
 the chassis flag and the flags of the other side. `in_contact`,
 `sprocket_resistive_torque` and the collected `rows` follow the C++ class: a
-contact with a positive distance or a zero force is ignored, the force keeps its
-sign whether the part is body A or body B, and the wheel and roller flags select
-nothing. A shoe index past the chain monitors no shoe, and a side without a
-sprocket has no torque; Chrono reads a null pointer in both cases.
+contact with a positive distance or a zero force is ignored, the stored force and
+torque act on body B whether the part is body A or body B, and the wheel and
+roller flags select nothing. `sprocket_resistive_torque` is the torque on the
+sprocket: the force and torque change sign where the sprocket is body A. The C++
+code adds them unchanged, so its sum depends on the body order;
+`compiled_quirks` keeps it. A shoe index past the chain monitors no shoe, and a
+side without a sprocket has no torque; Chrono reads a null pointer in both cases.
+Monitored parts must be distinct bodies.
 
 `TrackCollisionManager` is the narrow-phase filter `ChTrackCollisionManager`: it
 keeps collisions of shoes with idlers, road wheels or the ground for a custom
 contact (the shoe always as body B) and lets lateral guide-pin collisions, with a
 normal component above 0.8 along the Y axis of the other body, through to the
-container. Implement `TrackCustomContact` (`ChTrackCustomContact`) for the forces,
-and call `custom_contact_forces` for the loads of `ApplyForces`: the opposite force
-on body A and the force on the shoe, with no load on a fixed ground.
+container. Implement `TrackCustomContact` (`ChTrackCustomContact`) for the forces;
+each force method receives the collision and the `ContactBody` states of its two
+bodies. `custom_contact_forces` gives the loads of `ApplyForces`: the opposite
+force on body A and the force on the shoe, with no load on a fixed ground.
+`step_with_custom_contact` advances a `physics::System` by one step with them, as
+`ChTrackedVehicle::EnableCustomContact` does: the kept collisions make no contact
+in the solver, and their forces act on both bodies at the collision points. It
+takes the part tag of each body. Collision detection runs once on a copy of the
+system and once in the step, and the registered collision callbacks of the system
+do not run in that step.
 
 In JavaScript call `world.trackContactManager(setup, steps)` and
 `world.trackCollisionManager(kinds, bodies, rounds, forceOf)`.
 `src/tests/rust/track-contact.sh` runs the real classes on the M113 single-pin
-vehicle of its JSON file.
+vehicle of its JSON file and on three real `ChTrackTestRig` assemblies. Pass
+`compiledQuirks: true` in the setup for the sprocket torque of the C++ code. The
+system step has no JavaScript function.
 
 ### Wheel and track hub brakes
 

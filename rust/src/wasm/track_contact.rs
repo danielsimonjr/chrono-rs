@@ -271,13 +271,25 @@ impl track::TrackCustomContact for Given {
     fn overrides_ground_contact(&self) -> bool {
         self.kinds[2]
     }
-    fn idler_contact_force(&mut self, _: &track::Collision) -> Option<Vec3> {
+    fn idler_contact_force(
+        &mut self,
+        _: &track::Collision,
+        _: [&track::ContactBody; 2],
+    ) -> Option<Vec3> {
         self.forces.next()
     }
-    fn wheel_contact_force(&mut self, _: &track::Collision) -> Option<Vec3> {
+    fn wheel_contact_force(
+        &mut self,
+        _: &track::Collision,
+        _: [&track::ContactBody; 2],
+    ) -> Option<Vec3> {
         self.forces.next()
     }
-    fn ground_contact_force(&mut self, _: &track::Collision) -> Option<Vec3> {
+    fn ground_contact_force(
+        &mut self,
+        _: &track::Collision,
+        _: [&track::ContactBody; 2],
+    ) -> Option<Vec3> {
         self.forces.next()
     }
 }
@@ -326,7 +338,15 @@ fn run_custom_forces(input: &[f64]) -> Option<Vec<f64>> {
         forces: forces.into_iter(),
     };
     let collisions = [lists[0].as_slice(), &lists[1], &lists[2]];
-    let loads = track::custom_contact_forces(collisions, &mut contact, |id| fixed[id])?;
+    // The given forces do not read the body states: only the fixed flag matters.
+    let states: Vec<track::ContactBody> = fixed
+        .iter()
+        .map(|&fixed| track::ContactBody {
+            fixed,
+            ..Default::default()
+        })
+        .collect();
+    let loads = track::custom_contact_forces(collisions, &mut contact, &states)?;
     let mut out = vec![loads.len() as f64];
     out.extend(loads.iter().flat_map(|l| {
         [
