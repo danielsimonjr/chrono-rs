@@ -9453,6 +9453,176 @@ export async function gaussPoints(source, domain, count) {
     });
 }
 
+// Corotational hexahedra ChElementHexaCorot_8 ("hexa8") and ChElementHexaCorot_20
+// ("hexa20"), with a hexahedron mesh. Each instance holds one element and one
+// mesh; creating another replaces it. Matrices are flat row-major arrays. Units
+// are metres, pascals, kg/m^3, newtons and seconds. The material is
+// {young, poisson, density, alpha = 0, beta = 0} with Rayleigh damping.
+export async function createHexahedra(source) {
+    const wasm = await instantiate(source);
+    const nodeCounts = { hexa8: 8, hexa20: 20 };
+    const finiteVector = (v, n) => check(Array.isArray(v) && v.length === n && v.every(Number.isFinite));
+    const vector3 = v => finiteVector(v, 3);
+    const write = values => {
+        const data = Float64Array.from(values);
+        check(data.every(Number.isFinite));
+        writeBytes(wasm, new Uint8Array(data.buffer));
+    };
+    const read = count => geometryResult(wasm, count);
+    const family = name => {
+        check(Object.hasOwn(nodeCounts, name));
+        return [name === "hexa8" ? 0 : 1, nodeCounts[name]];
+    };
+    const materialArgs = ({ young, poisson, density, alpha = 0, beta = 0 }) => {
+        check([young, poisson, density, alpha, beta].every(Number.isFinite));
+        return [young, poisson, density, alpha, beta];
+    };
+    const points = (n = 0) => (check(Number.isInteger(n) && n >= 0 && n <= 64), n);
+    return {
+        element(name, reference, material, rule = 0) {
+            const [code, n] = family(name);
+            check(Array.isArray(reference) && reference.length === n);
+            reference.forEach(vector3);
+            write(reference.flat());
+            check(wasm.hexa_create(code, points(rule), ...materialArgs(material)) === 0);
+            return {
+                nodes: n,
+                shape(z) {
+                    vector3(z);
+                    const d = read(wasm.hexa_shape(...z));
+                    return {
+                        functions: d.slice(0, n),
+                        jacobian: d.slice(n, n + 9),
+                        derivatives: d.slice(n + 9, 4 * n + 9),
+                        determinant: d[4 * n + 9],
+                        strainMatrix: d.slice(4 * n + 10),
+                    };
+                },
+                stiffness() {
+                    const d = read(wasm.hexa_stiffness());
+                    return { volume: d[0], nodeMass: d[1], matrix: d.slice(2) };
+                },
+                state(positions, velocities) {
+                    check(positions.length === n && velocities.length === n);
+                    write([...positions.flat(), ...velocities.flat()]);
+                    const d = read(wasm.hexa_state());
+                    return {
+                        rotation: d.slice(0, 9),
+                        displacement: d.slice(9, 9 + 3 * n),
+                        forces: d.slice(9 + 3 * n),
+                    };
+                },
+                strain(z) {
+                    vector3(z);
+                    const d = read(wasm.hexa_strain(...z));
+                    return { strain: d.slice(0, 6), stress: d.slice(6) };
+                },
+                krm(kFactor, rFactor, mFactor) {
+                    check([kFactor, rFactor, mFactor].every(Number.isFinite));
+                    return read(wasm.hexa_krm(kFactor, rFactor, mFactor));
+                },
+                load(z, force) {
+                    vector3(z);
+                    vector3(force);
+                    const d = read(wasm.hexa_load(...z, ...force));
+                    return { loads: d.slice(0, 3 * n), determinant: d[3 * n] };
+                },
+                gravity(rule, g) {
+                    vector3(g);
+                    check(Number.isInteger(rule) && rule >= 1 && rule <= 64);
+                    return read(wasm.hexa_gravity(rule, ...g));
+                },
+                // Pressure on face 0..5 of the stored state. The load sums to pressure x area.
+                // { chrono: true } reproduces ChHexahedronFace, whose Jacobian is four times too large.
+                face(face, rule, pressure, { chrono = false } = {}) {
+                    check(Number.isInteger(face) && Number.isFinite(pressure) && typeof chrono === "boolean");
+                    return read(wasm.hexa_face(face, points(rule), pressure, chrono ? 1 : 0));
+                },
+                faceGeometry(face, u, v) {
+                    check(Number.isInteger(face) && Number.isFinite(u) && Number.isFinite(v));
+                    const d = read(wasm.hexa_face_geometry(face, u, v));
+                    return { determinant: d[0], normal: d.slice(1) };
+                },
+            };
+        },
+        // Elasticity matrix of ChMaterialHexaANCF as 36 row-major values. Pass
+        // scalars for an isotropic material or [x, y, z] triples for an orthotropic
+        // one: young (E_x, E_y, E_z), poisson (nu_xy, nu_xz, nu_yz), shear (G_xy, G_xz, G_yz).
+        ancfMaterial({ density, young, poisson, shear }) {
+            const triple = (v, f = x => x) => (Array.isArray(v) ? (vector3(v), v) : (check(Number.isFinite(v)), [f(v), f(v), f(v)]));
+            const e = triple(young);
+            const g = shear === undefined ? triple(0.5 * young / (1 + poisson)) : triple(shear);
+            check(Number.isFinite(density));
+            write([density, ...e, ...triple(poisson), ...g]);
+            return read(wasm.hexa_ancf_material());
+        },
+        mesh(gravity = [0, 0, 0]) {
+            vector3(gravity);
+            check(wasm.hexa_mesh_new(...gravity));
+            const ids = [];
+            return {
+                addNode(position, fixed = false) {
+                    vector3(position);
+                    const id = wasm.hexa_mesh_node(...position, fixed ? 1 : 0);
+                    check(id >= 0);
+                    return id;
+                },
+                addElement(name, nodes, material, rule = 0) {
+                    const [code, n] = family(name);
+                    check(Array.isArray(nodes) && nodes.length === n);
+                    write(nodes);
+                    const id = wasm.hexa_mesh_element(code, points(rule), ...materialArgs(material));
+                    check(id >= 0);
+                    ids.push(id);
+                    return id;
+                },
+                setLoad(node, force) {
+                    vector3(force);
+                    check(Number.isInteger(node) && wasm.hexa_mesh_load(node, ...force));
+                },
+                solveStatic(tolerance = 1e-12, maxIterations = 10000) {
+                    check(wasm.hexa_mesh_static(tolerance, maxIterations));
+                },
+                step(dt, tolerance = 1e-12, maxIterations = 10000) {
+                    check(Number.isFinite(dt) && wasm.hexa_mesh_step(dt, tolerance, maxIterations));
+                },
+                state() {
+                    const d = read(wasm.hexa_mesh_state());
+                    const nodes = [];
+                    for (let i = 1; i + 5 < d.length; i += 6) {
+                        nodes.push({ position: d.slice(i, i + 3), velocity: d.slice(i + 3, i + 6) });
+                    }
+                    return { time: d[0], nodes };
+                },
+            };
+        },
+    };
+}
+
+// Mass-less spring-damper ChElementSpring between two nodes. Positions are
+// [[x, y, z], [x, y, z]] in metres, k in N/m and r in N s/m. Each instance
+// holds one spring; creating another replaces it.
+export async function createSpring(source) {
+    const wasm = await instantiate(source);
+    const pair = p => (check(Array.isArray(p) && p.length === 2 && p.every(v => v?.length === 3 && Array.from(v).every(Number.isFinite))), p.flat());
+    const write = values => writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+    return {
+        spring(stiffness, damping, reference) {
+            check(Number.isFinite(stiffness) && Number.isFinite(damping));
+            write(pair(reference));
+            check(wasm.spring_create(stiffness, damping));
+            return {
+                evaluate(positions, velocities, kFactor = 1, rFactor = 0, mFactor = 0) {
+                    check([kFactor, rFactor, mFactor].every(Number.isFinite));
+                    write([...pair(positions), ...pair(velocities)]);
+                    const d = geometryResult(wasm, wasm.spring_evaluate(kFactor, rFactor, mFactor));
+                    return { force: d[0], forces: d.slice(1, 7), matrix: d.slice(7) };
+                },
+            };
+        },
+    };
+}
+
 // Dynamic f64 matrices are {rows, columns, data} with flat row-major values.
 // ChMatrix JSON lacks a storage-order field. Pass "column" when the C++
 // destination or source uses Eigen::ColMajor, such as ChMatrixDynamic_col.

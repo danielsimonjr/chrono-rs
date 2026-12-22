@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+class ChApi ChElementHexahedron	29	rust/src/hexa.rs Kind	createHexahedra element	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — The two element families share the Rust element type.
+ChElementHexahedron()	31	rust/src/hexa.rs Element::new	createHexahedra element	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Constructor of the shared Rust element.
+~ChElementHexahedron	32	rust/src/hexa.rs Element drop	createHexahedra element	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Automatic Rust and Wasm cleanup.
+GetHexahedronNode(	35	rust/src/hexa/mesh.rs Mesh::position	createHexahedra mesh.state	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Nodes are numbers in a Mesh, not shared node objects.

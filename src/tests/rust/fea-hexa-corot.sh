@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Usage: bash fea-hexa-corot.sh BUILD OUT (FEA-enabled shared Chrono_core)
-# Writes four headerless CSV files with 17 significant digits to OUT:
+# Writes five headerless CSV files with 17 significant digits to OUT:
 #   hexa8.csv, hexa20.csv          element records of ChElementHexaCorot_8 and _20
 #   hexa8-mesh.csv, hexa20-mesh.csv  one static and one transient mesh problem
+#   hexa-ancf-material.csv         ChMaterialHexaANCF rows: 14, rho, E[3], nu[3], G[3], D[6][6]
 # Every row starts with a record code. N is 8 or 20 nodes, D = 3N. All matrices
 # are row-major. Element records (positions in metres, E = 300 Pa, nu = 0.3,
 # rho = 8 kg/m3 unless a row says otherwise):
@@ -17,7 +18,7 @@
 #   7 points, g[3], Q[D]                           ChLoaderGravity
 #   8 case, face, points, pressure, detJ, normal[3], Q[12]   ChLoaderPressure
 #   9 case, max|K2 - 2 K1| / max|K1|, V2 / V1      ComputeStiffnessMatrix called twice
-# Mesh records: 10 id, x[3], fixed; 11 id, nodes[N]; 12 id, x[3] (static
+# Mesh records: 10 id, x[3], fixed, loaded (a tip load of 0.2 and -0.5 N along Y and Z); 11 id, nodes[N]; 12 id, x[3] (static
 # solution of DoStaticLinear); 13 step, time, (position[3], velocity[3]) per node
 # (linearized implicit Euler). Setting GEN_SYNTAX_ONLY=1 only checks that the
 # generator compiles.
@@ -33,6 +34,7 @@ setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
+yaml=${YAML_CPP_INCLUDE_DIR:-$root/src/chrono_thirdparty/yaml-cpp/include}
 cat > "$out/hexa.cpp" <<'CPP'
 #include <algorithm>
 #include <array>
@@ -51,6 +53,7 @@ cat > "$out/hexa.cpp" <<'CPP'
 #include "chrono/fea/ChHexahedronFace.h"
 #include "chrono/fea/ChLoaderGravity.h"
 #include "chrono/fea/ChLoaderPressure.h"
+#include "chrono/fea/ChMaterialHexaANCF.h"
 #include "chrono/fea/ChMesh.h"
 #include "chrono/physics/ChSystemSMC.h"
 #include "chrono/solver/ChDirectSolverLS.h"
@@ -379,7 +382,7 @@ void RunMesh(std::ostream& out) {
         mesh->InitializePhase(ChPhysicsItem::InitPhase::STRUCTURE);
         if (phase == 0) {
             for (size_t i = 0; i < nodes.size(); ++i)
-                Row(out, 10)(double(i))(nodes[i]->GetPos())(nodes[i]->IsFixed() ? 1. : 0.);
+                Row(out, 10)(double(i))(nodes[i]->GetPos())(nodes[i]->IsFixed() ? 1. : 0.)(nodes[i]->GetForce() == VNULL ? 0. : 1.);
             if (!sys.DoStaticLinear())
                 throw std::runtime_error("Static linear analysis failed");
             for (size_t i = 0; i < nodes.size(); ++i)
@@ -397,15 +400,39 @@ void RunMesh(std::ostream& out) {
     }
 }
 
+// Elasticity matrix of ChMaterialHexaANCF: rho, E[3], nu[3], G[3], D[6][6].
+// The isotropic constructor is called for the first row.
+void RunAncfMaterial(std::ostream& out) {
+    out << std::setprecision(17);
+    const double young[][3] = {{1.0e5, 1.0e5, 1.0e5}, {2.0e5, 1.0e5, 5.0e4}, {1.5e5, 1.5e5, 3.0e4}, {7.0e4, 9.0e4, 1.1e5}};
+    const double poisson[][3] = {{0.3, 0.3, 0.3}, {0.2, 0.25, 0.3}, {0.3, 0.1, 0.1}, {0.15, 0.2, 0.25}};
+    const double shear[][3] = {{1.0e5 * 0.5 / 1.3, 1.0e5 * 0.5 / 1.3, 1.0e5 * 0.5 / 1.3}, {3e4, 2e4, 1e4}, {5.0e4, 1.2e4, 1.2e4}, {2.5e4, 3.0e4, 4.0e4}};
+    for (int i = 0; i < 4; ++i) {
+        const Vec E(young[i][0], young[i][1], young[i][2]), nu(poisson[i][0], poisson[i][1], poisson[i][2]),
+            G(shear[i][0], shear[i][1], shear[i][2]);
+        ChMaterialHexaANCF material = i == 0 ? ChMaterialHexaANCF(7800., 1.0e5, 0.3) : ChMaterialHexaANCF(7800. + i, E, nu, G);
+        Row row(out, 14);
+        row(7800. + (i == 0 ? 0 : i))(E)(nu)(G);
+        for (int r = 0; r < 6; ++r)
+            for (int c = 0; c < 6; ++c)
+                row(material.Get_D()(r, c));
+    }
+}
+
 int main() {
-    std::ofstream a("hexa8.csv"), b("hexa20.csv"), c("hexa8-mesh.csv"), d("hexa20-mesh.csv");
+    std::ofstream a("hexa8.csv"), b("hexa20.csv"), c("hexa8-mesh.csv"), d("hexa20-mesh.csv"), f("hexa-ancf-material.csv");
+    RunAncfMaterial(f);
     RunElement<ChElementHexaCorot_8>(a);
     RunElement<ChElementHexaCorot_20>(b);
     RunMesh<ChElementHexaCorot_8>(c);
     RunMesh<ChElementHexaCorot_20>(d);
 }
 CPP
-flags=(-std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$build" -isystem "$eigen")
+# The Eigen object layout must match the library build, so pass its architecture flag.
+# GEN_ARCH_FLAGS overrides the flags read from the build files.
+march=$(grep -m1 -o -e '-march=[^ ]*' "$build/build.ninja" || true)
+read -r -a arch <<< "${GEN_ARCH_FLAGS-$march -D_ENABLE_EXTENDED_ALIGNED_STORAGE}"
+flags=(-std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE "${arch[@]}" -I"$root/src" -I"$build" -isystem "$eigen" -isystem "$yaml")
 if [[ ${GEN_SYNTAX_ONLY:-0} == 1 ]]; then
     "${CXX:-$compiler}" "${flags[@]}" -fsyntax-only "$out/hexa.cpp"
     exit 0

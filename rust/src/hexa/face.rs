@@ -16,19 +16,27 @@ pub const FACE_NODES: [[usize; 4]; 6] = [
     [4, 5, 6, 7],
 ];
 
-/// Determinant of the map from the natural square to the face.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Determinant of the map from the natural square to the face. The default is
+/// [`Jacobian::Exact`].
+///
+/// `ChHexahedronFace::ComputeNF` returns the face area as the determinant of a
+/// rectangle, but the natural square [-1, 1]² has the determinant area / 4.
+/// The load of `ChLoaderPressure` therefore sums to four times the pressure
+/// times the area in Chrono. This port makes the correct area the default and
+/// keeps the Chrono value as [`Jacobian::Chrono`] for replays.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Jacobian {
+    /// The determinant `|dX/du x dX/dv|` of the bilinear map at each point.
+    /// A pressure load sums to the pressure times the area.
+    #[default]
+    Exact,
     /// The expression of `ChHexahedronFace::ComputeNF`,
     /// `0.25 |(p0-p1)-(p2-p3)| |(p1-p2)-(p3-p0)|`. It is constant over the
     /// face and equals the face area for a rectangle, so it is four times the
-    /// true determinant (area / 4). A pressure load then sums to four times
-    /// the pressure times the area. The code comment says the value is
-    /// "ok only for rectangular face".
+    /// true determinant. A pressure load then sums to four times the pressure
+    /// times the area. The Chrono comment says the value is "ok only for
+    /// rectangular face".
     Chrono,
-    /// The determinant `|dX/du x dX/dv|` of the bilinear map at each point.
-    /// A pressure load sums to the pressure times the area.
-    Exact,
 }
 
 /// Bilinear shape functions of the four corners.

@@ -30,7 +30,10 @@ use crate::{
 mod face;
 mod mesh;
 
-pub use face::{Jacobian, FACE_NODES};
+pub use face::{
+    jacobian_determinant as face_determinant, normal as face_normal, pressure_forces, Jacobian,
+    FACE_NODES,
+};
 pub use mesh::Mesh;
 
 /// Row-major 3x3 matrix.
@@ -163,11 +166,13 @@ impl Material {
         let coupling = (e * v) / (1. + v) / (1. - 2. * v);
         let shear = (e * (1. - 2. * v)) / (1. + v) / (1. - 2. * v) / 2.;
         let mut d = [[0.; 6]; 6];
-        for i in 0..3 {
-            for j in 0..3 {
-                d[i][j] = if i == j { diagonal } else { coupling };
+        for (i, row) in d.iter_mut().enumerate() {
+            if i < 3 {
+                row[..3].fill(coupling);
+                row[i] = diagonal;
+            } else {
+                row[i] = shear;
             }
-            d[i + 3][i + 3] = shear;
         }
         d
     }
@@ -628,7 +633,9 @@ impl Element {
         Ok(total)
     }
 
-    /// Pressure on one face (0 to 5) of `ChHexahedronFace`, acting against the
+    /// Pressure on one face (0 to 5) of `ChHexahedronFace`. [`Jacobian::default`]
+    /// gives a load that sums to the pressure times the area; [`Jacobian::Chrono`]
+    /// gives four times that load. The load acts against the
     /// outward-looking face normal. Only the four corner nodes of the face
     /// receive load. The result has one entry per element node.
     pub fn face_pressure(
