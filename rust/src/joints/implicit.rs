@@ -7,7 +7,7 @@
 //! its response column `H⁻¹ Jᵀ`, which is `Eq` of ChConstraint. The bilateral rows then leave the system by a direct solution.
 //! Only limits, bounded rows and contacts remain for the solver of the world, with columns that contain the joints.
 use crate::{dense::solve_general, linear::CsrMatrix, loads::ImplicitTerms, solver::Constraint};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Largest dense matrix of bilateral rows, as for the refinement of joint systems. More rows stay in the iterative solution.
 const MAX_ROWS: usize = 512;
@@ -45,6 +45,29 @@ impl Stiffness {
         self.entries.is_empty()
     }
 
+    /// Bodies with stiff loads in the order of elimination. The body with the fewest remaining neighbours comes first (minimum
+    /// degree), so a hub with many bushings comes last and the factors stay sparse.
+    fn order(&self) -> Vec<usize> {
+        let mut near: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+        for &(i, j) in self.entries.keys() {
+            near.entry(i / 6).or_default().insert(j / 6);
+            near.entry(j / 6).or_default().insert(i / 6);
+        }
+        let mut order = Vec::with_capacity(near.len());
+        while let Some(body) = near.iter().min_by_key(|(_, n)| n.len()).map(|(&b, _)| b) {
+            let mut others = near.remove(&body).unwrap_or_default();
+            others.remove(&body);
+            for other in &others {
+                if let Some(set) = near.get_mut(other) {
+                    set.remove(&body);
+                    set.extend(&others);
+                }
+            }
+            order.push(body);
+        }
+        order
+    }
+
     /// Put the loads into the system matrix: replace the free velocity by `H⁻¹ M v_free` and give each row on a stiff degree of
     /// freedom its response column. Returns None when `H` is singular or a value is not finite.
     fn respond(
@@ -55,14 +78,10 @@ impl Stiffness {
     ) -> Option<()> {
         const NONE: usize = usize::MAX;
         let mut slot = vec![NONE; inverse.len()];
-        for &(i, j) in self.entries.keys() {
-            *slot.get_mut(i)? = 0;
-            *slot.get_mut(j)? = 0;
-        }
-        let mut dofs = Vec::new();
-        for (dof, slot) in slot.iter_mut().enumerate().filter(|(_, s)| **s != NONE) {
-            *slot = dofs.len();
-            dofs.push(dof);
+        let bodies = self.order().into_iter();
+        let dofs: Vec<usize> = bodies.flat_map(|body| 6 * body..6 * body + 6).collect();
+        for (i, &dof) in dofs.iter().enumerate() {
+            *slot.get_mut(dof)? = i;
         }
         let n = dofs.len();
         let mass: Vec<f64> = dofs.iter().map(|&d| 1. / inverse[d]).collect();
@@ -362,5 +381,17 @@ mod tests {
             0.01,
         );
         assert_eq!(result.err(), Some(StepFailure::SingularSystem));
+    }
+
+    /// A hub with many bushings keeps sparse factors when it leaves the system last.
+    #[test]
+    fn a_hub_is_eliminated_after_its_bushings() {
+        let mut stiffness = Stiffness::default();
+        for id in 1..50 {
+            stiffness.add([0, id], [false; 2], &NO_TERMS);
+        }
+        let order = stiffness.order();
+        assert_eq!(order.len(), 50);
+        assert!(order[48..].contains(&0), "{order:?}");
     }
 }
