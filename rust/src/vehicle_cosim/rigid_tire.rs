@@ -1,0 +1,205 @@
+//! `ChVehicleCosimTireNodeRigid`: a rigid mesh tire (`RigidTire` with a
+//! `Contact Mesh`) that tells the terrain its triangle mesh and contact
+//! material and passes the spindle state and the terrain force through
+//! (interface BODY). The description is read by [crate::wheel::RigidTire] and
+//! the Wavefront file by [crate::surface::ObjReport], which keeps the authored
+//! normals and the single precision of Chrono's reader.
+
+use super::geometry::{CosimGeometry, CosimMesh};
+use super::nodes::Tire;
+use super::{BodyState, CosimError, InterfaceType, TerrainForce};
+use crate::math::Vec3;
+use crate::mbs_yaml::utils::ContactMaterial;
+use crate::surface::ObjReport;
+use crate::wheel::RigidTire;
+
+/// `ChVehicleCosimTireNode::TireType`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TireType {
+    Rigid,
+    Flexible,
+    Bypass,
+    Unknown,
+}
+
+impl TireType {
+    /// `GetTireTypeAsString`. Chrono has no name for BYPASS and returns
+    /// "UNKNOWN" for it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Rigid => "RIGID",
+            Self::Flexible => "FLEXIBLE",
+            Self::Bypass | Self::Unknown => "UNKNOWN",
+        }
+    }
+
+    /// `GetTireTypeFromString`.
+    pub fn from_name(name: &str) -> Self {
+        match name {
+            "RIGID" => Self::Rigid,
+            "FLEXIBLE" => Self::Flexible,
+            _ => Self::Unknown,
+        }
+    }
+
+    /// `GetTireTypeFromSpecfile` on the text of a tire JSON file: a rigid
+    /// tire with a contact mesh, or an ANCF or Reissner tire.
+    pub fn from_spec(text: &str) -> Self {
+        let Some(p) = crate::vehicle_json::Object::parse_tabulated(text) else {
+            return Self::Unknown;
+        };
+        match p.part() {
+            Some(("Tire", "RigidTire")) if p.contains("Contact Mesh") => Self::Rigid,
+            Some(("Tire", "ANCFTire" | "ReissnerTire")) => Self::Flexible,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// The rigid mesh tire of a tire node.
+#[derive(Clone, Debug)]
+pub struct RigidMeshTire {
+    pub tire: RigidTire,
+    mesh: CosimMesh,
+    vertex_area: Vec<f64>,
+    /// Current spindle state (position, orientation, velocities).
+    pub spindle: BodyState,
+    /// Spindle mass received from the MBS node, in kg.
+    pub spindle_mass: f64,
+    /// Last terrain force, for reporting.
+    pub force: TerrainForce,
+    /// Simulation time, advanced by the co-simulation step.
+    pub time: f64,
+    /// Report the tire mass as the compiled C++ does: `GetTireMass` reads the
+    /// mass of the tire's `ChPart`, which the co-simulation never initializes,
+    /// so the MBS and terrain nodes receive 0 kg instead of the JSON mass.
+    pub compiled_quirks: bool,
+}
+
+impl RigidMeshTire {
+    /// From the tire JSON text and the text of its contact mesh file. `None`
+    /// for a description without a contact mesh or an invalid file.
+    pub fn from_json(json: &str, obj: &str) -> Option<Self> {
+        if TireType::from_spec(json) != TireType::Rigid {
+            return None;
+        }
+        let (tire, _) = RigidTire::from_json(json, |_| Some(obj.to_string()))?;
+        let report = ObjReport::from_obj(obj, true, false).ok()?;
+        let index = |i: usize| i32::try_from(i).ok();
+        let mut mesh = CosimMesh {
+            vertices: report.vertices,
+            normals: report.normals,
+            ..CosimMesh::default()
+        };
+        for (f, n) in report.indices.iter().zip(&report.normal_indices) {
+            mesh.face_vertices
+                .push([index(f[0])?, index(f[1])?, index(f[2])?]);
+            // A face without normals uses its vertex indices, as Chrono does.
+            let n = [0, 1, 2].map(|k| n[k].unwrap_or(f[k]));
+            mesh.face_normals
+                .push([index(n[0])?, index(n[1])?, index(n[2])?]);
+        }
+        let vertex_area = vertex_areas(&mesh)?;
+        Some(Self {
+            tire,
+            mesh,
+            vertex_area,
+            spindle: BodyState::default(),
+            spindle_mass: 0.,
+            force: TerrainForce::default(),
+            time: 0.,
+            compiled_quirks: false,
+        })
+    }
+
+    /// Representative area of each vertex: the mean area of its triangles
+    /// (`m_vertexArea`), in m^2. A vertex in no triangle has NaN, as the C++
+    /// division by zero gives.
+    pub fn vertex_areas(&self) -> &[f64] {
+        &self.vertex_area
+    }
+
+    /// The contact mesh.
+    pub fn mesh(&self) -> &CosimMesh {
+        &self.mesh
+    }
+
+    /// The contact material as `ChContactMaterialData`, in single precision.
+    pub fn material(&self) -> ContactMaterial {
+        let d = ContactMaterial::default();
+        let t = &self.tire;
+        let f = |x: f64| x as f32;
+        ContactMaterial {
+            mu: t.material.friction.map_or(d.mu, f),
+            cr: t.material.restitution.map_or(d.cr, f),
+            young: f(t.hertz.young),
+            poisson: f(t.hertz.poisson),
+            kn: f(t.smc.kn),
+            gn: f(t.smc.gn),
+            kt: f(t.smc.kt),
+            gt: f(t.smc.gt),
+        }
+    }
+}
+
+fn vertex_areas(mesh: &CosimMesh) -> Option<Vec<f64>> {
+    let n = mesh.vertices.len();
+    let mut sum = vec![0.; n];
+    let mut count = vec![0usize; n];
+    for f in &mesh.face_vertices {
+        let [a, b, c] = f.map(|i| usize::try_from(i).ok().filter(|&i| i < n));
+        let (a, b, c) = (a?, b?, c?);
+        let (v1, v2, v3) = (mesh.vertices[a], mesh.vertices[b], mesh.vertices[c]);
+        let area = 0.5 * (v2 - v1).cross(v3 - v1).norm();
+        for v in [a, b, c] {
+            sum[v] += area;
+            count[v] += 1;
+        }
+    }
+    Some(sum.iter().zip(&count).map(|(s, &k)| s / k as f64).collect())
+}
+
+impl Tire for RigidMeshTire {
+    fn interface(&self) -> InterfaceType {
+        InterfaceType::Body
+    }
+    fn initialize_tire(&mut self, location: Vec3) -> Result<(), CosimError> {
+        if !location.is_finite() {
+            return Err(CosimError::Invalid("tire location must be finite"));
+        }
+        self.spindle.pos = location;
+        Ok(())
+    }
+    fn mass(&self) -> f64 {
+        if self.compiled_quirks {
+            0.
+        } else {
+            self.tire.mass
+        }
+    }
+    fn radius(&self) -> f64 {
+        self.tire.radius
+    }
+    fn width(&self) -> f64 {
+        self.tire.width
+    }
+    fn geometry(&self) -> CosimGeometry {
+        CosimGeometry {
+            materials: vec![self.material()],
+            meshes: vec![self.mesh.clone()],
+            ..CosimGeometry::default()
+        }
+    }
+    fn set_spindle_mass(&mut self, mass: f64) {
+        self.spindle_mass = mass;
+    }
+    fn apply_spindle_state(&mut self, state: &BodyState) {
+        self.spindle = *state;
+    }
+    fn apply_spindle_force(&mut self, force: &TerrainForce) {
+        self.force = *force;
+    }
+    fn advance(&mut self, step_size: f64) {
+        self.time += step_size;
+    }
+}

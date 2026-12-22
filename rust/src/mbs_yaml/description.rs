@@ -544,6 +544,23 @@ fn insert<T>(list: &mut Vec<(String, T)>, name: String, value: T, at: &At, what:
     }
 }
 
+/// `ChParserYAML::ReadFrameAcceleration` of a `simulation` block.
+pub(super) fn read_frame_acceleration(sim: &At) -> Res<Option<FrameAcceleration>> {
+    let Some(f) = sim.opt("frame_acceleration") else {
+        return Ok(None);
+    };
+    let direction = vec3_key(&f, "direction")?;
+    let function = f.must("function")?;
+    let length = direction.norm();
+    if length.is_nan() || length <= 0. {
+        return Err(f.error("the direction has no length"));
+    }
+    Ok(Some(FrameAcceleration {
+        direction: unit_or_x(direction),
+        function: read_function(&function, true)?,
+    }))
+}
+
 pub(super) fn string_key(a: &At, key: &str) -> Res<String> {
     a.must(key)?.string()
 }
@@ -553,7 +570,7 @@ pub(super) fn vec3_key(a: &At, key: &str) -> Res<Vec3> {
 }
 
 // ChVector3::Normalize gives (1, 0, 0) for a vector of zero length.
-fn unit_or_x(v: Vec3) -> Vec3 {
+pub(super) fn unit_or_x(v: Vec3) -> Vec3 {
     v.normalized()
 }
 
@@ -585,6 +602,9 @@ fn joint_frame(a: &At, kind: JointType) -> Res<Frame> {
             let x = vec3_key(a, "axis1")?;
             let y = vec3_key(a, "axis2")?;
             let z = x.cross(y);
+            if z.norm().is_nan() || z.norm() < f64::MIN_POSITIVE {
+                a.note("parallel universal axes: the joint frame is not a rotation");
+            }
             let y = z.cross(x);
             Quat::from_axes(unit_or_x(x), unit_or_x(y), unit_or_x(z))
         }
@@ -1099,18 +1119,7 @@ impl MbsDescription {
             if let Some(v) = sim.opt("gravity") {
                 d.sim.gravity = read_vec3(&v)?;
             }
-            if let Some(f) = sim.opt("frame_acceleration") {
-                let direction = vec3_key(&f, "direction")?;
-                let function = f.must("function")?;
-                let length = direction.norm();
-                if length.is_nan() || length <= 0. {
-                    return Err(f.error("the direction has no length"));
-                }
-                d.sim.frame_acceleration = Some(FrameAcceleration {
-                    direction: unit_or_x(direction),
-                    function: read_function(&function, true)?,
-                });
-            }
+            d.sim.frame_acceleration = read_frame_acceleration(&sim)?;
             if let Some(nt) = sim.opt("num_threads") {
                 for (i, key) in ["chrono", "collision", "eigen", "pardiso"]
                     .iter()

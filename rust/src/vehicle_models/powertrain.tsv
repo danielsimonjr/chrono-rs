@@ -1,0 +1,36 @@
+hmmwv	HMMWV_EngineSimpleMap	Name	s	HMMWV_EngineSimpleMap
+hmmwv	HMMWV_EngineSimpleMap	Type	s	Engine
+hmmwv	HMMWV_EngineSimpleMap	Template	s	EngineSimpleMap
+hmmwv	HMMWV_EngineSimpleMap	Maximal Engine Speed RPM	n	2700
+hmmwv	HMMWV_EngineSimpleMap	Map Full Throttle	t	-100.00023384349969,406.69999999999999,800.00187074799749,517.89999999999998,1000.0023384349969,926,1200.0028061219962,1216.2,1400.0032738089956,1300.2,1600.003741495995,1300.2,1800.0042091829944,1227,2000.0046768699938,1136.2,2199.9955952604078,1041.3,2399.9960629474067,-271.19999999999999,2699.9967644779058,-800
+hmmwv	HMMWV_EngineSimpleMap	Map Zero Throttle	t	-100.00023384349969,0,800.00187074799749,-20,1000.0023384349969,-20,1200.0028061219962,-30,1400.0032738089956,-30,1600.003741495995,-30,1800.0042091829944,-40,2000.0046768699938,-50,2199.9955952604078,-70,2399.9960629474067,-100,2699.9967644779058,-800
+hmmwv	HMMWV_AutomaticTransmissionSimpleMap	Name	s	HMMWV_AutomaticTransmissionSimpleMap
+hmmwv	HMMWV_AutomaticTransmissionSimpleMap	Type	s	Transmission
+hmmwv	HMMWV_AutomaticTransmissionSimpleMap	Template	s	AutomaticTransmissionSimpleMap
+hmmwv	HMMWV_AutomaticTransmissionSimpleMap	Gear Box|Reverse Gear Ratio	n	-0.20000000000000001
+hmmwv	HMMWV_AutomaticTransmissionSimpleMap	Gear Box|Forward Gear Ratios	v	0.17080000000000001,0.27910000000000001,0.42180000000000001,0.62229999999999996,1.0173000000000001,1.5361
+hmmwv	HMMWV_AutomaticTransmissionSimpleMap	Gear Box|Shift Points Map RPM	t	1000,2226,1000,2225,1000,2210,1000,2226,1000,2225,1000,2700
+sedan	Sedan_EngineSimpleMap	Name	s	Sedan_EngineSimpleMap
+sedan	Sedan_EngineSimpleMap	Type	s	Engine
+sedan	Sedan_EngineSimpleMap	Template	s	EngineSimpleMap
+sedan	Sedan_EngineSimpleMap	Maximal Engine Speed RPM	n	6500
+sedan	Sedan_EngineSimpleMap	Map Full Throttle	t	-95.492965855137214,104.64,1000,236.80000000000001,1200,296,1400,338.30000000000001,1500.0000000000002,355.19999999999999,1600,370,2000,370,2500,370,3000.0000000000005,370,3500,370,4000,370,4500,370,4600,369.30000000000001,4800,364,5000,353.30000000000001,5200,339.69999999999999,5500,321.19999999999999,5700.0000000000009,309.89999999999998,6000.0000000000009,294.39999999999998,6199.9999999999991,280.39999999999998,6500,244.59999999999999
+sedan	Sedan_EngineSimpleMap	Map Zero Throttle	t	-95.492965855137214,0,95.492965855137214,0,1000,-10,1500.0000000000002,-10,2000,-15,2500,-15,3000.0000000000005,-15,3500,-20,4000,-20,4500,-30,5000,-50,6000.0000000000009,-70,6500,-100
+sedan	Sedan_AutomaticTransmissionSimpleMap	Name	s	Sedan_AutomaticTransmissionSimpleMap
+sedan	Sedan_AutomaticTransmissionSimpleMap	Type	s	Transmission
+sedan	Sedan_AutomaticTransmissionSimpleMap	Template	s	AutomaticTransmissionSimpleMap
+sedan	Sedan_AutomaticTransmissionSimpleMap	Gear Box|Reverse Gear Ratio	n	-0.30003000300030003
+sedan	Sedan_AutomaticTransmissionSimpleMap	Gear Box|Forward Gear Ratios	v	0.26469031233456858,0.48899755501222497,0.78369905956112851,1.0626992561105209,1.2755102040816326,1.4992503748125936
+sedan	Sedan_AutomaticTransmissionSimpleMap	Gear Box|Shift Points Map RPM	t	1000,4000,1200,4500,1400,4500,1600,4500,1800,4500,2000,4500
+citybus	CityBus_EngineSimpleMap	Name	s	CityBus_EngineSimpleMap
+citybus	CityBus_EngineSimpleMap	Type	s	Engine
+citybus	CityBus_EngineSimpleMap	Template	s	EngineSimpleMap
+citybus	CityBus_EngineSimpleMap	Maximal Engine Speed RPM	n	2200
+citybus	CityBus_EngineSimpleMap	Map Full Throttle	t	-100,0,100,406.73999999999995,400,677.89999999999998,600,813.4799999999999,800,1084.6399999999999,1000,1626.9599999999998,1200,1694.7499999999998,1400,1694.7499999999998,1600,1559.1699999999998,1800,1355.8,2000,1220.2199999999998,2100,1111.7559999999999,2200,-135.57999999999998
+citybus	CityBus_EngineSimpleMap	Map Zero Throttle	t	-100,0,0,0,100,0,400,-27.116,600,-27.116,800,-27.116,1000,-27.116,1200,-27.116,1400,-27.116,1600,-27.116,1800,-40.673999999999999,2000,-40.673999999999999,2100,-54.231999999999999,2200,-135.57999999999998
+citybus	CityBus_AutomaticTransmissionSimpleMap	Name	s	CityBus_AutomaticTransmissionSimpleMap
+citybus	CityBus_AutomaticTransmissionSimpleMap	Type	s	Transmission
+citybus	CityBus_AutomaticTransmissionSimpleMap	Template	s	AutomaticTransmissionSimpleMap
+citybus	CityBus_AutomaticTransmissionSimpleMap	Gear Box|Reverse Gear Ratio	n	-0.20000000000000001
+citybus	CityBus_AutomaticTransmissionSimpleMap	Gear Box|Forward Gear Ratios	v	0.28999999999999998,0.54000000000000004,0.70999999999999996,1,1.3300000000000001,1.54
+citybus	CityBus_AutomaticTransmissionSimpleMap	Gear Box|Shift Points Map RPM	t	800,1500.0000000000002,800,1500.0000000000002,800,1500.0000000000002,800,1500.0000000000002,800,1500.0000000000002,800,2200

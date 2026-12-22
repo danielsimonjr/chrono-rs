@@ -13,6 +13,7 @@
 mod complex;
 mod damped;
 mod dense;
+mod generic;
 mod krylov_schur;
 mod lanczos;
 mod problem;
