@@ -8,6 +8,8 @@ use crate::{
 };
 
 mod checkpoint;
+mod driveline;
+pub use driveline::{Driveline, DrivelineShaft, Guide, InnerShaft, Spindle};
 mod gearbox;
 pub use gearbox::{GearboxPower, GearboxState};
 mod row;
@@ -41,12 +43,19 @@ pub enum Coupling {
         axis: Vec3,
         output_axis: Option<Vec3>,
     },
+    /// One inner shaft of a driveline motor. [Couplings::add_rotation_driveline] and
+    /// [Couplings::add_linear_driveline] add the complete motor.
+    Driveline(DrivelineShaft),
 }
 
 impl Coupling {
     fn valid(self, world: &System, train: &Train) -> bool {
-        self.row(world.bodies(), &train.shafts, 6 * world.bodies().len())
-            .is_some()
+        let (bodies, shafts) = (world.bodies(), &train.shafts);
+        let placed = match self {
+            Self::Driveline(inner) => inner.bias(bodies, shafts, 1., 1.).is_some(),
+            _ => true,
+        };
+        placed && self.row(bodies, shafts, 6 * bodies.len()).is_some()
     }
 }
 
@@ -242,9 +251,11 @@ impl ShaftRows<'_> {
         self.previous.is_some()
     }
 
+    /// `speed` limits the position recovery of the driveline motors.
     pub(crate) fn append(
         &mut self,
         bodies: &[Body],
+        speed: f64,
         inv: &mut Vec<f64>,
         free: &mut Vec<f64>,
         constraints: &mut Vec<Constraint>,
@@ -257,6 +268,11 @@ impl ShaftRows<'_> {
             let (mut row, scale) = link
                 .row_scaled(bodies, self.shafts, offset, self.normalize)
                 .ok_or(StepFailure::Coupling(index))?;
+            if let Coupling::Driveline(inner) = *link {
+                row.bias = inner
+                    .bias(bodies, self.shafts, self.dt, speed)
+                    .ok_or(StepFailure::Coupling(index))?;
+            }
             // Undo the reaction conversion in finish, including the
             // normalization of the currently mounted gearbox Jacobian.
             if let Some(reaction) = self.previous.and_then(|v| v.get(index)) {

@@ -184,6 +184,13 @@ pub extern "C" fn pulley_joint(
     })
 }
 
+pub(super) fn frame([x, y, z]: [f64; 3], [w, qx, qy, qz]: [f64; 4]) -> Frame {
+    Frame {
+        position: Vec3::new(x, y, z),
+        rotation: Quat::new(w, qx, qy, qz),
+    }
+}
+
 /// Stage one of the six motion laws of `motion_imposed_joint`: slots 0 to 2 are
 /// the position x, y and z, slots 3 to 5 the three angles. The law encoding is the
 /// one of `lin_actuator_joint`.
@@ -245,16 +252,12 @@ pub extern "C" fn motion_imposed_joint(
     else {
         return false;
     };
-    let frame = |px, py, pz, w, qx, qy, qz| Frame {
-        position: Vec3::new(px, py, pz),
-        rotation: Quat::new(w, qx, qy, qz),
-    };
     WORLD.with_borrow_mut(|world| {
         let Some(joint) = Joint::motion_imposed(
             a,
             b,
-            frame(ax, ay, az, aw, aqx, aqy, aqz),
-            frame(bx, by, bz, bw, bqx, bqy, bqz),
+            frame([ax, ay, az], [aw, aqx, aqy, aqz]),
+            frame([bx, by, bz], [bw, bqx, bqy, bqz]),
             [x, y, z],
             [ra, rb, rc],
             sequence,

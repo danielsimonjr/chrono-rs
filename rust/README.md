@@ -7983,6 +7983,25 @@ laws and their rates are taken at the start time of the step, as C++ does (`Join
 and rotation functions of the C++ link are open types, so only the scalar-law forms are exposed. The
 [replay](tests/joint_motion_imposed.rs) uses the shared helper `tests/common/link_replay.rs`.
 
+### Driveline motors
+
+`system.addRotationDriveline(a, b, frameA, frameB, {spindle, inertia})` follows `ChLinkMotorRotationDriveline`, and
+`system.addLinearDriveline(a, b, frameA, frameB, {guide, direction, inertia})` follows `ChLinkMotorLinearDriveline`. The
+motor has no law of its own. Its effort comes from the shafts, gears and loads that you connect to its inner shafts. Each
+call returns `{joint, shafts, couplings}` and adds to a system of `createShaftCoupledSystem`:
+
+- The rotation motor turns A about Z of `frameB`. Shaft 1 follows A and shaft 2 follows B.
+- The linear motor moves A along Z of `frameB`. Its shafts are the linear shaft 1 on A, the linear shaft 2 on B (masses in
+  kg, positions in m), and the rotational shaft 2 on B about `direction` in `frameB`.
+- `spindle` is `"revolute"`, `"cylindrical"`, `"oldham"` or `"free"`. `guide` is `"prismatic"`, `"spherical"` or `"free"`.
+
+The axis of every inner shaft follows `frameB` at each step. The motor angle or position follows the inner shafts, and the
+recovery speed limits the correction of a start error. `system.reaction(coupling)` is the load on the inner shaft. The C++
+getters have the opposite sign. As in C++, the linear motor pulls the position of both shafts on B to zero, so their
+positions do not follow a guide that moves. The motor angle takes the turn nearest to the shafts. C++ counts turns, and the
+two agree while the error is below half a turn. In Rust, use `Couplings::add_rotation_driveline` and
+`Couplings::add_linear_driveline`. The [replay](tests/motor_driveline.rs) covers three scenes per motor.
+
 ### Pulley link
 
 `world.addPulley(a, b, {pointA, axisA, pointB, axisB, radiusA, radiusB})` follows `ChLinkLockPulley` for an

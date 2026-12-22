@@ -7147,6 +7147,17 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         check(new Set(ids).size === n);
         return ids;
     }
+    function drivelineMotor(linear, a, b, frameA, frameB, hold, direction, inertia) {
+        check(hold >= 0 && frameA?.rotation?.length === 4 && frameB?.rotation?.length === 4);
+        const first = counts.shafts, n = 2 + linear;
+        const coupling = wasm.driveline_motor(linear, index(a, counts.bodies), index(b, counts.bodies),
+            ...vector(frameA.position), ...frameA.rotation, ...vector(frameB.position), ...frameB.rotation,
+            hold, ...vector(direction), ...vector(inertia));
+        check(coupling >= 0);
+        refreshTrain();
+        const range = start => Array.from({ length: n }, (_, i) => start + i);
+        return { joint: wasm.joint_count() - 1, shafts: range(first), couplings: range(coupling) };
+    }
     function refreshTrain() {
         counts.shafts = wasm.shaft_count();
         counts.links = wasm.shaft_link_count();
@@ -7747,6 +7758,23 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                     index(driveline.differentials[i], counts.links), index(driveline.locks[i], counts.links)));
             }
             return torques;
+        },
+        // ChLinkMotorRotationDriveline: the motor effort comes from the shafts that you connect to the two
+        // inner shafts (shaft 1 on A, shaft 2 on B). Each frame is a world pose {position, rotation}. The motor
+        // turns A about Z of frameB. spindle: "free", "revolute", "cylindrical" or "oldham".
+        // Returns {joint, shafts, couplings}. reaction(couplings[0]) is the torque on shaft 1.
+        addRotationDriveline(a, b, frameA, frameB, { spindle = "revolute", inertia = [1, 1], ...other } = {}) {
+            const hold = ["free", "revolute", "cylindrical", "oldham"].indexOf(spindle);
+            check(inertia?.length === 2 && Object.keys(other).length === 0);
+            return drivelineMotor(0, a, b, frameA, frameB, hold, [0, 0, 1], [...inertia, 1]);
+        },
+        // ChLinkMotorLinearDriveline: the motor moves A along Z of frameB. The three inner shafts are the linear
+        // shaft 1 on A, the linear shaft 2 on B (kg, m), and the rotational shaft 2 on B about direction in
+        // frameB (kg m^2). guide: "free", "prismatic" or "spherical". Returns {joint, shafts, couplings}.
+        addLinearDriveline(a, b, frameA, frameB, { guide = "prismatic", direction = [0, 0, 1], inertia = [1, 1, 1], ...other } = {}) {
+            const hold = ["free", "prismatic", "spherical"].indexOf(guide);
+            check(inertia?.length === 3 && Object.keys(other).length === 0);
+            return drivelineMotor(1, a, b, frameA, frameB, hold, direction, inertia);
         },
         reaction(id) {
             const value = wasm.coupling_read(index(id, 2 ** 31));

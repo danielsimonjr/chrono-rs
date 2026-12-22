@@ -926,7 +926,7 @@ pub(crate) fn project_stiff(
             settings.chrono_psor.warm_start = true;
             settings.jacobi.warm_start = true;
         }
-        extra.append(previous, &mut inv, &mut free, &mut constraints)?;
+        extra.append(previous, link_speed, &mut inv, &mut free, &mut constraints)?;
     }
     let contact_start = constraints.len();
     let mut friction = Vec::new();
