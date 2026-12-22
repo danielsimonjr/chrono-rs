@@ -1,6 +1,7 @@
 //! Small fixed-size matrix helpers for the Reissner shell. Matrices are row
 //! major arrays of arrays; a `Matrix3` acts on `Vec3`.
 use crate::math::{Quat, Vec3};
+use crate::mbd_matrix::Matrix;
 
 pub type Matrix3 = [[f64; 3]; 3];
 
@@ -55,21 +56,14 @@ pub fn scale(a: &Matrix3, s: f64) -> Matrix3 {
     r
 }
 
+/// `a v` (`ChMatrix33 * ChVector3`).
 pub fn apply(a: &Matrix3, v: Vec3) -> Vec3 {
-    Vec3::new(
-        a[0][0] * v.x + a[0][1] * v.y + a[0][2] * v.z,
-        a[1][0] * v.x + a[1][1] * v.y + a[1][2] * v.z,
-        a[2][0] * v.x + a[2][1] * v.y + a[2][2] * v.z,
-    )
+    Matrix(*a) * v
 }
 
 /// `a^T v`.
 pub fn apply_t(a: &Matrix3, v: Vec3) -> Vec3 {
-    Vec3::new(
-        a[0][0] * v.x + a[1][0] * v.y + a[2][0] * v.z,
-        a[0][1] * v.x + a[1][1] * v.y + a[2][1] * v.z,
-        a[0][2] * v.x + a[1][2] * v.y + a[2][2] * v.z,
-    )
+    Matrix(*a).transpose() * v
 }
 
 pub fn column(a: &Matrix3, j: usize) -> Vec3 {
