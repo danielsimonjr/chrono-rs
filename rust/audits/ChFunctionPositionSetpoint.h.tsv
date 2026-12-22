@@ -1,0 +1,21 @@
+name	line	rust	js	evidence
+class ChApi ChFunctionPositionSetpoint	38	rust/src/setpoint.rs PositionSetpoint	createSetpoint("position")	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Three-dimensional setpoint with hold modes.
+ChFunctionPositionSetpoint()	40	rust/src/setpoint.rs MotionSetpoint::default	createSetpoint("position")	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — First-order hold, zero state at s = 0, as in C++.
+ChFunctionPositionSetpoint(const ChFunctionPositionSetpoint& other)	41	rust/src/setpoint.rs PositionSetpoint	missing	rust/tests/core_setpoint.rs — Copy keeps the state and the history.
+~ChFunctionPositionSetpoint()	42	missing	missing	missing — not needed: owned values use normal lifetime management.
+Clone()	45	rust/src/setpoint.rs PositionSetpoint	missing	rust/tests/core_setpoint.rs — Copy keeps the state and the history.
+enum eChSetpointMode	48	rust/src/setpoint.rs SetpointMode	createSetpoint.mode	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — zero, first, second and override.
+ZERO_ORDER_HOLD	49	rust/src/setpoint.rs SetpointMode::ZeroOrderHold	createSetpoint.setMode("zero")	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Constant value, zero rates.
+FIRST_ORDER_HOLD	51	rust/src/setpoint.rs SetpointMode::FirstOrderHold	createSetpoint.setMode("first")	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Backward difference velocity.
+SOH	53	rust/src/setpoint.rs SetpointMode::SecondOrderHold	createSetpoint.setMode("second")	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Backward difference velocity and acceleration.
+OVERRIDE	54	rust/src/setpoint.rs SetpointMode::Override	createSetpoint.setMode("override")	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Value and rates held for every s.
+SetMode(eChSetpointMode mmode)	59	rust/src/setpoint.rs PositionSetpoint::set_mode	createSetpoint.setMode	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Existing rates retained.
+GetMode()	62	rust/src/setpoint.rs MotionSetpoint::mode	createSetpoint.mode	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Read back after each change.
+Reset(double ms = 0)	65	rust/src/setpoint.rs MotionSetpoint::reset	createSetpoint.reset	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Zero state and history at s, mode kept. Nonfinite s rejected.
+SetSetpoint(const ChVector3d& p_setpoint, double s)	77	rust/src/setpoint.rs PositionSetpoint::set	createSetpoint.set	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Repeated s replaces the sample without scrolling history. Overflow rejected with the state unchanged.
+SetSetpointAndDerivatives(const ChVector3d& p_setpoint,	82	rust/src/setpoint.rs PositionSetpoint::set_with_derivatives	createSetpoint.setWithDerivatives	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Switches to OVERRIDE as in C++.
+GetPos(double s)	86	rust/src/setpoint.rs PositionSetpoint::sample	createSetpoint.sample(s).value	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — P + V·ds + A·ds²/2, so that GetLinVel and GetLinAcc are its derivatives; compiled_quirks gives the compiled P + V·ds + A·ds² (ChFunctionPositionSetpoint.cpp:96).
+GetLinVel(double s)	89	rust/src/setpoint.rs PositionSetpoint::sample	createSetpoint.sample(s).velocity	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — V + A·ds.
+GetLinAcc(double s)	92	rust/src/setpoint.rs PositionSetpoint::sample	createSetpoint.sample(s).acceleration	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Held acceleration.
+ArchiveOut(ChArchiveOut& archive_out)	95	missing	missing	missing — No archive of position setpoints.
+ArchiveIn(ChArchiveIn& archive_in)	98	missing	missing	missing — No archive of position setpoints.

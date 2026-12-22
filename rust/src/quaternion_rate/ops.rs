@@ -191,11 +191,14 @@ impl Quat {
         }
         let Self { w, x, y, z } = self;
         let (ww, xx, yy, zz) = (w * w, x * x, y * y, z * z);
-        let pitch_sin = 2. * (w * y - x * z);
-        if pitch_sin.abs() > 1. + 8. * f64::EPSILON {
+        // Both getters write the pitch as the negated arcsine of 2 (x z - w y), which
+        // fixes the sign of a zero pitch: -asin(2 (x z - w y)) in XYZ and
+        // asin(-2 (x z - y w)) in ZYX.
+        let minus_sin = 2. * (x * z - w * y);
+        if minus_sin.abs() > 1. + 8. * f64::EPSILON {
             return None;
         }
-        let pitch = pitch_sin.clamp(-1., 1.).asin();
+        let pitch = -minus_sin.clamp(-1., 1.).asin();
         let roll_y = 2. * (y * z + w * x);
         let yaw_y = 2. * (x * y + z * w);
         Some(if xyz {
