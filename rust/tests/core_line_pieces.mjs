@@ -94,4 +94,5 @@ assert.deepEqual(path.durations(), before);
 await assert.rejects(createLinePath(module, { pieces: [{ type: "arc", degrees: 1 }] }), RangeError);
 await assert.rejects(createLinePath(module, { pieces: [{ type: "arc" }], compiledQuirks: "yes" }), RangeError);
 await assert.rejects(lineSegmentFrame(module, [NaN, 0, 0], [1, 0, 0]), RangeError);
+await assert.rejects(lineSegmentFrame(module, [1e308, 0, 0], [1e308, 1, 0]), RangeError);
 console.log("core-line-pieces Wasm replay passed");
