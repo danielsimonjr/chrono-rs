@@ -366,12 +366,15 @@ impl FsiDescription {
     /// of heading 0 from the hydrodynamic file of [`SPHERE_5M_H5`]. Position (m) and
     /// velocity (m/s) are those of the center of mass, gravity (m/s²) that of the wrapper,
     /// which also scales the hydrostatic loads (see [`FsiDescription::heave_model`]). The
-    /// other initial velocities, the body rotation and the multibody solver settings do not
-    /// enter the model. These are refused: another hydrodynamic file, reference points, a
-    /// water depth, irregular waves, radiation or excitation settings other than the
-    /// unprocessed RIRF convolution and the Cartesian frequency-domain excitation, FSI
-    /// meshes, a frame acceleration, a gravity that is not vertical and downward, and every
-    /// other multibody part.
+    /// body is stepped with the co-simulation step `step` of the wrapper, as
+    /// `ChFsiSystem::DoStepDynamics` advances the multibody system by one step of that
+    /// size; the integrator of the multibody solver file is not represented. These are
+    /// refused: another hydrodynamic file, reference points, a water depth, irregular
+    /// waves, radiation or excitation settings other than the unprocessed RIRF convolution
+    /// and the Cartesian frequency-domain excitation, FSI meshes, a frame acceleration, a
+    /// gravity that is not vertical and downward, a co-simulation step that is not positive,
+    /// a rotated FSI body, an initial velocity across Z or an initial angular velocity, and
+    /// every other multibody part.
     pub fn heave_config(&self) -> Result<HeaveConfig, BuildError> {
         let FluidModel::Tdpf(t) = &self.fluid_model else {
             return fluid_refusal(&self.fluid_file, "not a TDPF fluid");
@@ -417,6 +420,9 @@ impl FsiDescription {
         if g.x != 0. || g.y != 0. || g.z > 0. || !g.z.is_finite() {
             return fluid_refusal("gravity", "gravity must be vertical and downward");
         }
+        if !(self.step > 0. && self.step.is_finite()) {
+            return fluid_refusal("time_step", "the co-simulation step must be positive");
+        }
         let m = &self.mbs;
         let [(name, _)] = self.bodies.as_slice() else {
             return fluid_refusal("fsi_bodies", "exactly one FSI body is needed");
@@ -431,6 +437,18 @@ impl FsiDescription {
         let Some((_, body)) = m.bodies.iter().find(|(n, _)| n == name) else {
             return refuse(Part::Body, name, "no multibody body of that name");
         };
+        if body.rot.rotate(Vec3::X) != Vec3::X
+            || body.rot.rotate(Vec3::Y) != Vec3::Y
+            || body.lin_vel.x != 0.
+            || body.lin_vel.y != 0.
+            || body.ang_vel != Vec3::ZERO
+        {
+            return refuse(
+                Part::Body,
+                name,
+                "the FSI body must start unrotated and move along Z only",
+            );
+        }
         let fixed = |n: &str| m.bodies.iter().any(|(b, d)| b == n && d.fixed);
         if body.fixed || m.bodies.iter().any(|(n, d)| n != name && !d.fixed) {
             return refuse(

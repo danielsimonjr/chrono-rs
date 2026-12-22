@@ -499,3 +499,54 @@ fn heave_hydrostatics_follow_the_fsi_gravity() {
     )]);
     assert_eq!(up.heave().unwrap_err().part, Part::Fluid);
 }
+
+#[test]
+fn heave_refuses_the_settings_it_does_not_represent() {
+    // The prismatic guide removes a velocity across Z, an angular velocity and a rotation
+    // of the FSI body from the C++ run, and the hydrostatics depend on the rotation: the
+    // heave model refuses them instead of dropping them.
+    let body = "      fixed: false\n";
+    for (file, from, to, part) in [
+        (
+            "mbs_model.yaml",
+            body,
+            "      fixed: false\n      initial_linear_velocity: [0.5, 0, 0]\n",
+            Part::Body,
+        ),
+        (
+            "mbs_model.yaml",
+            body,
+            "      fixed: false\n      initial_angular_velocity: [0, 0, 0.1]\n",
+            Part::Body,
+        ),
+        (
+            "mbs_model.yaml",
+            body,
+            "      fixed: false\n      orientation: [0.3, 0, 0]\n",
+            Part::Body,
+        ),
+        (
+            "fsi_sphere_regular_waves.yaml",
+            "time_step: 1e-2",
+            "time_step: 0",
+            Part::Fluid,
+        ),
+        (
+            "fsi_sphere_regular_waves.yaml",
+            "time_step: 1e-2",
+            "time_step: -1e-2",
+            Part::Fluid,
+        ),
+    ] {
+        let d = edited(&[(file, from, to)]);
+        let e = d.heave().unwrap_err();
+        assert_eq!(e.part, part, "{to}: {e}");
+    }
+    // A vertical initial velocity is used.
+    let rising = edited(&[(
+        "mbs_model.yaml",
+        body,
+        "      fixed: false\n      initial_linear_velocity: [0, 0, 0.5]\n",
+    )]);
+    assert_eq!(rising.heave_config().unwrap().velocity, 0.5);
+}
