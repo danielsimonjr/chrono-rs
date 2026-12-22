@@ -20707,13 +20707,13 @@ function drivingResult(d) {
 // At most 2^18 entries and 16 Mi characters of text. Values pass through
 // unclamped. `synchronize(time)` interpolates linearly and
 // holds the end rows.
-export async function createDataDriver(source, data, { automatic = false, sorted = true } = {}) {
-    check(typeof automatic === "boolean" && typeof sorted === "boolean");
+export async function createDataDriver(source, data, { automatic = false, sorted = true, compiledQuirks = false } = {}) {
+    check([automatic, sorted, compiledQuirks].every(b => typeof b === "boolean"));
     let wasm, n;
     if (typeof data === "string") {
         check(data.length > 0 && data.length <= 16 * 1024 * 1024);
         wasm = await geometryInput(source, data);
-        n = wasm.data_driver_init(false, automatic, sorted);
+        n = wasm.data_driver_init(false, automatic, sorted, compiledQuirks);
     } else {
         check(Array.isArray(data) && data.length > 0 && data.length <= 2 ** 18);
         const values = new Float64Array(data.length * 5);
@@ -20723,7 +20723,7 @@ export async function createDataDriver(source, data, { automatic = false, sorted
         });
         wasm = await instantiate(source);
         writeVectors(wasm, wasm.mesh_values, values);
-        n = wasm.data_driver_init(true, automatic, sorted);
+        n = wasm.data_driver_init(true, automatic, sorted, compiledQuirks);
     }
     check(n > 0);
     return {

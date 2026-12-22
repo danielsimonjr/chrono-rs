@@ -2788,17 +2788,21 @@ cases.
   text that `createPathSteering` reads. In Rust use `straight_line_path`,
   `circle_path` and `double_lane_change_path` in `driver`. A line of zero
   length is rejected (the C++ code divides by zero).
-- `createDataDriver(source, data, {automatic, sorted})` is `ChDataDriver`.
-  `data` is the text of a driver file or an array of `[time, steering,
-  throttle, braking, clutch]` rows. A file has four columns with an automatic
-  transmission and five otherwise. As in Chrono, the first line that does
-  not hold these numbers ends the read, the rows before it are kept, and the
-  values are not clamped. With `sorted` (default `true`, as in C++) the
+- `createDataDriver(source, data, {automatic, sorted, compiledQuirks})` is
+  `ChDataDriver`. `data` is the text of a driver file or an array of
+  `[time, steering, throttle, braking, clutch]` rows. A file has four columns
+  with an automatic transmission and five otherwise. As in Chrono, the first
+  line that does not hold these numbers ends the read, the rows before it are
+  kept, and the values are not clamped. Empty lines are skipped, also the
+  empty line of a file with CRLF line ends, as the C++ comment states and as
+  Chrono reads the file on Windows. On Linux that line keeps its `\r`, and
+  the C++ read stops there; `compiledQuirks` gives that result. With `sorted` (default `true`, as in C++) the
   entries keep their order; with `false` they are sorted by time, and equal
   times keep their order (C++ `std::sort` does not keep it for more than 16
   entries). `synchronize(time)` interpolates with the `std::lower_bound`
   search and holds the end rows. At most 2^18 entries. In Rust use
-  `DataDriver::parse(text, automatic, sorted)` or
+  `DataDriver::parse(text, automatic, sorted)`,
+  `DataDriver::parse_with(text, automatic, sorted, compiled_quirks)` or
   `DataDriver::from_entries(entries, sorted)`.
 - `createSpeedController(source, {gains})` is `ChSpeedControllerPID`.
   `advance(frame, targetSpeed, time, step)` returns the unclamped output, the
