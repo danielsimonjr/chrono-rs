@@ -103,6 +103,8 @@ const CLASS_COHERENCE: [[f64; 2]; 5] = [[8.5, 3.5], [5.3, 2.2], [3.0, 1.3], [1.6
 const DX: f64 = 0.1;
 const LAMBDA_MAX: f64 = 20.0;
 const F_FFT_MAX: f64 = 10.0;
+/// Longest lane and widest lane in metres; the C++ class has no limit.
+pub const MAX_LENGTH: f64 = 1000.0;
 
 /// libstdc++ `minstd_rand0` with `uniform_real_distribution<double>(0, 2π)`:
 /// `generate_canonical<double, 53>` draws two words of range `2^31 − 2`.
@@ -179,14 +181,16 @@ pub struct RandomSurface {
 impl RandomSurface {
     /// `RandomSurfaceTerrain(system, length, width, height, friction)`.
     /// The lane needs `length ≥ 1` m (at least one 0.1 m cell after the
-    /// floor) and a positive width. Friction is stored as `float`.
+    /// floor) and a positive width, both at most [MAX_LENGTH]: the synthesis
+    /// costs about 100 L² cosine terms and 2 kB per 0.1 m node, so a 1000 m
+    /// lane takes 2·10⁸ terms and 20 MB. Friction is stored as `float`.
     pub fn new(length: f64, width: f64, height: f64, friction: f32) -> Option<Self> {
         if !(length.is_finite() && width.is_finite() && height.is_finite() && friction.is_finite())
             || length < 1.0
             || width <= 0.0
             || friction < 0.0
-            || length > 1e6
-            || width > 1e6
+            || length > MAX_LENGTH
+            || width > MAX_LENGTH
         {
             return None;
         }
@@ -548,6 +552,15 @@ mod tests {
         t.initialize(3e-6, 2.0, 2.0, true).unwrap();
         assert!(t.height(f64::INFINITY, 0.0).is_none());
         assert_eq!(t.height(-0.1, 0.0), Some(0.5));
+    }
+
+    #[test]
+    fn rejects_lanes_too_long_to_synthesise() {
+        // About 100 L² cosine terms and 2 kB per node: 1000 m is the limit.
+        assert!(RandomSurface::new(MAX_LENGTH, 4.0, 0.0, 0.8).is_some());
+        assert!(RandomSurface::new(MAX_LENGTH + 1.0, 4.0, 0.0, 0.8).is_none());
+        assert!(RandomSurface::new(1e6, 4.0, 0.0, 0.8).is_none());
+        assert!(RandomSurface::new(20.0, MAX_LENGTH + 1.0, 0.0, 0.8).is_none());
     }
 
     #[test]

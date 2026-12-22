@@ -13,7 +13,9 @@ mod rigid;
 pub use disc::{DiscContact, DiscError, DiscMethod};
 use obstacle::Obstacle;
 pub use obstacle::ObstacleDimensions;
-pub use random_surface::{RandomSurface, RandomSurfaceMesh, RandomSurfacePreset};
+pub use random_surface::{
+    RandomSurface, RandomSurfaceMesh, RandomSurfacePreset, MAX_LENGTH as RANDOM_SURFACE_MAX_LENGTH,
+};
 use rigid::MeshPatch;
 pub use rigid::GRAY_RANGE;
 

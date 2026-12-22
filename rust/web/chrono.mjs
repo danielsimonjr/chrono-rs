@@ -8950,7 +8950,7 @@ export async function createRigidTerrain(source, options = {}) {
 }
 
 // RandomSurfaceTerrain: an ISO 8608 lane from X = 0 to floor(length) on a
-// plane at `height`. `preset` is a SurfaceType name or index; otherwise give
+// plane at `height`, with length and width at most 1000 m. `preset` is a SurfaceType name or index; otherwise give
 // `unevenness` (m^3, with `waviness`) or `iri` (mm/m). Lengths are metres.
 const RANDOM_SURFACE_PRESETS = ["FLAT", "ISO8608_A_NOCORR", "ISO8608_B_NOCORR", "ISO8608_C_NOCORR",
     "ISO8608_D_NOCORR", "ISO8608_E_NOCORR", "ISO8608_F_NOCORR", "ISO8608_G_NOCORR", "ISO8608_H_NOCORR",

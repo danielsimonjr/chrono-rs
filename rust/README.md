@@ -2965,7 +2965,7 @@ Native Rust provides `terrain::Terrain::{add_patch, add_mesh_patch, add_height_m
 
 ### Random road surfaces
 
-`createRandomSurfaceTerrain(source, {length, width, height, friction})` ports Chrono's `RandomSurfaceTerrain`: a plane at `height` with an uneven lane from X = 0 to `floor(length)` m and |Y| ≤ `ceil(width / 2)` m. Two tracks follow ISO 8608 spectra as cosine sums whose phases come from libstdc++'s `std::default_random_engine`, so a surface matches Chrono built with GCC.
+`createRandomSurfaceTerrain(source, {length, width, height, friction})` ports Chrono's `RandomSurfaceTerrain`: a plane at `height` with an uneven lane from X = 0 to `floor(length)` m and |Y| ≤ `ceil(width / 2)` m. Length and width are limited to 1000 m: the cosine synthesis grows as the square of the length (2·10⁸ terms at 1000 m). Two tracks follow ISO 8608 spectra as cosine sums whose phases come from libstdc++'s `std::default_random_engine`, so a surface matches Chrono built with GCC.
 
 ```js
 const road = await createRandomSurfaceTerrain(source, { length: 120, width: 4 });

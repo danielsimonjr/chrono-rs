@@ -86,6 +86,9 @@ console.log(`${count} values, largest error ${worst}`);
 
 // Rejections leave no terrain or keep the previous surface.
 await assert.rejects(createRandomSurfaceTerrain(module, { length: 0.5 }), RangeError);
+// Synthesis grows as the square of the length: lanes stop at 1000 m.
+await assert.rejects(createRandomSurfaceTerrain(module, { length: 1001 }), RangeError);
+await assert.rejects(createRandomSurfaceTerrain(module, { length: 1e6 }), RangeError);
 await assert.rejects(createRandomSurfaceTerrain(module, { width: -1 }), RangeError);
 await assert.rejects(createRandomSurfaceTerrain(module, { colour: 1 }), RangeError);
 const t = await createRandomSurfaceTerrain(module, { length: 30, width: 4 });
