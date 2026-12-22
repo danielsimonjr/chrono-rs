@@ -131,6 +131,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 fields.slice(texts + 1).every(x => x.trim() && Number.isFinite(Number(x))), "Invalid output program row");
             continue;
         }
+        if (name === "exchange-povray-program") {
+            // ChPovRay scene rows: a keyword; geometry, camera and contact rows are all numbers.
+            assert.ok(/^(set|items|item|material|shape|vertex|normal|color|uv|face|nface|uvface|camera|commands|contact|script|data)$/.test(fields[0]) &&
+                (!/^(vertex|normal|color|uv|face|nface|uvface|camera|contact)$/.test(fields[0]) ||
+                    fields.slice(1).every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid PovRay program row");
+            continue;
+        }
         if (name.startsWith("optix-")) {
             const [kind, ...numbers] = fields;
             assert.ok(/^[a-z]$/.test(kind) && numbers.length > 0 &&

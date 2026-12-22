@@ -313,6 +313,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [archive-xml](tests/archive-xml.csv) | 12 × 35 | The same twelve values in ChArchiveOutXML, read by name and rewritten for a second C++ read | [Rust](tests/archive_xml.rs) · [Wasm](tests/archive_xml.mjs) | [Generator](../src/tests/rust/archive-xml.sh) |
 | [archive-binary](tests/archive-binary.csv) | 12 × 35 | The same twelve values in ChArchiveOutBinary, decoded and re-encoded byte for byte | [Rust](tests/archive_binary.rs) · [Wasm](tests/archive_binary.mjs) | [Generator](../src/tests/rust/archive-binary.sh) |
 | [exchange-path-samples](tests/exchange-path-samples.csv) | 42 × 5 | Bezier curve samples behind the PovRay sphere sweep. The same scene compares the ChWriterCSV, mesh, curve and body checkpoint text byte for byte | [Rust](tests/exchange_text.rs) · [Wasm](tests/exchange_text.mjs) | [Generator](../src/tests/rust/exchange-text.sh) |
+| [exchange-povray-program](tests/exchange-povray-program.csv) | 147 × 1/2/3/4/5/7/9/10/11/12/13/14/16/19/20/27 | The scene that ChPovRay reads: spheres, an ellipsoid shared by two bodies, a rotated cylinder, boxes, a colored mesh, materials with transparency and a texture, custom commands, a body camera, a particle cloud, a link with frames and resting contacts. The script, ini, asset and two frames of files are compared byte for byte | [Rust](tests/exchange_povray.rs) · [Wasm](tests/exchange_povray.mjs) | [Generator](../src/tests/rust/exchange-povray.sh) |
 | [exchange-output-program](tests/exchange-output-program.csv) | 75 × 1/3/4/6/7/9/10/12/16/20/41 | The state that ChOutputASCII reads from bodies, shafts, joints, a gear couple, a bushing, springs, motors and FEA nodes in three frames. The FRAMES and SERIES text is compared byte for byte | [Rust](tests/exchange_output.rs) · [Wasm](tests/exchange_output.mjs) | [Generator](../src/tests/rust/exchange-output.sh) |
 | [thermal-implicit](tests/thermal-implicit.csv) | 108 × 43 | Implicit heating and cooling with temperature-dependent conductivity | [Rust](tests/thermal_implicit.rs) · [Wasm](tests/thermal_implicit.mjs) | [Generator](../src/tests/rust/thermal-implicit.sh) |
 | [vehicle-locking](tests/vehicle-locking.csv) | 160 × 137 | Slip, lock and release of the powered rear differential with split traction | [Rust](tests/vehicle_free.rs) · [Wasm](tests/vehicle_free.mjs) | [Generator](../src/tests/rust/vehicle-steering.sh) |
@@ -698,7 +699,7 @@ These rows track the named C++ interface. A different solver or browser renderer
 | chrono_cascade | Partial P2 | Geometry | `step::parse` and `cascade_step.rs` compare analytic solid measures and mapped placements. | Read trimmed B-spline surfaces from multi-part STEP files and preserve edge adjacency. |
 | chrono_irrlicht | Partial P2 | Geometry | [Irrlicht window](tests/irrlicht_window.rs), [browser events](tests/irrlicht-window.cjs) and RGBA marker frames. [Mouse camera](tests/vsg_display.rs), contact and link symbols and labels. | Check the property tree and shadow maps of the window. |
 | chrono_vsg | Partial P2 | Geometry | [Draw buffers](tests/vsg_offscreen.rs), [wave](tests/vsg_wave.rs) and [perspective frames](tests/vsg_perspective.rs) with depth. [Display shapes](tests/vsg_shapes.rs) and [packed scenes](tests/render_scene.rs). [Cameras, symbols and element meshes](tests/vsg_display.rs). [Force networks, modes and flexible bodies](tests/vsg_plugins.rs). [WebGPU and WebGL2 images](tests/render-gpu.cjs) and [native images](gpu/tests/render.rs) with materials, lights and shadow maps. [Panels, keys and mouse input](tests/controls.cjs). | Check the page controls against a live VSG window. |
-| chrono_postprocess, importer_blender | Partial P2 | Exchange | `assets::BlenderExport`, `blender_export.rs` supply shared mesh and frame files for the existing Blender add-on. `chrono_postprocess::gnuplot` builds the ChGnuPlot script text. | Check unsupported link types and material changes during repeated playback. |
+| chrono_postprocess, importer_blender | Partial P2 | Exchange | `assets::BlenderExport`, `blender_export.rs` supply shared mesh and frame files for the existing Blender add-on. `chrono_postprocess::gnuplot` builds the ChGnuPlot script text and `exchange_povray` the ChPovRay files. | Check unsupported link types and material changes during repeated playback. |
 | chrono_fmi, chrono_vehicle/fmi | Partial P2 | Exchange | The [Linux FMUs](fmi2/README.md) wrap Rust dynamometer and rolling chassis models. | Compare double-wishbone suspension, steering geometry and asynchronous road loads. FMI 3 and Model Exchange remain open. |
 | chrono_precice | Partial P2 | Continuum | `coupling::SphereDrop`, `coupling_buoyancy.rs` cover serial explicit participant exchange in process. External transport is missing. | Run independently hosted preCICE participants and verify negotiated window limits and rollback. |
 | chrono_vehicle/cosim | Partial P2 | Dynamics | `wheel::SlipRig` and `wheel_rig.rs` compare fixed-height imposed slip with an in-process tire and terrain exchange. | Check MPI transport, transient tires and deformable terrain with independent clocks. |
@@ -1584,9 +1585,22 @@ sequence editing and exhaustive input coverage remain open.
   than the first indexes past the C++ buffers (`ChOutput.cpp`, the
   `m_body_buf[i_body++]` loop) or aborts (`ChAssertAlways` on the channel
   count); Rust rejects it with the buffers unchanged.
+- The `exchange-povray` generator builds a scene with every shape kind that
+  ChPovRay writes and runs ExportScript and two ExportData calls. Object
+  addresses in macro names become the ids of the program, and the items are
+  listed in the iteration order of the exporter's `unordered_set` (a mirror
+  set with the same insertions). `exchange_povray` writes the same files byte
+  for byte. C++ defects: `ExportScript` reads the template with `operator>>`
+  on `char`, which drops all white space and repeats the last character, so
+  the Chrono template becomes one comment line (`ChPovRay.cpp`, the
+  `templatefile >> m` loop; any template starting with `//`). The default
+  copies the template; `compiled_quirks` gives the C++ text. When the template
+  cannot be opened the same loop never ends. A shared shape keeps the frame of
+  its first instance, the cylinder ignores the position of its frame, and the
+  ellipsoid scales its centre; these are written as compiled.
 - Remaining: binary shapes for system classes, ChArchiveOutASCII,
   ChObjectExplorer, ChCheckpoint blocks, WriteVisualizationAssets and the
-  ChPovRay scene and frame scripts.
+  ChPovRay wireframe meshes and FEA shapes.
 
 ### System archive exchange
 

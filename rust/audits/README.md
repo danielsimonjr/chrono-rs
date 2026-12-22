@@ -266,7 +266,7 @@ test evidence can still have an implementation.
 | [ChBlender.h](ChBlender.h.tsv) | 50 | 11 | 11 | 11 |
 | [ChGnuPlot.h](ChGnuPlot.h.tsv) | 44 | 2 | 4 | 0 |
 | [ChPostProcessBase.h](ChPostProcessBase.h.tsv) | 7 | 6 | 7 | 7 |
-| [ChPovRay.h](ChPovRay.h.tsv) | 46 | 45 | 45 | 45 |
+| [ChPovRay.h](ChPovRay.h.tsv) | 46 | 3 | 11 | 3 |
 | [ChROSHandler.h](ChROSHandler.h.tsv) | 8 | 3 | 3 | 3 |
 | [ChROSQoS.h](ChROSQoS.h.tsv) | 3 | 0 | 0 | 0 |
 | [ChROSCdr.h](ChROSCdr.h.tsv) | 47 | 7 | 29 | 17 |
@@ -401,7 +401,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 9847 | 2915 | 3315 | 2966 |
+| **All reviewed declarations** | 9847 | 2873 | 3281 | 2924 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

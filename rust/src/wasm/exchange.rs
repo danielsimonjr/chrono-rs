@@ -10,6 +10,7 @@ use crate::chrono_serialization::{
     xml::{self, XmlOptions},
 };
 use crate::exchange_output::{output_from_program, Mode};
+use crate::exchange_povray::povray_from_program;
 use crate::{
     color::Color,
     curve::BezierCurve,
@@ -122,6 +123,13 @@ pub extern "C" fn exchange_output_ascii(mode: u32) -> usize {
         _ => return 0,
     };
     with_text(|text| output_from_program(text, mode).map(String::into_bytes))
+}
+
+/// Input: a ChPovRay program (see `exchange_povray::povray_from_program`). Output: the
+/// script, ini, asset and frame files, each after a line `// file: <name>`.
+#[no_mangle]
+pub extern "C" fn exchange_povray() -> usize {
+    with_text(|text| povray_from_program(text).map(String::into_bytes))
 }
 
 /// Input: a CSV line program. Output: the file text.

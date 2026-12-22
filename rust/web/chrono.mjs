@@ -14566,6 +14566,23 @@ export async function writeOutputAscii(source, program, mode = "FRAMES") {
     return exchangeText(wasm, wasm.exchange_output_ascii(code));
 }
 
+// Build the files of postprocess::ChPovRay from a scene program (the CSV layout of
+// exchange-povray-program.csv: set rows, items with shapes, materials, meshes, cameras and
+// commands, contacts, then script and data rows). Returns { name: text } for the script,
+// ini, asset and frame files.
+export async function writePovRay(source, program) {
+    check(typeof program === "string" && program.length > 0 && !/[\0\uD800-\uDFFF]/u.test(program));
+    const wasm = await geometryInput(source, program);
+    check(typeof wasm.exchange_povray === "function");
+    const text = exchangeText(wasm, wasm.exchange_povray());
+    const files = {};
+    for (const part of text.split(/^\/\/ file: /m).slice(1)) {
+        const line = part.indexOf("\n");
+        files[part.slice(0, line)] = part.slice(line + 1);
+    }
+    return files;
+}
+
 // Build the file text of ChWriterCSV. A cell is a number (real), {int: n}, a boolean or a string.
 // The header is written first. precision and format ("g", "f" or "e") follow the C++ stream.
 export async function writeCsv(source, { delimiter = ",", precision = 6, format = "g", header = "", rows }) {

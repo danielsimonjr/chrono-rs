@@ -1,47 +1,47 @@
 name	line	rust	js	evidence
-class ChApiPostProcess ChPovRay	37	missing — ChPovRay scene and frame scripts not ported; only the mesh and curve include writers of ChUtilsInputOutput exist	missing	missing — ChPovRay scene and frame scripts not ported
-ChPovRay(ChSystem* system)	39	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-~ChPovRay()	40	missing — not needed: owned value	missing	missing — not needed: automatic cleanup
-enum class ContactSymbol	43	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-VECTOR_SCALELENGTH = 0	44	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-VECTOR_SCALERADIUS	45	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-VECTOR_NOSCALE	46	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-SPHERE_SCALERADIUS	47	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-SPHERE_NOSCALE	48	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-Add(std::shared_ptr<ChPhysicsItem> item)	53	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-Remove(std::shared_ptr<ChPhysicsItem> item)	56	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-AddAll()	59	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-RemoveAll()	62	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-SetCustomCommands(std::shared_ptr<ChPhysicsItem> item, const std::string& commands)	67	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-SetBasePath(const std::string& mpath)	84	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-SetTemplateFile(const std::string& filename)	88	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-SetOutputScriptFile(const std::string& filename)	92	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-SetPictureFilebase(const std::string& filename)	97	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-SetOutputDataFilebase(const std::string& filename)	106	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-SetPictureSize(unsigned int width, unsigned int height)	109	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-SetAntialiasing(bool active, unsigned int depth, double threshold)	115	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-SetCamera(ChVector3d location, ChVector3d aim, double angle, bool ortho = false)	122	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-SetLight(ChVector3d location, ChColor color, bool cast_shadow)	125	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-SetBackground(ChColor color)	128	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-SetAmbientLight(ChColor color)	131	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-SetShowCOGs(bool show, double msize = 0.04)	135	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-SetShowFrames(bool show, double msize = 0.05)	139	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-SetShowLinks(bool show, double msize = 0.04)	143	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-SetShowContacts(bool show,	151	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-SetWireframeThickness(const double wft)	163	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-GetWireframeThickness()	164	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-SetCustomPOVcommandsScript(const std::string& text)	170	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-GetCustomPOVcommandsScript()	171	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-SetCustomPOVcommandsData(const std::string& text)	177	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-GetCustomPOVcommandsData()	178	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-SetFramenumber(unsigned int fn)	183	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-ExportScript()	188	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-ExportScript(const std::string& filename)	191	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-ExportData()	198	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-ExportData(const std::string& filename)	201	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-SetUseSingleAssetFile(bool use)	207	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-UpdateRenderList()	210	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-ExportAssets(std::ofstream& assets_file)	211	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-ExportShapes(std::ofstream& assets_file, std::shared_ptr<ChPhysicsItem> item)	212	rust/src/chrono_io/utils.rs write_mesh_povray	writeMeshPovray	rust/tests/exchange_text.rs + rust/tests/exchange_text.mjs — Only the mesh include text of WriteMeshPovray; other shapes missing.
-ExportMaterials(std::ofstream& assets_file, const std::vector<std::shared_ptr<ChVisualMaterial>>& materials)	213	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
-ExportObjData(std::ofstream& pov_file, std::shared_ptr<ChPhysicsItem> item, const ChFrame<>& parentframe)	214	missing — ChPovRay scene and frame scripts not ported	missing	missing — ChPovRay scene and frame scripts not ported
+class ChApiPostProcess ChPovRay	37	rust/src/exchange_povray.rs PovRay	writePovRay	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Returns file texts; the caller writes them.
+ChPovRay(ChSystem* system)	39	rust/src/exchange_povray.rs PovRay::default	writePovRay	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — C++ defaults without the template file; items are passed to each export.
+~ChPovRay()	40	missing — not needed: owned value	missing	missing — not needed: automatic cleanup.
+enum class ContactSymbol	43	rust/src/exchange_povray.rs ContactSymbol	writePovRay set,contacts	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — SPHERE_SCALERADIUS replayed.
+VECTOR_SCALELENGTH = 0	44	rust/src/exchange_povray.rs ContactSymbol::VectorScaleLength	writePovRay set,contacts mode 0	rust/tests/exchange_povray.rs — Analytic check of the mode declarations.
+VECTOR_SCALERADIUS	45	rust/src/exchange_povray.rs ContactSymbol::VectorScaleRadius	writePovRay set,contacts mode 1	rust/tests/exchange_povray.rs — Analytic check of the mode declarations.
+VECTOR_NOSCALE	46	rust/src/exchange_povray.rs ContactSymbol::VectorNoScale	writePovRay set,contacts mode 2	rust/tests/exchange_povray.rs — Analytic check of the mode declarations.
+SPHERE_SCALERADIUS	47	rust/src/exchange_povray.rs ContactSymbol::SphereScaleRadius	writePovRay set,contacts mode 3	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Replayed.
+SPHERE_NOSCALE	48	rust/src/exchange_povray.rs ContactSymbol::SphereNoScale	writePovRay set,contacts mode 4	rust/tests/exchange_povray.rs — No mode declarations, as compiled.
+Add(std::shared_ptr<ChPhysicsItem> item)	53	rust/src/exchange_povray.rs Item	writePovRay item row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Items are passed in the iteration order of the C++ set.
+Remove(std::shared_ptr<ChPhysicsItem> item)	56	rust/src/exchange_povray.rs Item	writePovRay items row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — The caller drops the item from the slice.
+AddAll()	59	rust/src/exchange_povray.rs Item	writePovRay item row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — The caller lists bodies, meshes, other items and links.
+RemoveAll()	62	rust/src/exchange_povray.rs Item	writePovRay items row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — An empty slice.
+SetCustomCommands(std::shared_ptr<ChPhysicsItem> item, const std::string& commands)	67	rust/src/exchange_povray.rs Item::commands	writePovRay commands row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — cm_ macro and call.
+SetBasePath(const std::string& mpath)	84	missing — not needed: the caller writes the files	missing	missing — not needed: file location only; contents do not depend on it.
+SetTemplateFile(const std::string& filename)	88	rust/src/exchange_povray.rs PovRay::template	writePovRay set,template	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Template text; compiled_quirks gives the C++ whitespace loss.
+SetOutputScriptFile(const std::string& filename)	92	rust/src/exchange_povray.rs PovRay::out_script_filename	missing	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Default render_frames.pov.
+SetPictureFilebase(const std::string& filename)	97	rust/src/exchange_povray.rs PovRay::pic_filename	missing	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Default picture.
+SetOutputDataFilebase(const std::string& filename)	106	rust/src/exchange_povray.rs PovRay::out_data_filename	missing	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Default state.
+SetPictureSize(unsigned int width, unsigned int height)	109	rust/src/exchange_povray.rs PovRay::picture_width	writePovRay set,picture	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — 640 by 480.
+SetAntialiasing(bool active, unsigned int depth, double threshold)	115	rust/src/exchange_povray.rs PovRay::antialias	writePovRay set,antialias	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — On, depth 3, threshold 0.25.
+SetCamera(ChVector3d location, ChVector3d aim, double angle, bool ortho = false)	122	rust/src/exchange_povray.rs PovRay::camera	writePovRay set,camera	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Perspective script camera; orthographic frame camera.
+SetLight(ChVector3d location, ChColor color, bool cast_shadow)	125	rust/src/exchange_povray.rs PovRay::light_location	writePovRay set,light	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Shadowless light with a float color.
+SetBackground(ChColor color)	128	rust/src/exchange_povray.rs PovRay::background	writePovRay set,background	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Float color.
+SetAmbientLight(ChColor color)	131	rust/src/exchange_povray.rs PovRay::ambient_light	writePovRay set,ambient	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Float color.
+SetShowCOGs(bool show, double msize = 0.04)	135	rust/src/exchange_povray.rs PovRay::cogs	writePovRay set,cogs	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — sh_csysCOG per visual body.
+SetShowFrames(bool show, double msize = 0.05)	139	rust/src/exchange_povray.rs PovRay::frames	writePovRay set,frames	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — sh_csysFRM per visual body.
+SetShowLinks(bool show, double msize = 0.04)	143	rust/src/exchange_povray.rs PovRay::links	writePovRay set,links	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Both link frames; only links with a visual model are visited, as compiled.
+SetShowContacts(bool show,	151	rust/src/exchange_povray.rs PovRay::contacts_show	writePovRay set,contacts	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Contact file with resting contacts.
+SetWireframeThickness(const double wft)	163	rust/src/exchange_povray.rs PovRay::wireframe_thickness	missing	rust/src/exchange_povray.rs — Stored; wireframe meshes are not written.
+GetWireframeThickness()	164	rust/src/exchange_povray.rs PovRay::wireframe_thickness	missing	rust/src/exchange_povray.rs — Public field.
+SetCustomPOVcommandsScript(const std::string& text)	170	rust/src/exchange_povray.rs PovRay::custom_script	writePovRay set,script_text	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Written after the light.
+GetCustomPOVcommandsScript()	171	rust/src/exchange_povray.rs PovRay::custom_script	missing	rust/src/exchange_povray.rs — Public field.
+SetCustomPOVcommandsData(const std::string& text)	177	rust/src/exchange_povray.rs PovRay::custom_data	writePovRay set,data_text	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Two lines in each frame.
+GetCustomPOVcommandsData()	178	rust/src/exchange_povray.rs PovRay::custom_data	missing	rust/src/exchange_povray.rs — Public field.
+SetFramenumber(unsigned int fn)	183	rust/src/exchange_povray.rs PovRay::frame_number	missing	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Advanced by each export_data.
+ExportScript()	188	rust/src/exchange_povray.rs PovRay::export_script	writePovRay script row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Script, ini and assets byte for byte.
+ExportScript(const std::string& filename)	191	rust/src/exchange_povray.rs PovRay::export_script	writePovRay script row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — The name is out_script_filename.
+ExportData()	198	rust/src/exchange_povray.rs PovRay::export_data	writePovRay data row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Two frames, five-digit names.
+ExportData(const std::string& filename)	201	rust/src/exchange_povray.rs PovRay::export_data	writePovRay data row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — FrameFiles::name.
+SetUseSingleAssetFile(bool use)	207	rust/src/exchange_povray.rs PovRay::single_asset_file	writePovRay set,single	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Single file replayed; embedded assets follow the same writer.
+UpdateRenderList()	210	missing — not needed: no shared ownership to count	missing	missing — not needed: the caller passes the live items.
+ExportAssets(std::ofstream& assets_file)	211	rust/src/exchange_povray.rs PovRay::export_script	writePovRay	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Assets of every item, appended for items added later.
+ExportShapes(std::ofstream& assets_file, std::shared_ptr<ChPhysicsItem> item)	212	rust/src/exchange_povray.rs Geometry	writePovRay shape rows	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Sphere, ellipsoid, cylinder, box and colored mesh; wireframe meshes missing.
+ExportMaterials(std::ofstream& assets_file, const std::vector<std::shared_ptr<ChVisualMaterial>>& materials)	213	rust/src/exchange_povray.rs Material	writePovRay material rows	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Pigment with transparency and a jpeg texture.
+ExportObjData(std::ofstream& pov_file, std::shared_ptr<ChPhysicsItem> item, const ChFrame<>& parentframe)	214	rust/src/exchange_povray.rs Item	writePovRay	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Unions, shape calls, camera, commands and the item frame.

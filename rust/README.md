@@ -1064,6 +1064,14 @@ than the first, or a non-unit rotation, is rejected with the buffers
 unchanged. `output_from_program` reads a CSV list of item states, the layout
 of `tests/exchange-output-program.csv`. In JavaScript use `writeOutputAscii`.
 
+`exchange_povray::PovRay` writes the ChPovRay files: the main script, the
+ini file, the asset file with materials and shapes (spheres, ellipsoids,
+cylinders, boxes and triangle meshes), and for each frame the scene script,
+the particle data and the contacts. Items are plain records with ids that
+name the POV macros. The template text is copied as given; set
+`compiled_quirks` to get the C++ text, which loses its white space. In
+JavaScript use `writePovRay(source, program)`.
+
 ### JSON motor archives
 
 `chrono_archive::SystemArchive` reads initial `ChSystemNSC` JSON documents
