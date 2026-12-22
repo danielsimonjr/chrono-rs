@@ -1260,6 +1260,7 @@ mod checkpoint;
 pub(crate) mod contact;
 #[cfg(test)]
 mod distance_tests;
+mod gear;
 pub(crate) mod implicit;
 mod link;
 mod marker;
@@ -1271,6 +1272,7 @@ mod rev_trans;
 mod screw;
 mod slide;
 mod universal;
+pub use gear::{GearReport, GearSpec, GearState};
 pub use link::LinkReaction;
 pub use marker::{LineSegment, MarkerLink, MarkerRule};
 pub use motion_imposed::MotionImposedLink;

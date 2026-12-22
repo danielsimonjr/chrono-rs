@@ -9422,6 +9422,21 @@ length, as documented. The [replay](tests/joint_lock_pulley.rs) compares it with
 the length in `UpdateTime`. A step fails when the shafts are closer than the radius difference. The enforce-phase
 option is not supported (`Joint::pulley`).
 
+### Gear link
+
+`world.addLockGear(a, b, {shaftA, shaftB, ratio, pressureAngle, helixAngle, epicyclic, enforcePhase, phase,
+automaticPhase, compiledQuirks})` follows `ChLinkLockGear` (`Joint::lock_gear` in Rust). Each shaft is a world pose
+with Z along the shaft. One row holds the tangential speeds of the two pitch circles equal at the contact point, so
+`w2 = -ratio w1` (`+ratio w1` with internal teeth); crossed shafts make bevel gears. As in the C++, the markers are
+placed again at the end of each step and stay rigid on their bodies in between: the update counts the total rotations,
+sets the radii from the shaft distance, turns the marker axes by the helix angle and by the pressure angle on the flank
+that the reaction of the step before loaded, rotates marker 1 to restore the phase (by at most 45 degrees per update),
+and moves shaft 1 along its axis onto the plane of the contact point. `world.gearReport(gear)` returns the rotations,
+radii, markers, marker axis and shaft 1 of the last update. The C++ also moves the shaft of bevel gears, where the
+contact point is not on such a plane, so the shaft and the contact point jump at every step; here bevel gears keep
+their shaft unless `compiledQuirks`. The compliant teeth are not ported. The [replay](tests/joint_lock_gear.rs) covers
+four scenes of 80 steps.
+
 ### Revolute-translational joint
 
 `world.addRevoluteTranslational(a, b, {pivot, axis, point, directionX, directionY, distance})`

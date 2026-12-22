@@ -1,0 +1,294 @@
+//! Replay ChLinkLockGear: four scenes of 80 steps of 1 ms (external spur gears with a shaft offset, an internal gear
+//! with pressure and helix angles and an automatic phase, bevel gears, spur gears with an enforced phase), each gear on a
+//! ChLinkLockRevolute to a fixed truss and driven by a torque that changes sign at step 41. The tolerance, declared
+//! before the comparison, is 1e-11 relative to the larger of one and the expected value; the C++ PSOR solver runs 2000
+//! sweeps with tolerance zero. The multiplier of the gear row has 1e-9: the C++ value moves by 4.5e-10 when its solver
+//! runs 20000 sweeps, while every other field moves by less than 1e-13.
+use chrono_rs::{
+    joints::{GearSpec, Joint, Solver},
+    math::{Frame, Quat, Vec3},
+    physics::{Body, Nsc, System},
+    solver::ChronoPsor,
+};
+use std::f64::consts::FRAC_PI_2;
+
+const CSV: &str = include_str!("joint-lock-gear.csv");
+const TOLERANCE: f64 = 1e-11;
+const MULTIPLIER_TOLERANCE: f64 = 1e-9;
+
+struct Scene {
+    x2: Vec3,
+    shaft_rot2: Quat,
+    shaft1: Vec3,
+    spec: GearSpec,
+    w1: f64,
+}
+
+fn scenes() -> [Scene; 4] {
+    let id = Quat::IDENTITY;
+    let spec =
+        |ratio, pressure_angle, helix_angle, epicyclic, enforce_phase, automatic_phase, phase| {
+            GearSpec {
+                ratio,
+                pressure_angle,
+                helix_angle,
+                epicyclic,
+                enforce_phase,
+                phase,
+                automatic_phase,
+                compiled_quirks: true,
+            }
+        };
+    [
+        Scene {
+            x2: Vec3::new(0.6, 0., 0.),
+            shaft_rot2: id,
+            shaft1: Vec3::new(0., 0., 0.05),
+            spec: spec(0.5, 0.35, 0., false, false, false, 0.),
+            w1: 1.,
+        },
+        Scene {
+            x2: Vec3::new(0.3, 0.1, 0.),
+            shaft_rot2: id,
+            shaft1: Vec3::ZERO,
+            spec: spec(0.25, 0.3, 0.2, true, true, true, 0.),
+            w1: -0.5,
+        },
+        Scene {
+            x2: Vec3::new(0.4, 0., 0.4),
+            shaft_rot2: Quat::from_axis_angle(Vec3::Y, -FRAC_PI_2),
+            shaft1: Vec3::ZERO,
+            spec: spec(0.8, 0.2, 0., false, false, false, 0.),
+            w1: 0.3,
+        },
+        Scene {
+            x2: Vec3::new(0., 0.5, 0.),
+            shaft_rot2: id,
+            shaft1: Vec3::ZERO,
+            spec: spec(1.5, 0., 0., false, true, false, 0.2),
+            w1: 0.,
+        },
+    ]
+}
+
+/// Truss, body 1 and body 2; hinges 0 and 1, gear 2.
+fn world(s: &Scene) -> System {
+    let mut w = System::new(Vec3::ZERO);
+    let settings = ChronoPsor {
+        max_iterations: 2000,
+        tolerance: 0.,
+        ..Default::default()
+    };
+    assert!(w.set_nsc(Some(Nsc::default())) && w.set_chrono_psor_settings(settings));
+    w.joint_solver = Solver::ChronoPsor;
+    let mut truss = Body::new(1., Vec3::ZERO).unwrap();
+    truss.fixed = true;
+    w.add_body(truss);
+    let mut b1 = Body::new(2., Vec3::ZERO).unwrap();
+    b1.inertia = Vec3::new(0.2, 0.2, 0.3);
+    b1.angular_velocity = Vec3::new(0., 0., s.w1);
+    w.add_body(b1);
+    let mut b2 = Body::new(1., s.x2).unwrap();
+    b2.inertia = Vec3::new(0.1, 0.1, 0.15);
+    w.add_body(b2);
+    let hinge1 =
+        Joint::lock_revolute(1, 0, Frame::new(Vec3::ZERO, Quat::IDENTITY), w.bodies()).unwrap();
+    let hinge2 = Joint::lock_revolute(2, 0, Frame::new(s.x2, s.shaft_rot2), w.bodies()).unwrap();
+    let gear = Joint::lock_gear(
+        1,
+        2,
+        Frame::new(s.shaft1, Quat::IDENTITY),
+        Frame::new(s.x2, s.shaft_rot2),
+        s.spec,
+        w.bodies(),
+    )
+    .unwrap();
+    w.joints.extend([hinge1, hinge2, gear]);
+    w
+}
+
+fn same_sign(q: Quat, reference: &[f64]) -> [f64; 4] {
+    let q = [q.w, q.x, q.y, q.z];
+    let dot: f64 = q.iter().zip(reference).map(|(a, b)| a * b).sum();
+    q.map(|v| if dot < 0. { -v } else { v })
+}
+
+#[test]
+fn replays_the_cpp_gears() {
+    let rows: Vec<Vec<f64>> = CSV
+        .lines()
+        .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
+        .collect();
+    assert_eq!(rows.len(), 320);
+    let mut worst = [0f64; 2];
+    for (k, scene) in scenes().iter().enumerate() {
+        let mut w = world(scene);
+        for v in rows.iter().filter(|v| v[0] as usize == k) {
+            let step = v[1] as usize;
+            let torque = if step <= 40 { 2. } else { -3. };
+            w.body_mut(1)
+                .unwrap()
+                .apply_torque(Vec3::new(0., 0., torque));
+            w.step(1e-3).unwrap();
+            let report = w.joints[2].gear_report(w.bodies()).unwrap();
+            let marker2 = Quat::new(v[13], v[14], v[15], v[16]).rotate(Vec3::X);
+            let mut actual = vec![w.time(), report.rotations[0], report.rotations[1]];
+            actual.extend(report.radii);
+            for p in [
+                report.markers[0],
+                report.markers[1],
+                report.axis,
+                report.shaft_a,
+            ] {
+                actual.extend([p.x, p.y, p.z]);
+            }
+            let mut expected = v[2..13].to_vec();
+            expected.extend([marker2.x, marker2.y, marker2.z]);
+            expected.extend(&v[17..20]);
+            for (i, at) in [(1, 20), (2, 27)] {
+                let b = &w.bodies()[i];
+                actual.extend(same_sign(b.orientation, &v[at..at + 4]));
+                actual.extend([
+                    b.angular_velocity.x,
+                    b.angular_velocity.y,
+                    b.angular_velocity.z,
+                ]);
+                expected.extend(&v[at..at + 7]);
+            }
+            actual.push(w.link_reaction(2).unwrap().multipliers[0]);
+            expected.push(v[34]);
+            for (i, (a, e)) in actual.iter().zip(&expected).enumerate() {
+                let tolerance = if i + 1 == actual.len() {
+                    MULTIPLIER_TOLERANCE
+                } else {
+                    TOLERANCE
+                };
+                let kind = usize::from(i + 1 == actual.len());
+                worst[kind] = worst[kind].max((a - e).abs() / e.abs().max(1.));
+                assert!(
+                    (a - e).abs() < tolerance * e.abs().max(1.),
+                    "scene {k} step {step} field {i}: {a} vs {e}"
+                );
+            }
+        }
+    }
+    println!(
+        "joint-lock-gear: {} samples, largest error {:e} (multiplier {:e})",
+        rows.len(),
+        worst[0],
+        worst[1]
+    );
+}
+
+// The header documents the shift of shaft 1 for spur gears; bevel gears keep their shaft by default, so the contact
+// point stays put, while the compiled shift makes it jump at every step.
+#[test]
+fn bevel_gears_keep_their_shaft_unless_compiled_quirks() {
+    let contact = |quirks: bool| {
+        let mut scene = scenes().into_iter().nth(2).unwrap();
+        scene.spec.compiled_quirks = quirks;
+        let mut w = world(&scene);
+        let mut heights = Vec::new();
+        for _ in 0..4 {
+            w.body_mut(1).unwrap().apply_torque(Vec3::new(0., 0., 2.));
+            w.step(1e-3).unwrap();
+            let report = w.joints[2].gear_report(w.bodies()).unwrap();
+            heights.push((report.markers[1].z, report.shaft_a.z));
+        }
+        heights
+    };
+    let kept = contact(false);
+    assert!(kept.iter().all(|&(_, shaft)| shaft == 0.));
+    assert!(
+        kept.windows(2).all(|p| (p[0].0 - p[1].0).abs() < 1e-12),
+        "{kept:?}"
+    );
+    let jumping = contact(true);
+    assert!((jumping[0].0 - jumping[1].0).abs() > 0.9, "{jumping:?}");
+}
+
+#[test]
+fn rejects_invalid_gears_and_keeps_the_state_in_a_checkpoint() {
+    let scene = &scenes()[0];
+    let w = world(scene);
+    let frame = |p: Vec3| Frame::new(p, Quat::IDENTITY);
+    let bad = [
+        GearSpec {
+            ratio: 0.,
+            ..scene.spec
+        },
+        GearSpec {
+            ratio: f64::NAN,
+            ..scene.spec
+        },
+        GearSpec {
+            pressure_angle: f64::INFINITY,
+            ..scene.spec
+        },
+        GearSpec {
+            phase: f64::NAN,
+            ..scene.spec
+        },
+    ];
+    for spec in bad {
+        assert!(
+            Joint::lock_gear(1, 2, frame(Vec3::ZERO), frame(scene.x2), spec, w.bodies()).is_none()
+        );
+    }
+    // Coincident shafts have no interaxis.
+    assert!(Joint::lock_gear(
+        1,
+        2,
+        frame(Vec3::ZERO),
+        frame(Vec3::ZERO),
+        scene.spec,
+        w.bodies()
+    )
+    .is_none());
+    assert!(Joint::lock_gear(
+        1,
+        1,
+        frame(Vec3::ZERO),
+        frame(scene.x2),
+        scene.spec,
+        w.bodies()
+    )
+    .is_none());
+    // A negative ratio is stored as its absolute value, as SetTransmissionRatio does.
+    let negative = GearSpec {
+        ratio: -0.5,
+        ..scene.spec
+    };
+    let gear = Joint::lock_gear(
+        1,
+        2,
+        frame(Vec3::ZERO),
+        frame(scene.x2),
+        negative,
+        w.bodies(),
+    )
+    .unwrap();
+    assert_eq!(gear.gear_report(w.bodies()).unwrap().radii, [0.2, 0.4]);
+    assert!(w.joints[0].gear_report(w.bodies()).is_none());
+    // A checkpoint keeps the rotations, the moved shaft and the reaction of the gear.
+    let mut stepped = world(scene);
+    for _ in 0..3 {
+        stepped
+            .body_mut(1)
+            .unwrap()
+            .apply_torque(Vec3::new(0., 0., 2.));
+        stepped.step(1e-3).unwrap();
+    }
+    let bytes = stepped.checkpoint().unwrap();
+    let mut restored = System::from_checkpoint(&bytes).unwrap();
+    assert_eq!(restored.joints[2], stepped.joints[2]);
+    for w in [&mut stepped, &mut restored] {
+        w.body_mut(1).unwrap().apply_torque(Vec3::new(0., 0., -3.));
+        w.step(1e-3).unwrap();
+    }
+    assert_eq!(restored.joints[2], stepped.joints[2]);
+    assert_eq!(
+        restored.bodies()[2].angular_velocity,
+        stepped.bodies()[2].angular_velocity
+    );
+}

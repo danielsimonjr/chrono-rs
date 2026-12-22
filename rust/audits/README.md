@@ -178,6 +178,7 @@ test evidence can still have an implementation.
 | [ChLinkLimit.h](ChLinkLimit.h.tsv) | 40 | 2 | 12 | 3 |
 | [ChLinkLock.h](ChLinkLock.h.tsv) | 130 | 110 | 115 | 110 |
 | [ChLinkLockClearance.h](ChLinkLockClearance.h.tsv) | 26 | 18 | 18 | 18 |
+| [ChLinkLockGear.h](ChLinkLockGear.h.tsv) | 49 | 19 | 28 | 25 |
 | [ChLinkLockLinActuator.h](ChLinkLockLinActuator.h.tsv) | 12 | 5 | 5 | 5 |
 | [ChLinkLockPointSpline.h](ChLinkLockPointSpline.h.tsv) | 10 | 4 | 4 | 4 |
 | [ChLinkLockPulley.h](ChLinkLockPulley.h.tsv) | 34 | 24 | 24 | 24 |
@@ -552,7 +553,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 12325 | 3591 | 4285 | 3767 |
+| **All reviewed declarations** | 12374 | 3610 | 4313 | 3792 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

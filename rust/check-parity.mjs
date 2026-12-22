@@ -446,6 +446,7 @@ for (const path of [
     "src/chrono/timestepper/ChStaticAnalysis.h",
     "src/chrono/collision/ChCollisionShapeConvexHull.h",
     "src/chrono/physics/ChLinkMotorRotationSpeed.h",
+    "src/chrono/physics/ChLinkLockGear.h",
     "src/chrono/physics/ChLinkMotorRotationTorque.h",
     "src/chrono/fea/ChBeamSectionCosserat.h",
     "src/chrono/physics/ChLinkTSDA.h",

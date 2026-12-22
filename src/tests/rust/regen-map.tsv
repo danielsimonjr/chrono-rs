@@ -341,6 +341,7 @@ irrlicht-surface.csv	irrlicht-surface	?	-
 irrlicht-window.csv	irrlicht-window	?	-
 joint-driven-loop.csv	joint-driven-loop		cpp.csv
 joint-limited-loop.csv	joint-driven-loop	--limited	cpp.csv
+joint-lock-gear.csv	joint-lock-gear		cpp.csv
 joint-loop.csv	joint-loop		joint-loop.csv
 joint-power.csv	joint-power		cpp.csv
 joint-prismatic-limits.csv	joint-prismatic-limits		cpp.csv

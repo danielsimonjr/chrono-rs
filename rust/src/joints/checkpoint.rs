@@ -6,7 +6,7 @@ use super::{
 use crate::{
     archive::{Reader, Writer},
     drive::Drive,
-    math::{Quat, Vec3},
+    math::{Frame, Quat, Vec3},
     physics::Body,
     shaft::MotorFunction,
 };
@@ -294,6 +294,30 @@ impl Joint {
                         w.vec3(axis_b)?;
                         w.f64(clearance)
                     }
+                    MarkerRule::Gear(g) => {
+                        w.u8(5)?;
+                        let s = g.spec;
+                        for v in [s.ratio, s.pressure_angle, s.helix_angle, s.phase] {
+                            w.f64(v)?;
+                        }
+                        for flag in [
+                            s.epicyclic,
+                            s.enforce_phase,
+                            s.automatic_phase,
+                            s.compiled_quirks,
+                        ] {
+                            w.bool(flag)?;
+                        }
+                        for f in [g.shaft_a, g.shaft_b] {
+                            w.vec3(f.position)?;
+                            w.quat(f.rotation)?;
+                        }
+                        for v in g.rotations.iter().chain(&g.radii) {
+                            w.f64(*v)?;
+                        }
+                        w.vec3(g.axis_b)?;
+                        w.f64(g.reaction)
+                    }
                 }
             }
             Self::RevoluteTranslational {
@@ -513,6 +537,33 @@ impl Joint {
                         axis_b: r.vec3()?,
                         clearance: r.f64()?,
                     },
+                    5 => {
+                        let [ratio, pressure_angle, helix_angle, phase] =
+                            [r.f64()?, r.f64()?, r.f64()?, r.f64()?];
+                        let [epicyclic, enforce_phase, automatic_phase, compiled_quirks] =
+                            [r.bool()?, r.bool()?, r.bool()?, r.bool()?];
+                        let spec = super::GearSpec {
+                            ratio,
+                            pressure_angle,
+                            helix_angle,
+                            epicyclic,
+                            enforce_phase,
+                            phase,
+                            automatic_phase,
+                            compiled_quirks,
+                        };
+                        let shaft_a = Frame::new(r.vec3()?, r.quat()?);
+                        let shaft_b = Frame::new(r.vec3()?, r.quat()?);
+                        MarkerRule::Gear(super::GearState {
+                            spec,
+                            shaft_a,
+                            shaft_b,
+                            rotations: [r.f64()?, r.f64()?],
+                            radii: [r.f64()?, r.f64()?],
+                            axis_b: r.vec3()?,
+                            reaction: r.f64()?,
+                        })
+                    }
                     _ => return None,
                 };
                 let link = MarkerLink {

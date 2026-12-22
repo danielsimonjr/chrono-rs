@@ -2098,6 +2098,25 @@ impl System {
             return Err(Error::InvalidBody);
         }
         let contact_meter = self.trial_contact_work(dt)?;
+        // ChLinkLockGear re-places its markers at the end of the step, with the multiplier of its X row. Computed before
+        // any commit, so that a failed update leaves the system as it was.
+        let mut gears = Vec::new();
+        for (index, joint) in self.joints.iter().enumerate() {
+            if let crate::joints::Joint::Marker(_) = joint {
+                let multiplier = projection
+                    .links
+                    .iter()
+                    .find(|(i, _)| *i == index)
+                    .and_then(|(_, r)| r.multipliers.first().copied());
+                let mut updated = *joint;
+                updated
+                    .advance_gear(&self.next, multiplier)
+                    .ok_or(Error::InvalidBody)?;
+                if updated != *joint {
+                    gears.push((index, updated));
+                }
+            }
+        }
         crate::drive::work::commit_motor_work(&mut self.joints, &self.next, &projection.drives, dt)
             .inspect_err(|_| self.step_failure = Some(StepFailure::NotFinite))?;
         self.applied = Some(applied);
@@ -2122,10 +2141,15 @@ impl System {
             );
         self.store_contact_moments();
         std::mem::swap(&mut self.contact_loads, &mut self.trial_contact_loads);
-        for joint in &mut self.joints {
+        for (index, joint) in self.joints.iter_mut().enumerate() {
             match joint {
                 crate::joints::Joint::Drive(drive) => drive.advance_target(dt),
                 crate::joints::Joint::RotationSpeed(_) => joint.advance_rotation_speed(dt),
+                crate::joints::Joint::Marker(_) => {
+                    if let Some(&(_, updated)) = gears.iter().find(|(i, _)| *i == index) {
+                        *joint = updated;
+                    }
+                }
                 _ => {}
             }
         }

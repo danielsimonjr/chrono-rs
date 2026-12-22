@@ -3213,6 +3213,27 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 ...vector(pointB), ...vector(axisB), radiusA, radiusB));
             return wasm.joint_count() - 1;
         },
+        // ChLinkLockGear. Each shaft is a world pose {position, rotation: [w, x, y, z]} with Z along the shaft. ratio is
+        // |w2 / w1|; angles in radians. compiledQuirks shifts a bevel shaft as compiled (it jumps at every step).
+        addLockGear(a, b, { shaftA, shaftB, ratio, pressureAngle = 0, helixAngle = 0, epicyclic = false,
+            enforcePhase = false, phase = 0, automaticPhase = false, compiledQuirks = false, ...unknown }) {
+            const flags = [epicyclic, enforcePhase, automaticPhase, compiledQuirks];
+            check(!Object.keys(unknown).length && flags.every(f => typeof f === "boolean") &&
+                [ratio, pressureAngle, helixAngle, phase].every(Number.isFinite) &&
+                shaftA?.rotation?.length === 4 && shaftB?.rotation?.length === 4);
+            check(wasm.lock_gear_joint(id(a), id(b), ...vector(shaftA.position), ...shaftA.rotation,
+                ...vector(shaftB.position), ...shaftB.rotation, ratio, pressureAngle, helixAngle, phase,
+                flags.reduce((m, f, i) => m | (Number(f) << i), 0)));
+            return wasm.joint_count() - 1;
+        },
+        // The last update of a gear: total rotations a1, a2, radii, marker positions, marker 2 X axis, shaft 1 in A axes.
+        gearReport(handle) {
+            const count = wasm.gear_report(index(handle, wasm.joint_count()));
+            check(count === 17);
+            const r = Array.from(geometryResult(wasm, count));
+            return { rotations: r.slice(0, 2), radii: r.slice(2, 4), markers: [r.slice(4, 7), r.slice(7, 10)],
+                axis: r.slice(10, 13), shaftA: r.slice(13, 16), phase: r[16] };
+        },
         // ChLinkMotionImposed. Each frame is a world pose {position, rotation: [w, x, y, z]} on its
         // body. position and angles are three laws each (frame 2 axes, metres and radians), and
         // sequence is "euler-zxz", "cardan-zxy", "cardan-zyx" or "cardan-xyz" (the C++ default).
