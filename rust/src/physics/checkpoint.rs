@@ -2704,7 +2704,7 @@ impl System {
                 _ => return None,
             }
         }
-        // RH01 replaces the tree, so its fixed slots need no match.
+        // RH01 replaces the fixed slots of the tree, so they need no match.
         if raw_history {
             pending_fixed.clear();
         }

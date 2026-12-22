@@ -176,7 +176,7 @@ test evidence can still have an implementation.
 | [ChIntegrable.h](ChIntegrable.h.tsv) | 46 | 2 | 2 | 2 |
 | [ChState.h](ChState.h.tsv) | 23 | 0 | 0 | 0 |
 | [ChStaticAnalysis.h](ChStaticAnalysis.h.tsv) | 46 | 4 | 4 | 4 |
-| [ChTimestepper.h](ChTimestepper.h.tsv) | 34 | 15 | 20 | 15 |
+| [ChTimestepper.h](ChTimestepper.h.tsv) | 34 | 17 | 22 | 17 |
 | [ChTimestepperExplicit.h](ChTimestepperExplicit.h.tsv) | 52 | 7 | 7 | 7 |
 | [ChTimestepperHHT.h](ChTimestepperHHT.h.tsv) | 13 | 1 | 1 | 1 |
 | [ChTimestepperImplicit.h](ChTimestepperImplicit.h.tsv) | 81 | 6 | 6 | 6 |
@@ -341,7 +341,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 8182 | 2084 | 2315 | 2095 |
+| **All reviewed declarations** | 8182 | 2086 | 2317 | 2097 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
