@@ -184,3 +184,29 @@ fn rejects_bad_patches_and_queries_without_mutation() {
         (0.0, 0.8, Vec3::Z)
     );
 }
+
+#[test]
+fn every_rigid_terrain_file_in_data_loads() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/vehicle/terrain");
+    let tri = || {
+        ConnectedAsset::from_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", false, false)
+            .ok()
+            .map(|a| a.mesh)
+    };
+    let mut loaded = 0;
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if !(name.starts_with("Rigid") && name.ends_with(".json")) {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let terrain =
+            Terrain::from_rigid_json(&text, |_| tri(), |_| Some((2, vec![0, 65535, 0, 65535])));
+        // RigidSlope20.json lacks a comma after its file name. RigidTerrain
+        // then builds no patches without an error; the port rejects the file.
+        assert_eq!(terrain.is_some(), name != "RigidSlope20.json", "{name}");
+        loaded += 1;
+    }
+    assert_eq!(loaded, 15);
+}

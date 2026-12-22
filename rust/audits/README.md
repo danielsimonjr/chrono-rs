@@ -242,7 +242,7 @@ test evidence can still have an implementation.
 | [ObsModTerrain.h](ObsModTerrain.h.tsv) | 11 | 2 | 3 | 2 |
 | [RandomSurfaceTerrain.h](RandomSurfaceTerrain.h.tsv) | 14 | 2 | 2 | 1 |
 | [RigidTerrain.h](RigidTerrain.h.tsv) | 27 | 14 | 16 | 14 |
-| [SCMTerrain.h](SCMTerrain.h.tsv) | 68 | 40 | 42 | 41 |
+| [SCMTerrain.h](SCMTerrain.h.tsv) | 68 | 42 | 44 | 43 |
 | [ChDrivelineTV.h](ChDrivelineTV.h.tsv) | 8 | 2 | 2 | 2 |
 | [ChTrackAssembly.h](ChTrackAssembly.h.tsv) | 51 | 21 | 21 | 21 |
 | [ChTrackBrake.h](ChTrackBrake.h.tsv) | 9 | 5 | 5 | 5 |
@@ -327,7 +327,7 @@ test evidence can still have an implementation.
 | [Pac89Tire.h](Pac89Tire.h.tsv) | 9 | 2 | 2 | 2 |
 | [RigidTire.h](RigidTire.h.tsv) | 7 | 2 | 2 | 2 |
 | [TMsimpleTire.h](TMsimpleTire.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 7876 | 1987 | 2205 | 1991 |
+| **All reviewed declarations** | 7876 | 1989 | 2207 | 1993 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

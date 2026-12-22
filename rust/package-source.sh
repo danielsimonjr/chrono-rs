@@ -21,5 +21,5 @@ git archive --format=tar.gz --prefix=chrono-rs/ HEAD -- \
     data/models/cube.obj 'data/vehicle/*.json' 'data/vehicle/paths/*.txt' \
     data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp data/vehicle/hmmwv/tire/HMMWV_Pac02Tire.tir \
     'data/vehicle/*[cC]ol*.obj' \
-    data/vehicle/terrain/meshes/test_terrain_irregular.obj \
+    data/vehicle/terrain/meshes/test_terrain_irregular.obj data/vehicle/terrain/meshes/halfround_100mm.obj \
     data/vehicle/generic/driver/Sample_Maneuver.txt
