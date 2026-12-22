@@ -5,7 +5,7 @@ set -eu
 # git archive pathspecs match recursively. Keep fixture additions in sync
 # with the paths used by the Rust workflow.
 git archive --format=tar.gz --prefix=chrono-rs/ HEAD -- \
-    Cargo.toml Cargo.lock LICENSE README.md .gitignore .github/workflows/rust.yml rust \
+    Cargo.toml Cargo.lock rust-toolchain.toml LICENSE README.md .gitignore .github/workflows/rust.yml rust \
     'data/robot/*.urdf' 'data/robot/r2d2/meshes/l_finger*.dae' \
     data/robot/robosimian/stl/robosim_sled_coll.stl \
     data/yaml/mbs/mbs.yaml data/yaml/mbs/model_slider_crank.yaml data/yaml/mbs/solver_nonstiff.yaml \
