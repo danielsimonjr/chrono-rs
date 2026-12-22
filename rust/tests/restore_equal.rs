@@ -149,7 +149,8 @@ fn scene(seed: u64, last: Last) -> System {
     w
 }
 
-// Compare every body bit for bit for six steps after the restore.
+// Compare every body bit for bit for six steps after the restore, and the
+// saved bytes after each step.
 fn replay(seed: u64, last: Last) {
     let mut live = scene(seed, last);
     let bytes = live.checkpoint().unwrap();
@@ -158,6 +159,8 @@ fn replay(seed: u64, last: Last) {
     for step in 0..6 {
         let (a, b) = (live.step(0.005), restored.step(0.005));
         assert_eq!(a.is_ok(), b.is_ok(), "seed {seed} step {step}");
+        let saved = live.checkpoint();
+        assert!(saved == restored.checkpoint(), "seed {seed} step {step}");
         if a.is_err() {
             return;
         }
@@ -178,6 +181,17 @@ fn replaced_bodies_keep_stale_dispatcher_slots_after_restore() {
     // 2430 through a stale child cache. 2423 needs the fixed slots as well.
     for seed in [2405, 1917, 2430, 2423] {
         replay(seed, Last::Replace);
+    }
+}
+
+#[test]
+fn stale_trees_keep_pending_filter_edits_after_restore() {
+    // The last edit removes a collider, so the committed tree no longer
+    // fits the bodies. The next step still reads its filter edits and
+    // drops the manifolds of the rebound body: 786 and 3529 then save
+    // different bytes, 6999 and 12248 also move differently.
+    for seed in [786, 3529, 6999, 12248] {
+        replay(seed, Last::Mesh);
     }
 }
 
