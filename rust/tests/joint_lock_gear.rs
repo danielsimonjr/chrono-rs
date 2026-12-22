@@ -1,6 +1,8 @@
-//! Replay ChLinkLockGear: five scenes of 80 steps of 1 ms (external spur gears with a shaft offset, an internal gear
+//! Replay ChLinkLockGear: eight scenes of 80 steps of 1 ms (external spur gears with a shaft offset, an internal gear
 //! with pressure and helix angles and an automatic phase, bevel gears with outward shafts, spur gears with an enforced
-//! phase, bevel gears with shafts toward the apex whose shaft 1 moves at every step), each gear on a
+//! phase, bevel gears with shafts toward the apex whose shaft 1 moves at every step, internal bevel gears with a phase
+//! error above pi, spur gears whose rotation 1 crosses +pi, spur gears with a phase error above 45 degrees),
+//! each gear on a
 //! ChLinkLockRevolute to a fixed truss and driven by a torque that changes sign at step 41. The tolerance, declared
 //! before the comparison, is 1e-11 relative to the larger of one and the expected value; the C++ PSOR solver runs 2000
 //! sweeps with tolerance zero. The multiplier of the gear row has 1e-9: the C++ value moves by 4.5e-10 when its solver
@@ -11,7 +13,7 @@ use chrono_rs::{
     physics::{Body, Nsc, System},
     solver::ChronoPsor,
 };
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 const CSV: &str = include_str!("joint-lock-gear.csv");
 const TOLERANCE: f64 = 1e-11;
@@ -25,7 +27,7 @@ struct Scene {
     w1: f64,
 }
 
-fn scenes() -> [Scene; 5] {
+fn scenes() -> [Scene; 8] {
     let id = Quat::IDENTITY;
     let spec =
         |ratio, pressure_angle, helix_angle, epicyclic, enforce_phase, automatic_phase, phase| {
@@ -74,6 +76,27 @@ fn scenes() -> [Scene; 5] {
             shaft1: Vec3::ZERO,
             spec: spec(0.8, 0.2, 0., false, false, false, 0.),
             w1: 0.3,
+        },
+        Scene {
+            x2: Vec3::new(0.4, 0., -0.4),
+            shaft_rot2: Quat::from_axis_angle(Vec3::Y, PI / 3.),
+            shaft1: Vec3::ZERO,
+            spec: spec(2.5, 0.2, 0.1, true, true, false, -(TAU - 0.3)),
+            w1: 0.3,
+        },
+        Scene {
+            x2: Vec3::new(-0.6, 0.01, 0.),
+            shaft_rot2: id,
+            shaft1: Vec3::ZERO,
+            spec: spec(1., 0.25, 0., false, false, false, 0.),
+            w1: -3.,
+        },
+        Scene {
+            x2: Vec3::new(0.6, 0., 0.),
+            shaft_rot2: id,
+            shaft1: Vec3::ZERO,
+            spec: spec(1., 0.25, 0., false, true, false, -1.2),
+            w1: 0.,
         },
     ]
 }
@@ -126,7 +149,7 @@ fn replays_the_cpp_gears() {
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), 400);
+    assert_eq!(rows.len(), 640);
     let mut worst = [0f64; 2];
     for (k, scene) in scenes().iter().enumerate() {
         let mut w = world(scene);

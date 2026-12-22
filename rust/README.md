@@ -9447,7 +9447,7 @@ and moves shaft 1 along its axis onto the plane of the contact point. `world.gea
 radii, markers, marker axis and shaft 1 of the last update. Bevel gears settle after one shift when their shaft axes
 point away from the common apex; with both axes toward the apex the radii are negative and shaft 1 moves back and
 forth at every step, in the C++ as here. An internal gear of ratio one has no radius and is rejected. The compliant
-teeth are not ported. The [replay](tests/joint_lock_gear.rs) covers five scenes of 80 steps.
+teeth are not ported. The [replay](tests/joint_lock_gear.rs) covers eight scenes of 80 steps.
 
 ### Revolute-translational joint
 
