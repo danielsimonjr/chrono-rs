@@ -394,6 +394,8 @@ mesh-vertex-resistance.csv	mesh-vertex-spin	--resistance	mesh-vertex-resistance.
 mesh-vertex-spin.csv	mesh-vertex-spin		mesh-vertex-spin.csv
 mixed-emitter.csv	mixed-emitter		cpp.csv
 modal-ffrf.csv	modal-ffrf		cpp.csv
+modal-generic.csv	modal-generic		modal-generic.csv
+modal-cms.csv	modal-cms		modal-cms.csv
 modal-slew.csv	modal-slew		cpp.csv
 models-parts.csv	models-parts		parts.csv
 models-powertrain-shift.csv	models-powertrain		shift.csv

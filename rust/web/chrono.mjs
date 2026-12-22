@@ -5984,6 +5984,26 @@ export async function createModalEigen(source) {
                 vectors: Array.from({ length: count }, (_, i) => pairs(1 + 2 * count + 2 * i * length, length)),
             };
         },
+        // Eigenpairs of A x = lambda B x closest to the shift [re, im], from Chrono's
+        // ChGeneralizedEigenSolverKrylovSchur::Solve or, with solver 'lanczos' (symmetric A,
+        // semidefinite B, real shift), ChGeneralizedEigenSolverLanczos::Solve. A and B are
+        // triplet lists of size x size, with size at most 1000 and at most 100 modes. Eigenvalues
+        // and vectors are [re, im] pairs.
+        genericModes({ size, a, b }, { numModes, shift = [0, 0], solver = 'krylov', sort = true,
+            tolerance = 1e-6, maxIterations = 500 } = {}) {
+            check(Number.isInteger(numModes) && numModes >= 0 && numModes <= 100 && tolerance > 0);
+            check(Number.isInteger(size) && size <= 1000);
+            check(shift?.length === 2 && shift.every(Number.isFinite) && Number.isInteger(maxIterations) && maxIterations > 0);
+            check(solver === 'krylov' || (solver === 'lanczos' && shift[1] === 0));
+            const v = run(5, { size, mass: b, stiffness: a }, [solver === 'krylov' ? 0 : 1,
+                Number(sort), numModes, shift[0], shift[1], tolerance, maxIterations]);
+            const count = v[0];
+            const pairs = (start, n) => Array.from({ length: n }, (_, i) => [v[start + 2 * i], v[start + 2 * i + 1]]);
+            return {
+                eigenvalues: pairs(1, count),
+                vectors: Array.from({ length: count }, (_, i) => pairs(1 + 2 * count + 2 * i * size, size)),
+            };
+        },
         // Modes of (lambda^2 M + lambda R + K) u + Cq' mu = 0, Cq u = 0 closest to each request
         // [count, frequency]; the eigenvalue of an undamped mode with angular frequency w is i w.
         // Eigenvalues and vectors are [re, im] pairs, by increasing |lambda|, with the natural
@@ -17570,6 +17590,93 @@ export async function createAdmmSequence(source) {
             wasm.admm_warm_reset();
         },
     };
+}
+
+// Component mode synthesis of ChCmsAssembly, for at most 120 items, 720 constraints and 100 modes,
+// and an output of at most 2^20 values (fewer states for larger models). `model` is the full model
+// in the frame of the items:
+// flat row-major M, K (n x n with n = 6 (boundaryItems + internalItems)) and Cq (boundary
+// constraints first), item positions and rotations (x y z w qx qy qz each) and the frame F0.
+// `options.modes` holds the eigenvalues and mode shapes (of the internal items for Craig-Bampton,
+// of all items for Herting). Each state gives the reduced positions and velocities and the loads
+// on the internal items; the results are those of the reduction and of each state.
+export async function reduceCms(source, model, options = {}) {
+    check(model && typeof model === "object" && options && typeof options === "object");
+    const { boundaryItems: nb, internalItems: ni, boundaryConstraints: ncb = 0, internalConstraints: nci = 0 } = model;
+    for (const k of [nb, ni, ncb, nci]) check(Number.isInteger(k) && k >= 0);
+    check(nb >= 1 && nb + ni <= 120 && ncb + nci <= 720);
+    const n = 6 * (nb + ni);
+    const { reduction = "craig-bampton", staticCorrection = false, internalNodesUpdate = false,
+        automaticGravity = false, compiledQuirks = false, damping = { kind: "none" },
+        modes, gravity = [0, 0, 0], states = [] } = options;
+    check(reduction === "craig-bampton" || reduction === "herting");
+    const herting = reduction === "herting";
+    const flags = (herting ? 1 : 0) | (staticCorrection ? 2 : 0) | (internalNodesUpdate ? 4 : 0)
+        | (automaticGravity ? 8 : 0) | (compiledQuirks ? 16 : 0);
+    const count = modes?.eigenvalues?.length;
+    check(Number.isInteger(count) && count >= 1 && count <= 100 && Array.isArray(modes.vectors) && modes.vectors.length === count);
+    const rows = herting ? n : 6 * ni;
+    const nm = count + (staticCorrection && internalNodesUpdate ? 1 : 0);
+    const nRed = 6 * nb + nm;
+    const input = [];
+    function append(values, length) {
+        check(values?.length === length);
+        for (let i = 0; i < length; ++i) input.push(values[i]);
+    }
+    append(model.mass, n * n);
+    append(model.stiffness, n * n);
+    append(model.jacobian ?? [], (ncb + nci) * n);
+    append(model.positions, 7 * (nb + ni));
+    append(model.framePosition, 3);
+    append(model.frameRotation, 4);
+    const kinds = ["none", "rayleigh", "factor-rmm", "factor-rayleigh", "reduction-r", "custom"];
+    const kind = kinds.indexOf(damping?.kind);
+    check(kind >= 0);
+    const factors = damping.factors ?? [];
+    check(Array.isArray(factors) && factors.length <= n);
+    input.push(kind, damping.alpha ?? 0, damping.beta ?? 0, factors.length);
+    append(factors, factors.length);
+    if (kind === 4) append(damping.matrix, n * n);
+    if (kind === 5) append(damping.matrix, nRed * nRed);
+    append(modes.eigenvalues, count);
+    for (const v of modes.vectors) append(v, rows);
+    append(gravity, 3);
+    check(Array.isArray(states) && states.length <= 100);
+    for (const state of states) {
+        append(state.loads ?? new Float64Array(6 * ni), 6 * ni);
+        append(state.x, 7 * nb + nm);
+        append(state.v, 6 * nb + nm);
+    }
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, input);
+    const size = wasm.cms_reduce(nb, ni, ncb, nci, count, states.length, flags);
+    const data = geometryResult(wasm, size);
+    let offset = 0;
+    const read = length => data.subarray(offset, offset += length);
+    const list = () => read(data[offset++]);
+    const matrix = () => {
+        const r = data[offset], c = data[offset + 1];
+        offset += 2;
+        return { rows: r, cols: c, data: read(r * c) };
+    };
+    const tangent = () => ({ mass: matrix(), stiffness: matrix(), damping: matrix() });
+    const result = {
+        frequencies: list(), constraintScale: read(1)[0], psi: matrix(),
+        mass: matrix(), stiffness: matrix(), damping: matrix(), q0: matrix(), pPerp: matrix(),
+        inertiaInvariants: [matrix(), matrix(), matrix()], cRed: matrix(), modal: tangent(),
+    };
+    result.states = states.map(() => {
+        const f = read(13);
+        return {
+            frame: { position: f.subarray(0, 3), rotation: f.subarray(3, 7), velocity: f.subarray(7, 10),
+                angularVelocity: f.subarray(10, 13) },
+            residual: read(6), displacement: list(), elastic: list(), elasticVelocity: list(),
+            quadraticTerms: list(), forces: list(), internalForces: list(), psi: matrix(),
+            mass: matrix(), stiffness: matrix(), modal: tangent(), fullPositions: list(), fullVelocities: list(),
+        };
+    });
+    check(offset === size);
+    return result;
 }
 
 // Evaluate a reduced floating-frame component. All matrices are flat and

@@ -241,6 +241,7 @@ mod chassis;
 mod checkpoint;
 mod chrono_archive;
 mod chrono_checkpoint;
+mod cms;
 mod composite;
 mod connected;
 mod constant_jerk;
