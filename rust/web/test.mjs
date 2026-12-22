@@ -3535,7 +3535,8 @@ for (const helix of [-0.3, 0, 0.3]) {
             assert.deepEqual(element.dampingForces, Array(4).fill([0, 0, 0]));
             near(element.totalForces[3][2], -1);
             const before = sim.state();
-            assert.throws(() => sim.initialize({ displacement: [0, 0, -2] }), RangeError);
+            // A flat element has no rotation. An inverted one is valid, as in ChElementTetraCorot_4.
+            assert.throws(() => sim.initialize({ displacement: [0, 0, -1] }), RangeError);
             assert.deepEqual(sim.state(), before);
         }
     }
