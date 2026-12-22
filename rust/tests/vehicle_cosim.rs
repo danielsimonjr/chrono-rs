@@ -1,11 +1,12 @@
 //! Replays the MPI traffic of the real co-simulation nodes, recorded by
 //! src/tests/rust/vehicle-cosim.sh: ChVehicleCosimRigNode with an imposed-slip
 //! drawbar-pull rig (rank 0), the rigid and SCM terrain nodes (rank 1) and the
-//! rigid tire node (rank 2), 300 steps of 1 ms each. The Rust nodes take the
+//! rigid tire node (rank 2), 300 steps of 1 ms each; vehicle-cosim-bypass.csv
+//! replaces the rigid tire with the bypass tire node on rigid terrain. The Rust nodes take the
 //! rig motion and the terrain forces from the trace and compute the rest; the
 //! messages of every rank must equal the C++ messages byte for byte, in order,
 //! in one loop and over threads. vehicle-cosim-dbp.csv checks the rig logic.
-use chrono_rs::vehicle_cosim::replay::{self, rig_replay, Recorder, Trace, Traffic};
+use chrono_rs::vehicle_cosim::replay::{self, rig_replay, Recorder, ReplayTire, Trace, Traffic};
 use chrono_rs::vehicle_cosim::*;
 use std::time::Duration;
 
@@ -37,6 +38,10 @@ fn rigid_tire() -> RigidMeshTire {
     let mut tire = RigidMeshTire::from_json(json, obj).unwrap();
     tire.compiled_quirks = true;
     tire
+}
+
+fn bypass_tire() -> ReplayTire {
+    ReplayTire::Bypass(BypassTire::new(37.6, 0.4699, 0.254).unwrap())
 }
 
 fn compare(name: &str, rank: usize, got: &[Traffic], want: &[Traffic]) {
@@ -76,14 +81,14 @@ fn check_dbp(
     }
 }
 
-fn replay(name: &str, text: &str) {
+fn replay(name: &str, text: &str, make_tire: fn() -> ReplayTire) {
     let trace = Trace::parse(text).unwrap();
     assert_eq!(trace.ranks.len(), 3);
     assert_eq!(trace.dbp.len(), 300);
     let r = rig_replay(
         &trace,
         Some(rig()),
-        rigid_tire(),
+        make_tire(),
         0.,
         [6., 2.],
         straight_path(4.),
@@ -107,20 +112,26 @@ fn replay(name: &str, text: &str) {
     let (m, t, w) = (&mbs.node, &terrain.node, &tire.node);
     assert_eq!(m.census().unwrap().tire, 1);
     assert_eq!(m.terrain_dims(), [0.05, 6., 2.]);
-    // The C++ rigid tire node reports the mass of its ChPart, which the
-    // co-simulation never initializes: 0 instead of 37.6 kg.
-    assert_eq!(m.tire_info(), &[[0., 0.4699, 0.254]]);
     let setup = t.physics.setup.as_ref().unwrap();
     assert!(setup.wheeled && setup.interface == Some(InterfaceType::Body));
     assert_eq!(setup.load_mass, vec![w.spindle_load() + w.physics.mass()]);
-    assert_eq!(setup.geometry[0].meshes.len(), 1);
-    assert_eq!(w.physics.spindle, *t.physics.states.last().unwrap());
-    assert_eq!(w.physics.time, (0..300).fold(0., |t, _| t + 1e-3));
+    match &w.physics {
+        ReplayTire::Rigid(rigid) => {
+            // The C++ rigid tire node reports the mass of its ChPart, which the
+            // co-simulation never initializes: 0 instead of 37.6 kg.
+            assert_eq!(m.tire_info(), &[[0., 0.4699, 0.254]]);
+            assert_eq!(setup.geometry[0].meshes.len(), 1);
+            assert_eq!(rigid.spindle, *t.physics.states.last().unwrap());
+            assert_eq!(rigid.time, (0..300).fold(0., |t, _| t + 1e-3));
+            assert_eq!(rigid.force.force, m.physics.forces.last().unwrap().force);
+        }
+        ReplayTire::Bypass(_) => {
+            assert_eq!(m.tire_info(), &[[37.6, 0.4699, 0.254]]);
+            let g = &setup.geometry[0];
+            assert!(g.meshes.is_empty() && g.cylinders.len() == 1);
+        }
+    }
     assert_eq!(t.physics.chassis.len(), 300);
-    assert_eq!(
-        w.physics.force.force,
-        m.physics.forces.last().unwrap().force
-    );
     assert_eq!(m.physics.forces.len(), 300);
     assert_eq!(m.physics.forces[0].force, chrono_rs::math::Vec3::ZERO);
 
@@ -140,6 +151,22 @@ fn replay(name: &str, text: &str) {
         })
         .collect();
     check_dbp(name, m, &trace, &steps_out);
+    let largest = steps_out
+        .iter()
+        .zip(&trace.dbp)
+        .map(|((a, b, c), d)| {
+            [a - d.slip, b - d.filtered_slip, c - d.filtered_dbp]
+                .map(f64::abs)
+                .into_iter()
+                .filter(|e| !e.is_nan())
+                .fold(0., f64::max)
+        })
+        .fold(0., f64::max);
+    let calls: usize = trace.ranks.iter().map(Vec::len).sum();
+    println!(
+        "{name}: {calls} MPI calls byte-exact, {} DBP samples, largest error {largest:e}",
+        trace.dbp.len()
+    );
     let node_rig = m.dbp.as_ref().unwrap();
     assert_eq!(node_rig.filtered_dbp(), alone.filtered_dbp());
     assert_eq!(node_rig.filtered_slip(), alone.filtered_slip());
@@ -150,7 +177,7 @@ fn replay(name: &str, text: &str) {
     let r = rig_replay(
         &trace,
         Some(rig()),
-        rigid_tire(),
+        make_tire(),
         0.,
         [6., 2.],
         straight_path(4.),
@@ -166,12 +193,26 @@ fn replay(name: &str, text: &str) {
 
 #[test]
 fn rigid_terrain_trace() {
-    replay("rigid", include_str!("vehicle-cosim-rigid.csv"));
+    replay("rigid", include_str!("vehicle-cosim-rigid.csv"), || {
+        ReplayTire::Rigid(Box::new(rigid_tire()))
+    });
 }
 
 #[test]
 fn scm_terrain_trace() {
-    replay("scm", include_str!("vehicle-cosim-scm.csv"));
+    replay("scm", include_str!("vehicle-cosim-scm.csv"), || {
+        ReplayTire::Rigid(Box::new(rigid_tire()))
+    });
+}
+
+// ChVehicleCosimTireNodeBypass: the BODY conduit between the rig and the terrain.
+#[test]
+fn bypass_tire_trace() {
+    replay(
+        "bypass",
+        include_str!("vehicle-cosim-bypass.csv"),
+        bypass_tire,
+    );
 }
 
 // ChVehicleCosimTireNodeRigid builds its geometry from RigidTire_mesh_coarse.json
@@ -229,4 +270,10 @@ fn rigid_tire_geometry_from_its_files() {
     assert_eq!(TireType::Bypass.as_str(), "UNKNOWN");
     assert_eq!(TireType::from_spec("{}"), TireType::Unknown);
     assert!(RigidMeshTire::from_json(json, "v 0 0 0\nf 1 2 3\n").is_none());
+    assert!(RigidMeshTire::from_json("{}", obj).is_none());
+    assert!(RigidMeshTire::from_json(json, "").is_none());
+    assert!(RigidMeshTire::from_json(json, "v 0 0 0\nf 1 2 9\n").is_none());
+    let ancf = r#"{"Type": "Tire", "Template": "ANCFTire"}"#;
+    assert_eq!(TireType::from_spec(ancf), TireType::Flexible);
+    assert!(RigidMeshTire::from_json(ancf, obj).is_none());
 }

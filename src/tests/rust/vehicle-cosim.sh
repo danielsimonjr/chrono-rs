@@ -4,10 +4,11 @@
 # so that Chrono_vehicle_cosim exists. Needs mpicxx and mpirun (Open MPI).
 # Runs the real co-simulation nodes as three MPI ranks: ChVehicleCosimRigNode
 # with a ChVehicleCosimDBPRigImposedSlip rig (rank 0), ChVehicleCosimTerrainNodeRigid
-# or ChVehicleCosimTerrainNodeSCM (rank 1) and ChVehicleCosimTireNodeRigid (rank 2).
+# or ChVehicleCosimTerrainNodeSCM (rank 1) and ChVehicleCosimTireNodeRigid (rank 2);
+# a third run pairs rigid terrain with ChVehicleCosimTireNodeBypass (BODY interface).
 # A PMPI layer records every MPI_Send, MPI_Recv and MPI_Allgather of every rank.
 # Outputs, CSV without header, 17 significant digits:
-#   vehicle-cosim-rigid.csv, vehicle-cosim-scm.csv, one line per event:
+#   vehicle-cosim-rigid.csv, vehicle-cosim-scm.csv, vehicle-cosim-bypass.csv, one line per event:
 #     M,rank,seq,op,peer,tag,datatype,count,values...   op 0 send, 1 recv, 2 allgather
 #       (datatype 0 int, 1 float, 2 double, 3 char; allgather: own value then all values)
 #     D,step,time,location,lin_vel,ang_vel,slip,filtered_slip,dbp,filtered_dbp   (rank 0 after Advance)
@@ -93,6 +94,7 @@ cat >"$tmp/rig.cpp" <<'CPP'
 #include "chrono_vehicle/ChVehicleDataPath.h"
 #include "chrono_vehicle/cosim/mbs/ChVehicleCosimRigNode.h"
 #include "chrono_vehicle/cosim/tire/ChVehicleCosimTireNodeRigid.h"
+#include "chrono_vehicle/cosim/tire/ChVehicleCosimTireNodeBypass.h"
 #include "chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeRigid.h"
 #include "chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeSCM.h"
 using namespace chrono;
@@ -110,6 +112,7 @@ int main(int argc, char** argv) {
     std::string out = argv[3];
     SetChronoDataPath(std::string(argv[4]) + "/");
     SetVehicleDataPath(std::string(argv[4]) + "/vehicle/");
+    bool bypass = argc > 5 && std::string(argv[5]) == "bypass";
     trace_open(out);
     cosim::InitializeFramework(1);
     const double step = 1e-3;
@@ -131,6 +134,12 @@ int main(int argc, char** argv) {
         mbs->SetOutDir(out + "_dir", "");
         mbs->AttachDrawbarPullRig(rig);
         node = mbs;
+    } else if (rank == TIRE_NODE_RANK(0) && bypass) {
+        auto tire = new ChVehicleCosimTireNodeBypass(0, 37.6, 0.4699, 0.254);
+        tire->SetVerbose(false);
+        tire->SetStepSize(step);
+        tire->SetOutDir(out + "_dir", "");
+        node = tire;
     } else if (rank == TIRE_NODE_RANK(0)) {
         auto tire = new ChVehicleCosimTireNodeRigid(0, GetVehicleDataFile("cosim/tire/RigidTire_mesh_coarse.json"));
         tire->SetVerbose(false);
@@ -244,7 +253,8 @@ g++ "${flags[@]}" "$tmp/dbp.cpp" -lChrono_vehicle_cosim -lChrono_vehicle -lChron
 "$tmp/dbp" > "$out/vehicle-cosim-dbp.csv"
 mpi=(mpirun -n 3 --oversubscribe)
 [ "$(id -u)" = 0 ] && mpi+=(--allow-run-as-root)
-for kind in rigid scm; do
-    (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" "$tmp/rig" "$kind" 300 "$tmp/$kind" "$root/data" > "$tmp/$kind.log")
-    cat "$tmp/$kind.0" "$tmp/$kind.1" "$tmp/$kind.2" > "$out/vehicle-cosim-$kind.csv"
+for run in rigid:rigid scm:rigid bypass:bypass; do
+    name=${run%%:*} tire=${run#*:} kind=${name/bypass/rigid}
+    (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" "$tmp/rig" "$kind" 300 "$tmp/$name" "$root/data" "$tire" > "$tmp/$name.log")
+    cat "$tmp/$name.0" "$tmp/$name.1" "$tmp/$name.2" > "$out/vehicle-cosim-$name.csv"
 done

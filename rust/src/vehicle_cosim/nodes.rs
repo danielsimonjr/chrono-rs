@@ -606,9 +606,16 @@ impl Tire for BypassTire {
         self.width
     }
     fn geometry(&self) -> CosimGeometry {
-        use crate::mbs_yaml::utils::{quat_from_axis_x, ContactMaterial, CylinderShape};
-        // CylinderShape(VNULL, VECT_Y, radius, width, 0).
-        let rot = quat_from_axis_x(Vec3::Y).unwrap_or(crate::math::Quat::IDENTITY)
+        use crate::mbs_yaml::utils::{ContactMaterial, CylinderShape};
+        // CylinderShape(VNULL, VECT_Y, radius, width, 0): SetFromAxisX, then
+        // GetQuaternion with Chrono's branches (the trace is -1 here), times
+        // QuatFromAngleY(pi/2).
+        let [x, y, z] = crate::basis::Basis3::from_axis_x(Vec3::Y, None)
+            .map(crate::basis::Basis3::axes)
+            .unwrap_or([Vec3::X, Vec3::Y, Vec3::Z]);
+        let rot = crate::mbd_matrix::Matrix33::from_columns(x, y, z)
+            .quaternion()
+            .unwrap_or(crate::math::Quat::IDENTITY)
             * crate::math::Quat::from_axis_angle(Vec3::Y, std::f64::consts::FRAC_PI_2);
         CosimGeometry {
             materials: vec![ContactMaterial::default()],

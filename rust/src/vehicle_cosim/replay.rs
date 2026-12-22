@@ -13,12 +13,13 @@
 //! `D,step,time,location,lin_vel,ang_vel,slip,filtered_slip,dbp,filtered_dbp`
 //! for the rig after each step.
 
+use super::geometry::CosimGeometry;
 use super::message::{Datatype, Message};
-use super::nodes::{Terrain, TerrainSetup, WheeledMbs};
+use super::nodes::{BypassTire, Terrain, TerrainSetup, Tire, WheeledMbs};
 use super::rigid_tire::RigidMeshTire;
 use super::{
-    BodyState, CosimError, Participant, Rank, TerrainForce, TerrainNode, TireNode, WheeledMbsNode,
-    MBS_NODE_RANK, TERRAIN_NODE_RANK,
+    BodyState, CosimError, InterfaceType, MeshContact, MeshState, Participant, Rank, TerrainForce,
+    TerrainNode, TireNode, WheeledMbsNode, MBS_NODE_RANK, TERRAIN_NODE_RANK,
 };
 use crate::math::Vec3;
 
@@ -249,11 +250,70 @@ impl Terrain for TraceTerrain {
     }
 }
 
+/// The tire node of a rig trace: the rigid mesh tire (MESH interface) or the
+/// bypass tire (BODY interface).
+#[derive(Clone, Debug)]
+pub enum ReplayTire {
+    Rigid(Box<RigidMeshTire>),
+    Bypass(BypassTire),
+}
+
+macro_rules! each_tire {
+    ($self:expr, $t:ident => $e:expr) => {
+        match $self {
+            ReplayTire::Rigid($t) => $e,
+            ReplayTire::Bypass($t) => $e,
+        }
+    };
+}
+
+impl Tire for ReplayTire {
+    fn interface(&self) -> InterfaceType {
+        each_tire!(self, t => t.interface())
+    }
+    fn initialize_tire(&mut self, location: Vec3) -> Result<(), CosimError> {
+        each_tire!(self, t => t.initialize_tire(location))
+    }
+    fn mass(&self) -> f64 {
+        each_tire!(self, t => t.mass())
+    }
+    fn radius(&self) -> f64 {
+        each_tire!(self, t => t.radius())
+    }
+    fn width(&self) -> f64 {
+        each_tire!(self, t => t.width())
+    }
+    fn geometry(&self) -> CosimGeometry {
+        each_tire!(self, t => t.geometry())
+    }
+    fn set_spindle_mass(&mut self, mass: f64) {
+        each_tire!(self, t => t.set_spindle_mass(mass))
+    }
+    fn apply_spindle_state(&mut self, state: &BodyState) {
+        each_tire!(self, t => t.apply_spindle_state(state))
+    }
+    fn apply_spindle_force(&mut self, force: &TerrainForce) {
+        each_tire!(self, t => t.apply_spindle_force(force))
+    }
+    fn load_mesh_state(&self) -> MeshState {
+        each_tire!(self, t => t.load_mesh_state())
+    }
+    fn apply_mesh_forces(&mut self, contact: &MeshContact) {
+        each_tire!(self, t => t.apply_mesh_forces(contact))
+    }
+    fn load_spindle_force(&self) -> TerrainForce {
+        each_tire!(self, t => t.load_spindle_force())
+    }
+    fn advance(&mut self, step_size: f64) {
+        each_tire!(self, t => t.advance(step_size))
+    }
+}
+
 /// The three replay nodes of a single-wheel rig trace.
 pub struct RigReplay {
     pub mbs: WheeledMbsNode<TraceMbs>,
     pub terrain: TerrainNode<TraceTerrain>,
-    pub tire: TireNode<RigidMeshTire>,
+    pub tire: TireNode<ReplayTire>,
     pub steps: i32,
 }
 
@@ -265,7 +325,7 @@ pub struct RigReplay {
 pub fn rig_replay(
     trace: &Trace,
     rig: Option<super::DbpRig>,
-    tire: RigidMeshTire,
+    tire: ReplayTire,
     terrain_height: f64,
     dims: [f64; 2],
     path: Vec<Vec3>,
@@ -377,7 +437,7 @@ impl<P: Participant> Participant for Recorder<P> {
 pub enum RigReplayNode {
     Mbs(Recorder<WheeledMbsNode<TraceMbs>>),
     Terrain(Recorder<TerrainNode<TraceTerrain>>),
-    Tire(Recorder<TireNode<RigidMeshTire>>),
+    Tire(Recorder<TireNode<ReplayTire>>),
 }
 
 impl RigReplay {

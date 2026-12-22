@@ -4,10 +4,10 @@
 //! a replay of a recorded single-wheel rig run (`rig_replay`). Input goes
 //! through the shared INPUT buffer; output comes back in OUT (`cosim_bytes`).
 use super::geometry::INPUT;
-use crate::vehicle_cosim::replay::{rig_replay, RigReplayNode, Trace, Traffic};
+use crate::vehicle_cosim::replay::{rig_replay, ReplayTire, RigReplayNode, Trace, Traffic};
 use crate::vehicle_cosim::{
-    straight_path, CosimError, DbpRig, DbpRigKind, ImposedSlipActuation, Input, Message, Op,
-    Participant, RigidMeshTire,
+    straight_path, BypassTire, CosimError, DbpRig, DbpRigKind, ImposedSlipActuation, Input,
+    Message, Op, Participant, RigidMeshTire,
 };
 use std::cell::RefCell;
 
@@ -57,17 +57,32 @@ pub extern "C" fn cosim_replay_open(
     path_length: f64,
     step_size: f64,
 ) -> bool {
-    let Some((trace, mut tire)) = INPUT.with_borrow(|b| {
+    let Some((trace, tire)) = INPUT.with_borrow(|b| {
         let text = std::str::from_utf8(b).ok()?;
         let mut parts = text.split('\0');
         let trace = Trace::parse(parts.next()?)?;
-        let tire = RigidMeshTire::from_json(parts.next()?, parts.next()?)?;
+        let json = parts.next()?;
+        let tire = if json.is_empty() {
+            // Bypass node: "mass,radius,width" in place of the mesh.
+            let v: Vec<f64> = parts
+                .next()?
+                .split(',')
+                .map(|x| x.trim().parse().ok())
+                .collect::<Option<_>>()?;
+            let [mass, radius, width] = v[..] else {
+                return None;
+            };
+            ReplayTire::Bypass(BypassTire::new(mass, radius, width)?)
+        } else {
+            let mut tire = RigidMeshTire::from_json(json, parts.next()?)?;
+            // The co-simulation reports a rigid tire mass of 0 kg.
+            tire.compiled_quirks = true;
+            ReplayTire::Rigid(Box::new(tire))
+        };
         Some((trace, tire))
     }) else {
         return false;
     };
-    // The co-simulation reports a rigid tire mass of 0 kg.
-    tire.compiled_quirks = true;
     let actuation = match actuation {
         0 => ImposedSlipActuation::SetLinVel,
         1 => ImposedSlipActuation::SetAngVel,
