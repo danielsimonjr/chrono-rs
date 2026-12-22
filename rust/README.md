@@ -7777,6 +7777,18 @@ Speed, torque and angle motors already exist as `Drive::rotation`,
 [mesh replay](tests/body_mesh_load.rs) covers 24 steps with a changing set.
 These loads use checkpoint section `LL01`.
 
+### Linear actuator
+
+`world.addLinActuator(a, b, pointA, pointB, law, offset)` follows `ChLinkLockLinActuator`. Marker 1 is
+a point of body A and marker 2 a point of body B. The distance between the markers follows
+`law(t) + offset` metres, where the law is `{kind: "constant" | "ramp" | "sine", ...}` and `t`
+is the time at the start of the step. The default C++ offset is 0.1 m. The row is a rod
+whose end speed is `law'(t)`. Only C/dt is clamped at the recovery speed. In Rust, use
+`Joint::lin_actuator`. `world.linkMultipliers` and `world.linkReactions` return the multiplier
+and the world loads, as for the revolute-translational joint. The [replay](tests/joint_lin_actuator.rs)
+covers three scenes. C++ refuses a checkpoint of this link; Rust restarts exactly because
+the marker orientation does not enter the row.
+
 ### Revolute-translational joint
 
 `world.addRevoluteTranslational(a, b, {pivot, axis, point, directionX, directionY, distance})`

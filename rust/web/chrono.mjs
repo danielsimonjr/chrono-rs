@@ -2534,6 +2534,15 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 ...vector(directionY)));
             return wasm.joint_count() - 1;
         },
+        // ChLinkLockLinActuator: the distance between a point on A and a point on B follows
+        // law(t) + offset metres. The law is {kind: "constant" | "ramp" | "sine", ...}.
+        // C++ defaults the offset to 0.1. Returns the joint handle.
+        addLinActuator(a, b, pointA, pointB, law, offset = 0.1) {
+            check(Number.isFinite(offset));
+            check(wasm.lin_actuator_joint(id(a), id(b), ...vector(pointA), ...vector(pointB),
+                ...modulationArguments(law), offset));
+            return wasm.joint_count() - 1;
+        },
         // Last step's multiplier of each row of a joint with its own rows,
         // divided by the step (force per row, in the order of the C++ rows).
         linkMultipliers(handle) {

@@ -261,6 +261,7 @@ mod image;
 mod independent;
 mod industrial_arm;
 mod integral;
+mod joint_links;
 mod joint_trajectory;
 mod line_path;
 mod linear;

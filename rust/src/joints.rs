@@ -124,6 +124,9 @@ pub enum Joint {
         y2: Vec3,
         distance: f64,
     },
+    /// A ChLinkLock subclass that re-places marker 2 at every update
+    /// (ChLinkLockLinActuator). See [MarkerLink].
+    Marker(MarkerLink),
     Drive(crate::drive::Drive),
     /// Constrain the center to a fixed line, leaving rotation free.
     Guide {
@@ -729,6 +732,22 @@ pub(crate) fn project(
             Joint::RevoluteSpherical { .. } => {
                 rev_sph::append(joint, previous, dt, &mut constraints)?
             }
+            Joint::Marker(link) => {
+                marker::append(
+                    link,
+                    previous,
+                    settings.time,
+                    dt,
+                    link_speed,
+                    &mut constraints,
+                )?;
+                links.push(link::LinkRows {
+                    index,
+                    start,
+                    count: constraints.len() - start,
+                });
+                continue;
+            }
             Joint::RevoluteTranslational { .. } => {
                 rev_trans::append(joint, previous, dt, link_speed, &mut constraints)?;
                 links.push(link::LinkRows {
@@ -1148,6 +1167,7 @@ pub(crate) mod contact;
 #[cfg(test)]
 mod distance_tests;
 mod link;
+mod marker;
 mod prismatic;
 mod rev_sph;
 mod rev_trans;
@@ -1155,6 +1175,7 @@ mod screw;
 mod slide;
 mod universal;
 pub use link::LinkReaction;
+pub use marker::{MarkerLink, MarkerRule};
 pub use AnchorReaction as UniversalReaction;
 
 #[cfg(test)]

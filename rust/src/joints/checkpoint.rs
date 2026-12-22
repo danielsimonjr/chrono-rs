@@ -1,10 +1,11 @@
 //! Stable tags independent of the compiler's enum layout.
-use super::{pair, Joint, Mode, Rotation};
+use super::{pair, Joint, MarkerLink, MarkerRule, Mode, Rotation};
 use crate::{
     archive::{Reader, Writer},
     drive::Drive,
     math::{Quat, Vec3},
     physics::Body,
+    shaft::MotorFunction,
 };
 
 fn read_pair(r: &mut Reader<'_>, bodies: &[Body]) -> Option<(usize, usize)> {
@@ -188,6 +189,29 @@ impl Joint {
                 w.vec3(axis_a)?;
                 w.f64(length)
             }
+            Self::Marker(link) => {
+                w.u8(12)?;
+                w.usize(link.a)?;
+                w.usize(link.b)?;
+                w.vec3(link.p1)?;
+                w.vec3(link.p2)?;
+                w.u8(link
+                    .mask
+                    .iter()
+                    .enumerate()
+                    .fold(0, |m, (i, &on)| m | (u8::from(on) << i)))?;
+                match link.rule {
+                    MarkerRule::Actuator { law, offset } => {
+                        w.u8(0)?;
+                        let (kind, values) = law.packed();
+                        w.u8(kind)?;
+                        for v in values {
+                            w.f64(v)?;
+                        }
+                        w.f64(offset)
+                    }
+                }
+            }
             Self::RevoluteTranslational {
                 a,
                 b,
@@ -352,6 +376,35 @@ impl Joint {
                     axis_a,
                     length,
                 }
+            }
+            12 => {
+                let (a, b) = read_pair(r, bodies)?;
+                let (p1, p2) = (r.vec3()?, r.vec3()?);
+                let bits = r.u8()?;
+                let mask = [bits & 1 != 0, bits & 2 != 0, bits & 4 != 0];
+                let rule = match r.u8()? {
+                    0 => {
+                        let kind = r.u8()?;
+                        let values = [r.f64()?, r.f64()?, r.f64()?, r.f64()?];
+                        MarkerRule::Actuator {
+                            law: MotorFunction::unpack(kind, values)?,
+                            offset: r.f64()?,
+                        }
+                    }
+                    _ => return None,
+                };
+                let link = MarkerLink {
+                    a,
+                    b,
+                    p1,
+                    p2,
+                    mask,
+                    rule,
+                };
+                if bits > 7 || !link.valid() {
+                    return None;
+                }
+                Self::Marker(link)
             }
             11 => {
                 let (a, b) = read_pair(r, bodies)?;
