@@ -284,7 +284,8 @@ fn gap(samples: &mut Vec<Sample>, a: [f64; 2], b: [f64; 2], rule: &GaussLegendre
 mod tests {
     use super::*;
     use crate::math::{Frame, Quat};
-    use std::f64::consts::{PI, TAU};
+    use crate::nurbs_surface::NurbsSurface;
+    use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
     fn at(z: f64) -> Frame {
         Frame::new(Vec3::new(0., 0., z), Quat::IDENTITY)
@@ -310,7 +311,10 @@ mod tests {
 
     // Exact values within 1e-14 relative.
     fn near(a: f64, b: f64) {
-        assert!((a - b).abs() <= 1e-14 * b.abs().max(1e-3), "{a} vs {b}");
+        near_by(a, b, 1e-14);
+    }
+    fn near_by(a: f64, b: f64, tolerance: f64) {
+        assert!((a - b).abs() <= tolerance * b.abs().max(1e-3), "{a} vs {b}");
     }
 
     #[test]
@@ -378,6 +382,137 @@ mod tests {
             near(c.z, h / 2.);
             near(zz, PI * r * r * h.powi(3) / 3.);
             near(xx, PI * r.powi(4) * h / 4.);
+        }
+    }
+
+    fn line(a: Vec3, b: Vec3) -> Trim {
+        Trim {
+            curve: Curve::Line(a, b),
+            t: [0., 1.],
+        }
+    }
+    fn arc(r: f64, z: f64, t: [f64; 2]) -> Trim {
+        Trim {
+            curve: Curve::Conic(at(z), r, r),
+            t,
+        }
+    }
+    fn plane(origin: Vec3, x: Vec3, y: Vec3) -> Surface {
+        Surface::Plane(Frame::new(origin, Quat::from_axes(x, y, x.cross(y))))
+    }
+
+    #[test]
+    fn tetrahedron_of_collapsed_spline_patches() {
+        // Each face is a bilinear patch from its base edge (V = 0) to the
+        // apex, whose row V = 1 collapses to one point. The trims meet
+        // that row at the apex and the gap along it closes each loop.
+        let (a, b, c) = (0.7, 1.1, 1.9);
+        let o = Vec3::ZERO;
+        let [x, y, z] = [Vec3::X * a, Vec3::Y * b, Vec3::Z * c];
+        let patch = |p: Vec3, q: Vec3, apex: Vec3| {
+            let net = vec![p, apex, q, apex];
+            let s = NurbsSurface::new([1, 1], [2, 2], net, [None, None], None).unwrap();
+            let loops = vec![vec![line(p, q), line(q, apex), line(apex, p)]];
+            (Surface::Spline(s), loops, true)
+        };
+        // Inversion near the apex divides by |S_u| ∝ 1 - v, which is 0.0053
+        // at the last Gauss node: rounding grows to about 4e-14.
+        let tolerance = 1e-13;
+        let (v, cg, zz, xx) = solid(&[
+            patch(o, y, x),
+            patch(o, x, z),
+            patch(o, z, y),
+            patch(x, y, z),
+        ]);
+        near_by(v, a * b * c / 6., tolerance);
+        near_by(cg.x, a / 4., tolerance);
+        near_by(cg.y, b / 4., tolerance);
+        near_by(cg.z, c / 4., tolerance);
+        near_by(zz, a * b * c * c * c / 60., tolerance);
+        near_by(xx, a * a * a * b * c / 60., tolerance);
+    }
+
+    #[test]
+    fn rational_spline_wedge_in_both_orders() {
+        // A quarter cylinder whose side is a rational quadratic arc swept
+        // along Z, with the arc along U and then along V: a swapped index,
+        // weight or derivative changes the result.
+        let (r, h) = (0.8, 1.3);
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let arc_net = [
+            Vec3::new(r, 0., 0.),
+            Vec3::new(r, r, 0.),
+            Vec3::new(0., r, 0.),
+        ];
+        let rise = Vec3::Z * h;
+        let (o, top) = (Vec3::ZERO, Vec3::Z * h);
+        let (xr, yr) = (Vec3::X * r, Vec3::Y * r);
+        let side = |arc_along_u: bool| {
+            let (net, weights, degrees, size) = if arc_along_u {
+                let net = arc_net.iter().flat_map(|p| [*p, *p + rise]).collect();
+                (net, vec![1., 1., w, w, 1., 1.], [2, 1], [3, 2])
+            } else {
+                let net = [0., 1.]
+                    .iter()
+                    .flat_map(|k| arc_net.map(|p| p + rise * *k))
+                    .collect();
+                (net, vec![1., w, 1., 1., w, 1.], [1, 2], [2, 3])
+            };
+            let s = NurbsSurface::new(degrees, size, net, [None, None], Some(weights)).unwrap();
+            // Counterclockwise about the outward normal in either order:
+            // the patch normal points inward when the arc runs along V.
+            let ring = vec![
+                arc(r, 0., [0., FRAC_PI_2]),
+                line(yr, yr + rise),
+                arc(r, h, [FRAC_PI_2, 0.]),
+                line(xr + rise, xr),
+            ];
+            (Surface::Spline(s), vec![ring], arc_along_u)
+        };
+        for along_u in [true, false] {
+            let (v, cg, zz, xx) = solid(&[
+                side(along_u),
+                (
+                    Surface::Plane(at(0.)),
+                    vec![vec![line(o, yr), arc(r, 0., [FRAC_PI_2, 0.]), line(xr, o)]],
+                    false,
+                ),
+                (
+                    Surface::Plane(at(h)),
+                    vec![vec![
+                        line(top, xr + rise),
+                        arc(r, h, [0., FRAC_PI_2]),
+                        line(yr + rise, top),
+                    ]],
+                    true,
+                ),
+                (
+                    plane(o, Vec3::Y, Vec3::Z),
+                    vec![vec![
+                        line(o, top),
+                        line(top, yr + rise),
+                        line(yr + rise, yr),
+                        line(yr, o),
+                    ]],
+                    false,
+                ),
+                (
+                    plane(o, Vec3::Z, Vec3::X),
+                    vec![vec![
+                        line(o, xr),
+                        line(xr, xr + rise),
+                        line(xr + rise, top),
+                        line(top, o),
+                    ]],
+                    false,
+                ),
+            ]);
+            near(v, PI * r * r * h / 4.);
+            near(cg.x, 4. * r / (3. * PI));
+            near(cg.y, 4. * r / (3. * PI));
+            near(cg.z, h / 2.);
+            near(zz, PI * r * r * h.powi(3) / 12.);
+            near(xx, PI * r.powi(4) * h / 16.);
         }
     }
 
