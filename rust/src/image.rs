@@ -9,7 +9,7 @@ pub use tensor::{normalize, rgb_f32, rgba_tensor, tensor_rgba, Layout};
 
 use crate::lidar::MAX_RAYS;
 
-fn pixels(len: usize, channels: usize) -> Option<usize> {
+pub(crate) fn pixels(len: usize, channels: usize) -> Option<usize> {
     let count = len.checked_div(channels)?;
     (len.is_multiple_of(channels) && (1..=MAX_RAYS).contains(&count)).then_some(count)
 }
