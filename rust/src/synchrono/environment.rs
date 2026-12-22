@@ -11,10 +11,17 @@
 //! reads `behaviour[0]`), a negative index (C++ converts it to `size_t` and
 //! grows the MAP until memory runs out), a color that is not GREEN, YELLOW or
 //! RED and a duration that is not finite. A refused call changes nothing.
+//! `add_lane` also refuses a lane that would take the MAP past
+//! [MAX_MAP_SLOTS] intersections and approaches, blank ones included: the
+//! C++ code adds blank entries up to any index.
 use super::manager::Agent;
 use super::messages::{
     AgentKey, ApproachLane, Envelope, EnvironmentState, Payload, GREEN, RED, YELLOW,
 };
+
+/// The most intersections plus approaches, blank ones included, in the MAP
+/// of an [EnvironmentAgent]: 2 MiB of blank approaches at most.
+pub const MAX_MAP_SLOTS: usize = 1 << 16;
 
 /// SynEnvironmentAgent::LaneData.
 #[derive(Clone, Debug, PartialEq)]
@@ -74,10 +81,29 @@ impl EnvironmentAgent {
         {
             return None;
         }
-        let mut map = self.state.map.state.clone();
+        let map = &mut self.state.map.state;
+        let slots = |intersections: usize, approaches: usize| {
+            let others: usize = (map.intersections.iter().enumerate())
+                .filter(|&(i, _)| i != intersection)
+                .map(|(_, a)| a.len())
+                .sum();
+            intersections + others + approaches
+        };
+        let existing = map.intersections.get(intersection).map_or(0, Vec::len);
+        let needed = slots(
+            map.intersections.len().max(intersection + 1),
+            existing.max(approach + 1),
+        );
+        let lanes = map
+            .intersections
+            .get(intersection)
+            .and_then(|a| a.get(approach))
+            .map_or(0, |a| a.lanes.len());
+        if needed > MAX_MAP_SLOTS || i32::try_from(lanes).is_err() {
+            return None;
+        }
         let index = map.add_lane(intersection, approach, lane)?;
         let number = i32::try_from(index).ok()?;
-        self.state.map.state = map;
         let (intersection, approach) = (intersection as i32, approach as i32);
         self.lanes.push(LaneSchedule {
             intersection,
@@ -216,6 +242,27 @@ mod tests {
         assert!(!agent.set_time(f64::INFINITY));
         assert_eq!(agent.add_lane(0, 2, lane(), GREEN, vec![1.]), Some(0));
         assert_eq!(agent.state().map.state.intersections[0].len(), 3);
+    }
+
+    #[test]
+    fn blank_approaches_stay_bounded() {
+        // Each lane at a new intersection and a far approach used to add
+        // 131072 blank approaches (4 MiB), with no limit over repeated calls.
+        let mut agent = EnvironmentAgent::new();
+        let added = (0..30usize)
+            .filter(|&i| agent.add_lane(i, 131_071, lane(), RED, vec![1.]).is_some())
+            .count();
+        let map = &agent.state().map.state;
+        let slots: usize = map.intersections.len() + map.intersections.iter().map(Vec::len).sum::<usize>();
+        assert!(slots <= MAX_MAP_SLOTS, "{added} lanes, {slots} slots");
+        assert_eq!(added, 0);
+        let before = agent.state().clone();
+        assert_eq!(agent.add_lane(1, MAX_MAP_SLOTS - 2, lane(), RED, vec![1.]), None);
+        assert_eq!(agent.state(), &before);
+        assert_eq!(agent.add_lane(0, MAX_MAP_SLOTS - 2, lane(), RED, vec![1.]), Some(0));
+        assert_eq!(agent.add_lane(0, 3, lane(), RED, vec![1.]), Some(0));
+        assert_eq!(agent.add_lane(1, 0, lane(), RED, vec![1.]), None);
+        assert_eq!(agent.lanes().len(), 2);
     }
 
     #[test]
