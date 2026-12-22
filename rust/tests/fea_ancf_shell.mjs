@@ -5,32 +5,15 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createAncfShell } from "../web/chrono.mjs";
+import { check, maxAbs, rows, spec, stats } from "./common/replay.mjs";
 
 const wasm = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const TOLERANCE = 1e-11;
 const MESH_TOLERANCE = 1e-8;
-const stats = { compared: 0, worst: 0 };
-
-async function rows(name) {
-    const text = await readFile(new URL(name, import.meta.url), "utf8");
-    return text.trim().split("\n").map(line => line.split(",").map(Number));
-}
-function check(label, actual, expected, scale, tolerance) {
-    actual = Array.from(actual);
-    assert.equal(actual.length, expected.length, `${label} length`);
-    const reach = expected.reduce((m, v) => Math.max(m, Math.abs(v)), Math.max(1, scale));
-    const error = actual.reduce((m, a, i) => Math.max(m, Math.abs(a - expected[i])), 0) / reach;
-    stats.compared += expected.length;
-    stats.worst = Math.max(stats.worst, error);
-    assert.ok(error <= tolerance, `${label}: relative error ${error}`);
-}
-const spec = (kind, rho, e, nu, g) =>
-    kind === 0 ? { type: "isotropic", density: rho, young: e[0], poisson: nu[0] } : { type: "orthotropic", density: rho, e, nu, g };
-const maxAbs = (scale, values) => values.reduce((m, v) => Math.max(m, Math.abs(v)), scale);
 
 async function replayMaterial() {
     const shell = await createAncfShell(wasm);
-    const all = await rows("fea-ancf-shell-material.csv");
+    const all = await rows(new URL("fea-ancf-shell-material.csv", import.meta.url));
     assert.equal(all.length, 4);
     for (const r of all) {
         check("E_eps", shell.material(spec(r[1], r[2], r.slice(3, 6), r.slice(6, 9), r.slice(9, 12))), r.slice(12, 48), 0, TOLERANCE);
@@ -39,7 +22,7 @@ async function replayMaterial() {
 
 async function replayElement() {
     const shell = await createAncfShell(wasm);
-    const all = await rows("fea-ancf-shell-element.csv");
+    const all = await rows(new URL("fea-ancf-shell-element.csv", import.meta.url));
     const scale = {};
     const stressScale = {};
     for (const r of all) {
@@ -111,7 +94,7 @@ async function replayElement() {
 }
 
 async function replayMesh() {
-    const all = await rows("fea-ancf-shell-mesh.csv");
+    const all = await rows(new URL("fea-ancf-shell-mesh.csv", import.meta.url));
     const layers = [
         { thickness: 0.01, angle: 0, material: spec(0, 1000, [2.0e7], [0.3]) },
         { thickness: 0.01, angle: 0.5, material: spec(1, 1500, [3.0e7, 1.0e7, 1.0e7], [0.3, 0.25, 0.2], [4.0e6, 3.0e6, 2.5e6]) },

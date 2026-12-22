@@ -5463,6 +5463,66 @@ const mesh = shell.mesh([0, 0, -9.81]); // addNode, addElement, setVelocity, sol
 - `Mesh` solves one linear static step and advances the linearized implicit Euler scheme with dense systems.
   The generalised gravity force and the applied node forces are included. A fixed node keeps its state.
 
+### ANCF shell 3443
+
+`createAncfShell3443` wraps `ChElementShellANCF_3443`, the four-node layered shell with the position and three
+slope vectors at each node (48 coordinates), a midsurface offset and structural damping. The layers use
+`ChMaterialShellANCF` as in `createAncfShell`. The element is a `Solid` of `ancf_core::solid`, the continuum
+evaluator that the next ANCF elements share: Green-Lagrange strain, a Kelvin-Voigt stress and Gauss integration over
+groups of points. The `method` option `"continuous"` or `"pre"` selects the internal force style of Chrono; both
+sum over the same points and agree to rounding. Chrono computes the mass matrix and the gravity force of a
+multi-layer element with two different offsets (`ChElementShellANCF_3443.cpp:863` and `:867`); the Rust element
+keeps that, so a laminate of two identical layers differs slightly from the single layer of the same thickness.
+
+```js
+const shell = await createAncfShell3443(source);
+const steel = { type: "isotropic", density: 7800, young: 2.1e11, poisson: 0.3 };
+const e = shell.element(reference, { lengthX: 0.5, lengthY: 0.3, alpha: 0.01, method: "pre", layers: [{ thickness: 0.01, material: steel }] });
+const { forces, stiffness, damping, mass } = e.state(coordinates, velocities);   // 48 coordinates, row-major 48 x 48 matrices
+const { stress, vonMises } = e.stress(coordinates, velocities, 0, [0, 0, 1]);      // layer 0 at layer coordinates
+const mesh = shell.mesh([0, 0, -9.81]);                                          // nodes with 12 coordinates
+```
+
+### ANCF shell 3833
+
+`createAncfShell3833` wraps `ChElementShellANCF_3833`, the eight-node layered shell with the position, the thickness
+gradient and the thickness curvature at each node (72 coordinates). The nodes A, B, C, D are the corners in
+counter-clockwise order and E, F, G, H are the mid-edge nodes of the edges AB, BC, CD and DA. The element is a
+`Solid` of `ancf_core::solid`, like the shell 3443, with the same layers, damping, midsurface offset and
+`method` option. The shape functions do not depend on the element lengths, so the element takes none. The mass
+matrix of a multi-layer element and the `PreInt` damping Jacobian below the damping threshold follow Chrono
+(`ChElementShellANCF_3833.cpp:923` against `:927`, and `:2472` against `:1554`).
+
+```js
+const shell = await createAncfShell3833(source);
+const e = shell.element(reference, { alpha: 0.01, method: "continuous", layers: [{ thickness: 0.01, material: steel }] });
+const { forces, stiffness, damping, mass } = e.state(coordinates, velocities);   // 72 coordinates, row-major 72 x 72 matrices
+const mesh = shell.mesh([0, 0, -9.81]);                                          // nodes with 9 coordinates
+```
+
+### ANCF beams
+
+`createAncfBeam3243` wraps `ChElementBeamANCF_3243` (two nodes with the position and three gradients, 24 coordinates)
+and `createAncfBeam3333` wraps `ChElementBeamANCF_3333` (nodes A, B and the middle node with the position and two
+gradients, 27 coordinates). Both use the material `ChMaterialBeamANCF`, which splits the elastic coefficients into a
+diagonal part integrated on a full rule and a block for the Poisson effect integrated on a reduced rule, so each
+element is a `Solid` of `ancf_core::solid` with two integration groups. The `method` option works as for the shells.
+Line and volume loads, the section point and velocity and the axis tangent are available.
+
+The material takes the shear correction factors `shearFactorY` and `shearFactorZ`. Chrono pairs them with the
+shear moduli of `D0` the other way round than its documentation and than its own `Calc_E_eps`; this port follows
+the documentation, so the results differ from Chrono only when the two factors differ. Chrono divides by zero for a
+material whose `k` is zero (an isotropic one with `nu = 0.5`); this port refuses it.
+
+```js
+const beam = await createAncfBeam3243(source);
+const steel = { type: "isotropic", density: 7800, young: 2.1e11, poisson: 0.3, shearFactorY: 0.83, shearFactorZ: 0.83 };
+const e = beam.element(reference, { lengthX: 0.8, thicknessY: 0.05, thicknessZ: 0.03, alpha: 0.01, method: "pre", material: steel });
+const { forces, stiffness, damping, mass } = e.state(coordinates, velocities);   // 24 coordinates, row-major 24 x 24 matrices
+const { generalizedForce, jacobian } = e.lineLoad(coordinates, 0.2, [0, 0, -1, 0, 0, 0]);
+const { d0, dv } = beam.material(steel);                                          // matrices of the material
+```
+
 ### Heat flow and electrostatics
 
 Use `grid.solveField` on imported four- or ten-node tetrahedra.
