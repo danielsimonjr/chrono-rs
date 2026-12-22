@@ -1,0 +1,362 @@
+//! Wasm exports of the chrono_ros handlers ([crate::ros]). A handler is opened
+//! from a JSON description. Each call passes JSON and an optional binary
+//! payload (image or point data) in the shared INPUT buffer:
+//! `[json length u32][json][payload]`. The answer in the same buffer is
+//! `[json length u32][json][payloads]`. The JSON of an answer lists the
+//! publications (topic, type, QoS, byte length), the driver inputs or the
+//! Viper actions. The JavaScript side is `createRosHandler` in web/chrono.mjs.
+use super::geometry::INPUT;
+use crate::json::Value;
+use crate::math::Vec3;
+use crate::net::Qos;
+use crate::ros::*;
+use std::cell::RefCell;
+
+enum Handler {
+    Clock(ClockHandler),
+    Body(BodyHandler),
+    Tf(TfHandler),
+    Sensor(SensorHandler),
+    Gps(GpsHandler),
+    Camera(CameraHandler),
+    Lidar(LidarHandler),
+    Model(RobotModelHandler),
+    Driver(DriverInputsHandler),
+    Viper(ViperHandler),
+}
+
+const MAX_HANDLERS: usize = 256;
+
+thread_local! {
+    static HANDLERS: RefCell<Vec<Option<Handler>>> = const { RefCell::new(Vec::new()) };
+}
+
+fn split(bytes: &[u8]) -> Option<(Value, &[u8])> {
+    let length = u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?) as usize;
+    let json = std::str::from_utf8(bytes.get(4..4 + length)?).ok()?;
+    Some((Value::parse(json)?, &bytes[4 + length..]))
+}
+
+fn num(v: &Value, key: &str) -> Option<f64> {
+    v.get(key)?.as_f64()
+}
+
+fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    v.get(key)?.as_str()
+}
+
+fn triple(v: &Value, key: &str) -> Option<[f64; 3]> {
+    let a = v.get(key)?.as_array()?;
+    (a.len() == 3).then_some([a[0].as_f64()?, a[1].as_f64()?, a[2].as_f64()?])
+}
+
+fn quad(v: &Value, key: &str) -> Option<[f64; 4]> {
+    let a = v.get(key)?.as_array()?;
+    (a.len() == 4).then_some([
+        a[0].as_f64()?,
+        a[1].as_f64()?,
+        a[2].as_f64()?,
+        a[3].as_f64()?,
+    ])
+}
+
+fn floats(bytes: &[u8]) -> Vec<f32> {
+    bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| f32::from_le_bytes(*c))
+        .collect()
+}
+
+fn vec3(a: [f64; 3]) -> Vec3 {
+    Vec3 {
+        x: a[0],
+        y: a[1],
+        z: a[2],
+    }
+}
+
+fn open(config: &Value) -> Option<Handler> {
+    let rate = num(config, "rate").unwrap_or(0.);
+    let topic = text(config, "topic").unwrap_or("");
+    let frame = text(config, "frame").unwrap_or("");
+    let size = |key: &str| num(config, key).map(|v| v as u32);
+    Some(match text(config, "kind")? {
+        "clock" => Handler::Clock(ClockHandler::new(rate, topic).ok()?),
+        "body" => Handler::Body(BodyHandler::new(rate, text(config, "name")?, topic).ok()?),
+        "tf" => Handler::Tf(TfHandler::new(rate).ok()?),
+        "sensor" => {
+            let axis = match text(config, "axis")? {
+                "acceleration" => Axis3::Acceleration,
+                "angularVelocity" => Axis3::AngularVelocity,
+                "magneticField" => Axis3::MagneticField,
+                _ => return None,
+            };
+            Handler::Sensor(SensorHandler::new(axis, rate, frame, topic).ok()?)
+        }
+        "gps" => Handler::Gps(
+            GpsHandler::new(rate, frame, topic, vec3(triple(config, "reference")?)).ok()?,
+        ),
+        "camera" => Handler::Camera(
+            CameraHandler::new(rate, frame, topic, size("width")?, size("height")?).ok()?,
+        ),
+        "lidar" => {
+            let kind = match text(config, "message")? {
+                "pointCloud2" => LidarMessage::PointCloud2,
+                "laserScan" => LidarMessage::LaserScan,
+                _ => return None,
+            };
+            Handler::Lidar(
+                LidarHandler::new(
+                    kind,
+                    rate,
+                    num(config, "sensorRate")?,
+                    frame,
+                    topic,
+                    size("width")?,
+                    size("height")?,
+                    num(config, "hfov")? as f32,
+                    num(config, "maxDistance")?,
+                )
+                .ok()?,
+            )
+        }
+        "robotModel" => Handler::Model(RobotModelHandler::new(text(config, "model")?, topic)),
+        "driverInputs" => Handler::Driver(DriverInputsHandler::new(rate, topic).ok()?),
+        "viper" => Handler::Viper(ViperHandler::new(rate, topic).ok()?),
+        _ => return None,
+    })
+}
+
+/// Open a handler described by the JSON in INPUT (`[json length][json]`). Returns its id, or 0.
+#[no_mangle]
+pub extern "C" fn ros_handler_open() -> u32 {
+    let Some(handler) = INPUT.with_borrow(|b| split(b).and_then(|(config, _)| open(&config)))
+    else {
+        return 0;
+    };
+    HANDLERS.with_borrow_mut(|handlers| {
+        let slot = match handlers.iter().position(Option::is_none) {
+            Some(i) => i,
+            None if handlers.len() < MAX_HANDLERS => {
+                handlers.push(None);
+                handlers.len() - 1
+            }
+            None => return 0,
+        };
+        handlers[slot] = Some(handler);
+        slot as u32 + 1
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn ros_handler_close(id: u32) {
+    HANDLERS.with_borrow_mut(|handlers| {
+        if let Some(slot) = id.checked_sub(1).and_then(|i| handlers.get_mut(i as usize)) {
+            *slot = None;
+        }
+    });
+}
+
+fn qos_json(qos: Qos) -> Vec<(&'static str, Value)> {
+    vec![
+        ("reliable", Value::Bool(qos.reliable)),
+        ("latched", Value::Bool(qos.latched)),
+        ("depth", Value::Int(qos.depth.into())),
+    ]
+}
+
+fn answer(extra: Vec<(&'static str, Value)>, publications: Vec<Publication>) -> usize {
+    let mut meta = Vec::new();
+    let mut payload = Vec::new();
+    for p in publications {
+        let mut fields = vec![
+            ("topic", Value::Str(p.topic)),
+            ("type", Value::Str(p.type_name.to_owned())),
+            ("length", Value::Int(p.bytes.len() as i64)),
+        ];
+        fields.extend(qos_json(p.qos));
+        meta.push(Value::object(fields));
+        payload.extend(p.bytes);
+    }
+    let mut fields = vec![("publications", Value::Array(meta))];
+    fields.extend(extra);
+    let json = Value::object(fields).to_text().into_bytes();
+    let mut out = (json.len() as u32).to_le_bytes().to_vec();
+    out.extend(json);
+    out.extend(payload);
+    let len = out.len();
+    INPUT.with(|slot| slot.replace(out));
+    len
+}
+
+/// Extra JSON fields of the answer, and the publications.
+type Outcome = (Vec<(&'static str, Value)>, Vec<Publication>);
+
+fn run(handler: &mut Handler, call: &Value, payload: &[u8]) -> Result<Outcome, HandlerError> {
+    let bad = HandlerError::InvalidSample;
+    let time = num(call, "time").ok_or(bad.clone())?;
+    let dt = num(call, "dt").unwrap_or(0.);
+    let subscribers = num(call, "subscribers").unwrap_or(1.) as usize;
+    let none = Vec::new();
+    Ok(match handler {
+        Handler::Clock(h) => (none, h.advance(time, dt)?.into_iter().collect()),
+        Handler::Body(h) => {
+            let b = call.get("body").ok_or(bad.clone())?;
+            let state = BodyState {
+                position: triple(b, "position").ok_or(bad.clone())?,
+                rotation: quad(b, "rotation").ok_or(bad.clone())?,
+                linear_velocity: triple(b, "linearVelocity").ok_or(bad.clone())?,
+                angular_velocity: triple(b, "angularVelocity").ok_or(bad.clone())?,
+                linear_acceleration: triple(b, "linearAcceleration").ok_or(bad.clone())?,
+                angular_acceleration: triple(b, "angularAcceleration").ok_or(bad.clone())?,
+            };
+            (none, h.advance(time, dt, &state)?)
+        }
+        Handler::Tf(h) => {
+            let mut transforms = Vec::new();
+            for t in call
+                .get("transforms")
+                .and_then(Value::as_array)
+                .ok_or(bad.clone())?
+            {
+                transforms.push(Transform {
+                    parent_frame: text(t, "parent").ok_or(bad.clone())?.to_owned(),
+                    child_frame: text(t, "child").ok_or(bad.clone())?.to_owned(),
+                    translation: triple(t, "translation").ok_or(bad.clone())?,
+                    rotation: quad(t, "rotation").ok_or(bad.clone())?,
+                });
+            }
+            (
+                none,
+                h.advance(time, dt, &transforms)?.into_iter().collect(),
+            )
+        }
+        Handler::Sensor(h) => {
+            let sample = triple(call, "sample").map(vec3);
+            (none, h.advance(time, dt, sample)?.into_iter().collect())
+        }
+        Handler::Gps(h) => {
+            let fix = call.get("fix").and_then(|f| {
+                Some(GpsFix {
+                    latitude: num(f, "latitude")?,
+                    longitude: num(f, "longitude")?,
+                    altitude: num(f, "altitude")?,
+                    time: num(f, "time")?,
+                })
+            });
+            (none, h.advance(time, dt, fix)?.into_iter().collect())
+        }
+        Handler::Camera(h) => {
+            let data = (!payload.is_empty()).then_some(payload);
+            (
+                none,
+                h.advance(time, dt, data, subscribers)?
+                    .into_iter()
+                    .collect(),
+            )
+        }
+        Handler::Lidar(h) => {
+            let values = floats(payload);
+            let message = if values.is_empty() {
+                None
+            } else {
+                Some(values)
+            };
+            let publication = match (&message, call.get("row").is_some()) {
+                (Some(v), true) => {
+                    let (ranges, intensities) = v.split_at(v.len() / 2);
+                    h.advance_scan(time, dt, Some((ranges, intensities)), subscribers)?
+                }
+                (Some(v), false) => h.advance_cloud(time, dt, Some(v), subscribers)?,
+                (None, true) => h.advance_scan(time, dt, None, subscribers)?,
+                (None, false) => h.advance_cloud(time, dt, None, subscribers)?,
+            };
+            (none, publication.into_iter().collect())
+        }
+        Handler::Model(h) => (none, h.advance()?.into_iter().collect()),
+        Handler::Driver(h) => {
+            let inputs = h.advance(time, dt)?;
+            let value = inputs.map_or(Value::Null, |i| {
+                Value::Array(i.into_iter().map(Value::Float).collect())
+            });
+            (vec![("inputs", value)], Vec::new())
+        }
+        Handler::Viper(h) => {
+            let pair =
+                |(a, w): (f64, u8)| Value::Array(vec![Value::Float(a), Value::Int(w.into())]);
+            let value = h.advance(time, dt)?.map_or(Value::Null, |a| {
+                Value::object(vec![
+                    (
+                        "steering",
+                        Value::Array(
+                            a.steering
+                                .into_iter()
+                                .map(|(angle, wheel)| {
+                                    Value::Array(vec![
+                                        Value::Float(angle),
+                                        wheel.map_or(Value::Null, |w| Value::Int(w.into())),
+                                    ])
+                                })
+                                .collect(),
+                        ),
+                    ),
+                    ("lifting", Value::Float(a.lifting)),
+                    (
+                        "stallTorque",
+                        Value::Array(
+                            a.stall_torque
+                                .into_iter()
+                                .map(|(t, w)| pair((t, w)))
+                                .collect(),
+                        ),
+                    ),
+                    (
+                        "noLoadSpeed",
+                        Value::Array(
+                            a.no_load_speed
+                                .into_iter()
+                                .map(|(t, w)| pair((t, w)))
+                                .collect(),
+                        ),
+                    ),
+                ])
+            });
+            (vec![("actions", value)], Vec::new())
+        }
+    })
+}
+
+/// Advance a handler with the call in INPUT (`[json length][json][payload]`).
+/// Returns the length of the answer in INPUT, or 0 when the input is refused.
+#[no_mangle]
+pub extern "C" fn ros_handler_advance(id: u32) -> usize {
+    let input = INPUT.with_borrow(|b| b.clone());
+    let Some((call, payload)) = split(&input) else {
+        return 0;
+    };
+    let result = HANDLERS.with_borrow_mut(|handlers| {
+        let handler = handlers.get_mut(id.checked_sub(1)? as usize)?.as_mut()?;
+        Some(run(handler, &call, payload))
+    });
+    match result {
+        Some(Ok((extra, publications))) => answer(extra, publications),
+        _ => 0,
+    }
+}
+
+/// Give a subscribing handler the CDR bytes of a sample in INPUT.
+#[no_mangle]
+pub extern "C" fn ros_handler_receive(id: u32) -> bool {
+    let bytes = INPUT.with_borrow(|b| b.clone());
+    HANDLERS
+        .with_borrow_mut(|handlers| {
+            match handlers.get_mut(id.checked_sub(1)? as usize)?.as_mut()? {
+                Handler::Driver(h) => h.receive(&bytes).ok(),
+                Handler::Viper(h) => h.receive(&bytes).ok(),
+                _ => None,
+            }
+        })
+        .is_some()
+}

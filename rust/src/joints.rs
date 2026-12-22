@@ -110,6 +110,26 @@ pub enum Joint {
         axis_a: Vec3,
         length: f64,
     },
+    /// ChLinkRevoluteTranslational. A revolute pivot `p1` with axis `z1` on A
+    /// is joined to a point `p2` on B that keeps `distance` along the
+    /// direction `x2` and stays in the plane of `x2` and `y2`. All
+    /// vectors are body-local and the directions are unit vectors.
+    RevoluteTranslational {
+        a: usize,
+        b: usize,
+        p1: Vec3,
+        z1: Vec3,
+        p2: Vec3,
+        x2: Vec3,
+        y2: Vec3,
+        distance: f64,
+    },
+    /// A ChLinkLock subclass that re-places marker 2 at every update
+    /// (ChLinkLockLinActuator). See [MarkerLink].
+    Marker(MarkerLink),
+    /// ChLinkMotionImposed: six rows holding frame 1 on a moving frame of
+    /// body B. See [MotionImposedLink].
+    MotionImposed(MotionImposedLink),
     Drive(crate::drive::Drive),
     /// Constrain the center to a fixed line, leaving rotation free.
     Guide {
@@ -321,6 +341,13 @@ impl Joint {
         } else {
             first.position * 0.5 + second.position * 0.5
         };
+        Self::weld_at(a, b, point, bodies)
+    }
+
+    /// ChLinkLockLock at a world point: [Self::weld] with the constraint
+    /// anchored at `point` instead of the bodies' midpoint.
+    pub fn weld_at(a: usize, b: usize, point: Vec3, bodies: &[Body]) -> Option<Self> {
+        let (first, second) = pair(a, b, bodies)?;
         let relative = first.frame().rotation.conjugate() * second.frame().rotation;
         Self::anchored(a, b, point, bodies, Rotation::Locked(relative))
     }
@@ -548,14 +575,38 @@ pub(crate) struct Projection {
     pub sliders: Vec<(usize, [AnchorReaction; 2])>,
     pub universals: Vec<(usize, [UniversalReaction; 2])>,
     pub distances: Vec<(usize, DistanceSample)>,
+    pub links: Vec<(usize, LinkReaction)>,
     pub stats: Option<SolveStats>,
     pub bb_trace: Option<crate::solver::BbContactTrace>,
 }
 
-// Solve J*v + C(q)/dt = 0 (or >= 0 for limits), then correct the trial drift.
+/// [project_stiff] without stiff loads, for the contact tests.
+#[cfg(test)]
 pub(crate) fn project(
+    solver: (Solver, SolverSettings),
+    reactions: (&[Joint], &[f64]),
+    shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
+    contacts: Option<ContactStep<'_>>,
+    previous: &[Body],
+    bodies: &mut [Body],
+    dt: f64,
+) -> Result<Projection, ()> {
+    project_stiff(
+        solver,
+        (reactions.0, reactions.1, None),
+        shafts,
+        contacts,
+        previous,
+        bodies,
+        dt,
+    )
+}
+
+// Solve J*v + C(q)/dt = 0 (or >= 0 for limits), then correct the trial drift. The linearised implicit terms of stiff loads, when
+// given, are part of the system matrix of the step.
+pub(crate) fn project_stiff(
     (solver, mut settings): (Solver, SolverSettings),
-    (joints, previous_reactions): (&[Joint], &[f64]),
+    (joints, previous_reactions, stiffness): (&[Joint], &[f64], Option<&implicit::Stiffness>),
     mut shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
     contacts: Option<ContactStep<'_>>,
     previous: &[Body],
@@ -602,6 +653,9 @@ pub(crate) fn project(
     let mut sliders = Vec::new();
     let mut universals = Vec::new();
     let mut distances = Vec::new();
+    let mut links = Vec::new();
+    // ChLink rows clamp C/dt at the system recovery speed, 0.6 by default.
+    let link_speed = settings.recovery_speed.unwrap_or(0.6);
     for (index, &joint) in joints.iter().enumerate() {
         let start = constraints.len();
         match joint {
@@ -710,6 +764,48 @@ pub(crate) fn project(
             }
             Joint::RevoluteSpherical { .. } => {
                 rev_sph::append(joint, previous, dt, &mut constraints)?
+            }
+            Joint::MotionImposed(link) => {
+                motion_imposed::append(
+                    link,
+                    previous,
+                    settings.time,
+                    dt,
+                    link_speed,
+                    &mut constraints,
+                )?;
+                links.push(link::LinkRows {
+                    index,
+                    start,
+                    count: constraints.len() - start,
+                });
+                continue;
+            }
+            Joint::Marker(link) => {
+                marker::append(
+                    link,
+                    previous,
+                    settings.time,
+                    dt,
+                    link_speed,
+                    &mut constraints,
+                )?;
+                links.push(link::LinkRows {
+                    index,
+                    start,
+                    count: constraints.len() - start,
+                });
+                continue;
+            }
+            Joint::RevoluteTranslational { .. } => {
+                rev_trans::append(joint, previous, dt, link_speed, &mut constraints)?;
+                links.push(link::LinkRows {
+                    index,
+                    start,
+                    count: constraints.len() - start,
+                });
+                // The rows are already clamped like ChLink::IntLoadConstraint_C.
+                continue;
             }
             Joint::Drive(drive) => {
                 // The last successful step selects the loaded flank on angled
@@ -856,7 +952,31 @@ pub(crate) fn project(
         );
         return Ok(result);
     }
-    let (velocity, stats) = if solver == Solver::Apgd {
+    // Stiff loads join the system matrix of the step, as in ChTimestepperEulerImplicitLinearized. Contacts keep the explicit load.
+    let frame = stiffness
+        .filter(|_| contacts.is_none() && !coupled)
+        .and_then(|stiffness| {
+            // Velocity at the start of the step in the variables of `free`, for the antisymmetric part of the stiffness.
+            let start: Vec<f64> = bodies
+                .iter()
+                .zip(previous)
+                .flat_map(|(body, old)| {
+                    let w = old
+                        .frame()
+                        .rotation
+                        .conjugate()
+                        .rotate(old.angular_velocity);
+                    let v = old.velocity;
+                    if body.fixed {
+                        [0.; 6]
+                    } else {
+                        [v.x, v.y, v.z, w.x, w.y, w.z]
+                    }
+                })
+                .collect();
+            implicit::Frame::apply(stiffness, &mut inv, &mut free, &start, &mut constraints)
+        });
+    let (mut velocity, stats) = if solver == Solver::Apgd {
         let result = settings
             .apgd
             .solve_rigid(&inv, &free, &mut constraints, contact_start, &friction)
@@ -968,6 +1088,9 @@ pub(crate) fn project(
         };
         (velocity, stats)
     };
+    if let Some(frame) = frame {
+        frame.restore(&mut velocity, &mut constraints);
+    }
     if let Some(extra) = shafts {
         extra.finish(
             &velocity[6 * bodies.len()..],
@@ -1078,6 +1201,17 @@ pub(crate) fn project(
             ],
         ));
     }
+    for rows in links {
+        let reaction = link::reaction(
+            rows,
+            joints[rows.index],
+            previous,
+            bodies,
+            &constraints[rows.start..],
+            dt,
+        )?;
+        result.links.push((rows.index, reaction));
+    }
     for (index, start) in universals {
         let loads =
             universal::reactions(joints[index], bodies, &constraints[start..start + 4], dt)?;
@@ -1108,11 +1242,20 @@ mod checkpoint;
 pub(crate) mod contact;
 #[cfg(test)]
 mod distance_tests;
+pub(crate) mod implicit;
+mod link;
+mod marker;
+mod motion_imposed;
 mod prismatic;
 mod rev_sph;
+mod rev_trans;
 mod screw;
 mod slide;
 mod universal;
+pub use link::LinkReaction;
+pub use marker::{LineSegment, MarkerLink, MarkerRule};
+pub use motion_imposed::MotionImposedLink;
+pub(crate) use motion_imposed::{sequence_code, sequence_from_code};
 pub use AnchorReaction as UniversalReaction;
 
 #[cfg(test)]

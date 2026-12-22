@@ -1,0 +1,11 @@
+name	line	rust	js	evidence
+SingleTrackWheel(filename)	36	rust/src/driveline/track/wheel.rs TrackWheel::from_json	trackWheel()	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — Reads the file text. File input is the caller's job.
+SingleTrackWheel(document)	37	rust/src/driveline/track/wheel.rs TrackWheel::from_json	trackWheel()	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — Reads the wheel and contact material sections. The visualisation mesh is not read.
+~SingleTrackWheel()	38	missing	missing	missing — C++ subsystem ownership and destruction have no standalone object in the value API.
+GetRadius()	40	rust/src/driveline/track/wheel.rs TrackWheel::radius	trackWheel().radius	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — Read from the JSON description.
+GetWidth()	41	rust/src/driveline/track/wheel.rs TrackWheel::width	trackWheel().width	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — Read from the JSON description.
+GetMass()	43	rust/src/driveline/track/wheel.rs TrackWheel::mass	trackWheel().mass	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — Read from the JSON description.
+GetInertia()	44	rust/src/driveline/track/wheel.rs TrackWheel::inertia	trackWheel().inertia	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — Read from the JSON description.
+Create()	47	rust/src/driveline/track/wheel.rs TrackWheel::from_json	trackWheel()	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — Rejects wrong templates, missing sections, nonpositive size or mass, and a gap not below the width.
+CreateContactMaterial()	48	rust/src/driveline/track/wheel.rs TrackWheel::material	trackWheel().friction	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — Friction and restitution only.
+AddVisualizationAssets()	49	missing	missing	missing — Visualization is out of scope.

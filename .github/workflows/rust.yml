@@ -1,9 +1,15 @@
 name: Rust and WebAssembly
 on:
   push:
-    paths: ['rust/**', 'README.md', 'data/robot/**/*.urdf', 'data/robot/r2d2/meshes/l_finger*.dae', 'data/robot/robosimian/stl/robosim_sled_coll.stl', 'data/testing/joints/adams_models/*.adm', 'data/yaml/mbs/*.yaml', 'data/opensim/*.osim', 'data/urdf/meshes/box.obj', 'data/urdf/*.urdf', 'data/fea/beam.*', 'data/cascade/assembly.stp', 'data/fea/electrostatics.INP', 'data/fea/*.mesh', 'data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/terrain/meshes/test_terrain_irregular.obj', 'data/vehicle/VW_microbus/van_chassis_col.obj', 'data/vehicle/truck/truck_chassis_col.obj', 'data/vehicle/**/*.json', 'data/vehicle/paths/*.txt', 'data/vehicle/generic/driver/Sample_Maneuver.txt', 'Cargo.*', '.github/workflows/rust.yml']
+    branches: [main]
+    paths: ['rust/**', 'README.md', 'data/robot/**/*.urdf', 'data/robot/turtlebot/*.obj', 'data/robot/r2d2/meshes/l_finger*.dae', 'data/robot/robosimian/stl/robosim_sled_coll.stl', 'data/testing/joints/adams_models/*.adm', 'data/yaml/mbs/*.yaml', 'data/opensim/*.osim', 'data/urdf/meshes/box.obj', 'data/urdf/*.urdf', 'data/fea/beam.*', 'data/cascade/assembly.stp', 'data/fea/electrostatics.INP', 'data/fea/*.mesh', 'data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/terrain/meshes/test_terrain_irregular.obj', 'data/vehicle/VW_microbus/van_chassis_col.obj', 'data/vehicle/truck/truck_chassis_col.obj', 'data/vehicle/**/*.json', 'data/vehicle/paths/*.txt', 'data/vehicle/generic/driver/Sample_Maneuver.txt', 'Cargo.*', '.github/workflows/rust.yml', 'data/vehicle/hmmwv/tire/HMMWV_Pac02Tire.tir']
   pull_request:
-    paths: ['rust/**', 'README.md', 'data/robot/**/*.urdf', 'data/robot/r2d2/meshes/l_finger*.dae', 'data/robot/robosimian/stl/robosim_sled_coll.stl', 'data/testing/joints/adams_models/*.adm', 'data/yaml/mbs/*.yaml', 'data/opensim/*.osim', 'data/urdf/meshes/box.obj', 'data/urdf/*.urdf', 'data/fea/beam.*', 'data/cascade/assembly.stp', 'data/fea/electrostatics.INP', 'data/fea/*.mesh', 'data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/terrain/meshes/test_terrain_irregular.obj', 'data/vehicle/VW_microbus/van_chassis_col.obj', 'data/vehicle/truck/truck_chassis_col.obj', 'data/vehicle/**/*.json', 'data/vehicle/paths/*.txt', 'data/vehicle/generic/driver/Sample_Maneuver.txt', 'Cargo.*', '.github/workflows/rust.yml']
+    paths: ['rust/**', 'README.md', 'data/robot/**/*.urdf', 'data/robot/turtlebot/*.obj', 'data/robot/r2d2/meshes/l_finger*.dae', 'data/robot/robosimian/stl/robosim_sled_coll.stl', 'data/testing/joints/adams_models/*.adm', 'data/yaml/mbs/*.yaml', 'data/opensim/*.osim', 'data/urdf/meshes/box.obj', 'data/urdf/*.urdf', 'data/fea/beam.*', 'data/cascade/assembly.stp', 'data/fea/electrostatics.INP', 'data/fea/*.mesh', 'data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/terrain/meshes/test_terrain_irregular.obj', 'data/vehicle/VW_microbus/van_chassis_col.obj', 'data/vehicle/truck/truck_chassis_col.obj', 'data/vehicle/**/*.json', 'data/vehicle/paths/*.txt', 'data/vehicle/generic/driver/Sample_Maneuver.txt', 'Cargo.*', '.github/workflows/rust.yml', 'data/vehicle/hmmwv/tire/HMMWV_Pac02Tire.tir']
+  workflow_dispatch:
+# A new commit of a pull request ends the run of the old one. Runs of main always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -58,6 +64,12 @@ jobs:
         with:
           name: chrono-wasm-runtime
           path: dist-runtime/
+      - name: Build the relay for the browser test
+        run: cargo build --locked --example net_relay
+      - uses: actions/upload-artifact@v4
+        with:
+          name: net-relay
+          path: target/debug/examples/net_relay
       - name: Verify native and WebAssembly checkpoint exchange
         run: |
           cargo run --locked --example checkpoint -- save target/native.bin
@@ -300,8 +312,26 @@ jobs:
           CHRONO_GPU_ADAPTER: ${{ matrix.adapter }}
           WGPU_BACKEND: ${{ matrix.backend }}
         run: cargo test --locked -- --nocapture
+  net:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust/net
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --check
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Native WebRTC links over loopback
+        run: cargo test --locked
+      - name: Build the native peer for the browser test
+        run: cargo build --locked --example net_peer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: net-peer
+          path: rust/net/target/debug/examples/net_peer
   browser:
-    needs: test
+    needs: [test, net]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -323,3 +353,21 @@ jobs:
           node rust/tests/irrlicht-window.cjs dist-runtime/chrono_rs.wasm dist-runtime
           node rust/tests/viewer.cjs dist
           node rust/tests/webgpu.cjs dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: net-relay
+          path: relay
+      - name: Run two browser pages over the relay and over WebRTC
+        run: |
+          chmod +x relay/net_relay
+          export CHROMIUM_PATH="$(command -v google-chrome)"
+          node rust/tests/net-browser.cjs dist-runtime relay/net_relay
+      - uses: actions/download-artifact@v4
+        with:
+          name: net-peer
+          path: peer
+      - name: Run a native WebRTC peer and a browser page
+        run: |
+          chmod +x relay/net_relay peer/net_peer
+          export CHROMIUM_PATH="$(command -v google-chrome)"
+          node rust/net/tests/native-browser.cjs dist-runtime relay/net_relay peer/net_peer

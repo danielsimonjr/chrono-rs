@@ -113,7 +113,9 @@ impl PeriodicDomain {
     }
 }
 
-fn image(a: f64, b: f64, period: f64) -> f64 {
+/// Signed separation `a - b` on the nearest periodic image, for the box length `period` (zero for
+/// an open axis). An exact half period takes the even image, like `rint` in SphGeneral.cuh.
+pub(crate) fn image(a: f64, b: f64, period: f64) -> f64 {
     let delta = a - b;
     if period == 0. || delta.abs() <= 0.5 * period {
         return delta;

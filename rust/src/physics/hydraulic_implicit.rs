@@ -350,6 +350,7 @@ impl System {
         self.distance_reactions.clear();
         self.prismatic_reactions.clear();
         self.universal_reactions.clear();
+        self.link_reactions.clear();
         std::mem::swap(&mut self.bodies, &mut self.next);
         std::mem::swap(&mut self.hydraulics, &mut self.trial_hydraulics);
         self.time = time;

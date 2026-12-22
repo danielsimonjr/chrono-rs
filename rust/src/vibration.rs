@@ -39,6 +39,26 @@ impl<const N: usize> Section<N> {
         self.y[0] = output;
         output
     }
+
+    pub(crate) fn reset(&mut self) {
+        self.x = [0.; N];
+        self.y = [0.; N];
+    }
+
+    /// Like [Self::filter], but a nonfinite input or output returns NaN and
+    /// leaves the history unchanged.
+    pub(crate) fn filter_checked(&mut self, input: f64) -> f64 {
+        if !input.is_finite() {
+            return f64::NAN;
+        }
+        let mut next = *self;
+        let output = next.filter(input);
+        if !output.is_finite() {
+            return f64::NAN;
+        }
+        *self = next;
+        output
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,7 +153,7 @@ impl Filter {
 }
 
 // ChAbsorbedPowerVertical, third-order filter applied to vertical ft/s².
-fn power_filter(dt: f64) -> Option<Section<4>> {
+pub(crate) fn power_filter(dt: f64) -> Option<Section<4>> {
     let b0 = 29. * dt * (22. * dt + 1.);
     let b1 = 29. * dt * (22. * dt - 1.);
     let p = 63. * dt + 2.;

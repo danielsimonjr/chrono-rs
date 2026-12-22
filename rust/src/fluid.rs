@@ -26,7 +26,10 @@ pub use timestep::StepLimits;
 use crate::{
     math::Vec3,
     neighbors::{NeighborGrid, PeriodicDomain},
-    sph::{Eos, Kernel},
+    sph::{
+        boundary::{AdamiSums, EPSILON},
+        Eos, Kernel,
+    },
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -62,46 +65,35 @@ impl Marker {
     }
 }
 
-// Fluid-only sums in CfdAdamiBC_D. Wall markers never contribute to each
-// other's extrapolation, even when several layers occupy one kernel support.
-#[derive(Clone, Copy, Debug, Default)]
-struct WallAverage {
-    weight: f64,
-    pressure: f64,
-    velocity: Vec3,
-    density_offset: Vec3,
-}
-
-impl WallAverage {
-    fn ghost(self, model: Model, marker: Marker) -> Result<Particle, Error> {
-        if self.weight <= 1e-8 {
-            return Ok(Particle {
-                position: marker.position,
-                velocity: Vec3::ZERO,
-                pressure: 0.,
-                density: model.rest_density,
-            });
-        }
-        let velocity = 2. * marker.velocity - self.velocity / self.weight;
-        let pressure = (self.pressure
-            + (model.gravity - marker.acceleration).dot(self.density_offset))
-            / self.weight;
-        let density = model.eos.density(
-            pressure,
-            model.rest_density,
-            model.sound_speed,
-            model.base_pressure,
-        );
-        if !velocity.is_finite() || !pressure.is_finite() || !density.is_finite() || density <= 0. {
-            return Err(Error::InvalidState);
-        }
-        Ok(Particle {
+// CfdAdamiBC_D: the ghost state of a wall marker from its fluid-only sums. Wall markers never contribute
+// to each other's extrapolation, even when several layers occupy one kernel support.
+fn ghost(sums: AdamiSums, model: Model, marker: Marker) -> Result<Particle, Error> {
+    if sums.weight <= EPSILON {
+        return Ok(Particle {
             position: marker.position,
-            velocity,
-            pressure,
-            density,
-        })
+            velocity: Vec3::ZERO,
+            pressure: 0.,
+            density: model.rest_density,
+        });
     }
+    let accel = model.gravity - marker.acceleration;
+    let velocity = sums.mirrored_velocity(2. * marker.velocity);
+    let pressure = sums.extrapolated_pressure(accel);
+    let density = model.eos.density(
+        pressure,
+        model.rest_density,
+        model.sound_speed,
+        model.base_pressure,
+    );
+    if !velocity.is_finite() || !pressure.is_finite() || !density.is_finite() || density <= 0. {
+        return Err(Error::InvalidState);
+    }
+    Ok(Particle {
+        position: marker.position,
+        velocity,
+        pressure,
+        density,
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -198,7 +190,7 @@ struct Workspace {
     rates: Vec<Rate>,
     shifts: Vec<ShiftSum>,
     walls: Vec<Marker>,
-    averages: Vec<WallAverage>,
+    averages: Vec<AdamiSums>,
     ghosts: Vec<Particle>,
 }
 
@@ -270,7 +262,7 @@ impl Workspace {
         }
         let n = particles.len();
         self.averages.clear();
-        self.averages.resize(markers.len(), WallAverage::default());
+        self.averages.resize(markers.len(), AdamiSums::default());
         self.ghosts.clear();
         reactions.fill(Vec3::ZERO);
         let kernel = model.kernel;
@@ -286,13 +278,10 @@ impl Workspace {
                 let r = model.displacement(self.positions[j], p.position);
                 let w = kernel.value(r.norm(), model.h);
                 let sum = &mut self.averages[j - n];
-                sum.weight += w;
-                sum.pressure += p.pressure * w;
-                sum.velocity += p.velocity * w;
-                sum.density_offset += r * (p.density * w);
+                sum.add(w, p.pressure, p.density, p.velocity, r);
             }
             for (&sum, &wall) in self.averages.iter().zip(&self.walls) {
-                self.ghosts.push(sum.ghost(model, wall)?);
+                self.ghosts.push(ghost(sum, model, wall)?);
             }
         }
         for &(i, j) in pairs {

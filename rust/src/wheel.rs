@@ -3,6 +3,7 @@
 //! rigid terrain and contributes a force and moment before each step.
 
 use crate::{
+    geometry::CollisionMesh,
     math::{Quat, Vec3},
     physics::{Body, System},
     terrain::{DiscContact, DiscMethod, Terrain},
@@ -10,21 +11,34 @@ use crate::{
 
 mod checkpoint;
 mod fiala;
+mod handling;
 mod json;
+mod pac02;
+mod pac89;
 mod rig;
+mod rigid;
 mod tmeasy;
+mod tmsimple;
 pub use fiala::FialaTire;
+pub use handling::{HandlingKinematics, HandlingModel};
+pub use pac02::{Pac02Coefficients, Pac02Tire, Side};
+pub use pac89::Pac89Tire;
 pub use rig::{
     CarrierRig, CarrierState, RigExchange, RigParticipant, RigState, SlipActuation, SlipRig,
 };
+pub use rigid::RigidTire;
 pub use tmeasy::{TMeasyKinematics, TMeasyModel, TMeasyTire, TMeasyVertical};
+pub use tmsimple::{TMsimpleAxis, TMsimpleTire};
 
-/// Only committed after the complete mechanical step succeeds.
+/// Tire history, only committed after the complete mechanical step succeeds.
+/// The pressure ratio `dpi` is the lagged state of a compiled ChPac02Tire and
+/// is zero for every other tire.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TMeasyState {
     bristles: [f64; 2],
     radius: f64,
     forward: Vec3,
+    dpi: f64,
 }
 
 impl TMeasyState {
@@ -33,6 +47,7 @@ impl TMeasyState {
             bristles: [0.; 2],
             radius: tire.radius,
             forward: Vec3::X,
+            dpi: 0.,
         }
     }
 }
@@ -121,6 +136,8 @@ pub(crate) struct Wheel {
 enum Tire {
     Fiala(FialaTire),
     TMeasy(TMeasyModel, TMeasyState),
+    Handling(HandlingModel, TMeasyState),
+    Rigid(RigidTire),
 }
 
 impl Wheel {
@@ -162,6 +179,9 @@ impl Wheel {
         let (radius, width) = match tire {
             Tire::Fiala(t) => (t.radius, t.patch.width),
             Tire::TMeasy(t, _) => (t.design.radius, t.design.width),
+            Tire::Handling(t, _) => (t.radius(), t.width()),
+            // The contact solver produces the load. No disc is sampled.
+            Tire::Rigid(_) => return Some((state, None)),
         };
         let patch = self
             .road
@@ -209,6 +229,15 @@ impl Wheel {
                 forward: old.forward,
                 ..TMeasyState::unloaded(&tire.design)
             }),
+            (Tire::Handling(tire, old), Some(patch)) => Some(tire.apply(
+                &mut state,
+                patch,
+                contact_axes(axle, patch, self.method),
+                old,
+                dt,
+            )?),
+            (Tire::Handling(tire, old), None) => Some(tire.separated_state(old)),
+            (Tire::Rigid(_), _) => None,
         };
         Some((state, next))
     }
@@ -231,7 +260,7 @@ impl Wheel {
     }
 
     pub(crate) fn commit_bristles(&mut self, next: TMeasyState) {
-        if let Some(Tire::TMeasy(_, old)) = &mut self.tire {
+        if let Some(Tire::TMeasy(_, old) | Tire::Handling(_, old)) = &mut self.tire {
             *old = next
         }
     }
@@ -343,7 +372,7 @@ impl System {
         if !spec.valid() || !offset.is_finite() || tire.as_ref().is_some_and(|t| !t.valid()) {
             return None;
         }
-        self.mount(spindle, spec, offset, tire.map(Tire::Fiala))
+        self.mount(spindle, spec, offset, tire.map(Tire::Fiala), None)
     }
 
     /// Mount an estimated or fully parameterized TMeasy tire with initially unstressed tread.
@@ -360,7 +389,7 @@ impl System {
             return None;
         }
         let state = TMeasyState::unloaded(&tire.design);
-        self.mount(spindle, spec, offset, Some(Tire::TMeasy(tire, state)))
+        self.mount(spindle, spec, offset, Some(Tire::TMeasy(tire, state)), None)
     }
 
     /// Fit a bare rim, e.g. on a vehicle assembled from a manifest.
@@ -384,7 +413,7 @@ impl System {
     pub fn tmeasy_model(&self, id: usize) -> Option<&TMeasyModel> {
         match self.wheels.get(id)?.tire.as_ref()? {
             Tire::TMeasy(tire, _) => Some(tire),
-            Tire::Fiala(_) => None,
+            Tire::Fiala(_) | Tire::Handling(..) | Tire::Rigid(_) => None,
         }
     }
 
@@ -396,12 +425,133 @@ impl System {
         }
     }
 
+    /// Mount a RigidTire on the spindle: its mass and inertia are added, and
+    /// its cylinder, or the contact `mesh` when given, becomes the collision
+    /// shape of the spindle with the tire material. The rigid solvers then
+    /// produce the wheel load, so [System::wheel_state] reports zero force. The
+    /// spindle must have no other collision shape. An invalid tire, mesh or
+    /// offset leaves the system unchanged.
+    pub fn add_rigid_wheel(
+        &mut self,
+        spindle: usize,
+        spec: WheelSpec,
+        offset: f64,
+        tire: RigidTire,
+        mesh: Option<CollisionMesh>,
+    ) -> Option<usize> {
+        if !spec.valid() || !offset.is_finite() || !tire.valid() {
+            return None;
+        }
+        self.mount(spindle, spec, offset, Some(Tire::Rigid(tire)), mesh)
+    }
+
+    /// The RigidTire of a mounted wheel.
+    pub fn rigid_tire(&self, id: usize) -> Option<&RigidTire> {
+        match self.wheels.get(id)?.tire.as_ref()? {
+            Tire::Rigid(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    // A Pac02 tire records the side of its wheel and the gravity of the system.
+    fn mounted_handling(&self, tire: impl Into<HandlingModel>, side: Side) -> Option<Tire> {
+        let model = match tire.into() {
+            HandlingModel::Pac02(t) => HandlingModel::from(t.mounted(side, self.gravity.norm())),
+            other => other,
+        };
+        if !model.valid() {
+            return None;
+        }
+        let state = model.unloaded_state();
+        Some(Tire::Handling(model, state))
+    }
+
+    /// Mount a Pac89, Pac02 or TMsimple force element tire with unstressed
+    /// tread. `side` is the vehicle side of the wheel, which selects the
+    /// mirroring of an asymmetric Pac02 tire. The bristle integration interval
+    /// equals the accepted system step.
+    pub fn add_handling_wheel(
+        &mut self,
+        spindle: usize,
+        spec: WheelSpec,
+        offset: f64,
+        tire: impl Into<HandlingModel>,
+        side: Side,
+    ) -> Option<usize> {
+        if !spec.valid() || !offset.is_finite() {
+            return None;
+        }
+        let tire = self.mounted_handling(tire, side)?;
+        self.mount(spindle, spec, offset, Some(tire), None)
+    }
+
+    /// Fit a bare rim, e.g. on a vehicle assembled from a manifest, with a
+    /// handling tire. Adding tire inertia to an already fitted wheel is rejected.
+    pub fn fit_handling(
+        &mut self,
+        id: usize,
+        tire: impl Into<HandlingModel>,
+        side: Side,
+    ) -> Option<()> {
+        let tire = self.mounted_handling(tire, side)?;
+        let mut wheel = self.wheels.get(id)?.clone();
+        if wheel.tire.is_some() {
+            return None;
+        }
+        let Tire::Handling(model, _) = &tire else {
+            return None;
+        };
+        let (mass, inertia) = model.mass_properties();
+        wheel.tire = Some(tire);
+        wheel.sample(self.bodies(), &self.wheel_terrain, 0.)?;
+        self.body_mut(wheel.spindle)?
+            .add_mass_properties(mass, inertia)?;
+        self.wheels[id] = wheel;
+        Some(())
+    }
+
+    /// Parameters of a mounted handling tire, after the side mirroring.
+    pub fn handling_model(&self, id: usize) -> Option<&HandlingModel> {
+        match self.wheels.get(id)?.tire.as_ref()? {
+            Tire::Handling(model, _) => Some(model),
+            _ => None,
+        }
+    }
+
+    /// Committed longitudinal and lateral bristle deflections, in metres.
+    pub fn handling_bristles(&self, id: usize) -> Option<[f64; 2]> {
+        match &self.wheels.get(id)?.tire {
+            Some(Tire::Handling(_, old)) => Some(old.bristles),
+            _ => None,
+        }
+    }
+
+    /// Current slip, radius and camber of a mounted handling tire before its
+    /// next force update. Nothing advances. In flight all entries are zero
+    /// except the unloaded effective radius.
+    pub fn handling_kinematics(&self, id: usize) -> Option<HandlingKinematics> {
+        let wheel = self.wheels.get(id)?;
+        let Tire::Handling(model, old) = wheel.tire.as_ref()? else {
+            return None;
+        };
+        let (state, patch) = wheel.probe(self.bodies(), &self.wheel_terrain)?;
+        let Some(hit) = patch else {
+            return Some(HandlingKinematics {
+                effective_radius: model.radius(),
+                ..Default::default()
+            });
+        };
+        let axes = contact_axes(state.orientation.rotate(Vec3::Y), hit, wheel.method);
+        model.kinematics(&state, hit, axes, old)
+    }
+
     fn mount(
         &mut self,
         spindle: usize,
         spec: WheelSpec,
         offset: f64,
         tire: Option<Tire>,
+        mesh: Option<CollisionMesh>,
     ) -> Option<usize> {
         let wheel = Wheel {
             spindle,
@@ -416,9 +566,19 @@ impl System {
             Some(Tire::TMeasy(t, _)) => {
                 (spec.mass + t.design.mass, spec.inertia + t.design.inertia)
             }
+            Some(Tire::Handling(t, _)) => {
+                let (mass, inertia) = t.mass_properties();
+                (spec.mass + mass, spec.inertia + inertia)
+            }
+            Some(Tire::Rigid(t)) => (spec.mass + t.mass, spec.inertia + t.inertia),
             None => (spec.mass, spec.inertia),
         };
-        self.body_mut(spindle)?.add_mass_properties(mass, inertia)?;
+        let mut body = self.bodies().get(spindle)?.clone();
+        body.add_mass_properties(mass, inertia)?;
+        if let Some(Tire::Rigid(t)) = &wheel.tire {
+            t.install(&mut body, mesh, offset)?;
+        }
+        *self.body_mut(spindle)? = body;
         let id = self.wheels.len();
         self.wheels.push(wheel);
         Some(id)
