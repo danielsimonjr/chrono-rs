@@ -54,13 +54,13 @@ CPP
     -I"$root/src" -I"$build" -isystem "$eigen" "$out/quadrature.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/quadrature"
 "$out/quadrature" > "$out/tables.txt" 2> "$out/cpp.csv"
-# Preserve the exact C++ whitespace as unsigned bytes, one row per report.
+# Preserve the exact C++ whitespace as unsigned bytes, one row per report. A program built for Windows ends its lines with CR LF, so the CR is dropped.
 "$out/quadrature" tables > "$out/reports.txt"
 python3 - "$out" <<'PYTHON'
 import pathlib,sys
 folder=pathlib.Path(sys.argv[1])
 with (folder/"core-quadrature-report.csv").open("w") as f:
-    reports=(folder/"reports.txt").read_bytes().split(b"PrintTables: ")[1:]
+    reports=(folder/"reports.txt").read_bytes().replace(b"\r\n",b"\n").split(b"PrintTables: ")[1:]
     assert len(reports)==3
     for part in reports:
         print(*(b"PrintTables: "+part),sep=",",file=f)

@@ -157,7 +157,8 @@ awk '/"_version_N6chrono18ChFunctionPositionE"/ {print "\"_version_ChFunctionPos
     "$out/edited.json" > "$tmp/patched.json"
 "$tmp/reference" "$tmp/patched.json" >> "$out/cpp.csv"
 awk -F, 'NF != 58 || tolower($0) ~ /nan|inf/ { exit 1 } END { if (NR != 80) exit 1 }' "$out/cpp.csv"
-cmp <(sed -n '49,64p' "$out/cpp.csv" | cut -d, -f2-) <(tail -16 "$out/cpp.csv" | cut -d, -f2-)
+# A reference program built for Windows writes CR LF on some lines, so compare without the CR.
+cmp <(sed -n '49,64p' "$out/cpp.csv" | tr -d '\r' | cut -d, -f2-) <(tail -16 "$out/cpp.csv" | tr -d '\r' | cut -d, -f2-)
 if [[ -n ${3:-} ]]; then
     if [[ -d $3 ]]; then
         rewritten=$(realpath "$3")
@@ -168,5 +169,5 @@ if [[ -n ${3:-} ]]; then
     fi
     "$tmp/reference" "$rewritten/sequence-xyz.json" > "$out/reloaded.csv"
     "$tmp/reference" "$rewritten/edited.json" >> "$out/reloaded.csv"
-    cmp <(sed -n '1,16p;65,80p' "$out/cpp.csv" | cut -d, -f2-) <(cut -d, -f2- "$out/reloaded.csv")
+    cmp <(sed -n '1,16p;65,80p' "$out/cpp.csv" | tr -d '\r' | cut -d, -f2-) <(tr -d '\r' < "$out/reloaded.csv" | cut -d, -f2-)
 fi
