@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createShaftCoupledSystem } from "./chrono.mjs";
+import { steeringLaw } from "./steering-law.mjs";
 
 const bytes = await readFile(process.argv[2] ?? new URL("chrono_rs.wasm", import.meta.url));
 const read = file => readFile(process.argv[4] ? join(process.argv[4], file) : new URL(file, import.meta.url), "utf8");
@@ -32,13 +33,14 @@ function near(actual, expected, tolerance) {
     assert.ok(Math.abs(actual - expected) < tolerance, `expected ${expected}, got ${actual}`);
 }
 
+const law = steeringLaw(-30 * Math.PI / 180, dt, { rate: false });
 let replay;
 console.log("time_s,input,angle_deg,hitch_gap_m,drive_Nm,drive_rad_s,fl_rad_s,fr_rad_s,rl_rad_s,rr_rad_s,fl_Nm,fr_Nm");
 for (let i = 0; i <= 480; i++) {
     const phase = Math.PI * i / 480;
     const input = 0.25 * Math.sin(2 * phase) ** 3;
     const torque = 120 * Math.sin(phase) ** 2;
-    if (i) advance(sim, input, torque);
+    if (i) advance(sim, input, torque), law.step(input);
     if (replay) advance(replay, input, torque);
     if (i === 192) {
         const saved = sim.checkpoint();
@@ -48,7 +50,7 @@ for (let i = 0; i <= 480; i++) {
     }
     if (i % 6 !== 0) continue;
     const angle = world.steeringState(steering.actuator).displacement * 180 / Math.PI;
-    near(angle, -30 * input, 1e-4);
+    near(angle, law.angle * 180 / Math.PI, 1e-7);
     const gap = distance(world.pointToWorld(chassis.body, chassis.rear),
         world.pointToWorld(rearChassis.body, rearChassis.front));
     near(gap, 0, 1e-5);

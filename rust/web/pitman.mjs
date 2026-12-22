@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { createShaftCoupledSystem } from "./chrono.mjs";
+import { steeringLaw } from "./steering-law.mjs";
 
 const bytes = await readFile(process.argv[2] ?? new URL("chrono_rs.wasm", import.meta.url));
 const steering = await readFile(process.argv[4] ?? new URL("HMMWV_PitmanArm.json", import.meta.url), "utf8");
@@ -49,11 +50,12 @@ const startX = world.directionToWorld(pitman.arm, [1, 0, 0]);
 const startY = world.directionToWorld(pitman.arm, [0, 1, 0]);
 const dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
 
+const law = steeringLaw(-maxAngle, dt);
 let replay;
 console.log("time_s,steering_input,target_deg,arm_deg,arm_rad_s,link_y_mm,left_yaw_deg,right_yaw_deg");
 for (let i = 0; i <= 400; i++) {
     const input = command(i);
-    if (i) advance(system, input);
+    if (i) advance(system, input), law.step(input);
     if (replay) advance(replay, input);
     if (i === 160) {
         const checkpoint = system.checkpoint();
@@ -65,7 +67,7 @@ for (let i = 0; i <= 400; i++) {
     const state = world.steeringState(pitman.actuator);
     near(state.input, input, 1e-12);
     near(state.target, -maxAngle * input, 1e-12);
-    near(state.displacement, state.target, 1e-6);
+    near(state.displacement, law.angle, 1e-9);
 
     // Resolve the physical arm angle in its tilted mounting frame. Check
     // closure at the universal and the fixed length of the opposite idler.
