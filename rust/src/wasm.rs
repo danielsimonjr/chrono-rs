@@ -263,6 +263,7 @@ mod integral;
 mod joint_trajectory;
 mod line_path;
 mod linear;
+mod links;
 mod loads;
 mod matrix;
 mod mbd_matrix;
