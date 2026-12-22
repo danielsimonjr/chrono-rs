@@ -191,6 +191,7 @@ int main(int, char** argv) {
         shape(8, 0.1, 3, {0.5, 0.0, 0.8, polar});
         shape(8, 0.1, 2, {0.5, 0.2, 0.8, polar});
         shape(8, 0.1, 1, {0.33, 0.1, 0.45, polar});
+        shape(8, 0.1, 1, {0.2, 0.0, 0.8, polar});
         shape(9, 0.1, 3, {0.5, 0.0, 0.8, polar});
         shape(9, 0.1, 2, {0.5, 0.2, 0.8, polar});
         shape(9, 0.1, 1, {0.33, 0.1, 0.45, polar});

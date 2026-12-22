@@ -30,6 +30,7 @@ fn shape_points(
     layers: usize,
     exterior: bool,
     polar: bool,
+    quirks: bool,
 ) -> Option<Vec<Vec3>> {
     let size = Vec3::new(a[0], a[1], a[2]);
     let face = |x: f64| -> Option<i32> {
@@ -45,7 +46,7 @@ fn shape_points(
             layers,
         ),
         2 => bce::box_shell(size, spacing, layers, exterior),
-        3 => bce::sphere(a[0], spacing, layers, exterior, polar),
+        3 => bce::sphere(a[0], spacing, layers, exterior, polar, quirks),
         4 => bce::cylinder(a[0], a[1], spacing, layers, exterior, polar),
         5 => bce::cone(a[0], a[1], a[2], spacing, layers, exterior, polar),
         6 => bce::annulus(a[0], a[1], a[2], spacing, polar),
@@ -54,8 +55,9 @@ fn shape_points(
 }
 
 /// The BCE markers of one shape in its local frame (kinds of
-/// `shape_points`, at most [`MAX_BCE_EXPORT`]). The result block holds x, y
-/// and z of each marker. Returns the marker count, or -1 for a rejected
+/// `shape_points`, at most [`MAX_BCE_EXPORT`]). `compiled_quirks` drops
+/// the pole pair of a Cartesian sphere where the C++ code does
+/// (`bce::sphere`). The result block holds x, y and z of each marker. Returns the marker count, or -1 for a rejected
 /// request, which leaves the result block unchanged.
 #[no_mangle]
 pub extern "C" fn bce_shape(
@@ -70,6 +72,7 @@ pub extern "C" fn bce_shape(
     layers: usize,
     exterior: bool,
     polar: bool,
+    compiled_quirks: bool,
 ) -> i32 {
     let points = bce::with_marker_limit(MAX_BCE_EXPORT, || {
         shape_points(
@@ -79,6 +82,7 @@ pub extern "C" fn bce_shape(
             layers,
             exterior,
             polar,
+            compiled_quirks,
         )
     });
     publish_points(points)
@@ -291,7 +295,7 @@ pub extern "C" fn attach_shape(
     fz: i32,
 ) -> i32 {
     let a = [x, y, z, f64::from(fx), f64::from(fy), f64::from(fz)];
-    let points = shape_points(kind, a, spacing, layers, exterior, polar);
+    let points = shape_points(kind, a, spacing, layers, exterior, polar, false);
     let Some(points) = points else { return -1 };
     WORLD.with_borrow(|s| {
         COUPLING.with_borrow_mut(|c| {

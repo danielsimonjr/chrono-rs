@@ -5193,18 +5193,19 @@ export async function createSph(source) {
         // BCE markers of one shape in its local frame (the CreatePoints methods of ChFsiFluidSystemSPH):
         // "plate" (size [x, y]), "container" (size, faces with -1, 1, 2 or 0 per axis), "box" (size),
         // "sphere" (radius), "cylinder" (radius, height), "cone" (radius, tipRadius, height) or "annulus"
-        // (innerRadius, radius, height). Returns [x, y, z] per marker, at most 2^20 markers.
+        // (innerRadius, radius, height). Returns [x, y, z] per marker, at most 2^20 markers. compiledQuirks drops
+        // the pole pair of a Cartesian sphere where the C++ code loses it to a NaN.
         bceShape(shape, { size = [0, 0, 0], faces = [2, 2, -1], radius = 0, tipRadius = 0, innerRadius = 0, height = 0,
-                          spacing, layers = 1, exterior = false, polar = true }) {
+                          spacing, layers = 1, exterior = false, polar = true, compiledQuirks = false }) {
             const kinds = ["plate", "container", "box", "sphere", "cylinder", "cone", "annulus"];
             const kind = kinds.indexOf(shape);
             check(kind >= 0 && Number.isInteger(layers) && layers > 0 && layers <= 64);
-            check(typeof exterior === "boolean" && typeof polar === "boolean");
+            check(typeof exterior === "boolean" && typeof polar === "boolean" && typeof compiledQuirks === "boolean");
             const values = [[...vector(size), ...vector(faces)], [...vector(size), ...vector(faces)], [...vector(size), 0, 0, 0],
                 [radius, 0, 0, 0, 0, 0], [radius, height, 0, 0, 0, 0], [radius, tipRadius, height, 0, 0, 0],
                 [innerRadius, radius, height, 0, 0, 0]][kind];
             check([...values, spacing].every(Number.isFinite));
-            const n = wasm.bce_shape(kind, ...values, spacing, layers, exterior, polar);
+            const n = wasm.bce_shape(kind, ...values, spacing, layers, exterior, polar, compiledQuirks);
             check(n >= 0);
             return bcePoints(wasm, n, 3, r => Array.from(r));
         },

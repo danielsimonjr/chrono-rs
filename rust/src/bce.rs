@@ -277,16 +277,22 @@ fn ring(cloud: &mut Cloud, width: f64, z: f64, count: i64, step: f64) -> Option<
 
 /// CreatePointsSphereInterior and CreatePointsSphereExterior: spherical
 /// layers on polar rings (`polar`) or on a Cartesian grid mirrored in Z. A
-/// sphere with fewer radial divisions than layers is filled. On the grid, the
-/// level at the pole is kept only when the adjusted spacing times its count
-/// does not round above the radius, and a radius below half the spacing gives
-/// no markers, as compiled.
+/// sphere with fewer radial divisions than layers is filled, and a radius
+/// below half the spacing gives no grid markers, as compiled.
+///
+/// On the grid, the C++ code takes the square root of radius^2 - z^2 at the
+/// pole level z = n (radius / n), which rounds above the radius for some
+/// radii (0.457 with spacing 0.1): the root is NaN, the interior loop bound
+/// casts it to `int` and the pole pair is lost. By default the radicand is
+/// clamped at zero and the pole pair stays; `compiled_quirks` drops it as
+/// compiled.
 pub fn sphere(
     radius: f64,
     spacing: f64,
     layers: usize,
     exterior: bool,
     polar: bool,
+    compiled_quirks: bool,
 ) -> Option<Vec<Vec3>> {
     if !valid(&[radius, spacing], layers) {
         return None;
@@ -346,7 +352,13 @@ pub fn sphere(
     scan(&[np + 1, 2 * np + 1, 2 * np + 1])?;
     for iz in 0..=np {
         let z = iz as f64 * delta;
-        let rz_max = (radius * radius - z * z).sqrt();
+        let radicand = radius * radius - z * z;
+        let radicand = if compiled_quirks {
+            radicand
+        } else {
+            cmax(radicand, 0.0)
+        };
+        let rz_max = radicand.sqrt();
         if rz_max.is_nan() && !exterior {
             continue;
         }
@@ -357,7 +369,7 @@ pub fn sphere(
         };
         let rz_min2 = rz_min * rz_min;
         let (rz_max2, nq) = if exterior {
-            (radius * radius - z * z, np)
+            (radicand, np)
         } else {
             (rz_max * rz_max, iround(rz_max / spacing)?)
         };
@@ -821,6 +833,12 @@ pub fn mesh_interior(vertices: &[Vec3], faces: &[[usize; 3]], spacing: f64) -> O
         (Vec3::splat(f64::MAX), Vec3::splat(-f64::MAX)),
         |(lo, hi), &v| (lo.min(v), hi.max(v)),
     );
+    // The loops accumulate `spacing`: it must advance the largest coordinate
+    // (the C++ loops never end otherwise).
+    let big = lo.norm_inf().max(hi.norm_inf());
+    if big + spacing == big {
+        return None;
+    }
     let count = |a: f64, b: f64| ((b - a) / spacing).ceil() + 1.0;
     let cells = count(lo.x, hi.x) * count(lo.y, hi.y) * count(lo.z, hi.z);
     let work = cells * faces.len().max(1) as f64;
@@ -1010,6 +1028,10 @@ pub fn cable(
     }
     let l = layers as i64;
     let mut out = Vec::new();
+    // A cross section without markers (one layer without its center) gives none.
+    if remove_center && layers == 1 {
+        return Some(out);
+    }
     for (id, s) in segments.iter().enumerate() {
         let (p0, p1) = (nodes[s.nodes[0]], nodes[s.nodes[1]]);
         let len = dot(p1 - p0, p1 - p0).sqrt();
@@ -1074,6 +1096,10 @@ pub fn shell(
         ShellPattern::Outward => (0, 2 * (l - 1), false),
     };
     let mut out = Vec::new();
+    // Centered with one layer and without its center has no levels.
+    if remove_center && m_start == 0 && m_end == 0 {
+        return Some(out);
+    }
     for (id, tri) in triangles.iter().enumerate() {
         if tri.nodes.iter().any(|&i| i >= nodes.len()) {
             return None;
@@ -1167,9 +1193,9 @@ mod tests {
 
     #[test]
     fn polar_shells_lie_on_their_radii() {
-        let polar = sphere(1.0, 1.0, 1, false, true).unwrap();
+        let polar = sphere(1.0, 1.0, 1, false, true, false).unwrap();
         assert!(polar.iter().all(|p| (p.norm() - 1.0).abs() < 1e-12));
-        let rings = sphere(1.0, 1.0, 2, true, true).unwrap();
+        let rings = sphere(1.0, 1.0, 2, true, true, false).unwrap();
         assert!(rings.iter().all(|p| {
             let r = p.norm();
             (r - 1.0).abs() < 1e-12 || (r - 2.0).abs() < 1e-12
@@ -1240,7 +1266,7 @@ mod tests {
         assert!(plate(1e15, 2.0, 1.0, 1).is_none());
         assert!(plate(10000.0, 10000.0, 1.0, 1).is_none());
         assert!(plate(0.4, 2.0, 1.0, 1).is_none());
-        assert!(sphere(1.0, f64::NAN, 2, false, true).is_none());
+        assert!(sphere(1.0, f64::NAN, 2, false, true, false).is_none());
         assert!(box_shell(SIZE, 1.0, 0, false).is_none());
         assert!(box_shell(Vec3::new(0.4, 1.0, 1.0), 1.0, 1, true).is_none());
         assert!(box_container(SIZE, [0, -2, 0], 1.0, 1).is_none());
@@ -1255,6 +1281,13 @@ mod tests {
             owns: [true; 2],
         };
         assert!(cable(&line, &[seg], false, CablePattern::Full, false, 0.1, 1).is_none());
-        assert!(sphere(1.0, 0.1, MAX_LAYERS + 1, false, true).is_none());
+        assert!(sphere(1.0, 0.1, MAX_LAYERS + 1, false, true, false).is_none());
+        // Coordinates that one spacing cannot advance would never end the scan.
+        let far = [
+            Vec3::splat(1e17),
+            Vec3::new(1e17, 1e17, 1e17 + 64.0),
+            Vec3::new(1e17 + 64.0, 1e17, 1e17),
+        ];
+        assert!(mesh_interior(&far, &[[0, 1, 2]], 1.0).is_none());
     }
 }

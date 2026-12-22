@@ -166,6 +166,8 @@ pub const MAX_SEARCH_MARKERS: usize = 1 << 20;
 pub const MAX_SEARCH_CELLS: usize = 1 << 22;
 /// Most neighbor-list entries of one neighbor search.
 pub const MAX_SEARCH_PAIRS: usize = 1 << 24;
+/// Most candidate distance tests of one neighbor search.
+pub const MAX_SEARCH_TESTS: usize = 1 << 28;
 
 /// The parameters of a neighbor search (SphCollisionSystem.cu).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -264,6 +266,11 @@ pub fn neighbor_search_within(
             && radius > 0.0
             && p.eps_min_dis.is_finite()
             && p.box_dims.is_finite())
+        // As DeriveDomainGridQuantities: a periodic axis needs 3 cells (with
+        // fewer, a wrapped cell is visited twice) and a cell is at least as
+        // long as the support radius (else neighbors are missed).
+        || (0..3).any(|k| g.periodic[k] && g.size[k] < 3)
+        || [g.cell.x, g.cell.y, g.cell.z].iter().any(|&c| c < radius * (1.0 - 1e-12))
     {
         return Err(SearchError::InvalidInput);
     }
@@ -313,6 +320,7 @@ pub fn neighbor_search_within(
     let squared = radius * radius;
     let mut start = Vec::with_capacity(n + 1);
     let mut list = Vec::new();
+    let mut tests = 0usize;
     for (index, &a) in sorted.iter().enumerate() {
         start.push(list.len() as u32);
         list.push(index as u32);
@@ -330,6 +338,10 @@ pub fn neighbor_search_within(
                         continue;
                     }
                     let hash = g.hash(c) as usize;
+                    tests += (cell_end[hash] - cell_start[hash]) as usize;
+                    if tests > MAX_SEARCH_TESTS {
+                        return Err(SearchError::InvalidInput);
+                    }
                     for j in cell_start[hash]..cell_end[hash] {
                         if j as usize == index {
                             counted = true;

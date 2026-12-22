@@ -40,7 +40,7 @@ function shape([, , kind, spacing, layers, ...a]) {
     else if (kind <= 7) Object.assign(options, { radius: a[0], height: a[1], polar: Boolean(a[2]) });
     else if (kind <= 9) Object.assign(options, { radius: a[0], tipRadius: a[1], height: a[2], polar: Boolean(a[3]) });
     else Object.assign(options, { innerRadius: a[0], radius: a[1], height: a[2], polar: Boolean(a[3]), layers: 1 });
-    return sph.bceShape(SHAPES[kind], options);
+    return sph.bceShape(SHAPES[kind], { ...options, compiledQuirks: true });
 }
 let counted = 0;
 for (const [id, c] of cases) {
@@ -59,7 +59,7 @@ for (const [id, c] of cases) {
     actual.forEach((a, i) => a.forEach((x, k) => close(x, c.points[i][k], `case ${id} marker ${i} value ${k}`)));
     counted += actual.length;
 }
-assert.equal(cases.size, 105);
+assert.equal(cases.size, 107);
 
 // Rejections leave the last result in place; the largest accepted cloud and one above the limit.
 const throws = f => assert.throws(f);
@@ -67,6 +67,10 @@ throws(() => sph.bceShape("plate", { size: [0.04, 1, 0], spacing: 0.1 }));
 throws(() => sph.bceShape("cone", { radius: 0.4, tipRadius: 0.5, height: 1, spacing: 0.1 }));
 throws(() => sph.bceShape("sphere", { radius: 0.5, spacing: 0.1, layers: 65 }));
 throws(() => sph.bceShape("cylinder", { radius: 100, height: 1, spacing: 0.001, polar: false }));
+// The Cartesian sphere of radius 0.457 keeps its poles by default and drops them as compiled.
+const poles = quirks => sph.bceShape("sphere", { radius: 0.457, spacing: 0.1, layers: 2, polar: false, compiledQuirks: quirks })
+    .filter(([x, y, z]) => x === 0 && y === 0 && Math.abs(z) > 0.457).length;
+assert.deepEqual([poles(false), poles(true)], [2, 0]);
 throws(() => sph.bceCable([[0, 0, 0], [0, 0, 0]], [{ nodes: [0, 1], owns: [true, true] }], { spacing: 0.1 }));
 throws(() => sph.bceShell([[0, 0, 0], [1, 0, 0]], [{ nodes: [0, 1, 2], ownsNode: [true, true, true], ownsEdge: [true, true, true] }], { spacing: 0.1 }));
 // A plate of (2 n + 1)^2 markers: n = 511 gives 1023^2 = 1046529 <= 2^20, n = 512 gives 1025^2 above it.

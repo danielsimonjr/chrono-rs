@@ -154,4 +154,53 @@ fn rejected_searches() {
         neighbor_search(&c.params, &c.position, &c.fluid[1..], &c.active),
         Err(SearchError::InvalidInput)
     );
+    // A support radius longer than a cell would miss neighbors.
+    let mut wide = c.params;
+    wide.h *= 1.5;
+    assert_eq!(
+        neighbor_search(&wide, &c.position, &c.fluid, &c.active),
+        Err(SearchError::InvalidInput)
+    );
+    // A periodic axis needs three cells; one cell still works without wrapping.
+    let point = [Vec3::splat(0.5)];
+    let grid = |n, periodic| SearchParams {
+        grid: Grid::new(Vec3::ZERO, Vec3::splat(1.0), [n, n, n], [periodic; 3]).unwrap(),
+        h: 0.5,
+        h_multiplier: 2.0,
+        eps_min_dis: 1e-8,
+        box_dims: Vec3::splat(n as f64),
+        compiled_quirks: false,
+    };
+    let search = |n, periodic| neighbor_search(&grid(n, periodic), &point, &[true], &[0]);
+    assert_eq!(search(2, true), Err(SearchError::InvalidInput));
+    assert!(search(3, true).is_ok() && search(1, false).is_ok());
+}
+
+/// The distance tests have a budget: markers piled into one cell test every pair.
+#[test]
+fn piled_markers_exhaust_the_test_budget() {
+    let p = SearchParams {
+        grid: Grid::new(Vec3::ZERO, Vec3::splat(1.0), [1, 1, 1], [false; 3]).unwrap(),
+        h: 1e-9,
+        h_multiplier: 2.0,
+        eps_min_dis: 1e-8,
+        box_dims: Vec3::splat(1.0),
+        compiled_quirks: false,
+    };
+    let n = (chrono_rs::sph::grid::MAX_SEARCH_TESTS as f64).sqrt() as usize + 2;
+    // Spread along x, no two are neighbors: only the test budget stops them.
+    let position: Vec<Vec3> = (0..n)
+        .map(|i| Vec3::new(i as f64 * 5e-5, 0.5, 0.5))
+        .collect();
+    let active: Vec<u32> = (0..n as u32).collect();
+    assert_eq!(
+        chrono_rs::sph::grid::neighbor_search_within(
+            &p,
+            &position,
+            &vec![false; n],
+            &active,
+            usize::MAX
+        ),
+        Err(SearchError::InvalidInput)
+    );
 }

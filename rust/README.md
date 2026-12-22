@@ -7262,17 +7262,21 @@ const fiber = sph.bceCable(nodes, [{ nodes: [0, 1], owns: [true, true] }], { spa
 // fiber[i] = { position, coords: [t, y, z], element }
 ```
 
-The generators repeat the upstream loops, so marker count and order match the C++ (`sph-bce` replays 105 clouds). A
+The generators repeat the upstream loops, so marker count and order match the C++ (`sph-bce` replays 107 clouds). A
 length shorter than half the spacing where the C++ divides by its division count is rejected (the C++ returns NaN
-markers). Where the C++ rounds to a NaN inside a loop (the top level of a Cartesian sphere when the adjusted spacing times
-its count exceeds the radius, a cone level without radial divisions), the compiled code emits nothing for that level and
-so does the port. One call returns at most 2^20 markers (2^19 for cables and shells).
+markers), and so is a mesh whose coordinates one spacing cannot advance (the C++ loops never end). On a Cartesian sphere
+whose adjusted spacing times its count rounds above the radius (radius 0.457, spacing 0.1), the C++ takes the root of a
+negative number at the pole level and loses both pole markers; the port keeps them, and `{ compiledQuirks: true }` drops
+them as compiled. A cone level without radial divisions is a single ring at the axis in both. One call returns at most
+2^20 markers (2^19 for cables and shells).
 
 `neighborSearch(markers, active, grid)` replays the neighbor search of SphCollisionSystem.cu: the cell hash of each active
 marker, a stable sort by cell, the cell ranges and the neighbor list of each sorted marker, itself first. The lists use
 sorted indices; `order` maps them back. The C++ code does not count a marker whose own cell lies more than one cell
 outside a non-periodic axis, yet writes it into its list, so the last entry spills into the next list; `{ compiledQuirks:
-true }` reproduces that, the default lists every marker with all its neighbors.
+true }` reproduces that, the default lists every marker with all its neighbors. As in the C++ grid setup, a periodic
+axis with fewer than 3 cells and a cell shorter than the support radius are rejected; one search runs at most 2^28
+distance tests.
 
 ### Fluid boundaries and rigid bodies
 

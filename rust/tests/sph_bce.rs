@@ -71,7 +71,7 @@ fn shape(h: &[f64]) -> Option<Vec<Vec3>> {
             layers,
         ),
         2 | 3 => bce::box_shell(vec3(a), spacing, layers, kind == 3),
-        4 | 5 => bce::sphere(a[0], spacing, layers, kind == 5, polar(a[1])),
+        4 | 5 => bce::sphere(a[0], spacing, layers, kind == 5, polar(a[1]), true),
         6 | 7 => bce::cylinder(a[0], a[1], spacing, layers, kind == 7, polar(a[2])),
         8 | 9 => bce::cone(a[0], a[1], a[2], spacing, layers, kind == 9, polar(a[3])),
         10 => bce::annulus(a[0], a[1], a[2], spacing, polar(a[3])),
@@ -150,7 +150,7 @@ fn bce_markers_match_the_upstream_generators() {
         };
         compare(id, &actual, &c.points);
     }
-    assert_eq!(seen, [60, 2, 19, 24]);
+    assert_eq!(seen, [62, 2, 19, 24]);
     println!("largest relative error {:e}", REPLAY.largest());
 }
 
@@ -160,7 +160,7 @@ fn rejected_requests() {
     assert!(bce::cylinder(0.4, 0.04, 0.1, 2, true, true).is_none());
     assert!(bce::cone(0.4, 0.5, 1.0, 0.1, 1, false, true).is_none());
     assert!(bce::annulus(0.3, 0.32, 1.0, 0.1, true).is_none());
-    assert!(bce::sphere(0.5, 0.1, 0, false, true).is_none());
+    assert!(bce::sphere(0.5, 0.1, 0, false, true, false).is_none());
     // Scans above the candidate limit fail before their loops.
     assert!(bce::cylinder(100.0, 1.0, 0.001, 1, false, false).is_none());
     assert!(bce::cone(10.0, 0.0, 10.0, 0.001, 1, true, false).is_none());
@@ -185,16 +185,45 @@ fn rejected_requests() {
     .is_none());
 }
 
-/// Analytic properties that the replay alone would not show: a Cartesian sphere keeps its pole
-/// level only when the adjusted spacing times its count does not round above the radius.
+/// A Cartesian sphere keeps both pole markers by default; the compiled code loses them where
+/// n (radius / n) rounds above the radius (0.457 with spacing 0.1), and only there.
 #[test]
 fn sphere_poles_follow_the_rounding() {
     for (radius, spacing) in [(0.3_f64, 0.1_f64), (0.457, 0.1)] {
         let n = (radius / spacing).round();
         let top = n * (radius / n);
-        let pole = Vec3::new(0.0, 0.0, top);
-        let p = bce::sphere(radius, spacing, 2, false, false).unwrap();
-        assert_eq!(p.contains(&pole), top <= radius, "radius {radius}");
         assert_eq!(top > radius, radius == 0.457);
+        let poles = |quirks| {
+            let p = bce::sphere(radius, spacing, 2, false, false, quirks).unwrap();
+            [top, -top].map(|z| p.contains(&Vec3::new(0.0, 0.0, z)))
+        };
+        assert_eq!(poles(false), [true, true], "radius {radius}");
+        assert_eq!(poles(true), [top <= radius; 2], "radius {radius}");
     }
+}
+
+#[test]
+fn empty_cross_sections_return_at_once() {
+    let nodes = [
+        Vec3::ZERO,
+        Vec3::new(1e3, 0.0, 0.0),
+        Vec3::new(0.0, 1e3, 0.0),
+    ];
+    let seg = CableSegment {
+        nodes: [0, 1],
+        owns: [true; 2],
+    };
+    assert_eq!(
+        bce::cable(&nodes, &[seg], false, CablePattern::Full, true, 1e-6, 1),
+        Some(Vec::new())
+    );
+    let tri = ShellTriangle {
+        nodes: [0, 1, 2],
+        owns_node: [true; 3],
+        owns_edge: [true; 3],
+    };
+    assert_eq!(
+        bce::shell(&nodes, &[tri], ShellPattern::Centered, true, 1e-6, 1),
+        Some(Vec::new())
+    );
 }

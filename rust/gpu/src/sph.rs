@@ -199,7 +199,9 @@ impl Sph {
 /// # Precision
 ///
 /// Every result is a weighted mean over the fluid neighbors. Its f32 error
-/// is some 10 roundings of the weighted mean of the magnitudes of the terms
+/// stays within 32 roundings of the mean of the magnitudes of the terms,
+/// each weighted with w + W(0) rather than w because a kernel value near the
+/// edge of the support has an error of a few roundings of W(0)
 /// (`tests/sph_boundary.rs` states the bound), plus the rounding of the
 /// inputs to f32.
 #[derive(Debug)]
