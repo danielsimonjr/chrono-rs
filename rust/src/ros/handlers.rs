@@ -381,8 +381,10 @@ pub struct GpsHandler {
     reading: Reading,
 }
 
-/// `sensor_msgs/NavSatFix.COVARIANCE_TYPE_APPROXIMATED`
-const COVARIANCE_TYPE_APPROXIMATED: u64 = 1;
+/// The value that ChROSGPSHandler.cpp (line 37) writes for "approximated". The ROS 2
+/// definition of NavSatFix gives APPROXIMATED the value 1 and DIAGONAL_KNOWN the value 2,
+/// so the C++ handler publishes "diagonal known". The port keeps the C++ value.
+const COVARIANCE_TYPE_APPROXIMATED: u64 = 2;
 
 impl GpsHandler {
     /// `reference` is the GPS reference point of the sensor, as ChGPSUtils uses it.

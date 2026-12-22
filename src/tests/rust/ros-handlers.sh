@@ -229,7 +229,8 @@ int main(int argc, char** argv) {
             m.SetDouble("longitude", fixes[k][1]);
             m.SetDouble("altitude", fixes[k][2]);
             m.SetBlobCopy("position_covariance", c.data(), 9);
-            m.SetUInt("position_covariance_type", 1);
+            // ChROSGPSHandler.cpp:37 writes 2 for "approximated"; the ROS 2 definition says 1.
+            m.SetUInt("position_covariance_type", 2);
             emit("gps", m);
         }
     }

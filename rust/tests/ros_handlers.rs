@@ -268,7 +268,7 @@ fn cpp_messages_decode_to_the_set_values() {
     );
     assert_eq!(cloud.bool("is_dense"), Some(true));
     let gps = from("gps", "sensor_msgs/msg/NavSatFix", 2);
-    assert_eq!(gps.u64("position_covariance_type"), Some(1));
+    assert_eq!(gps.u64("position_covariance_type"), Some(2));
     assert_eq!(gps.count("position_covariance"), Some(9));
     // Truncated input never decodes.
     let bytes: Vec<u8> = (0..c["tf"][0].len())

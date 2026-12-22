@@ -77,9 +77,18 @@ impl AgentKey {
     /// AgentKey::GetUniqueID, the Szudzik pairing of the two ids. The C++
     /// overflows silently for large ids. This returns `None` instead.
     pub fn unique_id(&self) -> Option<i32> {
+        i32::try_from(self.pairing()).ok()
+    }
+
+    /// The pairing of `unique_id` without the 32-bit limit. The C++ maps of
+    /// agents are ordered by the unique id.
+    pub(crate) fn pairing(&self) -> i64 {
         let (n, a) = (i64::from(self.node), i64::from(self.agent));
-        let id = if n >= a { n * n + n + a } else { a * a + n };
-        i32::try_from(id).ok()
+        if n >= a {
+            n * n + n + a
+        } else {
+            a * a + n
+        }
     }
 
     /// AgentKey::GetKeyString.
