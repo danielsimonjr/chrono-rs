@@ -1,0 +1,22 @@
+name	line	rust	js	evidence
+class ChApi ChLineBSpline	30	rust/src/line_spline.rs LineBSpline	createLineBSpline	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs + rust/tests/core_line.rs
+ChLineBSpline()	33	rust/src/line_spline.rs LineBSpline::default	createLineBSpline(source)	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs — Linear from (-1,0,0) to (1,0,0).
+ChLineBSpline(order,points,knots)	37	rust/src/line_spline.rs LineBSpline::new	createLineBSpline	rust/tests/core_line.rs + rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs — Invalid sizes, unordered knots and zero-width supports are rejected instead of thrown.
+ChLineBSpline(source)	42	rust/src/line_spline.rs LineBSpline::Clone	missing — One curve per Wasm instance	rust/tests/core_line_spline.rs
+~ChLineBSpline()	43	missing — Rust lifetime	missing — JS lifetime	missing — Destructor plumbing; not needed.
+Clone	46	rust/src/line_spline.rs LineBSpline::Clone	missing — One curve per Wasm instance	rust/tests/core_line_spline.rs
+GetComplexity	48	rust/src/line_spline.rs Line::complexity	layout().complexity	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs — The control count, including repeated closing controls.
+Evaluate	51	rust/src/line_spline.rs LineBSpline::evaluate	evaluate	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs + rust/tests/core_line.rs — Extrapolates outside [0,1]; closed curves take the signed fmod.
+GetTangent	54	rust/src/line_spline.rs LineBSpline::tangent	tangent	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs + rust/tests/core_line.rs — dP/du in knot coordinates.
+ComputeUfromKnotU	61	rust/src/bspline.rs Basis::u_from_knot	uFromKnot	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs — Unclamped.
+ComputeKnotUfromU	66	rust/src/bspline.rs Basis::knot_from_u	knotFromU	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs — Unclamped.
+Points	69	rust/src/line_spline.rs LineBSpline::points	layout().pointCount	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs — Read-only; edits rebuild the curve with LineBSpline::new.
+Knots	72	rust/src/bspline.rs Basis::knots	layout().knots	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs — Read-only; edits rebuild the curve.
+GetOrder	75	rust/src/bspline.rs Basis::degree	layout().degree	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs
+Setup	79	rust/src/line_spline.rs LineBSpline::new	createLineBSpline	rust/tests/core_line.rs — Setup on an existing curve is a new value.
+SetClosed	89	rust/src/line_spline.rs LineBSpline::set_closed	setClosed	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs — Appends or drops degree controls and resets uniform knots, as C++.
+ArchiveOut	92	missing — No curve archive	missing — No curve archive	missing — The curve is rebuilt from degree, points and knots.
+ArchiveIn	95	missing — No curve archive	missing — No curve archive	missing — The curve is rebuilt from degree, points and knots.
+m_points	98	rust/src/line_spline.rs LineBSpline::points	layout().pointCount	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs
+m_knots	99	rust/src/bspline.rs Basis::knots	layout().knots	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs
+m_p	100	rust/src/bspline.rs Basis::degree	layout().degree	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs

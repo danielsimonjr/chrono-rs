@@ -1,0 +1,26 @@
+name	line	rust	js	evidence
+class ChApi ChBox	28	rust/src/geometry.rs Cuboid	solidProperties({type: "box"})	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+ChBox()	30	missing — Zero lengths are rejected	missing — Zero lengths are rejected	missing — The C++ default has zero half-lengths and no valid mass properties.
+ChBox(lengths)	31	rust/src/geometry.rs Cuboid::new	solidProperties lengths	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Full side lengths; non-positive rejected.
+ChBox(length_x,length_y,length_z)	32	rust/src/geometry.rs Cuboid::new	solidProperties lengths	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+ChBox(source)	33	rust/src/geometry.rs Cuboid::Copy	solidProperties	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Value copy.
+Clone	36	rust/src/geometry.rs Cuboid::Clone	solidProperties	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+GetType	39	missing — Static type	missing — type string	missing — Not needed: the Rust type names the shape.
+GetVolume	42	rust/src/geometry.rs Cuboid::volume	solidProperties.volume	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+GetGyration	45	rust/src/geometry.rs Cuboid::gyration	solidProperties.gyration	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Diagonal; the replay checks the zero off-diagonal sum.
+GetGyrationXX	48	rust/src/geometry.rs Cuboid::gyration	solidProperties.gyration	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+GetBoundingBox	51	rust/src/geometry.rs Cuboid::bounds	solidProperties.bounds	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+GetBoundingSphereRadius	54	rust/src/geometry.rs Cuboid::bounding_radius	solidProperties.boundingRadius	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+Barycenter	57	rust/src/geometry.rs Cuboid::bounds().center	solidProperties.bounds	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — The local origin.
+Evaluate	60	rust/src/geometry.rs Cuboid::evaluate	solidProperties.point	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Defect: ChBox.cpp:33 scales (ChRoundedBox.cpp:35 uses the full lengths) by the half-lengths, covering half of each side (Evaluate(1,1,1) of a 1x2x3 box gives (0.25,0.5,0.75)). Default maps corner to corner; compiled_quirks gives C++.
+GetHalflengths	63	rust/src/geometry.rs Cuboid::lengths	solidProperties.bounds.max	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Half of the lengths, the bounds maximum.
+GetLengths	66	rust/src/geometry.rs Cuboid::lengths	solidProperties lengths	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+SetLengths	69	rust/src/geometry.rs Cuboid::new	solidProperties lengths	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Immutable values; set by constructing.
+ArchiveOut	72	missing — No box archive	missing — No box archive	missing — Rebuilt from its lengths.
+ArchiveIn	75	missing — No box archive	missing — No box archive	missing — Rebuilt from its lengths.
+CalcVolume	78	rust/src/geometry.rs Cuboid::volume	solidProperties.volume	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+CalcGyration	81	rust/src/geometry.rs Cuboid::gyration	solidProperties.gyration	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+CalcGyrationXX	84	rust/src/geometry.rs Cuboid::gyration	solidProperties.gyration	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+CalcBoundingBox	87	rust/src/geometry.rs Cuboid::bounds	solidProperties.bounds	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+CalcBoundingSphereRadius	90	rust/src/geometry.rs Cuboid::bounding_radius	solidProperties.boundingRadius	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+hlen	92	rust/src/geometry.rs Cuboid::lengths	solidProperties lengths	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Stored as full lengths.

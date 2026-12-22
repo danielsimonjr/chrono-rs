@@ -16,7 +16,8 @@ const pieces = [
 const near = (a, b, tol = 1e-13) => assert.ok(Math.abs(a - b) < tol, `${a} vs ${b}`);
 let index = 0;
 for (const closed of [false, true]) {
-    const path = await createLinePath(module, { pieces, closed });
+    // The reference uses the compiled ChLineArc::Length and closing gap.
+    const path = await createLinePath(module, { pieces, closed, compiledQuirks: true });
     for (const scaled of [false, true]) {
         if (scaled) path.setDuration(1);
         for (let i = 0; i < 15; i++) {

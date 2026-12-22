@@ -28,9 +28,9 @@ use crate::{
     shaft::checkpoint::Train,
     wheel::FialaTire,
     wheeled::{
-        Axle, MultiAxleAssembly, MultiAxleSpec, ShaftVehicleSpec, SimpleDrive, SimpleVehicleSpec,
-        Steering, TrailerSpec, VehicleAssembly, VehicleSpec, WalkingBeamSpec, WheelBrake, XwdDrive,
-        XwdVehicleSpec,
+        Axle, BalancerSpec, MultiAxleAssembly, MultiAxleSpec, ShaftVehicleSpec, SimpleDrive,
+        SimpleVehicleSpec, Steering, TrailerSpec, VehicleAssembly, VehicleSpec, WalkingBeamSpec,
+        WheelBrake, XwdDrive, XwdVehicleSpec,
     },
 };
 use std::collections::BTreeMap;
@@ -446,6 +446,159 @@ pub extern "C" fn multi_axle_vehicle_add(
         |world, train, couplings, spin| spec.install(world, train, couplings, frame, speed, spin),
         |data, vehicle| write_multi_vehicle(data, vehicle, save_driveline),
     )
+}
+
+/// Place a ChBalancer on its own: INPUT holds the chassis JSON, a NUL and the
+/// Balancer JSON. The chassis reference pose, forward speed and the balancer
+/// location in chassis axes are arguments. DATA receives, for the left and
+/// then the right beam, position, rotation (w, x, y, z), velocity, angular
+/// velocity, mass, inertia, hinge point, hinge axis and the pitch limits:
+/// 25 numbers each. Returns 50, or 0 for invalid input.
+#[allow(clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn balancer_place(
+    x: f64,
+    y: f64,
+    z: f64,
+    qw: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+    speed: f64,
+    lx: f64,
+    ly: f64,
+    lz: f64,
+    compiled_quirks: bool,
+) -> usize {
+    let placed = INPUT.with_borrow(|bytes| {
+        let text = std::str::from_utf8(bytes).ok()?;
+        let (chassis, balancer) = text.split_once('\0')?;
+        let spec = BalancerSpec::from_json(balancer)?;
+        let mut world = System::default();
+        let rotation = Quat::new(qw, qx, qy, qz);
+        if (rotation.norm() - 1.).abs() > 1e-9 || !rotation.is_finite() {
+            return None;
+        }
+        let frame = Frame::new(Vec3::new(x, y, z), rotation);
+        let chassis = crate::chassis::ChassisSpec::from_json(chassis)?
+            .install(&mut world, frame, speed, false)?;
+        let placed =
+            spec.install_with(&mut world, chassis, Vec3::new(lx, ly, lz), compiled_quirks)?;
+        let mut out = Vec::with_capacity(50);
+        for side in 0..2 {
+            let beam = world.body(placed.beams[side])?;
+            let crate::joints::Joint::Anchored {
+                local_a,
+                rotation: crate::joints::Rotation::Hinge { axis_a, .. },
+                ..
+            } = world.joints[placed.hinges[side]]
+            else {
+                return None;
+            };
+            let (q, pivot, axis) = (
+                beam.orientation,
+                beam.point_to_world(local_a),
+                beam.direction_to_world(axis_a),
+            );
+            let p = beam.position;
+            out.extend([p.x, p.y, p.z]);
+            out.extend([q.w, q.x, q.y, q.z]);
+            for v in [beam.velocity, beam.angular_velocity] {
+                out.extend([v.x, v.y, v.z]);
+            }
+            out.extend([beam.mass(), beam.inertia.x, beam.inertia.y, beam.inertia.z]);
+            for v in [pivot, axis] {
+                out.extend([v.x, v.y, v.z]);
+            }
+            out.extend([-spec.maximum_pitch, spec.maximum_pitch]);
+        }
+        Some(out)
+    });
+    let Some(out) = placed else { return 0 };
+    DATA.with_borrow_mut(|v| {
+        *v = out;
+        v.len()
+    })
+}
+
+/// Largest step count of [balancer_swing].
+const MAX_SWING_STEPS: u32 = 4096;
+
+/// Swing the left beam of a ChBalancer into its pitch stop: INPUT holds the
+/// chassis JSON, a NUL and the Balancer JSON, as for [balancer_place]. The
+/// chassis is fixed at the given reference pose, the left beam starts with
+/// pitch rate `rate` (rad/s) about the chassis Y axis, and the system takes
+/// `steps` NSC steps of `dt` seconds under gravity -9.81 m/s² along Z, with
+/// 100 PSOR iterations and a recovery speed of 0.6 m/s, as ChSystemNSC with
+/// these settings. DATA receives per step the beam rotation (w, x, y, z),
+/// angular velocity and position: 10 numbers. Returns their count, or 0 for
+/// invalid input or more than 4096 steps.
+#[allow(clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn balancer_swing(
+    x: f64,
+    y: f64,
+    z: f64,
+    qw: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+    lx: f64,
+    ly: f64,
+    lz: f64,
+    compiled_quirks: bool,
+    rate: f64,
+    steps: u32,
+    dt: f64,
+) -> usize {
+    use crate::{joints::Solver, physics::Nsc, solver::ChronoPsor};
+    if steps == 0 || steps > MAX_SWING_STEPS || !rate.is_finite() || !(dt > 0. && dt.is_finite()) {
+        return 0;
+    }
+    let rows = INPUT.with_borrow(|bytes| {
+        let text = std::str::from_utf8(bytes).ok()?;
+        let (chassis, balancer) = text.split_once('\0')?;
+        let spec = BalancerSpec::from_json(balancer)?;
+        let rotation = Quat::new(qw, qx, qy, qz);
+        if (rotation.norm() - 1.).abs() > 1e-9 || !rotation.is_finite() {
+            return None;
+        }
+        let mut world = System::new(Vec3::new(0., 0., -9.81));
+        world.set_nsc(Some(Nsc::default())).then_some(())?;
+        world.joint_solver = Solver::ChronoPsor;
+        world
+            .set_chrono_psor_settings(ChronoPsor {
+                max_iterations: 100,
+                ..Default::default()
+            })
+            .then_some(())?;
+        world
+            .set_max_penetration_recovery_speed(Some(0.6))
+            .then_some(())?;
+        let chassis = crate::chassis::ChassisSpec::from_json(chassis)?.install(
+            &mut world,
+            Frame::new(Vec3::new(x, y, z), rotation),
+            0.,
+            true,
+        )?;
+        let placed =
+            spec.install_with(&mut world, chassis, Vec3::new(lx, ly, lz), compiled_quirks)?;
+        let beam = placed.beams[0];
+        world.body_mut(beam)?.angular_velocity = rotation.rotate(Vec3::Y) * rate;
+        let mut out = Vec::with_capacity(10 * steps as usize);
+        for _ in 0..steps {
+            world.step(dt).ok()?;
+            let b = world.body(beam)?;
+            let (q, w, p) = (b.orientation, b.angular_velocity, b.position);
+            out.extend([q.w, q.x, q.y, q.z, w.x, w.y, w.z, p.x, p.y, p.z]);
+        }
+        Some(out)
+    });
+    let Some(rows) = rows else { return 0 };
+    DATA.with_borrow_mut(|v| {
+        *v = rows;
+        v.len()
+    })
 }
 
 /// Same as multi_axle_vehicle_add, with 31 values before the driven indices:

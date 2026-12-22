@@ -24,6 +24,7 @@ pub struct Nurbs {
     basis: Basis,
     points: Vec<Vec3>,
     weights: Vec<f64>,
+    closed: bool,
 }
 
 impl Nurbs {
@@ -51,7 +52,15 @@ impl Nurbs {
             basis,
             points,
             weights,
+            closed: false,
         })
+    }
+
+    /// ChLineNurbs::SetClosed, inherited from ChLine: the controls and knots
+    /// stay as they are. Only the projection wrap and the sampled length use
+    /// the flag.
+    pub fn set_closed(&mut self, closed: bool) {
+        self.closed = closed;
     }
 
     fn knot(&self, t: f64) -> Option<f64> {
@@ -63,6 +72,16 @@ impl Nurbs {
                 (start + t * (end - start)).clamp(start, end)
             }
         })
+    }
+
+    /// Knot vector in knot coordinates.
+    pub fn knots(&self) -> &[f64] {
+        self.basis.knots()
+    }
+
+    /// Knot coordinates of the normalized parameters 0 and 1.
+    pub fn domain(&self) -> [f64; 2] {
+        self.basis.domain()
     }
 
     /// World position at a normalized parameter, including both endpoints.
@@ -246,6 +265,13 @@ impl crate::line_spline::Line for Nurbs {
         self.points.len()
     }
     fn is_closed(&self) -> bool {
-        false
+        self.closed
+    }
+}
+
+/// ChLineNurbs(): a linear segment from (-1,0,0) to (1,0,0) with unit weights.
+impl Default for Nurbs {
+    fn default() -> Self {
+        Self::new(1, vec![-Vec3::X, Vec3::X], None, None).expect("valid default NURBS")
     }
 }

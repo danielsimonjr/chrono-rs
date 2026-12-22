@@ -1,8 +1,8 @@
 //! `ChAIDriver`: pedals from a commanded longitudinal acceleration, steering
 //! from the wheel angles that an autonomy stack reports.
 
-use super::{DriverInputs, Pid};
-use crate::{functions::Interpolator, kinematics::MovingFrame, math::Vec3, vehicle_json::Object};
+use super::{DriverInputs, SpeedController};
+use crate::{functions::Interpolator, kinematics::MovingFrame, vehicle_json::Object};
 
 /// Longitudinal acceleration in m/s², wheel angles in radians, speeds in m/s
 /// and times in seconds.
@@ -14,8 +14,7 @@ use crate::{functions::Interpolator, kinematics::MovingFrame, math::Vec3, vehicl
 /// exceeds the threshold, and brakes otherwise.
 #[derive(Clone, Debug)]
 pub struct AiDriver {
-    gains: [f64; 3],
-    pid: Pid,
+    pid: SpeedController,
     target_speed: f64,
     last_time: f64,
     last_speed: f64,
@@ -29,9 +28,8 @@ pub struct AiDriver {
 impl AiDriver {
     /// Speed PID gains in P, I, D order. Chrono starts with zero gains.
     pub fn new(gains: [f64; 3]) -> Option<Self> {
-        gains.into_iter().all(f64::is_finite).then_some(Self {
-            gains,
-            pid: Pid::default(),
+        Some(Self {
+            pid: SpeedController::new(gains)?,
             target_speed: 0.,
             last_time: 0.,
             last_speed: 0.,
@@ -82,12 +80,7 @@ impl AiDriver {
     }
 
     pub fn set_speed_controller_gains(&mut self, kp: f64, ki: f64, kd: f64) -> bool {
-        let gains = [kp, ki, kd];
-        if !gains.into_iter().all(f64::is_finite) {
-            return false;
-        }
-        self.gains = gains;
-        true
+        self.pid.set_gains(kp, ki, kd)
     }
 
     pub fn set_throttle_threshold(&mut self, threshold: f64) -> bool {
@@ -104,7 +97,7 @@ impl AiDriver {
 
     /// Clear the speed PID history.
     pub fn reset(&mut self) {
-        self.pid = Pid::default();
+        self.pid.clear();
     }
 
     /// Update the target speed and the steering. `steering` receives the front
@@ -148,11 +141,11 @@ impl AiDriver {
         if !reference.is_finite() || !step.is_finite() || step <= 0. {
             return None;
         }
-        let speed = reference
-            .velocity
-            .dot(reference.frame.rotation.normalized().rotate(Vec3::X));
-        let mut pid = self.pid;
-        let out = pid.advance(self.target_speed - speed, step, self.gains)?;
+        // The time only labels data collection, which this driver keeps off.
+        let mut pid = self.pid.clone();
+        let out = pid
+            .advance(&reference, self.target_speed, self.last_time, step)?
+            .clamp(-1., 1.);
         if out > 0. {
             (self.brake, self.throttle) = (0., out);
         } else if self.throttle > self.throttle_threshold {
@@ -177,6 +170,7 @@ impl AiDriver {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
 
     fn moving(speed: f64) -> MovingFrame {
         MovingFrame {

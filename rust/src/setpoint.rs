@@ -83,6 +83,11 @@ pub enum SetpointMode {
 /// Shared sample history for position and rotation.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MotionSetpoint<T> {
+    /// Position only: sample the position as the compiled
+    /// `ChFunctionPositionSetpoint::GetPos`, `P + V ds + A ds²`. By default the position
+    /// is `P + V ds + A ds² / 2`, whose derivatives are the velocity `V + A ds` and the
+    /// acceleration `A` that GetLinVel and GetLinAcc return. A reset keeps the option.
+    pub compiled_quirks: bool,
     mode: SetpointMode,
     time: f64,
     value: T,
@@ -107,6 +112,7 @@ impl<T: Copy + Default> MotionSetpoint<T> {
             return false;
         }
         *self = Self {
+            compiled_quirks: self.compiled_quirks,
             mode: self.mode,
             time: s,
             ..Self::default()
@@ -136,6 +142,7 @@ impl<T: Copy + Default> MotionSetpoint<T> {
         Self {
             time: s,
             value,
+            compiled_quirks: self.compiled_quirks,
             mode: self.mode,
             previous,
             ..Self::default()
@@ -184,8 +191,9 @@ impl PositionSetpoint {
         value.is_finite() && self.override_with(value, velocity, acceleration)
     }
 
-    /// Returns position, velocity and acceleration. As in GetPos, the
-    /// quadratic term uses the full acceleration times the squared interval.
+    /// Returns position (m), velocity (m/s) and acceleration (m/s²) at s. The quadratic
+    /// term is `A ds² / 2`, or `A ds²` with [`MotionSetpoint::compiled_quirks`] as the
+    /// C++ GetPos writes it (`ChFunctionPositionSetpoint.cpp`, GetPos).
     pub fn sample(&self, s: f64) -> Option<(Vec3, Vec3, Vec3)> {
         if !s.is_finite() {
             return None;
@@ -196,7 +204,8 @@ impl PositionSetpoint {
         if self.mode != SetpointMode::Override {
             let dt = s - self.time;
             p += v * dt;
-            p += a * (dt * dt);
+            let half = if self.compiled_quirks { 1. } else { 0.5 };
+            p += a * (half * (dt * dt));
             v += a * dt;
         }
         (p.is_finite() && v.is_finite()).then_some((p, v, a))

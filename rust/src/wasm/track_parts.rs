@@ -152,6 +152,179 @@ pub extern "C" fn track_rig_road() -> usize {
     publish(out)
 }
 
+/// The largest sum of the repeat counts of one [track_rig_interactive] call.
+const RIG_REPEAT_LIMIT: f64 = (1 << 24) as f64;
+
+/// Run a track test rig interactive driver through a script of key actions. The
+/// numbers are the post count, the delay, 1 for the info message of the C++ code
+/// ([track::TestRigInteractiveDriver::compiled_quirks]) or 0, and then one triple
+/// of action, repeat count and argument per run. The actions are 0 next post,
+/// 1 previous post, 2 increase post, 3 decrease post, 4 increase throttle, 5
+/// decrease throttle, 6 synchronize at the argument time, 7 set the displacement
+/// step and 8 set the throttle step. Return, after each run, the time, the started
+/// and ended flags, the throttle, the active post, its displacement, the post that
+/// the info message names, and the displacement and speed of each post; no numbers
+/// when an input is rejected, when the output would pass 2^22 numbers or when the
+/// repeat counts add up to more than 2^24.
+#[no_mangle]
+pub extern "C" fn track_rig_interactive() -> usize {
+    let input = DATA.with_borrow(|data| data.clone());
+    let [posts, delay, quirks, script @ ..] = input.as_slice() else {
+        return 0;
+    };
+    if !(1. ..=1e6).contains(posts) || posts.fract() != 0. || script.len() % 3 != 0 {
+        return 0;
+    }
+    let Some(mut driver) = track::TestRigInteractiveDriver::new(*posts as usize, *delay) else {
+        return 0;
+    };
+    driver.compiled_quirks = *quirks != 0.;
+    // Bound the output (32 MiB) and the total repeat count of one call.
+    let runs = script.as_chunks::<3>().0;
+    let width = 7 + 2 * *posts as usize;
+    let repeats: f64 = runs.iter().map(|&[_, count, _]| count.abs()).sum();
+    if width.saturating_mul(runs.len()) > 1 << 22 || repeats.is_nan() || repeats > RIG_REPEAT_LIMIT
+    {
+        return 0;
+    }
+    let mut out = Vec::with_capacity(width * runs.len());
+    for &[op, count, arg] in runs {
+        if !(0. ..=1e6).contains(&count) || count.fract() != 0. || op.fract() != 0. {
+            return 0;
+        }
+        for _ in 0..count as usize {
+            let done = match op as i64 {
+                0 => {
+                    driver.next_post();
+                    true
+                }
+                1 => {
+                    driver.previous_post();
+                    true
+                }
+                2 => {
+                    driver.increase_post();
+                    true
+                }
+                3 => {
+                    driver.decrease_post();
+                    true
+                }
+                4 => {
+                    driver.increase_throttle();
+                    true
+                }
+                5 => {
+                    driver.decrease_throttle();
+                    true
+                }
+                6 => driver.synchronize(arg).is_some(),
+                7 => driver.set_displacement_delta(arg).is_some(),
+                8 => driver.set_throttle_delta(arg).is_some(),
+                _ => false,
+            };
+            if !done {
+                return 0;
+            }
+        }
+        let inputs = driver.inputs();
+        let message = driver.info_message();
+        let named = message
+            .rsplit(' ')
+            .next()
+            .and_then(|n| n.parse::<f64>().ok());
+        out.extend([
+            inputs.time,
+            f64::from(inputs.started(driver.delay())),
+            f64::from(inputs.ended),
+            inputs.throttle,
+            driver.current_post() as f64,
+            driver.post(),
+            named.unwrap_or(f64::NAN),
+        ]);
+        out.extend(&inputs.displacement);
+        out.extend(&inputs.speed);
+    }
+    publish(out)
+}
+
+/// Build a track test rig on a track assembly file and run its input stage. The
+/// text input is the assembly file followed by pairs of file name and file text,
+/// all separated by NUL, as for [track_assembly]. The numbers are 1 with the track
+/// shoes or 0, 1 for the inputs of the C++ code during the delay
+/// ([track::TrackTestRig::compiled_quirks]) or 0, the ride height, the displacement
+/// limit, the delay, the maximum torque, and then per step the time, the throttle,
+/// the displacement and the speed of each post given by the driver before its
+/// synchronization. Return the displacement offset, the ride height, the post
+/// radius, the post count, per post its position xyz and driver location, and then
+/// per step the throttle input, the axle load, and per post the displacement input,
+/// the setpoint and the setpoint rate.
+#[no_mangle]
+pub extern "C" fn track_test_rig() -> usize {
+    let input = DATA.with_borrow(|data| data.clone());
+    let [track, quirks, ride, limit, delay, torque, steps @ ..] = input.as_slice() else {
+        return 0;
+    };
+    let parts = parse(|text| {
+        let mut fields = text.split('\0');
+        let description = track::TrackAssemblyDescription::from_json(fields.next()?)?;
+        let rest: Vec<&str> = fields.collect();
+        let (pairs, odd) = rest.as_chunks::<2>();
+        let files: BTreeMap<&str, &str> = pairs.iter().map(|&[name, text]| (name, text)).collect();
+        if !odd.is_empty() || files.len() != pairs.len() {
+            return None;
+        }
+        description.load(|name| files.get(name).map(|&text| text.to_owned()))
+    });
+    let rig = parts.and_then(|parts| {
+        let mut rig = track::TrackTestRig::new(&parts, *track != 0.)?;
+        rig.compiled_quirks = *quirks != 0.;
+        rig.set_initial_ride_height(*ride)?;
+        rig.set_displacement_limit(*limit)?;
+        rig.set_displacement_delay(*delay)?;
+        rig.set_max_torque(*torque)?;
+        Some(rig)
+    });
+    let Some(rig) = rig else {
+        return 0;
+    };
+    let n = rig.posts().len();
+    let width = 2 + 2 * n;
+    if steps.len() % width != 0 {
+        return 0;
+    }
+    let mut out = vec![
+        rig.displacement_offset(),
+        rig.ride_height(),
+        rig.post_radius(),
+        n as f64,
+    ];
+    for (p, l) in rig.posts().iter().zip(rig.driver_locations()) {
+        out.extend([p.x, p.y, p.z, *l]);
+    }
+    for step in steps.chunks(width) {
+        let inputs = track::RigInputs {
+            displacement: step[2..2 + n].to_vec(),
+            speed: step[2 + n..].to_vec(),
+            throttle: step[1],
+            time: step[0],
+            ended: false,
+        };
+        let Some(command) = rig.advance(step[0], &inputs) else {
+            return 0;
+        };
+        out.extend([command.throttle, command.axle_load]);
+        for i in 0..n {
+            out.extend([
+                command.displacement[i],
+                command.setpoint[i],
+                command.setpoint_speed[i],
+            ]);
+        }
+    }
+    publish(out)
+}
+
 /// Read a Chrono TrackBrakeSimple or TrackBrakeShafts file. Return the numbers of
 /// [track::TrackBrake::to_numbers].
 #[no_mangle]
@@ -177,4 +350,48 @@ pub extern "C" fn track_assembly() -> usize {
         description.load(|name| files.get(name).map(|&text| text.to_owned()))
     });
     parts.map_or(0, |parts| publish(parts.to_numbers()))
+}
+
+/// Read a Chrono TrackedVehicle file and every part file that it names, and place
+/// the vehicle. The text input is the vehicle file followed by pairs of file name
+/// and file text, all separated by NUL, as for [track_assembly]. The numbers are
+/// the chassis reference frame: position xyz and rotation e0 e1 e2 e3. Return the
+/// left and right offsets, the chassis mass, the numbers of
+/// [track::TrackDriveline::to_numbers], and per side the shoe count and the world
+/// positions of the sprocket gear and of the idler wheel.
+#[no_mangle]
+pub extern "C" fn track_vehicle() -> usize {
+    let pose = DATA.with_borrow(|data| data.clone());
+    let &[x, y, z, e0, e1, e2, e3] = pose.as_slice() else {
+        return 0;
+    };
+    let chassis = crate::math::Frame {
+        position: crate::math::Vec3::new(x, y, z),
+        rotation: crate::math::Quat::new(e0, e1, e2, e3),
+    };
+    let parts = parse(|text| {
+        let mut fields = text.split('\0');
+        let description = track::TrackedVehicleDescription::from_json(fields.next()?)?;
+        let rest: Vec<&str> = fields.collect();
+        let (pairs, odd) = rest.as_chunks::<2>();
+        let files: BTreeMap<&str, &str> = pairs.iter().map(|&[name, text]| (name, text)).collect();
+        if !odd.is_empty() || files.len() != pairs.len() {
+            return None;
+        }
+        description.load(|name| files.get(name).map(|&text| text.to_owned()))
+    });
+    let Some(parts) = parts else {
+        return 0;
+    };
+    let Some(placed) = parts.placed(chassis) else {
+        return 0;
+    };
+    let offsets = parts.description.offsets;
+    let mut out = vec![offsets[0], offsets[1], parts.chassis.properties.mass];
+    out.extend(parts.driveline.to_numbers());
+    for (side, [gear, wheel]) in placed.into_iter().enumerate() {
+        out.push(parts.tracks[side].description.shoes.count as f64);
+        out.extend([gear.x, gear.y, gear.z, wheel.x, wheel.y, wheel.z]);
+    }
+    publish(out)
 }

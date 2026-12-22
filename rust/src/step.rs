@@ -6,6 +6,11 @@
 use crate::math::{Frame, Quat, Vec3};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod lookup;
+pub use lookup::{dump, find_named, local_frame, root, wildcard_match, MAX_PATTERN};
+pub use reader::MAX_TEXT;
+mod flux;
+mod geometry;
 mod moments;
 use moments::{Solid, Sym};
 mod reader;
@@ -209,6 +214,8 @@ impl Document<'_> {
     }
 }
 
+// Measure flag: false reads only names and placements (parse_tree).
+#[allow(clippy::too_many_arguments)]
 fn visit(
     id: u32,
     representations: &BTreeMap<u32, Representation>,
@@ -217,6 +224,7 @@ fn visit(
     parent: Option<usize>,
     frame: Frame,
     depth: usize,
+    measure: bool,
 ) -> Option<Solid> {
     if depth > 32 || shapes.len() >= 4096 || !frame.position.is_finite() {
         return None;
@@ -253,9 +261,15 @@ fn visit(
                 Some(index),
                 frame * local,
                 depth + 1,
+                measure,
             )?
             .placed(local),
         );
+    }
+    if !measure {
+        shapes[index].volume = f64::NAN;
+        shapes[index].center = Vec3::new(f64::NAN, f64::NAN, f64::NAN);
+        return Some(total);
     }
     let center = frame.transform_point(total.center);
     if total.volume <= 0. || !total.volume.is_finite() || !center.is_finite() {
@@ -272,7 +286,15 @@ fn visit(
 /// Assemblies add their components without boolean union. Returns None on
 /// malformed input, unsupported geometry, or resource limits.
 pub fn parse(text: &str) -> Option<Vec<Shape>> {
-    parse_document(&reader::read(text)?)
+    parse_document(&reader::read(text)?, true)
+}
+
+/// Read only the product tree and placements, as ChCascadeDoc's label
+/// hierarchy, for [find_named] and [dump]. Solid items, including
+/// BREP_WITH_VOIDS, are accepted without reading their geometry, so
+/// `volume` and `center` are NaN.
+pub fn parse_tree(text: &str) -> Option<Vec<Shape>> {
+    parse_document(&reader::read(text)?, false)
 }
 
 /// Tessellate one leaf instance selected by its index in [parse]. Output
@@ -291,7 +313,7 @@ pub fn tessellate(
         return None;
     }
     let doc = reader::read(text)?;
-    let rep = parse_document(&doc)?.get(index)?.representation;
+    let rep = parse_document(&doc, true)?.get(index)?.representation;
     let [_, Value::List(items), context] = doc.call(rep)?.args.as_slice() else {
         return None;
     };
@@ -301,7 +323,14 @@ pub fn tessellate(
         let entity = doc.call(item.id()?)?;
         match (entity.name, entity.args.as_slice()) {
             ("MANIFOLD_SOLID_BREP", [_, shell]) => {
-                doc.solid(shell.id()?, &mut budget, Some(&mut mesh))?;
+                doc.solid(
+                    shell.id()?,
+                    &mut budget,
+                    &mut flux::BUDGET.clone(),
+                    false,
+                    doc.scale(context.id()?)?,
+                    Some(&mut mesh),
+                )?;
             }
             ("AXIS2_PLACEMENT_3D", _) => {}
             _ => return None,
@@ -310,11 +339,12 @@ pub fn tessellate(
     mesh.finish(doc.scale(context.id()?)?)
 }
 
-fn parse_document(doc: &Document<'_>) -> Option<Vec<Shape>> {
+fn parse_document(doc: &Document<'_>, measure: bool) -> Option<Vec<Shape>> {
     let mut representations = BTreeMap::new();
     let mut mapped = BTreeSet::new();
     let mut geometry = BTreeSet::new();
-    let mut budget = 100_000usize;
+    let mut budget = 1_000_000usize;
+    let mut work = flux::BUDGET;
     for calls in doc.0.values() {
         if calls.iter().any(|c| {
             matches!(
@@ -387,7 +417,44 @@ fn parse_document(doc: &Document<'_>) -> Option<Vec<Shape>> {
                     children.push((source, frame));
                 }
                 ("MANIFOLD_SOLID_BREP", [Value::Text(_), shell]) => {
-                    local.add(doc.solid(shell.id()?, &mut budget, None)?)
+                    if measure {
+                        local.add(doc.solid(
+                            shell.id()?,
+                            &mut budget,
+                            &mut work,
+                            false,
+                            scale,
+                            None,
+                        )?)
+                    }
+                }
+                ("BREP_WITH_VOIDS", [Value::Text(_), shell, Value::List(voids)]) => {
+                    if measure {
+                        local.add(doc.solid(
+                            shell.id()?,
+                            &mut budget,
+                            &mut work,
+                            false,
+                            scale,
+                            None,
+                        )?);
+                        if voids.is_empty() || voids.len() > 64 {
+                            return None;
+                        }
+                        // Each cavity is removed whatever the orientation of its shell.
+                        for v in voids {
+                            let [Value::Text(_), Value::Token("*"), inner, sense] =
+                                doc.entity(v.id()?, "ORIENTED_CLOSED_SHELL")?
+                            else {
+                                return None;
+                            };
+                            sense.flag()?;
+                            local.add(
+                                doc.solid(inner.id()?, &mut budget, &mut work, true, scale, None)?
+                                    .negated(),
+                            );
+                        }
+                    }
                 }
                 ("AXIS2_PLACEMENT_3D", _) => {
                     doc.frame(item)?;
@@ -412,16 +479,17 @@ fn parse_document(doc: &Document<'_>) -> Option<Vec<Shape>> {
     for (id, calls) in &doc.0 {
         for c in calls {
             match c.name {
-                "MAPPED_ITEM" | "MANIFOLD_SOLID_BREP" if !geometry.contains(id) => return None,
+                "MAPPED_ITEM" | "MANIFOLD_SOLID_BREP" | "BREP_WITH_VOIDS"
+                    if !geometry.contains(id) =>
+                {
+                    return None
+                }
                 name if name.ends_with("SHAPE_REPRESENTATION")
                     && !representations.contains_key(id) =>
                 {
                     return None
                 }
-                "BREP_WITH_VOIDS"
-                | "FACETED_BREP"
-                | "BOOLEAN_RESULT"
-                | "SHELL_BASED_SURFACE_MODEL" => return None,
+                "FACETED_BREP" | "BOOLEAN_RESULT" | "SHELL_BASED_SURFACE_MODEL" => return None,
                 name if name.ends_with("_SOLID") => return None,
                 _ => {}
             }
@@ -439,6 +507,7 @@ fn parse_document(doc: &Document<'_>) -> Option<Vec<Shape>> {
                 None,
                 Frame::IDENTITY,
                 0,
+                measure,
             )?;
         }
     }

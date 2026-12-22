@@ -1,0 +1,53 @@
+name	line	rust	js	evidence
+class ChApi ChCheckpoint	65	rust/src/chrono_checkpoint.rs ComponentCheckpoint	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — COMPONENT checkpoints of bodies and shafts only.
+enum class Format	69	rust/src/chrono_checkpoint.rs ComponentCheckpoint::to_ascii	writeChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — ASCII is the only format, as in C++.
+enum class Type	74	rust/src/chrono_checkpoint.rs ComponentCheckpoint	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — COMPONENT only; a SYSTEM file is rejected.
+~ChCheckpoint()	79	missing	missing	missing — not needed: owned value
+Initialize()	82	missing	missing	missing — not needed: the text is built in one call
+SetTime(double time)	84	rust/src/chrono_checkpoint.rs ComponentCheckpoint::time	writeChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Public field.
+GetTime()	85	rust/src/chrono_checkpoint.rs ComponentCheckpoint::time	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Public field, compared with the C++ file.
+Save(ChSystem* sys)	87	missing — SYSTEM checkpoints (state vectors) are not ported	missing	missing — SYSTEM checkpoints (state vectors) are not ported
+Save(double time, const ChAssembly::Components& components)	89	rust/src/chrono_checkpoint.rs ComponentCheckpoint::from_bodies	writeChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Bodies; shafts are set through the shafts field.
+Save(const ChAssembly::Components& components)	91	rust/src/chrono_checkpoint.rs ComponentCheckpoint::from_bodies	writeChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Same, with the time given explicitly.
+Load(ChSystem* sys)	93	missing — SYSTEM checkpoints (state vectors) are not ported	missing	missing — SYSTEM checkpoints (state vectors) are not ported
+Load(double& time, ChAssembly::Components& components)	95	rust/src/chrono_checkpoint.rs ComponentCheckpoint::apply_bodies	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Restores body states in C++ component order.
+Load(ChAssembly::Components& components)	97	rust/src/chrono_checkpoint.rs ComponentCheckpoint::apply_bodies	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Same.
+ReadFile(const std::string& filename)	100	rust/src/chrono_checkpoint.rs ComponentCheckpoint::parse	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Reads text; the caller reads the file.
+WriteFile(const std::string& filename)	103	rust/src/chrono_checkpoint.rs ComponentCheckpoint::to_ascii	writeChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Returns text; compared with the C++ file.
+GetFormatAsString(Format format)	110	missing — no format names	missing	missing — no format names
+GetTypeAsString(Type type)	113	missing — no type names	missing	missing — no type names
+ChCheckpoint(Type type)	116	rust/src/chrono_checkpoint.rs ComponentCheckpoint::default	writeChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — COMPONENT type.
+CheckIfSystemType()	119	rust/src/chrono_checkpoint.rs ComponentCheckpoint::parse	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — A file without the COMPONENT header is rejected.
+CheckIfComponentType()	122	rust/src/chrono_checkpoint.rs ComponentCheckpoint::parse	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Same check.
+SaveState(ChSystem* sys)	130	missing — SYSTEM checkpoints are not ported	missing	missing — SYSTEM checkpoints are not ported
+SaveBodies(const std::vector<std::shared_ptr<ChBody>>& bodies)	134	rust/src/chrono_checkpoint.rs BodyState::from_body	writeChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Position, rotation, velocities and accelerations of each body.
+SaveShafts(const std::vector<std::shared_ptr<ChShaft>>& shafts)	138	rust/src/chrono_checkpoint.rs ComponentCheckpoint::shafts	writeChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Angle and speed.
+SaveJoints(const std::vector<std::shared_ptr<ChLink>>& joints)	143	missing — only an empty indexed joint block is written and read	missing	missing — only an empty indexed joint block is written and read
+SaveCouples(const std::vector<std::shared_ptr<ChShaftsCouple>>& couples)	148	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+SaveLinSprings(const std::vector<std::shared_ptr<ChLinkTSDA>>& springs)	152	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+SaveRotSprings(const std::vector<std::shared_ptr<ChLinkRSDA>>& springs)	156	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+SaveBodyBodyLoads(const std::vector<std::shared_ptr<ChLoadBodyBody>>& loads)	160	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+SaveLinMotors(const std::vector<std::shared_ptr<ChLinkMotorLinear>>& motors)	164	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+SaveRotMotors(const std::vector<std::shared_ptr<ChLinkMotorRotation>>& motors)	168	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+SaveItems(const std::vector<std::shared_ptr<ChPhysicsItem>>& items)	173	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+SaveDouble(double value)	177	rust/src/chrono_checkpoint.rs ComponentCheckpoint::to_ascii	writeChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — 17-digit numbers on one line per item.
+SaveInteger(int value)	181	rust/src/chrono_checkpoint.rs ComponentCheckpoint::to_ascii	writeChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — 17-digit numbers on one line per item.
+SaveVector(const std::vector<double>& vector)	185	rust/src/chrono_checkpoint.rs ComponentCheckpoint::to_ascii	writeChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — 17-digit numbers on one line per item.
+SaveChVector3(const ChVector3d& vector)	189	rust/src/chrono_checkpoint.rs ComponentCheckpoint::to_ascii	writeChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — 17-digit numbers on one line per item.
+SaveChQuaternion(const ChQuaterniond& quat)	193	rust/src/chrono_checkpoint.rs ComponentCheckpoint::to_ascii	writeChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — 17-digit numbers on one line per item.
+LoadState(ChSystem* sys)	201	missing — SYSTEM checkpoints are not ported	missing	missing — SYSTEM checkpoints are not ported
+LoadBodies(std::vector<std::shared_ptr<ChBody>>& bodies)	205	rust/src/chrono_checkpoint.rs BodyState::apply	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Restores each body; invalid states are rejected.
+LoadShafts(std::vector<std::shared_ptr<ChShaft>>& shafts)	209	rust/src/chrono_checkpoint.rs ComponentCheckpoint::shafts	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Angle and speed.
+LoadJoints(std::vector<std::shared_ptr<ChLink>>& joints)	214	missing — only an empty indexed joint block is read	missing	missing — only an empty indexed joint block is read
+LoadCouples(std::vector<std::shared_ptr<ChShaftsCouple>>& couples)	219	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+LoadLinSprings(std::vector<std::shared_ptr<ChLinkTSDA>>& springs)	223	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+LoadRotSprings(std::vector<std::shared_ptr<ChLinkRSDA>>& springs)	227	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+LoadBodyBodyLoads(std::vector<std::shared_ptr<ChLoadBodyBody>>& loads)	231	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+LoadLinMotors(std::vector<std::shared_ptr<ChLinkMotorLinear>>& motors)	235	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+LoadRotMotors(std::vector<std::shared_ptr<ChLinkMotorRotation>>& motors)	239	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+LoadItems(std::vector<std::shared_ptr<ChPhysicsItem>>& items)	244	missing — component kind not in the Rust checkpoint	missing	missing — component kind not in the Rust checkpoint
+LoadDouble(double& value)	248	rust/src/chrono_checkpoint.rs ComponentCheckpoint::parse	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Whitespace-separated finite numbers; extra tokens are rejected.
+LoadInteger(int& value)	252	rust/src/chrono_checkpoint.rs ComponentCheckpoint::parse	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Whitespace-separated finite numbers; extra tokens are rejected.
+LoadVector(std::vector<double>& vector)	256	rust/src/chrono_checkpoint.rs ComponentCheckpoint::parse	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Whitespace-separated finite numbers; extra tokens are rejected.
+LoadChVector3(ChVector3d& vector)	260	rust/src/chrono_checkpoint.rs ComponentCheckpoint::parse	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Whitespace-separated finite numbers; extra tokens are rejected.
+LoadChQuaternion(ChQuaterniond& quat)	264	rust/src/chrono_checkpoint.rs ComponentCheckpoint::parse	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Whitespace-separated finite numbers; extra tokens are rejected.

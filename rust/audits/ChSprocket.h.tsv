@@ -1,0 +1,33 @@
+name	line	rust	js	evidence
+~ChSprocket()	56	missing	missing	missing — not needed: C++ subsystem destruction and system removal; Rust drops the value.
+GetNumTeeth()	59	rust/src/driveline/track/sprocket.rs TrackSprocket::teeth	trackSprocket().teeth	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Compared with GetNumTeeth of the real single-pin, double-pin and band sprockets.
+GetAssemblyRadius()	65	rust/src/driveline/track/sprocket.rs TrackSprocket::assembly_radius	trackSprocket().assemblyRadius	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Compared with GetAssemblyRadius of the real sprockets, 0.242 m for the M113 double pin.
+GetAddendumRadius()	69	rust/src/driveline/track/sprocket.rs TrackSprocket::to_numbers	trackSprocket().numbers	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Read from the Profile section and compared with GetAddendumRadius.
+GetGearBody()	72	rust/src/driveline/track/drive.rs TrackState::angle	state().angle	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — Gear angle, speed, contact force and torque about +Y against ChSystemSMC. No body object.
+GetAxle()	75	rust/src/driveline/track/drive.rs TrackState::shaft_speed	state().shaftSpeed	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — The axle is reported by its speed only. No shaft object.
+GetRevolute()	78	rust/src/driveline/track/drive.rs TrackState::chassis_force	state().chassisForce	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — Revolute reaction on the chassis in world XZ. No joint object.
+GetAxleSpeed()	81	rust/src/driveline/track/drive.rs TrackState::shaft_speed	state().shaftSpeed	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — Compared with ChShaft::GetPosDt. The axle turns about -Y of the gear, so it is minus the gear speed.
+EnableCollision(	84	missing	missing	missing — No collision switch on the gear.
+GetContactMaterial()	87	rust/src/driveline/track/sprocket.rs TrackSprocket::material	trackSprocket().numbers	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Friction, restitution, stiffness and damping as Chrono floats. The material object is not built.
+DisableLateralContact()	90	rust/src/driveline/track/single_pin.rs m113_sprocket_contacts	m113SprocketContacts(gear, shoe, false)	rust/tests/track_sprocket.rs + rust/tests/track_sprocket.mjs — The lateral argument drops the guide contacts, against the real callback with and without lateral contact.
+Initialize(	95	rust/src/driveline/track/components.rs M113Side::sprocket	m113Components().left.sprocket	rust/tests/m113_components.rs + rust/tests/m113_components.mjs — M113 gear frame at the sprocket location with its mass and inertia. No revolute, shaft or callback objects.
+ApplyAxleTorque(	103	rust/src/driveline/track/drive.rs M113Track::step	createM113Track().step	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — shaft_load is the raw axle load of ChShaft::SetAppliedLoad, so ApplyAxleTorque(t) corresponds to shaft_load = -t.
+CreateVisualizationMesh(	106	missing	missing	missing — not needed: visualization asset.
+AddVisualizationAssets(	113	missing	missing	missing — not needed: visualization asset hook.
+RemoveVisualizationAssets()	116	missing	missing	missing — not needed: visualization asset hook.
+LogConstraintViolations()	119	missing	missing	missing — No Chrono constraint-violation logger.
+ChSprocket(	123	missing	missing	missing — C++ subsystem construction has no standalone object in the value API.
+InitializeInertiaProperties()	125	rust/src/driveline/track/components.rs M113Side::sprocket	m113Components().left.sprocket	rust/tests/m113_components.rs + rust/tests/m113_components.mjs — Gear mass and inertia at the gear origin for the M113.
+UpdateInertiaProperties()	126	missing	missing	missing — No subsystem transform cache.
+GetGearMass()	129	rust/src/driveline/track/sprocket.rs TrackSprocket::gear_mass	trackSprocket().numbers	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Read from the JSON description and compared with GetGearMass.
+GetGearInertia()	132	rust/src/driveline/track/sprocket.rs TrackSprocket::gear_inertia	trackSprocket().numbers	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Read from the JSON description and compared with GetGearInertia.
+GetAxleInertia()	135	rust/src/driveline/track/sprocket.rs TrackSprocket::axle_inertia	trackSprocket().numbers	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Read from the JSON description and compared with GetAxleInertia.
+GetSeparation()	138	rust/src/driveline/track/sprocket.rs TrackSprocket::separation	trackSprocket().numbers	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Read from the JSON description and compared with GetSeparation.
+GetLateralBacklash()	141	rust/src/driveline/track/sprocket.rs TrackSprocket::backlash	trackSprocket().numbers	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Read from the JSON description and compared with GetLateralBacklash.
+GetProfile()	148	rust/src/driveline/track/single_pin.rs m113_sprocket_profile	m113SprocketProfile()	rust/tests/track_single_pin.rs + rust/tests/track_single_pin.mjs — The M113 single-pin profile. The double-pin and band profiles are in their own audits.
+CreateContactMaterial(	151	rust/src/driveline/track/sprocket.rs TrackSprocket::material	trackSprocket().numbers	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Material data from the JSON description. The solver-specific material is not built.
+GetCollisionCallback(	154	rust/src/driveline/track/single_pin.rs m113_sprocket_contacts	m113SprocketContacts()	rust/tests/track_sprocket.rs + rust/tests/track_sprocket.mjs — Geometric contacts of the single-pin callback. The double-pin callback is in its own audit; the band callback is not ported.
+PopulateComponentList()	156	missing	missing	missing — No component registry for sprocket parts.
+m_lateral_contact	167	rust/src/driveline/track/single_pin.rs m113_sprocket_contacts	m113SprocketContacts(gear, shoe, lateral = true)	rust/tests/track_sprocket.rs + rust/tests/track_sprocket.mjs — The JavaScript default is true, as in the C++ constructor. The Rust function takes the flag explicitly.
+friend class ChTrackAssembly	169	missing	missing	missing — not needed: C++ friend declaration.
+ChSprocketList	173	missing	missing	missing — not needed: shared-pointer list alias; each side holds one sprocket value.

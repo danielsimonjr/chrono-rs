@@ -565,11 +565,12 @@ impl SpringLink {
 
 /// Non-smooth rigid contact parameters shared by all collision pairs.
 ///
-/// [Nsc::default] is a choice of this crate. It differs from Chrono in four
+/// [Nsc::default] is a choice of this crate. It differs from Chrono in three
 /// fields. ChContactMaterialNSC starts with friction 0.6 and restitution 0.4.
-/// ChSystemNSC documents a minimum bounce speed of 0.15 m/s, but
-/// ChContactContainerNSC never sets that member, so the C++ value is
-/// undefined until `SetMinBounceSpeed` is called. Chrono also corrects the
+/// The minimum bounce speed defaults to 0.15 m/s, the value that
+/// ChSystemNSC::SetMinBounceSpeed documents. ChContactContainerNSC never
+/// sets that member, so the C++ value is indeterminate until
+/// `SetMinBounceSpeed` is called. Chrono also corrects the
 /// whole gap in one step, which is `recovery = 1.0`. Its recovery speed limit
 /// of 0.6 m/s equals the default here. Set each field to replay a C++ scene.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -590,7 +591,7 @@ impl Default for Nsc {
         Self {
             friction: 0.5,
             restitution: 0.,
-            bounce_threshold: 0.1,
+            bounce_threshold: 0.15,
             recovery: 0.2,
             max_recovery_speed: 0.6,
         }
@@ -2168,6 +2169,20 @@ mod tests {
     const X: Vec3 = Vec3::new(1.0, 0.0, 0.0);
     const Y: Vec3 = Vec3::new(0.0, 1.0, 0.0);
     const Z: Vec3 = Vec3::new(0.0, 0.0, 1.0);
+
+    // ChSystemNSC::SetMinBounceSpeed documents 0.15 m/s. Restitution
+    // applies only above it.
+    #[test]
+    fn nsc_default_bounce_speed_is_the_documented_value() {
+        let nsc = Nsc {
+            restitution: 0.5,
+            recovery: 0.,
+            ..Nsc::default()
+        };
+        assert_eq!(nsc.bounce_threshold, 0.15);
+        assert_eq!(nsc.separation_speed(-0.15, 0., 0.01), Some(0.));
+        assert_eq!(nsc.separation_speed(-0.25, 0., 0.01), Some(0.125));
+    }
 
     fn close(actual: Vec3, expected: Vec3) {
         assert!(

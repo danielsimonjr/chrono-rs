@@ -1,0 +1,20 @@
+name	line	rust	js	evidence
+class ChApi ChBeamSectionCableANCF	31	rust/src/beam/ancf.rs CableSection	createCableElement section	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Plain data with public fields, as in C++.
+ChBeamSectionCableANCF()	34	rust/src/beam/ancf.rs CableSection::default	createCableElement section(0.01)	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — E = 1e7 Pa, 1000 kg/m³, Rayleigh ratio 0.01, diameter 0.01 m (case 3).
+~ChBeamSectionCableANCF	36	rust/src/beam/ancf.rs CableSection drop	createCableElement section	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Automatic cleanup of plain Copy data.
+SetArea(const double ma)	39	rust/src/beam/ancf.rs CableSection::area	element({area})	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Case 1 sets area and inertia separately.
+GetArea()	40	rust/src/beam/ancf.rs CableSection::area	element({area})	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Public field.
+SetInertia(double ma)	44	rust/src/beam/ancf.rs CableSection::inertia	element({inertia})	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Same inertia about Y and Z.
+GetInertia()	45	rust/src/beam/ancf.rs CableSection::inertia	element({inertia})	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Public field.
+SetDiameter(double diameter)	49	rust/src/beam/ancf.rs CableSection::with_diameter	createCableElement section(diameter)	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Area pi r², inertia (pi/4) r⁴ (cases 0, 2, 3). The draw radius of the base class is a visualization setting, not ported here.
+SetDensity(double md)	52	rust/src/beam/ancf.rs CableSection::density	element({density})	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — kg/m³; must be positive.
+GetDensity()	53	rust/src/beam/ancf.rs CableSection::density	element({density})	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Public field.
+SetYoungModulus(double mE)	56	rust/src/beam/ancf.rs CableSection::young	element({young})	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Pa; must be positive.
+GetYoungModulus()	57	rust/src/beam/ancf.rs CableSection::young	element({young})	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Public field.
+SetRayleighDamping(double mr)	62	rust/src/beam/ancf.rs CableSection::rayleigh_damping	element({rayleighDamping})	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Stored only: the documented R = r K is never applied by ChElementCableANCF (no reader of rdamping in src/chrono). Case 1 sets 0.2 and matches the compiled element without it.
+GetRayleighDamping()	63	rust/src/beam/ancf.rs CableSection::rayleigh_damping	element({rayleighDamping})	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Public field.
+double Area;	67	rust/src/beam/ancf.rs CableSection::area	element({area})	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — m².
+double I;	68	rust/src/beam/ancf.rs CableSection::inertia	element({inertia})	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — m⁴.
+double E;	69	rust/src/beam/ancf.rs CableSection::young	element({young})	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Pa.
+double density;	70	rust/src/beam/ancf.rs CableSection::density	element({density})	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — kg/m³.
+double rdamping;	71	rust/src/beam/ancf.rs CableSection::rayleigh_damping	element({rayleighDamping})	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Unused by the element, as compiled.

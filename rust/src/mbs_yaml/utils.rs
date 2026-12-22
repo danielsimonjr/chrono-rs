@@ -7,6 +7,7 @@
 use super::syntax::{At, YamlError};
 use crate::basis::Basis3;
 use crate::math::{Frame, Quat, Vec3};
+use crate::mbd_matrix::Matrix33;
 
 pub type Res<T> = Result<T, YamlError>;
 
@@ -153,24 +154,28 @@ pub fn read_rotation(a: &At, degrees: bool) -> Res<Quat> {
         * Quat::from_axis_angle(Vec3::X, angles.z))
 }
 
-/// `ChMatrix33::SetFromAxisX` then `GetQuaternion`; a zero axis gives X.
-pub fn quat_from_axis_x(axis: Vec3) -> Res<Quat> {
-    Basis3::from_axis_x(axis, None)
-        .map(Basis3::quaternion)
+// `ChMatrix33::SetFromDirectionAxes` then `GetQuaternion`, with its square root and
+// branches: a normalized quaternion of the same matrix can differ in the last digit.
+fn quaternion_of(basis: Option<Basis3>) -> Res<Quat> {
+    basis
+        .and_then(|b| {
+            let [x, y, z] = b.axes();
+            Matrix33::from_columns(x, y, z).raw_quaternion()
+        })
         .ok_or_else(|| YamlError {
             path: String::new(),
             message: "axis has no direction".into(),
         })
 }
 
+/// `ChMatrix33::SetFromAxisX` then `GetQuaternion`; a zero axis gives X.
+pub fn quat_from_axis_x(axis: Vec3) -> Res<Quat> {
+    quaternion_of(Basis3::from_axis_x(axis, None))
+}
+
 /// `ChMatrix33::SetFromAxisZ` then `GetQuaternion`.
 pub fn quat_from_axis_z(axis: Vec3) -> Res<Quat> {
-    Basis3::from_axis_z(axis, None)
-        .map(Basis3::quaternion)
-        .ok_or_else(|| YamlError {
-            path: String::new(),
-            message: "axis has no direction".into(),
-        })
+    quaternion_of(Basis3::from_axis_z(axis, None))
 }
 
 pub fn read_color(a: &At) -> Res<[f32; 3]> {
@@ -549,6 +554,67 @@ fn mesh(
     })
 }
 
+/// `ReadCollisionGeometry`: collision shapes without contact materials (index -1).
+pub fn read_collision_geometry(a: &At, ctx: &GeometryContext) -> Res<BodyGeometry> {
+    let mut g = BodyGeometry::default();
+    read_collision_shapes(a, ctx, None, &mut g)?;
+    Ok(g)
+}
+
+/// `LoadCollisionShapes`: the shapes of a sequence, each with the named contact material
+/// when `materials` is given.
+fn read_collision_shapes(
+    shapes: &At,
+    ctx: &GeometryContext,
+    materials: Option<&std::collections::HashMap<String, MaterialId>>,
+    g: &mut BodyGeometry,
+) -> Res<()> {
+    if !shapes.is_seq() {
+        return Err(shapes.error("the shapes must be a sequence"));
+    }
+    for shape in shapes.items()? {
+        let kind = shape.must("type")?.upper()?;
+        let material = match materials {
+            Some(ids) => {
+                let m = shape.must("material")?;
+                *ids.get(&m.string()?)
+                    .ok_or_else(|| m.error("cannot find contact material"))?
+            }
+            None => -1,
+        };
+        match kind.as_str() {
+            "SPHERE" => g.coll_spheres.push(SphereShape {
+                pos: read_vec3(&shape.must("location")?)?,
+                radius: shape.must("radius")?.f64()?,
+                material,
+                color: None,
+            }),
+            "BOX" => g.coll_boxes.push(BoxShape {
+                pos: read_vec3(&shape.must("location")?)?,
+                rot: read_rotation(&shape.must("orientation")?, ctx.degrees)?,
+                dims: read_vec3(&shape.must("dimensions")?)?,
+                material,
+                color: None,
+            }),
+            "CYLINDER" => {
+                let pos = read_vec3(&shape.must("location")?)?;
+                g.coll_cylinders
+                    .push(cylinder(&shape, pos, None, material)?);
+            }
+            "HULL" => {
+                let name = shape.must("filename")?;
+                g.coll_hulls.push(HullShape {
+                    filename: ctx.file(&name, &name.string()?)?,
+                    material,
+                });
+            }
+            "MESH" => g.coll_meshes.push(mesh(&shape, ctx, material, None, true)?),
+            _ => shape.note("unknown collision shape type: the shape is dropped"),
+        }
+    }
+    Ok(())
+}
+
 /// `ReadBodyGeometry` with every part read: contact materials, collision and visualization shapes.
 pub fn read_body_geometry(a: &At, ctx: &GeometryContext) -> Res<BodyGeometry> {
     let mut g = BodyGeometry::default();
@@ -565,42 +631,7 @@ pub fn read_body_geometry(a: &At, ctx: &GeometryContext) -> Res<BodyGeometry> {
                 m.note("duplicate material name: the first one is kept");
             }
         }
-        for shape in contact.must("shapes")?.items()? {
-            let kind = shape.must("type")?.upper()?;
-            let m = shape.must("material")?;
-            let material = *ids
-                .get(&m.string()?)
-                .ok_or_else(|| m.error("cannot find contact material"))?;
-            match kind.as_str() {
-                "SPHERE" => g.coll_spheres.push(SphereShape {
-                    pos: read_vec3(&shape.must("location")?)?,
-                    radius: shape.must("radius")?.f64()?,
-                    material,
-                    color: None,
-                }),
-                "BOX" => g.coll_boxes.push(BoxShape {
-                    pos: read_vec3(&shape.must("location")?)?,
-                    rot: read_rotation(&shape.must("orientation")?, ctx.degrees)?,
-                    dims: read_vec3(&shape.must("dimensions")?)?,
-                    material,
-                    color: None,
-                }),
-                "CYLINDER" => {
-                    let pos = read_vec3(&shape.must("location")?)?;
-                    g.coll_cylinders
-                        .push(cylinder(&shape, pos, None, material)?);
-                }
-                "HULL" => {
-                    let name = shape.must("filename")?;
-                    g.coll_hulls.push(HullShape {
-                        filename: ctx.file(&name, &name.string()?)?,
-                        material,
-                    });
-                }
-                "MESH" => g.coll_meshes.push(mesh(&shape, ctx, material, None, true)?),
-                _ => shape.note("unknown collision shape type: the shape is dropped"),
-            }
-        }
+        read_collision_shapes(&contact.must("shapes")?, ctx, Some(&ids), &mut g)?;
     }
     if let Some(vis) = a.opt("visualization") {
         if let Some(file) = vis.opt("model_file") {

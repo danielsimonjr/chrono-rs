@@ -1,0 +1,20 @@
+name	line	rust	js	evidence
+class ChApi ChFunctionRotationSQUAD	35	rust/src/squad.rs Squad	createSquad	rust/tests/core_squad.rs + rust/tests/core_squad.mjs — Spherical quadrangle interpolation.
+ChFunctionRotationSQUAD()	38	rust/src/squad.rs Squad::new	createSquad	missing — Default two identity rotations is not constructed by a test.
+ChFunctionRotationSQUAD(	42	rust/src/squad.rs Squad::new	createSquad({rotations, knots})	rust/tests/core_squad.rs + rust/tests/core_squad.mjs — At least two unit rotations, one knot per control or uniform.
+ChFunctionRotationSQUAD(const ChFunctionRotationSQUAD& other)	47	rust/src/squad.rs Squad	missing	missing — Clone is derived. No copy is compared.
+~ChFunctionRotationSQUAD()	49	missing	missing	missing — not needed: owned values use normal lifetime management.
+Clone()	52	rust/src/squad.rs Squad	missing	missing — Clone is derived. No clone is compared.
+ComputeUfromKnotU(double u)	56	missing	missing	missing — Knot-range mapping has no accessor.
+ComputeKnotUfromU(double U)	60	missing	missing	missing — Knot-range mapping has no accessor.
+Rotations()	63	missing	missing	missing — Controls are private after construction.
+Knots()	66	missing	missing	missing — Knots are private after construction.
+GetOrder()	69	missing	missing	missing — Fixed order has no accessor.
+Setup(	73	rust/src/squad.rs Squad::new	createSquad	rust/tests/core_squad.rs + rust/tests/core_squad.mjs — Construction replaces Setup. Uniform knots also for two and three controls, where C++ needs explicit knots.
+GetSpaceFunction()	80	missing	missing	missing — not needed: the space law is passed per evaluation.
+SetSpaceFunction(std::shared_ptr<ChFunction> m_funct)	85	rust/src/squad.rs Squad::evaluate_with	createSquad.evaluate(t, space)	rust/tests/core_squad.rs + rust/tests/core_squad.mjs — Default identity map equals the C++ unit ramp.
+SetClosed(bool mc)	92	rust/src/squad.rs Squad::new	createSquad({closed})	rust/tests/core_squad.rs + rust/tests/core_squad.mjs — Closing appends the first control and uses uniform knots on [0, 1].
+GetClosed()	95	missing	missing	missing — The flag is private after construction.
+GetQuat(double s)	100	rust/src/squad.rs Squad::orientation	createSquad.orientation	rust/tests/core_squad.rs + rust/tests/core_squad.mjs — Signed rotations, no shortest-arc flip.
+ArchiveOut(ChArchiveOut& archive_out)	109	missing	missing	missing — No archive of SQUAD rotations.
+ArchiveIn(ChArchiveIn& archive_in)	112	missing	missing	missing — No archive of SQUAD rotations.
