@@ -51,10 +51,10 @@ impl Mode {
     }
 }
 
-/// `ChOutput::GetFormatAsString` for the three formats `NONE`, `ASCII` and `HDF5`,
-/// numbered 0, 1 and 2 as listed. Other numbers have no name.
+/// `ChOutput::GetFormatAsString` for the formats of `ChOutput::Format`, numbered
+/// in its declaration order: `ASCII` 0, `HDF5` 1, `NONE` 2. Other numbers have no name.
 pub fn format_name(format: u32) -> Option<&'static str> {
-    ["NONE", "ASCII", "HDF5"].get(format as usize).copied()
+    ["ASCII", "HDF5", "NONE"].get(format as usize).copied()
 }
 
 /// Path of the file that the C++ file constructor opens:
@@ -957,7 +957,9 @@ mod tests {
     #[test]
     fn names_follow_the_cxx_helpers() {
         assert_eq!(file_name("out", "run", Mode::Series), "out/run.SERIES.txt");
-        assert_eq!(format_name(2), Some("HDF5"));
+        assert_eq!(format_name(0), Some("ASCII"));
+        assert_eq!(format_name(1), Some("HDF5"));
+        assert_eq!(format_name(2), Some("NONE"));
         assert_eq!(format_name(3), None);
         let mesh = MeshNodes {
             mesh_id: 7,
