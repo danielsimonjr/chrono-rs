@@ -98,6 +98,9 @@ assert.throws(() => t.initialize({ unevenness: NaN }), RangeError);
 t.initialize({ iri: 2.21 * Math.sqrt(5), correlation: false });
 const before = t.query(12.3, -0.7);
 assert.throws(() => t.initialize({ preset: 3, trackWidth: 0 }), RangeError);
+// A waviness of 1000 overflows the spectrum: the C++ class returns NaN heights.
+assert.throws(() => t.initialize({ unevenness: 2e-5, waviness: 1000, correlation: false }), RangeError);
+assert.throws(() => t.initialize({ unevenness: 2e-5, waviness: -1000, correlation: true }), RangeError);
 assert.deepEqual(t.query(12.3, -0.7), before);
 // The default mesh carries the height offset.
 const lifted = await createRandomSurfaceTerrain(module, { length: 20, height: 0.5 });

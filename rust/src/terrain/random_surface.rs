@@ -257,13 +257,13 @@ impl RandomSurface {
             next.iri = None;
         }
         next.polynomials();
-        *self = next;
-        Some(())
+        next.bounded().then(|| *self = next)
     }
 
     /// `Initialize(unevenness, waviness, vehicleTrackWidth, considerCorrelation)`.
     /// Unevenness is clamped to `[1e-6, 8192e-6]` m³. Correlation applies to
-    /// ISO classes A to E only.
+    /// ISO classes A to E only. A waviness whose spectrum, heights or IRI
+    /// overflow is rejected and the previous surface is kept.
     pub fn initialize(
         &mut self,
         unevenness: f64,
@@ -300,8 +300,7 @@ impl RandomSurface {
         }
         next.apply_amplitudes();
         next.polynomials();
-        *self = next;
-        Some(())
+        next.bounded().then(|| *self = next)
     }
 
     /// `Initialize(iri, vehicleTrackWidth, considerCorrelation)` with the IRI
@@ -394,6 +393,23 @@ impl RandomSurface {
                 })
             })
             .collect();
+    }
+
+    /// True when the RMS, the IRI and every height and chord difference of
+    /// the lane are finite. A waviness far from 2 overflows `ω^-waviness`
+    /// or the IRI exponential; the C++ class then returns infinite or NaN
+    /// heights.
+    fn bounded(&self) -> bool {
+        let x = self.xmax;
+        let y = self.y[6];
+        self.rms.is_finite()
+            && self.iri.is_none_or(f64::is_finite)
+            && self.coef.iter().flatten().all(|[a0, a1, a2, a3]| {
+                // Twice the largest height in the cell, so that the normal
+                // chords stay finite as well.
+                let bound = self.height.abs() + a0.abs() + a1.abs() * x + a2.abs() * y;
+                (2.0 * (bound + a3.abs() * x * y)).is_finite()
+            })
     }
 
     /// `GetHeight` at a horizontal location.
@@ -561,6 +577,25 @@ mod tests {
         assert!(RandomSurface::new(MAX_LENGTH + 1.0, 4.0, 0.0, 0.8).is_none());
         assert!(RandomSurface::new(1e6, 4.0, 0.0, 0.8).is_none());
         assert!(RandomSurface::new(20.0, MAX_LENGTH + 1.0, 0.0, 0.8).is_none());
+    }
+
+    #[test]
+    fn rejects_waviness_that_overflows_the_lane() {
+        let mut t = RandomSurface::new(30.0, 4.0, 0.0, 0.8).unwrap();
+        t.initialize(2e-5, 2.0, 2.0, false).unwrap();
+        let before = (t.height(12.3, -0.9), t.rms(), t.iri(), t.spectral_lines());
+        // ω^-1000 overflows for the long waves, ω^1000 for the short ones,
+        // and exp(0.13 (w - 2)²) for the IRI.
+        for waviness in [1000.0, -1000.0, 100.0] {
+            assert!(t.initialize(2e-5, waviness, 2.0, false).is_none());
+            assert!(t.initialize(2e-5, waviness, 2.0, true).is_none());
+            assert_eq!(
+                (t.height(12.3, -0.9), t.rms(), t.iri(), t.spectral_lines()),
+                before
+            );
+        }
+        t.initialize(2e-5, 3.0, 2.0, false).unwrap();
+        assert!(t.height(12.3, -0.9).unwrap().is_finite());
     }
 
     #[test]
