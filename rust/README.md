@@ -2958,9 +2958,10 @@ const { hit, height, point, normal, friction } = terrain.query([12, 1, 5]);
 
 - Each query returns `RigidTerrain::FindPoint` (`hit`) and `GetProperties`. The highest patch wins and the first wins a tie. Box patches intersect their top plane whatever the query height. Mesh and height-map patches cast a ray down from the query point through the same single-precision Bullet triangle test as Chrono, so a point below a mesh misses it.
 - `addMesh` reads Wavefront text in single precision, as Chrono's tinyobj loader does. `addHeightMap` takes gray levels in reading order: a `Uint16Array` as STB returns them, or a `Uint8Array` whose level `g` reads as `257 g`.
-- JSON patch files, point-cloud patches, friction functors, visual assets and collision bodies are not ported.
+- `loadJSON(json, meshes)` replaces the patches with a RigidTerrain JSON description; `meshes` maps each `Mesh Filename` to its Wavefront text. Height-map files are read only by native `Terrain::from_rigid_json`, which takes the decoded gray levels from a callback.
+- Point-cloud patches, unconnected mesh soups, friction functors, visual assets and collision bodies are not ported.
 
-Native Rust provides `terrain::Terrain::{add_patch, add_mesh_patch, add_height_map_patch, find_point, query}`. `Terrain::sample(x, y)` probes mesh patches from above their highest vertex. `rust/tests/terrain_rigid.{rs,mjs}` replay `src/tests/rust/terrain-rigid.sh`.
+Native Rust provides `terrain::Terrain::{add_patch, add_mesh_patch, add_height_map_patch, from_rigid_json, find_point, query}`. `Terrain::sample(x, y)` probes mesh patches from above their highest vertex. `rust/tests/terrain_rigid.{rs,mjs}` replay `src/tests/rust/terrain-rigid.sh`.
 
 ### Random road surfaces
 

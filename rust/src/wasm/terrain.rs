@@ -150,6 +150,32 @@ fn pose(x: f64, y: f64, z: f64, qw: f64, qx: f64, qy: f64, qz: f64) -> Frame {
     }
 }
 
+/// `RigidTerrain(system, filename)`: the input buffer holds the JSON text,
+/// then NUL-separated pairs of mesh file names and Wavefront texts. Height-map
+/// patches are not accepted here. Replaces the current terrain.
+#[no_mangle]
+pub extern "C" fn rigid_terrain_json() -> bool {
+    let terrain = INPUT.with_borrow(|bytes| {
+        let text = std::str::from_utf8(bytes).ok()?;
+        let mut parts = text.split('\0');
+        let json = parts.next()?;
+        let files: Vec<&str> = parts.collect();
+        if !files.len().is_multiple_of(2) {
+            return None;
+        }
+        let mesh = |name: &str| {
+            let obj = files.chunks(2).find(|pair| pair[0] == name)?[1];
+            Some(ConnectedAsset::from_obj(obj, false, false).ok()?.mesh)
+        };
+        Terrain::from_rigid_json(json, mesh, |_| None)
+    });
+    let ok = terrain.is_some();
+    if ok {
+        RIGID.set(terrain);
+    }
+    ok
+}
+
 /// Box patch with its top face centre at the pose.
 #[no_mangle]
 pub extern "C" fn rigid_terrain_box(

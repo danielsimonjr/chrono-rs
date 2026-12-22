@@ -1,6 +1,7 @@
 //! Replays `terrain-rigid.csv` from FlatTerrain.cpp and RigidTerrain.cpp
 //! (src/tests/rust/terrain-rigid.sh): FindPoint hits and GetProperties of
-//! box patches, a Wavefront mesh patch above a box and a height-map patch.
+//! box patches, a Wavefront mesh patch above a box, a height-map patch and
+//! the RigidObstacle2.json description.
 use chrono_rs::math::{Frame, Quat, Vec3};
 use chrono_rs::surface::ConnectedAsset;
 use chrono_rs::terrain::Terrain;
@@ -71,6 +72,15 @@ fn scene(index: usize, rows: &[Vec<f64>]) -> Terrain {
             .unwrap();
             t
         }
+        4 => {
+            let json = include_str!("../../data/vehicle/terrain/RigidObstacle2.json");
+            let obj = include_str!("../../data/vehicle/terrain/meshes/halfround_100mm.obj");
+            let mesh = |file: &str| {
+                assert_eq!(file, "terrain/meshes/halfround_100mm.obj");
+                Some(ConnectedAsset::from_obj(obj, false, false).ok()?.mesh)
+            };
+            Terrain::from_rigid_json(json, mesh, |_| None).unwrap()
+        }
         _ => {
             let info = rows
                 .iter()
@@ -99,8 +109,8 @@ fn scene(index: usize, rows: &[Vec<f64>]) -> Terrain {
 #[test]
 fn replays_flat_and_rigid_terrain() {
     let rows = rows();
-    assert_eq!(rows.len(), 2365);
-    let mut worst = [0.0f64; 4];
+    assert_eq!(rows.len(), 2727);
+    let mut worst = [0.0f64; 5];
     let mut count = 0;
     for (s, largest) in worst.iter_mut().enumerate() {
         let t = scene(s, &rows);
@@ -152,6 +162,22 @@ fn rejects_bad_patches_and_queries_without_mutation() {
     assert!((hit.height - 1.0).abs() < 1e-6);
     assert_eq!(t.find_point(Vec3::new(0.2, 0.1, 0.5)), Some(None));
     assert!((t.sample(0.2, 0.1).unwrap().height - 1.0).abs() < 1e-6);
+    let json = include_str!("../../data/vehicle/terrain/RigidObstacle2.json");
+    assert!(Terrain::from_rigid_json(json, |_| None, |_| None).is_none());
+    let soup = json.replacen(
+        "\"Mesh Filename\"",
+        "\"Connected Mesh\": false, \"Mesh Filename\"",
+        1,
+    );
+    let empty = || {
+        ConnectedAsset::from_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", false, false)
+            .ok()
+            .map(|a| a.mesh)
+    };
+    assert!(Terrain::from_rigid_json(&soup, |_| empty(), |_| None).is_none());
+    assert!(Terrain::from_rigid_json(json, |_| empty(), |_| None).is_some());
+    let other = json.replacen("RigidTerrain", "SCMTerrain", 1);
+    assert!(Terrain::from_rigid_json(&other, |_| empty(), |_| None).is_none());
     let miss = t.query(Vec3::new(5.0, 0.0, 2.0)).unwrap();
     assert_eq!(
         (miss.height, miss.friction, miss.normal),

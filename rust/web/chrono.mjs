@@ -8930,6 +8930,16 @@ export async function createRigidTerrain(source, options = {}) {
             check(wasm.rigid_terrain_height_map(...poseArguments(pose), columns, length, width, hMin, hMax, sweep,
                 friction));
         },
+        // Replace all patches with a RigidTerrain JSON description. `meshes`
+        // maps each "Mesh Filename" to its Wavefront text; height-map files
+        // are not accepted.
+        loadJSON(json, meshes = {}) {
+            check(typeof json === "string" && !json.includes("\0") && meshes && typeof meshes === "object");
+            const files = Object.entries(meshes);
+            check(files.every(([name, text]) => typeof text === "string" && !name.includes("\0") && !text.includes("\0")));
+            writeText(wasm, [json, ...files.flat()].join("\0"));
+            check(wasm.rigid_terrain_json());
+        },
         // FindPoint and GetProperties below `location`, a world point.
         query(location) {
             const [hit, height, px, py, pz, nx, ny, nz, friction] =

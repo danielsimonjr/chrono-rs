@@ -8,7 +8,7 @@ const module = await WebAssembly.compile(await readFile(
 const csv = await readFile(new URL("terrain-rigid.csv", import.meta.url), "utf8");
 const obj = await readFile(new URL("../../data/vehicle/terrain/meshes/halfround_100mm.obj", import.meta.url), "utf8");
 const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(rows.length, 2365);
+assert.equal(rows.length, 2727);
 // Same declaration and reason as terrain_rigid.rs.
 const TOL = 1e-11;
 
@@ -29,6 +29,9 @@ async function scene(s) {
     } else if (s === 2) {
         t.addBox({ position: [0, 0, -0.1] }, 30, 30, f(0.45));
         t.addMesh(obj, { position: [3, -2, 0.25], rotation: z(0.4) }, { friction: f(0.6) });
+    } else if (s === 4) {
+        const json = await readFile(new URL("../../data/vehicle/terrain/RigidObstacle2.json", import.meta.url), "utf8");
+        t.loadJSON(json, { "terrain/meshes/halfround_100mm.obj": obj });
     } else {
         const [, , range, width, height] = rows.find(r => r[0] === 3 && r[1] === -1000);
         assert.equal(range, 65535);
@@ -41,7 +44,7 @@ async function scene(s) {
 }
 
 let worst = 0, count = 0;
-for (let s = 0; s < 4; s++) {
+for (let s = 0; s < 5; s++) {
     const t = await scene(s);
     for (const r of rows.filter(r => r[0] === s && r[1] >= 0)) {
         const q = t.query(r.slice(2, 5));
@@ -64,6 +67,7 @@ assert.throws(() => t.addBox({ rotation: y(Math.PI / 2) }, 1, 1), RangeError);
 assert.throws(() => t.addMesh("v 0 0 0\nf 1 2 3\n", {}), RangeError);
 assert.throws(() => t.addHeightMap(new Uint8Array(3), 2, {}, { length: 1, width: 1, hMin: 0, hMax: 1 }), RangeError);
 assert.throws(() => t.query([0, NaN, 0]), RangeError);
+assert.throws(() => t.loadJSON('{"Template": "RigidTerrain", "Patches": []', {}), RangeError);
 assert.deepEqual(t.query([1, 2, 3]), { hit: false, height: 0, point: [1, 2, 0], normal: [0, 0, 1], friction: f(0.8) });
 // An 8-bit white map reads as 16-bit 65535: the top lies at hMax.
 t.addHeightMap(new Uint8Array([255, 255, 255, 255]), 2, {}, { length: 2, width: 2, hMin: 0, hMax: 1 });

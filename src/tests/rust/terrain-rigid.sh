@@ -4,8 +4,9 @@
 # Query rows (14 columns): scene, index, location xyz, FindPoint hit flag,
 # then GetProperties height, point xyz, normal xyz and friction.
 # Scene 0 is FlatTerrain. Scene 1 holds box patches, scene 2 a Wavefront mesh
-# patch (halfround_100mm.obj) above a box, scene 3 a height-map patch from bump64.bmp. Scene 3 also
-# writes the 16-bit gray levels that STB returns: a row (3, -1000, range,
+# patch (halfround_100mm.obj) above a box, scene 3 a height-map patch from bump64.bmp.
+# Scene 4 loads terrain/RigidObstacle2.json (a box and the half-round mesh).
+# Scene 3 also writes the 16-bit gray levels that STB returns: a row (3, -1000, range,
 # width, height), then one row (3, -1 - iy, Gray(0, iy) ... Gray(w-1, iy))
 # per image row.
 set -euo pipefail
@@ -145,6 +146,19 @@ int main(int, char** argv) {
         // Below the lowest vertex and outside the image.
         for (ChVector3d loc : {ChVector3d(1, 2, -0.4), ChVector3d(1, 2, -0.31), ChVector3d(40, 2, 5)})
             Rigid(3, k, t, loc);
+    }
+    {
+        ChSystemNSC sys;
+        sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
+        RigidTerrain t(&sys, GetVehicleDataFile("terrain/RigidObstacle2.json"));
+        t.Initialize();
+        sys.DoStepDynamics(1e-3);
+        int k = 0;
+        for (double x = 95; x <= 165; x += 0.83)
+            for (double y : {-3.5, -1.2, 0.0, 2.9})
+                Rigid(4, k, t, ChVector3d(x, y, 2));
+        for (double x = 134.88; x <= 135.12; x += 0.011)
+            Rigid(4, k, t, ChVector3d(x, 0.7, 2));
     }
     if (!out)
         throw std::runtime_error("cannot write the table");

@@ -7,7 +7,7 @@
 use super::{valid_friction, valid_size, Sample, Surface, Terrain};
 use crate::archive::{Reader, Writer};
 use crate::geometry::{ray::Segment, CollisionMesh};
-use crate::math::{Frame, Vec3};
+use crate::math::{Frame, Quat, Vec3};
 use crate::surface::TriangleMesh;
 
 /// `ChCollisionModel` default envelope, which `RayHit` removes from the
@@ -208,6 +208,57 @@ impl Terrain {
         let surface = TriangleMesh::new(vertices, faces).ok()?;
         let radius = Vec3::new(length, width, h_max - h_min).norm() / 2.0;
         self.push_mesh(frame, surface, radius, sweep, friction)
+    }
+
+    /// `RigidTerrain(system, filename)`: the patches of a RigidTerrain JSON
+    /// description on the RigidTerrain miss plane. `mesh` returns the
+    /// patch-local triangles of a `Mesh Filename` (read in single precision,
+    /// for instance with [crate::surface::ConnectedAsset::from_obj]) and
+    /// `height_map` the column count and 16-bit gray levels of a
+    /// `Height Map Filename`. Patch friction is the float `Coefficient of
+    /// Friction` of its contact material. Unconnected meshes are rejected.
+    pub fn from_rigid_json(
+        text: &str,
+        mut mesh: impl FnMut(&str) -> Option<TriangleMesh>,
+        mut height_map: impl FnMut(&str) -> Option<(usize, Vec<u16>)>,
+    ) -> Option<Self> {
+        let root = crate::vehicle_json::Object::parse_vehicle(text)?;
+        if root.string("Template")? != "RigidTerrain" {
+            return None;
+        }
+        let mut terrain = Self::flat(0.0, f64::from(0.8f32))?;
+        for patch in root.objects("Patches")? {
+            let q = patch.numbers("Orientation")?;
+            let [w, x, y, z] = <[f64; 4]>::try_from(q).ok()?;
+            let frame = Frame {
+                position: patch.vector("Location")?,
+                rotation: Quat::new(w, x, y, z),
+            };
+            let mu = patch
+                .object("Contact Material")?
+                .number("Coefficient of Friction")?;
+            let friction = f64::from(mu as f32);
+            let geometry = patch.object("Geometry")?;
+            if geometry.contains("Dimensions") {
+                let size = geometry.vector("Dimensions")?;
+                terrain.add_patch(frame, size.x, size.y, friction)?;
+                continue;
+            }
+            if geometry.contains("Connected Mesh") && !geometry.boolean("Connected Mesh")? {
+                return None;
+            }
+            if let Some(file) = geometry.string("Mesh Filename") {
+                terrain.add_mesh_patch(frame, mesh(file)?, 0.0, friction)?;
+            } else {
+                let file = geometry.string("Height Map Filename")?;
+                let [sx, sy] = <[f64; 2]>::try_from(geometry.numbers("Size")?).ok()?;
+                let [lo, hi] = <[f64; 2]>::try_from(geometry.numbers("Height Range")?).ok()?;
+                let (columns, levels) = height_map(file)?;
+                terrain
+                    .add_height_map_patch(frame, columns, &levels, sx, sy, lo, hi, 0.0, friction)?;
+            }
+        }
+        Some(terrain)
     }
 
     /// `RigidTerrain::FindPoint`: the highest patch hit below `loc`, or
