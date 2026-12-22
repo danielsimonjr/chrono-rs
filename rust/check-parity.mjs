@@ -784,8 +784,12 @@ for (const path of [
     "src/chrono_models/vehicle/citybus/CityBus_Chassis.h",
     "src/chrono_models/vehicle/citybus/CityBus_Wheel.h",
     "src/chrono_models/vehicle/citybus/CityBus_BrakeSimple.h",
+    "src/chrono_vehicle/wheeled_vehicle/steering/ChPitmanArm.h",
+    "src/chrono_vehicle/wheeled_vehicle/steering/ChPitmanArmShafts.h",
     "src/chrono_vehicle/wheeled_vehicle/ChWheeledTrailer.h",
     "src/chrono_vehicle/wheeled_vehicle/vehicle/WheeledTrailer.h",
+    "src/chrono_vehicle/wheeled_vehicle/steering/ChRackPinion.h",
+    "src/chrono_vehicle/wheeled_vehicle/steering/ChRotaryArm.h",
     "src/chrono_sensor/sensors/ChSensor.h",
     "src/chrono_sensor/filters/ChFilter.h",
     "src/chrono_sensor/filters/ChFilterAccess.h",
@@ -846,6 +850,12 @@ for (const path of [
     "src/chrono_vehicle/wheeled_vehicle/ChAntirollBar.h",
     "src/chrono_vehicle/wheeled_vehicle/antirollbar/ChAntirollBarRSD.h",
     "src/chrono_vehicle/wheeled_vehicle/antirollbar/AntirollBarRSD.h",
+    "src/chrono_vehicle/wheeled_vehicle/ChWheel.h",
+    "src/chrono_vehicle/wheeled_vehicle/wheel/Wheel.h",
+    "src/chrono_vehicle/wheeled_vehicle/ChSteering.h",
+    "src/chrono_vehicle/wheeled_vehicle/steering/RackPinion.h",
+    "src/chrono_vehicle/wheeled_vehicle/steering/PitmanArm.h",
+    "src/chrono_vehicle/wheeled_vehicle/steering/RotaryArm.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));
