@@ -344,6 +344,9 @@ fn subscribing_handlers_read_the_cpp_messages() {
     // doubles) also form a valid ViperDCMotorControl. A truncated one does not.
     let inputs = get("driver_inputs");
     assert!(viper.receive(&inputs[..inputs.len() - 9]).is_err());
+    // With a stamp of 7 s, the first word reads as seven steering commands,
+    // more than ViperDriver holds: that DriverInputs is refused.
+    assert!(viper.receive(&get("driver_inputs_full")).is_err());
     // ViperDriver holds at most four steering commands.
     let four = [(0.1, 0u8), (0.2, 1), (0.3, 2), (0.4, 3)];
     assert!(viper_message(&four, 0.5, (1., 0), (2., 1)).is_ok());

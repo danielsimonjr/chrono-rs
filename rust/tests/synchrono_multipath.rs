@@ -92,6 +92,8 @@ fn invalid_input_is_rejected() {
     assert!(!c.set_gains(f64::NAN, 0., 0.));
     assert!(!c.set_look_ahead_distance(f64::INFINITY));
     assert!(c.advance(pose, 0.).is_none());
+    // A negative step gives finite numbers but is refused.
+    assert!(c.advance(pose, -0.1).is_none());
     assert!(c.advance(pose, f64::NAN).is_none());
     let bad = Frame {
         position: Vec3::new(0., 0., 0.),

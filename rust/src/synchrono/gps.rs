@@ -165,4 +165,36 @@ mod tests {
             .curve_from_text("1 4\n0 0 0 0\n", 0., false, false, &flat)
             .is_none());
     }
+
+    #[test]
+    fn closure_needs_a_gap_of_one_micro_unit() {
+        let tools = GpsTools::new(GpsCoord::new(0., 0., 0.)).unwrap();
+        let flat = |_: Vec3| 0.;
+        let knots = |end: GpsCoord| {
+            let points = [
+                GpsCoord::new(0., 0., 0.),
+                GpsCoord::new(1e-4, 2e-4, 0.),
+                end,
+            ];
+            tools
+                .curve_from_gps(&points, 0., true, &flat)
+                .unwrap()
+                .knots()
+                .len()
+        };
+        // Degrees and metres together: 0.9e-6 is closed already, 1.1e-6 is not.
+        assert_eq!(knots(GpsCoord::new(0.9e-6, 0., 0.)), 3);
+        assert_eq!(knots(GpsCoord::new(0., 0., 1.1e-6)), 4);
+        // A two-column file compares the Cartesian ends in metres.
+        let text = |lat: f64| format!("3 2\n0 0\n0.0001 0.0002\n{lat:e} 0\n");
+        let n = |lat| {
+            let curve = tools
+                .curve_from_text(&text(lat), 0., true, false, &flat)
+                .unwrap();
+            curve.knots().len()
+        };
+        // 1e-14 degrees is 1.1 nm, 1e-7 degrees is 11 mm.
+        assert_eq!(n(1e-14), 3);
+        assert_eq!(n(1e-7), 4);
+    }
 }

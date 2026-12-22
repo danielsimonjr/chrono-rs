@@ -307,6 +307,31 @@ mod tests {
             (0.2e6, 2e8)
         );
         assert_eq!(scm_parameters::hard().n, 0.793);
+        // Every value of InitializeParametersAs{Soft,Mid,Hard} in SynSCMTerrainAgent.h.
+        let all = |s: crate::soil::Soil| {
+            [
+                s.k_phi,
+                s.k_c,
+                s.n,
+                s.cohesion,
+                s.friction_deg,
+                s.janosi,
+                s.elastic,
+                s.damping,
+            ]
+        };
+        assert_eq!(
+            all(scm_parameters::soft()),
+            [0.2e6, 0., 1.1, 0., 30., 0.01, 4e7, 3e4]
+        );
+        assert_eq!(
+            all(scm_parameters::mid()),
+            [2e6, 0., 1.1, 0., 30., 0.01, 2e8, 3e4]
+        );
+        assert_eq!(
+            all(scm_parameters::hard()),
+            [5301e3, 102e3, 0.793, 1.3e3, 31.1, 1.2e-2, 4e8, 3e4]
+        );
     }
 
     #[test]

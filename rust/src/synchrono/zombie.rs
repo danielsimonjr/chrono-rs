@@ -452,7 +452,9 @@ impl Zombie {
 
 #[cfg(test)]
 mod tests {
-    use super::super::messages::{TrackedDescription, TrackedState, WheeledDescription};
+    use super::super::messages::{
+        NodeLevel, ScmState, TrackedDescription, TrackedState, WheeledDescription, WheeledState,
+    };
     use super::*;
 
     fn envelope(payload: Payload) -> Envelope {
@@ -511,6 +513,37 @@ mod tests {
         more.chassis.pos = [9.; 3];
         assert!(!z.synchronize(&envelope(Payload::TrackedState(more))));
         assert_eq!(z, before);
+    }
+
+    #[test]
+    fn non_finite_states_are_refused() {
+        let d = WheeledDescription {
+            num_wheels: 4,
+            ..WheeledDescription::default()
+        };
+        let mut z = Zombie::create(&envelope(Payload::WheeledDescription(d))).unwrap();
+        let mirrored: Vec<bool> = z.part(ZombiePart::Wheel).map(|b| b.mirrored).collect();
+        assert_eq!(mirrored, [false, true, false, true]);
+        let mut pose = Pose::default();
+        pose.rot[0] = 1.;
+        let mut state = WheeledState {
+            chassis: pose,
+            wheels: vec![pose; 4],
+            ..WheeledState::default()
+        };
+        state.wheels[3].pos[1] = f64::NAN;
+        let before = z.clone();
+        assert!(!z.synchronize(&envelope(Payload::WheeledState(state.clone()))));
+        state.wheels[3].pos[1] = 0.;
+        state.chassis.rot[2] = f64::INFINITY;
+        assert!(!z.synchronize(&envelope(Payload::WheeledState(state))));
+        assert_eq!(z, before);
+        let mut scm = Zombie::create(&envelope(Payload::Scm(ScmState::default()))).unwrap();
+        let level = |level| NodeLevel { x: 1, y: 2, level };
+        let nodes = |n: Vec<NodeLevel>| Payload::Scm(ScmState { time: 0., nodes: n });
+        assert!(scm.synchronize(&envelope(nodes(vec![level(0.5)]))));
+        assert!(!scm.synchronize(&envelope(nodes(vec![level(-1.), level(f64::NAN)]))));
+        assert_eq!(scm.nodes.get(&(1, 2)), Some(&0.5));
     }
 
     #[test]
