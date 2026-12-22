@@ -12,6 +12,7 @@ fn law() -> ForceLaw {
         damper: Response::Curve(vec![[-1., -8.], [0., 0.], [1., 10.]]),
         stops: Some([0.75, 1.5]),
         preload: 3.,
+        stop_curves: None,
     }
 }
 
@@ -95,6 +96,7 @@ fn linear_force_law_matches_legacy_link_across_multiple_steps() {
         damper: Response::Linear(4.),
         preload: 0.,
         stops: None,
+        stop_curves: None,
     };
     configured
         .add_tsda(0, 1, Vec3::ZERO, Vec3::ZERO, linear)
@@ -130,6 +132,15 @@ fn invalid_laws_and_anchors_do_not_consume_ids_or_mutate_the_system() {
         },
         ForceLaw {
             damper: Response::Linear(-1.),
+            ..law()
+        },
+        ForceLaw {
+            stop_curves: Some([vec![], vec![[0., 0.]]]),
+            ..law()
+        },
+        ForceLaw {
+            stops: None,
+            stop_curves: Some([vec![[0., 0.]], vec![[0., 0.]]]),
             ..law()
         },
     ] {

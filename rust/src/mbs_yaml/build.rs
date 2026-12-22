@@ -668,6 +668,7 @@ impl Builder<'_> {
                 damper,
                 stops: t.stops,
                 preload,
+                stop_curves: None,
             };
             let bodies = self.system.bodies();
             let local_a = bodies[a].point_to_local(self.point(t.point1));

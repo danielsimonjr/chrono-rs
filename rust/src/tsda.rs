@@ -23,6 +23,16 @@ pub enum Response {
         compression: f64,
         expansion: f64,
     },
+    /// HMMWV_ShockForce in HMMWV_DoubleWishbone.cpp: linear damping whose
+    /// rate depends on the stroke direction and on the length. Between the
+    /// two `window` lengths (both included, metres) the `midstroke` rates act,
+    /// elsewhere the hydraulic `bump` rates. Each pair is `[compression,
+    /// rebound]` in N·s/m; rebound applies at zero speed as in the class.
+    Banded {
+        window: [f64; 2],
+        midstroke: [f64; 2],
+        bump: [f64; 2],
+    },
 }
 
 // MapSpringDamperForce uses the nearest cell even outside the grid.
@@ -70,6 +80,19 @@ impl Response {
             } => [coefficient, compression, expansion]
                 .into_iter()
                 .all(|v| v.is_finite() && *v >= 0.),
+            Self::Banded {
+                window: [min, max],
+                midstroke,
+                bump,
+            } => {
+                min.is_finite()
+                    && max.is_finite()
+                    && min <= max
+                    && midstroke
+                        .iter()
+                        .chain(bump)
+                        .all(|c| c.is_finite() && *c >= 0.)
+            }
             Self::Linear(c) => c.is_finite() && *c >= 0.,
             Self::Curve(rows) => {
                 !rows.is_empty()
@@ -79,8 +102,26 @@ impl Response {
         }
     }
 
-    fn evaluate(&self, x: f64, extension: f64) -> f64 {
+    /// Response at `x` (extension or extension speed). `extension` and
+    /// `length` are those of the element in metres.
+    fn evaluate(&self, x: f64, extension: f64, length: f64) -> f64 {
         match self {
+            Self::Banded {
+                window: [min, max],
+                midstroke,
+                bump,
+            } => {
+                let [compression, rebound] = if *min <= length && length <= *max {
+                    midstroke
+                } else {
+                    bump
+                };
+                if x >= 0. {
+                    rebound * x
+                } else {
+                    compression * x
+                }
+            }
             Self::Map { deformation, rows } => {
                 map_force(deformation, rows, extension, x).unwrap_or(f64::NAN)
             }
@@ -105,14 +146,18 @@ impl Response {
 
     fn read(part: &Object, coefficient: &str, curve: &str) -> Option<Self> {
         if part.contains(curve) {
-            let mut rows = part.pairs(curve)?.to_vec();
-            // Chrono inserts into an ordered map. Duplicate keys fail validation.
-            rows.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]));
-            Some(Self::Curve(rows))
+            Some(Self::Curve(sorted_pairs(part, curve)?))
         } else {
             Some(Self::Linear(part.number_or(coefficient, 0.)?))
         }
     }
+}
+
+// Chrono inserts into an ordered map. Duplicate keys fail validation.
+fn sorted_pairs(part: &Object, key: &str) -> Option<Vec<[f64; 2]>> {
+    let mut rows = part.pairs(key)?.to_vec();
+    rows.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]));
+    Some(rows)
 }
 
 /// Force law for one TSDA. A missing spring or damper is represented by
@@ -129,6 +174,12 @@ pub struct ForceLaw {
     pub stops: Option<[f64; 2]>,
     /// Constant additive force in newtons.
     pub preload: f64,
+    /// Bump and rebound stop curves, `[travel past the stop length (m),
+    /// force (N)]` rows with strictly increasing travel, as set by
+    /// `SpringForce::set_stops` or held by a class functor such as
+    /// CityBus_SpringForceRear. Outside a curve the nearest end holds.
+    /// `None` takes the curve of `SpringForce::enable_stops` for both.
+    pub stop_curves: Option<[Vec<[f64; 2]>; 2]>,
 }
 
 // SpringForce::enable_stops uses the same curve in bump and rebound.
@@ -164,8 +215,12 @@ impl ForceLaw {
             && matches!(self.spring, Response::Linear(_) | Response::Curve(_))
             && (!matches!(self.damper, Response::Map { .. })
                 || (self.spring == Response::Linear(0.) && self.stops.is_none()))
+            && !matches!(self.damper, Response::Banded { .. } if self.spring != Response::Linear(0.) || self.stops.is_some())
             && self.spring.valid()
             && self.damper.valid()
+            && self.stop_curves.as_ref().is_none_or(|curves| {
+                self.stops.is_some() && curves.iter().all(|c| Response::Curve(c.clone()).valid())
+            })
             && self.stops.is_none_or(|[min, max]| {
                 min.is_finite() && min >= 0. && max.is_finite() && max >= 0. && min != max
             })
@@ -180,17 +235,21 @@ impl ForceLaw {
         // thresholds independently. The interpolation clamps above 60 mm.
         let mut stop = 0.;
         if let Some([min, max]) = self.stops {
+            let [bump, rebound] = match &self.stop_curves {
+                Some([bump, rebound]) => [bump.as_slice(), rebound.as_slice()],
+                None => [&STOP[..], &STOP[..]],
+            };
             if length < min {
-                stop += lookup(&STOP, min - length);
+                stop += lookup(bump, min - length);
             }
             if length > max {
-                stop -= lookup(&STOP, length - max);
+                stop -= lookup(rebound, length - max);
             }
         }
         let extension = length - self.rest_length;
         self.preload
-            - self.spring.evaluate(extension, extension)
-            - self.damper.evaluate(velocity, extension)
+            - self.spring.evaluate(extension, extension, length)
+            - self.damper.evaluate(velocity, extension, length)
             + stop
     }
 
@@ -217,6 +276,56 @@ impl ForceLaw {
 
         // ReadTSDAFunctorJSON gives curves priority over *all* linear terms.
         // Reject ambiguous descriptions instead of losing one of the terms.
+        const BUMP_CURVE: &str = "Bump Stop Curve Data";
+        const REBOUND_CURVE: &str = "Rebound Stop Curve Data";
+        // Port keys of HMMWV_ShockForce, named as its constructor arguments.
+        const BANDED: [&str; 6] = [
+            "Midstroke Compression Coefficient",
+            "Midstroke Rebound Coefficient",
+            "Bumpstop Compression Coefficient",
+            "Bumpstop Rebound Coefficient",
+            "Bumpstop Minimum Length",
+            "Bumpstop Maximum Length",
+        ];
+        if BANDED.iter().any(|k| part.contains(k)) {
+            // A damper-only functor: no other force, length or stop keys.
+            let other = [
+                K,
+                C,
+                SPRING,
+                DAMPER,
+                "Degressivity Compression",
+                "Degressivity Expansion",
+                "Map Data",
+                "Deformation",
+                "Preload",
+                "Free Length",
+                MIN,
+                MAX,
+                BUMP_CURVE,
+                REBOUND_CURVE,
+            ];
+            if other.iter().any(|k| part.contains(k)) {
+                return None;
+            }
+            let mut v = [0.; 6];
+            for (x, k) in v.iter_mut().zip(BANDED) {
+                *x = part.number(k)?;
+            }
+            let law = Self {
+                rest_length: 0.,
+                spring: Response::Linear(0.),
+                damper: Response::Banded {
+                    window: [v[4], v[5]],
+                    midstroke: [v[0], v[1]],
+                    bump: [v[2], v[3]],
+                },
+                stops: None,
+                preload: 0.,
+                stop_curves: None,
+            };
+            return law.valid().then_some(law);
+        }
         let linear = part.contains(K) || part.contains(C);
         let tabulated = part.contains(SPRING) || part.contains(DAMPER);
         const COMPRESSION: &str = "Degressivity Compression";
@@ -231,6 +340,8 @@ impl ForceLaw {
                 || part.contains("Free Length")
                 || part.contains(MIN)
                 || part.contains(MAX)
+                || part.contains(BUMP_CURVE)
+                || part.contains(REBOUND_CURVE)
             {
                 return None;
             }
@@ -243,6 +354,7 @@ impl ForceLaw {
                 },
                 stops: None,
                 preload: part.number_or("Preload", 0.)?,
+                stop_curves: None,
             };
             return law.valid().then_some(law);
         }
@@ -253,9 +365,16 @@ impl ForceLaw {
             part.number("Free Length")?
         } else {
             // Damper-only functors have no preload, reference length or stops.
-            if ["Preload", "Free Length", MIN, MAX]
-                .iter()
-                .any(|k| part.contains(k))
+            if [
+                "Preload",
+                "Free Length",
+                MIN,
+                MAX,
+                BUMP_CURVE,
+                REBOUND_CURVE,
+            ]
+            .iter()
+            .any(|k| part.contains(k))
             {
                 return None;
             }
@@ -265,6 +384,16 @@ impl ForceLaw {
             Some([part.number(MIN)?, part.number(MAX)?])
         } else {
             None
+        };
+        // SpringForce::set_stops replaces both curves; a port description
+        // gives both or neither, and only with the stop lengths.
+        let stop_curves = match (part.contains(BUMP_CURVE), part.contains(REBOUND_CURVE)) {
+            (false, false) => None,
+            (true, true) if stops.is_some() => Some([
+                sorted_pairs(part, BUMP_CURVE)?,
+                sorted_pairs(part, REBOUND_CURVE)?,
+            ]),
+            _ => return None,
         };
         let law = Self {
             rest_length,
@@ -280,6 +409,7 @@ impl ForceLaw {
             },
             stops,
             preload: part.number_or("Preload", 0.)?,
+            stop_curves,
         };
         law.valid_with_overlap().then_some(law)
     }
@@ -470,6 +600,70 @@ mod tests {
                 rows: vec![vec![0., 1., 2.], row],
             }
             .valid());
+        }
+    }
+
+    #[test]
+    fn banded_damper_switches_rates_at_the_inclusive_window() {
+        // HMMWV_ShockForce: midstroke rates on [0.3, 0.4] m, bump rates outside.
+        let law = ForceLaw::from_json(
+            r#"{
+            "Midstroke Compression Coefficient": 10,
+            "Midstroke Rebound Coefficient": 20,
+            "Bumpstop Compression Coefficient": 3,
+            "Bumpstop Rebound Coefficient": 50,
+            "Bumpstop Minimum Length": 0.3,
+            "Bumpstop Maximum Length": 0.4
+        }"#,
+        )
+        .unwrap();
+        assert_eq!(law.force(0.35, -2.), 20.);
+        assert_eq!(law.force(0.35, 2.), -40.);
+        assert_eq!(law.force(0.3, -2.), 20.);
+        assert_eq!(law.force(0.4, 2.), -40.);
+        assert_eq!(law.force(0.3_f64.next_down(), -2.), 6.);
+        assert_eq!(law.force(0.4_f64.next_up(), 2.), -100.);
+        assert_eq!(law.force(0.1, 30.), -1500.);
+        assert_eq!(law.force(0.35, 0.), 0.);
+        for text in [
+            r#"{"Midstroke Compression Coefficient":1}"#,
+            r#"{"Midstroke Compression Coefficient":1,"Midstroke Rebound Coefficient":1,"Bumpstop Compression Coefficient":1,"Bumpstop Rebound Coefficient":1,"Bumpstop Minimum Length":0.5,"Bumpstop Maximum Length":0.4}"#,
+            r#"{"Midstroke Compression Coefficient":-1,"Midstroke Rebound Coefficient":1,"Bumpstop Compression Coefficient":1,"Bumpstop Rebound Coefficient":1,"Bumpstop Minimum Length":0.3,"Bumpstop Maximum Length":0.4}"#,
+            r#"{"Midstroke Compression Coefficient":1,"Midstroke Rebound Coefficient":1,"Bumpstop Compression Coefficient":1,"Bumpstop Rebound Coefficient":1,"Bumpstop Minimum Length":0.3,"Bumpstop Maximum Length":0.4,"Damping Coefficient":1}"#,
+            r#"{"Midstroke Compression Coefficient":1,"Midstroke Rebound Coefficient":1,"Bumpstop Compression Coefficient":1,"Bumpstop Rebound Coefficient":1,"Bumpstop Minimum Length":0.3,"Bumpstop Maximum Length":0.4,"Free Length":1}"#,
+        ] {
+            assert!(ForceLaw::from_json(text).is_none(), "{text}");
+        }
+        let mut spring = law.clone();
+        spring.spring = Response::Linear(1.);
+        assert!(!spring.valid());
+    }
+
+    #[test]
+    fn stop_curves_replace_the_default_curve_and_hold_their_last_force() {
+        // SpringForce::set_stops(2k, 2k) and CityBus_SpringForceRear.
+        let law = ForceLaw::from_json(
+            r#"{
+            "Free Length": 1, "Spring Coefficient": 0,
+            "Minimum Length": 0.9, "Maximum Length": 1.1,
+            "Bump Stop Curve Data": [[0.05, 500], [0, 0]],
+            "Rebound Stop Curve Data": [[0, 0], [0.02, 40]]
+        }"#,
+        )
+        .unwrap();
+        assert_eq!(law.force(0.9, 0.), 0.);
+        close(law.force(0.875, 0.), 250.);
+        assert_eq!(law.force(0.5, 0.), 500.);
+        close(law.force(1.11, 0.), -20.);
+        assert_eq!(law.force(2., 0.), -40.);
+        for text in [
+            r#"{"Free Length":1,"Spring Coefficient":0,"Minimum Length":0.9,"Maximum Length":1.1,"Bump Stop Curve Data":[[0,0]]}"#,
+            r#"{"Free Length":1,"Spring Coefficient":0,"Bump Stop Curve Data":[[0,0]],"Rebound Stop Curve Data":[[0,0]]}"#,
+            r#"{"Free Length":1,"Spring Coefficient":0,"Minimum Length":0.9,"Maximum Length":1.1,"Bump Stop Curve Data":[[0,0],[0,1]],"Rebound Stop Curve Data":[[0,0]]}"#,
+            r#"{"Free Length":1,"Spring Coefficient":0,"Minimum Length":0.9,"Maximum Length":1.1,"Bump Stop Curve Data":[],"Rebound Stop Curve Data":[[0,0]]}"#,
+            r#"{"Damping Coefficient":1,"Bump Stop Curve Data":[[0,0]],"Rebound Stop Curve Data":[[0,0]]}"#,
+        ] {
+            assert!(ForceLaw::from_json(text).is_none(), "{text}");
         }
     }
 }
