@@ -54,6 +54,7 @@ test evidence can still have an implementation.
 | [ChBeamSectionTaperedTimoshenko.h](ChBeamSectionTaperedTimoshenko.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChBeamSectionTaperedTimoshenkoFPM.h](ChBeamSectionTaperedTimoshenkoFPM.h.tsv) | 23 | 4 | 6 | 4 |
 | [ChBuilderBeam.h](ChBuilderBeam.h.tsv) | 9 | 1 | 1 | 1 |
+| [ChContactSurface.h](ChContactSurface.h.tsv) | 10 | 7 | 7 | 7 |
 | [ChElementBar.h](ChElementBar.h.tsv) | 34 | 5 | 5 | 5 |
 | [ChElementBeamANCF_3243.h](ChElementBeamANCF_3243.h.tsv) | 75 | 14 | 14 | 14 |
 | [ChElementBeamANCF_3333.h](ChElementBeamANCF_3333.h.tsv) | 76 | 15 | 15 | 15 |
@@ -562,7 +563,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 12466 | 3659 | 4352 | 3834 |
+| **All reviewed declarations** | 12476 | 3666 | 4359 | 3841 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
