@@ -7,6 +7,7 @@
 use super::syntax::{At, YamlError};
 use crate::basis::Basis3;
 use crate::math::{Frame, Quat, Vec3};
+use crate::mbd_matrix::Matrix33;
 
 pub type Res<T> = Result<T, YamlError>;
 
@@ -153,24 +154,28 @@ pub fn read_rotation(a: &At, degrees: bool) -> Res<Quat> {
         * Quat::from_axis_angle(Vec3::X, angles.z))
 }
 
-/// `ChMatrix33::SetFromAxisX` then `GetQuaternion`; a zero axis gives X.
-pub fn quat_from_axis_x(axis: Vec3) -> Res<Quat> {
-    Basis3::from_axis_x(axis, None)
-        .map(Basis3::quaternion)
+// `ChMatrix33::SetFromDirectionAxes` then `GetQuaternion`, with its square root and
+// branches: a normalized quaternion of the same matrix can differ in the last digit.
+fn quaternion_of(basis: Option<Basis3>) -> Res<Quat> {
+    basis
+        .and_then(|b| {
+            let [x, y, z] = b.axes();
+            Matrix33::from_columns(x, y, z).raw_quaternion()
+        })
         .ok_or_else(|| YamlError {
             path: String::new(),
             message: "axis has no direction".into(),
         })
 }
 
+/// `ChMatrix33::SetFromAxisX` then `GetQuaternion`; a zero axis gives X.
+pub fn quat_from_axis_x(axis: Vec3) -> Res<Quat> {
+    quaternion_of(Basis3::from_axis_x(axis, None))
+}
+
 /// `ChMatrix33::SetFromAxisZ` then `GetQuaternion`.
 pub fn quat_from_axis_z(axis: Vec3) -> Res<Quat> {
-    Basis3::from_axis_z(axis, None)
-        .map(Basis3::quaternion)
-        .ok_or_else(|| YamlError {
-            path: String::new(),
-            message: "axis has no direction".into(),
-        })
+    quaternion_of(Basis3::from_axis_z(axis, None))
 }
 
 pub fn read_color(a: &At) -> Res<[f32; 3]> {

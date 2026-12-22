@@ -4,7 +4,9 @@
 //! Tolerance, declared before the comparison: text and counts are equal; numbers
 //! are equal to 1e-15 absolute for values below one and 1e-15 relative above one.
 //! Values copied from the file are bit-equal in practice; the bound is for the
-//! rotations that the parser derives with trigonometric functions.
+//! rotations that the parser derives with trigonometric functions. The rotations of
+//! cylinder shapes come from `ChMatrix33::GetQuaternion` without trigonometry and are
+//! bit-equal.
 use chrono_rs::mbs_yaml::description::MbsDescription;
 use chrono_rs::mbs_yaml::fsi::FsiDescription;
 use chrono_rs::mbs_yaml::vehicle::{VehicleDescription, WheelRigDescription};
@@ -206,7 +208,10 @@ fn kind_of(label: &str) -> &'static str {
     }
 }
 
-fn same(a: &str, b: &str) -> bool {
+fn same(path: &str, a: &str, b: &str) -> bool {
+    if path.contains("_cylinders.") && path.contains(".rot.") {
+        return a == b || a.parse::<f64>().ok() == b.parse::<f64>().ok();
+    }
     match (a.parse::<f64>(), b.parse::<f64>()) {
         (Ok(x), Ok(y)) => (x - y).abs() <= 1e-15 * x.abs().max(y.abs()).max(1.) || x == y,
         _ => a == b,
@@ -281,7 +286,7 @@ fn every_file_matches_the_members_of_the_cpp_parser() {
         );
         for (path, value) in &theirs {
             assert!(
-                same(&ours[*path], value),
+                same(path, &ours[*path], value),
                 "{label}: {path}: here {} against C++ {value}",
                 ours[*path]
             );

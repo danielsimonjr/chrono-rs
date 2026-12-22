@@ -25,10 +25,12 @@ const number = text => {
     if (special) return special[2].toLowerCase() === "nan" ? NaN : special[1] === "-" ? -Infinity : Infinity;
     return /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(text) ? Number(text) : null;
 };
-const same = (a, b) => {
+// Cylinder rotations come from ChMatrix33::GetQuaternion without trigonometry: bit-equal.
+const same = (path, a, b) => {
     const x = number(a), y = number(b);
     if (x === null || y === null) return a === b;
     if (Number.isNaN(x) || Number.isNaN(y)) return Number.isNaN(x) && Number.isNaN(y);
+    if (path.includes("_cylinders.") && path.includes(".rot.")) return x === y;
     return x === y || Math.abs(x - y) <= 1e-15 * Math.max(Math.abs(x), Math.abs(y), 1);
 };
 
@@ -108,7 +110,7 @@ for (const [label, theirs] of reference) {
     const extra = [...ours.keys()].filter(path => !theirs.has(path)).slice(0, 8);
     assert.deepEqual([missing, extra], [[], []], `${label}: rows only in the original, rows only here`);
     for (const [path, value] of theirs) {
-        assert.ok(same(ours.get(path), value), `${label}: ${path}: here ${ours.get(path)} against ${value}`);
+        assert.ok(same(path, ours.get(path), value), `${label}: ${path}: here ${ours.get(path)} against ${value}`);
         compared++;
     }
 }

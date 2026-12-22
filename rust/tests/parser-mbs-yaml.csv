@@ -160,10 +160,10 @@ data/yaml/mbs/mbs.yaml,body.crank.geometry.vis_cylinders.n,1
 data/yaml/mbs/mbs.yaml,body.crank.geometry.vis_cylinders.0.pos.x,1
 data/yaml/mbs/mbs.yaml,body.crank.geometry.vis_cylinders.0.pos.y,0
 data/yaml/mbs/mbs.yaml,body.crank.geometry.vis_cylinders.0.pos.z,0
-data/yaml/mbs/mbs.yaml,body.crank.geometry.vis_cylinders.0.rot.w,-0.5
+data/yaml/mbs/mbs.yaml,body.crank.geometry.vis_cylinders.0.rot.w,-0.49999999999999989
 data/yaml/mbs/mbs.yaml,body.crank.geometry.vis_cylinders.0.rot.x,0.50000000000000011
 data/yaml/mbs/mbs.yaml,body.crank.geometry.vis_cylinders.0.rot.y,0.5
-data/yaml/mbs/mbs.yaml,body.crank.geometry.vis_cylinders.0.rot.z,0.50000000000000011
+data/yaml/mbs/mbs.yaml,body.crank.geometry.vis_cylinders.0.rot.z,0.5
 data/yaml/mbs/mbs.yaml,body.crank.geometry.vis_cylinders.0.radius,0.070000000000000007
 data/yaml/mbs/mbs.yaml,body.crank.geometry.vis_cylinders.0.length,0.40000000000000002
 data/yaml/mbs/mbs.yaml,body.crank.geometry.vis_cylinders.0.material,-1
@@ -259,7 +259,7 @@ data/yaml/mbs/mbs.yaml,body.rod.geometry.vis_cylinders.0.pos.y,0
 data/yaml/mbs/mbs.yaml,body.rod.geometry.vis_cylinders.0.pos.z,0
 data/yaml/mbs/mbs.yaml,body.rod.geometry.vis_cylinders.0.rot.w,0.70710678118654757
 data/yaml/mbs/mbs.yaml,body.rod.geometry.vis_cylinders.0.rot.x,0
-data/yaml/mbs/mbs.yaml,body.rod.geometry.vis_cylinders.0.rot.y,0.70710678118654757
+data/yaml/mbs/mbs.yaml,body.rod.geometry.vis_cylinders.0.rot.y,0.70710678118654746
 data/yaml/mbs/mbs.yaml,body.rod.geometry.vis_cylinders.0.rot.z,0
 data/yaml/mbs/mbs.yaml,body.rod.geometry.vis_cylinders.0.radius,0.10000000000000001
 data/yaml/mbs/mbs.yaml,body.rod.geometry.vis_cylinders.0.length,4
@@ -270,10 +270,10 @@ data/yaml/mbs/mbs.yaml,body.rod.geometry.vis_cylinders.0.color.b,0.2000000029802
 data/yaml/mbs/mbs.yaml,body.rod.geometry.vis_cylinders.1.pos.x,2
 data/yaml/mbs/mbs.yaml,body.rod.geometry.vis_cylinders.1.pos.y,0
 data/yaml/mbs/mbs.yaml,body.rod.geometry.vis_cylinders.1.pos.z,0
-data/yaml/mbs/mbs.yaml,body.rod.geometry.vis_cylinders.1.rot.w,-0.5
+data/yaml/mbs/mbs.yaml,body.rod.geometry.vis_cylinders.1.rot.w,-0.49999999999999989
 data/yaml/mbs/mbs.yaml,body.rod.geometry.vis_cylinders.1.rot.x,0.50000000000000011
 data/yaml/mbs/mbs.yaml,body.rod.geometry.vis_cylinders.1.rot.y,0.5
-data/yaml/mbs/mbs.yaml,body.rod.geometry.vis_cylinders.1.rot.z,0.50000000000000011
+data/yaml/mbs/mbs.yaml,body.rod.geometry.vis_cylinders.1.rot.z,0.5
 data/yaml/mbs/mbs.yaml,body.rod.geometry.vis_cylinders.1.radius,0.050000000000000003
 data/yaml/mbs/mbs.yaml,body.rod.geometry.vis_cylinders.1.length,0.40000000000000002
 data/yaml/mbs/mbs.yaml,body.rod.geometry.vis_cylinders.1.material,-1
@@ -616,7 +616,7 @@ data/yaml/mbs/mbs_controller.yaml,body.ground.geometry.vis_cylinders.0.pos.y,0
 data/yaml/mbs/mbs_controller.yaml,body.ground.geometry.vis_cylinders.0.pos.z,0
 data/yaml/mbs/mbs_controller.yaml,body.ground.geometry.vis_cylinders.0.rot.w,0.70710678118654757
 data/yaml/mbs/mbs_controller.yaml,body.ground.geometry.vis_cylinders.0.rot.x,0
-data/yaml/mbs/mbs_controller.yaml,body.ground.geometry.vis_cylinders.0.rot.y,0.70710678118654757
+data/yaml/mbs/mbs_controller.yaml,body.ground.geometry.vis_cylinders.0.rot.y,0.70710678118654746
 data/yaml/mbs/mbs_controller.yaml,body.ground.geometry.vis_cylinders.0.rot.z,0
 data/yaml/mbs/mbs_controller.yaml,body.ground.geometry.vis_cylinders.0.radius,0.02
 data/yaml/mbs/mbs_controller.yaml,body.ground.geometry.vis_cylinders.0.length,4
@@ -667,7 +667,7 @@ data/yaml/mbs/mbs_controller.yaml,body.pendulum.geometry.vis_cylinders.0.pos.y,0
 data/yaml/mbs/mbs_controller.yaml,body.pendulum.geometry.vis_cylinders.0.pos.z,0
 data/yaml/mbs/mbs_controller.yaml,body.pendulum.geometry.vis_cylinders.0.rot.w,1
 data/yaml/mbs/mbs_controller.yaml,body.pendulum.geometry.vis_cylinders.0.rot.x,0
-data/yaml/mbs/mbs_controller.yaml,body.pendulum.geometry.vis_cylinders.0.rot.y,1.1102230246251565e-16
+data/yaml/mbs/mbs_controller.yaml,body.pendulum.geometry.vis_cylinders.0.rot.y,0
 data/yaml/mbs/mbs_controller.yaml,body.pendulum.geometry.vis_cylinders.0.rot.z,0
 data/yaml/mbs/mbs_controller.yaml,body.pendulum.geometry.vis_cylinders.0.radius,0.029999999999999999
 data/yaml/mbs/mbs_controller.yaml,body.pendulum.geometry.vis_cylinders.0.length,1
@@ -1108,10 +1108,10 @@ data/yaml/mbs/model_slider_crank.yaml,body.crank.geometry.vis_cylinders.n,1
 data/yaml/mbs/model_slider_crank.yaml,body.crank.geometry.vis_cylinders.0.pos.x,1
 data/yaml/mbs/model_slider_crank.yaml,body.crank.geometry.vis_cylinders.0.pos.y,0
 data/yaml/mbs/model_slider_crank.yaml,body.crank.geometry.vis_cylinders.0.pos.z,0
-data/yaml/mbs/model_slider_crank.yaml,body.crank.geometry.vis_cylinders.0.rot.w,-0.5
+data/yaml/mbs/model_slider_crank.yaml,body.crank.geometry.vis_cylinders.0.rot.w,-0.49999999999999989
 data/yaml/mbs/model_slider_crank.yaml,body.crank.geometry.vis_cylinders.0.rot.x,0.50000000000000011
 data/yaml/mbs/model_slider_crank.yaml,body.crank.geometry.vis_cylinders.0.rot.y,0.5
-data/yaml/mbs/model_slider_crank.yaml,body.crank.geometry.vis_cylinders.0.rot.z,0.50000000000000011
+data/yaml/mbs/model_slider_crank.yaml,body.crank.geometry.vis_cylinders.0.rot.z,0.5
 data/yaml/mbs/model_slider_crank.yaml,body.crank.geometry.vis_cylinders.0.radius,0.070000000000000007
 data/yaml/mbs/model_slider_crank.yaml,body.crank.geometry.vis_cylinders.0.length,0.40000000000000002
 data/yaml/mbs/model_slider_crank.yaml,body.crank.geometry.vis_cylinders.0.material,-1
@@ -1207,7 +1207,7 @@ data/yaml/mbs/model_slider_crank.yaml,body.rod.geometry.vis_cylinders.0.pos.y,0
 data/yaml/mbs/model_slider_crank.yaml,body.rod.geometry.vis_cylinders.0.pos.z,0
 data/yaml/mbs/model_slider_crank.yaml,body.rod.geometry.vis_cylinders.0.rot.w,0.70710678118654757
 data/yaml/mbs/model_slider_crank.yaml,body.rod.geometry.vis_cylinders.0.rot.x,0
-data/yaml/mbs/model_slider_crank.yaml,body.rod.geometry.vis_cylinders.0.rot.y,0.70710678118654757
+data/yaml/mbs/model_slider_crank.yaml,body.rod.geometry.vis_cylinders.0.rot.y,0.70710678118654746
 data/yaml/mbs/model_slider_crank.yaml,body.rod.geometry.vis_cylinders.0.rot.z,0
 data/yaml/mbs/model_slider_crank.yaml,body.rod.geometry.vis_cylinders.0.radius,0.10000000000000001
 data/yaml/mbs/model_slider_crank.yaml,body.rod.geometry.vis_cylinders.0.length,4
@@ -1218,10 +1218,10 @@ data/yaml/mbs/model_slider_crank.yaml,body.rod.geometry.vis_cylinders.0.color.b,
 data/yaml/mbs/model_slider_crank.yaml,body.rod.geometry.vis_cylinders.1.pos.x,2
 data/yaml/mbs/model_slider_crank.yaml,body.rod.geometry.vis_cylinders.1.pos.y,0
 data/yaml/mbs/model_slider_crank.yaml,body.rod.geometry.vis_cylinders.1.pos.z,0
-data/yaml/mbs/model_slider_crank.yaml,body.rod.geometry.vis_cylinders.1.rot.w,-0.5
+data/yaml/mbs/model_slider_crank.yaml,body.rod.geometry.vis_cylinders.1.rot.w,-0.49999999999999989
 data/yaml/mbs/model_slider_crank.yaml,body.rod.geometry.vis_cylinders.1.rot.x,0.50000000000000011
 data/yaml/mbs/model_slider_crank.yaml,body.rod.geometry.vis_cylinders.1.rot.y,0.5
-data/yaml/mbs/model_slider_crank.yaml,body.rod.geometry.vis_cylinders.1.rot.z,0.50000000000000011
+data/yaml/mbs/model_slider_crank.yaml,body.rod.geometry.vis_cylinders.1.rot.z,0.5
 data/yaml/mbs/model_slider_crank.yaml,body.rod.geometry.vis_cylinders.1.radius,0.050000000000000003
 data/yaml/mbs/model_slider_crank.yaml,body.rod.geometry.vis_cylinders.1.length,0.40000000000000002
 data/yaml/mbs/model_slider_crank.yaml,body.rod.geometry.vis_cylinders.1.material,-1
@@ -1526,10 +1526,10 @@ data/yaml/mbs/model_slider_crank_reduced.yaml,body.crank.geometry.vis_cylinders.
 data/yaml/mbs/model_slider_crank_reduced.yaml,body.crank.geometry.vis_cylinders.0.pos.x,1
 data/yaml/mbs/model_slider_crank_reduced.yaml,body.crank.geometry.vis_cylinders.0.pos.y,0
 data/yaml/mbs/model_slider_crank_reduced.yaml,body.crank.geometry.vis_cylinders.0.pos.z,0
-data/yaml/mbs/model_slider_crank_reduced.yaml,body.crank.geometry.vis_cylinders.0.rot.w,-0.5
+data/yaml/mbs/model_slider_crank_reduced.yaml,body.crank.geometry.vis_cylinders.0.rot.w,-0.49999999999999989
 data/yaml/mbs/model_slider_crank_reduced.yaml,body.crank.geometry.vis_cylinders.0.rot.x,0.50000000000000011
 data/yaml/mbs/model_slider_crank_reduced.yaml,body.crank.geometry.vis_cylinders.0.rot.y,0.5
-data/yaml/mbs/model_slider_crank_reduced.yaml,body.crank.geometry.vis_cylinders.0.rot.z,0.50000000000000011
+data/yaml/mbs/model_slider_crank_reduced.yaml,body.crank.geometry.vis_cylinders.0.rot.z,0.5
 data/yaml/mbs/model_slider_crank_reduced.yaml,body.crank.geometry.vis_cylinders.0.radius,0.070000000000000007
 data/yaml/mbs/model_slider_crank_reduced.yaml,body.crank.geometry.vis_cylinders.0.length,0.40000000000000002
 data/yaml/mbs/model_slider_crank_reduced.yaml,body.crank.geometry.vis_cylinders.0.material,-1
@@ -2653,10 +2653,10 @@ data/yaml/mbs/model_motors.yaml,body.stator1.geometry.vis_cylinders.n,1
 data/yaml/mbs/model_motors.yaml,body.stator1.geometry.vis_cylinders.0.pos.x,0
 data/yaml/mbs/model_motors.yaml,body.stator1.geometry.vis_cylinders.0.pos.y,0
 data/yaml/mbs/model_motors.yaml,body.stator1.geometry.vis_cylinders.0.pos.z,0
-data/yaml/mbs/model_motors.yaml,body.stator1.geometry.vis_cylinders.0.rot.w,-0.5
+data/yaml/mbs/model_motors.yaml,body.stator1.geometry.vis_cylinders.0.rot.w,-0.49999999999999989
 data/yaml/mbs/model_motors.yaml,body.stator1.geometry.vis_cylinders.0.rot.x,0.50000000000000011
 data/yaml/mbs/model_motors.yaml,body.stator1.geometry.vis_cylinders.0.rot.y,0.5
-data/yaml/mbs/model_motors.yaml,body.stator1.geometry.vis_cylinders.0.rot.z,0.50000000000000011
+data/yaml/mbs/model_motors.yaml,body.stator1.geometry.vis_cylinders.0.rot.z,0.5
 data/yaml/mbs/model_motors.yaml,body.stator1.geometry.vis_cylinders.0.radius,0.5
 data/yaml/mbs/model_motors.yaml,body.stator1.geometry.vis_cylinders.0.length,0.10000000000000001
 data/yaml/mbs/model_motors.yaml,body.stator1.geometry.vis_cylinders.0.material,-1
@@ -2704,10 +2704,10 @@ data/yaml/mbs/model_motors.yaml,body.stator2.geometry.vis_cylinders.n,1
 data/yaml/mbs/model_motors.yaml,body.stator2.geometry.vis_cylinders.0.pos.x,0
 data/yaml/mbs/model_motors.yaml,body.stator2.geometry.vis_cylinders.0.pos.y,0
 data/yaml/mbs/model_motors.yaml,body.stator2.geometry.vis_cylinders.0.pos.z,0
-data/yaml/mbs/model_motors.yaml,body.stator2.geometry.vis_cylinders.0.rot.w,-0.5
+data/yaml/mbs/model_motors.yaml,body.stator2.geometry.vis_cylinders.0.rot.w,-0.49999999999999989
 data/yaml/mbs/model_motors.yaml,body.stator2.geometry.vis_cylinders.0.rot.x,0.50000000000000011
 data/yaml/mbs/model_motors.yaml,body.stator2.geometry.vis_cylinders.0.rot.y,0.5
-data/yaml/mbs/model_motors.yaml,body.stator2.geometry.vis_cylinders.0.rot.z,0.50000000000000011
+data/yaml/mbs/model_motors.yaml,body.stator2.geometry.vis_cylinders.0.rot.z,0.5
 data/yaml/mbs/model_motors.yaml,body.stator2.geometry.vis_cylinders.0.radius,0.5
 data/yaml/mbs/model_motors.yaml,body.stator2.geometry.vis_cylinders.0.length,0.10000000000000001
 data/yaml/mbs/model_motors.yaml,body.stator2.geometry.vis_cylinders.0.material,-1
@@ -2755,10 +2755,10 @@ data/yaml/mbs/model_motors.yaml,body.stator3.geometry.vis_cylinders.n,1
 data/yaml/mbs/model_motors.yaml,body.stator3.geometry.vis_cylinders.0.pos.x,0
 data/yaml/mbs/model_motors.yaml,body.stator3.geometry.vis_cylinders.0.pos.y,0
 data/yaml/mbs/model_motors.yaml,body.stator3.geometry.vis_cylinders.0.pos.z,0
-data/yaml/mbs/model_motors.yaml,body.stator3.geometry.vis_cylinders.0.rot.w,-0.5
+data/yaml/mbs/model_motors.yaml,body.stator3.geometry.vis_cylinders.0.rot.w,-0.49999999999999989
 data/yaml/mbs/model_motors.yaml,body.stator3.geometry.vis_cylinders.0.rot.x,0.50000000000000011
 data/yaml/mbs/model_motors.yaml,body.stator3.geometry.vis_cylinders.0.rot.y,0.5
-data/yaml/mbs/model_motors.yaml,body.stator3.geometry.vis_cylinders.0.rot.z,0.50000000000000011
+data/yaml/mbs/model_motors.yaml,body.stator3.geometry.vis_cylinders.0.rot.z,0.5
 data/yaml/mbs/model_motors.yaml,body.stator3.geometry.vis_cylinders.0.radius,0.5
 data/yaml/mbs/model_motors.yaml,body.stator3.geometry.vis_cylinders.0.length,0.10000000000000001
 data/yaml/mbs/model_motors.yaml,body.stator3.geometry.vis_cylinders.0.material,-1
@@ -3061,7 +3061,7 @@ data/yaml/mbs/model_cylindrical_joint.yaml,body.ground.geometry.vis_cylinders.0.
 data/yaml/mbs/model_cylindrical_joint.yaml,body.ground.geometry.vis_cylinders.0.pos.z,0
 data/yaml/mbs/model_cylindrical_joint.yaml,body.ground.geometry.vis_cylinders.0.rot.w,0.70710678118654757
 data/yaml/mbs/model_cylindrical_joint.yaml,body.ground.geometry.vis_cylinders.0.rot.x,0
-data/yaml/mbs/model_cylindrical_joint.yaml,body.ground.geometry.vis_cylinders.0.rot.y,0.70710678118654757
+data/yaml/mbs/model_cylindrical_joint.yaml,body.ground.geometry.vis_cylinders.0.rot.y,0.70710678118654746
 data/yaml/mbs/model_cylindrical_joint.yaml,body.ground.geometry.vis_cylinders.0.rot.z,0
 data/yaml/mbs/model_cylindrical_joint.yaml,body.ground.geometry.vis_cylinders.0.radius,0.050000000000000003
 data/yaml/mbs/model_cylindrical_joint.yaml,body.ground.geometry.vis_cylinders.0.length,3
@@ -3120,7 +3120,7 @@ data/yaml/mbs/model_cylindrical_joint.yaml,body.pendulum.geometry.vis_cylinders.
 data/yaml/mbs/model_cylindrical_joint.yaml,body.pendulum.geometry.vis_cylinders.0.pos.z,0
 data/yaml/mbs/model_cylindrical_joint.yaml,body.pendulum.geometry.vis_cylinders.0.rot.w,0.70710678118654757
 data/yaml/mbs/model_cylindrical_joint.yaml,body.pendulum.geometry.vis_cylinders.0.rot.x,0
-data/yaml/mbs/model_cylindrical_joint.yaml,body.pendulum.geometry.vis_cylinders.0.rot.y,0.70710678118654757
+data/yaml/mbs/model_cylindrical_joint.yaml,body.pendulum.geometry.vis_cylinders.0.rot.y,0.70710678118654746
 data/yaml/mbs/model_cylindrical_joint.yaml,body.pendulum.geometry.vis_cylinders.0.rot.z,0
 data/yaml/mbs/model_cylindrical_joint.yaml,body.pendulum.geometry.vis_cylinders.0.radius,0.059999999999999998
 data/yaml/mbs/model_cylindrical_joint.yaml,body.pendulum.geometry.vis_cylinders.0.length,0.40000000000000002
@@ -3133,7 +3133,7 @@ data/yaml/mbs/model_cylindrical_joint.yaml,body.pendulum.geometry.vis_cylinders.
 data/yaml/mbs/model_cylindrical_joint.yaml,body.pendulum.geometry.vis_cylinders.1.pos.z,-0.5
 data/yaml/mbs/model_cylindrical_joint.yaml,body.pendulum.geometry.vis_cylinders.1.rot.w,1
 data/yaml/mbs/model_cylindrical_joint.yaml,body.pendulum.geometry.vis_cylinders.1.rot.x,0
-data/yaml/mbs/model_cylindrical_joint.yaml,body.pendulum.geometry.vis_cylinders.1.rot.y,1.1102230246251565e-16
+data/yaml/mbs/model_cylindrical_joint.yaml,body.pendulum.geometry.vis_cylinders.1.rot.y,0
 data/yaml/mbs/model_cylindrical_joint.yaml,body.pendulum.geometry.vis_cylinders.1.rot.z,0
 data/yaml/mbs/model_cylindrical_joint.yaml,body.pendulum.geometry.vis_cylinders.1.radius,0.040000000000000001
 data/yaml/mbs/model_cylindrical_joint.yaml,body.pendulum.geometry.vis_cylinders.1.length,1
@@ -3286,7 +3286,7 @@ data/yaml/mbs/model_inverted_pendulum_load.yaml,body.ground.geometry.vis_cylinde
 data/yaml/mbs/model_inverted_pendulum_load.yaml,body.ground.geometry.vis_cylinders.0.pos.z,0
 data/yaml/mbs/model_inverted_pendulum_load.yaml,body.ground.geometry.vis_cylinders.0.rot.w,0.70710678118654757
 data/yaml/mbs/model_inverted_pendulum_load.yaml,body.ground.geometry.vis_cylinders.0.rot.x,0
-data/yaml/mbs/model_inverted_pendulum_load.yaml,body.ground.geometry.vis_cylinders.0.rot.y,0.70710678118654757
+data/yaml/mbs/model_inverted_pendulum_load.yaml,body.ground.geometry.vis_cylinders.0.rot.y,0.70710678118654746
 data/yaml/mbs/model_inverted_pendulum_load.yaml,body.ground.geometry.vis_cylinders.0.rot.z,0
 data/yaml/mbs/model_inverted_pendulum_load.yaml,body.ground.geometry.vis_cylinders.0.radius,0.02
 data/yaml/mbs/model_inverted_pendulum_load.yaml,body.ground.geometry.vis_cylinders.0.length,4
@@ -3337,7 +3337,7 @@ data/yaml/mbs/model_inverted_pendulum_load.yaml,body.pendulum.geometry.vis_cylin
 data/yaml/mbs/model_inverted_pendulum_load.yaml,body.pendulum.geometry.vis_cylinders.0.pos.z,0
 data/yaml/mbs/model_inverted_pendulum_load.yaml,body.pendulum.geometry.vis_cylinders.0.rot.w,1
 data/yaml/mbs/model_inverted_pendulum_load.yaml,body.pendulum.geometry.vis_cylinders.0.rot.x,0
-data/yaml/mbs/model_inverted_pendulum_load.yaml,body.pendulum.geometry.vis_cylinders.0.rot.y,1.1102230246251565e-16
+data/yaml/mbs/model_inverted_pendulum_load.yaml,body.pendulum.geometry.vis_cylinders.0.rot.y,0
 data/yaml/mbs/model_inverted_pendulum_load.yaml,body.pendulum.geometry.vis_cylinders.0.rot.z,0
 data/yaml/mbs/model_inverted_pendulum_load.yaml,body.pendulum.geometry.vis_cylinders.0.radius,0.029999999999999999
 data/yaml/mbs/model_inverted_pendulum_load.yaml,body.pendulum.geometry.vis_cylinders.0.length,1
@@ -3495,7 +3495,7 @@ data/yaml/mbs/model_inverted_pendulum_motor.yaml,body.ground.geometry.vis_cylind
 data/yaml/mbs/model_inverted_pendulum_motor.yaml,body.ground.geometry.vis_cylinders.0.pos.z,0
 data/yaml/mbs/model_inverted_pendulum_motor.yaml,body.ground.geometry.vis_cylinders.0.rot.w,0.70710678118654757
 data/yaml/mbs/model_inverted_pendulum_motor.yaml,body.ground.geometry.vis_cylinders.0.rot.x,0
-data/yaml/mbs/model_inverted_pendulum_motor.yaml,body.ground.geometry.vis_cylinders.0.rot.y,0.70710678118654757
+data/yaml/mbs/model_inverted_pendulum_motor.yaml,body.ground.geometry.vis_cylinders.0.rot.y,0.70710678118654746
 data/yaml/mbs/model_inverted_pendulum_motor.yaml,body.ground.geometry.vis_cylinders.0.rot.z,0
 data/yaml/mbs/model_inverted_pendulum_motor.yaml,body.ground.geometry.vis_cylinders.0.radius,0.02
 data/yaml/mbs/model_inverted_pendulum_motor.yaml,body.ground.geometry.vis_cylinders.0.length,4
@@ -3546,7 +3546,7 @@ data/yaml/mbs/model_inverted_pendulum_motor.yaml,body.pendulum.geometry.vis_cyli
 data/yaml/mbs/model_inverted_pendulum_motor.yaml,body.pendulum.geometry.vis_cylinders.0.pos.z,0
 data/yaml/mbs/model_inverted_pendulum_motor.yaml,body.pendulum.geometry.vis_cylinders.0.rot.w,1
 data/yaml/mbs/model_inverted_pendulum_motor.yaml,body.pendulum.geometry.vis_cylinders.0.rot.x,0
-data/yaml/mbs/model_inverted_pendulum_motor.yaml,body.pendulum.geometry.vis_cylinders.0.rot.y,1.1102230246251565e-16
+data/yaml/mbs/model_inverted_pendulum_motor.yaml,body.pendulum.geometry.vis_cylinders.0.rot.y,0
 data/yaml/mbs/model_inverted_pendulum_motor.yaml,body.pendulum.geometry.vis_cylinders.0.rot.z,0
 data/yaml/mbs/model_inverted_pendulum_motor.yaml,body.pendulum.geometry.vis_cylinders.0.radius,0.029999999999999999
 data/yaml/mbs/model_inverted_pendulum_motor.yaml,body.pendulum.geometry.vis_cylinders.0.length,1
@@ -5527,7 +5527,7 @@ data/yaml/fsi/cylinder_drop/mbs.yaml,body.object.geometry.coll_cylinders.0.pos.y
 data/yaml/fsi/cylinder_drop/mbs.yaml,body.object.geometry.coll_cylinders.0.pos.z,0
 data/yaml/fsi/cylinder_drop/mbs.yaml,body.object.geometry.coll_cylinders.0.rot.w,0.70710678118654757
 data/yaml/fsi/cylinder_drop/mbs.yaml,body.object.geometry.coll_cylinders.0.rot.x,0
-data/yaml/fsi/cylinder_drop/mbs.yaml,body.object.geometry.coll_cylinders.0.rot.y,0.70710678118654757
+data/yaml/fsi/cylinder_drop/mbs.yaml,body.object.geometry.coll_cylinders.0.rot.y,0.70710678118654746
 data/yaml/fsi/cylinder_drop/mbs.yaml,body.object.geometry.coll_cylinders.0.rot.z,0
 data/yaml/fsi/cylinder_drop/mbs.yaml,body.object.geometry.coll_cylinders.0.radius,0.12
 data/yaml/fsi/cylinder_drop/mbs.yaml,body.object.geometry.coll_cylinders.0.length,0.20000000000000001
@@ -5541,7 +5541,7 @@ data/yaml/fsi/cylinder_drop/mbs.yaml,body.object.geometry.vis_cylinders.0.pos.y,
 data/yaml/fsi/cylinder_drop/mbs.yaml,body.object.geometry.vis_cylinders.0.pos.z,0
 data/yaml/fsi/cylinder_drop/mbs.yaml,body.object.geometry.vis_cylinders.0.rot.w,0.70710678118654757
 data/yaml/fsi/cylinder_drop/mbs.yaml,body.object.geometry.vis_cylinders.0.rot.x,0
-data/yaml/fsi/cylinder_drop/mbs.yaml,body.object.geometry.vis_cylinders.0.rot.y,0.70710678118654757
+data/yaml/fsi/cylinder_drop/mbs.yaml,body.object.geometry.vis_cylinders.0.rot.y,0.70710678118654746
 data/yaml/fsi/cylinder_drop/mbs.yaml,body.object.geometry.vis_cylinders.0.rot.z,0
 data/yaml/fsi/cylinder_drop/mbs.yaml,body.object.geometry.vis_cylinders.0.radius,0.12
 data/yaml/fsi/cylinder_drop/mbs.yaml,body.object.geometry.vis_cylinders.0.length,0.20000000000000001
@@ -5603,7 +5603,7 @@ data/yaml/fsi/cylinder_drop/mbs_model.yaml,body.object.geometry.coll_cylinders.0
 data/yaml/fsi/cylinder_drop/mbs_model.yaml,body.object.geometry.coll_cylinders.0.pos.z,0
 data/yaml/fsi/cylinder_drop/mbs_model.yaml,body.object.geometry.coll_cylinders.0.rot.w,0.70710678118654757
 data/yaml/fsi/cylinder_drop/mbs_model.yaml,body.object.geometry.coll_cylinders.0.rot.x,0
-data/yaml/fsi/cylinder_drop/mbs_model.yaml,body.object.geometry.coll_cylinders.0.rot.y,0.70710678118654757
+data/yaml/fsi/cylinder_drop/mbs_model.yaml,body.object.geometry.coll_cylinders.0.rot.y,0.70710678118654746
 data/yaml/fsi/cylinder_drop/mbs_model.yaml,body.object.geometry.coll_cylinders.0.rot.z,0
 data/yaml/fsi/cylinder_drop/mbs_model.yaml,body.object.geometry.coll_cylinders.0.radius,0.12
 data/yaml/fsi/cylinder_drop/mbs_model.yaml,body.object.geometry.coll_cylinders.0.length,0.20000000000000001
@@ -5617,7 +5617,7 @@ data/yaml/fsi/cylinder_drop/mbs_model.yaml,body.object.geometry.vis_cylinders.0.
 data/yaml/fsi/cylinder_drop/mbs_model.yaml,body.object.geometry.vis_cylinders.0.pos.z,0
 data/yaml/fsi/cylinder_drop/mbs_model.yaml,body.object.geometry.vis_cylinders.0.rot.w,0.70710678118654757
 data/yaml/fsi/cylinder_drop/mbs_model.yaml,body.object.geometry.vis_cylinders.0.rot.x,0
-data/yaml/fsi/cylinder_drop/mbs_model.yaml,body.object.geometry.vis_cylinders.0.rot.y,0.70710678118654757
+data/yaml/fsi/cylinder_drop/mbs_model.yaml,body.object.geometry.vis_cylinders.0.rot.y,0.70710678118654746
 data/yaml/fsi/cylinder_drop/mbs_model.yaml,body.object.geometry.vis_cylinders.0.rot.z,0
 data/yaml/fsi/cylinder_drop/mbs_model.yaml,body.object.geometry.vis_cylinders.0.radius,0.12
 data/yaml/fsi/cylinder_drop/mbs_model.yaml,body.object.geometry.vis_cylinders.0.length,0.20000000000000001
@@ -8073,7 +8073,7 @@ rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.vis_boxes.0.pos.y,0
 rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.vis_boxes.0.pos.z,0
 rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.vis_boxes.0.rot.w,0.70710678118654757
 rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.vis_boxes.0.rot.x,0
-rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.vis_boxes.0.rot.y,0.70710678118654757
+rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.vis_boxes.0.rot.y,0.70710678118654746
 rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.vis_boxes.0.rot.z,0
 rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.vis_boxes.0.dims.x,0.10000000000000001
 rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.vis_boxes.0.dims.y,0.20000000000000001
@@ -8087,8 +8087,8 @@ rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.coll_cylinders.0.pos.x,0
 rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.coll_cylinders.0.pos.y,0.10000000000000001
 rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.coll_cylinders.0.pos.z,0
 rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.coll_cylinders.0.rot.w,0.65328148243818829
-rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.coll_cylinders.0.rot.x,-0.27059805007309851
-rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.coll_cylinders.0.rot.y,0.65328148243818829
+rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.coll_cylinders.0.rot.x,-0.27059805007309845
+rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.coll_cylinders.0.rot.y,0.65328148243818818
 rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.coll_cylinders.0.rot.z,0.27059805007309851
 rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.coll_cylinders.0.radius,0.050000000000000003
 rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.coll_cylinders.0.length,0.59999999999999998
@@ -8102,7 +8102,7 @@ rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.vis_cylinders.0.pos.y,0
 rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.vis_cylinders.0.pos.z,0.5
 rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.vis_cylinders.0.rot.w,1
 rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.vis_cylinders.0.rot.x,0
-rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.vis_cylinders.0.rot.y,1.1102230246251565e-16
+rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.vis_cylinders.0.rot.y,0
 rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.vis_cylinders.0.rot.z,0
 rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.vis_cylinders.0.radius,0.10000000000000001
 rust/tests/parser-mbs-sim.yaml,body.body_a.geometry.vis_cylinders.0.length,1
@@ -9094,7 +9094,7 @@ rust/tests/parser-mbs-model.yaml,body.body_a.geometry.vis_boxes.0.pos.y,0
 rust/tests/parser-mbs-model.yaml,body.body_a.geometry.vis_boxes.0.pos.z,0
 rust/tests/parser-mbs-model.yaml,body.body_a.geometry.vis_boxes.0.rot.w,0.70710678118654757
 rust/tests/parser-mbs-model.yaml,body.body_a.geometry.vis_boxes.0.rot.x,0
-rust/tests/parser-mbs-model.yaml,body.body_a.geometry.vis_boxes.0.rot.y,0.70710678118654757
+rust/tests/parser-mbs-model.yaml,body.body_a.geometry.vis_boxes.0.rot.y,0.70710678118654746
 rust/tests/parser-mbs-model.yaml,body.body_a.geometry.vis_boxes.0.rot.z,0
 rust/tests/parser-mbs-model.yaml,body.body_a.geometry.vis_boxes.0.dims.x,0.10000000000000001
 rust/tests/parser-mbs-model.yaml,body.body_a.geometry.vis_boxes.0.dims.y,0.20000000000000001
@@ -9108,8 +9108,8 @@ rust/tests/parser-mbs-model.yaml,body.body_a.geometry.coll_cylinders.0.pos.x,0
 rust/tests/parser-mbs-model.yaml,body.body_a.geometry.coll_cylinders.0.pos.y,0.10000000000000001
 rust/tests/parser-mbs-model.yaml,body.body_a.geometry.coll_cylinders.0.pos.z,0
 rust/tests/parser-mbs-model.yaml,body.body_a.geometry.coll_cylinders.0.rot.w,0.65328148243818829
-rust/tests/parser-mbs-model.yaml,body.body_a.geometry.coll_cylinders.0.rot.x,-0.27059805007309851
-rust/tests/parser-mbs-model.yaml,body.body_a.geometry.coll_cylinders.0.rot.y,0.65328148243818829
+rust/tests/parser-mbs-model.yaml,body.body_a.geometry.coll_cylinders.0.rot.x,-0.27059805007309845
+rust/tests/parser-mbs-model.yaml,body.body_a.geometry.coll_cylinders.0.rot.y,0.65328148243818818
 rust/tests/parser-mbs-model.yaml,body.body_a.geometry.coll_cylinders.0.rot.z,0.27059805007309851
 rust/tests/parser-mbs-model.yaml,body.body_a.geometry.coll_cylinders.0.radius,0.050000000000000003
 rust/tests/parser-mbs-model.yaml,body.body_a.geometry.coll_cylinders.0.length,0.59999999999999998
@@ -9123,7 +9123,7 @@ rust/tests/parser-mbs-model.yaml,body.body_a.geometry.vis_cylinders.0.pos.y,0
 rust/tests/parser-mbs-model.yaml,body.body_a.geometry.vis_cylinders.0.pos.z,0.5
 rust/tests/parser-mbs-model.yaml,body.body_a.geometry.vis_cylinders.0.rot.w,1
 rust/tests/parser-mbs-model.yaml,body.body_a.geometry.vis_cylinders.0.rot.x,0
-rust/tests/parser-mbs-model.yaml,body.body_a.geometry.vis_cylinders.0.rot.y,1.1102230246251565e-16
+rust/tests/parser-mbs-model.yaml,body.body_a.geometry.vis_cylinders.0.rot.y,0
 rust/tests/parser-mbs-model.yaml,body.body_a.geometry.vis_cylinders.0.rot.z,0
 rust/tests/parser-mbs-model.yaml,body.body_a.geometry.vis_cylinders.0.radius,0.10000000000000001
 rust/tests/parser-mbs-model.yaml,body.body_a.geometry.vis_cylinders.0.length,1
