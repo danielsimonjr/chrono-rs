@@ -2492,9 +2492,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 omega: data[13], depth: data[14], force: data.slice(15, 18), moment: data.slice(18, 21),
             };
         },
+        // "minres" stands for ChSolverMINRES (and the direct solvers): the bilateral rows are solved exactly, with the
+        // projection of "bb", as the YAML models with MINRES are.
         setJointSolver(name) {
-            if (name === "psor" || name === "bb") {
-                wasm.set_solver(name === "bb");
+            if (name === "psor" || name === "bb" || name === "minres") {
+                wasm.set_solver(name !== "psor");
                 return;
             }
             const select = solverSelectors.get(name);
