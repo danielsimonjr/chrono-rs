@@ -361,8 +361,10 @@ impl FsiDescription {
     /// body, optionally with a linear TSDA damper along Z, in still water or a regular wave
     /// of heading 0 from the hydrodynamic file of [`SPHERE_5M_H5`]. Position (m) and
     /// velocity (m/s) are those of the center of mass, gravity (m/s²) that of the wrapper,
-    /// which governs both phases in `ChParserFsiYAML::CreateFsiSystem`. Anything that the
-    /// heave model does not represent is refused, never approximated: another
+    /// applied to the body weight only: the hydrostatic and excitation loads keep the
+    /// 9.81 m/s² of the file, whereas SEA-Stack rescales the hydrostatics with the FSI
+    /// gravity. The other initial velocities, the body rotation and the multibody solver
+    /// settings do not enter the model. These are refused: another
     /// hydrodynamic file, reference points, a water depth, irregular waves, radiation or
     /// excitation settings other than the unprocessed RIRF convolution and the Cartesian
     /// frequency-domain excitation, FSI meshes, a frame acceleration, and every other
