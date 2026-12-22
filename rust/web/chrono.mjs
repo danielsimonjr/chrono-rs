@@ -19049,6 +19049,46 @@ function drivingResult(d) {
     };
 }
 
+// ChDataDriver from the text of a driver file, or from rows of [time,
+// steering, throttle, braking, clutch] (the entry constructor with sorted =
+// false). The file has four columns with an `automatic` transmission and five
+// otherwise; the first bad line ends the read and the rows before it are kept.
+// Values pass through unclamped. `synchronize(time)` interpolates linearly and
+// holds the end rows.
+export async function createDataDriver(source, data, { automatic = false } = {}) {
+    check(typeof automatic === "boolean");
+    let wasm, n;
+    if (typeof data === "string") {
+        check(data.length > 0 && data.length <= 64 * 1024 * 1024);
+        wasm = await geometryInput(source, data);
+        n = wasm.data_driver_init(false, automatic);
+    } else {
+        check(Array.isArray(data) && data.length > 0 && data.length <= 0x1fffffff / 5);
+        const values = new Float64Array(data.length * 5);
+        data.forEach((row, i) => {
+            check(row?.length === 5 && Array.from(row).every(Number.isFinite));
+            values.set(row, 5 * i);
+        });
+        wasm = await instantiate(source);
+        writeVectors(wasm, wasm.mesh_values, values);
+        n = wasm.data_driver_init(true, automatic);
+    }
+    check(n > 0);
+    return {
+        entries() {
+            const d = geometryResult(wasm, wasm.data_driver_entries());
+            return Array.from({ length: d.length / 5 }, (_, i) => Array.from(d.slice(5 * i, 5 * i + 5)));
+        },
+        synchronize(time) {
+            check(Number.isFinite(time));
+            const n = wasm.data_driver_sample(time);
+            check(n === 4);
+            const [steering, throttle, braking, clutch] = geometryResult(wasm, n);
+            return { steering, throttle, braking, clutch };
+        },
+    };
+}
+
 // ChSpeedControllerPID: PID on target speed minus the forward speed of a moving
 // frame ({ position, rotation, velocity }). `json` is the text of a speed
 // controller file; otherwise `gains` are [Kp, Ki, Kd]. `advance` returns the

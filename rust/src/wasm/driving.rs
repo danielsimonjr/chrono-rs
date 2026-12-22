@@ -78,7 +78,9 @@ pub extern "C" fn car_driver(
             return false;
         };
         let driver = if playback {
-            let Some(d) = DataDriver::parse(text) else {
+            // The simple car has no clutch: read the four columns of a
+            // driver file for an automatic transmission.
+            let Some(d) = DataDriver::parse(text, true) else {
                 return false;
             };
             Driver::Playback(d)

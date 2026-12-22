@@ -12,7 +12,8 @@ use crate::{
     curve::BezierCurve,
     driver::{
         circle_path, double_lane_change_path, straight_line_path, AccDriver,
-        AdaptiveSpeedController, AiDriver, DriverFeedback, HumanDriver, SpeedController,
+        AdaptiveSpeedController, AiDriver, DataDriver, DriverFeedback, DriverInputs, HumanDriver,
+        SpeedController,
     },
     kinematics::MovingFrame,
     math::Vec3,
@@ -22,6 +23,7 @@ use std::cell::RefCell;
 thread_local! {
     static SPEED: RefCell<Option<AdaptiveSpeedController>> = const { RefCell::new(None) };
     static SPEED_PID: RefCell<Option<SpeedController>> = const { RefCell::new(None) };
+    static DATA_DRIVER: RefCell<Option<DataDriver>> = const { RefCell::new(None) };
     static ACC: RefCell<Option<AccDriver>> = const { RefCell::new(None) };
     static AI: RefCell<Option<AiDriver>> = const { RefCell::new(None) };
     static HUMAN: RefCell<Option<HumanDriver>> = const { RefCell::new(None) };
@@ -136,6 +138,67 @@ pub extern "C" fn adaptive_speed_advance(
         Some(v.len())
     })
     .unwrap_or(0)
+}
+
+/// Make a ChDataDriver from the text in INPUT (`entries` false) or from the
+/// rows of time, steering, throttle, braking and clutch in DATA. Returns the
+/// entry count, or 0 with the previous driver kept.
+#[no_mangle]
+pub extern "C" fn data_driver_init(entries: bool, automatic: bool) -> usize {
+    let driver = if entries {
+        DATA.with_borrow(|v| {
+            let (rows, rest) = v.as_chunks::<5>();
+            if !rest.is_empty() {
+                return None;
+            }
+            let rows = rows
+                .iter()
+                .map(|&[time, steering, throttle, brake, clutch]| {
+                    let inputs = DriverInputs {
+                        steering,
+                        throttle,
+                        brake,
+                        clutch,
+                    };
+                    (time, inputs)
+                });
+            DataDriver::new(rows.collect())
+        })
+    } else {
+        INPUT.with_borrow(|bytes| DataDriver::parse(std::str::from_utf8(bytes).ok()?, automatic))
+    };
+    let Some(driver) = driver else { return 0 };
+    let n = driver.entries().len();
+    DATA_DRIVER.set(Some(driver));
+    n
+}
+
+/// Leave the time-ordered entries in DATA, five numbers each.
+#[no_mangle]
+pub extern "C" fn data_driver_entries() -> usize {
+    DATA_DRIVER.with_borrow(|d| {
+        let Some(d) = d else { return 0 };
+        DATA.with_borrow_mut(|v| {
+            v.clear();
+            for (t, u) in d.entries() {
+                v.extend([*t, u.steering, u.throttle, u.brake, u.clutch]);
+            }
+            v.len()
+        })
+    })
+}
+
+/// Synchronize: leave steering, throttle, braking and clutch in DATA.
+#[no_mangle]
+pub extern "C" fn data_driver_sample(time: f64) -> usize {
+    let Some(u) = DATA_DRIVER.with_borrow(|d| d.as_ref()?.sample(time)) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|v| {
+        v.clear();
+        v.extend([u.steering, u.throttle, u.brake, u.clutch]);
+        v.len()
+    })
 }
 
 /// Make a ChSpeedControllerPID from three gains, or from the JSON text in

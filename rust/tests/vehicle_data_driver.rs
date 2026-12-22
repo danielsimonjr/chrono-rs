@@ -1,0 +1,104 @@
+//! Replay ChDataDriver (`src/tests/rust/vehicle-data-driver.sh`): the file
+//! constructor with manual and automatic transmissions, a read that stops at
+//! the first bad line, values outside the pedal ranges, CRLF endings and the
+//! entry constructor with unsorted, repeated times.
+use chrono_rs::driver::{DataDriver, DriverInputs};
+
+/// Linear interpolation of values below 10: a few ulps.
+const TOL: f64 = 1e-14;
+
+/// Identical to TEXTS in the generator. Odd cases use an automatic
+/// transmission (four columns), even cases a manual one (five columns).
+const TEXTS: [&str; 9] = [
+    "0 0 0 0 0\n\n1 0.5 0.25 0 0.5x\n2.5 -0.5 1 0 1\n3 0 0\n4 1 1 1 1\n",
+    "0 0.1 0 1\n1 0.2 0.5 0 7 8\n2 -0.3 1 0\n3 abc 0 0\n4 1 1 1\n",
+    "+0 1.5 -0.25 2 -1\n.5 -2 1e-1 5. 0.75\n1.25E+0 0 0.5 0.5 0.5\n",
+    "0 0 0 0\n1 1 1 1\n   \n2 0 0 0\n",
+    "0 0 0 0\n1 1 1 1\n",
+    "0 0 0.5 0\r\n1 0.5 1 0\r\n\r\n2 1 1 1\r\n",
+    "0 0 0 0 0\n1 0 1 0 1\n2 0 1e999 0 0\n3 0 0 0 0\n",
+    "0 0 0 0\n1 0.2 0.4 0\n1 0.6 0.8 0.2\n2 1 1 1\n",
+    "0 0 0 0 0\n1 0 1 0 1\n2 0 1e 0 0\n3 0 0 0 0\n",
+];
+
+fn entries() -> Vec<(f64, DriverInputs)> {
+    [
+        [2., 0.5, 0.5, 0., 0.],
+        [0., 0., 0., 1., 1.],
+        [1., -0.5, 1., 0., 0.],
+        [1., 0.25, 0.75, 0.25, 0.5],
+        [3., 1., 0., 0., 0.25],
+    ]
+    .into_iter()
+    .map(|[t, steering, throttle, brake, clutch]| {
+        (
+            t,
+            DriverInputs {
+                steering,
+                throttle,
+                brake,
+                clutch,
+            },
+        )
+    })
+    .collect()
+}
+
+fn values(u: DriverInputs) -> [f64; 4] {
+    [u.steering, u.throttle, u.brake, u.clutch]
+}
+
+#[test]
+fn data_driver_matches_cpp() {
+    let drivers: Vec<Option<DataDriver>> = TEXTS
+        .iter()
+        .enumerate()
+        .map(|(c, text)| DataDriver::parse(text, c % 2 == 1))
+        .chain([DataDriver::new(entries())])
+        .collect();
+    let (mut rows, mut worst) = (0, 0.0f64);
+    for line in include_str!("vehicle-data-driver.csv").lines() {
+        let x: Vec<f64> = line.split(',').map(|s| s.parse().unwrap()).collect();
+        let driver = drivers[x[0] as usize].as_ref();
+        let i = x[2] as usize;
+        let (actual, expected) = match x[1] as u8 {
+            2 => {
+                assert_eq!(driver.map_or(0, |d| d.entries().len()), i, "case {}", x[0]);
+                rows += 1;
+                continue;
+            }
+            0 => {
+                let (t, u) = driver.unwrap().entries()[i];
+                (
+                    [t, values(u)[0], values(u)[1], values(u)[2], values(u)[3]],
+                    &x[3..],
+                )
+            }
+            _ => {
+                let u = values(driver.unwrap().sample(x[3]).unwrap());
+                ([x[3], u[0], u[1], u[2], u[3]], &x[3..])
+            }
+        };
+        for (j, (a, b)) in actual.iter().zip(expected).enumerate() {
+            let err = (a - b).abs();
+            assert!(err <= TOL, "{line}: field {j}: {a} vs {b}");
+            worst = worst.max(err);
+        }
+        rows += 1;
+    }
+    assert_eq!(rows, 162);
+    eprintln!("{rows} rows, largest error {worst:e}");
+}
+
+#[test]
+fn invalid_data_is_rejected() {
+    // No entry before the first bad line, or a non-finite value.
+    assert!(DataDriver::parse("x 0 0 0\n1 0 0 0", true).is_none());
+    assert!(DataDriver::parse("\n\n", false).is_none());
+    let mut bad = entries();
+    bad[2].1.brake = f64::NAN;
+    assert!(DataDriver::new(bad).is_none());
+    assert!(DataDriver::new(Vec::new()).is_none());
+    let driver = DataDriver::new(entries()).unwrap();
+    assert!(driver.sample(f64::NAN).is_none());
+}

@@ -1,0 +1,63 @@
+// Replay vehicle-data-driver.csv (ChDataDriver) through the Wasm exports.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createDataDriver } from "../web/chrono.mjs";
+
+const module = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const csv = await readFile(new URL("vehicle-data-driver.csv", import.meta.url), "utf8");
+const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
+// Same bound as the native replay: interpolation of values below 10.
+const TOL = 1e-14;
+
+// Identical to TEXTS in the generator and in vehicle_data_driver.rs.
+const TEXTS = [
+    "0 0 0 0 0\n\n1 0.5 0.25 0 0.5x\n2.5 -0.5 1 0 1\n3 0 0\n4 1 1 1 1\n",
+    "0 0.1 0 1\n1 0.2 0.5 0 7 8\n2 -0.3 1 0\n3 abc 0 0\n4 1 1 1\n",
+    "+0 1.5 -0.25 2 -1\n.5 -2 1e-1 5. 0.75\n1.25E+0 0 0.5 0.5 0.5\n",
+    "0 0 0 0\n1 1 1 1\n   \n2 0 0 0\n",
+    "0 0 0 0\n1 1 1 1\n",
+    "0 0 0.5 0\r\n1 0.5 1 0\r\n\r\n2 1 1 1\r\n",
+    "0 0 0 0 0\n1 0 1 0 1\n2 0 1e999 0 0\n3 0 0 0 0\n",
+    "0 0 0 0\n1 0.2 0.4 0\n1 0.6 0.8 0.2\n2 1 1 1\n",
+    "0 0 0 0 0\n1 0 1 0 1\n2 0 1e 0 0\n3 0 0 0 0\n",
+];
+const ENTRIES = [[2, 0.5, 0.5, 0, 0], [0, 0, 0, 1, 1], [1, -0.5, 1, 0, 0], [1, 0.25, 0.75, 0.25, 0.5], [3, 1, 0, 0, 0.25]];
+
+const drivers = [];
+for (let c = 0; c < TEXTS.length; ++c) {
+    drivers.push(await createDataDriver(module, TEXTS[c], { automatic: c % 2 === 1 }).catch(e => {
+        assert.ok(e instanceof RangeError);
+        return null;
+    }));
+}
+drivers.push(await createDataDriver(module, ENTRIES));
+const entries = drivers.map(d => d?.entries() ?? []);
+
+let worst = 0;
+for (const [c, kind, i, ...values] of rows) {
+    if (kind === 2) {
+        assert.equal(entries[c].length, i, `case ${c}`);
+        continue;
+    }
+    let actual;
+    if (kind === 0) {
+        actual = entries[c][i];
+    } else {
+        const u = drivers[c].synchronize(values[0]);
+        actual = [values[0], u.steering, u.throttle, u.braking, u.clutch];
+    }
+    actual.forEach((a, j) => {
+        const err = Math.abs(a - values[j]);
+        assert.ok(err <= TOL, `case ${c}, kind ${kind}, index ${i}, field ${j}: ${a} vs ${values[j]}`);
+        worst = Math.max(worst, err);
+    });
+}
+assert.equal(rows.length, 162);
+
+await assert.rejects(createDataDriver(module, "x 0 0 0\n1 0 0 0", { automatic: true }), RangeError);
+await assert.rejects(createDataDriver(module, [[0, 0, NaN, 0, 0]]), RangeError);
+await assert.rejects(createDataDriver(module, [[0, 0, 0, 0]]), RangeError);
+await assert.rejects(createDataDriver(module, []), RangeError);
+assert.throws(() => drivers[9].synchronize(NaN), RangeError);
+console.log(`vehicle-data-driver: ${rows.length} rows, largest error ${worst}`);
