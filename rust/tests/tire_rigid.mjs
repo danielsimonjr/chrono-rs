@@ -35,7 +35,7 @@ async function scene(variant, z, gravity) {
 // Deepest penetration: 1e-4 for the cylinder, 1e-7 for the mesh (see tire_rigid.rs).
 const deepest = [];
 for (const { part, variant, values } of rows) {
-    if (part !== "A") continue;
+    if (part !== "2") continue;
     const [lift, , , , , , , , , , , , distance] = values;
     const last = deepest.at(-1);
     if (last && last.variant === variant && last.lift === lift) last.distance = Math.min(last.distance, distance);
@@ -66,7 +66,7 @@ for (const variant of [0, 1]) {
     const rest = [];
     let step = 0, fall = 0;
     for (const row of rows) {
-        if (row.part !== "B" || row.variant !== variant) continue;
+        if (row.part !== "4" || row.variant !== variant) continue;
         while (step < row.values[0]) { world.step(1e-3); step++; }
         const z = world.state(spindle).position[2];
         if (step <= 50) {

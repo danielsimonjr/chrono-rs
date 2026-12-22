@@ -55,8 +55,9 @@ const variants = {
     },
 };
 
+const files = { pac89: "tire-pac89.csv", tmsimple: "tire-tmsimple.csv", pac02: "tire-pac02.csv" };
 for (const name of Object.keys(variants)) {
-    const rows = (await read(`tire-${name}.csv`)).trim().split("\n").map(line => line.split(",").map(Number));
+    const rows = (await read(files[name])).trim().split("\n").map(line => line.split(",").map(Number));
     let variant = -1, count = 0, world, id, wheel, tolerance, worst = 0;
     for (const [n, row] of rows.entries()) {
         assert.equal(row.length, 26, `${name} row ${n}`);

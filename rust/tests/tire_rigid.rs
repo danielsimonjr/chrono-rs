@@ -71,7 +71,7 @@ fn parse(line: &str) -> (char, usize, Vec<f64>) {
 #[test]
 fn mass_properties_match_cpp() {
     let mut count = 0;
-    for line in ROWS.lines().filter(|l| l.starts_with("M,")) {
+    for line in ROWS.lines().filter(|l| l.starts_with("0,")) {
         let (_, variant, v) = parse(line);
         let world = scene(variant, 0.467, 9.81);
         let body = &world.bodies()[1];
@@ -93,7 +93,7 @@ fn deepest_penetration_matches_cpp() {
     let mut cases = 0;
     // The rows of one case are consecutive. Keep the signed distance of the deepest contact.
     let mut deepest: Vec<(usize, f64, f64)> = Vec::new();
-    for line in ROWS.lines().filter(|l| l.starts_with("A,")) {
+    for line in ROWS.lines().filter(|l| l.starts_with("2,")) {
         let (_, variant, v) = parse(line);
         let (lift, distance) = (v[0], v[12]);
         match deepest.last_mut() {
@@ -142,7 +142,7 @@ fn dropped_cylinder_wheel_settles_at_the_cpp_rest_height() {
         let mut worst_fall = 0_f64;
         let mut worst_rest = 0_f64;
         let mut step = 0;
-        for line in ROWS.lines().filter(|l| l.starts_with("B,")) {
+        for line in ROWS.lines().filter(|l| l.starts_with("4,")) {
             let (_, v, row) = parse(line);
             if v != variant {
                 continue;

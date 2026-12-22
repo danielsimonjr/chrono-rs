@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Chrono RigidTire on a fixed box floor. Writes rigid.csv and rigid-prism.obj into OUT.
-# Headerless rows, 17 significant digits, the first column is the part:
+# Headerless rows of 15 columns, 17 significant digits. The first column is the part, as a number
+# in place of its letter: M 0, S 1, A 2, D 3, B 4. Short rows are padded with zeros.
+# Parts:
 #   M, variant, mass, inertia XX, YY, ZZ
 #       Mass and inertia of the spindle after the wheel (HMMWV_Wheel.json values) and the tire are mounted.
 #   S, variant, shape X, Y, Z, rotation e0, e1, e2, e3
@@ -224,4 +226,7 @@ CPP
     -I"$here" -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     "$root/src/chrono_vehicle/wheeled_vehicle/ChTire.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
+# The first column becomes a number (M 0, S 1, A 2, D 3, B 4) and every row is padded with zeros to 15 columns.
 "$tmp/reference" "$(cygpath -m "$out" 2>/dev/null || echo "$out")" "$data" "$(cd "$tmp" && pwd -W 2>/dev/null || pwd)"
+awk -F, -v OFS=, '{ $1 = index("MSADB", $1) - 1; for (i = NF + 1; i <= 15; i++) $i = 0; print }' "$out/rigid.csv" > "$tmp/rigid.csv"
+cp "$tmp/rigid.csv" "$out/rigid.csv"
